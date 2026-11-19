@@ -101,6 +101,22 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .gticks .gtoday{box-shadow:inset 0 -3px #b45f32}.gticks .drop-day{background:#547447;color:white}
 .gtrack,.schedule-track{background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days))),var(--calendar-shading)}
 
-/* Reserve space for the longest workflow label even when every row has a short state. */
-.tablewrap .state-select{min-inline-size:8.25rem}
+/* The title takes the remaining space. Status text never participates in column sizing. */
+.tablewrap .demand-table{width:100%;min-width:51rem;table-layout:fixed}
+.demand-table .priority-col{width:6.25rem}
+.demand-table .rank-col{width:6.5rem}
+.demand-table .state-col{width:10.25rem}
+.demand-table .owner-col{width:6.25rem}
+.demand-table .updated-col{width:6.25rem}
+.demand-table .actions-col{width:3rem}
+.demand-table .state-select,.demand-table .state-select .status{width:100%;min-width:0}
+.demand-table .state-select .status{height:1.625rem}
+.demand-table .title-value,.demand-table .owner-value{max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.demand-table .owner-value .owner{display:block;line-height:1.625rem;overflow:hidden;text-overflow:ellipsis}
+.demand-table .owner-value .avatar{vertical-align:middle;margin-right:7px}
+.demand-table .cell-form{max-width:100%}
+.demand-table .cell-form input{min-width:0}
+#filters .selectwrap:has(#statusfilter){width:10rem;flex:none}
+#active-filters [data-remove-filter="status"]{width:12rem;justify-content:space-between;white-space:nowrap}
+.demand-count small{white-space:nowrap;font-variant-numeric:tabular-nums}
 html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}

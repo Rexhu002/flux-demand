@@ -58,7 +58,9 @@ function poolTable(data) {
     const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
     return '<tr data-id="'+r.id+'"><td>'+name+'</td><td>'+priority+'</td><td>'+rank+'</td><td>'+status+'</td><td>'+owner+'</td><td class="date">'+displayDate(r.updated)+'</td><td><button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></td></tr>';
   }).join('') || '<tr><td colspan="7" class="empty">没有符合条件的需求</td></tr>';
-  return '<div class="tablewrap"><table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+  const columns='<colgroup><col><col class="priority-col"><col class="rank-col"><col class="state-col">'+
+    '<col class="owner-col"><col class="updated-col"><col class="actions-col"></colgroup>';
+  return '<div class="tablewrap"><table class="demand-table">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
 function quickSave(id,field,raw,previous) {
