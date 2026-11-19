@@ -131,13 +131,14 @@ document.addEventListener('submit', event => {
   for (const key of ['title','cat','priority','state','owner','desc','metric']) {
     values[key] = String(fd.get(key) || '').trim();
   }
-  const error = !values.title || !values.owner ? '请填写需求名称和负责人。' : validateWorkflow(values);
+  const previous = rows.find(row=>row.id===activeId);
+  const error = !values.title || !values.owner ? '请填写需求名称和负责人。' : validateWorkflow(values,previous?.sidStart);
   if (error) {
     $('#form-error').textContent = error;
     $('#form-error').scrollIntoView({block:'nearest'});
     return;
   }
-  const now = new Date().toISOString(), previous = rows.find(row=>row.id===activeId);
+  const now = new Date().toISOString();
   const labels = {...fieldLabels, title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',desc:'业务描述',metric:'验收指标',engineers:'参与研发'};
   const changes = [];
   for (const [name,value] of Object.entries(values)) {

@@ -34,26 +34,33 @@ function reportDemandActivity(records,period){
 function reportExperiments(records,period){
   const observations=[],recoveries=[],differences=[];
   const inside=date=>date>=period.start&&date<=period.through;
-  for(const r of records){
-    const groups=new Map();
-    for(const sample of r.dailyMeasurements||[]){
-      if(!inside(sample.date))continue;
-      const groupKey=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
-      let group=groups.get(groupKey);
-      if(!group){group={days:new Set(),last:sample};groups.set(groupKey,group)}
-      group.days.add(sample.date);
-      if(sample.date>group.last.date)group.last=sample;
-    }
-    for(const {days,last} of groups.values()){
-      const unit=last.unit?' '+last.unit:'';
-      observations.push('AD-'+r.id+' '+last.experimentId+'｜'+last.metric+'，'+last.date+' 对照组 '+last.control+unit+'，实验组 '+last.treatment+unit+'，相对变化 '+relativeChange(last)+'。'+(period.weekly?' 本期观测 '+days.size+' 天。':'')+' 来源：'+last.source+'。');
-    }
-    for(const config of r.didWindows||[]){
-      if(config.start<=period.through && (config.end>=period.start || (inside(r.collected) && didSeriesMatches(config,didSeries(r)))))
-        differences.push(didReportLine(r,config,period.through));
-    }
-    if(r.collected&&inside(r.collected)){
-      recoveries.push('AD-'+r.id+' '+r.title+'｜'+r.collected+' 回收。'+(r.conclusion||'尚未记录结论。'));
+  for(const active of records){
+    for(const stage of allSegments(active)){
+      if(stage.start && stage.start>period.through)continue;
+      if(stage.closed && stage.closed<period.start)continue;
+      const r={...stage,id:active.id,title:active.title};
+      const prefix=(stage.sid || active.segmentHistory?.length)?segmentLabel(stage)+'｜':'';
+      const cutoff=stage.closed && stage.closed<period.through?stage.closed:period.through;
+      const groups=new Map();
+      for(const sample of r.dailyMeasurements||[]){
+        if(!inside(sample.date))continue;
+        const groupKey=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
+        let group=groups.get(groupKey);
+        if(!group){group={days:new Set(),last:sample};groups.set(groupKey,group)}
+        group.days.add(sample.date);
+        if(sample.date>group.last.date)group.last=sample;
+      }
+      for(const {days,last} of groups.values()){
+        const unit=last.unit?' '+last.unit:'';
+        observations.push(prefix+'AD-'+r.id+' '+last.experimentId+'｜'+last.metric+'，'+last.date+' 对照组 '+last.control+unit+'，实验组 '+last.treatment+unit+'，相对变化 '+relativeChange(last)+'。'+(period.weekly?' 本期观测 '+days.size+' 天。':'')+' 来源：'+last.source+'。');
+      }
+      for(const config of r.didWindows||[]){
+        if(config.start<=cutoff && (config.end>=period.start || (inside(r.collected) && didSeriesMatches(config,didSeries(r)))))
+          differences.push(prefix+didReportLine(r,config,cutoff));
+      }
+      if(r.collected&&inside(r.collected)){
+        recoveries.push(prefix+'AD-'+r.id+' '+r.title+'｜'+r.collected+' 回收。'+(r.conclusion||'尚未记录结论。'));
+      }
     }
   }
   return {observations,recoveries,differences};

@@ -80,7 +80,8 @@ function readWorkflow(fd) {
   return fields;
 }
 
-function validateWorkflow(obj) {
+function validateWorkflow(obj,sidStart=obj.sidStart) {
+  if(sidStart && ['expStart','expEnd','collected'].some(k=>obj[k] && obj[k]<sidStart)) return '当前段的实验与回收日期不能早于 SID 生效日 '+sidStart+'。';
   for (const [start,end,label] of [['planStart','planEnd','研发排期'],['expStart','expEnd','实验观察期']]) {
     if (obj[start] && obj[end] && obj[end]<obj[start]) return label+'的结束日期不能早于开始日期。';
   }
@@ -106,7 +107,7 @@ function workflowDetail(r) {
   const members=(r.engineers||[]).join('、');
   let html='<h3>研发与排期</h3><div class="detailgrid">'+item('参与研发',members||'待圈选')+item('计划研发周期',pairDates(r.planStart,r.planEnd))+'</div><div class="result-heading"><h3>实验与数据回收</h3><button class="outline" id="collect">填写实验数据</button></div>';
   if (!experimentKeys.some(k=>r[k])) return html+'<p class="muted">尚未填写实验记录。</p>';
-  html+='<div class="detailgrid">'+experimentKeys.filter(k=>r[k]!==undefined && r[k]!=='').map(k=>item(fieldLabels[k],r[k])).join('')+
+  html+='<div class="detailgrid">'+(r.sid?item('当前流量组',segmentLabel(activeSegment(r))):'')+experimentKeys.filter(k=>r[k]!==undefined && r[k]!=='').map(k=>item(fieldLabels[k],r[k])).join('')+
     (relativeChange(r)?item('主指标相对变化',relativeChange(r)):'')+'</div>';
   const latest = currentDaily(r)[0];
   if(latest) html+='<div class="result-heading"><p>最近日报 · '+esc(latest.date)+' · 相对变化 '+esc(relativeChange(latest))+'</p>'+

@@ -46,12 +46,12 @@ function didReportLine(row,w,through) {
   const outcome=d.effect==null?didMissing(d):'DID 估计值 '+didFormat(d.effect,w.unit,true)+'。干预前均值：'+means(d.pre)+'；干预后均值：'+means(d.post)+'。';
   return 'AD-'+row.id+' '+w.experimentId+'｜'+w.metric+'：'+outcome+' '+periods+coverage;
 }
-function didPanel(row) {
+function didPanel(row,readOnly=false) {
   const identity=didSeries(row),w=(row.didWindows||[]).find(c=>didSeriesMatches(c,identity));
-  const canConfigure=identity.experimentId&&identity.metric;
+  const canConfigure=!readOnly&&identity.experimentId&&identity.metric;
   const head='<div class="exp-caption"><h3>双重差分（DID）</h3>'+(canConfigure?'<button class="outline" data-did-setup="'+row.id+'">'+(w?'调整窗口':'设置分析窗口')+'</button>':'')+'</div>';
-  if(!w)return head+'<p class="exp-note">'+(canConfigure?'设置基线期、干预日期和结束日期，即可比较两组前后变化。':'填写实验编号和主指标后可设置 DID 分析。')+'</p>';
-  const d=didEstimate(row,w,reportToday());
+  if(!w)return head+'<p class="exp-note">'+(readOnly?'该历史段未配置 DID 分析。':canConfigure?'设置基线期、干预日期和结束日期，即可比较两组前后变化。':'填写实验编号和主指标后可设置 DID 分析。')+'</p>';
+  const d=didEstimate(row,w,row.closed||reportToday());
   const line=(label,field)=>{
     const delta=d.effect===null?null:d.post[field]-d.pre[field];
     return '<tr><td>'+label+'</td><td>'+esc(didFormat(d.pre[field],w.unit))+'</td><td>'+esc(didFormat(d.post[field],w.unit))+'</td><td>'+esc(didFormat(delta,w.unit,true))+'</td></tr>';
@@ -65,7 +65,7 @@ function didSetup(row) {
   if(!row?.experimentId||!row.primaryMetric)return;
   const s=didSeries(row),w=(row.didWindows||[]).find(c=>didSeriesMatches(c,s));
   const field=(label,name,value)=>'<label class="field">'+label+'<input type="date" name="'+name+'" required value="'+esc(value||'')+'"></label>';
-  openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-row="'+row.id+'"><div class="dbody"><p>'+esc(s.experimentId)+' · '+esc(s.metric)+'</p>'+
+  openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc(s.experimentId)+' · '+esc(s.metric)+'</p>'+
     '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天计入干预后。</p>'+
     field('基线期开始','start',w?.start)+field('干预日期','intervention',w?.intervention)+field('干预期结束','end',w?.end)+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存窗口</button></div></form>');
@@ -83,11 +83,12 @@ document.addEventListener('submit',event=>{
   const source=localStorage.getItem(key);
   const records=source?JSON.parse(source):rows;
   const row=records.find(r=>r.id===id);
-  if(!before||!row||row.archived||!didSeriesMatches(didSeries(row),didSeries(before))){
+  if(!before||!row||row.archived||(form.dataset.run && Number(form.dataset.run)!==runNumber(row))||!didSeriesMatches(didSeries(row),didSeries(before))){
     form.querySelector('.exp-error').textContent='实验信息已更新，请重新打开设置。';return;
   }
   const fd=new FormData(form);
   const config={...didSeries(row),start:fd.get('start'),intervention:fd.get('intervention'),end:fd.get('end')};
+  if(row.sidStart && config.start<row.sidStart){form.querySelector('.exp-error').textContent='基线期须从本段生效日或之后开始。';return;}
   if(!validDidWindow(config)){
     form.querySelector('.exp-error').textContent='基线开始日期须早于干预日期，结束日期须在干预日当天或之后。';return;
   }
