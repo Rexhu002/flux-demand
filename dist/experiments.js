@@ -2,11 +2,6 @@
 
 let selectedExperiment = null;
 let experimentScope = '全部';
-const dailyTimezone = 'Asia/Shanghai';
-function reportToday() {
-  const parts = new Intl.DateTimeFormat('en-CA',{timeZone:dailyTimezone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
-  return ['year','month','day'].map(type=>parts.find(p=>p.type===type).value).join('-');
-}
 function currentDaily(row) {
   return (row.dailyMeasurements || []).filter(s=>s.experimentId===row.experimentId &&
     s.metric===row.primaryMetric && s.unit===(row.unit||'')).sort((a,b)=>b.date.localeCompare(a.date));

@@ -115,7 +115,7 @@ function workflowDetail(r) {
   return html;
 }
 
-let ganttMonth = localDate().slice(0,7);
+let ganttMonth = reportToday().slice(0,7);
 
 function moveMonth(offset) {
   const [year,month]=ganttMonth.split('-').map(Number);
@@ -125,7 +125,7 @@ function moveMonth(offset) {
 function ganttView(data) {
   const [year,month]=ganttMonth.split('-').map(Number);
   const days=new Date(year,month,0).getDate(), first=ganttMonth+'-01', last=ganttMonth+'-'+days;
-  const today=localDate();
+  const today=reportToday();
   const tracks = r => [
     [r.planStart,r.planEnd,'dev','研发'], [r.expStart,r.expEnd,'exp','观察'], [r.collected,r.collected,'rec','回收']
   ].filter(([a,b])=>a||b);
@@ -149,13 +149,15 @@ function ganttView(data) {
   const calendar=Array.from({length:days},(_,i)=>chinaCalendarDay(ganttMonth+'-'+String(i+1).padStart(2,'0')));
   const ticks=calendar.map(({date,kind,label,weekday},i)=>{
     const marker={holiday:'休',makeup:'班'}[kind]||weekday;
-    const hint=date+' 星期'+weekday+' · '+label;
-    return '<span class="gday '+kind+(date===today?' gtoday':'')+'" title="'+esc(hint)+'" aria-label="'+esc(hint)+'"><b>'+(i+1)+'</b><small>'+marker+'</small></span>';
+    const hint=(date===today?'今天 · ':'')+date+' 星期'+weekday+' · '+label;
+    return '<span class="gday '+kind+(date===today?' gtoday':'')+'"'+(date===today?' aria-current="date"':'')+' title="'+esc(hint)+'" aria-label="'+esc(hint)+'"><b>'+(i+1)+'</b><small>'+marker+'</small></span>';
   }).join('');
   const shading=calendar.map(({kind},i)=>'var(--cal-'+kind+') '+(i/days*100)+'% '+((i+1)/days*100)+'%').join(',');
   const sources=chinaHolidaySources[year];
   const workdays=calendar.filter(d=>d.kind==='workday'||d.kind==='makeup').length;
-  const calendarKey='<div class="calendar-key" aria-label="中国大陆工作日历"><span>中国大陆工作日历</span><span class="weekend">周末</span><span class="holiday">休 · 放假</span><span class="makeup">班 · 调休上班</span>'+
+  const current=calendar.find(d=>d.date===today);
+  const todayKey=current?'<span class="calendar-today">今天 '+today.slice(5).replace('-','/')+' 周'+current.weekday+' · '+current.label+'</span>':'';
+  const calendarKey='<div class="calendar-key" aria-label="中国大陆工作日历"><span>中国大陆工作日历</span>'+todayKey+'<span class="weekend">周末</span><span class="holiday">休 · 放假</span><span class="makeup">班 · 调休上班</span>'+
     (sources?'<span>本月 '+workdays+' 个工作日</span>'+sources.map((url,i)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">安排通知'+(sources.length>1?' '+(i+1):'')+'</a>').join(''):'<span>该年度未收录官方安排，仅按星期显示</span>')+'</div>';
   const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="显示月份" value="'+ganttMonth+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend"><i></i>研发<i></i>实验观察<i></i>实际回收</div></div>';
   const backlog = noSchedule.length ? '<details class="unscheduled" open><summary>未排期需求（'+noSchedule.length+'）</summary><div>'+

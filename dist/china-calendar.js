@@ -387,3 +387,9 @@ function chinaCalendarDay(date){
   const label=special ? special.name+(kind==='makeup'?' · 调休上班':' · 放假') : kind==='weekend'?'周末':'工作日';
   return {date,kind,label,weekday:'日一二三四五六'[weekday]};
 }
+
+const dailyTimezone = 'Asia/Shanghai';
+function reportToday() {
+  const parts = new Intl.DateTimeFormat('en-CA',{timeZone:dailyTimezone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  return ['year','month','day'].map(type=>parts.find(p=>p.type===type).value).join('-');
+}
