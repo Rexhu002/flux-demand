@@ -103,18 +103,13 @@ if(view.layout==='board'){
 }
 $('#results').innerHTML=poolTable(data.slice((view.page-1)*per,view.page*per));
 $('#pager').innerHTML='<div class="pager"><span>显示 '+((view.page-1)*per+1)+'–'+Math.min(view.page*per,data.length)+' 条，共 '+data.length+' 条</span><div class="pages"><button data-page="'+(view.page-1)+'" '+(view.page===1?'disabled':'')+' aria-label="上一页">'+icon('left')+'</button>'+Array.from({length:pages},(_,i)=>Math.abs(i+1-view.page)<3?'<button data-page="'+(i+1)+'" class="'+(view.page===i+1?'current':'')+'">'+(i+1)+'</button>':'').join('')+'<button data-page="'+(view.page+1)+'" '+(view.page===pages?'disabled':'')+' aria-label="下一页">'+icon('right')+'</button></div></div>'}
-const dialog=$('#detail');let activeId=null,toastTimer,pendingDiagnosis=null;
+const dialog=$('#detail');let activeId=null,toastTimer;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2500)}
 function openDialog(html){dialog.innerHTML=html;if(!dialog.open)dialog.showModal()}
 function dhead(title){return '<div class="dhead"><h2>'+title+'</h2><button class="iconbtn" data-close aria-label="关闭">'+icon('close')+'</button></div>'}
 function details(id){let r=rows.find(r=>r.id===id);if(!r)return;activeId=id;openDialog(dhead('需求详情')+'<div class="dbody"><span class="code muted">AD-'+r.id+' · '+r.cat+(r.archived?' · 已归档':'')+'</span><h2 class="recordtitle">'+esc(r.title)+'</h2>'+pill(r.priority,prs,prColors,true)+' '+pill(r.state,states,stateColors)+'<div class="detailgrid"><span><small>负责人</small>'+esc(r.owner)+'</span><span><small>绝对优先级</small>'+ (r.archived?'—':'#'+r.rank) +'</span><span><small>更新时间</small>'+new Date(r.updated).toLocaleDateString('zh-CN')+'</span></div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p>'+diagnosisDetail(r)+workflowDetail(r)+'<h3>决策与变更记录</h3><ol class="history notes">'+r.logs.slice().reverse().map(l=>'<li><time>'+displayDate(l.at)+'</time>'+esc(l.text)+'</li>').join('')+'</ol></div><div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button><button class="primary" id="edit">编辑需求</button></div>')}
 function selectField(label,key,values,value){return '<label class="field">'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
-function form(r,focusResults=false,diagnosis=null){
-pendingDiagnosis=diagnosis;
-const label=diagnosis?businessMetrics[diagnosis.key].label:'';
-const scenario=diagnosis?.scene||'全部场景';
-const defaultTitle=diagnosis?(scenario+' · '+label+'诊断').slice(0,100):'';
-activeId=r?.id??null;openDialog(dhead(r?'编辑需求':diagnosis?'创建诊断需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title??defaultTitle)+'"></label><div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：每千次可售机会收入、用户次日留存" value="'+esc(r?.metric??label)+'"></label>'+(diagnosis?snapshotSummary(diagnosis):'')+workflowForm(r,focusResults)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector(focusResults?'[name="experimentId"]':'[name="title"]').focus()}
+function form(r,focusResults=false){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label><div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：每千次可售机会收入、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r,focusResults)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector(focusResults?'[name="experimentId"]':'[name="title"]').focus()}
 function save(next){try{next=rankPool(next);localStorage.setItem(key,JSON.stringify(next));rows=next;return true}catch{alert('浏览器存储不可用，本次更改未保存。');return false}}
 document.addEventListener('submit', event => {
   if (event.target.id !== 'reqform') return;
@@ -154,14 +149,13 @@ document.addEventListener('submit', event => {
   const note = String(fd.get('note')||'').trim();
   if (note) changes.push(note);
   if (!changes.length) { details(previous.id); return; }
-  const next = {...previous, ...values, ...(!previous && pendingDiagnosis?{diagnosis:pendingDiagnosis}:{}),
+  const next = {...previous, ...values,
     id:previous?.id??Math.max(1000,...rows.map(x=>x.id))+1, created:previous?.created??now, updated:now,
     archived:previous?.archived??false, logs:[...(previous?.logs??[]),{at:now,text:changes.join('；')}]
   };
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!save(next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {
-    if(pendingDiagnosis){revenueView.expanded=false;pendingDiagnosis=null;}
     view.nav='需求工作台';view.q=view.pr=view.status=view.engineer='';view.page=1;
   }
   render(); details(next.id); toast(previous?'需求已更新':'需求已创建');
