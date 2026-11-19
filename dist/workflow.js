@@ -127,7 +127,10 @@ function ganttView(data) {
   function bar([a,b,kind,label],r) {
     const start=(a||b)<first?1:dayOf(a||b), end=(b||a)>last?days:dayOf(b||a);
     const range=label==='回收'?a:pairDates(a,b), caption=label+' '+range;
-    return '<button data-id="'+r.id+'" class="gbar '+kind+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="grid-column:'+start+' / '+(end+1)+'">'+(end-start>=2?label:'')+'</button>';
+    const edge = side => '<span class="gedge '+side+'" data-edge="'+side+'" aria-hidden="true"></span>';
+    const left = a && b && kind!=='rec' && a>=first ? edge('start') : '';
+    const right = a && b && kind!=='rec' && b<=last ? edge('end') : '';
+    return '<button data-id="'+r.id+'" data-track="'+kind+'" class="gbar '+kind+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="grid-column:'+start+' / '+(end+1)+'">'+left+(end-start>=2?label:'')+right+'</button>';
   }
   function row(r) {
     const bars=tracks(r).filter(inMonth);
@@ -136,7 +139,7 @@ function ganttView(data) {
   const visible=scheduled.filter(r=>tracks(r).some(inMonth));
   const ticks=Array.from({length:days},(_,i)=>'<span class="'+(today===ganttMonth+'-'+String(i+1).padStart(2,'0')?'gtoday':'')+'">'+(i+1)+'</span>').join('');
   const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="显示月份" value="'+ganttMonth+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend"><i></i>研发<i></i>实验观察<i></i>实际回收</div></div>';
-  return heading+'<section class="gscroll"><div class="gantt" style="--days:'+days+'"><div class="grow ghead"><b>需求 / 参与研发</b><div class="gticks">'+ticks+'</div></div>'+visible.map(row).join('')+'</div></section>'+
+  return heading+'<p class="drag-help">拖动色条移动日期，拖动两端调整周期。菱形标记为实际回收日。</p><section class="gscroll"><div class="gantt" style="--days:'+days+'"><div class="grow ghead"><b>需求 / 参与研发</b><div class="gticks">'+ticks+'</div></div>'+visible.map(row).join('')+'</div></section>'+
     (!visible.length?'<p class="gempty">本月没有研发、实验或回收排期。</p>':'')+
     '<div class="gsummary">本月 '+visible.length+' 条 · 其他月份 '+(scheduled.length-visible.length)+' 条 · 未排期 '+noSchedule.length+' 条</div>'+
     (noSchedule.length?'<details class="unscheduled" '+(!visible.length?'open':'')+'><summary>未排期需求（'+noSchedule.length+'）</summary><div>'+noSchedule.map(r=>'<button class="outline" data-id="'+r.id+'">'+esc(r.title)+'</button>').join('')+'</div></details>':'');

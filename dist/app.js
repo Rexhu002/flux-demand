@@ -56,11 +56,26 @@ function render(){const group=scope();$('#mainnav').innerHTML=['需求工作台'
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;$('#subtitle').textContent=view.nav==='需求工作台'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
 $('#metrics').innerHTML=metric('需求总数','','docs','#d68c5c','#faeadd',group)+metric('待评估','待评估','clock','#b69b43','#f9f1d9',group)+metric('进行中','进行中','progress','#8293be','#ebeff9',group)+metric('已完成','已完成','check','#739b77','#e8f2e6',group);
 $('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer);$('#search').value=view.q;draw()}
+function boardCards(data,state){
+  return data.filter(r=>r.state===state).sort((a,b)=>{
+    const aRank=a.boardState===state?a.boardRank:undefined;
+    const bRank=b.boardState===state?b.boardRank:undefined;
+    if(aRank!==undefined||bRank!==undefined) return (aRank??Infinity)-(bRank??Infinity);
+    return b.updated.localeCompare(a.updated)||b.id-a.id;
+  });
+}
 function draw(){const data=filtered();$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
 const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);
 if(!data.length){$('#results').innerHTML='<div class="empty">没有符合条件的需求</div>';$('#pager').innerHTML='';return}
 if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').innerHTML='';return}
-if(view.layout==='board'){$('#results').innerHTML='<div class="board">'+states.map(s=>{let a=data.filter(r=>r.state===s);return '<section class="column"><h3>'+s+' <small>'+a.length+'</small></h3>'+a.map(r=>'<button class="boardcard" data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><strong>'+esc(r.title)+'</strong>'+pill(r.priority,prs,prColors,true)+'</button>').join('')+'</section>'}).join('')+'</div>';$('#pager').innerHTML='';return}
+if(view.layout==='board'){
+  $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{
+    const cards=boardCards(data,state);
+    return '<section class="column" data-column="'+state+'"><h3>'+state+' <small>'+cards.length+'</small></h3>'+
+      cards.map(r=>'<button class="boardcard" data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><strong>'+esc(r.title)+'</strong>'+pill(r.priority,prs,prColors,true)+'</button>').join('')+'</section>';
+  }).join('')+'</div>';
+  $('#pager').innerHTML='';return;
+}
 $('#results').innerHTML='<div class="tablewrap"><table><thead><tr>'+['需求名称','优先级','状态','负责人','更新时间',''].map(t=>'<th>'+t+'</th>').join('')+'</tr></thead><tbody>'+data.slice((view.page-1)*per,view.page*per).map(r=>{let palette=catColors[cats.indexOf(r.cat)];return '<tr data-id="'+r.id+'"><td><button class="requestname" data-id="'+r.id+'"><span class="tile" style="'+tint(palette)+'">'+icon(palette[2])+'</span><span><span class="reqtitle">'+esc(r.title)+'</span><span class="meta"><span class="code">AD-'+r.id+'</span><i></i>'+r.cat+'</span></span></button></td><td>'+pill(r.priority,prs,prColors,true)+'</td><td>'+pill(r.state,states,stateColors)+'</td><td><span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span></td><td class="date">'+displayDate(r.updated)+'</td><td><button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></td></tr>'}).join('')+'</tbody></table></div>';
 $('#pager').innerHTML='<div class="pager"><span>显示 '+((view.page-1)*per+1)+'–'+Math.min(view.page*per,data.length)+' 条，共 '+data.length+' 条</span><div class="pages"><button data-page="'+(view.page-1)+'" '+(view.page===1?'disabled':'')+' aria-label="上一页">'+icon('left')+'</button>'+Array.from({length:pages},(_,i)=>Math.abs(i+1-view.page)<3?'<button data-page="'+(i+1)+'" class="'+(view.page===i+1?'current':'')+'">'+(i+1)+'</button>':'').join('')+'<button data-page="'+(view.page+1)+'" '+(view.page===pages?'disabled':'')+' aria-label="下一页">'+icon('right')+'</button></div></div>'}
 const dialog=$('#detail');let activeId=null,toastTimer;
