@@ -100,3 +100,7 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .gday b{font-weight:600}.gday small{font-size:11px}
 .gticks .gtoday{box-shadow:inset 0 -3px #b45f32}.gticks .drop-day{background:#547447;color:white}
 .gtrack,.schedule-track{background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days))),var(--calendar-shading)}
+
+/* Reserve space for the longest workflow label even when every row has a short state. */
+.tablewrap .state-select{min-inline-size:8.25rem}
+html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}

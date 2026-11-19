@@ -232,9 +232,11 @@ function finishDrag(commit) {
     if (ranks?.has(r.id)) result={...result,boardState:column,boardRank:ranks.get(r.id)};
     return result;
   });
+  const concurrent=g.board && stored!==JSON.stringify(rows);
   const scrollLeft=g.scroll.scrollLeft;
   if (save(next)) {
-    render();
+    if (g.board && !concurrent) refreshDemandState(row.id);
+    else render();
     const scroll=document.querySelector(g.board?'.board':'.gscroll');
     if (scroll) scroll.scrollLeft=scrollLeft;
     toast(message);

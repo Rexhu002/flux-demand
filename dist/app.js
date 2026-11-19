@@ -151,10 +151,67 @@ function showDemandFilters(){
     demandFilterLabels[k]+' · '+esc(view[k])+' '+icon('close')+'</button>').join('')+
     (active.length>1?'<button type="button" data-remove-filter="all">清空筛选</button>':'');
 }
+function refreshDemandState(id){
+  if ($('#request-pool').hidden) { render(); return; }
+  const group=overviewRows(), data=filtered(group);
+  const record=rows.find(row=>row.id===id);
+  const table=$('#results .tablewrap');
+  const board=$('#results .board');
+  const row=table?.querySelector('tr[data-id="'+id+'"]');
+  if (row) {
+    const shown=[...table.querySelectorAll('tbody tr')];
+    const page=data.slice((view.page-1)*per,view.page*per);
+    if (page.length===shown.length && page.every((r,i)=>r.id===Number(shown[i].dataset.id))) {
+      const select=row.querySelector('[data-quick-select="state"]');
+      select.previousElementSibling.outerHTML=pill(record.state,states,stateColors);
+      select.value=record.state;
+      select.setAttribute('aria-label','编辑状态：'+record.state);
+      row.querySelector('.date').textContent=displayDate(record.updated);
+      $('#metrics').innerHTML=demandCards(group);
+      return;
+    }
+  }
+  const card=board?.querySelector('.boardcard[data-id="'+id+'"]');
+  if (card) {
+    const visible=data.some(r=>r.id===id);
+    const source=card.closest('.column');
+    const target=board.querySelector('[data-column="'+record.state+'"]');
+    const focused=document.activeElement===card;
+    const left=board.scrollLeft, top=window.scrollY;
+    if (visible) {
+      const ordered=boardCards(data,record.state);
+      const after=ordered[ordered.findIndex(r=>r.id===id)+1];
+      target.insertBefore(card,after?target.querySelector('[data-id="'+after.id+'"]'):null);
+    } else card.remove();
+    for (const column of new Set([source,target])) {
+      column.querySelector('h3 small').textContent=column.querySelectorAll('.boardcard').length;
+    }
+    $('#metrics').innerHTML=demandCards(group);
+    $('#poolcount').textContent=data.length;
+    if (focused) (visible?card:source.querySelector('.boardcard')||$('#statusfilter')).focus({preventScroll:true});
+    board.scrollLeft=left;
+    window.scrollTo(window.scrollX,top);
+    return;
+  }
+  // A filter, sort or page boundary can change which rows are visible.
+  const scroll=table||$('#results .gscroll');
+  const left=scroll?.scrollLeft||0, x=window.scrollX, y=window.scrollY;
+  const editing=row && row.contains(document.activeElement);
+  const rowIndex=row?.sectionRowIndex||0;
+  draw();
+  const nextScroll=$('#results .tablewrap, #results .gscroll');
+  if (nextScroll) nextScroll.scrollLeft=left;
+  if (editing) {
+    const selects=[...document.querySelectorAll('#results [data-quick-select="state"]')];
+    const next=selects.find(el=>Number(el.closest('tr').dataset.id)===id)||
+      selects[Math.min(rowIndex,selects.length-1)]||$('#statusfilter');
+    next.focus({preventScroll:true});
+  }
+  window.scrollTo(x,y);
+}
 function draw(){closeCell();showDemandFilters();const group=overviewRows(),data=filtered(group);$('#metrics').innerHTML=demandCards(group);$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
 const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);
 if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').innerHTML='';return}
-if(!data.length){$('#results').innerHTML='<div class="empty">没有符合条件的需求</div>';$('#pager').innerHTML='';return}
 if(view.layout==='board'){
   $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{
     const cards=boardCards(data,state);
@@ -164,6 +221,7 @@ if(view.layout==='board'){
   $('#pager').innerHTML='';return;
 }
 $('#results').innerHTML=poolTable(data.slice((view.page-1)*per,view.page*per));
+if(!data.length){$('#pager').innerHTML='';return}
 $('#pager').innerHTML='<div class="pager"><span>显示 '+((view.page-1)*per+1)+'–'+Math.min(view.page*per,data.length)+' 条，共 '+data.length+' 条</span><div class="pages"><button data-page="'+(view.page-1)+'" '+(view.page===1?'disabled':'')+' aria-label="上一页">'+icon('left')+'</button>'+Array.from({length:pages},(_,i)=>Math.abs(i+1-view.page)<3?'<button data-page="'+(i+1)+'" class="'+(view.page===i+1?'current':'')+'">'+(i+1)+'</button>':'').join('')+'<button data-page="'+(view.page+1)+'" '+(view.page===pages?'disabled':'')+' aria-label="下一页">'+icon('right')+'</button></div></div>'}
 const dialog=$('#detail');let activeId=null,toastTimer;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2500)}
@@ -221,7 +279,9 @@ document.addEventListener('submit', event => {
   if (!previous) {
     view.nav='需求工作台';view.q=view.pr=view.status=view.engineer='';view.page=1;
   }
-  render(); details(next.id); toast(previous?'需求已更新':'需求已创建');
+  if (previous && previous.state!==next.state && changes.length===1) refreshDemandState(next.id);
+  else render();
+  details(next.id); toast(previous?'需求已更新':'需求已创建');
 });
 function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','验收指标','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,r.owner,r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n')])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
 document.addEventListener('click',e=>{

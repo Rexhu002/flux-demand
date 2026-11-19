@@ -38,7 +38,7 @@ function cellButton(r, field, html) {
 }
 
 function selectCell(r, field, options, html) {
-  return '<label class="cell-select">'+html+'<select data-quick-select="'+field+'" aria-label="编辑'+poolLabels[field]+'：'+esc(r[field])+'">'+
+  return '<label class="cell-select '+field+'-select">'+html+'<select data-quick-select="'+field+'" aria-label="编辑'+poolLabels[field]+'：'+esc(r[field])+'">'+
     options.map(v=>'<option '+(v===r[field]?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
 }
 
@@ -57,7 +57,7 @@ function poolTable(data) {
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));
     const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
     return '<tr data-id="'+r.id+'"><td>'+name+'</td><td>'+priority+'</td><td>'+rank+'</td><td>'+status+'</td><td>'+owner+'</td><td class="date">'+displayDate(r.updated)+'</td><td><button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></td></tr>';
-  }).join('');
+  }).join('') || '<tr><td colspan="7" class="empty">没有符合条件的需求</td></tr>';
   return '<div class="tablewrap"><table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
@@ -80,12 +80,19 @@ function quickSave(id,field,raw,previous) {
   const log=poolLabels[field]+'由「'+row[field]+'」调整为「'+value+'」';
   const updated=current.map(r=>r.id!==id?r:{...r,[field]:field==='rank'?r.rank:value,updated:now,logs:[...r.logs,{at:now,text:log}]});
   const next=field==='rank'?rankPool(updated,id,Number(value)):updated;
-  if (!save(next)) return;
+  const concurrent = field==='state' && stored && stored!==JSON.stringify(rows);
+  if (!save(next)) {
+    const select=document.querySelector('tr[data-id="'+id+'"] [data-quick-select="state"]');
+    if (field==='state' && select) select.value=row.state;
+    return;
+  }
   if (field==='rank' && view.order!=='updated') {
     const index=filtered().findIndex(r=>r.id===id);
     if (index>=0) view.page=Math.floor(index/per)+1;
   }
-  render();toast(poolLabels[field]+'已保存');
+  if (field==='state' && !concurrent) refreshDemandState(id);
+  else render();
+  toast(poolLabels[field]+'已保存');
 }
 
 let activeCell = null;
