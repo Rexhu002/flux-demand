@@ -40,14 +40,23 @@ const seeds=[
 const key='flowdesk-demand-v1',day=86400000;
 function dayAt(n){let d=new Date();d.setDate(d.getDate()+n);return d}
 function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:legacyStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+legacyStates[s]}]}})}
-let rows;try{const stored=localStorage.getItem(key);rows=stored?JSON.parse(stored):seed();if(!stored)localStorage.setItem(key,JSON.stringify(rows))}catch{rows=seed()}
-const view={nav:'需求工作台',q:'',status:'',pr:'',engineer:'',page:1,layout:'list'},per=8;
+let rows;
+try {
+  const stored=localStorage.getItem(key);
+  rows=rankPool(stored?JSON.parse(stored):seed());
+  const normalized=JSON.stringify(rows);
+  if(stored!==normalized) {
+    try { localStorage.setItem(key,normalized); } catch { /* Preserve loaded records if storage is full. */ }
+  }
+} catch { rows=rankPool(seed()); }
+
+const view={nav:'需求工作台',q:'',status:'',pr:'',engineer:'',page:1,layout:'list',order:'rank'},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tint(colors){return 'background:'+colors[0]+';color:'+colors[1]}
 function pill(v,arr,colors,isPr=false){return '<span class="'+(isPr?'priority':'status')+'" style="'+tint(colors[arr.indexOf(v)]||colors[0])+'">'+(isPr?icon('flag'):'<i></i>')+esc(v)+'</span>'}
 function avatar(n){const i=names.indexOf(n);return '<span class="avatar" style="'+tint(av[i<0?0:i])+'">'+esc(n.slice(0,1))+'</span>'}
 function scope(){return rows.filter(r=>view.nav==='已归档'?r.archived:!r.archived&&(view.nav==='我的需求'?r.owner===names[0]:cats.includes(view.nav)?r.cat===view.nav:true))}
-function filtered(){let q=view.q.trim().toLowerCase();return scope().filter(r=>(!q||(r.title+' AD-'+r.id).toLowerCase().includes(q))&&(!view.status||view.status===r.state)&&(!view.pr||view.pr===r.priority)&&(!view.engineer||(r.engineers||[]).includes(view.engineer))).sort((a,b)=>b.updated.localeCompare(a.updated)||b.id-a.id)}
+function filtered(){let q=view.q.trim().toLowerCase();return scope().filter(r=>(!q||(r.title+' AD-'+r.id).toLowerCase().includes(q))&&(!view.status||view.status===r.state)&&(!view.pr||view.pr===r.priority)&&(!view.engineer||(r.engineers||[]).includes(view.engineer))).sort(view.layout==='list' && view.order==='rank' && view.nav!=='已归档'?byPoolRank:(a,b)=>b.updated.localeCompare(a.updated)||b.id-a.id)}
 function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':'')+'" data-nav="'+n+'">'+mark+n+'</button>'}
 function inputs(label,items,id,value){return '<span class="selectwrap"><select id="'+id+'" aria-label="'+label+'"><option value="">'+label+'</option>'+items.map(x=>'<option '+(x===value?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>'+icon('down')+'</span>'}
 function displayDate(v){let d=new Date(v);return String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
@@ -64,7 +73,7 @@ function boardCards(data,state){
     return b.updated.localeCompare(a.updated)||b.id-a.id;
   });
 }
-function draw(){const data=filtered();$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
+function draw(){closeCell();const data=filtered();$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
 const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);
 if(!data.length){$('#results').innerHTML='<div class="empty">没有符合条件的需求</div>';$('#pager').innerHTML='';return}
 if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').innerHTML='';return}
@@ -76,16 +85,16 @@ if(view.layout==='board'){
   }).join('')+'</div>';
   $('#pager').innerHTML='';return;
 }
-$('#results').innerHTML='<div class="tablewrap"><table><thead><tr>'+['需求名称','优先级','状态','负责人','更新时间',''].map(t=>'<th>'+t+'</th>').join('')+'</tr></thead><tbody>'+data.slice((view.page-1)*per,view.page*per).map(r=>{let palette=catColors[cats.indexOf(r.cat)];return '<tr data-id="'+r.id+'"><td><button class="requestname" data-id="'+r.id+'"><span class="tile" style="'+tint(palette)+'">'+icon(palette[2])+'</span><span><span class="reqtitle">'+esc(r.title)+'</span><span class="meta"><span class="code">AD-'+r.id+'</span><i></i>'+r.cat+'</span></span></button></td><td>'+pill(r.priority,prs,prColors,true)+'</td><td>'+pill(r.state,states,stateColors)+'</td><td><span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span></td><td class="date">'+displayDate(r.updated)+'</td><td><button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></td></tr>'}).join('')+'</tbody></table></div>';
+$('#results').innerHTML=poolTable(data.slice((view.page-1)*per,view.page*per));
 $('#pager').innerHTML='<div class="pager"><span>显示 '+((view.page-1)*per+1)+'–'+Math.min(view.page*per,data.length)+' 条，共 '+data.length+' 条</span><div class="pages"><button data-page="'+(view.page-1)+'" '+(view.page===1?'disabled':'')+' aria-label="上一页">'+icon('left')+'</button>'+Array.from({length:pages},(_,i)=>Math.abs(i+1-view.page)<3?'<button data-page="'+(i+1)+'" class="'+(view.page===i+1?'current':'')+'">'+(i+1)+'</button>':'').join('')+'<button data-page="'+(view.page+1)+'" '+(view.page===pages?'disabled':'')+' aria-label="下一页">'+icon('right')+'</button></div></div>'}
 const dialog=$('#detail');let activeId=null,toastTimer;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2500)}
 function openDialog(html){dialog.innerHTML=html;if(!dialog.open)dialog.showModal()}
 function dhead(title){return '<div class="dhead"><h2>'+title+'</h2><button class="iconbtn" data-close aria-label="关闭">'+icon('close')+'</button></div>'}
-function details(id){let r=rows.find(r=>r.id===id);if(!r)return;activeId=id;openDialog(dhead('需求详情')+'<div class="dbody"><span class="code muted">AD-'+r.id+' · '+r.cat+(r.archived?' · 已归档':'')+'</span><h2 class="recordtitle">'+esc(r.title)+'</h2>'+pill(r.priority,prs,prColors,true)+' '+pill(r.state,states,stateColors)+'<div class="detailgrid"><span><small>负责人</small>'+esc(r.owner)+'</span><span><small>更新时间</small>'+new Date(r.updated).toLocaleDateString('zh-CN')+'</span></div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p>'+workflowDetail(r)+'<h3>决策与变更记录</h3><ol class="history notes">'+r.logs.slice().reverse().map(l=>'<li><time>'+displayDate(l.at)+'</time>'+esc(l.text)+'</li>').join('')+'</ol></div><div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button><button class="primary" id="edit">编辑需求</button></div>')}
+function details(id){let r=rows.find(r=>r.id===id);if(!r)return;activeId=id;openDialog(dhead('需求详情')+'<div class="dbody"><span class="code muted">AD-'+r.id+' · '+r.cat+(r.archived?' · 已归档':'')+'</span><h2 class="recordtitle">'+esc(r.title)+'</h2>'+pill(r.priority,prs,prColors,true)+' '+pill(r.state,states,stateColors)+'<div class="detailgrid"><span><small>负责人</small>'+esc(r.owner)+'</span><span><small>绝对优先级</small>'+ (r.archived?'—':'#'+r.rank) +'</span><span><small>更新时间</small>'+new Date(r.updated).toLocaleDateString('zh-CN')+'</span></div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p>'+workflowDetail(r)+'<h3>决策与变更记录</h3><ol class="history notes">'+r.logs.slice().reverse().map(l=>'<li><time>'+displayDate(l.at)+'</time>'+esc(l.text)+'</li>').join('')+'</ol></div><div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button><button class="primary" id="edit">编辑需求</button></div>')}
 function selectField(label,key,values,value){return '<label class="field">'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
-function form(r,focusResults=false){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label><div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：每千次可售机会收入、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r,focusResults)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector(focusResults?'[name="experimentId"]':'[name="title"]').focus()}
-function save(next){try{localStorage.setItem(key,JSON.stringify(next));rows=next;return true}catch{alert('浏览器存储不可用，本次更改未保存。');return false}}
+function form(r,focusResults=false){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label><div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：每千次可售机会收入、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r,focusResults)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector(focusResults?'[name="experimentId"]':'[name="title"]').focus()}
+function save(next){try{next=rankPool(next);localStorage.setItem(key,JSON.stringify(next));rows=next;return true}catch{alert('浏览器存储不可用，本次更改未保存。');return false}}
 document.addEventListener('submit', event => {
   if (event.target.id !== 'reqform') return;
   event.preventDefault();
@@ -111,6 +120,15 @@ document.addEventListener('submit', event => {
     if (['desc','metric','title','conclusion','source','guardrail'].includes(name)) changes.push('更新'+labels[name]);
     else changes.push(labels[name]+'由「'+(before||'未填写')+'」调整为「'+(after||'未填写')+'」');
   }
+  const maxRank=rows.filter(r=>!r.archived).length+(previous?0:1);
+  const rankText=fd.get('rank')??String(previous?.rank??maxRank);
+  const position=Number(rankText);
+  if (!previous?.archived && !validRank(rankText,maxRank)) {
+    $('#form-error').textContent='绝对优先级应为 1 至 '+maxRank+' 的整数。'; return;
+  }
+  if (previous && !previous.archived && previous.rank!==position) {
+    changes.push('绝对优先级由「'+previous.rank+'」调整为「'+position+'」');
+  }
   if (!previous) changes.push('创建需求');
   const note = String(fd.get('note')||'').trim();
   if (note) changes.push(note);
@@ -119,14 +137,22 @@ document.addEventListener('submit', event => {
     id:previous?.id??Math.max(1000,...rows.map(x=>x.id))+1, created:previous?.created??now, updated:now,
     archived:previous?.archived??false, logs:[...(previous?.logs??[]),{at:now,text:changes.join('；')}]
   };
-  if (!save([next,...rows.filter(x=>x.id!==next.id)])) return;
+  const records=[next,...rows.filter(x=>x.id!==next.id)];
+  if (!save(next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {
     view.nav='需求工作台';view.q=view.pr=view.status=view.engineer='';view.page=1;
   }
   render(); details(next.id); toast(previous?'需求已更新':'需求已创建');
 });
-function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','状态','负责人','业务问题与预期收益','验收指标','参与研发',...Object.values(fieldLabels),'主指标相对变化','更新时间','已归档','决策与变更记录'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.state,r.owner,r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(r),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n')])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
-document.addEventListener('click',e=>{const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='collect'){form(rows.find(r=>r.id===activeId),true);return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=localDate().slice(0,7);draw();return}if(d.nav){view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render()}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
-$('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});window.addEventListener('storage',e=>{if(e.key===key&&e.newValue){rows=JSON.parse(e.newValue);if(dialog.open)dialog.close();render()}});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});render();
+function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','验收指标','参与研发',...Object.values(fieldLabels),'主指标相对变化','更新时间','已归档','决策与变更记录'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,r.owner,r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(r),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n')])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-cancel-cell]')){closeCell();return}
+  if(e.target.closest('.cell-form,.cell-select'))return;
+  const fieldButton=e.target.closest('[data-field]');
+  if(fieldButton){openCell(fieldButton);return}
+  const sortButton=e.target.closest('[data-sort]');
+  if(sortButton){view.order=sortButton.dataset.sort;view.page=1;draw();return}
+  const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='collect'){form(rows.find(r=>r.id===activeId),true);return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=localDate().slice(0,7);draw();return}if(d.nav){view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render()}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
+$('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});window.addEventListener('storage',e=>{if(e.key===key&&e.newValue){rows=rankPool(JSON.parse(e.newValue));if(dialog.open)dialog.close();render()}});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});render();
 
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});
