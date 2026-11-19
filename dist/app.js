@@ -61,8 +61,18 @@ function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':
 function inputs(label,items,id,value){return '<span class="selectwrap"><select id="'+id+'" aria-label="'+label+'"><option value="">'+label+'</option>'+items.map(x=>'<option '+(x===value?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>'+icon('down')+'</span>'}
 function displayDate(v){let d=new Date(v);return String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function metric(label,filter,ic,color,bg,group){const list=filter?group.filter(r=>r.state===filter):group;let buckets=Array.from({length:9},(_,i)=>{let d=dayAt(i-8).toDateString();return list.filter(r=>new Date(r.updated).toDateString()===d).length});let max=Math.max(1,...buckets);let bars=buckets.map((v,i)=>{let h=3+29*v/max;return '<rect x="'+(i*8+2)+'" y="'+(35-h)+'" width="5.5" height="'+h+'" rx="1.4" fill="'+color+'" opacity="'+(.32+i*.08)+'"/>'}).join('');let week=list.filter(r=>new Date(r.updated)>=dayAt(-7)).length;return '<button class="metric" data-metric="'+filter+'" aria-pressed="'+!!(filter&&view.status===filter)+'"><span class="mlabel"><span class="micon" style="background:'+bg+';color:'+color+'">'+icon(ic)+'</span>'+label+'</span><strong class="mnum">'+list.length+'</strong><span class="msub">近 7 天更新 '+week+' 条</span><svg class="spark" viewBox="0 0 76 38" aria-label="近九日更新分布"><path d="M0 35.5h75" stroke="'+color+'" opacity=".2"/>'+bars+'</svg></button>'}
-function render(){const group=scope();$('#mainnav').innerHTML=['需求工作台','我的需求','已归档'].map((n,i)=>navbtn(n,icon(['grid','user','archive'][i]))).join('');$('#catnav').innerHTML=cats.map((n,i)=>navbtn(n,'<i class="catdot" style="background:'+catColors[i][3]+'"></i>')).join('');
-$('#pagetitle').textContent=$('#crumb').textContent=view.nav;$('#subtitle').textContent=view.nav==='需求工作台'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
+function render(){const group=scope();$('#mainnav').innerHTML=['需求工作台','实验数据','我的需求','已归档'].map((n,i)=>navbtn(n,icon(['grid','chart','user','archive'][i]))).join('');$('#catnav').innerHTML=cats.map((n,i)=>navbtn(n,'<i class="catdot" style="background:'+catColors[i][3]+'"></i>')).join('');
+$('#pagetitle').textContent=$('#crumb').textContent=view.nav;
+const experimentsOpen=view.nav==='实验数据';
+$('#experiments').hidden=!experimentsOpen;
+$('#request-pool').hidden=experimentsOpen;
+$('#metrics').hidden=experimentsOpen;
+$('#create').hidden=experimentsOpen;
+if(experimentsOpen){
+  $('#subtitle').textContent='按实验追踪主指标、对照组表现和每日观测。';
+  renderExperiments();return;
+}
+$('#subtitle').textContent=view.nav==='需求工作台'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
 $('#metrics').innerHTML=metric('需求总数','','docs','#d68c5c','#faeadd',group)+metric('待评估','待评估','clock','#b69b43','#f9f1d9',group)+metric('进行中','进行中','progress','#8293be','#ebeff9',group)+metric('已完成','已完成','check','#739b77','#e8f2e6',group);
 $('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer);$('#search').value=view.q;draw()}
 function boardCards(data,state){

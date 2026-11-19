@@ -1,0 +1,198 @@
+'use strict';
+
+let selectedExperiment = null;
+let experimentScope = '全部';
+const dailyTimezone = 'Asia/Shanghai';
+function reportToday() {
+  const parts = new Intl.DateTimeFormat('en-CA',{timeZone:dailyTimezone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  return ['year','month','day'].map(type=>parts.find(p=>p.type===type).value).join('-');
+}
+function currentDaily(row) {
+  return (row.dailyMeasurements || []).filter(s=>s.experimentId===row.experimentId &&
+    s.metric===row.primaryMetric && s.unit===(row.unit||'')).sort((a,b)=>b.date.localeCompare(a.date));
+}
+function trackedExperiments() {
+  return rows.filter(r=>!r.archived && (experimentKeys.some(k=>r[k]!==undefined && r[k]!=='') ||
+    ['实验中','待回收','已回收'].includes(r.state) || r.dailyMeasurements?.length))
+    .sort((a,b)=>Number(b.state==='实验中')-Number(a.state==='实验中') || b.updated.localeCompare(a.updated));
+}
+function snapshotKey(s) { return JSON.stringify([s.experimentId,s.metric,s.unit,s.date]); }
+function applyDailyBatch(records, payload, now=new Date().toISOString()) {
+  if (payload?.schemaVersion!==1 || payload.timezone!==dailyTimezone || !Array.isArray(payload.records) || !payload.records.length)
+    throw new Error('请使用版本 1 的日报 JSON，统计时区为 Asia/Shanghai，records 至少包含一条记录。');
+  const lookup = new Map(records.map(r=>[r.id,r]));
+  const changed = new Map(), batchKeys = new Set();
+  let count = 0;
+  for (const [i,entry] of payload.records.entries()) {
+    const fail = message => {throw new Error('第 '+(i+1)+' 条：'+message)};
+    if (!entry || typeof entry!=='object') fail('日报格式有误。');
+    const row=lookup.get(entry.demandId);
+    if (!row || row.archived) fail('关联需求不存在或已归档。');
+    for (const k of ['experimentId','metric','date','source']) {
+      if (typeof entry[k]!=='string' || !entry[k].trim()) fail('缺少 '+k+'。');
+    }
+    if (entry.unit!=null && typeof entry.unit!=='string') fail('unit 应为文本。');
+    const {date,control,treatment}=entry;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date+'T00:00:00Z')) ||
+      new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date) fail('日期无效。');
+    if(!Number.isFinite(control)||!Number.isFinite(treatment)) fail('对照组和实验组必须是有限数值。');
+    const sample={experimentId:entry.experimentId.trim(),metric:entry.metric.trim(),unit:(entry.unit||'').trim(),
+      date,control,treatment,source:entry.source.trim()};
+    const series=row.dailyMeasurements||[];
+    if ((row.experimentId && row.experimentId!==sample.experimentId) || (row.primaryMetric && row.primaryMetric!==sample.metric) ||
+        ((row.unit || series.length) && (row.unit||'')!==sample.unit)) fail('实验编号、主指标或单位与需求不一致。');
+    const key=snapshotKey(sample), batchKey=JSON.stringify([row.id,key]);
+    if (batchKeys.has(batchKey)) fail('同一批次含重复观测，请每个统计日和指标只保留一条。');
+    batchKeys.add(batchKey);
+    const old=series.find(s=>snapshotKey(s)===key);
+    if (old && Object.keys(sample).every(k=>sample[k]===old[k])) continue;
+    const updated={...row,experimentId:sample.experimentId,primaryMetric:sample.metric,unit:sample.unit,
+      dailyMeasurements:[...series.filter(s=>snapshotKey(s)!==key),{...sample,updatedAt:now}],updated:now};
+    lookup.set(row.id,updated);
+    changed.set(row.id,(changed.get(row.id)||0)+1);
+    count++;
+  }
+  const next=records.map(row=>{
+    if (!changed.has(row.id)) return row;
+    return {...lookup.get(row.id),logs:[...row.logs,{at:now,text:'更新 '+changed.get(row.id)+' 条实验日报'}]};
+  });
+  return {next,count};
+}
+
+function commitDaily(payload) {
+  const stored=localStorage.getItem(key);
+  const {next,count}=applyDailyBatch(stored?JSON.parse(stored):rows,payload);
+  if(count && !save(next)) throw new Error('未能保存，请检查浏览器存储空间。');
+  if (!count) rows=next;
+  return count;
+}
+
+function trendChart(series) {
+  if (series.length<2) return '<p class="exp-empty">记录至少两个统计日后可查看趋势。</p>';
+  const end=Date.parse(series[0].date), period=86400000;
+  const samples=series.filter(s=>end-Date.parse(s.date)<30*period).reverse();
+  if (samples.length<2) return '<p class="exp-empty">最近数据日往前 30 天内仅有一条日报。</p>';
+  const vals=samples.flatMap(s=>[s.control,s.treatment]), min=Math.min(...vals), max=Math.max(...vals);
+  const start=Date.parse(samples[0].date);
+  const x=d=>55+(Date.parse(d)-start)/(end-start)*480;
+  const y=v=>max===min?61:108-((v-min)/(max-min))*88;
+  const fmt=v=>Number(v.toPrecision(5)).toLocaleString('zh-CN',{maximumSignificantDigits:5});
+  const tracks=['control','treatment'].map((key,i)=>{
+    const color=i?'#bd6943':'#69816a';
+    let path='';
+    samples.forEach((s,index)=>{
+      const gap=index===0 || Date.parse(s.date)-Date.parse(samples[index-1].date)>period;
+      path+=(gap?'M':'L')+x(s.date)+' '+y(s[key])+' ';
+    });
+    return '<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.2"/>'+samples.map(s=>'<circle cx="'+x(s.date)+'" cy="'+y(s[key])+'" r="3.5" fill="'+color+'"><title>'+s.date+' '+(i?'实验组':'对照组')+' '+s[key]+'</title></circle>').join('');
+  }).join('');
+  return '<svg class="trend-chart" viewBox="0 0 560 142" role="img" aria-label="对照组与实验组逐日趋势，详细数值见下方日报">'+
+    '<path d="M55 20H535M55 64H535M55 108H535" stroke="#e1e5de" fill="none"/>'+
+    '<text x="48" text-anchor="end" y="'+(y(max)+4)+'">'+fmt(max)+'</text>'+(min===max?'':'<text x="48" text-anchor="end" y="111">'+fmt(min)+'</text>')+
+    tracks+'<text x="55" y="133">'+samples[0].date+'</text><text x="535" text-anchor="end" y="133">'+samples.at(-1).date+'</text></svg>';
+}
+
+function datum(value) { return value==='' || value==null?'—':esc(value); }
+function experimentDetail(row) {
+  const series=currentDaily(row), latest=series[0], old=row.dailyMeasurements?.filter(s=>!series.includes(s)) || [];
+  const performance=latest||row;
+  const cell=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
+  return '<section class="pool exp-detail"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2>'+esc(row.title)+'</h2></div><button class="outline" data-id="'+row.id+'">关联需求</button></div>'+
+    '<div class="exp-context"><span>主指标　'+datum(row.primaryMetric)+'</span><span>单位　'+datum(row.unit)+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    '<h3>'+ (latest?'最近日报 · '+latest.date:'需求回收记录')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
+    '<div class="exp-caption"><h3>逐日趋势</h3><span>● 对照组　<span class="test-color">● 实验组</span></span></div>'+trendChart(series)+
+    '<div class="exp-caption"><h3>每日观测</h3><button class="outline" data-daily-add="'+row.id+'">录入日报</button></div>'+
+    (series.length?'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>相对变化</th><th>来源</th></tr></thead><tbody>'+series.map(s=>
+      '<tr><td>'+esc(s.date)+'</td><td>'+s.control+'</td><td>'+s.treatment+'</td><td>'+esc(relativeChange(s))+'</td><td>'+esc(s.source)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="exp-empty">暂无逐日观测，可手工录入或导入平台日报。</p>')+
+    (old.length?'<details><summary>其他实验编号或指标的历史观测（'+old.length+'）</summary>'+old.map(s=>'<p>'+esc([s.date,s.experimentId,s.metric,s.unit,'对照 '+s.control,'实验 '+s.treatment].join(' · '))+'</p>').join('')+'</details>':'')+
+    '<div class="exp-context"><span>护栏　'+datum(row.guardrail)+'</span><span>回收结论　'+datum(row.conclusion)+'</span></div></section>';
+}
+
+function renderExperiments() {
+  const all=trackedExperiments(), running=all.filter(r=>r.state==='实验中'), today=reportToday();
+  const visible=experimentScope==='实验中'?running:all;
+  let selected=visible.find(r=>r.id===selectedExperiment)||visible[0];
+  selectedExperiment=selected?.id??null;
+  const summary=(label,num)=>'<div class="metric"><span class="mlabel">'+label+'</span><b class="mnum">'+num+'</b></div>';
+  $('#experiments').innerHTML='<div class="metrics exp-stats">'+summary('追踪实验',all.length)+summary('实验中',running.length)+summary('今日有日报',all.filter(r=>currentDaily(r).some(s=>s.date===today)).length)+'</div>'+
+    '<section class="pool exp-overview"><div class="poolhead"><h2>实验列表</h2><div class="exp-actions"><button class="outline" id="daily-integration">日级接入</button><button class="primary" id="new-daily">'+icon('plus')+'录入日报</button></div></div>'+
+    '<div class="seg exp-seg">'+['全部','实验中'].map(v=>'<button data-exp-scope="'+v+'" class="'+(v===experimentScope?'active':'')+'">'+v+'</button>').join('')+'</div>'+
+    (visible.length?'<div class="tablewrap"><table><thead><tr><th>实验 / 关联需求</th><th>状态</th><th>主指标</th><th>最新表现¹</th><th>最近统计日</th></tr></thead><tbody>'+
+    visible.map(r=>{const latest=currentDaily(r)[0];return '<tr data-exp-select="'+r.id+'" class="'+(selected?.id===r.id?'exp-selected':'')+'"><td><button class="exp-row" data-exp-select="'+r.id+'"><b>'+esc(r.experimentId||r.title)+'</b><small>AD-'+r.id+' · '+esc(r.title)+'</small></button></td><td>'+pill(r.state,states,stateColors)+'</td><td>'+datum(r.primaryMetric)+'</td><td>'+datum(relativeChange(latest||r))+'</td><td>'+datum(latest?.date)+'</td></tr>'}).join('')+'</tbody></table></div><p class="exp-note">¹ 实验组相对对照组的变化。有日报时取最近统计日，否则取需求回收记录。</p>':'<p class="exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</p>')+'</section>'+
+    (selected?experimentDetail(selected):'');
+}
+
+function dailyForm(id, date=reportToday(), draft={}) {
+  const available=rows.filter(r=>!r.archived).sort(byPoolRank);
+  if(!available.length){toast('请先创建一条需求');return;}
+  const row=available.find(r=>r.id===id)||available[0];
+  const existing=currentDaily(row).find(s=>s.date===date);
+  const input=(label,name,value,type='text',fixed=false,required=true)=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+(type==='number'?'step="any"':'maxlength="500"')+' '+(fixed?'readonly':'')+' '+(required?'required':'')+' value="'+esc(value)+'"></label>';
+  openDialog(dhead('录入实验日报')+'<form id="daily-form"><div class="dbody"><label class="field">关联需求<select name="demandId">'+available.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>'+
+    '<div class="formgrid">'+input('统计日（北京时间）','date',date,'date')+input('实验编号','experimentId',row.experimentId||draft.experimentId,'text',!!row.experimentId)+
+    input('主指标','metric',row.primaryMetric||draft.metric,'text',!!row.primaryMetric)+input('单位','unit',row.unit||draft.unit,'text',!!row.unit||!!row.dailyMeasurements?.length,false)+
+    input('对照组','control',existing?.control,'number')+input('实验组','treatment',existing?.treatment,'number')+'</div>'+
+    input('数据来源','source',existing?.source||'手工录入')+'<p class="muted">'+(existing?'此日期已有日报，保存后将更新该条观测。':'同一实验、指标和统计日保留一条观测。')+'</p><p class="exp-error" role="alert"></p></div>'+
+    '<div class="actions"><button class="outline" type="button" data-close>取消</button><button class="primary" type="submit">保存日报</button></div></form>');
+}
+
+function examplePayload() {
+  const row=rows.find(r=>r.id===selectedExperiment)||rows.find(r=>!r.archived);
+  return {schemaVersion:1,timezone:dailyTimezone,records:[{demandId:row?.id??1001,experimentId:row?.experimentId||'EXP-001',
+    date:reportToday(),metric:row?.primaryMetric||'每千次可售机会收入',unit:row?.unit??'元',control:10,treatment:10.5,source:'外部实验平台'}]};
+}
+function integrationDialog() {
+  openDialog(dhead('日级数据接入')+'<div class="dbody"><h3>导入平台日报</h3><p>上传符合以下格式的 JSON 文件。统计日按北京时间计算，来源填写平台或报表名称。可在一个文件中提交多个实验和日期。</p>'+
+    '<pre class="exp-json">'+esc(JSON.stringify(examplePayload(),null,2))+'</pre><p>通过需求编号、实验编号、指标、单位和统计日匹配观测。重复导入同一数值会跳过；修订数值或来源会更新原记录。整批校验通过后保存。</p>'+
+    '<p class="exp-note">当前支持手工导入。未来的平台同步可复用同一版本格式和写入逻辑。</p><form id="daily-import"><label class="field">日报文件<input type="file" accept=".json,application/json" required name="file"></label>'+
+    '<p class="exp-error" role="alert"></p><div class="exp-actions"><button type="button" class="outline" id="download-daily">下载 JSON 模板</button><button type="submit" class="primary">导入日报</button></div></form></div>');
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-exp-select],[data-exp-scope],[data-experiment-link],[data-daily-add],#new-daily,#daily-integration,#download-daily');
+  if (!b) return;
+  if (b.dataset.expSelect) {selectedExperiment=Number(b.dataset.expSelect);renderExperiments();}
+  if (b.dataset.expScope) {experimentScope=b.dataset.expScope;renderExperiments();}
+  if (b.dataset.experimentLink) {
+    dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';experimentScope='全部';render();
+  }
+  if (b.id==='new-daily'||b.dataset.dailyAdd) dailyForm(Number(b.dataset.dailyAdd)||selectedExperiment);
+  if (b.id==='daily-integration') integrationDialog();
+  if (b.id==='download-daily') {
+    const url=URL.createObjectURL(new Blob([JSON.stringify(examplePayload(),null,2)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download='实验日报模板.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+});
+document.addEventListener('change',e=>{
+  if(e.target.form?.id!=='daily-form'||!['demandId','date'].includes(e.target.name))return;
+  const fields=e.target.form.elements;
+  if(fields.date.value)dailyForm(Number(fields.demandId.value),fields.date.value,
+    e.target.name==='date'?Object.fromEntries(new FormData(e.target.form)):{});
+});
+document.addEventListener('submit',async e=>{
+  const form=e.target;
+  if (!['daily-import','daily-form'].includes(form.id))return;
+  e.preventDefault();
+  const button=form.querySelector('[type=submit]');button.disabled=true;
+  try {
+    const fd=new FormData(form);
+    let payload;
+    if(form.id==='daily-import') {
+      const file=fd.get('file');
+      if(!file?.size)throw new Error('请选择非空 JSON 文件。');
+      try {payload=JSON.parse(await file.text());}catch{throw new Error('文件内容不是有效的 JSON。');}
+    } else {
+      const record=Object.fromEntries(fd.entries());
+      record.demandId=Number(record.demandId);
+      for(const k of ['control','treatment']) {
+        if(!String(record[k]??'').trim())throw new Error('请填写两组数值。');
+        record[k]=Number(record[k]);
+      }
+      payload={schemaVersion:1,timezone:dailyTimezone,records:[record]};
+    }
+    const count=commitDaily(payload);
+    selectedExperiment=payload.records[0].demandId;experimentScope='全部';dialog.close();render();
+    toast(count?'已保存 '+count+' 条实验日报':'数据一致，已跳过重复记录');
+  } catch(err) {
+    form.querySelector('.exp-error').textContent=err.message;button.disabled=false;
+  }
+});

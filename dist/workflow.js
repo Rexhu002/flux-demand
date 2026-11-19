@@ -26,7 +26,12 @@ function exampleSchedule(index, status) {
     experimentId:'DEMO-FREQ-01', primaryMetric:'每千次展示重复曝光数', unit:'次',
     expStart:localDate(dayAt(end + 1)), expEnd:localDate(dayAt(-2)), collected:localDate(dayAt(-1)),
     control:'12', treatment:'10', guardrail:'示例：人均广告收入持平',
-    source:'示例实验记录', conclusion:'示例：重复曝光减少，继续观察收入护栏。'
+    source:'示例实验记录',
+    dailyMeasurements:[-4,-3,-2].map((offset,i)=>({
+      experimentId:'DEMO-FREQ-01', metric:'每千次展示重复曝光数', unit:'次', date:localDate(dayAt(offset)),
+      control:[13,12,12][i], treatment:[12,11,10][i], source:'示例数据', updatedAt:localDate(dayAt(offset))+'T12:00:00+08:00'
+    })),
+    conclusion:'示例：重复曝光减少，继续观察收入护栏。'
   });
   return sample;
 }
@@ -103,6 +108,9 @@ function workflowDetail(r) {
   if (!experimentKeys.some(k=>r[k])) return html+'<p class="muted">尚未填写实验记录。</p>';
   html+='<div class="detailgrid">'+experimentKeys.filter(k=>r[k]!==undefined && r[k]!=='').map(k=>item(fieldLabels[k],r[k])).join('')+
     (relativeChange(r)?item('主指标相对变化',relativeChange(r)):'')+'</div>';
+  const latest = currentDaily(r)[0];
+  if(latest) html+='<div class="result-heading"><p>最近日报 · '+esc(latest.date)+' · 相对变化 '+esc(relativeChange(latest))+'</p>'+
+    (r.archived?'':'<button class="outline" data-experiment-link="'+r.id+'">查看逐日表现</button>')+'</div>';
   return html;
 }
 
