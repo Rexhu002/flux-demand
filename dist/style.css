@@ -88,3 +88,15 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 #active-filters [data-remove-filter=all]{background:transparent;text-decoration:underline}
 #experiment-title,#trend-title{scroll-margin-top:18px}
 @media(max-width:720px){.rev-toolbar{padding:10px}.intro{align-items:flex-start}.exp-heading{flex-wrap:wrap}.rev-stat{min-height:90px}#active-filters{padding-inline:12px}.filterbar #filters{flex-wrap:wrap}.rev-heading .outline{white-space:normal}}
+
+.gantt,.calendar-key{--cal-workday:transparent;--cal-weekend:#eef0ec;--cal-holiday:#ffeadc;--cal-makeup:#e4efdf}
+.calendar-key{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:4px 16px 10px;font-size:13px;color:#535d50}
+.calendar-key .weekend,.calendar-key .holiday,.calendar-key .makeup{padding:2px 6px;border-radius:4px}
+.calendar-key a{color:#814724}
+.calendar-key .holiday,.gticks .holiday{background:var(--cal-holiday);color:#823f1d}
+.calendar-key .makeup,.gticks .makeup{background:var(--cal-makeup);color:#30552c}
+.calendar-key .weekend,.gticks .weekend{background:var(--cal-weekend);color:#525a51}
+.gticks>.gday{align-content:center;line-height:1.25;min-height:40px}
+.gday b{font-weight:600}.gday small{font-size:11px}
+.gticks .gtoday{box-shadow:inset 0 -3px #b45f32}.gticks .drop-day{background:#547447;color:white}
+.gtrack,.schedule-track{background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days))),var(--calendar-shading)}

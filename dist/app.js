@@ -153,8 +153,8 @@ function showDemandFilters(){
 }
 function draw(){closeCell();showDemandFilters();const group=overviewRows(),data=filtered(group);$('#metrics').innerHTML=demandCards(group);$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
 const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);
-if(!data.length){$('#results').innerHTML='<div class="empty">没有符合条件的需求</div>';$('#pager').innerHTML='';return}
 if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').innerHTML='';return}
+if(!data.length){$('#results').innerHTML='<div class="empty">没有符合条件的需求</div>';$('#pager').innerHTML='';return}
 if(view.layout==='board'){
   $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{
     const cards=boardCards(data,state);

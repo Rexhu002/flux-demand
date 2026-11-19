@@ -112,7 +112,8 @@ function previewTimeline(g) {
   g.source.style.gridColumn = clip(start) + ' / ' + (clip(end)+1);
   g.source.classList.toggle('drag-invalid', !!g.error || !g.inside);
   if (!g.inside) return '移回时间轴以放置';
-  return g.error || (start === end ? start : start+' 至 '+end);
+  const endpoint=date=>date+'（'+chinaCalendarDay(date).label+'）';
+  return g.error || (start === end ? endpoint(start) : endpoint(start)+' 至 '+endpoint(end));
 }
 
 function previewBacklog(g) {
@@ -131,7 +132,7 @@ function previewBacklog(g) {
   g.selectedTick = ticks[index];
   g.selectedTick.classList.add('drop-day');
   g.lane.style.setProperty('--drop-index', index);
-  return '研发排期 · '+g.date;
+  return '研发排期 · '+g.date+' · '+chinaCalendarDay(g.date).label;
 }
 
 function preview(g) {
