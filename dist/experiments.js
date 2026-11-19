@@ -86,10 +86,13 @@ function trendChart(series) {
     });
     return '<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.2"/>'+samples.map(s=>'<circle cx="'+x(s.date)+'" cy="'+y(s[key])+'" r="3.5" fill="'+color+'"><title>'+s.date+' '+(i?'实验组':'对照组')+' '+s[key]+'</title></circle>').join('');
   }).join('');
-  return '<svg class="trend-chart" viewBox="0 0 560 142" role="img" aria-label="对照组与实验组逐日趋势，详细数值见下方日报">'+
+  const bands=chartInspectionBands(samples.map(s=>({
+    x:x(s.date),text:[s.date,'对照组　'+s.control+' '+s.unit,'实验组　'+s.treatment+' '+s.unit,'相对变化　'+relativeChange(s)].join('\n')
+  })),55,535,18,112);
+  return '<svg class="trend-chart" viewBox="0 0 560 142" role="group" aria-label="对照组与实验组逐日趋势，详细数值见下方日报">'+
     '<path d="M55 20H535M55 64H535M55 108H535" stroke="#e1e5de" fill="none"/>'+
     '<text x="48" text-anchor="end" y="'+(y(max)+4)+'">'+fmt(max)+'</text>'+(min===max?'':'<text x="48" text-anchor="end" y="111">'+fmt(min)+'</text>')+
-    tracks+'<text x="55" y="133">'+samples[0].date+'</text><text x="535" text-anchor="end" y="133">'+samples.at(-1).date+'</text></svg>';
+    tracks+bands+'<text x="55" y="133">'+samples[0].date+'</text><text x="535" text-anchor="end" y="133">'+samples.at(-1).date+'</text></svg>';
 }
 
 function datum(value) { return value==='' || value==null?'—':esc(value); }

@@ -97,9 +97,14 @@ function revenueChart(points,key) {
     path+=(i===0||points[i-1].total?.[key]==null?'M':'L')+x(i)+' '+y(v)+' ';
     dots+='<circle cx="'+x(i)+'" cy="'+y(v)+'" r="'+(points.length>10?2.5:4)+'"><title>'+p.date+' · '+esc(metric.label)+' '+displayBusiness(key,v)+metric.unit+'</title></circle>';
   });
+  const bands=chartInspectionBands(points.map((p,i)=>{
+    const value=p.total?.[key];
+    const reading=value==null?(p.total?'暂无有效分母':'暂无日报'):displayBusiness(key,value)+' '+metric.unit;
+    return {x:x(i),text:p.date+'\n'+metric.label+'　'+reading};
+  }),76,676,30,160);
   const idx=[...new Set([0,Math.floor((points.length-1)/2),points.length-1])];
-  return '<svg class="rev-chart" viewBox="0 0 715 195" role="img" aria-label="'+metric.label+'逐日趋势"><text x="76" y="16">'+metric.unit+'</text>'+ticks+
-    '<path d="'+path+'" fill="none" stroke="#bb6741" stroke-width="3" stroke-linejoin="round"/><g fill="#bb6741" stroke="white" stroke-width="1.3">'+dots+'</g>'+
+  return '<svg class="rev-chart" viewBox="0 0 715 195" role="group" aria-label="'+metric.label+'逐日趋势"><text x="76" y="16">'+metric.unit+'</text>'+ticks+
+    '<path d="'+path+'" fill="none" stroke="#bb6741" stroke-width="3" stroke-linejoin="round"/><g fill="#bb6741" stroke="white" stroke-width="1.3">'+dots+'</g>'+bands+
     idx.map(i=>'<text x="'+x(i)+'" y="184" text-anchor="middle">'+points[i].date.slice(5)+'</text>').join('')+'</svg>';
 }
 let analysisInput=null;
@@ -172,9 +177,9 @@ function renderRevenue() {
   const breakdown=[...grouped].map(([scene,data])=>({scene,...totals(data)})).sort((a,b)=>b.revenue-a.revenue);
   const rows=breakdown.map(r=>'<tr><td>'+esc(r.scene)+'</td><td>¥'+displayBusiness('revenue',r.revenue)+'</td><td>'+ (current.total.revenue?(r.revenue/current.total.revenue*100).toFixed(1)+'%':'—')+'</td><td>'+displayBusiness('impressions',r.impressions)+'</td><td>'+displayBusiness('fillRate',r.fillRate)+(r.fillRate==null?'':'%')+'</td><td>'+displayBusiness('ecpm',r.ecpm)+'</td></tr>').join('');
   $('#revenue-monitor').classList.toggle('expanded',revenueView.expanded);
-  $('#revenue-monitor').innerHTML=(revenueView.expanded?'<h1 class="rev-screen-title">经营监控</h1>':'')+'<div class="rev-toolbar"><div class="rev-source"><b>'+(demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
+  $('#revenue-monitor').innerHTML=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<div class="rev-toolbar"><div class="rev-source"><b>'+(demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
     '<div class="seg">'+[1,7,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
-    inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" value="'+end+'"></label><button id="rev-import" class="outline">'+icon('download')+'导入日报</button><button id="rev-expand" class="outline">'+(revenueView.expanded?'退出大屏':'大屏模式')+'</button></div></div>'+
+    inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" value="'+end+'"></label><button id="rev-import" class="outline">'+icon('download')+'导入日报</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
     '<div class="rev-stats">'+stats+'</div><div class="rev-charts"><section class="pool rev-trend"><div class="rev-heading"><h2>'+metric.label+'趋势</h2><span>'+current.start+' 至 '+end+'</span><button class="outline" id="analyze-metric" '+(hasData?'':'disabled')+'>诊断分析</button></div>'+revenueChart(current.daily,key)+
     '<p class="rev-caption">已覆盖 '+current.days+' / '+span+' 个统计日 · 北京时间</p></section><section class="pool rev-funnel"><div class="rev-heading"><h2>流量变现漏斗</h2></div>'+funnel+
     '<p class="rev-caption"><button class="outline" data-rev-metric="opportunityRevenue" aria-pressed="'+(key==='opportunityRevenue')+'">每千次可售机会收入　'+(current.total.opportunityRevenue==null?'—':'¥'+displayBusiness('opportunityRevenue',current.total.opportunityRevenue))+'</button></p></section></div>'+
