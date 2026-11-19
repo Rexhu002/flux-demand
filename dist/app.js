@@ -20,9 +20,25 @@ close:'<path d="m6 6 12 12M18 6 6 18"/>',menu:'<path d="M3 6h18M3 12h18M3 18h18"
 };
 function icon(n){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[n]||'')+'</svg>'}
 document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));
-const cats=['流量策略','竞价变现','广告体验','数据度量'],legacyStates=['待评估','已排期','进行中','已完成'],states=['待评估','已排期','进行中','实验中','待回收','已回收','已完成'],prs=['P0 紧急','P1 高','P2 中','P3 低'];
+const cats=['流量策略','竞价变现','广告体验','数据度量'],states=['产品方案设计','技术/设计方案产出','待排期','开发中','实验中','已结束','暂停'],prs=['P0 紧急','P1 高','P2 中','P3 低'];
+const initialStates=['产品方案设计','待排期','开发中','已结束'];
+const priorStates=new Map([
+  ['待评估','产品方案设计'],['已排期','待排期'],['进行中','开发中'],
+  ['待回收','实验中'],['已回收','已结束'],['已完成','已结束']
+]);
+function readDemands(stored){
+  return JSON.parse(stored).map(row=>{
+    const state=priorStates.get(row.state), boardState=priorStates.get(row.boardState);
+    if(!state && !boardState)return row;
+    const next={...row};
+    if(state)next.state=state;
+    if(boardState)next.boardState=boardState;
+    if(row.state==='已回收')next.trackedExperiment=true;
+    return next;
+  });
+}
 const catColors=[['#e5eee1','#5b8052','sliders','#9dbb8b'],['#fff0e1','#b47742','bid','#eaa672'],['#ede9f7','#8a72ad','target','#b4a0d4'],['#e6edf7','#6783a9','chart','#8aa9ce']];
-const stateColors=[['#fff2d7','#9a7018'],['#edeafa','#79639b'],['#e8effa','#5978a6'],['#e9e6fa','#78629b'],['#f9eddc','#936739'],['#deeee8','#35735f'],['#e4f1e4','#48794b']],prColors=[['#fbe6df','#ab5337'],['#fff0df','#a36c2a'],['#f1f2ea','#666f54'],['#f0f1f1','#717b78']];
+const stateColors=[['#fff2d7','#9a7018'],['#edeafa','#79639b'],['#f9eddc','#936739'],['#e8effa','#5978a6'],['#deeee8','#35735f'],['#e4f1e4','#48794b'],['#ececec','#585858']],prColors=[['#fbe6df','#ab5337'],['#fff0df','#a36c2a'],['#f1f2ea','#666f54'],['#f0f1f1','#717b78']];
 const names=['林可','陈昊','周宁','沈悦','许言'],av=[['#f4dfc8','#815d3d'],['#e2ecdb','#58764f'],['#e4e5f2','#67678e'],['#f3dfde','#94645e'],['#dcebef','#4b7481']];
 const seeds=[
 ['信息流广告动态频控优化',0,1,2,0,'按用户活跃度调整信息流广告间隔，观察人均收入和次日留存。'],
@@ -39,11 +55,11 @@ const seeds=[
 ['跨场景频控统一',0,1,2,4],['长尾广告位售出率优化',1,2,0,1],['广告跳过按钮体验评估',2,3,3,3],['分市场收入日报校验',3,3,3,2]];
 const key='flowdesk-demand-v1',day=86400000;
 function dayAt(n){let d=new Date();d.setDate(d.getDate()+n);return d}
-function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:legacyStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+legacyStates[s]}]}})}
+function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:initialStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+initialStates[s]}]}})}
 let rows;
 try {
   const stored=localStorage.getItem(key);
-  rows=rankPool(stored?JSON.parse(stored):seed());
+  rows=rankPool(stored?readDemands(stored):seed());
   const normalized=JSON.stringify(rows);
   if(stored!==normalized) {
     try { localStorage.setItem(key,normalized); } catch { /* Preserve loaded records if storage is full. */ }
@@ -91,7 +107,7 @@ if(experimentsOpen){
   renderExperiments();return;
 }
 $('#subtitle').textContent=view.nav==='需求工作台'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
-$('#metrics').innerHTML=metric('需求总数','','docs','#d68c5c','#faeadd',group)+metric('待评估','待评估','clock','#b69b43','#f9f1d9',group)+metric('进行中','进行中','progress','#8293be','#ebeff9',group)+metric('已完成','已完成','check','#739b77','#e8f2e6',group);
+$('#metrics').innerHTML=metric('需求总数','','docs','#d68c5c','#faeadd',group)+metric('待排期','待排期','clock','#b69b43','#f9f1d9',group)+metric('开发中','开发中','progress','#8293be','#ebeff9',group)+metric('已结束','已结束','check','#739b77','#e8f2e6',group);
 $('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer);$('#search').value=view.q;draw()}
 function boardCards(data,state){
   return data.filter(r=>r.state===state).sort((a,b)=>{
@@ -182,6 +198,6 @@ document.addEventListener('click',e=>{
   const sortButton=e.target.closest('[data-sort]');
   if(sortButton){view.order=sortButton.dataset.sort;view.page=1;draw();return}
   const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='collect'){form(rows.find(r=>r.id===activeId),true);return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=localDate().slice(0,7);draw();return}if(d.nav){view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render()}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
-$('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});window.addEventListener('storage',e=>{if(e.key===key&&e.newValue){rows=rankPool(JSON.parse(e.newValue));if(dialog.open)dialog.close();render()}});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});render();
+$('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});window.addEventListener('storage',e=>{if(e.key===key&&e.newValue){rows=rankPool(readDemands(e.newValue));if(dialog.open)dialog.close();render()}});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});render();
 
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});

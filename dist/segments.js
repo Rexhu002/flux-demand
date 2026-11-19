@@ -62,7 +62,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('submit',e=>{
   const f=e.target;if(f.id!=='sid-form')return;e.preventDefault();
   try{
-    const stored=localStorage.getItem(key),records=stored?JSON.parse(stored):rows;
+    const stored=localStorage.getItem(key),records=stored?readDemands(stored):rows;
     const row=records.find(r=>r.id===Number(f.dataset.row));
     if(!row||row.archived||runNumber(row)!==Number(f.dataset.run))throw new Error('流量组已变化，请重新打开设置。');
     const fd=new FormData(f),sid=String(fd.get('sid')||'').trim();

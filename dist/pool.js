@@ -64,7 +64,7 @@ function poolTable(data) {
 function quickSave(id,field,raw,previous) {
   const value = String(raw).trim();
   const stored = localStorage.getItem(key);
-  const current = stored ? rankPool(JSON.parse(stored)) : rows;
+  const current = stored ? rankPool(readDemands(stored)) : rows;
   const row = current.find(r=>r.id===id);
   if (!row || String(row[field])!==String(previous)) {
     rows=current; render(); toast('该字段已更新，请核对后再编辑'); return;

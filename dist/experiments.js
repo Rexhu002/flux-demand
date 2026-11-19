@@ -38,7 +38,7 @@ function completeDaily(row){
 }
 function trackedExperiments() {
   return rows.filter(r=>!r.archived && (experimentKeys.some(k=>r[k]!==undefined && r[k]!=='') ||
-    ['实验中','待回收','已回收'].includes(r.state) || r.dailyMeasurements?.length))
+    r.state==='实验中' || r.trackedExperiment || r.segmentHistory?.length || r.dailyMeasurements?.length))
     .sort((a,b)=>Number(b.state==='实验中')-Number(a.state==='实验中') || b.updated.localeCompare(a.updated));
 }
 function snapshotKey(s) { return JSON.stringify([s.experimentId,s.metric,s.unit,s.date]); }
@@ -89,7 +89,7 @@ function applyDailyBatch(records, payload, now=new Date().toISOString()) {
 
 function commitDaily(payload) {
   const stored=localStorage.getItem(key);
-  const {next,count}=applyDailyBatch(stored?JSON.parse(stored):rows,payload);
+  const {next,count}=applyDailyBatch(stored?readDemands(stored):rows,payload);
   if(count && !save(next)) throw new Error('未能保存，请检查浏览器存储空间。');
   if (!count) rows=next;
   return count;

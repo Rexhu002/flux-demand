@@ -89,7 +89,7 @@ document.addEventListener('submit',event=>{
   const id=Number(form.dataset.row);
   const before=rows.find(r=>r.id===id);
   const source=localStorage.getItem(key);
-  const records=source?JSON.parse(source):rows;
+  const records=source?readDemands(source):rows;
   const row=records.find(r=>r.id===id);
   if(!before||!row||row.archived||(form.dataset.run && Number(form.dataset.run)!==runNumber(row))||!didSeriesMatches(didSeries(row),didSeries(before))){
     form.querySelector('.exp-error').textContent='实验信息已更新，请重新打开设置。';return;

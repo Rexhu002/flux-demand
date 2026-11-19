@@ -199,7 +199,7 @@ function finishDrag(commit) {
   // Compare against the stored version before applying the gesture to a record.
   const stored = localStorage.getItem(key);
   if (!stored) return;
-  const latest = JSON.parse(stored);
+  const latest = readDemands(stored);
   const row = latest.find(r => r.id === g.row.id);
   if (!row || JSON.stringify(row)!==JSON.stringify(g.row)) {
     rows=latest; render(); toast('需求已更新，请重新拖动'); return;
@@ -209,10 +209,6 @@ function finishDrag(commit) {
     if (!g.date) return;
     patch={planStart:g.date,planEnd:g.date};
     log='拖拽创建研发排期：'+g.date;
-    if (row.state==='待评估') {
-      patch.state='已排期';
-      log+='，状态由「待评估」调整为「已排期」';
-    }
     message='已安排研发：'+g.date;
   } else if (g.board) {
     if (!column) return;
