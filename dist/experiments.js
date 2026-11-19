@@ -11,6 +11,31 @@ function currentDaily(row) {
   return (row.dailyMeasurements || []).filter(s=>s.experimentId===row.experimentId &&
     s.metric===row.primaryMetric && s.unit===(row.unit||'')).sort((a,b)=>b.date.localeCompare(a.date));
 }
+function experimentCalendar(row,identity=didSeries(row),today=reportToday()) {
+  const window=(row.didWindows||[]).find(w=>didSeriesMatches(w,identity));
+  const launch=row.launchDate||window?.intervention||row.expStart;
+  const excluded=new Map();
+  if(launch)excluded.set(launch,'上线日');
+  if(window && window.intervention!==launch)excluded.set(window.intervention,'干预日');
+  const switchIn=row.sidStart||row.start, switchOut=row.closed;
+  if(switchIn)excluded.set(switchIn,'SID 切换日');
+  if(switchOut)excluded.set(switchOut,'SID 切换日');
+  return {launch,excluded,first:switchIn?revDay(switchIn,1):'',last:revDay(switchOut && switchOut<today?switchOut:today,-1),today};
+}
+function savedBeforeDayEnd(sample) {
+  return Date.parse(sample.updatedAt)<Date.parse(sample.date+'T00:00:00+08:00')+86400000;
+}
+function exclusionReason(cal,sample) {
+  if(cal.excluded.has(sample.date))return cal.excluded.get(sample.date);
+  if(sample.date>=cal.today)return '自然日尚未结束';
+  if(sample.date<cal.first || sample.date>cal.last)return '段外日期';
+  if(savedBeforeDayEnd(sample))return '待补录完整日报';
+  return '';
+}
+function completeDaily(row){
+  const cal=experimentCalendar(row);
+  return currentDaily(row).filter(s=>!exclusionReason(cal,s));
+}
 function trackedExperiments() {
   return rows.filter(r=>!r.archived && (experimentKeys.some(k=>r[k]!==undefined && r[k]!=='') ||
     ['实验中','待回收','已回收'].includes(r.state) || r.dailyMeasurements?.length))
@@ -46,7 +71,8 @@ function applyDailyBatch(records, payload, now=new Date().toISOString()) {
     if (batchKeys.has(batchKey)) fail('同一批次含重复观测，请每个统计日和指标只保留一条。');
     batchKeys.add(batchKey);
     const old=series.find(s=>snapshotKey(s)===key);
-    if (old && Object.keys(sample).every(k=>sample[k]===old[k])) continue;
+    const finalizing=old && savedBeforeDayEnd(old) && !savedBeforeDayEnd({...sample,updatedAt:now});
+    if (old && !finalizing && Object.keys(sample).every(k=>sample[k]===old[k])) continue;
     const updated={...row,experimentId:sample.experimentId,primaryMetric:sample.metric,unit:sample.unit,
       dailyMeasurements:[...series.filter(s=>snapshotKey(s)!==key),{...sample,updatedAt:now}],updated:now};
     if(old)updated.dailyRevisions=[...(row.dailyRevisions||[]),{...old,supersededAt:now}];
@@ -101,36 +127,38 @@ function datum(value) { return value==='' || value==null?'—':esc(value); }
 function experimentDetail(active) {
   const stage=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
   const row=stage.closed?{id:active.id,title:active.title,...stage}:active;
-  const series=currentDaily(row), latest=series[0], old=row.dailyMeasurements?.filter(s=>!series.includes(s)) || [];
-  const performance=latest||row;
+  const raw=currentDaily(row), calendar=experimentCalendar(row), series=raw.filter(s=>!exclusionReason(calendar,s));
+  const latest=series[0], old=row.dailyMeasurements?.filter(s=>!raw.includes(s)) || [];
+  const performance=latest||{};
   const cell=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
   return '<section class="pool exp-detail"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2>'+esc(row.title)+'</h2></div><button class="outline" data-id="'+row.id+'">关联需求</button></div>'+
-    segmentControls(active,stage)+'<div class="exp-context"><span>主指标　'+datum(row.primaryMetric)+'</span><span>单位　'+datum(row.unit)+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
-    '<h3>'+ (latest?'最近日报 · '+latest.date:'需求回收记录')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
-    '<div class="exp-caption"><h3>逐日趋势</h3><span>● 对照组　<span class="test-color">● 实验组</span></span></div>'+trendChart(series)+didPanel(row,!!stage.closed)+
+    segmentControls(active,stage)+'<div class="exp-context"><span>主指标　'+datum(row.primaryMetric)+'</span><span>单位　'+datum(row.unit)+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    '<h3>'+ (latest?'最近日报 · '+latest.date:'暂无完整日报')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
+    '<div class="exp-caption"><h3>逐日趋势 · 完整自然日</h3><span>● 对照组　<span class="test-color">● 实验组</span></span></div>'+trendChart(series)+didPanel(row,!!stage.closed)+
     '<div class="exp-caption"><h3>每日观测</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
-    (series.length?'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>相对变化</th><th>来源</th></tr></thead><tbody>'+series.map(s=>
-      '<tr><td>'+esc(s.date)+'</td><td>'+s.control+'</td><td>'+s.treatment+'</td><td>'+esc(relativeChange(s))+'</td><td>'+esc(s.source)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="exp-empty">暂无逐日观测，可手工录入或导入平台日报。</p>')+
+    '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
+    (raw.length?'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>相对变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+raw.map(s=>
+      '<tr><td>'+esc(s.date)+'</td><td>'+s.control+'</td><td>'+s.treatment+'</td><td>'+(exclusionReason(calendar,s)?'—':esc(relativeChange(s)))+'</td><td>'+esc(s.source)+'</td><td>'+esc(exclusionReason(calendar,s)||'计入统计')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="exp-empty">暂无逐日观测，可手工录入或导入平台日报。</p>')+
     (old.length?'<details><summary>其他实验编号或指标的历史观测（'+old.length+'）</summary>'+old.map(s=>'<p>'+esc([s.date,s.experimentId,s.metric,s.unit,'对照 '+s.control,'实验 '+s.treatment].join(' · '))+'</p>').join('')+'</details>':'')+
     (row.dailyRevisions?.length?'<details><summary>日报修订前的原始值（'+row.dailyRevisions.length+'）</summary>'+row.dailyRevisions.map(s=>'<p>'+esc([s.date,s.metric,'对照 '+s.control,'实验 '+s.treatment,s.unit,s.source,'修订于 '+s.supersededAt].join(' · '))+'</p>').join('')+'</details>':'')+
     '<div class="exp-context"><span>护栏　'+datum(row.guardrail)+'</span><span>回收结论　'+datum(row.conclusion)+'</span></div></section>';
 }
 
 function renderExperiments() {
-  const all=trackedExperiments(), running=all.filter(r=>r.state==='实验中'), today=reportToday();
+  const all=trackedExperiments(), running=all.filter(r=>r.state==='实验中'), yesterday=revDay(reportToday(),-1);
   const visible=experimentScope==='实验中'?running:all;
   let selected=visible.find(r=>r.id===selectedExperiment)||visible[0];
   selectedExperiment=selected?.id??null;
   const summary=(label,num)=>'<div class="metric"><span class="mlabel">'+label+'</span><b class="mnum">'+num+'</b></div>';
-  $('#experiments').innerHTML='<div class="metrics exp-stats">'+summary('追踪实验',all.length)+summary('实验中',running.length)+summary('今日有日报',all.filter(r=>currentDaily(r).some(s=>s.date===today)).length)+'</div>'+
+  $('#experiments').innerHTML='<div class="metrics exp-stats">'+summary('追踪实验',all.length)+summary('实验中',running.length)+summary('昨日有完整日报',all.filter(r=>completeDaily(r).some(s=>s.date===yesterday)).length)+'</div>'+
     '<section class="pool exp-overview"><div class="poolhead"><h2>实验列表</h2><div class="exp-actions"><button class="outline" id="daily-integration">日级接入</button><button class="primary" id="new-daily">'+icon('plus')+'录入日报</button></div></div>'+
     '<div class="seg exp-seg">'+['全部','实验中'].map(v=>'<button data-exp-scope="'+v+'" class="'+(v===experimentScope?'active':'')+'">'+v+'</button>').join('')+'</div>'+
     (visible.length?'<div class="tablewrap"><table><thead><tr><th>实验 / 关联需求</th><th>状态</th><th>主指标</th><th>最新表现¹</th><th>最近统计日</th></tr></thead><tbody>'+
-    visible.map(r=>{const latest=currentDaily(r)[0];return '<tr data-exp-select="'+r.id+'" class="'+(selected?.id===r.id?'exp-selected':'')+'"><td><button class="exp-row" data-exp-select="'+r.id+'"><b>'+esc(r.experimentId||r.title)+'</b><small>AD-'+r.id+' · '+esc(r.title)+(r.sid?' · '+esc(segmentLabel(activeSegment(r))):'')+'</small></button></td><td>'+pill(r.state,states,stateColors)+'</td><td>'+datum(r.primaryMetric)+'</td><td>'+datum(relativeChange(latest||r))+'</td><td>'+datum(latest?.date)+'</td></tr>'}).join('')+'</tbody></table></div><p class="exp-note">¹ 实验组相对对照组的变化。有日报时取最近统计日，否则取需求回收记录。</p>':'<p class="exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</p>')+'</section>'+
+    visible.map(r=>{const latest=completeDaily(r)[0];return '<tr data-exp-select="'+r.id+'" class="'+(selected?.id===r.id?'exp-selected':'')+'"><td><button class="exp-row" data-exp-select="'+r.id+'"><b>'+esc(r.experimentId||r.title)+'</b><small>AD-'+r.id+' · '+esc(r.title)+(r.sid?' · '+esc(segmentLabel(activeSegment(r))):'')+'</small></button></td><td>'+pill(r.state,states,stateColors)+'</td><td>'+datum(r.primaryMetric)+'</td><td>'+datum(relativeChange(latest||{}))+'</td><td>'+datum(latest?.date)+'</td></tr>'}).join('')+'</tbody></table></div><p class="exp-note">¹ 实验组相对对照组的变化。取最近一个可计入统计的完整自然日。</p>':'<p class="exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</p>')+'</section>'+
     (selected?experimentDetail(selected):'');
 }
 
-function dailyForm(id, date=reportToday(), draft={}) {
+function dailyForm(id, date=revDay(reportToday(),-1), draft={}) {
   const available=rows.filter(r=>!r.archived).sort(byPoolRank);
   if(!available.length){toast('请先创建一条需求');return;}
   const row=available.find(r=>r.id===id)||available[0];
@@ -140,14 +168,14 @@ function dailyForm(id, date=reportToday(), draft={}) {
     '<div class="formgrid">'+input('统计日（北京时间）','date',date,'date')+input('实验编号','experimentId',row.experimentId||draft.experimentId,'text',!!row.experimentId)+
     input('主指标','metric',row.primaryMetric||draft.metric,'text',!!row.primaryMetric)+input('单位','unit',row.unit||draft.unit,'text',!!row.unit||!!row.dailyMeasurements?.length,false)+
     input('对照组','control',existing?.control,'number')+input('实验组','treatment',existing?.treatment,'number')+'</div>'+
-    input('数据来源','source',existing?.source||'手工录入')+'<p class="muted">'+(existing?'此日期已有日报，保存后将更新该条观测。':'同一实验、指标和统计日保留一条观测。')+'</p><p class="exp-error" role="alert"></p></div>'+
+    input('数据来源','source',existing?.source||'手工录入')+'<p class="muted">'+(existing?'此日期已有日报，保存后将更新该条观测。':'同日早于北京时间 24:00 录入的数据为快照，可在次日更新为完整日报。')+'</p><p class="exp-error" role="alert"></p></div>'+
     '<div class="actions"><button class="outline" type="button" data-close>取消</button><button class="primary" type="submit">保存日报</button></div></form>');
 }
 
 function examplePayload() {
   const row=rows.find(r=>r.id===selectedExperiment)||rows.find(r=>!r.archived);
   return {schemaVersion:1,timezone:dailyTimezone,records:[{demandId:row?.id??1001,...(row?.sid?{sid:row.sid,segment:runNumber(row)}:{}),experimentId:row?.experimentId||'EXP-001',
-    date:reportToday(),metric:row?.primaryMetric||'每千次可售机会收入',unit:row?.unit??'元',control:10,treatment:10.5,source:'外部实验平台'}]};
+    date:revDay(reportToday(),-1),metric:row?.primaryMetric||'每千次可售机会收入',unit:row?.unit??'元',control:10,treatment:10.5,source:'外部实验平台'}]};
 }
 function integrationDialog() {
   openDialog(dhead('日级数据接入')+'<div class="dbody"><h3>导入平台日报</h3><p>上传符合以下格式的 JSON 文件。统计日按北京时间计算，来源填写平台或报表名称。可在一个文件中提交多个实验和日期。</p>'+

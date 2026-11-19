@@ -33,6 +33,7 @@ function reportDemandActivity(records,period){
 
 function reportExperiments(records,period){
   const observations=[],recoveries=[],differences=[];
+  const today=reportToday();
   const inside=date=>date>=period.start&&date<=period.through;
   for(const active of records){
     for(const stage of allSegments(active)){
@@ -41,10 +42,12 @@ function reportExperiments(records,period){
       const r={...stage,id:active.id,title:active.title};
       const prefix=(stage.sid || active.segmentHistory?.length)?segmentLabel(stage)+'｜':'';
       const cutoff=stage.closed && stage.closed<period.through?stage.closed:period.through;
-      const groups=new Map();
+      const groups=new Map(), calendars=new Map();
       for(const sample of r.dailyMeasurements||[]){
         if(!inside(sample.date))continue;
         const groupKey=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
+        if(!calendars.has(groupKey))calendars.set(groupKey,experimentCalendar(r,sample,today));
+        if(exclusionReason(calendars.get(groupKey),sample))continue;
         let group=groups.get(groupKey);
         if(!group){group={days:new Set(),last:sample};groups.set(groupKey,group)}
         group.days.add(sample.date);
@@ -88,10 +91,10 @@ function createWorkReport(period,source,records) {
   sections.push({heading:'经营表现',lines:businessLines});
   sections.push({heading:'需求进展',lines:demands.count?['本期 '+demands.count+' 条需求有变更，共 '+demands.changes+' 条记录。',...demands.lines]:['本期暂无需求变更记录。']});
   const expLines=[...experiments.observations,...experiments.recoveries];
-  sections.push({heading:'实验观测与回收',lines:expLines.length?expLines:['本期暂无实验观测或回收记录。']});
+  sections.push({heading:'实验观测与回收',lines:expLines.length?expLines:['本期暂无完整自然日实验观测或回收记录。']});
   if(experiments.differences.length)sections.push({heading:'实验双重差分（DID）',lines:[...experiments.differences,'计算口径：按配对观测日等权计算两组前后变化之差。因果解读依赖平行趋势假设。']});
   const title='媒体商业化'+period.title+' · '+period.start+(period.weekly?' 至 '+period.end:'');
-  const note='统计时区：北京时间'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
+  const note='统计时区：北京时间。实验统计仅含完整自然日，上线、干预和 SID 切换当天仅留档。'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
   return {title,note,sections};
 }
 

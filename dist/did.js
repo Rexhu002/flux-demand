@@ -13,15 +13,20 @@ function validDidWindow(w) {
 }
 function didEstimate(row,w,through) {
   const pre={count:0,control:0,treatment:0},post={count:0,control:0,treatment:0};
+  const calendar=experimentCalendar(row,w);
+  if(!calendar.excluded.has(w.intervention))calendar.excluded.set(w.intervention,'干预日');
+  through=through<calendar.last?through:calendar.last;
   for(const s of row.dailyMeasurements||[]) {
-    if(!didSeriesMatches(w,s) || s.date<w.start || s.date>w.end || s.date>through ||
+    if(exclusionReason(calendar,s) || !didSeriesMatches(w,s) || s.date<w.start || s.date>w.end || s.date>through ||
       !Number.isFinite(s.control)||!Number.isFinite(s.treatment))continue;
     const phase=s.date<w.intervention?pre:post;
     phase.count++;phase.control+=s.control;phase.treatment+=s.treatment;
   }
   for(const [phase,start,end] of [[pre,w.start,revDay(w.intervention,-1)],[post,w.intervention,w.end]]) {
     const cutoff=end>through?through:end;
-    phase.expected=Math.max(0,1+(Date.parse(cutoff)-Date.parse(start))/86400000);
+    const first=start<calendar.first?calendar.first:start;
+    const skipped=[...calendar.excluded.keys()].filter(date=>date>=first && date<=cutoff).length;
+    phase.expected=Math.max(0,1+(Date.parse(cutoff)-Date.parse(first))/86400000-skipped);
     for(const group of ['control','treatment'])phase[group]=phase.count?phase[group]/phase.count:null;
   }
   const effect=pre.count&&post.count?(post.treatment-pre.treatment)-(post.control-pre.control):null;
@@ -38,9 +43,12 @@ function didMissing(estimate) {
   if(!estimate.post.count)missing.push('干预后');
   return '缺少'+missing.join('和')+'两组同日观测。';
 }
+function didPostPeriod(w) {
+  return w.intervention===w.end?'窗口内无干预后完整日':revDay(w.intervention,1)+' 至 '+w.end;
+}
 function didReportLine(row,w,through) {
   const d=didEstimate(row,w,through);
-  const periods='干预前 '+w.start+' 至 '+revDay(w.intervention,-1)+'，干预后 '+w.intervention+' 至 '+w.end+'；统计截至 '+d.through+'。';
+  const periods='干预前 '+w.start+' 至 '+revDay(w.intervention,-1)+'，干预后 '+didPostPeriod(w)+'；统计截至 '+d.through+'。';
   const coverage=' 前后期有效天数分别为 '+d.pre.count+'/'+d.pre.expected+'、'+d.post.count+'/'+d.post.expected+'。';
   const means=p=>'对照 '+didFormat(p.control,w.unit)+'、实验 '+didFormat(p.treatment,w.unit);
   const outcome=d.effect==null?didMissing(d):'DID 估计值 '+didFormat(d.effect,w.unit,true)+'。干预前均值：'+means(d.pre)+'；干预后均值：'+means(d.post)+'。';
@@ -56,7 +64,7 @@ function didPanel(row,readOnly=false) {
     const delta=d.effect===null?null:d.post[field]-d.pre[field];
     return '<tr><td>'+label+'</td><td>'+esc(didFormat(d.pre[field],w.unit))+'</td><td>'+esc(didFormat(d.post[field],w.unit))+'</td><td>'+esc(didFormat(delta,w.unit,true))+'</td></tr>';
   };
-  return head+'<p class="exp-context">基线期 '+w.start+' 至 '+revDay(w.intervention,-1)+' · 干预期 '+w.intervention+' 至 '+w.end+'</p>'+
+  return head+'<p class="exp-context">基线期 '+w.start+' 至 '+revDay(w.intervention,-1)+' · 干预后 '+didPostPeriod(w)+'</p>'+
     '<div class="analysis-table"><table><thead><tr><th>分组</th><th>干预前均值</th><th>干预后均值</th><th>变化量</th></tr></thead><tbody>'+line('实验组','treatment')+line('对照组','control')+'</tbody></table></div>'+
     '<p class="did-result"><b>'+esc(d.effect===null?didMissing(d):'DID 估计值　'+didFormat(d.effect,w.unit,true))+'</b></p>'+
     '<p class="exp-note">截至 '+d.through+'，干预前覆盖 '+d.pre.count+'/'+d.pre.expected+' 天，干预后覆盖 '+d.post.count+'/'+d.post.expected+' 天。按有配对观测的日期等权计算。因果解读依赖干预前两组趋势平行。</p>';
@@ -66,7 +74,7 @@ function didSetup(row) {
   const s=didSeries(row),w=(row.didWindows||[]).find(c=>didSeriesMatches(c,s));
   const field=(label,name,value)=>'<label class="field">'+label+'<input type="date" name="'+name+'" required value="'+esc(value||'')+'"></label>';
   openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc(s.experimentId)+' · '+esc(s.metric)+'</p>'+
-    '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天计入干预后。</p>'+
+    '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天仅保留原始记录，干预后从次日计算。</p>'+
     field('基线期开始','start',w?.start)+field('干预日期','intervention',w?.intervention)+field('干预期结束','end',w?.end)+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存窗口</button></div></form>');
 }

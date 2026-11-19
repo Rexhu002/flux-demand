@@ -1,6 +1,6 @@
 'use strict';
 
-const segmentFields=['experimentId','primaryMetric','unit','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','dailyMeasurements','dailyRevisions','didWindows'];
+const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','dailyMeasurements','dailyRevisions','didWindows'];
 let viewingSegment=null;
 function runNumber(row){return (row.segmentHistory||[]).length+1}
 function segmentLabel(s){return '第 '+s.number+' 段 · '+(s.sid?'SID '+s.sid:'原始流量组（未标注 SID）')}
@@ -16,7 +16,7 @@ function switchSegment(row,{sid,original,start,reason},now=new Date().toISOStrin
     throw new Error('切换日期应在旧段最近观测或回收日当天及以后，且不晚于今天。');
   const previous={...activeSegment(row),sid:row.sid||original,closed:start,closedAt:now,switchReason:reason};
   const history=[...(row.segmentHistory||[]),previous];
-  const next={...row,sid,sidStart:start,segmentHistory:history,expStart:start,expEnd:'',collected:'',control:'',treatment:'',
+  const next={...row,sid,sidStart:start,segmentHistory:history,launchDate:'',expStart:start,expEnd:'',collected:'',control:'',treatment:'',
     guardrail:'',source:'',conclusion:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],updated:now};
   next.logs=[...row.logs,{at:now,text:'切换流量组：'+segmentLabel(previous)+' → '+segmentLabel(activeSegment(next))+'；生效日 '+start+(reason?'；'+reason:'')}];
   return next;
@@ -39,7 +39,7 @@ function segmentForm(row,labelOnly){
   const field=(label,name,value,required=false,type='text')=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+(required?'required ':'')+'maxlength="120" value="'+esc(value)+'"></label>';
   openDialog(dhead(labelOnly?'标注当前 SID':'切换流量组')+'<form id="sid-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'" data-label="'+labelOnly+'"><div class="dbody"><p>'+esc(row.title)+' · '+esc(segmentLabel(activeSegment(row)))+'</p>'+
     (labelOnly?field('当前 SID','sid',row.sid||'',true):
-    '<p class="exp-note">保存后，当前段的原始观测、DID 和结论将封存。请先录完旧 SID 的日报，再切换。同一天的新 SID 数据可在新段录入。</p>'+
+    '<p class="exp-note">保存后，当前段的原始观测、DID 和结论将封存。请先录完旧 SID 的日报，再切换。切换当天两段的日报都仅作原始记录。</p>'+
     (row.sid?'':field('原 SID（可选）','original',''))+field('新 SID','sid','',true)+field('生效日期（北京时间）','start',reportToday(),true,'date')+field('切换原因（可选）','reason',''))+
     '<p role="alert" class="exp-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button><button class="primary" type="submit">'+(labelOnly?'保存标注':'封存并开始新段')+'</button></div></form>');
 }

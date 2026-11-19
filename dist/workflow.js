@@ -3,7 +3,7 @@
 const engineeringRoster = ['杨帆', '顾言', '何川', '苏禾'];
 const fieldLabels = {
   planStart: '研发开始', planEnd: '研发结束', experimentId: '实验编号',
-  expStart: '观察开始', expEnd: '观察结束', primaryMetric: '主指标',
+  launchDate: '实际上线日', expStart: '观察开始', expEnd: '观察结束', primaryMetric: '主指标',
   unit: '指标单位', control: '对照组数值', treatment: '实验组数值',
   guardrail: '护栏指标与表现', collected: '实际回收日期', source: '数据来源',
   conclusion: '回收结论'
@@ -29,7 +29,7 @@ function exampleSchedule(index, status) {
     source:'示例实验记录',
     dailyMeasurements:[-4,-3,-2].map((offset,i)=>({
       experimentId:'DEMO-FREQ-01', metric:'每千次展示重复曝光数', unit:'次', date:localDate(dayAt(offset)),
-      control:[13,12,12][i], treatment:[12,11,10][i], source:'示例数据', updatedAt:localDate(dayAt(offset))+'T12:00:00+08:00'
+      control:[13,12,12][i], treatment:[12,11,10][i], source:'示例数据', updatedAt:localDate(dayAt(offset+1))+'T12:00:00+08:00'
     })),
     conclusion:'示例：重复曝光减少，继续观察收入护栏。'
   });
@@ -68,7 +68,7 @@ function workflowForm(r, focusResults) {
     flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div></fieldset>'+
     '<details class="exp-section" '+(focusResults?'open':'')+'><summary>实验与数据回收</summary><div class="exp-fields">'+
     flowField(r,'experimentId','text','例如：EXP-1024')+'<div class="formgrid">'+
-    flowField(r,'expStart','date')+flowField(r,'expEnd','date')+flowField(r,'primaryMetric','text','例如：每千次可售机会收入')+
+    flowField(r,'launchDate','date')+flowField(r,'expStart','date')+flowField(r,'expEnd','date')+flowField(r,'primaryMetric','text','例如：每千次可售机会收入')+
     flowField(r,'unit','text','例如：元、%、次')+flowField(r,'control','number')+flowField(r,'treatment','number')+'</div>'+
     flowField(r,'guardrail','text','例如：次日留存变化')+flowField(r,'collected','date')+
     flowField(r,'source','text','报表链接或数据表名称')+flowField(r,'conclusion','textarea','记录实验发现和下一步决策')+'</div></details>';
@@ -81,7 +81,7 @@ function readWorkflow(fd) {
 }
 
 function validateWorkflow(obj,sidStart=obj.sidStart) {
-  if(sidStart && ['expStart','expEnd','collected'].some(k=>obj[k] && obj[k]<sidStart)) return '当前段的实验与回收日期不能早于 SID 生效日 '+sidStart+'。';
+  if(sidStart && ['launchDate','expStart','expEnd','collected'].some(k=>obj[k] && obj[k]<sidStart)) return '当前段的实验与回收日期不能早于 SID 生效日 '+sidStart+'。';
   for (const [start,end,label] of [['planStart','planEnd','研发排期'],['expStart','expEnd','实验观察期']]) {
     if (obj[start] && obj[end] && obj[end]<obj[start]) return label+'的结束日期不能早于开始日期。';
   }
@@ -107,9 +107,9 @@ function workflowDetail(r) {
   const members=(r.engineers||[]).join('、');
   let html='<h3>研发与排期</h3><div class="detailgrid">'+item('参与研发',members||'待圈选')+item('计划研发周期',pairDates(r.planStart,r.planEnd))+'</div><div class="result-heading"><h3>实验与数据回收</h3><button class="outline" id="collect">填写实验数据</button></div>';
   if (!experimentKeys.some(k=>r[k])) return html+'<p class="muted">尚未填写实验记录。</p>';
+  const latest=completeDaily(r)[0];
   html+='<div class="detailgrid">'+(r.sid?item('当前流量组',segmentLabel(activeSegment(r))):'')+experimentKeys.filter(k=>r[k]!==undefined && r[k]!=='').map(k=>item(fieldLabels[k],r[k])).join('')+
-    (relativeChange(r)?item('主指标相对变化',relativeChange(r)):'')+'</div>';
-  const latest = currentDaily(r)[0];
+    (latest?item('最近完整日相对变化',relativeChange(latest)):'')+'</div>';
   if(latest) html+='<div class="result-heading"><p>最近日报 · '+esc(latest.date)+' · 相对变化 '+esc(relativeChange(latest))+'</p>'+
     (r.archived?'':'<button class="outline" data-experiment-link="'+r.id+'">查看逐日表现</button>')+'</div>';
   return html;
