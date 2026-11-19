@@ -36,15 +36,16 @@ let suppressClick = null;
 
 function beginDrag(event) {
   if (gesture || !event.isPrimary || event.button !== 0) return;
-  const source = event.target.closest('.boardcard, .gbar');
+  const source = event.target.closest('.boardcard, .gbar, .backlog-card');
   if (!source) return;
   const row = rows.find(r => r.id === Number(source.dataset.id));
   if (!row) return;
   const board = source.matches('.boardcard');
+  const backlog = source.matches('.backlog-card');
   gesture = {
-    pointer: event.pointerId, source, row, board, active:false,
+    pointer: event.pointerId, source, row, board, backlog, active:false,
     startX:event.clientX, startY:event.clientY, x:event.clientX, y:event.clientY,
-    scroll:source.closest(board ? '.board' : '.gscroll'),
+    scroll:backlog ? document.querySelector('.gscroll') : source.closest(board ? '.board' : '.gscroll'),
     edge:event.target.closest('[data-edge]')?.dataset.edge || 'move',
     track:source.dataset.track, month:ganttMonth
   };
@@ -59,7 +60,11 @@ function startPreview(g) {
   g.hint.className = 'drag-hint';
   g.hint.setAttribute('aria-hidden','true');
   document.body.append(g.hint);
-  if (!g.board) {
+  if (g.backlog) {
+    g.ticks = [...g.scroll.querySelectorAll('.gticks > span')];
+    g.lane = g.scroll.querySelector('.schedule-track');
+    g.lane.classList.add('accepting-drop');
+  } else if (!g.board) {
     g.grid = g.source.closest('.gtrack');
     g.originalColumn = g.source.style.gridColumn;
     g.monthDays = new Date(Number(g.month.slice(0,4)), Number(g.month.slice(5)), 0).getDate();
@@ -110,8 +115,27 @@ function previewTimeline(g) {
   return g.error || (start === end ? start : start+' 至 '+end);
 }
 
+function previewBacklog(g) {
+  const hit = document.elementFromPoint(g.x, g.y);
+  const axis = hit?.closest('.gticks, .schedule-track, .gtrack');
+  const ticks = g.ticks;
+  g.selectedTick?.classList.remove('drop-day');
+  g.selectedTick = null;
+  g.date = '';
+  g.lane.style.removeProperty('--drop-index');
+  if (!axis || !g.scroll.contains(axis) || g.month!==ganttMonth) return '拖到时间轴上选择研发日期';
+  const bounds = axis.getBoundingClientRect();
+  const index = Math.floor((g.x-bounds.left)*ticks.length/bounds.width);
+  if (!ticks[index]) return '拖到日期上以放置';
+  g.date = g.month+'-'+String(index+1).padStart(2,'0');
+  g.selectedTick = ticks[index];
+  g.selectedTick.classList.add('drop-day');
+  g.lane.style.setProperty('--drop-index', index);
+  return '研发排期 · '+g.date;
+}
+
 function preview(g) {
-  g.hint.textContent = g.board ? previewBoard(g) : previewTimeline(g);
+  g.hint.textContent = g.backlog ? previewBacklog(g) : g.board ? previewBoard(g) : previewTimeline(g);
   const rect = g.hint.getBoundingClientRect();
   const left = Math.max(4, Math.min(innerWidth-rect.width-4, g.x+12));
   const top = g.y+rect.height+22 < innerHeight ? g.y+16 : Math.max(4,g.y-rect.height-10);
@@ -121,6 +145,14 @@ function preview(g) {
 function autoScroll() {
   const g = gesture;
   if (!g?.active) return;
+  if (g.backlog) {
+    const vertical = g.y < 42 ? g.y-42 : Math.max(0,g.y-innerHeight+42);
+    if (vertical) {
+      const old = window.scrollY;
+      window.scrollBy(0,Math.sign(vertical)*Math.ceil(Math.abs(vertical)/3));
+      if (old!==window.scrollY) preview(g);
+    }
+  }
   const rect = g.scroll.getBoundingClientRect();
   if (g.y >= rect.top && g.y <= rect.bottom && g.x >= rect.left && g.x <= rect.right) {
     const margin = 36;
@@ -157,7 +189,11 @@ function finishDrag(commit) {
   clearDropTarget(g);
   g.hint.remove();
   g.source.classList.remove('drag-source','drag-invalid');
-  if (!g.board) g.source.style.gridColumn = g.originalColumn;
+  if (g.backlog) {
+    g.selectedTick?.classList.remove('drop-day');
+    g.lane.classList.remove('accepting-drop');
+    g.lane.style.removeProperty('--drop-index');
+  } else if (!g.board) g.source.style.gridColumn = g.originalColumn;
   if (g.source.hasPointerCapture(g.pointer)) g.source.releasePointerCapture(g.pointer);
   if (!commit) return;
   // Compare against the stored version before applying the gesture to a record.
@@ -169,7 +205,16 @@ function finishDrag(commit) {
     rows=latest; render(); toast('需求已更新，请重新拖动'); return;
   }
   let patch, ranks, log, message;
-  if (g.board) {
+  if (g.backlog) {
+    if (!g.date) return;
+    patch={planStart:g.date,planEnd:g.date};
+    log='拖拽创建研发排期：'+g.date;
+    if (row.state==='待评估') {
+      patch.state='已排期';
+      log+='，状态由「待评估」调整为「已排期」';
+    }
+    message='已安排研发：'+g.date;
+  } else if (g.board) {
     if (!column) return;
     ranks = reorderedColumn(latest,row,column,beforeId);
     if (!ranks) return;
