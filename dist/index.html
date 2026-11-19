@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#222622"><title>需求工作台 · 流序 Flowdesk</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#222622"><title>需求工作台 · 流序 Flowdesk</title><link rel="stylesheet" href="style.css"><script defer src="workflow.js"></script><script defer src="app.js"></script></head>
 <body><div id="app">
 <aside id="sidebar"><div class="brand"><span class="brandmark"><i></i><i></i><i></i></span><strong>流序</strong><span class="brandeng">Flowdesk</span></div>
 <div class="team"><span class="teamicon" data-icon="layers"></span><span><b>媒体商业化</b><small>广告策略工作空间</small></span></div>
@@ -8,7 +8,7 @@
 <section class="work"><header class="top"><button class="mobilebtn iconbtn" id="menu" aria-label="打开导航" data-icon="menu"></button><span class="crumb"><span data-icon="panel"></span>工作空间 <span class="slash">/</span> <strong id="crumb">需求工作台</strong></span><span class="today"><span data-icon="calendar"></span><span id="today"></span></span></header>
 <main><div class="intro"><div><h1 id="pagetitle">需求工作台</h1><p id="subtitle">集中管理媒体广告策略需求，跟进评估与交付进度。</p></div><button class="primary" id="create"><span data-icon="plus"></span>新建需求</button></div>
 <div id="metrics" class="metrics"></div>
-<section class="pool"><div class="poolhead"><div class="pooltitle"><h2 id="pooltitle">需求池</h2><span class="count" id="poolcount"></span></div><div class="seg"><button data-layout="list"><span data-icon="list"></span>列表</button><button data-layout="board"><span data-icon="board"></span>看板</button></div></div>
+<section class="pool"><div class="poolhead"><div class="pooltitle"><h2 id="pooltitle">需求池</h2><span class="count" id="poolcount"></span></div><div class="seg"><button data-layout="list"><span data-icon="list"></span>列表</button><button data-layout="board"><span data-icon="board"></span>看板</button><button data-layout="gantt"><span data-icon="calendar"></span>甘特图</button></div></div>
 <div class="filterbar"><label class="search"><span data-icon="search"></span><input type="search" id="search" placeholder="搜索需求名称或编号" aria-label="搜索需求名称或编号"></label><div id="filters"></div><button id="export" class="outline" title="导出当前筛选结果"><span data-icon="download"></span>导出</button></div>
 <div id="results"></div><div id="pager"></div></section><footer>示例工作空间 · 数据保存在当前浏览器</footer></main></section></div>
 <dialog id="detail"></dialog><div id="toast" role="status"></div></body></html>
