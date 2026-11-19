@@ -32,7 +32,7 @@ function reportDemandActivity(records,period){
 }
 
 function reportExperiments(records,period){
-  const observations=[],recoveries=[];
+  const observations=[],recoveries=[],differences=[];
   const inside=date=>date>=period.start&&date<=period.through;
   for(const r of records){
     const groups=new Map();
@@ -48,11 +48,15 @@ function reportExperiments(records,period){
       const unit=last.unit?' '+last.unit:'';
       observations.push('AD-'+r.id+' '+last.experimentId+'｜'+last.metric+'，'+last.date+' 对照组 '+last.control+unit+'，实验组 '+last.treatment+unit+'，相对变化 '+relativeChange(last)+'。'+(period.weekly?' 本期观测 '+days.size+' 天。':'')+' 来源：'+last.source+'。');
     }
+    for(const config of r.didWindows||[]){
+      if(config.start<=period.through && (config.end>=period.start || (inside(r.collected) && didSeriesMatches(config,didSeries(r)))))
+        differences.push(didReportLine(r,config,period.through));
+    }
     if(r.collected&&inside(r.collected)){
       recoveries.push('AD-'+r.id+' '+r.title+'｜'+r.collected+' 回收。'+(r.conclusion||'尚未记录结论。'));
     }
   }
-  return {observations,recoveries};
+  return {observations,recoveries,differences};
 }
 
 function createWorkReport(period,source,records) {
@@ -78,6 +82,7 @@ function createWorkReport(period,source,records) {
   sections.push({heading:'需求进展',lines:demands.count?['本期 '+demands.count+' 条需求有变更，共 '+demands.changes+' 条记录。',...demands.lines]:['本期暂无需求变更记录。']});
   const expLines=[...experiments.observations,...experiments.recoveries];
   sections.push({heading:'实验观测与回收',lines:expLines.length?expLines:['本期暂无实验观测或回收记录。']});
+  if(experiments.differences.length)sections.push({heading:'实验双重差分（DID）',lines:[...experiments.differences,'计算口径：按配对观测日等权计算两组前后变化之差。因果解读依赖平行趋势假设。']});
   const title='媒体商业化'+period.title+' · '+period.start+(period.weekly?' 至 '+period.end:'');
   const note='统计时区：北京时间'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
   return {title,note,sections};

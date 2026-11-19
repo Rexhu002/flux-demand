@@ -103,7 +103,7 @@ function experimentDetail(row) {
   return '<section class="pool exp-detail"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2>'+esc(row.title)+'</h2></div><button class="outline" data-id="'+row.id+'">关联需求</button></div>'+
     '<div class="exp-context"><span>主指标　'+datum(row.primaryMetric)+'</span><span>单位　'+datum(row.unit)+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     '<h3>'+ (latest?'最近日报 · '+latest.date:'需求回收记录')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
-    '<div class="exp-caption"><h3>逐日趋势</h3><span>● 对照组　<span class="test-color">● 实验组</span></span></div>'+trendChart(series)+
+    '<div class="exp-caption"><h3>逐日趋势</h3><span>● 对照组　<span class="test-color">● 实验组</span></span></div>'+trendChart(series)+didPanel(row)+
     '<div class="exp-caption"><h3>每日观测</h3><button class="outline" data-daily-add="'+row.id+'">录入日报</button></div>'+
     (series.length?'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>相对变化</th><th>来源</th></tr></thead><tbody>'+series.map(s=>
       '<tr><td>'+esc(s.date)+'</td><td>'+s.control+'</td><td>'+s.treatment+'</td><td>'+esc(relativeChange(s))+'</td><td>'+esc(s.source)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="exp-empty">暂无逐日观测，可手工录入或导入平台日报。</p>')+
