@@ -50,7 +50,7 @@ try {
   }
 } catch { rows=rankPool(seed()); }
 
-const view={nav:'需求工作台',q:'',status:'',pr:'',engineer:'',page:1,layout:'list',order:'rank'},per=8;
+const view={nav:'经营监控',q:'',status:'',pr:'',engineer:'',page:1,layout:'list',order:'rank'},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tint(colors){return 'background:'+colors[0]+';color:'+colors[1]}
 function pill(v,arr,colors,isPr=false){return '<span class="'+(isPr?'priority':'status')+'" style="'+tint(colors[arr.indexOf(v)]||colors[0])+'">'+(isPr?icon('flag'):'<i></i>')+esc(v)+'</span>'}
@@ -61,13 +61,19 @@ function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':
 function inputs(label,items,id,value){return '<span class="selectwrap"><select id="'+id+'" aria-label="'+label+'"><option value="">'+label+'</option>'+items.map(x=>'<option '+(x===value?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>'+icon('down')+'</span>'}
 function displayDate(v){let d=new Date(v);return String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function metric(label,filter,ic,color,bg,group){const list=filter?group.filter(r=>r.state===filter):group;let buckets=Array.from({length:9},(_,i)=>{let d=dayAt(i-8).toDateString();return list.filter(r=>new Date(r.updated).toDateString()===d).length});let max=Math.max(1,...buckets);let bars=buckets.map((v,i)=>{let h=3+29*v/max;return '<rect x="'+(i*8+2)+'" y="'+(35-h)+'" width="5.5" height="'+h+'" rx="1.4" fill="'+color+'" opacity="'+(.32+i*.08)+'"/>'}).join('');let week=list.filter(r=>new Date(r.updated)>=dayAt(-7)).length;return '<button class="metric" data-metric="'+filter+'" aria-pressed="'+!!(filter&&view.status===filter)+'"><span class="mlabel"><span class="micon" style="background:'+bg+';color:'+color+'">'+icon(ic)+'</span>'+label+'</span><strong class="mnum">'+list.length+'</strong><span class="msub">近 7 天更新 '+week+' 条</span><svg class="spark" viewBox="0 0 76 38" aria-label="近九日更新分布"><path d="M0 35.5h75" stroke="'+color+'" opacity=".2"/>'+bars+'</svg></button>'}
-function render(){const group=scope();$('#mainnav').innerHTML=['需求工作台','实验数据','我的需求','已归档'].map((n,i)=>navbtn(n,icon(['grid','chart','user','archive'][i]))).join('');$('#catnav').innerHTML=cats.map((n,i)=>navbtn(n,'<i class="catdot" style="background:'+catColors[i][3]+'"></i>')).join('');
+function render(){const group=scope();$('#mainnav').innerHTML=['经营监控','需求工作台','实验数据','我的需求','已归档'].map((n,i)=>navbtn(n,icon(['bid','grid','chart','user','archive'][i]))).join('');$('#catnav').innerHTML=cats.map((n,i)=>navbtn(n,'<i class="catdot" style="background:'+catColors[i][3]+'"></i>')).join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 const experimentsOpen=view.nav==='实验数据';
+const revenueOpen=view.nav==='经营监控';
+$('#revenue-monitor').hidden=!revenueOpen;
 $('#experiments').hidden=!experimentsOpen;
-$('#request-pool').hidden=experimentsOpen;
-$('#metrics').hidden=experimentsOpen;
-$('#create').hidden=experimentsOpen;
+$('#request-pool').hidden=experimentsOpen||revenueOpen;
+$('#metrics').hidden=experimentsOpen||revenueOpen;
+$('#create').hidden=experimentsOpen||revenueOpen;
+if(revenueOpen){
+  $('#subtitle').textContent='按统计日查看广告收入、流量供给和变现效率。';
+  renderRevenue();return;
+}
 if(experimentsOpen){
   $('#subtitle').textContent='按实验追踪主指标、对照组表现和每日观测。';
   renderExperiments();return;
