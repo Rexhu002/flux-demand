@@ -63,3 +63,48 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .demand-total .demand-label svg{width:16px;height:16px}
 .demand-total small{color:#d6e4d7}
 @media(max-width:820px){.demand-overview{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:16px 0}.demand-card{padding:12px;gap:8px}}
+
+/* Shared workspace surfaces and interaction states. */
+:root{--ink:#193835;--accent:#12665e;--line:#dbe4e1;--muted:#5a716b;color:#203531;background:#f3f6f5}
+#sidebar{background:#142e30;color:#f1f7f5;overflow-y:auto}
+.brandmark i{background:#81dace}.brandeng{color:#b6d3ce;font-size:15px;letter-spacing:0}
+.team{background:#1b393a;border-color:#375455}.teamicon{background:#2b5050;color:#bbe4db}
+.team small,.sidefoot small,.navlabel{color:#afc6c3}.navitem{color:#d2e1df}
+.navitem:hover{background:#224344}.navitem.active{background:#285250;color:#f3fffb;box-shadow:inset 3px 0 #80d5c2}
+.navitem.active svg{color:#9de2d3}.sidefoot{border-color:#375455}
+.top{background:#fafcfb}.intro h1{color:var(--ink);line-height:1.18;letter-spacing:-.045em}
+.intro p,.rev-heading span{color:var(--muted)}
+.primary{background:var(--accent);color:#fff;border:1px solid var(--accent);min-height:36px}
+.primary:hover{background:#0d534d}.primary:disabled{opacity:.5}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible, [tabindex="-1"]:focus-visible{outline:2px solid #147d74;outline-offset:3px}
+.seg{background:#eaf0ed}.seg button.active{color:#125a53;box-shadow:0 1px 4px #173f3421}
+.pool,.metric,.rev-stat,.demand-card{border-color:var(--line);box-shadow:0 2px 6px #162f2b06}
+.rev-toolbar,.report-settings{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.rev-stat{border-radius:12px;min-height:108px}
+.rev-stat.selected,.rev-stat.selected:hover{background:#184942;border-color:#184942;color:white}
+.rev-stat.selected>span,.rev-stat.selected small,.rev-stat.selected em{color:#d2eae3}
+.rev-stat.selected strong{color:#fff}.rev-stat strong,.exp-values b,.mnum{font-variant-numeric:tabular-nums}
+.rev-heading{flex-wrap:wrap}.rev-trend,.rev-funnel{border-top:3px solid #78aca0}
+.funnel-rail{background:#e9f1ee}.funnel-rail i{background:#468e80}
+.scene-link{display:inline-flex;gap:7px;align-items:center;padding:4px 0;color:var(--accent);font-weight:620}
+.scene-link:hover{text-decoration:underline}.scene-link svg{width:13px;height:13px}
+.rev-breakdown tbody tr,.exp-history tbody tr{cursor:default}
+.rev-breakdown td:not(:first-child),.rev-breakdown th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.rev-breakdown td:last-child,.rev-breakdown th:last-child{padding-right:20px}
+.demand-total,.demand-total:hover,.demand-total[aria-pressed=true]{background:#184942;color:#fff}
+.demand-card[aria-pressed=true]{outline-color:#367c70}
+.board-meta{display:flex;align-items:center;justify-content:space-between;gap:5px}
+.board-meta>span:last-child{font-size:12px;color:var(--muted)}
+.column{background:#eef3f0}.boardcard{border-color:#d8e4df}.boardcard:hover{border-color:#7ea99a}
+#active-filters{display:flex;flex-wrap:wrap;gap:7px;padding:0 20px 13px}
+#active-filters[hidden]{display:none}
+#active-filters button{display:inline-flex;align-items:center;gap:6px;background:#eaf4ef;border-radius:5px;padding:4px 9px;font-size:13px;color:#21584c;max-width:100%;overflow-wrap:anywhere}
+#active-filters button svg{width:12px;height:12px;flex:none}
+#active-filters [data-remove-filter=all]{background:transparent;text-decoration:underline}
+.exp-selected{background:#eaf4ef}.exp-selected td:first-child{box-shadow:inset 3px 0 #268172}
+.exp-heading h2,.rev-heading h2,.report-heading h2,.tool-section h2,.poolhead h2{color:var(--ink)}
+.exp-values>div{background:#f2f6f4;border-color:var(--line)}
+.exp-detail{border-top:3px solid #78aca0}#experiment-title,#trend-title{scroll-margin-top:18px}
+.dhead{background:#f5f9f7}.tool-action:hover,.tool-open:hover{background:#edf5f1}
+th{background:#f3f7f5;color:#486158}.filterbar .search:focus-within{outline-color:var(--accent)}
+@media(max-width:720px){.rev-toolbar{padding:10px}.intro{align-items:flex-start}.exp-heading{flex-wrap:wrap}.rev-stat{min-height:90px}#active-filters{padding-inline:12px}.filterbar #filters{flex-wrap:wrap}.rev-heading .primary{white-space:normal}}

@@ -81,7 +81,7 @@ function filtered(group=overviewRows()){
   return group.filter(row=>!view.status||row.state===view.status).sort(
     view.layout==='list' && view.order==='rank' && view.nav!=='已归档'?byPoolRank:(a,b)=>b.updated.localeCompare(a.updated)||b.id-a.id);
 }
-function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':'')+'" data-nav="'+n+'">'+mark+n+'</button>'}
+function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':'')+'" '+(view.nav===n?'aria-current="page" ':'')+'data-nav="'+n+'">'+mark+n+'</button>'}
 function inputs(label,items,id,value){return '<span class="selectwrap"><select id="'+id+'" aria-label="'+label+'"><option value="">'+label+'</option>'+items.map(x=>'<option '+(x===value?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>'+icon('down')+'</span>'}
 function displayDate(v){let d=new Date(v);return String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function demandCards(group){
@@ -142,7 +142,16 @@ function boardCards(data,state){
     return b.updated.localeCompare(a.updated)||b.id-a.id;
   });
 }
-function draw(){closeCell();const group=overviewRows(),data=filtered(group);$('#metrics').innerHTML=demandCards(group);$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
+const demandFilterLabels={q:'搜索',status:'状态',pr:'优先级',engineer:'参与研发'};
+function showDemandFilters(){
+  const active=Object.keys(demandFilterLabels).filter(k=>view[k].trim());
+  const bar=$('#active-filters');
+  bar.hidden=!active.length;
+  bar.innerHTML=active.map(k=>'<button type="button" data-remove-filter="'+k+'" aria-label="移除'+demandFilterLabels[k]+'筛选">'+
+    demandFilterLabels[k]+' · '+esc(view[k])+' '+icon('close')+'</button>').join('')+
+    (active.length>1?'<button type="button" data-remove-filter="all">清空筛选</button>':'');
+}
+function draw(){closeCell();showDemandFilters();const group=overviewRows(),data=filtered(group);$('#metrics').innerHTML=demandCards(group);$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
 const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);
 if(!data.length){$('#results').innerHTML='<div class="empty">没有符合条件的需求</div>';$('#pager').innerHTML='';return}
 if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').innerHTML='';return}
@@ -150,7 +159,7 @@ if(view.layout==='board'){
   $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{
     const cards=boardCards(data,state);
     return '<section class="column" data-column="'+state+'"><h3>'+state+' <small>'+cards.length+'</small></h3>'+
-      cards.map(r=>'<button class="boardcard" data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><strong>'+esc(r.title)+'</strong>'+pill(r.priority,prs,prColors,true)+'</button>').join('')+'</section>';
+      cards.map(r=>'<button class="boardcard" data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><strong>'+esc(r.title)+'</strong><span class="board-meta">'+pill(r.priority,prs,prColors,true)+'<span>'+esc(r.owner)+'</span></span></button>').join('')+'</section>';
   }).join('')+'</div>';
   $('#pager').innerHTML='';return;
 }
@@ -216,6 +225,13 @@ document.addEventListener('submit', event => {
 });
 function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','验收指标','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,r.owner,r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n')])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
 document.addEventListener('click',e=>{
+  const chip=e.target.closest('[data-remove-filter]');
+  if(chip){
+    const field=chip.dataset.removeFilter;
+    if(field==='all')view.q=view.pr=view.status=view.engineer='';
+    else if(Object.hasOwn(demandFilterLabels,field))view[field]='';
+    view.page=1;render();$('#search').focus();return;
+  }
   if(e.target.closest('[data-cancel-cell]')){closeCell();return}
   if(e.target.closest('.cell-form,.cell-select'))return;
   const fieldButton=e.target.closest('[data-field]');
