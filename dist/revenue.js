@@ -7,7 +7,8 @@ const businessMetrics={
   opportunities:{label:'可售机会',unit:'次',icon:'layers'},
   impressions:{label:'广告展示',unit:'次',icon:'chart'},
   fillRate:{label:'填充率',unit:'%',icon:'target'},
-  ecpm:{label:'展示 eCPM',unit:'元',icon:'sliders'}
+  ecpm:{label:'展示 eCPM',unit:'元',icon:'sliders'},
+  opportunityRevenue:{label:'每千次可售机会收入',unit:'元',icon:'bid'}
 };
 function revDay(date,offset) {
   const value=new Date(date+'T00:00:00Z');
@@ -63,12 +64,13 @@ function totals(records) {
   for(const r of records) for(const key of ['revenue','opportunities','filled','impressions']) sum[key]+=r[key];
   sum.fillRate=sum.opportunities?sum.filled/sum.opportunities*100:null;
   sum.ecpm=sum.impressions?sum.revenue/sum.impressions*1000:null;
+  sum.opportunityRevenue=sum.opportunities?sum.revenue/sum.opportunities*1000:null;
   return sum;
 }
 function displayBusiness(key,n,compact=false) {
   if(n==null)return '—';
   if(compact && n>=100000)return (n/10000).toLocaleString('zh-CN',{maximumFractionDigits:1})+'万';
-  return n.toLocaleString('zh-CN',{maximumFractionDigits:['ecpm','revenue'].includes(key)?2:key==='fillRate'?1:0});
+  return n.toLocaleString('zh-CN',{maximumFractionDigits:['ecpm','revenue','opportunityRevenue'].includes(key)?2:key==='fillRate'?1:0});
 }
 function compareBusiness(key,value,prior,covered) {
   if(!covered||value==null||prior==null)return '上期数据不足';
@@ -100,6 +102,59 @@ function revenueChart(points,key) {
     '<path d="'+path+'" fill="none" stroke="#bb6741" stroke-width="3" stroke-linejoin="round"/><g fill="#bb6741" stroke="white" stroke-width="1.3">'+dots+'</g>'+
     idx.map(i=>'<text x="'+x(i)+'" y="184" text-anchor="middle">'+points[i].date.slice(5)+'</text>').join('')+'</svg>';
 }
+let dashboardSnapshot=null;
+
+function metricSnapshot(key,scene,span,demo,current,prior) {
+  const pack=range=>({start:range.start,end:range.end,days:range.days,
+    value:range.days?range.total[key]:null});
+  return {key,scene,span,demo,current:pack(current),prior:pack(prior)};
+}
+
+function diagnosisValue(snapshot,period) {
+  const value=period.value;
+  return value==null?'暂无数值':displayBusiness(snapshot.key,value)+' '+businessMetrics[snapshot.key].unit;
+}
+
+function snapshotSummary(d) {
+  const label=businessMetrics[d.key].label;
+  const period=(name,r)=>'<div><small>'+name+' · '+r.start+' 至 '+r.end+'</small><b>'+diagnosisValue(d,r)+'</b><small>覆盖 '+r.days+' / '+d.span+' 天</small></div>';
+  return '<h3>创建时的指标快照</h3><p>'+esc(d.scene||'全部场景')+' · '+label+' · '+(d.demo?'示例数据':'经营日报')+'</p>'+
+    '<div class="detailgrid diagnumbers">'+period('当期',d.current)+period('上期',d.prior)+'</div><p class="muted">'+
+    compareBusiness(d.key,d.current.value,d.prior.value,d.current.days===d.span&&d.prior.days===d.span)+'</p>';
+}
+
+function latestDiagnosis(d) {
+  const source=revenueSource();
+  if(source.demo!==d.demo)return {reason:'当前数据来源已切换，原始快照已保留。'};
+  const matching=source.records.filter(r=>!d.scene||r.scene===d.scene);
+  if(!matching.length)return {reason:'该场景暂无后续日报。'};
+  const end=matching.reduce((v,r)=>r.date>v?r.date:v,'');
+  const current=businessRange(matching,end,d.span);
+  const prior=businessRange(matching,revDay(end,-d.span),d.span);
+  return {snapshot:metricSnapshot(d.key,d.scene,d.span,d.demo,current,prior),daily:current.daily};
+}
+
+function diagnosisDetail(row) {
+  const d=row.diagnosis;
+  if(!d)return '';
+  const latest=latestDiagnosis(d);
+  let live;
+  if(latest.reason)live='<p>'+latest.reason+'</p>';
+  else {
+    const s=latest.snapshot;
+    live='<p>'+s.current.start+' 至 '+s.current.end+' · '+diagnosisValue(s,s.current)+' · 覆盖 '+s.current.days+' / '+s.span+' 天</p>'+
+      revenueChart(latest.daily,s.key)+'<button type="button" class="outline" data-open-monitor="'+row.id+'">在大屏查看</button>';
+  }
+  return '<section class="diag-context">'+snapshotSummary(d)+'<h3>同一指标的最新表现</h3>'+live+'</section>';
+}
+
+function relatedDiagnoses(snapshot) {
+  const related=rows.filter(r=>r.diagnosis?.key===snapshot.key && (!snapshot.scene||r.diagnosis.scene===snapshot.scene) && r.diagnosis.demo===snapshot.demo);
+  if(!related.length)return '';
+  return '<section class="diag-related"><h3>该指标的诊断需求（'+related.length+'）</h3>'+
+    related.map(r=>'<button data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><b>'+esc(r.title)+'</b><span>'+esc(r.diagnosis.scene||'全部场景')+' · '+esc(r.owner)+' · '+esc(r.state)+(r.archived?' · 已归档':'')+'</span></button>').join('')+'</section>';
+}
+
 function renderRevenue() {
   const {records,demo}=revenueSource();
   const scenes=[...new Set(records.map(r=>r.scene))].sort();
@@ -110,7 +165,8 @@ function renderRevenue() {
   const current=businessRange(selected,end,span), prior=businessRange(selected,revDay(end,-span),span);
   const complete=current.days===span&&prior.days===span;
   const key=revenueView.metric, metric=businessMetrics[key], hasData=current.days>0;
-  const stats=Object.entries(businessMetrics).map(([id,m])=>{
+  dashboardSnapshot=metricSnapshot(key,revenueView.scene,span,demo,current,prior);
+  const stats=Object.entries(businessMetrics).filter(([id])=>id!=='opportunityRevenue').map(([id,m])=>{
     const value=hasData?current.total[id]:null;
     return '<button class="rev-stat '+(id===key?'selected':'')+'" data-rev-metric="'+id+'" aria-pressed="'+(id===key)+'"><span>'+icon(m.icon)+m.label+'</span><strong>'+displayBusiness(id,value,true)+'</strong><small>'+m.unit+'</small><em>'+compareBusiness(id,value,prior.total[id],complete)+'</em></button>';
   }).join('');
@@ -126,9 +182,9 @@ function renderRevenue() {
   $('#revenue-monitor').innerHTML=(revenueView.expanded?'<h1 class="rev-screen-title">经营监控</h1>':'')+'<div class="rev-toolbar"><div class="rev-source"><b>'+(demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
     '<div class="seg">'+[1,7,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
     inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" value="'+end+'"></label><button id="rev-import" class="outline">'+icon('download')+'导入日报</button><button id="rev-expand" class="outline">'+(revenueView.expanded?'退出大屏':'大屏模式')+'</button></div></div>'+
-    '<div class="rev-stats">'+stats+'</div><div class="rev-charts"><section class="pool rev-trend"><div class="rev-heading"><h2>'+metric.label+'趋势</h2><span>'+current.start+' 至 '+end+'</span></div>'+revenueChart(current.daily,key)+
-    '<p class="rev-caption">已覆盖 '+current.days+' / '+span+' 个统计日 · 北京时间</p></section><section class="pool rev-funnel"><div class="rev-heading"><h2>流量变现漏斗</h2></div>'+funnel+
-    '<p class="rev-caption">每千次可售机会收入　'+(current.total.opportunities?'¥'+displayBusiness('revenue',current.total.revenue/current.total.opportunities*1000):'—')+'</p></section></div>'+
+    '<div class="rev-stats">'+stats+'</div><div class="rev-charts"><section class="pool rev-trend"><div class="rev-heading"><h2>'+metric.label+'趋势</h2><span>'+current.start+' 至 '+end+'</span><button class="outline" id="create-diagnosis" '+(hasData?'':'disabled')+'>创建诊断需求</button></div>'+revenueChart(current.daily,key)+
+    '<p class="rev-caption">已覆盖 '+current.days+' / '+span+' 个统计日 · 北京时间</p>'+relatedDiagnoses(dashboardSnapshot)+'</section><section class="pool rev-funnel"><div class="rev-heading"><h2>流量变现漏斗</h2></div>'+funnel+
+    '<p class="rev-caption"><button class="outline" data-rev-metric="opportunityRevenue" aria-pressed="'+(key==='opportunityRevenue')+'">每千次可售机会收入　'+(current.total.opportunityRevenue==null?'—':'¥'+displayBusiness('opportunityRevenue',current.total.opportunityRevenue))+'</button></p></section></div>'+
     '<section class="pool rev-breakdown"><div class="rev-heading"><h2>分场景收入</h2><span>人民币 CNY</span></div>'+
     (rows?'<div class="tablewrap"><table><thead><tr><th>广告场景</th><th>广告收入</th><th>收入占比</th><th>展示量</th><th>填充率</th><th>展示 eCPM</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="rev-empty">该时段暂无日报。</p>')+
     '<details class="rev-defs"><summary>指标口径</summary><p>填充率 = 成功填充数 ÷ 可售机会数。展示 eCPM = 广告收入 ÷ 展示量 × 1,000。周期指标按累计量计算，环比使用前一个等长周期。缺失日期在趋势图上留空。</p></details></section>';
@@ -151,10 +207,15 @@ function setRevenueExpanded(expanded) {
   document.getElementById('rev-expand')?.focus();
 }
 document.addEventListener('click',event=>{
-  const b=event.target.closest('[data-rev-period],[data-rev-metric],#rev-import,#rev-template,#rev-expand');
+  const b=event.target.closest('[data-rev-period],[data-rev-metric],#rev-import,#rev-template,#rev-expand,#create-diagnosis,[data-open-monitor]');
   if(!b)return;
   if(b.dataset.revPeriod){revenueView.period=Number(b.dataset.revPeriod);renderRevenue();}
   if(b.dataset.revMetric){revenueView.metric=b.dataset.revMetric;renderRevenue();}
+  if(b.id==='create-diagnosis' && dashboardSnapshot?.current.days)form(null,false,dashboardSnapshot);
+  if(b.dataset.openMonitor){
+    const d=rows.find(r=>r.id===Number(b.dataset.openMonitor))?.diagnosis;
+    if(d){dialog.close();Object.assign(revenueView,{scene:d.scene,period:d.span,metric:d.key,end:'',expanded:false});view.nav='经营监控';render();}
+  }
   if(b.id==='rev-import')revenueImportDialog();
   if(b.id==='rev-expand')setRevenueExpanded(!revenueView.expanded);
   if(b.id==='rev-template'){
