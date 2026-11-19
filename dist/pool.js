@@ -38,14 +38,19 @@ function cellButton(r, field, html) {
 }
 
 function selectCell(r, field, options, html) {
-  return '<label class="cell-select '+field+'-select">'+html+'<select data-quick-select="'+field+'" aria-label="编辑'+poolLabels[field]+'：'+esc(r[field])+'">'+
+  return '<label class="cell-select '+field+'-select">'+html+'<select data-quick-select="'+field+'" title="'+esc(r[field])+'" aria-label="编辑'+poolLabels[field]+'：'+esc(r[field])+'">'+
     options.map(v=>'<option '+(v===r[field]?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
 }
 
 function poolTable(data) {
   const updated = view.nav==='已归档'||view.order==='updated';
-  const sortHead = (field, label, on) => '<th aria-sort="'+(on?(field==='rank'?'ascending':'descending'):'none')+'"><button class="sort-field" data-sort="'+field+'">'+label+(on?(field==='rank'?' ↑':' ↓'):'')+'</button></th>';
-  const head = '<th>需求名称</th><th>优先级</th>'+sortHead('rank','绝对优先级',!updated)+'<th>状态</th><th>负责人</th>'+sortHead('updated','更新时间',updated)+'<th></th>';
+  const head=poolColumns.map(column=>{
+    const {field,label}=column;
+    const sorted=field==='rank'||field==='updated', active=field===(updated?'updated':'rank');
+    const order=active?(updated?'descending':'ascending'):'none';
+    const caption=sorted?'<button class="sort-field" data-sort="'+field+'">'+label+(active?(updated?' ↓':' ↑'):'')+'</button>':field==='actions'?'':label;
+    return '<th scope="col" '+(sorted?'aria-sort="'+order+'"':'')+'>'+caption+poolResizeHandle(column)+'</th>';
+  }).join('');
   const body = data.map(r=>{
     const colors = catColors[cats.indexOf(r.cat)];
     const title = cellButton(r,'title',esc(r.title));
@@ -58,9 +63,9 @@ function poolTable(data) {
     const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
     return '<tr data-id="'+r.id+'"><td>'+name+'</td><td>'+priority+'</td><td>'+rank+'</td><td>'+status+'</td><td>'+owner+'</td><td class="date">'+displayDate(r.updated)+'</td><td><button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></td></tr>';
   }).join('') || '<tr><td colspan="7" class="empty">没有符合条件的需求</td></tr>';
-  const columns='<colgroup><col><col class="priority-col"><col class="rank-col"><col class="state-col">'+
-    '<col class="owner-col"><col class="updated-col"><col class="actions-col"></colgroup>';
-  return '<div class="tablewrap"><table class="demand-table">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+  const columns='<colgroup>'+poolColumns.map(c=>'<col class="'+c.field+'-col">').join('')+'</colgroup>';
+  const widths=Array.from(poolWidths,([field,width])=>'--width-'+field+':'+width+'px').join(';');
+  return '<div class="tablewrap"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
 function quickSave(id,field,raw,previous) {

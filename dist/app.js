@@ -165,6 +165,7 @@ function refreshDemandState(id){
       const select=row.querySelector('[data-quick-select="state"]');
       select.previousElementSibling.outerHTML=pill(record.state,states,stateColors);
       select.value=record.state;
+      select.title=record.state;
       select.setAttribute('aria-label','编辑状态：'+record.state);
       row.querySelector('.date').textContent=displayDate(record.updated);
       $('#metrics').innerHTML=demandCards(group);

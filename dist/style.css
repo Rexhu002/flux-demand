@@ -101,14 +101,26 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .gticks .gtoday{box-shadow:inset 0 -3px #b45f32}.gticks .drop-day{background:#547447;color:white}
 .gtrack,.schedule-track{background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days))),var(--calendar-shading)}
 
-/* The title takes the remaining space. Status text never participates in column sizing. */
-.tablewrap .demand-table{width:100%;min-width:51rem;table-layout:fixed}
-.demand-table .priority-col{width:6.25rem}
-.demand-table .rank-col{width:6.5rem}
-.demand-table .state-col{width:10.25rem}
-.demand-table .owner-col{width:6.25rem}
-.demand-table .updated-col{width:6.25rem}
-.demand-table .actions-col{width:3rem}
+/* Resolve the title against the viewport before adding the independent field widths. */
+.tablewrap .demand-table{
+  --width-title:max(12.5rem,100% - 38.5rem);--width-priority:6.25rem;--width-rank:6.5rem;
+  --width-state:10.25rem;--width-owner:6.25rem;--width-updated:6.25rem;--width-actions:3rem;
+  width:calc(var(--width-title) + var(--width-priority) + var(--width-rank) + var(--width-state) + var(--width-owner) + var(--width-updated) + var(--width-actions));
+  min-width:0;table-layout:fixed
+}
+.demand-table .priority-col{width:var(--width-priority)}
+.demand-table .rank-col{width:var(--width-rank)}
+.demand-table .state-col{width:var(--width-state)}
+.demand-table .owner-col{width:var(--width-owner)}
+.demand-table .updated-col{width:var(--width-updated)}
+.demand-table .actions-col{width:var(--width-actions)}
+.demand-table th{position:relative}
+.column-resizer{position:absolute;inset:0 0 0 auto;width:12px;cursor:col-resize;touch-action:none;user-select:none;z-index:1}
+.column-resizer::after{content:"";position:absolute;right:1px;top:22%;bottom:22%;width:2px;background:#c4c9be;border-radius:2px}
+.column-resizer:hover::after,.column-resizer:focus-visible::after,.column-resizer.resizing::after{background:#b85835;top:8%;bottom:8%}
+.column-resizer:focus-visible{outline:2px solid #b85835;outline-offset:-2px}
+.demand-table .meta{max-width:100%;overflow:hidden}
+.demand-table .state-select .status{overflow:hidden}
 .demand-table .state-select,.demand-table .state-select .status{width:100%;min-width:0}
 .demand-table .state-select .status{height:1.625rem}
 .demand-table .title-value,.demand-table .owner-value{max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
