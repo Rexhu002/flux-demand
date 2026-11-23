@@ -3,19 +3,14 @@
 const boardDatePresets={'1':'昨天','7':'近 7 天','30':'近 30 天'};
 function boardPeriod(q,latest){
   const days=Number(q.days),end=q.end||latest,start=revDay(end,1-days);
-  const week=days<=7&&(q.compare==='week'||(q.compare==='default'&&days===1));
-  const offset=week?7:days;
-  return {days,start,end,compare:week?'week':'previous',priorStart:revDay(start,-offset),priorEnd:revDay(end,-offset)};
+  return {days,start,end};
 }
 function boardDateLabel(start,end){return start===end?start:start+' 至 '+end;}
 function boardDateControls(q,latest,first){
-  const p=boardPeriod(q,latest),options={previous:p.days===1?'前一天':'上一等长周期'};
-  if(p.days<=7)options.week=p.days===1?'上周同日':'上周同期';
+  const p=boardPeriod(q,latest);
   const presets=Object.entries(boardDatePresets).map(([days,label])=>'<button type="button" data-board-days="'+days+'" aria-pressed="'+(!q.end&&q.days===days)+'">'+label+'</button>').join('');
-  return '<div class="board-dates"><strong>日期范围</strong><div class="board-date-options">'+presets+
-    '<button type="button" id="board-custom-range" aria-haspopup="dialog" data-first="'+first+'" data-latest="'+latest+'" aria-pressed="'+!!q.end+'">自定义日期</button></div>'+
-    '<div class="board-date-preview"><span>'+boardDateLabel(p.start,p.end)+'</span>'+boardSelect('board-compare','对比',options,p.compare)+
-    '<span>'+boardDateLabel(p.priorStart,p.priorEnd)+'</span></div></div>';
+  const custom='<button type="button" id="board-custom-range" data-first="'+first+'" data-latest="'+latest+'" aria-haspopup="dialog" aria-pressed="'+!!q.end+'">自定义日期…</button>';
+  return boardFilterMenu('date','日期范围',q.end?boardDateLabel(p.start,p.end):boardDatePresets[q.days],presets+custom);
 }
 function openBoardDates(trigger){
   const {first,latest}=trigger.dataset,period=boardPeriod(explorerDraft,latest);
@@ -53,9 +48,9 @@ function openBoardDates(trigger){
   function finish(day){
     const [start,end]=[anchor,day].sort();
     const days=String(1+Math.round((Date.parse(end)-Date.parse(start))/86400000));
-    dialog.close();changeBoardRange(days,end);
+    dialog.close();editBoard({days,end});
   }
-  dialog.addEventListener('close',()=>{dialog.remove();document.querySelector('#board-custom-range')?.focus({preventScroll:true});},{once:true});
+  dialog.addEventListener('close',()=>{dialog.remove();document.querySelector('#board-filter-date')?.focus({preventScroll:true});},{once:true});
   dialog.addEventListener('click',e=>{
     const b=e.target.closest('button');
     if(!b){if(e.target===dialog)dialog.close();return;}
@@ -72,9 +67,4 @@ function openBoardDates(trigger){
     if(day&&Object.hasOwn(steps,e.key)){e.preventDefault();focusDay(revDay(day,steps[e.key]));}
   });
   draw();dialog.showModal();dialog.querySelector('[data-day="'+focusDate+'"]').focus();
-}
-function changeBoardRange(days,end){
-  const change={days,end};
-  if(Number(days)>7&&explorerDraft.compare==='week')change.compare='previous';
-  editBoard(change);
 }

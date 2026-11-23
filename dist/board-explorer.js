@@ -43,13 +43,9 @@ function placeBoardField(k,slot){
   if(!canPlaceBoardField(k,slot))return false;
   explorerUi.message='';
   if(slot==='filter'){
-    if(k==='date'){
-      const trigger=document.querySelector('#board-custom-range');
-      if(trigger)openBoardDates(trigger);
-      return true;
-    }
-    if(!explorerDraft.filters.includes(k))editBoard({filters:[...explorerDraft.filters,k]});
-    document.querySelector('#board-filter-'+k)?.focus();
+    if(k!=='date'&&!explorerDraft.filters.includes(k))editBoard({filters:[...explorerDraft.filters,k]});
+    const trigger=document.querySelector('#board-filter-'+k);
+    if(trigger){trigger.closest('details').open=true;trigger.focus();}
   }else{
     const list=slot==='metric'?'metrics':'dimensions';
     if(!explorerDraft[list].includes(k))editBoard({[list]:[...explorerDraft[list],k]});
@@ -78,29 +74,37 @@ function boardChip(key,slot,index=0){
   const move=index>0?'<button data-board-earlier="'+slot+'" data-key="'+key+'" aria-label="前移'+esc(boardFieldName(key))+'" title="前移">‹</button>':'';
   return '<span class="explore-chip '+slot+'">'+esc(boardFieldName(key))+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
 }
-function explorerMarkup(records,latest){
-  const q=explorerDraft;
+function boardFilterMenu(key,label,value,items){
+  return '<details class="board-filter-menu" name="board-filters"><summary id="board-filter-'+key+'">'+esc(label)+(value?' · '+esc(value):'')+'</summary><div class="board-filter-options">'+items+'</div></details>';
+}
+function boardFilterValues(records,q){
   const options=items=>Object.fromEntries([...new Set(items)].sort().map(x=>[x,x]));
   const typeRows=records.filter(r=>!q.adType||r.adType1===q.adType);
   const scoped=typeRows.filter(r=>!q.scene||r.scene===q.scene);
-  const values={adType:options(records.map(r=>r.adType1)),scene:options(typeRows.map(r=>r.scene)),tag:options(scoped.flatMap(r=>(r.customers||[]).map(c=>c.tag)))};
+  return {adType:options(records.map(r=>r.adType1)),scene:options(typeRows.map(r=>r.scene)),tag:options(scoped.flatMap(r=>(r.customers||[]).map(c=>c.tag)))};
+}
+function explorerMarkup(records,latest){
+  const q=explorerDraft,values=boardFilterValues(records,q);
   const filters=q.filters.map(k=>{
-    const control='<select aria-label="'+esc(boardFieldName(k))+'筛选值" id="board-filter-'+k+'">'+Object.entries({'':'全部',...values[k]}).map(([v,label])=>'<option value="'+esc(v)+'" '+(q[k]===v?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>';
-    return '<div class="explore-filter">'+boardChip(k,'filter')+control+'</div>';
+    const choices=Object.entries({'':'全部',...values[k]}).map(([v,label])=>'<button type="button" data-filter-key="'+k+'" data-value="'+esc(v)+'" aria-pressed="'+(q[k]===v)+'">'+esc(label)+'</button>').join('');
+    const remove='<button type="button" class="remove-filter" data-clear-board="filter" data-key="'+k+'">移除此筛选</button>';
+    return boardFilterMenu(k,boardFieldName(k),q[k]||'全部',choices+remove);
   }).join('');
+  const available=Object.keys(values).filter(k=>!q.filters.includes(k));
+  const add=available.length?boardFilterMenu('add','添加筛选','',available.map(k=>'<button type="button" data-add-filter="'+k+'">'+esc(boardFieldName(k))+'</button>').join('')):'';
   const types=Object.entries(explorerTypes).map(([key,name])=>'<button type="button" class="chart-choice" data-board-type="'+key+'" aria-pressed="'+(q.display===key)+'">'+icon(({auto:'sliders',line:'chart',area:'layers',bar:'chart',horizontal:'list',table:'grid'})[key])+name+'</button>').join('');
   const shelf=(slot,name,keys)=>'<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+
     keys.map((key,i)=>boardChip(key,slot,i)).join('')+'<small>'+(keys.length?'可继续添加':'拖入字段或点击字段名')+'</small></div></div>';
   const ready=boardReady(q);
   const first=records.reduce((d,r)=>r.date<d?r.date:d,latest);
-  const query='<div class="pool explore-builder">'+boardDateControls(q,latest,first)+shelf('dimension','维度 / 横轴',q.dimensions)+shelf('metric','指标 / 纵轴',q.metrics)+
-    '<div class="explore-shelf" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+(filters||'<small>拖入维度，或点击字段旁的 ＋</small>')+'</div></div>'+
+  const query='<div class="pool explore-builder">'+shelf('dimension','维度 / 横轴',q.dimensions)+shelf('metric','指标 / 纵轴',q.metrics)+
+    '<div class="explore-shelf" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+boardDateControls(q,latest,first)+filters+add+'</div></div>'+
     '<div class="explore-actions"><button class="primary" data-board-run '+(ready?'':'disabled')+'>查询</button>'+
     '<label><input type="checkbox" id="board-auto" '+(explorerUi.auto?'checked':'')+'> 自动查询</label><button type="button" class="outline" data-board-history="undo" '+(boardPast.length?'':'disabled')+'>撤销</button><button type="button" class="outline" data-board-history="redo" '+(boardFuture.length?'':'disabled')+'>重做</button><span role="status">'+esc(explorerUi.message||(!ready?'请选择维度和指标':boardChanged()?'有未执行的更改':''))+'</span></div></div>';
   const library='<aside class="pool explore-library"><h2>数据集字段</h2><label class="explore-search"><input type="search" aria-label="搜索字段" id="board-search" placeholder="搜索字段" value="'+esc(explorerUi.search)+'"></label>'+
     boardFields('维度',Object.keys(boardDims))+boardFields('指标',Object.keys(boardMeasures))+'</aside>';
   const config='<aside class="pool explore-config"><h2>图表类型</h2><div class="chart-options">'+types+'</div><h3>分析设置</h3>'+
-    boardSelect('board-sort','排序',{'default':'默认排序','after':'本期值降序','change':'绝对变化降序'},q.sort)+
+    boardSelect('board-sort','排序',{'default':'默认排序','desc':'指标值降序'},q.sort)+
     (q.metrics.length>1?boardSelect('board-rank-metric','排序指标',Object.fromEntries(q.metrics.map(k=>[k,boardFieldName(k)])),q.rankMetric):'')+
     boardSelect('board-limit','显示项数',{'0':'全部','3':'Top 3','5':'Top 5','10':'Top 10'},q.limit)+
 
@@ -112,18 +116,15 @@ function renderDataBoard(){
   const endOfData=revDay(reportToday(),-1),records=demoRevenue(endOfData),q=dataBoard;
   const selected=records.filter(r=>(!q.adType||r.adType1===q.adType)&&(!q.scene||r.scene===q.scene));
   const period=boardPeriod(q,endOfData);
-  const current=businessRange(selected,period.end,period.days),prior=businessRange(selected,period.priorEnd,period.days);
-  const partial=records.every(r=>r.date>period.priorStart);
-  const rows=boardComparison(current,prior,assessRevenueCoverage(current,prior,q.scene),q.dimensions,q.metrics,q.tag);
-  if(q.sort!=='default'||q.limit!=='0'||!q.dimensions.includes('date')){
-    const byValue=q.sort==='after'||(q.sort==='default'&&q.limit!=='0');
-    const score=r=>{const v=r.values[q.rankMetric];return byValue?v.after:v.diff===null?null:Math.abs(v.diff);};
-    rows.sort((a,b)=>(score(b)??-Infinity)-(score(a)??-Infinity)||a.label.localeCompare(b.label,'zh-CN'));
-  }else rows.sort((a,b)=>a.fields.date.localeCompare(b.fields.date)||a.label.localeCompare(b.label,'zh-CN'));
+  const current=businessRange(selected,period.end,period.days);
+  const rows=boardGroups(current,q.dimensions,q.metrics,q.tag);
+  if(q.sort==='desc'||q.limit!=='0'){
+    rows.sort((a,b)=>(b.values[q.rankMetric]??-Infinity)-(a.values[q.rankMetric]??-Infinity)||a.label.localeCompare(b.label,'zh-CN'));
+  }else rows.sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
   const {library,config,query}=explorerMarkup(records,endOfData);
   $('#dataset-space').innerHTML='<div class="explore-layout">'+library+config+'<div class="explore-results">'+query+
-    '<div class="board-period"><strong>查询结果 · 本期 '+boardDateLabel(current.start,current.end)+'</strong><span>基期 '+boardDateLabel(prior.start,prior.end)+(partial?'（部分或全部日期超出示例数据范围）':'')+'</span></div>'+
+    '<div class="board-period"><strong>查询结果 · '+boardDateLabel(current.start,current.end)+'</strong></div>'+
     boardMarkup(renderedBoardRows)+'</div></div>';
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
@@ -134,32 +135,48 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const el=e.target,id=el.id;
-  const fields={'board-filter-adType':'adType','board-filter-scene':'scene','board-filter-tag':'tag','board-sort':'sort','board-rank-metric':'rankMetric','board-limit':'limit','board-compare':'compare','board-grid':'grid','board-legend':'legend'};
+  const fields={'board-sort':'sort','board-rank-metric':'rankMetric','board-limit':'limit','board-grid':'grid','board-legend':'legend'};
   if(id!=='board-auto'&&!Object.hasOwn(fields,id))return;
   if(!el.validity.valid)return;
   explorerUi.message='';
   if(id==='board-auto'){explorerUi.auto=el.checked;if(el.checked)runBoardQuery();renderDataBoard();}
   else{
     const change={[fields[id]]:el.type==='checkbox'?el.checked:el.value};
-    if(id==='board-filter-adType')change.scene='';
     editBoard(change);
   }
   document.getElementById(id)?.focus({preventScroll:true});
 });
 document.addEventListener('click',e=>{
-  const b=e.target.closest('#board-custom-range,[data-board-days],[data-board-earlier],[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
+  const opened=document.querySelector('.board-filter-menu[open]');
+  if(opened&&!opened.contains(e.target))opened.open=false;
+  const b=e.target.closest('[data-filter-key],#board-custom-range,[data-board-days],[data-board-earlier],[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
   explorerUi.message='';
   const d=b.dataset;
-  if(b.id==='board-custom-range')openBoardDates(b);
-  else if(d.boardDays){
-    changeBoardRange(d.boardDays,'');document.querySelector('[data-board-days="'+d.boardDays+'"]')?.focus({preventScroll:true});
+  if(b.id==='board-custom-range'){b.closest('details').open=false;openBoardDates(b);}
+  else if(d.boardDays||d.filterKey){
+    b.closest('details').open=false;
+    const key=d.filterKey||'date';
+    if(d.boardDays)editBoard({days:d.boardDays,end:''});
+    else{
+      const change={[key]:d.value},records=demoRevenue(revDay(reportToday(),-1));
+      let options=boardFilterValues(records,{...explorerDraft,...change});
+      if(key==='adType'&&explorerDraft.scene&&!Object.hasOwn(options.scene,explorerDraft.scene)){
+        change.scene='';options=boardFilterValues(records,{...explorerDraft,...change});
+      }
+      if(key!=='tag'&&explorerDraft.tag&&!Object.hasOwn(options.tag,explorerDraft.tag))change.tag='';
+      editBoard(change);
+    }
+    document.querySelector('#board-filter-'+key)?.focus({preventScroll:true});
   }else if(d.boardEarlier){
     const list=d.boardEarlier==='metric'?'metrics':'dimensions',keys=[...explorerDraft[list]],i=keys.indexOf(d.key);
     if(i>0){[keys[i-1],keys[i]]=[keys[i],keys[i-1]];editBoard({[list]:keys});}
   }else if(d.boardHistory)boardHistory(d.boardHistory==='undo');
   else if(d.boardField)placeBoardField(d.boardField,Object.hasOwn(boardDims,d.boardField)?'dimension':'metric');
   else if(d.addFilter)placeBoardField(d.addFilter,'filter');
-  else if(d.clearBoard)clearBoardField(d.key,d.clearBoard);
+  else if(d.clearBoard){
+    clearBoardField(d.key,d.clearBoard);
+    if(d.clearBoard==='filter')document.querySelector('#board-filter-add')?.focus({preventScroll:true});
+  }
   else if(d.boardType)editBoard({display:d.boardType});
   else if('boardRun' in d){if(runBoardQuery())renderDataBoard();}
   else showBoardRow(Number(d.boardRow));
@@ -184,3 +201,8 @@ document.addEventListener('drop',e=>{
   e.preventDefault();const field=draggingBoardField;endBoardDrag();placeBoardField(field,zone.dataset.boardDrop);
 });
 document.addEventListener('dragend',()=>{if(draggingBoardField)endBoardDrag();});
+
+document.addEventListener('keydown',e=>{
+  const menu=e.target.closest('.board-filter-menu[open]');
+  if(e.key==='Escape'&&menu){menu.open=false;menu.querySelector('summary').focus();e.preventDefault();}
+});

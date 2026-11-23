@@ -155,19 +155,18 @@ await vm.runInContext(`(async()=>{
     {date:'2026-11-19',scene:'甲',impressions:100,revenue:10,traffic:{effectiveClicks:0},customers:[{tag:'餐饮',clicks:3,revenue:7}]},
     {date:'2026-11-20',scene:'甲',impressions:900,revenue:45,customers:[{tag:'餐饮',clicks:2,revenue:5}]}
   ];
-  const boardRange=businessRange(testRows,'2026-11-20',2),boardCov=assessRevenueCoverage(boardRange,boardRange,'');
-  const compare=(range,dims,metrics,tag='')=>boardComparison(range,boardRange,boardCov,dims,metrics,tag);
-  const grouped=compare(boardRange,['adType','scene'],['ecpm','revenue','ctr']);
-  assert.equal(grouped.length,1);assert.equal(grouped[0].values.ecpm.after,55);
-  assert.equal(grouped[0].values.revenue.after,27.5);assert.equal(grouped[0].values.ctr.before,null);
-  assert.equal(compare(boardRange,['scene','tag'],['acp'])[0].values.acp.after,2.4);
+  const boardRange=businessRange(testRows,'2026-11-20',2);
+  const grouped=boardGroups(boardRange,['adType','scene'],['ecpm','revenue','ctr']);
+  assert.equal(grouped.length,1);assert.equal(grouped[0].values.ecpm,55);
+  assert.equal(grouped[0].values.revenue,27.5);assert.equal(grouped[0].values.ctr,null);
+  assert.equal(boardGroups(boardRange,['scene','tag'],['acp'])[0].values.acp,2.4);
   const incomplete=businessRange(testRows.slice(0,1),'2026-11-20',2);
-  assert.equal(compare(incomplete,['scene'],['revenue'])[0].values.revenue.after,null);
-  const daily=compare(incomplete,['date','scene'],['clicks','ecpm']);
-  assert.equal(daily[0].values.clicks.after,0);assert.equal(daily[1].values.clicks.after,null);
+  assert.equal(boardGroups(incomplete,['scene'],['revenue'])[0].values.revenue,null);
+  const daily=boardGroups(incomplete,['date','scene'],['clicks','ecpm']);
+  assert.equal(daily[0].values.clicks,0);assert.equal(daily[1].values.clicks,null);
   assert.ok(boardDetail(grouped[0]).includes('2026-11-19'));
-  const byTag=compare(boardRange,['adType','scene','tag'],['acp','ctr'],'餐饮')[0];
-  assert.equal(byTag.values.acp.after,2.4);assert.equal(byTag.values.ctr.after,null);
+  const byTag=boardGroups(boardRange,['adType','scene','tag'],['acp','ctr'],'餐饮')[0];
+  assert.equal(byTag.values.acp,2.4);assert.equal(byTag.values.ctr,null);
   view.nav='数据看板';render();
   assert.ok($('#mainnav').innerHTML.includes('data-nav="数据看板"'));assert.equal($('#dataset-space').hidden,false);
   assert.equal($('#revenue-monitor').hidden,true);assert.equal($('#request-pool').hidden,true);
@@ -179,19 +178,18 @@ await vm.runInContext(`(async()=>{
   assert.deepEqual(explorerDraft.dimensions,['date','scene']);
   boardHistory(true);assert.deepEqual(explorerDraft.metrics,['revenue']);
   boardHistory(false);assert.deepEqual(explorerDraft.metrics,['revenue','acp']);
-  editBoard({display:'table',limit:'3',sort:'after',rankMetric:'acp'});assert.ok(runBoardQuery());renderDataBoard();
+  editBoard({display:'table',limit:'3',sort:'desc',rankMetric:'acp'});assert.ok(runBoardQuery());renderDataBoard();
   assert.ok(!$('#dataset-space').innerHTML.includes('id="dataset-plot"'));
   assert.equal(renderedBoardRows.length,3);
-  assert.ok(renderedBoardRows.every((r,i,all)=>!i||all[i-1].values.acp.after>=r.values.acp.after));
+  assert.ok(renderedBoardRows.every((r,i,all)=>!i||all[i-1].values.acp>=r.values.acp));
   const series=boardChartSeries(renderedBoardRows);
   assert.deepEqual(series.labels,[...series.labels].sort());
-  const period=boardPeriod({days:'7',end:'2026-01-03',compare:'default'},'2026-01-05');
-  assert.equal(period.start,'2025-12-28');assert.equal(period.priorStart,'2025-12-21');assert.equal(period.priorEnd,'2025-12-27');
-  assert.equal(boardPeriod({days:'1',end:'',compare:'default'},'2024-03-01').priorEnd,'2024-02-23');
-  assert.equal(boardPeriod({days:'1',end:'',compare:'previous'},'2024-03-01').priorEnd,'2024-02-29');
-  assert.equal(boardPeriod({days:'3',end:'2026-11-03',compare:'week'},'2026-11-22').priorStart,'2026-10-25');
-  assert.ok(!explorerDraft.filters.includes('date'));
-
+  const period=boardPeriod({days:'7',end:'2026-01-03'},'2026-01-05');
+  assert.deepEqual(period,{start:'2025-12-28',end:'2026-01-03',days:7});
+  const markup=$('#dataset-space').innerHTML;
+  assert.ok(!/基期|对比|相对变化|绝对变化/.test(markup));
+  assert.ok(markup.includes('id="board-filter-date"'));assert.ok(markup.includes('data-board-days="7"'));
+  assert.equal(series.datasets.length,new Set(renderedBoardRows.map(r=>r.fields.scene)).size*dataBoard.metrics.length);
   for(const ds of series.datasets)ds.rowIndices.forEach((index,i)=>{
     if(index!==null)assert.equal(series.labels[i],renderedBoardRows[index].fields.date);
   });
@@ -200,7 +198,7 @@ await vm.runInContext(`(async()=>{
   clearBoardField('date','dimension');assert.deepEqual(dataBoard.dimensions,['scene']);
   clearBoardField('scene','dimension');assert.equal(runBoardQuery(),false);assert.deepEqual(dataBoard.dimensions,['scene']);
   placeBoardField('tag','dimension');assert.deepEqual(dataBoard.dimensions,['tag']);
-  assert.ok(renderedBoardRows.every(r=>r.values.ctr.after===null));assert.equal(renderedBoardRows[0].fields.tag,renderedBoardRows[0].label);
+  assert.ok(renderedBoardRows.every(r=>r.values.ctr===null));assert.equal(renderedBoardRows[0].fields.tag,renderedBoardRows[0].label);
   clearBoardField('acp','metric');assert.equal(dataBoard.rankMetric,'revenue');
   explorerUi.auto=false;
   view.nav='经营监控';render();assert.ok($('#dataset-space').hidden);
