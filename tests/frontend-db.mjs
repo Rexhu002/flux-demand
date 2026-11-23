@@ -165,8 +165,15 @@ await vm.runInContext(`(async()=>{
   const daily=boardComparison(incomplete,boardRange,boardCov,'date','clicks');
   assert.equal(daily[0].after,0);assert.equal(daily[1].after,null);
   assert.ok(boardDetail(grouped[0],'scene').includes('2026-11-19'));
-  revenueView.panel='dataset';render();
-  assert.ok($('#revenue-monitor').innerHTML.includes('id="dataset-plot"'));assert.ok($('#revenue-monitor').innerHTML.includes('data-board-row="0"'));
+  view.nav='数据看板';render();
+  assert.ok($('#mainnav').innerHTML.includes('data-nav="数据看板"'));assert.equal($('#dataset-space').hidden,false);
+  assert.equal($('#revenue-monitor').hidden,true);assert.equal($('#request-pool').hidden,true);
+  assert.ok($('#subtitle').textContent.includes('模拟'));assert.ok($('#dataset-space').innerHTML.includes('id="dataset-plot"'));
+  assert.ok($('#dataset-space').innerHTML.includes('data-board-row="0"'));assert.equal(monitorViews.some(([k])=>k==='dataset'),false);
+  dataBoard.display='table';dataBoard.scene='周边推荐卡';renderDataBoard();
+  assert.ok(!$('#dataset-space').innerHTML.includes('id="dataset-plot"'));assert.equal(renderedBoardRows.length,1);
+  showBoardRow(0);assert.ok($('#dataset-space').innerHTML.includes('来源明细'));
+  view.nav='经营监控';render();assert.ok($('#dataset-space').hidden);
   const bad={...demo.at(-1),customers:[{tag:'餐饮',revenue:10,clicks:1,activePoi:5}]};
   await assert.rejects(()=>importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[bad]}),/在投 POI/);
   view.nav='需求空间';render();assert.equal($('#demand-glance').hidden,false);

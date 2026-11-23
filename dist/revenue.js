@@ -1,7 +1,7 @@
 'use strict';
 
 const revenueKey='flowdesk-business-report-v1';
-const revenueView={period:1,scene:'',adType:null,panel:window.location?.hash==='#dataset'?'dataset':'trend',baseline:'',end:'',metric:'revenue',expanded:false};
+const revenueView={period:1,scene:'',adType:null,panel:'trend',baseline:'',end:'',metric:'revenue',expanded:false};
 const monitorFilters={direction:'',minChange:0,customerTag:'',evidenceState:''};
 function filterResetButton(panel){
   return '<button type="button" class="outline" data-reset-monitor-filters="'+panel+'">清除筛选</button>';
@@ -285,11 +285,7 @@ function renderRevenue() {
     '<nav class="monitor-nav" aria-label="经营诊断视图">'+monitorViews.map(([id,label])=>'<button type="button" data-monitor-panel="'+id+'" aria-pressed="'+(revenueView.panel===id)+'">'+label+'</button>').join('')+'</nav>';
   const monitor=$('#revenue-monitor');
   let content;
-  destroyBoardChart();renderedBoardRows=[];
-  if(revenueView.panel==='dataset'){
-    renderedBoardRows=boardComparison(current,prior,coverage,dataBoard.dimension,dataBoard.metric);
-    content=boardMarkup(renderedBoardRows);
-  }else if(revenueView.panel==='overview')content=revenuePulse(current,prior,coverage);
+  if(revenueView.panel==='overview')content=revenuePulse(current,prior,coverage);
   else if(revenueView.panel==='traffic')content=trafficDiagnosis(current,prior,coverage)+
     (coverage.complete?'<section class="pool monitor-panel">'+revenueDrivers({...analysisInput,metric:{key:'revenue'}})+'</section>':'');
   else if(revenueView.panel==='customers')content=customerDiagnosis(current,prior,coverage,records);
@@ -300,7 +296,6 @@ function renderRevenue() {
     (rows?'<div class="tablewrap"><table><thead><tr><th>广告场景</th><th>广告收入</th><th>收入占比</th><th>展示量</th><th>展示 eCPM</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="rev-empty">该时段暂无日报。</p>')+
     '<details class="rev-defs"><summary>指标口径</summary><p>展示 eCPM = 广告收入 ÷ 展示量 × 1,000。单日与上周同星期对比，7 天和 30 天与前一等长周期对比。缺失日期在趋势图上留空。</p></details></section>';
   monitor.innerHTML=controls+content;
-  if(revenueView.panel==='dataset' && renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
 
 function revenueExample(){

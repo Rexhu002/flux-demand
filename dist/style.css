@@ -255,3 +255,8 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 .dataset-table>table{min-width:680px}.dataset-table .scene-link{text-align:left;white-space:normal}
 .dataset-panel .monitor-filters select{font:inherit;padding:5px 8px;background:white;border:1px solid var(--line);border-radius:6px}
 .board-raw{background:#f8f9f5;text-align:left;padding:10px}.board-raw h3{margin:0 0 8px}.board-raw .monitor-scroll{max-height:320px}
+
+.board-layout{display:grid;grid-template-columns:minmax(160px,210px) minmax(0,1fr);align-items:start;gap:16px;margin-top:16px}
+.board-query{padding:14px;display:grid;gap:12px}.board-query h2{font-size:17px;margin:0}.board-query label{display:grid;gap:4px;font-size:14px}.board-query select,.board-query input{width:100%;min-width:0;font:inherit;color:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:white}
+.board-output{min-width:0}.board-period{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:14px}.board-period span{color:#586251}
+@media(max-width:800px){.board-layout{grid-template-columns:minmax(0,1fr)}.board-query{grid-template-columns:repeat(2,minmax(0,1fr))}.board-query h2{grid-column:1/-1}}
