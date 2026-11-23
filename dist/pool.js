@@ -72,33 +72,39 @@ function poolExperimentSummary(row){
   return {label:'暂无实验数据',detail:row.archived?'已归档':'录入实验数据'};
 }
 
-function experimentGlanceCard(row,r){
+function experimentGlanceReading(r){
   const formatValue=v=>Number(v).toLocaleString('zh-CN',{maximumSignificantDigits:9})+(r.unit?' '+r.unit:'');
   const delta=relativeChange(r);
-  return '<article class="glance-card"><div class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button><small>'+esc([r.kind,r.date,row.sid?'SID '+row.sid:'',r.placement,r.group].filter(Boolean).join(' · '))+'</small></div>'+
+  return '<section class="glance-observation"><small class="glance-caption">'+esc([r.group||'主指标',r.placement,r.kind,r.date].filter(Boolean).join(' · '))+'</small>'+
     '<div class="glance-reading"><span>'+esc(r.metric)+' · 相对变化</span><strong>'+esc(Number(r.control)===0?'—':delta)+'</strong></div>'+
     '<dl class="glance-pair"><div><dt>对照组</dt><dd>'+esc(formatValue(r.control))+'</dd></div><div><dt>实验组</dt><dd>'+esc(formatValue(r.treatment))+'</dd></div></dl>'+
     (Number(r.control)===0?'<small>对照值为 0，无法计算相对变化</small>':'')+
     (r.metrics?'<div class="glance-lifts">'+r.metrics.map(m=>'<span>'+esc(m.label)+' <b>'+groupNumber(m.lift,'%',true)+'</b></span>').join('')+'</div>':'')+
-    '<button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button></article>';
+    '</section>';
+}
+function experimentGlanceCard(row,readings){
+  const body=readings.length?readings.map(experimentGlanceReading).join(''):'<p class="glance-wait">等待完整日数据</p>';
+  return '<article class="glance-card"><header class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+
+    (row.sid?'<small>SID '+esc(row.sid)+'</small>':'')+'</header>'+body+
+    '<footer><button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+
+    (!readings.length?'<button class="glance-open" data-daily-add="'+row.id+'">录入实验数据</button>':'')+'</footer></article>';
 }
 
 function renderDemandGlance(){
   const panel=$('#demand-glance');
   panel.hidden=view.nav!=='需求空间';
   if(panel.hidden)return;
-  const active=rows.filter(r=>!r.archived),linked=active.filter(hasLinkedExperiment);
-  const available=linked.flatMap(row=>currentExperimentReadouts(row).map(readout=>({row,readout})));
-  available.sort((a,b)=>b.readout.date.localeCompare(a.readout.date)||byPoolRank(a.row,b.row));
-  const reporting=new Set(available.map(x=>x.row.id)).size;
-  const heading='<header class="glance-head"><h2>实验表现</h2><span>'+reporting+' 项需求有数据 · '+(linked.length-reporting)+' 项待出数</span></header>';
-  const cards=list=>'<div class="glance-grid">'+list.map(({row,readout})=>experimentGlanceCard(row,readout)).join('')+'</div>';
-  if(available.length){
-    panel.innerHTML=heading+cards(available.slice(0,3))+(available.length>3?'<details class="glance-more"><summary>其余 '+(available.length-3)+' 项指标对比</summary>'+cards(available.slice(3))+'</details>':'');
+  const active=rows.filter(r=>!r.archived);
+  const demands=active.filter(hasLinkedExperiment).map(row=>({row,readings:currentExperimentReadouts(row)}));
+  demands.sort((a,b)=>(b.readings[0]?.date||'').localeCompare(a.readings[0]?.date||'')||byPoolRank(a.row,b.row));
+  const reporting=demands.filter(item=>item.readings.length).length;
+  const heading='<header class="glance-head"><h2>实验表现</h2><span>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
+  if(demands.length){
+    panel.innerHTML=heading+'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>';
     return;
   }
-  const action=active.length?'<button class="outline" '+'data-daily-add="'+(linked[0]||active[0]).id+'"'+'>录入实验数据</button>':'<button class="outline" data-glance-create>新建需求</button>';
-  const message=linked.length?'当前实验还没有完整日观测或可比较的回收值。':active.length?'还没有需求关联实验数据。':'创建第一条需求后，即可关联实验并查看指标对比。';
+  const action=active.length?'<button class="outline" data-daily-add="'+active[0].id+'">录入实验数据</button>':'<button class="outline" data-glance-create>新建需求</button>';
+  const message=active.length?'还没有需求关联实验数据。':'创建第一条需求后，即可关联实验并查看指标对比。';
   panel.innerHTML=heading+'<div class="glance-empty"><p>'+message+'</p>'+action+'</div>';
 }
 
