@@ -1,15 +1,15 @@
 'use strict';
 
 const explorerTypes={auto:'自动',line:'折线图',area:'面积图',bar:'柱状图',horizontal:'条形图',table:'明细表'};
-const explorerDraft={...dataBoard,filters:[...dataBoard.filters]};
+function boardSnapshot(q){return {...q,dimensions:[...q.dimensions],metrics:[...q.metrics],filters:[...q.filters]};}
+const explorerDraft=boardSnapshot(dataBoard);
 const explorerUi={auto:false,search:'',message:''};
 let draggingBoardField='';
 const boardPast=[],boardFuture=[];
-function querySnapshot(){return {...explorerDraft,filters:[...explorerDraft.filters]};}
 function boardHistory(undo){
   const from=undo?boardPast:boardFuture,to=undo?boardFuture:boardPast;
   if(!from.length)return;
-  to.push(querySnapshot());Object.assign(explorerDraft,from.pop());
+  to.push(boardSnapshot(explorerDraft));Object.assign(explorerDraft,from.pop());
   explorerUi.message='';refreshExplorer();
 }
 function refreshExplorer(){
@@ -19,22 +19,20 @@ function refreshExplorer(){
     const node=document.querySelector(selector);if(node)node.outerHTML=markup;
   }
 }
-function boardReady(q){return !!q.dimension && !!q.metric;}
+function boardReady(q){return q.dimensions.length>0 && q.metrics.length>0;}
 function boardChanged(){
   return Object.keys(explorerDraft).some(k=>k!=='selected'&&JSON.stringify(explorerDraft[k])!==JSON.stringify(dataBoard[k]));
 }
 function runBoardQuery(){
   if(!boardReady(explorerDraft))return false;
-  Object.assign(dataBoard,explorerDraft,{filters:[...explorerDraft.filters],selected:null});
+  Object.assign(dataBoard,boardSnapshot(explorerDraft),{selected:null});
   return true;
 }
 function editBoard(change){
   if(Object.keys(change).every(k=>JSON.stringify(change[k])===JSON.stringify(explorerDraft[k])))return;
-  boardPast.push(querySnapshot());if(boardPast.length>40)boardPast.shift();boardFuture.length=0;
+  boardPast.push(boardSnapshot(explorerDraft));if(boardPast.length>40)boardPast.shift();boardFuture.length=0;
   Object.assign(explorerDraft,change);
-  if((explorerDraft.dimension==='tag'||explorerDraft.tag)&&explorerDraft.metric&&!['revenue','clicks','acp'].includes(explorerDraft.metric)){
-    explorerDraft.metric='revenue';explorerUi.message='客户侧使用客户收入、有效点击或 ACP，已选日均收入。';
-  }
+  if(!explorerDraft.metrics.includes(explorerDraft.rankMetric))explorerDraft.rankMetric=explorerDraft.metrics[0]||'';
   refreshExplorer();
 }
 function boardFieldName(k){return boardDims[k]||boardMeasures[k]?.[0]||'';}
@@ -47,11 +45,17 @@ function placeBoardField(k,slot){
   if(slot==='filter'){
     if(!explorerDraft.filters.includes(k))editBoard({filters:[...explorerDraft.filters,k]});
     document.querySelector('#board-filter-'+k)?.focus();
-  }else editBoard({[slot]:k});
+  }else{
+    const list=slot==='metric'?'metrics':'dimensions';
+    if(!explorerDraft[list].includes(k))editBoard({[list]:[...explorerDraft[list],k]});
+  }
   return true;
 }
 function clearBoardField(k,slot){
-  if(slot!=='filter'){editBoard({[slot]:''});return;}
+  if(slot!=='filter'){
+    const list=slot==='metric'?'metrics':'dimensions';
+    editBoard({[list]:explorerDraft[list].filter(field=>field!==k)});return;
+  }
   const change={filters:explorerDraft.filters.filter(f=>f!==k)};
   if(k==='date')Object.assign(change,{days:'7',end:''});else change[k]='';
   if(k==='adType')change.scene='';
@@ -65,8 +69,9 @@ function boardFields(group,keys){
       (dimension?'<button class="field-filter" data-add-filter="'+k+'" title="用作筛选" aria-label="按'+esc(name)+'筛选">＋</button>':'')+'</div>';
   }).join('')+'</section>';
 }
-function boardChip(key,slot){
-  return '<span class="explore-chip '+slot+'">'+esc(boardFieldName(key))+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
+function boardChip(key,slot,index=0){
+  const move=index>0?'<button data-board-earlier="'+slot+'" data-key="'+key+'" aria-label="前移'+esc(boardFieldName(key))+'" title="前移">‹</button>':'';
+  return '<span class="explore-chip '+slot+'">'+esc(boardFieldName(key))+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
 }
 function explorerMarkup(records,latest){
   const q=explorerDraft;
@@ -81,9 +86,10 @@ function explorerMarkup(records,latest){
     return '<div class="explore-filter">'+boardChip(k,'filter')+control+'</div>';
   }).join('');
   const types=Object.entries(explorerTypes).map(([key,name])=>'<button type="button" class="chart-choice" data-board-type="'+key+'" aria-pressed="'+(q.display===key)+'">'+icon(({auto:'sliders',line:'chart',area:'layers',bar:'chart',horizontal:'list',table:'grid'})[key])+name+'</button>').join('');
-  const shelf=(slot,name,key)=>'<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong>'+(key?boardChip(key,slot):'<small>拖入字段或点击字段名</small>')+'</div>';
+  const shelf=(slot,name,keys)=>'<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+
+    keys.map((key,i)=>boardChip(key,slot,i)).join('')+'<small>'+(keys.length?'可继续添加':'拖入字段或点击字段名')+'</small></div></div>';
   const ready=boardReady(q);
-  const query='<div class="pool explore-builder">'+shelf('dimension','维度 / 横轴',q.dimension)+shelf('metric','指标 / 纵轴',q.metric)+
+  const query='<div class="pool explore-builder">'+shelf('dimension','维度 / 横轴',q.dimensions)+shelf('metric','指标 / 纵轴',q.metrics)+
     '<div class="explore-shelf" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+(filters||'<small>拖入维度，或点击字段旁的 ＋</small>')+'</div></div>'+
     '<div class="explore-actions"><button class="primary" data-board-run '+(ready?'':'disabled')+'>查询</button>'+
     '<label><input type="checkbox" id="board-auto" '+(explorerUi.auto?'checked':'')+'> 自动查询</label><button type="button" class="outline" data-board-history="undo" '+(boardPast.length?'':'disabled')+'>撤销</button><button type="button" class="outline" data-board-history="redo" '+(boardFuture.length?'':'disabled')+'>重做</button><span role="status">'+esc(explorerUi.message||(!ready?'请选择维度和指标':boardChanged()?'有未执行的更改':''))+'</span></div></div>';
@@ -91,6 +97,7 @@ function explorerMarkup(records,latest){
     boardFields('维度',Object.keys(boardDims))+boardFields('指标',Object.keys(boardMeasures))+'</aside>';
   const config='<aside class="pool explore-config"><h2>图表类型</h2><div class="chart-options">'+types+'</div><h3>分析设置</h3>'+
     boardSelect('board-sort','排序',{'default':'默认排序','after':'本期值降序','change':'绝对变化降序'},q.sort)+
+    (q.metrics.length>1?boardSelect('board-rank-metric','排序指标',Object.fromEntries(q.metrics.map(k=>[k,boardFieldName(k)])),q.rankMetric):'')+
     boardSelect('board-limit','显示项数',{'0':'全部','3':'Top 3','5':'Top 5','10':'Top 10'},q.limit)+
     boardSelect('board-compare','对比周期',{'default':'单日对上周 / 周期对上期','previous':'上一等长周期'},q.compare)+
     '<h3>图表样式</h3><label><input id="board-legend" type="checkbox" '+(q.legend?'checked':'')+'> 显示图例</label><label><input id="board-grid" type="checkbox" '+(q.grid?'checked':'')+'> 显示网格线</label></aside>';
@@ -102,11 +109,12 @@ function renderDataBoard(){
   const selected=records.filter(r=>(!q.adType||r.adType1===q.adType)&&(!q.scene||r.scene===q.scene));
   const span=Number(q.days),end=q.end||endOfData;
   const current=businessRange(selected,end,span),prior=businessRange(selected,revDay(end,span===1&&q.compare==='default'?-7:-span),span);
-  const rows=boardComparison(current,prior,assessRevenueCoverage(current,prior,q.scene),q.dimension,q.metric,q.tag);
-  if(q.sort!=='default'||q.limit!=='0'){
-    const value=r=>q.sort==='after'||(q.sort==='default'&&q.limit!=='0')?r.after:r.diff==null?null:Math.abs(r.diff);
-    rows.sort((a,b)=>(value(b)??-Infinity)-(value(a)??-Infinity));
-  }
+  const rows=boardComparison(current,prior,assessRevenueCoverage(current,prior,q.scene),q.dimensions,q.metrics,q.tag);
+  if(q.sort!=='default'||q.limit!=='0'||!q.dimensions.includes('date')){
+    const byValue=q.sort==='after'||(q.sort==='default'&&q.limit!=='0');
+    const score=r=>{const v=r.values[q.rankMetric];return byValue?v.after:v.diff===null?null:Math.abs(v.diff);};
+    rows.sort((a,b)=>(score(b)??-Infinity)-(score(a)??-Infinity)||a.label.localeCompare(b.label,'zh-CN'));
+  }else rows.sort((a,b)=>a.fields.date.localeCompare(b.fields.date)||a.label.localeCompare(b.label,'zh-CN'));
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
   const {library,config,query}=explorerMarkup(records,endOfData);
   $('#dataset-space').innerHTML='<div class="explore-layout">'+library+config+'<div class="explore-results">'+query+
@@ -121,7 +129,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const el=e.target,id=el.id;
-  const fields={'board-days':'days','board-filter-date':'end','board-filter-adType':'adType','board-filter-scene':'scene','board-filter-tag':'tag','board-sort':'sort','board-limit':'limit','board-compare':'compare','board-grid':'grid','board-legend':'legend'};
+  const fields={'board-days':'days','board-filter-date':'end','board-filter-adType':'adType','board-filter-scene':'scene','board-filter-tag':'tag','board-sort':'sort','board-rank-metric':'rankMetric','board-limit':'limit','board-compare':'compare','board-grid':'grid','board-legend':'legend'};
   if(id!=='board-auto'&&!Object.hasOwn(fields,id))return;
   if(!el.validity.valid)return;
   explorerUi.message='';
@@ -134,10 +142,13 @@ document.addEventListener('change',e=>{
   document.getElementById(id)?.focus({preventScroll:true});
 });
 document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
+  const b=e.target.closest('[data-board-earlier],[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
   explorerUi.message='';
   const d=b.dataset;
-  if(d.boardHistory)boardHistory(d.boardHistory==='undo');
+  if(d.boardEarlier){
+    const list=d.boardEarlier==='metric'?'metrics':'dimensions',keys=[...explorerDraft[list]],i=keys.indexOf(d.key);
+    if(i>0){[keys[i-1],keys[i]]=[keys[i],keys[i-1]];editBoard({[list]:keys});}
+  }else if(d.boardHistory)boardHistory(d.boardHistory==='undo');
   else if(d.boardField)placeBoardField(d.boardField,Object.hasOwn(boardDims,d.boardField)?'dimension':'metric');
   else if(d.addFilter)placeBoardField(d.addFilter,'filter');
   else if(d.clearBoard)clearBoardField(d.key,d.clearBoard);
