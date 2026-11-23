@@ -12,6 +12,7 @@ function validateMetricGroups(groups){
     if(!group || typeof group.name!=='string'||!group.name.trim()||typeof group.custom!=='boolean'||
       !Number.isFinite(group.share)||group.share<0||group.share>100||!Array.isArray(group.days))invalid('实验分组字段无效');
     for(const field of ['sid','controlSid','change','screenshot','note'])if(typeof group[field]!=='string')invalid('实验分组说明无效');
+    for(const [key,max] of [['placement',120],['hypothesis',500]])if(group[key]!=null && (typeof group[key]!=='string'||group[key].length>max))invalid('实验版位或验证点无效');
     const seen=new Set();
     for(const d of group.days){
       if(!d||typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||
@@ -32,6 +33,16 @@ function identity(collection,row){
        !['产品方案设计','技术/设计方案产出','待排期','开发中','实验中','已结束','暂停'].includes(row.state)) invalid('需求字段无效');
     for(const field of ['engineers','segmentHistory','dailyMeasurements','didWindows'])
       if(row[field]!=null && !Array.isArray(row[field]))invalid('实验或研发字段无效');
+    if(row.dailyProgress!=null){
+      if(!Array.isArray(row.dailyProgress))invalid('需求日报格式无效');
+      const dates=new Set();
+      for(const n of row.dailyProgress){
+        if(!n||typeof n.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(n.date)||!Number.isFinite(Date.parse(n.date))||
+           new Date(n.date).toISOString().slice(0,10)!==n.date||dates.has(n.date)||
+           ['progress','plan','design','decision'].some(k=>typeof n[k]!=='string'||n[k].length>2000))invalid('需求日报字段或日期无效');
+        dates.add(n.date);
+      }
+    }
     validateMetricGroups(row.metricGroups);
     for(const segment of row.segmentHistory||[])validateMetricGroups(segment?.metricGroups);
     return String(row.id);

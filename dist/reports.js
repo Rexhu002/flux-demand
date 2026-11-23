@@ -79,8 +79,7 @@ function createWorkReport(period,source,records) {
   const business=businessRange(source.records,period.through,period.days);
   const priorEnd=revDay(period.through,period.weekly?-7:-1);
   const prior=businessRange(source.records,priorEnd,period.days);
-  const demands=reportDemandActivity(records,period);
-  const experiments=reportExperiments(records,period);
+
   const sections=[];
   const scope='经营数据来源：'+(source.demo?'示例数据':'已导入经营日报')+'；日报覆盖 '+business.days+' / '+period.days+' 天。';
   const businessLines=[scope];
@@ -95,33 +94,46 @@ function createWorkReport(period,source,records) {
     }
   }else businessLines.push('本期暂无经营日报。');
   sections.push({heading:'经营表现',lines:businessLines});
+  const title='媒体商业化'+period.title+' · '+period.start+(period.weekly?' 至 '+period.end:'');
+  const note='统计时区：北京时间。实验统计仅含完整自然日，上线、干预和 SID 切换当天仅留档。'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
+  if(!period.weekly)return {title,note,sections,demandRows:dailyDemandRows(records,period.through)};
+  const demands=reportDemandActivity(records,period);
+  const experiments=reportExperiments(records,period);
   sections.push({heading:'需求进展',lines:demands.count?['本期 '+demands.count+' 条需求有变更，共 '+demands.changes+' 条记录。',...demands.lines]:['本期暂无需求变更记录。']});
   const expLines=[...experiments.observations,...experiments.recoveries];
   if(experiments.matrices.length)expLines.push('本期含 '+experiments.matrices.length+' 份分组指标对照表，见报告下方。');
   sections.push({heading:'实验观测与回收',lines:expLines.length?expLines:['本期暂无完整自然日实验观测或回收记录。']});
   if(experiments.differences.length)sections.push({heading:'实验双重差分（DID）',lines:[...experiments.differences,'计算口径：按配对观测日等权计算两组前后变化之差。因果解读依赖平行趋势假设。']});
-  const title='媒体商业化'+period.title+' · '+period.start+(period.weekly?' 至 '+period.end:'');
-  const note='统计时区：北京时间。实验统计仅含完整自然日，上线、干预和 SID 切换当天仅留档。'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
   return {title,note,sections,matrices:experiments.matrices};
 }
 
 function workMarkdown(report){
-  return ['# '+report.title,report.note,...report.sections.map(s=>'## '+s.heading+'\n\n'+s.lines.map(l=>'- '+l.replace(/\n/g,'\n  ')).join('\n')),...(report.matrices||[]).map(m=>'## '+m.heading+'\n\n'+m.markdown)].join('\n\n');
+  return ['# '+report.title,report.note,...(report.demandRows?['## 需求进展',dailyMarkdown(report.demandRows)]:[]),...report.sections.map(s=>'## '+s.heading+'\n\n'+s.lines.map(l=>'- '+l.replace(/\n/g,'\n  ')).join('\n')),...(report.matrices||[]).map(m=>'## '+m.heading+'\n\n'+m.markdown)].join('\n\n');
 }
 
 function currentWorkPeriod(){
   if(!workReportView.date)workReportView.date=reportToday();
   return workPeriod(workReportView.mode,workReportView.date);
 }
+function generateWorkDraft(p){
+  const draft=createWorkReport(p,revenueSource(),rows);
+  draft.revision=workspaceState.revision;
+  workReportView.drafts.set(p.key,draft);
+  return draft;
+}
 function renderWorkReports(){
-  const p=currentWorkPeriod(),draft=workReportView.drafts.get(p.key);
+  const p=currentWorkPeriod();
+  let draft=workReportView.drafts.get(p.key);
+  if(draft && draft.revision!==workspaceState.revision){
+    draft=generateWorkDraft(p);
+  }
   const periodLabel=p.weekly?p.start+' 至 '+p.end:p.start;
   $('#work-reports').innerHTML='<section class="pool report-settings"><div class="report-controls"><div class="seg">'+
     [['day','日报'],['week','周报']].map(([k,label])=>'<button data-report-mode="'+k+'" aria-pressed="'+(workReportView.mode===k)+'" class="'+(workReportView.mode===k?'active':'')+'">'+label+'</button>').join('')+
     '</div><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
     '<button class="primary" id="report-generate">'+(draft?'重新生成':'生成'+p.title)+'</button></div><p class="report-period">统计范围　'+periodLabel+' · 北京时间'+(p.weekly&&p.end>p.through?' · 截至 '+p.through:'')+'</p></section>'+
     (draft?'<section class="pool report-output"><div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions"><button class="outline" id="report-copy">复制报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
-      draft.sections.map(s=>'<section class="report-part"><h3>'+esc(s.heading)+'</h3><ul>'+s.lines.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ul></section>').join('')+(draft.matrices||[]).map(m=>'<section class="report-part"><h3>'+esc(m.heading)+'</h3>'+m.html+'</section>').join('')+'</section>':
+      (draft.demandRows?'<section class="report-part"><h3>需求进展</h3>'+dailyTable(draft.demandRows)+'</section>':'')+draft.sections.map(s=>'<section class="report-part"><h3>'+esc(s.heading)+'</h3><ul>'+s.lines.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ul></section>').join('')+(draft.matrices||[]).map(m=>'<section class="report-part"><h3>'+esc(m.heading)+'</h3>'+m.html+'</section>').join('')+'</section>':
       '<section class="pool report-empty"><h2>报告预览</h2><p>点击「生成'+p.title+'」，查看所选时段的经营、需求和实验摘要。</p></section>');
 }
 document.addEventListener('change',e=>{
@@ -135,7 +147,7 @@ document.addEventListener('click',async e=>{
   if(b.dataset.reportMode){workReportView.mode=b.dataset.reportMode;renderWorkReports();return;}
   const period=currentWorkPeriod();
   if(b.id==='report-generate'){
-    workReportView.drafts.set(period.key,createWorkReport(period,revenueSource(),rows));renderWorkReports();return;
+    generateWorkDraft(period);renderWorkReports();return;
   }
   const draft=workReportView.drafts.get(period.key);
   if(!draft)return;

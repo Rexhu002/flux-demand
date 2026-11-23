@@ -99,6 +99,7 @@ function groupEditor(row,index){
   openDialog(dhead('实验分组与日报',row.title)+'<form id="metric-group-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'" data-index="'+index+'"><div class="dbody">'+
     '<div class="formgrid">'+field('分组名称','name',g.name,'required maxlength="80"')+field('实验组流量占比（%）','share',g.share,'type="number" step="any" min="0" max="100" required')+
     field('实验 SID（多个可用逗号分隔）','sid',g.sid??row.sid,'maxlength="240"')+field('对照 SID','controlSid',g.controlSid,'maxlength="240"')+field('本段上线日期（北京时间）','launchDate',experimentCalendar(row).launch,'type="date" required')+'</div>'+
+    '<div class="formgrid">'+field('版位 / 素材比例','placement',g.placement,'maxlength="120"')+field('验证点','hypothesis',g.hypothesis,'maxlength="500"')+'</div>'+
     field('具体改动','change',g.change,'required maxlength="500"')+field('线上截图链接','screenshot',g.screenshot,'type="url" maxlength="2000"')+
     '<label class="field">CVR 口径<select name="custom"><option value="0">深转化 / 点击</option><option value="1" '+(custom?'selected':'')+'>自定义转化数 / 基数</option></select></label>'+
     '<details class="single-day"><summary>逐项填写一天的数据</summary>'+field('统计日','entryDate',revDay(reportToday(),-1),'type="date"')+'<div class="day-grid">'+singleGroupDay(custom)+'</div><button type="button" class="outline" data-append-group-day>填入下方日报</button></details>'+
@@ -168,7 +169,7 @@ document.addEventListener('submit',async e=>{
       previous.delete(day.date);
     }
     for(const old of previous.values())revisions.push({...old,supersededAt:now});
-    const g={name:get('name'),share:Number(get('share')),sid:get('sid'),controlSid:get('controlSid'),change:get('change'),screenshot,custom,days,revisions,note:get('note')};
+    const g={name:get('name'),placement:get('placement'),hypothesis:get('hypothesis'),share:Number(get('share')),sid:get('sid'),controlSid:get('controlSid'),change:get('change'),screenshot,custom,days,revisions,note:get('note')};
     if(index<0)groups.push(g);else groups[index]=g;
     const next={...row,launchDate:get('launchDate'),metricGroups:groups,updated:now,logs:[...row.logs,{at:now,text:'更新实验分组报告「'+g.name+'」'}]};
     if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();renderExperiments();toast('实验分组报告已保存');}

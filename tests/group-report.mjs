@@ -2,7 +2,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const ctx=vm.createContext({assert,URL,document:{addEventListener(){}},window:{addEventListener(){}}});
-for(const name of ['china-calendar','workflow','did','segments','experiments','revenue','reports','group-report']){
+for(const name of ['china-calendar','workflow','did','segments','experiments','revenue','reports','group-report','demand-daily']){
   vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
 }
 vm.runInContext(`{
@@ -26,7 +26,17 @@ vm.runInContext(`{
   assert.equal(next.metricGroups.length,0);assert.equal(next.segmentHistory[0].metricGroups[0].days.length,3);
   const period=workPeriod('day','2025-04-11','2025-04-14');
   const report=createWorkReport(period,{records:[],demo:false},[next]);
-  assert.equal(report.matrices.length,1);assert.ok(report.matrices[0].html.includes('1 个完整观测日'));
+  assert.equal(report.demandRows.length,1);
+  const daily=dailyTable(report.demandRows);
+  assert.ok(daily.includes('1 个完整观测日'));assert.ok(daily.includes('data-run="1"'));
+  assert.ok(!daily.includes('SID C'));assert.ok(!daily.includes('javascript:'));
+  const updated=writeDailyProgress(next,'2025-04-11',{progress:'核对当日数据',plan:'',design:'',decision:'继续观察'},after);
+  const noMix=dailyDemandRows([updated,{id:4,title:'同名',state:'开发中',logs:[]}],'2025-04-11');
+  assert.equal(noMix[0].notes.progress,'核对当日数据');assert.deepEqual(noMix[1].stages,[]);
+  assert.ok(!dailyMarkdown(dailyDemandRows([updated],'2025-04-12')).includes('核对当日数据'));
+  const cumulative=dailyDemandRows([row],'2025-04-14');
+  assert.ok(dailyMarkdown(cumulative).includes('2 个完整观测日'));
+  assert.ok(createWorkReport(workPeriod('week','2025-04-11','2025-04-14'),{records:[],demo:false},[next]).matrices.length);
   assert.ok(workMarkdown(report).includes('| CPA |'));
 }`,ctx);
 console.log('PASS group comparisons, weighted rates, pp, CVR bases, empty denominators, excluded dates, revisions boundary, period report and SID history.');

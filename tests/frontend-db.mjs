@@ -36,6 +36,11 @@ await vm.runInContext(`(async()=>{
   assert.equal($('#experiments').innerHTML,directory);
   experimentScope='实验中';renderExperiments();
   assert.equal(selectedExperiment,trackedExperiments().find(r=>r.state==='实验中'&&r.id===other.id)?.id??trackedExperiments().find(r=>r.state==='实验中')?.id??null);
+  const date=reportToday(),values={progress:'观察中',plan:'方案甲',design:'对照比较',decision:'复核'};
+  assert.ok(await save(rows.map(r=>r.id===other.id?writeDailyProgress(r,date,values,new Date().toISOString()):r)));
+  const saved=await workspaceRequest();assert.equal(saved.records.demands.find(r=>r.id===other.id).dailyProgress[0].plan,'方案甲');
+  view.nav='工作报告';generateWorkDraft(currentWorkPeriod());render();
+  assert.ok($('#work-reports').innerHTML.includes('方案甲'));assert.ok($('#work-reports').innerHTML.includes('data-progress-edit='));
   view.nav='常用工具箱';render();assert.ok($('#toolbox').innerHTML.includes('db-export'));
   const record={date:'2026-11-20',scene:'直播',revenue:137,opportunities:50,filled:42,impressions:37};
   await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[record]});

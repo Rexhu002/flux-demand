@@ -178,3 +178,25 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
   .exp-directory #exp-picker{display:block;margin:0 12px 10px;width:calc(100% - 24px);min-height:36px;padding:4px 8px;background:white;border:1px solid var(--line);border-radius:5px}
   .exp-directory-tools{padding:8px 12px}
 }
+
+.daily-table-wrap{max-width:100%;overflow:auto}
+.daily-table{width:100%;table-layout:fixed;white-space:normal}
+.daily-table>thead th:first-child{width:20%}
+.daily-table>thead th:nth-child(2){width:14%}
+.daily-table>tbody>tr>th,.daily-table>tbody>tr>td{vertical-align:top;padding:14px 10px;white-space:normal;height:auto;overflow-wrap:anywhere}
+.daily-table th small{display:block;color:var(--muted);font-weight:400}
+.daily-link{color:var(--accent,#34656a);padding:0;text-align:left;background:transparent;border:0;font:inherit;font-weight:600;cursor:pointer}
+.daily-link:hover{text-decoration:underline}
+.daily-table p{margin:4px 0;white-space:pre-line}
+.daily-table h5{margin:10px 0 4px;font-size:14px}
+.daily-stage{margin:8px 0;padding:8px 0;border-top:1px solid var(--border,#dedede)}
+.daily-group{padding:5px 0 5px 12px;border-left:2px solid var(--border,#dedede);margin:8px 0}
+.daily-group summary{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.daily-table td>.outline{margin-top:8px}
+.daily-table-wrap tr:focus{outline:2px solid var(--accent,#34656a);outline-offset:-2px}
+@media(max-width:700px){
+.daily-table>thead{display:none}
+.daily-table,.daily-table>tbody,.daily-table>tbody>tr,.daily-table>tbody>tr>th,.daily-table>tbody>tr>td{display:block;width:100%}
+.daily-table>tbody>tr{border-top:1px solid var(--border,#dedede);padding:10px 0}
+.daily-table>tbody>tr>th,.daily-table>tbody>tr>td{padding:3px 6px;border:0}
+}
