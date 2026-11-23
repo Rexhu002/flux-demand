@@ -104,8 +104,8 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 
 /* Resolve the title against the viewport before adding the independent field widths. */
 .tablewrap .demand-table{
-  --width-title:max(12.5rem,100% - 51.5rem);--width-experiment:13rem;--width-priority:6.25rem;--width-rank:6.5rem;
-  --width-state:10.25rem;--width-owner:6.25rem;--width-updated:6.25rem;--width-actions:3rem;
+  --width-title:max(12.5rem,100% - 58.5rem);--width-experiment:13rem;--width-priority:6.25rem;--width-rank:6.5rem;
+  --width-state:10.25rem;--width-owner:6.25rem;--width-updated:6.25rem;--width-actions:10rem;
   width:calc(var(--width-title) + var(--width-experiment) + var(--width-priority) + var(--width-rank) + var(--width-state) + var(--width-owner) + var(--width-updated) + var(--width-actions));
   min-width:0;table-layout:fixed
 }
@@ -120,6 +120,8 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .demand-table .owner-col{width:var(--width-owner)}
 .demand-table .updated-col{width:var(--width-updated)}
 .demand-table .actions-col{width:var(--width-actions)}
+.pool-row-actions{display:flex;align-items:center;gap:4px}
+.pool-row-actions [data-switch-sid]{white-space:nowrap;border:1px solid var(--line);border-radius:6px;padding:4px 7px;background:white}
 .demand-table th{position:relative}
 .column-resizer{position:absolute;inset:0 0 0 auto;width:12px;cursor:col-resize;touch-action:none;user-select:none;z-index:1}
 .column-resizer::after{content:"";position:absolute;right:1px;top:22%;bottom:22%;width:2px;background:#c4c9be;border-radius:2px}

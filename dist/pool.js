@@ -134,7 +134,7 @@ document.addEventListener('click',e=>{
 function poolExperimentCell(row){
   const {label,detail}=poolExperimentSummary(row);
   const action=row.archived?'data-id':hasLinkedExperiment(row)?'data-experiment-link':'data-daily-add';
-  return '<button type="button" class="pool-exp-summary" '+action+'="'+row.id+'" title="'+esc(label+' · '+detail)+'"><span>'+esc(label)+'</span><small>'+esc(detail)+'</small></button>'+adjustGroupButton(row);
+  return '<button type="button" class="pool-exp-summary" '+action+'="'+row.id+'" title="'+esc(label+' · '+detail)+'"><span>'+esc(label)+'</span><small>'+esc(detail)+'</small></button>';
 }
 function poolBoardExperiment(row){
   if(!hasLinkedExperiment(row))return '';
@@ -147,7 +147,7 @@ function poolTable(data) {
     const {field,label}=column;
     const sorted=field==='rank'||field==='updated', active=field===(updated?'updated':'rank');
     const order=active?(updated?'descending':'ascending'):'none';
-    const caption=sorted?'<button class="sort-field" data-sort="'+field+'">'+label+(active?(updated?' ↓':' ↑'):'')+'</button>':field==='actions'?'':label;
+    const caption=sorted?'<button class="sort-field" data-sort="'+field+'">'+label+(active?(updated?' ↓':' ↑'):'')+'</button>':label;
     return '<th scope="col" '+(sorted?'aria-sort="'+order+'"':'')+'>'+caption+poolResizeHandle(column)+'</th>';
   }).join('');
   const body = data.map(r=>{
@@ -160,7 +160,11 @@ function poolTable(data) {
     const rank = r.archived ? '—' : cellButton(r,'rank','<span class="rank-number">#'+r.rank+'</span>');
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));
     const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
-    return '<tr data-id="'+r.id+'"><td>'+name+'</td><td class="pool-exp-cell">'+poolExperimentCell(r)+'</td><td>'+priority+'</td><td>'+rank+'</td><td>'+status+'</td><td>'+owner+'</td><td class="date">'+displayDate(r.updated)+'</td><td><button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></td></tr>';
+    const actions='<div class="pool-row-actions">'+adjustGroupButton(r)+'<button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></div>';
+    const cells={title:name,actions,priority,rank,state:status,owner,updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
+    const classes={updated:'date',experiment:'pool-exp-cell'};
+    return '<tr data-id="'+r.id+'">'+poolColumns.map(({field})=>
+      '<td'+(classes[field]?' class="'+classes[field]+'"':'')+'>'+cells[field]+'</td>').join('')+'</tr>';
   }).join('') || '<tr><td colspan="'+poolColumns.length+'" class="empty">没有符合条件的需求</td></tr>';
   const columns='<colgroup>'+poolColumns.map(c=>'<col class="'+c.field+'-col">').join('')+'</colgroup>';
   const widths=Array.from(poolWidths,([field,width])=>'--width-'+field+':'+width+'px').join(';');
