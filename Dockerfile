@@ -1,0 +1,14 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 DATA_DIR=/app/data
+COPY dist/*.js dist/*.css dist/*.html ./dist/
+COPY server ./server
+COPY drizzle ./drizzle
+COPY scripts ./scripts
+COPY tests ./tests
+COPY README.md Dockerfile compose.yaml ./
+RUN node scripts/package.mjs
+RUN chmod -R a+rX /app && mkdir -p /app/data && chown node:node /app/data
+USER node
+EXPOSE 8080
+CMD ["node","server/local.mjs"]

@@ -21,7 +21,7 @@ function toolUrl(value){
   return null;
 }
 function readTools(){
-  const data=JSON.parse(localStorage.getItem(toolboxKey)||'[]');
+  const data=databaseRecords('tools');
   return data.filter(t=>t && typeof t.name==='string' && t.name.trim() &&
     typeof t.id==='string' && toolUrl(t.url));
 }
@@ -37,7 +37,7 @@ function renderToolbox(){
     return '<div class="toolcard"><a class="tool-open" target="_blank" rel="noopener noreferrer" href="'+esc(url.href)+'">'+mark+'<span><b>'+name+'</b><small>'+esc(url.host)+'</small></span></a><button class="tool-edit" data-tool-edit="'+id+'" aria-label="编辑'+name+'入口">编辑</button></div>';
   }).join('');
   $('#toolbox').innerHTML='<section class="pool tool-section"><h2>常用操作</h2><div class="tool-grid">'+builtins+'</div></section>'+
-    '<section class="pool tool-section"><header><h2>自定义工具</h2><button class="outline" data-tool-edit="">'+icon('plus')+'添加入口</button></header><div class="tool-grid">'+custom+'</div></section>';
+    '<section class="pool tool-section"><header><h2>自定义工具</h2><button class="outline" data-tool-edit="">'+icon('plus')+'添加入口</button></header><div class="tool-grid">'+custom+'</div></section>'+databaseControls();
 }
 function editTool(id){
   const item=readTools().find(t=>t.id===id),preset=suggestedTools.find(t=>t.id===id);
@@ -46,19 +46,19 @@ function editTool(id){
     (item?'<button type="button" class="outline left" data-tool-remove="'+esc(id)+'">移除入口</button>':'')+
     '<button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存入口</button></div></form>');
 }
-function persistTools(items){
-  try {localStorage.setItem(toolboxKey,JSON.stringify(items));}
-  catch {dialog.querySelector('.exp-error').textContent='浏览器未能保存入口，请检查可用存储空间。';return false;}
+async function persistTools(items){
+  try {await writeCollections({tools:items});}
+  catch(error){dialog.querySelector('.exp-error').textContent=error.message;return false;}
   dialog.close();renderToolbox();return true;
 }
-document.addEventListener('click',e=>{
+document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-builtin],[data-tool-edit],[data-tool-remove]');
   if(!b)return;
   if('builtin' in b.dataset)builtinTools[Number(b.dataset.builtin)]?.open();
   else if('toolEdit' in b.dataset)editTool(b.dataset.toolEdit);
-  else if(persistTools(readTools().filter(t=>t.id!==b.dataset.toolRemove)))toast('入口已移除');
+  else if(await persistTools(readTools().filter(t=>t.id!==b.dataset.toolRemove)))toast('入口已移除');
 });
-document.addEventListener('submit',e=>{
+document.addEventListener('submit',async e=>{
   const f=e.target;
   if(f.id!=='tool-form')return;
   e.preventDefault();
@@ -68,6 +68,5 @@ document.addEventListener('submit',e=>{
   const index=items.findIndex(t=>t.id===id);
   const entry={id,name,url:url.href};
   if(index<0)items.push(entry);else items[index]=entry;
-  if(persistTools(items))toast('工具入口已保存');
+  if(await persistTools(items))toast('工具入口已保存');
 });
-window.addEventListener('storage',e=>{if(e.key===toolboxKey&&view.nav==='常用工具箱')renderToolbox()});

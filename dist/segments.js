@@ -59,10 +59,10 @@ document.addEventListener('click',e=>{
   }
   segmentForm(row,!!b.dataset.labelSid);
 });
-document.addEventListener('submit',e=>{
+document.addEventListener('submit',async e=>{
   const f=e.target;if(f.id!=='sid-form')return;e.preventDefault();
   try{
-    const stored=localStorage.getItem(key),records=stored?readDemands(stored):rows;
+    const records=rows;
     const row=records.find(r=>r.id===Number(f.dataset.row));
     if(!row||row.archived||runNumber(row)!==Number(f.dataset.run))throw new Error('流量组已变化，请重新打开设置。');
     const fd=new FormData(f),sid=String(fd.get('sid')||'').trim();
@@ -72,7 +72,7 @@ document.addEventListener('submit',e=>{
       if(row.sid)throw new Error('当前段已有 SID，请重新打开。');
       const now=new Date().toISOString();next={...row,sid,updated:now,logs:[...row.logs,{at:now,text:'标注当前流量组 SID：'+sid}]};
     }else next=switchSegment(row,{sid,original:String(fd.get('original')||''),start:fd.get('start'),reason:String(fd.get('reason')||'')});
-    if(!save(records.map(r=>r.id===row.id?next:r)))return;
+    if(!await save(records.map(r=>r.id===row.id?next:r)))return;
     viewingSegment=null;dialog.close();render();toast(f.dataset.label==='true'?'已标注当前流量组':'已封存旧段，开始新段分析');
   }catch(error){f.querySelector('.exp-error').textContent=error.message;}
 });

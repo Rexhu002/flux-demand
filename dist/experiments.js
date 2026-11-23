@@ -82,10 +82,9 @@ function applyDailyBatch(records, payload, now=new Date().toISOString()) {
   return {next,count};
 }
 
-function commitDaily(payload) {
-  const stored=localStorage.getItem(key);
-  const {next,count}=applyDailyBatch(stored?readDemands(stored):rows,payload);
-  if(count && !save(next)) throw new Error('未能保存，请检查浏览器存储空间。');
+async function commitDaily(payload) {
+  const {next,count}=applyDailyBatch(rows,payload);
+  if(count && !await save(next)) throw new Error('实验数据未写入数据库。');
   if (!count) rows=next;
   return count;
 }
@@ -226,7 +225,7 @@ document.addEventListener('submit',async e=>{
       }
       payload={schemaVersion:1,timezone:dailyTimezone,records:[record]};
     }
-    const count=commitDaily(payload);
+    const count=await commitDaily(payload);
     viewingSegment=null;selectedExperiment=payload.records[0].demandId;experimentScope='全部';dialog.close();render();
     toast(count?'已保存 '+count+' 条实验日报':'数据一致，已跳过重复记录');
   } catch(err) {

@@ -68,10 +68,9 @@ function poolTable(data) {
   return '<div class="tablewrap"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
-function quickSave(id,field,raw,previous) {
+async function quickSave(id,field,raw,previous) {
   const value = String(raw).trim();
-  const stored = localStorage.getItem(key);
-  const current = stored ? rankPool(readDemands(stored)) : rows;
+  const current=rows;
   const row = current.find(r=>r.id===id);
   if (!row || String(row[field])!==String(previous)) {
     rows=current; render(); toast('该字段已更新，请核对后再编辑'); return;
@@ -87,8 +86,7 @@ function quickSave(id,field,raw,previous) {
   const log=poolLabels[field]+'由「'+row[field]+'」调整为「'+value+'」';
   const updated=current.map(r=>r.id!==id?r:{...r,[field]:field==='rank'?r.rank:value,updated:now,logs:[...r.logs,{at:now,text:log}]});
   const next=field==='rank'?rankPool(updated,id,Number(value)):updated;
-  const concurrent = field==='state' && stored && stored!==JSON.stringify(rows);
-  if (!save(next)) {
+  if (!await save(next)) {
     const select=document.querySelector('tr[data-id="'+id+'"] [data-quick-select="state"]');
     if (field==='state' && select) select.value=row.state;
     return;
@@ -97,7 +95,7 @@ function quickSave(id,field,raw,previous) {
     const index=filtered().findIndex(r=>r.id===id);
     if (index>=0) view.page=Math.floor(index/per)+1;
   }
-  if (field==='state' && !concurrent) refreshDemandState(id);
+  if (field==='state') refreshDemandState(id);
   else render();
   toast(poolLabels[field]+'已保存');
 }

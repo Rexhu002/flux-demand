@@ -47,16 +47,16 @@ function validateRevenue(payload) {
   });
 }
 function revenueSource() {
-  const stored=localStorage.getItem(revenueKey);
-  if(stored)return {records:JSON.parse(stored),demo:false};
+  const records=databaseRecords('revenue');
+  if(records.length)return {records,demo:false};
   return {records:demoRevenue(revDay(reportToday(),-1)),demo:true};
 }
-function importRevenue(payload) {
+async function importRevenue(payload) {
   const batch=validateRevenue(payload);
-  const current=localStorage.getItem(revenueKey);
-  const merged=new Map((current?JSON.parse(current):[]).map(r=>[reportKey(r),r]));
+  const current=databaseRecords('revenue');
+  const merged=new Map(current.map(r=>[reportKey(r),r]));
   for(const r of batch)merged.set(reportKey(r),r);
-  localStorage.setItem(revenueKey,JSON.stringify([...merged.values()]));
+  await writeCollections({revenue:[...merged.values()]});
   revenueView.scene='';revenueView.end='';return batch.length;
 }
 function totals(records) {
@@ -242,7 +242,6 @@ document.addEventListener('submit',async event=>{
     const file=new FormData(form).get('file');
     if(!file?.size)throw new Error('请选择非空的 JSON 文件。');
     let json;try{json=JSON.parse(await file.text());}catch{throw new Error('文件不是有效的 JSON。');}
-    const count=importRevenue(json);dialog.close();renderRevenue();toast('已导入 '+count+' 条经营日报');
+    const count=await importRevenue(json);dialog.close();renderRevenue();toast('已导入 '+count+' 条经营日报');
   }catch(error){form.querySelector('.exp-error').textContent=error.message;button.disabled=false;}
 });
-window.addEventListener('storage',event=>{if(event.key===revenueKey&&view.nav==='经营监控')renderRevenue()});

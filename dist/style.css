@@ -133,3 +133,9 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 #active-filters [data-remove-filter="status"]{width:12rem;justify-content:space-between;white-space:nowrap}
 .demand-count small{white-space:nowrap;font-variant-numeric:tabular-nums}
 html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
+#app[hidden],#db-loading[hidden],#db-legacy[hidden]{display:none}
+#db-loading{padding:3rem;display:grid;justify-content:center;gap:1rem}
+#db-legacy,.db-tools{padding:1rem;margin-bottom:1rem}
+.db-tools h2{font-size:1.1rem}.db-tools p{margin:.5rem 0 1rem}
+.db-tools>div{display:flex;gap:.5rem;flex-wrap:wrap}.db-tools a{text-decoration:none}
+#db-file{max-width:10rem;font-size:.8rem}

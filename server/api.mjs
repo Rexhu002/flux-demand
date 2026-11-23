@@ -1,0 +1,91 @@
+// The same SQL and HTTP contract are used by D1 and local SQLite.
+const collections=['demands','revenue','tools'];
+const bodyLimit=8*1024*1024;
+function reply(data,status=200){
+  return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+}
+function invalid(message,status=400){throw Object.assign(new Error(message),{status});}
+function identity(collection,row){
+  if(!row || typeof row!=='object' || Array.isArray(row)) invalid('记录格式错误');
+  if(collection==='demands'){
+    if(!Number.isSafeInteger(row.id)||row.id<1 || !['title','owner','state','cat','priority','updated','created'].every(k=>typeof row[k]==='string') ||
+       !Array.isArray(row.logs)||row.logs.some(l=>!l||typeof l.text!=='string'||!Number.isFinite(Date.parse(l.at)))||
+       !Number.isFinite(Date.parse(row.updated))||!Number.isFinite(Date.parse(row.created))||
+       !['流量策略','竞价变现','广告体验','数据度量'].includes(row.cat)||
+       !['P0 紧急','P1 高','P2 中','P3 低'].includes(row.priority)||
+       !['产品方案设计','技术/设计方案产出','待排期','开发中','实验中','已结束','暂停'].includes(row.state)) invalid('需求字段无效');
+    for(const field of ['engineers','segmentHistory','dailyMeasurements','didWindows'])
+      if(row[field]!=null && !Array.isArray(row[field]))invalid('实验或研发字段无效');
+    return String(row.id);
+  }
+  if(collection==='tools'){
+    let url;
+    try {url=new URL(row.url);}catch{invalid('工具链接无效');}
+    if(!['http:','https:'].includes(url.protocol)||url.username||url.password||typeof row.id!=='string'||!row.id||typeof row.name!=='string')invalid('工具链接无效');
+    return row.id;
+  }
+  if(typeof row.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||!Number.isFinite(Date.parse(row.date))||
+     new Date(row.date).toISOString().slice(0,10)!==row.date||typeof row.scene!=='string'||!row.scene.trim()||
+     !Number.isFinite(row.revenue)||row.revenue<0||!['opportunities','filled','impressions'].every(k=>Number.isSafeInteger(row[k])&&row[k]>=0)||
+     row.impressions>row.filled||row.filled>row.opportunities) invalid('经营日报字段无效');
+  return JSON.stringify([row.date,row.scene]);
+}
+async function getWorkspace(db){
+  const {results}=await db.prepare(`SELECT COALESCE(h.revision,0) AS revision,r.collection,r.payload
+    FROM (SELECT 1 AS id) s LEFT JOIN workspace_head h ON s.id=h.id
+    LEFT JOIN workspace_records r ON 1=1 ORDER BY r.collection,r.record_id`).all();
+  const records={demands:[],revenue:[],tools:[]};
+  for(const row of results) if(row.collection)records[row.collection].push(JSON.parse(row.payload));
+  return reply({schemaVersion:1,revision:results[0].revision,records});
+}
+async function commitWorkspace(request,db){
+  if(!request.headers.get('content-type')?.startsWith('application/json'))return reply({error:'需要 JSON 请求'},415);
+  if(request.headers.get('sec-fetch-site')==='cross-site')return reply({error:'只能从工作台提交修改'},403);
+  const raw=await request.text();
+  if(new TextEncoder().encode(raw).length>bodyLimit)invalid('单次写入上限为 8 MiB',413);
+  let patch;
+  try{patch=JSON.parse(raw);}catch{invalid('无效的 JSON');}
+  if(!patch||!Number.isSafeInteger(patch.revision)||patch.revision<0||!Array.isArray(patch.changes)||!patch.changes.length)invalid('缺少版本或变更记录');
+  const token=crypto.randomUUID(), seen=new Set();
+  const batch=[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
+    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?').bind(token,patch.revision)];
+  // Group small rows into bounded JSON parameters to stay within D1 limits.
+  let chunk=[],bytes=0;
+  function flush(){
+    if(!chunk.length)return;
+    const input=JSON.stringify(chunk);
+    batch.push(db.prepare(`DELETE FROM workspace_records WHERE (collection,record_id) IN
+      (SELECT json_extract(value,'$.c'),json_extract(value,'$.k') FROM json_each(?) WHERE json_type(value,'$.v')='null')
+      AND EXISTS(SELECT 1 FROM workspace_head WHERE id=1 AND token=?)`).bind(input,token));
+    batch.push(db.prepare(`INSERT INTO workspace_records(collection,record_id,payload)
+      SELECT json_extract(value,'$.c'),json_extract(value,'$.k'),json_extract(value,'$.v') FROM json_each(?)
+      WHERE json_type(value,'$.v')='object' AND EXISTS(SELECT 1 FROM workspace_head WHERE id=1 AND token=?)
+      ON CONFLICT(collection,record_id) DO UPDATE SET payload=excluded.payload`).bind(input,token));
+    chunk=[];bytes=0;
+  }
+  for(const change of patch.changes){
+    if(!change||!collections.includes(change.c)||typeof change.k!=='string'||!change.k||change.k.length>1024)invalid('未知记录');
+    const key=JSON.stringify([change.c,change.k]);
+    if(seen.has(key))invalid('同一记录重复提交');
+    seen.add(key);
+    if(change.v!==null && identity(change.c,change.v)!==change.k)invalid('记录编号不一致');
+    const size=new TextEncoder().encode(JSON.stringify(change)).length;
+    if(size>900000)invalid('单条记录超过 900 KB',413);
+    if(bytes+size>900000)flush();
+    chunk.push(change);bytes+=size+1;
+  }
+  flush();
+  const result=await db.batch(batch);
+  if(result[1].meta.changes!==1)return reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
+  return reply({revision:patch.revision+1});
+}
+export async function workspaceApi(request,db){
+  try{
+    if(request.method==='GET')return await getWorkspace(db);
+    if(request.method==='POST')return await commitWorkspace(request,db);
+    return reply({error:'不支持该操作'},405);
+  }catch(error){
+    if(!error.status)console.error('Workspace database operation failed',error.name);
+    return reply({error:error.status?error.message:'数据库暂时不可用，请稍后重试'},error.status||503);
+  }
+}

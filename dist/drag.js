@@ -179,7 +179,7 @@ function moveDrag(event) {
   preview(g);
 }
 
-function finishDrag(commit) {
+async function finishDrag(commit) {
   const g = gesture;
   gesture = null;
   if (!g?.active) return;
@@ -198,9 +198,7 @@ function finishDrag(commit) {
   if (g.source.hasPointerCapture(g.pointer)) g.source.releasePointerCapture(g.pointer);
   if (!commit) return;
   // Compare against the stored version before applying the gesture to a record.
-  const stored = localStorage.getItem(key);
-  if (!stored) return;
-  const latest = readDemands(stored);
+  const latest=rows;
   const row = latest.find(r => r.id === g.row.id);
   if (!row || JSON.stringify(row)!==JSON.stringify(g.row)) {
     rows=latest; render(); toast('需求已更新，请重新拖动'); return;
@@ -232,10 +230,9 @@ function finishDrag(commit) {
     if (ranks?.has(r.id)) result={...result,boardState:column,boardRank:ranks.get(r.id)};
     return result;
   });
-  const concurrent=g.board && stored!==JSON.stringify(rows);
   const scrollLeft=g.scroll.scrollLeft;
-  if (save(next)) {
-    if (g.board && !concurrent) refreshDemandState(row.id);
+  if (await save(next)) {
+    if (g.board) refreshDemandState(row.id);
     else render();
     const scroll=document.querySelector(g.board?'.board':'.gscroll');
     if (scroll) scroll.scrollLeft=scrollLeft;

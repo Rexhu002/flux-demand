@@ -82,14 +82,13 @@ document.addEventListener('click',event=>{
   const b=event.target.closest('[data-did-setup]');
   if(b)didSetup(rows.find(r=>r.id===Number(b.dataset.didSetup)));
 });
-document.addEventListener('submit',event=>{
+document.addEventListener('submit',async event=>{
   const form=event.target;
   if(form.id!=='did-form')return;
   event.preventDefault();
   const id=Number(form.dataset.row);
   const before=rows.find(r=>r.id===id);
-  const source=localStorage.getItem(key);
-  const records=source?readDemands(source):rows;
+  const records=rows;
   const row=records.find(r=>r.id===id);
   if(!before||!row||row.archived||(form.dataset.run && Number(form.dataset.run)!==runNumber(row))||!didSeriesMatches(didSeries(row),didSeries(before))){
     form.querySelector('.exp-error').textContent='实验信息已更新，请重新打开设置。';return;
@@ -103,5 +102,5 @@ document.addEventListener('submit',event=>{
   const now=new Date().toISOString();
   const next={...row,didWindows:[...(row.didWindows||[]).filter(w=>!didSeriesMatches(w,config)),config],updated:now,
     logs:[...row.logs,{at:now,text:'设置 DID 分析窗口：'+config.start+' 至 '+config.end+'，干预日 '+config.intervention}]};
-  if(save(records.map(r=>r.id===row.id?next:r))){dialog.close();render();toast('DID 分析窗口已保存');}
+  if(await save(records.map(r=>r.id===row.id?next:r))){dialog.close();render();toast('DID 分析窗口已保存');}
 });

@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {workspaceApi} from '../server/api.mjs';
+import {openDatabase} from '../server/sqlite.mjs';
+const db=openDatabase(':memory:'), legacy=new Map();
+const elements=new Map();
+function element(selector){
+  if(!elements.has(selector))elements.set(selector,{innerHTML:'',textContent:'',dataset:{},addEventListener(){},querySelector:element,querySelectorAll(){return []},classList:{toggle(){},add(){},remove(){}}});
+  return elements.get(selector);
+}
+const ctx=vm.createContext({fetch:(_url,options)=>workspaceApi(new Request('http://workspace/api/workspace',options),db),
+  document:{addEventListener(){},querySelector:element,querySelectorAll(){return []}},
+  window:{addEventListener(){}},localStorage:{getItem:k=>legacy.get(k)||null},
+  Intl,URL,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});
+const read=name=>readFileSync(new URL('../dist/'+name,import.meta.url),'utf8');
+for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g))vm.runInContext(read(name),ctx,{filename:name});
+await new Promise(resolve=>setImmediate(resolve));
+await vm.runInContext(`(async()=>{
+  assert.ok(workspaceState);assert.equal(rows.length,0);assert.equal($('#app').hidden,false);
+  const original=seed();await mergeBackup({demands:original,revenue:[],tools:[]});
+  assert.equal(rows.length,original.length);
+  const edited={...rows[0],state:'已结束'};
+  assert.ok(await save(rows.map(row=>row.id===edited.id?edited:row)));
+  const again=await workspaceRequest();assert.equal(again.records.demands.find(r=>r.id===edited.id).state,'已结束');
+  view.nav='需求工作台';render();view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
+  view.nav='常用工具箱';render();assert.ok($('#toolbox').innerHTML.includes('db-export'));
+  const record={date:'2026-11-20',scene:'直播',revenue:137,opportunities:50,filled:42,impressions:37};
+  await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[record]});
+  assert.equal(revenueSource().records[0].revenue,137);
+  assert.equal(revenueSource().demo,false);
+})()`,ctx);
+db.close();console.log('PASS app startup, database migration, demand editing, Gantt, toolbox and revenue import');
