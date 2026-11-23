@@ -91,12 +91,15 @@ function experimentGlanceReading(r){
     (r.metrics?'<div class="glance-lifts">'+r.metrics.map(m=>'<span>'+esc(m.label)+' <b>'+groupNumber(m.lift,'%',true)+'</b></span>').join('')+'</div>':'')+
     '</section>';
 }
+function adjustGroupButton(row){
+  return row.archived?'':'<button type="button" class="glance-open" data-switch-sid="'+row.id+'">调整实验分组</button>';
+}
 function experimentGlanceCard(row,readings){
   const waiting=readings.some(r=>r.metric==='消耗')?'':'<p class="glance-wait">主指标 · 消耗　等待完整日数据</p>';
   const body=waiting+readings.map(experimentGlanceReading).join('');
   return '<article class="glance-card"><header class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+
     '<small>'+esc([row.state,row.sid?'SID '+row.sid:''].filter(Boolean).join(' · '))+'</small></header>'+body+
-    '<footer><button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+
+    '<footer>'+adjustGroupButton(row)+'<button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+
     (!readings.length?'<button class="glance-open" data-daily-add="'+row.id+'">录入实验数据</button>':'')+'</footer></article>';
 }
 
@@ -131,7 +134,7 @@ document.addEventListener('click',e=>{
 function poolExperimentCell(row){
   const {label,detail}=poolExperimentSummary(row);
   const action=row.archived?'data-id':hasLinkedExperiment(row)?'data-experiment-link':'data-daily-add';
-  return '<button type="button" class="pool-exp-summary" '+action+'="'+row.id+'" title="'+esc(label+' · '+detail)+'"><span>'+esc(label)+'</span><small>'+esc(detail)+'</small></button>';
+  return '<button type="button" class="pool-exp-summary" '+action+'="'+row.id+'" title="'+esc(label+' · '+detail)+'"><span>'+esc(label)+'</span><small>'+esc(detail)+'</small></button>'+adjustGroupButton(row);
 }
 function poolBoardExperiment(row){
   if(!hasLinkedExperiment(row))return '';

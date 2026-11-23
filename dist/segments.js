@@ -38,16 +38,15 @@ function demandSegmentControls(row){
   const current=activeSegment(row);
   return '<div class="sid-toolbar"><span>当前流量组　'+esc(segmentLabel(current))+'</span>'+
     (current.start?'<small>生效日 '+esc(current.start)+'</small>':'')+
-    (row.archived?'':(!current.sid?'<button class="outline" data-label-sid="'+row.id+'">标注当前 SID</button>':'')+
-      '<button class="outline" data-switch-sid="'+row.id+'">切换 SID</button>')+'</div>';
+    (!row.archived&&!current.sid?'<button class="outline" data-label-sid="'+row.id+'">标注当前 SID</button>':'')+'</div>';
 }
 function segmentForm(row,labelOnly){
   const field=(label,name,value,required=false,type='text')=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+(required?'required ':'')+'maxlength="120" value="'+esc(value)+'"></label>';
-  openDialog(dhead(labelOnly?'标注当前 SID':'切换流量组')+'<form id="sid-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'" data-label="'+labelOnly+'"><div class="dbody"><p>'+esc(row.title)+' · '+esc(segmentLabel(activeSegment(row)))+'</p>'+
+  openDialog(dhead(labelOnly?'标注当前 SID':'调整实验分组')+'<form id="sid-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'" data-label="'+labelOnly+'"><div class="dbody"><p>'+esc(row.title)+' · '+esc(segmentLabel(activeSegment(row)))+'</p>'+
     (labelOnly?field('当前 SID','sid',row.sid||'',true):
     '<p class="exp-note">保存后，当前段的原始观测、DID 和结论将封存。请先录完旧 SID 的日报，再切换。切换当天两段的日报都仅作原始记录。</p>'+
     (row.sid?'':field('原 SID（可选）','original',''))+field('新 SID','sid','',true)+field('生效日期（北京时间）','start',reportToday(),true,'date')+field('切换原因（可选）','reason',''))+
-    '<p role="alert" class="exp-error"></p></div><div class="actions"><button class="outline" type="button" data-return-demand="'+row.id+'">取消</button><button class="primary" type="submit">'+(labelOnly?'保存标注':'封存并开始新段')+'</button></div></form>');
+    '<p role="alert" class="exp-error"></p></div><div class="actions"><button class="outline" type="button" '+(labelOnly?'data-return-demand="'+row.id+'"':'data-close')+'>取消</button><button class="primary" type="submit">'+(labelOnly?'保存标注':'封存并开始新段')+'</button></div></form>');
 }
 document.addEventListener('change',e=>{
   const id=e.target.dataset.segmentRow;
@@ -80,6 +79,10 @@ document.addEventListener('submit',async e=>{
       const now=new Date().toISOString();next={...row,sid,updated:now,logs:[...row.logs,{at:now,text:'标注当前流量组 SID：'+sid}]};
     }else next=switchSegment(row,{sid,original:String(fd.get('original')||''),start:fd.get('start'),reason:String(fd.get('reason')||'')});
     if(!await save(records.map(r=>r.id===row.id?next:r)))return;
-    render();details(row.id);toast(f.dataset.label==='true'?'已标注当前流量组':'已封存旧段，开始新段分析');
+    const labelOnly=f.dataset.label==='true';
+    if(!labelOnly)dialog.close();
+    render();
+    if(labelOnly)details(row.id);
+    toast(labelOnly?'已标注当前流量组':'实验分组已调整，旧段已封存');
   }catch(error){f.querySelector('.exp-error').textContent=error.message;}
 });

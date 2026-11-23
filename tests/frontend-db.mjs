@@ -25,7 +25,11 @@ await vm.runInContext(`(async()=>{
   const demos=exampleExperiments([]);
   assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
   const demand=demos[0], currentControls=segmentControls(demand,activeSegment(demand));
-  assert.ok(workflowDetail(demand).includes('data-switch-sid="'+demand.id+'"'));
+  for(const entry of [poolExperimentCell(demand),experimentGlanceCard(demand,[])]){
+    assert.ok(entry.includes('data-switch-sid="'+demand.id+'">调整实验分组'));
+  }
+  assert.ok(!workflowDetail(demand).includes('data-switch-sid'));
+  assert.ok(!poolExperimentCell({...demand,archived:true}).includes('data-switch-sid'));
   assert.ok(workflowDetail({...demand,sid:''}).includes('data-label-sid'));
   assert.ok(!workflowDetail({...demand,archived:true}).includes('data-switch-sid'));
   assert.ok(!currentControls.includes('data-switch-sid') && !currentControls.includes('data-label-sid'));
