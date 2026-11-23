@@ -31,9 +31,15 @@ function segmentControls(row,stage){
   const stages=allSegments(row);
   return '<div class="sid-toolbar"><label>流量组　<select aria-label="查看分析分段" data-segment-row="'+row.id+'">'+stages.map(s=>
     '<option value="'+s.number+'" '+(s.number===stage.number?'selected':'')+'>'+esc(segmentLabel(s))+(s.closed?' · 历史':' · 当前')+'</option>').join('')+'</select></label>'+
-    (stage.closed?'<small>只读快照 · '+esc(stage.closed)+' 切换</small>':
-    ((!row.sid?'<button class="outline" data-label-sid="'+row.id+'">标注当前 SID</button>':'')+'<button class="outline" data-switch-sid="'+row.id+'">切换 SID</button>'))+
+    (stage.closed?'<small>只读快照 · '+esc(stage.closed)+' 切换</small>':'')+
     '<button class="outline" data-export-segments="'+row.id+'">导出分段记录</button></div>';
+}
+function demandSegmentControls(row){
+  const current=activeSegment(row);
+  return '<div class="sid-toolbar"><span>当前流量组　'+esc(segmentLabel(current))+'</span>'+
+    (current.start?'<small>生效日 '+esc(current.start)+'</small>':'')+
+    (row.archived?'':(!current.sid?'<button class="outline" data-label-sid="'+row.id+'">标注当前 SID</button>':'')+
+      '<button class="outline" data-switch-sid="'+row.id+'">切换 SID</button>')+'</div>';
 }
 function segmentForm(row,labelOnly){
   const field=(label,name,value,required=false,type='text')=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+(required?'required ':'')+'maxlength="120" value="'+esc(value)+'"></label>';
@@ -41,15 +47,16 @@ function segmentForm(row,labelOnly){
     (labelOnly?field('当前 SID','sid',row.sid||'',true):
     '<p class="exp-note">保存后，当前段的原始观测、DID 和结论将封存。请先录完旧 SID 的日报，再切换。切换当天两段的日报都仅作原始记录。</p>'+
     (row.sid?'':field('原 SID（可选）','original',''))+field('新 SID','sid','',true)+field('生效日期（北京时间）','start',reportToday(),true,'date')+field('切换原因（可选）','reason',''))+
-    '<p role="alert" class="exp-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button><button class="primary" type="submit">'+(labelOnly?'保存标注':'封存并开始新段')+'</button></div></form>');
+    '<p role="alert" class="exp-error"></p></div><div class="actions"><button class="outline" type="button" data-return-demand="'+row.id+'">取消</button><button class="primary" type="submit">'+(labelOnly?'保存标注':'封存并开始新段')+'</button></div></form>');
 }
 document.addEventListener('change',e=>{
   const id=e.target.dataset.segmentRow;
   if(id){viewingSegment={id:Number(id),number:Number(e.target.value)};renderExperiments();}
 });
 document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-label-sid],[data-switch-sid],[data-export-segments]');
+  const b=e.target.closest('[data-label-sid],[data-switch-sid],[data-export-segments],[data-return-demand]');
   if(!b)return;
+  if(b.dataset.returnDemand){details(Number(b.dataset.returnDemand));return;}
   const row=rows.find(r=>r.id===Number(b.dataset.labelSid||b.dataset.switchSid||b.dataset.exportSegments));
   if(!row)return;
   if(b.dataset.exportSegments){
@@ -57,7 +64,7 @@ document.addEventListener('click',e=>{
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download='AD-'+row.id+'-实验分段.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;
   }
-  segmentForm(row,!!b.dataset.labelSid);
+  if(!row.archived)segmentForm(row,!!b.dataset.labelSid);
 });
 document.addEventListener('submit',async e=>{
   const f=e.target;if(f.id!=='sid-form')return;e.preventDefault();
@@ -73,6 +80,6 @@ document.addEventListener('submit',async e=>{
       const now=new Date().toISOString();next={...row,sid,updated:now,logs:[...row.logs,{at:now,text:'标注当前流量组 SID：'+sid}]};
     }else next=switchSegment(row,{sid,original:String(fd.get('original')||''),start:fd.get('start'),reason:String(fd.get('reason')||'')});
     if(!await save(records.map(r=>r.id===row.id?next:r)))return;
-    viewingSegment=null;dialog.close();render();toast(f.dataset.label==='true'?'已标注当前流量组':'已封存旧段，开始新段分析');
+    render();details(row.id);toast(f.dataset.label==='true'?'已标注当前流量组':'已封存旧段，开始新段分析');
   }catch(error){f.querySelector('.exp-error').textContent=error.message;}
 });

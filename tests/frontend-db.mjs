@@ -24,6 +24,12 @@ await vm.runInContext(`(async()=>{
   view.experiment='';
   const demos=exampleExperiments([]);
   assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
+  const demand=demos[0], currentControls=segmentControls(demand,activeSegment(demand));
+  assert.ok(workflowDetail(demand).includes('data-switch-sid="'+demand.id+'"'));
+  assert.ok(workflowDetail({...demand,sid:''}).includes('data-label-sid'));
+  assert.ok(!workflowDetail({...demand,archived:true}).includes('data-switch-sid'));
+  assert.ok(!currentControls.includes('data-switch-sid') && !currentControls.includes('data-label-sid'));
+  assert.ok(currentControls.includes('data-segment-row') && currentControls.includes('data-export-segments'));
   for(const example of demos){
     const stage=activeSegment(example),group=stage.metricGroups[0],days=groupDays(stage,group);
     assert.equal(days.length,7);assert.equal(days[0].date,revDay(example.launchDate,1));
