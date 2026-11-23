@@ -58,13 +58,13 @@ function currentExperimentReadouts(row){
     const metrics=groupMetrics.filter(([,key])=>key!=='cost').map(([label,key])=>({label,lift:relativeLift(a[key],b[key])}));
     results.push({date:day.date,kind:'最近完整日',group:group.name,placement:group.placement,metric:'消耗',unit:'元',control:a.cost,treatment:b.cost,metrics});
   }
-  return results.sort((a,b)=>b.date.localeCompare(a.date));
+  return results.sort((a,b)=>b.date.localeCompare(a.date)||Number(!!b.metrics)-Number(!!a.metrics));
 }
 function poolExperimentSummary(row){
   const reading=currentExperimentReadouts(row)[0];
   if(reading){
     const {date,metric,control,treatment,unit,group,metrics}=reading;
-    if(metrics)return {label:group+' · '+metric+' '+groupNumber(relativeLift(control,treatment),'%',true),detail:date+' · CTR '+groupNumber(metrics.find(m=>m.label==='点击率').lift,'%',true)};
+    if(metrics)return {label:group+' · '+metric+' '+groupNumber(relativeLift(control,treatment),'%',true),detail:date+' · '+metrics.map(m=>m.label+' '+groupNumber(m.lift,'%',true)).join(' · ')};
     return {label:metric+' '+relativeChange(reading),detail:date+' · 对照 '+control+(unit||'')+' / 实验 '+treatment+(unit||'')};
   }
   if(row.collected && row.collected<=reportToday())return {label:'已回收',detail:row.collected+(row.conclusion?' · '+row.conclusion:'')};

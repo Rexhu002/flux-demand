@@ -108,6 +108,7 @@ function workflowDetail(r) {
   let html='<h3>研发与排期</h3><div class="detailgrid">'+item('参与研发',members||'待圈选')+item('计划研发周期',pairDates(r.planStart,r.planEnd))+'</div><div class="result-heading"><h3>实验与数据回收</h3><button class="outline" id="collect">填写实验数据</button></div>';
   html+='<div class="exp-actions"><button class="outline" data-linked-report="'+r.id+'">查看关联日报</button>'+
     (!r.archived && hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'">查看关联实验</button>':'')+'</div>';
+  if(hasLinkedExperiment(r))html+=experimentCorePanel(r);
   for(const g of r.metricGroups||[]){
     html+='<details class="demand-group"><summary>'+esc(g.name)+' · 分组指标</summary>'+groupTable(r,g)+'</details>';
   }

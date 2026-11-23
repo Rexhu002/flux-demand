@@ -18,6 +18,17 @@ for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g)
 await new Promise(resolve=>setImmediate(resolve));
 await vm.runInContext(`(async()=>{
   assert.ok(workspaceState);assert.equal(rows.length,0);assert.equal($('#app').hidden,false);
+  const demos=exampleExperiments([]);
+  assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
+  for(const example of demos){
+    const stage=activeSegment(example),group=stage.metricGroups[0],days=groupDays(stage,group);
+    assert.equal(days.length,7);assert.equal(days[0].date,revDay(example.launchDate,1));
+    const recent=coreMetricTable(stage,group),report=groupMarkdown(stage,group,days);
+    for(const [metric] of groupMetrics){assert.ok(recent.includes(metric));assert.ok(report.includes(metric));}
+    assert.equal(completeDaily(stage).length,7);assert.ok(!recent.includes('—'));
+    assert.ok(poolExperimentSummary(example).detail.includes('CPA'));assert.ok(workflowDetail(example).includes('核心指标'));
+    assert.equal(groupDays({...stage,start:days.at(-1).date},group).length,0);
+  }
   const original=seed();await mergeBackup({demands:original,revenue:[],tools:[]});
   assert.equal(rows.length,original.length);
   const edited={...rows[0],state:'已结束'};

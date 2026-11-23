@@ -79,6 +79,26 @@ function groupTable(stage,g,period){
   return '<p class="exp-note">'+scope+'，原始日报 '+(g.days||[]).length+' 条。规模指标取日均值，CTR、CVR、CPA 按期间分子和分母汇总计算。CVR 口径：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')+'。两组规模按录入口径对比。</p>'+
     '<div class="tablewrap group-matrix"><table><thead><tr>'+['分组 / 流量','实验 SID','具体改动','线上截图','指标','对照组'+(g.controlSid?'（'+g.controlSid+'）':''),'实验组','绝对差','相对差','结论'].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
+function coreMetricTable(stage,group){
+  const day=group&&groupDays(stage,group).at(-1);
+  const a=day?groupTotals([day],0,group.custom):{},b=day?groupTotals([day],1,group.custom):{};
+  const launch=experimentCalendar(stage).launch;
+  const primary=group?null:completeDaily(stage).find(s=>!launch||s.date>launch);
+  const rows=groupMetrics.map(([label,key,unit])=>{
+    const match=primary&&([label,key].some(name=>name.toLowerCase()===primary.metric.toLowerCase()))&&(!unit||primary.unit===unit);
+    const left=match?primary.control:a[key],right=match?primary.treatment:b[key];
+    return [label,groupNumber(left,unit),groupNumber(right,unit),groupNumber(relativeLift(left,right),'%',true)];
+  });
+  const date=day?.date||primary?.date;
+  return '<div class="core-readout"><p><strong>'+esc(group?.name||'主指标日报')+'</strong> · '+(date?'最近完整日 '+esc(date):'等待完整日数据')+'</p>'+
+    monitorTable(['核心指标','对照组','实验组','相对变化'],rows)+'</div>';
+}
+function experimentCorePanel(stage){
+  const groups=stage.metricGroups||[];
+  return '<section class="experiment-core"><h3>核心指标 · 最近完整日</h3>'+
+    (groups.length?groups.map(g=>coreMetricTable(stage,g)).join(''):coreMetricTable(stage,null)+'<p class="exp-note">在「实验分组报告」录入曝光、点击、消耗和深转化后，可计算全部七项指标。</p>')+'</section>';
+}
+
 function groupReportPanel(row,stage){
   const groups=stage.metricGroups||[], attrs=' data-report-row="'+row.id+'" data-report-stage="'+stage.number+'"';
   return '<section class="group-review"><div class="exp-caption"><h3>实验分组报告</h3><div class="exp-actions">'+

@@ -120,6 +120,32 @@ function trendChart(series) {
 }
 
 function datum(value) { return value==='' || value==null?'—':esc(value); }
+function groupMetricTrend(stage,group,key){
+  const [label,,unit]=groupMetrics.find(([,k])=>k===key);
+  const daily=groupDays(stage,group).map(day=>({
+    date:day.date,unit:unit||(key==='cost'||key==='cpa'?'元':'次'),
+    control:groupTotals([day],0,group.custom)[key],treatment:groupTotals([day],1,group.custom)[key]
+  })).reverse();
+  const plotted=daily.filter(s=>s.control!=null&&s.treatment!=null);
+  return trendChart(plotted)+(daily.length?'<details><summary>'+esc(label)+' · 逐日数值</summary>'+
+    monitorTable(['统计日','对照组','实验组','相对变化'],daily.map(s=>[s.date,groupNumber(s.control,unit),groupNumber(s.treatment,unit),groupNumber(relativeLift(s.control,s.treatment),'%',true)]))+'</details>':'');
+}
+function experimentTrendPanel(active,stage,series){
+  const groups=stage.metricGroups||[];
+  const options=groups.map((g,i)=>'<optgroup label="'+esc(g.name)+'">'+groupMetrics.map(([label,key])=>'<option value="'+i+'/'+key+'">'+esc(label)+'</option>').join('')+'</optgroup>').join('');
+  const selector=options?'<label>趋势指标 <select data-core-trend data-id-ref="'+active.id+'" data-run-ref="'+stage.number+'"><option value="">主指标 · '+esc(stage.primaryMetric||'日报')+'</option>'+options+'</select></label>':'';
+  return '<section class="core-trend"><div class="exp-caption"><h3>逐日趋势 · 完整自然日</h3>'+selector+'</div><span>● 对照组　<span class="test-color">● 实验组</span></span><div class="core-trend-plot">'+trendChart(series)+'</div></section>';
+}
+document.addEventListener('change',e=>{
+  const select=e.target;
+  if(!select.hasAttribute?.('data-core-trend'))return;
+  const row=rows.find(r=>r.id===Number(select.dataset.idRef));
+  const stage=row&&allSegments(row).find(s=>s.number===Number(select.dataset.runRef));if(!stage)return;
+  const [index,key]=select.value.split('/');
+  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value?
+    groupMetricTrend(stage,stage.metricGroups[index],key):trendChart(completeDaily(stage));
+});
+
 function experimentDetail(active) {
   const stage=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
   const row=stage.closed?{id:active.id,title:active.title,...stage}:active;
@@ -129,8 +155,8 @@ function experimentDetail(active) {
   const cell=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions"><button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentControls(active,stage)+'<div class="exp-context"><span>主指标　'+datum(row.primaryMetric)+'</span><span>单位　'+datum(row.unit)+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
-    groupReportPanel(active,stage)+'<h3>'+ (latest?'最近日报 · '+latest.date:'暂无完整日报')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
-    '<div class="exp-caption"><h3>逐日趋势 · 完整自然日</h3><span>● 对照组　<span class="test-color">● 实验组</span></span></div>'+trendChart(series)+didPanel(row,!!stage.closed)+
+    experimentCorePanel(stage)+groupReportPanel(active,stage)+'<h3>'+ (latest?'最近日报 · '+latest.date:'暂无完整日报')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
+    experimentTrendPanel(active,stage,series)+didPanel(row,!!stage.closed)+
     '<div class="exp-caption"><h3>每日观测</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
     (raw.length?'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>相对变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+raw.map(s=>
@@ -143,7 +169,7 @@ function experimentDetail(active) {
 function experimentEntry(row,selected){
   const latest=completeDaily(row)[0];
   const code='AD-'+row.id+(row.experimentId?' · '+row.experimentId:'')+(row.sid?' · SID '+row.sid:'');
-  const measure=latest?(row.primaryMetric||'主指标')+' '+relativeChange(latest)+' · '+latest.date:(row.primaryMetric||'暂无完整日报');
+  const measure=row.metricGroups?.length?poolExperimentSummary(row).label:latest?(row.primaryMetric||'主指标')+' '+relativeChange(latest)+' · '+latest.date:(row.primaryMetric||'暂无完整日报');
   return '<button type="button" class="exp-entry" data-exp-select="'+row.id+'" aria-controls="exp-content"'+
     (selected?' aria-current="true"':'')+'><b>'+esc(row.title)+'</b><small>'+esc(code)+'</small>'+
     '<span class="exp-entry-meta">'+pill(row.state,states,stateColors)+'<small>'+esc(measure)+'</small></span></button>';
@@ -173,10 +199,10 @@ function renderExperiments(){
   const filters=['全部','实验中'].map(v=>'<button type="button" data-exp-scope="'+v+'" aria-pressed="'+(v===experimentScope)+'" class="'+(v===experimentScope?'active':'')+'">'+v+'</button>').join('');
   const entries=visible.map(row=>experimentEntry(row,row.id===selectedExperiment)).join('');
   const options=visible.map(row=>'<option value="'+row.id+'"'+(row.id===selectedExperiment?' selected':'')+'>'+esc(row.title)+' · AD-'+row.id+'</option>').join('');
-  $('#experiments').innerHTML='<div class="metrics exp-stats">'+summary('追踪实验',all.length)+summary('实验中',running.length)+summary('昨日有完整日报',all.filter(r=>completeDaily(r).some(s=>s.date===yesterday)).length)+'</div>'+
+  $('#experiments').innerHTML='<div class="metrics exp-stats">'+summary('追踪实验',all.length)+summary('实验中',running.length)+summary('昨日有完整日报',all.filter(r=>completeDaily(r).some(s=>s.date===yesterday)||(r.metricGroups||[]).some(g=>groupDays(r,g).at(-1)?.date===yesterday)).length)+'</div>'+
     '<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录 <small>'+visible.length+'</small></h2><div class="seg">'+filters+'</div></div>'+
     (visible.length?'<nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
-    '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'录入日报</button><button class="outline" id="daily-integration">日级接入</button></div></aside>'+
+    '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'录入日报</button><button class="outline" id="daily-integration">日级接入</button>'+(['material','ordering'].every(k=>rows.some(r=>r.sampleKey==='core-v1-'+k))?'':'<button class="outline" data-add-example-experiments>添加示例实验</button>')+'</div></aside>'+
     '<div id="exp-content">'+(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>')+'</div></div>';
   if(scroll&&visible.length)$('.exp-directory-list').scrollTop=scroll;
 }
@@ -260,4 +286,44 @@ document.addEventListener('submit',async e=>{
   } catch(err) {
     form.querySelector('.exp-error').textContent=err.message;button.disabled=false;
   }
+});
+// Standalone synthetic experiments use the same daily and group schemas as imported observations.
+function exampleExperiments(existing,today=reportToday(),now=new Date().toISOString()){
+  const cases=[
+    {key:'material',title:'详情页商品图优先',placement:'详情页推荐卡',change:'优先展示商品图',metric:'点击率',unit:'%',keyMetric:'ctr'},
+    {key:'ordering',title:'信息流广告排序调整',placement:'信息流',change:'调整素材排序权重',metric:'CPA',unit:'元',keyMetric:'cpa'}
+  ];
+  const launch=revDay(today,-8);
+  let id=existing.reduce((max,row)=>Math.max(max,row.id),1000);
+  return cases.flatMap((spec,index)=>{
+    if(existing.some(r=>r.sampleKey==='core-v1-'+spec.key))return [];
+    const sid='DEMO-'+spec.key.toUpperCase(),experimentId=sid+'-EXP';
+    const days=Array.from({length:7},(_,i)=>{
+      const date=revDay(launch,i+1),imp=90000+index*18000+i*1321,click=1320+index*140+i*19;
+      const cost=3260+index*310+i*49,deep=288+i*5+index*32;
+      return {date,updatedAt:now,values:[imp,imp+580+i*21,click,click+39+i*(index?1:4),
+        cost,cost+90-i*5,deep,deep+(index?34:11)+i*2]};
+    });
+    const dailyMeasurements=days.map(d=>({experimentId,metric:spec.metric,unit:spec.unit,date:d.date,updatedAt:now,source:'构造示例',
+      control:groupTotals([d],0,false)[spec.keyMetric],treatment:groupTotals([d],1,false)[spec.keyMetric]}));
+    return [{id:++id,sampleKey:'core-v1-'+spec.key,title:'示例 · '+spec.title,owner:'示例负责人',state:'实验中',cat:'流量策略',priority:'P2 中',
+      created:launch+'T08:00:00+08:00',updated:now,archived:false,desc:'构造数据，用于演示广告实验指标。',metric:spec.metric,
+      sid,experimentId,primaryMetric:spec.metric,unit:spec.unit,launchDate:launch,expStart:launch,source:'构造示例',dailyMeasurements,
+      metricGroups:[{name:'示例 · '+spec.change,share:50,sid,controlSid:sid+'-CTRL',placement:spec.placement,change:spec.change,
+        custom:false,screenshot:'',note:'数据为模拟值。',days}],logs:[{at:launch+'T08:00:00+08:00',text:'创建示例实验需求'}]}];
+  });
+}
+async function addExampleExperiments(button){
+  button.disabled=true;
+  try{
+    const existing=databaseRecords('demands'),added=exampleExperiments(existing);
+    if(!added.length){toast('示例实验已存在');return;}
+    await writeCollections({demands:[...existing,...added]});updateRowsFromDatabase();
+    selectedExperiment=added[0].id;viewingSegment=null;render();toast('已添加 '+added.length+' 个示例实验');
+  }catch(error){toast(error.message);}finally{button.disabled=false;}
+}
+
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-add-example-experiments]');
+  if(button)addExampleExperiments(button);
 });
