@@ -308,6 +308,12 @@ document.addEventListener('click',async e=>{
   if(e.target.closest('.cell-form,.cell-select'))return;
   const fieldButton=e.target.closest('[data-field]');
   if(fieldButton){openCell(fieldButton);return}
+  const editButton=e.target.closest('[data-edit-demand]');
+  if(editButton){
+    const demand=rows.find(row=>row.id===Number(editButton.dataset.editDemand));
+    if(demand)form(demand);
+    return;
+  }
   const sortButton=e.target.closest('[data-sort]');
   if(sortButton){view.order=sortButton.dataset.sort;view.page=1;draw();return}
   const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='collect'){form(rows.find(r=>r.id===activeId),true);return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if(d.nav){if(d.nav==='数据看板'||window.location.hash==='#dataset')history.replaceState(null,'',window.location.pathname+window.location.search+(d.nav==='数据看板'?'#dataset':d.nav==='需求空间'?'#demands':''));view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});

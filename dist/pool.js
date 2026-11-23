@@ -160,7 +160,7 @@ function poolTable(data) {
     const rank = r.archived ? '—' : cellButton(r,'rank','<span class="rank-number">#'+r.rank+'</span>');
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));
     const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
-    const actions='<div class="pool-row-actions">'+adjustGroupButton(r)+'<button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></div>';
+    const actions='<div class="pool-row-actions">'+adjustGroupButton(r)+'<button type="button" class="glance-open" data-edit-demand="'+r.id+'">编辑</button></div>';
     const cells={title:name,actions,priority,rank,state:status,owner,updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
     const classes={updated:'date',experiment:'pool-exp-cell'};
     return '<tr data-id="'+r.id+'">'+poolColumns.map(({field})=>

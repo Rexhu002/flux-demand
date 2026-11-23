@@ -25,7 +25,8 @@ await vm.runInContext(`(async()=>{
   const demos=exampleExperiments([]);
   assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
   const demand=demos[0], currentControls=segmentControls(demand,activeSegment(demand));
-  assert.equal(poolColumns[1].field,"actions");assert.equal(poolColumns.at(-1).field,"experiment");
+  assert.equal(poolColumns.at(-2).field,"experiment");assert.equal(poolColumns.at(-1).field,"actions");
+  assert.ok(poolTable([demand]).includes('data-edit-demand="'+demand.id+'">编辑</button>'));
   for(const entry of [poolTable([demand]),experimentGlanceCard(demand,[])]){
     assert.ok(entry.includes('data-switch-sid="'+demand.id+'">调整实验分组'));
   }
