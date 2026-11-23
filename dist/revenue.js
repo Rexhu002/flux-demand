@@ -1,7 +1,7 @@
 'use strict';
 
 const revenueKey='flowdesk-business-report-v1';
-const revenueView={period:1,scene:'',adType:null,panel:'overview',baseline:'',end:'',metric:'revenue',expanded:false};
+const revenueView={period:1,scene:'',adType:null,panel:'trend',baseline:'',end:'',metric:'revenue',expanded:false};
 const monitorFilters={direction:'',minChange:0,customerTag:'',evidenceState:''};
 function filterResetButton(panel){
   return '<button type="button" class="outline" data-reset-monitor-filters="'+panel+'">清除筛选</button>';
@@ -282,7 +282,7 @@ function renderRevenue() {
     '<div class="seg">'+[1,7,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
     (types.length?inputs('全部广告类型',types,'rev-type',revenueView.adType):'')+inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" max="'+yesterday+'" value="'+end+'"></label><label class="rev-date">基期截至 <input type="date" id="rev-base" max="'+yesterday+'" value="'+prior.end+'"></label>'+(revenueView.baseline?'<button class="outline" data-auto-base>自动基期</button>':'')+'<button id="rev-import" class="outline">'+icon('download')+'导入数据</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
     '<div class="monitor-scope"><strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>本期 '+current.start+' 至 '+current.end+'　/　基期 '+prior.start+' 至 '+prior.end+'</span></div>'+
-    '<nav class="monitor-nav" aria-label="经营诊断视图">'+monitorViews.concat([['trend','趋势明细']]).map(([id,label])=>'<button type="button" data-monitor-panel="'+id+'" aria-pressed="'+(revenueView.panel===id)+'">'+label+'</button>').join('')+'</nav>';
+    '<nav class="monitor-nav" aria-label="经营诊断视图">'+monitorViews.map(([id,label])=>'<button type="button" data-monitor-panel="'+id+'" aria-pressed="'+(revenueView.panel===id)+'">'+label+'</button>').join('')+'</nav>';
   const monitor=$('#revenue-monitor');
   let content;
   if(revenueView.panel==='overview')content=revenuePulse(current,prior,coverage);

@@ -101,6 +101,10 @@ await vm.runInContext(`(async()=>{
   assert.ok(revenueDrivers(normal).includes('合计 20 元/日'));
   view.nav='经营监控';render();
   assert.equal(analysisInput.prior.end,revDay(analysisInput.current.end,-7));
+  assert.equal(revenueView.panel,'trend');
+  assert.ok($('#revenue-monitor').innerHTML.includes('分场景收入'));
+  assert.equal($('#revenue-monitor').innerHTML.match(/data-monitor-panel="([^"]+)"/)[1],'trend');
+  revenueView.panel='overview';render();
   assert.ok($('#revenue-monitor').innerHTML.includes('收入异动'));
   revenueView.period=7;render();
   assert.equal(analysisInput.prior.end,revDay(analysisInput.current.end,-7));
