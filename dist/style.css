@@ -250,3 +250,8 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 .monitor-filters label{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
 .monitor-filters input{max-width:8em;border:1px solid var(--line);border-radius:6px;background:white;padding:6px 8px;font:inherit}
 .monitor-filters [role=status]{color:#586251}.pulse-ranks.one-direction{grid-template-columns:minmax(0,1fr)}
+
+.dataset-plot{height:clamp(240px,34vh,360px);position:relative;margin:14px 0 18px}
+.dataset-table>table{min-width:680px}.dataset-table .scene-link{text-align:left;white-space:normal}
+.dataset-panel .monitor-filters select{font:inherit;padding:5px 8px;background:white;border:1px solid var(--line);border-radius:6px}
+.board-raw{background:#f8f9f5;text-align:left;padding:10px}.board-raw h3{margin:0 0 8px}.board-raw .monitor-scroll{max-height:320px}

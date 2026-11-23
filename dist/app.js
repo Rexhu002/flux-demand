@@ -100,6 +100,7 @@ $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 renderDemandGlance();
 const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';
+if(!revenueOpen)destroyBoardChart();
 const reportsOpen=view.nav==='工作报告';
 const toolboxOpen=view.nav==='常用工具箱';
 $('#toolbox').hidden=!toolboxOpen;
@@ -305,6 +306,7 @@ $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});
 
 window.addEventListener('hashchange',()=>{
+  if(window.location.hash==='#dataset'){view.nav='经营监控';revenueView.panel='dataset';render();return;}
   if(window.location.hash==='#demands' && view.nav!=='需求空间'){
     view.nav='需求空间';render();
   }

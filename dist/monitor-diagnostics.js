@@ -1,6 +1,6 @@
 'use strict';
 
-const monitorViews=[['trend','趋势明细'],['overview','异动总览'],['traffic','流量诊断'],['customers','客户供给'],['evidence','证据与缺口']];
+const monitorViews=[['trend','趋势明细'],['dataset','数据看板'],['overview','异动总览'],['traffic','流量诊断'],['customers','客户供给'],['evidence','证据与缺口']];
 const ratioOf=(a,b)=>a==null||b==null||b===0?null:a/b;
 function monitorTable(headers,rows){
   return '<div class="monitor-scroll"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+

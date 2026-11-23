@@ -151,6 +151,22 @@ await vm.runInContext(`(async()=>{
   monitorFilters.evidenceState='已取得或已验证';filtered=evidencePanel(cur,baseWin,cov2);
   assert.ok(!filtered.includes('<th scope="row">跨源标签桥</th>'));assert.ok(filtered.includes('<th scope="row">场景日覆盖</th>'));
   resetMonitorFilters('evidence');
+  const testRows=[
+    {date:'2026-11-19',scene:'甲',impressions:100,revenue:10,traffic:{effectiveClicks:0},customers:[{tag:'餐饮',clicks:3,revenue:7}]},
+    {date:'2026-11-20',scene:'甲',impressions:900,revenue:45,customers:[{tag:'餐饮',clicks:2,revenue:5}]}
+  ];
+  const boardRange=businessRange(testRows,'2026-11-20',2),boardCov=assessRevenueCoverage(boardRange,boardRange,'');
+  const grouped=boardComparison(boardRange,boardRange,boardCov,'scene','ecpm');
+  assert.equal(grouped[0].after,55);assert.equal(grouped[0].diff,0);
+  assert.equal(boardComparison(boardRange,boardRange,boardCov,'scene','ctr')[0].before,null);
+  assert.equal(boardComparison(boardRange,boardRange,boardCov,'tag','acp')[0].after,2.4);
+  const incomplete=businessRange(testRows.slice(0,1),'2026-11-20',2);
+  assert.equal(boardComparison(incomplete,boardRange,boardCov,'scene','revenue')[0].after,null);
+  const daily=boardComparison(incomplete,boardRange,boardCov,'date','clicks');
+  assert.equal(daily[0].after,0);assert.equal(daily[1].after,null);
+  assert.ok(boardDetail(grouped[0],'scene').includes('2026-11-19'));
+  revenueView.panel='dataset';render();
+  assert.ok($('#revenue-monitor').innerHTML.includes('id="dataset-plot"'));assert.ok($('#revenue-monitor').innerHTML.includes('data-board-row="0"'));
   const bad={...demo.at(-1),customers:[{tag:'餐饮',revenue:10,clicks:1,activePoi:5}]};
   await assert.rejects(()=>importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[bad]}),/在投 POI/);
   view.nav='需求空间';render();assert.equal($('#demand-glance').hidden,false);
