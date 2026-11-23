@@ -70,14 +70,14 @@ function groupTable(stage,g,period){
   const block=v=>'<td rowspan="7">'+v+'</td>';
   const body=groupMetrics.map(([label,key,unit],i)=>{
     const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
-    return '<tr>'+(i===0?block('<strong>'+esc(g.name)+'</strong><br>'+esc(groupNumber(g.share,'%')))+block(esc(g.sid||stage.sid||'—'))+block(esc(g.change||'—'))+
+    return '<tr>'+(i===0?block('<strong>'+esc(g.name)+'</strong><br>'+esc(groupNumber(g.share,'%')))+block(esc(g.sid||stage.sid||'—'))+block('对照组：'+esc(g.controlStrategy||'待补充')+'<br>实验组：'+esc(g.change||'待补充'))+
       block(link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看截图</a>':'—'):'')+
       '<th scope="row">'+label+'</th><td>'+groupNumber(a[key],unit)+'</td><td>'+groupNumber(b[key],unit)+'</td><td>'+groupNumber(diff,unit?' pp':'',true)+'</td><td>'+groupNumber(relativeLift(a[key],b[key]),'%',true)+'</td>'+
       (i===0?block(esc(groupFindings(days,g.custom))+(g.note?'<p>复盘备注：'+esc(g.note)+'</p>':'')):'')+'</tr>';
   }).join('');
   const scope=days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'暂无完整观测日';
   return '<p class="exp-note">'+scope+'，原始日报 '+(g.days||[]).length+' 条。规模指标取日均值，CTR、CVR、CPA 按期间分子和分母汇总计算。CVR 口径：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')+'。两组规模按录入口径对比。</p>'+
-    '<div class="tablewrap group-matrix"><table><thead><tr>'+['分组 / 流量','实验 SID','具体改动','线上截图','指标','对照组'+(g.controlSid?'（'+g.controlSid+'）':''),'实验组','绝对差','相对差','结论'].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+    '<div class="tablewrap group-matrix"><table><thead><tr>'+['分组 / 流量','实验 SID','分组策略','线上截图','指标','对照组'+(g.controlSid?'（'+g.controlSid+'）':''),'实验组','绝对差','相对差','结论'].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 function coreMetricTable(stage,group){
   const day=group&&groupDays(stage,group).at(-1);
@@ -114,15 +114,23 @@ function singleGroupDay(custom){
   return '<table><thead><tr><th>指标</th><th>对照组</th><th>实验组</th></tr></thead><tbody>'+
     labels.map(n=>'<tr><th>'+n+'</th>'+['对照组','实验组'].map(side=>'<td><input type="number" min="0" step="any" data-day-value aria-label="'+side+n+'"></td>').join('')+'</tr>').join('')+'</tbody></table>';
 }
+function reportArmField(row,role,selected,locked){
+  const options=row.experimentArms.filter(a=>a.role===role),control=role==='control';
+  const chosen=selected||(options.length===1?options[0].sid:'');
+  return '<label class="field">'+(control?'对照组':'实验组')+'<select required data-report-arm="'+role+'" name="'+(control?'controlSid':'sid')+'" '+(locked?'disabled':'')+'>'+
+    '<option value="">请选择</option>'+options.map(a=>'<option value="'+esc(a.sid)+'" '+(a.sid===chosen?'selected':'')+'>'+esc(a.name+' · '+a.sid)+'</option>').join('')+'</select>'+
+    '<small>'+esc(options.find(a=>a.sid===chosen)?.strategy||'')+'</small></label>';
+}
 function groupEditor(row,index){
   const g=row.metricGroups?.[index]||{},custom=!!g.custom;
   const field=(label,name,value,attrs='')=>'<label class="field">'+label+'<input name="'+name+'" value="'+esc(value??'')+'" '+attrs+'></label>';
   const tableText=(g.days||[]).map(d=>[d.date,...d.values].join('\t')).join('\n');
   openDialog(dhead('实验分组与日报',row.title)+'<form id="metric-group-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'" data-index="'+index+'"><div class="dbody">'+
     '<div class="formgrid">'+field('分组名称','name',g.name,'required maxlength="80"')+field('实验组流量占比（%）','share',g.share,'type="number" step="any" min="0" max="100" required')+
-    field('实验 SID（多个可用逗号分隔）','sid',g.sid??row.sid,'maxlength="240"')+field('对照 SID','controlSid',g.controlSid,'maxlength="240"')+field('本段上线日期（北京时间）','launchDate',experimentCalendar(row).launch,'type="date" required')+'</div>'+
+    (row.experimentArms?reportArmField(row,'control',g.controlSid,!!g.days?.length)+reportArmField(row,'treatment',g.sid,!!g.days?.length):
+      field('对照 SID','controlSid',g.controlSid,'maxlength="240"')+field('实验 SID','sid',g.sid??row.sid,'maxlength="240"'))+field('本段上线日期（北京时间）','launchDate',experimentCalendar(row).launch,'type="date" required')+'</div>'+
     '<div class="formgrid">'+field('版位 / 素材比例','placement',g.placement,'maxlength="120"')+field('验证点','hypothesis',g.hypothesis,'maxlength="500"')+'</div>'+
-    field('具体改动','change',g.change,'required maxlength="500"')+field('线上截图链接','screenshot',g.screenshot,'type="url" maxlength="2000"')+
+    (row.experimentArms?'':field('对照组策略','controlStrategy',g.controlStrategy,'maxlength="500"')+field('实验组策略','change',g.change,'required maxlength="500"'))+field('线上截图链接','screenshot',g.screenshot,'type="url" maxlength="2000"')+
     '<label class="field">CVR 口径<select name="custom"><option value="0">深转化 / 点击</option><option value="1" '+(custom?'selected':'')+'>自定义转化数 / 基数</option></select></label>'+
     '<details class="single-day"><summary>逐项填写一天的数据</summary>'+field('统计日','entryDate',revDay(reportToday(),-1),'type="date"')+'<div class="day-grid">'+singleGroupDay(custom)+'</div><button type="button" class="outline" data-append-group-day>填入下方日报</button></details>'+
     '<label class="field">逐日数据（支持从 Excel 粘贴）<small id="group-input-columns">'+groupColumns(custom).join(' ｜ ')+'</small><textarea name="days" rows="6" wrap="off" placeholder="每行一个日期，用制表符或逗号分列">'+esc(tableText)+'</textarea></label>'+
@@ -136,6 +144,11 @@ function sampleGroupReport(){
   return groupTable({},group);
 }
 document.addEventListener('change',e=>{
+  if(e.target.matches('[data-report-arm]')){
+    const row=rows.find(r=>r.id===Number(e.target.form.dataset.row));
+    const arm=row?.experimentArms?.find(a=>a.role===e.target.dataset.reportArm&&a.sid===e.target.value);
+    e.target.nextElementSibling.textContent=arm?.strategy||'';
+  }
   if(e.target.form?.id==='metric-group-form'&&e.target.name==='custom'){
     const custom=e.target.value==='1';
     document.querySelector('#group-input-columns').textContent=groupColumns(custom).join(' ｜ ');
@@ -165,7 +178,7 @@ document.addEventListener('click',e=>{
     return;
   }
   const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+esc(row.title)+' · 实验报告</title><style>body{font:15px/1.6 system-ui;margin:2em}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.5em;text-align:left}thead{background:#eef1ec}td{white-space:pre-line}a{overflow-wrap:anywhere}</style><h1>'+esc(row.title)+'</h1><p>'+esc(segmentLabel(stage))+'</p>'+
-    (stage.metricGroups||[]).map(g=>'<h2>'+esc(g.name)+'</h2>'+groupTable(stage,g)).join('')+
+    armOverview(stage)+(stage.metricGroups||[]).map(g=>'<h2>'+esc(g.name)+'</h2>'+groupTable(stage,g)).join('')+
     ((stage.didWindows||[]).length?'<h2>双重差分（DID）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):'')+'</html>';
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
   a.href=url;a.download='实验报告-AD-'+row.id+'-第'+stage.number+'段.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -180,7 +193,12 @@ document.addEventListener('submit',async e=>{
     const prior=groups[index],custom=get('custom')==='1',now=new Date().toISOString();
     const days=parseGroupDays(get('days'),custom,now),screenshot=get('screenshot');
     if(screenshot&&!screenshotUrl(screenshot))throw Error('请填写 HTTP 或 HTTPS 截图链接。');
-    if(!get('name')||!get('change'))throw Error('请填写分组名称和具体改动。');
+    const sid=form.elements.sid.value.trim(),controlSid=form.elements.controlSid.value.trim();
+    const treatment=row.experimentArms?.find(a=>a.role==='treatment'&&a.sid===sid);
+    const control=row.experimentArms?.find(a=>a.role==='control'&&a.sid===controlSid);
+    if(row.experimentArms&&(!control||!treatment))throw Error('请选择本段配置中的对照组和实验组。');
+    const change=treatment?.strategy||get('change'),controlStrategy=control?.strategy||get('controlStrategy');
+    if(!get('name')||!change)throw Error('请填写分组名称和实验组策略。');
     if(days.some(d=>d.date>reportToday()||(row.sidStart&&d.date<row.sidStart)))throw Error('日报日期须在本段范围内且不能晚于今天。');
     const previous=new Map((prior?.days||[]).map(d=>[d.date,d]));
     const revisions=[...(prior?.revisions||[])];
@@ -191,7 +209,7 @@ document.addEventListener('submit',async e=>{
       previous.delete(day.date);
     }
     for(const old of previous.values())revisions.push({...old,supersededAt:now});
-    const g={name:get('name'),placement:get('placement'),hypothesis:get('hypothesis'),share:Number(get('share')),sid:get('sid'),controlSid:get('controlSid'),change:get('change'),screenshot,custom,days,revisions,note:get('note')};
+    const g={name:get('name'),placement:get('placement'),hypothesis:get('hypothesis'),share:Number(get('share')),sid,controlSid,change,controlStrategy,screenshot,custom,days,revisions,note:get('note')};
     if(index<0)groups.push(g);else groups[index]=g;
     const next={...row,launchDate:get('launchDate'),metricGroups:groups,updated:now,logs:[...row.logs,{at:now,text:'更新实验分组报告「'+g.name+'」'}]};
     if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();renderExperiments();toast('实验分组报告已保存');}
@@ -201,7 +219,7 @@ document.addEventListener('submit',async e=>{
 function groupMarkdown(stage,g,days){
   const a=groupTotals(days,0,g.custom),b=groupTotals(days,1,g.custom);
   const lines=['分组：'+g.name+'（'+groupNumber(g.share,'%')+'）；实验 SID：'+(g.sid||stage.sid||'—')+'；对照 SID：'+(g.controlSid||'—'),
-    '具体改动：'+(g.change||'—'),'统计：'+days.length+' 个完整观测日；规模取日均，比例按合计计算。CVR：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')];
+    '对照组策略：'+(g.controlStrategy||'待补充'),'实验组策略：'+(g.change||'—'),'统计：'+days.length+' 个完整观测日；规模取日均，比例按合计计算。CVR：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')];
   if(screenshotUrl(g.screenshot))lines.push('线上截图：'+screenshotUrl(g.screenshot));
   lines.push('','| 指标 | 对照组 | 实验组 | 绝对差 | 相对差 |','| --- | ---: | ---: | ---: | ---: |');
   for(const [label,key,unit] of groupMetrics){

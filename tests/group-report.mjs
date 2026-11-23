@@ -24,6 +24,15 @@ vm.runInContext(`{
   const markup=groupTable(row,g);assert.ok(markup.includes('+10 pp'));assert.ok(!markup.includes('javascript:'));assert.ok(markup.includes('连续 2 个自然日'));
   const next=switchSegment(row,{sid:'C',original:'B',start:'2025-04-12',reason:'切换'},after,'2025-04-14');
   assert.equal(next.metricGroups.length,0);assert.equal(next.segmentHistory[0].metricGroups[0].days.length,3);
+  const arms=[{role:'control',name:'线上',sid:'A',strategy:'保持排序'},{role:'treatment',name:'实验一',sid:'B',strategy:'素材优先'},{role:'treatment',name:'实验二',sid:'C',strategy:'头像优先'}];
+  const first=switchSegment({logs:[]},{arms,sid:'B',original:'',start:'2025-04-08',reason:''},after,'2025-04-14');
+  assert.equal(runNumber(first),1);
+  const changed=[{...arms[0],sid:'A2'},...arms.slice(1)];
+  const adjusted=switchSegment({...first,metricGroups:[g]},{arms:changed,sid:'B',original:'B',start:'2025-04-12',reason:'调整对照组'},after,'2025-04-14');
+  assert.equal(runNumber(adjusted),2);
+  assert.equal(adjusted.segmentHistory[0].experimentArms[0].sid,'A');assert.equal(adjusted.experimentArms[0].sid,'A2');
+  assert.deepEqual(groupDays(adjusted.segmentHistory[0],g).map(d=>d.date),['2025-04-10','2025-04-11']);
+  assert.equal(knownArms(row).find(a=>a.role==='treatment').strategy,g.change);
   const period=workPeriod('day','2025-04-11','2025-04-14');
   const report=createWorkReport(period,{records:[],demo:false},[next]);
   assert.equal(report.demandRows.length,1);

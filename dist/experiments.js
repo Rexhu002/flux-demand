@@ -189,7 +189,7 @@ function experimentDetail(active) {
   const performance=spend||{};
   const cell=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions"><button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    segmentControls(active,stage)+'<div class="exp-context"><span>主指标　消耗</span><span>金额单位　'+esc(spend?.unit||'元')+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    segmentControls(active,stage)+armOverview(stage)+'<div class="exp-context"><span>主指标　消耗</span><span>金额单位　'+esc(spend?.unit||'元')+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     experimentCorePanel(stage)+groupReportPanel(active,stage)+'<h3>'+ (spend?esc(['消耗',spend.group,spend.date].filter(Boolean).join(' · ')):'消耗 · 等待完整日数据')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
     experimentTrendPanel(active,stage)+didPanel(row,!!stage.closed)+
     '<div class="exp-caption"><h3>每日观测 · 消耗</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
@@ -358,7 +358,7 @@ function exampleExperiments(existing,today=reportToday(),now=new Date().toISOStr
     return [{id:++id,sampleKey:'core-v1-'+spec.key,title:'示例 · '+spec.title,owner:'示例负责人',state:'实验中',cat:'流量策略',priority:'P2 中',
       created:launch+'T08:00:00+08:00',updated:now,archived:false,desc:'构造数据，用于演示广告实验指标。',metric:'消耗',
       sid,experimentId,primaryMetric:'消耗',unit:'元',launchDate:launch,expStart:launch,source:'构造示例',dailyMeasurements,
-      metricGroups:[{name:'示例 · '+spec.change,share:50,sid,controlSid:sid+'-CTRL',placement:spec.placement,change:spec.change,
+      metricGroups:[{name:'示例 · '+spec.change,share:50,sid,controlSid:sid+'-CTRL',controlStrategy:'沿用线上'+(index?'素材排序权重':'素材展示策略'),placement:spec.placement,change:spec.change,
         custom:false,screenshot:'',note:'数据为模拟值。',days}],logs:[{at:launch+'T08:00:00+08:00',text:'创建示例实验需求'}]}];
   });
 }

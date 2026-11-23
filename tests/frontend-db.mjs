@@ -32,7 +32,7 @@ await vm.runInContext(`(async()=>{
   }
   assert.ok(!workflowDetail(demand).includes('data-switch-sid'));
   assert.ok(!poolTable([{...demand,archived:true}]).includes('data-switch-sid'));
-  assert.ok(workflowDetail({...demand,sid:''}).includes('data-label-sid'));
+  assert.ok(workflowDetail(demand).includes('策略描述'));
   assert.ok(!workflowDetail({...demand,archived:true}).includes('data-switch-sid'));
   assert.ok(!currentControls.includes('data-switch-sid') && !currentControls.includes('data-label-sid'));
   assert.ok(currentControls.includes('data-segment-row') && currentControls.includes('data-export-segments'));

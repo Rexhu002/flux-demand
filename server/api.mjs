@@ -5,7 +5,24 @@ function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
 function invalid(message,status=400){throw Object.assign(new Error(message),{status});}
-function validateMetricGroups(groups){
+function validateArms(arms){
+  if(arms===undefined)return;
+  if(!Array.isArray(arms))invalid('实验分组配置格式无效');
+  const roles=new Set(),ids=new Set();
+  for(const arm of arms){
+    if(!arm||!['control','treatment'].includes(arm.role)||
+      [['name',80],['sid',240],['strategy',500]].some(([key,max])=>typeof arm[key]!=='string'||!arm[key].trim()||arm[key].length>max))
+      invalid('实验组与对照组须提供组名、SID 和策略描述');
+    roles.add(arm.role);
+    for(const raw of arm.sid.split(/[,，、]/)){
+      const id=raw.trim();
+      if(!id||ids.has(id))invalid('分组 SID 为空或重复');
+      ids.add(id);
+    }
+  }
+  if(roles.size!==2)invalid('至少需要一个对照组和一个实验组');
+}
+function validateMetricGroups(groups,arms){
   if(groups==null)return;
   if(!Array.isArray(groups))invalid('实验分组格式无效');
   for(const group of groups){
@@ -13,6 +30,9 @@ function validateMetricGroups(groups){
       !Number.isFinite(group.share)||group.share<0||group.share>100||!Array.isArray(group.days))invalid('实验分组字段无效');
     for(const field of ['sid','controlSid','change','screenshot','note'])if(typeof group[field]!=='string')invalid('实验分组说明无效');
     for(const [key,max] of [['placement',120],['hypothesis',500]])if(group[key]!=null && (typeof group[key]!=='string'||group[key].length>max))invalid('实验版位或验证点无效');
+    if(group.controlStrategy!=null&&(typeof group.controlStrategy!=='string'||group.controlStrategy.length>500))invalid('对照组策略无效');
+    if(arms && (!arms.some(a=>a.role==='control'&&a.sid===group.controlSid&&a.strategy===group.controlStrategy)||
+      !arms.some(a=>a.role==='treatment'&&a.sid===group.sid&&a.strategy===group.change)))invalid('报告分组与本段配置不一致');
     const seen=new Set();
     for(const d of group.days){
       if(!d||typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||
@@ -43,8 +63,10 @@ function identity(collection,row){
         dates.add(n.date);
       }
     }
-    validateMetricGroups(row.metricGroups);
-    for(const segment of row.segmentHistory||[])validateMetricGroups(segment?.metricGroups);
+    for(const segment of [row,...(row.segmentHistory||[])]){
+      validateArms(segment?.experimentArms);
+      validateMetricGroups(segment?.metricGroups,segment?.experimentArms);
+    }
     return String(row.id);
   }
   if(collection==='tools'){
