@@ -1,10 +1,15 @@
 'use strict';
 
 let selectedExperiment = null;
-let experimentScope = '全部';
+const defaultExperimentScope='实验中';
+let experimentScope=defaultExperimentScope;
 const experimentScopes=['全部','实验中','已结束'];
 function matchesExperimentScope(row,scope,state=row.state){
   return scope==='全部'||state===scope;
+}
+function scopeForExperimentTarget(row,scope=defaultExperimentScope,state=row?.state){
+  if(!row||scope==='全部'||(scope===state&&hasLinkedExperiment(row)))return scope;
+  return experimentScopes.includes(state)&&hasLinkedExperiment(row)?state:'全部';
 }
 function experimentScopeButtons(attr,scope){
   return '<div class="seg" role="group" aria-label="实验状态">'+experimentScopes.map(v=>
@@ -236,7 +241,7 @@ function renderExperiments(){
   if(scroll&&visible.length)$('.exp-directory-list').scrollTop=scroll;
 }
 
-function dailyForm(id,date=revDay(reportToday(),-1),draft={},scope='全部'){
+function dailyForm(id,date=revDay(reportToday(),-1),draft={},scope=defaultExperimentScope){
   const eligible=rows.filter(r=>!r.archived);
   if(!eligible.length){toast('请先创建一条需求');return;}
   const available=eligible.filter(r=>matchesExperimentScope(r,scope)&&(scope==='全部'||hasLinkedExperiment(r))).sort(byPoolRank);
@@ -281,10 +286,10 @@ document.addEventListener('click',e=>{
   }
   if (b.dataset.experimentLink) {
     dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';const target=rows.find(r=>r.id===selectedExperiment);
-    if(target&&!matchesExperimentScope(target,experimentScope))experimentScope='全部';
+    experimentScope=scopeForExperimentTarget(target,experimentScope);
     viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;render();$('#experiment-title')?.focus();
   }
-  if (b.id==='new-daily'||b.dataset.dailyAdd) dailyForm(Number(b.dataset.dailyAdd)||selectedExperiment,undefined,{},b.id==='new-daily'?experimentScope:'全部');
+  if (b.id==='new-daily'||b.dataset.dailyAdd) dailyForm(Number(b.dataset.dailyAdd)||selectedExperiment,undefined,{},b.id==='new-daily'?experimentScope:scopeForExperimentTarget(rows.find(r=>r.id===Number(b.dataset.dailyAdd))));
   if (b.id==='daily-integration') integrationDialog();
   if (b.id==='download-daily') {
     const url=URL.createObjectURL(new Blob([JSON.stringify(examplePayload(),null,2)],{type:'application/json'}));
@@ -325,7 +330,7 @@ document.addEventListener('submit',async e=>{
       payload={schemaVersion:1,timezone:dailyTimezone,records:[record]};
     }
     const count=await commitDaily(payload);
-    viewingSegment=null;selectedExperiment=payload.records[0].demandId;experimentScope='全部';dialog.close();render();
+    viewingSegment=null;selectedExperiment=payload.records[0].demandId;experimentScope=scopeForExperimentTarget(rows.find(r=>r.id===selectedExperiment),fd.get('entryScope')||experimentScope);dialog.close();render();
     toast(count?'已保存 '+count+' 条实验日报':'数据一致，已跳过重复记录');
   } catch(err) {
     form.querySelector('.exp-error').textContent=err.message;button.disabled=false;

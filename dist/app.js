@@ -58,7 +58,7 @@ function dayAt(n){let d=new Date();d.setDate(d.getDate()+n);return d}
 function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:initialStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+initialStates[s]}]}})}
 let rows=[];
 
-const view={nav:window.location?.hash==='#dataset'?'数据看板':window.location?.hash==='#demands'?'需求空间':'经营监控',q:'',status:'',pr:'',engineer:'',experiment:'',page:1,layout:'list',order:'rank'},per=8;
+const view={nav:window.location?.hash==='#dataset'?'数据看板':window.location?.hash==='#demands'?'需求空间':'经营监控',q:'',status:'',pr:'',engineer:'',experiment:defaultExperimentScope,page:1,layout:'list',order:'rank'},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tint(colors){return 'background:'+colors[0]+';color:'+colors[1]}
 function pill(v,arr,colors,isPr=false){return '<span class="'+(isPr?'priority':'status')+'" style="'+tint(colors[arr.indexOf(v)]||colors[0])+'">'+(isPr?icon('flag'):'<i></i>')+esc(v)+'</span>'}
@@ -135,7 +135,7 @@ if(experimentsOpen){
   renderExperiments();return;
 }
 $('#subtitle').textContent=view.nav==='需求空间'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
-$('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('实验筛选',['已关联实验','实验中','已结束'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
+$('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('全部需求',['已关联实验','实验中','已结束'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
 function boardCards(data,state){
   return data.filter(r=>r.state===state).sort((a,b)=>{
     const aRank=a.boardState===state?a.boardRank:undefined;
@@ -287,7 +287,9 @@ document.addEventListener('submit', async event => {
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!await save(next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {
-    view.nav='需求空间';view.q=view.pr=view.status=view.engineer=view.experiment='';view.page=1;
+    view.nav='需求空间';view.q=view.pr=view.status=view.engineer='';
+    if(view.experiment&&(!hasLinkedExperiment(next)||(view.experiment!=='已关联实验'&&view.experiment!==next.state)))view.experiment='';
+    view.page=1;
   }
   if (previous && previous.state!==next.state && changes.length===1) refreshDemandState(next.id);
   else render();
@@ -308,7 +310,7 @@ document.addEventListener('click',async e=>{
   if(fieldButton){openCell(fieldButton);return}
   const sortButton=e.target.closest('[data-sort]');
   if(sortButton){view.order=sortButton.dataset.sort;view.page=1;draw();return}
-  const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='collect'){form(rows.find(r=>r.id===activeId),true);return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if(d.nav){if(d.nav==='数据看板'||window.location.hash==='#dataset')history.replaceState(null,'',window.location.pathname+window.location.search+(d.nav==='数据看板'?'#dataset':d.nav==='需求空间'?'#demands':''));view.nav=d.nav;view.q=view.pr=view.status=view.engineer=view.experiment='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
+  const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='collect'){form(rows.find(r=>r.id===activeId),true);return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if(d.nav){if(d.nav==='数据看板'||window.location.hash==='#dataset')history.replaceState(null,'',window.location.pathname+window.location.search+(d.nav==='数据看板'?'#dataset':d.nav==='需求空间'?'#demands':''));view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
 $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer',expfilter:'experiment'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});startWorkspace();
 
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});

@@ -1,6 +1,6 @@
 'use strict';
 
-const workReportView={mode:'day',date:'',scope:'全部',drafts:new Map()};
+const workReportView={mode:'day',date:'',scope:defaultExperimentScope,drafts:new Map()};
 const activityDayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
 
 function workPeriod(mode,date,today=reportToday()){
@@ -77,7 +77,7 @@ function reportExperiments(records,period){
   return {observations,recoveries,differences,matrices};
 }
 
-function createWorkReport(period,source,records,scopeFilter='全部') {
+function createWorkReport(period,source,records,scopeFilter=defaultExperimentScope) {
   const included=scopeFilter==='全部'?records:records.filter(row=>{
     const {state}=reportDemandStatus(row,period.through);
     return matchesExperimentScope(row,scopeFilter,state)&&(state==='实验中'||hasLinkedExperiment(row));

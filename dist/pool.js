@@ -100,7 +100,7 @@ function experimentGlanceCard(row,readings){
     (!readings.length?'<button class="glance-open" data-daily-add="'+row.id+'">录入实验数据</button>':'')+'</footer></article>';
 }
 
-let glanceScope='实验中';
+let glanceScope=defaultExperimentScope;
 function renderDemandGlance(){
   const panel=$('#demand-glance');
   panel.hidden=view.nav!=='需求空间';

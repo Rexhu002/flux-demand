@@ -18,6 +18,10 @@ for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g)
 await new Promise(resolve=>setImmediate(resolve));
 await vm.runInContext(`(async()=>{
   assert.ok(workspaceState);assert.equal(rows.length,0);assert.equal($('#app').hidden,false);
+  assert.deepEqual([glanceScope,view.experiment,experimentScope,workReportView.scope],Array(4).fill('实验中'));
+  assert.equal(scopeForExperimentTarget({state:'已结束',sid:'A'}),'已结束');
+  assert.equal(scopeForExperimentTarget({state:'开发中'}),'全部');
+  view.experiment='';
   const demos=exampleExperiments([]);
   assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
   for(const example of demos){
