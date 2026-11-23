@@ -95,7 +95,9 @@ function demandCards(group){
       '<span class="demand-track" aria-hidden="true"><i style="width:'+share+'%"></i></span></button>';
   }).join('');
 }
-function render(){$('#mainnav').innerHTML=['经营监控','数据看板','需求空间','实验数据','工作报告','常用工具箱','我的需求','已归档'].map((n,i)=>navbtn(n,icon(['bid','panel','grid','chart','docs','layers','user','archive'][i]))).join('');$('#catnav').innerHTML=cats.map((n,i)=>navbtn(n,'<i class="catdot" style="background:'+catColors[i][3]+'"></i>')).join('');
+function render(){
+  const navigation=[['经营监控','bid'],['数据看板','panel'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers']];
+  $('#mainnav').innerHTML=navigation.map(([name,symbol])=>navbtn(name,icon(symbol))).join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 renderDemandGlance();
 const experimentsOpen=view.nav==='实验数据';
