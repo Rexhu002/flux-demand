@@ -33,8 +33,10 @@ function validateMetricGroups(groups,arms){
     if(group.controlStrategy!=null&&(typeof group.controlStrategy!=='string'||group.controlStrategy.length>500))invalid('对照组策略无效');
     if(arms && (!arms.some(a=>a.role==='control'&&a.sid===group.controlSid&&a.strategy===group.controlStrategy)||
       !arms.some(a=>a.role==='treatment'&&a.sid===group.sid&&a.strategy===group.change)))invalid('报告分组与本段配置不一致');
+    if(group.controlShare!=null&&(!Number.isFinite(group.controlShare)||group.controlShare<0||group.controlShare+group.share>100.000001))invalid('实验计划分流比例无效');
     const seen=new Set();
     for(const d of group.days){
+      if(d?.traffic!=null&&(!Array.isArray(d.traffic)||d.traffic.length!==2||d.traffic.some(v=>!Number.isSafeInteger(v)||v<0)))invalid('分组实际入组量无效');
       if(!d||typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||
         new Date(d.date).toISOString().slice(0,10)!==d.date||seen.has(d.date)||!Number.isFinite(Date.parse(d.updatedAt))||
         !Array.isArray(d.values)||d.values.length!==(group.custom?12:8)||d.values.some(v=>!Number.isFinite(v)||v<0))invalid('实验分组日报无效');

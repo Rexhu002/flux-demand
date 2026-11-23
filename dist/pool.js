@@ -43,6 +43,13 @@ function selectCell(r, field, options, html) {
 }
 
 function currentExperimentReadouts(row){
+  const linked=sidSpendReadings(row);
+  if(linked){
+    const results=[...linked.readings];
+    const cal=experimentCalendar(row),aux=completeDaily(row).find(d=>d.metric!=='消耗'&&(!cal.launch||d.date>cal.launch));
+    if(aux)results.push({...aux,group:linked.uniquePair?'实验日报':'整段汇总',kind:'最近完整日'});
+    return results;
+  }
   const cal=experimentCalendar(row);
   const sample=completeDaily(row).find(s=>!cal.launch||s.date>cal.launch);
   const results=[];
@@ -70,6 +77,14 @@ function currentExperimentReadouts(row){
 
 }
 function poolExperimentSummary(row){
+  const linked=sidSpendReadings(row);
+  if(linked){
+    const [first,...rest]=linked.readings;
+    if(!first)return {label:'消耗 · 等待完整日数据',detail:linked.pending};
+    const metrics=(first.metrics||[]).map(m=>m.label+' '+groupNumber(m.lift,'%',true));
+    return {label:first.group+' · 消耗 '+groupNumber(relativeLift(first.control,first.treatment),'%',true),
+      detail:[first.date,linked.pending,...rest.map(spendReadingLine),...metrics].filter(Boolean).join(' · ')};
+  }
   const reading=currentExperimentReadouts(row).find(r=>r.metric==='消耗');
   if(reading){
     const {date,metric,control,treatment,unit,group,metrics}=reading;
@@ -96,7 +111,8 @@ function adjustGroupButton(row){
 }
 function experimentGlanceCard(row,readings){
   const waiting=readings.some(r=>r.metric==='消耗')?'':'<p class="glance-wait">主指标 · 消耗　等待完整日数据</p>';
-  const body=waiting+readings.map(experimentGlanceReading).join('');
+  const pending=sidSpendReadings(row)?.pending;
+  const body=waiting+readings.map(experimentGlanceReading).join('')+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
   return '<article class="glance-card"><header class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+
     '<small>'+esc([row.state,row.experimentArms?row.experimentArms.map(a=>a.name+' · '+a.sid).join(' / '):row.sid?'SID '+row.sid:''].filter(Boolean).join(' · '))+'</small></header>'+body+
     '<footer>'+adjustGroupButton(row)+'<button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+

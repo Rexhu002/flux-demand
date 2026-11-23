@@ -172,16 +172,18 @@ function groupMetricTrend(stage,group,key){
 }
 function experimentTrendPanel(active,stage){
   const groups=stage.metricGroups||[];
-  const spendGroup=groups.map((g,i)=>({i,date:groupDays(stage,g).at(-1)?.date||''})).sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const linked=sidSpendReadings(stage);
+  const aggregateLabel=linked&&!linked.uniquePair?'整段汇总 · ':'';
+  const spendGroup=groups.map((g,i)=>({i,date:groupDays(stage,g).at(-1)?.date||''})).filter(item=>!linked||linked.groups.includes(groups[item.i])).sort((a,b)=>b.date.localeCompare(a.date))[0];
   const spendDays=completeSpendDays(stage);
   const hasDailySpend=spendDays.length>0;
-  const preferred=spendGroup?.date&&spendGroup.date>(spendDays[0]?.date||'')?(spendGroup.i+'/cost'):hasDailySpend?'spend':'pending';
+  const preferred=spendGroup?.date&&(aggregateLabel||spendGroup.date>=(spendDays[0]?.date||''))?(spendGroup.i+'/cost'):hasDailySpend?'spend':'pending';
   const choices=groups.map((g,i)=>'<optgroup label="'+esc(g.name)+'">'+groupMetrics.map(([label,key])=>{
     const value=i+'/'+key;
     return '<option value="'+value+'" '+(value===preferred?'selected':'')+'>'+esc(label)+'</option>';
   }).join('')+'</optgroup>').join('');
   const pending=preferred==='pending'?'<option value="pending" selected>主指标 · 消耗</option>':'';
-  const daily=(hasDailySpend?'<option value="spend" '+(preferred==='spend'?'selected':'')+'>主指标 · 消耗</option>':'')+
+  const daily=(hasDailySpend?'<option value="spend" '+(preferred==='spend'?'selected':'')+'>'+aggregateLabel+'主指标 · 消耗</option>':'')+
     (stage.primaryMetric&&stage.primaryMetric!=='消耗'?'<option value="daily">辅助指标 · '+esc(stage.primaryMetric)+'</option>':'');
   const selector='<label>趋势指标 <select data-core-trend data-id-ref="'+active.id+'" data-run-ref="'+stage.number+'">'+pending+daily+choices+'</select></label>';
   const chart=preferred==='pending'?'<p class="exp-empty">等待完整日消耗数据。</p>':preferred==='spend'?trendChart(spendDays):groupMetricTrend(stage,groups[spendGroup.i],'cost');
@@ -206,16 +208,17 @@ function experimentDetail(active) {
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
   const spend=currentExperimentReadouts(row).find(r=>r.metric==='消耗');
   const performance=spend||{};
+  const linked=sidSpendReadings(stage);
   const cell=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
   function ordinaryAnalysisPanel(){
-    return experimentCorePanel(stage)+groupReportPanel(active,stage)+'<h3>'+ (spend?esc(['消耗',spend.group,spend.date].filter(Boolean).join(' · ')):'消耗 · 等待完整日数据')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
+    return sidSpendMarkup(linked)+experimentCorePanel(stage)+groupReportPanel(active,stage)+'<h3>'+ (spend?esc(['消耗',spend.group,spend.date].filter(Boolean).join(' · ')):'消耗 · 等待完整日数据')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
     experimentTrendPanel(active,stage);
   }
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(!stage.closed?'<button class="outline" data-experiment-settings="'+row.id+'">实验设置</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentControls(active,stage)+armOverview(stage)+'<div class="exp-context"><span>主指标　消耗</span><span>金额单位　'+esc(spend?.unit||'元')+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     experimentMethodControls(active,stage)+'<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
-    '<div class="exp-caption"><h3>每日观测 · 消耗</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
+    '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
     (raw.length?'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>相对变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+raw.map(s=>
       '<tr><td>'+esc(s.date)+'</td><td>'+s.control+'</td><td>'+s.treatment+'</td><td>'+(exclusionReason(calendar,s)?'—':esc(relativeChange(s)))+'</td><td>'+esc(s.source)+'</td><td>'+esc(exclusionReason(calendar,s)||'计入统计')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="exp-empty">暂无逐日观测，可手工录入或导入平台日报。</p>')+

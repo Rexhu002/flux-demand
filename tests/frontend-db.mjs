@@ -115,6 +115,17 @@ await vm.runInContext(`(async()=>{
   assert.ok(!workflowDetail({...onlyDaily,experimentArms:[...arms,{...arms[1],sid:'C'}]}).includes('core-readout'));
   assert.ok(!workflowDetail({...onlyDaily,dailyMeasurements:[],control:'111',treatment:'222',collected:testDay}).includes('core-readout'));
   assert.ok(poolExperimentSummary({...groupOnly,sidStart:testDay}).label.includes('等待完整日'));
+  const multi={...onlyDaily,experimentArms:[...arms,{...arms[1],name:'策略三',sid:'C'}],metricGroups:matched.metricGroups};
+  const segment=activeSegment(multi),shared=sidSpendReadings(segment,testDay);
+  const pair=shared.readings.find(r=>r.sid==='B');
+  assert.equal(pair.control,10);assert.equal(pair.treatment,12);
+  assert.ok(shared.readings.some(r=>r.group==='整段汇总'));assert.ok(shared.pending.includes('（C）'));
+  const periodDay=workPeriod('day',testDay);
+  const surfaces=[poolTable([multi]),workflowDetail(multi),experimentDetail(multi),
+    workMarkdown(createWorkReport(periodDay,{records:[],demo:false},[multi],'全部'))];
+  for(const surface of surfaces){
+    for(const token of ['A / B',testDay,'20%','（C）','待出数','整段汇总'])assert.ok(surface.includes(token),token);
+  }
   view.experiment='';view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
   assert.ok(await save(rows.map((r,i)=>i<2?{...r,state:'实验中'}:r)));
   view.nav='实验数据';render();const directory=$('#experiments').innerHTML;

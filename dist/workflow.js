@@ -127,32 +127,17 @@ function relativeChange(r) {
 }
 
 function workflowDetail(r) {
-  const stage=activeSegment(r),arms=knownArms(stage);
-  const controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
-  const groups=(stage.metricGroups||[]).filter(g=>controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid));
+  const stage=activeSegment(r),linked=sidSpendReadings(stage);
   const actions='<div class="exp-actions">'+(!r.archived&&hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'')+
     '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>';
   let html='<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
-  if(!controls.length||!treatments.length)return html+'<p class="exp-note">请在需求池「调整实验分组」中补全对照组和实验组 SID，完成后这里会显示对应的实验数据。</p>';
-  html+=demandSegmentControls(r);
-  for(const group of groups){
+  if(!linked)return html+'<p class="exp-note">请在需求池「调整实验分组」中补全对照组和实验组 SID，完成后这里会显示对应的实验数据。</p>';
+  html+=demandSegmentControls(r)+sidSpendMarkup(linked);
+  for(const group of linked.groups){
     html+='<section class="linked-readout"><p class="exp-note">对照 SID '+esc(group.controlSid)+' / 实验 SID '+esc(group.sid)+'</p>'+
       coreMetricTable(stage,group)+'<details class="demand-group"><summary>'+esc(group.name)+' · 分组指标</summary>'+groupTable(stage,group)+'</details></section>';
   }
-  // Segment-level daily observations identify a pair only when that pair is unique.
-  let singlePairDaily=false;
-  if(controls.length===1&&treatments.length===1){
-    const launch=experimentCalendar(stage).launch;
-    const latest=[...completeSpendDays(stage),...completeDaily(stage)].filter(d=>!launch||d.date>launch)
-      .map(d=>d.date).sort().at(-1);
-    const grouped=groups.flatMap(g=>groupDays(stage,g).map(d=>d.date)).sort().at(-1);
-    if(latest&&(!grouped||latest>grouped)){
-      singlePairDaily=true;
-      html+='<p class="exp-note">实验日报 · 对照 SID '+esc(controls[0].sid)+' / 实验 SID '+esc(treatments[0].sid)+'</p>'+coreMetricTable(stage,null);
-    }
-  }
-  const waiting=treatments.filter(a=>!groups.some(g=>g.sid===a.sid));
-  if(waiting.length&&!singlePairDaily)html+='<p class="exp-note">'+esc(waiting.map(a=>a.name+'（'+a.sid+'）').join('、'))+' 暂无匹配的分组报告。</p>';
+  if(linked.uniquePair&&linked.readings.some(r=>!r.metrics))html+=coreMetricTable(stage,null);
   return html;
 }
 

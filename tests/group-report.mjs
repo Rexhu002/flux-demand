@@ -25,6 +25,15 @@ vm.runInContext(`{
   const next=switchSegment(row,{sid:'C',original:'B',start:'2025-04-12',reason:'切换'},after,'2025-04-14');
   assert.equal(next.metricGroups.length,0);assert.equal(next.segmentHistory[0].metricGroups[0].days.length,3);
   const arms=[{role:'control',name:'线上',sid:'A',strategy:'保持排序'},{role:'treatment',name:'实验一',sid:'B',strategy:'素材优先'},{role:'treatment',name:'实验二',sid:'C',strategy:'头像优先'}];
+  const demoDay={...days[0],values:[800,200,80,20,800,200,8,2]};
+  const allocation={...g,share:20,controlShare:80};
+  const estimate=spendComparison(allocation,[demoDay]);
+  assert.ok(estimate.includes('−75%')||estimate.includes('-75%'));assert.ok(estimate.includes('变化 0%（计划分流估算'));
+  assert.ok(spendComparison(allocation,[{...demoDay,traffic:[800,400]}]).includes('变化 -50%（实际入组量'));
+  assert.ok(spendComparison({...g,share:20},[demoDay]).includes('待补'));
+  assert.ok(spendComparison(allocation,[{...demoDay,traffic:[0,100]}]).includes('入组量为零'));
+  const withTraffic=parseGroupDays('2025-04-11,800,200,80,20,800,200,8,2,800,200',false,after);
+  assert.deepEqual(withTraffic[0].traffic,[800,200]);assert.equal(withTraffic[0].values.length,8);
   const first=switchSegment({logs:[]},{arms,sid:'B',original:'',start:'2025-04-08',reason:''},after,'2025-04-14');
   assert.equal(runNumber(first),1);
   const changed=[{...arms[0],sid:'A2'},...arms.slice(1)];

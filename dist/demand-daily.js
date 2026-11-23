@@ -5,23 +5,26 @@ const progressFields=[['progress','状态进展'],['plan','方案'],['design','�
 function dailyStage(row,stage,date){
   const label=segmentLabel(stage), period={start:stage.start||'0001-01-01',through:date};
   const placements=new Map(), observations=new Map();
-  for(const group of stage.metricGroups||[]){
+  const linked=sidSpendReadings(stage,date);
+  for(const group of linked?.groups||stage.metricGroups||[]){
     const days=groupDays(stage,group,period);
     if(!days.length && ((stage.launchDate||stage.expStart||'')>date || !(group.days||[]).some(d=>d.date<=date) && date!==reportToday()))continue;
     const place=group.placement||'未标注版位';
     if(!placements.has(place))placements.set(place,[]);
     const a=groupTotals(days,0,group.custom), b=groupTotals(days,1,group.custom);
-    const summary=groupMetrics.map(([metric,key])=>metric+' '+groupNumber(relativeLift(a[key],b[key]),'%',true)).join('，');
+    const summary='期间累计口径 · '+groupMetrics.map(([metric,key])=>metric+' '+groupNumber(relativeLift(a[key],b[key]),'%',true)).join('，');
     const visible={...group,days:group.days.filter(d=>d.date<=date),note:date===reportToday()?group.note:''};
     placements.get(place).push({group:visible,days,summary,range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
   }
   for(const sample of stage.dailyMeasurements||[]){
+    if(linked&&sample.metric==='消耗')continue;
     const cal=experimentCalendar(stage,sample);
     if(sample.date>date || (cal.launch && sample.date<=cal.launch) || exclusionReason(cal,sample))continue;
     const key=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
     if(!observations.has(key)||observations.get(key).date<sample.date)observations.set(key,sample);
   }
-  const lines=[...observations.values()].map(s=>'最近完整日 '+s.date+' · '+s.experimentId+' · '+(s.metric==='消耗'?'主指标 · ':'辅助指标 · ')+s.metric+'：对照 '+s.control+(s.unit||'')+'，实验 '+s.treatment+(s.unit||'')+'，相对变化 '+relativeChange(s));
+  const lines=[...observations.values()].map(s=>(linked&&!linked.uniquePair?'整段汇总 · ':'')+'最近完整日 '+s.date+' · '+s.experimentId+' · '+(s.metric==='消耗'?'主指标 · ':'辅助指标 · ')+s.metric+'：对照 '+s.control+(s.unit||'')+'，实验 '+s.treatment+(s.unit||'')+'，相对变化 '+relativeChange(s));
+  lines.unshift(...sidSpendLines(linked));
   for(const w of stage.didWindows||[])if(w.start<=date)lines.push(didReportLine({...stage,id:row.id},w,date));
   if(stage.collected && stage.collected<=date)lines.push('数据回收 '+stage.collected+' · '+(stage.conclusion||'待补充结论'));
   if(!lines.length&&!placements.size&&!(stage.experimentId||stage.sid||stage.metricGroups?.length||row.state==='实验中'))return null;
