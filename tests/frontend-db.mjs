@@ -6,7 +6,7 @@ import {openDatabase} from '../server/sqlite.mjs';
 const db=openDatabase(':memory:'), legacy=new Map();
 const elements=new Map();
 function element(selector){
-  if(!elements.has(selector))elements.set(selector,{innerHTML:'',textContent:'',dataset:{},addEventListener(){},querySelector:element,querySelectorAll(){return []},classList:{toggle(){},add(){},remove(){}}});
+  if(!elements.has(selector))elements.set(selector,{innerHTML:'',textContent:'',dataset:{},focus(){},getBoundingClientRect(){return {bottom:80}},addEventListener(){},querySelector:element,querySelectorAll(){return []},classList:{toggle(){},add(){},remove(){}}});
   return elements.get(selector);
 }
 const ctx=vm.createContext({fetch:(_url,options)=>workspaceApi(new Request('http://workspace/api/workspace',options),db),
@@ -24,6 +24,17 @@ await vm.runInContext(`(async()=>{
   assert.ok(await save(rows.map(row=>row.id===edited.id?edited:row)));
   const again=await workspaceRequest();assert.equal(again.records.demands.find(r=>r.id===edited.id).state,'已结束');
   view.nav='需求工作台';render();view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
+  view.nav='实验数据';render();const directory=$('#experiments').innerHTML;
+  assert.ok(directory.includes('aria-labelledby="exp-directory-title"'));
+  assert.ok(directory.includes('id="exp-picker"'));
+  const other=trackedExperiments().find(r=>r.id!==selectedExperiment);assert.ok(other);
+  viewingSegment={id:selectedExperiment,number:1};chooseExperiment(other.id);
+  assert.equal(selectedExperiment,other.id);assert.equal(viewingSegment,null);
+  assert.equal($('#exp-picker').value,String(other.id));
+  assert.ok($('#exp-content').innerHTML.includes(esc(other.title)));
+  assert.equal($('#experiments').innerHTML,directory);
+  experimentScope='实验中';renderExperiments();
+  assert.equal(selectedExperiment,trackedExperiments().find(r=>r.state==='实验中'&&r.id===other.id)?.id??trackedExperiments().find(r=>r.state==='实验中')?.id??null);
   view.nav='常用工具箱';render();assert.ok($('#toolbox').innerHTML.includes('db-export'));
   const record={date:'2026-11-20',scene:'直播',revenue:137,opportunities:50,filled:42,impressions:37};
   await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[record]});

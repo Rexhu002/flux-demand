@@ -125,7 +125,7 @@ function experimentDetail(active) {
   const latest=series[0], old=row.dailyMeasurements?.filter(s=>!raw.includes(s)) || [];
   const performance=latest||{};
   const cell=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
-  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions"><button class="outline" data-exp-back>返回实验列表</button><button class="outline" data-id="'+row.id+'">关联需求</button></div></div>'+
+  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions"><button class="outline" data-id="'+row.id+'">关联需求</button></div></div>'+
     segmentControls(active,stage)+'<div class="exp-context"><span>主指标　'+datum(row.primaryMetric)+'</span><span>单位　'+datum(row.unit)+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     groupReportPanel(active,stage)+'<h3>'+ (latest?'最近日报 · '+latest.date:'暂无完整日报')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
     '<div class="exp-caption"><h3>逐日趋势 · 完整自然日</h3><span>● 对照组　<span class="test-color">● 实验组</span></span></div>'+trendChart(series)+didPanel(row,!!stage.closed)+
@@ -138,18 +138,45 @@ function experimentDetail(active) {
     '<div class="exp-context"><span>护栏　'+datum(row.guardrail)+'</span><span>回收结论　'+datum(row.conclusion)+'</span></div></section>';
 }
 
-function renderExperiments() {
-  const all=trackedExperiments(), running=all.filter(r=>r.state==='实验中'), yesterday=revDay(reportToday(),-1);
+function experimentEntry(row,selected){
+  const latest=completeDaily(row)[0];
+  const code='AD-'+row.id+(row.experimentId?' · '+row.experimentId:'')+(row.sid?' · SID '+row.sid:'');
+  const measure=latest?(row.primaryMetric||'主指标')+' '+relativeChange(latest)+' · '+latest.date:(row.primaryMetric||'暂无完整日报');
+  return '<button type="button" class="exp-entry" data-exp-select="'+row.id+'" aria-controls="exp-content"'+
+    (selected?' aria-current="true"':'')+'><b>'+esc(row.title)+'</b><small>'+esc(code)+'</small>'+
+    '<span class="exp-entry-meta">'+pill(row.state,states,stateColors)+'<small>'+esc(measure)+'</small></span></button>';
+}
+function chooseExperiment(id){
+  const row=rows.find(r=>r.id===id);
+  if(!row||id===selectedExperiment)return;
+  selectedExperiment=id;viewingSegment=null;
+  document.querySelectorAll('.exp-entry').forEach(button=>{
+    if(Number(button.dataset.expSelect)===id)button.setAttribute('aria-current','true');
+    else button.removeAttribute('aria-current');
+  });
+  $('#exp-picker').value=String(id);
+  $('#exp-content').innerHTML=experimentDetail(row);
+  const title=$('#experiment-title');
+  title.focus({preventScroll:true});
+  if(title.getBoundingClientRect().bottom<0)title.scrollIntoView({block:'start'});
+}
+function renderExperiments(){
+  const all=trackedExperiments(),running=all.filter(r=>r.state==='实验中'),yesterday=revDay(reportToday(),-1);
   const visible=experimentScope==='实验中'?running:all;
-  let selected=visible.find(r=>r.id===selectedExperiment)||visible[0];
+  const selected=visible.find(r=>r.id===selectedExperiment)||visible[0];
+  if(selected?.id!==selectedExperiment)viewingSegment=null;
   selectedExperiment=selected?.id??null;
+  const scroll=$('.exp-directory-list')?.scrollTop||0;
   const summary=(label,num)=>'<div class="metric"><span class="mlabel">'+label+'</span><b class="mnum">'+num+'</b></div>';
+  const filters=['全部','实验中'].map(v=>'<button type="button" data-exp-scope="'+v+'" aria-pressed="'+(v===experimentScope)+'" class="'+(v===experimentScope?'active':'')+'">'+v+'</button>').join('');
+  const entries=visible.map(row=>experimentEntry(row,row.id===selectedExperiment)).join('');
+  const options=visible.map(row=>'<option value="'+row.id+'"'+(row.id===selectedExperiment?' selected':'')+'>'+esc(row.title)+' · AD-'+row.id+'</option>').join('');
   $('#experiments').innerHTML='<div class="metrics exp-stats">'+summary('追踪实验',all.length)+summary('实验中',running.length)+summary('昨日有完整日报',all.filter(r=>completeDaily(r).some(s=>s.date===yesterday)).length)+'</div>'+
-    '<section class="pool exp-overview"><div class="poolhead"><h2>实验列表</h2><div class="exp-actions"><button class="outline" id="daily-integration">日级接入</button><button class="primary" id="new-daily">'+icon('plus')+'录入日报</button></div></div>'+
-    '<div class="seg exp-seg">'+['全部','实验中'].map(v=>'<button data-exp-scope="'+v+'" class="'+(v===experimentScope?'active':'')+'">'+v+'</button>').join('')+'</div>'+
-    (visible.length?'<div class="tablewrap"><table><thead><tr><th>实验 / 关联需求</th><th>状态</th><th>主指标</th><th>最新表现¹</th><th>最近统计日</th></tr></thead><tbody>'+
-    visible.map(r=>{const latest=completeDaily(r)[0];return '<tr data-exp-select="'+r.id+'" class="'+(selected?.id===r.id?'exp-selected':'')+'"><td><button class="exp-row" aria-controls="experiment-title" data-exp-select="'+r.id+'"><b>'+esc(r.experimentId||r.title)+'</b><small>AD-'+r.id+' · '+esc(r.title)+(r.sid?' · '+esc(segmentLabel(activeSegment(r))):'')+'</small></button></td><td>'+pill(r.state,states,stateColors)+'</td><td>'+datum(r.primaryMetric)+'</td><td>'+datum(relativeChange(latest||{}))+'</td><td>'+datum(latest?.date)+'</td></tr>'}).join('')+'</tbody></table></div><p class="exp-note">¹ 实验组相对对照组的变化。取最近一个可计入统计的完整自然日。</p>':'<p class="exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</p>')+'</section>'+
-    (selected?experimentDetail(selected):'');
+    '<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录 <small>'+visible.length+'</small></h2><div class="seg">'+filters+'</div></div>'+
+    (visible.length?'<nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
+    '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'录入日报</button><button class="outline" id="daily-integration">日级接入</button></div></aside>'+
+    '<div id="exp-content">'+(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>')+'</div></div>';
+  if(scroll&&visible.length)$('.exp-directory-list').scrollTop=scroll;
 }
 
 function dailyForm(id, date=revDay(reportToday(),-1), draft={}) {
@@ -178,16 +205,15 @@ function integrationDialog() {
     '<p class="exp-error" role="alert"></p><div class="exp-actions"><button type="button" class="outline" id="download-daily">下载 JSON 模板</button><button type="submit" class="primary">导入日报</button></div></form></div>');
 }
 document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-exp-back],[data-exp-select],[data-exp-scope],[data-experiment-link],[data-daily-add],#new-daily,#daily-integration,#download-daily');
+  const b=e.target.closest('[data-exp-select],[data-exp-scope],[data-experiment-link],[data-daily-add],#new-daily,#daily-integration,#download-daily');
   if (!b) return;
-  if ('expBack' in b.dataset) {
-    document.querySelector('.exp-row[data-exp-select="'+selectedExperiment+'"]')?.focus();return;
+  if (b.dataset.expSelect)chooseExperiment(Number(b.dataset.expSelect));
+  if (b.dataset.expScope){
+    experimentScope=b.dataset.expScope;renderExperiments();
+    document.querySelector('[data-exp-scope="'+experimentScope+'"]').focus({preventScroll:true});
+    const current=document.querySelector('.exp-entry[aria-current]');
+    if(current && current.offsetParent)current.parentElement.scrollTop=Math.max(0,current.offsetTop);
   }
-  if (b.dataset.expSelect) {
-    selectedExperiment=Number(b.dataset.expSelect);viewingSegment=null;renderExperiments();
-    $('#experiment-title').focus();
-  }
-  if (b.dataset.expScope) {experimentScope=b.dataset.expScope;renderExperiments();}
   if (b.dataset.experimentLink) {
     dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';experimentScope='全部';viewingSegment=null;render();$('#experiment-title')?.focus();
   }
@@ -199,6 +225,7 @@ document.addEventListener('click',e=>{
   }
 });
 document.addEventListener('change',e=>{
+  if(e.target.id==='exp-picker'){chooseExperiment(Number(e.target.value));return;}
   if(e.target.form?.id!=='daily-form'||!['demandId','date'].includes(e.target.name))return;
   const fields=e.target.form.elements;
   if(fields.date.value)dailyForm(Number(fields.demandId.value),fields.date.value,

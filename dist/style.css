@@ -151,3 +151,30 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 #detail:has(.group-matrix),#detail:has(#metric-group-form){width:min(94vw,1140px);max-width:94vw}
 .single-day{padding:8px 12px;border:1px solid var(--line);border-radius:6px;margin:0 0 12px}
 .single-day summary{cursor:pointer}.day-grid table{margin-bottom:.5rem}.day-grid input{width:100%;min-width:0}
+
+#experiments{container-type:inline-size}
+.exp-split{display:grid;grid-template-columns:clamp(230px,23%,310px) minmax(0,1fr);gap:16px;align-items:start}
+.exp-directory{position:sticky;top:12px;display:flex;flex-direction:column;max-height:calc(100dvh - 24px)}
+.exp-directory-head{padding:16px 14px 12px;border-bottom:1px solid var(--line)}
+.exp-directory-head h2{margin:0 0 12px;font-size:17px}
+.exp-directory-head h2 small{font-size:13px;color:var(--muted);font-weight:500}
+.exp-directory-list{position:relative;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 6px}
+.exp-entry{width:100%;padding:10px 9px;text-align:left;display:grid;gap:4px;border-left:3px solid transparent;border-radius:5px}
+.exp-entry+.exp-entry{margin-top:2px}
+.exp-entry[aria-current]{background:#fff2e8;border-left-color:#c66c42}
+.exp-entry:hover{background:#f6f6f2}.exp-entry[aria-current]:hover{background:#fff2e8}
+.exp-entry b,.exp-entry small{overflow-wrap:anywhere}.exp-entry b{font-size:14px}.exp-entry small{font-size:12px;color:var(--muted)}
+.exp-entry-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.exp-directory-tools{display:flex;flex-wrap:wrap;gap:6px;padding:12px;border-top:1px solid var(--line)}
+.exp-directory-tools .primary,.exp-directory-tools .outline{min-height:32px;padding:4px 9px;font-size:13px}
+.exp-directory #exp-picker{display:none}
+#exp-content{min-width:0}#exp-content .sid-toolbar select{max-width:100%}#exp-content .sid-toolbar label{max-width:100%}
+@container (max-width:740px){
+  .exp-split{grid-template-columns:minmax(0,1fr);gap:12px}
+  .exp-directory{position:static;max-height:none}
+  .exp-directory-head{display:flex;align-items:center;justify-content:space-between;border:0;padding:10px 12px}
+  .exp-directory-head h2{margin:0}
+  .exp-directory-list{display:none}
+  .exp-directory #exp-picker{display:block;margin:0 12px 10px;width:calc(100% - 24px);min-height:36px;padding:4px 8px;background:white;border:1px solid var(--line);border-radius:5px}
+  .exp-directory-tools{padding:8px 12px}
+}
