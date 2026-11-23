@@ -42,6 +42,39 @@ function selectCell(r, field, options, html) {
     options.map(v=>'<option '+(v===r[field]?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
 }
 
+function poolExperimentSummary(row){
+  const cal=experimentCalendar(row);
+  const sample=completeDaily(row).find(s=>!cal.launch || s.date>cal.launch);
+  let groupResult;
+  for(const g of row.metricGroups||[]){
+    const last=groupDays(row,g).at(-1);
+    if(last && (!groupResult || last.date>groupResult.day.date))groupResult={g,day:last};
+  }
+  if(sample && (!groupResult || sample.date>=groupResult.day.date)){
+    return {label:sample.metric+' '+relativeChange(sample),detail:sample.date+' · 对照 '+sample.control+(sample.unit||'')+' / 实验 '+sample.treatment+(sample.unit||'')};
+  }
+  if(groupResult){
+    const {g,day}=groupResult;
+    const control=groupTotals([day],0,g.custom),treatment=groupTotals([day],1,g.custom);
+    return {label:g.name+' · 消耗 '+groupNumber(relativeLift(control.cost,treatment.cost),'%',true),detail:day.date+' · CTR '+groupNumber(relativeLift(control.ctr,treatment.ctr),'%',true)};
+  }
+  if(row.collected && row.collected<=reportToday()){
+    const lift=relativeChange(row);
+    return {label:lift?(row.primaryMetric||'回收指标')+' '+lift:'已回收',detail:row.collected+(row.conclusion?' · '+row.conclusion:'')};
+  }
+  if(hasLinkedExperiment(row))return {label:'等待完整日数据',detail:row.sid?'当前 SID '+row.sid:(row.experimentId||'查看关联实验')};
+  return {label:'暂无实验数据',detail:row.archived?'已归档':'录入实验数据'};
+}
+function poolExperimentCell(row){
+  const {label,detail}=poolExperimentSummary(row);
+  const action=row.archived?'data-id':hasLinkedExperiment(row)?'data-experiment-link':'data-daily-add';
+  return '<button type="button" class="pool-exp-summary" '+action+'="'+row.id+'" title="'+esc(label+' · '+detail)+'"><span>'+esc(label)+'</span><small>'+esc(detail)+'</small></button>';
+}
+function poolBoardExperiment(row){
+  if(!hasLinkedExperiment(row))return '';
+  const {label,detail}=poolExperimentSummary(row);
+  return '<span class="board-exp-data" title="'+esc(detail)+'">实验数据 · '+esc(label)+'</span>';
+}
 function poolTable(data) {
   const updated = view.nav==='已归档'||view.order==='updated';
   const head=poolColumns.map(column=>{
@@ -61,8 +94,8 @@ function poolTable(data) {
     const rank = r.archived ? '—' : cellButton(r,'rank','<span class="rank-number">#'+r.rank+'</span>');
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));
     const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
-    return '<tr data-id="'+r.id+'"><td>'+name+'</td><td>'+priority+'</td><td>'+rank+'</td><td>'+status+'</td><td>'+owner+'</td><td class="date">'+displayDate(r.updated)+'</td><td><button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></td></tr>';
-  }).join('') || '<tr><td colspan="7" class="empty">没有符合条件的需求</td></tr>';
+    return '<tr data-id="'+r.id+'"><td>'+name+'</td><td class="pool-exp-cell">'+poolExperimentCell(r)+'</td><td>'+priority+'</td><td>'+rank+'</td><td>'+status+'</td><td>'+owner+'</td><td class="date">'+displayDate(r.updated)+'</td><td><button class="more iconbtn" data-id="'+r.id+'" aria-label="查看需求详情">'+icon('more')+'</button></td></tr>';
+  }).join('') || '<tr><td colspan="'+poolColumns.length+'" class="empty">没有符合条件的需求</td></tr>';
   const columns='<colgroup>'+poolColumns.map(c=>'<col class="'+c.field+'-col">').join('')+'</colgroup>';
   const widths=Array.from(poolWidths,([field,width])=>'--width-'+field+':'+width+'px').join(';');
   return '<div class="tablewrap"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';

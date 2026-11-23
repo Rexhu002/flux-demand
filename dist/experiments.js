@@ -31,9 +31,11 @@ function completeDaily(row){
   const cal=experimentCalendar(row);
   return currentDaily(row).filter(s=>!exclusionReason(cal,s));
 }
+function hasLinkedExperiment(r){
+  return experimentKeys.some(k=>r[k]!=null && r[k]!=='') || r.state==='实验中' || !!(r.trackedExperiment || r.segmentHistory?.length || r.dailyMeasurements?.length || r.metricGroups?.length || r.sid);
+}
 function trackedExperiments() {
-  return rows.filter(r=>!r.archived && (experimentKeys.some(k=>r[k]!==undefined && r[k]!=='') ||
-    r.state==='实验中' || r.trackedExperiment || r.segmentHistory?.length || r.dailyMeasurements?.length || r.metricGroups?.length))
+  return rows.filter(r=>!r.archived && hasLinkedExperiment(r))
     .sort((a,b)=>Number(b.state==='实验中')-Number(a.state==='实验中') || b.updated.localeCompare(a.updated));
 }
 function snapshotKey(s) { return JSON.stringify([s.experimentId,s.metric,s.unit,s.date]); }

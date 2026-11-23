@@ -107,12 +107,15 @@ function workflowDetail(r) {
   const members=(r.engineers||[]).join('、');
   let html='<h3>研发与排期</h3><div class="detailgrid">'+item('参与研发',members||'待圈选')+item('计划研发周期',pairDates(r.planStart,r.planEnd))+'</div><div class="result-heading"><h3>实验与数据回收</h3><button class="outline" id="collect">填写实验数据</button></div>';
   html+='<div class="exp-actions"><button class="outline" data-linked-report="'+r.id+'">查看关联日报</button>'+
-    (!r.archived && (r.metricGroups?.length||r.trackedExperiment||r.segmentHistory?.length||r.dailyMeasurements?.length||r.state==='实验中'||experimentKeys.some(k=>r[k]))?'<button class="outline" data-experiment-link="'+r.id+'">查看关联实验</button>':'')+'</div>';
-  if (!experimentKeys.some(k=>r[k])) return html+'<p class="muted">尚未填写实验记录。</p>';
+    (!r.archived && hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'">查看关联实验</button>':'')+'</div>';
+  for(const g of r.metricGroups||[]){
+    html+='<details class="demand-group"><summary>'+esc(g.name)+' · 分组指标</summary>'+groupTable(r,g)+'</details>';
+  }
+  if(!hasLinkedExperiment(r))return html+'<p class="muted">尚未填写实验记录。</p>';
   const latest=completeDaily(r)[0];
   html+='<div class="detailgrid">'+(r.sid?item('当前流量组',segmentLabel(activeSegment(r))):'')+experimentKeys.filter(k=>r[k]!==undefined && r[k]!=='').map(k=>item(fieldLabels[k],r[k])).join('')+
     (latest?item('最近完整日相对变化',relativeChange(latest)):'')+'</div>';
-  if(latest) html+='<div class="result-heading"><p>最近日报 · '+esc(latest.date)+' · 相对变化 '+esc(relativeChange(latest))+'</p>'+
+  if(latest) html+='<div class="result-heading"><p>最近日报 · '+esc(latest.date)+' · 对照 '+esc(latest.control)+' / 实验 '+esc(latest.treatment)+' '+esc(latest.unit||'')+' · 相对变化 '+esc(relativeChange(latest))+'</p>'+
     '</div>';
   return html;
 }

@@ -2,6 +2,7 @@
 
 const poolColumns = [
   {field:'title', label:'需求名称', min:166},
+  {field:'experiment', label:'实验数据', min:116},
   {field:'priority', label:'优先级', min:90},
   {field:'rank', label:'绝对优先级', min:100},
   {field:'state', label:'状态', min:80},
