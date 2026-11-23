@@ -107,8 +107,7 @@ function relativeChange(r) {
 
 function workflowDetail(r) {
   const item=(label,value)=>'<div><small>'+label+'</small><span>'+esc(value)+'</span></div>';
-  const members=(r.engineers||[]).join('、');
-  let html='<h3>研发与排期</h3><div class="detailgrid">'+item('参与研发',members||'待圈选')+item('计划研发周期',pairDates(r.planStart,r.planEnd))+'</div><div class="result-heading"><h3>实验与数据回收</h3><button class="outline" id="collect">填写实验数据</button></div>';
+  let html='<div class="result-heading"><h3>实验与数据回收</h3><button class="outline" id="collect">填写实验数据</button></div>';
   html+=demandSegmentControls(r)+'<div class="exp-actions"><button class="outline" data-linked-report="'+r.id+'">查看关联日报</button>'+
     (!r.archived && hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'">查看关联实验</button>':'')+'</div>';
   if(hasLinkedExperiment(r))html+=experimentCorePanel(r);

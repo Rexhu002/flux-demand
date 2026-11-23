@@ -45,6 +45,12 @@ function validateMetricGroups(groups,arms){
 function identity(collection,row){
   if(!row || typeof row!=='object' || Array.isArray(row)) invalid('记录格式错误');
   if(collection==='demands'){
+    if(row.prdUrl!=null && row.prdUrl!==''){
+      if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');
+      let url;
+      try{url=new URL(row.prdUrl);}catch{invalid('PRD 文档链接无效');}
+      if(!url||!['https:','http:'].includes(url.protocol)||url.username||url.password)invalid('PRD 文档链接无效');
+    }
     if(!Number.isSafeInteger(row.id)||row.id<1 || !['title','owner','state','cat','priority','updated','created'].every(k=>typeof row[k]==='string') ||
        !Array.isArray(row.logs)||row.logs.some(l=>!l||typeof l.text!=='string'||!Number.isFinite(Date.parse(l.at)))||
        !Number.isFinite(Date.parse(row.updated))||!Number.isFinite(Date.parse(row.created))||

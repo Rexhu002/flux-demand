@@ -61,12 +61,12 @@ function groupFindings(days,custom){
   if(breakdown.length)lines.push('CVR 相对变化：'+breakdown.join('，')+'。');
   return lines.join(' ');
 }
-function screenshotUrl(value){
+function safeHttpUrl(value){
   try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?u.href:'';}catch{return '';}
 }
 function groupTable(stage,g,period){
   const days=groupDays(stage,g,period),a=groupTotals(days,0,g.custom),b=groupTotals(days,1,g.custom);
-  const link=screenshotUrl(g.screenshot);
+  const link=safeHttpUrl(g.screenshot);
   const block=v=>'<td rowspan="7">'+v+'</td>';
   const body=groupMetrics.map(([label,key,unit],i)=>{
     const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
@@ -193,7 +193,7 @@ document.addEventListener('submit',async e=>{
     const f=new FormData(form),get=k=>String(f.get(k)||'').trim(),groups=[...(row.metricGroups||[])],index=Number(form.dataset.index);
     const prior=groups[index],custom=get('custom')==='1',now=new Date().toISOString();
     const days=parseGroupDays(get('days'),custom,now),screenshot=get('screenshot');
-    if(screenshot&&!screenshotUrl(screenshot))throw Error('请填写 HTTP 或 HTTPS 截图链接。');
+    if(screenshot&&!safeHttpUrl(screenshot))throw Error('请填写 HTTP 或 HTTPS 截图链接。');
     const sid=form.elements.sid.value.trim(),controlSid=form.elements.controlSid.value.trim();
     const treatment=row.experimentArms?.find(a=>a.role==='treatment'&&a.sid===sid);
     const control=row.experimentArms?.find(a=>a.role==='control'&&a.sid===controlSid);
@@ -221,7 +221,7 @@ function groupMarkdown(stage,g,days){
   const a=groupTotals(days,0,g.custom),b=groupTotals(days,1,g.custom);
   const lines=['分组：'+g.name+'（'+groupNumber(g.share,'%')+'）；实验 SID：'+(g.sid||stage.sid||'—')+'；对照 SID：'+(g.controlSid||'—'),
     '对照组策略：'+(g.controlStrategy||'待补充'),'实验组策略：'+(g.change||'—'),'统计：'+days.length+' 个完整观测日；规模取日均，比例按合计计算。CVR：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')];
-  if(screenshotUrl(g.screenshot))lines.push('线上截图：'+screenshotUrl(g.screenshot));
+  if(safeHttpUrl(g.screenshot))lines.push('线上截图：'+safeHttpUrl(g.screenshot));
   lines.push('','| 指标 | 对照组 | 实验组 | 绝对差 | 相对差 |','| --- | ---: | ---: | ---: | ---: |');
   for(const [label,key,unit] of groupMetrics){
     const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
