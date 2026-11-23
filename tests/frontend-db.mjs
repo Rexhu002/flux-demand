@@ -123,6 +123,23 @@ await vm.runInContext(`(async()=>{
   for(const [panel,title] of [['traffic','流量漏斗'],['customers','客户供给'],['evidence','证据与缺口'],['trend','分场景收入']]){
     revenueView.panel=panel;render();assert.ok($('#revenue-monitor').innerHTML.includes(title));
   }
+  const pairRows=(date,values)=>values.map(([scene,revenue])=>({date,scene,revenue,impressions:100,filled:100,opportunities:100}));
+  const filterData=[...pairRows('2026-11-19',[['甲',200],['乙',50],['丙',100]]),...pairRows('2026-11-20',[['甲',120],['乙',30],['丙',110]])];
+  const fc=businessRange(filterData,'2026-11-20',1),fp=businessRange(filterData,'2026-11-19',1),checks=assessRevenueCoverage(fc,fp,'');
+  monitorFilters.direction='下降';monitorFilters.minChange=80;
+  let filtered=revenuePulse(fc,fp,checks);
+  assert.ok(filtered.includes('data-pulse-scene="甲"'));assert.ok(!filtered.includes('data-pulse-scene="乙"'));assert.ok(!filtered.includes('data-pulse-scene="丙"'));
+  assert.ok(filtered.includes('占下降 80%'));
+  monitorFilters.minChange=81;assert.ok(revenuePulse(fc,fp,checks).includes('没有达到所设差额'));
+  resetMonitorFilters('overview');assert.ok(revenuePulse(fc,fp,checks).includes('data-pulse-scene="丙"'));
+  monitorFilters.customerTag='休闲';filtered=customerDiagnosis(cur,baseWin,cov2,demo);
+  assert.ok(!filtered.includes('<th scope="row">餐饮</th>'));assert.ok(filtered.includes('<th scope="row">休闲</th>'));
+  monitorFilters.customerTag='不存在';customerDiagnosis(cur,baseWin,cov2,demo);assert.equal(monitorFilters.customerTag,'');
+  monitorFilters.evidenceState='待补齐或核验';filtered=evidencePanel(cur,baseWin,cov2);
+  assert.ok(filtered.includes('<th scope="row">跨源标签桥</th>'));assert.ok(!filtered.includes('<th scope="row">场景日覆盖</th>'));
+  monitorFilters.evidenceState='已取得或已验证';filtered=evidencePanel(cur,baseWin,cov2);
+  assert.ok(!filtered.includes('<th scope="row">跨源标签桥</th>'));assert.ok(filtered.includes('<th scope="row">场景日覆盖</th>'));
+  resetMonitorFilters('evidence');
   const bad={...demo.at(-1),customers:[{tag:'餐饮',revenue:10,clicks:1,activePoi:5}]};
   await assert.rejects(()=>importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[bad]}),/在投 POI/);
   view.nav='需求空间';render();assert.equal($('#demand-glance').hidden,false);

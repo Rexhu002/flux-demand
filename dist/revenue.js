@@ -2,6 +2,15 @@
 
 const revenueKey='flowdesk-business-report-v1';
 const revenueView={period:1,scene:'',adType:null,panel:'overview',baseline:'',end:'',metric:'revenue',expanded:false};
+const monitorFilters={direction:'',minChange:0,customerTag:'',evidenceState:''};
+function filterResetButton(panel){
+  return '<button type="button" class="outline" data-reset-monitor-filters="'+panel+'">清除筛选</button>';
+}
+function resetMonitorFilters(panel){
+  if(panel==='overview'){monitorFilters.direction='';monitorFilters.minChange=0;}
+  if(panel==='customers')monitorFilters.customerTag='';
+  if(panel==='evidence')monitorFilters.evidenceState='';
+}
 const businessMetrics={
   revenue:{label:'广告收入',unit:'元',icon:'bid'},
   opportunities:{label:'可售机会',unit:'次',icon:'layers'},
@@ -214,13 +223,18 @@ function revenuePulse(current,prior,coverage){
     if(before!=null&&after!=null)diff='差值 '+signed(after-before)+' '+unit+' · '+(before===0?'基期为 0':groupNumber(relativeLift(before,after),'%',true));
     return '<div class="pulse-kpi"><span>'+label+'</span><strong>'+value(after)+'</strong><small>基期 '+value(before)+'</small><small>'+diff+'</small></div>';
   }).join('');
-  const ranks=(title,list)=>{
-    const total=list.reduce((s,r)=>s+Math.abs(r.diff),0);
-    return '<section><h3>'+title+'</h3>'+(list.length?'<ol>'+list.map(r=>'<li><button type="button" data-pulse-scene="'+esc(r.scene)+'"><span><b>'+esc(r.scene)+'</b><small>基期 '+money(r.before)+' · 本期 '+money(r.after)+'</small></span><span><b>'+signed(r.diff)+' 元/日</b><small>占'+title+' '+groupNumber(Math.abs(r.diff)/total*100,'%')+'</small></span></button></li>').join('')+'</ol>':'<p>'+(!changes.length?'暂无覆盖完整的可比场景':'可比场景无'+title)+'</p>')+'</section>';
+  const rankFilter='<form id="rank-filter-form" class="monitor-filters"><label>涨跌方向 '+inputs('全部方向',['增长','下降'],'rank-direction',monitorFilters.direction)+'</label>'+
+    '<label>最小日均差额（绝对值） <input id="rank-minimum" type="number" min="0" step="any" placeholder="0" value="'+(monitorFilters.minChange||'')+'"> 元/日</label>'+
+    '<button class="outline" type="submit">应用</button>'+filterResetButton('overview')+'</form>';
+  const ranks=(title,all)=>{
+    if(monitorFilters.direction && monitorFilters.direction!==title)return '';
+    const list=all.filter(row=>Math.abs(row.diff)>=monitorFilters.minChange);
+    const total=all.reduce((s,r)=>s+Math.abs(r.diff),0);
+    return '<section><h3>'+title+'</h3>'+(list.length?'<ol>'+list.map(r=>'<li><button type="button" data-pulse-scene="'+esc(r.scene)+'"><span><b>'+esc(r.scene)+'</b><small>基期 '+money(r.before)+' · 本期 '+money(r.after)+'</small></span><span><b>'+signed(r.diff)+' 元/日</b><small>占'+title+' '+groupNumber(Math.abs(r.diff)/total*100,'%')+'</small></span></button></li>').join('')+'</ol>':'<p>'+(!changes.length?'暂无覆盖完整的可比场景':all.length?'没有达到所设差额的场景':'可比场景无'+title)+'</p>')+'</section>';
   };
   return '<section class="pool rev-pulse"><header><h2>收入异动</h2><span>'+esc(revenueView.scene||'全部场景')+' · 北京时间</span></header><p>本期 '+heading(current)+'　对比　基期 '+heading(prior)+'</p>'+health+
-    '<div class="pulse-kpis">'+cards+'</div><h3>场景贡献</h3><p>按日均收入差额排序，占比按可比场景的增长、下降金额分别计算。点击场景查看量价诊断。</p>'+
-    '<div class="pulse-ranks">'+ranks('增长',changes.filter(r=>r.diff>0))+ranks('下降',changes.filter(r=>r.diff<0))+'</div>'+
+    '<div class="pulse-kpis">'+cards+'</div><h3>场景贡献</h3><p>按日均收入差额排序，占比以筛选前全部可比场景的增长或下降金额为分母。点击场景查看量价诊断。</p>'+
+    rankFilter+'<div class="pulse-ranks'+(monitorFilters.direction?' one-direction':'')+'">'+ranks('增长',changes.filter(r=>r.diff>0))+ranks('下降',changes.filter(r=>r.diff<0))+'</div>'+
     (coverage.complete?'':'<p>覆盖不足的场景已列在覆盖明细中，贡献仅代表可比场景。</p>')+'</section>';
 }
 
@@ -308,8 +322,13 @@ function setRevenueExpanded(expanded) {
   document.getElementById('rev-expand')?.focus();
 }
 document.addEventListener('click',event=>{
-  const b=event.target.closest('[data-monitor-panel],[data-auto-base],[data-pulse-scene],[data-drill-scene],[data-reset-scene],[data-rev-period],[data-rev-metric],#rev-import,#rev-template,#rev-expand,#analyze-metric,[data-open-monitor]');
+  const b=event.target.closest('[data-reset-monitor-filters],[data-monitor-panel],[data-auto-base],[data-pulse-scene],[data-drill-scene],[data-reset-scene],[data-rev-period],[data-rev-metric],#rev-import,#rev-template,#rev-expand,#analyze-metric,[data-open-monitor]');
   if(!b)return;
+  if(b.dataset.resetMonitorFilters){
+    const panel=b.dataset.resetMonitorFilters;
+    resetMonitorFilters(panel);renderRevenue();
+    document.querySelector('[data-reset-monitor-filters="'+panel+'"]')?.focus({preventScroll:true});return;
+  }
   if(b.dataset.monitorPanel){
     revenueView.panel=b.dataset.monitorPanel;renderRevenue();
     document.querySelector('[data-monitor-panel="'+revenueView.panel+'"]')?.focus({preventScroll:true});return;
@@ -344,12 +363,24 @@ document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&revenueView.expanded&&!dialog.open)setRevenueExpanded(false);
 });
 document.addEventListener('change',event=>{
+  if(event.target.id==='monitor-customer-tag'||event.target.id==='monitor-evidence-state'){
+    const id=event.target.id;
+    monitorFilters[id==='monitor-customer-tag'?'customerTag':'evidenceState']=event.target.value;
+    renderRevenue();document.getElementById(id)?.focus({preventScroll:true});return;
+  }
   if(event.target.id==='rev-type'){revenueView.adType=event.target.value;revenueView.scene='';revenueView.end=analysisInput.current.end;renderRevenue();return;}
   if(event.target.id==='rev-base'&&event.target.validity.valid){revenueView.baseline=event.target.value;renderRevenue();return;}
   if(event.target.id==='rev-scene'){revenueView.scene=event.target.value;revenueView.end=analysisInput.current.end;renderRevenue();}
   if(event.target.id==='rev-end'&&event.target.validity.valid&&(!event.target.value||/^\d{4}-\d{2}-\d{2}$/.test(event.target.value))){revenueView.end=event.target.value;renderRevenue();}
 });
 document.addEventListener('submit',async event=>{
+  if(event.target.id==='rank-filter-form'){
+    event.preventDefault();
+    const form=event.target;if(!form.reportValidity())return;
+    monitorFilters.direction=form.querySelector('#rank-direction').value;
+    monitorFilters.minChange=Number(form.querySelector('#rank-minimum').value);
+    renderRevenue();document.querySelector('#rank-filter-form [type="submit"]')?.focus({preventScroll:true});return;
+  }
   if(event.target.id!=='rev-upload')return;
   event.preventDefault();const form=event.target,button=form.querySelector('[type=submit]');button.disabled=true;
   try{

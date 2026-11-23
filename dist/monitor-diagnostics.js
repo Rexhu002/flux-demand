@@ -99,7 +99,10 @@ function customerDiagnosis(current,prior,coverage,source){
     const key=JSON.stringify([r.date,c.tag]);if(!poi.has(key))poi.set(key,new Set());poi.get(key).add(c.activePoi);
   }
   const completeA=coverage.prior.full===prior.daily.length,completeB=coverage.current.full===current.daily.length;
-  const rows=[...tags].map(tag=>{
+  if(!tags.has(monitorFilters.customerTag))monitorFilters.customerTag='';
+  const visibleTags=monitorFilters.customerTag?[monitorFilters.customerTag]:[...tags];
+  const tagFilter='<div class="monitor-filters"><label>客户 showtag '+inputs('全部标签',[...tags].sort(),'monitor-customer-tag',monitorFilters.customerTag)+'</label>'+filterResetButton('customers')+'</div>';
+  const rows=visibleTags.map(tag=>{
     const a=completeA?customerPeriod(prior,tag,poi):null,b=completeB?customerPeriod(current,tag,poi):null;
     return {tag,a,b,diff:a&&b?b.daily-a.daily:null};
   }).sort((x,y)=>(x.diff??Infinity)-(y.diff??Infinity)||x.tag.localeCompare(y.tag));
@@ -109,7 +112,7 @@ function customerDiagnosis(current,prior,coverage,source){
     const m=acpDecomposition(prior,current,tag);
     return m?[[tag,...[m.mix,m.rate,m.entered,m.exited,m.unclicked].map(v=>groupNumber(v,'',true))]]:[];
   }):[];
-  return '<section class="pool monitor-panel"><h2>客户供给</h2><p>按客户 showtag 的日均收入差额从低到高排列。各列双值依次为基期、本期。</p>'+
+  return '<section class="pool monitor-panel"><h2>客户供给</h2><p>按客户 showtag 的日均收入差额从低到高排列。各列双值依次为基期、本期。</p>'+tagFilter+
     (body.length?monitorTable(['客户 showtag','日均收入（元）','差额（元/日）','ACP（元）','在投 POI 日数','单场景 ARPU（元）'],body):
     '<p class="rev-empty">未取得该范围的客户 showtag 明细。可通过「导入数据」补充客户侧收入、有效点击和在投 POI。</p>')+
     '<p>POI 日数按无卡位约束的日期和客户标签去重后逐日相加。缺行或分母冲突时留空。</p><h3>标签内 ACP 结构拆解</h3>'+
@@ -129,17 +132,26 @@ function evidencePanel(current,prior,coverage){
   const audit=anomalies.length?'<h3>异常口径对照</h3><p>有收入且展现或已知有效点击为零，共 '+anomalies.length+' 条。'+
     (coverage.complete?'含异常日均差额 '+groupNumber(delta,' 元',true)+'，剔除异常行后 '+groupNumber(adjusted,' 元',true)+'。'+(Math.sign(delta)*Math.sign(adjusted)<0?'涨跌方向翻转。':''):'待覆盖齐备后比较差额。')+'</p><details><summary>查看异常日期与场景</summary><ul>'+
     anomalies.map(r=>'<li>'+esc(r.date)+' · '+esc(r.scene)+' · 收入 '+groupNumber(r.revenue,' 元')+'</li>').join('')+'</ul></details>':'';
-  return '<section class="pool monitor-panel"><h2>证据与缺口</h2><dl class="monitor-evidence">'+[
-    ['事实',facts],['诊断线索',top?'优先核查「'+top.scene+'」，其日均收入差额为 '+groupNumber(top.diff,' 元',true)+'。':'当前没有可定位的非零场景变化。'],
-    ['待验证假设','对照配置变更、客户状态及关联实验，核验量价变化的业务原因。'],
-    ['下一步',!coverage.complete?'先补齐缺失场景日，然后复算差额。':!has('traffic')?'补充商业请求、召回及有效点击，核验流量链路。':!has('customers')?'补充客户 showtag 明细，定位供给侧跌点。':'核验客户与流量标签映射，再补充客户或 POI 明细做结构拆解。']
-  ].map(([label,v])=>'<div><dt>'+label+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
-  monitorTable(['证据来源','状态','核验范围'],[
+  const sources=[
     ['场景日覆盖',coverage.complete?'已验证':'部分完成','两期所见场景 × 日期'],
     ['流量扩展字段',has('traffic')?'已取得':'未完整取得','商业请求、召回 EPV、计费有效点击'],
     ['客户供给明细',has('customers')?'已取得':'未完整取得','客户侧收入和有效点击，按客户 showtag'],
     ['跨源标签桥','未取得','需要已核验的标签映射、业务范围和计数口径'],
     ['客户或 POI 的 mix / rate',analyzed?(analyzed===tags.size?'已验证':'部分完成'):'未验证',analyzed+' 个标签具备可闭合的两期对象明细'],
     ['源表完整性','待核验','源表更新时间、分页及场景全集']
-  ])+audit+(!coverage.complete?'<ul>'+[['本期',coverage.current],['基期',coverage.prior]].flatMap(([label,v])=>v.missing.map(m=>'<li>'+label+' '+esc(m.date)+' · '+esc(m.scenes.join('、')||'无记录')+'</li>')).join('')+'</ul>':'')+'</section>';
+  ];
+  const state=monitorFilters.evidenceState;
+  const visible=sources.filter(([,status])=>{
+    if(!state)return true;
+    const ready=['已验证','已取得'].includes(status);
+    return state==='待补齐或核验'?!ready:ready;
+  });
+  const evidenceControls='<div class="monitor-filters"><label>证据状态 '+inputs('全部状态',['待补齐或核验','已取得或已验证'],'monitor-evidence-state',state)+'</label>'+filterResetButton('evidence')+
+    '<span role="status">显示 '+visible.length+' / '+sources.length+' 项</span></div>';
+  return '<section class="pool monitor-panel"><h2>证据与缺口</h2><dl class="monitor-evidence">'+[
+    ['事实',facts],['诊断线索',top?'优先核查「'+top.scene+'」，其日均收入差额为 '+groupNumber(top.diff,' 元',true)+'。':'当前没有可定位的非零场景变化。'],
+    ['待验证假设','对照配置变更、客户状态及关联实验，核验量价变化的业务原因。'],
+    ['下一步',!coverage.complete?'先补齐缺失场景日，然后复算差额。':!has('traffic')?'补充商业请求、召回及有效点击，核验流量链路。':!has('customers')?'补充客户 showtag 明细，定位供给侧跌点。':'核验客户与流量标签映射，再补充客户或 POI 明细做结构拆解。']
+  ].map(([label,v])=>'<div><dt>'+label+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
+  evidenceControls+(visible.length?monitorTable(['证据来源','状态','核验范围'],visible):'<p class="rev-empty">当前范围没有此状态的证据项。</p>')+audit+(!coverage.complete?'<ul>'+[['本期',coverage.current],['基期',coverage.prior]].flatMap(([label,v])=>v.missing.map(m=>'<li>'+label+' '+esc(m.date)+' · '+esc(m.scenes.join('、')||'无记录')+'</li>')).join('')+'</ul>':'')+'</section>';
 }
