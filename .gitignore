@@ -2,3 +2,8 @@ data/
 outputs/
 dist/server/
 dist/.openai/
+.env
+.env.*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
