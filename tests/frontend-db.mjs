@@ -24,6 +24,7 @@ await vm.runInContext(`(async()=>{
   assert.ok(await save(rows.map(row=>row.id===edited.id?edited:row)));
   const again=await workspaceRequest();assert.equal(again.records.demands.find(r=>r.id===edited.id).state,'已结束');
   view.nav='需求工作台';render();view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
+  assert.ok(await save(rows.map((r,i)=>i<2?{...r,state:'实验中'}:r)));
   view.nav='实验数据';render();const directory=$('#experiments').innerHTML;
   assert.ok(directory.includes('aria-labelledby="exp-directory-title"'));
   assert.ok(directory.includes('id="exp-picker"'));
