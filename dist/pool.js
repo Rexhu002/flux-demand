@@ -108,7 +108,7 @@ function renderDemandGlance(){
   const demands=active.filter(hasLinkedExperiment).map(row=>({row,readings:currentExperimentReadouts(row)}));
   demands.sort((a,b)=>(b.readings[0]?.date||'').localeCompare(a.readings[0]?.date||'')||byPoolRank(a.row,b.row));
   const reporting=demands.filter(item=>item.readings.length).length;
-  const heading='<header class="glance-head"><h2>实验表现</h2><span>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
+  const heading='<header class="glance-head"><h2>实验中需求表现</h2><span>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
   if(demands.length){
     panel.innerHTML=heading+'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>';
     return;

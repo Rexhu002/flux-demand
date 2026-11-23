@@ -55,7 +55,7 @@ await vm.runInContext(`(async()=>{
   const g={name:'验证组',custom:false,days:[{date:testDay,values:[100,100,10,20,10,12,1,2],updatedAt:now}]};
   const groupOnly={id:25,launchDate:launch,metricGroups:[g],state:'开发中'};
   assert.ok(poolExperimentCell(groupOnly).includes('消耗 +20%'));
-  assert.ok($('#demand-glance').innerHTML.includes('实验表现'));
+  assert.ok($('#demand-glance').innerHTML.includes('实验中需求表现'));
   assert.ok($('#demand-glance').innerHTML.includes(esc(source.title)));
   const readout=currentExperimentReadouts(groupOnly)[0];
   assert.equal(readout.control,10);assert.equal(readout.treatment,12);
