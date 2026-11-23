@@ -184,6 +184,14 @@ await vm.runInContext(`(async()=>{
   assert.equal(renderedBoardRows.length,3);
   assert.ok(renderedBoardRows.every((r,i,all)=>!i||all[i-1].values.acp.after>=r.values.acp.after));
   const series=boardChartSeries(renderedBoardRows);
+  assert.deepEqual(series.labels,[...series.labels].sort());
+  const period=boardPeriod({days:'7',end:'2026-01-03',compare:'default'},'2026-01-05');
+  assert.equal(period.start,'2025-12-28');assert.equal(period.priorStart,'2025-12-21');assert.equal(period.priorEnd,'2025-12-27');
+  assert.equal(boardPeriod({days:'1',end:'',compare:'default'},'2024-03-01').priorEnd,'2024-02-23');
+  assert.equal(boardPeriod({days:'1',end:'',compare:'previous'},'2024-03-01').priorEnd,'2024-02-29');
+  assert.equal(boardPeriod({days:'3',end:'2026-11-03',compare:'week'},'2026-11-22').priorStart,'2026-10-25');
+  assert.ok(!explorerDraft.filters.includes('date'));
+
   for(const ds of series.datasets)ds.rowIndices.forEach((index,i)=>{
     if(index!==null)assert.equal(series.labels[i],renderedBoardRows[index].fields.date);
   });

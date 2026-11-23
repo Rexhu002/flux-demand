@@ -43,6 +43,11 @@ function placeBoardField(k,slot){
   if(!canPlaceBoardField(k,slot))return false;
   explorerUi.message='';
   if(slot==='filter'){
+    if(k==='date'){
+      const trigger=document.querySelector('#board-custom-range');
+      if(trigger)openBoardDates(trigger);
+      return true;
+    }
     if(!explorerDraft.filters.includes(k))editBoard({filters:[...explorerDraft.filters,k]});
     document.querySelector('#board-filter-'+k)?.focus();
   }else{
@@ -57,7 +62,7 @@ function clearBoardField(k,slot){
     editBoard({[list]:explorerDraft[list].filter(field=>field!==k)});return;
   }
   const change={filters:explorerDraft.filters.filter(f=>f!==k)};
-  if(k==='date')Object.assign(change,{days:'7',end:''});else change[k]='';
+  change[k]='';
   if(k==='adType')change.scene='';
   editBoard(change);
 }
@@ -80,16 +85,15 @@ function explorerMarkup(records,latest){
   const scoped=typeRows.filter(r=>!q.scene||r.scene===q.scene);
   const values={adType:options(records.map(r=>r.adType1)),scene:options(typeRows.map(r=>r.scene)),tag:options(scoped.flatMap(r=>(r.customers||[]).map(c=>c.tag)))};
   const filters=q.filters.map(k=>{
-    const control=k==='date'?boardSelect('board-days','窗口',{'1':'单日','7':'近 7 天','30':'近 30 天'},q.days)+
-      '<label>截至 <input type="date" id="board-filter-date" min="'+revDay(latest,-59)+'" max="'+latest+'" value="'+esc(q.end||latest)+'"></label>':
-      '<select aria-label="'+esc(boardFieldName(k))+'筛选值" id="board-filter-'+k+'">'+Object.entries({'':'全部',...values[k]}).map(([v,label])=>'<option value="'+esc(v)+'" '+(q[k]===v?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>';
+    const control='<select aria-label="'+esc(boardFieldName(k))+'筛选值" id="board-filter-'+k+'">'+Object.entries({'':'全部',...values[k]}).map(([v,label])=>'<option value="'+esc(v)+'" '+(q[k]===v?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>';
     return '<div class="explore-filter">'+boardChip(k,'filter')+control+'</div>';
   }).join('');
   const types=Object.entries(explorerTypes).map(([key,name])=>'<button type="button" class="chart-choice" data-board-type="'+key+'" aria-pressed="'+(q.display===key)+'">'+icon(({auto:'sliders',line:'chart',area:'layers',bar:'chart',horizontal:'list',table:'grid'})[key])+name+'</button>').join('');
   const shelf=(slot,name,keys)=>'<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+
     keys.map((key,i)=>boardChip(key,slot,i)).join('')+'<small>'+(keys.length?'可继续添加':'拖入字段或点击字段名')+'</small></div></div>';
   const ready=boardReady(q);
-  const query='<div class="pool explore-builder">'+shelf('dimension','维度 / 横轴',q.dimensions)+shelf('metric','指标 / 纵轴',q.metrics)+
+  const first=records.reduce((d,r)=>r.date<d?r.date:d,latest);
+  const query='<div class="pool explore-builder">'+boardDateControls(q,latest,first)+shelf('dimension','维度 / 横轴',q.dimensions)+shelf('metric','指标 / 纵轴',q.metrics)+
     '<div class="explore-shelf" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+(filters||'<small>拖入维度，或点击字段旁的 ＋</small>')+'</div></div>'+
     '<div class="explore-actions"><button class="primary" data-board-run '+(ready?'':'disabled')+'>查询</button>'+
     '<label><input type="checkbox" id="board-auto" '+(explorerUi.auto?'checked':'')+'> 自动查询</label><button type="button" class="outline" data-board-history="undo" '+(boardPast.length?'':'disabled')+'>撤销</button><button type="button" class="outline" data-board-history="redo" '+(boardFuture.length?'':'disabled')+'>重做</button><span role="status">'+esc(explorerUi.message||(!ready?'请选择维度和指标':boardChanged()?'有未执行的更改':''))+'</span></div></div>';
@@ -99,7 +103,7 @@ function explorerMarkup(records,latest){
     boardSelect('board-sort','排序',{'default':'默认排序','after':'本期值降序','change':'绝对变化降序'},q.sort)+
     (q.metrics.length>1?boardSelect('board-rank-metric','排序指标',Object.fromEntries(q.metrics.map(k=>[k,boardFieldName(k)])),q.rankMetric):'')+
     boardSelect('board-limit','显示项数',{'0':'全部','3':'Top 3','5':'Top 5','10':'Top 10'},q.limit)+
-    boardSelect('board-compare','对比周期',{'default':'单日对上周 / 周期对上期','previous':'上一等长周期'},q.compare)+
+
     '<h3>图表样式</h3><label><input id="board-legend" type="checkbox" '+(q.legend?'checked':'')+'> 显示图例</label><label><input id="board-grid" type="checkbox" '+(q.grid?'checked':'')+'> 显示网格线</label></aside>';
   return {library,config,query};
 }
@@ -107,8 +111,9 @@ function renderDataBoard(){
   destroyBoardChart();
   const endOfData=revDay(reportToday(),-1),records=demoRevenue(endOfData),q=dataBoard;
   const selected=records.filter(r=>(!q.adType||r.adType1===q.adType)&&(!q.scene||r.scene===q.scene));
-  const span=Number(q.days),end=q.end||endOfData;
-  const current=businessRange(selected,end,span),prior=businessRange(selected,revDay(end,span===1&&q.compare==='default'?-7:-span),span);
+  const period=boardPeriod(q,endOfData);
+  const current=businessRange(selected,period.end,period.days),prior=businessRange(selected,period.priorEnd,period.days);
+  const partial=records.every(r=>r.date>period.priorStart);
   const rows=boardComparison(current,prior,assessRevenueCoverage(current,prior,q.scene),q.dimensions,q.metrics,q.tag);
   if(q.sort!=='default'||q.limit!=='0'||!q.dimensions.includes('date')){
     const byValue=q.sort==='after'||(q.sort==='default'&&q.limit!=='0');
@@ -118,7 +123,7 @@ function renderDataBoard(){
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
   const {library,config,query}=explorerMarkup(records,endOfData);
   $('#dataset-space').innerHTML='<div class="explore-layout">'+library+config+'<div class="explore-results">'+query+
-    '<div class="board-period"><strong>本期 '+current.start+' 至 '+current.end+'</strong><span>基期 '+prior.start+' 至 '+prior.end+'</span></div>'+
+    '<div class="board-period"><strong>查询结果 · 本期 '+boardDateLabel(current.start,current.end)+'</strong><span>基期 '+boardDateLabel(prior.start,prior.end)+(partial?'（部分或全部日期超出示例数据范围）':'')+'</span></div>'+
     boardMarkup(renderedBoardRows)+'</div></div>';
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
@@ -129,7 +134,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const el=e.target,id=el.id;
-  const fields={'board-days':'days','board-filter-date':'end','board-filter-adType':'adType','board-filter-scene':'scene','board-filter-tag':'tag','board-sort':'sort','board-rank-metric':'rankMetric','board-limit':'limit','board-compare':'compare','board-grid':'grid','board-legend':'legend'};
+  const fields={'board-filter-adType':'adType','board-filter-scene':'scene','board-filter-tag':'tag','board-sort':'sort','board-rank-metric':'rankMetric','board-limit':'limit','board-compare':'compare','board-grid':'grid','board-legend':'legend'};
   if(id!=='board-auto'&&!Object.hasOwn(fields,id))return;
   if(!el.validity.valid)return;
   explorerUi.message='';
@@ -142,10 +147,13 @@ document.addEventListener('change',e=>{
   document.getElementById(id)?.focus({preventScroll:true});
 });
 document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-board-earlier],[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
+  const b=e.target.closest('#board-custom-range,[data-board-days],[data-board-earlier],[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
   explorerUi.message='';
   const d=b.dataset;
-  if(d.boardEarlier){
+  if(b.id==='board-custom-range')openBoardDates(b);
+  else if(d.boardDays){
+    changeBoardRange(d.boardDays,'');document.querySelector('[data-board-days="'+d.boardDays+'"]')?.focus({preventScroll:true});
+  }else if(d.boardEarlier){
     const list=d.boardEarlier==='metric'?'metrics':'dimensions',keys=[...explorerDraft[list]],i=keys.indexOf(d.key);
     if(i>0){[keys[i-1],keys[i]]=[keys[i],keys[i-1]];editBoard({[list]:keys});}
   }else if(d.boardHistory)boardHistory(d.boardHistory==='undo');

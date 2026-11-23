@@ -1,6 +1,6 @@
 'use strict';
 
-const dataBoard={dimensions:['date'],metrics:['revenue'],rankMetric:'revenue',selected:null,days:'7',end:'',adType:'详情页',scene:'',display:'auto',tag:'',filters:['date','adType'],sort:'default',limit:'0',compare:'default',legend:true,grid:true};
+const dataBoard={dimensions:['date'],metrics:['revenue'],rankMetric:'revenue',selected:null,days:'7',end:'',adType:'详情页',scene:'',display:'auto',tag:'',filters:['adType'],sort:'default',limit:'0',compare:'default',legend:true,grid:true};
 const boardDims={adType:'广告类型',scene:'广告场景',date:'统计日',tag:'客户 showtag'};
 const boardMeasures={
   revenue:['日均收入','元/日'],impressions:['日均展现','次/日'],clicks:['日均有效点击','次/日'],
@@ -120,7 +120,9 @@ function showBoardRow(index,scroll=false){
 }
 function boardChartSeries(rows){
   const [axis,...breakdowns]=dataBoard.dimensions;
-  const labels=[...new Set(rows.map(row=>row.fields[axis]))],positions=new Map(labels.map((v,i)=>[v,i]));
+  const labels=[...new Set(rows.map(row=>row.fields[axis]))];
+  if(axis==='date')labels.sort();
+  const positions=new Map(labels.map((v,i)=>[v,i]));
   const series=new Map();
   rows.forEach((row,index)=>{
     const group=breakdowns.map(key=>row.fields[key]);
