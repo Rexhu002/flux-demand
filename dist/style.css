@@ -139,3 +139,15 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 .db-tools h2{font-size:1.1rem}.db-tools p{margin:.5rem 0 1rem}
 .db-tools>div{display:flex;gap:.5rem;flex-wrap:wrap}.db-tools a{text-decoration:none}
 #db-file{max-width:10rem;font-size:.8rem}
+.group-review{border-block:1px solid var(--line);padding:12px 0;margin:14px 0}
+.group-matrix table{min-width:1040px;border-collapse:collapse}
+.group-matrix th,.group-matrix td{border:1px solid var(--line);padding:8px;font-size:13px;white-space:normal;vertical-align:middle}
+.group-matrix tbody tr{cursor:default}
+.group-matrix tbody td[rowspan]{max-width:17rem;min-width:5rem;white-space:pre-line;overflow-wrap:anywhere}
+.group-matrix td:not([rowspan]){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.group-matrix a{color:#85472a}
+#metric-group-form .field small{font-size:12px;margin:4px 0;color:#596259}
+#metric-group-form textarea[name=days]{font-family:monospace;overflow:auto}
+#detail:has(.group-matrix),#detail:has(#metric-group-form){width:min(94vw,1140px);max-width:94vw}
+.single-day{padding:8px 12px;border:1px solid var(--line);border-radius:6px;margin:0 0 12px}
+.single-day summary{cursor:pointer}.day-grid table{margin-bottom:.5rem}.day-grid input{width:100%;min-width:0}

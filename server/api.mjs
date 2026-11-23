@@ -5,6 +5,22 @@ function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
 function invalid(message,status=400){throw Object.assign(new Error(message),{status});}
+function validateMetricGroups(groups){
+  if(groups==null)return;
+  if(!Array.isArray(groups))invalid('实验分组格式无效');
+  for(const group of groups){
+    if(!group || typeof group.name!=='string'||!group.name.trim()||typeof group.custom!=='boolean'||
+      !Number.isFinite(group.share)||group.share<0||group.share>100||!Array.isArray(group.days))invalid('实验分组字段无效');
+    for(const field of ['sid','controlSid','change','screenshot','note'])if(typeof group[field]!=='string')invalid('实验分组说明无效');
+    const seen=new Set();
+    for(const d of group.days){
+      if(!d||typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||
+        new Date(d.date).toISOString().slice(0,10)!==d.date||seen.has(d.date)||!Number.isFinite(Date.parse(d.updatedAt))||
+        !Array.isArray(d.values)||d.values.length!==(group.custom?12:8)||d.values.some(v=>!Number.isFinite(v)||v<0))invalid('实验分组日报无效');
+      seen.add(d.date);
+    }
+  }
+}
 function identity(collection,row){
   if(!row || typeof row!=='object' || Array.isArray(row)) invalid('记录格式错误');
   if(collection==='demands'){
@@ -16,6 +32,8 @@ function identity(collection,row){
        !['产品方案设计','技术/设计方案产出','待排期','开发中','实验中','已结束','暂停'].includes(row.state)) invalid('需求字段无效');
     for(const field of ['engineers','segmentHistory','dailyMeasurements','didWindows'])
       if(row[field]!=null && !Array.isArray(row[field]))invalid('实验或研发字段无效');
+    validateMetricGroups(row.metricGroups);
+    for(const segment of row.segmentHistory||[])validateMetricGroups(segment?.metricGroups);
     return String(row.id);
   }
   if(collection==='tools'){

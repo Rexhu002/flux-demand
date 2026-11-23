@@ -1,6 +1,6 @@
 'use strict';
 
-const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','dailyMeasurements','dailyRevisions','didWindows'];
+const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','dailyMeasurements','dailyRevisions','didWindows','metricGroups'];
 let viewingSegment=null;
 function runNumber(row){return (row.segmentHistory||[]).length+1}
 function segmentLabel(s){return '第 '+s.number+' 段 · '+(s.sid?'SID '+s.sid:'原始流量组（未标注 SID）')}
@@ -11,13 +11,13 @@ function allSegments(row){return [...(row.segmentHistory||[]),activeSegment(row)
 function switchSegment(row,{sid,original,start,reason},now=new Date().toISOString(),today=reportToday()){
   sid=sid.trim();original=original.trim();reason=reason.trim();
   if(!sid||sid===(row.sid||original))throw new Error('请输入不同于当前流量组的新 SID。');
-  const last=[row.sidStart||'',row.collected||'',...(row.dailyMeasurements||[]).map(s=>s.date)].sort().at(-1);
+  const last=[row.sidStart||'',row.collected||'',...(row.dailyMeasurements||[]).map(s=>s.date),...(row.metricGroups||[]).flatMap(g=>g.days.map(d=>d.date))].sort().at(-1);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isFinite(Date.parse(start))||revDay(start,0)!==start||start>today||start<last)
     throw new Error('切换日期应在旧段最近观测或回收日当天及以后，且不晚于今天。');
   const previous={...activeSegment(row),sid:row.sid||original,closed:start,closedAt:now,switchReason:reason};
   const history=[...(row.segmentHistory||[]),previous];
   const next={...row,sid,sidStart:start,segmentHistory:history,launchDate:'',expStart:start,expEnd:'',collected:'',control:'',treatment:'',
-    guardrail:'',source:'',conclusion:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],updated:now};
+    guardrail:'',source:'',conclusion:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],updated:now};
   next.logs=[...row.logs,{at:now,text:'切换流量组：'+segmentLabel(previous)+' → '+segmentLabel(activeSegment(next))+'；生效日 '+start+(reason?'；'+reason:'')}];
   return next;
 }
