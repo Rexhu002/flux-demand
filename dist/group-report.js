@@ -2,7 +2,7 @@
 
 const baseColumns=['曝光','点击','消耗','深转化'];
 const groupMetrics=[
-  ['曝光','imp'],['点击','click'],['点击率','ctr','%'],['消耗','cost'],['深转化','deep'],['CVR','cvr','%'],['CPA','cpa']
+  ['消耗','cost'],['曝光','imp'],['点击','click'],['点击率','ctr','%'],['深转化','deep'],['CVR','cvr','%'],['CPA','cpa']
 ];
 function groupColumns(custom){
   return ['日期',...(custom?[...baseColumns,'CVR 转化数','CVR 基数']:baseColumns).flatMap(n=>['对照'+n,'实验'+n])];
@@ -44,7 +44,7 @@ function groupNumber(n,suffix='',signed=false){
 function groupFindings(days,custom){
   if(!days.length)return '暂无可统计的完整自然日。';
   const a=groupTotals(days,0,custom),b=groupTotals(days,1,custom);
-  const lines=['深转化 '+groupNumber(relativeLift(a.deep,b.deep),'%',true)+'，CVR '+groupNumber(relativeLift(a.cvr,b.cvr),'%',true)+'，CPA '+groupNumber(relativeLift(a.cpa,b.cpa),'%',true)+'（相对对照组）。'];
+  const lines=['日均消耗 '+groupNumber(a.cost,' 元')+' → '+groupNumber(b.cost,' 元')+'（'+groupNumber(relativeLift(a.cost,b.cost),'%',true)+'），深转化 '+groupNumber(relativeLift(a.deep,b.deep),'%',true)+'，CVR '+groupNumber(relativeLift(a.cvr,b.cvr),'%',true)+'，CPA '+groupNumber(relativeLift(a.cpa,b.cpa),'%',true)+'（相对对照组）。'];
   let streak=0;
   for(let i=days.length-1;i>=0;i--){
     if(i<days.length-1 && revDay(days[i].date,1)!==days[i+1].date)break;
@@ -84,13 +84,15 @@ function coreMetricTable(stage,group){
   const a=day?groupTotals([day],0,group.custom):{},b=day?groupTotals([day],1,group.custom):{};
   const launch=experimentCalendar(stage).launch;
   const primary=group?null:completeDaily(stage).find(s=>!launch||s.date>launch);
+  const spend=group?null:completeSpendDays(stage)[0];
+  const latest=day?.date||[spend?.date,primary?.date].filter(Boolean).sort().at(-1);
   const rows=groupMetrics.map(([label,key,unit])=>{
-    const match=primary&&([label,key].some(name=>name.toLowerCase()===primary.metric.toLowerCase()))&&(!unit||primary.unit===unit);
-    const left=match?primary.control:a[key],right=match?primary.treatment:b[key];
+    const reading=key==='cost'?spend:primary;
+    const match=reading&&reading.date===latest&&([label,key].some(name=>name.toLowerCase()===reading.metric.toLowerCase()))&&(!unit||reading.unit===unit);
+    const left=match?reading.control:a[key],right=match?reading.treatment:b[key];
     return [label,groupNumber(left,unit),groupNumber(right,unit),groupNumber(relativeLift(left,right),'%',true)];
   });
-  const date=day?.date||primary?.date;
-  return '<div class="core-readout"><p><strong>'+esc(group?.name||'主指标日报')+'</strong> · '+(date?'最近完整日 '+esc(date):'等待完整日数据')+'</p>'+
+  return '<div class="core-readout"><p><strong>'+esc(group?.name||'指标日报')+'</strong> · '+(latest?'最近完整日 '+esc(latest):'等待完整日数据')+'</p>'+
     monitorTable(['核心指标','对照组','实验组','相对变化'],rows)+'</div>';
 }
 function experimentCorePanel(stage){

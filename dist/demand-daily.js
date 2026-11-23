@@ -21,7 +21,7 @@ function dailyStage(row,stage,date){
     const key=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
     if(!observations.has(key)||observations.get(key).date<sample.date)observations.set(key,sample);
   }
-  const lines=[...observations.values()].map(s=>'最近完整日 '+s.date+' · '+s.experimentId+' · '+s.metric+'：对照 '+s.control+(s.unit||'')+'，实验 '+s.treatment+(s.unit||'')+'，相对变化 '+relativeChange(s));
+  const lines=[...observations.values()].map(s=>'最近完整日 '+s.date+' · '+s.experimentId+' · '+(s.metric==='消耗'?'主指标 · ':'辅助指标 · ')+s.metric+'：对照 '+s.control+(s.unit||'')+'，实验 '+s.treatment+(s.unit||'')+'，相对变化 '+relativeChange(s));
   for(const w of stage.didWindows||[])if(w.start<=date)lines.push(didReportLine({...stage,id:row.id},w,date));
   if(stage.collected && stage.collected<=date)lines.push('数据回收 '+stage.collected+' · '+(stage.conclusion||'待补充结论'));
   if(!lines.length&&!placements.size&&!(stage.experimentId||stage.sid||stage.metricGroups?.length||row.state==='实验中'))return null;

@@ -29,6 +29,15 @@ await vm.runInContext(`(async()=>{
     assert.ok(poolExperimentSummary(example).detail.includes('CPA'));assert.ok(workflowDetail(example).includes('核心指标'));
     assert.equal(groupDays({...stage,start:days.at(-1).date},group).length,0);
   }
+  const legacy={...demos[0],primaryMetric:'CPA',dailyMeasurements:demos[0].dailyMeasurements.map(s=>({...s,metric:'CPA',control:10,treatment:9}))};
+  const legacyReadings=currentExperimentReadouts(legacy);
+  assert.equal(legacyReadings[0].metric,'消耗');assert.equal(legacyReadings[1].metric,'CPA');
+  assert.equal(legacyReadings[0].control,legacy.metricGroups[0].days.at(-1).values[4]);
+  assert.ok(experimentTrendPanel(legacy,activeSegment(legacy),completeDaily(legacy)).includes('value="0/cost" selected'));
+  assert.ok(experimentGlanceCard(legacy,[legacyReadings[1]]).includes('等待完整日数据'));
+  const supplemental=applyDailyBatch([legacy],{schemaVersion:1,timezone:dailyTimezone,records:[{...legacy.dailyMeasurements.at(-1),demandId:legacy.id,metric:'消耗',unit:'元',control:400,treatment:460}]});
+  assert.equal(completeSpendDays(supplemental.next[0])[0].control,400);
+  assert.equal(completeDaily(supplemental.next[0])[0].control,10);
   const original=seed();await mergeBackup({demands:original,revenue:[],tools:[]});
   assert.equal(rows.length,original.length);
   const edited={...rows[0],state:'已结束'};
@@ -58,7 +67,7 @@ await vm.runInContext(`(async()=>{
   renderDemandGlance();
   const allCards=$('#demand-glance').innerHTML;
   assert.equal((allCards.match(/class="glance-card"/g)||[]).length,5);
-  assert.equal((allCards.match(/class="glance-observation"/g)||[]).length,8);
+  assert.equal((allCards.match(/class="glance-observation"/g)||[]).length,4);
   assert.ok(allCards.includes('4 项需求有数据 · 1 项待出数'));assert.ok(!allCards.includes('<details'));
   rows=priorRows;renderDemandGlance();
   const zero=currentExperimentReadouts({state:'已结束',collected:testDay,control:'0',treatment:'7'})[0];

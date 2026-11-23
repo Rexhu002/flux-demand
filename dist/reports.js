@@ -55,12 +55,14 @@ function reportExperiments(records,period){
       }
       for(const {days,last} of groups.values()){
         const unit=last.unit?' '+last.unit:'';
-        observations.push(prefix+'AD-'+r.id+' '+last.experimentId+'｜'+last.metric+'，'+last.date+' 对照组 '+last.control+unit+'，实验组 '+last.treatment+unit+'，相对变化 '+relativeChange(last)+'。'+(period.weekly?' 本期观测 '+days.size+' 天。':'')+' 来源：'+last.source+'。');
+        observations.push(prefix+'AD-'+r.id+' '+last.experimentId+'｜'+(last.metric==='消耗'?'主指标 · ':'辅助指标 · ')+last.metric+'，'+last.date+' 对照组 '+last.control+unit+'，实验组 '+last.treatment+unit+'，相对变化 '+relativeChange(last)+'。'+(period.weekly?' 本期观测 '+days.size+' 天。':'')+' 来源：'+last.source+'。');
       }
       for(const g of r.metricGroups||[]){
         const days=groupDays(r,g,period);
         if(!days.length)continue;
         const heading=active.title+' · '+segmentLabel(stage)+' · '+g.name;
+        const control=groupTotals(days,0,g.custom).cost,treatment=groupTotals(days,1,g.custom).cost;
+        observations.push(heading+'｜主指标 · 日均消耗：对照 '+groupNumber(control,' 元')+'，实验 '+groupNumber(treatment,' 元')+'，相对变化 '+groupNumber(relativeLift(control,treatment),'%',true)+'。');
         matrices.push({heading,html:groupTable(r,g,period),markdown:groupMarkdown(r,g,days)});
       }
       for(const config of r.didWindows||[]){

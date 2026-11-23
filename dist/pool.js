@@ -51,6 +51,10 @@ function currentExperimentReadouts(row){
   }else if(row.collected && row.collected<=reportToday() && relativeChange(row)){
     results.push({date:row.collected,kind:'回收记录',metric:row.primaryMetric||'回收指标',unit:row.unit,control:row.control,treatment:row.treatment});
   }
+  if(row.primaryMetric!=='消耗'){
+    const spend=completeSpendDays(row)[0];
+    if(spend)results.push({...spend,kind:'最近完整日'});
+  }
   for(const group of row.metricGroups||[]){
     const day=groupDays(row,group).at(-1);
     if(!day)continue;
@@ -58,24 +62,29 @@ function currentExperimentReadouts(row){
     const metrics=groupMetrics.filter(([,key])=>key!=='cost').map(([label,key])=>({label,lift:relativeLift(a[key],b[key])}));
     results.push({date:day.date,kind:'最近完整日',group:group.name,placement:group.placement,metric:'消耗',unit:'元',control:a.cost,treatment:b.cost,metrics});
   }
-  return results.sort((a,b)=>b.date.localeCompare(a.date)||Number(!!b.metrics)-Number(!!a.metrics));
+  // A matching daily spend observation and a single group describe the same figures.
+  const groups=results.filter(r=>r.group);
+  const visible=results.filter(r=>r.group||r.metric!=='消耗'||groups.length!==1||
+    !groups.some(g=>r.date===g.date&&r.unit===g.unit&&r.control===g.control&&r.treatment===g.treatment));
+  return visible.sort((a,b)=>Number(b.metric==='消耗')-Number(a.metric==='消耗')||b.date.localeCompare(a.date)||Number(!!b.metrics)-Number(!!a.metrics));
+
 }
 function poolExperimentSummary(row){
-  const reading=currentExperimentReadouts(row)[0];
+  const reading=currentExperimentReadouts(row).find(r=>r.metric==='消耗');
   if(reading){
     const {date,metric,control,treatment,unit,group,metrics}=reading;
     if(metrics)return {label:group+' · '+metric+' '+groupNumber(relativeLift(control,treatment),'%',true),detail:date+' · '+metrics.map(m=>m.label+' '+groupNumber(m.lift,'%',true)).join(' · ')};
     return {label:metric+' '+relativeChange(reading),detail:date+' · 对照 '+control+(unit||'')+' / 实验 '+treatment+(unit||'')};
   }
-  if(row.collected && row.collected<=reportToday())return {label:'已回收',detail:row.collected+(row.conclusion?' · '+row.conclusion:'')};
-  if(hasLinkedExperiment(row))return {label:'等待完整日数据',detail:row.sid?'当前 SID '+row.sid:(row.experimentId||'查看关联实验')};
+  if(row.collected && row.collected<=reportToday())return {label:'消耗待补录 · 已回收',detail:row.collected+(row.conclusion?' · '+row.conclusion:'')};
+  if(hasLinkedExperiment(row))return {label:'消耗 · 等待完整日数据',detail:row.sid?'当前 SID '+row.sid:(row.experimentId||'查看关联实验')};
   return {label:'暂无实验数据',detail:row.archived?'已归档':'录入实验数据'};
 }
 
 function experimentGlanceReading(r){
   const formatValue=v=>Number(v).toLocaleString('zh-CN',{maximumSignificantDigits:9})+(r.unit?' '+r.unit:'');
   const delta=relativeChange(r);
-  return '<section class="glance-observation"><small class="glance-caption">'+esc([r.group||'主指标',r.placement,r.kind,r.date].filter(Boolean).join(' · '))+'</small>'+
+  return '<section class="glance-observation"><small class="glance-caption">'+esc([r.metric==='消耗'?'主指标':'辅助指标',r.group,r.placement,r.kind,r.date].filter(Boolean).join(' · '))+'</small>'+
     '<div class="glance-reading"><span>'+esc(r.metric)+' · 相对变化</span><strong>'+esc(Number(r.control)===0?'—':delta)+'</strong></div>'+
     '<dl class="glance-pair"><div><dt>对照组</dt><dd>'+esc(formatValue(r.control))+'</dd></div><div><dt>实验组</dt><dd>'+esc(formatValue(r.treatment))+'</dd></div></dl>'+
     (Number(r.control)===0?'<small>对照值为 0，无法计算相对变化</small>':'')+
@@ -83,7 +92,8 @@ function experimentGlanceReading(r){
     '</section>';
 }
 function experimentGlanceCard(row,readings){
-  const body=readings.length?readings.map(experimentGlanceReading).join(''):'<p class="glance-wait">等待完整日数据</p>';
+  const waiting=readings.some(r=>r.metric==='消耗')?'':'<p class="glance-wait">主指标 · 消耗　等待完整日数据</p>';
+  const body=waiting+readings.map(experimentGlanceReading).join('');
   return '<article class="glance-card"><header class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+
     (row.sid?'<small>SID '+esc(row.sid)+'</small>':'')+'</header>'+body+
     '<footer><button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+

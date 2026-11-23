@@ -57,8 +57,8 @@ function didReportLine(row,w,through) {
 function didPanel(row,readOnly=false) {
   const identity=didSeries(row),w=(row.didWindows||[]).find(c=>didSeriesMatches(c,identity));
   const canConfigure=!readOnly&&identity.experimentId&&identity.metric;
-  const head='<div class="exp-caption"><h3>双重差分（DID）</h3>'+(canConfigure?'<button class="outline" data-did-setup="'+row.id+'">'+(w?'调整窗口':'设置分析窗口')+'</button>':'')+'</div>';
-  if(!w)return head+'<p class="exp-note">'+(readOnly?'该历史段未配置 DID 分析。':canConfigure?'设置基线期、干预日期和结束日期，即可比较两组前后变化。':'填写实验编号和主指标后可设置 DID 分析。')+'</p>';
+  const head='<div class="exp-caption"><h3>双重差分（DID）'+(identity.metric?' · '+esc(identity.metric):'')+'</h3>'+(canConfigure?'<button class="outline" data-did-setup="'+row.id+'">'+(w?'调整窗口':'设置分析窗口')+'</button>':'')+'</div>';
+  if(!w)return head+'<p class="exp-note">'+(readOnly?'该历史段未配置 DID 分析。':canConfigure?'设置基线期、干预日期和结束日期，即可比较两组前后变化。':'填写实验编号和日报指标后可设置 DID 分析。')+'</p>';
   const d=didEstimate(row,w,row.closed||reportToday());
   const line=(label,field)=>{
     const delta=d.effect===null?null:d.post[field]-d.pre[field];

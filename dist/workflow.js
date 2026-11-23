@@ -3,7 +3,7 @@
 const engineeringRoster = ['杨帆', '顾言', '何川', '苏禾'];
 const fieldLabels = {
   planStart: '研发开始', planEnd: '研发结束', experimentId: '实验编号',
-  launchDate: '实际上线日', expStart: '观察开始', expEnd: '观察结束', primaryMetric: '主指标',
+  launchDate: '实际上线日', expStart: '观察开始', expEnd: '观察结束', primaryMetric: '日报指标',
   unit: '指标单位', control: '对照组数值', treatment: '实验组数值',
   guardrail: '护栏指标与表现', collected: '实际回收日期', source: '数据来源',
   conclusion: '回收结论'
@@ -66,9 +66,9 @@ function workflowForm(r, focusResults) {
     engineerOptions(selected).map(n=>engineerChoice(n,selected.includes(n))).join('')+
     '</div><div class="add-person"><input maxlength="30" id="new-engineer" aria-label="新研发成员姓名" placeholder="输入其他研发姓名"><button type="button" id="add-engineer" class="outline">添加并选中</button></div><div class="formgrid">'+
     flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div></fieldset>'+
-    '<details class="exp-section" '+(focusResults?'open':'')+'><summary>实验与数据回收</summary><div class="exp-fields">'+
+    '<details class="exp-section" '+(focusResults?'open':'')+'><summary>实验与数据回收</summary><div class="exp-fields"><p>实验主指标：消耗</p>'+
     flowField(r,'experimentId','text','例如：EXP-1024')+'<div class="formgrid">'+
-    flowField(r,'launchDate','date')+flowField(r,'expStart','date')+flowField(r,'expEnd','date')+flowField(r,'primaryMetric','text','例如：展示 eCPM')+
+    flowField(r,'launchDate','date')+flowField(r,'expStart','date')+flowField(r,'expEnd','date')+flowField(r,'primaryMetric','text','默认：消耗')+
     flowField(r,'unit','text','例如：元、%、次')+flowField(r,'control','number')+flowField(r,'treatment','number')+'</div>'+
     flowField(r,'guardrail','text','例如：次日留存变化')+flowField(r,'collected','date')+
     flowField(r,'source','text','报表链接或数据表名称')+flowField(r,'conclusion','textarea','记录实验发现和下一步决策')+'</div></details>';
@@ -76,6 +76,9 @@ function workflowForm(r, focusResults) {
 
 function readWorkflow(fd) {
   const fields = Object.fromEntries(Object.keys(fieldLabels).map(k=>[k,String(fd.get(k)??'').trim()]));
+  if(!fields.primaryMetric && experimentKeys.some(k=>fields[k])){
+    fields.primaryMetric='消耗';if(!fields.unit)fields.unit='元';
+  }
   fields.engineers = [...new Set(fd.getAll('engineers'))].sort((a,b)=>a.localeCompare(b,'zh'));
   return fields;
 }
