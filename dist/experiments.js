@@ -1,6 +1,25 @@
 'use strict';
 
 let selectedExperiment = null;
+let experimentAnalysisMethod='ordinary';
+const experimentMethods={ordinary:'普通实验分析',did:'DID 分析'};
+
+function experimentMethodControls(row,stage){
+  const buttons=Object.entries(experimentMethods).map(([key,label])=>
+    '<button type="button" data-analysis-method="'+key+'" aria-controls="experiment-analysis" aria-pressed="'+(key===experimentAnalysisMethod)+'" class="'+(key===experimentAnalysisMethod?'active':'')+'">'+label+'</button>');
+  const downloadable=stage.metricGroups?.length||stage.dailyMeasurements?.length||stage.didWindows?.length;
+  return '<div class="exp-caption"><div class="seg" role="group" aria-label="分析方法">'+buttons.join('')+'</div>'+
+    (downloadable?'<button class="outline" data-group-export data-report-row="'+row.id+'" data-report-stage="'+stage.number+'">下载实验报告</button>':'')+'</div>';
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-analysis-method]');
+  if(!button||button.dataset.analysisMethod===experimentAnalysisMethod)return;
+  const row=rows.find(r=>r.id===selectedExperiment);
+  if(!row)return;
+  experimentAnalysisMethod=button.dataset.analysisMethod;
+  $('#exp-content').innerHTML=experimentDetail(row);
+  $('#exp-content [aria-pressed="true"][data-analysis-method]').focus({preventScroll:true});
+});
 const defaultExperimentScope='实验中';
 let experimentScope=defaultExperimentScope;
 const experimentScopes=['全部','实验中','已结束'];
@@ -188,10 +207,14 @@ function experimentDetail(active) {
   const spend=currentExperimentReadouts(row).find(r=>r.metric==='消耗');
   const performance=spend||{};
   const cell=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
+  function ordinaryAnalysisPanel(){
+    return experimentCorePanel(stage)+groupReportPanel(active,stage)+'<h3>'+ (spend?esc(['消耗',spend.group,spend.date].filter(Boolean).join(' · ')):'消耗 · 等待完整日数据')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
+    experimentTrendPanel(active,stage);
+  }
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions"><button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentControls(active,stage)+armOverview(stage)+'<div class="exp-context"><span>主指标　消耗</span><span>金额单位　'+esc(spend?.unit||'元')+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
-    experimentCorePanel(stage)+groupReportPanel(active,stage)+'<h3>'+ (spend?esc(['消耗',spend.group,spend.date].filter(Boolean).join(' · ')):'消耗 · 等待完整日数据')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
-    experimentTrendPanel(active,stage)+didPanel(row,!!stage.closed)+
+    experimentMethodControls(active,stage)+'<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
+    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
     '<div class="exp-caption"><h3>每日观测 · 消耗</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
     (raw.length?'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>相对变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+raw.map(s=>

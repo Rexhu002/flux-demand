@@ -105,7 +105,7 @@ function groupReportPanel(row,stage){
   const groups=stage.metricGroups||[], attrs=' data-report-row="'+row.id+'" data-report-stage="'+stage.number+'"';
   return '<section class="group-review"><div class="exp-caption"><h3>实验分组报告</h3><div class="exp-actions">'+
     (!stage.closed?'<button class="outline" data-group-add'+attrs+'>新增分组</button>':'')+
-    (groups.length?'<button class="outline" data-group-export'+attrs+'>下载实验报告</button>':'<button class="outline" data-group-example>查看示例报告</button>')+'</div></div>'+
+    (groups.length?'':'<button class="outline" data-group-example>查看示例报告</button>')+'</div></div>'+
     (groups.length?groups.map((g,index)=>'<div class="exp-caption"><h4>'+esc(g.name)+'</h4>'+(!stage.closed?'<button class="outline" data-group-edit="'+index+'"'+attrs+'>编辑分组与日报</button>':'')+'</div>'+groupTable(stage,g)).join(''):
     '<p class="exp-note">录入各组每日曝光、点击、消耗和深转化，生成七项指标的对照表与结论。</p>')+'</section>';
 }
@@ -178,8 +178,9 @@ document.addEventListener('click',e=>{
     return;
   }
   const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+esc(row.title)+' · 实验报告</title><style>body{font:15px/1.6 system-ui;margin:2em}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.5em;text-align:left}thead{background:#eef1ec}td{white-space:pre-line}a{overflow-wrap:anywhere}</style><h1>'+esc(row.title)+'</h1><p>'+esc(segmentLabel(stage))+'</p>'+
-    armOverview(stage)+(stage.metricGroups||[]).map(g=>'<h2>'+esc(g.name)+'</h2>'+groupTable(stage,g)).join('')+
-    ((stage.didWindows||[]).length?'<h2>双重差分（DID）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):'')+'</html>';
+    armOverview(stage)+((stage.metricGroups?.length||stage.dailyMeasurements?.length)?'<h2>普通实验分析</h2>'+
+      (stage.metricGroups?.length?stage.metricGroups.map(g=>'<h3>'+esc(g.name)+'</h3>'+groupTable(stage,g)).join(''):coreMetricTable(stage,null)):'')+
+    ((stage.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):'')+'</html>';
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
   a.href=url;a.download='实验报告-AD-'+row.id+'-第'+stage.number+'段.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
