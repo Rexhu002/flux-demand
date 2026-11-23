@@ -95,28 +95,38 @@ function experimentGlanceCard(row,readings){
   const waiting=readings.some(r=>r.metric==='消耗')?'':'<p class="glance-wait">主指标 · 消耗　等待完整日数据</p>';
   const body=waiting+readings.map(experimentGlanceReading).join('');
   return '<article class="glance-card"><header class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+
-    (row.sid?'<small>SID '+esc(row.sid)+'</small>':'')+'</header>'+body+
+    '<small>'+esc([row.state,row.sid?'SID '+row.sid:''].filter(Boolean).join(' · '))+'</small></header>'+body+
     '<footer><button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+
     (!readings.length?'<button class="glance-open" data-daily-add="'+row.id+'">录入实验数据</button>':'')+'</footer></article>';
 }
 
+let glanceScope='实验中';
 function renderDemandGlance(){
   const panel=$('#demand-glance');
   panel.hidden=view.nav!=='需求空间';
   if(panel.hidden)return;
   const active=rows.filter(r=>!r.archived);
-  const demands=active.filter(hasLinkedExperiment).map(row=>({row,readings:currentExperimentReadouts(row)}));
+  const demands=active.filter(r=>hasLinkedExperiment(r)&&matchesExperimentScope(r,glanceScope)).map(row=>({row,readings:currentExperimentReadouts(row)}));
   demands.sort((a,b)=>(b.readings[0]?.date||'').localeCompare(a.readings[0]?.date||'')||byPoolRank(a.row,b.row));
   const reporting=demands.filter(item=>item.readings.length).length;
-  const heading='<header class="glance-head"><h2>实验中需求表现</h2><span>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
+  const heading='<header class="glance-head"><h2>实验中需求表现</h2>'+experimentScopeButtons('data-glance-scope',glanceScope)+'<span>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
   if(demands.length){
     panel.innerHTML=heading+'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>';
     return;
+  }
+  if(glanceScope!=='全部'){
+    panel.innerHTML=heading+'<div class="glance-empty"><p>没有符合「'+glanceScope+'」状态的关联需求。</p></div>';return;
   }
   const action=active.length?'<button class="outline" data-daily-add="'+active[0].id+'">录入实验数据</button>':'<button class="outline" data-glance-create>新建需求</button>';
   const message=active.length?'还没有需求关联实验数据。':'创建第一条需求后，即可关联实验并查看指标对比。';
   panel.innerHTML=heading+'<div class="glance-empty"><p>'+message+'</p>'+action+'</div>';
 }
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-glance-scope]');if(!b)return;
+  glanceScope=b.dataset.glanceScope;renderDemandGlance();
+  document.querySelector('[data-glance-scope="'+glanceScope+'"]').focus({preventScroll:true});
+});
 
 function poolExperimentCell(row){
   const {label,detail}=poolExperimentSummary(row);

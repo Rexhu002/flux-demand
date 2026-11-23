@@ -2,6 +2,14 @@
 
 let selectedExperiment = null;
 let experimentScope = '全部';
+const experimentScopes=['全部','实验中','已结束'];
+function matchesExperimentScope(row,scope,state=row.state){
+  return scope==='全部'||state===scope;
+}
+function experimentScopeButtons(attr,scope){
+  return '<div class="seg" role="group" aria-label="实验状态">'+experimentScopes.map(v=>
+    '<button type="button" '+attr+'="'+v+'" aria-pressed="'+(v===scope)+'" class="'+(v===scope?'active':'')+'">'+v+'</button>').join('')+'</div>';
+}
 function currentDaily(row) {
   return (row.dailyMeasurements || []).filter(s=>s.experimentId===row.experimentId &&
     s.metric===row.primaryMetric && s.unit===(row.unit||'')).sort((a,b)=>b.date.localeCompare(a.date));
@@ -210,33 +218,38 @@ function chooseExperiment(id){
   if(title.getBoundingClientRect().bottom<0)title.scrollIntoView({block:'start'});
 }
 function renderExperiments(){
-  const all=trackedExperiments(),running=all.filter(r=>r.state==='实验中'),yesterday=revDay(reportToday(),-1);
-  const visible=experimentScope==='实验中'?running:all;
+  const all=trackedExperiments(),yesterday=revDay(reportToday(),-1);
+  const visible=all.filter(r=>matchesExperimentScope(r,experimentScope));
   const selected=visible.find(r=>r.id===selectedExperiment)||visible[0];
   if(selected?.id!==selectedExperiment)viewingSegment=null;
   selectedExperiment=selected?.id??null;
   const scroll=$('.exp-directory-list')?.scrollTop||0;
   const summary=(label,num)=>'<div class="metric"><span class="mlabel">'+label+'</span><b class="mnum">'+num+'</b></div>';
-  const filters=['全部','实验中'].map(v=>'<button type="button" data-exp-scope="'+v+'" aria-pressed="'+(v===experimentScope)+'" class="'+(v===experimentScope?'active':'')+'">'+v+'</button>').join('');
+  const filters=experimentScopeButtons('data-exp-scope',experimentScope);
   const entries=visible.map(row=>experimentEntry(row,row.id===selectedExperiment)).join('');
   const options=visible.map(row=>'<option value="'+row.id+'"'+(row.id===selectedExperiment?' selected':'')+'>'+esc(row.title)+' · AD-'+row.id+'</option>').join('');
-  $('#experiments').innerHTML='<div class="metrics exp-stats">'+summary('追踪实验',all.length)+summary('实验中',running.length)+summary('昨日有完整日报',all.filter(r=>completeDaily(r).some(s=>s.date===yesterday)||(r.metricGroups||[]).some(g=>groupDays(r,g).at(-1)?.date===yesterday)).length)+'</div>'+
-    '<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录 <small>'+visible.length+'</small></h2><div class="seg">'+filters+'</div></div>'+
+  $('#experiments').innerHTML='<div class="metrics exp-stats">'+summary('筛选结果',visible.length)+summary('实验中',visible.filter(r=>r.state==='实验中').length)+summary('已结束',visible.filter(r=>r.state==='已结束').length)+summary('昨日有完整日报',visible.filter(r=>completeDaily(r).some(s=>s.date===yesterday)||(r.metricGroups||[]).some(g=>groupDays(r,g).at(-1)?.date===yesterday)).length)+'</div>'+
+    '<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录 <small>'+visible.length+'</small></h2>'+filters+'</div>'+
     (visible.length?'<nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
     '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'录入日报</button><button class="outline" id="daily-integration">日级接入</button>'+(['material','ordering'].every(k=>rows.some(r=>r.sampleKey==='core-v1-'+k))?'':'<button class="outline" data-add-example-experiments>添加示例实验</button>')+'</div></aside>'+
     '<div id="exp-content">'+(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>')+'</div></div>';
   if(scroll&&visible.length)$('.exp-directory-list').scrollTop=scroll;
 }
 
-function dailyForm(id, date=revDay(reportToday(),-1), draft={}) {
-  const available=rows.filter(r=>!r.archived).sort(byPoolRank);
-  if(!available.length){toast('请先创建一条需求');return;}
+function dailyForm(id,date=revDay(reportToday(),-1),draft={},scope='全部'){
+  const eligible=rows.filter(r=>!r.archived);
+  if(!eligible.length){toast('请先创建一条需求');return;}
+  const available=eligible.filter(r=>matchesExperimentScope(r,scope)&&(scope==='全部'||hasLinkedExperiment(r))).sort(byPoolRank);
+  const scopeField='<label class="field">实验状态<select name="entryScope">'+experimentScopes.map(v=>'<option '+(v===scope?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
+  if(!available.length){
+    openDialog(dhead('录入实验日报')+'<form id="daily-form"><div class="dbody">'+scopeField+'<p>当前状态没有可选实验。</p></div></form>');return;
+  }
   const row=available.find(r=>r.id===id)||available[0];
   const legacy=row.primaryMetric&&row.primaryMetric!=='消耗';
   const identity=legacy&&draft.metric===row.primaryMetric?row:spendSeriesRow(row);
   const existing=currentDaily(identity).find(s=>s.date===date);
   const input=(label,name,value,type='text',fixed=false,required=true)=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+(type==='number'?'step="any"':'maxlength="500"')+' '+(fixed?'readonly':'')+' '+(required?'required':'')+' value="'+esc(value)+'"></label>';
-  openDialog(dhead('录入实验日报')+'<form id="daily-form"><div class="dbody">'+(row.sid?'<p>'+esc(segmentLabel(activeSegment(row)))+'</p><input type="hidden" name="sid" value="'+esc(row.sid)+'">':'')+'<input type="hidden" name="segment" value="'+runNumber(row)+'">'+'<label class="field">关联需求<select name="demandId">'+available.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>'+
+  openDialog(dhead('录入实验日报')+'<form id="daily-form"><div class="dbody">'+scopeField+(row.sid?'<p>'+esc(segmentLabel(activeSegment(row)))+'</p><input type="hidden" name="sid" value="'+esc(row.sid)+'">':'')+'<input type="hidden" name="segment" value="'+runNumber(row)+'">'+'<label class="field">关联需求<select name="demandId">'+available.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>'+
     '<div class="formgrid">'+input('统计日（北京时间）','date',date,'date')+input('实验编号','experimentId',row.experimentId||draft.experimentId,'text',!!row.experimentId)+
     (legacy?'<label class="field">日报指标<select name="metric"><option value="消耗">主指标 · 消耗</option><option value="'+esc(row.primaryMetric)+'" '+(identity===row?'selected':'')+'>辅助指标 · '+esc(row.primaryMetric)+'</option></select></label>':input('主指标','metric','消耗','text',true))+
     input('单位','unit',identity.unit,'text',true,false)+
@@ -267,9 +280,11 @@ document.addEventListener('click',e=>{
     if(current && current.offsetParent)current.parentElement.scrollTop=Math.max(0,current.offsetTop);
   }
   if (b.dataset.experimentLink) {
-    dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';experimentScope='全部';viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;render();$('#experiment-title')?.focus();
+    dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';const target=rows.find(r=>r.id===selectedExperiment);
+    if(target&&!matchesExperimentScope(target,experimentScope))experimentScope='全部';
+    viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;render();$('#experiment-title')?.focus();
   }
-  if (b.id==='new-daily'||b.dataset.dailyAdd) dailyForm(Number(b.dataset.dailyAdd)||selectedExperiment);
+  if (b.id==='new-daily'||b.dataset.dailyAdd) dailyForm(Number(b.dataset.dailyAdd)||selectedExperiment,undefined,{},b.id==='new-daily'?experimentScope:'全部');
   if (b.id==='daily-integration') integrationDialog();
   if (b.id==='download-daily') {
     const url=URL.createObjectURL(new Blob([JSON.stringify(examplePayload(),null,2)],{type:'application/json'}));
@@ -278,10 +293,15 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   if(e.target.id==='exp-picker'){chooseExperiment(Number(e.target.value));return;}
-  if(e.target.form?.id!=='daily-form'||!['demandId','date','metric'].includes(e.target.name))return;
+  if(e.target.form?.id!=='daily-form')return;
+  if(e.target.name==='entryScope'){
+    const fields=e.target.form.elements;
+    dailyForm(Number(fields.demandId?.value),fields.date?.value||undefined,{},e.target.value);return;
+  }
+  if(!['demandId','date','metric'].includes(e.target.name))return;
   const fields=e.target.form.elements;
   if(fields.date.value)dailyForm(Number(fields.demandId.value),fields.date.value,
-    e.target.name!=='demandId'?Object.fromEntries(new FormData(e.target.form)):{});
+    e.target.name!=='demandId'?Object.fromEntries(new FormData(e.target.form)):{},fields.entryScope.value);
 });
 document.addEventListener('submit',async e=>{
   const form=e.target;
@@ -296,7 +316,7 @@ document.addEventListener('submit',async e=>{
       if(!file?.size)throw new Error('请选择非空 JSON 文件。');
       try {payload=JSON.parse(await file.text());}catch{throw new Error('文件内容不是有效的 JSON。');}
     } else {
-      const record=Object.fromEntries(fd.entries());
+      const record=Object.fromEntries(fd.entries());delete record.entryScope;
       record.demandId=Number(record.demandId);record.segment=Number(record.segment);
       for(const k of ['control','treatment']) {
         if(!String(record[k]??'').trim())throw new Error('请填写两组数值。');
@@ -343,7 +363,7 @@ async function addExampleExperiments(button){
     const existing=databaseRecords('demands'),added=exampleExperiments(existing);
     if(!added.length){toast('示例实验已存在');return;}
     await writeCollections({demands:[...existing,...added]});updateRowsFromDatabase();
-    selectedExperiment=added[0].id;viewingSegment=null;render();toast('已添加 '+added.length+' 个示例实验');
+    selectedExperiment=added[0].id;experimentScope='实验中';viewingSegment=null;render();toast('已添加 '+added.length+' 个示例实验');
   }catch(error){toast(error.message);}finally{button.disabled=false;}
 }
 

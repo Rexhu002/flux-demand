@@ -43,6 +43,7 @@ await vm.runInContext(`(async()=>{
   const edited={...rows[0],state:'已结束'};
   assert.ok(await save(rows.map(row=>row.id===edited.id?edited:row)));
   const again=await workspaceRequest();assert.equal(again.records.demands.find(r=>r.id===edited.id).state,'已结束');
+  assert.equal(glanceScope,'实验中');glanceScope='全部';
   view.nav='需求空间';render();
   assert.ok($('#results').innerHTML.includes('data-resize-column="experiment"'));
   assert.ok($('#results').innerHTML.includes('data-daily-add='));
@@ -69,6 +70,19 @@ await vm.runInContext(`(async()=>{
   assert.equal((allCards.match(/class="glance-card"/g)||[]).length,5);
   assert.equal((allCards.match(/class="glance-observation"/g)||[]).length,4);
   assert.ok(allCards.includes('4 项需求有数据 · 1 项待出数'));assert.ok(!allCards.includes('<details'));
+  rows=[demos[0],{...demos[1],state:'已结束',logs:[{at:now,text:'状态由「实验中」调整为「已结束」'}]}];
+  glanceScope='已结束';renderDemandGlance();
+  assert.ok(!$('#demand-glance').innerHTML.includes(esc(demos[0].title)));
+  assert.ok($('#demand-glance').innerHTML.includes(esc(demos[1].title)));
+  view.experiment='已结束';assert.deepEqual(overviewRows().map(r=>r.id),[demos[1].id]);
+  experimentScope='已结束';renderExperiments();assert.equal(selectedExperiment,demos[1].id);
+  const historyPeriod=workPeriod('day',testDay);
+  assert.equal(createWorkReport(historyPeriod,{records:[],demo:false},rows,'实验中').demandRows.length,2);
+  assert.equal(createWorkReport(historyPeriod,{records:[],demo:false},rows,'已结束').demandRows.length,0);
+  const week=workPeriod('week',reportToday());
+  const ending=createWorkReport(week,{records:[],demo:false},rows,'已结束');
+  assert.ok(workMarkdown(ending).includes(demos[1].title));assert.ok(!workMarkdown(ending).includes(demos[0].title));
+  experimentScope='全部';glanceScope='全部';view.experiment='';
   rows=priorRows;renderDemandGlance();
   const zero=currentExperimentReadouts({state:'已结束',collected:testDay,control:'0',treatment:'7'})[0];
   assert.ok(experimentGlanceCard(source,[zero]).includes('对照值为 0'));

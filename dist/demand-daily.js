@@ -28,20 +28,25 @@ function dailyStage(row,stage,date){
   return {stage,label,placements,lines,period};
 }
 
+function reportDemandStatus(row,date){
+  let state=row.state, archived=row.archived;
+  const later=(row.logs||[]).filter(l=>activityDayFormat.format(new Date(l.at))>date).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+  for(const log of later){
+    const change=log.text.match(/状态由「([^」]+)」调整为「[^」]+」/);
+    if(change)state=change[1];
+    if(log.text==='归档需求')archived=false;
+    if(log.text==='恢复到需求池')archived=true;
+  }
+  return {state,archived};
+}
+
 function dailyDemandRows(records,date){
   const items=[];
   for(const row of records){
     const dayOf=value=>activityDayFormat.format(new Date(value));
     const notes=(row.dailyProgress||[]).find(n=>n.date===date)||{};
     const logs=(row.logs||[]).filter(l=>dayOf(l.at)===date && !l.text.startsWith('填写需求日报 '));
-    let state=row.state, archived=row.archived;
-    const later=(row.logs||[]).filter(l=>dayOf(l.at)>date).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
-    for(const log of later){
-      const change=log.text.match(/状态由「([^」]+)」调整为「[^」]+」/);
-      if(change)state=change[1];
-      if(log.text==='归档需求')archived=false;
-      if(log.text==='恢复到需求池')archived=true;
-    }
+    const {state,archived}=reportDemandStatus(row,date);
     const stages=allSegments(row).filter(s=>(!s.start||s.start<=date)&&(!s.closed||s.closed>date));
     const hasData=stages.some(s=>s.collected===date||(s.dailyMeasurements||[]).some(d=>d.date===date)||(s.metricGroups||[]).some(g=>g.days.some(d=>d.date===date)));
     if(!notes.date&&!logs.length&&!hasData&&(archived||['已结束','暂停'].includes(state)||(row.created&&dayOf(row.created)>date)))continue;
@@ -106,6 +111,7 @@ document.addEventListener('click',e=>{
     const recent=[...(row.dailyProgress||[]).map(n=>n.date),...(row.logs||[]).filter(l=>!l.text.startsWith('填写需求日报 ')).map(l=>activityDayFormat.format(new Date(l.at)))].sort().at(-1);
     workReportView.date=b.dataset.reportDay||((row.archived||['已结束','暂停'].includes(row.state))&&recent)||reportToday();
     workReportView.mode='day';view.nav='工作报告';
+    if(!matchesExperimentScope(row,workReportView.scope,reportDemandStatus(row,workReportView.date).state)||!hasLinkedExperiment(row))workReportView.scope='全部';
     const p=currentWorkPeriod();
     generateWorkDraft(p);
     dialog.close();render();document.getElementById('daily-demand-'+row.id)?.focus();return;

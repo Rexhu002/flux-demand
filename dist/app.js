@@ -67,7 +67,7 @@ function scope(){return rows.filter(r=>view.nav==='已归档'?r.archived:!r.arch
 function overviewRows(){
   const query=view.q.trim().toLowerCase();
   return scope().filter(row=>(!query||(row.title+' AD-'+row.id).toLowerCase().includes(query)) &&
-    (!view.experiment||hasLinkedExperiment(row)) && (!view.pr||row.priority===view.pr) && (!view.engineer||(row.engineers||[]).includes(view.engineer)));
+    (!view.experiment||(hasLinkedExperiment(row)&&(view.experiment==='已关联实验'||matchesExperimentScope(row,view.experiment)))) && (!view.pr||row.priority===view.pr) && (!view.engineer||(row.engineers||[]).includes(view.engineer)));
 }
 function filtered(group=overviewRows()){
   return group.filter(row=>!view.status||row.state===view.status).sort(
@@ -135,7 +135,7 @@ if(experimentsOpen){
   renderExperiments();return;
 }
 $('#subtitle').textContent=view.nav==='需求空间'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
-$('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('实验关联',['已关联实验'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
+$('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('实验筛选',['已关联实验','实验中','已结束'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
 function boardCards(data,state){
   return data.filter(r=>r.state===state).sort((a,b)=>{
     const aRank=a.boardState===state?a.boardRank:undefined;
@@ -144,7 +144,7 @@ function boardCards(data,state){
     return b.updated.localeCompare(a.updated)||b.id-a.id;
   });
 }
-const demandFilterLabels={q:'搜索',status:'状态',pr:'优先级',engineer:'参与研发',experiment:'实验关联'};
+const demandFilterLabels={q:'搜索',status:'状态',pr:'优先级',engineer:'参与研发',experiment:'实验筛选'};
 function showDemandFilters(){
   const active=Object.keys(demandFilterLabels).filter(k=>view[k].trim());
   const bar=$('#active-filters');
