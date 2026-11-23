@@ -237,3 +237,11 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 .pulse-ranks{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px}.pulse-ranks section{padding:10px;border:1px solid var(--line);border-radius:8px}
 .pulse-ranks ol{margin:6px 0 0;padding:0;list-style:none;max-height:14rem;overflow:auto}.pulse-ranks button{display:flex;width:100%;justify-content:space-between;gap:10px;text-align:left;padding:8px 0;background:none;border:0;border-bottom:1px solid var(--line);color:inherit;font:inherit;cursor:pointer}.pulse-ranks button:hover b{text-decoration:underline}.pulse-ranks button span:last-child{text-align:right}.pulse-ranks small{display:block}.pulse-driver{margin:12px 0}
 @media(max-width:650px){.rev-pulse{padding:12px}.pulse-ranks{grid-template-columns:1fr}.pulse-kpis{gap:5px}.pulse-kpi{padding:8px}.pulse-kpi strong{font-size:16px;overflow-wrap:anywhere}}
+
+.monitor-scope,.monitor-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.monitor-scope{font-size:14px;color:#586251}.monitor-nav{border-bottom:1px solid var(--line);margin:12px 0 16px;gap:4px}
+.monitor-nav button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 12px;color:inherit;font:inherit;cursor:pointer}
+.monitor-nav button[aria-pressed=true]{border-color:#ae613c;font-weight:650}.monitor-panel{padding:16px 20px;margin:12px 0}.monitor-panel h2{margin:0;font-size:20px}.monitor-panel h3{margin:16px 0 6px;font-size:16px}
+.monitor-panel p,.monitor-evidence dd{font-size:14px;line-height:1.55;color:#586251}.monitor-scroll{max-width:100%;overflow-x:auto}.monitor-scroll table{min-width:460px}
+.monitor-scroll tbody th{font-weight:550;background:transparent}.monitor-evidence{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.monitor-evidence div{padding:12px;background:#f7f8f4;border-radius:8px}.monitor-evidence dt{font-weight:600}.monitor-evidence dd{margin:4px 0 0}
+@media(max-width:650px){.monitor-panel{padding:12px}.monitor-evidence{grid-template-columns:1fr}.monitor-nav button{padding:8px}}

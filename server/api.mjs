@@ -57,6 +57,26 @@ function identity(collection,row){
      new Date(row.date).toISOString().slice(0,10)!==row.date||typeof row.scene!=='string'||!row.scene.trim()||
      !Number.isFinite(row.revenue)||row.revenue<0||!['opportunities','filled','impressions'].every(k=>Number.isSafeInteger(row[k])&&row[k]>=0)||
      row.impressions>row.filled||row.filled>row.opportunities) invalid('经营日报字段无效');
+  const count=v=>Number.isSafeInteger(v)&&v>=0;
+  if(row.adType1!=null&&(typeof row.adType1!=='string'||!row.adType1.trim()))invalid('广告类型无效');
+  if(row.traffic!=null && !['requests','recall','effectiveClicks'].every(k=>count(row.traffic[k])))invalid('流量诊断计数无效');
+  if(row.customers!=null){
+    if(!Array.isArray(row.customers))invalid('客户标签明细无效');
+    const tags=new Set();
+    for(const c of row.customers){
+      if(!c||typeof c.tag!=='string'||!c.tag.trim()||tags.has(c.tag)||!Number.isFinite(c.revenue)||c.revenue<0||!count(c.clicks))invalid('客户标签重复或金额、点击无效');
+      if((c.activePoi!=null||c.poiScope!=null)&&(!count(c.activePoi)||c.poiScope!=='daily-tag-all-placements'))invalid('在投 POI 须使用无卡位约束的每日去重口径');
+      if(c.entities!=null){
+        if(!Array.isArray(c.entities)||!['customer','poi'].includes(c.entityType))invalid('对象明细粒度无效');
+        const ids=new Set();
+        for(const obj of c.entities){
+          if(!obj||typeof obj.id!=='string'||!obj.id.trim()||ids.has(obj.id)||!count(obj.clicks)||!Number.isFinite(obj.revenue)||obj.revenue<0)invalid('对象编号重复或点击、收入无效');
+          ids.add(obj.id);
+        }
+      }
+      tags.add(c.tag);
+    }
+  }
   return JSON.stringify([row.date,row.scene]);
 }
 async function getWorkspace(db){

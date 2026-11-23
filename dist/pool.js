@@ -85,7 +85,7 @@ function experimentGlanceCard(row,r){
 
 function renderDemandGlance(){
   const panel=$('#demand-glance');
-  panel.hidden=view.nav!=='需求工作台';
+  panel.hidden=view.nav!=='需求空间';
   if(panel.hidden)return;
   const active=rows.filter(r=>!r.archived),linked=active.filter(hasLinkedExperiment);
   const available=linked.flatMap(row=>currentExperimentReadouts(row).map(readout=>({row,readout})));

@@ -23,7 +23,7 @@ await vm.runInContext(`(async()=>{
   const edited={...rows[0],state:'已结束'};
   assert.ok(await save(rows.map(row=>row.id===edited.id?edited:row)));
   const again=await workspaceRequest();assert.equal(again.records.demands.find(r=>r.id===edited.id).state,'已结束');
-  view.nav='需求工作台';render();
+  view.nav='需求空间';render();
   assert.ok($('#results').innerHTML.includes('data-resize-column="experiment"'));
   assert.ok($('#results').innerHTML.includes('data-daily-add='));
   view.experiment='已关联实验';draw();
@@ -98,6 +98,36 @@ await vm.runInContext(`(async()=>{
   revenueView.period=7;render();
   assert.equal(analysisInput.prior.end,revDay(analysisInput.current.end,-7));
   assert.equal(analysisInput.current.days.length,7);
+  const demo=demoRevenue('2026-11-20');
+  const details=demo.filter(r=>r.adType1==='详情页');
+  const cur=businessRange(details,'2026-11-20',1),baseWin=businessRange(details,'2026-11-13',1),cov2=assessRevenueCoverage(cur,baseWin,'');
+  assert.ok(trafficDiagnosis(cur,baseWin,cov2).includes('五因子乘积已还原'));
+  assert.ok(trafficDiagnosis(present,previous,cov).includes('五因子闭合待核验'));
+  const a=customerObjects(baseWin,'餐饮'),b=customerObjects(cur,'餐饮');
+  const mean=x=>[...x.objects.values()].reduce((s,r)=>s+r.revenue,0)/x.clicks;
+  const dec=acpDecomposition(baseWin,cur,'餐饮');
+  assert.ok(Math.abs(Object.values(dec).reduce((s,n)=>s+n,0)-(mean(b)-mean(a)))<1e-9);
+  const anomaly=businessRange([{...obs[2],impressions:0}],'2026-11-16',1);
+  assert.ok(evidencePanel(anomaly,base,assessRevenueCoverage(anomaly,base,'甲')).includes('剔除异常行后'));
+  const pmap=new Map([[JSON.stringify(['2026-11-20','餐饮']),new Set([959])]]);
+  const supply=customerPeriod(cur,'餐饮',pmap);
+  assert.equal(supply.poiDays,959);
+  pmap.get(JSON.stringify(['2026-11-20','餐饮'])).add(960);
+  assert.equal(customerPeriod(cur,'餐饮',pmap).arpu,null);
+  assert.ok(customerDiagnosis(cur,baseWin,cov2,demo).includes('持续对象结构'));
+  assert.ok(evidencePanel(cur,baseWin,cov2).includes('1 个标签具备可闭合'));
+  await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:demo.slice(-6)});
+  revenueView.period=1;revenueView.baseline='2026-11-19';render();
+  assert.equal(revenueView.adType,'详情页');assert.equal(analysisInput.current.sceneDays.length,2);
+  assert.equal(analysisInput.prior.end,'2026-11-19');assert.notEqual(analysisInput.current.sceneDays[0].traffic,null);
+  for(const [panel,title] of [['traffic','流量漏斗'],['customers','客户供给'],['evidence','证据与缺口'],['trend','分场景收入']]){
+    revenueView.panel=panel;render();assert.ok($('#revenue-monitor').innerHTML.includes(title));
+  }
+  const bad={...demo.at(-1),customers:[{tag:'餐饮',revenue:10,clicks:1,activePoi:5}]};
+  await assert.rejects(()=>importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[bad]}),/在投 POI/);
+  view.nav='需求空间';render();assert.equal($('#demand-glance').hidden,false);
+  assert.ok($('#mainnav').innerHTML.includes('需求空间'));assert.ok(!$('#mainnav').innerHTML.includes('需求工作'+'台'));
+
 
 })()`,ctx);
 db.close();console.log('PASS app startup, database migration, demand editing, Gantt, toolbox and revenue import');

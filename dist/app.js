@@ -58,7 +58,7 @@ function dayAt(n){let d=new Date();d.setDate(d.getDate()+n);return d}
 function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:initialStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+initialStates[s]}]}})}
 let rows=[];
 
-const view={nav:window.location?.hash==='#demands'?'需求工作台':'经营监控',q:'',status:'',pr:'',engineer:'',experiment:'',page:1,layout:'list',order:'rank'},per=8;
+const view={nav:window.location?.hash==='#demands'?'需求空间':'经营监控',q:'',status:'',pr:'',engineer:'',experiment:'',page:1,layout:'list',order:'rank'},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tint(colors){return 'background:'+colors[0]+';color:'+colors[1]}
 function pill(v,arr,colors,isPr=false){return '<span class="'+(isPr?'priority':'status')+'" style="'+tint(colors[arr.indexOf(v)]||colors[0])+'">'+(isPr?icon('flag'):'<i></i>')+esc(v)+'</span>'}
@@ -95,7 +95,7 @@ function demandCards(group){
       '<span class="demand-track" aria-hidden="true"><i style="width:'+share+'%"></i></span></button>';
   }).join('');
 }
-function render(){$('#mainnav').innerHTML=['经营监控','需求工作台','实验数据','工作报告','常用工具箱','我的需求','已归档'].map((n,i)=>navbtn(n,icon(['bid','grid','chart','docs','layers','user','archive'][i]))).join('');$('#catnav').innerHTML=cats.map((n,i)=>navbtn(n,'<i class="catdot" style="background:'+catColors[i][3]+'"></i>')).join('');
+function render(){$('#mainnav').innerHTML=['经营监控','需求空间','实验数据','工作报告','常用工具箱','我的需求','已归档'].map((n,i)=>navbtn(n,icon(['bid','grid','chart','docs','layers','user','archive'][i]))).join('');$('#catnav').innerHTML=cats.map((n,i)=>navbtn(n,'<i class="catdot" style="background:'+catColors[i][3]+'"></i>')).join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 renderDemandGlance();
 const experimentsOpen=view.nav==='实验数据';
@@ -118,14 +118,14 @@ if(reportsOpen){
   renderWorkReports();return;
 }
 if(revenueOpen){
-  $('#subtitle').textContent='按统计日查看广告收入、流量供给和变现效率。';
+  $('#subtitle').textContent='定位收入涨跌来源，核对流量与客户供给的变化。';
   renderRevenue();return;
 }
 if(experimentsOpen){
   $('#subtitle').textContent='按实验追踪主指标、对照组表现和每日观测。';
   renderExperiments();return;
 }
-$('#subtitle').textContent=view.nav==='需求工作台'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
+$('#subtitle').textContent=view.nav==='需求空间'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
 $('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('实验关联',['已关联实验'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
 function boardCards(data,state){
   return data.filter(r=>r.state===state).sort((a,b)=>{
@@ -278,7 +278,7 @@ document.addEventListener('submit', async event => {
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!await save(next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {
-    view.nav='需求工作台';view.q=view.pr=view.status=view.engineer=view.experiment='';view.page=1;
+    view.nav='需求空间';view.q=view.pr=view.status=view.engineer=view.experiment='';view.page=1;
   }
   if (previous && previous.state!==next.state && changes.length===1) refreshDemandState(next.id);
   else render();
@@ -305,7 +305,7 @@ $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});
 
 window.addEventListener('hashchange',()=>{
-  if(window.location.hash==='#demands' && view.nav!=='需求工作台'){
-    view.nav='需求工作台';render();
+  if(window.location.hash==='#demands' && view.nav!=='需求空间'){
+    view.nav='需求空间';render();
   }
 });
