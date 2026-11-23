@@ -6,7 +6,7 @@ function buildAnalysisInput(key, scene, periodDays, demo, current, prior) {
     value:range.days?range.total[key]:null,
     totals:range.days?range.total:null,
     days:range.daily.map(p=>({date:p.date,totals:p.total})),
-    sceneDays:range.selected.map(r=>({...r}))
+    sceneDays:range.selected.map(({opportunities,filled,...record})=>record)
   });
   return {
     schemaVersion:1, metric:{key,label:businessMetrics[key].label,unit:businessMetrics[key].unit},
@@ -33,7 +33,7 @@ function comparisonText(input) {
   if(current.coveredDays!==periodDays || prior.coveredDays!==periodDays)
     return '当期覆盖 '+current.coveredDays+' / '+periodDays+' 天，上期覆盖 '+prior.coveredDays+' / '+periodDays+' 天。补齐日报后可比较两个周期。';
   if(current.value==null||prior.value==null)return '指标分母为零，当前周期无法计算有效对比。';
-  if(metric.key!=='fillRate' && prior.value===0)return '上期基数为零。当期为 '+displayBusiness(metric.key,current.value)+' '+metric.unit+'。';
+  if(prior.value===0)return '上期基数为零。当期为 '+displayBusiness(metric.key,current.value)+' '+metric.unit+'。';
   return metric.label+' '+compareBusiness(metric.key,current.value,prior.value,true)+'。';
 }
 

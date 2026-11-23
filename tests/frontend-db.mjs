@@ -71,6 +71,13 @@ await vm.runInContext(`(async()=>{
   await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[record]});
   assert.equal(revenueSource().records[0].revenue,137);
   assert.equal(revenueSource().demo,false);
+  assert.deepEqual(Object.keys(businessMetrics),['revenue','impressions','ecpm']);
+  assert.ok(!Object.hasOwn(revenueSource().records[0],'filled'));
+  const fresh={date:'2026-11-20',scene:'直播',revenue:150,impressions:50};
+  await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[fresh]});
+  assert.equal(totals(revenueSource().records).ecpm,3000);
+  assert.equal(diagnosisDetail({diagnosis:{key:'fillRate'}}),'');
+  assert.ok(!Object.hasOwn(revenueExample().records[0],'opportunities'));
   const observation=(date,scene,revenue,impressions)=>({date,scene,revenue,impressions,opportunities:2000,filled:1500});
   const obs=[observation('2026-11-09','甲',100,500),observation('2026-11-09','乙',10,100),
     observation('2026-11-16','甲',60,400),observation('2026-11-16','乙',70,200)];
@@ -121,7 +128,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(revenueView.adType,'详情页');assert.equal(analysisInput.current.sceneDays.length,2);
   assert.equal(analysisInput.prior.end,'2026-11-19');assert.notEqual(analysisInput.current.sceneDays[0].traffic,null);
   for(const [panel,title] of [['traffic','流量漏斗'],['customers','客户供给'],['evidence','证据与缺口'],['trend','分场景收入']]){
-    revenueView.panel=panel;render();assert.ok($('#revenue-monitor').innerHTML.includes(title));
+    revenueView.panel=panel;render();assert.ok($('#revenue-monitor').innerHTML.includes(title));assert.ok(!/填充|可售机会/.test($('#revenue-monitor').innerHTML));
   }
   const pairRows=(date,values)=>values.map(([scene,revenue])=>({date,scene,revenue,impressions:100,filled:100,opportunities:100}));
   const filterData=[...pairRows('2026-11-19',[['甲',200],['乙',50],['丙',100]]),...pairRows('2026-11-20',[['甲',120],['乙',30],['丙',110]])];

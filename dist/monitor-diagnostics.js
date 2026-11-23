@@ -33,11 +33,6 @@ function trafficDiagnosis(current,prior,coverage){
     return [label,fmt(x,okA),fmt(y,okB),coverage.complete&&x!=null&&y!=null?groupNumber((y-x)*(pct?100:1),pct?' pp':'',true):'—',groupNumber(part,'',true)];
   });
   return '<section class="pool monitor-panel"><h2>流量漏斗</h2><p>数量取日均；点击与 ACP 统一使用计费有效点击。</p>'+monitorTable(['节点','基期日均','本期日均'],quantities)+
-    '<details><summary>经营日报的可售机会与填充</summary>'+monitorTable(['指标','基期','本期'],[
-      ['日均可售机会',amount(prior.total.opportunities/prior.daily.length,okA),amount(current.total.opportunities/current.daily.length,okB)],
-      ['日均成功填充',amount(prior.total.filled/prior.daily.length,okA),amount(current.total.filled/current.daily.length,okB)],
-      ['填充率',okA?groupNumber(prior.total.fillRate,'%'):'—',okB?groupNumber(current.total.fillRate,'%'):'—']
-    ])+'</details>'+
     '<h3>收入因子拆解</h3><p>'+ (reconciled?'五因子乘积已还原两期日均收入。':'五因子闭合待核验。')+(canSplit?' 下表按对数变化拆分日均收入差额。':' 零值、收入持平或数据不齐时仅列原始变化。')+' 页面 PV 未取得，暂从商业请求开始。</p>'+
     monitorTable(['因子','基期','本期','差值','贡献（元/日）'],factors)+'</section>';
 }

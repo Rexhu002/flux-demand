@@ -13,11 +13,8 @@ function resetMonitorFilters(panel){
 }
 const businessMetrics={
   revenue:{label:'广告收入',unit:'元',icon:'bid'},
-  opportunities:{label:'可售机会',unit:'次',icon:'layers'},
   impressions:{label:'广告展示',unit:'次',icon:'chart'},
-  fillRate:{label:'填充率',unit:'%',icon:'target'},
-  ecpm:{label:'展示 eCPM',unit:'元',icon:'sliders'},
-  opportunityRevenue:{label:'每千次可售机会收入',unit:'元',icon:'bid'}
+  ecpm:{label:'展示 eCPM',unit:'元',icon:'sliders'}
 };
 function revDay(date,offset) {
   const value=new Date(date+'T00:00:00Z');
@@ -30,15 +27,15 @@ function demoRevenue(end) {
   for(let i=0;i<60;i++) {
     for(const [j,scene] of scenes.entries()){
       const wave=Math.sin(i*0.65+j)*0.09+Math.cos(i*0.26)*0.05;
-      const opportunities=Math.round([950000,410000,195000][j]*(1+i/260+wave));
-      const filled=Math.round(opportunities*([.92,.87,.95][j]+wave/8));
-      const impressions=Math.round(filled*[.93,.90,.97][j]);
+      const requests=Math.round([950000,410000,195000][j]*(1+i/260+wave));
+      const recall=Math.round(requests*([.92,.87,.95][j]+wave/8));
+      const impressions=Math.round(recall*[.93,.90,.97][j]);
       const revenue=Math.round(impressions/1000*[23,31,47][j]*(1+wave)*100)/100;
       const clicks=Math.round(impressions*(0.012+j/500+wave/100));
       const first=Math.round(revenue*(0.55+wave)*100)/100,firstClicks=Math.round(clicks*0.60);
       const partClicks=Math.round(firstClicks*(0.4+wave)),partRevenue=Math.round(first*(0.35+wave)*100)/100;
-      result.push({date:revDay(end,i-59),scene,adType1:j<2?'详情页':'激励视频',opportunities,filled,impressions,revenue,
-        traffic:{requests:opportunities,recall:filled,effectiveClicks:clicks},
+      result.push({date:revDay(end,i-59),scene,adType1:j<2?'详情页':'激励视频',impressions,revenue,
+        traffic:{requests,recall,effectiveClicks:clicks},
         customers:[{tag:'餐饮',revenue:first,clicks:firstClicks,entityType:'customer',entities:[
           {id:'示例客户甲',clicks:partClicks,revenue:partRevenue},{id:'示例客户乙',clicks:firstClicks-partClicks,revenue:Math.round((first-partRevenue)*100)/100}],activePoi:900+i,poiScope:'daily-tag-all-placements'},
           {tag:'休闲',revenue:Math.round((revenue-first)*100)/100,clicks:clicks-firstClicks,activePoi:620+i,poiScope:'daily-tag-all-placements'}]});
@@ -55,9 +52,9 @@ function validateRevenue(payload) {
     const fail=reason=>{throw new Error('第 '+(i+1)+' 条：'+reason)};
     if(!r || typeof r.scene!=='string'||!r.scene.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||
       !Number.isFinite(Date.parse(r.date+'T00:00:00Z'))||revDay(r.date,0)!==r.date)fail('请填写有效统计日和广告场景。');
-    for (const key of ['opportunities','filled','impressions']) if(!Number.isSafeInteger(r[key])||r[key]<0)fail('流量计数须为非负整数。');
-    if(!Number.isFinite(r.revenue)||r.revenue<0||r.impressions>r.filled||r.filled>r.opportunities)fail('请检查收入金额和机会、填充、展示的漏斗顺序。');
-    const out={date:r.date,scene:r.scene.trim(),revenue:r.revenue,opportunities:r.opportunities,filled:r.filled,impressions:r.impressions};
+    if(!Number.isSafeInteger(r.impressions)||r.impressions<0)fail('展示次数须为非负整数。');
+    if(!Number.isFinite(r.revenue)||r.revenue<0)fail('收入金额须为非负数。');
+    const out={date:r.date,scene:r.scene.trim(),revenue:r.revenue,impressions:r.impressions};
     for(const key of ['adType1','traffic','customers'])if(r[key]!=null)out[key]=r[key];
     const key=reportKey(out);
     if(seen.has(key))fail('同一统计日和场景在文件中重复。');seen.add(key);return out;
@@ -77,23 +74,21 @@ async function importRevenue(payload) {
   revenueView.scene='';revenueView.end='';revenueView.adType=null;revenueView.baseline='';return batch.length;
 }
 function totals(records) {
-  const sum={revenue:0,opportunities:0,filled:0,impressions:0};
-  for(const r of records) for(const key of ['revenue','opportunities','filled','impressions']) sum[key]+=r[key];
-  sum.fillRate=sum.opportunities?sum.filled/sum.opportunities*100:null;
+  const sum={revenue:0,impressions:0};
+  for(const r of records){sum.revenue+=r.revenue;sum.impressions+=r.impressions;}
   sum.ecpm=sum.impressions?sum.revenue/sum.impressions*1000:null;
-  sum.opportunityRevenue=sum.opportunities?sum.revenue/sum.opportunities*1000:null;
   return sum;
 }
 function displayBusiness(key,n,compact=false) {
   if(n==null)return '—';
   if(compact && n>=100000)return (n/10000).toLocaleString('zh-CN',{maximumFractionDigits:1})+'万';
-  return n.toLocaleString('zh-CN',{maximumFractionDigits:['ecpm','revenue','opportunityRevenue'].includes(key)?2:key==='fillRate'?1:0});
+  return n.toLocaleString('zh-CN',{maximumFractionDigits:key==='ecpm'||key==='revenue'?2:0});
 }
 function compareBusiness(key,value,prior,covered) {
   if(!covered||value==null||prior==null)return '上期数据不足';
-  if(key!=='fillRate' && !prior)return '上期基数为零';
-  const diff=key==='fillRate'?value-prior:(value-prior)/prior*100;
-  return '较上期 '+(diff>0?'+':'')+diff.toFixed(1)+(key==='fillRate'?' 个百分点':'%');
+  if(!prior)return '上期基数为零';
+  const diff=(value-prior)/prior*100;
+  return '较上期 '+(diff>0?'+':'')+diff.toFixed(1)+'%';
 }
 function businessRange(records,end,span){
   const start=revDay(end,1-span);
@@ -158,7 +153,7 @@ function latestDiagnosis(d) {
 
 function diagnosisDetail(row) {
   const d=row.diagnosis;
-  if(!d)return '';
+  if(!d||!Object.hasOwn(businessMetrics,d.key))return '';
   const latest=latestDiagnosis(d);
   let live;
   if(latest.reason)live='<p>'+latest.reason+'</p>';
@@ -274,14 +269,14 @@ function renderRevenue() {
   const key=revenueView.metric, metric=businessMetrics[key], hasData=current.days>0;
   analysisInput=buildAnalysisInput(key,revenueView.scene,span,demo,current,prior);
   analysisInput.coverage=coverage;analysisInput.adType1=revenueView.adType||null;
-  const stats=Object.entries(businessMetrics).filter(([id])=>id!=='opportunityRevenue').map(([id,m])=>{
+  const stats=Object.entries(businessMetrics).map(([id,m])=>{
     const value=hasData?current.total[id]:null;
     return '<button class="rev-stat '+(id===key?'selected':'')+'" data-rev-metric="'+id+'" aria-pressed="'+(id===key)+'"><span>'+icon(m.icon)+m.label+'</span><strong>'+displayBusiness(id,value,true)+'</strong><small>'+m.unit+'</small><em>'+(complete?compareBusiness(id,value,prior.total[id],true):'场景覆盖不足')+'</em></button>';
   }).join('');
   const grouped=new Map();
   for(const r of current.selected){if(!grouped.has(r.scene))grouped.set(r.scene,[]);grouped.get(r.scene).push(r);}
   const breakdown=[...grouped].map(([scene,data])=>({scene,...totals(data)})).sort((a,b)=>b.revenue-a.revenue);
-  const rows=breakdown.map(r=>'<tr><td><button class="scene-link" data-drill-scene="'+esc(r.scene)+'" aria-label="查看'+esc(r.scene)+'的经营趋势">'+esc(r.scene)+icon('right')+'</button></td><td>¥'+displayBusiness('revenue',r.revenue)+'</td><td>'+ (current.total.revenue?(r.revenue/current.total.revenue*100).toFixed(1)+'%':'—')+'</td><td>'+displayBusiness('impressions',r.impressions)+'</td><td>'+displayBusiness('fillRate',r.fillRate)+(r.fillRate==null?'':'%')+'</td><td>'+displayBusiness('ecpm',r.ecpm)+'</td></tr>').join('');
+  const rows=breakdown.map(r=>'<tr><td><button class="scene-link" data-drill-scene="'+esc(r.scene)+'" aria-label="查看'+esc(r.scene)+'的经营趋势">'+esc(r.scene)+icon('right')+'</button></td><td>¥'+displayBusiness('revenue',r.revenue)+'</td><td>'+ (current.total.revenue?(r.revenue/current.total.revenue*100).toFixed(1)+'%':'—')+'</td><td>'+displayBusiness('impressions',r.impressions)+'</td><td>'+displayBusiness('ecpm',r.ecpm)+'</td></tr>').join('');
   $('#revenue-monitor').classList.toggle('expanded',revenueView.expanded);
   const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<div class="rev-toolbar"><div class="rev-source"><b>'+(demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
     '<div class="seg">'+[1,7,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
@@ -296,23 +291,23 @@ function renderRevenue() {
   else if(revenueView.panel==='customers')content=customerDiagnosis(current,prior,coverage,records);
   else if(revenueView.panel==='evidence')content=evidencePanel(current,prior,coverage)+'<button class="outline" id="analyze-metric" '+(hasData?'':'disabled')+'>查看指标诊断</button>';
   else content='<div class="rev-stats">'+stats+'</div><section class="pool rev-trend monitor-panel"><div class="rev-heading"><h2 id="trend-title" tabindex="-1">'+(revenueView.scene?esc(revenueView.scene)+' · ':'')+metric.label+'趋势</h2><button class="outline" id="analyze-metric" '+(hasData?'':'disabled')+'>诊断分析</button></div>'+revenueChart(current.daily,key)+
-    '<p class="rev-caption">已覆盖 '+current.days+' / '+span+' 个统计日 · 北京时间</p><button class="outline" data-rev-metric="opportunityRevenue">每千次可售机会收入</button></section>'+
+    '<p class="rev-caption">已覆盖 '+current.days+' / '+span+' 个统计日 · 北京时间</p></section>'+
     '<section class="pool rev-breakdown"><div class="rev-heading"><h2>分场景收入</h2><span>人民币 CNY</span></div>'+
-    (rows?'<div class="tablewrap"><table><thead><tr><th>广告场景</th><th>广告收入</th><th>收入占比</th><th>展示量</th><th>填充率</th><th>展示 eCPM</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="rev-empty">该时段暂无日报。</p>')+
-    '<details class="rev-defs"><summary>指标口径</summary><p>填充率 = 成功填充数 ÷ 可售机会数。展示 eCPM = 广告收入 ÷ 展示量 × 1,000。单日与上周同星期对比，7 天和 30 天与前一等长周期对比。缺失日期在趋势图上留空。</p></details></section>';
+    (rows?'<div class="tablewrap"><table><thead><tr><th>广告场景</th><th>广告收入</th><th>收入占比</th><th>展示量</th><th>展示 eCPM</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="rev-empty">该时段暂无日报。</p>')+
+    '<details class="rev-defs"><summary>指标口径</summary><p>展示 eCPM = 广告收入 ÷ 展示量 × 1,000。单日与上周同星期对比，7 天和 30 天与前一等长周期对比。缺失日期在趋势图上留空。</p></details></section>';
   monitor.innerHTML=controls+content;
 }
 
 function revenueExample(){
   return {schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[
-    {date:revDay(reportToday(),-1),scene:'周边推荐卡',adType1:'详情页',revenue:2400,opportunities:120000,filled:108000,impressions:100000,
+    {date:revDay(reportToday(),-1),scene:'周边推荐卡',adType1:'详情页',revenue:2400,impressions:100000,
       traffic:{requests:118000,recall:105000,effectiveClicks:1200},
       customers:[{tag:'餐饮',revenue:1500,clicks:800,activePoi:300,poiScope:'daily-tag-all-placements'}]}
   ]};
 }
 function revenueImportDialog() {
   openDialog(dhead('导入经营日报')+'<div class="dbody"><p>按统计日和广告场景提交汇总数据。首次导入后，大屏会切换到你的业务数据。再次导入相同日期和场景时更新该条记录。</p>'+
-    '<pre class="exp-json">'+esc(JSON.stringify(revenueExample(),null,2))+'</pre><p>revenue 为广告收入（人民币元）；opportunities、filled、impressions 分别为可售机会、成功填充和展示次数。每次机会最多对应一次展示。</p><p>可选字段：adType1 为广告类型，traffic 为同源商业请求、召回 EPV 和计费有效点击。customers 按客户 showtag 提供客户侧收入与有效点击。activePoi 仅填同日期、同标签、无卡位约束的每日去重在投 POI，并注明模板中的 poiScope。可选 entityType（customer 或 poi）和 entities 数组，每个对象含 id、clicks、revenue。缺失字段可省略。不同卡位使用不同的 scene 名称。同一日期和场景按整条记录更新。</p>'+
+    '<pre class="exp-json">'+esc(JSON.stringify(revenueExample(),null,2))+'</pre><p>revenue 为广告收入（人民币元）；impressions 为广告展示次数。</p><p>可选字段：adType1 为广告类型，traffic 为同源商业请求、召回 EPV 和计费有效点击。customers 按客户 showtag 提供客户侧收入与有效点击。activePoi 仅填同日期、同标签、无卡位约束的每日去重在投 POI，并注明模板中的 poiScope。可选 entityType（customer 或 poi）和 entities 数组，每个对象含 id、clicks、revenue。缺失字段可省略。不同卡位使用不同的 scene 名称。同一日期和场景按整条记录更新。</p>'+
     '<form id="rev-upload"><label class="field">经营日报 JSON<input type="file" name="file" accept=".json,application/json" required></label><p class="exp-error" role="alert"></p>'+
     '<div class="exp-actions"><button type="button" class="outline" id="rev-template">下载模板</button><button type="submit" class="primary">导入日报</button></div></form></div>');
 }
@@ -350,7 +345,7 @@ document.addEventListener('click',event=>{
   if(b.id==='analyze-metric' && analysisInput?.current.coveredDays)showMetricAnalysis(analysisInput);
   if(b.dataset.openMonitor){
     const d=rows.find(r=>r.id===Number(b.dataset.openMonitor))?.diagnosis;
-    if(d){dialog.close();Object.assign(revenueView,{scene:d.scene,adType:'',baseline:'',panel:'trend',period:d.span,metric:d.key,end:'',expanded:false});view.nav='经营监控';render();}
+    if(d&&Object.hasOwn(businessMetrics,d.key)){dialog.close();Object.assign(revenueView,{scene:d.scene,adType:'',baseline:'',panel:'trend',period:d.span,metric:d.key,end:'',expanded:false});view.nav='经营监控';render();}
   }
   if(b.id==='rev-import')revenueImportDialog();
   if(b.id==='rev-expand')setRevenueExpanded(!revenueView.expanded);

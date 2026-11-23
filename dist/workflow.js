@@ -68,7 +68,7 @@ function workflowForm(r, focusResults) {
     flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div></fieldset>'+
     '<details class="exp-section" '+(focusResults?'open':'')+'><summary>实验与数据回收</summary><div class="exp-fields">'+
     flowField(r,'experimentId','text','例如：EXP-1024')+'<div class="formgrid">'+
-    flowField(r,'launchDate','date')+flowField(r,'expStart','date')+flowField(r,'expEnd','date')+flowField(r,'primaryMetric','text','例如：每千次可售机会收入')+
+    flowField(r,'launchDate','date')+flowField(r,'expStart','date')+flowField(r,'expEnd','date')+flowField(r,'primaryMetric','text','例如：展示 eCPM')+
     flowField(r,'unit','text','例如：元、%、次')+flowField(r,'control','number')+flowField(r,'treatment','number')+'</div>'+
     flowField(r,'guardrail','text','例如：次日留存变化')+flowField(r,'collected','date')+
     flowField(r,'source','text','报表链接或数据表名称')+flowField(r,'conclusion','textarea','记录实验发现和下一步决策')+'</div></details>';

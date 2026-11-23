@@ -55,8 +55,7 @@ function identity(collection,row){
   }
   if(typeof row.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||!Number.isFinite(Date.parse(row.date))||
      new Date(row.date).toISOString().slice(0,10)!==row.date||typeof row.scene!=='string'||!row.scene.trim()||
-     !Number.isFinite(row.revenue)||row.revenue<0||!['opportunities','filled','impressions'].every(k=>Number.isSafeInteger(row[k])&&row[k]>=0)||
-     row.impressions>row.filled||row.filled>row.opportunities) invalid('经营日报字段无效');
+     !Number.isFinite(row.revenue)||row.revenue<0||!Number.isSafeInteger(row.impressions)||row.impressions<0) invalid('经营日报字段无效');
   const count=v=>Number.isSafeInteger(v)&&v>=0;
   if(row.adType1!=null&&(typeof row.adType1!=='string'||!row.adType1.trim()))invalid('广告类型无效');
   if(row.traffic!=null && !['requests','recall','effectiveClicks'].every(k=>count(row.traffic[k])))invalid('流量诊断计数无效');

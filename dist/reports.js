@@ -85,8 +85,8 @@ function createWorkReport(period,source,records) {
   const businessLines=[scope];
   if(business.days){
     const t=business.total;
-    businessLines.push('广告收入 '+displayBusiness('revenue',t.revenue)+' 元，来自 '+displayBusiness('impressions',t.impressions)+' 次展示和 '+displayBusiness('opportunities',t.opportunities)+' 次可售机会。');
-    businessLines.push('填充率 '+(t.fillRate==null?'—':displayBusiness('fillRate',t.fillRate)+'%')+'；展示 eCPM '+(t.ecpm==null?'—':displayBusiness('ecpm',t.ecpm)+' 元')+'。');
+    businessLines.push('广告收入 '+displayBusiness('revenue',t.revenue)+' 元，来自 '+displayBusiness('impressions',t.impressions)+' 次展示。');
+    businessLines.push('展示 eCPM '+(t.ecpm==null?'—':displayBusiness('ecpm',t.ecpm)+' 元')+'。');
     if(business.days===period.days&&prior.days===period.days){
       businessLines.push('收入对比 '+prior.start+' 至 '+prior.end+'：'+compareBusiness('revenue',t.revenue,prior.total.revenue,true)+'。');
     }else{

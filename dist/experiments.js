@@ -198,7 +198,7 @@ function dailyForm(id, date=revDay(reportToday(),-1), draft={}) {
 function examplePayload() {
   const row=rows.find(r=>r.id===selectedExperiment)||rows.find(r=>!r.archived);
   return {schemaVersion:1,timezone:dailyTimezone,records:[{demandId:row?.id??1001,...(row?.sid?{sid:row.sid,segment:runNumber(row)}:{}),experimentId:row?.experimentId||'EXP-001',
-    date:revDay(reportToday(),-1),metric:row?.primaryMetric||'每千次可售机会收入',unit:row?.unit??'元',control:10,treatment:10.5,source:'外部实验平台'}]};
+    date:revDay(reportToday(),-1),metric:row?.primaryMetric||'展示 eCPM',unit:row?.unit??'元',control:10,treatment:10.5,source:'外部实验平台'}]};
 }
 function integrationDialog() {
   openDialog(dhead('日级数据接入')+'<div class="dbody"><h3>导入平台日报</h3><p>上传符合以下格式的 JSON 文件。统计日按北京时间计算，来源填写平台或报表名称。可在一个文件中提交多个实验和日期。</p>'+
