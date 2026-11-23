@@ -29,6 +29,7 @@ window.FlowdeskDiagnostics=Object.freeze({
 
 function comparisonText(input) {
   const {metric,current,prior,periodDays}=input;
+  if(input.coverage && !input.coverage.complete)return '逐日场景覆盖不足，请先核对缺失日期与场景。';
   if(current.coveredDays!==periodDays || prior.coveredDays!==periodDays)
     return '当期覆盖 '+current.coveredDays+' / '+periodDays+' 天，上期覆盖 '+prior.coveredDays+' / '+periodDays+' 天。补齐日报后可比较两个周期。';
   if(current.value==null||prior.value==null)return '指标分母为零，当前周期无法计算有效对比。';
@@ -45,7 +46,7 @@ function analysisEvidence(input) {
     '<h3>周期对比</h3><p>'+comparisonText(input)+'</p><div class="detailgrid diagnumbers"><div><small>当期 · '+current.start+' 至 '+current.end+'</small><b>'+val(metric.key,current.value,metric.unit)+'</b></div>'+
     '<div><small>上期 · '+prior.start+' 至 '+prior.end+'</small><b>'+val(metric.key,prior.value,metric.unit)+'</b></div></div>'+
     '<h3>变现指标拆解</h3><div class="analysis-table"><table><thead><tr><th>指标</th><th>当期</th><th>上期</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
-    '<section id="skill-analysis" aria-live="polite"><h3>Skill 分析</h3><p class="muted">'+(analyzeWithSkill?'正在分析所选数据…':'待接入诊断 skill。上方对比按经营日报计算。')+'</p></section></div>';
+    revenueDrivers(input)+'<section id="skill-analysis" aria-live="polite"><h3>Skill 分析</h3><p class="muted">'+(analyzeWithSkill?'正在分析所选数据…':'待接入诊断 skill。上方对比按经营日报计算。')+'</p></section></div>';
 }
 
 async function showMetricAnalysis(input) {

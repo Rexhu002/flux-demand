@@ -71,5 +71,33 @@ await vm.runInContext(`(async()=>{
   await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[record]});
   assert.equal(revenueSource().records[0].revenue,137);
   assert.equal(revenueSource().demo,false);
+  const observation=(date,scene,revenue,impressions)=>({date,scene,revenue,impressions,opportunities:2000,filled:1500});
+  const obs=[observation('2026-11-09','甲',100,500),observation('2026-11-09','乙',10,100),
+    observation('2026-11-16','甲',60,400),observation('2026-11-16','乙',70,200)];
+  const previous=businessRange(obs,'2026-11-09',1),present=businessRange(obs,'2026-11-16',1);
+  const cov=assessRevenueCoverage(present,previous,'');
+  assert.ok(cov.complete);
+  assert.deepEqual(sceneRevenueChanges(present,previous,cov).map(x=>x.diff),[60,-40]);
+  assert.ok(revenuePulse(present,previous,cov).includes('data-pulse-scene="甲"'));
+  const partial=businessRange(obs.filter(x=>x!==obs[2]),'2026-11-16',1);
+  const gaps=assessRevenueCoverage(partial,previous,'');
+  assert.equal(partial.days,1);assert.equal(gaps.current.full,0);
+  assert.deepEqual(gaps.current.missing[0].scenes,['甲']);
+  assert.deepEqual(sceneRevenueChanges(partial,previous,gaps).map(x=>x.scene),['乙']);
+  const zeros=businessRange([observation('2026-11-16','甲',0,0)],'2026-11-16',1);
+  const base=businessRange(obs.filter(x=>x.scene==='甲'),'2026-11-09',1);
+  const zeroCov=assessRevenueCoverage(zeros,base,'甲');assert.ok(zeroCov.complete);
+  assert.equal(sceneRevenueChanges(zeros,base,zeroCov)[0].diff,-100);
+  const diag=buildAnalysisInput('revenue','甲',1,false,zeros,base);diag.coverage=zeroCov;
+  assert.ok(revenueDrivers(diag).includes('无法做对数拆解'));
+  const normal=buildAnalysisInput('revenue','',1,false,present,previous);normal.coverage=cov;
+  assert.ok(revenueDrivers(normal).includes('合计 20 元/日'));
+  view.nav='经营监控';render();
+  assert.equal(analysisInput.prior.end,revDay(analysisInput.current.end,-7));
+  assert.ok($('#revenue-monitor').innerHTML.includes('收入异动'));
+  revenueView.period=7;render();
+  assert.equal(analysisInput.prior.end,revDay(analysisInput.current.end,-7));
+  assert.equal(analysisInput.current.days.length,7);
+
 })()`,ctx);
 db.close();console.log('PASS app startup, database migration, demand editing, Gantt, toolbox and revenue import');

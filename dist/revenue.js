@@ -1,7 +1,7 @@
 'use strict';
 
 const revenueKey='flowdesk-business-report-v1';
-const revenueView={period:7,scene:'',end:'',metric:'revenue',expanded:false};
+const revenueView={period:1,scene:'',end:'',metric:'revenue',expanded:false};
 const businessMetrics={
   revenue:{label:'广告收入',unit:'元',icon:'bid'},
   opportunities:{label:'可售机会',unit:'次',icon:'layers'},
@@ -153,20 +153,104 @@ function diagnosisDetail(row) {
   return '<section class="diag-context">'+snapshotSummary(d)+'<h3>同一指标的最新表现</h3>'+live+'</section>';
 }
 
+function assessRevenueCoverage(current,prior,scene){
+  const names=scene?[scene]:[...new Set([...prior.selected,...current.selected].map(r=>r.scene))].sort();
+  const check=range=>{
+    const dates=range.daily.map(d=>d.date),seen=new Set(range.selected.map(reportKey)),missing=[];
+    let full=0;
+    for(const date of dates){
+      const absent=names.filter(name=>!seen.has(reportKey({date,scene:name})));
+      if(names.length&&!absent.length)full++;
+      else missing.push({date,scenes:absent});
+    }
+    return {full,missing,expected:dates.length};
+  };
+  const a=check(prior),b=check(current);
+  return {names,prior:a,current:b,complete:!!names.length&&!a.missing.length&&!b.missing.length};
+}
+
+function sceneRevenueChanges(current,prior,coverage){
+  const group=range=>{
+    const map=new Map();
+    for(const r of range.selected){
+      const item=map.get(r.scene)||{count:0,amount:0};
+      item.count++;item.amount+=r.revenue;map.set(r.scene,item);
+    }
+    return map;
+  };
+  const a=group(prior),b=group(current),changes=[];
+  for(const scene of coverage.names){
+    const base=a.get(scene),now=b.get(scene);
+    if(base?.count!==prior.daily.length||now?.count!==current.daily.length)continue;
+    const before=base.amount/base.count,after=now.amount/now.count;
+    const diff=after-before;
+    changes.push({scene,before,after,diff});
+  }
+  return changes.sort((x,y)=>Math.abs(y.diff)-Math.abs(x.diff)||x.scene.localeCompare(y.scene));
+}
+
+function revenuePulse(current,prior,coverage){
+  const money=v=>displayBusiness('revenue',v),signed=v=>(v>0?'+':'')+money(v);
+  const changes=sceneRevenueChanges(current,prior,coverage);
+  const heading=(r)=>r.start===r.end?r.end:r.start+' 至 '+r.end;
+  const gaps=(label,c)=>c.missing.map(m=>'<li>'+label+' '+m.date+' · '+esc(m.scenes.join('、')||'当天无记录')+'</li>').join('');
+  const health='<details class="pulse-health"><summary>'+ (coverage.complete?'观测场景覆盖完整':'覆盖待补齐')+' · 基期 '+coverage.prior.full+'/'+prior.daily.length+' 天，本期 '+coverage.current.full+'/'+current.daily.length+' 天</summary>'+
+    '<p>按两期出现过的场景逐日核对，或使用当前选定场景。源表场景全集、取数时间和分页状态待数据源提供。</p>'+
+    (coverage.complete?'':'<ul>'+gaps('基期',coverage.prior)+gaps('本期',coverage.current)+'</ul>')+'</details>';
+  const kpis=[['日均广告收入','revenue','元'],['日均展现','impressions','次'],['周期 eCPM','ecpm','元']];
+  const cards=kpis.map(([label,key,unit])=>{
+    const read=(range,check)=>check.full===check.expected && check.full>0?(key==='ecpm'?range.total.ecpm:range.total[key]/range.daily.length):null;
+    const before=read(prior,coverage.prior),after=read(current,coverage.current);
+    const value=v=>v==null?'—':displayBusiness(key,v)+' '+unit;
+    let diff='待补齐可比数据';
+    if(before!=null&&after!=null)diff='差值 '+signed(after-before)+' '+unit+' · '+(before===0?'基期为 0':groupNumber(relativeLift(before,after),'%',true));
+    return '<div class="pulse-kpi"><span>'+label+'</span><strong>'+value(after)+'</strong><small>基期 '+value(before)+'</small><small>'+diff+'</small></div>';
+  }).join('');
+  const ranks=(title,list)=>{
+    const total=list.reduce((s,r)=>s+Math.abs(r.diff),0);
+    return '<section><h3>'+title+'</h3>'+(list.length?'<ol>'+list.map(r=>'<li><button type="button" data-pulse-scene="'+esc(r.scene)+'"><span><b>'+esc(r.scene)+'</b><small>基期 '+money(r.before)+' · 本期 '+money(r.after)+'</small></span><span><b>'+signed(r.diff)+' 元/日</b><small>占'+title+' '+groupNumber(Math.abs(r.diff)/total*100,'%')+'</small></span></button></li>').join('')+'</ol>':'<p>'+(!changes.length?'暂无覆盖完整的可比场景':'可比场景无'+title)+'</p>')+'</section>';
+  };
+  return '<section class="pool rev-pulse"><header><h2>收入异动</h2><span>'+esc(revenueView.scene||'全部场景')+' · 北京时间</span></header><p>本期 '+heading(current)+'　对比　基期 '+heading(prior)+'</p>'+health+
+    '<div class="pulse-kpis">'+cards+'</div><h3>场景贡献</h3><p>按日均收入差额排序，占比按可比场景的增长、下降金额分别计算。点击场景查看量价诊断。</p>'+
+    '<div class="pulse-ranks">'+ranks('增长',changes.filter(r=>r.diff>0))+ranks('下降',changes.filter(r=>r.diff<0))+'</div>'+
+    (coverage.complete?'':'<p>覆盖不足的场景已列在覆盖明细中，贡献仅代表可比场景。</p>')+'</section>';
+}
+
+function revenueDrivers(input){
+  const a=input.prior.totals,b=input.current.totals;
+  if(input.metric.key!=='revenue'||!a||!b||!input.coverage?.complete)return '';
+  const span=input.periodDays,delta=(b.revenue-a.revenue)/span;
+  const price=v=>displayBusiness('revenue',v);
+  const row=(label,x,y)=>'<li>'+label+'　基期 '+price(x)+'，本期 '+price(y)+'</li>';
+  let evidence='基期或本期的收入、展现为零，无法做对数拆解。';
+  if([a.revenue,b.revenue,a.impressions,b.impressions].every(x=>x>0)){
+    const logChange=Math.log(b.revenue/a.revenue);
+    const scale=logChange===0?a.revenue/span:delta/logChange;
+    const volume=scale*Math.log(b.impressions/a.impressions);
+    const unitPrice=scale*Math.log(b.ecpm/a.ecpm);
+    evidence='按展现 × eCPM / 1000 拆解，展现变化对应 '+price(volume)+' 元/日，eCPM 变化对应 '+price(unitPrice)+' 元/日。两项合计 '+price(volume+unitPrice)+' 元/日。';
+  }
+  return '<section class="pulse-driver"><h3>场景量价诊断</h3><ul>'+row('日均收入（元）',a.revenue/span,b.revenue/span)+row('日均展现（次）',a.impressions/span,b.impressions/span)+row('周期 eCPM（元）',a.ecpm,b.ecpm)+'</ul><p>'+evidence+'</p><p class="muted">此处解释指标贡献。判断业务原因还需要卡位、客户供给或实验记录。</p></section>';
+}
+
 function renderRevenue() {
   const {records,demo}=revenueSource();
   const scenes=[...new Set(records.map(r=>r.scene))].sort();
   if(!scenes.includes(revenueView.scene))revenueView.scene='';
   const selected=records.filter(r=>!revenueView.scene||r.scene===revenueView.scene);
   const latest=selected.reduce((v,r)=>r.date>v?r.date:v,'');
-  const end=revenueView.end||latest, span=revenueView.period;
-  const current=businessRange(selected,end,span), prior=businessRange(selected,revDay(end,-span),span);
-  const complete=current.days===span&&prior.days===span;
+  const yesterday=revDay(reportToday(),-1);
+  const lastClosed=selected.reduce((v,r)=>r.date<=yesterday&&r.date>v?r.date:v,'');
+  const end=revenueView.end||lastClosed||yesterday, span=revenueView.period;
+  const current=businessRange(selected,end,span), prior=businessRange(selected,revDay(end,span===1?-7:-span),span);
+  const coverage=assessRevenueCoverage(current,prior,revenueView.scene);
+  const complete=coverage.complete;
   const key=revenueView.metric, metric=businessMetrics[key], hasData=current.days>0;
   analysisInput=buildAnalysisInput(key,revenueView.scene,span,demo,current,prior);
+  analysisInput.coverage=coverage;
   const stats=Object.entries(businessMetrics).filter(([id])=>id!=='opportunityRevenue').map(([id,m])=>{
     const value=hasData?current.total[id]:null;
-    return '<button class="rev-stat '+(id===key?'selected':'')+'" data-rev-metric="'+id+'" aria-pressed="'+(id===key)+'"><span>'+icon(m.icon)+m.label+'</span><strong>'+displayBusiness(id,value,true)+'</strong><small>'+m.unit+'</small><em>'+compareBusiness(id,value,prior.total[id],complete)+'</em></button>';
+    return '<button class="rev-stat '+(id===key?'selected':'')+'" data-rev-metric="'+id+'" aria-pressed="'+(id===key)+'"><span>'+icon(m.icon)+m.label+'</span><strong>'+displayBusiness(id,value,true)+'</strong><small>'+m.unit+'</small><em>'+(complete?compareBusiness(id,value,prior.total[id],true):'场景覆盖不足')+'</em></button>';
   }).join('');
   const funnel=[['可售机会','opportunities'],['成功填充','filled'],['广告展示','impressions']].map(([label,id])=>{
     const share=current.total.opportunities?current.total[id]/current.total.opportunities*100:0;
@@ -179,13 +263,13 @@ function renderRevenue() {
   $('#revenue-monitor').classList.toggle('expanded',revenueView.expanded);
   $('#revenue-monitor').innerHTML=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<div class="rev-toolbar"><div class="rev-source"><b>'+(demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
     '<div class="seg">'+[1,7,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
-    inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" value="'+end+'"></label><button id="rev-import" class="outline">'+icon('download')+'导入日报</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
-    '<div class="rev-stats">'+stats+'</div><div class="rev-charts"><section class="pool rev-trend"><div class="rev-heading"><h2 id="trend-title" tabindex="-1">'+(revenueView.scene?esc(revenueView.scene)+' · ':'')+metric.label+'趋势</h2><span>'+current.start+' 至 '+end+'</span>'+(revenueView.scene?'<button class="outline" data-reset-scene>返回全部场景</button>':'')+'<button class="outline" id="analyze-metric" '+(hasData?'':'disabled')+'>诊断分析</button></div>'+revenueChart(current.daily,key)+
+    inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" max="'+yesterday+'" value="'+end+'"></label><button id="rev-import" class="outline">'+icon('download')+'导入日报</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
+    revenuePulse(current,prior,coverage)+'<div class="rev-stats">'+stats+'</div><div class="rev-charts"><section class="pool rev-trend"><div class="rev-heading"><h2 id="trend-title" tabindex="-1">'+(revenueView.scene?esc(revenueView.scene)+' · ':'')+metric.label+'趋势</h2><span>'+current.start+' 至 '+end+'</span>'+(revenueView.scene?'<button class="outline" data-reset-scene>返回全部场景</button>':'')+'<button class="outline" id="analyze-metric" '+(hasData?'':'disabled')+'>诊断分析</button></div>'+revenueChart(current.daily,key)+
     '<p class="rev-caption">已覆盖 '+current.days+' / '+span+' 个统计日 · 北京时间</p></section><section class="pool rev-funnel"><div class="rev-heading"><h2>流量变现漏斗</h2></div>'+funnel+
     '<p class="rev-caption"><button class="outline" data-rev-metric="opportunityRevenue" aria-pressed="'+(key==='opportunityRevenue')+'">每千次可售机会收入　'+(current.total.opportunityRevenue==null?'—':'¥'+displayBusiness('opportunityRevenue',current.total.opportunityRevenue))+'</button></p></section></div>'+
     '<section class="pool rev-breakdown"><div class="rev-heading"><h2>分场景收入</h2><span>人民币 CNY</span></div>'+
     (rows?'<div class="tablewrap"><table><thead><tr><th>广告场景</th><th>广告收入</th><th>收入占比</th><th>展示量</th><th>填充率</th><th>展示 eCPM</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="rev-empty">该时段暂无日报。</p>')+
-    '<details class="rev-defs"><summary>指标口径</summary><p>填充率 = 成功填充数 ÷ 可售机会数。展示 eCPM = 广告收入 ÷ 展示量 × 1,000。周期指标按累计量计算，环比使用前一个等长周期。缺失日期在趋势图上留空。</p></details></section>';
+    '<details class="rev-defs"><summary>指标口径</summary><p>填充率 = 成功填充数 ÷ 可售机会数。展示 eCPM = 广告收入 ÷ 展示量 × 1,000。单日与上周同星期对比，7 天和 30 天与前一等长周期对比。缺失日期在趋势图上留空。</p></details></section>';
 }
 
 function revenueExample(){
@@ -205,8 +289,16 @@ function setRevenueExpanded(expanded) {
   document.getElementById('rev-expand')?.focus();
 }
 document.addEventListener('click',event=>{
-  const b=event.target.closest('[data-drill-scene],[data-reset-scene],[data-rev-period],[data-rev-metric],#rev-import,#rev-template,#rev-expand,#analyze-metric,[data-open-monitor]');
+  const b=event.target.closest('[data-pulse-scene],[data-drill-scene],[data-reset-scene],[data-rev-period],[data-rev-metric],#rev-import,#rev-template,#rev-expand,#analyze-metric,[data-open-monitor]');
   if(!b)return;
+  if(b.dataset.pulseScene){
+    const scene=b.dataset.pulseScene,source=revenueSource(),subset=source.records.filter(r=>r.scene===scene);
+    const span=analysisInput.periodDays;
+    const current=businessRange(subset,analysisInput.current.end,span),prior=businessRange(subset,analysisInput.prior.end,span);
+    const input=buildAnalysisInput('revenue',scene,span,source.demo,current,prior);
+    input.coverage=assessRevenueCoverage(current,prior,scene);
+    showMetricAnalysis(input);return;
+  }
   if('drillScene' in b.dataset || 'resetScene' in b.dataset){
     // Keep the reporting window fixed when comparing a scene with the whole business.
     revenueView.end=$('#rev-end').value;
@@ -233,7 +325,7 @@ document.addEventListener('keydown',event=>{
 });
 document.addEventListener('change',event=>{
   if(event.target.id==='rev-scene'){revenueView.scene=event.target.value;renderRevenue();}
-  if(event.target.id==='rev-end'&&(!event.target.value||/^\d{4}-\d{2}-\d{2}$/.test(event.target.value))){revenueView.end=event.target.value;renderRevenue();}
+  if(event.target.id==='rev-end'&&event.target.validity.valid&&(!event.target.value||/^\d{4}-\d{2}-\d{2}$/.test(event.target.value))){revenueView.end=event.target.value;renderRevenue();}
 });
 document.addEventListener('submit',async event=>{
   if(event.target.id!=='rev-upload')return;
