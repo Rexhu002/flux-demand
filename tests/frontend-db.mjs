@@ -35,6 +35,17 @@ await vm.runInContext(`(async()=>{
   const g={name:'验证组',custom:false,days:[{date:testDay,values:[100,100,10,20,10,12,1,2],updatedAt:now}]};
   const groupOnly={id:25,launchDate:launch,metricGroups:[g],state:'开发中'};
   assert.ok(poolExperimentCell(groupOnly).includes('消耗 +20%'));
+  assert.ok($('#demand-glance').innerHTML.includes('实验表现'));
+  assert.ok($('#demand-glance').innerHTML.includes(esc(source.title)));
+  const readout=currentExperimentReadouts(groupOnly)[0];
+  assert.equal(readout.control,10);assert.equal(readout.treatment,12);
+  const card=experimentGlanceCard({...groupOnly,title:'验证'},readout);
+  for(const value of ['对照组','实验组','+20.00%','10 元','12 元','CVR','CPA',testDay])assert.ok(card.includes(value),value);
+  assert.equal(currentExperimentReadouts({...groupOnly,sidStart:testDay}).length,0);
+  const zero=currentExperimentReadouts({state:'已结束',collected:testDay,control:'0',treatment:'7'})[0];
+  assert.ok(experimentGlanceCard(source,zero).includes('对照值为 0'));
+  assert.ok(!experimentGlanceCard(source,zero).includes('Infinity'));
+  assert.equal($('#demand-glance').hidden,false);
   assert.ok(workflowDetail(groupOnly).includes('验证组 · 分组指标'));
   assert.ok(poolExperimentSummary({...groupOnly,sidStart:testDay}).label.includes('等待完整日'));
   view.experiment='';view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
