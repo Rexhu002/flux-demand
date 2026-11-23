@@ -60,27 +60,48 @@ function flowField(r, name, type='text', placeholder='') {
   return '<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+attrs+' value="'+value+'" placeholder="'+esc(placeholder)+'"></label>';
 }
 
-function workflowForm(r, focusResults) {
+function workflowForm(r) {
   const selected = r?.engineers || [];
   return '<fieldset class="workflow-section"><legend>研发与排期</legend><div class="field">参与研发</div><div id="engineer-options" class="people">'+
     engineerOptions(selected).map(n=>engineerChoice(n,selected.includes(n))).join('')+
     '</div><div class="add-person"><input maxlength="30" id="new-engineer" aria-label="新研发成员姓名" placeholder="输入其他研发姓名"><button type="button" id="add-engineer" class="outline">添加并选中</button></div><div class="formgrid">'+
-    flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div></fieldset>'+
-    '<details class="exp-section" '+(focusResults?'open':'')+'><summary>实验与数据回收</summary><div class="exp-fields"><p>实验主指标：消耗</p>'+
-    flowField(r,'experimentId','text','例如：EXP-1024')+'<div class="formgrid">'+
-    flowField(r,'launchDate','date')+flowField(r,'expStart','date')+flowField(r,'expEnd','date')+flowField(r,'primaryMetric','text','默认：消耗')+
-    flowField(r,'unit','text','例如：元、%、次')+flowField(r,'control','number')+flowField(r,'treatment','number')+'</div>'+
-    flowField(r,'guardrail','text','例如：次日留存变化')+flowField(r,'collected','date')+
-    flowField(r,'source','text','报表链接或数据表名称')+flowField(r,'conclusion','textarea','记录实验发现和下一步决策')+'</div></details>';
+    flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div></fieldset>';
 }
 
-function readWorkflow(fd) {
-  const fields = Object.fromEntries(Object.keys(fieldLabels).map(k=>[k,String(fd.get(k)??'').trim()]));
-  if(!fields.primaryMetric && experimentKeys.some(k=>fields[k])){
-    fields.primaryMetric='消耗';if(!fields.unit)fields.unit='元';
-  }
-  fields.engineers = [...new Set(fd.getAll('engineers'))].sort((a,b)=>a.localeCompare(b,'zh'));
-  return fields;
+function experimentSettings(row){
+  const fields=experimentKeys.map(key=>{
+    const dates=['launchDate','expStart','expEnd','collected'];
+    const type=dates.includes(key)?'date':['control','treatment'].includes(key)?'number':key==='conclusion'?'textarea':'text';
+    return flowField(row,key,type);
+  }).join('');
+  openDialog(dhead('实验设置与回收备注',row.title)+'<form id="experiment-settings" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+
+    '</div><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
+}
+document.addEventListener('click',event=>{
+  const trigger=event.target.closest('[data-experiment-settings]');
+  if(!trigger)return;
+  const row=rows.find(r=>r.id===Number(trigger.dataset.experimentSettings));
+  if(row&&!row.archived)experimentSettings(row);
+});
+document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(form.id!=='experiment-settings')return;
+  event.preventDefault();
+  const row=rows.find(r=>r.id===Number(form.dataset.row)),error=form.querySelector('.exp-error');
+  if(!row||row.archived||runNumber(row)!==Number(form.dataset.run)){error.textContent='实验分段已变化，请重新打开。';return;}
+  const fd=new FormData(form),values=Object.fromEntries(experimentKeys.map(k=>[k,String(fd.get(k)||'').trim()]));
+  if(!values.primaryMetric && experimentKeys.some(k=>values[k])){values.primaryMetric='消耗';if(!values.unit)values.unit='元';}
+  const issue=validateWorkflow(values,row.sidStart);
+  if(issue){error.textContent=issue;return;}
+  const changed=experimentKeys.filter(k=>values[k]!==String(row[k]??''));
+  if(!changed.length){dialog.close();return;}
+  const now=new Date().toISOString(),next={...row,...values,updated:now,logs:[...row.logs,{at:now,text:'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、')}]};
+  if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();toast('实验设置已保存');}
+});
+
+function readWorkflow(fd){
+  return {planStart:fd.get('planStart')||'',planEnd:fd.get('planEnd')||'',
+    engineers:[...new Set(fd.getAll('engineers'))].sort((a,b)=>a.localeCompare(b,'zh'))};
 }
 
 function validateWorkflow(obj,sidStart=obj.sidStart) {
@@ -106,20 +127,32 @@ function relativeChange(r) {
 }
 
 function workflowDetail(r) {
-  const item=(label,value)=>'<div><small>'+label+'</small><span>'+esc(value)+'</span></div>';
-  let html='<div class="result-heading"><h3>实验与数据回收</h3><button class="outline" id="collect">填写实验数据</button></div>';
-  html+=demandSegmentControls(r)+'<div class="exp-actions"><button class="outline" data-linked-report="'+r.id+'">查看关联日报</button>'+
-    (!r.archived && hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'">查看关联实验</button>':'')+'</div>';
-  if(hasLinkedExperiment(r))html+=experimentCorePanel(r);
-  for(const g of r.metricGroups||[]){
-    html+='<details class="demand-group"><summary>'+esc(g.name)+' · 分组指标</summary>'+groupTable(r,g)+'</details>';
+  const stage=activeSegment(r),arms=knownArms(stage);
+  const controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
+  const groups=(stage.metricGroups||[]).filter(g=>controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid));
+  const actions='<div class="exp-actions">'+(!r.archived&&hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'')+
+    '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>';
+  let html='<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
+  if(!controls.length||!treatments.length)return html+'<p class="exp-note">请在需求池「调整实验分组」中补全对照组和实验组 SID，完成后这里会显示对应的实验数据。</p>';
+  html+=demandSegmentControls(r);
+  for(const group of groups){
+    html+='<section class="linked-readout"><p class="exp-note">对照 SID '+esc(group.controlSid)+' / 实验 SID '+esc(group.sid)+'</p>'+
+      coreMetricTable(stage,group)+'<details class="demand-group"><summary>'+esc(group.name)+' · 分组指标</summary>'+groupTable(stage,group)+'</details></section>';
   }
-  if(!hasLinkedExperiment(r))return html+'<p class="muted">尚未填写实验记录。</p>';
-  const latest=completeDaily(r)[0];
-  html+='<div class="detailgrid">'+experimentKeys.filter(k=>r[k]!==undefined && r[k]!=='').map(k=>item(fieldLabels[k],r[k])).join('')+
-    (latest?item('最近完整日相对变化',relativeChange(latest)):'')+'</div>';
-  if(latest) html+='<div class="result-heading"><p>最近日报 · '+esc(latest.date)+' · 对照 '+esc(latest.control)+' / 实验 '+esc(latest.treatment)+' '+esc(latest.unit||'')+' · 相对变化 '+esc(relativeChange(latest))+'</p>'+
-    '</div>';
+  // Segment-level daily observations identify a pair only when that pair is unique.
+  let singlePairDaily=false;
+  if(controls.length===1&&treatments.length===1){
+    const launch=experimentCalendar(stage).launch;
+    const latest=[...completeSpendDays(stage),...completeDaily(stage)].filter(d=>!launch||d.date>launch)
+      .map(d=>d.date).sort().at(-1);
+    const grouped=groups.flatMap(g=>groupDays(stage,g).map(d=>d.date)).sort().at(-1);
+    if(latest&&(!grouped||latest>grouped)){
+      singlePairDaily=true;
+      html+='<p class="exp-note">实验日报 · 对照 SID '+esc(controls[0].sid)+' / 实验 SID '+esc(treatments[0].sid)+'</p>'+coreMetricTable(stage,null);
+    }
+  }
+  const waiting=treatments.filter(a=>!groups.some(g=>g.sid===a.sid));
+  if(waiting.length&&!singlePairDaily)html+='<p class="exp-note">'+esc(waiting.map(a=>a.name+'（'+a.sid+'）').join('、'))+' 暂无匹配的分组报告。</p>';
   return html;
 }
 

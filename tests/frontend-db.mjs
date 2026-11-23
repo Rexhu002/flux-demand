@@ -104,7 +104,16 @@ await vm.runInContext(`(async()=>{
   assert.ok(experimentGlanceCard(source,[zero]).includes('对照值为 0'));
   assert.ok(!experimentGlanceCard(source,[zero]).includes('Infinity'));
   assert.equal($('#demand-glance').hidden,false);
-  assert.ok(workflowDetail(groupOnly).includes('验证组 · 分组指标'));
+  assert.ok(!workflowDetail(groupOnly).includes('验证组 · 分组指标'));
+  const arms=[{role:'control',name:'对照',sid:'A',strategy:'线上'},{role:'treatment',name:'实验',sid:'B',strategy:'调整'}];
+  const matched={...groupOnly,experimentArms:arms,metricGroups:[{...g,controlSid:'A',sid:'B'}]};
+  assert.ok(workflowDetail(matched).includes('验证组 · 分组指标'));
+  assert.ok(!workflowDetail({...matched,metricGroups:[{...g,controlSid:'X',sid:'B'}]}).includes('验证组 · 分组指标'));
+  assert.ok(!workflowDetail({...matched,metricGroups:[],segmentHistory:[matched]}).includes('验证组 · 分组指标'));
+  const onlyDaily={...demos[0],metricGroups:[],experimentArms:arms};
+  assert.ok(workflowDetail(onlyDaily).includes('实验日报 · 对照 SID A / 实验 SID B'));
+  assert.ok(!workflowDetail({...onlyDaily,experimentArms:[...arms,{...arms[1],sid:'C'}]}).includes('core-readout'));
+  assert.ok(!workflowDetail({...onlyDaily,dailyMeasurements:[],control:'111',treatment:'222',collected:testDay}).includes('core-readout'));
   assert.ok(poolExperimentSummary({...groupOnly,sidStart:testDay}).label.includes('等待完整日'));
   view.experiment='';view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
   assert.ok(await save(rows.map((r,i)=>i<2?{...r,state:'实验中'}:r)));
