@@ -100,7 +100,6 @@ function render(){
   const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['公司与 Agent','sliders']];
   $('#mainnav').innerHTML=navigation.map(([name,symbol])=>navbtn(name,icon(symbol))).join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
-renderDemandGlance();
 const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';
 const boardOpen=view.nav==='数据看板';
@@ -162,7 +161,6 @@ function showDemandFilters(){
     (active.length>1?'<button type="button" data-remove-filter="all">清空筛选</button>':'');
 }
 function refreshDemandState(id){
-  renderDemandGlance();
   if ($('#request-pool').hidden) { render(); return; }
   const group=overviewRows(), data=filtered(group);
   const record=rows.find(row=>row.id===id);

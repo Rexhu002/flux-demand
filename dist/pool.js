@@ -134,13 +134,11 @@ function experimentGlanceCard(row,readings){
 let glanceScope=defaultExperimentScope;
 function renderDemandGlance(){
   const panel=$('#demand-glance');
-  panel.hidden=view.nav!=='需求空间';
-  if(panel.hidden)return;
   const active=rows.filter(r=>!r.archived);
   const demands=active.filter(r=>hasLinkedExperiment(r)&&matchesExperimentScope(r,glanceScope)).map(row=>({row,readings:currentExperimentReadouts(row)}));
   demands.sort((a,b)=>(b.readings[0]?.date||'').localeCompare(a.readings[0]?.date||'')||byPoolRank(a.row,b.row));
   const reporting=demands.filter(item=>item.readings.length).length;
-  const heading='<header class="glance-head"><h2>实验中需求表现</h2><button class="outline" data-followup>昨日实验跟进</button>'+experimentScopeButtons('data-glance-scope',glanceScope)+'<span>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
+  const heading='<header class="glance-head"><h2>实验中需求表现</h2>'+experimentScopeButtons('data-glance-scope',glanceScope)+'<span>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
   if(demands.length){
     panel.innerHTML=heading+'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>';
     return;

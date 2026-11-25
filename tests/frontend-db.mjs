@@ -19,7 +19,7 @@ for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g)
 await new Promise(resolve=>setImmediate(resolve));
 await vm.runInContext(`(async()=>{
   assert.equal(view.nav,'首页');assert.equal($('#home-space').hidden,false);
-  assert.ok($('#home-space').innerHTML.includes('当前没有实验中的需求'));
+  assert.ok($('#demand-glance').innerHTML.includes('没有符合「实验中」状态的关联需求'));
   assert.ok(workspaceState);assert.equal(rows.length,0);assert.equal($('#app').hidden,false);
   assert.deepEqual([glanceScope,view.experiment,experimentScope,workReportView.scope],Array(4).fill('实验中'));
   assert.equal(scopeForExperimentTarget({state:'已结束',sid:'A'}),'已结束');
@@ -75,6 +75,7 @@ await vm.runInContext(`(async()=>{
   const g={name:'验证组',custom:false,days:[{date:testDay,values:[100,100,10,20,10,12,1,2],updatedAt:now}]};
   const groupOnly={id:25,launchDate:launch,metricGroups:[g],state:'开发中'};
   assert.ok(poolExperimentCell(groupOnly).includes('消耗 +20%'));
+  view.nav='首页';render();
   assert.ok($('#demand-glance').innerHTML.includes('实验中需求表现'));
   assert.ok($('#demand-glance').innerHTML.includes(esc(source.title)));
   const readout=currentExperimentReadouts(groupOnly)[0];
@@ -106,7 +107,7 @@ await vm.runInContext(`(async()=>{
   const zero=currentExperimentReadouts({state:'已结束',collected:testDay,control:'0',treatment:'7'})[0];
   assert.ok(experimentGlanceCard(source,[zero]).includes('对照值为 0'));
   assert.ok(!experimentGlanceCard(source,[zero]).includes('Infinity'));
-  assert.equal($('#demand-glance').hidden,false);
+  assert.equal($('#home-space').hidden,false);
   assert.ok(!workflowDetail(groupOnly).includes('验证组 · 分组指标'));
   const arms=[{role:'control',name:'对照',sid:'A',strategy:'线上'},{role:'treatment',name:'实验',sid:'B',strategy:'调整'}];
   const matched={...groupOnly,experimentArms:arms,metricGroups:[{...g,controlSid:'A',sid:'B'}]};
@@ -285,7 +286,7 @@ await vm.runInContext(`(async()=>{
   view.nav='经营监控';render();assert.ok($('#dataset-space').hidden);
   const bad={...demo.at(-1),customers:[{tag:'餐饮',revenue:10,clicks:1,activePoi:5}]};
   await assert.rejects(()=>importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[bad]}),/在投 POI/);
-  view.nav='需求空间';render();assert.equal($('#demand-glance').hidden,false);
+  view.nav='需求空间';render();assert.equal($('#home-space').hidden,true);
   assert.ok($('#mainnav').innerHTML.includes('需求空间'));assert.ok(!$('#mainnav').innerHTML.includes('需求工作'+'台'));
 
 
@@ -293,35 +294,28 @@ await vm.runInContext(`(async()=>{
 ctx.fetch=(path)=>demoApi(new URL(path,'http://test'),'GET');
 await vm.runInContext(`(async()=>{
   const state=await loadHiveDemo(),records=state.records.demands,date=hiveFixture.asOf;
-  const home=homeExperiments([...records,{...records[0],id:44,state:'已结束'},{...records[0],id:45,archived:true}],date,companyProfile);
-  assert.equal(home.length,7);assert.equal(records.length,9);assert.equal(home.filter(e=>e.needsAttention).length,2);assert.equal(home[0].needsAttention,true);
-  assert.ok(Math.abs(home.find(e=>e.row.id===1002).items[0].change+14)<1e-8);
-  assert.equal(home.find(e=>e.row.id===1003).items[0].change,8);
-  const nested=home.find(e=>e.row.id===1005).items.find(i=>i.sid==='R2');
+  rows=records;view.nav='首页';glanceScope='实验中';render();
+  const glance=$('#demand-glance').innerHTML;
+  assert.equal((glance.match(/class="glance-card"/g)||[]).length,7);
+  assert.ok(glance.includes('查看实验明细')&&glance.includes('调整实验分组'));
+  assert.ok(!glance.includes('昨日实验跟进'));
+  const items=yesterdayEvidence(records,date,companyProfile);
+  const nested=items.find(i=>i.id===1005&&i.sid==='R2');
+  assert.ok(Math.abs(items.find(i=>i.id===1002).change+14)<1e-8);
+  assert.equal(items.find(i=>i.id===1003).change,8);
   assert.equal(nested.control,1000);assert.equal(nested.treatment,530);assert.equal(nested.change,6);
-  assert.equal(home.find(e=>e.row.id===1006).items[0].state,'仅留档');
+  assert.equal(items.find(i=>i.id===1006).state,'仅留档');
   assert.deepEqual(homeAgenda(records,revDay(date,1)).map(e=>e.row.id).sort(),[1003,1004,1008,1009]);
-  assert.ok(homeDemand(home[0],companyProfile).includes('data-experiment-link="1001"'));
-  assert.ok(homeDemand(home[0],companyProfile).includes('数据源标记分区延迟'));
   assert.ok(homeRevenue(state.records.revenue,date).includes('3,712'));
   assert.ok(homeRevenue([],date).includes('暂无当日经营数据'));
   const expired={...records[0],expEnd:revDay(date,-1),collected:''};
   assert.ok(homeAgenda([expired],date)[0].notes.some(n=>n.includes('待回收')));
   assert.equal(homeAgenda([{...expired,state:'暂停'}],date).length,0);
-  const items=yesterdayEvidence(records,date,companyProfile);
   const b=items.find(i=>i.sid==='B2'),c=items.find(i=>i.sid==='C');
-  const comparison=homeDemand(home[0],companyProfile);
-  assert.ok(comparison.includes('<thead>')&&comparison.includes('<span>实验组</span>消耗')&&comparison.includes('相对变化'));
-  assert.ok(comparison.includes('B2 · 调整竞价权重')&&comparison.includes('C · 素材优先'));
-  assert.ok(comparison.includes('对照组 A · 线上排序'));
-  assert.ok(comparison.includes('aria-controls="home-arm-1001-0-comparison"')&&comparison.includes('id="home-arm-1001-0-comparison" hidden'));
-  assert.ok(comparison.includes('零消耗')&&comparison.includes('待出数'));
-  for(const [label,key] of groupMetrics){assert.ok(comparison.includes(label));assert.ok(Object.hasOwn(b.metrics,key));}
+  for(const [label,key] of groupMetrics){assert.ok(glance.includes(label));assert.ok(Object.hasOwn(b.metrics,key));}
   assert.equal(b.metrics.imp.control,8000);assert.equal(b.metrics.imp.treatment,8500);assert.equal(b.metrics.cost.treatment,0);
   assert.equal(c.metrics,undefined);
   assert.ok(nested.metrics.imp.change>0 && nested.metrics.imp.change<2);assert.equal(nested.metrics.ctr.basis,'组内比率');
-  const pending=homeGroupPanel(c,companyProfile);
-  assert.ok(pending.includes('分区延迟'));assert.ok(!pending.includes('<table'));
   assert.equal(b.state,'零消耗');assert.equal(b.treatment,0);assert.equal(b.controlSid,'A');assert.ok(b.control>0);
   assert.equal(c.state,'待出数');assert.match(c.reason,/延迟/);assert.equal(c.treatment,undefined);
   const answer=await experimentFollowupAgent({date,workspace:companyProfile,evidence:items});

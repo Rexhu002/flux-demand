@@ -86,7 +86,7 @@ async function showExperimentFollowup(){
     const values='control' in i?'<p>'+esc(p.metricLabel)+' · 对照 '+groupNumber(i.control)+' / 实验 '+groupNumber(i.treatment)+(i.change!=null?' · '+esc(i.basis)+' '+groupNumber(i.change,'%',true):'')+'</p>':'';
     return '<section><h3>'+esc(i.title)+' · '+esc(i.state)+'</h3><small>'+esc(meta.join(' / '))+'</small>'+values+'<p>'+esc(i.reason)+'</p><small>'+esc(i.source)+'</small></section>';
   }).join('');
-  openDialog(dhead('昨日实验跟进')+'<div class="dbody profile-body"><p>'+esc([date,p.company,p.metricLabel].join(' · '))+' · '+flagged.length+' 项待跟进</p>'+ '<p class="muted">'+(p.agent_path?'公司 Agent · '+esc(p.agent_path):demoMode?'模拟 Hive · 模拟 Agent':experimentFollowupAgent?'工作台数据 · 公司 Agent':'工作台数据 · 内置规则')+'</p><div id="followup-analysis" aria-live="polite"></div>'+(body||'<p>该统计日没有实验中的需求。</p>')+'</div>');
+  openDialog(dhead('实验分析结果')+'<div class="dbody profile-body"><p>'+esc([date,p.company,p.metricLabel].join(' · '))+' · '+flagged.length+' 项待跟进</p>'+ '<p class="muted">'+(p.agent_path?'公司 Agent · '+esc(p.agent_path):demoMode?'模拟 Hive · 模拟 Agent':experimentFollowupAgent?'工作台数据 · 公司 Agent':'工作台数据 · 内置规则')+'</p><div id="followup-analysis" aria-live="polite"></div>'+(body||'<p>该统计日没有实验中的需求。</p>')+'</div>');
   if(!p.agent_path&&!experimentFollowupAgent)return;
   const target=dialog.querySelector('#followup-analysis');
   target.textContent='正在分析昨日实验…';
@@ -96,6 +96,3 @@ async function showExperimentFollowup(){
     if(target.isConnected)target.textContent=result.summary;
   }catch(error){if(target.isConnected)target.textContent='Agent 调用失败（'+error.message+'）。下方保留本次逐组核对结果。';}
 }
-document.addEventListener('click',event=>{
-  if(event.target.closest('[data-followup]'))showExperimentFollowup();
-});

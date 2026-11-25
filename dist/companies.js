@@ -53,7 +53,7 @@ function renderCompanyPage(force=false){
   const tabs=settingsSections.map(([key,label])=>'<button type="button" data-settings-section="'+key+'" aria-controls="settings-'+key+'" aria-pressed="'+(settingsSection===key)+'">'+label+'</button>').join('');
   const panel=(key,html)=>'<section id="settings-'+key+'" class="settings-pane" aria-label="'+settingsSections.find(s=>s[0]===key)[1]+'" '+(settingsSection===key?'':'hidden')+'>'+html+'</section>';
   const ruleFields=settingsRow('公司名称','company',input('company','required maxlength="100"'))+
-    settingsRow('实验主指标','primary_metric','<select id="setting-primary_metric" name="primary_metric">'+options+'</select>','用于需求表现和昨日实验跟进。')+
+    settingsRow('实验主指标','primary_metric','<select id="setting-primary_metric" name="primary_metric">'+options+'</select>','用于首页需求表现和实验分析。')+
     settingsRow('异动跟进阈值','followup_change_pct','<div class="settings-number">'+input('followup_change_pct','type="number" min="0.001" step="any" required')+'<span>%</span></div>','主指标向不利方向变化达到此比例时，列入跟进。')+
     '<details class="settings-notes"><summary>给 Agent 的业务说明</summary><textarea aria-label="给 Agent 的业务说明" name="instructions" rows="9" maxlength="48000" required>'+esc(p.instructions)+'</textarea></details>';
   const dataFields=[['经营日表','business_table'],['实验日表','experiment_table'],['日期分区字段','partition_field'],['流量组字段','sid_field']].map(([label,key])=>settingsRow(label,key,input(key,'required maxlength="200" class="settings-code"'))).join('');
@@ -62,7 +62,7 @@ function renderCompanyPage(force=false){
     (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制内容包含公司说明和昨日实验数据。</p>';
   host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
     '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('data',dataFields)+panel('agent',agentFields)+
-    '<footer class="settings-actions"><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>试跑昨日跟进</button></div></footer></form>';
+    '<footer class="settings-actions"><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
 }
 function selectSettingsSection(form,key){
   settingsSection=key;
@@ -79,7 +79,7 @@ function updateSettingsState(form){
   form.querySelector('[data-settings-state]').textContent=dirty?'有未保存的修改':Number(form.dataset.version)?'已保存 · 版本 '+form.dataset.version:'使用初始配置';
   form.querySelector('[data-settings-save]').disabled=!dirty;
   form.querySelector('[data-settings-discard]').hidden=!dirty;
-  form.querySelector('[data-settings-run]').textContent=dirty?'保存并试跑':'试跑昨日跟进';
+  form.querySelector('[data-settings-run]').textContent=dirty?'保存并试跑':'测试实验分析';
   for(const b of form.querySelectorAll('[data-company-export],[data-company-prompt]')){
     b.disabled=dirty;b.title=dirty?'保存设置后可使用':'';
   }
