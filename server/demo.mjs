@@ -2,7 +2,41 @@
 function demoDate(date,offset){
   return new Date(Date.parse(date+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10);
 }
+// Each row describes a distinct demand and the arms reported by the mock Hive source.
+function demoPortfolio(asOf){
+  const today=demoDate(asOf,1);
+  const make=(id,title,placement,prefix,owner,baseline,variants,dates={})=>({
+    id,title,placement,owner,baseline,state:'实验中',launch:demoDate(asOf,-7),
+    control:prefix+'0',experimentId:'HIVE-'+prefix,
+    arms:variants.map(([name,strategy,lift,ratio=1],i)=>({sid:prefix+(i+1),name,strategy,lift,ratio})),...dates
+  });
+  return [
+    make(1002,'激励视频底价分层','视频结束页','F','陈昊',1250,[['分层底价','按广告竞争度调整底价',-0.14]]),
+    make(1003,'详情页商品图优先','大家还在看','M','沈悦',800,[['商品图','商品图优先于头像',0.08]],{expEnd:today}),
+    make(1004,'信息流广告频控优化','信息流','Q','林可',1500,[['频控放宽','缩短同类广告的最小展示间隔',-0.02]],{expEnd:asOf}),
+    make(1005,'相关推荐双策略分流','周边推荐卡','R','周宁',1000,[['相似商品','优先推荐相似商品',0.04],['相似品牌','按品牌相关性排序',0.06,0.5]]),
+    make(1006,'搜索结果页广告重排','搜索结果页','S','许言',600,[['新版排序','增加相关性权重',0.05]],{launch:asOf}),
+    make(1007,'视频结束页素材优选','视频结束页','V','沈悦',900,[['素材优选','优先展示高质量短素材',0.03]]),
+    make(1008,'首刷广告保护','信息流首刷','N','林可',700,[['首刷保护','延后首条广告展示',-0.01]],{state:'已结束',expEnd:asOf,collected:today})
+  ];
+}
+function demoPortfolioPartitions(portfolio,dt,asOf){
+  const result=[];
+  for(const spec of portfolio){
+    if(dt<spec.launch||spec.expEnd&&dt>spec.expEnd)continue;
+    const age=(Date.parse(asOf)-Date.parse(dt))/86400000;
+    const spend=spec.baseline-age*7,traffic=16000-age*100;
+    const arms=[{sid:spec.control,lift:0,ratio:1},...spec.arms];
+    for(const arm of arms){
+      const assigned=Math.round(traffic*arm.ratio),impressions=Math.round(assigned*(1+arm.lift/5));
+      const clicks=Math.round(impressions*(0.035+arm.lift/30));
+      result.push({dt,sid:arm.sid,placement:spec.placement,assigned,impressions,clicks,deep:Math.round(clicks*0.13),spend_yuan:Math.round(spend*arm.ratio*(1+arm.lift)*100)/100});
+    }
+  }
+  return result;
+}
 function demoSnapshot(asOf){
+  const portfolio=demoPortfolio(asOf);
   const operating=[],experiment=[],switchDate=demoDate(asOf,-4);
   for(let i=0;i<65;i++){
     const dt=demoDate(asOf,i-64);
@@ -16,8 +50,9 @@ function demoSnapshot(asOf){
       const cost=dt===asOf&&sid==='B2'?0:n+i;
       experiment.push({dt,sid,placement:'周边推荐卡',impressions:n*10,clicks:n/2,spend_yuan:cost,deep:Math.round(n/15),assigned:n*15});
     }
+    experiment.push(...demoPortfolioPartitions(portfolio,dt,asOf));
   }
-  return {asOf,switchDate,batch:'demo-'+asOf,operating,experiment,delayed:[{dt:asOf,sid:'C'}]};
+  return {asOf,switchDate,portfolio,batch:'demo-'+asOf,operating,experiment,delayed:[{dt:asOf,sid:'C'}]};
 }
 export function demoApi(url,method){
   if(method!=='GET')return Response.json({error:'仅支持读取模拟数据'}, {status:405});

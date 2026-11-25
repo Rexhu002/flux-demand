@@ -294,7 +294,13 @@ ctx.fetch=(path)=>demoApi(new URL(path,'http://test'),'GET');
 await vm.runInContext(`(async()=>{
   const state=await loadHiveDemo(),records=state.records.demands,date=hiveFixture.asOf;
   const home=homeExperiments([...records,{...records[0],id:44,state:'已结束'},{...records[0],id:45,archived:true}],date,companyProfile);
-  assert.equal(home.length,1);assert.equal(home[0].needsAttention,true);
+  assert.equal(home.length,7);assert.equal(records.length,9);assert.equal(home.filter(e=>e.needsAttention).length,2);assert.equal(home[0].needsAttention,true);
+  assert.ok(Math.abs(home.find(e=>e.row.id===1002).items[0].change+14)<1e-8);
+  assert.equal(home.find(e=>e.row.id===1003).items[0].change,8);
+  const nested=home.find(e=>e.row.id===1005).items.find(i=>i.sid==='R2');
+  assert.equal(nested.control,1000);assert.equal(nested.treatment,530);assert.equal(nested.change,6);
+  assert.equal(home.find(e=>e.row.id===1006).items[0].state,'仅留档');
+  assert.deepEqual(homeAgenda(records,revDay(date,1)).map(e=>e.row.id).sort(),[1003,1004,1008,1009]);
   assert.ok(homeDemand(home[0],companyProfile).includes('data-experiment-link="1001"'));
   assert.ok(homeDemand(home[0],companyProfile).includes('数据源标记分区延迟'));
   assert.ok(homeRevenue(state.records.revenue,date).includes('3,712'));
@@ -313,7 +319,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(c.state,'待出数');assert.match(c.reason,/延迟/);assert.equal(c.treatment,undefined);
   const answer=await experimentFollowupAgent({date,workspace:companyProfile,evidence:items});
   assert.match(answer.summary,/B2 · 零消耗/);assert.match(answer.summary,/C · 待出数/);
-  assert.ok(yesterdayEvidence(records,hiveFixture.switchDate,companyProfile).every(i=>i.state==='仅留档'));
+  assert.ok(yesterdayEvidence([records[0]],hiveFixture.switchDate,companyProfile).every(i=>i.state==='仅留档'));
   assert.ok(yesterdayEvidence(records,revDay(hiveFixture.switchDate,-1),companyProfile).some(i=>i.sid==='B1'));
   companyProfile=parseCompanyProfile(companyProfile.markdown.replace('primary_metric: cost','primary_metric: cvr'));
   assert.equal(currentExperimentReadouts(records[0])[0].metric,'CVR');

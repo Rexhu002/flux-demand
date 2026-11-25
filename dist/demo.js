@@ -5,24 +5,45 @@ let hiveFixture=null;
 async function loadHiveDemo(){
   const response=await fetch('/api/demo/hive',{cache:'no-store'});
   if(!response.ok)throw Error('模拟 Hive 分区加载失败');
-  const hive=await response.json(),base=exampleExperiments([])[0],updatedAt=new Date(Date.parse(hive.asOf)+86400000).toISOString();
+  const hive=await response.json(),base=exampleExperiments([])[0],updatedAt=new Date(revDay(hive.asOf,1)+'T00:00:00+08:00').toISOString();
   const revenue=hive.operating.map(r=>({date:r.dt,scene:r.scene,adType1:r.ad_type,revenue:r.income_yuan,impressions:r.impressions}));
   const exp=hive.experiment,byKey=new Map(exp.map(r=>[r.dt+'/'+r.sid,r]));
+  function groupDaysFromHive(sid,control,start,end){
+    return exp.filter(d=>d.sid===sid&&d.dt>=start&&(!end||d.dt<=end)).map(d=>{
+      const a=byKey.get(d.dt+'/'+control);
+      return {date:d.dt,values:['impressions','clicks','spend_yuan','deep'].flatMap(k=>[a[k],d[k]]),traffic:[a.assigned,d.assigned],updatedAt};
+    });
+  }
   function stage(old){
     const b=old?'B1':'B2',arms=[{role:'control',name:'基线',sid:'A',strategy:'线上排序'},
       {role:'treatment',name:'策略 B',sid:b,strategy:old?'初版排序':'调整竞价权重'},{role:'treatment',name:'策略 C',sid:'C',strategy:'素材优先'}];
     const start=old?exp[0].dt:hive.switchDate;
     const metricGroups=arms.slice(1).map(arm=>({name:arm.name,sid:arm.sid,controlSid:'A',controlStrategy:arms[0].strategy,change:arm.strategy,
       placement:'周边推荐卡',share:arm.sid==='C'?20:40,controlShare:40,screenshot:'',custom:false,note:'',
-      days:exp.filter(r=>r.sid===arm.sid&&r.dt>=start&&(!old||r.dt<=hive.switchDate)).map(r=>{
-        const a=byKey.get(r.dt+'/A');
-        return {date:r.dt,values:['impressions','clicks','spend_yuan','deep'].flatMap(k=>[a[k],r[k]]),traffic:[a.assigned,r.assigned],updatedAt};
-      })}));
+      days:groupDaysFromHive(arm.sid,'A',start,old?hive.switchDate:'')}));
     return {sid:b,start,expStart:start,launchDate:start,experimentId:'HIVE-RANK',state:'实验中',primaryMetric:'消耗',unit:'元',experimentArms:arms,metricGroups,partitionDelays:old?[]:hive.delayed,dailyMeasurements:[]};
   }
   const history={...stage(true),number:1,closed:hive.switchDate,switchReason:'策略 B 更换流量组'};
   const row={...base,...stage(false),sidStart:hive.switchDate,id:1001,title:'推荐卡排序 · Hive 联调',source:'模拟 Hive · ads_sid_day',
     created:exp[0].dt+'T00:00:00+08:00',updated:updatedAt,logs:[{at:updatedAt,text:'加载模拟分区 '+hive.batch}],segmentHistory:[history]};
+  const portfolio=hive.portfolio.map(spec=>{
+    const arms=[{role:'control',sid:spec.control,name:'线上对照',strategy:'沿用线上策略'},
+      ...spec.arms.map(({name,sid,strategy})=>({role:'treatment',name,sid,strategy}))];
+    const share=100/(1+spec.arms.reduce((sum,arm)=>sum+arm.ratio,0));
+    const metricGroups=spec.arms.map(arm=>({name:arm.name,sid:arm.sid,controlSid:spec.control,controlStrategy:arms[0].strategy,change:arm.strategy,
+      placement:spec.placement,share:share*arm.ratio,controlShare:share,custom:false,screenshot:'',note:'',
+      days:groupDaysFromHive(arm.sid,spec.control,spec.launch,spec.expEnd)}));
+    const created=spec.launch+'T08:00:00+08:00';
+    const logs=[{at:created,text:'上线模拟实验'}];
+    if(spec.state==='已结束')logs.push({at:updatedAt,text:'状态由「实验中」调整为「已结束」'});
+    return {id:spec.id,title:spec.title,owner:spec.owner,rank:spec.id-1000,priority:spec.id===1002?'P0 紧急':'P1 高',cat:'流量策略',
+      state:spec.state,created,updated:updatedAt,archived:false,desc:spec.arms.map(a=>a.strategy).join('；'),metric:'消耗',primaryMetric:'消耗',unit:'元',
+      experimentId:spec.experimentId,sid:spec.arms[0].sid,experimentArms:arms,launchDate:spec.launch,expStart:spec.launch,expEnd:spec.expEnd||'',
+      collected:spec.collected||'',dailyMeasurements:[],metricGroups,logs,source:'模拟 Hive · ads_sid_day'};
+  });
+  const today=revDay(hive.asOf,1);
+  const development={id:1009,title:'广告素材审核进度回传',owner:'周宁',rank:9,priority:'P1 高',cat:'数据度量',state:'开发中',created:exp[0].dt+'T08:00:00+08:00',
+    updated:updatedAt,archived:false,planStart:today,planEnd:revDay(today,4),engineers:['杨帆'],desc:'接入素材审核事件，补齐每日回传状态。',logs:[]};
   hiveFixture=hive;
   window.FlowdeskDiagnostics.registerFollowup(async({date,workspace,evidence})=>{
     const tasks=evidence.filter(e=>!['已核对','仅留档'].includes(e.state));
@@ -34,7 +55,7 @@ async function loadHiveDemo(){
     const res=await fetch('/api/demo/agent?'+params,{signal,cache:'no-store'});
     if(!res.ok)throw Error('模拟诊断失败');return res.json();
   });
-  return {revision:0,records:{revenue,demands:[row],tools:[]}};
+  return {revision:0,records:{revenue,demands:[row,...portfolio,development],tools:[]}};
 }
 document.addEventListener('click',event=>{
   if(!event.target.closest('[data-hive-partition]')||!hiveFixture)return;
