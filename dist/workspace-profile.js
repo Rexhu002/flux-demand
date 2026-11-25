@@ -43,10 +43,12 @@ function yesterdayEvidence(records,date,profile){
     if(!tests.length)evidence.push({...base,state:'待匹配',reason:'补充实验组与 SID'});
     for(const arm of tests){
       const groups=(stage.metricGroups||[]).filter(g=>g.sid===arm.sid&&controls.some(c=>c.sid===g.controlSid));
-      const pair={...base,sid:arm.sid,strategy:arm.strategy,controlSid:controls.map(c=>c.sid).join('、')};
+      const pair={...base,sid:arm.sid,armName:arm.name,strategy:arm.strategy,controlSid:controls.map(c=>c.sid).join('、')};
       if(!groups.length)evidence.push({...pair,state:'待匹配',reason:'缺少该 SID 的对照配对报告'});
       for(const group of groups){
-        const item={...pair,placement:group.placement,controlSid:group.controlSid};
+        const controlArm=controls.find(c=>c.sid===group.controlSid);
+        const item={...pair,placement:group.placement,controlSid:group.controlSid,
+          strategy:arm.strategy||group.change,controlStrategy:controlArm.strategy||group.controlStrategy};
         const obs=groupDays(stage,group,{start:date,through:date})[0];
         const delayed=stage.partitionDelays?.some(d=>d.dt===date&&[arm.sid,group.controlSid].includes(d.sid));
         if(!obs||delayed){

@@ -418,8 +418,14 @@ main:has(#home-space:not([hidden])) .intro p{margin:0}
 .home-status{font-size:.77rem;padding:1px 6px;border-radius:4px;white-space:nowrap}
 .home-status.attention{background:#fae5dc;color:#934422}.home-status.waiting{background:#fbefcf;color:#765519}.home-status.neutral{background:#edf2e9;color:#48603e}
 .home-note{color:#755339}.home-quiet,.home-empty{margin:0;color:var(--muted);font-size:.88rem}.home-empty{padding:16px}
-.home-pair-detail summary,.home-more>summary{cursor:pointer;font-weight:600;color:#495641}
-.home-pair-detail[open]{grid-column:1/-1}
+.home-more>summary{cursor:pointer;font-weight:600;color:#495641}
+.home-pair-toggle{grid-column:2;grid-row:2;justify-self:end;align-self:start;white-space:nowrap;font-size:.83rem;font-weight:600;padding:2px 7px;border:1px solid var(--line);border-radius:4px}
+.home-pair-toggle[aria-expanded=true]{background:#edf2e9;color:#33492d}
+.home-pair-detail{grid-column:1/-1;grid-row:3;min-width:0}
+.home-meta{grid-column:1;grid-row:2;min-width:0}
+.home-arm-choices>span{font-size:.8rem;color:var(--muted)}
+.home-arm-choices button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html:has(#home-space:not([hidden])){scrollbar-gutter:stable}
 .home-pair-detail table{width:100%;min-width:0;table-layout:fixed;white-space:normal;font-variant-numeric:tabular-nums}
 .home-pair-detail :is(td,th){padding:5px 6px;font-size:.86rem;text-align:right;overflow-wrap:anywhere}.home-pair-detail tr>*:first-child{text-align:left}.home-pair-detail tbody tr{cursor:auto}
 .home-pair-detail p{margin:4px 0;color:var(--muted)}

@@ -41,17 +41,17 @@ function homeStatus(item){
   return '<span class="home-status '+tone+'">'+esc(item.state==='已核对'?'正常观察':item.state)+'</span>';
 }
 function homeSid(item){
-  return esc([item.sid&&'实验 '+item.sid,item.controlSid&&'对照 '+item.controlSid].filter(Boolean).join(' / '));
+  return esc([item.sid&&['实验组 '+item.sid,item.strategy].filter(Boolean).join(' · '),item.controlSid&&['对照组 '+item.controlSid,item.controlStrategy].filter(Boolean).join(' · ')].filter(Boolean).join(' / '));
 }
 const homeUnits={cost:'元',imp:'次',click:'次',deep:'次',ctr:'%',cvr:'%',cpa:'元'};
 
 function homeMetricOrder(profile){
   return [[profile.metricLabel,profile.primary_metric],...groupMetrics.filter(([,key])=>key!==profile.primary_metric)];
 }
-function homeGroupPanel(item,profile,multiple=false){
+function homeGroupPanel(item,profile,panelId){
   const meta='<span class="home-context">'+[esc(item.placement),homeSid(item)].filter(Boolean).join(' · ')+'</span>';
   const note=item.reason&&item.state!=='已核对'?'<span class="home-note">'+esc(item.reason)+'</span>':'';
-  const status=multiple?'':homeStatus(item);
+  const status=homeStatus(item);
   if(!item.metrics)return '<div class="home-pending">'+status+meta+note+'</div>';
   const metrics=homeMetricOrder(profile);
   const cells=metrics.map(([label,key])=>{
@@ -63,14 +63,21 @@ function homeGroupPanel(item,profile,multiple=false){
     return '<tr><th scope="row">'+esc(label)+'</th><td>'+groupNumber(m.control,unit)+'</td><td>'+groupNumber(m.treatment,unit)+'</td><td>'+groupNumber(m.change,'%',true)+'</td></tr>';
   }).join('');
   return '<dl class="home-measures" aria-label="实验组数值及相对变化">'+cells+'</dl>'+
-    '<div class="home-meta">'+status+meta+note+'</div><details class="home-pair-detail"><summary>对照明细</summary><table aria-label="核心指标明细"><thead><tr><th scope="col">指标</th><th scope="col">对照组</th><th scope="col">实验组</th><th scope="col">相对变化</th></tr></thead><tbody>'+lines+'</tbody></table><p>规模指标'+esc(item.metrics.cost.basis)+'；点击率、CVR 和 CPA 比较组内比率。</p></details>';
+    '<div class="home-meta">'+status+meta+note+'</div><button class="home-pair-toggle" type="button" aria-controls="'+panelId+'-comparison" aria-expanded="false" data-home-comparison>指标对照</button>'+
+    '<div class="home-pair-detail" id="'+panelId+'-comparison" hidden><table aria-label="核心指标明细"><thead><tr><th scope="col">指标</th><th scope="col">对照组 '+esc(item.controlSid)+'</th><th scope="col">实验组 '+esc(item.sid)+'</th><th scope="col">相对变化</th></tr></thead><tbody>'+lines+'</tbody></table><p>规模指标'+esc(item.metrics.cost.basis)+'；点击率、CVR 和 CPA 比较组内比率。</p></div>';
 }
 function homeDemand(entry,profile){
   const {row,items}=entry,multiple=items.length>1;
-  const choices=multiple?'<div class="home-arm-choices" role="group" aria-label="切换实验分组">'+items.map((item,i)=>
-    '<button type="button" data-home-arm="'+i+'" aria-controls="home-arm-'+row.id+'-'+i+'" aria-pressed="'+(i===0)+'">'+esc(item.sid||'分组 '+(i+1))+' · '+esc(item.state==='已核对'?'正常':item.state)+'</button>').join('')+'</div>':'';
-  const panels=items.map((item,i)=>'<section id="home-arm-'+row.id+'-'+i+'" class="home-arm-panel" '+(i?'hidden':'')+'>'+homeGroupPanel(item,profile,multiple)+'</section>').join('')||'<p class="home-note">暂无昨日完整日观测。</p>';
-  return '<article class="home-demand"><header class="home-demand-title"><button class="home-title-link" data-id="'+row.id+'">'+esc(row.title)+'</button><div class="home-row-links"><small>AD-'+esc(row.id)+'</small><button class="glance-open" data-experiment-link="'+row.id+'" '+(items[0]?'data-run="'+esc(items[0].segment)+'"':'')+'>实验明细</button></div>'+choices+'</header>'+panels+'</article>';
+  const panelId=i=>'home-arm-'+row.id+'-'+i;
+  const choices=multiple?'<div class="home-arm-choices" role="group" aria-label="选择实验分组"><span>实验组</span>'+items.map((item,i)=>{
+    const sameSid=items.some((other,j)=>i!==j&&other.sid===item.sid);
+    const label=[item.sid||'分组 '+(i+1),item.strategy||item.armName];
+    if(sameSid)label.push(item.placement,item.controlSid&&'对照 '+item.controlSid);
+    const title=esc(label.filter(Boolean).join(' · '));
+    return '<button type="button" data-home-arm="'+i+'" aria-controls="'+panelId(i)+'" aria-pressed="'+(i===0)+'" title="'+title+'">'+title+'</button>';
+  }).join('')+'</div>':'';
+  const panels=items.map((item,i)=>'<section id="'+panelId(i)+'" class="home-arm-panel" '+(i?'hidden':'')+'>'+homeGroupPanel(item,profile,panelId(i))+'</section>').join('')||'<p class="home-note">暂无昨日完整日观测。</p>';
+  return '<article class="home-demand"><header class="home-demand-title"><button class="home-title-link" data-id="'+row.id+'">'+esc(row.title)+'</button><div class="home-row-links"><small>AD-'+esc(row.id)+'</small><button class="glance-open" data-experiment-link="'+row.id+'" '+(items[0]?'data-run="'+esc(items[0].segment)+'"':'')+'>查看完整实验</button></div>'+choices+'</header>'+panels+'</article>';
 }
 function homeRevenue(records,date){
   const day=records.filter(r=>r.date===date);
@@ -96,6 +103,13 @@ function renderHome(){
 
 }
 document.addEventListener('click',event=>{
+  const comparison=event.target.closest('[data-home-comparison]');
+  if(comparison){
+    const detail=document.getElementById(comparison.getAttribute('aria-controls'));
+    detail.hidden=!detail.hidden;
+    comparison.setAttribute('aria-expanded',String(!detail.hidden));
+    return;
+  }
   const choice=event.target.closest('[data-home-arm]');
   if(choice){
     const card=choice.closest('.home-demand');
