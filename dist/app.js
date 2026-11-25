@@ -117,7 +117,7 @@ $('#experiments').hidden=!experimentsOpen;
 $('#request-pool').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen;
 $('#metrics').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen;
 $('#create').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen;
-if(companyOpen){$('#subtitle').textContent='维护公司的分析规则，运行实验跟进或复制给个人 AI。';renderCompanyPage();return;}
+if(companyOpen){$('#subtitle').textContent='管理当前公司的实验口径、数据来源和 Agent。';renderCompanyPage();return;}
 if(boardOpen){
   $('#subtitle').textContent='按经营日报的维度、指标和日期查看明细。';
   renderDataBoard();return;

@@ -45,9 +45,9 @@ node tests/gantt-today.cjs
 
 ## 公司工作说明与 Agent
 
-顶部公司选择器可新建或切换空间。「公司与 Agent → 编辑配置」维护当前公司的指标、说明和数据表，保存后写入数据库。初始配置来自 `dist/workspace.md`。可在公司页导出当前说明或打开 Agent 读取地址。
+顶部公司选择器可新建或切换空间。在「公司与 Agent」按「分析规则」「数据表与字段」「Agent 接入」直接维护配置，保存后写入数据库。初始配置来自 `dist/workspace.md`。可在公司页导出当前说明或打开 Agent 读取地址。
 
-在编辑配置中填写部署反向代理的同源 Agent 路径后，点击「运行昨日实验跟进」会发送 JSON POST，包含 question、date、companyId、configVersion、workspace 和 evidence。接口返回 `{"summary":"分析结论"}`。凭据由代理注入。也可以使用「复制给个人 AI」带出同一份上下文。
+在「Agent 接入」中填写部署反向代理的同源路径后，点击「保存并试跑」会发送 JSON POST，包含 question、date、companyId、configVersion、workspace 和 evidence。接口返回 `{"summary":"分析结论"}`。凭据由代理注入。也可以使用「复制给个人 AI」带出同一份上下文。
 
 文件头采用单层 YAML 标量。primary_metric 使用 cost、imp、click、ctr、deep、cvr 或 cpa。followup_change_pct 是触发复核的相对变化百分比。当前日报以 Asia/Shanghai 划分完整自然日。表名和字段名用于向企业适配器描述查询来源，建立 Hive 连接仍需配置服务端。正文记录公司业务口径。
 

@@ -35,33 +35,57 @@ function showCompanyProfile(){
   history.replaceState(null,'',window.location.pathname+window.location.search+'#company');
   render();
 }
-function renderCompanyPage(){
-  const p=companyProfile,record=companies.find(c=>c.id===companyId);
-  const body=p.markdown.split(/^---\s*$/m).slice(2).join('---').trim();
-  const status=p.agent_path?'公司 Agent 已配置':demoMode?'模拟 Agent 已连接':experimentFollowupAgent?'公司 Agent 已连接':'内置规则可用';
-  $('#company-space').innerHTML='<section class="company-grid"><article class="pool company-panel"><header><div><small>当前公司</small><h2>'+esc(p.company)+'</h2></div><button class="outline" data-company-edit>编辑配置</button></header>'+
-    '<dl class="company-facts"><div><dt>实验主指标</dt><dd>'+esc(p.metricLabel)+'</dd></div><div><dt>异动跟进阈值</dt><dd>'+p.threshold+'%</dd></div><div><dt>统计时区</dt><dd>北京时间</dd></div></dl>'+
-    '<h3>给 Agent 的业务说明</h3><div class="company-prose">'+body.split(/\n\s*\n/).map(t=>t.split('\n').map(l=>/^#/.test(l)?'<b>'+esc(l.replace(/^#+\s*/,''))+'</b>':esc(l)).join('<br>')).map(t=>'<p>'+t+'</p>').join('')+'</div>'+
-    '<details><summary>查看数据表与字段</summary><dl class="company-mapping">'+[['经营日表',p.business_table],['实验日表',p.experiment_table],['日期分区',p.partition_field],['流量组字段',p.sid_field]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></details>'+
-    '<footer><button class="outline" data-company-export>导出公司说明</button><span>'+ (record.version?'配置版本 '+record.version:'初始配置')+'</span></footer></article>'+
-    '<aside class="pool company-panel company-run"><h2>调用 Agent</h2><p>'+status+'</p><h3>昨天哪些实验需求需要跟进？</h3><p>按 '+esc(p.company)+' 的'+esc(p.metricLabel)+'口径，核对昨日各实验组的 SID、分区和指标变化。</p>'+
-    '<button class="primary" data-followup>运行昨日实验跟进</button><button class="outline" data-company-prompt>复制给个人 AI</button><p class="muted">复制内容包含当前公司的规则和昨日实验数据。</p>'+
-    (browserCompanyProfiles?'':'<details><summary>公司 Agent 接入</summary><p>Agent 可读取当前版本的 Markdown。在「编辑配置」填写同源 POST 接口即可接收 question、date、workspace、evidence；返回带 summary 字段的 JSON。</p><a href="/api/companies?md='+encodeURIComponent(companyId)+'" target="_blank" rel="noopener">打开 Agent 读取地址</a></details>')+'</aside></section>';
-}
+const settingsSections=[['rules','分析规则'],['data','数据表与字段'],['agent','Agent 接入']];
+let settingsSection='rules';
 
-function companyEditor(create=false){
-  const p=create?companyTemplate:companyProfile;
-  const body=p.markdown.replace(/^---\n[\s\S]*?\n---\n/,'').trim();
-  const field=(name,label,value,attrs='')=>'<label class="field">'+label+'<input name="'+name+'" value="'+esc(value)+'" required '+attrs+'></label>';
-  openDialog(dhead(create?'新建公司空间':'编辑公司配置')+'<form id="company-form" data-create="'+create+'"><div class="dbody">'+
-    field('company','公司名称',create?'':p.company,'maxlength="100"')+
-    '<div class="formgrid"><label class="field">实验主指标<select name="primary_metric">'+groupMetrics.map(([label,key])=>'<option value="'+key+'" '+(key===p.primary_metric?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label>'+
-    field('followup_change_pct','异动跟进阈值（%）',p.threshold,'type="number" min="0.001" step="any"')+'</div>'+
-    '<label class="field">给 Agent 的业务说明<textarea name="instructions" rows="8" maxlength="48000" required>'+esc(body)+'</textarea></label>'+
-    '<label class="field">公司 Agent 接口（选填）<input name="agent_path" value="'+esc(create?'':p.agent_path||'')+'" placeholder="/agents/experiment-followup"><small>填写本部署反向代理的 POST 路径。留空时使用'+(demoMode?'模拟 Agent':'已注册适配器或内置规则')+'。</small></label>'+
-    '<details class="company-fields"><summary>数据表与字段</summary><div class="formgrid">'+[['business_table','经营日表'],['experiment_table','实验日表'],['partition_field','日期分区'],['sid_field','流量组字段']].map(([key,label])=>field(key,label,p[key],'maxlength="200"')).join('')+'</div></details>'+
-    '<p class="muted">'+(browserCompanyProfiles?'公司配置保存在当前浏览器。': '本部署的成员共享公司空间与已保存配置。')+(create?(demoMode?'演练空间使用同一批模拟实验。':'新空间的业务记录从空库开始。'):'')+'</p><p class="exp-error" role="alert"></p></div>'+
-    '<div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(create?'创建并进入':'保存配置')+'</button></div></form>');
+function savedSettings(profile){
+  return {...profile,agent_path:profile.agent_path||'',instructions:profile.markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,'').trim()};
+}
+function settingsRow(label,name,control,hint=''){
+  return '<div class="settings-row"><div><label for="setting-'+name+'">'+label+'</label>'+(hint?'<p>'+hint+'</p>':'')+'</div><div class="settings-control">'+control+'</div></div>';
+}
+function renderCompanyPage(force=false){
+  const host=$('#company-space');
+  if(!force && host.querySelector?.('#company-settings')?.dataset?.company===companyId)return;
+  const p=savedSettings(companyProfile),record=companies.find(c=>c.id===companyId);
+  const input=(name,attrs='')=>'<input id="setting-'+name+'" name="'+name+'" value="'+esc(p[name])+'" '+attrs+'>';
+  const options=groupMetrics.map(([label,key])=>'<option value="'+key+'" '+(key===p.primary_metric?'selected':'')+'>'+esc(label)+'</option>').join('');
+  const tabs=settingsSections.map(([key,label])=>'<button type="button" data-settings-section="'+key+'" aria-controls="settings-'+key+'" aria-pressed="'+(settingsSection===key)+'">'+label+'</button>').join('');
+  const panel=(key,html)=>'<section id="settings-'+key+'" class="settings-pane" aria-label="'+settingsSections.find(s=>s[0]===key)[1]+'" '+(settingsSection===key?'':'hidden')+'>'+html+'</section>';
+  const ruleFields=settingsRow('公司名称','company',input('company','required maxlength="100"'))+
+    settingsRow('实验主指标','primary_metric','<select id="setting-primary_metric" name="primary_metric">'+options+'</select>','用于需求表现和昨日实验跟进。')+
+    settingsRow('异动跟进阈值','followup_change_pct','<div class="settings-number">'+input('followup_change_pct','type="number" min="0.001" step="any" required')+'<span>%</span></div>','主指标向不利方向变化达到此比例时，列入跟进。')+
+    '<details class="settings-notes"><summary>给 Agent 的业务说明</summary><textarea aria-label="给 Agent 的业务说明" name="instructions" rows="9" maxlength="48000" required>'+esc(p.instructions)+'</textarea></details>';
+  const dataFields=[['经营日表','business_table'],['实验日表','experiment_table'],['日期分区字段','partition_field'],['流量组字段','sid_field']].map(([label,key])=>settingsRow(label,key,input(key,'required maxlength="200" class="settings-code"'))).join('');
+  const agentFields=settingsRow('公司 Agent 接口','agent_path',input('agent_path','placeholder="/agents/experiment-followup" class="settings-code"'),'填写本站代理的 POST 路径。留空时使用'+(demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的适配器':'内置分析规则')+'。')+
+    '<div class="settings-links"><button type="button" class="outline" data-company-prompt>复制给个人 AI</button><button type="button" class="outline" data-company-export>导出公司说明</button>'+
+    (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制内容包含公司说明和昨日实验数据。</p>';
+  host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
+    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('data',dataFields)+panel('agent',agentFields)+
+    '<footer class="settings-actions"><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>试跑昨日跟进</button></div></footer></form>';
+}
+function selectSettingsSection(form,key){
+  settingsSection=key;
+  for(const panel of form.querySelectorAll('.settings-pane'))panel.hidden=panel.id!=='settings-'+key;
+  for(const btn of form.querySelectorAll('[data-settings-section]'))btn.setAttribute('aria-pressed',String(btn.dataset.settingsSection===key));
+}
+function settingsDirty(form){
+  const original=savedSettings(companyProfile);
+  return [...new FormData(form)].some(([key,value])=>String(original[key]??'')!==value);
+}
+function updateSettingsState(form){
+  const dirty=settingsDirty(form);
+  form.dataset.dirty=String(dirty);
+  form.querySelector('[data-settings-state]').textContent=dirty?'有未保存的修改':Number(form.dataset.version)?'已保存 · 版本 '+form.dataset.version:'使用初始配置';
+  form.querySelector('[data-settings-save]').disabled=!dirty;
+  form.querySelector('[data-settings-discard]').hidden=!dirty;
+  form.querySelector('[data-settings-run]').textContent=dirty?'保存并试跑':'试跑昨日跟进';
+  for(const b of form.querySelectorAll('[data-company-export],[data-company-prompt]')){
+    b.disabled=dirty;b.title=dirty?'保存设置后可使用':'';
+  }
+}
+function companyEditor(){
+  openDialog(dhead('新建公司空间')+'<form id="company-create"><div class="dbody"><label class="field">公司名称<input name="company" required maxlength="100" autofocus></label><p class="muted">'+(demoMode?'新空间使用模拟实验数据。':'新空间的业务记录从空库开始。')+'创建后可编辑分析规则和 Agent 接口。</p><p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">创建并进入</button></div></form>');
 }
 function companyMarkdown(form,p){
   const fields={...p};
@@ -97,25 +121,53 @@ function downloadCompany(){
 }
 document.addEventListener('change',e=>{
   if(e.target.id!=='company-picker')return;
-  if(e.target.value==='create'){e.target.value=companyId;companyEditor(true);}else goCompany(e.target.value);
+  if(e.target.value==='create'){e.target.value=companyId;companyEditor();}else goCompany(e.target.value);
 });
 document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-company-edit],[data-company-export],[data-company-prompt]');if(!b)return;
-  if(b.hasAttribute('data-company-edit'))return companyEditor();
+  const b=e.target.closest('[data-company-export],[data-company-prompt]');if(!b)return;
   if(b.hasAttribute('data-company-export'))return downloadCompany();
   const {question,date,workspace,evidence}=followupContext();
   const prompt=[workspace.markdown,'## 分析任务',question,'统计日 '+date,'## 当日实验数据',JSON.stringify(evidence,null,2)].join('\n\n');
   try{await navigator.clipboard.writeText(prompt);toast('已复制公司说明、问题和当日数据');}
   catch{openDialog(dhead('复制给个人 AI')+'<div class="dbody"><label class="field">选择并复制以下内容<textarea rows="14" readonly>'+esc(prompt)+'</textarea></label></div>');dialog.querySelector('textarea').select();}
 });
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-settings-section],[data-settings-discard]');
+  if(!button)return;
+  const form=button.form;
+  if(button.hasAttribute('data-settings-discard')){renderCompanyPage(true);return;}
+  selectSettingsSection(form,button.dataset.settingsSection);
+});
+document.addEventListener('input',e=>{
+  if(e.target.form?.id==='company-settings')updateSettingsState(e.target.form);
+});
+document.addEventListener('invalid',e=>{
+  const form=e.target.form,pane=e.target.closest?.('.settings-pane');
+  if(form?.id!=='company-settings'||!pane)return;
+  selectSettingsSection(form,pane.id.slice('settings-'.length));
+  const disclosure=e.target.closest('details');if(disclosure)disclosure.open=true;
+},true);
+window.addEventListener('beforeunload',e=>{
+  if(document.querySelector('#company-settings[data-dirty="true"]')){e.preventDefault();e.returnValue='';}
+});
 document.addEventListener('submit',async e=>{
-  const form=e.target;if(form.id!=='company-form')return;
+  const form=e.target,create=form.id==='company-create';
+  if(!create&&form.id!=='company-settings')return;
   e.preventDefault();
-  const save=form.querySelector('[type=submit]');if(save.disabled)return;save.disabled=true;
+  const run=e.submitter?.hasAttribute('data-settings-run');
+  if(form.dataset.busy==='true')return;
+  if(!create && !settingsDirty(form)){if(run)await showExperimentFollowup();return;}
+  const values=new FormData(form);
+  const scope=create?companyTemplate:companyProfile;
+  if(create){
+    for(const [key,val] of Object.entries(savedSettings(scope)))if(key!=='company')values.set(key,key==='agent_path'?'':val);
+  }
+  form.dataset.busy='true';
+  const controls=[...form.querySelectorAll('input,select,textarea,button')];
+  for(const control of controls)control.disabled=true;
   try{
-    const create=form.dataset.create==='true',id=create?crypto.randomUUID():companyId;
-    const profile=companyMarkdown(new FormData(form),create?companyTemplate:companyProfile);
-    const version=create?0:companies.find(c=>c.id===id).version;
+    const id=create?crypto.randomUUID():companyId,profile=companyMarkdown(values,scope);
+    const version=create?0:Number(form.dataset.version);
     let record={id,name:profile.company,markdown:profile.markdown,version:version+1};
     if(browserCompanyProfiles){
       const list=localCompanies(),old=list.find(c=>c.id===id);
@@ -124,7 +176,13 @@ document.addEventListener('submit',async e=>{
     }else record=await companyRequest({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,version,markdown:profile.markdown})});
     if(create){goCompany(id);return;}
     companies=companies.map(c=>c.id===id?record:c);
-    companyProfile=profile;dialog.close();render();toast('已保存，本公司的下次分析将使用新配置');
+    companyProfile=profile;form.dataset.dirty='false';companyNavigation();renderCompanyPage(true);
+    toast('已保存公司设置');
+    if(run)await showExperimentFollowup();
   }catch(error){form.querySelector('.exp-error').textContent=error.message;}
-  finally{save.disabled=false;}
+  finally{
+    form.dataset.busy='false';
+    for(const control of controls)control.disabled=false;
+    if(!create&&form.isConnected)updateSettingsState(form);
+  }
 });

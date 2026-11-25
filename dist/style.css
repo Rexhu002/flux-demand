@@ -346,19 +346,33 @@ details.unscheduled{padding:0 16px;color:inherit}
 .company-switch{display:flex;align-items:center;gap:7px;margin-inline-start:auto;font-size:13px;color:var(--muted)}
 .company-switch select{max-width:clamp(130px,20vw,250px);border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:white;color:inherit}
 .top .company-switch+.today{margin-left:15px}
-.company-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(265px,1fr);gap:18px;align-items:start}
-.company-panel{padding:20px 24px;min-width:0;overflow-wrap:anywhere}
-.company-panel header,.company-panel footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.company-panel h2{margin:4px 0 12px;font-size:1.2rem}
-.company-panel h3{margin:16px 0 6px;font-size:1rem}
-.company-panel p,.company-panel dd{font-size:.9rem;line-height:1.55}
-.company-panel small,.company-panel dt,.company-panel footer span{color:var(--muted);font-size:.82rem}
-.company-facts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;background:#f5f7f3;padding:14px;border-radius:8px}
-.company-panel dd{margin:3px 0;font-weight:600}
-.company-panel details,.company-fields{border-top:1px solid var(--line);padding:12px 0}
-.company-panel summary,.company-fields summary{cursor:pointer;font-weight:600;font-size:14px}
-.company-panel footer{border-top:1px solid var(--line);padding-top:12px}
-.company-run>button{margin:5px 7px 5px 0}
-.company-prose{max-height:24rem;overflow:auto}
-.company-mapping{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-@media(max-width:860px){.company-grid{grid-template-columns:1fr}.company-switch>span{display:none}.company-panel{padding:16px}.top .company-switch+.today{display:none}}
+.settings-sheet{width:100%;max-width:1000px;min-width:0}
+.settings-heading{display:flex;align-items:center;gap:14px;padding:22px clamp(16px,3vw,32px) 18px}
+.settings-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:10px;background:#f0f3eb;color:#526747;flex:none}
+.settings-mark svg{width:22px;height:22px}
+.settings-heading h2{margin:0;font-size:1.15rem;line-height:1.4;overflow-wrap:anywhere}
+.settings-heading p,.settings-help{margin:3px 0 0;color:var(--muted);font-size:.875rem}
+.settings-nav{display:flex;gap:clamp(12px,3vw,30px);padding:0 clamp(16px,3vw,32px);border-bottom:1px solid var(--line)}
+.settings-nav button{padding:10px 2px 12px;font-size:.9rem;white-space:nowrap;color:var(--muted);border-bottom:2px solid transparent}
+.settings-nav button[aria-pressed=true]{color:#343d30;border-bottom-color:var(--orange);font-weight:650}
+.settings-pane{padding:4px clamp(16px,3vw,32px) 12px}
+.settings-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(200px,1.2fr);gap:20px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}
+.settings-row:last-child{border-bottom:none}
+.settings-row label,.settings-notes summary{font-weight:600;font-size:.94rem}
+.settings-row p{font-size:.85rem;color:var(--muted);line-height:1.5;margin:4px 0 0}
+.settings-control{width:100%;max-width:360px}
+.settings-control input,.settings-control select,.settings-notes textarea{width:100%;min-height:38px;border:1px solid #ccd2c8;border-radius:6px;background:white;padding:8px 10px;color:inherit;font:inherit;font-size:.9rem}
+.settings-control .settings-code{font-family:ui-monospace,monospace}
+.settings-number{display:flex;align-items:center;gap:8px;max-width:140px}
+.settings-notes{padding:15px 0 4px}
+.settings-notes summary{cursor:pointer}
+.settings-notes textarea{margin-top:10px;line-height:1.6;resize:vertical}
+.settings-actions{border-top:1px solid var(--line);padding:14px clamp(16px,3vw,32px);display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fafbf9}
+.settings-actions>div:last-child,.settings-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.settings-actions [role=status]{font-size:.85rem;color:var(--muted)}
+.settings-actions .exp-error:empty{display:none}
+.settings-actions button:disabled,.settings-links button:disabled{opacity:.5;cursor:default}
+.settings-actions [hidden],.settings-pane[hidden]{display:none}
+.settings-links{margin:16px 0 6px}
+.settings-help{margin-bottom:8px}
+@media(max-width:680px){.settings-row{grid-template-columns:1fr;gap:8px;padding:12px 0}.settings-control{max-width:none}.settings-actions{align-items:flex-start;flex-wrap:wrap}.company-switch>span{display:none}.top .company-switch+.today{display:none}}
