@@ -310,10 +310,14 @@ await vm.runInContext(`(async()=>{
   assert.equal(homeAgenda([{...expired,state:'暂停'}],date).length,0);
   const items=yesterdayEvidence(records,date,companyProfile);
   const b=items.find(i=>i.sid==='B2'),c=items.find(i=>i.sid==='C');
-  const comparison=homeGroupTable([b,c],companyProfile);
-  assert.ok(comparison.includes('<thead>')&&comparison.includes('实验组（元）')&&comparison.includes('相对变化'));
+  const comparison=homeDemand(home[0],companyProfile);
+  assert.ok(comparison.includes('<thead>')&&comparison.includes('实验组消耗')&&comparison.includes('相对变化'));
   assert.ok(comparison.includes('零消耗')&&comparison.includes('待出数'));
-  const pending=homeGroupTable([c],companyProfile);
+  for(const [label,key] of groupMetrics){assert.ok(comparison.includes(label));assert.ok(Object.hasOwn(b.metrics,key));}
+  assert.equal(b.metrics.imp.control,8000);assert.equal(b.metrics.imp.treatment,8500);assert.equal(b.metrics.cost.treatment,0);
+  assert.equal(c.metrics,undefined);
+  assert.ok(nested.metrics.imp.change>0 && nested.metrics.imp.change<2);assert.equal(nested.metrics.ctr.basis,'组内比率');
+  const pending=homeGroupPanel(c,companyProfile);
   assert.ok(pending.includes('分区延迟'));assert.ok(!pending.includes('<table'));
   assert.equal(b.state,'零消耗');assert.equal(b.treatment,0);assert.equal(b.controlSid,'A');assert.ok(b.control>0);
   assert.equal(c.state,'待出数');assert.match(c.reason,/延迟/);assert.equal(c.treatment,undefined);

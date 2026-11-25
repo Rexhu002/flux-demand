@@ -52,15 +52,19 @@ function yesterdayEvidence(records,date,profile){
         if(!obs||delayed){
           evidence.push({...item,state:'待出数',reason:delayed?'数据源标记分区延迟':group.days.some(d=>d.date===date)?'等待完整自然日数据':'尚无当日配对数据'});continue;
         }
-        const a=groupTotals([obs],0,group.custom)[key], b=groupTotals([obs],1,group.custom)[key];
-        let compared=b,basis='组内比率';
-        if(['cost','imp','click','deep'].includes(key)){
-          const volumes=obs.traffic || [group.controlShare,group.share];
-          basis=obs.traffic?'按实际入组量折算':'按计划流量估算';
-          compared=volumes.every(n=>Number.isFinite(n)&&n>0)&&b!=null?b*volumes[0]/volumes[1]:null;
+        const control=groupTotals([obs],0,group.custom),treatment=groupTotals([obs],1,group.custom);
+        const volumes=obs.traffic||[group.controlShare,group.share];
+        const scale=volumes.every(n=>Number.isFinite(n)&&n>0)?volumes[0]/volumes[1]:null;
+        const metrics={};
+        for(const [,metric] of groupMetrics){
+          const amount=['cost','imp','click','deep'].includes(metric);
+          const raw=treatment[metric];
+          const compared=amount?(scale!=null&&raw!=null?raw*scale:null):raw;
+          const basis=amount?(obs.traffic?'按实际入组量折算':'按计划流量估算'):'组内比率';
+          metrics[metric]={control:control[metric],treatment:raw,basis,change:relativeLift(control[metric],compared)};
         }
-        const change=relativeLift(a,compared);
-        const observed={...item,control:a,treatment:b,basis,change};
+        const {control:a,treatment:b,change}=metrics[key];
+        const observed={...item,...metrics[key],metrics};
         if(b===0 && a>0 && key==='cost')evidence.push({...observed,state:'零消耗',reason:'核对该 SID 的投放与消耗回传'});
         else if(change===null)evidence.push({...observed,state:'待核对',reason:'缺少可用分母、对照基数或分流量'});
         else if((key==='cpa'?change:-change)>=profile.threshold)evidence.push({...observed,state:'指标异动',reason:'复核分流量、观测天数和转化指标'});
