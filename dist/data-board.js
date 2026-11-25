@@ -85,8 +85,8 @@ function boardMarkup(rows){
   const unavailable=customer&&metrics.some(k=>['ecpm','impressions','ctr'].includes(k));
   const caption=[customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
   return '<section class="pool monitor-panel dataset-panel"><h2>'+esc(heading)+'</h2><p>'+caption+'</p>'+
-    (rows.length?(dataBoard.display==='table'?'':'<div class="dataset-plot"><canvas id="dataset-plot" role="img" aria-label="所选日期范围的指标，详细数值见下表"></canvas></div><div id="board-series"></div>')+
-      '<h3>指标明细</h3><p>点击第一列查看原始记录。缺记录、缺指标或分母为零时显示 —。</p>'+table:'<p class="rev-empty">所选范围没有记录。</p>')+'</section>';
+    (rows.length?(dataBoard.display==='table'?'':'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="所选日期范围的指标，详细数值见下表"></canvas></div><div id="board-series"></div>')+
+      '<h3 id="board-detail-heading" tabindex="-1">指标明细</h3><p>点击第一列查看原始记录。缺记录、缺指标或分母为零时显示 —。</p>'+table:'<p class="rev-empty">所选范围没有记录。</p>')+'</section>';
 }
 
 function loadBoardLibrary(){
@@ -155,6 +155,7 @@ async function mountBoardChart(rows){
           if(hit){const index=datasets[hit.datasetIndex].rowIndices[hit.index];if(index!=null)showBoardRow(index,true);}
         }
       }});
+    canvas.parentElement.querySelector('.board-load')?.remove();
     if(externalLegend){
       const legend=document.querySelector('#board-series');
       legend.innerHTML=datasets.map((s,i)=>'<button type="button" data-series="'+i+'" aria-pressed="true"><i style="background:'+s.borderColor+'"></i>'+esc(s.label)+'</button>').join('');
@@ -164,5 +165,5 @@ async function mountBoardChart(rows){
         boardChart.setDatasetVisibility(i,visible);b.setAttribute('aria-pressed',String(visible));boardChart.update();
       };
     }
-  }catch{if(canvas.isConnected)canvas.parentElement.textContent='图表暂时无法显示，可在下方明细表核对数值。';}
+  }catch{if(canvas.isConnected)canvas.parentElement.innerHTML='图表暂时无法显示。<button type="button" class="outline" data-board-table-jump>查看指标明细</button>';}
 }

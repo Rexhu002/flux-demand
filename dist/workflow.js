@@ -79,7 +79,17 @@ function decisionTimeline(stage){
     '<details><summary>'+esc(activityDayFormat.format(new Date(item.at))+' · '+item.outcome+' · 第 '+item.segment+' 段')+'</summary><p>'+esc(item.reason)+'</p><p>SID '+esc(item.arms.map(a=>a.sid).join(' / ')||'未标注')+' · 护栏 '+esc(item.guardrail||'未填写')+'</p>'+
     (item.observations.length?item.observations.map(r=>'<p>'+esc([r.group,r.start&&r.start+' 至 '+r.date,r.kind,r.metric,r.comparison,'change' in r?groupNumber(r.change,'%',true):relativeChange(r),r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</p>').join(''):'<p>记录时暂无完整日观测。</p>')+'</details>').join('')+'</section>';
 }
-function experimentSettings(row){
+function experimentSettings(row,recovery=false){
+  if(recovery){
+    const last=row.experimentDecisions?.at(-1);
+    const evidence=currentExperimentReadouts(row).map(item=>'<li>'+esc([item.group,item.start&&item.start+' 至 '+item.date,item.kind,item.metric,item.comparison,'change' in item?groupNumber(item.change,'%',true):relativeChange(item)].filter(Boolean).join(' · '))+'</li>').join('');
+    openDialog(dhead('实验回收',row.title)+'<form id="experiment-settings" data-recovery data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><section class="recovery-evidence"><h3>第 '+runNumber(row)+' 段 · '+esc(companyProfile.metricLabel)+'</h3>'+(evidence?'<ul>'+evidence+'</ul>':'<p>暂无完整日观测</p>')+
+      (row.guardrail?'<p>护栏 · '+esc(row.guardrail)+'</p>':'')+(last?'<p>最近决策 · '+esc(last.outcome)+' · '+esc(last.reason)+'</p>':'')+'</section>'+
+      '<label class="field">本次决策<select name="experimentOutcome"><option value="">'+(last?'沿用已记录决策':'请选择')+'</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label>'+
+      '<label class="field">决策理由<input name="decisionReason" maxlength="500" placeholder="记录新决策时填写"></label>'+flowField(row,'collected','date')+
+      '<small>实际完成回收后填写日期，保存后此项将从待回收列表移除。</small><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存回收记录</button></div></form>');
+    return;
+  }
   const fields=experimentKeys.map(key=>{
     const dates=['launchDate','expStart','expEnd','collected'];
     const type=dates.includes(key)?'date':['control','treatment'].includes(key)?'number':key==='conclusion'?'textarea':'text';
@@ -92,7 +102,7 @@ document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-experiment-settings]');
   if(!trigger)return;
   const row=rows.find(r=>r.id===Number(trigger.dataset.experimentSettings));
-  if(row&&!row.archived)experimentSettings(row);
+  if(row&&!row.archived)experimentSettings(row,trigger.hasAttribute('data-recovery-action'));
 });
 document.addEventListener('submit',async event=>{
   const form=event.target;
@@ -100,17 +110,22 @@ document.addEventListener('submit',async event=>{
   event.preventDefault();
   const row=rows.find(r=>r.id===Number(form.dataset.row)),error=form.querySelector('.exp-error');
   if(!row||row.archived||runNumber(row)!==Number(form.dataset.run)){error.textContent='实验分段已变化，请重新打开。';return;}
-  const fd=new FormData(form),values=Object.fromEntries(experimentKeys.map(k=>[k,String(fd.get(k)||'').trim()]));
+  const fd=new FormData(form),values=Object.fromEntries(experimentKeys.map(k=>[k,String(fd.has(k)?fd.get(k):row[k]??'').trim()]));
   if(!values.primaryMetric && experimentKeys.some(k=>values[k])){values.primaryMetric='消耗';if(!values.unit)values.unit='元';}
   const issue=validateWorkflow(values,row.sidStart);
   if(issue){error.textContent=issue;return;}
   const changed=experimentKeys.filter(k=>values[k]!==String(row[k]??''));
   const outcome=String(fd.get('experimentOutcome')||''),reason=String(fd.get('decisionReason')||'').trim();
   if(outcome&&!reason){error.textContent='请填写本次决策的理由。';return;}
+  if(form.hasAttribute('data-recovery')){
+    if(!outcome&&reason){error.textContent='请选择与理由对应的决策。';return;}
+    if(values.collected>reportToday()){error.textContent='实际回收日期不能晚于今天。';return;}
+    if(!outcome&&!values.collected){error.textContent='请选择本次决策或填写实际回收日期。';return;}
+  }
   if(!changed.length&&!outcome){dialog.close();return;}
   const now=new Date().toISOString(),next={...row,...values,updated:now,logs:[...row.logs,{at:now,text:[changed.length?'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、'):'',outcome&&'记录决策：'+outcome].filter(Boolean).join(' · ')}]};
   if(outcome)next.experimentDecisions=[...(row.experimentDecisions||[]),decisionSnapshot(next,outcome,reason,now)];
-  if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();toast('实验设置已保存');}
+  if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();toast([outcome&&'已记录'+outcome,changed.includes('collected')&&values.collected&&'已登记实际回收日期'].filter(Boolean).join(' · ')||'实验设置已保存');}
 });
 
 function readWorkflow(fd){

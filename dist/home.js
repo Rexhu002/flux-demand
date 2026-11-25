@@ -5,9 +5,11 @@ function homeAgenda(records,today){
   for(const row of records){
     if(row.archived)continue;
     const notes=[];
+    const decision=row.experimentDecisions?.at(-1);
+    const followup=decision?'已记录'+decision.outcome+' · 待填实际回收日期':'待回收';
     let priority=3;
     if(row.state==='实验中'&&row.expEnd&&row.expEnd<today&&!row.collected){
-      notes.push(row.expEnd.slice(5)+' 观察结束，待回收');
+      notes.push(row.expEnd.slice(5)+' 观察结束，'+followup);
       priority=0;
     }else if(row.state==='开发中'&&row.planEnd&&row.planEnd<today){
       notes.push(row.planEnd.slice(5)+' 研发排期已到，待确认进度');
@@ -25,7 +27,7 @@ function homeAgenda(records,today){
       if(row.sidStart===today)notes.push('今日实验分组生效');
       else if(row.launchDate===today)notes.push('今日实验上线');
       if(row.expStart===today&&![row.sidStart,row.launchDate].includes(today))notes.push('今日开始实验观察');
-      if(row.expEnd===today&&!row.collected){notes.push('今日观察结束，待回收');priority=Math.min(priority,1);}
+      if(row.expEnd===today&&!row.collected){notes.push('今日观察结束，'+followup);priority=Math.min(priority,1);}
     }
     if(row.collected===today&&!notes.length)continue;
     if(notes.length)entries.push({row,notes,priority});
@@ -61,7 +63,7 @@ function demoCalendarEvents(today,now=Date.now()){
 }
 function attentionList(entries){
   return '<ul class="home-focus-list">'+entries.map(({row,notes})=>
-    '<li><button type="button" data-id="'+esc(row.id)+'"><strong>'+esc(row.title)+'</strong><small>'+esc((row.owner||'待认领')+' · '+row.state+' · '+notes.join(' / '))+'</small></button>'+((row.state==='实验中'&&!row.collected&&row.expEnd&&row.expEnd<=reportToday())?'<button type="button" class="focus-collect" data-experiment-settings="'+esc(row.id)+'">回收决策</button>':'')+'</li>').join('')+'</ul>';
+    '<li><button type="button" data-id="'+esc(row.id)+'"><strong>'+esc(row.title)+'</strong><small>'+esc((row.owner||'待认领')+' · '+row.state+' · '+notes.join(' / '))+'</small></button>'+((row.state==='实验中'&&!row.collected&&row.expEnd&&row.expEnd<=reportToday())?'<button type="button" class="focus-collect" data-recovery-action data-experiment-settings="'+esc(row.id)+'">'+(row.experimentDecisions?.length?'更新回收':'回收决策')+'</button>':'')+'</li>').join('')+'</ul>';
 }
 function calendarList(events,today,showEnd=false){
   return '<ol class="home-calendar-list">'+events.map(e=>{
@@ -73,7 +75,7 @@ function renderHome(){
   const today=reportToday(),date=revDay(today,-1),agenda=homeAgenda(rows,today),events=demoCalendarEvents(today);
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
   $('#home-summary').innerHTML='<div class="home-top-row">'+
-    '<section class="home-top-card"><header><h2>昨日广告收入</h2><button class="glance-open" data-nav="经营监控">经营监控</button></header>'+
+    '<section class="home-top-card"><header><h2>昨日广告收入</h2><button class="glance-open" data-home-revenue data-nav="经营监控">经营监控</button></header>'+
     '<small class="home-muted">'+date+'</small>'+homeRevenue(databaseRecords('revenue'),date)+'</section>'+
     '<section class="home-top-card"><header><h2>需关注的需求</h2>'+(agenda.length>2?'<button class="glance-open" data-home-focus>查看全部 '+agenda.length+' 项</button>':'<small>'+agenda.length+' 项</small>')+'</header>'+
     (agenda.length?attentionList(agenda.slice(0,2)):'<p class="home-quiet">当前没有待处理的状态或今日节点。</p>')+'</section>'+

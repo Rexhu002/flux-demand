@@ -111,6 +111,7 @@ function explorerMarkup(records,latest){
     '<h3>图表样式</h3><label><input id="board-legend" type="checkbox" '+(q.legend?'checked':'')+'> 显示图例</label><label><input id="board-grid" type="checkbox" '+(q.grid?'checked':'')+'> 显示网格线</label></aside>';
   return {library,config,query};
 }
+let mobileBoardEditing=false;
 function renderDataBoard(){
   destroyBoardChart();
   const endOfData=revDay(reportToday(),-1),{records,demo}=revenueSource(),q=dataBoard;
@@ -125,7 +126,8 @@ function renderDataBoard(){
   const {library,config,query}=explorerMarkup(records,endOfData);
   const source=demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入经营日报';
   const scope=current.days&&!q.tag&&!q.dimensions.includes('tag')?' · 所选时段已录收入 '+displayBusiness('revenue',current.total.revenue)+' 元':'';
-  $('#dataset-space').innerHTML='<div class="explore-layout">'+library+config+'<div class="explore-results">'+query+
+  const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
+  $('#dataset-space').innerHTML=toggle+'<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+'">'+library+config+'<div class="explore-results">'+query+
     '<div class="board-period"><strong>查询结果 · '+boardDateLabel(current.start,current.end)+'</strong><small>'+source+' · 有记录 '+current.days+'/'+period.days+' 天'+scope+'</small></div>'+
     boardMarkup(renderedBoardRows)+'</div></div>';
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
@@ -160,6 +162,11 @@ document.addEventListener('change',e=>{
   document.getElementById(id)?.focus({preventScroll:true});
 });
 document.addEventListener('click',e=>{
+  if(e.target.closest('[data-board-table-jump]')){document.querySelector('#board-detail-heading')?.focus();return;}
+  if(e.target.closest('[data-board-config]')){
+    mobileBoardEditing=!mobileBoardEditing;renderDataBoard();
+    document.querySelector('[data-board-config]').focus({preventScroll:true});return;
+  }
   const opened=document.querySelector('.board-filter-menu[open]');
   if(opened&&!opened.contains(e.target))opened.open=false;
   const b=e.target.closest('[data-filter-key],#board-custom-range,[data-board-days],[data-board-earlier],[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
@@ -191,7 +198,12 @@ document.addEventListener('click',e=>{
     if(d.clearBoard==='filter')document.querySelector('#board-filter-add')?.focus({preventScroll:true});
   }
   else if(d.boardType)editBoard({display:d.boardType});
-  else if('boardRun' in d){if(runBoardQuery())renderDataBoard();}
+  else if('boardRun' in d){if(runBoardQuery()){
+    const close=mobileBoardEditing&&window.matchMedia('(max-width:760px)').matches;
+    if(close)mobileBoardEditing=false;
+    renderDataBoard();
+    if(close)document.querySelector('[data-board-config]').focus();
+  }}
   else showBoardRow(Number(d.boardRow));
 });
 document.addEventListener('dragstart',e=>{

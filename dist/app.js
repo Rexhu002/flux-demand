@@ -59,7 +59,9 @@ function dayAt(n){let d=new Date();d.setDate(d.getDate()+n);return d}
 function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:initialStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+initialStates[s]}]}})}
 let rows=[];
 
-const view={nav:window.location?.hash==='#company'?'公司与 Agent':window.location?.hash==='#dataset'?'数据看板':window.location?.hash==='#demands'?'需求空间':window.location?.hash==='#revenue'?'经营监控':'首页',q:'',status:'',pr:'',engineer:'',experiment:defaultExperimentScope,page:1,layout:'list',order:'rank'},per=8;
+const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#tools':'常用工具箱','#company':'公司与 Agent'};
+let demandStagesExpanded=false;
+const view={nav:workspaceRoutes[window.location?.hash]||'首页',q:'',status:'',pr:'',engineer:'',experiment:defaultExperimentScope,page:1,layout:'list',order:'rank'},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tint(colors){return 'background:'+colors[0]+';color:'+colors[1]}
 function pill(v,arr,colors,isPr=false){return '<span class="'+(isPr?'priority':'status')+'" style="'+tint(colors[arr.indexOf(v)]||colors[0])+'">'+(isPr?icon('flag'):'<i></i>')+esc(v)+'</span>'}
@@ -87,11 +89,12 @@ function demandCards(group){
     if(updated>=start && updated<=now)recent++;
   }
   const total='<button type="button" class="demand-card demand-total" data-metric="" aria-controls="results" aria-pressed="'+(!view.status)+'">'+
-    '<span class="demand-label">'+icon('layers')+'需求总数</span><strong>'+group.length+'</strong><small>近 7 天更新 '+recent+' 条</small></button>';
-  return total+states.map((state,i)=>{
+    '<span class="demand-label">'+icon('layers')+'当前范围</span><strong>'+group.length+'</strong><small>全部 '+scope().length+' 条 · 近 7 天更新 '+recent+' 条</small></button>';
+  const toggle='<button type="button" class="outline demand-stages-toggle" data-toggle-demand-stages aria-expanded="'+demandStagesExpanded+'">'+(demandStagesExpanded?'收起状态分布':'查看状态分布')+'</button>';
+  return total+toggle+states.map((state,i)=>{
     const count=counts.get(state), share=group.length?count/group.length*100:0;
     const percent=Number(share.toFixed(1))+'%';
-    return '<button type="button" class="demand-card" style="--stage-color:'+stateColors[i][1]+'" data-metric="'+state+'" aria-controls="results" aria-pressed="'+(view.status===state)+'">'+
+    return '<button type="button" class="demand-card stage-card '+(demandStagesExpanded?'stage-open':'')+'" style="--stage-color:'+stateColors[i][1]+'" data-metric="'+state+'" aria-controls="results" aria-pressed="'+(view.status===state)+'">'+
       '<span class="demand-label"><i aria-hidden="true"></i>'+state+'</span><span class="demand-count"><strong>'+count+'</strong><small>占比 '+percent+'</small></span>'+
       '<span class="demand-track" aria-hidden="true"><i style="width:'+share+'%"></i></span></button>';
   }).join('');
@@ -351,18 +354,22 @@ document.addEventListener('click',async e=>{
   }
   const sortButton=e.target.closest('[data-sort]');
   if(sortButton){view.order=sortButton.dataset.sort;view.page=1;draw();return}
-  const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if(d.nav){if(['首页','经营监控','公司与 Agent','数据看板','需求空间'].includes(d.nav)||['#company','#home','#revenue','#dataset','#demands'].includes(window.location.hash))history.replaceState(null,'',window.location.pathname+window.location.search+(d.nav==='经营监控'?'#revenue':d.nav==='首页'?'#home':d.nav==='公司与 Agent'?'#company':d.nav==='数据看板'?'#dataset':d.nav==='需求空间'?'#demands':''));view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
+  const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if('toggleDemandStages' in d){demandStagesExpanded=!demandStagesExpanded;$('#metrics').innerHTML=demandCards(overviewRows());$('#metrics [data-toggle-demand-stages]').focus({preventScroll:true});return}
+  if(d.nav){
+    if('homeRevenue' in d){
+      const yesterday=revDay(reportToday(),-1);
+      Object.assign(revenueView,{period:1,end:yesterday,baseline:revDay(yesterday,-1),adType:'',scene:'',metric:'revenue',panel:'trend',expanded:false});
+    }
+    const hash=Object.keys(workspaceRoutes).find(key=>workspaceRoutes[key]===d.nav);
+    if(hash&&hash!==window.location.hash)history.pushState(null,'',window.location.pathname+window.location.search+hash);
+    view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
 $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer',expfilter:'experiment'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{timeZone:dailyTimezone,year:'numeric',month:'long',day:'numeric'});startWorkspace();
 
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});
 
 window.addEventListener('hashchange',()=>{
-  if(['','#home','#revenue'].includes(window.location.hash)){view.nav=window.location.hash==='#revenue'?'经营监控':'首页';render();return;}
-  if(window.location.hash==='#company'){view.nav='公司与 Agent';render();return;}
-  if(window.location.hash==='#dataset'){view.nav='数据看板';render();return;}
-  if(window.location.hash==='#demands' && view.nav!=='需求空间'){
-    view.nav='需求空间';render();
-  }
+  const next=workspaceRoutes[window.location.hash]||'首页';
+  if(next!==view.nav){view.nav=next;document.body.classList.remove('navopen');render();}
 });
 
 document.addEventListener('toggle',event=>{

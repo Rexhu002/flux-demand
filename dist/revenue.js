@@ -88,7 +88,7 @@ function compareBusiness(key,value,prior,covered) {
   if(!covered||value==null||prior==null)return '上期数据不足';
   if(!prior)return '上期基数为零';
   const diff=(value-prior)/prior*100;
-  return '较上期 '+(diff>0?'+':'')+diff.toFixed(1)+'%';
+  return '较上期 '+(diff>0?'+':'')+diff.toFixed(2)+'%';
 }
 function businessRange(records,end,span){
   const start=revDay(end,1-span);
@@ -290,7 +290,7 @@ function renderRevenue() {
     (coverage.complete?'<section class="pool monitor-panel">'+revenueDrivers({...analysisInput,metric:{key:'revenue'}})+'</section>':'');
   else if(revenueView.panel==='customers')content=customerDiagnosis(current,prior,coverage,records);
   else if(revenueView.panel==='evidence')content=evidencePanel(current,prior,coverage)+'<button class="outline" id="analyze-metric" '+(hasData?'':'disabled')+'>查看指标诊断</button>';
-  else content='<div class="rev-stats">'+stats+'</div><section class="pool rev-trend monitor-panel"><div class="rev-heading"><h2 id="trend-title" tabindex="-1">'+(revenueView.scene?esc(revenueView.scene)+' · ':'')+metric.label+'趋势</h2><button class="outline" id="analyze-metric" '+(hasData?'':'disabled')+'>诊断分析</button></div>'+revenueChart(current.daily,key)+
+  else content='<div class="rev-stats">'+stats+'</div><section class="pool rev-trend monitor-panel"><div class="rev-heading"><h2 id="trend-title" tabindex="-1">'+(revenueView.scene?esc(revenueView.scene)+' · ':'')+metric.label+(span===1?'单日对照':'趋势')+'</h2><button class="outline" id="analyze-metric" '+(hasData?'':'disabled')+'>诊断分析</button></div>'+(span===1?'<dl class="rev-day-pair">'+[[current,'统计日'],[prior,'对照日']].map(([range,name])=>'<div><dt>'+name+' · '+range.end+'</dt><dd>'+displayBusiness(key,range.days?range.total[key]:null)+' '+esc(metric.unit)+'</dd></div>').join('')+'</dl>':revenueChart(current.daily,key))+
     '<p class="rev-caption">已覆盖 '+current.days+' / '+span+' 个统计日 · 北京时间</p></section>'+
     '<section class="pool rev-breakdown"><div class="rev-heading"><h2>分场景收入</h2><span>人民币 CNY</span></div>'+
     (rows?'<div class="tablewrap"><table><thead><tr><th>广告场景</th><th>广告收入</th><th>收入占比</th><th>展示量</th><th>展示 eCPM</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="rev-empty">该时段暂无日报。</p>')+

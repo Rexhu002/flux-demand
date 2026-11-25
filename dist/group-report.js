@@ -327,7 +327,7 @@ function groupMarkdown(stage,g,days){
     '对照组策略：'+(g.controlStrategy||'待补充'),'实验组策略：'+(g.change||'—'),'统计：'+days.length+' 个完整观测日；规模取日均，比例按合计计算。CVR：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')];
   if(safeHttpUrl(g.screenshot))lines.push('线上截图：'+safeHttpUrl(g.screenshot));
   lines.push(spendComparison(g,days));
-  lines.push('','| 指标 | 对照组 | 实验组 | 绝对差 | 相对差 |','| --- | ---: | ---: | ---: | ---: |');
+  lines.push('','| 指标 | 对照组 | 实验组 | 原值绝对差 | 原值相对差 |','| --- | ---: | ---: | ---: | ---: |');
   for(const [label,key,unit] of groupMetrics){
     const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
     lines.push('| '+[label,groupNumber(a[key],unit),groupNumber(b[key],unit),groupNumber(diff,unit?' pp':'',true),groupNumber(relativeLift(a[key],b[key]),'%',true)].join(' | ')+' |');

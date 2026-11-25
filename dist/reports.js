@@ -43,7 +43,8 @@ function reportExperiments(records,period){
       const prefix=(stage.sid || active.segmentHistory?.length)?segmentLabel(stage)+'｜':'';
       const cutoff=stage.closed && stage.closed<period.through?stage.closed:period.through;
       const linked=sidSpendReadings(r,cutoff);
-      observations.push(...sidSpendLines(linked).map(line=>prefix+'AD-'+r.id+' '+line));
+      const pendingDay=[cutoff,experimentCalendar(r).last,r.expEnd||'9999'].sort()[0];
+      observations.push(...sidSpendLines(linked&&{...linked,pending:inside(pendingDay)?linked.pending:'',readings:linked.readings.filter(item=>inside(item.date)&&!item.metrics)}).map(line=>prefix+'AD-'+r.id+' '+line));
       const groups=new Map(), calendars=new Map();
       for(const sample of r.dailyMeasurements||[]){
         if(!inside(sample.date)||(linked&&sample.metric==='消耗'))continue;
@@ -63,8 +64,10 @@ function reportExperiments(records,period){
         const days=groupDays(r,g,period);
         if(!days.length)continue;
         const heading=active.title+' · '+segmentLabel(stage)+' · '+g.name;
-        const control=groupTotals(days,0,g.custom).cost,treatment=groupTotals(days,1,g.custom).cost;
-        if(!linked||period.weekly)observations.push(heading+'｜主指标 · 日均消耗：对照 '+groupNumber(control,' 元')+'，实验 '+groupNumber(treatment,' 元')+'，相对变化 '+groupNumber(relativeLift(control,treatment),'%',true)+'。');
+        const reading=periodReading(r,g,companyProfile.primary_metric,days);
+        const {actual,traffic}=periodMetrics(g,days);
+        const weights=(actual?'实际入组量':'计划分流')+' '+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / ');
+        observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+reading.comparison+' '+groupNumber(reading.change,'%',true)+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(companyProfile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
         matrices.push({heading,html:groupTable(r,g,period),markdown:groupMarkdown(r,g,days)});
       }
       for(const config of r.didWindows||[]){

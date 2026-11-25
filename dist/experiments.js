@@ -206,12 +206,12 @@ function experimentDetail(active) {
   const row=stage.closed?{id:active.id,title:active.title,...stage}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
   const raw=recorded.length?recorded:(stage.metricGroups||[]).flatMap(g=>g.days.map(d=>({
-    ...d,control:d.values[4],treatment:d.values[5],source:'分组日报 · '+g.name,delayed:stage.partitionDelays?.some(p=>p.dt===d.date&&[g.sid,g.controlSid].includes(p.sid))
+    ...d,pair:[g.controlSid||'—',g.sid||'—'].join(' / '),control:d.values[4],treatment:d.values[5],source:'分组日报 · '+g.name,delayed:stage.partitionDelays?.some(p=>p.dt===d.date&&[g.sid,g.controlSid].includes(p.sid))
   }))).sort((a,b)=>b.date.localeCompare(a.date));
   const reasonFor=s=>exclusionReason(calendar,s)||(calendar.launch&&s.date<=calendar.launch?'上线前':s.delayed?'分区延迟':stage.expEnd&&s.date>stage.expEnd?'观察期结束后':'');
   const included=raw.filter(s=>!reasonFor(s)),excluded=raw.filter(s=>reasonFor(s));
   const observationTable=list=>'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>原值变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+list.map(s=>
-    '<tr><td>'+esc(s.date)+'</td><td>'+esc(s.control)+'</td><td>'+esc(s.treatment)+'</td><td>'+(reasonFor(s)?'—':esc(relativeChange(s)))+'</td><td>'+esc(s.source)+'</td><td>'+esc(reasonFor(s)||'完整日')+'</td></tr>').join('')+'</tbody></table></div>';
+    '<tr><td>'+esc(s.date)+(s.pair?'<small class="observation-sids">SID '+esc(s.pair)+'</small>':'')+'</td><td>'+esc(s.control)+'</td><td>'+esc(s.treatment)+'</td><td>'+(reasonFor(s)?'—':esc(relativeChange(s)))+'</td><td>'+esc(s.source)+'</td><td>'+esc(reasonFor(s)||'完整日')+'</td></tr>').join('')+'</tbody></table></div>';
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
   const focusLabel=companyProfile.metricLabel;
   const spend=currentExperimentReadouts(row).find(r=>r.metric===focusLabel);

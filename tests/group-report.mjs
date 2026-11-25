@@ -6,6 +6,7 @@ for(const name of ['china-calendar','workflow','did','segments','experiments','r
   vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
 }
 vm.runInContext(`{
+  globalThis.companyProfile={primary_metric:'cost'};
   globalThis.esc=s=>String(s??'').replace(/</g,'&lt;');
   const after='2025-04-15T00:01:00+08:00',row={id:3,title:'比较',owner:'李',state:'实验中',logs:[],sid:'B',launchDate:'2025-04-10'};
   const raw='2025-04-10,100,200,12,25,10,25,1,2\\n2025-04-11,100,200,10,30,20,40,1,6\\n2025-04-12,900,800,180,120,180,160,18,24';
@@ -32,6 +33,9 @@ vm.runInContext(`{
   assert.ok(spendComparison(allocation,[{...demoDay,traffic:[800,400]}]).includes('变化 -50%（实际入组量'));
   assert.ok(spendComparison({...g,share:20},[demoDay]).includes('待补'));
   assert.ok(spendComparison(allocation,[{...demoDay,traffic:[0,100]}]).includes('入组量为零'));
+  const weeklyRegression=reportExperiments([{...row,metricGroups:[{...allocation,days:[demoDay]}]}],{start:demoDay.date,through:demoDay.date,weekly:true});
+  assert.ok(weeklyRegression.observations.some(s=>s.includes('等流量变化 0%')&&s.includes('计划分流')&&s.includes('80% / 20%')));
+  assert.ok(!weeklyRegression.observations.some(s=>s.includes('-75%')));
   const withTraffic=parseGroupDays('2025-04-11,800,200,80,20,800,200,8,2,800,200',false,after);
   assert.deepEqual(withTraffic[0].traffic,[800,200]);assert.equal(withTraffic[0].values.length,8);
   const first=switchSegment({logs:[]},{arms,sid:'B',original:'',start:'2025-04-08',reason:''},after,'2025-04-14');
