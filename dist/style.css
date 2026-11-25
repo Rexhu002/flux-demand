@@ -336,3 +336,9 @@ details.unscheduled{padding:0 16px;color:inherit}
 .backlog-grip{color:var(--muted)}
 .unscheduled summary:focus-visible,.backlog-card:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 .unscheduled:not([open])~.gscroll .drop-lane{display:none}
+
+.profile-body details summary{cursor:pointer;font-weight:600}
+.profile-body pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+.profile-body section{border-top:1px solid var(--line);padding:12px 0}
+.profile-body section p{margin:5px 0}
+#followup-analysis:not(:empty){padding:12px;background:#f4f6ef;line-height:1.65}

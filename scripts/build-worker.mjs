@@ -1,7 +1,7 @@
 import './package.mjs';
 import {readFileSync,writeFileSync,readdirSync,mkdirSync,copyFileSync} from 'node:fs';
 const assets={};
-for(const name of readdirSync('dist').filter(name=>/^[a-z0-9-]+\.(html|js|css)$/.test(name))){
+for(const name of readdirSync('dist').filter(name=>/^[a-z0-9-]+\.(html|js|css|md)$/.test(name))){
   assets['/'+name]=readFileSync('dist/'+name,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
@@ -14,7 +14,7 @@ export default {async fetch(request,env){
   if(path==='/download/flowdesk.tar.gz')return new Response(Uint8Array.from(atob(artifact),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="flowdesk.tar.gz"'}});
   const name=path==='/'?'/index.html':path;
   if(!Object.hasOwn(assets,name))return new Response(null,{status:404});
-  const mime=name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html';
+  const mime=name.endsWith('.md')?'text/markdown':name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html';
   return new Response(request.method==='HEAD'?null:assets[name],{headers:{'Content-Type':mime+'; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}});
 }};
 `;

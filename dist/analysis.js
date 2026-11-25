@@ -17,10 +17,15 @@ function buildAnalysisInput(key, scene, periodDays, demo, current, prior) {
 
 let analyzeWithSkill=null;
 let analysisRun=null;
+let experimentFollowupAgent=null;
 
 // The host adapter receives only the dates and business observations in scope.
 // analyze(input, {signal}) resolves to {summary: string, findings?: string[]}.
 window.FlowdeskDiagnostics=Object.freeze({
+  registerFollowup(analyze) {
+    if(typeof analyze!=='function')throw new TypeError('analyze must be a function');
+    experimentFollowupAgent=analyze;
+  },
   register(analyze) {
     if(typeof analyze!=='function')throw new TypeError('analyze must be a function');
     analyzeWithSkill=analyze;
@@ -57,7 +62,7 @@ async function showMetricAnalysis(input) {
   if(!analyzeWithSkill)return;
   const target=dialog.querySelector('#skill-analysis');
   try {
-    const result=await analyzeWithSkill(structuredClone(input),{signal:controller.signal});
+    const result=await analyzeWithSkill(structuredClone({...input,workspace:companyProfile}),{signal:controller.signal});
     if(controller.signal.aborted || !target.isConnected || !dialog.open)return;
     if(typeof result?.summary!=='string'||!result.summary.trim() ||
       (result.findings!==undefined && !(Array.isArray(result.findings)&&result.findings.every(s=>typeof s==='string'))))

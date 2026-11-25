@@ -177,16 +177,20 @@ function experimentTrendPanel(active,stage){
   const spendGroup=groups.map((g,i)=>({i,date:groupDays(stage,g).at(-1)?.date||''})).filter(item=>!linked||linked.groups.includes(groups[item.i])).sort((a,b)=>b.date.localeCompare(a.date))[0];
   const spendDays=completeSpendDays(stage);
   const hasDailySpend=spendDays.length>0;
-  const preferred=spendGroup?.date&&(aggregateLabel||spendGroup.date>=(spendDays[0]?.date||''))?(spendGroup.i+'/cost'):hasDailySpend?'spend':'pending';
+  const focus=companyProfile.primary_metric,label=companyProfile.metricLabel;
+  let preferred='pending';
+  if(spendGroup?.date)preferred=spendGroup.i+'/'+focus;
+  if(focus==='cost' && hasDailySpend && (!spendGroup?.date || !aggregateLabel && spendDays[0].date>spendGroup.date))preferred='spend';
+  if(preferred==='pending' && stage.primaryMetric===label && completeDaily(stage).length)preferred='daily';
   const choices=groups.map((g,i)=>'<optgroup label="'+esc(g.name)+'">'+groupMetrics.map(([label,key])=>{
     const value=i+'/'+key;
     return '<option value="'+value+'" '+(value===preferred?'selected':'')+'>'+esc(label)+'</option>';
   }).join('')+'</optgroup>').join('');
-  const pending=preferred==='pending'?'<option value="pending" selected>主指标 · 消耗</option>':'';
-  const daily=(hasDailySpend?'<option value="spend" '+(preferred==='spend'?'selected':'')+'>'+aggregateLabel+'主指标 · 消耗</option>':'')+
-    (stage.primaryMetric&&stage.primaryMetric!=='消耗'?'<option value="daily">辅助指标 · '+esc(stage.primaryMetric)+'</option>':'');
+  const pending=preferred==='pending'?'<option value="pending" selected>主指标 · '+esc(label)+'</option>':'';
+  const daily=(hasDailySpend?'<option value="spend" '+(preferred==='spend'?'selected':'')+'>'+aggregateLabel+(focus==='cost'?'主指标 · ':'')+'消耗</option>':'')+
+    (stage.primaryMetric&&stage.primaryMetric!=='消耗'?'<option value="daily" '+(preferred==='daily'?'selected':'')+'>'+(stage.primaryMetric===label?'主指标 · ':'辅助指标 · ')+esc(stage.primaryMetric)+'</option>':'');
   const selector='<label>趋势指标 <select data-core-trend data-id-ref="'+active.id+'" data-run-ref="'+stage.number+'">'+pending+daily+choices+'</select></label>';
-  const chart=preferred==='pending'?'<p class="exp-empty">等待完整日消耗数据。</p>':preferred==='spend'?trendChart(spendDays):groupMetricTrend(stage,groups[spendGroup.i],'cost');
+  const chart=preferred==='pending'?'<p class="exp-empty">等待完整日'+esc(label)+'数据。</p>':preferred==='spend'?trendChart(spendDays):preferred==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,groups[spendGroup.i],focus);
   return '<section class="core-trend"><div class="exp-caption"><h3>逐日趋势 · 完整自然日</h3>'+selector+'</div><span>● 对照组　<span class="test-color">● 实验组</span></span><div class="core-trend-plot">'+chart+'</div></section>';
 }
 document.addEventListener('change',e=>{
@@ -195,7 +199,7 @@ document.addEventListener('change',e=>{
   const row=rows.find(r=>r.id===Number(select.dataset.idRef));
   const stage=row&&allSegments(row).find(s=>s.number===Number(select.dataset.runRef));if(!stage)return;
   const [index,key]=select.value.split('/');
-  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日消耗数据。</p>':select.value==='spend'?trendChart(completeSpendDays(stage)):select.value==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,stage.metricGroups[index],key);
+  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?trendChart(completeSpendDays(stage)):select.value==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,stage.metricGroups[index],key);
 });
 
 function experimentDetail(active) {
@@ -206,16 +210,17 @@ function experimentDetail(active) {
     ...d,control:d.values[4],treatment:d.values[5],source:'分组日报 · '+g.name
   }))).sort((a,b)=>b.date.localeCompare(a.date));
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
-  const spend=currentExperimentReadouts(row).find(r=>r.metric==='消耗');
+  const focusLabel=companyProfile.metricLabel;
+  const spend=currentExperimentReadouts(row).find(r=>r.metric===focusLabel);
   const performance=spend||{};
   const linked=sidSpendReadings(stage);
   const cell=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
   function ordinaryAnalysisPanel(){
-    return sidSpendMarkup(linked)+experimentCorePanel(stage)+groupReportPanel(active,stage)+'<h3>'+ (spend?esc(['消耗',spend.group,spend.date].filter(Boolean).join(' · ')):'消耗 · 等待完整日数据')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
+    return sidSpendMarkup(linked)+experimentCorePanel(stage)+groupReportPanel(active,stage)+'<h3>'+ (spend?esc([focusLabel,spend.group,spend.date].filter(Boolean).join(' · ')):esc(focusLabel)+' · 等待完整日数据')+'</h3><div class="exp-values">'+cell('对照组',datum(performance.control))+cell('实验组',datum(performance.treatment))+cell('相对变化',datum(relativeChange(performance)))+'</div>'+
     experimentTrendPanel(active,stage);
   }
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(!stage.closed?'<button class="outline" data-experiment-settings="'+row.id+'">实验设置</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    segmentControls(active,stage)+armOverview(stage)+'<div class="exp-context"><span>主指标　消耗</span><span>金额单位　'+esc(spend?.unit||'元')+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    segmentControls(active,stage)+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     experimentMethodControls(active,stage)+'<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
     '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+

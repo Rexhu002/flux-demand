@@ -24,6 +24,10 @@ async function loadHiveDemo(){
   const row={...base,...stage(false),sidStart:hive.switchDate,id:1001,title:'推荐卡排序 · Hive 联调',source:'模拟 Hive · ads_sid_day',
     created:exp[0].dt+'T00:00:00+08:00',updated:updatedAt,logs:[{at:updatedAt,text:'加载模拟分区 '+hive.batch}],segmentHistory:[history]};
   hiveFixture=hive;
+  window.FlowdeskDiagnostics.registerFollowup(async({date,workspace,evidence})=>{
+    const tasks=evidence.filter(e=>!['已核对','仅留档'].includes(e.state));
+    return {summary:tasks.length?'模拟 Agent · '+date+' 按 '+workspace.metricLabel+' 跟进：'+tasks.map(e=>e.title+' / '+(e.sid||'未分组')+' · '+e.state+'，'+e.reason).join('；')+'。':'模拟 Agent · 当前没有需要跟进的实验异常。'};
+  });
   window.FlowdeskDiagnostics.register(async(input,{signal})=>{
     const params=new URLSearchParams({asOf:hive.asOf,metric:input.metric.key,scene:input.scene||'',adType:input.adType1||'',
       start:input.current.start,end:input.current.end,priorStart:input.prior.start,priorEnd:input.prior.end});

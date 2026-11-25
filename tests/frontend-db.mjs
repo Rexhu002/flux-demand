@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+import {demoApi} from '../server/demo.mjs';
 import {workspaceApi} from '../server/api.mjs';
 import {openDatabase} from '../server/sqlite.mjs';
 const db=openDatabase(':memory:'), legacy=new Map();
@@ -9,7 +10,7 @@ function element(selector){
   if(!elements.has(selector))elements.set(selector,{innerHTML:'',textContent:'',dataset:{},focus(){},getBoundingClientRect(){return {bottom:80}},addEventListener(){},querySelector:element,querySelectorAll(){return []},classList:{toggle(){},add(){},remove(){}}});
   return elements.get(selector);
 }
-const ctx=vm.createContext({fetch:(_url,options)=>workspaceApi(new Request('http://workspace/api/workspace',options),db),
+const ctx=vm.createContext({fetch:(_url,options)=>_url==='/workspace.md'?Promise.resolve({ok:true,text:async()=>read('workspace.md')}):workspaceApi(new Request('http://workspace/api/workspace',options),db),
   document:{addEventListener(){},querySelector:element,querySelectorAll(){return []}},
   window:{addEventListener(){}},localStorage:{getItem:k=>legacy.get(k)||null},
   Intl,URL,URLSearchParams,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});
@@ -286,5 +287,21 @@ await vm.runInContext(`(async()=>{
   assert.ok($('#mainnav').innerHTML.includes('需求空间'));assert.ok(!$('#mainnav').innerHTML.includes('需求工作'+'台'));
 
 
+})()`,ctx);
+ctx.fetch=(path)=>demoApi(new URL(path,'http://test'),'GET');
+await vm.runInContext(`(async()=>{
+  const state=await loadHiveDemo(),records=state.records.demands,date=hiveFixture.asOf;
+  const items=yesterdayEvidence(records,date,companyProfile);
+  const b=items.find(i=>i.sid==='B2'),c=items.find(i=>i.sid==='C');
+  assert.equal(b.state,'零消耗');assert.equal(b.treatment,0);assert.equal(b.controlSid,'A');assert.ok(b.control>0);
+  assert.equal(c.state,'待出数');assert.match(c.reason,/延迟/);assert.equal(c.treatment,undefined);
+  const answer=await experimentFollowupAgent({date,workspace:companyProfile,evidence:items});
+  assert.match(answer.summary,/B2 · 零消耗/);assert.match(answer.summary,/C · 待出数/);
+  assert.ok(yesterdayEvidence(records,hiveFixture.switchDate,companyProfile).every(i=>i.state==='仅留档'));
+  assert.ok(yesterdayEvidence(records,revDay(hiveFixture.switchDate,-1),companyProfile).some(i=>i.sid==='B1'));
+  companyProfile=parseCompanyProfile(companyProfile.markdown.replace('primary_metric: cost','primary_metric: cvr'));
+  assert.equal(currentExperimentReadouts(records[0])[0].metric,'CVR');
+  assert.equal(yesterdayEvidence(records,date,companyProfile).find(i=>i.sid==='B2').state,'已核对');
+  assert.ok(experimentTrendPanel(records[0],activeSegment(records[0])).includes('value="0/cvr" selected'));
 })()`,ctx);
 db.close();console.log('PASS app startup, database migration, demand editing, Gantt, toolbox and revenue import');

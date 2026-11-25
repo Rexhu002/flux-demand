@@ -8,7 +8,7 @@ import {openDatabase} from './sqlite.mjs';
 const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||8080);
 const db=openDatabase(resolve(process.env.DATA_DIR||'./data','flowdesk.sqlite'));
 const site=new URL('../dist/',import.meta.url);
-const types={html:'text/html',css:'text/css',js:'text/javascript'};
+const types={html:'text/html',css:'text/css',js:'text/javascript',md:'text/markdown'};
 const server=http.createServer(async(req,res)=>{
   try{
     const path=new URL(req.url,'http://localhost').pathname;
@@ -36,7 +36,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="flowdesk.tar.gz"'});res.end(zip);return;
     }
     const asset=path==='/'?'index.html':path.slice(1);
-    if(!/^[a-z0-9-]+\.(html|css|js)$/.test(asset)){res.writeHead(404);res.end();return;}
+    if(!/^[a-z0-9-]+\.(html|css|js|md)$/.test(asset)){res.writeHead(404);res.end();return;}
     const content=await readFile(new URL(asset,site));
     res.writeHead(200,{'Content-Type':types[asset.split('.').pop()]+'; charset=utf-8'});res.end(content);
   }catch(error){res.writeHead(error.code==='ENOENT'?404:500);res.end();}

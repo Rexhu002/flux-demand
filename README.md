@@ -42,3 +42,11 @@ DATA_DIR=./data HOST=127.0.0.1 PORT=8080 node server/local.mjs
 node --test tests/database.test.mjs
 node tests/gantt-today.cjs
 ```
+
+## 公司工作说明与 Agent
+
+每个部署维护一份 `dist/workspace.md`，可从「常用工具箱 → 公司工作说明」查看和下载。本地部署替换该文件并刷新页面。Docker 可将公司的文件只读挂载到 `/app/dist/workspace.md`。文件对本站访问者可读，凭据由服务端环境提供。
+
+文件头采用单层 YAML 标量。primary_metric 使用 cost、imp、click、ctr、deep、cvr 或 cpa。followup_change_pct 是触发复核的相对变化百分比。当前日报以 Asia/Shanghai 划分完整自然日。表名和字段名用于向企业适配器描述查询来源，建立 Hive 连接仍需配置服务端。正文记录公司业务口径。
+
+现有经营诊断适配器在 input.workspace 读取完整说明。注册 `window.FlowdeskDiagnostics.registerFollowup(async ({question,date,workspace,evidence}) => ({summary}))` 可接入实验跟进分析。evidence 包含统计日生效的需求、实验段、配对 SID、指标数值与数据状态。真实数据保留在需求与实验记录中。使用演练入口可在模拟 Hive 上验证零消耗、延迟分区与 SID 换组。

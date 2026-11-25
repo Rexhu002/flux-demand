@@ -10,6 +10,8 @@ const builtinTools=[
   {name:'新建需求',icon:'plus',open:()=>form()},
   {name:'导入经营日报',icon:'bid',open:()=>{view.nav='经营监控';render();revenueImportDialog();}},
   {name:'录入实验日报',icon:'chart',open:()=>{view.nav='实验数据';render();dailyForm(selectedExperiment);}},
+  {name:'公司工作说明',icon:'docs',open:showCompanyProfile},
+  {name:'昨日实验跟进',icon:'chart',open:showExperimentFollowup},
   {name:'生成工作报告',icon:'docs',open:()=>{view.nav='工作报告';render();}}
 ];
 
