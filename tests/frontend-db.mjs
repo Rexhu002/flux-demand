@@ -311,7 +311,7 @@ await vm.runInContext(`(async()=>{
   const items=yesterdayEvidence(records,date,companyProfile);
   const b=items.find(i=>i.sid==='B2'),c=items.find(i=>i.sid==='C');
   const comparison=homeDemand(home[0],companyProfile);
-  assert.ok(comparison.includes('<thead>')&&comparison.includes('实验组消耗')&&comparison.includes('相对变化'));
+  assert.ok(comparison.includes('<thead>')&&comparison.includes('<span>实验组</span>消耗')&&comparison.includes('相对变化'));
   assert.ok(comparison.includes('零消耗')&&comparison.includes('待出数'));
   for(const [label,key] of groupMetrics){assert.ok(comparison.includes(label));assert.ok(Object.hasOwn(b.metrics,key));}
   assert.equal(b.metrics.imp.control,8000);assert.equal(b.metrics.imp.treatment,8500);assert.equal(b.metrics.cost.treatment,0);
