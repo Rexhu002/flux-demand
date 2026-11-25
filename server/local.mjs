@@ -18,15 +18,15 @@ const server=http.createServer(async(req,res)=>{
       const response=demoApi(new URL(req.url,'http://localhost'),req.method);
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
-    if(path==='/api/workspace'){
+    if(path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
         if(bytes>8*1024*1024){res.writeHead(413);res.end('请求过大');return;}
         chunks.push(chunk);
       }
-      const result=await workspaceApi(new Request('http://localhost/api/workspace',{method:req.method,headers:req.headers,
-        body:req.method==='POST'?Buffer.concat(chunks):undefined}),db);
+      const result=await workspaceApi(new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
+        body:req.method==='POST'?Buffer.concat(chunks):undefined}),db,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'');
       res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);res.end();return;}

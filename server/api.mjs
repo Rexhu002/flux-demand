@@ -108,15 +108,17 @@ function identity(collection,row){
   }
   return JSON.stringify([row.date,row.scene]);
 }
-async function getWorkspace(db){
-  const {results}=await db.prepare(`SELECT COALESCE(h.revision,0) AS revision,r.collection,r.payload
+async function getWorkspace(db,company){
+  const {results}=company?await db.prepare(`SELECT c.revision,r.collection,r.payload FROM company_profiles c
+    LEFT JOIN company_records r ON r.company_id=c.id WHERE c.id=? ORDER BY r.collection,r.record_id`).bind(company).all():await db.prepare(`SELECT COALESCE(h.revision,0) AS revision,r.collection,r.payload
     FROM (SELECT 1 AS id) s LEFT JOIN workspace_head h ON s.id=h.id
     LEFT JOIN workspace_records r ON 1=1 ORDER BY r.collection,r.record_id`).all();
+  if(!results.length)invalid('公司空间不存在',404);
   const records={demands:[],revenue:[],tools:[]};
   for(const row of results) if(row.collection)records[row.collection].push(JSON.parse(row.payload));
   return reply({schemaVersion:1,revision:results[0].revision,records});
 }
-async function commitWorkspace(request,db){
+async function commitWorkspace(request,db,company){
   if(!request.headers.get('content-type')?.startsWith('application/json'))return reply({error:'需要 JSON 请求'},415);
   if(request.headers.get('sec-fetch-site')==='cross-site')return reply({error:'只能从工作台提交修改'},403);
   const raw=await request.text();
@@ -125,13 +127,24 @@ async function commitWorkspace(request,db){
   try{patch=JSON.parse(raw);}catch{invalid('无效的 JSON');}
   if(!patch||!Number.isSafeInteger(patch.revision)||patch.revision<0||!Array.isArray(patch.changes)||!patch.changes.length)invalid('缺少版本或变更记录');
   const token=crypto.randomUUID(), seen=new Set();
-  const batch=[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
+  const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?').bind(token,company,patch.revision)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
     db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?').bind(token,patch.revision)];
+  const casIndex=batch.length-1;
   // Group small rows into bounded JSON parameters to stay within D1 limits.
   let chunk=[],bytes=0;
   function flush(){
     if(!chunk.length)return;
     const input=JSON.stringify(chunk);
+    if(company){
+      batch.push(db.prepare(`DELETE FROM company_records WHERE company_id=? AND (collection,record_id) IN
+        (SELECT json_extract(value,'$.c'),json_extract(value,'$.k') FROM json_each(?) WHERE json_type(value,'$.v')='null')
+        AND EXISTS(SELECT 1 FROM company_profiles WHERE id=? AND token=?)`).bind(company,input,company,token));
+      batch.push(db.prepare(`INSERT INTO company_records(company_id,collection,record_id,payload)
+        SELECT ?,json_extract(value,'$.c'),json_extract(value,'$.k'),json_extract(value,'$.v') FROM json_each(?)
+        WHERE json_type(value,'$.v')='object' AND EXISTS(SELECT 1 FROM company_profiles WHERE id=? AND token=?)
+        ON CONFLICT(company_id,collection,record_id) DO UPDATE SET payload=excluded.payload`).bind(company,input,company,token));
+      chunk=[];bytes=0;return;
+    }
     batch.push(db.prepare(`DELETE FROM workspace_records WHERE (collection,record_id) IN
       (SELECT json_extract(value,'$.c'),json_extract(value,'$.k') FROM json_each(?) WHERE json_type(value,'$.v')='null')
       AND EXISTS(SELECT 1 FROM workspace_head WHERE id=1 AND token=?)`).bind(input,token));
@@ -154,13 +167,51 @@ async function commitWorkspace(request,db){
   }
   flush();
   const result=await db.batch(batch);
-  if(result[1].meta.changes!==1)return reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
+  if(result[casIndex].meta.changes!==1)return reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
   return reply({revision:patch.revision+1});
 }
-export async function workspaceApi(request,db){
+async function companyDirectory(request,db,url,template){
+  if(request.method==='GET'){
+    if(url.searchParams.has('md')){
+      const id=url.searchParams.get('md');
+      const {results}=await db.prepare('SELECT markdown FROM company_profiles WHERE id=?').bind(id).all();
+      const markdown=results[0]?.markdown||(id==='default'?template:'');
+      if(!markdown)invalid('找不到公司说明',404);
+      return new Response(markdown,{headers:{'Content-Type':'text/markdown; charset=utf-8','Cache-Control':'no-store'}});
+    }
+    const {results}=await db.prepare('SELECT id,name,markdown,version FROM company_profiles ORDER BY name,id').all();
+    return reply({companies:results});
+  }
+  if(request.method!=='POST')return reply({error:'不支持该操作'},405);
+  if(request.headers.get('sec-fetch-site')==='cross-site')return reply({error:'只能从工作台提交修改'},403);
+  if(!request.headers.get('content-type')?.startsWith('application/json'))invalid('需要 JSON 请求',415);
+  const raw=await request.text();
+  if(raw.length>130000)invalid('公司说明过长',413);
+  let data;try{data=JSON.parse(raw);}catch{invalid('无效的 JSON');}
+  const {id,markdown,version}=data||{};
+  if(typeof id!=='string'||!(id==='default'||/^[a-f0-9-]{36}$/.test(id))||typeof markdown!=='string'||markdown.length>60000||!Number.isSafeInteger(version)||version<0)invalid('公司说明或版本无效');
+  const fields=Object.create(null),lines=markdown.split('\n'),end=lines.indexOf('---',1);
+  if(lines[0]!=='---'||end<1||!lines.slice(end+1).join('').trim())invalid('公司说明格式错误');
+  for(const line of lines.slice(1,end)){
+    const m=/^([a-z_]+):\s*(\S.*?)\s*$/.exec(line);
+    if(!m||Object.hasOwn(fields,m[1]))invalid('公司说明字段无效');fields[m[1]]=m[2];
+  }
+  if(!fields.company||fields.company.length>100||fields.timezone!=='Asia/Shanghai'||!['cost','imp','click','deep','ctr','cvr','cpa'].includes(fields.primary_metric)||
+    !Number.isFinite(Number(fields.followup_change_pct))||Number(fields.followup_change_pct)<=0||
+    ['business_table','experiment_table','partition_field','sid_field'].some(k=>!fields[k]))invalid('请检查公司名称、指标及数据口径');
+  const statement=version===0?db.prepare('INSERT INTO company_profiles(id,name,markdown,version) VALUES(?,?,?,1) ON CONFLICT(id) DO NOTHING').bind(id,fields.company,markdown):
+    db.prepare('UPDATE company_profiles SET name=?,markdown=?,version=version+1 WHERE id=? AND version=?').bind(fields.company,markdown,id,version);
+  const [saved]=await db.batch([statement]);
+  if(!saved.meta.changes)invalid('公司配置已更新，请刷新后重试',409);
+  return reply({id,name:fields.company,markdown,version:version+1});
+}
+export async function workspaceApi(request,db,template=''){
   try{
-    if(request.method==='GET')return await getWorkspace(db);
-    if(request.method==='POST')return await commitWorkspace(request,db);
+    const url=new URL(request.url);
+    if(url.pathname==='/api/companies')return await companyDirectory(request,db,url,template);
+    const company=url.searchParams.get('company');
+    if(request.method==='GET')return await getWorkspace(db,company==='default'?null:company);
+    if(request.method==='POST')return await commitWorkspace(request,db,company==='default'?null:company);
     return reply({error:'不支持该操作'},405);
   }catch(error){
     if(!error.status)console.error('Workspace database operation failed',error.name);

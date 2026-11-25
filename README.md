@@ -12,7 +12,7 @@
 docker compose up -d --build
 ```
 
-在服务器本机访问 `http://127.0.0.1:8080`。SQLite 数据文件位于命名卷 `flowdesk-data`，重新构建镜像或重启服务后仍保留。内网多人使用时，在公司 HTTPS 反向代理上接入已有 SSO，再将页面和同源的 `/api/` 转发到此端口。本地版为单工作区，进入工作台的成员均可读写全部业务数据。Compose 默认只将端口发布到回环地址。
+在服务器本机访问 `http://127.0.0.1:8080`。SQLite 数据文件位于命名卷 `flowdesk-data`，重新构建镜像或重启服务后仍保留。内网多人使用时，在公司 HTTPS 反向代理上接入已有 SSO，再将页面和同源的 `/api/` 转发到此端口。同一部署的成员共享访问权限。各公司空间独立保存业务记录，需要不同成员权限的公司请分别部署。Compose 默认只将端口发布到回环地址。
 
 已安装 Node.js 24 的服务器也可直接运行，无需安装 npm 依赖。
 
@@ -45,7 +45,9 @@ node tests/gantt-today.cjs
 
 ## 公司工作说明与 Agent
 
-每个部署维护一份 `dist/workspace.md`，可从「常用工具箱 → 公司工作说明」查看和下载。本地部署替换该文件并刷新页面。Docker 可将公司的文件只读挂载到 `/app/dist/workspace.md`。文件对本站访问者可读，凭据由服务端环境提供。
+顶部公司选择器可新建或切换空间。「公司与 Agent → 编辑配置」维护当前公司的指标、说明和数据表，保存后写入数据库。初始配置来自 `dist/workspace.md`。可在公司页导出当前说明或打开 Agent 读取地址。
+
+在编辑配置中填写部署反向代理的同源 Agent 路径后，点击「运行昨日实验跟进」会发送 JSON POST，包含 question、date、companyId、configVersion、workspace 和 evidence。接口返回 `{"summary":"分析结论"}`。凭据由代理注入。也可以使用「复制给个人 AI」带出同一份上下文。
 
 文件头采用单层 YAML 标量。primary_metric 使用 cost、imp、click、ctr、deep、cvr 或 cpa。followup_change_pct 是触发复核的相对变化百分比。当前日报以 Asia/Shanghai 划分完整自然日。表名和字段名用于向企业适配器描述查询来源，建立 Hive 连接仍需配置服务端。正文记录公司业务口径。
 

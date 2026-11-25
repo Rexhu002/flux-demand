@@ -7,7 +7,7 @@ function recordKey(collection,row){
   return collection==='revenue'?JSON.stringify([row.date,row.scene]):String(row.id);
 }
 async function workspaceRequest(method='GET',body){
-  const response=await fetch('/api/workspace',{method,cache:'no-store',credentials:'same-origin',
+  const response=await fetch('/api/workspace'+(companyId==='default'?'':'?company='+encodeURIComponent(companyId)),{method,cache:'no-store',credentials:'same-origin',
     headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
   if(!response.ok||data.error)throw new Error(data.error||'数据库连接失败');
@@ -47,12 +47,14 @@ function legacyRecords(){
   return records;
 }
 function hasLegacyData(){
+  if(companyId!=='default')return false;
   try{return collectionNames.some(c=>localStorage.getItem(legacyKeys[c])!==null);}catch{return false;}
 }
 function updateRowsFromDatabase(){rows=rankPool(readDemands(JSON.stringify(databaseRecords('demands'))));}
 async function startWorkspace(){
   try{
     await loadCompanyProfile();
+    await readCompanyDirectory();
     workspaceState=demoMode?await loadHiveDemo():await workspaceRequest();
     if(demoMode){
       const notice=document.querySelector('#demo-notice');

@@ -10,7 +10,7 @@ function element(selector){
   if(!elements.has(selector))elements.set(selector,{innerHTML:'',textContent:'',dataset:{},focus(){},getBoundingClientRect(){return {bottom:80}},addEventListener(){},querySelector:element,querySelectorAll(){return []},classList:{toggle(){},add(){},remove(){}}});
   return elements.get(selector);
 }
-const ctx=vm.createContext({fetch:(_url,options)=>_url==='/workspace.md'?Promise.resolve({ok:true,text:async()=>read('workspace.md')}):workspaceApi(new Request('http://workspace/api/workspace',options),db),
+const ctx=vm.createContext({fetch:(_url,options)=>_url==='/workspace.md'?Promise.resolve({ok:true,text:async()=>read('workspace.md')}):workspaceApi(new Request(new URL(_url,'http://workspace'),options),db),
   document:{addEventListener(){},querySelector:element,querySelectorAll(){return []}},
   window:{addEventListener(){}},localStorage:{getItem:k=>legacy.get(k)||null},
   Intl,URL,URLSearchParams,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});

@@ -26,11 +26,6 @@ async function loadCompanyProfile(){
   companyProfile=parseCompanyProfile(await response.text());
 }
 
-function showCompanyProfile(){
-  const p=companyProfile;
-  openDialog(dhead('公司工作说明')+'<div class="dbody profile-body"><h3>'+esc(p.company)+'</h3><p>实验主指标 · '+esc(p.metricLabel)+'　统计时区 · '+esc(p.timezone)+'</p><p>实验日表 · '+esc(p.experiment_table)+'　经营日表 · '+esc(p.business_table)+'</p><details><summary>查看 workspace.md 全文</summary><pre>'+esc(p.markdown)+'</pre></details></div><div class="actions"><a class="outline" href="/workspace.md" download="workspace.md">下载 workspace.md</a><button class="primary" data-followup>查看昨日实验跟进</button></div>');
-}
-
 // Each observation keeps its demand, segment, placement and SID pair together.
 function yesterdayEvidence(records,date,profile){
   const evidence=[],key=profile.primary_metric;
@@ -77,7 +72,7 @@ function yesterdayEvidence(records,date,profile){
 }
 
 async function showExperimentFollowup(){
-  const p=companyProfile,date=revDay(reportToday(),-1),items=yesterdayEvidence(rows,date,p);
+  const context=followupContext(),{workspace:p,date,evidence:items}=context;
   const flagged=items.filter(i=>!['已核对','仅留档'].includes(i.state));
   const ordered=[...flagged,...items.filter(i=>!flagged.includes(i))];
   const body=ordered.map(i=>{
@@ -85,15 +80,15 @@ async function showExperimentFollowup(){
     const values='control' in i?'<p>'+esc(p.metricLabel)+' · 对照 '+groupNumber(i.control)+' / 实验 '+groupNumber(i.treatment)+(i.change!=null?' · '+esc(i.basis)+' '+groupNumber(i.change,'%',true):'')+'</p>':'';
     return '<section><h3>'+esc(i.title)+' · '+esc(i.state)+'</h3><small>'+esc(meta.join(' / '))+'</small>'+values+'<p>'+esc(i.reason)+'</p><small>'+esc(i.source)+'</small></section>';
   }).join('');
-  openDialog(dhead('昨日实验跟进')+'<div class="dbody profile-body"><p>'+esc([date,p.company,p.metricLabel].join(' · '))+' · '+flagged.length+' 项待跟进</p>'+ '<div id="followup-analysis" aria-live="polite"></div>'+(body||'<p>该统计日没有实验中的需求。</p>')+'</div>');
-  if(!experimentFollowupAgent)return;
+  openDialog(dhead('昨日实验跟进')+'<div class="dbody profile-body"><p>'+esc([date,p.company,p.metricLabel].join(' · '))+' · '+flagged.length+' 项待跟进</p>'+ '<p class="muted">'+(p.agent_path?'公司 Agent · '+esc(p.agent_path):demoMode?'模拟 Hive · 模拟 Agent':experimentFollowupAgent?'工作台数据 · 公司 Agent':'工作台数据 · 内置规则')+'</p><div id="followup-analysis" aria-live="polite"></div>'+(body||'<p>该统计日没有实验中的需求。</p>')+'</div>');
+  if(!p.agent_path&&!experimentFollowupAgent)return;
   const target=dialog.querySelector('#followup-analysis');
   target.textContent='正在分析昨日实验…';
   try{
-    const result=await experimentFollowupAgent(structuredClone({question:'昨天哪些实验需求需要我跟进？',date,workspace:p,evidence:items}));
+    const result=await callCompanyAgent(context);
     if(typeof result?.summary!=='string')throw Error('结果格式无效');
     if(target.isConnected)target.textContent=result.summary;
-  }catch{if(target.isConnected)target.textContent='Agent 暂时不可用，可查看下方逐组核对结果。';}
+  }catch(error){if(target.isConnected)target.textContent='Agent 调用失败（'+error.message+'）。下方保留本次逐组核对结果。';}
 }
 document.addEventListener('click',event=>{
   if(event.target.closest('[data-followup]'))showExperimentFollowup();

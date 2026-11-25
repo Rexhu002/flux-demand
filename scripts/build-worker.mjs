@@ -9,7 +9,7 @@ const worker=readFileSync('server/demo.mjs','utf8')+'\n'+readFileSync('server/ap
 export default {async fetch(request,env){
   const path=new URL(request.url).pathname;
   if(path.startsWith('/api/demo/'))return demoApi(new URL(request.url),request.method);
-  if(path==='/api/workspace')return workspaceApi(request,env.DB);
+  if(path==='/api/workspace'||path==='/api/companies')return workspaceApi(request,env.DB,assets['/workspace.md']);
   if(request.method!=='GET'&&request.method!=='HEAD')return new Response(null,{status:405});
   if(path==='/download/flowdesk.tar.gz')return new Response(Uint8Array.from(atob(artifact),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="flowdesk.tar.gz"'}});
   const name=path==='/'?'/index.html':path;
