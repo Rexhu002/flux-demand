@@ -115,7 +115,7 @@ $('#request-pool').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||
 $('#metrics').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen;
 $('#create').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen;
 if(boardOpen){
-  $('#subtitle').textContent='Superset 交互模拟 · 经营分析示例数据';
+  $('#subtitle').textContent='按经营日报的维度、指标和日期查看明细。';
   renderDataBoard();return;
 }
 if(toolboxOpen){

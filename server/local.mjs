@@ -1,3 +1,4 @@
+import {demoApi} from './demo.mjs';
 import http from 'node:http';
 import {readFile,access} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -13,6 +14,10 @@ const server=http.createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Cache-Control','no-store');
+    if(path.startsWith('/api/demo/')){
+      const response=demoApi(new URL(req.url,'http://localhost'),req.method);
+      res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
+    }
     if(path==='/api/workspace'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){

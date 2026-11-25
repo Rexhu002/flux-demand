@@ -61,7 +61,21 @@ function sidSpendReadings(stage,through=reportToday()){
     if(uniquePair)readings.unshift(item);else readings.push(item);
   }
   const waiting=treatments.filter(a=>!readings.some(r=>r.sid===a.sid&&r.date===target));
-  const pending=waiting.length?target+' · '+waiting.map(a=>a.name+'（'+a.sid+'）').join('、')+' 待出数':'';
+  const calendar=experimentCalendar(stage);
+  const pending=waiting.map(arm=>{
+    const paired=groups.filter(g=>g.sid===arm.sid);
+    const last=readings.find(r=>r.sid===arm.sid)?.date;
+    const unconfirmed=paired.some(g=>g.days.some(d=>d.date===target&&savedBeforeDayEnd(d)))||
+      (uniquePair&&(stage.dailyMeasurements||[]).some(d=>d.date===target&&d.metric==='消耗'&&savedBeforeDayEnd(d)));
+    let reason;
+    if(calendar.first&&target<calendar.first)reason='新段首个可统计日 '+calendar.first;
+    else if(calendar.excluded.has(target))reason=calendar.excluded.get(target)+'仅留档';
+    else if(unconfirmed)reason='已有当日快照，待补录完整日数据';
+    else if(stage.partitionDelays?.some(d=>d.dt===target&&d.sid===arm.sid))reason='数据源已标记该分区延迟';
+    else if(!paired.length)reason='未匹配到该 SID 的分组报告';
+    else reason='该日期尚无完整观测';
+    return target+' · '+arm.name+'（'+arm.sid+'） 待出数：'+reason+(last?'；最近完整日 '+last:'');
+  }).join(' / ');
   return {groups,uniquePair,readings,pending};
 }
 function spendReadingLine(r){

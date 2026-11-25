@@ -14,7 +14,7 @@ function boardHistory(undo){
 }
 function refreshExplorer(){
   if(explorerUi.auto && runBoardQuery()){renderDataBoard();return;}
-  const latest=revDay(reportToday(),-1),parts=explorerMarkup(demoRevenue(latest),latest);
+  const latest=revDay(reportToday(),-1),parts=explorerMarkup(revenueSource().records,latest);
   for(const [selector,markup] of [['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query]]){
     const node=document.querySelector(selector);if(node)node.outerHTML=markup;
   }
@@ -79,9 +79,9 @@ function boardFilterMenu(key,label,value,items){
 }
 function boardFilterValues(records,q){
   const options=items=>Object.fromEntries([...new Set(items)].sort().map(x=>[x,x]));
-  const typeRows=records.filter(r=>!q.adType||r.adType1===q.adType);
+  const typeRows=records.filter(r=>!q.adType||(r.adType1||'未标注')===q.adType);
   const scoped=typeRows.filter(r=>!q.scene||r.scene===q.scene);
-  return {adType:options(records.map(r=>r.adType1)),scene:options(typeRows.map(r=>r.scene)),tag:options(scoped.flatMap(r=>(r.customers||[]).map(c=>c.tag)))};
+  return {adType:options(records.map(r=>r.adType1||'未标注')),scene:options(typeRows.map(r=>r.scene)),tag:options(scoped.flatMap(r=>(r.customers||[]).map(c=>c.tag)))};
 }
 function explorerMarkup(records,latest){
   const q=explorerDraft,values=boardFilterValues(records,q);
@@ -113,8 +113,8 @@ function explorerMarkup(records,latest){
 }
 function renderDataBoard(){
   destroyBoardChart();
-  const endOfData=revDay(reportToday(),-1),records=demoRevenue(endOfData),q=dataBoard;
-  const selected=records.filter(r=>(!q.adType||r.adType1===q.adType)&&(!q.scene||r.scene===q.scene));
+  const endOfData=revDay(reportToday(),-1),{records,demo}=revenueSource(),q=dataBoard;
+  const selected=records.filter(r=>(!q.adType||(r.adType1||'未标注')===q.adType)&&(!q.scene||r.scene===q.scene));
   const period=boardPeriod(q,endOfData);
   const current=businessRange(selected,period.end,period.days);
   const rows=boardGroups(current,q.dimensions,q.metrics,q.tag);
@@ -123,11 +123,24 @@ function renderDataBoard(){
   }else rows.sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
   const {library,config,query}=explorerMarkup(records,endOfData);
+  const source=demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入经营日报';
+  const scope=current.days&&!q.tag&&!q.dimensions.includes('tag')?' · 所选时段已录收入 '+displayBusiness('revenue',current.total.revenue)+' 元':'';
   $('#dataset-space').innerHTML='<div class="explore-layout">'+library+config+'<div class="explore-results">'+query+
-    '<div class="board-period"><strong>查询结果 · '+boardDateLabel(current.start,current.end)+'</strong></div>'+
+    '<div class="board-period"><strong>查询结果 · '+boardDateLabel(current.start,current.end)+'</strong><small>'+source+' · 有记录 '+current.days+'/'+period.days+' 天'+scope+'</small></div>'+
     boardMarkup(renderedBoardRows)+'</div></div>';
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-monitor-board]');
+  if(!button)return;
+  const metric=revenueView.metric;
+  const query={dimensions:['date','scene'],metrics:[metric],rankMetric:metric,sort:'default',limit:'0',tag:'',
+    adType:revenueView.adType||'',scene:revenueView.scene,filters:['adType','scene'],days:String(revenueView.period),end:button.dataset.monitorBoard,selected:null};
+  Object.assign(explorerDraft,query);runBoardQuery();
+  boardPast.length=0;boardFuture.length=0;explorerUi.message='';
+  revenueView.expanded=false;$('#revenue-monitor').classList.remove('expanded');
+  view.nav='数据看板';history.replaceState(null,'',window.location.pathname+window.location.search+'#dataset');render();
+});
 document.addEventListener('input',e=>{
   if(e.target.id!=='board-search')return;
   explorerUi.search=e.target.value;
@@ -158,7 +171,7 @@ document.addEventListener('click',e=>{
     const key=d.filterKey||'date';
     if(d.boardDays)editBoard({days:d.boardDays,end:''});
     else{
-      const change={[key]:d.value},records=demoRevenue(revDay(reportToday(),-1));
+      const change={[key]:d.value},records=revenueSource().records;
       let options=boardFilterValues(records,{...explorerDraft,...change});
       if(key==='adType'&&explorerDraft.scene&&!Object.hasOwn(options.scene,explorerDraft.scene)){
         change.scene='';options=boardFilterValues(records,{...explorerDraft,...change});

@@ -62,7 +62,7 @@ function validateRevenue(payload) {
 }
 function revenueSource() {
   const records=databaseRecords('revenue');
-  if(records.length)return {records,demo:false};
+  if(records.length)return {records,demo:demoMode};
   return {records:demoRevenue(revDay(reportToday(),-1)),demo:true};
 }
 async function importRevenue(payload) {
@@ -278,10 +278,10 @@ function renderRevenue() {
   const breakdown=[...grouped].map(([scene,data])=>({scene,...totals(data)})).sort((a,b)=>b.revenue-a.revenue);
   const rows=breakdown.map(r=>'<tr><td><button class="scene-link" data-drill-scene="'+esc(r.scene)+'" aria-label="查看'+esc(r.scene)+'的经营趋势">'+esc(r.scene)+icon('right')+'</button></td><td>¥'+displayBusiness('revenue',r.revenue)+'</td><td>'+ (current.total.revenue?(r.revenue/current.total.revenue*100).toFixed(1)+'%':'—')+'</td><td>'+displayBusiness('impressions',r.impressions)+'</td><td>'+displayBusiness('ecpm',r.ecpm)+'</td></tr>').join('');
   $('#revenue-monitor').classList.toggle('expanded',revenueView.expanded);
-  const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<div class="rev-toolbar"><div class="rev-source"><b>'+(demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
+  const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<div class="rev-toolbar"><div class="rev-source"><b>'+(demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
     '<div class="seg">'+[1,7,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
     (types.length?inputs('全部广告类型',types,'rev-type',revenueView.adType):'')+inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" max="'+yesterday+'" value="'+end+'"></label><label class="rev-date">基期截至 <input type="date" id="rev-base" max="'+yesterday+'" value="'+prior.end+'"></label>'+(revenueView.baseline?'<button class="outline" data-auto-base>自动基期</button>':'')+'<button id="rev-import" class="outline">'+icon('download')+'导入数据</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
-    '<div class="monitor-scope"><strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>本期 '+current.start+' 至 '+current.end+'　/　基期 '+prior.start+' 至 '+prior.end+'</span></div>'+
+    '<div class="monitor-scope"><strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>本期 '+current.start+' 至 '+current.end+'　/　基期 '+prior.start+' 至 '+prior.end+'</span><button class="outline" data-monitor-board="'+end+'">在数据看板查看明细</button></div>'+
     '<nav class="monitor-nav" aria-label="经营诊断视图">'+monitorViews.map(([id,label])=>'<button type="button" data-monitor-panel="'+id+'" aria-pressed="'+(revenueView.panel===id)+'">'+label+'</button>').join('')+'</nav>';
   const monitor=$('#revenue-monitor');
   let content;
@@ -306,6 +306,7 @@ function revenueExample(){
   ]};
 }
 function revenueImportDialog() {
+  if(demoMode){toast('演练使用固定模拟分区，请退出演练后导入经营日报。');return;}
   openDialog(dhead('导入经营日报')+'<div class="dbody"><p>按统计日和广告场景提交汇总数据。首次导入后，大屏会切换到你的业务数据。再次导入相同日期和场景时更新该条记录。</p>'+
     '<pre class="exp-json">'+esc(JSON.stringify(revenueExample(),null,2))+'</pre><p>revenue 为广告收入（人民币元）；impressions 为广告展示次数。</p><p>可选字段：adType1 为广告类型，traffic 为同源商业请求、召回 EPV 和计费有效点击。customers 按客户 showtag 提供客户侧收入与有效点击。activePoi 仅填同日期、同标签、无卡位约束的每日去重在投 POI，并注明模板中的 poiScope。可选 entityType（customer 或 poi）和 entities 数组，每个对象含 id、clicks、revenue。缺失字段可省略。不同卡位使用不同的 scene 名称。同一日期和场景按整条记录更新。</p>'+
     '<form id="rev-upload"><label class="field">经营日报 JSON<input type="file" name="file" accept=".json,application/json" required></label><p class="exp-error" role="alert"></p>'+

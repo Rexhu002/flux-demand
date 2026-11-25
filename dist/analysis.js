@@ -46,7 +46,7 @@ function analysisEvidence(input) {
     '<h3>周期对比</h3><p>'+comparisonText(input)+'</p><div class="detailgrid diagnumbers"><div><small>当期 · '+current.start+' 至 '+current.end+'</small><b>'+val(metric.key,current.value,metric.unit)+'</b></div>'+
     '<div><small>上期 · '+prior.start+' 至 '+prior.end+'</small><b>'+val(metric.key,prior.value,metric.unit)+'</b></div></div>'+
     '<h3>变现指标拆解</h3><div class="analysis-table"><table><thead><tr><th>指标</th><th>当期</th><th>上期</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
-    revenueDrivers(input)+'<section id="skill-analysis" aria-live="polite"><h3>Skill 分析</h3><p class="muted">'+(analyzeWithSkill?'正在分析所选数据…':'待接入诊断 skill。上方对比按经营日报计算。')+'</p></section></div>';
+    revenueDrivers(input)+'<section id="skill-analysis" aria-live="polite"><h3>'+(demoMode?'模拟 Agent · 规则分析':'Skill 分析')+'</h3><p class="muted">'+(analyzeWithSkill?'正在分析所选数据…':'待接入诊断 skill。上方对比按经营日报计算。')+'</p></section></div>';
 }
 
 async function showMetricAnalysis(input) {
@@ -62,11 +62,11 @@ async function showMetricAnalysis(input) {
     if(typeof result?.summary!=='string'||!result.summary.trim() ||
       (result.findings!==undefined && !(Array.isArray(result.findings)&&result.findings.every(s=>typeof s==='string'))))
       throw new Error('结果格式不正确');
-    target.innerHTML='<h3>Skill 分析</h3><p>'+esc(result.summary)+'</p>'+
+    target.innerHTML='<h3>'+(demoMode?'模拟 Agent · 规则分析':'Skill 分析')+'</h3><p>'+esc(result.summary)+'</p>'+
       (result.findings?.length?'<ul>'+result.findings.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul>':'');
   } catch {
     if(controller.signal.aborted || !target.isConnected || !dialog.open)return;
-    target.innerHTML='<h3>Skill 分析</h3><p>本次分析未成功。</p><button class="outline" type="button">重试分析</button>';
+    target.innerHTML='<h3>'+(demoMode?'模拟 Agent · 规则分析':'Skill 分析')+'</h3><p>本次分析未成功。</p><button class="outline" type="button">重试分析</button>';
     target.querySelector('button').onclick=()=>showMetricAnalysis(input);
   }
 }

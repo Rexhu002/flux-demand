@@ -1,6 +1,6 @@
 'use strict';
 
-const dataBoard={dimensions:['date'],metrics:['revenue'],rankMetric:'revenue',selected:null,days:'7',end:'',adType:'详情页',scene:'',display:'auto',tag:'',filters:['adType'],sort:'default',limit:'0',legend:true,grid:true};
+const dataBoard={dimensions:['date'],metrics:['revenue'],rankMetric:'revenue',selected:null,days:'7',end:'',adType:'',scene:'',display:'auto',tag:'',filters:['adType'],sort:'default',limit:'0',legend:true,grid:true};
 const boardDims={adType:'广告类型',scene:'广告场景',date:'统计日',tag:'客户 showtag'};
 const boardMeasures={
   revenue:['日均收入','元/日'],impressions:['日均展现','次/日'],clicks:['日均有效点击','次/日'],

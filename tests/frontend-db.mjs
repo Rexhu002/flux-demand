@@ -12,7 +12,7 @@ function element(selector){
 const ctx=vm.createContext({fetch:(_url,options)=>workspaceApi(new Request('http://workspace/api/workspace',options),db),
   document:{addEventListener(){},querySelector:element,querySelectorAll(){return []}},
   window:{addEventListener(){}},localStorage:{getItem:k=>legacy.get(k)||null},
-  Intl,URL,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});
+  Intl,URL,URLSearchParams,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});
 const read=name=>readFileSync(new URL('../dist/'+name,import.meta.url),'utf8');
 for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g))vm.runInContext(read(name),ctx,{filename:name});
 await new Promise(resolve=>setImmediate(resolve));
@@ -248,7 +248,7 @@ await vm.runInContext(`(async()=>{
   view.nav='数据看板';render();
   assert.ok($('#mainnav').innerHTML.includes('data-nav="数据看板"'));assert.equal($('#dataset-space').hidden,false);
   assert.equal($('#revenue-monitor').hidden,true);assert.equal($('#request-pool').hidden,true);
-  assert.ok($('#subtitle').textContent.includes('模拟'));assert.ok($('#dataset-space').innerHTML.includes('id="dataset-plot"'));
+  assert.ok($('#subtitle').textContent.includes('经营日报'));assert.ok($('#dataset-space').innerHTML.includes('id="dataset-plot"'));
   assert.ok($('#dataset-space').innerHTML.includes('data-board-row="0"'));assert.equal(monitorViews.some(([k])=>k==='dataset'),false);
   assert.equal(placeBoardField('acp','dimension'),false);
   placeBoardField('scene','dimension');placeBoardField('scene','dimension');placeBoardField('acp','metric');

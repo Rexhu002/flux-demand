@@ -15,6 +15,9 @@ async function workspaceRequest(method='GET',body){
 }
 function databaseRecords(collection){return workspaceState.records[collection];}
 async function writeCollections(updates){
+  if(demoMode){
+    Object.assign(workspaceState.records,updates);workspaceState.revision++;return;
+  }
   if(databaseBusy)throw new Error('正在保存上一项修改，请稍后重试。');
   const changes=[];
   for(const [c,records] of Object.entries(updates)){
@@ -49,12 +52,18 @@ function hasLegacyData(){
 function updateRowsFromDatabase(){rows=rankPool(readDemands(JSON.stringify(databaseRecords('demands'))));}
 async function startWorkspace(){
   try{
-    workspaceState=await workspaceRequest();
+    workspaceState=demoMode?await loadHiveDemo():await workspaceRequest();
+    if(demoMode){
+      const notice=document.querySelector('#demo-notice');
+      notice.hidden=false;
+      notice.innerHTML='<b>模拟 Hive + Agent</b><span>分区 '+esc(hiveFixture.asOf)+' · 修改仅在本页有效</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a>';
+      document.querySelector('main footer').textContent='模拟数据 · 刷新可恢复初始分区';
+    }
     updateRowsFromDatabase();
     render();
     document.querySelector('#app').hidden=false;
     document.querySelector('#db-loading').hidden=true;
-    document.querySelector('#db-legacy').hidden=!hasLegacyData();
+    document.querySelector('#db-legacy').hidden=demoMode||!hasLegacyData();
   }catch(e){
     document.querySelector('#db-message').textContent=e.message;
     document.querySelector('#db-retry').hidden=false;

@@ -36,8 +36,8 @@ function renderToolbox(){
     const url=toolUrl(tool.url);
     return '<div class="toolcard"><a class="tool-open" target="_blank" rel="noopener noreferrer" href="'+esc(url.href)+'">'+mark+'<span><b>'+name+'</b><small>'+esc(url.host)+'</small></span></a><button class="tool-edit" data-tool-edit="'+id+'" aria-label="编辑'+name+'入口">编辑</button></div>';
   }).join('');
-  $('#toolbox').innerHTML='<section class="pool tool-section"><h2>常用操作</h2><div class="tool-grid">'+builtins+'</div></section>'+
-    '<section class="pool tool-section"><header><h2>自定义工具</h2><button class="outline" data-tool-edit="">'+icon('plus')+'添加入口</button></header><div class="tool-grid">'+custom+'</div></section>'+databaseControls();
+  $('#toolbox').innerHTML='<section class="pool tool-section"><h2>常用操作</h2><div class="tool-grid">'+builtins+'<a class="toolcard" href="/?demo=hive"><b>模拟 Hive 与 Agent 联调</b><small>经营分区、SID 实验日报与指标诊断</small></a></div></section>'+
+    '<section class="pool tool-section"><header><h2>自定义工具</h2><button class="outline" data-tool-edit="">'+icon('plus')+'添加入口</button></header><div class="tool-grid">'+custom+'</div></section>'+(demoMode?'':databaseControls());
 }
 function editTool(id){
   const item=readTools().find(t=>t.id===id),preset=suggestedTools.find(t=>t.id===id);
