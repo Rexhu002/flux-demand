@@ -305,7 +305,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(items.find(i=>i.id===1003).change,8);
   const recommendation=records.find(r=>r.id===1005),r2=recommendation.metricGroups.find(g=>g.sid==='R2');
   const period=periodReading(recommendation,r2,'cost');
-  assert.ok(period.days>1);assert.ok(Math.abs(period.change-6)<1e-9);assert.notEqual(period.control,1000);
+  assert.ok(workflowDetail(recommendation).includes('等流量变化 · +6%'));assert.ok(period.days>1);assert.ok(Math.abs(period.change-6)<1e-9);assert.notEqual(period.control,1000);
   assert.equal(periodReading(recommendation,{...r2,days:[]},'cost'),null);
   const delayed={...recommendation,partitionDelays:[{dt:period.date,sid:r2.controlSid}]};
   assert.equal(periodReading(delayed,r2,'cost').days,period.days-1);

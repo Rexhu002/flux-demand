@@ -85,9 +85,6 @@ function spendReadingLine(r){
 function sidSpendLines(result){
   return result?[...result.readings.map(spendReadingLine),result.pending].filter(Boolean):[];
 }
-function sidSpendMarkup(result){
-  return sidSpendLines(result).map(line=>'<p class="exp-note">'+esc(line)+'</p>').join('');
-}
 function groupTotals(days,side,custom){
   const sum=n=>days.reduce((total,day)=>total+day.values[n*2+side],0);
   const ratio=(a,b,factor=1)=>b?a/b*factor:null;
@@ -144,10 +141,14 @@ function ordinaryDaily(stage){
   const launch=experimentCalendar(stage).launch;
   return completeDaily(stage).filter(s=>(!launch||s.date>launch)&&(!stage.expEnd||s.date<=stage.expEnd));
 }
-function groupFindings(days,custom){
+function groupFindings(days,custom,group){
   if(!days.length)return '暂无可统计的完整自然日。';
   const a=groupTotals(days,0,custom),b=groupTotals(days,1,custom);
   const lines=['实际日均消耗 '+groupNumber(a.cost,' 元')+' → '+groupNumber(b.cost,' 元')+'（'+groupNumber(relativeLift(a.cost,b.cost),'%',true)+'），实际深转化 '+groupNumber(relativeLift(a.deep,b.deep),'%',true)+'，CVR '+groupNumber(relativeLift(a.cvr,b.cvr),'%',true)+'，CPA '+groupNumber(relativeLift(a.cpa,b.cpa),'%',true)+'（相对对照组）。'];
+  if(group){
+    const result=periodMetrics(group,days);
+    lines.unshift('等流量消耗变化 '+groupNumber(result.metrics.cost.change,'%',true)+'（'+(result.scale==null?'缺少有效分流量':result.basis)+'）。');
+  }
   let streak=0;
   for(let i=days.length-1;i>=0;i--){
     if(i<days.length-1 && revDay(days[i].date,1)!==days[i+1].date)break;
@@ -176,7 +177,7 @@ function groupTable(stage,g,period){
     return '<tr>'+(i===0?block('<strong>'+esc(g.name)+'</strong><br>'+esc(groupNumber(g.share,'%')))+block(esc(g.sid||stage.sid||'—'))+block('对照组：'+esc(g.controlStrategy||'待补充')+'<br>实验组：'+esc(g.change||'待补充'))+
       block(link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看截图</a>':'—'):'')+
       '<th scope="row">'+label+'</th><td>'+groupNumber(a[key],unit)+'</td><td>'+groupNumber(b[key],unit)+'</td><td>'+groupNumber(diff,unit?' pp':'',true)+'</td><td>'+groupNumber(relativeLift(a[key],b[key]),'%',true)+'</td>'+
-      (i===0?block(esc(groupFindings(days,g.custom))+(g.note?'<p>复盘备注：'+esc(g.note)+'</p>':'')):'')+'</tr>';
+      (i===0?block(esc(groupFindings(days,g.custom,g))+(g.note?'<p>复盘备注：'+esc(g.note)+'</p>':'')):'')+'</tr>';
   }).join('');
   const scope=days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'暂无完整观测日';
   return '<p class="exp-note">'+esc(spendComparison(g,days))+'</p><p class="exp-note">'+scope+'，原始日报 '+(g.days||[]).length+' 条。规模指标取日均值，CTR、CVR、CPA 按期间分子和分母汇总计算。CVR 口径：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')+'。两组规模按录入口径对比。</p>'+
@@ -331,7 +332,7 @@ function groupMarkdown(stage,g,days){
     const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
     lines.push('| '+[label,groupNumber(a[key],unit),groupNumber(b[key],unit),groupNumber(diff,unit?' pp':'',true),groupNumber(relativeLift(a[key],b[key]),'%',true)].join(' | ')+' |');
   }
-  lines.push('','结论：'+groupFindings(days,g.custom));
+  lines.push('','结论：'+groupFindings(days,g.custom,g));
   if(g.note)lines.push('复盘备注：'+g.note);
   return lines.join('\n');
 }

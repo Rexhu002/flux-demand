@@ -146,7 +146,12 @@ function workflowDetail(r) {
     '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>';
   let html=decisionTimeline(stage)+'<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
   if(!linked)return html+'<p class="exp-note">请在需求池「调整实验分组」中补全对照组和实验组 SID，完成后这里会显示对应的实验数据。</p>';
-  html+=demandSegmentControls(r)+sidSpendMarkup(linked);
+  html+=demandSegmentControls(r);
+  for(const reading of currentExperimentReadouts(r)){
+    const delta='change' in reading?groupNumber(reading.change,'%',true):relativeChange(reading);
+    html+='<p class="exp-note">'+esc([reading.group,reading.start&&reading.start+' 至 '+reading.date,reading.kind,reading.metric,reading.comparison,delta].filter(Boolean).join(' · '))+'</p>';
+  }
+  if(linked.pending)html+='<p class="exp-note">'+esc(linked.pending)+'</p>';
   for(const group of linked.groups){
     html+='<section class="linked-readout"><p class="exp-note">对照 SID '+esc(group.controlSid)+' / 实验 SID '+esc(group.sid)+'</p>'+
       coreMetricTable(stage,group)+'<details class="demand-group"><summary>'+esc(group.name)+' · 分组指标</summary>'+groupTable(stage,group)+'</details></section>';

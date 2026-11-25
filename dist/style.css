@@ -414,3 +414,4 @@ main:has(#home-space:not([hidden])) .intro p{margin:0}
 @media(max-width:600px){.exp-detail{min-width:0}.core-readout .tablewrap{max-width:100%}.glance-observation .glance-pair{min-width:0}}
 .home-focus-list li:has(.focus-collect){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
 .home-focus-list .focus-collect{width:auto;color:#824728;font-size:.82rem}
+@media(max-width:600px){.glance-card footer .glance-open,.glance-head button{min-height:44px}.glance-card footer{gap:4px 14px}}
