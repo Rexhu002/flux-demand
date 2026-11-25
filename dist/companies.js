@@ -113,7 +113,8 @@ async function callCompanyAgent(context){
 }
 function followupContext(){
   const date=revDay(reportToday(),-1);
-  return {question:'昨天哪些实验需求需要我跟进？',date,companyId,configVersion:companies.find(c=>c.id===companyId)?.version||0,workspace:companyProfile,evidence:yesterdayEvidence(rows,date,companyProfile)};
+  return {question:'昨天哪些实验需求需要我跟进？',date,companyId,configVersion:companies.find(c=>c.id===companyId)?.version||0,workspace:companyProfile,evidence:yesterdayEvidence(rows,date,companyProfile),
+    completeDayResults:rows.filter(r=>!r.archived&&r.state==='实验中').map(r=>({demandId:r.id,segment:runNumber(r),observations:currentExperimentReadouts(r)}))};
 }
 function downloadCompany(){
   const url=URL.createObjectURL(new Blob([companyProfile.markdown],{type:'text/markdown'}));
@@ -126,8 +127,8 @@ document.addEventListener('change',e=>{
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-company-export],[data-company-prompt]');if(!b)return;
   if(b.hasAttribute('data-company-export'))return downloadCompany();
-  const {question,date,workspace,evidence}=followupContext();
-  const prompt=[workspace.markdown,'## 分析任务',question,'统计日 '+date,'## 当日实验数据',JSON.stringify(evidence,null,2)].join('\n\n');
+  const {question,date,workspace,evidence,completeDayResults}=followupContext();
+  const prompt=[workspace.markdown,'## 分析任务',question,'统计日 '+date,'## 当日实验数据',JSON.stringify(evidence,null,2),'## 当前段全部完整日',JSON.stringify(completeDayResults,null,2)].join('\n\n');
   try{await navigator.clipboard.writeText(prompt);toast('已复制公司说明、问题和当日数据');}
   catch{openDialog(dhead('复制给个人 AI')+'<div class="dbody"><label class="field">选择并复制以下内容<textarea rows="14" readonly>'+esc(prompt)+'</textarea></label></div>');dialog.querySelector('textarea').select();}
 });

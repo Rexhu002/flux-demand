@@ -11,8 +11,8 @@ function dailyStage(row,stage,date){
     if(!days.length && ((stage.launchDate||stage.expStart||'')>date || !(group.days||[]).some(d=>d.date<=date) && date!==reportToday()))continue;
     const place=group.placement||'未标注版位';
     if(!placements.has(place))placements.set(place,[]);
-    const a=groupTotals(days,0,group.custom), b=groupTotals(days,1,group.custom);
-    const summary='期间累计口径 · '+groupMetrics.map(([metric,key])=>metric+' '+groupNumber(relativeLift(a[key],b[key]),'%',true)).join('，');
+    const {metrics}=periodMetrics(group,days);
+    const summary='全部完整日 · 规模按等流量折算 · '+groupMetrics.map(([metric,key])=>metric+' '+groupNumber(metrics[key].change,'%',true)).join('，');
     const visible={...group,days:group.days.filter(d=>d.date<=date),note:date===reportToday()?group.note:''};
     placements.get(place).push({group:visible,days,summary,range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
   }

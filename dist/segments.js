@@ -1,6 +1,6 @@
 'use strict';
 
-const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays'];
+const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions'];
 let viewingSegment=null;
 function runNumber(row){return (row.segmentHistory||[]).length+1}
 function segmentLabel(s){
@@ -23,7 +23,7 @@ function switchSegment(row,{sid,original,start,reason,arms},now=new Date().toISO
   const previous={...activeSegment(row),sid:row.sid||original,closed:start,closedAt:now,switchReason:reason};
   const history=[...(row.segmentHistory||[]),previous];
   const next={...row,experimentArms:arms,sid,sidStart:start,segmentHistory:history,launchDate:'',expStart:start,expEnd:'',collected:'',control:'',treatment:'',
-    guardrail:'',source:'',conclusion:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],updated:now};
+    guardrail:'',source:'',conclusion:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],experimentDecisions:[],updated:now};
   next.logs=[...row.logs,{at:now,text:'切换流量组：'+segmentLabel(previous)+' → '+segmentLabel(activeSegment(next))+'；生效日 '+start+(reason?'；'+reason:'')}];
   return next;
 }

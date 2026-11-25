@@ -43,65 +43,24 @@ function selectCell(r, field, options, html) {
 }
 
 function currentExperimentReadouts(row){
-  if(companyProfile.primary_metric!=='cost'){
-    const key=companyProfile.primary_metric, label=companyProfile.metricLabel;
-    const pairs=sidSpendReadings(row)?.groups||[];
-    const observations=pairs.flatMap(g=>{
-      const day=groupDays(row,g).at(-1);
-      if(!day)return [];
-      const unit={ctr:'%',cvr:'%',cpa:'元'}[key]||'';
-      return [{date:day.date,kind:'最近完整日',group:g.name+'（'+g.controlSid+' / '+g.sid+'）',placement:g.placement,
-        metric:label,unit,control:groupTotals([day],0,g.custom)[key],treatment:groupTotals([day],1,g.custom)[key]}];
-    }).filter(r=>r.control!=null&&r.treatment!=null);
-    if(observations.length)return observations.sort((a,b)=>b.date.localeCompare(a.date));
-  }
-  const linked=sidSpendReadings(row);
-  if(linked){
-    const results=[...linked.readings];
-    const cal=experimentCalendar(row),aux=completeDaily(row).find(d=>d.metric!=='消耗'&&(!cal.launch||d.date>cal.launch));
-    if(aux)results.push({...aux,group:linked.uniquePair?'实验日报':'整段汇总',kind:'最近完整日'});
-    return results;
-  }
-  const cal=experimentCalendar(row);
-  const sample=completeDaily(row).find(s=>!cal.launch||s.date>cal.launch);
-  const results=[];
-  if(sample){
-    results.push({date:sample.date,kind:'最近完整日',metric:sample.metric,unit:sample.unit,control:sample.control,treatment:sample.treatment});
-  }else if(row.collected && row.collected<=reportToday() && relativeChange(row)){
+  const key=companyProfile.primary_metric,linked=sidSpendReadings(row);
+  const groups=linked?.groups||row.metricGroups||[];
+  const results=groups.map(g=>periodReading(row,g,key)).filter(Boolean);
+  const main=dailyPeriodReading(ordinaryDaily(row)),spend=dailyPeriodReading(completeSpendDays(row));
+  if(spend&&(!results.length||linked&&!linked.uniquePair))results.push({...spend,group:linked&&!linked.uniquePair?'整段汇总':'实验日报'});
+  if(!results.length&&key!=='cost')results.push(...groups.map(g=>periodReading(row,g,'cost')).filter(Boolean));
+  if(main&&main.metric!=='消耗'&&!results.some(r=>r.metric===main.metric))results.push(main);
+  if(!linked&&!results.length&&row.collected&&row.collected<=reportToday()&&relativeChange(row))
     results.push({date:row.collected,kind:'回收记录',metric:row.primaryMetric||'回收指标',unit:row.unit,control:row.control,treatment:row.treatment});
-  }
-  if(row.primaryMetric!=='消耗'){
-    const spend=completeSpendDays(row)[0];
-    if(spend)results.push({...spend,kind:'最近完整日'});
-  }
-  for(const group of row.metricGroups||[]){
-    const day=groupDays(row,group).at(-1);
-    if(!day)continue;
-    const a=groupTotals([day],0,group.custom),b=groupTotals([day],1,group.custom);
-    const metrics=groupMetrics.filter(([,key])=>key!=='cost').map(([label,key])=>({label,lift:relativeLift(a[key],b[key])}));
-    results.push({date:day.date,kind:'最近完整日',group:group.name,placement:group.placement,metric:'消耗',unit:'元',control:a.cost,treatment:b.cost,metrics});
-  }
-  // A matching daily spend observation and a single group describe the same figures.
-  const groups=results.filter(r=>r.group);
-  const visible=results.filter(r=>r.group||r.metric!=='消耗'||groups.length!==1||
-    !groups.some(g=>r.date===g.date&&r.unit===g.unit&&r.control===g.control&&r.treatment===g.treatment));
-  return visible.sort((a,b)=>Number(b.metric==='消耗')-Number(a.metric==='消耗')||b.date.localeCompare(a.date)||Number(!!b.metrics)-Number(!!a.metrics));
+  return results;
 
 }
 function poolExperimentSummary(row){
-  const linked=sidSpendReadings(row);
-  if(linked){
-    const [first,...rest]=linked.readings;
-    if(!first)return {label:'消耗 · 等待完整日数据',detail:linked.pending};
-    const metrics=(first.metrics||[]).map(m=>m.label+' '+groupNumber(m.lift,'%',true));
-    return {label:first.group+' · 消耗 '+groupNumber(relativeLift(first.control,first.treatment),'%',true),
-      detail:[first.date,linked.pending,...rest.map(spendReadingLine),...metrics].filter(Boolean).join(' · ')};
-  }
-  const reading=currentExperimentReadouts(row).find(r=>r.metric==='消耗');
+  const readings=currentExperimentReadouts(row),reading=readings[0];
   if(reading){
-    const {date,metric,control,treatment,unit,group,metrics}=reading;
-    if(metrics)return {label:group+' · '+metric+' '+groupNumber(relativeLift(control,treatment),'%',true),detail:date+' · '+metrics.map(m=>m.label+' '+groupNumber(m.lift,'%',true)).join(' · ')};
-    return {label:metric+' '+relativeChange(reading),detail:date+' · 对照 '+control+(unit||'')+' / 实验 '+treatment+(unit||'')};
+    const delta='change' in reading?groupNumber(reading.change,'%',true):relativeChange(reading);
+    const detail=[reading.start,reading.date,reading.kind,reading.basis,...readings.slice(1).map(r=>[r.group,r.metric,groupNumber(r.treatment,r.unit)].filter(Boolean).join(' · ')),...(reading.metrics||[]).map(m=>m.label+' '+groupNumber(m.lift,'%',true)),sidSpendReadings(row)?.pending].filter(Boolean).join(' · ');
+    return {label:[reading.group,reading.metric,reading.comparison,delta].filter(Boolean).join(' · '),detail};
   }
   if(row.collected && row.collected<=reportToday())return {label:'消耗待补录 · 已回收',detail:row.collected+(row.conclusion?' · '+row.conclusion:'')};
   if(hasLinkedExperiment(row))return {label:'消耗 · 等待完整日数据',detail:row.sid?'当前 SID '+row.sid:(row.experimentId||'查看关联实验')};
@@ -110,11 +69,12 @@ function poolExperimentSummary(row){
 
 function experimentGlanceReading(r){
   const formatValue=v=>Number(v).toLocaleString('zh-CN',{maximumSignificantDigits:9})+(r.unit?' '+r.unit:'');
-  const delta=relativeChange(r);
-  return '<section class="glance-observation"><small class="glance-caption">'+esc([r.metric===companyProfile.metricLabel?'主指标':'辅助指标',r.group,r.placement,r.kind,r.date].filter(Boolean).join(' · '))+'</small>'+
-    '<div class="glance-reading"><span>'+esc(r.metric)+' · 相对变化</span><strong>'+esc(Number(r.control)===0?'—':delta)+'</strong></div>'+
+  const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
+  return '<section class="glance-observation"><small class="glance-caption">'+esc([r.metric===companyProfile.metricLabel?'主指标':'辅助指标',r.group,r.placement,r.kind,r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date].filter(Boolean).join(' · '))+'</small>'+
+    '<div class="glance-reading"><span>'+esc(r.metric)+' · '+esc(r.comparison||'相对变化')+'</span><strong>'+esc(Number(r.control)===0?'—':delta)+'</strong></div>'+
     '<dl class="glance-pair"><div><dt>对照组</dt><dd>'+esc(formatValue(r.control))+'</dd></div><div><dt>实验组</dt><dd>'+esc(formatValue(r.treatment))+'</dd></div></dl>'+
     (Number(r.control)===0?'<small>对照值为 0，无法计算相对变化</small>':'')+
+    (r.basis?'<small>'+esc(r.basis)+(r.metrics?' · 两组展示实际值，规模取日均':'')+'</small>':'')+
     (r.metrics?'<div class="glance-lifts">'+r.metrics.map(m=>'<span>'+esc(m.label)+' <b>'+groupNumber(m.lift,'%',true)+'</b></span>').join('')+'</div>':'')+
     '</section>';
 }
@@ -123,8 +83,16 @@ function adjustGroupButton(row){
 }
 function experimentGlanceCard(row,readings){
   const waiting=readings.some(r=>r.metric===companyProfile.metricLabel)?'':'<p class="glance-wait">主指标 · '+esc(companyProfile.metricLabel)+'　等待完整日数据</p>';
-  const pending=sidSpendReadings(row)?.pending;
-  const body=waiting+readings.map(experimentGlanceReading).join('')+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
+  const linked=sidSpendReadings(row),pending=linked?.pending;
+  const target=[experimentCalendar(row).last,row.expEnd||'9999'].sort()[0];
+  const paired=linked?.groups||[],ready=paired.flatMap(g=>{
+    const days=groupDays(row,g,{start:target,through:target});
+    return days.length?[{sid:g.sid,zero:days[0].values[5]===0}]:[];
+  });
+  const zero=ready.filter(g=>g.zero).map(g=>g.sid);
+  const unpaired=linked?knownArms(row).filter(a=>a.role==='treatment'&&!paired.some(g=>g.sid===a.sid)).length:0;
+  const coverage=paired.length||unpaired?target+' · '+ready.length+'/'+(paired.length+unpaired)+' 组配对数据齐备'+(zero.length?' · '+zero.join('、')+' 当日零消耗':''):'';
+  const body=(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(experimentGlanceReading).join('')+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
   return '<article class="glance-card"><header class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+
     '<small>'+esc([row.state,row.experimentArms?row.experimentArms.map(a=>a.name+' · '+a.sid).join(' / '):row.sid?'SID '+row.sid:''].filter(Boolean).join(' · '))+'</small></header>'+body+
     '<footer>'+adjustGroupButton(row)+'<button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+

@@ -44,14 +44,14 @@ await vm.runInContext(`(async()=>{
     assert.equal(days.length,7);assert.equal(days[0].date,revDay(example.launchDate,1));
     const recent=coreMetricTable(stage,group),report=groupMarkdown(stage,group,days);
     for(const [metric] of groupMetrics){assert.ok(recent.includes(metric));assert.ok(report.includes(metric));}
-    assert.equal(completeDaily(stage).length,7);assert.ok(!recent.includes('—'));
+    assert.equal(completeDaily(stage).length,7);assert.ok(recent.includes('7 个完整日'));
     assert.ok(poolExperimentSummary(example).detail.includes('CPA'));assert.ok(workflowDetail(example).includes('核心指标'));
     assert.equal(groupDays({...stage,start:days.at(-1).date},group).length,0);
   }
   const legacy={...demos[0],primaryMetric:'CPA',dailyMeasurements:demos[0].dailyMeasurements.map(s=>({...s,metric:'CPA',control:10,treatment:9}))};
   const legacyReadings=currentExperimentReadouts(legacy);
   assert.equal(legacyReadings[0].metric,'消耗');assert.equal(legacyReadings[1].metric,'CPA');
-  assert.equal(legacyReadings[0].control,legacy.metricGroups[0].days.at(-1).values[4]);
+  assert.equal(legacyReadings[0].control,groupTotals(groupDays(legacy,legacy.metricGroups[0]),0,false).cost);
   assert.ok(experimentTrendPanel(legacy,activeSegment(legacy),completeDaily(legacy)).includes('value="0/cost" selected'));
   assert.ok(experimentGlanceCard(legacy,[legacyReadings[1]]).includes('等待完整日数据'));
   const supplemental=applyDailyBatch([legacy],{schemaVersion:1,timezone:dailyTimezone,records:[{...legacy.dailyMeasurements.at(-1),demandId:legacy.id,metric:'消耗',unit:'元',control:400,treatment:460}]});
@@ -74,14 +74,14 @@ await vm.runInContext(`(async()=>{
   const testDay=revDay(reportToday(),-1), launch=revDay(testDay,-1), now=new Date().toISOString();
   const g={name:'验证组',custom:false,days:[{date:testDay,values:[100,100,10,20,10,12,1,2],updatedAt:now}]};
   const groupOnly={id:25,launchDate:launch,metricGroups:[g],state:'开发中'};
-  assert.ok(poolExperimentCell(groupOnly).includes('消耗 +20%'));
+  assert.ok(poolExperimentCell(groupOnly).includes('缺少有效分流量'));
   view.nav='首页';render();
   assert.ok($('#demand-glance').innerHTML.includes('实验中需求表现'));
   assert.ok($('#demand-glance').innerHTML.includes(esc(source.title)));
   const readout=currentExperimentReadouts(groupOnly)[0];
   assert.equal(readout.control,10);assert.equal(readout.treatment,12);
   const card=experimentGlanceCard({...groupOnly,title:'验证'},[readout]);
-  for(const value of ['对照组','实验组','+20.00%','10 元','12 元','CVR','CPA',testDay])assert.ok(card.includes(value),value);
+  for(const value of ['对照组','实验组','缺少有效分流量','10 元','12 元','CVR','CPA',testDay])assert.ok(card.includes(value),value);
   assert.equal(currentExperimentReadouts({...groupOnly,sidStart:testDay}).length,0);
   const priorRows=rows;
   rows=[...demos,...demos.map((r,i)=>({...r,id:r.id+10,title:'另一个需求'+i})),{...groupOnly,id:999,state:'实验中',title:'待出数需求',metricGroups:[]}];
@@ -128,7 +128,7 @@ await vm.runInContext(`(async()=>{
   const surfaces=[poolTable([multi]),workflowDetail(multi),experimentDetail(multi),
     workMarkdown(createWorkReport(periodDay,{records:[],demo:false},[multi],'全部'))];
   for(const surface of surfaces){
-    for(const token of ['A / B',testDay,'20%','（C）','待出数','整段汇总'])assert.ok(surface.includes(token),token);
+    for(const token of ['A / B',testDay,'（C）','待出数','整段汇总'])assert.ok(surface.includes(token),token);
   }
   view.experiment='';view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
   assert.ok(await save(rows.map((r,i)=>i<2?{...r,state:'实验中'}:r)));
@@ -303,9 +303,18 @@ await vm.runInContext(`(async()=>{
   const nested=items.find(i=>i.id===1005&&i.sid==='R2');
   assert.ok(Math.abs(items.find(i=>i.id===1002).change+14)<1e-8);
   assert.equal(items.find(i=>i.id===1003).change,8);
+  const recommendation=records.find(r=>r.id===1005),r2=recommendation.metricGroups.find(g=>g.sid==='R2');
+  const period=periodReading(recommendation,r2,'cost');
+  assert.ok(period.days>1);assert.ok(Math.abs(period.change-6)<1e-9);assert.notEqual(period.control,1000);
+  assert.equal(periodReading(recommendation,{...r2,days:[]},'cost'),null);
+  const delayed={...recommendation,partitionDelays:[{dt:period.date,sid:r2.controlSid}]};
+  assert.equal(periodReading(delayed,r2,'cost').days,period.days-1);
+  const snapshot=decisionSnapshot(recommendation,'继续观察','待补充一周数据',new Date().toISOString());
+  const moved=switchSegment({...recommendation,experimentDecisions:[snapshot]},{sid:'NEW',original:recommendation.sid,start:reportToday(),reason:'更换策略',arms:recommendation.experimentArms});
+  assert.equal(moved.experimentDecisions.length,0);assert.equal(moved.segmentHistory.at(-1).experimentDecisions[0].observations[1].change,period.change);
   assert.equal(nested.control,1000);assert.equal(nested.treatment,530);assert.equal(nested.change,6);
   assert.equal(items.find(i=>i.id===1006).state,'仅留档');
-  assert.deepEqual(homeAgenda(records,revDay(date,1)).map(e=>e.row.id).sort(),[1003,1004,1008,1009]);
+  assert.deepEqual(homeAgenda(records,revDay(date,1)).map(e=>e.row.id).sort(),[1003,1004,1009]);
   assert.ok(homeRevenue(state.records.revenue,date).includes('3,712'));
   assert.ok(homeRevenue([],date).includes('暂无当日经营数据'));
   const expired={...records[0],expEnd:revDay(date,-1),collected:''};

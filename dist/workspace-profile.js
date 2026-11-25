@@ -54,17 +54,7 @@ function yesterdayEvidence(records,date,profile){
         if(!obs||delayed){
           evidence.push({...item,state:'待出数',reason:delayed?'数据源标记分区延迟':group.days.some(d=>d.date===date)?'等待完整自然日数据':'尚无当日配对数据'});continue;
         }
-        const control=groupTotals([obs],0,group.custom),treatment=groupTotals([obs],1,group.custom);
-        const volumes=obs.traffic||[group.controlShare,group.share];
-        const scale=volumes.every(n=>Number.isFinite(n)&&n>0)?volumes[0]/volumes[1]:null;
-        const metrics={};
-        for(const [,metric] of groupMetrics){
-          const amount=['cost','imp','click','deep'].includes(metric);
-          const raw=treatment[metric];
-          const compared=amount?(scale!=null&&raw!=null?raw*scale:null):raw;
-          const basis=amount?(obs.traffic?'按实际入组量折算':'按计划流量估算'):'组内比率';
-          metrics[metric]={control:control[metric],treatment:raw,basis,change:relativeLift(control[metric],compared)};
-        }
+        const {metrics}=periodMetrics(group,[obs]);
         const {control:a,treatment:b,change}=metrics[key];
         const observed={...item,...metrics[key],metrics};
         if(b===0 && a>0 && key==='cost')evidence.push({...observed,state:'零消耗',reason:'核对该 SID 的投放与消耗回传'});

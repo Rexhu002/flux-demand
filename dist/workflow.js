@@ -68,6 +68,17 @@ function workflowForm(r) {
     flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div></fieldset>';
 }
 
+function decisionSnapshot(row,outcome,reason,at){
+  return {at,outcome,reason,segment:runNumber(row),arms:knownArms(row).map(({role,sid})=>({role,sid})),
+    guardrail:row.guardrail||'',metric:companyProfile.metricLabel,observations:currentExperimentReadouts(row)};
+}
+function decisionTimeline(stage){
+  const decisions=stage.experimentDecisions||[];
+  if(!decisions.length)return '';
+  return '<section class="decision-history"><h3>实验决策记录</h3>'+[...decisions].reverse().map(item=>
+    '<details><summary>'+esc(activityDayFormat.format(new Date(item.at))+' · '+item.outcome+' · 第 '+item.segment+' 段')+'</summary><p>'+esc(item.reason)+'</p><p>SID '+esc(item.arms.map(a=>a.sid).join(' / ')||'未标注')+' · 护栏 '+esc(item.guardrail||'未填写')+'</p>'+
+    (item.observations.length?item.observations.map(r=>'<p>'+esc([r.group,r.start&&r.start+' 至 '+r.date,r.kind,r.metric,r.comparison,'change' in r?groupNumber(r.change,'%',true):relativeChange(r),r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</p>').join(''):'<p>记录时暂无完整日观测。</p>')+'</details>').join('')+'</section>';
+}
 function experimentSettings(row){
   const fields=experimentKeys.map(key=>{
     const dates=['launchDate','expStart','expEnd','collected'];
@@ -75,7 +86,7 @@ function experimentSettings(row){
     return flowField(row,key,type);
   }).join('');
   openDialog(dhead('实验设置与回收备注',row.title)+'<form id="experiment-settings" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+
-    '</div><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
+    '</div><label class="field">记录本次决策<select name="experimentOutcome"><option value="">仅保存设置</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label><label class="field">决策理由<input name="decisionReason" maxlength="500" placeholder="记录决策时填写"></label><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
 }
 document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-experiment-settings]');
@@ -94,8 +105,11 @@ document.addEventListener('submit',async event=>{
   const issue=validateWorkflow(values,row.sidStart);
   if(issue){error.textContent=issue;return;}
   const changed=experimentKeys.filter(k=>values[k]!==String(row[k]??''));
-  if(!changed.length){dialog.close();return;}
-  const now=new Date().toISOString(),next={...row,...values,updated:now,logs:[...row.logs,{at:now,text:'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、')}]};
+  const outcome=String(fd.get('experimentOutcome')||''),reason=String(fd.get('decisionReason')||'').trim();
+  if(outcome&&!reason){error.textContent='请填写本次决策的理由。';return;}
+  if(!changed.length&&!outcome){dialog.close();return;}
+  const now=new Date().toISOString(),next={...row,...values,updated:now,logs:[...row.logs,{at:now,text:[changed.length?'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、'):'',outcome&&'记录决策：'+outcome].filter(Boolean).join(' · ')}]};
+  if(outcome)next.experimentDecisions=[...(row.experimentDecisions||[]),decisionSnapshot(next,outcome,reason,now)];
   if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();toast('实验设置已保存');}
 });
 
@@ -130,7 +144,7 @@ function workflowDetail(r) {
   const stage=activeSegment(r),linked=sidSpendReadings(stage);
   const actions='<div class="exp-actions">'+(!r.archived&&hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'')+
     '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>';
-  let html='<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
+  let html=decisionTimeline(stage)+'<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
   if(!linked)return html+'<p class="exp-note">请在需求池「调整实验分组」中补全对照组和实验组 SID，完成后这里会显示对应的实验数据。</p>';
   html+=demandSegmentControls(r)+sidSpendMarkup(linked);
   for(const group of linked.groups){

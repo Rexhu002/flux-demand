@@ -27,7 +27,7 @@ function homeAgenda(records,today){
       if(row.expStart===today&&![row.sidStart,row.launchDate].includes(today))notes.push('今日开始实验观察');
       if(row.expEnd===today&&!row.collected){notes.push('今日观察结束，待回收');priority=Math.min(priority,1);}
     }
-    if(row.collected===today)notes.push('今日已回收数据');
+    if(row.collected===today&&!notes.length)continue;
     if(notes.length)entries.push({row,notes,priority});
   }
   return entries.sort((a,b)=>a.priority-b.priority||byPoolRank(a.row,b.row));
@@ -61,7 +61,7 @@ function demoCalendarEvents(today,now=Date.now()){
 }
 function attentionList(entries){
   return '<ul class="home-focus-list">'+entries.map(({row,notes})=>
-    '<li><button type="button" data-id="'+esc(row.id)+'"><strong>'+esc(row.title)+'</strong><small>'+esc(row.state+' · '+notes.join(' / '))+'</small></button></li>').join('')+'</ul>';
+    '<li><button type="button" data-id="'+esc(row.id)+'"><strong>'+esc(row.title)+'</strong><small>'+esc((row.owner||'待认领')+' · '+row.state+' · '+notes.join(' / '))+'</small></button>'+((row.state==='实验中'&&!row.collected&&row.expEnd&&row.expEnd<=reportToday())?'<button type="button" class="focus-collect" data-experiment-settings="'+esc(row.id)+'">回收决策</button>':'')+'</li>').join('')+'</ul>';
 }
 function calendarList(events,today,showEnd=false){
   return '<ol class="home-calendar-list">'+events.map(e=>{
