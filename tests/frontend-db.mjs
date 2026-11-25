@@ -18,6 +18,8 @@ const read=name=>readFileSync(new URL('../dist/'+name,import.meta.url),'utf8');
 for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g))vm.runInContext(read(name),ctx,{filename:name});
 await new Promise(resolve=>setImmediate(resolve));
 await vm.runInContext(`(async()=>{
+  assert.equal(view.nav,'首页');assert.equal($('#home-space').hidden,false);
+  assert.ok($('#home-space').innerHTML.includes('当前没有实验中的需求'));
   assert.ok(workspaceState);assert.equal(rows.length,0);assert.equal($('#app').hidden,false);
   assert.deepEqual([glanceScope,view.experiment,experimentScope,workReportView.scope],Array(4).fill('实验中'));
   assert.equal(scopeForExperimentTarget({state:'已结束',sid:'A'}),'已结束');
@@ -291,6 +293,15 @@ await vm.runInContext(`(async()=>{
 ctx.fetch=(path)=>demoApi(new URL(path,'http://test'),'GET');
 await vm.runInContext(`(async()=>{
   const state=await loadHiveDemo(),records=state.records.demands,date=hiveFixture.asOf;
+  const home=homeExperiments([...records,{...records[0],id:44,state:'已结束'},{...records[0],id:45,archived:true}],date,companyProfile);
+  assert.equal(home.length,1);assert.equal(home[0].needsAttention,true);
+  assert.ok(homeDemand(home[0],companyProfile).includes('data-experiment-link="1001"'));
+  assert.ok(homeDemand(home[0],companyProfile).includes('数据源标记分区延迟'));
+  assert.ok(homeRevenue(state.records.revenue,date).includes('3,712'));
+  assert.ok(homeRevenue([],date).includes('暂无当日经营数据'));
+  const expired={...records[0],expEnd:revDay(date,-1),collected:''};
+  assert.ok(homeAgenda([expired],date)[0].notes.some(n=>n.includes('待回收')));
+  assert.equal(homeAgenda([{...expired,state:'暂停'}],date).length,0);
   const items=yesterdayEvidence(records,date,companyProfile);
   const b=items.find(i=>i.sid==='B2'),c=items.find(i=>i.sid==='C');
   assert.equal(b.state,'零消耗');assert.equal(b.treatment,0);assert.equal(b.controlSid,'A');assert.ok(b.control>0);
