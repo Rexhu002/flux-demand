@@ -381,21 +381,28 @@ details.unscheduled{padding:0 16px;color:inherit}
 main:has(#home-space:not([hidden])){padding-top:16px}
 main:has(#home-space:not([hidden])) .intro>div{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
 main:has(#home-space:not([hidden])) .intro p{margin:0}
-#home-space{container-type:inline-size;margin-top:12px;--row-pad:14px}
-.home-overview{margin-bottom:12px;background:#fff;border:1px solid var(--line);border-radius:8px}
-.home-summary,.home-business-lines,.home-business-lines>div{display:flex;align-items:center;flex-wrap:wrap}
-.home-summary{padding:7px var(--row-pad);gap:8px 18px}
-.home-revenue-link,.home-agenda button{text-align:left;font-weight:650;padding:0}
-.home-revenue-link:hover,.home-agenda button:hover{text-decoration:underline}
-.home-business-lines{margin:0;gap:6px 22px}
-.home-business-lines>div{gap:6px}.home-business-lines dt{font-size:.86rem;color:var(--muted)}.home-business-lines dd{margin:0;font-weight:650}
-.home-agenda-toggle{margin-left:auto}.home-agenda-toggle[aria-expanded=true]{background:#edf2e9}
-#home-agenda-panel{border-top:1px solid var(--line);padding:8px var(--row-pad)}
-#home-agenda-panel h2{font-size:.92rem}
-.home-agenda{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:7px 16px;padding:0;margin:6px 0;list-style:none}
-.home-agenda button,.home-agenda small{display:block}.home-agenda small{color:var(--muted)}
-.home-quiet{margin:0;color:var(--muted);font-size:.88rem}
-@container(max-width:610px){
-  .home-summary{display:grid;grid-template-columns:1fr auto;gap:6px}.home-agenda-toggle{grid-row:1;grid-column:2}
-  .home-business-lines{grid-column:1/-1;grid-row:2;gap:5px 12px}.home-business-lines>div{flex-direction:column;align-items:start;gap:0}
-}
+#home-space{container-type:inline-size;margin-top:12px}
+.home-top-row{display:grid;grid-template-columns:1fr 1.13fr 1fr;gap:12px;margin-bottom:14px}
+.home-top-card{min-width:0;border:1px solid var(--line);background:white;border-radius:10px;padding:12px 15px}
+.home-top-card header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.home-top-card h2{font-size:1rem;margin:0}
+.home-top-card header>small,.home-top-card h2 small,.home-muted,.home-quiet{color:var(--muted)}
+.home-top-card h2 small{font-size:.77rem;font-weight:500;margin-left:4px}
+.home-top-card .glance-open{flex:none;padding:2px 0}
+.home-amount{font-size:1.72rem;font-weight:690;font-variant-numeric:tabular-nums;line-height:1.2;margin:2px 0 5px;overflow-wrap:anywhere}
+.home-amount small{font-size:1rem;margin-right:3px}
+.home-change-line,.home-revenue-extra,.home-revenue-extra>div{display:flex;flex-wrap:wrap;gap:4px 7px;align-items:baseline}
+.home-change-line,.home-revenue-extra,.home-quiet{font-size:.84rem}.home-delta.rise{color:#41613c}.home-delta.fall{color:#97492b}
+.home-revenue-extra{gap:3px 14px;margin:8px 0 0;padding-top:5px;border-top:1px solid var(--line)}
+.home-revenue-extra dt{color:var(--muted)}.home-revenue-extra dd{margin:0}
+.home-focus-list,.home-calendar-list{padding:0;margin:0;list-style:none}
+.home-focus-list li+li,.home-calendar-list li+li{border-top:1px solid var(--line)}
+.home-focus-list button{display:grid;padding:4px 0;gap:1px;text-align:left;width:100%}
+.home-focus-list strong{font-size:.92rem;font-weight:600}.home-focus-list small{color:#626b60}
+.home-top-card .home-focus-list :is(strong,small){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.home-focus-list button:hover strong{text-decoration:underline}
+.home-calendar-list li{display:grid;grid-template-columns:6rem minmax(0,1fr);align-items:baseline;gap:4px;padding:7px 0;font-size:.9rem}
+.dbody .home-calendar-list li{grid-template-columns:9rem minmax(0,1fr)}
+.home-calendar-list time{font-size:.83rem;color:#58634f;font-variant-numeric:tabular-nums}
+@container(max-width:770px){.home-top-row{grid-template-columns:1fr 1fr}.home-top-card:first-child{grid-column:1/-1}}
+@container(max-width:520px){.home-top-row{grid-template-columns:1fr;gap:8px}.home-top-card{padding:10px 13px}}

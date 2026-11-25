@@ -1,46 +1,92 @@
 'use strict';
 
-let homeAgendaOpen=false;
 function homeAgenda(records,today){
   const entries=[];
-  for(const r of [...records].filter(r=>!r.archived).sort(byPoolRank)){
+  for(const row of records){
+    if(row.archived)continue;
     const notes=[];
-    if(r.collected===today)notes.push('已回收实验数据');
-    if(!['已结束','暂停'].includes(r.state)){
-      if(r.planStart===today)notes.push('研发开始');
-      if(r.planEnd===today)notes.push('研发排期结束');
-      if(r.sidStart===today)notes.push('实验分组生效');
-      else if(r.launchDate===today)notes.push('实验上线');
-      if(r.expStart===today && ![r.launchDate,r.sidStart].includes(today))notes.push('开始实验观察');
-      if(r.expEnd===today)notes.push('观察期结束');
-      if(r.state==='实验中'&&r.expEnd&&r.expEnd<today&&!r.collected)notes.push(r.expEnd.slice(5)+' 观察结束，待回收');
+    let priority=3;
+    if(row.state==='实验中'&&row.expEnd&&row.expEnd<today&&!row.collected){
+      notes.push(row.expEnd.slice(5)+' 观察结束，待回收');
+      priority=0;
+    }else if(row.state==='开发中'&&row.planEnd&&row.planEnd<today){
+      notes.push(row.planEnd.slice(5)+' 研发排期已到，待确认进度');
+      priority=0;
+    }else if(row.state==='待排期'&&!row.planStart){
+      notes.push('待确认研发排期');
+      priority=1;
+    }else if(row.state==='暂停'){
+      notes.push('待确认恢复计划');
+      priority=2;
     }
-    if(notes.length)entries.push({row:r,notes});
+    if(!['已结束','暂停'].includes(row.state)){
+      if(row.planStart===today)notes.push('今日研发开始');
+      if(row.planEnd===today)notes.push('今日研发排期结束');
+      if(row.sidStart===today)notes.push('今日实验分组生效');
+      else if(row.launchDate===today)notes.push('今日实验上线');
+      if(row.expStart===today&&![row.sidStart,row.launchDate].includes(today))notes.push('今日开始实验观察');
+      if(row.expEnd===today&&!row.collected){notes.push('今日观察结束，待回收');priority=Math.min(priority,1);}
+    }
+    if(row.collected===today)notes.push('今日已回收数据');
+    if(notes.length)entries.push({row,notes,priority});
   }
-  return entries;
+  return entries.sort((a,b)=>a.priority-b.priority||byPoolRank(a.row,b.row));
 }
 function homeRevenue(records,date){
   const day=records.filter(r=>r.date===date);
   if(!day.length)return '<p class="home-quiet">暂无当日经营数据。</p>';
-  const revenue=day.reduce((s,r)=>s+r.revenue,0),imp=day.reduce((s,r)=>s+r.impressions,0);
-  return '<dl class="home-business-lines"><div><dt>收入</dt><dd>'+groupNumber(revenue,' 元')+'</dd></div><div><dt>广告展示</dt><dd>'+groupNumber(imp,' 次')+'</dd></div><div><dt>展示 eCPM</dt><dd>'+groupNumber(imp?revenue*1000/imp:null,' 元')+'</dd></div></dl>';
+  const total=items=>items.reduce((sum,r)=>sum+r.revenue,0);
+  const previous=records.filter(r=>r.date===revDay(date,-1));
+  const revenue=total(day),impressions=day.reduce((sum,r)=>sum+r.impressions,0);
+  let change='<span class="home-muted">前日暂无数据</span>';
+  if(previous.length){
+    const base=total(previous),delta=Math.round((revenue-base)*100)/100;
+    const ratio=base?groupNumber(delta/base*100,'%',true):'前日收入为 0';
+    change='<span class="home-muted">较前日</span><b class="home-delta '+(delta<0?'fall':delta>0?'rise':'')+'">'+groupNumber(delta,' 元',true)+'</b><span>'+ratio+'</span>';
+  }
+  return '<p class="home-amount"><small>¥</small>'+groupNumber(revenue)+'</p><div class="home-change-line">'+change+'</div>'+
+    '<dl class="home-revenue-extra"><div><dt>广告展示</dt><dd>'+groupNumber(impressions)+'</dd></div><div><dt>展示 eCPM</dt><dd>'+groupNumber(impressions?revenue*1000/impressions:null,' 元')+'</dd></div></dl>';
+}
+function demoCalendarEvents(today,now=Date.now()){
+  const events=[];
+  for(let offset=0;offset<7;offset++){
+    const date=revDay(today,offset),day=chinaCalendarDay(date);
+    if(day.kind==='weekend'||day.kind==='holiday')continue;
+    const afternoon=day.weekday==='五'?'本周策略复盘':day.weekday==='一'?'本周需求排期':'策略方案评审';
+    for(const [start,end,title] of [['10:00','10:15','策略产品站会'],['15:00','15:45',afternoon]]){
+      if(Date.parse(date+'T'+start+':00+08:00')>=now)events.push({date,start,end,title});
+    }
+  }
+  return events;
+}
+function attentionList(entries){
+  return '<ul class="home-focus-list">'+entries.map(({row,notes})=>
+    '<li><button type="button" data-id="'+esc(row.id)+'"><strong>'+esc(row.title)+'</strong><small>'+esc(row.state+' · '+notes.join(' / '))+'</small></button></li>').join('')+'</ul>';
+}
+function calendarList(events,today,showEnd=false){
+  return '<ol class="home-calendar-list">'+events.map(e=>{
+    const label=e.date===today?'今天':e.date===revDay(today,1)?'明天':e.date.slice(5);
+    return '<li><time datetime="'+e.date+'T'+e.start+':00+08:00">'+label+' '+e.start+(showEnd?'–'+e.end:'')+'</time><span>'+esc(e.title)+'</span></li>';
+  }).join('')+'</ol>';
 }
 function renderHome(){
-  const today=reportToday(),date=revDay(today,-1),profile=companyProfile;
-  const agenda=homeAgenda(rows,today);
-  $('#subtitle').textContent=profile.company+' · '+today+'（北京时间）';
-  const tasks=agenda.map(({row,notes})=>'<li><button data-id="'+row.id+'">'+esc(row.title)+'</button><small>'+esc(notes.join(' · '))+'</small></li>').join('');
-  const agendaButton='<button type="button" class="outline home-agenda-toggle" aria-controls="home-agenda-panel" aria-expanded="'+homeAgendaOpen+'" data-home-agenda>今日事项 '+agenda.length+'</button>';
-  $('#home-summary').innerHTML='<section class="home-overview"><div class="home-summary"><button class="home-revenue-link" data-nav="经营监控">昨日经营</button>'+homeRevenue(databaseRecords('revenue'),date)+agendaButton+'</div>'+
-    '<div id="home-agenda-panel" '+(homeAgendaOpen?'':'hidden')+'><h2>今日排期与回收</h2>'+(tasks?'<ul class="home-agenda">'+tasks+'</ul>':'<p>今天没有排期或待回收事项。</p>')+'</div></section>';
+  const today=reportToday(),date=revDay(today,-1),agenda=homeAgenda(rows,today),events=demoCalendarEvents(today);
+  $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
+  $('#home-summary').innerHTML='<div class="home-top-row">'+
+    '<section class="home-top-card"><header><h2>昨日广告收入</h2><button class="glance-open" data-nav="经营监控">经营监控</button></header>'+
+    '<small class="home-muted">'+date+'</small>'+homeRevenue(databaseRecords('revenue'),date)+'</section>'+
+    '<section class="home-top-card"><header><h2>需关注的需求</h2>'+(agenda.length>2?'<button class="glance-open" data-home-focus>查看全部 '+agenda.length+' 项</button>':'<small>'+agenda.length+' 项</small>')+'</header>'+
+    (agenda.length?attentionList(agenda.slice(0,2)):'<p class="home-quiet">当前没有待处理的状态或今日节点。</p>')+'</section>'+
+    '<section class="home-top-card"><header><h2>个人日历 <small>模拟</small></h2><button class="glance-open" data-home-calendar>未来 7 天</button></header>'+
+    (events.length?calendarList(events.slice(0,3),today):'<p class="home-quiet">未来七天暂无模拟日程。</p>')+'</section></div>';
   renderDemandGlance();
 }
 document.addEventListener('click',event=>{
-  const agenda=event.target.closest('[data-home-agenda]');
-  if(agenda){
-    homeAgendaOpen=!homeAgendaOpen;
-    agenda.setAttribute('aria-expanded',String(homeAgendaOpen));
-    $('#home-agenda-panel').hidden=!homeAgendaOpen;
-    return;
+  if(event.target.closest('[data-home-focus]')){
+    openDialog(dhead('需关注的需求')+'<div class="dbody">'+attentionList(homeAgenda(rows,reportToday()))+'</div>');
+  }else if(event.target.closest('[data-home-calendar]')){
+    const today=reportToday(),events=demoCalendarEvents(today);
+    openDialog(dhead('个人日历 · 未来 7 天')+'<div class="dbody"><p class="home-muted">模拟日程 · 北京时间</p>'+
+      (events.length?calendarList(events,today,true):'<p>未来七天暂无模拟日程。</p>')+'</div>');
   }
 });

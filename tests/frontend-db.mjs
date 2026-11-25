@@ -310,7 +310,16 @@ await vm.runInContext(`(async()=>{
   assert.ok(homeRevenue([],date).includes('暂无当日经营数据'));
   const expired={...records[0],expEnd:revDay(date,-1),collected:''};
   assert.ok(homeAgenda([expired],date)[0].notes.some(n=>n.includes('待回收')));
-  assert.equal(homeAgenda([{...expired,state:'暂停'}],date).length,0);
+  assert.deepEqual(homeAgenda([{...expired,state:'暂停'}],date)[0].notes,['待确认恢复计划']);
+  const amounts=[{date,revenue:90,impressions:0},{date:revDay(date,-1),revenue:100,impressions:1}];
+  assert.ok(homeRevenue(amounts,date).includes('-10 元')&&homeRevenue(amounts,date).includes('-10%'));
+  assert.ok(homeRevenue([amounts[0]],date).includes('前日暂无数据'));
+  assert.ok(homeRevenue([amounts[0],{...amounts[1],revenue:0}],date).includes('前日收入为 0'));
+  const upcoming=demoCalendarEvents('2026-11-26',Date.parse('2026-11-26T11:00:00+08:00'));
+  assert.equal(upcoming[0].start,'15:00');assert.equal(upcoming[0].date,'2026-11-26');
+  assert.ok(upcoming.every(e=>chinaCalendarDay(e.date).kind==='workday'));
+  assert.ok(homeAgenda([{...expired,archived:true}],date).length===0);
+  assert.ok($('#home-summary').innerHTML.includes('个人日历 <small>模拟</small>'));
   const b=items.find(i=>i.sid==='B2'),c=items.find(i=>i.sid==='C');
   for(const [label,key] of groupMetrics){assert.ok(glance.includes(label));assert.ok(Object.hasOwn(b.metrics,key));}
   assert.equal(b.metrics.imp.control,8000);assert.equal(b.metrics.imp.treatment,8500);assert.equal(b.metrics.cost.treatment,0);
