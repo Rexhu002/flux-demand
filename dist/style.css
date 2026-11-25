@@ -213,7 +213,7 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 .glance-head,.glance-empty{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .glance-head h2{margin:0;font-size:19px}.glance-head span,.glance-context small,.glance-observation>small,.glance-empty p{color:#626b60}
 .glance-head span,.glance-context small{font-size:13px}
-.glance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:14px;margin-top:12px}
+.glance-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:12px}
 .glance-card{display:flex;flex-direction:column;gap:10px;border:1px solid var(--line);border-radius:9px;background:#fafbf8;padding:14px;min-width:0;overflow-wrap:anywhere}
 .glance-context small{display:block;margin-top:4px}.glance-observation{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;gap:6px 12px;padding-top:8px;border-top:1px solid var(--line)}
 .glance-caption{font-size:13px}.glance-card footer{margin-top:auto;display:flex;gap:14px;flex-wrap:wrap}.glance-wait{margin:0;font-size:14px;color:#626b60}
@@ -223,7 +223,9 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 .glance-pair{display:grid;gap:4px;margin:0}.glance-pair div{display:flex;align-items:baseline;justify-content:space-between;gap:8px}.glance-pair dd{margin:0;font-size:15px;font-weight:600}
 .glance-lifts,.glance-observation>small{grid-column:1/-1}.glance-lifts{display:flex;flex-wrap:wrap;gap:5px 12px;font-size:13px;border-top:1px solid var(--line);padding-top:8px}
 .glance-empty p{margin:10px 0}
-@media(max-width:600px){.demand-glance{padding:14px}.glance-card{padding:12px}.glance-grid{grid-template-columns:1fr}.glance-head{gap:4px 12px}}
+@container(max-width:770px){.glance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container(max-width:520px){.glance-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.demand-glance{padding:14px}.glance-card{padding:12px}.glance-head{gap:4px 12px}}
 
 .rev-pulse{padding:16px 20px;margin:12px 0 18px}.rev-pulse header{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .rev-pulse h2,.rev-pulse h3,.rev-pulse p{margin:0}.rev-pulse h2{font-size:20px}.rev-pulse h3{font-size:16px}.rev-pulse header span,.rev-pulse p,.pulse-health{font-size:14px;color:#586252}
