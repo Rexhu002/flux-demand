@@ -356,3 +356,7 @@ window.addEventListener('hashchange',()=>{
     view.nav='需求空间';render();
   }
 });
+
+document.addEventListener('toggle',event=>{
+  if(event.target.matches?.('details.unscheduled') && event.target.isConnected) ganttBacklogOpen=event.target.open;
+},true);

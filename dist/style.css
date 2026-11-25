@@ -312,3 +312,27 @@ dialog.board-date-dialog{width:330px}.board-calendar-body{padding:12px 16px}.boa
 @media(max-width:600px){.request-brief{grid-template-columns:minmax(0,1fr);gap:12px}.request-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.request-detail>section,.request-history{padding:12px}}
 
 #demo-notice[hidden]{display:none}#demo-notice{margin:12px 0}.board-period small{margin-inline-start:10px;color:var(--muted)}
+
+/* The name column and its timeline always share a task row. */
+.gantt .grow{grid-template-columns:clamp(190px,22vw,280px) minmax(0,1fr)}
+.gantt{min-width:calc(250px + var(--days) * 28px)}
+.gtask{min-height:62px}
+.gtask .gname{padding:10px 16px;min-width:0}
+.gtask .gname b{font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.gtask .gname small{margin-top:4px}
+.gtask .gtrack{padding:10px 0;row-gap:5px;grid-auto-rows:24px}
+.gtask .gbar:not(.rec){margin-inline:2px;min-width:0}
+details.unscheduled{padding:0 16px;color:inherit}
+.unscheduled summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;font-weight:600;list-style:none}
+.unscheduled summary::-webkit-details-marker{display:none}
+.unscheduled summary small{margin-left:6px;color:var(--muted);font-weight:400}
+.backlog-action{display:inline-flex;align-items:center;gap:4px;font-weight:400;color:var(--muted)}
+.backlog-action svg{width:15px;height:15px}
+.unscheduled[open] .backlog-action svg{transform:rotate(90deg)}
+.unscheduled:not([open]) .when-open,.unscheduled[open] .when-closed{display:none}
+.unscheduled[open]>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:4px 12px;max-height:180px;margin:0 0 10px;padding:2px}
+.unscheduled .backlog-card{display:flex;align-items:center;gap:10px;text-align:left;min-height:38px;border:1px solid var(--line);background:white;border-radius:5px;padding:6px 10px;font-size:14px;line-height:1.4;min-width:0}
+.backlog-card>span:last-child{overflow-wrap:anywhere}
+.backlog-grip{color:var(--muted)}
+.unscheduled summary:focus-visible,.backlog-card:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+.unscheduled:not([open])~.gscroll .drop-lane{display:none}
