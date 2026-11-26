@@ -358,7 +358,7 @@ document.addEventListener('click',async e=>{
   if(d.nav){
     if('homeRevenue' in d){
       const yesterday=revDay(reportToday(),-1);
-      Object.assign(revenueView,{period:1,end:yesterday,baseline:revDay(yesterday,-1),adType:'',scene:'',metric:'revenue',panel:'trend',expanded:false});
+      Object.assign(revenueView,{period:1,end:yesterday,baseline:'',adType:'',scene:'',metric:'revenue',panel:'trend',expanded:false});
     }
     const hash=Object.keys(workspaceRoutes).find(key=>workspaceRoutes[key]===d.nav);
     if(hash&&hash!==window.location.hash)history.pushState(null,'',window.location.pathname+window.location.search+hash);

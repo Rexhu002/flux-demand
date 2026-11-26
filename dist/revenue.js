@@ -84,11 +84,11 @@ function displayBusiness(key,n,compact=false) {
   if(compact && n>=100000)return (n/10000).toLocaleString('zh-CN',{maximumFractionDigits:1})+'万';
   return n.toLocaleString('zh-CN',{maximumFractionDigits:key==='ecpm'||key==='revenue'?2:0});
 }
-function compareBusiness(key,value,prior,covered) {
+function compareBusiness(key,value,prior,covered,label='较上期') {
   if(!covered||value==null||prior==null)return '上期数据不足';
   if(!prior)return '上期基数为零';
   const diff=(value-prior)/prior*100;
-  return '较上期 '+(diff>0?'+':'')+diff.toFixed(2)+'%';
+  return label+' '+groupNumber(diff,'%',true);
 }
 function businessRange(records,end,span){
   const start=revDay(end,1-span);
@@ -277,7 +277,7 @@ function renderRevenue() {
   analysisInput.coverage=coverage;analysisInput.adType1=revenueView.adType||null;
   const stats=Object.entries(businessMetrics).map(([id,m])=>{
     const value=hasData?current.total[id]:null;
-    return '<button class="rev-stat '+(id===key?'selected':'')+'" data-rev-metric="'+id+'" aria-pressed="'+(id===key)+'"><span>'+icon(m.icon)+m.label+'</span><strong>'+displayBusiness(id,value,true)+'</strong><small>'+m.unit+'</small><em>'+(complete?compareBusiness(id,value,prior.total[id],true):'场景覆盖不足')+'</em></button>';
+    return '<button class="rev-stat '+(id===key?'selected':'')+'" data-rev-metric="'+id+'" aria-pressed="'+(id===key)+'"><span>'+icon(m.icon)+m.label+'</span><strong>'+displayBusiness(id,value,true)+'</strong><small>'+m.unit+'</small><em>'+(complete?compareBusiness(id,value,prior.total[id],true,span<=7&&prior.end===revDay(end,-7)?'周同比':'较对照期'):'场景覆盖不足')+'</em></button>';
   }).join('');
   const grouped=new Map();
   for(const r of current.selected){if(!grouped.has(r.scene))grouped.set(r.scene,[]);grouped.get(r.scene).push(r);}

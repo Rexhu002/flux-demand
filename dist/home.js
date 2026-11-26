@@ -35,16 +35,18 @@ function homeAgenda(records,today){
   return entries.sort((a,b)=>a.priority-b.priority||byPoolRank(a.row,b.row));
 }
 function homeRevenue(records,date){
-  const day=records.filter(r=>r.date===date);
-  if(!day.length)return '<p class="home-quiet">暂无当日经营数据。</p>';
-  const total=items=>items.reduce((sum,r)=>sum+r.revenue,0);
-  const previous=records.filter(r=>r.date===revDay(date,-1));
-  const revenue=total(day),impressions=day.reduce((sum,r)=>sum+r.impressions,0);
-  let change='<span class="home-muted">前日暂无数据</span>';
-  if(previous.length){
-    const base=total(previous),delta=Math.round((revenue-base)*100)/100;
-    const ratio=base?groupNumber(delta/base*100,'%',true):'前日收入为 0';
-    change='<span class="home-muted">较前日</span><b class="home-delta '+(delta<0?'fall':delta>0?'rise':'')+'">'+groupNumber(delta,' 元',true)+'</b><span>'+ratio+'</span>';
+  const current=businessRange(records,date,1);
+  if(!current.days)return '<p class="home-quiet">暂无当日经营数据。</p>';
+  const prior=businessRange(records,revDay(date,-7),1);
+  const {revenue,impressions}=current.total;
+  const label='周同比 · '+prior.end.slice(5);
+  let change='<span class="home-muted">'+label+' 上周同日暂无数据</span>';
+  if(prior.days){
+    if(assessRevenueCoverage(current,prior,'').complete){
+      const base=prior.total.revenue,delta=revenue-base;
+      const ratio=base?groupNumber(delta/base*100,'%',true):'上周同日收入为 0，无法计算变化率';
+      change='<span class="home-muted">'+label+'</span><b class="home-delta '+(delta<0?'fall':delta>0?'rise':'')+'">'+groupNumber(delta,' 元',true)+'</b><span>'+ratio+'</span>';
+    }else change='<span class="home-muted">'+label+' 两日场景覆盖不一致</span>';
   }
   return '<p class="home-amount"><small>¥</small>'+groupNumber(revenue)+'</p><div class="home-change-line">'+change+'</div>'+
     '<dl class="home-revenue-extra"><div><dt>广告展示</dt><dd>'+groupNumber(impressions)+'</dd></div><div><dt>展示 eCPM</dt><dd>'+groupNumber(impressions?revenue*1000/impressions:null,' 元')+'</dd></div></dl>';

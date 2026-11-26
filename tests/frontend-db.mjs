@@ -320,10 +320,13 @@ await vm.runInContext(`(async()=>{
   const expired={...records[0],expEnd:revDay(date,-1),collected:''};
   assert.ok(homeAgenda([expired],date)[0].notes.some(n=>n.includes('待回收')));
   assert.deepEqual(homeAgenda([{...expired,state:'暂停'}],date)[0].notes,['待确认恢复计划']);
-  const amounts=[{date,revenue:90,impressions:0},{date:revDay(date,-1),revenue:100,impressions:1}];
+  const amounts=[{date,revenue:90,impressions:0},{date:revDay(date,-7),revenue:100,impressions:1},{date:revDay(date,-1),revenue:999,impressions:1}];
   assert.ok(homeRevenue(amounts,date).includes('-10 元')&&homeRevenue(amounts,date).includes('-10%'));
-  assert.ok(homeRevenue([amounts[0]],date).includes('前日暂无数据'));
-  assert.ok(homeRevenue([amounts[0],{...amounts[1],revenue:0}],date).includes('前日收入为 0'));
+  assert.ok(homeRevenue([amounts[0]],date).includes('上周同日暂无数据'));
+  assert.ok(homeRevenue([amounts[0],{...amounts[1],revenue:0}],date).includes('上周同日收入为 0'));
+  assert.ok(homeRevenue(state.records.revenue,date).includes('-330 元'));
+  assert.ok(homeRevenue(state.records.revenue,date).includes('-8.16%'));
+  assert.ok(homeRevenue([amounts[0],{...amounts[1],scene:'另一个场景'}],date).includes('两日场景覆盖不一致'));
   const upcoming=demoCalendarEvents('2026-11-26',Date.parse('2026-11-26T11:00:00+08:00'));
   assert.equal(upcoming[0].start,'15:00');assert.equal(upcoming[0].date,'2026-11-26');
   assert.ok(upcoming.every(e=>chinaCalendarDay(e.date).kind==='workday'));
