@@ -214,14 +214,19 @@ function experimentDetail(active) {
     '<tr><td>'+esc(s.date)+(s.pair?'<small class="observation-sids">SID '+esc(s.pair)+'</small>':'')+'</td><td>'+esc(s.control)+'</td><td>'+esc(s.treatment)+'</td><td>'+(reasonFor(s)?'—':esc(relativeChange(s)))+'</td><td>'+esc(s.source)+'</td><td>'+esc(reasonFor(s)||'完整日')+'</td></tr>').join('')+'</tbody></table></div>';
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
   const focusLabel=companyProfile.metricLabel;
-  const spend=currentExperimentReadouts(row).find(r=>r.metric===focusLabel);
+  const focusReadings=currentExperimentReadouts(row).filter(r=>r.metric===focusLabel);
+  const spend=focusReadings[0];
+  const takeaway=experimentAnalysisMethod==='did'?'':'<div class="experiment-takeaway">'+(focusReadings.length?focusReadings.map(r=>{
+    const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
+    return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong><small>'+esc([r.kind,r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small></div>';
+  }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+'</div>';
   const linked=sidSpendReadings(stage);
   function ordinaryAnalysisPanel(){
     return decisionTimeline(stage)+experimentCorePanel(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
       experimentTrendPanel(active,stage)+groupReportPanel(active,stage);
   }
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(!stage.closed?'<button class="outline" data-experiment-settings="'+row.id+'">设置与回收决策</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    segmentControls(active,stage)+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    segmentControls(active,stage)+takeaway+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     experimentMethodControls(active,stage)+'<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
     '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+

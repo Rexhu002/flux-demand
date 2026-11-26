@@ -250,6 +250,12 @@ function revenueDrivers(input){
   return '<section class="pulse-driver"><h3>场景量价诊断</h3><ul>'+row('日均收入（元）',a.revenue/span,b.revenue/span)+row('日均展现（次）',a.impressions/span,b.impressions/span)+row('周期 eCPM（元）',a.ecpm,b.ecpm)+'</ul><p>'+evidence+'</p><p class="muted">此处解释指标贡献。判断业务原因还需要卡位、客户供给或实验记录。</p></section>';
 }
 
+let mobileRevenueFilters=false;
+document.addEventListener('click',event=>{
+  const toggle=event.target.closest('[data-mobile-rev-filters]');if(!toggle)return;
+  mobileRevenueFilters=!mobileRevenueFilters;renderRevenue();
+  document.querySelector('[data-mobile-rev-filters]').focus({preventScroll:true});
+});
 function renderRevenue() {
   const {records,demo}=revenueSource();
   const types=[...new Set(records.map(r=>r.adType1).filter(Boolean))].sort();
@@ -278,10 +284,10 @@ function renderRevenue() {
   const breakdown=[...grouped].map(([scene,data])=>({scene,...totals(data)})).sort((a,b)=>b.revenue-a.revenue);
   const rows=breakdown.map(r=>'<tr><td><button class="scene-link" data-drill-scene="'+esc(r.scene)+'" aria-label="查看'+esc(r.scene)+'的经营趋势">'+esc(r.scene)+icon('right')+'</button></td><td>¥'+displayBusiness('revenue',r.revenue)+'</td><td>'+ (current.total.revenue?(r.revenue/current.total.revenue*100).toFixed(1)+'%':'—')+'</td><td>'+displayBusiness('impressions',r.impressions)+'</td><td>'+displayBusiness('ecpm',r.ecpm)+'</td></tr>').join('');
   $('#revenue-monitor').classList.toggle('expanded',revenueView.expanded);
-  const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<div class="rev-toolbar"><div class="rev-source"><b>'+(demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
+  const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<button type="button" class="outline rev-filter-toggle" data-mobile-rev-filters aria-controls="rev-filter-panel" aria-expanded="'+mobileRevenueFilters+'">'+icon('sliders')+(mobileRevenueFilters?'收起筛选':'调整筛选')+'</button><div id="rev-filter-panel" class="rev-toolbar '+(mobileRevenueFilters?'mobile-open':'')+'"><div class="rev-source"><b>'+(demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
     '<div class="seg">'+[1,7,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
     (types.length?inputs('全部广告类型',types,'rev-type',revenueView.adType):'')+inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" max="'+yesterday+'" value="'+end+'"></label><label class="rev-date">基期截至 <input type="date" id="rev-base" max="'+yesterday+'" value="'+prior.end+'"></label>'+(revenueView.baseline?'<button class="outline" data-auto-base>自动基期</button>':'')+'<button id="rev-import" class="outline">'+icon('download')+'导入数据</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
-    '<div class="monitor-scope"><strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>本期 '+current.start+' 至 '+current.end+'　/　基期 '+prior.start+' 至 '+prior.end+'</span><button class="outline" data-monitor-board="'+end+'">在数据看板查看明细</button></div>'+
+    '<div class="monitor-scope"><strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>统计 '+current.start+(span>1?' 至 '+current.end:'')+'　/　对照 '+prior.start+(span>1?' 至 '+prior.end:'')+'</span><button class="outline" data-monitor-board="'+end+'">在数据看板查看明细</button></div>'+
     '<nav class="monitor-nav" aria-label="经营诊断视图">'+monitorViews.map(([id,label])=>'<button type="button" data-monitor-panel="'+id+'" aria-pressed="'+(revenueView.panel===id)+'">'+label+'</button>').join('')+'</nav>';
   const monitor=$('#revenue-monitor');
   let content;

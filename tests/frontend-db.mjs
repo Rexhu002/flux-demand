@@ -7,12 +7,12 @@ import {openDatabase} from '../server/sqlite.mjs';
 const db=openDatabase(':memory:'), legacy=new Map();
 const elements=new Map();
 function element(selector){
-  if(!elements.has(selector))elements.set(selector,{innerHTML:'',textContent:'',dataset:{},focus(){},getBoundingClientRect(){return {bottom:80}},addEventListener(){},querySelector:element,querySelectorAll(){return []},classList:{toggle(){},add(){},remove(){}}});
+  if(!elements.has(selector))elements.set(selector,{innerHTML:'',textContent:'',dataset:{},setAttribute(){},focus(){},getBoundingClientRect(){return {bottom:80}},addEventListener(){},querySelector:element,querySelectorAll(){return []},classList:{toggle(){},add(){},remove(){}}});
   return elements.get(selector);
 }
 const ctx=vm.createContext({fetch:(_url,options)=>_url==='/workspace.md'?Promise.resolve({ok:true,text:async()=>read('workspace.md')}):workspaceApi(new Request(new URL(_url,'http://workspace'),options),db),
-  document:{addEventListener(){},querySelector:element,querySelectorAll(){return []}},
-  window:{addEventListener(){}},localStorage:{getItem:k=>legacy.get(k)||null},
+  document:{body:element('body'),getElementById:id=>element('#'+id),addEventListener(){},querySelector:element,querySelectorAll(){return []}},
+  window:{addEventListener(){},matchMedia(){return {matches:false,addEventListener(){}}}},localStorage:{getItem:k=>legacy.get(k)||null},
   Intl,URL,URLSearchParams,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});
 const read=name=>readFileSync(new URL('../dist/'+name,import.meta.url),'utf8');
 for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g))vm.runInContext(read(name),ctx,{filename:name});

@@ -82,7 +82,13 @@ function decisionTimeline(stage){
 function experimentSettings(row,recovery=false){
   if(recovery){
     const last=row.experimentDecisions?.at(-1);
-    const evidence=currentExperimentReadouts(row).map(item=>'<li>'+esc([item.group,item.start&&item.start+' 至 '+item.date,item.kind,item.metric,item.comparison,'change' in item?groupNumber(item.change,'%',true):relativeChange(item)].filter(Boolean).join(' · '))+'</li>').join('');
+    const evidence=currentExperimentReadouts(row).map(item=>{
+      const delta='change' in item?groupNumber(item.change,'%',true):relativeChange(item);
+      const heading=[item.group,item.start&&item.start+' 至 '+item.date,item.kind,item.metric,item.comparison,delta].filter(Boolean).join(' · ');
+      const values=['对照 '+groupNumber(Number(item.control),item.unit),'实验 '+groupNumber(Number(item.treatment),item.unit),item.basis].filter(Boolean).join(' · ');
+      const secondary=(item.metrics||[]).map(m=>m.label+' '+groupNumber(m.lift,'%',true)).join('　');
+      return '<li>'+esc(heading)+'<small class="recovery-values">'+esc(values)+'</small>'+(secondary?'<details><summary>辅助指标</summary><p>'+esc(secondary)+'</p></details>':'')+'</li>';
+    }).join('');
     openDialog(dhead('实验回收',row.title)+'<form id="experiment-settings" data-recovery data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><section class="recovery-evidence"><h3>第 '+runNumber(row)+' 段 · '+esc(companyProfile.metricLabel)+'</h3>'+(evidence?'<ul>'+evidence+'</ul>':'<p>暂无完整日观测</p>')+
       (row.guardrail?'<p>护栏 · '+esc(row.guardrail)+'</p>':'')+(last?'<p>最近决策 · '+esc(last.outcome)+' · '+esc(last.reason)+'</p>':'')+'</section>'+
       '<label class="field">本次决策<select name="experimentOutcome"><option value="">'+(last?'沿用已记录决策':'请选择')+'</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label>'+

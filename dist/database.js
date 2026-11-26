@@ -59,7 +59,7 @@ async function startWorkspace(){
     if(demoMode){
       const notice=document.querySelector('#demo-notice');
       notice.hidden=false;
-      notice.innerHTML='<b>模拟 Hive + Agent</b><span>分区 '+esc(hiveFixture.asOf)+' · 修改仅在本页有效</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a>';
+      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 修改仅在本页有效</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
       document.querySelector('main footer').textContent='模拟数据 · 刷新可恢复初始分区';
     }
     updateRowsFromDatabase();

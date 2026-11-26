@@ -111,7 +111,7 @@ function explorerMarkup(records,latest){
     '<h3>图表样式</h3><label><input id="board-legend" type="checkbox" '+(q.legend?'checked':'')+'> 显示图例</label><label><input id="board-grid" type="checkbox" '+(q.grid?'checked':'')+'> 显示网格线</label></aside>';
   return {library,config,query};
 }
-let mobileBoardEditing=false;
+let mobileBoardEditing=false,boardFocus=false;
 function renderDataBoard(){
   destroyBoardChart();
   const endOfData=revDay(reportToday(),-1),{records,demo}=revenueSource(),q=dataBoard;
@@ -127,7 +127,8 @@ function renderDataBoard(){
   const source=demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入经营日报';
   const scope=current.days&&!q.tag&&!q.dimensions.includes('tag')?' · 所选时段已录收入 '+displayBusiness('revenue',current.total.revenue)+' 元':'';
   const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
-  $('#dataset-space').innerHTML=toggle+'<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+'">'+library+config+'<div class="explore-results">'+query+
+  const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开查询配置':'专注看图')+'</button>';
+  $('#dataset-space').innerHTML=toggle+focus+'<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'">'+library+config+'<div class="explore-results">'+query+
     '<div class="board-period"><strong>查询结果 · '+boardDateLabel(current.start,current.end)+'</strong><small>'+source+' · 有记录 '+current.days+'/'+period.days+' 天'+scope+'</small></div>'+
     boardMarkup(renderedBoardRows)+'</div></div>';
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
@@ -162,6 +163,7 @@ document.addEventListener('change',e=>{
   document.getElementById(id)?.focus({preventScroll:true});
 });
 document.addEventListener('click',e=>{
+  if(e.target.closest('[data-board-focus]')){boardFocus=!boardFocus;renderDataBoard();document.querySelector('[data-board-focus]').focus({preventScroll:true});return;}
   if(e.target.closest('[data-board-table-jump]')){document.querySelector('#board-detail-heading')?.focus();return;}
   if(e.target.closest('[data-board-config]')){
     mobileBoardEditing=!mobileBoardEditing;renderDataBoard();

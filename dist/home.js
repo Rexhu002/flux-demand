@@ -71,13 +71,25 @@ function calendarList(events,today,showEnd=false){
     return '<li><time datetime="'+e.date+'T'+e.start+':00+08:00">'+label+' '+e.start+(showEnd?'–'+e.end:'')+'</time><span>'+esc(e.title)+'</span></li>';
   }).join('')+'</ol>';
 }
+function homeRevenueHistory(records,end){
+  const points=Array.from({length:7},(_,i)=>{
+    const date=revDay(end,i-6),day=records.filter(r=>r.date===date);
+    return {date,value:day.length?day.reduce((n,r)=>n+r.revenue,0):null};
+  });
+  if(points.filter(p=>p.value!=null).length<2)return '';
+  const max=Math.max(...points.map(p=>p.value||0),1);
+  return '<figure class="home-spark" aria-label="最近七天广告收入"><figcaption>近 7 天</figcaption><div>'+points.map(p=>{
+    const label=p.date+' · '+(p.value===null?'暂无数据':groupNumber(p.value,' 元'));
+    return '<span title="'+esc(label)+'" aria-label="'+esc(label)+'" style="--level:'+Math.max(2,Math.min(100,100*(p.value||0)/max))+'%" class="'+(p.value===null?'missing':'')+'"></span>';
+  }).join('')+'</div></figure>';
+}
 function renderHome(){
   const today=reportToday(),date=revDay(today,-1),agenda=homeAgenda(rows,today),events=demoCalendarEvents(today);
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
   $('#home-summary').innerHTML='<div class="home-top-row">'+
     '<section class="home-top-card"><header><h2>昨日广告收入</h2><button class="glance-open" data-home-revenue data-nav="经营监控">经营监控</button></header>'+
-    '<small class="home-muted">'+date+'</small>'+homeRevenue(databaseRecords('revenue'),date)+'</section>'+
-    '<section class="home-top-card"><header><h2>需关注的需求</h2>'+(agenda.length>2?'<button class="glance-open" data-home-focus>查看全部 '+agenda.length+' 项</button>':'<small>'+agenda.length+' 项</small>')+'</header>'+
+    '<small class="home-muted">'+date+'</small>'+homeRevenue(databaseRecords('revenue'),date)+homeRevenueHistory(databaseRecords('revenue'),date)+'</section>'+
+    '<section class="home-top-card"><header><h2>需关注的需求</h2>'+(agenda.length>0?'<button class="glance-open" data-home-focus>查看全部 '+agenda.length+' 项</button>':'<small>'+agenda.length+' 项</small>')+'</header>'+
     (agenda.length?attentionList(agenda.slice(0,2)):'<p class="home-quiet">当前没有待处理的状态或今日节点。</p>')+'</section>'+
     '<section class="home-top-card"><header><h2>个人日历 <small>模拟</small></h2><button class="glance-open" data-home-calendar>未来 7 天</button></header>'+
     (events.length?calendarList(events.slice(0,3),today):'<p class="home-quiet">未来七天暂无模拟日程。</p>')+'</section></div>';

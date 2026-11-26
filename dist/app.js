@@ -76,7 +76,7 @@ function filtered(group=overviewRows()){
   return group.filter(row=>!view.status||row.state===view.status).sort(
     view.layout==='list' && view.order==='rank' && view.nav!=='已归档'?byPoolRank:(a,b)=>b.updated.localeCompare(a.updated)||b.id-a.id);
 }
-function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':'')+'" '+(view.nav===n?'aria-current="page" ':'')+'data-nav="'+n+'">'+mark+n+'</button>'}
+function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':'')+'" '+(view.nav===n?'aria-current="page" ':'')+'title="'+n+'" aria-label="'+n+'" data-nav="'+n+'">'+mark+'<span>'+n+'</span></button>'}
 function inputs(label,items,id,value){return '<span class="selectwrap"><select id="'+id+'" aria-label="'+label+'"><option value="">'+label+'</option>'+items.map(x=>'<option '+(x===value?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>'+icon('down')+'</span>'}
 function displayDate(v){let d=new Date(v);return String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function demandCards(group){
@@ -101,7 +101,7 @@ function demandCards(group){
 }
 function render(){
   const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['公司与 Agent','sliders']];
-  $('#mainnav').innerHTML=navigation.map(([name,symbol])=>navbtn(name,icon(symbol))).join('');
+  $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,6],['工作环境',6,8]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';

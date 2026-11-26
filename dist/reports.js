@@ -139,17 +139,24 @@ function renderWorkReports(){
   if(draft && draft.revision!==workspaceState.revision){
     draft=generateWorkDraft(p);
   }
+  const sections=draft?[...(draft.demandRows?['需求进展']:[]),...draft.sections.map(s=>s.heading),...(draft.matrices||[]).map(m=>m.heading)]:[];
+  const jump=sections.length>1?'<label class="report-jump">跳至章节<select id="report-jump"><option value="">选择章节</option>'+sections.map((title,i)=>'<option value="'+i+'">'+esc(title)+'</option>').join('')+'</select></label>':'';
   const periodLabel=p.weekly?p.start+' 至 '+p.end:p.start;
   $('#work-reports').innerHTML='<section class="pool report-settings"><div class="report-controls"><div class="seg">'+
     [['day','日报'],['week','周报']].map(([k,label])=>'<button data-report-mode="'+k+'" aria-pressed="'+(workReportView.mode===k)+'" class="'+(workReportView.mode===k?'active':'')+'">'+label+'</button>').join('')+
     '</div><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
     '<span class="report-scope-label">实验状态</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
     '<button class="primary" id="report-generate">'+(draft?'重新生成':'生成'+p.title)+'</button></div><p class="report-period">统计范围　'+periodLabel+' · 北京时间'+(p.weekly&&p.end>p.through?' · 截至 '+p.through:'')+'</p></section>'+
-    (draft?'<section class="pool report-output"><div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions"><button class="outline" id="report-copy">复制报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
+    (draft?'<section class="pool report-output"><div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions">'+jump+'<button class="outline" id="report-copy">复制报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
       (draft.demandRows?'<section class="report-part"><h3>需求进展</h3>'+dailyTable(draft.demandRows)+'</section>':'')+draft.sections.map(s=>'<section class="report-part"><h3>'+esc(s.heading)+'</h3><ul>'+s.lines.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ul></section>').join('')+(draft.matrices||[]).map(m=>'<section class="report-part"><h3>'+esc(m.heading)+'</h3>'+m.html+'</section>').join('')+'</section>':
       '<section class="pool report-empty"><h2>报告预览</h2><p>点击「生成'+p.title+'」，查看所选时段的经营、需求和实验摘要。</p></section>');
 }
 document.addEventListener('change',e=>{
+  if(e.target.id==='report-jump'&&e.target.value!==''){
+    const heading=document.querySelectorAll('.report-part h3')[Number(e.target.value)];
+    if(heading){heading.tabIndex=-1;heading.focus();heading.scrollIntoView({block:'start'});}
+    e.target.value='';return;
+  }
   if(e.target.id!=='report-date')return;
   if(!e.target.value || !e.target.validity.valid){e.target.value=workReportView.date;return;}
   workReportView.date=e.target.value;renderWorkReports();
