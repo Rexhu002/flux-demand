@@ -13,7 +13,7 @@ function element(selector){
 const ctx=vm.createContext({fetch:(_url,options)=>_url==='/workspace.md'?Promise.resolve({ok:true,text:async()=>read('workspace.md')}):workspaceApi(new Request(new URL(_url,'http://workspace'),options),db),
   document:{body:element('body'),getElementById:id=>element('#'+id),addEventListener(){},querySelector:element,querySelectorAll(){return []}},
   window:{addEventListener(){},matchMedia(){return {matches:false,addEventListener(){}}}},localStorage:{getItem:k=>legacy.get(k)||null},
-  Intl,URL,URLSearchParams,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});
+  crypto,Intl,URL,URLSearchParams,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});
 const read=name=>readFileSync(new URL('../dist/'+name,import.meta.url),'utf8');
 for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g))vm.runInContext(read(name),ctx,{filename:name});
 await new Promise(resolve=>setImmediate(resolve));
@@ -150,6 +150,28 @@ await vm.runInContext(`(async()=>{
   const saved=await workspaceRequest();assert.equal(saved.records.demands.find(r=>r.id===other.id).dailyProgress[0].plan,'方案甲');
   view.nav='工作报告';generateWorkDraft(currentWorkPeriod());render();
   assert.ok($('#work-reports').innerHTML.includes('方案甲'));assert.ok($('#work-reports').innerHTML.includes('data-progress-edit='));
+  const archivePeriod=currentWorkPeriod(),body=workMarkdown(generateWorkDraft(archivePeriod));
+  assert.equal(await archiveReport(archivePeriod,'day',workReportView.scope,body),true);
+  assert.equal(await archiveReport(archivePeriod,'day',workReportView.scope,body),false);
+  assert.equal(await archiveReport(archivePeriod,'day',workReportView.scope,body+' 修订'),true);
+  assert.equal(await archiveReport(week,'week',workReportView.scope,'# 周报'),true);
+  const storedQuery={...boardSnapshot(dataBoard),dimensions:['date','scene'],metrics:['ecpm','revenue'],rankMetric:'ecpm',days:'14',end:'',display:'area',grid:false};
+  delete storedQuery.selected;
+  const storedView={id:'saved-view',name:'分场景收入',query:storedQuery,savedAt:new Date().toISOString()};
+  await writeCollections({boardViews:[storedView]});
+  await mergeBackup({demands:[],revenue:[],tools:[]});
+  workspaceState=await workspaceRequest();
+  assert.equal(archivedReports('day').length,2);assert.equal(archivedReports('week').length,1);
+  historyReader.id=archivedReports('day').find(r=>r.markdown===body).id;
+  viewingReportHistory=true;renderWorkReports();
+  assert.ok($('#work-reports').innerHTML.includes('方案甲'));
+  assert.ok(!snapshotBody('<img src=x>').includes('<img'));
+  viewingReportHistory=false;
+  assert.deepEqual([...databaseRecords('boardViews')[0].query.metrics],['ecpm','revenue']);
+  assert.ok(savedBoardChoices().includes('分场景收入'));
+  const recovered=databaseRecords('boardViews')[0].query;
+  assert.equal(boardPeriod(recovered,'2026-11-26').start,'2026-11-13');
+  assert.equal(boardPeriod({...recovered,end:'2026-11-20'},'2026-11-26').start,'2026-11-07');
   view.nav='常用工具箱';render();assert.ok($('#toolbox').innerHTML.includes('db-export'));
   const record={date:'2026-11-20',scene:'直播',revenue:137,opportunities:50,filled:42,impressions:37};
   await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[record]});

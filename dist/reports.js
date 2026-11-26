@@ -152,6 +152,7 @@ function chapterBody(chapter){
   return '<ul class="reader-lines">'+chapter.lines.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ul>';
 }
 function renderWorkReports(){
+  if(viewingReportHistory){renderReportHistory();return;}
   const p=currentWorkPeriod();
   let draft=workReportView.drafts.get(p.key);
   if(!draft||draft.revision!==workspaceState.revision)draft=generateWorkDraft(p);
@@ -162,13 +163,13 @@ function renderWorkReports(){
   const option=(c,i)=>'<option value="'+i+'" '+(c===chapter?'selected':'')+'>'+esc(c.label)+'</option>';
   const entry=(c,i)=>'<button type="button" data-reader-index="'+i+'" '+(c===chapter?'aria-current="true"':'')+' title="'+esc(c.matrix?.heading||c.label)+'">'+esc(c.label)+(c.count!=null?'<small>'+c.count+'</small>':'')+'</button>';
   const nav=chapters.map((c,i)=>(c.matrix&&!chapters[i-1]?.matrix?'<h4>实验分组明细</h4>':'')+entry(c,i)).join('');
-  $('#work-reports').innerHTML='<section class="pool report-settings"><div class="report-controls"><div class="seg">'+
+  $('#work-reports').innerHTML=reportLibraryNav()+'<section class="pool report-settings"><div class="report-controls"><div class="seg">'+
     [['day','日报'],['week','周报']].map(([k,label])=>'<button data-report-mode="'+k+'" aria-pressed="'+(workReportView.mode===k)+'" class="'+(workReportView.mode===k?'active':'')+'">'+label+'</button>').join('')+
     '</div><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
     '<button type="button" class="outline" data-report-yesterday>最近完整日</button><span class="report-scope-label">实验状态</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
     '<button class="outline" id="report-generate">刷新预览</button></div></section>'+
     '<div class="report-reader"><aside class="reader-nav"><h3>报告目录</h3><nav aria-label="报告目录">'+nav+'</nav></aside><section class="pool report-output">'+
-    '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions"><button class="primary" id="report-copy">复制整份报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
+    '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions"><button type="button" class="outline" id="report-archive">存入历史</button><button class="primary" id="report-copy">复制整份报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
     '<label class="report-jump">当前章节 <select id="report-jump">'+chapters.map(option).join('')+'</select></label>'+
     '<section class="report-part" id="reader-section"><h3 tabindex="-1">'+esc(chapter.label)+'</h3>'+chapterBody(chapter)+'</section></section></div>';
 }
@@ -191,7 +192,7 @@ document.addEventListener('click',async e=>{
   if(e.target.closest('[data-report-yesterday]')){
     workReportView.mode='day';workReportView.date=revDay(reportToday(),-1);renderWorkReports();document.querySelector('[data-report-yesterday]').focus({preventScroll:true});return;
   }
-  const b=e.target.closest('[data-report-scope],[data-report-mode],#report-generate,#report-copy,#report-download');
+  const b=e.target.closest('[data-report-scope],[data-report-mode],#report-generate,#report-archive,#report-copy,#report-download');
   if(!b)return;
   if(b.dataset.reportScope){
     workReportView.scope=b.dataset.reportScope;
@@ -205,14 +206,88 @@ document.addEventListener('click',async e=>{
   const draft=workReportView.drafts.get(period.key);
   if(!draft)return;
   const markdown=workMarkdown(draft);
+  const mode=workReportView.mode,scope=workReportView.scope;
+  let action='';
   if(b.id==='report-copy'){
-    try{await navigator.clipboard.writeText(markdown);toast('报告已复制');}
-    catch{
-      openDialog(dhead('复制报告')+'<div class="dbody"><p>使用系统复制命令复制下方内容。</p><textarea id="report-copy-text" readonly aria-label="报告正文">'+esc(markdown)+'</textarea></div>');
-      const input=$('#report-copy-text');input.focus();input.select();
-    }
+    if(!await copyReportText(markdown))return;
+    action='已复制';
   }else if(b.id==='report-download'){
-    const url=URL.createObjectURL(new Blob([markdown+'\n'],{type:'text/markdown;charset=utf-8'}));
-    const a=document.createElement('a');a.href=url;a.download='媒体商业化'+period.title+'-'+period.start+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    downloadReportText(markdown,'媒体商业化'+period.title+'-'+period.start);action='已下载';
   }
+  b.disabled=true;
+  try{
+    const added=await archiveReport(period,mode,scope,markdown);
+    toast(action?'报告'+action+'，已存入历史':added?'报告已存入历史':'相同版本已在历史中');
+  }catch(error){toast((action?'报告'+action+'，归档失败：':'归档失败：')+error.message);}
+  finally{b.disabled=false;}
+});
+const historyReader={mode:'day',id:''};
+let viewingReportHistory=false;
+function archivedReports(mode){
+  return [...databaseRecords('reportHistory')].filter(r=>r.mode===mode).sort((a,b)=>b.start.localeCompare(a.start)||b.savedAt.localeCompare(a.savedAt));
+}
+function reportLibraryNav(){
+  return '<div class="library-nav" role="group" aria-label="工作报告视图">'+
+    [['live','报告预览'],['history','报告历史']].map(([key,label])=>'<button type="button" data-report-library="'+key+'" aria-pressed="'+(viewingReportHistory===(key==='history'))+'">'+label+'</button>').join('')+'</div>';
+}
+async function archiveReport(period,mode,scope,markdown){
+  const all=databaseRecords('reportHistory');
+  if(all.some(r=>r.mode===mode&&r.start===period.start&&r.end===period.end&&r.scope===scope&&r.markdown===markdown))return false;
+  const record={id:crypto.randomUUID(),mode,start:period.start,end:period.end,scope,markdown,savedAt:new Date().toISOString()};
+  await writeCollections({reportHistory:[...all,record]});return true;
+}
+function snapshotBody(markdown){
+  const out=[],lines=markdown.split('\n');
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i];
+    if(!line.trim())continue;
+    const head=/^(#{1,5}) (.*)$/.exec(line);
+    if(head){const level=Math.min(6,head[1].length+1);out.push('<h'+level+'>'+esc(head[2])+'</h'+level+'>');continue;}
+    if(line.startsWith('|')&&/^\|[ :|-]+\|$/.test(lines[i+1]||'')){
+      const cells=(s,tag)=>'<tr>'+s.slice(1,-1).split('|').map(v=>'<'+tag+'>'+esc(v.trim())+'</'+tag+'>').join('')+'</tr>';
+      let table='<table><thead>'+cells(line,'th')+'</thead><tbody>';i++;
+      while((lines[i+1]||'').startsWith('|'))table+=cells(lines[++i],'td');
+      out.push('<div class="snapshot-table">'+table+'</tbody></table></div>');continue;
+    }
+    out.push('<p>'+esc(line).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')+'</p>');
+  }
+  return out.join('');
+}
+function renderReportHistory(){
+  const list=archivedReports(historyReader.mode),active=list.find(r=>r.id===historyReader.id);
+  const timestamp=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+  const period=r=>r.start+(r.mode==='week'?' 至 '+r.end:'');
+  const modes='<div class="seg">'+[['day','日报'],['week','周报']].map(([key,label])=>'<button data-history-mode="'+key+'" aria-pressed="'+(historyReader.mode===key)+'" class="'+(historyReader.mode===key?'active':'')+'">'+label+'</button>').join('')+'</div>';
+  const content=active?'<article class="pool snapshot-article"><div class="library-toolbar"><button class="outline" data-history-back>返回历史列表</button><div><button class="primary" data-archive-copy>复制整份报告</button> <button class="outline" data-archive-download>下载 Markdown</button></div></div><p class="saved-meta">归档于 '+esc(timestamp(active.savedAt))+' · '+esc(active.scope)+'</p>'+snapshotBody(active.markdown)+'</article>':
+    '<section class="pool history-list"><header><h2>已归档'+(historyReader.mode==='day'?'日报':'周报')+'</h2>'+modes+'</header>'+
+    (list.length?list.map(r=>'<button class="history-entry" data-history-open="'+esc(r.id)+'"><span><strong>'+esc(period(r))+'</strong><small>'+esc(r.scope)+' · '+esc(timestamp(r.savedAt))+' 归档</small></span><span>查看报告 ›</span></button>').join(''):
+    '<p>还没有归档的'+(historyReader.mode==='day'?'日报':'周报')+'。在报告预览中选择日期，点击「存入历史」即可保留当时的版本。</p>')+'</section>';
+  $('#work-reports').innerHTML=reportLibraryNav()+content;
+}
+function downloadReportText(markdown,filename){
+  const url=URL.createObjectURL(new Blob([markdown+'\n'],{type:'text/markdown;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=filename+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function copyReportText(markdown){
+  try{await navigator.clipboard.writeText(markdown);return true;}
+  catch{
+    openDialog(dhead('复制报告')+'<div class="dbody"><p>使用系统复制命令复制下方内容。</p><textarea id="report-copy-text" readonly aria-label="报告正文">'+esc(markdown)+'</textarea></div>');
+    const input=$('#report-copy-text');input.focus();input.select();return false;
+  }
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-report-library],[data-history-mode],[data-history-open],[data-history-back],[data-archive-copy],[data-archive-download]');
+  if(!b)return;
+  const d=b.dataset;
+  if(d.reportLibrary){viewingReportHistory=d.reportLibrary==='history';historyReader.mode=workReportView.mode;historyReader.id='';renderWorkReports();return;}
+  if(d.historyMode){historyReader.mode=d.historyMode;historyReader.id='';}
+  else if(d.historyOpen)historyReader.id=d.historyOpen;
+  else if(b.hasAttribute('data-history-back'))historyReader.id='';
+  else{
+    const r=archivedReports(historyReader.mode).find(record=>record.id===historyReader.id);if(!r)return;
+    if(b.hasAttribute('data-archive-copy')){if(await copyReportText(r.markdown))toast('历史报告已复制');}
+    else downloadReportText(r.markdown,(r.mode==='week'?'周报':'日报')+'-'+r.start);
+    return;
+  }
+  renderReportHistory();
 });

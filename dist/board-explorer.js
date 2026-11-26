@@ -15,7 +15,7 @@ function boardHistory(undo){
 function refreshExplorer(){
   if(explorerUi.auto && runBoardQuery()){renderDataBoard();return;}
   const latest=revDay(reportToday(),-1),parts=explorerMarkup(revenueSource().records,latest);
-  for(const [selector,markup] of [['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query]]){
+  for(const [selector,markup] of [['.saved-board-bar',savedBoardChoices()],['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query]]){
     const node=document.querySelector(selector);if(node)node.outerHTML=markup;
   }
 }
@@ -143,7 +143,7 @@ function renderDataBoard(){
   const shortcuts=Object.entries(analysisViews).map(([k,v])=>'<button type="button" data-analysis-view="'+k+'" aria-pressed="'+viewMatches(q,v)+'">'+v.label+'</button>').join('');
   const range='<div class="board-period"><div><strong>'+boardDateLabel(current.start,current.end)+'</strong><small>'+esc(source)+' · 有记录 '+current.days+' / '+period.days+' 天</small></div><div><strong>'+renderedBoardRows.length+'</strong><small>结果分组</small></div>'+
     (current.days&&!q.tag&&!q.dimensions.includes('tag')?'<div><strong>¥'+displayBusiness('revenue',current.total.revenue)+'</strong><small>所选时段已录收入</small></div>':'')+'</div>';
-  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="analysis-views" role="group" aria-label="快速分析">'+shortcuts+'</div>'+toggle+focus+'</div>'+
+  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="analysis-views" role="group" aria-label="快速分析">'+shortcuts+'</div>'+savedBoardChoices()+toggle+focus+'</div>'+
     '<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'" data-panel="'+boardPanel+'">'+
     '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+range+boardMarkup(renderedBoardRows)+'</div></div>';
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
@@ -151,6 +151,7 @@ function renderDataBoard(){
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-monitor-board]');
   if(!button)return;
+  openedBoardView='';
   const metric=revenueView.metric;
   const query={dimensions:['date','scene'],metrics:[metric],rankMetric:metric,sort:'default',limit:'0',tag:'',
     adType:revenueView.adType||'',scene:revenueView.scene,filters:['adType','scene'],days:String(revenueView.period),end:button.dataset.monitorBoard,selected:null};
@@ -180,6 +181,7 @@ document.addEventListener('change',e=>{
 document.addEventListener('click',e=>{
   const recipeButton=e.target.closest('[data-analysis-view]');
   if(recipeButton){
+    openedBoardView='';
     const recipe=analysisViews[recipeButton.dataset.analysisView];
     const change={dimensions:[...recipe.dimensions],metrics:[...recipe.metrics],display:recipe.display,sort:recipe.sort,rankMetric:recipe.metrics[0],limit:'0'};
     editBoard(change);runBoardQuery();mobileBoardEditing=false;renderDataBoard();
@@ -259,4 +261,44 @@ document.addEventListener('dragend',()=>{if(draggingBoardField)endBoardDrag();})
 document.addEventListener('keydown',e=>{
   const menu=e.target.closest('.board-filter-menu[open]');
   if(e.key==='Escape'&&menu){menu.open=false;menu.querySelector('summary').focus();e.preventDefault();}
+});
+
+let openedBoardView='';
+function savedBoardChoices(){
+  const views=[...databaseRecords('boardViews')].sort((a,b)=>b.savedAt.localeCompare(a.savedAt));
+  const current=views.find(v=>v.id===openedBoardView);
+  const modified=current&&Object.keys(current.query).some(k=>JSON.stringify(explorerDraft[k])!==JSON.stringify(current.query[k]));
+  return '<div class="saved-board-bar"><label>已保存看板 <select id="board-quick-open" '+(views.length?'':'disabled')+'><option value="">'+(modified?esc(current.name)+' · 已修改':views.length?'选择看板':'暂无已保存看板')+'</option>'+
+    views.map(v=>'<option value="'+esc(v.id)+'" '+(v===current&&!modified?'selected':'')+'>'+esc(v.name)+'</option>').join('')+
+    '</select></label><button type="button" class="outline" data-save-board>保存配置</button></div>';
+}
+function openBoardSave(){
+  if(!boardReady(explorerDraft)){toast('请先选择至少一个维度和指标');return;}
+  const previous=databaseRecords('boardViews').find(v=>v.id===openedBoardView);
+  openDialog(dhead('保存看板配置')+'<form id="board-save-form"><div class="dbody"><label class="field">看板名称<input name="name" required maxlength="60" placeholder="例如：近 14 天分场景收入" value="'+esc(previous?.name||'')+'"></label>'+
+    '<p>保存当前配置的维度、指标、筛选和图表设置。相对日期将随数据日期滚动。</p><p role="alert" class="library-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button><button class="primary" type="submit">'+(previous?'保存更改':'保存看板')+'</button></div></form>');
+  const input=dialog.querySelector('[name="name"]');input.focus();input.select();
+  if(previous)input.addEventListener('input',()=>{dialog.querySelector('[type="submit"]').textContent=input.value.trim()===previous.name?'保存更改':'另存为新看板';});
+}
+document.addEventListener('submit',async e=>{
+  if(e.target.id!=='board-save-form')return;
+  e.preventDefault();
+  const form=e.target,button=form.querySelector('[type="submit"]'),error=form.querySelector('[role="alert"]');
+  const name=form.elements.name.value.trim(),all=databaseRecords('boardViews'),same=all.find(v=>v.name===name);
+  if(!name||same&&same.id!==openedBoardView){error.textContent=name?'该名称已被使用，请换一个名称。':'请输入看板名称。';return;}
+  button.disabled=true;
+  try{
+    const query=boardSnapshot(explorerDraft);delete query.selected;
+    const record={id:same?.id||crypto.randomUUID(),name,query,savedAt:new Date().toISOString()};
+    await writeCollections({boardViews:[...all.filter(v=>v.id!==record.id),record]});
+    openedBoardView=record.id;runBoardQuery();dialog.close();renderDataBoard();toast('看板已保存');
+  }catch(err){error.textContent=err.message;}finally{button.disabled=false;}
+});
+document.addEventListener('click',e=>{if(e.target.closest('[data-save-board]'))openBoardSave();});
+document.addEventListener('change',e=>{
+  if(e.target.id!=='board-quick-open')return;
+  const saved=databaseRecords('boardViews').find(v=>v.id===e.target.value);
+  openedBoardView=saved?.id||'';
+  if(saved){editBoard(boardSnapshot({...saved.query,selected:null}));runBoardQuery();mobileBoardEditing=false;}
+  renderDataBoard();document.getElementById('board-quick-open')?.focus({preventScroll:true});
 });

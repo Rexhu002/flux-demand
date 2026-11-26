@@ -1,5 +1,5 @@
 // The same SQL and HTTP contract are used by D1 and local SQLite.
-const collections=['demands','revenue','tools'];
+const collections=['demands','revenue','tools','reportHistory','boardViews'];
 const bodyLimit=8*1024*1024;
 function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -46,6 +46,22 @@ function validateMetricGroups(groups,arms){
 }
 function identity(collection,row){
   if(!row || typeof row!=='object' || Array.isArray(row)) invalid('记录格式错误');
+  if(collection==='reportHistory'||collection==='boardViews'){
+    if(typeof row.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(row.id)||!Number.isFinite(Date.parse(row.savedAt)))invalid('保存记录的编号或时间无效');
+    const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+    if(collection==='reportHistory'){
+      if(!['day','week'].includes(row.mode)||!day(row.start)||!day(row.end)||row.end<row.start||!['全部','实验中','已结束'].includes(row.scope)||typeof row.markdown!=='string'||!row.markdown.trim())invalid('历史报告内容或周期无效');
+    }else{
+      const q=row.query,dims=['date','adType','scene','tag'],metrics=['revenue','impressions','clicks','ecpm','ctr','acp'];
+      const list=(v,allowed)=>Array.isArray(v)&&v.every(k=>allowed.includes(k))&&v.length===new Set(v).size;
+      if(typeof row.name!=='string'||!row.name.trim()||row.name.length>60||!q||Object.keys(q).some(k=>!['dimensions','metrics','filters','rankMetric','days','end','adType','scene','tag','display','sort','limit','legend','grid'].includes(k))||!list(q.dimensions,dims)||!q.dimensions.length||
+        !list(q.metrics,metrics)||!q.metrics.length||!q.metrics.includes(q.rankMetric)||!list(q.filters,dims.slice(1))||
+        !['auto','line','area','bar','horizontal','table'].includes(q.display)||!['default','desc'].includes(q.sort)||!['0','3','5','10'].includes(q.limit)||
+        !Number.isSafeInteger(Number(q.days))||Number(q.days)<1||Number(q.days)>36600||!(q.end===''||day(q.end))||
+        !['adType','scene','tag'].every(k=>typeof q[k]==='string')||typeof q.legend!=='boolean'||typeof q.grid!=='boolean')invalid('看板配置无效');
+    }
+    return row.id;
+  }
   if(collection==='demands'){
     if(row.prdUrl!=null && row.prdUrl!==''){
       if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');
@@ -114,7 +130,7 @@ async function getWorkspace(db,company){
     FROM (SELECT 1 AS id) s LEFT JOIN workspace_head h ON s.id=h.id
     LEFT JOIN workspace_records r ON 1=1 ORDER BY r.collection,r.record_id`).all();
   if(!results.length)invalid('公司空间不存在',404);
-  const records={demands:[],revenue:[],tools:[]};
+  const records=Object.fromEntries(collections.map(c=>[c,[]]));
   for(const row of results) if(row.collection)records[row.collection].push(JSON.parse(row.payload));
   return reply({schemaVersion:1,revision:results[0].revision,records});
 }

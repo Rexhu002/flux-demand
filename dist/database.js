@@ -1,6 +1,7 @@
 'use strict';
 
-const collectionNames=['demands','revenue','tools'];
+const savedCollections=['reportHistory','boardViews'];
+const collectionNames=['demands','revenue','tools',...savedCollections];
 const legacyKeys={demands:'flowdesk-demand-v1',revenue:'flowdesk-business-report-v1',tools:'flowdesk-tool-links-v1'};
 let workspaceState=null, databaseBusy=false;
 function recordKey(collection,row){
@@ -13,9 +14,19 @@ async function workspaceRequest(method='GET',body){
   if(!response.ok||data.error)throw new Error(data.error||'数据库连接失败');
   return data;
 }
-function databaseRecords(collection){return workspaceState.records[collection];}
+function databaseRecords(collection){return workspaceState.records[collection]||[];}
 async function writeCollections(updates){
   if(demoMode){
+    const entries=savedCollections.filter(c=>Object.hasOwn(updates,c));
+    if(entries.length){
+      const key='flowdesk-demo-library-'+companyId;
+      const library=JSON.parse(localStorage.getItem(key)||'{}');
+      for(const c of entries){
+        if(JSON.stringify(library[c]||[])!==JSON.stringify(databaseRecords(c)))throw Error('演示记录已在其他页面更新，请刷新后重试。');
+        library[c]=updates[c];
+      }
+      localStorage.setItem(key,JSON.stringify(library));
+    }
     Object.assign(workspaceState.records,updates);workspaceState.revision++;return;
   }
   if(databaseBusy)throw new Error('正在保存上一项修改，请稍后重试。');
@@ -39,7 +50,7 @@ async function writeCollections(updates){
 }
 function legacyRecords(){
   const records={};
-  for(const c of collectionNames){
+  for(const c of Object.keys(legacyKeys)){
     const value=localStorage.getItem(legacyKeys[c]);
     records[c]=value?(c==='demands'?readDemands(value):JSON.parse(value)):[];
     if(!Array.isArray(records[c]))throw new Error('旧数据格式异常，请保留原浏览器数据。');
@@ -48,7 +59,7 @@ function legacyRecords(){
 }
 function hasLegacyData(){
   if(companyId!=='default')return false;
-  try{return collectionNames.some(c=>localStorage.getItem(legacyKeys[c])!==null);}catch{return false;}
+  try{return Object.keys(legacyKeys).some(c=>localStorage.getItem(legacyKeys[c])!==null);}catch{return false;}
 }
 function updateRowsFromDatabase(){rows=rankPool(readDemands(JSON.stringify(databaseRecords('demands'))));}
 async function startWorkspace(){
@@ -57,9 +68,11 @@ async function startWorkspace(){
     await readCompanyDirectory();
     workspaceState=demoMode?await loadHiveDemo():await workspaceRequest();
     if(demoMode){
+      const saved=JSON.parse(localStorage.getItem('flowdesk-demo-library-'+companyId)||'{}');
+      for(const c of savedCollections)workspaceState.records[c]=Array.isArray(saved[c])?saved[c]:[];
       const notice=document.querySelector('#demo-notice');
       notice.hidden=false;
-      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 修改仅在本页有效</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
+      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 报告历史和看板配置保存在此浏览器，业务数据刷新后重置</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
       document.querySelector('main footer').textContent='模拟数据 · 刷新可恢复初始分区';
     }
     updateRowsFromDatabase();
@@ -80,6 +93,7 @@ function exportDatabase(){
 async function mergeBackup(records){
   const merged={};
   for(const c of collectionNames){
+    if(savedCollections.includes(c)&&records?.[c]===undefined)continue;
     if(!Array.isArray(records?.[c]))throw new Error('备份缺少数据集 '+c);
     const seen=new Map(databaseRecords(c).map(r=>[recordKey(c,r),r]));
     const incoming=c==='demands'?readDemands(JSON.stringify(records[c])):records[c];
@@ -94,7 +108,7 @@ async function mergeBackup(records){
   updateRowsFromDatabase();render();toast('导入完成');
 }
 function databaseControls(){
-  return '<section class="pool db-tools"><h2>数据库与迁移</h2><p>备份包含需求、实验分段与历史、经营日报和自定义工具。导入时会检查重复记录。</p><div>'+
+  return '<section class="pool db-tools"><h2>数据库与迁移</h2><p>备份包含需求、实验分段与历史、经营日报、自定义工具、报告历史和看板配置。导入时会检查重复记录。</p><div>'+
     '<button class="outline" id="db-export">导出数据库备份</button><label class="outline">导入备份<input id="db-file" type="file" accept=".json,application/json"></label>'+
     (hasLegacyData()?'<button class="outline" data-migrate>导入此浏览器旧数据</button>':'')+
     '<a href="/download/flowdesk.tar.gz" download class="outline">下载公司部署包</a></div></section>';
