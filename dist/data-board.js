@@ -67,7 +67,7 @@ function boardDetail(g){
     [r.date,r.adType,r.scene,...(customer?[r.tag]:[]),groupNumber(r.revenue),...(customer?[]:[groupNumber(r.impressions)]),groupNumber(r.clicks)]);
   return '<div class="board-raw"><h3>'+esc(g.label)+' · 来源明细</h3>'+monitorTable(headers,body)+'</div>';
 }
-function boardMarkup(rows){
+function boardMarkup(rows,coverageLabel){
   const {dimensions,metrics}=dataBoard,customer=dimensions.includes('tag')||!!dataBoard.tag;
   const tableRows=rows.map((g,i)=>{
     const opened=dataBoard.selected===g.id;
@@ -83,8 +83,8 @@ function boardMarkup(rows){
   const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>boardMeasures[k].join(' · ')),'记录覆盖'];
   const table='<div class="monitor-scroll dataset-table"><table><thead><tr>'+headers.map(name=>'<th scope="col">'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+tableRows+'</tbody></table></div>';
   const unavailable=customer&&metrics.some(k=>['ecpm','impressions','ctr'].includes(k));
-  const caption=[customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
-  return '<section class="pool monitor-panel dataset-panel"><h2>'+esc(heading)+'</h2><p>'+caption+'</p>'+
+  const caption=[coverageLabel,customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
+  return '<section class="pool monitor-panel dataset-panel"><h2>'+esc(heading)+'</h2><p>'+esc(caption)+'</p>'+
     (rows.length?(dataBoard.display==='table'?'':'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="所选日期范围的指标，详细数值见下表"></canvas></div><div id="board-series"></div>')+
       '<h3 id="board-detail-heading" tabindex="-1">指标明细</h3><p>点击第一列查看原始记录。缺记录、缺指标或分母为零时显示 —。</p>'+table:'<p class="rev-empty">所选范围没有记录。</p>')+'</section>';
 }

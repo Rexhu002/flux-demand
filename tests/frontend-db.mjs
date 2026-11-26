@@ -307,6 +307,15 @@ await vm.runInContext(`(async()=>{
   assert.ok(renderedBoardRows.every(r=>r.values.ctr===null));assert.equal(renderedBoardRows[0].fields.tag,renderedBoardRows[0].label);
   clearBoardField('acp','metric');assert.equal(dataBoard.rankMetric,'revenue');
   explorerUi.auto=false;
+  assert.ok(markup.includes('data-open-board="saved-view"'));
+  assert.ok(!markup.includes('class="board-period"'));
+  activateSavedBoard('saved-view');
+  assert.equal(openedBoardView,'saved-view');
+  assert.deepEqual(dataBoard.metrics,['ecpm','revenue']);
+  assert.equal(dataBoard.days,'14');assert.equal(dataBoard.display,'area');
+  assert.ok(savedBoardChoices().includes('aria-pressed="true"'));
+  editBoard({days:'7'});assert.ok(savedBoardChoices().includes('已修改'));
+  activateSavedBoard('saved-view');assert.equal(explorerDraft.days,'14');
   view.nav='经营监控';render();assert.ok($('#dataset-space').hidden);
   const bad={...demo.at(-1),customers:[{tag:'餐饮',revenue:10,clicks:1,activePoi:5}]};
   await assert.rejects(()=>importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[bad]}),/在投 POI/);
