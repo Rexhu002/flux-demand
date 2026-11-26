@@ -1,6 +1,6 @@
 'use strict';
 
-const boardDatePresets={'1':'昨天','7':'近 7 天','30':'近 30 天'};
+const boardDatePresets={'1':'昨天','7':'近 7 天','14':'近 14 天','30':'近 30 天'};
 function boardPeriod(q,latest){
   const days=Number(q.days),end=q.end||latest,start=revDay(end,1-days);
   return {days,start,end};

@@ -68,7 +68,7 @@ function reportExperiments(records,period){
         const {actual,traffic}=periodMetrics(g,days);
         const weights=(actual?'实际入组量':'计划分流')+' '+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / ');
         observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+reading.comparison+' '+groupNumber(reading.change,'%',true)+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(companyProfile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
-        matrices.push({heading,html:groupTable(r,g,period),markdown:groupMarkdown(r,g,days)});
+        matrices.push({heading,readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,g,period),markdown:groupMarkdown(r,g,days)});
       }
       for(const config of r.didWindows||[]){
         if(config.start<=cutoff && (config.end>=period.start || (inside(r.collected) && didSeriesMatches(config,didSeries(r)))))
@@ -92,7 +92,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
   const prior=businessRange(source.records,priorEnd,period.days);
 
   const sections=[];
-  const scope='经营数据来源：'+(source.demo?'示例数据':'已导入经营日报')+'；日报覆盖 '+business.days+' / '+period.days+' 天。';
+  const scope='经营数据来源：'+(typeof demoMode!=='undefined'&&demoMode?'模拟 Hive 分区':source.demo?'示例数据':'已导入经营日报')+'；日报覆盖 '+business.days+' / '+period.days+' 天。';
   const businessLines=[scope];
   if(business.days){
     const t=business.total;
@@ -133,41 +133,68 @@ function generateWorkDraft(p){
   workReportView.drafts.set(p.key,draft);
   return draft;
 }
+const reportReader={period:'',section:'',demand:''};
+function reportChapters(draft){
+  const chapters=[];
+  if(draft.demandRows)chapters.push({key:'demands',label:'需求进展',count:draft.demandRows.length,items:draft.demandRows});
+  for(const section of draft.sections)chapters.push({key:'section-'+section.heading,label:section.heading,lines:section.lines});
+  for(const matrix of draft.matrices||[])chapters.push({key:'group-'+matrix.readerKey,label:matrix.shortHeading||matrix.heading,matrix});
+  return chapters;
+}
+function chapterBody(chapter){
+  if(chapter.items){
+    const items=chapter.items;
+    if(!items.some(r=>String(r.id)===reportReader.demand))reportReader.demand='';
+    const selector=items.length?'<label class="reader-demand">定位需求 <select id="reader-demand"><option value="">全部需求（'+items.length+'）</option>'+items.map(r=>'<option value="'+esc(r.id)+'" '+(String(r.id)===reportReader.demand?'selected':'')+'>AD-'+esc(r.id)+' · '+esc(r.title)+'</option>').join('')+'</select></label>':'';
+    return selector+dailyTable(reportReader.demand?items.filter(r=>String(r.id)===reportReader.demand):items);
+  }
+  if(chapter.matrix)return chapter.matrix.html;
+  return '<ul class="reader-lines">'+chapter.lines.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ul>';
+}
 function renderWorkReports(){
   const p=currentWorkPeriod();
   let draft=workReportView.drafts.get(p.key);
-  if(draft && draft.revision!==workspaceState.revision){
-    draft=generateWorkDraft(p);
-  }
-  const sections=draft?[...(draft.demandRows?['需求进展']:[]),...draft.sections.map(s=>s.heading),...(draft.matrices||[]).map(m=>m.heading)]:[];
-  const jump=sections.length>1?'<label class="report-jump">跳至章节<select id="report-jump"><option value="">选择章节</option>'+sections.map((title,i)=>'<option value="'+i+'">'+esc(title)+'</option>').join('')+'</select></label>':'';
-  const periodLabel=p.weekly?p.start+' 至 '+p.end:p.start;
+  if(!draft||draft.revision!==workspaceState.revision)draft=generateWorkDraft(p);
+  if(reportReader.period!==p.key){reportReader.period=p.key;reportReader.section='';reportReader.demand='';}
+  const chapters=reportChapters(draft);
+  const chapter=chapters.find(c=>c.key===reportReader.section)||chapters[0];
+  reportReader.section=chapter.key;
+  const option=(c,i)=>'<option value="'+i+'" '+(c===chapter?'selected':'')+'>'+esc(c.label)+'</option>';
+  const entry=(c,i)=>'<button type="button" data-reader-index="'+i+'" '+(c===chapter?'aria-current="true"':'')+' title="'+esc(c.matrix?.heading||c.label)+'">'+esc(c.label)+(c.count!=null?'<small>'+c.count+'</small>':'')+'</button>';
+  const nav=chapters.map((c,i)=>(c.matrix&&!chapters[i-1]?.matrix?'<h4>实验分组明细</h4>':'')+entry(c,i)).join('');
   $('#work-reports').innerHTML='<section class="pool report-settings"><div class="report-controls"><div class="seg">'+
     [['day','日报'],['week','周报']].map(([k,label])=>'<button data-report-mode="'+k+'" aria-pressed="'+(workReportView.mode===k)+'" class="'+(workReportView.mode===k?'active':'')+'">'+label+'</button>').join('')+
     '</div><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
-    '<span class="report-scope-label">实验状态</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
-    '<button class="primary" id="report-generate">'+(draft?'重新生成':'生成'+p.title)+'</button></div><p class="report-period">统计范围　'+periodLabel+' · 北京时间'+(p.weekly&&p.end>p.through?' · 截至 '+p.through:'')+'</p></section>'+
-    (draft?'<section class="pool report-output"><div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions">'+jump+'<button class="outline" id="report-copy">复制报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
-      (draft.demandRows?'<section class="report-part"><h3>需求进展</h3>'+dailyTable(draft.demandRows)+'</section>':'')+draft.sections.map(s=>'<section class="report-part"><h3>'+esc(s.heading)+'</h3><ul>'+s.lines.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ul></section>').join('')+(draft.matrices||[]).map(m=>'<section class="report-part"><h3>'+esc(m.heading)+'</h3>'+m.html+'</section>').join('')+'</section>':
-      '<section class="pool report-empty"><h2>报告预览</h2><p>点击「生成'+p.title+'」，查看所选时段的经营、需求和实验摘要。</p></section>');
+    '<button type="button" class="outline" data-report-yesterday>最近完整日</button><span class="report-scope-label">实验状态</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
+    '<button class="outline" id="report-generate">刷新预览</button></div></section>'+
+    '<div class="report-reader"><aside class="reader-nav"><h3>报告目录</h3><nav aria-label="报告目录">'+nav+'</nav></aside><section class="pool report-output">'+
+    '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions"><button class="primary" id="report-copy">复制整份报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
+    '<label class="report-jump">当前章节 <select id="report-jump">'+chapters.map(option).join('')+'</select></label>'+
+    '<section class="report-part" id="reader-section"><h3 tabindex="-1">'+esc(chapter.label)+'</h3>'+chapterBody(chapter)+'</section></section></div>';
+}
+function selectReportChapter(index,focus){
+  const p=currentWorkPeriod(),chapter=reportChapters(workReportView.drafts.get(p.key))[index];
+  if(!chapter)return;
+  reportReader.section=chapter.key;renderWorkReports();
+  if(focus)document.querySelector(focus)?.focus({preventScroll:true});
 }
 document.addEventListener('change',e=>{
-  if(e.target.id==='report-jump'&&e.target.value!==''){
-    const heading=document.querySelectorAll('.report-part h3')[Number(e.target.value)];
-    if(heading){heading.tabIndex=-1;heading.focus();heading.scrollIntoView({block:'start'});}
-    e.target.value='';return;
-  }
+  if(e.target.id==='report-jump'){selectReportChapter(Number(e.target.value),'#report-jump');return;}
+  if(e.target.id==='reader-demand'){reportReader.demand=e.target.value;renderWorkReports();document.getElementById('reader-demand')?.focus({preventScroll:true});return;}
   if(e.target.id!=='report-date')return;
   if(!e.target.value || !e.target.validity.valid){e.target.value=workReportView.date;return;}
   workReportView.date=e.target.value;renderWorkReports();
 });
 document.addEventListener('click',async e=>{
+  const entry=e.target.closest('[data-reader-index]');
+  if(entry){selectReportChapter(Number(entry.dataset.readerIndex),'[data-reader-index="'+entry.dataset.readerIndex+'"]');return;}
+  if(e.target.closest('[data-report-yesterday]')){
+    workReportView.mode='day';workReportView.date=revDay(reportToday(),-1);renderWorkReports();document.querySelector('[data-report-yesterday]').focus({preventScroll:true});return;
+  }
   const b=e.target.closest('[data-report-scope],[data-report-mode],#report-generate,#report-copy,#report-download');
   if(!b)return;
   if(b.dataset.reportScope){
-    const hadPreview=workReportView.drafts.has(currentWorkPeriod().key);
     workReportView.scope=b.dataset.reportScope;
-    if(hadPreview)generateWorkDraft(currentWorkPeriod());
     renderWorkReports();document.querySelector('[data-report-scope="'+workReportView.scope+'"]').focus({preventScroll:true});return;
   }
   if(b.dataset.reportMode){workReportView.mode=b.dataset.reportMode;renderWorkReports();return;}

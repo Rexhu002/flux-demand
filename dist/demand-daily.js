@@ -114,9 +114,11 @@ document.addEventListener('click',e=>{
     const recent=[...(row.dailyProgress||[]).map(n=>n.date),...(row.logs||[]).filter(l=>!l.text.startsWith('填写需求日报 ')).map(l=>activityDayFormat.format(new Date(l.at)))].sort().at(-1);
     workReportView.date=b.dataset.reportDay||((row.archived||['已结束','暂停'].includes(row.state))&&recent)||reportToday();
     workReportView.mode='day';view.nav='工作报告';
+    if(window.location.hash!=='#reports')history.pushState(null,'',window.location.pathname+window.location.search+'#reports');
     workReportView.scope=scopeForExperimentTarget(row,workReportView.scope,reportDemandStatus(row,workReportView.date).state);
     const p=currentWorkPeriod();
     generateWorkDraft(p);
+    reportReader.period=p.key;reportReader.section='demands';reportReader.demand=String(row.id);
     dialog.close();render();document.getElementById('daily-demand-'+row.id)?.focus();return;
   }
   const date=currentWorkPeriod().start, note=(row.dailyProgress||[]).find(n=>n.date===date)||{};

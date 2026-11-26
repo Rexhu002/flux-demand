@@ -111,7 +111,20 @@ function explorerMarkup(records,latest){
     '<h3>图表样式</h3><label><input id="board-legend" type="checkbox" '+(q.legend?'checked':'')+'> 显示图例</label><label><input id="board-grid" type="checkbox" '+(q.grid?'checked':'')+'> 显示网格线</label></aside>';
   return {library,config,query};
 }
-let mobileBoardEditing=false,boardFocus=false;
+let mobileBoardEditing=false,boardFocus=false,boardPanel='fields';
+const analysisViews={
+  trend:{label:'收入趋势',dimensions:['date'],metrics:['revenue'],display:'line',sort:'default'},
+  placement:{label:'场景收入排名',dimensions:['scene'],metrics:['revenue'],display:'horizontal',sort:'desc'},
+  efficiency:{label:'流量变现效率',dimensions:['date'],metrics:['impressions','ecpm'],display:'line',sort:'default'}
+};
+function viewMatches(q,recipe){
+  return JSON.stringify(q.dimensions)===JSON.stringify(recipe.dimensions)&&JSON.stringify(q.metrics)===JSON.stringify(recipe.metrics)&&
+    (q.display===recipe.display||q.display==='auto'&&recipe.display==='line')&&q.sort===recipe.sort&&q.limit==='0';
+}
+function boardPanelTabs(){
+  return '<div class="board-panel-tabs" role="group" aria-label="查询配置">'+[['fields','数据字段'],['style','图表设置']].map(([k,label])=>
+    '<button type="button" data-board-panel="'+k+'" aria-pressed="'+(boardPanel===k)+'">'+label+'</button>').join('')+'</div>';
+}
 function renderDataBoard(){
   destroyBoardChart();
   const endOfData=revDay(reportToday(),-1),{records,demo}=revenueSource(),q=dataBoard;
@@ -125,12 +138,14 @@ function renderDataBoard(){
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
   const {library,config,query}=explorerMarkup(records,endOfData);
   const source=demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入经营日报';
-  const scope=current.days&&!q.tag&&!q.dimensions.includes('tag')?' · 所选时段已录收入 '+displayBusiness('revenue',current.total.revenue)+' 元':'';
   const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
-  const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开查询配置':'专注看图')+'</button>';
-  $('#dataset-space').innerHTML=toggle+focus+'<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'">'+library+config+'<div class="explore-results">'+query+
-    '<div class="board-period"><strong>查询结果 · '+boardDateLabel(current.start,current.end)+'</strong><small>'+source+' · 有记录 '+current.days+'/'+period.days+' 天'+scope+'</small></div>'+
-    boardMarkup(renderedBoardRows)+'</div></div>';
+  const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开配置':'专注看图')+'</button>';
+  const shortcuts=Object.entries(analysisViews).map(([k,v])=>'<button type="button" data-analysis-view="'+k+'" aria-pressed="'+viewMatches(q,v)+'">'+v.label+'</button>').join('');
+  const range='<div class="board-period"><div><strong>'+boardDateLabel(current.start,current.end)+'</strong><small>'+esc(source)+' · 有记录 '+current.days+' / '+period.days+' 天</small></div><div><strong>'+renderedBoardRows.length+'</strong><small>结果分组</small></div>'+
+    (current.days&&!q.tag&&!q.dimensions.includes('tag')?'<div><strong>¥'+displayBusiness('revenue',current.total.revenue)+'</strong><small>所选时段已录收入</small></div>':'')+'</div>';
+  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="analysis-views" role="group" aria-label="快速分析">'+shortcuts+'</div>'+toggle+focus+'</div>'+
+    '<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'" data-panel="'+boardPanel+'">'+
+    '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+range+boardMarkup(renderedBoardRows)+'</div></div>';
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
 document.addEventListener('click',event=>{
@@ -163,6 +178,18 @@ document.addEventListener('change',e=>{
   document.getElementById(id)?.focus({preventScroll:true});
 });
 document.addEventListener('click',e=>{
+  const recipeButton=e.target.closest('[data-analysis-view]');
+  if(recipeButton){
+    const recipe=analysisViews[recipeButton.dataset.analysisView];
+    const change={dimensions:[...recipe.dimensions],metrics:[...recipe.metrics],display:recipe.display,sort:recipe.sort,rankMetric:recipe.metrics[0],limit:'0'};
+    editBoard(change);runBoardQuery();mobileBoardEditing=false;renderDataBoard();
+    document.querySelector('[data-analysis-view="'+recipeButton.dataset.analysisView+'"]').focus({preventScroll:true});return;
+  }
+  const tab=e.target.closest('[data-board-panel]');
+  if(tab){
+    boardPanel=tab.dataset.boardPanel;document.getElementById('board-explorer-layout').dataset.panel=boardPanel;
+    document.querySelectorAll('[data-board-panel]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.boardPanel===boardPanel)));return;
+  }
   if(e.target.closest('[data-board-focus]')){boardFocus=!boardFocus;renderDataBoard();document.querySelector('[data-board-focus]').focus({preventScroll:true});return;}
   if(e.target.closest('[data-board-table-jump]')){document.querySelector('#board-detail-heading')?.focus();return;}
   if(e.target.closest('[data-board-config]')){
