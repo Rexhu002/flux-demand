@@ -101,22 +101,114 @@ function experimentGlanceCard(row,readings){
     (!readings.length?'<button class="glance-open" data-daily-add="'+row.id+'">录入实验数据</button>':'')+'</footer></article>';
 }
 
-let glanceScope=defaultExperimentScope,glanceView='cards';
-function glanceComparison(demands){
-  const auxiliary=groupMetrics.filter(([,key])=>key!==companyProfile.primary_metric);
-  const head=['需求 / 分组',companyProfile.metricLabel+'变化','对照组','实验组',...auxiliary.map(([label])=>label),'观测日期及口径'];
-  const body=demands.flatMap(({row,readings})=>{
-    const title='<button type="button" class="compare-name" data-experiment-link="'+row.id+'">'+esc(row.title)+'</button>';
-    if(!readings.length)return ['<tr><th scope="row">'+title+'</th><td colspan="'+(head.length-1)+'">等待完整日数据</td></tr>'];
-    return readings.map(r=>{
-      const main=r.metric===companyProfile.metricLabel;
-      const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
-      const values=[main?(delta||'—'):'—',main?groupNumber(Number(r.control),r.unit):'—',main?groupNumber(Number(r.treatment),r.unit):'—',...auxiliary.map(([label])=>r.metric===label?(delta||'—'):groupNumber((r.metrics||[]).find(m=>m.label===label)?.lift,'%',true))];
-      return '<tr><th scope="row">'+title+'<small>'+esc(r.group||r.metric)+'</small></th>'+values.map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+esc([r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date,r.kind,r.comparison,r.basis].filter(Boolean).join(' · '))+'</td></tr>';
-    });
-  }).join('');
-  return '<div class="tablewrap compare-table" tabindex="0" role="region" aria-label="各需求实验指标对照"><table><thead><tr>'+head.map(t=>'<th scope="col">'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+let glanceScope=defaultExperimentScope,glanceView='table';
+let deskSelection='',deskTab='evidence',deskQuery='',deskSort='',deskPlacement='';
+function deskChange(r){
+  return !r?'—':'change' in r?groupNumber(r.change,'%',true):relativeChange(r)||'—';
 }
+function deskAux(r,label){
+  return r?.metric===label?deskChange(r):groupNumber(r?.metrics?.find(m=>m.label===label)?.lift,'%',true);
+}
+function deskValues(v,unit){
+  return v==null||v===''?'—':groupNumber(Number(v),unit);
+}
+function deskEvidence(row,r){
+  if(!r)return '<p class="desk-empty">当前分组暂无完整日数据。</p>';
+  const group=row.metricGroups?.find(g=>r.sid&&g.sid===r.sid&&g.controlSid===r.controlSid);
+  const metrics=[...(r.metrics||[])];
+  const qualify=[r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date,r.kind,r.basis].filter(Boolean).join(' · ');
+  return '<div class="desk-evidence-hero"><span>'+esc(r.metric+' · '+(r.comparison||'相对变化'))+'</span><strong>'+esc(deskChange(r))+'</strong><small>'+esc(r.group||'实验日报')+'</small></div>'+
+    '<dl class="desk-pair"><div><dt>对照组</dt><dd>'+esc(deskValues(r.control,r.unit))+'</dd></div><div><dt>实验组</dt><dd>'+esc(deskValues(r.treatment,r.unit))+'</dd></div></dl>'+
+    '<p class="desk-basis">'+esc(qualify)+'</p>'+
+    (metrics.length?'<dl class="desk-lifts">'+metrics.map(m=>'<div><dt>'+esc(m.label)+'</dt><dd>'+groupNumber(m.lift,'%',true)+'</dd></div>').join('')+'</dl>':'')+
+    (group?'<section class="desk-trend"><h3>逐日'+esc(r.metric)+'趋势</h3><p>对照组 <i></i> 实验组 <b></b></p>'+groupMetricTrend(row,group,companyProfile.primary_metric)+'</section>':'');
+}
+function renderDeskInspector(item){
+  const panel=$('#home-inspector');
+  panel.hidden=!item;
+  if(!item){panel.innerHTML='';return;}
+  const {row,reading}=item;
+  const recent=row.experimentDecisions?.at(-1);
+  const tabs=[['evidence','实验证据'],['decision','回收决策']].map(([k,label])=>'<button type="button" data-desk-tab="'+k+'" aria-pressed="'+(deskTab===k)+'">'+label+'</button>').join('');
+  const decision='<section class="desk-decision">'+(recent?decisionTimeline(row):'<p>本段实验尚未记录决策。</p>')+
+    (row.collected?'<p>实际回收日期 · '+esc(row.collected)+'</p>':'')+
+    '<button type="button" class="outline" data-recovery-action data-experiment-settings="'+row.id+'">'+(recent?'更新回收记录':'记录回收决策')+'</button></section>';
+  panel.innerHTML='<header><span class="code">AD-'+row.id+' · '+esc(row.experimentId||'未填实验编号')+'</span><h2>'+esc(row.title)+'</h2><p>'+esc([row.state,reading?.placement,reading?.sid?'SID '+reading.controlSid+' / '+reading.sid:''].filter(Boolean).join(' · '))+'</p></header>'+
+    '<div class="desk-tabs" role="group" aria-label="实验详情">'+tabs+'</div>'+
+    (deskTab==='evidence'?deskEvidence(row,reading):decision)+
+    '<footer>'+adjustGroupButton(row)+'<button type="button" class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button></footer>';
+}
+function glanceComparison(demands){
+  const entries=[];
+  const placements=[...new Set(demands.flatMap(d=>d.readings.map(r=>r.placement).filter(Boolean)))].sort();
+  if(!placements.includes(deskPlacement))deskPlacement='';
+  const q=deskQuery.trim().toLowerCase();
+  for(const {row,readings} of demands){
+    const arms=knownArms(row);
+    const primary=readings.filter(r=>r.metric===companyProfile.metricLabel);
+    const candidates=primary.map(reading=>({reading,group:reading.group||reading.metric}));
+    for(const arm of arms.filter(a=>a.role==='treatment')){
+      if(!primary.some(r=>r.sid===arm.sid||(!r.sid&&arms.filter(a=>a.role==='treatment').length===1)))candidates.push({reading:null,group:arm.name+' · '+arm.sid});
+    }
+    if(!candidates.length)candidates.push({reading:null,group:'待出数'});
+    candidates.forEach(({reading,group})=>{
+      if(deskPlacement&&reading?.placement!==deskPlacement)return;
+      if([row.title,'AD-'+row.id,row.experimentId,group,reading?.placement,...arms.filter(a=>a.role==='control').map(a=>a.sid)].join(' ').toLowerCase().includes(q)){
+        entries.push({key:encodeURIComponent(JSON.stringify([row.id,runNumber(row),reading?.controlSid,reading?.sid,group])),row,reading,group});
+      }
+    });
+  }
+  if(deskSort==='name')entries.sort((a,b)=>a.row.title.localeCompare(b.row.title,'zh-CN'));
+  if(deskSort==='loss'||deskSort==='gain'){
+    const lift=entry=>Number.parseFloat(deskChange(entry.reading).replaceAll(',',''));
+    const dir=deskSort==='loss'?1:-1;
+    entries.sort((a,b)=>{
+      const x=lift(a),y=lift(b);
+      return !Number.isFinite(x)?Number.isFinite(y)?1:0:!Number.isFinite(y)?-1:dir*(x-y);
+    });
+  }
+  const selected=entries.find(e=>e.key===deskSelection)||entries[0];
+  deskSelection=selected?.key||'';
+  renderDeskInspector(selected);
+  const head=['实验名称 / 分组','对照组','实验组',companyProfile.metricLabel+'变化','CTR','CVR','CPA'];
+  const body=entries.map(({key,row,reading:r,group})=>{
+    const active=key===deskSelection;
+    return '<tr class="'+(active?'selected':'')+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc(group)+'</small><span class="desk-mobile-delta">'+esc(companyProfile.metricLabel)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
+      [deskValues(r?.control,r?.unit),deskValues(r?.treatment,r?.unit),r?deskChange(r):'待出数',...['点击率','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta':'')+'">'+esc(v)+'</td>').join('')+'</tr>';
+  }).join('');
+  const choice=(v,label,active)=>'<option value="'+esc(v)+'" '+(v===active?'selected':'')+'>'+esc(label)+'</option>';
+  return '<div class="desk-controls"><label class="desk-search">'+icon('search')+'<input type="search" id="desk-search" placeholder="搜索实验名称或 SID" aria-label="搜索实验名称或 SID" value="'+esc(deskQuery)+'"></label>'+
+    (placements.length?'<select id="desk-placement" aria-label="按版位筛选">'+choice('','全部版位',deskPlacement)+placements.map(v=>choice(v,v,deskPlacement)).join('')+'</select>':'')+
+    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
+}
+document.addEventListener('click',event=>{
+  const tab=event.target.closest('[data-desk-tab]');
+  const row=event.target.closest('[data-desk-row]');
+  if(!tab&&!row)return;
+  const table=document.querySelector('.desk-table'),scroll=[table?.scrollLeft||0,table?.scrollTop||0];
+  if(tab)deskTab=tab.dataset.deskTab;
+  if(row){deskSelection=row.dataset.deskRow;deskTab='evidence';}
+  renderDemandGlance();
+  const next=document.querySelector('.desk-table');if(next)next.scrollTo(...scroll);
+  if(tab)document.querySelector('[data-desk-tab="'+deskTab+'"]').focus({preventScroll:true});
+  else{
+    document.querySelector('[data-desk-select="'+deskSelection+'"]').focus({preventScroll:true});
+    if(window.matchMedia('(max-width:900px)').matches)$('#home-inspector').scrollIntoView({block:'start'});
+  }
+});
+document.addEventListener('change',event=>{
+  const id=event.target.id;
+  if(id==='desk-placement')deskPlacement=event.target.value;
+  else if(id==='desk-sort')deskSort=event.target.value;
+  else return;
+  renderDemandGlance();document.getElementById(id)?.focus({preventScroll:true});
+});
+document.addEventListener('input',event=>{
+  if(event.target.id!=='desk-search'||event.isComposing)return;
+  deskQuery=event.target.value;
+  renderDemandGlance();
+  $('#desk-search').focus({preventScroll:true});
+});
 document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-glance-view]');if(!trigger)return;
   glanceView=trigger.dataset.glanceView;renderDemandGlance();document.querySelector('[data-glance-view="'+glanceView+'"]').focus({preventScroll:true});
@@ -129,6 +221,7 @@ function renderDemandGlance(){
   const reporting=demands.filter(item=>item.readings.length).length;
   const modes='<div class="compare-modes" aria-label="展示方式" role="group">'+[['cards','卡片'],['table','对照表']].map(([key,label])=>'<button type="button" data-glance-view="'+key+'" aria-pressed="'+(glanceView===key)+'">'+label+'</button>').join('')+'</div>';
   const heading='<header class="glance-head"><h2>实验中需求表现</h2>'+modes+experimentScopeButtons('data-glance-scope',glanceScope)+'<span>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
+  if(glanceView!=='table'||!demands.length)renderDeskInspector(null);
   if(demands.length){
     panel.innerHTML=heading+(glanceView==='table'?glanceComparison(demands):'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>');
     return;

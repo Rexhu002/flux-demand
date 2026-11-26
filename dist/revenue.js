@@ -285,7 +285,7 @@ function renderRevenue() {
   const rows=breakdown.map(r=>'<tr><td><button class="scene-link" data-drill-scene="'+esc(r.scene)+'" aria-label="查看'+esc(r.scene)+'的经营趋势">'+esc(r.scene)+icon('right')+'</button></td><td>¥'+displayBusiness('revenue',r.revenue)+'</td><td>'+ (current.total.revenue?(r.revenue/current.total.revenue*100).toFixed(1)+'%':'—')+'</td><td>'+displayBusiness('impressions',r.impressions)+'</td><td>'+displayBusiness('ecpm',r.ecpm)+'</td></tr>').join('');
   $('#revenue-monitor').classList.toggle('expanded',revenueView.expanded);
   const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<button type="button" class="outline rev-filter-toggle" data-mobile-rev-filters aria-controls="rev-filter-panel" aria-expanded="'+mobileRevenueFilters+'">'+icon('sliders')+(mobileRevenueFilters?'收起筛选':'调整筛选')+'</button><div id="rev-filter-panel" class="rev-toolbar '+(mobileRevenueFilters?'mobile-open':'')+'"><div class="rev-source"><b>'+(demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
-    '<div class="seg">'+[1,7,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
+    '<div class="seg">'+[1,7,14,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
     (types.length?inputs('全部广告类型',types,'rev-type',revenueView.adType):'')+inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" max="'+yesterday+'" value="'+end+'"></label><label class="rev-date">基期截至 <input type="date" id="rev-base" max="'+yesterday+'" value="'+prior.end+'"></label>'+(revenueView.baseline?'<button class="outline" data-auto-base>自动基期</button>':'')+'<button id="rev-import" class="outline">'+icon('download')+'导入数据</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
     '<div class="monitor-scope"><strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>统计 '+current.start+(span>1?' 至 '+current.end:'')+'　/　对照 '+prior.start+(span>1?' 至 '+prior.end:'')+'</span><button class="outline" data-monitor-board="'+end+'">在数据看板查看明细</button></div>'+
     '<nav class="monitor-nav" aria-label="经营诊断视图">'+monitorViews.map(([id,label])=>'<button type="button" data-monitor-panel="'+id+'" aria-pressed="'+(revenueView.panel===id)+'">'+label+'</button>').join('')+'</nav>';
@@ -300,7 +300,7 @@ function renderRevenue() {
     '<p class="rev-caption">已覆盖 '+current.days+' / '+span+' 个统计日 · 北京时间</p></section>'+
     '<section class="pool rev-breakdown"><div class="rev-heading"><h2>分场景收入</h2><span>人民币 CNY</span></div>'+
     (rows?'<div class="tablewrap"><table><thead><tr><th>广告场景</th><th>广告收入</th><th>收入占比</th><th>展示量</th><th>展示 eCPM</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="rev-empty">该时段暂无日报。</p>')+
-    '<details class="rev-defs"><summary>指标口径</summary><p>展示 eCPM = 广告收入 ÷ 展示量 × 1,000。单日与上周同星期对比，7 天和 30 天与前一等长周期对比。缺失日期在趋势图上留空。</p></details></section>';
+    '<details class="rev-defs"><summary>指标口径</summary><p>展示 eCPM = 广告收入 ÷ 展示量 × 1,000。单日与上周同星期对比，多日范围与前一等长周期对比。缺失日期在趋势图上留空。</p></details></section>';
   monitor.innerHTML=controls+content;
 }
 

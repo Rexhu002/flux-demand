@@ -83,6 +83,8 @@ await vm.runInContext(`(async()=>{
   const card=experimentGlanceCard({...groupOnly,title:'验证'},[readout]);
   for(const value of ['对照组','实验组','缺少有效分流量','10 元','12 元','CVR','CPA',testDay])assert.ok(card.includes(value),value);
   assert.equal(currentExperimentReadouts({...groupOnly,sidStart:testDay}).length,0);
+  assert.equal(glanceView,'table');
+  glanceView='cards';
   const priorRows=rows;
   rows=[...demos,...demos.map((r,i)=>({...r,id:r.id+10,title:'另一个需求'+i})),{...groupOnly,id:999,state:'实验中',title:'待出数需求',metricGroups:[]}];
   renderDemandGlance();
@@ -299,6 +301,12 @@ await vm.runInContext(`(async()=>{
   assert.equal((glance.match(/class="glance-card"/g)||[]).length,7);
   assert.ok(glance.includes('查看实验明细')&&glance.includes('调整实验分组'));
   assert.ok(!glance.includes('昨日实验跟进'));
+  glanceView='table';renderDemandGlance();
+  assert.ok($('#demand-glance').innerHTML.includes('R0 / R2'));
+  assert.ok($('#home-inspector').innerHTML.includes('实验证据'));
+  const series=homeRevenueHistory(state.records.revenue,date);
+  assert.equal((series.match(/data-history-day=/g)||[]).length,14);
+  assert.ok(series.includes(revDay(date,-13))&&!series.includes(revDay(date,-14)));
   const items=yesterdayEvidence(records,date,companyProfile);
   const nested=items.find(i=>i.id===1005&&i.sid==='R2');
   assert.ok(Math.abs(items.find(i=>i.id===1002).change+14)<1e-8);
@@ -331,7 +339,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(upcoming[0].start,'15:00');assert.equal(upcoming[0].date,'2026-11-26');
   assert.ok(upcoming.every(e=>chinaCalendarDay(e.date).kind==='workday'));
   assert.ok(homeAgenda([{...expired,archived:true}],date).length===0);
-  assert.ok($('#home-summary').innerHTML.includes('个人日历 <small>模拟</small>'));
+  assert.ok($('#home-followups').innerHTML.includes('个人日历 <small>模拟</small>'));
   const b=items.find(i=>i.sid==='B2'),c=items.find(i=>i.sid==='C');
   for(const [label,key] of groupMetrics){assert.ok(glance.includes(label));assert.ok(Object.hasOwn(b.metrics,key));}
   assert.equal(b.metrics.imp.control,8000);assert.equal(b.metrics.imp.treatment,8500);assert.equal(b.metrics.cost.treatment,0);

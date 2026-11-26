@@ -43,18 +43,23 @@ finder.addEventListener('click',event=>{
 });
 document.getElementById('find-launch').addEventListener('click',openFinder);
 const railToggle=document.getElementById('rail-toggle');
-function setRail(compact){
-  document.body.classList.toggle('compact-rail',compact);
-  railToggle.setAttribute('aria-pressed',String(compact));
-  const label=compact?'展开侧栏':'收起侧栏';
+// Desktop navigation opens over the workspace, keeping the table columns stationary.
+let railPinned=false,railHover=false,railFocus=false;
+function syncRail(){
+  const opened=!mobileNav.matches&&(railPinned||railHover||railFocus);
+  document.body.classList.toggle('compact-rail',true);
+  document.body.classList.toggle('rail-open',opened);
+  railToggle.setAttribute('aria-expanded',String(opened));
+  railToggle.setAttribute('aria-controls','sidebar');
+  const label=opened?'收起导航文字':'展开导航文字';
   railToggle.setAttribute('aria-label',label);railToggle.title=label;
 }
-try{setRail(localStorage.getItem('flowdesk-compact-rail')==='1');}catch{setRail(false);}
+function closeRail(){
+  railPinned=railHover=railFocus=false;syncRail();
+}
 railToggle.addEventListener('click',()=>{
-  const compact=!document.body.classList.contains('compact-rail');setRail(compact);
-  try{localStorage.setItem('flowdesk-compact-rail',compact?'1':'0');}catch{}
+  if(railPinned||railHover||railFocus)closeRail();else{railPinned=true;syncRail();}
 });
-
 const mobileNav=window.matchMedia('(max-width:720px)');
 const side=document.getElementById('sidebar'),menuToggle=document.getElementById('menu');
 function syncMobileNav(){
@@ -82,3 +87,19 @@ document.addEventListener('click',event=>{
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&mobileNav.matches&&document.body.classList.contains('navopen')&&!finder.open){event.preventDefault();dismissNav();}
 });
+
+syncRail();
+side.addEventListener('pointerenter',e=>{if(!mobileNav.matches&&e.pointerType==='mouse'){railHover=true;syncRail();}});
+side.addEventListener('pointerleave',()=>{railHover=false;syncRail();});
+side.addEventListener('focusin',()=>{railFocus=true;syncRail();});
+side.addEventListener('focusout',e=>{if(!side.contains(e.relatedTarget)){railFocus=false;syncRail();}});
+document.addEventListener('click',e=>{
+  if(mobileNav.matches||e.target.closest('#rail-toggle'))return;
+  if(!side.contains(e.target)||e.target.closest('[data-nav]'))closeRail();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!mobileNav.matches&&document.body.classList.contains('rail-open')){
+    closeRail();railToggle.focus();
+  }
+});
+mobileNav.addEventListener('change',closeRail);

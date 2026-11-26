@@ -38,7 +38,7 @@ function homeRevenue(records,date){
   const current=businessRange(records,date,1);
   if(!current.days)return '<p class="home-quiet">暂无当日经营数据。</p>';
   const prior=businessRange(records,revDay(date,-7),1);
-  const {revenue,impressions}=current.total;
+  const {revenue}=current.total;
   const label='周同比 · '+prior.end.slice(5);
   let change='<span class="home-muted">'+label+' 上周同日暂无数据</span>';
   if(prior.days){
@@ -48,8 +48,8 @@ function homeRevenue(records,date){
       change='<span class="home-muted">'+label+'</span><b class="home-delta '+(delta<0?'fall':delta>0?'rise':'')+'">'+groupNumber(delta,' 元',true)+'</b><span>'+ratio+'</span>';
     }else change='<span class="home-muted">'+label+' 两日场景覆盖不一致</span>';
   }
-  return '<p class="home-amount"><small>¥</small>'+groupNumber(revenue)+'</p><div class="home-change-line">'+change+'</div>'+
-    '<dl class="home-revenue-extra"><div><dt>广告展示</dt><dd>'+groupNumber(impressions)+'</dd></div><div><dt>展示 eCPM</dt><dd>'+groupNumber(impressions?revenue*1000/impressions:null,' 元')+'</dd></div></dl>';
+  return '<div class="desk-rev-cell"><small>'+date.slice(5)+' · 昨日</small><strong class="home-amount">¥'+groupNumber(revenue)+'</strong></div>'+
+    '<div class="desk-rev-cell"><small>'+prior.end.slice(5)+' · 上周同日</small><strong>'+(prior.days?'¥'+groupNumber(prior.total.revenue):'—')+'</strong></div><div class="home-change-line">'+change+'</div>';
 }
 function demoCalendarEvents(today,now=Date.now()){
   const events=[];
@@ -74,29 +74,31 @@ function calendarList(events,today,showEnd=false){
   }).join('')+'</ol>';
 }
 function homeRevenueHistory(records,end){
-  const points=Array.from({length:7},(_,i)=>{
-    const date=revDay(end,i-6),day=records.filter(r=>r.date===date);
-    return {date,value:day.length?day.reduce((n,r)=>n+r.revenue,0):null};
-  });
-  if(points.filter(p=>p.value!=null).length<2)return '';
-  const max=Math.max(...points.map(p=>p.value||0),1);
-  return '<figure class="home-spark" aria-label="最近七天广告收入"><figcaption>近 7 天</figcaption><div>'+points.map(p=>{
-    const label=p.date+' · '+(p.value===null?'暂无数据':groupNumber(p.value,' 元'));
-    return '<span title="'+esc(label)+'" aria-label="'+esc(label)+'" style="--level:'+Math.max(2,Math.min(100,100*(p.value||0)/max))+'%" class="'+(p.value===null?'missing':'')+'"></span>';
-  }).join('')+'</div></figure>';
+  const days=businessRange(records,end,14).daily;
+  const max=Math.max(1,...days.map(d=>d.total?.revenue||0));
+  return '<figure class="desk-spark"><figcaption>近 14 天广告收入趋势<button type="button" data-home-trend data-home-revenue data-nav="经营监控">查看趋势</button></figcaption><div class="desk-bars">'+days.map(({date,total})=>{
+    const label=date+' · '+(total?groupNumber(total.revenue,' 元'):'暂无数据');
+    return '<button type="button" data-history-day="'+date+'" data-inspect="'+esc(label)+'" aria-label="'+esc(label)+'" class="'+(total?'':'missing')+'"><i style="height:'+Math.max(2,(total?.revenue||0)/max*100)+'%"></i></button>';
+  }).join('')+'</div><small>'+days[0].date.slice(5)+'<span>'+end.slice(5)+'</span></small></figure>';
 }
 function renderHome(){
   const today=reportToday(),date=revDay(today,-1),agenda=homeAgenda(rows,today),events=demoCalendarEvents(today);
+  const records=databaseRecords('revenue');
+  $('#pagetitle').textContent='实验对照台';
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
-  $('#home-summary').innerHTML='<div class="home-top-row">'+
-    '<section class="home-top-card"><header><h2>昨日广告收入</h2><button class="glance-open" data-home-revenue data-nav="经营监控">经营监控</button></header>'+
-    '<small class="home-muted">'+date+'</small>'+homeRevenue(databaseRecords('revenue'),date)+homeRevenueHistory(databaseRecords('revenue'),date)+'</section>'+
-    '<section class="home-top-card"><header><h2>需关注的需求</h2>'+(agenda.length>0?'<button class="glance-open" data-home-focus>查看全部 '+agenda.length+' 项</button>':'<small>'+agenda.length+' 项</small>')+'</header>'+
-    (agenda.length?attentionList(agenda.slice(0,2)):'<p class="home-quiet">当前没有待处理的状态或今日节点。</p>')+'</section>'+
-    '<section class="home-top-card"><header><h2>个人日历 <small>模拟</small></h2><button class="glance-open" data-home-calendar>未来 7 天</button></header>'+
-    (events.length?calendarList(events.slice(0,3),today):'<p class="home-quiet">未来七天暂无模拟日程。</p>')+'</section></div>';
+  $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+homeRevenueHistory(records,date)+'</section>';
+  $('#home-followups').innerHTML='<section class="desk-note"><header><h2>重点关注</h2><button type="button" data-home-focus>查看全部 '+agenda.length+' 项</button></header>'+
+    (agenda.length?attentionList(agenda.slice(0,3)):'<p>当前没有待处理的需求。</p>')+'</section>'+
+    '<section class="desk-note"><header><h2>个人日历 <small>模拟</small></h2><button type="button" data-home-calendar>未来 7 天</button></header>'+
+    (events.length?calendarList(events.slice(0,3),today):'<p>未来七天暂无模拟日程。</p>')+'</section>';
   renderDemandGlance();
 }
+document.addEventListener('click',event=>{
+  const bar=event.target.closest('[data-history-day]');
+  if(!bar)return;
+  Object.assign(revenueView,{period:1,end:bar.dataset.historyDay,baseline:'',adType:'',scene:'',metric:'revenue',panel:'trend',expanded:false});
+  document.querySelector('#mainnav [data-nav="经营监控"]').click();
+});
 document.addEventListener('click',event=>{
   if(event.target.closest('[data-home-focus]')){
     openDialog(dhead('需关注的需求')+'<div class="dbody">'+attentionList(homeAgenda(rows,reportToday()))+'</div>');
