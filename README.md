@@ -68,3 +68,9 @@ node tests/gantt-today.cjs
 自建空间的 ID 可从其页面地址的 `company` 参数取得；自建空间只使用自己条目中的凭据。部署的用户访问控制沿用上文的公司 SSO 与反向代理。
 
 同源接口 `GET /api/assistant/models?company=<ID>` 读取上游的 `GET /models`；`POST /api/assistant/summary?company=<ID>` 校验所选模型后调用 `POST /chat/completions`。网关需允许该令牌列出模型并使用聊天补全。接入后可点击「刷新模型」并用一条测试提醒验证。此入口独立于「公司与 Agent」里的专项实验分析接口。
+
+## 成员授权与公司身份接入
+
+「公司与 Agent → 成员与权限」支持用模拟身份预览授权方案。当前版本仍采用部署级访问控制。研发或管理层开始使用真实数据前，需完成业务接口的服务端鉴权和按权限返回字段，再启用多人授权。[角色、数据范围与 SSO 接入设计](dist/access-design.md)
+
+公司身份适配接口在 `server/identity.mjs`。部署端提供三个受信任的方法。`authenticate(request)` 验证会话并返回 `{issuer, subject}`。`findPrincipal({issuer, subject})` 返回本地 `{id, kind, status}`。`loadMembership({companyId, principalId})` 返回当前的 `{membership, grants}`。失效的身份或成员资格会被拒绝。`dist/access-policy.js` 提供与预览共用的纯函数授权判定。这两个模块供后续服务端接入，当前业务路由尚未执行该策略。

@@ -61,8 +61,11 @@ function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.fl
 let rows=[];
 
 const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#assistant':'工作助理','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#tools':'常用工具箱','#company':'公司与 Agent'};
+function workspacePageForHash(hash){
+  return workspaceRoutes[hash]||(companySectionForHash(hash)?workspaceRoutes['#company']:'首页');
+}
 let demandStagesExpanded=false;
-const view={nav:workspaceRoutes[window.location?.hash]||'首页',q:'',status:'',pr:'',engineer:'',experiment:defaultExperimentScope,page:1,layout:'list',order:'rank'},per=8;
+const view={nav:workspacePageForHash(window.location?.hash),q:'',status:'',pr:'',engineer:'',experiment:defaultExperimentScope,page:1,layout:'list',order:'rank'},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tint(colors){return 'background:'+colors[0]+';color:'+colors[1]}
 function pill(v,arr,colors,isPr=false){return '<span class="'+(isPr?'priority':'status')+'" style="'+tint(colors[arr.indexOf(v)]||colors[0])+'">'+(isPr?icon('flag'):'<i></i>')+esc(v)+'</span>'}
@@ -392,8 +395,9 @@ $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});
 
 window.addEventListener('hashchange',()=>{
-  const next=workspaceRoutes[window.location.hash]||'首页';
+  const next=workspacePageForHash(window.location.hash);
   if(next!==view.nav){view.nav=next;document.body.classList.remove('navopen');render();}
+  else if(next==='公司与 Agent'&&workspaceState)renderCompanyPage();
 });
 
 document.addEventListener('toggle',event=>{
