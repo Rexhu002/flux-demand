@@ -170,7 +170,7 @@ function glanceComparison(demands){
   const selected=entries.find(e=>e.key===deskSelection)||entries[0];
   deskSelection=selected?.key||'';
   renderDeskInspector(selected);
-  const head=['实验名称 / 分组','对照组','实验组',companyProfile.metricLabel+'变化','CTR','CVR','CPA'];
+  const head=['实验名称 / 分组','对照组','实验组',companyProfile.metricLabel+'变化','CTR 变化','CVR 变化','CPA 变化'];
   const body=entries.map(({key,row,reading:r,group})=>{
     const active=key===deskSelection;
     return '<tr class="'+(active?'selected':'')+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc(group)+'</small><span class="desk-mobile-delta">'+esc(companyProfile.metricLabel)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
@@ -179,7 +179,7 @@ function glanceComparison(demands){
   const choice=(v,label,active)=>'<option value="'+esc(v)+'" '+(v===active?'selected':'')+'>'+esc(label)+'</option>';
   return '<div class="desk-controls"><label class="desk-search">'+icon('search')+'<input type="search" id="desk-search" placeholder="搜索实验名称或 SID" aria-label="搜索实验名称或 SID" value="'+esc(deskQuery)+'"></label>'+
     (placements.length?'<select id="desk-placement" aria-label="按版位筛选">'+choice('','全部版位',deskPlacement)+placements.map(v=>choice(v,v,deskPlacement)).join('')+'</select>':'')+
-    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
+    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><caption class="desk-change-caption">变化为较对照组的相对变化（%）</caption><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
 }
 document.addEventListener('click',event=>{
   const tab=event.target.closest('[data-desk-tab]');

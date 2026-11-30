@@ -83,7 +83,7 @@ function reportExperiments(records,period){
 }
 
 function createWorkReport(period,source,records,scopeFilter=defaultExperimentScope) {
-  const included=scopeFilter==='全部'?records:records.filter(row=>{
+  const included=records.filter(row=>{
     const {state}=reportDemandStatus(row,period.through);
     return matchesExperimentScope(row,scopeFilter,state)&&(state==='实验中'||hasLinkedExperiment(row));
   });
@@ -92,7 +92,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
   const prior=businessRange(source.records,priorEnd,period.days);
 
   const sections=[];
-  const scope='经营数据来源：'+(typeof demoMode!=='undefined'&&demoMode?'模拟 Hive 分区':source.demo?'示例数据':'已导入经营日报')+'；日报覆盖 '+business.days+' / '+period.days+' 天。';
+  const scope='经营数据来源：'+revenueSourceLabel(source)+'；日报覆盖 '+business.days+' / '+period.days+' 天。';
   const businessLines=[scope];
   if(business.days){
     const t=business.total;
@@ -103,12 +103,12 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     }else{
       businessLines.push('对比期 '+prior.start+' 至 '+prior.end+' 覆盖 '+prior.days+' / '+period.days+' 天；周期数据不齐，暂无收入环比。');
     }
-  }else businessLines.push('本期暂无经营日报。');
+  }else if(source.records.length||source.demo)businessLines.push('本期暂无经营日报。');
   sections.push({heading:'经营表现',lines:businessLines});
   const title='媒体商业化'+period.title+' · '+period.start+(period.weekly?' 至 '+period.end:'');
-  const note=(scopeFilter==='全部'?'':'实验状态：'+scopeFilter+'（截至 '+period.through+'）。')+'统计时区：北京时间。实验统计仅含完整自然日，上线、干预和 SID 切换当天仅留档。'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
-  if(!period.weekly)return {title,note,sections,demandRows:dailyDemandRows(included,period.through)};
-  const demands=reportDemandActivity(included,period);
+  const note=(scopeFilter==='全部'?'':'实验数据范围：'+scopeFilter+'（截至 '+period.through+'）。')+'统计时区：北京时间。实验统计仅含完整自然日，上线、干预和 SID 切换当天仅留档。'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
+  if(!period.weekly)return {title,note,sections,demandRows:dailyDemandRows(records,period.through,new Set(included))};
+  const demands=reportDemandActivity(records,period);
   const experiments=reportExperiments(included,period);
   sections.push({heading:'需求进展',lines:demands.count?['本期 '+demands.count+' 条需求有变更，共 '+demands.changes+' 条记录。',...demands.lines]:['本期暂无需求变更记录。']});
   const expLines=[...experiments.observations,...experiments.recoveries];
@@ -144,7 +144,11 @@ function reportChapters(draft){
 function chapterBody(chapter){
   if(chapter.items){
     const items=chapter.items;
-    if(!items.some(r=>String(r.id)===reportReader.demand))reportReader.demand='';
+    if(reportReader.demand&&!items.some(r=>String(r.id)===reportReader.demand)){
+      const row=rows.find(r=>String(r.id)===reportReader.demand);
+      if(row&&!row.archived)return '<p>「'+esc(row.title)+'」当天暂无可展示的进展。填写后即可纳入日报。</p><button class="outline" data-progress-edit="'+esc(row.id)+'">填写当日进展</button> <button class="outline" data-all-progress>查看全部需求进展</button>';
+      reportReader.demand='';
+    }
     const selector=items.length?'<label class="reader-demand">定位需求 <select id="reader-demand"><option value="">全部需求（'+items.length+'）</option>'+items.map(r=>'<option value="'+esc(r.id)+'" '+(String(r.id)===reportReader.demand?'selected':'')+'>AD-'+esc(r.id)+' · '+esc(r.title)+'</option>').join('')+'</select></label>':'';
     return selector+dailyTable(reportReader.demand?items.filter(r=>String(r.id)===reportReader.demand):items);
   }
@@ -166,7 +170,7 @@ function renderWorkReports(){
   $('#work-reports').innerHTML=reportLibraryNav()+'<section class="pool report-settings"><div class="report-controls"><div class="seg">'+
     [['day','日报'],['week','周报']].map(([k,label])=>'<button data-report-mode="'+k+'" aria-pressed="'+(workReportView.mode===k)+'" class="'+(workReportView.mode===k?'active':'')+'">'+label+'</button>').join('')+
     '</div><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
-    '<button type="button" class="outline" data-report-yesterday>最近完整日</button><span class="report-scope-label">实验状态</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
+    '<button type="button" class="outline" data-report-yesterday>最近完整日</button><span class="report-scope-label">实验数据范围</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
     '<button class="outline" id="report-generate">刷新预览</button></div></section>'+
     '<div class="report-reader"><aside class="reader-nav"><h3>报告目录</h3><nav aria-label="报告目录">'+nav+'</nav></aside><section class="pool report-output">'+
     '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions"><button type="button" class="outline" id="report-archive">存入历史</button><button class="primary" id="report-copy">复制整份报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
@@ -187,6 +191,7 @@ document.addEventListener('change',e=>{
   workReportView.date=e.target.value;renderWorkReports();
 });
 document.addEventListener('click',async e=>{
+  if(e.target.closest('[data-all-progress]')){reportReader.demand='';renderWorkReports();return;}
   const entry=e.target.closest('[data-reader-index]');
   if(entry){selectReportChapter(Number(entry.dataset.readerIndex),'[data-reader-index="'+entry.dataset.readerIndex+'"]');return;}
   if(e.target.closest('[data-report-yesterday]')){

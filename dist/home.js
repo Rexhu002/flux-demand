@@ -36,7 +36,7 @@ function homeAgenda(records,today){
 }
 function homeRevenue(records,date){
   const current=businessRange(records,date,1);
-  if(!current.days)return '<p class="home-quiet">暂无当日经营数据。</p>';
+  if(!current.days)return '<p class="home-quiet">'+(records.length||demoMode?'暂无当日经营数据。':'尚未接入经营数据')+'</p>';
   const prior=businessRange(records,revDay(date,-7),1);
   const {revenue}=current.total;
   const label='周同比 · '+prior.end.slice(5);
@@ -86,7 +86,7 @@ function renderHome(){
   const records=databaseRecords('revenue');
   $('#pagetitle').textContent='实验对照台';
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
-  $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+homeRevenueHistory(records,date)+'</section>';
+  $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+(records.length?homeRevenueHistory(records,date):'')+'</section>';
   $('#home-followups').innerHTML='<section class="desk-note"><header><h2>重点关注</h2><button type="button" data-home-focus>查看全部 '+agenda.length+' 项</button></header>'+
     (agenda.length?attentionList(agenda.slice(0,3)):'<p>当前没有待处理的需求。</p>')+'</section>'+
     '<section class="desk-note"><header><h2>个人日历 <small>模拟</small></h2><button type="button" data-home-calendar>未来 7 天</button></header>'+

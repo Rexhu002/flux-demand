@@ -43,14 +43,16 @@ function reportDemandStatus(row,date){
   return {state,archived};
 }
 
-function dailyDemandRows(records,date){
+function dailyDemandRows(records,date,experimentRows){
   const items=[];
   for(const row of records){
     const dayOf=value=>activityDayFormat.format(new Date(value));
     const notes=(row.dailyProgress||[]).find(n=>n.date===date)||{};
     const logs=(row.logs||[]).filter(l=>dayOf(l.at)===date && !l.text.startsWith('填写需求日报 '));
     const {state,archived}=reportDemandStatus(row,date);
-    const stages=allSegments(row).filter(s=>(!s.start||s.start<=date)&&(!s.closed||s.closed>date));
+    const withExperiments=!experimentRows||experimentRows.has(row);
+    if(!withExperiments&&!notes.date&&!logs.length&&!(row.created&&dayOf(row.created)===date))continue;
+    const stages=withExperiments?allSegments(row).filter(s=>(!s.start||s.start<=date)&&(!s.closed||s.closed>date)):[];
     const hasData=stages.some(s=>s.collected===date||(s.dailyMeasurements||[]).some(d=>d.date===date)||(s.metricGroups||[]).some(g=>g.days.some(d=>d.date===date)));
     if(!notes.date&&!logs.length&&!hasData&&(archived||['已结束','暂停'].includes(state)||(row.created&&dayOf(row.created)>date)))continue;
     items.push({id:row.id,title:row.title,state,archived:row.archived,notes,logs:logs.map(l=>l.text),
@@ -115,7 +117,7 @@ document.addEventListener('click',e=>{
     workReportView.date=b.dataset.reportDay||((row.archived||['已结束','暂停'].includes(row.state))&&recent)||reportToday();
     viewingReportHistory=false;workReportView.mode='day';view.nav='工作报告';
     if(window.location.hash!=='#reports')history.pushState(null,'',window.location.pathname+window.location.search+'#reports');
-    workReportView.scope=scopeForExperimentTarget(row,workReportView.scope,reportDemandStatus(row,workReportView.date).state);
+    if(hasLinkedExperiment(row))workReportView.scope=scopeForExperimentTarget(row,workReportView.scope,reportDemandStatus(row,workReportView.date).state);
     const p=currentWorkPeriod();
     generateWorkDraft(p);
     reportReader.period=p.key;reportReader.section='demands';reportReader.demand=String(row.id);

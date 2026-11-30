@@ -60,10 +60,11 @@ function validateRevenue(payload) {
     if(seen.has(key))fail('同一统计日和场景在文件中重复。');seen.add(key);return out;
   });
 }
+function revenueSourceLabel({records,demo}){
+  return demo?'模拟 Hive 分区':records.length?'已导入经营日报':'尚未接入经营数据';
+}
 function revenueSource() {
-  const records=databaseRecords('revenue');
-  if(records.length)return {records,demo:demoMode};
-  return {records:demoRevenue(revDay(reportToday(),-1)),demo:true};
+  return {records:databaseRecords('revenue'),demo:demoMode};
 }
 async function importRevenue(payload) {
   const batch=validateRevenue(payload);
@@ -258,6 +259,12 @@ document.addEventListener('click',event=>{
 });
 function renderRevenue() {
   const {records,demo}=revenueSource();
+  if(!records.length&&!demo){
+    analysisInput=null;
+    $('#revenue-monitor').classList.toggle('expanded',false);
+    $('#revenue-monitor').innerHTML='<section class="pool monitor-panel"><h2>尚未接入经营数据</h2><p>导入经营日报后，即可查看收入、趋势和场景明细。</p><button class="primary" id="rev-import">导入经营日报</button></section>';
+    return;
+  }
   const types=[...new Set(records.map(r=>r.adType1).filter(Boolean))].sort();
   if(revenueView.adType===null)revenueView.adType=types.includes('详情页')?'详情页':'';
   if(!types.includes(revenueView.adType))revenueView.adType='';
@@ -284,7 +291,7 @@ function renderRevenue() {
   const breakdown=[...grouped].map(([scene,data])=>({scene,...totals(data)})).sort((a,b)=>b.revenue-a.revenue);
   const rows=breakdown.map(r=>'<tr><td><button class="scene-link" data-drill-scene="'+esc(r.scene)+'" aria-label="查看'+esc(r.scene)+'的经营趋势">'+esc(r.scene)+icon('right')+'</button></td><td>¥'+displayBusiness('revenue',r.revenue)+'</td><td>'+ (current.total.revenue?(r.revenue/current.total.revenue*100).toFixed(1)+'%':'—')+'</td><td>'+displayBusiness('impressions',r.impressions)+'</td><td>'+displayBusiness('ecpm',r.ecpm)+'</td></tr>').join('');
   $('#revenue-monitor').classList.toggle('expanded',revenueView.expanded);
-  const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<button type="button" class="outline rev-filter-toggle" data-mobile-rev-filters aria-controls="rev-filter-panel" aria-expanded="'+mobileRevenueFilters+'">'+icon('sliders')+(mobileRevenueFilters?'收起筛选':'调整筛选')+'</button><div id="rev-filter-panel" class="rev-toolbar '+(mobileRevenueFilters?'mobile-open':'')+'"><div class="rev-source"><b>'+(demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入日报')+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
+  const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<button type="button" class="outline rev-filter-toggle" data-mobile-rev-filters aria-controls="rev-filter-panel" aria-expanded="'+mobileRevenueFilters+'">'+icon('sliders')+(mobileRevenueFilters?'收起筛选':'调整筛选')+'</button><div id="rev-filter-panel" class="rev-toolbar '+(mobileRevenueFilters?'mobile-open':'')+'"><div class="rev-source"><b>'+revenueSourceLabel({records,demo})+'</b><span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
     '<div class="seg">'+[1,7,14,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
     (types.length?inputs('全部广告类型',types,'rev-type',revenueView.adType):'')+inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" max="'+yesterday+'" value="'+end+'"></label><label class="rev-date">基期截至 <input type="date" id="rev-base" max="'+yesterday+'" value="'+prior.end+'"></label>'+(revenueView.baseline?'<button class="outline" data-auto-base>自动基期</button>':'')+'<button id="rev-import" class="outline">'+icon('download')+'导入数据</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
     '<div class="monitor-scope"><strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>统计 '+current.start+(span>1?' 至 '+current.end:'')+'　/　对照 '+prior.start+(span>1?' 至 '+prior.end:'')+'</span><button class="outline" data-monitor-board="'+end+'">在数据看板查看明细</button></div>'+

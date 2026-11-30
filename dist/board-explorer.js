@@ -131,17 +131,17 @@ function renderDataBoard(){
   const selected=records.filter(r=>(!q.adType||(r.adType1||'未标注')===q.adType)&&(!q.scene||r.scene===q.scene));
   const period=boardPeriod(q,endOfData);
   const current=businessRange(selected,period.end,period.days);
-  const rows=boardGroups(current,q.dimensions,q.metrics,q.tag);
+  const rows=current.days?boardGroups(current,q.dimensions,q.metrics,q.tag):[];
   if(q.sort==='desc'||q.limit!=='0'){
     rows.sort((a,b)=>(b.values[q.rankMetric]??-Infinity)-(a.values[q.rankMetric]??-Infinity)||a.label.localeCompare(b.label,'zh-CN'));
   }else rows.sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
   const {library,config,query}=explorerMarkup(records,endOfData);
-  const source=demoMode?'模拟 Hive 分区':demo?'示例数据':'已导入经营日报';
+  const source=revenueSourceLabel({records,demo});
   const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
   const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开配置':'专注看图')+'</button>';
   const coverage=source+' · '+boardDateLabel(current.start,current.end)+' · 有记录 '+current.days+' / '+period.days+' 天';
-  $('#dataset-space').innerHTML='<div class="board-workbar">'+savedBoardChoices()+'<div class="board-bar-actions"><button type="button" class="outline" data-save-board>保存配置</button>'+toggle+focus+'</div></div>'+
+  $('#dataset-space').innerHTML='<div class="board-workbar">'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?'<button type="button" class="outline" data-save-board="update">更新当前配置</button><button type="button" class="outline" data-save-board="new">另存为</button>':'<button type="button" class="outline" data-save-board="new">保存配置</button>')+toggle+focus+'</div></div>'+
     '<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'" data-panel="'+boardPanel+'">'+
     '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+boardMarkup(renderedBoardRows,coverage)+'</div></div>';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
@@ -271,29 +271,45 @@ function savedBoardChoices(){
   }).join('');
   return '<div class="saved-board-bar"><span class="saved-board-label">已保存看板</span><div class="board-shortcuts" role="group" aria-label="已保存看板">'+(buttons||'<span class="board-shortcuts-empty">暂无配置</span>')+'</div></div>';
 }
-function openBoardSave(){
+function openBoardSave(update){
   if(!boardReady(explorerDraft)){toast('请先选择至少一个维度和指标');return;}
-  const previous=databaseRecords('boardViews').find(v=>v.id===openedBoardView);
-  openDialog(dhead('保存看板配置')+'<form id="board-save-form"><div class="dbody"><label class="field">看板名称<input name="name" required maxlength="60" placeholder="例如：近 14 天分场景收入" value="'+esc(previous?.name||'')+'"></label>'+
-    '<p>保存当前配置的维度、指标、筛选和图表设置。相对日期将随数据日期滚动。</p><p role="alert" class="library-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button><button class="primary" type="submit">'+(previous?'保存更改':'保存看板')+'</button></div></form>');
-  const input=dialog.querySelector('[name="name"]');input.focus();input.select();
-  if(previous)input.addEventListener('input',()=>{dialog.querySelector('[type="submit"]').textContent=input.value.trim()===previous.name?'保存更改':'另存为新看板';});
+  const current=databaseRecords('boardViews').find(v=>v.id===openedBoardView);
+  if(update&&!current){toast('找不到需要更新的看板');return;}
+  const title=update?'更新当前配置':current?'另存为新看板':'保存看板配置';
+  const nameField=update?'<p>将更新看板「<strong>'+esc(current.name)+'</strong>」的查询和图表设置。</p>':
+    '<label class="field">新看板名称<input name="name" required maxlength="60" placeholder="例如：近 14 天分场景收入"></label>';
+  openDialog(dhead(title)+'<form id="board-save-form" data-update-id="'+esc(update?current.id:'')+'"><div class="dbody">'+nameField+
+    '<p>维度、指标、筛选和图表设置一起保存。相对日期随数据日期滚动。</p><p role="alert" class="library-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button>'+
+    '<button class="primary" type="submit">'+(update?'确认更新':'保存新看板')+'</button></div></form>');
+  dialog.querySelector(update?'[type="submit"]':'[name="name"]').focus();
+}
+async function persistBoardView(targetId,newName){
+  const all=databaseRecords('boardViews'),target=targetId&&all.find(v=>v.id===targetId);
+  if(targetId&&!target)throw Error('找不到需要更新的看板，请重新打开。');
+  const name=target?target.name:(newName||'').trim();
+  if(!name)throw Error('请输入看板名称。');
+  if(!target&&all.some(v=>v.name===name))throw Error('该名称已被使用，请换一个名称。');
+  const query=boardSnapshot(explorerDraft);delete query.selected;
+  const record={id:targetId||crypto.randomUUID(),name,query,savedAt:new Date().toISOString()};
+  await writeCollections({boardViews:[...all.filter(v=>v.id!==record.id),record]});
+  return record.id;
 }
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='board-save-form')return;
   e.preventDefault();
   const form=e.target,button=form.querySelector('[type="submit"]'),error=form.querySelector('[role="alert"]');
-  const name=form.elements.name.value.trim(),all=databaseRecords('boardViews'),same=all.find(v=>v.name===name);
-  if(!name||same&&same.id!==openedBoardView){error.textContent=name?'该名称已被使用，请换一个名称。':'请输入看板名称。';return;}
   button.disabled=true;
   try{
-    const query=boardSnapshot(explorerDraft);delete query.selected;
-    const record={id:same?.id||crypto.randomUUID(),name,query,savedAt:new Date().toISOString()};
-    await writeCollections({boardViews:[...all.filter(v=>v.id!==record.id),record]});
-    openedBoardView=record.id;runBoardQuery();dialog.close();renderDataBoard();const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=0;toast('看板已保存');
+    openedBoardView=await persistBoardView(form.dataset.updateId,form.elements.name?.value);
+    runBoardQuery();dialog.close();renderDataBoard();
+    const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=0;
+    toast(form.dataset.updateId?'看板配置已更新':'新看板已保存');
   }catch(err){error.textContent=err.message;}finally{button.disabled=false;}
 });
-document.addEventListener('click',e=>{if(e.target.closest('[data-save-board]'))openBoardSave();});
+document.addEventListener('click',e=>{
+  const action=e.target.closest('[data-save-board]');
+  if(action)openBoardSave(action.dataset.saveBoard==='update');
+});
 function activateSavedBoard(id){
   const saved=databaseRecords('boardViews').find(v=>v.id===id);
   if(!saved)return;

@@ -328,3 +328,6 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .snapshot-table{overflow-x:auto}.snapshot-table table{width:auto;min-width:min(100%,42rem);border-collapse:collapse}.snapshot-table th,.snapshot-table td{padding:.45em .7em;border:1px solid var(--line,#ddd);text-align:left}
 .library-error{color:#9d362f}.library-toolbar{margin-bottom:12px}
 @media(max-width:700px){.saved-board-bar{flex-basis:100%}.snapshot-article,.history-list{min-width:0}}
+
+.desk-change-caption{text-align:left;padding:5px 10px;color:var(--subtle);font-size:13px}
+.board-bar-actions{flex-wrap:wrap;max-width:100%}

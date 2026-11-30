@@ -25,6 +25,15 @@ await vm.runInContext(`(async()=>{
   assert.equal(scopeForExperimentTarget({state:'已结束',sid:'A'}),'已结束');
   assert.equal(scopeForExperimentTarget({state:'开发中'}),'全部');
   view.experiment='';
+  assert.equal(revenueSource().records.length,0);
+  assert.equal(revenueSource().demo,false);
+  for(const [nav,selector] of [['首页','#home-summary'],['经营监控','#revenue-monitor'],['数据看板','#dataset-space'],['工作报告','#work-reports']]){
+    view.nav=nav;render();
+    if(nav==='工作报告'){
+      const text=workMarkdown(generateWorkDraft(currentWorkPeriod()));assert.ok(text.includes('尚未接入经营数据'));assert.ok(!text.includes('示例数据'));
+    }else assert.ok($(selector).innerHTML.includes('尚未接入经营数据'));
+  }
+  view.nav='首页';render();
   const demos=exampleExperiments([]);
   assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
   const demand=demos[0], currentControls=segmentControls(demand,activeSegment(demand));
@@ -101,6 +110,13 @@ await vm.runInContext(`(async()=>{
   const historyPeriod=workPeriod('day',testDay);
   assert.equal(createWorkReport(historyPeriod,{records:[],demo:false},rows,'实验中').demandRows.length,2);
   assert.equal(createWorkReport(historyPeriod,{records:[],demo:false},rows,'已结束').demandRows.length,0);
+  const development=writeDailyProgress({id:701,title:'素材审核回传',state:'开发中',logs:[]},testDay,{progress:'完成联调',plan:'',design:'',decision:''},now);
+  const endedWithNote={...development,id:702,title:'已结束实验',state:'已结束',sid:'OLD',metricGroups:[g]};
+  const standup=createWorkReport(historyPeriod,{records:[],demo:false},[...rows,development,endedWithNote]);
+  assert.ok(workMarkdown(standup).includes('完成联调'));
+  assert.ok(standup.demandRows.some(r=>r.id===701&&r.stages.length===0));
+  assert.ok(standup.demandRows.some(r=>r.id===702&&r.stages.length===0));
+  assert.ok(standup.demandRows.some(r=>r.stages.length>0));
   const week=workPeriod('week',reportToday());
   const ending=createWorkReport(week,{records:[],demo:false},rows,'已结束');
   assert.ok(workMarkdown(ending).includes(demos[1].title));assert.ok(!workMarkdown(ending).includes(demos[0].title));
@@ -273,6 +289,7 @@ await vm.runInContext(`(async()=>{
   assert.ok(boardDetail(grouped[0]).includes('2026-11-19'));
   const byTag=boardGroups(boardRange,['adType','scene','tag'],['acp','ctr'],'餐饮')[0];
   assert.equal(byTag.values.acp,2.4);assert.equal(byTag.values.ctr,null);
+  Object.assign(explorerDraft,{days:'7',end:'2026-11-20'});runBoardQuery();
   view.nav='数据看板';render();
   assert.ok($('#mainnav').innerHTML.includes('data-nav="数据看板"'));assert.equal($('#dataset-space').hidden,false);
   assert.equal($('#revenue-monitor').hidden,true);assert.equal($('#request-pool').hidden,true);
@@ -316,6 +333,12 @@ await vm.runInContext(`(async()=>{
   assert.ok(savedBoardChoices().includes('aria-pressed="true"'));
   editBoard({days:'7'});assert.ok(savedBoardChoices().includes('已修改'));
   activateSavedBoard('saved-view');assert.equal(explorerDraft.days,'14');
+  assert.ok($('#dataset-space').innerHTML.includes('更新当前配置'));
+  editBoard({days:'7'});
+  const copyId=await persistBoardView('','第二个配置');
+  assert.notEqual(copyId,'saved-view');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'14');
+  await assert.rejects(()=>persistBoardView('','第二个配置'),/已被使用/);
+  await persistBoardView('saved-view','');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'7');
   view.nav='经营监控';render();assert.ok($('#dataset-space').hidden);
   const bad={...demo.at(-1),customers:[{tag:'餐饮',revenue:10,clicks:1,activePoi:5}]};
   await assert.rejects(()=>importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[bad]}),/在投 POI/);
@@ -355,7 +378,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(items.find(i=>i.id===1006).state,'仅留档');
   assert.deepEqual(homeAgenda(records,revDay(date,1)).map(e=>e.row.id).sort(),[1003,1004,1009]);
   assert.ok(homeRevenue(state.records.revenue,date).includes('3,712'));
-  assert.ok(homeRevenue([],date).includes('暂无当日经营数据'));
+  assert.ok(homeRevenue([],date).includes('尚未接入经营数据'));assert.ok(homeRevenue([{date:revDay(date,-1),scene:'甲',revenue:1,impressions:1}],date).includes('暂无当日经营数据'));
   const expired={...records[0],expEnd:revDay(date,-1),collected:''};
   assert.ok(homeAgenda([expired],date)[0].notes.some(n=>n.includes('待回收')));
   assert.deepEqual(homeAgenda([{...expired,state:'暂停'}],date)[0].notes,['待确认恢复计划']);
