@@ -324,3 +324,10 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 
 .desk-change-caption{text-align:left;padding:5px 10px;color:var(--subtle);font-size:13px}
 .board-bar-actions{flex-wrap:wrap;max-width:100%}
+
+.navitem [data-assistant-count]{margin-inline-start:auto;padding:1px 6px;border-radius:10px;background:#deead2;color:#233628;font-weight:650;line-height:1.5;font-size:11px;font-variant-numeric:tabular-nums}
+.navitem [data-assistant-count][hidden]{display:none}
+@media(min-width:721px){.compact-rail .navitem [data-assistant-count]:not([hidden]){position:absolute;top:5px;right:7px;width:7px;height:7px;padding:0;overflow:hidden;font-size:0}}
+.home-follow-actions,.settings-assistant{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.settings-assistant{justify-content:space-between;border-top:1px solid var(--line,#dfe4db);padding-top:16px;margin-top:16px}
+.settings-assistant p{margin:4px 0 0}

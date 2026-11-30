@@ -87,7 +87,7 @@ function renderHome(){
   $('#pagetitle').textContent='实验对照台';
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
   $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+(records.length?homeRevenueHistory(records,date):'')+'</section>';
-  $('#home-followups').innerHTML='<section class="desk-note"><header><h2>重点关注</h2><button type="button" data-home-focus>查看全部 '+agenda.length+' 项</button></header>'+
+  $('#home-followups').innerHTML='<section class="desk-note"><header><h2>重点关注</h2><div class="home-follow-actions"><button type="button" data-nav="工作助理">打开工作助理</button><button type="button" data-home-focus>查看全部 '+agenda.length+' 项</button></div></header>'+
     (agenda.length?attentionList(agenda.slice(0,3)):'<p>当前没有待处理的需求。</p>')+'</section>'+
     '<section class="desk-note"><header><h2>个人日历 <small>模拟</small></h2><button type="button" data-home-calendar>未来 7 天</button></header>'+
     (events.length?calendarList(events.slice(0,3),today):'<p>未来七天暂无模拟日程。</p>')+'</section>';

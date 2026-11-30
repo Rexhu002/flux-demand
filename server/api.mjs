@@ -1,5 +1,5 @@
 // The same SQL and HTTP contract are used by D1 and local SQLite.
-const collections=['demands','revenue','tools','reportHistory','boardViews'];
+const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems'];
 const bodyLimit=8*1024*1024;
 function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -44,8 +44,22 @@ function validateMetricGroups(groups,arms){
     }
   }
 }
+function assistantIdentity(row){
+  const validTime=value=>typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value));
+  if(typeof row.id!=='string'||!/^[a-z0-9-]{1,80}$/i.test(row.id)||!['date','days','rule'].includes(row.kind)||
+    !['open','done','ignored'].includes(row.status)||!validTime(row.createdAt)||!validTime(row.updatedAt))invalid('助理提醒编号、类型、状态或时间无效');
+  if([['title',200],['owner',120],['sid',240],['controlSid',240],['placement',120],['ruleKey',4000],['reason',2000]]
+    .some(([key,limit])=>typeof row[key]!=='string'||row[key].length>limit)||!row.title.trim())invalid('助理提醒标题或说明无效');
+  if(row.demandId!==null&&(!Number.isSafeInteger(row.demandId)||row.demandId<1)||
+    !Number.isSafeInteger(row.segment)||row.segment<0||!Number.isSafeInteger(row.minDays)||row.minDays<0||row.minDays>365||
+    row.snoozeUntil!==''&&!validTime(row.snoozeUntil)||row.dueAt!==''&&!validTime(row.dueAt))invalid('助理提醒关联项、观测天数或提醒时间无效');
+  if(row.kind==='date'&&!row.dueAt||row.kind==='days'&&(!row.demandId||!row.segment||!row.sid||!row.controlSid||!row.minDays)||
+    row.kind==='rule'&&!row.ruleKey)invalid('助理提醒缺少日期、实验分组或规则编号');
+  return row.id;
+}
 function identity(collection,row){
   if(!row || typeof row!=='object' || Array.isArray(row)) invalid('记录格式错误');
+  if(collection==='assistantItems')return assistantIdentity(row);
   if(collection==='reportHistory'||collection==='boardViews'){
     if(typeof row.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(row.id)||!Number.isFinite(Date.parse(row.savedAt)))invalid('保存记录的编号或时间无效');
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;

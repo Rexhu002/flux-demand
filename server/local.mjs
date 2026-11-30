@@ -1,3 +1,4 @@
+import {assistantAiApi} from './assistant-ai.mjs';
 import {demoApi} from './demo.mjs';
 import http from 'node:http';
 import {readFile,access} from 'node:fs/promises';
@@ -18,15 +19,17 @@ const server=http.createServer(async(req,res)=>{
       const response=demoApi(new URL(req.url,'http://localhost'),req.method);
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
-    if(path==='/api/workspace'||path==='/api/companies'){
+    const assistantRoute=path.startsWith('/api/assistant/');
+    if(assistantRoute||path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
-        if(bytes>8*1024*1024){res.writeHead(413);res.end('请求过大');return;}
+        if(bytes>(assistantRoute?24*1024:8*1024*1024)){res.writeHead(413);res.end('请求过大');return;}
         chunks.push(chunk);
       }
-      const result=await workspaceApi(new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
-        body:req.method==='POST'?Buffer.concat(chunks):undefined}),db,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'');
+      const request=new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
+        body:req.method==='POST'?Buffer.concat(chunks):undefined});
+      const result=assistantRoute?await assistantAiApi(request,process.env):await workspaceApi(request,db,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'');
       res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);res.end();return;}

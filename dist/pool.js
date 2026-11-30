@@ -136,7 +136,7 @@ function renderDeskInspector(item){
   panel.innerHTML='<header><span class="code">AD-'+row.id+' · '+esc(row.experimentId||'未填实验编号')+'</span><h2>'+esc(row.title)+'</h2><p>'+esc([row.state,reading?.placement,reading?.sid?'SID '+reading.controlSid+' / '+reading.sid:''].filter(Boolean).join(' · '))+'</p></header>'+
     '<div class="desk-tabs" role="group" aria-label="实验详情">'+tabs+'</div>'+
     (deskTab==='evidence'?deskEvidence(row,reading):decision)+
-    '<footer>'+adjustGroupButton(row)+'<button type="button" class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button></footer>';
+    '<footer>'+adjustGroupButton(row)+assistantReminderButton(row,reading)+'<button type="button" class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button></footer>';
 }
 function glanceComparison(demands){
   const entries=[];

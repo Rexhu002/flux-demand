@@ -1,6 +1,6 @@
 'use strict';
 
-const savedCollections=['reportHistory','boardViews'];
+const savedCollections=['reportHistory','boardViews','assistantItems'];
 const collectionNames=['demands','revenue','tools',...savedCollections];
 const legacyKeys={demands:'flowdesk-demand-v1',revenue:'flowdesk-business-report-v1',tools:'flowdesk-tool-links-v1'};
 let workspaceState=null, databaseBusy=false;
@@ -72,7 +72,7 @@ async function startWorkspace(){
       for(const c of savedCollections)workspaceState.records[c]=Array.isArray(saved[c])?saved[c]:[];
       const notice=document.querySelector('#demo-notice');
       notice.hidden=false;
-      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 报告历史和看板配置保存在此浏览器，业务数据刷新后重置</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
+      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 报告历史、看板配置和助理提醒保存在此浏览器，业务数据刷新后重置</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
       document.querySelector('main footer').textContent='模拟数据 · 刷新可恢复初始分区';
     }
     updateRowsFromDatabase();
@@ -108,7 +108,7 @@ async function mergeBackup(records){
   updateRowsFromDatabase();render();toast('导入完成');
 }
 function databaseControls(){
-  return '<section class="pool db-tools"><h2>数据库与迁移</h2><p>备份包含需求、实验分段与历史、经营日报、自定义工具、报告历史和看板配置。导入时会检查重复记录。</p><div>'+
+  return '<section class="pool db-tools"><h2>数据库与迁移</h2><p>备份包含需求、实验分段与历史、经营日报、自定义工具、报告历史、看板配置和助理提醒。导入时会检查重复记录。</p><div>'+
     '<button class="outline" id="db-export">导出数据库备份</button><label class="outline">导入备份<input id="db-file" type="file" accept=".json,application/json"></label>'+
     (hasLegacyData()?'<button class="outline" data-migrate>导入此浏览器旧数据</button>':'')+
     '<a href="/download/flowdesk.tar.gz" download class="outline">下载公司部署包</a></div></section>';

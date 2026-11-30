@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+import {demoApi} from '../server/demo.mjs';
+
+const read = name => readFileSync(new URL('../dist/' + name, import.meta.url), 'utf8');
+const today = '2025-04-21';
+const now = Date.parse(today + 'T12:00:00+08:00');
+class DemoClock extends Date {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+  static now() { return now; }
+}
+
+async function openAssistant(storage = new Map()) {
+  const elements = new Map(), clickHandlers = [];
+  const noop = () => {};
+  function element(selector) {
+    if (!elements.has(selector)) elements.set(selector, {
+      innerHTML: '', textContent: '', dataset: {}, value: '', classList: {add:noop, remove:noop, toggle:noop, contains:()=>false},
+      querySelector:element, querySelectorAll:()=>[], addEventListener:noop, setAttribute:noop, removeAttribute:noop, contains:()=>false, focus:noop,
+      showModal(){ this.open=true; }, close(){ this.open=false; },
+    });
+    return elements.get(selector);
+  }
+  const location = new URL('http://local/?demo=hive#assistant');
+  const ctx = vm.createContext({
+    window:{location, addEventListener:noop, matchMedia:()=>({matches:false, addEventListener:noop})},
+    document:{body:element('body'), querySelector:element, querySelectorAll:()=>[], getElementById:id=>element('#'+id),
+      addEventListener:(type,fn)=>{if(type==='click')clickHandlers.push(fn);}},
+    localStorage:{getItem:key=>storage.get(key)??null, setItem:(key,value)=>storage.set(key,value)},
+    fetch:async path=>{
+      if (path === '/workspace.md') return new Response(read('workspace.md'));
+      if (path === '/api/demo/hive') return demoApi(new URL('/api/demo/hive?asOf=2025-04-20',location), 'GET');
+      throw Error('Unexpected request: ' + path);
+    },
+    crypto, URL, URLSearchParams, Intl, Date:DemoClock, setTimeout:noop, clearTimeout:noop,
+  });
+  for (const [,file] of read('index.html').matchAll(/<script defer src="([^"]+)"/g)) {
+    vm.runInContext(read(file), ctx, {filename:file});
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(element('#db-message').textContent, '');
+  async function clickAction(key, action) {
+    const target = {dataset:{asAction:action, asKey:key}, matches:()=>false, hasAttribute:()=>false, closest:selector=>
+      selector.split(',').some(s=>['button','[data-as-action]'].includes(s.trim())) ? target : null};
+    for (const click of clickHandlers) await click({target,preventDefault:noop});
+  }
+  return {element, clickAction, eval:source=>vm.runInContext(source,ctx)};
+}
+
+test('the assistant opens by direct link with actionable, demand-linked mock Hive evidence', async () => {
+  const page = await openAssistant();
+  assert.equal(page.eval('view.nav'), '工作助理');
+  assert.equal(page.element('#assistant-space').hidden, false);
+  assert.equal(page.element('#home-space').hidden, true);
+  assert.match(page.element('#mainnav').innerHTML, /data-nav="工作助理"/);
+  const body = page.element('#assistant-space').innerHTML;
+  assert.match(body, /data-as-new/);
+  assert.match(body, /data-experiment-link="1001"/);
+  const items = page.eval('assistantCurrent()');
+  assert.ok(items.some(i=>i.demandId === 1001 && i.segment === 2 && i.sid === 'B2' && i.title.includes('零消耗')));
+  assert.ok(items.some(i=>i.demandId === 1001 && i.segment === 2 && i.sid === 'C'));
+  assert.ok(items.some(i=>i.demandId === 1009 && i.reason.includes('今日研发开始')));
+  assert.ok(!items.some(i=>i.demandId === 1008 || i.sid === 'B1'));
+  const mine = page.eval("assistantInbox(rows, [], '周宁')");
+  assert.ok(mine.length && mine.every(i=>i.owner === '周宁'));
+});
+
+test('time reminders enter the inbox at the chosen instant; experiment reminders count full days for their SID pair and segment only', async () => {
+  const page = await openAssistant();
+  const {rows, assistantInbox, assistantDayProgress, switchSegment} =
+    page.eval('({rows, assistantInbox, assistantDayProgress, switchSegment})');
+  const row = rows.find(r=>r.id === 1001);
+  const pair = row.metricGroups.find(g=>g.sid === 'C');
+  const item = {id:crypto.randomUUID(), kind:'days', status:'open', demandId:row.id, title:'核对分组', owner:row.owner,
+    segment:2, controlSid:'A', sid:'C', placement:pair.placement, minDays:4, dueAt:'', snoozeUntil:''};
+  const date = {...item, id:crypto.randomUUID(), kind:'date', title:'跟进评审', dueAt:new Date(now).toISOString()};
+  const lookup = (record, reminder, at=now) => assistantInbox([record], [reminder], '', today, at).find(i=>i.key === reminder.id);
+  assert.equal(lookup(row,date,now-1).bucket, 'waiting');
+  assert.equal(lookup(row,date,now).bucket, 'today');
+  assert.equal(assistantDayProgress(item,row).count, 3); // no switch day or delayed C partition
+  assert.equal(lookup(row,item).bucket, 'waiting');
+  assert.equal(lookup(row,{...item,minDays:3}).bucket, 'today');
+  const next = switchSegment(row,{sid:'D',original:'B2',start:today,reason:'新策略'},new Date(now).toISOString(),today);
+  assert.equal(lookup(next,item).bucket, 'handled');
+  assert.equal(assistantDayProgress(item,next).count, 3);
+  assert.equal(assistantDayProgress({...item,segment:3,sid:'D'},next).count, 0);
+});
+
+test('snoozing and completing generated items survives reopening the assistant', async () => {
+  const storage = new Map();
+  const page = await openAssistant(storage);
+  const items = page.eval('assistantCurrent()');
+  const zero = items.find(i=>i.demandId===1001 && i.sid==='B2');
+  const development = items.find(i=>i.demandId===1009);
+  await page.clickAction(zero.key, 'snooze');
+  await page.clickAction(development.key, 'done');
+  const reopened = await openAssistant(storage);
+  const get = (inbox,key) => {
+    const matches = inbox.filter(i=>i.key===key);
+    assert.equal(matches.length,1,'a saved action must replace its original rule');
+    return matches[0];
+  };
+  const after = reopened.eval('assistantCurrent()');
+  const snoozed = get(after,zero.key);
+  assert.equal(snoozed.bucket, 'waiting');
+  assert.ok(Date.parse(snoozed.snoozeUntil)>now);
+  assert.equal(get(after,development.key).bucket, 'handled');
+  assert.equal(get(after,development.key).status, 'done');
+  const nextDay = reopened.eval('({rows, assistantInbox, saved:databaseRecords("assistantItems")})');
+  const due = nextDay.assistantInbox(nextDay.rows,nextDay.saved,'','2025-04-22',Date.parse(snoozed.snoozeUntil));
+  assert.equal(get(due,zero.key).bucket, 'today');
+});
+
+test('creating reminders through the form saves the chosen time or current experiment group', async () => {
+  const page = await openAssistant();
+  const {assistantSubmit, assistantPairs, assistantCurrent, row} =
+    page.eval('({assistantSubmit, assistantPairs, assistantCurrent, row:rows.find(r=>r.id===1001)})');
+  function form(values) {
+    const elements = Object.fromEntries(Object.entries({owner:'Rex',reason:'', ...values}).map(([k,value])=>[k,{value}]));
+    const controls = {'[type=submit]':{}, '[role=alert]':{}};
+    return {elements, dataset:{segment:'2'}, querySelector:k=>controls[k]};
+  }
+  const pair = assistantPairs(row).find(g=>g.sid==='C');
+  const grouped = form({title:'复核 C 组消耗', trigger:'days', demandId:'1001', minDays:'4', pair:pair.key});
+  grouped.dataset.segment='1';
+  await assistantSubmit(grouped);
+  assert.match(grouped.querySelector('[role=alert]').textContent, /分组已调整/);
+  assert.ok(!assistantCurrent().some(i=>i.title==='复核 C 组消耗'));
+  grouped.dataset.segment='2';
+  await assistantSubmit(grouped);
+  const watch = assistantCurrent().find(i=>i.title==='复核 C 组消耗');
+  assert.equal(watch.sid, 'C');
+  assert.equal(watch.controlSid, 'A');
+  assert.equal(watch.segment, 2);
+  assert.equal(watch.placement, pair.placement);
+  assert.equal(watch.bucket, 'waiting');
+  await assistantSubmit(form({title:'评审准备', trigger:'date', demandId:'', due:'2025-04-21T14:30'}));
+  const scheduled = assistantCurrent().find(i=>i.title==='评审准备');
+  assert.equal(scheduled.dueAt, '2025-04-21T06:30:00.000Z');
+  assert.equal(scheduled.demandId, null);
+  assert.equal(scheduled.bucket, 'waiting');
+});

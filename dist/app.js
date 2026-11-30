@@ -1,6 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const paths={
+bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 9h18c0-1-3-2-3-9ZM10 20a2 2 0 0 0 4 0"/>',
 home:'<path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/>',
 panel:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
 layers:'<path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
@@ -59,7 +60,7 @@ function dayAt(n){let d=new Date();d.setDate(d.getDate()+n);return d}
 function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:initialStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+initialStates[s]}]}})}
 let rows=[];
 
-const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#tools':'常用工具箱','#company':'公司与 Agent'};
+const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#assistant':'工作助理','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#tools':'常用工具箱','#company':'公司与 Agent'};
 let demandStagesExpanded=false;
 const view={nav:workspaceRoutes[window.location?.hash]||'首页',q:'',status:'',pr:'',engineer:'',experiment:defaultExperimentScope,page:1,layout:'list',order:'rank'},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -76,7 +77,7 @@ function filtered(group=overviewRows()){
   return group.filter(row=>!view.status||row.state===view.status).sort(
     view.layout==='list' && view.order==='rank' && view.nav!=='已归档'?byPoolRank:(a,b)=>b.updated.localeCompare(a.updated)||b.id-a.id);
 }
-function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':'')+'" '+(view.nav===n?'aria-current="page" ':'')+'title="'+n+'" aria-label="'+n+'" data-nav="'+n+'">'+mark+'<span>'+n+'</span></button>'}
+function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':'')+'" '+(view.nav===n?'aria-current="page" ':'')+'title="'+n+'" aria-label="'+n+'" data-nav="'+n+'">'+mark+'<span>'+n+'</span>'+(n==='工作助理'?'<small data-assistant-count hidden></small>':'')+'</button>'}
 function inputs(label,items,id,value){return '<span class="selectwrap"><select id="'+id+'" aria-label="'+label+'"><option value="">'+label+'</option>'+items.map(x=>'<option '+(x===value?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>'+icon('down')+'</span>'}
 function displayDate(v){let d=new Date(v);return String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function demandCards(group){
@@ -100,8 +101,8 @@ function demandCards(group){
   }).join('');
 }
 function render(){
-  const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['公司与 Agent','sliders']];
-  $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,6],['工作环境',6,8]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
+  const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['工作助理','bell'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['公司与 Agent','sliders']];
+  $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,7],['工作环境',7,9]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';
@@ -109,6 +110,9 @@ const boardOpen=view.nav==='数据看板';
 $('#dataset-space').hidden=!boardOpen;
 if(!boardOpen){boardFromMockMonitor=false;destroyBoardChart();}
 const reportsOpen=view.nav==='工作报告';
+const assistantOpen=view.nav==='工作助理';
+$('#assistant-space').hidden=!assistantOpen;
+syncAssistantCount();
 const homeOpen=view.nav==='首页';
 $('#home-space').hidden=!homeOpen;
 const companyOpen=view.nav==='公司与 Agent';
@@ -119,9 +123,10 @@ $('#toolbox').hidden=!toolboxOpen;
 $('#work-reports').hidden=!reportsOpen;
 $('#revenue-monitor').hidden=!revenueOpen;
 $('#experiments').hidden=!experimentsOpen;
-$('#request-pool').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen;
-$('#metrics').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen;
-$('#create').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen;
+$('#request-pool').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
+$('#metrics').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
+$('#create').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
+if(assistantOpen){$('#subtitle').textContent='查看待办、实验提醒和跟进事项。';renderAssistant();return;}
 if(homeOpen){renderHome();return;}
 if(companyOpen){$('#subtitle').textContent='管理当前公司的实验口径、数据来源和 Agent。';renderCompanyPage();return;}
 if(boardOpen){
@@ -243,6 +248,19 @@ const dialog=$('#detail');let activeId=null,toastTimer;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2500)}
 function openDialog(html){dialog.innerHTML=html;if(!dialog.open)dialog.showModal()}
 function dhead(title,recordTitle){return '<div class="dhead"><div>'+(recordTitle?'<small>'+esc(title)+'</small>':'')+'<h2 id="dialog-title" title="'+esc(recordTitle||title)+'">'+esc(recordTitle||title)+'</h2></div><button class="iconbtn" data-close aria-label="关闭">'+icon('close')+'</button></div>'}
+function syncAssistantCount(){
+  const badge=document.querySelector('[data-assistant-count]');
+  if(!badge||!workspaceState||typeof assistantPendingCount!=='function')return;
+  const count=assistantPendingCount();
+  badge.hidden=!count;
+  badge.textContent=count>99?'99+':String(count);
+  badge.parentElement?.setAttribute('aria-label',count?'工作助理，'+count+' 项待处理':'工作助理');
+}
+function assistantReminderButton(row,group){
+  if(row.archived)return '';
+  return '<button type="button" class="outline" data-assistant-remind="'+esc(row.id)+'"'+
+    (group?.sid?' data-sid="'+esc(group.sid)+'" data-control-sid="'+esc(group.controlSid||'')+'" data-placement="'+esc(group.placement||'')+'"':'')+'>提醒我</button>';
+}
 function details(id){
   const r=rows.find(row=>row.id===id);
   if(!r)return;
@@ -261,7 +279,7 @@ function details(id){
     r.logs.slice().reverse().map(l=>'<li><time>'+displayDate(l.at)+'</time>'+esc(l.text)+'</li>').join('')+'</ol></details>';
   openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+brief+diagnosisDetail(r)+
     '<section class="request-experiment">'+workflowDetail(r)+'</section>'+history+'</div>'+
-    '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button><button class="primary" id="edit">编辑需求</button></div>');
+    '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="primary" id="edit">编辑需求</button></div>');
 }
 function selectField(label,key,values,value){return '<label class="field">'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
 function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label><div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector('[name="title"]').focus()}
@@ -332,6 +350,12 @@ document.addEventListener('submit', async event => {
 });
 function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','验收指标','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,r.owner,r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
 document.addEventListener('click',async e=>{
+  const remind=e.target.closest('[data-assistant-remind]');
+  if(remind){
+    const row=rows.find(r=>r.id===Number(remind.dataset.assistantRemind));
+    if(row)openAssistantReminder(row,remind.dataset.sid?{sid:remind.dataset.sid,controlSid:remind.dataset.controlSid,placement:remind.dataset.placement}:null);
+    return;
+  }
   if(e.target.closest('[data-add-prd]')){
     form(rows.find(r=>r.id===activeId));dialog.querySelector('[name="prdUrl"]').focus();return;
   }

@@ -5,9 +5,10 @@ for(const name of readdirSync('dist').filter(name=>/^[a-z0-9-]+\.(html|js|css|md
   assets['/'+name]=readFileSync('dist/'+name,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
-const worker=readFileSync('server/demo.mjs','utf8')+'\n'+readFileSync('server/api.mjs','utf8')+'\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
+const worker=readFileSync('server/assistant-ai.mjs','utf8')+'\n'+readFileSync('server/demo.mjs','utf8')+'\n'+readFileSync('server/api.mjs','utf8')+'\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
 export default {async fetch(request,env){
   const path=new URL(request.url).pathname;
+  if(path.startsWith('/api/assistant/'))return assistantAiApi(request,env);
   if(path.startsWith('/api/demo/'))return demoApi(new URL(request.url),request.method);
   if(path==='/api/workspace'||path==='/api/companies')return workspaceApi(request,env.DB,assets['/workspace.md']);
   if(request.method!=='GET'&&request.method!=='HEAD')return new Response(null,{status:405});

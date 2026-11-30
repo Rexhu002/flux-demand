@@ -52,3 +52,19 @@ node tests/gantt-today.cjs
 文件头采用单层 YAML 标量。primary_metric 使用 cost、imp、click、ctr、deep、cvr 或 cpa。followup_change_pct 是触发复核的相对变化百分比。当前日报以 Asia/Shanghai 划分完整自然日。表名和字段名用于向企业适配器描述查询来源，建立 Hive 连接仍需配置服务端。正文记录公司业务口径。
 
 现有经营诊断适配器在 input.workspace 读取完整说明。注册 `window.FlowdeskDiagnostics.registerFollowup(async ({question,date,workspace,evidence}) => ({summary}))` 可接入实验跟进分析。evidence 包含统计日生效的需求、实验段、配对 SID、指标数值与数据状态。真实数据保留在需求与实验记录中。使用演练入口可在模拟 Hive 上验证零消耗、延迟分区与 SID 换组。
+
+## 工作助理接入公司 One API
+
+工作助理使用同源服务端代理读取 OpenAI 兼容网关的模型列表。用户在「工作助理」选择模型并点击「AI 整理」时，只向网关发送本次提醒的标题和原因（最多 20 项）；新建、延期、完成提醒均由工作台处理。模型偏好按浏览器和公司空间保存。未配置网关时可使用内置规则。
+
+在公司内网部署时，通过运行环境或 Compose 的本机 `.env` 注入以下变量，修改后重新启动服务。网关密钥保留在服务器，勿随仓库、备份或公司 Markdown 分发。
+
+| 环境变量 | 用途 |
+|---|---|
+| `ONE_API_BASE_URL` | 默认公司空间的网关 API 根地址，例如 `https://one-api.company.example/v1` |
+| `ONE_API_KEY` | 默认公司空间可访问所需模型的令牌 |
+| `ONE_API_COMPANIES` | 可选，按公司空间 ID 指定独立网关的 JSON 对象。格式为 `{"公司空间ID":{"baseUrl":"https://one-api.company.example/v1","key":"该空间的网关令牌"}}` |
+
+自建空间的 ID 可从其页面地址的 `company` 参数取得；自建空间只使用自己条目中的凭据。部署的用户访问控制沿用上文的公司 SSO 与反向代理。
+
+同源接口 `GET /api/assistant/models?company=<ID>` 读取上游的 `GET /models`；`POST /api/assistant/summary?company=<ID>` 校验所选模型后调用 `POST /chat/completions`。网关需允许该令牌列出模型并使用聊天补全。接入后可点击「刷新模型」并用一条测试提醒验证。此入口独立于「公司与 Agent」里的专项实验分析接口。
