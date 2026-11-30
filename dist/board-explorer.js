@@ -3,6 +3,7 @@
 const explorerTypes={auto:'自动',line:'折线图',area:'面积图',bar:'柱状图',horizontal:'条形图',table:'明细表'};
 function boardSnapshot(q){return {...q,dimensions:[...q.dimensions],metrics:[...q.metrics],filters:[...q.filters]};}
 const explorerDraft=boardSnapshot(dataBoard);
+let boardFromMockMonitor=false;
 const explorerUi={auto:false,search:'',message:''};
 let draggingBoardField='';
 const boardPast=[],boardFuture=[];
@@ -15,7 +16,7 @@ function boardHistory(undo){
 function refreshExplorer(){
   const scroll=document.querySelector('.board-shortcuts')?.scrollLeft||0;
   if(explorerUi.auto && runBoardQuery()){renderDataBoard();return;}
-  const latest=revDay(reportToday(),-1),parts=explorerMarkup(revenueSource().records,latest);
+  const latest=revDay(reportToday(),-1),parts=explorerMarkup(revenueSource(boardFromMockMonitor).records,latest);
   for(const [selector,markup] of [['.saved-board-bar',savedBoardChoices()],['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query]]){
     const node=document.querySelector(selector);if(node)node.outerHTML=markup;
   }
@@ -127,7 +128,7 @@ function boardPanelTabs(){
 function renderDataBoard(){
   const scroll=document.querySelector('.board-shortcuts')?.scrollLeft||0;
   destroyBoardChart();
-  const endOfData=revDay(reportToday(),-1),{records,demo}=revenueSource(),q=dataBoard;
+  const endOfData=revDay(reportToday(),-1),boardSource=revenueSource(boardFromMockMonitor),{records}=boardSource,q=dataBoard;
   const selected=records.filter(r=>(!q.adType||(r.adType1||'未标注')===q.adType)&&(!q.scene||r.scene===q.scene));
   const period=boardPeriod(q,endOfData);
   const current=businessRange(selected,period.end,period.days);
@@ -137,7 +138,7 @@ function renderDataBoard(){
   }else rows.sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
   const {library,config,query}=explorerMarkup(records,endOfData);
-  const source=revenueSourceLabel({records,demo});
+  const source=revenueSourceLabel(boardSource);
   const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
   const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开配置':'专注看图')+'</button>';
   const coverage=source+' · '+boardDateLabel(current.start,current.end)+' · 有记录 '+current.days+' / '+period.days+' 天';
@@ -150,6 +151,7 @@ function renderDataBoard(){
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-monitor-board]');
   if(!button)return;
+  boardFromMockMonitor=button.hasAttribute('data-monitor-mock');
   openedBoardView='';
   const metric=revenueView.metric;
   const query={dimensions:['date','scene'],metrics:[metric],rankMetric:metric,sort:'default',limit:'0',tag:'',
@@ -206,7 +208,7 @@ document.addEventListener('click',e=>{
     const key=d.filterKey||'date';
     if(d.boardDays)editBoard({days:d.boardDays,end:''});
     else{
-      const change={[key]:d.value},records=revenueSource().records;
+      const change={[key]:d.value},records=revenueSource(boardFromMockMonitor).records;
       let options=boardFilterValues(records,{...explorerDraft,...change});
       if(key==='adType'&&explorerDraft.scene&&!Object.hasOwn(options.scene,explorerDraft.scene)){
         change.scene='';options=boardFilterValues(records,{...explorerDraft,...change});
@@ -313,6 +315,7 @@ document.addEventListener('click',e=>{
 function activateSavedBoard(id){
   const saved=databaseRecords('boardViews').find(v=>v.id===id);
   if(!saved)return;
+  boardFromMockMonitor=false;
   openedBoardView=saved.id;
   editBoard(boardSnapshot({...saved.query,selected:null}));runBoardQuery();
   mobileBoardEditing=false;renderDataBoard();

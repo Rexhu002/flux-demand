@@ -31,6 +31,16 @@ await vm.runInContext(`(async()=>{
     view.nav=nav;render();
     if(nav==='工作报告'){
       const text=workMarkdown(generateWorkDraft(currentWorkPeriod()));assert.ok(text.includes('尚未接入经营数据'));assert.ok(!text.includes('示例数据'));
+    }else if(nav==='经营监控'){
+      assert.ok($(selector).innerHTML.includes('模拟经营数据'));
+      assert.ok($(selector).innerHTML.includes('data-monitor-mock'));
+      assert.ok($(selector).innerHTML.includes('分场景收入'));
+      assert.ok(analysisInput.current.totals.revenue>0);
+      assert.equal(analysisInput.source,'demo');
+      boardFromMockMonitor=true;view.nav='数据看板';render();
+      assert.ok($('#dataset-space').innerHTML.includes('模拟经营数据'));
+      assert.ok(renderedBoardRows.some(r=>r.values.revenue>0));
+      view.nav='经营监控';render();assert.equal(databaseRecords('revenue').length,0);
     }else assert.ok($(selector).innerHTML.includes('尚未接入经营数据'));
   }
   view.nav='首页';render();
@@ -193,6 +203,8 @@ await vm.runInContext(`(async()=>{
   await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[record]});
   assert.equal(revenueSource().records[0].revenue,137);
   assert.equal(revenueSource().demo,false);
+  assert.equal(revenueSource(true).records.length,1);
+  assert.equal(revenueSourceLabel(revenueSource(true)),'已导入经营日报');
   assert.deepEqual(Object.keys(businessMetrics),['revenue','impressions','ecpm']);
   assert.ok(!Object.hasOwn(revenueSource().records[0],'filled'));
   const fresh={date:'2026-11-20',scene:'直播',revenue:150,impressions:50};

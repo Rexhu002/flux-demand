@@ -107,7 +107,7 @@ const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';
 const boardOpen=view.nav==='数据看板';
 $('#dataset-space').hidden=!boardOpen;
-if(!boardOpen)destroyBoardChart();
+if(!boardOpen){boardFromMockMonitor=false;destroyBoardChart();}
 const reportsOpen=view.nav==='工作报告';
 const homeOpen=view.nav==='首页';
 $('#home-space').hidden=!homeOpen;
