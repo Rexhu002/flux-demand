@@ -43,22 +43,20 @@ finder.addEventListener('click',event=>{
 });
 document.getElementById('find-launch').addEventListener('click',openFinder);
 const railToggle=document.getElementById('rail-toggle');
-// Desktop navigation opens over the workspace, keeping the table columns stationary.
-let railPinned=false,railHover=false,railFocus=false;
+const railPreference='flowdesk-nav-compact';
+let compactRail=false;
+try{compactRail=localStorage.getItem(railPreference)==='1';}catch{}
 function syncRail(){
-  const opened=!mobileNav.matches&&(railPinned||railHover||railFocus);
-  document.body.classList.toggle('compact-rail',true);
-  document.body.classList.toggle('rail-open',opened);
-  railToggle.setAttribute('aria-expanded',String(opened));
-  railToggle.setAttribute('aria-controls','sidebar');
-  const label=opened?'收起导航文字':'展开导航文字';
-  railToggle.setAttribute('aria-label',label);railToggle.title=label;
-}
-function closeRail(){
-  railPinned=railHover=railFocus=false;syncRail();
+  document.body.classList.toggle('compact-rail',compactRail);
+  railToggle.setAttribute('aria-expanded',String(!compactRail));
+  const label=compactRail?'展开目录':'收起目录';
+  railToggle.querySelector('.rail-label').textContent=label;
+  railToggle.title=label;
 }
 railToggle.addEventListener('click',()=>{
-  if(railPinned||railHover||railFocus)closeRail();else{railPinned=true;syncRail();}
+  compactRail=!compactRail;
+  syncRail();
+  try{localStorage.setItem(railPreference,compactRail?'1':'0');}catch{}
 });
 const mobileNav=window.matchMedia('(max-width:720px)');
 const side=document.getElementById('sidebar'),menuToggle=document.getElementById('menu');
@@ -89,17 +87,3 @@ document.addEventListener('keydown',event=>{
 });
 
 syncRail();
-side.addEventListener('pointerenter',e=>{if(!mobileNav.matches&&e.pointerType==='mouse'){railHover=true;syncRail();}});
-side.addEventListener('pointerleave',()=>{railHover=false;syncRail();});
-side.addEventListener('focusin',()=>{railFocus=true;syncRail();});
-side.addEventListener('focusout',e=>{if(!side.contains(e.relatedTarget)){railFocus=false;syncRail();}});
-document.addEventListener('click',e=>{
-  if(mobileNav.matches||e.target.closest('#rail-toggle'))return;
-  if(!side.contains(e.target)||e.target.closest('[data-nav]'))closeRail();
-});
-document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&!mobileNav.matches&&document.body.classList.contains('rail-open')){
-    closeRail();railToggle.focus();
-  }
-});
-mobileNav.addEventListener('change',closeRail);
