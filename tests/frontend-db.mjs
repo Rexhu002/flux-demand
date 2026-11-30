@@ -30,7 +30,8 @@ await vm.runInContext(`(async()=>{
   for(const [nav,selector] of [['首页','#home-summary'],['经营监控','#revenue-monitor'],['数据看板','#dataset-space'],['工作报告','#work-reports']]){
     view.nav=nav;render();
     if(nav==='工作报告'){
-      const text=workMarkdown(generateWorkDraft(currentWorkPeriod()));assert.ok(text.includes('尚未接入经营数据'));assert.ok(!text.includes('示例数据'));
+      const draft=workReportView.drafts.get(currentWorkPeriod().key);assert.equal(await draft.savePromise,true);
+      const text=workMarkdown(draft);assert.ok(text.includes('尚未接入经营数据'));assert.ok(!text.includes('示例数据'));
     }else if(nav==='经营监控'){
       assert.ok($(selector).innerHTML.includes('模拟经营数据'));
       assert.ok($(selector).innerHTML.includes('data-monitor-mock'));
@@ -176,8 +177,10 @@ await vm.runInContext(`(async()=>{
   const saved=await workspaceRequest();assert.equal(saved.records.demands.find(r=>r.id===other.id).dailyProgress[0].plan,'方案甲');
   view.nav='工作报告';generateWorkDraft(currentWorkPeriod());render();
   assert.ok($('#work-reports').innerHTML.includes('方案甲'));assert.ok($('#work-reports').innerHTML.includes('data-progress-edit='));
-  const archivePeriod=currentWorkPeriod(),body=workMarkdown(generateWorkDraft(archivePeriod));
-  assert.equal(await archiveReport(archivePeriod,'day',workReportView.scope,body),true);
+  const archivePeriod=currentWorkPeriod(),draft=workReportView.drafts.get(archivePeriod.key);
+  assert.equal(await draft.savePromise,true);
+  const body=workMarkdown(draft),initialDays=archivedReports('day').length;
+  assert.ok(initialDays>=2);
   assert.equal(await archiveReport(archivePeriod,'day',workReportView.scope,body),false);
   assert.equal(await archiveReport(archivePeriod,'day',workReportView.scope,body+' 修订'),true);
   assert.equal(await archiveReport(week,'week',workReportView.scope,'# 周报'),true);
@@ -187,7 +190,7 @@ await vm.runInContext(`(async()=>{
   await writeCollections({boardViews:[storedView]});
   await mergeBackup({demands:[],revenue:[],tools:[]});
   workspaceState=await workspaceRequest();
-  assert.equal(archivedReports('day').length,2);assert.equal(archivedReports('week').length,1);
+  assert.equal(archivedReports('day').length,initialDays+1);assert.equal(archivedReports('week').length,1);
   historyReader.id=archivedReports('day').find(r=>r.markdown===body).id;
   viewingReportHistory=true;renderWorkReports();
   assert.ok($('#work-reports').innerHTML.includes('方案甲'));

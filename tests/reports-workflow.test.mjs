@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+import {workspaceApi} from '../server/api.mjs';
+import {openDatabase} from '../server/sqlite.mjs';
+
+const read = name => readFileSync(new URL('../dist/'+name,import.meta.url),'utf8');
+const noop = () => {};
+const currentDay = '2025-04-17';
+const now = Date.parse(currentDay+'T11:00:00+08:00');
+class ReportClock extends Date {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+  static now() { return now; }
+}
+const legacy = {
+  id:'legacy-report',mode:'day',start:'2025-04-14',end:'2025-04-14',scope:'实验中',
+  markdown:'# 上线前的旧日报\n\n以前保存的内容仍可读取。',savedAt:'2025-04-15T00:00:00Z',
+};
+
+async function newDb(t) {
+  const db=openDatabase(':memory:');
+  t.after(()=>db.close());
+  const changes=[{c:'reportHistory',k:legacy.id,v:legacy}];
+  for(const [date,revenue] of [[currentDay,168],['2025-04-16',120],['2025-04-10',84]]) {
+    const row={date,scene:'导航',revenue,opportunities:100,filled:80,impressions:60};
+    changes.push({c:'revenue',k:JSON.stringify([date,row.scene]),v:row});
+  }
+  const response=await workspaceApi(new Request('http://local/api/workspace',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:0,changes}),
+  }),db);
+  assert.equal(response.status,200,await response.text());
+  return db;
+}
+
+async function eventually(check) {
+  const deadline=Date.now()+2500;
+  do {
+    const result=check();
+    if(result)return result;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  } while(Date.now()<deadline);
+  assert.fail('Timed out waiting for the report to be rendered or archived');
+}
+
+async function openReports(db, rejectAppend=()=>false) {
+  const nodes=new Map(),handlers=new Map();
+  function element(selector) {
+    if(selector.includes('[open]'))return null;
+    if(!nodes.has(selector))nodes.set(selector,{
+      innerHTML:'',textContent:'',dataset:{},value:'',validity:{valid:true},
+      classList:{add:noop,remove:noop,toggle:noop,contains:()=>false},
+      querySelector:element,querySelectorAll:()=>[],addEventListener:noop,setAttribute:noop,removeAttribute:noop,focus:noop,contains:()=>false,
+    });
+    return nodes.get(selector);
+  }
+  const document={
+    body:element('body'),querySelector:element,querySelectorAll:()=>[],getElementById:id=>element('#'+id),
+    addEventListener(type,fn) {
+      if(!handlers.has(type))handlers.set(type,[]);
+      handlers.get(type).push(fn);
+    },
+  };
+  const location=new URL('http://local/#reports');
+  const ctx=vm.createContext({
+    window:{location,addEventListener:noop,matchMedia:()=>({matches:false,addEventListener:noop})},
+    document,localStorage:{getItem:()=>null,setItem:noop},crypto,Intl,URL,URLSearchParams,TextEncoder,Blob,Date:ReportClock,
+    // Real short timers allow asynchronous archiving; the fake clock never advances to tomorrow's reminder.
+    setTimeout:(fn,delay)=>delay<2000?setTimeout(fn,delay):null,clearTimeout,
+    fetch:async (path,options)=>{
+      if(path==='/workspace.md')return new Response(read('workspace.md'));
+      if(options?.body&&JSON.parse(options.body).appendReport&&rejectAppend())return Response.json({error:'临时不可用'},{status:503});
+      return workspaceApi(new Request(new URL(path,location),options),db,read('workspace.md'));
+    },
+  });
+  const evaluate=source=>vm.runInContext(source,ctx);
+  for(const [,file] of read('index.html').matchAll(/<script defer src="([^"]+)"/g))vm.runInContext(read(file),ctx,{filename:file});
+  const html=()=>element('#work-reports').innerHTML;
+  await eventually(()=>html()||element('#db-message').textContent);
+  assert.equal(element('#db-message').textContent,'');
+  assert.equal(evaluate('view.nav'),'工作报告');
+  const history=()=>evaluate('databaseRecords("reportHistory")');
+  async function dispatch(type,selector,value) {
+    const key=selector.match(/^\[data-([a-z-]+)\]$/)?.[1];
+    const target=element(selector);
+    target.id=selector.startsWith('#')?selector.slice(1):'';
+    target.value=value;
+    target.dataset=key?{[key.replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]:value??''}:{};
+    target.hasAttribute=attr=>selector==='['+attr+']';
+    target.matches=selectors=>selectors.split(',').some(s=>s.trim()===selector);
+    target.closest=selectors=>target.matches(selectors)?target:null;
+    for(const fn of handlers.get(type)||[])await fn({target,preventDefault:noop,stopPropagation:noop});
+  }
+  return {html,history,evaluate,dispatch,element};
+}
+
+test('a generated daily report keeps both comparison choices and preserves its source values after a revision and reload',async t=>{
+  const db=await newDb(t),page=await openReports(db);
+  assert.match(page.html(),/id="report-comparison"/);
+  const saved=(page,kind)=>page.history().filter(r=>r.mode==='day'&&r.start===currentDay&&r.comparison?.kind===kind);
+  const original=await eventually(()=>saved(page,'weekAgo')[0]);
+  assert.equal(original.comparison.start,'2025-04-10');
+  assert.equal(original.comparison.end,'2025-04-10');
+  assert.ok(original.markdown.includes(currentDay)&&original.markdown.includes('2025-04-10'));
+  await page.dispatch('change','#report-comparison','previous');
+  const prior=await eventually(()=>saved(page,'previous')[0]);
+  assert.equal(prior.comparison.end,'2025-04-16');
+  assert.notEqual(prior.markdown,original.markdown);
+  await page.dispatch('click','#report-generate');
+  await page.dispatch('click','#report-archive');
+  assert.equal(saved(page,'previous').length,1);
+
+  await page.evaluate(`writeCollections({revenue:databaseRecords('revenue').map(r=>r.date==='${currentDay}'?{...r,revenue:567}:r)})`);
+  await page.dispatch('click','#report-generate');
+  await eventually(()=>saved(page,'previous').length===2);
+  const reopened=await openReports(db);
+  await reopened.evaluate('workReportView.drafts.get(currentWorkPeriod().key).savePromise');
+  await reopened.dispatch('click','[data-report-library]','history');
+  assert.ok(reopened.html().includes(prior.id)&&reopened.html().includes(legacy.id));
+  await reopened.dispatch('click','[data-history-open]',prior.id);
+  assert.ok(reopened.html().includes('2025-04-16')&&reopened.html().includes('168'));
+  assert.ok(!reopened.html().includes('567 元'));
+  assert.equal(reopened.history().find(r=>r.id===prior.id).markdown,prior.markdown);
+  await reopened.dispatch('click','[data-history-back]');
+  await reopened.dispatch('click','[data-history-open]',legacy.id);
+  assert.ok(reopened.html().includes('以前保存的内容仍可读取'));
+  assert.equal(reopened.history().find(r=>r.id===legacy.id).markdown,legacy.markdown);
+});
+
+test('a partial weekly report compares the same number of days and retains preselected and custom historical periods',async t=>{
+  const db=await newDb(t),page=await openReports(db);
+  await page.dispatch('click','[data-report-mode]','week');
+  const saved=kind=>page.history().filter(r=>r.mode==='week'&&r.comparison?.kind===kind);
+  const weekly=await eventually(()=>saved('previous')[0]);
+  assert.deepEqual([weekly.start,weekly.through,weekly.comparison.start,weekly.comparison.end],['2025-04-14','2025-04-17','2025-04-07','2025-04-10']);
+  await page.dispatch('change','#report-comparison','fourWeeks');
+  const older=await eventually(()=>saved('fourWeeks')[0]);
+  assert.equal(older.comparison.start,'2025-03-17');
+  await page.dispatch('change','#report-comparison','custom');
+  assert.match(page.html(),/id="report-comparison-date"/);
+  assert.equal(page.evaluate('currentWorkPeriod().comparison.kind'),'fourWeeks');
+  assert.equal(saved('custom').length,0);
+  await page.dispatch('change','#report-comparison-date','2025-04-04');
+  const custom=await eventually(()=>saved('custom').find(r=>r.comparison.end==='2025-04-04'));
+  assert.equal(custom.comparison.start,'2025-04-01');
+  assert.ok(custom.markdown.includes('2025-04-01')&&custom.markdown.includes('2025-04-04'));
+  await page.dispatch('change','#report-comparison-date',currentDay);
+  assert.equal(page.evaluate('currentWorkPeriod().comparison.end'),'2025-04-04');
+  await page.dispatch('click','[data-report-library]','history');
+  assert.ok(page.html().includes(weekly.id)&&page.html().includes(older.id)&&page.html().includes(custom.id));
+});
+
+
+test('an archive failure is visible and the retry button saves the displayed report',async t=>{
+  const db=await newDb(t);
+  let offline=true;
+  const page=await openReports(db,()=>offline);
+  await eventually(()=>page.element('#report-save-status').textContent.includes('失败'));
+  assert.equal(page.element('#report-archive').hidden,false);
+  assert.deepEqual([...page.history()].map(record=>record.id),[legacy.id]);
+  offline=false;
+  await page.dispatch('click','#report-archive');
+  await eventually(()=>page.element('#report-archive').hidden);
+  assert.ok(!page.element('#report-save-status').textContent.includes('失败'));
+  assert.ok(page.history().some(r=>r.start===currentDay&&r.comparison?.kind==='weekAgo'));
+});

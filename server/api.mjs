@@ -65,6 +65,12 @@ function identity(collection,row){
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     if(collection==='reportHistory'){
       if(!['day','week'].includes(row.mode)||!day(row.start)||!day(row.end)||row.end<row.start||!['全部','实验中','已结束'].includes(row.scope)||typeof row.markdown!=='string'||!row.markdown.trim())invalid('历史报告内容或周期无效');
+      if(row.comparison!==undefined||row.through!==undefined){
+        const c=row.comparison,kinds=row.mode==='day'?['previous','weekAgo','custom']:['previous','fourWeeks','custom'];
+        if(!day(row.through)||row.through<row.start||row.through>row.end||!c||!kinds.includes(c.kind)||
+           !day(c.start)||!day(c.end)||c.end>=row.start||Date.parse(c.end)-Date.parse(c.start)!==Date.parse(row.through)-Date.parse(row.start))
+          invalid('历史报告对比周期无效');
+      }
     }else{
       const q=row.query,dims=['date','adType','scene','tag'],metrics=['revenue','impressions','clicks','ecpm','ctr','acp'];
       const list=(v,allowed)=>Array.isArray(v)&&v.every(k=>allowed.includes(k))&&v.length===new Set(v).size;
@@ -148,6 +154,29 @@ async function getWorkspace(db,company){
   for(const row of results) if(row.collection)records[row.collection].push(JSON.parse(row.payload));
   return reply({schemaVersion:1,revision:results[0].revision,records});
 }
+async function appendReportSnapshot(db,company,record){
+  const id=identity('reportHistory',record);
+  if(!record.comparison)invalid('新增快照缺少对比周期');
+  const payload=JSON.stringify(record);
+  if(new TextEncoder().encode(payload).length>900000)invalid('单条记录超过 900 KB',413);
+  const insert=company?
+    db.prepare(`INSERT INTO company_records(company_id,collection,record_id,payload)
+      SELECT id,'reportHistory',?,? FROM company_profiles WHERE id=?
+      ON CONFLICT(company_id,collection,record_id) DO NOTHING`).bind(id,payload,company):
+    db.prepare("INSERT INTO workspace_records(collection,record_id,payload) VALUES('reportHistory',?,?) ON CONFLICT(collection,record_id) DO NOTHING").bind(id,payload);
+  const [result]=await db.batch([insert]);
+  if(result.meta.changes===1)return reply({added:true,record},201);
+
+  const existing=company?
+    db.prepare("SELECT payload FROM company_records WHERE company_id=? AND collection='reportHistory' AND record_id=?").bind(company,id):
+    db.prepare("SELECT payload FROM workspace_records WHERE collection='reportHistory' AND record_id=?").bind(id);
+  const {results}=await existing.all();
+  if(!results.length)invalid('公司空间不存在',404);
+  const saved=JSON.parse(results[0].payload);
+  if(['mode','start','end','through','scope','markdown'].some(key=>saved[key]!==record[key])||
+      ['kind','start','end'].some(key=>saved.comparison?.[key]!==record.comparison[key]))invalid('历史版本编号冲突，原始版本已保留',409);
+  return reply({added:false,record:saved});
+}
 async function commitWorkspace(request,db,company){
   if(!request.headers.get('content-type')?.startsWith('application/json'))return reply({error:'需要 JSON 请求'},415);
   if(request.headers.get('sec-fetch-site')==='cross-site')return reply({error:'只能从工作台提交修改'},403);
@@ -155,6 +184,10 @@ async function commitWorkspace(request,db,company){
   if(new TextEncoder().encode(raw).length>bodyLimit)invalid('单次写入上限为 8 MiB',413);
   let patch;
   try{patch=JSON.parse(raw);}catch{invalid('无效的 JSON');}
+  if(patch&&Object.hasOwn(patch,'appendReport')){
+    if(Object.keys(patch).length!==1)invalid('请单独提交报告快照');
+    return appendReportSnapshot(db,company,patch.appendReport);
+  }
   if(!patch||!Number.isSafeInteger(patch.revision)||patch.revision<0||!Array.isArray(patch.changes)||!patch.changes.length)invalid('缺少版本或变更记录');
   const token=crypto.randomUUID(), seen=new Set();
   const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?').bind(token,company,patch.revision)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
@@ -164,7 +197,23 @@ async function commitWorkspace(request,db,company){
   let chunk=[],bytes=0;
   function flush(){
     if(!chunk.length)return;
-    const input=JSON.stringify(chunk);
+    // Backup imports may add historical snapshots. A duplicate key aborts the
+    // whole import transaction, including any changes to unrelated collections.
+    const snapshots=chunk.filter(change=>change.c==='reportHistory');
+    if(snapshots.length){
+      const input=JSON.stringify(snapshots);
+      const insert=company?
+        db.prepare(`INSERT INTO company_records(company_id,collection,record_id,payload)
+          SELECT ?,'reportHistory',json_extract(value,'$.k'),json_extract(value,'$.v') FROM json_each(?)
+          WHERE EXISTS(SELECT 1 FROM company_profiles WHERE id=? AND token=?)`).bind(company,input,company,token):
+        db.prepare(`INSERT INTO workspace_records(collection,record_id,payload)
+          SELECT 'reportHistory',json_extract(value,'$.k'),json_extract(value,'$.v') FROM json_each(?)
+          WHERE EXISTS(SELECT 1 FROM workspace_head WHERE id=1 AND token=?)`).bind(input,token);
+      batch.push(insert);
+    }
+    const remaining=chunk.filter(change=>change.c!=='reportHistory');
+    if(!remaining.length){chunk=[];bytes=0;return;}
+    const input=JSON.stringify(remaining);
     if(company){
       batch.push(db.prepare(`DELETE FROM company_records WHERE company_id=? AND (collection,record_id) IN
         (SELECT json_extract(value,'$.c'),json_extract(value,'$.k') FROM json_each(?) WHERE json_type(value,'$.v')='null')
@@ -186,6 +235,7 @@ async function commitWorkspace(request,db,company){
   }
   for(const change of patch.changes){
     if(!change||!collections.includes(change.c)||typeof change.k!=='string'||!change.k||change.k.length>1024)invalid('未知记录');
+    if(change.c==='reportHistory'&&change.v===null)invalid('历史报告只允许追加版本',409);
     const key=JSON.stringify([change.c,change.k]);
     if(seen.has(key))invalid('同一记录重复提交');
     seen.add(key);
@@ -196,7 +246,13 @@ async function commitWorkspace(request,db,company){
     chunk.push(change);bytes+=size+1;
   }
   flush();
-  const result=await db.batch(batch);
+  let result;
+  try{result=await db.batch(batch);}
+  catch(error){
+    if(String(error?.message).includes('UNIQUE constraint failed')&&patch.changes.some(change=>change.c==='reportHistory'))
+      invalid('历史版本已存在，原始版本已保留',409);
+    throw error;
+  }
   if(result[casIndex].meta.changes!==1)return reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
   return reply({revision:patch.revision+1});
 }

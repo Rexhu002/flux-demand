@@ -15,13 +15,76 @@ async function workspaceRequest(method='GET',body){
   return data;
 }
 function databaseRecords(collection){return workspaceState.records[collection]||[];}
+function browserReportStorage(){
+  return demoMode||(typeof browserCompanyProfiles!=='undefined'&&browserCompanyProfiles&&companyId!=='default');
+}
+function reportStoragePrefix(){
+  return 'flowdesk-report-snapshot/'+(demoMode?'demo':'company')+'/'+encodeURIComponent(companyId)+'/';
+}
+function sameStoredReport(a,b){
+  return ['id','mode','start','end','through','scope','markdown'].every(key=>a[key]===b[key])&&
+    ['kind','start','end'].every(key=>a.comparison?.[key]===b.comparison?.[key]);
+}
+function rememberReport(record){
+  const history=databaseRecords('reportHistory');
+  if(!history.some(entry=>entry.id===record.id))workspaceState.records.reportHistory=[...history,record];
+}
+function restoreBrowserReportSnapshots(){
+  const prefix=reportStoragePrefix();
+  const history=new Map(databaseRecords('reportHistory').map(r=>[r.id,r]));
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(!key?.startsWith(prefix))continue;
+    const record=JSON.parse(localStorage.getItem(key));
+    if(record&&key===prefix+record.id)history.set(record.id,record);
+  }
+  workspaceState.records.reportHistory=[...history.values()];
+}
+async function persistReportSnapshot(record){
+  if(browserReportStorage()){
+    const key=reportStoragePrefix()+record.id;
+    const append=()=>{
+      const existing=JSON.parse(localStorage.getItem(key)||'null')||databaseRecords('reportHistory').find(r=>r.id===record.id);
+      if(existing&&!sameStoredReport(existing,record))throw Error('历史版本编号冲突，原始版本已保留');
+      // One key per immutable version keeps concurrent writes in separate tabs independent.
+      if(!existing)localStorage.setItem(key,JSON.stringify(record));
+      rememberReport(existing||record);
+      return !existing;
+    };
+    return globalThis.navigator?.locks?globalThis.navigator.locks.request(key,append):append();
+  }
+  const saved=await workspaceRequest('POST',{appendReport:record});
+  rememberReport(saved.record);
+  return saved.added;
+}
+globalThis.addEventListener?.('storage',event=>{
+  if(!workspaceState||!browserReportStorage()||!event.key?.startsWith(reportStoragePrefix())||!event.newValue)return;
+  const record=JSON.parse(event.newValue);
+  if(event.key===reportStoragePrefix()+record.id)rememberReport(record);
+});
 async function writeCollections(updates){
+  if(updates.reportHistory){
+    const next=new Map(updates.reportHistory.map(r=>[r.id,r]));
+    if(databaseRecords('reportHistory').some(r=>!next.has(r.id)||!sameStoredReport(next.get(r.id),r)))
+      throw Error('历史报告只允许追加版本');
+  }
   if(demoMode){
     const entries=savedCollections.filter(c=>Object.hasOwn(updates,c));
     if(entries.length){
       const key='flowdesk-demo-library-'+companyId;
       const library=JSON.parse(localStorage.getItem(key)||'{}');
       for(const c of entries){
+        if(c==='reportHistory'){
+          // Older backups and browser libraries still contain a history array.
+          const legacy=new Map((library[c]||[]).map(r=>[r.id,r]));
+          for(const record of updates[c]){
+            const separate=JSON.parse(localStorage.getItem(reportStoragePrefix()+record.id)||'null');
+            const existing=separate||legacy.get(record.id);
+            if(existing&&!sameStoredReport(existing,record))throw Error('历史版本编号冲突，原始版本已保留');
+            if(!existing)legacy.set(record.id,record);
+          }
+          library[c]=[...legacy.values()];continue;
+        }
         if(JSON.stringify(library[c]||[])!==JSON.stringify(databaseRecords(c)))throw Error('演示记录已在其他页面更新，请刷新后重试。');
         library[c]=updates[c];
       }
@@ -45,6 +108,11 @@ async function writeCollections(updates){
   try{
     const result=await workspaceRequest('POST',{revision:workspaceState.revision,changes});
     workspaceState.revision=result.revision;
+    if(updates.reportHistory){
+      const merged=new Map(databaseRecords('reportHistory').map(r=>[r.id,r]));
+      for(const record of updates.reportHistory)if(!merged.has(record.id))merged.set(record.id,record);
+      updates={...updates,reportHistory:[...merged.values()]};
+    }
     Object.assign(workspaceState.records,updates);
   }finally{databaseBusy=false;}
 }
@@ -75,6 +143,7 @@ async function startWorkspace(){
       notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 报告历史、看板配置和助理提醒保存在此浏览器，业务数据刷新后重置</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
       document.querySelector('main footer').textContent='模拟数据 · 刷新可恢复初始分区';
     }
+    if(browserReportStorage())restoreBrowserReportSnapshots();
     updateRowsFromDatabase();
     render();
     document.querySelector('#app').hidden=false;
@@ -99,6 +168,7 @@ async function mergeBackup(records){
     const incoming=c==='demands'?readDemands(JSON.stringify(records[c])):records[c];
     for(const row of incoming){
       const key=recordKey(c,row),current=seen.get(key);
+      if(c==='reportHistory'&&current&&sameStoredReport(current,row))continue;
       if(current && JSON.stringify(current)!==JSON.stringify(row))throw new Error('编号或日期场景冲突（'+c+' / '+key+'）。整批未导入，数据库已有记录已保留。');
       seen.set(key,row);
     }
