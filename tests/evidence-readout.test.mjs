@@ -96,3 +96,19 @@ test('the evidence link opens the exact stage, SID pair and placement',()=>{
   assert.equal(first.open,false);
   assert.ok(second.open&&second.focused&&second.scrolled);
 });
+
+test('home comparison distinguishes normalized spend from raw daily spend in the same list',()=>{
+  const ctx=workbench();
+  Object.assign(ctx,{icon:()=>'',knownArms:()=>[],runNumber:()=>1,renderDeskInspector(){}});
+  const rows=[{id:1,title:'双组需求',readings:[]}];
+  const reading={metric:'消耗',unit:'元',control:979,treatment:518.87,change:6,comparison:'等流量变化',sid:'R2',controlSid:'R0',group:'相似品牌'};
+  const entry={row:rows[0],readings:[reading]};
+  const single=ctx.glanceComparison([entry]);
+  assert.match(single,/等流量消耗变化/);
+  assert.match(single,/对照组消耗/);
+  assert.match(single,/class="delta-evidence"[^>]*>\+6%/);
+  const mixed=ctx.glanceComparison([{...entry,readings:[reading,{...reading,comparison:'原值变化',sid:'R3',group:'整段汇总'}]}]);
+  assert.match(mixed,/<small>等流量变化<\/small>/);
+  assert.match(mixed,/<small>原值变化<\/small>/);
+  assert.doesNotMatch(mixed,/<th scope="col">等流量消耗变化/);
+});

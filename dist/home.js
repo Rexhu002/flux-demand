@@ -108,12 +108,12 @@ function homeInboxList(entries,today){
   }).join('')+'</ol>';
 }
 function homeInboxCard(entries,today,owner){
-  const more=entries.length-3;
-  const body=entries.length?homeInboxList(entries.slice(0,3),today):'<p class="home-inbox-empty">今天暂无待处理事项。</p>';
+  const more=entries.length-2;
+  const body=entries.length?homeInboxList(entries.slice(0,2),today):'<p class="home-inbox-empty">今天暂无待处理事项。</p>';
   return '<section class="desk-note home-inbox"><header><h2>今日待处理 <small>'+entries.length+' 项</small></h2>'+
     '<div class="home-follow-actions"><button type="button" data-home-assistant data-nav="工作助理">工作助理</button>'+
     '<button type="button" class="home-standup" data-standup-open>日会草稿</button></div></header>'+
-    (owner?'<p class="home-inbox-owner">关注 '+esc(owner)+'</p>':'')+body+(more>0?'<details class="home-inbox-more"><summary>其余 '+more+' 项</summary>'+homeInboxList(entries.slice(3),today)+'</details>':'')+'</section>';
+    (owner?'<p class="home-inbox-owner">关注 '+esc(owner)+'</p>':'')+body+(more>0?'<details class="home-inbox-more"><summary>其余 '+more+' 项</summary>'+homeInboxList(entries.slice(2),today)+'</details>':'')+'</section>';
 }
 function calendarList(events,today,showEnd=false){
   return '<ol class="home-calendar-list">'+events.map(e=>{
@@ -124,20 +124,32 @@ function calendarList(events,today,showEnd=false){
 function homeRevenueHistory(records,end){
   const days=businessRange(records,end,14).daily;
   const max=Math.max(1,...days.map(d=>d.total?.revenue||0));
-  return '<figure class="desk-spark"><figcaption>近 14 天广告收入趋势<button type="button" data-home-trend data-home-revenue data-nav="经营监控">查看趋势</button></figcaption><div class="desk-bars">'+days.map(({date,total})=>{
+  return '<figure class="desk-spark"><figcaption>近 14 天广告收入趋势<button type="button" data-home-trend data-home-revenue data-nav="经营监控">查看趋势</button></figcaption><div class="desk-bars" role="group" aria-label="每日广告收入，使用左右方向键选择日期">'+days.map(({date,total},index)=>{
     const label=date+' · '+(total?groupNumber(total.revenue,' 元'):'暂无数据');
-    return '<button type="button" data-history-day="'+date+'" data-inspect="'+esc(label)+'" aria-label="'+esc(label)+'" class="'+(total?'':'missing')+'"><i style="height:'+Math.max(2,(total?.revenue||0)/max*100)+'%"></i></button>';
+    return '<button type="button" tabindex="'+(index===days.length-1?'0':'-1')+'" data-history-day="'+date+'" data-inspect="'+esc(label)+'" aria-label="'+esc(label)+'" class="'+(total?'':'missing')+'"><i style="height:'+Math.max(2,(total?.revenue||0)/max*100)+'%"></i></button>';
   }).join('')+'</div><small>'+days[0].date.slice(5)+'<span>'+end.slice(5)+'</span></small></figure>';
 }
+document.addEventListener('focusin',event=>{
+  const bar=event.target.closest('[data-history-day]');
+  if(bar)for(const day of bar.parentElement.children)day.tabIndex=day===bar?0:-1;
+});
+document.addEventListener('keydown',event=>{
+  const bar=event.target.closest('[data-history-day]');
+  if(!bar||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+  const bars=[...bar.parentElement.children],last=bars.length-1;
+  const step=event.key==='ArrowLeft'?-1:1;
+  const next=event.key==='Home'?0:event.key==='End'?last:Math.max(0,Math.min(last,bars.indexOf(bar)+step));
+  event.preventDefault();bars[next].focus();
+});
 function renderHome(){
   const today=reportToday(),date=revDay(today,-1),entries=canUseWorkAssistant()?homeInboxEntries():[],events=demoCalendarEvents(today);
   const records=databaseRecords('revenue');
-  $('#pagetitle').textContent='实验对照台';
+  $('#pagetitle').textContent='工作概览';
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
   $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+(records.length?homeRevenueHistory(records,date):'')+'</section>';
   $('#home-followups').innerHTML=(canUseWorkAssistant()?homeInboxCard(entries,today,assistantOwner()):'<section class="desk-note"><header><h2>日会</h2><button type="button" class="home-standup" data-standup-open>日会草稿</button></header></section>')+
     '<section class="desk-note"><header><h2>个人日历 <small>模拟</small></h2><button type="button" data-home-calendar>未来 7 天</button></header>'+
-    (events.length?calendarList(events.slice(0,3),today):'<p>未来七天暂无模拟日程。</p>')+'</section>';
+    (events.length?calendarList(events.slice(0,2),today):'<p>未来七天暂无模拟日程。</p>')+'</section>';
   renderDemandGlance();
 }
 document.addEventListener('click',event=>{

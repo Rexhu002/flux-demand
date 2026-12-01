@@ -405,3 +405,61 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
  .arm-overview td:nth-child(4)::before{content:'计划流量 · '}
  .arm-overview td:nth-child(5)::before{content:'策略 · '}
 }
+
+/* Reading and decision controls shared by the demand, experiment and report views. */
+.req-code, .requestname .req-code {color:#55604f}
+.delta-evidence {font:inherit;color:inherit;padding:4px 0;text-decoration:underline dotted;text-underline-offset:4px}
+.desk-delta small {display:block;font-size:12px;font-weight:400}
+.mobile-density {display:none}
+#request-pool .poolhead {padding-block:10px}
+#request-pool .filterbar {padding-block:8px}
+#results .demand-table td {padding-block:7px}
+#metrics .demand-card {padding-block:8px}
+#metrics.demand-overview {margin-block:6px 10px}
+#results .board .empty-column:not(.expanded):not(.drop-column) {flex:0 0 82px;min-width:0}
+#results .empty-column:is(.expanded,.drop-column) {min-width:185px}
+.empty-column h3 button {color:inherit;font:inherit;text-align:left;width:100%;min-height:36px}
+.experiment-quality {display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0;font-size:14px}
+.experiment-config {border-block:1px solid var(--edge);padding-block:8px;margin-block:8px;color:var(--ink)}
+.experiment-config summary,.reader-note summary {cursor:pointer}
+.report-period-bar {display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.report-period-bar>span {flex:1;min-width:10rem;font-size:14px}
+#report-period-controls:not([hidden]) {padding-top:10px}
+#report-period-controls[hidden],.board-pending[hidden] {display:none}
+.board-pending {display:inline-block;margin:.25rem 0;padding:3px 7px;background:#fff1e2;color:#76401e;border-radius:4px}
+.reader-note {font-size:13px;margin-top:6px}
+.reader-item {border-top:1px solid var(--edge)}
+.reader-item-body {padding:4px 8px 12px;overflow-wrap:anywhere}
+.reader-item-body .tablewrap {overflow:auto}
+.reader-item>summary {cursor:pointer;padding:10px 5px;color:var(--ink)}
+.reader-item>summary strong {font-size:15px;margin-right:8px}
+.reader-item>summary span {font-size:13px;color:var(--forest)}
+.reader-item>summary small {display:block;margin:2px 0 0 18px;font-size:13px;color:#465440}
+.reader-demand {margin:0 0 8px}
+@media (max-width: 700px) {
+  #request-pool .mobile-density {display:block;margin:0 12px 5px auto;padding:4px 8px}
+  #results .pool-compact {overflow:visible}
+  #results .pool-compact .demand-table, #results .pool-compact .demand-table tbody {display:block;width:100%;min-width:0}
+  .pool-compact :is(colgroup,thead) {display:none}
+  .pool-compact .demand-table tr {display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:3px 8px;padding:9px 10px;border-top:1px solid var(--edge)}
+  #results .pool-compact td {display:none;border:0;padding:0;position:static;min-width:0;max-width:100%;background:transparent}
+  #results .pool-compact td:is([data-pool-field="title"],[data-pool-field="state"],[data-pool-field="placements"],[data-pool-field="owner"],[data-pool-field="actions"],.empty) {display:block}
+  .pool-compact td[data-pool-field="title"] {grid-area:1/1}
+  .pool-compact td[data-pool-field="state"] {grid-area:1/2}
+  .pool-compact td[data-pool-field="placements"] {grid-area:2/1}
+  .pool-compact td[data-pool-field="owner"] {grid-area:2/2}
+  .pool-compact td[data-pool-field="actions"] {grid-area:1/3/3/4}
+  .pool-compact .requestname :is(.tile,.meta),.pool-compact .owner .avatar {display:none}
+  .pool-compact .requestname,.pool-compact .requestname>div,.pool-compact .pool-row-actions {display:block;min-width:0;width:auto}
+  .pool-compact .cell-value {max-width:100%;white-space:normal;text-align:left;line-height:1.4}
+  .pool-compact .title-value {font-weight:650}
+  .pool-compact [data-pool-field="placements"] button,.pool-compact .owner-value {font-size:13px;color:#475743}
+  .pool-compact [data-pool-field="actions"] .pool-row-actions {display:grid;gap:2px}
+  .pool-compact [data-pool-field="actions"] button {min-height:30px}
+  .pool-compact .pool-row-actions button {font-size:13px;padding-inline:5px}
+  .report-period-bar {gap:6px}
+  .report-period-bar>span {font-size:13px}
+  .report-output .report-heading {gap:6px}
+  .report-heading>div:first-child {flex-basis:auto}
+  .exp-directory-tools {flex-wrap:wrap}
+}

@@ -176,18 +176,23 @@ function glanceComparison(demands){
   const selected=entries.find(e=>e.key===deskSelection)||entries[0];
   deskSelection=selected?.key||'';
   renderDeskInspector(selected);
-  const head=['实验名称 / 分组','对照组','实验组',companyProfile.metricLabel+'变化','CTR 变化','CVR 变化','CPA 变化'];
+  const metric=companyProfile.metricLabel;
+  const comparisons=new Set(entries.filter(e=>e.reading).map(e=>e.reading.comparison||'相对变化'));
+  const uniform=comparisons.size===1;
+  const normalized=uniform&&comparisons.has('等流量变化');
+  const head=['实验名称 / 分组','对照组'+metric,'实验组'+metric,(normalized?'等流量':'')+metric+'变化','CTR 变化','CVR 变化','CPA 变化'];
   const body=entries.map(({key,row,reading:r,group})=>{
     const active=key===deskSelection;
-    return '<tr class="'+(active?'selected':'')+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([group,r?.placement].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(companyProfile.metricLabel)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
-      [deskValues(r?.control,r?.unit),deskValues(r?.treatment,r?.unit),r?deskChange(r):'待出数',...['点击率','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta':'')+'">'+esc(v)+'</td>').join('')+'</tr>';
+    return '<tr class="'+(active?'selected':'')+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([group,r?.placement].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
+      [deskValues(r?.control,r?.unit),deskValues(r?.treatment,r?.unit),r?deskChange(r):'待出数',...['点击率','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta':'')+'">'+(i===2&&r?'<button type="button" class="delta-evidence" aria-controls="home-inspector" aria-label="'+esc(row.title+' · '+group+' · '+(r.comparison||'相对变化')+' '+v+'，查看计算依据')+'">'+esc(v)+'</button>'+(!uniform?'<small>'+esc(r.comparison||'相对变化')+'</small>':''):esc(v))+'</td>').join('')+'</tr>';
   }).join('');
   const choice=(v,label,active)=>'<option value="'+esc(v)+'" '+(v===active?'selected':'')+'>'+esc(label)+'</option>';
   return '<div class="desk-controls"><label class="desk-search">'+icon('search')+'<input type="search" id="desk-search" placeholder="搜索实验名称或 SID" aria-label="搜索实验名称或 SID" value="'+esc(deskQuery)+'"></label>'+
     (placements.length?'<select id="desk-placement" aria-label="按版位筛选">'+choice('','全部版位',deskPlacement)+placements.map(v=>choice(v,v,deskPlacement)).join('')+'</select>':'')+
-    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><caption class="desk-change-caption">变化为较对照组的相对变化（%）</caption><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
+    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><caption class="desk-change-caption">'+(comparisons.has('等流量变化')?'组值为原始值，等流量变化按分流量折算。':'变化为较对照组的相对变化（%）。')+'点击变化值查看依据。</caption><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
 }
 document.addEventListener('click',event=>{
+  const showBasis=event.target.closest('.delta-evidence');
   const tab=event.target.closest('[data-desk-tab]');
   const row=event.target.closest('[data-desk-row]');
   if(!tab&&!row)return;
@@ -198,7 +203,9 @@ document.addEventListener('click',event=>{
   const next=document.querySelector('.desk-table');if(next)next.scrollTo(...scroll);
   if(tab)document.querySelector('[data-desk-tab="'+deskTab+'"]').focus({preventScroll:true});
   else{
-    document.querySelector('[data-desk-select="'+deskSelection+'"]').focus({preventScroll:true});
+    const basis=showBasis&&document.querySelector('#home-inspector [data-evidence-target]');
+    if(basis){basis.open=true;basis.querySelector('summary').focus({preventScroll:true});}
+    else document.querySelector('[data-desk-select="'+deskSelection+'"]').focus({preventScroll:true});
     if(window.matchMedia('(max-width:900px)').matches)$('#home-inspector').scrollIntoView({block:'start'});
   }
 });
@@ -256,6 +263,13 @@ function poolBoardExperiment(row){
   const {label,detail}=poolExperimentSummary(row);
   return '<span class="board-exp-data" title="'+esc(detail)+'">实验数据 · '+esc(label)+'</span>';
 }
+let mobileFullTable=false;
+document.addEventListener('click',event=>{
+  if(!event.target.closest('[data-pool-density]'))return;
+  mobileFullTable=!mobileFullTable;
+  draw();
+  document.querySelector('[data-pool-density]')?.focus({preventScroll:true});
+});
 function poolTable(data) {
   const updated = view.nav==='已归档'||view.order==='updated';
   const head=poolColumns.map(column=>{
@@ -280,11 +294,12 @@ function poolTable(data) {
     const cells={title:name,actions,priority,rank,state:status,owner,placements:'<button type="button" class="cell-value" data-edit-demand="'+r.id+'" title="'+esc(placementText)+'">'+esc(placementText)+'</button>',updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
     const classes={updated:'date',experiment:'pool-exp-cell'};
     return '<tr data-id="'+r.id+'">'+poolColumns.map(({field})=>
-      '<td'+(classes[field]?' class="'+classes[field]+'"':'')+'>'+cells[field]+'</td>').join('')+'</tr>';
+      '<td data-pool-field="'+field+'"'+(classes[field]?' class="'+classes[field]+'"':'')+'>'+cells[field]+'</td>').join('')+'</tr>';
   }).join('') || '<tr><td colspan="'+poolColumns.length+'" class="empty">没有符合条件的需求</td></tr>';
   const columns='<colgroup>'+poolColumns.map(c=>'<col class="'+c.field+'-col">').join('')+'</colgroup>';
   const widths=Array.from(poolWidths,([field,width])=>'--width-'+field+':'+width+'px').join(';');
-  return '<div class="tablewrap"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+  const density='<button type="button" class="outline mobile-density" data-pool-density aria-pressed="'+mobileFullTable+'">'+(mobileFullTable?'返回摘要':'查看全部字段')+'</button>';
+  return density+'<div class="tablewrap '+(mobileFullTable?'pool-full':'pool-compact')+'"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
 async function quickSave(id,field,raw,previous) {

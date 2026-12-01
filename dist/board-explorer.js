@@ -20,6 +20,8 @@ function boardHistory(undo){
 function refreshExplorer(){
   const scroll=document.querySelector('.board-shortcuts')?.scrollLeft||0;
   if(explorerUi.auto && runBoardQuery()){renderDataBoard();return;}
+  const pending=document.querySelector('.board-pending');
+  if(pending)pending.hidden=!boardChanged();
   const latest=revDay(reportToday(),-1),parts=explorerMarkup(boardSource().records,latest);
   for(const [selector,markup] of [['.saved-board-bar',savedBoardChoices()],['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query]]){
     const node=document.querySelector(selector);if(node)node.outerHTML=markup;

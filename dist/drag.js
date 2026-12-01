@@ -80,9 +80,9 @@ function clearDropTarget(g) {
 }
 
 function previewBoard(g) {
-  clearDropTarget(g);
   const hit = document.elementFromPoint(g.x, g.y);
   const column = hit?.closest('.column');
+  clearDropTarget(g);
   if (column && g.scroll.contains(column)) {
     g.column = column;
     column.classList.add('drop-column');

@@ -247,16 +247,19 @@ function experimentDetail(active) {
   const shownEvidence=focusReadings.flatMap(r=>evidenceForReading(evidence,r));
   const takeaway=experimentAnalysisMethod==='did'?'':'<div class="experiment-takeaway" data-run="'+stage.number+'">'+(focusReadings.length?focusReadings.map(r=>{
     const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
-    return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong><small>'+esc([r.kind,r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small>'+evidenceMarkup(evidenceForReading(evidence,r))+'</div>';
+    const quality=[['点击率','CTR'],['CVR','CVR'],['CPA','CPA']].filter(([label])=>label!==focusLabel)
+      .map(([label,short])=>'<span>'+short+' <b>'+esc(deskAux(r,label))+'</b></span>').join('');
+    return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong><p class="experiment-quality">'+quality+'</p><small>'+esc([r.kind,r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small>'+evidenceMarkup(evidenceForReading(evidence,r))+'</div>';
   }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
   const linked=sidSpendReadings(stage);
   function ordinaryAnalysisPanel(){
-    return decisionTimeline(stage)+automaticPlacementTotals(stage)+experimentCorePanel(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
+    return experimentCorePanel(stage)+decisionTimeline(stage)+automaticPlacementTotals(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
       experimentTrendPanel(active,stage)+groupReportPanel(active,stage);
   }
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+manualTrackingButton(active,stage)+(!stage.closed?assistantReminderButton(row)+'<button class="outline" data-experiment-settings="'+row.id+'">设置与回收决策</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    segmentControls(active,stage)+'<p class="exp-context">流量版位 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+takeaway+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
-    experimentMethodControls(active,stage)+'<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
+    experimentMethodControls(active,stage)+segmentControls(active,stage)+takeaway+
+    '<details class="experiment-config"><summary>分组与统计设置 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</summary>'+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    '</details><section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
     '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+

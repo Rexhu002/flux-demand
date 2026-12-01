@@ -172,6 +172,19 @@ if(experimentsOpen){
 }
 $('#subtitle').textContent=view.nav==='需求空间'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
 $('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('全部需求',['已关联实验','实验中','已结束'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
+const expandedEmptyColumns=new Set();
+function boardColumnHeading(state,count){
+  const toggle='<button type="button" data-empty-column="'+state+'" aria-expanded="'+expandedEmptyColumns.has(state)+'">'+state+' <small>0</small></button>';
+  return count?state+' <small>'+count+'</small>':toggle;
+}
+document.addEventListener('click',event=>{
+  const toggle=event.target.closest('[data-empty-column]');
+  if(!toggle)return;
+  const state=toggle.dataset.emptyColumn,expand=!expandedEmptyColumns.has(state);
+  if(expand)expandedEmptyColumns.add(state);else expandedEmptyColumns.delete(state);
+  toggle.closest('.column').classList.toggle('expanded',expand);
+  toggle.setAttribute('aria-expanded',String(expand));
+});
 function boardCards(data,state){
   return data.filter(r=>r.state===state).sort((a,b)=>{
     const aRank=a.boardState===state?a.boardRank:undefined;
@@ -226,7 +239,9 @@ function refreshDemandState(id){
       target.insertBefore(card,after?target.querySelector('[data-id="'+after.id+'"]'):null);
     } else card.remove();
     for (const column of new Set([source,target])) {
-      column.querySelector('h3 small').textContent=column.querySelectorAll('.boardcard').length;
+      const count=column.querySelectorAll('.boardcard').length;
+      column.classList.toggle('empty-column',!count);
+      column.querySelector('h3').innerHTML=boardColumnHeading(column.dataset.column,count);
     }
     $('#metrics').innerHTML=demandCards(group);
     $('#poolcount').textContent=data.length;
@@ -261,7 +276,7 @@ if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').in
 if(view.layout==='board'){
   $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{
     const cards=boardCards(data,state);
-    return '<section class="column" data-column="'+state+'"><h3>'+state+' <small>'+cards.length+'</small></h3>'+
+    return '<section class="column '+(cards.length?'':'empty-column ')+(expandedEmptyColumns.has(state)?'expanded':'')+'" data-column="'+state+'"><h3>'+boardColumnHeading(state,cards.length)+'</h3>'+
       cards.map(r=>'<button class="boardcard" data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><strong>'+esc(r.title)+'</strong><span class="board-meta">'+pill(r.priority,prs,prColors,true)+'<span>'+esc(r.owner)+'</span></span>'+poolBoardExperiment(r)+'</button>').join('')+'</section>';
   }).join('')+'</div>';
   $('#pager').innerHTML='';return;

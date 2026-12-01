@@ -30,18 +30,18 @@ function workspace(){
   return ctx;
 }
 
-test('home shows three priority actions, expandable remaining items, and a stable standup entry',()=>{
+test('home shows two priority actions, expandable remaining items, and a stable standup entry',()=>{
   const ctx=workspace(),items=ctx.current(),entries=ctx.homeInboxEntries(items,records);
   const html=ctx.homeInboxCard(entries,today,'');
   const [visible,overflow]=html.split('<details');
-  assert.equal((visible.match(/<li>/g)||[]).length,3);
+  assert.equal((visible.match(/<li>/g)||[]).length,2);
   assert.match(visible,/今日待处理 <small>4 项/);
   assert.match(visible,/data-standup-open>日会草稿/);
   assert.match(visible,/SID A \/ T2/);
   assert.match(visible,/data-experiment-link="2" data-run="2" data-control-sid="A" data-sid="T2" data-placement="推荐"/);
   assert.match(visible,/data-recovery-action data-experiment-settings="1"/);
-  assert.match(visible,/data-home-schedule="3"/);
-  assert.match(overflow,/其余 1 项/);
+  assert.match(overflow,/data-home-schedule="3"/);
+  assert.match(overflow,/其余 2 项/);
   assert.match(overflow,/分区延迟/);
   ctx.assistantCurrent=()=>items;
   assert.deepEqual(Array.from(ctx.homeStandupDemandIds()),[2,1,3]);

@@ -84,7 +84,7 @@ function boardMarkup(rows,coverageLabel){
   const table='<div class="monitor-scroll dataset-table"><table><thead><tr>'+headers.map(name=>'<th scope="col">'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+tableRows+'</tbody></table></div>';
   const unavailable=customer&&metrics.some(k=>['ecpm','impressions','ctr'].includes(k));
   const caption=[coverageLabel,customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
-  return '<section class="pool monitor-panel dataset-panel"><h2>'+esc(heading)+'</h2><p>'+esc(caption)+'</p>'+
+  return '<section class="pool monitor-panel dataset-panel"><h2>'+esc(heading)+'</h2><small class="board-pending" '+(boardChanged()?'':'hidden')+'>有未执行的更改 · 当前图表为上次查询结果</small><p>'+esc(caption)+'</p>'+
     (rows.length?(dataBoard.display==='table'?'':'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="所选日期范围的指标，详细数值见下表"></canvas></div><div id="board-series"></div>')+
       '<h3 id="board-detail-heading" tabindex="-1">指标明细</h3><p>点击第一列查看原始记录。缺记录、缺指标或分母为零时显示 —。</p>'+table:'<p class="rev-empty">所选范围没有记录。</p>')+'</section>';
 }

@@ -15,7 +15,7 @@ function dailyStage(row,stage,date){
     const {metrics}=periodMetrics(group,days);
     const summary='全部完整日 · 规模按等流量折算 · '+groupMetrics.map(([metric,key])=>metric+' '+groupNumber(metrics[key].change,'%',true)).join('，');
     const visible={...group,days:group.days.filter(d=>d.date<=date),note:date===reportToday()?group.note:''};
-    placements.get(place).push({group:visible,days,summary,range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
+    placements.get(place).push({group:visible,days,summary,costChange:metrics.cost.change,range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
   }
   for(const sample of stage.dailyMeasurements||[]){
     if(linked&&sample.metric==='消耗')continue;
@@ -62,21 +62,25 @@ function dailyDemandRows(records,date,experimentRows){
   return items;
 }
 
+function dailyProgressContent(item){
+  const notes=progressFields.filter(([k])=>item.notes[k]).map(([k,label])=>'<p><b>'+label+'　</b>'+esc(item.notes[k])+'</p>').join('');
+  const logs=item.logs.map(l=>'<li>'+esc(l)+'</li>').join('');
+  const stages=item.stages.map(({stage,label,placements,lines,period})=>{
+    const link=item.archived?esc(label):'<button class="daily-link" data-experiment-link="'+item.id+'" data-run="'+stage.number+'">'+esc(label)+' ↗</button>';
+    const groups=[...placements].map(([place,entries])=>'<h5>'+esc(place)+'</h5>'+entries.map(({group:g,days,summary,range})=>
+      '<div class="daily-group"><strong>'+esc(g.name)+'（'+groupNumber(g.share,'%')+'）</strong>'+(g.hypothesis?'<p>验证点　'+esc(g.hypothesis)+'</p>':'')+
+      '<p>'+esc(g.change||'')+'</p><p>'+esc(days.length?summary:'暂无可比较指标')+'</p>'+(g.note?'<p><b>分组结论　</b>'+esc(g.note)+'</p>':'')+'<details><summary>数据明细 · '+esc(range)+'</summary>'+groupTable(stage,g,period)+'</details></div>').join('')).join('');
+    return '<section class="daily-stage">'+link+groups+lines.map(l=>'<p>'+esc(l)+'</p>').join('')+(!groups&&!lines.length?'<p class="muted">等待完整自然日数据</p>':'')+'</section>';
+  }).join('');
+  return notes+(logs?'<ul>'+logs+'</ul>':'')+stages+(!notes&&!logs&&!stages?'<p class="muted">当天暂无进展记录</p>':'')+
+      (!item.archived?'<button class="outline" data-progress-edit="'+item.id+'">编辑当日进展</button>':'');
+}
+
 function dailyTable(items){
   if(!items.length)return '<p class="exp-note">所选日期没有需求进展或实验记录。</p>';
   return '<div class="daily-table-wrap"><table class="daily-table"><thead><tr><th>需求</th><th>需求状态</th><th>进展</th></tr></thead><tbody>'+items.map(item=>{
-    const notes=progressFields.filter(([k])=>item.notes[k]).map(([k,label])=>'<p><b>'+label+'　</b>'+esc(item.notes[k])+'</p>').join('');
-    const logs=item.logs.map(l=>'<li>'+esc(l)+'</li>').join('');
-    const stages=item.stages.map(({stage,label,placements,lines,period})=>{
-      const link=item.archived?esc(label):'<button class="daily-link" data-experiment-link="'+item.id+'" data-run="'+stage.number+'">'+esc(label)+' ↗</button>';
-      const groups=[...placements].map(([place,entries])=>'<h5>'+esc(place)+'</h5>'+entries.map(({group:g,days,summary,range})=>
-        '<div class="daily-group"><strong>'+esc(g.name)+'（'+groupNumber(g.share,'%')+'）</strong>'+(g.hypothesis?'<p>验证点　'+esc(g.hypothesis)+'</p>':'')+
-        '<p>'+esc(g.change||'')+'</p><p>'+esc(days.length?summary:'暂无可比较指标')+'</p>'+(g.note?'<p><b>分组结论　</b>'+esc(g.note)+'</p>':'')+'<details><summary>数据明细 · '+esc(range)+'</summary>'+groupTable(stage,g,period)+'</details></div>').join('')).join('');
-      return '<section class="daily-stage">'+link+groups+lines.map(l=>'<p>'+esc(l)+'</p>').join('')+(!groups&&!lines.length?'<p class="muted">等待完整自然日数据</p>':'')+'</section>';
-    }).join('');
     return '<tr id="daily-demand-'+item.id+'" tabindex="-1"><th scope="row"><small>AD-'+item.id+'</small><button class="daily-link" data-id="'+item.id+'">'+esc(item.title)+'</button></th><td>'+esc(item.state)+'</td><td>'+
-      notes+(logs?'<ul>'+logs+'</ul>':'')+stages+(!notes&&!logs&&!stages?'<p class="muted">当天暂无进展记录</p>':'')+
-      (!item.archived?'<button class="outline" data-progress-edit="'+item.id+'">编辑当日进展</button>':'')+'</td></tr>';
+      dailyProgressContent(item)+'</td></tr>';
   }).join('')+'</tbody></table></div>';
 }
 

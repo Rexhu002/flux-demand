@@ -56,3 +56,28 @@
 .standup-actions{gap:9px;flex-wrap:wrap}.standup-actions [role="status"]{flex:1;text-align:right;min-width:0}
 .standup-manual{width:100%;min-height:180px;font:inherit;font-size:12px}
 @media(max-width:600px){.standup-actions [role="status"]:not(:empty){order:3;flex-basis:100%;text-align:left}.standup-actions button:last-child{margin-left:auto}.standup-item dl>div{gap:.4em}.standup-group{padding:8px}.standup-group .standup-chart{min-width:335px}}
+
+@media (min-width: 1060px) {
+  #home-space:not([hidden]), #home-space:has(#home-inspector[hidden]) {
+    grid-template-columns: minmax(290px,1.25fr) minmax(235px,1fr) minmax(220px,.9fr);
+    grid-template-areas: "income inbox calendar" "experiments experiments inspector";
+    align-items: stretch;
+  }
+  #home-space:has(#home-inspector[hidden]) {grid-template-areas:"income inbox calendar" "experiments experiments experiments"}
+  #home-followups {display:contents}
+  #home-followups > :first-child {grid-area:inbox}
+  #home-followups > :last-child {grid-area:calendar}
+  #home-summary .desk-revenue {
+    height:100%; box-sizing:border-box; padding:12px 16px; gap:5px 10px;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+  #home-summary .desk-income-label {grid-column:1/-1; display:flex; justify-content:space-between; align-items:center}
+  #home-summary .desk-rev-cell strong {font-size:clamp(20px,1.7vw,28px)}
+  #home-summary .home-change-line {padding-left:8px;display:flex;gap:0}
+  #home-summary .desk-spark {grid-column:1/-1; padding:4px 0 0; border-left:0; border-top:1px solid #59705d}
+  #home-summary .desk-bars {height:24px}
+  #home-followups .desk-note {padding:12px}
+  #home-followups header {flex-wrap:wrap}
+  #home-followups .home-inbox-list small {-webkit-line-clamp:1}
+  #home-inspector, #demand-glance {align-self:start}
+}
