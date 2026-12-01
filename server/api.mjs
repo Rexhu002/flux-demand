@@ -211,6 +211,7 @@ async function commitWorkspace(request,db,company,actor){
   if(new TextEncoder().encode(raw).length>bodyLimit)invalid('单次写入上限为 8 MiB',413);
   let patch;
   try{patch=JSON.parse(raw);}catch{invalid('无效的 JSON');}
+  if(actor?.workAssistant===false&&[patch?.changes,patch?.restore?.changes].some(changes=>Array.isArray(changes)&&changes.some(item=>item?.c==='assistantItems')))invalid('仅超级管理员可操作工作助理',403);
   if(patch&&Object.hasOwn(patch,'restore')){
     if(Object.keys(patch).length!==1)invalid('请单独提交备份恢复');
     return reply(await restoreBackup(db,company,patch.restore,identity,collections,actor));

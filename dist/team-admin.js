@@ -2,18 +2,20 @@
 
 let teamPage=null,teamLoadNo=0;
 function teamPanel(){
-  if(!demoMode&&!workspaceState?.access?.manageMembers)return '<p>角色与成员授权由正式工作台的部署所有者管理。</p><a class="outline" href="?demo=hive#company/access">试用角色与成员分配</a>';
+  if(!demoMode&&!workspaceState?.access?.manageMembers)return '<p>公司管理员可在正式工作台管理角色与成员。</p><a class="outline" href="?demo=hive#company/access">试用角色与成员分配</a>';
   return '<div id="team-admin" aria-live="polite"><p>正在读取成员授权…</p></div>';
 }
 function teamDemoKey(){return 'flowdesk-team-demo-v1/'+encodeURIComponent(companyId);}
 function teamDemoState(){
   const stored=localStorage.getItem(teamDemoKey());
-  return stored?JSON.parse(stored):{revision:0,issuer:'demo',login:'demo',config:FlowTeam.defaults()};
+  const state=stored?JSON.parse(stored):{revision:0,issuer:'demo',login:'demo',config:FlowTeam.defaults()};
+  return {...state,canGrantSuper:true,config:FlowTeam.normalize(state.config)};
 }
 function teamButton(action,label,id='',primary=false){
   return '<button class="'+(primary?'primary':'outline')+'" type="button" data-team-action="'+action+'" data-team-id="'+esc(id)+'">'+esc(label)+'</button>';
 }
 function teamScopeText(m){
+  if(FlowTeam.isSystem(m.roleId))return '当前公司空间';
   const parts=[];
   if(m.demandIds.length)parts.push(m.demandIds.length+' 条需求');
   if(m.revenueScopes.length)parts.push(m.revenueScopes.join('、'));
@@ -23,21 +25,22 @@ function teamRender(){
   const host=document.querySelector('#team-admin');
   if(!host||!teamPage||teamPage.company!==companyId)return;
   const {config,issuer,login}=teamPage;
+  const identity=demoMode?'模拟身份：超级管理员。':'当前身份：'+(teamPage.canGrantSuper?'超级管理员':'管理员')+'。';
   const marker=demoMode?'演练修改仅保存在当前浏览器。':issuer==='sites'?'同事需先获得 Sites 站点访问权，再分配工作台角色。':login==='local'?'当前使用本地 owner。成员授权会在接入公司 SSO 后按登录账号生效。':'按公司 SSO 提供的稳定用户 ID 分配权限。';
   const roleName=id=>config.roles.find(r=>r.id===id)?.name||'未知角色';
   const members=config.members.map(m=>{
     const expired=m.expiresAt&&Date.parse(m.expiresAt)<=Date.now();
-    return '<li><div><strong>'+esc(m.displayName||m.subject)+'</strong><small>'+esc(m.displayName?m.subject:'')+'</small></div><div>'+esc(roleName(m.roleId))+'<small>'+esc(teamScopeText(m))+'</small></div><div>'+esc(m.expiresAt?(expired?'已到期 · ':'有效至 ')+new Date(m.expiresAt).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'}):'长期有效')+'</div><div class="team-actions">'+teamButton('member','编辑',m.id)+teamButton('revoke','撤销',m.id)+'</div></li>';
+    return '<li><div><strong>'+esc(m.displayName||m.subject)+'</strong><small>'+esc(m.displayName?m.subject:'')+'</small></div><div>'+esc(roleName(m.roleId))+'<small>'+esc(teamScopeText(m))+'</small></div><div>'+esc(m.expiresAt?(expired?'已到期 · ':'有效至 ')+new Date(m.expiresAt).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'}):'长期有效')+'</div><div class="team-actions">'+(m.roleId===FlowTeam.superRole&&!teamPage.canGrantSuper?'由超级管理员管理':teamButton('member','编辑',m.id)+teamButton('revoke','撤销',m.id))+'</div></li>';
   }).join('');
   const roles=config.roles.map(r=>{
     const count=config.members.filter(m=>m.roleId===r.id).length;
-    return '<li><div><strong>'+esc(r.name)+'</strong><small>'+esc(r.permissions.map(k=>FlowTeam.permissions[k]).join(' · '))+'</small></div><span>'+count+' 项授权</span><div class="team-actions">'+teamButton('role','编辑',r.id)+(count?'':teamButton('deleteRole','删除',r.id))+'</div></li>';
+    return '<li><div><strong>'+esc(r.name)+'</strong><small>'+esc(r.description||r.permissions.map(k=>FlowTeam.permissions[k]).join(' · '))+'</small></div><span>'+count+' 项授权</span><div class="team-actions">'+(FlowTeam.isSystem(r.id)?'系统角色':teamButton('role','编辑',r.id)+(count?'':teamButton('deleteRole','删除',r.id)))+'</div></li>';
   }).join('');
-  host.innerHTML='<p class="settings-help">'+marker+(demoMode?'':' <a target="_blank" rel="noopener" href="/api/account">查看我的登录账号 ID</a>')+'</p>'+
+  host.innerHTML='<p class="settings-help">'+identity+marker+(demoMode?'':' <a target="_blank" rel="noopener" href="/api/account">查看我的登录账号 ID</a>')+'</p>'+
     '<div class="team-title"><h3>成员分配</h3>'+teamButton('member','分配成员','',true)+'</div>'+
     (members?'<ul class="team-list">'+members+'</ul>':'<p>尚未分配成员。选择角色和数据范围后，同事即可按授权使用工作台。</p>')+
     '<div class="team-title"><h3>角色配置</h3>'+teamButton('role','新建角色')+'</div><ul class="team-list team-roles">'+roles+'</ul>'+
-    '<p class="settings-help">部署所有者由登录配置指定。私密需求只对其所属账号可见。</p>';
+    '<p class="settings-help">部署所有者自动拥有超级管理员权限。这里分配的角色只在当前公司生效。私密需求只对其所属账号可见。</p>';
 }
 async function loadTeamPage(){
   if(!demoMode&&!workspaceState?.access?.manageMembers)return;
@@ -74,13 +77,13 @@ function scopeCheckboxes(field,choices,selected){
   return choices.map(([value,label])=>'<label><input type="checkbox" name="'+field+'" value="'+esc(value)+'" '+(selected.includes(value)?'checked':'')+'>'+esc(label)+'</label>').join('');
 }
 function editTeamMember(m){
-  const roles=teamPage.config.roles;
+  const roles=teamPage.config.roles.filter(r=>r.id!==FlowTeam.superRole||teamPage.canGrantSuper);
   if(!roles.length){toast('请先创建角色');return;}
   const roleId=m?.roleId||roles[0].id,selected=m?.demandIds||[];
   const available=rows.filter(r=>!r.archived&&r.visibility!=='private').map(r=>[r.id,'AD-'+r.id+' · '+r.title]);
   for(const id of selected)if(!available.some(([v])=>v===id))available.push([id,'AD-'+id+'（已有授权）']);
   const scenes=[...new Set([...databaseRecords('revenue').map(r=>r.workstreamId||r.scene),...(m?.revenueScopes||[])].filter(Boolean))].sort();
-  const options=roles.map(r=>'<option value="'+esc(r.id)+'" '+(roleId===r.id?'selected':'')+'>'+esc(r.name)+'</option>').join('');
+  const options=roles.map(r=>'<option value="'+esc(r.id)+'" '+(roleId===r.id?'selected':'')+'>'+esc(r.name)+(FlowTeam.isSystem(r.id)?'（系统角色）':'')+'</option>').join('');
   const demandChoices=scopeCheckboxes('demandIds',available,selected);
   teamForm(m?'编辑成员授权':'分配成员','<label class="field">登录账号 ID<input name="subject" required maxlength="256" '+(m?'readonly':'')+' value="'+esc(m?.subject)+'" placeholder="'+(teamPage.issuer==='sites'?'Sites 登录账号 ID':'身份系统用户 ID')+'"></label>'+
     (!demoMode?'<p class="settings-help">同事登录后可通过 <a href="/api/account" target="_blank" rel="noopener">我的登录账号 ID</a> 查看并复制。</p>':'')+
@@ -94,7 +97,7 @@ function editTeamMember(m){
 }
 function showTeamScopes(form){
   const r=teamPage.config.roles.find(r=>r.id===form.elements.roleId.value);
-  form.querySelector('[data-team-rights]').textContent=r?r.permissions.map(k=>FlowTeam.permissions[k]).join(' · '):'';
+  form.querySelector('[data-team-rights]').textContent=r?r.description||r.permissions.map(k=>FlowTeam.permissions[k]).join(' · '):'';
   for(const [key,permission] of [['demands','demand.read'],['revenue','revenue.summary.read']]){
     const panel=form.querySelector('[data-team-scope="'+key+'"]');
     panel.hidden=panel.disabled=!r?.permissions.includes(permission);
@@ -134,11 +137,11 @@ document.addEventListener('submit',async e=>{
   }
   submit.disabled=true;
   try{
-    const config=FlowTeam.apply(state.config,op,state.issuer);
+    const config=FlowTeam.apply(state.config,op,state.issuer,state.canGrantSuper);
     let updated;
     if(demoMode){
       if(teamDemoState().revision!==revision)throw Error('演练配置已更新，请重新载入');
-      updated={config,revision:revision+1,issuer:'demo',login:'demo'};localStorage.setItem(teamDemoKey(),JSON.stringify(updated));
+      updated={config,canGrantSuper:true,revision:revision+1,issuer:'demo',login:'demo'};localStorage.setItem(teamDemoKey(),JSON.stringify(updated));
     }else{
       const res=await fetch('/api/team-access?company='+encodeURIComponent(company),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,operation:op})});
       updated=await res.json();if(!res.ok)throw Error(updated.error||'保存失败');

@@ -96,3 +96,63 @@ test('revocation during a scheduling save prevents the in-flight edit from commi
     assert.equal((await real.snapshot(owner)).records.demands[0].planStart,undefined);
   }finally{db.close();}
 });
+
+test('system roles follow company grants, protect reminders and take effect on demotion',async()=>{
+  const db=openDatabase(':memory:');
+  const {call,set,config,snapshot}=client(()=>db);
+  const {superRole,adminRole}=globalThis.FlowTeam;
+  const leader={issuer:dev.issuer,subject:'leader'};
+  const assignment=(id,actor,roleId)=>({...member,id,subject:actor.subject,roleId,demandIds:[]});
+  try{
+    await seed(call);
+    assert.equal((await snapshot(owner)).access.workAssistant,true);
+    assert((await set(0,assignment('admin-access',dev,adminRole))).ok);
+    assert((await set(1,assignment('super-access',leader,superRole))).ok);
+    const admin=await snapshot(),adminTeam=await (await call('/api/team-access',dev)).json();
+    assert.equal(admin.access.workAssistant,false);assert.equal(admin.access.manageMembers,true);
+    assert.deepEqual(admin.records.demands.map(row=>row.id),[1,2]);
+    assert.equal(adminTeam.canGrantSuper,false);
+    assert((await set(2,role,dev)).ok);
+    assert((await call('/api/workspace',dev,{revision:1,changes:[{c:'demands',k:'4',v:row(4)}]})).ok);
+    for(const operation of [assignment('another',dev,superRole),assignment('super-access',leader,adminRole),{type:'removeMember',id:'super-access'}])
+      assert.equal((await set(3,operation,dev)).status,403);
+    assert.equal((await set(3,{...role,id:adminRole},dev)).status,400);
+    assert.equal((await set(3,{...role,permissions:['assistant.own.manage']},dev)).status,400);
+    assert.equal((await call('/api/assistant/models',dev)).status,403);
+    assert.equal((await call('/api/assistant/summary',dev,{model:'test'})).status,403);
+    assert.equal((await call('/api/assistant/models?company=other',leader)).status,403);
+    assert.equal((await call('/api/companies?md=other',dev)).status,403);
+    assert.equal((await call('/api/companies',dev,{id:'other'})).status,403);
+    assert.equal((await call('/api/assistant/models',leader)).status,200);
+    const time='2026-12-01T00:00:00.000Z',id=crypto.randomUUID();
+    const item={id,kind:'date',status:'open',title:'提醒',owner:'Rex',demandId:null,segment:0,sid:'',controlSid:'',placement:'',dueAt:time,minDays:0,snoozeUntil:'',ruleKey:'',reason:'',createdAt:time,updatedAt:time};
+    const changes=[{c:'assistantItems',k:id,v:item}];
+    assert((await call('/api/workspace',leader,{revision:2,changes})).ok);
+    assert.equal((await snapshot(leader)).records.assistantItems.length,1);
+    assert.deepEqual((await snapshot()).records.assistantItems,[]);
+    assert.equal((await call('/api/workspace',dev,{revision:3,changes})).status,403);
+    const restore={id:'a'.repeat(64),action:'begin',parts:1,revision:3};
+    assert((await call('/api/workspace',leader,{restore})).ok);
+    assert((await call('/api/workspace',leader,{restore:{...restore,action:'part',index:0,changes}})).ok);
+    assert((await set(3,assignment('super-access',leader,adminRole))).ok);
+    assert.equal((await call('/api/assistant/models',leader)).status,403);
+    assert.equal((await call('/api/workspace',leader,{restore:{...restore,action:'commit'}})).status,409);
+    assert.deepEqual((await snapshot(leader)).records.assistantItems,[]);
+    assert.equal((await snapshot(owner)).records.assistantItems.length,1);
+    assert.equal((await config()).revision,4);
+  }finally{db.close();}
+});
+
+test('older company configs gain both system roles without elevating custom roles with the same name',async()=>{
+  const db=openDatabase(':memory:'),{config,call,set}=client(()=>db);
+  try{
+    const legacy={roles:[{id:'admin',name:'管理员',permissions:[read]}],members:[{...member,issuer:dev.issuer,roleId:'admin'}]};
+    db.batch([db.prepare('INSERT INTO company_access_configs(company_id,revision,token,config) VALUES(?,?,?,?)').bind('default',1,'old',JSON.stringify(legacy))]);
+    const migrated=await config();
+    assert.deepEqual(migrated.config.roles.map(r=>r.id),['admin','system:super','system:admin']);
+    assert.equal((await call('/api/team-access',dev)).status,403);
+    assert.equal((await call('/api/assistant/models',dev)).status,403);
+    assert((await set(1,{...member,roleId:'system:super',expiresAt:'2000-01-01T00:00:00.000Z'})).ok);
+    assert.equal((await call('/api/assistant/models',dev)).status,403);
+  }finally{db.close();}
+});

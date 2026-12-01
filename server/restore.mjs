@@ -66,9 +66,10 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   const batch=[];
   if(!company)batch.push(db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"));
   const claim=batch.length;
+  const permitted=actor?.workAssistant===false?"AND NOT EXISTS(SELECT 1 FROM backup_restore_parts p,json_each(p.payload) item WHERE p.scope=backup_restore_jobs.scope AND p.id=backup_restore_jobs.id AND json_extract(item.value,'$.c')='assistantItems')":'';
   batch.push(
     db.prepare(`UPDATE backup_restore_jobs SET state='applying' WHERE scope=? AND id=? AND state='open' AND expires_at>?
-      AND parts=(SELECT COUNT(*) FROM backup_restore_parts WHERE scope=? AND id=?) AND ${ready}`).bind(scope,id,now,scope,id,...args),
+      AND parts=(SELECT COUNT(*) FROM backup_restore_parts WHERE scope=? AND id=?) AND ${ready} ${permitted}`).bind(scope,id,now,scope,id,...args),
     db.prepare(`INSERT INTO demand_visibility(company_id,demand_id,principal,is_private,titles)
       SELECT part.scope,json_extract(item.value,'$.v.id'),?,CASE WHEN json_extract(item.value,'$.v.visibility')='private' THEN 1 ELSE 0 END,json_array(json_extract(item.value,'$.v.title'))
       FROM backup_restore_parts part,json_each(part.payload) item WHERE part.scope=? AND part.id=? AND ${applying}

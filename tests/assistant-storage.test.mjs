@@ -65,8 +65,8 @@ test('demo assistant items survive reload and importing a backup that predates r
   const source=readFileSync(new URL('../dist/database.js',import.meta.url),'utf8'),store=new Map();
   const localStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)};
   const element={};
-  function page(companyId){
-    const ctx=vm.createContext({companyId,demoMode:true,localStorage,document:{addEventListener(){},querySelector(){return element;}},
+  function page(companyId,workAssistant=true){
+    const ctx=vm.createContext({companyId,demoMode:true,localStorage,fetch:async()=>Response.json({workAssistant}),document:{addEventListener(){},querySelector(){return element;}},
       loadCompanyProfile(){},readCompanyDirectory(){},loadHiveDemo(){return {revision:0,records:{demands:[],revenue:[],tools:[]}};},
       hiveFixture:{asOf:'2026-12-01'},esc:String,rankPool:a=>a,readDemands:JSON.parse,rows:[],render(){},toast(){}});
     vm.runInContext(source,ctx);return ctx;
@@ -78,6 +78,8 @@ test('demo assistant items survive reload and importing a backup that predates r
   assert.equal(vm.runInContext('databaseRecords("assistantItems")[0].title',b),item.title);
   await vm.runInContext('mergeBackup({demands:[],revenue:[],tools:[]})',b);
   assert.equal(vm.runInContext('databaseRecords("assistantItems")[0].id',b),item.id);
+  const limited=page('one',false);await vm.runInContext('startWorkspace()',limited);
+  assert.equal(vm.runInContext('databaseRecords("assistantItems").length',limited),0);
   const c=page('two');await vm.runInContext('startWorkspace()',c);
   assert.equal(vm.runInContext('databaseRecords("assistantItems").length',c),0);
 });

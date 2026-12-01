@@ -4,6 +4,7 @@ const savedCollections=['reportHistory','boardViews','assistantItems','feedback'
 const collectionNames=['demands','revenue','tools',...savedCollections];
 const legacyKeys={demands:'flowdesk-demand-v1',revenue:'flowdesk-business-report-v1',tools:'flowdesk-tool-links-v1'};
 let workspaceState=null, databaseBusy=false;
+function canUseWorkAssistant(){return workspaceState?.access?.workAssistant===true;}
 function recordKey(collection,row){
   return collection==='revenue'?JSON.stringify([row.date,row.scene]):String(row.id);
 }
@@ -107,6 +108,7 @@ async function restoreBackupChanges(revision,changes){
   return send({action:'commit'});
 }
 async function writeCollections(updates,{restore=false}={}){
+  if(!canUseWorkAssistant()&&Object.hasOwn(updates,'assistantItems'))throw Error('仅超级管理员可操作工作助理');
   if(updates.reportHistory){
     const next=new Map(updates.reportHistory.map(r=>[r.id,r]));
     if(databaseRecords('reportHistory').some(r=>!next.has(r.id)||!sameStoredReport(next.get(r.id),r)))
@@ -189,11 +191,17 @@ async function startWorkspace(){
     workspaceState=demoMode?await loadHiveDemo():await workspaceRequest();
     if(workspaceState.access?.restricted){renderMemberWorkspace(workspaceState);return;}
     if(demoMode){
+      let workAssistant=false;
+      try{
+        const response=await fetch('/api/account?company='+encodeURIComponent(companyId),{cache:'no-store'});
+        if(response.ok)workAssistant=(await response.json()).workAssistant===true;
+      }catch{}
+      workspaceState.access={...workspaceState.access,workAssistant};
       const saved=JSON.parse(localStorage.getItem('flowdesk-demo-library-'+companyId)||'{}');
-      for(const c of savedCollections)workspaceState.records[c]=Array.isArray(saved[c])?saved[c]:[];
+      for(const c of savedCollections)workspaceState.records[c]=(c!=='assistantItems'||canUseWorkAssistant())&&Array.isArray(saved[c])?saved[c]:[];
       const notice=document.querySelector('#demo-notice');
       notice.hidden=false;
-      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 报告历史、看板配置、助理提醒和会议反馈保存在此浏览器，业务数据刷新后重置</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
+      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 报告历史、看板配置'+(canUseWorkAssistant()?'、助理提醒':'')+'和会议反馈保存在此浏览器，业务数据刷新后重置</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
       document.querySelector('main footer').textContent='模拟数据 · 刷新可恢复初始分区';
     }
     if(browserReportStorage())restoreBrowserReportSnapshots();
@@ -217,6 +225,7 @@ async function mergeBackup(records){
   const merged={};
   for(const c of collectionNames){
     if(savedCollections.includes(c)&&records?.[c]===undefined)continue;
+    if(c==='assistantItems'&&!canUseWorkAssistant()&&Array.isArray(records?.[c])&&!records[c].length)continue;
     if(!Array.isArray(records?.[c]))throw new Error('备份缺少数据集 '+c);
     const seen=new Map(databaseRecords(c).map(r=>[recordKey(c,r),r]));
     const incoming=c==='demands'?readDemands(JSON.stringify(records[c])):records[c];
@@ -232,7 +241,7 @@ async function mergeBackup(records){
   updateRowsFromDatabase();render();toast('导入完成');
 }
 function databaseControls(){
-  return '<section class="pool db-tools"><h2>数据库与迁移</h2><p>备份包含需求、会议反馈、实验分段与历史、经营日报、自定义工具、报告历史、看板配置和助理提醒。导入时会检查重复记录。</p><div>'+
+  return '<section class="pool db-tools"><h2>数据库与迁移</h2><p>备份包含需求、会议反馈、实验分段与历史、经营日报、自定义工具、报告历史、看板配置'+(canUseWorkAssistant()?'和助理提醒':'')+'。导入时会检查重复记录。</p><div>'+
     '<span role="status" data-restore-progress></span><button class="outline" id="db-export">导出数据库备份</button><label class="outline">导入备份<input id="db-file" type="file" accept=".json,application/json"></label>'+
     (hasLegacyData()?'<button class="outline" data-migrate>导入此浏览器旧数据</button>':'')+
     '<a href="/download/flowdesk.tar.gz" download class="outline">下载公司部署包</a></div></section>';

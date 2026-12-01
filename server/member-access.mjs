@@ -18,7 +18,7 @@ export function siteIdentity(request,env){
 
 async function memberCompanies(db,entries){
   const allowed=new Set(entries.map(e=>e.companyId));
-  const {results}=await db.prepare('SELECT id,name FROM company_profiles ORDER BY name,id').all();
+  const {results}=await db.prepare('SELECT id,name,markdown,version FROM company_profiles ORDER BY name,id').all();
   if(allowed.has('default')&&!results.some(c=>c.id==='default'))results.unshift({id:'default',name:'默认公司空间'});
   return results.filter(c=>allowed.has(c.id));
 }
@@ -46,7 +46,7 @@ async function memberRead(request,db,companyId,entries,companies,verified){
     if(globalThis.FlowTeam.allows(entries,companyId,row,'revenue.summary.read'))totals.set(row.date,(totals.get(row.date)||0)+row.revenue);
   }
   const revenue=[...totals].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue}));
-  return memberReply({schemaVersion:1,revision,access:{restricted:true,companyId,companies,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
+  return memberReply({schemaVersion:1,revision,access:{restricted:true,companyId,companies:companies.map(({id,name})=>({id,name})),workAssistant:false,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
     records:{demands,revenue,tools:[],reportHistory:[],boardViews:[],assistantItems:[]}});
 }
 function validDeliveryDate(value){
@@ -89,30 +89,50 @@ export async function workbenchApi(request,db,env,template,verified){
     if(!verified?.subject||!verified.issuer)throw accessError(401,'请先使用授权账号登录');
     const url=new URL(request.url);
     const companyId=url.searchParams.get('company')||'default';
+    const team=globalThis.FlowTeam;
+    const entries=verified.owner?[]:await accountGrants(db,env,verified);
+    const roleFor=id=>verified.owner?team.superRole:[team.superRole,team.adminRole].find(role=>entries.some(e=>e.companyId===id&&e.roleId===role));
+    const managementRole=roleFor(companyId),workAssistant=managementRole===team.superRole;
+    const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
+    const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
+    const manager={...verified,managementRole,workAssistant,entitlement};
     if(url.pathname==='/api/account'){
       if(request.method!=='GET')return memberReply({error:'仅支持查询'},405);
       if(request.headers.get('accept')?.includes('text/html'))return new Response('工作台登录账号 ID\n'+verified.subject,{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-      return memberReply({issuer:verified.issuer,subject:verified.subject});
+      return memberReply({issuer:verified.issuer,subject:verified.subject,managementRole,workAssistant});
     }
-    if(url.pathname==='/api/team-access')return await teamAccessApi(request,db,env,companyId,verified);
-    if(verified.owner){
+    if(url.pathname==='/api/team-access')return await teamAccessApi(request,db,env,companyId,manager);
+    if(url.pathname==='/api/companies'&&!verified.owner){
+      if(!entries.length)refuse();
+      if(request.method==='GET'&&!url.searchParams.has('md')){
+        const companies=await memberCompanies(db,entries);
+        return memberReply({restricted:true,companies:companies.map(c=>roleFor(c.id)?{...c,markdown:c.markdown||template,version:c.version||0}:{id:c.id,name:c.name,markdown:template,version:0})});
+      }
+      let target=url.searchParams.get('md');
+      if(request.method==='POST'){
+        let body;try{body=await request.clone().json();}catch{throw accessError(400,'无效的 JSON');}
+        target=body?.id;
+      }
+      if(!target||!roleFor(target))refuse();
+      return await workspaceApi(request,db,template,manager);
+    }
+    if(url.pathname.startsWith('/api/assistant/')){
+      if(!workAssistant)refuse();
+      return await assistantAiApi(request,env);
+    }
+    if(managementRole){
       if(isActivityRoute(url.pathname)){
         if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();
-        if(url.pathname==='/api/audit')return await auditResponse(request,db,companyId,{actor:verified});
-        return await usageApi(request,db,companyId,verified);
+        if(url.pathname==='/api/audit')return await auditResponse(request,db,companyId,{actor:manager});
+        return await usageApi(request,db,companyId,manager);
       }
-      if(url.pathname.startsWith('/api/assistant/'))return await assistantAiApi(request,env);
-      const result=await workspaceApi(request,db,template,verified);
+      const result=await workspaceApi(request,db,template,manager);
       return url.pathname==='/api/workspace'&&request.method==='GET'?
-        withActivityAccess(result,{manageMembers:true,activity:{audit:true,usage:true,summary:true}}):result;
+        withActivityAccess(result,{manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}}):result;
     }
-    const entries=await accountGrants(db,env,verified);
     if(!entries.length)refuse();
     const companies=await memberCompanies(db,entries);
-    if(url.pathname==='/api/companies'){
-      if(request.method!=='GET'||url.searchParams.has('md'))refuse();
-      return memberReply({restricted:true,companies:companies.map(c=>({...c,markdown:template,version:0}))});
-    }
+
     if(url.pathname!=='/api/workspace'&&!isActivityRoute(url.pathname))refuse();
     if(!companies.some(c=>c.id===companyId))refuse();
     const profile=entries.find(e=>e.companyId===companyId&&typeof e.displayName==='string'&&e.displayName.trim());

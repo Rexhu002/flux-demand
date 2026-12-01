@@ -37,12 +37,14 @@ export async function accountGrants(db,env,verified){
 }
 export async function teamAccessApi(request,db,env,company,verified){
   const response=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
-  if(!verified?.owner)return response({error:'仅部署所有者可管理成员与角色'},403);
+  if(!verified?.owner&&!team.isSystem(verified?.managementRole))return response({error:'仅管理员可管理成员与角色'},403);
+  const canGrantSuper=!!verified.owner||verified.managementRole===team.superRole;
   if(company!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(company).all()).results.length)return response({error:'公司空间不存在'},404);
   const issuer=memberIssuer(verified);
   const {results:[saved]}=await db.prepare('SELECT revision,config FROM company_access_configs WHERE company_id=?').bind(company).all();
-  const config=saved?JSON.parse(saved.config):initialTeam(company,issuer,bootstrapMembers(env)),revision=saved?.revision||0;
-  if(request.method==='GET')return response({config,revision,issuer,login:verified.issuer});
+  const config=saved?team.normalize(JSON.parse(saved.config)):initialTeam(company,issuer,bootstrapMembers(env)),revision=saved?.revision||0;
+  if(!verified.owner&&(verified.entitlement.revision!==revision||verified.entitlement.expiresAt!==null&&verified.entitlement.expiresAt<=Date.now()))return response({error:'授权已更新，请重新载入'},403);
+  if(request.method==='GET')return response({config,revision,issuer,canGrantSuper,login:verified.issuer});
   if(request.method!=='POST')return response({error:'请求方法无效'},405);
   if(request.headers.get('sec-fetch-site')==='cross-site')return response({error:'请在本站操作'},403);
   if(!request.headers.get('content-type')?.startsWith('application/json'))return response({error:'请提交 JSON'},415);
@@ -53,8 +55,8 @@ export async function teamAccessApi(request,db,env,company,verified){
   if(!body?.operation||typeof body.operation!=='object')return response({error:'缺少授权操作'},400);
   if(body.revision!==revision)return response({error:'其他页面已更新授权，请重新载入'},409);
   const op=body.operation;
-  if(op.type==='saveMember'&&issuer===verified.issuer&&typeof op.subject==='string'&&op.subject.trim()===verified.subject)return response({error:'当前账号已是部署所有者，无需再分配角色'},400);
-  const next=team.apply(config,op,issuer),token=crypto.randomUUID();
+  if(verified.owner&&op.type==='saveMember'&&issuer===verified.issuer&&typeof op.subject==='string'&&op.subject.trim()===verified.subject)return response({error:'当前账号已是部署所有者，无需再分配角色'},400);
+  const next=team.apply(config,op,issuer,canGrantSuper),token=crypto.randomUUID();
   const payload=JSON.stringify(next);
   if(new TextEncoder().encode(payload).length>900000)return response({error:'该公司的授权配置超过存储上限'},413);
   const entity=op.type.endsWith('Role')?'roles':'members';
@@ -68,5 +70,5 @@ export async function teamAccessApi(request,db,env,company,verified){
       .bind(new Date().toISOString(),JSON.stringify([verified.issuer,verified.subject]),op.type,op.id,detail,company,token)
   ]);
   if(!write.meta.changes)return response({error:'授权已更新，请重新载入'},409);
-  return response({config:next,revision:revision+1,issuer,login:verified.issuer});
+  return response({config:next,revision:revision+1,issuer,canGrantSuper,login:verified.issuer});
 }

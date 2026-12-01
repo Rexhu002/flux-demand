@@ -101,6 +101,7 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now()){
   return [...items.values()].sort((a,b)=>a.rank-b.rank||(a.dueAt||'').localeCompare(b.dueAt||'')||a.title.localeCompare(b.title,'zh'));
 }
 function assistantCurrent(now=Date.now()){
+  if(!canUseWorkAssistant())return [];
   const saved=databaseRecords('assistantItems'),owner=assistantOwner(),cached=assistantView.cache;
   if(cached&&cached.rows===rows&&cached.saved===saved&&cached.owner===owner&&cached.profile===companyProfile&&
       cached.revision===workspaceState.revision&&now>=cached.from&&now<cached.until)return cached.items;
@@ -147,6 +148,7 @@ function assistantSchedule(at){
   },Math.min(2147483000,Math.max(50,at-Date.now()+50)));
 }
 function renderAssistant(){
+  if(!canUseWorkAssistant())return;
   const root=document.getElementById('assistant-space');
   if(!root)return;
   const saved=databaseRecords('assistantItems'),owner=assistantOwner(),items=assistantCurrent(),visible=items.filter(i=>i.bucket===assistantView.tab);
@@ -167,6 +169,7 @@ function renderAssistant(){
 }
 
 function assistantPendingCount(now=Date.now()){
+  if(!canUseWorkAssistant())return 0;
   if(!workspaceState||!companyProfile)return 0;
   const items=assistantCurrent(Number(now));
   assistantSchedule(assistantView.cache.until);
@@ -194,6 +197,7 @@ function assistantUpdateForm(form,selectedPair){
   form.dataset.segment=row?String(runNumber(row)):'';
 }
 function openAssistantReminder(row=null,groupOrSid=null){
+  if(!canUseWorkAssistant())return;
   if(typeof row!=='object')row=rows.find(r=>String(r.id)===String(row));
   const choices=rows.filter(r=>!r.archived||r.id===row?.id);
   const option=(r)=>'<option value="'+esc(r.id)+'" '+(r.id===row?.id?'selected':'')+'>AD-'+esc(r.id)+' · '+esc(r.title)+'</option>';
@@ -221,6 +225,7 @@ function assistantStoredItem(item){
     createdAt:item.createdAt||now,updatedAt:now};
 }
 async function assistantSave(item){
+  if(!canUseWorkAssistant())throw Error('仅超级管理员可操作工作助理');
   const records=databaseRecords('assistantItems');
   const existing=records.find(r=>r.id===item.id||item.ruleKey&&r.ruleKey===item.ruleKey);
   const next=assistantStoredItem({...existing,...item,id:existing?.id||item.id});
@@ -275,6 +280,7 @@ async function assistantAct(button){
   }catch(err){button.disabled=false;toast(err.message);}
 }
 async function assistantBrief(){
+  if(!canUseWorkAssistant())return;
   const ai=window.WorkAssistantAI;
   if(!ai?.ready())return;
   const items=aiBriefItems(assistantCurrent().filter(i=>i.bucket==='today'));
@@ -317,6 +323,7 @@ document.addEventListener('submit',event=>{
   if(event.target.id==='as-reminder-form'){event.preventDefault();assistantSubmit(event.target);}
 });
 function assistantRefresh(){
+  if(!canUseWorkAssistant())return;
   if(!workspaceState||workspaceState.access?.restricted||document.hidden)return;
   if(view.nav==='工作助理')renderAssistant();
   assistantUpdateCount();

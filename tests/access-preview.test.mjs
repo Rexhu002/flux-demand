@@ -7,7 +7,7 @@ import {openDatabase} from '../server/sqlite.mjs';
 import {demoApi} from '../server/demo.mjs';
 
 const read = name => readFileSync(new URL('../dist/' + name, import.meta.url), 'utf8');
-const roles = ['engineer','product','executive','admin','hive','agent'];
+const roles = ['engineer','product','executive','admin','super','hive','agent'];
 const scopes = ['assigned','unassigned','otherLine','otherCompany'];
 
 async function openPreview(path, t) {

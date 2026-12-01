@@ -98,7 +98,7 @@ export async function usageApi(request,db,companyId,verified,now=new Date()) {
   const url=new URL(request.url);
   if (url.pathname==='/api/usage/summary') {
     if (request.method!=='GET') return usageReply({error:'仅支持查询'},405);
-    if (!verified.owner) return usageReply({error:'仅管理员可查看使用情况'},403);
+    if (!verified.owner && !verified.managementRole) return usageReply({error:'仅管理员可查看使用情况'},403);
     const period=url.searchParams.get('days')??'7';
     if (!['7','30'].includes(period)) return usageReply({error:'请选择近 7 天或近 30 天'},400);
     await pruneUsage(db,now);
@@ -115,7 +115,7 @@ export async function usageApi(request,db,companyId,verified,now=new Date()) {
   try {body=JSON.parse(raw);} catch {return usageReply({error:'无效的事件 JSON'},400);}
   if (!body || typeof body!=='object' || Array.isArray(body) || Object.keys(body).some(k=>!['action','objectId','eventId'].includes(k)) ||
       typeof body.eventId!=='string' || !usageUuid.test(body.eventId)) return usageReply({error:'事件编号或字段无效'},400);
-  if (!verified.owner && !verified.allowedUsageActions?.includes(body.action)) return usageReply({error:'当前成员不能上报该动作'},403);
+  if (!verified.owner && !verified.managementRole && !verified.allowedUsageActions?.includes(body.action)) return usageReply({error:'当前成员不能上报该动作'},403);
   const objectId=usageObject(body.action,body.objectId);
   if (objectId===null) return usageReply({error:'动作或对象编号无效'},400);
   await pruneUsage(db,now);

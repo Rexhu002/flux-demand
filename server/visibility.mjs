@@ -32,7 +32,7 @@ export async function privateAccessPlan(db,company,changes,actor){
       const acl=acls.get(v.id);
       if(acl?.is_private&&v.visibility===undefined)v.visibility='private';
       const priv=v.visibility==='private';
-      if(priv!==Boolean(acl?.is_private)&&(!principal||(acl?acl.principal!==principal:prior.has(key)&&!actor?.owner)))privacyDenied();
+      if(priv!==Boolean(acl?.is_private)&&(!principal||(acl?acl.principal!==principal:prior.has(key)&&!(actor?.owner||actor?.managementRole))))privacyDenied();
       if(acl&&!prior.has(key)&&acl.principal!==principal)privacyDenied();
       const previousTitle=prior.get(key)?.title;
       if(principal&&(!acl&&!prior.has(key)||priv!==Boolean(acl?.is_private)||priv&&v.title!==previousTitle)){
@@ -72,7 +72,7 @@ export function projectVisibleRecords(results,collections,actor){
     if(hiddenIds.has(demand.id))hiddenTitles.add(demand.title);
   }
   for(const row of results){
-    if(!row.collection||row.collection==='__visibility')continue;
+    if(!row.collection||row.collection==='__visibility'||row.collection==='assistantItems'&&actor?.workAssistant===false)continue;
     const value=JSON.parse(row.payload),ref=demandRef(row.collection,value),rule=acl.get(ref);
     if(rule?.priv&&rule.who!==principal)continue;
     if(row.collection==='reportHistory'&&hiddenIds.size){
@@ -85,7 +85,7 @@ export function projectVisibleRecords(results,collections,actor){
     if(row.collection==='demands'){
       if(value.visibility==='private'&&(!rule?.priv||rule.who!==principal))continue;
       nextId=Math.max(nextId,value.id+1);
-      if(principal&&(rule?rule.who===principal:actor.owner))editableIds.push(value.id);
+      if(principal&&(rule?rule.who===principal:actor.owner||actor.managementRole))editableIds.push(value.id);
     }
     records[row.collection].push(value);
   }

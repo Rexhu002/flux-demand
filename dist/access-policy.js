@@ -30,17 +30,16 @@
   const roles = [
     role('product', '产品经理', 'user', '管理负责业务线的需求、实验与报告。', [
       'demand.read', 'demand.manage', 'delivery.progress.update', 'experiment.relative.read', 'experiment.cost.read',
-      'experiment.groups.manage', 'experiment.conclude', 'report.draft.manage', 'report.publish', 'report.published.read', 'assistant.own.manage',
+      'experiment.groups.manage', 'experiment.conclude', 'report.draft.manage', 'report.publish', 'report.published.read',
     ]),
     role('engineer', '研发协作', 'user', '查看指派给自己的需求、分组与相对表现，维护研发进展。', [
-      'demand.read', 'delivery.progress.update', 'experiment.relative.read', 'assistant.own.manage',
+      'demand.read', 'delivery.progress.update', 'experiment.relative.read',
     ]),
     role('executive', '业务负责人', 'user', '查看授权业务线的收入汇总、趋势和已发布报告。', [
-      'revenue.summary.read', 'report.published.read', 'assistant.own.manage',
+      'revenue.summary.read', 'report.published.read',
     ]),
-    role('admin', '空间管理员', 'user', '维护公司空间的成员、授权与接入配置。', [
-      'members.manage', 'connections.manage', 'assistant.own.manage',
-    ]),
+    role('admin', '管理员', 'user', '管理本公司业务、成员授权与接入配置。', actions.filter(a=>!['assistant.own.manage','hive.partition.write'].includes(a.id)).map(a=>a.id)),
+    role('super', '超级管理员', 'user', '管理本公司业务、成员授权和工作助理。', actions.filter(a=>a.id!=='hive.partition.write').map(a=>a.id)),
     role('hive', 'Hive 服务账号', 'service', '写入指定数据集的分区。', ['hive.partition.write']),
     role('agent', 'Agent 服务账号', 'service', '代表已登录成员读取其可查看的需求、实验相对表现与已发布报告。', [
       'demand.read', 'experiment.relative.read', 'report.published.read',
@@ -67,7 +66,7 @@
     if (!scope) return false;
     if (roleId === 'hive') return scope.kind === 'dataset' && validId(scope.id) && resource.datasetId === scope.id;
     if (scope.kind === 'company') return true;
-    if (scope.kind !== 'workstream' || !validId(scope.id) || roleId === 'admin') return false;
+    if (scope.kind !== 'workstream' || !validId(scope.id) || ['admin','super'].includes(roleId)) return false;
     // A personal reminder may have no linked business object.
     if (resource.kind === 'reminder' && resource.workstreamId == null) return true;
     return resource.workstreamId === scope.id;
@@ -146,7 +145,7 @@
     if (!role || !operation || !['assigned', 'unassigned', 'otherLine', 'otherCompany'].includes(scenario)) return result(false, '未知的授权场景。');
     const companyId = 'demo', principal = {id:'preview-'+role.id, kind:role.kind};
     const membership = {companyId, principalId:principal.id, status:'active'};
-    const scope = roleId === 'admin' ? {kind:'company'} : roleId === 'hive' ? {kind:'dataset',id:'feed.daily'} : {kind:'workstream',id:'feed'};
+    const scope = ['admin','super'].includes(roleId) ? {kind:'company'} : roleId === 'hive' ? {kind:'dataset',id:'feed.daily'} : {kind:'workstream',id:'feed'};
     const grants = [{companyId, principalId:principal.id, role:roleId, scope}];
     const user = {id:'preview-developer',kind:'user'};
     const resource = {companyId:scenario === 'otherCompany' ? 'another-company' : companyId, kind:operation.resourceKind,
@@ -159,7 +158,7 @@
     if (roleId === 'hive') return result(true, '该分区属于授权数据集。');
     if (resource.kind === 'reminder') return result(true, '这是该成员自己的提醒。');
     if (roleId === 'engineer') return result(true, '需求属于授权业务线，且已指派给此研发。');
-    if (roleId === 'admin') return result(true, '空间管理授权覆盖当前公司。');
+    if (['admin','super'].includes(roleId)) return result(true, '空间管理授权覆盖当前公司。');
     return result(true, '角色模板允许在授权业务线执行此操作。');
   }
   globalThis.FlowAccessPolicy = Object.freeze({roles:Object.freeze(roles), actions:Object.freeze(actions), authorize, decisionForPreview});

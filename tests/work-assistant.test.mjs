@@ -12,7 +12,7 @@ class DemoClock extends Date {
   static now() { return now; }
 }
 
-async function openAssistant(storage = new Map()) {
+async function openAssistant(storage = new Map(), workAssistant = true) {
   const elements = new Map(), clickHandlers = [];
   const noop = () => {};
   function element(selector) {
@@ -30,6 +30,7 @@ async function openAssistant(storage = new Map()) {
       addEventListener:(type,fn)=>{if(type==='click')clickHandlers.push(fn);}},
     localStorage:{getItem:key=>storage.get(key)??null, setItem:(key,value)=>storage.set(key,value)},
     fetch:async path=>{
+      if(path.startsWith('/api/account?'))return Response.json({workAssistant});
       if (path === '/workspace.md') return new Response(read('workspace.md'));
       if (path === '/api/demo/hive') return demoApi(new URL('/api/demo/hive?asOf=2025-04-20',location), 'GET');
       throw Error('Unexpected request: ' + path);
@@ -152,4 +153,13 @@ test('private demand stays marked in the pool and is omitted from shared reports
   assert.equal(page.eval('followupContext().completeDayResults.length'),0);
   assert.equal(page.eval('aiBriefItems([{demandId:rows[0].id}]).length'),0);
   assert.equal(page.eval("createWorkReport(currentWorkPeriod(),revenueSource(),rows,'全部').demandRows.length"),0);
+});
+
+test('an assistant deep link renders home without assistant navigation or shortcuts for a regular admin',async()=>{
+  const page=await openAssistant(new Map(),false);
+  assert.equal(page.eval('view.nav'),'首页');
+  assert.equal(page.element('#assistant-space').hidden,true);
+  assert.doesNotMatch(page.element('#mainnav').innerHTML+page.element('#home-followups').innerHTML,/工作助理/);
+  assert.equal(page.eval('assistantReminderButton(rows[0])'),'');
+  assert.match(page.element('#home-followups').innerHTML,/data-standup-open/);
 });

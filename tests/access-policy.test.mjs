@@ -46,9 +46,9 @@ test('business readers, space administrators, private reminders and report publi
   assert.equal(can(boss,'revenue.summary.read',{...demand,kind:'revenueSummary'}),true);
   assert.equal(can(boss,'revenue.detail.read',{...demand,kind:'revenueDetail'}),false);
   assert.equal(can(admin,'members.manage',{kind:'space',companyId:'acme'}),true);
-  assert.equal(can(admin,'revenue.detail.read',{...demand,kind:'revenueDetail'}),false);
+  assert.equal(can(admin,'revenue.detail.read',{...demand,kind:'revenueDetail'}),true);
   const reminder={kind:'reminder',companyId:'acme',ownerId:principal.id};
-  assert.equal(can(boss,'assistant.own.manage',reminder),true);
+  assert.equal(can(boss,'assistant.own.manage',reminder),false);
   assert.equal(can(boss,'assistant.own.manage',{...reminder,ownerId:'other'}),false);
 });
 
@@ -70,7 +70,7 @@ test('sending to company AI and exporting require explicit permission and every 
   const backup={...requested,action:'backup.export',resource:{companyId:'acme',kind:'space'}};
   assert.equal(authorize({...backup,grants:[exception(backup.action)]}).allowed,false);
   assert.equal(authorize({...backup,grants:[exception(backup.action,{scope:{kind:'company'}})]}).allowed,true);
-  assert.equal(authorize({...backup,grants:[scoped('admin',{scope:{kind:'company'}})]}).allowed,false);
+  assert.equal(authorize({...backup,grants:[scoped('admin',{scope:{kind:'company'}})]}).allowed,true);
 });
 
 test('Hive writes to the granted dataset and Agent reads only within both the service and represented member grants',()=>{

@@ -105,9 +105,13 @@ function demandCards(group){
   }).join('');
 }
 function render(){
+  if(view.nav==='工作助理'&&!canUseWorkAssistant()){
+    view.nav='首页';
+    if(window.location.hash==='#assistant')window.history?.replaceState(null,'','#home');
+  }
   activityNotice();
   const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['工作助理','bell'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['公司与 Agent','sliders']];
-  $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,7],['工作环境',7,9]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
+  $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,7],['工作环境',7,9]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).filter(([name])=>name!=='工作助理'||canUseWorkAssistant()).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';
@@ -273,7 +277,7 @@ function syncAssistantCount(){
   badge.parentElement?.setAttribute('aria-label',count?'工作助理，'+count+' 项待处理':'工作助理');
 }
 function assistantReminderButton(row,group){
-  if(row.archived)return '';
+  if(row.archived||!canUseWorkAssistant())return '';
   return '<button type="button" class="outline" data-assistant-remind="'+esc(row.id)+'"'+
     (group?.sid?' data-sid="'+esc(group.sid)+'" data-control-sid="'+esc(group.controlSid||'')+'" data-placement="'+esc(group.placement||'')+'"':'')+'>提醒我</button>';
 }
@@ -380,7 +384,7 @@ document.addEventListener('submit', async event => {
 function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','验收指标','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,r.owner,r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
 document.addEventListener('click',async e=>{
   const remind=e.target.closest('[data-assistant-remind]');
-  if(remind){
+  if(remind&&canUseWorkAssistant()){
     const row=rows.find(r=>r.id===Number(remind.dataset.assistantRemind));
     if(row)openAssistantReminder(row,remind.dataset.sid?{sid:remind.dataset.sid,controlSid:remind.dataset.controlSid,placement:remind.dataset.placement}:null);
     return;

@@ -130,12 +130,12 @@ function homeRevenueHistory(records,end){
   }).join('')+'</div><small>'+days[0].date.slice(5)+'<span>'+end.slice(5)+'</span></small></figure>';
 }
 function renderHome(){
-  const today=reportToday(),date=revDay(today,-1),entries=homeInboxEntries(),events=demoCalendarEvents(today);
+  const today=reportToday(),date=revDay(today,-1),entries=canUseWorkAssistant()?homeInboxEntries():[],events=demoCalendarEvents(today);
   const records=databaseRecords('revenue');
   $('#pagetitle').textContent='实验对照台';
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
   $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+(records.length?homeRevenueHistory(records,date):'')+'</section>';
-  $('#home-followups').innerHTML=homeInboxCard(entries,today,assistantOwner())+
+  $('#home-followups').innerHTML=(canUseWorkAssistant()?homeInboxCard(entries,today,assistantOwner()):'<section class="desk-note"><header><h2>日会</h2><button type="button" class="home-standup" data-standup-open>日会草稿</button></header></section>')+
     '<section class="desk-note"><header><h2>个人日历 <small>模拟</small></h2><button type="button" data-home-calendar>未来 7 天</button></header>'+
     (events.length?calendarList(events.slice(0,3),today):'<p>未来七天暂无模拟日程。</p>')+'</section>';
   renderDemandGlance();
