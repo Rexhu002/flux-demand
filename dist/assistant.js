@@ -154,6 +154,7 @@ function assistantRuleItems(records,today){
       const controls=new Set(arms.filter(a=>a.role==='control').map(a=>a.sid));
       const treatments=new Set(arms.filter(a=>a.role==='treatment').map(a=>a.sid));
       for(const group of stage.metricGroups){
+        if((stage.trackingPlacements??stage.placements)?.length&&!(stage.trackingPlacements??stage.placements).includes(group.placement))continue;
         if(!controls.has(group.controlSid)||!treatments.has(group.sid))continue;
         const episodes=assistantGroupEpisodes(row,stage,group,yesterday,companyProfile);
         for(const rule of episodes){
@@ -191,9 +192,17 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),p
   const rules=new Map((precomputed||assistantRuleItems(records.filter(r=>!owner||r.owner===owner),today)).map(item=>[item.ruleKey,item]));
   const aliases=new Map();
   for(const rule of rules.values())for(const key of rule.aliases||[])aliases.set(key,rule);
+  const plans=saved.filter(entry=>entry.kind==='rollout');
+  for(const plan of plans){
+    const row=byId.get(plan.demandId);
+    if(!row||owner&&row.owner!==owner)continue;
+    const item=rolloutReminder(row,plan,today);
+    if(item)rules.set(item.ruleKey,item);
+  }
   const items=new Map([...rules.values()].map(item=>[item.key,item]));
   const newest=new Map(),related=new Map();
   for(const entry of saved){
+    if(entry.kind==='rollout')continue;
     const rule=entry.kind==='rule'&&(rules.get(entry.ruleKey)||aliases.get(entry.ruleKey));
     const key=rule?.key||entry.id||entry.ruleKey;
     if(!related.has(key))related.set(key,[]);
@@ -272,6 +281,7 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),p
       if(time)return time;
     }
     if(a.bucket==='today'){
+      if(!!a.rollout!==!!b.rollout)return a.rollout?-1:1;
       const impact=(b.episode?.impactYuan||0)-(a.episode?.impactYuan||0);
       if(impact)return impact;
     }
@@ -405,7 +415,7 @@ function assistantRow(item){
     '<h3>'+esc(item.title)+'</h3>'+context+
     assistantEpisode(item)+(explanation?'<p class="as-reason"><strong>'+(item.kind==='rule'?'触发原因':'备注')+'</strong>'+esc(explanation)+'</p>':'')+
     (!handled&&item.nextStep?'<p class="as-next"><strong>下一步</strong>'+esc(item.nextStep)+'</p>':'')+
-    assistantFollowupHistory(item)+'</div><div class="as-item-actions">'+link+actions.join('')+'</div></li>';
+    assistantFollowupHistory(item)+'</div><div class="as-item-actions">'+link+(item.rollout?'':actions.join(''))+'</div></li>';
 }
 function assistantList(items){
   return '<ul class="as-items">'+items.map(assistantRow).join('')+'</ul>';

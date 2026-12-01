@@ -61,7 +61,7 @@ function getStandupContext(now = new Date()) {
   const changes = new Map();
   const reminders = new Map();
   for (const item of canReadReminders?databaseRecords('assistantItems'):[]) {
-    if (item.demandId == null) continue;
+    if (item.demandId == null || item.kind==='rollout') continue;
     if (!reminders.has(item.demandId)) reminders.set(item.demandId, []);
     reminders.get(item.demandId).push(item);
   }

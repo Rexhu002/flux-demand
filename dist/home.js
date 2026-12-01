@@ -84,6 +84,7 @@ function homeInboxAction(item,row,today){
   const assistantAction={label:'查看提醒',attrs:homeReminderLink(item)};
   if(!row)return assistantAction;
   const id=esc(row.id);
+  if(item.rollout)return {label:'查看放量依据',attrs:'data-rollout="'+id+'"'};
   if(row.archived)return {label:'查看需求',attrs:'data-id="'+id+'"'};
   if(item.segment){
     const stage=allSegments(row).find(s=>s.number===item.segment);

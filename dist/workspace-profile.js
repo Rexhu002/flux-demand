@@ -17,6 +17,9 @@ function parseCompanyProfile(markdown){
   const metric=groupMetrics.find(([,key])=>key===fields.primary_metric);
   const threshold=Number(fields.followup_change_pct);
   if(!metric||!Number.isFinite(threshold)||threshold<=0)throw Error('workspace.md 的主指标或跟进阈值无效');
+  if(fields.rollout_guard_pct!=null&&!(Number(fields.rollout_guard_pct)>0&&Number(fields.rollout_guard_pct)<=10000)||
+    fields.rollout_guard_days!=null&&!(Number.isInteger(+fields.rollout_guard_days)&&+fields.rollout_guard_days>=1&&+fields.rollout_guard_days<=14)||
+    fields.rollout_update_time!=null&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(fields.rollout_update_time))throw Error('放量护栏或复核时间无效');
   return {...fields,metricLabel:metric[0],threshold,markdown};
 }
 
@@ -42,7 +45,10 @@ function yesterdayEvidence(records,date,profile){
     }
     if(!tests.length)evidence.push({...base,state:'待匹配',reason:'补充实验组与 SID'});
     for(const arm of tests){
-      const groups=(stage.metricGroups||[]).filter(g=>g.sid===arm.sid&&controls.some(c=>c.sid===g.controlSid));
+      const paired=(stage.metricGroups||[]).filter(g=>g.sid===arm.sid&&controls.some(c=>c.sid===g.controlSid));
+      const places=stage.trackingPlacements??stage.placements??[];
+      const groups=places.length?paired.filter(g=>places.includes(g.placement)):paired;
+      if(paired.length&&!groups.length)continue;
       const pair={...base,sid:arm.sid,armName:arm.name,strategy:arm.strategy,controlSid:controls.map(c=>c.sid).join('、')};
       if(!groups.length)evidence.push({...pair,state:'待匹配',reason:'缺少该 SID 的对照配对报告'});
       for(const group of groups){

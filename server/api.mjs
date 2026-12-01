@@ -126,6 +126,7 @@ async function keepAssistantHistory(db,company,changes){
   const {results}=await db.prepare(sql).bind(...(company?[company]:[]),JSON.stringify([...edited.keys()])).all();
   for(const {record_id,payload} of results){
     const old=JSON.parse(payload),next=edited.get(record_id);
+    if(old.kind==='rollout'&&(next.kind!=='rollout'||['history','snapshots'].some(k=>(old[k]||[]).some((h,i)=>JSON.stringify(h)!==JSON.stringify(next[k]?.[i])))))invalid('放量决定必须保留，请刷新后追加',409);
     if(next.reviewAt===undefined&&old.reviewAt!==undefined)next.reviewAt=old.reviewAt;
     if(!old.followups?.length)continue;
     if(next.followups===undefined)next.followups=old.followups;
@@ -137,6 +138,22 @@ async function keepAssistantHistory(db,company,changes){
 }
 function assistantIdentity(row){
   const validTime=value=>typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value));
+  if(row.kind==='rollout'){
+    const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+    const g=row.guard;
+    const metrics=['cpa','ctr','cvr','deep','cost'];
+    const guard=v=>v&&metrics.includes(v.metric)&&['up','down'].includes(v.direction)&&Number.isFinite(v.threshold)&&v.threshold>0&&v.threshold<=10000&&Number.isInteger(v.days)&&v.days>=1&&v.days<=14&&(v.minDeep==null||Number.isInteger(v.minDeep)&&v.minDeep>=0&&v.minDeep<=1000000);
+    const check=v=>v&&guard(v.guard)&&day(v.through)&&v.run===row.segment&&Array.isArray(v.missing)&&v.missing.every(s=>typeof s==='string')&&
+      Array.isArray(v.pairs)&&v.pairs.every(p=>p&&Array.isArray(p.observations)&&p.observations.length===v.guard.days&&p.observations.every(o=>o&&day(o.date)&&
+        ['control','treatment','change','spend','deep'].every(k=>o[k]===null||Number.isFinite(o[k]))));
+    if(!Number.isSafeInteger(row.demandId)||row.demandId<1||!Number.isSafeInteger(row.segment)||row.segment<1||
+      row.id!=='rollout-'+row.demandId+'-'+row.segment||!validTime(row.createdAt)||!validTime(row.updatedAt)||!validTime(row.configuredAt)||
+      row.date!==''&&!day(row.date)||row.target!==null&&!(Number.isFinite(row.target)&&row.target>0&&row.target<=100)||!guard(g)||
+      !Array.isArray(row.history)||row.history.some(h=>!h||!validTime(h.at)||!['按计划放量','延后复查','调整方案'].includes(h.outcome)||
+        typeof h.note!=='string'||h.note.length>800||h.review!==''&&!day(h.review)||!Array.isArray(h.signals)||!check(h.check))||
+      row.snapshots!==undefined&&(!Array.isArray(row.snapshots)||row.snapshots.some(s=>!s||!validTime(s.at)||!check(s.check))))invalid('放量计划、护栏或复查记录无效');
+    return row.id;
+  }
   if(typeof row.id!=='string'||!/^[a-z0-9-]{1,80}$/i.test(row.id)||!['date','days','rule'].includes(row.kind)||
     !['open','done','ignored'].includes(row.status)||!validTime(row.createdAt)||!validTime(row.updatedAt))invalid('助理提醒编号、类型、状态或时间无效');
   if([['title',200],['owner',120],['sid',240],['controlSid',240],['placement',120],['ruleKey',4000],['reason',2000]]

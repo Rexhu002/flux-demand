@@ -43,16 +43,32 @@ window.WorkAssistantAI=(()=>{
     if(state==='idle'&&!demoMode)load();
     return '<div class="assistant-model-controls" data-assistant-model-controls>'+renderControl()+'</div>';
   }
-  async function summarize({items}){
+  async function summarize({items,task}){
     if(!ready())throw Error('请先接入公司 One API 并选择可用模型。');
     const evidence=items.slice(0,20).map(item=>({title:String(item.title||'').slice(0,160),reason:String(item.reason||'').slice(0,300)}));
     if(!evidence.length)throw Error('当前没有可整理的提醒。');
     const response=await fetch(endpoint('summary'),{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({model:selected,items:evidence})});
+      body:JSON.stringify({model:selected,items:evidence,task})});
     const result=await response.json();
     if(!response.ok)throw Error(result.error||'公司 AI 整理失败。');
     if(typeof result.summary!=='string'||!result.summary.trim())throw Error('公司 AI 没有返回摘要。');
     return result.summary;
   }
-  return Object.freeze({controls,ready,summarize});
+  async function rollout(evidence){
+    if(!ready())throw Error('请选择可用的公司模型。');
+    const {check,planDate,target,previous}=evidence;
+    const clip=check.pairs.slice(0,20);
+    const groups=clip.map(p=>({label:[p.placement,p.name,p.control+' / '+p.sid].join(' · '),state:p.status,
+      days:p.observations.map(o=>[o.date,o.control,o.treatment,o.change,o.spend,o.deep,...(o.rawSpend||[null,null]),...(o.deepCounts||[null,null]),o.detail||'完整日'])}));
+    while(groups.length>1&&new TextEncoder().encode(JSON.stringify(groups)).length>20000)groups.pop();
+    const brief=[check.through,'第 '+check.run+' 段',planDate&&'放量日期 '+planDate,target&&'目标 '+target+'%',check.status,
+      '护栏 '+check.guard.metric+' '+check.guard.direction+' '+check.guard.threshold+'% × '+check.guard.days+' 天',
+      '提供 '+groups.length+' / '+check.pairs.length+' 组（风险优先）',previous,check.guard.minDeep?'每组每日最低深转化 '+check.guard.minDeep:'',check.missing.join('、').slice(0,300)].filter(Boolean).join(' · ');
+    const response=await fetch(endpoint('summary'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({model:selected,task:'rollout',evidence:{title:evidence.title,brief,groups}})});
+    const result=await response.json();
+    if(!response.ok||!result.summary)throw Error(result.error||'放量分析暂不可用');
+    return result.summary;
+  }
+  return Object.freeze({controls,ready,summarize,rollout});
 })();

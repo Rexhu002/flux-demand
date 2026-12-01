@@ -277,7 +277,7 @@ async function loadFullWorkspace(){
 let pendingHomeAction=0;
 document.addEventListener('click',async event=>{
   if(workspaceState?.projection!=='home')return;
-  const action=event.target.closest('#db-export,[data-nav],[data-find-row],[data-find-page],[data-id],[data-home-schedule],[data-edit-demand],[data-switch-sid],[data-experiment-settings],[data-experiment-link],[data-standup-open],[data-glance-create],[data-daily-add],[data-history-day],[data-migrate],[data-assistant-remind]');
+  const action=event.target.closest('#db-export,[data-nav],[data-find-row],[data-find-page],[data-id],[data-home-schedule],[data-rollout],[data-edit-demand],[data-switch-sid],[data-experiment-settings],[data-experiment-link],[data-standup-open],[data-glance-create],[data-daily-add],[data-history-day],[data-migrate],[data-assistant-remind]');
   if(!action||action.dataset.nav==='首页')return;
   event.preventDefault();event.stopImmediatePropagation();
   const sequence=++pendingHomeAction,route=window.location.hash;
@@ -300,6 +300,15 @@ async function startWorkspace(){
       }catch{}
       workspaceState.access={...workspaceState.access,workAssistant};
       const saved=JSON.parse(localStorage.getItem('flowdesk-demo-library-'+companyId)||'{}');
+      if(canUseWorkAssistant()&&!Array.isArray(saved.assistantItems)){
+        const sample=workspaceState.records.demands.find(row=>row.state==='实验中'&&row.metricGroups?.length);
+        if(sample){
+          const at=new Date().toISOString();
+          saved.assistantItems=[{id:rolloutKey(sample),kind:'rollout',demandId:sample.id,segment:runNumber(sample),
+            date:revDay(reportToday(),1),target:40,guard:{metric:'cpa',direction:'up',threshold:10,days:2},history:[],createdAt:at,updatedAt:at,configuredAt:at}];
+          localStorage.setItem('flowdesk-demo-library-'+companyId,JSON.stringify(saved));
+        }
+      }
       for(const c of savedCollections)workspaceState.records[c]=(c!=='assistantItems'||canUseWorkAssistant())&&Array.isArray(saved[c])?saved[c]:[];
       const notice=document.querySelector('#demo-notice');
       notice.hidden=false;

@@ -67,7 +67,11 @@ async function loadHiveDemo(){
   const development={id:1009,title:'广告素材审核进度回传',owner:'周宁',rank:9,priority:'P1 高',cat:'数据度量',state:'开发中',created:firstDay+'T08:00:00+08:00',
     updated:updatedAt,archived:false,planStart:today,planEnd:revDay(today,4),engineers:['杨帆'],desc:'接入素材审核事件，补齐每日回传状态。',logs:[]};
   hiveFixture=hive;
-  window.FlowdeskDiagnostics.registerFollowup(async({date,workspace,evidence})=>{
+  window.FlowdeskDiagnostics.registerFollowup(async({date,workspace,evidence,task,rollout})=>{
+    if(task==='rollout'){
+      const hit=rollout.check.pairs[0];
+      return {summary:hit?'模拟分析 · '+[date,hit.placement,hit.name,hit.control+' / '+hit.sid].filter(Boolean).join(' · ')+'。'+hit.status+'，先核对本组逐日消耗与转化，再决定是否调整流量。':'模拟分析 · 等待有效的 SID 对照和完整日数据。'};
+    }
     const tasks=evidence.filter(e=>!['已核对','仅留档'].includes(e.state));
     return {summary:tasks.length?'模拟 Agent · '+date+' 按 '+workspace.metricLabel+' 跟进：'+tasks.map(e=>e.title+' / '+(e.sid||'未分组')+' · '+e.state+'，'+e.reason).join('；')+'。':'模拟 Agent · 当前没有需要跟进的实验异常。'};
   });
