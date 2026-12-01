@@ -81,3 +81,8 @@
   #home-followups .home-inbox-list small {-webkit-line-clamp:1}
   #home-inspector, #demand-glance {align-self:start}
 }
+
+.home-inbox-list .home-reminder-subject{display:block;max-width:100%;padding:0;color:var(--ink);font-size:14px;line-height:1.4;font-weight:600;text-align:left;overflow-wrap:anywhere}
+.home-reminder-subject:hover,.home-reminder-subject:focus-visible{color:var(--accent-ink);text-decoration:underline}
+.home-inbox-list .home-reminder-trigger{color:var(--subtle)}
+.home-inbox-list .home-reminder-context{margin-top:2px;-webkit-line-clamp:1}

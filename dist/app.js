@@ -153,7 +153,7 @@ if(feedbackOpen){
   $('#subtitle').textContent='记录会上的需求反馈，跟进负责人和处理结果。';
   renderFeedback();return;
 }
-if(assistantOpen){$('#subtitle').textContent='查看待办、实验提醒和跟进事项。';renderAssistant();return;}
+if(assistantOpen){$('#subtitle').textContent='需求进度、实验异常和自设提醒在这里跟进。提醒仅在工作台内显示，时间按北京时间。';renderAssistant();return;}
 if(homeOpen){renderHome();return;}
 if(companyOpen){$('#subtitle').textContent='管理当前公司的实验口径、数据来源和 Agent。';renderCompanyPage();return;}
 if(boardOpen){

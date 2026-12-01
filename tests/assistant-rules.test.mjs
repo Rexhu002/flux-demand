@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const today='2026-12-01',yesterday='2026-11-30',now=Date.parse(today+'T10:00:00+08:00');
+const row={id:17,title:'推荐页竞价',owner:'陈青',state:'实验中'};
+function assistant(evidence=[]){
+  const ctx=vm.createContext({
+    document:{addEventListener(){}},window:{addEventListener(){}},homeAgenda:()=>[],
+    reportToday:()=>today,revDay:()=>yesterday,runNumber:()=>2,yesterdayEvidence:()=>evidence,
+    companyProfile:{metricLabel:'消耗',threshold:8},groupNumber:(n,u='')=>n+u
+  });
+  vm.runInContext(readFileSync(new URL('../dist/assistant.js',import.meta.url),'utf8'),ctx);
+  return ctx;
+}
+
+test('an adverse result explains the observed group change, comparison basis, threshold and next step',()=>{
+  const ctx=assistant([{id:17,date:yesterday,segment:2,sid:'B',controlSid:'A',placement:'推荐卡',armName:'新排序',
+    change:-12.4,basis:'按实际入组量折算',state:'指标异动'}]);
+  const [item]=ctx.assistantInbox([row],[],'',today,now);
+  assert.equal(item.sourceLabel,'实验监控');assert.equal(item.statusLabel,'待处理');
+  assert.match(item.reason,/-12.4%.*按实际入组量折算.*8%/);
+  assert.match(item.when,/2026-11-30/);assert.match(item.nextStep,/分组明细/);
+});
+test('a moved demand takes its snoozed automatic reminder to its current owner; a personal reminder keeps its owner',()=>{
+  const ctx=assistant();
+  const saved=[
+    {kind:'rule',id:'rule1',ruleKey:'legacy-key',status:'open',demandId:17,owner:'李明',title:'核对原分组',snoozeUntil:new Date(now).toISOString()},
+    {kind:'date',id:'personal',status:'open',demandId:17,owner:'李明',title:'写复盘',dueAt:new Date(now).toISOString()}
+  ];
+  const [handoff]=ctx.assistantInbox([row],saved,'陈青',today,now);
+  assert.equal(handoff.id,'rule1');assert.equal(handoff.owner,'陈青');
+  assert.match(handoff.when,/10:00 再次提醒/);
+  const oldOwner=ctx.assistantInbox([row],saved,'李明',today,now);
+  assert.deepEqual(Array.from(oldOwner,i=>i.id),['personal']);
+});
+test('waiting sorts by next trigger and handled sorts by last action; a closed unready segment has a reason',()=>{
+  const ctx=assistant();ctx.assistantDayProgress=()=>({count:3,closed:true});
+  const date=(id,hour)=>({kind:'date',id,status:'open',title:id,dueAt:today+'T'+hour+':00:00+08:00'});
+  const items=ctx.assistantInbox([row],[
+    date('later',15),date('earlier',11),
+    {...date('old',11),status:'ignored',updatedAt:'2026-11-29T08:00:00Z'},
+    {...date('recent',11),status:'done',updatedAt:'2026-11-30T08:00:00Z'},
+    {id:'closed',kind:'days',status:'open',title:'观察',demandId:17,segment:1,minDays:7}
+  ],'',today,now);
+  assert.deepEqual(Array.from(items,i=>i.id),['earlier','later','recent','old','closed']);
+  assert.equal(items[2].statusLabel,'已完成');assert.match(items[2].when,/11-30 16:00/);
+  assert.equal(items[4].statusLabel,'条件已结束');assert.match(items[4].when,/3 \/ 7.*本段已结束/);
+});

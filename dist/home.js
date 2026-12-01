@@ -72,9 +72,10 @@ function homeStandupDemandIds(){
   return [...new Set(homeInboxEntries().slice(0,3).map(({row})=>row?.id).filter(Boolean))];
 }
 function homeInboxAction(item,row,today){
-  const assistantAction={label:'处理提醒',attrs:'data-home-assistant data-nav="工作助理"'};
+  const assistantAction={label:'查看提醒',attrs:homeReminderLink(item)};
   if(!row)return assistantAction;
   const id=esc(row.id);
+  if(row.archived)return {label:'查看需求',attrs:'data-id="'+id+'"'};
   if(item.segment){
     const stage=allSegments(row).find(s=>s.number===item.segment);
     if(stage){
@@ -98,22 +99,44 @@ function homeInboxAction(item,row,today){
   }
   return {label:'查看需求',attrs:'data-id="'+id+'"'};
 }
+function homeReminderLink(item){
+  return 'data-home-assistant data-nav="工作助理"'+(item.key?' data-home-as-key="'+esc(item.key)+'"':'');
+}
 function homeInboxList(entries,today){
   return '<ol class="home-inbox-list">'+entries.map(({item,row})=>{
     const action=homeInboxAction(item,row,today);
-    const context=[item.owner,item.segment?'第 '+item.segment+' 段':'',item.sid?'SID '+[item.controlSid,item.sid].filter(Boolean).join(' / '):'',item.placement].filter(Boolean);
-    const detail=[...context,item.reason||item.when].filter(Boolean).join(' · ');
-    return '<li><div><strong>'+esc(item.title)+'</strong>'+(detail?'<small title="'+esc(detail)+'">'+esc(detail)+'</small>':'')+'</div>'+
+    const subject=row&&item.key?'<button type="button" class="home-reminder-subject" '+homeReminderLink(item)+' aria-label="'+esc('查看提醒 · '+item.title)+'">'+esc(item.title)+'</button>':'<strong>'+esc(item.title)+'</strong>';
+    const reason=[...new Set([item.when,item.reason].filter(Boolean))].join(' · ');
+    const context=[item.sourceLabel||(item.kind==='rule'?'自动提醒':'手动提醒'),row&&item.title!==row.title&&!item.title.startsWith(row.title+' · ')?row.title:'',
+      item.owner,item.segment?'第 '+item.segment+' 段':'',item.sid?'SID '+[item.controlSid,item.sid].filter(Boolean).join(' / '):'',item.placement].filter(Boolean).join(' · ');
+    return '<li><div>'+subject+(reason?'<small class="home-reminder-trigger" title="'+esc(reason)+'">'+esc(reason)+'</small>':'')+
+      '<small class="home-reminder-context" title="'+esc(context)+'">'+esc(context)+'</small></div>'+
       '<button type="button" '+action.attrs+' aria-label="'+esc(action.label+' · '+item.title)+'">'+action.label+'</button></li>';
   }).join('')+'</ol>';
 }
 function homeInboxCard(entries,today,owner){
   const more=entries.length-2;
-  const body=entries.length?homeInboxList(entries.slice(0,2),today):'<p class="home-inbox-empty">今天暂无待处理事项。</p>';
+  const body=entries.length?homeInboxList(entries.slice(0,2),today):'<p class="home-inbox-empty">当前暂无待处理事项。可在工作助理查看之后到期的提醒。</p>';
   return '<section class="desk-note home-inbox"><header><h2>今日待处理 <small>'+entries.length+' 项</small></h2>'+
-    '<div class="home-follow-actions"><button type="button" data-home-assistant data-nav="工作助理">工作助理</button>'+
+    '<div class="home-follow-actions"><button type="button" data-home-assistant data-nav="工作助理">打开工作助理</button>'+
     '<button type="button" class="home-standup" data-standup-open>日会草稿</button></div></header>'+
-    (owner?'<p class="home-inbox-owner">关注 '+esc(owner)+'</p>':'')+body+(more>0?'<details class="home-inbox-more"><summary>其余 '+more+' 项</summary>'+homeInboxList(entries.slice(2),today)+'</details>':'')+'</section>';
+    '<p class="home-inbox-owner">'+(owner?'关注 '+esc(owner):'全部负责人')+'</p>'+body+(more>0?'<details class="home-inbox-more"><summary>其余 '+more+' 项</summary>'+homeInboxList(entries.slice(2),today)+'</details>':'')+'</section>';
+}
+function homeOpenReminder(key){
+  const item=key&&assistantCurrent().find(entry=>entry.key===key);
+  assistantView.tab=item?.bucket||'today';
+  if(assistantView.tab==='handled')assistantView.historyFilter='all';
+  if(!key)return;
+  requestAnimationFrame(()=>{
+    if(view.nav!=='工作助理')return;
+    const target=Array.from(document.querySelectorAll('[data-assistant-item-key]')).find(node=>node.dataset.assistantItemKey===key);
+    if(!target){toast('这条提醒的状态已变化，请查看最新提醒。');return;}
+    for(let parent=target.parentElement;parent;parent=parent.parentElement){
+      if(parent.tagName==='DETAILS')parent.open=true;
+    }
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'nearest'});
+  });
 }
 function calendarList(events,today,showEnd=false){
   return '<ol class="home-calendar-list">'+events.map(e=>{
@@ -164,7 +187,7 @@ document.addEventListener('click',event=>{
     const row=rows.find(r=>r.id===Number(schedule.dataset.homeSchedule)&&!r.archived);
     if(row){form(row);dialog.querySelector('[name="planStart"]')?.focus();}
   }else if(event.target.closest('[data-home-assistant]')){
-    assistantView.tab='today';
+    homeOpenReminder(event.target.closest('[data-home-assistant]').dataset.homeAsKey);
   }else if(event.target.closest('[data-home-calendar]')){
     const today=reportToday(),events=demoCalendarEvents(today);
     openDialog(dhead('个人日历 · 未来 7 天')+'<div class="dbody"><p class="home-muted">模拟日程 · 北京时间</p>'+

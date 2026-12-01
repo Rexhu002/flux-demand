@@ -164,3 +164,15 @@ test('an assistant deep link renders home without assistant navigation or shortc
   assert.equal(page.eval('assistantReminderButton(rows[0])'),'');
   assert.match(page.element('#home-followups').innerHTML,/data-standup-open/);
 });
+
+test('a reminder can be unsnoozed, restored after completion and reached from its result notice',async()=>{
+  const page=await openAssistant();
+  const item=page.eval("assistantCurrent().find(i=>i.sid==='B2'&&i.bucket==='today')");
+  assert.match(page.element('#assistant-space').innerHTML,/触发原因/);
+  assert.match(page.element('#assistant-space').innerHTML,/下一步/);
+  for(const [action,bucket] of [['snooze','waiting'],['unsnooze','today'],['done','handled'],['restore','today']]){
+    await page.clickAction(item.key,action);
+    assert.equal(page.eval('assistantView.notice.tab'),bucket);
+    assert.equal(page.eval('assistantView.notice.key'),item.key);
+  }
+});

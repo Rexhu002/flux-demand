@@ -67,3 +67,33 @@ test('assistant status, owner scope, archived rows and orphan reminders do not l
   assert.match(empty,/data-standup-open/);
   assert.doesNotMatch(empty,/<ol|<details/);
 });
+
+test('home shows the due time and trigger together and links the exact reminder',()=>{
+  const ctx=workspace();
+  const item={key:'personal/"review"',kind:'date',demandId:1,owner:'李明',bucket:'today',
+    title:'联系实验负责人',when:'2026-11-30 09:00',reason:'确认本轮回收口径'};
+  const html=ctx.homeInboxCard(ctx.homeInboxEntries([item],records),today,'');
+  assert.match(html,/data-home-as-key="personal\/&quot;review&quot;"/);
+  assert.match(html,/2026-11-30 09:00 · 确认本轮回收口径/);
+  assert.match(html,/推荐流底价/);
+  assert.match(html,/data-id="1"/);
+});
+
+test('opening an exact reminder follows its latest bucket and reveals collapsed items',()=>{
+  const ctx=workspace(),key='rule/["A","B"]',opened=[];
+  const details={tagName:'DETAILS',open:false},item={dataset:{assistantItemKey:key},parentElement:details,
+    focus(){opened.push('focus')},scrollIntoView(){opened.push('scroll')}};
+  ctx.view={nav:'工作助理'};
+  ctx.assistantCurrent=()=>[{key,bucket:'waiting'}];
+  ctx.requestAnimationFrame=fn=>fn();
+  ctx.document.querySelectorAll=()=>[{dataset:{assistantItemKey:'another'}},item];
+  ctx.homeOpenReminder(key);
+  assert.equal(vm.runInContext('assistantView.tab',ctx),'waiting');
+  assert.equal(details.open,true);
+  assert.deepEqual(opened,['focus','scroll']);
+  ctx.toast=message=>opened.push(message);
+  ctx.homeOpenReminder('removed');
+  assert.match(opened.at(-1),/状态已变化/);
+  ctx.homeOpenReminder(undefined);
+  assert.equal(vm.runInContext('assistantView.tab',ctx),'today');
+});
