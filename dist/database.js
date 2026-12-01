@@ -43,6 +43,25 @@ function rememberReport(record){
   const history=databaseRecords('reportHistory');
   if(!history.some(entry=>entry.id===record.id))workspaceState.records.reportHistory=[...history,record];
 }
+function updateReportMark(id,used){
+  workspaceState.records.reportHistory=databaseRecords('reportHistory').map(r=>{
+    if(r.id!==id)return r;
+    const updated={...r};if(used)updated.usedForBriefing=true;else delete updated.usedForBriefing;
+    return updated;
+  });
+}
+async function setReportMark(record,used){
+  if(browserReportStorage()){
+    const key=reportStoragePrefix()+record.id;
+    const save=()=>{
+      const next=JSON.parse(localStorage.getItem(key)||'null')||{...record};
+      if(used)next.usedForBriefing=true;else delete next.usedForBriefing;
+      localStorage.setItem(key,JSON.stringify(next));
+    };
+    if(globalThis.navigator?.locks)await globalThis.navigator.locks.request(key,save);else save();
+  }else await workspaceRequest('POST',{markReport:{id:record.id,used}});
+  updateReportMark(record.id,used);
+}
 function restoreBrowserReportSnapshots(){
   const prefix=reportStoragePrefix();
   const history=new Map(databaseRecords('reportHistory').map(r=>[r.id,r]));
@@ -74,7 +93,10 @@ async function persistReportSnapshot(record){
 globalThis.addEventListener?.('storage',event=>{
   if(!workspaceState||!browserReportStorage()||!event.key?.startsWith(reportStoragePrefix())||!event.newValue)return;
   const record=JSON.parse(event.newValue);
-  if(event.key===reportStoragePrefix()+record.id)rememberReport(record);
+  if(event.key===reportStoragePrefix()+record.id){
+    rememberReport(record);updateReportMark(record.id,record.usedForBriefing===true);
+    if(typeof viewingReportHistory!=='undefined'&&viewingReportHistory&&view.nav==='工作报告')renderReportHistory();
+  }
 });
 async function restoreBackupChanges(revision,changes){
   // Use a bounded SQL parameter for each chunk, including multibyte text.
@@ -241,8 +263,8 @@ async function mergeBackup(records){
   updateRowsFromDatabase();render();toast('导入完成');
 }
 function databaseControls(){
-  return '<section class="pool db-tools"><h2>数据库与迁移</h2><p>备份包含需求、会议反馈、实验分段与历史、经营日报、自定义工具、报告历史、看板配置'+(canUseWorkAssistant()?'和助理提醒':'')+'。导入时会检查重复记录。</p><div>'+
-    '<span role="status" data-restore-progress></span><button class="outline" id="db-export">导出数据库备份</button><label class="outline">导入备份<input id="db-file" type="file" accept=".json,application/json"></label>'+
+  return '<section class="pool db-tools"><h2>业务数据导入与导出</h2><p>JSON 仅包含当前公司内你可见的需求、会议反馈、实验分段与历史、经营日报、自定义工具、报告历史、看板配置'+(canUseWorkAssistant()?'和助理提醒':'')+'。导入时检查重复记录；私密需求导入新库后归导入账号。</p><details class="settings-notes"><summary>整库备份与恢复</summary><p>成员授权、公司配置和操作记录需要整库备份。自托管部署可用 SQLite 在线备份；托管部署需通过平台备份 D1。恢复时先在独立数据库核对成员、私密归属和审计记录。</p></details><div>'+
+    '<span role="status" data-restore-progress></span><button class="outline" id="db-export">导出当前可见业务数据</button><label class="outline">导入业务数据<input id="db-file" type="file" accept=".json,application/json"></label>'+
     (hasLegacyData()?'<button class="outline" data-migrate>导入此浏览器旧数据</button>':'')+
     '<a href="/download/flowdesk.tar.gz" download class="outline">下载公司部署包</a></div></section>';
 }

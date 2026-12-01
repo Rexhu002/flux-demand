@@ -81,7 +81,7 @@ function renderCompanyPage(force=false){
   const activeAgent=p.agent_path?'公司 Agent · '+p.agent_path:demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的公司 Agent':'内置分析规则';
   const agentFields='<p class="agent-effective"><strong>实验跟进</strong> '+esc(activeAgent)+' · '+(record.version?'版本 '+record.version:'初始配置')+'</p>'+settingsRow('公司 Agent 接口','agent_path',input('agent_path','placeholder="/agents/experiment-followup" class="settings-code"'),'填写本站代理的 POST 路径。留空时使用'+(demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的适配器':'内置分析规则')+'。')+
     '<div class="settings-links"><button type="button" class="outline" data-company-prompt>复制给个人 AI</button><button type="button" class="outline" data-company-export>导出公司说明</button>'+
-    (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制内容包含公司说明和昨日实验数据。</p>'+(canUseWorkAssistant()?'<div class="settings-assistant"><div><strong>工作助理模型</strong><p class="settings-help">管理员连接公司 One API 后，可在工作助理选择模型，生成待办摘要。</p></div><button type="button" class="outline" data-nav="工作助理">打开工作助理</button></div>':'');
+    (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制前可预览公司说明、实验数据和 SID，并选择统计日期范围。</p>'+(canUseWorkAssistant()?'<div class="settings-assistant"><div><strong>工作助理模型</strong><p class="settings-help">管理员连接公司 One API 后，可在工作助理选择模型，生成待办摘要。</p></div><button type="button" class="outline" data-nav="工作助理">打开工作助理</button></div>':'');
   host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
     '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('data',dataFields)+panel('agent',agentFields)+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+
     '<footer class="settings-actions" '+(['access','usage'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
@@ -138,11 +138,11 @@ async function callCompanyAgent(context){
   if(!response.ok)throw Error('接口返回 HTTP '+response.status);
   return response.json();
 }
-function followupContext(){
+function followupContext(includeComplete=true){
   const date=revDay(reportToday(),-1);
   const sharedRows=rows.filter(r=>r.visibility!=='private');
   return {question:'昨天哪些实验需求需要我跟进？',date,companyId,configVersion:companies.find(c=>c.id===companyId)?.version||0,workspace:companyProfile,evidence:yesterdayEvidence(sharedRows,date,companyProfile),
-    completeDayResults:sharedRows.filter(r=>!r.archived&&r.state==='实验中').map(r=>({demandId:r.id,segment:runNumber(r),observations:currentExperimentReadouts(r)}))};
+    completeDayResults:includeComplete?sharedRows.filter(r=>!r.archived&&r.state==='实验中').map(r=>({demandId:r.id,title:r.title,segment:runNumber(r),observations:currentExperimentReadouts(r).filter(o=>o.date&&o.date<=date)})):[]};
 }
 function downloadCompany(){
   const url=URL.createObjectURL(new Blob([companyProfile.markdown],{type:'text/markdown'}));
@@ -152,13 +152,37 @@ document.addEventListener('change',e=>{
   if(e.target.id!=='company-picker')return;
   if(e.target.value==='create'){e.target.value=companyId;companyEditor();}else goCompany(e.target.value);
 });
-document.addEventListener('click',async e=>{
+function personalAiPreview(context,period){
+  const full=period==='segment';
+  const records=full?context.completeDayResults:context.evidence;
+  const dates=full?records.flatMap(r=>r.observations.flatMap(o=>[o.start||o.date,o.date]).filter(Boolean)).sort():[context.date];
+  const range=dates.length?dates[0]+(dates.at(-1)!==dates[0]?' 至 '+dates.at(-1):''):'暂无完整日数据';
+  const count=new Set(records.map(r=>full?r.demandId:r.id)).size;
+  const question=full?'基于当前实验段的完整自然日汇总，哪些需求需要跟进？':context.question;
+  const prompt=[context.workspace.markdown,'## 分析任务',question,'统计日期 '+range,full?'## 当前段全部完整日':'## 当日实验数据',JSON.stringify(records,null,2)].join('\n\n');
+  return {prompt,summary:range+' · '+count+' 个需求 · 公司说明、分组 SID 与指标'};
+}
+function refreshPersonalAi(form){
+  const period=form.elements.period.value;
+  const result=personalAiPreview(followupContext(period==='segment'),period);
+  form.querySelector('[data-prompt-summary]').textContent=result.summary;
+  form.elements.prompt.value=result.prompt;
+}
+document.addEventListener('change',e=>{
+  if(e.target.form?.id==='personal-ai-preview'&&e.target.name==='period')refreshPersonalAi(e.target.form);
+});
+document.addEventListener('click',e=>{
   const b=e.target.closest('[data-company-export],[data-company-prompt]');if(!b)return;
   if(b.hasAttribute('data-company-export'))return downloadCompany();
-  const {question,date,workspace,evidence,completeDayResults}=followupContext();
-  const prompt=[workspace.markdown,'## 分析任务',question,'统计日 '+date,'## 当日实验数据',JSON.stringify(evidence,null,2),'## 当前段全部完整日',JSON.stringify(completeDayResults,null,2)].join('\n\n');
-  try{await navigator.clipboard.writeText(prompt);toast('已复制公司说明、问题和当日数据');}
-  catch{openDialog(dhead('复制给个人 AI')+'<div class="dbody"><label class="field">选择并复制以下内容<textarea rows="14" readonly>'+esc(prompt)+'</textarea></label></div>');dialog.querySelector('textarea').select();}
+  openDialog(dhead('复制给个人 AI')+'<form id="personal-ai-preview"><div class="dbody"><label class="field">实验数据范围<select name="period"><option value="day">仅昨日</option><option value="segment">当前段全部完整日</option></select></label><p data-prompt-summary aria-live="polite"></p><label class="field">将复制的完整内容<textarea name="prompt" rows="11" readonly></textarea></label></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">复制预览内容</button></div></form>');
+  refreshPersonalAi(dialog.querySelector('#personal-ai-preview'));
+});
+document.addEventListener('submit',async e=>{
+  if(e.target.id!=='personal-ai-preview')return;
+  e.preventDefault();
+  const field=e.target.elements.prompt;
+  try{await navigator.clipboard.writeText(field.value);dialog.close();toast('已复制预览内容');}
+  catch{field.focus();field.select();toast('请使用系统复制命令复制所选内容');}
 });
 document.addEventListener('click',e=>{
   const button=e.target.closest('[data-settings-section],[data-settings-discard]');

@@ -66,7 +66,7 @@ function workspacePageForHash(hash){
   return workspaceRoutes[hash]||(companySectionForHash(hash)?workspaceRoutes['#company']:'首页');
 }
 let demandStagesExpanded=false;
-const view={nav:workspacePageForHash(window.location?.hash),q:'',status:'',pr:'',engineer:'',experiment:defaultExperimentScope,page:1,layout:'list',order:'rank'},per=8;
+const view={nav:workspacePageForHash(window.location?.hash),q:'',status:'',pr:'',engineer:'',experiment:'',page:1,layout:'list',order:'rank'},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tint(colors){return 'background:'+colors[0]+';color:'+colors[1]}
 function pill(v,arr,colors,isPr=false){return '<span class="'+(isPr?'priority':'status')+'" style="'+tint(colors[arr.indexOf(v)]||colors[0])+'">'+(isPr?icon('flag'):'<i></i>')+esc(v)+'</span>'}
@@ -252,6 +252,10 @@ function refreshDemandState(id){
 }
 function draw(){closeCell();showDemandFilters();const group=overviewRows(),data=filtered(group);$('#metrics').innerHTML=demandCards(group);$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
 const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);
+if(!data.length&&scope().length){
+  $('#results').innerHTML='<div class="empty"><p>没有符合当前筛选条件的需求</p><button class="outline" data-remove-filter="all">查看全部 '+scope().length+' 条</button></div>';
+  $('#pager').innerHTML='';return;
+}
 if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').innerHTML='';return}
 if(view.layout==='board'){
   $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{

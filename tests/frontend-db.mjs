@@ -21,7 +21,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(view.nav,'首页');assert.equal($('#home-space').hidden,false);
   assert.ok($('#demand-glance').innerHTML.includes('没有符合「实验中」状态的关联需求'));
   assert.ok(workspaceState);assert.equal(rows.length,0);assert.equal($('#app').hidden,false);
-  assert.deepEqual([glanceScope,view.experiment,experimentScope,workReportView.scope],Array(4).fill('实验中'));
+  assert.deepEqual([glanceScope,view.experiment,experimentScope,workReportView.scope],['实验中','','实验中','实验中']);
   assert.equal(scopeForExperimentTarget({state:'已结束',sid:'A'}),'已结束');
   assert.equal(scopeForExperimentTarget({state:'开发中'}),'全部');
   view.experiment='';
@@ -266,7 +266,8 @@ await vm.runInContext(`(async()=>{
   assert.ok(evidencePanel(cur,baseWin,cov2).includes('1 个标签具备可闭合'));
   await importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:demo.slice(-6)});
   revenueView.period=1;revenueView.baseline='2026-11-19';render();
-  assert.equal(revenueView.adType,'详情页');assert.equal(analysisInput.current.sceneDays.length,2);
+  assert.equal(revenueView.adType,'');assert.equal(analysisInput.current.sceneDays.length,databaseRecords("revenue").filter(r=>r.date===analysisInput.current.end).length);
+  revenueView.adType='详情页';render();assert.equal(analysisInput.current.sceneDays.length,2);
   assert.equal(analysisInput.prior.end,'2026-11-19');assert.notEqual(analysisInput.current.sceneDays[0].traffic,null);
   for(const [panel,title] of [['traffic','流量漏斗'],['customers','客户供给'],['evidence','证据与缺口'],['trend','分场景收入']]){
     revenueView.panel=panel;render();assert.ok($('#revenue-monitor').innerHTML.includes(title));assert.ok(!/填充|可售机会/.test($('#revenue-monitor').innerHTML));

@@ -1,7 +1,7 @@
 'use strict';
 
 const revenueKey='flowdesk-business-report-v1';
-const revenueView={period:1,scene:'',adType:null,panel:'trend',baseline:'',end:'',metric:'revenue',expanded:false};
+const revenueView={period:1,scene:'',adType:'',panel:'trend',baseline:'',end:'',metric:'revenue',expanded:false};
 const monitorFilters={direction:'',minChange:0,customerTag:'',evidenceState:''};
 function filterResetButton(panel){
   return '<button type="button" class="outline" data-reset-monitor-filters="'+panel+'">清除筛选</button>';
@@ -77,7 +77,7 @@ async function importRevenue(payload) {
   const merged=new Map(current.map(r=>[reportKey(r),r]));
   for(const r of batch)merged.set(reportKey(r),r);
   await writeCollections({revenue:[...merged.values()]});
-  revenueView.scene='';revenueView.end='';revenueView.adType=null;revenueView.baseline='';return batch.length;
+  revenueView.scene='';revenueView.end='';revenueView.adType='';revenueView.baseline='';return batch.length;
 }
 function totals(records) {
   const sum={revenue:0,impressions:0};
@@ -265,7 +265,6 @@ document.addEventListener('click',event=>{
 function renderRevenue() {
   const source=revenueSource(true),{records,demo}=source;
   const types=[...new Set(records.map(r=>r.adType1).filter(Boolean))].sort();
-  if(revenueView.adType===null)revenueView.adType=types.includes('详情页')?'详情页':'';
   if(!types.includes(revenueView.adType))revenueView.adType='';
   const scoped=records.filter(r=>!revenueView.adType||r.adType1===revenueView.adType);
   const scenes=[...new Set(scoped.map(r=>r.scene))].sort();
@@ -283,7 +282,7 @@ function renderRevenue() {
   analysisInput.coverage=coverage;analysisInput.adType1=revenueView.adType||null;
   const stats=Object.entries(businessMetrics).map(([id,m])=>{
     const value=hasData?current.total[id]:null;
-    return '<button class="rev-stat '+(id===key?'selected':'')+'" data-rev-metric="'+id+'" aria-pressed="'+(id===key)+'"><span>'+icon(m.icon)+m.label+'</span><strong>'+displayBusiness(id,value,true)+'</strong><small>'+m.unit+'</small><em>'+(complete?compareBusiness(id,value,prior.total[id],true,span<=7&&prior.end===revDay(end,-7)?'周同比':'较对照期'):'场景覆盖不足')+'</em></button>';
+    return '<button class="rev-stat '+(id===key?'selected':'')+'" data-rev-metric="'+id+'" aria-pressed="'+(id===key)+'"><span>'+icon(m.icon)+esc([revenueView.adType,revenueView.scene,m.label].filter(Boolean).join(' · '))+'</span><strong>'+displayBusiness(id,value,true)+'</strong><small>'+m.unit+'</small><em>'+(complete?compareBusiness(id,value,prior.total[id],true,span<=7&&prior.end===revDay(end,-7)?'周同比':'较对照期'):'场景覆盖不足')+'</em></button>';
   }).join('');
   const grouped=new Map();
   for(const r of current.selected){if(!grouped.has(r.scene))grouped.set(r.scene,[]);grouped.get(r.scene).push(r);}

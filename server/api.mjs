@@ -82,6 +82,7 @@ function identity(collection,row){
     if(typeof row.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(row.id)||!Number.isFinite(Date.parse(row.savedAt)))invalid('保存记录的编号或时间无效');
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     if(collection==='reportHistory'){
+      if(row.usedForBriefing!==undefined&&typeof row.usedForBriefing!=='boolean')invalid('汇报标记无效');
       if(row.demandIds!==undefined&&(!Array.isArray(row.demandIds)||row.demandIds.some(id=>!Number.isSafeInteger(id)||id<1)))invalid('报告关联需求无效');
       if(!['day','week','standup'].includes(row.mode)||!day(row.start)||!day(row.end)||row.end<row.start||!['全部','实验中','已结束'].includes(row.scope)||typeof row.markdown!=='string'||!row.markdown.trim())invalid('历史报告内容或周期无效');
       if(row.mode==='standup'){
@@ -170,16 +171,37 @@ function identity(collection,row){
   }
   return JSON.stringify([row.date,row.scene]);
 }
-async function getWorkspace(db,company,actor){
+async function getWorkspace(db,company,actor,reportId=null){
+  // A single report check uses the same visibility rules as a full workspace read.
+  const selection=reportId?` AND ((r.collection='reportHistory' AND r.record_id=?) OR (r.collection='demands' AND r.record_id IN
+    (SELECT CAST(demand_id AS TEXT) FROM demand_visibility WHERE company_id=? AND is_private=1)))`:'';
+  const selectionArgs=reportId?[reportId,company||'default']:[];
   const query=company?`SELECT c.revision,r.collection,r.payload FROM company_profiles c
-    LEFT JOIN company_records r ON r.company_id=c.id WHERE c.id=? ORDER BY r.collection,r.record_id`:
+    LEFT JOIN company_records r ON r.company_id=c.id${selection} WHERE c.id=? ORDER BY r.collection,r.record_id`:
     `SELECT COALESCE(h.revision,0) revision,r.collection,r.payload FROM (SELECT 1 AS id) s
-    LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON 1=1 ORDER BY r.collection,r.record_id`;
+    LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON 1=1${selection} ORDER BY r.collection,r.record_id`;
   const {results}=await db.prepare(`SELECT * FROM (${query}) UNION ALL SELECT NULL,'__visibility',
     json_object('id',demand_id,'who',principal,'priv',is_private,'titles',json(titles)) FROM demand_visibility WHERE company_id=?`)
-    .bind(...(company?[company]:[]),company||'default').all();
+    .bind(...selectionArgs,...(company?[company]:[]),company||'default').all();
   if(!results.length||results[0].revision===null)invalid('公司空间不存在',404);
   return reply({schemaVersion:1,revision:results[0].revision,...projectVisibleRecords(results,collections,actor)});
+}
+async function markReportVersion(db,company,actor,mark){
+  if(!mark||typeof mark.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(mark.id)||typeof mark.used!=='boolean')invalid('报告版本或标记无效');
+  const snapshot=await (await getWorkspace(db,company,actor,mark.id)).json();
+  if(!snapshot.records.reportHistory.some(r=>r.id===mark.id))invalid('未找到可见的报告版本',404);
+  const table=company?'company_records':'workspace_records';
+  const scope=company?'company_id=? AND ':'';
+  const head=company?'(SELECT revision FROM company_profiles WHERE id=?)':'COALESCE((SELECT revision FROM workspace_head WHERE id=1),0)';
+  const grant=actor?.entitlement;
+  const authorized=grant?` AND EXISTS(SELECT 1 FROM company_access_configs WHERE company_id=? AND revision=?)
+    AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<?)`:'';
+  const [updated]=await db.batch([db.prepare(`UPDATE ${table} SET payload=json_patch(payload,?)
+    WHERE ${scope}collection='reportHistory' AND record_id=? AND ${head}=?${authorized}`).bind(
+      JSON.stringify({usedForBriefing:mark.used||null}),...(company?[company]:[]),mark.id,...(company?[company]:[]),snapshot.revision,
+      ...(grant?[company||'default',grant.revision,grant.expiresAt,grant.expiresAt]:[]))]);
+  if(!updated.meta.changes)invalid('数据或权限已更新，请刷新后重试',409);
+  return reply({id:mark.id,used:mark.used});
 }
 async function appendReportSnapshot(db,company,record){
   const id=identity('reportHistory',record);
@@ -215,6 +237,10 @@ async function commitWorkspace(request,db,company,actor){
   if(patch&&Object.hasOwn(patch,'restore')){
     if(Object.keys(patch).length!==1)invalid('请单独提交备份恢复');
     return reply(await restoreBackup(db,company,patch.restore,identity,collections,actor));
+  }
+  if(patch&&Object.hasOwn(patch,'markReport')){
+    if(Object.keys(patch).length!==1)invalid('请单独提交汇报标记');
+    return await markReportVersion(db,company,actor,patch.markReport);
   }
   if(patch&&Object.hasOwn(patch,'appendReport')){
     if(Object.keys(patch).length!==1)invalid('请单独提交报告快照');

@@ -17,7 +17,9 @@
 .home-inbox-more summary{cursor:pointer;color:var(--accent-ink);font-size:13px;padding:5px 0}
 .home-inbox-owner,.home-inbox-empty{margin:4px 0 7px}
 @media(max-width:900px){
-  #home-space:not([hidden]){grid-template-areas:"income" "followups" "experiments" "inspector"}
+  #home-space:not([hidden]){grid-template-areas:"income" "experiments" "inspector" "followups"}
+  #home-space:has(#home-inspector[hidden]){grid-template-areas:"income" "experiments" "followups"}
+  #home-summary [data-home-trend]{min-height:32px}
 }
 @media(max-width:650px){
   #home-followups{grid-template-columns:minmax(0,1fr);gap:8px}

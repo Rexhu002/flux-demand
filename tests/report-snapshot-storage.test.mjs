@@ -79,3 +79,24 @@ test('browser snapshots from two tabs coexist with legacy arrays, other saved co
   assert.deepEqual(JSON.parse(saved),[legacy,snapshot,revised]);
   assert.equal(vm.runInContext('databaseRecords("reportHistory").length',await open('b')),0);
 });
+
+test('briefing marks target one visible company version and preserve its archived content',async()=>{
+  const db=openDatabase(':memory:'),company=crypto.randomUUID(),path='/api/workspace?company='+company;
+  const mark=used=>({markReport:{id:snapshot.id,used}});
+  try{
+    await request(db,'/api/companies',{id:company,version:0,markdown:template});
+    await request(db,'/api/workspace',{appendReport:snapshot});
+    for(const row of [snapshot,revised])await request(db,path,{appendReport:row});
+    assert.equal((await request(db,path,mark(true))).status,200);
+    const versions=(await (await request(db,path)).json()).records.reportHistory;
+    assert.deepEqual(versions,[{...snapshot,usedForBriefing:true},revised]);
+    assert.deepEqual((await (await request(db,'/api/workspace')).json()).records.reportHistory,[snapshot]);
+    assert.equal((await request(db,path,mark('yes'))).status,400);
+    assert.equal((await request(db,path,mark(false))).status,200);
+    assert.deepEqual((await (await request(db,path)).json()).records.reportHistory,[snapshot,revised]);
+    db.batch([db.prepare('INSERT INTO demand_visibility(company_id,demand_id,principal,is_private,titles) VALUES(?,?,?,1,?)').bind(company,123,'creator','["保密需求"]')]);
+    const hidden={...snapshot,id:'hidden',demandIds:[123]};
+    await request(db,path,{appendReport:hidden});
+    assert.equal((await request(db,path,{markReport:{id:hidden.id,used:true}})).status,404);
+  }finally{db.close();}
+});

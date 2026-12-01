@@ -323,7 +323,7 @@ document.addEventListener('click',async e=>{
   }
   finally{b.disabled=false;}
 });
-const historyReader={mode:'day',id:''};
+const historyReader={mode:'day',id:'',markedOnly:false};
 let viewingReportHistory=false;
 function archivedReports(mode){
   return databaseRecords('reportHistory').filter(r=>r.mode===mode).sort((a,b)=>
@@ -383,15 +383,18 @@ function renderReportHistory(){
   const period=r=>reportDateRange(r.start,r.end);
   const through=r=>r.through&&r.through!==r.end?' · 数据截至 '+r.through:'';
   const version=(r,group)=>'版本 '+(group.length-group.indexOf(r))+' / '+group.length;
+  const visible=group=>historyReader.markedOnly?group.filter(r=>r.usedForBriefing):group;
   const entry=(r,group)=>'<button type="button" class="history-entry" data-history-open="'+esc(r.id)+'"><span><strong>'+esc(period(r))+'</strong><small>'+
-    esc(snapshotComparisonText(r)+through(r))+'</small><small>'+esc([version(r,group),r.scope,timestamp(r.savedAt)+' 归档'].join(' · '))+'</small></span><span>查看报告 ›</span></button>';
+    esc(snapshotComparisonText(r)+through(r))+'</small><small>'+esc([r.usedForBriefing?'用于汇报':'',version(r,group),r.scope,timestamp(r.savedAt)+' 归档'].filter(Boolean).join(' · '))+'</small></span><span>查看报告 ›</span></button>';
   const modes='<div class="seg">'+Object.entries(historyModeLabels).map(([key,label])=>'<button data-history-mode="'+key+'" aria-pressed="'+(historyReader.mode===key)+'" class="'+(historyReader.mode===key?'active':'')+'">'+label+'</button>').join('')+'</div>';
-  const content=active?'<article class="pool snapshot-article"><div class="library-toolbar"><button class="outline" data-history-back>返回历史列表</button><div><button class="primary" data-archive-copy>复制整份报告</button> <button class="outline" data-archive-download>下载 Markdown</button></div></div>'+
+  const content=active?'<article class="pool snapshot-article"><div class="library-toolbar"><button class="outline" data-history-back>返回历史列表</button><div><button type="button" class="outline" data-history-mark aria-pressed="'+(active.usedForBriefing===true)+'">'+(active.usedForBriefing?'取消汇报标记':'标记为用于汇报')+'</button> <button class="primary" data-archive-copy>复制整份报告</button> <button class="outline" data-archive-download>下载 Markdown</button></div></div>'+
     '<p class="saved-meta">'+esc([historyModeLabels[active.mode]+' '+period(active)+through(active),snapshotComparisonText(active)].join(' · '))+'</p>'+
-    '<p class="saved-meta">'+esc([version(active,activeGroup),active.scope,timestamp(active.savedAt)+' 归档'].join(' · '))+'</p>'+snapshotBody(active.markdown)+'</article>':
-    '<section class="pool history-list"><header><h2>已归档'+historyModeLabels[historyReader.mode]+'</h2>'+modes+'</header>'+
-    (groups.length?groups.map(group=>entry(group[0],group)+(group.length>1?'<details class="settings-notes"><summary>查看 '+esc(period(group[0]))+' 的其他 '+(group.length-1)+' 个版本</summary>'+group.slice(1).map(r=>entry(r,group)).join('')+'</details>':'')).join(''):
-    '<p>尚无已归档的'+historyModeLabels[historyReader.mode]+'。保存后的报告可在这里按周期和版本查看。</p>')+'</section>';
+    '<p class="saved-meta">'+esc([version(active,activeGroup),active.scope,timestamp(active.savedAt)+' 归档',active.usedForBriefing?'用于汇报':''].filter(Boolean).join(' · '))+'</p>'+snapshotBody(active.markdown)+'</article>':
+    '<section class="pool history-list"><header><h2>已归档'+historyModeLabels[historyReader.mode]+'</h2>'+modes+'<button class="outline" type="button" data-history-filter aria-pressed="'+historyReader.markedOnly+'">'+(historyReader.markedOnly?'显示全部版本':'仅看用于汇报')+'</button></header>'+
+    (groups.some(group=>visible(group).length)?groups.map(group=>{
+      const list=visible(group);if(!list.length)return '';
+      return entry(list[0],group)+(list.length>1?'<details class="settings-notes"><summary>查看 '+esc(period(list[0]))+' 的其他 '+(list.length-1)+' 个版本</summary>'+list.slice(1).map(r=>entry(r,group)).join('')+'</details>':'');
+    }).join(''):(historyReader.markedOnly?'<p>此类型尚无用于汇报的版本。</p>':'<p>尚无已归档的'+historyModeLabels[historyReader.mode]+'。保存后的报告可在这里按周期和版本查看。</p>'))+'</section>';
   $('#work-reports').innerHTML=reportLibraryNav()+content;
 }
 function downloadReportText(markdown,filename){
@@ -406,15 +409,22 @@ async function copyReportText(markdown){
   }
 }
 document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-report-library],[data-history-mode],[data-history-open],[data-history-back],[data-archive-copy],[data-archive-download]');
+  const b=e.target.closest('[data-report-library],[data-history-mode],[data-history-open],[data-history-back],[data-history-filter],[data-history-mark],[data-archive-copy],[data-archive-download]');
   if(!b)return;
   const d=b.dataset;
   if(d.reportLibrary){viewingReportHistory=d.reportLibrary==='history';historyReader.mode=workReportView.mode;historyReader.id='';renderWorkReports();return;}
   if(d.historyMode){historyReader.mode=d.historyMode;historyReader.id='';}
+  else if(b.hasAttribute('data-history-filter')){historyReader.markedOnly=!historyReader.markedOnly;historyReader.id='';}
   else if(d.historyOpen)historyReader.id=d.historyOpen;
   else if(b.hasAttribute('data-history-back'))historyReader.id='';
   else{
     const r=archivedReports(historyReader.mode).find(record=>record.id===historyReader.id);if(!r)return;
+    if(b.hasAttribute('data-history-mark')){
+      b.disabled=true;
+      try{await setReportMark(r,!r.usedForBriefing);if(viewingReportHistory&&view.nav==='工作报告')renderReportHistory();}
+      catch(err){b.disabled=false;toast(err.message);}
+      return;
+    }
     if(b.hasAttribute('data-archive-copy')){if(await copyReportText(r.markdown))toast('历史报告已复制');}
     else {
       const group=archivedReports(historyReader.mode).filter(s=>s.start===r.start&&s.end===r.end);
