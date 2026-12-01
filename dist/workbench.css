@@ -359,3 +359,8 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #member-status:empty{margin:0}
 
 .privacy-setting{display:flex;align-items:flex-start;gap:9px;margin:0 0 16px;font-size:.94rem;cursor:pointer}.privacy-setting input{width:17px;height:17px;margin:3px 0 0;flex:none;accent-color:var(--forest)}.privacy-setting small{display:block;font-weight:400;color:var(--subtle);margin-top:2px}.privacy-mark{white-space:nowrap;color:var(--forest);font-weight:600}
+
+.manual-tracking{margin:1rem 0;padding:1rem;border:1px solid var(--line,#dbe1dc);border-radius:10px}
+.manual-tracking h3{margin:0 0 .5rem}.manual-tracking summary{cursor:pointer}
+.manual-tracking form,.manual-tracking .tracking-source{margin:.75rem 0}.manual-tracking .tracking-source>summary{font-weight:600}
+.manual-tracking .monitor-scroll{max-width:100%;overflow-x:auto}.manual-tracking th,.manual-tracking td{white-space:nowrap}

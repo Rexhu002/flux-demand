@@ -250,7 +250,7 @@ function experimentDetail(active) {
   const linked=sidSpendReadings(stage);
   function ordinaryAnalysisPanel(){
     return decisionTimeline(stage)+experimentCorePanel(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
-      experimentTrendPanel(active,stage)+groupReportPanel(active,stage);
+      manualTrackingPanel(active,stage)+experimentTrendPanel(active,stage)+groupReportPanel(active,stage);
   }
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(!stage.closed?assistantReminderButton(row)+'<button class="outline" data-experiment-settings="'+row.id+'">设置与回收决策</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentControls(active,stage)+takeaway+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+

@@ -175,6 +175,14 @@ function identity(collection,row){
     }
     validateArms(row.experimentArmDraft,true);
     for(const segment of [row,...(row.segmentHistory||[])]){
+      const w=segment?.manualWindow;
+      if(w!=null){
+        const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+        if(![w.baseStart,w.baseEnd,w.abStart,w.abEnd].every(day)||w.baseStart>w.baseEnd||w.baseEnd>=w.abStart||w.abStart>w.abEnd)
+          invalid('手动观测的两段日期无效或重叠');
+        const number=segment===row?(row.segmentHistory||[]).length+1:segment.number;
+        if(number>1&&w.baseStart<(segment.sidStart||segment.start||''))invalid('手动观测不能跨越旧 SID 分段');
+      }
       validateArms(segment?.experimentArms);
       validateMetricGroups(segment?.metricGroups,segment?.experimentArms);
     }

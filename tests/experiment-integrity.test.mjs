@@ -8,7 +8,7 @@ const updatedAt='2026-11-29T09:00:00+08:00';
 function app(){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},URL,
     reportToday:()=> '2026-11-30',esc:String,companyProfile:{primary_metric:'cost'}});
-  for(const file of ['segments','did','experiments','workflow','revenue','group-report','demand-daily','reports']){
+  for(const file of ['segments','did','experiments','workflow','revenue','group-report','manual-tracking','demand-daily','reports']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx,{filename:file+'.js'});
   }
   return ctx;

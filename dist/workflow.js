@@ -179,8 +179,9 @@ function workflowDetail(r) {
   const actions='<div class="exp-actions">'+prepare+configure+(!r.archived&&hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'')+
     '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>';
   let html=decisionTimeline(stage)+'<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
+  if(hasLinkedExperiment(r))html+=manualTrackingPanel(r,stage);
   if(!linked)return html+'<p class="exp-note">配置对照组和实验组 SID 后，这里会显示匹配的完整日数据。</p>';
-  html+=demandSegmentControls(r);
+  html+='<h4>自动追踪 · 全部完整日</h4>'+demandSegmentControls(r);
   for(const reading of currentExperimentReadouts(r)){
     const delta='change' in reading?groupNumber(reading.change,'%',true):relativeChange(reading);
     html+='<p class="exp-note">'+esc([reading.group,reading.start&&reading.start+' 至 '+reading.date,reading.kind,reading.metric,reading.comparison,delta].filter(Boolean).join(' · '))+'</p>';

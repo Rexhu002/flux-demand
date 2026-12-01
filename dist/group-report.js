@@ -443,6 +443,7 @@ document.addEventListener('click',e=>{
   const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+esc(row.title)+' · 实验报告</title><style>body{font:15px/1.6 system-ui;margin:2em}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.5em;text-align:left}thead{background:#eef1ec}td{white-space:pre-line}a{overflow-wrap:anywhere}</style><h1>'+esc(row.title)+'</h1><p>'+esc(segmentLabel(stage))+'</p>'+
     armOverview(stage)+((stage.metricGroups?.length||stage.dailyMeasurements?.length)?'<h2>普通实验分析</h2>'+
       (stage.metricGroups?.length?stage.metricGroups.map(g=>'<h3>'+esc(g.name)+'</h3>'+groupTable(stage,g)).join(''):coreMetricTable(stage,null)):'')+
+    (stage.manualWindow?'<h2>手动观测</h2>'+manualResults(stage):'')+
     ((stage.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):'')+'</html>';
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
   a.href=url;a.download='实验报告-AD-'+row.id+'-第'+stage.number+'段.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -464,7 +465,9 @@ document.addEventListener('submit',async e=>{
     const change=treatment?.strategy||get('change'),controlStrategy=control?.strategy||get('controlStrategy');
     if(!get('name')||!change)throw Error('请填写分组名称和实验组策略。');
     const today=reportToday();
-    if(parsed.some(d=>d.date>today||(row.sidStart&&d.date<row.sidStart)))throw Error('日报日期须在本段范围内且不能晚于今天。');
+    // Only the first segment can keep pre-launch observations for its explicitly matched SID pair.
+    const permitsBaseline=runNumber(row)===1&&control&&treatment;
+    if(parsed.some(d=>d.date>today||(!permitsBaseline&&row.sidStart&&d.date<row.sidStart)))throw Error('日报日期须在本段范围内且不能晚于今天。');
     const {days,revisions}=reconcileGroupDays(prior,parsed,new Set(f.getAll('confirmDay')),now);
     const controlShare=get('controlShare')===''?null:Number(get('controlShare'));
     if(controlShare!=null&&controlShare+Number(get('share'))>100.000001)throw Error('对照组与实验组的计划分流比例之和不能超过 100%。');
