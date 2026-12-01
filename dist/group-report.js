@@ -38,13 +38,37 @@ function groupDays(stage,group,period){
   return (group.days||[]).filter(s=>!ordinaryExclusionReason(cal,s) &&
     (!period||(s.date>=period.start&&s.date<=period.through))).sort((a,b)=>a.date.localeCompare(b.date));
 }
+function scopedMetricGroups(stage,arms=knownArms(stage)){
+  const controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
+  const places=trackPlacements(stage);
+  const paired=controls.length&&treatments.length;
+  return (stage.metricGroups||[]).filter(group=>(!places.length||places.includes(group.placement))&&
+    (!paired||controls.some(arm=>arm.sid===group.controlSid)&&treatments.some(arm=>arm.sid===group.sid)));
+}
+
+function groupNoteChanges(prior,note,at){
+  const changes=prior?.noteChanges||[];
+  return (prior?.note||'')===note?changes:[...changes,{at,note}];
+}
+
+function groupNoteAt(group,date){
+  if(date>=reportToday())return group.note||'';
+  // Legacy notes have no recording time. Only dated entries can establish a past judgment.
+  const end=Date.parse(date+'T00:00:00+08:00')+86400000;
+  return group.noteChanges?.findLast(change=>Date.parse(change.at)<end)?.note||'';
+}
+
+function reportGroupAt(group,date){
+  return {...group,note:groupNoteAt(group,date),days:group.days.filter(day=>day.date<=date)};
+}
+
 // One as-of view for the demand list, detail, experiment and work report.
 function sidSpendReadings(stage,through=reportToday()){
   const arms=knownArms(stage),controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
   if(!controls.length||!treatments.length)return null;
   const target=[through,experimentCalendar(stage).last,stage.expEnd||'9999'].sort()[0];
   const period={start:stage.start||stage.sidStart||'0001-01-01',through:target};
-  const groups=(stage.metricGroups||[]).filter(g=>(!trackPlacements(stage).length||trackPlacements(stage).includes(g.placement))&&controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid));
+  const groups=scopedMetricGroups(stage,arms);
   const uniquePair=controls.length===1&&treatments.length===1;
   const readings=[];
   for(const g of groups){
@@ -103,9 +127,16 @@ function hasGroupTraffic(day){
 }
 function groupTraffic(group,days){
   const actual=days.length>0&&days.every(hasGroupTraffic);
+  if(group.mergedPlacements&&!actual&&days.some(d=>d.traffic||d.partialTraffic)){
+    return {actual:false,traffic:[null,null],scale:null,basis:'实际入组量仅覆盖部分版位或日期，暂无法折算'};
+  }
   const traffic=actual?[0,1].map(side=>days.reduce((n,d)=>n+d.traffic[side],0)):[group.controlShare,group.share];
   const scale=traffic.every(v=>Number.isFinite(v)&&v>0)?traffic[0]/traffic[1]:null;
-  const basis=actual?'按实际入组量折算':'按计划流量估算';
+  let basis=actual?'按实际入组量折算':'按计划流量估算';
+  if(group.mergedPlacements){
+    if(actual)basis=scale==null?'合计实际入组量为零，暂无法折算':'按各版位实际入组量之和折算';
+    else basis=scale==null?'缺少各版位一致且有效的计划分流比例，暂无法折算':'按各版位一致的计划分流比例估算';
+  }
   return {actual,traffic,scale,basis};
 }
 function periodMetrics(group,days){
@@ -125,7 +156,7 @@ function observationEvidence(stage,group,through=reportToday(),dailyMetric,daily
   const series=dailyMetric==='消耗'?spendSeriesRow(stage):stage;
   const cal=experimentCalendar(group?stage:series,undefined,undefined,sids);
   if(group)cal.placement=group.placement;
-  const raw=group?(group.days||[]):currentDaily(series);
+  const raw=group?(group.days||[]):dailyRollups(series,currentDaily(series));
   const target=[through,cal.last,stage.expEnd||'9999'].sort()[0];
   const start=[cal.first,cal.observationStart,cal.launch&&revDay(cal.launch,1)].filter(Boolean).sort().at(-1);
   const inWindow=date=>date&&date<=target&&(!start||date>=start)&&!cal.excluded.has(date);
@@ -134,7 +165,10 @@ function observationEvidence(stage,group,through=reportToday(),dailyMetric,daily
   const name=group?[group.name,group.placement].filter(Boolean).join(' · '):series.primaryMetric||'指标日报';
   const detailByDate=new Map();
   for(const day of raw){
-    if(inWindow(day.date))detailByDate.set(day.date,savedBeforeDayEnd(day)?{reason:'待确认完整日',sid:pair}:null);
+    if(inWindow(day.date)){
+      const issue=day.rollupReason||(savedBeforeDayEnd(day)?'待确认完整日':'');
+      detailByDate.set(day.date,issue?{reason:issue,sid:pair}:null);
+    }
   }
   const delayed=new Map();
   for(const part of matchingPartitionDelays(stage,sids)){
@@ -189,8 +223,7 @@ function observationEvidence(stage,group,through=reportToday(),dailyMetric,daily
 
 function experimentEvidence(stage,through=reportToday()){
   const arms=knownArms(stage),controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
-  const paired=controls.length>0&&treatments.length>0;
-  const groups=(stage.metricGroups||[]).filter(g=>(!trackPlacements(stage).length||trackPlacements(stage).includes(g.placement))&&(!paired||controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid)));
+  const groups=scopedMetricGroups(stage,arms);
   const entries=groups.map(g=>observationEvidence(stage,g,through));
   const scalarMetric=companyProfile.metricLabel||'消耗';
   const solePair=controls.length===1&&treatments.length===1?{controlSid:controls[0].sid,sid:treatments[0].sid}:null;
@@ -324,7 +357,7 @@ function coreMetricTable(stage,group,includeEvidence=true){
     const m=stats?.metrics[key]||sample||{};
     return [label,groupNumber(m.control,unit),groupNumber(m.treatment,unit),groupNumber(stats?m.change:relativeLift(m.control,m.treatment),'%',true)];
   });
-  const basis=stats?(stats.scale==null?'规模指标缺少有效分流量，暂无法折算':stats.basis)+' · 规模取日均，比例按合计计算':samples.map(s=>s.metric+' '+s.start+' 至 '+s.date+' · '+s.days+' 天').join(' / ');
+  const basis=stats?(stats.scale==null&&!group.mergedPlacements?'规模指标缺少有效分流量，暂无法折算':stats.basis)+' · 规模取日均，比例按合计计算':samples.map(s=>s.metric+' '+s.start+' 至 '+s.date+' · '+s.days+' 天').join(' / ');
   return '<div class="core-readout"><p><strong>'+esc(group?[group.name,group.controlSid&&group.sid&&'（'+group.controlSid+' / '+group.sid+'）'].filter(Boolean).join(' '):'指标日报')+'</strong> · '+esc(range)+'</p><p class="exp-note">'+esc(basis)+'</p>'+
     (includeEvidence?evidenceMarkup(group?[observationEvidence(stage,group)]:experimentEvidence(stage).filter(e=>!e.group)):'')+monitorTable(['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows)+'</div>';
 }
@@ -486,6 +519,9 @@ document.addEventListener('submit',async e=>{
     const controlShare=get('controlShare')===''?null:Number(get('controlShare'));
     if(controlShare!=null&&controlShare+Number(get('share'))>100.000001)throw Error('对照组与实验组的计划分流比例之和不能超过 100%。');
     const g={...(controlShare==null?{}:{controlShare}),name:get('name'),placement:get('placement'),hypothesis:get('hypothesis'),share:Number(get('share')),sid,controlSid,change,controlStrategy,screenshot,custom,days,revisions,note:get('note')};
+    const sameScope=prior&&prior.sid===sid&&prior.controlSid===controlSid&&(prior.placement||'')===g.placement;
+    const noteChanges=groupNoteChanges(sameScope?prior:null,g.note,now);
+    if(noteChanges.length)g.noteChanges=noteChanges;
     if(index<0)groups.push(g);else groups[index]=g;
     const next={...row,launchDate:get('launchDate'),metricGroups:groups,updated:now,logs:[...row.logs,{at:now,text:'更新实验分组报告「'+g.name+'」'}]};
     if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();renderExperiments();toast('实验分组报告已保存');}

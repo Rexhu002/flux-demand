@@ -32,7 +32,7 @@ async function stageRestore(db,scope,op,job,now,identify,collections){
   if(restoreEncoder.encode(payload).length>restorePartBytes)restoreError('备份分包过大',413);
   for(const change of op.changes){
     if(!change||!collections.includes(change.c)||typeof change.k!=='string'||!change.k||change.k.length>1024||
-       !change.v||identify(change.c,change.v)!==change.k)restoreError('备份记录的类型或编号无效');
+       !change.v||identify(change.c,change.v)!==change.k&&!(change.c==='revenue'&&change.k===JSON.stringify([change.v.date,change.v.scene])))restoreError('备份记录的类型或编号无效');
     if(restoreEncoder.encode(JSON.stringify(change.v)).length>900000)restoreError('单条记录超过 900 KB',413);
   }
   const [saved]=await db.batch([db.prepare(`INSERT INTO backup_restore_parts(scope,id,part,payload)
@@ -51,7 +51,10 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   const args=company?[company,job.revision]:[job.revision];
   const applying="EXISTS (SELECT 1 FROM backup_restore_jobs WHERE scope=? AND id=? AND state='applying')";
   const target=company?'company_records':'workspace_records';
-  const recordType="json_extract(item.value,'$.c')",recordId="json_extract(item.value,'$.k')",rawRecord="json_extract(item.value,'$.v')";
+  const recordType="json_extract(item.value,'$.c')",rawKey="json_extract(item.value,'$.k')",rawRecord="json_extract(item.value,'$.v')";
+  // Old uploads identify revenue by date and scene, including jobs staged before the schema upgrade.
+  const adType="coalesce(json_extract(item.value,'$.v.adType1'),'')",workstream="coalesce(json_extract(item.value,'$.v.workstreamId'),'')";
+  const recordId=`CASE WHEN ${recordType}='revenue' AND (${adType}<>'' OR ${workstream}<>'') THEN json_array(json_extract(item.value,'$.v.date'),json_extract(item.value,'$.v.scene'),${adType},${workstream}) ELSE ${rawKey} END`;
   const record=`CASE WHEN ${recordType}='assistantItems' THEN json_remove(${rawRecord},'$.focusDate') ELSE ${rawRecord} END`;
   // A report can also be appended outside the workspace CAS. Accept an already
   // saved, identical snapshot even if its first-saved timestamp is different.
@@ -92,6 +95,7 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   let result;
   try{result=await db.batch(batch);}
   catch(error){
+    if(String(error?.message).includes('revenue scope overlap'))restoreError('备份与已有经营汇总的维度重叠，整批未导入。请核对后从经营监控导入完整分区。',409);
     if(String(error?.message).includes('UNIQUE constraint failed'))restoreError('备份编号冲突，整批未导入。请刷新后核对冲突记录。',409);
     throw error;
   }

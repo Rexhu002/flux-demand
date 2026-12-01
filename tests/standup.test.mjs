@@ -135,3 +135,27 @@ test('focus makes the same scoped note available in the preview and both clipboa
   assert.match(draft.items[0].stage,/第 2 段.*B2/);
   assert.doesNotMatch(draft.items[0].experiment,/B1/);
 });
+
+test('a SID switch and tracking placement selection apply to the plan, conclusions and all standup outputs',()=>{
+  const {browser,run}=page();
+  browser.oldRow={...example,segmentHistory:[],sid:'B1',sidStart:'2025-04-10',logs:[],
+    experimentArms:[{role:'control',name:'线上',sid:'A',strategy:'保持线上'},{role:'treatment',name:'旧组',sid:'B1',strategy:'旧段头像优先'}],
+    metricGroups:[{...group,name:'旧组',sid:'B1',days:[day('2025-04-11')],note:'旧段结论'}],
+    dailyProgress:[{date:'2025-04-11',design:'旧段头像优先'},{date:'2025-04-12',plan:'换组前会议讨论头像'}]};
+  browser.newArms=[{role:'control',name:'线上',sid:'A',strategy:'保持线上'},
+    {role:'treatment',name:'商品组',sid:'B2,B3',strategy:'新段商品图优先'},{role:'treatment',name:'页尾组',sid:'C7',strategy:'仅调整页尾'}];
+  browser.next=run("switchSegment(oldRow,{sid:'B2,B3',original:'B1',start:'2025-04-12',reason:'切换商品策略',arms:newArms},'2025-04-12T12:00:00+08:00','2025-04-16')");
+  const active={...group,sid:'B2,B3',name:'商品组',change:'新段商品图优先'};
+  browser.context=data([{...browser.next,trackingPlacements:['导航'],metricGroups:[
+    {...active,placement:'导航',note:'导航保留观察'}, {...active,placement:'详情页',note:'详情页建议下线'},
+    {...active,sid:'C7',name:'页尾组',placement:'详情页',note:'建议下线页尾组'}]}]);
+  browser.draft=run('standupDraft(context)');
+  assert.equal(browser.draft.items[0].groups.length,1);
+  for(const render of ['standupText(draft)','standupText(draft,true)','standupBody(draft,true)']){
+    const text=run(render);
+    assert.match(text,/新段商品图优先/);
+    assert.match(text,/导航保留观察/);
+    assert.match(text,/B2,B3/);
+    assert.doesNotMatch(text,/旧段|B1|详情页|会议讨论头像|页尾|C7/);
+  }
+});

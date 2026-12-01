@@ -66,6 +66,24 @@ vm.runInContext(`{
   assert.equal(brief.weeklyItems.length,1);
   const text=weeklyBriefText(brief.weeklyItems[0]);
   assert.ok(text.includes('上周已确认 · 维持流量')&&text.includes('周一核查护栏')&&text.includes('| CPA |')&&!text.includes('未来决策'));
+  const journal1=groupNoteChanges(null,'持续观察','2025-04-11T12:00:00+08:00');
+  const journal2=groupNoteChanges({note:'持续观察',noteChanges:journal1},'建议放量','2025-04-13T16:01:00Z');
+  const historyGroup={...g,note:'建议放量',noteChanges:journal2};
+  const historyPeriod={start:'2025-04-07',through:'2025-04-13',weekly:true};
+  const matrix=reportExperiments([{...row,metricGroups:[historyGroup]}],historyPeriod).matrices[0];
+  for(const output of [matrix.html,matrix.markdown]){
+    assert.ok(output.includes('持续观察')&&!output.includes('建议放量'));
+  }
+  assert.equal(groupNoteAt(historyGroup,'2025-04-10'),'');
+  assert.equal(groupNoteAt(historyGroup,'2025-04-14'),'建议放量');
+  assert.equal(groupNoteChanges(historyGroup,'建议放量','2025-04-15T08:00:00Z'),journal2);
+  const cleared={...historyGroup,note:'',noteChanges:groupNoteChanges(historyGroup,'','2025-04-15T08:00:00Z')};
+  assert.equal(groupNoteAt(cleared,'2025-04-14'),'建议放量');
+  assert.equal(groupNoteAt(cleared,'2025-04-15'),'');
+  const legacy={...g,note:'旧备注日期不详'};
+  assert.equal(groupNoteAt(legacy,reportToday()),legacy.note);
+  const legacyMatrix=reportExperiments([{...row,metricGroups:[legacy]}],historyPeriod).matrices[0];
+  assert.ok(!legacyMatrix.markdown.includes(legacy.note)&&!legacyMatrix.html.includes(legacy.note));
   const quiet=createWorkReport(week,{records:[]},[{...row,logs:[]}],'全部');
   assert.ok(quiet.weeklyItems[0].details.length);
 

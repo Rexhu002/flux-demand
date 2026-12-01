@@ -14,10 +14,10 @@ function dailyStage(row,stage,date){
     if(!placements.has(place))placements.set(place,[]);
     const {metrics}=periodMetrics(group,days);
     const summary='全部完整日 · 规模按等流量折算 · '+groupMetrics.map(([metric,key])=>metric+' '+groupNumber(metrics[key].change,'%',true)).join('，');
-    const visible={...group,days:group.days.filter(d=>d.date<=date),note:date===reportToday()?group.note:''};
+    const visible=reportGroupAt(group,date);
     placements.get(place).push({group:visible,days,summary,costChange:metrics.cost.change,range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
   }
-  for(const sample of stage.dailyMeasurements||[]){
+  for(const sample of dailyRollups(stage,stage.dailyMeasurements||[])){
     if(linked&&sample.metric==='消耗')continue;
     const cal=experimentCalendar(stage,sample);
     if(sample.date>date || ordinaryExclusionReason(cal,sample))continue;

@@ -19,14 +19,14 @@ function manualPeriodDays(stage,source,start,end,baseline){
     (baseline||!stage.launchDate||d.date>stage.launchDate)).sort((a,b)=>a.date.localeCompare(b.date));
 }
 
-function manualSources(stage){
+function manualSources(stage,placements=[]){
   const controls=knownArms(stage).filter(a=>a.role==='control'),treatments=knownArms(stage).filter(a=>a.role==='treatment');
   const sources=(stage.metricGroups||[]).filter(g=>g.controlSid&&g.sid&&controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid))
     .map(group=>({name:[group.name,group.placement].filter(Boolean).join(' · ')+'（'+group.controlSid+' / '+group.sid+'）',group,days:group.days||[]}));
   const series=[spendSeriesRow(stage)];
   if(stage.primaryMetric&&stage.primaryMetric!=='消耗')series.push(stage);
   for(const identity of series){
-    const days=currentDaily(identity).filter(d=>Number.isFinite(d.control)&&Number.isFinite(d.treatment));
+    const days=dailyRollups(identity,currentDaily(identity),placements).filter(d=>!d.rollupReason&&Number.isFinite(d.control)&&Number.isFinite(d.treatment));
     if(days.length)sources.push({name:'整段实验日报 · '+identity.primaryMetric,metric:identity.primaryMetric,unit:identity.unit||'',days});
   }
   return sources;
@@ -61,10 +61,16 @@ function mergePlacementSources(sources,placements){
     for(const date of byDate[0].keys()){
       const paired=byDate.map(m=>m.get(date));
       if(paired.some(d=>!d||savedBeforeDayEnd(d)))continue;
-      days.push({date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:paired[0].values.map((_,i)=>paired.reduce((n,d)=>n+d.values[i],0))});
+      const day={date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:paired[0].values.map((_,i)=>paired.reduce((n,d)=>n+d.values[i],0))};
+      if(paired.every(hasGroupTraffic)){
+        day.traffic=[0,1].map(side=>paired.reduce((sum,part)=>sum+part.traffic[side],0));
+      }else if(paired.some(part=>part.traffic||part.partialTraffic)){
+        day.partialTraffic=true;
+      }
+      days.push(day);
     }
     if(!days.length)continue;
-    const group={...parts[0].group};
+    const group={...parts[0].group,mergedPlacements:placements};
     for(const key of ['controlShare','share'])if(!parts.every(s=>s.group[key]===group[key]))group[key]=null;
     result.push({name:'版位合计 · '+placements.join('、')+(custom?' · 自定义 CVR':''),group,days});
   }
@@ -76,7 +82,7 @@ function manualResults(stage,w=stage.manualWindow){
     '<p>流量版位 · '+esc(places.join('、')||'全部版位')+'</p>';
   const groups=observationArms(w);
   if(!groups.length){
-    const sources=manualSources(stage).filter(s=>!places.length||places.includes(s.group?.placement));
+    const sources=manualSources(stage,places).filter(s=>!s.group||!places.length||places.includes(s.group.placement));
     return common+manualTables(stage,w,sources);
   }
   const comparisons=[...groups];
@@ -103,9 +109,10 @@ function manualTables(stage,w,sources){
     const values=m=>[groupNumber(m.control,m.unit),groupNumber(m.treatment,m.unit),groupNumber(m.change,'%',true)];
     const dates=days=>days.map(d=>d.date).join('、')||'暂无完整日';
     const coverage='基准期 '+base.length+' 天 · A/B 期 '+ab.length+' 天';
+    const scope=source.group?.mergedPlacements?' 基准期：'+(base.length?a[0].basis:'暂无完整日')+'。A/B 期：'+(ab.length?b[0].basis:'暂无完整日')+'。':'';
     html+='<details class="tracking-source" '+(i===0?'open':'')+'><summary>'+esc(source.name)+' · '+coverage+'</summary>'+
       monitorTable(['指标','基准期对照','基准期实验','基准期组间变化','A/B 期对照','A/B 期实验','A/B 期组间变化'],a.map((m,n)=>[m.label,...values(m),...values(b[n])]))+
-      '<p class="exp-note">'+(source.group?'规模指标取日均，组间变化按等流量折算；CTR、CVR 和 CPA 按期内分子分母合计计算。':'两组分别取完整日报值的日均，组间变化使用原值。')+'</p>'+
+      '<p class="exp-note">'+(source.group?'规模指标取日均，组间变化按等流量折算。CTR、CVR 和 CPA 按期内分子分母合计计算。':'两组分别取完整日报值的日均，组间变化使用原值。')+esc(scope)+'</p>'+
       '<details><summary>纳入统计的日期</summary><p>基准期 '+esc(dates(base))+'</p><p>A/B 期 '+esc(dates(ab))+'</p></details></details>';
   }
   return html;
@@ -162,7 +169,9 @@ function manualSidSources(stage,record){
     if(!parts[0]&&subgroups)parts=subgroups.map(group=>total(map,group));
     if(parts.some(p=>!p||p.conflict))return null;
     const sum=field=>parts.every(p=>Number.isFinite(p[field]))?parts.reduce((n,p)=>n+p[field],0):null;
-    return {values:parts[0].values.map((_,i)=>parts.reduce((n,p)=>n+p.values[i],0)),traffic:sum('traffic'),share:sum('share')};
+    const traffic=sum('traffic');
+    return {values:parts[0].values.map((_,i)=>parts.reduce((n,p)=>n+p.values[i],0)),traffic,share:sum('share'),
+      partialTraffic:traffic==null&&parts.some(p=>p.traffic!=null||p.partialTraffic)};
   }
   const sources=[];
   for(const {placement,custom,dates} of scopes.values()){
@@ -171,8 +180,10 @@ function manualSidSources(stage,record){
       const a=total(map,record.controlSids),b=total(map,record.treatmentSids,record.treatmentParts);
       if(!a||!b)continue;
       controlShares.add(a.share);shares.add(b.share);
-      days.push({date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:a.values.flatMap((v,i)=>[v,b.values[i]]),
-        ...(a.traffic!=null&&b.traffic!=null?{traffic:[a.traffic,b.traffic]}:{})});
+      const day={date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:a.values.flatMap((v,i)=>[v,b.values[i]])};
+      if(a.traffic!=null&&b.traffic!=null)day.traffic=[a.traffic,b.traffic];
+      else if(a.traffic!=null||b.traffic!=null||a.partialTraffic||b.partialTraffic)day.partialTraffic=true;
+      days.push(day);
     }
     if(!days.length)continue;
     const group={name:placement||'当前版位',placement,custom,controlSid:record.controlSids.join(','),sid:record.treatmentSids.join(','),

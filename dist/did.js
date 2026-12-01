@@ -38,8 +38,9 @@ function didObservations(row,w){
   calendar.excluded.set(w.intervention,'干预日');
   const samples=new Map();
   if(aggregate||selected&&single){
-    for(const d of row.dailyMeasurements||[]){
-      if((!w.placements?.length||w.placements.length===1&&w.placements.includes(d.placement))&&didSeriesMatches(d,w)&&!exclusionReason(calendar,d))samples.set(d.date,d);
+    const places=w.placements?.length?w.placements:group?.placement?[group.placement]:[];
+    for(const d of dailyRollups(row,(row.dailyMeasurements||[]).filter(s=>didSeriesMatches(s,w)),places)){
+      if(!d.rollupReason&&!exclusionReason(calendar,d))samples.set(d.date,d);
     }
   }
   const places=w.placements||[];

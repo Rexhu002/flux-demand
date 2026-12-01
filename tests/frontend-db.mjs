@@ -32,6 +32,7 @@ await vm.runInContext(`(async()=>{
   for(const [nav,selector] of [['首页','#home-summary'],['经营监控','#revenue-monitor'],['数据看板','#dataset-space'],['工作报告','#work-reports']]){
     view.nav=nav;render();
     if(nav==='工作报告'){
+      await loadReportIndex();
       const draft=workReportView.drafts.get(currentWorkPeriod().key);assert.equal(await draft.savePromise,true);
       const text=workMarkdown(draft);assert.ok(text.includes('尚未接入经营数据'));assert.ok(!text.includes('示例数据'));
     }else if(nav==='经营监控'){
@@ -120,6 +121,14 @@ await vm.runInContext(`(async()=>{
   assert.ok($('#demand-glance').innerHTML.includes(esc(demos[1].title)));
   view.experiment='已结束';assert.deepEqual(overviewRows().map(r=>r.id),[demos[1].id]);
   experimentScope='已结束';renderExperiments();assert.equal(selectedExperiment,demos[1].id);
+  for(const scope of ['实验中','全部','已结束']){
+    experimentScope=scope;renderExperiments();
+    const catalog=$('#experiments').innerHTML;
+    for(const [label,total] of [['全部',2],['实验中',1],['已结束',1]]){
+      assert.ok(catalog.includes(label+' <span class="exp-filter-count">'+total+'</span>'),scope+' / '+label);
+    }
+    assert.ok(catalog.includes(' / '+(scope==='全部'?2:1)+'</b> 项'));
+  }
   const historyPeriod=workPeriod('day',testDay);
   assert.equal(createWorkReport(historyPeriod,{records:[],demo:false},rows,'实验中').demandRows.length,2);
   assert.equal(createWorkReport(historyPeriod,{records:[],demo:false},rows,'已结束').demandRows.length,0);

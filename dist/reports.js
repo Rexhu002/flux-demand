@@ -66,7 +66,7 @@ function reportExperiments(records,period){
       const pendingDay=[cutoff,experimentCalendar(r).last,r.expEnd||'9999'].sort()[0];
       observations.push(...sidSpendLines(linked&&{...linked,pending:inside(pendingDay)?linked.pending:'',readings:linked.readings.filter(item=>inside(item.date)&&!item.metrics)}).map(line=>prefix+'AD-'+r.id+' '+line));
       const groups=new Map(), calendars=new Map();
-      for(const sample of r.dailyMeasurements||[]){
+      for(const sample of dailyRollups(r,r.dailyMeasurements||[])){
         if(!inside(sample.date)||(linked&&sample.metric==='消耗'))continue;
         const groupKey=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
         if(!calendars.has(groupKey))calendars.set(groupKey,experimentCalendar(r,sample,today));
@@ -88,7 +88,8 @@ function reportExperiments(records,period){
         const {actual,traffic}=periodMetrics(g,days);
         const weights=(actual?'实际入组量':'计划分流')+' '+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / ');
         observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+reading.comparison+' '+groupNumber(reading.change,'%',true)+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(companyProfile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
-        matrices.push({heading,demandId:active.id,summary:g.name+' · '+reading.comparison+' '+reading.metric+' '+groupNumber(reading.change,'%',true),readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,g,period),markdown:groupMarkdown(r,g,days)});
+        const visible=reportGroupAt(g,period.through);
+        matrices.push({heading,demandId:active.id,summary:g.name+' · '+reading.comparison+' '+reading.metric+' '+groupNumber(reading.change,'%',true),readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,visible,period),markdown:groupMarkdown(r,visible,days)});
       }
       for(const config of r.didWindows||[]){
         if(config.start<=cutoff && (config.end>=period.start || (inside(r.collected) && didSeriesMatches(config,didSeries(r)))))
@@ -210,7 +211,7 @@ function generateWorkDraft(p){
     for(const record of archivedReports('week')){
       if(!record.usedForBriefing||record.end>=p.start)continue;
       let id=null;
-      for(const line of record.markdown.split('\n')){
+      for(const line of (record.markdown??record.briefingLines??'').split('\n')){
         if(line.startsWith('#'))id=Number(/^### AD-(\d+) /.exec(line)?.[1])||null;
         if(id&&line.startsWith('本周判断与下一步　')&&!previous.has(id)){
           const decision=line.slice('本周判断与下一步　'.length);
@@ -307,6 +308,14 @@ function saveGeneratedReport(p,draft,retry=false){
   return draft.savePromise;
 }
 function renderWorkReports(){
+  if(workspaceState.projection==='work'){
+    const host=$('#work-reports');
+    host.innerHTML='<p role="status">正在读取报告目录…</p>';
+    loadReportIndex().then(()=>{if(view.nav==='工作报告')renderWorkReports();}).catch(error=>{
+      if(view.nav==='工作报告')host.innerHTML='<p role="alert">'+esc(error.message)+'</p><button class="outline" data-retry-report-index>重试</button>';
+    });
+    return;
+  }
   if(viewingReportHistory){renderReportHistory();return;}
   const p=currentWorkPeriod();
   let draft=workReportView.drafts.get(p.key);
@@ -494,6 +503,18 @@ function renderReportHistory(){
   const groups=reportHistoryGroups(archivedReports(historyReader.mode));
   const activeGroup=groups.find(group=>group.some(r=>r.id===historyReader.id));
   const active=activeGroup?.find(r=>r.id===historyReader.id);
+  if(active&&!active.markdown){
+    const host=$('#work-reports'),id=active.id;
+    host.innerHTML=reportLibraryNav()+'<p role="status">正在读取报告正文…</p>';
+    readArchivedReport(id).then(()=>{
+      if(view.nav==='工作报告'&&viewingReportHistory&&historyReader.id===id)renderReportHistory();
+    }).catch(error=>{
+      if(view.nav==='工作报告'&&viewingReportHistory&&historyReader.id===id){
+        historyReader.id='';renderReportHistory();toast(error.message);
+      }
+    });
+    return;
+  }
   const timestamp=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
   const period=r=>reportDateRange(r.start,r.end);
   const through=r=>r.through&&r.through!==r.end?' · 数据截至 '+r.through:'';
@@ -541,19 +562,27 @@ async function copyReportText(markdown){
     const input=$('#report-copy-text');input.focus();input.select();return false;
   }
 }
+let reportOpenSequence=0;
 document.addEventListener('click',async e=>{
+  if(e.target.closest('[data-retry-report-index]')){renderWorkReports();return;}
   const version=e.target.closest('#report-current-version');
-  if(version?.dataset.snapshotId){
-    viewingReportHistory=true;historyReader.mode=workReportView.mode;historyReader.id=version.dataset.snapshotId;
-    renderReportHistory();document.querySelector('[data-history-back]')?.focus();return;
-  }
   const b=e.target.closest('[data-report-library],[data-history-mode],[data-history-open],[data-history-back],[data-history-filter],[data-history-mark],[data-archive-copy],[data-archive-download]');
+  if(!version&&!b)return;
+  const sequence=++reportOpenSequence,openId=version?.dataset.snapshotId||b?.dataset.historyOpen;
+  if(openId){
+    try{
+      const record=await readArchivedReport(openId);
+      if(sequence!==reportOpenSequence||view.nav!=='工作报告'||!record)return;
+      viewingReportHistory=true;historyReader.mode=record.mode;historyReader.id=record.id;
+      renderReportHistory();document.querySelector('[data-history-back]')?.focus();
+    }catch(error){if(sequence===reportOpenSequence)toast(error.message);}
+    return;
+  }
   if(!b)return;
   const d=b.dataset;
   if(d.reportLibrary){viewingReportHistory=d.reportLibrary==='history';historyReader.mode=workReportView.mode;historyReader.id='';renderWorkReports();return;}
   if(d.historyMode){historyReader.mode=d.historyMode;historyReader.id='';}
   else if(b.hasAttribute('data-history-filter')){historyReader.markedOnly=!historyReader.markedOnly;historyReader.id='';}
-  else if(d.historyOpen)historyReader.id=d.historyOpen;
   else if(b.hasAttribute('data-history-back'))historyReader.id='';
   else{
     const r=archivedReports(historyReader.mode).find(record=>record.id===historyReader.id);if(!r)return;

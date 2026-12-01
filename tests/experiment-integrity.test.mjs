@@ -146,3 +146,70 @@ test('editing a demand exposes draft and live SID mappings and keeps prior obser
   const first=ctx.applyDemandArms({...draft,experimentArmDraft:choices},form,updatedAt);
   assert.equal(first.sid,'B1,B2');assert.equal(ctx.runNumber(first),1);assert.equal(first.experimentArmDraft,undefined);
 });
+
+test('daily import retains distinct placements and their revisions, and explains how many records can be counted',()=>{
+  const ctx=app();ctx.dailyTimezone='Asia/Shanghai';
+  const row={id:8,state:'实验中',logs:[],placements:['信息流','详情页']};
+  const date=dates[2],entry={...data(date,'元'),demandId:8,placement:'信息流',control:100,treatment:105};
+  const second={...entry,placement:'详情页',control:50,treatment:55};
+  const load=(r,...records)=>ctx.applyDailyBatch([r],{schemaVersion:1,timezone:'Asia/Shanghai',records},updatedAt);
+  assert.throws(()=>load(row,{...entry,placement:''}),/多个流量版位/);
+  assert.throws(()=>load(row,entry,{...entry,placement:' 信息流 '}),/重复/);
+  const partial=load(row,entry);
+  assert.equal(partial.count,1);assert.equal(partial.eligible,0);
+  assert.match(ctx.dailyImportMessage(partial),/缺少版位日报：详情页/);
+  const full=load(partial.next[0],second);
+  const demand=full.next[0],all=ctx.completeDaily(demand);
+  assert.equal(demand.dailyMeasurements.length,2);assert.equal(all.length,1);
+  assert.deepEqual([all[0].control,all[0].treatment],[150,160]);assert.equal(full.eligible,1);
+  const repeated=load(demand,entry,second);
+  assert.equal(repeated.count,0);assert.equal(repeated.eligible,2);assert.equal(repeated.unchanged,2);
+  const revision=load(demand,{...second,treatment:58}).next[0];
+  assert.deepEqual(Array.from(revision.dailyRevisions,s=>[s.placement,s.treatment]),[['详情页',55]]);
+  assert.equal(ctx.completeDaily(revision)[0].treatment,163);
+  assert.equal(ctx.completeDaily({...demand,trackingPlacements:['信息流']})[0].control,100);
+  assert.match(ctx.dailyImportMessage(load({...demand,trackingPlacements:['信息流']},second)),/所选版位之外/);
+  assert.equal(ctx.didObservations(demand,{...ctx.didSeries(demand),placements:row.placements}).samples.get(date).control,150);
+  const daily=ctx.dailyStage(demand,ctx.activeSegment(demand),date);
+  assert.match(daily.lines.join(' '),/150元/);
+  const weekly=ctx.reportExperiments([demand],{start:dates[0],through:dates[5],weekly:true});
+  assert.match(weekly.observations.join(' '),/对照组 150 元.*实验组 160 元/);
+  const rate={...demand,primaryMetric:'点击率',unit:'%',dailyMeasurements:demand.dailyMeasurements.map(d=>({...d,metric:'点击率',unit:'%'}))};
+  assert.equal(ctx.completeDaily(rate).length,0);
+  assert.match(ctx.dailyRollups(rate,rate.dailyMeasurements)[0].rollupReason,/分子和分母/);
+});
+
+test('legacy full days remain readable and attributable with one configured placement, while ambiguous legacy values stay separate',()=>{
+  const ctx=app();ctx.dailyTimezone='Asia/Shanghai';
+  const sample=data(dates[2],'元');
+  const row={id:1,state:'实验中',logs:[],experimentId:'E',primaryMetric:'消耗',unit:'元',placements:['信息流'],dailyMeasurements:[sample]};
+  const input={...sample,demandId:1};
+  const load=(r,entry)=>ctx.applyDailyBatch([r],{schemaVersion:1,timezone:'Asia/Shanghai',records:[entry]},updatedAt);
+  assert.equal(ctx.completeDaily(row)[0].control,sample.control);
+  const changed=load(row,input).next[0];
+  assert.equal(changed.dailyMeasurements.length,1);assert.equal(changed.dailyMeasurements[0].placement,'信息流');
+  assert.equal(changed.dailyRevisions.length,1);assert.equal(changed.dailyRevisions[0].placement,undefined);
+  assert.equal(load(changed,input).unchanged,1);
+  const multiple={...row,placements:['信息流','详情页']};
+  assert.equal(ctx.completeDaily(multiple).length,0);
+  assert.match(ctx.dailyRollups(multiple,[sample])[0].rollupReason,/未标注版位/);
+  assert.equal(load(multiple,{...input,placement:'信息流'}).next[0].dailyMeasurements.length,2);
+  const launch=load({...row,launchDate:sample.date},input);
+  assert.equal(launch.eligible,0);assert.match(ctx.dailyImportMessage(launch),/上线日/);
+});
+
+test('manual entry switches placement without reusing another placement’s figures',()=>{
+  const ctx=app(),date=dates[2];
+  const row={id:1,state:'实验中',logs:[],title:'版位录入',placements:['搜索','信息流'],experimentId:'E',primaryMetric:'消耗',unit:'元',
+    dailyMeasurements:[{...data(date,'元'),placement:'搜索',control:71,treatment:81},{...data(date,'元'),placement:'信息流',control:41,treatment:51}]};
+  let html='';
+  Object.assign(ctx,{rows:[row],dhead:()=>'',openDialog:value=>{html=value;},byPoolRank:()=>0});
+  ctx.dailyForm(1,date,{placement:'信息流'});
+  assert.match(html,/name="placement" required/);assert.match(html,/value="信息流" selected/);
+  assert.match(html,/name="control"[^>]*value="41"/);assert.match(html,/name="treatment"[^>]*value="51"/);
+  ctx.dailyForm(1,date);
+  assert.match(html,/请选择版位/);assert.doesNotMatch(html,/name="control"[^>]*value="(41|71)"/);
+  row.placements=['搜索'];
+  ctx.dailyForm(1,date);
+  assert.match(html,/value="搜索" selected/);assert.match(html,/name="control"[^>]*value="71"/);
+});

@@ -40,7 +40,7 @@ function sampleMap(row){
       result.set(key,{value:JSON.stringify(summary),date:day.date,sids,segment:number,excluded});
     };
     for(const day of stage.dailyMeasurements||[]){
-      add(day,[stage.sid||''],[day.experimentId,day.metric,day.unit],[day.control,day.treatment,day.source,day.confirmedAt,day.updatedAt]);
+      add(day,[stage.sid||''],[day.experimentId,day.metric,day.unit,day.placement||''],[day.control,day.treatment,day.source,day.confirmedAt,day.updatedAt]);
     }
     for(const group of stage.metricGroups||[])for(const day of group.days||[]){
       add(day,[group.controlSid,group.sid],[group.placement,group.name],[day.values,day.traffic,day.confirmedAt,day.updatedAt]);

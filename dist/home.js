@@ -41,15 +41,16 @@ function homeRevenue(records,date){
   const {revenue}=current.total;
   const label='周同比 · '+prior.end.slice(5);
   let change='<span class="home-muted">'+label+' 上周同日暂无数据</span>';
+  const coverage=assessRevenueCoverage(current,prior,'');
   if(prior.days){
-    if(assessRevenueCoverage(current,prior,'').complete){
+    if(coverage.complete){
       const base=prior.total.revenue,delta=revenue-base;
       const ratio=base?groupNumber(delta/base*100,'%',true):'上周同日收入为 0，无法计算变化率';
       change='<span class="home-muted">'+label+'</span><b class="home-delta '+(delta<0?'fall':delta>0?'rise':'')+'">'+groupNumber(delta,' 元',true)+'</b><span>'+ratio+'</span>';
-    }else change='<span class="home-muted">'+label+' 两日场景覆盖不一致</span>';
+    }else change='<span class="home-muted">'+label+' 两日场景覆盖不一致，请核对广告类型和业务线明细</span>';
   }
-  return '<div class="desk-rev-cell"><small>'+date.slice(5)+' · 昨日</small><strong class="home-amount">¥'+groupNumber(revenue)+'</strong></div>'+
-    '<div class="desk-rev-cell"><small>'+prior.end.slice(5)+' · 上周同日</small><strong>'+(prior.days?'¥'+groupNumber(prior.total.revenue):'—')+'</strong></div><div class="home-change-line">'+change+'</div>';
+  return '<div class="desk-rev-cell"><small>'+date.slice(5)+' · 昨日'+(coverage.current.full?'':' · 已到明细')+'</small><strong class="home-amount">¥'+groupNumber(revenue)+'</strong></div>'+
+    '<div class="desk-rev-cell"><small>'+prior.end.slice(5)+' · 上周同日'+(prior.days&&!coverage.prior.full?' · 已到明细':'')+'</small><strong>'+(prior.days?'¥'+groupNumber(prior.total.revenue):'—')+'</strong></div><div class="home-change-line">'+change+'</div>';
 }
 function demoCalendarEvents(today,now=Date.now()){
   const events=[];
@@ -158,10 +159,11 @@ function calendarList(events,today,showEnd=false){
   }).join('')+'</ol>';
 }
 function homeRevenueHistory(records,end){
-  const days=businessRange(records,end,14).daily;
+  const range=businessRange(records,end,14),days=range.daily;
+  const missing=new Set(checkRevenueDays(range,observedRevenueSlices(range.selected)).missing.map(day=>day.date));
   const max=Math.max(1,...days.map(d=>d.total?.revenue||0));
   return '<figure class="desk-spark"><figcaption>近 14 天广告收入趋势<button type="button" data-home-trend data-home-revenue data-nav="经营监控">查看趋势</button></figcaption><div class="desk-bars" role="group" aria-label="每日广告收入，使用左右方向键选择日期">'+days.map(({date,total},index)=>{
-    const label=date+' · '+(total?groupNumber(total.revenue,' 元'):'暂无数据');
+    const label=date+' · '+(total?groupNumber(total.revenue,' 元')+(missing.has(date)?' · 仅含已到明细':''):'暂无数据');
     return '<button type="button" tabindex="'+(index===days.length-1?'0':'-1')+'" data-history-day="'+date+'" data-inspect="'+esc(label)+'" aria-label="'+esc(label)+'" class="'+(total?'':'missing')+'"><i style="height:'+Math.max(2,(total?.revenue||0)/max*100)+'%"></i></button>';
   }).join('')+'</div><small>'+days[0].date.slice(5)+'<span>'+end.slice(5)+'</span></small></figure>';
 }

@@ -25,7 +25,9 @@ function boardValue(observations,key,days){
 function boardGroups(current,dimensions,metrics,filterTag=''){
   const byDay=dimensions.includes('date'),byTag=dimensions.includes('tag');
   const days=byDay?1:current.daily.length;
-  const groups=new Map(), categories=new Map(), scenesByType=new Map();
+  const groups=new Map(),categories=new Map(),expectedSlices=new Map();
+  const coverageDimensions=dimensions.filter(key=>key==='scene'||key==='adType');
+  const coverageKey=fields=>JSON.stringify(coverageDimensions.map(key=>fields[key]));
   function group(fields){
     const id=JSON.stringify(dimensions.map(k=>fields[k]));
     if(!groups.has(id))groups.set(id,{id,fields,records:[]});
@@ -33,13 +35,14 @@ function boardGroups(current,dimensions,metrics,filterTag=''){
   }
   for(const r of current.selected){
     const adType=r.adType1||'未标注';
-    if(!scenesByType.has(adType))scenesByType.set(adType,new Set());
-    scenesByType.get(adType).add(r.scene);
+    const coverage=coverageKey({adType,scene:r.scene});
+    if(!expectedSlices.has(coverage))expectedSlices.set(coverage,new Set());
+    expectedSlices.get(coverage).add(revenueSliceKey(r));
     const entries=byTag||filterTag?(r.customers||[]).filter(c=>!filterTag||c.tag===filterTag):[r];
     for(const source of entries){
       const fields={adType,scene:r.scene,date:r.date,tag:source.tag};
       categories.set(JSON.stringify(dimensions.filter(k=>k!=='date').map(k=>fields[k])),fields);
-      group(fields).records.push({date:r.date,scene:r.scene,adType,tag:source.tag,revenue:source.revenue,
+      group(fields).records.push({date:r.date,scene:r.scene,adType,workstreamId:r.workstreamId,tag:source.tag,revenue:source.revenue,
         impressions:source===r?r.impressions:null,clicks:source===r?r.traffic?.effectiveClicks:source.clicks});
     }
   }
@@ -47,10 +50,8 @@ function boardGroups(current,dimensions,metrics,filterTag=''){
     if(dimensions.length===1 && !categories.size)categories.set('[]',{});
     for(const fields of categories.values())for(const {date} of current.daily)group({...fields,date});
   }
-  const sceneCount=new Set(current.selected.map(r=>r.scene)).size;
   return [...groups.values()].map(g=>{
-    const scenes=dimensions.includes('scene')?1:dimensions.includes('adType')?scenesByType.get(g.fields.adType).size:sceneCount;
-    const expected=days*scenes;
+    const expected=days*(expectedSlices.get(coverageKey(g.fields))?.size||0);
     const values={};
     for(const metric of metrics)values[metric]=expected>0&&g.records.length===expected?boardValue(g.records,metric,days):null;
     return {...g,expected,values,label:dimensions.map(k=>g.fields[k]).join(' / ')};
@@ -62,9 +63,10 @@ function boardSelect(id,label,items,value){
 }
 function boardDetail(g){
   const customer=dataBoard.dimensions.includes('tag')||!!dataBoard.tag;
-  const headers=['统计日','广告类型','广告场景',...(customer?['客户 showtag']:[]),'收入（元）',...(customer?[]:['展现']),'有效点击'];
-  const body=[...g.records].sort((a,b)=>b.date.localeCompare(a.date)||a.scene.localeCompare(b.scene)).map(r=>
-    [r.date,r.adType,r.scene,...(customer?[r.tag]:[]),groupNumber(r.revenue),...(customer?[]:[groupNumber(r.impressions)]),groupNumber(r.clicks)]);
+  const showScope=g.records.some(r=>r.workstreamId);
+  const headers=['统计日','广告类型','广告场景',...(showScope?['业务线']:[]),...(customer?['客户 showtag']:[]),'收入（元）',...(customer?[]:['展现']),'有效点击'];
+  const body=[...g.records].sort((a,b)=>b.date.localeCompare(a.date)||a.scene.localeCompare(b.scene)||a.adType.localeCompare(b.adType)||(a.workstreamId||'').localeCompare(b.workstreamId||'')).map(r=>
+    [r.date,r.adType,r.scene,...(showScope?[r.workstreamId||'未指定']:[]),...(customer?[r.tag]:[]),groupNumber(r.revenue),...(customer?[]:[groupNumber(r.impressions)]),groupNumber(r.clicks)]);
   return '<div class="board-raw"><h3>'+esc(g.label)+' · 来源明细</h3>'+monitorTable(headers,body)+'</div>';
 }
 function boardMarkup(rows,coverageLabel){

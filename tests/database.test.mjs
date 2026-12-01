@@ -44,3 +44,18 @@ test('API rejects future experiment facts atomically and allows an unrelated edi
     assert.equal((await req(db,{revision:1,changes:[{c:'demands',k:'12',v:{...value,dailyMeasurements:[{...sample,treatment:3}]}}]})).status,400);
   }finally{db.close();}
 });
+
+test('SQLite saves same-day experiment records from different placements and rejects conflicting placement keys',async()=>{
+  const db=openDatabase(':memory:');
+  try{
+    const sample={date:'2025-10-02',metric:'消耗',unit:'元',experimentId:'E',placement:'信息流',control:30,treatment:31};
+    const row={id:17,title:'版位实验',owner:'产品',state:'实验中',cat:'广告体验',priority:'P1 高',created:'2025-10-01',updated:'2025-10-03',logs:[]};
+    const changes=samples=>[{c:'demands',k:'17',v:{...row,dailyMeasurements:samples}}];
+    const distinct=[sample,{...sample,placement:'详情页',control:50}];
+    assert.equal((await req(db,{revision:0,changes:changes(distinct)})).status,200);
+    assert.equal((await req(db,{revision:1,changes:changes([...distinct,{...sample,treatment:99}])})).status,400);
+    const workspace=await (await req(db)).json();
+    assert.equal(workspace.revision,1);
+    assert.deepEqual(workspace.records.demands[0].dailyMeasurements,distinct);
+  }finally{db.close();}
+});

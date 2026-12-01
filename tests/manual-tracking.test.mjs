@@ -125,6 +125,7 @@ test('multi-SID named groups can share a control, merge selected arms and combin
   const merged=ctx.mergePlacementSources(sources,record.placements);
   assert.equal(merged[0].days.length,1);assert.equal(merged[0].days[0].date,date(23));
   assert.equal(merged[0].days[0].values[4],300);assert.equal(merged[0].days[0].values[5],810);
+  assert.deepEqual(Array.from(merged[0].days[0].traffic),[300,600]);
   const html=ctx.manualResults(stage,record);
   assert.match(html,/策略乙/);assert.match(html,/实验组合计 · 策略乙、策略丙/);assert.match(html,/版位合计 · 信息流、详情页/);
   assert.match(ctx.observationError({...record,treatmentGroups:[groups[0],{...groups[1],sids:['A2']}]}),/一次/);
@@ -133,6 +134,43 @@ test('multi-SID named groups can share a control, merge selected arms and combin
   const history=ctx.switchSegment({...row,manualObservations:[{...record,id:'obs',name:'两版位'}],placements:record.placements,trackingPlacements:['信息流']},
     {sid:'NEW',original:'B',start:date(30),reason:'调整流量',expEnd:''},'2026-11-30T12:00:00Z',date(30)).segmentHistory[0];
   assert.equal(history.manualObservations[0].treatmentGroups.length,2);assert.deepEqual(history.trackingPlacements,['信息流']);
+});
+
+test('merged placements use complete actual traffic and show the basis of partial or estimated comparisons',()=>{
+  const {ctx}=page();
+  const placements=['信息流','详情页'];
+  const sample=(n,traffic)=>({date:date(n),updatedAt:'2026-11-28T01:00:00+08:00',
+    values:[400,100,40,10,400,100,4,1],...(traffic?{traffic}:{})});
+  const groups=placements.map(placement=>({name:'排序',placement,sid:'B',controlSid:'A',share:50,controlShare:50,
+    days:[sample(23,[400,100]),sample(24,[400,100])]}));
+  const row={...demand(),metricGroups:groups,trackingPlacements:placements,mergeTrackingPlacements:true};
+  const stage=ctx.activeSegment(row);
+  const record={...w,placements,mergePlacements:true,controlSids:['A'],treatmentGroups:[{name:'排序',sids:['B']}]};
+  const result=()=>{
+    const sources=ctx.manualSidSources(stage,{controlSids:['A'],treatmentSids:['B']});
+    const [merged]=ctx.mergePlacementSources(sources,placements);
+    return ctx.periodMetrics(merged.group,merged.days);
+  };
+  assert.deepEqual(Array.from(result().traffic),[1600,400]);
+  assert.equal(result().metrics.cost.change,0);
+  assert.match(ctx.automaticPlacementTotals(stage),/按各版位实际入组量之和折算/);
+  assert.match(ctx.manualResults(stage,record),/A\/B 期：按各版位实际入组量之和折算/);
+
+  delete groups[1].days[1].traffic;
+  assert.equal(result().metrics.cost.change,null);
+  assert.equal(result().metrics.ctr.change,0);
+  assert.match(ctx.automaticPlacementTotals(stage),/仅覆盖部分版位或日期/);
+  delete groups[0].days[1].traffic;
+  assert.equal(result().metrics.cost.change,null);
+  for(const group of groups)delete group.days[0].traffic;
+  assert.equal(result().metrics.cost.change,-75);
+  assert.match(ctx.manualResults(stage,record),/按各版位一致的计划分流比例估算/);
+  groups[1].share=20;
+  assert.equal(result().metrics.cost.change,null);
+  assert.match(result().basis,/缺少各版位一致且有效的计划分流比例/);
+  for(const group of groups)for(const day of group.days)day.traffic=[400,0];
+  assert.equal(result().metrics.cost.change,null);
+  assert.match(result().basis,/实际入组量为零/);
 });
 
 test('workspace persists multiple placements and named arms, rejects duplicate SID assignments and placements atomically',async()=>{

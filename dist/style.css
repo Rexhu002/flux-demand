@@ -164,7 +164,11 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 .exp-directory{position:sticky;top:12px;display:flex;flex-direction:column;max-height:calc(100dvh - 24px)}
 .exp-directory-head{padding:16px 14px 12px;border-bottom:1px solid var(--line)}
 .exp-directory-head h2{margin:0 0 12px;font-size:17px}
-.exp-directory-head h2 small{font-size:13px;color:var(--muted);font-weight:500}
+.exp-directory-head .seg{display:flex;width:fit-content;flex-wrap:wrap}
+.exp-directory-head .seg button{white-space:nowrap}
+.exp-filter-count{font-variant-numeric:tabular-nums}
+.exp-data-coverage{margin:10px 0 0;color:var(--muted);font-size:14px;line-height:1.4}
+.exp-data-coverage b{font-weight:600;color:var(--forest);font-variant-numeric:tabular-nums}
 .exp-directory-list{position:relative;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 6px}
 .exp-entry{width:100%;padding:10px 9px;text-align:left;display:grid;gap:4px;border-left:3px solid transparent;border-radius:5px}
 .exp-entry+.exp-entry{margin-top:2px}
@@ -179,8 +183,9 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 @container (max-width:740px){
   .exp-split{grid-template-columns:minmax(0,1fr);gap:12px}
   .exp-directory{position:static;max-height:none}
-  .exp-directory-head{display:flex;align-items:center;justify-content:space-between;border:0;padding:10px 12px}
+  .exp-directory-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;border:0;padding:10px 12px}
   .exp-directory-head h2{margin:0}
+  .exp-data-coverage{width:100%;margin:0}
   .exp-directory-list{display:none}
   .exp-directory #exp-picker{display:block;margin:0 12px 10px;width:calc(100% - 24px);min-height:36px;padding:4px 8px;background:white;border:1px solid var(--line);border-radius:5px}
   .exp-directory-tools{padding:8px 12px}

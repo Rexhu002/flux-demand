@@ -100,3 +100,32 @@ test('briefing marks target one visible company version and preserve its archive
     assert.equal((await request(db,path,{markReport:{id:hidden.id,used:true}})).status,404);
   }finally{db.close();}
 });
+
+test('work reads skip report bodies, the visible index preserves prior decisions, and a version loads on demand',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const weekly={...legacy,id:'decision',usedForBriefing:true,markdown:'# 汇报\n### AD-1001 需求甲\n本周判断与下一步　继续观察\n\n'+ '历史实验明细'.repeat(5000)};
+  const hidden={...legacy,id:'legacy-hidden',markdown:'# 旧版日会\n## 原私密标题 · 跟进\n不能列出'};
+  assert.equal((await request(db,'/api/workspace',{revision:0,changes:[weekly,hidden].map(v=>({c:'reportHistory',k:v.id,v}))})).status,200);
+  const api=query=>request(db,'/api/workspace'+query);
+  const before=await (await api('?view=work')).text();
+  for(let i=0;i<25;i++){
+    assert.equal((await apiAppend({...snapshot,id:'bulk-'+i,markdown:'逐日明细'.repeat(2500)})).status,201);
+  }
+  function apiAppend(row){return request(db,'/api/workspace',{appendReport:row});}
+  assert.equal(await (await api('?view=work')).text(),before);
+  for(const privateRow of [false,true]){
+    if(privateRow)await db.batch([db.prepare('INSERT INTO demand_visibility(company_id,demand_id,principal,is_private,titles) VALUES(?,?,?,1,?)').bind('default',9153,'some-owner','["原私密标题"]')]);
+    const index=(await (await api('?view=report-index')).json()).reports;
+    const reporting=(await (await api('?view=reporting')).json()).records.reportHistory;
+    assert.deepEqual(index,reporting);
+    assert.equal(index.some(row=>row.id===hidden.id),!privateRow);
+    assert.equal((await api('?view=report&id='+hidden.id)).status,privateRow?404:200);
+    assert.ok(index.every(row=>!('markdown' in row)));
+    assert.equal(index.find(row=>row.id===weekly.id).briefingLines,'#\n### AD-1001 \n本周判断与下一步　继续观察');
+    assert.equal((await (await api('?view=report&id=decision')).json()).record.markdown,weekly.markdown);
+  }
+  assert.equal((await api('?view=report')).status,400);
+  assert.equal((await api('?view=report&id=unknown')).status,404);
+  const backup=(await (await api('')).json()).records.reportHistory;
+  assert.equal(backup.find(row=>row.id==='bulk-7').markdown,'逐日明细'.repeat(2500));
+});

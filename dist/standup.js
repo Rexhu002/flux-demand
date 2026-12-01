@@ -4,8 +4,23 @@ let openStandup = null;
 
 function standupCurrentGroups(stage) {
   const arms = knownArms(stage);
-  return (stage.metricGroups || []).filter(group => arms.some(a => a.role === 'control' && a.sid === group.controlSid) &&
-    arms.some(a => a.role === 'treatment' && a.sid === group.sid));
+  const controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
+  return controls.length&&treatments.length?scopedMetricGroups(stage,arms):[];
+}
+
+function standupStage(row) {
+  const stage=activeSegment(row);
+  if(!trackPlacements(stage).length)return stage;
+  const configured=knownArms(stage);
+  const groups=standupCurrentGroups(stage);
+  // Keep unobserved arms pending; a SID observed exclusively in unselected placements stays outside this draft.
+  const arms=configured.filter(arm=>{
+    const key=arm.role==='control'?'controlSid':'sid';
+    return groups.some(group=>group[key]===arm.sid)||!(stage.metricGroups||[]).some(group=>group[key]===arm.sid);
+  });
+  const firstTreatment=arms.find(arm=>arm.role==='treatment');
+  const sid=configured.length&&!arms.some(arm=>arm.sid===stage.sid)?firstTreatment?.sid||'':stage.sid;
+  return {...stage,metricGroups:groups,experimentArms:arms,sid};
 }
 
 function standupGroup(stage, group, through) {
@@ -23,12 +38,12 @@ function standupGroup(stage, group, through) {
   }) : [];
   return {name, pair:'对照 SID '+group.controlSid+' / 实验 SID '+group.sid, share, range, rows,
     summary:name+'（'+share+'）'+(days.length ? '，'+days.length+' 个完整日，'+costSummary : '，'+range),
-    basis:days.length ? (result.scale == null ? '规模指标缺少有效分流量' : result.basis)+'。规模指标取日均值，变化按等流量计算。CTR、CVR 和 CPA 按期间合计计算，展示相对变化。' : '', note:group.note || ''};
+    basis:days.length ? (result.scale == null ? '规模指标缺少有效分流量' : result.basis)+'。规模指标取日均值，变化按等流量计算。CTR、CVR 和 CPA 按期间合计计算，展示相对变化。' : '', note:groupNoteAt(group,through)};
 }
 
 function standupDemand(row, context) {
-  const stage = activeSegment(row);
-  const notes = (row.dailyProgress || []).filter(n => n.date <= context.date).sort((a,b) => b.date.localeCompare(a.date));
+  const stage = standupStage(row);
+  const notes = (row.dailyProgress || []).filter(n => n.date <= context.date && !(stage.number>1 && n.date<=stage.start)).sort((a,b) => b.date.localeCompare(a.date));
   const recent = key => notes.find(n => n[key]?.trim())?.[key] || '';
   const arms = knownArms(stage);
   const groups = standupCurrentGroups(stage).map(g => standupGroup(stage,g,context.date));
@@ -37,7 +52,8 @@ function standupDemand(row, context) {
     !stage.launchDate && row.planStart && !row.planEnd && '计划研发开始 '+row.planStart];
   const changeList = context.changes.get(row.id) || context.changes.get(String(row.id)) || [];
   status.push(...changeList);
-  const plan = recent('plan') || recent('design') || arms.filter(a => a.role === 'treatment' && a.strategy).map(a => a.name+' '+a.strategy).join('，') || (row.desc ? '需求说明 · '+row.desc : '待补充');
+  const strategies = arms.filter(a=>a.role==='treatment'&&a.strategy).map(a=>a.name+'（SID '+a.sid+'） '+a.strategy).join('，');
+  const plan = strategies || recent('plan') || recent('design') || (row.desc ? '需求说明 · '+row.desc : '待补充');
   const lines = groups.map(g => g.summary);
   let detail = groups.slice();
   // A stage-wide series can be reported on its own, but it cannot be attributed to a specific SID in a multi-arm test.
@@ -57,7 +73,7 @@ function standupDemand(row, context) {
   if (hasExperiment && !lines.length) lines.push('实验流量待确认，等待完整日消耗数据');
   if (hasExperiment && stage.guardrail) lines.push('护栏 '+stage.guardrail);
   const decision = stage.experimentDecisions?.at(-1);
-  if (hasExperiment && (stage.conclusion || decision)) lines.push(stage.conclusion || [decision.outcome,decision.reason].filter(Boolean).join('，'));
+  if (hasExperiment && (stage.conclusion || decision)) lines.push('本段整体结论 · '+(stage.conclusion || [decision.outcome,decision.reason].filter(Boolean).join('，')));
   const evidence = hasExperiment && typeof standupEvidence === 'function' ? standupEvidence(stage,context.date) : '';
   return {id:row.id,title:row.title,status:[...new Set(status.filter(Boolean))].join(' · '),plan,
     experiment:hasExperiment ? lines.join('。') : '尚未开展实验', stage:hasExperiment ? ['第 '+stage.number+' 段',pair].filter(Boolean).join(' · ') : '',
@@ -209,6 +225,12 @@ async function copyOpenStandup(button) {
 document.addEventListener('click',event => {
   const button = event.target.closest('[data-standup-open],[data-standup-copy]');
   if (!button) return;
-  if (button.hasAttribute('data-standup-open')) showStandup();
+  if (button.hasAttribute('data-standup-open')) {
+    if(typeof workspaceState!=='undefined'&&workspaceState?.projection==='work'){
+      const page=view.nav;button.disabled=true;
+      loadReportIndex().then(()=>{if(view.nav===page&&button.isConnected)showStandup();})
+        .catch(error=>toast(error.message)).finally(()=>{button.disabled=false;});
+    }else showStandup();
+  }
   else copyOpenStandup(button);
 });

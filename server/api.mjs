@@ -12,6 +12,19 @@ function validatePlacements(values){
   if(values===undefined)return;
   if(!Array.isArray(values)||values.some(v=>typeof v!=='string'||!v.trim()||v!==v.trim()||v.length>120)||new Set(values).size!==values.length)invalid('流量版位须为不重复的名称列表');
 }
+function validateDailyPlacements(samples){
+  if(samples==null)return;
+  if(!Array.isArray(samples))invalid('实验日报格式无效');
+  const seen=new Set();
+  for(const sample of samples){
+    if(sample?.placement==null||sample.placement==='')continue;
+    const place=sample.placement;
+    if(typeof place!=='string'||!place.trim()||place!==place.trim()||place.length>120)invalid('实验日报的版位名称无效');
+    const key=JSON.stringify([sample.experimentId,sample.metric,sample.unit||'',sample.date,place]);
+    if(seen.has(key))invalid('同一实验、指标、单位、日期和版位的日报只能有一条');
+    seen.add(key);
+  }
+}
 function validateArms(arms,draft=false){
   if(arms===undefined)return;
   if(!Array.isArray(arms))invalid('实验分组配置格式无效');
@@ -45,6 +58,16 @@ function validateMetricGroups(groups,arms){
       !Number.isFinite(group.share)||group.share<0||group.share>100||!Array.isArray(group.days))invalid('实验分组字段无效');
     for(const field of ['sid','controlSid','change','screenshot','note'])if(typeof group[field]!=='string')invalid('实验分组说明无效');
     for(const [key,max] of [['placement',120],['hypothesis',500]])if(group[key]!=null && (typeof group[key]!=='string'||group[key].length>max))invalid('实验版位或验证点无效');
+    if(group.noteChanges!==undefined){
+      if(!Array.isArray(group.noteChanges))invalid('分组复盘备注记录无效');
+      let last=-Infinity;
+      for(const change of group.noteChanges){
+        const at=Date.parse(change?.at);
+        if(typeof change?.at!=='string'||!Number.isFinite(at)||at<last||typeof change.note!=='string'||change.note.length>1500)invalid('分组复盘备注记录无效');
+        last=at;
+      }
+      if(group.noteChanges.length&&group.noteChanges.at(-1).note!==group.note)invalid('最新复盘备注与记录不一致');
+    }
     if(group.controlStrategy!=null&&(typeof group.controlStrategy!=='string'||group.controlStrategy.length>500))invalid('对照组策略无效');
     if(arms && (!arms.some(a=>a.role==='control'&&a.sid===group.controlSid&&a.strategy===group.controlStrategy)||
       !arms.some(a=>a.role==='treatment'&&a.sid===group.sid&&a.strategy===group.change)))invalid('报告分组与本段配置不一致');
@@ -208,6 +231,7 @@ function identity(collection,row){
     validateArms(row.experimentArmDraft,true);
     for(const segment of [row,...(row.segmentHistory||[])]){
       validatePlacements(segment?.placements);validatePlacements(segment?.trackingPlacements);
+      validateDailyPlacements(segment?.dailyMeasurements);
       if(segment?.mergeTrackingPlacements!==undefined&&(typeof segment.mergeTrackingPlacements!=='boolean'||
          segment.mergeTrackingPlacements&&(segment.trackingPlacements??segment.placements??[]).length<2))invalid('自动追踪版位合并配置无效');
       for(const w of segment.didWindows||[])validatePlacements(w?.placements);
@@ -273,6 +297,7 @@ function identity(collection,row){
      !Number.isFinite(row.revenue)||row.revenue<0||!Number.isSafeInteger(row.impressions)||row.impressions<0) invalid('经营日报字段无效');
   const count=v=>Number.isSafeInteger(v)&&v>=0;
   if(row.adType1!=null&&(typeof row.adType1!=='string'||!row.adType1.trim()))invalid('广告类型无效');
+  if(row.workstreamId!=null&&row.workstreamId!==''&&(typeof row.workstreamId!=='string'||!row.workstreamId.trim()||row.workstreamId!==row.workstreamId.trim()||row.workstreamId.length>200))invalid('收入业务线 ID 无效');
   if(row.traffic!=null && !['requests','recall','effectiveClicks'].every(k=>count(row.traffic[k])))invalid('流量诊断计数无效');
   if(row.customers!=null){
     if(!Array.isArray(row.customers))invalid('客户标签明细无效');
@@ -291,50 +316,74 @@ function identity(collection,row){
       tags.add(c.tag);
     }
   }
-  return JSON.stringify([row.date,row.scene]);
+  const dimensions=[row.date,row.scene];
+  if(row.adType1||row.workstreamId)dimensions.push(row.adType1||'',row.workstreamId||'');
+  return JSON.stringify(dimensions);
 }
 function homeDemand(row){
   function compact(stage){
     const {sidDaily,dailyRevisions,manualObservations,dailyProgress,desc,metricGroups,...fields}=stage;
-    if(metricGroups)fields.metricGroups=metricGroups.map(({revisions,screenshot,...group})=>group);
+    if(metricGroups)fields.metricGroups=metricGroups.map(({revisions,noteChanges,screenshot,...group})=>group);
     return fields;
   }
   const summary=compact(row);
   if(row.segmentHistory)summary.segmentHistory=row.segmentHistory.map(compact);
   return summary;
 }
-async function getWorkspace(db,company,actor,reportId=null,home=false,access=null){
+async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
+  const home=view==='home',index=view==='report-index'||view==='reporting';
+  const scope=company||'default',principal=visibilityPrincipal(actor);
   // A single report check uses the same visibility rules as a full workspace read.
   const chinaNow=Date.now()+8*3600000;
   const chinaDay=offset=>new Date(chinaNow+offset*86400000).toISOString().slice(0,10);
   const homeFilter=` AND (r.collection IN ('demands','assistantItems') OR (r.collection='revenue' AND json_extract(r.payload,'$.date') BETWEEN ? AND ?))`;
   const personalFocus=`LEFT JOIN assistant_focus f ON r.collection='assistantItems' AND f.company_id=? AND f.item_id=r.record_id AND f.principal=?`;
   const payload=`CASE r.collection WHEN 'assistantItems' THEN CASE WHEN f.focus_date IS NULL THEN json_remove(r.payload,'$.focusDate')
-    ELSE json_set(r.payload,'$.focusDate',f.focus_date) END ${home?`WHEN 'demands' THEN json_remove(r.payload,'$.sidDaily','$.dailyRevisions','$.manualObservations','$.dailyProgress','$.desc')
+    ELSE json_set(r.payload,'$.focusDate',f.focus_date) END ${index?`WHEN 'reportHistory' THEN CASE
+      WHEN (json_extract(r.payload,'$.mode')='week' AND json_extract(r.payload,'$.usedForBriefing')=1)
+        OR EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=? AND is_private=1 AND principal<>?) THEN r.payload
+      ELSE json_remove(r.payload,'$.markdown') END`:''} ${home?`WHEN 'demands' THEN json_remove(r.payload,'$.sidDaily','$.dailyRevisions','$.manualObservations','$.dailyProgress','$.desc')
     WHEN 'revenue' THEN json_remove(r.payload,'$.customers')`:''} ELSE r.payload END AS payload`;
-  const selection=home?homeFilter:reportId?` AND ((r.collection='reportHistory' AND r.record_id=?) OR (r.collection='demands' AND r.record_id IN
+  const reportOnly=['report','report-index'].includes(view);
+  const selection=home?homeFilter:view==='work'?" AND r.collection<>'reportHistory'":reportOnly?` AND ((r.collection='reportHistory'${reportId?' AND r.record_id=?':''}) OR (r.collection='demands' AND r.record_id IN
     (SELECT CAST(demand_id AS TEXT) FROM demand_visibility WHERE company_id=? AND is_private=1)))`:'';
-  const selectionArgs=home?[chinaDay(-14),chinaDay(-1)]:reportId?[reportId,company||'default']:[];
+  const selectionArgs=home?[chinaDay(-14),chinaDay(-1)]:reportOnly?[...(reportId?[reportId]:[]),scope]:[];
   const query=company?`SELECT c.revision,r.collection,${payload},r.record_version FROM company_profiles c
     LEFT JOIN company_records r ON r.company_id=c.id${selection} ${personalFocus} WHERE c.id=? ORDER BY r.collection,r.record_id`:
     `SELECT COALESCE(h.revision,0) revision,r.collection,${payload},r.record_version FROM (SELECT 1 AS id) s
     LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON 1=1${selection} ${personalFocus} ORDER BY r.collection,r.record_id`;
   const {results}=await db.prepare(`SELECT * FROM (${query}) UNION ALL SELECT NULL,'__visibility',
     json_object('id',demand_id,'who',principal,'priv',is_private,'titles',json(titles)),NULL FROM demand_visibility WHERE company_id=?`)
-    .bind(...selectionArgs,company||'default',visibilityPrincipal(actor),...(company?[company]:[]),company||'default').all();
+    .bind(...(index?[scope,principal]:[]),...selectionArgs,scope,principal,...(company?[company]:[]),scope).all();
   if(!results.length||results[0].revision===null)invalid('公司空间不存在',404);
   const snapshot=projectVisibleRecords(results,collections,actor);
+  if(view==='report'){
+    const record=snapshot.records.reportHistory[0];
+    if(!record)invalid('未找到可见的报告版本',404);
+    return reply({record,revision:results[0].revision});
+  }
+  if(index){
+    // Visibility also checks AD references and old standup headings in the original body.
+    // Compact only after permission checks. A weekly draft needs just its prior decisions.
+    snapshot.records.reportHistory=snapshot.records.reportHistory.map(row=>{
+      const {markdown,...metadata}=row;
+      if(row.mode==='week'&&row.usedForBriefing)metadata.briefingLines=markdown.split('\n')
+        .filter(line=>line.startsWith('#')||line.startsWith('本周判断与下一步　'))
+        .map(line=>line.startsWith('#')?(/^### AD-\d+ /.exec(line)?.[0]||'#'):line).join('\n');
+      return metadata;
+    });
+    if(view==='report-index')return reply({reports:snapshot.records.reportHistory});
+  }
   if(access)Object.assign(snapshot.access,access);
   if(home){
     snapshot.records.demands=snapshot.records.demands.map(homeDemand);
     snapshot.records.revenue=snapshot.records.revenue.map(({customers,...row})=>row);
   }
-  return reply({schemaVersion:1,revision:results[0].revision,...snapshot,...(home?{projection:'home'}:{})});
+  return reply({schemaVersion:1,revision:results[0].revision,...snapshot,...(['home','work','reporting'].includes(view)?{projection:view}:{})});
 }
 async function markReportVersion(db,company,actor,mark){
   if(!mark||typeof mark.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(mark.id)||typeof mark.used!=='boolean')invalid('报告版本或标记无效');
-  const snapshot=await (await getWorkspace(db,company,actor,mark.id)).json();
-  if(!snapshot.records.reportHistory.some(r=>r.id===mark.id))invalid('未找到可见的报告版本',404);
+  const snapshot=await (await getWorkspace(db,company,actor,{view:'report',reportId:mark.id})).json();
   const table=company?'company_records':'workspace_records';
   const scope=company?'company_id=? AND ':'';
   const head=company?'(SELECT revision FROM company_profiles WHERE id=?)':'COALESCE((SELECT revision FROM workspace_head WHERE id=1),0)';
@@ -441,7 +490,17 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
           WHERE EXISTS(SELECT 1 FROM workspace_head WHERE id=1 AND token=?)`).bind(input,token);
       batch.push(insert);
     }
-    const remaining=chunk.filter(change=>change.c!=='reportHistory');
+    const importedRevenue=patch.origin==='backup'?chunk.filter(change=>change.c==='revenue'):[];
+    if(importedRevenue.length){
+      // Like a staged restore, keep identical rows and let the unique constraint roll back a conflicting backup.
+      batch.push(db.prepare(`INSERT INTO ${target}(${company?'company_id,':''}collection,record_id,payload,record_version)
+        SELECT ${company?'?,':''}'revenue',json_extract(item.value,'$.k'),json_extract(item.value,'$.v'),?
+        FROM json_each(?) item WHERE EXISTS (${guard.guardSql}) AND NOT EXISTS(SELECT 1 FROM ${target} old
+          WHERE ${company?'old.company_id=? AND ':''}old.collection='revenue' AND old.record_id=json_extract(item.value,'$.k')
+          AND old.payload=json_extract(item.value,'$.v'))`)
+        .bind(...scopeArgs,writeVersion,JSON.stringify(importedRevenue),...guard.guardArgs,...scopeArgs));
+    }
+    const remaining=chunk.filter(change=>change.c!=='reportHistory'&&!(patch.origin==='backup'&&change.c==='revenue'));
     if(!remaining.length){chunk=[];bytes=0;return;}
     // A personal selection accompanies the shared reminder in the same CAS transaction.
     const edits=[];
@@ -483,10 +542,15 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   for(const change of patch.changes){
     if(!change||!collections.includes(change.c)||typeof change.k!=='string'||!change.k||change.k.length>1024)invalid('未知记录');
     if(change.c==='reportHistory'&&change.v===null)invalid('历史报告只允许追加版本',409);
+    if(change.v!==null){
+      const canonical=identity(change.c,change.v);
+      if(change.c==='revenue'&&change.k===JSON.stringify([change.v.date,change.v.scene]))change.k=canonical;
+      if(canonical!==change.k||canonical.length>1024)invalid('记录编号不一致或过长');
+    }
+    if(patch.origin==='backup'&&change.c==='revenue'&&!change.v)invalid('经营备份不能删除现有收入记录');
     const key=JSON.stringify([change.c,change.k]);
     if(seen.has(key))invalid('同一记录重复提交');
     seen.add(key);
-    if(change.v!==null && identity(change.c,change.v)!==change.k)invalid('记录编号不一致');
     const size=new TextEncoder().encode(JSON.stringify(change)).length;
     if(size>900000)invalid('单条记录超过 900 KB',413);
   }
@@ -503,7 +567,10 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   await validateObservationDates(db,company,patch.changes);
   await keepAssistantHistory(db,company,patch.changes);
   batch.push(...privacyStatements(db,company,privacyEdits,guard));
-  for(const change of patch.changes){
+  // Delete superseded rollups before inserting detail, even when the import spans SQL chunks.
+  const revenueDeletes=patch.changes.filter(change=>change.c==='revenue'&&change.v===null);
+  const ordered=revenueDeletes.length?[...revenueDeletes,...patch.changes.filter(change=>change.c!=='revenue'||change.v!==null)]:patch.changes;
+  for(const change of ordered){
     const size=new TextEncoder().encode(JSON.stringify(change)).length;
     if(bytes+size>900000)flush();
     chunk.push(change);bytes+=size+1;
@@ -514,8 +581,11 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   let result;
   try{result=await db.batch(batch);}
   catch(error){
+    if(String(error?.message).includes('revenue scope overlap'))invalid('同日同场景的汇总和拆分明细有重叠。请核对后用完整日期、场景分区替换。',409);
     if(String(error?.message).includes('UNIQUE constraint failed')&&patch.changes.some(change=>change.c==='reportHistory'))
       invalid('历史版本已存在，原始版本已保留',409);
+    if(String(error?.message).includes('UNIQUE constraint failed')&&patch.origin==='backup')
+      invalid('经营备份与已有收入明细冲突，整批未导入。',409);
     throw error;
   }
   if(result[casIndex].meta.changes!==1){
@@ -567,7 +637,11 @@ export async function workspaceApi(request,db,template='',actor=null,readAccess=
     const url=new URL(request.url);
     if(url.pathname==='/api/companies')return await companyDirectory(request,db,url,template);
     const company=url.searchParams.get('company');
-    if(request.method==='GET')return await getWorkspace(db,company==='default'?null:company,actor,null,url.searchParams.get('view')==='home',readAccess);
+    if(request.method==='GET'){
+      const view=url.searchParams.get('view'),reportId=url.searchParams.get('id');
+      if(view==='report'&&!/^[a-zA-Z0-9-]{1,80}$/.test(reportId||''))invalid('报告版本编号无效');
+      return await getWorkspace(db,company==='default'?null:company,actor,{view,reportId:view==='report'?reportId:null,access:readAccess});
+    }
     if(request.method==='POST')return await commitWorkspace(request,db,company==='default'?null:company,actor);
     return reply({error:'不支持该操作'},405);
   }catch(error){

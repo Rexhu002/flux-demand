@@ -6,11 +6,11 @@ const legacyKeys={demands:'flowdesk-demand-v1',revenue:'flowdesk-business-report
 let workspaceState=null, databaseBusy=false;
 function canUseWorkAssistant(){return workspaceState?.access?.workAssistant===true;}
 function recordKey(collection,row){
-  return collection==='revenue'?JSON.stringify([row.date,row.scene]):String(row.id);
+  return collection==='revenue'?reportKey(row):String(row.id);
 }
 // Keep the last unacknowledged mutation key across an explicit retry.
 let pendingWorkspaceMutation=null;
-async function workspaceRequest(method='GET',body,projection=''){
+async function workspaceRequest(method='GET',body,projection='',reportId=''){
   const payload=body?JSON.stringify(body):undefined;
   const headers=body?{'Content-Type':'application/json'}:{};
   let mutation;
@@ -21,7 +21,7 @@ async function workspaceRequest(method='GET',body,projection=''){
     mutation=pendingWorkspaceMutation;
     headers['Idempotency-Key']=mutation.id;
   }
-  const query=[companyId==='default'?'':'company='+encodeURIComponent(companyId),projection?'view='+encodeURIComponent(projection):''].filter(Boolean).join('&');
+  const query=[companyId==='default'?'':'company='+encodeURIComponent(companyId),projection?'view='+encodeURIComponent(projection):'',reportId?'id='+encodeURIComponent(reportId):''].filter(Boolean).join('&');
   const response=await fetch('/api/workspace'+(query?'?'+query:''),{method,cache:'no-store',credentials:'same-origin',
     headers,body:payload});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
@@ -42,7 +42,35 @@ function sameStoredReport(a,b){
 }
 function rememberReport(record){
   const history=databaseRecords('reportHistory');
-  if(!history.some(entry=>entry.id===record.id))workspaceState.records.reportHistory=[...history,record];
+  const at=history.findIndex(entry=>entry.id===record.id);
+  if(at===-1)workspaceState.records.reportHistory=[...history,record];
+  else if(!history[at].markdown&&record.markdown)history[at]=record;
+}
+let pendingReportIndex=null;
+function loadReportIndex(){
+  const state=workspaceState;
+  if(state.projection!=='work')return Promise.resolve();
+  if(pendingReportIndex?.state===state)return pendingReportIndex.promise;
+  const before=new Set(databaseRecords('reportHistory').map(row=>row.id));
+  const promise=workspaceRequest('GET',undefined,'report-index').then(result=>{
+    if(state!==workspaceState)return loadReportIndex();
+    if(result.access?.restricted){window.location.reload();throw Error('账号权限已更新');}
+    const records=new Map(result.reports.map(row=>[row.id,row]));
+    // Preserve a local append that completed while the list request was in flight.
+    for(const row of databaseRecords('reportHistory'))if(!before.has(row.id))records.set(row.id,row);
+    state.records.reportHistory=[...records.values()];state.projection='reporting';
+    if(browserReportStorage())restoreBrowserReportSnapshots();
+  }).finally(()=>{if(pendingReportIndex?.state===state)pendingReportIndex=null;});
+  pendingReportIndex={state,promise};return promise;
+}
+async function readArchivedReport(id){
+  const local=databaseRecords('reportHistory').find(row=>row.id===id);
+  if(browserReportStorage()&&local?.markdown)return local;
+  const result=await workspaceRequest('GET',undefined,'report',id);
+  if(!result.record)throw Error('未找到可见的报告版本');
+  const history=databaseRecords('reportHistory'),at=history.findIndex(row=>row.id===id);
+  if(at===-1)history.push(result.record);else history[at]=result.record;
+  return result.record;
 }
 function updateReportMark(id,used){
   workspaceState.records.reportHistory=databaseRecords('reportHistory').map(r=>{
@@ -77,6 +105,8 @@ function restoreBrowserReportSnapshots(){
 async function persistReportSnapshot(record){
   if(browserReportStorage()){
     const key=reportStoragePrefix()+record.id;
+    const prior=databaseRecords('reportHistory').find(row=>row.id===record.id);
+    if(prior&&!prior.markdown)await readArchivedReport(record.id);
     const append=()=>{
       const existing=JSON.parse(localStorage.getItem(key)||'null')||databaseRecords('reportHistory').find(r=>r.id===record.id);
       if(existing&&!sameStoredReport(existing,record))throw Error('历史版本编号冲突，原始版本已保留');
@@ -205,7 +235,7 @@ async function writeCollections(updates,{restore=false}={}){
     if(refreshAfterSave){
       // The edit has already committed; a failed refresh must never resubmit it.
       try{
-        const fresh=await workspaceRequest();
+        const fresh=await workspaceRequest('GET',undefined,view.nav==='工作报告'?'reporting':'work');
         if(fresh.access?.restricted){window.location.reload();return true;}
         workspaceState=fresh;
         if(browserReportStorage())restoreBrowserReportSnapshots();
@@ -233,7 +263,7 @@ let fullWorkspaceLoad=null;
 async function loadFullWorkspace(){
   if(workspaceState?.projection!=='home')return;
   if(!fullWorkspaceLoad){
-    fullWorkspaceLoad=workspaceRequest().then(state=>{
+    fullWorkspaceLoad=workspaceRequest('GET',undefined,'work').then(state=>{
       workspaceState=state;
       if(state.access?.restricted){renderMemberWorkspace(state);return;}
       if(browserReportStorage())restoreBrowserReportSnapshots();
@@ -260,7 +290,7 @@ async function startWorkspace(){
   try{
     await loadCompanyProfile();
     await readCompanyDirectory();
-    workspaceState=demoMode?await loadHiveDemo():await workspaceRequest('GET',undefined,view.nav==='首页'?'home':'');
+    workspaceState=demoMode?await loadHiveDemo():await workspaceRequest('GET',undefined,view.nav==='首页'?'home':view.nav==='工作报告'?'reporting':'work');
     if(workspaceState.access?.restricted){renderMemberWorkspace(workspaceState);return;}
     if(demoMode){
       let workAssistant=false;
@@ -289,12 +319,20 @@ async function startWorkspace(){
     document.querySelector('#db-retry').hidden=false;
   }
 }
-function exportDatabase(){
-  const backup={schemaVersion:1,records:workspaceState.records};
+async function exportDatabase(){
+  const state=browserReportStorage()?workspaceState:await workspaceRequest();
+  if(state.access?.restricted)throw Error('账号权限已更新，请刷新后重试');
+  const backup={schemaVersion:1,records:state.records};
   const url=URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='流策工作台-'+reportToday()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 async function mergeBackup(records){
+  if(Array.isArray(records?.reportHistory)&&['work','reporting'].includes(workspaceState.projection)){
+    const current=await workspaceRequest();
+    if(current.access?.restricted||current.revision!==workspaceState.revision)throw Error('工作区已更新，请刷新后重新导入');
+    workspaceState.records.reportHistory=current.records.reportHistory;
+    workspaceState.projection='reporting';
+  }
   const merged={};
   for(const c of collectionNames){
     if(savedCollections.includes(c)&&records?.[c]===undefined)continue;
@@ -305,7 +343,7 @@ async function mergeBackup(records){
     for(const row of incoming){
       const key=recordKey(c,row),current=seen.get(key);
       if(c==='reportHistory'&&current&&sameStoredReport(current,row))continue;
-      if(current && JSON.stringify(current)!==JSON.stringify(row))throw new Error('编号或日期场景冲突（'+c+' / '+key+'）。整批未导入，数据库已有记录已保留。');
+      if(current && JSON.stringify(current)!==JSON.stringify(row))throw new Error('记录编号或经营明细冲突（'+c+' / '+key+'）。整批未导入，数据库已有记录已保留。');
       seen.set(key,row);
     }
     merged[c]=[...seen.values()];
@@ -321,7 +359,7 @@ function databaseControls(){
 }
 document.addEventListener('click',async e=>{
   if(e.target.id==='db-retry'){await startWorkspace();return;}
-  if(e.target.id==='db-export'){exportDatabase();return;}
+  if(e.target.id==='db-export'){try{await exportDatabase();}catch(error){toast(error.message);}return;}
   if(e.target.closest('[data-migrate]')){
     try{await mergeBackup(legacyRecords());document.querySelector('#db-legacy').hidden=true;}
     catch(error){alert(error.message);}

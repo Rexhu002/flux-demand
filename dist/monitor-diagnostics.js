@@ -119,16 +119,16 @@ function evidencePanel(current,prior,coverage){
   const tags=new Set(records.flatMap(r=>(r.customers||[]).map(c=>c.tag)));
   const analyzed=coverage.complete?[...tags].filter(tag=>acpDecomposition(prior,current,tag)).length:0;
   const delta=current.total.revenue/current.daily.length-prior.total.revenue/prior.daily.length;
-  const facts=coverage.complete?'已核对所见场景的逐日记录。日均收入差额 '+groupNumber(delta,' 元',true)+'。':'覆盖部分完成。请在下方核对缺失日期、场景。';
+  const facts=coverage.complete?'已核对场景、广告类型和业务线的逐日记录。日均收入差额 '+groupNumber(delta,' 元',true)+'。':'部分经营明细缺失，请在下方核对日期和来源。';
   const suspect=r=>r.revenue>0&&(r.impressions===0||r.traffic?.effectiveClicks===0);
   const anomalies=records.filter(suspect);
   const sensitivity=range=>range.selected.filter(r=>!suspect(r)).reduce((sum,r)=>sum+r.revenue,0)/range.daily.length;
   const adjusted=sensitivity(current)-sensitivity(prior);
   const audit=anomalies.length?'<h3>异常口径对照</h3><p>有收入且展现或已知有效点击为零，共 '+anomalies.length+' 条。'+
     (coverage.complete?'含异常日均差额 '+groupNumber(delta,' 元',true)+'，剔除异常行后 '+groupNumber(adjusted,' 元',true)+'。'+(Math.sign(delta)*Math.sign(adjusted)<0?'涨跌方向翻转。':''):'待覆盖齐备后比较差额。')+'</p><details><summary>查看异常日期与场景</summary><ul>'+
-    anomalies.map(r=>'<li>'+esc(r.date)+' · '+esc(r.scene)+' · 收入 '+groupNumber(r.revenue,' 元')+'</li>').join('')+'</ul></details>':'';
+    anomalies.map(r=>'<li>'+esc(r.date)+' · '+esc(revenueSliceLabel(r))+' · 收入 '+groupNumber(r.revenue,' 元')+'</li>').join('')+'</ul></details>':'';
   const sources=[
-    ['场景日覆盖',coverage.complete?'已验证':'部分完成','两期所见场景 × 日期'],
+    ['场景日覆盖',coverage.complete?'已验证':'部分完成','两期所见场景、广告类型、业务线组合 × 日期'],
     ['流量扩展字段',has('traffic')?'已取得':'未完整取得','商业请求、召回 EPV、计费有效点击'],
     ['客户供给明细',has('customers')?'已取得':'未完整取得','客户侧收入和有效点击，按客户 showtag'],
     ['跨源标签桥','未取得','需要已核验的标签映射、业务范围和计数口径'],
