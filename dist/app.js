@@ -62,6 +62,7 @@ let rows=[];
 
 const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#assistant':'工作助理','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#tools':'常用工具箱','#company':'公司与 Agent'};
 function workspacePageForHash(hash){
+  if(hash==='#demands/feedback')return '需求空间';
   return workspaceRoutes[hash]||(companySectionForHash(hash)?workspaceRoutes['#company']:'首页');
 }
 let demandStagesExpanded=false;
@@ -130,6 +131,17 @@ $('#experiments').hidden=!experimentsOpen;
 $('#request-pool').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
 $('#metrics').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
 $('#create').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
+const inDemands=view.nav==='需求空间',feedbackOpen=inDemands&&window.location?.hash==='#demands/feedback';
+$('#demand-sections').hidden=!inDemands;
+$('#feedback-space').hidden=!feedbackOpen;
+if(inDemands)for(const a of $('#demand-sections').querySelectorAll('a')){
+  if(a.hash===(feedbackOpen?'#demands/feedback':'#demands'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+}
+if(feedbackOpen){
+  $('#request-pool').hidden=$('#metrics').hidden=$('#create').hidden=true;
+  $('#subtitle').textContent='记录会上的需求反馈，跟进负责人和处理结果。';
+  renderFeedback();return;
+}
 if(assistantOpen){$('#subtitle').textContent='查看待办、实验提醒和跟进事项。';renderAssistant();return;}
 if(homeOpen){renderHome();return;}
 if(companyOpen){$('#subtitle').textContent='管理当前公司的实验口径、数据来源和 Agent。';renderCompanyPage();return;}
@@ -281,7 +293,7 @@ function details(id){
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
   const history=demandActivityTimeline(r);
   openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+brief+diagnosisDetail(r)+
-    '<section class="request-experiment">'+workflowDetail(r)+'</section>'+history+'</div>'+
+    '<section class="request-experiment">'+workflowDetail(r)+'</section>'+feedbackLinked(r)+history+'</div>'+
     '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="primary" id="edit">编辑需求</button></div>');
 }
 function selectField(label,key,values,value){return '<label class="field">'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
@@ -403,6 +415,7 @@ window.addEventListener('hashchange',()=>{
   const next=workspacePageForHash(window.location.hash);
   if(next!==view.nav){view.nav=next;document.body.classList.remove('navopen');render();}
   else if(next==='公司与 Agent'&&workspaceState)renderCompanyPage();
+  else if(next==='需求空间')render();
 });
 
 document.addEventListener('toggle',event=>{

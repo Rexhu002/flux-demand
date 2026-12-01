@@ -1,7 +1,7 @@
 import {restoreBackup} from './restore.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
-const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems'];
+const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems','feedback'];
 const bodyLimit=8*1024*1024;
 function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -63,6 +63,19 @@ function assistantIdentity(row){
 }
 function identity(collection,row){
   if(!row || typeof row!=='object' || Array.isArray(row)) invalid('记录格式错误');
+  if(collection==='feedback'){
+    const text=(s,max)=>typeof s==='string'&&s.length<=max;
+    const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+    const instant=s=>text(s,32)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;
+    const statuses=['待跟进','跟进中','已处理'];
+    if(!text(row.id,80)||!/^[a-zA-Z0-9-]+$/.test(row.id)||!text(row.text,2000)||!row.text.trim()||
+      !day(row.meetingDate)||!text(row.meeting,120)||!text(row.owner,80)||(row.dueDate!==''&&!day(row.dueDate))||
+      (row.demandId!==null&&(!Number.isSafeInteger(row.demandId)||row.demandId<1))||!statuses.includes(row.status)||
+      !instant(row.createdAt)||!instant(row.updatedAt)||row.updatedAt<row.createdAt||!Array.isArray(row.updates)||
+      row.updates.some(u=>!u||!instant(u.at)||!statuses.includes(u.status)||!text(u.note,2400)||!u.note.trim()))
+      invalid('请检查会议反馈的内容、日期、状态和跟进记录');
+    return row.id;
+  }
   if(collection==='assistantItems')return assistantIdentity(row);
   if(collection==='reportHistory'||collection==='boardViews'){
     if(typeof row.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(row.id)||!Number.isFinite(Date.parse(row.savedAt)))invalid('保存记录的编号或时间无效');

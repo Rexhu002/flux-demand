@@ -19,7 +19,7 @@ test('SQLite restart, experiment history, atomic migration, stale and invalid ch
     assert.equal((await req(db,{revision:0,changes})).status,200);
     db.close();db=openDatabase(file);
     const initial=await (await req(db)).json();
-    assert.deepEqual(initial.records,{demands:[demand],revenue:[revenue],tools:[tool],boardViews:[],reportHistory:[],assistantItems:[]});
+    assert.deepEqual(initial.records,{demands:[demand],revenue:[revenue],tools:[tool],boardViews:[],reportHistory:[],assistantItems:[],feedback:[]});
     const duplicate=demand.experimentArms.map(a=>({...a,sid:'A'}));
     assert.equal((await req(db,{revision:1,changes:[{c:'demands',k:'9',v:{...demand,experimentArms:duplicate}}]})).status,400);
     const deletion={c:'tools',k:'test',v:null};

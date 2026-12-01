@@ -1,0 +1,110 @@
+'use strict';
+
+const feedbackStates=['待跟进','跟进中','已处理'];
+const feedbackFilter={status:'未完成',owner:''};
+function feedbackRecords(){return databaseRecords('feedback');}
+function feedbackDemandName(id){
+  const demand=rows.find(r=>r.id===id);
+  return demand?'AD-'+id+' · '+demand.title:id?'AD-'+id+'（历史需求）':'暂未关联需求';
+}
+function feedbackOption(value,label,current){
+  return '<option value="'+esc(value)+'"'+(String(value)===String(current)?' selected':'')+'>'+esc(label)+'</option>';
+}
+function feedbackLinked(row){
+  const items=feedbackRecords().filter(f=>f.demandId===row.id).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+  return '<section class="feedback-linked"><div class="feedback-heading"><h3>会议反馈 · '+items.length+'</h3>'+feedbackCreateButton(row.id)+'</div>'+
+    (items.length?items.map(f=>'<button class="feedback-link" type="button" data-feedback-id="'+esc(f.id)+'" data-feedback-return="'+row.id+'"><span>'+esc(f.text)+'</span><small>'+esc(f.status)+'</small></button>').join(''):'<p>这条需求还没有会议反馈。</p>')+'</section>';
+}
+function feedbackCreateButton(id){
+  if(workspaceState.access?.publicReadOnly)return '<a class="outline" href="?demo=hive#demands/feedback">在模拟空间记录</a>';
+  return '<button class="'+(id?'outline':'primary')+'" type="button" data-feedback-new="'+(id||'')+'">记反馈</button>';
+}
+function feedbackCard(f){
+  const due=f.dueDate&&f.status!=='已处理'&&f.dueDate<reportToday();
+  return '<article class="feedback-row"><div><div class="feedback-meta"><strong>'+esc(f.status)+'</strong><span>'+esc(f.meetingDate)+'</span>'+
+    (f.meeting?'<span>'+esc(f.meeting)+'</span>':'')+'</div><button class="feedback-text" type="button" data-feedback-id="'+esc(f.id)+'">'+esc(f.text)+'</button>'+
+    (f.updates.length?'<p class="feedback-last">最近跟进 · '+esc(f.updates.at(-1).note||f.updates.at(-1).status)+'</p>':'')+'</div>'+
+    '<div class="feedback-owner">'+esc(f.owner||'未指定负责人')+(f.dueDate?'<small class="'+(due?'feedback-late':'')+'">'+(due?'已逾期 · ':'跟进日 · ')+esc(f.dueDate)+'</small>':'')+'</div>'+
+    '<div>'+(rows.some(r=>r.id===f.demandId)?'<button type="button" class="feedback-link" data-feedback-demand="'+f.demandId+'">'+esc(feedbackDemandName(f.demandId))+'</button>':esc(feedbackDemandName(f.demandId)))+'</div>'+
+    '<button type="button" class="outline" data-feedback-id="'+esc(f.id)+'">'+(workspaceState.access?.publicReadOnly?'查看':'跟进')+'</button></article>';
+}
+function renderFeedback(){
+  const items=feedbackRecords();
+  const owners=[...new Set(items.map(f=>f.owner).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+  if(!owners.includes(feedbackFilter.owner))feedbackFilter.owner='';
+  const filtered=items.filter(f=>(!feedbackFilter.owner||f.owner===feedbackFilter.owner)&&
+    (feedbackFilter.status==='全部'||(feedbackFilter.status==='未完成'?f.status!=='已处理':f.status===feedbackFilter.status)))
+    .sort((a,b)=>Number(a.status==='已处理')-Number(b.status==='已处理')||(a.dueDate||'9999').localeCompare(b.dueDate||'9999')||b.updatedAt.localeCompare(a.updatedAt));
+  $('#feedback-space').innerHTML='<div class="feedback-heading"><h2>会议反馈</h2>'+feedbackCreateButton()+'</div>'+
+    (typeof workspaceState.access?.publicReadOnly==='boolean'?'<p>公开体验库对访客可见，请仅填写示例内容。</p>':'')+
+    '<div class="feedback-filters"><label>状态 <select data-feedback-filter="status">'+['未完成',...feedbackStates,'全部'].map(s=>feedbackOption(s,s,feedbackFilter.status)).join('')+'</select></label>'+
+    '<label>负责人 <select data-feedback-filter="owner">'+feedbackOption('','全部负责人',feedbackFilter.owner)+owners.map(s=>feedbackOption(s,s,feedbackFilter.owner)).join('')+'</select></label><span>'+filtered.length+' 条反馈</span></div>'+
+    (filtered.length?filtered.map(feedbackCard).join(''):'<p class="feedback-empty">'+(items.length?'当前筛选下没有反馈。':'还没有会议反馈。散会后点「记反馈」，先记下要跟进的事。')+'</p>');
+}
+function feedbackForm(item,demandId=null,back=null){
+  const readonly=Boolean(workspaceState.access?.publicReadOnly);
+  const id=item?.id||activityUuid(),link=item?.demandId??demandId;
+  const linkedRows=rows.filter(r=>!r.archived||r.id===link);
+  const history=item?.updates.length?'<section class="feedback-history"><h3>跟进记录</h3><ol>'+[...item.updates].reverse().map(u=>'<li><small>'+esc(activityTime(u.at))+' · '+esc(u.status)+'</small><p>'+esc(u.note)+'</p></li>').join('')+'</ol></section>':'';
+  openDialog(dhead(item?'跟进反馈':'记会议反馈')+'<form id="feedback-form" data-feedback-key="'+esc(id)+'" data-back="'+(back||'')+'" data-version="'+esc(item?.updatedAt||'')+'"><div class="dbody">'+
+    '<fieldset class="feedback-fields"'+(readonly?' disabled':'')+'><label class="field">反馈内容<textarea name="text" rows="3" required maxlength="2000" placeholder="会上提了什么？需要解决什么问题？">'+esc(item?.text)+'</textarea></label>'+
+    '<div class="formgrid"><label class="field">会议日期<input type="date" name="meetingDate" required value="'+esc(item?.meetingDate||reportToday())+'"></label><label class="field">会议名称<input name="meeting" maxlength="120" value="'+esc(item?.meeting)+'" placeholder="例如：策略周会"></label></div>'+
+    '<label class="field">关联需求<select name="demandId">'+feedbackOption('','暂不关联',link)+
+    (link&&!linkedRows.some(r=>r.id===link)?feedbackOption(link,feedbackDemandName(link),link):'')+linkedRows.map(r=>feedbackOption(r.id,feedbackDemandName(r.id),link)).join('')+'</select></label>'+
+    '<div class="formgrid"><label class="field">跟进人<input name="owner" maxlength="80" value="'+esc(item?.owner)+'"></label><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate)+'"></label></div>'+
+    (item?'<label class="field">处理状态<select name="status">'+feedbackStates.map(s=>feedbackOption(s,s,item.status)).join('')+'</select></label>':'')+
+    (item&&!readonly?'<label class="field">本次跟进<textarea rows="2" name="note" maxlength="1500" placeholder="补充进展、下一步或处理结论"></textarea></label>':'')+'</fieldset>'+history+
+    '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>关闭</button>'+
+    (readonly?'':'<button class="primary" type="submit">'+(item?'保存跟进':'保存反馈')+'</button>')+'</div></form>');
+  if(!readonly)dialog.querySelector(item?'[name="note"]':'[name="text"]').focus();
+}
+document.addEventListener('change',e=>{
+  const key=e.target.dataset?.feedbackFilter;
+  if(key==='status'||key==='owner'){feedbackFilter[key]=e.target.value;renderFeedback();$('#feedback-space [data-feedback-filter="'+key+'"]').focus();}
+});
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-feedback-new],[data-feedback-id],[data-feedback-demand]');
+  if(!b)return;
+  if(b.hasAttribute('data-feedback-demand'))return details(Number(b.dataset.feedbackDemand));
+  if(b.hasAttribute('data-feedback-new')){
+    const demand=Number(b.dataset.feedbackNew)||null;
+    return feedbackForm(null,demand,demand);
+  }
+  const item=feedbackRecords().find(f=>f.id===b.dataset.feedbackId);
+  if(item)feedbackForm(item,null,Number(b.dataset.feedbackReturn)||null);
+});
+document.addEventListener('submit',async e=>{
+  const form=e.target;
+  if(form.id!=='feedback-form')return;
+  e.preventDefault();
+  if(workspaceState.access?.publicReadOnly)return;
+  const submit=form.querySelector('[type="submit"]'),error=form.querySelector('[role="alert"]');
+  if(submit.disabled)return;
+  const fd=new FormData(form),field=k=>String(fd.get(k)||'').trim();
+  if(!field('text')){error.textContent='请填写反馈内容。';return;}
+  const items=feedbackRecords(),id=form.dataset.feedbackKey,old=items.find(f=>f.id===id);
+  if((old?.updatedAt||'')!==form.dataset.version){error.textContent='这条反馈已更新，请重新打开后继续填写。';return;}
+  const now=new Date().toISOString(),status=old?field('status'):'待跟进',note=field('note');
+  const entry={id,text:field('text'),meetingDate:field('meetingDate'),meeting:field('meeting'),owner:field('owner'),dueDate:field('dueDate'),
+    demandId:Number(field('demandId'))||null,status,createdAt:old?.createdAt||now,updatedAt:now,updates:old?.updates||[]};
+  if(old){
+    const changes=[];
+    for(const [field,label] of [['status','状态'],['owner','跟进人'],['dueDate','下次跟进日期'],['demandId','关联需求']]){
+      if(entry[field]!==old[field])changes.push(label+'：'+(old[field]||'未设置')+' → '+(entry[field]||'未设置'));
+    }
+    if(entry.text!==old.text||entry.meeting!==old.meeting||entry.meetingDate!==old.meetingDate)changes.push('更新了会议记录');
+    if(!note&&!changes.length){dialog.close();if(form.dataset.back)details(Number(form.dataset.back));return;}
+    entry.updates=[...entry.updates,{at:now,status,note:[note,...changes].filter(Boolean).join('\n')}];
+  }
+  submit.disabled=true;
+  try{
+    await writeCollections({feedback:old?items.map(f=>f.id===id?entry:f):[...items,entry]});
+  }catch(ex){error.textContent=ex.message;submit.disabled=false;return;}
+  if(!old||status!==old.status)feedbackFilter.status=status==='已处理'?'已处理':'未完成';
+  if(feedbackFilter.owner&&feedbackFilter.owner!==entry.owner)feedbackFilter.owner='';
+  const back=Number(form.dataset.back);
+  if(document.querySelector('#feedback-form')===form){
+    dialog.close();render();if(back)details(back);
+  }
+  toast(old?'已保存跟进':'已记录反馈');
+});
