@@ -119,3 +119,19 @@ test('one deliberate open and each actual copy enter analytics; snapshot retries
   await run('copyOpenStandup(button)');
   assert.deepEqual(events,[['standup.open','draft-one'],['standup.copy','draft-one'],['standup.copy','draft-one']]);
 });
+
+test('focus makes the same scoped note available in the preview and both clipboard formats',()=>{
+  const {browser,run}=page();
+  const note='复核旧段 SID B1，备忘 <样本>，16:00 复查';
+  browser.context={...data(),focused:new Map([[81,[note]]])};
+  const draft=run('standupDraft(context)');
+  assert.match(draft.scope,/勾选跟进的 1 条关联需求/);
+  assert.equal(draft.items[0].followups[0],note);
+  browser.draft=draft;
+  for(const mode of [true,false]){
+    assert.ok(run('standupText(draft,'+mode+')').includes('今天跟进　'+note));
+    assert.ok(run('standupBody(draft,'+mode+')').includes('&lt;样本&gt;'));
+  }
+  assert.match(draft.items[0].stage,/第 2 段.*B2/);
+  assert.doesNotMatch(draft.items[0].experiment,/B1/);
+});

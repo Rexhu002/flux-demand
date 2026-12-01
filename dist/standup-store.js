@@ -42,11 +42,25 @@ function getStandupContext(now = new Date()) {
   const start = since ? Date.parse(since) : Date.parse(date + 'T00:00:00+08:00') - 1;
   const sharedRows=rows.filter(row=>row.visibility!=='private');
   const byId=new Map(sharedRows.map(row=>[row.id,row]));
-  const focusIds = homeStandupDemandIds().filter(id=>byId.has(id));
-  const selected = new Set(focusIds);
+  const canReadReminders=canUseWorkAssistant();
+  const entries=canReadReminders?homeInboxEntries(assistantCurrent(now.getTime()),rows,date):[];
+  const selected=new Set(homeStandupDemandIds(entries));
+  const focused=new Map();
+  for(const {item,row,focused:isFocus} of entries){
+    if(!isFocus||!row||!byId.has(row.id))continue;
+    const source=[item.title,item.segment?'第 '+item.segment+' 段':'',item.sid?'SID '+[item.controlSid,item.sid].filter(Boolean).join(' / '):'',item.placement].filter(Boolean).join(' · ');
+    const lines=[source];
+    for(const followup of item.followups||[]){
+      const at=Date.parse(followup.at);
+      if(followup.note&&at>start&&at<=now.getTime())lines.push(assistantTime(followup.at)+'　'+followup.note);
+    }
+    if(item.reviewAt)lines.push('复查 '+assistantTime(item.reviewAt));
+    if(!focused.has(row.id))focused.set(row.id,[]);
+    focused.get(row.id).push([...new Set(lines)].join('；'));
+  }
   const changes = new Map();
   const reminders = new Map();
-  for (const item of databaseRecords('assistantItems')) {
+  for (const item of canReadReminders?databaseRecords('assistantItems'):[]) {
     if (item.demandId == null) continue;
     if (!reminders.has(item.demandId)) reminders.set(item.demandId, []);
     reminders.get(item.demandId).push(item);
@@ -58,13 +72,13 @@ function getStandupContext(now = new Date()) {
       selected.add(row.id);
     }
   }
-  if (!since && !selected.size) {
+  if (!since && !selected.size && !entries.some(e=>e.focused)) {
     for (const row of sharedRows) {
       if (!row.archived && !['已结束', '暂停'].includes(row.state)) selected.add(row.id);
     }
   }
   const demands = [...selected].map(id => byId.get(id)).filter(Boolean);
-  return {date, since, cutoff, demands, changes};
+  return {date, since, cutoff, demands, changes, focused};
 }
 
 async function saveStandupSnapshot(context, markdown) {

@@ -83,3 +83,23 @@ test('demo assistant items survive reload and importing a backup that predates r
   const c=page('two');await vm.runInContext('startWorkspace()',c);
   assert.equal(vm.runInContext('databaseRecords("assistantItems").length',c),0);
 });
+
+test('follow-up notes survive old clients, conflicting edits, and database reloads',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'flowdesk-followups-')),file=join(dir,'notes.db');
+  let db=openDatabase(file);t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+  const first={at:dueAt,note:'研发正在核对分流',reviewAt:'2026-12-02T02:00:00Z'};
+  const row={...reminder(),followups:[first],reviewAt:first.reviewAt};
+  const post=(rev,value)=>request(db,'/api/workspace',changes(rev,value));
+  assert.equal((await post(0,row)).status,200);
+  assert.equal((await post(1,{...row,followups:[]})).status,409);
+  assert.equal((await post(1,{...row,reviewAt:'bad time'})).status,400);
+  assert.equal((await post(1,{...row,followups:[first,{...first,note:''}]})).status,400);
+  const {followups,reviewAt,...oldClient}=row;
+  assert.equal((await post(1,{...oldClient,title:'等待复核'})).status,200);
+  const next={at:'2026-12-02T02:05:00Z',note:'已核对',reviewAt:''};
+  assert.equal((await post(2,{...row,reviewAt:'',followups:[first,next]})).status,200);
+  assert.equal((await post(2,{...row,followups:[first,{...next,note:'另一草稿'}]})).status,409);
+  db.close();db=openDatabase(file);
+  const [saved]=(await (await request(db,'/api/workspace')).json()).records.assistantItems;
+  assert.deepEqual(saved.followups,[first,next]);assert.equal(saved.reviewAt,'');
+});

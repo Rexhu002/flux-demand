@@ -51,7 +51,8 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   const args=company?[company,job.revision]:[job.revision];
   const applying="EXISTS (SELECT 1 FROM backup_restore_jobs WHERE scope=? AND id=? AND state='applying')";
   const target=company?'company_records':'workspace_records';
-  const recordType="json_extract(item.value,'$.c')",recordId="json_extract(item.value,'$.k')",record="json_extract(item.value,'$.v')";
+  const recordType="json_extract(item.value,'$.c')",recordId="json_extract(item.value,'$.k')",rawRecord="json_extract(item.value,'$.v')";
+  const record=`CASE WHEN ${recordType}='assistantItems' THEN json_remove(${rawRecord},'$.focusDate') ELSE ${rawRecord} END`;
   // A report can also be appended outside the workspace CAS. Accept an already
   // saved, identical snapshot even if its first-saved timestamp is different.
   const reportFields=['mode','start','end','through','scope','markdown','sinceAt','observedThroughAt','comparison.kind','comparison.start','comparison.end'];
@@ -79,6 +80,10 @@ async function finishRestore(db,company,scope,id,job,now,actor){
       .bind(visibilityPrincipal(actor),scope,id,scope,id,visibilityPrincipal(actor)),
     restoreAuditStatement(db,{scope,id,applying,target,company,actor}),
     insert,
+    db.prepare(`INSERT INTO assistant_focus(company_id,item_id,principal,focus_date)
+      SELECT part.scope,${recordId},?,json_extract(item.value,'$.v.focusDate') FROM backup_restore_parts part,json_each(part.payload) item
+      WHERE part.scope=? AND part.id=? AND ${recordType}='assistantItems' AND json_extract(item.value,'$.v.focusDate')<>'' AND ${applying}
+      ON CONFLICT(company_id,item_id,principal) DO UPDATE SET focus_date=excluded.focus_date`).bind(visibilityPrincipal(actor),scope,id,scope,id),
     company?db.prepare(`UPDATE company_profiles SET revision=revision+1, token=? WHERE id=? AND ${applying}`).bind(id,company,scope,id):
       db.prepare(`UPDATE workspace_head SET revision=revision+1, token=? WHERE id=1 AND ${applying}`).bind(id,scope,id),
     db.prepare(`DELETE FROM backup_restore_parts WHERE scope=? AND id=? AND ${applying}`).bind(scope,id,scope,id),

@@ -88,3 +88,20 @@
   .as-tabs{justify-content:space-between;gap:4px}
   .as-inbox .as-items{padding-inline:12px}
 }
+
+.as-episode{margin-block:6px;padding-left:9px;border-left:2px solid var(--edge)}
+.as-episode b{color:var(--ink);margin-right:4px}
+.as-episode small{display:block}
+.as-episode button{padding:2px 0;color:var(--forest);text-decoration:underline;text-underline-offset:2px}
+.as-item-actions .as-track,.as-item-actions [data-as-focus][aria-pressed=true]{color:var(--forest);background:#edf2e9}
+.as-followup-history{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);font-size:13px}
+.as-followup-history time,.as-followup-history small{color:var(--muted);font-size:12px}
+.as-followup-history p{white-space:pre-wrap}
+.as-followup-history details{margin-top:4px}
+.as-followup-history summary{cursor:pointer;color:var(--forest)}
+.as-followup-history ol{margin:5px 0;padding-left:20px}
+.as-followup-history li+li{margin-top:6px}
+.as-evidence .tablewrap{overflow:auto}
+.as-evidence table{width:100%;font-variant-numeric:tabular-nums}
+.as-evidence th,.as-evidence td{text-align:right;white-space:nowrap;padding:6px}
+.as-evidence th:first-child,.as-evidence td:first-child{text-align:left}

@@ -93,6 +93,25 @@ async function validateObservationDates(db,company,changes){
     }
   }
 }
+// Merge fields omitted by older clients and retain acknowledged follow-ups during regular edits.
+async function keepAssistantHistory(db,company,changes){
+  const edited=new Map(changes.filter(c=>c.c==='assistantItems'&&c.v).map(c=>[c.k,c.v]));
+  if(!edited.size)return;
+  const table=company?'company_records':'workspace_records';
+  const sql='SELECT record_id,payload FROM '+table+' WHERE '+(company?'company_id=? AND ':'')+
+    "collection='assistantItems' AND record_id IN (SELECT value FROM json_each(?))";
+  const {results}=await db.prepare(sql).bind(...(company?[company]:[]),JSON.stringify([...edited.keys()])).all();
+  for(const {record_id,payload} of results){
+    const old=JSON.parse(payload),next=edited.get(record_id);
+    if(next.reviewAt===undefined&&old.reviewAt!==undefined)next.reviewAt=old.reviewAt;
+    if(!old.followups?.length)continue;
+    if(next.followups===undefined)next.followups=old.followups;
+    else if(old.followups.some((previous,i)=>{
+      const entry=next.followups[i];
+      return !entry||entry.at!==previous.at||entry.note!==previous.note||entry.reviewAt!==previous.reviewAt;
+    }))invalid('已保存的跟进记录必须保留，请刷新后追加',409);
+  }
+}
 function assistantIdentity(row){
   const validTime=value=>typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value));
   if(typeof row.id!=='string'||!/^[a-z0-9-]{1,80}$/i.test(row.id)||!['date','days','rule'].includes(row.kind)||
@@ -104,6 +123,13 @@ function assistantIdentity(row){
     row.snoozeUntil!==''&&!validTime(row.snoozeUntil)||row.dueAt!==''&&!validTime(row.dueAt))invalid('助理提醒关联项、观测天数或提醒时间无效');
   if(row.kind==='date'&&!row.dueAt||row.kind==='days'&&(!row.demandId||!row.segment||!row.sid||!row.controlSid||!row.minDays)||
     row.kind==='rule'&&!row.ruleKey)invalid('助理提醒缺少日期、实验分组或规则编号');
+  const instant=value=>validTime(value)&&/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
+  if(row.reviewAt!==undefined&&row.reviewAt!==''&&!instant(row.reviewAt))invalid('复查时间无效');
+  if(row.focusDate!==undefined&&row.focusDate!==''&&
+    !(typeof row.focusDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(row.focusDate)&&Number.isFinite(Date.parse(row.focusDate))&&new Date(row.focusDate).toISOString().startsWith(row.focusDate)))invalid('跟进日期无效');
+  if(row.followups!==undefined&&(!Array.isArray(row.followups)||row.followups.some(entry=>
+    !entry||!instant(entry.at)||typeof entry.note!=='string'||!entry.note.trim()||entry.note.length>2000||
+    (entry.reviewAt!==''&&!instant(entry.reviewAt)))))invalid('跟进记录需要有效的时间、内容和复查安排');
   return row.id;
 }
 function identity(collection,row){
@@ -282,18 +308,20 @@ async function getWorkspace(db,company,actor,reportId=null,home=false,access=nul
   const chinaNow=Date.now()+8*3600000;
   const chinaDay=offset=>new Date(chinaNow+offset*86400000).toISOString().slice(0,10);
   const homeFilter=` AND (r.collection IN ('demands','assistantItems') OR (r.collection='revenue' AND json_extract(r.payload,'$.date') BETWEEN ? AND ?))`;
-  const payload=home?`CASE r.collection WHEN 'demands' THEN json_remove(r.payload,'$.sidDaily','$.dailyRevisions','$.manualObservations','$.dailyProgress','$.desc')
-    WHEN 'revenue' THEN json_remove(r.payload,'$.customers') ELSE r.payload END AS payload`:'r.payload';
+  const personalFocus=`LEFT JOIN assistant_focus f ON r.collection='assistantItems' AND f.company_id=? AND f.item_id=r.record_id AND f.principal=?`;
+  const payload=`CASE r.collection WHEN 'assistantItems' THEN CASE WHEN f.focus_date IS NULL THEN json_remove(r.payload,'$.focusDate')
+    ELSE json_set(r.payload,'$.focusDate',f.focus_date) END ${home?`WHEN 'demands' THEN json_remove(r.payload,'$.sidDaily','$.dailyRevisions','$.manualObservations','$.dailyProgress','$.desc')
+    WHEN 'revenue' THEN json_remove(r.payload,'$.customers')`:''} ELSE r.payload END AS payload`;
   const selection=home?homeFilter:reportId?` AND ((r.collection='reportHistory' AND r.record_id=?) OR (r.collection='demands' AND r.record_id IN
     (SELECT CAST(demand_id AS TEXT) FROM demand_visibility WHERE company_id=? AND is_private=1)))`:'';
   const selectionArgs=home?[chinaDay(-14),chinaDay(-1)]:reportId?[reportId,company||'default']:[];
   const query=company?`SELECT c.revision,r.collection,${payload},r.record_version FROM company_profiles c
-    LEFT JOIN company_records r ON r.company_id=c.id${selection} WHERE c.id=? ORDER BY r.collection,r.record_id`:
+    LEFT JOIN company_records r ON r.company_id=c.id${selection} ${personalFocus} WHERE c.id=? ORDER BY r.collection,r.record_id`:
     `SELECT COALESCE(h.revision,0) revision,r.collection,${payload},r.record_version FROM (SELECT 1 AS id) s
-    LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON 1=1${selection} ORDER BY r.collection,r.record_id`;
+    LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON 1=1${selection} ${personalFocus} ORDER BY r.collection,r.record_id`;
   const {results}=await db.prepare(`SELECT * FROM (${query}) UNION ALL SELECT NULL,'__visibility',
     json_object('id',demand_id,'who',principal,'priv',is_private,'titles',json(titles)),NULL FROM demand_visibility WHERE company_id=?`)
-    .bind(...selectionArgs,...(company?[company]:[]),company||'default').all();
+    .bind(...selectionArgs,company||'default',visibilityPrincipal(actor),...(company?[company]:[]),company||'default').all();
   if(!results.length||results[0].revision===null)invalid('公司空间不存在',404);
   const snapshot=projectVisibleRecords(results,collections,actor);
   if(access)Object.assign(snapshot.access,access);
@@ -415,6 +443,23 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
     }
     const remaining=chunk.filter(change=>change.c!=='reportHistory');
     if(!remaining.length){chunk=[];bytes=0;return;}
+    // A personal selection accompanies the shared reminder in the same CAS transaction.
+    const edits=[];
+    for(const {c,k,v} of remaining){
+      if(c!=='assistantItems'||v&&!Object.hasOwn(v,'focusDate'))continue;
+      edits.push([k,v?v.focusDate:null]);
+      if(v)delete v.focusDate;
+    }
+    if(edits.length){
+      const focusChanges=JSON.stringify(edits),scope=company||'default',principal=visibilityPrincipal(actor);
+      batch.push(db.prepare(`DELETE FROM assistant_focus WHERE company_id=? AND item_id IN (
+        SELECT json_extract(value,'$[0]') FROM json_each(?) WHERE json_type(value,'$[1]')='null' OR (json_extract(value,'$[1]')='' AND principal=?))
+        AND EXISTS (${guard.guardSql})`).bind(scope,focusChanges,principal,...guard.guardArgs));
+      batch.push(db.prepare(`INSERT INTO assistant_focus(company_id,item_id,principal,focus_date)
+        SELECT ?,json_extract(value,'$[0]'),?,json_extract(value,'$[1]') FROM json_each(?)
+        WHERE json_extract(value,'$[1]')<>'' AND EXISTS (${guard.guardSql})
+        ON CONFLICT(company_id,item_id,principal) DO UPDATE SET focus_date=excluded.focus_date`).bind(scope,principal,focusChanges,...guard.guardArgs));
+    }
     const input=JSON.stringify(remaining);
     if(company){
       batch.push(db.prepare(`DELETE FROM company_records WHERE company_id=? AND (collection,record_id) IN
@@ -456,6 +501,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   const guard=auditWriteGuard(company,token);
   const privacyEdits=await privateAccessPlan(db,company,patch.changes,actor);
   await validateObservationDates(db,company,patch.changes);
+  await keepAssistantHistory(db,company,patch.changes);
   batch.push(...privacyStatements(db,company,privacyEdits,guard));
   for(const change of patch.changes){
     const size=new TextEncoder().encode(JSON.stringify(change)).length;

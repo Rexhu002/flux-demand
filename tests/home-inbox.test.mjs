@@ -97,3 +97,20 @@ test('opening an exact reminder follows its latest bucket and reveals collapsed 
   ctx.homeOpenReminder(undefined);
   assert.equal(vm.runInContext('assistantView.tab',ctx),'today');
 });
+
+test('explicit focus wins over automatic priority and includes open items awaiting a review',()=>{
+  const ctx=workspace();
+  const focus=(demandId,date,overrides={})=>({key:'saved/'+demandId,title:'核对需求 '+demandId,demandId,
+    focusDate:date,kind:'date',status:'open',bucket:'waiting',...overrides});
+  const entries=ctx.homeInboxEntries([
+    ...ctx.current(),focus(3,today,{followups:[{at:today+'T08:30:00+08:00',note:'工程师已收到样例'}],reviewAt:today+'T16:30:00+08:00'}),
+    focus(4,today,{bucket:'handled',status:'done'}),focus(1,yesterday),focus(5,today),focus(999,today)
+  ],records,today);
+  assert.deepEqual(Array.from(ctx.homeStandupDemandIds(entries)),[3]);
+  const [first,more]=ctx.homeInboxCard(entries,today,'').split('<details');
+  assert.match(first,/今天跟进 <small>1 项/);
+  assert.match(first,/工程师已收到样例/);assert.match(first,/复查 2026-11-30 16:30/);
+  assert.match(more,/其他待处理/);
+  assert.match(first,/data-home-as-key="saved\/3"/);
+  assert.doesNotMatch(first,/核对需求 (?:1|4|5|999)</);
+});

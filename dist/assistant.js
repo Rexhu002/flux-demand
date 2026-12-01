@@ -68,6 +68,74 @@ const assistantEvidenceActions={
   '待出数':'查看分区日期与 SID 配对，确认数据是否到齐。',
   '待核对':'核对分流量、对照基数和指标分母。'
 };
+function assistantGroupEpisodes(row,stage,g,yesterday,profile){
+  const metric=profile.primary_metric,group={segment:stage.number,sid:g.sid,controlSid:g.controlSid,placement:g.placement||''};
+  const identity=date=>['episode',stage.number,group.controlSid,group.sid,group.placement,metric,date];
+  const closed=stage.closed||row.archived||row.state!=='实验中'||stage.expEnd&&stage.expEnd<yesterday;
+  const rules=[];
+  let current=null;
+  for(const day of groupDays(stage,g,{start:stage.start||'',through:yesterday})){
+    const {metrics,traffic}=periodMetrics(g,[day]);
+    const observed=metrics[metric];
+    if(!observed)continue;
+    const {control,treatment,change,basis}=observed;
+    const zero=metric==='cost'&&treatment===0&&control>0;
+    if(!zero&&!Number.isFinite(change))continue;
+    const adverse=zero||(metric==='cpa'?change:-change)>=profile.threshold;
+    if(!adverse){
+      if(current){
+        const ep=current.episode;
+        ep.phase='recovered';ep.recoveredAt=day.date;ep.recoveryChange=change;
+        current=null;
+      }
+      continue;
+    }
+    const state=zero?'零消耗':'指标异动';
+    if(!current){
+      current=assistantRule(row,identity(day.date),row.title,'',0,group);
+      current.sourceLabel='实验监控';current.aliases=[];
+      current.episode={firstDate:day.date,lastDate:'',affectedDays:0,consecutiveDays:0,recoveredAt:'',phase:'active',metric:profile.metricLabel};
+      rules.push(current);
+    }
+    const ep=current.episode;
+    ep.consecutiveDays=ep.lastDate&&revDay(ep.lastDate,1)===day.date?ep.consecutiveDays+1:1;
+    ep.lastDate=day.date;ep.affectedDays++;ep.state=state;ep.change=change;ep.basis=basis;
+    ep.control=control;ep.treatment=treatment;
+    const comparable=metric==='cost'&&traffic.every(n=>Number.isFinite(n)&&n>0);
+    const gap=comparable?control*(traffic[1]/traffic[0])-treatment:null;
+    ep.impactYuan=Number.isFinite(gap)&&gap>0?gap:null;
+    ep.impactBasis=ep.impactYuan===null?'':basis+' · 对照消耗折算至实验组流量后减去实验组消耗';
+    current.aliases.push(JSON.stringify([row.id,'evidence',day.date,stage.number,g.controlSid,g.sid,group.placement,state]));
+    if(day.date!==ep.firstDate)current.aliases.push(JSON.stringify([row.id,...identity(day.date)]));
+  }
+  if(current){
+    current.episode.phase=closed?'ended':current.episode.lastDate===yesterday?'active':'awaiting-data';
+  }
+  for(const rule of rules){
+    const ep=rule.episode;
+    rule.title=row.title+' · '+ep.state;
+    const signal=ep.state==='零消耗'?'实验组消耗 0 元，对照组 '+groupNumber(ep.control,' 元'):
+      profile.metricLabel+' '+groupNumber(ep.change,'%',true)+'（'+ep.basis+'），达到 '+groupNumber(profile.threshold,'%')+' 的不利变动阈值';
+    rule.evidenceDate=ep.recoveredAt||ep.lastDate;
+    rule.reason=ep.lastDate+' · '+(g.name||g.sid)+' · '+signal+'。';
+    rule.when=ep.firstDate+' 首次发现 · 最近连续 '+ep.consecutiveDays+' 个完整日';
+    rule.statusLabel='待处理';rule.nextStep=assistantEvidenceActions[ep.state];
+    if(ep.phase==='awaiting-data'){
+      rule.reason+=yesterday+' 尚无可比的完整日结果。';
+      rule.nextStep='核对最新分区和入组量，数据到齐后再判断。';
+    }else if(ep.phase==='recovered'||ep.phase==='ended'){
+      rule.bucket='handled';rule.nextStep='';
+      rule.statusLabel=ep.phase==='recovered'?'已恢复':'阶段已结束';
+      if(ep.phase==='recovered'){
+        rule.when=ep.recoveredAt+' 已恢复';
+        rule.reason+=ep.recoveredAt+' 完整日'+profile.metricLabel+'变化 '+groupNumber(ep.recoveryChange,'%',true)+'，已回到关注阈值以内。';
+      }else{
+        rule.reason+='本段停止观测，未确认恢复。';
+      }
+    }
+  }
+  return rules;
+}
 function assistantRuleItems(records,today){
   const rules=[];
   for(const {row,notes,priority} of homeAgenda(records,today)){
@@ -76,9 +144,33 @@ function assistantRuleItems(records,today){
     rules.push({...rule,sourceLabel:'需求进度',when:today+' 检查',statusLabel:'待处理',nextStep:assistantAgendaAction(row,today)});
   }
   const yesterday=revDay(today,-1),byId=new Map(records.map(r=>[r.id,r]));
+  const activeByPair=new Map();
+  const pairKey=(id,stage,group)=>JSON.stringify([id,stage,group.controlSid,group.sid,group.placement||'']);
+  for(const row of records){
+    if(!row.metricGroups?.length&&!row.segmentHistory?.length)continue;
+    for(const stage of allSegments(row)){
+      if(!stage.metricGroups?.length)continue;
+      const arms=knownArms(stage);
+      const controls=new Set(arms.filter(a=>a.role==='control').map(a=>a.sid));
+      const treatments=new Set(arms.filter(a=>a.role==='treatment').map(a=>a.sid));
+      for(const group of stage.metricGroups){
+        if(!controls.has(group.controlSid)||!treatments.has(group.sid))continue;
+        const episodes=assistantGroupEpisodes(row,stage,group,yesterday,companyProfile);
+        for(const rule of episodes){
+          rules.push(rule);
+          if(rule.bucket==='today')activeByPair.set(pairKey(row.id,stage.number,group),rule);
+        }
+      }
+    }
+  }
   for(const item of yesterdayEvidence(records,yesterday,companyProfile)){
     const row=byId.get(item.id);
     if(!row||row.archived||row.state!=='实验中'||item.segment!==runNumber(row)||['已核对','仅留档'].includes(item.state))continue;
+    const episode=activeByPair.get(pairKey(item.id,item.segment,item));
+    if(episode){
+      if(['待核对','待出数'].includes(item.state))episode.aliases.push(JSON.stringify([row.id,'evidence',item.date,item.segment,item.controlSid||'',item.sid||'',item.placement||'',item.state]));
+      continue;
+    }
     const metric=companyProfile.metricLabel;
     let reason=item.reason;
     if(item.state==='指标异动'){
@@ -93,18 +185,38 @@ function assistantRuleItems(records,today){
   }
   return rules;
 }
-function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now()){
-  const followed=records.filter(r=>!owner||r.owner===owner);
+function followupKey(entry){return JSON.stringify([entry.at,entry.note,entry.reviewAt]);}
+function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),precomputed=null){
   const byId=new Map(records.map(r=>[r.id,r]));
-  const rules=new Map(assistantRuleItems(followed,today).map(item=>[item.ruleKey,item]));
+  const rules=new Map((precomputed||assistantRuleItems(records.filter(r=>!owner||r.owner===owner),today)).map(item=>[item.ruleKey,item]));
+  const aliases=new Map();
+  for(const rule of rules.values())for(const key of rule.aliases||[])aliases.set(key,rule);
   const items=new Map([...rules.values()].map(item=>[item.key,item]));
+  const newest=new Map(),related=new Map();
   for(const entry of saved){
+    const rule=entry.kind==='rule'&&(rules.get(entry.ruleKey)||aliases.get(entry.ruleKey));
+    const key=rule?.key||entry.id||entry.ruleKey;
+    if(!related.has(key))related.set(key,[]);
+    related.get(key).push(entry);
+    const prior=newest.get(key);
+    if(!prior||(Date.parse(entry.updatedAt)||0)>=(Date.parse(prior.updatedAt)||0))newest.set(key,entry);
+  }
+  for(const entry of newest.values()){
     const row=byId.get(entry.demandId);
     const responsible=entry.kind==='rule'&&row?row.owner:entry.owner;
     if(owner&&responsible!==owner)continue;
-    const rule=entry.kind==='rule'&&rules.get(entry.ruleKey);
+    const rule=entry.kind==='rule'&&(rules.get(entry.ruleKey)||aliases.get(entry.ruleKey));
     const item=rule?{...entry,...rule,status:entry.status,snoozeUntil:entry.snoozeUntil}:{...entry,key:entry.kind==='rule'?'rule/'+entry.ruleKey:entry.id,rank:2};
     if(rule)item.id=entry.id;
+    const siblings=rule&&related.get(rule.key);
+    if(siblings?.length>1){
+      // A late partition can join two formerly separate episodes. Keep notes from both.
+      item.relatedIds=siblings.map(r=>r.id);
+      const notes=new Map();
+      for(const sibling of siblings)for(const note of sibling.followups||[])notes.set(followupKey(note),note);
+      item.followups=[...notes.values()].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+      if(siblings.some(r=>r.focusDate===today))item.focusDate=today;
+    }
     item.owner=responsible;
     item.sourceLabel=rule?.sourceLabel||({date:'定时提醒',days:'完整日提醒'}[entry.kind])||(entry.segment?'实验监控':'需求进度');
     if(!item.nextStep&&entry.kind==='rule')item.nextStep=entry.segment?'打开该阶段的实验明细，核对原提醒。':'打开关联需求，核对进展。';
@@ -113,9 +225,8 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now()){
       item.statusLabel=entry.status==='done'?'已完成':'已忽略';
       item.when=entry.updatedAt?assistantTime(entry.updatedAt)+' '+item.statusLabel:'';
       item.nextStep='';
-    }else if(Date.parse(entry.snoozeUntil)>now){
-      item.bucket='waiting';item.statusLabel='已推迟';
-      item.when=assistantTime(entry.snoozeUntil)+' 再次提醒';
+    }else if(rule?.bucket==='handled'){
+      item.nextStep='';
     }else if(entry.kind==='date'){
       const due=Date.parse(entry.dueAt);
       item.bucket=due<=now?'today':'waiting';
@@ -130,14 +241,21 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now()){
       if(ready)item.nextStep='打开该阶段的分组明细，复核实验结果。';
       else if(!progress.closed)item.nextStep='再积累 '+(entry.minDays-progress.count)+' 个完整日后提醒。';
     }else if(!rule){
-      const deferred=!!entry.snoozeUntil;
+      const deferred=!!(entry.snoozeUntil||entry.reviewAt);
       item.bucket=deferred?'today':'handled';
       item.statusLabel=deferred?'待处理':'条件已结束';
-      item.when=deferred?assistantTime(entry.snoozeUntil)+' 再次提醒':'当前数据已不再触发此规则';
+      item.when=deferred?assistantTime(entry.snoozeUntil||entry.reviewAt)+' 再次提醒':'当前数据已不再触发此规则';
       if(!deferred)item.nextStep='';
     }
-    if(item.bucket==='today'&&entry.snoozeUntil&&Date.parse(entry.snoozeUntil)<=now){
-      item.when=assistantTime(entry.snoozeUntil)+' 再次提醒'+(entry.kind==='days'?' · '+item.when:'');
+    if(item.bucket!=='handled'){
+      const review=Date.parse(entry.reviewAt)||0,snooze=Date.parse(entry.snoozeUntil)||0;
+      const next=Math.max(review,snooze);
+      if(next>now){
+        item.bucket='waiting';item.statusLabel=review>=snooze?'待复查':'已推迟';
+        item.when=assistantTime(new Date(next).toISOString())+(review>=snooze?' 复查':' 再次提醒');
+      }else if(next&&item.bucket==='today'){
+        item.when=assistantTime(new Date(next).toISOString())+(review>=snooze?' 到期复查':' 再次提醒')+(entry.kind==='days'?' · '+item.when:'');
+      }
     }
     items.set(item.key,item);
   }
@@ -145,13 +263,17 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now()){
   return [...items.values()].sort((a,b)=>{
     if(a.bucket!==b.bucket)return bucketOrder[a.bucket]-bucketOrder[b.bucket];
     if(a.bucket==='waiting'&&b.bucket==='waiting'){
-      const due=item=>Date.parse(item.snoozeUntil)>now?Date.parse(item.snoozeUntil):Date.parse(item.dueAt)||Infinity;
+      const due=item=>Math.max(Date.parse(item.snoozeUntil)||0,Date.parse(item.reviewAt)||0,Date.parse(item.dueAt)||0)||Infinity;
       const time=due(a)-due(b);
       if(time)return time;
     }
     if(a.bucket==='handled'&&b.bucket==='handled'){
-      const time=(Date.parse(b.updatedAt)||0)-(Date.parse(a.updatedAt)||0);
+      const time=(Date.parse(b.updatedAt||b.episode?.recoveredAt||b.episode?.lastDate)||0)-(Date.parse(a.updatedAt||a.episode?.recoveredAt||a.episode?.lastDate)||0);
       if(time)return time;
+    }
+    if(a.bucket==='today'){
+      const impact=(b.episode?.impactYuan||0)-(a.episode?.impactYuan||0);
+      if(impact)return impact;
     }
     return a.rank-b.rank||(a.dueAt||'').localeCompare(b.dueAt||'')||a.title.localeCompare(b.title,'zh');
   });
@@ -162,17 +284,102 @@ function assistantCurrent(now=Date.now()){
   if(cached&&cached.rows===rows&&cached.saved===saved&&cached.owner===owner&&cached.profile===companyProfile&&
       cached.revision===workspaceState.revision&&now>=cached.from&&now<cached.until)return cached.items;
   const today=new Date(now+8*3600000).toISOString().slice(0,10);
-  const items=assistantInbox(rows,saved,owner,today,now);
+  const sameData=cached&&cached.rows===rows&&cached.profile===companyProfile&&cached.owner===owner&&cached.today===today;
+  const rules=sameData?cached.rules:assistantRuleItems(rows.filter(r=>!owner||r.owner===owner),today);
+  const items=assistantInbox(rows,saved,owner,today,now,rules);
   let until=Date.parse(revDay(today,1)+'T00:00:00+08:00');
   for(const item of items){
     if(item.bucket!=='waiting')continue;
-    for(const value of [item.snoozeUntil,item.dueAt]){
+    for(const value of [item.snoozeUntil,item.reviewAt,item.dueAt]){
       const instant=Date.parse(value);
       if(instant>now&&instant<until)until=instant;
     }
   }
-  assistantView.cache={rows,saved,owner,profile:companyProfile,revision:workspaceState.revision,from:now,until,items};
+  assistantView.cache={rows,saved,owner,today,rules,profile:companyProfile,revision:workspaceState.revision,from:now,until,items};
   return items;
+}
+function assistantIsFocus(item,today=reportToday()){
+  return item.focusDate===today&&item.bucket!=='handled';
+}
+function assistantEpisode(item){
+  const e=item.episode;
+  if(!e)return '';
+  const phase={active:'异常持续中','awaiting-data':'等待新完整日',recovered:'指标已恢复',ended:'观测已结束'}[e.phase]||'';
+  const dates=e.firstDate===e.lastDate?e.firstDate:e.firstDate+' 至 '+e.lastDate;
+  const duration=e.consecutiveDays?'连续 '+e.consecutiveDays+' 个完整日':'';
+  const coverage=[duration,e.affectedDays?'累计异常 '+e.affectedDays+' 天':'',e.recoveredAt?'恢复于 '+e.recoveredAt:''].filter(Boolean);
+  const impact=Number.isFinite(e.impactYuan)?'<p>'+esc(e.lastDate)+' 估算消耗缺口 <b>'+esc(groupNumber(e.impactYuan,' 元'))+'</b><small>'+esc(e.impactBasis||'最近可比异常日，按实验组流量折算')+'</small></p>':'';
+  return '<div class="as-episode"><p><b>'+esc(phase)+'</b> '+esc(coverage.join(' · '))+'</p><button type="button" data-as-evidence data-as-key="'+esc(item.key)+'" aria-label="查看这段完整日 '+esc(dates)+'">'+esc(dates)+' · 查看完整日</button>'+impact+'</div>';
+}
+function assistantFollowupHistory(item){
+  const entries=item.followups||[];
+  const note=entry=>'<time>'+esc(assistantTime(entry.at))+'</time><p>'+esc(entry.note)+'</p>';
+  const latest=entries.at(-1);
+  const older=entries.length>1?'<details><summary>以往跟进（'+(entries.length-1)+'）</summary><ol>'+entries.slice(0,-1).reverse().map(entry=>'<li>'+note(entry)+(entry.reviewAt?'<small>记录时约定复查　'+esc(assistantTime(entry.reviewAt))+'</small>':'')+'</li>').join('')+'</ol></details>':'';
+  const review=item.reviewAt?'<p class="as-review-at">复查时间　'+esc(assistantTime(item.reviewAt))+'（北京时间）</p>':'';
+  if(!latest&&!review)return '';
+  return '<div class="as-followup-history">'+(latest?'<strong>最近跟进</strong> '+note(latest):'')+review+older+'</div>';
+}
+function openAssistantEvidence(item){
+  if(!canUseWorkAssistant()||!item.episode)return;
+  const row=rows.find(r=>r.id===item.demandId),stage=row&&allSegments(row).find(s=>s.number===item.segment);
+  const group=stage?.metricGroups?.find(g=>g.controlSid===item.controlSid&&g.sid===item.sid&&(g.placement||'')===(item.placement||''));
+  const e=item.episode,range={start:e.firstDate,through:e.recoveredAt||e.lastDate};
+  const days=group?groupDays(stage,group,range):[];
+  const context=[row?.title,'第 '+item.segment+' 段',item.placement,'对照 '+(item.controlSid||'—')+' / 实验 '+(item.sid||'—')].filter(Boolean).join(' · ');
+  const measure=groupMetrics.find(([label])=>label===e.metric)||groupMetrics.find(([,key])=>key==='cost');
+  const [label,key]=measure;
+  const comparison=['cost','click','imp','deep'].includes(key)?'等流量变化':'相对变化';
+  const body=days.length?'<div class="tablewrap"><table><thead><tr><th>完整日</th><th>对照组'+esc(label)+'</th><th>实验组'+esc(label)+'</th><th>'+comparison+'</th></tr></thead><tbody>'+days.map(day=>{
+    const entry=periodReading(stage,group,key,[day]);
+    return '<tr><td>'+esc(day.date)+(day.date===e.recoveredAt?' · 恢复':'')+'</td><td>'+esc(groupNumber(entry.control,entry.unit))+'</td><td>'+esc(groupNumber(entry.treatment,entry.unit))+'</td><td>'+esc(groupNumber(entry.change,'%',true))+'</td></tr>';
+  }).join('')+'</tbody></table></div>':'<p>该区间暂无这组 SID 与版位的可比完整日数据。</p>';
+  openDialog(dhead('异常区间的完整日',item.title)+'<div class="dbody as-evidence"><p>'+esc(context)+'</p><h3>'+esc(range.start+' 至 '+range.through)+'</h3>'+body+'</div>');
+}
+function openAssistantFollowup(item){
+  if(!canUseWorkAssistant())return;
+  const review=item.reviewAt?assistantTime(item.reviewAt).replace(' ','T'):'';
+  const schedule=item.bucket==='handled'?'':'<label class="field">下次复查（北京时间，选填）<input type="datetime-local" name="review" value="'+esc(review)+'"></label>'+
+    '<p class="as-hint">'+(review?'保留当前时间会沿用已有安排，清空会取消复查。':'设定后可在「等待提醒」查看，到时回到「待处理」。')+'</p>';
+  openDialog(dhead('记录跟进结果',item.title)+'<form id="as-followup-form" data-key="'+esc(item.key)+'" data-original-review="'+esc(item.reviewAt||'')+'"><div class="dbody"><label class="field">这次跟进的结果<textarea name="note" rows="4" maxlength="2000" required placeholder="例如：已核对出价配置，维持当前流量，等次日消耗出数后复核。"></textarea></label>'+schedule+'<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存跟进</button></div></form>');
+  document.getElementById('as-followup-form')?.elements.note.focus();
+}
+async function submitAssistantFollowup(form){
+  const submit=form.querySelector('[type=submit]'),error=form.querySelector('[role=alert]');
+  if(!canUseWorkAssistant()||submit.disabled)return;
+  error.textContent='';
+  try{
+    const item=assistantCurrent().find(i=>i.key===form.dataset.key);
+    if(!item)throw Error('当前提醒已更新，请重新打开后核对。');
+    const note=form.elements.note.value.trim();
+    if(!note||note.length>2000)throw Error('请填写 1 至 2000 字的跟进结果。');
+    const initial=form.dataset.originalReview||'',field=form.elements.review;
+    let reviewAt=item.reviewAt||'';
+    if(field&&field.value!==(initial?assistantTime(initial).replace(' ','T'):'')){
+      if(item.bucket==='handled')throw Error('提醒已进入处理记录，请先恢复再安排复查。');
+      if(initial!==reviewAt)throw Error('复查时间已更新，请重新打开后核对。');
+      const time=Date.parse(field.value+'+08:00');
+      if(field.value&&(!Number.isFinite(time)||time<=Date.now()))throw Error('复查时间须晚于当前时间。');
+      reviewAt=field.value?new Date(time).toISOString():'';
+    }
+    submit.disabled=true;
+    const followups=[...(item.followups||[]),{at:new Date().toISOString(),note,reviewAt}];
+    await assistantSave({...item,followups,reviewAt});
+    const updated=assistantCurrent().find(i=>i.key===item.key);
+    if(updated)assistantView.notice={text:'跟进结果已保存',key:item.key,tab:updated.bucket};
+    if(form.isConnected)dialog.close();
+    renderAssistant();assistantUpdateCount();toast('跟进结果已保存');
+  }catch(err){submit.disabled=false;error.textContent=err.message;}
+}
+async function toggleAssistantFocus(button,item){
+  if(!canUseWorkAssistant()||button.disabled||item.bucket==='handled')return;
+  button.disabled=true;
+  try{
+    const focusDate=assistantIsFocus(item)?'':reportToday();
+    await assistantSave({...item,focusDate});
+    assistantView.notice={text:focusDate?'已加入今天跟进':'已取消今天跟进',tab:focusDate?'focus':item.bucket,key:item.key};
+    renderAssistant();assistantUpdateCount();
+  }catch(err){button.disabled=false;toast(err.message);}
 }
 function assistantRow(item){
   const row=rows.find(r=>r.id===item.demandId),handled=item.bucket==='handled',pending=item.bucket==='today';
@@ -181,7 +388,8 @@ function assistantRow(item){
     item.sid?'对照 '+item.controlSid+' / 实验 '+item.sid:'',item.placement].filter(Boolean);
   const action=(key,text)=>'<button type="button" data-as-action="'+key+'" data-as-key="'+esc(item.key)+'">'+text+'</button>';
   const link=destination?'<button type="button" class="as-link" '+destination.attrs+'>'+esc(destination.label)+'</button>':'';
-  const actions=[];
+  const actions=['<button type="button" class="as-track" data-as-followup data-as-key="'+esc(item.key)+'">记跟进</button>'];
+  if(!handled)actions.push('<button type="button" data-as-focus data-as-key="'+esc(item.key)+'" aria-pressed="'+assistantIsFocus(item)+'">'+(assistantIsFocus(item)?'取消今天跟进':'加入今天跟进')+'</button>');
   if(pending)actions.push(action('done','标记完成'),action('snooze','明天 09:00 提醒'));
   if(!handled){
     if(!pending&&Date.parse(item.snoozeUntil)>Date.now())actions.push(action('unsnooze','取消推迟'));
@@ -195,9 +403,9 @@ function assistantRow(item){
   return '<li class="as-item" tabindex="-1" data-assistant-item-key="'+esc(item.key)+'"><div class="as-item-body">'+
     '<div class="as-origin"><b>'+esc(item.sourceLabel||'提醒')+'</b>'+status+(item.when?'<span>'+esc(item.when)+'</span>':'')+'</div>'+
     '<h3>'+esc(item.title)+'</h3>'+context+
-    (explanation?'<p class="as-reason"><strong>'+(item.kind==='rule'?'触发原因':'备注')+'</strong>'+esc(explanation)+'</p>':'')+
+    assistantEpisode(item)+(explanation?'<p class="as-reason"><strong>'+(item.kind==='rule'?'触发原因':'备注')+'</strong>'+esc(explanation)+'</p>':'')+
     (!handled&&item.nextStep?'<p class="as-next"><strong>下一步</strong>'+esc(item.nextStep)+'</p>':'')+
-    '</div><div class="as-item-actions">'+link+actions.join('')+'</div></li>';
+    assistantFollowupHistory(item)+'</div><div class="as-item-actions">'+link+actions.join('')+'</div></li>';
 }
 function assistantList(items){
   return '<ul class="as-items">'+items.map(assistantRow).join('')+'</ul>';
@@ -223,15 +431,18 @@ function renderAssistant(){
   if(!root)return;
   const owner=assistantOwner(),items=assistantCurrent(),tab=assistantView.tab;
   const owners=[...new Set([...rows.map(r=>r.owner),...databaseRecords('assistantItems').map(i=>i.owner),owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
-  const tabs=[['today','待处理'],['waiting','等待提醒'],['handled','处理记录']];
-  const counts=Object.fromEntries(tabs.map(([k])=>[k,items.filter(i=>i.bucket===k).length]));
+  const tabs=[['today','待处理'],['focus','今天跟进'],['waiting','等待提醒'],['handled','处理记录']];
+  const today=reportToday();
+  const inTab=(item,key)=>key==='focus'?assistantIsFocus(item,today):item.bucket===key;
+  const counts=Object.fromEntries(tabs.map(([k])=>[k,items.filter(i=>inTab(i,k)).length]));
   const tabbar=tabs.map(([k,label])=>'<button type="button" data-as-tab="'+k+'" aria-pressed="'+(tab===k)+'">'+label+' <small>'+counts[k]+'</small></button>').join('');
   const history=tab==='handled',outcome=assistantView.historyFilter||'all';
-  const visible=items.filter(i=>i.bucket===tab&&(!history||outcome==='all'||i.status===outcome));
-  const outcomes=[['all','全部结果'],['done','已完成'],['ignored','已忽略'],['open','条件已结束']];
+  const resultFor=item=>item.status==='open'&&item.episode?.phase==='recovered'?'recovered':item.status;
+  const visible=items.filter(i=>inTab(i,tab)&&(!history||outcome==='all'||resultFor(i)===outcome));
+  const outcomes=[['all','全部结果'],['done','已完成'],['ignored','已忽略'],['recovered','指标已恢复'],['open','条件已结束']];
   const filter=history&&counts.handled?'<label>处理结果 <select id="as-outcome">'+outcomes.map(([k,v])=>'<option value="'+k+'" '+(k===outcome?'selected':'')+'>'+v+'</option>').join('')+'</select></label>':'';
-  const hint={today:'已触发的事项，可直接进入对应需求或实验分组核对。',waiting:'达到指定时间或完整日数后，提醒会移入「待处理」。',handled:'在这里查看已完成、已忽略或因条件结束而关闭的提醒。'};
-  const empty={today:'当前范围没有待处理的提醒。',waiting:'当前范围没有等待时间或实验数据的提醒。',handled:outcome==='all'?'还没有处理记录。':'没有符合该结果的记录。'};
+  const hint={focus:'由你选定的今日事项，按北京时间更新。',today:'已触发的事项，可直接进入对应需求或实验分组核对。',waiting:'达到指定时间或完整日数后，提醒会移入「待处理」。',handled:'查看处理结果，以及指标恢复或观测结束的提醒。'};
+  const empty={focus:'尚未选择今天跟进的事项。可在提醒上点击「加入今天跟进」。',today:'当前范围没有待处理的提醒。',waiting:'当前范围没有等待时间或实验数据的提醒。',handled:outcome==='all'?'还没有处理记录。':'没有符合该结果的记录。'};
   const current=items.filter(i=>i.bucket==='today'),brief=aiBriefItems(current),ai=window.WorkAssistantAI;
   const key=assistantSummaryKey(brief),summary=assistantView.summary,aiText=summary?.key===key?summary.text:'';
   const notice=assistantView.notice;
@@ -338,14 +549,29 @@ function assistantStoredItem(item){
   return {id,kind:item.kind,status:item.status||'open',title:item.title,owner:item.owner||'',
     demandId:item.demandId??null,segment:item.segment||0,sid:item.sid||'',controlSid:item.controlSid||'',placement:item.placement||'',
     dueAt:item.dueAt||'',minDays:item.minDays||0,snoozeUntil:item.snoozeUntil||'',ruleKey:item.ruleKey||'',reason:item.reason||'',
+    ...(item.focusDate!==undefined?{focusDate:item.focusDate}:{}),
+    ...(item.reviewAt!==undefined?{reviewAt:item.reviewAt}:{}),
+    ...(item.followups!==undefined?{followups:item.followups}:{}),
     createdAt:item.createdAt||now,updatedAt:now};
 }
 async function assistantSave(item){
   if(!canUseWorkAssistant())throw Error('仅超级管理员可操作工作助理');
   const records=databaseRecords('assistantItems');
-  const existing=records.find(r=>r.id===item.id||item.ruleKey&&r.ruleKey===item.ruleKey);
+  const existing=records.find(r=>r.id===item.id)||records.find(r=>item.ruleKey&&r.ruleKey===item.ruleKey);
   const next=assistantStoredItem({...existing,...item,id:existing?.id||item.id});
-  await writeCollections({assistantItems:existing?records.map(r=>r.id===existing.id?next:r):[...records,next]});
+  const related=new Set(item.relatedIds||[]);
+  if(related.size>1){
+    // Each saved record owns its original note prefix; append new entries to the active record only.
+    const known=new Set(records.filter(r=>related.has(r.id)).flatMap(r=>(r.followups||[]).map(followupKey)));
+    next.followups=[...(existing?.followups||[]),...(item.followups||[]).filter(n=>!known.has(followupKey(n)))];
+  }
+  const updates=records.map(r=>{
+    if(r.id===next.id)return next;
+    if(related.has(r.id)&&next.focusDate===''&&r.focusDate)return {...r,focusDate:''};
+    return r;
+  });
+  if(!existing)updates.push(next);
+  await writeCollections({assistantItems:updates});
   return next;
 }
 async function assistantSubmit(form){
@@ -398,7 +624,7 @@ async function assistantAct(button){
     }else if(action==='snooze'){
       await assistantSave({...item,snoozeUntil:new Date(revDay(reportToday(),1)+'T09:00:00+08:00').toISOString()});
     }else{
-      await assistantSave({...item,status:action,snoozeUntil:''});
+      await assistantSave({...item,status:action,snoozeUntil:'',reviewAt:''});
     }
     const updated=assistantCurrent().find(i=>i.key===item.key);
     const text={restore:'已恢复提醒',unsnooze:'已取消推迟',snooze:'已推迟至明天 09:00（北京时间）',done:'已标记完成',ignored:'已忽略此条提醒'}[action];
@@ -451,8 +677,16 @@ document.addEventListener('input',event=>{
   if(el.form?.id==='as-reminder-form'&&['due','minDays'].includes(el.name))assistantFormPreview(el.form);
 });
 document.addEventListener('click',event=>{
-  const button=event.target.closest('[data-as-new],[data-as-tab],[data-as-action],[data-as-brief],[data-as-destination],[data-as-ai-panel]');
+  const button=event.target.closest('[data-as-new],[data-as-tab],[data-as-action],[data-as-brief],[data-as-destination],[data-as-ai-panel],[data-as-evidence],[data-as-focus],[data-as-followup]');
   if(!button)return;
+  if(['asEvidence','asFocus','asFollowup'].some(field=>field in button.dataset)){
+    const item=assistantCurrent().find(i=>i.key===button.dataset.asKey);
+    if(!item)return;
+    if('asEvidence' in button.dataset)openAssistantEvidence(item);
+    else if('asFocus' in button.dataset)return toggleAssistantFocus(button,item);
+    else openAssistantFollowup(item);
+    return;
+  }
   if(button.hasAttribute('data-as-new'))openAssistantReminder();
   else if(button.hasAttribute('data-as-ai-panel')){
     assistantView.aiOpen=!assistantView.aiOpen;renderAssistant();
@@ -470,6 +704,7 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('submit',event=>{
   if(event.target.id==='as-reminder-form'){event.preventDefault();assistantSubmit(event.target);}
+  if(event.target.id==='as-followup-form'){event.preventDefault();submitAssistantFollowup(event.target);}
 });
 function assistantRefresh(){
   if(!canUseWorkAssistant())return;

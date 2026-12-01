@@ -61,10 +61,11 @@ function standupDemand(row, context) {
   const evidence = hasExperiment && typeof standupEvidence === 'function' ? standupEvidence(stage,context.date) : '';
   return {id:row.id,title:row.title,status:[...new Set(status.filter(Boolean))].join(' · '),plan,
     experiment:hasExperiment ? lines.join('。') : '尚未开展实验', stage:hasExperiment ? ['第 '+stage.number+' 段',pair].filter(Boolean).join(' · ') : '',
-    evidence,groups:detail};
+    evidence,groups:detail,followups:context.focused?.get(row.id)||[]};
 }
 
 function standupScope(context) {
+  if(context.focused?.size)return '优先列出今天勾选跟进的 '+context.focused.size+' 条关联需求，并附上'+(context.since?'上次日会后':'今日')+'的进展。';
   if (!context.since) return '首次生成，优先汇总今天的进展和待跟进事项。两者均为空时展示在研需求。';
   const stamp = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(context.since));
   return '汇总自 '+stamp+' 上次日会后有进展或今天有待办的需求。';
@@ -80,6 +81,7 @@ function standupText(draft, markdown = false) {
   const lines = [heading(draft.title,1),'',draft.scope];
   for (const item of draft.items) {
     lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan,'实验数据　'+item.experiment);
+    for(const line of item.followups||[])lines.push('今天跟进　'+line);
     if (item.stage) lines.push('',item.stage);
     for (const group of item.groups) {
       lines.push('',heading(group.name,3),[group.pair,group.share,group.range].filter(Boolean).join(' · '));
@@ -123,6 +125,7 @@ function standupDetails(item, rich) {
 function standupBody(draft, rich = false) {
   return draft.items.map(item => {
     const lines = [['状态',item.status],['方案',item.plan],['实验数据',item.experiment]];
+    for(const line of item.followups||[])lines.push(['今天跟进',line]);
     const summary = rich ? lines.map(([k,v]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>').join('') :
       '<dl>'+lines.map(([k,v]) => '<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>';
     return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+standupDetails(item,rich)+'</article>';

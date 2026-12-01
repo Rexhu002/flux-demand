@@ -63,13 +63,21 @@ function demoCalendarEvents(today,now=Date.now()){
   }
   return events;
 }
-function homeInboxEntries(items=assistantCurrent(),records=rows){
+function homeInboxEntries(items=assistantCurrent(),records=rows,date=reportToday()){
   const byId=new Map(records.map(row=>[row.id,row]));
-  return items.filter(item=>item.bucket==='today'&&(!item.demandId||byId.has(item.demandId)&&!byId.get(item.demandId).archived))
-    .map(item=>({item,row:byId.get(item.demandId)}));
+  const entries=[];
+  for(const item of items){
+    const row=byId.get(item.demandId);
+    if(item.demandId&&(!row||row.archived))continue;
+    const focused=item.focusDate===date&&item.status==='open'&&item.bucket!=='handled';
+    if(focused||item.bucket==='today')entries.push({item,row,focused});
+  }
+  return entries;
 }
-function homeStandupDemandIds(){
-  return [...new Set(homeInboxEntries().slice(0,3).map(({row})=>row?.id).filter(Boolean))];
+function homeStandupDemandIds(entries=homeInboxEntries()){
+  const focused=entries.filter(e=>e.focused);
+  const meeting=focused.length?focused:entries.slice(0,3);
+  return [...new Set(meeting.filter(e=>e.row&&e.row.visibility!=='private').map(e=>e.row.id))];
 }
 function homeInboxAction(item,row,today){
   const assistantAction={label:'查看提醒',attrs:homeReminderLink(item)};
@@ -103,10 +111,12 @@ function homeReminderLink(item){
   return 'data-home-assistant data-nav="工作助理"'+(item.key?' data-home-as-key="'+esc(item.key)+'"':'');
 }
 function homeInboxList(entries,today){
-  return '<ol class="home-inbox-list">'+entries.map(({item,row})=>{
+  return '<ol class="home-inbox-list">'+entries.map(({item,row,focused})=>{
     const action=homeInboxAction(item,row,today);
     const subject=row&&item.key?'<button type="button" class="home-reminder-subject" '+homeReminderLink(item)+' aria-label="'+esc('查看提醒 · '+item.title)+'">'+esc(item.title)+'</button>':'<strong>'+esc(item.title)+'</strong>';
-    const reason=[...new Set([item.when,item.reason].filter(Boolean))].join(' · ');
+    const latest=focused&&item.followups?.at(-1);
+    const timing=focused&&item.reviewAt?'复查 '+assistantTime(item.reviewAt):item.when;
+    const reason=[...new Set([timing,latest?.note||item.reason].filter(Boolean))].join(' · ');
     const context=[item.sourceLabel||(item.kind==='rule'?'自动提醒':'手动提醒'),row&&item.title!==row.title&&!item.title.startsWith(row.title+' · ')?row.title:'',
       item.owner,item.segment?'第 '+item.segment+' 段':'',item.sid?'SID '+[item.controlSid,item.sid].filter(Boolean).join(' / '):'',item.placement].filter(Boolean).join(' · ');
     return '<li><div>'+subject+(reason?'<small class="home-reminder-trigger" title="'+esc(reason)+'">'+esc(reason)+'</small>':'')+
@@ -115,12 +125,15 @@ function homeInboxList(entries,today){
   }).join('')+'</ol>';
 }
 function homeInboxCard(entries,today,owner){
-  const more=entries.length-2;
-  const body=entries.length?homeInboxList(entries.slice(0,2),today):'<p class="home-inbox-empty">当前暂无待处理事项。可在工作助理查看之后到期的提醒。</p>';
-  return '<section class="desk-note home-inbox"><header><h2>今日待处理 <small>'+entries.length+' 项</small></h2>'+
+  const focused=entries.filter(e=>e.focused),others=entries.filter(e=>!e.focused);
+  const visible=focused.length?focused:others,more=visible.length-2;
+  const overflow=(list,label)=>'<details class="home-inbox-more"><summary>'+label+' '+list.length+' 项</summary>'+homeInboxList(list,today)+'</details>';
+  const body=visible.length?homeInboxList(visible.slice(0,2),today):'<p class="home-inbox-empty">当前暂无待处理事项。可在工作助理查看之后到期的提醒。</p>';
+  return '<section class="desk-note home-inbox"><header><h2>'+(focused.length?'今天跟进':'今日待处理')+' <small>'+visible.length+' 项</small></h2>'+
     '<div class="home-follow-actions"><button type="button" data-home-assistant data-nav="工作助理">打开工作助理</button>'+
     '<button type="button" class="home-standup" data-standup-open>日会草稿</button></div></header>'+
-    '<p class="home-inbox-owner">'+(owner?'关注 '+esc(owner):'全部负责人')+'</p>'+body+(more>0?'<details class="home-inbox-more"><summary>其余 '+more+' 项</summary>'+homeInboxList(entries.slice(2),today)+'</details>':'')+'</section>';
+    '<p class="home-inbox-owner">'+(owner?'关注 '+esc(owner):'全部负责人')+'</p>'+body+(more>0?overflow(visible.slice(2),'其余'):'')+
+    (focused.length&&others.length?overflow(others,'其他待处理'):'')+'</section>';
 }
 function homeOpenReminder(key){
   const item=key&&assistantCurrent().find(entry=>entry.key===key);
