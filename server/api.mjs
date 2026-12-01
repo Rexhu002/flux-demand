@@ -65,6 +65,7 @@ function futureObservations(row,today){
       for(const sample of samples||[])if(sample?.date>today)found.push(JSON.stringify([i,source,sample]));
     };
     collect(stage.dailyMeasurements,'daily');
+    for(const daily of stage.sidDaily||[])collect([daily],['sid',daily.sid,daily.placement]);
     for(const group of stage.metricGroups||[])collect(group.days,[group.controlSid,group.sid,group.name]);
   }
   return found;
@@ -175,13 +176,36 @@ function identity(collection,row){
     }
     validateArms(row.experimentArmDraft,true);
     for(const segment of [row,...(row.segmentHistory||[])]){
-      const w=segment?.manualWindow;
-      if(w!=null){
+      const records=segment?.manualObservations??[];
+      if(!Array.isArray(records))invalid('手动观测记录格式无效');
+      const ids=new Set();
+      for(const r of records){
+        if(!r||typeof r.id!=='string'||!/^[a-f0-9-]{36}$/i.test(r.id)||ids.has(r.id)||typeof r.name!=='string'||!r.name.trim()||r.name.length>80||
+           typeof r.savedAt!=='string'||!Number.isFinite(Date.parse(r.savedAt)))invalid('手动观测编号或名称无效');
+        ids.add(r.id);
+        const validList=v=>Array.isArray(v)&&v.every(id=>typeof id==='string'&&id===id.trim()&&id.length>0&&id.length<=240&&!/[,，、]/.test(id));
+        if(!validList(r.controlSids)||!validList(r.treatmentSids)||Boolean(r.controlSids.length)!==Boolean(r.treatmentSids.length)||
+           new Set([...r.controlSids,...r.treatmentSids]).size!==r.controlSids.length+r.treatmentSids.length)invalid('手动观测的对照和实验 SID 无效或重复');
+      }
+      for(const w of [...records,...(segment?.manualWindow!=null?[segment.manualWindow]:[])]){
         const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
         if(![w.baseStart,w.baseEnd,w.abStart,w.abEnd].every(day)||w.baseStart>w.baseEnd||w.baseEnd>=w.abStart||w.abStart>w.abEnd)
           invalid('手动观测的两段日期无效或重叠');
         const number=segment===row?(row.segmentHistory||[]).length+1:segment.number;
         if(number>1&&w.baseStart<(segment.sidStart||segment.start||''))invalid('手动观测不能跨越旧 SID 分段');
+      }
+      if(segment?.sidDaily!=null){
+        if(!Array.isArray(segment.sidDaily))invalid('SID 日明细格式无效');
+        const seen=new Set();
+        for(const d of segment.sidDaily){
+          if(!d||typeof d.sid!=='string'||!d.sid.trim()||d.sid.length>240||typeof d.placement!=='string'||
+             typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||new Date(d.date).toISOString().slice(0,10)!==d.date||
+             !Number.isFinite(Date.parse(d.updatedAt))||['impressions','clicks','spend','deep'].some(k=>!Number.isFinite(d[k])||d[k]<0)||
+             d.assigned!=null&&(!Number.isSafeInteger(d.assigned)||d.assigned<0))invalid('SID 日明细字段无效');
+          const key=JSON.stringify([d.date,d.placement,d.sid]);
+          if(seen.has(key))invalid('SID 日明细重复');
+          seen.add(key);
+        }
       }
       validateArms(segment?.experimentArms);
       validateMetricGroups(segment?.metricGroups,segment?.experimentArms);

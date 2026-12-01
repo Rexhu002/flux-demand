@@ -14,6 +14,12 @@ async function loadHiveDemo(){
       return {date:d.dt,values:['impressions','clicks','spend_yuan','deep'].flatMap(k=>[a[k],d[k]]),traffic:[a.assigned,d.assigned],updatedAt};
     });
   }
+  function sidDaily(arms,start,end){
+    const ids=new Set(arms.map(a=>a.sid));
+    return exp.filter(d=>ids.has(d.sid)&&d.dt>=start&&(!end||d.dt<=end)).map(d=>({
+      sid:d.sid,date:d.dt,placement:d.placement,impressions:d.impressions,clicks:d.clicks,spend:d.spend_yuan,deep:d.deep,assigned:d.assigned,updatedAt
+    }));
+  }
   function stage(old){
     const b=old?'B1':'B2',arms=[{role:'control',name:'基线',sid:'A',strategy:'线上排序'},
       {role:'treatment',name:'策略 B',sid:b,strategy:old?'初版排序':'调整竞价权重'},{role:'treatment',name:'策略 C',sid:'C',strategy:'素材优先'}];
@@ -21,7 +27,7 @@ async function loadHiveDemo(){
     const metricGroups=arms.slice(1).map(arm=>({name:arm.name,sid:arm.sid,controlSid:'A',controlStrategy:arms[0].strategy,change:arm.strategy,
       placement:'周边推荐卡',share:arm.sid==='C'?20:40,controlShare:40,screenshot:'',custom:false,note:'',
       days:groupDaysFromHive(arm.sid,'A',start,old?hive.switchDate:'')}));
-    return {sid:b,start,expStart:start,launchDate:start,experimentId:'HIVE-RANK',state:'实验中',primaryMetric:'消耗',unit:'元',experimentArms:arms,metricGroups,partitionDelays:old?[]:hive.delayed,dailyMeasurements:[]};
+    return {sidDaily:sidDaily(arms,start,old?hive.switchDate:null),sid:b,start,expStart:start,launchDate:start,experimentId:'HIVE-RANK',state:'实验中',primaryMetric:'消耗',unit:'元',experimentArms:arms,metricGroups,partitionDelays:old?[]:hive.delayed,dailyMeasurements:[]};
   }
   const history={...stage(true),number:1,closed:hive.switchDate,switchReason:'策略 B 更换流量组'};
   const row={...base,...stage(false),sidStart:hive.switchDate,id:1001,title:'推荐卡排序 · Hive 联调',source:'模拟 Hive · ads_sid_day',
@@ -38,7 +44,7 @@ async function loadHiveDemo(){
     if(spec.state==='已结束')logs.push({at:updatedAt,text:'状态由「实验中」调整为「已结束」'});
     return {id:spec.id,title:spec.title,owner:spec.owner,rank:spec.id-1000,priority:spec.id===1002?'P0 紧急':'P1 高',cat:'流量策略',
       state:spec.state,created,updated:updatedAt,archived:false,desc:spec.arms.map(a=>a.strategy).join('；'),metric:'消耗',primaryMetric:'消耗',unit:'元',
-      experimentId:spec.experimentId,sid:spec.arms[0].sid,experimentArms:arms,launchDate:spec.launch,expStart:spec.launch,expEnd:spec.expEnd||'',
+      sidDaily:sidDaily(arms,spec.launch,spec.expEnd),experimentId:spec.experimentId,sid:spec.arms[0].sid,experimentArms:arms,launchDate:spec.launch,expStart:spec.launch,expEnd:spec.expEnd||'',
       collected:spec.collected||'',dailyMeasurements:[],metricGroups,logs,source:'模拟 Hive · ads_sid_day'};
   });
   const today=revDay(hive.asOf,1);
@@ -55,7 +61,9 @@ async function loadHiveDemo(){
     const res=await fetch('/api/demo/agent?'+params,{signal,cache:'no-store'});
     if(!res.ok)throw Error('模拟诊断失败');return res.json();
   });
-  return {revision:0,records:{revenue,demands:[row,...portfolio,development],tools:[]}};
+  const demands=[row,...portfolio,development];
+  restoreDemoObservations(demands);
+  return {revision:0,records:{revenue,demands,tools:[]}};
 }
 document.addEventListener('click',event=>{
   if(!event.target.closest('[data-hive-partition]')||!hiveFixture)return;

@@ -1,6 +1,6 @@
 'use strict';
 
-const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions','manualWindow'];
+const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions','manualWindow','manualObservations','sidDaily'];
 let viewingSegment=null;
 function runNumber(row){return (row.segmentHistory||[]).length+1}
 function segmentLabel(s){
@@ -14,7 +14,7 @@ function switchSegment(row,{sid,original,start,reason,arms,guardrail=row.guardra
   sid=sid.trim();original=original.trim();reason=reason.trim();
   if(!sid||(!arms && sid===(row.sid||original)))throw new Error('请输入不同于当前流量组的新 SID。');
   if(hasExistingSegment(row)&&!reason)throw new Error('请填写本次调整实验分组的原因。');
-  const last=[row.sidStart||'',row.collected||'',...(row.dailyMeasurements||[]).map(s=>s.date),...(row.metricGroups||[]).flatMap(g=>g.days.map(d=>d.date))].sort().at(-1);
+  const last=[row.sidStart||'',row.collected||'',...(row.dailyMeasurements||[]).map(s=>s.date),...(row.sidDaily||[]).map(s=>s.date),...(row.metricGroups||[]).flatMap(g=>g.days.map(d=>d.date))].sort().at(-1);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isFinite(Date.parse(start))||revDay(start,0)!==start||start>today||start<last)
     throw new Error('切换日期应在旧段最近观测或回收日当天及以后，且不晚于今天。');
   if(expEnd && expEnd<start)throw new Error('观察结束日早于本次生效日，请调整或清空结束日。');
@@ -24,7 +24,7 @@ function switchSegment(row,{sid,original,start,reason,arms,guardrail=row.guardra
   }
   const previous={...activeSegment(row),sid:row.sid||original,closed:start,closedAt:now,switchReason:reason};
   const history=[...(row.segmentHistory||[]),previous];
-  const next={...row,experimentArms:arms,sid,sidChangeReason:reason,sidStart:start,segmentHistory:history,manualWindow:null,launchDate:'',expStart:start,expEnd,collected:'',control:'',treatment:'',
+  const next={...row,experimentArms:arms,sid,sidChangeReason:reason,sidStart:start,segmentHistory:history,manualWindow:null,manualObservations:[],sidDaily:[],launchDate:'',expStart:start,expEnd,collected:'',control:'',treatment:'',
     guardrail,source:row.source||'',conclusion:'',conclusionChangeReason:'',conclusionChangeAt:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],experimentDecisions:[],updated:now};
   next.logs=[...row.logs,{at:now,text:'切换流量组：'+segmentLabel(previous)+' → '+segmentLabel(activeSegment(next))+'；生效日 '+start+(reason?'；'+reason:'')}];
   return next;
@@ -36,7 +36,7 @@ function checkSegmentEntry(row,entry,fail){
   if(row.sidStart && entry.date<row.sidStart)fail('统计日早于本段生效日期。');
 }
 function hasExistingSegment(row){
-  return !!(row.sid||row.experimentArms?.length||
+  return !!(row.sid||row.experimentArms?.length||row.sidDaily?.length||
     row.metricGroups?.some(g=>g.sid||g.controlSid||g.days?.length||g.revisions?.length)||row.dailyMeasurements?.length||row.dailyRevisions?.length||row.experimentDecisions?.length||
     row.collected||row.control!=null&&row.control!==''||row.treatment!=null&&row.treatment!==''||row.conclusion);
 }
@@ -105,22 +105,46 @@ function readArmFields(form,draft=false){
   for(const role of ['control','treatment'])if(!arms.some(a=>a.role===role))throw Error('请至少保留一个对照组和一个实验组。');
   return arms;
 }
+function segmentOptions(row,selected){
+  return allSegments(row).map(s=>{
+    const main='<option value="'+s.number+'" '+(s.number===selected?'selected':'')+'>'+esc(segmentLabel(s))+(s.closed?' · 历史':' · 当前')+'</option>';
+    const records=manualRecords(s);
+    return main+records.map(r=>{
+      const scope=r.controlSids?.length?' · '+r.controlSids.join('+')+' / '+r.treatmentSids.join('+'):'';
+      return '<option value="manual/'+s.number+'/'+esc(r.id)+'">手动 · '+esc(r.name+scope)+' · '+esc(r.abStart)+' 至 '+esc(r.abEnd)+'</option>';
+    }).join('');
+  }).join('');
+}
+function segmentSelect(row,stage,origin){
+  return '<label>流量组　<select aria-label="查看分析分段及手动观测" data-origin="'+origin+'" data-active-run="'+stage.number+'" data-segment-row="'+row.id+'">'+segmentOptions(row,stage.number)+'</select></label>';
+}
 function segmentControls(row,stage){
-  const stages=allSegments(row);
-  return '<div class="sid-toolbar"><label>流量组　<select aria-label="查看分析分段" data-segment-row="'+row.id+'">'+stages.map(s=>
-    '<option value="'+s.number+'" '+(s.number===stage.number?'selected':'')+'>'+esc(segmentLabel(s))+(s.closed?' · 历史':' · 当前')+'</option>').join('')+'</select></label>'+
+  return '<div class="sid-toolbar">'+segmentSelect(row,stage,'experiment')+
     (stage.closed?'<small>只读快照 · '+esc(stage.closed)+' 切换</small>':'')+
     '<button class="outline" data-export-segments="'+row.id+'">导出分段记录</button></div>';
 }
 function demandSegmentControls(row){
   const current=activeSegment(row);
-  return '<div class="sid-toolbar"><span>当前流量组　'+esc(segmentLabel(current))+'</span>'+
-    (current.start?'<small>生效日 '+esc(current.start)+'</small>':'')+
-    '</div>'+armOverview(current);
+  return '<div class="sid-toolbar">'+segmentSelect(row,current,'demand')+
+    (current.start?'<small>生效日 '+esc(current.start)+'</small>':'')+'</div>'+armOverview(current);
 }
 document.addEventListener('change',e=>{
-  const id=e.target.dataset.segmentRow;
-  if(id){viewingSegment={id:Number(id),number:Number(e.target.value)};renderExperiments();}
+  const select=e.target,id=select.dataset.segmentRow;
+  if(!id)return;
+  const row=rows.find(r=>r.id===Number(id));
+  if(!row)return;
+  const [type,run,record]=select.value.split('/');
+  if(type==='manual'){
+    select.value=select.dataset.activeRun;
+    const stage=allSegments(row).find(s=>s.number===Number(run));
+    if(stage)openManualObservation(row,stage,record);
+    return;
+  }
+  if(select.dataset.origin==='demand'){
+    dialog.close();view.nav='实验数据';selectedExperiment=row.id;experimentScope=scopeForExperimentTarget(row,experimentScope);
+  }
+  viewingSegment={id:row.id,number:Number(type)};
+  render();
 });
 document.addEventListener('click',e=>{
   const add=e.target.closest('[data-add-arm]');
