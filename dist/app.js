@@ -104,6 +104,7 @@ function demandCards(group){
   }).join('');
 }
 function render(){
+  activityNotice();
   const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['工作助理','bell'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['公司与 Agent','sliders']];
   $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,7],['工作环境',7,9]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
@@ -278,8 +279,7 @@ function details(id){
     fact('参与研发',(r.engineers||[]).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+'</dl></section>';
   const brief='<section class="request-brief"><div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p></div>'+
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
-  const history='<details class="request-history"><summary>决策与变更记录 <small>'+r.logs.length+' 条</small></summary><ol class="history notes">'+
-    r.logs.slice().reverse().map(l=>'<li><time>'+displayDate(l.at)+'</time>'+esc(l.text)+'</li>').join('')+'</ol></details>';
+  const history=demandActivityTimeline(r);
   openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+brief+diagnosisDetail(r)+
     '<section class="request-experiment">'+workflowDetail(r)+'</section>'+history+'</div>'+
     '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="primary" id="edit">编辑需求</button></div>');
@@ -383,13 +383,17 @@ document.addEventListener('click',async e=>{
   if(sortButton){view.order=sortButton.dataset.sort;view.page=1;draw();return}
   const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(b.id==='add-engineer'){addEngineer();return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if('toggleDemandStages' in d){demandStagesExpanded=!demandStagesExpanded;$('#metrics').innerHTML=demandCards(overviewRows());$('#metrics [data-toggle-demand-stages]').focus({preventScroll:true});return}
   if(d.nav){
+    const entering=view.nav!==d.nav;
     if('homeRevenue' in d){
       const yesterday=revDay(reportToday(),-1);
       Object.assign(revenueView,{period:'homeTrend' in d?14:1,end:yesterday,baseline:'',adType:'',scene:'',metric:'revenue',panel:'trend',expanded:false});
     }
     const hash=Object.keys(workspaceRoutes).find(key=>workspaceRoutes[key]===d.nav);
     if(hash&&hash!==window.location.hash)history.pushState(null,'',window.location.pathname+window.location.search+hash);
-    view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render()}else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
+    view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render();
+    if(entering&&d.nav==='经营监控')recordUsage('revenue.view');
+    if(entering&&d.nav==='实验数据'&&selectedExperiment)recordUsage('experiment.view',selectedExperiment);
+  }else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
 $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer',expfilter:'experiment'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{timeZone:dailyTimezone,year:'numeric',month:'long',day:'numeric'});startWorkspace();
 
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});

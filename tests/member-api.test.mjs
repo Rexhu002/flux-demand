@@ -62,3 +62,31 @@ test('self-host owner credential survives restart; SSO and hosted identity use t
       'oai-authenticated-user-email':'Owner@Example.Test'}}),settings).owner,true);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('activity follows real company and demand permissions and retries keep one scheduling edit',async()=>{
+  const db=openDatabase(':memory:');
+  const call=(path,actor,body,key)=>workbenchApi(new Request('https://work.test'+path,body?{
+    method:'POST',headers:{'Content-Type':'application/json',...(key?{'Idempotency-Key':key}:{})},body:JSON.stringify(body)}:{}),db,settings,'template',actor);
+  try{
+    const changes=[1,2].map(id=>({c:'demands',k:String(id),v:{id,title:'排期 '+id,cat:'广告体验',priority:'P1 高',state:'开发中',
+      created:'2026-11-01',updated:'2026-11-01',owner:'产品',logs:[]}}));
+    assert.equal((await call('/api/workspace',owner,{revision:0,changes})).status,200);
+    const patch={revision:1,deliveryUpdate:{id:1,planStart:'2026-12-01',planEnd:'2026-12-04'}};
+    for(let i=0;i<2;i++)assert.equal((await call('/api/workspace',dev,patch,'retry-delivery')).status,200);
+    const url='/api/audit?demand=1';
+    const result=await (await call(url,dev)).json();
+    assert.equal(result.events.filter(e=>e.action==='demand.schedule').length,1);
+    assert.equal(result.events[0].actor.label,'dev');
+    assert.equal((await call('/api/audit?demand=2',dev)).status,403);
+    assert.equal((await call(url+'&company=other',dev)).status,403);
+    assert.equal((await call(url,lead)).status,403);
+    assert.equal((await call(url,null)).status,401);
+    assert.equal((await call('/api/usage/summary',dev)).status,403);
+    const event={action:'revenue.view',eventId:crypto.randomUUID()};
+    assert.equal((await call('/api/usage/events',dev,event)).status,403);
+    assert.equal((await call('/api/usage/events',lead,event)).status,201);
+    const summary=await (await call('/api/usage/summary',owner)).json();
+    assert.equal(summary.activeUsers,3);
+    assert.equal(summary.features.find(row=>row.action==='demand.edit').events,2);
+  }finally{db.close();}
+});

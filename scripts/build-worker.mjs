@@ -5,12 +5,14 @@ for(const name of readdirSync('dist').filter(name=>/^[a-z0-9-]+\.(html|js|css|md
   assets['/'+name]=readFileSync('dist/'+name,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
-const modules=['dist/access-policy.js','server/identity.mjs','server/assistant-ai.mjs','server/demo.mjs','server/restore.mjs','server/api.mjs','server/member-access.mjs'];
+const modules=['dist/access-policy.js','server/identity.mjs','server/assistant-ai.mjs','server/demo.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','server/member-access.mjs'];
 const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
-export default {async fetch(request,env){
+export default {async scheduled(event,env){
+  while((await pruneUsage(env.DB)).more){}
+},async fetch(request,env){
   const path=new URL(request.url).pathname;
   if(path.startsWith('/api/demo/'))return demoApi(new URL(request.url),request.method);
-  if(path.startsWith('/api/assistant/')||path==='/api/workspace'||path==='/api/companies')return workbenchApi(request,env.DB,env,assets['/workspace.md'],siteIdentity(request,env));
+  if(isActivityRoute(path)||path.startsWith('/api/assistant/')||path==='/api/workspace'||path==='/api/companies')return workbenchApi(request,env.DB,env,assets['/workspace.md'],siteIdentity(request,env));
   if(request.method!=='GET'&&request.method!=='HEAD')return new Response(null,{status:405});
   if(path==='/download/flowdesk.tar.gz')return new Response(Uint8Array.from(atob(artifact),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="flowdesk.tar.gz"'}});
   const name=path==='/'?'/index.html':path;

@@ -7,11 +7,24 @@ let workspaceState=null, databaseBusy=false;
 function recordKey(collection,row){
   return collection==='revenue'?JSON.stringify([row.date,row.scene]):String(row.id);
 }
+// Keep the last unacknowledged mutation key across an explicit retry.
+let pendingWorkspaceMutation=null;
 async function workspaceRequest(method='GET',body){
+  const payload=body?JSON.stringify(body):undefined;
+  const headers=body?{'Content-Type':'application/json'}:{};
+  let mutation;
+  if(body?.changes||body?.deliveryUpdate){
+    if(pendingWorkspaceMutation?.companyId!==companyId||pendingWorkspaceMutation.payload!==payload){
+      pendingWorkspaceMutation={companyId,payload,id:activityUuid()};
+    }
+    mutation=pendingWorkspaceMutation;
+    headers['Idempotency-Key']=mutation.id;
+  }
   const response=await fetch('/api/workspace'+(companyId==='default'?'':'?company='+encodeURIComponent(companyId)),{method,cache:'no-store',credentials:'same-origin',
-    headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+    headers,body:payload});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
   if(!response.ok||data.error)throw new Error(data.error||'数据库连接失败');
+  if(mutation&&pendingWorkspaceMutation===mutation)pendingWorkspaceMutation=null;
   return data;
 }
 function databaseRecords(collection){return workspaceState.records[collection]||[];}
@@ -73,7 +86,7 @@ async function restoreBackupChanges(revision,changes){
     chunk.push(change);bytes+=size;total+=size;
   }
   chunks.push(chunk);
-  if(!oversizedEnvelope&&total+128<8*1024*1024)return workspaceRequest('POST',{revision,changes});
+  if(!oversizedEnvelope&&total+128<8*1024*1024)return workspaceRequest('POST',{revision,changes,origin:'backup'});
   const digest=async value=>{
     const sha=await crypto.subtle.digest('SHA-256',await new Blob([value]).arrayBuffer());
     return [...new Uint8Array(sha)].map(byte=>byte.toString(16).padStart(2,'0')).join('');

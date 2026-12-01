@@ -12,7 +12,7 @@ function page(clipboard = {}) {
     ClipboardItem:class {constructor(data){this.data=data;}},
     dhead:title=>'<h2>'+title+'</h2>',
     esc:value=>String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')});
-  for (const file of ['china-calendar','workflow','did','segments','experiments','revenue','reports','group-report','standup']) {
+  for (const file of ['activity','china-calendar','workflow','did','segments','experiments','revenue','reports','group-report','standup']) {
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),browser);
   }
   browser.companyProfile = {primary_metric:'cost'};
@@ -102,4 +102,20 @@ test('falls back to text-only clipboard when rich copy is rejected',async () => 
   browser.context=data();
   await run('copyStandupClipboard(standupDraft(context),"整份日会")');
   assert.equal(text,'整份日会');
+});
+
+test('one deliberate open and each actual copy enter analytics; snapshot retries do not double-count',async()=>{
+  const {browser,run,click}=page({async write(){}});
+  browser.getStandupContext=()=>data();
+  browser.openDialog=()=>{};
+  browser.draftActivityKey=()=> 'draft-one';
+  const events=[];browser.recordUsage=(action,key)=>events.push([action,key]);
+  let saves=0;
+  browser.saveStandupSnapshot=async()=>{if(++saves===1)throw Error('offline');};
+  click({target:{closest:()=>({hasAttribute:()=>true})}});
+  browser.button={disabled:false,textContent:''};
+  await run('copyOpenStandup(button)');
+  await run('copyOpenStandup(button)');
+  await run('copyOpenStandup(button)');
+  assert.deepEqual(events,[['standup.open','draft-one'],['standup.copy','draft-one'],['standup.copy','draft-one']]);
 });

@@ -286,6 +286,7 @@ function focusExperimentEvidence(target,panel=document.querySelector('.experimen
 function chooseExperiment(id){
   const row=rows.find(r=>r.id===id);
   if(!row||id===selectedExperiment)return;
+  recordUsage('experiment.view',id);
   selectedExperiment=id;viewingSegment=null;
   document.querySelectorAll('.exp-entry').forEach(button=>{
     if(Number(button.dataset.expSelect)===id)button.setAttribute('aria-current','true');
@@ -365,6 +366,7 @@ document.addEventListener('click',e=>{
     viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;
     if(b.dataset.sid)experimentAnalysisMethod='ordinary';
     render();
+    if(target)recordUsage('experiment.view',target.id);
     if(!b.dataset.sid||!focusExperimentEvidence(b.dataset)){
       $('#experiment-title')?.focus();
       if(b.dataset.sid)toast('该阶段未找到对应的 SID 分组和版位');

@@ -102,7 +102,7 @@ function experimentSettings(row,recovery=false){
     return flowField(row,key,type);
   }).join('');
   openDialog(dhead('实验设置与回收备注',row.title)+'<form id="experiment-settings" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+
-    '</div><label class="field">记录本次决策<select name="experimentOutcome"><option value="">仅保存设置</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label><label class="field">决策理由<input name="decisionReason" maxlength="500" placeholder="记录决策时填写"></label><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
+    '</div><label class="field">记录本次决策<select name="experimentOutcome"><option value="">仅保存设置</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label><label class="field">变更理由<input name="decisionReason" maxlength="500" placeholder="修改结论或记录决策时填写"></label><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
 }
 document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-experiment-settings]');
@@ -122,6 +122,7 @@ document.addEventListener('submit',async event=>{
   if(issue){error.textContent=issue;return;}
   const changed=experimentKeys.filter(k=>values[k]!==String(row[k]??''));
   const outcome=String(fd.get('experimentOutcome')||''),reason=String(fd.get('decisionReason')||'').trim();
+  if(changed.includes('conclusion')&&!reason){error.textContent='请填写修改回收结论的理由。';return;}
   if(outcome&&!reason){error.textContent='请填写本次决策的理由。';return;}
   if(form.hasAttribute('data-recovery')){
     if(!outcome&&reason){error.textContent='请选择与理由对应的决策。';return;}
@@ -130,6 +131,7 @@ document.addEventListener('submit',async event=>{
   }
   if(!changed.length&&!outcome){dialog.close();return;}
   const now=new Date().toISOString(),next={...row,...values,updated:now,logs:[...row.logs,{at:now,text:[changed.length?'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、'):'',outcome&&'记录决策：'+outcome].filter(Boolean).join(' · ')}]};
+  if(changed.includes('conclusion')){next.conclusionChangeReason=reason;next.conclusionChangeAt=now;}
   if(outcome)next.experimentDecisions=[...(row.experimentDecisions||[]),decisionSnapshot(next,outcome,reason,now)];
   if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();toast([outcome&&'已记录'+outcome,changed.includes('collected')&&values.collected&&'已登记实际回收日期'].filter(Boolean).join(' · ')||'实验设置已保存');}
 });

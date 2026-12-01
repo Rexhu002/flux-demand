@@ -44,7 +44,7 @@ function showCompanyProfile(){
   history.replaceState(null,'',window.location.pathname+window.location.search+'#company');
   render();
 }
-const settingsSections=[['rules','分析规则'],['data','数据表与字段'],['agent','Agent 接入'],['access','成员与权限']];
+const settingsSections=[['rules','分析规则'],['data','数据表与字段'],['agent','Agent 接入'],['access','成员与权限'],['usage','使用情况']];
 function companySectionForHash(hash){
   if(hash==='#company')return 'rules';
   return settingsSections.find(([key])=>hash==='#company/'+key)?.[0]||null;
@@ -59,7 +59,9 @@ function settingsRow(label,name,control,hint=''){
 }
 function renderCompanyPage(force=false){
   const host=$('#company-space');
-  const target=companySectionForHash(window.location?.hash)||settingsSection;
+  const requested=companySectionForHash(window.location?.hash)||settingsSection;
+  const canSeeUsage=activityAllowed('summary')||demoMode;
+  const target=requested==='usage'&&!canSeeUsage?'rules':requested;
   const existing=host.querySelector?.('#company-settings');
   if(!force && existing?.dataset?.company===companyId){
     if(target!==settingsSection)selectSettingsSection(existing,target);
@@ -69,7 +71,7 @@ function renderCompanyPage(force=false){
   const p=savedSettings(companyProfile),record=companies.find(c=>c.id===companyId);
   const input=(name,attrs='')=>'<input id="setting-'+name+'" name="'+name+'" value="'+esc(p[name])+'" '+attrs+'>';
   const options=groupMetrics.map(([label,key])=>'<option value="'+key+'" '+(key===p.primary_metric?'selected':'')+'>'+esc(label)+'</option>').join('');
-  const tabs=settingsSections.map(([key,label])=>'<button type="button" data-settings-section="'+key+'" aria-controls="settings-'+key+'" aria-pressed="'+(settingsSection===key)+'">'+label+'</button>').join('');
+  const tabs=settingsSections.filter(([key])=>key!=='usage'||canSeeUsage).map(([key,label])=>'<button type="button" data-settings-section="'+key+'" aria-controls="settings-'+key+'" aria-pressed="'+(settingsSection===key)+'">'+label+'</button>').join('');
   const panel=(key,html)=>'<section id="settings-'+key+'" class="settings-pane" aria-label="'+settingsSections.find(s=>s[0]===key)[1]+'" '+(settingsSection===key?'':'hidden')+'>'+html+'</section>';
   const ruleFields=settingsRow('公司名称','company',input('company','required maxlength="100"'))+
     settingsRow('实验主指标','primary_metric','<select id="setting-primary_metric" name="primary_metric">'+options+'</select>','用于首页需求表现和实验分析。')+
@@ -81,14 +83,16 @@ function renderCompanyPage(force=false){
     '<div class="settings-links"><button type="button" class="outline" data-company-prompt>复制给个人 AI</button><button type="button" class="outline" data-company-export>导出公司说明</button>'+
     (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制内容包含公司说明和昨日实验数据。</p><div class="settings-assistant"><div><strong>工作助理模型</strong><p class="settings-help">管理员连接公司 One API 后，可在工作助理选择模型，生成待办摘要。</p></div><button type="button" class="outline" data-nav="工作助理">打开工作助理</button></div>';
   host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
-    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('data',dataFields)+panel('agent',agentFields)+panel('access',renderAccessPreview())+
-    '<footer class="settings-actions" '+(settingsSection==='access'?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
+    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('data',dataFields)+panel('agent',agentFields)+panel('access',renderAccessPreview())+(canSeeUsage?panel('usage',activityUsagePane()):'')+
+    '<footer class="settings-actions" '+(['access','usage'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
+  if(settingsSection==='usage')loadUsage(host.querySelector('#settings-usage'));
 }
 function selectSettingsSection(form,key){
   settingsSection=key;
-  form.querySelector('.settings-actions').hidden=key==='access';
+  form.querySelector('.settings-actions').hidden=['access','usage'].includes(key);
   for(const panel of form.querySelectorAll('.settings-pane'))panel.hidden=panel.id!=='settings-'+key;
   for(const btn of form.querySelectorAll('[data-settings-section]'))btn.setAttribute('aria-pressed',String(btn.dataset.settingsSection===key));
+  if(key==='usage')loadUsage(form.querySelector('#settings-usage'));
 }
 function settingsDirty(form){
   const original=savedSettings(companyProfile);

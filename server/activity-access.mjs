@@ -1,0 +1,19 @@
+import {readAudit} from './audit.mjs';
+
+export function isActivityRoute(path){
+  return ['/api/audit','/api/usage/events','/api/usage/summary'].includes(path);
+}
+export async function auditResponse(request,db,companyId,{restricted=false,canRead}={}){
+  if(request.method!=='GET')return Response.json({error:'仅支持读取操作记录'},{status:405});
+  const params=new URL(request.url).searchParams;
+  const demand=Number(params.get('demand')),before=params.has('before')?Number(params.get('before')):undefined;
+  if(!Number.isSafeInteger(demand)||demand<1||before!==undefined&&(!Number.isSafeInteger(before)||before<1))
+    return Response.json({error:'无效的需求或分页编号'},{status:400});
+  if(restricted&&!(await canRead(demand)))return Response.json({error:'无权查看此需求'},{status:403});
+  return Response.json(await readAudit(db,companyId,demand,{restricted,before}),{headers:{'Cache-Control':'no-store'}});
+}
+export async function withActivityAccess(response,permissions){
+  if(!response.ok)return response;
+  const snapshot=await response.json();
+  return Response.json({...snapshot,access:{...snapshot.access,...permissions}},{headers:response.headers});
+}

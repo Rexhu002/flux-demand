@@ -132,7 +132,9 @@ function standupBody(draft, rich = false) {
 function showStandup() {
   const context = getStandupContext();
   const draft = standupDraft(context);
-  openStandup = {context,draft};
+  const usageKey = draftActivityKey(draft);
+  openStandup = {context,draft,usageKey};
+  if (usageKey) recordUsage('standup.open',usageKey);
   openDialog(dhead('日会草稿')+'<div class="dbody standup-body"><header><strong>'+esc(context.date)+'</strong><span>'+draft.items.length+' 项需求</span></header><p class="standup-scope">'+esc(draft.scope)+'</p>'+
     (standupBody(draft) || '<p class="standup-empty">当前没有需要汇报的变动或今日待办。</p>')+'</div><div class="actions standup-actions"><button type="button" class="outline" data-standup-history>日会历史</button><span aria-live="polite" role="status" data-standup-status></span>'+
     (draft.items.length ? '<button type="button" class="primary" data-standup-copy>复制整份草稿</button>' : '<button type="button" class="primary" data-close>完成</button>')+'</div>');
@@ -185,11 +187,16 @@ async function copyOpenStandup(button) {
       return;
     }
   }
+  if (current.usageKey && !current.copyReported) {
+    current.copyReported = true;
+    recordUsage('standup.copy',current.usageKey);
+  }
   try {
     await saveStandupSnapshot(current.context,markdown);
     feedback.textContent = '已复制，已保存到日会历史。';
     button.textContent = '再次复制';
     current.copied = false;
+    current.copyReported = false;
   } catch {
     feedback.textContent = '已复制，日会历史保存失败。';
     button.textContent = '重试保存';

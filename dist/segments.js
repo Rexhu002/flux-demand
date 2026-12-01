@@ -1,6 +1,6 @@
 'use strict';
 
-const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions'];
+const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions'];
 let viewingSegment=null;
 function runNumber(row){return (row.segmentHistory||[]).length+1}
 function segmentLabel(s){
@@ -13,17 +13,18 @@ function allSegments(row){return [...(row.segmentHistory||[]),activeSegment(row)
 function switchSegment(row,{sid,original,start,reason,arms},now=new Date().toISOString(),today=reportToday()){
   sid=sid.trim();original=original.trim();reason=reason.trim();
   if(!sid||(!arms && sid===(row.sid||original)))throw new Error('请输入不同于当前流量组的新 SID。');
+  if(hasExistingSegment(row)&&!reason)throw new Error('请填写本次调整实验分组的原因。');
   const last=[row.sidStart||'',row.collected||'',...(row.dailyMeasurements||[]).map(s=>s.date),...(row.metricGroups||[]).flatMap(g=>g.days.map(d=>d.date))].sort().at(-1);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isFinite(Date.parse(start))||revDay(start,0)!==start||start>today||start<last)
     throw new Error('切换日期应在旧段最近观测或回收日当天及以后，且不晚于今天。');
   if(arms && !hasExistingSegment(row)){
-    return {...row,sid,sidStart:start,expStart:start,experimentArms:arms,updated:now,
+    return {...row,sid,sidChangeReason:reason,sidStart:start,expStart:start,experimentArms:arms,updated:now,
       logs:[...row.logs,{at:now,text:'设置实验分组：'+arms.map(a=>a.name+' ('+a.sid+')').join(' / ')+'；生效日 '+start+(reason?'；'+reason:'')}]};
   }
   const previous={...activeSegment(row),sid:row.sid||original,closed:start,closedAt:now,switchReason:reason};
   const history=[...(row.segmentHistory||[]),previous];
-  const next={...row,experimentArms:arms,sid,sidStart:start,segmentHistory:history,launchDate:'',expStart:start,expEnd:'',collected:'',control:'',treatment:'',
-    guardrail:'',source:'',conclusion:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],experimentDecisions:[],updated:now};
+  const next={...row,experimentArms:arms,sid,sidChangeReason:reason,sidStart:start,segmentHistory:history,launchDate:'',expStart:start,expEnd:'',collected:'',control:'',treatment:'',
+    guardrail:'',source:'',conclusion:'',conclusionChangeReason:'',conclusionChangeAt:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],experimentDecisions:[],updated:now};
   next.logs=[...row.logs,{at:now,text:'切换流量组：'+segmentLabel(previous)+' → '+segmentLabel(activeSegment(next))+'；生效日 '+start+(reason?'；'+reason:'')}];
   return next;
 }
@@ -75,7 +76,7 @@ function segmentForm(row){
   openDialog(dhead('调整实验分组',row.title)+'<form id="sid-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody">'+
     '<p class="exp-note">'+(existing?'当前为'+esc(segmentLabel(activeSegment(row)))+'。保存调整后，当前分组和观测数据将封存，新段从下一个完整自然日开始统计。':'分别填写对照组和实验组的流量与策略。生效当天只保留原始数据。')+'</p>'+
     section('control')+section('treatment')+'<div class="formgrid"><label class="field">生效日期（北京时间）<input name="start" type="date" required value="'+reportToday()+'"></label>'+
-    '<label class="field">调整原因（可选）<input name="reason" maxlength="120"></label></div><p role="alert" class="exp-error"></p></div>'+
+    '<label class="field">调整原因'+(existing?'':'（可选）')+'<input name="reason" maxlength="120"'+(existing?' required':'')+'></label></div><p role="alert" class="exp-error"></p></div>'+
     '<div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(existing?'封存并开始新段':'保存分组')+'</button></div></form>');
 }
 function readArmFields(form){

@@ -1,3 +1,5 @@
+import {isActivityRoute} from './activity-access.mjs';
+import {pruneUsage} from './usage.mjs';
 import {workbenchApi} from './member-access.mjs';
 import {localAuthenticator} from './local-auth.mjs';
 import {demoApi} from './demo.mjs';
@@ -27,7 +29,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
     const assistantRoute=path.startsWith('/api/assistant/');
-    if(assistantRoute||path==='/api/workspace'||path==='/api/companies'){
+    if(assistantRoute||isActivityRoute(path)||path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
@@ -51,5 +53,16 @@ const server=http.createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':types[asset.split('.').pop()]+'; charset=utf-8'});res.end(content);
   }catch(error){res.writeHead(error.code==='ENOENT'?404:500);res.end();}
 });
+let maintenanceRunning=false;
+async function maintainUsage(){
+  if(maintenanceRunning)return;
+  maintenanceRunning=true;
+  try{while((await pruneUsage(db)).more)await new Promise(resolve=>setImmediate(resolve));}
+  catch(error){console.error('Usage retention maintenance failed',error.name);}
+  finally{maintenanceRunning=false;}
+}
+const maintenanceTimer=setInterval(maintainUsage,86400000);
+maintenanceTimer.unref();
+void maintainUsage();
 server.listen(port,host,()=>console.log('Flowdesk listening on '+host+':'+server.address().port));
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>{db.close();process.exit(0);}));

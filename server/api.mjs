@@ -1,4 +1,5 @@
 import {restoreBackup} from './restore.mjs';
+import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
 const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems'];
 const bodyLimit=8*1024*1024;
@@ -186,7 +187,7 @@ async function appendReportSnapshot(db,company,record){
       ['kind','start','end'].some(key=>saved.comparison?.[key]!==record.comparison?.[key]))invalid('历史版本编号冲突，原始版本已保留',409);
   return reply({added:false,record:saved});
 }
-async function commitWorkspace(request,db,company){
+async function commitWorkspace(request,db,company,actor){
   if(!request.headers.get('content-type')?.startsWith('application/json'))return reply({error:'需要 JSON 请求'},415);
   if(request.headers.get('sec-fetch-site')==='cross-site')return reply({error:'只能从工作台提交修改'},403);
   const raw=await request.text();
@@ -195,13 +196,17 @@ async function commitWorkspace(request,db,company){
   try{patch=JSON.parse(raw);}catch{invalid('无效的 JSON');}
   if(patch&&Object.hasOwn(patch,'restore')){
     if(Object.keys(patch).length!==1)invalid('请单独提交备份恢复');
-    return reply(await restoreBackup(db,company,patch.restore,identity,collections));
+    return reply(await restoreBackup(db,company,patch.restore,identity,collections,actor));
   }
   if(patch&&Object.hasOwn(patch,'appendReport')){
     if(Object.keys(patch).length!==1)invalid('请单独提交报告快照');
     return appendReportSnapshot(db,company,patch.appendReport);
   }
   if(!patch||!Number.isSafeInteger(patch.revision)||patch.revision<0||!Array.isArray(patch.changes)||!patch.changes.length)invalid('缺少版本或变更记录');
+  const requestId=request.headers.get('Idempotency-Key')??patch.requestId;
+  const replay=await auditRequestKey(db,company,actor,requestId,raw);
+  const prior=await replay?.lookup();
+  if(prior!=null)return reply({revision:prior});
   const token=crypto.randomUUID(), seen=new Set();
   const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?').bind(token,company,patch.revision)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
     db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?').bind(token,patch.revision)];
@@ -259,6 +264,17 @@ async function commitWorkspace(request,db,company){
     chunk.push(change);bytes+=size+1;
   }
   flush();
+  // Read old values only after verifying their revision. CAS in the batch
+  // protects this read against any later concurrent modification.
+  const head=company?await db.prepare('SELECT revision FROM company_profiles WHERE id=?').bind(company).all():
+    await db.prepare('SELECT COALESCE((SELECT revision FROM workspace_head WHERE id=1),0) AS revision').all();
+  if(head.results[0]?.revision!==patch.revision){
+    const committed=await replay?.lookup();
+    return committed!=null?reply({revision:committed}):reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
+  }
+  const guard=auditWriteGuard(company,token);
+  batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,requestId||token,guard,patch.origin==='backup'));
+  if(replay)batch.push(replay.receipt(patch.revision+1,guard));
   let result;
   try{result=await db.batch(batch);}
   catch(error){
@@ -266,7 +282,10 @@ async function commitWorkspace(request,db,company){
       invalid('历史版本已存在，原始版本已保留',409);
     throw error;
   }
-  if(result[casIndex].meta.changes!==1)return reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
+  if(result[casIndex].meta.changes!==1){
+    const concurrencyReplay=await replay?.lookup();
+    return concurrencyReplay!=null?reply({revision:concurrencyReplay}):reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
+  }
   return reply({revision:patch.revision+1});
 }
 async function companyDirectory(request,db,url,template){
@@ -304,13 +323,13 @@ async function companyDirectory(request,db,url,template){
   if(!saved.meta.changes)invalid('公司配置已更新，请刷新后重试',409);
   return reply({id,name:fields.company,markdown,version:version+1});
 }
-export async function workspaceApi(request,db,template=''){
+export async function workspaceApi(request,db,template='',actor=null){
   try{
     const url=new URL(request.url);
     if(url.pathname==='/api/companies')return await companyDirectory(request,db,url,template);
     const company=url.searchParams.get('company');
     if(request.method==='GET')return await getWorkspace(db,company==='default'?null:company);
-    if(request.method==='POST')return await commitWorkspace(request,db,company==='default'?null:company);
+    if(request.method==='POST')return await commitWorkspace(request,db,company==='default'?null:company,actor);
     return reply({error:'不支持该操作'},405);
   }catch(error){
     if(!error.status)console.error('Workspace database operation failed',error.name);

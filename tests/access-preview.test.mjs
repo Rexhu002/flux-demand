@@ -84,7 +84,8 @@ for (const [label,query] of [['self-hosted',''],['public demo','?demo=hive']]) {
     assert.match(html, /data-settings-section="access"[^>]*aria-pressed="true"/);
     assert.match(html, /设计预览/);
     assert.match(html, /<footer class="settings-actions" hidden>/);
-    const fragment=html.split('data-access-preview')[1].split('<footer')[0];
+    const fragment=page.eval('renderAccessPreview()');
+    assert.ok(html.includes(fragment),'the settings page must contain the full permission preview');
     assert.ok(!/<(?:button|input)\b|<select\b[^>]*\bname=/.test(fragment),'the preview must not add submit buttons or named fields to company settings');
     for(const [field,expected] of [['role',roles],['scenario',scopes]]){
       const choices=fragment.match(new RegExp('<select data-access-'+field+'>([\\s\\S]*?)</select>'))[1];

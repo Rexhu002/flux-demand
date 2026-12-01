@@ -1,6 +1,6 @@
 'use strict';
 
-function memberDemandTable(demands,editable){
+function memberDemandTable(demands,editable,canReadAudit){
   if(!demands.length)return '<p class="member-empty">当前空间没有可查看的需求。</p>';
   const rows=demands.map(row=>{
     const link=safeHttpUrl(row.prdUrl);
@@ -10,7 +10,7 @@ function memberDemandTable(demands,editable){
       '<label>研发结束<input name="planEnd" type="date" value="'+esc(row.planEnd)+'"></label>'+
       '<button class="primary" type="submit">保存排期</button></form></details>':'';
     return '<tr data-member-demand="'+esc(row.id)+'"><th scope="row"><small>AD-'+esc(row.id)+'</small><strong>'+esc(row.title)+'</strong>'+
-      (link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看 PRD</a>':'')+'</th>'+
+      (link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看 PRD</a>':'')+(canReadAudit?'<button type="button" class="outline" data-member-audit="'+esc(row.id)+'">操作记录</button>':'')+'</th>'+
       '<td>'+esc(row.state)+'</td><td>'+esc(schedule)+edit+'</td></tr>';
   });
   return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>研发排期</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
@@ -34,14 +34,19 @@ function renderMemberWorkspace(state,notice=''){
     access.companies.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===access.companyId?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>':'';
   const demands=records.demands||[],revenue=memberRevenueTable(records.revenue||[]);
   const demandSection=demands.length||access.canEditDelivery?'<section class="pool member-panel"><h2>我的需求</h2>'+
-    memberDemandTable(demands,access.canEditDelivery)+'</section>':'';
+    memberDemandTable(demands,access.canEditDelivery,access.activity?.audit)+'</section>':'';
   host.innerHTML='<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
     '<div class="member-actions">'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
     '<p id="member-status" role="status" aria-live="polite">'+esc(notice)+'</p>'+demandSection+revenue+
+    (access.activity?.usage?'<p class="member-empty">工作台记录需求变更和功能使用次数。</p>':'')+
     (!demandSection&&!revenue?'<section class="pool member-panel"><p class="member-empty">当前空间暂无可查看的记录。</p></section>':'');
   document.getElementById('app').hidden=true;
   document.getElementById('db-loading').hidden=true;
   host.hidden=false;
+  if(revenue&&access.activity?.usage&&host.dataset.revenueCompany!==access.companyId){
+    host.dataset.revenueCompany=access.companyId;
+    void recordUsage('revenue.view');
+  }
   const status=host.querySelector('#member-status'),refresh=host.querySelector('[data-member-refresh]');
   const setBusy=busy=>{
     host.setAttribute('aria-busy',String(busy));

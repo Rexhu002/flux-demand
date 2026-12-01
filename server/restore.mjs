@@ -1,3 +1,4 @@
+import {restoreAuditStatement} from './audit.mjs';
 // Uploaded parts are invisible to workspace reads. The final D1/SQLite batch
 // claims the expected revision and inserts every staged record in one transaction.
 const restoreTTL=24*60*60*1000;
@@ -43,7 +44,7 @@ async function stageRestore(db,scope,op,job,now,identify,collections){
   }
   return {part:op.index};
 }
-async function finishRestore(db,company,scope,id,job,now){
+async function finishRestore(db,company,scope,id,job,now,actor){
   const ready=company?'EXISTS (SELECT 1 FROM company_profiles WHERE id=? AND revision=?)':
     'EXISTS (SELECT 1 FROM workspace_head WHERE id=1 AND revision=?)';
   const args=company?[company,job.revision]:[job.revision];
@@ -67,6 +68,7 @@ async function finishRestore(db,company,scope,id,job,now){
   batch.push(
     db.prepare(`UPDATE backup_restore_jobs SET state='applying' WHERE scope=? AND id=? AND state='open' AND expires_at>?
       AND parts=(SELECT COUNT(*) FROM backup_restore_parts WHERE scope=? AND id=?) AND ${ready}`).bind(scope,id,now,scope,id,...args),
+    restoreAuditStatement(db,{scope,id,applying,target,company,actor}),
     insert,
     company?db.prepare(`UPDATE company_profiles SET revision=revision+1, token=? WHERE id=? AND ${applying}`).bind(id,company,scope,id):
       db.prepare(`UPDATE workspace_head SET revision=revision+1, token=? WHERE id=1 AND ${applying}`).bind(id,scope,id),
@@ -83,7 +85,7 @@ async function finishRestore(db,company,scope,id,job,now){
     restoreError('备份分包未传齐、已过期或工作区已更新。请刷新后重新导入。',409);
   return {complete:true,revision:job.revision+1};
 }
-export async function restoreBackup(db,company,op,identify,collections){
+export async function restoreBackup(db,company,op,identify,collections,actor){
   if(!op||typeof op.id!=='string'||!/^[a-f0-9]{64}$/.test(op.id))restoreError('备份恢复编号无效');
   const now=Date.now(),scope=company||'default';
   if(op.action==='begin')return beginRestore(db,company,scope,op,now);
@@ -91,5 +93,5 @@ export async function restoreBackup(db,company,op,identify,collections){
   if(!job||job.expires_at<=now)restoreError('备份恢复任务不存在或已过期，请重新导入',404);
   if(!['part','commit'].includes(op.action))restoreError('未知备份恢复操作');
   if(job.state==='complete')return {complete:true,revision:job.revision+1};
-  return op.action==='part'?stageRestore(db,scope,op,job,now,identify,collections):finishRestore(db,company,scope,op.id,job,now);
+  return op.action==='part'?stageRestore(db,scope,op,job,now,identify,collections):finishRestore(db,company,scope,op.id,job,now,actor);
 }

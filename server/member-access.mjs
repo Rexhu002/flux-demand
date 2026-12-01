@@ -1,4 +1,6 @@
 import '../dist/access-policy.js';
+import {usageApi} from './usage.mjs';
+import {auditResponse,isActivityRoute,withActivityAccess} from './activity-access.mjs';
 import {resolveCompanyActor} from './identity.mjs';
 import {workspaceApi} from './api.mjs';
 import {assistantAiApi} from './assistant-ai.mjs';
@@ -75,14 +77,14 @@ async function memberRead(request,db,actor,entries,companies){
     if(memberMay(actor,resource,'revenue.summary.read'))totals.set(row.date,(totals.get(row.date)||0)+row.revenue);
   }
   const revenue=[...totals].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue}));
-  return memberReply({schemaVersion:1,revision,access:{restricted:true,companyId,companies,canEditDelivery:demands.some(d=>d.canEditDelivery)},
+  return memberReply({schemaVersion:1,revision,access:{restricted:true,companyId,companies,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
     records:{demands,revenue,tools:[],reportHistory:[],boardViews:[],assistantItems:[]}});
 }
 function validDeliveryDate(value){
   return value===''||typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
     Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 }
-async function memberWrite(request,db,actor,entries){
+async function memberWrite(request,db,actor,entries,verified){
   if(request.headers.get('sec-fetch-site')==='cross-site')refuse();
   if(!request.headers.get('content-type')?.startsWith('application/json'))throw accessError(415,'请提交 JSON');
   let body;
@@ -104,15 +106,28 @@ async function memberWrite(request,db,actor,entries){
   const record={...row,planStart:edit.planStart,planEnd:edit.planEnd,updated,
     logs:[...row.logs,{at:updated,actor:actor.principal.id,text:'更新研发排期：'+(edit.planStart||'待定')+' 至 '+(edit.planEnd||'待定')}]};
   const patch={revision:body.revision,changes:[{c:'demands',k:String(row.id),v:record}]};
-  return workspaceApi(new Request(request.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)}),db);
+  const headers=new Headers({'Content-Type':'application/json'});
+  const key=request.headers.get('Idempotency-Key');
+  if(key)headers.set('Idempotency-Key',key);
+  return workspaceApi(new Request(request.url,{method:'POST',headers,body:JSON.stringify(patch)}),db,'',
+    {...verified,requestFingerprint:JSON.stringify([body.revision,edit.id,edit.planStart,edit.planEnd])});
 }
 
 export async function workbenchApi(request,db,env,template,verified){
   try{
     if(!verified?.subject)throw accessError(401,'请先使用授权账号登录');
     const url=new URL(request.url);
+    const companyId=url.searchParams.get('company')||'default';
     if(verified.owner){
-      return url.pathname.startsWith('/api/assistant/')?assistantAiApi(request,env):workspaceApi(request,db,template);
+      if(isActivityRoute(url.pathname)){
+        if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();
+        if(url.pathname==='/api/audit')return await auditResponse(request,db,companyId);
+        return await usageApi(request,db,companyId,verified);
+      }
+      if(url.pathname.startsWith('/api/assistant/'))return await assistantAiApi(request,env);
+      const result=await workspaceApi(request,db,template,verified);
+      return url.pathname==='/api/workspace'&&request.method==='GET'?
+        withActivityAccess(result,{activity:{audit:true,usage:true,summary:true}}):result;
     }
     const entries=memberEntries(env,verified.subject);
     if(!entries.length)refuse();
@@ -121,11 +136,29 @@ export async function workbenchApi(request,db,env,template,verified){
       if(request.method!=='GET'||url.searchParams.has('md'))refuse();
       return memberReply({restricted:true,companies:companies.map(c=>({...c,markdown:template,version:0}))});
     }
-    if(url.pathname!=='/api/workspace')refuse();
-    const companyId=url.searchParams.get('company')||'default';
+    if(url.pathname!=='/api/workspace'&&!isActivityRoute(url.pathname))refuse();
     const actor=await companyActor(request,verified,companyId,entries);
+    const profile=entries.find(e=>e.companyId===companyId&&typeof e.displayName==='string'&&e.displayName.trim());
+    const identity=profile?{...verified,label:profile.displayName.trim().slice(0,80)}:verified;
+    if(url.pathname==='/api/audit'){
+      const canRead=async id=>{
+        const scoped=companyId!=='default';
+        const q=scoped?db.prepare("SELECT payload FROM company_records WHERE company_id=? AND collection='demands' AND record_id=?").bind(companyId,String(id)):
+          db.prepare("SELECT payload FROM workspace_records WHERE collection='demands' AND record_id=?").bind(String(id));
+        const {results}=await q.all();
+        if(!results.length)return false;
+        const row=JSON.parse(results[0].payload);
+        return !row.archived&&memberMay(actor,demandResource(actor,row,entries),'demand.read');
+      };
+      return await auditResponse(request,db,companyId,{restricted:true,canRead});
+    }
+    if(url.pathname==='/api/usage/events'&&request.method==='POST'){
+      if(!entries.some(e=>e.companyId===companyId&&e.role==='executive'&&e.workstreams?.length))refuse();
+      return await usageApi(request,db,companyId,{...identity,allowedUsageActions:['revenue.view']});
+    }
+    if(url.pathname!=='/api/workspace')refuse();
     if(request.method==='GET')return await memberRead(request,db,actor,entries,companies);
-    if(request.method==='POST')return await memberWrite(request,db,actor,entries);
+    if(request.method==='POST')return await memberWrite(request,db,actor,entries,identity);
     throw accessError(405,'请求方法无效');
   }catch(error){return memberReply({error:error.status?error.message:'成员授权配置暂时不可用'},error.status||503);}
 }
