@@ -153,6 +153,13 @@ async function writeCollections(updates,{restore=false}={}){
     const result=restore&&!browserReportStorage()?await restoreBackupChanges(workspaceState.revision,changes):
       await workspaceRequest('POST',{revision:workspaceState.revision,changes});
     workspaceState.revision=result.revision;
+    const privacy=workspaceState.access?.demandPrivacy;
+    if(privacy?.enabled&&updates.demands){
+      const before=new Set(databaseRecords('demands').map(r=>r.id));
+      const added=updates.demands.filter(r=>!before.has(r.id)).map(r=>r.id);
+      privacy.editableIds=[...new Set([...privacy.editableIds,...added])];
+      for(const id of added)privacy.nextId=Math.max(privacy.nextId,id+1);
+    }
     if(updates.reportHistory){
       const merged=new Map(databaseRecords('reportHistory').map(r=>[r.id,r]));
       for(const record of updates.reportHistory)if(!merged.has(record.id))merged.set(record.id,record);

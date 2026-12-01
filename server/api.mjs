@@ -1,3 +1,4 @@
+import {privateAccessPlan,privacyStatements,projectVisibleRecords} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
@@ -81,6 +82,7 @@ function identity(collection,row){
     if(typeof row.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(row.id)||!Number.isFinite(Date.parse(row.savedAt)))invalid('保存记录的编号或时间无效');
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     if(collection==='reportHistory'){
+      if(row.demandIds!==undefined&&(!Array.isArray(row.demandIds)||row.demandIds.some(id=>!Number.isSafeInteger(id)||id<1)))invalid('报告关联需求无效');
       if(!['day','week','standup'].includes(row.mode)||!day(row.start)||!day(row.end)||row.end<row.start||!['全部','实验中','已结束'].includes(row.scope)||typeof row.markdown!=='string'||!row.markdown.trim())invalid('历史报告内容或周期无效');
       if(row.mode==='standup'){
         const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
@@ -106,6 +108,7 @@ function identity(collection,row){
     return row.id;
   }
   if(collection==='demands'){
+    if(row.visibility!==undefined&&!['workspace','private'].includes(row.visibility))invalid('无效的可见范围');
     if(row.prdUrl!=null && row.prdUrl!==''){
       if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');
       let url;
@@ -167,15 +170,16 @@ function identity(collection,row){
   }
   return JSON.stringify([row.date,row.scene]);
 }
-async function getWorkspace(db,company){
-  const {results}=company?await db.prepare(`SELECT c.revision,r.collection,r.payload FROM company_profiles c
-    LEFT JOIN company_records r ON r.company_id=c.id WHERE c.id=? ORDER BY r.collection,r.record_id`).bind(company).all():await db.prepare(`SELECT COALESCE(h.revision,0) AS revision,r.collection,r.payload
-    FROM (SELECT 1 AS id) s LEFT JOIN workspace_head h ON s.id=h.id
-    LEFT JOIN workspace_records r ON 1=1 ORDER BY r.collection,r.record_id`).all();
-  if(!results.length)invalid('公司空间不存在',404);
-  const records=Object.fromEntries(collections.map(c=>[c,[]]));
-  for(const row of results) if(row.collection)records[row.collection].push(JSON.parse(row.payload));
-  return reply({schemaVersion:1,revision:results[0].revision,records});
+async function getWorkspace(db,company,actor){
+  const query=company?`SELECT c.revision,r.collection,r.payload FROM company_profiles c
+    LEFT JOIN company_records r ON r.company_id=c.id WHERE c.id=? ORDER BY r.collection,r.record_id`:
+    `SELECT COALESCE(h.revision,0) revision,r.collection,r.payload FROM (SELECT 1 AS id) s
+    LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON 1=1 ORDER BY r.collection,r.record_id`;
+  const {results}=await db.prepare(`SELECT * FROM (${query}) UNION ALL SELECT NULL,'__visibility',
+    json_object('id',demand_id,'who',principal,'priv',is_private,'titles',json(titles)) FROM demand_visibility WHERE company_id=?`)
+    .bind(...(company?[company]:[]),company||'default').all();
+  if(!results.length||results[0].revision===null)invalid('公司空间不存在',404);
+  return reply({schemaVersion:1,revision:results[0].revision,...projectVisibleRecords(results,collections,actor)});
 }
 async function appendReportSnapshot(db,company,record){
   const id=identity('reportHistory',record);
@@ -273,10 +277,7 @@ async function commitWorkspace(request,db,company,actor){
     if(change.v!==null && identity(change.c,change.v)!==change.k)invalid('记录编号不一致');
     const size=new TextEncoder().encode(JSON.stringify(change)).length;
     if(size>900000)invalid('单条记录超过 900 KB',413);
-    if(bytes+size>900000)flush();
-    chunk.push(change);bytes+=size+1;
   }
-  flush();
   // Read old values only after verifying their revision. CAS in the batch
   // protects this read against any later concurrent modification.
   const head=company?await db.prepare('SELECT revision FROM company_profiles WHERE id=?').bind(company).all():
@@ -286,6 +287,14 @@ async function commitWorkspace(request,db,company,actor){
     return committed!=null?reply({revision:committed}):reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
   }
   const guard=auditWriteGuard(company,token);
+  const privacyEdits=await privateAccessPlan(db,company,patch.changes,actor);
+  batch.push(...privacyStatements(db,company,privacyEdits,guard));
+  for(const change of patch.changes){
+    const size=new TextEncoder().encode(JSON.stringify(change)).length;
+    if(bytes+size>900000)flush();
+    chunk.push(change);bytes+=size+1;
+  }
+  flush();
   batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,requestId||token,guard,patch.origin==='backup'));
   if(replay)batch.push(replay.receipt(patch.revision+1,guard));
   let result;
@@ -341,7 +350,7 @@ export async function workspaceApi(request,db,template='',actor=null){
     const url=new URL(request.url);
     if(url.pathname==='/api/companies')return await companyDirectory(request,db,url,template);
     const company=url.searchParams.get('company');
-    if(request.method==='GET')return await getWorkspace(db,company==='default'?null:company);
+    if(request.method==='GET')return await getWorkspace(db,company==='default'?null:company,actor);
     if(request.method==='POST')return await commitWorkspace(request,db,company==='default'?null:company,actor);
     return reply({error:'不支持该操作'},405);
   }catch(error){

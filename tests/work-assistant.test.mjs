@@ -142,3 +142,14 @@ test('creating reminders through the form saves the chosen time or current exper
   assert.equal(scheduled.demandId, null);
   assert.equal(scheduled.bucket, 'waiting');
 });
+
+test('private demand stays marked in the pool and is omitted from shared reports, standups and company AI inputs', async()=>{
+  const page=await openAssistant();
+  page.eval("rows=rows.map(r=>({...r,visibility:'private'})); view.nav='需求空间'; render(); form(rows[0])");
+  assert.match(page.element('#detail').innerHTML,/name="privateDemand" checked/);
+  assert.match(page.eval('poolTable(rows)'),/仅自己可见/);
+  assert.equal(page.eval("getStandupContext(new Date()).demands.length"),0);
+  assert.equal(page.eval('followupContext().completeDayResults.length'),0);
+  assert.equal(page.eval('aiBriefItems([{demandId:rows[0].id}]).length'),0);
+  assert.equal(page.eval("createWorkReport(currentWorkPeriod(),revenueSource(),rows,'全部').demandRows.length"),0);
+});

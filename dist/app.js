@@ -285,7 +285,7 @@ function details(id){
   const url=safeHttpUrl(r.prdUrl);
   const documentAction=url?'<a class="outline prd-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">打开 PRD ↗</a>':
     '<button class="outline" type="button" data-add-prd>添加 PRD 链接</button>';
-  const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.archived?' · 已归档':'')+'</span>'+
+  const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.visibility==='private'?' · 仅自己可见':'')+(r.archived?' · 已归档':'')+'</span>'+
     pill(r.priority,prs,prColors,true)+pill(r.state,states,stateColors)+documentAction+'</div>'+
     '<dl class="request-facts">'+fact('负责人',r.owner)+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+'</dl></section>';
@@ -297,7 +297,14 @@ function details(id){
     '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="primary" id="edit">编辑需求</button></div>');
 }
 function selectField(label,key,values,value){return '<label class="field">'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
-function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label><div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector('[name="title"]').focus()}
+function visibilitySetting(row){
+  const access=workspaceState?.access?.demandPrivacy,enabled=demoMode||access?.enabled&&(!row||access.editableIds.includes(row.id));
+  const hint=demoMode?'模拟演练，刷新后还原':enabled?'仅当前登录账号可见，新生成的共享报告会跳过此需求。':
+    access?.enabled?'仅创建账号可调整此需求的可见范围。':'使用独立账号登录后可设置。';
+  return '<label class="privacy-setting"><input type="checkbox" name="privateDemand" '+(row?.visibility==='private'?'checked ':'')+
+    (enabled?'':'disabled')+'><span>仅自己可见<small>'+esc(hint)+'</small></span></label>';
+}
+function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector('[name="title"]').focus()}
 async function save(next){
   try{next=rankPool(next);await writeCollections({demands:next});rows=next;return true;}
   catch(error){alert(error.message);return false;}
@@ -335,6 +342,13 @@ document.addEventListener('submit', async event => {
     if (['desc','metric','title','conclusion','source','guardrail','prdUrl'].includes(name)) changes.push('更新'+labels[name]);
     else changes.push(labels[name]+'由「'+(before||'未填写')+'」调整为「'+(after||'未填写')+'」');
   }
+  const checkbox=event.target.elements.privateDemand;
+  if(checkbox&&!checkbox.disabled){
+    const visibility=checkbox.checked?'private':'workspace';
+    if(visibility!==(previous?.visibility||'workspace')){
+      values.visibility=visibility;changes.push(visibility==='private'?'设为仅自己可见':'恢复工作区可见范围');
+    }
+  }
   const maxRank=rows.filter(r=>!r.archived).length+(previous?0:1);
   const rankText=fd.get('rank')??String(previous?.rank??maxRank);
   const position=Number(rankText);
@@ -349,7 +363,7 @@ document.addEventListener('submit', async event => {
   if (note) changes.push(note);
   if (!changes.length) { details(previous.id); return; }
   const next = {...previous, ...values,
-    id:previous?.id??Math.max(1000,...rows.map(x=>x.id))+1, created:previous?.created??now, updated:now,
+    id:previous?.id??Math.max(workspaceState?.access?.demandPrivacy?.nextId||1001,Math.max(1000,...rows.map(x=>x.id))+1), created:previous?.created??now, updated:now,
     archived:previous?.archived??false, logs:[...(previous?.logs??[]),{at:now,text:changes.join('；')}]
   };
   const records=[next,...rows.filter(x=>x.id!==next.id)];

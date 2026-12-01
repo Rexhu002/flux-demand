@@ -40,7 +40,9 @@ function getStandupContext(now = new Date()) {
   const since = databaseRecords('reportHistory').filter(record => record.mode === 'standup' &&
     Date.parse(record.observedThroughAt) <= now.getTime()).map(record => record.observedThroughAt).sort().at(-1) || null;
   const start = since ? Date.parse(since) : Date.parse(date + 'T00:00:00+08:00') - 1;
-  const focusIds = homeStandupDemandIds();
+  const sharedRows=rows.filter(row=>row.visibility!=='private');
+  const byId=new Map(sharedRows.map(row=>[row.id,row]));
+  const focusIds = homeStandupDemandIds().filter(id=>byId.has(id));
   const selected = new Set(focusIds);
   const changes = new Map();
   const reminders = new Map();
@@ -49,7 +51,7 @@ function getStandupContext(now = new Date()) {
     if (!reminders.has(item.demandId)) reminders.set(item.demandId, []);
     reminders.get(item.demandId).push(item);
   }
-  for (const row of rows) {
+  for (const row of sharedRows) {
     const updates = standupChanges(row, reminders.get(row.id) || [], start, now.getTime(), date);
     if (updates.length) {
       changes.set(row.id, updates);
@@ -57,11 +59,10 @@ function getStandupContext(now = new Date()) {
     }
   }
   if (!since && !selected.size) {
-    for (const row of rows) {
+    for (const row of sharedRows) {
       if (!row.archived && !['已结束', '暂停'].includes(row.state)) selected.add(row.id);
     }
   }
-  const byId = new Map(rows.map(row => [row.id, row]));
   const demands = [...selected].map(id => byId.get(id)).filter(Boolean);
   return {date, since, cutoff, demands, changes};
 }
@@ -71,7 +72,7 @@ async function saveStandupSnapshot(context, markdown) {
   const digest = await crypto.subtle.digest('SHA-256', await new Blob([JSON.stringify(['standup', date, since, cutoff, markdown])]).arrayBuffer());
   const id = 's-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
   const record = {id, mode:'standup', start:date, end:date, scope:'全部', observedThroughAt:cutoff,
-    sinceAt:since, markdown, savedAt:new Date().toISOString()};
+    sinceAt:since, demandIds:context.demands.map(row=>row.id), markdown, savedAt:new Date().toISOString()};
   await persistReportSnapshot(record);
   return record;
 }

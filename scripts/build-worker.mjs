@@ -5,7 +5,7 @@ for(const name of readdirSync('dist').filter(name=>/^[a-z0-9-]+\.(html|js|css|md
   assets['/'+name]=readFileSync('dist/'+name,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
-const modules=['dist/access-policy.js','server/identity.mjs','server/assistant-ai.mjs','server/demo.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','server/member-access.mjs'];
+const modules=['dist/access-policy.js','server/identity.mjs','server/assistant-ai.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','server/member-access.mjs'];
 const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
 export default {async scheduled(event,env){
   while((await pruneUsage(env.DB)).more){}

@@ -90,3 +90,16 @@ test('activity follows real company and demand permissions and retries keep one 
     assert.equal(summary.features.find(row=>row.action==='demand.edit').events,2);
   }finally{db.close();}
 });
+
+test('an assigned engineer cannot open, reschedule or inspect an owner-only demand',async()=>{
+  const db=openDatabase(':memory:');
+  const req=(path,actor,body)=>workbenchApi(new Request('https://work.test'+path,body?{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{}),db,settings,'',actor);
+  try{
+    const row={id:1,title:'个人草稿',owner:'dev',cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-12-01',updated:'2026-12-01',logs:[],visibility:'private'};
+    assert((await req('/api/workspace',owner,{revision:0,changes:[{c:'demands',k:'1',v:row}]})).ok);
+    assert.deepEqual((await (await req('/api/workspace',dev)).json()).records.demands,[]);
+    assert.equal((await req('/api/audit?demand=1',dev)).status,403);
+    assert.equal((await req('/api/workspace',dev,{revision:1,deliveryUpdate:{id:1,planStart:'2026-12-01',planEnd:'2026-12-03'}})).status,403);
+  }finally{db.close();}
+});

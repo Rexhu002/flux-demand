@@ -131,6 +131,10 @@ function assistantRow(item){
 function assistantList(items){
   return '<ul class="as-items">'+items.map(assistantRow).join('')+'</ul>';
 }
+function aiBriefItems(items){
+  const privateIds=new Set(rows.filter(r=>r.visibility==='private').map(r=>r.id));
+  return items.filter(i=>!privateIds.has(i.demandId)).slice(0,3);
+}
 function assistantSummaryKey(items){
   return JSON.stringify([companyId,assistantOwner(),reportToday(),items.slice(0,3).map(i=>[i.key,i.title,i.reason])]);
 }
@@ -152,12 +156,12 @@ function renderAssistant(){
   const empty={today:'今天没有需要处理的事项。',waiting:'暂无等待时间或数据到齐的提醒。',handled:'还没有已处理的事项。'};
   let body=visible.length?assistantList(visible):'<p class="as-empty">'+empty[assistantView.tab]+'</p>';
   if(assistantView.tab==='today'&&current.length>3)body=assistantList(current.slice(0,3))+'<details class="as-more"><summary>其余 '+(current.length-3)+' 项</summary>'+assistantList(current.slice(3))+'</details>';
-  const ai=window.WorkAssistantAI,key=assistantSummaryKey(current),summary=assistantView.summary;
+  const brief=aiBriefItems(current),ai=window.WorkAssistantAI,key=assistantSummaryKey(brief),summary=assistantView.summary;
   const aiText=summary&&summary.key===key?summary.text:'';
   root.innerHTML='<div class="as-toolbar"><label>关注范围 <select id="as-owner"><option value="">全部负责人</option>'+owners.map(n=>'<option value="'+esc(n)+'" '+(owner===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>'+
     '<span class="as-onsite">站内提醒 · 北京时间</span><button type="button" class="primary" data-as-new>新建提醒</button></div><section class="pool as-inbox"><header class="as-tabs" aria-label="提醒状态">'+tabbar+'</header>'+
-    body+'</section><section class="pool as-brief"><div><h2>AI 简报</h2><p>'+(current.length?'按优先级整理今日前 '+Math.min(current.length,3)+' 项。':'有今日待办时可生成行动摘要。')+'</p></div><div class="as-brief-controls">'+(ai?.controls?.()||'')+
-    (current.length&&ai?'<button type="button" class="outline" data-as-brief data-assistant-ai-run '+(ai.ready?.()&&!summary?.pending?'':'disabled')+'>AI 整理</button>':'')+'</div>'+
+    body+'</section><section class="pool as-brief"><div><h2>AI 简报</h2><p>'+(brief.length?'按优先级整理今日前 '+brief.length+' 项。':'有今日待办时可生成行动摘要。')+'</p></div><div class="as-brief-controls">'+(ai?.controls?.()||'')+
+    (brief.length&&ai?'<button type="button" class="outline" data-as-brief data-assistant-ai-run '+(ai.ready?.()&&!summary?.pending?'':'disabled')+'>AI 整理</button>':'')+'</div>'+
     '<p class="as-summary" role="status" '+(aiText?'':'hidden')+'>'+esc(aiText)+'</p></section>';
   assistantSchedule(assistantView.cache.until);
 }
@@ -273,7 +277,7 @@ async function assistantAct(button){
 async function assistantBrief(){
   const ai=window.WorkAssistantAI;
   if(!ai?.ready())return;
-  const items=assistantCurrent().filter(i=>i.bucket==='today').slice(0,3);
+  const items=aiBriefItems(assistantCurrent().filter(i=>i.bucket==='today'));
   const key=assistantSummaryKey(items);
   if(!items.length||assistantView.summary?.key===key&&assistantView.summary.pending)return;
   const request=++assistantView.request;

@@ -76,6 +76,7 @@ function demandAudit(old,row){
     add('demand.status',fieldDeltas(old,row,[['state','需求状态']]));
     add('demand.schedule',fieldDeltas(old,row,[['planStart','研发开始'],['planEnd','研发结束']]));
     if(Boolean(row.archived)!==Boolean(old.archived))add('demand.archive',[delta('archived','归档状态',old.archived?'已归档':'未归档',row.archived?'已归档':'未归档')]);
+    if((row.visibility||'workspace')!==(old.visibility||'workspace'))add('demand.edit',[delta('visibility','可见范围',old.visibility==='private'?'仅自己可见':'工作区可见',row.visibility==='private'?'仅自己可见':'工作区可见')]);
     add('demand.priority',fieldDeltas(old,row,[['priority','优先级'],['rank','绝对优先级']]));
     add('demand.edit',fieldDeltas(old,row,[['title','需求标题'],['owner','负责人'],['cat','策略方向'],['engineers','相关研发']]));
     const segment=(row.segmentHistory?.length||0)+1, oldSegment=(old.segmentHistory?.length||0)+1;
@@ -176,8 +177,10 @@ export function restoreAuditStatement(db,{scope,id,applying,target,company,actor
       ${company?'old.company_id=part.scope AND ':''}old.collection='demands' AND old.record_id=json_extract(item.value,'$.k'))`)
     .bind(scope,new Date().toISOString(),who.kind,who.id,who.label,who.delegatedBy,id,scope,id,scope,id);
 }
-export async function readAudit(db,companyId,demandId,{restricted=false,before=null}={}){
+export async function readAudit(db,companyId,demandId,{restricted=false,before=null,principal=''}={}){
   const args=[companyId,demandId],conditions=['company_id=?','demand_id=?'];
+  conditions.push('NOT EXISTS (SELECT 1 FROM demand_visibility WHERE company_id=? AND demand_id=? AND is_private=1 AND principal<>?)');
+  args.push(companyId,demandId,principal);
   if(before!==null&&before!==undefined&&before!==''){
     if(!Number.isSafeInteger(Number(before))||Number(before)<=0)throw Object.assign(Error('操作记录游标无效'),{status:400});
     conditions.push('id<?');args.push(Number(before));
@@ -192,7 +195,7 @@ export async function readAudit(db,companyId,demandId,{restricted=false,before=n
       changes:d.changes||[],effectiveDate:d.effectiveDate||null,dataStart:d.dataStart||null,dataEnd:d.dataEnd||null,
       segment:d.segment||null,reason:d.reason||'',delegatedBy:r.delegated_by,requestId:r.request_id};
   });
-  const legacy=restricted?[]:(await db.prepare('SELECT legacy_count FROM audit_events WHERE company_id=? AND demand_id=? ORDER BY id LIMIT 1').bind(companyId,demandId).all()).results;
+  const legacy=restricted?[]:(await db.prepare('SELECT legacy_count FROM audit_events WHERE company_id=? AND demand_id=? AND NOT EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=? AND demand_id=? AND is_private=1 AND principal<>?) ORDER BY id LIMIT 1').bind(companyId,demandId,companyId,demandId,principal).all()).results;
   return {events,next:results.length>50?events.at(-1).id:null,legacyCount:restricted?0:legacy[0]?.legacy_count??null};
 }
 export async function auditRequestKey(db,company,actor,requestId,content){

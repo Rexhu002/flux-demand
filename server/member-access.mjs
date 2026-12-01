@@ -1,4 +1,5 @@
 import '../dist/access-policy.js';
+import {visibilityPrincipal} from './visibility.mjs';
 import {usageApi} from './usage.mjs';
 import {auditResponse,isActivityRoute,withActivityAccess} from './activity-access.mjs';
 import {resolveCompanyActor} from './identity.mjs';
@@ -52,14 +53,16 @@ async function memberCompanies(db,entries){
   if(allowed.has('default')&&!results.some(c=>c.id==='default'))results.unshift({id:'default',name:'默认公司空间'});
   return results.filter(c=>allowed.has(c.id));
 }
-async function memberRead(request,db,actor,entries,companies){
+async function memberRead(request,db,actor,entries,companies,verified){
   const companyId=actor.membership.companyId;
-  const joinFilter="r.collection IN ('demands','revenue')";
+  const joinFilter=`r.collection IN ('demands','revenue') AND (r.collection<>'demands' OR NOT EXISTS(
+    SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND v.demand_id=CAST(r.record_id AS INTEGER) AND v.is_private=1 AND v.principal<>?))`;
+  const visibilityArgs=[companyId,visibilityPrincipal(verified)];
   const query=companyId==='default'?
     db.prepare(`SELECT COALESCE(h.revision,0) revision,r.collection,r.payload FROM (SELECT 1 AS id) s
-      LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON ${joinFilter}`):
+      LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON ${joinFilter}`).bind(...visibilityArgs):
     db.prepare(`SELECT c.revision,r.collection,r.payload FROM company_profiles c
-      LEFT JOIN company_records r ON c.id=r.company_id AND ${joinFilter} WHERE c.id=?`).bind(companyId);
+      LEFT JOIN company_records r ON c.id=r.company_id AND ${joinFilter} WHERE c.id=?`).bind(...visibilityArgs,companyId);
   const {results}=await query.all();
   if(!results.length)refuse();
   const revision=results[0].revision,records={demands:[],revenue:[]};
@@ -121,7 +124,7 @@ export async function workbenchApi(request,db,env,template,verified){
     if(verified.owner){
       if(isActivityRoute(url.pathname)){
         if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();
-        if(url.pathname==='/api/audit')return await auditResponse(request,db,companyId);
+        if(url.pathname==='/api/audit')return await auditResponse(request,db,companyId,{actor:verified});
         return await usageApi(request,db,companyId,verified);
       }
       if(url.pathname.startsWith('/api/assistant/'))return await assistantAiApi(request,env);
@@ -150,14 +153,14 @@ export async function workbenchApi(request,db,env,template,verified){
         const row=JSON.parse(results[0].payload);
         return !row.archived&&memberMay(actor,demandResource(actor,row,entries),'demand.read');
       };
-      return await auditResponse(request,db,companyId,{restricted:true,canRead});
+      return await auditResponse(request,db,companyId,{restricted:true,canRead,actor:identity});
     }
     if(url.pathname==='/api/usage/events'&&request.method==='POST'){
       if(!entries.some(e=>e.companyId===companyId&&e.role==='executive'&&e.workstreams?.length))refuse();
       return await usageApi(request,db,companyId,{...identity,allowedUsageActions:['revenue.view']});
     }
     if(url.pathname!=='/api/workspace')refuse();
-    if(request.method==='GET')return await memberRead(request,db,actor,entries,companies);
+    if(request.method==='GET')return await memberRead(request,db,actor,entries,companies,identity);
     if(request.method==='POST')return await memberWrite(request,db,actor,entries,identity);
     throw accessError(405,'请求方法无效');
   }catch(error){return memberReply({error:error.status?error.message:'成员授权配置暂时不可用'},error.status||503);}

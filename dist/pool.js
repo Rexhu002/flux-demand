@@ -270,7 +270,7 @@ function poolTable(data) {
     const title = cellButton(r,'title',esc(r.title));
     const category = selectCell(r,'cat',cats,esc(r.cat));
     const name = '<div class="requestname"><button class="tile" data-id="'+r.id+'" aria-label="打开需求详情" style="'+tint(colors)+'">'+icon(colors[2])+'</button><div>'+title+
-      '<div class="meta"><button data-id="'+r.id+'" class="code req-code">AD-'+r.id+'</button><i></i>'+category+'</div></div></div>';
+      '<div class="meta"><button data-id="'+r.id+'" class="code req-code">AD-'+r.id+'</button>'+(r.visibility==='private'?'<small class="privacy-mark">仅自己可见</small>':'')+'<i></i>'+category+'</div></div></div>';
     const priority = selectCell(r,'priority',prs,pill(r.priority,prs,prColors,true));
     const rank = r.archived ? '—' : cellButton(r,'rank','<span class="rank-number">#'+r.rank+'</span>');
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));

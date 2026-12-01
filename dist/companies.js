@@ -138,8 +138,9 @@ async function callCompanyAgent(context){
 }
 function followupContext(){
   const date=revDay(reportToday(),-1);
-  return {question:'昨天哪些实验需求需要我跟进？',date,companyId,configVersion:companies.find(c=>c.id===companyId)?.version||0,workspace:companyProfile,evidence:yesterdayEvidence(rows,date,companyProfile),
-    completeDayResults:rows.filter(r=>!r.archived&&r.state==='实验中').map(r=>({demandId:r.id,segment:runNumber(r),observations:currentExperimentReadouts(r)}))};
+  const sharedRows=rows.filter(r=>r.visibility!=='private');
+  return {question:'昨天哪些实验需求需要我跟进？',date,companyId,configVersion:companies.find(c=>c.id===companyId)?.version||0,workspace:companyProfile,evidence:yesterdayEvidence(sharedRows,date,companyProfile),
+    completeDayResults:sharedRows.filter(r=>!r.archived&&r.state==='实验中').map(r=>({demandId:r.id,segment:runNumber(r),observations:currentExperimentReadouts(r)}))};
 }
 function downloadCompany(){
   const url=URL.createObjectURL(new Blob([companyProfile.markdown],{type:'text/markdown'}));

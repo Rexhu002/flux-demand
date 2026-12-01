@@ -135,6 +135,7 @@ function reportBusinessLines(source,period,comparison){
 }
 
 function createWorkReport(period,source,records,scopeFilter=defaultExperimentScope) {
+  records=records.filter(row=>row.visibility!=='private');
   const included=records.filter(row=>{
     const {state}=reportDemandStatus(row,period.through);
     return matchesExperimentScope(row,scopeFilter,state)&&(state==='实验中'||hasLinkedExperiment(row));
@@ -225,7 +226,7 @@ function saveGeneratedReport(p,draft,retry=false){
   draft.saveState='pending';
   draft.markdown=workMarkdown(draft);
   showReportSaveState(p,draft);
-  draft.savePromise=archiveReport(p,p.weekly?'week':'day',p.scope,draft.markdown).then(()=>{
+  draft.savePromise=archiveReport(p,p.weekly?'week':'day',p.scope,draft.markdown,[...new Set([...(draft.demandRows||[]).map(r=>r.id),...(draft.matrices||[]).map(m=>JSON.parse(m.readerKey)[0])])]).then(()=>{
     draft.saveState='saved';
     if(view.nav==='工作报告'&&viewingReportHistory&&!historyReader.id)renderReportHistory();
     return true;
@@ -332,14 +333,14 @@ function reportLibraryNav(){
   return '<div class="library-nav" role="group" aria-label="工作报告视图">'+
     [['live','报告预览'],['history','报告历史']].map(([key,label])=>'<button type="button" data-report-library="'+key+'" aria-pressed="'+(viewingReportHistory===(key==='history'))+'">'+label+'</button>').join('')+'</div>';
 }
-async function archiveReport(period,mode,scope,markdown){
+async function archiveReport(period,mode,scope,markdown,demandIds=[]){
   const {start,end,through}=period;
   const {kind,start:priorStart,end:priorEnd}=period.comparison||reportComparison(period);
   const comparison={kind,start:priorStart,end:priorEnd};
   const content=JSON.stringify([mode,start,end,through,scope,kind,priorStart,priorEnd,markdown]);
   const hash=await crypto.subtle.digest('SHA-256',await new Blob([content]).arrayBuffer());
   const id='r-'+Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
-  return persistReportSnapshot({id,mode,start,end,through,scope,comparison,markdown,savedAt:new Date().toISOString()});
+  return persistReportSnapshot({id,mode,start,end,through,scope,comparison,markdown,demandIds,savedAt:new Date().toISOString()});
 }
 function snapshotBody(markdown){
   const out=[],lines=markdown.split('\n');
