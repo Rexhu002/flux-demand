@@ -187,9 +187,13 @@ function demandExperimentSummary(r){
   const edit=r.archived?'':'<button class="outline" type="button" data-demand-arm-shortcut="'+r.id+'">编辑分组与 SID</button>';
   const view=hasLinkedExperiment(r)&&!r.archived?'<button class="primary" type="button" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'';
   const prepare=!r.archived&&!['实验中','已结束'].includes(r.state)?'<button class="outline" data-prepare-experiment data-experiment-settings="'+r.id+'">准备实验</button>':'';
-  const readings=(sidSpendReadings(stage)?.readings||[]).filter(r=>r.metric===companyProfile.metricLabel);
+  const linked=sidSpendReadings(stage);
+  const readings=(linked?.groups||[]).map(g=>periodReading(stage,g,companyProfile.primary_metric)).filter(Boolean);
+  if(!readings.length&&linked?.uniquePair){
+    const fallback=dailyPeriodReading(completeSpendDays(stage));if(fallback)readings.push(fallback);
+  }
   const outcomes=readings.map(r=>{
-    return '<li><span>'+esc([r.group,r.placement,r.kind,r.date].filter(Boolean).join(' · '))+'</span> <strong>'+esc(r.metric+' · 对照 '+groupNumber(r.control,r.unit)+' / 实验 '+groupNumber(r.treatment,r.unit))+'</strong></li>';
+    return '<li><span>'+esc([r.group,r.placement,r.kind,r.start+' 至 '+r.date].filter(Boolean).join(' · '))+'</span> <strong>'+esc(r.metric+' · 对照 '+groupNumber(r.control,r.unit)+' / 实验 '+groupNumber(r.treatment,r.unit)+' · '+(r.comparison||'相对变化')+' '+('change' in r?groupNumber(r.change,'%',true):relativeChange(r)))+'</strong><small>'+esc((r.comparison==='等流量变化'?'两组展示实际日均值 · ':'')+(r.basis||'')+(r.assigned?' · 入组量（对照 / 实验）'+r.assigned.map(v=>groupNumber(v)).join(' / '):''))+'</small></li>';
   }).join('');
   return '<section class="request-config"><div class="result-heading"><h3>实验配置</h3><div class="exp-actions">'+edit+view+'</div></div>'+
     '<dl class="request-facts">'+fact('追踪版位',trackPlacements(r).join('、')||'全部版位')+fact('实验编号',r.experimentId||'待填写')+

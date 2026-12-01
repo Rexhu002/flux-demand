@@ -168,7 +168,8 @@ function workMarkdown(report){
 
 function currentWorkPeriod(){
   if(!workReportView.date)workReportView.date=reportToday();
-  const p=workPeriod(workReportView.mode,workReportView.date);
+  const until=workReportView.mode==='week'&&workReportView.weekThroughYesterday?revDay(reportToday(),-1):reportToday();
+  const p=workPeriod(workReportView.mode,workReportView.date,until);
   const preference=workReportView.comparisons[workReportView.mode];
   const comparison=reportComparison(p,preference.kind,preference.end);
   return {...p,scope:workReportView.scope,comparison,key:[p.key,workReportView.scope,comparison.kind,comparison.start,comparison.end].join('/')};
@@ -217,6 +218,8 @@ function showReportSaveState(p,draft){
   if(!status||!retry)return;
   status.textContent=draft.saveState==='error'?'历史保存失败 · '+draft.saveError:draft.saveState==='saved'?(browserReportStorage()?'已存入此浏览器的报告历史':'已自动存入报告历史'):'正在保存历史版本…';
   retry.hidden=draft.saveState!=='error';
+  const version=document.getElementById('report-current-version');
+  if(version){version.hidden=!draft.snapshotId;version.dataset.snapshotId=draft.snapshotId||'';}
 }
 function saveGeneratedReport(p,draft,retry=false){
   if(draft.savePromise&&!(retry&&draft.saveState==='error')){
@@ -226,7 +229,8 @@ function saveGeneratedReport(p,draft,retry=false){
   draft.saveState='pending';
   draft.markdown=workMarkdown(draft);
   showReportSaveState(p,draft);
-  draft.savePromise=archiveReport(p,p.weekly?'week':'day',p.scope,draft.markdown,[...new Set([...(draft.demandRows||[]).map(r=>r.id),...(draft.matrices||[]).map(m=>JSON.parse(m.readerKey)[0])])]).then(()=>{
+  draft.savePromise=createReportSnapshot(p,p.weekly?'week':'day',p.scope,draft.markdown,[...new Set([...(draft.demandRows||[]).map(r=>r.id),...(draft.matrices||[]).map(m=>JSON.parse(m.readerKey)[0])])]).then(async record=>{
+    await persistReportSnapshot(record);draft.snapshotId=record.id;
     draft.saveState='saved';
     if(view.nav==='工作报告'&&viewingReportHistory&&!historyReader.id)renderReportHistory();
     return true;
@@ -251,10 +255,10 @@ function renderWorkReports(){
   $('#work-reports').innerHTML=reportLibraryNav()+'<section class="pool report-settings"><div class="report-controls"><div class="seg">'+
     [['day','日报'],['week','周报']].map(([k,label])=>'<button data-report-mode="'+k+'" aria-pressed="'+(workReportView.mode===k)+'" class="'+(workReportView.mode===k?'active':'')+'">'+label+'</button>').join('')+
     '</div><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
-    '<button type="button" class="outline" data-report-yesterday>最近完整日</button>'+comparisonControls(p)+'<span class="report-scope-label">实验数据范围</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
+    '<button type="button" class="outline" data-report-yesterday>'+(p.weekly?'截至昨日':'最近完整日')+'</button>'+(p.weekly?'<button type="button" class="outline" data-report-full-week>上一个完整周</button>':'')+''+comparisonControls(p)+'<span class="report-scope-label">实验数据范围</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
     '<button class="outline" id="report-generate">刷新预览</button></div></section>'+
     '<div class="report-reader"><aside class="reader-nav"><h3>报告目录</h3><nav aria-label="报告目录">'+nav+'</nav></aside><section class="pool report-output">'+
-    '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions"><button type="button" class="outline" id="report-archive" hidden>重新保存历史</button><button class="primary" id="report-copy">复制整份报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
+    '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><p>'+esc(draft.note)+'</p></div><div class="exp-actions"><button type="button" class="outline" id="report-current-version" hidden>查看此版本</button><button type="button" class="outline" id="report-archive" hidden>重新保存历史</button><button class="primary" id="report-copy">复制整份报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
     '<p class="report-save-note" id="report-save-status" role="status"></p>'+
     '<label class="report-jump">当前章节 <select id="report-jump">'+chapters.map(option).join('')+'</select></label>'+
     '<section class="report-part" id="reader-section"><h3 tabindex="-1">'+esc(chapter.label)+'</h3>'+chapterBody(chapter)+'</section></section></div>';
@@ -285,6 +289,7 @@ document.addEventListener('change',e=>{
     renderWorkReports();document.getElementById('report-comparison-date')?.focus();return;
   }
   if(e.target.id!=='report-date')return;
+  workReportView.weekThroughYesterday=false;
   if(!e.target.value || !e.target.validity.valid){e.target.value=workReportView.date;return;}
   workReportView.date=e.target.value;renderWorkReports();
 });
@@ -292,8 +297,12 @@ document.addEventListener('click',async e=>{
   if(e.target.closest('[data-all-progress]')){reportReader.demand='';renderWorkReports();return;}
   const entry=e.target.closest('[data-reader-index]');
   if(entry){selectReportChapter(Number(entry.dataset.readerIndex),'[data-reader-index="'+entry.dataset.readerIndex+'"]');return;}
+  if(e.target.closest('[data-report-full-week]')){
+    workReportView.weekThroughYesterday=false;
+    workReportView.date=revDay(workPeriod('week',reportToday()).start,-1);renderWorkReports();document.querySelector('[data-report-full-week]').focus();return;
+  }
   if(e.target.closest('[data-report-yesterday]')){
-    workReportView.mode='day';workReportView.date=revDay(reportToday(),-1);renderWorkReports();document.querySelector('[data-report-yesterday]').focus({preventScroll:true});return;
+    workReportView.weekThroughYesterday=workReportView.mode==='week';workReportView.date=revDay(reportToday(),-1);renderWorkReports();document.querySelector('[data-report-yesterday]').focus({preventScroll:true});return;
   }
   const b=e.target.closest('[data-report-scope],[data-report-mode],#report-generate,#report-archive,#report-copy,#report-download');
   if(!b)return;
@@ -301,7 +310,7 @@ document.addEventListener('click',async e=>{
     workReportView.scope=b.dataset.reportScope;
     renderWorkReports();document.querySelector('[data-report-scope="'+workReportView.scope+'"]').focus({preventScroll:true});return;
   }
-  if(b.dataset.reportMode){workReportView.mode=b.dataset.reportMode;renderWorkReports();return;}
+  if(b.dataset.reportMode){if(workReportView.mode!==b.dataset.reportMode)workReportView.weekThroughYesterday=false;workReportView.mode=b.dataset.reportMode;renderWorkReports();return;}
   const period=currentWorkPeriod();
   if(b.id==='report-generate'){
     generateWorkDraft(period);renderWorkReports();return;
@@ -333,14 +342,16 @@ function reportLibraryNav(){
   return '<div class="library-nav" role="group" aria-label="工作报告视图">'+
     [['live','报告预览'],['history','报告历史']].map(([key,label])=>'<button type="button" data-report-library="'+key+'" aria-pressed="'+(viewingReportHistory===(key==='history'))+'">'+label+'</button>').join('')+'</div>';
 }
-async function archiveReport(period,mode,scope,markdown,demandIds=[]){
+async function createReportSnapshot(period,mode,scope,markdown,demandIds=[]){
   const {start,end,through}=period;
   const {kind,start:priorStart,end:priorEnd}=period.comparison||reportComparison(period);
   const comparison={kind,start:priorStart,end:priorEnd};
   const content=JSON.stringify([mode,start,end,through,scope,kind,priorStart,priorEnd,markdown]);
   const hash=await crypto.subtle.digest('SHA-256',await new Blob([content]).arrayBuffer());
   const id='r-'+Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
-  return persistReportSnapshot({id,mode,start,end,through,scope,comparison,markdown,demandIds,savedAt:new Date().toISOString()});
+  return {id,mode,start,end,through,scope,comparison,markdown,demandIds,savedAt:new Date().toISOString()};
+}
+async function archiveReport(...args){return persistReportSnapshot(await createReportSnapshot(...args));
 }
 function snapshotBody(markdown){
   const out=[],lines=markdown.split('\n');
@@ -409,6 +420,11 @@ async function copyReportText(markdown){
   }
 }
 document.addEventListener('click',async e=>{
+  const version=e.target.closest('#report-current-version');
+  if(version?.dataset.snapshotId){
+    viewingReportHistory=true;historyReader.mode=workReportView.mode;historyReader.id=version.dataset.snapshotId;
+    renderReportHistory();document.querySelector('[data-history-back]')?.focus();return;
+  }
   const b=e.target.closest('[data-report-library],[data-history-mode],[data-history-open],[data-history-back],[data-history-filter],[data-history-mark],[data-archive-copy],[data-archive-download]');
   if(!b)return;
   const d=b.dataset;

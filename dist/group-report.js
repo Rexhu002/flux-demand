@@ -256,10 +256,10 @@ function spendComparison(g,days){
 }
 function periodReading(stage,g,key,days=groupDays(stage,g)){
   if(!days.length)return null;
-  const {metrics,scale,basis}=periodMetrics(g,days),m=metrics[key];
+  const {metrics,scale,basis,actual,traffic}=periodMetrics(g,days),m=metrics[key];
   const [label]=groupMetrics.find(([,k])=>k===key);
   const volume=['imp','cost','click','deep'].includes(key);
-  return {date:days.at(-1).date,start:days[0].date,days:days.length,kind:days.length+' 个完整日',sid:g.sid,controlSid:g.controlSid,
+  return {date:days.at(-1).date,start:days[0].date,days:days.length,assigned:actual?traffic:null,kind:days.length+' 个完整日',sid:g.sid,controlSid:g.controlSid,
     group:[g.name,g.sid&&'（'+(g.controlSid||'—')+' / '+g.sid+'）'].filter(Boolean).join(''),placement:g.placement,metric:label,
     unit:({ctr:'%',cvr:'%',cost:'元',cpa:'元'})[key]||'次',control:m.control,treatment:m.treatment,change:m.change,
     comparison:volume?'等流量变化':'相对变化',basis:volume?(scale==null?'缺少有效分流量':basis):'期间合计比率',

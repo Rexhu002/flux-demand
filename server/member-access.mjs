@@ -45,8 +45,9 @@ async function memberRead(request,db,companyId,entries,companies,verified){
   for(const row of records.revenue){
     if(globalThis.FlowTeam.allows(entries,companyId,row,'revenue.summary.read'))totals.set(row.date,(totals.get(row.date)||0)+row.revenue);
   }
+  const revenueScopes=[...new Set(entries.filter(e=>e.companyId===companyId&&e.permissions.includes('revenue.summary.read')).flatMap(e=>e.revenueScopes))].sort();
   const revenue=[...totals].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue}));
-  return memberReply({schemaVersion:1,revision,access:{restricted:true,companyId,companies:companies.map(({id,name})=>({id,name})),workAssistant:false,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
+  return memberReply({schemaVersion:1,revision,access:{restricted:true,companyId,revenueScopes,companies:companies.map(({id,name})=>({id,name})),workAssistant:false,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
     records:{demands,revenue,tools:[],reportHistory:[],boardViews:[],assistantItems:[]}});
 }
 function validDeliveryDate(value){

@@ -284,11 +284,23 @@ function focusExperimentEvidence(target,panel=document.querySelector('.experimen
   evidence.scrollIntoView({block:'center'});
   return true;
 }
+function setExperimentRoute(id,run){
+  const hash='#experiments/'+id+'/'+run;
+  if(window.location.hash!==hash)history.pushState(null,'',window.location.pathname+window.location.search+hash);
+}
+function restoreExperimentRoute(){
+  const match=/^#experiments\/(\d+)\/(\d+)$/.exec(window.location.hash);
+  if(!match)return;
+  const row=trackedExperiments().find(r=>r.id===Number(match[1]));
+  if(!row)return;
+  selectedExperiment=row.id;experimentScope=scopeForExperimentTarget(row,experimentScope);
+  viewingSegment=allSegments(row).some(s=>s.number===Number(match[2]))?{id:row.id,number:Number(match[2])}:null;
+}
 function chooseExperiment(id){
   const row=rows.find(r=>r.id===id);
   if(!row||id===selectedExperiment)return;
   recordUsage('experiment.view',id);
-  selectedExperiment=id;viewingSegment=null;
+  selectedExperiment=id;viewingSegment=null;setExperimentRoute(id,runNumber(row));
   document.querySelectorAll('.exp-entry').forEach(button=>{
     if(Number(button.dataset.expSelect)===id)button.setAttribute('aria-current','true');
     else button.removeAttribute('aria-current');
@@ -357,6 +369,8 @@ document.addEventListener('click',e=>{
   if (b.dataset.expSelect)chooseExperiment(Number(b.dataset.expSelect));
   if (b.dataset.expScope){
     experimentScope=b.dataset.expScope;renderExperiments();
+    const currentRow=rows.find(r=>r.id===selectedExperiment);if(currentRow)setExperimentRoute(currentRow.id,viewingSegment?.number||runNumber(currentRow));
+    else if(window.location.hash!=='#experiments')history.pushState(null,'','#experiments');
     document.querySelector('[data-exp-scope="'+experimentScope+'"]').focus({preventScroll:true});
     const current=document.querySelector('.exp-entry[aria-current]');
     if(current && current.offsetParent)current.parentElement.scrollTop=Math.max(0,current.offsetTop);
@@ -365,6 +379,7 @@ document.addEventListener('click',e=>{
     dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';const target=rows.find(r=>r.id===selectedExperiment);
     experimentScope=scopeForExperimentTarget(target,experimentScope);
     viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;
+    if(target)setExperimentRoute(target.id,viewingSegment?.number||runNumber(target));
     if(b.dataset.sid)experimentAnalysisMethod='ordinary';
     render();
     if(target)recordUsage('experiment.view',target.id);

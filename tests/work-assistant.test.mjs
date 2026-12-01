@@ -25,6 +25,7 @@ async function openAssistant(storage = new Map(), workAssistant = true) {
   }
   const location = new URL('http://local/?demo=hive#assistant');
   const ctx = vm.createContext({
+    FormData:class extends FormData { constructor(){super();} },
     window:{location, addEventListener:noop, matchMedia:()=>({matches:false, addEventListener:noop})},
     document:{body:element('body'), querySelector:element, querySelectorAll:()=>[], getElementById:id=>element('#'+id),
       addEventListener:(type,fn)=>{if(type==='click')clickHandlers.push(fn);}},

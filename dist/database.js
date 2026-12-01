@@ -228,6 +228,7 @@ async function startWorkspace(){
     }
     if(browserReportStorage())restoreBrowserReportSnapshots();
     updateRowsFromDatabase();
+    if(view.nav==='实验数据')restoreExperimentRoute();
     render();
     document.querySelector('#app').hidden=false;
     document.querySelector('#db-loading').hidden=true;

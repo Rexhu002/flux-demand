@@ -126,7 +126,7 @@ function assistantRow(item){
   const reason=[item.reason,item.when?.startsWith('第 ')?item.when:''].filter(Boolean).join(' · ');
   const link=row?item.segment&&!row.archived?'<button class="as-link" data-experiment-link="'+row.id+'" data-run="'+item.segment+'">查看实验</button>':'<button class="as-link" data-id="'+row.id+'">查看需求</button>':'';
   const action=(key,text)=>'<button type="button" data-as-action="'+key+'" data-as-key="'+esc(item.key)+'">'+text+'</button>';
-  const actions=item.bucket==='handled'?'':(item.bucket==='today'?action('done','完成')+action('snooze','明天提醒'):'')+action('ignored','忽略');
+  const actions=item.bucket==='handled'?(item.status==='ignored'?action('restore','恢复提醒'):''):(item.bucket==='today'?action('done','完成')+action('snooze','明天提醒'):'')+action('ignored','忽略');
   return '<li class="as-item"><div class="as-item-body"><small>'+esc(meta)+'</small><h3>'+esc(item.title)+'</h3><p>'+esc(reason)+'</p></div><div class="as-item-actions">'+link+actions+'</div></li>';
 }
 function assistantList(items){
@@ -267,16 +267,20 @@ async function assistantSubmit(form){
 async function assistantAct(button){
   const action=button.dataset.asAction;
   const item=assistantCurrent().find(i=>i.key===button.dataset.asKey);
-  if(!item||item.bucket==='handled'||button.disabled)return;
+  if(!item||button.disabled||(action==='restore'?item.status!=='ignored':item.bucket==='handled'))return;
   button.disabled=true;
   try{
-    if(action==='snooze'){
+    if(action==='restore'){
+      await assistantSave({...item,status:'open',snoozeUntil:item.kind==='rule'?new Date().toISOString():''});
+      const restored=assistantCurrent().find(i=>i.key===item.key);
+      if(restored)assistantView.tab=restored.bucket;
+    }else if(action==='snooze'){
       await assistantSave({...item,snoozeUntil:new Date(revDay(reportToday(),1)+'T09:00:00+08:00').toISOString()});
     }else if(action==='done'||action==='ignored'){
       await assistantSave({...item,status:action,snoozeUntil:''});
     }else return;
     renderAssistant();assistantUpdateCount();
-    toast(action==='snooze'?'已推迟至明天 09:00（北京时间）':action==='done'?'已标记完成':'已忽略此项');
+    toast(action==='restore'?'已恢复提醒':action==='snooze'?'已推迟至明天 09:00（北京时间）':action==='done'?'已标记完成':'已忽略此项');
   }catch(err){button.disabled=false;toast(err.message);}
 }
 async function assistantBrief(){

@@ -16,13 +16,13 @@ function memberDemandTable(demands,editable,canReadAudit){
   return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>流量版位</th><th>研发排期</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 }
 
-function memberRevenueTable(records){
-  if(!records.length)return '';
+function memberRevenueTable(records,scopes=[]){
+  if(!records.length&&!scopes.length)return '';
   const amounts=new Map();
   for(const row of records)amounts.set(row.date,(amounts.get(row.date)||0)+row.revenue);
   const dates=[...amounts.keys()].sort().reverse();
   const fmt=new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'});
-  return '<section class="pool member-panel"><h2>授权范围内的广告收入</h2><div class="member-scroll"><table>'+
+  return '<section class="pool member-panel"><h2>授权范围内的广告收入</h2><p>'+esc(scopes.length?'授权范围 · '+scopes.join('、'):'授权范围内汇总')+' · '+esc(dates.length?'数据截至 '+dates[0]:'暂无经营日报')+'</p><div class="member-scroll"><table>'+
     '<thead><tr><th>统计日</th><th>收入合计</th></tr></thead><tbody>'+dates.map(date=>'<tr><th scope="row">'+esc(date)+
     '</th><td>'+fmt.format(amounts.get(date))+'</td></tr>').join('')+'</tbody></table></div></section>';
 }
@@ -32,7 +32,7 @@ function renderMemberWorkspace(state,notice=''){
   const company=access.companies.find(item=>item.id===access.companyId);
   const switcher=access.companies.length>1?'<label class="member-switch">公司空间 <select aria-label="切换公司空间">'+
     access.companies.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===access.companyId?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>':'';
-  const demands=records.demands||[],revenue=memberRevenueTable(records.revenue||[]);
+  const demands=records.demands||[],revenue=memberRevenueTable(records.revenue||[],access.revenueScopes);
   const demandSection=demands.length||access.canEditDelivery?'<section class="pool member-panel"><h2>我的需求</h2>'+
     memberDemandTable(demands,access.canEditDelivery,access.activity?.audit)+'</section>':'';
   host.innerHTML='<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+

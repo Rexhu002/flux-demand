@@ -43,7 +43,7 @@ function renderToolbox(){
 function editTool(id){
   const item=readTools().find(t=>t.id===id),preset=suggestedTools.find(t=>t.id===id);
   openDialog(dhead(item?'编辑工具入口':'配置工具入口')+'<form id="tool-form" data-tool-key="'+esc(id)+'"><div class="dbody"><label class="field">入口名称<input name="name" required maxlength="60" value="'+esc(item?.name??preset?.name??'')+'"></label>'+
-    '<label class="field">工具链接<input name="url" type="url" required placeholder="https://" value="'+esc(item?.url??'')+'"></label><p class="exp-error" role="alert"></p></div><div class="actions">'+
+    '<label class="field">工具链接<input name="url" type="url" required placeholder="https://" value="'+esc(item?.url??'')+'"></label>'+(demoMode?'<p class="exp-note">演练中的工具入口仅本次有效，刷新后还原。</p>':'')+'<p class="exp-error" role="alert"></p></div><div class="actions">'+
     (item?'<button type="button" class="outline left" data-tool-remove="'+esc(id)+'">移除入口</button>':'')+
     '<button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存入口</button></div></form>');
 }

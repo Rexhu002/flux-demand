@@ -139,18 +139,42 @@ function readArmFields(form,draft=false){
     if(draft&&!arm.sid)continue;
     const ids=arm.sid.split(/[,，、]/).map(s=>s.trim());
     for(const id of ids){
-      if(!id||seen.has(id))throw Error('每个 SID 只能归属一个分组，请检查重复或空的 SID。');
+      if(!id||seen.has(id)){
+        const issue=Error('每个 SID 只能归属一个分组，请检查重复或空的 SID。');
+        issue.conflictingSid=id;throw issue;
+      }
       seen.add(id);
     }
   }
   for(const role of ['control','treatment'])if(!arms.some(a=>a.role===role))throw Error('请至少保留一个对照组和一个实验组。');
   return arms;
 }
+function showArmIssue(form,issue,summary){
+  summary.textContent=issue.message;
+  if(!Object.hasOwn(issue,'conflictingSid')){summary.scrollIntoView?.({block:'nearest'});return;}
+  const matches=[...form.querySelectorAll('[data-arm-sid]')].filter(input=>input.value.split(/[,，、]/).map(s=>s.trim()).includes(issue.conflictingSid));
+  for(const input of matches){
+    const label=input.closest('label');
+    label.querySelector('.sid-error')?.remove();input.setAttribute('aria-invalid','true');
+    const note=document.createElement('small');note.className='sid-error';note.textContent=issue.conflictingSid?'SID '+issue.conflictingSid+' 重复，请检查分组。':'请移除空的 SID。';label.append(note);
+  }
+  matches.at(-1)?.focus();
+}
+document.addEventListener('input',e=>{
+  if(!e.target.matches?.('[data-arm-sid]'))return;
+  for(const input of e.target.form.querySelectorAll('[data-arm-sid][aria-invalid]')){
+    input.removeAttribute('aria-invalid');input.closest('label').querySelector('.sid-error')?.remove();
+  }
+});
 function observedPlacements(r={}){
   return [...new Set([...(r.metricGroups||[]),...(r.sidDaily||[])].map(g=>g.placement).filter(Boolean))];
 }
 function demandPlacements(r={}){
   return r.placements??observedPlacements(r);
+}
+function demandPlacementLabel(r){
+  const selected=r.placements||[],observed=observedPlacements(r);
+  return selected.join('、')||(observed.length?'未指定 · 已观测到'+observed.join('、'):'未指定');
 }
 function trackPlacements(r){
   return r.trackingPlacements??r.placements??[];
@@ -225,7 +249,7 @@ document.addEventListener('change',e=>{
   if(select.dataset.origin==='demand'){
     dialog.close();view.nav='实验数据';selectedExperiment=row.id;experimentScope=scopeForExperimentTarget(row,experimentScope);
   }
-  viewingSegment={id:row.id,number:Number(type)};
+  viewingSegment={id:row.id,number:Number(type)};setExperimentRoute(row.id,Number(type));
   render();
 });
 document.addEventListener('click',e=>{
@@ -261,5 +285,5 @@ document.addEventListener('submit',async e=>{
       start:fd.get('start'),reason:String(fd.get('reason')||''),guardrail:String(fd.get('guardrail')||'').trim(),expEnd:fd.get('expEnd')});
     if(!await save(records.map(r=>r.id===row.id?next:r)))return;
     finishDemandDialog(row.id);toast('实验分组已保存');
-  }catch(error){f.querySelector('.exp-error').textContent=error.message;}
+  }catch(error){showArmIssue(f,error,f.querySelector('.exp-error'));}
 });

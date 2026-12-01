@@ -390,3 +390,18 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 @media(max-width:600px){#detail:has(#reqform) .formgrid,#detail:has(#sid-form) .formgrid{grid-template-columns:minmax(0,1fr)}.request-config .exp-actions{flex-wrap:wrap}}
 
 .demand-outcomes{margin:12px 0 0;padding:0;list-style:none}.demand-outcomes li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;padding:6px 0;border-top:1px solid var(--line)}
+
+.demand-outcomes li small{flex-basis:100%;color:var(--muted)}.sid-error{color:#9a321c}.arm-entry [aria-invalid=true]{outline:2px solid #a6442a}
+.requestname .rename-demand{width:auto;font-size:12px}
+@media(max-width:600px){
+ .arm-overview.tablewrap{overflow:visible}
+ .arm-overview.tablewrap table{display:block;width:100%;min-width:0}
+ .arm-overview thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .arm-overview tbody{display:grid;gap:8px}
+ .arm-overview tbody tr{display:grid;grid-template-columns:auto 1fr;border:1px solid var(--line);border-radius:8px;padding:8px}
+ .arm-overview tbody td{padding:3px 5px;border:0;white-space:normal;min-width:0}
+ .arm-overview tbody td:nth-child(n+3){grid-column:1/-1}
+ .arm-overview td:nth-child(3)::before{content:'SID · '}
+ .arm-overview td:nth-child(4)::before{content:'计划流量 · '}
+ .arm-overview td:nth-child(5)::before{content:'策略 · '}
+}

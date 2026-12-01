@@ -12,7 +12,8 @@ function element(selector){
 }
 const ctx=vm.createContext({fetch:(_url,options)=>_url==='/workspace.md'?Promise.resolve({ok:true,text:async()=>read('workspace.md')}):workspaceApi(new Request(new URL(_url,'http://workspace'),options),db),
   document:{body:element('body'),getElementById:id=>element('#'+id),addEventListener(){},querySelector:element,querySelectorAll(){return []}},
-  window:{addEventListener(){},matchMedia(){return {matches:false,addEventListener(){}}}},localStorage:{getItem:k=>legacy.get(k)||null},
+  history:{pushState(_state,_title,url){ctx.window.location.hash=new URL(url,'http://workspace').hash;}},
+  window:{location:{hash:'',pathname:'/',search:''},addEventListener(){},matchMedia(){return {matches:false,addEventListener(){}}}},localStorage:{getItem:k=>legacy.get(k)||null},
   crypto,Intl,URL,URLSearchParams,Blob,setTimeout(){},clearTimeout(){},alert(message){throw Error(message);},assert});
 const read=name=>readFileSync(new URL('../dist/'+name,import.meta.url),'utf8');
 for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g))vm.runInContext(read(name),ctx,{filename:name});
@@ -344,6 +345,7 @@ await vm.runInContext(`(async()=>{
   assert.ok(!markup.includes('class="board-period"'));
   activateSavedBoard('saved-view');
   assert.equal(openedBoardView,'saved-view');
+  assert.equal(boardFromMockMonitor,false);
   assert.deepEqual(dataBoard.metrics,['ecpm','revenue']);
   assert.equal(dataBoard.days,'14');assert.equal(dataBoard.display,'area');
   assert.ok(savedBoardChoices().includes('aria-pressed="true"'));
@@ -352,6 +354,13 @@ await vm.runInContext(`(async()=>{
   assert.ok($('#dataset-space').innerHTML.includes('更新当前配置'));
   editBoard({days:'7'});
   const copyId=await persistBoardView('','第二个配置');
+  assert.equal(databaseRecords('boardViews').find(v=>v.id===copyId).source,'workspace');
+  boardFromMockMonitor=true;
+  const sampleId=await persistBoardView('','只看内置样例');
+  boardFromMockMonitor=false;activateSavedBoard(sampleId);
+  assert.equal(boardSource().mock,true);assert.equal(boardSource().records.length>0,true);
+  activateSavedBoard(copyId);
+  assert.equal(boardFromMockMonitor,false);
   assert.notEqual(copyId,'saved-view');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'14');
   await assert.rejects(()=>persistBoardView('','第二个配置'),/已被使用/);
   await persistBoardView('saved-view','');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'7');

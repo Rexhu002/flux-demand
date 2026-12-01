@@ -62,6 +62,7 @@ let rows=[];
 
 const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#assistant':'工作助理','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#tools':'常用工具箱','#company':'公司与 Agent'};
 function workspacePageForHash(hash){
+  if(/^#experiments\/\d+\/\d+$/.test(hash))return '实验数据';
   if(hash==='#demands/feedback')return '需求空间';
   return workspaceRoutes[hash]||(companySectionForHash(hash)?workspaceRoutes['#company']:'首页');
 }
@@ -117,7 +118,7 @@ const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';
 const boardOpen=view.nav==='数据看板';
 $('#dataset-space').hidden=!boardOpen;
-if(!boardOpen){boardFromMockMonitor=false;destroyBoardChart();}
+if(!boardOpen){if(!openedBoardView)boardFromMockMonitor=false;destroyBoardChart();}
 const reportsOpen=view.nav==='工作报告';
 const assistantOpen=view.nav==='工作助理';
 $('#assistant-space').hidden=!assistantOpen;
@@ -271,16 +272,28 @@ $('#pager').innerHTML='<div class="pager"><span>显示 '+((view.page-1)*per+1)+'
 const dialog=$('#detail');let activeId=null,toastTimer;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2500)}
 function openDialog(html){
-  const fromDemand=dialog.open&&dialog.querySelector('.request-detail')&&/<form id="(?:reqform|experiment-settings|sid-form)"/.test(html);
+  const fromDemand=dialog.open&&dialog.querySelector('.request-detail')&&/<form id="(?:reqform|experiment-settings|sid-form|feedback-form)"/.test(html);
   if(fromDemand)dialog.dataset.returnDemand=String(activeId);else delete dialog.dataset.returnDemand;
   dialog.innerHTML=html;
   if(!dialog.open)dialog.showModal();
 }
+function demandEditSignature(form){
+  return JSON.stringify([...new FormData(form)].filter(([key])=>!['armStart','armEnd','armReason','activateDraft'].includes(key)));
+}
+function discardDemandChanges(){
+  const form=dialog.querySelector('#reqform');
+  if(!form?.dataset.initial)return true;
+  const fields=form.querySelector('#demand-arm-fields');
+  const armsChanged=fields&&!fields.hidden&&(fields.dataset.initial!==JSON.stringify(armInputs(fields))||
+    ['armStart','armEnd','armReason'].some(k=>form.elements[k]&&form.elements[k].value!==form.elements[k].defaultValue)||form.elements.activateDraft?.checked);
+  return (!armsChanged&&form.dataset.initial===demandEditSignature(form))||window.confirm('需求有未保存的修改。放弃修改并离开？');
+}
 function returnToDemand(){
   const id=Number(dialog.dataset.returnDemand);
   if(!id)return false;
-  details(id);
-  dialog.querySelector('[data-demand-arm-shortcut],#edit')?.focus({preventScroll:true});
+  const feedback=dialog.querySelector('#feedback-form');
+  const focus=feedback?'[data-feedback-new]':dialog.querySelector('#reqform [data-edit-arms][aria-expanded="true"]')?'[data-demand-arm-shortcut]':'#edit';
+  details(id);dialog.querySelector(focus)?.focus({preventScroll:true});
   return true;
 }
 function finishDemandDialog(id,alwaysReturn=false){
@@ -288,7 +301,7 @@ function finishDemandDialog(id,alwaysReturn=false){
   if(!back)dialog.close();
   render();if(back)details(id);
 }
-dialog.addEventListener('cancel',event=>{if(returnToDemand())event.preventDefault();});
+dialog.addEventListener('cancel',event=>{if(!discardDemandChanges()||returnToDemand())event.preventDefault();});
 function dhead(title,recordTitle){return '<div class="dhead"><div>'+(recordTitle?'<small>'+esc(title)+'</small>':'')+'<h2 id="dialog-title" title="'+esc(recordTitle||title)+'">'+esc(recordTitle||title)+'</h2></div><button class="iconbtn" data-close aria-label="关闭">'+icon('close')+'</button></div>'}
 function syncAssistantCount(){
   const badge=document.querySelector('[data-assistant-count]');
@@ -313,7 +326,7 @@ function details(id){
     '<button class="outline" type="button" data-add-prd>添加 PRD 链接</button>';
   const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.visibility==='private'?' · 仅自己可见':'')+(r.archived?' · 已归档':'')+'</span>'+
     pill(r.priority,prs,prColors,true)+pill(r.state,states,stateColors)+documentAction+(hasLinkedExperiment(r)?manualTrackingButton(r,activeSegment(r)):'')+'</div>'+
-    '<dl class="request-facts">'+fact('负责人',r.owner)+fact('流量版位',demandPlacements(r).join('、')||'未指定')+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
+    '<dl class="request-facts">'+fact('负责人',r.owner)+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+'</dl></section>';
   const brief='<section class="request-brief"><div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p></div>'+
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
@@ -330,7 +343,7 @@ function visibilitySetting(row){
   return '<label class="privacy-setting"><input type="checkbox" name="privateDemand" '+(row?.visibility==='private'?'checked ':'')+
     (enabled?'':'disabled')+'><span>仅自己可见<small>'+esc(hint)+'</small></span></label>';
 }
-function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求',r?.title)+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',demandPlacements(r||{}),r||{},'未指定')+demandArmEditor(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector('[name="title"]').focus()}
+function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求',r?.title)+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',r?.placements||[],r||{},'未指定')+demandArmEditor(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');const editor=dialog.querySelector('#reqform');editor.dataset.initial=demandEditSignature(editor);editor.querySelector('[name="title"]').focus()}
 async function save(next){
   try{next=rankPool(next);await writeCollections({demands:next});rows=next;return true;}
   catch(error){alert(error.message);return false;}
@@ -344,6 +357,7 @@ document.addEventListener('submit', async event => {
     values[key] = String(fd.get(key) || '').trim();
   }
   const previous = rows.find(row=>row.id===activeId);
+  if(previous?.placements===undefined&&!values.placements.length)delete values.placements;
   if(values.prdUrl&&!safeHttpUrl(values.prdUrl)){
     const input=event.target.elements.prdUrl;
     input.setCustomValidity('请填写有效的 HTTP 或 HTTPS 文档链接。');
@@ -400,7 +414,7 @@ document.addEventListener('submit', async event => {
         logs:[...next.logs,...grouped.logs.slice(originalLogs)]};
     }else if(!changes.length){details(previous.id);return;}
   }catch(issue){
-    const message=event.target.querySelector('#form-error');message.textContent=issue.message;message.scrollIntoView({block:'nearest'});return;
+    showArmIssue(event.target,issue,event.target.querySelector('#form-error'));return;
   }
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!await save(next.archived?records:rankPool(records,next.id,position))) return;
@@ -462,7 +476,7 @@ document.addEventListener('click',async e=>{
     view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render();
     if(entering&&d.nav==='经营监控')recordUsage('revenue.view');
     if(entering&&d.nav==='实验数据'&&selectedExperiment)recordUsage('experiment.view',selectedExperiment);
-  }else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){if(!returnToDemand())dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
+  }else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){if(discardDemandChanges()&&!returnToDemand())dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
 $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer',expfilter:'experiment'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{timeZone:dailyTimezone,year:'numeric',month:'long',day:'numeric'});startWorkspace();
 
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});
@@ -470,9 +484,10 @@ document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key
 window.addEventListener('hashchange',()=>{
   if(!workspaceState||workspaceState.access?.restricted)return;
   const next=workspacePageForHash(window.location.hash);
+  if(next==='实验数据')restoreExperimentRoute();
   if(next!==view.nav){view.nav=next;document.body.classList.remove('navopen');render();}
   else if(next==='公司与 Agent'&&workspaceState)renderCompanyPage();
-  else if(next==='需求空间')render();
+  else if(next==='需求空间'||next==='实验数据')render();
 });
 
 document.addEventListener('toggle',event=>{

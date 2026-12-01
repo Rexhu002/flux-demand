@@ -142,6 +142,7 @@ function identity(collection,row){
           invalid('历史报告对比周期无效');
       }
     }else{
+      if(row.source!==undefined&&!['monitorSample','hiveDemo','workspace'].includes(row.source))invalid('看板数据来源无效');
       const q=row.query,dims=['date','adType','scene','tag'],metrics=['revenue','impressions','clicks','ecpm','ctr','acp'];
       const list=(v,allowed)=>Array.isArray(v)&&v.every(k=>allowed.includes(k))&&v.length===new Set(v).size;
       if(typeof row.name!=='string'||!row.name.trim()||row.name.length>60||!q||Object.keys(q).some(k=>!['dimensions','metrics','filters','rankMetric','days','end','adType','scene','tag','display','sort','limit','legend','grid'].includes(k))||!list(q.dimensions,dims)||!q.dimensions.length||
