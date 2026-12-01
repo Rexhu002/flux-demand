@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {openDatabase} from '../server/sqlite.mjs';
+import {workbenchApi} from '../server/member-access.mjs';
+
+const owner={issuer:'sites',subject:'admin',owner:true},dev={issuer:'sites',subject:'u-123'};
+const read='demand.read',edit='delivery.progress.update',revenue='revenue.summary.read';
+const role={type:'saveRole',id:'coordinator',name:'排期协调',permissions:[read,edit]};
+const member={type:'saveMember',id:'assignment',subject:dev.subject,displayName:'阿林',roleId:role.id,demandIds:[1],revenueScopes:[],expiresAt:null};
+function client(getDb,env={}){
+  const call=(path,actor,body,headers={})=>workbenchApi(new Request('https://work.test'+path,body?{method:'POST',
+    headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}:{}),getDb(),env,'',actor);
+  return {call,set:(revision,operation,actor=owner,company='default')=>call('/api/team-access?company='+company,actor,{revision,operation}),
+    config:async(company='default')=>(await call('/api/team-access?company='+company,owner)).json(),
+    snapshot:async(actor=dev)=>(await call('/api/workspace',actor)).json()};
+}
+const row=id=>({id,title:'需求'+id,owner:'pm',cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-12-01',updated:'2026-12-01',logs:[]});
+const editDates=(id,revision)=>({revision,deliveryUpdate:{id,planStart:'2026-12-01',planEnd:'2026-12-04'}});
+async function seed(call){
+  const changes=[1,2,3].map(id=>({c:'demands',k:String(id),v:{...row(id),...(id===3?{visibility:'private'}:{})}}));
+  for(const scene of ['推荐','导航'])changes.push({c:'revenue',k:JSON.stringify(['2026-12-01',scene]),v:{date:'2026-12-01',scene,revenue:22,impressions:44}});
+  assert((await call('/api/workspace',owner,{revision:0,changes})).ok);
+}
+test('a saved custom role is enforced after restart and its member is scoped, downgraded and revoked',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'team-access-')),file=join(dir,'db');let db=openDatabase(file);
+  const {call,set,config,snapshot}=client(()=>db);
+  try{
+    await seed(call);
+    assert.deepEqual((await config()).config.members,[]);
+    assert.equal((await call('/api/account',dev)).status,200);
+    assert.equal((await call('/api/workspace',dev)).status,403);
+    assert.equal((await set(0,role,dev)).status,403);
+    assert.equal((await call('/api/team-access',null)).status,401);
+    assert.equal((await call('/api/team-access',owner,{revision:0,operation:role},{'Sec-Fetch-Site':'cross-site'})).status,403);
+    assert((await set(0,role)).ok);
+    assert.equal((await set(0,member)).status,409);
+    assert((await set(1,{...member,demandIds:[1,3]})).ok);
+    db.close();db=openDatabase(file);
+    const records=(await snapshot()).records;
+    assert.deepEqual(records.demands.map(r=>[r.id,r.canEditDelivery]),[[1,true]]);
+    assert.equal((await call('/api/workspace?company=another',dev)).status,403);
+    assert.equal((await call('/api/workspace',{...dev,issuer:'company-sso'})).status,403);
+    assert.equal((await call('/api/workspace',dev,editDates(2,1))).status,403);
+    assert((await call('/api/workspace',dev,editDates(1,1))).ok);
+    assert.equal((await set(2,{type:'removeRole',id:role.id})).status,400);
+    assert((await set(2,{...role,permissions:[read]})).ok);
+    assert.equal((await snapshot()).records.demands[0].canEditDelivery,false);
+    assert.equal((await call('/api/workspace',dev,editDates(1,2))).status,403);
+    assert((await set(3,{...member,id:'view-income',roleId:'executive',demandIds:[],revenueScopes:['推荐']})).ok);
+    assert.deepEqual((await snapshot()).records.revenue,[{date:'2026-12-01',revenue:22}]);
+    assert((await set(4,{type:'removeMember',id:'assignment'})).ok);
+    assert.deepEqual((await snapshot()).records.demands,[]);
+    assert((await set(5,{...member,id:'view-income',roleId:'executive',demandIds:[],revenueScopes:['推荐'],expiresAt:'2000-01-01T00:00:00.000Z'})).ok);
+    assert.equal((await call('/api/workspace',dev)).status,403);
+    assert((await set(6,{type:'removeRole',id:role.id})).ok);
+    assert.equal((await set(7,{...role,permissions:['members.manage']})).status,400);
+    assert.equal((await config()).revision,7);
+    const {results}=db.prepare('SELECT revision,detail FROM company_access_changes ORDER BY revision DESC LIMIT 1').all();
+    assert.equal(results[0].revision,7);assert.equal(JSON.parse(results[0].detail).before.id,role.id);
+  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+test('legacy grants are managed per company and revocation survives unchanged deployment configuration',async()=>{
+  const db=openDatabase(':memory:'),company='c-2';
+  const env={FLOWDESK_MEMBERS:JSON.stringify(['default',company].map(companyId=>({companyId,subject:dev.subject,role:'engineer',demandIds:[1],workstreams:['广告体验']})))};
+  const {call,set,config}=client(()=>db,env);
+  try{
+    db.batch([db.prepare('INSERT INTO company_profiles(id,name,markdown,version) VALUES(?,?,?,1)').bind(company,'第二空间','')]);
+    await seed(call);
+    assert((await call('/api/workspace',dev)).ok);
+    const m=(await config()).config.members[0];
+    assert.deepEqual(m.demandWorkstreams,['广告体验']);
+    assert((await set(0,{type:'removeMember',id:m.id})).ok);
+    assert.equal((await call('/api/workspace',dev)).status,403);
+    assert((await call('/api/workspace?company='+company,dev)).ok);
+    const directory=await (await call('/api/companies',dev)).json();
+    assert.deepEqual(directory.companies.map(c=>c.id),[company]);
+    const concurrent=await Promise.all([set(1,role),set(1,{...role,id:'other-role'})]);
+    assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,409]);
+  }finally{db.close();}
+});
+
+test('revocation during a scheduling save prevents the in-flight edit from committing',async()=>{
+  const db=openDatabase(':memory:'),real=client(()=>db);
+  try{
+    await seed(real.call);assert((await real.set(0,role)).ok);assert((await real.set(1,member)).ok);
+    let armed=true;
+    const intercepted={prepare:(...args)=>db.prepare(...args),batch:async statements=>{
+      if(armed){armed=false;assert((await real.set(2,{type:'removeMember',id:member.id})).ok);}
+      return db.batch(statements);
+    }};
+    const res=await client(()=>intercepted).call('/api/workspace',dev,editDates(1,1));
+    assert.equal(res.status,409);
+    assert.equal((await real.snapshot(owner)).records.demands[0].planStart,undefined);
+  }finally{db.close();}
+});

@@ -225,8 +225,14 @@ async function commitWorkspace(request,db,company,actor){
   const prior=await replay?.lookup();
   if(prior!=null)return reply({revision:prior});
   const token=crypto.randomUUID(), seen=new Set();
-  const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?').bind(token,company,patch.revision)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
-    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?').bind(token,patch.revision)];
+  // Recheck the authorization version and expiry in the transaction that commits a member's edit.
+  const entitlement=actor?.entitlement;
+  const accessClause=entitlement?` AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
+    AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:'';
+  const accessArgs=entitlement?[company||'default',entitlement.revision,entitlement.expiresAt,entitlement.expiresAt]:[];
+  const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?'+accessClause)
+    .bind(token,company,patch.revision,...accessArgs)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
+    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?'+accessClause).bind(token,patch.revision,...accessArgs)];
   const casIndex=batch.length-1;
   // Group small rows into bounded JSON parameters to stay within D1 limits.
   let chunk=[],bytes=0;

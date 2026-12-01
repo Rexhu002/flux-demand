@@ -204,6 +204,7 @@ async function startWorkspace(){
     document.querySelector('#db-legacy').hidden=demoMode||!hasLegacyData();
   }catch(e){
     document.querySelector('#db-message').textContent=e.message;
+    document.querySelector('#my-account-id').hidden=e.status!==403;
     document.querySelector('#db-retry').hidden=false;
   }
 }
