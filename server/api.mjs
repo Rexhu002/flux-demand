@@ -67,8 +67,14 @@ function identity(collection,row){
     if(typeof row.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(row.id)||!Number.isFinite(Date.parse(row.savedAt)))invalid('保存记录的编号或时间无效');
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     if(collection==='reportHistory'){
-      if(!['day','week'].includes(row.mode)||!day(row.start)||!day(row.end)||row.end<row.start||!['全部','实验中','已结束'].includes(row.scope)||typeof row.markdown!=='string'||!row.markdown.trim())invalid('历史报告内容或周期无效');
-      if(row.comparison!==undefined||row.through!==undefined){
+      if(!['day','week','standup'].includes(row.mode)||!day(row.start)||!day(row.end)||row.end<row.start||!['全部','实验中','已结束'].includes(row.scope)||typeof row.markdown!=='string'||!row.markdown.trim())invalid('历史报告内容或周期无效');
+      if(row.mode==='standup'){
+        const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
+        if(row.start!==row.end||row.scope!=='全部'||!instant(row.observedThroughAt)||
+          new Date(Date.parse(row.observedThroughAt)+8*3600000).toISOString().slice(0,10)!==row.start||
+          (row.sinceAt!==null&&(!instant(row.sinceAt)||Date.parse(row.sinceAt)>Date.parse(row.observedThroughAt)))||
+          row.comparison!==undefined||row.through!==undefined)invalid('日会记录的截止时间或周期无效');
+      }else if(row.comparison!==undefined||row.through!==undefined){
         const c=row.comparison,kinds=row.mode==='day'?['previous','weekAgo','custom']:['previous','fourWeeks','custom'];
         if(!day(row.through)||row.through<row.start||row.through>row.end||!c||!kinds.includes(c.kind)||
            !day(c.start)||!day(c.end)||c.end>=row.start||Date.parse(c.end)-Date.parse(c.start)!==Date.parse(row.through)-Date.parse(row.start))
@@ -159,7 +165,7 @@ async function getWorkspace(db,company){
 }
 async function appendReportSnapshot(db,company,record){
   const id=identity('reportHistory',record);
-  if(!record.comparison)invalid('新增快照缺少对比周期');
+  if(record.mode!=='standup'&&!record.comparison)invalid('新增快照缺少对比周期');
   const payload=JSON.stringify(record);
   if(new TextEncoder().encode(payload).length>900000)invalid('单条记录超过 900 KB',413);
   const insert=company?
@@ -176,8 +182,8 @@ async function appendReportSnapshot(db,company,record){
   const {results}=await existing.all();
   if(!results.length)invalid('公司空间不存在',404);
   const saved=JSON.parse(results[0].payload);
-  if(['mode','start','end','through','scope','markdown'].some(key=>saved[key]!==record[key])||
-      ['kind','start','end'].some(key=>saved.comparison?.[key]!==record.comparison[key]))invalid('历史版本编号冲突，原始版本已保留',409);
+  if(['mode','start','end','through','scope','markdown','sinceAt','observedThroughAt'].some(key=>saved[key]!==record[key])||
+      ['kind','start','end'].some(key=>saved.comparison?.[key]!==record.comparison?.[key]))invalid('历史版本编号冲突，原始版本已保留',409);
   return reply({added:false,record:saved});
 }
 async function commitWorkspace(request,db,company){

@@ -22,7 +22,7 @@ function reportStoragePrefix(){
   return 'flowdesk-report-snapshot/'+(demoMode?'demo':'company')+'/'+encodeURIComponent(companyId)+'/';
 }
 function sameStoredReport(a,b){
-  return ['id','mode','start','end','through','scope','markdown'].every(key=>a[key]===b[key])&&
+  return ['id','mode','start','end','through','scope','markdown','sinceAt','observedThroughAt'].every(key=>a[key]===b[key])&&
     ['kind','start','end'].every(key=>a.comparison?.[key]===b.comparison?.[key]);
 }
 function rememberReport(record){

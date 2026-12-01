@@ -358,7 +358,9 @@ function snapshotBody(markdown){
   }
   return out.join('');
 }
+const historyModeLabels={day:'日报',week:'周报',standup:'日会'};
 function snapshotComparisonText(record){
+  if(record.mode==='standup')return record.sinceAt?'上次日会后 · '+assistantTime(record.sinceAt)+' 起':'首次日会 · 当日进展与待办';
   const c=record.comparison;
   if(!c?.start||!c.end)return '旧版未记录对比周期';
   return '对比（'+reportComparisonLabel({weekly:record.mode==='week'},c.kind)+'） '+reportDateRange(c.start,c.end);
@@ -382,13 +384,13 @@ function renderReportHistory(){
   const version=(r,group)=>'版本 '+(group.length-group.indexOf(r))+' / '+group.length;
   const entry=(r,group)=>'<button type="button" class="history-entry" data-history-open="'+esc(r.id)+'"><span><strong>'+esc(period(r))+'</strong><small>'+
     esc(snapshotComparisonText(r)+through(r))+'</small><small>'+esc([version(r,group),r.scope,timestamp(r.savedAt)+' 归档'].join(' · '))+'</small></span><span>查看报告 ›</span></button>';
-  const modes='<div class="seg">'+[['day','日报'],['week','周报']].map(([key,label])=>'<button data-history-mode="'+key+'" aria-pressed="'+(historyReader.mode===key)+'" class="'+(historyReader.mode===key?'active':'')+'">'+label+'</button>').join('')+'</div>';
+  const modes='<div class="seg">'+Object.entries(historyModeLabels).map(([key,label])=>'<button data-history-mode="'+key+'" aria-pressed="'+(historyReader.mode===key)+'" class="'+(historyReader.mode===key?'active':'')+'">'+label+'</button>').join('')+'</div>';
   const content=active?'<article class="pool snapshot-article"><div class="library-toolbar"><button class="outline" data-history-back>返回历史列表</button><div><button class="primary" data-archive-copy>复制整份报告</button> <button class="outline" data-archive-download>下载 Markdown</button></div></div>'+
-    '<p class="saved-meta">'+esc([(active.mode==='week'?'周报':'日报')+' '+period(active)+through(active),snapshotComparisonText(active)].join(' · '))+'</p>'+
+    '<p class="saved-meta">'+esc([historyModeLabels[active.mode]+' '+period(active)+through(active),snapshotComparisonText(active)].join(' · '))+'</p>'+
     '<p class="saved-meta">'+esc([version(active,activeGroup),active.scope,timestamp(active.savedAt)+' 归档'].join(' · '))+'</p>'+snapshotBody(active.markdown)+'</article>':
-    '<section class="pool history-list"><header><h2>已归档'+(historyReader.mode==='day'?'日报':'周报')+'</h2>'+modes+'</header>'+
+    '<section class="pool history-list"><header><h2>已归档'+historyModeLabels[historyReader.mode]+'</h2>'+modes+'</header>'+
     (groups.length?groups.map(group=>entry(group[0],group)+(group.length>1?'<details class="settings-notes"><summary>查看 '+esc(period(group[0]))+' 的其他 '+(group.length-1)+' 个版本</summary>'+group.slice(1).map(r=>entry(r,group)).join('')+'</details>':'')).join(''):
-    '<p>尚无已归档的'+(historyReader.mode==='day'?'日报':'周报')+'。保存后的报告可在这里按周期和版本查看。</p>')+'</section>';
+    '<p>尚无已归档的'+historyModeLabels[historyReader.mode]+'。保存后的报告可在这里按周期和版本查看。</p>')+'</section>';
   $('#work-reports').innerHTML=reportLibraryNav()+content;
 }
 function downloadReportText(markdown,filename){
@@ -415,7 +417,7 @@ document.addEventListener('click',async e=>{
     if(b.hasAttribute('data-archive-copy')){if(await copyReportText(r.markdown))toast('历史报告已复制');}
     else {
       const group=archivedReports(historyReader.mode).filter(s=>s.start===r.start&&s.end===r.end);
-      downloadReportText(r.markdown,(r.mode==='week'?'周报':'日报')+'-'+r.start+'-v'+(group.length-group.findIndex(s=>s.id===r.id)));
+      downloadReportText(r.markdown,historyModeLabels[r.mode]+'-'+r.start+'-v'+(group.length-group.findIndex(s=>s.id===r.id)));
     }
     return;
   }

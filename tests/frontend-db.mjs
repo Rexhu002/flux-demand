@@ -362,10 +362,21 @@ await vm.runInContext(`(async()=>{
 
 
 })()`,ctx);
-ctx.fetch=(path)=>demoApi(new URL(path,'http://test'),'GET');
+const databaseFetch=ctx.fetch;
+ctx.fetch=(path,options)=>path.startsWith('/api/demo/')?demoApi(new URL(path,'http://test'),'GET'):databaseFetch(path,options);
 await vm.runInContext(`(async()=>{
   const state=await loadHiveDemo(),records=state.records.demands,date=hiveFixture.asOf;
   rows=records;view.nav='首页';glanceScope='实验中';render();
+  const meetingContext=getStandupContext();
+  const meeting=standupDraft(meetingContext);
+  const meetingBody=standupText(meeting,true);
+  assert.ok($('#home-followups').innerHTML.includes('data-standup-open'));
+  assert.ok(meetingContext.demands.some(row=>row.id===1001));
+  for(const field of ['推荐卡排序','B2','分区延迟','深转化','CPA'])assert.ok(meetingBody.includes(field),field);
+  await saveStandupSnapshot(meetingContext,meetingBody);
+  historyReader.mode='standup';historyReader.id='';renderReportHistory();
+  assert.match($('#work-reports').innerHTML,/已归档日会/);assert.match($('#work-reports').innerHTML,/data-history-open/);
+  assert.equal(getStandupContext().since,meetingContext.cutoff);
   const glance=$('#demand-glance').innerHTML;
   assert.equal((glance.match(/class="glance-card"/g)||[]).length,7);
   assert.ok(glance.includes('查看实验明细')&&glance.includes('调整实验分组'));

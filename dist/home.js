@@ -63,9 +63,57 @@ function demoCalendarEvents(today,now=Date.now()){
   }
   return events;
 }
-function attentionList(entries){
-  return '<ul class="home-focus-list">'+entries.map(({row,notes})=>
-    '<li><button type="button" data-id="'+esc(row.id)+'"><strong>'+esc(row.title)+'</strong><small>'+esc((row.owner||'待认领')+' · '+row.state+' · '+notes.join(' / '))+'</small></button>'+((row.state==='实验中'&&!row.collected&&row.expEnd&&row.expEnd<=reportToday())?'<button type="button" class="focus-collect" data-recovery-action data-experiment-settings="'+esc(row.id)+'">'+(row.experimentDecisions?.length?'更新回收':'回收决策')+'</button>':'')+'</li>').join('')+'</ul>';
+function homeInboxEntries(items=assistantCurrent(),records=rows){
+  const byId=new Map(records.map(row=>[row.id,row]));
+  return items.filter(item=>item.bucket==='today'&&(!item.demandId||byId.has(item.demandId)&&!byId.get(item.demandId).archived))
+    .map(item=>({item,row:byId.get(item.demandId)}));
+}
+function homeStandupDemandIds(){
+  return [...new Set(homeInboxEntries().slice(0,3).map(({row})=>row?.id).filter(Boolean))];
+}
+function homeInboxAction(item,row,today){
+  const assistantAction={label:'处理提醒',attrs:'data-home-assistant data-nav="工作助理"'};
+  if(!row)return assistantAction;
+  const id=esc(row.id);
+  if(item.segment){
+    const stage=allSegments(row).find(s=>s.number===item.segment);
+    if(stage){
+      if(item.kind==='rule'&&!item.sid&&!stage.closed&&item.segment===runNumber(row)){
+        return {label:'配置分组',attrs:'data-switch-sid="'+id+'"'};
+      }
+      const pair=item.sid?' data-control-sid="'+esc(item.controlSid)+'" data-sid="'+esc(item.sid)+'" data-placement="'+esc(item.placement)+'"':'';
+      return {label:'核对数据',attrs:'data-experiment-link="'+id+'" data-run="'+esc(stage.number)+'"'+pair};
+    }
+  }
+  if(item.kind==='rule'){
+    if(row.state==='实验中'&&row.expEnd&&row.expEnd<=today&&!row.collected){
+      return {label:row.experimentDecisions?.length?'更新回收':'回收决策',attrs:'data-recovery-action data-experiment-settings="'+id+'"'};
+    }
+    if(row.state==='待排期'&&!row.planStart){
+      return {label:'安排排期',attrs:'data-home-schedule="'+id+'"'};
+    }
+    if(row.state==='开发中'&&row.planEnd&&row.planEnd<=today){
+      return {label:'更新进度',attrs:'data-edit-demand="'+id+'"'};
+    }
+  }
+  return {label:'查看需求',attrs:'data-id="'+id+'"'};
+}
+function homeInboxList(entries,today){
+  return '<ol class="home-inbox-list">'+entries.map(({item,row})=>{
+    const action=homeInboxAction(item,row,today);
+    const context=[item.owner,item.segment?'第 '+item.segment+' 段':'',item.sid?'SID '+[item.controlSid,item.sid].filter(Boolean).join(' / '):'',item.placement].filter(Boolean);
+    const detail=[...context,item.reason||item.when].filter(Boolean).join(' · ');
+    return '<li><div><strong>'+esc(item.title)+'</strong>'+(detail?'<small title="'+esc(detail)+'">'+esc(detail)+'</small>':'')+'</div>'+
+      '<button type="button" '+action.attrs+' aria-label="'+esc(action.label+' · '+item.title)+'">'+action.label+'</button></li>';
+  }).join('')+'</ol>';
+}
+function homeInboxCard(entries,today,owner){
+  const more=entries.length-3;
+  const body=entries.length?homeInboxList(entries.slice(0,3),today):'<p class="home-inbox-empty">今天暂无待处理事项。</p>';
+  return '<section class="desk-note home-inbox"><header><h2>今日待处理 <small>'+entries.length+' 项</small></h2>'+
+    '<div class="home-follow-actions"><button type="button" data-home-assistant data-nav="工作助理">工作助理</button>'+
+    '<button type="button" class="home-standup" data-standup-open>日会草稿</button></div></header>'+
+    (owner?'<p class="home-inbox-owner">关注 '+esc(owner)+'</p>':'')+body+(more>0?'<details class="home-inbox-more"><summary>其余 '+more+' 项</summary>'+homeInboxList(entries.slice(3),today)+'</details>':'')+'</section>';
 }
 function calendarList(events,today,showEnd=false){
   return '<ol class="home-calendar-list">'+events.map(e=>{
@@ -82,13 +130,12 @@ function homeRevenueHistory(records,end){
   }).join('')+'</div><small>'+days[0].date.slice(5)+'<span>'+end.slice(5)+'</span></small></figure>';
 }
 function renderHome(){
-  const today=reportToday(),date=revDay(today,-1),agenda=homeAgenda(rows,today),events=demoCalendarEvents(today);
+  const today=reportToday(),date=revDay(today,-1),entries=homeInboxEntries(),events=demoCalendarEvents(today);
   const records=databaseRecords('revenue');
   $('#pagetitle').textContent='实验对照台';
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
   $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+(records.length?homeRevenueHistory(records,date):'')+'</section>';
-  $('#home-followups').innerHTML='<section class="desk-note"><header><h2>重点关注</h2><div class="home-follow-actions"><button type="button" data-nav="工作助理">打开工作助理</button><button type="button" data-home-focus>查看全部 '+agenda.length+' 项</button></div></header>'+
-    (agenda.length?attentionList(agenda.slice(0,3)):'<p>当前没有待处理的需求。</p>')+'</section>'+
+  $('#home-followups').innerHTML=homeInboxCard(entries,today,assistantOwner())+
     '<section class="desk-note"><header><h2>个人日历 <small>模拟</small></h2><button type="button" data-home-calendar>未来 7 天</button></header>'+
     (events.length?calendarList(events.slice(0,3),today):'<p>未来七天暂无模拟日程。</p>')+'</section>';
   renderDemandGlance();
@@ -100,8 +147,12 @@ document.addEventListener('click',event=>{
   document.querySelector('#mainnav [data-nav="经营监控"]').click();
 });
 document.addEventListener('click',event=>{
-  if(event.target.closest('[data-home-focus]')){
-    openDialog(dhead('需关注的需求')+'<div class="dbody">'+attentionList(homeAgenda(rows,reportToday()))+'</div>');
+  const schedule=event.target.closest('[data-home-schedule]');
+  if(schedule){
+    const row=rows.find(r=>r.id===Number(schedule.dataset.homeSchedule)&&!r.archived);
+    if(row){form(row);dialog.querySelector('[name="planStart"]')?.focus();}
+  }else if(event.target.closest('[data-home-assistant]')){
+    assistantView.tab='today';
   }else if(event.target.closest('[data-home-calendar]')){
     const today=reportToday(),events=demoCalendarEvents(today);
     openDialog(dhead('个人日历 · 未来 7 天')+'<div class="dbody"><p class="home-muted">模拟日程 · 北京时间</p>'+

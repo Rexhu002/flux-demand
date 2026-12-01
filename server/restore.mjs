@@ -52,7 +52,7 @@ async function finishRestore(db,company,scope,id,job,now){
   const recordType="json_extract(item.value,'$.c')",recordId="json_extract(item.value,'$.k')",record="json_extract(item.value,'$.v')";
   // A report can also be appended outside the workspace CAS. Accept an already
   // saved, identical snapshot even if its first-saved timestamp is different.
-  const reportFields=['mode','start','end','through','scope','markdown','comparison.kind','comparison.start','comparison.end'];
+  const reportFields=['mode','start','end','through','scope','markdown','sinceAt','observedThroughAt','comparison.kind','comparison.start','comparison.end'];
   const sameReport=reportFields.map(key=>`json_extract(old.payload,'$.${key}') IS json_extract(item.value,'$.v.${key}')`).join(' AND ');
   const insert=db.prepare(`INSERT INTO ${target}(${company?'company_id,':''}collection,record_id,payload)
     SELECT ${company?'part.scope,':''}${recordType},${recordId},${record}

@@ -41,12 +41,20 @@ function currentDaily(row) {
 function spendSeriesRow(row){
   return {...row,primaryMetric:'消耗',unit:row.primaryMetric==='消耗'?(row.unit||'元'):'元'};
 }
-function delayedPartitionDates(stage,sids){
+function partitionSidMembers(value){
+  return String(value||'').split(/[,，、]/).map(id=>id.trim()).filter(Boolean);
+}
+function matchingPartitionDelays(stage,sids){
   const delays=stage.partitionDelays||[];
-  if(!delays.length)return new Set();
-  const split=value=>String(value||'').split(/[,，、]/).map(id=>id.trim()).filter(Boolean);
-  const members=new Set((sids||[stage.sid,...knownArms(stage).map(arm=>arm.sid)]).flatMap(split));
-  return new Set(delays.filter(part=>!members.size||split(part.sid).some(id=>members.has(id))).map(part=>part.dt));
+  if(!delays.length)return [];
+  const members=new Set((sids||[stage.sid,...knownArms(stage).map(arm=>arm.sid)]).flatMap(partitionSidMembers));
+  return delays.flatMap(part=>{
+    const matched=partitionSidMembers(part.sid).filter(id=>!members.size||members.has(id));
+    return matched.length?[{date:part.dt,sids:matched}]:[];
+  });
+}
+function delayedPartitionDates(stage,sids){
+  return new Set(matchingPartitionDelays(stage,sids).map(part=>part.date));
 }
 function experimentCalendar(row,identity=didSeries(row),today=reportToday(),sids) {
   const window=(row.didWindows||[]).find(w=>didSeriesMatches(w,identity));
@@ -234,11 +242,12 @@ function experimentDetail(active) {
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
   const focusLabel=companyProfile.metricLabel;
   const focusReadings=currentExperimentReadouts(row).filter(r=>r.metric===focusLabel);
-  const spend=focusReadings[0];
-  const takeaway=experimentAnalysisMethod==='did'?'':'<div class="experiment-takeaway">'+(focusReadings.length?focusReadings.map(r=>{
+  const spend=focusReadings[0],evidence=experimentAnalysisMethod==='ordinary'?experimentEvidence(stage):[];
+  const shownEvidence=focusReadings.flatMap(r=>evidenceForReading(evidence,r));
+  const takeaway=experimentAnalysisMethod==='did'?'':'<div class="experiment-takeaway" data-run="'+stage.number+'">'+(focusReadings.length?focusReadings.map(r=>{
     const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
-    return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong><small>'+esc([r.kind,r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small></div>';
-  }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+'</div>';
+    return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong><small>'+esc([r.kind,r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small>'+evidenceMarkup(evidenceForReading(evidence,r))+'</div>';
+  }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
   const linked=sidSpendReadings(stage);
   function ordinaryAnalysisPanel(){
     return decisionTimeline(stage)+experimentCorePanel(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
@@ -263,6 +272,16 @@ function experimentEntry(row,selected){
   return '<button type="button" class="exp-entry" data-exp-select="'+row.id+'" aria-controls="exp-content"'+
     (selected?' aria-current="true"':'')+'><b>'+esc(row.title)+'</b><small>'+esc(code)+'</small>'+
     '<span class="exp-entry-meta">'+pill(row.state,states,stateColors)+'<small>'+esc(measure)+'</small></span></button>';
+}
+function focusExperimentEvidence(target,panel=document.querySelector('.experiment-takeaway')){
+  if(!panel||target.run&&String(target.run)!==panel.dataset.run)return false;
+  const evidence=[...panel.querySelectorAll('[data-evidence-target]')].find(node=>
+    ['controlSid','sid','placement'].every(key=>(node.dataset[key]||'')===(target[key]||'')));
+  if(!evidence)return false;
+  evidence.open=true;
+  evidence.querySelector('summary').focus({preventScroll:true});
+  evidence.scrollIntoView({block:'center'});
+  return true;
 }
 function chooseExperiment(id){
   const row=rows.find(r=>r.id===id);
@@ -343,7 +362,13 @@ document.addEventListener('click',e=>{
   if (b.dataset.experimentLink) {
     dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';const target=rows.find(r=>r.id===selectedExperiment);
     experimentScope=scopeForExperimentTarget(target,experimentScope);
-    viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;render();$('#experiment-title')?.focus();
+    viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;
+    if(b.dataset.sid)experimentAnalysisMethod='ordinary';
+    render();
+    if(!b.dataset.sid||!focusExperimentEvidence(b.dataset)){
+      $('#experiment-title')?.focus();
+      if(b.dataset.sid)toast('该阶段未找到对应的 SID 分组和版位');
+    }
   }
   if (b.id==='new-daily'||b.dataset.dailyAdd) dailyForm(Number(b.dataset.dailyAdd)||selectedExperiment,undefined,{},b.id==='new-daily'?experimentScope:scopeForExperimentTarget(rows.find(r=>r.id===Number(b.dataset.dailyAdd))));
   if (b.id==='daily-integration') integrationDialog();

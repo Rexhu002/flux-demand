@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const today='2026-11-30',yesterday='2026-11-29',now=Date.parse(today+'T09:00:00+08:00');
+const records=[
+  {id:1,title:'推荐流底价',owner:'李明',state:'实验中',expEnd:yesterday},
+  {id:2,title:'素材回传',owner:'陈青',state:'实验中'},
+  {id:3,title:'消息广告',owner:'李明',state:'待排期'},
+  {id:4,title:'比例校准',owner:'李明',state:'实验中'},
+  {id:5,title:'已归档实验',owner:'陈青',state:'实验中',archived:true},
+];
+
+function workspace(){
+  const ctx=vm.createContext({
+    document:{addEventListener(){}},window:{addEventListener(){}}, rows:records,
+    esc:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),
+    runNumber:()=>2,byPoolRank:(a,b)=>a.id-b.id,allSegments:()=>[{number:2}],
+    reportToday:()=>today,revDay:()=>yesterday,groupNumber:String,companyProfile:{metricLabel:'消耗'},
+    yesterdayEvidence:rows=>rows.filter(r=>[2,4].includes(r.id)).map(r=>({
+      id:r.id,date:yesterday,segment:2,sid:'T'+r.id,controlSid:'A',placement:'推荐',armName:'新方案',
+      state:r.id===2?'零消耗':'待出数',reason:r.id===2?'核对消耗回传':'数据源标记分区延迟',
+    })),
+  });
+  for(const name of ['home','assistant']){
+    vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx,{filename:name+'.js'});
+  }
+  ctx.current=(saved=[],owner='')=>ctx.assistantInbox(records,saved,owner,today,now);
+  return ctx;
+}
+
+test('home shows three priority actions, expandable remaining items, and a stable standup entry',()=>{
+  const ctx=workspace(),items=ctx.current(),entries=ctx.homeInboxEntries(items,records);
+  const html=ctx.homeInboxCard(entries,today,'');
+  const [visible,overflow]=html.split('<details');
+  assert.equal((visible.match(/<li>/g)||[]).length,3);
+  assert.match(visible,/今日待处理 <small>4 项/);
+  assert.match(visible,/data-standup-open>日会草稿/);
+  assert.match(visible,/SID A \/ T2/);
+  assert.match(visible,/data-experiment-link="2" data-run="2" data-control-sid="A" data-sid="T2" data-placement="推荐"/);
+  assert.match(visible,/data-recovery-action data-experiment-settings="1"/);
+  assert.match(visible,/data-home-schedule="3"/);
+  assert.match(overflow,/其余 1 项/);
+  assert.match(overflow,/分区延迟/);
+  ctx.assistantCurrent=()=>items;
+  assert.deepEqual(Array.from(ctx.homeStandupDemandIds()),[2,1,3]);
+});
+
+test('assistant status, owner scope, archived rows and orphan reminders do not leak into the home list',()=>{
+  const ctx=workspace(),initial=ctx.current();
+  const done={...initial.find(i=>i.demandId===1),status:'done'};
+  const later={...initial.find(i=>i.demandId===3),snoozeUntil:'2026-12-01T09:00:00+08:00'};
+  const items=ctx.current([done,later],'李明');
+  const orphan={kind:'date',demandId:999,bucket:'today',title:'其他工作区的需求'};
+  const archived={...orphan,demandId:5};
+  const entries=ctx.homeInboxEntries([...items,orphan,archived],records);
+  assert.deepEqual(Array.from(entries,e=>e.row.id),[4]);
+  assert.match(ctx.homeInboxCard(entries,today,'李明'),/关注 李明/);
+  const free={kind:'date',bucket:'today',title:'确认<目标>',owner:'李明'};
+  const single=ctx.homeInboxCard(ctx.homeInboxEntries([free],records),today,'');
+  assert.match(single,/确认&lt;目标>/);
+  assert.match(single,/data-home-assistant data-nav="工作助理" aria-label=/);
+  assert.doesNotMatch(single,/<details/);
+  const empty=ctx.homeInboxCard([],today,'');
+  assert.match(empty,/暂无待处理事项/);
+  assert.match(empty,/data-standup-open/);
+  assert.doesNotMatch(empty,/<ol|<details/);
+});

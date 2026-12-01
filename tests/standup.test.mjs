@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+
+function page(clipboard = {}) {
+  const listeners = [];
+  const status = {textContent:''};
+  const browser = vm.createContext({Intl, URL, Blob, navigator:{clipboard}, window:{addEventListener(){}},
+    document:{addEventListener(type,callback){if(type === 'click')listeners.push(callback);}},
+    dialog:{querySelector:() => status},
+    ClipboardItem:class {constructor(data){this.data=data;}},
+    dhead:title=>'<h2>'+title+'</h2>',
+    esc:value=>String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')});
+  for (const file of ['china-calendar','workflow','did','segments','experiments','revenue','reports','group-report','standup']) {
+    vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),browser);
+  }
+  browser.companyProfile = {primary_metric:'cost'};
+  browser.reportToday = () => '2025-04-16';
+  const run = (code) => vm.runInContext(code,browser);
+  return {browser,run,status,click:event=>listeners.at(-1)(event)};
+}
+
+const day = date => ({date,values:[400,100,40,10,80,22,4,1],traffic:[400,100],updatedAt:'2025-04-16T11:00:00+08:00'});
+const group = {name:'低密度组',sid:'B2',controlSid:'A',share:20,controlShare:80,change:'降低频控',
+  days:['2025-04-11','2025-04-12','2025-04-13','2025-04-14','2025-04-16'].map(day)};
+const example = {id:81,title:'广告频次 <v2>',state:'实验中',sid:'B2',sidStart:'2025-04-12',launchDate:'2025-04-13',
+  guardrail:'留存稳定',segmentHistory:[{sid:'B1',metricGroups:[{...group,name:'旧流量组'}]}],
+  metricGroups:[group,{...group,name:'错误关联',sid:'B1'}],experimentArms:[{role:'control',name:'线上',sid:'A'},
+    {role:'treatment',name:'低密度组',sid:'B2',strategy:'降低频控'}]};
+function data(rows = [example]) {
+  return {date:'2025-04-16',since:null,demands:rows,changes:new Map([[81,['修订分组']]])};
+}
+
+test('four-line draft reports active SID metrics over complete days and escapes rich-text content',() => {
+  const {browser,run} = page();
+  browser.context = data();
+  const draft = run('standupDraft(context)');
+  const item = draft.items[0];
+  assert.match(item.stage,/第 2 段.*对照 A.*实验 B2/);
+  assert.match(item.status,/实际上线 2025-04-13.*修订分组/);
+  assert.match(item.plan,/降低频控/);
+  assert.match(item.experiment,/计划流量 20%.*1 个完整日.*等流量消耗 \+10%.*留存稳定/);
+  assert.equal(item.groups.length,1);
+  assert.equal(item.groups[0].rows.length,7);
+  assert.match(item.groups[0].range,/2025-04-14 至 2025-04-14/);
+  browser.draft = draft;
+  const html = run('standupBody(draft,true)');
+  assert.match(html,/广告频次 &lt;v2&gt;/);
+  assert.match(html,/<table[^>]*>[\s\S]*CVR[\s\S]*CPA/);
+  assert.doesNotMatch(html,/<details|错误关联|B1/);
+  assert.match(run('standupText(draft,true)'),/\| 消耗 \| 80 元 \| 22 元 \| \+10% \|/);
+});
+
+test('handles multiple placements, no valid split denominator, and a stage awaiting its first day',() => {
+  const {browser,run} = page();
+  const noSplit = {...group,placement:'导航',days:group.days.map(({traffic,...d})=>d),controlShare:null,share:null};
+  browser.context = data([{...example,metricGroups:[noSplit,{...group,placement:'详情页',days:[]}]}]);
+  const record = run('standupDraft(context).items[0]');
+  assert.equal(record.groups.length,2);
+  assert.match(record.experiment,/导航.*流量待补充.*日均消耗 对照 80 元 \/ 实验 22 元.*详情页.*等待首个完整日/);
+  assert.equal(record.groups[0].rows[0].change,null);
+  assert.match(record.groups[0].basis,/缺少有效分流量/);
+  assert.equal(record.groups[1].rows.length,0);
+});
+
+test('non-experiment demands and empty incremental meetings retain clear states',() => {
+  const {browser,run} = page();
+  browser.context = data([{id:88,state:'开发中',title:'素材回传',planEnd:'2025-04-17',desc:'同步事件',dailyProgress:[{date:'2025-04-16',plan:'复用素材回调'}]}]);
+  const item = run('standupDraft(context).items[0]');
+  assert.match(item.status,/计划研发结束 2025-04-17/);
+  assert.doesNotMatch(item.status,/上线/);
+  assert.equal(item.plan,'复用素材回调');assert.equal(item.experiment,'尚未开展实验');
+  browser.getStandupContext = () => ({...data([]),since:'2025-04-15T00:12:00Z'});
+  let preview='';browser.openDialog = html=>{preview=html;};
+  run('showStandup()');
+  assert.match(preview,/上次日会后/);assert.match(preview,/没有需要汇报/);
+  assert.match(preview,/data-standup-history/);assert.doesNotMatch(preview,/data-standup-copy/);
+});
+
+test('copies a pasteable rich chart and plain text before archiving and can retry a failed archive without recopying',async () => {
+  const copied=[],saved=[];
+  const {browser,run,status,click} = page({async write(items){copied.push(items);}});
+  const context = data();browser.getStandupContext = () => context;
+  browser.openDialog = ()=>{};
+  browser.saveStandupSnapshot = async (...args) => {saved.push(args);if(saved.length===1)throw Error('offline');};
+  click({target:{closest:()=>({hasAttribute:()=>true})}});
+  browser.button = {disabled:false,textContent:''};
+  await run('copyOpenStandup(button)');
+  assert.match(status.textContent,/历史保存失败/);assert.equal(browser.button.textContent,'重试保存');
+  assert.equal(copied.length,1);assert.equal(saved[0][0],context);
+  const payload=copied[0][0].data;
+  assert.match(await payload['text/html'].text(),/<table/);assert.match(await payload['text/plain'].text(),/消耗　80 元 \/ 22 元　\+10%/);
+  assert.doesNotMatch(await payload['text/plain'].text(),/\| ---/);assert.match(saved[0][1],/\| 指标 \|/);
+  await run('copyOpenStandup(button)');
+  assert.equal(copied.length,1);assert.equal(saved.length,2);assert.match(status.textContent,/已保存/);
+});
+
+test('falls back to text-only clipboard when rich copy is rejected',async () => {
+  let text='';
+  const {browser,run} = page({async write(){throw Error('not supported');},async writeText(value){text=value;}});
+  browser.context=data();
+  await run('copyStandupClipboard(standupDraft(context),"整份日会")');
+  assert.equal(text,'整份日会');
+});
