@@ -39,7 +39,7 @@ async function memberRead(request,db,companyId,entries,companies,verified){
   for(const row of records.demands){
     if(row.archived||!globalThis.FlowTeam.allows(entries,companyId,row,'demand.read'))continue;
     const {id,title,state,planStart='',planEnd='',prdUrl=''}=row;
-    demands.push({id,title,state,planStart,planEnd,prdUrl,canEditDelivery:globalThis.FlowTeam.allows(entries,companyId,row,'delivery.progress.update')});
+    demands.push({id,title,state,planStart,planEnd,prdUrl,placements:row.placements??[...new Set((row.metricGroups||[]).map(g=>g.placement).filter(Boolean))],canEditDelivery:globalThis.FlowTeam.allows(entries,companyId,row,'delivery.progress.update')});
   }
   const totals=new Map();
   for(const row of records.revenue){

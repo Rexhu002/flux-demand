@@ -56,7 +56,10 @@ test('manual modal appends named SID queries through SQLite and rejects overlap 
     };
     const error={},elements=Object.fromEntries(Object.entries(w).map(([k,value])=>[k,{value}]));
     Object.assign(elements,{controlSids:{value:'A'},treatmentSids:{value:'B'},name:{value:'首次观察'}});
-    const form={id:'manual-observation-form',dataset:{trackingRow:'19',run:'1'},elements,querySelector:()=>error,querySelectorAll:()=>[]};
+    elements.mergePlacements={checked:false};
+    const arm={querySelector:selector=>selector==='[data-treatment-name]'?{value:'排序组'}:selector==='[data-treatment-sids]'?elements.treatmentSids:{checked:false}};
+    const picker={querySelectorAll:()=>[]};
+    const form={id:'manual-observation-form',dataset:{trackingRow:'19',run:'1'},elements,querySelector:sel=>sel==='.exp-error'?error:picker,querySelectorAll:()=>[arm]};
     await submit({target:form,preventDefault(){}});
     const saved=await stored();
     assert.equal(saved.manualObservations.length,1);
@@ -104,4 +107,45 @@ test('Hive rehearsal restores saved observations only to the same demand and SID
   ctx.restoreDemoObservations([row,other,different]);
   assert.equal(row.manualObservations[0].name,'留存记录');
   assert.equal(other.manualObservations,undefined);assert.equal(different.manualObservations,undefined);
+});
+
+test('multi-SID named groups can share a control, merge selected arms and combine only complete matched placements',()=>{
+  const {ctx}=page(),row=demand();
+  row.metricGroups=[];row.sidDaily=[];
+  for(const [n,p,f] of [[23,'信息流',1],[23,'详情页',2],[24,'信息流',1],[24,'详情页',2]]){
+    for(const [sid,spend] of [['A1',40],['A2',60],['B1',55],['B2',65],['C1',70],['C2',80]]){
+      if(n===24&&p==='详情页'&&sid==='C2')continue;
+      row.sidDaily.push({date:date(n),placement:p,sid,impressions:100*f,clicks:10*f,deep:2*f,spend:spend*f,assigned:50*f,updatedAt:'2026-11-26T00:00:00+08:00'});
+    }
+  }
+  const stage=ctx.activeSegment(row),groups=[{name:'策略乙',sids:['B1','B2'],merge:true},{name:'策略丙',sids:['C1','C2'],merge:true}];
+  const record={...w,placements:['信息流','详情页'],mergePlacements:true,controlSids:['A1','A2'],treatmentGroups:groups};
+  assert.equal(ctx.observationError(record),'');
+  const sources=ctx.manualSidSources(stage,{controlSids:record.controlSids,treatmentSids:groups.flatMap(g=>g.sids),treatmentParts:groups.map(g=>g.sids)});
+  const merged=ctx.mergePlacementSources(sources,record.placements);
+  assert.equal(merged[0].days.length,1);assert.equal(merged[0].days[0].date,date(23));
+  assert.equal(merged[0].days[0].values[4],300);assert.equal(merged[0].days[0].values[5],810);
+  const html=ctx.manualResults(stage,record);
+  assert.match(html,/策略乙/);assert.match(html,/实验组合计 · 策略乙、策略丙/);assert.match(html,/版位合计 · 信息流、详情页/);
+  assert.match(ctx.observationError({...record,treatmentGroups:[groups[0],{...groups[1],sids:['A2']}]}),/一次/);
+  assert.match(ctx.manualResults(stage,{...record,placements:['信息流'],mergePlacements:false}),/信息流/);
+  assert.doesNotMatch(ctx.manualResults(stage,{...record,placements:['信息流'],mergePlacements:false}),/详情页/);
+  const history=ctx.switchSegment({...row,manualObservations:[{...record,id:'obs',name:'两版位'}],placements:record.placements,trackingPlacements:['信息流']},
+    {sid:'NEW',original:'B',start:date(30),reason:'调整流量',expEnd:''},'2026-11-30T12:00:00Z',date(30)).segmentHistory[0];
+  assert.equal(history.manualObservations[0].treatmentGroups.length,2);assert.deepEqual(history.trackingPlacements,['信息流']);
+});
+
+test('workspace persists multiple placements and named arms, rejects duplicate SID assignments and placements atomically',async()=>{
+  const db=openDatabase(':memory:');
+  try{
+    const obs={...w,id:'12345678-1234-4234-a123-123456789012',savedAt:'2026-11-30T12:00:00Z',name:'组合',
+      placements:['信息流','详情页'],mergePlacements:true,controlSids:['A1','A2'],treatmentGroups:[{name:'乙',sids:['B1','B2'],merge:true},{name:'丙',sids:['C1','C2'],merge:true}]};
+    const row={...demand(),placements:obs.placements,trackingPlacements:obs.placements,mergeTrackingPlacements:true,manualObservations:[obs]};
+    const post=(rev,v)=>workspaceApi(new Request('http://local/api/workspace',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({revision:rev,changes:[{c:'demands',k:String(v.id),v}]})}),db);
+    assert.equal((await post(0,row)).status,200);
+    assert.equal((await post(1,{...row,placements:['详情页','详情页']})).status,400);
+    assert.equal((await post(1,{...row,manualObservations:[{...obs,treatmentGroups:[obs.treatmentGroups[0],{name:'丙',sids:['B2']}]}]})).status,400);
+    const saved=await (await workspaceApi(new Request('http://local/api/workspace'),db)).json();
+    assert.equal(saved.revision,1);assert.deepEqual(saved.records.demands[0].manualObservations,[obs]);
+  }finally{db.close();}
 });

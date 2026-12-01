@@ -96,17 +96,19 @@ function experimentSettings(row,recovery=false,preparation=false){
       '<small>实际完成回收后填写日期，保存后此项将从待回收列表移除。</small><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存回收记录</button></div></form>');
     return;
   }
+  const placementField=placementPicker('trackingPlacements',trackPlacements(row),row)+
+    '<label><input type="checkbox" name="mergeTrackingPlacements" '+(row.mergeTrackingPlacements?'checked':'')+'>同时查看所选版位合计</label>';
   const fields=(preparation?['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','guardrail','source']:experimentKeys).map(key=>{
     const dates=['launchDate','expStart','expEnd','collected'];
     const type=dates.includes(key)?'date':['control','treatment'].includes(key)?'number':key==='conclusion'?'textarea':'text';
     return flowField(row,key,type);
   }).join('');
   if(preparation){
-    openDialog(dhead('准备实验',row.title)+'<form id="experiment-settings" data-preparation data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+'</div>'+(!hasExistingSegment(row)?'<h3>计划分组</h3>'+armSections(row.experimentArmDraft||[],true):'')+'<p class="exp-note">上线前可先保存策略和计划流量。首次配置生效分组时会带入这些值。</p><p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存实验设置</button></div></form>');
+    openDialog(dhead('准备实验',row.title)+'<form id="experiment-settings" data-preparation data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+'</div>'+placementField+(!hasExistingSegment(row)?'<h3>计划分组</h3>'+armSections(row.experimentArmDraft||[],true):'')+'<p class="exp-note">上线前可先保存策略和计划流量。首次配置生效分组时会带入这些值。</p><p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存实验设置</button></div></form>');
     return;
   }
   openDialog(dhead('实验设置与回收备注',row.title)+'<form id="experiment-settings" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+
-    '</div><label class="field">记录本次决策<select name="experimentOutcome"><option value="">仅保存设置</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label><label class="field">变更理由<input name="decisionReason" maxlength="500" placeholder="修改结论或记录决策时填写"></label><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
+    '</div>'+placementField+'<label class="field">记录本次决策<select name="experimentOutcome"><option value="">仅保存设置</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label><label class="field">变更理由<input name="decisionReason" maxlength="500" placeholder="修改结论或记录决策时填写"></label><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
 }
 document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-experiment-settings]');
@@ -137,9 +139,15 @@ document.addEventListener('submit',async event=>{
   if(form.hasAttribute('data-preparation')&&!hasExistingSegment(row)){
     try{draft=readArmFields(form,true);}catch(e){error.textContent=e.message;return;}
   }
+  const picker=form.querySelector('[data-placement-name="trackingPlacements"]');
+  const selected=picker?placementValues(picker):trackPlacements(row);
+  const mergePlaces=picker?fd.has('mergeTrackingPlacements'):!!row.mergeTrackingPlacements;
+  if(mergePlaces&&selected.length<2){error.textContent='请至少选择两个流量版位再合并。';return;}
+  const placementChanged=JSON.stringify(selected)!==JSON.stringify(trackPlacements(row))||mergePlaces!==!!row.mergeTrackingPlacements;
+  if(placementChanged){values.trackingPlacements=selected;values.mergeTrackingPlacements=mergePlaces;}
   const draftChanged=JSON.stringify(draft||[])!==JSON.stringify(row.experimentArmDraft||[]);
-  if(!changed.length&&!outcome&&!draftChanged){if(form.hasAttribute('data-preparation'))details(row.id);else dialog.close();return;}
-  const now=new Date().toISOString(),next={...row,...values,...(draftChanged?{experimentArmDraft:draft}:{}),updated:now,logs:[...row.logs,{at:now,text:[draftChanged?'更新实验分组草稿':'',changed.length?'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、'):'',outcome&&'记录决策：'+outcome].filter(Boolean).join(' · ')}]};
+  if(!changed.length&&!outcome&&!draftChanged&&!placementChanged){if(form.hasAttribute('data-preparation'))details(row.id);else dialog.close();return;}
+  const now=new Date().toISOString(),next={...row,...values,...(draftChanged?{experimentArmDraft:draft}:{}),updated:now,logs:[...row.logs,{at:now,text:[placementChanged?'调整实验追踪版位：'+(selected.join('、')||'全部版位'):'',draftChanged?'更新实验分组草稿':'',changed.length?'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、'):'',outcome&&'记录决策：'+outcome].filter(Boolean).join(' · ')}]};
   if(changed.includes('conclusion')){next.conclusionChangeReason=reason;next.conclusionChangeAt=now;}
   if(outcome)next.experimentDecisions=[...(row.experimentDecisions||[]),decisionSnapshot(next,outcome,reason,now)];
   if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();if(form.hasAttribute('data-preparation'))details(row.id);toast([outcome&&'已记录'+outcome,changed.includes('collected')&&values.collected&&'已登记实际回收日期'].filter(Boolean).join(' · ')||'实验设置已保存');}
@@ -179,6 +187,7 @@ function workflowDetail(r) {
   const actions='<div class="exp-actions">'+prepare+configure+(!r.archived&&hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'')+
     '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>';
   let html=decisionTimeline(stage)+'<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
+  html+=automaticPlacementTotals(stage);
   if(!linked)return html+(hasLinkedExperiment(r)?demandSegmentControls(r):'')+'<p class="exp-note">配置对照组和实验组 SID 后，这里会显示匹配的完整日数据。</p>';
   html+='<h4>自动追踪 · 全部完整日</h4>'+demandSegmentControls(r);
   for(const reading of currentExperimentReadouts(r)){

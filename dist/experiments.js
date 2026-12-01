@@ -63,7 +63,7 @@ function experimentCalendar(row,identity=didSeries(row),today=reportToday(),sids
   const switchIn=row.sidStart||row.start, switchOut=row.closed;
   if(switchIn)excluded.set(switchIn,'SID 切换日');
   if(switchOut)excluded.set(switchOut,'SID 切换日');
-  return {launch,excluded,observationStart:row.expStart,end:row.expEnd,delayed:delayedPartitionDates(row,sids),first:switchIn?revDay(switchIn,1):'',last:revDay(switchOut && switchOut<today?switchOut:today,-1),today};
+  return {launch,excluded,placements:row.trackingPlacements??row.placements??[],observationStart:row.expStart,end:row.expEnd,delayed:delayedPartitionDates(row,sids),first:switchIn?revDay(switchIn,1):'',last:revDay(switchOut && switchOut<today?switchOut:today,-1),today};
 }
 function savedBeforeDayEnd(sample) {
   const time=Object.hasOwn(sample,'confirmedAt')?sample.confirmedAt:sample.updatedAt;
@@ -84,6 +84,7 @@ function observationDateReason(cal,date){
   return '';
 }
 function ordinaryExclusionReason(cal,sample){
+  if(cal.placements?.length&&!cal.placements.includes(cal.placement??sample.placement))return '所选版位之外';
   return exclusionReason(cal,sample)||observationDateReason(cal,sample.date);
 }
 function completeDaily(row){
@@ -229,8 +230,9 @@ function experimentDetail(active) {
   const stage=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
   const row=stage.closed?{id:active.id,title:active.title,...stage}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
-  const raw=recorded.length?recorded:(stage.metricGroups||[]).flatMap(g=>{
+  const raw=recorded.length&&!calendar.placements.length?recorded:(stage.metricGroups||[]).flatMap(g=>{
     const pairedCalendar=experimentCalendar(stage,undefined,undefined,[g.controlSid,g.sid]);
+    pairedCalendar.placement=g.placement;
     return g.days.map(d=>({...d,reason:ordinaryExclusionReason(pairedCalendar,d),pair:[g.controlSid||'—',g.sid||'—'].join(' / '),
       control:d.values[4],treatment:d.values[5],source:'分组日报 · '+g.name}));
   }).sort((a,b)=>b.date.localeCompare(a.date));
@@ -249,11 +251,11 @@ function experimentDetail(active) {
   }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
   const linked=sidSpendReadings(stage);
   function ordinaryAnalysisPanel(){
-    return decisionTimeline(stage)+experimentCorePanel(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
+    return decisionTimeline(stage)+automaticPlacementTotals(stage)+experimentCorePanel(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
       experimentTrendPanel(active,stage)+groupReportPanel(active,stage);
   }
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+manualTrackingButton(active,stage)+(!stage.closed?assistantReminderButton(row)+'<button class="outline" data-experiment-settings="'+row.id+'">设置与回收决策</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    segmentControls(active,stage)+takeaway+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    segmentControls(active,stage)+'<p class="exp-context">流量版位 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+takeaway+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     experimentMethodControls(active,stage)+'<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
     '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+

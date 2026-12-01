@@ -34,6 +34,7 @@ function parseGroupDays(text,custom,now){
 }
 function groupDays(stage,group,period){
   const cal=experimentCalendar(stage,undefined,undefined,[group.controlSid,group.sid]);
+  cal.placement=group.placement;
   return (group.days||[]).filter(s=>!ordinaryExclusionReason(cal,s) &&
     (!period||(s.date>=period.start&&s.date<=period.through))).sort((a,b)=>a.date.localeCompare(b.date));
 }
@@ -43,7 +44,7 @@ function sidSpendReadings(stage,through=reportToday()){
   if(!controls.length||!treatments.length)return null;
   const target=[through,experimentCalendar(stage).last,stage.expEnd||'9999'].sort()[0];
   const period={start:stage.start||stage.sidStart||'0001-01-01',through:target};
-  const groups=(stage.metricGroups||[]).filter(g=>controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid));
+  const groups=(stage.metricGroups||[]).filter(g=>(!trackPlacements(stage).length||trackPlacements(stage).includes(g.placement))&&controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid));
   const uniquePair=controls.length===1&&treatments.length===1;
   const readings=[];
   for(const g of groups){
@@ -123,6 +124,7 @@ function observationEvidence(stage,group,through=reportToday(),dailyMetric,daily
   const sids=targetGroup?[targetGroup.controlSid,targetGroup.sid].filter(Boolean):undefined;
   const series=dailyMetric==='消耗'?spendSeriesRow(stage):stage;
   const cal=experimentCalendar(group?stage:series,undefined,undefined,sids);
+  if(group)cal.placement=group.placement;
   const raw=group?(group.days||[]):currentDaily(series);
   const target=[through,cal.last,stage.expEnd||'9999'].sort()[0];
   const start=[cal.first,cal.observationStart,cal.launch&&revDay(cal.launch,1)].filter(Boolean).sort().at(-1);
@@ -188,7 +190,7 @@ function observationEvidence(stage,group,through=reportToday(),dailyMetric,daily
 function experimentEvidence(stage,through=reportToday()){
   const arms=knownArms(stage),controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
   const paired=controls.length>0&&treatments.length>0;
-  const groups=(stage.metricGroups||[]).filter(g=>!paired||controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid));
+  const groups=(stage.metricGroups||[]).filter(g=>(!trackPlacements(stage).length||trackPlacements(stage).includes(g.placement))&&(!paired||controls.some(a=>a.sid===g.controlSid)&&treatments.some(a=>a.sid===g.sid)));
   const entries=groups.map(g=>observationEvidence(stage,g,through));
   const scalarMetric=companyProfile.metricLabel||'消耗';
   const solePair=controls.length===1&&treatments.length===1?{controlSid:controls[0].sid,sid:treatments[0].sid}:null;
@@ -326,6 +328,18 @@ function coreMetricTable(stage,group,includeEvidence=true){
   return '<div class="core-readout"><p><strong>'+esc(group?[group.name,group.controlSid&&group.sid&&'（'+group.controlSid+' / '+group.sid+'）'].filter(Boolean).join(' '):'指标日报')+'</strong> · '+esc(range)+'</p><p class="exp-note">'+esc(basis)+'</p>'+
     (includeEvidence?evidenceMarkup(group?[observationEvidence(stage,group)]:experimentEvidence(stage).filter(e=>!e.group)):'')+monitorTable(['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows)+'</div>';
 }
+function automaticPlacementTotals(stage){
+  if(!stage.mergeTrackingPlacements)return '';
+  const places=trackPlacements(stage),arms=sourceArmDefaults(stage);
+  if(places.length<2)return '';
+  const cards=arms.groups.map(arm=>{
+    const sources=manualSidSources(stage,{controlSids:arms.controls,treatmentSids:arm.sids});
+    const totals=mergePlacementSources(sources,places);
+    return totals.map(s=>coreMetricTable(stage,{...s.group,name:arm.name+' · '+s.name,days:s.days},false)).join('')||
+      '<p class="exp-note">'+esc(arm.name)+' · 暂无所选版位均已出数的完整日。</p>';
+  }).join('');
+  return '<section class="experiment-core"><h3>版位合计 · '+esc(places.join('、'))+'</h3>'+cards+'</section>';
+}
 function experimentCorePanel(stage){
   const linked=sidSpendReadings(stage),groups=linked?.groups||stage.metricGroups||[];
   return '<section class="experiment-core"><h3>核心指标 · 本段全部完整日</h3>'+
@@ -389,7 +403,7 @@ function groupEditor(row,index){
     '<div class="formgrid">'+field('分组名称','name',g.name,'required maxlength="80"')+field('对照组计划分流（%，可选）','controlShare',g.controlShare??initialShare('control'),'type="number" step="any" min="0" max="100"')+field('实验组计划分流（%）','share',g.share??initialShare('treatment'),'type="number" step="any" min="0" max="100" required')+
     (row.experimentArms?reportArmField(row,'control',g.controlSid,!!g.days?.length)+reportArmField(row,'treatment',g.sid,!!g.days?.length):
       field('对照 SID','controlSid',g.controlSid,'maxlength="240"')+field('实验 SID','sid',g.sid??row.sid,'maxlength="240"'))+field('本段上线日期（北京时间）','launchDate',experimentCalendar(row).launch,'type="date" required')+'</div>'+
-    '<div class="formgrid">'+field('版位 / 素材比例','placement',g.placement,'maxlength="120"')+field('验证点','hypothesis',g.hypothesis,'maxlength="500"')+'</div>'+
+    '<div class="formgrid">'+field('数据所属流量版位','placement',g.placement??(trackPlacements(row).length===1?trackPlacements(row)[0]:''),'maxlength="120"')+field('验证点','hypothesis',g.hypothesis,'maxlength="500"')+'</div>'+
     (row.experimentArms?'':field('对照组策略','controlStrategy',g.controlStrategy,'maxlength="500"')+field('实验组策略','change',g.change,'required maxlength="500"'))+field('线上截图链接','screenshot',g.screenshot,'type="url" maxlength="2000"')+
     '<label class="field">CVR 口径<select name="custom"><option value="0">深转化 / 点击</option><option value="1" '+(custom?'selected':'')+'>自定义转化数 / 基数</option></select></label>'+
     '<details class="single-day"><summary>逐项填写一天的数据</summary>'+field('统计日','entryDate',revDay(reportToday(),-1),'type="date"')+'<div class="day-grid">'+singleGroupDay(custom)+'</div><button type="button" class="outline" data-append-group-day>填入下方日报</button></details>'+
@@ -441,9 +455,9 @@ document.addEventListener('click',e=>{
     return;
   }
   const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+esc(row.title)+' · 实验报告</title><style>body{font:15px/1.6 system-ui;margin:2em}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.5em;text-align:left}thead{background:#eef1ec}td{white-space:pre-line}a{overflow-wrap:anywhere}</style><h1>'+esc(row.title)+'</h1><p>'+esc(segmentLabel(stage))+'</p>'+
-    armOverview(stage)+((stage.metricGroups?.length||stage.dailyMeasurements?.length)?'<h2>普通实验分析</h2>'+
+    '<p>流量版位 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+armOverview(stage)+((stage.metricGroups?.length||stage.dailyMeasurements?.length)?'<h2>普通实验分析</h2>'+
       (stage.metricGroups?.length?stage.metricGroups.map(g=>'<h3>'+esc(g.name)+'</h3>'+groupTable(stage,g)).join(''):coreMetricTable(stage,null)):'')+
-    manualRecords(stage).map(record=>'<h2>手动观测 · '+esc(record.name)+'</h2>'+manualResults(stage,record)).join('')+
+    automaticPlacementTotals(stage)+manualRecords(stage).map(record=>'<h2>手动观测 · '+esc(record.name)+'</h2>'+manualResults(stage,record)).join('')+
     ((stage.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):'')+'</html>';
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
   a.href=url;a.download='实验报告-AD-'+row.id+'-第'+stage.number+'段.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

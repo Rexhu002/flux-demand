@@ -276,7 +276,8 @@ function poolTable(data) {
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));
     const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
     const actions='<div class="pool-row-actions">'+adjustGroupButton(r)+'<button type="button" class="glance-open" data-edit-demand="'+r.id+'">编辑</button></div>';
-    const cells={title:name,actions,priority,rank,state:status,owner,updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
+    const placementText=demandPlacements(r).join('、')||'未指定';
+    const cells={title:name,actions,priority,rank,state:status,owner,placements:'<button type="button" class="cell-value" data-edit-demand="'+r.id+'" title="'+esc(placementText)+'">'+esc(placementText)+'</button>',updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
     const classes={updated:'date',experiment:'pool-exp-cell'};
     return '<tr data-id="'+r.id+'">'+poolColumns.map(({field})=>
       '<td'+(classes[field]?' class="'+classes[field]+'"':'')+'>'+cells[field]+'</td>').join('')+'</tr>';

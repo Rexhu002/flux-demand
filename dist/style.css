@@ -104,9 +104,9 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 
 /* Resolve the title against the viewport before adding the independent field widths. */
 .tablewrap .demand-table{
-  --width-title:max(12.5rem,100% - 58.5rem);--width-experiment:13rem;--width-priority:6.25rem;--width-rank:6.5rem;
+  --width-title:max(12.5rem,100% - 58.5rem - var(--width-placements,130px));--width-experiment:13rem;--width-priority:6.25rem;--width-rank:6.5rem;
   --width-state:10.25rem;--width-owner:6.25rem;--width-updated:6.25rem;--width-actions:10rem;
-  width:calc(var(--width-title) + var(--width-experiment) + var(--width-priority) + var(--width-rank) + var(--width-state) + var(--width-owner) + var(--width-updated) + var(--width-actions));
+  width:calc(var(--width-title) + var(--width-experiment) + var(--width-priority) + var(--width-rank) + var(--width-state) + var(--width-owner) + var(--width-updated) + var(--width-placements,130px) + var(--width-actions));
   min-width:0;table-layout:fixed
 }
 .demand-table .experiment-col{width:var(--width-experiment)}

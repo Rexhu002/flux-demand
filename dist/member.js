@@ -11,9 +11,9 @@ function memberDemandTable(demands,editable,canReadAudit){
       '<button class="primary" type="submit">保存排期</button></form></details>':'';
     return '<tr data-member-demand="'+esc(row.id)+'"><th scope="row"><small>AD-'+esc(row.id)+'</small><strong>'+esc(row.title)+'</strong>'+
       (link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看 PRD</a>':'')+(canReadAudit?'<button type="button" class="outline" data-member-audit="'+esc(row.id)+'">操作记录</button>':'')+'</th>'+
-      '<td>'+esc(row.state)+'</td><td>'+esc(schedule)+edit+'</td></tr>';
+      '<td>'+esc(row.state)+'</td><td>'+esc((row.placements||[]).join('、')||'未指定')+'</td><td>'+esc(schedule)+edit+'</td></tr>';
   });
-  return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>研发排期</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
+  return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>流量版位</th><th>研发排期</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 }
 
 function memberRevenueTable(records){

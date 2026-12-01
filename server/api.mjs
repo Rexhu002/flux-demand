@@ -8,6 +8,10 @@ function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
 function invalid(message,status=400){throw Object.assign(new Error(message),{status});}
+function validatePlacements(values){
+  if(values===undefined)return;
+  if(!Array.isArray(values)||values.some(v=>typeof v!=='string'||!v.trim()||v!==v.trim()||v.length>120)||new Set(values).size!==values.length)invalid('流量版位须为不重复的名称列表');
+}
 function validateArms(arms,draft=false){
   if(arms===undefined)return;
   if(!Array.isArray(arms))invalid('实验分组配置格式无效');
@@ -176,6 +180,10 @@ function identity(collection,row){
     }
     validateArms(row.experimentArmDraft,true);
     for(const segment of [row,...(row.segmentHistory||[])]){
+      validatePlacements(segment?.placements);validatePlacements(segment?.trackingPlacements);
+      if(segment?.mergeTrackingPlacements!==undefined&&(typeof segment.mergeTrackingPlacements!=='boolean'||
+         segment.mergeTrackingPlacements&&(segment.trackingPlacements??segment.placements??[]).length<2))invalid('自动追踪版位合并配置无效');
+      for(const w of segment.didWindows||[])validatePlacements(w?.placements);
       const records=segment?.manualObservations??[];
       if(!Array.isArray(records))invalid('手动观测记录格式无效');
       const ids=new Set();
@@ -184,8 +192,23 @@ function identity(collection,row){
            typeof r.savedAt!=='string'||!Number.isFinite(Date.parse(r.savedAt)))invalid('手动观测编号或名称无效');
         ids.add(r.id);
         const validList=v=>Array.isArray(v)&&v.every(id=>typeof id==='string'&&id===id.trim()&&id.length>0&&id.length<=240&&!/[,，、]/.test(id));
-        if(!validList(r.controlSids)||!validList(r.treatmentSids)||Boolean(r.controlSids.length)!==Boolean(r.treatmentSids.length)||
-           new Set([...r.controlSids,...r.treatmentSids]).size!==r.controlSids.length+r.treatmentSids.length)invalid('手动观测的对照和实验 SID 无效或重复');
+        if(!validList(r.controlSids))invalid('对照 SID 无效');
+        let groups=r.treatmentGroups;
+        if(groups===undefined){
+          if(!validList(r.treatmentSids))invalid('实验 SID 无效');
+          groups=r.treatmentSids.length?[{name:'实验组',sids:r.treatmentSids}]:[];
+        }else if(r.treatmentSids!==undefined)invalid('实验组口径重复');
+        if(!Array.isArray(groups)||!!r.controlSids.length!==!!groups.length)invalid('实验组与对照组配置不完整');
+        const used=new Set(r.controlSids),names=new Set();let merged=0;
+        for(const g of groups){
+          if(!g||typeof g.name!=='string'||!g.name.trim()||g.name.length>80||names.has(g.name.trim())||!validList(g.sids)||!g.sids.length||
+             g.merge!==undefined&&typeof g.merge!=='boolean')invalid('实验组名称或 SID 无效');
+          names.add(g.name.trim());if(g.merge)merged++;
+          for(const sid of g.sids){if(used.has(sid))invalid('SID 不可重复归组');used.add(sid);}
+        }
+        if(used.size<r.controlSids.length+groups.reduce((n,g)=>n+g.sids.length,0)||merged===1)invalid('分组 SID 重复或合并组不足');
+        validatePlacements(r.placements);
+        if(r.mergePlacements!==undefined&&typeof r.mergePlacements!=='boolean'||r.mergePlacements&&(!groups.length||(r.placements||[]).length<2))invalid('合并版位配置无效');
       }
       for(const w of [...records,...(segment?.manualWindow!=null?[segment.manualWindow]:[])]){
         const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;

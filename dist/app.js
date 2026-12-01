@@ -295,7 +295,7 @@ function details(id){
     '<button class="outline" type="button" data-add-prd>添加 PRD 链接</button>';
   const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.visibility==='private'?' · 仅自己可见':'')+(r.archived?' · 已归档':'')+'</span>'+
     pill(r.priority,prs,prColors,true)+pill(r.state,states,stateColors)+documentAction+(hasLinkedExperiment(r)?manualTrackingButton(r,activeSegment(r)):'')+'</div>'+
-    '<dl class="request-facts">'+fact('负责人',r.owner)+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
+    '<dl class="request-facts">'+fact('负责人',r.owner)+fact('流量版位',demandPlacements(r).join('、')||'未指定')+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+'</dl></section>';
   const brief='<section class="request-brief"><div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p></div>'+
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
@@ -312,7 +312,7 @@ function visibilitySetting(row){
   return '<label class="privacy-setting"><input type="checkbox" name="privateDemand" '+(row?.visibility==='private'?'checked ':'')+
     (enabled?'':'disabled')+'><span>仅自己可见<small>'+esc(hint)+'</small></span></label>';
 }
-function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector('[name="title"]').focus()}
+function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',demandPlacements(r||{}),r||{},'未指定')+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector('[name="title"]').focus()}
 async function save(next){
   try{next=rankPool(next);await writeCollections({demands:next});rows=next;return true;}
   catch(error){alert(error.message);return false;}
@@ -321,7 +321,7 @@ document.addEventListener('submit', async event => {
   if (event.target.id !== 'reqform') return;
   event.preventDefault();
   if ($('#new-engineer').value.trim()) addEngineer();
-  const fd = new FormData(event.target), values = readWorkflow(fd);
+  const fd = new FormData(event.target), values = {...readWorkflow(fd),placements:fd.getAll('placements')};
   for (const key of ['title','cat','priority','state','owner','desc','metric','prdUrl']) {
     values[key] = String(fd.get(key) || '').trim();
   }
@@ -340,12 +340,12 @@ document.addEventListener('submit', async event => {
     return;
   }
   const now = new Date().toISOString();
-  const labels = {...fieldLabels, title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',desc:'业务描述',metric:'验收指标',prdUrl:'PRD 链接',engineers:'参与研发'};
+  const labels = {...fieldLabels, title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',desc:'业务描述',metric:'验收指标',prdUrl:'PRD 链接',engineers:'参与研发',placements:'流量版位'};
   const changes = [];
   for (const [name,value] of Object.entries(values)) {
     if (!previous) break;
-    const before = name==='engineers' ? [...(previous.engineers||[])].sort().join('、') : previous[name]??'';
-    const after = name==='engineers' ? [...value].sort().join('、') : value;
+    const before = ['engineers','placements'].includes(name) ? [...(previous[name]||[])].sort().join('、') : previous[name]??'';
+    const after = ['engineers','placements'].includes(name) ? [...value].sort().join('、') : value;
     if (after === before) continue;
     if (['desc','metric','title','conclusion','source','guardrail','prdUrl'].includes(name)) changes.push('更新'+labels[name]);
     else changes.push(labels[name]+'由「'+(before||'未填写')+'」调整为「'+(after||'未填写')+'」');

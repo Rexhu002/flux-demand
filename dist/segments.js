@@ -1,6 +1,6 @@
 'use strict';
 
-const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions','manualWindow','manualObservations','sidDaily'];
+const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions','placements','trackingPlacements','mergeTrackingPlacements','manualWindow','manualObservations','sidDaily'];
 let viewingSegment=null;
 function runNumber(row){return (row.segmentHistory||[]).length+1}
 function segmentLabel(s){
@@ -62,7 +62,7 @@ function armFields(role,arm={},draft=false){
   const label=role==='control'?'对照组':'实验组';
   return '<fieldset class="arm-entry" data-arm-role="'+role+'"><legend>'+label+'</legend><div class="formgrid">'+
     '<label class="field">组名<input data-arm-name required maxlength="80" value="'+esc(arm.name||label)+'"></label>'+
-    '<label class="field">SID'+(draft?'（待分配可留空）':'')+'<input data-arm-sid '+(draft?'':'required')+' maxlength="240" value="'+esc(arm.sid)+'"></label></div>'+
+    '<label class="field">SID'+(draft?'（待分配可留空）':'')+'<input data-arm-sid placeholder="多个 SID 用逗号分隔" '+(draft?'':'required')+' maxlength="240" value="'+esc(arm.sid)+'"></label></div>'+
     '<label class="field">策略描述<textarea data-arm-strategy '+(draft?'':'required')+' maxlength="500" rows="2">'+esc(arm.strategy)+'</textarea></label>'+
     '<label class="field">计划流量占比（%，可选）<input type="number" data-arm-share min="0" max="100" step="any" value="'+esc(arm.share??'')+'"></label>'+
     '<button type="button" class="outline" data-remove-arm>移除此组</button></fieldset>';
@@ -105,12 +105,53 @@ function readArmFields(form,draft=false){
   for(const role of ['control','treatment'])if(!arms.some(a=>a.role===role))throw Error('请至少保留一个对照组和一个实验组。');
   return arms;
 }
+function observedPlacements(r={}){
+  return [...new Set([...(r.metricGroups||[]),...(r.sidDaily||[])].map(g=>g.placement).filter(Boolean))];
+}
+function demandPlacements(r={}){
+  return r.placements??observedPlacements(r);
+}
+function trackPlacements(r){
+  return r.trackingPlacements??r.placements??[];
+}
+function placementChoice(name,value,checked){
+  return '<label><input type="checkbox" name="'+name+'" value="'+esc(value)+'" '+(checked?'checked':'')+'>'+esc(value)+'</label>';
+}
+function placementPicker(name,selected,row={},empty='全部版位'){
+  const options=new Set([...selected,...demandPlacements(row),...observedPlacements(row),
+    ...(typeof rows==='undefined'?[]:rows.flatMap(r=>demandPlacements(r))), '信息流','详情页推荐卡','周边推荐卡','搜索结果页','激励视频']);
+  return '<details class="placement-picker" data-placement-name="'+name+'" data-empty="'+empty+'"><summary>流量版位 · <span>'+esc(selected.join('、')||empty)+'</span></summary>'+
+    '<div class="placement-options">'+[...options].map(v=>placementChoice(name,v,selected.includes(v))).join('')+'</div>'+
+    '<div class="add-person"><input data-placement-new maxlength="120" placeholder="自定义版位" aria-label="自定义版位"><button type="button" class="outline" data-placement-add>添加版位</button></div></details>';
+}
+function placementValues(picker){
+  return [...picker.querySelectorAll('input:checked')].map(input=>input.value);
+}
+function addPlacement(picker){
+  const input=picker.querySelector('[data-placement-new]'),value=input.value.trim();
+  if(!value)return;
+  const options=picker.querySelector('.placement-options');
+  let choice=[...options.querySelectorAll('input')].find(el=>el.value===value);
+  if(!choice){options.insertAdjacentHTML('beforeend',placementChoice(picker.dataset.placementName,value,true));choice=options.lastElementChild.querySelector('input');}
+  choice.checked=true;input.value='';choice.dispatchEvent(new Event('change',{bubbles:true}));
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-placement-add]');
+  if(b)addPlacement(b.closest('.placement-picker'));
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.target.matches('[data-placement-new]')){e.preventDefault();addPlacement(e.target.closest('.placement-picker'));}
+});
+document.addEventListener('change',e=>{
+  const picker=e.target.closest?.('.placement-picker');
+  if(picker){picker.querySelector('summary span').textContent=placementValues(picker).join('、')||picker.dataset.empty;}
+});
 function segmentOptions(row,selected){
   return allSegments(row).map(s=>{
     const main='<option value="'+s.number+'" '+(s.number===selected?'selected':'')+'>'+esc(segmentLabel(s))+(s.closed?' · 历史':' · 当前')+'</option>';
     const records=manualRecords(s);
     return main+records.map(r=>{
-      const scope=r.controlSids?.length?' · '+r.controlSids.join('+')+' / '+r.treatmentSids.join('+'):'';
+      const scope=r.controlSids?.length?' · '+observationScope(r):'';
       return '<option value="manual/'+s.number+'/'+esc(r.id)+'">手动 · '+esc(r.name+scope)+' · '+esc(r.abStart)+' 至 '+esc(r.abEnd)+'</option>';
     }).join('');
   }).join('');

@@ -39,16 +39,24 @@ function didObservations(row,w){
   const samples=new Map();
   if(aggregate||selected&&single){
     for(const d of row.dailyMeasurements||[]){
-      if(didSeriesMatches(d,w)&&!exclusionReason(calendar,d))samples.set(d.date,d);
+      if((!w.placements?.length||w.placements.length===1&&w.placements.includes(d.placement))&&didSeriesMatches(d,w)&&!exclusionReason(calendar,d))samples.set(d.date,d);
     }
   }
-  for(const d of group?.days||[]){
+  const places=w.placements||[];
+  let groupDaysForWindow=group?.days||[];
+  if(group&&places.length){
+    const sources=manualSidSources(row,{controlSids:partitionSidMembers(group.controlSid),treatmentSids:partitionSidMembers(group.sid)})
+      .filter(source=>places.includes(source.group.placement)&&!!source.group.custom===!!group.custom);
+    groupDaysForWindow=places.length===1?(sources[0]?.days||[]):(mergePlacementSources(sources,places)[0]?.days||[]);
+  }
+  for(const d of groupDaysForWindow){
     if(exclusionReason(calendar,d))continue;
     const control=groupTotals([d],0,group.custom)[selected.metric],treatment=groupTotals([d],1,group.custom)[selected.metric];
     samples.set(d.date,{date:d.date,control,treatment});
   }
   let label=aggregate?'整段实验日报':'原分组已不可用';
   if(selected)label=selected.label+(single?' · 缺日时使用同一对分组的实验日报':'');
+  if(places.length)label+=' · '+(places.length>1?'合并流量版位 ':'流量版位 ')+places.join('、');
   return {samples,calendar,label};
 }
 function didEstimate(row,w,through) {
@@ -123,7 +131,7 @@ function didSetup(row) {
     '<option value="'+esc(o.key)+'" '+(choice===o.key?'selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select></label>';
   openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc(s.experimentId)+' · '+esc(s.metric)+'</p>'+
     '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天仅保留原始记录，干预后从次日计算。</p>'+
-    source+field('基线期开始','start',w?.start)+field('干预日期','intervention',w?.intervention)+field('干预期结束','end',w?.end)+
+    source+placementPicker('didPlacements',w?w.placements||[]:trackPlacements(row),row)+field('基线期开始','start',w?.start)+field('干预日期','intervention',w?.intervention)+field('干预期结束','end',w?.end)+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存窗口</button></div></form>');
 }
 document.addEventListener('click',event=>{
@@ -142,7 +150,8 @@ document.addEventListener('submit',async event=>{
     form.querySelector('.exp-error').textContent='实验信息已更新，请重新打开设置。';return;
   }
   const fd=new FormData(form);
-  const config={...didSeries(row),observationSource:fd.get('observationSource'),start:fd.get('start'),intervention:fd.get('intervention'),end:fd.get('end')};
+  const config={...didSeries(row),placements:fd.getAll('didPlacements'),observationSource:fd.get('observationSource'),start:fd.get('start'),intervention:fd.get('intervention'),end:fd.get('end')};
+  if(config.placements.length>1&&config.observationSource==='daily'){form.querySelector('.exp-error').textContent='合并多个版位请先选择有 SID 的分组来源。';return;}
   if(row.sidStart && config.start<row.sidStart){form.querySelector('.exp-error').textContent='基线期须从本段生效日或之后开始。';return;}
   if(!validDidWindow(config)){
     form.querySelector('.exp-error').textContent='基线开始日期须早于干预日期，结束日期须在干预日当天或之后。';return;

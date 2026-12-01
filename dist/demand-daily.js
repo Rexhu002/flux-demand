@@ -7,6 +7,7 @@ function dailyStage(row,stage,date){
   const placements=new Map(), observations=new Map();
   const linked=sidSpendReadings(stage,date);
   for(const group of linked?.groups||stage.metricGroups||[]){
+    if(trackPlacements(stage).length&&!trackPlacements(stage).includes(group.placement))continue;
     const days=groupDays(stage,group,period);
     if(!days.length && ((stage.launchDate||stage.expStart||'')>date || !(group.days||[]).some(d=>d.date<=date) && date!==reportToday()))continue;
     const place=group.placement||'未标注版位';

@@ -42,11 +42,60 @@ function manualMetrics(source,days){
   return [{label:source.metric,unit:source.unit,control,treatment,change:relativeLift(control,treatment)}];
 }
 
+function observationArms(record){
+  return record.treatmentGroups??(record.treatmentSids?.length?[{name:'实验组',sids:record.treatmentSids}]:[]);
+}
+function observationScope(record){
+  const groups=observationArms(record);
+  return groups.length?'对照 '+record.controlSids.join('+')+' / '+groups.map(g=>g.name+' '+g.sids.join('+')).join(' / '):'原分组及整段日报';
+}
+
+function mergePlacementSources(sources,placements){
+  const result=[];
+  if(placements.length<2)return result;
+  for(const custom of [false,true]){
+    const parts=placements.map(p=>sources.find(s=>s.group?.placement===p&&!!s.group.custom===custom));
+    if(parts.some(s=>!s))continue;
+    const byDate=parts.map(s=>new Map(s.days.map(d=>[d.date,d])));
+    const days=[];
+    for(const date of byDate[0].keys()){
+      const paired=byDate.map(m=>m.get(date));
+      if(paired.some(d=>!d||savedBeforeDayEnd(d)))continue;
+      days.push({date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:paired[0].values.map((_,i)=>paired.reduce((n,d)=>n+d.values[i],0))});
+    }
+    if(!days.length)continue;
+    const group={...parts[0].group};
+    for(const key of ['controlShare','share'])if(!parts.every(s=>s.group[key]===group[key]))group[key]=null;
+    result.push({name:'版位合计 · '+placements.join('、')+(custom?' · 自定义 CVR':''),group,days});
+  }
+  return result;
+}
 function manualResults(stage,w=stage.manualWindow){
-  const sources=w.controlSids?.length?manualSidSources(stage,w):manualSources(stage);
-  const range='基准期 '+w.baseStart+' 至 '+w.baseEnd+'　·　A/B 期 '+w.abStart+' 至 '+w.abEnd;
-  const scope=w.controlSids?.length?'对照 SID '+w.controlSids.join('、')+' · 实验 SID '+w.treatmentSids.join('、'):'原分组及整段日报';
-  let html='<p class="exp-context">'+esc(range)+'</p><p>'+esc(scope)+'</p>';
+  const places=w.placements||[];
+  const common='<p class="exp-context">'+esc('基准期 '+w.baseStart+' 至 '+w.baseEnd+' · A/B 期 '+w.abStart+' 至 '+w.abEnd)+'</p>'+
+    '<p>流量版位 · '+esc(places.join('、')||'全部版位')+'</p>';
+  const groups=observationArms(w);
+  if(!groups.length){
+    const sources=manualSources(stage).filter(s=>!places.length||places.includes(s.group?.placement));
+    return common+manualTables(stage,w,sources);
+  }
+  const comparisons=[...groups];
+  const merge=groups.filter(g=>g.merge);
+  if(merge.length>1)comparisons.push({name:'实验组合计 · '+merge.map(g=>g.name).join('、'),sids:merge.flatMap(g=>g.sids),parts:merge.map(g=>g.sids)});
+  return common+comparisons.map(g=>{
+    let sources=manualSidSources(stage,{controlSids:w.controlSids,treatmentSids:g.sids,treatmentParts:g.parts})
+      .filter(s=>!places.length||places.includes(s.group.placement));
+    let missing='';
+    if(w.mergePlacements){
+      const joined=mergePlacementSources(sources,places);
+      if(!joined.length)missing='<p class="exp-note">版位合计暂无所有所选版位均已出数的完整日。</p>';
+      sources=[...joined,...sources];
+    }
+    return '<section class="manual-comparison"><h4>'+esc(g.name)+'</h4><p>对照 SID '+esc(w.controlSids.join('、'))+' · 实验 SID '+esc(g.sids.join('、'))+'</p>'+missing+manualTables(stage,w,sources)+'</section>';
+  }).join('');
+}
+function manualTables(stage,w,sources){
+  let html='';
   if(!sources.length)return html+'<p class="exp-note">当前段暂无匹配此口径的完整明细。</p>';
   for(const [i,source] of sources.entries()){
     const base=manualPeriodDays(stage,source,w.baseStart,w.baseEnd,true),ab=manualPeriodDays(stage,source,w.abStart,w.abEnd,false);
@@ -107,9 +156,10 @@ function manualSidSources(stage,record){
     if(savedBeforeDayEnd(d))continue;
     add(d.placement||'',false,[d.sid],d.date,[d.impressions,d.clicks,d.spend,d.deep],d.assigned,null,true);
   }
-  function total(map,ids){
+  function total(map,ids,subgroups){
     const singles=ids.map(id=>map.get(sidKey([id])));
-    const parts=singles.every(Boolean)?singles:[map.get(sidKey(ids))];
+    let parts=singles.every(Boolean)?singles:[map.get(sidKey(ids))];
+    if(!parts[0]&&subgroups)parts=subgroups.map(group=>total(map,group));
     if(parts.some(p=>!p||p.conflict))return null;
     const sum=field=>parts.every(p=>Number.isFinite(p[field]))?parts.reduce((n,p)=>n+p[field],0):null;
     return {values:parts[0].values.map((_,i)=>parts.reduce((n,p)=>n+p.values[i],0)),traffic:sum('traffic'),share:sum('share')};
@@ -118,32 +168,51 @@ function manualSidSources(stage,record){
   for(const {placement,custom,dates} of scopes.values()){
     const days=[],controlShares=new Set(),shares=new Set();
     for(const [date,map] of dates){
-      const a=total(map,record.controlSids),b=total(map,record.treatmentSids);
+      const a=total(map,record.controlSids),b=total(map,record.treatmentSids,record.treatmentParts);
       if(!a||!b)continue;
       controlShares.add(a.share);shares.add(b.share);
       days.push({date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:a.values.flatMap((v,i)=>[v,b.values[i]]),
         ...(a.traffic!=null&&b.traffic!=null?{traffic:[a.traffic,b.traffic]}:{})});
     }
     if(!days.length)continue;
-    const group={name:placement||'当前版位',custom,controlSid:record.controlSids.join(','),sid:record.treatmentSids.join(','),
+    const group={name:placement||'当前版位',placement,custom,controlSid:record.controlSids.join(','),sid:record.treatmentSids.join(','),
       controlShare:controlShares.size===1?[...controlShares][0]:null,share:shares.size===1?[...shares][0]:null};
     sources.push({name:group.name+(custom?' · 自定义 CVR':''),group,days});
   }
   return sources;
 }
 
+function manualArmEditor(group,available){
+  return '<fieldset class="manual-arm" data-manual-arm><legend>实验组</legend><div class="formgrid">'+
+    '<label class="field">组名<input data-treatment-name maxlength="80" value="'+esc(group.name)+'"></label>'+
+    '<label class="field">实验 SID<input data-treatment-sids maxlength="2048" placeholder="多个 SID 用逗号分隔" value="'+esc(group.sids.join(', '))+'"></label></div>'+
+    manualSidChoices(available,'treatmentSids')+'<div class="exp-actions"><label><input type="checkbox" data-merge-arm '+(group.merge?'checked':'')+'>计入实验组合计</label>'+
+    '<button type="button" class="outline" data-remove-manual-arm>移除本组</button></div></fieldset>';
+}
+function manualSidChoices(available,field){
+  return '<div class="manual-sid-picks">'+available.map(sid=>'<button type="button" class="outline" data-sid-pick="'+esc(sid)+'" data-sid-field="'+field+'">'+esc(sid)+'</button>').join('')+'</div>';
+}
+function sourceArmDefaults(stage){
+  const arms=knownArms(stage);
+  return {controls:[...new Set(arms.filter(a=>a.role==='control').flatMap(a=>partitionSidMembers(a.sid)))],
+    groups:arms.filter(a=>a.role==='treatment').map(a=>({name:a.name,sids:partitionSidMembers(a.sid)}))};
+}
 function manualDialogBody(row,stage,record){
   const editable=!manualReadOnly(row,stage),w=record||{};
   const available=[...new Set([...knownArms(stage).flatMap(a=>partitionSidMembers(a.sid)),...(stage.sidDaily||[]).map(d=>d.sid)])];
   const field=(label,name,type='date',value=w[name]||'')=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+
     (type==='date'?'required':name==='name'?'maxlength="80"':'maxlength="2048"')+'></label>';
-  const choices=name=>available.length?'<div class="manual-sid-picks" aria-label="可选 SID">'+available.map(sid=>
-    '<button type="button" class="outline" data-sid-pick="'+esc(sid)+'" data-sid-field="'+name+'">'+esc(sid)+'</button>').join('')+'</div>':'';
+  const defaults=sourceArmDefaults(stage);
+  const controls=record?w.controlSids||[]:defaults.controls;
+  const groups=record?observationArms(w):defaults.groups;
+  const initialGroups=groups.length?groups:[{name:'实验组 1',sids:[]}];
   const config=editable?'<form id="manual-observation-form" data-tracking-row="'+row.id+'" data-run="'+stage.number+'">'+
     field('观测名称','name','text')+'<div class="formgrid">'+field('基准期开始','baseStart')+field('基准期结束','baseEnd')+
-    field('A/B 期开始','abStart')+field('A/B 期结束','abEnd')+'</div><div class="formgrid">'+
-    '<div>'+field('对照 SID','controlSids','text',(w.controlSids||[]).join(', '))+choices('controlSids')+'</div><div>'+field('实验 SID','treatmentSids','text',(w.treatmentSids||[]).join(', '))+choices('treatmentSids')+'</div>'+
-    '</div><p class="exp-note">两栏均留空沿用原分组。自定义时可用逗号分隔多个 SID，仅纳入两侧数据齐全的完整日。</p>'+
+    field('A/B 期开始','abStart')+field('A/B 期结束','abEnd')+'</div>'+placementPicker('manualPlacements',record?w.placements||[]:demandPlacements(row),stage)+
+    '<label><input type="checkbox" name="mergePlacements" '+(w.mergePlacements?'checked':'')+'>同时查看所选版位合计</label>'+
+    field('共享对照 SID','controlSids','text',controls.join(', '))+manualSidChoices(available,'controlSids')+
+    '<div data-manual-arms>'+initialGroups.map(g=>manualArmEditor(g,available)).join('')+'</div><button type="button" class="outline" data-add-manual-arm>添加实验组</button>'+
+    '<p class="exp-note">勾选至少两个实验组可查看合计，共享对照只计一次。合并版位时，只统计所选版位和 SID 均齐全的完整日。</p>'+
     '<p class="exp-error" role="alert"></p><div data-manual-preview aria-live="polite"></div></form>':'';
   return '<div class="dhead"><div><small>'+esc(row.title)+' · 第 '+stage.number+' 段</small><h2 id="manual-dialog-title">手动观测</h2></div>'+
     '<button type="button" class="iconbtn" data-manual-close aria-label="关闭手动观测">'+icon('close')+'</button></div><div class="dbody">'+
@@ -159,15 +228,29 @@ function openManualObservation(row,stage,id){
   let modal=document.querySelector('#manual-observation-dialog');
   if(!modal){
     modal=document.createElement('dialog');modal.id='manual-observation-dialog';modal.setAttribute('aria-labelledby','manual-dialog-title');
-    document.body.append(modal);modal.addEventListener('close',()=>modal.remove(),{once:true});
+    document.body.append(modal);modal.addEventListener('close',()=>{if(!modal.open)modal.remove();});
   }
   modal.innerHTML=manualDialogBody(row,stage,record);
   if(!modal.open)modal.showModal();
 }
 document.addEventListener('click',e=>{
+  const add=e.target.closest('[data-add-manual-arm]'),remove=e.target.closest('[data-remove-manual-arm]');
+  if(add||remove){
+    const form=(add||remove).form,list=form.querySelector('[data-manual-arms]');
+    if(remove){
+      if(list.children.length===1){form.querySelector('.exp-error').textContent='请至少保留一个实验组。';return;}
+      remove.closest('[data-manual-arm]').remove();
+    }else{
+      const available=[...form.querySelectorAll('[data-sid-field="controlSids"]')].map(b=>b.dataset.sidPick);
+      const names=new Set([...list.querySelectorAll('[data-treatment-name]')].map(input=>input.value));
+      let n=1;while(names.has('实验组 '+n))n++;
+      list.insertAdjacentHTML('beforeend',manualArmEditor({name:'实验组 '+n,sids:[]},available));list.lastElementChild.querySelector('input').focus();
+    }
+    form.querySelector('[data-manual-preview]').replaceChildren();return;
+  }
   const pick=e.target.closest('[data-sid-pick]');
   if(pick){
-    const input=pick.form.elements[pick.dataset.sidField],ids=partitionSidMembers(input.value),sid=pick.dataset.sidPick;
+    const input=pick.closest('[data-manual-arm]')?.querySelector('[data-treatment-sids]')||pick.form.elements.controlSids,ids=partitionSidMembers(input.value),sid=pick.dataset.sidPick;
     input.value=(ids.includes(sid)?ids.filter(v=>v!==sid):[...ids,sid]).join(', ');
     input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();return;
   }
@@ -186,9 +269,17 @@ document.addEventListener('input',event=>{
 function observationError(record){
   const issue=trackingWindowError(record);
   if(issue)return issue;
-  const {controlSids:a,treatmentSids:b}=record;
-  if(!!a.length!==!!b.length)return '自定义取数需要同时填写对照 SID 和实验 SID。';
-  if([...a,...b].some(id=>id.length>240)||new Set([...a,...b]).size!==a.length+b.length)return '每个 SID 只能出现一次，且不超过 240 个字符。';
+  const controls=record.controlSids,groups=observationArms(record);
+  if(!Array.isArray(controls)||!Array.isArray(groups))return '分组格式无效。';
+  if(!!controls.length!==!!groups.length)return '请填写共享对照 SID 和各实验组 SID。';
+  const ids=[...controls],names=new Set();
+  for(const group of groups){
+    if(!group.name?.trim()||names.has(group.name)||!Array.isArray(group.sids)||!group.sids.length)return '每个实验组需要不同的组名和至少一个 SID。';
+    names.add(group.name);ids.push(...group.sids);
+  }
+  if(ids.some(id=>typeof id!=='string'||!id.length||id.length>240)||new Set(ids).size!==ids.length)return '每个 SID 只能出现一次，且不超过 240 个字符。';
+  if(groups.filter(g=>g.merge).length===1)return '请勾选至少两个实验组进行合并。';
+  if(record.mergePlacements&&((record.placements||[]).length<2||!groups.length))return '合并版位需要选择至少两个版位，并指定对照和实验 SID。';
   return '';
 }
 document.addEventListener('submit',async event=>{
@@ -200,7 +291,13 @@ document.addEventListener('submit',async event=>{
   if(!stage||manualReadOnly(row,stage)||stage.number!==Number(form.dataset.run)){error.textContent='分段或权限已变化，请重新打开。';return;}
   const record=Object.fromEntries(trackingFields.map(k=>[k,form.elements[k].value]));
   record.controlSids=partitionSidMembers(form.elements.controlSids.value);
-  record.treatmentSids=partitionSidMembers(form.elements.treatmentSids.value);
+  record.treatmentGroups=[...form.querySelectorAll('[data-manual-arm]')].map(el=>({
+    name:el.querySelector('[data-treatment-name]').value.trim(),sids:partitionSidMembers(el.querySelector('[data-treatment-sids]').value),
+    merge:el.querySelector('[data-merge-arm]').checked
+  }));
+  if(!record.controlSids.length&&record.treatmentGroups.length===1&&!record.treatmentGroups[0].sids.length&&!record.treatmentGroups[0].merge)record.treatmentGroups=[];
+  record.placements=placementValues(form.querySelector('[data-placement-name="manualPlacements"]'));
+  record.mergePlacements=form.elements.mergePlacements.checked;
   const issue=observationError(record);
   if(issue){error.textContent=issue;return;}
   if(stage.number>1&&stage.start&&record.baseStart<stage.start){error.textContent='基准期须从本段 SID 生效日或之后开始。';return;}

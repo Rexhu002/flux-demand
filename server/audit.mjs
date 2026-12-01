@@ -78,7 +78,7 @@ function demandAudit(old,row){
     if(Boolean(row.archived)!==Boolean(old.archived))add('demand.archive',[delta('archived','归档状态',old.archived?'已归档':'未归档',row.archived?'已归档':'未归档')]);
     if((row.visibility||'workspace')!==(old.visibility||'workspace'))add('demand.edit',[delta('visibility','可见范围',old.visibility==='private'?'仅自己可见':'工作区可见',row.visibility==='private'?'仅自己可见':'工作区可见')]);
     add('demand.priority',fieldDeltas(old,row,[['priority','优先级'],['rank','绝对优先级']]));
-    add('demand.edit',fieldDeltas(old,row,[['title','需求标题'],['owner','负责人'],['cat','策略方向'],['engineers','相关研发']]));
+    add('demand.edit',fieldDeltas(old,row,[['title','需求标题'],['owner','负责人'],['cat','策略方向'],['engineers','相关研发'],['placements','流量版位'],['trackingPlacements','追踪版位']]));
     const segment=(row.segmentHistory?.length||0)+1, oldSegment=(old.segmentHistory?.length||0)+1;
     const groups=[];
     if(armLabel(old)!==armLabel(row))groups.push(delta('arms','分组与策略',armLabel(old),armLabel(row)));

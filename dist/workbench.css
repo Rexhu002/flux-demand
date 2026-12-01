@@ -372,3 +372,9 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #manual-observation-dialog .manual-sid-picks{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 .75rem}
 #manual-observation-dialog:has(.dbody>details:not([open]) #manual-observation-form) .actions [form]{display:none}
 #manual-observation-dialog .actions{justify-content:flex-end;flex-wrap:wrap}
+
+.placement-picker{margin:.6rem 0 1rem}.placement-picker summary{cursor:pointer;font-weight:600}
+.placement-options{display:flex;flex-wrap:wrap;gap:.5rem 1rem;margin:.65rem 0}.placement-options label{display:inline-flex;align-items:center;gap:.35rem}
+.placement-options input,.manual-arm input[type=checkbox]{width:auto;margin:0}
+.demand-table col.placements-col{width:var(--width-placements,130px)}.demand-table td .cell-value[data-edit-demand]{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.manual-arm{padding:.75rem;margin:.65rem 0;border:1px solid var(--line);border-radius:8px}.manual-arm legend{font-weight:600}
