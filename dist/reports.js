@@ -134,7 +134,7 @@ function reportBusinessLines(source,period,comparison){
   return lines;
 }
 
-function createWorkReport(period,source,records,scopeFilter=defaultExperimentScope) {
+function createWorkReport(period,source,records,scopeFilter=defaultExperimentScope,previous=new Map()) {
   records=records.filter(row=>row.visibility!=='private');
   const included=records.filter(row=>{
     const {state}=reportDemandStatus(row,period.through);
@@ -152,18 +152,48 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     '本期 '+reportDateRange(period.start,period.through)+' · '+changeCounts(demands),
     '对比期 '+reportDateRange(comparison.start,comparison.end)+' · '+changeCounts(priorDemands)
   ]:['两期均无工作台需求变更记录。']};
-  if(!period.weekly)return {title,note,sections:[...sections,activityComparison],demandRows:dailyDemandRows(records,period.through,new Set(included))};
-  const experiments=reportExperiments(included,period);
-  sections.push({heading:'需求进展',weeklyItems:demands.entries.map(item=>({...item,summary:experiments.matrices.filter(m=>m.demandId===item.id).map(m=>m.summary).join(' / ')})),lines:demands.count?['本期 '+demands.count+' 条需求有变更，共 '+demands.changes+' 条记录。',...demands.lines]:['本期暂无需求变更记录。']});
-  const expLines=[...experiments.observations,...experiments.recoveries];
-  if(experiments.matrices.length)expLines.push('本期含 '+experiments.matrices.length+' 份分组指标对照表，见报告下方。');
-  sections.push({heading:'实验观测与回收',lines:expLines.length?expLines:['本期暂无完整自然日实验观测或回收记录。']});
-  if(experiments.differences.length)sections.push({heading:'实验双重差分（DID）',lines:[...experiments.differences,'计算口径：按配对观测日等权计算两组前后变化之差。因果解读依赖平行趋势假设。']});
-  return {title,note,sections:[...sections,activityComparison],matrices:experiments.matrices};
+  if(!period.weekly){
+    const items=dailyDemandRows(records,period.through,new Set(included));
+    return {title,note,sections:[...sections,activityComparison],demandRows:items.sort((a,b)=>Number(b.focus)-Number(a.focus))};
+  }
+  const activity=new Map(demands.entries.map(item=>[item.id,item]));
+  const tracking=new Set(included),weeklyItems=[],matrices=[];
+  for(const row of records){
+    const progress=(row.dailyProgress||[]).filter(n=>n.date<=period.through).sort((a,b)=>b.date.localeCompare(a.date));
+    const current=progress.filter(n=>n.date>=period.start);
+    const prior=progress.find(n=>n.date<period.start&&n.decision);
+    const evidence=tracking.has(row)?reportExperiments([row],period):null;
+    const details=evidence?.matrices||[];
+    const findings=evidence?[...evidence.observations,...evidence.recoveries,...evidence.differences]:[];
+    const changes=activity.get(row.id);
+    if(!changes&&!current.length&&!findings.length&&!details.length)continue;
+    const state=reportDemandStatus(row,period.through).state;
+    const logs=changes?.logs.filter(l=>!l.startsWith('填写需求日报 '))||[];
+    const lines=['状态　'+state,'上次判断　'+(previous.get(row.id)||(prior?prior.date+' 进展 · '+prior.decision:'此前未记录判断'))];
+    for(const n of current)if(n.progress||n.plan||n.design)lines.push(n.date+'　'+[n.progress,n.plan,n.design].filter(Boolean).join(' · '));
+    lines.push(...logs,...findings,'本周判断与下一步　'+(current.find(n=>n.decision)?.decision||'待负责人补充'));
+    weeklyItems.push({id:row.id,title:row.title,state,archived:row.archived,lines,details,summary:current.find(n=>n.decision)?.decision||details[0]?.summary||logs.at(-1)||''});
+    matrices.push(...details);
+  }
+  return {title,note,weeklyItems,sections:[...sections,activityComparison],matrices};
 }
-
+function weeklyBriefText(item){
+  return ['### AD-'+item.id+' '+item.title,...item.lines,...item.details.flatMap(m=>['#### '+m.heading,m.markdown])].join('\n\n');
+}
 function workMarkdown(report){
-  return ['# '+report.title,report.note,...(report.demandRows?['## 需求进展',dailyMarkdown(report.demandRows)]:[]),...report.sections.map(s=>'## '+s.heading+'\n\n'+s.lines.map(l=>'- '+l.replace(/\n/g,'\n  ')).join('\n')),...(report.matrices||[]).map(m=>'## '+m.heading+'\n\n'+m.markdown)].join('\n\n');
+  const parts=['# '+report.title,report.note];
+  if(report.demandRows){
+    const focus=report.demandRows.filter(r=>r.focus),others=report.demandRows.filter(r=>!r.focus);
+    parts.push('## 需求进展','## 今日重点',focus.length?dailyMarkdown(focus):'当日暂无已记录的重点变化。');
+    if(others.length)parts.push('## 其他需求与常规观测',dailyMarkdown(others));
+  }
+  if(report.weeklyItems){
+    parts.push('## 本周需求');
+    if(!report.weeklyItems.length)parts.push('本周暂无需求进展或实验观测。');
+    for(const item of report.weeklyItems)parts.push(weeklyBriefText(item));
+  }
+  for(const section of report.sections)parts.push('## '+section.heading,...section.lines);
+  return parts.join('\n\n');
 }
 
 function currentWorkPeriod(){
@@ -175,7 +205,21 @@ function currentWorkPeriod(){
   return {...p,scope:workReportView.scope,comparison,key:[p.key,workReportView.scope,comparison.kind,comparison.start,comparison.end].join('/')};
 }
 function generateWorkDraft(p){
-  const draft=createWorkReport(p,revenueSource(),rows,workReportView.scope);
+  const previous=new Map();
+  if(p.weekly){
+    for(const record of archivedReports('week')){
+      if(!record.usedForBriefing||record.end>=p.start)continue;
+      let id=null;
+      for(const line of record.markdown.split('\n')){
+        if(line.startsWith('#'))id=Number(/^### AD-(\d+) /.exec(line)?.[1])||null;
+        if(id&&line.startsWith('本周判断与下一步　')&&!previous.has(id)){
+          const decision=line.slice('本周判断与下一步　'.length);
+          if(decision&&decision!=='待负责人补充')previous.set(id,record.start+' 周报 · '+decision);
+        }
+      }
+    }
+  }
+  const draft=createWorkReport(p,revenueSource(),rows,workReportView.scope,previous);
   draft.revision=workspaceState.revision;
   draft.profile=companyProfile;
   workReportView.drafts.set(p.key,draft);
@@ -186,12 +230,13 @@ let reportSettingsOpen=false;
 function reportChapters(draft){
   const chapters=[];
   if(draft.demandRows)chapters.push({key:'demands',label:'需求进展',count:draft.demandRows.length,items:draft.demandRows});
+  if(draft.weeklyItems)chapters.push({key:'weekly',label:'本周需求',count:draft.weeklyItems.length,weeklyItems:draft.weeklyItems});
   for(const section of draft.sections)chapters.push({key:'section-'+section.heading,label:section.heading,lines:section.lines,weeklyItems:section.weeklyItems});
-  for(const matrix of draft.matrices||[])chapters.push({key:'group-'+matrix.readerKey,label:matrix.shortHeading||matrix.heading,matrix});
+  for(const matrix of draft.weeklyItems?[]:draft.matrices||[])chapters.push({key:'group-'+matrix.readerKey,label:matrix.shortHeading||matrix.heading,matrix});
   return chapters;
 }
 function chapterBody(chapter){
-  if(chapter.items||chapter.weeklyItems?.length){
+  if(chapter.items||chapter.weeklyItems){
     const items=chapter.items||chapter.weeklyItems;
     if(reportReader.demand&&!items.some(r=>String(r.id)===reportReader.demand)){
       const row=rows.find(r=>String(r.id)===reportReader.demand);
@@ -200,15 +245,20 @@ function chapterBody(chapter){
     }
     const selector=items.length?'<label class="reader-demand">定位需求 <select id="reader-demand"><option value="">全部需求（'+items.length+'）</option>'+items.map(r=>'<option value="'+esc(r.id)+'" '+(String(r.id)===reportReader.demand?'selected':'')+'>AD-'+esc(r.id)+' · '+esc(r.title)+'</option>').join('')+'</select></label>':'';
     const visible=reportReader.demand?items.filter(r=>String(r.id)===reportReader.demand):items;
-    if(!visible.length)return selector+dailyTable([]);
-    return selector+visible.map((item,index)=>{
-      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary||item.logs.at(-1))+'</small></summary><ul>'+item.logs.map(log=>'<li>'+esc(log)+'</li>').join('')+'</ul></details>';
+    const add=chapter.items?'<label class="reader-demand">补充需求进展 <select id="brief-add-demand"><option value="">选择需求…</option>'+rows.filter(r=>!r.archived&&r.visibility!=='private'&&(!r.created||activityDayFormat.format(new Date(r.created))<=currentWorkPeriod().through)).map(r=>'<option value="'+r.id+'">'+esc(r.title)+'</option>').join('')+'</select></label>':'';
+    if(!visible.length)return add+selector+(chapter.weeklyItems?'<p>本周暂无需求进展或实验观测。</p>':dailyTable([]));
+    const card=(item,index)=>{
+      const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">复制本条图文</button>';
+      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+copy+(item.archived?'':'<button class="outline" data-progress-edit="'+item.id+'">补充判断与下一步</button>')+'</div></details>';
       const costs=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
         .filter(group=>group.days.length&&group.costChange!=null)
         .map(group=>group.group.name+' '+groupNumber(group.costChange,'%',true));
-      const headline=costs.length?'等流量消耗 · '+costs.join(' / '):item.notes.decision||item.notes.progress||item.logs.at(-1)||'暂无消耗结论';
-      return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(headline)+'</small></summary><div class="reader-item-body" id="daily-demand-'+item.id+'" tabindex="-1"><button class="daily-link" data-id="'+item.id+'">查看需求 AD-'+item.id+'</button>'+dailyProgressContent(item)+'</div></details>';
-    }).join('');
+      const headline=item.notes.decision||item.notes.progress||item.logs.at(-1)||item.signal||(costs.length?'等流量消耗 · '+costs.join(' / '):'等待实验更新');
+      return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(headline)+'</small></summary><div class="reader-item-body" id="daily-demand-'+item.id+'" tabindex="-1"><button class="daily-link" data-id="'+item.id+'">查看需求 AD-'+item.id+'</button>'+dailyProgressContent(item)+copy+'</div></details>';
+    };
+    if(chapter.weeklyItems||reportReader.demand)return selector+visible.map(card).join('');
+    const focus=visible.filter(item=>item.focus),routine=visible.filter(item=>!item.focus);
+    return add+selector+'<h4>今日重点（'+focus.length+'）</h4>'+(focus.length?focus.map(card).join(''):'<p>当日暂无已记录的重点变化。</p>')+(routine.length?'<details class="reader-other"><summary>其他需求与常规观测（'+routine.length+'）</summary>'+routine.map(card).join('')+'</details>':'');
   }
   if(chapter.matrix)return chapter.matrix.html;
   return '<ul class="reader-lines">'+chapter.lines.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ul>';
@@ -228,6 +278,12 @@ function showReportSaveState(p,draft){
   if(!status||!retry)return;
   status.textContent=draft.saveState==='error'?'历史保存失败 · '+draft.saveError:draft.saveState==='saved'?(browserReportStorage()?'已存入此浏览器的报告历史':'已自动存入报告历史'):'正在保存历史版本…';
   retry.hidden=draft.saveState!=='error';
+  const mark=document.getElementById('report-mark-preview');
+  if(mark){
+    const used=databaseRecords('reportHistory').some(r=>r.id===draft.snapshotId&&r.usedForBriefing);
+    mark.disabled=!draft.snapshotId;mark.textContent=used?'取消汇报标记':'标记为本次汇报版';
+    mark.setAttribute('aria-pressed',String(used));
+  }
   const version=document.getElementById('report-current-version');
   if(version){version.hidden=!draft.snapshotId;version.dataset.snapshotId=draft.snapshotId||'';}
 }
@@ -239,7 +295,7 @@ function saveGeneratedReport(p,draft,retry=false){
   draft.saveState='pending';
   draft.markdown=workMarkdown(draft);
   showReportSaveState(p,draft);
-  draft.savePromise=createReportSnapshot(p,p.weekly?'week':'day',p.scope,draft.markdown,[...new Set([...(draft.demandRows||[]).map(r=>r.id),...(draft.matrices||[]).map(m=>JSON.parse(m.readerKey)[0])])]).then(async record=>{
+  draft.savePromise=createReportSnapshot(p,p.weekly?'week':'day',p.scope,draft.markdown,[...new Set([...(draft.demandRows||draft.weeklyItems||[]).map(r=>r.id),...(draft.matrices||[]).map(m=>JSON.parse(m.readerKey)[0])])]).then(async record=>{
     await persistReportSnapshot(record);draft.snapshotId=record.id;
     draft.saveState='saved';
     if(view.nav==='工作报告'&&viewingReportHistory&&!historyReader.id)renderReportHistory();
@@ -268,7 +324,7 @@ function renderWorkReports(){
     '<button type="button" class="outline" data-report-yesterday>'+(p.weekly?'截至昨日':'最近完整日')+'</button>'+(p.weekly?'<button type="button" class="outline" data-report-full-week>上一个完整周</button>':'')+''+comparisonControls(p)+'<span class="report-scope-label">实验数据范围</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
     '<button class="outline" id="report-generate">刷新预览</button></div></section>'+
     '<div class="report-reader"><aside class="reader-nav"><h3>报告目录</h3><nav aria-label="报告目录">'+nav+'</nav></aside><section class="pool report-output">'+
-    '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><details class="reader-note"><summary>统计口径</summary><p>'+esc(draft.note)+'</p></details></div><div class="exp-actions"><button type="button" class="outline" id="report-current-version" hidden>查看此版本</button><button type="button" class="outline" id="report-archive" hidden>重新保存历史</button><button class="primary" id="report-copy">复制整份报告</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
+    '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><details class="reader-note"><summary>统计口径</summary><p>'+esc(draft.note)+'</p></details></div><div class="exp-actions"><button type="button" class="outline" id="report-current-version" hidden>查看此版本</button><button type="button" class="outline" id="report-archive" hidden>重新保存历史</button><button type="button" class="outline" id="report-mark-preview" disabled>标记为本次汇报版</button><button class="primary" id="report-copy">复制图文</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
     '<p class="report-save-note" id="report-save-status" role="status"></p>'+
     '<label class="report-jump">当前章节 <select id="report-jump">'+chapters.map(option).join('')+'</select></label>'+
     '<section class="report-part" id="reader-section"><h3 tabindex="-1">'+esc(chapter.label)+'</h3>'+chapterBody(chapter)+'</section></section></div>';
@@ -288,6 +344,10 @@ function selectReportChapter(index,focus){
   if(focus)document.querySelector(focus)?.focus({preventScroll:true});
 }
 document.addEventListener('change',e=>{
+  if(e.target.id==='brief-add-demand'&&e.target.value){
+    const row=rows.find(r=>r.id===Number(e.target.value));
+    e.target.value='';openProgressEditor(row,currentWorkPeriod().through);return;
+  }
   if(e.target.id==='report-jump'){selectReportChapter(Number(e.target.value),'#report-jump');return;}
   if(e.target.id==='reader-demand'){reportReader.demand=e.target.value;renderWorkReports();document.getElementById('reader-demand')?.focus({preventScroll:true});return;}
   if(e.target.id==='report-comparison'){
@@ -321,6 +381,24 @@ document.addEventListener('click',async e=>{
   if(e.target.closest('[data-report-yesterday]')){
     workReportView.weekThroughYesterday=workReportView.mode==='week';workReportView.date=revDay(reportToday(),-1);renderWorkReports();document.querySelector('[data-report-yesterday]').focus({preventScroll:true});return;
   }
+  const one=e.target.closest('[data-copy-brief]');
+  if(one){
+    const p=currentWorkPeriod(),draft=workReportView.drafts.get(p.key);
+    const item=(draft?.weeklyItems||draft?.demandRows||[]).find(r=>String(r.id)===one.dataset.copyBrief);
+    if(item&&await copyReportRich(draft.title+'\n\n'+(p.weekly?weeklyBriefText(item):dailyMarkdown([item]))))toast('已复制这条需求的汇报');
+    return;
+  }
+  const mark=e.target.closest('#report-mark-preview');
+  if(mark){
+    const period=currentWorkPeriod(),draft=workReportView.drafts.get(period.key);
+    const record=databaseRecords('reportHistory').find(r=>r.id===draft?.snapshotId);
+    if(!record)return;
+    mark.disabled=true;
+    try{await markBriefVersion(record,!record.usedForBriefing);}
+    catch(error){toast(error.message);}
+    finally{showReportSaveState(period,draft);}
+    return;
+  }
   const b=e.target.closest('[data-report-scope],[data-report-mode],#report-generate,#report-archive,#report-copy,#report-download');
   if(!b)return;
   if(b.dataset.reportScope){
@@ -337,7 +415,7 @@ document.addEventListener('click',async e=>{
   const markdown=draft.markdown||workMarkdown(draft);
   let action='';
   if(b.id==='report-copy'){
-    if(!await copyReportText(markdown))return;
+    if(!await copyReportRich(markdown))return;
     action='已复制';
   }else if(b.id==='report-download'){
     downloadReportText(markdown,'媒体商业化'+period.title+'-'+period.start+'-对比-'+period.comparison.end);action='已下载';
@@ -378,9 +456,18 @@ function snapshotBody(markdown){
     const head=/^(#{1,5}) (.*)$/.exec(line);
     if(head){const level=Math.min(6,head[1].length+1);out.push('<h'+level+'>'+esc(head[2])+'</h'+level+'>');continue;}
     if(line.startsWith('|')&&/^\|[ :|-]+\|$/.test(lines[i+1]||'')){
-      const cells=(s,tag)=>'<tr>'+s.slice(1,-1).split('|').map(v=>'<'+tag+'>'+esc(v.trim())+'</'+tag+'>').join('')+'</tr>';
-      let table='<table><thead>'+cells(line,'th')+'</thead><tbody>';i++;
-      while((lines[i+1]||'').startsWith('|'))table+=cells(lines[++i],'td');
+      const split=s=>s.slice(1,-1).split('|').map(v=>v.trim());
+      const header=split(line),column=header.indexOf('原值相对差'),body=[];
+      i++;
+      while((lines[i+1]||'').startsWith('|'))body.push(split(lines[++i]));
+      const value=row=>column>=0&&/^[+-]?[\d,.]+%$/.test(row[column])?Number(row[column].replace(/[%,]/g,'')):0;
+      const scale=body.reduce((max,row)=>Math.max(max,Math.abs(value(row))),1);
+      const cells=(row,tag)=>'<tr>'+row.map((v,j)=>{
+        const width=tag==='td'&&j===column?Math.round(40*Math.abs(value(row))/scale):0;
+        const bar=width?'<span aria-hidden="true" style="display:inline-block;margin-left:5px;height:6px;width:'+width+'px;background:'+(value(row)<0?'#687c91':'#42786c')+'"></span>':'';
+        return '<'+tag+' style="padding:4px 8px;border:1px solid #d6dedb">'+esc(v)+bar+'</'+tag+'>';
+      }).join('')+'</tr>';
+      const table='<table><thead>'+cells(header,'th')+'</thead><tbody>'+body.map(row=>cells(row,'td')).join('');
       out.push('<div class="snapshot-table">'+table+'</tbody></table></div>');continue;
     }
     out.push('<p>'+esc(line).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')+'</p>');
@@ -420,7 +507,7 @@ function renderReportHistory(){
     '<p class="saved-meta">'+esc([version(active,activeGroup),active.scope,timestamp(active.savedAt)+' 归档',active.usedForBriefing?'用于汇报':''].filter(Boolean).join(' · '))+'</p>'+snapshotBody(active.markdown)+'</article>':
     '<section class="pool history-list"><header><h2>已归档'+historyModeLabels[historyReader.mode]+'</h2>'+modes+'<button class="outline" type="button" data-history-filter aria-pressed="'+historyReader.markedOnly+'">'+(historyReader.markedOnly?'显示全部版本':'仅看用于汇报')+'</button></header>'+
     (groups.some(group=>visible(group).length)?groups.map(group=>{
-      const list=visible(group);if(!list.length)return '';
+      const list=visible(group).slice().sort((a,b)=>Number(!!b.usedForBriefing)-Number(!!a.usedForBriefing));if(!list.length)return '';
       return entry(list[0],group)+(list.length>1?'<details class="settings-notes"><summary>查看 '+esc(period(list[0]))+' 的其他 '+(list.length-1)+' 个版本</summary>'+list.slice(1).map(r=>entry(r,group)).join('')+'</details>':'');
     }).join(''):(historyReader.markedOnly?'<p>此类型尚无用于汇报的版本。</p>':'<p>尚无已归档的'+historyModeLabels[historyReader.mode]+'。保存后的报告可在这里按周期和版本查看。</p>'))+'</section>';
   $('#work-reports').innerHTML=reportLibraryNav()+content;
@@ -428,6 +515,24 @@ function renderReportHistory(){
 function downloadReportText(markdown,filename){
   const url=URL.createObjectURL(new Blob([markdown],{type:'text/markdown;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download=filename+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function markBriefVersion(record,used){
+  await setReportMark(record,used);
+  if(record.mode==='week'){
+    for(const [key,draft] of workReportView.drafts){
+      if(draft.weeklyItems&&key.startsWith('week/')&&key.split('/')[1]>record.end)workReportView.drafts.delete(key);
+    }
+  }
+}
+async function copyReportRich(markdown){
+  if(navigator.clipboard?.write&&typeof ClipboardItem!=='undefined'){
+    try{
+      const html=snapshotBody(markdown);
+      await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([markdown],{type:'text/plain'})})]);
+      return true;
+    }catch{}
+  }
+  return copyReportText(markdown);
 }
 async function copyReportText(markdown){
   try{await navigator.clipboard.writeText(markdown);return true;}
@@ -454,11 +559,11 @@ document.addEventListener('click',async e=>{
     const r=archivedReports(historyReader.mode).find(record=>record.id===historyReader.id);if(!r)return;
     if(b.hasAttribute('data-history-mark')){
       b.disabled=true;
-      try{await setReportMark(r,!r.usedForBriefing);if(viewingReportHistory&&view.nav==='工作报告')renderReportHistory();}
+      try{await markBriefVersion(r,!r.usedForBriefing);if(viewingReportHistory&&view.nav==='工作报告')renderReportHistory();}
       catch(err){b.disabled=false;toast(err.message);}
       return;
     }
-    if(b.hasAttribute('data-archive-copy')){if(await copyReportText(r.markdown))toast('历史报告已复制');}
+    if(b.hasAttribute('data-archive-copy')){if(await copyReportRich(r.markdown))toast('历史报告已复制');}
     else {
       const group=archivedReports(historyReader.mode).filter(s=>s.start===r.start&&s.end===r.end);
       downloadReportText(r.markdown,historyModeLabels[r.mode]+'-'+r.start+'-v'+(group.length-group.findIndex(s=>s.id===r.id)));

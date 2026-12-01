@@ -60,5 +60,14 @@ vm.runInContext(`{
   assert.ok(dailyMarkdown(cumulative).includes('2 个完整观测日'));
   assert.ok(createWorkReport(workPeriod('week','2025-04-11','2025-04-14'),{records:[],demo:false},[next]).matrices.length);
   assert.ok(workMarkdown(report).includes('| CPA |'));
+  const week=workPeriod('week','2025-04-11','2025-04-14');
+  const onlyFacts={...row,logs:[],dailyProgress:[{date:'2025-04-01',decision:'等待完整日'},{date:'2025-04-11',decision:'周一核查护栏'},{date:'2025-04-18',decision:'未来决策'}]};
+  const brief=createWorkReport(week,{records:[]},[onlyFacts],'全部',new Map([[row.id,'上周已确认 · 维持流量']]));
+  assert.equal(brief.weeklyItems.length,1);
+  const text=weeklyBriefText(brief.weeklyItems[0]);
+  assert.ok(text.includes('上周已确认 · 维持流量')&&text.includes('周一核查护栏')&&text.includes('| CPA |')&&!text.includes('未来决策'));
+  const quiet=createWorkReport(week,{records:[]},[{...row,logs:[]}],'全部');
+  assert.ok(quiet.weeklyItems[0].details.length);
+
 }`,ctx);
 console.log('PASS group comparisons, weighted rates, pp, CVR bases, empty denominators, excluded dates, revisions boundary, period report and SID history.');

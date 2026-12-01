@@ -56,8 +56,15 @@ function dailyDemandRows(records,date,experimentRows){
     const stages=withExperiments?allSegments(row).filter(s=>(!s.start||s.start<=date)&&(!s.closed||s.closed>date)):[];
     const hasData=stages.some(s=>s.collected===date||(s.dailyMeasurements||[]).some(d=>d.date===date)||(s.metricGroups||[]).some(g=>g.days.some(d=>d.date===date)));
     if(!notes.date&&!logs.length&&!hasData&&(archived||['已结束','暂停'].includes(state)||(row.created&&dayOf(row.created)>date)))continue;
-    items.push({id:row.id,title:row.title,state,archived:row.archived,notes,logs:logs.map(l=>l.text),
-      stages:stages.map(s=>dailyStage(row,s,date)).filter(Boolean)});
+    const readings=stages.map(s=>dailyStage(row,s,date)).filter(Boolean);
+    const dataDay=date===reportToday()?revDay(date,-1):date;
+    const latest=readings.flatMap(s=>[...s.placements.values()].flat()).filter(g=>g.days.at(-1)?.date===dataDay);
+    const signal=latest.some(g=>g.days.length===1)?'首个完整日已出数':
+      latest.some(g=>g.costChange!=null&&Math.abs(g.costChange)>=Number(companyProfile.threshold))?'累计消耗变化达到关注阈值':'';
+    const focus=!!(signal)||!!(notes.date||logs.length||[row.created&&dayOf(row.created),row.planEnd,row.expEnd].includes(date)||stages.some(s=>[s.start,s.collected,s.launchDate].includes(date)));
+    const strategy=notes.plan||notes.design||stages.flatMap(s=>(s.metricGroups||[]).map(g=>g.change)).filter(Boolean).join(' / ');
+    items.push({id:row.id,title:row.title,state,archived:row.archived,notes,focus,signal,strategy,logs:logs.map(l=>l.text),
+      stages:readings});
   }
   return items;
 }
@@ -72,7 +79,8 @@ function dailyProgressContent(item){
       '<p>'+esc(g.change||'')+'</p><p>'+esc(days.length?summary:'暂无可比较指标')+'</p>'+(g.note?'<p><b>分组结论　</b>'+esc(g.note)+'</p>':'')+'<details><summary>数据明细 · '+esc(range)+'</summary>'+groupTable(stage,g,period)+'</details></div>').join('')).join('');
     return '<section class="daily-stage">'+link+groups+lines.map(l=>'<p>'+esc(l)+'</p>').join('')+(!groups&&!lines.length?'<p class="muted">等待完整自然日数据</p>':'')+'</section>';
   }).join('');
-  return notes+(logs?'<ul>'+logs+'</ul>':'')+stages+(!notes&&!logs&&!stages?'<p class="muted">当天暂无进展记录</p>':'')+
+  const overview='<dl class="brief-facts"><dt>状态</dt><dd>'+esc(item.state)+'</dd><dt>方案</dt><dd>'+esc(item.strategy||'尚未记录方案')+'</dd><dt>实验数据</dt><dd>'+esc(dailyEvidenceLine(item))+'</dd></dl>';
+  return overview+notes+(logs?'<ul>'+logs+'</ul>':'')+stages+(!notes&&!logs&&!stages?'<p class="muted">当天暂无进展记录</p>':'')+
       (!item.archived?'<button class="outline" data-progress-edit="'+item.id+'">编辑当日进展</button>':'');
 }
 
@@ -84,10 +92,15 @@ function dailyTable(items){
   }).join('')+'</tbody></table></div>';
 }
 
+function dailyEvidenceLine(item){
+  const groups=item.stages.flatMap(stage=>[...stage.placements].flatMap(([place,entries])=>entries.map(({group,days,costChange})=>
+    [place,group.name,'流量 '+groupNumber(group.share,'%'),days.length+' 个完整日',days.length&&costChange!=null?'等流量消耗 '+groupNumber(costChange,'%',true):'等待可比数据'].join(' · '))));
+  return groups.join('；')||item.stages.flatMap(s=>s.lines)[0]||(item.stages.length?'等待完整日数据':'暂无实验记录');
+}
 function dailyMarkdown(items){
   if(!items.length)return '所选日期没有需求进展或实验记录。';
   return items.map(item=>{
-    const lines=['### AD-'+item.id+' '+item.title+' · '+item.state];
+    const lines=['### AD-'+item.id+' '+item.title+' · '+item.state,'方案　'+(item.strategy||'尚未记录方案'),'实验数据　'+dailyEvidenceLine(item)];
     for(const [k,label] of progressFields)if(item.notes[k])lines.push(label+'：'+item.notes[k]);
     lines.push(...item.logs.map(l=>'- '+l));
     for(const {stage,label,placements,lines:observations} of item.stages){
@@ -128,11 +141,15 @@ document.addEventListener('click',e=>{
     reportReader.period=p.key;reportReader.section='demands';reportReader.demand=String(row.id);
     dialog.close();render();document.getElementById('daily-demand-'+row.id)?.focus();return;
   }
-  const date=currentWorkPeriod().start, note=(row.dailyProgress||[]).find(n=>n.date===date)||{};
+  openProgressEditor(row,currentWorkPeriod().through);
+});
+function openProgressEditor(row,date){
+  if(!row||row.archived)return;
+  const note=(row.dailyProgress||[]).find(n=>n.date===date)||{};
   openDialog(dhead(date+' · 需求日报',row.title)+'<form id="daily-progress-form" data-row="'+row.id+'" data-date="'+date+'"><div class="dbody">'+
     progressFields.map(([k,label])=>'<label class="field">'+label+'<textarea rows="2" maxlength="2000" name="'+k+'">'+esc(note[k]||'')+'</textarea></label>').join('')+
     '</div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存进展</button></div></form>');
-});
+}
 document.addEventListener('submit',async e=>{
   const f=e.target;if(f.id!=='daily-progress-form')return;e.preventDefault();
   const row=rows.find(r=>r.id===Number(f.dataset.row));if(!row||row.archived)return;

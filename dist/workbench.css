@@ -463,3 +463,9 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
   .report-heading>div:first-child {flex-basis:auto}
   .exp-directory-tools {flex-wrap:wrap}
 }
+
+.brief-facts {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:10px 0}
+.brief-facts dt {font-weight:600;color:var(--forest)}
+.brief-facts dd {margin:0;overflow-wrap:anywhere}
+.reader-other {margin:14px 0;padding-block:8px;border-top:1px solid var(--edge)}
+.reader-other>summary {cursor:pointer;font-weight:600}
