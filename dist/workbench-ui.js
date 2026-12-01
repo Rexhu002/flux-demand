@@ -52,6 +52,7 @@ function syncRail(){
   const label=compactRail?'展开目录':'收起目录';
   railToggle.querySelector('.rail-label').textContent=label;
   railToggle.title=label;
+  railToggle.setAttribute('aria-label',label);
 }
 railToggle.addEventListener('click',()=>{
   compactRail=!compactRail;

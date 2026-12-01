@@ -30,7 +30,9 @@ main:has(#home-space:not([hidden])) .intro #subtitle{display:block;font-size:13p
 .top .crumb{margin-right:auto}.top .company-switch{margin-left:0}
 #find-launch{display:flex;align-items:center;gap:9px;font-size:13px;border:1px solid var(--edge);border-radius:7px;background:var(--canvas);padding:6px 9px;min-height:33px;color:var(--subtle)}
 #find-launch svg{width:15px;height:15px}kbd{font:11px/1.4 ui-monospace,monospace;background:white;border:1px solid var(--edge);padding:0 4px;border-radius:3px}
-#rail-toggle{color:var(--subtle);white-space:nowrap;flex-shrink:0;font-size:14px}
+#rail-toggle{color:#dce4d8;align-self:stretch;justify-content:flex-start;flex:none;gap:8px;margin-bottom:12px;padding:6px 12px;min-height:32px;border-radius:7px;font-size:14px;white-space:nowrap}
+#rail-toggle:hover{background:#303e33;color:white}
+#rail-toggle:focus-visible{outline:2px solid #f9b088;outline-offset:1px}
 #workspace-finder{width:min(530px,calc(100vw - 24px));background:var(--surface)}
 #workspace-finder[open]{display:flex;flex-direction:column;max-height:min(640px,86dvh);overflow:hidden}
 #workspace-finder .dhead{flex-shrink:0}.find-input{display:flex;align-items:center;gap:10px;border:1px solid var(--edge);border-radius:8px;margin:14px 16px 4px;padding:7px 10px}
@@ -94,6 +96,9 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .tool-section .tool-grid{margin-top:10px}.tool-section .toolcard{background:var(--surface);border-color:var(--edge)}.toolcard:focus-within,.toolcard:hover{border-color:#8b9c84}
 .settings-sheet{border-top:3px solid var(--forest)}.settings-heading{background:#f4f7ef}
 @media(min-width:721px){
+  #sidebar .brand{margin-bottom:8px}
+  .compact-rail #rail-toggle{justify-content:center;padding-inline:0}
+  .compact-rail #rail-toggle .rail-label{display:none}
   body.compact-rail{--side:66px}body.compact-rail #sidebar{padding-inline:8px}
   .compact-rail .brand{padding:0;justify-content:center}
   .compact-rail :is(.brand strong,.brandeng,.navitem>span,.nav-group h2,.sidefoot>span:last-child){display:none}
