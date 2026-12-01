@@ -7,7 +7,7 @@ import {workspaceApi} from '../server/api.mjs';
 import {assistantAiApi} from '../server/assistant-ai.mjs';
 function workspace(){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},URL,Intl});
-  for(const file of ['china-calendar','workflow','did','segments','experiments','revenue','reports','group-report','demand-daily','workspace-profile','home','rollout','assistant']){
+  for(const file of ['china-calendar','workflow','did','segments','experiments','revenue','reports','group-report','demand-daily','workspace-profile','manual-tracking','home','rollout','assistant']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
   }
   vm.runInContext("companyProfile={primary_metric:'cost',metricLabel:'消耗',threshold:10};reportToday=()=> '2026-12-10';",ctx);
@@ -62,4 +62,48 @@ test('company model can request a specific SID pair and receives only that group
   const req=new Request('https://desk/api/assistant/summary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'model',task:'rollout',evidence:{title:'计划放量',groups:['A / B1','A / B2'].map(label=>({label,state:'护栏越线',days:[datum]}))}})});
   const result=await (await assistantAiApi(req,env,fetcher)).json();assert.ok(result.summary);
   const reading=JSON.parse(calls[1].messages.at(-1).content);assert.equal(reading.label,'A / B2');assert.deepEqual(reading.days[0],datum);
+});
+
+test('missing placement remains visible and recovers before review even with an ongoing breach',()=>{
+  const app=workspace(),{row,group,plan}=fixture();
+  row.trackingPlacements.push('详情页');row.metricGroups=[group];
+  const original=group.days.map(d=>d.values[7]);
+  group.days.forEach(d=>{d.values[7]=50;});
+  const incomplete=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.equal(incomplete.status,'证据不足');
+  assert.match(app.sidSpendReadings(row,dt(7)).pending,/详情页/);
+  assert.match(app.rolloutCoverage(incomplete),/1\/2.*详情页/);
+  group.days.forEach((d,i)=>{d.values[7]=original[i];});
+  const check=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.equal(check.status,'护栏越线');
+  plan.history=[{at,outcome:'延后复查',review:dt(10),note:'',signals:app.rolloutSignals(check),check}];
+  assert.equal(app.rolloutReminder(row,plan,dt(9)),null);
+  row.metricGroups.push({...group,placement:'详情页',days:group.days.map(d=>({...d,values:[1000,1000,200,200,1000,1000,50,50]}))});
+  const reminder=app.rolloutReminder(row,plan,dt(9));
+  assert.match(reminder.reason,/数据已补齐：详情页/);assert.match(reminder.reason,/护栏越线/);
+  assert.match(reminder.reason,/截至 2026-12-08.*2\/2/);
+  const history=app.rolloutPreviousDecision(plan);
+  assert.equal(history.outcome,'延后复查');assert.equal(history.review,dt(10));assert.equal(history.groups[0].change,525);
+});
+
+test('home and full experiment views resolve the same configured multi-SID pair from daily facts',async t=>{
+  const app=workspace(),{row,group,plan}=fixture(),db=openDatabase(':memory:');t.after(()=>db.close());
+  const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10),date=offset=>app.revDay(today,offset);
+  vm.runInContext('reportToday=()=>'+JSON.stringify(today),app);
+  row.launchDate=date(-20);row.created=date(-21);row.metricGroups=[];
+  row.experimentArms[1].sid='B,C';row.sid='B,C';
+  row.sidDaily=[-16,-3,-2,-1].flatMap(offset=>['A','B','C'].map(sid=>({date:date(offset),updatedAt:date(offset+1)+'T00:05:00+08:00',
+    placement:group.placement,sid,impressions:1000,clicks:200,assigned:sid==='A'?1000:500,spend:sid==='A'?1000:500,deep:sid==='A'?50:4})));
+  await db.batch([db.prepare("INSERT INTO workspace_records(collection,record_id,payload) VALUES('demands','7',?)").bind(JSON.stringify(row))]);
+  const read=async query=>(await (await workspaceApi(new Request('https://test/api/workspace'+query),db)).json()).records.demands[0];
+  const full=await read(''),home=await read('?view=home');
+  assert.equal(home.sidDaily.length,9);assert.equal(full.sidDaily.length,12);
+  const check=app.rolloutCheck(full,plan.guard,today);
+  assert.equal(check.status,'护栏越线');assert.equal(check.pairs[0].observations.at(-1).change,525);
+  assert.deepEqual(app.rolloutCheck(home,plan.guard,today),check);
+  assert.equal(app.sidSpendReadings(full).readings[0].metrics.find(m=>m.label==='CPA').lift,525);
+  assert.match(app.rolloutReminder(home,plan,today).reason,/525%/);
+  const partial={...full,sidDaily:full.sidDaily.filter(d=>d.sid!=='C')};
+  assert.equal(app.rolloutCheck(partial,plan.guard,today).status,'证据不足');
+  assert.equal(app.rolloutCheck({...full,sidStart:date(-1)},plan.guard,today).status,'证据不足');
 });

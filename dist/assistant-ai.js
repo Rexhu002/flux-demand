@@ -56,7 +56,9 @@ window.WorkAssistantAI=(()=>{
   }
   async function rollout(evidence){
     if(!ready())throw Error('请选择可用的公司模型。');
-    const {check,planDate,target,previous}=evidence;
+    const {check,planDate,target,previousDecision:last}=evidence;
+    const previous=last?['上次决定 '+last.outcome,last.review&&'约定复查 '+last.review,'当时截至 '+last.through,last.status,
+      last.coverage,...last.groups.slice(0,3).map(p=>[p.placement,p.control+' / '+p.sid,last.guard.metric,p.change==null?'缺数':p.change+'%'].join(' ')),last.note].filter(Boolean).join(' · '):'';
     const clip=check.pairs.slice(0,20);
     const groups=clip.map(p=>({label:[p.placement,p.name,p.control+' / '+p.sid].join(' · '),state:p.status,
       days:p.observations.map(o=>[o.date,o.control,o.treatment,o.change,o.spend,o.deep,...(o.rawSpend||[null,null]),...(o.deepCounts||[null,null]),o.detail||'完整日'])}));

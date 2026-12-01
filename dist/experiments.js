@@ -267,10 +267,10 @@ function groupMetricTrend(stage,group,key){
     monitorTable(['统计日','对照组','实验组','相对变化'],daily.map(s=>[s.date,groupNumber(s.control,unit),groupNumber(s.treatment,unit),groupNumber(relativeLift(s.control,s.treatment),'%',true)]))+'</details>':'');
 }
 function experimentTrendPanel(active,stage){
-  const groups=stage.metricGroups||[];
   const linked=sidSpendReadings(stage);
+  const groups=linked?.groups||scopedMetricGroups(stage);
   const aggregateLabel=linked&&!linked.uniquePair?'整段汇总 · ':'';
-  const spendGroup=groups.map((g,i)=>({i,date:groupDays(stage,g).at(-1)?.date||''})).filter(item=>!linked||linked.groups.includes(groups[item.i])).sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const spendGroup=groups.map((g,i)=>({i,date:groupDays(stage,g).at(-1)?.date||''})).sort((a,b)=>b.date.localeCompare(a.date))[0];
   const spendDays=completeSpendDays(stage);
   const hasDailySpend=spendDays.length>0;
   const focus=companyProfile.primary_metric,label=companyProfile.metricLabel;
@@ -295,7 +295,7 @@ document.addEventListener('change',e=>{
   const row=rows.find(r=>r.id===Number(select.dataset.idRef));
   const stage=row&&allSegments(row).find(s=>s.number===Number(select.dataset.runRef));if(!stage)return;
   const [index,key]=select.value.split('/');
-  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?trendChart(completeSpendDays(stage)):select.value==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,stage.metricGroups[index],key);
+  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?trendChart(completeSpendDays(stage)):select.value==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,scopedMetricGroups(stage)[index],key);
 });
 
 function experimentDetail(active) {

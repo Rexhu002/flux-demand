@@ -70,7 +70,10 @@ async function loadHiveDemo(){
   window.FlowdeskDiagnostics.registerFollowup(async({date,workspace,evidence,task,rollout})=>{
     if(task==='rollout'){
       const hit=rollout.check.pairs[0];
-      return {summary:hit?'模拟分析 · '+[date,hit.placement,hit.name,hit.control+' / '+hit.sid].filter(Boolean).join(' · ')+'。'+hit.status+'，先核对本组逐日消耗与转化，再决定是否调整流量。':'模拟分析 · 等待有效的 SID 对照和完整日数据。'};
+      const last=rollout.previousDecision;
+      const summary=['模拟分析 · '+date,hit?[hit.placement,hit.name,hit.control+' / '+hit.sid,hit.status].filter(Boolean).join(' · '):'等待有效的 SID 对照',
+        rolloutCoverage(rollout.check),last&&['上次决定 '+last.outcome,last.review&&'约定 '+last.review+' 复查',last.note].filter(Boolean).join('，')];
+      return {summary:summary.filter(Boolean).join('。')+'。'};
     }
     const tasks=evidence.filter(e=>!['已核对','仅留档'].includes(e.state));
     return {summary:tasks.length?'模拟 Agent · '+date+' 按 '+workspace.metricLabel+' 跟进：'+tasks.map(e=>e.title+' / '+(e.sid||'未分组')+' · '+e.state+'，'+e.reason).join('；')+'。':'模拟 Agent · 当前没有需要跟进的实验异常。'};

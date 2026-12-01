@@ -42,8 +42,39 @@ function scopedMetricGroups(stage,arms=knownArms(stage)){
   const controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
   const places=trackPlacements(stage);
   const paired=controls.length&&treatments.length;
-  return (stage.metricGroups||[]).filter(group=>(!places.length||places.includes(group.placement))&&
+  const groups=(stage.metricGroups||[]).filter(group=>(!places.length||places.includes(group.placement))&&
     (!paired||controls.some(arm=>arm.sid===group.controlSid)&&treatments.some(arm=>arm.sid===group.sid)));
+  if(!paired||!stage.sidDaily?.length)return groups;
+  const resolved=[...groups];
+  for(const control of controls){
+    for(const treatment of treatments){
+      const controlSids=partitionSidMembers(control.sid),treatmentSids=partitionSidMembers(treatment.sid);
+      if(!controlSids.length||!treatmentSids.length)continue;
+      const members=new Set([...controlSids,...treatmentSids]);
+      const rawDates=new Map();
+      for(const day of stage.sidDaily){
+        const place=day.placement||'';
+        if(!members.has(day.sid)||(places.length&&!places.includes(place))||savedBeforeDayEnd(day))continue;
+        if(!rawDates.has(place))rawDates.set(place,new Set());
+        rawDates.get(place).add(day.date);
+      }
+      if(!rawDates.size)continue;
+      for(const source of manualSidSources(stage,{controlSids,treatmentSids})){
+        const place=source.group.placement;
+        if(source.group.custom||!rawDates.has(place))continue;
+        const days=source.days.filter(day=>rawDates.get(place).has(day.date));
+        if(!days.length)continue;
+        const index=resolved.findIndex(g=>!g.custom&&(g.placement||'')===place&&g.controlSid===control.sid&&g.sid===treatment.sid);
+        const base=resolved[index]||{...source.group,name:treatment.name,controlSid:control.sid,sid:treatment.sid,
+          controlShare:control.share??source.group.controlShare,share:treatment.share??source.group.share};
+        const byDate=new Map((base.days||[]).map(day=>[day.date,day]));
+        for(const day of days)byDate.set(day.date,day);
+        const group={...base,days:[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date))};
+        if(index<0)resolved.push(group);else resolved[index]=group;
+      }
+    }
+  }
+  return resolved;
 }
 
 function groupNoteChanges(prior,note,at){
@@ -85,11 +116,13 @@ function sidSpendReadings(stage,through=reportToday()){
     const item={...sample,kind:'最近完整日',sid:uniquePair?treatments[0].sid:'',group:uniquePair?'实验日报 · 对照 SID '+controls[0].sid+' / 实验 SID '+treatments[0].sid:'整段汇总'};
     if(uniquePair)readings.unshift(item);else readings.push(item);
   }
-  const waiting=treatments.filter(a=>!readings.some(r=>r.sid===a.sid&&r.date===target));
+  const places=trackPlacements(stage);
+  const waiting=treatments.flatMap(arm=>(places.length?places:['']).filter(place=>
+    !readings.some(r=>r.sid===arm.sid&&r.date===target&&(!place||r.placement===place))).map(place=>({arm,place})));
   const calendar=experimentCalendar(stage);
-  const pending=waiting.map(arm=>{
-    const paired=groups.filter(g=>g.sid===arm.sid);
-    const last=readings.find(r=>r.sid===arm.sid)?.date;
+  const pending=waiting.map(({arm,place})=>{
+    const paired=groups.filter(g=>g.sid===arm.sid&&(!place||g.placement===place));
+    const last=readings.find(r=>r.sid===arm.sid&&(!place||r.placement===place))?.date;
     const unconfirmed=paired.some(g=>g.days.some(d=>d.date===target&&savedBeforeDayEnd(d)))||
       (uniquePair&&(stage.dailyMeasurements||[]).some(d=>d.date===target&&d.metric==='消耗'&&savedBeforeDayEnd(d)));
     let reason;
@@ -99,7 +132,7 @@ function sidSpendReadings(stage,through=reportToday()){
     else if(delayedPartitionDates(stage,[arm.sid,...paired.map(g=>g.controlSid)]).has(target))reason='数据源已标记该分区延迟';
     else if(!paired.length)reason='未匹配到该 SID 的分组报告';
     else reason='该日期尚无完整观测';
-    return target+' · '+arm.name+'（'+arm.sid+'） 待出数：'+reason+(last?'；最近完整日 '+last:'');
+    return target+' · '+(place?place+' · ':'')+arm.name+'（'+arm.sid+'） 待出数：'+reason+(last?'；最近完整日 '+last:'');
   }).join(' / ');
   return {groups,uniquePair,readings,pending};
 }
