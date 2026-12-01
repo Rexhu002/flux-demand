@@ -41,8 +41,7 @@ function assistantDayProgress(item,row){
   const days=new Set(groups.flatMap(g=>groupDays(stage,g).map(d=>d.date)));
   const arms=knownArms(stage),singlePair=arms.length===2&&arms.some(a=>a.sid===item.controlSid&&a.role==='control')&&arms.some(a=>a.sid===item.sid&&a.role==='treatment');
   if(singlePair&&!item.placement){
-    const delayed=new Set((stage.partitionDelays||[]).filter(d=>d.sid===item.sid||d.sid===item.controlSid).map(d=>d.dt));
-    for(const d of completeSpendDays(stage))if(!delayed.has(d.date))days.add(d.date);
+    for(const d of completeSpendDays(stage))days.add(d.date);
   }
   return {count:days.size,closed:!!stage.closed||!!row.archived||row.state==='已结束'};
 }
@@ -314,7 +313,7 @@ document.addEventListener('submit',event=>{
   if(event.target.id==='as-reminder-form'){event.preventDefault();assistantSubmit(event.target);}
 });
 function assistantRefresh(){
-  if(!workspaceState||document.hidden)return;
+  if(!workspaceState||workspaceState.access?.restricted||document.hidden)return;
   if(view.nav==='工作助理')renderAssistant();
   assistantUpdateCount();
 }

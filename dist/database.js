@@ -62,7 +62,38 @@ globalThis.addEventListener?.('storage',event=>{
   const record=JSON.parse(event.newValue);
   if(event.key===reportStoragePrefix()+record.id)rememberReport(record);
 });
-async function writeCollections(updates){
+async function restoreBackupChanges(revision,changes){
+  // Use a bounded SQL parameter for each chunk, including multibyte text.
+  const chunks=[];
+  let chunk=[],bytes=2,total=0,oversizedEnvelope=false;
+  for(const change of changes){
+    const size=new Blob([JSON.stringify(change)]).size+1;
+    if(size-1>900000)oversizedEnvelope=true;
+    if(chunk.length&&bytes+size>950000){chunks.push(chunk);chunk=[];bytes=2;}
+    chunk.push(change);bytes+=size;total+=size;
+  }
+  chunks.push(chunk);
+  if(!oversizedEnvelope&&total+128<8*1024*1024)return workspaceRequest('POST',{revision,changes});
+  const digest=async value=>{
+    const sha=await crypto.subtle.digest('SHA-256',await new Blob([value]).arrayBuffer());
+    return [...new Uint8Array(sha)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+  };
+  const hashes=[];
+  for(const part of chunks)hashes.push(await digest(JSON.stringify(part)));
+  // Re-selecting the same file after an interrupted upload reuses its session.
+  const id=await digest(JSON.stringify([companyId,revision,hashes]));
+  const send=operation=>workspaceRequest('POST',{restore:{id,...operation}});
+  const started=await send({action:'begin',revision,parts:chunks.length});
+  if(started.complete)return started;
+  const progress=document.querySelector('[data-restore-progress]');
+  for(const [index,part] of chunks.entries()){
+    if(progress)progress.textContent='正在上传备份 '+(index+1)+' / '+chunks.length;
+    await send({action:'part',index,changes:part});
+  }
+  if(progress)progress.textContent='正在校验并恢复备份…';
+  return send({action:'commit'});
+}
+async function writeCollections(updates,{restore=false}={}){
   if(updates.reportHistory){
     const next=new Map(updates.reportHistory.map(r=>[r.id,r]));
     if(databaseRecords('reportHistory').some(r=>!next.has(r.id)||!sameStoredReport(next.get(r.id),r)))
@@ -106,7 +137,8 @@ async function writeCollections(updates){
   if(!changes.length)return;
   databaseBusy=true;
   try{
-    const result=await workspaceRequest('POST',{revision:workspaceState.revision,changes});
+    const result=restore&&!browserReportStorage()?await restoreBackupChanges(workspaceState.revision,changes):
+      await workspaceRequest('POST',{revision:workspaceState.revision,changes});
     workspaceState.revision=result.revision;
     if(updates.reportHistory){
       const merged=new Map(databaseRecords('reportHistory').map(r=>[r.id,r]));
@@ -135,6 +167,7 @@ async function startWorkspace(){
     await loadCompanyProfile();
     await readCompanyDirectory();
     workspaceState=demoMode?await loadHiveDemo():await workspaceRequest();
+    if(workspaceState.access?.restricted){renderMemberWorkspace(workspaceState);return;}
     if(demoMode){
       const saved=JSON.parse(localStorage.getItem('flowdesk-demo-library-'+companyId)||'{}');
       for(const c of savedCollections)workspaceState.records[c]=Array.isArray(saved[c])?saved[c]:[];
@@ -174,12 +207,12 @@ async function mergeBackup(records){
     }
     merged[c]=[...seen.values()];
   }
-  await writeCollections(merged);
+  await writeCollections(merged,{restore:true});
   updateRowsFromDatabase();render();toast('导入完成');
 }
 function databaseControls(){
   return '<section class="pool db-tools"><h2>数据库与迁移</h2><p>备份包含需求、实验分段与历史、经营日报、自定义工具、报告历史、看板配置和助理提醒。导入时会检查重复记录。</p><div>'+
-    '<button class="outline" id="db-export">导出数据库备份</button><label class="outline">导入备份<input id="db-file" type="file" accept=".json,application/json"></label>'+
+    '<span role="status" data-restore-progress></span><button class="outline" id="db-export">导出数据库备份</button><label class="outline">导入备份<input id="db-file" type="file" accept=".json,application/json"></label>'+
     (hasLegacyData()?'<button class="outline" data-migrate>导入此浏览器旧数据</button>':'')+
     '<a href="/download/flowdesk.tar.gz" download class="outline">下载公司部署包</a></div></section>';
 }
@@ -197,5 +230,5 @@ document.addEventListener('change',async e=>{
     const data=JSON.parse(await e.target.files[0].text());
     if(data.schemaVersion!==1)throw new Error('不支持该备份版本。');
     await mergeBackup(data.records);
-  }catch(error){alert(error.message);}finally{e.target.value='';}
+  }catch(error){const status=document.querySelector('[data-restore-progress]');if(status)status.textContent=error.message;alert(error.message);}finally{e.target.value='';}
 });

@@ -50,7 +50,7 @@ function renderAccessPreview(){
   const policy=globalThis.FlowAccessPolicy;
   const roleId='engineer',scenario='assigned',initial=accessPreviewContent(roleId,scenario);
   return '<section class="access-preview" data-access-preview aria-labelledby="access-preview-title">'+
-    '<header class="access-design-head"><div><h3 id="access-preview-title">授权方案</h3><p>设计预览 · 尚未启用成员权限</p></div>'+
+    '<header class="access-design-head"><div><h3 id="access-preview-title">授权方案</h3><p>角色设计预览 · 线上授权由服务端配置决定</p></div>'+
     '<a href="access-design.md" download="工作台权限设计.md">下载方案</a></header>'+
     '<details class="access-flow"><summary>如何授权和收回</summary><ol><li>接入公司登录后，空间管理员从公司目录选择成员或用户组。</li>'+
     '<li>选择角色和业务范围。研发还需由产品在需求中指派；Hive 绑定可写数据集。</li>'+

@@ -164,3 +164,14 @@ test('an archive failure is visible and the retry button saves the displayed rep
   assert.ok(!page.element('#report-save-status').textContent.includes('失败'));
   assert.ok(page.history().some(r=>r.start===currentDay&&r.comparison?.kind==='weekAgo'));
 });
+
+test('changing the company metric regenerates the preview and keeps the earlier archive',async t=>{
+  const page=await openReports(await newDb(t));
+  await page.evaluate('rows=exampleExperiments([],reportToday())');
+  await page.dispatch('click','[data-report-mode]','week');
+  const previous=await eventually(()=>page.history().find(r=>r.mode==='week'&&r.markdown.includes('主指标 消耗')));
+  await page.evaluate("companyProfile={...companyProfile,primary_metric:'ctr',metricLabel:'点击率'};renderWorkReports()");
+  const next=await eventually(()=>page.history().find(r=>r.mode==='week'&&r.markdown.includes('主指标 点击率')));
+  assert.notEqual(previous.id,next.id);
+  assert.equal(page.history().find(r=>r.id===previous.id).markdown,previous.markdown);
+});

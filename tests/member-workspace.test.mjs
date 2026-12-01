@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const source=name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8');
+const company='company-b';
+const snapshot=()=>({
+  revision:3,access:{restricted:true,companyId:company,companies:[{id:company,name:'广告团队'},{id:'other',name:'技术团队'}],canEditDelivery:true},
+  records:{demands:[{id:1,title:'导航页',state:'开发中',prdUrl:'https://example.test/doc',canEditDelivery:true},
+    {id:2,title:'<其他需求>',state:'待排期',prdUrl:'javascript:alert(1)',canEditDelivery:false}],revenue:[
+    {date:'2026-11-27',revenue:70.25},{date:'2026-11-27',revenue:29.75}]}
+});
+
+function memberPage(state,request){
+  const status={},refresh={},select={},app={},loading={},submit={};
+  const form={elements:{planStart:{value:'2026-11-24'},planEnd:{value:'2026-11-26'}},closest:()=>({dataset:{memberDemand:'1'}}),querySelector:()=>submit};
+  const host={querySelector:key=>({'#member-status':status,'[data-member-refresh]':refresh,select})[key],
+    querySelectorAll:key=>key==='form'&&state.access.canEditDelivery?[form]:[],setAttribute(){}};
+  let switched;
+  const ctx=vm.createContext({Intl,URL,document:{getElementById:key=>({'member-workspace':host,app,'db-loading':loading})[key]},
+    pairDates:(a,b)=>a+' 至 '+b,safeHttpUrl:value=>value?.startsWith('https://')?value:'',
+    esc:value=>String(value??'').replace(/</g,'&lt;').replace(/>/g,'&gt;'),workspaceState:state,workspaceRequest:request,
+    goCompany:id=>{switched=id;}});
+  vm.runInContext(source('member'),ctx);
+  ctx.renderMemberWorkspace(state);
+  return {ctx,status,refresh,select,app,loading,host,form,switched:()=>switched};
+}
+
+test('member view renders only projected rows and offers scheduling on individually authorized demands',()=>{
+  const page=memberPage(snapshot());
+  assert.match(page.host.innerHTML,/广告团队/);
+  assert.match(page.host.innerHTML,/￥100\.00|¥100\.00/);
+  assert.match(page.host.innerHTML,/&lt;其他需求&gt;/);
+  assert.doesNotMatch(page.host.innerHTML,/javascript:|data-nav|data-edit-demand/);
+  assert.equal((page.host.innerHTML.match(/<form>/g)||[]).length,1);
+  assert.equal(page.app.hidden,true);
+  assert.equal(page.loading.hidden,true);
+  page.select.value='other';page.select.onchange();
+  assert.equal(page.switched(),'other');
+});
+
+test('member schedule submits only allowed fields at the supplied revision and re-reads the workspace',async()=>{
+  const state=snapshot(),calls=[];
+  const page=memberPage(state,async(method,body)=>{
+    calls.push({method,body});
+    return method==='POST'?{}:{...state,revision:4};
+  });
+  await page.form.onsubmit({preventDefault(){}});
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[{method:'POST',body:{revision:3,deliveryUpdate:{id:1,planStart:'2026-11-24',planEnd:'2026-11-26'}}},{}]);
+  assert.equal(page.ctx.workspaceState.revision,4);
+  assert.match(page.host.innerHTML,/排期已保存/);
+});
+
+test('conflicts keep the form editable and refreshing shows authoritative empty state',async()=>{
+  const state=snapshot();
+  const page=memberPage(state,async method=>{
+    if(method==='POST')throw Error('数据已更新，请刷新后重试');
+    return {...state,access:{...state.access,canEditDelivery:false},records:{demands:[],revenue:[]}};
+  });
+  await page.form.onsubmit({preventDefault(){}});
+  assert.match(page.status.textContent,/未保存.*刷新/);
+  await page.refresh.onclick();
+  assert.match(page.host.innerHTML,/暂无可查看的记录/);
+  assert.doesNotMatch(page.host.innerHTML,/<form>|<option value="create"/);
+});
+
+test('a restricted directory selects the first permitted company without inventing a default membership',async()=>{
+  const history=[],state=snapshot(),markdown='已授权模板';
+  const ctx=vm.createContext({URL,URLSearchParams,demoMode:false,companyProfile:{company:'模板',markdown},parseCompanyProfile:v=>({markdown:v}),
+    window:{location:{search:'',href:'https://example.test/#reports',hash:'#reports'}},history:{replaceState:(...a)=>history.push(...a)},
+    document:{addEventListener(){}},fetch:async()=>({ok:true,json:async()=>({restricted:true,companies:state.access.companies.map(c=>({...c,markdown}))})})});
+  ctx.window.addEventListener=()=>{};
+  vm.runInContext(source('companies'),ctx);
+  await ctx.readCompanyDirectory();
+  assert.equal(vm.runInContext('companyId',ctx),company);
+  assert.equal(vm.runInContext("companies.some(c=>c.id==='default')",ctx),false);
+  assert.equal(history.at(-1),'/?company=company-b');
+});

@@ -1,13 +1,15 @@
-import {assistantAiApi} from './assistant-ai.mjs';
+import {workbenchApi} from './member-access.mjs';
+import {localAuthenticator} from './local-auth.mjs';
 import {demoApi} from './demo.mjs';
 import http from 'node:http';
 import {readFile,access} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {workspaceApi} from './api.mjs';
 import {openDatabase} from './sqlite.mjs';
 
 const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||8080);
-const db=openDatabase(resolve(process.env.DATA_DIR||'./data','flowdesk.sqlite'));
+const directory=resolve(process.env.DATA_DIR||'./data');
+const auth=localAuthenticator(process.env,directory);
+const db=openDatabase(resolve(directory,'flowdesk.sqlite'));
 const site=new URL('../dist/',import.meta.url);
 const types={html:'text/html',css:'text/css',js:'text/javascript',md:'text/markdown'};
 const server=http.createServer(async(req,res)=>{
@@ -15,6 +17,11 @@ const server=http.createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Cache-Control','no-store');
+    const verified=auth.identify(new Headers(req.headers));
+    if(!verified){
+      if(auth.basic)res.setHeader('WWW-Authenticate','Basic realm="Flowdesk"');
+      res.writeHead(401,{'Content-Type':'text/plain; charset=utf-8'});res.end('请使用授权账号登录工作台');return;
+    }
     if(path.startsWith('/api/demo/')){
       const response=demoApi(new URL(req.url,'http://localhost'),req.method);
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
@@ -29,7 +36,7 @@ const server=http.createServer(async(req,res)=>{
       }
       const request=new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
         body:req.method==='POST'?Buffer.concat(chunks):undefined});
-      const result=assistantRoute?await assistantAiApi(request,process.env):await workspaceApi(request,db,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'');
+      const result=await workbenchApi(request,db,process.env,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'',verified);
       res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);res.end();return;}

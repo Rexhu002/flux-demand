@@ -12,7 +12,7 @@
 docker compose up -d --build
 ```
 
-在服务器本机访问 `http://127.0.0.1:8080`。SQLite 数据文件位于命名卷 `flowdesk-data`，重新构建镜像或重启服务后仍保留。内网多人使用时，在公司 HTTPS 反向代理上接入已有 SSO，再将页面和同源的 `/api/` 转发到此端口。同一部署的成员共享访问权限。各公司空间独立保存业务记录，需要不同成员权限的公司请分别部署。Compose 默认只将端口发布到回环地址。
+在服务器本机访问 `http://127.0.0.1:8080`。首次启动会在数据卷生成管理员密码，用户名为 `owner`。管理员可在服务器执行 `docker compose exec flowdesk cat /app/data/owner-password` 查看密码，或在启动前通过 `FLOWDESK_OWNER_PASSWORD` 指定密码。SQLite 文件与本地登录密码保存在命名卷 `flowdesk-data`。Compose 默认只对回环地址发布端口。多人使用请在公司 HTTPS 反向代理接入 SSO 并按下文配置成员。
 
 已安装 Node.js 24 的服务器也可直接运行，无需安装 npm 依赖。
 
@@ -20,13 +20,15 @@ docker compose up -d --build
 DATA_DIR=./data HOST=127.0.0.1 PORT=8080 node server/local.mjs
 ```
 
-该方式将 SQLite 文件保存到 `DATA_DIR/flowdesk.sqlite`。部署后首次启动自动应用 `drizzle/` 里的版本化 SQL。公司部署的业务数据保存在公司服务器，页面和接口均由同一服务提供。
+直接运行时本地管理员密码文件位于 DATA_DIR/owner-password。该方式将 SQLite 文件保存到 `DATA_DIR/flowdesk.sqlite`。部署后首次启动自动应用 `drizzle/` 里的版本化 SQL。公司部署的业务数据保存在公司服务器，页面和接口均由同一服务提供。
 
 ## 原数据与备份
 
 1. 用之前录入数据的浏览器打开原工作台，点击「导入此浏览器旧数据」。也可从「常用工具箱」进入。旧记录保留在原浏览器。
 2. 在「常用工具箱」点击「导出数据库备份」。把 JSON 文件带到公司部署的工作台，选择「导入备份」。备份含历史分段和归档记录。
 3. 导入会跳过相同记录。出现相同编号、日期场景或工具 ID 但内容不同时，整批回滚并提示冲突。云端和公司服务器各自维护数据，需要迁移时再导出、导入。
+
+大备份按包暂存，传齐后在一个事务内写入。中断后可重新选择同一文件，未完成的恢复不会出现在业务库中。
 
 日常可导出 JSON 保存业务快照。要在服务器备份 SQLite，使用 SQLite 的在线 backup 命令，或先停止应用再备份整个数据目录（含可能存在的 WAL 文件）。恢复数据库文件前停止服务，保留原卷的副本。不要使用删除卷的方式更新镜像。
 
@@ -77,6 +79,23 @@ node tests/gantt-today.cjs
 
 ## 成员授权与公司身份接入
 
-「公司与 Agent → 成员与权限」支持用模拟身份预览授权方案。当前版本仍采用部署级访问控制。研发或管理层开始使用真实数据前，需完成业务接口的服务端鉴权和按权限返回字段，再启用多人授权。[角色、数据范围与 SSO 接入设计](dist/access-design.md)
+工作台的全部业务 API 在服务端验证身份。部署所有者可以管理所有空间。研发仅可查看明确指派给自己的需求、PRD 和排期，并可修改其研发开始及结束日期。业务负责人只接收获授权范围内的按日收入合计。成员页面和返回的 JSON 使用相同范围。原始收入、报告历史、备份、配置和模型调用限部署所有者使用。「成员与权限」保留了其他角色的设计预览。
 
-公司身份适配接口在 `server/identity.mjs`。部署端提供三个受信任的方法。`authenticate(request)` 验证会话并返回 `{issuer, subject}`。`findPrincipal({issuer, subject})` 返回本地 `{id, kind, status}`。`loadMembership({companyId, principalId})` 返回当前的 `{membership, grants}`。失效的身份或成员资格会被拒绝。`dist/access-policy.js` 提供与预览共用的纯函数授权判定。这两个模块供后续服务端接入，当前业务路由尚未执行该策略。
+### 公司 SSO 部署
+
+1. 在 HTTPS 反向代理验证公司会话，从身份系统取得稳定的用户 ID。代理丢弃客户端传入的 `X-Flowdesk-Subject` 和 `X-Flowdesk-Proxy-Key`，向工作台重新写入经过验证的用户 ID 及代理共享密钥。后端只对该代理开放。务必使用 HTTPS 或受保护的回环链路。
+2. 在后端注入相同的高强度 `FLOWDESK_PROXY_KEY`，并通过 `FLOWDESK_OWNER_SUBJECT` 指定部署所有者的用户 ID。SSO 模式停用本地管理员密码登录。
+3. 按需将成员的授权列表保存到 `FLOWDESK_MEMBERS`。下面的两个用户 ID 和需求编号均为示例。需求范围匹配记录的 workstreamId，旧记录使用策略方向 cat。收入范围匹配经营记录的 workstreamId，旧记录使用广告场景 scene。替换成实际记录值，并将 companyId 设为 default 或对应公司空间编号。expiresAt 可选，使用 ISO 时间。
+
+```json
+[
+  {"subject":"dev-123","companyId":"default","role":"engineer","workstreams":["广告体验"],"demandIds":[1001]},
+  {"subject":"lead-456","companyId":"default","role":"executive","workstreams":["周边推荐卡"]}
+]
+```
+
+4. 更新运行环境后重新启动服务。移除成员条目或令授权过期即可撤销访问。成员列表使用服务端配置，目前通过部署配置维护。工作台不会根据浏览器传来的角色决定权限。
+
+Sites 主站读取平台已验证的访问者身份。部署所有者由服务器环境中的 FLOWDESK_SITE_OWNER_EMAIL 或 FLOWDESK_OWNER_SUBJECT 指定。其他用户必须先获得站点访问权，再按 Sites 的用户 ID 分配成员授权。公开演示站使用独立数据库和测试数据。
+
+[授权方案](dist/access-design.md)

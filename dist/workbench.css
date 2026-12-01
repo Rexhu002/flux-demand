@@ -334,3 +334,21 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 
 .report-compare select{min-height:34px;padding:4px 9px;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink);font:inherit}
 #work-reports .report-save-note{margin:0;padding:7px 20px;color:var(--muted);font-size:12px;line-height:1.4}
+
+#member-workspace{max-width:1050px;margin:0 auto;padding:clamp(18px,4vw,52px) clamp(16px,3vw,32px)}
+.member-head,.member-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.member-head p,.member-empty,.member-head h1,.member-panel h2{margin:0}
+.member-head p,.member-switch,.member-empty,.member-panel th small{color:var(--subtle)}
+.member-head h1{font-size:clamp(24px,4vw,32px);line-height:1.4}
+.member-panel{margin:16px 0;padding:16px;background:var(--surface)}
+.member-panel h2{font-size:18px;margin-bottom:12px}
+.member-scroll{overflow:auto}
+.member-panel table{width:100%;min-width:310px;border-collapse:collapse;text-align:left}
+.member-panel th,.member-panel td{padding:9px 10px;vertical-align:top;border-bottom:1px solid var(--line)}
+.member-panel th strong,.member-panel th small{display:block}
+.member-panel th a,.member-editor summary{font-size:14px;color:var(--forest);cursor:pointer}
+.member-editor form{display:grid;gap:8px;margin-top:8px}
+.member-editor label{display:grid;gap:2px}
+.member-editor button{justify-self:start}
+#member-status{margin:12px 0;color:var(--subtle)}
+#member-status:empty{margin:0}

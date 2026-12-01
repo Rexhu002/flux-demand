@@ -1,3 +1,4 @@
+import {restoreBackup} from './restore.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
 const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems'];
 const bodyLimit=8*1024*1024;
@@ -40,6 +41,8 @@ function validateMetricGroups(groups,arms){
       if(!d||typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||
         new Date(d.date).toISOString().slice(0,10)!==d.date||seen.has(d.date)||!Number.isFinite(Date.parse(d.updatedAt))||
         !Array.isArray(d.values)||d.values.length!==(group.custom?12:8)||d.values.some(v=>!Number.isFinite(v)||v<0))invalid('实验分组日报无效');
+      if(d.confirmedAt!=null&&(typeof d.confirmedAt!=='string'||!Number.isFinite(Date.parse(d.confirmedAt))||
+        Date.parse(d.confirmedAt)<Date.parse(d.date+'T00:00:00+08:00')+86400000||Date.parse(d.confirmedAt)>Date.now()))invalid('完整日确认时间无效');
       seen.add(d.date);
     }
   }
@@ -184,6 +187,10 @@ async function commitWorkspace(request,db,company){
   if(new TextEncoder().encode(raw).length>bodyLimit)invalid('单次写入上限为 8 MiB',413);
   let patch;
   try{patch=JSON.parse(raw);}catch{invalid('无效的 JSON');}
+  if(patch&&Object.hasOwn(patch,'restore')){
+    if(Object.keys(patch).length!==1)invalid('请单独提交备份恢复');
+    return reply(await restoreBackup(db,company,patch.restore,identity,collections));
+  }
   if(patch&&Object.hasOwn(patch,'appendReport')){
     if(Object.keys(patch).length!==1)invalid('请单独提交报告快照');
     return appendReportSnapshot(db,company,patch.appendReport);

@@ -33,9 +33,8 @@ function parseGroupDays(text,custom,now){
   return [...result.values()].sort((a,b)=>a.date.localeCompare(b.date));
 }
 function groupDays(stage,group,period){
-  const cal=experimentCalendar(stage);
-  const delayed=new Set((stage.partitionDelays||[]).filter(d=>[group.sid,group.controlSid].includes(d.sid)).map(d=>d.dt));
-  return (group.days||[]).filter(s=>!delayed.has(s.date)&&(!stage.expEnd||s.date<=stage.expEnd)&&!exclusionReason(cal,s) && (!cal.launch||s.date>cal.launch) &&
+  const cal=experimentCalendar(stage,undefined,undefined,[group.controlSid,group.sid]);
+  return (group.days||[]).filter(s=>!ordinaryExclusionReason(cal,s) &&
     (!period||(s.date>=period.start&&s.date<=period.through))).sort((a,b)=>a.date.localeCompare(b.date));
 }
 // One as-of view for the demand list, detail, experiment and work report.
@@ -72,7 +71,7 @@ function sidSpendReadings(stage,through=reportToday()){
     if(calendar.first&&target<calendar.first)reason='新段首个可统计日 '+calendar.first;
     else if(calendar.excluded.has(target))reason=calendar.excluded.get(target)+'仅留档';
     else if(unconfirmed)reason='已有当日快照，待补录完整日数据';
-    else if(stage.partitionDelays?.some(d=>d.dt===target&&(d.sid===arm.sid||paired.some(g=>g.controlSid===d.sid))))reason='数据源已标记该分区延迟';
+    else if(delayedPartitionDates(stage,[arm.sid,...paired.map(g=>g.controlSid)]).has(target))reason='数据源已标记该分区延迟';
     else if(!paired.length)reason='未匹配到该 SID 的分组报告';
     else reason='该日期尚无完整观测';
     return target+' · '+arm.name+'（'+arm.sid+'） 待出数：'+reason+(last?'；最近完整日 '+last:'');
@@ -137,10 +136,6 @@ function dailyPeriodReading(series){
   return {...first,start:last.date,days:series.length,kind:series.length+' 个完整日 · 逐日均值',
     control:mean('control'),treatment:mean('treatment'),comparison:'原值变化',basis:'原始日报均值'};
 }
-function ordinaryDaily(stage){
-  const launch=experimentCalendar(stage).launch;
-  return completeDaily(stage).filter(s=>(!launch||s.date>launch)&&(!stage.expEnd||s.date<=stage.expEnd));
-}
 function groupFindings(days,custom,group){
   if(!days.length)return '暂无可统计的完整自然日。';
   const a=groupTotals(days,0,custom),b=groupTotals(days,1,custom);
@@ -185,7 +180,7 @@ function groupTable(stage,g,period){
 }
 function coreMetricTable(stage,group){
   const days=group?groupDays(stage,group):[];
-  const samples=group?[]:[dailyPeriodReading(completeSpendDays(stage)),dailyPeriodReading(ordinaryDaily(stage))].filter(Boolean);
+  const samples=group?[]:[dailyPeriodReading(completeSpendDays(stage)),dailyPeriodReading(completeDaily(stage))].filter(Boolean);
   const stats=group?periodMetrics(group,days):null;
   const range=group?(days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整日':'等待完整日数据'):'逐日均值';
   const rows=groupMetrics.map(([label,key,unit])=>{
@@ -223,6 +218,31 @@ function reportArmField(row,role,selected,locked){
     '<option value="">请选择</option>'+options.map(a=>'<option value="'+esc(a.sid)+'" '+(a.sid===chosen?'selected':'')+'>'+esc(a.name+' · '+a.sid)+'</option>').join('')+'</select>'+
     '<small>'+esc(options.find(a=>a.sid===chosen)?.strategy||'')+'</small></label>';
 }
+function confirmGroupDates(days,today){
+  const pending=days.filter(day=>day.date<today&&savedBeforeDayEnd(day));
+  if(!pending.length)return '';
+  return '<fieldset><legend>确认完整日数据</legend><p>核对分区已出齐后，勾选对应日期并保存。</p>'+
+    pending.map(day=>'<label class="person-choice"><input type="checkbox" name="confirmDay" value="'+esc(day.date)+'">'+esc(day.date)+'</label>').join('')+'</fieldset>';
+}
+function reconcileGroupDays(prior,parsed,confirmed,now){
+  const previous=new Map((prior?.days||[]).map(day=>[day.date,day]));
+  const revisions=[...(prior?.revisions||[])];
+  const days=parsed.map(day=>{
+    const old=previous.get(day.date);
+    if(!old)return day;
+    previous.delete(day.date);
+    const same=JSON.stringify(old.values)===JSON.stringify(day.values)&&JSON.stringify(old.traffic)===JSON.stringify(day.traffic);
+    const pending=savedBeforeDayEnd(old);
+    const confirm=pending&&confirmed.has(day.date)&&!savedBeforeDayEnd(day);
+    if(same&&!confirm)return old;
+    revisions.push({...old,supersededAt:now});
+    if(same)return {...old,confirmedAt:now};
+    if(pending)return {...day,confirmedAt:confirm?now:null};
+    return day;
+  });
+  for(const old of previous.values())revisions.push({...old,supersededAt:now});
+  return {days,revisions};
+}
 function groupEditor(row,index){
   const g=row.metricGroups?.[index]||{},custom=!!g.custom;
   const field=(label,name,value,attrs='')=>'<label class="field">'+label+'<input name="'+name+'" value="'+esc(value??'')+'" '+attrs+'></label>';
@@ -236,7 +256,7 @@ function groupEditor(row,index){
     '<label class="field">CVR 口径<select name="custom"><option value="0">深转化 / 点击</option><option value="1" '+(custom?'selected':'')+'>自定义转化数 / 基数</option></select></label>'+
     '<details class="single-day"><summary>逐项填写一天的数据</summary>'+field('统计日','entryDate',revDay(reportToday(),-1),'type="date"')+'<div class="day-grid">'+singleGroupDay(custom)+'</div><button type="button" class="outline" data-append-group-day>填入下方日报</button></details>'+
     '<label class="field">逐日数据（支持从 Excel 粘贴）<small id="group-input-columns">'+groupColumns(custom).join(' ｜ ')+'</small><textarea name="days" rows="6" wrap="off" placeholder="每行一个日期，用制表符或逗号分列">'+esc(tableText)+'</textarea></label>'+
-    '<p class="exp-note">两组使用可比流量口径。消耗单位为元，每行填写当日值；上线或切换当天只留档。当天采集的数据须在次日确认完整后重新保存。</p>'+
+    '<p class="exp-note">两组使用可比流量口径。消耗单位为元，每行填写当日值；上线或切换当天只留档。当天采集的数据从次日起可按日期确认。</p>'+confirmGroupDates(g.days||[],reportToday())+
     '<label class="field">复盘备注<textarea name="note" maxlength="1500">'+esc(g.note||'')+'</textarea></label><p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存并生成报告</button></div></form>');
 }
 function sampleGroupReport(){
@@ -294,7 +314,7 @@ document.addEventListener('submit',async e=>{
     if(!row||row.archived||runNumber(row)!==Number(form.dataset.run))throw Error('实验分段已变化，请重新打开。');
     const f=new FormData(form),get=k=>String(f.get(k)||'').trim(),groups=[...(row.metricGroups||[])],index=Number(form.dataset.index);
     const prior=groups[index],custom=get('custom')==='1',now=new Date().toISOString();
-    const days=parseGroupDays(get('days'),custom,now),screenshot=get('screenshot');
+    const parsed=parseGroupDays(get('days'),custom,now),screenshot=get('screenshot');
     if(screenshot&&!safeHttpUrl(screenshot))throw Error('请填写 HTTP 或 HTTPS 截图链接。');
     const sid=form.elements.sid.value.trim(),controlSid=form.elements.controlSid.value.trim();
     const treatment=row.experimentArms?.find(a=>a.role==='treatment'&&a.sid===sid);
@@ -302,16 +322,9 @@ document.addEventListener('submit',async e=>{
     if(row.experimentArms&&(!control||!treatment))throw Error('请选择本段配置中的对照组和实验组。');
     const change=treatment?.strategy||get('change'),controlStrategy=control?.strategy||get('controlStrategy');
     if(!get('name')||!change)throw Error('请填写分组名称和实验组策略。');
-    if(days.some(d=>d.date>reportToday()||(row.sidStart&&d.date<row.sidStart)))throw Error('日报日期须在本段范围内且不能晚于今天。');
-    const previous=new Map((prior?.days||[]).map(d=>[d.date,d]));
-    const revisions=[...(prior?.revisions||[])];
-    for(const day of days){
-      const old=previous.get(day.date);
-      if(old && JSON.stringify(old.values)===JSON.stringify(day.values) && JSON.stringify(old.traffic)===JSON.stringify(day.traffic) && !(savedBeforeDayEnd(old)&&!savedBeforeDayEnd(day)))day.updatedAt=old.updatedAt;
-      else if(old)revisions.push({...old,supersededAt:now});
-      previous.delete(day.date);
-    }
-    for(const old of previous.values())revisions.push({...old,supersededAt:now});
+    const today=reportToday();
+    if(parsed.some(d=>d.date>today||(row.sidStart&&d.date<row.sidStart)))throw Error('日报日期须在本段范围内且不能晚于今天。');
+    const {days,revisions}=reconcileGroupDays(prior,parsed,new Set(f.getAll('confirmDay')),now);
     const controlShare=get('controlShare')===''?null:Number(get('controlShare'));
     if(controlShare!=null&&controlShare+Number(get('share'))>100.000001)throw Error('对照组与实验组的计划分流比例之和不能超过 100%。');
     const g={...(controlShare==null?{}:{controlShare}),name:get('name'),placement:get('placement'),hypothesis:get('hypothesis'),share:Number(get('share')),sid,controlSid,change,controlStrategy,screenshot,custom,days,revisions,note:get('note')};

@@ -1,0 +1,82 @@
+'use strict';
+
+function memberDemandTable(demands,editable){
+  if(!demands.length)return '<p class="member-empty">当前空间没有可查看的需求。</p>';
+  const rows=demands.map(row=>{
+    const link=safeHttpUrl(row.prdUrl);
+    const schedule=row.planStart||row.planEnd?pairDates(row.planStart,row.planEnd):'待排期';
+    const edit=editable&&row.canEditDelivery?'<details class="member-editor" name="delivery"><summary>调整排期</summary>'+
+      '<form><label>研发开始<input name="planStart" type="date" value="'+esc(row.planStart)+'"></label>'+
+      '<label>研发结束<input name="planEnd" type="date" value="'+esc(row.planEnd)+'"></label>'+
+      '<button class="primary" type="submit">保存排期</button></form></details>':'';
+    return '<tr data-member-demand="'+esc(row.id)+'"><th scope="row"><small>AD-'+esc(row.id)+'</small><strong>'+esc(row.title)+'</strong>'+
+      (link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看 PRD</a>':'')+'</th>'+
+      '<td>'+esc(row.state)+'</td><td>'+esc(schedule)+edit+'</td></tr>';
+  });
+  return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>研发排期</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
+}
+
+function memberRevenueTable(records){
+  if(!records.length)return '';
+  const amounts=new Map();
+  for(const row of records)amounts.set(row.date,(amounts.get(row.date)||0)+row.revenue);
+  const dates=[...amounts.keys()].sort().reverse();
+  const fmt=new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'});
+  return '<section class="pool member-panel"><h2>授权范围内的广告收入</h2><div class="member-scroll"><table>'+
+    '<thead><tr><th>统计日</th><th>收入合计</th></tr></thead><tbody>'+dates.map(date=>'<tr><th scope="row">'+esc(date)+
+    '</th><td>'+fmt.format(amounts.get(date))+'</td></tr>').join('')+'</tbody></table></div></section>';
+}
+
+function renderMemberWorkspace(state,notice=''){
+  const host=document.getElementById('member-workspace'),{access,records}=state;
+  const company=access.companies.find(item=>item.id===access.companyId);
+  const switcher=access.companies.length>1?'<label class="member-switch">公司空间 <select aria-label="切换公司空间">'+
+    access.companies.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===access.companyId?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>':'';
+  const demands=records.demands||[],revenue=memberRevenueTable(records.revenue||[]);
+  const demandSection=demands.length||access.canEditDelivery?'<section class="pool member-panel"><h2>我的需求</h2>'+
+    memberDemandTable(demands,access.canEditDelivery)+'</section>':'';
+  host.innerHTML='<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
+    '<div class="member-actions">'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
+    '<p id="member-status" role="status" aria-live="polite">'+esc(notice)+'</p>'+demandSection+revenue+
+    (!demandSection&&!revenue?'<section class="pool member-panel"><p class="member-empty">当前空间暂无可查看的记录。</p></section>':'');
+  document.getElementById('app').hidden=true;
+  document.getElementById('db-loading').hidden=true;
+  host.hidden=false;
+  const status=host.querySelector('#member-status'),refresh=host.querySelector('[data-member-refresh]');
+  const setBusy=busy=>{
+    host.setAttribute('aria-busy',String(busy));
+    for(const control of host.querySelectorAll('button,select,input'))control.disabled=busy;
+  };
+  const reload=async message=>{
+    const current=await workspaceRequest();
+    if(!current.access?.restricted){window.location.reload();return;}
+    workspaceState=current;
+    renderMemberWorkspace(current,message);
+  };
+  refresh.onclick=async()=>{
+    setBusy(true);
+    try{await reload('数据已刷新');}
+    catch(error){status.textContent='刷新失败，'+error.message;setBusy(false);}
+  };
+  const picker=host.querySelector('select');
+  if(picker)picker.onchange=()=>goCompany(picker.value);
+  for(const form of host.querySelectorAll('form')){
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const id=Number(form.closest('[data-member-demand]').dataset.memberDemand);
+      const planStart=form.elements.planStart.value,planEnd=form.elements.planEnd.value;
+      if(planStart&&planEnd&&planEnd<planStart){status.textContent='研发结束日期应在开始日期当天或之后。';form.elements.planEnd.focus();return;}
+      setBusy(true);
+      let committed=false;
+      try{
+        await workspaceRequest('POST',{revision:state.revision,deliveryUpdate:{id,planStart,planEnd}});
+        committed=true;
+        await reload('AD-'+id+' 的排期已保存');
+      }catch(error){
+        status.textContent=(committed?'排期已保存，请刷新查看最新记录。':'排期未保存。')+error.message;
+        setBusy(false);
+        if(committed)form.querySelector('button').disabled=true;
+      }
+    };
+  }
+}

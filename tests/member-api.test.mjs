@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openDatabase} from '../server/sqlite.mjs';
+import {localAuthenticator} from '../server/local-auth.mjs';
+import {workbenchApi,siteIdentity} from '../server/member-access.mjs';
+
+const settings={FLOWDESK_SITE_OWNER_EMAIL:'owner@example.test',FLOWDESK_MEMBERS:JSON.stringify([
+  {subject:'dev',companyId:'default',role:'engineer',workstreams:['广告体验'],demandIds:[1]},
+  {subject:'lead',companyId:'default',role:'executive',workstreams:['导航页']}
+])};
+const owner={issuer:'sites',subject:'owner',owner:true};
+const dev={issuer:'sites',subject:'dev'},lead={issuer:'sites',subject:'lead'};
+test('server enforces company membership and returns separate engineer and executive projections',async()=>{
+  const db=openDatabase(':memory:');
+  const call=(path,actor,body)=>workbenchApi(new Request('https://work.test'+path,body?{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{}),db,settings,'template',actor);
+  try{
+    const demand=id=>({id,title:'需求 '+id,cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-11-01',updated:'2026-11-02',owner:'产品',logs:[],guardrail:'只对所有者可见'});
+    const income=(scene,revenue)=>({date:'2026-11-24',scene,revenue,impressions:10});
+    const changes=[1,2].map(id=>({c:'demands',k:String(id),v:demand(id)}));
+    for(const row of [income('导航页',20),income('详情页',50)])changes.push({c:'revenue',k:JSON.stringify([row.date,row.scene]),v:row});
+    assert.equal((await call('/api/workspace',owner,{revision:0,changes})).status,200);
+    assert.equal((await call('/api/companies',null)).status,401);
+    assert.equal((await call('/api/companies',dev)).status,200);
+    assert.equal((await call('/api/companies?md=default',dev)).status,403);
+    assert.equal((await call('/api/workspace?company=other',dev)).status,403);
+    assert.equal((await call('/api/assistant/models',lead)).status,403);
+    const schedules=await (await call('/api/workspace',dev)).json();
+    assert.deepEqual(schedules.records.demands.map(d=>d.id),[1]);
+    assert.equal(schedules.records.demands[0].guardrail,undefined);
+    assert.deepEqual(schedules.records.revenue,[]);
+    const executive=await (await call('/api/workspace',lead)).json();
+    assert.deepEqual(executive.records.revenue,[{date:'2026-11-24',revenue:20}]);
+    assert.deepEqual(executive.records.demands,[]);
+    const patch={revision:1,deliveryUpdate:{id:1,planStart:'2026-12-01',planEnd:'2026-12-04'}};
+    assert.equal((await call('/api/workspace',lead,patch)).status,403);
+    assert.equal((await call('/api/workspace',dev,{restore:{action:'begin'}})).status,403);
+    assert.equal((await call('/api/workspace',dev,patch)).status,200);
+    assert.equal((await call('/api/workspace',dev,patch)).status,409);
+    const current=await (await call('/api/workspace',owner)).json();
+    assert.equal(current.records.demands[0].guardrail,'只对所有者可见');
+    assert.equal(current.records.demands[0].logs.at(-1).actor,'dev');
+  }finally{db.close();}
+});
+
+test('self-host owner credential survives restart; SSO and hosted identity use their configured authorities',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'flowdesk-access-'));
+  try{
+    const first=localAuthenticator({},dir),second=localAuthenticator({},dir);
+    const password=readFileSync(join(dir,'owner-password'),'utf8').trim();
+    const headers=new Headers({Authorization:'Basic '+Buffer.from('owner:'+password).toString('base64')});
+    assert.equal(first.identify(headers).owner,true);assert.equal(second.identify(headers).owner,true);
+    const proxy=localAuthenticator({FLOWDESK_PROXY_KEY:'test-fixture-key',FLOWDESK_OWNER_SUBJECT:'principal'},dir);
+    assert.equal(proxy.identify(headers),null);
+    const verified=proxy.identify(new Headers({'X-Flowdesk-Subject':'principal','X-Flowdesk-Proxy-Key':'test-fixture-key'}));
+    assert.equal(verified.owner,true);
+    assert.equal(siteIdentity(new Request('https://work.test'),settings),null);
+    assert.equal(siteIdentity(new Request('https://work.test',{headers:{'oai-authenticated-user-id':'owner-id',
+      'oai-authenticated-user-email':'Owner@Example.Test'}}),settings).owner,true);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});

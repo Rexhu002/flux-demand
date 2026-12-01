@@ -70,7 +70,7 @@ function reportExperiments(records,period){
         if(!inside(sample.date)||(linked&&sample.metric==='消耗'))continue;
         const groupKey=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
         if(!calendars.has(groupKey))calendars.set(groupKey,experimentCalendar(r,sample,today));
-        if(exclusionReason(calendars.get(groupKey),sample))continue;
+        if(ordinaryExclusionReason(calendars.get(groupKey),sample))continue;
         let group=groups.get(groupKey);
         if(!group){group={days:new Set(),last:sample};groups.set(groupKey,group)}
         group.days.add(sample.date);
@@ -175,6 +175,7 @@ function currentWorkPeriod(){
 function generateWorkDraft(p){
   const draft=createWorkReport(p,revenueSource(),rows,workReportView.scope);
   draft.revision=workspaceState.revision;
+  draft.profile=companyProfile;
   workReportView.drafts.set(p.key,draft);
   return draft;
 }
@@ -238,7 +239,7 @@ function renderWorkReports(){
   if(viewingReportHistory){renderReportHistory();return;}
   const p=currentWorkPeriod();
   let draft=workReportView.drafts.get(p.key);
-  if(!draft||draft.revision!==workspaceState.revision)draft=generateWorkDraft(p);
+  if(!draft||draft.revision!==workspaceState.revision||draft.profile!==companyProfile)draft=generateWorkDraft(p);
   if(reportReader.period!==p.key){reportReader.period=p.key;reportReader.section='';reportReader.demand='';}
   const chapters=reportChapters(draft);
   const chapter=chapters.find(c=>c.key===reportReader.section)||chapters[0];

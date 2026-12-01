@@ -19,7 +19,7 @@ function dailyStage(row,stage,date){
   for(const sample of stage.dailyMeasurements||[]){
     if(linked&&sample.metric==='消耗')continue;
     const cal=experimentCalendar(stage,sample);
-    if(sample.date>date || (cal.launch && sample.date<=cal.launch) || exclusionReason(cal,sample))continue;
+    if(sample.date>date || ordinaryExclusionReason(cal,sample))continue;
     const key=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
     if(!observations.has(key)||observations.get(key).date<sample.date)observations.set(key,sample);
   }

@@ -395,6 +395,7 @@ $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});
 
 window.addEventListener('hashchange',()=>{
+  if(!workspaceState||workspaceState.access?.restricted)return;
   const next=workspacePageForHash(window.location.hash);
   if(next!==view.nav){view.nav=next;document.body.classList.remove('navopen');render();}
   else if(next==='公司与 Agent'&&workspaceState)renderCompanyPage();

@@ -37,7 +37,7 @@ function yesterdayEvidence(records,date,profile){
     const cal=experimentCalendar(stage),arms=knownArms(stage);
     const controls=arms.filter(a=>a.role==='control'),tests=arms.filter(a=>a.role==='treatment');
     const base={id:row.id,title:row.title,date,segment:stage.number,source:stage.source||row.source||'工作台实验记录'};
-    if(cal.excluded.has(date)||cal.launch&&date<=cal.launch||date>cal.last){
+    if(cal.excluded.has(date)||observationDateReason(cal,date)||date<cal.first||date>cal.last){
       evidence.push({...base,state:'仅留档',reason:cal.excluded.get(date)||'不在完整观测期'});continue;
     }
     if(!tests.length)evidence.push({...base,state:'待匹配',reason:'补充实验组与 SID'});
@@ -50,7 +50,7 @@ function yesterdayEvidence(records,date,profile){
         const item={...pair,placement:group.placement,controlSid:group.controlSid,
           strategy:arm.strategy||group.change,controlStrategy:controlArm.strategy||group.controlStrategy};
         const obs=groupDays(stage,group,{start:date,through:date})[0];
-        const delayed=stage.partitionDelays?.some(d=>d.dt===date&&[arm.sid,group.controlSid].includes(d.sid));
+        const delayed=delayedPartitionDates(stage,[arm.sid,group.controlSid]).has(date);
         if(!obs||delayed){
           evidence.push({...item,state:'待出数',reason:delayed?'数据源标记分区延迟':group.days.some(d=>d.date===date)?'等待完整自然日数据':'尚无当日配对数据'});continue;
         }

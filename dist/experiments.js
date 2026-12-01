@@ -41,7 +41,14 @@ function currentDaily(row) {
 function spendSeriesRow(row){
   return {...row,primaryMetric:'消耗',unit:row.primaryMetric==='消耗'?(row.unit||'元'):'元'};
 }
-function experimentCalendar(row,identity=didSeries(row),today=reportToday()) {
+function delayedPartitionDates(stage,sids){
+  const delays=stage.partitionDelays||[];
+  if(!delays.length)return new Set();
+  const split=value=>String(value||'').split(/[,，、]/).map(id=>id.trim()).filter(Boolean);
+  const members=new Set((sids||[stage.sid,...knownArms(stage).map(arm=>arm.sid)]).flatMap(split));
+  return new Set(delays.filter(part=>!members.size||split(part.sid).some(id=>members.has(id))).map(part=>part.dt));
+}
+function experimentCalendar(row,identity=didSeries(row),today=reportToday(),sids) {
   const window=(row.didWindows||[]).find(w=>didSeriesMatches(w,identity));
   const launch=row.launchDate||window?.intervention||row.expStart;
   const excluded=new Map();
@@ -50,25 +57,35 @@ function experimentCalendar(row,identity=didSeries(row),today=reportToday()) {
   const switchIn=row.sidStart||row.start, switchOut=row.closed;
   if(switchIn)excluded.set(switchIn,'SID 切换日');
   if(switchOut)excluded.set(switchOut,'SID 切换日');
-  return {launch,excluded,first:switchIn?revDay(switchIn,1):'',last:revDay(switchOut && switchOut<today?switchOut:today,-1),today};
+  return {launch,excluded,observationStart:row.expStart,end:row.expEnd,delayed:delayedPartitionDates(row,sids),first:switchIn?revDay(switchIn,1):'',last:revDay(switchOut && switchOut<today?switchOut:today,-1),today};
 }
 function savedBeforeDayEnd(sample) {
-  return Date.parse(sample.updatedAt)<Date.parse(sample.date+'T00:00:00+08:00')+86400000;
+  const time=Object.hasOwn(sample,'confirmedAt')?sample.confirmedAt:sample.updatedAt;
+  return !(Date.parse(time)>=Date.parse(sample.date+'T00:00:00+08:00')+86400000);
 }
 function exclusionReason(cal,sample) {
   if(cal.excluded.has(sample.date))return cal.excluded.get(sample.date);
   if(sample.date>=cal.today)return '自然日尚未结束';
   if(sample.date<cal.first || sample.date>cal.last)return '段外日期';
+  if(cal.delayed.has(sample.date))return '分区延迟';
   if(savedBeforeDayEnd(sample))return '待补录完整日报';
   return '';
 }
+function observationDateReason(cal,date){
+  if(cal.launch&&date<=cal.launch)return '上线前';
+  if(cal.observationStart&&date<cal.observationStart)return '观察期开始前';
+  if(cal.end&&date>cal.end)return '观察期结束后';
+  return '';
+}
+function ordinaryExclusionReason(cal,sample){
+  return exclusionReason(cal,sample)||observationDateReason(cal,sample.date);
+}
 function completeDaily(row){
   const cal=experimentCalendar(row);
-  return currentDaily(row).filter(s=>!exclusionReason(cal,s));
+  return currentDaily(row).filter(s=>!ordinaryExclusionReason(cal,s));
 }
 function completeSpendDays(stage){
-  const row=spendSeriesRow(stage),launch=experimentCalendar(row).launch;
-  return completeDaily(row).filter(s=>(!launch||s.date>launch)&&(!stage.expEnd||s.date<=stage.expEnd));
+  return completeDaily(spendSeriesRow(stage));
 }
 function hasLinkedExperiment(r){
   return experimentKeys.some(k=>r[k]!=null && r[k]!=='') || r.state==='实验中' || !!(r.trackedExperiment || r.segmentHistory?.length || r.dailyMeasurements?.length || r.metricGroups?.length || r.sid);
@@ -189,7 +206,7 @@ function experimentTrendPanel(active,stage){
   const daily=(hasDailySpend?'<option value="spend" '+(preferred==='spend'?'selected':'')+'>'+aggregateLabel+(focus==='cost'?'主指标 · ':'')+'消耗</option>':'')+
     (stage.primaryMetric&&stage.primaryMetric!=='消耗'?'<option value="daily" '+(preferred==='daily'?'selected':'')+'>'+(stage.primaryMetric===label?'主指标 · ':'辅助指标 · ')+esc(stage.primaryMetric)+'</option>':'');
   const selector='<label>趋势指标 <select data-core-trend data-id-ref="'+active.id+'" data-run-ref="'+stage.number+'">'+pending+daily+choices+'</select></label>';
-  const chart=preferred==='pending'?'<p class="exp-empty">等待完整日'+esc(label)+'数据。</p>':preferred==='spend'?trendChart(spendDays):preferred==='daily'?trendChart(ordinaryDaily(stage)):groupMetricTrend(stage,groups[spendGroup.i],focus);
+  const chart=preferred==='pending'?'<p class="exp-empty">等待完整日'+esc(label)+'数据。</p>':preferred==='spend'?trendChart(spendDays):preferred==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,groups[spendGroup.i],focus);
   return '<section class="core-trend"><div class="exp-caption"><h3>逐日趋势 · 全部完整日</h3>'+selector+'</div><span>● 对照组　<span class="test-color">● 实验组</span></span><div class="core-trend-plot">'+chart+'</div></section>';
 }
 document.addEventListener('change',e=>{
@@ -198,17 +215,19 @@ document.addEventListener('change',e=>{
   const row=rows.find(r=>r.id===Number(select.dataset.idRef));
   const stage=row&&allSegments(row).find(s=>s.number===Number(select.dataset.runRef));if(!stage)return;
   const [index,key]=select.value.split('/');
-  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?trendChart(completeSpendDays(stage)):select.value==='daily'?trendChart(ordinaryDaily(stage)):groupMetricTrend(stage,stage.metricGroups[index],key);
+  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?trendChart(completeSpendDays(stage)):select.value==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,stage.metricGroups[index],key);
 });
 
 function experimentDetail(active) {
   const stage=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
   const row=stage.closed?{id:active.id,title:active.title,...stage}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
-  const raw=recorded.length?recorded:(stage.metricGroups||[]).flatMap(g=>g.days.map(d=>({
-    ...d,pair:[g.controlSid||'—',g.sid||'—'].join(' / '),control:d.values[4],treatment:d.values[5],source:'分组日报 · '+g.name,delayed:stage.partitionDelays?.some(p=>p.dt===d.date&&[g.sid,g.controlSid].includes(p.sid))
-  }))).sort((a,b)=>b.date.localeCompare(a.date));
-  const reasonFor=s=>exclusionReason(calendar,s)||(calendar.launch&&s.date<=calendar.launch?'上线前':s.delayed?'分区延迟':stage.expEnd&&s.date>stage.expEnd?'观察期结束后':'');
+  const raw=recorded.length?recorded:(stage.metricGroups||[]).flatMap(g=>{
+    const pairedCalendar=experimentCalendar(stage,undefined,undefined,[g.controlSid,g.sid]);
+    return g.days.map(d=>({...d,reason:ordinaryExclusionReason(pairedCalendar,d),pair:[g.controlSid||'—',g.sid||'—'].join(' / '),
+      control:d.values[4],treatment:d.values[5],source:'分组日报 · '+g.name}));
+  }).sort((a,b)=>b.date.localeCompare(a.date));
+  const reasonFor=s=>s.reason??ordinaryExclusionReason(calendar,s);
   const included=raw.filter(s=>!reasonFor(s)),excluded=raw.filter(s=>reasonFor(s));
   const observationTable=list=>'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>对照组</th><th>实验组</th><th>原值变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+list.map(s=>
     '<tr><td>'+esc(s.date)+(s.pair?'<small class="observation-sids">SID '+esc(s.pair)+'</small>':'')+'</td><td>'+esc(s.control)+'</td><td>'+esc(s.treatment)+'</td><td>'+(reasonFor(s)?'—':esc(relativeChange(s)))+'</td><td>'+esc(s.source)+'</td><td>'+esc(reasonFor(s)||'完整日')+'</td></tr>').join('')+'</tbody></table></div>';

@@ -1,7 +1,7 @@
 'use strict';
 
 const browserCompanyProfiles=demoMode;
-const companyId=new URLSearchParams(window.location?.search||'').get('company')||'default';
+let companyId=new URLSearchParams(window.location?.search||'').get('company')||'default';
 const companyStoreKey='flowdesk-company-profiles-'+(demoMode?'rehearsal':'local');
 let companyTemplate,companies=[];
 function localCompanies(){
@@ -15,8 +15,17 @@ async function companyRequest(options){
 }
 async function readCompanyDirectory(){
   companyTemplate=companyProfile;
-  companies=browserCompanyProfiles?localCompanies():(await companyRequest()).companies;
-  if(!companies.some(c=>c.id==='default'))companies.unshift({id:'default',name:companyTemplate.company,markdown:companyTemplate.markdown,version:0});
+  const directory=browserCompanyProfiles?{companies:localCompanies()}:await companyRequest();
+  companies=directory.companies;
+  if(directory.restricted){
+    if(!companies.length)throw Error('当前账号尚未获授公司空间，请联系管理员。');
+    if(!companies.some(c=>c.id===companyId)){
+      companyId=companies[0].id;
+      const url=new URL(window.location.href);
+      url.searchParams.set('company',companyId);
+      history.replaceState(null,'',url.pathname+url.search);
+    }
+  }else if(!companies.some(c=>c.id==='default'))companies.unshift({id:'default',name:companyTemplate.company,markdown:companyTemplate.markdown,version:0});
   const selected=companies.find(c=>c.id===companyId);
   if(!selected)throw Error('未找到该公司空间，请从工作台首页选择公司。');
   companyProfile=parseCompanyProfile(selected.markdown);

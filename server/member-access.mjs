@@ -1,0 +1,134 @@
+import '../dist/access-policy.js';
+import {resolveCompanyActor} from './identity.mjs';
+import {workspaceApi} from './api.mjs';
+import {assistantAiApi} from './assistant-ai.mjs';
+
+function accessError(status,message){return Object.assign(new Error(message),{status});}
+function refuse(){throw accessError(403,'当前身份没有此项权限');}
+function memberEntries(env,subject){
+  const list=JSON.parse(env.FLOWDESK_MEMBERS||'[]');
+  if(!Array.isArray(list))throw Error('Invalid membership configuration');
+  return list.filter(entry=>entry?.subject===subject&&typeof entry.companyId==='string'&&
+    ['engineer','executive'].includes(entry.role)&&!(entry.revokedAt!=null)&&
+    (entry.expiresAt==null||Date.parse(entry.expiresAt)>Date.now()));
+}
+
+export function siteIdentity(request,env){
+  const subject=request.headers.get('oai-authenticated-user-id');
+  if(!subject)return null;
+  const email=request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
+  const owner=subject===env.FLOWDESK_OWNER_SUBJECT||!!email&&email===env.FLOWDESK_SITE_OWNER_EMAIL?.trim().toLowerCase();
+  return {issuer:'sites',subject,owner};
+}
+
+async function companyActor(request,verified,companyId,entries){
+  const active=entries.filter(e=>e.companyId===companyId);
+  const principalId=verified.subject;
+  return resolveCompanyActor(request,companyId,{
+    authenticate:async()=>verified,
+    findPrincipal:async()=>({id:principalId,kind:'user',status:'active'}),
+    loadMembership:async()=>active.length?{
+      membership:{companyId,principalId,status:'active'},
+      grants:active.flatMap(e=>(Array.isArray(e.workstreams)?e.workstreams:[]).map(line=>({
+        principalId,companyId,role:e.role,expiresAt:e.expiresAt,scope:{kind:'workstream',id:line}
+      })))
+    }:null
+  });
+}
+function memberMay(actor,resource,action){
+  return globalThis.FlowAccessPolicy.authorize({...actor,action,resource,now:Date.now()}).allowed;
+}
+function demandResource(actor,row,entries){
+  const companyId=actor.membership.companyId,workstreamId=row.workstreamId||row.cat;
+  const assigned=entries.some(e=>e.companyId===companyId&&e.role==='engineer'&&
+    e.workstreams?.includes(workstreamId)&&Array.isArray(e.demandIds)&&e.demandIds.includes(row.id));
+  return {companyId,kind:'demand',workstreamId,assignedIds:assigned?[actor.principal.id]:[]};
+}
+async function memberCompanies(db,entries){
+  const allowed=new Set(entries.map(e=>e.companyId));
+  const {results}=await db.prepare('SELECT id,name FROM company_profiles ORDER BY name,id').all();
+  if(allowed.has('default')&&!results.some(c=>c.id==='default'))results.unshift({id:'default',name:'默认公司空间'});
+  return results.filter(c=>allowed.has(c.id));
+}
+async function memberRead(request,db,actor,entries,companies){
+  const companyId=actor.membership.companyId;
+  const joinFilter="r.collection IN ('demands','revenue')";
+  const query=companyId==='default'?
+    db.prepare(`SELECT COALESCE(h.revision,0) revision,r.collection,r.payload FROM (SELECT 1 AS id) s
+      LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON ${joinFilter}`):
+    db.prepare(`SELECT c.revision,r.collection,r.payload FROM company_profiles c
+      LEFT JOIN company_records r ON c.id=r.company_id AND ${joinFilter} WHERE c.id=?`).bind(companyId);
+  const {results}=await query.all();
+  if(!results.length)refuse();
+  const revision=results[0].revision,records={demands:[],revenue:[]};
+  for(const item of results)if(item.collection)records[item.collection].push(JSON.parse(item.payload));
+  const demands=[];
+  for(const row of records.demands){
+    const resource=demandResource(actor,row,entries);
+    if(row.archived||!memberMay(actor,resource,'demand.read'))continue;
+    const {id,title,state,planStart='',planEnd='',prdUrl=''}=row;
+    demands.push({id,title,state,planStart,planEnd,prdUrl,canEditDelivery:memberMay(actor,resource,'delivery.progress.update')});
+  }
+  const totals=new Map();
+  for(const row of records.revenue){
+    const resource={companyId,kind:'revenueSummary',workstreamId:row.workstreamId||row.scene};
+    if(memberMay(actor,resource,'revenue.summary.read'))totals.set(row.date,(totals.get(row.date)||0)+row.revenue);
+  }
+  const revenue=[...totals].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue}));
+  return memberReply({schemaVersion:1,revision,access:{restricted:true,companyId,companies,canEditDelivery:demands.some(d=>d.canEditDelivery)},
+    records:{demands,revenue,tools:[],reportHistory:[],boardViews:[],assistantItems:[]}});
+}
+function validDeliveryDate(value){
+  return value===''||typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
+    Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+}
+async function memberWrite(request,db,actor,entries){
+  if(request.headers.get('sec-fetch-site')==='cross-site')refuse();
+  if(!request.headers.get('content-type')?.startsWith('application/json'))throw accessError(415,'请提交 JSON');
+  let body;
+  try{body=await request.json();}catch{throw accessError(400,'无效的 JSON');}
+  const edit=body?.deliveryUpdate;
+  if(!edit||Object.keys(body).some(k=>!['revision','deliveryUpdate'].includes(k))||
+    Object.keys(edit).some(k=>!['id','planStart','planEnd'].includes(k)))refuse();
+  if(!Number.isSafeInteger(body.revision)||body.revision<0||!Number.isSafeInteger(edit.id)||
+    ![edit.planStart,edit.planEnd].every(validDeliveryDate)||edit.planStart&&edit.planEnd&&edit.planEnd<edit.planStart)
+    throw accessError(400,'请检查需求编号、版本和排期日期');
+  const company=actor.membership.companyId;
+  const query=company==='default'?db.prepare("SELECT payload FROM workspace_records WHERE collection='demands' AND record_id=?").bind(String(edit.id)):
+    db.prepare("SELECT payload FROM company_records WHERE company_id=? AND collection='demands' AND record_id=?").bind(company,String(edit.id));
+  const {results}=await query.all();
+  if(!results.length)refuse();
+  const row=JSON.parse(results[0].payload);
+  if(row.archived||!memberMay(actor,demandResource(actor,row,entries),'delivery.progress.update'))refuse();
+  const updated=new Date().toISOString();
+  const record={...row,planStart:edit.planStart,planEnd:edit.planEnd,updated,
+    logs:[...row.logs,{at:updated,actor:actor.principal.id,text:'更新研发排期：'+(edit.planStart||'待定')+' 至 '+(edit.planEnd||'待定')}]};
+  const patch={revision:body.revision,changes:[{c:'demands',k:String(row.id),v:record}]};
+  return workspaceApi(new Request(request.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)}),db);
+}
+
+export async function workbenchApi(request,db,env,template,verified){
+  try{
+    if(!verified?.subject)throw accessError(401,'请先使用授权账号登录');
+    const url=new URL(request.url);
+    if(verified.owner){
+      return url.pathname.startsWith('/api/assistant/')?assistantAiApi(request,env):workspaceApi(request,db,template);
+    }
+    const entries=memberEntries(env,verified.subject);
+    if(!entries.length)refuse();
+    const companies=await memberCompanies(db,entries);
+    if(url.pathname==='/api/companies'){
+      if(request.method!=='GET'||url.searchParams.has('md'))refuse();
+      return memberReply({restricted:true,companies:companies.map(c=>({...c,markdown:template,version:0}))});
+    }
+    if(url.pathname!=='/api/workspace')refuse();
+    const companyId=url.searchParams.get('company')||'default';
+    const actor=await companyActor(request,verified,companyId,entries);
+    if(request.method==='GET')return await memberRead(request,db,actor,entries,companies);
+    if(request.method==='POST')return await memberWrite(request,db,actor,entries);
+    throw accessError(405,'请求方法无效');
+  }catch(error){return memberReply({error:error.status?error.message:'成员授权配置暂时不可用'},error.status||503);}
+}
+function memberReply(data,status=200){
+  return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+}

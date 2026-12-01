@@ -46,7 +46,7 @@ function currentExperimentReadouts(row){
   const key=companyProfile.primary_metric,linked=sidSpendReadings(row);
   const groups=linked?.groups||row.metricGroups||[];
   const results=groups.map(g=>periodReading(row,g,key)).filter(Boolean);
-  const main=dailyPeriodReading(ordinaryDaily(row)),spend=dailyPeriodReading(completeSpendDays(row));
+  const main=dailyPeriodReading(completeDaily(row)),spend=dailyPeriodReading(completeSpendDays(row));
   if(spend&&(!results.length||linked&&!linked.uniquePair))results.push({...spend,group:linked?(linked.uniquePair?'实验日报 · '+knownArms(row).map(a=>(a.role==='control'?'对照 SID ':'实验 SID ')+a.sid).join(' / '):'整段汇总'):'实验日报'});
   if(!results.length&&key!=='cost')results.push(...groups.map(g=>periodReading(row,g,'cost')).filter(Boolean));
   if(main&&main.metric!=='消耗'&&!results.some(r=>r.metric===main.metric))results.push(main);

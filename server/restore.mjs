@@ -1,0 +1,95 @@
+// Uploaded parts are invisible to workspace reads. The final D1/SQLite batch
+// claims the expected revision and inserts every staged record in one transaction.
+const restoreTTL=24*60*60*1000;
+const restorePartBytes=1024*1024;
+const restoreEncoder=new TextEncoder();
+function restoreError(message,status=400){throw Object.assign(new Error(message),{status});}
+async function restoreJob(db,scope,id){
+  const {results}=await db.prepare('SELECT revision,parts,state,expires_at FROM backup_restore_jobs WHERE scope=? AND id=?').bind(scope,id).all();
+  return results[0];
+}
+async function beginRestore(db,company,scope,op,now){
+  if(!Number.isSafeInteger(op.revision)||op.revision<0||!Number.isSafeInteger(op.parts)||op.parts<1)restoreError('备份版本或分包数无效');
+  const revisionAvailable=company?'EXISTS (SELECT 1 FROM company_profiles WHERE id=? AND revision=?)':
+    'COALESCE((SELECT revision FROM workspace_head WHERE id=1),0)=?';
+  const args=company?[company,op.revision]:[op.revision];
+  await db.batch([
+    db.prepare('DELETE FROM backup_restore_jobs WHERE expires_at<=?').bind(now),
+    db.prepare(`INSERT INTO backup_restore_jobs(scope,id,revision,parts,state,expires_at)
+      SELECT ?,?,?,?,'open',? WHERE ${revisionAvailable} ON CONFLICT(scope,id) DO NOTHING`)
+      .bind(scope,op.id,op.revision,op.parts,now+restoreTTL,...args)
+  ]);
+  const job=await restoreJob(db,scope,op.id);
+  if(!job||job.revision!==op.revision||job.parts!==op.parts)restoreError('工作区或备份已变化，请刷新后重新导入',409);
+  return {complete:job.state==='complete',revision:job.state==='complete'?job.revision+1:job.revision};
+}
+async function stageRestore(db,scope,op,job,now,identify,collections){
+  if(!Number.isSafeInteger(op.index)||op.index<0||op.index>=job.parts||!Array.isArray(op.changes)||!op.changes.length)
+    restoreError('备份分包编号或内容无效');
+  const payload=JSON.stringify(op.changes);
+  if(restoreEncoder.encode(payload).length>restorePartBytes)restoreError('备份分包过大',413);
+  for(const change of op.changes){
+    if(!change||!collections.includes(change.c)||typeof change.k!=='string'||!change.k||change.k.length>1024||
+       !change.v||identify(change.c,change.v)!==change.k)restoreError('备份记录的类型或编号无效');
+    if(restoreEncoder.encode(JSON.stringify(change.v)).length>900000)restoreError('单条记录超过 900 KB',413);
+  }
+  const [saved]=await db.batch([db.prepare(`INSERT INTO backup_restore_parts(scope,id,part,payload)
+    SELECT scope,id,?,? FROM backup_restore_jobs WHERE scope=? AND id=? AND state='open' AND expires_at>?
+    ON CONFLICT(scope,id,part) DO NOTHING`).bind(op.index,payload,scope,op.id,now)]);
+  if(!saved.meta.changes){
+    const {results}=await db.prepare('SELECT 1 AS identical FROM backup_restore_parts WHERE scope=? AND id=? AND part=? AND payload=?')
+      .bind(scope,op.id,op.index,payload).all();
+    if(!results.length)restoreError('备份分包与之前上传的内容不一致或已过期，请重新导入',409);
+  }
+  return {part:op.index};
+}
+async function finishRestore(db,company,scope,id,job,now){
+  const ready=company?'EXISTS (SELECT 1 FROM company_profiles WHERE id=? AND revision=?)':
+    'EXISTS (SELECT 1 FROM workspace_head WHERE id=1 AND revision=?)';
+  const args=company?[company,job.revision]:[job.revision];
+  const applying="EXISTS (SELECT 1 FROM backup_restore_jobs WHERE scope=? AND id=? AND state='applying')";
+  const target=company?'company_records':'workspace_records';
+  const recordType="json_extract(item.value,'$.c')",recordId="json_extract(item.value,'$.k')",record="json_extract(item.value,'$.v')";
+  // A report can also be appended outside the workspace CAS. Accept an already
+  // saved, identical snapshot even if its first-saved timestamp is different.
+  const reportFields=['mode','start','end','through','scope','markdown','comparison.kind','comparison.start','comparison.end'];
+  const sameReport=reportFields.map(key=>`json_extract(old.payload,'$.${key}') IS json_extract(item.value,'$.v.${key}')`).join(' AND ');
+  const insert=db.prepare(`INSERT INTO ${target}(${company?'company_id,':''}collection,record_id,payload)
+    SELECT ${company?'part.scope,':''}${recordType},${recordId},${record}
+    FROM backup_restore_parts part, json_each(part.payload) item
+    WHERE part.scope=? AND part.id=? AND ${applying}
+      AND NOT EXISTS(SELECT 1 FROM ${target} old WHERE ${company?'old.company_id=part.scope AND ':''}
+        old.collection=${recordType} AND old.record_id=${recordId} AND
+        (old.payload=${record} OR (old.collection='reportHistory' AND ${sameReport})))`).bind(scope,id,scope,id);
+  const batch=[];
+  if(!company)batch.push(db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"));
+  const claim=batch.length;
+  batch.push(
+    db.prepare(`UPDATE backup_restore_jobs SET state='applying' WHERE scope=? AND id=? AND state='open' AND expires_at>?
+      AND parts=(SELECT COUNT(*) FROM backup_restore_parts WHERE scope=? AND id=?) AND ${ready}`).bind(scope,id,now,scope,id,...args),
+    insert,
+    company?db.prepare(`UPDATE company_profiles SET revision=revision+1, token=? WHERE id=? AND ${applying}`).bind(id,company,scope,id):
+      db.prepare(`UPDATE workspace_head SET revision=revision+1, token=? WHERE id=1 AND ${applying}`).bind(id,scope,id),
+    db.prepare(`DELETE FROM backup_restore_parts WHERE scope=? AND id=? AND ${applying}`).bind(scope,id,scope,id),
+    db.prepare("UPDATE backup_restore_jobs SET state='complete',expires_at=? WHERE scope=? AND id=? AND state='applying'").bind(now+restoreTTL,scope,id)
+  );
+  let result;
+  try{result=await db.batch(batch);}
+  catch(error){
+    if(String(error?.message).includes('UNIQUE constraint failed'))restoreError('备份编号冲突，整批未导入。请刷新后核对冲突记录。',409);
+    throw error;
+  }
+  if(!result[claim].meta.changes&&(await restoreJob(db,scope,id))?.state!=='complete')
+    restoreError('备份分包未传齐、已过期或工作区已更新。请刷新后重新导入。',409);
+  return {complete:true,revision:job.revision+1};
+}
+export async function restoreBackup(db,company,op,identify,collections){
+  if(!op||typeof op.id!=='string'||!/^[a-f0-9]{64}$/.test(op.id))restoreError('备份恢复编号无效');
+  const now=Date.now(),scope=company||'default';
+  if(op.action==='begin')return beginRestore(db,company,scope,op,now);
+  const job=await restoreJob(db,scope,op.id);
+  if(!job||job.expires_at<=now)restoreError('备份恢复任务不存在或已过期，请重新导入',404);
+  if(!['part','commit'].includes(op.action))restoreError('未知备份恢复操作');
+  if(job.state==='complete')return {complete:true,revision:job.revision+1};
+  return op.action==='part'?stageRestore(db,scope,op,job,now,identify,collections):finishRestore(db,company,scope,op.id,job,now);
+}
