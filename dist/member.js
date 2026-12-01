@@ -74,7 +74,7 @@ function renderMemberWorkspace(state,notice=''){
       setBusy(true);
       let committed=false;
       try{
-        await workspaceRequest('POST',{revision:state.revision,deliveryUpdate:{id,planStart,planEnd}});
+        await workspaceRequest('POST',{revision:state.revision,...(state.access.demandVersions?.[id]?{demandVersion:state.access.demandVersions[id]}:{}),deliveryUpdate:{id,planStart,planEnd}});
         committed=true;
         await reload('AD-'+id+' 的排期已保存');
       }catch(error){

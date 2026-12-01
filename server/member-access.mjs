@@ -1,7 +1,7 @@
 import '../dist/access-policy.js';
 import {visibilityPrincipal} from './visibility.mjs';
 import {usageApi} from './usage.mjs';
-import {auditResponse,isActivityRoute,withActivityAccess} from './activity-access.mjs';
+import {auditResponse,isActivityRoute} from './activity-access.mjs';
 import {accountGrants,teamAccessApi} from './team-access.mjs';
 import {workspaceApi} from './api.mjs';
 import {assistantAiApi} from './assistant-ai.mjs';
@@ -27,18 +27,23 @@ async function memberRead(request,db,companyId,entries,companies,verified){
     SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND v.demand_id=CAST(r.record_id AS INTEGER) AND v.is_private=1 AND v.principal<>?))`;
   const visibilityArgs=[companyId,visibilityPrincipal(verified)];
   const query=companyId==='default'?
-    db.prepare(`SELECT COALESCE(h.revision,0) revision,r.collection,r.payload FROM (SELECT 1 AS id) s
+    db.prepare(`SELECT COALESCE(h.revision,0) revision,r.collection,r.payload,r.record_version FROM (SELECT 1 AS id) s
       LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON ${joinFilter}`).bind(...visibilityArgs):
-    db.prepare(`SELECT c.revision,r.collection,r.payload FROM company_profiles c
+    db.prepare(`SELECT c.revision,r.collection,r.payload,r.record_version FROM company_profiles c
       LEFT JOIN company_records r ON c.id=r.company_id AND ${joinFilter} WHERE c.id=?`).bind(...visibilityArgs,companyId);
   const {results}=await query.all();
   if(!results.length)refuse();
+  const versions=new Map(),demandVersions={};
   const revision=results[0].revision,records={demands:[],revenue:[]};
-  for(const item of results)if(item.collection)records[item.collection].push(JSON.parse(item.payload));
+  for(const item of results)if(item.collection){
+    const record=JSON.parse(item.payload);records[item.collection].push(record);
+    if(item.collection==='demands')versions.set(record.id,item.record_version);
+  }
   const demands=[];
   for(const row of records.demands){
     if(row.archived||!globalThis.FlowTeam.allows(entries,companyId,row,'demand.read'))continue;
     const {id,title,state,planStart='',planEnd='',prdUrl=''}=row;
+    demandVersions[id]=versions.get(id);
     demands.push({id,title,state,planStart,planEnd,prdUrl,placements:row.placements??[...new Set((row.metricGroups||[]).map(g=>g.placement).filter(Boolean))],canEditDelivery:globalThis.FlowTeam.allows(entries,companyId,row,'delivery.progress.update')});
   }
   const totals=new Map();
@@ -47,7 +52,7 @@ async function memberRead(request,db,companyId,entries,companies,verified){
   }
   const revenueScopes=[...new Set(entries.filter(e=>e.companyId===companyId&&e.permissions.includes('revenue.summary.read')).flatMap(e=>e.revenueScopes))].sort();
   const revenue=[...totals].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue}));
-  return memberReply({schemaVersion:1,revision,access:{restricted:true,companyId,revenueScopes,companies:companies.map(({id,name})=>({id,name})),workAssistant:false,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
+  return memberReply({schemaVersion:1,revision,access:{demandVersions,restricted:true,companyId,revenueScopes,companies:companies.map(({id,name})=>({id,name})),workAssistant:false,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
     records:{demands,revenue,tools:[],reportHistory:[],boardViews:[],assistantItems:[]}});
 }
 function validDeliveryDate(value){
@@ -60,7 +65,7 @@ async function memberWrite(request,db,company,entries,verified){
   let body;
   try{body=await request.json();}catch{throw accessError(400,'无效的 JSON');}
   const edit=body?.deliveryUpdate;
-  if(!edit||Object.keys(body).some(k=>!['revision','deliveryUpdate'].includes(k))||
+  if(!edit||Object.keys(body).some(k=>!['revision','deliveryUpdate','demandVersion'].includes(k))||
     Object.keys(edit).some(k=>!['id','planStart','planEnd'].includes(k)))refuse();
   if(!Number.isSafeInteger(body.revision)||body.revision<0||!Number.isSafeInteger(edit.id)||
     ![edit.planStart,edit.planEnd].every(validDeliveryDate)||edit.planStart&&edit.planEnd&&edit.planEnd<edit.planStart)
@@ -77,12 +82,12 @@ async function memberWrite(request,db,company,entries,verified){
   const updated=new Date().toISOString();
   const record={...row,planStart:edit.planStart,planEnd:edit.planEnd,updated,
     logs:[...row.logs,{at:updated,actor:verified.subject,text:'更新研发排期：'+(edit.planStart||'待定')+' 至 '+(edit.planEnd||'待定')}]};
-  const patch={revision:body.revision,changes:[{c:'demands',k:String(row.id),v:record}]};
+  const patch={revision:body.revision,demandVersion:body.demandVersion,changes:[{c:'demands',k:String(row.id),v:record}]};
   const headers=new Headers({'Content-Type':'application/json'});
   const key=request.headers.get('Idempotency-Key');
   if(key)headers.set('Idempotency-Key',key);
   return workspaceApi(new Request(request.url,{method:'POST',headers,body:JSON.stringify(patch)}),db,'',
-    {...verified,entitlement,requestFingerprint:JSON.stringify([body.revision,edit.id,edit.planStart,edit.planEnd])});
+    {...verified,entitlement,requestFingerprint:JSON.stringify([body.revision,edit.id,edit.planStart,edit.planEnd,...(body.demandVersion===undefined?[]:[body.demandVersion])])});
 }
 
 export async function workbenchApi(request,db,env,template,verified){
@@ -127,9 +132,7 @@ export async function workbenchApi(request,db,env,template,verified){
         if(url.pathname==='/api/audit')return await auditResponse(request,db,companyId,{actor:manager});
         return await usageApi(request,db,companyId,manager);
       }
-      const result=await workspaceApi(request,db,template,manager);
-      return url.pathname==='/api/workspace'&&request.method==='GET'?
-        withActivityAccess(result,{manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}}):result;
+      return await workspaceApi(request,db,template,manager,{manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
     }
     if(!entries.length)refuse();
     const companies=await memberCompanies(db,entries);

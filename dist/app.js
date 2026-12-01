@@ -106,6 +106,12 @@ function demandCards(group){
   }).join('');
 }
 function render(){
+  if(workspaceState?.projection==='home'&&view.nav!=='首页'){
+    loadFullWorkspace().then(()=>{if(!workspaceState.access?.restricted)render()}).catch(error=>{
+      view.nav='首页';history.replaceState(null,'','#home');render();toast(error.message);
+    });
+    return;
+  }
   if(view.nav==='工作助理'&&!canUseWorkAssistant()){
     view.nav='首页';
     if(window.location.hash==='#assistant')window.history?.replaceState(null,'','#home');
@@ -360,7 +366,7 @@ function visibilitySetting(row){
 }
 function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求',r?.title)+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',r?.placements||[],r||{},'未指定')+demandArmEditor(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');const editor=dialog.querySelector('#reqform');editor.dataset.initial=demandEditSignature(editor);editor.querySelector('[name="title"]').focus()}
 async function save(next){
-  try{next=rankPool(next);await writeCollections({demands:next});rows=next;return true;}
+  try{next=rankPool(next);const refreshed=await writeCollections({demands:next});if(!refreshed)rows=next;return true;}
   catch(error){alert(error.message);return false;}
 }
 document.addEventListener('submit', async event => {

@@ -226,10 +226,20 @@ document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-glance-view]');if(!trigger)return;
   glanceView=trigger.dataset.glanceView;renderDemandGlance();document.querySelector('[data-glance-view="'+glanceView+'"]').focus({preventScroll:true});
 });
+const homeReadoutCache=new WeakMap();
+function homeReadouts(row,today){
+  const key=today+'/'+companyProfile.primary_metric;
+  const cached=homeReadoutCache.get(row);
+  if(cached?.key===key)return cached.readings;
+  const readings=currentExperimentReadouts(row);
+  homeReadoutCache.set(row,{key,readings});
+  return readings;
+}
 function renderDemandGlance(){
   const panel=$('#demand-glance');
   const active=rows.filter(r=>!r.archived);
-  const demands=active.filter(r=>hasLinkedExperiment(r)&&matchesExperimentScope(r,glanceScope)).map(row=>({row,readings:currentExperimentReadouts(row)}));
+  const today=reportToday();
+  const demands=active.filter(r=>hasLinkedExperiment(r)&&matchesExperimentScope(r,glanceScope)).map(row=>({row,readings:homeReadouts(row,today)}));
   demands.sort((a,b)=>(b.readings[0]?.date||'').localeCompare(a.readings[0]?.date||'')||byPoolRank(a.row,b.row));
   const reporting=demands.filter(item=>item.readings.length).length;
   const modes='<div class="compare-modes" aria-label="展示方式" role="group">'+[['cards','卡片'],['table','对照表']].map(([key,label])=>'<button type="button" data-glance-view="'+key+'" aria-pressed="'+(glanceView===key)+'">'+label+'</button>').join('')+'</div>';

@@ -56,13 +56,13 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   // saved, identical snapshot even if its first-saved timestamp is different.
   const reportFields=['mode','start','end','through','scope','markdown','sinceAt','observedThroughAt','comparison.kind','comparison.start','comparison.end'];
   const sameReport=reportFields.map(key=>`json_extract(old.payload,'$.${key}') IS json_extract(item.value,'$.v.${key}')`).join(' AND ');
-  const insert=db.prepare(`INSERT INTO ${target}(${company?'company_id,':''}collection,record_id,payload)
-    SELECT ${company?'part.scope,':''}${recordType},${recordId},${record}
+  const insert=db.prepare(`INSERT INTO ${target}(${company?'company_id,':''}collection,record_id,payload,record_version)
+    SELECT ${company?'part.scope,':''}${recordType},${recordId},${record},?
     FROM backup_restore_parts part, json_each(part.payload) item
     WHERE part.scope=? AND part.id=? AND ${applying}
       AND NOT EXISTS(SELECT 1 FROM ${target} old WHERE ${company?'old.company_id=part.scope AND ':''}
         old.collection=${recordType} AND old.record_id=${recordId} AND
-        (old.payload=${record} OR (old.collection='reportHistory' AND ${sameReport})))`).bind(scope,id,scope,id);
+        (old.payload=${record} OR (old.collection='reportHistory' AND ${sameReport})))`).bind('r'+(job.revision+1),scope,id,scope,id);
   const batch=[];
   if(!company)batch.push(db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"));
   const claim=batch.length;

@@ -21,7 +21,7 @@ test('request replay and concurrent CAS produce one actor-attributed timeline, r
   const db=openDatabase(':memory:');
   try{
     // A record predates rollout of the server timeline.
-    db.batch([db.prepare("INSERT INTO workspace_records VALUES('demands','42',?)").bind(JSON.stringify(demand))]);
+    db.batch([db.prepare("INSERT INTO workspace_records(collection,record_id,payload) VALUES('demands','42',?)").bind(JSON.stringify(demand))]);
     const next={...demand,planStart:'2026-11-05',planEnd:'2026-11-10',state:'开发中',rank:2};
     const concurrent=await Promise.all([1,2].map(()=>commit(db,0,changes(next),'edit-1',dev)));
     assert.deepEqual(concurrent.map(r=>r.status),[200,200]);

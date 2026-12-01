@@ -43,6 +43,13 @@ test('server enforces company membership and returns separate engineer and execu
     const current=await (await call('/api/workspace',owner)).json();
     assert.equal(current.records.demands[0].guardrail,'只对所有者可见');
     assert.equal(current.records.demands[0].logs.at(-1).actor,'dev');
+    const engineer=await(await call('/api/workspace?view=home',dev)).json();
+    assert.deepEqual(Object.keys(engineer.access.demandVersions),['1']);
+    const elsewhere={...demand(2),title:'另一条需求已更新'};
+    assert.equal((await call('/api/workspace',owner,{revision:current.revision,changes:[{c:'demands',k:'2',v:elsewhere}]})).status,200);
+    const scoped={...patch,revision:engineer.revision,demandVersion:engineer.access.demandVersions[1]};
+    assert.equal((await call('/api/workspace',dev,scoped)).status,200);
+    assert.equal((await call('/api/workspace',dev,scoped)).status,409);
   }finally{db.close();}
 });
 

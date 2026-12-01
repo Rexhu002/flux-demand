@@ -1,4 +1,4 @@
-import {privateAccessPlan,privacyStatements,projectVisibleRecords} from './visibility.mjs';
+import {privateAccessPlan,privacyStatements,projectVisibleRecords,visibilityPrincipal} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
@@ -267,20 +267,41 @@ function identity(collection,row){
   }
   return JSON.stringify([row.date,row.scene]);
 }
-async function getWorkspace(db,company,actor,reportId=null){
+function homeDemand(row){
+  function compact(stage){
+    const {sidDaily,dailyRevisions,manualObservations,dailyProgress,desc,metricGroups,...fields}=stage;
+    if(metricGroups)fields.metricGroups=metricGroups.map(({revisions,screenshot,...group})=>group);
+    return fields;
+  }
+  const summary=compact(row);
+  if(row.segmentHistory)summary.segmentHistory=row.segmentHistory.map(compact);
+  return summary;
+}
+async function getWorkspace(db,company,actor,reportId=null,home=false,access=null){
   // A single report check uses the same visibility rules as a full workspace read.
-  const selection=reportId?` AND ((r.collection='reportHistory' AND r.record_id=?) OR (r.collection='demands' AND r.record_id IN
+  const chinaNow=Date.now()+8*3600000;
+  const chinaDay=offset=>new Date(chinaNow+offset*86400000).toISOString().slice(0,10);
+  const homeFilter=` AND (r.collection IN ('demands','assistantItems') OR (r.collection='revenue' AND json_extract(r.payload,'$.date') BETWEEN ? AND ?))`;
+  const payload=home?`CASE r.collection WHEN 'demands' THEN json_remove(r.payload,'$.sidDaily','$.dailyRevisions','$.manualObservations','$.dailyProgress','$.desc')
+    WHEN 'revenue' THEN json_remove(r.payload,'$.customers') ELSE r.payload END AS payload`:'r.payload';
+  const selection=home?homeFilter:reportId?` AND ((r.collection='reportHistory' AND r.record_id=?) OR (r.collection='demands' AND r.record_id IN
     (SELECT CAST(demand_id AS TEXT) FROM demand_visibility WHERE company_id=? AND is_private=1)))`:'';
-  const selectionArgs=reportId?[reportId,company||'default']:[];
-  const query=company?`SELECT c.revision,r.collection,r.payload FROM company_profiles c
+  const selectionArgs=home?[chinaDay(-14),chinaDay(-1)]:reportId?[reportId,company||'default']:[];
+  const query=company?`SELECT c.revision,r.collection,${payload},r.record_version FROM company_profiles c
     LEFT JOIN company_records r ON r.company_id=c.id${selection} WHERE c.id=? ORDER BY r.collection,r.record_id`:
-    `SELECT COALESCE(h.revision,0) revision,r.collection,r.payload FROM (SELECT 1 AS id) s
+    `SELECT COALESCE(h.revision,0) revision,r.collection,${payload},r.record_version FROM (SELECT 1 AS id) s
     LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON 1=1${selection} ORDER BY r.collection,r.record_id`;
   const {results}=await db.prepare(`SELECT * FROM (${query}) UNION ALL SELECT NULL,'__visibility',
-    json_object('id',demand_id,'who',principal,'priv',is_private,'titles',json(titles)) FROM demand_visibility WHERE company_id=?`)
+    json_object('id',demand_id,'who',principal,'priv',is_private,'titles',json(titles)),NULL FROM demand_visibility WHERE company_id=?`)
     .bind(...selectionArgs,...(company?[company]:[]),company||'default').all();
   if(!results.length||results[0].revision===null)invalid('公司空间不存在',404);
-  return reply({schemaVersion:1,revision:results[0].revision,...projectVisibleRecords(results,collections,actor)});
+  const snapshot=projectVisibleRecords(results,collections,actor);
+  if(access)Object.assign(snapshot.access,access);
+  if(home){
+    snapshot.records.demands=snapshot.records.demands.map(homeDemand);
+    snapshot.records.revenue=snapshot.records.revenue.map(({customers,...row})=>row);
+  }
+  return reply({schemaVersion:1,revision:results[0].revision,...snapshot,...(home?{projection:'home'}:{})});
 }
 async function markReportVersion(db,company,actor,mark){
   if(!mark||typeof mark.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(mark.id)||typeof mark.used!=='boolean')invalid('报告版本或标记无效');
@@ -322,7 +343,7 @@ async function appendReportSnapshot(db,company,record){
       ['kind','start','end'].some(key=>saved.comparison?.[key]!==record.comparison?.[key]))invalid('历史版本编号冲突，原始版本已保留',409);
   return reply({added:false,record:saved});
 }
-async function commitWorkspace(request,db,company,actor){
+async function commitWorkspace(request,db,company,actor,attempt=0){
   if(!request.headers.get('content-type')?.startsWith('application/json'))return reply({error:'需要 JSON 请求'},415);
   if(request.headers.get('sec-fetch-site')==='cross-site')return reply({error:'只能从工作台提交修改'},403);
   const raw=await request.text();
@@ -343,20 +364,37 @@ async function commitWorkspace(request,db,company,actor){
     return appendReportSnapshot(db,company,patch.appendReport);
   }
   if(!patch||!Number.isSafeInteger(patch.revision)||patch.revision<0||!Array.isArray(patch.changes)||!patch.changes.length)invalid('缺少版本或变更记录');
+  const version=patch.demandVersion;
+  const scoped=version!==undefined,change=patch.changes[0];
+  if(scoped&&(typeof version!=='string'||version.length>80||patch.changes.length!==1||change?.c!=='demands'||!change.v||patch.origin))invalid('单需求保存需要有效的需求版本');
   const requestId=request.headers.get('Idempotency-Key')??patch.requestId;
   const replay=await auditRequestKey(db,company,actor,requestId,raw);
   const prior=await replay?.lookup();
-  if(prior!=null)return reply({revision:prior});
+  if(prior!=null)return reply({revision:prior,...(scoped?{demandVersion:"r"+prior}:{})});
   const token=crypto.randomUUID(), seen=new Set();
   // Recheck the authorization version and expiry in the transaction that commits a member's edit.
   const entitlement=actor?.entitlement;
   const accessClause=entitlement?` AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
     AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:'';
   const accessArgs=entitlement?[company||'default',entitlement.revision,entitlement.expiresAt,entitlement.expiresAt]:[];
+  const target=company?'company_records':'workspace_records';
+  const scopeWhere=company?'company_id=? AND ':'';
+  const scopeArgs=company?[company]:[];
+  let expectedRevision=patch.revision;
+  if(scoped){
+    const head=company?'(SELECT revision FROM company_profiles WHERE id=?)':'COALESCE((SELECT revision FROM workspace_head WHERE id=1),0)';
+    const {results:[current]}=await db.prepare('SELECT '+head+" revision,json_extract(payload,'$.rank') rank,json_extract(payload,'$.archived') archived FROM "+target+
+      ' WHERE '+scopeWhere+"collection='demands' AND record_id=? AND record_version=? AND NOT EXISTS (SELECT 1 FROM demand_visibility WHERE company_id=? AND demand_id=CAST(? AS INTEGER) AND is_private=1 AND principal<>?)")
+      .bind(...scopeArgs,...scopeArgs,change.k,version,company||'default',change.k,visibilityPrincipal(actor)).all();
+    if(!current||current.revision<patch.revision)invalid('该需求已被更新，当前草稿已保留，请核对最新版本',409);
+    if((current.rank??null)!==(change.v.rank??null)||Boolean(current.archived)!==Boolean(change.v.archived))invalid('排序或归档需按工作区版本保存',409);
+    expectedRevision=current.revision;
+  }
   const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?'+accessClause)
-    .bind(token,company,patch.revision,...accessArgs)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
-    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?'+accessClause).bind(token,patch.revision,...accessArgs)];
+    .bind(token,company,expectedRevision,...accessArgs)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
+    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?'+accessClause).bind(token,expectedRevision,...accessArgs)];
   const casIndex=batch.length-1;
+  const writeVersion='r'+(expectedRevision+1);
   // Group small rows into bounded JSON parameters to stay within D1 limits.
   let chunk=[],bytes=0;
   function flush(){
@@ -382,19 +420,19 @@ async function commitWorkspace(request,db,company,actor){
       batch.push(db.prepare(`DELETE FROM company_records WHERE company_id=? AND (collection,record_id) IN
         (SELECT json_extract(value,'$.c'),json_extract(value,'$.k') FROM json_each(?) WHERE json_type(value,'$.v')='null')
         AND EXISTS(SELECT 1 FROM company_profiles WHERE id=? AND token=?)`).bind(company,input,company,token));
-      batch.push(db.prepare(`INSERT INTO company_records(company_id,collection,record_id,payload)
-        SELECT ?,json_extract(value,'$.c'),json_extract(value,'$.k'),json_extract(value,'$.v') FROM json_each(?)
+      batch.push(db.prepare(`INSERT INTO company_records(company_id,collection,record_id,payload,record_version)
+        SELECT ?,json_extract(value,'$.c'),json_extract(value,'$.k'),json_extract(value,'$.v'),? FROM json_each(?)
         WHERE json_type(value,'$.v')='object' AND EXISTS(SELECT 1 FROM company_profiles WHERE id=? AND token=?)
-        ON CONFLICT(company_id,collection,record_id) DO UPDATE SET payload=excluded.payload`).bind(company,input,company,token));
+        ON CONFLICT(company_id,collection,record_id) DO UPDATE SET payload=excluded.payload,record_version=excluded.record_version`).bind(company,writeVersion,input,company,token));
       chunk=[];bytes=0;return;
     }
     batch.push(db.prepare(`DELETE FROM workspace_records WHERE (collection,record_id) IN
       (SELECT json_extract(value,'$.c'),json_extract(value,'$.k') FROM json_each(?) WHERE json_type(value,'$.v')='null')
       AND EXISTS(SELECT 1 FROM workspace_head WHERE id=1 AND token=?)`).bind(input,token));
-    batch.push(db.prepare(`INSERT INTO workspace_records(collection,record_id,payload)
-      SELECT json_extract(value,'$.c'),json_extract(value,'$.k'),json_extract(value,'$.v') FROM json_each(?)
+    batch.push(db.prepare(`INSERT INTO workspace_records(collection,record_id,payload,record_version)
+      SELECT json_extract(value,'$.c'),json_extract(value,'$.k'),json_extract(value,'$.v'),? FROM json_each(?)
       WHERE json_type(value,'$.v')='object' AND EXISTS(SELECT 1 FROM workspace_head WHERE id=1 AND token=?)
-      ON CONFLICT(collection,record_id) DO UPDATE SET payload=excluded.payload`).bind(input,token));
+      ON CONFLICT(collection,record_id) DO UPDATE SET payload=excluded.payload,record_version=excluded.record_version`).bind(writeVersion,input,token));
     chunk=[];bytes=0;
   }
   for(const change of patch.changes){
@@ -411,7 +449,7 @@ async function commitWorkspace(request,db,company,actor){
   // protects this read against any later concurrent modification.
   const head=company?await db.prepare('SELECT revision FROM company_profiles WHERE id=?').bind(company).all():
     await db.prepare('SELECT COALESCE((SELECT revision FROM workspace_head WHERE id=1),0) AS revision').all();
-  if(head.results[0]?.revision!==patch.revision){
+  if(!scoped&&head.results[0]?.revision!==expectedRevision){
     const committed=await replay?.lookup();
     return committed!=null?reply({revision:committed}):reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
   }
@@ -426,7 +464,7 @@ async function commitWorkspace(request,db,company,actor){
   }
   flush();
   batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,requestId||token,guard,patch.origin==='backup'));
-  if(replay)batch.push(replay.receipt(patch.revision+1,guard));
+  if(replay)batch.push(replay.receipt(expectedRevision+1,guard));
   let result;
   try{result=await db.batch(batch);}
   catch(error){
@@ -436,9 +474,12 @@ async function commitWorkspace(request,db,company,actor){
   }
   if(result[casIndex].meta.changes!==1){
     const concurrencyReplay=await replay?.lookup();
-    return concurrencyReplay!=null?reply({revision:concurrencyReplay}):reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
+    if(scoped&&concurrencyReplay==null&&attempt<2){
+      return commitWorkspace(new Request(request.url,{method:'POST',headers:request.headers,body:raw}),db,company,actor,attempt+1);
+    }
+    return concurrencyReplay!=null?reply({revision:concurrencyReplay,...(scoped?{demandVersion:'r'+concurrencyReplay}:{})}):reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
   }
-  return reply({revision:patch.revision+1});
+  return reply({revision:expectedRevision+1,...(scoped?{demandVersion:'r'+(expectedRevision+1)}:{})});
 }
 async function companyDirectory(request,db,url,template){
   if(request.method==='GET'){
@@ -475,12 +516,12 @@ async function companyDirectory(request,db,url,template){
   if(!saved.meta.changes)invalid('公司配置已更新，请刷新后重试',409);
   return reply({id,name:fields.company,markdown,version:version+1});
 }
-export async function workspaceApi(request,db,template='',actor=null){
+export async function workspaceApi(request,db,template='',actor=null,readAccess=null){
   try{
     const url=new URL(request.url);
     if(url.pathname==='/api/companies')return await companyDirectory(request,db,url,template);
     const company=url.searchParams.get('company');
-    if(request.method==='GET')return await getWorkspace(db,company==='default'?null:company,actor);
+    if(request.method==='GET')return await getWorkspace(db,company==='default'?null:company,actor,null,url.searchParams.get('view')==='home',readAccess);
     if(request.method==='POST')return await commitWorkspace(request,db,company==='default'?null:company,actor);
     return reply({error:'不支持该操作'},405);
   }catch(error){

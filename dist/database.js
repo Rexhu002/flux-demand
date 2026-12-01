@@ -10,7 +10,7 @@ function recordKey(collection,row){
 }
 // Keep the last unacknowledged mutation key across an explicit retry.
 let pendingWorkspaceMutation=null;
-async function workspaceRequest(method='GET',body){
+async function workspaceRequest(method='GET',body,projection=''){
   const payload=body?JSON.stringify(body):undefined;
   const headers=body?{'Content-Type':'application/json'}:{};
   let mutation;
@@ -21,7 +21,8 @@ async function workspaceRequest(method='GET',body){
     mutation=pendingWorkspaceMutation;
     headers['Idempotency-Key']=mutation.id;
   }
-  const response=await fetch('/api/workspace'+(companyId==='default'?'':'?company='+encodeURIComponent(companyId)),{method,cache:'no-store',credentials:'same-origin',
+  const query=[companyId==='default'?'':'company='+encodeURIComponent(companyId),projection?'view='+encodeURIComponent(projection):''].filter(Boolean).join('&');
+  const response=await fetch('/api/workspace'+(query?'?'+query:''),{method,cache:'no-store',credentials:'same-origin',
     headers,body:payload});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
   if(!response.ok||data.error)throw new Error(data.error||'数据库连接失败');
@@ -160,6 +161,7 @@ async function writeCollections(updates,{restore=false}={}){
     }
     Object.assign(workspaceState.records,updates);workspaceState.revision++;return;
   }
+  if(workspaceState.projection==='home')throw Error('请先打开所需明细再保存');
   if(databaseBusy)throw new Error('正在保存上一项修改，请稍后重试。');
   const changes=[];
   for(const [c,records] of Object.entries(updates)){
@@ -174,9 +176,19 @@ async function writeCollections(updates,{restore=false}={}){
   if(!changes.length)return;
   databaseBusy=true;
   try{
+    const versionMap=workspaceState.access?.demandVersions;
+    const change=changes.length===1&&changes[0].c==='demands'?changes[0]:null;
+    const before=change&&databaseRecords('demands').find(r=>String(r.id)===change.k);
+    const version=!restore&&change?.v&&before&&versionMap?.[change.k]&&before.rank===change.v.rank&&!!before.archived===!!change.v.archived?versionMap[change.k]:null;
     const result=restore&&!browserReportStorage()?await restoreBackupChanges(workspaceState.revision,changes):
-      await workspaceRequest('POST',{revision:workspaceState.revision,changes});
-    workspaceState.revision=result.revision;
+      await workspaceRequest('POST',{revision:workspaceState.revision,changes,...(version?{demandVersion:version}:{})});
+    const refreshAfterSave=version&&result.revision!==workspaceState.revision+1;
+    // Keep the collection-wide precondition if intervening edits are absent from this snapshot.
+    if(!version||result.revision===workspaceState.revision+1)workspaceState.revision=result.revision;
+    if(versionMap)for(const edit of changes.filter(edit=>edit.c==='demands')){
+      if(edit.v&&!restore)versionMap[edit.k]=result.demandVersion||'r'+result.revision;
+      else delete versionMap[edit.k];
+    }
     const privacy=workspaceState.access?.demandPrivacy;
     if(privacy?.enabled&&updates.demands){
       const before=new Set(databaseRecords('demands').map(r=>r.id));
@@ -190,6 +202,17 @@ async function writeCollections(updates,{restore=false}={}){
       updates={...updates,reportHistory:[...merged.values()]};
     }
     Object.assign(workspaceState.records,updates);
+    if(refreshAfterSave){
+      // The edit has already committed; a failed refresh must never resubmit it.
+      try{
+        const fresh=await workspaceRequest();
+        if(fresh.access?.restricted){window.location.reload();return true;}
+        workspaceState=fresh;
+        if(browserReportStorage())restoreBrowserReportSnapshots();
+        updateRowsFromDatabase();
+        return true;
+      }catch{toast('修改已保存，其他需求的更新将在刷新后显示。');}
+    }
   }finally{databaseBusy=false;}
 }
 function legacyRecords(){
@@ -206,11 +229,38 @@ function hasLegacyData(){
   try{return Object.keys(legacyKeys).some(c=>localStorage.getItem(legacyKeys[c])!==null);}catch{return false;}
 }
 function updateRowsFromDatabase(){rows=rankPool(readDemands(JSON.stringify(databaseRecords('demands'))));}
+let fullWorkspaceLoad=null;
+async function loadFullWorkspace(){
+  if(workspaceState?.projection!=='home')return;
+  if(!fullWorkspaceLoad){
+    fullWorkspaceLoad=workspaceRequest().then(state=>{
+      workspaceState=state;
+      if(state.access?.restricted){renderMemberWorkspace(state);return;}
+      if(browserReportStorage())restoreBrowserReportSnapshots();
+      updateRowsFromDatabase();
+    }).finally(()=>{fullWorkspaceLoad=null});
+  }
+  return fullWorkspaceLoad;
+}
+// Home sorting, searching, selecting and inspecting use its read-only projection.
+// Load the authoritative workspace before an action opens an editor, report or other page.
+let pendingHomeAction=0;
+document.addEventListener('click',async event=>{
+  if(workspaceState?.projection!=='home')return;
+  const action=event.target.closest('#db-export,[data-nav],[data-find-row],[data-find-page],[data-id],[data-home-schedule],[data-edit-demand],[data-switch-sid],[data-experiment-settings],[data-experiment-link],[data-standup-open],[data-glance-create],[data-daily-add],[data-history-day],[data-migrate],[data-assistant-remind]');
+  if(!action||action.dataset.nav==='首页')return;
+  event.preventDefault();event.stopImmediatePropagation();
+  const sequence=++pendingHomeAction,route=window.location.hash;
+  try{
+    await loadFullWorkspace();
+    if(sequence===pendingHomeAction&&route===window.location.hash&&!workspaceState.access?.restricted&&action.isConnected)action.click();
+  }catch(error){toast('加载工作台明细失败，点击可重试。'+error.message);}
+},true);
 async function startWorkspace(){
   try{
     await loadCompanyProfile();
     await readCompanyDirectory();
-    workspaceState=demoMode?await loadHiveDemo():await workspaceRequest();
+    workspaceState=demoMode?await loadHiveDemo():await workspaceRequest('GET',undefined,view.nav==='首页'?'home':'');
     if(workspaceState.access?.restricted){renderMemberWorkspace(workspaceState);return;}
     if(demoMode){
       let workAssistant=false;

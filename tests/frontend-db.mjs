@@ -28,6 +28,7 @@ await vm.runInContext(`(async()=>{
   view.experiment='';
   assert.equal(revenueSource().records.length,0);
   assert.equal(revenueSource().demo,false);
+  await loadFullWorkspace();
   for(const [nav,selector] of [['首页','#home-summary'],['经营监控','#revenue-monitor'],['数据看板','#dataset-space'],['工作报告','#work-reports']]){
     view.nav=nav;render();
     if(nav==='工作报告'){

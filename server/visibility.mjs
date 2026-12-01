@@ -59,6 +59,7 @@ export function privacyStatements(db,company,edits,guard){
 export function projectVisibleRecords(results,collections,actor){
   const principal=visibilityPrincipal(actor),acl=new Map(),editableIds=[];
   const records=Object.fromEntries(collections.map(c=>[c,[]]));
+  const demandVersions={};
   const hiddenIds=new Set(),hiddenTitles=new Set();
   let nextId=1001;
   for(const row of results)if(row.collection==='__visibility'){
@@ -84,10 +85,11 @@ export function projectVisibleRecords(results,collections,actor){
     }
     if(row.collection==='demands'){
       if(value.visibility==='private'&&(!rule?.priv||rule.who!==principal))continue;
+      demandVersions[value.id]=row.record_version;
       nextId=Math.max(nextId,value.id+1);
       if(principal&&(rule?rule.who===principal:actor.owner||actor.managementRole))editableIds.push(value.id);
     }
     records[row.collection].push(value);
   }
-  return {records,access:{demandPrivacy:{enabled:!!principal,editableIds,nextId}}};
+  return {records,access:{demandVersions,demandPrivacy:{enabled:!!principal,editableIds,nextId}}};
 }
