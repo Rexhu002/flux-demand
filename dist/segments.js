@@ -10,21 +10,22 @@ function activeSegment(row){
   return {number:runNumber(row),sid:row.sid||'',start:row.sidStart||'',closed:'',state:row.state,...Object.fromEntries(segmentFields.filter(k=>k in row).map(k=>[k,row[k]]))};
 }
 function allSegments(row){return [...(row.segmentHistory||[]),activeSegment(row)]}
-function switchSegment(row,{sid,original,start,reason,arms},now=new Date().toISOString(),today=reportToday()){
+function switchSegment(row,{sid,original,start,reason,arms,guardrail=row.guardrail||'',expEnd=row.expEnd||''},now=new Date().toISOString(),today=reportToday()){
   sid=sid.trim();original=original.trim();reason=reason.trim();
   if(!sid||(!arms && sid===(row.sid||original)))throw new Error('请输入不同于当前流量组的新 SID。');
   if(hasExistingSegment(row)&&!reason)throw new Error('请填写本次调整实验分组的原因。');
   const last=[row.sidStart||'',row.collected||'',...(row.dailyMeasurements||[]).map(s=>s.date),...(row.metricGroups||[]).flatMap(g=>g.days.map(d=>d.date))].sort().at(-1);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isFinite(Date.parse(start))||revDay(start,0)!==start||start>today||start<last)
     throw new Error('切换日期应在旧段最近观测或回收日当天及以后，且不晚于今天。');
+  if(expEnd && expEnd<start)throw new Error('观察结束日早于本次生效日，请调整或清空结束日。');
   if(arms && !hasExistingSegment(row)){
-    return {...row,sid,sidChangeReason:reason,sidStart:start,expStart:start,experimentArms:arms,updated:now,
+    return {...row,sid,sidChangeReason:reason,sidStart:start,expStart:row.expStart&&row.expStart>start?row.expStart:start,guardrail,expEnd,experimentArmDraft:undefined,experimentArms:arms,updated:now,
       logs:[...row.logs,{at:now,text:'设置实验分组：'+arms.map(a=>a.name+' ('+a.sid+')').join(' / ')+'；生效日 '+start+(reason?'；'+reason:'')}]};
   }
   const previous={...activeSegment(row),sid:row.sid||original,closed:start,closedAt:now,switchReason:reason};
   const history=[...(row.segmentHistory||[]),previous];
-  const next={...row,experimentArms:arms,sid,sidChangeReason:reason,sidStart:start,segmentHistory:history,launchDate:'',expStart:start,expEnd:'',collected:'',control:'',treatment:'',
-    guardrail:'',source:'',conclusion:'',conclusionChangeReason:'',conclusionChangeAt:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],experimentDecisions:[],updated:now};
+  const next={...row,experimentArms:arms,sid,sidChangeReason:reason,sidStart:start,segmentHistory:history,launchDate:'',expStart:start,expEnd,collected:'',control:'',treatment:'',
+    guardrail,source:row.source||'',conclusion:'',conclusionChangeReason:'',conclusionChangeAt:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],experimentDecisions:[],updated:now};
   next.logs=[...row.logs,{at:now,text:'切换流量组：'+segmentLabel(previous)+' → '+segmentLabel(activeSegment(next))+'；生效日 '+start+(reason?'；'+reason:'')}];
   return next;
 }
@@ -35,9 +36,9 @@ function checkSegmentEntry(row,entry,fail){
   if(row.sidStart && entry.date<row.sidStart)fail('统计日早于本段生效日期。');
 }
 function hasExistingSegment(row){
-  return !!(row.sid||row.sidStart||row.segmentHistory?.length||row.experimentArms?.length||
-    row.metricGroups?.length||row.dailyMeasurements?.length||row.dailyRevisions?.length||row.didWindows?.length||
-    row.launchDate||row.collected||row.control!=null&&row.control!==''||row.treatment!=null&&row.treatment!==''||row.conclusion);
+  return !!(row.sid||row.experimentArms?.length||
+    row.metricGroups?.some(g=>g.sid||g.controlSid||g.days?.length||g.revisions?.length)||row.dailyMeasurements?.length||row.dailyRevisions?.length||row.experimentDecisions?.length||
+    row.collected||row.control!=null&&row.control!==''||row.treatment!=null&&row.treatment!==''||row.conclusion);
 }
 function knownArms(stage){
   if(stage.experimentArms)return stage.experimentArms;
@@ -57,36 +58,44 @@ function armOverview(stage){
   return '<div class="tablewrap arm-overview"><table><thead><tr><th>类型</th><th>组名</th><th>SID</th><th>策略描述</th></tr></thead><tbody>'+arms.map(a=>
     '<tr><td>'+(a.role==='control'?'对照组':'实验组')+'</td><td>'+esc(a.name)+'</td><td>'+esc(a.sid)+'</td><td>'+esc(a.strategy||'待补充')+'</td></tr>').join('')+'</tbody></table></div>';
 }
-function armFields(role,arm={}){
+function armFields(role,arm={},draft=false){
   const label=role==='control'?'对照组':'实验组';
   return '<fieldset class="arm-entry" data-arm-role="'+role+'"><legend>'+label+'</legend><div class="formgrid">'+
     '<label class="field">组名<input data-arm-name required maxlength="80" value="'+esc(arm.name||label)+'"></label>'+
-    '<label class="field">SID<input data-arm-sid required maxlength="240" value="'+esc(arm.sid)+'"></label></div>'+
-    '<label class="field">策略描述<textarea data-arm-strategy required maxlength="500" rows="2">'+esc(arm.strategy)+'</textarea></label>'+
+    '<label class="field">SID'+(draft?'（待分配可留空）':'')+'<input data-arm-sid '+(draft?'':'required')+' maxlength="240" value="'+esc(arm.sid)+'"></label></div>'+
+    '<label class="field">策略描述<textarea data-arm-strategy '+(draft?'':'required')+' maxlength="500" rows="2">'+esc(arm.strategy)+'</textarea></label>'+
+    '<label class="field">计划流量占比（%，可选）<input type="number" data-arm-share min="0" max="100" step="any" value="'+esc(arm.share??'')+'"></label>'+
     '<button type="button" class="outline" data-remove-arm>移除此组</button></fieldset>';
 }
-function segmentForm(row){
-  const arms=knownArms(row);
+function armSections(arms,draft=false){
   const section=role=>{
     const label=role==='control'?'对照组':'实验组',items=arms.filter(a=>a.role===role);
     return '<section class="arm-section"><div class="result-heading"><h3>'+label+'</h3><button type="button" class="outline" data-add-arm="'+role+'">添加'+label+'</button></div><div class="arm-list">'+
-      (items.length?items:[{}]).map(a=>armFields(role,a)).join('')+'</div></section>';
+      (items.length?items:[{}]).map(a=>armFields(role,a,draft)).join('')+'</div></section>';
   };
+  return section('control')+section('treatment');
+}
+function segmentForm(row){
   const existing=hasExistingSegment(row);
+  const arms=!existing&&row.experimentArmDraft?.length?row.experimentArmDraft:knownArms(row);
   openDialog(dhead('调整实验分组',row.title)+'<form id="sid-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody">'+
     '<p class="exp-note">'+(existing?'当前为'+esc(segmentLabel(activeSegment(row)))+'。保存调整后，当前分组和观测数据将封存，新段从下一个完整自然日开始统计。':'分别填写对照组和实验组的流量与策略。生效当天只保留原始数据。')+'</p>'+
-    section('control')+section('treatment')+'<div class="formgrid"><label class="field">生效日期（北京时间）<input name="start" type="date" required value="'+reportToday()+'"></label>'+
-    '<label class="field">调整原因'+(existing?'':'（可选）')+'<input name="reason" maxlength="120"'+(existing?' required':'')+'></label></div><p role="alert" class="exp-error"></p></div>'+
+    armSections(arms)+'<div class="formgrid"><label class="field">生效日期（北京时间）<input name="start" type="date" required max="'+reportToday()+'" value="'+(!existing&&row.launchDate&&row.launchDate<=reportToday()?esc(row.launchDate):reportToday())+'"></label>'+
+    '<label class="field">调整原因'+(existing?'':'（可选）')+'<input name="reason" maxlength="120"'+(existing?' required':'')+'></label></div><div class="formgrid">'+flowField(row,'guardrail')+flowField(row,'expEnd','date')+'</div><p role="alert" class="exp-error"></p></div>'+
     '<div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(existing?'封存并开始新段':'保存分组')+'</button></div></form>');
 }
-function readArmFields(form){
+function readArmFields(form,draft=false){
   const arms=Array.from(form.querySelectorAll('[data-arm-role]'),el=>({
     role:el.dataset.armRole,name:el.querySelector('[data-arm-name]').value.trim(),
-    sid:el.querySelector('[data-arm-sid]').value.trim(),strategy:el.querySelector('[data-arm-strategy]').value.trim()
+    sid:el.querySelector('[data-arm-sid]').value.trim(),strategy:el.querySelector('[data-arm-strategy]').value.trim(),
+    ...(el.querySelector('[data-arm-share]').value===''?{}:{share:Number(el.querySelector('[data-arm-share]').value)})
   }));
+  if(draft&&arms.every(a=>!a.sid&&!a.strategy&&a.share==null&&a.name===(a.role==='control'?'对照组':'实验组')))return [];
+  if(arms.some(a=>a.share!=null&&(!Number.isFinite(a.share)||a.share<0||a.share>100))||arms.reduce((sum,a)=>sum+(a.share||0),0)>100.000001)throw Error('各组计划流量占比之和不能超过 100%。');
   const seen=new Set();
   for(const arm of arms){
-    if(!arm.name||!arm.sid||!arm.strategy)throw Error('请填写每一组的组名、SID 和策略描述。');
+    if(!arm.name||!draft&&(!arm.sid||!arm.strategy))throw Error('请填写每一组的组名、SID 和策略描述。');
+    if(draft&&!arm.sid)continue;
     const ids=arm.sid.split(/[,，、]/).map(s=>s.trim());
     for(const id of ids){
       if(!id||seen.has(id))throw Error('每个 SID 只能归属一个分组，请检查重复或空的 SID。');
@@ -118,7 +127,7 @@ document.addEventListener('click',e=>{
   if(add){
     const list=add.closest('.arm-section').querySelector('.arm-list'),role=add.dataset.addArm;
     const name=(role==='control'?'对照组':'实验组')+' '+(list.children.length+1);
-    list.insertAdjacentHTML('beforeend',armFields(role,{name}));
+    list.insertAdjacentHTML('beforeend',armFields(role,{name},add.form.hasAttribute('data-preparation')));
     list.lastElementChild.querySelector('input').focus();return;
   }
   const remove=e.target.closest('[data-remove-arm]');
@@ -143,7 +152,7 @@ document.addEventListener('submit',async e=>{
     const arms=readArmFields(f),fd=new FormData(f);
     if(JSON.stringify(arms)===JSON.stringify(row.experimentArms))throw Error('分组配置没有变化。');
     const next=switchSegment(row,{arms,sid:arms.find(a=>a.role==='treatment').sid,original:row.sid||'',
-      start:fd.get('start'),reason:String(fd.get('reason')||'')});
+      start:fd.get('start'),reason:String(fd.get('reason')||''),guardrail:String(fd.get('guardrail')||'').trim(),expEnd:fd.get('expEnd')});
     if(!await save(records.map(r=>r.id===row.id?next:r)))return;
     dialog.close();render();toast('实验分组已保存');
   }catch(error){f.querySelector('.exp-error').textContent=error.message;}

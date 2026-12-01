@@ -30,3 +30,17 @@ test('SQLite restart, experiment history, atomic migration, stale and invalid ch
     assert.deepEqual((await (await req(db)).json()).records.tools,[]);
   }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('API rejects future experiment facts atomically and allows an unrelated edit to a legacy record',async()=>{
+  const db=openDatabase(':memory:');
+  try{
+    const demand={id:12,title:'测试',owner:'产品',state:'开发中',cat:'广告体验',priority:'P1 高',created:'2026-01-01',updated:'2026-01-02',logs:[]};
+    const sample={date:'2999-02-01',control:1,treatment:2},value={...demand,dailyMeasurements:[sample]};
+    const changes=[{c:'tools',k:'link',v:{id:'link',name:'资料',url:'https://example.org'}},{c:'demands',k:'12',v:value}];
+    assert.equal((await req(db,{revision:0,changes})).status,400);
+    assert.equal((await (await req(db)).json()).revision,0);
+    await db.batch([db.prepare('INSERT INTO workspace_records(collection,record_id,payload) VALUES(?,?,?)').bind('demands','12',JSON.stringify(value))]);
+    assert.equal((await req(db,{revision:0,changes:[{c:'demands',k:'12',v:{...value,title:'新标题'}}]})).status,200);
+    assert.equal((await req(db,{revision:1,changes:[{c:'demands',k:'12',v:{...value,dailyMeasurements:[{...sample,treatment:3}]}}]})).status,400);
+  }finally{db.close();}
+});

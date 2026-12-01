@@ -79,7 +79,7 @@ function decisionTimeline(stage){
     '<details><summary>'+esc(activityDayFormat.format(new Date(item.at))+' · '+item.outcome+' · 第 '+item.segment+' 段')+'</summary><p>'+esc(item.reason)+'</p><p>SID '+esc(item.arms.map(a=>a.sid).join(' / ')||'未标注')+' · 护栏 '+esc(item.guardrail||'未填写')+'</p>'+
     (item.observations.length?item.observations.map(r=>'<p>'+esc([r.group,r.start&&r.start+' 至 '+r.date,r.kind,r.metric,r.comparison,'change' in r?groupNumber(r.change,'%',true):relativeChange(r),r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</p>').join(''):'<p>记录时暂无完整日观测。</p>')+'</details>').join('')+'</section>';
 }
-function experimentSettings(row,recovery=false){
+function experimentSettings(row,recovery=false,preparation=false){
   if(recovery){
     const last=row.experimentDecisions?.at(-1);
     const evidence=currentExperimentReadouts(row).map(item=>{
@@ -96,11 +96,15 @@ function experimentSettings(row,recovery=false){
       '<small>实际完成回收后填写日期，保存后此项将从待回收列表移除。</small><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存回收记录</button></div></form>');
     return;
   }
-  const fields=experimentKeys.map(key=>{
+  const fields=(preparation?['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','guardrail','source']:experimentKeys).map(key=>{
     const dates=['launchDate','expStart','expEnd','collected'];
     const type=dates.includes(key)?'date':['control','treatment'].includes(key)?'number':key==='conclusion'?'textarea':'text';
     return flowField(row,key,type);
   }).join('');
+  if(preparation){
+    openDialog(dhead('准备实验',row.title)+'<form id="experiment-settings" data-preparation data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+'</div>'+(!hasExistingSegment(row)?'<h3>计划分组</h3>'+armSections(row.experimentArmDraft||[],true):'')+'<p class="exp-note">上线前可先保存策略和计划流量。首次配置生效分组时会带入这些值。</p><p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存实验设置</button></div></form>');
+    return;
+  }
   openDialog(dhead('实验设置与回收备注',row.title)+'<form id="experiment-settings" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+
     '</div><label class="field">记录本次决策<select name="experimentOutcome"><option value="">仅保存设置</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label><label class="field">变更理由<input name="decisionReason" maxlength="500" placeholder="修改结论或记录决策时填写"></label><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
 }
@@ -108,7 +112,7 @@ document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-experiment-settings]');
   if(!trigger)return;
   const row=rows.find(r=>r.id===Number(trigger.dataset.experimentSettings));
-  if(row&&!row.archived)experimentSettings(row,trigger.hasAttribute('data-recovery-action'));
+  if(row&&!row.archived)experimentSettings(row,trigger.hasAttribute('data-recovery-action'),trigger.hasAttribute('data-prepare-experiment'));
 });
 document.addEventListener('submit',async event=>{
   const form=event.target;
@@ -129,11 +133,16 @@ document.addEventListener('submit',async event=>{
     if(values.collected>reportToday()){error.textContent='实际回收日期不能晚于今天。';return;}
     if(!outcome&&!values.collected){error.textContent='请选择本次决策或填写实际回收日期。';return;}
   }
-  if(!changed.length&&!outcome){dialog.close();return;}
-  const now=new Date().toISOString(),next={...row,...values,updated:now,logs:[...row.logs,{at:now,text:[changed.length?'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、'):'',outcome&&'记录决策：'+outcome].filter(Boolean).join(' · ')}]};
+  let draft=row.experimentArmDraft;
+  if(form.hasAttribute('data-preparation')&&!hasExistingSegment(row)){
+    try{draft=readArmFields(form,true);}catch(e){error.textContent=e.message;return;}
+  }
+  const draftChanged=JSON.stringify(draft||[])!==JSON.stringify(row.experimentArmDraft||[]);
+  if(!changed.length&&!outcome&&!draftChanged){if(form.hasAttribute('data-preparation'))details(row.id);else dialog.close();return;}
+  const now=new Date().toISOString(),next={...row,...values,...(draftChanged?{experimentArmDraft:draft}:{}),updated:now,logs:[...row.logs,{at:now,text:[draftChanged?'更新实验分组草稿':'',changed.length?'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、'):'',outcome&&'记录决策：'+outcome].filter(Boolean).join(' · ')}]};
   if(changed.includes('conclusion')){next.conclusionChangeReason=reason;next.conclusionChangeAt=now;}
   if(outcome)next.experimentDecisions=[...(row.experimentDecisions||[]),decisionSnapshot(next,outcome,reason,now)];
-  if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();toast([outcome&&'已记录'+outcome,changed.includes('collected')&&values.collected&&'已登记实际回收日期'].filter(Boolean).join(' · ')||'实验设置已保存');}
+  if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();if(form.hasAttribute('data-preparation'))details(row.id);toast([outcome&&'已记录'+outcome,changed.includes('collected')&&values.collected&&'已登记实际回收日期'].filter(Boolean).join(' · ')||'实验设置已保存');}
 });
 
 function readWorkflow(fd){
@@ -165,10 +174,12 @@ function relativeChange(r) {
 
 function workflowDetail(r) {
   const stage=activeSegment(r),linked=sidSpendReadings(stage);
-  const actions='<div class="exp-actions">'+(!r.archived&&hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'')+
+  const prepare=!r.archived&&!['实验中','已结束'].includes(r.state)?'<button class="outline" data-prepare-experiment data-experiment-settings="'+r.id+'">准备实验</button>':'';
+  const configure=!r.archived&&!linked?'<button class="outline" data-switch-sid="'+r.id+'">配置实验分组</button>':'';
+  const actions='<div class="exp-actions">'+prepare+configure+(!r.archived&&hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'')+
     '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>';
   let html=decisionTimeline(stage)+'<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
-  if(!linked)return html+'<p class="exp-note">请在需求池「调整实验分组」中补全对照组和实验组 SID，完成后这里会显示对应的实验数据。</p>';
+  if(!linked)return html+'<p class="exp-note">配置对照组和实验组 SID 后，这里会显示匹配的完整日数据。</p>';
   html+=demandSegmentControls(r);
   for(const reading of currentExperimentReadouts(r)){
     const delta='change' in reading?groupNumber(reading.change,'%',true):relativeChange(reading);

@@ -57,11 +57,9 @@ function delayedPartitionDates(stage,sids){
   return new Set(matchingPartitionDelays(stage,sids).map(part=>part.date));
 }
 function experimentCalendar(row,identity=didSeries(row),today=reportToday(),sids) {
-  const window=(row.didWindows||[]).find(w=>didSeriesMatches(w,identity));
-  const launch=row.launchDate||window?.intervention||row.expStart;
+  const launch=row.launchDate||row.expStart;
   const excluded=new Map();
   if(launch)excluded.set(launch,'上线日');
-  if(window && window.intervention!==launch)excluded.set(window.intervention,'干预日');
   const switchIn=row.sidStart||row.start, switchOut=row.closed;
   if(switchIn)excluded.set(switchIn,'SID 切换日');
   if(switchOut)excluded.set(switchOut,'SID 切换日');
@@ -121,6 +119,7 @@ function applyDailyBatch(records, payload, now=new Date().toISOString()) {
     const {date,control,treatment}=entry;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date+'T00:00:00Z')) ||
       new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date) fail('日期无效。');
+    if(date>reportToday())fail('统计日不能晚于北京时间今天。');
     if(!Number.isFinite(control)||!Number.isFinite(treatment)) fail('对照组和实验组必须是有限数值。');
     checkSegmentEntry(row,entry,fail);
     const sample={experimentId:entry.experimentId.trim(),metric:entry.metric.trim(),unit:(entry.unit||'').trim(),
@@ -254,7 +253,7 @@ function experimentDetail(active) {
       experimentTrendPanel(active,stage)+groupReportPanel(active,stage);
   }
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(!stage.closed?assistantReminderButton(row)+'<button class="outline" data-experiment-settings="'+row.id+'">设置与回收决策</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    segmentControls(active,stage)+takeaway+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按'+(row.didWindows?.some(w=>didSeriesMatches(w,didSeries(row)))?'DID 干预日':'观察开始日')+'）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    segmentControls(active,stage)+takeaway+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     experimentMethodControls(active,stage)+'<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
     '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
@@ -329,7 +328,7 @@ function dailyForm(id,date=revDay(reportToday(),-1),draft={},scope=defaultExperi
   const legacy=row.primaryMetric&&row.primaryMetric!=='消耗';
   const identity=legacy&&draft.metric===row.primaryMetric?row:spendSeriesRow(row);
   const existing=currentDaily(identity).find(s=>s.date===date);
-  const input=(label,name,value,type='text',fixed=false,required=true)=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+(type==='number'?'step="any"':'maxlength="500"')+' '+(fixed?'readonly':'')+' '+(required?'required':'')+' value="'+esc(value)+'"></label>';
+  const input=(label,name,value,type='text',fixed=false,required=true)=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+(type==='number'?'step="any"':type==='date'?'max="'+reportToday()+'"':'maxlength="500"')+' '+(fixed?'readonly':'')+' '+(required?'required':'')+' value="'+esc(value)+'"></label>';
   openDialog(dhead('录入实验日报')+'<form id="daily-form"><div class="dbody">'+scopeField+(row.sid?'<p>'+esc(segmentLabel(activeSegment(row)))+'</p><input type="hidden" name="sid" value="'+esc(row.sid)+'">':'')+'<input type="hidden" name="segment" value="'+runNumber(row)+'">'+'<label class="field">关联需求<select name="demandId">'+available.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>'+
     '<div class="formgrid">'+input('统计日（北京时间）','date',date,'date')+input('实验编号','experimentId',row.experimentId||draft.experimentId,'text',!!row.experimentId)+
     (legacy?'<label class="field">日报指标<select name="metric"><option value="消耗">主指标 · 消耗</option><option value="'+esc(row.primaryMetric)+'" '+(identity===row?'selected':'')+'>辅助指标 · '+esc(row.primaryMetric)+'</option></select></label>':input('主指标','metric','消耗','text',true))+

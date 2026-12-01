@@ -309,6 +309,7 @@ function groupTable(stage,g,period){
   }).join('');
   const scope=days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'暂无完整观测日';
   return '<p class="exp-note">'+esc(spendComparison(g,days))+'</p><p class="exp-note">'+scope+'，原始日报 '+(g.days||[]).length+' 条。规模指标取日均值，CTR、CVR、CPA 按期间分子和分母汇总计算。CVR 口径：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')+'。两组规模按录入口径对比。</p>'+
+    (days.length?'<details><summary>纳入统计的日期（'+days.length+' 天）</summary><p>'+esc(days.map(d=>d.date).join('、'))+'</p></details>':'')+
     '<div class="tablewrap group-matrix"><table><thead><tr>'+['分组 / 流量','实验 SID','分组策略','线上截图','指标','对照组'+(g.controlSid?'（'+g.controlSid+'）':''),'实验组','原值绝对差','原值相对差','结论'].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 function coreMetricTable(stage,group,includeEvidence=true){
@@ -379,9 +380,13 @@ function reconcileGroupDays(prior,parsed,confirmed,now){
 function groupEditor(row,index){
   const g=row.metricGroups?.[index]||{},custom=!!g.custom;
   const field=(label,name,value,attrs='')=>'<label class="field">'+label+'<input name="'+name+'" value="'+esc(value??'')+'" '+attrs+'></label>';
+  const initialShare=role=>{
+    const arms=(row.experimentArms||[]).filter(a=>a.role===role);
+    return index<0&&arms.length===1?arms[0].share:undefined;
+  };
   const tableText=(g.days||[]).map(d=>[d.date,...d.values,...(d.traffic||[])].join('\t')).join('\n');
   openDialog(dhead('实验分组与日报',row.title)+'<form id="metric-group-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'" data-index="'+index+'"><div class="dbody">'+
-    '<div class="formgrid">'+field('分组名称','name',g.name,'required maxlength="80"')+field('对照组计划分流（%，可选）','controlShare',g.controlShare,'type="number" step="any" min="0" max="100"')+field('实验组计划分流（%）','share',g.share,'type="number" step="any" min="0" max="100" required')+
+    '<div class="formgrid">'+field('分组名称','name',g.name,'required maxlength="80"')+field('对照组计划分流（%，可选）','controlShare',g.controlShare??initialShare('control'),'type="number" step="any" min="0" max="100"')+field('实验组计划分流（%）','share',g.share??initialShare('treatment'),'type="number" step="any" min="0" max="100" required')+
     (row.experimentArms?reportArmField(row,'control',g.controlSid,!!g.days?.length)+reportArmField(row,'treatment',g.sid,!!g.days?.length):
       field('对照 SID','controlSid',g.controlSid,'maxlength="240"')+field('实验 SID','sid',g.sid??row.sid,'maxlength="240"'))+field('本段上线日期（北京时间）','launchDate',experimentCalendar(row).launch,'type="date" required')+'</div>'+
     '<div class="formgrid">'+field('版位 / 素材比例','placement',g.placement,'maxlength="120"')+field('验证点','hypothesis',g.hypothesis,'maxlength="500"')+'</div>'+
@@ -403,6 +408,9 @@ document.addEventListener('change',e=>{
     const row=rows.find(r=>r.id===Number(e.target.form.dataset.row));
     const arm=row?.experimentArms?.find(a=>a.role===e.target.dataset.reportArm&&a.sid===e.target.value);
     e.target.nextElementSibling.textContent=arm?.strategy||'';
+    if(e.target.form.dataset.index==='-1'&&arm?.share!=null){
+      e.target.form.elements[e.target.dataset.reportArm==='control'?'controlShare':'share'].value=arm.share;
+    }
   }
   if(e.target.form?.id==='metric-group-form'&&e.target.name==='custom'){
     const custom=e.target.value==='1';

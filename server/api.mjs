@@ -8,21 +8,29 @@ function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
 function invalid(message,status=400){throw Object.assign(new Error(message),{status});}
-function validateArms(arms){
+function validateArms(arms,draft=false){
   if(arms===undefined)return;
   if(!Array.isArray(arms))invalid('实验分组配置格式无效');
+  if(draft&&!arms.length)return;
+  let share=0;
   const roles=new Set(),ids=new Set();
   for(const arm of arms){
     if(!arm||!['control','treatment'].includes(arm.role)||
-      [['name',80],['sid',240],['strategy',500]].some(([key,max])=>typeof arm[key]!=='string'||!arm[key].trim()||arm[key].length>max))
+      [['name',80],['sid',240],['strategy',500]].some(([key,max])=>typeof arm[key]!=='string'||(!draft||key==='name')&&!arm[key].trim()||arm[key].length>max))
       invalid('实验组与对照组须提供组名、SID 和策略描述');
+    if(arm.share!=null){
+      if(!Number.isFinite(arm.share)||arm.share<0||arm.share>100)invalid('分组计划流量占比无效');
+      share+=arm.share;
+    }
     roles.add(arm.role);
+    if(draft&&!arm.sid.trim())continue;
     for(const raw of arm.sid.split(/[,，、]/)){
       const id=raw.trim();
       if(!id||ids.has(id))invalid('分组 SID 为空或重复');
       ids.add(id);
     }
   }
+  if(share>100.000001)invalid('各组计划流量占比之和不能超过 100%');
   if(roles.size!==2)invalid('至少需要一个对照组和一个实验组');
 }
 function validateMetricGroups(groups,arms){
@@ -46,6 +54,37 @@ function validateMetricGroups(groups,arms){
       if(d.confirmedAt!=null&&(typeof d.confirmedAt!=='string'||!Number.isFinite(Date.parse(d.confirmedAt))||
         Date.parse(d.confirmedAt)<Date.parse(d.date+'T00:00:00+08:00')+86400000||Date.parse(d.confirmedAt)>Date.now()))invalid('完整日确认时间无效');
       seen.add(d.date);
+    }
+  }
+}
+function futureObservations(row,today){
+  const found=[];
+  for(const [i,stage] of [...(row?.segmentHistory||[]),row].entries()){
+    if(!stage)continue;
+    const collect=(samples,source)=>{
+      for(const sample of samples||[])if(sample?.date>today)found.push(JSON.stringify([i,source,sample]));
+    };
+    collect(stage.dailyMeasurements,'daily');
+    for(const group of stage.metricGroups||[])collect(group.days,[group.controlSid,group.sid,group.name]);
+  }
+  return found;
+}
+async function validateObservationDates(db,company,changes){
+  const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  for(const {c,k,v} of changes){
+    if(c!=='demands'||!v)continue;
+    const upcoming=futureObservations(v,today);
+    if(!upcoming.length)continue;
+    const query=company?"SELECT payload FROM company_records WHERE company_id=? AND collection='demands' AND record_id=?":
+      "SELECT payload FROM workspace_records WHERE collection='demands' AND record_id=?";
+    const {results}=await db.prepare(query).bind(...(company?[company,k]:[k])).all();
+    const previous=futureObservations(results.length?JSON.parse(results[0].payload):null,today);
+    // An old future-dated record may be retained or removed during unrelated edits.
+    const remaining=new Map();
+    for(const sample of previous)remaining.set(sample,(remaining.get(sample)||0)+1);
+    for(const sample of upcoming){
+      if(!remaining.get(sample))invalid('实验实绩统计日不能晚于北京时间今天。');
+      remaining.set(sample,remaining.get(sample)-1);
     }
   }
 }
@@ -134,6 +173,7 @@ function identity(collection,row){
         dates.add(n.date);
       }
     }
+    validateArms(row.experimentArmDraft,true);
     for(const segment of [row,...(row.segmentHistory||[])]){
       validateArms(segment?.experimentArms);
       validateMetricGroups(segment?.metricGroups,segment?.experimentArms);
@@ -321,6 +361,7 @@ async function commitWorkspace(request,db,company,actor){
   }
   const guard=auditWriteGuard(company,token);
   const privacyEdits=await privateAccessPlan(db,company,patch.changes,actor);
+  await validateObservationDates(db,company,patch.changes);
   batch.push(...privacyStatements(db,company,privacyEdits,guard));
   for(const change of patch.changes){
     const size=new TextEncoder().encode(JSON.stringify(change)).length;

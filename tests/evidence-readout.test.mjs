@@ -26,16 +26,16 @@ test('coverage and traffic use the same complete days as the primary metric, wit
     {dt:date(28),sid:'B2，UNRELATED'},{dt:date(27),sid:'B20'}],didWindows:[{...ctx.didSeries(experiment),intervention:date(24)}]};
   const evidence=ctx.observationEvidence(stage,g);
   assert.equal(evidence.complete,ctx.groupDays(stage,g).length);
-  assert.equal(evidence.complete,3);
+  assert.equal(evidence.complete,4);
   assert.equal(evidence.missing,3);
-  assert.equal(evidence.basis,'实际入组 120 / 60');
+  assert.equal(evidence.basis,'实际入组 160 / 80');
   assert.deepEqual(log(evidence.gaps).map(x=>[x.first,x.sid,x.reason]),[
     [date(25),'SID A / B1, B2','待确认完整日'],[date(26),'SID A / B1, B2','缺配对日报'],[date(28),'SID B2','分区延迟']]);
   const snapshot=ctx.standupEvidence(stage,date(24));
-  assert.match(snapshot,/1 个完整日 · 实际入组 40 \/ 20/);
+  assert.match(snapshot,/2 个完整日 · 实际入组 80 \/ 40/);
   assert.doesNotMatch(snapshot,/11-(25|26|28)/);
   const afterEnd=ctx.observationEvidence({...stage,expEnd:date(27)},g);
-  assert.equal(afterEnd.complete,2);
+  assert.equal(afterEnd.complete,3);
   assert.equal(afterEnd.missing,2);
   assert.ok(!afterEnd.gaps.some(x=>x.last>date(27)));
 });

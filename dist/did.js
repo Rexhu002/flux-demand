@@ -11,15 +11,54 @@ function validDidWindow(w) {
     Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date) &&
     w.start<w.intervention && w.intervention<=w.end;
 }
+function didSources(row,w){
+  const metric=groupMetrics.find(([label])=>label===w.metric);
+  const units={cost:['元'],imp:['','次'],click:['','次'],deep:['','次','个'],ctr:['%','％'],cvr:['%','％'],cpa:['元','元/次']};
+  const list=[];
+  const arms=knownArms(row);
+  if(metric&&units[metric[1]].includes(w.unit||'')){
+    (row.metricGroups||[]).forEach((g,index)=>{
+      if(!g.sid||!g.controlSid||!arms.some(a=>a.role==='control'&&a.sid===g.controlSid)||!arms.some(a=>a.role==='treatment'&&a.sid===g.sid))return;
+      list.push({key:JSON.stringify([index,g.controlSid,g.sid]),group:g,metric:metric[1],
+        label:[g.name,g.placement].filter(Boolean).join(' · ')+'（'+g.controlSid+' / '+g.sid+'）'});
+    });
+  }
+  return list;
+}
+function uniqueDidGroup(row,options){
+  const arms=knownArms(row);
+  return options.length===1&&arms.filter(a=>a.role==='control').length===1&&arms.filter(a=>a.role==='treatment').length===1;
+}
+function didObservations(row,w){
+  const options=didSources(row,w);
+  const single=uniqueDidGroup(row,options);
+  const selected=w.observationSource?options.find(o=>o.key===w.observationSource):single?options[0]:null;
+  const aggregate=!selected&&(!w.observationSource||w.observationSource==='daily');
+  const group=selected?.group, calendar=experimentCalendar(row,undefined,undefined,group?[group.controlSid,group.sid]:undefined);
+  calendar.excluded.set(w.intervention,'干预日');
+  const samples=new Map();
+  if(aggregate||selected&&single){
+    for(const d of row.dailyMeasurements||[]){
+      if(didSeriesMatches(d,w)&&!exclusionReason(calendar,d))samples.set(d.date,d);
+    }
+  }
+  for(const d of group?.days||[]){
+    if(exclusionReason(calendar,d))continue;
+    const control=groupTotals([d],0,group.custom)[selected.metric],treatment=groupTotals([d],1,group.custom)[selected.metric];
+    samples.set(d.date,{date:d.date,control,treatment});
+  }
+  let label=aggregate?'整段实验日报':'原分组已不可用';
+  if(selected)label=selected.label+(single?' · 缺日时使用同一对分组的实验日报':'');
+  return {samples,calendar,label};
+}
 function didEstimate(row,w,through) {
-  const pre={count:0,control:0,treatment:0},post={count:0,control:0,treatment:0};
-  const calendar=experimentCalendar(row,w);
-  if(!calendar.excluded.has(w.intervention))calendar.excluded.set(w.intervention,'干预日');
+  const pre={count:0,control:0,treatment:0,dates:[]},post={count:0,control:0,treatment:0,dates:[]};
+  const {samples,calendar,label}=didObservations(row,w);
   through=through<calendar.last?through:calendar.last;
-  for(const s of row.dailyMeasurements||[]) {
-    if(exclusionReason(calendar,s) || !didSeriesMatches(w,s) || s.date<w.start || s.date>w.end || s.date>through ||
-      !Number.isFinite(s.control)||!Number.isFinite(s.treatment))continue;
+  for(const s of [...samples.values()].sort((a,b)=>a.date.localeCompare(b.date))) {
+    if(s.date<w.start || s.date>w.end || s.date>through || !Number.isFinite(s.control)||!Number.isFinite(s.treatment))continue;
     const phase=s.date<w.intervention?pre:post;
+    phase.dates.push(s.date);
     phase.count++;phase.control+=s.control;phase.treatment+=s.treatment;
   }
   for(const [phase,start,end] of [[pre,w.start,revDay(w.intervention,-1)],[post,w.intervention,w.end]]) {
@@ -30,7 +69,7 @@ function didEstimate(row,w,through) {
     for(const group of ['control','treatment'])phase[group]=phase.count?phase[group]/phase.count:null;
   }
   const effect=pre.count&&post.count?(post.treatment-pre.treatment)-(post.control-pre.control):null;
-  return {pre,post,effect,through:through<w.end?through:w.end};
+  return {pre,post,effect,label,through:through<w.end?through:w.end};
 }
 function didFormat(value,unit='',signed=false) {
   if(value===null)return '—';
@@ -52,7 +91,11 @@ function didReportLine(row,w,through) {
   const coverage=' 前后期有效天数分别为 '+d.pre.count+'/'+d.pre.expected+'、'+d.post.count+'/'+d.post.expected+'。';
   const means=p=>'对照 '+didFormat(p.control,w.unit)+'、实验 '+didFormat(p.treatment,w.unit);
   const outcome=d.effect==null?didMissing(d):'DID 估计值 '+didFormat(d.effect,w.unit,true)+'。干预前均值：'+means(d.pre)+'；干预后均值：'+means(d.post)+'。';
-  return 'AD-'+row.id+' '+w.experimentId+'｜'+w.metric+'：'+outcome+' '+periods+coverage;
+  return 'AD-'+row.id+' '+w.experimentId+'｜'+w.metric+'：'+outcome+' '+periods+coverage+' 数据来源：'+d.label+'。'+didIncludedDates(d);
+}
+function didIncludedDates(d){
+  const dates=phase=>phase.dates?.join('、')||'无';
+  return '干预前纳入 '+dates(d.pre)+'；干预后纳入 '+dates(d.post)+'。';
 }
 function didPanel(row,readOnly=false) {
   const identity=didSeries(row),w=(row.didWindows||[]).find(c=>didSeriesMatches(c,identity));
@@ -67,15 +110,20 @@ function didPanel(row,readOnly=false) {
   return head+'<p class="exp-context">基线期 '+w.start+' 至 '+revDay(w.intervention,-1)+' · 干预后 '+didPostPeriod(w)+'</p>'+
     '<div class="analysis-table"><table><thead><tr><th>分组</th><th>干预前均值</th><th>干预后均值</th><th>变化量</th></tr></thead><tbody>'+line('实验组','treatment')+line('对照组','control')+'</tbody></table></div>'+
     '<p class="did-result"><b>'+esc(d.effect===null?didMissing(d):'DID 估计值　'+didFormat(d.effect,w.unit,true))+'</b></p>'+
+    '<details><summary>数据来源与纳入日期</summary><p>'+esc(d.label)+' · '+esc(didIncludedDates(d))+'</p></details>'+
     '<p class="exp-note">截至 '+d.through+'，干预前覆盖 '+d.pre.count+'/'+d.pre.expected+' 天，干预后覆盖 '+d.post.count+'/'+d.post.expected+' 天。按有配对观测的日期等权计算。因果解读依赖干预前两组趋势平行。</p>';
 }
 function didSetup(row) {
   if(!row?.experimentId||!row.primaryMetric)return;
   const s=didSeries(row),w=(row.didWindows||[]).find(c=>didSeriesMatches(c,s));
   const field=(label,name,value)=>'<label class="field">'+label+'<input type="date" name="'+name+'" required value="'+esc(value||'')+'"></label>';
+  const options=didSources(row,s),unique=uniqueDidGroup(row,options);
+  const choice=w?.observationSource||(unique?options[0].key:'daily');
+  const source='<label class="field">观测来源<select name="observationSource">'+[...options,{key:'daily',label:'整段实验日报'}].map(o=>
+    '<option value="'+esc(o.key)+'" '+(choice===o.key?'selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select></label>';
   openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc(s.experimentId)+' · '+esc(s.metric)+'</p>'+
     '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天仅保留原始记录，干预后从次日计算。</p>'+
-    field('基线期开始','start',w?.start)+field('干预日期','intervention',w?.intervention)+field('干预期结束','end',w?.end)+
+    source+field('基线期开始','start',w?.start)+field('干预日期','intervention',w?.intervention)+field('干预期结束','end',w?.end)+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存窗口</button></div></form>');
 }
 document.addEventListener('click',event=>{
@@ -94,7 +142,7 @@ document.addEventListener('submit',async event=>{
     form.querySelector('.exp-error').textContent='实验信息已更新，请重新打开设置。';return;
   }
   const fd=new FormData(form);
-  const config={...didSeries(row),start:fd.get('start'),intervention:fd.get('intervention'),end:fd.get('end')};
+  const config={...didSeries(row),observationSource:fd.get('observationSource'),start:fd.get('start'),intervention:fd.get('intervention'),end:fd.get('end')};
   if(row.sidStart && config.start<row.sidStart){form.querySelector('.exp-error').textContent='基线期须从本段生效日或之后开始。';return;}
   if(!validDidWindow(config)){
     form.querySelector('.exp-error').textContent='基线开始日期须早于干预日期，结束日期须在干预日当天或之后。';return;

@@ -65,3 +65,53 @@ test('saving group notes preserves partial rows; only the selected complete days
   const duringDay=ctx.reconcileGroupDays({days:[old]},[old],new Set([day]),old.updatedAt);
   assert.equal(ctx.savedBeforeDayEnd(duringDay.days[0]),true);
 });
+
+test('preparation, first SID assignment and a genuine rollout preserve the plan and seal only observed data',()=>{
+  const ctx=app(), arms=[{role:'control',name:'基线',sid:'C-01',strategy:'原排序',share:20},
+    {role:'treatment',name:'实验',sid:'T-01',strategy:'新排序',share:20}];
+  const prepared={id:7,state:'开发中',logs:[],launchDate:'2026-11-21',guardrail:'CPA 上涨不超过 5%',expEnd:'2026-11-30',experimentArmDraft:arms};
+  assert.match(ctx.workflowDetail(prepared),/准备实验/);
+  const first=ctx.switchSegment(prepared,{arms,sid:'T-01',original:'',start:prepared.launchDate,reason:''},updatedAt,'2026-11-30');
+  assert.equal(ctx.runNumber(first),1);
+  assert.equal(first.state,'开发中');
+  assert.equal(first.guardrail,prepared.guardrail);
+  assert.equal(first.expEnd,prepared.expEnd);
+  assert.equal(first.experimentArmDraft,undefined);
+  const change={sid:'T-02',original:'T-01',start:'2026-11-25',reason:'扩大流量',arms:arms.map(a=>({...a,sid:a.sid.replace('01','02'),share:40}))};
+  const next=ctx.switchSegment(first,change,updatedAt,'2026-11-30');
+  assert.equal(ctx.runNumber(next),2);
+  assert.equal(next.guardrail,first.guardrail);
+  assert.equal(next.expEnd,first.expEnd);
+  assert.equal(next.segmentHistory[0].experimentArms[0].share,20);
+  assert.equal(next.experimentArms[0].share,40);
+  assert.equal(next.dailyMeasurements.length,0);
+  assert.throws(()=>ctx.switchSegment(first,{...change,expEnd:'2026-11-24'},updatedAt,'2026-11-30'),/结束日/);
+});
+
+test('ordinary four-day spend and DID +75 use the same SID observations without duplicating days',()=>{
+  const ctx=app(), row={id:7,experimentId:'E',primaryMetric:'消耗',unit:'元',sidStart:'2026-11-25',logs:[]};
+  const days=[9000,1100,1150,1175,1175].map((cost,i)=>({date:'2026-11-'+(25+i),updatedAt:'2026-11-30T10:00:00+08:00',values:[1,1,1,1,1000,cost,1,1]}));
+  const g={name:'信息流',sid:'T-02',controlSid:'C-02',days};row.metricGroups=[g];
+  const w={...ctx.didSeries(row),start:'2026-11-26',intervention:'2026-11-27',end:'2026-11-29'};
+  assert.equal(ctx.groupDays(row,g).length,4);
+  row.didWindows=[w];
+  assert.equal(ctx.groupDays(row,g).length,4);
+  assert.equal(ctx.groupTotals(ctx.groupDays(row,g),1,false).cost,1150);
+  assert.equal(ctx.didEstimate(row,w,w.end).effect,75);
+  assert.match(ctx.didReportLine(row,w,w.end),/75 元.*C-02 \/ T-02.*干预后纳入 2026-11-28、2026-11-29/);
+  row.dailyMeasurements=days.map(d=>({...w,date:d.date,control:1000,treatment:9500,updatedAt:d.updatedAt}));
+  const once=ctx.didEstimate(row,w,w.end);
+  assert.equal(once.effect,75);assert.equal(once.pre.count,1);assert.equal(once.post.count,2);
+  row.metricGroups.push({...g,name:'另一策略',sid:'T-03',days:[]});
+  const selected={...w,observationSource:ctx.didSources(row,w)[0].key};
+  assert.equal(ctx.didEstimate(row,selected,w.end).effect,75);
+  assert.equal(ctx.didEstimate(row,{...w,observationSource:ctx.didSources(row,w)[1].key},w.end).effect,null);
+  assert.equal(ctx.didEstimate(row,{...w,observationSource:'daily'},w.end).effect,0);
+});
+
+test('future manual and imported observations use the same Beijing cutoff before mutating a batch',()=>{
+  const ctx=app();ctx.dailyTimezone='Asia/Shanghai';
+  const row={id:1,logs:[]}, record={...data('2026-11-29','元'),demandId:1};
+  assert.throws(()=>ctx.applyDailyBatch([row],{schemaVersion:1,timezone:'Asia/Shanghai',records:[record,{...record,date:'2026-12-01'}]}),/不能晚于/);
+  assert.equal(row.dailyMeasurements,undefined);
+});

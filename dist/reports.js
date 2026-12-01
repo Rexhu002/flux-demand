@@ -144,7 +144,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
   const sections=[{heading:'经营表现',lines:reportBusinessLines(source,period,comparison)}];
   const title='媒体商业化'+period.title+' · '+period.start+(period.weekly?' 至 '+period.end:'');
   const note='周期对比 · 本期 '+reportDateRange(period.start,period.through)+'，对比期（'+reportComparisonLabel(period,comparison.kind)+'）'+
-    reportDateRange(comparison.start,comparison.end)+'。'+(scopeFilter==='全部'?'':'实验数据范围：'+scopeFilter+'（截至 '+period.through+'）。')+'统计时区：北京时间。实验统计仅含完整自然日，上线、干预和 SID 切换当天仅留档。'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
+    reportDateRange(comparison.start,comparison.end)+'。'+(scopeFilter==='全部'?'':'实验数据范围：'+scopeFilter+'（截至 '+period.through+'）。')+'统计时区：北京时间。实验统计仅含完整自然日，上线和 SID 切换当天仅留档；DID 另排除干预当天。'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
   const demands=reportDemandActivity(records,period);
   const priorDemands=reportDemandActivity(records,{start:comparison.start,through:comparison.end,weekly:period.weekly});
   const changeCounts=activity=>'有更新记录的需求 '+activity.count+' 条，变更记录 '+activity.changes+' 条。';
