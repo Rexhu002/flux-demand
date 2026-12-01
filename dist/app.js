@@ -270,7 +270,25 @@ if(!data.length){$('#pager').innerHTML='';return}
 $('#pager').innerHTML='<div class="pager"><span>显示 '+((view.page-1)*per+1)+'–'+Math.min(view.page*per,data.length)+' 条，共 '+data.length+' 条</span><div class="pages"><button data-page="'+(view.page-1)+'" '+(view.page===1?'disabled':'')+' aria-label="上一页">'+icon('left')+'</button>'+Array.from({length:pages},(_,i)=>Math.abs(i+1-view.page)<3?'<button data-page="'+(i+1)+'" class="'+(view.page===i+1?'current':'')+'">'+(i+1)+'</button>':'').join('')+'<button data-page="'+(view.page+1)+'" '+(view.page===pages?'disabled':'')+' aria-label="下一页">'+icon('right')+'</button></div></div>'}
 const dialog=$('#detail');let activeId=null,toastTimer;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2500)}
-function openDialog(html){dialog.innerHTML=html;if(!dialog.open)dialog.showModal()}
+function openDialog(html){
+  const fromDemand=dialog.open&&dialog.querySelector('.request-detail')&&/<form id="(?:reqform|experiment-settings|sid-form)"/.test(html);
+  if(fromDemand)dialog.dataset.returnDemand=String(activeId);else delete dialog.dataset.returnDemand;
+  dialog.innerHTML=html;
+  if(!dialog.open)dialog.showModal();
+}
+function returnToDemand(){
+  const id=Number(dialog.dataset.returnDemand);
+  if(!id)return false;
+  details(id);
+  dialog.querySelector('[data-demand-arm-shortcut],#edit')?.focus({preventScroll:true});
+  return true;
+}
+function finishDemandDialog(id,alwaysReturn=false){
+  const back=alwaysReturn||Number(dialog.dataset.returnDemand)===id;
+  if(!back)dialog.close();
+  render();if(back)details(id);
+}
+dialog.addEventListener('cancel',event=>{if(returnToDemand())event.preventDefault();});
 function dhead(title,recordTitle){return '<div class="dhead"><div>'+(recordTitle?'<small>'+esc(title)+'</small>':'')+'<h2 id="dialog-title" title="'+esc(recordTitle||title)+'">'+esc(recordTitle||title)+'</h2></div><button class="iconbtn" data-close aria-label="关闭">'+icon('close')+'</button></div>'}
 function syncAssistantCount(){
   const badge=document.querySelector('[data-assistant-count]');
@@ -300,8 +318,8 @@ function details(id){
   const brief='<section class="request-brief"><div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p></div>'+
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
   const history=demandActivityTimeline(r);
-  openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+brief+diagnosisDetail(r)+
-    '<section class="request-experiment">'+workflowDetail(r)+'</section>'+feedbackLinked(r)+history+'</div>'+
+  openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+demandExperimentSummary(r)+brief+diagnosisDetail(r)+
+    '<section class="request-experiment">'+workflowDetail(r,false)+'</section>'+feedbackLinked(r)+history+'</div>'+
     '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="primary" id="edit">编辑需求</button></div>');
 }
 function selectField(label,key,values,value){return '<label class="field">'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
@@ -312,7 +330,7 @@ function visibilitySetting(row){
   return '<label class="privacy-setting"><input type="checkbox" name="privateDemand" '+(row?.visibility==='private'?'checked ':'')+
     (enabled?'':'disabled')+'><span>仅自己可见<small>'+esc(hint)+'</small></span></label>';
 }
-function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求')+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',demandPlacements(r||{}),r||{},'未指定')+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector('[name="title"]').focus()}
+function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求',r?.title)+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',demandPlacements(r||{}),r||{},'未指定')+demandArmEditor(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+ '<label class="field">负责人<input name="owner" required list="owners" maxlength="30" value="'+esc(r?.owner??names[0])+'"><datalist id="owners">'+names.map(n=>'<option>'+n+'</option>').join('')+'</datalist></label></div><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');dialog.querySelector('[name="title"]').focus()}
 async function save(next){
   try{next=rankPool(next);await writeCollections({demands:next});rows=next;return true;}
   catch(error){alert(error.message);return false;}
@@ -369,11 +387,21 @@ document.addEventListener('submit', async event => {
   if (!previous) changes.push('创建需求');
   const note = String(fd.get('note')||'').trim();
   if (note) changes.push(note);
-  if (!changes.length) { details(previous.id); return; }
-  const next = {...previous, ...values,
+  let next = {...previous, ...values,
     id:previous?.id??Math.max(workspaceState?.access?.demandPrivacy?.nextId||1001,Math.max(1000,...rows.map(x=>x.id))+1), created:previous?.created??now, updated:now,
-    archived:previous?.archived??false, logs:[...(previous?.logs??[]),{at:now,text:changes.join('；')}]
+    archived:previous?.archived??false, logs:[...(previous?.logs??[]),...(changes.length?[{at:now,text:changes.join('；')}]:[])]
   };
+  try{
+    const original=previous||next;
+    const grouped=applyDemandArms(original,event.target,now);
+    if(grouped!==original){
+      const originalLogs=(original.logs||[]).length;
+      next={...grouped,...values,id:next.id,created:next.created,archived:next.archived,updated:now,
+        logs:[...next.logs,...grouped.logs.slice(originalLogs)]};
+    }else if(!changes.length){details(previous.id);return;}
+  }catch(issue){
+    const message=event.target.querySelector('#form-error');message.textContent=issue.message;message.scrollIntoView({block:'nearest'});return;
+  }
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!await save(next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {
@@ -407,6 +435,13 @@ document.addEventListener('click',async e=>{
   if(e.target.closest('.cell-form,.cell-select'))return;
   const fieldButton=e.target.closest('[data-field]');
   if(fieldButton){openCell(fieldButton);return}
+  const armsLink=e.target.closest('[data-demand-arm-shortcut],[data-edit-arms]');
+  if(armsLink){
+    const row=rows.find(r=>r.id===Number(armsLink.dataset.demandArmShortcut||activeId));
+    if(row?.archived)return;
+    if(armsLink.hasAttribute('data-demand-arm-shortcut'))form(row);
+    openDemandArms(dialog.querySelector('#reqform'),row);return;
+  }
   const editButton=e.target.closest('[data-edit-demand]');
   if(editButton){
     const demand=rows.find(row=>row.id===Number(editButton.dataset.editDemand));
@@ -427,7 +462,7 @@ document.addEventListener('click',async e=>{
     view.nav=d.nav;view.q=view.pr=view.status=view.engineer='';view.page=1;document.body.classList.remove('navopen');render();
     if(entering&&d.nav==='经营监控')recordUsage('revenue.view');
     if(entering&&d.nav==='实验数据'&&selectedExperiment)recordUsage('experiment.view',selectedExperiment);
-  }else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
+  }else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){if(!returnToDemand())dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
 $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',devfilter:'engineer',expfilter:'experiment'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{timeZone:dailyTimezone,year:'numeric',month:'long',day:'numeric'});startWorkspace();
 
 document.addEventListener('keydown',e=>{if(e.target.id==='new-engineer' && e.key==='Enter' && !e.isComposing){e.preventDefault();addEngineer()}});

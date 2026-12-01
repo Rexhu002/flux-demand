@@ -378,3 +378,15 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .placement-options input,.manual-arm input[type=checkbox]{width:auto;margin:0}
 .demand-table col.placements-col{width:var(--width-placements,130px)}.demand-table td .cell-value[data-edit-demand]{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .manual-arm{padding:.75rem;margin:.65rem 0;border:1px solid var(--line);border-radius:8px}.manual-arm legend{font-weight:600}
+
+#detail:has(#reqform),#detail:has(#sid-form),#detail:has(#experiment-settings){width:min(880px,94vw);max-width:94vw}
+.inline-arm-config{padding:14px;border:1px solid var(--line);border-radius:9px;margin:12px 0}
+.inline-arm-config h3,.request-config h3{margin:0}
+.inline-arm-config p{margin:5px 0;overflow-wrap:anywhere}
+.inline-arm-config .result-heading,.request-config .result-heading{align-items:flex-start;flex-wrap:wrap;gap:10px}
+.request-config .request-facts{margin:12px 0}
+.request-config .arm-overview td{white-space:normal;overflow-wrap:anywhere}
+#demand-arm-fields[hidden]{display:none}
+@media(max-width:600px){#detail:has(#reqform) .formgrid,#detail:has(#sid-form) .formgrid{grid-template-columns:minmax(0,1fr)}.request-config .exp-actions{flex-wrap:wrap}}
+
+.demand-outcomes{margin:12px 0 0;padding:0;list-style:none}.demand-outcomes li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;padding:6px 0;border-top:1px solid var(--line)}

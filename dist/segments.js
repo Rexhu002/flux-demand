@@ -52,11 +52,10 @@ function knownArms(stage){
   }
   return arms;
 }
-function armOverview(stage){
-  const arms=knownArms(stage);
+function armOverview(stage,arms=knownArms(stage)){
   if(!arms.length)return '';
-  return '<div class="tablewrap arm-overview"><table><thead><tr><th>类型</th><th>组名</th><th>SID</th><th>策略描述</th></tr></thead><tbody>'+arms.map(a=>
-    '<tr><td>'+(a.role==='control'?'对照组':'实验组')+'</td><td>'+esc(a.name)+'</td><td>'+esc(a.sid)+'</td><td>'+esc(a.strategy||'待补充')+'</td></tr>').join('')+'</tbody></table></div>';
+  return '<div class="tablewrap arm-overview"><table><thead><tr><th>类型</th><th>组名</th><th>SID</th><th>计划流量</th><th>策略描述</th></tr></thead><tbody>'+arms.map(a=>
+    '<tr><td>'+(a.role==='control'?'对照组':'实验组')+'</td><td>'+esc(a.name)+'</td><td>'+esc(a.sid||'待分配')+'</td><td>'+esc(a.share==null?'未填写':a.share+'%')+'</td><td>'+esc(a.strategy||'待补充')+'</td></tr>').join('')+'</tbody></table></div>';
 }
 function armFields(role,arm={},draft=false){
   const label=role==='control'?'对照组':'实验组';
@@ -75,6 +74,45 @@ function armSections(arms,draft=false){
   };
   return section('control')+section('treatment');
 }
+function demandArmEditor(row){
+  const arms=row?knownArms(row):[],draft=row?.experimentArmDraft||[];
+  const groups=arms.length?arms:draft;
+  return '<section class="inline-arm-config"><div class="result-heading"><div><h3>实验分组与 SID</h3><p>'+esc(groups.length?groups.map(g=>g.name+' · '+(g.sid||'待分配')).join(' / '):row?.sid?'当前 SID '+row.sid:'尚未配置分组')+'</p></div>'+
+    (row?.archived?'':'<button type="button" class="outline" data-edit-arms aria-expanded="false" aria-controls="demand-arm-fields">编辑分组与 SID</button>')+'</div><div id="demand-arm-fields" hidden></div></section>';
+}
+function openDemandArms(form,row){
+  const target=form.querySelector('#demand-arm-fields'),button=form.querySelector('[data-edit-arms]');
+  if(!target.hidden){
+    target.replaceChildren();target.hidden=true;button.setAttribute('aria-expanded','false');button.textContent='编辑分组与 SID';return;
+  }
+  const existing=row&&hasExistingSegment(row);
+  target.innerHTML=armSections(row?(existing?knownArms(row):row.experimentArmDraft||[]):[],true)+
+    '<div class="formgrid"><label class="field">分组生效日<input name="armStart" type="date" max="'+reportToday()+'" value="'+reportToday()+'"></label>'+
+    '<label class="field">观察结束日（可选）<input name="armEnd" type="date" value="'+esc(row?.expEnd)+'"></label></div>'+
+    (!existing&&row?.experimentArmDraft?.length?'<label><input type="checkbox" name="activateDraft">让已填写的计划分组生效</label>':'')+
+    (existing?'<label class="field">调整原因<input name="armReason" maxlength="120"></label>':'')+
+    '<p class="exp-note">'+(existing?'保存分组变更时会封存当前段。新段从生效日的下一个完整自然日开始看数。':'填写各组 SID、策略和生效日即可开始追踪。尚未分配全部 SID 时，保存为计划分组。')+'</p>';
+  target.dataset.initial=JSON.stringify(armInputs(target));target.dataset.run=String(row?runNumber(row):1);
+  target.hidden=false;button.setAttribute('aria-expanded','true');button.textContent='撤销本次分组编辑';target.querySelector('input').focus();
+}
+function applyDemandArms(row,form,now){
+  const scope=form.querySelector('#demand-arm-fields');
+  if(!scope||scope.hidden)return row;
+  const activate=!!form.elements.activateDraft?.checked;
+  if(!activate&&scope.dataset.initial===JSON.stringify(armInputs(scope))){
+    if(['armStart','armEnd','armReason'].some(k=>form.elements[k]&&form.elements[k].value!==form.elements[k].defaultValue))
+      throw Error('日期和调整原因随分组变更一起保存。请修改分组，或撤销本次分组编辑。');
+    return row;
+  }
+  if(Number(scope.dataset.run)!==runNumber(row))throw Error('实验分段已更新，请重新打开需求。');
+  const existing=hasExistingSegment(row),arms=readArmFields(scope,true);
+  if(!existing&&!activate&&(!arms.length||arms.some(a=>!a.sid))){
+    return {...row,experimentArmDraft:arms,logs:[...row.logs,{at:now,text:'更新实验分组草稿'}]};
+  }
+  readArmFields(scope);
+  return switchSegment(row,{arms,sid:arms.find(a=>a.role==='treatment').sid,original:row.sid||'',
+    start:form.elements.armStart.value,expEnd:form.elements.armEnd.value,reason:form.elements.armReason?.value||''},now);
+}
 function segmentForm(row){
   const existing=hasExistingSegment(row);
   const arms=!existing&&row.experimentArmDraft?.length?row.experimentArmDraft:knownArms(row);
@@ -84,12 +122,15 @@ function segmentForm(row){
     '<label class="field">调整原因'+(existing?'':'（可选）')+'<input name="reason" maxlength="120"'+(existing?' required':'')+'></label></div><div class="formgrid">'+flowField(row,'guardrail')+flowField(row,'expEnd','date')+'</div><p role="alert" class="exp-error"></p></div>'+
     '<div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(existing?'封存并开始新段':'保存分组')+'</button></div></form>');
 }
-function readArmFields(form,draft=false){
-  const arms=Array.from(form.querySelectorAll('[data-arm-role]'),el=>({
+function armInputs(form){
+  return Array.from(form.querySelectorAll('[data-arm-role]'),el=>({
     role:el.dataset.armRole,name:el.querySelector('[data-arm-name]').value.trim(),
     sid:el.querySelector('[data-arm-sid]').value.trim(),strategy:el.querySelector('[data-arm-strategy]').value.trim(),
     ...(el.querySelector('[data-arm-share]').value===''?{}:{share:Number(el.querySelector('[data-arm-share]').value)})
   }));
+}
+function readArmFields(form,draft=false){
+  const arms=armInputs(form);
   if(draft&&arms.every(a=>!a.sid&&!a.strategy&&a.share==null&&a.name===(a.role==='control'?'对照组':'实验组')))return [];
   if(arms.some(a=>a.share!=null&&(!Number.isFinite(a.share)||a.share<0||a.share>100))||arms.reduce((sum,a)=>sum+(a.share||0),0)>100.000001)throw Error('各组计划流量占比之和不能超过 100%。');
   const seen=new Set();
@@ -164,10 +205,10 @@ function segmentControls(row,stage){
     (stage.closed?'<small>只读快照 · '+esc(stage.closed)+' 切换</small>':'')+
     '<button class="outline" data-export-segments="'+row.id+'">导出分段记录</button></div>';
 }
-function demandSegmentControls(row){
+function demandSegmentControls(row,showArms=true){
   const current=activeSegment(row);
   return '<div class="sid-toolbar">'+segmentSelect(row,current,'demand')+
-    (current.start?'<small>生效日 '+esc(current.start)+'</small>':'')+'</div>'+armOverview(current);
+    (current.start?'<small>生效日 '+esc(current.start)+'</small>':'')+'</div>'+(showArms?armOverview(current):'');
 }
 document.addEventListener('change',e=>{
   const select=e.target,id=select.dataset.segmentRow;
@@ -192,7 +233,7 @@ document.addEventListener('click',e=>{
   if(add){
     const list=add.closest('.arm-section').querySelector('.arm-list'),role=add.dataset.addArm;
     const name=(role==='control'?'对照组':'实验组')+' '+(list.children.length+1);
-    list.insertAdjacentHTML('beforeend',armFields(role,{name},add.form.hasAttribute('data-preparation')));
+    list.insertAdjacentHTML('beforeend',armFields(role,{name},add.form.hasAttribute('data-preparation')||add.form.id==='reqform'));
     list.lastElementChild.querySelector('input').focus();return;
   }
   const remove=e.target.closest('[data-remove-arm]');
@@ -219,6 +260,6 @@ document.addEventListener('submit',async e=>{
     const next=switchSegment(row,{arms,sid:arms.find(a=>a.role==='treatment').sid,original:row.sid||'',
       start:fd.get('start'),reason:String(fd.get('reason')||''),guardrail:String(fd.get('guardrail')||'').trim(),expEnd:fd.get('expEnd')});
     if(!await save(records.map(r=>r.id===row.id?next:r)))return;
-    dialog.close();render();toast('实验分组已保存');
+    finishDemandDialog(row.id);toast('实验分组已保存');
   }catch(error){f.querySelector('.exp-error').textContent=error.message;}
 });

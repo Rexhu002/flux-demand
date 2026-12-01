@@ -146,11 +146,11 @@ document.addEventListener('submit',async event=>{
   const placementChanged=JSON.stringify(selected)!==JSON.stringify(trackPlacements(row))||mergePlaces!==!!row.mergeTrackingPlacements;
   if(placementChanged){values.trackingPlacements=selected;values.mergeTrackingPlacements=mergePlaces;}
   const draftChanged=JSON.stringify(draft||[])!==JSON.stringify(row.experimentArmDraft||[]);
-  if(!changed.length&&!outcome&&!draftChanged&&!placementChanged){if(form.hasAttribute('data-preparation'))details(row.id);else dialog.close();return;}
+  if(!changed.length&&!outcome&&!draftChanged&&!placementChanged){finishDemandDialog(row.id,form.hasAttribute('data-preparation'));return;}
   const now=new Date().toISOString(),next={...row,...values,...(draftChanged?{experimentArmDraft:draft}:{}),updated:now,logs:[...row.logs,{at:now,text:[placementChanged?'调整实验追踪版位：'+(selected.join('、')||'全部版位'):'',draftChanged?'更新实验分组草稿':'',changed.length?'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、'):'',outcome&&'记录决策：'+outcome].filter(Boolean).join(' · ')}]};
   if(changed.includes('conclusion')){next.conclusionChangeReason=reason;next.conclusionChangeAt=now;}
   if(outcome)next.experimentDecisions=[...(row.experimentDecisions||[]),decisionSnapshot(next,outcome,reason,now)];
-  if(await save(rows.map(r=>r.id===row.id?next:r))){dialog.close();render();if(form.hasAttribute('data-preparation'))details(row.id);toast([outcome&&'已记录'+outcome,changed.includes('collected')&&values.collected&&'已登记实际回收日期'].filter(Boolean).join(' · ')||'实验设置已保存');}
+  if(await save(rows.map(r=>r.id===row.id?next:r))){finishDemandDialog(row.id,form.hasAttribute('data-preparation'));toast([outcome&&'已记录'+outcome,changed.includes('collected')&&values.collected&&'已登记实际回收日期'].filter(Boolean).join(' · ')||'实验设置已保存');}
 });
 
 function readWorkflow(fd){
@@ -180,16 +180,33 @@ function relativeChange(r) {
   return (delta>0?'+':'')+delta.toFixed(2)+'%';
 }
 
-function workflowDetail(r) {
-  const stage=activeSegment(r),linked=sidSpendReadings(stage);
+function demandExperimentSummary(r){
+  const stage=activeSegment(r),live=knownArms(stage),planned=!live.length&&r.experimentArmDraft?.length;
+  const arms=planned?r.experimentArmDraft:live;
+  const fact=(label,value)=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>';
+  const edit=r.archived?'':'<button class="outline" type="button" data-demand-arm-shortcut="'+r.id+'">编辑分组与 SID</button>';
+  const view=hasLinkedExperiment(r)&&!r.archived?'<button class="primary" type="button" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'';
   const prepare=!r.archived&&!['实验中','已结束'].includes(r.state)?'<button class="outline" data-prepare-experiment data-experiment-settings="'+r.id+'">准备实验</button>':'';
-  const configure=!r.archived&&!linked?'<button class="outline" data-switch-sid="'+r.id+'">配置实验分组</button>':'';
-  const actions='<div class="exp-actions">'+prepare+configure+(!r.archived&&hasLinkedExperiment(r)?'<button class="outline" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'')+
-    '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>';
-  let html=decisionTimeline(stage)+'<div class="result-heading"><h3>关联实验数据</h3>'+actions+'</div>';
+  const readings=(sidSpendReadings(stage)?.readings||[]).filter(r=>r.metric===companyProfile.metricLabel);
+  const outcomes=readings.map(r=>{
+    return '<li><span>'+esc([r.group,r.placement,r.kind,r.date].filter(Boolean).join(' · '))+'</span> <strong>'+esc(r.metric+' · 对照 '+groupNumber(r.control,r.unit)+' / 实验 '+groupNumber(r.treatment,r.unit))+'</strong></li>';
+  }).join('');
+  return '<section class="request-config"><div class="result-heading"><h3>实验配置</h3><div class="exp-actions">'+edit+view+'</div></div>'+
+    '<dl class="request-facts">'+fact('追踪版位',trackPlacements(r).join('、')||'全部版位')+fact('实验编号',r.experimentId||'待填写')+
+    fact('分组状态',planned?'计划分组':live.length||r.sid?'第 '+stage.number+' 段已配置':'尚未配置')+
+    fact('生效日期',stage.start||r.launchDate||'待生效')+fact('观察周期',r.expStart||r.expEnd?pairDates(r.expStart,r.expEnd):'待设置')+
+    fact('主指标',companyProfile.metricLabel)+'</dl>'+
+    (arms.length?armOverview(stage,arms):'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
+    (outcomes?'<ul class="demand-outcomes">'+outcomes+'</ul>':'')+
+    (prepare?'<div class="exp-actions">'+prepare+'</div>':'')+'</section>';
+}
+function workflowDetail(r,showConfig=true) {
+  const stage=activeSegment(r),linked=sidSpendReadings(stage);
+  let html=(showConfig?demandExperimentSummary(r):'')+'<div class="result-heading"><h3>实验表现</h3>'+
+    '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>'+decisionTimeline(stage);
   html+=automaticPlacementTotals(stage);
-  if(!linked)return html+(hasLinkedExperiment(r)?demandSegmentControls(r):'')+'<p class="exp-note">配置对照组和实验组 SID 后，这里会显示匹配的完整日数据。</p>';
-  html+='<h4>自动追踪 · 全部完整日</h4>'+demandSegmentControls(r);
+  if(!linked)return html+(hasLinkedExperiment(r)?demandSegmentControls(r,false):'')+'<p class="exp-note">配置对照组和实验组 SID 后，这里会显示匹配的完整日数据。</p>';
+  html+='<h4>自动追踪 · 全部完整日</h4>'+demandSegmentControls(r,false);
   for(const reading of currentExperimentReadouts(r)){
     const delta='change' in reading?groupNumber(reading.change,'%',true):relativeChange(reading);
     html+='<p class="exp-note">'+esc([reading.group,reading.start&&reading.start+' 至 '+reading.date,reading.kind,reading.metric,reading.comparison,delta].filter(Boolean).join(' · '))+'</p>';

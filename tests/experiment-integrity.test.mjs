@@ -115,3 +115,34 @@ test('future manual and imported observations use the same Beijing cutoff before
   assert.throws(()=>ctx.applyDailyBatch([row],{schemaVersion:1,timezone:'Asia/Shanghai',records:[record,{...record,date:'2026-12-01'}]}),/不能晚于/);
   assert.equal(row.dailyMeasurements,undefined);
 });
+
+test('editing a demand exposes draft and live SID mappings and keeps prior observations on rollout',()=>{
+  const ctx=app();
+  const row={id:8,title:'版位策略',state:'实验中',logs:[],placements:['信息流','搜索'],experimentId:'E8',sid:'B1,B2',
+    experimentArms:[{role:'control',name:'基线',sid:'A1,A2',strategy:'原排序',share:40},{role:'treatment',name:'新排序',sid:'B1,B2',strategy:'调权',share:40}],
+    manualObservations:[{id:'old'}]};
+  const summary=ctx.demandExperimentSummary(row);
+  for(const text of ['信息流、搜索','A1,A2','B1,B2','调权','40%','编辑分组与 SID','查看实验数据'])assert.ok(summary.includes(text),text);
+  const choices=row.experimentArms.map(a=>({...a}));
+  const field=(value='')=>({value,defaultValue:value});
+  const scope={hidden:false,dataset:{run:'1'},querySelectorAll:()=>choices.map(a=>({
+    dataset:{armRole:a.role},querySelector:selector=>field(String(a[{'[data-arm-name]':'name','[data-arm-strategy]':'strategy','[data-arm-sid]':'sid','[data-arm-share]':'share'}[selector]]??''))}))};
+  scope.dataset.initial=JSON.stringify(ctx.armInputs(scope));
+  const form={querySelector:()=>scope,elements:{armStart:field('2026-11-30'),armEnd:field(),armReason:field()}};
+  assert.equal(ctx.applyDemandArms(row,form,updatedAt),row);
+  choices[1].sid='B2,B3';
+  assert.throws(()=>ctx.applyDemandArms(row,form,updatedAt),/原因/);
+  form.elements.armReason.value='扩量';
+  const next=ctx.applyDemandArms(row,form,updatedAt);
+  assert.equal(next.experimentArms[1].sid,'B2,B3');
+  assert.equal(next.segmentHistory[0].experimentArms[1].sid,'B1,B2');
+  assert.deepEqual(next.segmentHistory[0].manualObservations,row.manualObservations);
+  assert.deepEqual(next.segmentHistory[0].placements,row.placements);
+  choices[1].sid='A1';assert.throws(()=>ctx.applyDemandArms(row,form,updatedAt),/重复/);
+  choices[1].sid='';
+  const draft=ctx.applyDemandArms({id:9,logs:[]},form,updatedAt);
+  assert.equal(draft.experimentArmDraft[1].sid,'');assert.equal(draft.sid,undefined);
+  choices[1].sid='B1,B2';form.elements.activateDraft={checked:true};
+  const first=ctx.applyDemandArms({...draft,experimentArmDraft:choices},form,updatedAt);
+  assert.equal(first.sid,'B1,B2');assert.equal(ctx.runNumber(first),1);assert.equal(first.experimentArmDraft,undefined);
+});
