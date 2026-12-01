@@ -12,17 +12,19 @@ git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
   echo 'The commit must already exist in the Sites source branch.' >&2
   exit 1
 }
-target=$(git config --get flowdesk.githubRepository || true)
-if [[ -z $target && -f .github/mirror-repository ]]; then
-  target=$(cat .github/mirror-repository)
+mirror=''
+if [[ -f .github/mirror-repository ]]; then
+  mirror=$(cat .github/mirror-repository)
 fi
+target=$(git config --get flowdesk.githubRepository || true)
+target=${target:-$mirror}
 if [[ ! $target =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo 'Configure the private destination with git config flowdesk.githubRepository OWNER/REPO.' >&2
+  echo 'Configure the destination with git config flowdesk.githubRepository OWNER/REPO.' >&2
   exit 2
 fi
 private=$(gh api "repos/$target" --jq '.private')
-if [[ $private != true ]]; then
-  echo 'The destination must be a private GitHub repository.' >&2
+if [[ $private != true && ( $private != false || $target != "$mirror" ) ]]; then
+  echo 'For a public destination, use the repository recorded in .github/mirror-repository.' >&2
   exit 1
 fi
 url="https://github.com/$target.git"
