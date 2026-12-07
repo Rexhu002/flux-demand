@@ -22,10 +22,10 @@ await vm.runInContext(`(async()=>{
   assert.equal(view.nav,'首页');assert.equal($('#home-space').hidden,false);
   assert.ok($('#demand-glance').innerHTML.includes('没有符合「实验中」状态的关联需求'));
   assert.ok(workspaceState);assert.equal(rows.length,0);assert.equal($('#app').hidden,false);
-  assert.deepEqual([glanceScope,view.experiment,experimentScope,workReportView.scope],['实验中','','实验中','实验中']);
+  assert.deepEqual([glanceScope,view.experiment,experimentScope,workReportView.scope],['实验中',[],'实验中','实验中']);
   assert.equal(scopeForExperimentTarget({state:'已结束',sid:'A'}),'已结束');
   assert.equal(scopeForExperimentTarget({state:'开发中'}),'全部');
-  view.experiment='';
+  view.experiment=[];
   assert.equal(revenueSource().records.length,0);
   assert.equal(revenueSource().demo,false);
   await loadFullWorkspace();
@@ -111,7 +111,7 @@ await vm.runInContext(`(async()=>{
   const original=seed();await mergeBackup({demands:original,revenue:[],tools:[]});
   assert.equal(rows.length,original.length);
   const beforeBoard={...view};
-  Object.assign(view,{nav:'需求空间',layout:'board',q:'',status:''});
+  Object.assign(view,{nav:'需求空间',layout:'board',q:'',status:[]});
   const boardRows=rows;
   rows=[];draw();
   assert.ok($('#results').innerHTML.includes('data-glance-create'));
@@ -123,6 +123,27 @@ await vm.runInContext(`(async()=>{
   view.q='';draw();
   assert.equal($('#results').innerHTML.split('data-column=').length-1,states.length);
   Object.assign(view,beforeBoard);
+  const filterBaseline={...view},filterRows=rows;
+  const previousRoster=workspaceState.access.assignmentPeople;
+  workspaceState.access.assignmentPeople=[{id:'selected-a',label:'第一位'},{id:'selected-b',label:'第二位'}];
+  const prototype=rows[0],selectedOwners=assignmentPeople().slice(0,2).map(p=>p.id);
+  rows=[
+    {...prototype,id:801,state:'开发中',priority:prs[0],engineers:['研发甲','研发丙'],owners:selectedOwners.slice(0,1)},
+    {...prototype,id:802,state:'实验中',priority:prs[1],engineers:['研发乙'],owners:selectedOwners.slice(1)},
+    {...prototype,id:803,state:'待排期',priority:prs[0],engineers:['研发甲'],owners:selectedOwners},
+    {...prototype,id:804,state:'实验中',priority:prs[2],engineers:['研发丙'],owners:selectedOwners}
+  ];
+  Object.assign(view,{nav:'需求空间',status:['开发中','实验中'],pr:prs.slice(0,2),owner:selectedOwners,engineer:['研发甲','研发乙'],q:'',experiment:[]});
+  assert.deepEqual(globalThis.filtered().map(r=>r.id).sort(),[801,802]);
+  for(const layout of ['list','board','gantt']){
+    view.layout=layout;draw();
+    assert.equal($('#poolcount').textContent,2);
+    assert.ok($('#active-filters').innerHTML.includes('data-filter-value="开发中"'));
+    assert.ok($('#active-filters').innerHTML.includes('data-filter-value="实验中"'));
+  }
+  view.engineer=['研发丙'];assert.deepEqual(globalThis.filtered().map(r=>r.id),[801]);
+  workspaceState.access.assignmentPeople=previousRoster;
+  rows=filterRows;Object.assign(view,filterBaseline);
   const edited={...rows[0],state:'已结束'};
   assert.ok(await save(rows.map(row=>row.id===edited.id?edited:row)));
   const again=await workspaceRequest();assert.equal(again.records.demands.find(r=>r.id===edited.id).state,'已结束');
@@ -130,7 +151,7 @@ await vm.runInContext(`(async()=>{
   view.nav='需求空间';render();
   assert.ok($('#results').innerHTML.includes('data-resize-column="experiment"'));
   assert.ok($('#results').innerHTML.includes('data-daily-add='));
-  view.experiment='已关联实验';draw();
+  view.experiment=['已关联实验'];draw();
   assert.ok(overviewRows().every(hasLinkedExperiment));
   const source=rows.find(r=>r.dailyMeasurements?.length);
   assert.ok(source);assert.ok(poolExperimentCell(source).includes('data-experiment-link'));
@@ -160,7 +181,7 @@ await vm.runInContext(`(async()=>{
   glanceScope='已结束';renderDemandGlance();
   assert.ok(!$('#demand-glance').innerHTML.includes(esc(demos[0].title)));
   assert.ok($('#demand-glance').innerHTML.includes(esc(demos[1].title)));
-  view.experiment='已结束';assert.deepEqual(overviewRows().map(r=>r.id),[demos[1].id]);
+  view.experiment=['已结束'];assert.deepEqual(overviewRows().map(r=>r.id),[demos[1].id]);
   experimentScope='已结束';renderExperiments();assert.equal(selectedExperiment,demos[1].id);
   for(const scope of ['实验中','全部','已结束']){
     experimentScope=scope;renderExperiments();
@@ -183,7 +204,7 @@ await vm.runInContext(`(async()=>{
   const week=workPeriod('week',reportToday());
   const ending=createWorkReport(week,{records:[],demo:false},rows,'已结束');
   assert.ok(workMarkdown(ending).includes(demos[1].title));assert.ok(!workMarkdown(ending).includes(demos[0].title));
-  experimentScope='全部';glanceScope='全部';view.experiment='';
+  experimentScope='全部';glanceScope='全部';view.experiment=[];
   rows=priorRows;renderDemandGlance();
   const zero=currentExperimentReadouts({state:'已结束',collected:testDay,control:'0',treatment:'7'})[0];
   assert.ok(experimentGlanceCard(source,[zero]).includes('对照值为 0'));
@@ -211,7 +232,7 @@ await vm.runInContext(`(async()=>{
   for(const surface of surfaces){
     for(const token of ['A / B',testDay,'（C）','待出数','整段汇总'])assert.ok(surface.includes(token),token);
   }
-  view.experiment='';view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
+  view.experiment=[];view.layout='gantt';draw();assert.ok($('#results').innerHTML.includes('gscroll'));
   assert.ok(await save(rows.map((r,i)=>i<2?{...r,state:'实验中'}:r)));
   view.nav='实验数据';render();const directory=$('#experiments').innerHTML;
   assert.ok(directory.includes('aria-labelledby="exp-directory-title"'));

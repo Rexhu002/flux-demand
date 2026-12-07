@@ -1,7 +1,7 @@
 'use strict';
 
 const feedbackStates=['待跟进','跟进中','已处理'];
-const feedbackFilter={status:'未完成',owner:''};
+const feedbackFilter={status:['待跟进','跟进中'],owner:[]};
 function feedbackRecords(){return databaseRecords('feedback');}
 function feedbackDemandName(id){
   const demand=rows.find(r=>r.id===id);
@@ -31,16 +31,21 @@ function feedbackCard(f){
 function renderFeedback(){
   const items=feedbackRecords();
   const owners=[...new Set(items.map(f=>f.owner).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
-  if(!owners.includes(feedbackFilter.owner))feedbackFilter.owner='';
-  const filtered=items.filter(f=>(!feedbackFilter.owner||f.owner===feedbackFilter.owner)&&
-    (feedbackFilter.status==='全部'||(feedbackFilter.status==='未完成'?f.status!=='已处理':f.status===feedbackFilter.status)))
-    .sort((a,b)=>Number(a.status==='已处理')-Number(b.status==='已处理')||(a.dueDate||'9999').localeCompare(b.dueDate||'9999')||b.updatedAt.localeCompare(a.updatedAt));
+  feedbackFilter.owner=feedbackFilter.owner.filter(id=>owners.includes(id));
   $('#feedback-space').innerHTML='<div class="feedback-heading"><h2>会议反馈</h2>'+feedbackCreateButton()+'</div>'+
     (typeof workspaceState.access?.publicReadOnly==='boolean'?'<p>公开体验库对访客可见，请仅填写示例内容。</p>':'')+
-    '<div class="feedback-filters"><label>状态 <select data-feedback-filter="status">'+['未完成',...feedbackStates,'全部'].map(s=>feedbackOption(s,s,feedbackFilter.status)).join('')+'</select></label>'+
-    '<label>负责人 <select data-feedback-filter="owner">'+feedbackOption('','全部负责人',feedbackFilter.owner)+owners.map(s=>feedbackOption(s,s,feedbackFilter.owner)).join('')+'</select></label><span>'+filtered.length+' 条反馈</span></div>'+
-    (filtered.length?filtered.map(feedbackCard).join(''):'<p class="feedback-empty">'+(items.length?'当前筛选下没有反馈。':'还没有会议反馈。散会后点「记反馈」，先记下要跟进的事。')+'</p>');
+    '<div class="feedback-filters">'+multiPicker('feedback-status','状态',feedbackStates,feedbackFilter.status)+
+    multiPicker('feedback-owner','负责人',owners.map(id=>[id,assignmentDisplay(id)]),feedbackFilter.owner)+'<span id="feedback-count"></span></div><div id="feedback-results"></div>';
+  drawFeedbackResults();
 }
+function drawFeedbackResults(){
+  const items=feedbackRecords();
+  const filtered=items.filter(f=>anySelected(feedbackFilter.owner,[f.owner])&&anySelected(feedbackFilter.status,[f.status]))
+    .sort((a,b)=>Number(a.status==='已处理')-Number(b.status==='已处理')||(a.dueDate||'9999').localeCompare(b.dueDate||'9999')||b.updatedAt.localeCompare(a.updatedAt));
+  $('#feedback-count').textContent=filtered.length+' 条反馈';
+  $('#feedback-results').innerHTML=filtered.length?filtered.map(feedbackCard).join(''):'<p class="feedback-empty">'+(items.length?'当前筛选下没有反馈。':'还没有会议反馈。散会后点「记反馈」，先记下要跟进的事。')+'</p>';
+}
+
 function feedbackForm(item,demandId=null,back=null){
   const readonly=Boolean(workspaceState.access?.publicReadOnly);
   const id=item?.id||activityUuid(),link=item?.demandId??demandId;
@@ -58,10 +63,6 @@ function feedbackForm(item,demandId=null,back=null){
     (readonly?'':'<button class="primary" type="submit">'+(item?'保存跟进':'保存反馈')+'</button>')+'</div></form>');
   if(!readonly)dialog.querySelector(item?'[name="note"]':'[name="text"]').focus();
 }
-document.addEventListener('change',e=>{
-  const key=e.target.dataset?.feedbackFilter;
-  if(key==='status'||key==='owner'){feedbackFilter[key]=e.target.value;renderFeedback();$('#feedback-space [data-feedback-filter="'+key+'"]').focus();}
-});
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-feedback-new],[data-feedback-id],[data-feedback-demand]');
   if(!b)return;
@@ -100,8 +101,8 @@ document.addEventListener('submit',async e=>{
   try{
     await writeCollections({feedback:old?items.map(f=>f.id===id?entry:f):[...items,entry]});
   }catch(ex){error.textContent=ex.message;submit.disabled=false;return;}
-  if(!old||status!==old.status)feedbackFilter.status=status==='已处理'?'已处理':'未完成';
-  if(feedbackFilter.owner&&feedbackFilter.owner!==entry.owner)feedbackFilter.owner='';
+  if(!anySelected(feedbackFilter.status,[status]))feedbackFilter.status=[status];
+  if(!anySelected(feedbackFilter.owner,[entry.owner]))feedbackFilter.owner=[];
   const back=Number(form.dataset.back);
   if(document.querySelector('#feedback-form')===form){
     dialog.close();render();if(back)details(back);

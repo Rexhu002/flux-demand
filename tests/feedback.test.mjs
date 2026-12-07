@@ -41,6 +41,8 @@ test('the meeting form links a demand, records follow-up history and keeps text 
     openDialog:html=>{panel.form=html;},activityTime:String,dhead:()=>'',activityUuid:()=>form.dataset.feedbackKey,
     reportToday:()=>'2026-12-01',esc:v=>String(v??''),$:()=>panel,render(){},toast(){},details(){}};
   runInNewContext(readFileSync(new URL('../dist/workflow.js',import.meta.url),'utf8'),context);
+  context.window={addEventListener(){}};context.icon=()=>'';
+  runInNewContext(readFileSync(new URL('../dist/pool-filters.js',import.meta.url),'utf8'),context);
   runInNewContext(readFileSync(new URL('../dist/feedback.js',import.meta.url),'utf8'),context);
   context.feedbackForm(null,17,17);
   assert.match(panel.form,/value="17" selected/);

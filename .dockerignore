@@ -40,6 +40,7 @@
 !dist/demand-timeline.js
 !dist/monitor-diagnostics.js
 !dist/pool-widths.js
+!dist/pool-filters.js
 !dist/pool.js
 !dist/reports.js
 !dist/revenue.js
