@@ -128,10 +128,7 @@ function previewTimeline(g) {
 
 const nodeLabels=Object.fromEntries(Object.entries(ganttStages).map(([kind,stage])=>[kind,stage.label]));
 function timelineIssue(row,patch){
-  for(const {label,fields:[start,end]} of Object.values(ganttStages)){
-    if(end&&(start in patch||end in patch)&&(patch[end]||row[end])<(patch[start]||row[start]))return label+'的结束日期不能早于开始日期。';
-  }
-  return validateWorkflow({...row,...patch});
+  return validateWorkflow({...row,...patch},row.sidStart,patch);
 }
 function newNodePatch(track,date){
   return Object.fromEntries(timelineFields[track].map(key=>[key,date]));

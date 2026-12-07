@@ -87,3 +87,20 @@ assert.match(html,/data-person-field="engineers" data-person-row="5"[^>]*>研发
 
 context.workspaceState.access.assignmentPeople=[];
 assert.match(render(),/data-person-field="owner" data-person-row="5"[^>]*>待重新分配<\/button>/);
+
+context.window={addEventListener(){}};
+vm.runInContext(read('drag.js'),context);
+for(const [track,{fields}] of Object.entries(vm.runInContext('ganttStages',context))){
+  for(const key of fields){
+    const row=Object.fromEntries(fields.map(field=>[field,field===key?'2026-11-29':'']));
+    const patch=context.shiftTimeline(row,track,'move',2);
+    assert.deepEqual({...patch},{[key]:'2026-12-01'});
+    assert.equal(context.timelineIssue(row,patch),'');
+  }
+}
+const demo={expStart:'2026-11-29',expEnd:'',collected:'2026-12-05',sidStart:'2026-11-28'};
+assert.match(context.timelineIssue(demo,{expStart:'2026-11-27'}),/SID/);
+assert.match(context.timelineIssue(demo,{expStart:'2026-12-06'}),/回收/);
+assert.match(context.timelineIssue(demo,{expEnd:'2026-11-28'}),/结束日期/);
+assert.equal(context.timelineIssue({...demo,expEnd:'2026-11-27'},{planStart:'2026-11-25'}),'');
+console.log('PASS dragging partial date ranges across months and validating the affected stage');

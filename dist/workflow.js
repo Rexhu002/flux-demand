@@ -207,12 +207,16 @@ function readWorkflow(fd){
     engineers:selectedPeople(fd,'engineers')};
 }
 
-function validateWorkflow(obj,sidStart=obj.sidStart) {
-  if(sidStart && ['launchDate','expStart','expEnd','collected'].some(k=>obj[k] && obj[k]<sidStart)) return '当前段的实验与回收日期不能早于 SID 生效日 '+sidStart+'。';
-  for (const [start,end,label] of [['planStart','planEnd','研发排期'],['expStart','expEnd','实验观察期']]) {
-    if (obj[start] && obj[end] && obj[end]<obj[start]) return label+'的结束日期不能早于开始日期。';
+function validateWorkflow(obj,sidStart=obj.sidStart,changed=obj) {
+  const touches=key=>Object.hasOwn(changed,key);
+  if(sidStart && ['launchDate','expStart','expEnd','collected'].some(k=>(touches(k)||touches('sidStart'))&&obj[k]&&obj[k]<sidStart))
+    return '当前段的实验与回收日期不能早于 SID 生效日 '+sidStart+'。';
+  for(const {label,fields:[start,end]} of Object.values(ganttStages)){
+    if(end&&(touches(start)||touches(end))&&obj[start]&&obj[end]&&obj[end]<obj[start])
+      return label+'的结束日期不能早于开始日期。';
   }
-  if (obj.collected && obj.expStart && obj.collected<obj.expStart) return '回收日期不能早于实验观察开始日期。';
+  if((touches('collected')||touches('expStart'))&&obj.collected&&obj.expStart&&obj.collected<obj.expStart)
+    return '回收日期不能早于实验观察开始日期。';
   return '';
 }
 
