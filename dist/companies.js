@@ -61,10 +61,10 @@ function renderCompanyPage(force=false){
   const host=$('#company-space');
   const requested=companySectionForHash(window.location?.hash)||settingsSection;
   const canSeeUsage=activityAllowed('summary')||demoMode;
-  const canCheckUpdates=workspaceState?.access?.manageMembers===true&&!demoMode;
+  const canCheckUpdates=workspaceState?.access?.managementRole===FlowTeam.superRole&&!demoMode;
   const target=requested==='updates'&&!canCheckUpdates?'rules':requested==='usage'&&!canSeeUsage?'rules':requested;
   const existing=host.querySelector?.('#company-settings');
-  if(!force && existing?.dataset?.company===companyId){
+  if(!force && existing?.dataset?.company===companyId && existing.dataset.updates===String(canCheckUpdates)){
     if(target!==settingsSection)selectSettingsSection(existing,target);
     return;
   }
@@ -86,7 +86,7 @@ function renderCompanyPage(force=false){
   const agentFields='<p class="agent-effective"><strong>实验跟进</strong> '+esc(activeAgent)+' · '+(record.version?'版本 '+record.version:'初始配置')+'</p>'+settingsRow('公司 Agent 接口','agent_path',input('agent_path','placeholder="/agents/experiment-followup" class="settings-code"'),'填写本站代理的 POST 路径。留空时使用'+(demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的适配器':'内置分析规则')+'。')+
     '<div class="settings-links"><button type="button" class="outline" data-company-prompt>复制给个人 AI</button><button type="button" class="outline" data-company-export>导出公司说明</button>'+
     (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制前可预览公司说明、实验数据和 SID，并选择统计日期范围。</p>'+(canUseWorkAssistant()?'<div class="settings-assistant"><div><strong>工作助理模型</strong><p class="settings-help">管理员连接公司 One API 后，可在工作助理选择模型，生成待办摘要。</p></div><button type="button" class="outline" data-nav="工作助理">打开工作助理</button></div>':'');
-  host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
+  host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-updates="'+canCheckUpdates+'" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
     '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('data',dataFields)+panel('agent',agentFields)+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
     '<footer class="settings-actions" '+(['access','usage','updates'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
   if(canCheckUpdates)loadDeployment(host.querySelector('#settings-updates'));

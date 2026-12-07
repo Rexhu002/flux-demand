@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import {openDatabase} from '../server/sqlite.mjs';
 import {workbenchApi} from '../server/member-access.mjs';
 
-test('deployment reports are management-only, baseline-specific, and a rejected import keeps the last result',async t=>{
+test('deployment reports are super-admin-only, baseline-specific, and a rejected import keeps the last result',async t=>{
   const db=openDatabase(':memory:');t.after(()=>db.close());
   const base='1'.repeat(40),head='2'.repeat(40);
   const owner={issuer:'sites',subject:'owner',owner:true},reader={issuer:'sites',subject:'reader'};
+  const admin={issuer:'sites',subject:'admin'},delegated={issuer:'sites',subject:'super'};
+  const cfg=globalThis.FlowTeam.defaults();
+  cfg.members=[{...admin,roleId:globalThis.FlowTeam.adminRole},{...delegated,roleId:globalThis.FlowTeam.superRole}];
+  await db.batch([db.prepare('INSERT INTO company_access_configs VALUES(?,?,?,?)').bind('default',1,'test',JSON.stringify(cfg))]);
   const call=(actor,body,baseline=base,headers={})=>workbenchApi(new Request('https://desk.test/api/deployment',body?{
     method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}:{}),db,{},'',actor,baseline);
   assert.equal((await call(null)).status,401);
@@ -14,6 +18,10 @@ test('deployment reports are management-only, baseline-specific, and a rejected 
   assert.deepEqual(await (await call(owner)).json(),{baseline:base,last:null});
   const report={baseline:base,upstream:head,behindBy:1,commits:['2222222 更新排期'],commitsComplete:true,changedFiles:['dist/app.js'],filesComplete:true,patchOverlap:['dist/app.js']};
   const body={source:'agent',report};
+  assert.equal((await call(admin)).status,403);
+  assert.equal((await call(admin,body)).status,403);
+  assert.equal((await call(delegated)).status,200);
+  assert.equal((await call(delegated,body)).status,200);
   assert.equal((await call(reader,body)).status,403);
   assert.equal((await call(owner,body,base,{'Sec-Fetch-Site':'cross-site'})).status,403);
   const saved=await (await call(owner,body)).json();

@@ -119,3 +119,15 @@ test('switching roles and scopes recomputes actual permissions locally and prese
   assert.equal(page.eval('JSON.stringify([workspaceState,companyProfile,companies])'),initial);
   assert.notEqual(page.element('#company-settings').dataset.dirty,'true');
 });
+
+test('update deep links and the version badge load only for company super admins',async t=>{
+  const page=await openPreview('/#company/updates',t);
+  page.eval("workspaceState.access={manageMembers:true,managementRole:FlowTeam.adminRole};renderCompanyPage(true)");
+  assert.equal(page.eval('settingsSection'),'rules');
+  assert.doesNotMatch(page.element('#company-space').innerHTML,/data-settings-section="updates"|id="settings-updates"/);
+  assert.ok(!page.requests.some(([,url])=>url==='/api/deployment'));
+  page.eval("workspaceState.access.managementRole=FlowTeam.superRole;renderCompanyPage(true)");
+  assert.equal(page.eval('settingsSection'),'updates');
+  assert.match(page.element('#company-space').innerHTML,/data-settings-section="updates"/);
+  assert.ok(page.requests.some(([,url])=>url==='/api/deployment'));
+});

@@ -104,7 +104,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
     const manager={...verified,managementRole,workAssistant,entitlement};
     if(url.pathname==='/api/deployment'){
-      if(!managementRole)refuse();
+      if(managementRole!==team.superRole)refuse();
       return await deploymentApi(request,db,companyId,deployedBaseline);
     }
     if(url.pathname==='/api/account'){

@@ -8,8 +8,8 @@
   };
   const superRole='system:super',adminRole='system:admin';
   const systemRoles=[
-    {id:superRole,name:'超级管理员',description:'管理本公司全部业务、成员授权和工作助理。',permissions:[]},
-    {id:adminRole,name:'管理员',description:'管理本公司业务、配置和成员授权。工作助理和超级管理员授权仅对超级管理员开放。',permissions:[]}
+    {id:superRole,name:'超级管理员',description:'管理本公司全部业务、成员授权、工作助理和版本更新。',permissions:[]},
+    {id:adminRole,name:'管理员',description:'管理本公司业务、配置和成员授权。工作助理、版本更新和超级管理员授权仅对超级管理员开放。',permissions:[]}
   ];
   const isSystem=id=>id===superRole||id===adminRole;
   const normalize=config=>({...config,roles:[...config.roles.filter(r=>!isSystem(r.id)),...systemRoles]});
