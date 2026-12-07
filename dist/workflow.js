@@ -363,19 +363,8 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const ticks=calendar.map(({date,kind,label,weekday},i)=>{
     const marker={holiday:'休',makeup:'班'}[kind]||weekday;
     const hint=(date===today?'今天 · ':'')+date+' 星期'+weekday+' · '+label;
-    return '<span class="gday '+kind+(date===today?' gtoday':'')+'"'+(date===today?' aria-current="date"':'')+' title="'+esc(hint)+'" aria-label="'+esc(hint)+'">'+(date===today?'<strong class="gtoday-badge" aria-hidden="true">今天</strong>':'')+'<b>' +(i+1)+'</b><small>'+marker+'</small></span>';
+    return '<span class="gday '+kind+(date===today?' gtoday':'')+'"'+(date===today?' aria-current="date"':'')+' title="'+esc(hint)+'" aria-label="'+esc(hint)+'"><b'+(date===today?' class="gdate-current"':'')+'>'+(i+1)+'</b><small>'+marker+'</small></span>';
   }).join('');
-  const weeks=[];
-  for(const day of calendar){
-    if(!weeks.length||day.weekday==='一')weeks.push([]);
-    weeks.at(-1).push(day);
-  }
-  const weekBands=weeks.map(week=>{
-    const from=week[0].date.slice(5).replace('-','/'),to=week.at(-1).date.slice(5).replace('-','/');
-    const range=week.length===1?from:from+' – '+to;
-    return '<span style="grid-column:span '+week.length+'" title="'+range+'">'+(week.length>=3?range:'')+'</span>';
-  }).join('');
-  const axisHead='<div class="gaxis-head"><div class="gweeks" aria-hidden="true">'+weekBands+'</div><div class="gticks">'+ticks+'</div></div>';
   const shading=calendar.map(({kind},i)=>'var(--cal-'+kind+') '+(i/days*100)+'% '+((i+1)/days*100)+'%').join(',');
   const sources=chinaHolidaySources[year];
   const workdays=calendar.filter(d=>d.kind==='workday'||d.kind==='makeup').length;
@@ -384,25 +373,22 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const gridOpen='<div class="gantt"'+(current?' data-has-today':'')+' style="'+todayStyle+'--days:'+days+
     ';--calendar-shading:linear-gradient(to right,'+shading+')">';
   const todayKey=current?'<span class="calendar-today">今天 '+today.slice(5).replace('-','/')+' 周'+current.weekday+' · '+current.label+'</span>':'';
-  const guidance=readOnly?'':'<p>拖动图例到日期格添加排期；拖动色条平移，拖动两端调整起止。点击色条查看或删除排期。拖动需求名前的 ⠿ 调整顺序，或把未排期需求拖到日期上安排研发。</p>';
-  const calendarKey='<details class="gcalendar-info"><summary><span class="gcal-meta">'+todayKey+
-    (sources?'<span>本月 '+workdays+' 个工作日</span>':'')+'</span><span class="gcal-toggle">'+(readOnly?'日历说明':'日历与操作说明')+'</span></summary>'+
-    '<div class="calendar-key" aria-label="中国大陆工作日历"><span>中国大陆工作日历</span><span class="weekend">周末</span><span class="holiday">休 · 放假</span><span class="makeup">班 · 调休上班</span>'+
-    (sources?sources.map((url,i)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">安排通知'+(sources.length>1?' '+(i+1):'')+'</a>').join(''):'<span>该年度仅按星期显示</span>')+
-    '</div>'+guidance+'</details>';
+  const calendarKey='<div class="calendar-key" aria-label="中国大陆工作日历"><span>中国大陆工作日历</span>'+todayKey+'<span class="weekend">周末</span><span class="holiday">休 · 放假</span><span class="makeup">班 · 调休上班</span>'+
+    (sources?'<span>本月 '+workdays+' 个工作日</span>'+sources.map((url,i)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">安排通知'+(sources.length>1?' '+(i+1):'')+'</a>').join(''):'<span>该年度未收录官方安排，仅按星期显示</span>')+'</div>';
   if(readOnly){
     const monthLink=(offset,label)=>'<a class="outline" href="#demands/gantt/'+localDate(new Date(year,month-1+offset,1)).slice(0,7)+'">'+label+'</a>';
     const backlog=noSchedule.length?'<details><summary>未排期需求 · '+noSchedule.length+'</summary>'+noSchedule.map(r=>'<p><a href="#demands/'+r.id+'">'+esc(r.title)+'</a></p>').join('')+'</details>':'';
     return '<div class="gtools"><div class="gmonths">'+monthLink(-1,'上个月')+'<strong>'+monthKey+'</strong>'+monthLink(1,'下个月')+'<a class="outline" href="#demands/gantt">本月</a></div></div>'+
-      calendarKey+'<section class="gscroll member-gscroll">'+gridOpen+'<div class="grow ghead"><b>需求名称</b>'+axisHead+'</div>'+visible.map(row).join('')+'</div></section>'+(!visible.length?'<p class="gempty">本月没有需求排期。</p>':'')+backlog;
+      calendarKey+'<section class="gscroll member-gscroll">'+gridOpen+'<div class="grow ghead"><b>需求名称</b><div class="gticks">'+ticks+
+      '</div></div>'+visible.map(row).join('')+'</div></section>'+(!visible.length?'<p class="gempty">本月没有需求排期。</p>':'')+backlog;
   }
   const legend=Object.entries(ganttStages).map(([kind,stage])=>'<button type="button" class="glegend-source" data-legend-node="'+kind+'" style="'+ganttColors(kind)+'" title="拖到需求行的日期，或点击选择需求">'+stage.label+'</button>').join('');
-  const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><label class="gmonth-field"><span aria-hidden="true">'+icon('calendar')+year+' 年 '+month+' 月</span><input type="month" id="gmonth" aria-label="显示月份" value="'+monthKey+'"></label><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
+  const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="显示月份" value="'+monthKey+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
   const backlog = noSchedule.length ? '<details class="unscheduled"'+(ganttBacklogOpen?' open':'')+'><summary><span>未排期需求 <small>'+noSchedule.length+' 条</small></span><span class="backlog-action"><span class="when-closed">展开</span><span class="when-open">收起</span>'+icon('right')+'</span></summary><div>'+
     noSchedule.map(r=>'<div class="gbacklog-item" data-rank-target="'+r.id+'">'+rankHandle(r)+'<button class="backlog-card" data-id="'+r.id+'" title="'+esc(r.title)+' · 拖到时间轴排期，点击查看详情"><span class="backlog-grip" aria-hidden="true">⠿</span><span>'+esc(r.title)+'</span></button><div class="gbacklog-people"><span>负责人 '+demandPersonCell(r,'owner')+'</span><span>研发 '+demandPersonCell(r,'engineers')+'</span></div><div class="gnode-tools">'+nodeButtons(r)+'</div></div>').join('')+'</div></details>' : '';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
-  return heading+calendarKey+backlog+
-    '<section class="gscroll">'+gridOpen+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b>'+axisHead+'</div>'+dropLane+visible.map(row).join('')+'</div></section>'+
+  return heading+calendarKey+backlog+'<p class="drag-help">'+(noSchedule.length?'把未排期需求拖到日期上可创建一天的研发排期。':'')+'按绝对优先级排列。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。排期不会自动更改当前状态。拖色条中间平移，拖两端调整周期。点击色条或单日节点可查看并删除这段排期。</p>'+
+    '<section class="gscroll">'+gridOpen+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+dropLane+visible.map(row).join('')+'</div></section>'+
     (!visible.length?'<p class="gempty">本月没有需求排期。</p>':'')+
     '<div class="gsummary">本月 '+visible.length+' 条 · 其他月份 '+(scheduled.length-visible.length)+' 条 · 未排期 '+noSchedule.length+' 条</div>';
 }
