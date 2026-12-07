@@ -292,9 +292,10 @@ function poolTable(data) {
   const body = data.map(r=>{
     const colors = catColors[cats.indexOf(r.cat)];
     const title='<button type="button" class="cell-value title-value" data-id="'+r.id+'">'+esc(r.title)+'</button>';
+    const rename=workspaceState?.access?.publicReadOnly?'':'<button type="button" data-field="title" class="rename-demand" title="编辑需求名称" aria-label="编辑需求名称：'+esc(r.title)+'">'+icon('pencil')+'</button>';
     const category = selectCell(r,'cat',cats,esc(r.cat));
-    const name = '<div class="requestname"><button class="tile" data-id="'+r.id+'" aria-label="打开需求详情" style="'+tint(colors)+'">'+icon(colors[2])+'</button><div>'+title+
-      '<div class="meta"><span class="editable"><button type="button" data-field="title" class="cell-value rename-demand" aria-label="编辑需求名称">改名</button></span><button data-id="'+r.id+'" class="code req-code">AD-'+r.id+'</button>'+(r.visibility==='private'?'<small class="privacy-mark">仅自己可见</small>':'')+'<i></i>'+category+'</div></div></div>';
+    const name = '<div class="requestname"><button class="tile" data-id="'+r.id+'" aria-label="打开需求详情" style="'+tint(colors)+'">'+icon(colors[2])+'</button><div><span class="editable pool-title-line">'+title+rename+'</span>'+
+      '<div class="meta"><button data-id="'+r.id+'" class="code req-code">AD-'+r.id+'</button>'+(r.visibility==='private'?'<small class="privacy-mark">仅自己可见</small>':'')+'<i></i>'+category+'</div></div></div>';
     const priority = selectCell(r,'priority',prs,pill(r.priority,prs,prColors,true));
     const rank = r.archived ? '—' : cellButton(r,'rank','<span class="rank-number">#'+r.rank+'</span>');
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));
@@ -414,7 +415,7 @@ document.addEventListener('input',event=>{
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape' && event.target.closest('.cell-form')) {
     const host=activeCell?.host;
-    closeCell();host?.querySelector('button')?.focus();
+    closeCell();host?.querySelector('[data-field]')?.focus();
   }
 });
 document.addEventListener('change',event=>{

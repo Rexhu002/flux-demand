@@ -392,7 +392,14 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .demand-outcomes{margin:12px 0 0;padding:0;list-style:none}.demand-outcomes li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;padding:6px 0;border-top:1px solid var(--line)}
 
 .demand-outcomes li small{flex-basis:100%;color:var(--muted)}.sid-error{color:#9a321c}.arm-entry [aria-invalid=true]{outline:2px solid #a6442a}
-.requestname .rename-demand{width:auto;font-size:12px}
+.requestname .pool-title-line{display:inline-flex;align-items:center;gap:2px;max-width:100%;vertical-align:middle}
+.pool-title-line .title-value{min-width:0;white-space:nowrap}
+.pool-title-line .rename-demand{display:inline-grid;place-items:center;flex:none;width:26px;height:26px;padding:4px;border-radius:4px;color:var(--muted)}
+.rename-demand svg{width:15px;height:15px}
+.pool-title-line .rename-demand:is(:hover,:focus-visible){background:#eef2e9;color:var(--forest)}
+.pool-title-line:has(.cell-form){display:flex}
+.pool-title-line .cell-form{min-width:0;max-width:100%}
+@media(pointer:coarse){.pool-title-line .rename-demand{width:32px;height:32px}}
 @media(max-width:600px){
  .arm-overview.tablewrap{overflow:visible}
  .arm-overview.tablewrap table{display:block;width:100%;min-width:0}
