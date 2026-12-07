@@ -330,6 +330,7 @@ document.addEventListener('change',e=>{
     return;
   }
   if(select.dataset.origin==='demand'){
+    experimentPoolReturn=view.nav==='需求空间'?row.id:null;
     dialog.close();view.nav='实验数据';selectedExperiment=row.id;experimentScope=scopeForExperimentTarget(row,experimentScope);
   }
   viewingSegment={id:row.id,number:Number(type)};setExperimentRoute(row.id,Number(type));

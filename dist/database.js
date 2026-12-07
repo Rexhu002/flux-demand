@@ -312,7 +312,7 @@ async function startWorkspace(){
       for(const c of savedCollections)workspaceState.records[c]=(c!=='assistantItems'||canUseWorkAssistant())&&Array.isArray(saved[c])?saved[c]:[];
       const notice=document.querySelector('#demo-notice');
       notice.hidden=false;
-      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 报告历史、看板配置'+(canUseWorkAssistant()?'、助理提醒':'')+'和会议反馈保存在此浏览器，业务数据刷新后重置</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
+      notice.innerHTML='<details class="demo-context"><summary>模拟 Hive + Agent</summary><div><span>分区 '+esc(hiveFixture.asOf)+' · 报告历史、Hive 数据集定义、看板配置'+(canUseWorkAssistant()?'、助理提醒':'')+'和会议反馈保存在此浏览器，业务数据刷新后重置</span> <button class="outline" data-hive-partition>查看模拟分区</button> <a href="/">退出演练</a></div></details>';
       document.querySelector('main footer').textContent='模拟数据 · 刷新可恢复初始分区';
     }
     if(browserReportStorage())restoreBrowserReportSnapshots();
@@ -331,11 +331,11 @@ async function startWorkspace(){
 async function exportDatabase(){
   const state=browserReportStorage()?workspaceState:await workspaceRequest();
   if(state.access?.restricted)throw Error('账号权限已更新，请刷新后重试');
-  const backup={schemaVersion:1,records:state.records};
+  const backup={schemaVersion:1,records:state.records,hiveDatasets:await exportHiveDefinitions()};
   const url=URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='流策工作台-'+reportToday()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-async function mergeBackup(records){
+async function mergeBackup(records,restoreCatalog){
   if(Array.isArray(records?.reportHistory)&&['work','reporting'].includes(workspaceState.projection)){
     const current=await workspaceRequest();
     if(current.access?.restricted||current.revision!==workspaceState.revision)throw Error('工作区已更新，请刷新后重新导入');
@@ -357,11 +357,12 @@ async function mergeBackup(records){
     }
     merged[c]=[...seen.values()];
   }
+  if(restoreCatalog)await restoreCatalog();
   await writeCollections(merged,{restore:true});
   updateRowsFromDatabase();render();toast('导入完成');
 }
 function databaseControls(){
-  return '<section class="pool db-tools"><h2>业务数据导入与导出</h2><p>JSON 仅包含当前公司内你可见的需求、会议反馈、实验分段与历史、经营日报、自定义工具、报告历史、看板配置'+(canUseWorkAssistant()?'和助理提醒':'')+'。导入时检查重复记录；私密需求导入新库后归导入账号。</p><details class="settings-notes"><summary>整库备份与恢复</summary><p>成员授权、公司配置和操作记录需要整库备份。自托管部署可用 SQLite 在线备份；托管部署需通过平台备份 D1。恢复时先在独立数据库核对成员、私密归属和审计记录。</p></details><div>'+
+  return '<section class="pool db-tools"><h2>业务数据导入与导出</h2><p>JSON 仅包含当前公司内你可见的需求、会议反馈、实验分段与历史、经营日报、自定义工具、报告历史、Hive 数据集定义、看板配置'+(canUseWorkAssistant()?'和助理提醒':'')+'。导入时检查重复记录；私密需求导入新库后归导入账号。</p><details class="settings-notes"><summary>整库备份与恢复</summary><p>成员授权、公司配置和操作记录需要整库备份。自托管部署可用 SQLite 在线备份；托管部署需通过平台备份 D1。恢复时先在独立数据库核对成员、私密归属和审计记录。</p></details><div>'+
     '<span role="status" data-restore-progress></span><button class="outline" id="db-export">导出当前可见业务数据</button><label class="outline">导入业务数据<input id="db-file" type="file" accept=".json,application/json"></label>'+
     (hasLegacyData()?'<button class="outline" data-migrate>导入此浏览器旧数据</button>':'')+
     '<a href="/download/flowdesk.tar.gz" download class="outline">下载公司部署包</a></div></section>';
@@ -379,6 +380,8 @@ document.addEventListener('change',async e=>{
   try{
     const data=JSON.parse(await e.target.files[0].text());
     if(data.schemaVersion!==1)throw new Error('不支持该备份版本。');
+    if(data.hiveDatasets!==undefined&&!Array.isArray(data.hiveDatasets))throw Error('Hive 备份格式无效');
+    if(data.hiveDatasets?.length){openHiveImport(data.hiveDatasets,data.records);return;}
     await mergeBackup(data.records);
   }catch(error){const status=document.querySelector('[data-restore-progress]');if(status)status.textContent=error.message;alert(error.message);}finally{e.target.value='';}
 });

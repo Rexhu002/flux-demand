@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../dist/hive-board.js',import.meta.url),'utf8');
+const source=['hive-fields','hive-board'].map(file=>readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8')).join('\n');
 test('demo table wizard reads fields, registers selected dimensions and measures, and restores the company catalog',async()=>{
   const events={},storage=new Map(),schemaButton={disabled:false};
   const selects=[{dataset:{hiveColumn:'placement'},value:'dim'},{dataset:{hiveColumn:'spend'},value:'avg'}];

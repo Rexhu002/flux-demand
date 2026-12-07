@@ -451,6 +451,15 @@ await vm.runInContext(`(async()=>{
   assert.equal(canPlaceBoardField('state','dimension'),false);
   const observations=boardDatasetRecords('experiments',demos,reportToday());
   assert.ok(observations.length>1);
+  assert.deepEqual(dataBoard.metrics,['controlCost','treatmentCost','spendDiff','completeDays']);
+  {
+  const sample=observations.filter(r=>r.group===observations[0].group);
+  const grouped=workspaceBoardGroups(sample,{dataset:'experiments',dimensions:['pair'],filters:[]},{start:'2000-01-01',end:reportToday()})[0];
+  const costs=periodMetrics(sample[0].group,sample.map(r=>r.day)).metrics.cost;
+  assert.equal(grouped.values.completeDays,sample.length);
+  assert.deepEqual([grouped.values.controlCost,grouped.values.treatmentCost,grouped.values.spendDiff],[costs.control,costs.treatment,costs.change]);
+  }
+
   const groupedObs=workspaceBoardGroups(observations,{dimensions:['demand'],filters:[]},{start:'2000-01-01',end:reportToday()});
   assert.equal(groupedObs[0].values.demandCount,1);assert.equal(groupedObs[0].values.spendDiff,null);
   activateSavedBoard(demandView);assert.equal(dataBoard.dataset,'demands');assert.equal(dataBoard.criteria.state,match.state);

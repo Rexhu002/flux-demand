@@ -159,7 +159,7 @@ function renderDataBoard(){
   const {library,config,query}=explorerMarkup(records,endOfData);
   const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
   const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开配置':'专注看图')+'</button>';
-  const hiveAction=hiveAvailable()?'<button type="button" class="outline" data-add-hive>添加 Hive 表</button>':'';
+  const hiveAction=hiveAvailable()?'<button type="button" class="outline" data-add-hive>添加 Hive 表</button>'+(boardDatasets[dataBoard.dataset]?.hive?'<button type="button" class="outline" data-edit-hive>编辑数据集</button>':''):'';
   const result=sourceData.loading?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':sourceData.error?
     '<p class="pool as-empty" role="alert">'+esc(sourceData.error)+' <button type="button" class="outline" data-hive-retry>重试</button></p>':boardMarkup(renderedBoardRows,coverage);
   const selector=boardSelect('board-dataset','数据集',Object.fromEntries(Object.entries(boardDatasets).map(([k,v])=>[k,v.name])),q.dataset);
@@ -187,11 +187,18 @@ document.addEventListener('input',e=>{
   explorerUi.search=e.target.value;
   document.querySelectorAll('.explore-field').forEach(row=>{row.hidden=!row.dataset.searchName.includes(explorerUi.search.trim().toLowerCase());});
 });
-function selectBoardDataset(dataset){
-  if(!Object.hasOwn(boardDatasets,dataset)||dataset===dataBoard.dataset)return;
+function experimentBoardPreset(){
+  return {dimensions:['demand','stage','pair','placement'],metrics:['controlCost','treatmentCost','spendDiff','completeDays'],display:'table',rankMetric:'spendDiff'};
+}
+document.addEventListener('click',event=>{
+  if(!event.target.closest('[data-expand-sid]'))return;
+  editBoard(experimentBoardPreset());runBoardQuery();renderDataBoard();
+});
+function selectBoardDataset(dataset,refresh=false){
+  if(!Object.hasOwn(boardDatasets,dataset)||dataset===dataBoard.dataset&&!refresh)return;
   const metric=boardDatasets[dataset].metric;
   Object.assign(explorerDraft,{dataset,criteria:{},dimensions:['date'],metrics:[metric],rankMetric:metric,filters:dataset==='revenue'?['adType']:[],
-    adType:'',scene:'',tag:'',sort:'default',limit:'0',selected:null});
+    adType:'',scene:'',tag:'',sort:'default',limit:'0',selected:null,display:'auto'},dataset==='experiments'?experimentBoardPreset():{});
   boardFromMockMonitor=false;openedBoardView='';explorerUi.search='';explorerUi.message='';
   boardPast.length=0;boardFuture.length=0;
   runBoardQuery();renderDataBoard();
@@ -354,10 +361,20 @@ function activateSavedBoard(id){
   if(saved.query.dataset&&!Object.hasOwn(boardDatasets,saved.query.dataset)){
     toast(hiveCatalog?.loading?'正在读取数据集，请稍后重试':hiveCatalog?.error||'当前空间找不到这个数据集');return;
   }
+  let query=saved.query;
+  const spec=boardDatasets[query.dataset];
+  if(spec?.hive){
+    const dimensions=query.dimensions.filter(k=>spec.dims.includes(k)),metrics=query.metrics.filter(k=>spec.measures.includes(k)),filters=query.filters.filter(k=>spec.dims.includes(k));
+    if(dimensions.length!==query.dimensions.length||metrics.length!==query.metrics.length||filters.length!==query.filters.length){
+      if(!window.confirm('此看板使用的部分字段已被移除。使用可用字段打开并重新配置？'))return;
+      query={...query,dimensions:dimensions.length?dimensions:['date'],metrics:metrics.length?metrics:[spec.metric],filters,
+        criteria:Object.fromEntries(Object.entries(query.criteria||{}).filter(([k])=>filters.includes(k))),rankMetric:metrics.includes(query.rankMetric)?query.rankMetric:metrics[0]||spec.metric};
+    }
+  }
   boardFromMockMonitor=saved.source==='monitorSample';
   openedBoardView=saved.id;
   boardPast.length=0;boardFuture.length=0;explorerUi.search='';explorerUi.message='';
-  Object.assign(explorerDraft,boardSnapshot({...saved.query,selected:null}));runBoardQuery();
+  Object.assign(explorerDraft,boardSnapshot({...query,selected:null}));runBoardQuery();
   mobileBoardEditing=false;renderDataBoard();
   document.getElementById('board-view-'+id)?.focus({preventScroll:true});
 }

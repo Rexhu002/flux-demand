@@ -529,7 +529,7 @@ document.addEventListener('click',async e=>{
     }
     const hash=Object.keys(workspaceRoutes).find(key=>workspaceRoutes[key]===d.nav);
     if(hash&&hash!==window.location.hash)history.pushState(null,'',window.location.pathname+window.location.search+hash);
-    view.nav=d.nav;resetPoolFilters();view.page=1;document.body.classList.remove('navopen');render();
+    view.nav=d.nav;document.body.classList.remove('navopen');render();
     if(entering&&d.nav==='经营监控')recordUsage('revenue.view');
     if(entering&&d.nav==='实验数据'&&selectedExperiment)recordUsage('experiment.view',selectedExperiment);
   }else if('metric' in d){view.status=!d.metric?[]:view.status.includes(d.metric)?view.status.filter(s=>s!==d.metric):[...view.status,d.metric];view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id));if(d.track)showGanttRemoval(Number(d.id),d.track)}else if('close' in d){if(discardDemandChanges()&&!returnToDemand())dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});

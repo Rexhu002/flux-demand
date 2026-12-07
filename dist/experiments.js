@@ -334,7 +334,7 @@ function experimentDetail(active) {
     return experimentCorePanel(stage)+decisionTimeline(stage)+automaticPlacementTotals(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
       experimentTrendPanel(active,stage)+groupReportPanel(active,stage);
   }
-  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+manualTrackingButton(active,stage)+(!stage.closed?(globalThis.rolloutButton?.(active)||''):'')+(!stage.closed?assistantReminderButton(row)+'<button class="outline" data-experiment-settings="'+row.id+'">设置与回收决策</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
+  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+manualTrackingButton(active,stage)+(!stage.closed?(globalThis.rolloutButton?.(active)||''):'')+(!stage.closed?assistantReminderButton(row)+'<button class="outline" data-experiment-settings="'+row.id+'">设置与回收决策</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     experimentMethodControls(active,stage)+segmentControls(active,stage)+takeaway+
     '<details class="experiment-config"><summary>分组与统计设置 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</summary>'+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     '</details><section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
@@ -355,6 +355,7 @@ function experimentEntry(row,selected){
     (selected?' aria-current="true"':'')+'><b>'+esc(row.title)+'</b><small>'+esc(code)+'</small>'+
     '<span class="exp-entry-meta">'+pill(row.state,states,stateColors)+'<small>'+esc(measure)+'</small></span></button>';
 }
+let experimentPoolReturn=null;
 function focusExperimentEvidence(target,panel=document.querySelector('.experiment-takeaway')){
   if(!panel||target.run&&String(target.run)!==panel.dataset.run)return false;
   const evidence=[...panel.querySelectorAll('[data-evidence-target]')].find(node=>
@@ -465,6 +466,7 @@ document.addEventListener('click',e=>{
     if(current && current.offsetParent)current.parentElement.scrollTop=Math.max(0,current.offsetTop);
   }
   if (b.dataset.experimentLink) {
+    experimentPoolReturn=view.nav==='需求空间'?Number(b.dataset.experimentLink):null;
     dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';const target=rows.find(r=>r.id===selectedExperiment);
     experimentScope=scopeForExperimentTarget(target,experimentScope);
     viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;

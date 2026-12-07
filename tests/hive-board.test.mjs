@@ -34,3 +34,30 @@ test('company Hive table registration, scoped catalog, aggregate read and config
   assert.equal((await run({...query,end:'bad'})).status,400);
   assert.equal((await hiveBoardApi(req(query),db,{},'default')).status,503);
 });
+
+test('editing keeps legacy board field IDs and restore preserves the board across independent databases',async t=>{
+  const source=openDatabase(':memory:'),target=openDatabase(':memory:');
+  t.after(()=>{source.close();target.close();});
+  const env={FLOWDESK_HIVE_CONNECTIONS:JSON.stringify({default:{url:'https://trino.test',catalog:'hive',schemas:['ads']}})};
+  const schema=[['dt','date'],['placement','varchar'],['device','varchar'],['views','bigint'],['cost','double']];
+  const run=(db,body)=>hiveBoardApi(new Request('https://site/api/hive-board',body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{}),db,env,'default',
+    async(_,o)=>Response.json({data:o.body.startsWith('SHOW')?schema:[['2026-12-01','phone','feed',500,1,28,1]]}));
+  const old={id:'hive-'+crypto.randomUUID(),name:'旧看板',date:'dt',format:'iso',dimensions:['placement'],metrics:[{field:'cost',agg:'sum'}],table:'ads.old'};
+  source.batch([source.prepare('INSERT INTO hive_board_datasets VALUES(?,?,?,?)').bind('default',old.id,old.name,JSON.stringify(old))]);
+  const edit={...old,action:'update',dimensions:['device','placement'],metrics:[{field:'views',agg:'sum'},...old.metrics],labels:{cost:'消耗'},units:{cost:'元'}};
+  const updated=await (await run(source,edit)).json();
+  assert.deepEqual(updated.keys,{device:'df_device',placement:'d0',views:'mf_views',cost:'m0'});
+  assert.equal((await run(source,edit)).status,409);
+  const migrated={...HiveFields.portable(updated),table:'ads.new'};
+  const importBody={action:'restore',datasets:[migrated]};
+  assert.equal((await run(target,importBody)).status,200);
+  assert.equal((await run(target,importBody)).status,200);
+  const restored=(await (await run(target)).json()).datasets[0];
+  assert.equal(restored.id,old.id);assert.deepEqual(restored.keys,updated.keys);
+  assert.equal(restored.labels.cost,'消耗');assert.equal(restored.units.cost,'元');
+  const read=await (await run(target,{action:'read',start:'2026-12-01',end:'2026-12-01',id:old.id})).json();
+  assert.deepEqual(read.rows[0].metrics[restored.metrics.findIndex(m=>m.field==='cost')],[28,1]);
+  const extra={...migrated,id:'hive-'+crypto.randomUUID(),name:'新增'};
+  assert.equal((await run(target,{action:'restore',datasets:[extra,{...migrated,metrics:[{field:'cost',agg:'min'}]}]})).status,409);
+  assert.equal((await (await run(target)).json()).datasets.length,1);
+});

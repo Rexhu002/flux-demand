@@ -84,6 +84,7 @@
 !server/activity-access.mjs
 !server/api.mjs
 !server/hive-board.mjs
+!dist/hive-fields.js
 !dist/hive-board.js
 !drizzle/0014_hive_board_datasets.sql
 !server/assistant-ai.mjs

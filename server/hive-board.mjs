@@ -1,3 +1,4 @@
+import '../dist/hive-fields.js';
 // Company credentials are supplied by the deployment; requests carry only identifiers and dates.
 const hiveName=/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/;
 const hiveNumber=/^(tinyint|smallint|integer|bigint|real|double|decimal)(?:\(|$)/i;
@@ -75,11 +76,36 @@ export async function hiveBoardApi(request,db,env,company,fetcher=fetch){
     if(!conn)return send({error:'当前公司尚未配置 Hive 查询连接。请在服务器配置 FLOWDESK_HIVE_CONNECTIONS 后重试。'},503);
     const input=await request.json();
     if(input.action==='schema')return send({fields:await hiveSchema(conn,input.table,fetcher)});
-    if(input.action==='create'){
-      const fields=await hiveSchema(conn,input.table,fetcher);
-      const def={...hiveDefinition(input,fields),id:'hive-'+crypto.randomUUID()};
-      const [saved]=await db.batch([db.prepare('INSERT OR IGNORE INTO hive_board_datasets(company_id,id,name,payload) VALUES (?,?,?,?)').bind(company,def.id,def.name,JSON.stringify(def))]);
-      return saved.meta.changes?send(def,201):send({error:'当前公司已有同名数据集'},409);
+    if(['create','update','restore'].includes(input.action)){
+      const restoring=input.action==='restore',editing=input.action==='update';
+      const items=restoring?input.datasets:[input];
+      if(!Array.isArray(items)||!items.length||items.length>100)return send({error:'每次可恢复 1–100 个数据集'},400);
+      const statements=[],savedDefs=[];
+      for(const item of items){
+        const id=input.action==='create'?'hive-'+crypto.randomUUID():item.id;
+        if(!HiveFields.idPattern.test(id))return send({error:'数据集编号无效'},400);
+        const {results}=await db.prepare('SELECT payload FROM hive_board_datasets WHERE company_id=? AND id=?').bind(company,id).all();
+        const old=results.length?JSON.parse(results[0].payload):null;
+        if(editing&&(!old||Number(input.revision||0)!==(old.revision||0)))return send({error:'数据集已更新，请刷新后重新编辑'},409);
+        const definition=hiveDefinition(item,await hiveSchema(conn,item.table,fetcher));
+        let def;
+        try{def=HiveFields.decorate({...definition,id},restoring?item:{...definition,labels:item.labels,units:item.units},editing?old:null);}
+        catch(e){return send({error:e.message},400);}
+        if(restoring&&old){
+          if(!HiveFields.equivalent(old,def))return send({error:'已存在不同配置的数据集：'+def.name},409);
+          savedDefs.push(old);continue;
+        }
+        def.revision=editing?(old.revision||0)+1:1;
+        const json=JSON.stringify(def);
+        if(editing)statements.push(db.prepare('UPDATE OR IGNORE hive_board_datasets SET name=?,payload=? WHERE company_id=? AND id=? AND payload=?').bind(def.name,json,company,id,results[0].payload));
+        else statements.push(db.prepare('INSERT INTO hive_board_datasets(company_id,id,name,payload) VALUES (?,?,?,?)').bind(company,id,def.name,json));
+        savedDefs.push(def);
+      }
+      try{
+        const changes=statements.length?await db.batch(statements):[];
+        if(changes.some(x=>!x.meta.changes))return send({error:'同名数据集或版本冲突，请刷新后重试'},409);
+      }catch(e){if(/unique|constraint/i.test(e.message))return send({error:'数据集编号或名称冲突，已有配置已保留'},409);throw e;}
+      return restoring?send({datasets:savedDefs}):send(savedDefs[0],editing?200:201);
     }
     if(input.action==='read'){
       if(typeof input.id!=='string')return send({error:'缺少数据集编号'},400);
