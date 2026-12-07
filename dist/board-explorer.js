@@ -102,13 +102,17 @@ function boardChip(key,slot,index,role){
   let control='';
   if(isMetric){
     const calc=q.metricCalc?.[key]||'';
-    control='<details class="board-metric-menu" name="board-metric-settings"><summary aria-label="'+esc(field)+'计算设置">'+esc([options[value],boardCalcLabels[calc]].filter(Boolean).join(' · '))+'</summary><div>'+
+    const active=[value&&options[value],boardCalcLabels[calc]].filter(Boolean).join(' · ');
+    control=(active?'<small class="board-active-calc">'+esc(active)+'</small>':'')+
+      '<details class="board-metric-menu" name="board-shelf-menus"><summary class="board-caret" aria-label="'+esc(field)+'计算设置" title="'+esc(field)+'计算设置"></summary><div>'+
       '<label>聚合方式'+select('data-board-agg="'+esc(key)+'"',options,value)+'</label><label>结果计算'+select('data-board-calc="'+esc(key)+'"',{'':'原值',...boardCalcLabels},calc)+'</label></div></details>';
   }else if(key==='date')control=select('id="board-grain" aria-label="统计日时间粒度"',options,value);
   return '<span class="explore-chip '+slot+'">'+(role?'<b class="board-dimension-role">'+role+'</b>':'')+esc(field)+control+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
 }
-function boardFilterMenu(key,label,value,items){
-  return '<details class="board-filter-menu" name="board-filters"><summary id="board-filter-'+key+'">'+esc(label)+(value?' · '+esc(value):'')+'</summary><div class="board-filter-options">'+items+'</div></details>';
+function boardFilterMenu(key,label,value,items,compact=false){
+  const trigger=compact?' class="board-caret" aria-label="'+esc(label)+'" title="'+esc(label)+'"':'';
+  const text=compact?'':esc(label)+(value?' · '+esc(value):'');
+  return '<details class="board-filter-menu" name="board-shelf-menus"><summary id="board-filter-'+key+'"'+trigger+'>'+text+'</summary><div class="board-filter-options">'+items+'</div></details>';
 }
 function boardFilterValues(records,q){
   const options=items=>Object.fromEntries([...new Set(items)].sort().map(x=>[x,x]));
@@ -138,14 +142,13 @@ function explorerMarkup(records,latest){
       clear+'<div class="studio-multi">'+(choices||'<small>暂无可选值</small>')+'</div>'+remove);
   }).join('');
   const available=Object.keys(values).filter(k=>!q.filters.includes(k));
-  const add=available.length?boardFilterMenu('add','添加筛选','',available.map(k=>'<button type="button" data-add-filter="'+k+'">'+esc(boardFieldName(k))+'</button>').join('')):'';
+  const add=available.length?boardFilterMenu('add','选择筛选字段','',available.map(k=>'<button type="button" data-add-filter="'+k+'">'+esc(boardFieldName(k))+'</button>').join(''),true):'';
   const types=Object.entries(explorerTypes).map(([key,name])=>'<button type="button" class="chart-choice" data-board-type="'+key+'" aria-pressed="'+(q.display===key)+'">'+icon(({auto:'sliders',line:'chart',area:'layers',bar:'chart',horizontal:'list',table:'grid',combo:'chart',pivot:'grid',heat:'layers'})[key])+name+'</button>').join('');
   const shelf=(slot,name,keys,choices)=>{
     const axis=slot==='axis',remaining=choices.filter(k=>!keys.includes(k));
     const chips=keys.map((key,i)=>boardChip(key,axis?'dimension':'metric',i,axis&&keys.length>1?(i===0?'主维度':'分组'):'')).join('');
-    const label=axis?(keys.length?'添加分组维度':'选择横轴维度'):'添加指标';
-    const picker=remaining.length?'<select class="shelf-add" aria-label="'+label+'" title="'+label+'" data-board-slot="'+slot+'"><option value="">'+label+'</option>'+
-      remaining.map(k=>'<option value="'+esc(k)+'">'+esc(boardFieldName(k))+'</option>').join('')+'</select>':'';
+    const label=axis?(keys.length?'选择分组维度':'选择横轴维度'):'选择指标';
+    const picker=remaining.length?boardFilterMenu(slot,label,'',remaining.map(k=>'<button type="button" data-board-pick="'+slot+'" data-key="'+esc(k)+'">'+esc(boardFieldName(k))+'</button>').join(''),true):'';
     return '<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+chips+picker+'</div></div>';
   };
   const ready=boardReady(q),spec=boardDatasets[q.dataset];
@@ -327,12 +330,6 @@ document.addEventListener('change',e=>{
     if(menu){menu.open=true;[...menu.querySelectorAll('[data-filter-multi]')].find(input=>input.value===el.value)?.focus();}
     return;
   }
-  if(el.dataset?.boardSlot){if(el.value){
-      const {boardSlot}=el.dataset,key=el.value;
-      placeBoardField(key,boardSlot);
-      const shelf=document.querySelector('[data-board-drop="'+boardSlot+'"]');
-      (shelf?.querySelector('.shelf-add')||shelf?.querySelector('[data-clear-board][data-key="'+CSS.escape(key)+'"]'))?.focus({preventScroll:true});
-    }return;}
   if(el.dataset?.studioOption){editBoard({[el.dataset.studioOption]:el.checked});return;}
   if(el.dataset?.seriesKey){
     const m=el.dataset.seriesKey;
@@ -379,12 +376,17 @@ document.addEventListener('click',e=>{
     boardEditing=!boardEditing;renderDataBoard();
     document.querySelector('[data-board-config]').focus({preventScroll:true});return;
   }
-  const opened=document.querySelector('.board-filter-menu[open]');
+  const opened=document.querySelector('details[name="board-shelf-menus"][open]');
   if(opened&&!opened.contains(e.target))opened.open=false;
-  const b=e.target.closest('[data-filter-key],#board-custom-range,[data-board-days],[data-board-earlier],[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
+  const b=e.target.closest('[data-board-pick],[data-filter-key],#board-custom-range,[data-board-days],[data-board-earlier],[data-board-history],[data-board-field],[data-add-filter],[data-clear-board],[data-board-type],[data-board-run],[data-board-row]');if(!b)return;
   explorerUi.message='';
   const d=b.dataset;
-  if(b.id==='board-custom-range'){b.closest('details').open=false;openBoardDates(b);}
+  if(d.boardPick){
+    const slot=d.boardPick;
+    placeBoardField(d.key,slot);
+    const shelf=document.querySelector('[data-board-drop="'+slot+'"]');
+    (shelf?.querySelector('.board-caret[id]')||shelf?.querySelector('[data-clear-board][data-key="'+CSS.escape(d.key)+'"]'))?.focus({preventScroll:true});
+  }else if(b.id==='board-custom-range'){b.closest('details').open=false;openBoardDates(b);}
   else if(d.boardDays||d.filterKey){
     b.closest('details').open=false;
     const key=d.filterKey||'date';
@@ -437,9 +439,32 @@ document.addEventListener('drop',e=>{
 });
 document.addEventListener('dragend',()=>{if(draggingBoardField)endBoardDrag();});
 
+const boardMenuSelector='details[name="board-shelf-menus"]';
+function positionBoardMenu(menu){
+  const anchor=menu.firstElementChild.getBoundingClientRect(),panel=menu.lastElementChild;
+  const width=document.documentElement.clientWidth,height=document.documentElement.clientHeight,gap=4,edge=8;
+  const below=height-anchor.bottom-gap-edge,above=anchor.top-gap-edge;
+  const up=below<Math.min(240,panel.scrollHeight+2)&&above>below;
+  panel.style.maxHeight=Math.max(32,Math.min(300,up?above:below))+'px';
+  panel.style.left=Math.max(edge,Math.min(anchor.left,width-panel.offsetWidth-edge))+'px';
+  panel.style.top=(up?Math.max(edge,anchor.top-panel.offsetHeight-gap):anchor.bottom+gap)+'px';
+}
+document.addEventListener('toggle',e=>{
+  if(e.target.open&&e.target.matches?.(boardMenuSelector))positionBoardMenu(e.target);
+},true);
+function repositionBoardMenu(e){
+  const menu=document.querySelector(boardMenuSelector+'[open]');
+  if(menu&&!menu.lastElementChild.contains(e.target instanceof Node?e.target:null))positionBoardMenu(menu);
+}
+window.addEventListener('resize',repositionBoardMenu);
+document.addEventListener('scroll',repositionBoardMenu,true);
 document.addEventListener('keydown',e=>{
-  const menu=e.target.closest('.board-filter-menu[open]');
-  if(e.key==='Escape'&&menu){menu.open=false;menu.querySelector('summary').focus();e.preventDefault();}
+  const menu=e.target.closest(boardMenuSelector+'[open]');
+  if(e.key==='Escape'&&menu){menu.open=false;menu.firstElementChild.focus();e.preventDefault();}
+});
+document.addEventListener('focusin',e=>{
+  const menu=document.querySelector(boardMenuSelector+'[open]');
+  if(menu&&!menu.contains(e.target))menu.open=false;
 });
 
 let openedBoardView='';
