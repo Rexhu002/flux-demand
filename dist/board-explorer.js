@@ -309,30 +309,31 @@ function savedBoardChoices(){
   const modified=current&&Object.keys(current.query).some(k=>JSON.stringify(explorerDraft[k])!==JSON.stringify(current.query[k]));
   const buttons=views.map(v=>{
     const active=v===current,changed=active&&modified;
-    return '<button type="button" class="saved-board-shortcut" id="board-view-'+esc(v.id)+'" data-open-board="'+esc(v.id)+'" aria-pressed="'+(active&&!changed)+'" title="'+esc(v.name)+'">'+esc(v.name)+(changed?' · 已修改':'')+'</button>';
+    return '<button type="button" class="saved-board-shortcut" id="board-view-'+esc(v.id)+'" data-open-board="'+esc(v.id)+'" aria-pressed="'+(active&&!changed)+'" title="'+esc(v.name)+'">'+esc(v.name)+(changed?' · 已修改':'')+'</button>'+
+      (active?'<button type="button" class="board-rename" data-rename-board title="修改看板名称" aria-label="修改看板名称">'+icon('pencil')+'</button>':'');
   }).join('');
   return '<div class="saved-board-bar"><span class="saved-board-label">已保存看板</span><div class="board-shortcuts" role="group" aria-label="已保存看板">'+(buttons||'<span class="board-shortcuts-empty">暂无配置</span>')+'</div></div>';
 }
-function openBoardSave(update){
-  if(!boardReady(explorerDraft)){toast('请先选择至少一个维度和指标');return;}
+function openBoardSave(update,renameOnly=false){
+  if(!renameOnly&&!boardReady(explorerDraft)){toast('请先选择至少一个维度和指标');return;}
   const current=databaseRecords('boardViews').find(v=>v.id===openedBoardView);
   if(update&&!current){toast('找不到需要更新的看板');return;}
-  const title=update?'更新当前配置':current?'另存为新看板':'保存看板配置';
-  const nameField=update?'<p>将更新看板「<strong>'+esc(current.name)+'</strong>」的查询和图表设置。</p>':
+  const title=renameOnly?'修改看板名称':update?'更新当前配置':current?'另存为新看板':'保存看板配置';
+  const nameField=update?'<label class="field">看板名称<input name="name" required maxlength="60" value="'+esc(current.name)+'"></label>':
     '<label class="field">新看板名称<input name="name" required maxlength="60" placeholder="例如：近 14 天分场景收入"></label>';
-  openDialog(dhead(title)+'<form id="board-save-form" data-update-id="'+esc(update?current.id:'')+'"><div class="dbody">'+nameField+
-    '<p>数据来源：'+esc(boardDatasets[explorerDraft.dataset].name+(explorerDraft.dataset==='revenue'?' · '+revenueSourceLabel(boardSource()):''))+'。维度、指标、筛选和图表设置一起保存。相对日期随数据日期滚动。</p><p role="alert" class="library-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button>'+
-    '<button class="primary" type="submit">'+(update?'确认更新':'保存新看板')+'</button></div></form>');
-  dialog.querySelector(update?'[type="submit"]':'[name="name"]').focus();
+  openDialog(dhead(title)+'<form id="board-save-form" data-mode="'+(renameOnly?'rename':'save')+'" data-update-id="'+esc(update?current.id:'')+'"><div class="dbody">'+nameField+
+    (renameOnly?'':'<p>数据来源：'+esc(boardDatasets[explorerDraft.dataset].name+(explorerDraft.dataset==='revenue'?' · '+revenueSourceLabel(boardSource()):''))+'。维度、指标、筛选和图表设置一起保存。相对日期随数据日期滚动。</p>')+'<p role="alert" class="library-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button>'+
+    '<button class="primary" type="submit">'+(renameOnly?'保存名称':update?'确认更新':'保存新看板')+'</button></div></form>');
+  const input=dialog.querySelector('[name="name"]');input.focus();if(renameOnly)input.select();
 }
-async function persistBoardView(targetId,newName){
+async function persistBoardView(targetId,newName,renameOnly=false){
   const all=databaseRecords('boardViews'),target=targetId&&all.find(v=>v.id===targetId);
   if(targetId&&!target)throw Error('找不到需要更新的看板，请重新打开。');
-  const name=target?target.name:(newName||'').trim();
+  const name=(newName??target?.name??'').trim();
   if(!name)throw Error('请输入看板名称。');
-  if(!target&&all.some(v=>v.name===name))throw Error('该名称已被使用，请换一个名称。');
+  if(all.some(v=>v.id!==targetId&&v.name===name))throw Error('该名称已被使用，请换一个名称。');
   const query=boardSnapshot(explorerDraft);delete query.selected;
-  const record={id:targetId||crypto.randomUUID(),name,query,source:boardSourceKind(),savedAt:new Date().toISOString()};
+  const record=renameOnly?{...target,name}:{id:targetId||crypto.randomUUID(),name,query,source:boardSourceKind(),savedAt:new Date().toISOString()};
   await writeCollections({boardViews:[...all.filter(v=>v.id!==record.id),record]});
   return record.id;
 }
@@ -342,13 +343,17 @@ document.addEventListener('submit',async e=>{
   const form=e.target,button=form.querySelector('[type="submit"]'),error=form.querySelector('[role="alert"]');
   button.disabled=true;
   try{
-    openedBoardView=await persistBoardView(form.dataset.updateId,form.elements.name?.value);
-    runBoardQuery();dialog.close();renderDataBoard();
+    const renameOnly=form.dataset.mode==='rename';
+    openedBoardView=await persistBoardView(form.dataset.updateId,form.elements.name.value,renameOnly);
+    if(!renameOnly)runBoardQuery();
+    dialog.close();renderDataBoard();
+    if(renameOnly)document.querySelector('[data-rename-board]')?.focus({preventScroll:true});
     const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=0;
-    toast(form.dataset.updateId?'看板配置已更新':'新看板已保存');
+    toast(renameOnly?'看板名称已更新':form.dataset.updateId?'看板配置已更新':'新看板已保存');
   }catch(err){error.textContent=err.message;}finally{button.disabled=false;}
 });
 document.addEventListener('click',e=>{
+  if(e.target.closest('[data-rename-board]')){openBoardSave(true,true);return;}
   const action=e.target.closest('[data-save-board]');
   if(action)openBoardSave(action.dataset.saveBoard==='update');
 });

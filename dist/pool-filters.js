@@ -2,6 +2,33 @@
 
 function anySelected(selected,values){return !selected.length||selected.some(value=>values.includes(value));}
 const poolFilterFields={statusfilter:'status',prfilter:'pr',ownerfilter:'owner',devfilter:'engineer',expfilter:'experiment'};
+let demandPreferenceKey='';
+function restoreDemandPreferences(owner){
+  const key=owner?'flowdesk/demand-view/v1/'+JSON.stringify([companyId,demoMode,owner]):'';
+  if(demandPreferenceKey&&key!==demandPreferenceKey){
+    Object.assign(view,defaultDemandView());ganttMonth=reportToday().slice(0,7);
+  }
+  demandPreferenceKey=key;
+  if(!key)return;
+  try{
+    const saved=JSON.parse(localStorage.getItem(demandPreferenceKey));
+    if(!saved||typeof saved!=='object')return;
+    for(const field of Object.values(poolFilterFields)){
+      if(Array.isArray(saved[field]))view[field]=[...new Set(saved[field].filter(v=>typeof v==='string'&&v))];
+    }
+    if(typeof saved.q==='string')view.q=saved.q;
+    if(['list','board','gantt'].includes(saved.layout))view.layout=saved.layout;
+    if(['rank','updated'].includes(saved.order))view.order=saved.order;
+    if(Number.isSafeInteger(saved.page)&&saved.page>0)view.page=saved.page;
+    if(/^\d{4}-(0[1-9]|1[0-2])$/.test(saved.month))ganttMonth=saved.month;
+  }catch{} // Browser storage can be unavailable in a restricted browsing session.
+}
+function saveDemandPreferences(){
+  if(!demandPreferenceKey||view.nav!=='需求空间')return;
+  const saved={q:view.q,layout:view.layout,page:view.page,order:view.order,month:ganttMonth===reportToday().slice(0,7)?undefined:ganttMonth};
+  for(const field of Object.values(poolFilterFields))saved[field]=view[field];
+  try{localStorage.setItem(demandPreferenceKey,JSON.stringify(saved));}catch{}
+}
 function pickerCaption(label,selected){
   return esc(label)+'<b>'+(selected.length||'')+'</b>'+icon('down');
 }

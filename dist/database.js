@@ -293,12 +293,13 @@ async function startWorkspace(){
     workspaceState=demoMode?await loadHiveDemo():await workspaceRequest('GET',undefined,view.nav==='首页'?'home':view.nav==='工作报告'?'reporting':'work');
     if(workspaceState.access?.restricted){renderMemberWorkspace(workspaceState);return;}
     if(demoMode){
-      let workAssistant=false,viewer=null;
+      let workAssistant=false,viewer=null,preferenceOwner='';
       try{
         const response=await fetch('/api/account?company='+encodeURIComponent(companyId),{cache:'no-store'});
-        if(response.ok){const account=await response.json();workAssistant=account.workAssistant===true;viewer=account.viewer;}
+        if(response.ok){const account=await response.json();workAssistant=account.workAssistant===true;viewer=account.viewer;preferenceOwner=JSON.stringify([account.issuer,account.subject]);}
+        else if(response.status===401)preferenceOwner='guest';
       }catch{}
-      workspaceState.access={...workspaceState.access,workAssistant,viewer:viewer||{name:'演示访客',roles:['模拟演练']}};
+      workspaceState.access={...workspaceState.access,workAssistant,preferenceOwner,viewer:viewer||{name:'演示访客',roles:['模拟演练']}};
       const saved=JSON.parse(localStorage.getItem('flowdesk-demo-library-'+companyId)||'{}');
       if(canUseWorkAssistant()&&!Array.isArray(saved.assistantItems)){
         const sample=workspaceState.records.demands.find(row=>row.state==='实验中'&&row.metricGroups?.length);
@@ -317,6 +318,7 @@ async function startWorkspace(){
     }
     if(browserReportStorage())restoreBrowserReportSnapshots();
     updateRowsFromDatabase();
+    restoreDemandPreferences(workspaceState.access?.preferenceOwner);
     if(view.nav==='实验数据')restoreExperimentRoute();
     render();
     document.querySelector('#app').hidden=false;

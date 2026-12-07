@@ -209,7 +209,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
       manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};
       manager.assignmentRoster=new Set(roster.people.map(p=>p.id));
-      return await workspaceApi(request,db,template,manager,{viewer,assignmentPeople:roster.people,manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
+      return await workspaceApi(request,db,template,manager,{viewer,preferenceOwner:visibilityPrincipal(verified),assignmentPeople:roster.people,manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
     }
     if(!entries.length)refuse();
     const companies=await memberCompanies(db,entries);

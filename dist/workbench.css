@@ -635,3 +635,7 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #hive-board-form [data-hive-label] { width:12ch; }
 #hive-board-form [data-hive-unit] { width:7ch; }
 #hive-board-form input:disabled { opacity:.5; }
+
+.board-rename{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;border-radius:5px;color:var(--subtle)}
+.board-rename:hover,.board-rename:focus-visible{background:#e9eee5;color:var(--forest)}
+.board-rename svg{width:15px;height:15px}

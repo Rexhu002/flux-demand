@@ -68,7 +68,8 @@ function workspacePageForHash(hash){
   return workspaceRoutes[hash]||(companySectionForHash(hash)?workspaceRoutes['#company']:'首页');
 }
 let demandStagesExpanded=false;
-const view={nav:workspacePageForHash(window.location?.hash),q:'',status:[],pr:[],owner:[],engineer:[],experiment:[],page:1,layout:'list',order:'rank'},per=8;
+function defaultDemandView(){return {q:'',status:[],pr:[],owner:[],engineer:[],experiment:[],page:1,layout:'list',order:'rank'};}
+const view={nav:workspacePageForHash(window.location?.hash),...defaultDemandView()},per=8;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tint(colors){return 'background:'+colors[0]+';color:'+colors[1]}
 function pill(v,arr,colors,isPr=false){return '<span class="'+(isPr?'priority':'status')+'" style="'+tint(colors[arr.indexOf(v)]||colors[0])+'">'+(isPr?icon('flag'):'<i></i>')+esc(v)+'</span>'}
@@ -187,7 +188,6 @@ if(experimentsOpen){
 }
 $('#subtitle').textContent=view.nav==='需求空间'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
 const assignedIds=new Set(rows.flatMap(demandOwners));
-view.owner=view.owner.filter(id=>assignedIds.has(id));
 const owners=assignmentOptions().filter(([id])=>assignedIds.has(id));
 $('#filters').innerHTML=multiPicker('statusfilter','状态',states,view.status)+multiPicker('prfilter','优先级',prs,view.pr)+
   multiPicker('ownerfilter','负责人',owners,view.owner)+multiPicker('devfilter','参与研发',engineerOptions().map(id=>[id,assignmentDisplay(id)]),view.engineer)+
@@ -224,10 +224,10 @@ function showDemandFilters(){
   }
   const bar=$('#active-filters');
   bar.hidden=!chips.length;
-  bar.innerHTML=chips.join('')+(chips.length>1?'<button type="button" data-remove-filter="all">清空筛选</button>':'');
+  bar.innerHTML=chips.join('')+(chips.length?'<button type="button" data-remove-filter="all">清空筛选</button>':'');
 }
 function resetPoolFilters(){
-  Object.assign(view,{q:'',pr:[],status:[],owner:[],engineer:[]});
+  Object.assign(view,{q:'',pr:[],status:[],owner:[],engineer:[],experiment:[]});
 }
 function refreshDemandState(id){
   if ($('#request-pool').hidden) { render(); return; }
@@ -295,7 +295,7 @@ function refreshDemandState(id){
   window.scrollTo(x,y);
 }
 function draw(){closeCell();showDemandFilters();const group=overviewRows(),data=filtered(group);$('#metrics').innerHTML=demandCards(group);$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
-const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);
+const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);saveDemandPreferences();
 if(view.layout==='board'&&!data.length){
   $('#results').innerHTML=emptyDemandBoard(scope().length);$('#pager').innerHTML='';return;
 }
@@ -474,8 +474,7 @@ document.addEventListener('submit', async event => {
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!await save(next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {
-    view.nav='需求空间';resetPoolFilters();
-    if(!experimentSelected(next))view.experiment=[];
+    view.nav='需求空间';
     view.page=1;
   }
   if (previous && previous.state!==next.state && changes.length===1) refreshDemandState(next.id);
@@ -496,7 +495,7 @@ document.addEventListener('click',async e=>{
   const chip=e.target.closest('[data-remove-filter]');
   if(chip){
     const field=chip.dataset.removeFilter;
-    if(field==='all'){resetPoolFilters();view.experiment=[];}
+    if(field==='all')resetPoolFilters();
     else if(field==='q')view.q='';
     else if(Object.hasOwn(demandFilterLabels,field))view[field]=view[field].filter(v=>v!==chip.dataset.filterValue);
     view.page=1;render();$('#search').focus();return;

@@ -19,6 +19,18 @@ const read=name=>readFileSync(new URL('../dist/'+name,import.meta.url),'utf8');
 for(const [,name] of read('index.html').matchAll(/<script defer src="([^"]+)"/g))vm.runInContext(read(name),ctx,{filename:name});
 await new Promise(resolve=>setImmediate(resolve));
 await vm.runInContext(`(async()=>{
+  {
+    const previousStorage=globalThis.localStorage,preferences=new Map();
+    globalThis.localStorage={getItem:k=>preferences.get(k)||null,setItem:(k,v)=>preferences.set(k,v)};
+    view.nav='需求空间';restoreDemandPreferences('test-owner');
+    Object.assign(view,{status:['开发中','实验中'],experiment:['实验中'],q:'版位',layout:'gantt'});
+    saveDemandPreferences();Object.assign(view,defaultDemandView());restoreDemandPreferences('test-owner');
+    assert.deepEqual([view.status,view.experiment,view.q,view.layout],[['开发中','实验中'],['实验中'],'版位','gantt']);
+    restoreDemandPreferences('second-owner');assert.deepEqual(view.status,[]);assert.equal(view.layout,'list');
+    restoreDemandPreferences('test-owner');resetPoolFilters();saveDemandPreferences();restoreDemandPreferences('test-owner');
+    assert.deepEqual([view.q,view.status,view.experiment,view.layout],['',[],[],'gantt']);
+    restoreDemandPreferences('');globalThis.localStorage=previousStorage;view.nav='首页';
+  }
   assert.equal(view.nav,'首页');assert.equal($('#home-space').hidden,false);
   assert.ok($('#demand-glance').innerHTML.includes('没有符合「实验中」状态的关联需求'));
   assert.ok(workspaceState);assert.equal(rows.length,0);assert.equal($('#app').hidden,false);
@@ -436,7 +448,12 @@ await vm.runInContext(`(async()=>{
   assert.equal(boardFromMockMonitor,false);
   assert.notEqual(copyId,'saved-view');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'14');
   await assert.rejects(()=>persistBoardView('','第二个配置'),/已被使用/);
-  await persistBoardView('saved-view','');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'7');
+  const beforeRename=databaseRecords('boardViews').find(v=>v.id===copyId);
+  assert.equal(await persistBoardView(copyId,'改名后的配置',true),copyId);
+  assert.deepEqual(databaseRecords('boardViews').find(v=>v.id===copyId),{...beforeRename,name:'改名后的配置'});
+  await assert.rejects(()=>persistBoardView(copyId,'  ',true),/名称/);
+  await assert.rejects(()=>persistBoardView('saved-view','改名后的配置',true),/已被使用/);
+  await persistBoardView('saved-view');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'7');
   selectBoardDataset('demands');
   assert.equal(dataBoard.dataset,'demands');assert.equal(canPlaceBoardField('ecpm','metric'),false);
   const demandSource=boardSource().records;assert.ok(demandSource.length);
