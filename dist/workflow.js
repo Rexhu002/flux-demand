@@ -240,8 +240,11 @@ function ganttView(data) {
   const tracks = r => [
     [r.planStart,r.planEnd,'dev','研发'], [r.expStart,r.expEnd,'exp','观察'], [r.collected,r.collected,'rec','回收']
   ].filter(([a,b])=>a||b);
-  const scheduled=data.filter(r=>tracks(r).length).sort((a,b)=>(a.planStart||a.expStart||a.collected||a.planEnd||a.expEnd).localeCompare(b.planStart||b.expStart||b.collected||b.planEnd||b.expEnd));
-  const noSchedule=data.filter(r=>!tracks(r).length);
+  // A date edit also changes updated. Neither value should reposition the row.
+  const rank = row => Number.isSafeInteger(row.rank) && row.rank > 0 ? row.rank : Infinity;
+  const ordered = [...data].sort((a,b) => rank(a)-rank(b) || a.id-b.id);
+  const scheduled=ordered.filter(r=>tracks(r).length);
+  const noSchedule=ordered.filter(r=>!tracks(r).length);
   const inMonth=([a,b])=>(a||b)<=last && (b||a)>=first;
   const dayOf=date=>Number(date.slice(-2));
   function bar([a,b,kind,label],r,lane) {
@@ -281,7 +284,7 @@ function ganttView(data) {
   const backlog = noSchedule.length ? '<details class="unscheduled"'+(ganttBacklogOpen?' open':'')+'><summary><span>未排期需求 <small>'+noSchedule.length+' 条</small></span><span class="backlog-action"><span class="when-closed">展开</span><span class="when-open">收起</span>'+icon('right')+'</span></summary><div>'+
     noSchedule.map(r=>'<button class="backlog-card" data-id="'+r.id+'" title="'+esc(r.title)+' · 拖到时间轴排期，点击查看详情"><span class="backlog-grip" aria-hidden="true">⠿</span><span>'+esc(r.title)+'</span></button>').join('')+'</div></details>' : '';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
-  return heading+calendarKey+backlog+'<p class="drag-help">'+(noSchedule.length?'把未排期需求拖到日期上可创建一天的研发排期。':'')+'拖动色条移动日期，拖动两端调整周期。</p>'+
+  return heading+calendarKey+backlog+'<p class="drag-help">'+(noSchedule.length?'把未排期需求拖到日期上可创建一天的研发排期。':'')+'按绝对优先级排列。拖动色条中间平移排期，拖动两端调整起止日期。</p>'+
     '<section class="gscroll"><div class="gantt" style="--days:'+days+';--calendar-shading:linear-gradient(to right,'+shading+')"><div class="grow ghead"><b>需求 / 参与研发</b><div class="gticks">'+ticks+'</div></div>'+dropLane+visible.map(row).join('')+'</div></section>'+
     (!visible.length?'<p class="gempty">本月没有研发、实验或回收排期。</p>':'')+
     '<div class="gsummary">本月 '+visible.length+' 条 · 其他月份 '+(scheduled.length-visible.length)+' 条 · 未排期 '+noSchedule.length+' 条</div>';

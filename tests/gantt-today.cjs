@@ -45,3 +45,14 @@ assert.match(html,/class="backlog-card" data-id="2"/);
 vm.runInContext("ganttBacklogOpen=true",context);
 assert.match(render(),/class="unscheduled" open>/);
 console.log('PASS overlapping phases, reuse of released lanes, backlog disclosure and drag selectors');
+
+const slot = (id,rank,start,end=start) => ({
+  id,rank,title:'需求 '+id,planStart:start,planEnd:end,updated:'2026-11-01'
+});
+context.records = [slot(8,2,'2026-11-05'),slot(6,1,'2026-11-02'),slot(3,2,'2026-11-07'),slot(1,undefined,'2026-11-06')];
+const rowOrder = () => [...render().matchAll(/class="gname" data-id="(\d+)"/g)].map(match=>Number(match[1]));
+assert.deepEqual(rowOrder(),[6,3,8,1]);
+Object.assign(context.records[1],{planStart:'2026-11-19',planEnd:'2026-11-19',updated:'2026-11-20'});
+context.records.reverse();
+assert.deepEqual(rowOrder(),[6,3,8,1]);
+console.log('PASS stable Gantt rows across date changes, duplicate ranks and unranked records');
