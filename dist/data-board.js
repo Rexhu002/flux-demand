@@ -149,7 +149,8 @@ function boardDetail(g){
 }
 function boardMarkup(rows,coverageLabel){
   const {dimensions,metrics}=dataBoard,customer=dimensions.includes('tag')||!!dataBoard.tag;
-  const tableRows=rows.map((g,i)=>{
+  const detail=dataBoard.display==='table'||boardReadMode==='detail';
+  const tableRows=detail?rows.map((g,i)=>{
     const opened=dataBoard.selected===g.id;
     const fields=dimensions.map((key,j)=>{
       const label=esc(key==='demand'&&g.fields.title?g.fields[key]+' · '+g.fields.title:g.fields[key]);
@@ -158,8 +159,7 @@ function boardMarkup(rows,coverageLabel){
     const cells=metrics.map(k=>'<td>'+groupNumber(g.values[k])+'</td>').join('');
     const coverage=dataBoard.dataset==='revenue'?g.records.length+'/'+g.expected:g.records.length;
     return '<tr>'+fields+cells+'<td>'+coverage+'</td></tr>'+(opened?'<tr><td colspan="'+(dimensions.length+metrics.length+1)+'">'+boardDetail(g)+'</td></tr>':'');
-  }).join('');
-  const heading=dimensions.map(k=>boardDims[k]).join(' × ')+' · '+metrics.map(k=>boardMeasures[k][0]).join('、');
+  }).join(''):'';
   const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>boardMeasures[k].filter(Boolean).join(' · ')),dataBoard.dataset==='revenue'?'记录覆盖':'来源记录数'];
   const table='<div class="monitor-scroll dataset-table"><table><thead><tr>'+headers.map(name=>'<th scope="col">'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+tableRows+'</tbody></table></div>';
   const single=dataBoard.display==='auto'&&rows.length===1&&metrics.length===1;
@@ -167,9 +167,34 @@ function boardMarkup(rows,coverageLabel){
     esc(rows[0].label)+' · '+(dataBoard.dataset==='revenue'?'记录覆盖 '+rows[0].records.length+'/'+rows[0].expected:'来源记录 '+rows[0].records.length+' 条')+'</span></div>':'';
   const unavailable=customer&&metrics.some(k=>['ecpm','impressions','ctr'].includes(k));
   const caption=[coverageLabel,boardDatasets[dataBoard.dataset].hive?'按已配置的字段聚合':dataBoard.dataset==='experiments'?'每条为一个实验段、SID 配对和版位的完整日观测。同一 SID 配对和版位按完整日汇总；不同实验分组分别计算':dataBoard.dataset==='demands'?'按登记日统计，状态为当前状态':customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
-  return '<section class="pool monitor-panel dataset-panel"><h2>'+esc(heading)+'</h2><small class="board-pending" '+(boardChanged()?'':'hidden')+'>有未执行的更改 · 当前图表为上次查询结果</small><p>'+esc(caption)+'</p>'+(rows.some(g=>g.mixed)?'<p>当前粒度包含多个实验分组。<button type="button" class="scene-link" data-expand-sid>按 SID 和版位展开</button></p>':'')+
-    (rows.length?(single?value:dataBoard.display==='table'?'':'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="所选日期范围的指标，详细数值见下表"></canvas></div><div id="board-series"></div>')+
-      '<h3 id="board-detail-heading" tabindex="-1">指标明细</h3><p>点击第一列查看原始记录。缺记录、缺指标或分母为零时显示 —。</p>'+table:'<p class="rev-empty">所选范围没有记录。</p>')+'</section>';
+  const viewName=openedBoardView&&databaseRecords('boardViews').find(v=>v.id===openedBoardView)?.name;
+  const title=viewName||metrics.map(k=>boardMeasures[k][0]).join('、');
+  const axes='按'+dimensions.map(k=>boardDims[k]).join(' / ')+'查看';
+  const modes=rows.length&&dataBoard.display!=='table'?'<div class="board-read-switch" role="group" aria-label="结果显示方式">'+
+    [['chart','图表','chart'],['detail','明细','list']].map(([k,label,glyph])=>'<button type="button" data-board-read="'+k+'" aria-pressed="'+((detail?'detail':'chart')===k)+'">'+icon(glyph)+label+'</button>').join('')+'</div>':'';
+  const header='<header class="board-result-heading"><div><div class="board-grain">'+esc(axes)+'</div><h2>'+esc(title)+'</h2></div>'+modes+'</header>';
+  const notes='<footer class="board-result-notes">'+esc(caption)+'</footer>';
+  const drill=rows.some(g=>g.mixed)?'<p>当前粒度包含多个实验分组。<button type="button" class="scene-link" data-expand-sid>按 SID 和版位展开</button></p>':'';
+  let content='<p class="rev-empty">所选范围没有记录。可调整日期或筛选条件后重新查询。</p>';
+  if(rows.length){
+    if(detail)content='<div class="board-detail-intro"><h3 id="board-detail-heading" tabindex="-1">指标明细 · '+rows.length+' 项</h3><small>点击第一列查看来源记录。缺数或无法计算时显示 —</small></div>'+table;
+    else if(single)content=value;
+    else content=boardMetricSummary(rows)+'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="指标图表，切换到明细可查看具体数值"></canvas></div><div id="board-series"></div>';
+  }
+  return '<section class="pool monitor-panel dataset-panel">'+header+'<small class="board-pending" '+(boardChanged()?'':'hidden')+'>当前结果来自上次查询</small>'+drill+content+notes+'</section>';
+}
+
+function boardMetricSummary(rows){
+  // A dated aggregate has a single value per metric only at daily grain.
+  if(dataBoard.dimensions.length!==1||dataBoard.dimensions[0]!=='date'||dataBoard.limit!=='0')return '';
+  const latest=rows.reduce((last,row)=>row.records.length&&(!last||row.fields.date>last.fields.date)?row:last,null);
+  if(!latest)return '';
+  const items=dataBoard.metrics.map(key=>{
+    const [name,unit]=boardMeasures[key];
+    return '<div><dt>'+esc(name)+'</dt><dd>'+esc(groupNumber(latest.values[key]))+' <small>'+esc(unit||'')+'</small></dd></div>';
+  }).join('');
+  return '<div class="board-latest"><span>最近数据日 <time>'+esc(latest.fields.date)+'</time></span><dl>'+items+'</dl></div>';
+
 }
 
 function loadBoardLibrary(){
@@ -185,7 +210,7 @@ let renderedBoardRows=[];
 function showBoardRow(index,scroll=false){
   const row=renderedBoardRows[index];if(!row)return;
   dataBoard.selected=dataBoard.selected===row.id?null:row.id;
-  renderDataBoard();
+  boardReadMode='detail';renderDataBoard();
   const item=document.querySelector('[data-board-row="'+index+'"]');
   item?.focus({preventScroll:true});if(scroll)item?.scrollIntoView({block:'center'});
 }

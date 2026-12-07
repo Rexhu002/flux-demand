@@ -399,7 +399,15 @@ await vm.runInContext(`(async()=>{
   assert.ok($('#mainnav').innerHTML.includes('data-nav="数据看板"'));assert.equal($('#dataset-space').hidden,false);
   assert.equal($('#revenue-monitor').hidden,true);assert.equal($('#request-pool').hidden,true);
   assert.ok($('#subtitle').textContent.includes('选择数据集'));assert.ok($('#dataset-space').innerHTML.includes('id="dataset-plot"'));
-  assert.ok($('#dataset-space').innerHTML.includes('data-board-row="0"'));assert.equal(monitorViews.some(([k])=>k==='dataset'),false);
+  assert.ok(!$('#dataset-space').innerHTML.includes('id="board-editor"'));
+  assert.ok($('#dataset-space').innerHTML.includes('id="board-filter-date"'));
+  assert.ok($('#dataset-space').innerHTML.includes('data-board-read="detail"'));
+  boardEditing=true;boardReadMode='detail';renderDataBoard();
+  assert.ok($('#dataset-space').innerHTML.includes('id="board-editor"'));
+  assert.ok(!$('#dataset-space').innerHTML.includes('id="dataset-plot"'));
+  assert.ok($('#dataset-space').innerHTML.includes('data-board-row="0"'));
+  boardEditing=false;boardReadMode='chart';renderDataBoard();
+  assert.equal(monitorViews.some(([k])=>k==='dataset'),false);
   assert.equal(placeBoardField('acp','dimension'),false);
   placeBoardField('scene','dimension');placeBoardField('scene','dimension');placeBoardField('acp','metric');
   assert.deepEqual(dataBoard.dimensions,['date']);assert.deepEqual(dataBoard.metrics,['revenue']);

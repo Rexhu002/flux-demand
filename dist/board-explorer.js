@@ -30,7 +30,7 @@ function refreshExplorer(){
   if(pending)pending.hidden=!boardChanged();
   for(const button of document.querySelectorAll('[data-save-board]'))button.textContent=boardSaveLabel(button.dataset.saveBoard);
   const latest=revDay(reportToday(),-1),parts=explorerMarkup(boardSource().records,latest);
-  for(const [selector,markup] of [['.saved-board-bar',savedBoardChoices()],['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query]]){
+  for(const [selector,markup] of [['.saved-board-bar',savedBoardChoices()],['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query],['.board-scope',parts.scope]]){
     const node=document.querySelector(selector);if(node)node.outerHTML=markup;
   }
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
@@ -122,10 +122,13 @@ function explorerMarkup(records,latest){
     keys.map((key,i)=>boardChip(key,slot,i)).join('')+'<small>'+(keys.length?'可继续添加':'拖入字段或点击字段名')+'</small></div></div>';
   const ready=boardReady(q);
   const first=boardDatasets[q.dataset].hive?revDay(latest,-3650):records.reduce((d,r)=>r.date<d?r.date:d,latest);
-  const query='<div class="pool explore-builder">'+shelf('dimension','维度 / 横轴',q.dimensions)+shelf('metric','指标 / 纵轴',q.metrics)+
-    '<div class="explore-shelf" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+boardDateControls(q,latest,first)+filters+add+'</div></div>'+
-    '<div class="explore-actions"><button class="primary" data-board-run '+(ready?'':'disabled')+'>查询</button>'+
-    '<label><input type="checkbox" id="board-auto" '+(explorerUi.auto?'checked':'')+'> 自动查询</label><button type="button" class="outline" data-board-history="undo" '+(boardPast.length?'':'disabled')+'>撤销</button><button type="button" class="outline" data-board-history="redo" '+(boardFuture.length?'':'disabled')+'>重做</button><span role="status">'+esc(explorerUi.message||(!ready?'请选择维度和指标':boardChanged()?'有未执行的更改':''))+'</span></div></div>';
+  const query='<div class="explore-builder">'+shelf('dimension','维度',q.dimensions)+shelf('metric','指标',q.metrics)+
+    '<div class="board-edit-tools"><label><input type="checkbox" id="board-auto" '+(explorerUi.auto?'checked':'')+'> 自动查询</label>'+
+    '<button type="button" data-board-history="undo" '+(boardPast.length?'':'disabled')+'>撤销</button><button type="button" data-board-history="redo" '+(boardFuture.length?'':'disabled')+'>重做</button></div></div>';
+  const message=explorerUi.message||(!ready?'请选择维度和指标':boardChanged()?'条件已更改，等待查询':'');
+  const scope='<div class="board-scope"><div class="explore-shelf board-scope-fields" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+
+    boardDateControls(q,latest,first)+filters+add+'</div></div><div class="board-query"><span role="status">'+esc(message)+'</span>'+
+    '<button type="button" class="'+(boardChanged()?'primary':'outline')+'" data-board-run '+(ready?'':'disabled')+'>查询</button></div></div>';
   const library='<aside class="pool explore-library"><h2>数据集字段</h2><label class="explore-search"><input type="search" aria-label="搜索字段" id="board-search" placeholder="搜索字段" value="'+esc(explorerUi.search)+'"></label>'+
     boardFields('维度',boardDatasets[q.dataset].dims)+boardFields('指标',boardDatasets[q.dataset].measures)+'</aside>';
   const config='<aside class="pool explore-config"><h2>图表类型</h2><div class="chart-options">'+types+'</div><h3>分析设置</h3>'+
@@ -135,9 +138,9 @@ function explorerMarkup(records,latest){
     boardSelect('board-limit','显示项数',{'0':'全部','3':'Top 3','5':'Top 5','10':'Top 10'},q.limit)+
 
     '<h3>图表样式</h3><label><input id="board-legend" type="checkbox" '+(q.legend?'checked':'')+'> 显示图例</label><label><input id="board-grid" type="checkbox" '+(q.grid?'checked':'')+'> 显示网格线</label></aside>';
-  return {library,config,query};
+  return {library,config,query,scope};
 }
-let mobileBoardEditing=false,boardFocus=false,boardPanel='fields';
+let boardEditing=false,boardReadMode='chart',boardPanel='fields';
 const analysisViews={
   trend:{label:'收入趋势',dimensions:['date'],metrics:['revenue'],display:'line',sort:'default'},
   placement:{label:'场景收入排名',dimensions:['scene'],metrics:['revenue'],display:'horizontal',sort:'desc'},
@@ -173,16 +176,18 @@ function renderDataBoard(){
     rows.sort((a,b)=>(b.values[q.rankMetric]??-Infinity)-(a.values[q.rankMetric]??-Infinity)||a.label.localeCompare(b.label,'zh-CN'));
   }else rows.sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
-  const {library,config,query}=explorerMarkup(records,endOfData);
-  const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
-  const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开配置':'专注看图')+'</button>';
+  const {library,config,query,scope}=explorerMarkup(records,endOfData);
+  const toggle='<button type="button" class="board-edit-toggle" data-board-config aria-controls="board-editor" aria-expanded="'+boardEditing+'">'+icon(boardEditing?'close':'sliders')+(boardEditing?'收起编辑':'编辑分析')+'</button>';
   const hiveAction=hiveAvailable()?'<button type="button" class="outline" data-add-hive>添加 Hive 表</button>'+(boardDatasets[dataBoard.dataset]?.hive?'<button type="button" class="outline" data-edit-hive>编辑数据集</button>':''):'';
   const result=sourceData.loading?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':sourceData.error?
     '<p class="pool as-empty" role="alert">'+esc(sourceData.error)+' <button type="button" class="outline" data-hive-retry>重试</button></p>':boardMarkup(renderedBoardRows,coverage);
   const selector=boardSelect('board-dataset','数据集',Object.fromEntries(Object.entries(boardDatasets).map(([k,v])=>[k,v.name])),q.dataset);
-  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="board-source-select">'+selector+hiveAction+'</div>'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?'<button type="button" class="outline" data-save-board="update">'+boardSaveLabel('update')+'</button><button type="button" class="outline" data-save-board="new">'+boardSaveLabel('new')+'</button>':'<button type="button" class="outline" data-save-board="new">'+boardSaveLabel('new')+'</button>')+toggle+focus+'</div></div>'+
-    '<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'" data-panel="'+boardPanel+'">'+
-    '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+pending+result+'</div></div>';
+  const save=(mode)=>'<button type="button" class="outline" data-save-board="'+mode+'">'+boardSaveLabel(mode)+'</button>';
+  const shortcuts='<div class="board-collection">'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?save('update'):'')+save('new')+'</div></div>';
+  const controls='<div class="board-control-band"><div class="board-source-row"><div class="board-source-select">'+icon('layers')+selector+hiveAction+'</div>'+toggle+'</div>'+scope+'</div>';
+  const editor=boardEditing?'<aside id="board-editor" class="board-side" aria-label="分析编辑器"><h2>分析配置</h2>'+query+boardPanelTabs()+library+config+'</aside>':'';
+  $('#dataset-space').innerHTML=shortcuts+controls+'<div id="board-explorer-layout" class="board-studio'+(boardEditing?' editing':'')+'" data-panel="'+boardPanel+'">'+
+    editor+'<div class="explore-results">'+result+pending+'</div></div>';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
@@ -222,6 +227,7 @@ function rememberBoardSession(nextDataset){
 }
 function selectBoardDataset(dataset,refresh=false){
   if(!Object.hasOwn(boardDatasets,dataset)||dataset===dataBoard.dataset&&!refresh)return;
+  boardReadMode='chart';
   rememberBoardSession(dataset);
   if(refresh)boardSessions.delete(dataset);
   const saved=boardSessions.get(dataset);
@@ -264,10 +270,14 @@ document.addEventListener('click',e=>{
     boardPanel=tab.dataset.boardPanel;document.getElementById('board-explorer-layout').dataset.panel=boardPanel;
     document.querySelectorAll('[data-board-panel]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.boardPanel===boardPanel)));return;
   }
-  if(e.target.closest('[data-board-focus]')){boardFocus=!boardFocus;renderDataBoard();document.querySelector('[data-board-focus]').focus({preventScroll:true});return;}
-  if(e.target.closest('[data-board-table-jump]')){document.querySelector('#board-detail-heading')?.focus();return;}
+  const mode=e.target.closest('[data-board-read]');
+  if(mode){
+    boardReadMode=mode.dataset.boardRead;renderDataBoard();
+    document.querySelector('[data-board-read="'+boardReadMode+'"]')?.focus({preventScroll:true});return;
+  }
+  if(e.target.closest('[data-board-table-jump]')){boardReadMode='detail';renderDataBoard();document.querySelector('#board-detail-heading')?.focus();return;}
   if(e.target.closest('[data-board-config]')){
-    mobileBoardEditing=!mobileBoardEditing;renderDataBoard();
+    boardEditing=!boardEditing;renderDataBoard();
     document.querySelector('[data-board-config]').focus({preventScroll:true});return;
   }
   const opened=document.querySelector('.board-filter-menu[open]');
@@ -309,10 +319,10 @@ document.addEventListener('click',e=>{
   else if(d.boardType)editBoard({display:d.boardType});
   else if('boardRun' in d){if(runBoardQuery()){
     if(boardDatasets[dataBoard.dataset].hive)hiveResult=null;
-    const close=mobileBoardEditing&&window.matchMedia('(max-width:760px)').matches;
-    if(close)mobileBoardEditing=false;
+    const close=boardEditing&&window.matchMedia('(max-width:760px)').matches;
+    if(close)boardEditing=false;
     renderDataBoard();
-    if(close)document.querySelector('[data-board-config]').focus();
+    document.querySelector(close?'[data-board-config]':'[data-board-run]')?.focus({preventScroll:!close});
   }}
   else showBoardRow(Number(d.boardRow));
 });
@@ -352,7 +362,7 @@ function savedBoardChoices(){
     return '<button type="button" class="saved-board-shortcut" id="board-view-'+esc(v.id)+'" data-open-board="'+esc(v.id)+'" aria-pressed="'+(active&&!changed)+'" title="'+esc(v.name)+'">'+esc(v.name)+(changed?' · 已修改':'')+'</button>'+
       (active?'<button type="button" class="board-rename" data-rename-board title="修改看板名称" aria-label="修改看板名称">'+icon('pencil')+'</button>':'');
   }).join('');
-  return '<div class="saved-board-bar"><span class="saved-board-label">已保存看板</span><div class="board-shortcuts" role="group" aria-label="已保存看板">'+(buttons||'<span class="board-shortcuts-empty">暂无配置</span>')+'</div></div>';
+  return '<div class="saved-board-bar"><span class="saved-board-label">已保存看板</span><div class="board-shortcuts" role="group" aria-label="已保存看板">'+(buttons||'<span class="board-shortcuts-empty">暂无已保存的配置</span>')+'</div></div>';
 }
 function openBoardSave(update,renameOnly=false){
   if(!renameOnly&&!boardReady(explorerDraft)){toast('请先选择至少一个维度和指标');return;}
@@ -421,7 +431,7 @@ function activateSavedBoard(id){
   openedBoardView=saved.id;
   boardPast.length=0;boardFuture.length=0;explorerUi.search='';explorerUi.message='';
   Object.assign(explorerDraft,boardSnapshot({...query,selected:null}));runBoardQuery();
-  mobileBoardEditing=false;renderDataBoard();
+  boardEditing=false;boardReadMode='chart';renderDataBoard();
   document.getElementById('board-view-'+id)?.focus({preventScroll:true});
 }
 document.addEventListener('click',e=>{
