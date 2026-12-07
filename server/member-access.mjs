@@ -7,6 +7,7 @@ import {usageApi} from './usage.mjs';
 import {auditResponse,isActivityRoute} from './activity-access.mjs';
 import {accountGrants,assignmentDirectory,teamAccessApi} from './team-access.mjs';
 import {workspaceApi} from './api.mjs';
+import {assistantImApi} from './assistant-im.mjs';
 import {assistantAiApi} from './assistant-ai.mjs';
 
 function accessError(status,message){return Object.assign(new Error(message),{status});}
@@ -195,6 +196,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     }
     if(url.pathname.startsWith('/api/assistant/')){
       if(!workAssistant)refuse();
+      if(url.pathname==='/api/assistant/im')return await assistantImApi(request,env,companyId,manager);
       return await assistantAiApi(request,env);
     }
     if(managementRole){

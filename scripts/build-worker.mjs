@@ -7,7 +7,7 @@ for(const file of releaseFiles().filter(file=>file.startsWith('dist/'))){
   assets[file.slice(4)]=readFileSync(file,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
-const modules=['dist/access-policy.js','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/assistant-ai.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','server/member-access.mjs'];
+const modules=['dist/access-policy.js','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/assistant-ai.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','server/member-access.mjs'];
 const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
 export default {async scheduled(event,env){
   while((await pruneUsage(env.DB)).more){}

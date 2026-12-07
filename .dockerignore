@@ -14,6 +14,7 @@
 !dist/analysis.js
 !dist/app.js
 !dist/assistant-ai.js
+!dist/assistant-im.js
 !dist/assistant.css
 !dist/assistant.js
 !dist/board-dates.js
@@ -90,6 +91,7 @@
 !dist/hive-board.js
 !drizzle/0014_hive_board_datasets.sql
 !server/assistant-ai.mjs
+!server/assistant-im.mjs
 !server/audit.mjs
 !server/demo.mjs
 !server/deployment.mjs
@@ -106,6 +108,7 @@
 !tests/access-preview.test.mjs
 !tests/activity-ui.test.mjs
 !tests/assistant-ai.test.mjs
+!tests/assistant-im.test.mjs
 !tests/assistant-episodes.test.mjs
 !tests/assistant-focus.test.mjs
 !tests/assistant-followup-ui.test.mjs
