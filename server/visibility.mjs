@@ -9,6 +9,23 @@ export function demandRef(collection,row){
 }
 function privacyDenied(){throw Object.assign(Error('当前账号无权操作这条需求或关联记录'),{status:403});}
 
+function validateAssignment(c,next,previous,available){
+  if(!next||!available)return;
+  const check=(values,existing)=>{
+    if(!Array.isArray(values))throw Object.assign(Error('人员名单格式无效'),{status:400});
+    for(const value of values){
+      if(!available.has(value)&&!existing.includes(value))
+        throw Object.assign(Error('只能分配当前公司已登记的有效成员，请刷新名册后重新选择。'),{status:400});
+    }
+  };
+  const owners=r=>r?.owners??(r?.owner?[r.owner]:[]);
+  if(c==='demands'){
+    check(owners(next),owners(previous));
+    check(next.engineers||[],previous?.engineers||[]);
+  }else if(next.owner){
+    check([next.owner],previous?.owner?[previous.owner]:[]);
+  }
+}
 export async function privateAccessPlan(db,company,changes,actor){
   const scoped=changes.filter(x=>['demands','feedback','assistantItems'].includes(x.c));
   if(!scoped.length)return [];
@@ -20,7 +37,8 @@ export async function privateAccessPlan(db,company,changes,actor){
   const table=company?'company_records':'workspace_records',where=company?'company_id=? AND ':'';
   for(let n=0;n<scoped.length;n+=150){
     const part=scoped.slice(n,n+150);
-    const {results:old}=await db.prepare(`SELECT collection,record_id,json_extract(payload,'$.title') title,CASE WHEN collection='demands' THEN CAST(record_id AS INTEGER)
+    const {results:old}=await db.prepare(`SELECT collection,record_id,json_extract(payload,'$.owner') owner,json_extract(payload,'$.owners') owners,
+      json_extract(payload,'$.engineers') engineers,json_extract(payload,'$.title') title,CASE WHEN collection='demands' THEN CAST(record_id AS INTEGER)
       ELSE json_extract(payload,'$.demandId') END AS ref FROM ${table} WHERE ${where}(collection,record_id) IN
       (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`)
       .bind(...(company?[company]:[]),JSON.stringify(part.map(x=>[x.c,x.k]))).all();
@@ -28,6 +46,8 @@ export async function privateAccessPlan(db,company,changes,actor){
     for(const {c,k,v} of part){
       const key=c+'/'+k;
       if(hidden(prior.get(key)?.ref)||hidden(c==='demands'?Number(k):v?.demandId))privacyDenied();
+      const old=prior.get(key);
+      validateAssignment(c,v,old?{owner:old.owner,owners:JSON.parse(old.owners),engineers:JSON.parse(old.engineers)}:null,actor?.assignmentRoster);
       if(c!=='demands'||!v)continue;
       const acl=acls.get(v.id);
       if(acl?.is_private&&v.visibility===undefined)v.visibility='private';

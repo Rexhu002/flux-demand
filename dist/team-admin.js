@@ -146,7 +146,7 @@ document.addEventListener('submit',async e=>{
       const res=await fetch('/api/team-access?company='+encodeURIComponent(company),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,operation:op})});
       updated=await res.json();if(!res.ok)throw Error(updated.error||'保存失败');
     }
-    if(company===companyId){teamPage={...updated,company};if(dialog.querySelector('#team-editor')===f)dialog.close();teamRender();toast('已保存权限配置');}
+    if(company===companyId){if(updated.assignmentPeople&&workspaceState?.access)workspaceState.access.assignmentPeople=updated.assignmentPeople;teamPage={...updated,company};if(dialog.querySelector('#team-editor')===f)dialog.close();teamRender();toast('已保存权限配置');}
   }catch(err){error.textContent=err.message;submit.disabled=false;
     if(err.message.includes('重新载入')){
       const reload=document.createElement('button');reload.type='button';reload.className='outline';reload.textContent='载入最新授权';

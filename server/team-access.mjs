@@ -17,6 +17,27 @@ function initialTeam(company,issuer,legacy){
   });
   return config;
 }
+export async function assignmentDirectory(db,company,env,verified){
+  const {results:[saved]}=await db.prepare('SELECT revision,config FROM company_access_configs WHERE company_id=?').bind(company).all();
+  const issuer=memberIssuer(verified);
+  const config=saved?JSON.parse(saved.config):initialTeam(company,issuer,bootstrapMembers(env));
+  const now=Date.now(),people=new Map();
+  let expiresAt=null;
+  for(const m of config.members){
+    if(m.issuer!==issuer||!config.roles.some(r=>r.id===m.roleId))continue;
+    if(m.expiresAt!=null){
+      const expiry=Date.parse(m.expiresAt);
+      if(!(expiry>now))continue;
+      expiresAt=expiresAt===null?expiry:Math.min(expiresAt,expiry);
+    }
+    const existing=people.get(m.subject),until=m.expiresAt?Date.parse(m.expiresAt):null;
+    if(!existing||existing.until!==null&&(until===null||until>existing.until))
+      people.set(m.subject,{id:m.subject,label:m.displayName||m.subject,until});
+  }
+  const owner=verified.owner?verified.subject:env.FLOWDESK_OWNER_SUBJECT;
+  if(owner)people.set(owner,{id:owner,label:people.get(owner)?.label||owner,until:null});
+  return {people:[...people.values()],revision:saved?.revision||0,expiresAt};
+}
 export async function accountGrants(db,env,verified){
   const legacy=bootstrapMembers(env),issuer=verified.issuer,subject=verified.subject,now=Date.now();
   // Once a company's rules are saved, its environment bootstrap can no longer revive a revoked grant.
@@ -70,5 +91,5 @@ export async function teamAccessApi(request,db,env,company,verified){
       .bind(new Date().toISOString(),JSON.stringify([verified.issuer,verified.subject]),op.type,op.id,detail,company,token)
   ]);
   if(!write.meta.changes)return response({error:'授权已更新，请重新载入'},409);
-  return response({config:next,revision:revision+1,issuer,canGrantSuper,login:verified.issuer});
+  return response({config:next,revision:revision+1,issuer,canGrantSuper,login:verified.issuer,assignmentPeople:(await assignmentDirectory(db,company,env,verified)).people});
 }

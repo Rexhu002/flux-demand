@@ -347,7 +347,7 @@ function details(id){
     '<button class="outline" type="button" data-add-prd>添加 PRD 链接</button>';
   const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.visibility==='private'?' · 仅自己可见':'')+(r.archived?' · 已归档':'')+'</span>'+
     pill(r.priority,prs,prColors,true)+pill(r.state,states,stateColors)+documentAction+(globalThis.rolloutButton?.(r)||'')+(hasLinkedExperiment(r)?manualTrackingButton(r,activeSegment(r)):'')+'</div>'+
-    '<dl class="request-facts">'+fact('负责人',r.owner)+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
+    '<dl class="request-facts">'+fact('负责人',demandOwners(r).map(assignmentDisplay).join('、'))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+(r.demandEnd?fact('需求结束日期',r.demandEnd):'')+'</dl></section>';
   const brief='<section class="request-brief"><div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p></div>'+
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
@@ -364,7 +364,7 @@ function visibilitySetting(row){
   return '<label class="privacy-setting"><input type="checkbox" name="privateDemand" '+(row?.visibility==='private'?'checked ':'')+
     (enabled?'':'disabled')+'><span>仅自己可见<small>'+esc(hint)+'</small></span></label>';
 }
-function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求',r?.title)+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',r?.placements||[],r||{},'未指定')+demandArmEditor(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+'</div><fieldset class="workflow-section"><legend>需求负责人</legend>'+personPicker('owner',r?demandOwners(r):[names[0]])+'</fieldset><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');const editor=dialog.querySelector('#reqform');editor.dataset.initial=demandEditSignature(editor);editor.querySelector('[name="title"]').focus()}
+function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求',r?.title)+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',r?.placements||[],r||{},'未指定')+demandArmEditor(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+'</div><fieldset class="workflow-section"><legend>需求负责人</legend>'+personPicker('owner',r?demandOwners(r):[])+'</fieldset><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');const editor=dialog.querySelector('#reqform');editor.dataset.initial=demandEditSignature(editor);editor.querySelector('[name="title"]').focus()}
 async function save(next){
   try{next=rankPool(next);const refreshed=await writeCollections({demands:next});if(!refreshed)rows=next;return true;}
   catch(error){alert(error.message);return false;}
@@ -372,7 +372,6 @@ async function save(next){
 document.addEventListener('submit', async event => {
   if (event.target.id !== 'reqform') return;
   event.preventDefault();
-  for(const input of event.target.querySelectorAll('[data-new-person]'))if(input.value.trim())addPickerPerson(input.dataset.newPerson);
   const fd = new FormData(event.target), values = {...readWorkflow(fd),placements:fd.getAll('placements')};
   values.owners=selectedPeople(fd,'owner');
   values.owner=values.owners.join('、');
@@ -491,7 +490,7 @@ document.addEventListener('click',async e=>{
   }
   const sortButton=e.target.closest('[data-sort]');
   if(sortButton){view.order=sortButton.dataset.sort;view.page=1;draw();return}
-  const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(d.addPerson){addPickerPerson(d.addPerson);return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if('toggleDemandStages' in d){demandStagesExpanded=!demandStagesExpanded;$('#metrics').innerHTML=demandCards(overviewRows());$('#metrics [data-toggle-demand-stages]').focus({preventScroll:true});return}
+  const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if('toggleDemandStages' in d){demandStagesExpanded=!demandStagesExpanded;$('#metrics').innerHTML=demandCards(overviewRows());$('#metrics [data-toggle-demand-stages]').focus({preventScroll:true});return}
   if(d.nav){
     const entering=view.nav!==d.nav;
     if('homeRevenue' in d){
@@ -506,7 +505,6 @@ document.addEventListener('click',async e=>{
   }else if('metric' in d){view.status=view.status===d.metric?'':d.metric;view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id))}else if('close' in d){if(discardDemandChanges()&&!returnToDemand())dialog.close()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
 $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}const filterKey={statusfilter:'status',prfilter:'pr',ownerfilter:'owner',devfilter:'engineer',expfilter:'experiment'}[e.target.id];if(!filterKey)return;view[filterKey]=e.target.value;view.page=1;render()});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{timeZone:dailyTimezone,year:'numeric',month:'long',day:'numeric'});startWorkspace();
 
-document.addEventListener('keydown',e=>{if(e.target.dataset?.newPerson && e.key==='Enter' && !e.isComposing){e.preventDefault();addPickerPerson(e.target.dataset.newPerson)}});
 
 window.addEventListener('hashchange',()=>{
   if(!workspaceState||workspaceState.access?.restricted)return;

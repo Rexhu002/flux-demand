@@ -536,19 +536,19 @@ function assistantUpdateForm(form,selectedPair){
 }
 function suggestedReminderOwner(row){
   const selected=assistantOwner(),people=row?.owners||(row?.owner?[row.owner]:[]);
-  return people.includes(selected)?selected:people[0]||selected;
+  const ids=new Set(assignmentPeople().map(p=>p.id));
+  return [people.includes(selected)?selected:'',...people,selected].find(id=>ids.has(id))||'';
 }
 function openAssistantReminder(row=null,groupOrSid=null){
   if(!canUseWorkAssistant())return;
   if(typeof row!=='object')row=rows.find(r=>String(r.id)===String(row));
   const choices=rows.filter(r=>!r.archived||r.id===row?.id);
   const option=r=>'<option value="'+esc(r.id)+'" '+(r.id===row?.id?'selected':'')+'>AD-'+esc(r.id)+' · '+esc(r.title)+'</option>';
-  const owners=[...new Set(choices.flatMap(r=>r.owners||[r.owner]).filter(Boolean))].sort();
   const days=groupOrSid&&assistantPairs(row).length;
   openDialog(dhead('新建站内提醒')+'<form id="as-reminder-form"><div class="dbody"><label class="field">要做的事<input name="title" required maxlength="200" placeholder="例如：核对推荐卡实验的消耗和 CPA"></label>'+
     '<fieldset class="as-trigger"><legend>什么时候提醒</legend><label><input type="radio" name="trigger" value="date" '+(!days?'checked':'')+'>指定时间</label><label><input type="radio" name="trigger" value="days" '+(days?'checked':'')+'>实验数据满完整日</label></fieldset>'+
     '<div class="formgrid"><label class="field">关联需求<select name="demandId"><option value="">不关联需求</option>'+choices.map(option).join('')+'</select></label>'+
-    '<label class="field">负责人<input name="owner" list="as-owners" maxlength="120" placeholder="选填，可按此人筛选" value="'+esc(suggestedReminderOwner(row))+'"><datalist id="as-owners">'+owners.map(n=>'<option value="'+esc(n)+'"></option>').join('')+'</datalist></label></div>'+
+    '<label class="field">负责人'+assignmentSelect(suggestedReminderOwner(row))+'</label></div>'+
     '<div data-as-date-fields><label class="field">提醒时间（北京时间）<input type="datetime-local" name="due" value="'+revDay(reportToday(),1)+'T09:00"></label></div>'+
     '<div data-as-days-fields><div class="formgrid"><label class="field">实验分组与版位<select name="pair"></select></label><label class="field">目标完整日数<input type="number" name="minDays" min="1" max="365" step="1" value="3"></label></div></div>'+
     '<label class="field">备注<textarea name="reason" rows="2" maxlength="2000" placeholder="选填，例如这次需要比较哪些指标"></textarea></label>'+
@@ -575,6 +575,7 @@ async function assistantSave(item){
   const records=databaseRecords('assistantItems');
   const existing=records.find(r=>r.id===item.id)||records.find(r=>item.ruleKey&&r.ruleKey===item.ruleKey);
   const next=assistantStoredItem({...existing,...item,id:existing?.id||item.id});
+  if(next.kind==='rule')next.owner=existing?.owner||''; // The linked demand supplies its current owners.
   const related=new Set(item.relatedIds||[]);
   if(related.size>1){
     // Each saved record owns its original note prefix; append new entries to the active record only.

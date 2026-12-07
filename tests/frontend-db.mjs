@@ -48,6 +48,14 @@ await vm.runInContext(`(async()=>{
     }else assert.ok($(selector).innerHTML.includes('尚未接入经营数据'));
   }
   view.nav='首页';render();
+  workspaceState.access.assignmentPeople=[{id:'pm-17',label:'同名成员'},{id:'rd-18',label:'同名成员'}];
+  for(const field of ['owner','engineers']){
+    const html=personPicker(field,['历史姓名']);
+    assert.match(html,/同名成员（pm-17）/);assert.match(html,/同名成员（rd-18）/);
+    assert.match(html,/历史姓名（历史分配）/);assert.doesNotMatch(personPicker(field,[]),/历史姓名|输入其他姓名|data-new-person/);
+  }
+  assert.doesNotMatch(assignmentSelect('未登记'),/未登记/);
+  assert.match(assignmentSelect('未登记',true),/历史分配/);
   const demos=exampleExperiments([]);
   assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
   const demand=demos[0], currentControls=segmentControls(demand,activeSegment(demand));

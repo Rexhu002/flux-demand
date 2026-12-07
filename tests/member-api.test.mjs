@@ -18,7 +18,7 @@ test('server enforces company membership and returns separate engineer and execu
   const call=(path,actor,body)=>workbenchApi(new Request('https://work.test'+path,body?{method:'POST',
     headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{}),db,settings,'template',actor);
   try{
-    const demand=id=>({id,title:'需求 '+id,cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-11-01',updated:'2026-11-02',owner:'产品',logs:[],guardrail:'只对所有者可见'});
+    const demand=id=>({id,title:'需求 '+id,cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-11-01',updated:'2026-11-02',owner:owner.subject,logs:[],guardrail:'只对所有者可见'});
     const income=(scene,revenue)=>({date:'2026-11-24',scene,revenue,impressions:10});
     const changes=[1,2].map(id=>({c:'demands',k:String(id),v:demand(id)}));
     for(const row of [income('导航页',20),income('详情页',50)])changes.push({c:'revenue',k:JSON.stringify([row.date,row.scene]),v:row});
@@ -76,7 +76,7 @@ test('activity follows real company and demand permissions and retries keep one 
     method:'POST',headers:{'Content-Type':'application/json',...(key?{'Idempotency-Key':key}:{})},body:JSON.stringify(body)}:{}),db,settings,'template',actor);
   try{
     const changes=[1,2].map(id=>({c:'demands',k:String(id),v:{id,title:'排期 '+id,cat:'广告体验',priority:'P1 高',state:'开发中',
-      created:'2026-11-01',updated:'2026-11-01',owner:'产品',logs:[]}}));
+      created:'2026-11-01',updated:'2026-11-01',owner:owner.subject,logs:[]}}));
     assert.equal((await call('/api/workspace',owner,{revision:0,changes})).status,200);
     const patch={revision:1,deliveryUpdate:{id:1,planStart:'2026-12-01',planEnd:'2026-12-04'}};
     for(let i=0;i<2;i++)assert.equal((await call('/api/workspace',dev,patch,'retry-delivery')).status,200);

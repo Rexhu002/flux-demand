@@ -157,7 +157,7 @@ function assistantIdentity(row){
   }
   if(typeof row.id!=='string'||!/^[a-z0-9-]{1,80}$/i.test(row.id)||!['date','days','rule'].includes(row.kind)||
     !['open','done','ignored'].includes(row.status)||!validTime(row.createdAt)||!validTime(row.updatedAt))invalid('助理提醒编号、类型、状态或时间无效');
-  if([['title',200],['owner',row.kind==='rule'?Infinity:120],['sid',240],['controlSid',240],['placement',120],['ruleKey',4000],['reason',2000]]
+  if([['title',200],['owner',row.kind==='rule'?Infinity:256],['sid',240],['controlSid',240],['placement',120],['ruleKey',4000],['reason',2000]]
     .some(([key,limit])=>typeof row[key]!=='string'||row[key].length>limit)||!row.title.trim())invalid('助理提醒标题或说明无效');
   if(row.demandId!==null&&(!Number.isSafeInteger(row.demandId)||row.demandId<1)||
     !Number.isSafeInteger(row.segment)||row.segment<0||!Number.isSafeInteger(row.minDays)||row.minDays<0||row.minDays>365||
@@ -181,7 +181,7 @@ function identity(collection,row){
     const instant=s=>text(s,32)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;
     const statuses=['待跟进','跟进中','已处理'];
     if(!text(row.id,80)||!/^[a-zA-Z0-9-]+$/.test(row.id)||!text(row.text,2000)||!row.text.trim()||
-      !day(row.meetingDate)||!text(row.meeting,120)||!text(row.owner,80)||(row.dueDate!==''&&!day(row.dueDate))||
+      !day(row.meetingDate)||!text(row.meeting,120)||!text(row.owner,256)||(row.dueDate!==''&&!day(row.dueDate))||
       (row.demandId!==null&&(!Number.isSafeInteger(row.demandId)||row.demandId<1))||!statuses.includes(row.status)||
       !instant(row.createdAt)||!instant(row.updatedAt)||row.updatedAt<row.createdAt||!Array.isArray(row.updates)||
       row.updates.some(u=>!u||!instant(u.at)||!statuses.includes(u.status)||!text(u.note,2400)||!u.note.trim()))
@@ -482,7 +482,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   if(prior!=null)return reply({revision:prior,...(scoped?{demandVersion:"r"+prior}:{})});
   const token=crypto.randomUUID(), seen=new Set();
   // Recheck the authorization version and expiry in the transaction that commits a member's edit.
-  const entitlement=actor?.entitlement;
+  const entitlement=actor?.assignmentEntitlement||actor?.entitlement;
   const accessClause=entitlement?` AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
     AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:'';
   const accessArgs=entitlement?[company||'default',entitlement.revision,entitlement.expiresAt,entitlement.expiresAt]:[];

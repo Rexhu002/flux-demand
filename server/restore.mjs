@@ -49,6 +49,16 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   const ready=company?'EXISTS (SELECT 1 FROM company_profiles WHERE id=? AND revision=?)':
     'EXISTS (SELECT 1 FROM workspace_head WHERE id=1 AND revision=?)';
   const args=company?[company,job.revision]:[job.revision];
+  if(actor?.assignmentRoster){
+    for(let index=0;index<job.parts;index++){
+      const {results:[part]}=await db.prepare('SELECT payload FROM backup_restore_parts WHERE scope=? AND id=? AND part=?').bind(scope,id,index).all();
+      if(!part)restoreError('备份分包未传齐',409);
+      await privateAccessPlan(db,company,JSON.parse(part.payload),actor);
+    }
+  }
+  const grant=actor?.assignmentEntitlement||actor?.entitlement;
+  const rosterGuard=grant?" AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=? AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)":'';
+  const rosterArgs=grant?[scope,grant.revision,grant.expiresAt,grant.expiresAt]:[];
   const applying="EXISTS (SELECT 1 FROM backup_restore_jobs WHERE scope=? AND id=? AND state='applying')";
   const target=company?'company_records':'workspace_records';
   const recordType="json_extract(item.value,'$.c')",rawKey="json_extract(item.value,'$.k')",rawRecord="json_extract(item.value,'$.v')";
@@ -73,7 +83,7 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   const permitted=actor?.workAssistant===false?"AND NOT EXISTS(SELECT 1 FROM backup_restore_parts p,json_each(p.payload) item WHERE p.scope=backup_restore_jobs.scope AND p.id=backup_restore_jobs.id AND json_extract(item.value,'$.c')='assistantItems')":'';
   batch.push(
     db.prepare(`UPDATE backup_restore_jobs SET state='applying' WHERE scope=? AND id=? AND state='open' AND expires_at>?
-      AND parts=(SELECT COUNT(*) FROM backup_restore_parts WHERE scope=? AND id=?) AND ${ready} ${permitted}`).bind(scope,id,now,scope,id,...args),
+      AND parts=(SELECT COUNT(*) FROM backup_restore_parts WHERE scope=? AND id=?) AND ${ready} ${permitted}${rosterGuard}`).bind(scope,id,now,scope,id,...args,...rosterArgs),
     db.prepare(`INSERT INTO demand_visibility(company_id,demand_id,principal,is_private,titles)
       SELECT part.scope,json_extract(item.value,'$.v.id'),?,CASE WHEN json_extract(item.value,'$.v.visibility')='private' THEN 1 ELSE 0 END,json_array(json_extract(item.value,'$.v.title'))
       FROM backup_restore_parts part,json_each(part.payload) item WHERE part.scope=? AND part.id=? AND ${applying}

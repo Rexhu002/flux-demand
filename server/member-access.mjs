@@ -3,7 +3,7 @@ import '../dist/access-policy.js';
 import {visibilityPrincipal} from './visibility.mjs';
 import {usageApi} from './usage.mjs';
 import {auditResponse,isActivityRoute} from './activity-access.mjs';
-import {accountGrants,teamAccessApi} from './team-access.mjs';
+import {accountGrants,assignmentDirectory,teamAccessApi} from './team-access.mjs';
 import {workspaceApi} from './api.mjs';
 import {assistantAiApi} from './assistant-ai.mjs';
 
@@ -137,7 +137,12 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
         if(url.pathname==='/api/audit')return await auditResponse(request,db,companyId,{actor:manager});
         return await usageApi(request,db,companyId,manager);
       }
-      return await workspaceApi(request,db,template,manager,{manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
+      const roster=await assignmentDirectory(db,companyId,env,verified);
+      if(entitlement&&entitlement.revision!==roster.revision)throw accessError(409,'成员名册已变化，请刷新');
+      const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
+      manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};
+      manager.assignmentRoster=new Set(roster.people.map(p=>p.id));
+      return await workspaceApi(request,db,template,manager,{assignmentPeople:roster.people,manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
     }
     if(!entries.length)refuse();
     const companies=await memberCompanies(db,entries);

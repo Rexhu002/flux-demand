@@ -51,7 +51,7 @@ function feedbackForm(item,demandId=null,back=null){
     '<div class="formgrid"><label class="field">会议日期<input type="date" name="meetingDate" required value="'+esc(item?.meetingDate||reportToday())+'"></label><label class="field">会议名称<input name="meeting" maxlength="120" value="'+esc(item?.meeting)+'" placeholder="例如：策略周会"></label></div>'+
     '<label class="field">关联需求<select name="demandId">'+feedbackOption('','暂不关联',link)+
     (link&&!linkedRows.some(r=>r.id===link)?feedbackOption(link,feedbackDemandName(link),link):'')+linkedRows.map(r=>feedbackOption(r.id,feedbackDemandName(r.id),link)).join('')+'</select></label>'+
-    '<div class="formgrid"><label class="field">跟进人<input name="owner" maxlength="80" value="'+esc(item?.owner)+'"></label><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate)+'"></label></div>'+
+    '<div class="formgrid"><label class="field">跟进人'+assignmentSelect(item?.owner||'',true)+'</label><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate)+'"></label></div>'+
     (item?'<label class="field">处理状态<select name="status">'+feedbackStates.map(s=>feedbackOption(s,s,item.status)).join('')+'</select></label>':'')+
     (item&&!readonly?'<label class="field">本次跟进<textarea rows="2" name="note" maxlength="1500" placeholder="补充进展、下一步或处理结论"></textarea></label>':'')+'</fieldset>'+history+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>关闭</button>'+

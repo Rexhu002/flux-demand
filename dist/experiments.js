@@ -546,7 +546,7 @@ function exampleExperiments(existing,today=reportToday(),now=new Date().toISOStr
     });
     const dailyMeasurements=days.map(d=>({experimentId,placement:spec.placement,metric:'消耗',unit:'元',date:d.date,updatedAt:now,source:'构造示例',
       control:groupTotals([d],0,false).cost,treatment:groupTotals([d],1,false).cost}));
-    return [{id:++id,sampleKey:'core-v1-'+spec.key,title:'示例 · '+spec.title,owner:'示例负责人',state:'实验中',cat:'流量策略',priority:'P2 中',
+    return [{id:++id,sampleKey:'core-v1-'+spec.key,title:'示例 · '+spec.title,owner:'',state:'实验中',cat:'流量策略',priority:'P2 中',
       created:launch+'T08:00:00+08:00',updated:now,archived:false,desc:'构造数据，用于演示广告实验指标。',metric:'消耗',
       sid,experimentId,primaryMetric:'消耗',unit:'元',launchDate:launch,expStart:launch,source:'构造示例',dailyMeasurements,
       metricGroups:[{name:'示例 · '+spec.change,share:50,sid,controlSid:sid+'-CTRL',controlStrategy:'沿用线上'+(index?'素材排序权重':'素材展示策略'),placement:spec.placement,change:spec.change,

@@ -37,23 +37,29 @@ function exampleSchedule(index, status) {
 }
 
 function engineerOptions(selected = []) {
-  return [...new Set([...engineeringRoster, ...rows.flatMap(r => r.engineers || []), ...selected])];
+  return [...new Set([...rows.flatMap(r => r.engineers || []), ...selected])];
 }
 
 function demandOwners(row){
   return row?.owners??(row?.owner?[row.owner]:[]);
 }
-function personChoice(field,name,checked){
-  return '<label class="person-choice"><input type="checkbox" name="'+field+'" value="'+esc(name)+'" '+(checked?'checked':'')+'><span>'+esc(name)+'</span></label>';
+function assignmentPeople(){
+  if(typeof demoMode==='undefined')return [];
+  if(!demoMode)return (workspaceState?.access?.assignmentPeople||[]).filter(p=>p.until==null||p.until>Date.now());
+  return teamDemoState().config.members.filter(m=>!m.expiresAt||Date.parse(m.expiresAt)>Date.now())
+    .map(m=>({id:m.subject,label:m.displayName||m.subject}));
 }
-function addPickerPerson(field){
-  const key=field==='owner'?'owner':'engineer';
-  const input=dialog.querySelector('#new-'+key),name=input.value.trim();
-  if(!name){input.focus();return;}
-  const found=[...dialog.querySelectorAll('input[type=checkbox][name="'+field+'"]')].find(el=>el.value===name);
-  if(found)found.checked=true;
-  else dialog.querySelector('#'+key+'-options').insertAdjacentHTML('beforeend',personChoice(field,name,true));
-  input.value='';input.focus();
+function assignmentDisplay(id){
+  return assignmentPeople().find(person=>person.id===id)?.label||id;
+}
+function assignmentOptions(selected=[]){
+  const people=new Map(assignmentPeople().map(p=>[p.id,p.label===p.id?p.id:p.label+'（'+p.id+'）']));
+  for(const old of selected)if(old&&!people.has(old))people.set(old,old+'（历史分配）');
+  return [...people].sort((a,b)=>a[1].localeCompare(b[1],'zh'));
+}
+function assignmentSelect(selected='',historical=false){
+  return '<select name="owner"><option value="">未分配</option>'+assignmentOptions(historical?[selected]:[]).map(([id,label])=>
+    '<option value="'+esc(id)+'" '+(id===selected?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>';
 }
 function selectedPeople(fd,field){
   return [...new Set(fd.getAll(field).map(name=>String(name).trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
@@ -67,11 +73,11 @@ function flowField(r, name, type='text', placeholder='') {
 
 function personPicker(field,selected){
   const isOwner=field==='owner',key=isOwner?'owner':'engineer',label=isOwner?'负责人':'参与研发';
-  const options=isOwner?[...new Set([...names,...rows.flatMap(demandOwners),...selected])]:engineerOptions(selected);
+  const options=assignmentOptions(selected);
   return '<div class="field">'+label+'</div><div id="'+key+'-options" class="people" role="group" aria-label="'+label+'">'+
-    options.map(n=>personChoice(field,n,selected.includes(n))).join('')+
-    '</div><div class="add-person"><input maxlength="30" id="new-'+key+'" data-new-person="'+field+'" aria-label="新'+label+'姓名" placeholder="输入其他姓名">'+
-    '<button type="button" id="add-'+key+'" data-add-person="'+field+'" class="outline">添加并选中</button></div>';
+    options.map(([id,text])=>'<label class="person-choice"><input type="checkbox" name="'+field+'" value="'+esc(id)+'" '+(selected.includes(id)?'checked':'')+'><span>'+esc(text)+'</span></label>').join('')+
+    '</div>'+(!assignmentPeople().length?'<p class="settings-help">请先在「成员与权限」登记可分配的成员。</p>':'');
+
 }
 function workflowForm(r) {
   return '<fieldset class="workflow-section"><legend>研发与排期</legend>'+personPicker('engineers',r?.engineers||[])+'<div class="formgrid">'+
@@ -259,7 +265,7 @@ function hasGanttStage(row,kind){return ganttStages[kind].fields.some(key=>row[k
 function demandPersonCell(row,field,editable=true){
   const engineers=field==='engineers';
   const label=engineers?'研发':'负责人';
-  const value=engineers?(row.engineers||[]).join('、'):row.owner;
+  const value=(engineers?row.engineers||[]:demandOwners(row)).map(assignmentDisplay).join('、');
   const display=esc(value||'未分配');
   if(!editable||row.archived)return '<span class="person-value" aria-label="'+label+'">'+display+'</span>';
   return '<button type="button" class="person-value" data-person-field="'+field+'" data-person-row="'+row.id+

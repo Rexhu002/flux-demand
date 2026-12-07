@@ -17,7 +17,7 @@ function client(getDb,env={}){
     config:async(company='default')=>(await call('/api/team-access?company='+company,owner)).json(),
     snapshot:async(actor=dev)=>(await call('/api/workspace',actor)).json()};
 }
-const row=id=>({id,title:'需求'+id,owner:'pm',cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-12-01',updated:'2026-12-01',logs:[]});
+const row=id=>({id,title:'需求'+id,owner:owner.subject,cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-12-01',updated:'2026-12-01',logs:[]});
 const editDates=(id,revision)=>({revision,deliveryUpdate:{id,planStart:'2026-12-01',planEnd:'2026-12-04'}});
 async function seed(call){
   const changes=[1,2,3].map(id=>({c:'demands',k:String(id),v:{...row(id),...(id===3?{visibility:'private'}:{})}}));
@@ -113,7 +113,7 @@ test('system roles follow company grants, protect reminders and take effect on d
     assert.deepEqual(admin.records.demands.map(row=>row.id),[1,2]);
     assert.equal(adminTeam.canGrantSuper,false);
     assert((await set(2,role,dev)).ok);
-    assert((await call('/api/workspace',dev,{revision:1,changes:[{c:'demands',k:'4',v:row(4)}]})).ok);
+    assert((await call('/api/workspace',dev,{revision:1,changes:[{c:'demands',k:'4',v:{...row(4),owner:dev.subject}}]})).ok);
     for(const operation of [assignment('another',dev,superRole),assignment('super-access',leader,adminRole),{type:'removeMember',id:'super-access'}])
       assert.equal((await set(3,operation,dev)).status,403);
     assert.equal((await set(3,{...role,id:adminRole},dev)).status,400);
@@ -125,7 +125,7 @@ test('system roles follow company grants, protect reminders and take effect on d
     assert.equal((await call('/api/companies',dev,{id:'other'})).status,403);
     assert.equal((await call('/api/assistant/models',leader)).status,200);
     const time='2026-12-01T00:00:00.000Z',id=crypto.randomUUID();
-    const item={id,kind:'date',status:'open',title:'提醒',owner:'Rex',demandId:null,segment:0,sid:'',controlSid:'',placement:'',dueAt:time,minDays:0,snoozeUntil:'',ruleKey:'',reason:'',createdAt:time,updatedAt:time};
+    const item={id,kind:'date',status:'open',title:'提醒',owner:leader.subject,demandId:null,segment:0,sid:'',controlSid:'',placement:'',dueAt:time,minDays:0,snoozeUntil:'',ruleKey:'',reason:'',createdAt:time,updatedAt:time};
     const changes=[{c:'assistantItems',k:id,v:item}];
     assert((await call('/api/workspace',leader,{revision:2,changes})).ok);
     assert.equal((await snapshot(leader)).records.assistantItems.length,1);
@@ -155,4 +155,42 @@ test('older company configs gain both system roles without elevating custom role
     assert((await set(1,{...member,roleId:'system:super',expiresAt:'2000-01-01T00:00:00.000Z'})).ok);
     assert.equal((await call('/api/assistant/models',dev)).status,403);
   }finally{db.close();}
+});
+
+test('new assignments use current company member accounts, while legacy assignments can be retained or removed',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const {call,set}=client(()=>db);
+  const work=(revision,change)=>call('/api/workspace',owner,{revision,changes:[change]});
+  const demand=(v)=>({c:'demands',k:String(v.id),v});
+  const legacy={...row(1),owner:'原负责人',engineers:['原研发']};
+  // Simulate a database written before the directory restriction.
+  const {workspaceApi}=await import('../server/api.mjs');
+  await workspaceApi(new Request('https://work.test/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({revision:0,changes:[demand(legacy)]})}),db);
+  assert.ok((await set(0,{...member,roleId:'engineer'})).ok);
+  const directory=await (await call('/api/workspace',owner)).json();
+  assert.deepEqual(directory.access.assignmentPeople.find(p=>p.id===dev.subject),{label:'阿林',id:dev.subject,until:null});
+  assert.ok((await work(1,demand({...legacy,title:'允许修改标题'}))).ok);
+  assert.equal((await work(2,demand({...row(2),owner:'原负责人'}))).status,400);
+  assert.equal((await work(2,demand({...row(2),engineers:['原研发']}))).status,400);
+  assert.equal((await work(2,demand({...row(2),owner:'阿林'}))).status,400);
+  const changed={...legacy,owners:[owner.subject,dev.subject],owner:[owner.subject,dev.subject].join('、'),engineers:[dev.subject]};
+  assert.ok((await work(2,demand(changed))).ok);
+  assert.equal((await work(3,demand(legacy))).status,400);
+  const fb={id:'fb',text:'测试',meeting:'',meetingDate:'2026-12-07',dueDate:'',owner:'不存在',status:'待跟进',demandId:null,updates:[],createdAt:'2026-12-07T10:00:00.000Z',updatedAt:'2026-12-07T10:00:00.000Z'};
+  const feedback={c:'feedback',k:'fb',v:fb};
+  assert.equal((await work(3,feedback)).status,400);
+  assert.ok((await work(3,{...feedback,v:{...fb,owner:dev.subject}})).ok);
+  const at='2026-12-07T10:00:00.000Z',id=crypto.randomUUID();
+  const reminder={id,kind:'date',status:'open',title:'复核结果',owner:'未登记',demandId:null,segment:0,sid:'',controlSid:'',placement:'',dueAt:at,minDays:0,snoozeUntil:'',ruleKey:'',reason:'',createdAt:at,updatedAt:at};
+  assert.equal((await work(4,{c:'assistantItems',k:id,v:reminder})).status,400);
+  assert.ok((await work(4,{c:'assistantItems',k:id,v:{...reminder,owner:dev.subject}})).ok);
+  const job={id:'8'.repeat(64),revision:5,parts:1};
+  const restore=op=>call('/api/workspace',owner,{restore:{...job,...op}});
+  assert.ok((await restore({action:'begin'})).ok);
+  assert.equal((await restore({action:'part',index:0,changes:[demand({...row(3),owner:'任意姓名'})]})).status,400);
+  assert.ok((await restore({action:'part',index:0,changes:[demand({...row(3),owner:dev.subject})]})).ok);
+  assert.ok((await set(1,{type:'removeMember',id:member.id})).ok);
+  assert.equal((await restore({action:'commit'})).status,400);
+  assert.ok((await work(5,demand({...changed,engineers:[]}))).ok);
 });

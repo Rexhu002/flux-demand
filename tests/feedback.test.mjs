@@ -35,11 +35,12 @@ test('the meeting form links a demand, records follow-up history and keeps text 
   let items=[],failure=false;
   const fields={text:'需要拆分卡位',meeting:'周会',meetingDate:'2026-12-01',demandId:'17',owner:'',dueDate:''};
   const context={document:{addEventListener:(k,cb)=>events[k]=cb,querySelector:()=>form},
-    workspaceState:{},databaseRecords:()=>items,rows:[{id:17,title:'卡位实验'}],
+    demoMode:false,workspaceState:{access:{assignmentPeople:[{id:"Rex",label:"Rex"}]}},databaseRecords:()=>items,rows:[{id:17,title:'卡位实验'}],
     writeCollections:async data=>{if(failure)throw Error('保存失败');items=data.feedback;},
     FormData:class{get(k){return fields[k];}},dialog:{close(){},querySelector:()=>({focus(){}})},
     openDialog:html=>{panel.form=html;},activityTime:String,dhead:()=>'',activityUuid:()=>form.dataset.feedbackKey,
     reportToday:()=>'2026-12-01',esc:v=>String(v??''),$:()=>panel,render(){},toast(){},details(){}};
+  runInNewContext(readFileSync(new URL('../dist/workflow.js',import.meta.url),'utf8'),context);
   runInNewContext(readFileSync(new URL('../dist/feedback.js',import.meta.url),'utf8'),context);
   context.feedbackForm(null,17,17);
   assert.match(panel.form,/value="17" selected/);
