@@ -815,3 +815,10 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .board-metric-menu>div{display:grid;gap:8px;padding:10px}
 .board-metric-menu label{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px}
 .board-active-calc{font:inherit}
+
+#dataset-space .studio-shelves :is(.metric-chip-trigger,#board-filter-metric){display:inline-flex;align-items:center;justify-content:flex-start;gap:5px;width:auto;max-width:100%;font:inherit;color:inherit}
+#dataset-space .studio-shelves #board-filter-metric{font-weight:600;white-space:nowrap}
+#dataset-space .metric-chip-trigger span{overflow-wrap:anywhere}
+#dataset-space .metric-picker label:focus-within,#dataset-space .metric-picker label:hover{background:var(--edge)}
+#dataset-space .explore-field [data-board-field][aria-pressed="true"]{color:var(--forest);font-weight:600}
+#dataset-space .explore-field [data-board-field][aria-pressed="true"]::after{content:"✓";margin-inline-start:auto;padding-inline:5px}

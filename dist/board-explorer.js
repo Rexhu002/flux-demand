@@ -25,9 +25,25 @@ function boardSaveLabel(mode){
   if(mode==='update')return boardChanged()?'查询并更新当前配置':'更新当前配置';
   return boardChanged()?(openedBoardView?'查询并另存为':'查询并保存配置'):(openedBoardView?'另存为':'保存配置');
 }
+function captureMetricPicker(){
+  const menu=document.querySelector('.metric-picker[open]');
+  if(!menu?.open)return null;
+  return {source:menu.dataset.source,field:document.activeElement?.dataset.boardMetric,scroll:menu.lastElementChild.scrollTop};
+}
+function restoreMetricPicker(state){
+  if(!state||state.source!==explorerDraft.dataset)return;
+  const menu=document.querySelector('.metric-picker');
+  if(!menu)return;
+  menu.open=true;
+  positionBoardMenu(menu);
+  const active=state.field&&menu.querySelector('[data-board-metric="'+CSS.escape(state.field)+'"]');
+  (active||menu.firstElementChild).focus({preventScroll:true});
+  menu.lastElementChild.scrollTop=state.scroll;
+}
 function refreshExplorer(){
   const scroll=document.querySelector('.board-shortcuts')?.scrollLeft||0;
   if(explorerUi.auto && runBoardQuery()){renderDataBoard();return;}
+  const picker=captureMetricPicker();
   const pending=document.querySelector('.board-pending');
   if(pending)pending.hidden=!boardChanged();
   for(const button of document.querySelectorAll('[data-save-board]'))button.textContent=boardSaveLabel(button.dataset.saveBoard);
@@ -35,6 +51,7 @@ function refreshExplorer(){
   for(const [selector,markup] of [['.saved-board-bar',savedBoardChoices()],['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query],['.board-scope',parts.scope]]){
     const node=document.querySelector(selector);if(node)node.outerHTML=markup;
   }
+  restoreMetricPicker(picker);
   const launch=document.querySelector('.studio-launch');if(launch)launch.innerHTML=icon('sliders')+esc(explorerTypes[explorerDraft.display])+'　›';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
 }
@@ -86,7 +103,7 @@ function boardFields(group,keys){
   return '<section><h3>'+group+'</h3>'+keys.map(k=>{
     const dimension=Object.hasOwn(boardDims,k),name=boardFieldName(k);
     return '<div class="explore-field" data-search-name="'+esc(name.toLowerCase())+'"'+(name.toLowerCase().includes(explorerUi.search.trim().toLowerCase())?'':' hidden')+'>'+
-      '<button type="button" draggable="true" data-board-field="'+k+'" title="拖入配置区，或点击用作'+(dimension?'维度':'指标')+'"><span aria-hidden="true">'+(dimension?'▦':'#')+'</span>'+esc(name)+'</button>'+
+      '<button type="button" draggable="true" data-board-field="'+k+'" '+(dimension?'':'aria-pressed="'+explorerDraft.metrics.includes(k)+'" ')+'title="'+(dimension?'拖入配置区，或点击用作维度':'拖入纵轴，或点击勾选、取消指标')+'"><span aria-hidden="true">'+(dimension?'▦':'#')+'</span>'+esc(name)+'</button>'+
       (dimension?'<button class="field-filter" data-add-filter="'+k+'" title="用作筛选" aria-label="按'+esc(name)+'筛选">筛选</button>':'')+'</div>';
   }).join('')+'</section>';
 }
@@ -103,11 +120,11 @@ function boardChip(key,slot,index,role){
   if(isMetric){
     const calc=q.metricCalc?.[key]||'';
     const active=[value&&options[value],boardCalcLabels[calc]].filter(Boolean).join(' · ');
-    control=(active?'<small class="board-active-calc">'+esc(active)+'</small>':'')+
-      '<details class="board-metric-menu" name="board-shelf-menus"><summary class="board-caret" aria-label="'+esc(field)+'计算设置" title="'+esc(field)+'计算设置"></summary><div>'+
+    control='<details class="board-metric-menu" name="board-shelf-menus"><summary class="board-caret metric-chip-trigger" aria-label="'+esc(field)+'计算设置" title="调整计算口径">'+
+      '<span>'+esc(field)+'</span>'+(active?'<small class="board-active-calc">'+esc(active)+'</small>':'')+'</summary><div>'+
       '<label>聚合方式'+select('data-board-agg="'+esc(key)+'"',options,value)+'</label><label>结果计算'+select('data-board-calc="'+esc(key)+'"',{'':'原值',...boardCalcLabels},calc)+'</label></div></details>';
   }else if(key==='date')control=select('id="board-grain" aria-label="统计日时间粒度"',options,value);
-  return '<span class="explore-chip '+slot+'">'+(role?'<b class="board-dimension-role">'+role+'</b>':'')+esc(field)+control+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
+  return '<span class="explore-chip '+slot+'">'+(role?'<b class="board-dimension-role">'+role+'</b>':'')+(isMetric?'':esc(field))+control+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
 }
 function boardFilterMenu(key,label,value,items,compact=false){
   const trigger=compact?' class="board-caret" aria-label="'+esc(label)+'" title="'+esc(label)+'"':'';
@@ -147,7 +164,12 @@ function explorerMarkup(records,latest){
   const shelf=(slot,name,keys,choices)=>{
     const axis=slot==='axis',remaining=choices.filter(k=>!keys.includes(k));
     const chips=keys.map((key,i)=>boardChip(key,axis?'dimension':'metric',i,axis&&keys.length>1?(i===0?'主维度':'分组'):'')).join('');
-    const label=axis?(keys.length?'选择分组维度':'选择横轴维度'):'选择指标';
+    if(!axis){
+      const checks=choices.map(k=>'<label><input type="checkbox" data-board-metric="'+esc(k)+'" '+(keys.includes(k)?'checked':'')+'><span>'+esc(boardFieldName(k))+'</span></label>').join('');
+      const picker='<details class="board-filter-menu metric-picker" name="board-shelf-menus" data-source="'+esc(q.dataset)+'"><summary id="board-filter-metric" title="选择指标" aria-label="选择纵轴指标" class="board-caret">'+name+'</summary><div class="board-filter-options studio-multi" role="group" aria-label="可选指标">'+checks+'</div></details>';
+      return '<div class="explore-shelf" data-board-drop="metric">'+picker+'<div class="explore-filter-list">'+chips+'</div></div>';
+    }
+    const label=keys.length?'选择分组维度':'选择横轴维度';
     const picker=remaining.length?boardFilterMenu(slot,label,'',remaining.map(k=>'<button type="button" data-board-pick="'+slot+'" data-key="'+esc(k)+'">'+esc(boardFieldName(k))+'</button>').join(''),true):'';
     return '<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+chips+picker+'</div></div>';
   };
@@ -193,6 +215,7 @@ function boardPanelTabs(){
     '<button type="button" data-board-panel="'+k+'" aria-pressed="'+(boardPanel===k)+'">'+label+'</button>').join('')+'</div>';
 }
 function renderDataBoard(){
+  const picker=captureMetricPicker();
   ensureHiveCatalog();
   const scroll=document.querySelector('.board-shortcuts')?.scrollLeft||0;
   destroyBoardChart();
@@ -245,6 +268,7 @@ function renderDataBoard(){
   $('#dataset-space').innerHTML=shortcuts+'<div id="board-explorer-layout" class="studio-grid'+(boardEditing?' editing':'')+'" data-panel="'+boardPanel+'">'+fields+editor+
     '<div class="studio-canvas"><div class="studio-shelves">'+query+scope+'</div>'+result+pending+'</div></div>';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
+  restoreMetricPicker(picker);
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
 document.addEventListener('click',event=>{
@@ -315,6 +339,11 @@ function editFilterValue(key,value){
 }
 document.addEventListener('change',e=>{
   const el=e.target,id=el.id;
+  if(el.dataset?.boardMetric){
+    const key=el.dataset.boardMetric;
+    if(el.checked)placeBoardField(key,'metric');else clearBoardField(key,'metric');
+    return;
+  }
   if(el.dataset?.boardAgg||el.dataset?.boardCalc){
     const agg=!!el.dataset.boardAgg,key=el.dataset.boardAgg||el.dataset.boardCalc,field=agg?'metricAgg':'metricCalc';
     const options={...explorerDraft[field]};
@@ -401,7 +430,9 @@ document.addEventListener('click',e=>{
     }
   }else if(d.boardHistory)boardHistory(d.boardHistory==='undo');
   else if(d.boardField){
-    placeBoardField(d.boardField,Object.hasOwn(boardDims,d.boardField)?'dimension':'metric');
+    const dimension=Object.hasOwn(boardDims,d.boardField);
+    if(!dimension&&explorerDraft.metrics.includes(d.boardField))clearBoardField(d.boardField,'metric');
+    else placeBoardField(d.boardField,dimension?'dimension':'metric');
     document.querySelector('[data-board-field="'+CSS.escape(d.boardField)+'"]')?.focus({preventScroll:true});
   }
   else if(d.addFilter)placeBoardField(d.addFilter,'filter');
