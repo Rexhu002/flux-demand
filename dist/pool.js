@@ -301,7 +301,7 @@ function poolTable(data) {
     const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
     const actions='<div class="pool-row-actions">'+adjustGroupButton(r)+'<button type="button" class="glance-open" data-edit-demand="'+r.id+'">编辑</button></div>';
     const placementText=demandPlacementLabel(r);
-    const cells={title:name,actions,priority,rank,state:status,owner,placements:'<button type="button" class="cell-value" data-edit-demand="'+r.id+'" title="'+esc(placementText)+'">'+esc(placementText)+'</button>',updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
+    const cells={title:name,actions,priority,rank,state:status,owner,engineers:demandPersonCell(r,'engineers'),placements:'<button type="button" class="cell-value" data-edit-demand="'+r.id+'" title="'+esc(placementText)+'">'+esc(placementText)+'</button>',updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
     const classes={updated:'date',experiment:'pool-exp-cell'};
     return '<tr data-id="'+r.id+'">'+poolColumns.map(({field})=>
       '<td data-pool-field="'+field+'"'+(classes[field]?' class="'+classes[field]+'"':'')+'>'+cells[field]+'</td>').join('')+'</tr>';
@@ -343,6 +343,44 @@ async function quickSave(id,field,raw,previous) {
   else render();
   toast(poolLabels[field]+'已保存');
 }
+
+let personEditor=null;
+document.addEventListener('click',event=>{
+  const trigger=event.target.closest('[data-person-field]');
+  if(!trigger)return;
+  const row=rows.find(r=>r.id===Number(trigger.dataset.personRow));
+  if(!row||row.archived)return;
+  const field=trigger.dataset.personField;
+  personEditor={id:row.id,field,initial:JSON.stringify(row[field])};
+  const content=field==='engineers'?engineerPicker(row.engineers||[]):
+    '<label class="field">负责人<input required maxlength="30" name="owner" value="'+esc(row.owner)+'"></label>';
+  openDialog(dhead(field==='engineers'?'编辑研发':'编辑负责人',row.title)+'<form id="person-editor"><div class="dbody">'+content+
+    '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存</button></div></form>');
+});
+document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(form.id!=='person-editor')return;
+  event.preventDefault();
+  const {id,field,initial}=personEditor;
+  const row=rows.find(r=>r.id===id);
+  const error=form.querySelector('[role=alert]');
+  if(!row||row.archived||JSON.stringify(row[field])!==initial){error.textContent='人员已更新，请重新打开。';return;}
+  const fd=new FormData(form);
+  const value=field==='engineers'?readWorkflow(fd).engineers:String(fd.get('owner')).trim();
+  if(field==='owner'&&!value){error.textContent='请填写负责人。';return;}
+  if(JSON.stringify(row[field]??[])!==JSON.stringify(value)){
+    const label=field==='engineers'?'研发':'负责人',now=new Date().toISOString();
+    const display=v=>Array.isArray(v)?v.join('、')||'未分配':v||'未分配';
+    const log={at:now,text:label+'由「'+display(row[field])+'」调整为「'+display(value)+'」'};
+    const next={...row,[field]:value,updated:now,logs:[...row.logs,log]};
+    if(!await save(rows.map(r=>r.id===id?next:r)))return;
+  }
+  const left=document.querySelector('.gscroll')?.scrollLeft;
+  dialog.close();render();
+  const scroll=document.querySelector('.gscroll');
+  if(scroll&&left!=null)scroll.scrollLeft=left;
+  toast('已保存');
+});
 
 let activeCell = null;
 function closeCell() {

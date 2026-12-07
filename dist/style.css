@@ -104,9 +104,9 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 
 /* Resolve the title against the viewport before adding the independent field widths. */
 .tablewrap .demand-table{
-  --width-title:max(12.5rem,100% - 58.5rem - var(--width-placements,130px));--width-experiment:13rem;--width-priority:6.25rem;--width-rank:6.5rem;
+  --width-title:max(12.5rem,100% - 58.5rem - var(--width-placements,130px) - var(--width-engineers,8rem));--width-experiment:13rem;--width-priority:6.25rem;--width-rank:6.5rem;
   --width-state:10.25rem;--width-owner:6.25rem;--width-updated:6.25rem;--width-actions:10rem;
-  width:calc(var(--width-title) + var(--width-experiment) + var(--width-priority) + var(--width-rank) + var(--width-state) + var(--width-owner) + var(--width-updated) + var(--width-placements,130px) + var(--width-actions));
+  width:calc(var(--width-title) + var(--width-experiment) + var(--width-priority) + var(--width-rank) + var(--width-state) + var(--width-owner) + var(--width-engineers,8rem) + var(--width-updated) + var(--width-placements,130px) + var(--width-actions));
   min-width:0;table-layout:fixed
 }
 .demand-table .experiment-col{width:var(--width-experiment)}
@@ -117,7 +117,7 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .demand-table .priority-col{width:var(--width-priority)}
 .demand-table .rank-col{width:var(--width-rank)}
 .demand-table .state-col{width:var(--width-state)}
-.demand-table .owner-col{width:var(--width-owner)}
+.demand-table .owner-col{width:var(--width-owner)}.demand-table .engineers-col{width:var(--width-engineers,8rem)}
 .demand-table .updated-col{width:var(--width-updated)}
 .demand-table .actions-col{width:var(--width-actions)}
 .pool-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
@@ -460,3 +460,14 @@ main:has(#home-space:not([hidden])) .intro p{margin:0}
 .glegend-source{border:1px solid var(--phase-ink);border-radius:5px;padding:4px 8px;font-size:13px;cursor:grab;user-select:none;touch-action:none}
 .glegend-source.drag-source{cursor:grabbing;outline:2px solid var(--phase-ink)}
 .gtask .gbar{border:1px solid var(--phase-ink)}.gtask .gbar.gmilestone{background:var(--phase-ink)}
+
+.gantt{--gtitle:clamp(175px,18vw,250px);--gowner:88px;--gengineers:124px;min-width:calc(var(--gtitle) + var(--gowner) + var(--gengineers) + var(--days) * 28px)}
+.gantt .grow{grid-template-columns:var(--gtitle) var(--gowner) var(--gengineers) minmax(0,1fr)}
+.ghead>b.gperson-head{position:static;align-content:center}
+.gantt .schedule-track{grid-column:4}.gantt .drop-lane>b{grid-column:1 / 4}
+.gperson{min-width:0;display:flex;align-items:center;padding:4px 9px;border-right:1px solid var(--line)}
+.person-value{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.4;text-align:left}
+button.person-value{background:transparent;border:0;padding:3px 0;font:inherit;cursor:pointer}
+button.person-value:hover{text-decoration:underline}
+.gbacklog-people{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+@media(max-width:700px){.gantt{--gtitle:132px;--gowner:74px;--gengineers:96px}}

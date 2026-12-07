@@ -67,7 +67,7 @@ function startPreview(g) {
       // Give unscheduled and off-month demands a dated drop target while the palette is held.
       g.extra=document.createElement('div');
       g.extra.innerHTML=[...g.candidates.values()].filter(row=>!shown.has(row.id)&&!hasGanttStage(row,g.legend)).sort((a,b)=>a.rank-b.rank)
-        .map(row=>'<div class="grow gtask" data-rank-target="'+row.id+'"><b class="gtask-label">'+esc(row.title)+'</b><div class="gtrack"></div></div>').join('');
+        .map(row=>'<div class="grow gtask" data-rank-target="'+row.id+'"><b class="gtask-label">'+esc(row.title)+'</b>'+ganttPeople(row,false)+'<div class="gtrack"></div></div>').join('');
       g.scroll.querySelector('.gantt').append(g.extra);
     }else{
       g.lane=g.source.closest('.gtask')?.querySelector('.gtrack')||g.scroll.querySelector('.schedule-track');
