@@ -63,7 +63,7 @@ function memberDemandPage(rows,route){
     const row=rows.find(r=>String(r.id)===route);
     return '<section class="pool member-panel"><a class="member-back" href="#demands">返回需求池</a>'+
       (row?'<header><small>AD-'+esc(row.id)+'</small><h2>'+esc(row.title)+'</h2>'+memberStatus(row)+'</header><h3>排期</h3>'+
-        (memberSchedule(row)||'待排期')+(memberHasExperiment(row)?'<p><a class="outline" href="#experiments/'+esc(row.id)+'">查看实验进度</a></p>':''):
+        (memberSchedule(row)||'待排期')+'<div data-member-timeline="'+esc(row.id)+'" aria-live="polite">正在读取需求时间线…</div>'+(memberHasExperiment(row)?'<p><a class="outline" href="#experiments/'+esc(row.id)+'">查看实验进度</a></p>':''):
         '<p>当前没有可查看的需求。</p>')+'</section>';
   }
   const board=route==='board',gantt=/^gantt(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?$/.exec(route);
@@ -131,6 +131,27 @@ async function loadMemberMetrics(panel,state){
     panel.querySelector('button').onclick=()=>loadMemberMetrics(panel,state);
   }
 }
+async function loadMemberTimeline(panel,state){
+  const id=Number(panel.dataset.memberTimeline);
+  try{
+    let items;
+    if(state.access.demoPreview){
+      items=state.records.demands.find(row=>row.id===id)?.timeline;
+    }else{
+      const query=new URLSearchParams({company:state.access.companyId,view:'member-timeline',id:String(id)});
+      const response=await fetch('/api/workspace?'+query,{cache:'no-store'});
+      if(!response.ok)throw Error('时间线读取失败，请检查项目访问权限。');
+      const detail=await response.json();
+      if(detail.id===id)items=detail.timeline;
+    }
+    if(!Array.isArray(items))throw Error('时间线暂不可用。');
+    if(panel.isConnected)panel.innerHTML=DemandTimeline.render(items);
+  }catch(error){
+    if(!panel.isConnected)return;
+    panel.innerHTML='<p>'+esc(error.message)+'</p><button type="button" class="outline">重新读取</button>';
+    panel.querySelector('button').onclick=()=>loadMemberTimeline(panel,state);
+  }
+}
 function memberRailCompact(){
   try{return localStorage.getItem('flowdesk-member-compact')==='1';}catch{return false;}
 }
@@ -183,6 +204,8 @@ function renderMemberWorkspace(state,notice=''){
     void recordUsage('revenue.view');
   }
   const status=host.querySelector('#member-status'),refresh=host.querySelector('[data-member-refresh]');
+  const timeline=host.querySelector('[data-member-timeline]');
+  if(access.assignedProgress&&timeline?.dataset?.memberTimeline)void loadMemberTimeline(timeline,state);
   const panel=host.querySelector('[data-member-metrics]');
   if(access.assignedProgress&&panel?.dataset?.memberMetrics)void loadMemberMetrics(panel,state);
   const collapse=host.querySelector('[data-member-collapse]');

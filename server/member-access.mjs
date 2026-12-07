@@ -1,6 +1,7 @@
 import {sitesDisplayName} from './identity.mjs';
 import {deploymentApi} from './deployment.mjs';
 import '../dist/access-policy.js';
+import '../dist/demand-timeline.js';
 import {visibilityPrincipal} from './visibility.mjs';
 import {usageApi} from './usage.mjs';
 import {auditResponse,isActivityRoute} from './activity-access.mjs';
@@ -26,7 +27,7 @@ async function memberCompanies(db,entries){
 }
 // This role reads assigned projects directly from SQLite/D1.
 // Detail reads use the same assignment predicate and return allowlisted experiment fields.
-async function assignedProgressRead(db,companyId,companies,verified,grant,viewer,experimentId=null){
+async function assignedProgressRead(db,companyId,companies,verified,grant,viewer,demandId=null,view=null){
   const scoped=companyId!=='default';
   const table=scoped?'company_records':'workspace_records';
   const dates=['productDesignStart','productDesignEnd','technicalDesignStart','technicalDesignEnd','scheduleQueueDate','planStart','planEnd','pauseDate','demandEnd','launchDate','sidStart','expStart','expEnd','collected'];
@@ -37,7 +38,7 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
     UNION ALL SELECT json_extract(d.value,'$.date') FROM json_each(r.payload,'$.metricGroups') g,json_each(g.value,'$.days') d
     ) WHERE dt<date('now','+8 hours') AND dt>max(coalesce(json_extract(r.payload,'$.sidStart'),''),coalesce(json_extract(r.payload,'$.launchDate'),''))
     AND dt>=coalesce(json_extract(r.payload,'$.expStart'),'') AND dt<=coalesce(nullif(json_extract(r.payload,'$.expEnd'),''),'9999-12-31'))`;
-  const detail=experimentId!==null;
+  const detail=demandId!==null;
   const columns=detail?'r.record_id AS id,r.payload':`CAST(r.record_id AS INTEGER) id,json_extract(r.payload,'$.title') title,
     json_extract(r.payload,'$.state') state,json_array_length(r.payload,'$.segmentHistory') pastSegments,
     (coalesce(json_array_length(r.payload,'$.metricGroups'),0)>0 OR coalesce(json_array_length(r.payload,'$.dailyMeasurements'),0)>0
@@ -53,11 +54,13 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
     AND ((json_type(r.payload,'$.owners') IS NOT 'array' AND json_extract(r.payload,'$.owner')=?)
       OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.owners') WHERE type='text' AND value=?)
       OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.engineers') WHERE type='text' AND value=?))
-    ORDER BY id DESC`).bind(...(scoped?[companyId]:[]),...(detail?[experimentId]:[]),companyId,grant.accessRevision,grant.expiresAt,grant.expiresAt?Date.parse(grant.expiresAt):null,
+    ORDER BY id DESC`).bind(...(scoped?[companyId]:[]),...(detail?[demandId]:[]),companyId,grant.accessRevision,grant.expiresAt,grant.expiresAt?Date.parse(grant.expiresAt):null,
       companyId,visibilityPrincipal(verified),verified.subject,verified.subject,verified.subject).all();
   if(detail){
-    if(!results.length)return memberReply({error:'当前没有可查看的实验'},404);
-    return memberReply({experiment:globalThis.FlowTeam.memberExperiment(JSON.parse(results[0].payload))});
+    if(!results.length)return memberReply({error:'当前没有可查看的需求'},404);
+    const row=JSON.parse(results[0].payload);
+    if(view==='member-timeline')return memberReply({id:Number(demandId),timeline:globalThis.DemandTimeline.events(row)});
+    return memberReply({experiment:globalThis.FlowTeam.memberExperiment(row)});
   }
   const demands=results.map(r=>{
     const out={id:r.id,title:r.title,state:r.state};
@@ -210,10 +213,11 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const progressGrant=entries.find(e=>e.companyId===companyId&&e.roleId===team.memberRole);
     if(progressGrant){
       if(url.pathname!=='/api/workspace'||request.method!=='GET')refuse();
-      const detail=url.searchParams.get('view')==='member-experiment';
+      const view=url.searchParams.get('view');
+      const detail=view==='member-experiment'||view==='member-timeline';
       const id=url.searchParams.get('id');
       if(detail&&!/^[1-9]\d*$/.test(id||''))return memberReply({error:'需求编号无效'},400);
-      return await assignedProgressRead(db,companyId,companies,verified,progressGrant,viewer,detail?id:null);
+      return await assignedProgressRead(db,companyId,companies,verified,progressGrant,viewer,detail?id:null,view);
     }
     const profile=entries.find(e=>e.companyId===companyId&&typeof e.displayName==='string'&&e.displayName.trim());
     const identity=profile?{...verified,label:profile.displayName.trim().slice(0,80)}:verified;

@@ -223,6 +223,13 @@ test('ordinary members read only live assigned project schedules and experiment 
   assert.deepEqual(Object.keys(state.records),['demands']);
   assert.deepEqual(state.records.demands.map(r=>r.id),[6,2,1]);
   assert.deepEqual(state.records.demands.at(-1),{id:1,title:data.title,state:'实验中',planStart:data.planStart,expStart:data.expStart,expEnd:data.expEnd,sidStart:data.sidStart,latestDay:'2026-11-05',segment:1});
+  const timeline=id=>call('/api/workspace?view=member-timeline&id='+id,dev);
+  const timelineResult=await (await timeline(1)).json();
+  assert.equal(timelineResult.id,1);
+  assert.ok(timelineResult.timeline.some(event=>event.title==='研发开始'));
+  assert.doesNotMatch(JSON.stringify(timelineResult),/never-return|private metrics|internal.test|prdUrl|owner|engineers/);
+  for(const id of [3,4,5,888])assert.equal((await timeline(id)).status,404);
+  assert.equal((await timeline('invalid')).status,400);
   const detail=id=>call('/api/workspace?view=member-experiment&id='+id,dev);
   const detailResponse=await detail(1);
   assert.equal(detailResponse.status,200);
@@ -239,6 +246,7 @@ test('ordinary members read only live assigned project schedules and experiment 
   assert.ok((await write(1,[{...row(1),owner:outsider.subject},{...row(2),engineers:[]}])).ok);
   assert.deepEqual((await snapshot(dev)).records.demands.map(r=>r.id),[6]);
   assert.equal((await detail(1)).status,404);
+  assert.equal((await timeline(1)).status,404);
   assert.ok((await set(2,{type:'removeMember',id:'ordinary'})).ok);
   assert.equal((await call('/api/workspace',dev)).status,403);
 });

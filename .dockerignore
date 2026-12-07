@@ -37,6 +37,7 @@
 !dist/inspect.js
 !dist/manual-tracking.js
 !dist/member.js
+!dist/demand-timeline.js
 !dist/monitor-diagnostics.js
 !dist/pool-widths.js
 !dist/pool.js

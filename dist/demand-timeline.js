@@ -1,0 +1,77 @@
+'use strict';
+
+(() => {
+  const statuses=new Set(['产品方案设计','技术/设计方案产出','待排期','开发中','实验中','已结束','暂停']);
+  const planned=[
+    ['productDesignStart','产品方案设计开始'],['productDesignEnd','产品方案设计结束'],
+    ['technicalDesignStart','技术 / 设计方案开始'],['technicalDesignEnd','技术 / 设计方案产出'],
+    ['scheduleQueueDate','待排期'],['planStart','研发开始'],['planEnd','研发结束']
+  ];
+
+  function businessDay(value){
+    if(typeof value!=='string')return '';
+    const prefix=value.slice(0,10);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(prefix))return '';
+    const midnight=Date.parse(prefix+'T00:00:00Z');
+    if(!Number.isFinite(midnight)||new Date(midnight).toISOString().slice(0,10)!==prefix)return '';
+    if(value===prefix)return value;
+    if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value))return '';
+    const time=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)?value:value+'+08:00');
+    return Number.isFinite(time)?new Date(time+8*3600000).toISOString().slice(0,10):'';
+  }
+
+  function events(row){
+    const result=[];
+    function add(value,title,kind,stage=0){
+      const day=businessDay(value);
+      if(day)result.push({day,title,kind,stage});
+    }
+    add(row.created,'创建需求','记录');
+    for(const [key,title] of planned)add(row[key],title,'计划');
+    const history=Array.isArray(row.segmentHistory)?row.segmentHistory:[];
+    const stages=[...history,row];
+    stages.forEach((s,i)=>{
+      if(!s)return;
+      const stage=stages.length>1?i+1:0;
+      add((i===history.length?s.sidStart:s.start)||history[i-1]?.closed,i?'调整实验分组':'流量组生效','记录',stage);
+      add(s.launchDate,'实验上线','记录',stage);
+      // A superseded window may originally have been scheduled beyond the switch.
+      const closed=i<history.length?businessDay(s.closed):'';
+      for(const [key,label] of [['expStart','实验观察开始'],['expEnd','实验观察结束']]){
+        if(!closed||businessDay(s[key])<=closed)add(s[key],label,'计划',stage);
+      }
+      for(const decision of Array.isArray(s.experimentDecisions)?s.experimentDecisions:[]){
+        if(['继续观察','放量','回滚'].includes(decision?.outcome))add(decision.at,'实验决策 · '+decision.outcome,'记录',stage);
+      }
+      add(s.collected,'实验数据回收','记录',stage);
+    });
+    add(row.pauseDate,'暂停节点','排期');
+    add(row.demandEnd,'需求结束节点','排期');
+    for(const log of Array.isArray(row.logs)?row.logs:[]){
+      if(typeof log?.text!=='string')continue;
+      const change=log.text.match(/(?:^|；)状态由「([^」]+)」调整为「([^」]+)」(?:；|$)/);
+      if(change&&statuses.has(change[1])&&statuses.has(change[2]))add(log.at,change[1]+' → '+change[2],'状态');
+    }
+    return result.sort((a,b)=>a.day.localeCompare(b.day));
+  }
+
+  function render(items){
+    const groups=new Map();
+    for(const item of items){
+      if(!groups.has(item.day))groups.set(item.day,[]);
+      groups.get(item.day).push(item);
+    }
+    const days=[...groups.keys()];
+    function list(dates){
+      return '<ol class="timeline-days">'+dates.map(day=>'<li><time datetime="'+esc(day)+'">'+esc(day)+'</time><ul>'+
+        groups.get(day).map(e=>'<li><small data-planned="'+(e.kind==='计划'||e.kind==='排期')+'">'+esc(e.kind)+'</small><span>'+
+          esc(e.title)+(e.stage?' <em>第 '+esc(e.stage)+' 段</em>':'')+'</span></li>').join('')+'</ul></li>').join('')+'</ol>';
+    }
+    const content=days.length>6?list(days.slice(0,2))+'<details><summary>中间 '+(days.length-4)+' 个日期</summary>'+
+      list(days.slice(2,-2))+'</details>'+list(days.slice(-2)):list(days);
+    return '<section class="demand-timeline" aria-label="需求时间线"><header><h3>需求时间线</h3>'+
+      (items.length?'<small>'+days.length+' 个日期 · '+items.length+' 个节点</small>':'')+'</header>'+
+      (items.length?content:'<p>暂无已记录日期的节点。</p>')+'</section>';
+  }
+  globalThis.DemandTimeline=Object.freeze({events,render});
+})();
