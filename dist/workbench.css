@@ -32,19 +32,16 @@ main:has(#home-space:not([hidden])) .intro #subtitle{display:block;font-size:13p
 #find-launch svg{width:15px;height:15px}kbd{font:11px/1.4 ui-monospace,monospace;background:white;border:1px solid var(--edge);padding:0 4px;border-radius:3px}
 .rail-control{display:none}
 @media(min-width:721px){
-  #sidebar .brand,.member-rail .brand{display:grid;grid-template-columns:33px minmax(0,1fr) 40px;align-items:center;column-gap:8px;row-gap:0;padding-inline:3px;margin:0 0 18px;min-height:42px}
-  .brand>.brandmark{grid-column:1;grid-row:1/3}
-  .brand>strong,.brand>.brandeng{grid-column:2}
-  .brand>strong{grid-row:1;align-self:end;line-height:1.15}
-  .brand>.brandeng{grid-row:2;align-self:start;font-size:12px;letter-spacing:.02em;color:#b9c7b8;line-height:1.25}
-  .brand>.rail-control{display:inline-grid;grid-column:3;grid-row:1/3;place-items:center;width:40px;height:40px;padding:0;border:1px solid #546458;border-radius:8px;color:#e6ede4;background:transparent}
-  .rail-control svg{display:block;width:19px;height:19px}
-  .rail-control:hover{background:#34463a;border-color:#819282}
-  .rail-control:focus-visible{outline:2px solid #ffb591;outline-offset:2px}
-  .rail-control[aria-expanded="false"] .rail-direction{transform:scaleX(-1);transform-box:fill-box;transform-origin:center}
-  .compact-rail #sidebar .brand,.member-shell[data-compact=true] .member-rail .brand{grid-template-columns:40px;justify-content:center;padding:0}
+  #sidebar .brand,.member-rail .brand{display:flex;align-items:center;gap:5px;padding:0;margin:0 0 18px;min-height:36px}
+  .brand>strong{font-size:21px}
+  .brand>.brandeng{font-size:13px;color:#c5cec3}
+  .brand>.rail-control{display:inline-grid;place-items:center;flex:0 0 32px;height:36px;margin-left:auto;padding:0;border:0;background:transparent;color:#bac6ba}
+  .rail-control svg{display:block;width:16px;height:16px;stroke-width:2}
+  .rail-control:hover,.rail-control:focus-visible{color:white}
+  .rail-control:focus-visible{outline:2px solid #ffb591;outline-offset:-2px;border-radius:5px}
+  .rail-control[aria-expanded="false"]{margin-inline:auto}
+  .rail-control[aria-expanded="false"] svg{transform:rotate(180deg)}
   .compact-rail #sidebar .brandmark,.member-shell[data-compact=true] .member-rail .brandmark{display:none}
-  .compact-rail #rail-toggle,.member-shell[data-compact=true] .member-collapse{grid-column:1}
 }
 #workspace-finder{width:min(530px,calc(100vw - 24px));background:var(--surface)}
 #workspace-finder[open]{display:flex;flex-direction:column;max-height:min(640px,86dvh);overflow:hidden}
