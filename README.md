@@ -22,6 +22,10 @@ DATA_DIR=./data HOST=127.0.0.1 PORT=8080 node server/local.mjs
 
 直接运行时本地管理员密码文件位于 DATA_DIR/owner-password。该方式将 SQLite 文件保存到 `DATA_DIR/flowdesk.sqlite`。部署后首次启动自动应用 `drizzle/` 里的版本化 SQL。公司部署的业务数据保存在公司服务器，页面和接口均由同一服务提供。
 
+## 检查公司部署可用的新功能
+
+公司部署包携带上游源码版本 BASELINE。在维护工作区告诉公司 Agent：“按 scripts/公司更新检查.md 检查流策更新，列出新功能和 integration.patch 重合的文件。”支持 Agent WebFetch、中转的比较 JSON 和内网 Git 镜像。旧部署可用最近验收过的包恢复基准，检查无需对外开放服务。[公司 Agent 操作说明](scripts/公司更新检查.md)
+
 ## 原数据与备份
 
 1. 用之前录入数据的浏览器打开原工作台，点击「导入此浏览器旧数据」。也可从「常用工具箱」进入。旧记录保留在原浏览器。
