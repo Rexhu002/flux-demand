@@ -1,0 +1,34 @@
+name: Deployment compatibility
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test workspace and deployment package
+        run: |
+          node --test tests/*.test.mjs
+          node tests/frontend-db.mjs
+          node tests/gantt-today.cjs
+      - name: Rehearse upgrade from the published baseline
+        run: node .github/upgrade-check.mjs
+      - name: Verify Docker deployment excludes company additions
+        run: |
+          ctx=$(mktemp -d)
+          tar -xzf outputs/flowdesk.tar.gz -C "$ctx"
+          echo 'MOCK PRIVATE SQL' > "$ctx/scripts/company-internal.sql"
+          docker build -t flowdesk-compat:test "$ctx"
+          docker run --rm flowdesk-compat:test sh -ec 'test ! -e /app/scripts/company-internal.sql && test -s /app/outputs/flowdesk.tar.gz'
