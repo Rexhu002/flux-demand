@@ -62,13 +62,10 @@
       groups.get(item.day).push(item);
     }
     const days=[...groups.keys()];
-    function list(dates){
-      return '<ol class="timeline-days">'+dates.map(day=>'<li><time datetime="'+esc(day)+'">'+esc(day)+'</time><ul>'+
+    const content='<div class="timeline-scroll" tabindex="0" role="region" aria-label="按日期排列的需求节点，可横向滚动"><ol class="timeline-days">'+
+      days.map(day=>'<li><time datetime="'+esc(day)+'">'+esc(day)+'</time><ul>'+
         groups.get(day).map(e=>'<li><small data-planned="'+(e.kind==='计划'||e.kind==='排期')+'">'+esc(e.kind)+'</small><span>'+
-          esc(e.title)+(e.stage?' <em>第 '+esc(e.stage)+' 段</em>':'')+'</span></li>').join('')+'</ul></li>').join('')+'</ol>';
-    }
-    const content=days.length>6?list(days.slice(0,2))+'<details><summary>中间 '+(days.length-4)+' 个日期</summary>'+
-      list(days.slice(2,-2))+'</details>'+list(days.slice(-2)):list(days);
+          esc(e.title)+(e.stage?' <em>第 '+esc(e.stage)+' 段</em>':'')+'</span></li>').join('')+'</ul></li>').join('')+'</ol></div>';
     return '<section class="demand-timeline" aria-label="需求时间线"><header><h3>需求时间线</h3>'+
       (items.length?'<small>'+days.length+' 个日期 · '+items.length+' 个节点</small>':'')+'</header>'+
       (items.length?content:'<p>暂无已记录日期的节点。</p>')+'</section>';
