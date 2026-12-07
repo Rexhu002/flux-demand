@@ -31,7 +31,7 @@ function ensureHiveCatalog(){
   hiveRequest().then(data=>{
     for(const def of data.datasets)hiveRegister(def);
     Object.assign(state,{configured:data.configured,schemas:data.schemas});
-  }).catch(e=>state.error=e.message).finally(()=>{state.loading=false;if(view.nav==='数据看板')renderDataBoard();});
+  }).catch(e=>state.error=e.message).finally(()=>{state.loading=false;if(view.nav==='数据看板')renderDataBoard();else if(view.nav==='设置')refreshHiveManager();});
 }
 function hiveDemoRows(def,period){
   const rows=[];
@@ -46,10 +46,16 @@ function hiveDemoRows(def,period){
   }
   return rows;
 }
-function hiveSource(q){
-  const spec=boardDatasets[q.dataset],period=boardPeriod(q,revDay(reportToday(),-1)),key=JSON.stringify([companyId,q.dataset,period.start,period.end]);
-  if(hiveResult?.key!==key){
-    const state=hiveResult={key,records:[],loading:true};
+const historyReads=new Map();
+function hiveSource(q,period=boardPeriod(q,revDay(reportToday(),-1))){
+
+  const spec=boardDatasets[q.dataset],key=JSON.stringify([companyId,q.dataset,spec.hive.revision,period.start,period.end]);
+  const historical=arguments.length>1;
+  if(historical&&historyReads.has(key))return historyReads.get(key);
+  if(historical||hiveResult?.key!==key){
+    const state={key,records:[],loading:true};
+    if(historical){historyReads.set(key,state);if(historyReads.size>8)historyReads.delete(historyReads.keys().next().value);}
+    else hiveResult=state;
     const normalize=raw=>raw.map(r=>{
       const row={date:r.date,parts:r.metrics};
       spec.dims.slice(1).forEach((k,i)=>row[k]=r.dims[i]);
@@ -60,8 +66,9 @@ function hiveSource(q){
     else hiveRequest({action:'read',id:q.dataset,start:period.start,end:period.end}).then(data=>state.records=normalize(data.rows))
       .catch(e=>state.error=e.message).finally(()=>{
         state.loading=false;
-        if(hiveResult===state&&view.nav==='数据看板'&&dataBoard.dataset===q.dataset)renderDataBoard();
+        if((historical?historyReads.get(key)===state:hiveResult===state)&&view.nav==='数据看板'&&dataBoard.dataset===q.dataset)renderDataBoard();
       });
+    return state;
   }
   return hiveResult;
 }
@@ -91,7 +98,7 @@ function openHiveDataset(existing=null){
   openDialog(dhead(existing?'编辑数据集':'添加 Hive 表')+'<form id="hive-board-form"><div class="dbody"><p class="as-hint">'+
     (demoMode?'演练使用模拟表，数据集配置保存在当前浏览器。':hiveCatalog?.configured?'已连接 Trino · 可用库 '+esc(hiveCatalog.schemas.join('、')):'请先在服务器为当前公司配置 Trino 的 Hive 连接。')+
     '</p><label class="field">Hive 表'+table+'</label><button type="button" class="outline" data-hive-schema>读取字段</button><div data-hive-fields></div><p class="exp-error" role="alert"></p></div>'+
-    '<div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary" disabled>保存并打开看板</button></div></form>');
+    '<div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary" disabled>保存数据集</button></div></form>');
   if(existing){
     const form=dialog.querySelector('form');
     form.dataset.editId=existing.id;form.dataset.revision=existing.revision||0;
@@ -127,9 +134,10 @@ document.addEventListener('input',e=>{
   form.dataset.loaded='';form.querySelector('[data-hive-fields]').innerHTML='';form.querySelector('[type=submit]').disabled=true;
 });
 document.addEventListener('click',async e=>{
-  if(e.target.closest('[data-edit-hive]')){openHiveDataset(boardDatasets[dataBoard.dataset]?.hive);return;}
+  const edit=e.target.closest('[data-edit-hive]');
+  if(edit){const spec=boardDatasets[edit.dataset.editHive||dataBoard.dataset];if(spec?.hive)openHiveDataset(spec.hive);return;}
   if(e.target.closest('[data-add-hive]')){openHiveDataset();return;}
-  if(e.target.closest('[data-hive-retry]')){hiveResult=null;renderDataBoard();return;}
+  if(e.target.closest('[data-hive-retry]')){historyReads.clear();hiveResult=null;renderDataBoard();return;}
   const button=e.target.closest('[data-hive-schema]');if(!button)return;
   const form=button.form,table=form.elements.table.value.trim(),error=form.querySelector('[role=alert]');
   error.textContent='';button.disabled=true;form.querySelector('[type=submit]').disabled=true;
@@ -189,7 +197,12 @@ document.addEventListener('submit',async e=>{
       saved={...next,id:id||'hive-'+crypto.randomUUID(),revision:(stored?.revision||0)+1};
       localStorage.setItem(hiveDemoKey(),JSON.stringify([...all.filter(d=>d.id!==id),saved]));
     }else saved=await hiveRequest({action:id?'update':'create',id,revision:Number(form.dataset.revision||0),...def});
-    hiveRegister(saved);hiveResult=null;dialog.close();selectBoardDataset(saved.id,!!id);toast(id?'数据集已更新':'数据集已添加');
+    hiveRegister(saved);hiveResult=null;historyReads.clear();boardSessions.delete(saved.id);dialog.close();
+    if(view.nav==='设置'){
+      if(id===dataBoard.dataset)selectBoardDataset(id,true);
+      refreshHiveManager();
+    }else selectBoardDataset(saved.id,!!id);
+    toast(id?'数据集已更新':'数据集已添加');
   }catch(e){error.textContent=e.message;}finally{button.disabled=false;}
 });
 async function exportHiveDefinitions(){
@@ -232,4 +245,15 @@ function openHiveImport(definitions,records){
       dialog.close();
     }catch(e){form.querySelector('[role=alert]').textContent=e.message;}finally{submit.disabled=false;}
   };
+}
+
+function refreshHiveManager(){
+  const host=document.querySelector('#hive-manager');
+  if(!host||!hiveAvailable())return;
+  ensureHiveCatalog();
+  const definitions=Object.values(boardDatasets).filter(s=>s.hive);
+  host.innerHTML='<div class="hive-manager-head"><h3>看板数据集</h3><button type="button" class="outline" data-add-hive>添加 Hive 表</button></div>'+
+    (hiveCatalog.error?'<p role="alert">'+esc(hiveCatalog.error)+'</p>':hiveCatalog.loading?'<p>正在读取数据集…</p>':'')+
+    (definitions.length?definitions.map(s=>'<div class="hive-manager-row"><div><strong>'+esc(s.name)+'</strong><small>'+esc(s.hive.table)+' · '+s.hive.dimensions.length+' 个维度 · '+s.measures.length+' 个指标</small></div><button type="button" class="outline" data-edit-hive="'+esc(s.hive.id)+'">编辑</button></div>').join(''):
+    '<p>添加公司 Hive 表，配置统计日期、维度和指标后，即可在数据看板中选择。</p>');
 }

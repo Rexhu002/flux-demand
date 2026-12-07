@@ -77,7 +77,7 @@ async function openPreview(path, t) {
 for (const [label,query] of [['self-hosted',''],['public demo','?demo=hive']]) {
   test(label+' opens the permission design explicitly, without exposing save controls',async t=>{
     const page=await openPreview('/'+query+'#company/access',t);
-    assert.equal(page.eval('view.nav'),'公司与 Agent');
+    assert.equal(page.eval('view.nav'),'设置');
     assert.equal(page.eval('settingsSection'),'access');
     assert.equal(page.element('#company-space').hidden,false);
     const html=page.element('#company-space').innerHTML;

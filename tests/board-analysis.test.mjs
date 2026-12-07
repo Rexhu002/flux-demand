@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+
+function engine(){
+  const ctx=vm.createContext({revDay:(date,n)=>new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10),document:{addEventListener(){}}});
+  for(const file of ['data-board','board-analysis','hive-board'])
+    vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
+  vm.runInContext("boardDatasets.sales={hive:{metrics:[{agg:'sum'}]},dims:['date','channel'],measures:['count']}",ctx);
+  return ctx;
+}
+test('calendar comparisons include complete months and preserve rolling windows',()=>{
+  const c=engine(),prior=(from,to,kind)=>c.comparisonRange(c.rangeOf(from,to),kind);
+  assert.equal(prior('2026-11-01','2026-11-30','previous').end,'2026-10-31');
+  assert.equal(prior('2026-11-01','2026-11-30','previous').start,'2026-10-01');
+  assert.equal(prior('2024-02-01','2024-02-29','yoy').end,'2023-02-28');
+  assert.equal(prior('2026-11-10','2026-11-16','previous').start,'2026-11-03');
+});
+test('monthly Hive aggregations and comparisons match filters and all split keys',()=>{
+  const c=engine(),period=c.rangeOf('2026-11-01','2026-11-30');
+  const q={dataset:'sales',grain:'month',dimensions:['channel','date'],metrics:['count'],filters:['channel'],criteria:{channel:['App','Web']}};
+  const facts=[['2026-11-01','App',300],['2026-11-05','App',600],['2026-11-05','Other',999],['2026-10-31','App',250],['2025-11-30','App',450]].map(([date,channel,n])=>({date,channel,parts:[[n,1]]}));
+  const current=c.analysisGroups(facts,q,period);
+  assert.equal(current.length,1);assert.equal(current[0].values.count,900);
+  for(const [kind,num] of [['previous',250],['yoy',450]]){
+    const prior=c.comparisonRange(period,kind);
+    c.comparisonValues(current,c.analysisGroups(facts,q,prior),q,period,prior,kind);
+    assert.equal(current[0][kind].count,num);
+  }
+});
+test('Top N can retain others and distinguishes filtered and displayed denominators',()=>{
+  const c=engine(),q={dataset:'sales',dimensions:['channel'],metrics:['count'],rankMetric:'count',sort:'desc',limit:'3',share:true,others:true};
+  const rows=[4,3,2,1].map((count,i)=>({id:String(i),label:String(i),fields:{channel:String(i)},values:{count},records:[]}));
+  const all=c.prepareAnalysis(rows,q);assert.equal(all.length,4);assert.equal(all[3].label,'其他');assert.equal(all[3].share,10);
+  assert.equal(all[0].share,40);
+  const top=c.prepareAnalysis(rows,{...q,others:false,shareBase:'visible'});assert.equal(top.length,3);assert.ok(Math.abs(top[0].share-400/9)<1e-9);
+});
+test('rolling windows use chronological observations within each series before ranking',()=>{
+  const c=engine(),q={dataset:'sales',dimensions:['date','channel'],metrics:['count'],rankMetric:'count',sort:'desc',limit:'0',running:true,average:true,grain:'day'};
+  const rows=Array.from({length:8},(_,i)=>({label:String(i),fields:{date:'2026-12-0'+(i+1),channel:'A'},values:{count:i+1},records:[]}));
+  const result=c.prepareAnalysis(rows,q);assert.equal(result[0].average,5);assert.equal(result[0].running,36);
+  assert.equal(result.at(-1).average,null);
+});

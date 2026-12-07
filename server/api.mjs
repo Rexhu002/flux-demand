@@ -232,14 +232,18 @@ function identity(collection,row){
           for(const key of keys)if(typeof key==='string'&&key.startsWith(dataset+'_'+prefix)&&/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key.slice(dataset.length+1+prefix.length)))list.push(key);
         }
       }
+      const filterValue=v=>typeof v==='string'?v.length<=2000:Array.isArray(v)&&v.length<=200&&v.every(i=>typeof i==='string'&&i.length<=2000);
       if(q?.criteria!==undefined&&(!q.criteria||typeof q.criteria!=='object'||Array.isArray(q.criteria)||
-        Object.entries(q.criteria).some(([k,v])=>!dims.slice(1).includes(k)||typeof v!=='string'||v.length>2000)))invalid('看板数据集筛选无效');
+        Object.entries(q.criteria).some(([k,v])=>!dims.slice(1).includes(k)||!filterValue(v))))invalid('看板数据集筛选无效');
       const list=(v,allowed)=>Array.isArray(v)&&v.every(k=>allowed.includes(k))&&v.length===new Set(v).size;
-      if(typeof row.name!=='string'||!row.name.trim()||row.name.length>60||!q||Object.keys(q).some(k=>!['dataset','criteria','dimensions','metrics','filters','rankMetric','days','end','adType','scene','tag','display','sort','limit','legend','grid'].includes(k))||!list(q.dimensions,dims)||!q.dimensions.length||
+      if(typeof row.name!=='string'||!row.name.trim()||row.name.length>60||!q||Object.keys(q).some(k=>!['dataset','criteria','dimensions','metrics','filters','rankMetric','days','end','adType','scene','tag','display','sort','limit','legend','grid','grain','shareBase','previous','yoy','share','others','running','average','labels','seriesStyle'].includes(k))||!list(q.dimensions,dims)||!q.dimensions.length||
         !list(q.metrics,metrics)||!q.metrics.length||!q.metrics.includes(q.rankMetric)||!list(q.filters,dims.slice(1))||
-        !['auto','line','area','bar','horizontal','table'].includes(q.display)||!['default','desc'].includes(q.sort)||!['0','3','5','10'].includes(q.limit)||
+        !['auto','line','area','bar','horizontal','table','combo','pivot','heat'].includes(q.display)||!['default','desc','asc'].includes(q.sort)||
+        (q.shareBase!==undefined&&!['all','visible'].includes(q.shareBase))||(q.grain!==undefined&&!['day','week','month'].includes(q.grain))||
+        ['previous','yoy','share','others','running','average','labels'].some(k=>q[k]!==undefined&&typeof q[k]!=='boolean')||
+        (q.seriesStyle!==undefined&&(!q.seriesStyle||typeof q.seriesStyle!=='object'||Array.isArray(q.seriesStyle)||Object.entries(q.seriesStyle).some(([m,v])=>!q.metrics.includes(m)||!v||!['line','bar'].includes(v.type)||!['left','right'].includes(v.axis))))||!['0','3','5','10'].includes(q.limit)||
         !Number.isSafeInteger(Number(q.days))||Number(q.days)<1||Number(q.days)>36600||!(q.end===''||day(q.end))||
-        !['adType','scene','tag'].every(k=>typeof q[k]==='string')||typeof q.legend!=='boolean'||typeof q.grid!=='boolean')invalid('看板配置无效');
+        !['adType','scene','tag'].every(k=>filterValue(q[k]))||typeof q.legend!=='boolean'||typeof q.grid!=='boolean')invalid('看板配置无效');
     }
     return row.id;
   }

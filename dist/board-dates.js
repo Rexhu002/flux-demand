@@ -10,7 +10,7 @@ function boardDateControls(q,latest,first){
   const p=boardPeriod(q,latest);
   const presets=Object.entries(boardDatePresets).map(([days,label])=>'<button type="button" data-board-days="'+days+'" aria-pressed="'+(!q.end&&q.days===days)+'">'+label+'</button>').join('');
   const custom='<button type="button" id="board-custom-range" data-first="'+first+'" data-latest="'+latest+'" aria-haspopup="dialog" aria-pressed="'+!!q.end+'">自定义日期…</button>';
-  return boardFilterMenu('date','日期范围',q.end?boardDateLabel(p.start,p.end):boardDatePresets[q.days],presets+custom);
+  return boardFilterMenu('date','日期范围',q.end?boardDateLabel(p.start,p.end):boardDatePresets[q.days],presets+'<button type="button" data-board-month>上个完整自然月</button>'+custom);
 }
 function openBoardDates(trigger){
   const {first,latest}=trigger.dataset,period=boardPeriod(explorerDraft,latest);
@@ -68,3 +68,10 @@ function openBoardDates(trigger){
   });
   draw();dialog.showModal();dialog.querySelector('[data-day="'+focusDate+'"]').focus();
 }
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-board-month]');if(!b)return;
+  const end=revDay(reportToday().slice(0,7)+'-01',-1);
+  editBoard({end,days:String(Number(end.slice(-2))),grain:'month'});
+  document.querySelector('#board-filter-date')?.focus();
+});

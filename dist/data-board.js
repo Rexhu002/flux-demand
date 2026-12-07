@@ -38,27 +38,30 @@ function boardDatasetRecords(dataset,demands,through){
   boardDatasetCache.set(dataset,{demands,through,records});
   return records;
 }
+function boardAccept(selection,value){
+  return Array.isArray(selection)?!selection.length||selection.includes(value):!selection||selection===value;
+}
 function boardPendingExperiments(demands,groups,q,period){
   const withData=new Set(groups.flatMap(g=>g.records.map(r=>r.demand)));
   const filter=k=>q.filters.includes(k)?q.criteria?.[k]:'';
   return demands.filter(row=>{
     const demand='AD-'+row.id;
     if(row.archived||!hasLinkedExperiment(row)||withData.has(demand)||
-      filter('demand')&&filter('demand')!==demand||filter('experimentState')&&row.state!==filter('experimentState'))return false;
+      !boardAccept(filter('demand'),demand)||!boardAccept(filter('experimentState'),row.state))return false;
     return allSegments(row).some(stage=>{
       const start=[stage.start,stage.launchDate,stage.expStart].filter(Boolean).sort().at(-1);
       const end=[stage.closed,stage.expEnd].filter(Boolean).sort()[0];
-      if(start&&start>period.end||end&&end<period.start||filter('stage')&&filter('stage')!=='第 '+stage.number+' 段')return false;
+      if(start&&start>period.end||end&&end<period.start||!boardAccept(filter('stage'),'第 '+stage.number+' 段'))return false;
       const place=filter('placement'),pair=filter('pair'),arms=knownArms(stage);
-      const knownPlace=!place||trackPlacements(stage).includes(place)||(stage.metricGroups||[]).some(g=>g.placement===place);
-      return knownPlace&&(!pair||arms.some(a=>a.role==='control'&&arms.some(b=>b.role==='treatment'&&a.sid+' / '+b.sid===pair)));
+      const knownPlace=!place||trackPlacements(stage).some(p=>boardAccept(place,p))||(stage.metricGroups||[]).some(g=>boardAccept(place,g.placement));
+      return knownPlace&&(!pair||arms.some(a=>a.role==='control'&&arms.some(b=>b.role==='treatment'&&boardAccept(pair,a.sid+' / '+b.sid))));
     });
   });
 }
 function workspaceBoardGroups(records,q,period){
   const groups=new Map();
   for(const record of records){
-    if(record.date<period.start||record.date>period.end||q.filters.some(k=>q.criteria?.[k]&&q.criteria[k]!==record[k]))continue;
+    if(record.date<period.start||record.date>period.end||q.filters.some(k=>!boardAccept(q.criteria?.[k],record[k])))continue;
     const id=JSON.stringify(q.dimensions.map(k=>record[k]));
     if(!groups.has(id))groups.set(id,{id,fields:record,label:q.dimensions.map(k=>record[k]).join(' / '),records:[]});
     groups.get(id).records.push(record);
@@ -108,7 +111,11 @@ function boardGroups(current,dimensions,metrics,filterTag=''){
     const coverage=coverageKey({adType,scene:r.scene});
     if(!expectedSlices.has(coverage))expectedSlices.set(coverage,new Set());
     expectedSlices.get(coverage).add(revenueSliceKey(r));
-    const entries=byTag||filterTag?(r.customers||[]).filter(c=>!filterTag||c.tag===filterTag):[r];
+    let entries=byTag||filterTag?(r.customers||[]).filter(c=>boardAccept(filterTag,c.tag)):[r];
+    if(Array.isArray(filterTag)&&!byTag&&entries.length){
+      const total=key=>entries.every(c=>Number.isFinite(c[key]))?entries.reduce((s,c)=>s+c[key],0):null;
+      entries=[{tag:filterTag.join('、'),revenue:total('revenue'),clicks:total('clicks')}];
+    }
     for(const source of entries){
       const fields={adType,scene:r.scene,date:r.date,tag:source.tag};
       categories.set(JSON.stringify(dimensions.filter(k=>k!=='date').map(k=>fields[k])),fields);
@@ -150,7 +157,8 @@ function boardDetail(g){
 function boardMarkup(rows,coverageLabel){
   const {dimensions,metrics}=dataBoard,customer=dimensions.includes('tag')||!!dataBoard.tag;
   const detail=dataBoard.display==='table'||boardReadMode==='detail';
-  const tableRows=detail?rows.map((g,i)=>{
+  const period=boardPeriod(dataBoard,revDay(reportToday(),-1)),columns=analysisColumns(dataBoard,period);
+  const tableRows=(detail||columns.length)?rows.map((g,i)=>{
     const opened=dataBoard.selected===g.id;
     const fields=dimensions.map((key,j)=>{
       const label=esc(key==='demand'&&g.fields.title?g.fields[key]+' · '+g.fields.title:g.fields[key]);
@@ -158,10 +166,11 @@ function boardMarkup(rows,coverageLabel){
     }).join('');
     const cells=metrics.map(k=>'<td>'+groupNumber(g.values[k])+'</td>').join('');
     const coverage=dataBoard.dataset==='revenue'?g.records.length+'/'+g.expected:g.records.length;
-    return '<tr>'+fields+cells+'<td>'+coverage+'</td></tr>'+(opened?'<tr><td colspan="'+(dimensions.length+metrics.length+1)+'">'+boardDetail(g)+'</td></tr>':'');
+    return '<tr>'+fields+cells+columns.map(c=>'<td>'+esc(c.value(g))+'</td>').join('')+'<td>'+coverage+'</td></tr>'+(opened?'<tr><td colspan="'+(dimensions.length+metrics.length+columns.length+1)+'">'+boardDetail(g)+'</td></tr>':'');
   }).join(''):'';
-  const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>boardMeasures[k].filter(Boolean).join(' · ')),dataBoard.dataset==='revenue'?'记录覆盖':'来源记录数'];
-  const table='<div class="monitor-scroll dataset-table"><table><thead><tr>'+headers.map(name=>'<th scope="col">'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+tableRows+'</tbody></table></div>';
+  const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>boardMeasures[k].filter(Boolean).join(' · ')+(dataBoard.yoy||dataBoard.previous?' · '+boardDateLabel(period.start,period.end):'')),...columns.map(c=>c.label),dataBoard.dataset==='revenue'?'记录覆盖':'来源记录数'];
+  const foot=boardTotal&&columns.length?'<tfoot><tr><th colspan="'+dimensions.length+'">全部分组汇总</th>'+metrics.map(k=>'<td>'+groupNumber(boardTotal.values[k])+'</td>').join('')+columns.map(c=>'<td>'+esc(c.value(boardTotal))+'</td>').join('')+'<td>'+boardTotal.records.length+'</td></tr></tfoot>':'';
+  const table='<div class="monitor-scroll dataset-table"><table><thead><tr>'+headers.map(name=>'<th scope="col">'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+tableRows+'</tbody>'+foot+'</table></div>';
   const single=dataBoard.display==='auto'&&rows.length===1&&metrics.length===1;
   const value=single?'<div class="board-single"><strong>'+esc(groupNumber(rows[0].values[metrics[0]],boardMeasures[metrics[0]][1]))+'</strong><span>'+
     esc(rows[0].label)+' · '+(dataBoard.dataset==='revenue'?'记录覆盖 '+rows[0].records.length+'/'+rows[0].expected:'来源记录 '+rows[0].records.length+' 条')+'</span></div>':'';
@@ -178,15 +187,17 @@ function boardMarkup(rows,coverageLabel){
   let content='<p class="rev-empty">所选范围没有记录。可调整日期或筛选条件后重新查询。</p>';
   if(rows.length){
     if(detail)content='<div class="board-detail-intro"><h3 id="board-detail-heading" tabindex="-1">指标明细 · '+rows.length+' 项</h3><small>点击第一列查看来源记录。缺数或无法计算时显示 —</small></div>'+table;
+    else if(['pivot','heat'].includes(dataBoard.display))content=boardMatrix(rows,dataBoard.display==='heat');
     else if(single)content=value;
     else content=boardMetricSummary(rows)+'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="指标图表，切换到明细可查看具体数值"></canvas></div><div id="board-series"></div>';
   }
+  if(!detail&&columns.length&&rows.length)content+='<h3>分析明细</h3>'+table;
   return '<section class="pool monitor-panel dataset-panel">'+header+'<small class="board-pending" '+(boardChanged()?'':'hidden')+'>当前结果来自上次查询</small>'+drill+content+notes+'</section>';
 }
 
 function boardMetricSummary(rows){
   // A dated aggregate has a single value per metric only at daily grain.
-  if(dataBoard.dimensions.length!==1||dataBoard.dimensions[0]!=='date'||dataBoard.limit!=='0')return '';
+  if(dataBoard.grain&&dataBoard.grain!=='day'||dataBoard.dimensions.length!==1||dataBoard.dimensions[0]!=='date'||dataBoard.limit!=='0')return '';
   const latest=rows.reduce((last,row)=>row.records.length&&(!last||row.fields.date>last.fields.date)?row:last,null);
   if(!latest)return '';
   const items=dataBoard.metrics.map(key=>{
@@ -206,7 +217,7 @@ function loadBoardLibrary(){
   }).catch(error=>{chartLibrary=null;throw error;});
   return chartLibrary;
 }
-let renderedBoardRows=[];
+let renderedBoardRows=[],boardTotal=null;
 function showBoardRow(index,scroll=false){
   const row=renderedBoardRows[index];if(!row)return;
   dataBoard.selected=dataBoard.selected===row.id?null:row.id;
@@ -237,10 +248,14 @@ function boardChartSeries(rows){
   const datasets=[];
   for(const group of series.values())for(const metric of dataBoard.metrics){
     const [name,unit]=boardMeasures[metric],color=colors[datasets.length%colors.length],area=dataBoard.display==='area';
-    datasets.push({label:[group.label,name].filter(Boolean).join(' · '),unit,rowIndices:group.indices,
-      data:group.indices.map(i=>i===null?null:rows[i].values[metric]),[valAxis+'AxisID']:valAxis+units.indexOf(unit),
+    const combo=dataBoard.display==='combo'?comboSeries(dataBoard,metric,dataBoard.metrics.indexOf(metric)):null;
+    const axisId=combo?'combo'+combo.axis+units.indexOf(unit):valAxis+units.indexOf(unit);
+    if(combo)scales[axisId]={...scales[valAxis+units.indexOf(unit)],position:combo.axis};
+    datasets.push({...(combo?{type:combo.type,order:combo.type==='line'?0:1}:{}),label:[group.label,name].filter(Boolean).join(' · '),unit,rowIndices:group.indices,
+      data:group.indices.map(i=>i===null?null:rows[i].values[metric]),[valAxis+'AxisID']:axisId,
       borderColor:color,backgroundColor:color+(area?'20':'dd'),borderWidth:2,fill:area,spanGaps:false,pointRadius:3,pointHoverRadius:5});
   }
+  if(dataBoard.display==='combo')units.forEach((_,i)=>delete scales[valAxis+i]);
   return {labels,datasets,scales};
 }
 async function mountBoardChart(rows){
@@ -252,7 +267,14 @@ async function mountBoardChart(rows){
     const {labels,datasets,scales}=boardChartSeries(rows);
     const line=['line','area'].includes(dataBoard.display)||(dataBoard.display==='auto'&&dataBoard.dimensions[0]==='date'&&labels.length>1);
     const externalLegend=dataBoard.legend&&datasets.length>8;
-    boardChart=new Chart(canvas,{type:line?'line':'bar',data:{labels,datasets},
+    boardChart=new Chart(canvas,{type:line?'line':'bar',data:{labels,datasets},plugins:dataBoard.labels?[{
+      id:'boardDataLabels',afterDatasetsDraw(chart){
+        const ctx=chart.ctx;ctx.save();ctx.fillStyle='#39483d';ctx.font='11px sans-serif';ctx.textAlign='center';
+        chart.data.datasets.forEach((ds,i)=>{if(chart.isDatasetVisible(i))chart.getDatasetMeta(i).data.forEach((point,j)=>{
+          if(Number.isFinite(ds.data[j]))ctx.fillText(groupNumber(ds.data[j]),point.x,Math.max(12,point.y-6));
+        });});ctx.restore();
+      }
+    }]:[],
       options:{indexAxis:dataBoard.display==='horizontal'?'y':'x',responsive:true,maintainAspectRatio:false,animation:false,
         interaction:{mode:'index',intersect:false},scales,
         plugins:{legend:{display:dataBoard.legend&&!externalLegend},tooltip:{mode:datasets.length>8?'nearest':'index',callbacks:{

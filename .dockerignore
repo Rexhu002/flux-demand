@@ -17,6 +17,7 @@
 !dist/assistant.css
 !dist/assistant.js
 !dist/board-dates.js
+!dist/board-analysis.js
 !dist/board-explorer.js
 !dist/chartjs-vendor.js
 !dist/china-calendar.js
@@ -112,6 +113,7 @@
 !tests/assistant-storage.test.mjs
 !tests/audit-events.test.mjs
 !tests/backup-restore.test.mjs
+!tests/board-analysis.test.mjs
 !tests/company-identity.test.mjs
 !tests/company.test.mjs
 !tests/database.test.mjs

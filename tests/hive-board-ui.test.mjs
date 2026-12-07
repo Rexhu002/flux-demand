@@ -8,17 +8,17 @@ test('demo table wizard reads fields, registers selected dimensions and measures
   const selects=[{dataset:{hiveColumn:'placement'},value:'dim'},{dataset:{hiveColumn:'spend'},value:'avg'}];
   const nodes=new Map(),node=k=>{if(!nodes.has(k))nodes.set(k,{});return nodes.get(k);};
   const form={id:'hive-board-form',isConnected:true,dataset:{},elements:{table:{value:'demo.ad_placement_daily'},dayColumn:{value:'dt'},dateFormat:{value:'iso'},datasetName:{value:'版位消耗'}},querySelector:node,querySelectorAll:()=>selects};
-  const context=vm.createContext({demoMode:true,companyId:'demo',crypto,dialog:{close(){}},toast(){},esc:String,
+  const context=vm.createContext({demoMode:true,view:{nav:'设置'},boardSessions:new Map(),dataBoard:{dataset:'revenue'},companyId:'demo',crypto,dialog:{close(){}},toast(){},esc:String,
     selectBoardDataset:id=>{context.selected=id;},boardDatasets:{},boardDims:{},boardMeasures:{},
-    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},document:{addEventListener:(k,cb)=>events[k]=cb}});
+    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},document:{querySelector:()=>null,addEventListener:(k,cb)=>events[k]=cb}});
   vm.runInContext(source,context);schemaButton.form=form;
   await events.click({target:{closest:s=>s==='[data-hive-schema]'?schemaButton:null}});
   assert.equal(form.dataset.loaded,'demo.ad_placement_daily');
   assert.match(node('[data-hive-fields]').innerHTML,/impressions/);
   await events.submit({target:form,preventDefault(){}});
-  const spec=context.boardDatasets[context.selected];assert.equal(spec.name,'版位消耗');assert.equal(spec.measures.length,1);
+  assert.equal(context.selected,undefined);const id=Object.keys(context.boardDatasets)[0],spec=context.boardDatasets[id];assert.equal(spec.name,'版位消耗');assert.equal(spec.measures.length,1);
   assert.equal(spec.hive.metrics[0].agg,'avg');
   const result=context.hiveValues(spec,[{parts:[[20,2]]},{parts:[[60,3]]}]);
   assert.equal(result[spec.metric],16);
-  delete context.boardDatasets[context.selected];context.ensureHiveCatalog();assert.ok(context.boardDatasets[context.selected]);
+  delete context.boardDatasets[id];context.ensureHiveCatalog();assert.ok(context.boardDatasets[id]);
 });

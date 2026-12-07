@@ -733,3 +733,69 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
   #dataset-space .board-latest{margin-top:13px}
   #dataset-space .dataset-plot{height:clamp(210px,32vh,290px)}
 }
+
+/* Free analysis uses the workspace palette and keeps the field shelves in view. */
+#dataset-space #board-explorer-layout.studio-grid{display:grid;grid-template-columns:minmax(150px,175px) minmax(0,1fr);gap:10px;align-items:start;margin:12px 0}
+#dataset-space #board-explorer-layout.studio-grid.editing{grid-template-columns:minmax(140px,164px) minmax(185px,218px) minmax(0,1fr)}
+.studio-library,.studio-inspector,.studio-shelves{background:var(--surface,#fff);border:1px solid var(--edge);border-radius:var(--radius,8px);min-width:0}
+.studio-library,.studio-inspector{position:sticky;top:8px;overflow:auto;max-height:calc(100dvh - 30px);scrollbar-width:thin}
+.studio-source,.studio-inspector header{position:sticky;top:0;background:var(--surface,#fff);z-index:1;border-bottom:1px solid var(--edge);padding:10px}
+.studio-source label{display:grid;gap:6px;color:var(--subtle);font-size:13px}
+.studio-source>div,.studio-check,.combo-series,.studio-inspector header,.hive-manager-head,.hive-manager-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.studio-source>div{margin-top:9px;font-size:13px}
+.studio-source select,.studio-tool select,.combo-series select,.explore-shelf select{max-width:100%;min-width:0;color:var(--ink);background:white;border:1px solid var(--edge);border-radius:5px;font:inherit;padding:4px}
+.studio-launch{display:inline-flex;align-items:center;gap:4px;font:inherit;color:var(--forest);border:1px solid var(--edge);border-radius:5px;padding:5px;background:#f1f4ed}
+.studio-launch svg{width:15px;height:15px}
+.studio-canvas{min-width:0}
+.studio-shelves{margin-bottom:10px}
+#dataset-space .studio-grid .explore-builder{display:block;padding:5px 12px;background:transparent}
+#dataset-space .studio-grid .explore-library,#dataset-space .studio-grid .explore-config{display:block;padding:10px;background:transparent;border:0;margin:0}
+.studio-library .explore-library>h2{display:none}
+#dataset-space .studio-library .explore-library section{display:block;margin:0}
+.studio-inspector header{padding:7px}
+.studio-inspector .board-panel-tabs{flex:1}
+.studio-inspector .chart-options{grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin:0 0 9px}
+.studio-inspector .chart-choice{font-size:12px;min-height:45px}
+.studio-tool{padding:8px 0;border-top:1px solid var(--edge);font-size:13px}
+.studio-tool summary{cursor:pointer;font-weight:600}
+.studio-tool label,.combo-series{margin:7px 0;line-height:1.45}
+.studio-tool label:has(select){display:grid;gap:2px}
+.studio-tool small,.studio-tool p{display:block;color:var(--subtle);margin:5px 0;font-size:12px}
+.combo-series{flex-wrap:wrap}.combo-series strong{width:100%;font-size:13px}
+.studio-shelves .explore-shelf{grid-template-columns:64px minmax(0,1fr)}
+.studio-shelves .explore-filter-list{align-items:center}
+.studio-shelves .shelf-add{width:39px}
+.studio-shelves .board-query{flex-wrap:wrap;font-size:13px}
+.studio-shelves .board-query button:disabled{opacity:.48}
+#dataset-space .studio-shelves .board-scope{align-items:center}
+.hive-manager-head,.hive-manager-row{padding:10px 0;border-bottom:1px solid var(--edge)}
+.hive-manager-row small{display:block;margin:4px 0;color:var(--subtle)}
+@media(max-width:1050px){
+ #dataset-space #board-explorer-layout.studio-grid.editing{grid-template-columns:142px 175px minmax(0,1fr)}
+}
+@media(max-width:760px){
+ #dataset-space #board-explorer-layout.studio-grid,#dataset-space #board-explorer-layout.studio-grid.editing{grid-template-columns:minmax(0,1fr)}
+ .studio-library,.studio-inspector{position:static;max-height:none}
+ .studio-source{display:flex;align-items:center;justify-content:space-between;gap:8px;position:static}
+ .studio-source>div{margin:0}.studio-source label{display:flex;align-items:center}
+ #dataset-space .studio-grid .explore-library{max-height:170px;overflow:auto}
+ #dataset-space .studio-grid:not(.editing) .explore-library{display:none}
+ .studio-inspector .explore-config{max-height:34vh;overflow:auto}
+ .studio-shelves .board-scope-fields{flex-basis:100%}
+ #dataset-space .studio-grid .board-query{width:100%}
+}
+
+.studio-launch,.studio-source>div>span{white-space:nowrap;flex:none}
+#dataset-space .studio-inspector .combo-series select{width:auto;flex:1}
+.studio-grid input[type=checkbox]{accent-color:var(--forest)}
+.studio-shelves .board-query label{display:inline-flex;align-items:center;gap:4px}
+.studio-multi summary{font-weight:600}
+.studio-multi label{display:flex;gap:7px;align-items:center;padding:4px 7px}
+.mobile-fields>summary{cursor:pointer;padding:6px 10px;font-size:13px;color:var(--forest)}
+#dataset-space .studio-grid .mobile-fields[open] .explore-library{display:block}
+#dataset-space .dataset-table tfoot{background:#f0f4ed;font-weight:650}
+
+#dataset-space .studio-shelves .board-scope{display:block;background:transparent;padding:0 12px 6px;border:0}
+#dataset-space .studio-shelves .board-scope-fields{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--edge)}
+#dataset-space .studio-shelves .board-query{justify-content:flex-end;padding-top:6px}
+#dataset-space .studio-grid .explore-builder{padding-bottom:0}
