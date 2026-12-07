@@ -1,3 +1,4 @@
+import {upstreamBaseline} from '../scripts/baseline.mjs';
 import {isActivityRoute} from './activity-access.mjs';
 import {pruneUsage} from './usage.mjs';
 import {workbenchApi} from './member-access.mjs';
@@ -13,6 +14,7 @@ const directory=resolve(process.env.DATA_DIR||'./data');
 const auth=localAuthenticator(process.env,directory);
 const db=openDatabase(resolve(directory,'flowdesk.sqlite'));
 const site=new URL('../dist/',import.meta.url);
+const deployedBaseline=upstreamBaseline(new URL('../',import.meta.url));
 const types={html:'text/html',css:'text/css',js:'text/javascript',md:'text/markdown'};
 const server=http.createServer(async(req,res)=>{
   try{
@@ -29,7 +31,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
     const assistantRoute=path.startsWith('/api/assistant/');
-    if(assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
+    if(path==='/api/deployment'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
@@ -38,7 +40,7 @@ const server=http.createServer(async(req,res)=>{
       }
       const request=new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
         body:req.method==='POST'?Buffer.concat(chunks):undefined});
-      const result=await workbenchApi(request,db,process.env,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'',verified);
+      const result=await workbenchApi(request,db,process.env,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'',verified,deployedBaseline);
       res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);res.end();return;}

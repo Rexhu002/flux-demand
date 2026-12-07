@@ -24,6 +24,8 @@ DATA_DIR=./data HOST=127.0.0.1 PORT=8080 node server/local.mjs
 
 ## 检查公司部署可用的新功能
 
+管理员可打开「公司与 Agent → 版本更新」，查看当前部署和上次检查结果。点击「检查更新」由浏览器连接 GitHub；内网可复制 Agent 指令，导入检查脚本输出的 JSON。结果按公司和部署基准保存在数据库。
+
 公司部署包携带上游源码版本 BASELINE。在维护工作区告诉公司 Agent：“按 scripts/公司更新检查.md 检查流策更新，列出新功能和 integration.patch 重合的文件。”支持 Agent WebFetch、中转的比较 JSON 和内网 Git 镜像。旧部署可用最近验收过的包恢复基准，检查无需对外开放服务。[公司 Agent 操作说明](scripts/公司更新检查.md)
 
 ## 原数据与备份

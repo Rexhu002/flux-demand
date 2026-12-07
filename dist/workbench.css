@@ -471,3 +471,12 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .brief-facts dd {margin:0;overflow-wrap:anywhere}
 .reader-other {margin:14px 0;padding-block:8px;border-top:1px solid var(--edge)}
 .reader-other>summary {cursor:pointer;font-weight:600}
+
+.update-pane{padding:14px 0;max-width:900px;overflow-wrap:anywhere}
+.update-heading,.update-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.update-heading h3,.update-detail h4{margin:0}.update-heading p,.update-versions dt{margin:4px 0;color:var(--muted)}
+.update-status{font-size:.9rem}.update-versions{display:flex;flex-wrap:wrap;gap:12px 38px;padding:14px 0;border-block:1px solid var(--line)}
+.update-versions dd{margin:4px 0 0}.update-actions{justify-content:flex-start}.update-notice:empty{display:none}
+.update-detail details{border-top:1px solid var(--line);padding:10px 0}.update-detail summary{cursor:pointer}
+.update-detail ul{padding-inline-start:20px;max-height:18rem;overflow:auto}.update-detail a{display:inline-block;margin-bottom:12px}
+@media(max-width:900px){.settings-nav{overflow-x:auto}}

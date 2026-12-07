@@ -6,7 +6,8 @@ export const isSha=value=>typeof value==='string' && /^[0-9a-f]{40}$/.test(value
 // Archive exports carry the upstream SHA even after company-specific edits.
 // A new local git init has no upstream history and cannot establish this anchor.
 export function upstreamBaseline(root){
-  const stamp=readFileSync(new URL('BASELINE',root),'utf8').trim();
+  let stamp;
+  try{stamp=readFileSync(new URL('BASELINE',root),'utf8').trim();}catch{return null;}
   if(isSha(stamp)) return stamp;
   if(stamp!=='$Format:%H$') return null;
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();

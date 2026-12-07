@@ -1,3 +1,4 @@
+import {deploymentApi} from './deployment.mjs';
 import '../dist/access-policy.js';
 import {visibilityPrincipal} from './visibility.mjs';
 import {usageApi} from './usage.mjs';
@@ -90,7 +91,7 @@ async function memberWrite(request,db,company,entries,verified){
     {...verified,entitlement,requestFingerprint:JSON.stringify([body.revision,edit.id,edit.planStart,edit.planEnd,...(body.demandVersion===undefined?[]:[body.demandVersion])])});
 }
 
-export async function workbenchApi(request,db,env,template,verified){
+export async function workbenchApi(request,db,env,template,verified,deployedBaseline=null){
   try{
     if(!verified?.subject||!verified.issuer)throw accessError(401,'请先使用授权账号登录');
     const url=new URL(request.url);
@@ -102,6 +103,10 @@ export async function workbenchApi(request,db,env,template,verified){
     const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
     const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
     const manager={...verified,managementRole,workAssistant,entitlement};
+    if(url.pathname==='/api/deployment'){
+      if(!managementRole)refuse();
+      return await deploymentApi(request,db,companyId,deployedBaseline);
+    }
     if(url.pathname==='/api/account'){
       if(request.method!=='GET')return memberReply({error:'仅支持查询'},405);
       if(request.headers.get('accept')?.includes('text/html'))return new Response('工作台登录账号 ID\n'+verified.subject,{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
