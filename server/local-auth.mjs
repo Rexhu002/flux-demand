@@ -2,7 +2,7 @@ import {randomBytes,createHash,timingSafeEqual} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync,linkSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 
-function secretMatches(a,b){
+export function secretMatches(a,b){
   if(!a||!b)return false;
   const digest=s=>createHash('sha256').update(s).digest();
   return timingSafeEqual(digest(a),digest(b));

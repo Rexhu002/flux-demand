@@ -6,8 +6,10 @@ COPY server ./server
 COPY drizzle ./drizzle
 COPY scripts ./scripts
 COPY tests ./tests
-COPY .dockerignore BASELINE README.md Dockerfile compose.yaml ./
-RUN node scripts/package.mjs
+COPY .dockerignore COMPANY_BUILD BASELINE README.md Dockerfile compose.yaml ./
+ARG FLOWDESK_UPSTREAM_SHA
+ARG FLOWDESK_COMPANY_BUILD
+RUN node scripts/stamp-build.mjs && node scripts/package.mjs
 RUN chmod -R a+rX /app && mkdir -p /app/data && chown node:node /app/data
 USER node
 EXPOSE 8080

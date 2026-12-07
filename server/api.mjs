@@ -710,3 +710,5 @@ export async function workspaceApi(request,db,template='',actor=null,readAccess=
     return reply({error:error.status?error.message:'数据库暂时不可用，请稍后重试'},error.status||503);
   }
 }
+
+export {identity as workspaceRecordKey};

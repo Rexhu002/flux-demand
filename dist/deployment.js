@@ -6,7 +6,7 @@ function updatePane(snapshot,notice='',busy=false){
   const stamp=last?new Date(last.at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
   const action=(id,label,disabled=false)=>'<button type="button" class="'+(id==='check'?'primary':'outline')+'" data-update="'+id+'" '+(busy||disabled?'disabled':'')+'>'+label+'</button>';
   return '<div class="update-pane"><div class="update-heading"><div><h3>部署版本</h3><p>与 Rexhu002/flux-demand 的 main 分支比较</p></div><strong class="update-status">'+esc(status)+'</strong></div>'+
-    '<dl class="update-versions"><div><dt>当前部署</dt><dd>'+code(base)+'</dd></div><div><dt>上次比较的上游版本</dt><dd>'+code(r?.upstream)+'</dd></div><div><dt>'+(last?.source==='agent'?'报告导入时间':'上次检查时间')+'</dt><dd>'+esc(stamp)+'</dd></div></dl>'+
+    '<dl class="update-versions"><div><dt>上游基准</dt><dd>'+code(base)+'</dd></div>'+(snapshot?.companyBuild?'<div><dt>公司构建</dt><dd>'+esc(snapshot.companyBuild)+'</dd></div>':'')+'<div><dt>上次比较的上游版本</dt><dd>'+code(r?.upstream)+'</dd></div><div><dt>'+(last?.source==='agent'?'报告导入时间':'上次检查时间')+'</dt><dd>'+esc(stamp)+'</dd></div></dl>'+
     (snapshot&&!base?'<p>请让公司 Agent 核对最近验收的源码包，在部署目录恢复 BASELINE 并重启服务。</p>':'')+
     '<div class="update-actions">'+action('check',busy?'处理中…':'检查更新',!base)+action('prompt','复制 Agent 指令',!snapshot)+action('import','导入检查结果',!base)+
     '<input type="file" accept=".json,application/json" data-update-file hidden></div><p class="settings-help">通过当前浏览器连接 GitHub。内网可导入公司 Agent 生成的 JSON 报告。</p>'+
@@ -15,7 +15,12 @@ function updatePane(snapshot,notice='',busy=false){
     '<a href="https://github.com/Rexhu002/flux-demand/compare/'+r.baseline+'...'+r.upstream+'" target="_blank" rel="noopener noreferrer">查看上游完整差异 ↗</a>':'')+
     '<details><summary>变更文件 · '+r.changedFiles.length+(r.filesComplete?'':'（部分）')+'</summary>'+updatePaths(r.changedFiles)+'</details>'+
     '<details><summary>与公司补丁重合 · '+(r.patchOverlap===null?'未比对':r.patchOverlap.length+(r.filesComplete?'':'（部分）'))+'</summary>'+
-    (r.patchOverlap===null?'<p>让 Agent 带上 integration.patch 运行检查，然后导入结果。</p>':updatePaths(r.patchOverlap))+'</details></div>':'')+'</div>';
+    (r.patchOverlap===null?'<p>让 Agent 带上 integration.patch 运行检查，然后导入结果。</p>':updatePaths(r.patchOverlap))+'</details></div>':'')+
+    (snapshot?.feeds?'<h4>公司数据同步</h4>'+['revenue','experiments'].map(feed=>{
+      const row=snapshot.feeds.find(item=>item.feed===feed);
+      return '<p>'+ (feed==='revenue'?'经营收入':'实验 SID 明细')+' · '+(row?'最近成功分区 '+esc(row.last_partition||'暂无')+' · '+(row.last_error?'最近失败 · '+esc(row.last_error):'最近成功')+' · '+esc(new Date(row.last_attempt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}))+' · 累计失败 '+esc(row.failed_batches)+' 批':'尚未收到数据')+'</p>';
+    }).join(''):'')+
+    '</div>';
 }
 function updatePaths(paths){
   return paths.length?'<ul>'+paths.map(path=>'<li><code>'+esc(path)+'</code></li>').join('')+'</ul>':'<p>无</p>';

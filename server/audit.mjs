@@ -1,7 +1,7 @@
 import {usageDemandEditStatement} from './usage.mjs';
 
 const auditLabels={
-  'demand.create':'创建需求','demand.remove':'删除需求','demand.archive':'更新归档状态',
+  'identity.bind':'绑定公司账号','demand.create':'创建需求','demand.remove':'删除需求','demand.archive':'更新归档状态',
   'demand.status':'更新需求状态','demand.schedule':'调整研发排期','demand.priority':'调整优先级',
   'demand.edit':'更新需求','demand.restore':'从备份导入需求','experiment.group':'调整实验分组',
   'experiment.result':'更新实验结论','experiment.data':'更新实验数据','revenue.import':'更新经营数据'
@@ -42,6 +42,7 @@ function sampleMap(row){
     for(const day of stage.dailyMeasurements||[]){
       add(day,[stage.sid||''],[day.experimentId,day.metric,day.unit,day.placement||''],[day.control,day.treatment,day.source,day.confirmedAt,day.updatedAt]);
     }
+    for(const day of stage.sidDaily||[])add(day,[day.sid],['sid',day.placement],[day.impressions,day.clicks,day.spend,day.deep,day.assigned]);
     for(const group of stage.metricGroups||[])for(const day of group.days||[]){
       add(day,[group.controlSid,group.sid],[group.placement,group.name],[day.values,day.traffic,day.confirmedAt,day.updatedAt]);
     }

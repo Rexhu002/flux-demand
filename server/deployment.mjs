@@ -10,9 +10,10 @@ function validUpdateReport(r,baseline){
   return r.patchOverlap===null || (strings(r.patchOverlap,4096)&&r.patchOverlap.every(path=>paths.has(path)));
 }
 
-export async function deploymentApi(request,db,company,baseline){
+export async function deploymentApi(request,db,company,baseline,companyBuild,localIngest=false){
+  const feeds=localIngest?(await db.prepare('SELECT feed,last_attempt,last_partition,last_error,failed_batches FROM ingest_status WHERE company_id=? ORDER BY feed').bind(company).all()).results:null;
   const get=async()=>baseline?(await db.prepare('SELECT checked_at,source,report FROM deployment_checks WHERE company_id=? AND baseline=?').bind(company,baseline).all()).results[0]:null;
-  const snapshot=row=>({baseline:baseline||null,last:row?{at:row.checked_at,source:row.source,report:JSON.parse(row.report)}:null});
+  const snapshot=row=>({...(companyBuild?{companyBuild}:{}),...(localIngest?{feeds}:{}),baseline:baseline||null,last:row?{at:row.checked_at,source:row.source,report:JSON.parse(row.report)}:null});
   if(request.method==='GET')return Response.json(snapshot(await get()),{headers:{'Cache-Control':'no-store'}});
   if(request.method!=='POST')return Response.json({error:'仅支持读取和保存检查结果'},{status:405});
   if(request.headers.get('sec-fetch-site')==='cross-site'||!request.headers.get('content-type')?.startsWith('application/json'))

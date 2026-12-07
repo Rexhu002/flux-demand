@@ -171,7 +171,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     }
     if(url.pathname==='/api/deployment'){
       if(managementRole!==team.superRole)refuse();
-      return await deploymentApi(request,db,companyId,deployedBaseline);
+      return await deploymentApi(request,db,companyId,deployedBaseline,env.FLOWDESK_COMPANY_BUILD,env.localIngest===true);
     }
     if(url.pathname==='/api/account'){
       if(request.method!=='GET')return memberReply({error:'仅支持查询'},405);

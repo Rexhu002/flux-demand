@@ -29,6 +29,11 @@ async function imCredentials(row,scope,env){
     return JSON.parse(new TextDecoder().decode(data));
   }catch{imProblem('无法读取已保存的凭据，请检查部署密钥。',503);}
 }
+export async function sealImCredentials(scope,id,credentials,env){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode(JSON.stringify([...scope,id]))},await imCipher(env),new TextEncoder().encode(JSON.stringify(credentials)));
+  return {iv:imBase64(iv),secret:imBase64(encrypted)};
+}
 async function imRows(db,scope){
   return (await db.prepare('SELECT * FROM im_bot_settings WHERE '+imWhere+' ORDER BY name,id').bind(...scope).all()).results;
 }
@@ -46,9 +51,8 @@ async function imSave(db,scope,env,body,rows){
   if(!url)imProblem('新增机器人需要填写 Webhook 地址。');
   if(!editing||body.url||body.enabled)checkImAddress(url,provider,env);
   const token=provider==='webhook'?(body.token||((url===previous.url&&!body.clearToken)?previous.token:'')||''):'';
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode(JSON.stringify([...scope,id]))},await imCipher(env),new TextEncoder().encode(JSON.stringify({url,token})));
-  const fields=[body.name.trim(),Number(body.enabled),imBase64(iv),imBase64(encrypted)];
+  const sealed=await sealImCredentials(scope,id,{url,token},env);
+  const fields=[body.name.trim(),Number(body.enabled),sealed.iv,sealed.secret];
   const stmt=editing?db.prepare('UPDATE im_bot_settings SET name=?,enabled=?,iv=?,secret=?,version=version+1 WHERE '+imWhere+' AND id=? AND version=?').bind(...fields,...scope,id,old.version):
     db.prepare('INSERT INTO im_bot_settings(name,enabled,iv,secret,company_id,issuer,subject,id,provider) VALUES(?,?,?,?,?,?,?,?,?)').bind(...fields,...scope,id,provider);
   const [result]=await db.batch([stmt]);

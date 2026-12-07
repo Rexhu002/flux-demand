@@ -5,6 +5,8 @@ import {workbenchApi} from './member-access.mjs';
 import {localAuthenticator,storedLocalSecret} from './local-auth.mjs';
 import {demoApi} from './demo.mjs';
 import http from 'node:http';
+import {Readable} from 'node:stream';
+import {ingestApi} from './ingest.mjs';
 import {readFile,access} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {openDatabase} from './sqlite.mjs';
@@ -16,12 +18,21 @@ const auth=localAuthenticator(process.env,directory);
 const db=openDatabase(resolve(directory,'flowdesk.sqlite'));
 const site=new URL('../dist/',import.meta.url);
 const deployedBaseline=upstreamBaseline(new URL('../',import.meta.url));
+const companyBuild=(await readFile(new URL('../COMPANY_BUILD',import.meta.url),'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;})).trim();
+serverEnv.FLOWDESK_COMPANY_BUILD=companyBuild;
+serverEnv.localIngest=true;
 const types={html:'text/html',css:'text/css',js:'text/javascript',md:'text/markdown'};
 const server=http.createServer(async(req,res)=>{
   try{
     const path=new URL(req.url,'http://localhost').pathname;
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Cache-Control','no-store');
+    if(path.startsWith('/api/integrations/v1/')){
+      const request=new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
+        ...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})});
+      const result=await ingestApi(request,db,serverEnv);
+      res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
+    }
     const verified=auth.identify(new Headers(req.headers));
     if(!verified){
       if(auth.basic)res.setHeader('WWW-Authenticate','Basic realm="Flowdesk"');

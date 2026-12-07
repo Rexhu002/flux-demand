@@ -176,3 +176,56 @@ Sites 主站读取平台已验证的访问者身份。部署所有者由服务�
 ```
 
 支持飞书自定义机器人（`feishu`）、企业微信机器人（`wecom`）的文本 Webhook，以及公司自建 HTTPS 网关（`webhook`）。需要平台签名、关键词或其他定制鉴权时，可在公司网关转换。公司网关接收 `POST` JSON，字段为 `version: 1`、`event`（`assistant.test` 或 `assistant.reminder`）和 `text`，以 HTTP 2xx 确认接收；可在配置中添加 `token` 启用 Bearer 鉴权。地址和令牌仅由服务端读取。已有配置需保留其他公司的条目。
+
+## 公司本地化接入
+
+### 交付和核对版本
+
+公司虚拟机可以离线接收已验收的源码包或镜像。在「设置 → 版本更新」用超级管理员账号查看上游基准 SHA 和公司构建编号。Node 原生部署时，正式包已含 `BASELINE`。维护者可在包根目录的 `COMPANY_BUILD` 写入内部版本号，例如 `ads.12`，然后重新打包并重启。保留旧程序包，先停服务备份整个数据目录，回滚时使用与该备份匹配的旧程序包，并恢复部署密钥。
+
+从官方 Git 检出构建 Docker 镜像时，在有 Node 24 和 Docker 的构建机执行下列命令。脚本从上游历史确定基准；公司 fork 或只有内网镜像时，可显式提供最近验收的上游 SHA。镜像会校验这个 SHA 并将两项版本信息写入镜像内的公司部署包。正式源码包也可直接用本页开头的 Compose 命令构建。
+
+```sh
+FLOWDESK_COMPANY_BUILD=ads.12 node scripts/build-image.mjs
+docker compose up -d --no-build
+```
+
+仅安装 Docker 的构建机可用 `docker compose build --build-arg FLOWDESK_UPSTREAM_SHA=<已核对的40位上游SHA> --build-arg FLOWDESK_COMPANY_BUILD=ads.12`。首次试点可沿用 Node 单机部署，无需新增虚拟机。
+
+### 从本地 owner 切到公司 SSO
+
+按公司空间把本地 owner 的需求可见权限、个人提醒关注日期、界面登记的个人机器人迁给已核对的 SSO 员工账号。下例使用默认空间。其他公司逐个指定空间 ID。先用新程序启动一次以应用迁移，然后停服务、备份数据目录。用实际服务账号和部署环境运行。部署使用外置 IM 密钥时，命令也需要同一份 `FLOWDESK_IM_KEY`。
+
+```sh
+export DATA_DIR=/var/lib/flux-demand
+export FLOWDESK_OWNER_SUBJECT='<公司认证返回的员工账号ID>'
+node scripts/bind-owner.mjs default
+node scripts/bind-owner.mjs default --apply
+```
+
+第一条命令显示源账号、目标账号和各类记录数。第二条命令在一个事务中转移归属、重新加密机器人凭据、写入审计事件。核对预览后再执行第二条。冲突或密钥错误会回滚，重复执行会显示剩余记录数。用受信反向代理配置启动后，以新账号打开原私有需求、个人提醒和机器人配置验收。历史操作保留原署名。通过环境变量配置的机器人需同步调整其 issuer 和 subject。成员角色、需求中登记的业务人员以及当前浏览器偏好分别按原配置维护。
+
+### 导入每日收入与实验 SID 数据
+
+公司定时任务负责查询 Hive、完成分区后向工作台内网地址 POST JSON。公司 SQL、调度和取数凭据放在公司仓库。需要在线探索 Hive 表时，沿用前文的 Trino 看板。两个导入入口也可接收其他数仓产出的相同格式。
+
+| 数据 | 路径 | 每条记录的粒度 |
+|---|---|---|
+| 经营收入 | `/api/integrations/v1/revenue?company=default` | 日期、场景，可增加广告类型和业务线 |
+| 实验观测 | `/api/integrations/v1/experiments?company=default` | 需求 ID、实验段编号、日期、版位、单个 SID |
+
+在服务器的 `FLOWDESK_INGEST_KEYS` 注入按公司和入口分配的密钥，结构为 `{"default":{"revenue":"<收入密钥>","experiments":"<实验密钥>"}}`。每个值独立随机生成，至少 32 个字符。重启后，任务携带 `Authorization: Bearer <相应密钥>` 和 `Content-Type: application/json`。跨机器使用公司 HTTPS 代理。密钥只给对应的任务。
+
+经营样例复用经营日报格式，金额为元。
+
+```json
+{"schemaVersion":1,"timezone":"Asia/Shanghai","currency":"CNY","records":[{"date":"2026-11-20","scene":"信息流","revenue":4200,"impressions":71000}]}
+```
+
+实验样例中的需求、分段、版位和 SID 需先在公司需求里登记。每个流量组的所有 SID 分别传一条。提供曝光、点击、消耗（元）和深转化，可选字段 `assigned` 表示分流量。工作台按已有的分组和完整日口径计算指标，上线和切换当天仅留档。回补旧段时填写原段编号，切换日归新段。
+
+```json
+{"schemaVersion":1,"timezone":"Asia/Shanghai","records":[{"demandId":1001,"segment":1,"date":"2026-11-20","placement":"信息流","sid":"C01","impressions":1000,"clicks":20,"spend":80,"deep":2},{"demandId":1001,"segment":1,"date":"2026-11-20","placement":"信息流","sid":"T01","impressions":1000,"clicks":23,"spend":86,"deep":3}]}
+```
+
+单批最多 1000 条、2 MiB，只接收北京时间昨天及以前的记录。返回 `inserted`、`unchanged` 和本批最新日期 `partition`。内容相同的重跑会跳过，冲突、未登记的 SID 或错误分段会拒绝整批。409 若提示并发更新，重新提交原批；若提示数值冲突，先核对原始数据。服务凭据只允许写入所属公司的指定数据类型，实验导入限共享需求。超级管理员在「设置 → 版本更新 → 公司数据同步」可查看最近成功数据日期、最近一次结果和累计失败批数。
