@@ -103,8 +103,7 @@ function boardFields(group,keys){
   return '<section><h3>'+group+'</h3>'+keys.map(k=>{
     const dimension=Object.hasOwn(boardDims,k),name=boardFieldName(k);
     return '<div class="explore-field" data-search-name="'+esc(name.toLowerCase())+'"'+(name.toLowerCase().includes(explorerUi.search.trim().toLowerCase())?'':' hidden')+'>'+
-      '<button type="button" draggable="true" data-board-field="'+k+'" '+(dimension?'':'aria-pressed="'+explorerDraft.metrics.includes(k)+'" ')+'title="'+(dimension?'拖入配置区，或点击用作维度':'拖入纵轴，或点击勾选、取消指标')+'"><span aria-hidden="true">'+(dimension?'▦':'#')+'</span>'+esc(name)+'</button>'+
-      (dimension?'<button class="field-filter" data-add-filter="'+k+'" title="用作筛选" aria-label="按'+esc(name)+'筛选">筛选</button>':'')+'</div>';
+      '<button type="button" draggable="true" data-board-field="'+k+'" '+(dimension?'':'aria-pressed="'+explorerDraft.metrics.includes(k)+'" ')+'title="'+(dimension?'拖入配置区，或点击用作维度':'拖入纵轴，或点击勾选、取消指标')+'"><span aria-hidden="true">'+(dimension?'▦':'#')+'</span>'+esc(name)+'</button></div>';
   }).join('')+'</section>';
 }
 function boardChip(key,slot,index,role){
@@ -126,10 +125,9 @@ function boardChip(key,slot,index,role){
   }else if(key==='date')control=select('id="board-grain" aria-label="统计日时间粒度"',options,value);
   return '<span class="explore-chip '+slot+'">'+(role?'<b class="board-dimension-role">'+role+'</b>':'')+(isMetric?'':esc(field))+control+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
 }
-function boardFilterMenu(key,label,value,items,compact=false){
-  const trigger=compact?' class="board-caret" aria-label="'+esc(label)+'" title="'+esc(label)+'"':'';
-  const text=compact?'':esc(label)+(value?' · '+esc(value):'');
-  return '<details class="board-filter-menu" name="board-shelf-menus"><summary id="board-filter-'+key+'"'+trigger+'>'+text+'</summary><div class="board-filter-options">'+items+'</div></details>';
+function boardFilterMenu(key,label,value,items,headingHint=''){
+  const trigger=headingHint?' class="board-row-label" title="'+esc(headingHint)+'" aria-label="'+esc(label+'，'+headingHint)+'"':'';
+  return '<details class="board-filter-menu" name="board-shelf-menus"><summary id="board-filter-'+key+'"'+trigger+'>'+esc(label)+(value?' · '+esc(value):'')+'</summary><div class="board-filter-options">'+items+'</div></details>';
 }
 function boardFilterValues(records,q){
   const options=items=>Object.fromEntries([...new Set(items)].sort().map(x=>[x,x]));
@@ -151,15 +149,15 @@ function explorerMarkup(records,latest){
     const value=q.dataset==='revenue'?q[k]:q.criteria[k];
     const selected=Array.isArray(value)?value:value?[value]:[];
     const clear='<button type="button" data-filter-key="'+esc(k)+'" data-value="" '+(!selected.length?'disabled':'')+'>清空选择</button>';
-    const remove='<button type="button" class="remove-filter" data-clear-board="filter" data-key="'+esc(k)+'">移除此筛选</button>';
+    const remove='<button type="button" class="board-remove-filter" data-clear-board="filter" data-key="'+esc(k)+'" aria-label="移除'+esc(boardFieldName(k))+'筛选" title="移除此筛选">×</button>';
     const options=new Map(Object.entries(values[k]||{}));
     for(const v of selected)if(!options.has(v))options.set(v,v);
     const choices=[...options].map(([v,label])=>'<label><input type="checkbox" data-filter-multi="'+esc(k)+'" value="'+esc(v)+'" '+(selected.includes(v)?'checked':'')+'><span>'+esc(label)+'</span></label>').join('');
-    return boardFilterMenu(k,boardFieldName(k),selected.length>2?selected.length+' 项':selected.length?selected.join('、'):'全部',
-      clear+'<div class="studio-multi">'+(choices||'<small>暂无可选值</small>')+'</div>'+remove);
+    return '<div class="board-filter-chip">'+boardFilterMenu(k,boardFieldName(k),selected.length>2?selected.length+' 项':selected.length?selected.join('、'):'全部',
+      clear+'<div class="studio-multi">'+(choices||'<small>暂无可选值</small>')+'</div>')+remove+'</div>';
   }).join('');
   const available=Object.keys(values).filter(k=>!q.filters.includes(k));
-  const add=available.length?boardFilterMenu('add','选择筛选字段','',available.map(k=>'<button type="button" data-add-filter="'+k+'">'+esc(boardFieldName(k))+'</button>').join(''),true):'';
+  const filterHeading=available.length?boardFilterMenu('add','筛选','',available.map(k=>'<button type="button" data-add-filter="'+k+'">'+esc(boardFieldName(k))+'</button>').join(''),'选择筛选字段'):'<strong>筛选</strong>';
   const types=Object.entries(explorerTypes).map(([key,name])=>'<button type="button" class="chart-choice" data-board-type="'+key+'" aria-pressed="'+(q.display===key)+'">'+icon(({auto:'sliders',line:'chart',area:'layers',bar:'chart',horizontal:'list',table:'grid',combo:'chart',pivot:'grid',heat:'layers'})[key])+name+'</button>').join('');
   const shelf=(slot,name,keys,choices)=>{
     const axis=slot==='axis',remaining=choices.filter(k=>!keys.includes(k));
@@ -170,15 +168,15 @@ function explorerMarkup(records,latest){
       return '<div class="explore-shelf" data-board-drop="metric">'+picker+'<div class="explore-filter-list">'+chips+'</div></div>';
     }
     const label=keys.length?'选择分组维度':'选择横轴维度';
-    const picker=remaining.length?boardFilterMenu(slot,label,'',remaining.map(k=>'<button type="button" data-board-pick="'+slot+'" data-key="'+esc(k)+'">'+esc(boardFieldName(k))+'</button>').join(''),true):'';
-    return '<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+chips+picker+'</div></div>';
+    const heading=remaining.length?boardFilterMenu(slot,name,'',remaining.map(k=>'<button type="button" data-board-pick="'+slot+'" data-key="'+esc(k)+'">'+esc(boardFieldName(k))+'</button>').join(''),label):'<strong>'+name+'</strong>';
+    return '<div class="explore-shelf" data-board-drop="'+slot+'">'+heading+'<div class="explore-filter-list">'+chips+'</div></div>';
   };
   const ready=boardReady(q),spec=boardDatasets[q.dataset];
   const first=spec.hive?revDay(latest,-3650):records.reduce((d,r)=>r.date<d?r.date:d,latest);
   const query='<div class="explore-builder">'+shelf('axis','横轴 X',q.dimensions,spec.dims)+shelf('metric','纵轴 Y',q.metrics,spec.measures)+'</div>';
   const message=explorerUi.message||(!ready?'请选择维度和指标':boardChanged()?'条件已更改，等待查询':'');
-  const scope='<div class="board-scope"><div class="explore-shelf board-scope-fields" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+
-    boardDateControls(q,latest,first)+filters+add+'</div></div><div class="board-query"><span role="status">'+esc(message)+'</span>'+
+  const scope='<div class="board-scope"><div class="explore-shelf board-scope-fields" data-board-drop="filter">'+filterHeading+'<div class="explore-filter-list">'+
+    boardDateControls(q,latest,first)+filters+'</div></div><div class="board-query"><span role="status">'+esc(message)+'</span>'+
      '<button type="button" data-board-history="undo" '+(boardPast.length?'':'disabled')+'>撤销</button><button type="button" data-board-history="redo" '+(boardFuture.length?'':'disabled')+'>重做</button>'+
     '<label><input type="checkbox" id="board-auto" '+(explorerUi.auto?'checked':'')+'> 自动查询</label><button type="button" class="'+(boardChanged()?'primary':'outline')+'" data-board-run '+(ready?'':'disabled')+'>查询</button></div></div>';
   const library='<aside class="pool explore-library"><h2>数据集字段</h2><label class="explore-search"><input type="search" aria-label="搜索字段" id="board-search" placeholder="搜索字段" value="'+esc(explorerUi.search)+'"></label>'+
@@ -414,7 +412,7 @@ document.addEventListener('click',e=>{
     const slot=d.boardPick;
     placeBoardField(d.key,slot);
     const shelf=document.querySelector('[data-board-drop="'+slot+'"]');
-    (shelf?.querySelector('.board-caret[id]')||shelf?.querySelector('[data-clear-board][data-key="'+CSS.escape(d.key)+'"]'))?.focus({preventScroll:true});
+    (shelf?.querySelector('.board-row-label')||shelf?.querySelector('[data-clear-board][data-key="'+CSS.escape(d.key)+'"]'))?.focus({preventScroll:true});
   }else if(b.id==='board-custom-range'){b.closest('details').open=false;openBoardDates(b);}
   else if(d.boardDays||d.filterKey){
     b.closest('details').open=false;
