@@ -157,7 +157,7 @@ function assistantIdentity(row){
   }
   if(typeof row.id!=='string'||!/^[a-z0-9-]{1,80}$/i.test(row.id)||!['date','days','rule'].includes(row.kind)||
     !['open','done','ignored'].includes(row.status)||!validTime(row.createdAt)||!validTime(row.updatedAt))invalid('助理提醒编号、类型、状态或时间无效');
-  if([['title',200],['owner',120],['sid',240],['controlSid',240],['placement',120],['ruleKey',4000],['reason',2000]]
+  if([['title',200],['owner',row.kind==='rule'?Infinity:120],['sid',240],['controlSid',240],['placement',120],['ruleKey',4000],['reason',2000]]
     .some(([key,limit])=>typeof row[key]!=='string'||row[key].length>limit)||!row.title.trim())invalid('助理提醒标题或说明无效');
   if(row.demandId!==null&&(!Number.isSafeInteger(row.demandId)||row.demandId<1)||
     !Number.isSafeInteger(row.segment)||row.segment<0||!Number.isSafeInteger(row.minDays)||row.minDays<0||row.minDays>365||
@@ -228,6 +228,9 @@ function identity(collection,row){
     for(const [start,end] of [['productDesignStart','productDesignEnd'],['technicalDesignStart','technicalDesignEnd']]){
       if(row[start]&&row[end]&&row[end]<row[start])invalid('需求排期结束日期不能早于开始日期');
     }
+    if(row.owners!=null&&(!Array.isArray(row.owners)||!row.owners.length||
+       row.owners.some(name=>typeof name!=='string'||!name.trim()||name!==name.trim())||
+       new Set(row.owners).size!==row.owners.length||row.owner!==row.owners.join('、')))invalid('需求负责人名单无效');
     if(row.visibility!==undefined&&!['workspace','private'].includes(row.visibility))invalid('无效的可见范围');
     if(row.prdUrl!=null && row.prdUrl!==''){
       if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');

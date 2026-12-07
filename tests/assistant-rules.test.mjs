@@ -48,3 +48,17 @@ test('waiting sorts by next trigger and handled sorts by last action; a closed u
   assert.equal(items[2].statusLabel,'已完成');assert.match(items[2].when,/11-30 16:00/);
   assert.equal(items[4].statusLabel,'条件已结束');assert.match(items[4].when,/3 \/ 7.*本段已结束/);
 });
+
+test('each co-owner sees the demand reminder while a personal reminder stays with its assignee',()=>{
+  const ctx=assistant();
+  const shared={...row,owners:['王一','赵二'],owner:'王一、赵二'};
+  const saved=[
+    {kind:'rule',id:'rule1',ruleKey:'legacy-key',status:'open',demandId:17,owner:'陈青',title:'核对分组'},
+    {kind:'date',id:'personal',status:'open',demandId:17,owner:'王一',title:'个人复盘',dueAt:new Date(now).toISOString()}
+  ];
+  const ids=owner=>Array.from(ctx.assistantInbox([shared],saved,owner,today,now),item=>item.id).sort();
+  assert.deepEqual(ids('王一'),['personal','rule1']);
+  assert.deepEqual(ids('赵二'),['rule1']);
+  assert.deepEqual(ids('陈青'),[]);
+  assert.deepEqual(ids('王一、赵二'),[]);
+});

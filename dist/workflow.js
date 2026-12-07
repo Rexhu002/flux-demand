@@ -40,19 +40,24 @@ function engineerOptions(selected = []) {
   return [...new Set([...engineeringRoster, ...rows.flatMap(r => r.engineers || []), ...selected])];
 }
 
-function engineerChoice(name, checked) {
-  return '<label class="person-choice"><input type="checkbox" name="engineers" value="'+esc(name)+'" '+(checked?'checked':'')+'><span>'+esc(name)+'</span></label>';
+function demandOwners(row){
+  return row?.owners??(row?.owner?[row.owner]:[]);
 }
-
-function addEngineer() {
-  const input = $('#new-engineer'), name = input.value.trim();
-  if (!name) { input.focus(); return; }
-  const found = [...dialog.querySelectorAll('[name=engineers]')].find(el => el.value === name);
-  if (found) found.checked = true;
-  else $('#engineer-options').insertAdjacentHTML('beforeend', engineerChoice(name, true));
-  input.value = ''; input.focus();
+function personChoice(field,name,checked){
+  return '<label class="person-choice"><input type="checkbox" name="'+field+'" value="'+esc(name)+'" '+(checked?'checked':'')+'><span>'+esc(name)+'</span></label>';
 }
-
+function addPickerPerson(field){
+  const key=field==='owner'?'owner':'engineer';
+  const input=dialog.querySelector('#new-'+key),name=input.value.trim();
+  if(!name){input.focus();return;}
+  const found=[...dialog.querySelectorAll('input[type=checkbox][name="'+field+'"]')].find(el=>el.value===name);
+  if(found)found.checked=true;
+  else dialog.querySelector('#'+key+'-options').insertAdjacentHTML('beforeend',personChoice(field,name,true));
+  input.value='';input.focus();
+}
+function selectedPeople(fd,field){
+  return [...new Set(fd.getAll(field).map(name=>String(name).trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+}
 function flowField(r, name, type='text', placeholder='') {
   const value = esc(r?.[name]), label = fieldLabels[name];
   if (type==='textarea') return '<label class="field">'+label+'<textarea maxlength="2000" name="'+name+'" placeholder="'+esc(placeholder)+'">'+value+'</textarea></label>';
@@ -60,13 +65,16 @@ function flowField(r, name, type='text', placeholder='') {
   return '<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+attrs+' value="'+value+'" placeholder="'+esc(placeholder)+'"></label>';
 }
 
-function engineerPicker(selected) {
-  return '<div class="field">参与研发</div><div id="engineer-options" class="people">'+
-    engineerOptions(selected).map(n=>engineerChoice(n,selected.includes(n))).join('')+
-    '</div><div class="add-person"><input maxlength="30" id="new-engineer" aria-label="新研发成员姓名" placeholder="输入其他研发姓名"><button type="button" id="add-engineer" class="outline">添加并选中</button></div>';
+function personPicker(field,selected){
+  const isOwner=field==='owner',key=isOwner?'owner':'engineer',label=isOwner?'负责人':'参与研发';
+  const options=isOwner?[...new Set([...names,...rows.flatMap(demandOwners),...selected])]:engineerOptions(selected);
+  return '<div class="field">'+label+'</div><div id="'+key+'-options" class="people" role="group" aria-label="'+label+'">'+
+    options.map(n=>personChoice(field,n,selected.includes(n))).join('')+
+    '</div><div class="add-person"><input maxlength="30" id="new-'+key+'" data-new-person="'+field+'" aria-label="新'+label+'姓名" placeholder="输入其他姓名">'+
+    '<button type="button" id="add-'+key+'" data-add-person="'+field+'" class="outline">添加并选中</button></div>';
 }
 function workflowForm(r) {
-  return '<fieldset class="workflow-section"><legend>研发与排期</legend>'+engineerPicker(r?.engineers||[])+'<div class="formgrid">'+
+  return '<fieldset class="workflow-section"><legend>研发与排期</legend>'+personPicker('engineers',r?.engineers||[])+'<div class="formgrid">'+
     flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div></fieldset>';
 }
 
@@ -157,7 +165,7 @@ document.addEventListener('submit',async event=>{
 
 function readWorkflow(fd){
   return {planStart:fd.get('planStart')||'',planEnd:fd.get('planEnd')||'',
-    engineers:[...new Set(fd.getAll('engineers'))].sort((a,b)=>a.localeCompare(b,'zh'))};
+    engineers:selectedPeople(fd,'engineers')};
 }
 
 function validateWorkflow(obj,sidStart=obj.sidStart) {

@@ -298,7 +298,7 @@ function poolTable(data) {
     const priority = selectCell(r,'priority',prs,pill(r.priority,prs,prColors,true));
     const rank = r.archived ? '—' : cellButton(r,'rank','<span class="rank-number">#'+r.rank+'</span>');
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));
-    const owner = cellButton(r,'owner','<span class="owner">'+avatar(r.owner)+esc(r.owner)+'</span>');
+    const owner = demandPersonCell(r,'owner');
     const actions='<div class="pool-row-actions">'+adjustGroupButton(r)+'<button type="button" class="glance-open" data-edit-demand="'+r.id+'">编辑</button></div>';
     const placementText=demandPlacementLabel(r);
     const cells={title:name,actions,priority,rank,state:status,owner,engineers:demandPersonCell(r,'engineers'),placements:'<button type="button" class="cell-value" data-edit-demand="'+r.id+'" title="'+esc(placementText)+'">'+esc(placementText)+'</button>',updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
@@ -351,9 +351,9 @@ document.addEventListener('click',event=>{
   const row=rows.find(r=>r.id===Number(trigger.dataset.personRow));
   if(!row||row.archived)return;
   const field=trigger.dataset.personField;
-  personEditor={id:row.id,field,initial:JSON.stringify(row[field])};
-  const content=field==='engineers'?engineerPicker(row.engineers||[]):
-    '<label class="field">负责人<input required maxlength="30" name="owner" value="'+esc(row.owner)+'"></label>';
+  const people=field==='owner'?demandOwners(row):row.engineers||[];
+  personEditor={id:row.id,field,initial:JSON.stringify(people)};
+  const content=personPicker(field,people);
   openDialog(dhead(field==='engineers'?'编辑研发':'编辑负责人',row.title)+'<form id="person-editor"><div class="dbody">'+content+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存</button></div></form>');
 });
@@ -364,15 +364,17 @@ document.addEventListener('submit',async event=>{
   const {id,field,initial}=personEditor;
   const row=rows.find(r=>r.id===id);
   const error=form.querySelector('[role=alert]');
-  if(!row||row.archived||JSON.stringify(row[field])!==initial){error.textContent='人员已更新，请重新打开。';return;}
-  const fd=new FormData(form);
-  const value=field==='engineers'?readWorkflow(fd).engineers:String(fd.get('owner')).trim();
-  if(field==='owner'&&!value){error.textContent='请填写负责人。';return;}
-  if(JSON.stringify(row[field]??[])!==JSON.stringify(value)){
+  if(!row||row.archived||JSON.stringify(field==='owner'?demandOwners(row):row.engineers||[])!==initial){error.textContent='人员已更新，请重新打开。';return;}
+  const input=form.querySelector('[data-new-person]');
+  if(input.value.trim())addPickerPerson(field);
+  const people=selectedPeople(new FormData(form),field);
+  if(field==='owner'&&!people.length){error.textContent='请至少选择一位负责人。';return;}
+  if(initial!==JSON.stringify(people)){
+    const value=field==='owner'?people.join('、'):people;
     const label=field==='engineers'?'研发':'负责人',now=new Date().toISOString();
     const display=v=>Array.isArray(v)?v.join('、')||'未分配':v||'未分配';
     const log={at:now,text:label+'由「'+display(row[field])+'」调整为「'+display(value)+'」'};
-    const next={...row,[field]:value,updated:now,logs:[...row.logs,log]};
+    const next={...row,[field]:value,...(field==='owner'?{owners:people}:{}),updated:now,logs:[...row.logs,log]};
     if(!await save(rows.map(r=>r.id===id?next:r)))return;
   }
   const left=document.querySelector('.gscroll')?.scrollLeft;

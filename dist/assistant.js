@@ -189,13 +189,13 @@ function assistantRuleItems(records,today){
 function followupKey(entry){return JSON.stringify([entry.at,entry.note,entry.reviewAt]);}
 function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),precomputed=null){
   const byId=new Map(records.map(r=>[r.id,r]));
-  const rules=new Map((precomputed||assistantRuleItems(records.filter(r=>!owner||r.owner===owner),today)).map(item=>[item.ruleKey,item]));
+  const rules=new Map((precomputed||assistantRuleItems(records.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today)).map(item=>[item.ruleKey,item]));
   const aliases=new Map();
   for(const rule of rules.values())for(const key of rule.aliases||[])aliases.set(key,rule);
   const plans=saved.filter(entry=>entry.kind==='rollout');
   for(const plan of plans){
     const row=byId.get(plan.demandId);
-    if(!row||owner&&row.owner!==owner)continue;
+    if(!row||owner&&!(row.owners||[row.owner]).includes(owner))continue;
     const item=rolloutReminder(row,plan,today);
     if(item)rules.set(item.ruleKey,item);
   }
@@ -213,7 +213,8 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),p
   for(const entry of newest.values()){
     const row=byId.get(entry.demandId);
     const responsible=entry.kind==='rule'&&row?row.owner:entry.owner;
-    if(owner&&responsible!==owner)continue;
+    const assignees=entry.kind==='rule'&&row?(row.owners||[row.owner]):[responsible];
+    if(owner&&!assignees.includes(owner))continue;
     const rule=entry.kind==='rule'&&(rules.get(entry.ruleKey)||aliases.get(entry.ruleKey));
     const item=rule?{...entry,...rule,status:entry.status,snoozeUntil:entry.snoozeUntil}:{...entry,key:entry.kind==='rule'?'rule/'+entry.ruleKey:entry.id,rank:2};
     if(rule)item.id=entry.id;
@@ -295,7 +296,7 @@ function assistantCurrent(now=Date.now()){
       cached.revision===workspaceState.revision&&now>=cached.from&&now<cached.until)return cached.items;
   const today=new Date(now+8*3600000).toISOString().slice(0,10);
   const sameData=cached&&cached.rows===rows&&cached.profile===companyProfile&&cached.owner===owner&&cached.today===today;
-  const rules=sameData?cached.rules:assistantRuleItems(rows.filter(r=>!owner||r.owner===owner),today);
+  const rules=sameData?cached.rules:assistantRuleItems(rows.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today);
   const items=assistantInbox(rows,saved,owner,today,now,rules);
   let until=Date.parse(revDay(today,1)+'T00:00:00+08:00');
   for(const item of items){
@@ -440,7 +441,8 @@ function renderAssistant(){
   const root=document.getElementById('assistant-space');
   if(!root)return;
   const owner=assistantOwner(),items=assistantCurrent(),tab=assistantView.tab;
-  const owners=[...new Set([...rows.map(r=>r.owner),...databaseRecords('assistantItems').map(i=>i.owner),owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+  const demandIds=new Set(rows.map(r=>r.id));
+  const owners=[...new Set([...rows.flatMap(r=>r.owners||[r.owner]),...databaseRecords('assistantItems').filter(i=>i.kind!=='rule'||!demandIds.has(i.demandId)).map(i=>i.owner),owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
   const tabs=[['today','待处理'],['focus','今天跟进'],['waiting','等待提醒'],['handled','处理记录']];
   const today=reportToday();
   const inTab=(item,key)=>key==='focus'?assistantIsFocus(item,today):item.bucket===key;
@@ -532,17 +534,21 @@ function assistantUpdateForm(form,selectedPair){
   form.dataset.segment=row?String(runNumber(row)):'';
   assistantFormPreview(form);
 }
+function suggestedReminderOwner(row){
+  const selected=assistantOwner(),people=row?.owners||(row?.owner?[row.owner]:[]);
+  return people.includes(selected)?selected:people[0]||selected;
+}
 function openAssistantReminder(row=null,groupOrSid=null){
   if(!canUseWorkAssistant())return;
   if(typeof row!=='object')row=rows.find(r=>String(r.id)===String(row));
   const choices=rows.filter(r=>!r.archived||r.id===row?.id);
   const option=r=>'<option value="'+esc(r.id)+'" '+(r.id===row?.id?'selected':'')+'>AD-'+esc(r.id)+' · '+esc(r.title)+'</option>';
-  const owners=[...new Set(choices.map(r=>r.owner).filter(Boolean))].sort();
+  const owners=[...new Set(choices.flatMap(r=>r.owners||[r.owner]).filter(Boolean))].sort();
   const days=groupOrSid&&assistantPairs(row).length;
   openDialog(dhead('新建站内提醒')+'<form id="as-reminder-form"><div class="dbody"><label class="field">要做的事<input name="title" required maxlength="200" placeholder="例如：核对推荐卡实验的消耗和 CPA"></label>'+
     '<fieldset class="as-trigger"><legend>什么时候提醒</legend><label><input type="radio" name="trigger" value="date" '+(!days?'checked':'')+'>指定时间</label><label><input type="radio" name="trigger" value="days" '+(days?'checked':'')+'>实验数据满完整日</label></fieldset>'+
     '<div class="formgrid"><label class="field">关联需求<select name="demandId"><option value="">不关联需求</option>'+choices.map(option).join('')+'</select></label>'+
-    '<label class="field">负责人<input name="owner" list="as-owners" maxlength="120" placeholder="选填，可按此人筛选" value="'+esc(row?.owner||assistantOwner())+'"><datalist id="as-owners">'+owners.map(n=>'<option value="'+esc(n)+'"></option>').join('')+'</datalist></label></div>'+
+    '<label class="field">负责人<input name="owner" list="as-owners" maxlength="120" placeholder="选填，可按此人筛选" value="'+esc(suggestedReminderOwner(row))+'"><datalist id="as-owners">'+owners.map(n=>'<option value="'+esc(n)+'"></option>').join('')+'</datalist></label></div>'+
     '<div data-as-date-fields><label class="field">提醒时间（北京时间）<input type="datetime-local" name="due" value="'+revDay(reportToday(),1)+'T09:00"></label></div>'+
     '<div data-as-days-fields><div class="formgrid"><label class="field">实验分组与版位<select name="pair"></select></label><label class="field">目标完整日数<input type="number" name="minDays" min="1" max="365" step="1" value="3"></label></div></div>'+
     '<label class="field">备注<textarea name="reason" rows="2" maxlength="2000" placeholder="选填，例如这次需要比较哪些指标"></textarea></label>'+
@@ -676,8 +682,8 @@ document.addEventListener('change',event=>{
     if(el.name==='demandId'){
       const row=rows.find(r=>r.id===Number(el.value));
       const owner=el.form.elements.owner;
-      if(!owner.value||owner.value===el.form.dataset.suggestedOwner)owner.value=row?.owner||assistantOwner();
-      el.form.dataset.suggestedOwner=row?.owner||assistantOwner();
+      if(!owner.value||owner.value===el.form.dataset.suggestedOwner)owner.value=suggestedReminderOwner(row);
+      el.form.dataset.suggestedOwner=suggestedReminderOwner(row);
     }
     assistantUpdateForm(el.form);
   }else if(el.form?.id==='as-reminder-form'&&el.name==='pair')assistantFormPreview(el.form);
