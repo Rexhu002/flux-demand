@@ -18,7 +18,7 @@ function memberPage(state,request,hash=''){
   const host={querySelector:key=>({'#member-status':status,'[data-member-refresh]':refresh,select})[key],
     querySelectorAll:key=>key==='form'&&state.access.canEditDelivery?[form]:[],setAttribute(){}};
   let switched;
-  const ctx=vm.createContext({Intl,URL,window:{location:{hash}},document:{getElementById:key=>({'member-workspace':host,app,'db-loading':loading})[key]},
+  const ctx=vm.createContext({Intl,URL,icon:()=>'',states:['实验中','开发中','待排期'],stateColors:[],pill:s=>s,window:{location:{hash}},document:{getElementById:key=>({'member-workspace':host,app,'db-loading':loading})[key]},
     pairDates:(a,b)=>a+' 至 '+b,safeHttpUrl:value=>value?.startsWith('https://')?value:'',
     esc:value=>String(value??'').replace(/</g,'&lt;').replace(/>/g,'&gt;'),workspaceState:state,workspaceRequest:request,
     goCompany:id=>{switched=id;}});
@@ -90,6 +90,8 @@ test('ordinary member view shows project milestones and a read-only empty state'
     assert.doesNotMatch(experiment,/<form>|调整排期|广告收入/);
   }
   assert.doesNotMatch(memberPage(state,null,'#experiments/ended').host.innerHTML,/新推荐位/);
-  assert.doesNotMatch(memberPage(state,null,'#experiments/6').host.innerHTML,/新推荐位/);
+  assert.match(memberPage(state,null,'#experiments/6').host.innerHTML,/当前没有可查看的关联实验/);
+  assert.match(memberPage(state,null,'#demands/board').host.innerHTML,/boardcard/);
+  assert.match(memberPage(state,null,'#demands/5').host.innerHTML,/返回需求池/);
   state.records.demands=[];assert.match(memberPage(state).host.innerHTML,/当前没有分配给你的项目/);
 });

@@ -34,35 +34,80 @@ function memberDateLine(label,start,end){
 function memberProjectTitle(row){
   return '<small>AD-'+esc(row.id)+'</small><strong>'+esc(row.title)+'</strong>';
 }
+function memberSchedule(r){
+  return memberDateLine('产品设计',r.productDesignStart,r.productDesignEnd)+memberDateLine('技术 / 设计',r.technicalDesignStart,r.technicalDesignEnd)+
+    memberDateLine('待排期',r.scheduleQueueDate)+memberDateLine('研发',r.planStart,r.planEnd)+memberDateLine('暂停',r.pauseDate)+memberDateLine('需求结束',r.demandEnd);
+}
+function memberStatus(row){return pill(row.state,states,stateColors);}
 function memberProjectList(rows){
   if(!rows.length)return '<p class="member-empty">当前没有分配给你的项目。被选为需求负责人或参与研发后，可在这里查看进度。</p>';
   const body=rows.map(r=>{
-    const schedule=memberDateLine('产品设计',r.productDesignStart,r.productDesignEnd)+memberDateLine('技术 / 设计',r.technicalDesignStart,r.technicalDesignEnd)+
-      memberDateLine('待排期',r.scheduleQueueDate)+memberDateLine('研发',r.planStart,r.planEnd)+memberDateLine('暂停',r.pauseDate)+memberDateLine('需求结束',r.demandEnd);
+    const schedule=memberSchedule(r);
     const link=memberHasExperiment(r)?'<a href="#experiments/'+esc(r.id)+'">查看实验进度</a>':'—';
-    return '<tr><th scope="row">'+memberProjectTitle(r)+'</th><td>'+esc(r.state)+'</td><td>'+(schedule||'待排期')+'</td><td>'+link+'</td></tr>';
+    return '<tr><th scope="row"><a class="member-project-link" href="#demands/'+esc(r.id)+'">'+memberProjectTitle(r)+'</a></th><td>'+memberStatus(r)+'</td><td>'+(schedule||'待排期')+'</td><td>'+link+'</td></tr>';
   }).join('');
   return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>排期</th><th>关联实验</th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
-function memberExperimentList(rows,scope){
-  const experiments=rows.filter(memberHasExperiment);
-  const single=/^\d+$/.test(scope),state=scope==='ended'?'已结束':'实验中';
-  const shown=experiments.filter(r=>single?String(r.id)===scope:scope==='all'||r.state===state);
-  const filters=[['','实验中'],['ended','已结束'],['all','全部']].map(([key,label])=>
-    '<a href="#experiments'+(key?'/'+key:'')+'"'+(scope===key?' aria-current="page"':'')+'>'+label+'</a>').join('');
-  const body=shown.map(r=>'<tr><th scope="row">'+memberProjectTitle(r)+'</th><td>'+esc(r.state)+(r.segment?'<div>第 '+esc(r.segment)+' 段实验</div>':'')+'</td><td>'+
-    (memberDateLine('上线',r.launchDate)+memberDateLine('流量组生效',r.sidStart)+memberDateLine('观察期',r.expStart,r.expEnd)||'待补充')+'</td><td>'+
-    (memberDateLine('最近出数日',r.latestDay)+memberDateLine('数据回收',r.collected)||'暂无完整日数据')+'</td></tr>').join('');
-  return '<nav class="member-filters" aria-label="实验状态">'+filters+'</nav>'+(body?
-    '<div class="member-scroll"><table><thead><tr><th>关联需求</th><th>实验阶段</th><th>实验时间</th><th>出数与回收</th></tr></thead><tbody>'+body+'</tbody></table></div>':
-    '<p class="member-empty">'+(single?'当前没有可查看的关联实验。':'当前范围内没有符合条件的实验。')+'</p>');
+function memberProjectBoard(rows){
+  if(!rows.length)return memberProjectList(rows);
+  return '<div class="board member-board">'+states.filter(state=>rows.some(r=>r.state===state)).map(state=>{
+    const group=rows.filter(r=>r.state===state);
+    return '<section class="member-lane"><h3>'+memberStatus(group[0])+' <small>'+group.length+'</small></h3>'+group.map(r=>
+      '<a class="boardcard" href="#demands/'+esc(r.id)+'">'+memberProjectTitle(r)+'<span>'+esc(r.planStart||r.planEnd?pairDates(r.planStart,r.planEnd):'待排期')+'</span></a>').join('')+'</section>';
+  }).join('')+'</div>';
 }
-function memberSections(demands,hash){
-  const match=/^#experiments(?:\/(ended|all|\d+))?$/.exec(hash);
-  const nav=(href,label,active)=>'<a href="'+href+'"'+(active?' aria-current="page"':'')+'>'+label+'</a>';
-  return '<div class="member-sections"><nav class="member-navigation" aria-label="工作台目录">'+nav('#demands','需求空间',!match)+nav('#experiments','实验数据',!!match)+'</nav>'+
-    '<section class="pool member-panel"><header><h2>'+(match?'实验数据':'需求空间')+'</h2><p>'+(match?'我参与的需求 · 实验进度':'我参与的项目')+'</p></header>'+
-    (match?memberExperimentList(demands,match[1]||''):memberProjectList(demands))+'</section></div>';
+function memberDemandPage(rows,route){
+  if(/^\d+$/.test(route)){
+    const row=rows.find(r=>String(r.id)===route);
+    return '<section class="pool member-panel"><a class="member-back" href="#demands">返回需求池</a>'+
+      (row?'<header><small>AD-'+esc(row.id)+'</small><h2>'+esc(row.title)+'</h2>'+memberStatus(row)+'</header><h3>排期</h3>'+
+        (memberSchedule(row)||'待排期')+(memberHasExperiment(row)?'<p><a class="outline" href="#experiments/'+esc(row.id)+'">查看实验进度</a></p>':''):
+        '<p>当前没有可查看的需求。</p>')+'</section>';
+  }
+  const board=route==='board';
+  return '<section class="pool member-panel"><div class="member-pool-head"><div><h2>需求池</h2><p>我参与的项目 · '+rows.length+' 条需求</p></div>'+
+    '<nav class="member-segment" aria-label="需求视图">'+memberRouteLink('#demands','列表',!board)+memberRouteLink('#demands/board','看板',board)+'</nav></div>'+
+    (board?memberProjectBoard(rows):memberProjectList(rows))+'</section>';
+}
+function memberRouteLink(href,label,active,cls=''){
+  return '<a href="'+href+'" class="'+cls+(active?' active':'')+'"'+(active?' aria-current="page"':'')+'>'+label+'</a>';
+}
+function memberExperimentList(rows,route){
+  const experiments=rows.filter(memberHasExperiment);
+  const parts=route.split('/'),id=parts.find(p=>/^\d+$/.test(p)),target=id?experiments.find(r=>String(r.id)===id):null;
+  const scope=['ended','all'].includes(parts[0])?parts[0]:target&&target.state!=='实验中'?(target.state==='已结束'?'ended':'all'):'';
+  const shown=experiments.filter(r=>scope==='all'||r.state===(scope==='ended'?'已结束':'实验中'));
+  const selected=id?shown.find(r=>String(r.id)===id):shown[0];
+  const filters=[['','实验中'],['ended','已结束'],['all','全部']].map(([key,label])=>
+    memberRouteLink('#experiments'+(key?'/'+key:''),label,scope===key)).join('');
+  const entries=shown.map(r=>memberRouteLink('#experiments/'+(scope?scope+'/':'')+esc(r.id),
+    '<small>AD-'+esc(r.id)+'</small><b>'+esc(r.title)+'</b><span class="exp-entry-meta">'+memberStatus(r)+'</span>',r===selected,'exp-entry')).join('');
+  const info=selected?'<section class="pool member-panel member-exp-detail"><header><small>AD-'+esc(selected.id)+'</small><h2>'+esc(selected.title)+'</h2>'+
+    memberStatus(selected)+'</header><div class="member-facts"><section><h3>实验进度</h3>'+
+    (selected.segment?'<b>第 '+esc(selected.segment)+' 段实验</b>':'')+
+    (memberDateLine('上线',selected.launchDate)+memberDateLine('流量组生效',selected.sidStart)+memberDateLine('观察期',selected.expStart,selected.expEnd)||'暂无实验日期')+
+    '</section><section><h3>出数与回收</h3>'+(memberDateLine('最近出数日',selected.latestDay)+memberDateLine('数据回收',selected.collected)||'暂无完整日数据')+
+    '</section></div><a class="member-back" href="#demands/'+esc(selected.id)+'">查看关联需求</a></section>':
+    '<section class="pool exp-empty">'+(id?'当前没有可查看的关联实验。':'当前范围内没有符合条件的实验。')+'</section>';
+  return '<div class="exp-split"><aside class="pool exp-directory"><div class="exp-directory-head"><h2>实验目录</h2><nav class="member-segment" aria-label="实验状态">'+filters+
+    '</nav></div><nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav></aside>'+info+'</div>';
+}
+function memberRailCompact(){
+  try{return localStorage.getItem('flowdesk-member-compact')==='1';}catch{return false;}
+}
+function memberSections(demands,access,company,switcher,notice){
+  const hash=window.location.hash,experiment=hash.split('/')[0]==='#experiments',page=experiment?'实验数据':'需求空间';
+  const route=hash.split('/').slice(1).join('/'),compact=memberRailCompact();
+  const item=(href,label,key,selected)=>'<a class="navitem'+(selected?' active':'')+'" href="'+href+'" aria-label="'+label+'" title="'+label+'"'+
+    (selected?' aria-current="page"':'')+'>'+icon(key)+'<span>'+label+'</span></a>';
+  return '<div class="member-shell" data-compact="'+compact+'"><aside class="member-rail"><div class="brand"><span class="brandmark"><i></i><i></i><i></i></span>'+
+    '<strong>流策</strong><span class="brandeng">Flowdesk</span></div><button class="navitem member-collapse" type="button" data-member-collapse aria-controls="member-directory" aria-expanded="'+!compact+'" aria-label="'+(compact?'展开目录':'收起目录')+'">'+icon('panel')+'<span>收起目录</span></button>'+
+    '<nav class="nav-group" id="member-directory" aria-label="工作台目录"><h2>工作空间</h2>'+item('#demands','需求空间','grid',!experiment)+item('#experiments','实验数据','chart',experiment)+'</nav>'+
+    (access.viewer?'<div class="sidefoot" aria-label="当前账号">'+identityBadge(access.viewer)+'</div>':'')+'</aside><div class="member-canvas">'+
+    '<div class="top"><span class="crumb">'+icon('panel')+' 工作空间 <span class="slash">/</span> <strong>'+page+'</strong></span>'+
+    (switcher||'<span>'+esc(company?.name||'公司空间')+'</span>')+'</div><div class="member-page"><header class="intro"><h1>'+page+'</h1>'+
+    '<button class="outline" type="button" data-member-refresh>刷新数据</button></header><p id="member-status" role="status">'+esc(notice)+'</p>'+
+    (experiment?memberExperimentList(demands,route):memberDemandPage(demands,route))+'</div></div></div>';
 }
 
 function memberRevenueTable(records,scopes=[]){
@@ -82,9 +127,9 @@ function renderMemberWorkspace(state,notice=''){
   const switcher=access.companies.length>1?'<label class="member-switch">公司空间 <select aria-label="切换公司空间">'+
     access.companies.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===access.companyId?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>':'';
   const demands=records.demands||[],revenue=memberRevenueTable(records.revenue||[],access.revenueScopes);
-  const demandSection=access.assignedProgress?memberSections(demands,typeof window==='undefined'?'':window.location.hash):demands.length||access.canEditDelivery?'<section class="pool member-panel"><h2>我的需求</h2>'+
+  const demandSection=!access.assignedProgress&&(demands.length||access.canEditDelivery)?'<section class="pool member-panel"><h2>我的需求</h2>'+
     memberDemandTable(demands,access.canEditDelivery,access.activity?.audit)+'</section>':'';
-  host.innerHTML='<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
+  host.innerHTML=access.assignedProgress?memberSections(demands,access,company,switcher,notice):'<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
     '<div class="member-actions">'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
     '<p id="member-status" role="status" aria-live="polite">'+esc(notice)+'</p>'+demandSection+revenue+
     (access.activity?.usage?'<p class="member-empty">工作台记录需求变更和功能使用次数。</p>':'')+
@@ -98,6 +143,13 @@ function renderMemberWorkspace(state,notice=''){
     void recordUsage('revenue.view');
   }
   const status=host.querySelector('#member-status'),refresh=host.querySelector('[data-member-refresh]');
+  const collapse=host.querySelector('[data-member-collapse]');
+  if(collapse)collapse.onclick=()=>{
+    const shell=host.querySelector('.member-shell'),compact=shell.dataset.compact!=='true';
+    shell.dataset.compact=String(compact);collapse.setAttribute('aria-expanded',String(!compact));
+    collapse.setAttribute('aria-label',compact?'展开目录':'收起目录');collapse.title=compact?'展开目录':'收起目录';
+    try{localStorage.setItem('flowdesk-member-compact',compact?'1':'0');}catch{}
+  };
   const setBusy=busy=>{
     host.setAttribute('aria-busy',String(busy));
     for(const control of host.querySelectorAll('button,select,input'))control.disabled=busy;
