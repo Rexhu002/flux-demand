@@ -1,5 +1,13 @@
 'use strict';
 
+function identityBadge(viewer){
+  if(!viewer?.name)return '';
+  const name=viewer.name,role=viewer.roles?.join('、')||'当前公司暂无角色';
+  const label=esc(name+' · '+role);
+  return '<span class="avatar me identity-avatar" aria-hidden="true" title="'+label+'">'+esc(Array.from(name)[0].toUpperCase())+'</span>'+
+    '<span class="identity-copy" title="'+label+'"><b>'+esc(name)+'</b><small>'+esc(role)+'</small></span>';
+}
+
 function memberDemandTable(demands,editable,canReadAudit){
   if(!demands.length)return '<p class="member-empty">当前空间没有可查看的需求。</p>';
   const rows=demands.map(row=>{
@@ -52,7 +60,8 @@ function renderMemberWorkspace(state,notice=''){
     '<div class="member-actions">'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
     '<p id="member-status" role="status" aria-live="polite">'+esc(notice)+'</p>'+demandSection+revenue+
     (access.activity?.usage?'<p class="member-empty">工作台记录需求变更和功能使用次数。</p>':'')+
-    (!demandSection&&!revenue?'<section class="pool member-panel"><p class="member-empty">当前空间暂无可查看的记录。</p></section>':'');
+    (!demandSection&&!revenue?'<section class="pool member-panel"><p class="member-empty">当前空间暂无可查看的记录。</p></section>':'')+
+    (access.viewer?'<div class="member-identity" aria-label="当前账号">'+identityBadge(access.viewer)+'</div>':'');
   document.getElementById('app').hidden=true;
   document.getElementById('db-loading').hidden=true;
   host.hidden=false;
@@ -76,7 +85,7 @@ function renderMemberWorkspace(state,notice=''){
     try{await reload('数据已刷新');}
     catch(error){
       if(access.assignedProgress&&[401,403].includes(error.status)){
-        workspaceState={...state,records:{demands:[]}};
+        workspaceState={...state,access:{...access,viewer:null},records:{demands:[]}};
         renderMemberWorkspace(workspaceState,'访问权限已变更，请重新登录或联系管理员。');return;
       }
       status.textContent='刷新失败，'+error.message;setBusy(false);

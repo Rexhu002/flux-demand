@@ -227,3 +227,21 @@ test('ordinary members read only live assigned project schedules and experiment 
   assert.ok((await set(2,{type:'removeMember',id:'ordinary'})).ok);
   assert.equal((await call('/api/workspace',dev)).status,403);
 });
+
+test('account badge uses the authenticated member name and effective role names for the selected company',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const {call,set,snapshot}=client(()=>db,{FLOWDESK_OWNER_DISPLAY_NAME:'Rex'});
+  await db.batch([db.prepare('INSERT INTO company_profiles(id,name,markdown,version) VALUES(?,?,?,1)').bind('second','第二空间','')]);
+  assert.ok((await set(0,role)).ok);
+  assert.ok((await set(1,member)).ok);
+  assert.ok((await set(2,{...member,id:'second-grant',roleId:'engineer'})).ok);
+  assert.ok((await set(0,{...member,roleId:FlowTeam.memberRole,displayName:'第二空间同事'},owner,'second')).ok);
+  const expected={name:member.displayName,roles:[role.name,'研发'].sort()};
+  assert.deepEqual((await snapshot(dev)).access.viewer,expected);
+  assert.deepEqual((await (await call('/api/account',dev)).json()).viewer,expected);
+  assert.deepEqual((await (await call('/api/workspace?company=second',dev)).json()).access.viewer,{name:'第二空间同事',roles:['普通成员']});
+  assert.deepEqual((await snapshot(owner)).access.viewer,{name:'Rex',roles:['超级管理员']});
+  assert.ok((await set(3,{...member,roleId:'system:admin',displayName:''})).ok);
+  assert.ok((await set(4,{type:'removeMember',id:'second-grant'})).ok);
+  assert.deepEqual((await snapshot(dev)).access.viewer,{name:dev.subject,roles:['管理员']});
+});

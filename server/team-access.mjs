@@ -47,7 +47,7 @@ export async function accountGrants(db,env,verified){
   const stored=new Set(results.map(r=>r.company_id)),entries=[];
   const add=(company,member,role,revision=0)=>{
     if(role&&(member.expiresAt==null||Date.parse(member.expiresAt)>now))
-      entries.push({...member,companyId:company,permissions:role.permissions,accessRevision:revision});
+      entries.push({...member,companyId:company,roleName:role.name,permissions:role.permissions,accessRevision:revision});
   };
   for(const r of results)if(r.member&&r.role)add(r.company_id,JSON.parse(r.member),JSON.parse(r.role),r.revision);
   for(const company of new Set(legacy.filter(e=>e?.subject===subject&&!stored.has(e.companyId)).map(e=>e.companyId))){

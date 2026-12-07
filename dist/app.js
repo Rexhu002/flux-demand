@@ -106,6 +106,11 @@ function demandCards(group){
   }).join('');
 }
 function render(){
+  const viewer=workspaceState?.access?.viewer;
+  const identity=$('#sidebar-identity');
+  identity.innerHTML=identityBadge(viewer);
+  identity.title=viewer?[viewer.name,...viewer.roles].join(' · '):'';
+  identity.setAttribute('aria-label','当前账号 '+identity.title);
   if(workspaceState?.projection==='home'&&view.nav!=='首页'){
     loadFullWorkspace().then(()=>{if(!workspaceState.access?.restricted)render()}).catch(error=>{
       view.nav='首页';history.replaceState(null,'','#home');render();toast(error.message);

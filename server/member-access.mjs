@@ -25,7 +25,7 @@ async function memberCompanies(db,entries){
 }
 // This role reads a projection directly from SQLite/D1. User-entered notes,
 // links, measurements and revenue never enter the response.
-async function assignedProgressRead(db,companyId,companies,verified,grant){
+async function assignedProgressRead(db,companyId,companies,verified,grant,viewer){
   const scoped=companyId!=='default';
   const table=scoped?'company_records':'workspace_records';
   const dates=['productDesignStart','productDesignEnd','technicalDesignStart','technicalDesignEnd','scheduleQueueDate','planStart','planEnd','pauseDate','demandEnd','launchDate','sidStart','expStart','expEnd','collected'];
@@ -55,10 +55,10 @@ async function assignedProgressRead(db,companyId,companies,verified,grant){
     if(r.pastSegments>0||out.launchDate||out.sidStart||out.expStart||r.state==='实验中')out.segment=(r.pastSegments||0)+1;
     return out;
   });
-  return memberReply({schemaVersion:1,revision:0,access:{restricted:true,assignedProgress:true,companyId,companies:companies.map(({id,name})=>({id,name}))},
+  return memberReply({schemaVersion:1,revision:0,access:{viewer,restricted:true,assignedProgress:true,companyId,companies:companies.map(({id,name})=>({id,name}))},
     records:{demands}});
 }
-async function memberRead(request,db,companyId,entries,companies,verified){
+async function memberRead(request,db,companyId,entries,companies,verified,viewer){
   const joinFilter=`r.collection IN ('demands','revenue') AND (r.collection<>'demands' OR NOT EXISTS(
     SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND v.demand_id=CAST(r.record_id AS INTEGER) AND v.is_private=1 AND v.principal<>?))`;
   const visibilityArgs=[companyId,visibilityPrincipal(verified)];
@@ -88,7 +88,7 @@ async function memberRead(request,db,companyId,entries,companies,verified){
   }
   const revenueScopes=[...new Set(entries.filter(e=>e.companyId===companyId&&e.permissions.includes('revenue.summary.read')).flatMap(e=>e.revenueScopes))].sort();
   const revenue=[...totals].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue}));
-  return memberReply({schemaVersion:1,revision,access:{demandVersions,restricted:true,companyId,revenueScopes,companies:companies.map(({id,name})=>({id,name})),workAssistant:false,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
+  return memberReply({schemaVersion:1,revision,access:{viewer,demandVersions,restricted:true,companyId,revenueScopes,companies:companies.map(({id,name})=>({id,name})),workAssistant:false,activity:{audit:demands.length>0,summary:false,usage:true},canEditDelivery:demands.some(d=>d.canEditDelivery)},
     records:{demands,revenue,tools:[],reportHistory:[],boardViews:[],assistantItems:[]}});
 }
 function validDeliveryDate(value){
@@ -135,6 +135,12 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const entries=verified.owner?[]:await accountGrants(db,env,verified);
     const roleFor=id=>verified.owner?team.superRole:[team.superRole,team.adminRole].find(role=>entries.some(e=>e.companyId===id&&e.roleId===role));
     const managementRole=roleFor(companyId),workAssistant=managementRole===team.superRole;
+    const companyGrants=entries.filter(e=>e.companyId===companyId);
+    const viewer={
+      name:companyGrants.find(e=>e.displayName?.trim())?.displayName.trim()||
+        (verified.owner&&env.FLOWDESK_OWNER_DISPLAY_NAME?.trim())||verified.subject,
+      roles:verified.owner?['超级管理员']:[...new Set(companyGrants.map(e=>e.roleName).filter(Boolean))].sort()
+    };
     const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
     const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
     const manager={...verified,managementRole,workAssistant,entitlement};
@@ -145,7 +151,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(url.pathname==='/api/account'){
       if(request.method!=='GET')return memberReply({error:'仅支持查询'},405);
       if(request.headers.get('accept')?.includes('text/html'))return new Response('工作台登录账号 ID\n'+verified.subject,{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-      return memberReply({issuer:verified.issuer,subject:verified.subject,managementRole,workAssistant});
+      return memberReply({issuer:verified.issuer,subject:verified.subject,managementRole,workAssistant,viewer});
     }
     if(url.pathname==='/api/team-access')return await teamAccessApi(request,db,env,companyId,manager);
     if(url.pathname==='/api/companies'&&!verified.owner){
@@ -177,7 +183,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
       manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};
       manager.assignmentRoster=new Set(roster.people.map(p=>p.id));
-      return await workspaceApi(request,db,template,manager,{assignmentPeople:roster.people,manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
+      return await workspaceApi(request,db,template,manager,{viewer,assignmentPeople:roster.people,manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
     }
     if(!entries.length)refuse();
     const companies=await memberCompanies(db,entries);
@@ -187,7 +193,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const progressGrant=entries.find(e=>e.companyId===companyId&&e.roleId===team.memberRole);
     if(progressGrant){
       if(url.pathname!=='/api/workspace'||request.method!=='GET')refuse();
-      return await assignedProgressRead(db,companyId,companies,verified,progressGrant);
+      return await assignedProgressRead(db,companyId,companies,verified,progressGrant,viewer);
     }
     const profile=entries.find(e=>e.companyId===companyId&&typeof e.displayName==='string'&&e.displayName.trim());
     const identity=profile?{...verified,label:profile.displayName.trim().slice(0,80)}:verified;
@@ -208,7 +214,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       return await usageApi(request,db,companyId,{...identity,allowedUsageActions:['revenue.view']});
     }
     if(url.pathname!=='/api/workspace')refuse();
-    if(request.method==='GET')return await memberRead(request,db,companyId,entries,companies,identity);
+    if(request.method==='GET')return await memberRead(request,db,companyId,entries,companies,identity,viewer);
     if(request.method==='POST')return await memberWrite(request,db,companyId,entries,identity);
     throw accessError(405,'请求方法无效');
   }catch(error){return memberReply({error:error.status?error.message:'成员授权配置暂时不可用'},error.status||503);}

@@ -293,12 +293,12 @@ async function startWorkspace(){
     workspaceState=demoMode?await loadHiveDemo():await workspaceRequest('GET',undefined,view.nav==='首页'?'home':view.nav==='工作报告'?'reporting':'work');
     if(workspaceState.access?.restricted){renderMemberWorkspace(workspaceState);return;}
     if(demoMode){
-      let workAssistant=false;
+      let workAssistant=false,viewer=null;
       try{
         const response=await fetch('/api/account?company='+encodeURIComponent(companyId),{cache:'no-store'});
-        if(response.ok)workAssistant=(await response.json()).workAssistant===true;
+        if(response.ok){const account=await response.json();workAssistant=account.workAssistant===true;viewer=account.viewer;}
       }catch{}
-      workspaceState.access={...workspaceState.access,workAssistant};
+      workspaceState.access={...workspaceState.access,workAssistant,viewer:viewer||{name:'演示访客',roles:['模拟演练']}};
       const saved=JSON.parse(localStorage.getItem('flowdesk-demo-library-'+companyId)||'{}');
       if(canUseWorkAssistant()&&!Array.isArray(saved.assistantItems)){
         const sample=workspaceState.records.demands.find(row=>row.state==='实验中'&&row.metricGroups?.length);
