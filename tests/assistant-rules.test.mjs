@@ -62,3 +62,14 @@ test('each co-owner sees the demand reminder while a personal reminder stays wit
   assert.deepEqual(ids('陈青'),[]);
   assert.deepEqual(ids('王一、赵二'),[]);
 });
+
+test('independent switches and threshold overrides decide which automatic evidence reaches the inbox',()=>{
+  const ctx=assistant(),settings={id:'assistant-rule-settings',kind:'ruleSettings',agenda:false,metrics:true,quality:true,threshold:null};
+  ctx.yesterdayEvidence=(_rows,_day,profile)=>['待出数',profile.threshold<=12?'指标异动':'已核对'].map((state,index)=>({
+    id:17,date:yesterday,segment:2,sid:String(index),state,change:-12,basis:'等流量',reason:state}));
+  const manual={id:'mine',kind:'date',title:'跟进排期',status:'open',dueAt:new Date(now).toISOString()};
+  const titles=patch=>Array.from(ctx.assistantInbox([row],[{...settings,...patch},manual],'',today,now),i=>i.title).sort();
+  assert.deepEqual(titles({metrics:false}),['推荐页竞价 · 待出数','跟进排期'].sort());
+  assert.deepEqual(titles({quality:false}),['推荐页竞价 · 指标异动','跟进排期'].sort());
+  assert.deepEqual(titles({quality:false,threshold:15}),['跟进排期']);
+});

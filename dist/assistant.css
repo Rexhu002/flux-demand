@@ -121,3 +121,9 @@
 .rollout-result{margin-bottom:4px}
 .rollout-body>section{border-top:1px solid var(--line)}
 @media(max-width:540px){.rollout-form{grid-template-columns:1fr}.rollout-body .tablewrap{overflow-x:auto}}
+
+#as-rules-form .as-rule-scope {margin:0 0 12px;color:var(--subtle)}
+#as-rules-form .as-rule-option {display:flex;align-items:flex-start;gap:10px;padding:12px 0;border-top:1px solid var(--edge);cursor:pointer}
+#as-rules-form .as-rule-option input {width:18px;height:18px;margin:2px 0;accent-color:var(--forest)}
+#as-rules-form .as-rule-option small {display:block;color:var(--subtle);line-height:1.5;margin-top:3px}
+#as-rules-form .field {margin-top:12px}

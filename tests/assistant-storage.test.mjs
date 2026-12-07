@@ -103,3 +103,16 @@ test('follow-up notes survive old clients, conflicting edits, and database reloa
   const [saved]=(await (await request(db,'/api/workspace')).json()).records.assistantItems;
   assert.deepEqual(saved.followups,[first,next]);assert.equal(saved.reviewAt,'');
 });
+
+test('assistant rule settings validate the company record and require assistant access',async()=>{
+  const db=openDatabase(':memory:'),path='/api/workspace';
+  try{
+    const row={id:'assistant-rule-settings',kind:'ruleSettings',metrics:true,quality:true,agenda:false,threshold:12.5};
+    const post=(v,actor)=>workspaceApi(new Request('http://local'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(changes(0,v))}),db,template,actor);
+    assert.equal((await post(row,{workAssistant:false})).status,403);
+    assert.equal((await post({...row,threshold:-1})).status,400);
+    assert.equal((await post({...row,quality:'true'})).status,400);
+    assert.equal((await post(row,{workAssistant:true})).status,200);
+    assert.deepEqual((await (await request(db,path)).json()).records.assistantItems[0],row);
+  }finally{db.close();}
+});

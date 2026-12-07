@@ -136,17 +136,54 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile){
   }
   return rules;
 }
-function assistantRuleItems(records,today){
+const defaultAssistantRules=Object.freeze({id:'assistant-rule-settings',kind:'ruleSettings',agenda:true,metrics:true,quality:true,threshold:null});
+function assistantSettings(saved){
+  return saved.find(item=>item.kind==='ruleSettings'&&item.id===defaultAssistantRules.id)||defaultAssistantRules;
+}
+function openAssistantRules(){
+  if(!canUseWorkAssistant())return;
+  const current=assistantSettings(databaseRecords('assistantItems'));
+  const options=[
+    ['agenda','需求进度','跟进待排期、交付到期和待回收的需求。'],
+    ['metrics','实验指标异动','按实验分段、SID 和版位检查完整日数据。消耗为零或主指标不利变动达到阈值时提醒。'],
+    ['quality','实验数据核对','在缺少实验分组、完整日数据或可比口径时提醒。']
+  ];
+  const switches=options.map(([key,title,detail])=>`<label class="as-rule-option"><input type="checkbox" name="${key}" ${current[key]?'checked':''}><span><strong>${title}</strong><small>${detail}</small></span></label>`).join('');
+  openDialog(dhead('规则设置')+`<form id="as-rules-form"><div class="dbody"><p class="as-rule-scope">${demoMode?'本次演练的设置保存在当前浏览器。':'设置对当前公司空间的工作助理生效。'}手动提醒和放量计划单独管理。</p>${switches}
+    <label class="field">主指标不利变动阈值（%）<input type="number" name="threshold" min="0.01" max="10000" step="0.01" value="${esc(current.threshold??'')}" placeholder="沿用公司阈值 ${esc(companyProfile.threshold)}%"></label>
+    <p class="as-hint">当前主指标为${esc(companyProfile.metricLabel)}。清空数值即可沿用公司阈值。</p><p role="alert" class="exp-error"></p></div>
+    <div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存规则</button></div></form>`);
+  document.getElementById('as-rules-form').dataset.initial=JSON.stringify(current);
+}
+async function saveAssistantRules(form){
+  if(!canUseWorkAssistant())return;
+  const button=form.querySelector('[type=submit]'),error=form.querySelector('[role=alert]');
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+    const saved=databaseRecords('assistantItems'),f=form.elements;
+    if(JSON.stringify(assistantSettings(saved))!==form.dataset.initial)throw Error('规则已更新，请重新打开设置。');
+    const threshold=f.threshold.value===''?null:Number(f.threshold.value);
+    if(threshold!==null&&(!Number.isFinite(threshold)||threshold<0.01||threshold>10000))throw Error('阈值须在 0.01 至 10000 之间。');
+    const next={...defaultAssistantRules,agenda:f.agenda.checked,metrics:f.metrics.checked,quality:f.quality.checked,threshold};
+    await writeCollections({assistantItems:[...saved.filter(item=>item.id!==next.id),next]});
+    dialog.close();renderAssistant();assistantUpdateCount();toast('规则已保存，待办已更新');
+  }catch(e){error.textContent=e.message;}
+  finally{button.disabled=false;}
+}
+function assistantRuleItems(records,today,settings=defaultAssistantRules){
   const rules=[];
-  for(const {row,notes,priority} of homeAgenda(records,today)){
+  const profile=settings.threshold===null?companyProfile:{...companyProfile,threshold:settings.threshold};
+  for(const {row,notes,priority} of (settings.agenda?homeAgenda(records,today):[])){
     const identity=['agenda',row.state,runNumber(row),row.expEnd||'',row.planStart||'',row.planEnd||'',notes];
     const rule=assistantRule(row,identity,row.title,today+' · '+notes.join('；'),priority+1);
     rules.push({...rule,sourceLabel:'需求进度',when:today+' 检查',statusLabel:'待处理',nextStep:assistantAgendaAction(row,today)});
   }
+  if(!settings.metrics&&!settings.quality)return rules;
   const yesterday=revDay(today,-1),byId=new Map(records.map(r=>[r.id,r]));
   const activeByPair=new Map();
   const pairKey=(id,stage,group)=>JSON.stringify([id,stage,group.controlSid,group.sid,group.placement||'']);
-  for(const row of records){
+  for(const row of (settings.metrics?records:[])){
     if(!row.metricGroups?.length&&!row.segmentHistory?.length)continue;
     for(const stage of allSegments(row)){
       if(!stage.metricGroups?.length)continue;
@@ -156,7 +193,7 @@ function assistantRuleItems(records,today){
       for(const group of stage.metricGroups){
         if((stage.trackingPlacements??stage.placements)?.length&&!(stage.trackingPlacements??stage.placements).includes(group.placement))continue;
         if(!controls.has(group.controlSid)||!treatments.has(group.sid))continue;
-        const episodes=assistantGroupEpisodes(row,stage,group,yesterday,companyProfile);
+        const episodes=assistantGroupEpisodes(row,stage,group,yesterday,profile);
         for(const rule of episodes){
           rules.push(rule);
           if(rule.bucket==='today')activeByPair.set(pairKey(row.id,stage.number,group),rule);
@@ -164,18 +201,20 @@ function assistantRuleItems(records,today){
       }
     }
   }
-  for(const item of yesterdayEvidence(records,yesterday,companyProfile)){
+  for(const item of yesterdayEvidence(records,yesterday,profile)){
     const row=byId.get(item.id);
     if(!row||row.archived||row.state!=='实验中'||item.segment!==runNumber(row)||['已核对','仅留档'].includes(item.state))continue;
+    const isMetric=['指标异动','零消耗'].includes(item.state);
+    if(isMetric?!settings.metrics:!settings.quality)continue;
     const episode=activeByPair.get(pairKey(item.id,item.segment,item));
     if(episode){
       if(['待核对','待出数'].includes(item.state))episode.aliases.push(JSON.stringify([row.id,'evidence',item.date,item.segment,item.controlSid||'',item.sid||'',item.placement||'',item.state]));
       continue;
     }
-    const metric=companyProfile.metricLabel;
+    const metric=profile.metricLabel;
     let reason=item.reason;
     if(item.state==='指标异动'){
-      reason=metric+' '+groupNumber(item.change,'%',true)+'（'+item.basis+'），达到 '+groupNumber(companyProfile.threshold,'%')+' 的不利变动阈值。';
+      reason=metric+' '+groupNumber(item.change,'%',true)+'（'+item.basis+'），达到 '+groupNumber(profile.threshold,'%')+' 的不利变动阈值。';
     }else if(item.state==='零消耗'){
       reason='实验组消耗为 0 元'+(Number.isFinite(item.control)?'，对照组消耗 '+groupNumber(item.control,' 元'):'')+'。';
     }
@@ -189,7 +228,7 @@ function assistantRuleItems(records,today){
 function followupKey(entry){return JSON.stringify([entry.at,entry.note,entry.reviewAt]);}
 function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),precomputed=null){
   const byId=new Map(records.map(r=>[r.id,r]));
-  const rules=new Map((precomputed||assistantRuleItems(records.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today)).map(item=>[item.ruleKey,item]));
+  const rules=new Map((precomputed||assistantRuleItems(records.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today,assistantSettings(saved))).map(item=>[item.ruleKey,item]));
   const aliases=new Map();
   for(const rule of rules.values())for(const key of rule.aliases||[])aliases.set(key,rule);
   const plans=saved.filter(entry=>entry.kind==='rollout');
@@ -202,7 +241,7 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),p
   const items=new Map([...rules.values()].map(item=>[item.key,item]));
   const newest=new Map(),related=new Map();
   for(const entry of saved){
-    if(entry.kind==='rollout')continue;
+    if(entry.kind==='rollout'||entry.kind==='ruleSettings')continue;
     const rule=entry.kind==='rule'&&(rules.get(entry.ruleKey)||aliases.get(entry.ruleKey));
     const key=rule?.key||entry.id||entry.ruleKey;
     if(!related.has(key))related.set(key,[]);
@@ -296,12 +335,13 @@ function assistantCurrent(now=Date.now()){
   if(cached&&cached.rosterKey===rosterKey&&cached.rows===rows&&cached.saved===saved&&cached.owner===owner&&cached.profile===companyProfile&&
       cached.revision===workspaceState.revision&&now>=cached.from&&now<cached.until)return cached.items;
   const today=new Date(now+8*3600000).toISOString().slice(0,10);
-  const sameData=cached&&cached.rosterKey===rosterKey&&cached.rows===rows&&cached.profile===companyProfile&&cached.owner===owner&&cached.today===today;
+  const settings=assistantSettings(saved);
+  const sameData=cached&&cached.settings===settings&&cached.rosterKey===rosterKey&&cached.rows===rows&&cached.profile===companyProfile&&cached.owner===owner&&cached.today===today;
   const linkedRows=sameData?cached.linkedRows:rows.map(row=>{
     const owners=storedDemandOwners(row).filter(id=>people.has(id));
     return {...row,owners,owner:owners.join('、')};
   });
-  const rules=sameData?cached.rules:assistantRuleItems(linkedRows.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today);
+  const rules=sameData?cached.rules:assistantRuleItems(linkedRows.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today,settings);
   const items=assistantInbox(linkedRows,saved,owner,today,now,rules);
   let until=Date.parse(revDay(today,1)+'T00:00:00+08:00');
   for(const item of items){
@@ -311,7 +351,7 @@ function assistantCurrent(now=Date.now()){
       if(instant>now&&instant<until)until=instant;
     }
   }
-  assistantView.cache={rows,linkedRows,rosterKey,saved,owner,today,rules,profile:companyProfile,revision:workspaceState.revision,from:now,until,items};
+  assistantView.cache={rows,linkedRows,rosterKey,saved,owner,today,rules,settings,profile:companyProfile,revision:workspaceState.revision,from:now,until,items};
   return items;
 }
 function assistantIsFocus(item,today=reportToday()){
@@ -463,7 +503,7 @@ function renderAssistant(){
   const current=items.filter(i=>i.bucket==='today'),brief=aiBriefItems(current),ai=window.WorkAssistantAI;
   const key=assistantSummaryKey(brief),summary=assistantView.summary,aiText=summary?.key===key?summary.text:'';
   const notice=assistantView.notice;
-  root.innerHTML='<div class="as-toolbar"><label>负责人 <select id="as-owner"><option value="">全部负责人</option>'+owners.map(n=>'<option value="'+esc(n)+'" '+(owner===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><small class="as-onsite">站内提醒 · 北京时间</small><button type="button" class="primary" data-as-new>新建提醒</button></div>'+
+  root.innerHTML='<div class="as-toolbar"><label>负责人 <select id="as-owner"><option value="">全部负责人</option>'+owners.map(n=>'<option value="'+esc(n)+'" '+(owner===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><small class="as-onsite">站内提醒 · 北京时间</small><button type="button" class="outline" data-as-rules>规则设置</button><button type="button" class="primary" data-as-new>新建提醒</button></div>'+
     '<section class="pool as-inbox"><nav class="as-tabs" aria-label="提醒状态">'+tabbar+'</nav>'+
     '<div class="as-list-head"><p>'+hint[tab]+'</p>'+filter+'</div>'+
     (notice?'<div class="as-notice" role="status">'+esc(notice.text)+' <button type="button" data-as-destination>查看'+tabs.find(([k])=>k===notice.tab)[1]+'</button></div>':'')+
@@ -699,7 +739,7 @@ document.addEventListener('input',event=>{
   if(el.form?.id==='as-reminder-form'&&['due','minDays'].includes(el.name))assistantFormPreview(el.form);
 });
 document.addEventListener('click',event=>{
-  const button=event.target.closest('[data-as-new],[data-as-tab],[data-as-action],[data-as-brief],[data-as-destination],[data-as-ai-panel],[data-as-evidence],[data-as-focus],[data-as-followup]');
+  const button=event.target.closest('[data-as-rules],[data-as-new],[data-as-tab],[data-as-action],[data-as-brief],[data-as-destination],[data-as-ai-panel],[data-as-evidence],[data-as-focus],[data-as-followup]');
   if(!button)return;
   if(['asEvidence','asFocus','asFollowup'].some(field=>field in button.dataset)){
     const item=assistantCurrent().find(i=>i.key===button.dataset.asKey);
@@ -709,7 +749,8 @@ document.addEventListener('click',event=>{
     else openAssistantFollowup(item);
     return;
   }
-  if(button.hasAttribute('data-as-new'))openAssistantReminder();
+  if(button.hasAttribute('data-as-rules'))openAssistantRules();
+  else if(button.hasAttribute('data-as-new'))openAssistantReminder();
   else if(button.hasAttribute('data-as-ai-panel')){
     assistantView.aiOpen=!assistantView.aiOpen;renderAssistant();
     document.querySelector('[data-as-ai-panel]')?.focus({preventScroll:true});
@@ -725,6 +766,7 @@ document.addEventListener('click',event=>{
   else assistantBrief();
 });
 document.addEventListener('submit',event=>{
+  if(event.target.id==='as-rules-form'){event.preventDefault();saveAssistantRules(event.target);}
   if(event.target.id==='as-reminder-form'){event.preventDefault();assistantSubmit(event.target);}
   if(event.target.id==='as-followup-form'){event.preventDefault();submitAssistantFollowup(event.target);}
 });

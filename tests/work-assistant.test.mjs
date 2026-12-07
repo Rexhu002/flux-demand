@@ -176,3 +176,19 @@ test('a reminder can be unsnoozed, restored after completion and reached from it
     assert.equal(page.eval('assistantView.notice.key'),item.key);
   }
 });
+
+test('saving rules recalculates the assistant and restores company-scoped settings on reload',async()=>{
+  const storage=new Map(),page=await openAssistant(storage);
+  assert.match(page.element('#assistant-space').innerHTML,/data-as-rules/);
+  page.eval('openAssistantRules()');
+  assert.match(page.element('#detail').innerHTML,/主指标不利变动阈值/);
+  const form=page.element('#as-rules-form');
+  form.elements={agenda:{checked:false},metrics:{checked:false},quality:{checked:false},threshold:{value:'12.5'}};
+  await page.eval("saveAssistantRules(document.getElementById('as-rules-form'))");
+  const reloaded=await openAssistant(storage);
+  for(const load of [page,reloaded]){
+    assert.equal(load.eval("assistantSettings(databaseRecords('assistantItems')).threshold"),12.5);
+    assert.equal(load.eval("assistantCurrent().some(i=>!i.rollout&&['实验监控','需求进度'].includes(i.sourceLabel))"),false);
+    assert.equal(load.eval("assistantCurrent().some(i=>i.kind==='ruleSettings')"),false);
+  }
+});

@@ -138,6 +138,13 @@ async function keepAssistantHistory(db,company,changes){
   }
 }
 function assistantIdentity(row){
+  if(row.kind==='ruleSettings'||row.id==='assistant-rule-settings'){
+    const fields=['id','kind','agenda','metrics','quality','threshold'];
+    if(row.id!=='assistant-rule-settings'||row.kind!=='ruleSettings'||Object.keys(row).some(k=>!fields.includes(k))||
+      !['agenda','metrics','quality'].every(key=>typeof row[key]==='boolean')||
+      !(row.threshold===null||Number.isFinite(row.threshold)&&row.threshold>=0.01&&row.threshold<=10000))invalid('助理规则设置无效');
+    return row.id;
+  }
   const validTime=value=>typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value));
   if(row.kind==='rollout'){
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
