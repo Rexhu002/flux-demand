@@ -53,12 +53,12 @@ function assistantRule(row,identity,title,reason,rank,group={}){
   return {key:'rule/'+key,kind:'rule',ruleKey:key,status:'open',title:label,reason:reason.slice(0,2000),owner:row.owner||'',demandId:row.id,segment:group.segment||0,
     sid:group.sid||'',controlSid:group.controlSid||'',placement:group.placement||'',minDays:0,dueAt:'',snoozeUntil:'',bucket:'today',rank};
 }
-function assistantAgendaAction(row,today){
-  if(row.state==='实验中'&&row.expEnd&&row.expEnd<=today&&!row.collected)return row.experimentDecisions?.length?'填写实际回收日期。':'核对完整日数据，再记录回收结论。';
-  if(row.state==='待排期'&&!row.planStart)return '与研发确认开始和结束日期，更新需求排期。';
-  if(row.state==='开发中'&&row.planEnd&&row.planEnd<=today)return '与研发确认交付情况，更新需求进度或排期。';
-  if(row.state==='暂停')return '核对暂停原因，并约定下次跟进时间。';
-  if(row.sidStart===today||row.launchDate===today)return '核对生效的流量组和版位，从下一个完整自然日观察。';
+function assistantAgendaAction(row,triggers){
+  if(triggers.includes('collect')||triggers.includes('observeEnd'))return row.experimentDecisions?.length?'填写实际回收日期。':'核对完整日数据，再记录回收结论。';
+  if(triggers.includes('queue'))return '与研发确认开始和结束日期，更新需求排期。';
+  if(triggers.includes('late')||triggers.includes('devEnd'))return '与研发确认交付情况，更新需求进度或排期。';
+  if(triggers.includes('paused'))return '核对暂停原因，并约定下次跟进时间。';
+  if(triggers.includes('sid')||triggers.includes('launch'))return '核对生效的流量组和版位，从下一个完整自然日观察。';
   return '打开需求，确认当前进展。';
 }
 const assistantEvidenceActions={
@@ -68,12 +68,12 @@ const assistantEvidenceActions={
   '待出数':'查看分区日期与 SID 配对，确认数据是否到齐。',
   '待核对':'核对分流量、对照基数和指标分母。'
 };
-function assistantGroupEpisodes(row,stage,g,yesterday,profile){
+function assistantGroupEpisodes(row,stage,g,yesterday,profile,settings=defaultAssistantRules){
   const metric=profile.primary_metric,group={segment:stage.number,sid:g.sid,controlSid:g.controlSid,placement:g.placement||''};
   const identity=date=>['episode',stage.number,group.controlSid,group.sid,group.placement,metric,date];
   const closed=stage.closed||row.archived||row.state!=='实验中'||stage.expEnd&&stage.expEnd<yesterday;
   const rules=[];
-  let current=null;
+  let current=null,lastChangeDay='',changeDays=0;
   for(const day of groupDays(stage,g,{start:stage.start||'',through:yesterday})){
     const {metrics,traffic}=periodMetrics(g,[day]);
     const observed=metrics[metric];
@@ -81,7 +81,12 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile){
     const {control,treatment,change,basis}=observed;
     const zero=metric==='cost'&&treatment===0&&control>0;
     if(!zero&&!Number.isFinite(change))continue;
-    const adverse=zero||(metric==='cpa'?change:-change)>=profile.threshold;
+    const cpaChange=metrics.cpa?.change;
+    const matchesChange=!zero&&conditionOn(settings,'metrics','change')&&(!settings.placement||settings.placement===g.placement)&&
+      (metric==='cpa'?change:-change)>=profile.threshold&&(settings.cpa==null||Number.isFinite(cpaChange)&&cpaChange>=settings.cpa);
+    changeDays=matchesChange?(lastChangeDay&&revDay(lastChangeDay,1)===day.date?changeDays+1:1):0;
+    lastChangeDay=day.date;
+    const adverse=zero?conditionOn(settings,'metrics','zero'):changeDays>=(settings.streak||1);
     if(!adverse){
       if(current){
         const ep=current.episode;
@@ -99,7 +104,7 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile){
     }
     const ep=current.episode;
     ep.consecutiveDays=ep.lastDate&&revDay(ep.lastDate,1)===day.date?ep.consecutiveDays+1:1;
-    ep.lastDate=day.date;ep.affectedDays++;ep.state=state;ep.change=change;ep.basis=basis;
+    ep.lastDate=day.date;ep.affectedDays++;ep.state=state;ep.changeDays=changeDays;ep.cpaChange=cpaChange;ep.change=change;ep.basis=basis;
     ep.control=control;ep.treatment=treatment;
     const comparable=metric==='cost'&&traffic.every(n=>Number.isFinite(n)&&n>0);
     const gap=comparable?control*(traffic[1]/traffic[0])-treatment:null;
@@ -118,7 +123,10 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile){
       profile.metricLabel+' '+groupNumber(ep.change,'%',true)+'（'+ep.basis+'），达到 '+groupNumber(profile.threshold,'%')+' 的不利变动阈值';
     rule.evidenceDate=ep.recoveredAt||ep.lastDate;
     rule.reason=ep.lastDate+' · '+(g.name||g.sid)+' · '+signal+'。';
-    rule.when=ep.firstDate+' 首次发现 · 最近连续 '+ep.consecutiveDays+' 个完整日';
+    if(ep.state==='指标异动'&&(settings.streak>1||settings.cpa!=null)){
+      rule.reason+=' 连续 '+ep.changeDays+' 个完整日命中'+(settings.cpa!=null?'，最近一日 CPA '+groupNumber(ep.cpaChange,'%',true):'')+'。';
+    }
+    rule.when=ep.firstDate+' 首次触发 · 最近连续 '+(ep.state==='指标异动'?ep.changeDays:ep.consecutiveDays)+' 个完整日';
     rule.statusLabel='待处理';rule.nextStep=assistantEvidenceActions[ep.state];
     if(ep.phase==='awaiting-data'){
       rule.reason+=yesterday+' 尚无可比的完整日结果。';
@@ -128,7 +136,7 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile){
       rule.statusLabel=ep.phase==='recovered'?'已恢复':'阶段已结束';
       if(ep.phase==='recovered'){
         rule.when=ep.recoveredAt+' 已恢复';
-        rule.reason+=ep.recoveredAt+' 完整日'+profile.metricLabel+'变化 '+groupNumber(ep.recoveryChange,'%',true)+'，已回到关注阈值以内。';
+        rule.reason+=ep.recoveredAt+' 完整日'+profile.metricLabel+'变化 '+groupNumber(ep.recoveryChange,'%',true)+'，已退出当前触发条件。';
       }else{
         rule.reason+='本段停止观测，未确认恢复。';
       }
@@ -140,18 +148,66 @@ const defaultAssistantRules=Object.freeze({id:'assistant-rule-settings',kind:'ru
 function assistantSettings(saved){
   return saved.find(item=>item.kind==='ruleSettings'&&item.id===defaultAssistantRules.id)||defaultAssistantRules;
 }
+const assistantConditions={
+  agenda:{queue:'待确认研发排期',late:'研发排期逾期',collect:'实验结束待回收',paused:'需求暂停待跟进',devStart:'研发今日开始',devEnd:'研发今日结束',sid:'实验分组今日生效',launch:'实验今日上线',observe:'实验观察今日开始',observeEnd:'实验观察今日结束'},
+  metrics:{zero:'实验组零消耗',change:'主指标不利变动'},
+  quality:{pair:'缺少 SID 配对',partition:'完整日数据未到',basis:'缺少可比数据'}
+};
+function conditionOn(settings,group,key){
+  return settings[group]&&!settings.off?.includes(key);
+}
+function ruleDraft(form){
+  const f=form.elements;
+  function numeric(key,min,max,optional=false){
+    const value=f[key].value;
+    if(optional&&value==='')return null;
+    const n=Number(value);
+    if(value===''||!Number.isFinite(n)||n<min||n>max||(!optional&&!Number.isInteger(n)))throw Error('请检查阈值和天数的填写范围。');
+    return n;
+  }
+  const settings={...defaultAssistantRules,off:[],threshold:numeric('threshold',0.01,10000,true),overdueDays:numeric('overdueDays',1,365),
+    streak:numeric('streak',1,30),cpa:numeric('cpa',0.01,10000,true),placement:f.placement.value};
+  for(const [group,options] of Object.entries(assistantConditions)){
+    const keys=Object.keys(options);
+    settings[group]=keys.some(key=>f[key].checked);
+    settings.off.push(...keys.filter(key=>!f[key].checked));
+  }
+  return settings;
+}
+function previewAssistantRules(form){
+  const box=form.querySelector('[data-rule-result]');
+  try{
+    const draft=ruleDraft(form);
+    const matches=assistantRuleItems(rows,reportToday(),draft).filter(r=>r.bucket==='today');
+    const grouped=new Map();
+    for(const item of matches){
+      if(!grouped.has(item.demandId))grouped.set(item.demandId,[]);
+      grouped.get(item.demandId).push(item);
+    }
+    const titles=new Map(rows.map(row=>[row.id,row.title]));
+    box.innerHTML='<strong>'+grouped.size+' 个需求命中 · '+matches.length+' 条自动提醒</strong>'+
+      [...grouped].map(([id,items])=>'<details><summary>AD-'+esc(id)+' · '+esc(titles.get(id))+'</summary>'+
+        items.map(i=>'<p>'+esc([i.placement,i.sid,i.reason].filter(Boolean).join(' · '))+'</p>').join('')+'</details>').join('');
+  }catch(e){box.textContent=e.message;}
+}
 function openAssistantRules(){
   if(!canUseWorkAssistant())return;
   const current=assistantSettings(databaseRecords('assistantItems'));
-  const options=[
-    ['agenda','需求进度','跟进待排期、交付到期和待回收的需求。'],
-    ['metrics','实验指标异动','按实验分段、SID 和版位检查完整日数据。消耗为零或主指标不利变动达到阈值时提醒。'],
-    ['quality','实验数据核对','在缺少实验分组、完整日数据或可比口径时提醒。']
-  ];
-  const switches=options.map(([key,title,detail])=>`<label class="as-rule-option"><input type="checkbox" name="${key}" ${current[key]?'checked':''}><span><strong>${title}</strong><small>${detail}</small></span></label>`).join('');
-  openDialog(dhead('规则设置')+`<form id="as-rules-form"><div class="dbody"><p class="as-rule-scope">${demoMode?'本次演练的设置保存在当前浏览器。':'设置对当前公司空间的工作助理生效。'}手动提醒和放量计划单独管理。</p>${switches}
-    <label class="field">主指标不利变动阈值（%）<input type="number" name="threshold" min="0.01" max="10000" step="0.01" value="${esc(current.threshold??'')}" placeholder="沿用公司阈值 ${esc(companyProfile.threshold)}%"></label>
-    <p class="as-hint">当前主指标为${esc(companyProfile.metricLabel)}。清空数值即可沿用公司阈值。</p><p role="alert" class="exp-error"></p></div>
+  const places=new Set(rows.flatMap(r=>[...(r.placements||[]),...allSegments(r).flatMap(seg=>(seg.metricGroups||[]).map(g=>g.placement))]).filter(Boolean));
+  if(current.placement)places.add(current.placement);
+  const groups={agenda:'需求进度',metrics:'实验指标',quality:'实验数据核对'};
+  const options=Object.entries(assistantConditions).map(([group,conditions])=>{
+    const switches=Object.entries(conditions).map(([key,label])=>`<label><input type="checkbox" name="${key}" ${conditionOn(current,group,key)?'checked':''}>${label}</label>`).join('');
+    const fields=group==='agenda'?`<label class="field">研发逾期几天后提醒<input type="number" required name="overdueDays" min="1" max="365" value="${esc(current.overdueDays??1)}"></label>`:
+      group==='metrics'?`<p class="as-hint">以下条件共同用于主指标异动。零消耗单独判断。</p><div class="as-rule-inputs">
+        <label class="field">主指标不利变动阈值（%）<input type="number" name="threshold" min="0.01" max="10000" step="0.01" value="${esc(current.threshold??'')}" placeholder="公司阈值 ${esc(companyProfile.threshold)}%"></label>
+        <label class="field">连续完整自然日<input type="number" name="streak" required min="1" max="30" value="${esc(current.streak??1)}"></label>
+        <label class="field">流量版位<select name="placement"><option value="">全部版位</option>${[...places].sort().map(v=>'<option value="'+esc(v)+'" '+(v===current.placement?'selected':'')+'>'+esc(v)+'</option>').join('')}</select></label>
+        <label class="field">同日 CPA 上升至少（%）<input type="number" name="cpa" placeholder="不限" min="0.01" max="10000" step="0.01" value="${esc(current.cpa??'')}"></label></div>`:'';
+    return '<fieldset><legend>'+groups[group]+'</legend><div class="as-condition-grid">'+switches+'</div>'+fields+'</fieldset>';
+  }).join('');
+  openDialog(dhead('规则设置')+`<form id="as-rules-form"><div class="dbody"><p class="as-rule-scope">${demoMode?'本次演练保存在当前浏览器。':'设置对当前公司空间生效。'}当前主指标为${esc(companyProfile.metricLabel)}。</p>${options}
+    <section class="as-rule-preview"><button class="outline" type="button" data-rule-preview>预览命中需求</button><div role="status" data-rule-result>预览按全部可见需求试算，待办列表另计处理状态和负责人。</div></section><p role="alert" class="exp-error"></p></div>
     <div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存规则</button></div></form>`);
   document.getElementById('as-rules-form').dataset.initial=JSON.stringify(current);
 }
@@ -161,11 +217,9 @@ async function saveAssistantRules(form){
   if(button.disabled)return;
   button.disabled=true;
   try{
-    const saved=databaseRecords('assistantItems'),f=form.elements;
+    const saved=databaseRecords('assistantItems');
     if(JSON.stringify(assistantSettings(saved))!==form.dataset.initial)throw Error('规则已更新，请重新打开设置。');
-    const threshold=f.threshold.value===''?null:Number(f.threshold.value);
-    if(threshold!==null&&(!Number.isFinite(threshold)||threshold<0.01||threshold>10000))throw Error('阈值须在 0.01 至 10000 之间。');
-    const next={...defaultAssistantRules,agenda:f.agenda.checked,metrics:f.metrics.checked,quality:f.quality.checked,threshold};
+    const next=ruleDraft(form);
     await writeCollections({assistantItems:[...saved.filter(item=>item.id!==next.id),next]});
     dialog.close();renderAssistant();assistantUpdateCount();toast('规则已保存，待办已更新');
   }catch(e){error.textContent=e.message;}
@@ -174,10 +228,11 @@ async function saveAssistantRules(form){
 function assistantRuleItems(records,today,settings=defaultAssistantRules){
   const rules=[];
   const profile=settings.threshold===null?companyProfile:{...companyProfile,threshold:settings.threshold};
-  for(const {row,notes,priority} of (settings.agenda?homeAgenda(records,today):[])){
-    const identity=['agenda',row.state,runNumber(row),row.expEnd||'',row.planStart||'',row.planEnd||'',notes];
+  const includeAgenda=(key,row)=>conditionOn(settings,'agenda',key)&&(key!=='late'||row.planEnd<=revDay(today,-(settings.overdueDays||1)));
+  for(const {row,notes,allNotes,triggers,priority} of (settings.agenda?homeAgenda(records,today,includeAgenda):[])){
+    const identity=['agenda',row.state,runNumber(row),row.expEnd||'',row.planStart||'',row.planEnd||'',allNotes||notes];
     const rule=assistantRule(row,identity,row.title,today+' · '+notes.join('；'),priority+1);
-    rules.push({...rule,sourceLabel:'需求进度',when:today+' 检查',statusLabel:'待处理',nextStep:assistantAgendaAction(row,today)});
+    rules.push({...rule,sourceLabel:'需求进度',when:today+' 检查',statusLabel:'待处理',nextStep:assistantAgendaAction(row,triggers)});
   }
   if(!settings.metrics&&!settings.quality)return rules;
   const yesterday=revDay(today,-1),byId=new Map(records.map(r=>[r.id,r]));
@@ -193,7 +248,7 @@ function assistantRuleItems(records,today,settings=defaultAssistantRules){
       for(const group of stage.metricGroups){
         if((stage.trackingPlacements??stage.placements)?.length&&!(stage.trackingPlacements??stage.placements).includes(group.placement))continue;
         if(!controls.has(group.controlSid)||!treatments.has(group.sid))continue;
-        const episodes=assistantGroupEpisodes(row,stage,group,yesterday,profile);
+        const episodes=assistantGroupEpisodes(row,stage,group,yesterday,profile,settings);
         for(const rule of episodes){
           rules.push(rule);
           if(rule.bucket==='today')activeByPair.set(pairKey(row.id,stage.number,group),rule);
@@ -205,7 +260,11 @@ function assistantRuleItems(records,today,settings=defaultAssistantRules){
     const row=byId.get(item.id);
     if(!row||row.archived||row.state!=='实验中'||item.segment!==runNumber(row)||['已核对','仅留档'].includes(item.state))continue;
     const isMetric=['指标异动','零消耗'].includes(item.state);
-    if(isMetric?!settings.metrics:!settings.quality)continue;
+    const key={'指标异动':'change','零消耗':'zero','待核对':'basis','待匹配':'pair','待出数':'partition'}[item.state];
+    if(!conditionOn(settings,isMetric?'metrics':'quality',key))continue;
+    // A single yesterday observation cannot satisfy a multi-day rule.
+    if(key==='change'&&(settings.streak>1||settings.placement&&settings.placement!==item.placement||
+      settings.cpa!=null&&!(Number.isFinite(item.metrics?.cpa?.change)&&item.metrics.cpa.change>=settings.cpa)))continue;
     const episode=activeByPair.get(pairKey(item.id,item.segment,item));
     if(episode){
       if(['待核对','待出数'].includes(item.state))episode.aliases.push(JSON.stringify([row.id,'evidence',item.date,item.segment,item.controlSid||'',item.sid||'',item.placement||'',item.state]));
@@ -736,9 +795,14 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('input',event=>{
   const el=event.target;
+  if(el.form?.id==='as-rules-form')el.form.querySelector('[data-rule-result]').textContent='条件已修改，点击预览重新试算。';
   if(el.form?.id==='as-reminder-form'&&['due','minDays'].includes(el.name))assistantFormPreview(el.form);
 });
 document.addEventListener('click',event=>{
+  if(event.target.closest('[data-rule-preview]')){
+    if(canUseWorkAssistant())previewAssistantRules(document.getElementById('as-rules-form'));
+    return;
+  }
   const button=event.target.closest('[data-as-rules],[data-as-new],[data-as-tab],[data-as-action],[data-as-brief],[data-as-destination],[data-as-ai-panel],[data-as-evidence],[data-as-focus],[data-as-followup]');
   if(!button)return;
   if(['asEvidence','asFocus','asFollowup'].some(field=>field in button.dataset)){

@@ -76,3 +76,37 @@ test('merging older evidence days preserves both follow-up histories and explici
   assert.equal(card.focusDate,dt(8));assert.equal(card.id,'r7');
   assert.ok(!ctx.inbox([row])[0].focusDate);
 });
+
+test('granular metric rules require the same placement and consecutive complete days satisfying both indicators',()=>{
+  const ctx=workspace(),settings={id:'assistant-rule-settings',kind:'ruleSettings',agenda:false,metrics:true,quality:false,
+    off:['zero'],threshold:8,placement:'推荐',streak:3,cpa:5};
+  // Exposure-normalised cost falls 20%, while cost per conversion rises from 20 to 40.
+  function adverse(day){
+    const obs=sample(day,400);
+    obs.values[7]=10;
+    return obs;
+  }
+  const row=makeRow([1,2,3,4].map(adverse));
+  const hits=(opts,day=5)=>ctx.inbox([row],[{...settings,...opts}],dt(day)).filter(i=>i.bucket==='today');
+  assert.equal(hits({},4).length,0,'launch day is excluded');
+  assert.equal(hits({}).length,1);
+  assert.match(hits({})[0].reason,/连续 3 个完整日/);
+  assert.equal(hits({placement:'其他版位'}).length,0);
+  assert.equal(hits({cpa:110}).length,0);
+  row.metricGroups[0].days=[2,4,5].map(adverse);
+  assert.equal(hits({},6).length,0,'a missing day breaks the streak');
+  row.metricGroups[0].days=[sample(4,0)];
+  assert.equal(hits({}).length,0,'zero spend has its own switch');
+  assert.equal(hits({off:['change'],placement:'其他版位'}).length,1);
+});
+test('overdue threshold and individual agenda switches preserve acknowledged multi-trigger reminders',()=>{
+  const ctx=workspace();
+  const settings={id:'assistant-rule-settings',kind:'ruleSettings',agenda:true,metrics:false,quality:false,threshold:null,off:['sid'],overdueDays:3};
+  const row={id:10,title:'调整策略',owner:'甲',logs:[],state:'开发中',planEnd:dt(3),sidStart:dt(6)};
+  assert.equal(ctx.inbox([row],[settings],dt(5)).length,0);
+  const [item]=ctx.inbox([row],[settings],dt(6));
+  assert.match(item.reason,/待确认进度/);
+  assert.doesNotMatch(item.reason,/分组生效/);
+  const [previous]=ctx.inbox([row],[],dt(6));
+  assert.equal(item.ruleKey,previous.ruleKey);
+});

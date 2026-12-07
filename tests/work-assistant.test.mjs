@@ -183,7 +183,10 @@ test('saving rules recalculates the assistant and restores company-scoped settin
   page.eval('openAssistantRules()');
   assert.match(page.element('#detail').innerHTML,/主指标不利变动阈值/);
   const form=page.element('#as-rules-form');
-  form.elements={agenda:{checked:false},metrics:{checked:false},quality:{checked:false},threshold:{value:'12.5'}};
+  form.elements=Object.fromEntries(page.eval('Object.values(assistantConditions).flatMap(group=>Object.keys(group))').map(key=>[key,{checked:false}]));
+  Object.assign(form.elements,{threshold:{value:'12.5'},streak:{value:'1'},overdueDays:{value:'1'},cpa:{value:''},placement:{value:''}});
+  page.eval("previewAssistantRules(document.getElementById('as-rules-form'))");
+  assert.match(page.element('[data-rule-result]').innerHTML,/0 个需求命中/);
   await page.eval("saveAssistantRules(document.getElementById('as-rules-form'))");
   const reloaded=await openAssistant(storage);
   for(const load of [page,reloaded]){

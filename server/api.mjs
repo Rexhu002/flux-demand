@@ -139,7 +139,12 @@ async function keepAssistantHistory(db,company,changes){
 }
 function assistantIdentity(row){
   if(row.kind==='ruleSettings'||row.id==='assistant-rule-settings'){
-    const fields=['id','kind','agenda','metrics','quality','threshold'];
+    const fields=['id','kind','agenda','metrics','quality','threshold','off','overdueDays','streak','cpa','placement'];
+    const switches=['queue','late','collect','paused','devStart','devEnd','sid','launch','observe','observeEnd','zero','change','pair','partition','basis'];
+    const days=(value,max)=>value===undefined||Number.isInteger(value)&&value>=1&&value<=max;
+    if(row.off!==undefined&&(!Array.isArray(row.off)||row.off.length>switches.length||row.off.some(key=>!switches.includes(key)))||
+      !days(row.overdueDays,365)||!days(row.streak,30)||row.cpa!=null&&!(Number.isFinite(row.cpa)&&row.cpa>=0.01&&row.cpa<=10000)||
+      row.placement!==undefined&&(typeof row.placement!=='string'||row.placement.length>120))invalid('助理规则触发条件无效');
     if(row.id!=='assistant-rule-settings'||row.kind!=='ruleSettings'||Object.keys(row).some(k=>!fields.includes(k))||
       !['agenda','metrics','quality'].every(key=>typeof row[key]==='boolean')||
       !(row.threshold===null||Number.isFinite(row.threshold)&&row.threshold>=0.01&&row.threshold<=10000))invalid('助理规则设置无效');

@@ -112,6 +112,9 @@ test('assistant rule settings validate the company record and require assistant 
     assert.equal((await post(row,{workAssistant:false})).status,403);
     assert.equal((await post({...row,threshold:-1})).status,400);
     assert.equal((await post({...row,quality:'true'})).status,400);
+    for(const invalid of [{off:['unknown']},{streak:1.5},{overdueDays:0},{cpa:-5},{placement:123}]){
+      assert.equal((await post({...row,...invalid})).status,400);
+    }
     assert.equal((await post(row,{workAssistant:true})).status,200);
     assert.deepEqual((await (await request(db,path)).json()).records.assistantItems[0],row);
   }finally{db.close();}
