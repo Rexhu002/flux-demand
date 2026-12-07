@@ -14,7 +14,7 @@ function chartInspectionBands(items, left, right, top, bottom) {
 function requestInspection(id) {
   const row=rows.find(r=>r.id===id);
   if(!row)return '';
-  return [row.title,'AD-'+id+' · '+row.state,'负责人　'+row.owner,'优先级　'+row.priority+(row.archived?'':' · 全池 #'+row.rank),
+  return [row.title,'AD-'+id+' · '+row.state,'负责人　'+demandOwnerText(row),'优先级　'+row.priority+(row.archived?'':' · 全池 #'+row.rank),
     '研发　'+((row.engineers||[]).join('、')||'待圈选'),'排期　'+pairDates(row.planStart,row.planEnd)].join('\n');
 }
 

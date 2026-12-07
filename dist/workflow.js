@@ -40,7 +40,7 @@ function engineerOptions(selected = []) {
   return [...new Set([...rows.flatMap(r => r.engineers || []), ...selected])];
 }
 
-function demandOwners(row){
+function storedDemandOwners(row){
   return row?.owners??(row?.owner?[row.owner]:[]);
 }
 function assignmentPeople(){
@@ -48,6 +48,14 @@ function assignmentPeople(){
   if(!demoMode)return (workspaceState?.access?.assignmentPeople||[]).filter(p=>p.until==null||p.until>Date.now());
   return teamDemoState().config.members.filter(m=>!m.expiresAt||Date.parse(m.expiresAt)>Date.now())
     .map(m=>({id:m.subject,label:m.displayName||m.subject}));
+}
+function demandOwners(row){
+  const active=new Set(assignmentPeople().map(p=>p.id));
+  return storedDemandOwners(row).filter(id=>active.has(id));
+}
+function demandOwnerText(row){
+  const names=demandOwners(row).map(assignmentDisplay);
+  return names.join('、')||(storedDemandOwners(row).length?'待重新分配':'未分配');
 }
 function assignmentDisplay(id){
   return assignmentPeople().find(person=>person.id===id)?.label||id;
@@ -73,11 +81,36 @@ function flowField(r, name, type='text', placeholder='') {
 
 function personPicker(field,selected){
   const isOwner=field==='owner',key=isOwner?'owner':'engineer',label=isOwner?'负责人':'参与研发';
-  const options=assignmentOptions(selected);
+  const options=assignmentOptions(isOwner?[]:selected);
+  const historical=isOwner?selected.filter(id=>!options.some(([active])=>active===id)):[];
   return '<div class="field">'+label+'</div><div id="'+key+'-options" class="people" role="group" aria-label="'+label+'">'+
     options.map(([id,text])=>'<label class="person-choice"><input type="checkbox" name="'+field+'" value="'+esc(id)+'" '+(selected.includes(id)?'checked':'')+'><span>'+esc(text)+'</span></label>').join('')+
-    '</div>'+(!assignmentPeople().length?'<p class="settings-help">请先在「成员与权限」登记可分配的成员。</p>':'');
+    '</div>'+(historical.length?'<p class="settings-help">历史负责人（已失效）：'+historical.map(esc).join('、')+'。请选择当前成员。</p>':'')+(!assignmentPeople().length?'<p class="settings-help">请先在「成员与权限」登记可分配的成员。</p>':'');
 
+}
+function liveOwnerPicker(selected){
+  if(demoMode)return personPicker('owner',selected);
+  return '<div data-live-owner="'+esc(JSON.stringify(selected))+'" role="group" aria-label="负责人">正在读取当前公司成员…</div>';
+}
+async function loadOwnerPicker(host){
+  const form=host.closest('form'),company=companyId;
+  const submit=form.querySelector('[type="submit"]');
+  submit.disabled=true;
+  try{
+    const res=await fetch('/api/team-access?view=assignment&company='+encodeURIComponent(company),{cache:'no-store'});
+    const state=await res.json();
+    if(!res.ok||!Array.isArray(state.assignmentPeople))throw Error();
+    if(!host.isConnected||company!==companyId)return;
+    const pristine=form.id==='reqform'&&form.dataset.initial===demandEditSignature(form);
+    workspaceState.access.assignmentPeople=state.assignmentPeople;
+    host.innerHTML=personPicker('owner',JSON.parse(host.dataset.liveOwner));
+    if(pristine)form.dataset.initial=demandEditSignature(form);
+    submit.disabled=false;
+  }catch{
+    if(!host.isConnected)return;
+    host.innerHTML='读取成员名单失败。<button type="button" class="outline">重试</button>';
+    host.querySelector('button').onclick=()=>loadOwnerPicker(host);
+  }
 }
 function workflowForm(r) {
   return '<fieldset class="workflow-section"><legend>研发与排期</legend>'+personPicker('engineers',r?.engineers||[])+'<div class="formgrid">'+
@@ -265,7 +298,7 @@ function hasGanttStage(row,kind){return ganttStages[kind].fields.some(key=>row[k
 function demandPersonCell(row,field,editable=true){
   const engineers=field==='engineers';
   const label=engineers?'研发':'负责人';
-  const value=(engineers?row.engineers||[]:demandOwners(row)).map(assignmentDisplay).join('、');
+  const value=engineers?(row.engineers||[]).map(assignmentDisplay).join('、'):demandOwnerText(row);
   const display=esc(value||'未分配');
   if(!editable||row.archived)return '<span class="person-value" aria-label="'+label+'">'+display+'</span>';
   return '<button type="button" class="person-value" data-person-field="'+field+'" data-person-row="'+row.id+

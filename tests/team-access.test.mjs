@@ -17,7 +17,7 @@ function client(getDb,env={}){
     config:async(company='default')=>(await call('/api/team-access?company='+company,owner)).json(),
     snapshot:async(actor=dev)=>(await call('/api/workspace',actor)).json()};
 }
-const row=id=>({id,title:'需求'+id,owner:owner.subject,cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-12-01',updated:'2026-12-01',logs:[]});
+const row=id=>({id,title:'需求'+id,owner:'',cat:'广告体验',priority:'P1 高',state:'开发中',created:'2026-12-01',updated:'2026-12-01',logs:[]});
 const editDates=(id,revision)=>({revision,deliveryUpdate:{id,planStart:'2026-12-01',planEnd:'2026-12-04'}});
 async function seed(call){
   const changes=[1,2,3].map(id=>({c:'demands',k:String(id),v:{...row(id),...(id===3?{visibility:'private'}:{})}}));
@@ -174,6 +174,11 @@ test('new assignments use current company member accounts, while legacy assignme
   assert.equal((await work(2,demand({...row(2),owner:'原负责人'}))).status,400);
   assert.equal((await work(2,demand({...row(2),engineers:['原研发']}))).status,400);
   assert.equal((await work(2,demand({...row(2),owner:'阿林'}))).status,400);
+  assert.equal(directory.access.assignmentPeople.some(p=>p.id===owner.subject),false);
+  assert.equal((await work(2,demand({...row(2),owner:owner.subject}))).status,400);
+  const mixed={...legacy,owners:['原负责人',dev.subject],owner:'原负责人、'+dev.subject};
+  assert.equal((await work(2,demand(mixed))).status,400);
+  assert.ok((await set(1,{...member,id:'owner-registration',subject:owner.subject,roleId:'system:super'})).ok);
   const changed={...legacy,owners:[owner.subject,dev.subject],owner:[owner.subject,dev.subject].join('、'),engineers:[dev.subject]};
   assert.ok((await work(2,demand(changed))).ok);
   assert.equal((await work(3,demand(legacy))).status,400);
@@ -190,7 +195,7 @@ test('new assignments use current company member accounts, while legacy assignme
   assert.ok((await restore({action:'begin'})).ok);
   assert.equal((await restore({action:'part',index:0,changes:[demand({...row(3),owner:'任意姓名'})]})).status,400);
   assert.ok((await restore({action:'part',index:0,changes:[demand({...row(3),owner:dev.subject})]})).ok);
-  assert.ok((await set(1,{type:'removeMember',id:member.id})).ok);
+  assert.ok((await set(2,{type:'removeMember',id:member.id})).ok);
   assert.equal((await restore({action:'commit'})).status,400);
   assert.ok((await work(5,demand({...changed,engineers:[]}))).ok);
 });

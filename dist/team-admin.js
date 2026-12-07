@@ -54,7 +54,7 @@ async function loadTeamPage(){
       const res=await fetch('/api/team-access?company='+encodeURIComponent(company),{credentials:'same-origin',cache:'no-store'});
       state=await res.json();if(!res.ok)throw Error(state.error||'读取授权失败');
     }
-    if(ticket===teamLoadNo&&company===companyId){teamPage={...state,company};teamRender();}
+    if(ticket===teamLoadNo&&company===companyId){teamPage={...state,company};if(state.assignmentPeople&&workspaceState?.access)workspaceState.access.assignmentPeople=state.assignmentPeople;teamRender();}
   }catch(e){
     const host=document.querySelector('#team-admin');
     if(host&&ticket===teamLoadNo&&company===companyId)host.innerHTML='<p role="alert">'+esc(e.message)+'</p>'+teamButton('reload','重试');

@@ -351,9 +351,9 @@ document.addEventListener('click',event=>{
   const row=rows.find(r=>r.id===Number(trigger.dataset.personRow));
   if(!row||row.archived)return;
   const field=trigger.dataset.personField;
-  const people=field==='owner'?demandOwners(row):row.engineers||[];
+  const people=field==='owner'?storedDemandOwners(row):row.engineers||[];
   personEditor={id:row.id,field,initial:JSON.stringify(people)};
-  const content=personPicker(field,people);
+  const content=field==='owner'?liveOwnerPicker(people):personPicker(field,people);
   openDialog(dhead(field==='engineers'?'编辑研发':'编辑负责人',row.title)+'<form id="person-editor"><div class="dbody">'+content+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存</button></div></form>');
 });
@@ -364,7 +364,7 @@ document.addEventListener('submit',async event=>{
   const {id,field,initial}=personEditor;
   const row=rows.find(r=>r.id===id);
   const error=form.querySelector('[role=alert]');
-  if(!row||row.archived||JSON.stringify(field==='owner'?demandOwners(row):row.engineers||[])!==initial){error.textContent='人员已更新，请重新打开。';return;}
+  if(!row||row.archived||JSON.stringify(field==='owner'?storedDemandOwners(row):row.engineers||[])!==initial){error.textContent='人员已更新，请重新打开。';return;}
   const people=selectedPeople(new FormData(form),field);
   if(field==='owner'&&!people.length){error.textContent='请至少选择一位负责人。';return;}
   if(initial!==JSON.stringify(people)){

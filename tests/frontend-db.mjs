@@ -52,8 +52,28 @@ await vm.runInContext(`(async()=>{
   for(const field of ['owner','engineers']){
     const html=personPicker(field,['历史姓名']);
     assert.match(html,/同名成员（pm-17）/);assert.match(html,/同名成员（rd-18）/);
-    assert.match(html,/历史姓名（历史分配）/);assert.doesNotMatch(personPicker(field,[]),/历史姓名|输入其他姓名|data-new-person/);
+    if(field==='owner'){assert.match(html,/历史负责人（已失效）/);assert.doesNotMatch(html,/value="历史姓名"/);}else assert.match(html,/历史姓名（历史分配）/);assert.doesNotMatch(personPicker(field,[]),/历史姓名|输入其他姓名|data-new-person/);
   }
+  assert.equal(demandOwnerText({owner:'历史姓名'}),'待重新分配');
+  assert.equal(demandOwnerText({owners:['pm-17','历史姓名']}),'同名成员');
+  assert.deepEqual(demandOwners({owners:['历史姓名','rd-18']}),['rd-18']);
+  assert.doesNotMatch(demandPersonCell({owner:'旧人'},'owner'),/旧人/);
+  const originalFetch=fetch,button={},retry={},form={querySelector:()=>button};
+  const picker={dataset:{liveOwner:'["pm-17"]'},isConnected:true,closest:()=>form,querySelector:()=>retry};
+  try{
+    fetch=async()=>{throw Error('unavailable')};
+    await loadOwnerPicker(picker);
+    assert.equal(button.disabled,true);assert.match(picker.innerHTML,/重试/);
+    fetch=async(url)=>{
+      assert.equal(url,'/api/team-access?view=assignment&company='+encodeURIComponent(companyId));
+      return {ok:true,json:async()=>({assignmentPeople:[{id:'rd-18',label:'有效成员'}]})};
+    };
+    await retry.onclick();
+    assert.equal(button.disabled,false);
+    assert.match(picker.innerHTML,/value="rd-18"/);
+    assert.doesNotMatch(picker.innerHTML,/value="pm-17"/);
+    assert.equal(demandOwnerText({owner:'pm-17'}),'待重新分配');
+  }finally{fetch=originalFetch;}
   assert.doesNotMatch(assignmentSelect('未登记'),/未登记/);
   assert.match(assignmentSelect('未登记',true),/历史分配/);
   const demos=exampleExperiments([]);

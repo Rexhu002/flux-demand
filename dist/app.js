@@ -182,7 +182,9 @@ if(experimentsOpen){
   renderExperiments();return;
 }
 $('#subtitle').textContent=view.nav==='需求空间'?'跟进策略需求、研发排期与实验数据回收。':view.nav==='我的需求'?'查看由林可负责的策略需求。':view.nav==='已归档'?'查看已归档需求和历史决策，可随时恢复至需求池。':'查看'+view.nav+'方向的需求与推进情况。';
-$('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+inputs('负责人',[...new Set([...rows.flatMap(demandOwners),view.owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh')),'ownerfilter',view.owner)+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('全部需求',['已关联实验','实验中','已结束'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
+const assignedIds=new Set(rows.flatMap(demandOwners));
+if(!assignedIds.has(view.owner))view.owner='';
+$('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+'<span class="selectwrap"><select id="ownerfilter" aria-label="负责人"><option value="">负责人</option>'+assignmentOptions().filter(([id])=>assignedIds.has(id)).map(([id,label])=>'<option value="'+esc(id)+'" '+(view.owner===id?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>'+icon('down')+'</span>'+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('全部需求',['已关联实验','实验中','已结束'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
 const expandedEmptyColumns=new Set();
 function boardColumnHeading(state,count){
   const toggle='<button type="button" data-empty-column="'+state+'" aria-expanded="'+expandedEmptyColumns.has(state)+'">'+state+' <small>0</small></button>';
@@ -288,7 +290,7 @@ if(view.layout==='board'){
   $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{
     const cards=boardCards(data,state);
     return '<section class="column '+(cards.length?'':'empty-column ')+(expandedEmptyColumns.has(state)?'expanded':'')+'" data-column="'+state+'"><h3>'+boardColumnHeading(state,cards.length)+'</h3>'+
-      cards.map(r=>'<button class="boardcard" data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><strong>'+esc(r.title)+'</strong><span class="board-meta">'+pill(r.priority,prs,prColors,true)+'<span>'+esc(r.owner)+'</span></span>'+poolBoardExperiment(r)+'</button>').join('')+'</section>';
+      cards.map(r=>'<button class="boardcard" data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><strong>'+esc(r.title)+'</strong><span class="board-meta">'+pill(r.priority,prs,prColors,true)+'<span>'+esc(demandOwnerText(r))+'</span></span>'+poolBoardExperiment(r)+'</button>').join('')+'</section>';
   }).join('')+'</div>';
   $('#pager').innerHTML='';return;
 }
@@ -302,6 +304,8 @@ function openDialog(html){
   if(fromDemand)dialog.dataset.returnDemand=String(activeId);else delete dialog.dataset.returnDemand;
   dialog.innerHTML=html;
   if(!dialog.open)dialog.showModal();
+  const ownerPicker=html.includes('data-live-owner=')&&dialog.querySelector('[data-live-owner]');
+  if(ownerPicker?.dataset?.liveOwner)void loadOwnerPicker(ownerPicker);
 }
 function demandEditSignature(form){
   return JSON.stringify([...new FormData(form)].filter(([key])=>!['armStart','armEnd','armReason','activateDraft'].includes(key)));
@@ -352,7 +356,7 @@ function details(id){
     '<button class="outline" type="button" data-add-prd>添加 PRD 链接</button>';
   const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.visibility==='private'?' · 仅自己可见':'')+(r.archived?' · 已归档':'')+'</span>'+
     pill(r.priority,prs,prColors,true)+pill(r.state,states,stateColors)+documentAction+(globalThis.rolloutButton?.(r)||'')+(hasLinkedExperiment(r)?manualTrackingButton(r,activeSegment(r)):'')+'</div>'+
-    '<dl class="request-facts">'+fact('负责人',demandOwners(r).map(assignmentDisplay).join('、'))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
+    '<dl class="request-facts">'+fact('负责人',demandOwnerText(r))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+(r.demandEnd?fact('需求结束日期',r.demandEnd):'')+'</dl></section>';
   const brief='<section class="request-brief"><div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p></div>'+
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
@@ -369,7 +373,7 @@ function visibilitySetting(row){
   return '<label class="privacy-setting"><input type="checkbox" name="privateDemand" '+(row?.visibility==='private'?'checked ':'')+
     (enabled?'':'disabled')+'><span>仅自己可见<small>'+esc(hint)+'</small></span></label>';
 }
-function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求',r?.title)+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',r?.placements||[],r||{},'未指定')+demandArmEditor(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+'</div><fieldset class="workflow-section"><legend>需求负责人</legend>'+personPicker('owner',r?demandOwners(r):[])+'</fieldset><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');const editor=dialog.querySelector('#reqform');editor.dataset.initial=demandEditSignature(editor);editor.querySelector('[name="title"]').focus()}
+function form(r){activeId=r?.id??null;openDialog(dhead(r?'编辑需求':'新建需求',r?.title)+'<form id="reqform"><div class="dbody"><label class="field">需求名称<input name="title" required maxlength="100" placeholder="例如：推荐流广告间隔分层" value="'+esc(r?.title)+'"></label>'+visibilitySetting(r)+placementPicker('placements',r?.placements||[],r||{},'未指定')+demandArmEditor(r)+'<div class="formgrid">'+selectField('策略方向','cat',cats,r?.cat??view.nav)+selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+selectField('状态','state',states,r?.state)+'</div><fieldset class="workflow-section"><legend>需求负责人</legend>'+liveOwnerPicker(storedDemandOwners(r))+'</fieldset><label class="field">PRD 链接<input name="prdUrl" type="url" maxlength="2048" placeholder="https://" value="'+esc(r?.prdUrl)+'"></label><label class="field">业务问题与预期收益<textarea name="desc" maxlength="4000" placeholder="哪个场景遇到了什么问题？希望改善什么？">'+esc(r?.desc)+'</textarea></label><label class="field">验收指标<input name="metric" maxlength="500" placeholder="例如：展示 eCPM、用户次日留存" value="'+esc(r?.metric)+'"></label>'+workflowForm(r)+(r?'<label class="field">决策备注<input name="note" maxlength="500" placeholder="记录评估理由、排期依据或验收结论"></label>':'')+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');const editor=dialog.querySelector('#reqform');editor.dataset.initial=demandEditSignature(editor);editor.querySelector('[name="title"]').focus()}
 async function save(next){
   try{next=rankPool(next);const refreshed=await writeCollections({demands:next});if(!refreshed)rows=next;return true;}
   catch(error){alert(error.message);return false;}
@@ -404,7 +408,7 @@ document.addEventListener('submit', async event => {
   for (const [name,value] of Object.entries(values)) {
     if (!previous) break;
     if(name==='owners'){
-      if(previous.owner===values.owner && JSON.stringify(demandOwners(previous))!==JSON.stringify(value)) changes.push('调整负责人名单');
+      if(previous.owner===values.owner && JSON.stringify(storedDemandOwners(previous))!==JSON.stringify(value)) changes.push('调整负责人名单');
       continue;
     }
     const before = ['engineers','placements'].includes(name) ? [...(previous[name]||[])].sort().join('、') : previous[name]??'';
@@ -458,7 +462,7 @@ document.addEventListener('submit', async event => {
   else render();
   details(next.id); toast(previous?'需求已更新':'需求已创建');
 });
-function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','验收指标','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,r.owner,r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
+function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','验收指标','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,demandOwnerText(r),r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
 document.addEventListener('click',async e=>{
   const remind=e.target.closest('[data-assistant-remind]');
   if(remind&&canUseWorkAssistant()){

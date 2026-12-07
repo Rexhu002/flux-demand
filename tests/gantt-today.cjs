@@ -77,8 +77,13 @@ assert.deepEqual([...html.matchAll(/data-legend-node="([^"]+)"[^>]+>([^<]+)</g)]
 context.records=[{id:1,title:'仅有实验回收',collected:'2026-11-05'}];
 assert.doesNotMatch(render(),/data-track="end"/);
 
-context.records=[{...slot(5,1,'2026-11-03'),owner:'产品甲',engineers:['研发乙','研发丙']}];
+context.demoMode=false;
+context.workspaceState={access:{assignmentPeople:[{id:'pm-1',label:'产品甲'}]}};
+context.records=[{...slot(5,1,'2026-11-03'),owner:'pm-1',engineers:['研发乙','研发丙']}];
 html=render();
 assert.match(html,/>需求名称<\/b><b class="gperson-head">负责人<\/b><b class="gperson-head">研发<\/b>/);
 assert.match(html,/data-person-field="owner" data-person-row="5"[^>]*>产品甲<\/button>/);
 assert.match(html,/data-person-field="engineers" data-person-row="5"[^>]*>研发乙、研发丙<\/button>/);
+
+context.workspaceState.access.assignmentPeople=[];
+assert.match(render(),/data-person-field="owner" data-person-row="5"[^>]*>待重新分配<\/button>/);

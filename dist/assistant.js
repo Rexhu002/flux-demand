@@ -292,12 +292,17 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),p
 function assistantCurrent(now=Date.now()){
   if(!canUseWorkAssistant())return [];
   const saved=databaseRecords('assistantItems'),owner=assistantOwner(),cached=assistantView.cache;
-  if(cached&&cached.rows===rows&&cached.saved===saved&&cached.owner===owner&&cached.profile===companyProfile&&
+  const people=new Set(assignmentPeople().map(person=>person.id)),rosterKey=JSON.stringify([...people]);
+  if(cached&&cached.rosterKey===rosterKey&&cached.rows===rows&&cached.saved===saved&&cached.owner===owner&&cached.profile===companyProfile&&
       cached.revision===workspaceState.revision&&now>=cached.from&&now<cached.until)return cached.items;
   const today=new Date(now+8*3600000).toISOString().slice(0,10);
-  const sameData=cached&&cached.rows===rows&&cached.profile===companyProfile&&cached.owner===owner&&cached.today===today;
-  const rules=sameData?cached.rules:assistantRuleItems(rows.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today);
-  const items=assistantInbox(rows,saved,owner,today,now,rules);
+  const sameData=cached&&cached.rosterKey===rosterKey&&cached.rows===rows&&cached.profile===companyProfile&&cached.owner===owner&&cached.today===today;
+  const linkedRows=sameData?cached.linkedRows:rows.map(row=>{
+    const owners=storedDemandOwners(row).filter(id=>people.has(id));
+    return {...row,owners,owner:owners.join('、')};
+  });
+  const rules=sameData?cached.rules:assistantRuleItems(linkedRows.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today);
+  const items=assistantInbox(linkedRows,saved,owner,today,now,rules);
   let until=Date.parse(revDay(today,1)+'T00:00:00+08:00');
   for(const item of items){
     if(item.bucket!=='waiting')continue;
@@ -306,7 +311,7 @@ function assistantCurrent(now=Date.now()){
       if(instant>now&&instant<until)until=instant;
     }
   }
-  assistantView.cache={rows,saved,owner,today,rules,profile:companyProfile,revision:workspaceState.revision,from:now,until,items};
+  assistantView.cache={rows,linkedRows,rosterKey,saved,owner,today,rules,profile:companyProfile,revision:workspaceState.revision,from:now,until,items};
   return items;
 }
 function assistantIsFocus(item,today=reportToday()){
@@ -442,7 +447,7 @@ function renderAssistant(){
   if(!root)return;
   const owner=assistantOwner(),items=assistantCurrent(),tab=assistantView.tab;
   const demandIds=new Set(rows.map(r=>r.id));
-  const owners=[...new Set([...rows.flatMap(r=>r.owners||[r.owner]),...databaseRecords('assistantItems').filter(i=>i.kind!=='rule'||!demandIds.has(i.demandId)).map(i=>i.owner),owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+  const owners=[...new Set([...rows.flatMap(demandOwners),...databaseRecords('assistantItems').filter(i=>i.kind!=='rule'||!demandIds.has(i.demandId)).map(i=>i.owner),owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
   const tabs=[['today','待处理'],['focus','今天跟进'],['waiting','等待提醒'],['handled','处理记录']];
   const today=reportToday();
   const inTab=(item,key)=>key==='focus'?assistantIsFocus(item,today):item.bucket===key;

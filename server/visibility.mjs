@@ -20,7 +20,9 @@ function validateAssignment(c,next,previous,available){
   };
   const owners=r=>r?.owners??(r?.owner?[r.owner]:[]);
   if(c==='demands'){
-    check(owners(next),owners(previous));
+    const before=owners(previous),after=owners(next);
+    if(after.length!==before.length||after.some(id=>!before.includes(id)))check(after,[]);
+
     check(next.engineers||[],previous?.engineers||[]);
   }else if(next.owner){
     check([next.owner],previous?.owner?[previous.owner]:[]);

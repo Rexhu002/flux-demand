@@ -21,6 +21,9 @@ export async function assignmentDirectory(db,company,env,verified){
   const {results:[saved]}=await db.prepare('SELECT revision,config FROM company_access_configs WHERE company_id=?').bind(company).all();
   const issuer=memberIssuer(verified);
   const config=saved?JSON.parse(saved.config):initialTeam(company,issuer,bootstrapMembers(env));
+  return directoryFromConfig(config,issuer,saved?.revision||0);
+}
+function directoryFromConfig(config,issuer,revision){
   const now=Date.now(),people=new Map();
   let expiresAt=null;
   for(const m of config.members){
@@ -34,9 +37,7 @@ export async function assignmentDirectory(db,company,env,verified){
     if(!existing||existing.until!==null&&(until===null||until>existing.until))
       people.set(m.subject,{id:m.subject,label:m.displayName||m.subject,until});
   }
-  const owner=verified.owner?verified.subject:env.FLOWDESK_OWNER_SUBJECT;
-  if(owner)people.set(owner,{id:owner,label:people.get(owner)?.label||owner,until:null});
-  return {people:[...people.values()],revision:saved?.revision||0,expiresAt};
+  return {people:[...people.values()],revision,expiresAt};
 }
 export async function accountGrants(db,env,verified){
   const legacy=bootstrapMembers(env),issuer=verified.issuer,subject=verified.subject,now=Date.now();
@@ -65,7 +66,11 @@ export async function teamAccessApi(request,db,env,company,verified){
   const {results:[saved]}=await db.prepare('SELECT revision,config FROM company_access_configs WHERE company_id=?').bind(company).all();
   const config=saved?team.normalize(JSON.parse(saved.config)):initialTeam(company,issuer,bootstrapMembers(env)),revision=saved?.revision||0;
   if(!verified.owner&&(verified.entitlement.revision!==revision||verified.entitlement.expiresAt!==null&&verified.entitlement.expiresAt<=Date.now()))return response({error:'授权已更新，请重新载入'},403);
-  if(request.method==='GET')return response({config,revision,issuer,canGrantSuper,login:verified.issuer});
+  if(request.method==='GET'){
+    const {people:assignmentPeople}=directoryFromConfig(config,issuer,revision);
+    if(new URL(request.url).searchParams.get('view')==='assignment')return response({assignmentPeople});
+    return response({config,revision,issuer,canGrantSuper,login:verified.issuer,assignmentPeople});
+  }
   if(request.method!=='POST')return response({error:'请求方法无效'},405);
   if(request.headers.get('sec-fetch-site')==='cross-site')return response({error:'请在本站操作'},403);
   if(!request.headers.get('content-type')?.startsWith('application/json'))return response({error:'请提交 JSON'},415);
@@ -76,7 +81,6 @@ export async function teamAccessApi(request,db,env,company,verified){
   if(!body?.operation||typeof body.operation!=='object')return response({error:'缺少授权操作'},400);
   if(body.revision!==revision)return response({error:'其他页面已更新授权，请重新载入'},409);
   const op=body.operation;
-  if(verified.owner&&op.type==='saveMember'&&issuer===verified.issuer&&typeof op.subject==='string'&&op.subject.trim()===verified.subject)return response({error:'当前账号已是部署所有者，无需再分配角色'},400);
   const next=team.apply(config,op,issuer,canGrantSuper),token=crypto.randomUUID();
   const payload=JSON.stringify(next);
   if(new TextEncoder().encode(payload).length>900000)return response({error:'该公司的授权配置超过存储上限'},413);
@@ -91,5 +95,5 @@ export async function teamAccessApi(request,db,env,company,verified){
       .bind(new Date().toISOString(),JSON.stringify([verified.issuer,verified.subject]),op.type,op.id,detail,company,token)
   ]);
   if(!write.meta.changes)return response({error:'授权已更新，请重新载入'},409);
-  return response({config:next,revision:revision+1,issuer,canGrantSuper,login:verified.issuer,assignmentPeople:(await assignmentDirectory(db,company,env,verified)).people});
+  return response({config:next,revision:revision+1,issuer,canGrantSuper,login:verified.issuer,assignmentPeople:directoryFromConfig(next,issuer,revision+1).people});
 }
