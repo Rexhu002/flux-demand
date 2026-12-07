@@ -161,7 +161,7 @@ function memberSections(demands,access,company,switcher,notice){
   const item=(href,label,key,selected)=>'<a class="navitem'+(selected?' active':'')+'" href="'+href+'" aria-label="'+label+'" title="'+label+'"'+
     (selected?' aria-current="page"':'')+'>'+icon(key)+'<span>'+label+'</span></a>';
   return '<div class="member-shell" data-compact="'+compact+'"><aside class="member-rail"><div class="brand"><span class="brandmark"><i></i><i></i><i></i></span>'+
-    '<strong>流策</strong><span class="brandeng">Flowdesk</span></div><button class="navitem member-collapse" type="button" data-member-collapse aria-controls="member-directory" aria-expanded="'+!compact+'" aria-label="'+(compact?'展开目录':'收起目录')+'">'+icon('panel')+'<span>收起目录</span></button>'+
+    '<strong>流策</strong><span class="brandeng">Flowdesk</span><button class="rail-control member-collapse" type="button" data-member-collapse aria-controls="member-directory" title="'+(compact?'展开目录':'收起目录')+'" aria-expanded="'+!compact+'" aria-label="'+(compact?'展开目录':'收起目录')+'">'+icon('railFold')+'</button></div>'+
     '<nav class="nav-group" id="member-directory" aria-label="工作台目录"><h2>工作空间</h2>'+item('#demands','需求空间','grid',!experiment)+item('#experiments','实验数据','chart',experiment)+'</nav>'+
     (access.viewer?'<div class="sidefoot" aria-label="当前账号">'+identityBadge(access.viewer)+'</div>':'')+'</aside><div class="member-canvas">'+
     '<div class="top"><span class="crumb">'+icon('panel')+' 工作空间 <span class="slash">/</span> <strong>'+page+'</strong></span>'+
