@@ -468,7 +468,7 @@ main:has(#home-space:not([hidden])) .intro p{margin:0}
 .glegend-source.drag-source{cursor:grabbing;outline:2px solid var(--phase-ink)}
 .gtask .gbar{border:1px solid var(--phase-ink)}.gtask .gbar.gmilestone{background:var(--phase-ink)}
 
-.gantt{--gtitle:clamp(175px,18vw,250px);--gowner:88px;--gengineers:124px;min-width:calc(var(--gtitle) + var(--gowner) + var(--gengineers) + var(--days) * 28px)}
+.gantt{--gtitle:clamp(165px,15vw,216px);--gowner:76px;--gengineers:96px;min-width:calc(var(--gtitle) + var(--gowner) + var(--gengineers) + var(--days) * 24px)}
 .gantt .grow{grid-template-columns:var(--gtitle) var(--gowner) var(--gengineers) minmax(0,1fr)}
 .ghead>b.gperson-head{position:static;align-content:center}
 .gantt .schedule-track{grid-column:4}.gantt .drop-lane>b{grid-column:1 / 4}
@@ -478,3 +478,46 @@ button.person-value{background:transparent;border:0;padding:3px 0;font:inherit;c
 button.person-value:hover{text-decoration:underline}
 .gbacklog-people{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 @media(max-width:700px){.gantt{--gtitle:132px;--gowner:74px;--gengineers:96px}}
+
+
+/* Gantt toolbar, calendar navigation and month grid. */
+.gtools{justify-content:flex-start;gap:12px 24px;padding-block:12px 8px}
+.gtools .gmonths{gap:3px;flex:none}
+.gtools .gmonths input{font-weight:620;font-variant-numeric:tabular-nums}
+.gtools .glegend{gap:5px;margin-left:auto}
+.glegend .glegend-source{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 8px;border:1px solid #dce1da;background:#fff;color:#354139;border-radius:7px;white-space:nowrap;font-size:12px}
+.glegend-source::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--phase-ink)}
+.glegend .glegend-source:is(:hover,:focus-visible){background:var(--phase-bg);border-color:var(--phase-ink)}
+.gcalendar-info{padding:0 16px 8px;color:#505e54;font-size:12px}
+.gcalendar-info summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;list-style:none;min-height:26px}
+.gcalendar-info summary::-webkit-details-marker{display:none}
+.gcal-meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.gcal-meta .calendar-today{display:inline-flex;align-items:center;gap:6px;color:#285b97}
+.gcal-meta .calendar-today::before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+.gcal-toggle{white-space:nowrap}.gcal-toggle::after{content:"";display:inline-block;width:6px;height:6px;margin:0 3px 3px 8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.gcalendar-info[open] .gcal-toggle::after{transform:rotate(225deg);vertical-align:-3px}
+.gcalendar-info .calendar-key{padding:8px 0 4px;font-size:12px}
+.gcalendar-info p{margin:4px 0;line-height:1.6}
+.gaxis-head{min-width:0}
+.gweeks{display:grid;grid-template-columns:repeat(var(--days),minmax(0,1fr));background:#f5f7f3}
+.gweeks span{padding:3px 0;text-align:center;font-size:11px;line-height:15px;color:#526254;border-right:1px solid #dce3d9;border-bottom:1px solid #dce3d9;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+.gantt .ghead>b{align-content:center;font-weight:600;color:#4c584e}
+.gticks>.gday{font-variant-numeric:tabular-nums}
+.gantt .gtask-label .gname{font-size:14px;line-height:1.45}
+.gantt .gperson{font-size:13px;color:#49564d}
+.gantt .gnode-tools{padding-left:3px}
+.gantt .gnode{background:transparent;color:#536456;font-size:11px;padding:0 2px}
+.gantt .gnode:hover,.gantt .gnode:focus-visible{background:var(--phase-bg);color:var(--phase-ink)}
+.gtask .gbar:not(.gmilestone){border-color:color-mix(in srgb,var(--phase-ink) 38%,white);border-inline-start:3px solid var(--phase-ink);border-radius:6px;font-weight:600}
+.gtask .gbar:is(:hover,:focus-visible){outline:2px solid var(--phase-ink);outline-offset:1px}
+.gtask .gbar.drag-invalid{outline-color:#b45c42}
+@media(max-width:800px){.gtools .glegend{margin-left:0}.gtools{gap:8px}.gcal-meta{gap:6px}.gcalendar-info summary{flex-wrap:wrap}}
+
+.gmonth-field{position:relative;display:grid;align-items:center;justify-items:center;min-width:140px;min-height:32px;border:1px solid #dce1da;border-radius:6px;background:white}
+.gmonth-field span{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
+.gmonth-field svg{width:15px;height:15px;color:#526454}
+.gmonths .gmonth-field input{position:absolute;inset:0;width:100%;height:100%;opacity:0;padding:2px 5px;cursor:pointer}
+.gmonth-field input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:auto;height:auto;cursor:pointer}
+.gmonth-field:focus-within{outline:2px solid #54705d;outline-offset:1px}
+.gmonth-field:has(input:focus-visible) input{opacity:1}
+.gmonth-field input:focus-visible::-webkit-calendar-picker-indicator{position:static}
