@@ -68,7 +68,7 @@ function workspaceBoardGroups(records,q,period){
   }
   for(const group of groups.values()){
     const data=group.records;
-    if(boardDatasets[q.dataset]?.hive){group.values=hiveValues(boardDatasets[q.dataset],data);continue;}
+    if(boardDatasets[q.dataset]?.hive){group.values=hiveValues(boardDatasets[q.dataset],data,q.metricAgg);continue;}
     group.values={samples:data.length,demandCount:new Set(data.map(r=>r.demand)).size,
       spendDiff:data.length===1?data[0].spendDiff:null,cpaDiff:data.length===1?data[0].cpaDiff:null};
     if(q.dataset==='experiments'&&data.every(r=>r.group===data[0].group)){
@@ -76,6 +76,16 @@ function workspaceBoardGroups(records,q,period){
       Object.assign(group.values,{controlCost:metrics.cost.control,treatmentCost:metrics.cost.treatment,
         spendDiff:metrics.cost.change,cpaDiff:metrics.cpa.change,completeDays:data.length});
     }else if(q.dataset==='experiments')group.mixed=true;
+    for(const [key,op] of Object.entries(q.metricAgg||{})){
+      group.values[key]=aggregateBoardRecords(data,record=>{
+        if(['samples','completeDays','demandCount'].includes(key))return 1;
+        if(key==='controlCost'||key==='treatmentCost'){
+          const {metrics}=periodMetrics(record.group,[record.day]);
+          return key==='controlCost'?metrics.cost.control:metrics.cost.treatment;
+        }
+        return record[key];
+      },op);
+    }
   }
   return [...groups.values()];
 }
@@ -95,7 +105,7 @@ function boardValue(observations,key,days){
   return ratioOf(sum('revenue'),sum('clicks'));
 }
 
-function boardGroups(current,dimensions,metrics,filterTag=''){
+function boardGroups(current,dimensions,metrics,filterTag='',metricAgg={}){
   const byDay=dimensions.includes('date'),byTag=dimensions.includes('tag');
   const days=byDay?1:current.daily.length;
   const groups=new Map(),categories=new Map(),expectedSlices=new Map();
@@ -130,7 +140,10 @@ function boardGroups(current,dimensions,metrics,filterTag=''){
   return [...groups.values()].map(g=>{
     const expected=days*(expectedSlices.get(coverageKey(g.fields))?.size||0);
     const values={};
-    for(const metric of metrics)values[metric]=expected>0&&g.records.length===expected?boardValue(g.records,metric,days):null;
+    for(const metric of metrics){
+      const op=metricAgg?.[metric];
+      values[metric]=expected>0&&g.records.length===expected?(op?aggregateBoardRecords(g.records,r=>boardValue([r],metric,1),op):boardValue(g.records,metric,days)):null;
+    }
     return {...g,expected,values,label:dimensions.map(k=>g.fields[k]).join(' / ')};
   });
 }
@@ -168,16 +181,16 @@ function boardMarkup(rows,coverageLabel){
     const coverage=dataBoard.dataset==='revenue'?g.records.length+'/'+g.expected:g.records.length;
     return '<tr>'+fields+cells+columns.map(c=>'<td>'+esc(c.value(g))+'</td>').join('')+'<td>'+coverage+'</td></tr>'+(opened?'<tr><td colspan="'+(dimensions.length+metrics.length+columns.length+1)+'">'+boardDetail(g)+'</td></tr>':'');
   }).join(''):'';
-  const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>boardMeasures[k].filter(Boolean).join(' · ')+(dataBoard.yoy||dataBoard.previous?' · '+boardDateLabel(period.start,period.end):'')),...columns.map(c=>c.label),dataBoard.dataset==='revenue'?'记录覆盖':'来源记录数'];
+  const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>metricPresentation(dataBoard,k).filter(Boolean).join(' · ')+(dataBoard.yoy||dataBoard.previous?' · '+boardDateLabel(period.start,period.end):'')),...columns.map(c=>c.label),dataBoard.dataset==='revenue'?'记录覆盖':'来源记录数'];
   const foot=boardTotal&&columns.length?'<tfoot><tr><th colspan="'+dimensions.length+'">全部分组汇总</th>'+metrics.map(k=>'<td>'+groupNumber(boardTotal.values[k])+'</td>').join('')+columns.map(c=>'<td>'+esc(c.value(boardTotal))+'</td>').join('')+'<td>'+boardTotal.records.length+'</td></tr></tfoot>':'';
   const table='<div class="monitor-scroll dataset-table"><table><thead><tr>'+headers.map(name=>'<th scope="col">'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+tableRows+'</tbody>'+foot+'</table></div>';
   const single=dataBoard.display==='auto'&&rows.length===1&&metrics.length===1;
-  const value=single?'<div class="board-single"><strong>'+esc(groupNumber(rows[0].values[metrics[0]],boardMeasures[metrics[0]][1]))+'</strong><span>'+
+  const value=single?'<div class="board-single"><strong>'+esc(groupNumber(rows[0].values[metrics[0]],metricPresentation(dataBoard,metrics[0])[1]))+'</strong><span>'+
     esc(rows[0].label)+' · '+(dataBoard.dataset==='revenue'?'记录覆盖 '+rows[0].records.length+'/'+rows[0].expected:'来源记录 '+rows[0].records.length+' 条')+'</span></div>':'';
   const unavailable=customer&&metrics.some(k=>['ecpm','impressions','ctr'].includes(k));
-  const caption=[coverageLabel,boardDatasets[dataBoard.dataset].hive?'按已配置的字段聚合':dataBoard.dataset==='experiments'?'每条为一个实验段、SID 配对和版位的完整日观测。同一 SID 配对和版位按完整日汇总；不同实验分组分别计算':dataBoard.dataset==='demands'?'按登记日统计，状态为当前状态':customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
+  const caption=[coverageLabel,boardDatasets[dataBoard.dataset].hive?'按当前指标口径聚合':dataBoard.dataset==='experiments'?'每条为一个实验段、SID 配对和版位的完整日观测。同一 SID 配对和版位按完整日汇总；不同实验分组分别计算':dataBoard.dataset==='demands'?'按登记日统计，状态为当前状态':customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
   const viewName=openedBoardView&&databaseRecords('boardViews').find(v=>v.id===openedBoardView)?.name;
-  const title=viewName||metrics.map(k=>boardMeasures[k][0]).join('、');
+  const title=viewName||metrics.map(k=>metricPresentation(dataBoard,k)[0]).join('、');
   const axes='按'+dimensions.map(k=>boardDims[k]).join(' / ')+'查看';
   const modes=rows.length&&dataBoard.display!=='table'?'<div class="board-read-switch" role="group" aria-label="结果显示方式">'+
     [['chart','图表','chart'],['detail','明细','list']].map(([k,label,glyph])=>'<button type="button" data-board-read="'+k+'" aria-pressed="'+((detail?'detail':'chart')===k)+'">'+icon(glyph)+label+'</button>').join('')+'</div>':'';
@@ -201,7 +214,7 @@ function boardMetricSummary(rows){
   const latest=rows.reduce((last,row)=>row.records.length&&(!last||row.fields.date>last.fields.date)?row:last,null);
   if(!latest)return '';
   const items=dataBoard.metrics.map(key=>{
-    const [name,unit]=boardMeasures[key];
+    const [name,unit]=metricPresentation(dataBoard,key);
     return '<div><dt>'+esc(name)+'</dt><dd>'+esc(groupNumber(latest.values[key]))+' <small>'+esc(unit||'')+'</small></dd></div>';
   }).join('');
   return '<div class="board-latest"><span>最近数据日 <time>'+esc(latest.fields.date)+'</time></span><dl>'+items+'</dl></div>';
@@ -239,7 +252,7 @@ function boardChartSeries(rows){
   });
   const horizontal=dataBoard.display==='horizontal',valAxis=horizontal?'x':'y',scales={};
   scales[horizontal?'y':'x']={grid:{display:dataBoard.grid},ticks:{autoSkip:true,maxTicksLimit:12}};
-  const units=[...new Set(dataBoard.metrics.map(k=>boardMeasures[k][1]))];
+  const units=[...new Set(dataBoard.metrics.map(k=>metricPresentation(dataBoard,k)[1]))];
   units.forEach((unit,i)=>{
     scales[valAxis+i]={axis:valAxis,type:'linear',position:horizontal?(i%2?'top':'bottom'):(i%2?'right':'left'),
       beginAtZero:true,grid:{display:dataBoard.grid&&i===0},title:{display:true,text:unit}};
@@ -247,7 +260,7 @@ function boardChartSeries(rows){
   const colors=['#aa5934','#527255','#416d8b','#966184','#987631','#4b8181','#755b9d','#966152'];
   const datasets=[];
   for(const group of series.values())for(const metric of dataBoard.metrics){
-    const [name,unit]=boardMeasures[metric],color=colors[datasets.length%colors.length],area=dataBoard.display==='area';
+    const [name,unit]=metricPresentation(dataBoard,metric),color=colors[datasets.length%colors.length],area=dataBoard.display==='area';
     const combo=dataBoard.display==='combo'?comboSeries(dataBoard,metric,dataBoard.metrics.indexOf(metric)):null;
     const axisId=combo?'combo'+combo.axis+units.indexOf(unit):valAxis+units.indexOf(unit);
     if(combo)scales[axisId]={...scales[valAxis+units.indexOf(unit)],position:combo.axis};

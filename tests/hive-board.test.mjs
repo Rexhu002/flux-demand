@@ -29,6 +29,13 @@ test('company Hive table registration, scoped catalog, aggregate read and config
   assert.equal((await run(def)).status,409);
   const catalog=await (await run()).json();assert.deepEqual(catalog.datasets,[saved]);
   const query={action:'read',id:saved.id,start:'2026-12-01',end:'2026-12-02'};
+  assert.equal((await run({...query,ops:{missing:'max'}})).status,400);
+  assert.equal((await run({...query,ops:{cost:'unknown'}})).status,400);
+  const overridden=await hiveBoardApi(req({...query,ops:{cost:'max'}}),db,env,'default',async(url,opts)=>{
+    assert.match(opts.body,/max\("cost"\), count\("cost"\)/);
+    return Response.json({data:[['20261201','推荐',12,3]]});
+  });
+  assert.equal(overridden.status,200);
   assert.equal((await run(query,'other')).status,404);
   assert.deepEqual((await (await run(query)).json()).rows[0],{date:'2026-12-01',dims:['推荐'],metrics:[[32,4]]});
   assert.equal((await run({...query,end:'bad'})).status,400);

@@ -111,7 +111,10 @@ export async function hiveBoardApi(request,db,env,company,fetcher=fetch){
       if(typeof input.id!=='string')return send({error:'缺少数据集编号'},400);
       const {results}=await db.prepare('SELECT payload FROM hive_board_datasets WHERE company_id=? AND id=?').bind(company,input.id).all();
       if(!results.length)return send({error:'当前公司没有此数据集'},404);
-      return send({rows:await hiveBoardRows(conn,JSON.parse(results[0].payload),input.start,input.end,fetcher)});
+      const def=JSON.parse(results[0].payload),ops=input.ops??{};
+      if(typeof ops!=='object'||Array.isArray(ops)||Object.entries(ops).some(([field,op])=>!def.metrics.some(m=>m.field===field)||!['sum','avg','min','max','count'].includes(op)))return send({error:'指标聚合方式无效'},400);
+      def.metrics=def.metrics.map(m=>Object.hasOwn(ops,m.field)?{...m,agg:ops[m.field]}:m);
+      return send({rows:await hiveBoardRows(conn,def,input.start,input.end,fetcher)});
     }
     return send({error:'未知操作'},400);
   }catch(e){return send({error:e.status?e.message:e instanceof SyntaxError?'配置或 JSON 格式无效':'无法读取 Hive，请核对服务器连接或缩短查询范围'},e.status||502);}

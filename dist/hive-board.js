@@ -49,7 +49,9 @@ function hiveDemoRows(def,period){
 const historyReads=new Map();
 function hiveSource(q,period=boardPeriod(q,revDay(reportToday(),-1))){
 
-  const spec=boardDatasets[q.dataset],key=JSON.stringify([companyId,q.dataset,spec.hive.revision,period.start,period.end]);
+  const spec=boardDatasets[q.dataset];
+  const ops=Object.fromEntries(spec.hive.metrics.flatMap((m,i)=>q.metricAgg?.[spec.measures[i]]?[[m.field,q.metricAgg[spec.measures[i]]]]:[]));
+  const key=JSON.stringify([companyId,q.dataset,spec.hive.revision,ops,period.start,period.end]);
   const historical=arguments.length>1;
   if(historical&&historyReads.has(key))return historyReads.get(key);
   if(historical||hiveResult?.key!==key){
@@ -63,7 +65,7 @@ function hiveSource(q,period=boardPeriod(q,revDay(reportToday(),-1))){
     });
     if(period.days>366){state.error='Hive 查询最多支持 366 天，请缩短日期范围。';state.loading=false;}
     else if(demoMode){state.records=normalize(hiveDemoRows(spec.hive,period));state.loading=false;}
-    else hiveRequest({action:'read',id:q.dataset,start:period.start,end:period.end}).then(data=>state.records=normalize(data.rows))
+    else hiveRequest({action:'read',id:q.dataset,ops,start:period.start,end:period.end}).then(data=>state.records=normalize(data.rows))
       .catch(e=>state.error=e.message).finally(()=>{
         state.loading=false;
         if((historical?historyReads.get(key)===state:hiveResult===state)&&view.nav==='数据看板'&&dataBoard.dataset===q.dataset)renderDataBoard();
@@ -72,22 +74,23 @@ function hiveSource(q,period=boardPeriod(q,revDay(reportToday(),-1))){
   }
   return hiveResult;
 }
-function hiveValues(spec,rows){
+function hiveValues(spec,rows,overrides={}){
   const out={};
   spec.hive.metrics.forEach((m,i)=>{
+    const agg=overrides?.[spec.measures[i]]||m.agg;
     let value=null,count=0;
     for(const row of rows){
       const [n,size]=row.parts[i];if(n==null||!size)continue;
-      value=value===null?n:m.agg==='min'?Math.min(value,n):m.agg==='max'?Math.max(value,n):value+n;
+      value=value===null?n:agg==='min'?Math.min(value,n):agg==='max'?Math.max(value,n):value+n;
       count+=size;
     }
-    out[spec.measures[i]]=m.agg==='avg'&&count?value/count:value;
+    out[spec.measures[i]]=agg==='count'?count:agg==='avg'&&count?value/count:value;
   });
   return out;
 }
 function hiveDetails(group,spec){
-  return '<div class="board-raw"><h3>按日和维度汇总的来源明细</h3>'+monitorTable([...spec.dims.map(k=>boardDims[k]),...spec.measures.map(k=>boardMeasures[k][0])],group.records.map(r=>{
-    const values=hiveValues(spec,[r]);return [...spec.dims.map(k=>r[k]),...spec.measures.map(k=>groupNumber(values[k]))];
+  return '<div class="board-raw"><h3>按日和维度汇总的来源明细</h3>'+monitorTable([...spec.dims.map(k=>boardDims[k]),...spec.measures.map(k=>metricPresentation(dataBoard,k,false)[0])],group.records.map(r=>{
+    const values=hiveValues(spec,[r],dataBoard.metricAgg);return [...spec.dims.map(k=>r[k]),...spec.measures.map(k=>groupNumber(values[k]))];
   }))+'</div>';
 }
 function openHiveDataset(existing=null){

@@ -1,7 +1,8 @@
 'use strict';
 
 const explorerTypes={auto:'自动',line:'折线图',area:'面积图',bar:'柱状图',horizontal:'条形图',table:'明细表',combo:'组合图',pivot:'透视表',heat:'热力图'};
-function boardSnapshot(q){return {dataset:'revenue',...analysisDefaults,...q,seriesStyle:Object.fromEntries(Object.entries(q.seriesStyle||{}).filter(([m])=>q.metrics.includes(m))),criteria:{...q.criteria},dimensions:[...q.dimensions],metrics:[...q.metrics],filters:[...q.filters]};}
+function selectedMetricOptions(options,metrics){return Object.fromEntries(Object.entries(options||{}).filter(([m])=>metrics.includes(m)));}
+function boardSnapshot(q){return {dataset:'revenue',...analysisDefaults,...q,metricAgg:selectedMetricOptions(q.metricAgg,q.metrics),metricCalc:selectedMetricOptions(q.metricCalc,q.metrics),seriesStyle:Object.fromEntries(Object.entries(q.seriesStyle||{}).filter(([m])=>q.metrics.includes(m))),criteria:{...q.criteria},dimensions:[...q.dimensions],metrics:[...q.metrics],filters:[...q.filters]};}
 Object.assign(dataBoard,analysisDefaults);
 const explorerDraft=boardSnapshot(dataBoard);
 let boardFromMockMonitor=false;
@@ -50,7 +51,7 @@ function editBoard(change){
   if(Object.keys(change).every(k=>JSON.stringify(change[k])===JSON.stringify(explorerDraft[k])))return;
   boardPast.push(boardSnapshot(explorerDraft));if(boardPast.length>40)boardPast.shift();boardFuture.length=0;
   Object.assign(explorerDraft,change);
-  if(change.metrics)explorerDraft.seriesStyle=Object.fromEntries(Object.entries(explorerDraft.seriesStyle||{}).filter(([m])=>change.metrics.includes(m)));
+  if(change.metrics)for(const field of ['metricAgg','metricCalc','seriesStyle'])explorerDraft[field]=selectedMetricOptions(explorerDraft[field],change.metrics);
   if(!explorerDraft.metrics.includes(explorerDraft.rankMetric))explorerDraft.rankMetric=explorerDraft.metrics[0]||'';
   refreshExplorer();
 }
@@ -86,12 +87,25 @@ function boardFields(group,keys){
     const dimension=Object.hasOwn(boardDims,k),name=boardFieldName(k);
     return '<div class="explore-field" data-search-name="'+esc(name.toLowerCase())+'"'+(name.toLowerCase().includes(explorerUi.search.trim().toLowerCase())?'':' hidden')+'>'+
       '<button type="button" draggable="true" data-board-field="'+k+'" title="拖入配置区，或点击用作'+(dimension?'维度':'指标')+'"><span aria-hidden="true">'+(dimension?'▦':'#')+'</span>'+esc(name)+'</button>'+
-      (dimension?'<button class="field-filter" data-add-filter="'+k+'" title="用作筛选" aria-label="按'+esc(name)+'筛选">＋</button>':'')+'</div>';
+      (dimension?'<button class="field-filter" data-add-filter="'+k+'" title="用作筛选" aria-label="按'+esc(name)+'筛选">筛选</button>':'')+'</div>';
   }).join('')+'</section>';
 }
 function boardChip(key,slot,index,role){
   const move=index>0?'<button data-board-earlier="'+slot+'" data-key="'+key+'" aria-label="前移'+esc(boardFieldName(key))+'" title="前移">‹</button>':'';
-  return '<span class="explore-chip '+slot+'">'+(role?'<b class="board-dimension-role">'+role+'</b>':'')+esc(boardFieldName(key))+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
+  const q=explorerDraft,spec=boardDatasets[q.dataset],isMetric=slot==='metric';
+  const official=spec.hive?.metrics[spec.measures.indexOf(key)];
+  const field=official?(spec.hive.labels?.[official.field]||official.field):boardFieldName(key);
+  const defaultName=official?'默认 · '+boardAggLabels[official.agg]:'默认口径';
+  const options=isMetric?{'':defaultName,...Object.fromEntries(metricOperations(q,key).map(op=>[op,boardAggLabels[op]]))}:boardGrains;
+  const value=isMetric?q.metricAgg?.[key]||'':q.grain;
+  const select=(attrs,items,selected)=>'<select class="board-field-calc" '+attrs+'>'+Object.entries(items).map(([k,v])=>'<option value="'+k+'" '+(k===selected?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select>';
+  let control='';
+  if(isMetric){
+    const calc=q.metricCalc?.[key]||'';
+    control='<details class="board-metric-menu" name="board-metric-settings"><summary aria-label="'+esc(field)+'计算设置">'+esc([options[value],boardCalcLabels[calc]].filter(Boolean).join(' · '))+'</summary><div>'+
+      '<label>聚合方式'+select('data-board-agg="'+esc(key)+'"',options,value)+'</label><label>结果计算'+select('data-board-calc="'+esc(key)+'"',{'':'原值',...boardCalcLabels},calc)+'</label></div></details>';
+  }else if(key==='date')control=select('id="board-grain" aria-label="统计日时间粒度"',options,value);
+  return '<span class="explore-chip '+slot+'">'+(role?'<b class="board-dimension-role">'+role+'</b>':'')+esc(field)+control+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
 }
 function boardFilterMenu(key,label,value,items){
   return '<details class="board-filter-menu" name="board-filters"><summary id="board-filter-'+key+'">'+esc(label)+(value?' · '+esc(value):'')+'</summary><div class="board-filter-options">'+items+'</div></details>';
@@ -130,10 +144,9 @@ function explorerMarkup(records,latest){
     const axis=slot==='axis',remaining=choices.filter(k=>!keys.includes(k));
     const chips=keys.map((key,i)=>boardChip(key,axis?'dimension':'metric',i,axis&&keys.length>1?(i===0?'主维度':'分组'):'')).join('');
     const label=axis?(keys.length?'添加分组维度':'选择横轴维度'):'添加指标';
-    const picker=remaining.length?'<select class="shelf-add" aria-label="'+label+'" title="'+label+'" data-board-slot="'+slot+'"><option value="">＋</option>'+
+    const picker=remaining.length?'<select class="shelf-add" aria-label="'+label+'" title="'+label+'" data-board-slot="'+slot+'"><option value="">'+label+'</option>'+
       remaining.map(k=>'<option value="'+esc(k)+'">'+esc(boardFieldName(k))+'</option>').join('')+'</select>':'';
-    const grain=axis&&keys.includes('date')?boardSelect('board-grain','粒度',{day:'按日',week:'按周',month:'按月'},q.grain):'';
-    return '<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+chips+picker+grain+'</div></div>';
+    return '<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+chips+picker+'</div></div>';
   };
   const ready=boardReady(q),spec=boardDatasets[q.dataset];
   const first=spec.hive?revDay(latest,-3650):records.reduce((d,r)=>r.date<d?r.date:d,latest);
@@ -204,7 +217,7 @@ function renderDataBoard(){
   boardTotal=totalsNeeded&&rows.length?periodGroups(records,allQuery,period)[0]||null:null;
   if(boardTotal&&q.share&&q.shareBase!=='visible'&&additiveMeasure(q,q.rankMetric)&&boardTotal.values[q.rankMetric])boardTotal.share=100;
   for(const kind of ['previous','yoy']){
-    if(!q[kind])continue;
+    if(!q[kind]&&!Object.values(q.metricCalc||{}).includes(kind))continue;
     const prior=comparisonRange(period,kind);
     const history=boardDatasets[q.dataset].hive?hiveSource(q,prior):sourceData;
     waiting=waiting||history.loading;error=error||history.error;
@@ -213,6 +226,8 @@ function renderDataBoard(){
       if(boardTotal)boardTotal[kind]=periodGroups(history.records,allQuery,prior)[0]?.values||{};
     }
   }
+  applyMetricCalculations(rows,q);
+  if(boardTotal)applyMetricCalculations([boardTotal],q);
   renderedBoardRows=prepareAnalysis(rows,q);
   const {library,config,query,scope}=explorerMarkup(records,endOfData);
   const toggle='<button type="button" class="studio-launch" data-board-config aria-controls="board-editor" aria-expanded="'+boardEditing+'">'+icon('sliders')+esc(explorerTypes[explorerDraft.display])+'　›</button>';
@@ -297,6 +312,14 @@ function editFilterValue(key,value){
 }
 document.addEventListener('change',e=>{
   const el=e.target,id=el.id;
+  if(el.dataset?.boardAgg||el.dataset?.boardCalc){
+    const agg=!!el.dataset.boardAgg,key=el.dataset.boardAgg||el.dataset.boardCalc,field=agg?'metricAgg':'metricCalc';
+    const options={...explorerDraft[field]};
+    if(el.value)options[key]=el.value;else delete options[key];
+    editBoard({[field]:options});
+    const next=document.querySelector('[data-board-'+(agg?'agg':'calc')+'="'+CSS.escape(key)+'"]');
+    if(next){next.closest('details').open=true;next.focus({preventScroll:true});}return;
+  }
   if(el.dataset?.filterMulti){
     const key=el.dataset.filterMulti,values=[...el.closest('details').querySelectorAll('input:checked')].map(input=>input.value);
     editFilterValue(key,values.length>1?values:values[0]||'');

@@ -1,7 +1,48 @@
 'use strict';
 
 // The first dimension is the horizontal axis. Subsequent dimensions split the series.
-const analysisDefaults={grain:'day',shareBase:'all',yoy:false,previous:false,share:false,others:false,running:false,average:false,labels:false,seriesStyle:{}};
+const analysisDefaults={grain:'day',metricAgg:{},metricCalc:{},shareBase:'all',yoy:false,previous:false,share:false,others:false,running:false,average:false,labels:false,seriesStyle:{}};
+const boardAggLabels={sum:'求和',avg:'平均值',min:'最小值',max:'最大值',count:'非空计数'};
+const boardGrains={day:'按日',week:'按周',month:'按月',quarter:'按季度',year:'按年'};
+function metricOperations(q,key){
+  if(boardDatasets[q.dataset]?.hive)return Object.keys(boardAggLabels);
+  if(['demandCount','samples','completeDays'].includes(key))return ['count'];
+  const rate=['ecpm','ctr','acp','spendDiff','cpaDiff'].includes(key);
+  return rate?['avg','min','max','count']:Object.keys(boardAggLabels);
+}
+const boardCalcLabels={previous:'环比变化率',yoy:'同比变化率'};
+function metricPresentation(q,key,calculated=true){
+  const calc=q.metricCalc?.[key];
+  if(calculated&&calc)return [metricPresentation(q,key,false)[0]+' · '+boardCalcLabels[calc],'%'];
+  const base=boardMeasures[key],op=q.metricAgg?.[key];
+  if(!op)return base;
+  const def=boardDatasets[q.dataset]?.hive,field=def?.metrics[boardDatasets[q.dataset].measures.indexOf(key)]?.field;
+  const name=field?(def.labels?.[field]||field):base[0].replace('日均','');
+  return [name+' · '+boardAggLabels[op],op==='count'?'条':base[1].replace('/日','')];
+}
+function applyMetricCalculations(rows,q){
+  const operations=Object.entries(q.metricCalc||{});
+  if(!operations.length)return;
+  for(const row of rows){
+    row.baseValues=row.values;row.values={...row.baseValues};
+    for(const [key,kind] of operations){
+      const a=row.baseValues[key],b=row[kind]?.[key];
+      row.values[key]=Number.isFinite(a)&&Number.isFinite(b)&&b!==0?(a-b)/Math.abs(b)*100:null;
+    }
+  }
+}
+function aggregateBoardRecords(records,valueOf,op){
+  let total=0,count=0,extreme=null;
+  for(const record of records){
+    const value=valueOf(record);
+    if(!Number.isFinite(value))continue;
+    total+=value;count++;
+    if(extreme===null||(op==='min'?value<extreme:value>extreme))extreme=value;
+  }
+  if(op==='count')return count;
+  if(!count)return null;
+  return op==='sum'?total:op==='avg'?total/count:extreme;
+}
 function rangeOf(start,end){return {start,end,days:1+Math.round((Date.parse(end)-Date.parse(start))/86400000)};}
 function monthOffset(date,months){
   const d=new Date(date+'T00:00:00Z'),day=d.getUTCDate();
@@ -10,11 +51,13 @@ function monthOffset(date,months){
   d.setUTCDate(Math.min(last,day));return d.toISOString().slice(0,10);
 }
 function grainStart(date,grain){
+  if(grain==='year')return date.slice(0,4)+'-01-01';
+  if(grain==='quarter')return date.slice(0,5)+String(Math.floor((Number(date.slice(5,7))-1)/3)*3+1).padStart(2,'0')+'-01';
   if(grain==='month')return date.slice(0,7)+'-01';
   if(grain==='week')return revDay(date,-((new Date(date+'T00:00:00Z').getUTCDay()+6)%7));
   return date;
 }
-function grainNext(date,grain){return grain==='month'?monthOffset(date,1):revDay(date,grain==='week'?7:1);}
+function grainNext(date,grain){const months={month:1,quarter:3,year:12}[grain];return months?monthOffset(date,months):revDay(date,grain==='week'?7:1);}
 function comparisonRange(period,kind){
   const {start,end,days}=period;
   const wholeMonths=start.endsWith('-01')&&revDay(end,1).endsWith('-01');
@@ -29,7 +72,7 @@ function periodGroups(records,q,period){
   if(q.dataset!=='revenue')return workspaceBoardGroups(records,q,period);
   const selected=records.filter(r=>boardAccept(q.adType,r.adType1||'未标注')&&boardAccept(q.scene,r.scene));
   const range=businessRange(selected,period.end,period.days);
-  return range.days?boardGroups(range,q.dimensions,q.metrics,q.tag):[];
+  return range.days?boardGroups(range,q.dimensions,q.metrics,q.tag,q.metricAgg):[];
 }
 function analysisGroups(records,q,period){
   if(!q.dimensions.includes('date')||!q.grain||q.grain==='day')return periodGroups(records,q,period);
@@ -51,6 +94,8 @@ function analysisGroups(records,q,period){
 }
 function additiveMeasure(q,key){
   const spec=boardDatasets[q.dataset];
+  if(q.metricCalc?.[key])return false;
+  if(q.metricAgg?.[key])return ['sum','count'].includes(q.metricAgg[key]);
   if(spec.hive)return spec.hive.metrics[spec.measures.indexOf(key)]?.agg==='sum';
   return q.dataset==='revenue'?['revenue','impressions','clicks'].includes(key):q.dataset==='demands'?key==='demandCount':key==='samples';
 }
@@ -60,7 +105,7 @@ function comparisonValues(rows,priorRows,q,period,prior,kind){
     const id=JSON.stringify(q.dimensions.map(k=>{
       if(k!=='date')return row.fields[k];
       const date=row.fields.date<period.start?period.start:row.fields.date;
-      const target=kind==='yoy'?monthOffset(date,-12):q.grain==='month'&&period.start.endsWith('-01')&&revDay(period.end,1).endsWith('-01')?
+      const target=kind==='yoy'?monthOffset(date,-12):['month','quarter','year'].includes(q.grain)&&period.start.endsWith('-01')&&revDay(period.end,1).endsWith('-01')?
         monthOffset(date,(Number(prior.start.slice(0,4))-Number(period.start.slice(0,4)))*12+Number(prior.start.slice(5,7))-Number(period.start.slice(5,7))):
         revDay(prior.start,rangeOf(period.start,date).days-1);
       if(target>prior.end||kind==='yoy'&&q.grain==='day'&&target.slice(5)!==date.slice(5))return null;
@@ -110,14 +155,14 @@ function analysisColumns(q,period){
   for(const kind of ['previous','yoy'])if(q[kind]){
     const p=comparisonRange(period,kind),label=kind==='previous'?'环比':'同比';
     for(const m of q.metrics){
-      const name=boardFieldName(m);
+      const name=metricPresentation(q,m,false)[0];
       cols.push({label:name+' · '+boardDateLabel(p.start,p.end),value:r=>groupNumber(r[kind]?.[m])},
         {label:name+' · '+label,value:r=>{
-          const prior=r[kind]?.[m],v=r.values[m];return Number.isFinite(v)&&Number.isFinite(prior)&&prior!==0?groupNumber((v-prior)/Math.abs(prior)*100,'%',true):'—';
+          const prior=r[kind]?.[m],v=(r.baseValues||r.values)[m];return Number.isFinite(v)&&Number.isFinite(prior)&&prior!==0?groupNumber((v-prior)/Math.abs(prior)*100,'%',true):'—';
         }});
     }
   }
-  const name=boardFieldName(q.rankMetric);
+  const name=metricPresentation(q,q.rankMetric)[0];
   if(q.share&&additiveMeasure(q,q.rankMetric))cols.push({label:name+(q.shareBase==='visible'?' · 展示项占比':' · 筛选后占比'),value:r=>groupNumber(r.share,'%')});
   if(q.dimensions.includes('date')){
     if(q.running&&additiveMeasure(q,q.rankMetric))cols.push({label:name+' · 累计',value:r=>groupNumber(r.running)});
@@ -138,7 +183,7 @@ function boardMatrix(rows,heat){
     for(const row of rows){const v=row.values[m];if(Number.isFinite(v)){min=Math.min(min,v);max=Math.max(max,v);}}
     scales.set(m,{min,max});
   }
-  const head=keys.flatMap(k=>q.metrics.map(m=>'<th>'+esc([groups.get(k),boardFieldName(m),boardMeasures[m][1]].filter(Boolean).join(' · '))+'</th>')).join('');
+  const head=keys.flatMap(k=>q.metrics.map(m=>'<th>'+esc([groups.get(k),...metricPresentation(q,m)].filter(Boolean).join(' · '))+'</th>')).join('');
   const body=[...matrix].map(([x,cells])=>'<tr><th>'+esc(x)+'</th>'+keys.flatMap(k=>q.metrics.map(m=>{
     const cell=cells.get(k),v=cell?.row.values[m];if(v==null)return '<td>—</td>';
     const {min,max}=scales.get(m),alpha=.08+.42*(max===min?0.5:(v-min)/(max-min));

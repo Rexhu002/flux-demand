@@ -42,3 +42,21 @@ test('rolling windows use chronological observations within each series before r
   const result=c.prepareAnalysis(rows,q);assert.equal(result[0].average,5);assert.equal(result[0].running,36);
   assert.equal(result.at(-1).average,null);
 });
+
+test('field aggregation preserves weighted Hive means and source counts across calendar quarters',()=>{
+  const c=engine(),q={dataset:'sales',dimensions:['date'],metrics:['count'],filters:[],criteria:{},grain:'quarter',metricAgg:{count:'avg'}};
+  const period=c.rangeOf('2025-12-31','2026-04-01');
+  const facts=[['2025-12-31',9,1],['2026-01-01',10,2],['2026-03-31',80,8],['2026-04-01',null,0]].map(([date,n,size])=>({date,parts:[[n,size]]}));
+  const values=query=>Array.from(c.analysisGroups(facts,query,period),r=>[r.fields.date,r.values.count]);
+  assert.deepEqual(values(q),[['2025-10-01',9],['2026-01-01',9],['2026-04-01',null]]);
+  assert.deepEqual(values({...q,grain:'year',metricAgg:{count:'count'}}),[['2025-01-01',1],['2026-01-01',10]]);
+  assert.equal(c.grainNext('2025-10-01','quarter'),'2026-01-01');
+  assert.equal(c.grainNext('2024-01-01','year'),'2025-01-01');
+});
+test('per-metric changes follow aggregation and leave other metrics in original units',()=>{
+  const c=engine(),rows=[{values:{a:120,b:30,c:10},previous:{a:100},yoy:{b:0}}];
+  c.applyMetricCalculations(rows,{metricCalc:{a:'previous',b:'yoy'}});
+  assert.equal(rows[0].values.a,20);assert.equal(rows[0].values.b,null);assert.equal(rows[0].values.c,10);
+  assert.equal(rows[0].baseValues.a,120);
+  assert.equal(c.aggregateBoardRecords([null,0,6],v=>v,'avg'),3);
+});

@@ -764,7 +764,9 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .combo-series{flex-wrap:wrap}.combo-series strong{width:100%;font-size:13px}
 .studio-shelves .explore-shelf{grid-template-columns:64px minmax(0,1fr)}
 .studio-shelves .explore-filter-list{align-items:center}
-.studio-shelves .shelf-add{width:39px}
+.studio-shelves .shelf-add{width:auto;max-width:100%}
+.studio-shelves .board-field-calc{font:inherit;color:inherit;max-width:100%;border:1px solid var(--edge);border-radius:4px;background-color:var(--surface,#fff)}
+.studio-shelves .explore-chip{max-width:100%;flex-wrap:wrap}
 .studio-shelves .board-query{flex-wrap:wrap;font-size:13px}
 .studio-shelves .board-query button:disabled{opacity:.48}
 #dataset-space .studio-shelves .board-scope{align-items:center}
@@ -802,3 +804,9 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #dataset-space .studio-grid .explore-builder{padding-bottom:0}
 
 .board-dimension-role{font-size:.8125rem;font-weight:500;border-inline-end:1px solid currentColor;padding-inline-end:.35rem}
+
+.board-metric-menu{position:relative}
+.board-metric-menu summary{cursor:pointer}
+.board-metric-menu>div{position:absolute;z-index:8;inset-block-start:100%;inset-inline-start:0;display:grid;gap:8px;padding:10px;width:max-content;max-width:85vw;background:var(--surface,#fff);border:1px solid var(--edge);border-radius:6px;box-shadow:0 4px 12px #0002}
+.board-metric-menu label{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px}
+@media(max-width:760px){.board-metric-menu>div{position:static;box-shadow:none}.studio-shelves .explore-chip:has(.board-metric-menu[open]){flex-basis:100%}}
