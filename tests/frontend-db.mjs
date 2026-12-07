@@ -390,6 +390,9 @@ await vm.runInContext(`(async()=>{
   assert.equal(daily[0].values.clicks,0);assert.equal(daily[1].values.clicks,null);
   assert.ok(boardDetail(grouped[0]).includes('2026-11-19'));
   const byTag=boardGroups(boardRange,['adType','scene','tag'],['acp','ctr'],'餐饮')[0];
+  Object.assign(explorerDraft,{adType:'详情页',scene:'周边推荐卡',filters:['adType','scene']});
+  clearBoardField('adType','filter');assert.equal(explorerDraft.scene,'周边推荐卡');
+  Object.assign(explorerDraft,{adType:'',scene:'',filters:['adType']});
   assert.equal(byTag.values.acp,2.4);assert.equal(byTag.values.ctr,null);
   Object.assign(explorerDraft,{days:'7',end:'2026-11-20'});runBoardQuery();
   view.nav='数据看板';render();
@@ -463,9 +466,16 @@ await vm.runInContext(`(async()=>{
   assert.equal(renderedBoardRows[0].values.demandCount,demandSource.filter(r=>r.date===match.date&&r.state===match.state).length);
   assert.ok(boardDetail(renderedBoardRows[0]).includes(match.title));
   const demandView=await persistBoardView('','需求状态分布');
-  selectBoardDataset('experiments');assert.deepEqual(explorerDraft.filters,[]);
+  selectBoardDataset('experiments');assert.deepEqual(explorerDraft.filters,['experimentState']);assert.equal(explorerDraft.criteria.experimentState,'实验中');
   assert.equal(canPlaceBoardField('spendDiff','metric'),true);
   assert.equal(canPlaceBoardField('state','dimension'),false);
+  editBoard({metrics:['cpaDiff'],rankMetric:'cpaDiff',dimensions:['date']});
+  assert.equal(boardSaveLabel('new'),'查询并保存配置');
+  const draftBeforeSwitch=boardSnapshot(explorerDraft),resultBeforeSwitch=boardSnapshot(dataBoard);
+  selectBoardDataset('demands');selectBoardDataset('experiments');
+  assert.deepEqual(boardSnapshot(explorerDraft),draftBeforeSwitch);
+  assert.deepEqual(boardSnapshot(dataBoard),resultBeforeSwitch);
+  boardHistory(true);assert.deepEqual(explorerDraft.metrics,resultBeforeSwitch.metrics);
   const observations=boardDatasetRecords('experiments',demos,reportToday());
   assert.ok(observations.length>1);
   assert.deepEqual(dataBoard.metrics,['controlCost','treatmentCost','spendDiff','completeDays']);
@@ -493,6 +503,17 @@ const databaseFetch=ctx.fetch;
 ctx.fetch=(path,options)=>path.startsWith('/api/demo/')?demoApi(new URL(path,'http://test'),'GET'):databaseFetch(path,options);
 await vm.runInContext(`(async()=>{
   const state=await loadHiveDemo(),records=state.records.demands,date=hiveFixture.asOf;
+  {
+    const q={dataset:'experiments',...experimentBoardPreset()},period={start:revDay(date,-6),end:date};
+    const source=boardDatasetRecords('experiments',records,date);
+    const result=workspaceBoardGroups(source,q,period);
+    assert.ok(result.length);assert.ok(result.every(g=>g.records.every(r=>r.experimentState==='实验中')));
+    const pending=boardPendingExperiments(records,result,q,period);
+    assert.ok(pending.some(r=>r.title==='搜索结果页广告重排'));assert.ok(pending.every(r=>r.state==='实验中'));
+    q.criteria={experimentState:'已结束'};
+    assert.ok(workspaceBoardGroups(source,q,period).some(g=>g.fields.title==='首刷广告保护'));
+  }
+
   rows=records;view.nav='首页';glanceScope='实验中';render();
   const meetingContext=getStandupContext();
   const meeting=standupDraft(meetingContext);

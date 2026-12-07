@@ -639,3 +639,10 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .board-rename{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;border-radius:5px;color:var(--subtle)}
 .board-rename:hover,.board-rename:focus-visible{background:#e9eee5;color:var(--forest)}
 .board-rename svg{width:15px;height:15px}
+
+.board-single{display:grid;gap:4px;padding:14px 0}
+.board-single strong{font-size:2rem;font-variant-numeric:tabular-nums}
+.board-single span,.board-missing summary{color:var(--subtle)}
+.board-missing{padding:10px 16px}
+.board-missing summary{cursor:pointer}
+.board-missing .scene-link{display:block;margin-top:8px}

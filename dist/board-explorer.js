@@ -19,11 +19,16 @@ function boardHistory(undo){
   to.push(boardSnapshot(explorerDraft));Object.assign(explorerDraft,from.pop());
   explorerUi.message='';refreshExplorer();
 }
+function boardSaveLabel(mode){
+  if(mode==='update')return boardChanged()?'查询并更新当前配置':'更新当前配置';
+  return boardChanged()?(openedBoardView?'查询并另存为':'查询并保存配置'):(openedBoardView?'另存为':'保存配置');
+}
 function refreshExplorer(){
   const scroll=document.querySelector('.board-shortcuts')?.scrollLeft||0;
   if(explorerUi.auto && runBoardQuery()){renderDataBoard();return;}
   const pending=document.querySelector('.board-pending');
   if(pending)pending.hidden=!boardChanged();
+  for(const button of document.querySelectorAll('[data-save-board]'))button.textContent=boardSaveLabel(button.dataset.saveBoard);
   const latest=revDay(reportToday(),-1),parts=explorerMarkup(boardSource().records,latest);
   for(const [selector,markup] of [['.saved-board-bar',savedBoardChoices()],['.explore-library',parts.library],['.explore-config',parts.config],['.explore-builder',parts.query]]){
     const node=document.querySelector(selector);if(node)node.outerHTML=markup;
@@ -71,7 +76,6 @@ function clearBoardField(k,slot){
   const change={filters:explorerDraft.filters.filter(f=>f!==k)};
   if(explorerDraft.dataset==='revenue')change[k]='';
   else change.criteria={...explorerDraft.criteria,[k]:''};
-  if(k==='adType')change.scene='';
   editBoard(change);
 }
 function boardFields(group,keys){
@@ -91,7 +95,14 @@ function boardFilterMenu(key,label,value,items){
 }
 function boardFilterValues(records,q){
   const options=items=>Object.fromEntries([...new Set(items)].sort().map(x=>[x,x]));
-  if(q.dataset&&q.dataset!=='revenue')return Object.fromEntries(boardDatasets[q.dataset].dims.filter(k=>k!=='date').map(k=>[k,options(records.map(r=>r[k]))]));
+  if(q.dataset&&q.dataset!=='revenue'){
+    const values=Object.fromEntries(boardDatasets[q.dataset].dims.filter(k=>k!=='date').map(k=>[k,options(records.map(r=>r[k]))]));
+    if(q.dataset==='experiments'){
+      values.experimentState=options(['实验中','已结束']);
+      for(const row of trackedExperiments())values.demand['AD-'+row.id]='AD-'+row.id+' · '+row.title;
+    }
+    return values;
+  }
   const typeRows=records.filter(r=>!q.adType||(r.adType1||'未标注')===q.adType);
   const scoped=typeRows.filter(r=>!q.scene||r.scene===q.scene);
   return {adType:options(records.map(r=>r.adType1||'未标注')),scene:options(typeRows.map(r=>r.scene)),tag:options(scoped.flatMap(r=>(r.customers||[]).map(c=>c.tag)))};
@@ -142,7 +153,7 @@ function renderDataBoard(){
   destroyBoardChart();
   const endOfData=revDay(reportToday(),-1),sourceData=boardSource(),{records}=sourceData,q=dataBoard;
   const period=boardPeriod(q,endOfData);
-  let rows,coverage;
+  let rows,coverage,pending='';
   if(q.dataset==='revenue'){
     const selected=records.filter(r=>(!q.adType||(r.adType1||'未标注')===q.adType)&&(!q.scene||r.scene===q.scene));
     const current=businessRange(selected,period.end,period.days);
@@ -150,7 +161,13 @@ function renderDataBoard(){
     coverage=revenueSourceLabel(sourceData)+' · '+boardDateLabel(current.start,current.end)+' · 有记录 '+current.days+' / '+period.days+' 天';
   }else{
     rows=workspaceBoardGroups(records,q,period);
+    if(q.dataset==='experiments'){
+      const missing=boardPendingExperiments(trackedExperiments(),rows,q,period);
+      if(missing.length)pending='<details class="board-missing pool"><summary>待出数 '+missing.length+' 项 · 所选期间无完整分组数据</summary>'+
+        missing.map(item=>'<button type="button" class="scene-link" data-id="'+esc(item.id)+'">AD-'+esc(item.id)+' · '+esc(item.title)+'</button>').join('')+'</details>';
+    }
     coverage=boardDatasets[q.dataset].name+' · '+boardDateLabel(period.start,period.end);
+    if(q.dataset==='experiments')coverage+=' · 实验状态：'+(q.filters.includes('experimentState')&&q.criteria.experimentState||'全部');
   }
   if(q.sort==='desc'||q.limit!=='0'){
     rows.sort((a,b)=>(b.values[q.rankMetric]??-Infinity)-(a.values[q.rankMetric]??-Infinity)||a.label.localeCompare(b.label,'zh-CN'));
@@ -163,15 +180,16 @@ function renderDataBoard(){
   const result=sourceData.loading?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':sourceData.error?
     '<p class="pool as-empty" role="alert">'+esc(sourceData.error)+' <button type="button" class="outline" data-hive-retry>重试</button></p>':boardMarkup(renderedBoardRows,coverage);
   const selector=boardSelect('board-dataset','数据集',Object.fromEntries(Object.entries(boardDatasets).map(([k,v])=>[k,v.name])),q.dataset);
-  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="board-source-select">'+selector+hiveAction+'</div>'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?'<button type="button" class="outline" data-save-board="update">更新当前配置</button><button type="button" class="outline" data-save-board="new">另存为</button>':'<button type="button" class="outline" data-save-board="new">保存配置</button>')+toggle+focus+'</div></div>'+
+  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="board-source-select">'+selector+hiveAction+'</div>'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?'<button type="button" class="outline" data-save-board="update">'+boardSaveLabel('update')+'</button><button type="button" class="outline" data-save-board="new">'+boardSaveLabel('new')+'</button>':'<button type="button" class="outline" data-save-board="new">'+boardSaveLabel('new')+'</button>')+toggle+focus+'</div></div>'+
     '<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'" data-panel="'+boardPanel+'">'+
-    '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+result+'</div></div>';
+    '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+pending+result+'</div></div>';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-monitor-board]');
   if(!button)return;
+  rememberBoardSession('revenue');
   boardFromMockMonitor=button.hasAttribute('data-monitor-mock');
   openedBoardView='';
   const metric=revenueView.metric;
@@ -188,14 +206,31 @@ document.addEventListener('input',e=>{
   document.querySelectorAll('.explore-field').forEach(row=>{row.hidden=!row.dataset.searchName.includes(explorerUi.search.trim().toLowerCase());});
 });
 function experimentBoardPreset(){
-  return {dimensions:['demand','stage','pair','placement'],metrics:['controlCost','treatmentCost','spendDiff','completeDays'],display:'table',rankMetric:'spendDiff'};
+  return {filters:['experimentState'],criteria:{experimentState:defaultExperimentScope},dimensions:['demand','stage','pair','placement'],metrics:['controlCost','treatmentCost','spendDiff','completeDays'],display:'table',rankMetric:'spendDiff'};
 }
 document.addEventListener('click',event=>{
   if(!event.target.closest('[data-expand-sid]'))return;
-  editBoard(experimentBoardPreset());runBoardQuery();renderDataBoard();
+  if(boardChanged()){toast('请先查询当前更改，再展开实验分组');return;}
+  const dimensions=[...new Set([...dataBoard.dimensions,...experimentBoardPreset().dimensions])];
+  editBoard({dimensions});runBoardQuery();renderDataBoard();
 });
+const boardSessions=new Map();
+function rememberBoardSession(nextDataset){
+  if(nextDataset===dataBoard.dataset)return;
+  boardSessions.set(dataBoard.dataset,{applied:boardSnapshot(dataBoard),draft:boardSnapshot(explorerDraft),
+    past:[...boardPast],future:[...boardFuture],search:explorerUi.search,viewId:openedBoardView,mock:boardFromMockMonitor});
+}
 function selectBoardDataset(dataset,refresh=false){
   if(!Object.hasOwn(boardDatasets,dataset)||dataset===dataBoard.dataset&&!refresh)return;
+  rememberBoardSession(dataset);
+  if(refresh)boardSessions.delete(dataset);
+  const saved=boardSessions.get(dataset);
+  if(saved){
+    Object.assign(dataBoard,saved.applied);Object.assign(explorerDraft,saved.draft);
+    boardPast.splice(0,boardPast.length,...saved.past);boardFuture.splice(0,boardFuture.length,...saved.future);
+    openedBoardView=saved.viewId;boardFromMockMonitor=saved.mock;explorerUi.search=saved.search;explorerUi.message='';
+    renderDataBoard();return;
+  }
   const metric=boardDatasets[dataset].metric;
   Object.assign(explorerDraft,{dataset,criteria:{},dimensions:['date'],metrics:[metric],rankMetric:metric,filters:dataset==='revenue'?['adType']:[],
     adType:'',scene:'',tag:'',sort:'default',limit:'0',selected:null,display:'auto'},dataset==='experiments'?experimentBoardPreset():{});
@@ -250,9 +285,11 @@ document.addEventListener('click',e=>{
       const change={[key]:d.value},records=boardSource().records;
       let options=boardFilterValues(records,{...explorerDraft,...change});
       if(key==='adType'&&explorerDraft.scene&&!Object.hasOwn(options.scene,explorerDraft.scene)){
-        change.scene='';options=boardFilterValues(records,{...explorerDraft,...change});
+        change.scene='';explorerUi.message='已清除不适用的广告场景：'+explorerDraft.scene;options=boardFilterValues(records,{...explorerDraft,...change});
       }
-      if(key!=='tag'&&explorerDraft.tag&&!Object.hasOwn(options.tag,explorerDraft.tag))change.tag='';
+      if(key!=='tag'&&explorerDraft.tag&&!Object.hasOwn(options.tag,explorerDraft.tag)){
+        change.tag='';explorerUi.message+=(explorerUi.message?'；':'')+'已清除不适用的客户 showtag：'+explorerDraft.tag;
+      }
       editBoard(change);
     }
     document.querySelector('#board-filter-'+key)?.focus({preventScroll:true});
@@ -260,7 +297,10 @@ document.addEventListener('click',e=>{
     const list=d.boardEarlier==='metric'?'metrics':'dimensions',keys=[...explorerDraft[list]],i=keys.indexOf(d.key);
     if(i>0){[keys[i-1],keys[i]]=[keys[i],keys[i-1]];editBoard({[list]:keys});}
   }else if(d.boardHistory)boardHistory(d.boardHistory==='undo');
-  else if(d.boardField)placeBoardField(d.boardField,Object.hasOwn(boardDims,d.boardField)?'dimension':'metric');
+  else if(d.boardField){
+    placeBoardField(d.boardField,Object.hasOwn(boardDims,d.boardField)?'dimension':'metric');
+    document.querySelector('[data-board-field="'+CSS.escape(d.boardField)+'"]')?.focus({preventScroll:true});
+  }
   else if(d.addFilter)placeBoardField(d.addFilter,'filter');
   else if(d.clearBoard){
     clearBoardField(d.key,d.clearBoard);
@@ -323,7 +363,7 @@ function openBoardSave(update,renameOnly=false){
     '<label class="field">新看板名称<input name="name" required maxlength="60" placeholder="例如：近 14 天分场景收入"></label>';
   openDialog(dhead(title)+'<form id="board-save-form" data-mode="'+(renameOnly?'rename':'save')+'" data-update-id="'+esc(update?current.id:'')+'"><div class="dbody">'+nameField+
     (renameOnly?'':'<p>数据来源：'+esc(boardDatasets[explorerDraft.dataset].name+(explorerDraft.dataset==='revenue'?' · '+revenueSourceLabel(boardSource()):''))+'。维度、指标、筛选和图表设置一起保存。相对日期随数据日期滚动。</p>')+'<p role="alert" class="library-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button>'+
-    '<button class="primary" type="submit">'+(renameOnly?'保存名称':update?'确认更新':'保存新看板')+'</button></div></form>');
+    '<button class="primary" type="submit">'+(renameOnly?'保存名称':boardChanged()?boardSaveLabel(update?'update':'new'):update?'确认更新':'保存新看板')+'</button></div></form>');
   const input=dialog.querySelector('[name="name"]');input.focus();if(renameOnly)input.select();
 }
 async function persistBoardView(targetId,newName,renameOnly=false){
@@ -376,6 +416,7 @@ function activateSavedBoard(id){
         criteria:Object.fromEntries(Object.entries(query.criteria||{}).filter(([k])=>filters.includes(k))),rankMetric:metrics.includes(query.rankMetric)?query.rankMetric:metrics[0]||spec.metric};
     }
   }
+  rememberBoardSession(query.dataset||'revenue');
   boardFromMockMonitor=saved.source==='monitorSample';
   openedBoardView=saved.id;
   boardPast.length=0;boardFuture.length=0;explorerUi.search='';explorerUi.message='';

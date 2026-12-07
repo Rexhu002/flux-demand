@@ -225,7 +225,7 @@ function identity(collection,row){
       const q=row.query,dataset=q?.dataset===undefined?'revenue':q.dataset;
       const isHive=typeof dataset==='string'&&/^hive-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(dataset);
       if(!isHive&&!['revenue','demands','experiments'].includes(dataset))invalid('未知的看板数据集');
-      const dims=isHive?['date',...Array.from({length:10},(_,i)=>dataset+'_d'+i)]:{revenue:['date','adType','scene','tag'],demands:['date','state','priority','category','demand'],experiments:['date','demand','stage','pair','placement']}[dataset];
+      const dims=isHive?['date',...Array.from({length:10},(_,i)=>dataset+'_d'+i)]:{revenue:['date','adType','scene','tag'],demands:['date','state','priority','category','demand'],experiments:['date','demand','stage','pair','placement','experimentState']}[dataset];
       const metrics=isHive?Array.from({length:12},(_,i)=>dataset+'_m'+i):{revenue:['revenue','impressions','clicks','ecpm','ctr','acp'],demands:['demandCount'],experiments:['controlCost','treatmentCost','completeDays','samples','demandCount','spendDiff','cpaDiff']}[dataset];
       if(isHive&&q){
         for(const [keys,list,prefix] of [[[...(Array.isArray(q.dimensions)?q.dimensions:[]),...(Array.isArray(q.filters)?q.filters:[])],dims,'df_'],[Array.isArray(q.metrics)?q.metrics:[],metrics,'mf_']]){

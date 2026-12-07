@@ -9,9 +9,9 @@ const boardMeasures={
 const boardDatasets={
   revenue:{name:'经营日报',dims:Object.keys(boardDims),measures:Object.keys(boardMeasures),metric:'revenue'},
   demands:{name:'需求登记明细',dims:['date','state','priority','category','demand'],measures:['demandCount'],metric:'demandCount'},
-  experiments:{name:'实验分组日报',dims:['date','demand','stage','pair','placement'],measures:['controlCost','treatmentCost','spendDiff','completeDays','cpaDiff','samples','demandCount'],metric:'spendDiff'}
+  experiments:{name:'实验分组日报',dims:['date','demand','stage','pair','placement','experimentState'],measures:['controlCost','treatmentCost','spendDiff','completeDays','cpaDiff','samples','demandCount'],metric:'spendDiff'}
 };
-Object.assign(boardDims,{state:'当前状态',priority:'优先级',category:'策略方向',demand:'需求编号',stage:'实验段',pair:'对照 / 实验 SID',placement:'流量版位'});
+Object.assign(boardDims,{state:'当前状态',priority:'优先级',category:'策略方向',demand:'需求编号',stage:'实验段',pair:'对照 / 实验 SID',experimentState:'实验状态',placement:'流量版位'});
 Object.assign(boardMeasures,{demandCount:['需求数','个'],samples:['分组观测数','条'],controlCost:['对照组日均消耗','元'],treatmentCost:['实验组日均消耗','元'],completeDays:['完整观测日','天'],spendDiff:['等流量消耗变化','%'],cpaDiff:['CPA 相对变化','%']});
 const boardDatasetCache=new Map();
 function boardDatasetRecords(dataset,demands,through){
@@ -29,7 +29,7 @@ function boardDatasetRecords(dataset,demands,through){
       for(const stage of allSegments(row))for(const group of scopedMetricGroups(stage)){
         for(const day of groupDays(stage,group,{start:stage.start||'',through})){
           const {metrics}=periodMetrics(group,[day]);
-          records.push({date:day.date,demand,title,stage:'第 '+stage.number+' 段',pair:group.controlSid+' / '+group.sid,
+          records.push({date:day.date,demand,title,experimentState:row.state,stage:'第 '+stage.number+' 段',pair:group.controlSid+' / '+group.sid,
             group,day,placement:group.placement||'未标注',spendDiff:metrics.cost.change,cpaDiff:metrics.cpa.change});
         }
       }
@@ -37,6 +37,23 @@ function boardDatasetRecords(dataset,demands,through){
   }
   boardDatasetCache.set(dataset,{demands,through,records});
   return records;
+}
+function boardPendingExperiments(demands,groups,q,period){
+  const withData=new Set(groups.flatMap(g=>g.records.map(r=>r.demand)));
+  const filter=k=>q.filters.includes(k)?q.criteria?.[k]:'';
+  return demands.filter(row=>{
+    const demand='AD-'+row.id;
+    if(row.archived||!hasLinkedExperiment(row)||withData.has(demand)||
+      filter('demand')&&filter('demand')!==demand||filter('experimentState')&&row.state!==filter('experimentState'))return false;
+    return allSegments(row).some(stage=>{
+      const start=[stage.start,stage.launchDate,stage.expStart].filter(Boolean).sort().at(-1);
+      const end=[stage.closed,stage.expEnd].filter(Boolean).sort()[0];
+      if(start&&start>period.end||end&&end<period.start||filter('stage')&&filter('stage')!=='第 '+stage.number+' 段')return false;
+      const place=filter('placement'),pair=filter('pair'),arms=knownArms(stage);
+      const knownPlace=!place||trackPlacements(stage).includes(place)||(stage.metricGroups||[]).some(g=>g.placement===place);
+      return knownPlace&&(!pair||arms.some(a=>a.role==='control'&&arms.some(b=>b.role==='treatment'&&a.sid+' / '+b.sid===pair)));
+    });
+  });
 }
 function workspaceBoardGroups(records,q,period){
   const groups=new Map();
@@ -145,10 +162,13 @@ function boardMarkup(rows,coverageLabel){
   const heading=dimensions.map(k=>boardDims[k]).join(' × ')+' · '+metrics.map(k=>boardMeasures[k][0]).join('、');
   const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>boardMeasures[k].filter(Boolean).join(' · ')),dataBoard.dataset==='revenue'?'记录覆盖':'来源记录数'];
   const table='<div class="monitor-scroll dataset-table"><table><thead><tr>'+headers.map(name=>'<th scope="col">'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+tableRows+'</tbody></table></div>';
+  const single=dataBoard.display==='auto'&&rows.length===1&&metrics.length===1;
+  const value=single?'<div class="board-single"><strong>'+esc(groupNumber(rows[0].values[metrics[0]],boardMeasures[metrics[0]][1]))+'</strong><span>'+
+    esc(rows[0].label)+' · '+(dataBoard.dataset==='revenue'?'记录覆盖 '+rows[0].records.length+'/'+rows[0].expected:'来源记录 '+rows[0].records.length+' 条')+'</span></div>':'';
   const unavailable=customer&&metrics.some(k=>['ecpm','impressions','ctr'].includes(k));
   const caption=[coverageLabel,boardDatasets[dataBoard.dataset].hive?'按已配置的字段聚合':dataBoard.dataset==='experiments'?'每条为一个实验段、SID 配对和版位的完整日观测。同一 SID 配对和版位按完整日汇总；不同实验分组分别计算':dataBoard.dataset==='demands'?'按登记日统计，状态为当前状态':customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
   return '<section class="pool monitor-panel dataset-panel"><h2>'+esc(heading)+'</h2><small class="board-pending" '+(boardChanged()?'':'hidden')+'>有未执行的更改 · 当前图表为上次查询结果</small><p>'+esc(caption)+'</p>'+(rows.some(g=>g.mixed)?'<p>当前粒度包含多个实验分组。<button type="button" class="scene-link" data-expand-sid>按 SID 和版位展开</button></p>':'')+
-    (rows.length?(dataBoard.display==='table'?'':'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="所选日期范围的指标，详细数值见下表"></canvas></div><div id="board-series"></div>')+
+    (rows.length?(single?value:dataBoard.display==='table'?'':'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="所选日期范围的指标，详细数值见下表"></canvas></div><div id="board-series"></div>')+
       '<h3 id="board-detail-heading" tabindex="-1">指标明细</h3><p>点击第一列查看原始记录。缺记录、缺指标或分母为零时显示 —。</p>'+table:'<p class="rev-empty">所选范围没有记录。</p>')+'</section>';
 }
 
