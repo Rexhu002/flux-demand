@@ -6,7 +6,7 @@ COPY server ./server
 COPY drizzle ./drizzle
 COPY scripts ./scripts
 COPY tests ./tests
-COPY BASELINE README.md Dockerfile compose.yaml ./
+COPY .dockerignore BASELINE README.md Dockerfile compose.yaml ./
 RUN node scripts/package.mjs
 RUN chmod -R a+rX /app && mkdir -p /app/data && chown node:node /app/data
 USER node

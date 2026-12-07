@@ -22,6 +22,21 @@ DATA_DIR=./data HOST=127.0.0.1 PORT=8080 node server/local.mjs
 
 直接运行时本地管理员密码文件位于 DATA_DIR/owner-password。该方式将 SQLite 文件保存到 `DATA_DIR/flowdesk.sqlite`。部署后首次启动自动应用 `drizzle/` 里的版本化 SQL。公司部署的业务数据保存在公司服务器，页面和接口均由同一服务提供。
 
+## 部署包和公司扩展
+
+部署包、Docker 构建上下文和 Sites 静态资源共用根目录的 `.dockerignore` 文件清单。新增公共文件时，按已有格式添加一行精确路径。公司 SSO 映射、Hive SQL、凭据及公司专用说明应保存在公司管理的独立目录或仓库。清单只检查路径；写入已列名公共文件的公司代码仍会随文件发布。
+
+自托管更新请在新的版本目录解压，沿用独立的 DATA_DIR。在切换服务前运行 `node scripts/package.mjs` 生成本版本的下载包。原地更新时也需重新打包，因为本地服务会复用 outputs 里的归档。
+
+GitHub 的 Deployment compatibility 工作流在 main 推送和拉取请求上运行。使用 Node.js 24，在具有完整 Git 历史的源码检出中执行：
+
+```sh
+node --test tests/*.test.mjs
+node .github/upgrade-check.mjs
+```
+
+升级演练从 `.github/upgrade-from` 指定的已发布提交生成临时模拟库，再用候选部署包读取和重启，核对成员权限、重复导入的收入、历史 SID 和周报。维护者在确认下一稳定基准后更新该文件。公司升级前仍应使用数据库备份副本验证私有接入和真实业务口径。
+
 ## 普通成员
 
 管理员在「公司与 Agent → 成员与权限」为账号选择「普通成员」。在本公司需求里选为负责人或参与研发后，该账号即可只读查看项目排期与当前实验段进度。项目按登录账号精确匹配，取消分配后下一次读取即生效。私密需求沿用原有可见范围。普通成员在同一公司单独授权，可通过编辑已有授权切换角色。

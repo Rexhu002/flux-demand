@@ -1,9 +1,10 @@
 import './package.mjs';
+import {releaseFiles} from './release-files.mjs';
 import {upstreamBaseline} from './baseline.mjs';
-import {readFileSync,writeFileSync,readdirSync,mkdirSync,copyFileSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,copyFileSync} from 'node:fs';
 const assets={};
-for(const name of readdirSync('dist').filter(name=>/^[a-z0-9-]+\.(html|js|css|md)$/.test(name))){
-  assets['/'+name]=readFileSync('dist/'+name,'utf8');
+for(const file of releaseFiles().filter(file=>file.startsWith('dist/'))){
+  assets[file.slice(4)]=readFileSync(file,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
 const modules=['dist/access-policy.js','server/identity.mjs','server/assistant-ai.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','server/member-access.mjs'];

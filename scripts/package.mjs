@@ -1,14 +1,16 @@
 import {execFileSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {mkdirSync,mkdtempSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {upstreamBaseline} from './baseline.mjs';
-const rootUrl=new URL('../',import.meta.url),root=fileURLToPath(rootUrl);
-mkdirSync(root+'outputs',{recursive:true});
-const files=readdirSync(root+'dist',{withFileTypes:true}).filter(entry=>entry.isFile() && /\.(js|html|css|md)$/.test(entry.name)).map(entry=>'dist/'+entry.name);
-const temp=mkdtempSync(join(tmpdir(),'flowdesk-package-'));
+import {releaseFiles,releaseRoot} from './release-files.mjs';
+
+const files=releaseFiles().filter(file=>file!=='BASELINE');
+const output=join(releaseRoot,'outputs');
+mkdirSync(output,{recursive:true});
+const temp=mkdtempSync(join(output,'.package-'));
 try{
-  writeFileSync(join(temp,'BASELINE'),(upstreamBaseline(rootUrl)??'unknown')+'\n');
-  execFileSync('tar',['-czf','outputs/flowdesk.tar.gz','Dockerfile','compose.yaml','README.md','server','drizzle','scripts','tests',...files,'-C',temp,'BASELINE'],{cwd:root,stdio:'inherit'});
+  writeFileSync(join(temp,'BASELINE'),(upstreamBaseline(new URL('../',import.meta.url))??'unknown')+'\n');
+  const archive=join(temp,'flowdesk.tar.gz');
+  execFileSync('tar',['--no-recursion','-czf',archive,...files,'-C',temp,'BASELINE'],{cwd:releaseRoot,stdio:'inherit'});
+  renameSync(archive,join(output,'flowdesk.tar.gz'));
 }finally{rmSync(temp,{recursive:true,force:true});}

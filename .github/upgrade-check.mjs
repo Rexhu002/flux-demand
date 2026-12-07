@@ -1,0 +1,75 @@
+// Exercise the previous upstream implementation and the candidate distribution against one temporary SQLite database.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import vm from 'node:vm';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const baseline=readFileSync(new URL('upgrade-from',import.meta.url),'utf8').trim();
+assert.match(baseline,/^[a-f0-9]{40}$/);
+const scratch=mkdtempSync(join(tmpdir(),'flowdesk-upgrade-'));
+const oldDir=join(scratch,'previous'),newDir=join(scratch,'candidate'),database=join(scratch,'mock.sqlite');
+const admin={issuer:'company-sso',subject:'test-owner',owner:true};
+const member={issuer:'company-sso',subject:'test-member'};
+const demand={id:1,title:'模拟分组切换',owner:member.subject,state:'实验中',cat:'广告体验',priority:'P1 高',created:'2026-01-01',updated:'2026-01-05',
+  logs:[],sid:'second',sidStart:'2026-01-04',segmentHistory:[{number:1,sid:'first',start:'2026-01-01',closed:'2026-01-04',dailyMeasurements:[{date:'2026-01-02',control:4}]}]};
+const report={id:'qa-week',mode:'week',start:'2026-01-05',end:'2026-01-11',scope:'全部',savedAt:'2026-01-12T08:00:00Z',markdown:'# 模拟周报\n历史实验结果'};
+const income={date:'2026-01-02',scene:'信息流',adType1:'图片',workstreamId:'样例',revenue:42,impressions:100};
+
+async function open(rootDir){
+  const load=name=>import(pathToFileURL(join(rootDir,'server',name)));
+  const {openDatabase}=await load('sqlite.mjs'),{workbenchApi}=await load('member-access.mjs');
+  const db=openDatabase(database);
+  const request=(path,options={},actor=admin)=>workbenchApi(new Request(new URL(path,'https://local.test'),options),db,{},'',actor);
+  async function api(path,body,actor){
+    const res=await request(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{},actor);
+    const data=await res.json();assert.equal(res.status,200,JSON.stringify(data));return data;
+  }
+  async function importIncome(){
+    const context=vm.createContext({Blob,crypto,console,companyId:'default',demoMode:false,rows:[],activityUuid:()=>crypto.randomUUID(),
+      document:{addEventListener(){},querySelector(){return null;}},rankPool:x=>x,readDemands:JSON.parse,render(){},toast(){},fetch:request});
+    for(const name of ['database.js','revenue.js'])vm.runInContext(readFileSync(join(rootDir,'dist',name),'utf8'),context);
+    await vm.runInContext('workspaceRequest().then(state=>{workspaceState=state;})',context);
+    await context.importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[income]});
+  }
+  return {api,importIncome,close:()=>db.close()};
+}
+try{
+  mkdirSync(oldDir);mkdirSync(newDir);
+  execFileSync('git',['merge-base','--is-ancestor',baseline,'HEAD'],{cwd:root});
+  const oldTar=join(scratch,'old.tar');
+  execFileSync('git',['archive','--output',oldTar,baseline],{cwd:root});
+  execFileSync('tar',['-xf',oldTar,'-C',oldDir]);
+  execFileSync(process.execPath,['scripts/package.mjs'],{cwd:root});
+  execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
+  const old=await open(oldDir);
+  let before;
+  try{
+    await old.api('/api/team-access',{revision:0,operation:{type:'saveMember',id:'grant',roleId:'system:member',subject:member.subject,displayName:'样例成员',expiresAt:null,demandIds:[],revenueScopes:[]}});
+    await old.api('/api/workspace',{revision:0,changes:[
+      {c:'demands',k:'1',v:demand},{c:'demands',k:'2',v:{...demand,id:2,title:'未分配项目',owner:admin.subject}},
+      {c:'reportHistory',k:report.id,v:report}
+    ]});
+    await old.importIncome();
+    before=(await old.api('/api/workspace')).records;
+  }finally{old.close();}
+  for(let pass=0;pass<2;pass++){
+    const current=await open(newDir);
+    try{
+      const records=(await current.api('/api/workspace')).records;
+      assert.deepEqual(records.demands,before.demands);
+      assert.deepEqual(records.reportHistory,before.reportHistory);
+      assert.deepEqual(records.revenue,before.revenue);
+      const scoped=await current.api('/api/workspace',null,member);
+      assert.deepEqual(Object.keys(scoped.records),['demands']);
+      assert.deepEqual(scoped.records.demands.map(row=>row.id),[1]);
+      assert.equal(scoped.records.demands[0].segment,2);
+      assert.ok(!('segmentHistory' in scoped.records.demands[0]));
+      if(pass===0)await current.importIncome();
+    }finally{current.close();}
+  }
+  console.log('PASS previous release '+baseline+' → candidate package, including restart, assignments, daily reimport, SID history and saved weekly report');
+}finally{rmSync(scratch,{recursive:true,force:true});}
