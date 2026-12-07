@@ -423,9 +423,14 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #results .demand-table td {padding-block:7px}
 #metrics .demand-card {padding-block:8px}
 #metrics.demand-overview {margin-block:6px 10px}
-#results .board .empty-column:not(.expanded):not(.drop-column) {flex:0 0 82px;min-width:0}
-#results .empty-column:is(.expanded,.drop-column) {min-width:185px}
-.empty-column h3 button {color:inherit;font:inherit;text-align:left;width:100%;min-height:36px}
+#results .board .empty-column {flex:0 0 148px;min-width:0;min-height:88px;align-self:flex-start}
+#results .empty-column h3 {margin-bottom:0}
+#results .empty-column::after {content:"暂无需求";display:block;margin-top:12px;color:#626c65;font-size:13px}
+#results .empty-column.drop-column::after {content:"松开以移入"}
+.demand-board-empty {display:grid;justify-items:center;text-align:center;gap:8px;padding:28px 16px 32px}
+.demand-board-empty h3 {margin:0;font-size:16px}
+.demand-board-empty p {margin:0;color:#626c65;font-size:14px}
+.demand-board-empty button {margin-top:8px}
 .experiment-quality {display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0;font-size:14px}
 .experiment-config {border-block:1px solid var(--edge);padding-block:8px;margin-block:8px;color:var(--ink)}
 .experiment-config summary,.reader-note summary {cursor:pointer}

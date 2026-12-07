@@ -186,19 +186,17 @@ $('#subtitle').textContent=view.nav==='需求空间'?'跟进策略需求、研�
 const assignedIds=new Set(rows.flatMap(demandOwners));
 if(!assignedIds.has(view.owner))view.owner='';
 $('#filters').innerHTML=inputs('全部状态',states,'statusfilter',view.status)+inputs('全部优先级',prs,'prfilter',view.pr)+'<span class="selectwrap"><select id="ownerfilter" aria-label="负责人"><option value="">负责人</option>'+assignmentOptions().filter(([id])=>assignedIds.has(id)).map(([id,label])=>'<option value="'+esc(id)+'" '+(view.owner===id?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>'+icon('down')+'</span>'+inputs('参与研发',engineerOptions(),'devfilter',view.engineer)+inputs('全部需求',['已关联实验','实验中','已结束'],'expfilter',view.experiment);$('#search').value=view.q;draw()}
-const expandedEmptyColumns=new Set();
 function boardColumnHeading(state,count){
-  const toggle='<button type="button" data-empty-column="'+state+'" aria-expanded="'+expandedEmptyColumns.has(state)+'">'+state+' <small>0</small></button>';
-  return count?state+' <small>'+count+'</small>':toggle;
+  return esc(state)+' <small>'+count+'</small>';
 }
-document.addEventListener('click',event=>{
-  const toggle=event.target.closest('[data-empty-column]');
-  if(!toggle)return;
-  const state=toggle.dataset.emptyColumn,expand=!expandedEmptyColumns.has(state);
-  if(expand)expandedEmptyColumns.add(state);else expandedEmptyColumns.delete(state);
-  toggle.closest('.column').classList.toggle('expanded',expand);
-  toggle.setAttribute('aria-expanded',String(expand));
-});
+function emptyDemandBoard(total){
+  const title=total?'没有符合筛选条件的需求':'看板上还没有需求';
+  const canCreate=!workspaceState?.access?.publicReadOnly&&view.nav!=='已归档';
+  const action=total?'<button type="button" class="outline" data-remove-filter="all">清空筛选</button>':
+    canCreate?'<button type="button" class="primary" data-glance-create>'+icon('plus')+'新建需求</button>':'';
+  const description=total?'清空筛选后可查看 '+total+' 条需求。':'需求会按当前状态显示在这里。';
+  return '<div class="demand-board-empty"><h3>'+title+'</h3><p>'+description+'</p>'+action+'</div>';
+}
 function boardCards(data,state){
   return data.filter(r=>r.state===state).sort((a,b)=>{
     const aRank=a.boardState===state?a.boardRank:undefined;
@@ -240,6 +238,7 @@ function refreshDemandState(id){
   }
   const card=board?.querySelector('.boardcard[data-id="'+id+'"]');
   if (card) {
+    if(!data.length){draw();($('#results button')||$('#statusfilter'))?.focus({preventScroll:true});return;}
     const visible=data.some(r=>r.id===id);
     const source=card.closest('.column');
     const target=board.querySelector('[data-column="'+record.state+'"]');
@@ -282,6 +281,9 @@ function refreshDemandState(id){
 }
 function draw(){closeCell();showDemandFilters();const group=overviewRows(),data=filtered(group);$('#metrics').innerHTML=demandCards(group);$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
 const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);
+if(view.layout==='board'&&!data.length){
+  $('#results').innerHTML=emptyDemandBoard(scope().length);$('#pager').innerHTML='';return;
+}
 if(!data.length&&scope().length){
   $('#results').innerHTML='<div class="empty"><p>没有符合当前筛选条件的需求</p><button class="outline" data-remove-filter="all">查看全部 '+scope().length+' 条</button></div>';
   $('#pager').innerHTML='';return;
@@ -290,7 +292,7 @@ if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').in
 if(view.layout==='board'){
   $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{
     const cards=boardCards(data,state);
-    return '<section class="column '+(cards.length?'':'empty-column ')+(expandedEmptyColumns.has(state)?'expanded':'')+'" data-column="'+state+'"><h3>'+boardColumnHeading(state,cards.length)+'</h3>'+
+    return '<section class="column '+(cards.length?'':'empty-column')+'" data-column="'+state+'"><h3>'+boardColumnHeading(state,cards.length)+'</h3>'+
       cards.map(r=>'<button class="boardcard" data-id="'+r.id+'"><span class="code">AD-'+r.id+'</span><strong>'+esc(r.title)+'</strong><span class="board-meta">'+pill(r.priority,prs,prColors,true)+'<span>'+esc(demandOwnerText(r))+'</span></span>'+poolBoardExperiment(r)+'</button>').join('')+'</section>';
   }).join('')+'</div>';
   $('#pager').innerHTML='';return;
