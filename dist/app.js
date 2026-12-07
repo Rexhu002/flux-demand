@@ -516,6 +516,7 @@ $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw
 
 
 window.addEventListener('hashchange',()=>{
+  if(workspaceState?.access?.assignedProgress){renderMemberWorkspace(workspaceState);return;}
   if(!workspaceState||workspaceState.access?.restricted)return;
   const next=workspacePageForHash(window.location.hash);
   if(next==='实验数据')restoreExperimentRoute();

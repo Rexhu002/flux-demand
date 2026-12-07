@@ -24,17 +24,45 @@ function memberDemandTable(demands,editable,canReadAudit){
   return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>流量版位</th><th>研发排期</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 }
 
-function memberProgressTable(demands){
-  if(!demands.length)return '<p class="member-empty">当前没有分配给你的项目。被选为需求负责人或参与研发后，可在这里查看进度。</p>';
-  const line=(label,value)=>value?'<div><small>'+label+'</small> '+esc(value)+'</div>':'';
-  const range=(start,end)=>start||end?pairDates(start,end):'';
-  return '<div class="member-scroll"><table><thead><tr><th>项目</th><th>当前状态</th><th>排期</th><th>实验进度</th></tr></thead><tbody>'+demands.map(r=>{
-    const schedule=line('产品设计',range(r.productDesignStart,r.productDesignEnd))+line('技术 / 设计',range(r.technicalDesignStart,r.technicalDesignEnd))+
-      line('待排期',r.scheduleQueueDate)+line('研发',range(r.planStart,r.planEnd))+line('暂停',r.pauseDate)+line('需求结束',r.demandEnd);
-    const experiment=(r.segment?'<strong>第 '+esc(r.segment)+' 段实验</strong>':'')+line('上线',r.launchDate)+line('流量组生效',r.sidStart)+
-      line('观察期',range(r.expStart,r.expEnd))+line('最近出数日',r.latestDay)+line('数据回收',r.collected);
-    return '<tr><th scope="row"><small>AD-'+esc(r.id)+'</small><strong>'+esc(r.title)+'</strong></th><td>'+esc(r.state)+'</td><td>'+(schedule||'待排期')+'</td><td>'+(experiment||'暂无实验进度')+'</td></tr>';
-  }).join('')+'</tbody></table></div>';
+function memberHasExperiment(r){
+  return !!(r.segment||r.launchDate||r.sidStart||r.expStart||r.expEnd||r.latestDay||r.collected||r.state==='实验中');
+}
+function memberDateLine(label,start,end){
+  if(!start&&!end)return '';
+  return '<div><small>'+label+'</small> '+esc(end?pairDates(start,end):start)+'</div>';
+}
+function memberProjectTitle(row){
+  return '<small>AD-'+esc(row.id)+'</small><strong>'+esc(row.title)+'</strong>';
+}
+function memberProjectList(rows){
+  if(!rows.length)return '<p class="member-empty">当前没有分配给你的项目。被选为需求负责人或参与研发后，可在这里查看进度。</p>';
+  const body=rows.map(r=>{
+    const schedule=memberDateLine('产品设计',r.productDesignStart,r.productDesignEnd)+memberDateLine('技术 / 设计',r.technicalDesignStart,r.technicalDesignEnd)+
+      memberDateLine('待排期',r.scheduleQueueDate)+memberDateLine('研发',r.planStart,r.planEnd)+memberDateLine('暂停',r.pauseDate)+memberDateLine('需求结束',r.demandEnd);
+    const link=memberHasExperiment(r)?'<a href="#experiments/'+esc(r.id)+'">查看实验进度</a>':'—';
+    return '<tr><th scope="row">'+memberProjectTitle(r)+'</th><td>'+esc(r.state)+'</td><td>'+(schedule||'待排期')+'</td><td>'+link+'</td></tr>';
+  }).join('');
+  return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>排期</th><th>关联实验</th></tr></thead><tbody>'+body+'</tbody></table></div>';
+}
+function memberExperimentList(rows,scope){
+  const experiments=rows.filter(memberHasExperiment);
+  const single=/^\d+$/.test(scope),state=scope==='ended'?'已结束':'实验中';
+  const shown=experiments.filter(r=>single?String(r.id)===scope:scope==='all'||r.state===state);
+  const filters=[['','实验中'],['ended','已结束'],['all','全部']].map(([key,label])=>
+    '<a href="#experiments'+(key?'/'+key:'')+'"'+(scope===key?' aria-current="page"':'')+'>'+label+'</a>').join('');
+  const body=shown.map(r=>'<tr><th scope="row">'+memberProjectTitle(r)+'</th><td>'+esc(r.state)+(r.segment?'<div>第 '+esc(r.segment)+' 段实验</div>':'')+'</td><td>'+
+    (memberDateLine('上线',r.launchDate)+memberDateLine('流量组生效',r.sidStart)+memberDateLine('观察期',r.expStart,r.expEnd)||'待补充')+'</td><td>'+
+    (memberDateLine('最近出数日',r.latestDay)+memberDateLine('数据回收',r.collected)||'暂无完整日数据')+'</td></tr>').join('');
+  return '<nav class="member-filters" aria-label="实验状态">'+filters+'</nav>'+(body?
+    '<div class="member-scroll"><table><thead><tr><th>关联需求</th><th>实验阶段</th><th>实验时间</th><th>出数与回收</th></tr></thead><tbody>'+body+'</tbody></table></div>':
+    '<p class="member-empty">'+(single?'当前没有可查看的关联实验。':'当前范围内没有符合条件的实验。')+'</p>');
+}
+function memberSections(demands,hash){
+  const match=/^#experiments(?:\/(ended|all|\d+))?$/.exec(hash);
+  const nav=(href,label,active)=>'<a href="'+href+'"'+(active?' aria-current="page"':'')+'>'+label+'</a>';
+  return '<div class="member-sections"><nav class="member-navigation" aria-label="工作台目录">'+nav('#demands','需求空间',!match)+nav('#experiments','实验数据',!!match)+'</nav>'+
+    '<section class="pool member-panel"><header><h2>'+(match?'实验数据':'需求空间')+'</h2><p>'+(match?'我参与的需求 · 实验进度':'我参与的项目')+'</p></header>'+
+    (match?memberExperimentList(demands,match[1]||''):memberProjectList(demands))+'</section></div>';
 }
 
 function memberRevenueTable(records,scopes=[]){
@@ -54,7 +82,7 @@ function renderMemberWorkspace(state,notice=''){
   const switcher=access.companies.length>1?'<label class="member-switch">公司空间 <select aria-label="切换公司空间">'+
     access.companies.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===access.companyId?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>':'';
   const demands=records.demands||[],revenue=memberRevenueTable(records.revenue||[],access.revenueScopes);
-  const demandSection=access.assignedProgress?'<section class="pool member-panel"><h2>我参与的项目</h2>'+memberProgressTable(demands)+'</section>':demands.length||access.canEditDelivery?'<section class="pool member-panel"><h2>我的需求</h2>'+
+  const demandSection=access.assignedProgress?memberSections(demands,typeof window==='undefined'?'':window.location.hash):demands.length||access.canEditDelivery?'<section class="pool member-panel"><h2>我的需求</h2>'+
     memberDemandTable(demands,access.canEditDelivery,access.activity?.audit)+'</section>':'';
   host.innerHTML='<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
     '<div class="member-actions">'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
@@ -75,6 +103,7 @@ function renderMemberWorkspace(state,notice=''){
     for(const control of host.querySelectorAll('button,select,input'))control.disabled=busy;
   };
   const reload=async message=>{
+    if(access.demoPreview){window.location.reload();return;}
     const current=await workspaceRequest();
     if(!current.access?.restricted){window.location.reload();return;}
     workspaceState=current;

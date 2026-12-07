@@ -491,3 +491,14 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 @media(min-width:721px){
   .compact-rail #sidebar-identity:is(:hover,:focus-visible) .identity-copy{display:block;position:fixed;bottom:12px;left:var(--side);max-width:min(320px,60vw);padding:6px 12px;background:#202c24;color:#fff;border-radius:8px}
 }
+
+.member-sections{display:grid;grid-template-columns:148px minmax(0,1fr);align-items:start;gap:20px;margin-top:22px}
+.member-navigation{display:grid;gap:4px}
+.member-navigation a,.member-filters a{color:var(--ink);text-decoration:none;padding:9px 12px;border-radius:6px;font-weight:600}
+.member-navigation a[aria-current],.member-filters a[aria-current]{background:var(--forest);color:#fff}
+.member-sections>.member-panel{margin:0;min-width:0}
+.member-panel header p{margin:0 0 14px;color:var(--muted)}
+.member-filters{display:flex;gap:5px;margin:0 0 16px}
+.member-panel td a{color:var(--forest);text-underline-offset:3px}
+.member-sections .member-scroll table{min-width:510px}
+@media(max-width:700px){.member-sections{grid-template-columns:minmax(0,1fr);gap:12px}.member-navigation{display:flex}}

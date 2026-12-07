@@ -12,13 +12,13 @@ const snapshot=()=>({
     {date:'2026-11-27',revenue:70.25},{date:'2026-11-27',revenue:29.75}]}
 });
 
-function memberPage(state,request){
+function memberPage(state,request,hash=''){
   const status={},refresh={},select={},app={},loading={},submit={};
   const form={elements:{planStart:{value:'2026-11-24'},planEnd:{value:'2026-11-26'}},closest:()=>({dataset:{memberDemand:'1'}}),querySelector:()=>submit};
   const host={querySelector:key=>({'#member-status':status,'[data-member-refresh]':refresh,select})[key],
     querySelectorAll:key=>key==='form'&&state.access.canEditDelivery?[form]:[],setAttribute(){}};
   let switched;
-  const ctx=vm.createContext({Intl,URL,document:{getElementById:key=>({'member-workspace':host,app,'db-loading':loading})[key]},
+  const ctx=vm.createContext({Intl,URL,window:{location:{hash}},document:{getElementById:key=>({'member-workspace':host,app,'db-loading':loading})[key]},
     pairDates:(a,b)=>a+' 至 '+b,safeHttpUrl:value=>value?.startsWith('https://')?value:'',
     esc:value=>String(value??'').replace(/</g,'&lt;').replace(/>/g,'&gt;'),workspaceState:state,workspaceRequest:request,
     goCompany:id=>{switched=id;}});
@@ -82,7 +82,14 @@ test('ordinary member view shows project milestones and a read-only empty state'
   const state=snapshot();state.access={...state.access,assignedProgress:true,canEditDelivery:false};
   state.records={demands:[{id:5,title:'新推荐位',state:'实验中',planStart:'2026-11-10',segment:2,expStart:'2026-11-15',latestDay:'2026-11-18'}]};
   const html=memberPage(state).host.innerHTML;
-  for(const text of ['我参与的项目','新推荐位','第 2 段实验','最近出数日','2026-11-18'])assert.ok(html.includes(text));
+  for(const text of ['需求空间','实验数据','我参与的项目','新推荐位','查看实验进度'])assert.ok(html.includes(text));
   assert.doesNotMatch(html,/<form>|查看 PRD|操作记录<\/button>|调整排期|广告收入/);
+  for(const hash of ['#experiments','#experiments/5']){
+    const experiment=memberPage(state,null,hash).host.innerHTML;
+    for(const text of ['新推荐位','第 2 段实验','最近出数日','2026-11-18'])assert.ok(experiment.includes(text));
+    assert.doesNotMatch(experiment,/<form>|调整排期|广告收入/);
+  }
+  assert.doesNotMatch(memberPage(state,null,'#experiments/ended').host.innerHTML,/新推荐位/);
+  assert.doesNotMatch(memberPage(state,null,'#experiments/6').host.innerHTML,/新推荐位/);
   state.records.demands=[];assert.match(memberPage(state).host.innerHTML,/当前没有分配给你的项目/);
 });
