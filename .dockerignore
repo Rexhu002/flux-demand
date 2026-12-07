@@ -82,6 +82,9 @@
 !scripts/公司更新检查.md
 !server/activity-access.mjs
 !server/api.mjs
+!server/hive-board.mjs
+!dist/hive-board.js
+!drizzle/0014_hive_board_datasets.sql
 !server/assistant-ai.mjs
 !server/audit.mjs
 !server/demo.mjs
@@ -138,3 +141,5 @@
 !tests/usage-events.test.mjs
 !tests/work-assistant.test.mjs
 !tests/workspace-read-write.test.mjs
+!tests/hive-board.test.mjs
+!tests/hive-board-ui.test.mjs

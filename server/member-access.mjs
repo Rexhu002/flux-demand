@@ -139,6 +139,7 @@ async function memberWrite(request,db,company,entries,verified){
     {...verified,entitlement,requestFingerprint:JSON.stringify([body.revision,edit.id,edit.planStart,edit.planEnd,...(body.demandVersion===undefined?[]:[body.demandVersion])])});
 }
 
+import {hiveBoardApi} from './hive-board.mjs';
 export async function workbenchApi(request,db,env,template,verified,deployedBaseline=null){
   try{
     if(!verified?.subject||!verified.issuer)throw accessError(401,'请先使用授权账号登录');
@@ -162,6 +163,11 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
     const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
     const manager={...verified,managementRole,workAssistant,entitlement};
+    if(url.pathname==='/api/hive-board'){
+      if(!managementRole)refuse();
+      if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();
+      return await hiveBoardApi(request,db,env,companyId);
+    }
     if(url.pathname==='/api/deployment'){
       if(managementRole!==team.superRole)refuse();
       return await deploymentApi(request,db,companyId,deployedBaseline);

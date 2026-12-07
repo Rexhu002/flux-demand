@@ -223,9 +223,10 @@ function identity(collection,row){
     }else{
       if(row.source!==undefined&&!['monitorSample','hiveDemo','workspace'].includes(row.source))invalid('看板数据来源无效');
       const q=row.query,dataset=q?.dataset===undefined?'revenue':q.dataset;
-      if(!['revenue','demands','experiments'].includes(dataset))invalid('未知的看板数据集');
-      const dims={revenue:['date','adType','scene','tag'],demands:['date','state','priority','category','demand'],experiments:['date','demand','stage','pair','placement']}[dataset];
-      const metrics={revenue:['revenue','impressions','clicks','ecpm','ctr','acp'],demands:['demandCount'],experiments:['samples','demandCount','spendDiff','cpaDiff']}[dataset];
+      const isHive=typeof dataset==='string'&&/^hive-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(dataset);
+      if(!isHive&&!['revenue','demands','experiments'].includes(dataset))invalid('未知的看板数据集');
+      const dims=isHive?['date',...Array.from({length:10},(_,i)=>dataset+'_d'+i)]:{revenue:['date','adType','scene','tag'],demands:['date','state','priority','category','demand'],experiments:['date','demand','stage','pair','placement']}[dataset];
+      const metrics=isHive?Array.from({length:12},(_,i)=>dataset+'_m'+i):{revenue:['revenue','impressions','clicks','ecpm','ctr','acp'],demands:['demandCount'],experiments:['samples','demandCount','spendDiff','cpaDiff']}[dataset];
       if(q?.criteria!==undefined&&(!q.criteria||typeof q.criteria!=='object'||Array.isArray(q.criteria)||
         Object.entries(q.criteria).some(([k,v])=>!dims.slice(1).includes(k)||typeof v!=='string'||v.length>2000)))invalid('看板数据集筛选无效');
       const list=(v,allowed)=>Array.isArray(v)&&v.every(k=>allowed.includes(k))&&v.length===new Set(v).size;

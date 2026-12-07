@@ -5,6 +5,7 @@ function boardSnapshot(q){return {dataset:'revenue',...q,criteria:{...q.criteria
 const explorerDraft=boardSnapshot(dataBoard);
 let boardFromMockMonitor=false;
 function boardSource(){
+  if(boardDatasets[dataBoard.dataset]?.hive)return hiveSource(dataBoard);
   if(dataBoard.dataset!=='revenue')return {records:boardDatasetRecords(dataBoard.dataset,rows,revDay(reportToday(),-1)),demo:demoMode};
   return boardFromMockMonitor?{records:demoRevenue(revDay(reportToday(),-1)),mock:true,demo:true}:revenueSource();
 }
@@ -109,7 +110,7 @@ function explorerMarkup(records,latest){
   const shelf=(slot,name,keys)=>'<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+
     keys.map((key,i)=>boardChip(key,slot,i)).join('')+'<small>'+(keys.length?'可继续添加':'拖入字段或点击字段名')+'</small></div></div>';
   const ready=boardReady(q);
-  const first=records.reduce((d,r)=>r.date<d?r.date:d,latest);
+  const first=boardDatasets[q.dataset].hive?revDay(latest,-3650):records.reduce((d,r)=>r.date<d?r.date:d,latest);
   const query='<div class="pool explore-builder">'+shelf('dimension','维度 / 横轴',q.dimensions)+shelf('metric','指标 / 纵轴',q.metrics)+
     '<div class="explore-shelf" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+boardDateControls(q,latest,first)+filters+add+'</div></div>'+
     '<div class="explore-actions"><button class="primary" data-board-run '+(ready?'':'disabled')+'>查询</button>'+
@@ -136,6 +137,7 @@ function boardPanelTabs(){
     '<button type="button" data-board-panel="'+k+'" aria-pressed="'+(boardPanel===k)+'">'+label+'</button>').join('')+'</div>';
 }
 function renderDataBoard(){
+  ensureHiveCatalog();
   const scroll=document.querySelector('.board-shortcuts')?.scrollLeft||0;
   destroyBoardChart();
   const endOfData=revDay(reportToday(),-1),sourceData=boardSource(),{records}=sourceData,q=dataBoard;
@@ -157,10 +159,13 @@ function renderDataBoard(){
   const {library,config,query}=explorerMarkup(records,endOfData);
   const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
   const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开配置':'专注看图')+'</button>';
+  const hiveAction=hiveAvailable()?'<button type="button" class="outline" data-add-hive>添加 Hive 表</button>':'';
+  const result=sourceData.loading?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':sourceData.error?
+    '<p class="pool as-empty" role="alert">'+esc(sourceData.error)+' <button type="button" class="outline" data-hive-retry>重试</button></p>':boardMarkup(renderedBoardRows,coverage);
   const selector=boardSelect('board-dataset','数据集',Object.fromEntries(Object.entries(boardDatasets).map(([k,v])=>[k,v.name])),q.dataset);
-  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="board-source-select">'+selector+'</div>'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?'<button type="button" class="outline" data-save-board="update">更新当前配置</button><button type="button" class="outline" data-save-board="new">另存为</button>':'<button type="button" class="outline" data-save-board="new">保存配置</button>')+toggle+focus+'</div></div>'+
+  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="board-source-select">'+selector+hiveAction+'</div>'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?'<button type="button" class="outline" data-save-board="update">更新当前配置</button><button type="button" class="outline" data-save-board="new">另存为</button>':'<button type="button" class="outline" data-save-board="new">保存配置</button>')+toggle+focus+'</div></div>'+
     '<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'" data-panel="'+boardPanel+'">'+
-    '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+boardMarkup(renderedBoardRows,coverage)+'</div></div>';
+    '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+result+'</div></div>';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
   if(q.display!=='table'&&renderedBoardRows.length)mountBoardChart(renderedBoardRows);
 }
@@ -256,6 +261,7 @@ document.addEventListener('click',e=>{
   }
   else if(d.boardType)editBoard({display:d.boardType});
   else if('boardRun' in d){if(runBoardQuery()){
+    if(boardDatasets[dataBoard.dataset].hive)hiveResult=null;
     const close=mobileBoardEditing&&window.matchMedia('(max-width:760px)').matches;
     if(close)mobileBoardEditing=false;
     renderDataBoard();
@@ -344,6 +350,9 @@ function activateSavedBoard(id){
   if(!saved)return;
   if(saved.source==='hiveDemo'&&!demoMode||saved.source==='workspace'&&demoMode){
     toast('此配置使用'+(saved.source==='hiveDemo'?'模拟 Hive':'工作区经营日报')+'，请在对应空间打开。');return;
+  }
+  if(saved.query.dataset&&!Object.hasOwn(boardDatasets,saved.query.dataset)){
+    toast(hiveCatalog?.loading?'正在读取数据集，请稍后重试':hiveCatalog?.error||'当前空间找不到这个数据集');return;
   }
   boardFromMockMonitor=saved.source==='monitorSample';
   openedBoardView=saved.id;
