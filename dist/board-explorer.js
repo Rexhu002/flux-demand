@@ -1,13 +1,14 @@
 'use strict';
 
 const explorerTypes={auto:'自动',line:'折线图',area:'面积图',bar:'柱状图',horizontal:'条形图',table:'明细表'};
-function boardSnapshot(q){return {...q,dimensions:[...q.dimensions],metrics:[...q.metrics],filters:[...q.filters]};}
+function boardSnapshot(q){return {dataset:'revenue',...q,criteria:{...q.criteria},dimensions:[...q.dimensions],metrics:[...q.metrics],filters:[...q.filters]};}
 const explorerDraft=boardSnapshot(dataBoard);
 let boardFromMockMonitor=false;
 function boardSource(){
+  if(dataBoard.dataset!=='revenue')return {records:boardDatasetRecords(dataBoard.dataset,rows,revDay(reportToday(),-1)),demo:demoMode};
   return boardFromMockMonitor?{records:demoRevenue(revDay(reportToday(),-1)),mock:true,demo:true}:revenueSource();
 }
-function boardSourceKind(){return boardFromMockMonitor?'monitorSample':demoMode?'hiveDemo':'workspace';}
+function boardSourceKind(){return dataBoard.dataset==='revenue'&&boardFromMockMonitor?'monitorSample':demoMode?'hiveDemo':'workspace';}
 const explorerUi={auto:false,search:'',message:''};
 let draggingBoardField='';
 const boardPast=[],boardFuture=[];
@@ -46,7 +47,7 @@ function editBoard(change){
 }
 function boardFieldName(k){return boardDims[k]||boardMeasures[k]?.[0]||'';}
 function canPlaceBoardField(k,slot){
-  return slot==='metric'?Object.hasOwn(boardMeasures,k):['dimension','filter'].includes(slot)&&Object.hasOwn(boardDims,k);
+  return slot==='metric'?boardDatasets[explorerDraft.dataset].measures.includes(k):['dimension','filter'].includes(slot)&&boardDatasets[explorerDraft.dataset].dims.includes(k);
 }
 function placeBoardField(k,slot){
   if(!canPlaceBoardField(k,slot))return false;
@@ -67,7 +68,8 @@ function clearBoardField(k,slot){
     editBoard({[list]:explorerDraft[list].filter(field=>field!==k)});return;
   }
   const change={filters:explorerDraft.filters.filter(f=>f!==k)};
-  change[k]='';
+  if(explorerDraft.dataset==='revenue')change[k]='';
+  else change.criteria={...explorerDraft.criteria,[k]:''};
   if(k==='adType')change.scene='';
   editBoard(change);
 }
@@ -88,6 +90,7 @@ function boardFilterMenu(key,label,value,items){
 }
 function boardFilterValues(records,q){
   const options=items=>Object.fromEntries([...new Set(items)].sort().map(x=>[x,x]));
+  if(q.dataset&&q.dataset!=='revenue')return Object.fromEntries(boardDatasets[q.dataset].dims.filter(k=>k!=='date').map(k=>[k,options(records.map(r=>r[k]))]));
   const typeRows=records.filter(r=>!q.adType||(r.adType1||'未标注')===q.adType);
   const scoped=typeRows.filter(r=>!q.scene||r.scene===q.scene);
   return {adType:options(records.map(r=>r.adType1||'未标注')),scene:options(typeRows.map(r=>r.scene)),tag:options(scoped.flatMap(r=>(r.customers||[]).map(c=>c.tag)))};
@@ -95,9 +98,10 @@ function boardFilterValues(records,q){
 function explorerMarkup(records,latest){
   const q=explorerDraft,values=boardFilterValues(records,q);
   const filters=q.filters.map(k=>{
-    const choices=Object.entries({'':'全部',...values[k]}).map(([v,label])=>'<button type="button" data-filter-key="'+k+'" data-value="'+esc(v)+'" aria-pressed="'+(q[k]===v)+'">'+esc(label)+'</button>').join('');
+    const value=q.dataset==='revenue'?q[k]:q.criteria[k];
+    const choices=Object.entries({'':'全部',...values[k]}).map(([v,label])=>'<button type="button" data-filter-key="'+k+'" data-value="'+esc(v)+'" aria-pressed="'+(value===v)+'">'+esc(label)+'</button>').join('');
     const remove='<button type="button" class="remove-filter" data-clear-board="filter" data-key="'+k+'">移除此筛选</button>';
-    return boardFilterMenu(k,boardFieldName(k),q[k]||'全部',choices+remove);
+    return boardFilterMenu(k,boardFieldName(k),value||'全部',choices+remove);
   }).join('');
   const available=Object.keys(values).filter(k=>!q.filters.includes(k));
   const add=available.length?boardFilterMenu('add','添加筛选','',available.map(k=>'<button type="button" data-add-filter="'+k+'">'+esc(boardFieldName(k))+'</button>').join('')):'';
@@ -111,9 +115,9 @@ function explorerMarkup(records,latest){
     '<div class="explore-actions"><button class="primary" data-board-run '+(ready?'':'disabled')+'>查询</button>'+
     '<label><input type="checkbox" id="board-auto" '+(explorerUi.auto?'checked':'')+'> 自动查询</label><button type="button" class="outline" data-board-history="undo" '+(boardPast.length?'':'disabled')+'>撤销</button><button type="button" class="outline" data-board-history="redo" '+(boardFuture.length?'':'disabled')+'>重做</button><span role="status">'+esc(explorerUi.message||(!ready?'请选择维度和指标':boardChanged()?'有未执行的更改':''))+'</span></div></div>';
   const library='<aside class="pool explore-library"><h2>数据集字段</h2><label class="explore-search"><input type="search" aria-label="搜索字段" id="board-search" placeholder="搜索字段" value="'+esc(explorerUi.search)+'"></label>'+
-    boardFields('维度',Object.keys(boardDims))+boardFields('指标',Object.keys(boardMeasures))+'</aside>';
+    boardFields('维度',boardDatasets[q.dataset].dims)+boardFields('指标',boardDatasets[q.dataset].measures)+'</aside>';
   const config='<aside class="pool explore-config"><h2>图表类型</h2><div class="chart-options">'+types+'</div><h3>分析设置</h3>'+
-    boardSelect('board-template','分析模板',{'':'选择模板',...Object.fromEntries(Object.entries(analysisViews).map(([k,v])=>[k,v.label]))},'')+
+    (q.dataset==='revenue'?boardSelect('board-template','分析模板',{'':'选择模板',...Object.fromEntries(Object.entries(analysisViews).map(([k,v])=>[k,v.label]))},''):'')+
     boardSelect('board-sort','排序',{'default':'默认排序','desc':'指标值降序'},q.sort)+
     (q.metrics.length>1?boardSelect('board-rank-metric','排序指标',Object.fromEntries(q.metrics.map(k=>[k,boardFieldName(k)])),q.rankMetric):'')+
     boardSelect('board-limit','显示项数',{'0':'全部','3':'Top 3','5':'Top 5','10':'Top 10'},q.limit)+
@@ -135,20 +139,26 @@ function renderDataBoard(){
   const scroll=document.querySelector('.board-shortcuts')?.scrollLeft||0;
   destroyBoardChart();
   const endOfData=revDay(reportToday(),-1),sourceData=boardSource(),{records}=sourceData,q=dataBoard;
-  const selected=records.filter(r=>(!q.adType||(r.adType1||'未标注')===q.adType)&&(!q.scene||r.scene===q.scene));
   const period=boardPeriod(q,endOfData);
-  const current=businessRange(selected,period.end,period.days);
-  const rows=current.days?boardGroups(current,q.dimensions,q.metrics,q.tag):[];
+  let rows,coverage;
+  if(q.dataset==='revenue'){
+    const selected=records.filter(r=>(!q.adType||(r.adType1||'未标注')===q.adType)&&(!q.scene||r.scene===q.scene));
+    const current=businessRange(selected,period.end,period.days);
+    rows=current.days?boardGroups(current,q.dimensions,q.metrics,q.tag):[];
+    coverage=revenueSourceLabel(sourceData)+' · '+boardDateLabel(current.start,current.end)+' · 有记录 '+current.days+' / '+period.days+' 天';
+  }else{
+    rows=workspaceBoardGroups(records,q,period);
+    coverage=boardDatasets[q.dataset].name+' · '+boardDateLabel(period.start,period.end);
+  }
   if(q.sort==='desc'||q.limit!=='0'){
     rows.sort((a,b)=>(b.values[q.rankMetric]??-Infinity)-(a.values[q.rankMetric]??-Infinity)||a.label.localeCompare(b.label,'zh-CN'));
   }else rows.sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   renderedBoardRows=q.limit!=='0'?rows.slice(0,Number(q.limit)):rows;
   const {library,config,query}=explorerMarkup(records,endOfData);
-  const source=revenueSourceLabel(sourceData);
   const toggle='<button type="button" class="outline board-config-toggle" data-board-config aria-controls="board-explorer-layout" aria-expanded="'+mobileBoardEditing+'">'+(mobileBoardEditing?'收起查询配置':'配置查询')+'</button>';
   const focus='<button class="outline board-focus-toggle" type="button" data-board-focus aria-pressed="'+boardFocus+'">'+icon('panel')+(boardFocus?'展开配置':'专注看图')+'</button>';
-  const coverage=source+' · '+boardDateLabel(current.start,current.end)+' · 有记录 '+current.days+' / '+period.days+' 天';
-  $('#dataset-space').innerHTML='<div class="board-workbar">'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?'<button type="button" class="outline" data-save-board="update">更新当前配置</button><button type="button" class="outline" data-save-board="new">另存为</button>':'<button type="button" class="outline" data-save-board="new">保存配置</button>')+toggle+focus+'</div></div>'+
+  const selector=boardSelect('board-dataset','数据集',Object.fromEntries(Object.entries(boardDatasets).map(([k,v])=>[k,v.name])),q.dataset);
+  $('#dataset-space').innerHTML='<div class="board-workbar"><div class="board-source-select">'+selector+'</div>'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?'<button type="button" class="outline" data-save-board="update">更新当前配置</button><button type="button" class="outline" data-save-board="new">另存为</button>':'<button type="button" class="outline" data-save-board="new">保存配置</button>')+toggle+focus+'</div></div>'+
     '<div id="board-explorer-layout" class="explore-layout '+(mobileBoardEditing?'editing':'')+(boardFocus?' chart-focus':'')+'" data-panel="'+boardPanel+'">'+
     '<div class="board-side">'+boardPanelTabs()+library+config+'</div><div class="explore-results">'+query+boardMarkup(renderedBoardRows,coverage)+'</div></div>';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
@@ -160,7 +170,7 @@ document.addEventListener('click',event=>{
   boardFromMockMonitor=button.hasAttribute('data-monitor-mock');
   openedBoardView='';
   const metric=revenueView.metric;
-  const query={dimensions:['date','scene'],metrics:[metric],rankMetric:metric,sort:'default',limit:'0',tag:'',
+  const query={dataset:'revenue',criteria:{},dimensions:['date','scene'],metrics:[metric],rankMetric:metric,sort:'default',limit:'0',tag:'',
     adType:revenueView.adType||'',scene:revenueView.scene,filters:['adType','scene'],days:String(revenueView.period),end:button.dataset.monitorBoard,selected:null};
   Object.assign(explorerDraft,query);runBoardQuery();
   boardPast.length=0;boardFuture.length=0;explorerUi.message='';
@@ -172,8 +182,18 @@ document.addEventListener('input',e=>{
   explorerUi.search=e.target.value;
   document.querySelectorAll('.explore-field').forEach(row=>{row.hidden=!row.dataset.searchName.includes(explorerUi.search.trim().toLowerCase());});
 });
+function selectBoardDataset(dataset){
+  if(!Object.hasOwn(boardDatasets,dataset)||dataset===dataBoard.dataset)return;
+  const metric=boardDatasets[dataset].metric;
+  Object.assign(explorerDraft,{dataset,criteria:{},dimensions:['date'],metrics:[metric],rankMetric:metric,filters:dataset==='revenue'?['adType']:[],
+    adType:'',scene:'',tag:'',sort:'default',limit:'0',selected:null});
+  boardFromMockMonitor=false;openedBoardView='';explorerUi.search='';explorerUi.message='';
+  boardPast.length=0;boardFuture.length=0;
+  runBoardQuery();renderDataBoard();
+}
 document.addEventListener('change',e=>{
   const el=e.target,id=el.id;
+  if(id==='board-dataset'){selectBoardDataset(el.value);document.getElementById(id)?.focus({preventScroll:true});return;}
   if(id==='board-template'){
     const recipe=analysisViews[el.value];if(!recipe)return;
     openedBoardView='';
@@ -213,6 +233,7 @@ document.addEventListener('click',e=>{
     b.closest('details').open=false;
     const key=d.filterKey||'date';
     if(d.boardDays)editBoard({days:d.boardDays,end:''});
+    else if(explorerDraft.dataset!=='revenue')editBoard({criteria:{...explorerDraft.criteria,[key]:d.value}});
     else{
       const change={[key]:d.value},records=boardSource().records;
       let options=boardFilterValues(records,{...explorerDraft,...change});
@@ -287,7 +308,7 @@ function openBoardSave(update){
   const nameField=update?'<p>将更新看板「<strong>'+esc(current.name)+'</strong>」的查询和图表设置。</p>':
     '<label class="field">新看板名称<input name="name" required maxlength="60" placeholder="例如：近 14 天分场景收入"></label>';
   openDialog(dhead(title)+'<form id="board-save-form" data-update-id="'+esc(update?current.id:'')+'"><div class="dbody">'+nameField+
-    '<p>数据来源：'+esc(revenueSourceLabel(boardSource()))+'。维度、指标、筛选和图表设置一起保存。相对日期随数据日期滚动。</p><p role="alert" class="library-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button>'+
+    '<p>数据来源：'+esc(boardDatasets[explorerDraft.dataset].name+(explorerDraft.dataset==='revenue'?' · '+revenueSourceLabel(boardSource()):''))+'。维度、指标、筛选和图表设置一起保存。相对日期随数据日期滚动。</p><p role="alert" class="library-error"></p></div><div class="actions"><button class="outline" type="button" data-close>取消</button>'+
     '<button class="primary" type="submit">'+(update?'确认更新':'保存新看板')+'</button></div></form>');
   dialog.querySelector(update?'[type="submit"]':'[name="name"]').focus();
 }
@@ -326,7 +347,8 @@ function activateSavedBoard(id){
   }
   boardFromMockMonitor=saved.source==='monitorSample';
   openedBoardView=saved.id;
-  editBoard(boardSnapshot({...saved.query,selected:null}));runBoardQuery();
+  boardPast.length=0;boardFuture.length=0;explorerUi.search='';explorerUi.message='';
+  Object.assign(explorerDraft,boardSnapshot({...saved.query,selected:null}));runBoardQuery();
   mobileBoardEditing=false;renderDataBoard();
   document.getElementById('board-view-'+id)?.focus({preventScroll:true});
 }

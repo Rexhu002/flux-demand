@@ -237,6 +237,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(await archiveReport(archivePeriod,'day',workReportView.scope,body+' 修订'),true);
   assert.equal(await archiveReport(week,'week',workReportView.scope,'# 周报'),true);
   const storedQuery={...boardSnapshot(dataBoard),dimensions:['date','scene'],metrics:['ecpm','revenue'],rankMetric:'ecpm',days:'14',end:'',display:'area',grid:false};
+  delete storedQuery.dataset;delete storedQuery.criteria; // A saved board from before dataset selection.
   delete storedQuery.selected;
   const storedView={id:'saved-view',name:'分场景收入',query:storedQuery,savedAt:new Date().toISOString()};
   await writeCollections({boardViews:[storedView]});
@@ -361,7 +362,7 @@ await vm.runInContext(`(async()=>{
   view.nav='数据看板';render();
   assert.ok($('#mainnav').innerHTML.includes('data-nav="数据看板"'));assert.equal($('#dataset-space').hidden,false);
   assert.equal($('#revenue-monitor').hidden,true);assert.equal($('#request-pool').hidden,true);
-  assert.ok($('#subtitle').textContent.includes('经营日报'));assert.ok($('#dataset-space').innerHTML.includes('id="dataset-plot"'));
+  assert.ok($('#subtitle').textContent.includes('选择数据集'));assert.ok($('#dataset-space').innerHTML.includes('id="dataset-plot"'));
   assert.ok($('#dataset-space').innerHTML.includes('data-board-row="0"'));assert.equal(monitorViews.some(([k])=>k==='dataset'),false);
   assert.equal(placeBoardField('acp','dimension'),false);
   placeBoardField('scene','dimension');placeBoardField('scene','dimension');placeBoardField('acp','metric');
@@ -415,6 +416,24 @@ await vm.runInContext(`(async()=>{
   assert.notEqual(copyId,'saved-view');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'14');
   await assert.rejects(()=>persistBoardView('','第二个配置'),/已被使用/);
   await persistBoardView('saved-view','');assert.equal(databaseRecords('boardViews').find(v=>v.id==='saved-view').query.days,'7');
+  selectBoardDataset('demands');
+  assert.equal(dataBoard.dataset,'demands');assert.equal(canPlaceBoardField('ecpm','metric'),false);
+  const demandSource=boardSource().records;assert.ok(demandSource.length);
+  const match=demandSource[0];
+  editBoard({days:'1',end:match.date,dimensions:['state'],filters:['state'],criteria:{state:match.state}});
+  runBoardQuery();renderDataBoard();
+  assert.equal(renderedBoardRows[0].values.demandCount,demandSource.filter(r=>r.date===match.date&&r.state===match.state).length);
+  assert.ok(boardDetail(renderedBoardRows[0]).includes(match.title));
+  const demandView=await persistBoardView('','需求状态分布');
+  selectBoardDataset('experiments');assert.deepEqual(explorerDraft.filters,[]);
+  assert.equal(canPlaceBoardField('spendDiff','metric'),true);
+  assert.equal(canPlaceBoardField('state','dimension'),false);
+  const observations=boardDatasetRecords('experiments',demos,reportToday());
+  assert.ok(observations.length>1);
+  const groupedObs=workspaceBoardGroups(observations,{dimensions:['demand'],filters:[]},{start:'2000-01-01',end:reportToday()});
+  assert.equal(groupedObs[0].values.demandCount,1);assert.equal(groupedObs[0].values.spendDiff,null);
+  activateSavedBoard(demandView);assert.equal(dataBoard.dataset,'demands');assert.equal(dataBoard.criteria.state,match.state);
+  activateSavedBoard('saved-view');assert.equal(dataBoard.dataset,'revenue');
   view.nav='经营监控';render();assert.ok($('#dataset-space').hidden);
   const bad={...demo.at(-1),customers:[{tag:'餐饮',revenue:10,clicks:1,activePoi:5}]};
   await assert.rejects(()=>importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[bad]}),/在投 POI/);

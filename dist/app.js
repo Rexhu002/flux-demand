@@ -163,7 +163,7 @@ if(assistantOpen){$('#subtitle').textContent='需求进度、实验异常和自�
 if(homeOpen){renderHome();return;}
 if(companyOpen){$('#subtitle').textContent='管理当前公司的实验口径、数据来源和 Agent。';renderCompanyPage();return;}
 if(boardOpen){
-  $('#subtitle').textContent='按经营日报的维度、指标和日期查看明细。';
+  $('#subtitle').textContent='选择数据集，按维度、指标和日期查看明细。';
   renderDataBoard();return;
 }
 if(toolboxOpen){

@@ -1,11 +1,58 @@
 'use strict';
 
-const dataBoard={dimensions:['date'],metrics:['revenue'],rankMetric:'revenue',selected:null,days:'7',end:'',adType:'',scene:'',display:'auto',tag:'',filters:['adType'],sort:'default',limit:'0',legend:true,grid:true};
+const dataBoard={dataset:'revenue',criteria:{},dimensions:['date'],metrics:['revenue'],rankMetric:'revenue',selected:null,days:'7',end:'',adType:'',scene:'',display:'auto',tag:'',filters:['adType'],sort:'default',limit:'0',legend:true,grid:true};
 const boardDims={adType:'广告类型',scene:'广告场景',date:'统计日',tag:'客户 showtag'};
 const boardMeasures={
   revenue:['日均收入','元/日'],impressions:['日均展现','次/日'],clicks:['日均有效点击','次/日'],
   ecpm:['展示 eCPM','元'],ctr:['有效点击率','%'],acp:['ACP','元']
 };
+const boardDatasets={
+  revenue:{name:'经营日报',dims:Object.keys(boardDims),measures:Object.keys(boardMeasures),metric:'revenue'},
+  demands:{name:'需求登记明细',dims:['date','state','priority','category','demand'],measures:['demandCount'],metric:'demandCount'},
+  experiments:{name:'实验分组日报',dims:['date','demand','stage','pair','placement'],measures:['samples','demandCount','spendDiff','cpaDiff'],metric:'samples'}
+};
+Object.assign(boardDims,{state:'当前状态',priority:'优先级',category:'策略方向',demand:'需求编号',stage:'实验段',pair:'对照 / 实验 SID',placement:'流量版位'});
+Object.assign(boardMeasures,{demandCount:['需求数','个'],samples:['分组观测数','条'],spendDiff:['消耗相对变化','%'],cpaDiff:['CPA 相对变化','%']});
+const boardDatasetCache=new Map();
+function boardDatasetRecords(dataset,demands,through){
+  const cache=boardDatasetCache.get(dataset);
+  if(cache?.demands===demands&&cache.through===through)return cache.records;
+  const records=[];
+  for(const row of demands){
+    const demand='AD-'+row.id,title=row.title;
+    if(dataset==='demands'){
+      const created=new Date(row.created);
+      if(!Number.isFinite(created.getTime()))continue;
+      const date=activityDayFormat.format(created);
+      if(date<=through)records.push({date,demand,title,state:row.state,priority:row.priority,category:row.cat||'未标注'});
+    }else{
+      for(const stage of allSegments(row))for(const group of scopedMetricGroups(stage)){
+        for(const day of groupDays(stage,group,{start:stage.start||'',through})){
+          const {metrics}=periodMetrics(group,[day]);
+          records.push({date:day.date,demand,title,stage:'第 '+stage.number+' 段',pair:group.controlSid+' / '+group.sid,
+            placement:group.placement||'未标注',spendDiff:metrics.cost.change,cpaDiff:metrics.cpa.change});
+        }
+      }
+    }
+  }
+  boardDatasetCache.set(dataset,{demands,through,records});
+  return records;
+}
+function workspaceBoardGroups(records,q,period){
+  const groups=new Map();
+  for(const record of records){
+    if(record.date<period.start||record.date>period.end||q.filters.some(k=>q.criteria?.[k]&&q.criteria[k]!==record[k]))continue;
+    const id=JSON.stringify(q.dimensions.map(k=>record[k]));
+    if(!groups.has(id))groups.set(id,{id,fields:record,label:q.dimensions.map(k=>record[k]).join(' / '),records:[]});
+    groups.get(id).records.push(record);
+  }
+  for(const group of groups.values()){
+    const data=group.records;
+    group.values={samples:data.length,demandCount:new Set(data.map(r=>r.demand)).size,
+      spendDiff:data.length===1?data[0].spendDiff:null,cpaDiff:data.length===1?data[0].cpaDiff:null};
+  }
+  return [...groups.values()];
+}
 let boardChart=null,chartLibrary=null;
 function destroyBoardChart(){boardChart?.destroy();boardChart=null;}
 
@@ -62,6 +109,13 @@ function boardSelect(id,label,items,value){
   return '<label>'+label+' <select id="'+id+'">'+Object.entries(items).map(([k,v])=>'<option value="'+esc(k)+'" '+(k===value?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
 }
 function boardDetail(g){
+  if(dataBoard.dataset!=='revenue'){
+    const keys=boardDatasets[dataBoard.dataset].dims;
+    const experiment=dataBoard.dataset==='experiments';
+    const headers=[...keys.map(k=>boardDims[k]),'需求名称',...(experiment?['消耗相对变化（%）','CPA 相对变化（%）']:[])];
+    const records=g.records.map(r=>[...keys.map(k=>r[k]),r.title,...(experiment?[groupNumber(r.spendDiff),groupNumber(r.cpaDiff)]:[])]);
+    return '<div class="board-raw"><h3>来源明细</h3>'+monitorTable(headers,records)+'</div>';
+  }
   const customer=dataBoard.dimensions.includes('tag')||!!dataBoard.tag;
   const showScope=g.records.some(r=>r.workstreamId);
   const headers=['统计日','广告类型','广告场景',...(showScope?['业务线']:[]),...(customer?['客户 showtag']:[]),'收入（元）',...(customer?[]:['展现']),'有效点击'];
@@ -78,14 +132,14 @@ function boardMarkup(rows,coverageLabel){
       return j?'<td>'+label+'</td>':'<th scope="row"><button type="button" class="scene-link" data-board-row="'+i+'" aria-expanded="'+opened+'">'+label+'</button></th>';
     }).join('');
     const cells=metrics.map(k=>'<td>'+groupNumber(g.values[k])+'</td>').join('');
-    const coverage=g.records.length+'/'+g.expected;
+    const coverage=dataBoard.dataset==='revenue'?g.records.length+'/'+g.expected:g.records.length;
     return '<tr>'+fields+cells+'<td>'+coverage+'</td></tr>'+(opened?'<tr><td colspan="'+(dimensions.length+metrics.length+1)+'">'+boardDetail(g)+'</td></tr>':'');
   }).join('');
   const heading=dimensions.map(k=>boardDims[k]).join(' × ')+' · '+metrics.map(k=>boardMeasures[k][0]).join('、');
-  const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>boardMeasures[k].join(' · ')),'记录覆盖'];
+  const headers=[...dimensions.map(k=>boardDims[k]),...metrics.map(k=>boardMeasures[k].join(' · ')),dataBoard.dataset==='revenue'?'记录覆盖':'来源记录数'];
   const table='<div class="monitor-scroll dataset-table"><table><thead><tr>'+headers.map(name=>'<th scope="col">'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+tableRows+'</tbody></table></div>';
   const unavailable=customer&&metrics.some(k=>['ecpm','impressions','ctr'].includes(k));
-  const caption=[coverageLabel,customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
+  const caption=[coverageLabel,dataBoard.dataset==='experiments'?'每条为一个实验段、SID 配对和版位的完整日观测。变化率仅在单条观测时展示':dataBoard.dataset==='demands'?'按登记日统计，状态为当前状态':customer?'客户侧明细':'流量侧经营数据',dataBoard.limit!=='0'?'Top '+dataBoard.limit:'',unavailable?'客户明细缺少展现量，相关指标显示 —':''].filter(Boolean).join(' · ');
   return '<section class="pool monitor-panel dataset-panel"><h2>'+esc(heading)+'</h2><small class="board-pending" '+(boardChanged()?'':'hidden')+'>有未执行的更改 · 当前图表为上次查询结果</small><p>'+esc(caption)+'</p>'+
     (rows.length?(dataBoard.display==='table'?'':'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="所选日期范围的指标，详细数值见下表"></canvas></div><div id="board-series"></div>')+
       '<h3 id="board-detail-heading" tabindex="-1">指标明细</h3><p>点击第一列查看原始记录。缺记录、缺指标或分母为零时显示 —。</p>'+table:'<p class="rev-empty">所选范围没有记录。</p>')+'</section>';

@@ -222,9 +222,14 @@ function identity(collection,row){
       }
     }else{
       if(row.source!==undefined&&!['monitorSample','hiveDemo','workspace'].includes(row.source))invalid('看板数据来源无效');
-      const q=row.query,dims=['date','adType','scene','tag'],metrics=['revenue','impressions','clicks','ecpm','ctr','acp'];
+      const q=row.query,dataset=q?.dataset===undefined?'revenue':q.dataset;
+      if(!['revenue','demands','experiments'].includes(dataset))invalid('未知的看板数据集');
+      const dims={revenue:['date','adType','scene','tag'],demands:['date','state','priority','category','demand'],experiments:['date','demand','stage','pair','placement']}[dataset];
+      const metrics={revenue:['revenue','impressions','clicks','ecpm','ctr','acp'],demands:['demandCount'],experiments:['samples','demandCount','spendDiff','cpaDiff']}[dataset];
+      if(q?.criteria!==undefined&&(!q.criteria||typeof q.criteria!=='object'||Array.isArray(q.criteria)||
+        Object.entries(q.criteria).some(([k,v])=>!dims.slice(1).includes(k)||typeof v!=='string'||v.length>2000)))invalid('看板数据集筛选无效');
       const list=(v,allowed)=>Array.isArray(v)&&v.every(k=>allowed.includes(k))&&v.length===new Set(v).size;
-      if(typeof row.name!=='string'||!row.name.trim()||row.name.length>60||!q||Object.keys(q).some(k=>!['dimensions','metrics','filters','rankMetric','days','end','adType','scene','tag','display','sort','limit','legend','grid'].includes(k))||!list(q.dimensions,dims)||!q.dimensions.length||
+      if(typeof row.name!=='string'||!row.name.trim()||row.name.length>60||!q||Object.keys(q).some(k=>!['dataset','criteria','dimensions','metrics','filters','rankMetric','days','end','adType','scene','tag','display','sort','limit','legend','grid'].includes(k))||!list(q.dimensions,dims)||!q.dimensions.length||
         !list(q.metrics,metrics)||!q.metrics.length||!q.metrics.includes(q.rankMetric)||!list(q.filters,dims.slice(1))||
         !['auto','line','area','bar','horizontal','table'].includes(q.display)||!['default','desc'].includes(q.sort)||!['0','3','5','10'].includes(q.limit)||
         !Number.isSafeInteger(Number(q.days))||Number(q.days)<1||Number(q.days)>36600||!(q.end===''||day(q.end))||
