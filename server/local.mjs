@@ -2,7 +2,7 @@ import {upstreamBaseline} from '../scripts/baseline.mjs';
 import {isActivityRoute} from './activity-access.mjs';
 import {pruneUsage} from './usage.mjs';
 import {workbenchApi} from './member-access.mjs';
-import {localAuthenticator} from './local-auth.mjs';
+import {localAuthenticator,storedLocalSecret} from './local-auth.mjs';
 import {demoApi} from './demo.mjs';
 import http from 'node:http';
 import {readFile,access} from 'node:fs/promises';
@@ -11,6 +11,7 @@ import {openDatabase} from './sqlite.mjs';
 
 const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||8080);
 const directory=resolve(process.env.DATA_DIR||'./data');
+const serverEnv={...process.env,FLOWDESK_IM_KEY:process.env.FLOWDESK_IM_KEY||Buffer.from(storedLocalSecret(directory,'im-bot-key'),'base64url').toString('base64')};
 const auth=localAuthenticator(process.env,directory);
 const db=openDatabase(resolve(directory,'flowdesk.sqlite'));
 const site=new URL('../dist/',import.meta.url);
@@ -40,7 +41,7 @@ const server=http.createServer(async(req,res)=>{
       }
       const request=new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
         body:req.method==='POST'?Buffer.concat(chunks):undefined});
-      const result=await workbenchApi(request,db,process.env,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'',verified,deployedBaseline);
+      const result=await workbenchApi(request,db,serverEnv,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'',verified,deployedBaseline);
       res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);res.end();return;}

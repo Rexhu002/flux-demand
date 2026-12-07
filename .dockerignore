@@ -90,8 +90,10 @@
 !dist/hive-fields.js
 !dist/hive-board.js
 !drizzle/0014_hive_board_datasets.sql
+!drizzle/0015_im_bot_settings.sql
 !server/assistant-ai.mjs
 !server/assistant-im.mjs
+!server/im-settings.mjs
 !server/audit.mjs
 !server/demo.mjs
 !server/deployment.mjs

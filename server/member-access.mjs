@@ -196,7 +196,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     }
     if(url.pathname.startsWith('/api/assistant/')){
       if(!workAssistant)refuse();
-      if(url.pathname==='/api/assistant/im')return await assistantImApi(request,env,companyId,manager);
+      if(url.pathname==='/api/assistant/im')return await assistantImApi(request,env,companyId,manager,fetch,db);
       return await assistantAiApi(request,env);
     }
     if(managementRole){

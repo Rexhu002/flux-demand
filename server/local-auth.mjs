@@ -8,9 +8,9 @@ function secretMatches(a,b){
   return timingSafeEqual(digest(a),digest(b));
 }
 
-function storedOwnerPassword(directory){
+export function storedLocalSecret(directory,name){
   mkdirSync(directory,{recursive:true});
-  const file=join(directory,'owner-password');
+  const file=join(directory,name);
   try{return readFileSync(file,'utf8').trim();}catch(error){if(error.code!=='ENOENT')throw error;}
   const temp=file+'.'+randomBytes(8).toString('hex');
   writeFileSync(temp,randomBytes(32).toString('base64url')+'\n',{mode:0o600,flag:'wx'});
@@ -28,7 +28,7 @@ export function localAuthenticator(env,directory){
     }};
   }
   if(env.FLOWDESK_MEMBERS||env.FLOWDESK_OWNER_SUBJECT)throw Error('配置公司 SSO 身份时必须设置 FLOWDESK_PROXY_KEY。');
-  const password=env.FLOWDESK_OWNER_PASSWORD||storedOwnerPassword(directory);
+  const password=env.FLOWDESK_OWNER_PASSWORD||storedLocalSecret(directory,'owner-password');
   if(!password)throw Error('请配置有效的本地管理员密码。');
   return {basic:true,identify(headers){
     const auth=headers.get('authorization')||'';

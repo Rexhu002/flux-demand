@@ -1,4 +1,4 @@
-// Only the deployment can register destinations. A channel belongs to one identity in one company.
+import {imScope,imRows,imPublic,imSave,imCredentials,checkImAddress,imGatewayOrigins} from './im-settings.mjs';
 const imProviders=['feishu','wecom','webhook'];
 const imReply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 function configuredBots(env,company,actor){
@@ -14,11 +14,13 @@ function configuredBots(env,company,actor){
   }
   return bots;
 }
-export async function assistantImApi(request,env,company,actor,fetcher=fetch){
+export async function assistantImApi(request,env,company,actor,fetcher=fetch,db=null){
   if(!actor?.subject||!actor.issuer||actor.workAssistant!==true)return imReply({error:'仅超级管理员可使用个人机器人。'},403);
   let bots;
   try{bots=configuredBots(env,company,actor);}catch{return imReply({error:'机器人配置无效，请核对服务端 FLOWDESK_IM_BOTS。'},503);}
-  if(request.method==='GET')return imReply({bots:bots.map(({id,name,provider})=>({id,name,provider})),identity:{company,issuer:actor.issuer,subject:actor.subject}});
+  const scope=imScope(company,actor);
+  const rows=db?await imRows(db,scope):[];
+  if(request.method==='GET')return imReply({bots:bots.map(({id,name,provider})=>({id,name,provider})).concat(rows.map(imPublic)),canManage:!!db,gateways:imGatewayOrigins(env),identity:{company,issuer:actor.issuer,subject:actor.subject}});
   if(request.method!=='POST')return imReply({error:'仅支持 GET 和 POST。'},405);
   if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return imReply({error:'请使用 JSON。'},415);
   let body;
@@ -27,7 +29,21 @@ export async function assistantImApi(request,env,company,actor,fetcher=fetch){
     if(new TextEncoder().encode(raw).length>12000)return imReply({error:'消息过长。'},413);
     body=JSON.parse(raw);
   }catch{return imReply({error:'消息格式无效。'},400);}
-  const bot=bots.find(b=>b.id===body?.bot);
+  let bot;
+  try{
+    if(['create','update'].includes(body?.action)){
+      if(!db)return imReply({error:'当前环境只支持部署配置。'},403);
+      return imReply(await imSave(db,scope,env,body,rows));
+    }
+    bot=bots.find(b=>b.id===body?.bot);
+    if(!bot){
+      const row=rows.find(b=>b.id===body?.bot&&b.enabled);
+      if(row){
+        bot={...row,...await imCredentials(row,scope,env)};
+        checkImAddress(bot.url,bot.provider,env);
+      }
+    }
+  }catch(err){return imReply({error:err.imStatus?err.message:'机器人设置暂时无法保存。'},err.imStatus||503);}
   if(!bot)return imReply({error:'所选机器人未接入当前账号。'},404);
   const test=body.action==='test';
   if(!test&&(body.action!=='send'||typeof body.text!=='string'||!body.text.trim()||new TextEncoder().encode(body.text).length>2000))

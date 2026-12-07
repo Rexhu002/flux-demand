@@ -40,3 +40,34 @@ test('未接入、错误配置和过长消息不会发起请求，超时提醒�
   assert.equal((await assistantImApi(req({bot:'personal',action:'test'}),{},'default',actor)).status,404);
   assert.match((await (await assistantImApi(req({bot:'personal',action:'test'}),env,'default',actor,()=>{throw Error('secret');})).json()).error,/查看 IM/);
 });
+
+import {openDatabase} from '../server/sqlite.mjs';
+test('前端配置加密持久化、隔离、版本冲突、停用与凭据轮换',async()=>{
+  const db=openDatabase(':memory:');
+  const env={FLOWDESK_IM_KEY:Buffer.alloc(32,7).toString('base64'),FLOWDESK_IM_GATEWAYS:'https://im.example.com'};
+  const received=[];
+  const fetcher=async(url,init)=>{received.push([url,init.headers.Authorization]);return new Response(null,{status:204});};
+  const api=(body,company='default',who=actor)=>assistantImApi(req(body),env,company,who,fetcher,db);
+  try{
+    const create={action:'create',provider:'webhook',name:'提醒',enabled:true,url:'https://im.example.com/hook?key=secret-path',token:'secret-token'};
+    assert.equal((await api({...create,url:'https://other.example.com/'})).status,400);
+    assert.equal((await api(create,'default',{...actor,workAssistant:false})).status,403);
+    const {id}=await (await api(create)).json();assert.ok(id);
+    const raw=db.prepare('SELECT * FROM im_bot_settings').all().results;
+    assert.doesNotMatch(JSON.stringify(raw),/secret-path|secret-token/);
+    assert.doesNotMatch(await (await api()).text(),/secret-path|secret-token/);
+    const edit={...create,action:'update',enabled:false,url:'',token:'',bot:id,version:1};
+    assert.equal((await api(edit,'other')).status,404);
+    assert.equal((await api(edit,'default',{...actor,subject:'other'})).status,404);
+    assert.equal((await api(edit)).status,200);
+    assert.equal((await api(edit)).status,409);
+    assert.equal((await api({action:'test',bot:id})).status,404);
+    assert.equal(received.length,0);
+    assert.equal((await api({...edit,enabled:true,version:2})).status,200);
+    assert.equal((await api({action:'test',bot:id})).status,200);
+    assert.deepEqual(received.pop(),[create.url,'Bearer secret-token']);
+    assert.equal((await api({...edit,enabled:true,version:3,url:'https://im.example.com/new'})).status,200);
+    assert.equal((await api({action:'test',bot:id})).status,200);
+    assert.deepEqual(received.pop(),['https://im.example.com/new',undefined]);
+  }finally{db.close();}
+});

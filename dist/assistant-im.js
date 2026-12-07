@@ -1,11 +1,11 @@
 'use strict';
 
 const assistantImProviders={feishu:'飞书',wecom:'企业微信',webhook:'公司 IM Webhook'};
-const imDemoBots=[{id:'demo',name:'我的提醒（模拟会话）',provider:'webhook'}];
+const imDemoBots=[{id:'demo',name:'我的提醒（模拟会话）',provider:'webhook',enabled:true,version:1,editable:true}];
 
 async function assistantImRequest(body){
   if(!canUseWorkAssistant())throw Error('当前账号没有工作助理权限。');
-  if(demoMode)return body?{simulated:true}:{bots:imDemoBots,identity:{company:companyId,issuer:'local',subject:'owner'}};
+  if(demoMode)return demoImConfig(body);
   const response=await fetch('/api/assistant/im?company='+encodeURIComponent(companyId),body?{
     method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
   }:{cache:'no-store',credentials:'same-origin'});
@@ -13,16 +13,59 @@ async function assistantImRequest(body){
   if(!response.ok)throw Error(result.error||'机器人接口暂时不可用。');
   return result;
 }
+function demoImConfig(body){
+  const key='flowdesk-im-demo-v1-'+companyId;
+  const bots=JSON.parse(localStorage.getItem(key)||'null')||imDemoBots;
+  if(!body)return {bots,canManage:true,gateways:['https://im.example.com']};
+  if(!['create','update'].includes(body.action))return {simulated:true};
+  const editing=body.action==='update',old=bots.find(b=>b.id===body.bot);
+  if(editing&&(!old||old.version!==body.version))throw Error('配置已变化，请刷新后重试。');
+  const bot={id:editing?old.id:crypto.randomUUID(),name:body.name,provider:editing?old.provider:body.provider,enabled:body.enabled,version:(old?.version||0)+1,editable:true};
+  localStorage.setItem(key,JSON.stringify(editing?bots.map(b=>b.id===bot.id?bot:b):[...bots,bot]));
+  return {saved:true,id:bot.id};
+}
 async function loadAssistantIm(host){
   if(!host||!canUseWorkAssistant())return;
   host.innerHTML='<p role="status">正在读取个人机器人…</p>';
   try{
-    const {bots,identity}=await assistantImRequest();
-    const example={...identity,id:'my-reminders',name:'我的提醒群',provider:'webhook',url:'https://im.example.com/assistant'};
-    host.innerHTML='<h3>个人 IM 机器人</h3><p class="settings-help">'+(demoMode?'演练使用模拟会话。':'只显示绑定到当前公司和你账号的机器人。')+'</p>'+
-      (bots.length?bots.map(b=>'<div class="settings-assistant"><div><strong>'+esc(b.name)+'</strong><p class="settings-help">'+esc(assistantImProviders[b.provider])+'</p></div><button type="button" class="outline" data-im-test="'+esc(b.id)+'">测试消息</button></div>').join(''):'<p>尚未绑定机器人。按下方示例配置后，刷新即可测试。</p>')+
-      '<details class="settings-notes"><summary>接入新的机器人</summary><p>在部署环境设置 FLOWDESK_IM_BOTS，重启服务后刷新列表。每个机器人占一条配置，Webhook 地址和令牌仅保存在服务端。</p><p>provider 可选 feishu（飞书）、wecom（企业微信）、webhook（公司 IM 网关）。</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify([example],null,2))+'</pre></details><button type="button" class="outline" data-im-refresh>刷新列表</button>';
+    const {bots,canManage,gateways}=await assistantImRequest();
+    host.innerHTML='<div class="settings-assistant"><div><h3>个人 IM 机器人</h3><p class="settings-help">'+(demoMode?'演练只保存名称、平台和启用状态，请使用示例地址。':'绑定当前公司和账号，可在工作助理中选择接收提醒的会话。')+'</p></div>'+
+      (canManage?'<button type="button" class="primary" data-im-new>添加机器人</button>':'')+'</div>'+
+      (bots.length?bots.map(b=>'<div class="settings-assistant"><div><strong>'+esc(b.name)+'</strong><p class="settings-help">'+esc(assistantImProviders[b.provider])+' · '+(b.enabled===false?'已停用':'已启用')+(b.editable?'':' · 部署配置')+'</p></div><div>'+
+        (b.enabled===false?'':'<button type="button" class="outline" data-im-test="'+esc(b.id)+'">测试消息</button> ')+
+        (b.editable?'<button type="button" class="outline" data-im-edit="'+esc(b.id)+'">编辑</button>':'')+'</div></div>').join(''):'<p>还没有接收提醒的机器人。</p>')+
+      '<button type="button" class="outline" data-im-refresh>刷新列表</button>';
+    host.querySelector('[data-im-new]')?.addEventListener('click',()=>editImBot(null,gateways,host));
+    for(const button of host.querySelectorAll('[data-im-edit]'))button.onclick=()=>editImBot(bots.find(b=>b.id===button.dataset.imEdit),gateways,host);
   }catch(err){host.innerHTML='<p role="alert">'+esc(err.message)+'</p><button type="button" class="outline" data-im-refresh>重试</button>';}
+}
+function editImBot(bot,gateways,host){
+  const providers=Object.entries(assistantImProviders).map(([k,v])=>'<option value="'+k+'" '+(k===bot?.provider?'selected':'')+'>'+v+'</option>').join('');
+  openDialog(dhead(bot?'编辑机器人':'添加机器人')+'<form id="im-config" data-watch-draft><div class="dbody"><label class="field">会话名称<input name="name" value="'+esc(bot?.name||'')+'" placeholder="例如：我的实验提醒群" required maxlength="80" autofocus></label>'+
+    '<label class="field">机器人平台<select name="provider" '+(bot?'disabled':'')+'>'+providers+'</select></label><label class="field">Webhook 地址<input name="url" type="password" autocomplete="new-password" maxlength="3000" '+(bot?'placeholder="已保存，留空沿用"':'required placeholder="https://…"')+'></label><p class="settings-help" data-im-hint></p>'+
+    '<div data-im-token><label class="field">Bearer 令牌（可选）<input name="token" type="password" autocomplete="new-password" maxlength="2048" placeholder="'+(bot?'留空沿用，更换地址时请重新填写':'网关要求鉴权时填写')+'"></label>'+
+    (bot?'<label><input type="checkbox" name="clearToken"> 清除已保存的令牌</label>':'')+'</div><label><input type="checkbox" name="enabled" '+(bot?.enabled===false?'':'checked')+'> 启用此机器人</label>'+
+    '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存机器人</button></div></form>');
+  const form=document.getElementById('im-config'),f=form.elements;
+  function fields(){
+    const custom=f.provider.value==='webhook';
+    form.querySelector('[data-im-token]').hidden=!custom;
+    form.querySelector('[data-im-hint]').textContent=demoMode?'模拟地址示例：https://im.example.com/assistant':custom?(gateways?.length?'允许的网关：'+gateways.join('、'):'请先由部署管理员在 FLOWDESK_IM_GATEWAYS 登记公司网关来源。'):'从目标会话的机器人设置复制官方 Webhook 地址。';
+  }
+  fields();f.provider.onchange=fields;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const submit=form.querySelector('[type=submit]'),error=form.querySelector('[role=alert]');
+    if(submit.disabled)return;
+    const url=f.url.value.trim();
+    if(url&&!/^https:\/\//i.test(url)){error.textContent='请输入 HTTPS 地址。';return;}
+    submit.disabled=true;error.textContent='';
+    try{
+      await assistantImRequest({action:bot?'update':'create',bot:bot?.id,version:bot?.version,name:f.name.value.trim(),provider:f.provider.value,url,token:f.provider.value==='webhook'?f.token.value:'',clearToken:!!f.clearToken?.checked,enabled:f.enabled.checked});
+      if(form.isConnected){f.url.value='';f.token.value='';dialog.close();form.remove();}
+      await loadAssistantIm(host);toast('机器人设置已保存');
+    }catch(err){error.textContent=err.message;submit.disabled=false;}
+  };
 }
 async function openImPreview(item,testId){
   if(!canUseWorkAssistant())return;
@@ -32,8 +75,8 @@ async function openImPreview(item,testId){
   try{
     const {bots}=await assistantImRequest();
     if(!host.isConnected)return;
-    const options=testId?bots.filter(b=>b.id===testId):bots;
-    if(!options.length){host.innerHTML='<p>当前账号尚未接入机器人。请在「设置 → Agent 接入 → 个人 IM 机器人」查看配置示例。</p>';return;}
+    const options=bots.filter(b=>b.enabled!==false&&(!testId||b.id===testId));
+    if(!options.length){host.innerHTML='<p>没有可用机器人。请前往「设置 → Agent 接入 → 个人 IM 机器人」添加或启用。</p>';return;}
     host.innerHTML='<label class="field">接收会话<select data-im-recipient>'+options.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.name)+' · '+esc(assistantImProviders[b.provider])+'</option>').join('')+'</select></label>'+
       '<label class="field">消息预览<textarea rows="5" data-im-message '+(testId?'readonly':'')+'>'+esc(text)+'</textarea></label><p class="settings-help">'+(demoMode?'模拟发送仅在本次演练生效。':'所选会话的成员都能看到这条消息。')+'</p><p role="status" data-im-status></p><div class="actions"><button type="button" class="outline" data-close>关闭</button><button type="button" class="primary" data-im-confirm>'+ (demoMode?'模拟发送':'确认发送')+'</button></div>';
     const confirm=host.querySelector('[data-im-confirm]');
