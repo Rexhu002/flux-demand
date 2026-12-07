@@ -36,16 +36,18 @@ let suppressClick = null;
 
 function beginDrag(event) {
   if (gesture || !event.isPrimary || event.button !== 0) return;
-  const source = event.target.closest('.boardcard, .gbar, .backlog-card');
+  const source = event.target.closest('.boardcard, .gbar, .backlog-card, .gnode, .grank');
   if (!source) return;
-  const row = rows.find(r => r.id === Number(source.dataset.id));
+  const row = rows.find(r => r.id === Number(source.dataset.id||source.dataset.owner||source.dataset.rankRow));
   if (!row) return;
   const board = source.matches('.boardcard');
-  const backlog = source.matches('.backlog-card');
+  const create=source.dataset.createNode, reorder=source.matches('.grank');
+  const backlog = source.matches('.backlog-card') || !!create;
+  if((create||reorder)&&row.archived)return;
   gesture = {
-    pointer: event.pointerId, source, row, board, backlog, active:false,
+    pointer: event.pointerId, source, row, board, backlog, create, reorder, active:false,
     startX:event.clientX, startY:event.clientY, x:event.clientX, y:event.clientY,
-    scroll:backlog ? document.querySelector('.gscroll') : source.closest(board ? '.board' : '.gscroll'),
+    scroll:backlog || reorder ? document.querySelector('.gscroll') : source.closest(board ? '.board' : '.gscroll'),
     edge:event.target.closest('[data-edge]')?.dataset.edge || 'move',
     track:source.dataset.track, month:ganttMonth
   };
@@ -62,9 +64,9 @@ function startPreview(g) {
   document.body.append(g.hint);
   if (g.backlog) {
     g.ticks = [...g.scroll.querySelectorAll('.gticks > span')];
-    g.lane = g.scroll.querySelector('.schedule-track');
+    g.lane = g.source.closest('.gtask')?.querySelector('.gtrack') || g.scroll.querySelector('.schedule-track');
     g.lane.classList.add('accepting-drop');
-  } else if (!g.board) {
+  } else if (!g.board && !g.reorder) {
     g.grid = g.source.closest('.gtrack');
     g.originalColumn = g.source.style.gridColumn;
     g.monthDays = new Date(Number(g.month.slice(0,4)), Number(g.month.slice(5)), 0).getDate();
@@ -103,7 +105,7 @@ function previewTimeline(g) {
   const days = Math.round(offset / (grid.width / g.monthDays));
   g.patch = shiftTimeline(g.row, g.track, g.edge, days);
   const updated = {...g.row, ...g.patch};
-  g.error = validateWorkflow(updated);
+  g.error = timelineIssue(g.row,g.patch);
   g.inside = g.x >= bounds.left && g.x <= bounds.right && g.y >= bounds.top && g.y <= bounds.bottom;
   const [firstKey, lastKey] = timelineFields[g.track];
   const start = updated[firstKey] || updated[lastKey];
@@ -116,6 +118,29 @@ function previewTimeline(g) {
   return g.error || (start === end ? endpoint(start) : endpoint(start)+' 至 '+endpoint(end));
 }
 
+const nodeLabels={exp:'实验观察',rec:'实际回收',dev:'研发排期'};
+function timelineIssue(row,patch){
+  if(patch.collected&&patch.collected>reportToday())return '实际回收日期不能晚于今天。';
+  return validateWorkflow({...row,...patch});
+}
+function newNodePatch(track,date){
+  if(track==='rec')return {collected:date};
+  const [start,end]=timelineFields[track];
+  return {[start]:date,[end]:date};
+}
+function previewOrder(g){
+  g.target?.classList.remove('grank-before','grank-after');
+  const hit=document.elementFromPoint(g.x,g.y)?.closest('[data-rank-target]');
+  g.target=null;
+  if(!hit||hit===g.source.closest('[data-rank-target]'))return '拖到目标需求的上方或下方';
+  const target=rows.find(r=>r.id===Number(hit.dataset.rankTarget));
+  if(!target||target.archived)return '请选择可调整顺序的需求';
+  const rect=hit.getBoundingClientRect();
+  g.after=g.y>=rect.top+rect.height/2;
+  g.target=hit;
+  hit.classList.add(g.after?'grank-after':'grank-before');
+  return '移到「'+target.title+'」'+(g.after?'之后':'之前');
+}
 function previewBacklog(g) {
   const hit = document.elementFromPoint(g.x, g.y);
   const axis = hit?.closest('.gticks, .schedule-track, .gtrack');
@@ -124,7 +149,12 @@ function previewBacklog(g) {
   g.selectedTick = null;
   g.date = '';
   g.lane.style.removeProperty('--drop-index');
-  if (!axis || !g.scroll.contains(axis) || g.month!==ganttMonth) return '拖到时间轴上选择研发日期';
+  g.error='';
+  const own=g.source.closest('.gtask');
+  if (!axis || !g.scroll.contains(axis) || g.month!==ganttMonth ||
+      (g.create&&axis.matches('.gtrack')&&axis.closest('.gtask')!==own))
+    return '拖到日期表头或本需求时间轴';
+
   const bounds = axis.getBoundingClientRect();
   const index = Math.floor((g.x-bounds.left)*ticks.length/bounds.width);
   if (!ticks[index]) return '拖到日期上以放置';
@@ -132,11 +162,14 @@ function previewBacklog(g) {
   g.selectedTick = ticks[index];
   g.selectedTick.classList.add('drop-day');
   g.lane.style.setProperty('--drop-index', index);
-  return '研发排期 · '+g.date+' · '+chinaCalendarDay(g.date).label;
+  const kind=g.create||'dev';
+  g.patch=newNodePatch(kind,g.date);
+  g.error=timelineIssue(g.row,g.patch);
+  return g.error||nodeLabels[kind]+' · '+g.date+' · '+chinaCalendarDay(g.date).label;
 }
 
 function preview(g) {
-  g.hint.textContent = g.backlog ? previewBacklog(g) : g.board ? previewBoard(g) : previewTimeline(g);
+  g.hint.textContent = g.reorder ? previewOrder(g) : g.backlog ? previewBacklog(g) : g.board ? previewBoard(g) : previewTimeline(g);
   const rect = g.hint.getBoundingClientRect();
   const left = Math.max(4, Math.min(innerWidth-rect.width-4, g.x+12));
   const top = g.y+rect.height+22 < innerHeight ? g.y+16 : Math.max(4,g.y-rect.height-10);
@@ -146,7 +179,7 @@ function preview(g) {
 function autoScroll() {
   const g = gesture;
   if (!g?.active) return;
-  if (g.backlog) {
+  if (g.backlog || g.reorder) {
     const vertical = g.y < 42 ? g.y-42 : Math.max(0,g.y-innerHeight+42);
     if (vertical) {
       const old = window.scrollY;
@@ -194,7 +227,8 @@ async function finishDrag(commit) {
     g.selectedTick?.classList.remove('drop-day');
     g.lane.classList.remove('accepting-drop');
     g.lane.style.removeProperty('--drop-index');
-  } else if (!g.board) g.source.style.gridColumn = g.originalColumn;
+  } else if (g.reorder) g.target?.classList.remove('grank-before','grank-after');
+  else if (!g.board) g.source.style.gridColumn = g.originalColumn;
   if (g.source.hasPointerCapture(g.pointer)) g.source.releasePointerCapture(g.pointer);
   if (!commit) return;
   // Compare against the stored version before applying the gesture to a record.
@@ -204,11 +238,25 @@ async function finishDrag(commit) {
     rows=latest; render(); toast('需求已更新，请重新拖动'); return;
   }
   let patch, ranks, log, message;
+  if(g.reorder){
+    if(!g.target)return;
+    const target=latest.find(r=>r.id===Number(g.target.dataset.rankTarget));
+    if(!target||target.archived)return;
+    const position=target.rank+(g.after?1:0)-(row.rank<target.rank?1:0);
+    if(position!==row.rank){
+      const left=g.scroll.scrollLeft;
+      await quickSave(row.id,'rank',position,row.rank);
+      const scroll=document.querySelector('.gscroll');
+      if(scroll)scroll.scrollLeft=left;
+    }
+    return;
+  }
   if (g.backlog) {
     if (!g.date) return;
-    patch={planStart:g.date,planEnd:g.date};
-    log='拖拽创建研发排期：'+g.date;
-    message='已安排研发：'+g.date;
+    if(g.error){toast(g.error);return;}
+    patch=g.patch;
+    log='拖拽创建'+nodeLabels[g.create||'dev']+'：'+g.date;
+    message=log;
   } else if (g.board) {
     if (!column) return;
     ranks = reorderedColumn(latest,row,column,beforeId);
@@ -261,3 +309,43 @@ document.addEventListener('click',event=>{
 },true);
 window.addEventListener('blur',()=>finishDrag(false));
 window.addEventListener('storage',()=>finishDrag(false));
+
+let ganttEntry=null;
+document.addEventListener('click',event=>{
+  const button=event.target.closest('.gnode,.grank');
+  if(!button)return;
+  const row=rows.find(r=>r.id===Number(button.dataset.owner||button.dataset.rankRow));
+  if(!row||row.archived)return;
+  const kind=button.dataset.createNode||'rank';
+  ganttEntry={row,kind};
+  const inputs=kind==='rank'?rankField(row):kind==='exp'?
+    flowField(row,'expStart','date')+flowField(row,'expEnd','date'):flowField(row,'collected','date');
+  const title=kind==='rank'?'调整需求顺序':'添加'+nodeLabels[kind];
+  openDialog(dhead(title,row.title)+'<form id="gantt-entry"><div class="dbody">'+inputs+
+    '<p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存</button></div></form>');
+  const form=dialog.querySelector('#gantt-entry');
+  for(const input of form.querySelectorAll('input'))input.required=true;
+  if(kind==='rec')form.elements.collected.max=reportToday();
+});
+document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(form.id!=='gantt-entry')return;
+  event.preventDefault();
+  const {row,kind}=ganttEntry;
+  const current=rows.find(r=>r.id===row.id);
+  const error=form.querySelector('[role=alert]');
+  if(JSON.stringify(current)!==JSON.stringify(row)){error.textContent='需求已更新，请重新打开。';return;}
+  const fd=new FormData(form);
+  if(kind==='rank'){
+    const position=Number(fd.get('rank'));
+    await quickSave(row.id,'rank',position,row.rank);
+    if(rows.find(r=>r.id===row.id)?.rank===position)dialog.close();
+    return;
+  }
+  const patch=Object.fromEntries(timelineFields[kind].map(k=>[k,fd.get(k)]));
+  const issue=timelineIssue(row,patch);
+  if(issue){error.textContent=issue;return;}
+  const now=new Date().toISOString();
+  const updated={...row,...patch,updated:now,logs:[...row.logs,{at:now,text:'添加'+nodeLabels[kind]+'：'+Object.values(patch).join(' 至 ')}]};
+  if(await save(rows.map(r=>r.id===row.id?updated:r))){dialog.close();render();toast('日期已保存');}
+});

@@ -56,3 +56,16 @@ Object.assign(context.records[1],{planStart:'2026-11-19',planEnd:'2026-11-19',up
 context.records.reverse();
 assert.deepEqual(rowOrder(),[6,3,8,1]);
 console.log('PASS stable Gantt rows across date changes, duplicate ranks and unranked records');
+
+context.records=[
+  {...slot(1,1,'2026-11-04'),collected:'2026-11-05'},
+  {id:2,title:'无研发排期',rank:2},
+  {...slot(3,3,'2026-11-06'),archived:true}
+];
+html=render();
+assert.match(html,/data-create-node="exp" data-owner="1"/);
+assert.doesNotMatch(html,/data-create-node="rec" data-owner="1"/);
+for(const kind of ['exp','rec'])assert.match(html,new RegExp('data-create-node="'+kind+'" data-owner="2"'));
+assert.match(html,/data-rank-row="2"/);
+assert.doesNotMatch(html,/data-rank-row="3"|data-create-node="(?:exp|rec)" data-owner="3"/);
+console.log('PASS available nodes and reorder handles for scheduled, unscheduled and archived demands');

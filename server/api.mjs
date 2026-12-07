@@ -91,6 +91,7 @@ function futureObservations(row,today){
     const collect=(samples,source)=>{
       for(const sample of samples||[])if(sample?.date>today)found.push(JSON.stringify([i,source,sample]));
     };
+    if(stage.collected>today)found.push(JSON.stringify([i,'collected',stage.collected]));
     collect(stage.dailyMeasurements,'daily');
     for(const daily of stage.sidDaily||[])collect([daily],['sid',daily.sid,daily.placement]);
     for(const group of stage.metricGroups||[])collect(group.days,[group.controlSid,group.sid,group.name]);
