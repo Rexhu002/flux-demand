@@ -231,15 +231,31 @@ function moveMonth(offset) {
   ganttMonth=localDate(new Date(year,month-1+offset,1)).slice(0,7); draw();
 }
 
+const ganttStages={
+  product:{label:'产品方案设计',fields:['productDesignStart','productDesignEnd']},
+  technical:{label:'技术/设计方案产出',fields:['technicalDesignStart','technicalDesignEnd']},
+  waiting:{label:'待排期',fields:['scheduleQueueDate']},
+  dev:{label:'开发中',fields:['planStart','planEnd']},
+  exp:{label:'实验中',fields:['expStart','expEnd']},
+  end:{label:'已结束',fields:['demandEnd']},
+  pause:{label:'暂停',fields:['pauseDate']}
+};
+function ganttColors(kind){
+  if(typeof stateColors==='undefined')return '';
+  const [bg,ink]=stateColors[states.indexOf(ganttStages[kind].label)];
+  return '--phase-bg:'+bg+';--phase-ink:'+ink+';';
+}
+function hasGanttStage(row,kind){return ganttStages[kind].fields.some(key=>row[key]);}
 let ganttBacklogOpen = false;
 
 function ganttView(data) {
   const [year,month]=ganttMonth.split('-').map(Number);
   const days=new Date(year,month,0).getDate(), first=ganttMonth+'-01', last=ganttMonth+'-'+days;
   const today=reportToday();
-  const tracks = r => [
-    [r.planStart,r.planEnd,'dev','研发'], [r.expStart,r.expEnd,'exp','观察'], [r.collected,r.collected,'rec','回收']
-  ].filter(([a,b])=>a||b);
+  const tracks = r => Object.entries(ganttStages).filter(([kind])=>hasGanttStage(r,kind)).map(([kind,stage])=>{
+    const [start,end]=stage.fields;
+    return [r[start],r[end||start],kind,stage.label];
+  });
   // A date edit also changes updated. Neither value should reposition the row.
   const rank = row => Number.isSafeInteger(row.rank) && row.rank > 0 ? row.rank : Infinity;
   const ordered = [...data].sort((a,b) => rank(a)-rank(b) || a.id-b.id);
@@ -249,16 +265,17 @@ function ganttView(data) {
   const dayOf=date=>Number(date.slice(-2));
   function bar([a,b,kind,label],r,lane) {
     const start=(a||b)<first?1:dayOf(a||b), end=(b||a)>last?days:dayOf(b||a);
-    const range=label==='回收'?a:pairDates(a,b), caption=label+' '+range;
+    const milestone=ganttStages[kind].fields.length===1;
+    const range=milestone?a:pairDates(a,b), caption=label+' '+range;
     const edge = side => '<span class="gedge '+side+'" data-edge="'+side+'" aria-hidden="true"></span>';
-    const left = a && b && kind!=='rec' && a>=first ? edge('start') : '';
-    const right = a && b && kind!=='rec' && b<=last ? edge('end') : '';
-    return '<button data-id="'+r.id+'" data-track="'+kind+'" class="gbar '+kind+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="grid-row:'+lane+';grid-column:'+start+' / '+(end+1)+'">'+left+(end-start>=2?label:'')+right+'</button>';
+    const left = a && b && !milestone && a>=first ? edge('start') : '';
+    const right = a && b && !milestone && b<=last ? edge('end') : '';
+    return '<button data-id="'+r.id+'" data-track="'+kind+'" class="gbar '+kind+(milestone?' gmilestone':'')+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="grid-row:'+lane+';grid-column:'+start+' / '+(end+1)+';'+ganttColors(kind)+'">'+left+(end-start>=2?label:'')+right+'</button>';
   }
   function nodeButtons(r){
     if(r.archived)return '';
-    const button=(kind,label)=>'<button type="button" class="gnode '+kind+'" data-create-node="'+kind+'" data-owner="'+r.id+'" title="拖到日期，或点击填写日期">＋'+label+'</button>';
-    return (!r.expStart&&!r.expEnd?button('exp','实验观察'):'')+(!r.collected?button('rec','实际回收'):'');
+    const button=(kind,label)=>'<button type="button" class="gnode '+kind+'" style="'+ganttColors(kind)+'" data-create-node="'+kind+'" data-owner="'+r.id+'" title="拖到日期，或点击填写日期">＋'+label+'</button>';
+    return (!r.expStart&&!r.expEnd?button('exp','实验观察'):'')+(!r.demandEnd?button('end','需求结束'):'');
   }
   function rankHandle(r){
     return r.archived?'':'<button type="button" class="grank" data-rank-row="'+r.id+'" title="拖动调整需求顺序，或点击填写绝对优先级" aria-label="调整'+esc(r.title)+'的绝对优先级">⠿</button>';
@@ -288,12 +305,13 @@ function ganttView(data) {
   const todayKey=current?'<span class="calendar-today">今天 '+today.slice(5).replace('-','/')+' 周'+current.weekday+' · '+current.label+'</span>':'';
   const calendarKey='<div class="calendar-key" aria-label="中国大陆工作日历"><span>中国大陆工作日历</span>'+todayKey+'<span class="weekend">周末</span><span class="holiday">休 · 放假</span><span class="makeup">班 · 调休上班</span>'+
     (sources?'<span>本月 '+workdays+' 个工作日</span>'+sources.map((url,i)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">安排通知'+(sources.length>1?' '+(i+1):'')+'</a>').join(''):'<span>该年度未收录官方安排，仅按星期显示</span>')+'</div>';
-  const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="显示月份" value="'+ganttMonth+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend"><i></i>研发<i></i>实验观察<i></i>实际回收</div></div>';
+  const legend=Object.entries(ganttStages).map(([kind,stage])=>'<button type="button" class="glegend-source" data-legend-node="'+kind+'" style="'+ganttColors(kind)+'" title="拖到需求行的日期，或点击选择需求">'+stage.label+'</button>').join('');
+  const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="显示月份" value="'+ganttMonth+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
   const backlog = noSchedule.length ? '<details class="unscheduled"'+(ganttBacklogOpen?' open':'')+'><summary><span>未排期需求 <small>'+noSchedule.length+' 条</small></span><span class="backlog-action"><span class="when-closed">展开</span><span class="when-open">收起</span>'+icon('right')+'</span></summary><div>'+
     noSchedule.map(r=>'<div class="gbacklog-item" data-rank-target="'+r.id+'">'+rankHandle(r)+'<button class="backlog-card" data-id="'+r.id+'" title="'+esc(r.title)+' · 拖到时间轴排期，点击查看详情"><span class="backlog-grip" aria-hidden="true">⠿</span><span>'+esc(r.title)+'</span></button><div class="gnode-tools">'+nodeButtons(r)+'</div></div>').join('')+'</div></details>' : '';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
-  return heading+calendarKey+backlog+'<p class="drag-help">'+(noSchedule.length?'把未排期需求拖到日期上可创建一天的研发排期。':'')+'按绝对优先级排列。拖动 ⠿ 调整需求顺序；将观察或回收拖到日期。拖色条中间平移，拖两端调整周期。</p>'+
+  return heading+calendarKey+backlog+'<p class="drag-help">'+(noSchedule.length?'把未排期需求拖到日期上可创建一天的研发排期。':'')+'按绝对优先级排列。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。排期不会自动更改当前状态。拖色条中间平移，拖两端调整周期。</p>'+
     '<section class="gscroll"><div class="gantt" style="--days:'+days+';--calendar-shading:linear-gradient(to right,'+shading+')"><div class="grow ghead"><b>需求 / 参与研发</b><div class="gticks">'+ticks+'</div></div>'+dropLane+visible.map(row).join('')+'</div></section>'+
-    (!visible.length?'<p class="gempty">本月没有研发、实验或回收排期。</p>':'')+
+    (!visible.length?'<p class="gempty">本月没有需求排期。</p>':'')+
     '<div class="gsummary">本月 '+visible.length+' 条 · 其他月份 '+(scheduled.length-visible.length)+' 条 · 未排期 '+noSchedule.length+' 条</div>';
 }

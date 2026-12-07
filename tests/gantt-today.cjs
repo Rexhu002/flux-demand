@@ -32,7 +32,7 @@ console.log('PASS Shanghai dates, November workdays, distinct today marker and r
 const context=vm.createContext({document:{addEventListener(){}}, esc:String, icon:()=>''});
 vm.runInContext(source,context);
 context.records=[
-  {id:1,title:'并行开发与观察',planStart:'2026-11-03',planEnd:'2026-11-08',expStart:'2026-11-07',expEnd:'2026-11-15',collected:'2026-11-15'},
+  {id:1,title:'并行开发与观察',planStart:'2026-11-03',planEnd:'2026-11-08',expStart:'2026-11-07',expEnd:'2026-11-15',demandEnd:'2026-11-15'},
   {id:2,title:'待排期'}
 ];
 const render=()=>vm.runInContext("ganttMonth='2026-11';ganttView(records)",context);
@@ -40,7 +40,7 @@ let html=render();
 assert.match(html,/class="unscheduled"><summary>/);
 assert.match(html,/data-track="dev"[^>]+grid-row:1;grid-column:3 \/ 9/);
 assert.match(html,/data-track="exp"[^>]+grid-row:2;grid-column:7 \/ 16/);
-assert.match(html,/data-track="rec"[^>]+grid-row:1;grid-column:15 \/ 16/);
+assert.match(html,/data-track="end"[^>]+grid-row:1;grid-column:15 \/ 16/);
 assert.match(html,/class="backlog-card" data-id="2"/);
 vm.runInContext("ganttBacklogOpen=true",context);
 assert.match(render(),/class="unscheduled" open>/);
@@ -58,14 +58,21 @@ assert.deepEqual(rowOrder(),[6,3,8,1]);
 console.log('PASS stable Gantt rows across date changes, duplicate ranks and unranked records');
 
 context.records=[
-  {...slot(1,1,'2026-11-04'),collected:'2026-11-05'},
+  {...slot(1,1,'2026-11-04'),demandEnd:'2026-11-05'},
   {id:2,title:'无研发排期',rank:2},
   {...slot(3,3,'2026-11-06'),archived:true}
 ];
 html=render();
 assert.match(html,/data-create-node="exp" data-owner="1"/);
-assert.doesNotMatch(html,/data-create-node="rec" data-owner="1"/);
-for(const kind of ['exp','rec'])assert.match(html,new RegExp('data-create-node="'+kind+'" data-owner="2"'));
+assert.doesNotMatch(html,/data-create-node="end" data-owner="1"/);
+for(const kind of ['exp','end'])assert.match(html,new RegExp('data-create-node="'+kind+'" data-owner="2"'));
 assert.match(html,/data-rank-row="2"/);
-assert.doesNotMatch(html,/data-rank-row="3"|data-create-node="(?:exp|rec)" data-owner="3"/);
+assert.doesNotMatch(html,/data-rank-row="3"|data-create-node="(?:exp|end)" data-owner="3"/);
 console.log('PASS available nodes and reorder handles for scheduled, unscheduled and archived demands');
+
+assert.deepEqual([...html.matchAll(/data-legend-node="([^"]+)"[^>]+>([^<]+)</g)].map(m=>[m[1],m[2]]),[
+  ['product','产品方案设计'],['technical','技术/设计方案产出'],['waiting','待排期'],['dev','开发中'],
+  ['exp','实验中'],['end','已结束'],['pause','暂停']
+]);
+context.records=[{id:1,title:'仅有实验回收',collected:'2026-11-05'}];
+assert.doesNotMatch(render(),/data-track="end"/);

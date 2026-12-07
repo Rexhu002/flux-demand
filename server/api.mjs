@@ -221,6 +221,13 @@ function identity(collection,row){
     return row.id;
   }
   if(collection==='demands'){
+    for(const key of ['productDesignStart','productDesignEnd','technicalDesignStart','technicalDesignEnd','scheduleQueueDate','demandEnd','pauseDate']){
+      const date=row[key];
+      if(date!=null&&date!==''&&(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date))invalid('需求排期日期无效');
+    }
+    for(const [start,end] of [['productDesignStart','productDesignEnd'],['technicalDesignStart','technicalDesignEnd']]){
+      if(row[start]&&row[end]&&row[end]<row[start])invalid('需求排期结束日期不能早于开始日期');
+    }
     if(row.visibility!==undefined&&!['workspace','private'].includes(row.visibility))invalid('无效的可见范围');
     if(row.prdUrl!=null && row.prdUrl!==''){
       if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');

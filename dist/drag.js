@@ -1,10 +1,6 @@
 'use strict';
 
-const timelineFields = {
-  dev: ['planStart', 'planEnd'],
-  exp: ['expStart', 'expEnd'],
-  rec: ['collected']
-};
+const timelineFields=Object.fromEntries(Object.entries(ganttStages).map(([kind,stage])=>[kind,stage.fields]));
 
 function shiftDate(value, count) {
   const date = new Date(value + 'T00:00:00Z');
@@ -36,16 +32,17 @@ let suppressClick = null;
 
 function beginDrag(event) {
   if (gesture || !event.isPrimary || event.button !== 0) return;
-  const source = event.target.closest('.boardcard, .gbar, .backlog-card, .gnode, .grank');
+  const source = event.target.closest('.boardcard, .gbar, .backlog-card, .gnode, .grank, .glegend-source');
   if (!source) return;
   const row = rows.find(r => r.id === Number(source.dataset.id||source.dataset.owner||source.dataset.rankRow));
-  if (!row) return;
+  const legend=source.dataset.legendNode;
+  if ((!legend&&!row)||row?.archived&&!source.matches('.boardcard'))return;
   const board = source.matches('.boardcard');
-  const create=source.dataset.createNode, reorder=source.matches('.grank');
+  const create=legend||source.dataset.createNode, reorder=source.matches('.grank');
   const backlog = source.matches('.backlog-card') || !!create;
-  if((create||reorder)&&row.archived)return;
+  if((create||reorder)&&row?.archived)return;
   gesture = {
-    pointer: event.pointerId, source, row, board, backlog, create, reorder, active:false,
+    pointer: event.pointerId, source, row, board, backlog, create, reorder, legend, active:false,
     startX:event.clientX, startY:event.clientY, x:event.clientX, y:event.clientY,
     scroll:backlog || reorder ? document.querySelector('.gscroll') : source.closest(board ? '.board' : '.gscroll'),
     edge:event.target.closest('[data-edge]')?.dataset.edge || 'move',
@@ -64,8 +61,18 @@ function startPreview(g) {
   document.body.append(g.hint);
   if (g.backlog) {
     g.ticks = [...g.scroll.querySelectorAll('.gticks > span')];
-    g.lane = g.source.closest('.gtask')?.querySelector('.gtrack') || g.scroll.querySelector('.schedule-track');
-    g.lane.classList.add('accepting-drop');
+    if(g.legend){
+      g.candidates=new Map(filtered().filter(row=>!row.archived).map(row=>[row.id,row]));
+      const shown=new Set([...g.scroll.querySelectorAll('.gtask')].map(el=>Number(el.dataset.rankTarget)));
+      // Give unscheduled and off-month demands a dated drop target while the palette is held.
+      g.extra=document.createElement('div');
+      g.extra.innerHTML=[...g.candidates.values()].filter(row=>!shown.has(row.id)&&!hasGanttStage(row,g.legend)).sort((a,b)=>a.rank-b.rank)
+        .map(row=>'<div class="grow gtask" data-rank-target="'+row.id+'"><b class="gtask-label">'+esc(row.title)+'</b><div class="gtrack"></div></div>').join('');
+      g.scroll.querySelector('.gantt').append(g.extra);
+    }else{
+      g.lane=g.source.closest('.gtask')?.querySelector('.gtrack')||g.scroll.querySelector('.schedule-track');
+      g.lane.classList.add('accepting-drop');
+    }
   } else if (!g.board && !g.reorder) {
     g.grid = g.source.closest('.gtrack');
     g.originalColumn = g.source.style.gridColumn;
@@ -118,15 +125,15 @@ function previewTimeline(g) {
   return g.error || (start === end ? endpoint(start) : endpoint(start)+' 至 '+endpoint(end));
 }
 
-const nodeLabels={exp:'实验观察',rec:'实际回收',dev:'研发排期'};
+const nodeLabels=Object.fromEntries(Object.entries(ganttStages).map(([kind,stage])=>[kind,stage.label]));
 function timelineIssue(row,patch){
-  if(patch.collected&&patch.collected>reportToday())return '实际回收日期不能晚于今天。';
+  for(const {label,fields:[start,end]} of Object.values(ganttStages)){
+    if(end&&(start in patch||end in patch)&&(patch[end]||row[end])<(patch[start]||row[start]))return label+'的结束日期不能早于开始日期。';
+  }
   return validateWorkflow({...row,...patch});
 }
 function newNodePatch(track,date){
-  if(track==='rec')return {collected:date};
-  const [start,end]=timelineFields[track];
-  return {[start]:date,[end]:date};
+  return Object.fromEntries(timelineFields[track].map(key=>[key,date]));
 }
 function previewOrder(g){
   g.target?.classList.remove('grank-before','grank-after');
@@ -148,11 +155,23 @@ function previewBacklog(g) {
   g.selectedTick?.classList.remove('drop-day');
   g.selectedTick = null;
   g.date = '';
-  g.lane.style.removeProperty('--drop-index');
+  g.lane?.style.removeProperty('--drop-index');
   g.error='';
+  if(g.legend){
+    g.lane?.classList.remove('accepting-drop');
+    g.row=null;g.lane=null;
+    if(!axis?.matches('.gtrack')||!g.scroll.contains(axis))return '拖到一条需求的日期格';
+    const candidate=g.candidates.get(Number(axis.closest('.gtask')?.dataset.rankTarget));
+    if(!candidate)return '请选择可编辑的需求';
+    if(hasGanttStage(candidate,g.legend)){
+      g.error='「'+candidate.title+'」已有'+nodeLabels[g.legend]+'排期，请拖动现有节点';
+      return g.error;
+    }
+    g.row=candidate;g.lane=axis;axis.classList.add('accepting-drop');
+  }
   const own=g.source.closest('.gtask');
   if (!axis || !g.scroll.contains(axis) || g.month!==ganttMonth ||
-      (g.create&&axis.matches('.gtrack')&&axis.closest('.gtask')!==own))
+      (g.create&&!g.legend&&axis.matches('.gtrack')&&axis.closest('.gtask')!==own))
     return '拖到日期表头或本需求时间轴';
 
   const bounds = axis.getBoundingClientRect();
@@ -165,7 +184,7 @@ function previewBacklog(g) {
   const kind=g.create||'dev';
   g.patch=newNodePatch(kind,g.date);
   g.error=timelineIssue(g.row,g.patch);
-  return g.error||nodeLabels[kind]+' · '+g.date+' · '+chinaCalendarDay(g.date).label;
+  return g.error||(g.legend?g.row.title+' · ':'')+nodeLabels[kind]+' · '+g.date+' · '+chinaCalendarDay(g.date).label;
 }
 
 function preview(g) {
@@ -225,12 +244,14 @@ async function finishDrag(commit) {
   g.source.classList.remove('drag-source','drag-invalid');
   if (g.backlog) {
     g.selectedTick?.classList.remove('drop-day');
-    g.lane.classList.remove('accepting-drop');
-    g.lane.style.removeProperty('--drop-index');
+    g.lane?.classList.remove('accepting-drop');
+    g.lane?.style.removeProperty('--drop-index');
+    g.extra?.remove();
   } else if (g.reorder) g.target?.classList.remove('grank-before','grank-after');
   else if (!g.board) g.source.style.gridColumn = g.originalColumn;
   if (g.source.hasPointerCapture(g.pointer)) g.source.releasePointerCapture(g.pointer);
   if (!commit) return;
+  if(!g.row){if(g.error)toast(g.error);return;}
   // Compare against the stored version before applying the gesture to a record.
   const latest=rows;
   const row = latest.find(r => r.id === g.row.id);
@@ -269,7 +290,7 @@ async function finishDrag(commit) {
     patch=g.patch;
     const changed=Object.keys(patch).filter(k=>row[k]!==patch[k]);
     if (!changed.length) return;
-    log=changed.map(k=>fieldLabels[k]+'由 '+row[k]+' 调整为 '+patch[k]).join('，');
+    log=changed.map(k=>(fieldLabels[k]||nodeLabels[g.track])+'由 '+row[k]+' 调整为 '+patch[k]).join('，');
     message='日期已保存';
   }
   const now=new Date().toISOString();
@@ -312,26 +333,35 @@ window.addEventListener('storage',()=>finishDrag(false));
 
 let ganttEntry=null;
 document.addEventListener('click',event=>{
-  const button=event.target.closest('.gnode,.grank');
+  const button=event.target.closest('.gnode,.grank,.glegend-source');
   if(!button)return;
   const row=rows.find(r=>r.id===Number(button.dataset.owner||button.dataset.rankRow));
-  if(!row||row.archived)return;
-  const kind=button.dataset.createNode||'rank';
-  ganttEntry={row,kind};
-  const inputs=kind==='rank'?rankField(row):kind==='exp'?
-    flowField(row,'expStart','date')+flowField(row,'expEnd','date'):flowField(row,'collected','date');
+  const legend=button.dataset.legendNode;
+  if(!legend&&(!row||row.archived))return;
+  const kind=legend||button.dataset.createNode||'rank';
+  const candidates=legend?filtered().filter(r=>!r.archived&&!hasGanttStage(r,kind)):[row];
+  if(!candidates.length){toast('当前筛选下没有可添加该节点的需求');return;}
+  ganttEntry={row,kind,candidates};
+  const picker=legend?'<label class="field">需求<select name="target" required><option value="">选择需求</option>'+
+    candidates.map(r=>'<option value="'+r.id+'">AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>':'';
+  const inputs=kind==='rank'?rankField(row):picker+timelineFields[kind].map((key,i)=>{
+    const label=fieldLabels[key]||(timelineFields[kind].length===1?'节点日期':i?'结束日期':'开始日期');
+    return '<label class="field">'+label+'<input required type="date" name="'+key+'"></label>';
+  }).join('');
   const title=kind==='rank'?'调整需求顺序':'添加'+nodeLabels[kind];
-  openDialog(dhead(title,row.title)+'<form id="gantt-entry"><div class="dbody">'+inputs+
+  openDialog(dhead(title,row?.title||nodeLabels[kind])+'<form id="gantt-entry"><div class="dbody">'+inputs+
     '<p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存</button></div></form>');
   const form=dialog.querySelector('#gantt-entry');
   for(const input of form.querySelectorAll('input'))input.required=true;
-  if(kind==='rec')form.elements.collected.max=reportToday();
+
 });
 document.addEventListener('submit',async event=>{
   const form=event.target;
   if(form.id!=='gantt-entry')return;
   event.preventDefault();
-  const {row,kind}=ganttEntry;
+  const {kind,candidates}=ganttEntry;
+  const row=ganttEntry.row||candidates.find(r=>r.id===Number(form.elements.target.value));
+  if(!row)return;
   const current=rows.find(r=>r.id===row.id);
   const error=form.querySelector('[role=alert]');
   if(JSON.stringify(current)!==JSON.stringify(row)){error.textContent='需求已更新，请重新打开。';return;}
