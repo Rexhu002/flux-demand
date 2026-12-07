@@ -8,7 +8,7 @@
   };
   const superRole='system:super',adminRole='system:admin',memberRole='system:member';
   const systemRoles=[
-    {id:memberRole,name:'普通成员',description:'只读本人担任负责人或参与研发的需求排期与实验进度，项目范围随人员分配更新。',permissions:[]},
+    {id:memberRole,name:'普通成员',description:'只读本人担任负责人或参与研发的需求甘特排期与实验数据，项目范围随人员分配更新。',permissions:[]},
     {id:superRole,name:'超级管理员',description:'管理本公司全部业务、成员授权、工作助理和版本更新。',permissions:[]},
     {id:adminRole,name:'管理员',description:'管理本公司业务、配置和成员授权。工作助理、版本更新和超级管理员授权仅对超级管理员开放。',permissions:[]}
   ];
@@ -75,5 +75,37 @@
       (permission==='revenue.summary.read'?e.revenueScopes.includes(row.workstreamId||row.scene):
         e.demandIds.includes(row.id)&&(!e.demandWorkstreams||e.demandWorkstreams.includes(row.workstreamId||row.cat))));
   }
-  globalThis.FlowTeam={permissions,defaults,apply,allows,superRole,adminRole,memberRole,isSystem,isFixed,normalize};
+  // Project only the experiment fields used by the read-only reports.
+  function memberExperiment(row){
+    function pick(value,keys){
+      const out={};
+      for(const key of keys.split(' ')){
+        const v=value?.[key];
+        if(v===null||['number','string','boolean'].includes(typeof v))out[key]=v;
+        else if(Array.isArray(v)&&v.every(n=>n===null||['number','string'].includes(typeof n)))out[key]=v;
+      }
+      return out;
+    }
+    function list(items,keys){return (Array.isArray(items)?items:[]).map(item=>pick(item,keys));}
+    function manual(record){
+      const out=pick(record,'id name savedAt baseStart baseEnd abStart abEnd controlSids treatmentSids placements mergePlacements');
+      if(record?.treatmentGroups)out.treatmentGroups=list(record.treatmentGroups,'name sids merge');
+      return out;
+    }
+    function stage(value){
+      const out=pick(value,'number state start closed sid sidStart experimentId primaryMetric unit launchDate expStart expEnd collected placements trackingPlacements mergeTrackingPlacements');
+      if(value?.experimentArms?.length)out.experimentArms=list(value.experimentArms,'name role sid share strategy');
+      out.partitionDelays=list(value?.partitionDelays,'dt sid');
+      out.dailyMeasurements=list(value?.dailyMeasurements,'date updatedAt confirmedAt control treatment unit metric experimentId placement rollupPlacements');
+      out.sidDaily=list(value?.sidDaily,'sid date placement updatedAt confirmedAt impressions clicks spend deep assigned');
+      out.metricGroups=(value?.metricGroups||[]).map(g=>({...pick(g,'name custom share controlShare sid controlSid placement change controlStrategy'),
+        days:list(g.days,'date values traffic updatedAt confirmedAt')}));
+      out.didWindows=list(value?.didWindows,'start intervention end observationSource metric unit experimentId placements');
+      out.manualObservations=(value?.manualObservations||[]).map(manual);
+      if(value?.manualWindow)out.manualWindow=manual(value.manualWindow);
+      return out;
+    }
+    return {...stage(row),id:row.id,segmentHistory:(row.segmentHistory||[]).map(stage)};
+  }
+  globalThis.FlowTeam={memberExperiment,permissions,defaults,apply,allows,superRole,adminRole,memberRole,isSystem,isFixed,normalize};
 })();

@@ -32,6 +32,7 @@ let suppressClick = null;
 
 function beginDrag(event) {
   if (gesture || !event.isPrimary || event.button !== 0) return;
+  if(workspaceState?.access?.assignedProgress)return;
   const source = event.target.closest('.boardcard, .gbar, .backlog-card, .gnode, .grank, .glegend-source');
   if (!source) return;
   const row = rows.find(r => r.id === Number(source.dataset.id||source.dataset.owner||source.dataset.rankRow));

@@ -64,10 +64,10 @@ function memberDemandPage(rows,route){
         (memberSchedule(row)||'待排期')+(memberHasExperiment(row)?'<p><a class="outline" href="#experiments/'+esc(row.id)+'">查看实验进度</a></p>':''):
         '<p>当前没有可查看的需求。</p>')+'</section>';
   }
-  const board=route==='board';
+  const board=route==='board',gantt=/^gantt(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?$/.exec(route);
   return '<section class="pool member-panel"><div class="member-pool-head"><div><h2>需求池</h2><p>我参与的项目 · '+rows.length+' 条需求</p></div>'+
-    '<nav class="member-segment" aria-label="需求视图">'+memberRouteLink('#demands','列表',!board)+memberRouteLink('#demands/board','看板',board)+'</nav></div>'+
-    (board?memberProjectBoard(rows):memberProjectList(rows))+'</section>';
+    '<nav class="member-segment" aria-label="需求视图">'+memberRouteLink('#demands','列表',!board&&!gantt)+memberRouteLink('#demands/board','看板',board)+memberRouteLink('#demands/gantt','甘特图',!!gantt)+'</nav></div>'+
+    (gantt?ganttView(rows,{readOnly:true,monthKey:gantt[1]||reportToday().slice(0,7)}):board?memberProjectBoard(rows):memberProjectList(rows))+'</section>';
 }
 function memberRouteLink(href,label,active,cls=''){
   return '<a href="'+href+'" class="'+cls+(active?' active':'')+'"'+(active?' aria-current="page"':'')+'>'+label+'</a>';
@@ -87,10 +87,47 @@ function memberExperimentList(rows,route){
     (selected.segment?'<b>第 '+esc(selected.segment)+' 段实验</b>':'')+
     (memberDateLine('上线',selected.launchDate)+memberDateLine('流量组生效',selected.sidStart)+memberDateLine('观察期',selected.expStart,selected.expEnd)||'暂无实验日期')+
     '</section><section><h3>出数与回收</h3>'+(memberDateLine('最近出数日',selected.latestDay)+memberDateLine('数据回收',selected.collected)||'暂无完整日数据')+
-    '</section></div><a class="member-back" href="#demands/'+esc(selected.id)+'">查看关联需求</a></section>':
+    '</section></div><section data-member-metrics="'+esc(selected.id)+'" aria-live="polite">正在读取实验数据…</section><a class="member-back" href="#demands/'+esc(selected.id)+'">查看关联需求</a></section>':
     '<section class="pool exp-empty">'+(id?'当前没有可查看的关联实验。':'当前范围内没有符合条件的实验。')+'</section>';
   return '<div class="exp-split"><aside class="pool exp-directory"><div class="exp-directory-head"><h2>实验目录</h2><nav class="member-segment" aria-label="实验状态">'+filters+
     '</nav></div><nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav></aside>'+info+'</div>';
+}
+function memberStageReport(stage){
+  const groups=scopedMetricGroups(stage);
+  const daily=groups.flatMap(g=>groupDays(stage,g).map(d=>[d.date,g.name,g.placement||'—',groupNumber(d.values[4],'元'),groupNumber(d.values[5],'元')]));
+  const samples=completeDaily(stage);
+  const tables=groups.map(g=>coreMetricTable(stage,g,false)).join('')||coreMetricTable(stage,null,false);
+  return armOverview(stage)+'<h3>核心指标 · 全部完整日</h3>'+tables+automaticPlacementTotals(stage)+
+    (groups.length?'<details><summary>分组对照明细</summary>'+groups.map(g=>groupTable(stage,g)).join('')+'</details>':'')+
+    (daily.length?'<details><summary>每日消耗明细</summary>'+monitorTable(['统计日','实验组','版位','对照组消耗','实验组消耗'],daily.sort((a,b)=>b[0].localeCompare(a[0])))+'</details>':'')+
+    (samples.length?'<details><summary>指标日报 · '+esc(stage.primaryMetric||'')+'</summary>'+monitorTable(['统计日','对照组','实验组'],samples.map(s=>[s.date,groupNumber(s.control,s.unit),groupNumber(s.treatment,s.unit)]))+'</details>':'')+
+    (stage.didWindows?.some(w=>validDidWindow(w)&&didSeriesMatches(w,didSeries(stage)))?'<details><summary>DID 分析</summary>'+didPanel(stage,true)+'</details>':'')+
+    manualRecords(stage).map(w=>'<details><summary>手动观测 · '+esc(w.name)+'</summary>'+manualResults(stage,w)+'</details>').join('');
+}
+async function loadMemberMetrics(panel,state){
+  const id=Number(panel.dataset.memberMetrics),row=state.records.demands.find(r=>r.id===id);
+  if(!row)return;
+  try{
+    let report=row.experimentReadout;
+    if(!state.access.demoPreview){
+      const query=new URLSearchParams({company:state.access.companyId,view:'member-experiment',id:String(id)});
+      const res=await fetch('/api/workspace?'+query,{cache:'no-store'});
+      if(!res.ok)throw Error([401,403,404].includes(res.status)?'当前没有可查看的实验。':'实验数据读取失败。');
+      report=(await res.json()).experiment;
+    }
+    if(!panel.isConnected)return;
+    if(!report||report.id!==id)throw Error('实验数据暂不可用。');
+    const stages=allSegments(report);
+    panel.innerHTML='<label class="member-stage-label">流量组 / 实验段 <select aria-label="实验段">'+stages.map((s,i)=>
+      '<option value="'+i+'"'+(i===stages.length-1?' selected':'')+'>'+esc(segmentLabel(s))+'</option>').join('')+'</select></label><div class="member-readout"></div>';
+    const select=panel.querySelector('select'),detail=panel.querySelector('.member-readout');
+    const draw=()=>{detail.innerHTML=memberStageReport(stages[Number(select.value)]);};
+    select.onchange=draw;draw();
+  }catch(error){
+    if(!panel.isConnected)return;
+    panel.innerHTML='<p role="status">'+esc(error.message||'实验数据读取失败。')+'</p><button class="outline" type="button">重新读取</button>';
+    panel.querySelector('button').onclick=()=>loadMemberMetrics(panel,state);
+  }
 }
 function memberRailCompact(){
   try{return localStorage.getItem('flowdesk-member-compact')==='1';}catch{return false;}
@@ -143,6 +180,8 @@ function renderMemberWorkspace(state,notice=''){
     void recordUsage('revenue.view');
   }
   const status=host.querySelector('#member-status'),refresh=host.querySelector('[data-member-refresh]');
+  const panel=host.querySelector('[data-member-metrics]');
+  if(access.assignedProgress&&panel?.dataset?.memberMetrics)void loadMemberMetrics(panel,state);
   const collapse=host.querySelector('[data-member-collapse]');
   if(collapse)collapse.onclick=()=>{
     const shell=host.querySelector('.member-shell'),compact=shell.dataset.compact!=='true';
@@ -172,7 +211,7 @@ function renderMemberWorkspace(state,notice=''){
       status.textContent='刷新失败，'+error.message;setBusy(false);
     }
   };
-  const picker=host.querySelector('select');
+  const picker=host.querySelector('.member-switch select');
   if(picker)picker.onchange=()=>goCompany(picker.value);
   for(const form of host.querySelectorAll('form')){
     form.onsubmit=async event=>{

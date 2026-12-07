@@ -15,7 +15,7 @@ const snapshot=()=>({
 function memberPage(state,request,hash=''){
   const status={},refresh={},select={},app={},loading={},submit={};
   const form={elements:{planStart:{value:'2026-11-24'},planEnd:{value:'2026-11-26'}},closest:()=>({dataset:{memberDemand:'1'}}),querySelector:()=>submit};
-  const host={querySelector:key=>({'#member-status':status,'[data-member-refresh]':refresh,select})[key],
+  const host={querySelector:key=>({'#member-status':status,'[data-member-refresh]':refresh,'.member-switch select':select})[key],
     querySelectorAll:key=>key==='form'&&state.access.canEditDelivery?[form]:[],setAttribute(){}};
   let switched;
   const ctx=vm.createContext({Intl,URL,icon:()=>'',states:['实验中','开发中','待排期'],stateColors:[],pill:s=>s,window:{location:{hash}},document:{getElementById:key=>({'member-workspace':host,app,'db-loading':loading})[key]},

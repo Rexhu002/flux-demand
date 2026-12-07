@@ -217,18 +217,28 @@ test('ordinary members read only live assigned project schedules and experiment 
   const write=(revision,rows)=>call('/api/workspace',owner,{revision,changes:rows.map(v=>({c:'demands',k:String(v.id),v}))});
   const seeded=await write(0,demands);assert.equal(seeded.status,200,await seeded.text());
   // A prior release's stored sample also exercises the projection over measurement dates.
-  await db.batch([db.prepare("UPDATE workspace_records SET payload=json_set(payload,'$.dailyMeasurements',json(?)) WHERE collection='demands' AND record_id='1'").bind(JSON.stringify([{date:'2026-11-04',value:123},{date:'2026-11-05',value:999},{date:'2026-11-15',value:456}]))]);
+  await db.batch([db.prepare("UPDATE workspace_records SET payload=json_set(payload,'$.dailyMeasurements',json(?)) WHERE collection='demands' AND record_id='1'").bind(JSON.stringify([{date:'2026-11-04',value:123},{date:'2026-11-05',control:100,treatment:104,metric:'消耗',unit:'元',privateNote:'never-return'},{date:'2026-11-15',value:456}]))]);
   const state=await snapshot(dev);
   assert.equal(state.access.assignedProgress,true);
   assert.deepEqual(Object.keys(state.records),['demands']);
   assert.deepEqual(state.records.demands.map(r=>r.id),[6,2,1]);
   assert.deepEqual(state.records.demands.at(-1),{id:1,title:data.title,state:'实验中',planStart:data.planStart,expStart:data.expStart,expEnd:data.expEnd,sidStart:data.sidStart,latestDay:'2026-11-05',segment:1});
+  const detail=id=>call('/api/workspace?view=member-experiment&id='+id,dev);
+  const detailResponse=await detail(1);
+  assert.equal(detailResponse.status,200);
+  const {experiment}=await detailResponse.json();
+  assert.equal(experiment.dailyMeasurements[1].treatment,104);
+  assert.equal(experiment.dailyMeasurements[1].unit,'元');
+  assert.doesNotMatch(JSON.stringify(experiment),/never-return|private metrics|internal.test|prdUrl|owner|engineers/);
+  for(const id of [3,4,5,888])assert.equal((await detail(id)).status,404);
+  assert.equal((await detail('invalid')).status,400);
   for(const path of ['/api/audit?demand=1','/api/deployment','/api/team-access','/api/assistant/models','/api/workspace?company=elsewhere']){
     assert.equal((await call(path,dev)).status,403,path);
   }
   assert.equal((await call('/api/workspace',dev,editDates(1,1))).status,403);
   assert.ok((await write(1,[{...row(1),owner:outsider.subject},{...row(2),engineers:[]}])).ok);
   assert.deepEqual((await snapshot(dev)).records.demands.map(r=>r.id),[6]);
+  assert.equal((await detail(1)).status,404);
   assert.ok((await set(2,{type:'removeMember',id:'ordinary'})).ok);
   assert.equal((await call('/api/workspace',dev)).status,403);
 });

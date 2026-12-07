@@ -309,9 +309,9 @@ function ganttPeople(row,editable=true){
 }
 let ganttBacklogOpen = false;
 
-function ganttView(data) {
-  const [year,month]=ganttMonth.split('-').map(Number);
-  const days=new Date(year,month,0).getDate(), first=ganttMonth+'-01', last=ganttMonth+'-'+days;
+function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
+  const [year,month]=monthKey.split('-').map(Number);
+  const days=new Date(year,month,0).getDate(), first=monthKey+'-01', last=monthKey+'-'+days;
   const today=reportToday();
   const tracks = r => Object.entries(ganttStages).filter(([kind])=>hasGanttStage(r,kind)).map(([kind,stage])=>{
     const [start,end]=stage.fields;
@@ -328,6 +328,7 @@ function ganttView(data) {
     const start=(a||b)<first?1:dayOf(a||b), end=(b||a)>last?days:dayOf(b||a);
     const milestone=ganttStages[kind].fields.length===1;
     const range=milestone?a:pairDates(a,b), caption=label+' '+range;
+    if(readOnly)return '<a draggable="false" href="#demands/'+r.id+'" class="gbar '+kind+(milestone?' gmilestone':'')+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="grid-row:'+lane+';grid-column:'+start+' / '+(end+1)+';'+ganttColors(kind)+'">'+(end-start>=2?label:'')+'</a>';
     const edge = side => '<span class="gedge '+side+'" data-edge="'+side+'" aria-hidden="true"></span>';
     const left = a && b && !milestone && a>=first ? edge('start') : '';
     const right = a && b && !milestone && b<=last ? edge('end') : '';
@@ -350,10 +351,11 @@ function ganttView(data) {
       laneEnds[lane]=end;
       return bar(t,r,lane+1);
     });
+    if(readOnly)return '<div class="grow gtask"><a class="gname" href="#demands/'+r.id+'">'+esc(r.title)+'</a><div class="gtrack">'+bars.join('')+'</div></div>';
     return '<div class="grow gtask" data-rank-target="'+r.id+'"><div class="gtask-label">'+rankHandle(r)+'<div><button class="gname" data-id="'+r.id+'" title="'+esc(r.title)+'"><b>'+esc(r.title)+'</b></button><div class="gnode-tools">'+nodeButtons(r)+'</div></div></div>'+ganttPeople(r)+'<div class="gtrack">'+bars.join('')+'</div></div>';
   }
   const visible=scheduled.filter(r=>tracks(r).some(inMonth));
-  const calendar=Array.from({length:days},(_,i)=>chinaCalendarDay(ganttMonth+'-'+String(i+1).padStart(2,'0')));
+  const calendar=Array.from({length:days},(_,i)=>chinaCalendarDay(monthKey+'-'+String(i+1).padStart(2,'0')));
   const ticks=calendar.map(({date,kind,label,weekday},i)=>{
     const marker={holiday:'休',makeup:'班'}[kind]||weekday;
     const hint=(date===today?'今天 · ':'')+date+' 星期'+weekday+' · '+label;
@@ -366,8 +368,15 @@ function ganttView(data) {
   const todayKey=current?'<span class="calendar-today">今天 '+today.slice(5).replace('-','/')+' 周'+current.weekday+' · '+current.label+'</span>':'';
   const calendarKey='<div class="calendar-key" aria-label="中国大陆工作日历"><span>中国大陆工作日历</span>'+todayKey+'<span class="weekend">周末</span><span class="holiday">休 · 放假</span><span class="makeup">班 · 调休上班</span>'+
     (sources?'<span>本月 '+workdays+' 个工作日</span>'+sources.map((url,i)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">安排通知'+(sources.length>1?' '+(i+1):'')+'</a>').join(''):'<span>该年度未收录官方安排，仅按星期显示</span>')+'</div>';
+  if(readOnly){
+    const monthLink=(offset,label)=>'<a class="outline" href="#demands/gantt/'+localDate(new Date(year,month-1+offset,1)).slice(0,7)+'">'+label+'</a>';
+    const backlog=noSchedule.length?'<details><summary>未排期需求 · '+noSchedule.length+'</summary>'+noSchedule.map(r=>'<p><a href="#demands/'+r.id+'">'+esc(r.title)+'</a></p>').join('')+'</details>':'';
+    return '<div class="gtools"><div class="gmonths">'+monthLink(-1,'上个月')+'<strong>'+monthKey+'</strong>'+monthLink(1,'下个月')+'<a class="outline" href="#demands/gantt">本月</a></div></div>'+
+      calendarKey+'<section class="gscroll member-gscroll"><div class="gantt" style="--days:'+days+';--calendar-shading:linear-gradient(to right,'+shading+')"><div class="grow ghead"><b>需求名称</b><div class="gticks">'+ticks+
+      '</div></div>'+visible.map(row).join('')+'</div></section>'+(!visible.length?'<p class="gempty">本月没有需求排期。</p>':'')+backlog;
+  }
   const legend=Object.entries(ganttStages).map(([kind,stage])=>'<button type="button" class="glegend-source" data-legend-node="'+kind+'" style="'+ganttColors(kind)+'" title="拖到需求行的日期，或点击选择需求">'+stage.label+'</button>').join('');
-  const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="显示月份" value="'+ganttMonth+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
+  const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="显示月份" value="'+monthKey+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
   const backlog = noSchedule.length ? '<details class="unscheduled"'+(ganttBacklogOpen?' open':'')+'><summary><span>未排期需求 <small>'+noSchedule.length+' 条</small></span><span class="backlog-action"><span class="when-closed">展开</span><span class="when-open">收起</span>'+icon('right')+'</span></summary><div>'+
     noSchedule.map(r=>'<div class="gbacklog-item" data-rank-target="'+r.id+'">'+rankHandle(r)+'<button class="backlog-card" data-id="'+r.id+'" title="'+esc(r.title)+' · 拖到时间轴排期，点击查看详情"><span class="backlog-grip" aria-hidden="true">⠿</span><span>'+esc(r.title)+'</span></button><div class="gbacklog-people"><span>负责人 '+demandPersonCell(r,'owner')+'</span><span>研发 '+demandPersonCell(r,'engineers')+'</span></div><div class="gnode-tools">'+nodeButtons(r)+'</div></div>').join('')+'</div></details>' : '';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
