@@ -246,7 +246,9 @@ function chapterBody(chapter){
     }
     const selector=items.length?'<label class="reader-demand">定位需求 <select id="reader-demand"><option value="">全部需求（'+items.length+'）</option>'+items.map(r=>'<option value="'+esc(r.id)+'" '+(String(r.id)===reportReader.demand?'selected':'')+'>AD-'+esc(r.id)+' · '+esc(r.title)+'</option>').join('')+'</select></label>':'';
     const visible=reportReader.demand?items.filter(r=>String(r.id)===reportReader.demand):items;
-    const add=chapter.items?'<label class="reader-demand">补充需求进展 <select id="brief-add-demand"><option value="">选择需求…</option>'+rows.filter(r=>!r.archived&&r.visibility!=='private'&&(!r.created||activityDayFormat.format(new Date(r.created))<=currentWorkPeriod().through)).map(r=>'<option value="'+r.id+'">'+esc(r.title)+'</option>').join('')+'</select></label>':'';
+    const listed=new Set(items.map(item=>item.id));
+    const missing=chapter.items?rows.filter(r=>!listed.has(r.id)&&!r.archived&&r.visibility!=='private'&&(!r.created||activityDayFormat.format(new Date(r.created))<=currentWorkPeriod().through)):[];
+    const add=missing.length?'<details class="report-supplement"><summary>补录其他需求</summary><label class="reader-demand">选择要补录的需求 <select id="brief-add-demand"><option value="">选择需求…</option>'+missing.map(r=>'<option value="'+r.id+'">'+esc(r.title)+'</option>').join('')+'</select></label></details>':'';
     if(!visible.length)return add+selector+(chapter.weeklyItems?'<p>本周暂无需求进展或实验观测。</p>':dailyTable([]));
     const card=(item,index)=>{
       const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">复制本条图文</button>';
@@ -259,7 +261,7 @@ function chapterBody(chapter){
     };
     if(chapter.weeklyItems||reportReader.demand)return selector+visible.map(card).join('');
     const focus=visible.filter(item=>item.focus),routine=visible.filter(item=>!item.focus);
-    return add+selector+'<h4>今日重点（'+focus.length+'）</h4>'+(focus.length?focus.map(card).join(''):'<p>当日暂无已记录的重点变化。</p>')+(routine.length?'<details class="reader-other"><summary>其他需求与常规观测（'+routine.length+'）</summary>'+routine.map(card).join('')+'</details>':'');
+    return selector+'<h4>今日重点（'+focus.length+'）</h4>'+(focus.length?focus.map(card).join(''):'<p>当日暂无已记录的重点变化。</p>')+(routine.length?'<details class="reader-other"><summary>其他需求与常规观测（'+routine.length+'）</summary>'+routine.map(card).join('')+'</details>':'')+add;
   }
   if(chapter.matrix)return chapter.matrix.html;
   return '<ul class="reader-lines">'+chapter.lines.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ul>';
@@ -414,7 +416,7 @@ document.addEventListener('click',async e=>{
     workReportView.scope=b.dataset.reportScope;
     renderWorkReports();document.querySelector('[data-report-scope="'+workReportView.scope+'"]').focus({preventScroll:true});return;
   }
-  if(b.dataset.reportMode){if(workReportView.mode!==b.dataset.reportMode)workReportView.weekThroughYesterday=false;workReportView.mode=b.dataset.reportMode;renderWorkReports();return;}
+  if(b.dataset.reportMode){if(workReportView.mode!==b.dataset.reportMode)workReportView.weekThroughYesterday=false;workReportView.mode=b.dataset.reportMode;renderWorkReports();document.querySelector('[data-report-mode][aria-pressed=true]')?.focus({preventScroll:true});return;}
   const period=currentWorkPeriod();
   if(b.id==='report-generate'){
     generateWorkDraft(period);renderWorkReports();return;
@@ -580,7 +582,8 @@ document.addEventListener('click',async e=>{
   }
   if(!b)return;
   const d=b.dataset;
-  if(d.reportLibrary){viewingReportHistory=d.reportLibrary==='history';historyReader.mode=workReportView.mode;historyReader.id='';renderWorkReports();return;}
+  if(d.reportLibrary){viewingReportHistory=d.reportLibrary==='history';historyReader.mode=workReportView.mode;historyReader.id='';renderWorkReports();document.querySelector('[data-report-library][aria-pressed=true]')?.focus({preventScroll:true});return;}
+  const previousId=historyReader.id;
   if(d.historyMode){historyReader.mode=d.historyMode;historyReader.id='';}
   else if(b.hasAttribute('data-history-filter')){historyReader.markedOnly=!historyReader.markedOnly;historyReader.id='';}
   else if(b.hasAttribute('data-history-back'))historyReader.id='';
@@ -600,4 +603,9 @@ document.addEventListener('click',async e=>{
     return;
   }
   renderReportHistory();
+  let target;
+  if(b.hasAttribute('data-history-back'))target=[...document.querySelectorAll('[data-history-open]')].find(el=>el.dataset.historyOpen===previousId);
+  else if(b.hasAttribute('data-history-filter'))target=document.querySelector('[data-history-filter]');
+  if(target?.closest('details'))target.closest('details').open=true;
+  (target||document.querySelector('[data-history-mode][aria-pressed=true]'))?.focus({preventScroll:true});
 });

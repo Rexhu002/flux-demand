@@ -51,7 +51,7 @@ function feedbackForm(item,demandId=null,back=null){
   const id=item?.id||activityUuid(),link=item?.demandId??demandId;
   const linkedRows=rows.filter(r=>!r.archived||r.id===link);
   const history=item?.updates.length?'<section class="feedback-history"><h3>跟进记录</h3><ol>'+[...item.updates].reverse().map(u=>'<li><small>'+esc(activityTime(u.at))+' · '+esc(u.status)+'</small><p>'+esc(u.note)+'</p></li>').join('')+'</ol></section>':'';
-  openDialog(dhead(item?'跟进反馈':'记会议反馈')+'<form id="feedback-form" data-feedback-key="'+esc(id)+'" data-back="'+(back||'')+'" data-version="'+esc(item?.updatedAt||'')+'"><div class="dbody">'+
+  openDialog(dhead(item?'跟进反馈':'记会议反馈')+'<form id="feedback-form" data-watch-draft data-feedback-key="'+esc(id)+'" data-back="'+(back||'')+'" data-version="'+esc(item?.updatedAt||'')+'"><div class="dbody">'+
     '<fieldset class="feedback-fields"'+(readonly?' disabled':'')+'><label class="field">反馈内容<textarea name="text" rows="3" required maxlength="2000" placeholder="会上提了什么？需要解决什么问题？">'+esc(item?.text)+'</textarea></label>'+
     '<div class="formgrid"><label class="field">会议日期<input type="date" name="meetingDate" required value="'+esc(item?.meetingDate||reportToday())+'"></label><label class="field">会议名称<input name="meeting" maxlength="120" value="'+esc(item?.meeting)+'" placeholder="例如：策略周会"></label></div>'+
     '<label class="field">关联需求<select name="demandId">'+feedbackOption('','暂不关联',link)+

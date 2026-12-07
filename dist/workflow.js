@@ -156,8 +156,8 @@ function experimentSettings(row,recovery=false,preparation=false){
     openDialog(dhead('准备实验',row.title)+'<form id="experiment-settings" data-preparation data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+'</div>'+placementField+(!hasExistingSegment(row)?'<h3>计划分组</h3>'+armSections(row.experimentArmDraft||[],true):'')+'<p class="exp-note">上线前可先保存策略和计划流量。首次配置生效分组时会带入这些值。</p><p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存实验设置</button></div></form>');
     return;
   }
-  openDialog(dhead('实验设置与回收备注',row.title)+'<form id="experiment-settings" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+
-    '</div>'+placementField+'<label class="field">记录本次决策<select name="experimentOutcome"><option value="">仅保存设置</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label><label class="field">变更理由<input name="decisionReason" maxlength="500" placeholder="修改结论或记录决策时填写"></label><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
+  openDialog(dhead('编辑实验配置',row.title)+'<form id="experiment-settings" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><div class="formgrid">'+fields+
+    '</div>'+placementField+'<label class="field">变更理由<input name="decisionReason" maxlength="500" placeholder="修改回收结论时填写"></label><p role="alert" class="exp-error"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存</button></div></form>');
 }
 document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-experiment-settings]');

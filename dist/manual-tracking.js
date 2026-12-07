@@ -239,9 +239,16 @@ function openManualObservation(row,stage,id){
   let modal=document.querySelector('#manual-observation-dialog');
   if(!modal){
     modal=document.createElement('dialog');modal.id='manual-observation-dialog';modal.setAttribute('aria-labelledby','manual-dialog-title');
+    modal.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;
+      event.preventDefault();
+      if(canLeaveFormDraft(modal))modal.close();
+    });
+    modal.addEventListener('cancel',event=>{if(!canLeaveFormDraft(modal))event.preventDefault();});
     document.body.append(modal);modal.addEventListener('close',()=>{if(!modal.open)modal.remove();});
   }
   modal.innerHTML=manualDialogBody(row,stage,record);
+  watchFormDraft(modal.querySelector('#manual-observation-form'));
   if(!modal.open)modal.showModal();
 }
 document.addEventListener('click',e=>{
@@ -265,7 +272,11 @@ document.addEventListener('click',e=>{
     input.value=(ids.includes(sid)?ids.filter(v=>v!==sid):[...ids,sid]).join(', ');
     input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();return;
   }
-  if(e.target.closest('[data-manual-close]')){e.target.closest('dialog').close();return;}
+  if(e.target.closest('[data-manual-close]')){
+    const modal=e.target.closest('dialog');
+    if(canLeaveFormDraft(modal))modal.close();
+    return;
+  }
   const b=e.target.closest('[data-manual-open]');
   if(!b)return;
   const row=rows.find(r=>r.id===Number(b.dataset.manualOpen));

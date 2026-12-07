@@ -204,7 +204,12 @@ test('manual entry switches placement without reusing another placement’s figu
     dailyMeasurements:[{...data(date,'元'),placement:'搜索',control:71,treatment:81},{...data(date,'元'),placement:'信息流',control:41,treatment:51}]};
   let html='';
   Object.assign(ctx,{rows:[row],dhead:()=>'',openDialog:value=>{html=value;},byPoolRank:()=>0});
+  ctx.dailyForm(1,date,{placement:'信息流'},'实验中',true);
+  assert.match(html,/data-fixed-demand/);
+  assert.match(html,/type="hidden" name="demandId" value="1"/);
+  assert.doesNotMatch(html,/<select name="(?:demandId|entryScope)"/);
   ctx.dailyForm(1,date,{placement:'信息流'});
+  assert.match(html,/<select name="demandId"/);
   assert.match(html,/name="placement" required/);assert.match(html,/value="信息流" selected/);
   assert.match(html,/name="control"[^>]*value="41"/);assert.match(html,/name="treatment"[^>]*value="51"/);
   ctx.dailyForm(1,date);

@@ -39,7 +39,8 @@ function comparisonText(input) {
     return '当期覆盖 '+current.coveredDays+' / '+periodDays+' 天，上期覆盖 '+prior.coveredDays+' / '+periodDays+' 天。补齐日报后可比较两个周期。';
   if(current.value==null||prior.value==null)return '指标分母为零，当前周期无法计算有效对比。';
   if(prior.value===0)return '上期基数为零。当期为 '+displayBusiness(metric.key,current.value)+' '+metric.unit+'。';
-  return metric.label+' '+compareBusiness(metric.key,current.value,prior.value,true)+'。';
+  const label=periodDays<=7&&prior.end===revDay(current.end,-7)?'周同比':'较对照期';
+  return metric.label+' '+compareBusiness(metric.key,current.value,prior.value,true,label)+'（对照 '+esc(prior.start)+(prior.start===prior.end?'':' 至 '+esc(prior.end))+'）。';
 }
 
 function analysisEvidence(input) {
@@ -49,7 +50,7 @@ function analysisEvidence(input) {
   const rows=Object.entries(businessMetrics).map(([k,m])=>show(m.label,k,m.unit)).join('');
   return '<div class="dbody"><p class="muted">'+esc(input.scene||'全部场景')+' · '+metric.label+' · '+(input.source==='demo'?'示例数据':'经营日报')+'</p>'+
     '<h3>周期对比</h3><p>'+comparisonText(input)+'</p><div class="detailgrid diagnumbers"><div><small>当期 · '+current.start+' 至 '+current.end+'</small><b>'+val(metric.key,current.value,metric.unit)+'</b></div>'+
-    '<div><small>上期 · '+prior.start+' 至 '+prior.end+'</small><b>'+val(metric.key,prior.value,metric.unit)+'</b></div></div>'+
+    '<div><small>对照期 · '+prior.start+' 至 '+prior.end+'</small><b>'+val(metric.key,prior.value,metric.unit)+'</b></div></div>'+
     '<h3>变现指标拆解</h3><div class="analysis-table"><table><thead><tr><th>指标</th><th>当期</th><th>上期</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
     revenueDrivers(input)+'<section id="skill-analysis" aria-live="polite"><h3>'+(demoMode?'模拟 Agent · 规则分析':'Skill 分析')+'</h3><p class="muted">'+(analyzeWithSkill?'正在分析所选数据…':'待接入诊断 skill。上方对比按经营日报计算。')+'</p></section></div>';
 }

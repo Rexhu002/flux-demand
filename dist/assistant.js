@@ -204,10 +204,11 @@ function openAssistantRules(){
         <label class="field">连续完整自然日<input type="number" name="streak" required min="1" max="30" value="${esc(current.streak??1)}"></label>
         <label class="field">流量版位<select name="placement"><option value="">全部版位</option>${[...places].sort().map(v=>'<option value="'+esc(v)+'" '+(v===current.placement?'selected':'')+'>'+esc(v)+'</option>').join('')}</select></label>
         <label class="field">同日 CPA 上升至少（%）<input type="number" name="cpa" placeholder="不限" min="0.01" max="10000" step="0.01" value="${esc(current.cpa??'')}"></label></div>`:'';
-    return '<fieldset><legend>'+groups[group]+'</legend><div class="as-condition-grid">'+switches+'</div>'+fields+'</fieldset>';
+    const enabled=Object.keys(conditions).filter(key=>conditionOn(current,group,key)).length;
+    return '<details class="as-rule-group"><summary>'+groups[group]+' <span data-rule-count>'+enabled+' / '+Object.keys(conditions).length+' 项启用</span></summary><div class="as-condition-grid">'+switches+'</div>'+fields+'</details>';
   }).join('');
-  openDialog(dhead('规则设置')+`<form id="as-rules-form"><div class="dbody"><p class="as-rule-scope">${demoMode?'本次演练保存在当前浏览器。':'设置对当前公司空间生效。'}当前主指标为${esc(companyProfile.metricLabel)}。</p>${options}
-    <section class="as-rule-preview"><button class="outline" type="button" data-rule-preview>预览命中需求</button><div role="status" data-rule-result>预览按全部可见需求试算，待办列表另计处理状态和负责人。</div></section><p role="alert" class="exp-error"></p></div>
+  openDialog(dhead('规则设置')+`<form id="as-rules-form"><div class="dbody"><p class="as-rule-scope">${demoMode?'本次演练保存在当前浏览器。':'设置对当前公司空间生效。'}当前主指标为${esc(companyProfile.metricLabel)}。</p>
+    <section class="as-rule-preview"><button class="outline" type="button" data-rule-preview>预览命中需求</button><div role="status" data-rule-result>预览按全部可见需求试算，待办列表另计处理状态和负责人。</div></section>${options}<p role="alert" class="exp-error"></p></div>
     <div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存规则</button></div></form>`);
   document.getElementById('as-rules-form').dataset.initial=JSON.stringify(current);
 }
@@ -661,6 +662,7 @@ function openAssistantReminder(row=null,groupOrSid=null){
   const form=document.getElementById('as-reminder-form');
   form.dataset.suggestedOwner=form.elements.owner.value;
   assistantUpdateForm(form,groupOrSid);
+  watchFormDraft(form);
   form.elements.title.focus();
 }
 function assistantStoredItem(item){
@@ -795,7 +797,14 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('input',event=>{
   const el=event.target;
-  if(el.form?.id==='as-rules-form')el.form.querySelector('[data-rule-result]').textContent='条件已修改，点击预览重新试算。';
+  if(el.form?.id==='as-rules-form'){
+    const group=el.closest('.as-rule-group');
+    if(group&&el.type==='checkbox'){
+      const checks=group.querySelectorAll('input[type=checkbox]');
+      group.querySelector('[data-rule-count]').textContent=[...checks].filter(c=>c.checked).length+' / '+checks.length+' 项启用';
+    }
+    el.form.querySelector('[data-rule-result]').textContent='条件已修改，点击预览重新试算。';
+  }
   if(el.form?.id==='as-reminder-form'&&['due','minDays'].includes(el.name))assistantFormPreview(el.form);
 });
 document.addEventListener('click',event=>{

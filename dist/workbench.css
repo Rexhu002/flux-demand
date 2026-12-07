@@ -789,7 +789,8 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #dataset-space .studio-inspector .combo-series select{width:auto;flex:1}
 .studio-grid input[type=checkbox]{accent-color:var(--forest)}
 .studio-shelves .board-query label{display:inline-flex;align-items:center;gap:4px}
-.studio-multi summary{font-weight:600}
+.studio-multi label{cursor:pointer;min-height:32px}
+.studio-multi input{flex:none}
 .studio-multi label{display:flex;gap:7px;align-items:center;padding:4px 7px}
 .mobile-fields>summary{cursor:pointer;padding:6px 10px;font-size:13px;color:var(--forest)}
 #dataset-space .studio-grid .mobile-fields[open] .explore-library{display:block}

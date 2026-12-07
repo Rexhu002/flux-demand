@@ -336,12 +336,13 @@ function experimentDetail(active) {
     return experimentCorePanel(stage)+decisionTimeline(stage)+automaticPlacementTotals(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
       experimentTrendPanel(active,stage)+groupReportPanel(active,stage);
   }
-  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+manualTrackingButton(active,stage)+(!stage.closed?(globalThis.rolloutButton?.(active)||''):'')+(!stage.closed?assistantReminderButton(row)+'<button class="outline" data-experiment-settings="'+row.id+'">设置与回收决策</button>':'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
+  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+manualTrackingButton(active,stage)+(!stage.closed?(globalThis.rolloutButton?.(active)||''):'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     experimentMethodControls(active,stage)+segmentControls(active,stage)+takeaway+
-    '<details class="experiment-config"><summary>分组与统计设置 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</summary>'+armOverview(stage)+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
+    (stage.closed?'':'<div class="exp-actions"><button class="outline" data-recovery-action data-experiment-settings="'+row.id+'">记录回收决策</button></div>')+
+    '<details class="experiment-config"><summary>分组与统计设置 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</summary>'+armOverview(stage)+(stage.closed?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
     '</details><section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
-    '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入日报</button>')+'</div>'+
+    '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button>')+'</div>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
     (included.length?observationTable(included):'<p class="exp-empty">暂无完整日观测。</p>')+
     (excluded.length?'<details><summary>仅留档的观测（'+excluded.length+'）</summary>'+observationTable(excluded)+'</details>':'')+
@@ -413,16 +414,17 @@ function renderExperiments(){
   $('#experiments').innerHTML='<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录</h2>'+filters+
     '<p class="exp-data-coverage" role="status" title="当前筛选范围内，昨日至少有一条可统计的完整日数据的实验数">昨日已出数 <b>'+reported+' / '+visible.length+'</b> 项</p></div>'+
     (visible.length?'<nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
-    '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'录入日报</button><button class="outline" id="daily-integration">日级接入</button>'+(['material','ordering'].every(k=>rows.some(r=>r.sampleKey==='core-v1-'+k))?'':'<button class="outline" data-add-example-experiments>添加示例实验</button>')+'</div></aside>'+
+    '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'选择实验录入</button><button class="outline" id="daily-integration">批量导入实验数据</button>'+(['material','ordering'].every(k=>rows.some(r=>r.sampleKey==='core-v1-'+k))?'':'<button class="outline" data-add-example-experiments>添加示例实验</button>')+'</div></aside>'+
     '<div id="exp-content">'+(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>')+'</div></div>';
   if(scroll&&visible.length)$('.exp-directory-list').scrollTop=scroll;
 }
 
-function dailyForm(id,date=revDay(reportToday(),-1),draft={},scope=defaultExperimentScope){
+function dailyForm(id,date=revDay(reportToday(),-1),draft={},scope=defaultExperimentScope,locked=false){
   const eligible=rows.filter(r=>!r.archived);
   if(!eligible.length){toast('请先创建一条需求');return;}
   const available=eligible.filter(r=>matchesExperimentScope(r,scope)&&(scope==='全部'||hasLinkedExperiment(r))).sort(byPoolRank);
   const scopeField='<label class="field">实验状态<select name="entryScope">'+experimentScopes.map(v=>'<option '+(v===scope?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
+  if(locked&&!available.some(r=>r.id===id)){toast('当前需求已不可录入，请重新选择。');return;}
   if(!available.length){
     openDialog(dhead('录入实验日报')+'<form id="daily-form"><div class="dbody">'+scopeField+'<p>当前状态没有可选实验。</p></div></form>');return;
   }
@@ -435,7 +437,10 @@ function dailyForm(id,date=revDay(reportToday(),-1),draft={},scope=defaultExperi
     (options.length>1?'<option value="">请选择版位</option>':'')+options.map(p=>'<option value="'+esc(p)+'" '+(p===placement?'selected':'')+'>'+esc(p)+'</option>').join('')+'</select></label>':
     '<label class="field">流量版位<input name="placement" maxlength="120" placeholder="整段汇总可留空" value="'+esc(placement)+'"></label>';
   const input=(label,name,value,type='text',fixed=false,required=true)=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+(type==='number'?'step="any"':type==='date'?'max="'+reportToday()+'"':'maxlength="500"')+' '+(fixed?'readonly':'')+' '+(required?'required':'')+' value="'+esc(value)+'"></label>';
-  openDialog(dhead('录入实验日报')+'<form id="daily-form"><div class="dbody">'+scopeField+(row.sid?'<p>'+esc(segmentLabel(activeSegment(row)))+'</p><input type="hidden" name="sid" value="'+esc(row.sid)+'">':'')+'<input type="hidden" name="segment" value="'+runNumber(row)+'">'+'<label class="field">关联需求<select name="demandId">'+available.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>'+
+  const target=locked?'<p><b>AD-'+row.id+' · '+esc(row.title)+'</b></p><input type="hidden" name="demandId" value="'+row.id+'">':
+    scopeField+'<label class="field">关联需求<select name="demandId">'+available.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>';
+  openDialog(dhead(locked?'录入本实验数据':'选择实验录入')+'<form id="daily-form" '+(locked?'data-fixed-demand':'')+'><div class="dbody">'+target+
+    (row.sid||locked?'<p>'+esc(segmentLabel(activeSegment(row)))+'</p>':'')+(row.sid?'<input type="hidden" name="sid" value="'+esc(row.sid)+'">':'')+'<input type="hidden" name="segment" value="'+runNumber(row)+'">'+
     '<div class="formgrid">'+input('统计日（北京时间）','date',date,'date')+placementField+input('实验编号','experimentId',row.experimentId||draft.experimentId,'text',!!row.experimentId)+
     (legacy?'<label class="field">日报指标<select name="metric"><option value="消耗">主指标 · 消耗</option><option value="'+esc(row.primaryMetric)+'" '+(identity===row?'selected':'')+'>辅助指标 · '+esc(row.primaryMetric)+'</option></select></label>':input('主指标','metric','消耗','text',true))+
     input('单位','unit',identity.unit,'text',true,false)+
@@ -450,10 +455,10 @@ function examplePayload() {
     date:revDay(reportToday(),-1),placement:dailyPlacementOptions(row||{})[0]||'',metric:'消耗',unit:spendSeriesRow(row||{}).unit,control:10,treatment:10.5,source:'外部实验平台'}]};
 }
 function integrationDialog() {
-  openDialog(dhead('日级数据接入')+'<div class="dbody"><h3>导入平台日报</h3><p>上传符合以下格式的 JSON 文件。统计日按北京时间计算，来源填写平台或报表名称。可在一个文件中提交多个实验和日期。</p>'+
-    '<pre class="exp-json">'+esc(JSON.stringify(examplePayload(),null,2))+'</pre><p>通过需求编号、实验编号、指标、单位、统计日和版位匹配观测。单版位可省略 placement，多版位须逐条指定。切换流量组后，须带上当前 sid 和 segment（段号）。重复导入同一数值会跳过；修订数值或来源会更新原记录。整批校验通过后保存。</p>'+
-    '<p class="exp-note">当前支持手工导入。未来的平台同步可复用同一版本格式和写入逻辑。</p><form id="daily-import"><label class="field">日报文件<input type="file" accept=".json,application/json" required name="file"></label>'+
-    '<p class="exp-error" role="alert"></p><div class="exp-actions"><button type="button" class="outline" id="download-daily">下载 JSON 模板</button><button type="submit" class="primary">导入日报</button></div></form></div>');
+  openDialog(dhead('批量导入实验数据')+'<div class="dbody"><p>选择 JSON 日报文件，可一次导入多个实验、版位和日期。统计日按北京时间计算。</p>'+
+    '<form id="daily-import"><label class="field">日报文件<input type="file" accept=".json,application/json" required name="file"></label><button type="button" class="outline" id="download-daily">下载 JSON 模板</button>'+
+    '<details class="settings-notes"><summary>文件格式与匹配规则</summary><pre class="exp-json">'+esc(JSON.stringify(examplePayload(),null,2))+'</pre><p>按需求编号、实验编号、指标、单位、统计日和版位匹配。多版位须分别指定；切换流量组后须包含当前 sid 和 segment。重复值会跳过，修订值或来源会更新原记录。</p></details>'+
+    '<p class="exp-error" role="alert"></p><div class="exp-actions"><button type="submit" class="primary">导入日报</button></div></form></div>');
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-exp-select],[data-exp-scope],[data-experiment-link],[data-daily-add],#new-daily,#daily-integration,#download-daily');
@@ -481,7 +486,7 @@ document.addEventListener('click',e=>{
       if(b.dataset.sid)toast('该阶段未找到对应的 SID 分组和版位');
     }
   }
-  if (b.id==='new-daily'||b.dataset.dailyAdd) dailyForm(Number(b.dataset.dailyAdd)||selectedExperiment,undefined,{},b.id==='new-daily'?experimentScope:scopeForExperimentTarget(rows.find(r=>r.id===Number(b.dataset.dailyAdd))));
+  if (b.id==='new-daily'||b.dataset.dailyAdd) dailyForm(Number(b.dataset.dailyAdd)||selectedExperiment,undefined,{},b.id==='new-daily'?experimentScope:scopeForExperimentTarget(rows.find(r=>r.id===Number(b.dataset.dailyAdd))),!!b.dataset.dailyAdd);
   if (b.id==='daily-integration') integrationDialog();
   if (b.id==='download-daily') {
     const url=URL.createObjectURL(new Blob([JSON.stringify(examplePayload(),null,2)],{type:'application/json'}));
@@ -498,7 +503,7 @@ document.addEventListener('change',e=>{
   if(!['demandId','date','metric','placement'].includes(e.target.name))return;
   const fields=e.target.form.elements;
   if(fields.date.value)dailyForm(Number(fields.demandId.value),fields.date.value,
-    e.target.name!=='demandId'?Object.fromEntries(new FormData(e.target.form)):{},fields.entryScope.value);
+    e.target.name!=='demandId'?Object.fromEntries(new FormData(e.target.form)):{},fields.entryScope?.value||scopeForExperimentTarget(rows.find(r=>r.id===Number(fields.demandId.value))),e.target.form.hasAttribute('data-fixed-demand'));
 });
 document.addEventListener('submit',async e=>{
   const form=e.target;

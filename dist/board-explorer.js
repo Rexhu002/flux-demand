@@ -117,10 +117,13 @@ function explorerMarkup(records,latest){
   const filters=q.filters.map(k=>{
     const value=q.dataset==='revenue'?q[k]:q.criteria[k];
     const selected=Array.isArray(value)?value:value?[value]:[];
-    const choices=Object.entries({'':'全部',...values[k]}).map(([v,label])=>'<button type="button" data-filter-key="'+k+'" data-value="'+esc(v)+'" aria-pressed="'+(value===v)+'">'+esc(label)+'</button>').join('');
-    const remove='<button type="button" class="remove-filter" data-clear-board="filter" data-key="'+k+'">移除此筛选</button>';
-    const multi='<details class="studio-multi"><summary>多选…</summary>'+Object.entries(values[k]||{}).map(([v,label])=>'<label><input type="checkbox" data-filter-multi="'+esc(k)+'" value="'+esc(v)+'" '+(selected.includes(v)?'checked':'')+'>'+esc(label)+'</label>').join('')+'</details>';
-    return boardFilterMenu(k,boardFieldName(k),selected.length>2?selected.length+' 项':selected.length?selected.join('、'):'全部',choices+multi+remove);
+    const clear='<button type="button" data-filter-key="'+esc(k)+'" data-value="" '+(!selected.length?'disabled':'')+'>清空选择</button>';
+    const remove='<button type="button" class="remove-filter" data-clear-board="filter" data-key="'+esc(k)+'">移除此筛选</button>';
+    const options=new Map(Object.entries(values[k]||{}));
+    for(const v of selected)if(!options.has(v))options.set(v,v);
+    const choices=[...options].map(([v,label])=>'<label><input type="checkbox" data-filter-multi="'+esc(k)+'" value="'+esc(v)+'" '+(selected.includes(v)?'checked':'')+'><span>'+esc(label)+'</span></label>').join('');
+    return boardFilterMenu(k,boardFieldName(k),selected.length>2?selected.length+' 项':selected.length?selected.join('、'):'全部',
+      clear+'<div class="studio-multi">'+(choices||'<small>暂无可选值</small>')+'</div>'+remove);
   }).join('');
   const available=Object.keys(values).filter(k=>!q.filters.includes(k));
   const add=available.length?boardFilterMenu('add','添加筛选','',available.map(k=>'<button type="button" data-add-filter="'+k+'">'+esc(boardFieldName(k))+'</button>').join('')):'';
@@ -236,6 +239,7 @@ document.addEventListener('click',event=>{
   boardPast.length=0;boardFuture.length=0;explorerUi.message='';
   revenueView.expanded=false;$('#revenue-monitor').classList.remove('expanded');
   view.nav='数据看板';history.pushState(null,'',window.location.pathname+window.location.search+'#dataset');render();
+  document.getElementById('pagetitle')?.focus();
 });
 document.addEventListener('input',e=>{
   if(e.target.id!=='board-search')return;
@@ -294,7 +298,7 @@ document.addEventListener('change',e=>{
     const key=el.dataset.filterMulti,values=[...el.closest('details').querySelectorAll('input:checked')].map(input=>input.value);
     editFilterValue(key,values.length>1?values:values[0]||'');
     const menu=document.getElementById('board-filter-'+key)?.closest('details');
-    if(menu){menu.open=true;const multi=menu.querySelector('.studio-multi');multi.open=true;[...multi.querySelectorAll('input')].find(input=>input.value===el.value)?.focus();}
+    if(menu){menu.open=true;[...menu.querySelectorAll('[data-filter-multi]')].find(input=>input.value===el.value)?.focus();}
     return;
   }
   if(el.dataset?.boardSlot){if(el.value)placeBoardField(el.value,el.dataset.boardSlot);return;}

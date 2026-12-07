@@ -133,3 +133,7 @@
 .as-rule-preview [role=status] {margin-top:8px;color:var(--subtle);font-size:14px}
 .as-rule-preview summary {cursor:pointer;padding:6px 0}
 .as-rule-preview p {padding-left:12px}
+
+.as-rule-group {border-bottom:1px solid var(--edge);padding:8px 0}
+.as-rule-group > summary {cursor:pointer;padding:6px 0;font-weight:600}
+.as-rule-group [data-rule-count] {margin-inline-start:8px;color:var(--muted);font-size:13px;font-weight:400}

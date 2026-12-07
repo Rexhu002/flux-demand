@@ -154,9 +154,14 @@ function homeOpenReminder(key){
   });
 }
 function calendarList(events,today,showEnd=false){
+  if(showEnd){
+    const dates=[...new Set(events.map(e=>e.date))];
+    return dates.map(date=>'<section><h3>'+esc(date===today?'今天 · '+date:date)+'</h3><ol class="home-calendar-list">'+
+      events.filter(e=>e.date===date).map(e=>'<li><time datetime="'+date+'T'+e.start+':00+08:00">'+e.start+'–'+e.end+'</time><span>'+esc(e.title)+'</span></li>').join('')+'</ol></section>').join('');
+  }
   return '<ol class="home-calendar-list">'+events.map(e=>{
     const label=e.date===today?'今天':e.date===revDay(today,1)?'明天':e.date.slice(5);
-    return '<li><time datetime="'+e.date+'T'+e.start+':00+08:00">'+label+' '+e.start+(showEnd?'–'+e.end:'')+'</time><span>'+esc(e.title)+'</span></li>';
+    return '<li><time datetime="'+e.date+'T'+e.start+':00+08:00">'+label+' '+e.start+'</time><span>'+esc(e.title)+'</span></li>';
   }).join('')+'</ol>';
 }
 function homeRevenueHistory(records,end){
@@ -188,7 +193,7 @@ function renderHome(){
   $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+(records.length?homeRevenueHistory(records,date):'')+'</section>';
   $('#home-followups').innerHTML=(canUseWorkAssistant()?homeInboxCard(entries,today,assistantOwner()):'<section class="desk-note"><header><h2>日会</h2><button type="button" class="home-standup" data-standup-open>日会草稿</button></header></section>')+
     '<section class="desk-note"><header><h2>个人日历 <small>模拟</small></h2><button type="button" data-home-calendar>未来 7 天</button></header>'+
-    (events.length?calendarList(events.slice(0,2),today):'<p>未来七天暂无模拟日程。</p>')+'</section>';
+    (events.length?calendarList(events.slice(0,1),today):'<p>未来七天暂无模拟日程。</p>')+'</section>';
   renderDemandGlance();
 }
 document.addEventListener('click',event=>{

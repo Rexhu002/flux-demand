@@ -120,7 +120,10 @@ document.addEventListener('click',e=>{
   const member=teamPage.config.members.find(m=>m.id===id),role=teamPage.config.roles.find(r=>r.id===id);
   if(action==='role')return editTeamRole(role);
   if(action==='member')return editTeamMember(member);
-  if(action==='revoke'&&member)teamForm('撤销成员授权','<p>撤销 '+esc(member.displayName||member.subject)+' 的这项角色授权？下次请求即按剩余授权判断。</p>','removeMember',id);
+  if(action==='revoke'&&member){
+    const roleName=teamPage.config.roles.find(r=>r.id===member.roleId)?.name||member.roleId;
+    teamForm('撤销成员授权','<p>'+esc(member.displayName||member.subject)+' · '+esc(roleName)+'</p><p>账号：'+esc(member.subject)+'<br>授权范围：'+esc(teamScopeText(member))+'</p><p>确认撤销这项授权？下次请求将使用剩余授权。</p>','removeMember',id);
+  }
   if(action==='deleteRole'&&role)teamForm('删除角色','<p>删除未被分配的角色「'+esc(role.name)+'」？</p>','removeRole',id);
 });
 document.addEventListener('submit',async e=>{
