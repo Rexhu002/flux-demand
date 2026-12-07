@@ -98,7 +98,14 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .calendar-key .weekend,.gticks .weekend{background:var(--cal-weekend);color:#525a51}
 .gticks>.gday{align-content:center;line-height:1.25;min-height:40px}
 .gday b{font-weight:600}.gday small{font-size:11px}
-.gticks .gtoday,.calendar-key .calendar-today{box-shadow:inset 0 -2px #3966a0}
+/* Keep the calendar's holiday color visible inside the current date column. */
+.gantt[data-has-today]{--today-ink:#285b97}
+.gticks .gtoday{box-shadow:inset 2px 0 var(--today-ink),inset 0 -2px var(--today-ink);padding-block:3px}
+.gtoday-badge{justify-self:center;border-radius:3px;padding:1px 2px;background:var(--today-ink);color:#fff;font-size:10px;line-height:12px;white-space:nowrap}
+.gticks .gtoday b{font-weight:750}
+.gantt[data-has-today] :is(.gtrack,.schedule-track){position:relative}
+.gantt[data-has-today] :is(.gtrack,.schedule-track)::before{content:"";position:absolute;inset-block:0;left:calc(100% / var(--days) * var(--today-index));width:calc(100% / var(--days));box-sizing:border-box;border-left:2px solid var(--today-ink);background:rgba(40,91,151,.08);pointer-events:none}
+.calendar-key .calendar-today{box-shadow:inset 0 -2px #3966a0}
 .calendar-key .calendar-today{padding:2px 0;color:#324d70}.gticks .drop-day{background:#547447;color:white}
 .gtrack,.schedule-track{background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days) - 1px),#e0e6da calc(100% / var(--days))),var(--calendar-shading)}
 

@@ -22,9 +22,13 @@ for (const [instant, date, kind, weekday, marker, label] of [
   assert.ok(tick[0].includes('今天 · ' + date + ' 星期' + weekday + ' · ' + label));
   assert.ok(tick[0].includes('<small>' + marker + '</small>'));
   assert.ok(html.includes('今天 ' + date.slice(5).replace('-', '/') + ' 周' + weekday + ' · ' + label));
+  assert.match(tick[0],/>今天<\/strong>/);
+  assert.ok(html.includes('data-has-today style="--today-index:'+(Number(date.slice(-2))-1)+';'));
+  const other=vm.runInNewContext(source+"\nganttView([],{monthKey:'2027-02'})",{Date:Clock,document:{addEventListener(){}},esc:String,icon:()=>''});
+  assert.doesNotMatch(other,/data-has-today|aria-current="date"|gtoday-badge/);
   if (date === '2026-11-20') assert.ok(html.includes('本月 21 个工作日'));
 }
-const todayRules = [...read('style.css').matchAll(/[^{}]*\.gtoday[^{}]*\{([^{}]*)\}/g)];
+const todayRules = [...read('style.css').matchAll(/[^{}]*\.gtoday\b(?!-)[^{}]*\{([^{}]*)\}/g)];
 assert.ok(todayRules.length);
 for (const rule of todayRules) assert.doesNotMatch(rule[1], /background/);
 console.log('PASS Shanghai dates, November workdays, distinct today marker and retained holiday types');
