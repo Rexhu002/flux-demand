@@ -6,13 +6,15 @@
     'delivery.progress.update':'修改指派需求的研发排期',
     'revenue.summary.read':'查看指定业务范围的收入汇总'
   };
-  const superRole='system:super',adminRole='system:admin';
+  const superRole='system:super',adminRole='system:admin',memberRole='system:member';
   const systemRoles=[
+    {id:memberRole,name:'普通成员',description:'只读本人担任负责人或参与研发的需求排期与实验进度，项目范围随人员分配更新。',permissions:[]},
     {id:superRole,name:'超级管理员',description:'管理本公司全部业务、成员授权、工作助理和版本更新。',permissions:[]},
     {id:adminRole,name:'管理员',description:'管理本公司业务、配置和成员授权。工作助理、版本更新和超级管理员授权仅对超级管理员开放。',permissions:[]}
   ];
   const isSystem=id=>id===superRole||id===adminRole;
-  const normalize=config=>({...config,roles:[...config.roles.filter(r=>!isSystem(r.id)),...systemRoles]});
+  const isFixed=id=>isSystem(id)||id===memberRole;
+  const normalize=config=>({...config,roles:[...config.roles.filter(r=>!isFixed(r.id)),...systemRoles]});
   const defaults=()=>normalize({roles:[
     {id:'engineer',name:'研发',permissions:['demand.read','delivery.progress.update']},
     {id:'executive',name:'业务负责人',permissions:['revenue.summary.read']},
@@ -29,7 +31,7 @@
   }
   function apply(config,operation,issuer,canGrantSuper=false){
     const {type,id}=operation;
-    if(isSystem(id))reject('系统角色的权限固定');
+    if(isFixed(id))reject('系统角色的权限固定');
     if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(id))reject('编号无效');
     let {roles,members}=config;
     const role=roles.find(r=>r.id===id),member=members.find(m=>m.id===id);
@@ -51,9 +53,11 @@
       const selectedRole=roles.find(r=>r.id===roleId);
       if(!selectedRole)reject('请选择有效的角色');
       if(member&&(member.subject!==subject||member.issuer!==issuer))reject('更换登录账号请另行分配');
+      if(members.some(m=>m.id!==id&&m.issuer===issuer&&m.subject===subject&&
+        (roleId===memberRole||m.roleId===memberRole)))reject('普通成员须单独授权。请编辑已有授权或先撤销其他授权。');
       const demandIds=list(operation.demandIds,id=>Number.isSafeInteger(id)&&id>0);
       const revenueScopes=list(operation.revenueScopes,s=>typeof s==='string'&&s.trim()===s&&s.length>0&&s.length<=200);
-      if(!isSystem(roleId)&&!(selectedRole.permissions.includes('demand.read')&&demandIds.length||selectedRole.permissions.includes('revenue.summary.read')&&revenueScopes.length))reject('请至少选择一个与角色权限匹配的需求或收入范围');
+      if(!isFixed(roleId)&&!(selectedRole.permissions.includes('demand.read')&&demandIds.length||selectedRole.permissions.includes('revenue.summary.read')&&revenueScopes.length))reject('请至少选择一个与角色权限匹配的需求或收入范围');
       const expiry=operation.expiresAt;
       if(expiry!==null&&(typeof expiry!=='string'||!Number.isFinite(Date.parse(expiry))||expiry!==new Date(expiry).toISOString()))reject('有效期无效');
       const next={id,issuer,subject,displayName,roleId,demandIds:selectedRole.permissions.includes('demand.read')?demandIds:[],
@@ -71,5 +75,5 @@
       (permission==='revenue.summary.read'?e.revenueScopes.includes(row.workstreamId||row.scene):
         e.demandIds.includes(row.id)&&(!e.demandWorkstreams||e.demandWorkstreams.includes(row.workstreamId||row.cat))));
   }
-  globalThis.FlowTeam={permissions,defaults,apply,allows,superRole,adminRole,isSystem,normalize};
+  globalThis.FlowTeam={permissions,defaults,apply,allows,superRole,adminRole,memberRole,isSystem,isFixed,normalize};
 })();

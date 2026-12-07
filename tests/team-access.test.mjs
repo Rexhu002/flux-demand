@@ -143,13 +143,13 @@ test('system roles follow company grants, protect reminders and take effect on d
   }finally{db.close();}
 });
 
-test('older company configs gain both system roles without elevating custom roles with the same name',async()=>{
+test('older company configs gain fixed system roles without elevating custom roles with the same name',async()=>{
   const db=openDatabase(':memory:'),{config,call,set}=client(()=>db);
   try{
     const legacy={roles:[{id:'admin',name:'管理员',permissions:[read]}],members:[{...member,issuer:dev.issuer,roleId:'admin'}]};
     db.batch([db.prepare('INSERT INTO company_access_configs(company_id,revision,token,config) VALUES(?,?,?,?)').bind('default',1,'old',JSON.stringify(legacy))]);
     const migrated=await config();
-    assert.deepEqual(migrated.config.roles.map(r=>r.id),['admin','system:super','system:admin']);
+    assert.deepEqual(migrated.config.roles.map(r=>r.id),['admin','system:member','system:super','system:admin']);
     assert.equal((await call('/api/team-access',dev)).status,403);
     assert.equal((await call('/api/assistant/models',dev)).status,403);
     assert((await set(1,{...member,roleId:'system:super',expiresAt:'2000-01-01T00:00:00.000Z'})).ok);
@@ -193,4 +193,37 @@ test('new assignments use current company member accounts, while legacy assignme
   assert.ok((await set(1,{type:'removeMember',id:member.id})).ok);
   assert.equal((await restore({action:'commit'})).status,400);
   assert.ok((await work(5,demand({...changed,engineers:[]}))).ok);
+});
+
+test('ordinary members read only live assigned project schedules and experiment progress',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const {call,set,snapshot}=client(()=>db);
+  const outsider={...dev,subject:'u-1234'};
+  const assign=(id,actor)=>({...member,id,subject:actor.subject,roleId:FlowTeam.memberRole,displayName:'同名'});
+  assert.ok((await set(0,assign('ordinary',dev))).ok);
+  assert.ok((await set(1,assign('other',outsider))).ok);
+  assert.equal((await set(2,{...member,id:'extra',roleId:'engineer'})).status,400);
+  const data={...row(1),prdUrl:'https://internal.test/secret',owner:dev.subject,state:'实验中',planStart:'2026-11-01',
+    expStart:'2026-11-04',expEnd:'2026-11-10',sidStart:'2026-11-04',
+    dailyMeasurements:[],metricGroups:[],guardrail:'private metrics'};
+  const demands=[data,{...row(2),engineers:[dev.subject]},{...row(3),owner:outsider.subject},
+    {...row(4),engineers:[dev.subject],visibility:'private'},{...row(5),owner:dev.subject,archived:true},
+    {...row(6),owners:[outsider.subject,dev.subject],owner:[outsider.subject,dev.subject].join('、')}];
+  const write=(revision,rows)=>call('/api/workspace',owner,{revision,changes:rows.map(v=>({c:'demands',k:String(v.id),v}))});
+  const seeded=await write(0,demands);assert.equal(seeded.status,200,await seeded.text());
+  // A prior release's stored sample also exercises the projection over measurement dates.
+  await db.batch([db.prepare("UPDATE workspace_records SET payload=json_set(payload,'$.dailyMeasurements',json(?)) WHERE collection='demands' AND record_id='1'").bind(JSON.stringify([{date:'2026-11-04',value:123},{date:'2026-11-05',value:999},{date:'2026-11-15',value:456}]))]);
+  const state=await snapshot(dev);
+  assert.equal(state.access.assignedProgress,true);
+  assert.deepEqual(Object.keys(state.records),['demands']);
+  assert.deepEqual(state.records.demands.map(r=>r.id),[6,2,1]);
+  assert.deepEqual(state.records.demands.at(-1),{id:1,title:data.title,state:'实验中',planStart:data.planStart,expStart:data.expStart,expEnd:data.expEnd,sidStart:data.sidStart,latestDay:'2026-11-05',segment:1});
+  for(const path of ['/api/audit?demand=1','/api/deployment','/api/team-access','/api/assistant/models','/api/workspace?company=elsewhere']){
+    assert.equal((await call(path,dev)).status,403,path);
+  }
+  assert.equal((await call('/api/workspace',dev,editDates(1,1))).status,403);
+  assert.ok((await write(1,[{...row(1),owner:outsider.subject},{...row(2),engineers:[]}])).ok);
+  assert.deepEqual((await snapshot(dev)).records.demands.map(r=>r.id),[6]);
+  assert.ok((await set(2,{type:'removeMember',id:'ordinary'})).ok);
+  assert.equal((await call('/api/workspace',dev)).status,403);
 });

@@ -23,6 +23,41 @@ async function memberCompanies(db,entries){
   if(allowed.has('default')&&!results.some(c=>c.id==='default'))results.unshift({id:'default',name:'默认公司空间'});
   return results.filter(c=>allowed.has(c.id));
 }
+// This role reads a projection directly from SQLite/D1. User-entered notes,
+// links, measurements and revenue never enter the response.
+async function assignedProgressRead(db,companyId,companies,verified,grant){
+  const scoped=companyId!=='default';
+  const table=scoped?'company_records':'workspace_records';
+  const dates=['productDesignStart','productDesignEnd','technicalDesignStart','technicalDesignEnd','scheduleQueueDate','planStart','planEnd','pauseDate','demandEnd','launchDate','sidStart','expStart','expEnd','collected'];
+  const fields=dates.map(key=>"json_extract(r.payload,'$."+key+"') AS "+key).join(',');
+  const latestDay=`(SELECT max(dt) FROM (
+    SELECT json_extract(value,'$.date') dt FROM json_each(r.payload,'$.dailyMeasurements')
+    UNION ALL SELECT json_extract(value,'$.date') FROM json_each(r.payload,'$.sidDaily')
+    UNION ALL SELECT json_extract(d.value,'$.date') FROM json_each(r.payload,'$.metricGroups') g,json_each(g.value,'$.days') d
+    ) WHERE dt<date('now','+8 hours') AND dt>max(coalesce(json_extract(r.payload,'$.sidStart'),''),coalesce(json_extract(r.payload,'$.launchDate'),''))
+    AND dt>=coalesce(json_extract(r.payload,'$.expStart'),'') AND dt<=coalesce(nullif(json_extract(r.payload,'$.expEnd'),''),'9999-12-31'))`;
+  const {results}=await db.prepare(`SELECT CAST(r.record_id AS INTEGER) id,json_extract(r.payload,'$.title') title,
+    json_extract(r.payload,'$.state') state,json_array_length(r.payload,'$.segmentHistory') pastSegments,${fields},${latestDay} latestDay
+    FROM ${table} r WHERE ${scoped?'r.company_id=? AND ':''}r.collection='demands'
+    AND NOT COALESCE(json_extract(r.payload,'$.archived'),0)
+    AND EXISTS (SELECT 1 FROM company_access_configs WHERE company_id=? AND revision=?)
+    AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<?)
+    AND NOT EXISTS (SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND v.demand_id=CAST(r.record_id AS INTEGER)
+      AND v.is_private=1 AND v.principal<>?)
+    AND ((json_type(r.payload,'$.owners') IS NOT 'array' AND json_extract(r.payload,'$.owner')=?)
+      OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.owners') WHERE type='text' AND value=?)
+      OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.engineers') WHERE type='text' AND value=?))
+    ORDER BY id DESC`).bind(...(scoped?[companyId]:[]),companyId,grant.accessRevision,grant.expiresAt,grant.expiresAt?Date.parse(grant.expiresAt):null,
+      companyId,visibilityPrincipal(verified),verified.subject,verified.subject,verified.subject).all();
+  const demands=results.map(r=>{
+    const out={id:r.id,title:r.title,state:r.state};
+    for(const key of [...dates,'latestDay'])if(typeof r[key]==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r[key]))out[key]=r[key];
+    if(r.pastSegments>0||out.launchDate||out.sidStart||out.expStart||r.state==='实验中')out.segment=(r.pastSegments||0)+1;
+    return out;
+  });
+  return memberReply({schemaVersion:1,revision:0,access:{restricted:true,assignedProgress:true,companyId,companies:companies.map(({id,name})=>({id,name}))},
+    records:{demands}});
+}
 async function memberRead(request,db,companyId,entries,companies,verified){
   const joinFilter=`r.collection IN ('demands','revenue') AND (r.collection<>'demands' OR NOT EXISTS(
     SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND v.demand_id=CAST(r.record_id AS INTEGER) AND v.is_private=1 AND v.principal<>?))`;
@@ -149,6 +184,11 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
 
     if(url.pathname!=='/api/workspace'&&!isActivityRoute(url.pathname))refuse();
     if(!companies.some(c=>c.id===companyId))refuse();
+    const progressGrant=entries.find(e=>e.companyId===companyId&&e.roleId===team.memberRole);
+    if(progressGrant){
+      if(url.pathname!=='/api/workspace'||request.method!=='GET')refuse();
+      return await assignedProgressRead(db,companyId,companies,verified,progressGrant);
+    }
     const profile=entries.find(e=>e.companyId===companyId&&typeof e.displayName==='string'&&e.displayName.trim());
     const identity=profile?{...verified,label:profile.displayName.trim().slice(0,80)}:verified;
     if(url.pathname==='/api/audit'){

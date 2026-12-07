@@ -77,3 +77,12 @@ test('a restricted directory selects the first permitted company without inventi
   assert.equal(vm.runInContext("companies.some(c=>c.id==='default')",ctx),false);
   assert.equal(history.at(-1),'/?company=company-b');
 });
+
+test('ordinary member view shows project milestones and a read-only empty state',()=>{
+  const state=snapshot();state.access={...state.access,assignedProgress:true,canEditDelivery:false};
+  state.records={demands:[{id:5,title:'新推荐位',state:'实验中',planStart:'2026-11-10',segment:2,expStart:'2026-11-15',latestDay:'2026-11-18'}]};
+  const html=memberPage(state).host.innerHTML;
+  for(const text of ['我参与的项目','新推荐位','第 2 段实验','最近出数日','2026-11-18'])assert.ok(html.includes(text));
+  assert.doesNotMatch(html,/<form>|查看 PRD|操作记录<\/button>|调整排期|广告收入/);
+  state.records.demands=[];assert.match(memberPage(state).host.innerHTML,/当前没有分配给你的项目/);
+});

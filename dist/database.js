@@ -25,7 +25,7 @@ async function workspaceRequest(method='GET',body,projection='',reportId=''){
   const response=await fetch('/api/workspace'+(query?'?'+query:''),{method,cache:'no-store',credentials:'same-origin',
     headers,body:payload});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
-  if(!response.ok||data.error)throw new Error(data.error||'数据库连接失败');
+  if(!response.ok||data.error)throw Object.assign(Error(data.error||'数据库连接失败'),{status:response.status});
   if(mutation&&pendingWorkspaceMutation===mutation)pendingWorkspaceMutation=null;
   return data;
 }

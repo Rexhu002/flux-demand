@@ -15,6 +15,7 @@ function teamButton(action,label,id='',primary=false){
   return '<button class="'+(primary?'primary':'outline')+'" type="button" data-team-action="'+action+'" data-team-id="'+esc(id)+'">'+esc(label)+'</button>';
 }
 function teamScopeText(m){
+  if(m.roleId===FlowTeam.memberRole)return '本人负责或参与研发的需求';
   if(FlowTeam.isSystem(m.roleId))return '当前公司空间';
   const parts=[];
   if(m.demandIds.length)parts.push(m.demandIds.length+' 条需求');
@@ -34,7 +35,7 @@ function teamRender(){
   }).join('');
   const roles=config.roles.map(r=>{
     const count=config.members.filter(m=>m.roleId===r.id).length;
-    return '<li><div><strong>'+esc(r.name)+'</strong><small>'+esc(r.description||r.permissions.map(k=>FlowTeam.permissions[k]).join(' · '))+'</small></div><span>'+count+' 项授权</span><div class="team-actions">'+(FlowTeam.isSystem(r.id)?'系统角色':teamButton('role','编辑',r.id)+(count?'':teamButton('deleteRole','删除',r.id)))+'</div></li>';
+    return '<li><div><strong>'+esc(r.name)+'</strong><small>'+esc(r.description||r.permissions.map(k=>FlowTeam.permissions[k]).join(' · '))+'</small></div><span>'+count+' 项授权</span><div class="team-actions">'+(FlowTeam.isFixed(r.id)?'系统角色':teamButton('role','编辑',r.id)+(count?'':teamButton('deleteRole','删除',r.id)))+'</div></li>';
   }).join('');
   host.innerHTML='<p class="settings-help">'+identity+marker+(demoMode?'':' <a target="_blank" rel="noopener" href="/api/account">查看我的登录账号 ID</a>')+'</p>'+
     '<div class="team-title"><h3>成员分配</h3>'+teamButton('member','分配成员','',true)+'</div>'+
@@ -83,7 +84,7 @@ function editTeamMember(m){
   const available=rows.filter(r=>!r.archived&&r.visibility!=='private').map(r=>[r.id,'AD-'+r.id+' · '+r.title]);
   for(const id of selected)if(!available.some(([v])=>v===id))available.push([id,'AD-'+id+'（已有授权）']);
   const scenes=[...new Set([...databaseRecords('revenue').map(r=>r.workstreamId||r.scene),...(m?.revenueScopes||[])].filter(Boolean))].sort();
-  const options=roles.map(r=>'<option value="'+esc(r.id)+'" '+(roleId===r.id?'selected':'')+'>'+esc(r.name)+(FlowTeam.isSystem(r.id)?'（系统角色）':'')+'</option>').join('');
+  const options=roles.map(r=>'<option value="'+esc(r.id)+'" '+(roleId===r.id?'selected':'')+'>'+esc(r.name)+(FlowTeam.isFixed(r.id)?'（系统角色）':'')+'</option>').join('');
   const demandChoices=scopeCheckboxes('demandIds',available,selected);
   teamForm(m?'编辑成员授权':'分配成员','<label class="field">登录账号 ID<input name="subject" required maxlength="256" '+(m?'readonly':'')+' value="'+esc(m?.subject)+'" placeholder="'+(teamPage.issuer==='sites'?'Sites 登录账号 ID':'身份系统用户 ID')+'"></label>'+
     (!demoMode?'<p class="settings-help">同事登录后可通过 <a href="/api/account" target="_blank" rel="noopener">我的登录账号 ID</a> 查看并复制。</p>':'')+

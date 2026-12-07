@@ -16,6 +16,19 @@ function memberDemandTable(demands,editable,canReadAudit){
   return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>流量版位</th><th>研发排期</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 }
 
+function memberProgressTable(demands){
+  if(!demands.length)return '<p class="member-empty">当前没有分配给你的项目。被选为需求负责人或参与研发后，可在这里查看进度。</p>';
+  const line=(label,value)=>value?'<div><small>'+label+'</small> '+esc(value)+'</div>':'';
+  const range=(start,end)=>start||end?pairDates(start,end):'';
+  return '<div class="member-scroll"><table><thead><tr><th>项目</th><th>当前状态</th><th>排期</th><th>实验进度</th></tr></thead><tbody>'+demands.map(r=>{
+    const schedule=line('产品设计',range(r.productDesignStart,r.productDesignEnd))+line('技术 / 设计',range(r.technicalDesignStart,r.technicalDesignEnd))+
+      line('待排期',r.scheduleQueueDate)+line('研发',range(r.planStart,r.planEnd))+line('暂停',r.pauseDate)+line('需求结束',r.demandEnd);
+    const experiment=(r.segment?'<strong>第 '+esc(r.segment)+' 段实验</strong>':'')+line('上线',r.launchDate)+line('流量组生效',r.sidStart)+
+      line('观察期',range(r.expStart,r.expEnd))+line('最近出数日',r.latestDay)+line('数据回收',r.collected);
+    return '<tr><th scope="row"><small>AD-'+esc(r.id)+'</small><strong>'+esc(r.title)+'</strong></th><td>'+esc(r.state)+'</td><td>'+(schedule||'待排期')+'</td><td>'+(experiment||'暂无实验进度')+'</td></tr>';
+  }).join('')+'</tbody></table></div>';
+}
+
 function memberRevenueTable(records,scopes=[]){
   if(!records.length&&!scopes.length)return '';
   const amounts=new Map();
@@ -33,7 +46,7 @@ function renderMemberWorkspace(state,notice=''){
   const switcher=access.companies.length>1?'<label class="member-switch">公司空间 <select aria-label="切换公司空间">'+
     access.companies.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===access.companyId?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>':'';
   const demands=records.demands||[],revenue=memberRevenueTable(records.revenue||[],access.revenueScopes);
-  const demandSection=demands.length||access.canEditDelivery?'<section class="pool member-panel"><h2>我的需求</h2>'+
+  const demandSection=access.assignedProgress?'<section class="pool member-panel"><h2>我参与的项目</h2>'+memberProgressTable(demands)+'</section>':demands.length||access.canEditDelivery?'<section class="pool member-panel"><h2>我的需求</h2>'+
     memberDemandTable(demands,access.canEditDelivery,access.activity?.audit)+'</section>':'';
   host.innerHTML='<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
     '<div class="member-actions">'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
@@ -61,7 +74,13 @@ function renderMemberWorkspace(state,notice=''){
   refresh.onclick=async()=>{
     setBusy(true);
     try{await reload('数据已刷新');}
-    catch(error){status.textContent='刷新失败，'+error.message;setBusy(false);}
+    catch(error){
+      if(access.assignedProgress&&[401,403].includes(error.status)){
+        workspaceState={...state,records:{demands:[]}};
+        renderMemberWorkspace(workspaceState,'访问权限已变更，请重新登录或联系管理员。');return;
+      }
+      status.textContent='刷新失败，'+error.message;setBusy(false);
+    }
   };
   const picker=host.querySelector('select');
   if(picker)picker.onchange=()=>goCompany(picker.value);
