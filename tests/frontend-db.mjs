@@ -409,7 +409,7 @@ await vm.runInContext(`(async()=>{
   boardEditing=false;boardReadMode='chart';renderDataBoard();
   assert.equal(monitorViews.some(([k])=>k==='dataset'),false);
   assert.equal(placeBoardField('acp','dimension'),false);
-  placeBoardField('scene','dimension');placeBoardField('scene','dimension');placeBoardField('acp','metric');
+  placeBoardField('scene','axis');placeBoardField('scene','dimension');placeBoardField('acp','metric');
   assert.deepEqual(dataBoard.dimensions,['date']);assert.deepEqual(dataBoard.metrics,['revenue']);
   assert.deepEqual(explorerDraft.dimensions,['date','scene']);
   boardHistory(true);assert.deepEqual(explorerDraft.metrics,['revenue']);

@@ -56,7 +56,7 @@ function editBoard(change){
 }
 function boardFieldName(k){return boardDims[k]||boardMeasures[k]?.[0]||'';}
 function canPlaceBoardField(k,slot){
-  return slot==='metric'?boardDatasets[explorerDraft.dataset].measures.includes(k):['dimension','split','axis','filter'].includes(slot)&&boardDatasets[explorerDraft.dataset].dims.includes(k);
+  return slot==='metric'?boardDatasets[explorerDraft.dataset].measures.includes(k):['dimension','axis','filter'].includes(slot)&&boardDatasets[explorerDraft.dataset].dims.includes(k);
 }
 function placeBoardField(k,slot){
   if(!canPlaceBoardField(k,slot))return false;
@@ -65,8 +65,6 @@ function placeBoardField(k,slot){
     if(k!=='date'&&!explorerDraft.filters.includes(k))editBoard({filters:[...explorerDraft.filters,k]});
     const trigger=document.querySelector('#board-filter-'+k);
     if(trigger){trigger.closest('details').open=true;trigger.focus();}
-  }else if(slot==='axis'){
-    if(explorerDraft.dimensions[0]!==k)editBoard({dimensions:[k,...explorerDraft.dimensions.slice(1).filter(v=>v!==k)]});
   }else{
     const list=slot==='metric'?'metrics':'dimensions';
     if(!explorerDraft[list].includes(k))editBoard({[list]:[...explorerDraft[list],k]});
@@ -91,9 +89,9 @@ function boardFields(group,keys){
       (dimension?'<button class="field-filter" data-add-filter="'+k+'" title="用作筛选" aria-label="按'+esc(name)+'筛选">＋</button>':'')+'</div>';
   }).join('')+'</section>';
 }
-function boardChip(key,slot,index=0){
+function boardChip(key,slot,index,role){
   const move=index>0?'<button data-board-earlier="'+slot+'" data-key="'+key+'" aria-label="前移'+esc(boardFieldName(key))+'" title="前移">‹</button>':'';
-  return '<span class="explore-chip '+slot+'">'+esc(boardFieldName(key))+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
+  return '<span class="explore-chip '+slot+'">'+(role?'<b class="board-dimension-role">'+role+'</b>':'')+esc(boardFieldName(key))+move+'<button data-clear-board="'+slot+'" data-key="'+key+'" aria-label="移除'+esc(boardFieldName(key))+'">×</button></span>';
 }
 function boardFilterMenu(key,label,value,items){
   return '<details class="board-filter-menu" name="board-filters"><summary id="board-filter-'+key+'">'+esc(label)+(value?' · '+esc(value):'')+'</summary><div class="board-filter-options">'+items+'</div></details>';
@@ -128,16 +126,21 @@ function explorerMarkup(records,latest){
   const available=Object.keys(values).filter(k=>!q.filters.includes(k));
   const add=available.length?boardFilterMenu('add','添加筛选','',available.map(k=>'<button type="button" data-add-filter="'+k+'">'+esc(boardFieldName(k))+'</button>').join('')):'';
   const types=Object.entries(explorerTypes).map(([key,name])=>'<button type="button" class="chart-choice" data-board-type="'+key+'" aria-pressed="'+(q.display===key)+'">'+icon(({auto:'sliders',line:'chart',area:'layers',bar:'chart',horizontal:'list',table:'grid',combo:'chart',pivot:'grid',heat:'layers'})[key])+name+'</button>').join('');
-  const shelf=(slot,name,keys,choices)=>'<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+
-    keys.map((key,i)=>boardChip(key,slot==='metric'?'metric':'dimension',slot==='split'?i+1:i)).join('')+
-    '<select class="shelf-add" aria-label="选择'+name+'" data-board-slot="'+slot+'"><option value="">＋</option>'+choices.filter(k=>slot==='axis'?k!==keys[0]:!q.metrics.includes(k)&&!q.dimensions.includes(k)).map(k=>'<option value="'+esc(k)+'">'+esc(boardFieldName(k))+'</option>').join('')+'</select>'+
-    (slot!=='metric'&&keys.includes('date')?boardSelect('board-grain','粒度',{day:'按日',week:'按周',month:'按月'},q.grain):'')+'</div></div>';
+  const shelf=(slot,name,keys,choices)=>{
+    const axis=slot==='axis',remaining=choices.filter(k=>!keys.includes(k));
+    const chips=keys.map((key,i)=>boardChip(key,axis?'dimension':'metric',i,axis&&keys.length>1?(i===0?'主维度':'分组'):'')).join('');
+    const label=axis?(keys.length?'添加分组维度':'选择横轴维度'):'添加指标';
+    const picker=remaining.length?'<select class="shelf-add" aria-label="'+label+'" title="'+label+'" data-board-slot="'+slot+'"><option value="">＋</option>'+
+      remaining.map(k=>'<option value="'+esc(k)+'">'+esc(boardFieldName(k))+'</option>').join('')+'</select>':'';
+    const grain=axis&&keys.includes('date')?boardSelect('board-grain','粒度',{day:'按日',week:'按周',month:'按月'},q.grain):'';
+    return '<div class="explore-shelf" data-board-drop="'+slot+'"><strong>'+name+'</strong><div class="explore-filter-list">'+chips+picker+grain+'</div></div>';
+  };
   const ready=boardReady(q),spec=boardDatasets[q.dataset];
   const first=spec.hive?revDay(latest,-3650):records.reduce((d,r)=>r.date<d?r.date:d,latest);
-  const query='<div class="explore-builder">'+shelf('axis','横轴 X',q.dimensions.slice(0,1),spec.dims)+shelf('metric','纵轴 Y',q.metrics,spec.measures)+'</div>';
+  const query='<div class="explore-builder">'+shelf('axis','横轴 X',q.dimensions,spec.dims)+shelf('metric','纵轴 Y',q.metrics,spec.measures)+'</div>';
   const message=explorerUi.message||(!ready?'请选择维度和指标':boardChanged()?'条件已更改，等待查询':'');
   const scope='<div class="board-scope"><div class="explore-shelf board-scope-fields" data-board-drop="filter"><strong>筛选</strong><div class="explore-filter-list">'+
-    boardDateControls(q,latest,first)+filters+add+'</div></div>'+shelf('split','系列拆分',q.dimensions.slice(1),spec.dims)+'<div class="board-query"><span role="status">'+esc(message)+'</span>'+
+    boardDateControls(q,latest,first)+filters+add+'</div></div><div class="board-query"><span role="status">'+esc(message)+'</span>'+
      '<button type="button" data-board-history="undo" '+(boardPast.length?'':'disabled')+'>撤销</button><button type="button" data-board-history="redo" '+(boardFuture.length?'':'disabled')+'>重做</button>'+
     '<label><input type="checkbox" id="board-auto" '+(explorerUi.auto?'checked':'')+'> 自动查询</label><button type="button" class="'+(boardChanged()?'primary':'outline')+'" data-board-run '+(ready?'':'disabled')+'>查询</button></div></div>';
   const library='<aside class="pool explore-library"><h2>数据集字段</h2><label class="explore-search"><input type="search" aria-label="搜索字段" id="board-search" placeholder="搜索字段" value="'+esc(explorerUi.search)+'"></label>'+
@@ -301,7 +304,12 @@ document.addEventListener('change',e=>{
     if(menu){menu.open=true;[...menu.querySelectorAll('[data-filter-multi]')].find(input=>input.value===el.value)?.focus();}
     return;
   }
-  if(el.dataset?.boardSlot){if(el.value)placeBoardField(el.value,el.dataset.boardSlot);return;}
+  if(el.dataset?.boardSlot){if(el.value){
+      const {boardSlot}=el.dataset,key=el.value;
+      placeBoardField(key,boardSlot);
+      const shelf=document.querySelector('[data-board-drop="'+boardSlot+'"]');
+      (shelf?.querySelector('.shelf-add')||shelf?.querySelector('[data-clear-board][data-key="'+CSS.escape(key)+'"]'))?.focus({preventScroll:true});
+    }return;}
   if(el.dataset?.studioOption){editBoard({[el.dataset.studioOption]:el.checked});return;}
   if(el.dataset?.seriesKey){
     const m=el.dataset.seriesKey;
@@ -362,7 +370,10 @@ document.addEventListener('click',e=>{
     document.querySelector('#board-filter-'+key)?.focus({preventScroll:true});
   }else if(d.boardEarlier){
     const list=d.boardEarlier==='metric'?'metrics':'dimensions',keys=[...explorerDraft[list]],i=keys.indexOf(d.key);
-    if(i>0){[keys[i-1],keys[i]]=[keys[i],keys[i-1]];editBoard({[list]:keys});}
+    if(i>0){[keys[i-1],keys[i]]=[keys[i],keys[i-1]];editBoard({[list]:keys});
+      const selector='[data-key="'+CSS.escape(d.key)+'"]';
+      (document.querySelector('[data-board-earlier]'+selector)||document.querySelector('[data-clear-board]'+selector))?.focus({preventScroll:true});
+    }
   }else if(d.boardHistory)boardHistory(d.boardHistory==='undo');
   else if(d.boardField){
     placeBoardField(d.boardField,Object.hasOwn(boardDims,d.boardField)?'dimension':'metric');

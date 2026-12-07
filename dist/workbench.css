@@ -800,3 +800,5 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #dataset-space .studio-shelves .board-scope-fields{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--edge)}
 #dataset-space .studio-shelves .board-query{justify-content:flex-end;padding-top:6px}
 #dataset-space .studio-grid .explore-builder{padding-bottom:0}
+
+.board-dimension-role{font-size:.8125rem;font-weight:500;border-inline-end:1px solid currentColor;padding-inline-end:.35rem}
