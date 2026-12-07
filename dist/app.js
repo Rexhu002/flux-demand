@@ -312,6 +312,8 @@ function demandEditSignature(form){
   return JSON.stringify([...new FormData(form)].filter(([key])=>!['armStart','armEnd','armReason','activateDraft'].includes(key)));
 }
 function discardDemandChanges(){
+  const sidForm=dialog.querySelector('#sid-form');
+  if(sidForm?.dataset.initial&&armFormSignature(sidForm)!==sidForm.dataset.initial)return window.confirm('分组有未保存的修改。放弃修改并离开？');
   const form=dialog.querySelector('#reqform');
   if(!form?.dataset.initial)return true;
   const fields=form.querySelector('#demand-arm-fields');
@@ -323,7 +325,7 @@ function returnToDemand(){
   const id=Number(dialog.dataset.returnDemand);
   if(!id)return false;
   const feedback=dialog.querySelector('#feedback-form');
-  const focus=feedback?'[data-feedback-new]':dialog.querySelector('#reqform [data-edit-arms][aria-expanded="true"]')?'[data-demand-arm-shortcut]':'#edit';
+  const focus=feedback?'[data-feedback-new]':dialog.querySelector('#sid-form,#reqform [data-edit-arms][aria-expanded="true"]')?'[data-demand-arm-shortcut]':'#edit';
   details(id);dialog.querySelector(focus)?.focus({preventScroll:true});
   return true;
 }
@@ -362,8 +364,8 @@ function details(id){
   const brief='<section class="request-brief"><div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p></div>'+
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
   const history=demandActivityTimeline(r);
-  openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+DemandTimeline.render(DemandTimeline.events(r))+demandExperimentSummary(r)+brief+diagnosisDetail(r)+
-    '<section class="request-experiment">'+workflowDetail(r,false)+'</section>'+feedbackLinked(r)+history+'</div>'+
+  openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+demandExperimentSummary(r)+DemandTimeline.render(DemandTimeline.events(r))+brief+diagnosisDetail(r)+
+    '<details class="request-history request-experiment"><summary>实验指标明细与观测记录</summary>'+workflowDetail(r,false)+'</details>'+feedbackLinked(r)+history+'</div>'+
     '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="primary" id="edit">编辑需求</button></div>');
 }
 function selectField(label,key,values,value){return '<label class="field">'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
@@ -489,7 +491,7 @@ document.addEventListener('click',async e=>{
   if(armsLink){
     const row=rows.find(r=>r.id===Number(armsLink.dataset.demandArmShortcut||activeId));
     if(row?.archived)return;
-    if(armsLink.hasAttribute('data-demand-arm-shortcut'))form(row);
+    if(armsLink.hasAttribute('data-demand-arm-shortcut')){if(row)segmentForm(row);return;}
     openDemandArms(dialog.querySelector('#reqform'),row);return;
   }
   const editButton=e.target.closest('[data-edit-demand]');

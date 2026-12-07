@@ -213,3 +213,27 @@ test('manual entry switches placement without reusing another placement’s figu
   ctx.dailyForm(1,date);
   assert.match(html,/value="搜索" selected/);assert.match(html,/name="control"[^>]*value="71"/);
 });
+
+test('cosmetic edits keep exact SID joins, observations and segment; a strategy change opens a new segment',()=>{
+  const ctx=app(),arms=[
+    {role:'control',name:'基线',sid:'A1,A2',strategy:'线上',share:50},
+    {role:'treatment',name:'算法',sid:'B1,B2',strategy:'调权',share:50}
+  ];
+  const row={sid:'B1,B2',sidStart:'2026-11-22',logs:[],experimentArms:arms,
+    dailyMeasurements:[data('2026-11-24')],metricGroups:[{name:'算法',sid:'B1,B2',controlSid:'A1,A2',days:[]}]};
+  const opts={start:'2026-11-29',reason:''};
+  const reordered=arms.map(a=>({...a,sid:a.sid.split(',').reverse().join('，')}));
+  assert.equal(ctx.saveArmConfiguration(row,reordered,opts,updatedAt),row);
+  reordered[1].name='算法乙';
+  const renamed=ctx.saveArmConfiguration(row,reordered,opts,updatedAt);
+  assert.equal(ctx.runNumber(renamed),1);
+  assert.equal(renamed.experimentArms[1].sid,'B1,B2');
+  assert.equal(renamed.metricGroups[0].name,'算法乙');
+  assert.equal(renamed.dailyMeasurements,row.dailyMeasurements);
+  assert.equal(renamed.sidStart,row.sidStart);
+  reordered[1].strategy='换排序';
+  assert.throws(()=>ctx.saveArmConfiguration(renamed,reordered,opts,updatedAt),/原因/);
+  const next=ctx.saveArmConfiguration(renamed,reordered,{...opts,reason:'新策略'},updatedAt);
+  assert.equal(ctx.runNumber(next),2);
+  assert.deepEqual(next.segmentHistory[0].dailyMeasurements,row.dailyMeasurements);
+});

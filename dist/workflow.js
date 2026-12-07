@@ -237,7 +237,7 @@ function demandExperimentSummary(r){
   const stage=activeSegment(r),live=knownArms(stage),planned=!live.length&&r.experimentArmDraft?.length;
   const arms=planned?r.experimentArmDraft:live;
   const fact=(label,value)=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>';
-  const edit=r.archived?'':'<button class="outline" type="button" data-demand-arm-shortcut="'+r.id+'">编辑分组与 SID</button>';
+  const edit=r.archived?'':'<button class="outline" type="button" data-demand-arm-shortcut="'+r.id+'">'+(hasExistingSegment(r)?'编辑分组与 SID':'登记 SID')+'</button>';
   const view=hasLinkedExperiment(r)&&!r.archived?'<button class="primary" type="button" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'';
   const prepare=!r.archived&&!['实验中','已结束'].includes(r.state)?'<button class="outline" data-prepare-experiment data-experiment-settings="'+r.id+'">准备实验</button>':'';
   const linked=sidSpendReadings(stage);
@@ -247,14 +247,18 @@ function demandExperimentSummary(r){
   }
   const outcomes=readings.map(r=>{
     return '<li><span>'+esc([r.group,r.placement,r.kind,r.start+' 至 '+r.date].filter(Boolean).join(' · '))+'</span> <strong>'+esc(r.metric+' · 对照 '+groupNumber(r.control,r.unit)+' / 实验 '+groupNumber(r.treatment,r.unit)+' · '+(r.comparison||'相对变化')+' '+('change' in r?groupNumber(r.change,'%',true):relativeChange(r)))+'</strong><small>'+esc((r.comparison==='等流量变化'?'两组展示实际日均值 · ':'')+(r.basis||'')+(r.assigned?' · 入组量（对照 / 实验）'+r.assigned.map(v=>groupNumber(v)).join(' / '):''))+'</small></li>';
-  }).join('');
-  return '<section class="request-config"><div class="result-heading"><h3>实验配置</h3><div class="exp-actions">'+edit+view+'</div></div>'+
-    '<dl class="request-facts">'+fact('追踪版位',trackPlacements(r).join('、')||'全部版位')+fact('实验编号',r.experimentId||'待填写')+
-    fact('分组状态',planned?'计划分组':live.length||r.sid?'第 '+stage.number+' 段已配置':'尚未配置')+
-    fact('生效日期',stage.start||r.launchDate||'待生效')+fact('观察周期',r.expStart||r.expEnd?pairDates(r.expStart,r.expEnd):'待设置')+
-    fact('主指标',companyProfile.metricLabel)+'</dl>'+
+  });
+  const shownOutcomes=outcomes.length?'<ul class="demand-outcomes">'+outcomes.slice(0,2).join('')+'</ul>'+
+    (outcomes.length>2?'<details class="config-params"><summary>其余 '+(outcomes.length-2)+' 项对照结果</summary><ul class="demand-outcomes">'+outcomes.slice(2).join('')+'</ul></details>':''):'';
+  const counts=arms.length?' · '+arms.filter(a=>a.role==='control').length+' 个对照组 / '+arms.filter(a=>a.role==='treatment').length+' 个实验组':'';
+  const state=planned?'计划分组':live.length||r.sid?'第 '+stage.number+' 段':'尚未配置';
+  return '<section class="request-config"><div class="result-heading"><div><h3>实验配置</h3><span class="arm-status">'+esc(state+counts)+
+    (stage.start?' · '+esc(stage.start)+' 生效':'')+'</span></div><div class="exp-actions">'+edit+view+'</div></div>'+
+    (shownOutcomes||(live.length?'<p class="exp-note">当前段暂无可展示的完整日对照数据。</p>':''))+
     (arms.length?armOverview(stage,arms):'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
-    (outcomes?'<ul class="demand-outcomes">'+outcomes+'</ul>':'')+
+    '<details class="config-params"><summary>观察周期与取数设置</summary><dl class="request-facts">'+
+    fact('追踪版位',trackPlacements(r).join('、')||'全部版位')+fact('实验编号',r.experimentId||'待填写')+
+    fact('观察周期',r.expStart||r.expEnd?pairDates(r.expStart,r.expEnd):'待设置')+fact('主指标',companyProfile.metricLabel)+'</dl></details>'+
     (prepare?'<div class="exp-actions">'+prepare+'</div>':'')+'</section>';
 }
 function workflowDetail(r,showConfig=true) {
