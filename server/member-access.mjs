@@ -1,3 +1,4 @@
+import {sitesDisplayName} from './identity.mjs';
 import {deploymentApi} from './deployment.mjs';
 import '../dist/access-policy.js';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -14,7 +15,7 @@ export function siteIdentity(request,env){
   if(!subject)return null;
   const email=request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
   const owner=subject===env.FLOWDESK_OWNER_SUBJECT||!!email&&email===env.FLOWDESK_SITE_OWNER_EMAIL?.trim().toLowerCase();
-  return {issuer:'sites',subject,owner};
+  return {issuer:'sites',subject,owner,displayName:sitesDisplayName(request)};
 }
 
 async function memberCompanies(db,entries){
@@ -147,9 +148,14 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const companyGrants=entries.filter(e=>e.companyId===companyId);
     const viewer={
       name:companyGrants.find(e=>e.displayName?.trim())?.displayName.trim()||
-        (verified.owner&&env.FLOWDESK_OWNER_DISPLAY_NAME?.trim())||verified.subject,
+        (verified.owner&&env.FLOWDESK_OWNER_DISPLAY_NAME?.trim())||verified.displayName?.trim()||verified.subject,
       roles:verified.owner?['超级管理员']:[...new Set(companyGrants.map(e=>e.roleName).filter(Boolean))].sort()
     };
+    function useOwnerDirectoryName(directory){
+      if(!verified.owner||verified.issuer==='local')return;
+      const person=directory.people.find(p=>p.id===verified.subject);
+      if(person&&person.label!==person.id)viewer.name=person.label;
+    }
     const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
     const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
     const manager={...verified,managementRole,workAssistant,entitlement};
@@ -160,6 +166,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(url.pathname==='/api/account'){
       if(request.method!=='GET')return memberReply({error:'仅支持查询'},405);
       if(request.headers.get('accept')?.includes('text/html'))return new Response('工作台登录账号 ID\n'+verified.subject,{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+      if(verified.owner&&verified.issuer!=='local')useOwnerDirectoryName(await assignmentDirectory(db,companyId,env,verified));
       return memberReply({issuer:verified.issuer,subject:verified.subject,managementRole,workAssistant,viewer});
     }
     if(url.pathname==='/api/team-access')return await teamAccessApi(request,db,env,companyId,manager);
@@ -188,6 +195,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
         return await usageApi(request,db,companyId,manager);
       }
       const roster=await assignmentDirectory(db,companyId,env,verified);
+      useOwnerDirectoryName(roster);
       if(entitlement&&entitlement.revision!==roster.revision)throw accessError(409,'成员名册已变化，请刷新');
       const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
       manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};

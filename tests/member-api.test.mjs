@@ -64,6 +64,9 @@ test('self-host owner credential survives restart; SSO and hosted identity use t
     assert.equal(proxy.identify(headers),null);
     const verified=proxy.identify(new Headers({'X-Flowdesk-Subject':'principal','X-Flowdesk-Proxy-Key':'test-fixture-key'}));
     assert.equal(verified.owner,true);
+    const profile=siteIdentity(new Request('https://work.test',{headers:{'oai-authenticated-user-id':'staff',
+      'oai-authenticated-user-full-name':encodeURIComponent('林宁'),'oai-authenticated-user-full-name-encoding':'percent-encoded-utf-8'}}),settings);
+    assert.equal(profile.displayName,'林宁');assert.equal(profile.owner,false);
     assert.equal(siteIdentity(new Request('https://work.test'),settings),null);
     assert.equal(siteIdentity(new Request('https://work.test',{headers:{'oai-authenticated-user-id':'owner-id',
       'oai-authenticated-user-email':'Owner@Example.Test'}}),settings).owner,true);

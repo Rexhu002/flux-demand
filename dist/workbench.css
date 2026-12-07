@@ -489,7 +489,6 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .member-identity .identity-copy b{font-size:14px}.member-identity .identity-copy small{font-size:12px;color:var(--muted)}
 #member-workspace:has(.member-identity){padding-bottom:calc(76px + env(safe-area-inset-bottom))}
 @media(min-width:721px){
-  .compact-rail #sidebar-identity:is(:hover,:focus-visible) .identity-copy{display:block;position:fixed;bottom:12px;left:var(--side);max-width:min(320px,60vw);padding:6px 12px;background:#202c24;color:#fff;border-radius:8px}
 }
 
 #member-workspace:has(.member-shell){max-width:none;margin:0;padding:0}
@@ -522,3 +521,12 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .member-gscroll{max-width:100%;overflow-x:auto}.member-gscroll .gantt .grow{grid-template-columns:var(--gtitle) minmax(0,1fr)}.member-gscroll .gtrack,.member-gscroll .gticks{grid-column:2}.member-gscroll .gbar{cursor:pointer}.member-gscroll .gname{align-self:center;padding:6px 10px}
 .member-stage-label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:14px 0}.member-stage-label select{max-width:100%;min-width:0}
 .member-readout{min-width:0}.member-readout details{margin:12px 0}.member-readout .core-readout{overflow-x:auto}.member-exp-detail{min-width:0}
+
+@media(min-width:721px){
+  .compact-rail #sidebar-identity,.member-shell[data-compact=true] .member-rail .sidefoot{padding-inline:0;text-align:center}
+  .compact-rail #sidebar-identity .identity-avatar,.member-shell[data-compact=true] .member-rail .sidefoot .identity-avatar{display:none}
+  .compact-rail #sidebar-identity .identity-copy,.member-shell[data-compact=true] .member-rail .sidefoot .identity-copy{display:block;width:100%}
+  .compact-rail #sidebar-identity .identity-copy small,.member-shell[data-compact=true] .member-rail .sidefoot small{white-space:normal;font-size:12px;line-height:1.25}
+}
+.member-preview-label{display:inline-flex;align-items:center;padding:3px 8px;border:1px solid var(--line);border-radius:5px;font-size:13px}
+.sidefoot .identity-copy a{color:inherit;text-decoration:underline}

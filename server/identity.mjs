@@ -35,3 +35,13 @@ export async function resolveCompanyActor(request, companyId, {authenticate, fin
     grants: record.grants.filter(grant => grant?.principalId === principal.id && grant.companyId === companyId),
   };
 }
+
+// Sites supplies these display fields after sign-in. Only the verified identity determines access.
+export function sitesDisplayName(request){
+  const headers=request.headers;
+  let name=headers.get('oai-authenticated-user-full-name')?.trim();
+  if(name&&headers.get('oai-authenticated-user-full-name-encoding')==='percent-encoded-utf-8'){
+    try{name=decodeURIComponent(name).trim();}catch{name='';}
+  }
+  return (name||headers.get('oai-authenticated-user-email')?.trim()||'').slice(0,256);
+}

@@ -4,8 +4,10 @@ function identityBadge(viewer){
   if(!viewer?.name)return '';
   const name=viewer.name,role=viewer.roles?.join('、')||'当前公司暂无角色';
   const label=esc(name+' · '+role);
+  const route=viewer.guest?(window.location.pathname||'/')+(window.location.search||'')+(window.location.hash||''):'';
+  const roleText=viewer.guest?'<a href="/signin-with-chatgpt?return_to='+encodeURIComponent(route)+'" target="_top">登录</a> · '+esc(role):esc(role);
   return '<span class="avatar me identity-avatar" aria-hidden="true" title="'+label+'">'+esc(Array.from(name)[0].toUpperCase())+'</span>'+
-    '<span class="identity-copy" title="'+label+'"><b>'+esc(name)+'</b><small>'+esc(role)+'</small></span>';
+    '<span class="identity-copy" title="'+label+'"><b>'+esc(name)+'</b><small>'+roleText+'</small></span>';
 }
 
 function memberDemandTable(demands,editable,canReadAudit){
@@ -142,6 +144,7 @@ function memberSections(demands,access,company,switcher,notice){
     '<nav class="nav-group" id="member-directory" aria-label="工作台目录"><h2>工作空间</h2>'+item('#demands','需求空间','grid',!experiment)+item('#experiments','实验数据','chart',experiment)+'</nav>'+
     (access.viewer?'<div class="sidefoot" aria-label="当前账号">'+identityBadge(access.viewer)+'</div>':'')+'</aside><div class="member-canvas">'+
     '<div class="top"><span class="crumb">'+icon('panel')+' 工作空间 <span class="slash">/</span> <strong>'+page+'</strong></span>'+
+    (access.demoPreview?'<span class="member-preview-label">预览 · '+esc(access.previewName||'未分配成员')+'（普通成员）</span>':'')+
     (switcher||'<span>'+esc(company?.name||'公司空间')+'</span>')+'</div><div class="member-page"><header class="intro"><h1>'+page+'</h1>'+
     '<button class="outline" type="button" data-member-refresh>刷新数据</button></header><p id="member-status" role="status">'+esc(notice)+'</p>'+
     (experiment?memberExperimentList(demands,route):memberDemandPage(demands,route))+'</div></div></div>';

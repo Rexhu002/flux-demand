@@ -259,4 +259,7 @@ test('account badge uses the authenticated member name and effective role names 
   assert.ok((await set(3,{...member,roleId:'system:admin',displayName:''})).ok);
   assert.ok((await set(4,{type:'removeMember',id:'second-grant'})).ok);
   assert.deepEqual((await snapshot(dev)).access.viewer,{name:dev.subject,roles:['管理员']});
+  assert.ok((await set(5,{...member,id:'owner-profile',subject:owner.subject,roleId:'system:super',displayName:'登记姓名'})).ok);
+  assert.deepEqual((await snapshot(owner)).access.viewer,{name:'登记姓名',roles:['超级管理员']});
+  assert.deepEqual((await (await call('/api/account',owner)).json()).viewer,{name:'登记姓名',roles:['超级管理员']});
 });
