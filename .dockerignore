@@ -54,6 +54,7 @@
 !dist/team-admin.js
 !dist/team-policy.js
 !dist/toolbox.js
+!dist/typography.css
 !dist/update-compare.js
 !dist/workbench-ui.js
 !dist/workbench.css

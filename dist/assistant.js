@@ -518,8 +518,8 @@ function assistantRow(item){
   return '<li class="as-item" tabindex="-1" data-assistant-item-key="'+esc(item.key)+'"><div class="as-item-body">'+
     '<div class="as-origin"><b>'+esc(item.sourceLabel||'提醒')+'</b>'+status+(item.when?'<span>'+esc(item.when)+'</span>':'')+'</div>'+
     '<h3>'+esc(item.title)+'</h3>'+context+
-    assistantEpisode(item)+(explanation?'<p class="as-reason"><strong>'+(item.kind==='rule'?'触发原因':'备注')+'</strong>'+esc(explanation)+'</p>':'')+
     (!handled&&item.nextStep?'<p class="as-next"><strong>下一步</strong>'+esc(item.nextStep)+'</p>':'')+
+    assistantEpisode(item)+(explanation?'<p class="as-reason"><strong>'+(item.kind==='rule'?'触发原因':'备注')+'</strong>'+esc(explanation)+'</p>':'')+
     assistantFollowupHistory(item)+'</div><div class="as-item-actions">'+link+(item.rollout?'':actions.join(''))+'</div></li>';
 }
 function assistantList(items){

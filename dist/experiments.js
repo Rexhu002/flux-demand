@@ -327,7 +327,9 @@ function experimentDetail(active) {
     const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
     const quality=[['点击率','CTR'],['CVR','CVR'],['CPA','CPA']].filter(([label])=>label!==focusLabel)
       .map(([label,short])=>'<span>'+short+' <b>'+esc(deskAux(r,label))+'</b></span>').join('');
-    return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong><p class="experiment-quality">'+quality+'</p><small>'+esc([r.kind,r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small>'+evidenceMarkup(evidenceForReading(evidence,r))+'</div>';
+    const range=r.start&&r.date&&r.start!==r.date?r.start+' 至 '+r.date:r.date;
+    const period=[r.placement,range,r.kind].filter(Boolean).join(' · ');
+    return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong>'+(period?'<small class="reading-period">'+esc(period)+'</small>':'')+'<p class="experiment-quality">'+quality+'</p><small>'+esc([r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small>'+evidenceMarkup(evidenceForReading(evidence,r))+'</div>';
   }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
   const linked=sidSpendReadings(stage);
   function ordinaryAnalysisPanel(){

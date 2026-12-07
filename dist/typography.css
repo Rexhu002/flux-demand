@@ -1,0 +1,63 @@
+/* Shared reading order for dense workbench views. */
+:root {
+  --type-item: 1rem;
+  --type-control: .875rem;
+  --type-context: .8125rem;
+  --type-meta: .75rem;
+}
+
+#request-pool .pick-trigger,
+#dataset-space .explore-shelf > strong,
+#dataset-space .explore-library h3 {
+  font-size: var(--type-control);
+}
+#dataset-space .explore-library h3 { font-weight: 600; }
+#request-pool .title-value,
+#request-pool .boardcard > strong,
+.gtask .gname,
+.gtask .gname b,
+.gbacklog-item .backlog-card span:last-child,
+.member-project-link strong,
+.member-lane .boardcard strong {
+  font-size: .9375rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.request-config .demand-outcomes li small,
+.exp-history .observation-sids,
+.experiment-takeaway .reading-period {
+  font-size: var(--type-context);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.experiment-takeaway .reading-period { display: block; color: var(--subtle); }
+.exp-history td:nth-child(n+3):nth-child(-n+5),
+.exp-history th:nth-child(n+3):nth-child(-n+5) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-days small, .timeline-days em { font-size: var(--type-meta); }
+
+.report-output .reader-item > summary strong { font-size: var(--type-item); }
+.report-output .daily-group > strong { font-size: var(--type-control); }
+.report-output .reader-item-body > .daily-link {
+  font-size: var(--type-context);
+  font-weight: 550;
+  min-height: 32px;
+}
+.report-output .reader-item-body p, .report-output .brief-facts dd { line-height: 1.6; }
+
+#dataset-space .board-result-heading h2 { font-size: 1.125rem; }
+#dataset-space .board-latest dd { font-size: clamp(1.5rem, 2vw, 1.75rem); }
+.as-item-body .as-next { margin-top: .25rem; font-size: var(--type-control); color: var(--ink); }
+.as-episode button { font-size: var(--type-context); min-height: 24px; }
+
+#home-summary .desk-rev-cell + .desk-rev-cell strong { font-size: clamp(1.125rem, 1.45vw, 1.375rem); }
+#home-summary .desk-rev-cell small { font-size: var(--type-meta); }
+
+@media (max-width: 600px) {
+  #work-reports .report-heading h2 { font-size: 1.3125rem; }
+  #dataset-space .board-result-heading h2 { font-size: 1rem; }
+}

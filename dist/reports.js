@@ -255,7 +255,7 @@ function chapterBody(chapter){
         .filter(group=>group.days.length&&group.costChange!=null)
         .map(group=>group.group.name+' '+groupNumber(group.costChange,'%',true));
       const headline=item.notes.decision||item.notes.progress||item.logs.at(-1)||item.signal||(costs.length?'等流量消耗 · '+costs.join(' / '):'等待实验更新');
-      return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(headline)+'</small></summary><div class="reader-item-body" id="daily-demand-'+item.id+'" tabindex="-1"><button class="daily-link" data-id="'+item.id+'">查看需求 AD-'+item.id+'</button>'+dailyProgressContent(item)+copy+'</div></details>';
+      return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(headline)+'</small></summary><div class="reader-item-body" id="daily-demand-'+item.id+'" tabindex="-1">'+dailyProgressContent(item)+'<button class="daily-link" data-id="'+item.id+'">查看需求 AD-'+item.id+'</button>'+copy+'</div></details>';
     };
     if(chapter.weeklyItems||reportReader.demand)return selector+visible.map(card).join('');
     const focus=visible.filter(item=>item.focus),routine=visible.filter(item=>!item.focus);
