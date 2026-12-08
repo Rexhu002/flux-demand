@@ -129,8 +129,9 @@ function saveArmConfiguration(row,arms,settings,now=new Date().toISOString()){
     const label=labels.get(group.sid);
     return label&&group.name===label[0]?{...group,name:label[1]}:group;
   });
+  const fields=[renamed&&'分组名称',changedEnd&&'观察结束',guardrail!==(row.guardrail||'')&&'护栏指标与表现'].filter(Boolean);
   return {...row,experimentArms:matched,...(groups?{metricGroups:groups}:{}),expEnd,guardrail,updated:now,
-    logs:[...(row.logs||[]),{at:now,text:'更新第 '+runNumber(row)+' 段'+(renamed?'分组名称':'实验设置')}]};
+    logs:[...(row.logs||[]),{at:now,text:'更新第 '+runNumber(row)+' 段实验设置：'+fields.join('、')}]};
 }
 function applyDemandArms(row,form,now){
   const scope=form.querySelector('#demand-arm-fields');
@@ -369,6 +370,11 @@ document.addEventListener('submit',async e=>{
     const arms=readArmFields(f,draft),fd=new FormData(f);
     const now=new Date().toISOString();
     if(draft&&(!fd.get('start')||fd.get('start')>reportToday()))throw Error('请填写有效的分组生效日。');
+    if(draft && JSON.stringify(arms)===JSON.stringify(row.experimentArmDraft||[]) &&
+       fd.get('start')===row.armDraftStart && (fd.get('guardrail')||'')===(row.guardrail||'') &&
+       (fd.get('expEnd')||'')===(row.expEnd||'')){
+      finishDemandDialog(row.id);toast('当前配置已是最新');return;
+    }
     const next=draft?{...row,experimentArmDraft:arms,armDraftStart:fd.get('start'),guardrail:fd.get('guardrail')||'',expEnd:fd.get('expEnd')||'',updated:now,logs:[...(row.logs||[]),{at:now,text:'更新实验分组草稿'}]}:
       saveArmConfiguration(row,arms,{start:fd.get('start'),reason:String(fd.get('reason')||''),
         guardrail:String(fd.get('guardrail')||'').trim(),expEnd:fd.get('expEnd')},now);

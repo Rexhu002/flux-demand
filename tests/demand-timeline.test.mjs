@@ -44,3 +44,19 @@ test('详情按分段合并排期，部分日期可读，最近一次实际变�
   assert.match(DemandTimeline.render([],'已结束'),/当前状态 · 已结束.*暂无进展记录或计划排期/);
   delete globalThis.esc;
 });
+
+test('实验配置按真实保存日进入进展，可读取旧日志且不会带出策略和备注',()=>{
+  const at='2026-12-02T17:00:00Z';
+  const logs=['设置实验分组：机密名称 (SID-PRIVATE)；生效日 2026-11-20',
+    '更新第 1 段分组名称','更新第 1 段实验设置','更新第 2 段实验设置：分组名称、护栏指标与表现',
+    '切换流量组：机密 SID；原因','更新实验分组草稿',
+    '调整实验追踪版位：内部版位 · 更新实验分组草稿 · 更新实验设置：日报指标、观察结束、内部备注',
+    '记录决策：放量','只改需求标题'].map(text=>({at,text}));
+  const items=DemandTimeline.events({sidStart:'2026-11-20',logs});
+  assert.equal(items[0].day,'2026-11-20');
+  assert.deepEqual(items.slice(1).map(e=>e.title),['登记实验分组','修改实验分组名称','修改实验配置',
+    '修改实验配置 · 分组名称、护栏指标与表现','保存新流量组配置','修改实验配置 · 分组草稿',
+    '修改实验配置 · 追踪版位、分组草稿、日报指标、观察结束']);
+  assert.ok(items.slice(1).every(e=>e.kind==='记录'&&e.day==='2026-12-03'));
+  assert.equal(items[4].stage,2);
+});

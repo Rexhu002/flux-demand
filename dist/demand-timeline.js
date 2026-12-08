@@ -20,6 +20,28 @@
     return Number.isFinite(time)?new Date(time+8*3600000).toISOString().slice(0,10):'';
   }
 
+  // Older saves stored only the operation text. Project known field names, never free-form notes.
+  const settingNames=new Set(['实验编号','实际上线日','观察开始','观察结束','日报指标','指标单位',
+    '对照组数值','实验组数值','护栏指标与表现','实际回收日期','数据来源','回收结论','分组名称']);
+  function configurationChange(text){
+    if(text.startsWith('设置实验分组：'))return {title:'登记实验分组',stage:1};
+    if(text.startsWith('切换流量组：'))return {title:'保存新流量组配置'};
+    const segment=text.match(/^更新第 (\d+) 段(分组名称|实验设置)(?:：(.+))?$/);
+    if(segment){
+      const fields=(segment[3]||'').split('、').filter(name=>settingNames.has(name));
+      return {title:segment[2]==='分组名称'?'修改实验分组名称':'修改实验配置'+(fields.length?' · '+fields.join('、'):''),
+        stage:Number(segment[1])};
+    }
+    const settings=text.split(' · ');
+    const fields=[];
+    for(const part of settings){
+      if(part==='更新实验分组草稿')fields.push('分组草稿');
+      else if(part.startsWith('调整实验追踪版位：'))fields.push('追踪版位');
+      else if(part.startsWith('更新实验设置：'))fields.push(...part.slice('更新实验设置：'.length).split('、').filter(name=>settingNames.has(name)));
+    }
+    return fields.length?{title:'修改实验配置 · '+fields.join('、')}:null;
+  }
+
   function events(row){
     const result=[];
     function add(value,title,kind,stage=0){
@@ -49,6 +71,8 @@
     add(row.demandEnd,'需求结束节点','排期');
     for(const log of Array.isArray(row.logs)?row.logs:[]){
       if(typeof log?.text!=='string')continue;
+      const config=configurationChange(log.text);
+      if(config)add(log.at,config.title,'记录',config.stage||0);
       const change=log.text.match(/(?:^|；)状态由「([^」]+)」调整为「([^」]+)」(?:；|$)/);
       if(change&&statuses.has(change[1])&&statuses.has(change[2]))add(log.at,change[1]+' → '+change[2],'状态');
     }
