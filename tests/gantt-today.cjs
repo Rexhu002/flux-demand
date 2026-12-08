@@ -67,7 +67,10 @@ context.records=[
   {...slot(3,3,'2026-11-06'),archived:true}
 ];
 html=render();
-assert.match(html,/data-create-node="exp" data-owner="1"/);
+const rowStages=(view,id)=>Array.from(view.matchAll(/data-create-node="([^"]+)" data-owner="(\d+)"[^>]*>([^<]+)</g))
+  .filter(match=>Number(match[2])===id).map(match=>[match[1],match[3]]);
+assert.deepEqual(rowStages(html,1),[['product','产品方案设计'],['technical','技术/设计方案产出'],['waiting','待排期'],['exp','实验中'],['pause','暂停']]);
+assert.deepEqual(rowStages(html,3),[]);
 assert.doesNotMatch(html,/data-create-node="end" data-owner="1"/);
 const backlog = html.match(/<section class="unscheduled"[^>]*>[\s\S]*?<\/section>/)[0];
 assert.match(backlog,/<button type="button" class="backlog-card" data-id="2" data-rank-target="2" title="无研发排期">无研发排期<\/button>/);
@@ -80,6 +83,14 @@ assert.deepEqual([...html.matchAll(/data-legend-node="([^"]+)"[^>]+>([^<]+)</g)]
   ['product','产品方案设计'],['technical','技术/设计方案产出'],['waiting','待排期'],['dev','开发中'],
   ['exp','实验中'],['end','已结束'],['pause','暂停']
 ]);
+const catalog=Object.entries(vm.runInContext('ganttStages',context));
+for(const [missing,expected] of catalog){
+  const scheduled=Object.fromEntries(catalog.filter(([kind])=>kind!==missing).map(([,stage])=>[stage.fields[0],'2026-11-08']));
+  context.records=[{id:12,title:'已有其他阶段',...scheduled}];
+  assert.deepEqual(rowStages(render(),12),[[missing,expected.label]]);
+  context.records[0][expected.fields[0]]='2026-11-08';
+  assert.doesNotMatch(render(),/class="gstage-picker"/);
+}
 context.records=[{id:1,title:'仅有实验回收',collected:'2026-11-05'}];
 assert.doesNotMatch(render(),/data-track="end"/);
 
@@ -122,7 +133,7 @@ for(const [month,start,end] of [['2026-12','2026-12-30','2027-01-04'],['2024-02'
     assert.ok(first>0&&last>first);
     assert.ok(view.includes('grid-column:'+first+' / '+(last+1)+';'));
     assert.ok(view.indexOf('class="unscheduled"')>view.indexOf('class="gbar '));
-    assert.doesNotMatch(view,/<summary>/);
+    assert.doesNotMatch(view,/<details class="unscheduled"/);
     if(readOnly)assert.doesNotMatch(view,/data-clear-period|data-edge|data-create-node|data-rank-target/);
   }
 }

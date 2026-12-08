@@ -315,7 +315,7 @@ function ganttColors(kind){
   return '--phase-bg:'+bg+';--phase-ink:'+ink+';';
 }
 function hasGanttStage(row,kind){return ganttStages[kind].fields.some(key=>row[key]);}
-function ganttDeletionAllowed(row){
+function ganttEditAllowed(row){
   const access=typeof workspaceState==='undefined'?null:workspaceState?.access;
   return !!row&&!row.archived&&!access?.restricted&&!access?.assignedProgress&&!access?.publicReadOnly;
 }
@@ -371,14 +371,16 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
     const right = a && b && !milestone && b<=last ? edge('end') : '';
     const position='grid-row:'+lane+';grid-column:'+start+' / '+(end+1)+';';
     const button='<button data-id="'+r.id+'" data-track="'+kind+'" class="gbar '+kind+(milestone?' gmilestone':'')+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="'+position+ganttColors(kind)+'">'+left+(end-start>=2?label:'')+right+'</button>';
-    if(!ganttDeletionAllowed(r))return button;
+    if(!ganttEditAllowed(r))return button;
     return button+'<span class="gremove-slot" style="'+position+'"><button type="button" class="gremove-period" data-clear-period="'+kind+'" data-demand="'+r.id+
       '" data-period-key="'+esc(ganttPeriodKey(r,kind))+'" aria-label="'+esc('删除「'+r.title+'」的'+caption+'排期')+'" title="删除这段排期">×</button></span>';
   }
   function nodeButtons(r){
-    if(r.archived)return '';
-    const button=(kind,label)=>'<button type="button" class="gnode '+kind+'" style="'+ganttColors(kind)+'" data-create-node="'+kind+'" data-owner="'+r.id+'" title="拖到日期，或点击填写日期">＋'+label+'</button>';
-    return (!r.expStart&&!r.expEnd?button('exp','实验观察'):'')+(!r.demandEnd?button('end','需求结束'):'');
+    if(!ganttEditAllowed(r))return '';
+    const choices=Object.entries(ganttStages).filter(([kind])=>!hasGanttStage(r,kind));
+    if(!choices.length)return '';
+    const buttons=choices.map(([kind,stage])=>'<button type="button" class="gnode '+kind+'" style="'+ganttColors(kind)+'" data-create-node="'+kind+'" data-owner="'+r.id+'" title="拖到本需求的日期格，或点击填写日期">'+esc(stage.label)+'</button>').join('');
+    return '<details class="gstage-picker" name="gantt-row-stages"><summary aria-label="'+esc('为「'+r.title+'」添加排期')+'">添加排期</summary><div class="gnode-tools">'+buttons+'</div></details>';
   }
   function rankHandle(r){
     return r.archived?'':'<button type="button" class="grank" data-rank-row="'+r.id+'" title="拖动调整需求顺序，或点击填写绝对优先级" aria-label="调整'+esc(r.title)+'的绝对优先级">⠿</button>';
@@ -394,7 +396,7 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
     });
     const periods=esc(tracks(r).filter(inMonth).map(([a,b])=>(a||b)+'/'+(b||a)).join(' '));
     if(readOnly)return '<div class="grow gtask" data-periods="'+periods+'"><a class="gname" href="#demands/'+r.id+'">'+esc(r.title)+'</a><div class="gtrack">'+bars.join('')+'</div></div>';
-    return '<div class="grow gtask" data-periods="'+periods+'" data-rank-target="'+r.id+'"><div class="gtask-label">'+rankHandle(r)+'<div><button class="gname" data-id="'+r.id+'" title="'+esc(r.title)+'"><b>'+esc(r.title)+'</b></button><div class="gnode-tools">'+nodeButtons(r)+'</div></div></div>'+ganttPeople(r)+'<div class="gtrack">'+bars.join('')+'</div></div>';
+    return '<div class="grow gtask" data-periods="'+periods+'" data-rank-target="'+r.id+'"><div class="gtask-label">'+rankHandle(r)+'<div><button class="gname" data-id="'+r.id+'" title="'+esc(r.title)+'"><b>'+esc(r.title)+'</b></button>'+nodeButtons(r)+'</div></div>'+ganttPeople(r)+'<div class="gtrack">'+bars.join('')+'</div></div>';
   }
   const visible=scheduled.filter(r=>tracks(r).some(inMonth));
 

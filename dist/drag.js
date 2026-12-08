@@ -216,7 +216,7 @@ function autoScroll() {
     const axis=g.scroll.querySelector('.gticks');
     const left=axis?axis.getBoundingClientRect().left+g.scroll.scrollLeft:rect.left;
     const edge = g.x < left+margin ? Math.max(-margin,g.x-left-margin) : Math.max(0,g.x-rect.right+margin);
-    if (edge) {
+    if (edge && (!g.create || g.x >= left)) {
       const old = g.scroll.scrollLeft;
       g.scroll.scrollLeft += Math.sign(edge)*Math.ceil(Math.abs(edge)/3);
       if (old !== g.scroll.scrollLeft) preview(g);
@@ -351,7 +351,7 @@ document.addEventListener('click',async event=>{
   if(!button||button.disabled||!button.closest('#results .gtrack'))return;
   const id=Number(button.dataset.demand),kind=button.dataset.clearPeriod,company=companyId;
   const row=rows.find(item=>item.id===id);
-  if(!ganttDeletionAllowed(row)||!Object.hasOwn(ganttStages,kind)||!hasGanttStage(row,kind))return;
+  if(!ganttEditAllowed(row)||!Object.hasOwn(ganttStages,kind)||!hasGanttStage(row,kind))return;
   if(button.dataset.periodKey!==ganttPeriodKey(row,kind)){toast('排期已更新，请核对最新日期。');return;}
   const {fields,label}=ganttStages[kind];
   const dates=Object.fromEntries(fields.map(field=>[field,row[field]||'']));
@@ -374,7 +374,7 @@ document.addEventListener('click',async event=>{
   document.querySelector('#results '+(remaining?'.gname':'.backlog-card')+'[data-id="'+id+'"]')?.focus({preventScroll:true});
   toast('已删除「'+label+'」排期'+(remaining?'':'，需求已回到未排期列表'),{label:'撤销',run:async()=>{
     const latest=rows.find(item=>item.id===id);
-    if(company!==companyId||!ganttDeletionAllowed(latest)||latest.updated!==changedAt||ganttPeriodKey(latest,kind)!==ganttPeriodKey(cleared,kind)){
+    if(company!==companyId||!ganttEditAllowed(latest)||latest.updated!==changedAt||ganttPeriodKey(latest,kind)!==ganttPeriodKey(cleared,kind)){
       toast('需求已更新，请核对最新排期。');return;
     }
     const now=new Date().toISOString();

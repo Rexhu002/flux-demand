@@ -836,3 +836,7 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #dataset-space .board-filter-chip summary{border:0}
 .board-filter-chip .board-remove-filter{flex:none;min-width:28px;min-height:28px;border:0;background:transparent;color:var(--subtle);cursor:pointer}
 .board-filter-chip .board-remove-filter:hover{color:var(--ink);background:var(--edge)}
+
+.gstage-picker summary{width:max-content;max-width:100%;font-size:13px;line-height:22px;color:var(--muted);cursor:pointer}
+.gstage-picker summary:is(:hover,:focus-visible){color:var(--ink);text-decoration:underline}
+.gstage-picker[open] .gnode-tools{margin:3px 0 4px;gap:4px}
