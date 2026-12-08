@@ -25,6 +25,11 @@ jobs:
           node tests/gantt-today.cjs
       - name: Rehearse upgrade from the published baseline
         run: node .github/upgrade-check.mjs
+      - name: Verify the company policy contract in the release package
+        run: |
+          package_dir=$(mktemp -d)
+          tar -xzf outputs/flowdesk.tar.gz -C "$package_dir"
+          node "$package_dir/scripts/check-company-contract.mjs"
       - name: Verify Docker deployment excludes company additions
         run: |
           ctx=$(mktemp -d)

@@ -656,6 +656,10 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
     }
     return concurrencyReplay!=null?reply({revision:concurrencyReplay,...(scoped?{demandVersion:'r'+concurrencyReplay}:{})}):reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
   }
+  if(actor?.demandPolicy?.afterSave){
+    const ids=patch.changes.filter(change=>change.c==='demands'&&change.v).map(change=>change.v.id);
+    if(ids.length)await actor.demandPolicy.afterSave(actor,expectedRevision+1,ids);
+  }
   return reply({revision:expectedRevision+1,...(scoped?{demandVersion:'r'+(expectedRevision+1)}:{})});
 }
 async function companyDirectory(request,db,url,template){

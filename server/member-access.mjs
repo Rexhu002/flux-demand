@@ -146,6 +146,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(!verified?.subject||!verified.issuer)throw accessError(401,'请先使用授权账号登录');
     const url=new URL(request.url);
     const companyId=url.searchParams.get('company')||'default';
+    verified={...verified,demandPolicy:env.companyPolicies?.get(companyId)};
     const team=globalThis.FlowTeam;
     const entries=verified.owner?[]:await accountGrants(db,env,verified);
     const roleFor=id=>verified.owner?team.superRole:[team.superRole,team.adminRole].find(role=>entries.some(e=>e.companyId===id&&e.roleId===role));
@@ -211,7 +212,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
       manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};
       manager.assignmentRoster=new Set(roster.people.map(p=>p.id));
-      return await workspaceApi(request,db,template,manager,{viewer,preferenceOwner:visibilityPrincipal(verified),assignmentPeople:roster.people,manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
+      return await workspaceApi(request,db,template,manager,{viewer,preferenceOwner:visibilityPrincipal(verified),assignmentPeople:roster.people,...(manager.demandPolicy?{canEditDemandPersonnel:manager.demandPolicy.canEditPersonnel(manager)}:{}),manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
     }
     if(!entries.length)refuse();
     const companies=await memberCompanies(db,entries);

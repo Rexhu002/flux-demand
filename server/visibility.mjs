@@ -39,7 +39,9 @@ export async function privateAccessPlan(db,company,changes,actor){
   const table=company?'company_records':'workspace_records',where=company?'company_id=? AND ':'';
   for(let n=0;n<scoped.length;n+=150){
     const part=scoped.slice(n,n+150);
-    const {results:old}=await db.prepare(`SELECT collection,record_id,json_extract(payload,'$.owner') owner,json_extract(payload,'$.owners') owners,
+    const policy=actor?.demandPolicy;
+    const priorPayload=policy?.needsPrevious?"CASE WHEN collection='demands' THEN payload END AS previous,":'';
+    const {results:old}=await db.prepare(`SELECT collection,record_id,${priorPayload}json_extract(payload,'$.owner') owner,json_extract(payload,'$.owners') owners,
       json_extract(payload,'$.engineers') engineers,json_extract(payload,'$.title') title,CASE WHEN collection='demands' THEN CAST(record_id AS INTEGER)
       ELSE json_extract(payload,'$.demandId') END AS ref FROM ${table} WHERE ${where}(collection,record_id) IN
       (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`)
@@ -56,6 +58,10 @@ export async function privateAccessPlan(db,company,changes,actor){
       const priv=v.visibility==='private';
       if(priv!==Boolean(acl?.is_private)&&(!principal||(acl?acl.principal!==principal:prior.has(key)&&!(actor?.owner||actor?.managementRole))))privacyDenied();
       if(acl&&!prior.has(key)&&acl.principal!==principal)privacyDenied();
+      if(policy){
+        const previous=old?(policy.needsPrevious?JSON.parse(old.previous):{owner:old.owner,owners:JSON.parse(old.owners),engineers:JSON.parse(old.engineers)}):null;
+        await policy.validate(actor,previous,v);
+      }
       const previousTitle=prior.get(key)?.title;
       if(principal&&(!acl&&!prior.has(key)||priv!==Boolean(acl?.is_private)||priv&&v.title!==previousTitle)){
         const titles=new Set(acl?JSON.parse(acl.titles):[]);

@@ -25,7 +25,7 @@ async function beginRestore(db,company,scope,op,now,principal){
   if(!job||job.principal!==principal||job.revision!==op.revision||job.parts!==op.parts)restoreError('工作区或备份已变化，请刷新后重新导入',409);
   return {complete:job.state==='complete',revision:job.state==='complete'?job.revision+1:job.revision};
 }
-async function stageRestore(db,scope,op,job,now,identify,collections){
+async function stageRestore(db,company,scope,op,job,now,identify,collections,actor){
   if(!Number.isSafeInteger(op.index)||op.index<0||op.index>=job.parts||!Array.isArray(op.changes)||!op.changes.length)
     restoreError('备份分包编号或内容无效');
   const payload=JSON.stringify(op.changes);
@@ -35,6 +35,7 @@ async function stageRestore(db,scope,op,job,now,identify,collections){
        !change.v||identify(change.c,change.v)!==change.k&&!(change.c==='revenue'&&change.k===JSON.stringify([change.v.date,change.v.scene])))restoreError('备份记录的类型或编号无效');
     if(restoreEncoder.encode(JSON.stringify(change.v)).length>900000)restoreError('单条记录超过 900 KB',413);
   }
+  await privateAccessPlan(db,company,op.changes,actor);
   const [saved]=await db.batch([db.prepare(`INSERT INTO backup_restore_parts(scope,id,part,payload)
     SELECT scope,id,?,? FROM backup_restore_jobs WHERE scope=? AND id=? AND state='open' AND expires_at>?
     ON CONFLICT(scope,id,part) DO NOTHING`).bind(op.index,payload,scope,op.id,now)]);
@@ -49,11 +50,14 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   const ready=company?'EXISTS (SELECT 1 FROM company_profiles WHERE id=? AND revision=?)':
     'EXISTS (SELECT 1 FROM workspace_head WHERE id=1 AND revision=?)';
   const args=company?[company,job.revision]:[job.revision];
-  if(actor?.assignmentRoster){
+  const savedIds=[];
+  if(actor?.assignmentRoster||actor?.demandPolicy){
     for(let index=0;index<job.parts;index++){
       const {results:[part]}=await db.prepare('SELECT payload FROM backup_restore_parts WHERE scope=? AND id=? AND part=?').bind(scope,id,index).all();
       if(!part)restoreError('备份分包未传齐',409);
-      await privateAccessPlan(db,company,JSON.parse(part.payload),actor);
+      const changes=JSON.parse(part.payload);
+      await privateAccessPlan(db,company,changes,actor);
+      if(actor?.demandPolicy?.afterSave)for(const {c,v} of changes)if(c==='demands'&&v)savedIds.push(v.id);
     }
   }
   const grant=actor?.assignmentEntitlement||actor?.entitlement;
@@ -111,6 +115,7 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   }
   if(!result[claim].meta.changes&&(await restoreJob(db,scope,id))?.state!=='complete')
     restoreError('备份分包未传齐、已过期或工作区已更新。请刷新后重新导入。',409);
+  if(result[claim].meta.changes&&savedIds.length)await actor.demandPolicy.afterSave(actor,job.revision+1,savedIds);
   return {complete:true,revision:job.revision+1};
 }
 export async function restoreBackup(db,company,op,identify,collections,actor){
@@ -121,6 +126,5 @@ export async function restoreBackup(db,company,op,identify,collections,actor){
   if(!job||job.principal!==visibilityPrincipal(actor)||job.expires_at<=now)restoreError('备份恢复任务不存在或已过期，请重新导入',404);
   if(!['part','commit'].includes(op.action))restoreError('未知备份恢复操作');
   if(job.state==='complete')return {complete:true,revision:job.revision+1};
-  if(op.action==='part'&&Array.isArray(op.changes)&&op.changes.every(x=>x&&typeof x==='object'))await privateAccessPlan(db,company,op.changes,actor);
-  return op.action==='part'?stageRestore(db,scope,op,job,now,identify,collections):finishRestore(db,company,scope,op.id,job,now,actor);
+  return op.action==='part'?stageRestore(db,company,scope,op,job,now,identify,collections,actor):finishRestore(db,company,scope,op.id,job,now,actor);
 }

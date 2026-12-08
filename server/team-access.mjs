@@ -21,9 +21,9 @@ export async function assignmentDirectory(db,company,env,verified){
   const {results:[saved]}=await db.prepare('SELECT revision,config FROM company_access_configs WHERE company_id=?').bind(company).all();
   const issuer=memberIssuer(verified);
   const config=saved?JSON.parse(saved.config):initialTeam(company,issuer,bootstrapMembers(env));
-  return directoryFromConfig(config,issuer,saved?.revision||0);
+  return directoryFromConfig(config,issuer,saved?.revision||0,env.companyPolicies?.get(company));
 }
-function directoryFromConfig(config,issuer,revision){
+function directoryFromConfig(config,issuer,revision,policy){
   const now=Date.now(),people=new Map();
   let expiresAt=null;
   for(const m of config.members){
@@ -37,7 +37,8 @@ function directoryFromConfig(config,issuer,revision){
     if(!existing||existing.until!==null&&(until===null||until>existing.until))
       people.set(m.subject,{id:m.subject,label:m.displayName||m.subject,until});
   }
-  return {people:[...people.values()],revision,expiresAt};
+  const active=[...people.values()];
+  return {people:policy?active.map(policy.decorate):active,revision,expiresAt};
 }
 export async function accountGrants(db,env,verified){
   const legacy=bootstrapMembers(env),issuer=verified.issuer,subject=verified.subject,now=Date.now();
@@ -60,6 +61,7 @@ export async function accountGrants(db,env,verified){
 export async function teamAccessApi(request,db,env,company,verified){
   const response=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
   if(!verified?.owner&&!team.isSystem(verified?.managementRole))return response({error:'仅管理员可管理成员与角色'},403);
+  const editorAccess=verified.demandPolicy?{canEditDemandPersonnel:verified.demandPolicy.canEditPersonnel(verified)}:{};
   const canGrantSuper=!!verified.owner||verified.managementRole===team.superRole;
   if(company!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(company).all()).results.length)return response({error:'公司空间不存在'},404);
   const issuer=memberIssuer(verified);
@@ -67,9 +69,9 @@ export async function teamAccessApi(request,db,env,company,verified){
   const config=saved?team.normalize(JSON.parse(saved.config)):initialTeam(company,issuer,bootstrapMembers(env)),revision=saved?.revision||0;
   if(!verified.owner&&(verified.entitlement.revision!==revision||verified.entitlement.expiresAt!==null&&verified.entitlement.expiresAt<=Date.now()))return response({error:'授权已更新，请重新载入'},403);
   if(request.method==='GET'){
-    const {people:assignmentPeople}=directoryFromConfig(config,issuer,revision);
-    if(new URL(request.url).searchParams.get('view')==='assignment')return response({assignmentPeople});
-    return response({config,revision,issuer,canGrantSuper,login:verified.issuer,assignmentPeople});
+    const {people:assignmentPeople}=directoryFromConfig(config,issuer,revision,verified.demandPolicy);
+    if(new URL(request.url).searchParams.get('view')==='assignment')return response({...editorAccess,assignmentPeople});
+    return response({...editorAccess,config,revision,issuer,canGrantSuper,login:verified.issuer,assignmentPeople});
   }
   if(request.method!=='POST')return response({error:'请求方法无效'},405);
   if(request.headers.get('sec-fetch-site')==='cross-site')return response({error:'请在本站操作'},403);
@@ -95,5 +97,5 @@ export async function teamAccessApi(request,db,env,company,verified){
       .bind(new Date().toISOString(),JSON.stringify([verified.issuer,verified.subject]),op.type,op.id,detail,company,token)
   ]);
   if(!write.meta.changes)return response({error:'授权已更新，请重新载入'},409);
-  return response({config:next,revision:revision+1,issuer,canGrantSuper,login:verified.issuer,assignmentPeople:directoryFromConfig(next,issuer,revision+1).people});
+  return response({...editorAccess,config:next,revision:revision+1,issuer,canGrantSuper,login:verified.issuer,assignmentPeople:directoryFromConfig(next,issuer,revision+1,verified.demandPolicy).people});
 }

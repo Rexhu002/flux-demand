@@ -60,8 +60,14 @@ function demandOwnerText(row){
 function assignmentDisplay(id){
   return assignmentPeople().find(person=>person.id===id)?.label||id;
 }
-function assignmentOptions(selected=[]){
-  const people=new Map(assignmentPeople().map(p=>[p.id,p.label===p.id?p.id:p.label+'（'+p.id+'）']));
+function assignmentOptions(selected=[],role){
+  const people=new Map();
+  for(const p of assignmentPeople()){
+    const restricted=role&&p.assignableAs&&!p.assignableAs.includes(role);
+    if(restricted&&!selected.includes(p.id))continue;
+    const label=p.label===p.id?p.id:p.label+'（'+p.id+'）';
+    people.set(p.id,label+(restricted?'（历史分配，可移除）':''));
+  }
   for(const old of selected)if(old&&!people.has(old))people.set(old,old+'（历史分配）');
   return [...people].sort((a,b)=>a[1].localeCompare(b[1],'zh'));
 }
@@ -79,9 +85,15 @@ function flowField(r, name, type='text', placeholder='') {
   return '<label class="field">'+label+'<input name="'+name+'" type="'+type+'" '+attrs+' value="'+value+'" placeholder="'+esc(placeholder)+'"></label>';
 }
 
+function personnelReadOnly(){
+  return typeof demoMode!=='undefined'&&!demoMode&&typeof workspaceState!=='undefined'&&workspaceState?.access?.canEditDemandPersonnel===false;
+}
 function personPicker(field,selected){
   const isOwner=field==='owner',key=isOwner?'owner':'engineer',label=isOwner?'负责人':'参与研发';
-  const options=assignmentOptions(isOwner?[]:selected);
+  if(personnelReadOnly())return '<div class="field">'+label+'</div><p>'+esc(selected.map(assignmentDisplay).join('、')||'未分配')+' · 人员分配只读</p>'+
+    selected.map(id=>'<input type="hidden" name="'+field+'" value="'+esc(id)+'">').join('');
+  const registered=new Set(assignmentPeople().map(p=>p.id));
+  const options=assignmentOptions(isOwner?selected.filter(id=>registered.has(id)):selected,isOwner?'owners':'engineers');
   const historical=isOwner?selected.filter(id=>!options.some(([active])=>active===id)):[];
   return '<div class="field">'+label+'</div><div id="'+key+'-options" class="people" role="group" aria-label="'+label+'">'+
     options.map(([id,text])=>'<label class="person-choice"><input type="checkbox" name="'+field+'" value="'+esc(id)+'" '+(selected.includes(id)?'checked':'')+'><span>'+esc(text)+'</span></label>').join('')+
@@ -103,6 +115,7 @@ async function loadOwnerPicker(host){
     if(!host.isConnected||company!==companyId)return;
     const pristine=form.id==='reqform'&&form.dataset.initial===demandEditSignature(form);
     workspaceState.access.assignmentPeople=state.assignmentPeople;
+    workspaceState.access.canEditDemandPersonnel=state.canEditDemandPersonnel!==false;
     host.innerHTML=personPicker('owner',JSON.parse(host.dataset.liveOwner));
     if(pristine)form.dataset.initial=demandEditSignature(form);
     submit.disabled=false;
@@ -308,7 +321,7 @@ function demandPersonCell(row,field,editable=true){
   const label=engineers?'研发':'负责人';
   const value=engineers?(row.engineers||[]).map(assignmentDisplay).join('、'):demandOwnerText(row);
   const display=esc(value||'未分配');
-  if(!editable||row.archived)return '<span class="person-value" aria-label="'+label+'">'+display+'</span>';
+  if(!editable||row.archived||personnelReadOnly())return '<span class="person-value" aria-label="'+label+'">'+display+'</span>';
   return '<button type="button" class="person-value" data-person-field="'+field+'" data-person-row="'+row.id+
     '" aria-label="编辑'+label+'：'+display+'" title="'+esc(value||'未分配')+'">'+display+'</button>';
 }

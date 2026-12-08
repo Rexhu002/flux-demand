@@ -35,7 +35,7 @@ function experimentSample(row,demand,now,indices){
   index.set(key,entry);
   return true;
 }
-async function importRows(db,company,feed,payload){
+async function importRows(db,company,feed,payload,demandPolicy){
   if(payload?.schemaVersion!==1||payload.timezone!=='Asia/Shanghai'||feed==='revenue'&&payload.currency!=='CNY'||
     !Array.isArray(payload.records)||!payload.records.length||payload.records.length>1000)
     throw problem(400,'需要版本 1、北京时间和 1–1000 条记录；经营数据使用 CNY');
@@ -83,7 +83,7 @@ async function importRows(db,company,feed,payload){
     const changes=Array.from(changed,([k,v])=>({c:collection,k,v}));
     const req=new Request('http://localhost/api/workspace?company='+encodeURIComponent(company),{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,changes})});
-    const res=await workspaceApi(req,db,'',{issuer:'integration',subject:feed,kind:'service',label:'公司数据同步'});
+    const res=await workspaceApi(req,db,'',{issuer:'integration',subject:feed,kind:'service',label:'公司数据同步',demandPolicy});
     if(!res.ok)throw problem(res.status,(await res.json()).error);
   }
   return {inserted,unchanged:keys.length-inserted,partition:payload.records.map(r=>r.date).sort().at(-1)};
@@ -115,7 +115,7 @@ export async function ingestApi(request,db,env){
       chunks.push(chunk);
     }
     let body;try{body=JSON.parse(Buffer.concat(chunks).toString());}catch{throw problem(400,'JSON 格式无效');}
-    const result=await importRows(db,company,feed,body);
+    const result=await importRows(db,company,feed,body,env.companyPolicies?.get(company));
     await markAttempt(db,company,feed,'',result.partition);
     return reply(200,result);
   }catch(error){

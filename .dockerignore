@@ -7,6 +7,8 @@
 !scripts/stamp-build.mjs
 !scripts/bind-owner.mjs
 !server/ingest.mjs
+!server/company-policy.mjs
+!tests/company-access-validation.test.mjs
 !drizzle/0016_ingest_status.sql
 !tests/local-integration.test.mjs
 !README.md
@@ -160,3 +162,6 @@
 !tests/workspace-read-write.test.mjs
 !tests/hive-board.test.mjs
 !tests/hive-board-ui.test.mjs
+!scripts/check-company-contract.mjs
+!scripts/company-contract.mjs
+!scripts/公司策略接入.md
