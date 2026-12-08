@@ -70,10 +70,11 @@ context.records=[
 html=render();
 assert.match(html,/data-create-node="exp" data-owner="1"/);
 assert.doesNotMatch(html,/data-create-node="end" data-owner="1"/);
-for(const kind of ['exp','end'])assert.match(html,new RegExp('data-create-node="'+kind+'" data-owner="2"'));
-assert.match(html,/data-rank-row="2"/);
+const backlog = html.match(/<details class="unscheduled"[^>]*>[\s\S]*?<\/details>/)[0];
+assert.match(backlog,/<button type="button" class="backlog-card" data-id="2" data-rank-target="2" title="无研发排期">无研发排期<\/button>/);
+assert.doesNotMatch(backlog,/data-create-node|data-person-field|data-rank-row|backlog-grip|gnode-tools/);
 assert.doesNotMatch(html,/data-rank-row="3"|data-create-node="(?:exp|end)" data-owner="3"/);
-console.log('PASS available nodes and reorder handles for scheduled, unscheduled and archived demands');
+console.log('PASS title-only draggable backlog, scheduled nodes and archived restrictions');
 
 assert.deepEqual([...html.matchAll(/data-legend-node="([^"]+)"[^>]+>([^<]+)</g)].map(m=>[m[1],m[2]]),[
   ['product','产品方案设计'],['technical','技术/设计方案产出'],['waiting','待排期'],['dev','开发中'],

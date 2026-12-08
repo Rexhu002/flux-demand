@@ -133,15 +133,14 @@ function timelineIssue(row,patch){
 function newNodePatch(track,date){
   return Object.fromEntries(timelineFields[track].map(key=>[key,date]));
 }
-function previewOrder(g){
+function previewOrder(g,hit=document.elementFromPoint(g.x,g.y)?.closest('[data-rank-target]')){
   g.target?.classList.remove('grank-before','grank-after');
-  const hit=document.elementFromPoint(g.x,g.y)?.closest('[data-rank-target]');
   g.target=null;
   if(!hit||hit===g.source.closest('[data-rank-target]'))return '拖到目标需求的上方或下方';
   const target=rows.find(r=>r.id===Number(hit.dataset.rankTarget));
   if(!target||target.archived)return '请选择可调整顺序的需求';
   const rect=hit.getBoundingClientRect();
-  g.after=g.y>=rect.top+rect.height/2;
+  g.after=hit.matches('.backlog-card') ? g.x>=rect.left+rect.width/2 : g.y>=rect.top+rect.height/2;
   g.target=hit;
   hit.classList.add(g.after?'grank-after':'grank-before');
   return '移到「'+target.title+'」'+(g.after?'之后':'之前');
@@ -155,6 +154,12 @@ function previewBacklog(g) {
   g.date = '';
   g.lane?.style.removeProperty('--drop-index');
   g.error='';
+  if(!g.create){
+    const target=hit?.closest('.backlog-card');
+    if(target)return previewOrder(g,target);
+    g.target?.classList.remove('grank-before','grank-after');
+    g.target=null;
+  }
   if(g.legend){
     g.lane?.classList.remove('accepting-drop');
     g.row=null;g.lane=null;
@@ -240,13 +245,13 @@ async function finishDrag(commit) {
   clearDropTarget(g);
   g.hint.remove();
   g.source.classList.remove('drag-source','drag-invalid');
+  g.target?.classList.remove('grank-before','grank-after');
   if (g.backlog) {
     g.selectedTick?.classList.remove('drop-day');
     g.lane?.classList.remove('accepting-drop');
     g.lane?.style.removeProperty('--drop-index');
     g.extra?.remove();
-  } else if (g.reorder) g.target?.classList.remove('grank-before','grank-after');
-  else if (!g.board) g.source.style.gridColumn = g.originalColumn;
+  } else if (!g.reorder && !g.board) g.source.style.gridColumn = g.originalColumn;
   if (g.source.hasPointerCapture(g.pointer)) g.source.releasePointerCapture(g.pointer);
   if (!commit) return;
   if(!g.row){if(g.error)toast(g.error);return;}
@@ -257,7 +262,7 @@ async function finishDrag(commit) {
     rows=latest; render(); toast('需求已更新，请重新拖动'); return;
   }
   let patch, ranks, log, message;
-  if(g.reorder){
+  if(g.reorder || (g.backlog && g.target)){
     if(!g.target)return;
     const target=latest.find(r=>r.id===Number(g.target.dataset.rankTarget));
     if(!target||target.archived)return;

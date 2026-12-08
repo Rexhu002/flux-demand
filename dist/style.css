@@ -342,10 +342,9 @@ details.unscheduled{padding:0 16px;color:inherit}
 .backlog-action svg{width:15px;height:15px}
 .unscheduled[open] .backlog-action svg{transform:rotate(90deg)}
 .unscheduled:not([open]) .when-open,.unscheduled[open] .when-closed{display:none}
-.unscheduled[open]>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:4px 12px;max-height:180px;margin:0 0 10px;padding:2px}
-.unscheduled .backlog-card{display:flex;align-items:center;gap:10px;text-align:left;min-height:38px;border:1px solid var(--line);background:white;border-radius:5px;padding:6px 10px;font-size:14px;line-height:1.4;min-width:0}
-.backlog-card>span:last-child{overflow-wrap:anywhere}
-.backlog-grip{color:var(--muted)}
+.unscheduled[open]>div{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;max-height:180px;margin:0 0 10px;padding:2px}
+.unscheduled .backlog-card{display:block;min-width:0;max-width:min(100%,28rem);min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:5px;background:white;font-size:14px;line-height:1.4;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.backlog-card.grank-before{box-shadow:inset 3px 0 #547447}.backlog-card.grank-after{box-shadow:inset -3px 0 #547447}
 .unscheduled summary:focus-visible,.backlog-card:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 .unscheduled:not([open])~.gscroll .drop-lane{display:none}
 
@@ -455,7 +454,6 @@ main:has(#home-space:not([hidden])) .intro p{margin:0}
 .gnode,.grank{touch-action:none;user-select:none;cursor:grab;border-radius:4px}
 .gnode{font-size:12px;line-height:20px;padding:0 4px;background:#f1eaf6;color:#604777}
 .grank{padding:4px;color:var(--muted);background:transparent;font-size:18px}
-.gbacklog-item{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.gbacklog-item .backlog-card{flex:1}
 .grank-before{box-shadow:inset 0 3px #547447}.grank-after{box-shadow:inset 0 -3px #547447}
 .gtrack.accepting-drop{position:relative;outline:1px dashed #8ea77e;outline-offset:-2px}
 .gtrack.accepting-drop::after{content:'';position:absolute;inset-block:3px;left:calc(var(--drop-index,-2)*100% / var(--days));width:calc(100% / var(--days));background:#63795433;pointer-events:none}
@@ -474,5 +472,4 @@ main:has(#home-space:not([hidden])) .intro p{margin:0}
 .person-value{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.4;text-align:left}
 button.person-value{background:transparent;border:0;padding:3px 0;font:inherit;cursor:pointer}
 button.person-value:hover{text-decoration:underline}
-.gbacklog-people{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 @media(max-width:700px){.gantt{--gtitle:132px;--gowner:74px;--gengineers:96px}}

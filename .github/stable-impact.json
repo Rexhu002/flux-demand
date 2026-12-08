@@ -1,7 +1,7 @@
 {
-  "dataMigration": "启动自动建立需求变更游标表。历史姓名保留在原需求、原字段；管理员可先预览再显式运行人员映射。",
-  "dataModel": "空负责人数组合法。变更游标自本次升级后的提交开始记录。",
-  "contracts": "兼容公司策略 v1。增加操作来源、变更字段、删除校验、策略诊断与提交后拉取接口。",
-  "environment": "现有环境变量继续有效。公司策略可选启用本人创建与版位预设。",
-  "breakingChanges": ["更新检查默认目标由 main 改为 stable；离线镜像需同步 refs/heads/stable。"]
+  "dataMigration": "本次甘特图更新无需迁移数据。",
+  "dataModel": "沿用现有需求名称、排期和绝对优先级字段。",
+  "contracts": "未排期需求以名称展示，点击查看详情，拖动名称可排期或排序。",
+  "environment": "部署配置无需调整。",
+  "breakingChanges": []
 }

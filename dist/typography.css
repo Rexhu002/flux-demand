@@ -16,7 +16,6 @@
 #request-pool .boardcard > strong,
 .gtask .gname,
 .gtask .gname b,
-.gbacklog-item .backlog-card span:last-child,
 .member-project-link strong,
 .member-lane .boardcard strong {
   font-size: .9375rem;
