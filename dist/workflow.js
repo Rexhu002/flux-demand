@@ -327,11 +327,19 @@ function demandPersonCell(row,field,editable=true){
 function ganttPeople(row,editable=true){
   return '<div class="gperson">'+demandPersonCell(row,'owner',editable)+'</div><div class="gperson">'+demandPersonCell(row,'engineers',editable)+'</div>';
 }
-let ganttBacklogOpen = false;
+function ganttColumn(first,date){
+  return Math.round((Date.parse(date)-Date.parse(first))/86400000)+1;
+}
 
 function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const [year,month]=monthKey.split('-').map(Number);
-  const days=new Date(year,month,0).getDate(), first=monthKey+'-01', last=monthKey+'-'+days;
+  const months=[-1,0,1].map(offset=>{
+    const key=localDate(new Date(year,month-1+offset,1)).slice(0,7);
+    return {key,count:new Date(year,month+offset,0).getDate()};
+  });
+  const first=months[0].key+'-01',last=months[2].key+'-'+months[2].count;
+  const calendar=months.flatMap(({key,count})=>Array.from({length:count},(_,i)=>chinaCalendarDay(key+'-'+String(i+1).padStart(2,'0'))));
+  const days=calendar.length;
   const today=reportToday();
   const tracks = r => Object.entries(ganttStages).filter(([kind])=>hasGanttStage(r,kind)).map(([kind,stage])=>{
     const [start,end]=stage.fields;
@@ -343,9 +351,9 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const scheduled=ordered.filter(r=>tracks(r).length);
   const noSchedule=ordered.filter(r=>!tracks(r).length);
   const inMonth=([a,b])=>(a||b)<=last && (b||a)>=first;
-  const dayOf=date=>Number(date.slice(-2));
+  const column=date=>Math.max(1,Math.min(days,ganttColumn(first,date)));
   function bar([a,b,kind,label],r,lane) {
-    const start=(a||b)<first?1:dayOf(a||b), end=(b||a)>last?days:dayOf(b||a);
+    const start=column(a||b), end=column(b||a);
     const milestone=ganttStages[kind].fields.length===1;
     const range=milestone?a:pairDates(a,b), caption=label+' '+range;
     if(readOnly)return '<a draggable="false" href="#demands/'+r.id+'" class="gbar '+kind+(milestone?' gmilestone':'')+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="grid-row:'+lane+';grid-column:'+start+' / '+(end+1)+';'+ganttColors(kind)+'">'+(end-start>=2?label:'')+'</a>';
@@ -371,40 +379,97 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
       laneEnds[lane]=end;
       return bar(t,r,lane+1);
     });
-    if(readOnly)return '<div class="grow gtask"><a class="gname" href="#demands/'+r.id+'">'+esc(r.title)+'</a><div class="gtrack">'+bars.join('')+'</div></div>';
-    return '<div class="grow gtask" data-rank-target="'+r.id+'"><div class="gtask-label">'+rankHandle(r)+'<div><button class="gname" data-id="'+r.id+'" title="'+esc(r.title)+'"><b>'+esc(r.title)+'</b></button><div class="gnode-tools">'+nodeButtons(r)+'</div></div></div>'+ganttPeople(r)+'<div class="gtrack">'+bars.join('')+'</div></div>';
+    const periods=esc(tracks(r).filter(inMonth).map(([a,b])=>(a||b)+'/'+(b||a)).join(' '));
+    if(readOnly)return '<div class="grow gtask" data-periods="'+periods+'"><a class="gname" href="#demands/'+r.id+'">'+esc(r.title)+'</a><div class="gtrack">'+bars.join('')+'</div></div>';
+    return '<div class="grow gtask" data-periods="'+periods+'" data-rank-target="'+r.id+'"><div class="gtask-label">'+rankHandle(r)+'<div><button class="gname" data-id="'+r.id+'" title="'+esc(r.title)+'"><b>'+esc(r.title)+'</b></button><div class="gnode-tools">'+nodeButtons(r)+'</div></div></div>'+ganttPeople(r)+'<div class="gtrack">'+bars.join('')+'</div></div>';
   }
   const visible=scheduled.filter(r=>tracks(r).some(inMonth));
-  const calendar=Array.from({length:days},(_,i)=>chinaCalendarDay(monthKey+'-'+String(i+1).padStart(2,'0')));
-  const ticks=calendar.map(({date,kind,label,weekday},i)=>{
+
+  const ticks=calendar.map(({date,kind,label,weekday})=>{
     const marker={holiday:'休',makeup:'班'}[kind]||weekday;
     const hint=(date===today?'今天 · ':'')+date+' 星期'+weekday+' · '+label;
-    return '<span class="gday '+kind+(date===today?' gtoday':'')+'"'+(date===today?' aria-current="date"':'')+' title="'+esc(hint)+'" aria-label="'+esc(hint)+'"><b'+(date===today?' class="gdate-current"':'')+'>'+(i+1)+'</b><small>'+marker+'</small></span>';
+    return '<span class="gday '+kind+(date===today?' gtoday':'')+'"'+(date===today?' aria-current="date"':'')+' data-date="'+date+'" title="'+esc(hint)+'" aria-label="'+esc(hint)+'"><b'+(date===today?' class="gdate-current"':'')+'>'+Number(date.slice(-2))+'</b><small>'+marker+'</small></span>';
   }).join('');
   const shading=calendar.map(({kind},i)=>'var(--cal-'+kind+') '+(i/days*100)+'% '+((i+1)/days*100)+'%').join(',');
   const sources=chinaHolidaySources[year];
-  const workdays=calendar.filter(d=>d.kind==='workday'||d.kind==='makeup').length;
+  const workdays=calendar.filter(d=>d.date.startsWith(monthKey)&&(d.kind==='workday'||d.kind==='makeup')).length;
   const current=calendar.find(d=>d.date===today);
-  const todayStyle=current?'--today-index:'+(dayOf(current.date)-1)+';':'';
+  const todayStyle=current?'--today-index:'+(column(current.date)-1)+';':'';
   const gridOpen='<div class="gantt"'+(current?' data-has-today':'')+' style="'+todayStyle+'--days:'+days+
-    ';--calendar-shading:linear-gradient(to right,'+shading+')">';
+    ';--focus-days:'+months[1].count+';--calendar-shading:linear-gradient(to right,'+shading+')" data-month="'+monthKey+'">';
   const todayKey=current?'<span class="calendar-today">今天 '+today.slice(5).replace('-','/')+' 周'+current.weekday+' · '+current.label+'</span>':'';
   const calendarKey='<div class="calendar-key" aria-label="中国大陆工作日历"><span>中国大陆工作日历</span>'+todayKey+'<span class="weekend">周末</span><span class="holiday">休 · 放假</span><span class="makeup">班 · 调休上班</span>'+
-    (sources?'<span>本月 '+workdays+' 个工作日</span>'+sources.map((url,i)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">安排通知'+(sources.length>1?' '+(i+1):'')+'</a>').join(''):'<span>该年度未收录官方安排，仅按星期显示</span>')+'</div>';
+    (sources?'<span>'+month+' 月 '+workdays+' 个工作日</span>'+sources.map((url,i)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">安排通知'+(sources.length>1?' '+(i+1):'')+'</a>').join(''):'<span>该年度未收录官方安排，仅按星期显示</span>')+'</div>';
+  const band='<div class="grow gmonth-row"><div class="gmonth-band">'+months.map(({key,count})=>
+    '<span style="grid-column:span '+count+'"><b>'+key.replace('-',' 年 ')+' 月</b></span>').join('')+'</div></div>';
+  const backlog=noSchedule.length?'<section class="unscheduled" aria-label="未排期需求"><h3>未排期需求 <small>'+noSchedule.length+' 条</small></h3><div>'+
+    noSchedule.map(r=>readOnly?'<a class="backlog-card" href="#demands/'+r.id+'" title="'+esc(r.title)+'">'+esc(r.title)+'</a>':
+      '<button type="button" class="backlog-card" data-id="'+r.id+'" data-rank-target="'+r.id+'" title="'+esc(r.title)+'">'+esc(r.title)+'</button>').join('')+'</div></section>':'';
+  const empty='<p class="gempty"'+(visible.length?' hidden':'')+'>当前日期范围没有需求排期。</p>';
   if(readOnly){
     const monthLink=(offset,label)=>'<a class="outline" href="#demands/gantt/'+localDate(new Date(year,month-1+offset,1)).slice(0,7)+'">'+label+'</a>';
-    const backlog=noSchedule.length?'<details><summary>未排期需求 · '+noSchedule.length+'</summary>'+noSchedule.map(r=>'<p><a href="#demands/'+r.id+'">'+esc(r.title)+'</a></p>').join('')+'</details>':'';
     return '<div class="gtools"><div class="gmonths">'+monthLink(-1,'上个月')+'<strong>'+monthKey+'</strong>'+monthLink(1,'下个月')+'<a class="outline" href="#demands/gantt">本月</a></div></div>'+
-      calendarKey+'<section class="gscroll member-gscroll">'+gridOpen+'<div class="grow ghead"><b>需求名称</b><div class="gticks">'+ticks+
-      '</div></div>'+visible.map(row).join('')+'</div></section>'+(!visible.length?'<p class="gempty">本月没有需求排期。</p>':'')+backlog;
+      calendarKey+'<section class="gscroll member-gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><div class="gticks">'+ticks+
+      '</div></div>'+visible.map(row).join('')+'</div></section>'+empty+backlog;
   }
   const legend=Object.entries(ganttStages).map(([kind,stage])=>'<button type="button" class="glegend-source" data-legend-node="'+kind+'" style="'+ganttColors(kind)+'" title="拖到需求行的日期，或点击选择需求">'+stage.label+'</button>').join('');
-  const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="显示月份" value="'+monthKey+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
-  const backlog = noSchedule.length ? '<details class="unscheduled"'+(ganttBacklogOpen?' open':'')+'><summary><span>未排期需求 <small>'+noSchedule.length+' 条</small></span><span class="backlog-action"><span class="when-closed">展开</span><span class="when-open">收起</span>'+icon('right')+'</span></summary><div>'+
-    noSchedule.map(r=>'<button type="button" class="backlog-card" data-id="'+r.id+'" data-rank-target="'+r.id+'" title="'+esc(r.title)+'">'+esc(r.title)+'</button>').join('')+'</div></details>' : '';
+  const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="定位月份" value="'+monthKey+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
-  return heading+calendarKey+backlog+'<p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'按绝对优先级排列。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。排期不会自动更改当前状态。拖色条中间平移，拖两端调整周期。点击色条或单日节点可查看并删除这段排期。</p>'+
-    '<section class="gscroll">'+gridOpen+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+dropLane+visible.map(row).join('')+'</div></section>'+
-    (!visible.length?'<p class="gempty">本月没有需求排期。</p>':'')+
-    '<div class="gsummary">本月 '+visible.length+' 条 · 其他月份 '+(scheduled.length-visible.length)+' 条 · 未排期 '+noSchedule.length+' 条</div>';
+  return heading+calendarKey+'<p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'左右滑动查看相邻月份。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。排期不会自动更改当前状态。拖色条中间平移，拖两端调整周期。点击色条或单日节点可查看并删除这段排期。</p>'+
+    '<section class="gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+visible.map(row).join('')+dropLane+'</div></section>'+
+    empty+backlog;
+}
+
+// Keep the selected month in view with adjacent dates ready for scrolling and dragging.
+function mountGantt(root,changeMonth){
+  const scroll=root.querySelector?.('.gscroll');
+  const grid=scroll?.querySelector?.('.gantt');
+  if(!grid?.dataset?.month)return;
+  const ticks=[...grid.querySelectorAll('.gticks > [data-date]')];
+  const focus=grid.dataset.month,first=ticks[0].dataset.date;
+  const cell=()=>grid.querySelector('.gticks').getBoundingClientRect().width/ticks.length;
+  const rows=[...grid.querySelectorAll('[data-periods]')].map(el=>[el,el.dataset.periods.split(' ').map(p=>p.split('/'))]);
+  const empty=root.querySelector('.gempty');
+  function visibleRows(){
+    const unit=cell();
+    if(!unit)return;
+    const left=Math.min(ticks.length-1,Math.max(0,Math.floor(scroll.scrollLeft/unit+0.02)));
+    const track=grid.querySelector('.gticks').getBoundingClientRect();
+    const right=Math.min(ticks.length-1,Math.ceil((scroll.getBoundingClientRect().right-track.left)/unit-0.02)-1);
+    const from=ticks[left].dataset.date,to=ticks[Math.max(left,right)].dataset.date;
+    let count=0;
+    for(const [el,ranges] of rows){
+      el.hidden=!ranges.some(([a,b])=>a<=to&&b>=from);
+      if(!el.hidden)count++;
+    }
+    if(empty)empty.hidden=count>0;
+  }
+  function initialPosition(){
+    scroll.scrollLeft=(ganttColumn(first,focus+'-01')-1)*cell();
+    visibleRows();
+  }
+  if(cell())initialPosition();
+  else requestAnimationFrame(()=>{if(scroll.isConnected)initialPosition();});
+  let timer;
+  scroll.addEventListener('scroll',()=>{
+    clearTimeout(timer);
+    if(typeof gesture!=='undefined'&&gesture?.active)return;
+    visibleRows();
+    timer=setTimeout(()=>{
+      if(!scroll.isConnected||!scroll.clientWidth||(typeof gesture!=='undefined'&&gesture))return;
+      const unit=cell();if(!unit)return;
+      const offset=scroll.scrollLeft/unit;
+      const remaining=scroll.scrollWidth-scroll.clientWidth-scroll.scrollLeft;
+      const target=offset<2?ticks[0]:remaining<2*unit?ticks.at(-1):null;
+      if(!target)return;
+      const focused=document.activeElement===scroll;
+      const next=changeMonth(target.dataset.date.slice(0,7));
+      const nextTicks=next?.querySelectorAll('.gticks > [data-date]');
+      if(nextTicks?.length){
+        if(focused)next.focus({preventScroll:true});
+        const nextUnit=next.querySelector('.gticks').getBoundingClientRect().width/nextTicks.length;
+        next.scrollLeft=(ganttColumn(nextTicks[0].dataset.date,first)-1+offset)*nextUnit;
+      }
+    },160);
+  },{passive:true});
 }

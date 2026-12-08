@@ -64,7 +64,7 @@ function startPreview(g) {
     g.ticks = [...g.scroll.querySelectorAll('.gticks > span')];
     if(g.legend){
       g.candidates=new Map(filtered().filter(row=>!row.archived).map(row=>[row.id,row]));
-      const shown=new Set([...g.scroll.querySelectorAll('.gtask')].map(el=>Number(el.dataset.rankTarget)));
+      const shown=new Set([...g.scroll.querySelectorAll('.gtask:not([hidden])')].map(el=>Number(el.dataset.rankTarget)));
       // Give unscheduled and off-month demands a dated drop target while the palette is held.
       g.extra=document.createElement('div');
       g.extra.innerHTML=[...g.candidates.values()].filter(row=>!shown.has(row.id)&&!hasGanttStage(row,g.legend)).sort((a,b)=>a.rank-b.rank)
@@ -77,7 +77,8 @@ function startPreview(g) {
   } else if (!g.board && !g.reorder) {
     g.grid = g.source.closest('.gtrack');
     g.originalColumn = g.source.style.gridColumn;
-    g.monthDays = new Date(Number(g.month.slice(0,4)), Number(g.month.slice(5)), 0).getDate();
+    const ticks=g.scroll.querySelectorAll('.gticks > [data-date]');
+    g.days=ticks.length;g.first=ticks[0].dataset.date;
   }
   g.frame = requestAnimationFrame(autoScroll);
 }
@@ -110,15 +111,15 @@ function previewTimeline(g) {
   const bounds = g.scroll.getBoundingClientRect();
   const grid = g.grid.getBoundingClientRect();
   const offset = g.x - g.startX + g.scroll.scrollLeft - g.initialScroll;
-  const days = Math.round(offset / (grid.width / g.monthDays));
+  const days = Math.round(offset / (grid.width / g.days));
   g.patch = shiftTimeline(g.row, g.track, g.edge, days);
   const updated = {...g.row, ...g.patch};
   g.error = timelineIssue(g.row,g.patch);
-  g.inside = g.x >= bounds.left && g.x <= bounds.right && g.y >= bounds.top && g.y <= bounds.bottom;
+  g.inside = g.x >= grid.left+g.scroll.scrollLeft && g.x <= bounds.right && g.y >= bounds.top && g.y <= bounds.bottom;
   const [firstKey, lastKey] = timelineFields[g.track];
   const start = updated[firstKey] || updated[lastKey];
   const end = updated[lastKey] || start;
-  const clip = value => value.slice(0,7)<g.month ? 1 : value.slice(0,7)>g.month ? g.monthDays : Number(value.slice(-2));
+  const clip = value => Math.max(1,Math.min(g.days,ganttColumn(g.first,value)));
   g.source.style.gridColumn = clip(start) + ' / ' + (clip(end)+1);
   g.source.classList.toggle('drag-invalid', !!g.error || !g.inside);
   if (!g.inside) return '移回时间轴以放置';
@@ -180,7 +181,7 @@ function previewBacklog(g) {
   const bounds = axis.getBoundingClientRect();
   const index = Math.floor((g.x-bounds.left)*ticks.length/bounds.width);
   if (!ticks[index]) return '拖到日期上以放置';
-  g.date = g.month+'-'+String(index+1).padStart(2,'0');
+  g.date = ticks[index].dataset.date;
   g.selectedTick = ticks[index];
   g.selectedTick.classList.add('drop-day');
   g.lane.style.setProperty('--drop-index', index);
@@ -212,7 +213,9 @@ function autoScroll() {
   const rect = g.scroll.getBoundingClientRect();
   if (g.y >= rect.top && g.y <= rect.bottom && g.x >= rect.left && g.x <= rect.right) {
     const margin = 36;
-    const edge = g.x < rect.left+margin ? g.x-rect.left-margin : Math.max(0,g.x-rect.right+margin);
+    const axis=g.scroll.querySelector('.gticks');
+    const left=axis?axis.getBoundingClientRect().left+g.scroll.scrollLeft:rect.left;
+    const edge = g.x < left+margin ? Math.max(-margin,g.x-left-margin) : Math.max(0,g.x-rect.right+margin);
     if (edge) {
       const old = g.scroll.scrollLeft;
       g.scroll.scrollLeft += Math.sign(edge)*Math.ceil(Math.abs(edge)/3);
@@ -365,7 +368,6 @@ function showGanttRemoval(id,kind){
     if(!await save(rows.map(item=>item.id===id?updated:item))){button.disabled=false;return;}
     if(company!==companyId||view.nav!=='需求空间'||view.layout!=='gantt')return;
     const selected=button.isConnected&&dialog.open;
-    if(last)ganttBacklogOpen=true;
     if(selected)dialog.close();
     render();
     const scroll=document.querySelector('.gscroll');

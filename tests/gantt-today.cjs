@@ -23,10 +23,10 @@ for (const [instant, date, kind, weekday, marker, label] of [
   assert.ok(tick[0].includes('<small>' + marker + '</small>'));
   assert.ok(html.includes('今天 ' + date.slice(5).replace('-', '/') + ' 周' + weekday + ' · ' + label));
   assert.ok(tick[0].includes('<b class="gdate-current">'+Number(date.slice(-2))+'</b>'));
-  assert.ok(html.includes('data-has-today style="--today-index:'+(Number(date.slice(-2))-1)+';'));
+  assert.ok(html.includes('data-has-today style="--today-index:'+(new Date(Date.UTC(Number(date.slice(0,4)),Number(date.slice(5,7))-1,0)).getUTCDate()+Number(date.slice(-2))-1)+';'));
   const other=vm.runInNewContext(source+"\nganttView([],{monthKey:'2027-02'})",{Date:Clock,document:{addEventListener(){}},esc:String,icon:()=>''});
   assert.doesNotMatch(other,/data-has-today|aria-current="date"|gdate-current/);
-  if (date === '2026-11-20') assert.ok(html.includes('本月 21 个工作日'));
+  if (date === '2026-11-20') assert.ok(html.includes('11 月 21 个工作日'));
 }
 // Keep the date cell's holiday or makeup-day background visible around the numeral.
 for (const rule of read('style.css').matchAll(/[^{}]*\.gtoday\s*\{([^{}]*)\}/g)){
@@ -42,14 +42,13 @@ context.records=[
 ];
 const render=()=>vm.runInContext("ganttMonth='2026-11';ganttView(records)",context);
 let html=render();
-assert.match(html,/class="unscheduled"><summary>/);
-assert.match(html,/data-track="dev"[^>]+grid-row:1;grid-column:3 \/ 9/);
-assert.match(html,/data-track="exp"[^>]+grid-row:2;grid-column:7 \/ 16/);
-assert.match(html,/data-track="end"[^>]+grid-row:1;grid-column:15 \/ 16/);
+assert.ok(html.indexOf('class="unscheduled"')>html.indexOf('class="gscroll"'));
+assert.doesNotMatch(html,/<details class="unscheduled"/);
+assert.match(html,/data-track="dev"[^>]+grid-row:1;grid-column:34 \/ 40/);
+assert.match(html,/data-track="exp"[^>]+grid-row:2;grid-column:38 \/ 47/);
+assert.match(html,/data-track="end"[^>]+grid-row:1;grid-column:46 \/ 47/);
 assert.match(html,/class="backlog-card" data-id="2"/);
-vm.runInContext("ganttBacklogOpen=true",context);
-assert.match(render(),/class="unscheduled" open>/);
-console.log('PASS overlapping phases, reuse of released lanes, backlog disclosure and drag selectors');
+console.log('PASS overlapping phases, reuse of released lanes and expanded backlog after the timeline');
 
 const slot = (id,rank,start,end=start) => ({
   id,rank,title:'需求 '+id,planStart:start,planEnd:end,updated:'2026-11-01'
@@ -70,7 +69,7 @@ context.records=[
 html=render();
 assert.match(html,/data-create-node="exp" data-owner="1"/);
 assert.doesNotMatch(html,/data-create-node="end" data-owner="1"/);
-const backlog = html.match(/<details class="unscheduled"[^>]*>[\s\S]*?<\/details>/)[0];
+const backlog = html.match(/<section class="unscheduled"[^>]*>[\s\S]*?<\/section>/)[0];
 assert.match(backlog,/<button type="button" class="backlog-card" data-id="2" data-rank-target="2" title="无研发排期">无研发排期<\/button>/);
 assert.doesNotMatch(backlog,/data-create-node|data-person-field|data-rank-row|backlog-grip|gnode-tools/);
 assert.doesNotMatch(html,/data-rank-row="3"|data-create-node="(?:exp|end)" data-owner="3"/);
@@ -110,3 +109,20 @@ assert.match(context.timelineIssue(demo,{expStart:'2026-12-06'}),/回收/);
 assert.match(context.timelineIssue(demo,{expEnd:'2026-11-28'}),/结束日期/);
 assert.equal(context.timelineIssue({...demo,expEnd:'2026-11-27'},{planStart:'2026-11-25'}),'');
 console.log('PASS dragging partial date ranges across months and validating the affected stage');
+
+for(const [month,start,end] of [['2026-12','2026-12-30','2027-01-04'],['2024-02','2024-02-29','2024-03-02']]){
+  context.records=[{id:1,title:'跨月',planStart:start,planEnd:end},{id:2,title:'未排期'}];
+  for(const readOnly of [false,true]){
+    const view=vm.runInContext('ganttView(records,'+JSON.stringify({readOnly,monthKey:month})+')',context);
+    const ticks=[...view.matchAll(/class="gday [^"]*"[^>]*?data-date="([^"]+)"/g)].map(m=>m[1]);
+    assert.equal(new Set(ticks).size,ticks.length);
+    for(let i=1;i<ticks.length;i++)assert.equal(Date.parse(ticks[i])-Date.parse(ticks[i-1]),86400000);
+    const first=ticks.indexOf(start)+1,last=ticks.indexOf(end)+1;
+    assert.ok(first>0&&last>first);
+    assert.ok(view.includes('grid-column:'+first+' / '+(last+1)+';'));
+    assert.ok(view.indexOf('class="unscheduled"')>view.indexOf('class="gbar '));
+    assert.doesNotMatch(view,/<summary>/);
+    if(readOnly)assert.doesNotMatch(view,/data-edge|data-create-node|data-rank-target/);
+  }
+}
+console.log('PASS year boundary, leap day, single continuous bars and read-only backlog');

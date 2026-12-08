@@ -199,6 +199,13 @@ function renderMemberWorkspace(state,notice=''){
   document.getElementById('app').hidden=true;
   document.getElementById('db-loading').hidden=true;
   host.hidden=false;
+  if(access.assignedProgress&&host.querySelector('.gscroll')?.querySelector?.('.gantt')){
+    mountGantt(host,month=>{
+      history.replaceState(null,'','#demands/gantt/'+month);
+      renderMemberWorkspace(state);
+      return host.querySelector('.gscroll');
+    });
+  }
   if(revenue&&access.activity?.usage&&host.dataset.revenueCompany!==access.companyId){
     host.dataset.revenueCompany=access.companyId;
     void recordUsage('revenue.view');

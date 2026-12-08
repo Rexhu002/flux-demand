@@ -1,7 +1,7 @@
 {
-  "dataMigration": "0019 自动登记独立请求租约，并修复旧版已重新启用却卡住的任务。",
-  "dataModel": "保留原实验配置版本、缓存和历史结果。",
-  "contracts": "沿用实验数据源 v1 只读协议。",
-  "environment": "沿用原数据源与服务端配置。",
+  "dataMigration": "本次甘特图更新无需迁移数据。",
+  "dataModel": "沿用需求现有排期日期与优先级。",
+  "contracts": "甘特图默认按月定位，可横向滚动与跨月拖拽。未排期需求常驻底部。",
+  "environment": "沿用现有部署配置。",
   "breakingChanges": []
 }

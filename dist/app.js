@@ -303,7 +303,7 @@ if(!data.length&&scope().length){
   $('#results').innerHTML='<div class="empty"><p>没有符合当前筛选条件的需求</p><button class="outline" data-remove-filter="all">查看全部 '+scope().length+' 条</button></div>';
   $('#pager').innerHTML='';return;
 }
-if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);$('#pager').innerHTML='';return}
+if(view.layout==='gantt'){$('#results').innerHTML=ganttView(data);mountGantt($('#results'),month=>{ganttMonth=month;draw();return $('#results').querySelector('.gscroll');});$('#pager').innerHTML='';return}
 if(view.layout==='board'){
   $('#results').innerHTML='<p class="drag-help">拖动卡片可切换状态或调整列内顺序。</p><div class="board">'+states.map(state=>{
     const cards=boardCards(data,state);
@@ -569,7 +569,3 @@ window.addEventListener('hashchange',()=>{
   else if(next==='设置'&&workspaceState)renderCompanyPage();
   else if(next==='需求空间'||next==='实验数据')render();
 });
-
-document.addEventListener('toggle',event=>{
-  if(event.target.matches?.('details.unscheduled') && event.target.isConnected) ganttBacklogOpen=event.target.open;
-},true);

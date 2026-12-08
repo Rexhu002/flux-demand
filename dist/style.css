@@ -334,19 +334,13 @@ dialog.board-date-dialog{width:330px}.board-calendar-body{padding:12px 16px}.boa
 .gtask .gname small{margin-top:4px}
 .gtask .gtrack{padding:10px 0;row-gap:5px;grid-auto-rows:24px}
 .gtask .gbar:not(.gmilestone){margin-inline:2px;min-width:0}
-details.unscheduled{padding:0 16px;color:inherit}
-.unscheduled summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;font-weight:600;list-style:none}
-.unscheduled summary::-webkit-details-marker{display:none}
-.unscheduled summary small{margin-left:6px;color:var(--muted);font-weight:400}
-.backlog-action{display:inline-flex;align-items:center;gap:4px;font-weight:400;color:var(--muted)}
-.backlog-action svg{width:15px;height:15px}
-.unscheduled[open] .backlog-action svg{transform:rotate(90deg)}
-.unscheduled:not([open]) .when-open,.unscheduled[open] .when-closed{display:none}
-.unscheduled[open]>div{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;max-height:180px;margin:0 0 10px;padding:2px}
+.unscheduled h3{margin:0;font-size:14px;color:var(--ink);font-weight:600}
+.unscheduled h3 small{color:var(--muted);font-weight:400}
+.unscheduled>div{max-height:none;overflow:visible;gap:6px}
 .unscheduled .backlog-card{display:block;min-width:0;max-width:min(100%,28rem);min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:5px;background:white;font-size:14px;line-height:1.4;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .backlog-card.grank-before{box-shadow:inset 3px 0 #547447}.backlog-card.grank-after{box-shadow:inset -3px 0 #547447}
-.unscheduled summary:focus-visible,.backlog-card:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
-.unscheduled:not([open])~.gscroll .drop-lane{display:none}
+.backlog-card:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+
 
 .profile-body details summary{cursor:pointer;font-weight:600}
 .profile-body pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
@@ -480,3 +474,18 @@ external-experiment [role=status]:empty{display:none}
 .external-key{display:flex;gap:1rem;margin-top:8px;color:#687584;font-size:13px}
 .external-key span+span{color:#387b61}
 .external-days{max-height:240px;overflow:auto}
+
+.gscroll{container-type:inline-size}
+.gscroll .gantt{--gcols:calc(var(--gtitle) + var(--gowner) + var(--gengineers));--cell:max(20px,calc((100cqw - var(--gcols)) / var(--focus-days)));min-width:calc(var(--gcols) + var(--days) * var(--cell))}
+.member-gscroll .gantt{--gcols:var(--gtitle)}
+.gmonth-row::before{content:"";position:sticky;left:0;z-index:3;grid-row:1;grid-column:1/-2;background:#f4f6ef}
+.gmonth-band{grid-row:1;grid-column:-2/-1;display:grid;grid-template-columns:repeat(var(--days),minmax(0,1fr));background:#f4f6ef}
+.gmonth-band>span{border-inline-start:1px solid var(--line);padding:3px 0}
+.gmonth-band b{position:sticky;left:var(--gcols);padding:0 6px;white-space:nowrap;font-size:12px}
+.gscroll .gtask[hidden]{display:none}
+.gscroll .gperson,.gscroll .ghead>b.gperson-head{position:sticky;z-index:2;left:var(--gtitle);background:var(--surface,white)}
+.gscroll .gperson+.gperson,.gscroll .ghead>.gperson-head+.gperson-head{left:calc(var(--gtitle) + var(--gowner))}
+.gscroll .ghead>b.gperson-head{background:#f4f6ef}
+.gscroll .gtask-label,.gscroll .ghead>b:first-child,.gscroll .gname[href],.gscroll .drop-lane>b{z-index:3}
+.unscheduled a.backlog-card{cursor:pointer;text-decoration:none;color:inherit}
+@media(max-width:700px){.gscroll .gantt{--gtitle:100px;--gowner:52px;--gengineers:68px}.gscroll .gperson{padding-inline:4px}}
