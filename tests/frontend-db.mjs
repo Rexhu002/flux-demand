@@ -91,6 +91,10 @@ await vm.runInContext(`(async()=>{
   const demos=exampleExperiments([]);
   assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
   const demand=demos[0], currentControls=segmentControls(demand,activeSegment(demand));
+  assert.equal(poolColumns[poolColumns.findIndex(c=>c.field==='engineers')+1].field,'prdUrl');
+  const withPrd=poolTable([{...demand,prdUrl:'https://example.test/spec'}]);
+  assert.ok(withPrd.includes('data-pool-field="prdUrl"><a class="pool-prd-link" href="https://example.test/spec"'));
+  assert.ok(poolTable([{...demand,prdUrl:'javascript:void(0)'}]).includes('data-pool-field="prdUrl">—</td>'));
   assert.equal(poolColumns.at(-2).field,"experiment");assert.equal(poolColumns.at(-1).field,"actions");
   assert.ok(poolTable([demand]).includes('data-edit-demand="'+demand.id+'">编辑</button>'));
   for(const entry of [poolTable([demand]),experimentGlanceCard(demand,[])]){

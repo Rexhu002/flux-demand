@@ -7,6 +7,7 @@ const poolColumns = [
   {field:'state', label:'状态', min:80},
   {field:'owner', label:'负责人', min:86},
   {field:'engineers', label:'研发', min:96},
+  {field:'prdUrl', label:'需求文档', min:88},
   {field:'placements', label:'流量版位', min:100},
   {field:'updated', label:'更新时间', min:92},
   {field:'experiment', label:'实验数据', min:116},

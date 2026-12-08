@@ -468,6 +468,8 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
   .pool-compact td[data-pool-field="placements"] {grid-area:2/1}
   .pool-compact td[data-pool-field="owner"] {grid-area:2/2}
   .pool-compact td[data-pool-field="engineers"] {grid-area:3/1/4/4}
+  .pool-compact tr:has(.pool-prd-link) td[data-pool-field="engineers"] {grid-column:1/3}
+  #results .pool-compact td[data-pool-field="prdUrl"]:has(a) {display:block;grid-area:3/3;justify-self:end}
   .pool-compact td[data-pool-field="engineers"]::before {content:"研发 ";color:var(--muted)}
   .pool-compact td[data-pool-field="actions"] {grid-area:1/3/3/4}
   .pool-compact .requestname :is(.tile,.meta),.pool-compact .owner .avatar {display:none}

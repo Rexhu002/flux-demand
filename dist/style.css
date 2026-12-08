@@ -110,9 +110,9 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 
 /* Resolve the title against the viewport before adding the independent field widths. */
 .tablewrap .demand-table{
-  --width-title:max(12.5rem,100% - 58.5rem - var(--width-placements,130px) - var(--width-engineers,8rem));--width-experiment:13rem;--width-priority:6.25rem;--width-rank:6.5rem;
+  --width-title:max(12.5rem,100% - 65rem - var(--width-placements,130px) - var(--width-engineers,8rem));--width-experiment:13rem;--width-priority:6.25rem;--width-rank:6.5rem;
   --width-state:10.25rem;--width-owner:6.25rem;--width-updated:6.25rem;--width-actions:10rem;
-  width:calc(var(--width-title) + var(--width-experiment) + var(--width-priority) + var(--width-rank) + var(--width-state) + var(--width-owner) + var(--width-engineers,8rem) + var(--width-updated) + var(--width-placements,130px) + var(--width-actions));
+  width:calc(var(--width-title) + var(--width-experiment) + var(--width-priority) + var(--width-rank) + var(--width-state) + var(--width-owner) + var(--width-engineers,8rem) + var(--width-prdUrl,6.5rem) + var(--width-updated) + var(--width-placements,130px) + var(--width-actions));
   min-width:0;table-layout:fixed
 }
 .demand-table .experiment-col{width:var(--width-experiment)}
@@ -124,6 +124,8 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .demand-table .rank-col{width:var(--width-rank)}
 .demand-table .state-col{width:var(--width-state)}
 .demand-table .owner-col{width:var(--width-owner)}.demand-table .engineers-col{width:var(--width-engineers,8rem)}
+.demand-table .prdUrl-col{width:var(--width-prdUrl,6.5rem)}
+.pool-prd-link{color:inherit;text-underline-offset:3px;white-space:nowrap}
 .demand-table .updated-col{width:var(--width-updated)}
 .demand-table .actions-col{width:var(--width-actions)}
 .pool-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
