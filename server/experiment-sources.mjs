@@ -114,16 +114,23 @@ async function readExperimentJson(response){
 const expLive='NOT EXISTS(SELECT 1 FROM experiment_seed seed WHERE seed.company=experiment_runs.company AND seed.demand=experiment_runs.demand) AND EXISTS(SELECT 1 FROM experiment_sources s WHERE s.company=experiment_runs.company AND s.source=experiment_runs.source) AND NOT EXISTS(SELECT 1 FROM demand_visibility v WHERE v.company_id=experiment_runs.company AND v.demand_id=CAST(experiment_runs.demand AS INTEGER) AND v.is_private=1)';
 async function runExperiment(db,env,job,now,fetcher){
   const {version,company}=job,requestId=crypto.randomUUID(),spec=JSON.parse(job.config);
-  const last=expMin(spec.end,job.closed&&expShift(job.closed,-1),expYesterday(now));
+  const configuredEnd=expMin(spec.end,job.closed&&expShift(job.closed,-1));
+  const last=expMin(configuredEnd,expYesterday(now));
+  const windowEnded=last===configuredEnd;
   const start=job.cursor||spec.first;
   if(start>last){
-    const configuredEnd=expMin(spec.end,job.closed&&expShift(job.closed,-1));
-    const nextCheck=configuredEnd&&configuredEnd<=last?Number.MAX_SAFE_INTEGER:now+expRetry;
-    await db.batch([db.prepare('UPDATE experiment_runs SET due=? WHERE version=? AND due=? AND lease<=?').bind(nextCheck,version,job.due,now)]);return;
+    const nextCheck=windowEnded?Number.MAX_SAFE_INTEGER:now+expRetry;
+    await db.batch([db.prepare(`UPDATE experiment_runs SET due=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND lease<=? AND ${expLive}`).bind(nextCheck,version,job.due,job.cursor,job.closed,now)]);return;
   }
   const end=expMin(expShift(start,30),last);
-  const [claim]=await db.batch([db.prepare(`UPDATE experiment_runs SET request=?,lease=?,last_attempt=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND lease<=? AND ${expLive}
-    AND (SELECT count(*) FROM experiment_runs WHERE lease>?)<2`).bind(requestId,now+30000,now,version,job.due,job.cursor,job.closed,now,now)]);
+  // Claim both the configuration and a global HTTP slot in one transaction.
+  const leaseUntil=now+30000;
+  const [,claim]=await db.batch([
+    db.prepare('DELETE FROM experiment_request_leases WHERE expires<=?').bind(now),
+    db.prepare(`UPDATE experiment_runs SET request=?,lease=?,last_attempt=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND lease<=? AND ${expLive}
+      AND (SELECT count(*) FROM experiment_request_leases)<2`).bind(requestId,leaseUntil,now,version,job.due,job.cursor,job.closed,now),
+    db.prepare('INSERT INTO experiment_request_leases(request,expires) SELECT request,lease FROM experiment_runs WHERE version=? AND request=?').bind(version,requestId)
+  ]);
   if(!claim.meta.changes)return;
   const owned='version=? AND request=? AND '+expLive;
   try{
@@ -140,9 +147,12 @@ async function runExperiment(db,env,job,now,fetcher){
       db.prepare(`INSERT INTO experiment_days(version,day,payload) SELECT ?,json_extract(value,'$.date'),value FROM json_each(?)
         WHERE EXISTS(SELECT 1 FROM experiment_runs WHERE ${owned}) ON CONFLICT(version,day) DO UPDATE SET payload=excluded.payload`)
         .bind(version,JSON.stringify(result.days),version,requestId),
-      db.prepare(`UPDATE experiment_runs SET lease=0,request=NULL,failures=0,error=NULL,success=?,aggregation=?,watermark=?,
-        cursor=COALESCE(?,(SELECT min(day) FROM experiment_days WHERE version=? AND day>=? AND day<=? AND json_extract(payload,'$.status')='pending'),?),due=? WHERE ${owned}`)
-        .bind(at,result.aggregation,result.dataThrough,more?expShift(end,1):null,version,spec.first,last,expShift(end,1),more?at+1000:at+expRetry,version,requestId)
+      db.prepare(`WITH next_page(day) AS (
+        SELECT COALESCE(?,(SELECT min(day) FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND json_extract(payload,'$.status')='pending'),?)
+      ) UPDATE experiment_runs SET lease=0,request=NULL,failures=0,error=NULL,success=?,aggregation=?,watermark=?,
+        (cursor,due)=(SELECT day,CASE WHEN ? AND day>? THEN ? ELSE ? END FROM next_page) WHERE ${owned}`)
+        .bind(more?expShift(end,1):null,version,spec.first,last,expShift(end,1),at,result.aggregation,result.dataThrough,
+          Number(windowEnded),last,Number.MAX_SAFE_INTEGER,more?at+1000:at+expRetry,version,requestId)
     ]);
   }catch(e){
     const code=['INVALID_RESPONSE','INVALID_QUERY','ACCESS_DENIED','RATE_LIMITED','SOURCE_UNAVAILABLE'].includes(e.message)?e.message:
@@ -150,6 +160,8 @@ async function runExperiment(db,env,job,now,fetcher){
     const failures=['ACCESS_DENIED','INVALID_QUERY'].includes(code)?3:job.failures+1;
     await db.batch([db.prepare(`UPDATE experiment_runs SET request=NULL,lease=0,failures=?,error=?,due=? WHERE ${owned}`)
       .bind(failures,code,Date.now()+expCooldown*2**Math.min(failures-1,1),version,requestId)]);
+  }finally{
+    await db.batch([db.prepare('DELETE FROM experiment_request_leases WHERE request=?').bind(requestId)]);
   }
 }
 
@@ -177,7 +189,9 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
       const table=company==='default'?'workspace_records':'company_records',scope=company==='default'?'':' AND company_id=?';
       const args=company==='default'?[]:[company],changed='COALESCE((SELECT source FROM experiment_sources WHERE company=?),\'\')<>?';
       const params=[company,body.source||''];
-      const stmts=[db.prepare(`UPDATE experiment_runs SET request=NULL,lease=0,due=0 WHERE company=? AND ${changed}`).bind(company,...params)];
+      const reset=body.source?'request=NULL,lease=0,failures=0,error=NULL,due=CASE WHEN due=? THEN due ELSE 0 END':'request=NULL,lease=0';
+      const stmts=[db.prepare(`UPDATE experiment_runs SET ${reset} WHERE company=? AND ${changed}`)
+        .bind(...(body.source?[Number.MAX_SAFE_INTEGER]:[]),company,...params)];
       if(body.source)stmts.push(db.prepare(`INSERT OR IGNORE INTO experiment_seed SELECT ?,record_id FROM ${table} WHERE collection='demands'${scope} AND ${changed}`).bind(company,...args,...params),
         db.prepare('INSERT INTO experiment_sources VALUES(?,?) ON CONFLICT(company) DO UPDATE SET source=excluded.source').bind(company,body.source));
       else stmts.push(db.prepare('DELETE FROM experiment_seed WHERE company=?').bind(company),db.prepare('DELETE FROM experiment_sources WHERE company=?').bind(company));
@@ -216,5 +230,5 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   const saved=new Map(results.map(r=>{const d=JSON.parse(r.payload);return [d.date,d];})),days=[];
   for(let date=start;date<=end;date=expShift(date,1))days.push(saved.get(date)||{date,status:'pending'});
   return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement:spec.placement,state:last<spec.first?'pending':run.request||run.due===0?'loading':run.error?'failed':!run.success?'loading':'ready',
-    error:run.error,lastAttempt:run.last_attempt,lastSuccess:run.success,dataThrough:run.watermark,aggregation:run.aggregation,days,older:start>spec.first?start:null,canRefresh:!!manager&&last>=spec.first});
+    error:run.error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess:run.success,dataThrough:run.watermark,aggregation:run.aggregation,days,older:start>spec.first?start:null,canRefresh:!!manager&&last>=spec.first});
 }

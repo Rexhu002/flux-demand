@@ -1,7 +1,7 @@
 {
-  "dataMigration": "0018 自动新增实验数据源选择、待处理需求、查询版本和外部分天结果表。",
-  "dataModel": "实验外部结果独立保存，历史分段可读，现有手填数据和结论沿用原口径。",
-  "contracts": "新增只读适配器 POST /v1/experiment-data/query v1。",
-  "environment": "可选 FLOWDESK_EXPERIMENT_SOURCES。自托管内置调度；Worker 部署需为无人访问时的补查配置定时触发。",
+  "dataMigration": "0019 自动登记独立请求租约，并修复旧版已重新启用却卡住的任务。",
+  "dataModel": "保留原实验配置版本、缓存和历史结果。",
+  "contracts": "沿用实验数据源 v1 只读协议。",
+  "environment": "沿用原数据源与服务端配置。",
   "breakingChanges": []
 }

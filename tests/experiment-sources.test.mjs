@@ -18,6 +18,7 @@ function fixture(t,url='http://127.0.0.1:8091/v1/experiment-data/query'){
   const dir=mkdtempSync(join(tmpdir(),'flowdesk-experiment-')),dbfile=join(dir,'db');
   const host={db:openDatabase(dbfile),env:{FLOWDESK_EXPERIMENT_SOURCES:JSON.stringify({default:[{id:'test',label:'模拟数仓',url,token:'fixture-secret'}]})}};
   t.after(()=>{host.db.close();rmSync(dir,{recursive:true,force:true});});
+  host.openWorker=()=>openDatabase(dbfile);
   host.restart=()=>{host.db.close();host.db=openDatabase(dbfile);};
   host.api=(path,body,actor=manager)=>workbenchApi(new Request('http://flowdesk.test'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{}),host.db,host.env,'',actor);
   host.json=async(path,body)=>{const r=await host.api(path,body);const j=await r.json();assert.ok(r.ok,JSON.stringify(j));return j;};
@@ -126,4 +127,88 @@ test('expired lease resumes once; a disabled or private in-flight query cannot p
   release.resolve();await stale;assert.deepEqual(await h.json(detail),{enabled:false});
   await h.enable();await h.tick(()=>assert.fail('private experiment queried'));assert.equal((await h.api(detail)).status,404);
   assert.equal(h.db.prepare('SELECT count(*) n FROM experiment_days').all().results[0].n,0);
+});
+
+test('re-enabling a paused source resumes automatically and keeps the last successful result',async t=>{
+  const h=fixture(t);await h.enable();await h.save(demand);
+  await h.tick(simulated('2020-11-21'));
+  const cached=await h.json(detail);
+  const job=()=>h.db.prepare('SELECT * FROM experiment_runs').all().results[0];
+  let calls=0;
+  const fail=()=>{calls++;return new Response('',{status:503});};
+  for(let i=0;i<3;i++)await h.tick(fail,job().due);
+  assert.equal(job().failures,3);assert.equal((await h.json(detail)).paused,true);
+  await h.enable();await h.tick(fail,job().due);assert.equal(calls,3);
+  await h.json(settings,{source:null});await h.enable();h.restart();
+  let seen;
+  await h.tick(async(url,init)=>{
+    seen=await h.json(detail);
+    return Response.json(mockExperimentResult(JSON.parse(init.body),'2020-11-22'));
+  });
+  assert.equal(seen?.state,'loading');
+  assert.equal(seen.error,null);assert.equal(seen.configVersion,cached.configVersion);
+  assert.deepEqual(seen.days,cached.days);assert.equal(seen.lastSuccess,cached.lastSuccess);
+  const recovered=await h.json(detail);assert.equal(recovered.state,'ready');assert.equal(recovered.days.at(-1).status,'ready');
+});
+
+test('overlapping workers count superseded HTTP requests until each actually finishes',async t=>{
+  const h=fixture(t);await h.enable();await h.save(demand);await h.save({...demand,id:2});
+  const both=Promise.withResolvers(),release=Promise.withResolvers();
+  let active=0,peak=0,started=0;
+  async function adapter(url,init){
+    const q=JSON.parse(init.body);started++;peak=Math.max(peak,++active);
+    if(started===2)both.resolve();
+    try{if(q.treatmentSids.includes('t1'))await release.promise;return Response.json(mockExperimentResult(q));}
+    finally{active--;}
+  }
+  const peer=h.openWorker();t.after(()=>peer.close());
+  const peerTick=()=>tickExperimentSources(peer,h.env,adapter);
+  const original=h.tick(adapter);
+  try{
+    await both.promise;
+    await h.save({...demand,experimentArms:arms('replacement')});
+    await peerTick();
+    assert.equal(started,2);assert.equal(peak,2);
+  }finally{release.resolve();await original;}
+  assert.equal((await h.json(detail)).lastSuccess,null);
+  await Promise.all([h.tick(adapter),peerTick()]);
+  assert.equal(started,3);assert.equal((await h.json(detail)).state,'ready');
+});
+
+test('final page retires bounded windows immediately, including no_data; earlier pending dates stay scheduled',async t=>{
+  const h=fixture(t);await h.enable();
+  const job=id=>h.db.prepare('SELECT cursor,due FROM experiment_runs WHERE demand=?').bind(String(id)).all().results[0];
+  const start='2020-09-30',end='2020-11-02',ready=simulated(end);
+  await h.save({...demand,sidStart:start,expStart:start,expEnd:end});
+  await h.tick(ready);assert.equal(job(1).cursor,'2020-11-01');
+  await h.tick(ready,job(1).due);assert.equal(job(1).due,Number.MAX_SAFE_INTEGER);
+  await h.save({...demand,id:2,sidStart:start,expStart:start,expEnd:end});
+  await h.tick(simulated('2020-10-30'));await h.tick(ready,job(2).due);
+  assert.equal(job(2).cursor,'2020-10-31');assert.ok(job(2).due<Number.MAX_SAFE_INTEGER);
+  await h.tick(ready,job(2).due);assert.equal(job(2).due,Number.MAX_SAFE_INTEGER);
+  await h.save({...demand,id:3,expEnd:''});
+  await h.tick(simulated('2020-11-21'),Date.parse('2020-11-21T16:00:00Z'));
+  assert.equal(job(3).cursor,'2020-11-22');assert.ok(job(3).due<Number.MAX_SAFE_INTEGER);
+});
+
+test('upgrade repairs an already stuck run, preserves its cache and honors inherited request leases',async t=>{
+  const h=fixture(t);await h.enable();await h.save(demand);await h.tick(simulated('2020-11-21'));
+  const before=await h.json(detail);
+  const now=Date.now(),expires=now+30000;
+  await h.save({...demand,id:2});await h.save({...demand,id:3});
+  // Recreate the 0018 scheduler state immediately before upgrading the database.
+  await h.db.batch([
+    h.db.prepare('DROP TABLE experiment_request_leases'),
+    h.db.prepare("DELETE FROM schema_migrations WHERE name='0019_experiment_request_leases.sql'"),
+    h.db.prepare("UPDATE experiment_runs SET due=0,failures=3,error='SOURCE_UNAVAILABLE' WHERE demand='1'"),
+    h.db.prepare("UPDATE experiment_runs SET request='old-'||demand,lease=? WHERE demand IN ('2','3')").bind(expires)
+  ]);
+  h.restart();
+  const after=await h.json(detail);assert.equal(after.error,null);assert.equal(after.configVersion,before.configVersion);assert.deepEqual(after.days,before.days);
+  await h.save({...demand,id:2,experimentArms:arms('changed')});
+  let calls=0;
+  const fetcher=simulated('2020-11-22',()=>calls++);
+  await h.tick(fetcher,now);assert.equal(calls,0);
+  await h.tick(fetcher,expires+1);assert.equal(calls,2);
+  assert.equal((await h.json(detail)).days.at(-1).status,'ready');
 });

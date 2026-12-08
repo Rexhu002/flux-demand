@@ -56,8 +56,9 @@ try{
   let before;
   try{
     await old.api('/api/team-access',{revision:0,operation:{type:'saveMember',id:'grant',roleId:legacy?'engineer':'system:member',subject:member.subject,displayName:'样例成员',expiresAt:null,demandIds:legacy?[1]:[],revenueScopes:[]}});
+    if(!legacy)await old.api('/api/team-access',{revision:1,operation:{type:'saveMember',id:'second-grant',roleId:'system:member',subject:'other-owner',displayName:'其他负责人',expiresAt:null,demandIds:[],revenueScopes:[]}});
     await old.api('/api/workspace',{revision:0,changes:[
-      {c:'demands',k:'1',v:demand},{c:'demands',k:'2',v:{...demand,id:2,title:'未分配项目',owner:admin.subject}},
+      {c:'demands',k:'1',v:demand},{c:'demands',k:'2',v:{...demand,id:2,title:'未分配项目',owner:legacy?admin.subject:'other-owner'}},
       ...(legacy?[
         {c:'demands',k:'3',v:{...demand,id:3,owner:'示例甲、示例乙',engineers:['示例丙']}},
         {c:'demands',k:'4',v:{...demand,id:4,owner:'',owners:[]}},

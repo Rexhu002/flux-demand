@@ -93,7 +93,7 @@ class ExternalExperiment extends HTMLElement{
       d.lastSuccess&&'最近成功 '+stamp(d.lastSuccess),d.configVersion&&'数据截止 '+(d.dataThrough||'未知')].filter(Boolean);
     this.innerHTML='<div class="exp-caption"><h3>外部实验数据</h3>'+(d.canRefresh?'<button type="button" class="outline" data-refresh>刷新数据</button>':'')+'</div>'+
       (meta.length?'<p class="exp-note">'+esc(meta.join(' · '))+'</p>':'')+
-      '<p role="status">'+esc([notice,state,errors[d.error],d.error&&d.lastAttempt&&stamp(d.lastAttempt)].filter(Boolean).join(' · '))+'</p>'+
+      '<p role="status">'+esc([notice,state,errors[d.error],d.paused&&'自动重试已暂停',d.error&&d.lastAttempt&&stamp(d.lastAttempt)].filter(Boolean).join(' · '))+'</p>'+
       (days.length?'<label>趋势指标 <select>'+Object.entries(externalMetrics).map(([v,label])=>'<option value="'+v+'" '+(v===metric?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
         externalTrend(days,metric)+'<div class="tablewrap external-days"><table><thead><tr><th>日期（北京时间）</th><th>对照组</th><th>实验组</th><th>产出状态</th></tr></thead><tbody>'+
         days.slice().reverse().map(day=>'<tr><td>'+esc(day.date)+'</td><td>'+esc(day.control?.[metric]??'—')+'</td><td>'+esc(day.treatment?.[metric]??'—')+'</td><td>'+({ready:'已产出',pending:'待产出',no_data:'已产出但无数据'})[day.status]+'</td></tr>').join('')+'</tbody></table></div>':'')+

@@ -170,6 +170,7 @@
 !drizzle/0017_demand_change_feed.sql
 !tests/upgrade-handoff.test.mjs
 !drizzle/0018_experiment_sources.sql
+!drizzle/0019_experiment_request_leases.sql
 !dist/external-experiment.js
 !server/experiment-sources.mjs
 !scripts/mock-experiment-source.mjs
