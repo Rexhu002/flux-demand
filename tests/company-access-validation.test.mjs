@@ -48,7 +48,11 @@ test('v1 local deployment applies company rules to the roster, multi-owner saves
   assert.equal((await restore({action:'part',index:0,changes:[change({...sample,id:3})]})).status,200);
   assert.equal((await restore({action:'commit'})).status,200);
   assert.equal((await restore({action:'commit'})).status,200);
-  assert.deepEqual((await readFile(log,'utf8')).trim().split('\n').map(s=>JSON.parse(s).demandIds),[[1],[3]]);
+  // afterSaveDemand runs after the HTTP response, including on a committed restore.
+  await t.waitFor(async()=>{
+    const events=(await readFile(log,'utf8')).trim().split('\n').map(line=>JSON.parse(line).demandIds);
+    assert.deepEqual(events,[[1],[3]]);
+  },{interval:20,timeout:3000});
   assert.equal((await state()).revision,2);
 });
 test('public contract grants no access; a delegated administrator can edit a title without changing historical assignments',async t=>{
