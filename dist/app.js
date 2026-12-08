@@ -316,7 +316,17 @@ $('#results').innerHTML=poolTable(data.slice((view.page-1)*per,view.page*per));
 if(!data.length){$('#pager').innerHTML='';return}
 $('#pager').innerHTML='<div class="pager"><span>显示 '+((view.page-1)*per+1)+'–'+Math.min(view.page*per,data.length)+' 条，共 '+data.length+' 条</span><div class="pages"><button data-page="'+(view.page-1)+'" '+(view.page===1?'disabled':'')+' aria-label="上一页">'+icon('left')+'</button>'+Array.from({length:pages},(_,i)=>Math.abs(i+1-view.page)<3?'<button data-page="'+(i+1)+'" class="'+(view.page===i+1?'current':'')+'">'+(i+1)+'</button>':'').join('')+'<button data-page="'+(view.page+1)+'" '+(view.page===pages?'disabled':'')+' aria-label="下一页">'+icon('right')+'</button></div></div>'}
 const dialog=$('#detail');let activeId=null,toastTimer;
-function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2500)}
+function toast(msg,action){
+  const notice=$('#toast');
+  notice.textContent=msg;notice.classList.add('show');clearTimeout(toastTimer);
+  if(action){
+    const button=document.createElement('button');
+    button.type='button';button.textContent=action.label;
+    button.onclick=async()=>{button.disabled=true;try{await action.run();}finally{button.disabled=false;}};
+    notice.append(button);
+  }
+  toastTimer=setTimeout(()=>notice.classList.remove('show'),action?10000:2500);
+}
 function openDialog(html){
   const fromDemand=dialog.open&&dialog.querySelector('.request-detail')&&/<form id="(?:reqform|experiment-settings|sid-form|feedback-form)"/.test(html);
   if(fromDemand)dialog.dataset.returnDemand=String(activeId);else delete dialog.dataset.returnDemand;
@@ -556,7 +566,7 @@ document.addEventListener('click',async e=>{
     view.nav=d.nav;document.body.classList.remove('navopen');render();
     if(entering&&d.nav==='经营监控')recordUsage('revenue.view');
     if(entering&&d.nav==='实验数据'&&selectedExperiment)recordUsage('experiment.view',selectedExperiment);
-  }else if('metric' in d){view.status=!d.metric?[]:view.status.includes(d.metric)?view.status.filter(s=>s!==d.metric):[...view.status,d.metric];view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id));if(d.track)showGanttRemoval(Number(d.id),d.track)}else if('close' in d){leaveWorkbenchDialog()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
+  }else if('metric' in d){view.status=!d.metric?[]:view.status.includes(d.metric)?view.status.filter(s=>s!==d.metric):[...view.status,d.metric];view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){details(Number(d.id));if(d.track)showGanttPeriod(Number(d.id),d.track)}else if('close' in d){leaveWorkbenchDialog()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
 $('#search').addEventListener('input',e=>{view.q=e.target.value;view.page=1;draw()});document.addEventListener('change',e=>{if(e.target.id==='gmonth'){if(/^\d{4}-\d{2}$/.test(e.target.value))ganttMonth=e.target.value;draw();return}});$('#today').textContent=new Date().toLocaleDateString('zh-CN',{timeZone:dailyTimezone,year:'numeric',month:'long',day:'numeric'});startWorkspace();
 
 

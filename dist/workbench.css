@@ -574,7 +574,15 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .gantt-selected{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .gantt-selected h3{margin:3px 0;font-size:15px}
 .gantt-selected small,.gantt-selected span{font-size:12px;color:#555e55}
-.gantt-selected button{color:#993d32}
+/* The separate control leaves the bar body and both resize handles draggable. */
+.gremove-slot{display:flex;align-items:flex-start;align-self:stretch;z-index:2;pointer-events:none}
+.gremove-period{position:sticky;left:var(--gcols);flex:0 0 20px;height:20px;min-width:0;padding:0;border:1px solid #c4b6ad;border-radius:50%;background:white;color:#864832;font:600 16px/18px system-ui;text-align:center;cursor:pointer;transform:translateY(-43%);opacity:0;pointer-events:none}
+.gmilestone+.gremove-slot{justify-content:center}
+.gmilestone+.gremove-slot .gremove-period{transform:translateY(-67%)}
+.gbar:not(.drag-source):is(:hover,:focus-visible)+.gremove-slot .gremove-period,.gremove-slot:is(:hover,:focus-within) .gremove-period{opacity:1;pointer-events:auto}
+.gremove-period:is(:hover,:focus-visible){color:#7e2e1f;border-color:currentColor;background:#fff5f1}
+@media(hover:none){.gremove-period{opacity:1;pointer-events:auto}}
+#toast button{margin-inline-start:12px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
 
 /* Keep configuration and measured results together above the supporting detail. */
 #detail .request-detail{gap:8px;padding:12px}

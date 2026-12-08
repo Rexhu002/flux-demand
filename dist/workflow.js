@@ -315,6 +315,15 @@ function ganttColors(kind){
   return '--phase-bg:'+bg+';--phase-ink:'+ink+';';
 }
 function hasGanttStage(row,kind){return ganttStages[kind].fields.some(key=>row[key]);}
+function ganttDeletionAllowed(row){
+  const access=typeof workspaceState==='undefined'?null:workspaceState?.access;
+  return !!row&&!row.archived&&!access?.restricted&&!access?.assignedProgress&&!access?.publicReadOnly;
+}
+function ganttPeriodKey(row,kind){
+  const values=ganttStages[kind].fields.map(field=>row[field]||'');
+  if(kind==='exp')values.push(row.sidStart||'',(row.segmentHistory||[]).length);
+  return JSON.stringify(values);
+}
 function demandPersonCell(row,field,editable=true){
   const engineers=field==='engineers';
   const label=engineers?'研发':'负责人';
@@ -360,7 +369,11 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
     const edge = side => '<span class="gedge '+side+'" data-edge="'+side+'" aria-hidden="true"></span>';
     const left = a && b && !milestone && a>=first ? edge('start') : '';
     const right = a && b && !milestone && b<=last ? edge('end') : '';
-    return '<button data-id="'+r.id+'" data-track="'+kind+'" class="gbar '+kind+(milestone?' gmilestone':'')+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="grid-row:'+lane+';grid-column:'+start+' / '+(end+1)+';'+ganttColors(kind)+'">'+left+(end-start>=2?label:'')+right+'</button>';
+    const position='grid-row:'+lane+';grid-column:'+start+' / '+(end+1)+';';
+    const button='<button data-id="'+r.id+'" data-track="'+kind+'" class="gbar '+kind+(milestone?' gmilestone':'')+'" title="'+esc(caption)+'" aria-label="'+esc(r.title+' '+caption)+'" style="'+position+ganttColors(kind)+'">'+left+(end-start>=2?label:'')+right+'</button>';
+    if(!ganttDeletionAllowed(r))return button;
+    return button+'<span class="gremove-slot" style="'+position+'"><button type="button" class="gremove-period" data-clear-period="'+kind+'" data-demand="'+r.id+
+      '" data-period-key="'+esc(ganttPeriodKey(r,kind))+'" aria-label="'+esc('删除「'+r.title+'」的'+caption+'排期')+'" title="删除这段排期">×</button></span>';
   }
   function nodeButtons(r){
     if(r.archived)return '';
@@ -415,7 +428,7 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const legend=Object.entries(ganttStages).map(([kind,stage])=>'<button type="button" class="glegend-source" data-legend-node="'+kind+'" style="'+ganttColors(kind)+'" title="拖到需求行的日期，或点击选择需求">'+stage.label+'</button>').join('');
   const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="定位月份" value="'+monthKey+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
-  return heading+calendarKey+'<p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'左右滑动查看相邻月份。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。排期不会自动更改当前状态。拖色条中间平移，拖两端调整周期。点击色条或单日节点可查看并删除这段排期。</p>'+
+  return heading+calendarKey+'<p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'左右滑动查看相邻月份。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。排期不会自动更改当前状态。拖色条中间平移，拖两端调整周期。点色条查看详情，悬停点 × 删除该段排期。</p>'+
     '<section class="gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+visible.map(row).join('')+dropLane+'</div></section>'+
     empty+backlog;
 }

@@ -337,45 +337,54 @@ document.addEventListener('click',event=>{
 window.addEventListener('blur',()=>finishDrag(false));
 window.addEventListener('storage',()=>finishDrag(false));
 
-function showGanttRemoval(id,kind){
+function showGanttPeriod(id,kind){
   const row=rows.find(item=>item.id===id);
-  const permitted=()=>!workspaceState?.access?.restricted&&!workspaceState?.access?.publicReadOnly;
   const body=dialog.querySelector('.request-detail');
-  if(!body||!row||row.archived||!permitted()||!Object.hasOwn(ganttStages,kind)||!hasGanttStage(row,kind))return;
+  if(!body||!row||!Object.hasOwn(ganttStages,kind)||!hasGanttStage(row,kind))return;
+  const {fields:[start,end],label}=ganttStages[kind];
+  body.insertAdjacentHTML('afterbegin','<section class="gantt-selected"><div><small>选中的排期</small><h3>'+esc(label)+'</h3><span>'+
+    esc(end?pairDates(row[start],row[end]):row[start])+'</span></div></section>');
+}
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest?.('button[data-clear-period]');
+  if(!button||button.disabled||!button.closest('#results .gtrack'))return;
+  const id=Number(button.dataset.demand),kind=button.dataset.clearPeriod,company=companyId;
+  const row=rows.find(item=>item.id===id);
+  if(!ganttDeletionAllowed(row)||!Object.hasOwn(ganttStages,kind)||!hasGanttStage(row,kind))return;
+  if(button.dataset.periodKey!==ganttPeriodKey(row,kind)){toast('排期已更新，请核对最新日期。');return;}
   const {fields,label}=ganttStages[kind];
+  const dates=Object.fromEntries(fields.map(field=>[field,row[field]||'']));
   const [start,end]=fields;
   const period=end?pairDates(row[start],row[end]):row[start];
-  const company=companyId;
-  body.insertAdjacentHTML('afterbegin','<section class="gantt-selected"><div><small>选中的排期</small><h3>'+esc(label)+'</h3><span>'+
-    esc(period)+'</span></div><button class="outline" type="button" data-remove-gantt>删除这段排期</button></section>');
-  const button=body.querySelector('[data-remove-gantt]');
-  button.onclick=async()=>{
-    if(button.disabled)return;
-    const current=rows.find(item=>item.id===id);
-    if(!permitted()||company!==companyId||!current||current.archived||fields.some(k=>current[k]!==row[k])||
-      (kind==='exp'&&(current.sidStart!==row.sidStart||runNumber(current)!==runNumber(row)))){
-      toast('需求已更新，请重新打开排期。');return;
-    }
-    const last=Object.keys(ganttStages).every(other=>other===kind||!hasGanttStage(current,other));
-    const prompt='删除「'+current.title+'」的「'+label+'」排期（'+period+'）？'+
-      (kind==='exp'?'自动观测将按其余有效日期取数；已采集的数据和历史实验段仍保留。':'')+
-      (last?'删除后，需求会回到未排期列表。':'');
-    if(!window.confirm(prompt))return;
-    button.disabled=true;
-    const now=new Date().toISOString(),scrollLeft=document.querySelector('.gscroll')?.scrollLeft||0;
-    const updated={...current,...Object.fromEntries(fields.map(key=>[key,''])),updated:now,
-      logs:[...(current.logs||[]),{at:now,text:'删除甘特图排期：'+label+'（'+period+'）'}]};
-    if(!await save(rows.map(item=>item.id===id?updated:item))){button.disabled=false;return;}
-    if(company!==companyId||view.nav!=='需求空间'||view.layout!=='gantt')return;
-    const selected=button.isConnected&&dialog.open;
-    if(selected)dialog.close();
+  const changedAt=new Date().toISOString();
+  const remaining=Object.keys(ganttStages).some(other=>other!==kind&&hasGanttStage(row,other));
+  const scrollLeft=button.closest('.gscroll').scrollLeft;
+  const cleared={...row,...Object.fromEntries(fields.map(field=>[field,''])),updated:changedAt,
+    logs:[...(row.logs||[]),{at:changedAt,text:'删除甘特图排期：'+label+'（'+period+'）'}]};
+  button.disabled=true;
+  if(!await save(rows.map(item=>item.id===id?cleared:item))){button.disabled=false;return;}
+  if(company!==companyId||view.nav!=='需求空间'||view.layout!=='gantt')return;
+  function redraw(){
     render();
-    const scroll=document.querySelector('.gscroll');
+    const scroll=document.querySelector('#results .gscroll');
     if(scroll)scroll.scrollLeft=scrollLeft;
-    if(selected)document.querySelector((last?'.backlog-card':'.gname')+'[data-id="'+id+'"]')?.focus({preventScroll:true});
-    toast(last?'排期已删除，需求已回到未排期列表。':'这段排期已删除。');
-  };
-}
+  }
+  redraw();
+  document.querySelector('#results '+(remaining?'.gname':'.backlog-card')+'[data-id="'+id+'"]')?.focus({preventScroll:true});
+  toast('已删除「'+label+'」排期'+(remaining?'':'，需求已回到未排期列表'),{label:'撤销',run:async()=>{
+    const latest=rows.find(item=>item.id===id);
+    if(company!==companyId||!ganttDeletionAllowed(latest)||latest.updated!==changedAt||ganttPeriodKey(latest,kind)!==ganttPeriodKey(cleared,kind)){
+      toast('需求已更新，请核对最新排期。');return;
+    }
+    const now=new Date().toISOString();
+    const restored={...latest,...dates,updated:now,logs:[...(latest.logs||[]),{at:now,text:'撤销删除甘特图排期：'+label+'（'+period+'）'}]};
+    if(!await save(rows.map(item=>item.id===id?restored:item)))return;
+    if(company!==companyId)return;
+    if(view.nav==='需求空间'&&view.layout==='gantt')redraw();else render();
+    toast('已恢复「'+label+'」排期');
+  }});
+});
 
 let ganttEntry=null;
 document.addEventListener('click',event=>{

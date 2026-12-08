@@ -72,7 +72,8 @@ assert.doesNotMatch(html,/data-create-node="end" data-owner="1"/);
 const backlog = html.match(/<section class="unscheduled"[^>]*>[\s\S]*?<\/section>/)[0];
 assert.match(backlog,/<button type="button" class="backlog-card" data-id="2" data-rank-target="2" title="无研发排期">无研发排期<\/button>/);
 assert.doesNotMatch(backlog,/data-create-node|data-person-field|data-rank-row|backlog-grip|gnode-tools/);
-assert.doesNotMatch(html,/data-rank-row="3"|data-create-node="(?:exp|end)" data-owner="3"/);
+assert.match(html,/data-clear-period="dev" data-demand="1"/);
+assert.doesNotMatch(html,/data-clear-period="[^"]+" data-demand="3"|data-rank-row="3"|data-create-node="(?:exp|end)" data-owner="3"/);
 console.log('PASS title-only draggable backlog, scheduled nodes and archived restrictions');
 
 assert.deepEqual([...html.matchAll(/data-legend-node="([^"]+)"[^>]+>([^<]+)</g)].map(m=>[m[1],m[2]]),[
@@ -122,7 +123,7 @@ for(const [month,start,end] of [['2026-12','2026-12-30','2027-01-04'],['2024-02'
     assert.ok(view.includes('grid-column:'+first+' / '+(last+1)+';'));
     assert.ok(view.indexOf('class="unscheduled"')>view.indexOf('class="gbar '));
     assert.doesNotMatch(view,/<summary>/);
-    if(readOnly)assert.doesNotMatch(view,/data-edge|data-create-node|data-rank-target/);
+    if(readOnly)assert.doesNotMatch(view,/data-clear-period|data-edge|data-create-node|data-rank-target/);
   }
 }
 console.log('PASS year boundary, leap day, single continuous bars and read-only backlog');

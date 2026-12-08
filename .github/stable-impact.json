@@ -1,7 +1,7 @@
 {
   "dataMigration": "本次甘特图更新无需迁移数据。",
   "dataModel": "沿用需求现有排期日期与优先级。",
-  "contracts": "甘特图默认按月定位，可横向滚动与跨月拖拽。未排期需求常驻底部。",
+  "contracts": "甘特图支持悬停删除单段排期和撤销。详情页展示选中排期的日期。",
   "environment": "沿用现有部署配置。",
   "breakingChanges": []
 }
