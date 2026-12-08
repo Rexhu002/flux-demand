@@ -145,7 +145,7 @@ async function loadMemberTimeline(panel,state){
       if(detail.id===id)items=detail.timeline;
     }
     if(!Array.isArray(items))throw Error('时间线暂不可用。');
-    if(panel.isConnected)panel.innerHTML=DemandTimeline.render(items);
+    if(panel.isConnected)panel.innerHTML=DemandTimeline.render(items,state.records.demands.find(row=>row.id===id)?.state);
   }catch(error){
     if(!panel.isConnected)return;
     panel.innerHTML='<p>'+esc(error.message)+'</p><button type="button" class="outline">重新读取</button>';

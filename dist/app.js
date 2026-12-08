@@ -416,7 +416,7 @@ function details(id){
   const brief='<section class="request-brief"><div><h3>业务问题与预期收益</h3><p>'+esc(r.desc||'暂无描述')+'</p></div>'+
     '<div><h3>验收指标</h3><p>'+esc(r.metric||'待补充')+'</p></div></section>';
   const history=demandActivityTimeline(r);
-  openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+demandExperimentSummary(r)+DemandTimeline.render(DemandTimeline.events(r))+brief+diagnosisDetail(r)+
+  openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+DemandTimeline.render(DemandTimeline.events(r),r.state)+demandExperimentSummary(r)+brief+diagnosisDetail(r)+
     '<details class="request-history request-experiment"><summary>实验指标明细与观测记录</summary>'+workflowDetail(r,false)+'</details>'+feedbackLinked(r)+history+'</div>'+
     '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="primary" id="edit">编辑需求</button></div>');
 }

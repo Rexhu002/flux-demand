@@ -55,20 +55,57 @@
     return result.sort((a,b)=>a.day.localeCompare(b.day));
   }
 
-  function render(items){
-    const groups=new Map();
-    for(const item of items){
-      if(!groups.has(item.day))groups.set(item.day,[]);
-      groups.get(item.day).push(item);
+  const periods=[
+    ['产品方案设计','产品方案设计开始','产品方案设计结束'],
+    ['技术/设计方案产出','技术 / 设计方案开始','技术 / 设计方案产出'],
+    ['开发中','研发开始','研发结束'],
+    ['实验中','实验观察开始','实验观察结束']
+  ];
+  function planEntries(items){
+    const ranges=new Map(),entries=[];
+    for(const e of items){
+      const range=periods.find(([,start,end])=>e.title===start||e.title===end);
+      if(!range){
+        const label={'需求结束节点':'需求结束','暂停节点':'暂停'}[e.title]||e.title;
+        entries.push({day:e.day,date:e.day,title:label,stage:e.stage});
+        continue;
+      }
+      const [title,start]=range,key=title+'-'+e.stage;
+      if(!ranges.has(key))ranges.set(key,{title,stage:e.stage});
+      ranges.get(key)[e.title===start?'start':'end']=e.day;
     }
-    const days=[...groups.keys()];
-    const content='<div class="timeline-scroll" tabindex="0" role="region" aria-label="按日期排列的需求节点，可横向滚动"><ol class="timeline-days">'+
-      days.map(day=>'<li><time datetime="'+esc(day)+'">'+esc(day)+'</time><ul>'+
-        groups.get(day).map(e=>'<li><small data-planned="'+(e.kind==='计划'||e.kind==='排期')+'">'+esc(e.kind)+'</small><span>'+
-          esc(e.title)+(e.stage?' <em>第 '+esc(e.stage)+' 段</em>':'')+'</span></li>').join('')+'</ul></li>').join('')+'</ol></div>';
-    return '<section class="demand-timeline" aria-label="需求时间线"><header><h3>需求时间线</h3>'+
-      (items.length?'<small>'+days.length+' 个日期 · '+items.length+' 个节点</small>':'')+'</header>'+
-      (items.length?content:'<p>暂无已记录日期的节点。</p>')+'</section>';
+    for(const {title,stage,start,end} of ranges.values()){
+      const date=start&&end?(start===end?start:start+' 至 '+end):
+        start?start+' 起':end+' 截止';
+      entries.push({day:start||end,date,title,stage});
+    }
+    return entries.sort((a,b)=>a.day.localeCompare(b.day));
+  }
+  function timelineTrack(groups,label){
+    return '<div class="timeline-scroll" tabindex="0" role="region" aria-label="'+label+'"><ol class="timeline-days">'+
+      groups.map(([date,entries])=>'<li><b class="timeline-date">'+esc(date)+'</b><ul>'+
+        entries.map(e=>'<li>'+esc(e.title)+(e.stage?' <em>第 '+esc(e.stage)+' 段</em>':'')+'</li>').join('')+'</ul></li>').join('')+'</ol></div>';
+  }
+  let sequence=0;
+  function render(items,state){
+    const history=new Map(),plans=[];
+    for(const e of items){
+      if(e.kind==='计划'||e.kind==='排期'){plans.push(e);continue;}
+      if(!history.has(e.day))history.set(e.day,[]);
+      history.get(e.day).push(e);
+    }
+    const activity=[...history].sort(([a],[b])=>b.localeCompare(a));
+    const schedule=planEntries(plans);
+    const name='timeline-view-'+(++sequence);
+    const usePlan=schedule.length>0&&activity.every(([,entries])=>entries.every(e=>e.title==='创建需求'));
+    const heading='<h3>需求时间线</h3>'+(statuses.has(state)?'<small>当前状态 · '+esc(state)+'</small>':'');
+    if(!items.length)return '<section class="demand-timeline"><header>'+heading+'</header><p>暂无进展记录或计划排期。</p></section>';
+    const choice=(value,label,checked)=>'<label><input type="radio" name="'+name+'" value="'+value+'"'+(checked?' checked':'')+'><span>'+label+'</span></label>';
+    const controls='<div class="timeline-switch" role="radiogroup" aria-label="时间线视图">'+choice('history','进展记录',!usePlan)+choice('plan','计划排期',usePlan)+'</div>';
+    const records=activity.length?'<p class="timeline-order">最近在前</p>'+timelineTrack(activity,'进展记录，按日期从近到远'):'<p>暂无已登记的进展。</p>';
+    const planned=schedule.length?timelineTrack(schedule.map(e=>[e.date,[e]]),'计划排期，按日期从早到晚'):'<p>暂无已登记的排期。</p>';
+    return '<section class="demand-timeline" aria-label="需求时间线"><header>'+heading+controls+'</header>'+
+      '<div class="timeline-history">'+records+'</div><div class="timeline-plan">'+planned+'</div></section>';
   }
   globalThis.DemandTimeline=Object.freeze({events,render});
 })();

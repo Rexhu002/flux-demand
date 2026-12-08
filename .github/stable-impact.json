@@ -1,7 +1,7 @@
 {
-  "dataMigration": "本次甘特图更新无需迁移数据。",
-  "dataModel": "沿用需求现有排期日期与优先级。",
-  "contracts": "通过顶部状态图例排期，横向滚动和跨月时保留需求行与重叠阶段的位置。",
+  "dataMigration": "详情时间线更新无需迁移数据。",
+  "dataModel": "沿用现有需求排期、状态与实验分段记录。",
+  "contracts": "详情页分别显示进展记录和计划排期，沿用原有成员时间线接口。",
   "environment": "沿用现有部署配置。",
   "breakingChanges": []
 }
