@@ -257,9 +257,9 @@ function identity(collection,row){
     for(const [start,end] of [['productDesignStart','productDesignEnd'],['technicalDesignStart','technicalDesignEnd']]){
       if(row[start]&&row[end]&&row[end]<row[start])invalid('需求排期结束日期不能早于开始日期');
     }
-    if(row.owners!=null&&(!Array.isArray(row.owners)||!row.owners.length||
+    if(row.owners!=null&&(!Array.isArray(row.owners)||
        row.owners.some(name=>typeof name!=='string'||!name.trim()||name!==name.trim())||
-       new Set(row.owners).size!==row.owners.length||row.owner!==row.owners.join('、')))invalid('需求负责人名单无效');
+       new Set(row.owners).size!==row.owners.length||row.owners.length>0&&row.owner!==row.owners.join('、')))invalid('需求负责人名单无效');
     if(row.visibility!==undefined&&!['workspace','private'].includes(row.visibility))invalid('无效的可见范围');
     if(row.prdUrl!=null && row.prdUrl!==''){
       if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');
@@ -488,6 +488,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   if(new TextEncoder().encode(raw).length>bodyLimit)invalid('单次写入上限为 8 MiB',413);
   let patch;
   try{patch=JSON.parse(raw);}catch{invalid('无效的 JSON');}
+  if(actor?.demandPolicy)actor={...actor,operation:patch?.restore?'restore':actor.operation||'edit',policyDeadline:actor.policyDeadline||Date.now()+10000,policyFields:new Set()};
   if(actor?.workAssistant===false&&[patch?.changes,patch?.restore?.changes].some(changes=>Array.isArray(changes)&&changes.some(item=>item?.c==='assistantItems')))invalid('仅超级管理员可操作工作助理',403);
   if(patch&&Object.hasOwn(patch,'restore')){
     if(Object.keys(patch).length!==1)invalid('请单独提交备份恢复');
@@ -509,6 +510,8 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   const replay=await auditRequestKey(db,company,actor,requestId,raw);
   const prior=await replay?.lookup();
   if(prior!=null)return reply({revision:prior,...(scoped?{demandVersion:"r"+prior}:{})});
+  if(patch.assignmentRevision!==undefined&&patch.assignmentRevision!==actor?.assignmentEntitlement?.revision)
+    invalid('成员名册已变化，请刷新后重新选择',409);
   const token=crypto.randomUUID(), seen=new Set();
   // Recheck the authorization version and expiry in the transaction that commits a member's edit.
   const entitlement=actor?.assignmentEntitlement||actor?.entitlement;
@@ -638,6 +641,9 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   }
   flush();
   batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,requestId||token,guard,patch.origin==='backup'));
+  const demandEvents=patch.changes.filter(c=>c.c==='demands').map(c=>({id:Number(c.k),action:c.v?'save':'delete'}));
+  if(demandEvents.length)batch.push(db.prepare(`INSERT INTO demand_change_feed(company_id,revision,operation,items)
+    SELECT ?,?,?,? WHERE EXISTS (${guard.guardSql})`).bind(company||'default',expectedRevision+1,actor?.operation||'edit',JSON.stringify(demandEvents),...guard.guardArgs));
   if(replay)batch.push(replay.receipt(expectedRevision+1,guard));
   let result;
   try{result=await db.batch(batch);}
@@ -657,8 +663,8 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
     return concurrencyReplay!=null?reply({revision:concurrencyReplay,...(scoped?{demandVersion:'r'+concurrencyReplay}:{})}):reply({error:'其他页面已更新数据库。本次修改未写入，请刷新后重新提交。'},409);
   }
   if(actor?.demandPolicy?.afterSave){
-    const ids=patch.changes.filter(change=>change.c==='demands'&&change.v).map(change=>change.v.id);
-    if(ids.length)await actor.demandPolicy.afterSave(actor,expectedRevision+1,ids);
+    const ids=patch.changes.filter(change=>change.c==='demands').map(change=>Number(change.k));
+    if(ids.length)setTimeout(()=>actor.demandPolicy.afterSave(actor,expectedRevision+1,ids,[...actor.policyFields]),0);
   }
   return reply({revision:expectedRevision+1,...(scoped?{demandVersion:'r'+(expectedRevision+1)}:{})});
 }

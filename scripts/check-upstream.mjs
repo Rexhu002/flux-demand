@@ -1,4 +1,5 @@
 import '../dist/update-compare.js';
+import {verifyTree} from './verify-tree.mjs';
 // Read-only comparison. All company files and patch paths are processed locally.
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -38,16 +39,31 @@ function patchFiles(path){
 
 try{
   const {values:v}=parseArgs({options:{
-    baseline:{type:'string'},mirror:{type:'string'},ref:{type:'string'},compare:{type:'string'},patch:{type:'string'}
+    baseline:{type:'string'},mirror:{type:'string'},ref:{type:'string'},compare:{type:'string'},patch:{type:'string'},'patch-files':{type:'string'},'verify-tree':{type:'string'},tree:{type:'string'},manifest:{type:'string'}
   }});
-  if(Boolean(v.mirror)===Boolean(v.compare)||(!v.mirror&&v.ref))
-    throw Error('选择 --mirror <镜像目录> [--ref refs/heads/main] 或 --compare <GitHub 比较 JSON>，可加 --baseline <文件> 和 --patch <补丁>。');
+  if([v.mirror,v.compare,v.manifest].filter(Boolean).length>1||!(v.mirror||v.compare||v.manifest||v['verify-tree'])||(!v.mirror&&v.ref))
+    throw Error('选择 --mirror <镜像目录> [--ref refs/heads/stable] 或 --compare <GitHub 比较 JSON>，可加 --baseline <文件> 和 --patch <补丁>。');
   const base=v.baseline?readFileSync(v.baseline,'utf8').trim():upstreamBaseline(root);
   if(!isSha(base)) throw Error('上游基准未知。请凭最近一次验收的部署包或部署记录确认完整 SHA，并通过 --baseline 指定文件。');
-  const report=v.mirror?mirrorReport(v.mirror,v.ref??'refs/heads/main',base):githubReport(v.compare,base);
+  const tree=v['verify-tree']?verifyTree(v['verify-tree'],base,v):null;
+  if(!v.mirror&&!v.compare&&!v.manifest){console.log(JSON.stringify({baseline:base,tree},null,2));process.exit(0);}
+  let report;
+  if(v.manifest){
+    const m=JSON.parse(readFileSync(v.manifest,'utf8')),entry=m.comparisons?.[base];
+    if(!isSha(m.sha)||m.schemaVersion!==1||m.channel!=='stable'||(!entry&&base!==m.sha))throw Error('清单未覆盖当前基准，请改用完整镜像');
+    if(entry&&(!Number.isSafeInteger(entry.behindBy)||entry.behindBy<0||!Array.isArray(entry.changedFiles)||entry.changedFiles.some(p=>typeof p!=='string')))throw Error('稳定清单条目无效');
+    const run=String(m.ciRun||'').match(/^https:\/\/github\.com\/Rexhu002\/flux-demand\/actions\/runs\/(\d+)$/);
+    report={head:m.sha,count:entry?.behindBy??0,files:entry?.changedFiles??[],commits:[],filesComplete:true,...(run?{ci:{runId:Number(run[1]),state:'success'}}:{})};
+  }else report=v.mirror?mirrorReport(v.mirror,v.ref??'refs/heads/stable',base):githubReport(v.compare,base);
   const changed=[...new Set(report.files)].sort();
-  const patch=v.patch?patchFiles(v.patch):null;
+  let patch=null;
+  if(v.patch){try{patch=patchFiles(v.patch);}catch{throw Error('补丁缺失或格式损坏。请用 git diff 重新导出，或使用 --patch-files 每行一个相对路径。');}}
+  if(v['patch-files']||tree){
+    patch??=new Set();
+    const paths=v['patch-files']?readFileSync(v['patch-files'],'utf8').split(/\r?\n/).filter(Boolean):[];
+    for(const path of [...paths,...(tree?Object.values(tree).flat():[])])patch.add(path);
+  }
   console.log(JSON.stringify({baseline:base,upstream:report.head,behindBy:report.count,commits:report.commits,
     commitsComplete:report.commits.length===report.count,changedFiles:changed,filesComplete:report.filesComplete,
-    patchOverlap:patch?changed.filter(p=>patch.has(p)):null},null,2));
+    ...(report.ci?{ci:report.ci}:{}),...(tree?{tree}:{}),patchOverlap:patch?changed.filter(p=>patch.has(p)):null},null,2));
 }catch(e){console.error('更新检查失败：'+e.message);process.exitCode=1;}

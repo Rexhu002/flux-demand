@@ -193,12 +193,16 @@ async function writeCollections(updates,{restore=false}={}){
   }
   if(workspaceState.projection==='home')throw Error('请先打开所需明细再保存');
   if(databaseBusy)throw new Error('正在保存上一项修改，请稍后重试。');
-  const changes=[];
+  const changes=[];let peopleChanged=false;
   for(const [c,records] of Object.entries(updates)){
     const old=new Map(databaseRecords(c).map(r=>[recordKey(c,r),r]));
     for(const v of records){
       const k=recordKey(c,v);
-      if(JSON.stringify(old.get(k))!==JSON.stringify(v))changes.push({c,k,v});
+      const previous=old.get(k);
+      if(JSON.stringify(previous)!==JSON.stringify(v)){
+        changes.push({c,k,v});
+        if(c==='demands'&&(!previous||['owner','owners','engineers'].some(field=>JSON.stringify(previous[field])!==JSON.stringify(v[field]))))peopleChanged=true;
+      }
       old.delete(k);
     }
     for(const k of old.keys())changes.push({c,k,v:null});
@@ -210,8 +214,9 @@ async function writeCollections(updates,{restore=false}={}){
     const change=changes.length===1&&changes[0].c==='demands'?changes[0]:null;
     const before=change&&databaseRecords('demands').find(r=>String(r.id)===change.k);
     const version=!restore&&change?.v&&before&&versionMap?.[change.k]&&before.rank===change.v.rank&&!!before.archived===!!change.v.archived?versionMap[change.k]:null;
+    const assignmentRevision=peopleChanged?workspaceState.access?.assignmentRevision:undefined;
     const result=restore&&!browserReportStorage()?await restoreBackupChanges(workspaceState.revision,changes):
-      await workspaceRequest('POST',{revision:workspaceState.revision,changes,...(version?{demandVersion:version}:{})});
+      await workspaceRequest('POST',{revision:workspaceState.revision,changes,assignmentRevision,...(version?{demandVersion:version}:{})});
     const refreshAfterSave=version&&result.revision!==workspaceState.revision+1;
     // Keep the collection-wide precondition if intervening edits are absent from this snapshot.
     if(!version||result.revision===workspaceState.revision+1)workspaceState.revision=result.revision;
@@ -367,7 +372,7 @@ function databaseControls(){
   return '<section class="pool db-tools"><h2>业务数据导入与导出</h2><p>JSON 仅包含当前公司内你可见的需求、会议反馈、实验分段与历史、经营日报、自定义工具、报告历史、Hive 数据集定义、看板配置'+(canUseWorkAssistant()?'和助理提醒':'')+'。导入时检查重复记录；私密需求导入新库后归导入账号。</p><details class="settings-notes"><summary>整库备份与恢复</summary><p>成员授权、公司配置和操作记录需要整库备份。自托管部署可用 SQLite 在线备份；托管部署需通过平台备份 D1。恢复时先在独立数据库核对成员、私密归属和审计记录。</p></details><div>'+
     '<span role="status" data-restore-progress></span><button class="outline" id="db-export">导出当前可见业务数据</button><label class="outline">导入业务数据<input id="db-file" type="file" accept=".json,application/json"></label>'+
     (hasLegacyData()?'<button class="outline" data-migrate>导入此浏览器旧数据</button>':'')+
-    '<a href="/download/flowdesk.tar.gz" download class="outline">下载公司部署包</a></div></section>';
+    '<a href="https://github.com/Rexhu002/flux-demand/releases/latest/download/flowdesk.tar.gz" class="outline">下载公司稳定版</a><a href="/download/flowdesk.tar.gz" download class="outline">下载当前实例版本</a></div></section>';
 }
 document.addEventListener('click',async e=>{
   if(e.target.id==='db-retry'){await startWorkspace();return;}

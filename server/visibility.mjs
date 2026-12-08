@@ -18,10 +18,10 @@ function validateAssignment(c,next,previous,available){
         throw Object.assign(Error('只能分配当前公司已登记的有效成员，请刷新名册后重新选择。'),{status:400});
     }
   };
-  const owners=r=>r?.owners??(r?.owner?[r.owner]:[]);
+  const owners=r=>r?.owners?.length?r.owners:(r?.owner||'').split('、').map(id=>id.trim()).filter(Boolean);
   if(c==='demands'){
     const before=owners(previous),after=owners(next);
-    if(after.length!==before.length||after.some(id=>!before.includes(id)))check(after,[]);
+    check(after,before);
 
     check(next.engineers||[],previous?.engineers||[]);
   }else if(next.owner){
@@ -52,7 +52,14 @@ export async function privateAccessPlan(db,company,changes,actor){
       if(hidden(prior.get(key)?.ref)||hidden(c==='demands'?Number(k):v?.demandId))privacyDenied();
       const old=prior.get(key);
       validateAssignment(c,v,old?{owner:old.owner,owners:JSON.parse(old.owners),engineers:JSON.parse(old.engineers)}:null,actor?.assignmentRoster);
-      if(c!=='demands'||!v)continue;
+      if(c!=='demands')continue;
+      if(!v){
+        if(policy&&old){
+          const removed=await policy.validate(actor,policy.needsPrevious?JSON.parse(old.previous):{id:Number(k)},null,actor.policyDeadline);
+          if(actor.policyFields)for(const field of removed)actor.policyFields.add(field);
+        }
+        continue;
+      }
       const acl=acls.get(v.id);
       if(acl?.is_private&&v.visibility===undefined)v.visibility='private';
       const priv=v.visibility==='private';
@@ -60,7 +67,8 @@ export async function privateAccessPlan(db,company,changes,actor){
       if(acl&&!prior.has(key)&&acl.principal!==principal)privacyDenied();
       if(policy){
         const previous=old?(policy.needsPrevious?JSON.parse(old.previous):{owner:old.owner,owners:JSON.parse(old.owners),engineers:JSON.parse(old.engineers)}):null;
-        await policy.validate(actor,previous,v);
+        const fields=await policy.validate(actor,previous,v,actor.policyDeadline);
+        if(actor.policyFields)for(const field of fields)actor.policyFields.add(field);
       }
       const previousTitle=prior.get(key)?.title;
       if(principal&&(!acl&&!prior.has(key)||priv!==Boolean(acl?.is_private)||priv&&v.title!==previousTitle)){

@@ -367,7 +367,6 @@ document.addEventListener('submit',async event=>{
   const error=form.querySelector('[role=alert]');
   if(!row||row.archived||JSON.stringify(field==='owner'?storedDemandOwners(row):row.engineers||[])!==initial){error.textContent='人员已更新，请重新打开。';return;}
   const people=selectedPeople(new FormData(form),field);
-  if(field==='owner'&&!people.length){error.textContent='请至少选择一位负责人。';return;}
   if(initial!==JSON.stringify(people)){
     const value=field==='owner'?people.join('、'):people;
     const label=field==='engineers'?'研发':'负责人',now=new Date().toISOString();

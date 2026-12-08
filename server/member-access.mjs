@@ -137,7 +137,7 @@ async function memberWrite(request,db,company,entries,verified){
   const key=request.headers.get('Idempotency-Key');
   if(key)headers.set('Idempotency-Key',key);
   return workspaceApi(new Request(request.url,{method:'POST',headers,body:JSON.stringify(patch)}),db,'',
-    {...verified,entitlement,requestFingerprint:JSON.stringify([body.revision,edit.id,edit.planStart,edit.planEnd,...(body.demandVersion===undefined?[]:[body.demandVersion])])});
+    {...verified,operation:'delivery',entitlement,requestFingerprint:JSON.stringify([body.revision,edit.id,edit.planStart,edit.planEnd,...(body.demandVersion===undefined?[]:[body.demandVersion])])});
 }
 
 import {hiveBoardApi} from './hive-board.mjs';
@@ -170,9 +170,21 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();
       return await hiveBoardApi(request,db,env,companyId);
     }
+    if(url.pathname==='/api/deployment/changes'){
+      if(managementRole!==team.superRole)refuse();
+      if(request.method!=='GET')return memberReply({error:'仅支持 GET'},405);
+      const after=url.searchParams.get('afterRevision')||'0';
+      if(!/^\d+$/.test(after)||!Number.isSafeInteger(Number(after)))return memberReply({error:'无效的 revision 游标'},400);
+      const {results}=await db.prepare(`SELECT f.revision,f.operation,(SELECT json_group_array(json(j.value)) FROM json_each(f.items) j
+        WHERE NOT EXISTS(SELECT 1 FROM demand_visibility v WHERE v.company_id=f.company_id AND v.demand_id=json_extract(j.value,'$.id')
+        AND v.is_private=1 AND v.principal<>?)) items FROM demand_change_feed f WHERE company_id=? AND revision>? ORDER BY revision LIMIT 101`)
+        .bind(visibilityPrincipal(manager),companyId,Number(after)).all();
+      const changes=results.slice(0,100).map(row=>({...row,items:JSON.parse(row.items)}));
+      return memberReply({changes,nextRevision:changes.at(-1)?.revision??Number(after),more:results.length>100});
+    }
     if(url.pathname==='/api/deployment'){
       if(managementRole!==team.superRole)refuse();
-      return await deploymentApi(request,db,companyId,deployedBaseline,env.FLOWDESK_COMPANY_BUILD,env.localIngest===true);
+      return await deploymentApi(request,db,companyId,deployedBaseline,env.FLOWDESK_COMPANY_BUILD,env.localIngest===true,manager.demandPolicy?.metadata);
     }
     if(url.pathname==='/api/account'){
       if(request.method!=='GET')return memberReply({error:'仅支持查询'},405);
@@ -212,7 +224,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
       manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};
       manager.assignmentRoster=new Set(roster.people.map(p=>p.id));
-      return await workspaceApi(request,db,template,manager,{viewer,preferenceOwner:visibilityPrincipal(verified),assignmentPeople:roster.people,...(manager.demandPolicy?{canEditDemandPersonnel:manager.demandPolicy.canEditPersonnel(manager)}:{}),manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
+      return await workspaceApi(request,db,template,manager,{viewer,preferenceOwner:visibilityPrincipal(verified),assignmentPeople:roster.people,assignmentRevision:roster.revision,...(manager.demandPolicy?{selfAssignSubject:manager.demandPolicy.selfAssignOnCreate&&manager.assignmentRoster.has(manager.subject)&&roster.people.find(p=>p.id===manager.subject)?.assignableAs?.includes('owners')?manager.subject:null,placementPresets:manager.demandPolicy.placementPresets,canEditDemandPersonnel:manager.demandPolicy.canEditPersonnel(manager)}:{}),manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
     }
     if(!entries.length)refuse();
     const companies=await memberCompanies(db,entries);

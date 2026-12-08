@@ -14,7 +14,12 @@ export function upstreamBaseline(root){
   try{
     const origin=git('remote','get-url','origin');
     if(!/^(?:https:\/\/github\.com\/|git@github\.com:)Rexhu002\/flux-demand(?:\.git)?$/i.test(origin) &&
-       !/^https:\/\/git\.chatgpt-team\.site\/[^/]+\/appgprj_6afe8e7285988191a8903fda20f4f95e\.git$/.test(origin)) return null;
+       !/^https:\/\/git\.chatgpt-team\.site\/[^/]+\/appgprj_6afe8e7285988191a8903fda20f4f95e\.git$/.test(origin)){
+      // The company explicitly identifies its trusted upstream tracking ref.
+      const ref=git('config','--get','flowdesk.upstreamRef');
+      if(!ref.startsWith('refs/'))return null;
+      return git('merge-base','HEAD',ref);
+    }
     const head=git('rev-parse','HEAD');
     git('merge-base','--is-ancestor',head,'refs/remotes/origin/main');
     return head;

@@ -16,6 +16,7 @@ const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||8080);
 const directory=resolve(process.env.DATA_DIR||'./data');
 const serverEnv={...process.env,FLOWDESK_IM_KEY:process.env.FLOWDESK_IM_KEY||Buffer.from(storedLocalSecret(directory,'im-bot-key'),'base64url').toString('base64')};
 serverEnv.companyPolicies=await loadCompanyPolicies(process.env.FLOWDESK_POLICY_FILE);
+for(const [company,policy] of serverEnv.companyPolicies)console.info(JSON.stringify({event:'company.policy.loaded',company,...policy.metadata}));
 const auth=localAuthenticator(process.env,directory);
 const db=openDatabase(resolve(directory,'flowdesk.sqlite'));
 const site=new URL('../dist/',import.meta.url);
@@ -45,7 +46,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
     const assistantRoute=path.startsWith('/api/assistant/');
-    if(path==='/api/hive-board'||path==='/api/deployment'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
+    if(path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;

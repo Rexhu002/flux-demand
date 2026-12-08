@@ -4,7 +4,7 @@
 
 ## 部署
 
-从工作台的「常用工具箱 → 下载公司部署包」取得 tar.gz 压缩包，在公司服务器解压。构建镜像时会生成同一份可下载部署包。
+从工作台的「常用工具箱 → 下载公司稳定版」取得 tar.gz 压缩包，在公司服务器解压。构建镜像时会生成同一份可下载部署包。
 
 在解压目录运行以下命令。需要 Docker Compose 和可用的 Node 24 基础镜像。
 
@@ -231,3 +231,19 @@ node scripts/bind-owner.mjs default --apply
 ```
 
 单批最多 1000 条、2 MiB，只接收北京时间昨天及以前的记录。返回 `inserted`、`unchanged` 和本批最新日期 `partition`。内容相同的重跑会跳过，冲突、未登记的 SID 或错误分段会拒绝整批。409 若提示并发更新，重新提交原批；若提示数值冲突，先核对原始数据。服务凭据只允许写入所属公司的指定数据类型，实验导入限共享需求。超级管理员在「设置 → 版本更新 → 公司数据同步」可查看最近成功数据日期、最近一次结果和累计失败批数。
+
+## 公司稳定升级与历史人员
+
+公司 Agent 默认跟踪 GitHub 的 `stable` 分支。兼容性工作流在 main 的目标提交通过后才推进稳定分支，发布对应部署包、变更路径、数据库迁移和接入方影响。首个受演练的起点为 `4d458d90e270679bd133d5424ad14f9f5d252c4d`，已测试的直接升级起点见稳定清单的 testedFrom。其他分叉或中间提交请在公司数据库副本复验。[稳定清单](https://github.com/Rexhu002/flux-demand/releases/latest/download/stable.json) · [稳定部署包](https://github.com/Rexhu002/flux-demand/releases/latest/download/flowdesk.tar.gz)
+
+历史姓名默认保留在原需求、原字段中，可显示、保留或移除。未登记的历史姓名不能被新增到其他需求或字段。owners 为空数组且 owner 为空时表示未分配；旧数据数组为空但 owner 有姓名时，迁移工具按旧文本拆分。更新已有需求的其他字段可保留空负责人。映射工具按显式映射表操作，不按同名自动认领。
+
+先用新程序在备份副本上完成 SQLite 结构升级，再运行以下命令。映射文件内容示例为 `{"示例甲":"employee-a"}`，目标必须是此公司有效的已登记账号。工具输出仅供本域使用的未匹配姓名、需求编号和字段。确认预览后才加 `--apply`。应用操作在一个事务内更新需求版本、工作区版本、审计和变更游标，重复执行会跳过已归一的记录。
+
+```sh
+DATA_DIR=/srv/flowdesk-rehearsal node scripts/migrate-personnel.mjs default /srv/company/personnel-map.json
+```
+
+### v1 兼容约定
+
+受保护的接口包括公司策略 schema 与 hook 上下文、startContractHost 夹具参数、GET /api/team-access?view=assignment、POST /api/workspace 的 revision/changes 与受限交付写入结构，以及 /api/integrations/v1 的两类导入。v1 采用可选字段扩展。计划移除或改变已有字段含义时，先提供并行的新版本和迁移说明，旧接口至少保留两个后续稳定版且不少于 90 天。每个稳定版的 impact 与 breakingChanges 记录需要接入方处理的变化。

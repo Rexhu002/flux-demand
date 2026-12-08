@@ -16,9 +16,10 @@ test('offline and WebFetch comparisons check the deployed anchor and both sides 
   git('init','-q','-b','main');git('config','user.name','Tester');git('config','user.email','tester@example.test');
   writeFileSync(join(dir,'old'),'first\n');git('add','old');git('commit','-qm','first');
   const base=git('rev-parse','HEAD');writeFileSync(join(dir,'deployed.BASELINE'),base);
+  git('branch','stable');
   const same=read('--mirror',dir);assert.equal(same.behindBy,0);assert.equal(same.patchOverlap,null);
   git('mv','old','new');writeFileSync(join(dir,'local.patch'),git('diff','--cached')+'\n');git('commit','-qm','rename');
-  const head=git('rev-parse','HEAD');
+  const head=git('rev-parse','HEAD');git('branch','-f','stable',head);
   const compared=read('--mirror',dir,'--patch','local.patch');
   assert.equal(compared.behindBy,1);assert.deepEqual(compared.patchOverlap,['new','old']);
   const payload={url:'https://api.github.com/repos/Rexhu002/flux-demand/compare/'+base+'...'+head,

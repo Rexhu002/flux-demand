@@ -14,7 +14,7 @@ export default {async scheduled(event,env){
 },async fetch(request,env){
   const path=new URL(request.url).pathname;
   if(path.startsWith('/api/demo/'))return demoApi(new URL(request.url),request.method);
-  if(path==='/api/hive-board'||path==='/api/deployment'||isActivityRoute(path)||path.startsWith('/api/assistant/')||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies')return workbenchApi(request,env.DB,env,assets['/workspace.md'],siteIdentity(request,env),${JSON.stringify(upstreamBaseline(new URL('../',import.meta.url)))});
+  if(path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||isActivityRoute(path)||path.startsWith('/api/assistant/')||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies')return workbenchApi(request,env.DB,env,assets['/workspace.md'],siteIdentity(request,env),${JSON.stringify(upstreamBaseline(new URL('../',import.meta.url)))});
   if(request.method!=='GET'&&request.method!=='HEAD')return new Response(null,{status:405});
   if(path==='/download/flowdesk.tar.gz')return new Response(Uint8Array.from(atob(artifact),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="flowdesk.tar.gz"'}});
   const name=path==='/'?'/index.html':path;

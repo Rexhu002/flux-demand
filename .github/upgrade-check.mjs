@@ -8,7 +8,14 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import vm from 'node:vm';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-const baseline=readFileSync(new URL('upgrade-from',import.meta.url),'utf8').trim();
+const supported=readFileSync(new URL('upgrade-from',import.meta.url),'utf8').trim().split(/\s+/);
+if(!process.argv[2]){
+  for(const sha of supported)execFileSync(process.execPath,[fileURLToPath(import.meta.url),sha],{stdio:'inherit'});
+  process.exit(0);
+}
+const baseline=process.argv[2];
+assert.ok(supported.includes(baseline));
+const legacy=baseline.startsWith('4d458d9');
 assert.match(baseline,/^[a-f0-9]{40}$/);
 const scratch=mkdtempSync(join(tmpdir(),'flowdesk-upgrade-'));
 const oldDir=join(scratch,'previous'),newDir=join(scratch,'candidate'),database=join(scratch,'mock.sqlite');
@@ -48,10 +55,14 @@ try{
   const old=await open(oldDir);
   let before;
   try{
-    await old.api('/api/team-access',{revision:0,operation:{type:'saveMember',id:'grant',roleId:'system:member',subject:member.subject,displayName:'样例成员',expiresAt:null,demandIds:[],revenueScopes:[]}});
+    await old.api('/api/team-access',{revision:0,operation:{type:'saveMember',id:'grant',roleId:legacy?'engineer':'system:member',subject:member.subject,displayName:'样例成员',expiresAt:null,demandIds:legacy?[1]:[],revenueScopes:[]}});
     await old.api('/api/workspace',{revision:0,changes:[
       {c:'demands',k:'1',v:demand},{c:'demands',k:'2',v:{...demand,id:2,title:'未分配项目',owner:admin.subject}},
-      {c:'reportHistory',k:report.id,v:report}
+      ...(legacy?[
+        {c:'demands',k:'3',v:{...demand,id:3,owner:'示例甲、示例乙',engineers:['示例丙']}},
+        {c:'demands',k:'4',v:{...demand,id:4,owner:'',owners:[]}},
+        {c:'demands',k:'5',v:{...demand,id:5,owner:'示例乙'}}
+      ]:[]),{c:'reportHistory',k:report.id,v:report}
     ]});
     await old.importIncome();
     before=(await old.api('/api/workspace')).records;
@@ -63,6 +74,12 @@ try{
       assert.deepEqual(records.demands,before.demands);
       assert.deepEqual(records.reportHistory,before.reportHistory);
       assert.deepEqual(records.revenue,before.revenue);
+      if(legacy&&pass===0){
+        await current.api('/api/team-access',{revision:1,operation:{type:'saveMember',id:'grant',roleId:'system:member',subject:member.subject,displayName:'样例成员',expiresAt:null,demandIds:[],revenueScopes:[]}});
+        const snap=await current.api('/api/workspace');
+        await current.api('/api/workspace',{revision:snap.revision,changes:records.demands.filter(d=>d.id>=3).map(d=>({c:'demands',k:String(d.id),v:{...d,title:'已编辑 '+d.id}}))});
+        before.demands=(await current.api('/api/workspace')).records.demands;
+      }
       const scoped=await current.api('/api/workspace',null,member);
       assert.deepEqual(Object.keys(scoped.records),['demands']);
       assert.deepEqual(scoped.records.demands.map(row=>row.id),[1]);

@@ -50,7 +50,8 @@ test('browser update action compares pinned public SHAs, saves the result and re
     }
     assert.equal(options.credentials,'omit');
     if(!online)throw Error('模拟离线');
-    if(url.endsWith('/commits/main'))return Response.json({sha:head});
+    if(url.includes('actions/workflows'))return Response.json({workflow_runs:[{head_sha:head,id:123,event:'push',conclusion:'success'}]});
+    if(url.endsWith('/commits/stable'))return Response.json({sha:head});
     assert.ok(url.endsWith('/compare/'+base+'...'+head));
     return Response.json({url,base_commit:{sha:base},merge_base_commit:{sha:base},status:'ahead',behind_by:0,
       total_commits:1,ahead_by:1,files:[{filename:'dist/app.js'}],commits:[{sha:head,commit:{message:'新增版本更新入口'}}]});
@@ -58,7 +59,7 @@ test('browser update action compares pinned public SHAs, saves the result and re
   for(const file of ['update-compare.js','deployment.js'])
     runInContext(readFileSync(new URL('../dist/'+file,import.meta.url),'utf8'),ctx);
   await ctx.saveDeploymentCheck(pane,'browser',()=>ctx.browserUpdateReport(base));
-  assert.equal(calls.length,3);assert.match(pane.innerHTML,/新增版本更新入口/);assert.equal(tab.textContent,'版本更新 · 1');
+  assert.equal(calls.length,4);assert.equal(saved.last.report.ci.state,'success');assert.match(pane.innerHTML,/新增版本更新入口/);assert.equal(tab.textContent,'版本更新 · 1');
   online=false;
   await ctx.saveDeploymentCheck(pane,'browser',()=>ctx.browserUpdateReport(base));
   assert.match(pane.innerHTML,/复制 Agent 指令/);assert.match(pane.innerHTML,/新增版本更新入口/);

@@ -41,7 +41,7 @@ function engineerOptions(selected = []) {
 }
 
 function storedDemandOwners(row){
-  return row?.owners??(row?.owner?[row.owner]:[]);
+  return row?.owners?.length?row.owners:(row?.owner||'').split('、').map(id=>id.trim()).filter(Boolean);
 }
 function assignmentPeople(){
   if(typeof demoMode==='undefined')return [];
@@ -54,8 +54,8 @@ function demandOwners(row){
   return storedDemandOwners(row).filter(id=>active.has(id));
 }
 function demandOwnerText(row){
-  const names=demandOwners(row).map(assignmentDisplay);
-  return names.join('、')||(storedDemandOwners(row).length?'待重新分配':'未分配');
+  const active=new Set(assignmentPeople().map(p=>p.id));
+  return storedDemandOwners(row).map(id=>active.has(id)?assignmentDisplay(id):id+'（历史）').join('、')||'未分配';
 }
 function assignmentDisplay(id){
   return assignmentPeople().find(person=>person.id===id)?.label||id;
@@ -92,12 +92,10 @@ function personPicker(field,selected){
   const isOwner=field==='owner',key=isOwner?'owner':'engineer',label=isOwner?'负责人':'参与研发';
   if(personnelReadOnly())return '<div class="field">'+label+'</div><p>'+esc(selected.map(assignmentDisplay).join('、')||'未分配')+' · 人员分配只读</p>'+
     selected.map(id=>'<input type="hidden" name="'+field+'" value="'+esc(id)+'">').join('');
-  const registered=new Set(assignmentPeople().map(p=>p.id));
-  const options=assignmentOptions(isOwner?selected.filter(id=>registered.has(id)):selected,isOwner?'owners':'engineers');
-  const historical=isOwner?selected.filter(id=>!options.some(([active])=>active===id)):[];
+  const options=assignmentOptions(selected,isOwner?'owners':'engineers');
   return '<div class="field">'+label+'</div><div id="'+key+'-options" class="people" role="group" aria-label="'+label+'">'+
     options.map(([id,text])=>'<label class="person-choice"><input type="checkbox" name="'+field+'" value="'+esc(id)+'" '+(selected.includes(id)?'checked':'')+'><span>'+esc(text)+'</span></label>').join('')+
-    '</div>'+(historical.length?'<p class="settings-help">历史负责人（已失效）：'+historical.map(esc).join('、')+'。请选择当前成员。</p>':'')+(!assignmentPeople().length?'<p class="settings-help">请先在「成员与权限」登记可分配的成员。</p>':'');
+    '</div>'+(!assignmentPeople().length?'<p class="settings-help">请先在「成员与权限」登记可分配的成员。</p>':'');
 
 }
 function liveOwnerPicker(selected){
@@ -115,6 +113,7 @@ async function loadOwnerPicker(host){
     if(!host.isConnected||company!==companyId)return;
     const pristine=form.id==='reqform'&&form.dataset.initial===demandEditSignature(form);
     workspaceState.access.assignmentPeople=state.assignmentPeople;
+    workspaceState.access.assignmentRevision=state.assignmentRevision;
     workspaceState.access.canEditDemandPersonnel=state.canEditDemandPersonnel!==false;
     host.innerHTML=personPicker('owner',JSON.parse(host.dataset.liveOwner));
     if(pristine)form.dataset.initial=demandEditSignature(form);

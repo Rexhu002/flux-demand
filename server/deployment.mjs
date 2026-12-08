@@ -10,10 +10,10 @@ function validUpdateReport(r,baseline){
   return r.patchOverlap===null || (strings(r.patchOverlap,4096)&&r.patchOverlap.every(path=>paths.has(path)));
 }
 
-export async function deploymentApi(request,db,company,baseline,companyBuild,localIngest=false){
+export async function deploymentApi(request,db,company,baseline,companyBuild,localIngest=false,policy=null){
   const feeds=localIngest?(await db.prepare('SELECT feed,last_attempt,last_partition,last_error,failed_batches FROM ingest_status WHERE company_id=? ORDER BY feed').bind(company).all()).results:null;
   const get=async()=>baseline?(await db.prepare('SELECT checked_at,source,report FROM deployment_checks WHERE company_id=? AND baseline=?').bind(company,baseline).all()).results[0]:null;
-  const snapshot=row=>({...(companyBuild?{companyBuild}:{}),...(localIngest?{feeds}:{}),baseline:baseline||null,last:row?{at:row.checked_at,source:row.source,report:JSON.parse(row.report)}:null});
+  const snapshot=row=>({...(policy?{policy}:{}),...(companyBuild?{companyBuild}:{}),...(localIngest?{feeds}:{}),baseline:baseline||null,last:row?{at:row.checked_at,source:row.source,report:JSON.parse(row.report)}:null});
   if(request.method==='GET')return Response.json(snapshot(await get()),{headers:{'Cache-Control':'no-store'}});
   if(request.method!=='POST')return Response.json({error:'仅支持读取和保存检查结果'},{status:405});
   if(request.headers.get('sec-fetch-site')==='cross-site'||!request.headers.get('content-type')?.startsWith('application/json'))
@@ -26,7 +26,8 @@ export async function deploymentApi(request,db,company,baseline,companyBuild,loc
   if(!['browser','agent'].includes(source)||!validUpdateReport(r,baseline))
     return Response.json({error:'报告格式或基准不匹配，请使用当前部署的检查脚本重新生成'},{status:400});
   const {upstream,behindBy,commits,commitsComplete,changedFiles,filesComplete,patchOverlap}=r;
-  const report={baseline,upstream,behindBy,commits,commitsComplete,changedFiles,filesComplete,patchOverlap};
+  const ci=r.ci;
+  const report={...(ci&&Number.isSafeInteger(ci.runId)&&ci.runId>0&&typeof ci.state==='string'&&ci.state.length<40?{ci:{runId:ci.runId,state:ci.state}}:{}),baseline,upstream,behindBy,commits,commitsComplete,changedFiles,filesComplete,patchOverlap};
   const row={checked_at:new Date().toISOString(),source,report:JSON.stringify(report)};
   await db.batch([db.prepare('INSERT INTO deployment_checks(company_id,baseline,checked_at,source,report) VALUES(?,?,?,?,?) ON CONFLICT(company_id,baseline) DO UPDATE SET checked_at=excluded.checked_at,source=excluded.source,report=excluded.report').bind(company,baseline,row.checked_at,source,row.report)]);
   return Response.json(snapshot(row),{headers:{'Cache-Control':'no-store'}});

@@ -83,7 +83,7 @@ async function importRows(db,company,feed,payload,demandPolicy){
     const changes=Array.from(changed,([k,v])=>({c:collection,k,v}));
     const req=new Request('http://localhost/api/workspace?company='+encodeURIComponent(company),{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,changes})});
-    const res=await workspaceApi(req,db,'',{issuer:'integration',subject:feed,kind:'service',label:'公司数据同步',demandPolicy});
+    const res=await workspaceApi(req,db,'',{issuer:'integration',subject:feed,kind:'service',operation:'ingest',label:'公司数据同步',demandPolicy});
     if(!res.ok)throw problem(res.status,(await res.json()).error);
   }
   return {inserted,unchanged:keys.length-inserted,partition:payload.records.map(r=>r.date).sort().at(-1)};

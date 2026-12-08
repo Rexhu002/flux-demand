@@ -267,7 +267,7 @@ function placementChoice(name,value,checked){
 }
 function placementPicker(name,selected,row={},empty='全部版位'){
   const options=new Set([...selected,...demandPlacements(row),...observedPlacements(row),
-    ...(typeof rows==='undefined'?[]:rows.flatMap(r=>demandPlacements(r))), '信息流','详情页推荐卡','周边推荐卡','搜索结果页','激励视频']);
+    ...(typeof rows==='undefined'?[]:rows.flatMap(r=>demandPlacements(r))), ...(typeof workspaceState!=='undefined'&&workspaceState?.access?.placementPresets||['信息流','详情页推荐卡','周边推荐卡','搜索结果页','激励视频'])]);
   return '<details class="placement-picker" data-placement-name="'+name+'" data-empty="'+empty+'"><summary>流量版位 · <span>'+esc(selected.join('、')||empty)+'</span></summary>'+
     '<div class="placement-options">'+[...options].map(v=>placementChoice(name,v,selected.includes(v))).join('')+'</div>'+
     '<div class="add-person"><input data-placement-new maxlength="120" placeholder="自定义版位" aria-label="自定义版位"><button type="button" class="outline" data-placement-add>添加版位</button></div></details>';

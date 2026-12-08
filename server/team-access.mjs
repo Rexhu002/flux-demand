@@ -70,7 +70,7 @@ export async function teamAccessApi(request,db,env,company,verified){
   if(!verified.owner&&(verified.entitlement.revision!==revision||verified.entitlement.expiresAt!==null&&verified.entitlement.expiresAt<=Date.now()))return response({error:'授权已更新，请重新载入'},403);
   if(request.method==='GET'){
     const {people:assignmentPeople}=directoryFromConfig(config,issuer,revision,verified.demandPolicy);
-    if(new URL(request.url).searchParams.get('view')==='assignment')return response({...editorAccess,assignmentPeople});
+    if(new URL(request.url).searchParams.get('view')==='assignment')return response({...editorAccess,assignmentRevision:revision,assignmentPeople});
     return response({...editorAccess,config,revision,issuer,canGrantSuper,login:verified.issuer,assignmentPeople});
   }
   if(request.method!=='POST')return response({error:'请求方法无效'},405);

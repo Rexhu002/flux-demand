@@ -1,0 +1,26 @@
+name: Publish tested stable release
+on:
+  workflow_run:
+    workflows: ["Deployment compatibility"]
+    types: [completed]
+permissions:
+  contents: read
+concurrency:
+  group: flowdesk-stable-release
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - name: Publish the verified commit and compact change manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPAT_RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: bash .github/promote-stable.sh

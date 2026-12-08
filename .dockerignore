@@ -165,3 +165,7 @@
 !scripts/check-company-contract.mjs
 !scripts/company-contract.mjs
 !scripts/公司策略接入.md
+!scripts/migrate-personnel.mjs
+!scripts/verify-tree.mjs
+!drizzle/0017_demand_change_feed.sql
+!tests/upgrade-handoff.test.mjs

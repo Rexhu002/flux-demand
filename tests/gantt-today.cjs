@@ -91,7 +91,7 @@ assert.match(html,/data-person-field="owner" data-person-row="5"[^>]*>产品甲<
 assert.match(html,/data-person-field="engineers" data-person-row="5"[^>]*>研发乙、研发丙<\/button>/);
 
 context.workspaceState.access.assignmentPeople=[];
-assert.match(render(),/data-person-field="owner" data-person-row="5"[^>]*>待重新分配<\/button>/);
+assert.match(render(),/data-person-field="owner" data-person-row="5"[^>]*>pm-1（历史）<\/button>/);
 
 context.window={addEventListener(){}};
 vm.runInContext(read('drag.js'),context);
