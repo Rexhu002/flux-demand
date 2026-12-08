@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需数据库迁移。",
-  "dataModel": "需求文档链接沿用现有 prdUrl 字段。",
-  "contracts": "需求空间列表新增文档列，现有 API 兼容。",
+  "dataModel": "需求流量版位沿用 placements 数组，保留已保存的历史版位。",
+  "contracts": "列表和需求表单从公司 placementPresets 多选流量版位，现有 API 兼容。",
   "environment": "沿用现有部署配置。",
   "breakingChanges": []
 }

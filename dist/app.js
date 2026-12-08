@@ -554,7 +554,7 @@ document.addEventListener('click',async e=>{
   }
   const sortButton=e.target.closest('[data-sort]');
   if(sortButton){view.order=sortButton.dataset.sort;view.page=1;draw();return}
-  if(e.target.closest('a.pool-prd-link'))return;
+  if(e.target.closest('a.pool-prd-link,.pool-placement-trigger,.pool-placement-menu'))return;
   const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if('toggleDemandStages' in d){demandStagesExpanded=!demandStagesExpanded;$('#metrics').innerHTML=demandCards(overviewRows());$('#metrics [data-toggle-demand-stages]').focus({preventScroll:true});return}
   if(d.nav){
     const entering=view.nav!==d.nav;

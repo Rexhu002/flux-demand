@@ -92,6 +92,14 @@ await vm.runInContext(`(async()=>{
   assert.equal(demos.length,2);assert.deepEqual(exampleExperiments(demos),[]);
   const demand=demos[0], currentControls=segmentControls(demand,activeSegment(demand));
   assert.equal(poolColumns[poolColumns.findIndex(c=>c.field==='engineers')+1].field,'prdUrl');
+  const previousPresets=workspaceState.access.placementPresets;
+  workspaceState.access.placementPresets=['频道横幅'];
+  const choices=demandPlacementChoices(['旧版位']);
+  assert.ok(choices.includes('频道横幅')&&choices.includes('历史值')&&choices.includes('旧版位'));
+  assert.ok(!choices.includes('信息流')&&!demandPlacementChoices([]).includes('旧版位'));
+  assert.ok(!placementPicker('placements',[]).includes('data-placement-new'));
+  assert.ok(!poolPlacementCell({...demand,archived:true}).includes('popovertarget'));
+  workspaceState.access.placementPresets=previousPresets;
   const withPrd=poolTable([{...demand,prdUrl:'https://example.test/spec'}]);
   assert.ok(withPrd.includes('data-pool-field="prdUrl"><a class="pool-prd-link" href="https://example.test/spec"'));
   assert.ok(poolTable([{...demand,prdUrl:'javascript:void(0)'}]).includes('data-pool-field="prdUrl">—</td>'));

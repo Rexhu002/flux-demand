@@ -280,6 +280,41 @@ document.addEventListener('click',event=>{
   draw();
   document.querySelector('[data-pool-density]')?.focus({preventScroll:true});
 });
+function poolPlacementCell(row){
+  const text=esc(demandPlacementLabel(row));
+  if(row.archived||workspaceState?.access?.publicReadOnly)return text;
+  const id='demand-placements-'+row.id;
+  return '<button type="button" class="cell-value pool-placement-trigger" id="'+id+'" popovertarget="'+id+'-menu" aria-label="编辑流量版位：'+esc(row.title)+'" title="'+text+'"><span>'+text+'</span>'+icon('down')+'</button>'+
+    '<div popover="auto" class="pick-options pool-placement-menu" id="'+id+'-menu" data-pick="'+id+'" data-placement-row="'+row.id+'" role="group" aria-label="选择流量版位"></div>';
+}
+document.addEventListener('beforetoggle',event=>{
+  const menu=event.target;
+  if(event.newState!=='open'||!menu.matches?.('.pool-placement-menu'))return;
+  const row=rows.find(r=>r.id===Number(menu.dataset.placementRow));
+  if(!row)return;
+  const selected=row.placements||[];
+  menu.dataset.original=JSON.stringify(selected);
+  menu.innerHTML='<div class="pick-head"><strong>流量版位</strong></div>'+demandPlacementChoices(selected)+
+    '<div class="placement-actions"><button type="button" class="outline" popovertarget="'+menu.id+'" popovertargetaction="hide">取消</button><button type="button" class="primary" data-save-placements>保存</button></div>';
+},true);
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-save-placements]');
+  if(!button||button.disabled)return;
+  const menu=button.closest('.pool-placement-menu');
+  const row=rows.find(r=>r.id===Number(menu.dataset.placementRow));
+  if(!row||row.archived||workspaceState?.access?.publicReadOnly)return;
+  const before=row.placements||[];
+  if(JSON.stringify(before)!==menu.dataset.original){
+    menu.hidePopover();render();toast('流量版位已更新，请重新选择');return;
+  }
+  const selected=placementValues(menu);
+  if(JSON.stringify(before)===JSON.stringify(selected)){menu.hidePopover();return;}
+  const now=new Date().toISOString(),log={at:now,text:'流量版位由「'+(before.join('、')||'未指定')+'」调整为「'+(selected.join('、')||'未指定')+'」'};
+  button.disabled=true;
+  if(!await save(rows.map(r=>r.id===row.id?{...r,placements:selected,updated:now,logs:[...(r.logs||[]),log]}:r))){button.disabled=false;return;}
+  if(menu.isConnected)menu.hidePopover();
+  render();document.getElementById(menu.dataset.pick)?.focus({preventScroll:true});toast('流量版位已保存');
+});
 function poolTable(data) {
   const updated = view.nav==='已归档'||view.order==='updated';
   const head=poolColumns.map(column=>{
@@ -301,10 +336,9 @@ function poolTable(data) {
     const status = selectCell(r,'state',states,pill(r.state,states,stateColors));
     const owner = demandPersonCell(r,'owner');
     const actions='<div class="pool-row-actions">'+adjustGroupButton(r)+'<button type="button" class="glance-open" data-edit-demand="'+r.id+'">编辑</button></div>';
-    const placementText=demandPlacementLabel(r);
     const prd=safeHttpUrl(r.prdUrl);
     const documentLink=prd?'<a class="pool-prd-link" href="'+esc(prd)+'" target="_blank" rel="noopener noreferrer" aria-label="打开需求文档：'+esc(r.title)+'">打开文档 ↗</a>':'—';
-    const cells={title:name,actions,priority,rank,state:status,owner,engineers:demandPersonCell(r,'engineers'),prdUrl:documentLink,placements:'<button type="button" class="cell-value" data-edit-demand="'+r.id+'" title="'+esc(placementText)+'">'+esc(placementText)+'</button>',updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
+    const cells={title:name,actions,priority,rank,state:status,owner,engineers:demandPersonCell(r,'engineers'),prdUrl:documentLink,placements:poolPlacementCell(r),updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
     const classes={updated:'date',experiment:'pool-exp-cell'};
     return '<tr data-id="'+r.id+'">'+poolColumns.map(({field})=>
       '<td data-pool-field="'+field+'"'+(classes[field]?' class="'+classes[field]+'"':'')+'>'+cells[field]+'</td>').join('')+'</tr>';

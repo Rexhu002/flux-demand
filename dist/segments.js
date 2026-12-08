@@ -277,9 +277,20 @@ function trackPlacements(r){
 function placementChoice(name,value,checked){
   return '<label><input type="checkbox" name="'+name+'" value="'+esc(value)+'" '+(checked?'checked':'')+'>'+esc(value)+'</label>';
 }
+function placementPresets(){
+  return typeof workspaceState!=='undefined'&&workspaceState?.access?.placementPresets||['信息流','详情页推荐卡','周边推荐卡','搜索结果页','激励视频'];
+}
+function demandPlacementChoices(selected){
+  const presets=placementPresets();
+  return [...new Set([...selected,...presets])].map(value=>{
+    const option=placementChoice('placements',value,selected.includes(value));
+    return presets.includes(value)?option:option.replace('</label>',' <small>历史值</small></label>');
+  }).join('')||'<p>暂无可选版位</p>';
+}
 function placementPicker(name,selected,row={},empty='全部版位'){
+  if(name==='placements')return '<details class="placement-picker" data-placement-name="placements" data-empty="'+esc(empty)+'"><summary>流量版位 · <span>'+esc(selected.join('、')||empty)+'</span></summary><div class="placement-options">'+demandPlacementChoices(selected)+'</div></details>';
   const options=new Set([...selected,...demandPlacements(row),...observedPlacements(row),
-    ...(typeof rows==='undefined'?[]:rows.flatMap(r=>demandPlacements(r))), ...(typeof workspaceState!=='undefined'&&workspaceState?.access?.placementPresets||['信息流','详情页推荐卡','周边推荐卡','搜索结果页','激励视频'])]);
+    ...(typeof rows==='undefined'?[]:rows.flatMap(r=>demandPlacements(r))),...placementPresets()]);
   return '<details class="placement-picker" data-placement-name="'+name+'" data-empty="'+empty+'"><summary>流量版位 · <span>'+esc(selected.join('、')||empty)+'</span></summary>'+
     '<div class="placement-options">'+[...options].map(v=>placementChoice(name,v,selected.includes(v))).join('')+'</div>'+
     '<div class="add-person"><input data-placement-new maxlength="120" placeholder="自定义版位" aria-label="自定义版位"><button type="button" class="outline" data-placement-add>添加版位</button></div></details>';
