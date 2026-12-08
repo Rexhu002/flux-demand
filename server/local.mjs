@@ -1,3 +1,4 @@
+import {tickExperimentSources} from './experiment-sources.mjs';
 import {upstreamBaseline} from '../scripts/baseline.mjs';
 import {isActivityRoute} from './activity-access.mjs';
 import {pruneUsage} from './usage.mjs';
@@ -46,7 +47,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
     const assistantRoute=path.startsWith('/api/assistant/');
-    if(path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
+    if(path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
@@ -81,5 +82,10 @@ async function maintainUsage(){
 const maintenanceTimer=setInterval(maintainUsage,86400000);
 maintenanceTimer.unref();
 void maintainUsage();
+if(serverEnv.FLOWDESK_EXPERIMENT_SOURCES){
+  let busy=false;
+  const tick=async()=>{if(busy)return;busy=true;try{await tickExperimentSources(db,serverEnv);}catch{console.error('Experiment source maintenance failed');}finally{busy=false;}};
+  setInterval(tick,2000).unref();void tick();
+}
 server.listen(port,host,()=>console.log('Flowdesk listening on '+host+':'+server.address().port));
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>{db.close();process.exit(0);}));

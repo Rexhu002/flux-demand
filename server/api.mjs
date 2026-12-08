@@ -1,3 +1,4 @@
+import {experimentConfigWrites} from './experiment-sources.mjs';
 import {privateAccessPlan,privacyStatements,projectVisibleRecords,visibilityPrincipal} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
@@ -644,6 +645,9 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   const demandEvents=patch.changes.filter(c=>c.c==='demands').map(c=>({id:Number(c.k),action:c.v?'save':'delete'}));
   if(demandEvents.length)batch.push(db.prepare(`INSERT INTO demand_change_feed(company_id,revision,operation,items)
     SELECT ?,?,?,? WHERE EXISTS (${guard.guardSql})`).bind(company||'default',expectedRevision+1,actor?.operation||'edit',JSON.stringify(demandEvents),...guard.guardArgs));
+  if(demandEvents.length&&(await db.prepare('SELECT source FROM experiment_sources WHERE company=?').bind(company||'default').all()).results.length){
+    for(const {c,k,v} of patch.changes)if(c==='demands')batch.push(...experimentConfigWrites(db,company||'default',k,v,'EXISTS ('+guard.guardSql+')',guard.guardArgs));
+  }
   if(replay)batch.push(replay.receipt(expectedRevision+1,guard));
   let result;
   try{result=await db.batch(batch);}

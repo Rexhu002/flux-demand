@@ -1,3 +1,4 @@
+import {experimentSourceApi} from './experiment-sources.mjs';
 import {sitesDisplayName} from './identity.mjs';
 import {deploymentApi} from './deployment.mjs';
 import '../dist/access-policy.js';
@@ -165,6 +166,12 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
     const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
     const manager={...verified,managementRole,workAssistant,entitlement};
+    if(url.pathname==='/api/experiment-data'){
+      const grant=companyGrants.find(e=>e.roleId===team.memberRole);
+      if(!managementRole&&!grant)refuse();
+      const readAssigned=grant?async id=>(await assignedProgressRead(db,companyId,[],verified,grant,viewer,id,'member-experiment')).ok:null;
+      return await experimentSourceApi(request,db,env,companyId,{manager:!!managementRole,readAssigned});
+    }
     if(url.pathname==='/api/hive-board'){
       if(!managementRole)refuse();
       if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();

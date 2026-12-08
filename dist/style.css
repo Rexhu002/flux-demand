@@ -473,3 +473,10 @@ main:has(#home-space:not([hidden])) .intro p{margin:0}
 button.person-value{background:transparent;border:0;padding:3px 0;font:inherit;cursor:pointer}
 button.person-value:hover{text-decoration:underline}
 @media(max-width:700px){.gantt{--gtitle:132px;--gowner:74px;--gengineers:96px}}
+
+external-experiment:not([hidden]):not(:empty),external-source-picker:not(:empty){display:block;padding:16px 0;border-block-start:1px solid var(--line)}
+external-experiment svg{display:block;width:100%;max-height:150px}
+external-experiment [role=status]:empty{display:none}
+.external-key{display:flex;gap:1rem;margin-top:8px;color:#687584;font-size:13px}
+.external-key span+span{color:#387b61}
+.external-days{max-height:240px;overflow:auto}

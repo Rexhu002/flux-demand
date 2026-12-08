@@ -7,14 +7,22 @@ for(const file of releaseFiles().filter(file=>file.startsWith('dist/'))){
   assets[file.slice(4)]=readFileSync(file,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
-const modules=['dist/access-policy.js','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/assistant-ai.mjs','server/im-settings.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','server/member-access.mjs'];
+const modules=['dist/access-policy.js','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/experiment-sources.mjs','server/assistant-ai.mjs','server/im-settings.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','server/member-access.mjs'];
 const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
 export default {async scheduled(event,env){
+  await tickExperimentSources(env.DB,env);
   while((await pruneUsage(env.DB)).more){}
-},async fetch(request,env){
+},async fetch(request,env,ctx){
   const path=new URL(request.url).pathname;
   if(path.startsWith('/api/demo/'))return demoApi(new URL(request.url),request.method);
-  if(path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||isActivityRoute(path)||path.startsWith('/api/assistant/')||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies')return workbenchApi(request,env.DB,env,assets['/workspace.md'],siteIdentity(request,env),${JSON.stringify(upstreamBaseline(new URL('../',import.meta.url)))});
+  if(path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||isActivityRoute(path)||path.startsWith('/api/assistant/')||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
+    const result=await workbenchApi(request,env.DB,env,assets['/workspace.md'],siteIdentity(request,env),${JSON.stringify(upstreamBaseline(new URL('../',import.meta.url)))});
+    if(result.ok&&env.FLOWDESK_EXPERIMENT_SOURCES&&request.method==='POST'&&(path==='/api/experiment-data'||path==='/api/workspace')){
+      const company=new URL(request.url).searchParams.get('company')||'default';
+      ctx.waitUntil(tickExperimentSources(env.DB,env,fetch,Date.now(),company));
+    }
+    return result;
+  }
   if(request.method!=='GET'&&request.method!=='HEAD')return new Response(null,{status:405});
   if(path==='/download/flowdesk.tar.gz')return new Response(Uint8Array.from(atob(artifact),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="flowdesk.tar.gz"'}});
   const name=path==='/'?'/index.html':path;

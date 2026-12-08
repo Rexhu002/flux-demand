@@ -247,3 +247,7 @@ DATA_DIR=/srv/flowdesk-rehearsal node scripts/migrate-personnel.mjs default /srv
 ### v1 兼容约定
 
 受保护的接口包括公司策略 schema 与 hook 上下文、startContractHost 夹具参数、GET /api/team-access?view=assignment、POST /api/workspace 的 revision/changes 与受限交付写入结构，以及 /api/integrations/v1 的两类导入。v1 采用可选字段扩展。计划移除或改变已有字段含义时，先提供并行的新版本和迁移说明，旧接口至少保留两个后续稳定版且不少于 90 天。每个稳定版的 impact 与 breakingChanges 记录需要接入方处理的变化。
+
+## 可插拔实验数据源
+
+自托管管理员可为每个公司登记独立的只读实验适配器。启用后，保存实验分组会自动查询完整自然日数据，结果展示在实验详情。协议、部署配置和本地模拟源见[实验数据源接入说明](scripts/实验数据源.md)。

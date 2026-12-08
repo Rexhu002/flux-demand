@@ -169,3 +169,9 @@
 !scripts/verify-tree.mjs
 !drizzle/0017_demand_change_feed.sql
 !tests/upgrade-handoff.test.mjs
+!drizzle/0018_experiment_sources.sql
+!dist/external-experiment.js
+!server/experiment-sources.mjs
+!scripts/mock-experiment-source.mjs
+!scripts/实验数据源.md
+!tests/experiment-sources.test.mjs

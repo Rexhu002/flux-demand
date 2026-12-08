@@ -1,7 +1,7 @@
 {
-  "dataMigration": "本次甘特图更新无需迁移数据。",
-  "dataModel": "沿用现有需求名称、排期和绝对优先级字段。",
-  "contracts": "未排期需求以名称展示，点击查看详情，拖动名称可排期或排序。",
-  "environment": "部署配置无需调整。",
+  "dataMigration": "0018 自动新增实验数据源选择、待处理需求、查询版本和外部分天结果表。",
+  "dataModel": "实验外部结果独立保存，历史分段可读，现有手填数据和结论沿用原口径。",
+  "contracts": "新增只读适配器 POST /v1/experiment-data/query v1。",
+  "environment": "可选 FLOWDESK_EXPERIMENT_SOURCES。自托管内置调度；Worker 部署需为无人访问时的补查配置定时触发。",
   "breakingChanges": []
 }
