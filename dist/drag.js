@@ -33,13 +33,13 @@ let suppressClick = null;
 function beginDrag(event) {
   if (gesture || !event.isPrimary || event.button !== 0) return;
   if(workspaceState?.access?.assignedProgress)return;
-  const source = event.target.closest('.boardcard, .gbar, .backlog-card, .gnode, .grank, .glegend-source');
+  const source = event.target.closest('.boardcard, .gbar, .backlog-card, .grank, .glegend-source');
   if (!source) return;
   const row = rows.find(r => r.id === Number(source.dataset.id||source.dataset.owner||source.dataset.rankRow));
   const legend=source.dataset.legendNode;
   if ((!legend&&!row)||row?.archived&&!source.matches('.boardcard'))return;
   const board = source.matches('.boardcard');
-  const create=legend||source.dataset.createNode, reorder=source.matches('.grank');
+  const create=legend, reorder=source.matches('.grank');
   const backlog = source.matches('.backlog-card') || !!create;
   if((create||reorder)&&row?.archived)return;
   gesture = {
@@ -216,7 +216,7 @@ function autoScroll() {
     const axis=g.scroll.querySelector('.gticks');
     const left=axis?axis.getBoundingClientRect().left+g.scroll.scrollLeft:rect.left;
     const edge = g.x < left+margin ? Math.max(-margin,g.x-left-margin) : Math.max(0,g.x-rect.right+margin);
-    if (edge && (!g.create || g.x >= left)) {
+    if (edge && g.x >= left && !g.reorder) {
       const old = g.scroll.scrollLeft;
       g.scroll.scrollLeft += Math.sign(edge)*Math.ceil(Math.abs(edge)/3);
       if (old !== g.scroll.scrollLeft) preview(g);
@@ -388,12 +388,12 @@ document.addEventListener('click',async event=>{
 
 let ganttEntry=null;
 document.addEventListener('click',event=>{
-  const button=event.target.closest('.gnode,.grank,.glegend-source');
+  const button=event.target.closest('.grank,.glegend-source');
   if(!button)return;
   const row=rows.find(r=>r.id===Number(button.dataset.owner||button.dataset.rankRow));
   const legend=button.dataset.legendNode;
   if(!legend&&(!row||row.archived))return;
-  const kind=legend||button.dataset.createNode||'rank';
+  const kind=legend||'rank';
   const candidates=legend?filtered().filter(r=>!r.archived&&!hasGanttStage(r,kind)):[row];
   if(!candidates.length){toast('当前筛选下没有可添加该节点的需求');return;}
   ganttEntry={row,kind,candidates};

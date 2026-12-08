@@ -67,11 +67,7 @@ context.records=[
   {...slot(3,3,'2026-11-06'),archived:true}
 ];
 html=render();
-const rowStages=(view,id)=>Array.from(view.matchAll(/data-create-node="([^"]+)" data-owner="(\d+)"[^>]*>([^<]+)</g))
-  .filter(match=>Number(match[2])===id).map(match=>[match[1],match[3]]);
-assert.deepEqual(rowStages(html,1),[['product','产品方案设计'],['technical','技术/设计方案产出'],['waiting','待排期'],['exp','实验中'],['pause','暂停']]);
-assert.deepEqual(rowStages(html,3),[]);
-assert.doesNotMatch(html,/data-create-node="end" data-owner="1"/);
+assert.doesNotMatch(html,/data-create-node|gstage-picker|添加排期/);
 const backlog = html.match(/<section class="unscheduled"[^>]*>[\s\S]*?<\/section>/)[0];
 assert.match(backlog,/<button type="button" class="backlog-card" data-id="2" data-rank-target="2" title="无研发排期">无研发排期<\/button>/);
 assert.doesNotMatch(backlog,/data-create-node|data-person-field|data-rank-row|backlog-grip|gnode-tools/);
@@ -83,13 +79,19 @@ assert.deepEqual([...html.matchAll(/data-legend-node="([^"]+)"[^>]+>([^<]+)</g)]
   ['product','产品方案设计'],['technical','技术/设计方案产出'],['waiting','待排期'],['dev','开发中'],
   ['exp','实验中'],['end','已结束'],['pause','暂停']
 ]);
-const catalog=Object.entries(vm.runInContext('ganttStages',context));
-for(const [missing,expected] of catalog){
-  const scheduled=Object.fromEntries(catalog.filter(([kind])=>kind!==missing).map(([,stage])=>[stage.fields[0],'2026-11-08']));
-  context.records=[{id:12,title:'已有其他阶段',...scheduled}];
-  assert.deepEqual(rowStages(render(),12),[[missing,expected.label]]);
-  context.records[0][expected.fields[0]]='2026-11-08';
-  assert.doesNotMatch(render(),/class="gstage-picker"/);
+// The September overlap determines the lane even when only its October tail is loaded.
+context.records=[
+  {id:1,rank:1,title:'跨月重叠',planStart:'2026-09-01',planEnd:'2026-09-30',expStart:'2026-09-15',expEnd:'2026-11-10'},
+  {id:2,rank:2,title:'远期需求',demandEnd:'2027-03-01'}
+];
+for(const monthKey of ['2026-10','2026-11','2026-12']){
+  for(const readOnly of [false,true]){
+    const view=vm.runInContext('ganttView(records,'+JSON.stringify({monthKey,readOnly})+')',context);
+    assert.equal((view.match(/class="grow gtask"/g)||[]).length,2);
+    assert.ok(view.indexOf('跨月重叠')<view.indexOf('远期需求'));
+    assert.match(view,/--lanes:2/);
+    assert.match(view,/class="gbar exp"[^>]*?grid-row:2/);
+  }
 }
 context.records=[{id:1,title:'仅有实验回收',collected:'2026-11-05'}];
 assert.doesNotMatch(render(),/data-track="end"/);

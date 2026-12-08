@@ -482,7 +482,7 @@ external-experiment [role=status]:empty{display:none}
 .gmonth-band{grid-row:1;grid-column:-2/-1;display:grid;grid-template-columns:repeat(var(--days),minmax(0,1fr));background:#f4f6ef}
 .gmonth-band>span{border-inline-start:1px solid var(--line);padding:3px 0}
 .gmonth-band b{position:sticky;left:var(--gcols);padding:0 6px;white-space:nowrap;font-size:12px}
-.gscroll .gtask[hidden]{display:none}
+.gtask .gtrack{grid-template-rows:repeat(var(--lanes,1),24px)}
 .gscroll .gperson,.gscroll .ghead>b.gperson-head{position:sticky;z-index:2;left:var(--gtitle);background:var(--surface,white)}
 .gscroll .gperson+.gperson,.gscroll .ghead>.gperson-head+.gperson-head{left:calc(var(--gtitle) + var(--gowner))}
 .gscroll .ghead>b.gperson-head{background:#f4f6ef}

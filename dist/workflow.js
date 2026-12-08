@@ -375,30 +375,24 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
     return button+'<span class="gremove-slot" style="'+position+'"><button type="button" class="gremove-period" data-clear-period="'+kind+'" data-demand="'+r.id+
       '" data-period-key="'+esc(ganttPeriodKey(r,kind))+'" aria-label="'+esc('删除「'+r.title+'」的'+caption+'排期')+'" title="删除这段排期">×</button></span>';
   }
-  function nodeButtons(r){
-    if(!ganttEditAllowed(r))return '';
-    const choices=Object.entries(ganttStages).filter(([kind])=>!hasGanttStage(r,kind));
-    if(!choices.length)return '';
-    const buttons=choices.map(([kind,stage])=>'<button type="button" class="gnode '+kind+'" style="'+ganttColors(kind)+'" data-create-node="'+kind+'" data-owner="'+r.id+'" title="拖到本需求的日期格，或点击填写日期">'+esc(stage.label)+'</button>').join('');
-    return '<details class="gstage-picker" name="gantt-row-stages"><summary aria-label="'+esc('为「'+r.title+'」添加排期')+'">添加排期</summary><div class="gnode-tools">'+buttons+'</div></details>';
-  }
   function rankHandle(r){
     return r.archived?'':'<button type="button" class="grank" data-rank-row="'+r.id+'" title="拖动调整需求顺序，或点击填写绝对优先级" aria-label="调整'+esc(r.title)+'的绝对优先级">⠿</button>';
   }
   function row(r) {
     const laneEnds=[];
-    const bars=tracks(r).filter(inMonth).sort(([a,b],[c,d])=>(a||b).localeCompare(c||d)).map(t=>{
+    const periods=tracks(r).sort(([a,b],[c,d])=>(a||b).localeCompare(c||d));
+    const bars=periods.map(t=>{
       const start=t[0]||t[1], end=t[1]||t[0];
       let lane=laneEnds.findIndex(previous=>previous<start);
       if(lane<0) lane=laneEnds.length;
       laneEnds[lane]=end;
-      return bar(t,r,lane+1);
+      return inMonth(t)?bar(t,r,lane+1):'';
     });
-    const periods=esc(tracks(r).filter(inMonth).map(([a,b])=>(a||b)+'/'+(b||a)).join(' '));
-    if(readOnly)return '<div class="grow gtask" data-periods="'+periods+'"><a class="gname" href="#demands/'+r.id+'">'+esc(r.title)+'</a><div class="gtrack">'+bars.join('')+'</div></div>';
-    return '<div class="grow gtask" data-periods="'+periods+'" data-rank-target="'+r.id+'"><div class="gtask-label">'+rankHandle(r)+'<div><button class="gname" data-id="'+r.id+'" title="'+esc(r.title)+'"><b>'+esc(r.title)+'</b></button>'+nodeButtons(r)+'</div></div>'+ganttPeople(r)+'<div class="gtrack">'+bars.join('')+'</div></div>';
+    const track='<div class="gtrack" style="--lanes:'+laneEnds.length+'">'+bars.join('')+'</div>';
+    const title=esc(r.title);
+    if(readOnly)return '<div class="grow gtask"><a class="gname" href="#demands/'+r.id+'">'+title+'</a>'+track+'</div>';
+    return '<div class="grow gtask" data-rank-target="'+r.id+'"><div class="gtask-label">'+rankHandle(r)+'<button class="gname" data-id="'+r.id+'" title="'+title+'"><b>'+title+'</b></button></div>'+ganttPeople(r)+track+'</div>';
   }
-  const visible=scheduled.filter(r=>tracks(r).some(inMonth));
 
   const ticks=calendar.map(({date,kind,label,weekday})=>{
     const marker={holiday:'休',makeup:'班'}[kind]||weekday;
@@ -420,18 +414,18 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const backlog=noSchedule.length?'<section class="unscheduled" aria-label="未排期需求"><h3>未排期需求 <small>'+noSchedule.length+' 条</small></h3><div>'+
     noSchedule.map(r=>readOnly?'<a class="backlog-card" href="#demands/'+r.id+'" title="'+esc(r.title)+'">'+esc(r.title)+'</a>':
       '<button type="button" class="backlog-card" data-id="'+r.id+'" data-rank-target="'+r.id+'" title="'+esc(r.title)+'">'+esc(r.title)+'</button>').join('')+'</div></section>':'';
-  const empty='<p class="gempty"'+(visible.length?' hidden':'')+'>当前日期范围没有需求排期。</p>';
+  const empty=scheduled.length?'':'<p class="gempty">当前筛选下没有已排期需求。</p>';
   if(readOnly){
     const monthLink=(offset,label)=>'<a class="outline" href="#demands/gantt/'+localDate(new Date(year,month-1+offset,1)).slice(0,7)+'">'+label+'</a>';
     return '<div class="gtools"><div class="gmonths">'+monthLink(-1,'上个月')+'<strong>'+monthKey+'</strong>'+monthLink(1,'下个月')+'<a class="outline" href="#demands/gantt">本月</a></div></div>'+
       calendarKey+'<section class="gscroll member-gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><div class="gticks">'+ticks+
-      '</div></div>'+visible.map(row).join('')+'</div></section>'+empty+backlog;
+      '</div></div>'+scheduled.map(row).join('')+'</div></section>'+empty+backlog;
   }
   const legend=Object.entries(ganttStages).map(([kind,stage])=>'<button type="button" class="glegend-source" data-legend-node="'+kind+'" style="'+ganttColors(kind)+'" title="拖到需求行的日期，或点击选择需求">'+stage.label+'</button>').join('');
   const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="定位月份" value="'+monthKey+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
   return heading+calendarKey+'<p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'左右滑动查看相邻月份。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。排期不会自动更改当前状态。拖色条中间平移，拖两端调整周期。点色条查看详情，悬停点 × 删除该段排期。</p>'+
-    '<section class="gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+visible.map(row).join('')+dropLane+'</div></section>'+
+    '<section class="gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+scheduled.map(row).join('')+dropLane+'</div></section>'+
     empty+backlog;
 }
 
@@ -443,25 +437,8 @@ function mountGantt(root,changeMonth){
   const ticks=[...grid.querySelectorAll('.gticks > [data-date]')];
   const focus=grid.dataset.month,first=ticks[0].dataset.date;
   const cell=()=>grid.querySelector('.gticks').getBoundingClientRect().width/ticks.length;
-  const rows=[...grid.querySelectorAll('[data-periods]')].map(el=>[el,el.dataset.periods.split(' ').map(p=>p.split('/'))]);
-  const empty=root.querySelector('.gempty');
-  function visibleRows(){
-    const unit=cell();
-    if(!unit)return;
-    const left=Math.min(ticks.length-1,Math.max(0,Math.floor(scroll.scrollLeft/unit+0.02)));
-    const track=grid.querySelector('.gticks').getBoundingClientRect();
-    const right=Math.min(ticks.length-1,Math.ceil((scroll.getBoundingClientRect().right-track.left)/unit-0.02)-1);
-    const from=ticks[left].dataset.date,to=ticks[Math.max(left,right)].dataset.date;
-    let count=0;
-    for(const [el,ranges] of rows){
-      el.hidden=!ranges.some(([a,b])=>a<=to&&b>=from);
-      if(!el.hidden)count++;
-    }
-    if(empty)empty.hidden=count>0;
-  }
   function initialPosition(){
     scroll.scrollLeft=(ganttColumn(first,focus+'-01')-1)*cell();
-    visibleRows();
   }
   if(cell())initialPosition();
   else requestAnimationFrame(()=>{if(scroll.isConnected)initialPosition();});
@@ -469,7 +446,6 @@ function mountGantt(root,changeMonth){
   scroll.addEventListener('scroll',()=>{
     clearTimeout(timer);
     if(typeof gesture!=='undefined'&&gesture?.active)return;
-    visibleRows();
     timer=setTimeout(()=>{
       if(!scroll.isConnected||!scroll.clientWidth||(typeof gesture!=='undefined'&&gesture))return;
       const unit=cell();if(!unit)return;
