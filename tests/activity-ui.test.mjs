@@ -51,10 +51,10 @@ test('timeline pages keep operation, effective, and data dates separate, escape 
   assert.match(ctx.demandActivityTimeline(row),/操作记录/);
   await ctx.loadAudit(container);
   for(const term of ['第 2 段','模拟同步','owner','生效日 2026-12-01','统计日 2026-11-30 至 2026-12-01','&lt;B&gt;','&lt;原因&gt;']) assert.ok(list.html.includes(term),term);
-  assert.doesNotMatch(list.html,/OLD PROGRESS/);
-  assert.match(controls.innerHTML,/查看更早记录/);
+  assert.ok(list.html.indexOf('OLD PROGRESS')>=0&&list.html.indexOf('OLD PROGRESS')<list.html.indexOf('导入日报'));
+  assert.match(controls.innerHTML,/查看更多记录/);
   await ctx.loadAudit(container);
-  assert.match(seen[1],/before=2/);
+  assert.match(seen[1],/after=2/);
   assert.match(list.html,/OLD PROGRESS/);assert.doesNotMatch(list.html,/DUPLICATE CLIENT LOG/);
   ctx.workspaceState.access.restricted=true;
   list.html='';await ctx.loadAudit(container);

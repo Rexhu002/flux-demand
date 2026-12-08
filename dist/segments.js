@@ -80,6 +80,11 @@ function demandArmEditor(row){
   return '<section class="inline-arm-config"><div class="result-heading"><div><h3>实验分组与 SID</h3><p>'+esc(groups.length?groups.map(g=>g.name+' · '+(g.sid||'待分配')).join(' / '):row?.sid?'当前 SID '+row.sid:'尚未配置分组')+'</p></div>'+
     (row?.archived?'':'<button type="button" class="outline" data-edit-arms aria-expanded="false" aria-controls="demand-arm-fields">编辑分组与 SID</button>')+'</div><div id="demand-arm-fields" hidden></div></section>';
 }
+function armInitialDate(row,existing){
+  if(!existing&&row?.armDraftStart)return row.armDraftStart;
+  if(!existing&&row?.launchDate&&row.launchDate<=reportToday())return row.launchDate;
+  return reportToday();
+}
 function openDemandArms(form,row){
   const target=form.querySelector('#demand-arm-fields'),button=form.querySelector('[data-edit-arms]');
   if(!target.hidden){
@@ -87,11 +92,11 @@ function openDemandArms(form,row){
   }
   const existing=row&&hasExistingSegment(row);
   target.innerHTML=armSections(row?(existing?knownArms(row):row.experimentArmDraft||[]):[],true)+
-    '<div class="formgrid"><label class="field">分组生效日<input name="armStart" type="date" max="'+reportToday()+'" value="'+reportToday()+'"></label>'+
+    '<div class="formgrid"><label class="field">分组生效日<input name="armStart" type="date" max="'+reportToday()+'" value="'+esc(armInitialDate(row,existing))+'"></label>'+
     '<label class="field">观察结束日（可选）<input name="armEnd" type="date" value="'+esc(row?.expEnd)+'"></label></div>'+
-    (!existing&&row?.experimentArmDraft?.length?'<label><input type="checkbox" name="activateDraft">让已填写的计划分组生效</label>':'')+
+    (!existing?'<label><input type="checkbox" name="activateDraft">保存后让分组生效并开始追踪</label>':'')+
     (existing?'<label class="field">调整原因<input name="armReason" maxlength="120"></label>':'')+
-    '<p class="exp-note">'+(existing?'变更 SID、策略或流量占比时会封存当前段。仅改组名沿用当前段。新段从生效日的下一个完整自然日开始看数。':'填写各组 SID、策略和生效日即可开始追踪。尚未分配全部 SID 时，保存为计划分组。')+'</p>';
+    '<p class="exp-note">'+(existing?'变更 SID、策略或流量占比时会封存当前段。仅改组名沿用当前段。新段从生效日的下一个完整自然日开始看数。':'默认保存为计划分组。填齐 SID 和策略后，勾选上方选项即可开始追踪。')+'</p>';
   target.dataset.initial=JSON.stringify(armInputs(target));target.dataset.run=String(row?runNumber(row):1);
   target.hidden=false;button.setAttribute('aria-expanded','true');button.textContent='撤销本次分组编辑';target.querySelector('input').focus();
 }
@@ -136,26 +141,32 @@ function saveArmConfiguration(row,arms,settings,now=new Date().toISOString()){
 function applyDemandArms(row,form,now){
   const scope=form.querySelector('#demand-arm-fields');
   if(!scope||scope.hidden)return row;
-  const activate=!!form.elements.activateDraft?.checked;
-  if(!activate&&scope.dataset.initial===JSON.stringify(armInputs(scope))){
-    if(['armStart','armEnd','armReason'].some(k=>form.elements[k]&&form.elements[k].value!==form.elements[k].defaultValue))
-      throw Error('日期和调整原因随分组变更一起保存。请修改分组，或撤销本次分组编辑。');
-    return row;
-  }
+  const existing=hasExistingSegment(row),activate=!!form.elements.activateDraft?.checked;
+  const changed=k=>form.elements[k]&&form.elements[k].value!==form.elements[k].defaultValue;
+  const sameArms=scope.dataset.initial===JSON.stringify(armInputs(scope));
+  if(!activate&&sameArms&&!['armStart','armEnd','armReason'].some(changed))return row;
   if(Number(scope.dataset.run)!==runNumber(row))throw Error('实验分段已更新，请重新打开需求。');
-  const existing=hasExistingSegment(row),arms=readArmFields(scope,true);
-  if(!existing&&!activate&&(!arms.length||arms.some(a=>!a.sid))){
-    return {...row,experimentArmDraft:arms,logs:[...row.logs,{at:now,text:'更新实验分组草稿'}]};
-  }
-  readArmFields(scope);
-  return saveArmConfiguration(row,arms,{start:form.elements.armStart.value,expEnd:form.elements.armEnd.value,reason:form.elements.armReason?.value||''},now);
+  const start=form.elements.armStart.value,expEnd=form.elements.armEnd.value;
+  if(!existing&&!activate)return saveArmDraft(row,readArmFields(scope,true),start,expEnd,row.guardrail||'',now);
+  const arms=readArmFields(scope);
+  if(existing&&(changed('armStart')||changed('armReason'))&&matchingArms(row,arms))
+    throw Error('生效日与调整原因仅在开始新实验段时使用。');
+  return saveArmConfiguration(row,arms,{start,expEnd,reason:form.elements.armReason?.value||''},now);
+}
+function saveArmDraft(row,arms,start,expEnd,guardrail,now){
+  if(!start||start>reportToday())throw Error('请填写有效的分组生效日。');
+  if(expEnd&&expEnd<start)throw Error('观察结束日不能早于分组生效日。');
+  if(JSON.stringify(arms)===JSON.stringify(row.experimentArmDraft||[])&&start===row.armDraftStart&&
+      expEnd===(row.expEnd||'')&&guardrail===(row.guardrail||''))return row;
+  return {...row,experimentArmDraft:arms,armDraftStart:start,expEnd,guardrail,updated:now,
+    logs:[...(row.logs||[]),{at:now,text:'更新实验分组草稿'}]};
 }
 function segmentForm(row){
   const existing=hasExistingSegment(row);
   const arms=!existing&&row.experimentArmDraft?.length?row.experimentArmDraft:knownArms(row);
   openDialog(dhead(existing?'调整实验分组':'登记 SID',row.title)+'<form id="sid-form" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody">'+
     '<p class="exp-note">同组多个 SID 用逗号分隔。复制一列 SID 后，可从目标组开始逐行粘贴。</p>'+
-    armSections(arms)+'<div class="formgrid" data-arm-effective><label class="field">生效日期（北京时间）<input name="start" type="date" required max="'+reportToday()+'" value="'+(!existing&&row.armDraftStart?esc(row.armDraftStart):!existing&&row.launchDate&&row.launchDate<=reportToday()?esc(row.launchDate):reportToday())+'"></label>'+
+    armSections(arms)+'<div class="formgrid" data-arm-effective><label class="field">生效日期（北京时间）<input name="start" type="date" required max="'+reportToday()+'" value="'+esc(armInitialDate(row,existing))+'"></label>'+
     (existing?'<label class="field">调整原因<input name="reason" maxlength="120"></label>':'')+'</div>'+
     '<details class="arm-options"><summary>护栏与观察结束日</summary><div class="formgrid">'+flowField(row,'guardrail')+flowField(row,'expEnd','date')+'</div></details>'+
     '<p role="status" class="arm-effect"></p><p role="alert" class="exp-error"></p></div>'+
@@ -369,13 +380,7 @@ document.addEventListener('submit',async e=>{
     const draft=!!e.submitter?.hasAttribute('data-arm-draft')&&!existing;
     const arms=readArmFields(f,draft),fd=new FormData(f);
     const now=new Date().toISOString();
-    if(draft&&(!fd.get('start')||fd.get('start')>reportToday()))throw Error('请填写有效的分组生效日。');
-    if(draft && JSON.stringify(arms)===JSON.stringify(row.experimentArmDraft||[]) &&
-       fd.get('start')===row.armDraftStart && (fd.get('guardrail')||'')===(row.guardrail||'') &&
-       (fd.get('expEnd')||'')===(row.expEnd||'')){
-      finishDemandDialog(row.id);toast('当前配置已是最新');return;
-    }
-    const next=draft?{...row,experimentArmDraft:arms,armDraftStart:fd.get('start'),guardrail:fd.get('guardrail')||'',expEnd:fd.get('expEnd')||'',updated:now,logs:[...(row.logs||[]),{at:now,text:'更新实验分组草稿'}]}:
+    const next=draft?saveArmDraft(row,arms,fd.get('start'),fd.get('expEnd')||'',fd.get('guardrail')||'',now):
       saveArmConfiguration(row,arms,{start:fd.get('start'),reason:String(fd.get('reason')||''),
         guardrail:String(fd.get('guardrail')||'').trim(),expEnd:fd.get('expEnd')},now);
     if(next!==row&&!await save(records.map(r=>r.id===row.id?next:r)))return;

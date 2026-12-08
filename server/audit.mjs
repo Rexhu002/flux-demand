@@ -178,10 +178,13 @@ export function restoreAuditStatement(db,{scope,id,applying,target,company,actor
       ${company?'old.company_id=part.scope AND ':''}old.collection='demands' AND old.record_id=json_extract(item.value,'$.k'))`)
     .bind(scope,new Date().toISOString(),who.kind,who.id,who.label,who.delegatedBy,id,scope,id,scope,id);
 }
-export async function readAudit(db,companyId,demandId,{restricted=false,before=null,principal=''}={}){
+export async function readAudit(db,companyId,demandId,{restricted=false,before=null,after=null,principal=''}={}){
   const args=[companyId,demandId],conditions=['company_id=?','demand_id=?'];
   conditions.push('NOT EXISTS (SELECT 1 FROM demand_visibility WHERE company_id=? AND demand_id=? AND is_private=1 AND principal<>?)');
   args.push(companyId,demandId,principal);
+  if(after!==null){
+    conditions.push('id>?');args.push(after);
+  }
   if(before!==null&&before!==undefined&&before!==''){
     if(!Number.isSafeInteger(Number(before))||Number(before)<=0)throw Object.assign(Error('操作记录游标无效'),{status:400});
     conditions.push('id<?');args.push(Number(before));
@@ -189,7 +192,7 @@ export async function readAudit(db,companyId,demandId,{restricted=false,before=n
   if(restricted){
     conditions.push("action IN ("+memberAuditActions.map(()=>'?').join(',')+")");args.push(...memberAuditActions);
   }
-  const {results}=await db.prepare('SELECT * FROM audit_events WHERE '+conditions.join(' AND ')+' ORDER BY id DESC LIMIT 51').bind(...args).all();
+  const {results}=await db.prepare('SELECT * FROM audit_events WHERE '+conditions.join(' AND ')+' ORDER BY id '+(after===null?'DESC':'ASC')+' LIMIT 51').bind(...args).all();
   const events=results.slice(0,50).map(r=>{
     const d=JSON.parse(r.detail);
     return {id:r.id,at:r.at,actor:{kind:r.actor_kind,id:r.actor_id,label:r.actor_label},action:r.action,label:auditLabels[r.action],

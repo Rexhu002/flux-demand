@@ -143,6 +143,15 @@ test('editing a demand exposes draft and live SID mappings and keeps prior obser
   const draft=ctx.applyDemandArms({id:9,logs:[]},form,updatedAt);
   assert.equal(draft.experimentArmDraft[1].sid,'');assert.equal(draft.sid,undefined);
   choices[1].sid='B1,B2';form.elements.activateDraft={checked:true};
+  assert.equal(draft.armDraftStart,'2026-11-30');
+  form.elements.activateDraft.checked=false;
+  form.elements.armEnd.value='2026-12-10';
+  const complete=ctx.applyDemandArms(draft,form,updatedAt);
+  assert.equal(complete.sid,undefined);assert.equal(complete.expEnd,'2026-12-10');
+  scope.dataset.initial=JSON.stringify(ctx.armInputs(scope));
+  form.elements.armEnd.value='2026-12-12';
+  assert.equal(ctx.applyDemandArms(complete,form,updatedAt).expEnd,'2026-12-12');
+  form.elements.activateDraft.checked=true;
   const first=ctx.applyDemandArms({...draft,experimentArmDraft:choices},form,updatedAt);
   assert.equal(first.sid,'B1,B2');assert.equal(ctx.runNumber(first),1);assert.equal(first.experimentArmDraft,undefined);
 });

@@ -65,7 +65,7 @@ function scopedMetricGroups(stage,arms=knownArms(stage)){
         const days=source.days.filter(day=>rawDates.get(place).has(day.date));
         if(!days.length)continue;
         const index=resolved.findIndex(g=>!g.custom&&(g.placement||'')===place&&g.controlSid===control.sid&&g.sid===treatment.sid);
-        const base=resolved[index]||{...source.group,name:treatment.name,controlSid:control.sid,sid:treatment.sid,
+        const base=resolved[index]||{...source.group,name:treatment.name,controlSid:control.sid,sid:treatment.sid,controlStrategy:control.strategy,change:treatment.strategy,
           controlShare:control.share??source.group.controlShare,share:treatment.share??source.group.share};
         const byDate=new Map((base.days||[]).map(day=>[day.date,day]));
         for(const day of days)byDate.set(day.date,day);
@@ -406,19 +406,24 @@ function automaticPlacementTotals(stage){
   }).join('');
   return '<section class="experiment-core"><h3>版位合计 · '+esc(places.join('、'))+'</h3>'+cards+'</section>';
 }
-function experimentCorePanel(stage){
-  const linked=sidSpendReadings(stage),groups=linked?.groups||stage.metricGroups||[];
+function experimentCorePanel(stage,linked=sidSpendReadings(stage)){
+  const groups=linked?.groups||scopedMetricGroups(stage);
   return '<section class="experiment-core"><h3>核心指标 · 本段全部完整日</h3>'+
     (groups.length?groups.map(g=>coreMetricTable(stage,g,false)).join(''):(linked&&!linked.uniquePair?'':coreMetricTable(stage,null,false))+'<p class="exp-note">在「实验分组报告」录入曝光、点击、消耗和深转化后，可计算全部七项指标。</p>')+'</section>';
 }
 
-function groupReportPanel(row,stage){
-  const groups=stage.metricGroups||[], attrs=' data-report-row="'+row.id+'" data-report-stage="'+stage.number+'"';
+function groupReportPanel(row,stage,groups=scopedMetricGroups(stage)){
+  const stored=stage.metricGroups||[];
+  const storedIndex=g=>stored.findIndex(item=>item===g||(!item.custom&&!g.custom&&item.sid===g.sid&&item.controlSid===g.controlSid&&(item.placement||'')===(g.placement||'')));
+  const visible=new Set(groups.map(storedIndex));
+  const others=stage.closed?[]:stored.map((g,index)=>visible.has(index)?null:{g,index}).filter(Boolean);
+  const attrs=' data-report-row="'+row.id+'" data-report-stage="'+stage.number+'"';
   return '<section class="group-review"><div class="exp-caption"><h3>实验分组报告</h3><div class="exp-actions">'+
     (!stage.closed?'<button class="outline" data-group-add'+attrs+'>新增分组</button>':'')+
     (groups.length?'':'<button class="outline" data-group-example>查看示例报告</button>')+'</div></div>'+
-    (groups.length?groups.map((g,index)=>'<div class="exp-caption"><h4>'+esc(g.name)+'</h4>'+(!stage.closed?'<button class="outline" data-group-edit="'+index+'"'+attrs+'>编辑分组与日报</button>':'')+'</div>'+groupTable(stage,g)).join(''):
-    '<p class="exp-note">录入各组每日曝光、点击、消耗和深转化，生成七项指标的对照表与结论。</p>')+'</section>';
+    (groups.length?groups.map(g=>'<div class="exp-caption"><h4>'+esc(g.name)+'</h4>'+(!stage.closed&&storedIndex(g)>=0?'<button class="outline" data-group-edit="'+storedIndex(g)+'"'+attrs+'>编辑分组与日报</button>':'')+'</div>'+groupTable(stage,g)).join(''):
+    '<p class="exp-note">录入各组每日曝光、点击、消耗和深转化，生成七项指标的对照表与结论。</p>')+
+    (others.length?'<details><summary>其他已录入分组（'+others.length+'）</summary>'+others.map(({g,index})=>'<button class="outline" data-group-edit="'+index+'"'+attrs+'>'+esc([g.name,g.placement].filter(Boolean).join(' · '))+' · 编辑</button>').join('')+'</details>':'')+'</section>';
 }
 function singleGroupDay(custom){
   const labels=[...baseColumns,...(custom?['CVR 转化数','CVR 基数']:[]),'入组量（可选）'];
@@ -520,9 +525,10 @@ document.addEventListener('click',e=>{
     if(!stage.closed)groupEditor(row,b.hasAttribute('data-group-add')?-1:Number(b.dataset.groupEdit));
     return;
   }
+  const groups=scopedMetricGroups(stage);
   const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+esc(row.title)+' · 实验报告</title><style>body{font:15px/1.6 system-ui;margin:2em}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.5em;text-align:left}thead{background:#eef1ec}td{white-space:pre-line}a{overflow-wrap:anywhere}</style><h1>'+esc(row.title)+'</h1><p>'+esc(segmentLabel(stage))+'</p>'+
-    '<p>流量版位 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+armOverview(stage)+((stage.metricGroups?.length||stage.dailyMeasurements?.length)?'<h2>普通实验分析</h2>'+
-      (stage.metricGroups?.length?stage.metricGroups.map(g=>'<h3>'+esc(g.name)+'</h3>'+groupTable(stage,g)).join(''):coreMetricTable(stage,null)):'')+
+    '<p>流量版位 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+armOverview(stage)+((groups.length||stage.dailyMeasurements?.length)?'<h2>普通实验分析</h2>'+
+      (groups.length?groups.map(g=>'<h3>'+esc(g.name)+'</h3>'+groupTable(stage,g)).join(''):coreMetricTable(stage,null)):'')+
     automaticPlacementTotals(stage)+manualRecords(stage).map(record=>'<h2>手动观测 · '+esc(record.name)+'</h2>'+manualResults(stage,record)).join('')+
     ((stage.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):'')+'</html>';
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');

@@ -1,7 +1,7 @@
 {
-  "dataMigration": "详情时间线更新无需迁移数据。",
-  "dataModel": "沿用现有需求排期、状态与实验分段记录。",
-  "contracts": "需求进展可从现有实验配置日志展示保存日与改动项，成员时间线沿用原有接口。",
+  "dataMigration": "无需数据库迁移。",
+  "dataModel": "沿用现有 SID 日数据、分组草稿日期与操作记录。",
+  "contracts": "需求时间线和操作记录按时间正序展示。审计读取增加可选 after 游标。首页与实验报告采用本段全部完整日。",
   "environment": "沿用现有部署配置。",
   "breakingChanges": []
 }

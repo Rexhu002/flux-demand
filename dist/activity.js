@@ -60,7 +60,7 @@ function activityTime(at) {
 }
 
 function legacyAuditRows(logs) {
-  return logs.slice().reverse().map(log=>'<li><div class="activity-meta"><time>'+esc(activityTime(log.at))+'</time><span>历史记录 · 操作人未核实</span></div><p>'+esc(log.text)+'</p></li>').join('');
+  return logs.slice().sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).map(log=>'<li><div class="activity-meta"><time>'+esc(activityTime(log.at))+'</time><span>历史记录 · 操作人未核实</span></div><p>'+esc(log.text)+'</p></li>').join('');
 }
 
 function auditEntries(events) {
@@ -102,21 +102,21 @@ async function loadAudit(container) {
   if (button) button.disabled = true;
   try {
     const query = new URLSearchParams({company:companyId,demand:id});
-    if (cursor) query.set('before',cursor);
+    query.set('after',cursor||'0');
     const response = await fetch('/api/audit?'+query,{credentials:'same-origin',cache:'no-store'});
     if (!response.ok) throw Error(response.status===403?'当前账号无权查看该需求的操作记录。':'读取失败，请重试。');
     const result = await response.json();
     if (!container.isConnected) return;
-    list.insertAdjacentHTML('beforeend',auditEntries(result.events));
     container.dataset.loaded = '1';
     container.dataset.cursor = result.next == null ? '' : String(result.next);
-    controls.innerHTML = result.next == null ? '' : '<button type="button" class="outline" data-audit-next>查看更早记录</button>';
-    if (result.next == null && !workspaceState.access?.restricted) {
+    controls.innerHTML = result.next == null ? '' : '<button type="button" class="outline" data-audit-next>查看更多记录</button>';
+    if (!cursor && !workspaceState.access?.restricted) {
       const row = rows.find(d=>String(d.id)===id);
       const logs = row?.logs || [];
       const count = result.legacyCount == null ? logs.length : result.legacyCount;
       list.insertAdjacentHTML('beforeend',legacyAuditRows(logs.slice(0,count)));
     }
+    list.insertAdjacentHTML('beforeend',auditEntries(result.events));
     status.textContent = list.children.length ? '' : '暂无操作记录。';
   } catch (error) {
     status.textContent = error.message || '读取失败，请重试。';

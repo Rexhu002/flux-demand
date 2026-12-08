@@ -8,6 +8,10 @@
     ['scheduleQueueDate','待排期'],['planStart','研发开始'],['planEnd','研发结束']
   ];
 
+  function instant(value){
+    if(value.length===10)return Date.parse(value+'T00:00:00+08:00');
+    return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)?value:value+'+08:00');
+  }
   function businessDay(value){
     if(typeof value!=='string')return '';
     const prefix=value.slice(0,10);
@@ -16,7 +20,7 @@
     if(!Number.isFinite(midnight)||new Date(midnight).toISOString().slice(0,10)!==prefix)return '';
     if(value===prefix)return value;
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value))return '';
-    const time=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)?value:value+'+08:00');
+    const time=instant(value);
     return Number.isFinite(time)?new Date(time+8*3600000).toISOString().slice(0,10):'';
   }
 
@@ -46,7 +50,8 @@
     const result=[];
     function add(value,title,kind,stage=0){
       const day=businessDay(value);
-      if(day)result.push({day,title,kind,stage});
+      if(!day)return;
+      result.push({time:instant(value),event:{day,title,kind,stage}});
     }
     add(row.created,'创建需求','记录');
     for(const [key,title] of planned)add(row[key],title,'计划');
@@ -76,7 +81,7 @@
       const change=log.text.match(/(?:^|；)状态由「([^」]+)」调整为「([^」]+)」(?:；|$)/);
       if(change&&statuses.has(change[1])&&statuses.has(change[2]))add(log.at,change[1]+' → '+change[2],'状态');
     }
-    return result.sort((a,b)=>a.day.localeCompare(b.day));
+    return result.sort((a,b)=>a.time-b.time).map(item=>item.event);
   }
 
   const periods=[
@@ -118,7 +123,7 @@
       if(!history.has(e.day))history.set(e.day,[]);
       history.get(e.day).push(e);
     }
-    const activity=[...history].sort(([a],[b])=>b.localeCompare(a));
+    const activity=[...history].sort(([a],[b])=>a.localeCompare(b));
     const schedule=planEntries(plans);
     const name='timeline-view-'+(++sequence);
     const usePlan=schedule.length>0&&activity.every(([,entries])=>entries.every(e=>e.title==='创建需求'));
@@ -126,7 +131,7 @@
     if(!items.length)return '<section class="demand-timeline"><header>'+heading+'</header><p>暂无进展记录或计划排期。</p></section>';
     const choice=(value,label,checked)=>'<label><input type="radio" name="'+name+'" value="'+value+'"'+(checked?' checked':'')+'><span>'+label+'</span></label>';
     const controls='<div class="timeline-switch" role="radiogroup" aria-label="时间线视图">'+choice('history','进展记录',!usePlan)+choice('plan','计划排期',usePlan)+'</div>';
-    const records=activity.length?'<p class="timeline-order">最近在前</p>'+timelineTrack(activity,'进展记录，按日期从近到远'):'<p>暂无已登记的进展。</p>';
+    const records=activity.length?timelineTrack(activity,'进展记录，按日期从早到晚'):'<p>暂无已登记的进展。</p>';
     const planned=schedule.length?timelineTrack(schedule.map(e=>[e.date,[e]]),'计划排期，按日期从早到晚'):'<p>暂无已登记的排期。</p>';
     return '<section class="demand-timeline" aria-label="需求时间线"><header>'+heading+controls+'</header>'+
       '<div class="timeline-history">'+records+'</div><div class="timeline-plan">'+planned+'</div></section>';

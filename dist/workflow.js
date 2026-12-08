@@ -136,7 +136,7 @@ function decisionSnapshot(row,outcome,reason,at){
 function decisionTimeline(stage){
   const decisions=stage.experimentDecisions||[];
   if(!decisions.length)return '';
-  return '<section class="decision-history"><h3>实验决策记录</h3>'+[...decisions].reverse().map(item=>
+  return '<section class="decision-history"><h3>实验决策记录</h3>'+[...decisions].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).map(item=>
     '<details><summary>'+esc(activityDayFormat.format(new Date(item.at))+' · '+item.outcome+' · 第 '+item.segment+' 段')+'</summary><p>'+esc(item.reason)+'</p><p>SID '+esc(item.arms.map(a=>a.sid).join(' / ')||'未标注')+' · 护栏 '+esc(item.guardrail||'未填写')+'</p>'+
     (item.observations.length?item.observations.map(r=>'<p>'+esc([r.group,r.start&&r.start+' 至 '+r.date,r.kind,r.metric,r.comparison,'change' in r?groupNumber(r.change,'%',true):relativeChange(r),r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</p>').join(''):'<p>记录时暂无完整日观测。</p>')+'</details>').join('')+'</section>';
 }

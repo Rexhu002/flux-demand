@@ -385,7 +385,7 @@ function homeDemand(row){
     return fields;
   }
   const summary=compact(row);
-  if(row.sidDaily?.length)summary.sidDaily=row.sidDaily;
+  if(!row.archived && row.sidDaily?.length && (row.experimentArms?.length || row.metricGroups?.length))summary.sidDaily=row.sidDaily;
   if(row.segmentHistory)summary.segmentHistory=row.segmentHistory.map(compact);
   return summary;
 }
@@ -401,10 +401,7 @@ async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
     ELSE json_set(r.payload,'$.focusDate',f.focus_date) END ${index?`WHEN 'reportHistory' THEN CASE
       WHEN (json_extract(r.payload,'$.mode')='week' AND json_extract(r.payload,'$.usedForBriefing')=1)
         OR EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=? AND is_private=1 AND principal<>?) THEN r.payload
-      ELSE json_remove(r.payload,'$.markdown') END`:''} ${home?`WHEN 'demands' THEN json_set(
-      json_remove(r.payload,'$.sidDaily','$.dailyRevisions','$.manualObservations','$.dailyProgress','$.desc'),'$.sidDaily',
-      json((SELECT json_group_array(json(d.value)) FROM json_each(r.payload,'$.sidDaily') d
-        WHERE json_extract(r.payload,'$.state')='实验中' AND json_extract(d.value,'$.date') BETWEEN ? AND ?)))
+      ELSE json_remove(r.payload,'$.markdown') END`:''} ${home?`WHEN 'demands' THEN json_remove(r.payload,'$.dailyRevisions','$.manualObservations','$.dailyProgress','$.desc')
     WHEN 'revenue' THEN json_remove(r.payload,'$.customers')`:''} ELSE r.payload END AS payload`;
   const reportOnly=['report','report-index'].includes(view);
   const selection=home?homeFilter:view==='work'?" AND r.collection<>'reportHistory'":reportOnly?` AND ((r.collection='reportHistory'${reportId?' AND r.record_id=?':''}) OR (r.collection='demands' AND r.record_id IN
@@ -416,7 +413,7 @@ async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
     LEFT JOIN workspace_head h ON s.id=h.id LEFT JOIN workspace_records r ON 1=1${selection} ${personalFocus} ORDER BY r.collection,r.record_id`;
   const {results}=await db.prepare(`SELECT * FROM (${query}) UNION ALL SELECT NULL,'__visibility',
     json_object('id',demand_id,'who',principal,'priv',is_private,'titles',json(titles)),NULL FROM demand_visibility WHERE company_id=?`)
-    .bind(...(index?[scope,principal]:[]),...(home?[chinaDay(-14),chinaDay(-1)]:[]),...selectionArgs,scope,principal,...(company?[company]:[]),scope).all();
+    .bind(...(index?[scope,principal]:[]),...selectionArgs,scope,principal,...(company?[company]:[]),scope).all();
   if(!results.length||results[0].revision===null)invalid('公司空间不存在',404);
   const snapshot=projectVisibleRecords(results,collections,actor);
   if(view==='report'){

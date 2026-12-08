@@ -97,7 +97,7 @@ test('home and full experiment views resolve the same configured multi-SID pair 
   await db.batch([db.prepare("INSERT INTO workspace_records(collection,record_id,payload) VALUES('demands','7',?)").bind(JSON.stringify(row))]);
   const read=async query=>(await (await workspaceApi(new Request('https://test/api/workspace'+query),db)).json()).records.demands[0];
   const full=await read(''),home=await read('?view=home');
-  assert.equal(home.sidDaily.length,9);assert.equal(full.sidDaily.length,12);
+  assert.equal(full.sidDaily.length,12);assert.deepEqual(home.sidDaily,full.sidDaily);
   const check=app.rolloutCheck(full,plan.guard,today);
   assert.equal(check.status,'护栏越线');assert.equal(check.pairs[0].observations.at(-1).change,525);
   assert.deepEqual(app.rolloutCheck(home,plan.guard,today),check);

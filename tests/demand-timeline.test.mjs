@@ -22,7 +22,7 @@ test('实验决策只展示记录的结果，保留历史段号',()=>{
   assert.deepEqual(DemandTimeline.events(row),[{day:'2026-11-03',kind:'记录',stage:1,title:'实验决策 · 放量'}]);
 });
 
-test('详情按分段合并排期，部分日期可读，最近一次实际变更优先展示',()=>{
+test('详情按分段合并排期，部分日期可读，进展与排期均由早到晚',()=>{
   globalThis.esc=String;
   const items=DemandTimeline.events({
     state:'暂停',created:'2026-09-02',planEnd:'2026-11-25',demandEnd:'2027-01-02',
@@ -34,7 +34,7 @@ test('详情按分段合并排期，部分日期可读，最近一次实际变�
   const [history,plan]=html.split('<div class="timeline-plan">');
   assert.match(html,/当前状态 · 暂停/);
   assert.match(html,/value="history" checked/);
-  assert.ok(history.indexOf('实验中 → 暂停')<history.indexOf('创建需求'));
+  assert.ok(history.indexOf('创建需求')<history.indexOf('实验中 → 暂停'));
   assert.doesNotMatch(history,/2027-01-02|研发结束/);
   assert.match(plan,/2026-11-05 至 2026-11-08.*?第 1 段/);
   assert.match(plan,/2026-11-12 起.*?第 2 段/);

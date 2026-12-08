@@ -28,6 +28,9 @@ test('request replay and concurrent CAS produce one actor-attributed timeline, r
     assert.equal((await commit(db,1,changes({...next,rank:1}),'edit-1',dev)).status,409);
     assert.equal((await commit(db,0,changes({...next,state:'已结束'}),'stale',dev)).status,409);
     const full=await readAudit(db,'default',42);
+    const ordered=await readAudit(db,'default',42,{after:0});
+    assert.deepEqual(ordered.events.map(e=>e.id),full.events.map(e=>e.id).reverse());
+    assert.deepEqual((await readAudit(db,'default',42,{after:ordered.events[0].id})).events,ordered.events.slice(1));
     assert.equal(full.legacyCount,1);
     assert.equal(full.events.length,3);
     assert(full.events.every(e=>e.actor.label==='工程师'&&e.requestId==='edit-1'));

@@ -49,6 +49,17 @@ test('home response is independent of report history and defers raw experiment d
   assert.equal(full.records.reportHistory.length,365);assert.deepEqual(full.records.demands[0].sidDaily,d.sidDaily);
 });
 
+test('home retains all current-stage SID days for active and ended experiments',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const daily=[{sid:'A',date:'2026-01-02',placement:'导航',impressions:1,clicks:0,spend:0,deep:0,updatedAt:'2026-01-03'}];
+  for(const [i,state] of ['实验中','已结束'].entries()){
+    const demand={...row(i+1),state,experimentArms:[{role:'control',sid:'A'},{role:'treatment',sid:'B'}],sidDaily:daily};
+    await db.batch([db.prepare("INSERT INTO workspace_records(collection,record_id,payload) VALUES('demands',?,?)").bind(String(demand.id),JSON.stringify(demand))]);
+  }
+  const home=await(await request(db,'?view=home')).json();
+  assert.deepEqual(home.records.demands.map(r=>r.sidDaily),[daily,daily]);
+});
+
 test('Hive matches control by placement and date, handles zero and skips incomplete pairs',()=>{
   const ctx=vm.createContext({window:{location:{search:''}},URLSearchParams,document:{addEventListener(){}}});
   vm.runInContext(readFileSync(new URL('../dist/demo.js',import.meta.url),'utf8'),ctx);

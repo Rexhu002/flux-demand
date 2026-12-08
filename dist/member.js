@@ -38,7 +38,7 @@ function memberProjectTitle(row){
 }
 function memberSchedule(r){
   return memberDateLine('产品设计',r.productDesignStart,r.productDesignEnd)+memberDateLine('技术 / 设计',r.technicalDesignStart,r.technicalDesignEnd)+
-    memberDateLine('待排期',r.scheduleQueueDate)+memberDateLine('研发',r.planStart,r.planEnd)+memberDateLine('暂停',r.pauseDate)+memberDateLine('需求结束',r.demandEnd);
+    memberDateLine('待排期',r.scheduleQueueDate)+memberDateLine('研发',r.planStart,r.planEnd)+memberDateLine('实验观察',r.expStart,r.expEnd)+memberDateLine('暂停',r.pauseDate)+memberDateLine('需求结束',r.demandEnd);
 }
 function memberStatus(row){return pill(row.state,states,stateColors);}
 function memberProjectList(rows){
