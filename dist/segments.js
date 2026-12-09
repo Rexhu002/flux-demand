@@ -27,7 +27,7 @@ function switchSegment(row,{sid,original,start,reason,arms,guardrail=row.guardra
   const next={...row,experimentArms:arms,sid,sidChangeReason:reason,sidStart:start,segmentHistory:history,manualWindow:null,manualObservations:[],sidDaily:[],launchDate:'',expStart:start,expEnd,collected:'',control:'',treatment:'',
     guardrail,source:row.source||'',conclusion:'',conclusionChangeReason:'',conclusionChangeAt:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],experimentDecisions:[],updated:now};
   next.logs=[...row.logs,{at:now,text:'切换流量组：'+segmentLabel(previous)+' → '+segmentLabel(activeSegment(next))+'；生效日 '+start+(reason?'；'+reason:'')}];
-  return next;
+  return Array.isArray(row.placements)?withDemandPlacements(next,row.placements):next;
 }
 function checkSegmentEntry(row,entry,fail){
   if(row.segmentHistory?.length && (entry.sid!==row.sid || entry.segment!==runNumber(row)))fail('请使用当前段的 SID 和段号 segment；旧段数据已封存。');
@@ -58,12 +58,10 @@ function armOverview(stage,arms=knownArms(stage)){
     '<tr><td>'+(a.role==='control'?'对照组':'实验组')+'</td><td>'+esc(a.name)+'</td><td>'+esc(a.sid||'待分配')+'</td><td>'+esc(a.share==null?'未填写':a.share+'%')+'</td><td>'+esc(a.strategy||'待补充')+'</td></tr>').join('')+'</tbody></table></div>';
 }
 function experimentSetupFacts(stage){
-  const places=trackPlacements(stage).join('、')||'全部版位';
-  const primary=typeof companyProfile!=='undefined'&&companyProfile?.metricLabel||'消耗';
-  const values=[['实验编号',stage.experimentId],['追踪版位',places+(stage.mergeTrackingPlacements?'（含合计）':'')],
-    ['实际上线日',stage.launchDate],['观察周期',pairDates(stage.expStart,stage.expEnd)],['主指标',primary],
-    ['日报指标',[stage.primaryMetric,stage.unit].filter(Boolean).join(' · ')],['护栏指标与表现',stage.guardrail],['数据来源',stage.source]];
-  return '<dl class="request-facts">'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value||'未填写')+'</dd></div>').join('')+'</dl>';
+  const values=[['实际上线日',stage.launchDate],['观察周期',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
+    ['实验编号',stage.experimentId],['日报指标',[stage.primaryMetric,stage.unit].filter(Boolean).join(' · ')],
+    ['护栏指标与表现',stage.guardrail],['来源备注',stage.source]].filter(([,value])=>value);
+  return values.length?'<dl class="request-facts">'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>':'';
 }
 function experimentSetupDisclosure(stage,edit=''){
   return '<details class="experiment-config"><summary>实验配置 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</summary>'+
@@ -98,7 +96,7 @@ function armInitialDate(row,existing){
   if(!existing&&row?.launchDate&&row.launchDate<=reportToday())return row.launchDate;
   return reportToday();
 }
-const experimentSetupKeys=['experimentId','launchDate','expStart','primaryMetric','unit','guardrail','source'];
+const experimentSetupKeys=['experimentId','launchDate','expStart','primaryMetric','unit','guardrail'];
 function experimentSetupBaseline(row){
   return JSON.stringify([runNumber(row),knownArms(row),row.experimentArmDraft,row.armDraftStart,row.sidStart,row.expEnd,
     ...experimentSetupKeys.map(k=>row[k]),trackPlacements(row),!!row.mergeTrackingPlacements]);
@@ -109,13 +107,13 @@ function mountExperimentSetup(target,row={}){
     armSections(arms,true)+'</section><div data-arm-effective class="formgrid"><label class="field">分组生效日（北京时间）<input required name="armStart" type="date" max="'+reportToday()+'" value="'+esc(armInitialDate(row,existing))+'"></label>'+
     (existing?'<label class="field">调整原因<input name="armReason" maxlength="120"></label>':'')+'</div>'+
     (existing?'':'<label><input name="activateDraft" type="checkbox">保存后让分组生效并开始追踪</label>')+
-    '<p class="arm-effect" role="status"></p><section><h3>观察与取数</h3><div class="formgrid">'+
-    flowField(row,'experimentId')+flowField(row,'launchDate','date')+flowField(row,'expStart','date')+
-    '<label class="field">观察结束<input name="armEnd" type="date" value="'+esc(row.expEnd)+'"></label></div>'+
-    placementPicker('trackingPlacements',trackPlacements(row),row)+'<label><input type="checkbox" name="mergeTrackingPlacements" '+(row.mergeTrackingPlacements?'checked':'')+'>同时查看所选版位合计</label>'+
-    '<div class="formgrid">'+['primaryMetric','unit','guardrail','source'].map(k=>flowField(row,k)).join('')+'</div></section>';
+    '<p class="arm-effect" role="status"></p><details class="config-params"><summary>统计日期</summary><div class="formgrid">'+
+    flowField(row,'launchDate','date')+flowField(row,'expStart','date')+
+    '<label class="field">观察结束<input name="armEnd" type="date" value="'+esc(row.expEnd)+'"></label></div></details>'+
+    '<details class="config-params"><summary>DID 指标与放量护栏</summary><div class="formgrid">'+
+    ['experimentId','primaryMetric','unit','guardrail'].map(k=>flowField(row,k)).join('')+'</div></details>';
   target.dataset.initial=JSON.stringify(armInputs(target));target.dataset.run=String(runNumber(row));
-  target.dataset.isNew=String(row.id==null);target.dataset.placements=JSON.stringify(trackPlacements(row));
+  target.dataset.isNew=String(row.id==null);
   target.dataset.baseline=experimentSetupBaseline(row);target.dataset.draftBaseline=draftValues(target);
   const update=()=>{
     const edited=armInputs(target),newRun=existing&&!matchingArms(row,edited)&&JSON.stringify(edited)!==target.dataset.initial;
@@ -225,18 +223,12 @@ function applyExperimentSetup(row,form,now){
   }else{
     next=applyDemandArms(row,form,now);
   }
-  const selected=placementValues(panel.querySelector('[data-placement-name="trackingPlacements"]'));
-  const merge=form.elements.mergeTrackingPlacements.checked;
-  if(merge&&selected.length<2)throw Error('请至少选择两个流量版位再合并。');
-  if(JSON.stringify(selected)!==panel.dataset.placements)values.trackingPlacements=selected;
-  if(merge!==!!row.mergeTrackingPlacements)values.mergeTrackingPlacements=merge;
   const changed=Object.keys(values);
   if(!changed.length)return next;
   next={...next,...values};
   const issue=validateWorkflow(next,next.sidStart,{...values,...(next.sidStart!==row.sidStart?{sidStart:next.sidStart}:{})});
   if(issue)throw Error(issue);
-  const labels={...fieldLabels,trackingPlacements:'实验追踪版位',mergeTrackingPlacements:'版位合计'};
-  return {...next,updated:now,logs:[...(next.logs||[]),{at:now,text:'更新实验设置：'+changed.map(k=>labels[k]).join('、')}]};
+  return {...next,updated:now,logs:[...(next.logs||[]),{at:now,text:'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、')}]};
 }
 function segmentForm(row){
   openDialog(dhead('实验配置',row.title)+'<form id="sid-form" data-row="'+row.id+'"><div class="dbody"><div id="demand-arm-fields"></div><p role="alert" class="exp-error"></p></div>'+
@@ -313,6 +305,13 @@ function demandPlacements(r={}){
 function demandPlacementLabel(r){
   const selected=r.placements||[],observed=observedPlacements(r);
   return selected.join('、')||(observed.length?'未指定 · 已观测到'+observed.join('、'):'未指定');
+}
+// A deliberate demand placement change establishes the active scope. Closed segments retain their snapshot.
+function withDemandPlacements(row,placements){
+  const next={...row,placements};
+  delete next.trackingPlacements;
+  if(placements.length<2)delete next.mergeTrackingPlacements;
+  return next;
 }
 function trackPlacements(r){
   return r.trackingPlacements??r.placements??[];

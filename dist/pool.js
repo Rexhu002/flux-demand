@@ -311,7 +311,7 @@ document.addEventListener('click',async event=>{
   if(JSON.stringify(before)===JSON.stringify(selected)){menu.hidePopover();return;}
   const now=new Date().toISOString(),log={at:now,text:'流量版位由「'+(before.join('、')||'未指定')+'」调整为「'+(selected.join('、')||'未指定')+'」'};
   button.disabled=true;
-  if(!await save(rows.map(r=>r.id===row.id?{...r,placements:selected,updated:now,logs:[...(r.logs||[]),log]}:r))){button.disabled=false;return;}
+  if(!await save(rows.map(r=>r.id===row.id?{...withDemandPlacements(r,selected),updated:now,logs:[...(r.logs||[]),log]}:r))){button.disabled=false;return;}
   if(menu.isConnected)menu.hidePopover();
   render();document.getElementById(menu.dataset.pick)?.focus({preventScroll:true});toast('流量版位已保存');
 });

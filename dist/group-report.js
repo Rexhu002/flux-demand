@@ -533,9 +533,9 @@ function workspaceComparisonTables(stage,groups){
   }).join('');
 }
 function automaticPlacementTotals(stage){
-  if(!stage.mergeTrackingPlacements)return '';
-  const places=trackPlacements(stage),arms=sourceArmDefaults(stage);
+  const places=trackPlacements(stage);
   if(places.length<2)return '';
+  const arms=sourceArmDefaults(stage);
   const groups=[],missing=[];
   for(const arm of arms.groups){
     const sources=manualSidSources(stage,{controlSids:arms.controls,treatmentSids:arm.sids});
@@ -544,7 +544,7 @@ function automaticPlacementTotals(stage){
     if(!totals.length)missing.push(arm.name);
   }
   const pending=missing.length?'<p class="exp-note">'+esc(missing.join('、'))+' · 暂无所选版位均已出数的完整日。</p>':'';
-  return '<section class="experiment-core"><h3>版位合计 · '+esc(places.join('、'))+'</h3>'+workspaceComparisonTables(stage,groups)+pending+'</section>';
+  return '<details class="experiment-core"'+(stage.mergeTrackingPlacements?' open':'')+'><summary>版位合计 · '+esc(places.join('、'))+'</summary>'+workspaceComparisonTables(stage,groups)+pending+'</details>';
 }
 function experimentCorePanel(stage,linked=sidSpendReadings(stage)){
   const groups=linked?.groups||scopedMetricGroups(stage);

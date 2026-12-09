@@ -522,6 +522,7 @@ document.addEventListener('submit', async event => {
   }catch(issue){
     showArmIssue(event.target,issue,event.target.querySelector('#form-error'));return;
   }
+  if(previous&&JSON.stringify(previous.placements||[])!==JSON.stringify(next.placements||[]))next=withDemandPlacements(next,next.placements);
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!await save(next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {

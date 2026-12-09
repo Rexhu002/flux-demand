@@ -122,7 +122,7 @@ test('editing a demand exposes draft and live SID mappings and keeps prior obser
     experimentArms:[{role:'control',name:'基线',sid:'A1,A2',strategy:'原排序',share:40},{role:'treatment',name:'新排序',sid:'B1,B2',strategy:'调权',share:40}],
     manualObservations:[{id:'old'}]};
   const summary=ctx.demandExperimentSummary(row);
-  for(const text of ['信息流、搜索','A1,A2','B1,B2','调权','40%','编辑实验配置','查看实验数据'])assert.ok(summary.includes(text),text);
+  for(const text of ['A1,A2','B1,B2','调权','40%','编辑实验配置','查看实验数据'])assert.ok(summary.includes(text),text);
   const choices=row.experimentArms.map(a=>({...a}));
   const field=(value='')=>({value,defaultValue:value});
   const scope={hidden:false,dataset:{run:'1'},querySelectorAll:()=>choices.map(a=>({
@@ -254,17 +254,15 @@ test('cosmetic edits keep exact SID joins, observations and segment; a strategy 
 
 test('shared experiment setup applies settings and SID changes atomically to the selected segment',()=>{
   const ctx=app(),row={id:9,logs:[],sid:'B',sidStart:'2026-11-21',experimentId:'old',
-    placements:['feed'],guardrail:'old guardrail',experimentArms:[
+    placements:['feed'],trackingPlacements:['old-feed','search'],mergeTrackingPlacements:true,source:'historic note',guardrail:'old guardrail',experimentArms:[
       {role:'control',name:'control',sid:'A',strategy:'baseline'},
       {role:'treatment',name:'variant',sid:'B',strategy:'variant'}]};
   const field=(value='')=>({value,defaultValue:value});
   const elements=Object.fromEntries(['experimentId','launchDate','expStart','primaryMetric','unit','guardrail','source','armStart','armEnd','armReason'].map(k=>[k,field(row[k]||'')]));
-  elements.armStart=field('2026-11-30');elements.mergeTrackingPlacements={checked:false};
+  elements.armStart=field('2026-11-30');
   const arms=row.experimentArms.map(a=>({...a}));
-  const selected=['feed'];
-  const picker={querySelectorAll:()=>selected.map(value=>({value}))};
-  const panel={dataset:{baseline:ctx.experimentSetupBaseline(row),placements:'["feed"]',run:'1',draftBaseline:'original'},
-    querySelector:()=>picker,querySelectorAll:()=>arms.map(a=>({dataset:{armRole:a.role},
+  const panel={dataset:{baseline:ctx.experimentSetupBaseline(row),run:'1',draftBaseline:'original'},
+    querySelectorAll:()=>arms.map(a=>({dataset:{armRole:a.role},
       querySelector:key=>field(a[{'[data-arm-name]':'name','[data-arm-strategy]':'strategy','[data-arm-sid]':'sid','[data-arm-share]':'share'}[key]])}))};
   const form={elements,querySelector:()=>panel};
   panel.dataset.initial=JSON.stringify(ctx.armInputs(panel));ctx.draftValues=()=> 'edited';
@@ -272,12 +270,15 @@ test('shared experiment setup applies settings and SID changes atomically to the
   const metadata=ctx.applyExperimentSetup(row,form,updatedAt);
   assert.equal(ctx.runNumber(metadata),1);assert.equal(metadata.guardrail,'new guardrail');
   assert.throws(()=>ctx.applyExperimentSetup(metadata,form,updatedAt),/配置已更新/);
-  arms[1].sid='C';elements.armReason.value='rollout';selected.push('search');elements.mergeTrackingPlacements.checked=true;
+  arms[1].sid='C';elements.armReason.value='rollout';
   const next=ctx.applyExperimentSetup(row,form,updatedAt);
-  assert.equal(next.sid,'C');assert.equal(next.experimentId,'new');assert.equal(next.mergeTrackingPlacements,true);
+  assert.equal(next.sid,'C');assert.equal(next.experimentId,'new');assert.equal(next.mergeTrackingPlacements,undefined);
   assert.equal(next.segmentHistory[0].experimentId,'old');assert.equal(next.segmentHistory[0].guardrail,'old guardrail');
   assert.equal(next.segmentHistory[0].experimentArms[1].sid,'B');assert.deepEqual(next.segmentHistory[0].placements,['feed']);
-  assert.deepEqual(Array.from(next.trackingPlacements),['feed','search']);
-  selected.pop();assert.throws(()=>ctx.applyExperimentSetup(row,form,updatedAt),/至少选择两个/);
+  assert.deepEqual(ctx.trackPlacements(next),['feed']);
+  assert.deepEqual(ctx.trackPlacements(next.segmentHistory[0]),['old-feed','search']);
+  assert.equal(next.source,'historic note');assert.deepEqual(ctx.trackPlacements(metadata),['old-feed','search']);
+  const reassigned=ctx.withDemandPlacements(metadata,['search']);
+  assert.deepEqual(ctx.trackPlacements(reassigned),['search']);assert.equal(reassigned.mergeTrackingPlacements,undefined);
   assert.equal(row.segmentHistory,undefined);assert.equal(row.sid,'B');
 });

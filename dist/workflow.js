@@ -239,6 +239,7 @@ function demandExperimentSummary(r){
   });
   const shownOutcomes=outcomes.length?'<ul class="demand-outcomes">'+outcomes.slice(0,2).join('')+'</ul>'+
     (outcomes.length>2?'<details class="config-params"><summary>其余 '+(outcomes.length-2)+' 项对照结果</summary><ul class="demand-outcomes">'+outcomes.slice(2).join('')+'</ul></details>':''):'';
+  const settings=experimentSetupFacts(stage);
   const counts=arms.length?' · '+arms.filter(a=>a.role==='control').length+' 个对照组 / '+arms.filter(a=>a.role==='treatment').length+' 个实验组':'';
   const state=planned?'计划分组':live.length||r.sid?'第 '+stage.number+' 段':'尚未配置';
   return '<section class="request-config"><div class="result-heading"><div><h3>实验配置</h3><span class="arm-status">'+esc(state+counts)+
@@ -246,7 +247,7 @@ function demandExperimentSummary(r){
     (live.length&&typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(r):'')+
     (shownOutcomes?'<small>工作区数据</small>'+shownOutcomes:live.length?'<p class="exp-note">工作区暂无完整日对照数据。</p>':'')+
     (arms.length?'<details class="config-params"><summary>分组与 SID（'+arms.length+' 组）</summary>'+armOverview(stage,arms)+'</details>':'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
-    '<details class="config-params"><summary>观察周期与取数设置</summary>'+experimentSetupFacts(stage)+'</details>'+
+    (settings?'<details class="config-params"><summary>统计日期与指标</summary>'+settings+'</details>':'')+
     '</section>';
 }
 function workflowDetail(r,showConfig=true) {
