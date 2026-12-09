@@ -595,6 +595,7 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .request-detail>section,.request-detail>.request-history{padding:12px 14px}
 .request-detail .request-facts{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 12px;margin:8px 0 0;padding-top:8px}
 .request-detail .request-facts>div{display:flex;align-items:baseline;gap:5px;min-width:0}
+.request-overview .request-facts>div:first-child{grid-column:1/-1}
 .request-detail .request-facts dt{flex:none;font-size:12px}
 .request-detail .request-facts dd{margin:0;font-size:13px}
 .arm-status{display:block;margin-top:3px;color:var(--muted);font-size:12px}

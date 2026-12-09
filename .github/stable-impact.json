@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需数据库迁移。",
-  "dataModel": "实验报告用 CTR 展示点击率，百分比固定显示两位小数。",
-  "contracts": "继续识别历史指标名“点击率”，外部取数协议保持兼容。",
+  "dataModel": "需求详情顶部展示原有 metric 字段，名称调整为“主指标”。历史业务描述保留。",
+  "contracts": "需求读写接口和已存数据兼容。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }
