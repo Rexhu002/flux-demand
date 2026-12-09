@@ -63,6 +63,17 @@ function loadReportIndex(){
   }).finally(()=>{if(pendingReportIndex?.state===state)pendingReportIndex=null;});
   pendingReportIndex={state,promise};return promise;
 }
+async function refreshReportingWorkspace(){
+  if(demoMode)return true;
+  const original=workspaceState,revision=original.revision;
+  const fresh=await workspaceRequest('GET',undefined,'reporting');
+  if(fresh.access?.restricted){window.location.reload();return false;}
+  if(original!==workspaceState||revision!==workspaceState.revision||databaseBusy)throw Error('工作区刚有修改，请重试');
+  workspaceState=fresh;
+  if(browserReportStorage())restoreBrowserReportSnapshots();
+  updateRowsFromDatabase();
+  return true;
+}
 async function readArchivedReport(id){
   const local=databaseRecords('reportHistory').find(row=>row.id===id);
   if(browserReportStorage()&&local?.markdown)return local;
@@ -282,7 +293,7 @@ async function loadFullWorkspace(){
 let pendingHomeAction=0;
 document.addEventListener('click',async event=>{
   if(workspaceState?.projection!=='home')return;
-  const action=event.target.closest('#db-export,[data-nav],[data-find-row],[data-find-page],[data-id],[data-home-schedule],[data-rollout],[data-edit-demand],[data-switch-sid],[data-experiment-settings],[data-experiment-link],[data-standup-open],[data-glance-create],[data-daily-add],[data-history-day],[data-migrate],[data-assistant-remind]');
+  const action=event.target.closest('#db-export,[data-nav],[data-find-row],[data-find-page],[data-id],[data-home-schedule],[data-rollout],[data-edit-demand],[data-switch-sid],[data-experiment-settings],[data-experiment-link],[data-glance-create],[data-daily-add],[data-history-day],[data-migrate],[data-assistant-remind]');
   if(!action||action.dataset.nav==='首页')return;
   event.preventDefault();event.stopImmediatePropagation();
   const sequence=++pendingHomeAction,route=window.location.hash;

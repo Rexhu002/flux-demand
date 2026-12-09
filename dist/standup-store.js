@@ -37,19 +37,30 @@ function standupChanges(row, reminders, start, end, date) {
 function getStandupContext(now = new Date()) {
   const cutoff = now.toISOString();
   const date = new Date(now.getTime() + 8 * 3600000).toISOString().slice(0,10);
-  const since = databaseRecords('reportHistory').filter(record => record.mode === 'standup' &&
-    Date.parse(record.observedThroughAt) <= now.getTime()).map(record => record.observedThroughAt).sort().at(-1) || null;
-  const start = since ? Date.parse(since) : Date.parse(date + 'T00:00:00+08:00') - 1;
+  const history=databaseRecords('reportHistory').filter(r=>r.mode==='standup'&&Date.parse(r.observedThroughAt)<=now.getTime());
+  const lastMeeting=history.filter(r=>r.usedForBriefing===true).sort((a,b)=>Date.parse(b.observedThroughAt)-Date.parse(a.observedThroughAt))[0];
+  const since=lastMeeting?.observedThroughAt||null;
+  const pendingStart=since?date:history.filter(r=>r.standupWorkflow===2).reduce((first,r)=>r.start<first?r.start:first,date);
+  const start=since?Date.parse(since):Date.parse(pendingStart+'T00:00:00+08:00')-1;
   const sharedRows=rows.filter(row=>row.visibility!=='private');
   const byId=new Map(sharedRows.map(row=>[row.id,row]));
   const canReadReminders=canUseWorkAssistant();
-  const entries=canReadReminders?homeInboxEntries(assistantCurrent(now.getTime()),rows,date):[];
+  const items=canReadReminders?assistantCurrent(now.getTime()):[];
+  const entries=canReadReminders?homeInboxEntries(items,rows,date):[];
+  const carried=new Set(Array.isArray(lastMeeting?.followupKeys)?lastMeeting.followupKeys:[]),followupKeys=[];
+  for(const item of items){
+    const row=byId.get(item.demandId);
+    if(!carried.has(item.key)||!row||row.archived||item.status!=='open'||item.bucket==='handled'||!item.focusDate)continue;
+    const entry=entries.find(e=>e.item===item);
+    if(entry)entry.focused=true;else entries.push({item,row,focused:true});
+  }
   const selected=new Set(homeStandupDemandIds(entries));
   const focused=new Map();
   for(const {item,row,focused:isFocus} of entries){
     if(!isFocus||!row||!byId.has(row.id))continue;
     const source=[item.title,item.segment?'第 '+item.segment+' 段':'',item.sid?'SID '+[item.controlSid,item.sid].filter(Boolean).join(' / '):'',item.placement].filter(Boolean).join(' · ');
-    const lines=[source];
+    const lines=[carried.has(item.key)&&item.focusDate!==date?'上次待办 · '+source:source];
+    if(item.key)followupKeys.push(item.key);
     for(const followup of item.followups||[]){
       const at=Date.parse(followup.at);
       if(followup.note&&at>start&&at<=now.getTime())lines.push(assistantTime(followup.at)+'　'+followup.note);
@@ -78,15 +89,15 @@ function getStandupContext(now = new Date()) {
     }
   }
   const demands = [...selected].map(id => byId.get(id)).filter(Boolean);
-  return {date, since, cutoff, demands, changes, focused};
+  return {date, since, pendingStart, cutoff, demands, changes, focused, followupKeys};
 }
 
 async function saveStandupSnapshot(context, markdown) {
   const {date, since, cutoff} = context;
   const digest = await crypto.subtle.digest('SHA-256', await new Blob([JSON.stringify(['standup', date, since, cutoff, markdown])]).arrayBuffer());
   const id = 's-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
-  const record = {id, mode:'standup', start:date, end:date, scope:'全部', observedThroughAt:cutoff,
-    sinceAt:since, demandIds:context.demands.map(row=>row.id), markdown, savedAt:new Date().toISOString()};
+  const record = {id, mode:'standup', standupWorkflow:2, start:date, end:date, scope:'全部', observedThroughAt:cutoff,
+    sinceAt:since, followupKeys:context.followupKeys||[], demandIds:context.demands.map(row=>row.id), markdown, savedAt:new Date().toISOString()};
   await persistReportSnapshot(record);
   return record;
 }

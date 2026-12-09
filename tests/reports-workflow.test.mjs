@@ -175,3 +175,32 @@ test('changing the company metric regenerates the preview and keeps the earlier 
   assert.notEqual(previous.id,next.id);
   assert.equal(page.history().find(r=>r.id===previous.id).markdown,previous.markdown);
 });
+
+test('weekly writing survives refresh, copy, pin, omission, reload and the next marked briefing',async t=>{
+  const db=await newDb(t),page=await openReports(db);
+  const sample=id=>({id,title:'需求 '+id,state:'开发中',cat:'流量策略',priority:'P1 高',rank:id,owner:'',created:currentDay,updated:currentDay,
+    logs:[{at:currentDay+'T01:00:00Z',text:'完成联调'}]});
+  await page.evaluate('writeCollections({demands:'+JSON.stringify([sample(1),sample(2)])+'}).then(updateRowsFromDatabase)');
+  await page.dispatch('click','[data-report-mode]','week');
+  const orig=await eventually(()=>page.history().find(r=>r.mode==='week'&&r.markdown.includes('需求 2')));
+  const note={judgment:'消耗提高，暂缓放量',nextStep:'周五复核详情页',pinned:true,hidden:false},week='2025-04-14';
+  await page.evaluate('persistWeekNote(2,"'+week+'","null",'+JSON.stringify(note)+')');
+  await page.dispatch('click','#report-generate');
+  const edited=await eventually(()=>page.history().find(r=>r.markdown?.includes(note.nextStep)));
+  assert.ok(edited.markdown.indexOf('### AD-2 ')<edited.markdown.indexOf('### AD-1 '));
+  assert.match(edited.markdown,/消耗提高，暂缓放量；下一步：周五复核详情页/);
+  assert.notEqual(edited.id,orig.id);
+  await assert.rejects(()=>page.evaluate('persistWeekNote(2,"'+week+'","null",'+JSON.stringify(note)+')'),/已被更新/);
+  await page.evaluate('markBriefVersion(databaseRecords("reportHistory").find(r=>r.id==="'+edited.id+'"),true)');
+  const reopened=await openReports(db);
+  await reopened.dispatch('click','[data-report-mode]','week');
+  assert.match(reopened.html(),/周五复核详情页/);
+  const omitted={...note,hidden:true};
+  await reopened.evaluate('persistWeekNote(2,"'+week+'",'+JSON.stringify(JSON.stringify(note))+','+JSON.stringify(omitted)+')');
+  await reopened.dispatch('click','#report-generate');
+  assert.match(reopened.html(),/本周略过（1）/);
+  assert.doesNotMatch(reopened.evaluate('workMarkdown(workReportView.drafts.get(currentWorkPeriod().key))'),/### AD-2 |周五复核/);
+  // Even without new activity, the prior week's marked next step is still available.
+  const later=reopened.evaluate('generateWorkDraft(workPeriod("week","2025-04-22","2025-04-23")).weeklyItems.find(r=>r.id===2).lines');
+  assert.ok([...later].some(line=>line.startsWith('上次判断')&&line.includes(note.nextStep)));
+});

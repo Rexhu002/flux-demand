@@ -210,6 +210,7 @@ function identity(collection,row){
       if(row.demandIds!==undefined&&(!Array.isArray(row.demandIds)||row.demandIds.some(id=>!Number.isSafeInteger(id)||id<1)))invalid('报告关联需求无效');
       if(!['day','week','standup'].includes(row.mode)||!day(row.start)||!day(row.end)||row.end<row.start||!['全部','实验中','已结束'].includes(row.scope)||typeof row.markdown!=='string'||!row.markdown.trim())invalid('历史报告内容或周期无效');
       if(row.mode==='standup'){
+        if(row.followupKeys!==undefined&&(!Array.isArray(row.followupKeys)||row.followupKeys.some(k=>typeof k!=='string')))invalid('日会跟进项格式无效');
         const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
         if(row.start!==row.end||row.scope!=='全部'||!instant(row.observedThroughAt)||
           new Date(Date.parse(row.observedThroughAt)+8*3600000).toISOString().slice(0,10)!==row.start||
@@ -277,6 +278,14 @@ function identity(collection,row){
        !['产品方案设计','技术/设计方案产出','待排期','开发中','实验中','已结束','暂停'].includes(row.state)) invalid('需求字段无效');
     for(const field of ['engineers','segmentHistory','dailyMeasurements','didWindows'])
       if(row[field]!=null && !Array.isArray(row[field]))invalid('实验或研发字段无效');
+    if(row.weeklyNotes!==undefined){
+      if(!row.weeklyNotes||typeof row.weeklyNotes!=='object'||Array.isArray(row.weeklyNotes))invalid('需求周报格式无效');
+      for(const [week,n] of Object.entries(row.weeklyNotes)){
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(week)||!Number.isFinite(Date.parse(week))||new Date(week).toISOString().slice(0,10)!==week||
+          new Date(week).getUTCDay()!==1||!n||['judgment','nextStep'].some(k=>typeof n[k]!=='string'||n[k].length>2000)||
+          typeof n.pinned!=='boolean'||typeof n.hidden!=='boolean')invalid('需求周报的周起始日或内容无效');
+      }
+    }
     if(row.dailyProgress!=null){
       if(!Array.isArray(row.dailyProgress))invalid('需求日报格式无效');
       const dates=new Set();
@@ -402,7 +411,7 @@ async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
     ELSE json_set(r.payload,'$.focusDate',f.focus_date) END ${index?`WHEN 'reportHistory' THEN CASE
       WHEN (json_extract(r.payload,'$.mode')='week' AND json_extract(r.payload,'$.usedForBriefing')=1)
         OR EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=? AND is_private=1 AND principal<>?) THEN r.payload
-      ELSE json_remove(r.payload,'$.markdown') END`:''} ${home?`WHEN 'demands' THEN json_remove(r.payload,'$.dailyRevisions','$.manualObservations','$.dailyProgress','$.desc')
+      ELSE json_remove(r.payload,'$.markdown') END`:''} ${home?`WHEN 'demands' THEN json_remove(r.payload,'$.dailyRevisions','$.manualObservations','$.dailyProgress','$.weeklyNotes','$.desc')
     WHEN 'revenue' THEN json_remove(r.payload,'$.customers')`:''} ELSE r.payload END AS payload`;
   const reportOnly=['report','report-index'].includes(view);
   const selection=home?homeFilter:view==='work'?" AND r.collection<>'reportHistory'":reportOnly?` AND ((r.collection='reportHistory'${reportId?' AND r.record_id=?':''}) OR (r.collection='demands' AND r.record_id IN

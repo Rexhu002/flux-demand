@@ -582,7 +582,9 @@ await vm.runInContext(`(async()=>{
   assert.ok($('#home-followups').innerHTML.includes('data-standup-open'));
   assert.ok(meetingContext.demands.some(row=>row.id===1001));
   for(const field of ['推荐卡排序','B2','分区延迟','深转化','CPA'])assert.ok(meetingBody.includes(field),field);
-  await saveStandupSnapshot(meetingContext,meetingBody);
+  const meetingRecord=await saveStandupSnapshot(meetingContext,meetingBody);
+  assert.notEqual(getStandupContext().since,meetingContext.cutoff);
+  await setReportMark(meetingRecord,true);
   historyReader.mode='standup';historyReader.id='';renderReportHistory();
   assert.match($('#work-reports').innerHTML,/已归档日会/);assert.match($('#work-reports').innerHTML,/data-history-open/);
   assert.equal(getStandupContext().since,meetingContext.cutoff);

@@ -125,7 +125,7 @@ test('focus makes the same scoped note available in the preview and both clipboa
   const note='复核旧段 SID B1，备忘 <样本>，16:00 复查';
   browser.context={...data(),focused:new Map([[81,[note]]])};
   const draft=run('standupDraft(context)');
-  assert.match(draft.scope,/勾选跟进的 1 条关联需求/);
+  assert.match(draft.scope,/待跟进的 1 条关联需求/);
   assert.equal(draft.items[0].followups[0],note);
   browser.draft=draft;
   for(const mode of [true,false]){
@@ -158,4 +158,17 @@ test('a SID switch and tracking placement selection apply to the plan, conclusio
     assert.match(text,/B2,B3/);
     assert.doesNotMatch(text,/旧段|B1|详情页|会议讨论头像|页尾|C7/);
   }
+});
+
+test('confirming a meeting retries the exact same snapshot after a mark failure without using the clipboard',async()=>{
+  const {browser,run,status}=page(),context=data(),calls=[];
+  browser.getStandupContext=()=>context;browser.openDialog=()=>{};
+  browser.saveStandupSnapshot=async (c,md)=>{assert.equal(c,context);calls.push(md);return {id:'snapshot-1'};};
+  browser.setReportMark=async(r,used)=>{assert.equal(r.id,'snapshot-1');assert.equal(used,true);if(calls.length===1)throw Error('offline');};
+  browser.markButton={disabled:false};
+  run('showStandup()');await run('confirmOpenStandup(markButton)');
+  assert.match(status.textContent,/未能确认/);assert.equal(browser.markButton.disabled,false);
+  await run('confirmOpenStandup(markButton)');
+  assert.match(status.textContent,/已记录/);assert.equal(browser.markButton.disabled,true);
+  assert.equal(calls[0],calls[1]);
 });

@@ -574,3 +574,8 @@ schedule-task-list summary{cursor:pointer}
 @media(max-width:640px){.data-source-grid,.data-map-fields{grid-template-columns:1fr}.data-dataset small{display:block;margin-left:1em}}
 
 .date-rule-dialog{max-width:min(31rem,94vw);height:auto}.date-rule-dialog h2{margin:0;font-size:1.15rem}.date-rule-dialog p{line-height:1.6}.date-rule-dialog .actions{flex-wrap:wrap}
+
+.week-editor{margin:10px 0}.week-editor>summary{cursor:pointer;font-weight:600;color:#375b42}
+.week-editor form{display:grid;gap:8px;padding:10px 0}.week-editor form>label{display:grid;gap:4px;font-size:14px}
+.week-editor textarea{font:inherit;color:inherit;resize:vertical;padding:8px;border-radius:6px;border:1px solid var(--line)}
+.week-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.week-controls [role=status]{font-size:13px}

@@ -81,7 +81,8 @@ function standupDemand(row, context) {
 }
 
 function standupScope(context) {
-  if(context.focused?.size)return '优先列出今天勾选跟进的 '+context.focused.size+' 条关联需求，并附上'+(context.since?'上次日会后':'今日')+'的进展。';
+  if(!context.since&&context.pendingStart&&context.pendingStart<context.date)return '汇总 '+context.pendingStart+' 起尚未确认汇报的进展与今日待办。';
+  if(context.focused?.size)return '优先列出待跟进的 '+context.focused.size+' 条关联需求，并附上'+(context.since?'上次日会后':'今日')+'的进展。';
   if (!context.since) return '首次生成，优先汇总今天的进展和待跟进事项。两者均为空时展示在研需求。';
   const stamp = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(context.since));
   return '汇总自 '+stamp+' 上次日会后有进展或今天有待办的需求。';
@@ -156,7 +157,7 @@ function showStandup() {
   if (usageKey) recordUsage('standup.open',usageKey);
   openDialog(dhead('日会草稿')+'<div class="dbody standup-body"><header><strong>'+esc(context.date)+'</strong><span>'+draft.items.length+' 项需求</span></header><p class="standup-scope">'+esc(draft.scope)+'</p>'+
     (standupBody(draft) || '<p class="standup-empty">当前没有需要汇报的变动或今日待办。</p>')+'</div><div class="actions standup-actions"><button type="button" class="outline" data-standup-history>日会历史</button><span aria-live="polite" role="status" data-standup-status></span>'+
-    (draft.items.length ? '<button type="button" class="primary" data-standup-copy>复制整份草稿</button>' : '<button type="button" class="primary" data-close>完成</button>')+'</div>');
+    (draft.items.length ? '<button type="button" class="primary" data-standup-copy>复制整份草稿</button><button type="button" class="outline" data-standup-confirm>标记已汇报</button>' : '<button type="button" class="primary" data-close>完成</button>')+'</div>');
 }
 
 async function copyStandupClipboard(draft, plainText) {
@@ -212,7 +213,7 @@ async function copyOpenStandup(button) {
   }
   try {
     await saveStandupSnapshot(current.context,markdown);
-    feedback.textContent = '已复制，已保存到日会历史。';
+    feedback.textContent = current.confirmed?'已复制此汇报版本。':'已复制，草稿已保存。开完会后可标记已汇报。';
     button.textContent = '再次复制';
     current.copied = false;
     current.copyReported = false;
@@ -222,15 +223,27 @@ async function copyOpenStandup(button) {
   } finally { button.disabled = false; }
 }
 
+async function confirmOpenStandup(button){
+  if(button.disabled||!openStandup)return;
+  const current=openStandup,status=dialog.querySelector('[data-standup-status]');
+  button.disabled=true;
+  try{
+    const record=await saveStandupSnapshot(current.context,standupText(current.draft,true));
+    await setReportMark(record,true);
+    current.confirmed=true;button.textContent='已汇报';
+    status.textContent='已记录。下次日会将从本稿的数据截止时间继续。';
+  }catch(error){status.textContent='未能确认汇报：'+error.message;button.disabled=false;}
+}
 document.addEventListener('click',event => {
-  const button = event.target.closest('[data-standup-open],[data-standup-copy]');
+  const button = event.target.closest('[data-standup-open],[data-standup-copy],[data-standup-confirm]');
   if (!button) return;
   if (button.hasAttribute('data-standup-open')) {
-    if(typeof workspaceState!=='undefined'&&workspaceState?.projection==='work'){
+    if(typeof workspaceState!=='undefined'&&workspaceState&&!demoMode){
       const page=view.nav;button.disabled=true;
-      loadReportIndex().then(()=>{if(view.nav===page&&button.isConnected)showStandup();})
+      refreshReportingWorkspace().then(ready=>{if(ready&&view.nav===page&&button.isConnected)showStandup();})
         .catch(error=>toast(error.message)).finally(()=>{button.disabled=false;});
     }else showStandup();
   }
+  else if(button.hasAttribute('data-standup-confirm'))return confirmOpenStandup(button);
   else copyOpenStandup(button);
 });

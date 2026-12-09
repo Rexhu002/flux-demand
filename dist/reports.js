@@ -135,7 +135,7 @@ function reportBusinessLines(source,period,comparison){
   return lines;
 }
 
-function createWorkReport(period,source,records,scopeFilter=defaultExperimentScope,previous=new Map()) {
+function createWorkReport(period,source,records,scopeFilter=defaultExperimentScope,previous=new Map(),carry=new Set()) {
   records=records.filter(row=>row.visibility!=='private');
   const included=records.filter(row=>{
     const {state}=reportDemandStatus(row,period.through);
@@ -158,7 +158,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     return {title,note,sections:[...sections,activityComparison],demandRows:items.sort((a,b)=>Number(b.focus)-Number(a.focus))};
   }
   const activity=new Map(demands.entries.map(item=>[item.id,item]));
-  const tracking=new Set(included),weeklyItems=[],matrices=[];
+  const tracking=new Set(included),weeklyItems=[],skipped=[],matrices=[];
   for(const row of records){
     const progress=(row.dailyProgress||[]).filter(n=>n.date<=period.through).sort((a,b)=>b.date.localeCompare(a.date));
     const current=progress.filter(n=>n.date>=period.start);
@@ -167,17 +167,111 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const details=evidence?.matrices||[];
     const findings=evidence?[...evidence.observations,...evidence.recoveries,...evidence.differences]:[];
     const changes=activity.get(row.id);
-    if(!changes&&!current.length&&!findings.length&&!details.length)continue;
+    const note=readWeekNote(row,period.start);
+    if(!note&&!carry.has(row.id)&&!changes&&!current.length&&!findings.length&&!details.length)continue;
     const state=reportDemandStatus(row,period.through).state;
     const logs=changes?.logs.filter(l=>!l.startsWith('填写需求日报 '))||[];
     const lines=['状态　'+state,'上次判断　'+(previous.get(row.id)||(prior?prior.date+' 进展 · '+prior.decision:'此前未记录判断'))];
     for(const n of current)if(n.progress||n.plan||n.design)lines.push(n.date+'　'+[n.progress,n.plan,n.design].filter(Boolean).join(' · '));
-    lines.push(...logs,...findings,'本周判断与下一步　'+(current.find(n=>n.decision)?.decision||'待负责人补充'));
-    weeklyItems.push({id:row.id,title:row.title,state,archived:row.archived,lines,details,summary:current.find(n=>n.decision)?.decision||details[0]?.summary||logs.at(-1)||''});
-    matrices.push(...details);
+    const suggested=current.find(n=>n.decision)?.decision||'';
+    const judgment=(note?.judgment||suggested).replace(/\s+/g,' ').trim(),nextStep=note?.nextStep?.replace(/\s+/g,' ').trim();
+    const conclusion=[judgment,nextStep&&'下一步：'+nextStep].filter(Boolean).join('；');
+    lines.push(...logs,...findings,'本周判断与下一步　'+(conclusion||'待负责人补充'));
+    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,note,suggested,lines,details,summary:conclusion||details[0]?.summary||logs.at(-1)||''};
+    if(note?.hidden)skipped.push(item);
+    else{weeklyItems.push(item);matrices.push(...details);}
   }
-  return {title,note,weeklyItems,sections:[...sections,activityComparison],matrices};
+  weeklyItems.sort((a,b)=>Number(!!b.note?.pinned)-Number(!!a.note?.pinned));
+  return {title,note,weeklyItems,skipped,sections:[...sections,activityComparison],matrices};
 }
+function weekNoteKey(id,week){
+  return 'flowdesk-week-note/'+companyId+'/'+week+'/'+id+(demoMode?'/demo':'');
+}
+function readWeekNote(row,week){
+  if(typeof browserReportStorage==='function'&&browserReportStorage()){
+    const raw=localStorage.getItem(weekNoteKey(row.id,week));
+    if(raw)return JSON.parse(raw);
+  }
+  return row.weeklyNotes?.[week]||null;
+}
+function weekScratchKey(id,week){
+  return weekNoteKey(id,week)+'/draft/'+encodeURIComponent(workspaceState.access?.preferenceOwner||'current');
+}
+function weekEditor(item){
+  const key=weekScratchKey(item.id,item.week),note=item.note;
+  let draft;
+  try{draft=JSON.parse(sessionStorage.getItem(key));}catch{}
+  const fields=draft?.fields||note||{},base=draft?.base??JSON.stringify(note);
+  return '<details class="week-editor" '+(draft?'open':'')+'><summary>编辑本周判断与下一步</summary>'+
+    '<form data-week-note="'+item.id+'" data-week="'+esc(item.week)+'" data-base="'+esc(base)+'">'+
+    '<label>本周判断<textarea name="judgment" maxlength="2000" rows="2" placeholder="'+esc(item.suggested||'填写本周结论')+'">'+esc(fields.judgment||'')+'</textarea></label>'+
+    '<label>下一步<textarea name="nextStep" maxlength="2000" rows="2" placeholder="写下动作、负责人或复核日期">'+esc(fields.nextStep||'')+'</textarea></label>'+
+    '<div class="week-controls"><label><input type="checkbox" name="pinned" '+(fields.pinned?'checked':'')+'>置顶</label>'+
+    '<label><input type="checkbox" name="hiddenItem" '+(fields.hidden?'checked':'')+'>本周略过</label>'+
+    '<button type="submit" class="primary">保存周报修改</button><button type="button" data-week-reset class="outline" '+(draft?'':'hidden')+'>撤销未保存修改</button>'+
+    '<span role="status">'+(draft?'有未保存的修改':'')+'</span></div></form></details>';
+}
+function weekFormValue(form){
+  const e=form.elements;
+  return {judgment:e.judgment.value.trim(),nextStep:e.nextStep.value.trim(),pinned:e.pinned.checked,hidden:e.hiddenItem.checked};
+}
+document.addEventListener('input',event=>{
+  const form=event.target.form;
+  if(!form?.dataset.weekNote)return;
+  form.querySelector('[data-week-reset]').hidden=false;
+  const status=form.querySelector('[role=status]');
+  try{
+    sessionStorage.setItem(weekScratchKey(form.dataset.weekNote,form.dataset.week),JSON.stringify({base:form.dataset.base,fields:weekFormValue(form)}));
+    status.textContent='草稿保留在本标签页，保存后写入周报';
+  }catch{status.textContent='请在离开前保存';}
+});
+document.addEventListener('click',event=>{
+  const reset=event.target.closest('[data-week-reset]');
+  if(!reset)return;
+  const form=reset.form;
+  try{sessionStorage.removeItem(weekScratchKey(form.dataset.weekNote,form.dataset.week));}catch{}
+  renderWorkReports();
+});
+async function persistWeekNote(id,week,base,note){
+  const demands=databaseRecords('demands'),row=demands.find(r=>r.id===id);
+  if(!row||row.visibility==='private')throw Error('该需求已不可用');
+  const check=()=>{
+    if(JSON.stringify(readWeekNote(row,week))!==base)throw Error('周报内容已被更新，请保留你的文字并重新核对。');
+  };
+  if(typeof browserReportStorage==='function'&&browserReportStorage()){
+    const key=weekNoteKey(id,week);
+    const commit=()=>{check();localStorage.setItem(key,JSON.stringify(note));};
+    if(globalThis.navigator?.locks)await navigator.locks.request(key,commit);else commit();
+    return;
+  }
+  check();
+  const updated={...row,weeklyNotes:{...row.weeklyNotes,[week]:note}};
+  await writeCollections({demands:demands.map(r=>r.id===id?updated:r)});
+  updateRowsFromDatabase();
+}
+document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(!form.dataset.weekNote)return;
+  event.preventDefault();
+  if(form.dataset.saving)return;
+  const id=Number(form.dataset.weekNote),week=form.dataset.week;
+  const status=form.querySelector('[role=status]');
+  const fields=weekFormValue(form);
+  form.dataset.saving='1';
+  for(const control of form.elements)control.disabled=true;
+  try{
+    await persistWeekNote(id,week,form.dataset.base,fields);
+    try{sessionStorage.removeItem(weekScratchKey(id,week));}catch{}
+    workReportView.drafts.clear();
+    if(view.nav==='工作报告'){
+      renderWorkReports();
+      const editor=document.querySelector('form[data-week-note="'+id+'"]');
+      const card=editor?.closest?.('.reader-item');if(card)card.open=true;
+    }
+    toast('周报修改已保存');
+  }catch(error){status.textContent=error.message;}
+  finally{delete form.dataset.saving;for(const control of form.elements)control.disabled=false;}
+});
 function weeklyBriefText(item){
   return ['### AD-'+item.id+' '+item.title,...item.lines,...item.details.flatMap(m=>['#### '+m.heading,m.markdown])].join('\n\n');
 }
@@ -206,7 +300,7 @@ function currentWorkPeriod(){
   return {...p,scope:workReportView.scope,comparison,key:[p.key,workReportView.scope,comparison.kind,comparison.start,comparison.end].join('/')};
 }
 function generateWorkDraft(p){
-  const previous=new Map();
+  const previous=new Map(),carry=new Set();
   if(p.weekly){
     for(const record of archivedReports('week')){
       if(!record.usedForBriefing||record.end>=p.start)continue;
@@ -215,12 +309,15 @@ function generateWorkDraft(p){
         if(line.startsWith('#'))id=Number(/^### AD-(\d+) /.exec(line)?.[1])||null;
         if(id&&line.startsWith('本周判断与下一步　')&&!previous.has(id)){
           const decision=line.slice('本周判断与下一步　'.length);
-          if(decision&&decision!=='待负责人补充')previous.set(id,record.start+' 周报 · '+decision);
+          if(decision&&decision!=='待负责人补充'){
+            previous.set(id,record.start+' 周报 · '+decision);
+            if(record.start===revDay(p.start,-7)&&decision.includes('下一步：'))carry.add(id);
+          }
         }
       }
     }
   }
-  const draft=createWorkReport(p,revenueSource(),rows,workReportView.scope,previous);
+  const draft=createWorkReport(p,revenueSource(),rows,workReportView.scope,previous,carry);
   draft.revision=workspaceState.revision;
   draft.profile=companyProfile;
   workReportView.drafts.set(p.key,draft);
@@ -231,7 +328,7 @@ let reportSettingsOpen=false;
 function reportChapters(draft){
   const chapters=[];
   if(draft.demandRows)chapters.push({key:'demands',label:'需求进展',count:draft.demandRows.length,items:draft.demandRows});
-  if(draft.weeklyItems)chapters.push({key:'weekly',label:'本周需求',count:draft.weeklyItems.length,weeklyItems:draft.weeklyItems});
+  if(draft.weeklyItems)chapters.push({key:'weekly',label:'本周需求',count:draft.weeklyItems.length,weeklyItems:draft.weeklyItems,skipped:draft.skipped});
   for(const section of draft.sections)chapters.push({key:'section-'+section.heading,label:section.heading,lines:section.lines,weeklyItems:section.weeklyItems});
   for(const matrix of draft.weeklyItems?[]:draft.matrices||[])chapters.push({key:'group-'+matrix.readerKey,label:matrix.shortHeading||matrix.heading,matrix});
   return chapters;
@@ -249,17 +346,18 @@ function chapterBody(chapter){
     const listed=new Set(items.map(item=>item.id));
     const missing=chapter.items?rows.filter(r=>!listed.has(r.id)&&!r.archived&&r.visibility!=='private'&&(!r.created||activityDayFormat.format(new Date(r.created))<=currentWorkPeriod().through)):[];
     const add=missing.length?'<details class="report-supplement"><summary>补录其他需求</summary><label class="reader-demand">选择要补录的需求 <select id="brief-add-demand"><option value="">选择需求…</option>'+missing.map(r=>'<option value="'+r.id+'">'+esc(r.title)+'</option>').join('')+'</select></label></details>':'';
-    if(!visible.length)return add+selector+(chapter.weeklyItems?'<p>本周暂无需求进展或实验观测。</p>':dailyTable([]));
+    const skipped=chapter.skipped?.length?'<details class="reader-other"><summary>本周略过（'+chapter.skipped.length+'）</summary>'+chapter.skipped.map(item=>'<section><h4>'+esc(item.title)+'</h4>'+weekEditor(item)+'</section>').join('')+'</details>':'';
+    if(!visible.length)return skipped+add+selector+(chapter.weeklyItems?(skipped?'':'<p>本周暂无需求进展或实验观测。</p>'):dailyTable([]));
     const card=(item,index)=>{
       const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">复制本条图文</button>';
-      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+copy+(item.archived?'':'<button class="outline" data-progress-edit="'+item.id+'">补充判断与下一步</button>')+'</div></details>';
+      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
       const costs=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
         .filter(group=>group.days.length&&group.costChange!=null)
         .map(group=>group.group.name+' '+groupNumber(group.costChange,'%',true));
       const headline=item.notes.decision||item.notes.progress||item.logs.at(-1)||item.signal||(costs.length?'等流量消耗 · '+costs.join(' / '):'等待实验更新');
       return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(headline)+'</small></summary><div class="reader-item-body" id="daily-demand-'+item.id+'" tabindex="-1">'+dailyProgressContent(item)+'<button class="daily-link" data-id="'+item.id+'">查看需求 AD-'+item.id+'</button>'+copy+'</div></details>';
     };
-    if(chapter.weeklyItems||reportReader.demand)return selector+visible.map(card).join('');
+    if(chapter.weeklyItems||reportReader.demand)return selector+visible.map(card).join('')+skipped;
     const focus=visible.filter(item=>item.focus),routine=visible.filter(item=>!item.focus);
     return selector+'<h4>今日重点（'+focus.length+'）</h4>'+(focus.length?focus.map(card).join(''):'<p>当日暂无已记录的重点变化。</p>')+(routine.length?'<details class="reader-other"><summary>其他需求与常规观测（'+routine.length+'）</summary>'+routine.map(card).join('')+'</details>':'')+add;
   }
@@ -419,7 +517,14 @@ document.addEventListener('click',async e=>{
   if(b.dataset.reportMode){if(workReportView.mode!==b.dataset.reportMode)workReportView.weekThroughYesterday=false;workReportView.mode=b.dataset.reportMode;renderWorkReports();document.querySelector('[data-report-mode][aria-pressed=true]')?.focus({preventScroll:true});return;}
   const period=currentWorkPeriod();
   if(b.id==='report-generate'){
-    generateWorkDraft(period);renderWorkReports();return;
+    b.disabled=true;
+    try{
+      if(!await refreshReportingWorkspace())return;
+      workReportView.drafts.clear();
+      if(view.nav==='工作报告'&&!viewingReportHistory)renderWorkReports();
+    }catch(error){toast('刷新失败：'+error.message);}
+    finally{b.disabled=false;}
+    return;
   }
   const draft=workReportView.drafts.get(period.key);
   if(!draft)return;
@@ -523,9 +628,9 @@ function renderReportHistory(){
   const version=(r,group)=>'版本 '+(group.length-group.indexOf(r))+' / '+group.length;
   const visible=group=>historyReader.markedOnly?group.filter(r=>r.usedForBriefing):group;
   const entry=(r,group)=>'<button type="button" class="history-entry" data-history-open="'+esc(r.id)+'"><span><strong>'+esc(period(r))+'</strong><small>'+
-    esc(snapshotComparisonText(r)+through(r))+'</small><small>'+esc([r.usedForBriefing?'用于汇报':'',version(r,group),r.scope,timestamp(r.savedAt)+' 归档'].filter(Boolean).join(' · '))+'</small></span><span>查看报告 ›</span></button>';
+    esc(snapshotComparisonText(r)+through(r))+'</small><small>'+esc([r.usedForBriefing?(r.mode==='standup'?'已汇报':'用于汇报'):r.mode==='standup'?'未标记':'',version(r,group),r.scope,timestamp(r.savedAt)+' 归档'].filter(Boolean).join(' · '))+'</small></span><span>查看报告 ›</span></button>';
   const modes='<div class="seg">'+Object.entries(historyModeLabels).map(([key,label])=>'<button data-history-mode="'+key+'" aria-pressed="'+(historyReader.mode===key)+'" class="'+(historyReader.mode===key?'active':'')+'">'+label+'</button>').join('')+'</div>';
-  const content=active?'<article class="pool snapshot-article"><div class="library-toolbar"><button class="outline" data-history-back>返回历史列表</button><div><button type="button" class="outline" data-history-mark aria-pressed="'+(active.usedForBriefing===true)+'">'+(active.usedForBriefing?'取消汇报标记':'标记为用于汇报')+'</button> <button class="primary" data-archive-copy>复制整份报告</button> <button class="outline" data-archive-download>下载 Markdown</button></div></div>'+
+  const content=active?'<article class="pool snapshot-article"><div class="library-toolbar"><button class="outline" data-history-back>返回历史列表</button><div><button type="button" class="outline" data-history-mark aria-pressed="'+(active.usedForBriefing===true)+'">'+(active.usedForBriefing?'取消汇报标记':active.mode==='standup'?'标记已汇报':'标记为用于汇报')+'</button> <button class="primary" data-archive-copy>复制整份报告</button> <button class="outline" data-archive-download>下载 Markdown</button></div></div>'+
     '<p class="saved-meta">'+esc([historyModeLabels[active.mode]+' '+period(active)+through(active),snapshotComparisonText(active)].join(' · '))+'</p>'+
     '<p class="saved-meta">'+esc([version(active,activeGroup),active.scope,timestamp(active.savedAt)+' 归档',active.usedForBriefing?'用于汇报':''].filter(Boolean).join(' · '))+'</p>'+snapshotBody(active.markdown)+'</article>':
     '<section class="pool history-list"><header><h2>已归档'+historyModeLabels[historyReader.mode]+'</h2>'+modes+'<button class="outline" type="button" data-history-filter aria-pressed="'+historyReader.markedOnly+'">'+(historyReader.markedOnly?'显示全部版本':'仅看用于汇报')+'</button></header>'+
