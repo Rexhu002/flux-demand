@@ -309,7 +309,10 @@ test('external report uses an independent navigation key and one snapshot for su
   const {readFileSync}=await import('node:fs');
   const elements=new Map();
   const context={HTMLElement:class{},customElements:{define:(key,ctor)=>elements.set(key,ctor)},esc:String,document:{activeElement:null}};
-  runInNewContext(readFileSync(new URL('../dist/external-experiment.js',import.meta.url),'utf8'),context);
+  context.document.addEventListener=()=>{};context.window={addEventListener(){}};
+  for(const name of ['group-report','monitor-diagnostics','inspect','external-experiment','experiment-report']){
+    runInNewContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),context);
+  }
   const controls=context.externalReportControls(27,2,'company');
   assert.match(controls,/data-experiment-row="27"/);assert.doesNotMatch(controls,/\sdata-id=/);
   const Report=elements.get('external-experiment'),el=new Report();
@@ -323,6 +326,27 @@ test('external report uses an independent navigation key and one snapshot for su
   assert.match(el.innerHTML,/<title>2026-12-02 · 对照组 23<\/title>/);
   assert.match(el.innerHTML,/<td>2026-12-02<\/td><td>23<\/td><td>0<\/td>/);
   assert.doesNotMatch(el.innerHTML,/待产出/);
+  assert.match(el.innerHTML,/核心指标 · 本段全部完整日/);
+  assert.match(el.innerHTML,/逐日趋势 · 本段全部完整日/);
+  assert.match(el.innerHTML,/原值绝对差/);
+  const arms=[{role:'control',id:'c',name:'基线'},{role:'control',id:'c2',name:'第二基线'},{role:'treatment',id:'t',name:'策略 B'}];
+  const groups=(imp,clicks)=>({c:{...values,impressions:imp,clicks},c2:{...values,impressions:0,clicks:0},t:{...values,spend:0,deep:0}});
+  el.data={arms,older:'cursor',days:[
+    {date:'2026-12-01',status:'ready',groups:groups(10,5)},
+    {date:'2026-12-02',status:'ready',groups:groups(90,0)},
+    {date:'2026-12-03',status:'ready',control:values,treatment:values},
+    {date:'2026-12-04',status:'no_data'}]};
+  el.draw();
+  assert.match(el.innerHTML,/核心指标 · 本页完整日/);
+  assert.match(el.innerHTML,/策略 B 相对 基线/);
+  assert.match(el.innerHTML,/实验组（合并） 相对 对照组（合并）/);
+  assert.match(el.innerHTML,/<th scope="row">点击率<\/th><td>5%<\/td>/);
+  assert.match(el.innerHTML,/<th scope="row">CPA<\/th><td>30<\/td><td>—<\/td>/);
+  assert.match(el.innerHTML,/<th scope="row">消耗<\/th><td>30<\/td><td>0<\/td><td>-100%<\/td>/);
+  el.reference='c2';el.draw();
+  assert.match(el.innerHTML,/策略 B 相对 第二基线/);
+  assert.match(el.innerHTML,/已产出但无数据/);
+
 });
 
 test('application-owned platform links resolve the selected segment before a source is enabled',async t=>{

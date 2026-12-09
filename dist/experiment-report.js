@@ -1,0 +1,237 @@
+'use strict';
+
+function externalReportControls(id,segment,company=companyId,preview=null){
+  return '<div class="external-report-source" hidden><span>报告数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
+    '<external-experiment data-experiment-row="'+esc(id)+'" data-company="'+esc(company)+'" data-segment="'+esc(segment)+'" '+(preview?'data-preview="'+esc(JSON.stringify(preview))+'"':'')+' hidden></external-experiment>';
+}
+if(typeof customElements!=='undefined'){
+let lastReportSource, lastReportView;
+const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'点击率（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
+function externalSeries(days,arms){
+  const split=days.some(day=>day.groups),merged=days.some(day=>day.control);
+  const series=[];
+  if(split){
+    const count={control:0,treatment:0};
+    for(const arm of arms){
+      const n=count[arm.role]++,hue=arm.role==='control'?122:24;
+      series.push({key:arm.id,label:arm.name,role:arm.role,split:true,color:'hsl('+(hue+n*13%32)+' '+(arm.role==='control'?20:52)+'% '+(39+n*9%21)+'%)'});
+    }
+  }
+  if(merged||(!split&&arms.length<=2)){
+    const suffix=split?'（合并）':'';
+    series.push({key:'control',role:'control',label:'对照组'+suffix,color:'#69816a'},{key:'treatment',role:'treatment',label:'实验组'+suffix,color:'#bd6943'});
+  }
+  return series;
+}
+function externalValue(day,series,metric){
+  const values=series.split?day.groups?.[series.key]:day[series.key];
+  if(!values)return undefined;
+  if(metric==='ctr')return values.impressions?100*(values.clicks/values.impressions):undefined;
+  if(metric==='cvr')return values.clicks?100*(values.deep/values.clicks):undefined;
+  if(metric==='cpa')return values.deep?values.spend/values.deep:undefined;
+  return values[metric];
+}
+const externalNumber=value=>Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:4}):'—';
+function externalTable(days,metric,series){
+  return '<table><thead><tr><th>日期（北京时间）</th>'+series.map(item=>'<th scope="col">'+esc(item.label)+'</th>').join('')+'<th>产出状态</th></tr></thead><tbody>'+
+    days.slice().reverse().map(day=>'<tr><td>'+esc(day.date)+'</td>'+series.map(item=>'<td>'+externalNumber(externalValue(day,item,metric))+'</td>').join('')+'<td>'+({ready:'已产出',pending:'待产出',no_data:'已产出但无数据'})[day.status]+'</td></tr>').join('')+'</tbody></table>';
+}
+function externalComparisons(days,series,reference){
+  const pairs=[];
+  // A response may switch between arm-level and role-level rows on different dates.
+  for(const split of [true,false]){
+    const pool=series.filter(item=>!!item.split===split);
+    const control=pool.find(item=>item.role==='control'&&item.key===reference)||pool.find(item=>item.role==='control');
+    if(!control)continue;
+    const ready=days.filter(day=>day.status==='ready'&&!!day.groups===split);
+    if(!ready.length)continue;
+    for(const treatment of pool.filter(item=>item.role==='treatment')){
+      const observations=ready.map(day=>{
+        const groups=split?day.groups:day;
+        return {values:['impressions','clicks','spend','deep'].flatMap(key=>[groups[control.key][key],groups[treatment.key][key]])};
+      });
+      pairs.push({control,treatment,first:ready[0].date,last:ready.at(-1).date,count:ready.length,
+        a:groupTotals(observations,0,false),b:groupTotals(observations,1,false)});
+    }
+  }
+  return pairs;
+}
+function externalOrdinaryReport(days,series,reference,scope,basis,trend){
+  const pairs=externalComparisons(days,series,reference);
+  const primary=typeof companyProfile!=='undefined'?companyProfile?.primary_metric:'cost';
+  const [label,key,unit]=groupMetrics.find(([,k])=>k===primary)||groupMetrics[0];
+  const cards=[],tables=[],matrices=[];
+  for(const {a,b,control,treatment,count,first,last} of pairs){
+    const name=treatment.label+' 相对 '+control.label;
+    const range=first+' 至 '+last+' · '+count+' 个完整日';
+    const change=k=>groupNumber(relativeLift(a[k],b[k]),'%',true);
+    const quality=[['CTR','ctr'],['CVR','cvr'],['CPA','cpa']].filter(([,k])=>k!==key)
+      .map(([short,k])=>'<span>'+short+' <b>'+change(k)+'</b></span>').join('');
+    cards.push(reportTakeawayCard(name+' · '+label+' · 原值变化',change(key),range,quality,
+      '对照 '+groupNumber(a[key],unit)+' · 实验 '+groupNumber(b[key],unit)));
+    tables.push(reportCoreTable({title:name,range,basis,headers:['核心指标',control.label,treatment.label,'原值变化'],
+      rows:groupMetrics.map(([label,k,u])=>[label,groupNumber(a[k],u),groupNumber(b[k],u),change(k)])}));
+    matrices.push('<details><summary>'+esc(name)+'</summary>'+reportComparisonMatrix(a,b,['指标',control.label,treatment.label,'原值绝对差','原值相对差'],[],'')+'</details>');
+  }
+  const empty='<p class="exp-empty">本页暂无已产出的成对数据。</p>';
+  return ordinaryReportLayout({summary:'<div class="experiment-takeaway">'+(cards.join('')||empty)+'</div>',
+    core:reportCoreSection(scope,tables.join('')||empty),trend,
+    groups:matrices.length?'<section class="group-review"><h3>实验分组报告</h3>'+matrices.join('')+'</section>':''});
+}
+function externalTrend(days,metric,series){
+  if(!days.some(d=>d.status==='ready'))return '';
+  let max=0,hasValue=false;
+  for(const day of days)for(const item of series){
+    const value=externalValue(day,item,metric);
+    if(Number.isFinite(value)){max=Math.max(max,value);hasValue=true;}
+  }
+  if(!hasValue)return '<p class="exp-note">当前日期范围内没有可计算的'+externalMetrics[metric]+'。</p>';
+  max=max||1;
+  const plot=series.map(item=>{
+    let previous=null;
+    return days.map((d,i)=>{
+      const value=externalValue(d,item,metric);
+      if(!Number.isFinite(value)){previous=null;return '';}
+      const x=58+i*550/Math.max(1,days.length-1),y=84-74*(value/max);
+      const line=previous?'<line x1="'+previous.x+'" y1="'+previous.y+'" x2="'+x+'" y2="'+y+'" stroke="'+item.color+'" stroke-width="2"/>':'';
+      previous={x,y};
+      return line+'<circle cx="'+x+'" cy="'+y+'" r="2.7" fill="'+item.color+'"><title>'+esc(d.date+' · '+item.label+' '+externalNumber(value))+'</title></circle>';
+    }).join('');
+  }).join('');
+  const legend=series.map(item=>'<span><i style="color:'+item.color+'">●</i> '+esc(item.label)+'</span>').join('');
+  const bands=chartInspectionBands(days.map((day,i)=>({x:58+i*550/Math.max(1,days.length-1),
+    text:[day.date+' · '+externalMetrics[metric],...series.map(item=>item.label+'　'+externalNumber(externalValue(day,item,metric)))].join('\n')
+  })),58,608,10,84);
+  return '<div class="external-key">'+legend+'</div><svg class="trend-chart" viewBox="0 0 620 110" role="group" aria-label="'+externalMetrics[metric]+'分天趋势">'+
+    '<path d="M58 10H608M58 47H608M58 84H608" stroke="#e1e5de" fill="none"/>'+
+    '<g font-size="10" fill="currentColor" text-anchor="end"><text x="52" y="14">'+groupNumber(max)+'</text><text x="52" y="86">0</text></g>'+plot+bands+
+    '<g font-size="10" fill="currentColor"><text x="58" y="105">'+days[0].date+'</text><text x="608" y="105" text-anchor="end">'+days.at(-1).date+'</text></g></svg>';
+}
+
+class ExternalExperiment extends HTMLElement{
+  connectedCallback(){
+    this.company=this.dataset.company;this.metric='spend';this.pages=[];
+    this.scope=JSON.stringify([this.company,this.dataset.experimentRow,this.dataset.segment]);
+    if(lastReportView?.scope===this.scope){this.metric=lastReportView.metric;this.reference=lastReportView.reference;}
+    this.selector=this.previousElementSibling;
+    this.selector.onclick=e=>{
+      const source=e.target.closest('[data-report-source]')?.dataset.reportSource;
+      if(source){lastReportSource={scope:this.scope,source};this.syncSource();}
+    };
+    if(this.dataset.preview){
+      this.data=JSON.parse(this.dataset.preview);this.syncSource();this.draw();return;
+    }
+    if(typeof externalRequest!=='function'){this.syncSource();return;}
+    this.hidden=false;this.nextElementSibling.hidden=true;
+    this.innerHTML='<p role="status" class="exp-note">正在读取本段报告来源…</p>';
+    this.refresh();
+  }
+  disconnectedCallback(){clearTimeout(this.timer);this.sequence=(this.sequence||0)+1;}
+  syncSource(){
+    const available=!!this.data?.enabled;
+    const defaultSource=this.dataset.preview||this.data?.state==='unsupported'?'workspace':'external';
+    const source=lastReportSource?.scope===this.scope?lastReportSource.source:defaultSource;
+    this.selector.hidden=!available;
+    this.hidden=!available||source!=='external';
+    this.nextElementSibling.hidden=!this.hidden;
+    for(const button of this.selector.querySelectorAll('button')){
+      const selected=button.dataset.reportSource===source;
+      button.setAttribute('aria-pressed',String(selected));button.classList.toggle('active',selected);
+    }
+  }
+  get params(){return {id:this.dataset.experimentRow,segment:this.dataset.segment,...(this.pages.at(-1)?{before:this.pages.at(-1)}:{})};}
+  async refresh(manual=false){
+    clearTimeout(this.timer);
+    const seq=this.sequence=(this.sequence||0)+1;
+    try{
+      let notice='';
+      if(manual){
+        try{await externalRequest(this.company,this.params,{configVersion:this.data.configVersion});}
+        catch(e){notice=e.message;}
+      }
+      const data=await externalRequest(this.company,this.params);
+      if(!this.isConnected||seq!==this.sequence)return;
+      if(!notice&&!this.lastNotice&&!manual&&JSON.stringify(data)===JSON.stringify(this.data)){
+        if(data.enabled&&data.state!=='unsupported')this.timer=setTimeout(()=>this.refresh(),data.state==='loading'?3000:60000);
+        return;
+      }
+      this.lastNotice=notice;this.data=data;this.syncSource();
+      if(!data.enabled){this.replaceChildren();return;}
+      this.draw(notice);
+      if(data.state!=='unsupported')this.timer=setTimeout(()=>this.refresh(),data.state==='loading'?3000:60000);
+    }catch(e){
+      if(!this.isConnected||seq!==this.sequence)return;
+      if([401,403,404].includes(e.status)){
+        this.data=null;this.syncSource();this.replaceChildren();return;
+      }
+      this.lastNotice='外部数据读取失败，稍后重试。';
+      if(!this.data)this.data={enabled:true,state:'failed'};
+      this.syncSource();this.draw(this.lastNotice);
+      this.timer=setTimeout(()=>this.refresh(),30000);
+    }
+  }
+  draw(notice=''){
+    const d=this.data,days=d.days||[],metric=this.metric;
+    const state={unsupported:'请选择一个版位，配置观察日期、至少一个对照组和一个实验组，各组 SID 须有效且互不重复。',pending:'待产出',loading:'取数中',failed:d.lastSuccess?'刷新失败':'查询失败',ready:''}[d.state];
+    const errors={ACCESS_DENIED:'数据源拒绝授权',RATE_LIMITED:'数据源限流',TIMEOUT:'数据源超时',INVALID_QUERY:'数据源不接受当前查询',INVALID_RESPONSE:'数据格式未通过校验',SOURCE_UNAVAILABLE:'数据源暂不可用'};
+    const stamp=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+    const meta=[d.source,d.placement,d.aggregation&&({source_group_mean:'组均值',source_group_sum:'组总量'})[d.aggregation],
+      d.lastSuccess&&'最近成功 '+stamp(d.lastSuccess),(d.configVersion||d.dataThrough)&&'源端产出至 '+(d.dataThrough||'未知')].filter(Boolean);
+    const arms=d.arms||[],series=externalSeries(days,arms);
+    const merged=arms.length>2&&days.some(day=>day.control);
+    const coverage=merged?['control','treatment'].map(role=>(role==='control'?'对照组':'实验组')+'包含'+arms.filter(a=>a.role===role).map(a=>a.name).join('、')).join('；'):'';
+    const latest=days.findLast(day=>day.status==='ready');
+    const summary=latest?'<section class="external-summary"><h4>最近已产出日 · '+esc(latest.date)+' · '+externalMetrics[metric]+'</h4><dl>'+
+      series.filter(item=>latest.groups?item.split:!item.split).map(item=>'<div><dt>'+esc(item.label)+'</dt><dd>'+externalNumber(externalValue(latest,item,metric))+'</dd></div>').join('')+'</dl></section>':'';
+    const formula={ctr:'点击率 = 点击 / 曝光',cvr:'CVR = 深转化 / 点击',cpa:'CPA = 消耗 / 深转化'}[metric];
+    const metricNote=formula?'<p class="exp-note">'+formula+'，分母为零时显示 —。</p>':'';
+    const table=days.length?externalTable(days,metric,series):'';
+    const range=days.length?days[0].date+' 至 '+days.at(-1).date:'';
+    const coverageNote=merged?'<p class="exp-note">合并组：'+esc(coverage)+'</p>':'';
+    const scope=d.older||this.pages.length?'本页完整日':'本段全部完整日';
+    const basis=({source_group_mean:'源端组均值',source_group_sum:'源端组总量'})[d.aggregation]||'源端原值';
+    const method=basis+' · 规模指标取逐日均值；比率按本页已产出日的分子、分母分别加总后计算。';
+    const selector='<label>趋势指标 <select data-external-control="metric">'+Object.entries(externalMetrics).map(([v,label])=>'<option value="'+v+'" '+(v===metric?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
+    const splitControls=series.filter(item=>item.split&&item.role==='control');
+    const selectedRef=splitControls.find(item=>item.key===this.reference)||splitControls[0];
+    const reference=splitControls.length>1?'<label>对照基准 <select data-external-control="reference">'+splitControls.map(item=>'<option value="'+esc(item.key)+'" '+(item===selectedRef?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label>':'';
+    const plot=externalTrend(days,metric,series)||'<p class="exp-empty">等待完整日趋势数据。</p>';
+    const trend=reportTrendSection(scope,selector,'',metricNote+summary+plot);
+    const report=days.length?externalOrdinaryReport(days,series,selectedRef?.key,scope,method,trend):'';
+    const daily=days.length?'<div class="exp-caption"><h3>每日观测 · '+externalMetrics[metric]+'</h3><small>'+esc(range)+'</small></div><div class="tablewrap external-days">'+table+'</div>':'';
+    const focus=this.contains(document.activeElement)?document.activeElement.dataset.externalControl:null;
+    const scroll=this.querySelector('.external-days');
+    const scrollLeft=scroll?.scrollLeft||0,scrollTop=scroll?.scrollTop||0;
+    this.innerHTML='<div class="exp-caption"><h3>普通实验分析</h3><div class="exp-actions">'+
+      (d.canRefresh?'<button type="button" class="outline" data-refresh data-external-control="refresh">刷新数据</button>':'')+
+      ((d.canDownload??d.canRefresh)&&latest?'<button type="button" class="outline" data-external-download data-external-control="download">下载本页报告</button>':'')+'</div></div>'+
+      (meta.length?'<p class="exp-note">'+esc(meta.join(' · '))+'</p>':'')+
+      '<p role="status">'+esc([notice,state,errors[d.error],d.paused&&'自动重试已暂停',d.error&&d.lastAttempt&&stamp(d.lastAttempt)].filter(Boolean).join(' · '))+'</p>'+
+      coverageNote+reference+report+daily+
+      (d.older?'<button type="button" class="outline" data-older data-external-control="older">更早日期</button>':'')+(this.pages.length?'<button type="button" class="outline" data-newer data-external-control="newer">较近日期</button>':'');
+    const nextScroll=this.querySelector('.external-days');
+    if(nextScroll){nextScroll.scrollLeft=scrollLeft;nextScroll.scrollTop=scrollTop;}
+    if(focus)this.querySelector('[data-external-control="'+focus+'"]')?.focus({preventScroll:true});
+    const select=this.querySelector('[data-external-control="metric"]'),ref=this.querySelector('[data-external-control="reference"]'),button=this.querySelector('[data-refresh]');
+    const changeView=()=>{
+      this.metric=select.value;this.reference=ref?.value;
+      lastReportView={scope:this.scope,metric:this.metric,reference:this.reference};
+      this.draw(this.lastNotice);
+    };
+    if(select)select.onchange=changeView;
+    if(ref)ref.onchange=changeView;
+    if(button)button.onclick=()=>{button.disabled=true;this.refresh(true);};
+    const download=this.querySelector('[data-external-download]');
+    if(download)download.onclick=()=>{
+      const title='AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · 外部实验报告';
+      const html=staticExperimentReport(title,'<p>'+esc(meta.join(' · '))+'</p><p>'+esc(range)+' · '+externalMetrics[metric]+'</p>'+coverageNote+report+daily);
+      const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
+      a.href=url;a.download=title+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    };
+    const older=this.querySelector('[data-older]'),newer=this.querySelector('[data-newer]');
+    if(older)older.onclick=()=>{this.pages.push(d.older);this.refresh();};
+    if(newer)newer.onclick=()=>{this.pages.pop();this.refresh();};
+  }
+}
+customElements.define('external-experiment',ExternalExperiment);
+}

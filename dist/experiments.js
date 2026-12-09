@@ -287,16 +287,39 @@ function experimentTrendPanel(active,stage){
     (stage.primaryMetric&&stage.primaryMetric!=='消耗'?'<option value="daily" '+(preferred==='daily'?'selected':'')+'>'+(stage.primaryMetric===label?'主指标 · ':'辅助指标 · ')+esc(stage.primaryMetric)+'</option>':'');
   const selector='<label>趋势指标 <select data-core-trend data-id-ref="'+active.id+'" data-run-ref="'+stage.number+'">'+pending+daily+choices+'</select></label>';
   const chart=preferred==='pending'?'<p class="exp-empty">等待完整日'+esc(label)+'数据。</p>':preferred==='spend'?trendChart(spendDays):preferred==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,groups[spendGroup.i],focus);
-  return '<section class="core-trend"><div class="exp-caption"><h3>逐日趋势 · 全部完整日</h3>'+selector+'</div><span>● 对照组　<span class="test-color">● 实验组</span></span><div class="core-trend-plot">'+chart+'</div></section>';
+  return reportTrendSection('全部完整日',selector,'<span>● 对照组　<span class="test-color">● 实验组</span></span>',chart);
 }
 document.addEventListener('change',e=>{
   const select=e.target;
   if(!select.hasAttribute?.('data-core-trend'))return;
   const row=rows.find(r=>r.id===Number(select.dataset.idRef));
   const stage=row&&allSegments(row).find(s=>s.number===Number(select.dataset.runRef));if(!stage)return;
-  const [index,key]=select.value.split('/');
-  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?trendChart(completeSpendDays(stage)):select.value==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,scopedMetricGroups(stage)[index],key);
+  updateWorkspaceTrend(select,stage);
 });
+function updateWorkspaceTrend(select,stage){
+  const [index,key]=select.value.split('/');
+  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?trendChart(completeSpendDays(stage)):select.value==='daily'?trendChart(completeDaily(stage)):groupMetricTrend(stage,(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage))[index],key);
+}
+
+function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=false){
+  const focusLabel=companyProfile.metricLabel;
+  const focusReadings=currentExperimentReadouts(row).filter(r=>r.metric===focusLabel);
+  const evidence=experimentEvidence(stage);
+  const shownEvidence=focusReadings.flatMap(r=>evidenceForReading(evidence,r));
+  const takeaway='<div class="experiment-takeaway" data-run="'+stage.number+'">'+(focusReadings.length?focusReadings.map(r=>{
+    const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
+    const quality=[['点击率','CTR'],['CVR','CVR'],['CPA','CPA']].filter(([label])=>label!==focusLabel)
+      .map(([label,short])=>'<span>'+short+' <b>'+esc(deskAux(r,label))+'</b></span>').join('');
+    const range=r.start&&r.date&&r.start!==r.date?r.start+' 至 '+r.date:r.date;
+    const period=[r.placement,range,r.kind].filter(Boolean).join(' · ');
+    return reportTakeawayCard([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '),delta,period,quality,
+      [r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '),evidenceMarkup(evidenceForReading(evidence,r)));
+  }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
+  const groups=readOnly?(reportGroups.length?'<section class="group-review"><h3>实验分组报告</h3>'+reportGroups.map(g=>
+    '<details><summary>'+esc(g.name)+'</summary>'+groupTable(stage,g)+'</details>').join('')+'</section>':''):groupReportPanel(active,stage,reportGroups);
+  return ordinaryReportLayout({summary:takeaway,core:experimentCorePanel(stage,linked),context:decisionTimeline(stage)+automaticPlacementTotals(stage)+
+    (linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':''),trend:experimentTrendPanel(active,stage),groups});
+}
 
 function experimentDetail(active) {
   const stage=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
@@ -325,31 +348,16 @@ function experimentDetail(active) {
   const observationTable=list=>'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>流量版位</th><th>对照组</th><th>实验组</th><th>原值变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+list.map(s=>
     '<tr><td>'+esc(s.date)+(s.pair?'<small class="observation-sids">SID '+esc(s.pair)+'</small>' : '')+'</td><td>'+esc(s.placement||'未标注')+'</td><td>'+esc(s.control)+'</td><td>'+esc(s.treatment)+'</td><td>'+(reasonFor(s)?'—':esc(relativeChange(s)))+'</td><td>'+esc(s.source)+'</td><td>'+esc(reasonFor(s)||'完整日')+'</td></tr>').join('')+'</tbody></table></div>';
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
-  const focusLabel=companyProfile.metricLabel;
-  const focusReadings=currentExperimentReadouts(row).filter(r=>r.metric===focusLabel);
-  const evidence=experimentAnalysisMethod==='ordinary'?experimentEvidence(stage):[];
-  const shownEvidence=focusReadings.flatMap(r=>evidenceForReading(evidence,r));
-  const takeaway=experimentAnalysisMethod==='did'?'':'<div class="experiment-takeaway" data-run="'+stage.number+'">'+(focusReadings.length?focusReadings.map(r=>{
-    const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
-    const quality=[['点击率','CTR'],['CVR','CVR'],['CPA','CPA']].filter(([label])=>label!==focusLabel)
-      .map(([label,short])=>'<span>'+short+' <b>'+esc(deskAux(r,label))+'</b></span>').join('');
-    const range=r.start&&r.date&&r.start!==r.date?r.start+' 至 '+r.date:r.date;
-    const period=[r.placement,range,r.kind].filter(Boolean).join(' · ');
-    return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong>'+(period?'<small class="reading-period">'+esc(period)+'</small>':'')+'<p class="experiment-quality">'+quality+'</p><small>'+esc([r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small>'+evidenceMarkup(evidenceForReading(evidence,r))+'</div>';
-  }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
-  function ordinaryAnalysisPanel(){
-    return experimentCorePanel(stage,linked)+decisionTimeline(stage)+automaticPlacementTotals(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
-      experimentTrendPanel(active,stage)+groupReportPanel(active,stage,reportGroups);
-  }
+
   const external=typeof demoMode!=='undefined'&&!demoMode&&active.visibility!=='private'?
-    externalReportControls(active.id,stage.number):'';
+    externalReportControls(active.id,stage.number):typeof demoMode!=='undefined'&&demoMode?demoExternalReportControls(active,stage,companyId):'';
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+manualTrackingButton(active,stage)+(!stage.closed?(globalThis.rolloutButton?.(active)||''):'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentControls(active,stage)+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-recovery-action data-experiment-settings="'+row.id+'">记录回收决策</button></div>')+
     experimentSetupDisclosure(stage,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+
-    external+'<div data-workspace-report>'+experimentMethodControls(active,stage,reportGroups)+takeaway+
+    external+'<div data-workspace-report>'+experimentMethodControls(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
-    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
+    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
     '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button>')+'</div>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
     (included.length?observationTable(included):'<p class="exp-empty">暂无完整日观测。</p>')+

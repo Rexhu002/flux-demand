@@ -195,3 +195,22 @@ test('saving rules recalculates the assistant and restores company-scoped settin
     assert.equal(load.eval("assistantCurrent().some(i=>i.kind==='ruleSettings')"),false);
   }
 });
+
+test('demo offers both report sources for the selected experiment and preserves read-only member controls',async()=>{
+  const app=await openAssistant();
+  const result=app.eval(`(()=>{
+    const row=rows.find(r=>r.id===1001),stage=activeSegment(row);
+    const preview=demoExternalReportControls(row,stage,companyId,false);
+    const readout=memberStageReport(stage,row);
+    return {preview,readout,privatePreview:demoExternalReportControls({...row,visibility:'private'},stage,companyId)};
+  })()`);
+  assert.match(result.preview,/data-report-source="external"/);
+  assert.match(result.preview,/data-preview=.*模拟外部数据源/);
+  assert.match(result.preview,/&quot;canDownload&quot;:false/);
+  assert.match(result.preview,/&quot;status&quot;:&quot;pending&quot;/);
+  assert.match(result.readout,/experiment-takeaway/);
+  assert.match(result.readout,/核心指标 · 本段全部完整日/);
+  assert.match(result.readout,/逐日趋势/);
+  assert.doesNotMatch(result.readout,/data-group-(?:add|edit)/);
+  assert.equal(result.privatePreview,'');
+});

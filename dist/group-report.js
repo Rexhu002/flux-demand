@@ -364,21 +364,58 @@ function groupFindings(days,custom,group){
 function safeHttpUrl(value){
   try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?u.href:'';}catch{return '';}
 }
+// Sources supply observations and their comparison basis. Both render the same ordinary report.
+function ordinaryReportLayout({summary,core,context='',trend,groups}){
+  return summary+core+context+trend+groups;
+}
+function staticExperimentReport(title,content){
+  const body=document.createElement('template');body.innerHTML=content;
+  for(const el of body.content.querySelectorAll('button,.inspect-day'))el.remove();
+  for(const select of body.content.querySelectorAll('select'))select.replaceWith(select.selectedOptions[0]?.textContent||'');
+  for(const details of body.content.querySelectorAll('.group-review details'))details.open=true;
+  return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+
+    'body{font:16px/1.5 system-ui;margin:2em;color:#26372d}table{border-collapse:collapse}th,td{border:1px solid #ccd5cb;padding:.45em;text-align:left}'+
+    '.experiment-takeaway{display:flex;gap:1em;flex-wrap:wrap}.experiment-takeaway>div,.core-readout{padding:12px;margin:10px 0;background:#f0f5ed}'+
+    '.experiment-takeaway strong,.experiment-takeaway small{display:block}.experiment-quality span{margin-right:1em}svg{width:100%;max-width:760px;display:block}'+
+    '.external-key span{margin-right:1em}.tablewrap{overflow:auto}a{overflow-wrap:anywhere}</style><h1>'+esc(title)+'</h1>'+body.innerHTML+'</html>';
+}
+function reportTakeawayCard(title,delta,period,quality,basis,evidence=''){
+  return '<div><span>'+esc(title)+'</span><strong>'+esc(delta||'—')+'</strong>'+
+    (period?'<small class="reading-period">'+esc(period)+'</small>':'')+
+    '<p class="experiment-quality">'+quality+'</p><small>'+esc(basis)+'</small>'+evidence+'</div>';
+}
+function reportCoreSection(scope,content){
+  return '<section class="experiment-core"><h3>核心指标 · '+esc(scope)+'</h3>'+content+'</section>';
+}
+function reportCoreTable({title,range,basis,evidence='',headers,rows}){
+  return '<div class="core-readout"><p><strong>'+esc(title)+'</strong> · '+esc(range)+'</p><p class="exp-note">'+esc(basis)+'</p>'+
+    evidence+monitorTable(headers,rows)+'</div>';
+}
+function reportTrendSection(scope,selector,legend,plot){
+  return '<section class="core-trend"><div class="exp-caption"><h3>逐日趋势 · '+esc(scope)+'</h3>'+selector+'</div>'+legend+
+    '<div class="core-trend-plot">'+plot+'</div></section>';
+}
+function reportComparisonMatrix(a,b,headers,groupCells,notes){
+  const block=html=>'<td rowspan="'+groupMetrics.length+'">'+html+'</td>';
+  const body=groupMetrics.map(([label,key,unit],i)=>{
+    const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
+    return '<tr>'+(i===0?groupCells.map(block).join(''):'')+'<th scope="row">'+label+'</th><td>'+groupNumber(a[key],unit)+'</td><td>'+
+      groupNumber(b[key],unit)+'</td><td>'+groupNumber(diff,unit?' pp':'',true)+'</td><td>'+groupNumber(relativeLift(a[key],b[key]),'%',true)+'</td>'+
+      (i===0&&notes?block(notes):'')+'</tr>';
+  }).join('');
+  return '<div class="tablewrap group-matrix"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+}
 function groupTable(stage,g,period){
   const days=groupDays(stage,g,period),a=groupTotals(days,0,g.custom),b=groupTotals(days,1,g.custom);
   const link=safeHttpUrl(g.screenshot);
-  const block=v=>'<td rowspan="7">'+v+'</td>';
-  const body=groupMetrics.map(([label,key,unit],i)=>{
-    const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
-    return '<tr>'+(i===0?block('<strong>'+esc(g.name)+'</strong><br>'+esc(groupNumber(g.share,'%')))+block(esc(g.sid||stage.sid||'—'))+block('对照组：'+esc(g.controlStrategy||'待补充')+'<br>实验组：'+esc(g.change||'待补充'))+
-      block(link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看截图</a>':'—'):'')+
-      '<th scope="row">'+label+'</th><td>'+groupNumber(a[key],unit)+'</td><td>'+groupNumber(b[key],unit)+'</td><td>'+groupNumber(diff,unit?' pp':'',true)+'</td><td>'+groupNumber(relativeLift(a[key],b[key]),'%',true)+'</td>'+
-      (i===0?block(esc(groupFindings(days,g.custom,g))+(g.note?'<p>复盘备注：'+esc(g.note)+'</p>':'')):'')+'</tr>';
-  }).join('');
+  const cells=['<strong>'+esc(g.name)+'</strong><br>'+esc(groupNumber(g.share,'%')),esc(g.sid||stage.sid||'—'),
+    '对照组：'+esc(g.controlStrategy||'待补充')+'<br>实验组：'+esc(g.change||'待补充'),
+    link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看截图</a>':'—'];
+  const notes=esc(groupFindings(days,g.custom,g))+(g.note?'<p>复盘备注：'+esc(g.note)+'</p>':'');
   const scope=days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'暂无完整观测日';
   return '<p class="exp-note">'+esc(spendComparison(g,days))+'</p><p class="exp-note">'+scope+'，原始日报 '+(g.days||[]).length+' 条。规模指标取日均值，CTR、CVR、CPA 按期间分子和分母汇总计算。CVR 口径：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')+'。两组规模按录入口径对比。</p>'+
     (days.length?'<details><summary>纳入统计的日期（'+days.length+' 天）</summary><p>'+esc(days.map(d=>d.date).join('、'))+'</p></details>':'')+
-    '<div class="tablewrap group-matrix"><table><thead><tr>'+['分组 / 流量','实验 SID','分组策略','线上截图','指标','对照组'+(g.controlSid?'（'+g.controlSid+'）':''),'实验组','原值绝对差','原值相对差','结论'].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+    reportComparisonMatrix(a,b,['分组 / 流量','实验 SID','分组策略','线上截图','指标','对照组'+(g.controlSid?'（'+g.controlSid+'）':''),'实验组','原值绝对差','原值相对差','结论'],cells,notes);
 }
 function coreMetricTable(stage,group,includeEvidence=true){
   const days=group?groupDays(stage,group):[];
@@ -391,8 +428,9 @@ function coreMetricTable(stage,group,includeEvidence=true){
     return [label,groupNumber(m.control,unit),groupNumber(m.treatment,unit),groupNumber(stats?m.change:relativeLift(m.control,m.treatment),'%',true)];
   });
   const basis=stats?(stats.scale==null&&!group.mergedPlacements?'规模指标缺少有效分流量，暂无法折算':stats.basis)+' · 规模取日均，比例按合计计算':samples.map(s=>s.metric+' '+s.start+' 至 '+s.date+' · '+s.days+' 天').join(' / ');
-  return '<div class="core-readout"><p><strong>'+esc(group?[group.name,group.controlSid&&group.sid&&'（'+group.controlSid+' / '+group.sid+'）'].filter(Boolean).join(' '):'指标日报')+'</strong> · '+esc(range)+'</p><p class="exp-note">'+esc(basis)+'</p>'+
-    (includeEvidence?evidenceMarkup(group?[observationEvidence(stage,group)]:experimentEvidence(stage).filter(e=>!e.group)):'')+monitorTable(['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows)+'</div>';
+  return reportCoreTable({title:group?[group.name,group.controlSid&&group.sid&&'（'+group.controlSid+' / '+group.sid+'）'].filter(Boolean).join(' '):'指标日报',range,basis,
+    evidence:includeEvidence?evidenceMarkup(group?[observationEvidence(stage,group)]:experimentEvidence(stage).filter(e=>!e.group)):'',
+    headers:['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows});
 }
 function automaticPlacementTotals(stage){
   if(!stage.mergeTrackingPlacements)return '';
@@ -408,8 +446,7 @@ function automaticPlacementTotals(stage){
 }
 function experimentCorePanel(stage,linked=sidSpendReadings(stage)){
   const groups=linked?.groups||scopedMetricGroups(stage);
-  return '<section class="experiment-core"><h3>核心指标 · 本段全部完整日</h3>'+
-    (groups.length?groups.map(g=>coreMetricTable(stage,g,false)).join(''):(linked&&!linked.uniquePair?'':coreMetricTable(stage,null,false))+'<p class="exp-note">在「实验分组报告」录入曝光、点击、消耗和深转化后，可计算全部七项指标。</p>')+'</section>';
+  return reportCoreSection('本段全部完整日',groups.length?groups.map(g=>coreMetricTable(stage,g,false)).join(''):(linked&&!linked.uniquePair?'':coreMetricTable(stage,null,false))+'<p class="exp-note">在「实验分组报告」录入曝光、点击、消耗和深转化后，可计算全部七项指标。</p>');
 }
 
 function groupReportPanel(row,stage,groups=scopedMetricGroups(stage)){
@@ -530,12 +567,24 @@ document.addEventListener('click',e=>{
     if(!stage.closed)groupEditor(row,b.hasAttribute('data-group-add')?-1:Number(b.dataset.groupEdit));
     return;
   }
-  const groups=scopedMetricGroups(stage);
-  const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+esc(row.title)+' · 实验报告</title><style>body{font:15px/1.6 system-ui;margin:2em}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.5em;text-align:left}thead{background:#eef1ec}td{white-space:pre-line}a{overflow-wrap:anywhere}</style><h1>'+esc(row.title)+'</h1><p>'+esc(segmentLabel(stage))+'</p>'+
-    '<p>流量版位 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+armOverview(stage)+((groups.length||stage.dailyMeasurements?.length)?'<h2>普通实验分析</h2>'+
-      (groups.length?groups.map(g=>'<h3>'+esc(g.name)+'</h3>'+groupTable(stage,g)).join(''):coreMetricTable(stage,null)):'')+
-    automaticPlacementTotals(stage)+manualRecords(stage).map(record=>'<h2>手动观测 · '+esc(record.name)+'</h2>'+manualResults(stage,record)).join('')+
-    ((stage.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):'')+'</html>';
+  const linked=sidSpendReadings(stage),groups=linked?.groups||scopedMetricGroups(stage);
+  const report=workspaceOrdinaryReport(row,stage,stage.closed?{...stage,id:row.id}:row,linked,groups,true);
+  const source=document.querySelector('#exp-content [data-workspace-report]');
+  const daily=source?.querySelector(':scope > .exp-history');
+  const currentPlot=source?.querySelector('[data-core-trend]');
+  const snapshot=document.createElement('div');snapshot.innerHTML=report;
+  if(currentPlot){
+    const selector=snapshot.querySelector('[data-core-trend]');
+    if(selector){
+      selector.replaceWith(currentPlot.selectedOptions[0]?.textContent||'');
+      snapshot.querySelector('.core-trend-plot').innerHTML=currentPlot.closest('.core-trend').querySelector('.core-trend-plot').innerHTML;
+    }
+  }
+  const html=staticExperimentReport(row.title+' · 实验报告','<p>工作区数据 · '+esc(segmentLabel(stage))+'</p><p>流量版位 · '+
+    esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+armOverview(stage)+'<h2>普通实验分析</h2>'+snapshot.innerHTML+
+    (daily?'<h3>每日观测 · 消耗</h3>'+daily.outerHTML:'')+
+    manualRecords(stage).map(record=>'<h2>手动观测 · '+esc(record.name)+'</h2>'+manualResults(stage,record)).join('')+
+    ((stage.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):''));
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
   a.href=url;a.download='实验报告-AD-'+row.id+'-第'+stage.number+'段.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });

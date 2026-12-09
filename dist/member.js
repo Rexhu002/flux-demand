@@ -94,13 +94,12 @@ function memberExperimentList(rows,route){
   return '<div class="exp-split"><aside class="pool exp-directory"><div class="exp-directory-head"><h2>实验目录</h2><nav class="member-segment" aria-label="实验状态">'+filters+
     '</nav></div><nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav></aside>'+info+'</div>';
 }
-function memberStageReport(stage){
+function memberStageReport(stage,row){
   const groups=scopedMetricGroups(stage);
   const daily=groups.flatMap(g=>groupDays(stage,g).map(d=>[d.date,g.name,g.placement||'—',groupNumber(d.values[4],'元'),groupNumber(d.values[5],'元')]));
   const samples=completeDaily(stage);
-  const tables=groups.map(g=>coreMetricTable(stage,g,false)).join('')||coreMetricTable(stage,null,false);
-  return '<h3>核心指标 · 全部完整日</h3>'+tables+automaticPlacementTotals(stage)+
-    (groups.length?'<details><summary>分组对照明细</summary>'+groups.map(g=>groupTable(stage,g)).join('')+'</details>':'')+
+  const linked=sidSpendReadings(stage);
+  return workspaceOrdinaryReport(row,stage,stage,linked,linked?.groups||groups,true)+
     (daily.length?'<details><summary>每日消耗明细</summary>'+monitorTable(['统计日','实验组','版位','对照组消耗','实验组消耗'],daily.sort((a,b)=>b[0].localeCompare(a[0])))+'</details>':'')+
     (samples.length?'<details><summary>指标日报 · '+esc(stage.primaryMetric||'')+'</summary>'+monitorTable(['统计日','对照组','实验组'],samples.map(s=>[s.date,groupNumber(s.control,s.unit),groupNumber(s.treatment,s.unit)]))+'</details>':'')+
     (stage.didWindows?.some(w=>validDidWindow(w)&&didSeriesMatches(w,didSeries(stage)))?'<details><summary>DID 分析</summary>'+didPanel(stage,true)+'</details>':'')+
@@ -125,9 +124,14 @@ async function loadMemberMetrics(panel,state){
     const select=panel.querySelector('select'),detail=panel.querySelector('.member-readout');
     const draw=()=>{
       const stage=stages[Number(select.value)];
-      detail.innerHTML=experimentSetupDisclosure(stage)+(state.access.demoPreview?'':experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId))+
-        '<div data-workspace-report>'+memberStageReport(stage)+'</div>';
+      detail.innerHTML=experimentSetupDisclosure(stage)+(state.access.demoPreview?demoExternalReportControls(row,stage,state.access.companyId,false):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId))+
+        '<div data-workspace-report>'+memberStageReport(stage,row)+'</div>';
     };
+    detail.addEventListener('change',event=>{
+      if(event.target.matches('[data-core-trend]')){
+        event.stopPropagation();updateWorkspaceTrend(event.target,stages[Number(select.value)]);
+      }
+    });
     select.onchange=draw;draw();
   }catch(error){
     if(!panel.isConnected)return;

@@ -2,6 +2,37 @@
 
 const demoMode=new URLSearchParams(window.location?.search||'').get('demo')==='hive';
 let hiveFixture=null;
+function demoExternalReportControls(row,stage,company,canDownload=true){
+  if(!demoMode||!hiveFixture||row.visibility==='private')return '';
+  const places=trackPlacements(stage);
+  const candidates=places.length?places:observedPlacements(stage);
+  const placement=candidates.length===1?candidates[0]:null;
+  const configured=knownArms(stage);
+  if(!placement||!['control','treatment'].every(role=>configured.some(a=>a.role===role)))return '';
+  const arms=configured.map((a,i)=>({id:'arm-'+(i+1),name:a.name,role:a.role,sids:partitionSidMembers(a.sid)}));
+  const ids=arms.flatMap(a=>a.sids);
+  if(arms.some(a=>!a.sids.length)||new Set(ids).size!==ids.length)return '';
+  const facts=hiveFixture.experiment.filter(f=>f.placement===placement&&ids.includes(f.sid));
+  if(!facts.length)return '';
+  const calendar=experimentCalendar(stage),start=[hiveFixture.experiment[0].dt,calendar.first,calendar.launch&&revDay(calendar.launch,1),stage.expStart].filter(Boolean).sort().at(-1);
+  const end=[hiveFixture.asOf,calendar.last,stage.expEnd].filter(Boolean).sort()[0];
+  const values=new Map(facts.map(f=>[JSON.stringify([f.dt,f.sid]),f]));
+  const delayed=new Set(hiveFixture.delayed.filter(f=>ids.includes(f.sid)).map(f=>f.dt));
+  const days=[];
+  for(let date=start;date<=end;date=revDay(date,1)){
+    if(delayed.has(date)){days.push({date,status:'pending'});continue;}
+    if(ids.some(id=>!values.has(JSON.stringify([date,id])))){days.push({date,status:'no_data'});continue;}
+    const groups=Object.fromEntries(arms.map(a=>{
+      const records=a.sids.map(id=>values.get(JSON.stringify([date,id])));
+      const sum=key=>records.reduce((n,r)=>n+r[key],0);
+      return [a.id,{spend:sum('spend_yuan'),impressions:sum('impressions'),clicks:sum('clicks'),deep:sum('deep')}];
+    }));
+    days.push({date,status:'ready',groups});
+  }
+  const firstPending=days.find(day=>day.status==='pending');
+  return externalReportControls(row.id,stage.number,company,{enabled:true,source:'模拟外部数据源 · Hive 示例',placement,arms,days,aggregation:'source_group_sum',
+    state:days.some(day=>day.status==='ready')?'ready':'pending',dataThrough:firstPending?revDay(firstPending.date,-1):hiveFixture.asOf,canRefresh:false,canDownload});
+}
 function hiveGroupReader(facts,updatedAt){
   const partitions=new Map();
   for(const fact of facts){
