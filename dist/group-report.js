@@ -378,6 +378,12 @@ function staticExperimentReport(title,content){
     '.experiment-takeaway strong,.experiment-takeaway small{display:block}.experiment-quality span{margin-right:1em}svg{width:100%;max-width:760px;display:block}'+
     '.external-key span{margin-right:1em}.tablewrap,.strategy-matrix{overflow:auto}.strategy-matrix th,.strategy-matrix td{white-space:nowrap}.exp-delta-up{color:#ae3235}.exp-delta-down{color:#187149}.exp-delta-flat{color:#5d665f}a{overflow-wrap:anywhere}</style><h1>'+esc(title)+'</h1>'+body.innerHTML+'</html>';
 }
+function downloadExperimentDocument(title,content){
+  const html=staticExperimentReport(title,content);
+  const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
+  a.href=url;a.download=title+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 function reportTakeawayCard(title,delta,period,quality,basis,evidence=''){
   return '<div><span>'+esc(title)+'</span><strong>'+esc(delta||'—')+'</strong>'+
     (period?'<small class="reading-period">'+esc(period)+'</small>':'')+
@@ -658,6 +664,11 @@ document.addEventListener('click',e=>{
   if(!stage)return;
   if(!b.hasAttribute('data-group-export')){
     if(!stage.closed)groupEditor(row,b.hasAttribute('data-group-add')?-1:Number(b.dataset.groupEdit));
+    return;
+  }
+  if(b.dataset.reportMethod==='did'){
+    const title='AD-'+row.id+' 第 '+stage.number+' 段 · 工作区 DID 报告';
+    downloadExperimentDocument(title,'<p>工作区数据 · '+esc(segmentLabel(stage))+'</p>'+didPanel(stage,true));
     return;
   }
   const linked=sidSpendReadings(stage),groups=linked?.groups||scopedMetricGroups(stage);

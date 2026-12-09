@@ -10,8 +10,10 @@ function experimentMethodControls(method=experimentAnalysisMethod,member=false){
     '<button type="button" '+attr+'="'+key+'" aria-pressed="'+(key===method)+'" class="'+(key===method?'active':'')+'">'+label+'</button>').join('')+'</div></div>';
 }
 function workspaceDownload(row,stage,groups){
-  const available=groups.length||stage.dailyMeasurements?.length||stage.didWindows?.length||manualRecords(stage).length;
-  return available?'<div class="exp-actions"><button class="outline" data-group-export data-report-row="'+row.id+'" data-report-stage="'+stage.number+'">下载实验报告</button></div>':'';
+  const did=experimentAnalysisMethod==='did';
+  const available=did?stage.didWindows?.some(w=>validDidWindow(w)&&didSeriesMatches(w,didSeries(stage))):
+    groups.length||stage.dailyMeasurements?.length||stage.didWindows?.length||manualRecords(stage).length;
+  return available?'<div class="exp-actions"><button class="outline" data-group-export data-report-method="'+experimentAnalysisMethod+'" data-report-row="'+row.id+'" data-report-stage="'+stage.number+'">'+(did?'下载 DID 报告':'下载实验报告')+'</button></div>':'';
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-analysis-method]');

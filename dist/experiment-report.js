@@ -180,12 +180,6 @@ function externalDidReport(data,ctx,choice){
   return {html:head+selector+didResult({...w,unit:ctx.unit},estimate),estimate};
 }
 
-function downloadExternalDocument(title,content){
-  const html=staticExperimentReport(title,content);
-  const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
-  a.href=url;a.download=title+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-
 class ExternalExperiment extends HTMLElement{
   connectedCallback(){
     this.did=this.dataset.did?JSON.parse(this.dataset.did):null;this.company=this.dataset.company;this.metric='spend';this.pages=[];
@@ -293,7 +287,7 @@ class ExternalExperiment extends HTMLElement{
       if(select)select.onchange=()=>{this.didPair=select.value;lastReportView={scope:this.scope,didPair:this.didPair,metric:this.metric,reference:this.reference};this.draw(this.lastNotice);};
       const refresh=this.querySelector('[data-external-control="refresh"]'),download=this.querySelector('[data-external-download]');
       if(refresh)refresh.onclick=()=>{refresh.disabled=true;this.refresh(true);};
-      if(download)download.onclick=()=>downloadExternalDocument('AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · 外部 DID 报告',metadata+output.html);
+      if(download)download.onclick=()=>downloadExperimentDocument('AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · 外部 DID 报告',metadata+output.html);
       if(focused)this.querySelector('[data-external-control="'+focused+'"]')?.focus({preventScroll:true});
       return;
     }
@@ -344,7 +338,7 @@ class ExternalExperiment extends HTMLElement{
     const download=this.querySelector('[data-external-download]');
     if(download)download.onclick=()=>{
       const title='AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · 外部实验报告';
-      downloadExternalDocument(title,'<p>'+esc(meta.join(' · '))+'</p><p>'+esc(range)+' · '+externalMetrics[metric]+'</p>'+coverageNote+report+daily);
+      downloadExperimentDocument(title,'<p>'+esc(meta.join(' · '))+'</p><p>'+esc(range)+' · '+externalMetrics[metric]+'</p>'+coverageNote+report+daily);
     };
     const older=this.querySelector('[data-older]'),newer=this.querySelector('[data-newer]');
     if(older)older.onclick=()=>{this.pages.push(d.older);this.refresh();};
