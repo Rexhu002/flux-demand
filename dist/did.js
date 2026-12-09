@@ -50,7 +50,7 @@ function didSources(row,w){
   if(metric&&units[metric[1]].includes(w.unit||'')){
     (row.metricGroups||[]).forEach((g,index)=>{
       if(!g.sid||!g.controlSid||!arms.some(a=>a.role==='control'&&a.sid===g.controlSid)||!arms.some(a=>a.role==='treatment'&&a.sid===g.sid))return;
-      list.push({key:JSON.stringify([index,g.controlSid,g.sid]),group:g,metric:metric[1],
+      list.push({key:JSON.stringify([row.reportOriginal?row.reportOriginal.metricGroups.indexOf(g):index,g.controlSid,g.sid]),group:g,metric:metric[1],
         label:[g.name,g.placement].filter(Boolean).join(' · ')+'（'+g.controlSid+' / '+g.sid+'）'});
     });
   }

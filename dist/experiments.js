@@ -4,6 +4,68 @@ let selectedExperiment = null;
 let experimentAnalysisMethod='ordinary';
 const experimentMethods={ordinary:'普通实验分析',did:'DID 分析'};
 
+const reportPlacementSelections=new Map();
+function reportPlacementScope(company,id,stage){
+  const configured=trackPlacements(stage);
+  const options=[...new Set((configured.length?configured:[...observedPlacements(stage),...(stage.dailyMeasurements||[]).map(day=>day.placement)]).filter(Boolean))];
+  const key=JSON.stringify([company,id,stage.number]);
+  const saved=reportPlacementSelections.get(key);
+  const selected=options.filter(name=>saved?.includes(name));
+  return {key,options,selected:selected.length?selected:options};
+}
+function reportPlacementFilter(scope){
+  if(scope.options.length<2)return '';
+  const label=scope.selected.length===scope.options.length?'全部版位':scope.selected.length===1?scope.selected[0]:'已选 '+scope.selected.length+' 个版位';
+  return '<details class="report-place-filter" data-report-place-key="'+esc(scope.key)+'"><summary>流量版位　<b>'+esc(label)+'</b></summary>'+
+    '<fieldset><legend>选择流量版位</legend>'+scope.options.map(name=>'<label><input type="checkbox" value="'+esc(name)+'" '+(scope.selected.includes(name)?'checked':'')+'>'+esc(name)+'</label>').join('')+
+    '<div><button type="button" class="outline" data-report-places-all>全选</button><button type="button" class="primary" data-report-places-apply>应用</button></div></fieldset></details>';
+}
+document.addEventListener('change',e=>{
+  const menu=e.target.closest?.('.report-place-filter');
+  if(menu)menu.querySelector('[data-report-places-apply]').disabled=!menu.querySelector('input:checked');
+});
+document.addEventListener('click',e=>{
+  const menu=e.target.closest('.report-place-filter');
+  for(const opened of document.querySelectorAll('.report-place-filter[open]'))if(opened!==menu)opened.open=false;
+  if(!menu)return;
+  const boxes=[...menu.querySelectorAll('input')];
+  if(e.target.closest('[data-report-places-all]')){
+    for(const box of boxes)box.checked=true;
+    menu.querySelector('[data-report-places-apply]').disabled=false;
+  }
+  if(!e.target.closest('[data-report-places-apply]'))return;
+  const selected=boxes.filter(b=>b.checked).map(b=>b.value);
+  if(!selected.length)return;
+  if(selected.length===boxes.length)reportPlacementSelections.delete(menu.dataset.reportPlaceKey);
+  else reportPlacementSelections.set(menu.dataset.reportPlaceKey,selected);
+  menu.open=false;
+  menu.dispatchEvent(new CustomEvent('report-placements-changed',{bubbles:true}));
+});
+document.addEventListener('toggle',e=>{
+  const menu=e.target;
+  if(menu.open||!menu.matches?.('.report-place-filter'))return;
+  for(const box of menu.querySelectorAll('input'))box.checked=box.defaultChecked;
+  menu.querySelector('[data-report-places-apply]').disabled=false;
+},true);
+document.addEventListener('keydown',e=>{
+  const menu=e.target.closest?.('.report-place-filter[open]');
+  if(menu&&e.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}
+});
+function workspacePlacementStage(stage,scope){
+  if(scope.selected.length===scope.options.length)return stage;
+  const selected=new Set(scope.selected),inScope=row=>selected.has(row.placement);
+  const windowInScope=w=>!w.placements?.length||w.placements.some(p=>selected.has(p));
+  const windowSubset=w=>({...w,placements:(w.placements?.length?w.placements:scope.selected).filter(p=>selected.has(p))});
+  return {...stage,reportOriginal:stage,placements:scope.selected,trackingPlacements:scope.selected,
+    metricGroups:(stage.metricGroups||[]).filter(inScope),sidDaily:(stage.sidDaily||[]).filter(inScope),
+    dailyMeasurements:(stage.dailyMeasurements||[]).filter(inScope),dailyRevisions:(stage.dailyRevisions||[]).filter(inScope),
+    partitionDelays:(stage.partitionDelays||[]).filter(d=>!d.placement||inScope(d)),
+    didWindows:(stage.didWindows||[]).filter(windowInScope).map(windowSubset),
+    manualObservations:(stage.manualObservations||[]).filter(windowInScope).map(windowSubset),
+    manualWindow:stage.manualWindow&&windowInScope(stage.manualWindow)?windowSubset(stage.manualWindow):null,
+    control:'',treatment:''};
+}
+
 function experimentMethodControls(method=experimentAnalysisMethod,member=false){
   const attr=member?'data-member-method':'data-analysis-method';
   return '<header class="experiment-report-heading"><h3>实验报告</h3><div class="seg" role="group" aria-label="分析方法">'+Object.entries(experimentMethods).map(([key,label])=>
@@ -307,7 +369,7 @@ document.addEventListener('change',e=>{
   if(!select.hasAttribute?.('data-core-trend'))return;
   const row=rows.find(r=>r.id===Number(select.dataset.idRef));
   const stage=row&&allSegments(row).find(s=>s.number===Number(select.dataset.runRef));if(!stage)return;
-  updateWorkspaceTrend(select,stage);
+  updateWorkspaceTrend(select,workspacePlacementStage(stage,reportPlacementScope(companyId,row.id,stage)));
 });
 function workspaceTrendDates(stage,groups){
   const result=new Map();
@@ -345,8 +407,9 @@ function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=f
 }
 
 function experimentDetail(active) {
-  const stage=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
-  const row=stage.closed?{id:active.id,title:active.title,...stage}:active;
+  const original=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
+  const scope=reportPlacementScope(companyId,active.id,original),stage=workspacePlacementStage(original,scope);
+  const row=stage.closed||stage!==original?{...active,...stage}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
   const linked=sidSpendReadings(stage);
   const reportGroups=linked?.groups||scopedMetricGroups(stage);
@@ -373,11 +436,11 @@ function experimentDetail(active) {
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
 
   const external=typeof demoMode!=='undefined'&&!demoMode&&active.visibility!=='private'?
-    externalReportControls(active.id,stage.number,companyId,null,stage,!stage.closed&&!active.archived):typeof demoMode!=='undefined'&&demoMode?demoExternalReportControls(active,stage,companyId):'';
+    externalReportControls(active.id,stage.number,companyId,null,original,!stage.closed&&!active.archived):typeof demoMode!=='undefined'&&demoMode?demoExternalReportControls(active,original,companyId):'';
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    '<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,stage)+
-    experimentSetupDisclosure(stage,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
-    experimentMethodControls()+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
+    '<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
+    experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
+    experimentMethodControls()+reportPlacementFilter(scope)+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
@@ -389,6 +452,14 @@ function experimentDetail(active) {
     (row.dailyRevisions?.length?'<details><summary>日报修订前的原始值（'+row.dailyRevisions.length+'）</summary>'+row.dailyRevisions.map(s=>'<p>'+esc([s.date,s.placement||'未标注版位',s.metric,'对照 '+s.control,'实验 '+s.treatment,s.unit,s.source,'修订于 '+s.supersededAt].join(' · '))+'</p>').join('')+'</details>':'')+
     '</details><div class="exp-context"><span>护栏　'+datum(row.guardrail)+'</span><span>回收结论　'+datum(row.conclusion)+'</span></div></div></section>';
 }
+
+document.addEventListener('report-placements-changed',event=>{
+  const panel=event.target.closest('#exp-content');
+  const row=panel&&rows.find(r=>r.id===selectedExperiment);
+  if(!row)return;
+  panel.innerHTML=experimentDetail(row);
+  panel.querySelector('.report-place-filter summary')?.focus({preventScroll:true});
+});
 
 function experimentEntry(row,selected){
   const code='AD-'+row.id+(row.experimentId?' · '+row.experimentId:'')+(row.sid?' · SID '+row.sid:'');

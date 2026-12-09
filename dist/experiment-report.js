@@ -10,8 +10,15 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
       preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};
     did='data-did="'+esc(JSON.stringify(context))+'" ';
   }
-  return '<div class="external-report-source" hidden><span>数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div><span class="report-placement-slot" hidden></span></div>'+
-    '<external-experiment data-experiment-row="'+esc(id)+'" data-company="'+esc(company)+'" data-segment="'+esc(segment)+'" '+did+(preview?'data-preview="'+esc(JSON.stringify(preview))+'"':'')+' hidden></external-experiment>';
+  const places=stage?reportPlacementScope(company,id,stage).selected:[];
+  const reports=(places.length?places:['']).map(place=>{
+    const snapshot=preview?.byPlacement?.[place]||preview;
+    return '<section class="placement-report">'+(places.length>1?'<h3 class="placement-report-title">'+esc(place)+'</h3>':'')+
+      '<external-experiment data-experiment-row="'+esc(id)+'" data-company="'+esc(company)+'" data-segment="'+esc(segment)+'" data-placement="'+esc(place)+'" '+did+
+      (snapshot?'data-preview="'+esc(JSON.stringify(snapshot))+'"':'')+'></external-experiment></section>';
+  }).join('');
+  return '<div class="external-report-source" hidden><span>数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
+    '<div class="placement-report-stack" hidden>'+reports+'</div>';
 }
 function externalAvailabilityLabel(row){
   if(row.visibility==='private'||typeof companyId==='undefined')return '';
@@ -188,30 +195,33 @@ class ExternalExperiment extends HTMLElement{
   connectedCallback(){
     this.did=this.dataset.did?JSON.parse(this.dataset.did):null;this.company=this.dataset.company;this.metric='spend';this.pages=[];
     this.scope=JSON.stringify([this.company,this.dataset.experimentRow,this.dataset.segment]);
-    if(lastReportView?.scope===this.scope){this.placement=lastReportView.placement;this.metric=lastReportView.metric;this.reference=lastReportView.reference;this.didPair=lastReportView.didPair;}
-    this.selector=this.previousElementSibling;
-    this.placementSlot=this.selector.querySelector('.report-placement-slot');
+    this.placement=this.dataset.placement;
+    this.viewKey=JSON.stringify([this.scope,this.placement]);
+    if(lastReportView?.key===this.viewKey){this.metric=lastReportView.metric;this.reference=lastReportView.reference;this.didPair=lastReportView.didPair;}
+    this.stack=this.closest('.placement-report-stack');
+    this.selector=this.stack.previousElementSibling;
     this.selector.onclick=e=>{
       const source=e.target.closest('[data-report-source]')?.dataset.reportSource;
       if(source){lastReportSource={scope:this.scope,source};this.syncSource();}
     };
     if(this.dataset.preview){
-      this.preview=JSON.parse(this.dataset.preview);this.data=this.preview.byPlacement?.[this.placement]||this.preview;this.syncSource();this.draw();return;
+      this.data=JSON.parse(this.dataset.preview);this.syncSource();this.draw();return;
     }
-    if(typeof externalRequest!=='function'){this.syncSource();return;}
-    this.hidden=false;this.nextElementSibling.hidden=true;
+    if(typeof externalRequest!=='function'){this.unavailable=true;this.syncSource();return;}
+    this.syncSource();
     this.innerHTML='<p role="status" class="exp-note">正在读取本段报告来源…</p>';
     this.refresh();
   }
   disconnectedCallback(){clearTimeout(this.timer);this.sequence=(this.sequence||0)+1;}
   syncSource(){
-    const available=!!this.data?.enabled;
+    const reports=[...this.stack.querySelectorAll('external-experiment')];
+    const available=reports.some(report=>report.data?.enabled);
+    const loading=reports.some(report=>!report.data&&!report.unavailable);
     const defaultSource=this.dataset.preview||this.data?.state==='unsupported'?'workspace':'external';
     const source=lastReportSource?.scope===this.scope?lastReportSource.source:defaultSource;
     this.selector.hidden=!available;
-    this.hidden=!available||source!=='external';
-    this.nextElementSibling.hidden=!this.hidden;
-    this.placementSlot.hidden=this.hidden||!(this.data?.placements?.length>1);
+    this.stack.hidden=source!=='external'||(!available&&!loading);
+    this.stack.nextElementSibling.hidden=!this.stack.hidden;
     for(const button of this.selector.querySelectorAll('button')){
       const selected=button.dataset.reportSource===source;
       button.setAttribute('aria-pressed',String(selected));button.classList.toggle('active',selected);
@@ -229,6 +239,10 @@ class ExternalExperiment extends HTMLElement{
       }
       const params=this.did?{...this.params,view:'did'}:this.params;
       const data=await externalRequest(this.company,params);
+      if(this.placement&&data.placement&&data.placement!==this.placement){
+        if(!this.isConnected||seq!==this.sequence)return;
+        this.data={enabled:data.enabled,state:'unsupported'};this.syncSource();this.draw('版位配置已变更，请重新打开本段报告。');return;
+      }
       if(this.did&&data.didWindow&&data.older){
         let cursor=data.older;
         const pages=[data.days];
@@ -266,7 +280,7 @@ class ExternalExperiment extends HTMLElement{
     }catch(e){
       if(!this.isConnected||seq!==this.sequence)return;
       if([401,403,404].includes(e.status)){
-        this.data=null;this.syncSource();this.replaceChildren();return;
+        this.unavailable=true;this.data=null;this.syncSource();this.replaceChildren();return;
       }
       this.lastNotice='外部数据读取失败，稍后重试。';
       this.data={...this.data,enabled:true,state:'failed'};
@@ -274,31 +288,8 @@ class ExternalExperiment extends HTMLElement{
       this.timer=setTimeout(()=>this.refresh(),30000);
     }
   }
-  bindPlacementPicker(markup){
-    if(!this.placementSlot)return;
-    this.placementSlot.hidden=this.hidden||!markup;
-    if(this.pickerMarkup===markup)return;
-    const hadFocus=this.placementSlot.contains(document.activeElement);
-    this.pickerMarkup=markup;
-    this.placementSlot.innerHTML=markup;
-    const picker=this.placementSlot.querySelector('[data-external-control="placement"]');
-    if(!picker)return;
-    if(hadFocus)picker.focus({preventScroll:true});
-    picker.onchange=()=>{
-      this.placement=picker.value;this.pages=[];this.didPair=null;this.reference=null;
-      lastReportView={scope:this.scope,placement:this.placement,metric:this.metric};
-      this.lastNotice='';
-      if(this.preview){this.data=this.preview.byPlacement[this.placement];this.draw();return;}
-      this.data={enabled:true,state:'loading',placements:this.data.placements,placement:this.placement};
-      this.draw();
-      this.refresh();
-    };
-  }
   draw(notice=''){
     const d=this.data,days=d.days||[],metric=this.metric;
-    const placePicker=d.placements?.length>1?'<label class="external-placement">流量版位 <select data-external-control="placement">'+
-      d.placements.map(name=>'<option value="'+esc(name)+'" '+(name===d.placement?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>':'';
-    this.bindPlacementPicker(placePicker);
     const state={unsupported:'请至少选择一个版位，配置观察日期、至少一个对照组和一个实验组，各组 SID 须有效且互不重复。',pending:'待产出',loading:'取数中',failed:d.lastSuccess?'刷新失败':'查询失败',ready:d.placements?.length>1&&days.at(-1)?.status==='pending'?'最近日期待产出':''}[d.state];
     const errors={ACCESS_DENIED:'数据源拒绝授权',RATE_LIMITED:'数据源限流',TIMEOUT:'数据源超时',INVALID_QUERY:'数据源不接受当前查询',INVALID_RESPONSE:'数据格式未通过校验',SOURCE_UNAVAILABLE:'数据源暂不可用'};
     const stamp=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
@@ -313,10 +304,10 @@ class ExternalExperiment extends HTMLElement{
         ((d.canDownload??d.canRefresh)&&output.estimate?'<button type="button" class="outline" data-external-download>下载 DID 报告</button>':'')+'</div></div>'+
         '<p role="status">'+esc(status)+'</p>'+output.html;
       const select=this.querySelector('[data-external-control="did-pair"]');
-      if(select)select.onchange=()=>{this.didPair=select.value;lastReportView={scope:this.scope,placement:this.placement,didPair:this.didPair,metric:this.metric,reference:this.reference};this.draw(this.lastNotice);};
+      if(select)select.onchange=()=>{this.didPair=select.value;lastReportView={key:this.viewKey,didPair:this.didPair,metric:this.metric,reference:this.reference};this.draw(this.lastNotice);};
       const refresh=this.querySelector('[data-external-control="refresh"]'),download=this.querySelector('[data-external-download]');
       if(refresh)refresh.onclick=()=>{refresh.disabled=true;this.refresh(true);};
-      if(download)download.onclick=()=>downloadExperimentDocument('AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · 外部 DID 报告',metadata+output.html);
+      if(download)download.onclick=()=>downloadExperimentDocument('AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · '+(this.placement?this.placement+' · ':'')+'外部 DID 报告',metadata+output.html);
       if(focused)this.querySelector('[data-external-control="'+focused+'"]')?.focus({preventScroll:true});
       return;
     }
@@ -357,7 +348,7 @@ class ExternalExperiment extends HTMLElement{
     const select=this.querySelector('[data-external-control="metric"]'),ref=this.querySelector('[data-external-control="reference"]'),button=this.querySelector('[data-refresh]');
     const changeView=()=>{
       this.metric=select.value;this.reference=ref?.value;
-      lastReportView={scope:this.scope,placement:this.placement,metric:this.metric,reference:this.reference};
+      lastReportView={key:this.viewKey,metric:this.metric,reference:this.reference};
       this.draw(this.lastNotice);
     };
     if(select)select.onchange=changeView;
@@ -365,7 +356,7 @@ class ExternalExperiment extends HTMLElement{
     if(button)button.onclick=()=>{button.disabled=true;this.refresh(true);};
     const download=this.querySelector('[data-external-download]');
     if(download)download.onclick=()=>{
-      const title='AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · 外部实验报告';
+      const title='AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · '+(this.placement?this.placement+' · ':'')+'外部实验报告';
       downloadExperimentDocument(title,'<p>'+esc(meta.join(' · '))+'</p><p>'+esc(range)+' · '+externalMetrics[metric]+'</p>'+coverageNote+report+daily);
     };
     const older=this.querySelector('[data-older]'),newer=this.querySelector('[data-newer]');

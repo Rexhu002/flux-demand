@@ -100,6 +100,18 @@ await vm.runInContext(`(async()=>{
   assert.ok(!placementPicker('placements',[]).includes('data-placement-new'));
   assert.ok(!poolPlacementCell({...demand,archived:true}).includes('popovertarget'));
   workspaceState.access.placementPresets=previousPresets;
+  const threePlaces={number:2,placements:['A','B','C'],metricGroups:[{placement:'A'},{placement:'B'},{placement:'C'}],
+    sidDaily:[{placement:'C'}],dailyMeasurements:[{placement:'A'},{placement:'C'},{}],didWindows:[{placements:['B','C']}],control:'100'};
+  const filterScope=reportPlacementScope('test-company',42,threePlaces);
+  reportPlacementSelections.set(filterScope.key,['A','B']);
+  const selectedPlaces=reportPlacementScope('test-company',42,threePlaces);
+  const subset=workspacePlacementStage(threePlaces,selectedPlaces);
+  assert.deepEqual(subset.metricGroups.map(g=>g.placement),['A','B']);
+  assert.equal(subset.dailyMeasurements.length,1);assert.equal(subset.sidDaily.length,0);
+  assert.deepEqual(subset.didWindows[0].placements,['B']);assert.equal(subset.control,'');
+  assert.equal(threePlaces.metricGroups.length,3);assert.equal(threePlaces.didWindows[0].placements.length,2);
+  assert.equal(reportPlacementScope('other-company',42,threePlaces).selected.length,3);
+  reportPlacementSelections.delete(filterScope.key);
   const withPrd=poolTable([{...demand,prdUrl:'https://example.test/spec'}]);
   assert.ok(withPrd.includes('data-pool-field="prdUrl"><a class="pool-prd-link" href="https://example.test/spec"'));
   assert.ok(poolTable([{...demand,prdUrl:'javascript:void(0)'}]).includes('data-pool-field="prdUrl">—</td>'));

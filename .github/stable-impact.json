@@ -1,7 +1,7 @@
 {
   "dataMigration": "无新迁移。",
   "dataModel": "实验数据与分段归属沿用现有模型。",
-  "contracts": "调整实验分段、报告、分析方法与数据范围的界面层级，适配器继续使用 v1 协议。",
+  "contracts": "实验报告可按多个版位筛选工作区和外部数据，继续使用既有 v1 接口。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

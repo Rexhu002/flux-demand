@@ -126,22 +126,25 @@ async function loadMemberMetrics(panel,state){
     const select=panel.querySelector('select'),detail=panel.querySelector('.member-readout');
     let method='ordinary';
     const draw=()=>{
-      const stage=stages[Number(select.value)];
+      const original=stages[Number(select.value)],scope=reportPlacementScope(state.access.companyId,id,original);
+      const stage=workspacePlacementStage(original,scope);
       const groupDates=(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage)).flatMap(g=>groupDays(stage,g).map(d=>d.date));
       const latest=[...groupDates,...completeSpendDays(stage).map(d=>d.date),...completeDaily(stage).map(d=>d.date)].sort().at(-1);
       const facts='<div class="member-facts"><section><h3>实验进度</h3><b>第 '+esc(stage.number)+' 段实验</b>'+
         memberDateLine('上线',stage.launchDate)+memberDateLine('流量组生效',stage.start)+memberDateLine('观察期',stage.expStart,stage.expEnd)+
         '</section><section><h3>出数与回收</h3>'+(memberDateLine('工作区最近出数日',latest)+memberDateLine('数据回收',stage.collected)||'暂无工作区完整日数据')+'</section></div>';
-      detail.innerHTML=facts+experimentSetupDisclosure(stage)+experimentMethodControls(method,true)+(state.access.demoPreview?demoExternalReportControls(row,stage,state.access.companyId,false,method):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId,null,stage,false,method))+
+      detail.innerHTML=facts+experimentSetupDisclosure(original)+experimentMethodControls(method,true)+reportPlacementFilter(scope)+(state.access.demoPreview?demoExternalReportControls(row,original,state.access.companyId,false,method):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId,null,original,false,method))+
         '<div data-workspace-report>'+(method==='did'?didPanel(stage,true):memberStageReport(stage,row))+'</div>';
     };
+    detail.addEventListener('report-placements-changed',()=>{draw();detail.querySelector('.report-place-filter summary')?.focus({preventScroll:true});});
     detail.addEventListener('click',event=>{
       const button=event.target.closest('[data-member-method]');
       if(button&&button.dataset.memberMethod!==method){method=button.dataset.memberMethod;draw();detail.querySelector('[data-member-method="'+method+'"]').focus();}
     });
     detail.addEventListener('change',event=>{
       if(event.target.matches('[data-core-trend]')){
-        event.stopPropagation();updateWorkspaceTrend(event.target,stages[Number(select.value)]);
+        const stage=stages[Number(select.value)];
+        event.stopPropagation();updateWorkspaceTrend(event.target,workspacePlacementStage(stage,reportPlacementScope(state.access.companyId,id,stage)));
       }
     });
     select.onchange=()=>{setExperimentRoute(id,stages[Number(select.value)].number);draw();};draw();

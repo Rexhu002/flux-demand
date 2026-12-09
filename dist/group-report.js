@@ -552,10 +552,10 @@ function experimentCorePanel(stage,linked=sidSpendReadings(stage)){
 }
 
 function groupReportPanel(row,stage,groups=scopedMetricGroups(stage)){
-  const stored=stage.metricGroups||[];
+  const stored=(stage.reportOriginal||stage).metricGroups||[];
   const storedIndex=g=>stored.findIndex(item=>item===g||(!item.custom&&!g.custom&&item.sid===g.sid&&item.controlSid===g.controlSid&&(item.placement||'')===(g.placement||'')));
   const visible=new Set(groups.map(storedIndex));
-  const others=stage.closed?[]:stored.map((g,index)=>visible.has(index)?null:{g,index}).filter(Boolean);
+  const others=stage.closed?[]:stored.map((g,index)=>visible.has(index)||stage.reportOriginal&&!stage.metricGroups.includes(g)?null:{g,index}).filter(Boolean);
   const attrs=' data-report-row="'+row.id+'" data-report-stage="'+stage.number+'"';
   return '<section class="group-review"><div class="exp-caption"><h3>实验分组报告</h3><div class="exp-actions">'+
     (!stage.closed?'<button class="outline" data-group-add'+attrs+'>录入分组日报</button>':'')+
@@ -669,16 +669,17 @@ document.addEventListener('click',e=>{
     if(!stage.closed)groupEditor(row,b.hasAttribute('data-group-add')?-1:Number(b.dataset.groupEdit));
     return;
   }
+  const filtered=workspacePlacementStage(stage,reportPlacementScope(companyId,row.id,stage));
   if(b.dataset.reportMethod==='did'){
     const title='AD-'+row.id+' 第 '+stage.number+' 段 · 工作区 DID 报告';
     const report=document.querySelector('#exp-content [data-workspace-report] #experiment-analysis');
     const snapshot=report?.cloneNode(true),choice=report?.querySelector('[data-did-detail]')?.value;
     for(const option of snapshot?.querySelectorAll('[data-did-detail] option')||[])option.toggleAttribute('selected',option.value===choice);
-    downloadExperimentDocument(title,'<p>工作区数据 · '+esc(segmentLabel(stage))+'</p>'+(snapshot?.innerHTML||didPanel(stage,true)));
+    downloadExperimentDocument(title,'<p>工作区数据 · '+esc(segmentLabel(stage))+' · '+esc(trackPlacements(filtered).join('、'))+'</p>'+(snapshot?.innerHTML||didPanel(filtered,true)));
     return;
   }
-  const linked=sidSpendReadings(stage),groups=linked?.groups||scopedMetricGroups(stage);
-  const report=workspaceOrdinaryReport(row,stage,stage.closed?{...stage,id:row.id}:row,linked,groups,true);
+  const linked=sidSpendReadings(filtered),groups=linked?.groups||scopedMetricGroups(filtered);
+  const report=workspaceOrdinaryReport(row,filtered,{...row,...filtered},linked,groups,true);
   const source=document.querySelector('#exp-content [data-workspace-report]');
   const currentPlot=source?.querySelector('[data-core-trend]');
   const snapshot=document.createElement('div');snapshot.innerHTML=report;
@@ -690,9 +691,9 @@ document.addEventListener('click',e=>{
     }
   }
   const html=staticExperimentReport(row.title+' · 实验报告','<p>工作区数据 · '+esc(segmentLabel(stage))+'</p><p>流量版位 · '+
-    esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+armOverview(stage)+'<h2>普通实验分析</h2>'+snapshot.innerHTML+
-    manualRecords(stage).map(record=>'<h2>自定义对照 · '+esc(record.name)+'</h2>'+manualResults(stage,record)).join('')+
-    ((stage.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):''));
+    esc(trackPlacements(filtered).join('、')||'全部版位')+'</p>'+armOverview(stage)+'<h2>普通实验分析</h2>'+snapshot.innerHTML+
+    manualRecords(filtered).map(record=>'<h2>自定义对照 · '+esc(record.name)+'</h2>'+manualResults(filtered,record)).join('')+
+    ((filtered.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+filtered.didWindows.map(w=>'<p>'+esc(didReportLine({...filtered,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):''));
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
   a.href=url;a.download='实验报告-AD-'+row.id+'-第'+stage.number+'段.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });

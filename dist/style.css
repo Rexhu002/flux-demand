@@ -514,11 +514,18 @@ experiment-platform-link a{display:inline-flex;align-items:center;text-decoratio
 .experiment-report-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:0 0 9px;border-bottom:1px solid var(--line)}
 .experiment-report-heading h3{font-size:18px;margin:0;color:#28352b}
 .external-report-source:not([hidden]){display:flex;align-items:center;gap:8px;margin:0;padding:10px 0;flex-wrap:wrap;font-size:13px}
-.report-placement-slot:not([hidden]){border-left:1px solid var(--line);padding-left:12px;margin-left:4px}
-.report-placement-slot label{display:inline-flex;align-items:center;gap:8px}
-.report-placement-slot select{max-width:min(60vw,24em);border:1px solid var(--line);border-radius:6px;background:white;padding:4px 7px;color:inherit}
 .report-meta-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .report-meta-bar .exp-note,.report-meta-bar .exp-actions{margin:0}
 .report-meta-bar .exp-actions{margin-left:auto}
 external-experiment [role=status]:empty{display:none}
-@media(max-width:620px){.experiment-segment-context{padding:9px}.report-segment-bar>label{flex:1 1 100%}.report-segment-bar>label select{flex:1;max-width:100%}.segment-actions{margin-left:0}.segment-actions[open]>div{right:auto;left:0}.report-placement-slot:not([hidden]){padding-left:0;border:0;margin-left:0}}
+@media(max-width:620px){.experiment-segment-context{padding:9px}.report-segment-bar>label{flex:1 1 100%}.report-segment-bar>label select{flex:1;max-width:100%}.segment-actions{margin-left:0}.segment-actions[open]>div{right:auto;left:0}}
+
+.report-place-filter{display:inline-block;position:relative;margin:8px 0;font-size:14px;max-width:100%}
+.report-place-filter>summary{cursor:pointer;border:1px solid var(--line);border-radius:6px;background:white;padding:5px 10px;overflow-wrap:anywhere}
+.report-place-filter fieldset{position:absolute;z-index:5;top:100%;left:0;min-width:13em;max-width:min(80vw,26em);max-height:52vh;overflow:auto;margin:3px 0 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:white;box-shadow:0 4px 16px #192d201a}
+.report-place-filter legend{float:left;width:100%;font-weight:600;margin-bottom:6px}
+.report-place-filter fieldset label{display:flex;align-items:center;gap:8px;padding:5px;overflow-wrap:anywhere;cursor:pointer}
+.report-place-filter fieldset div{display:flex;justify-content:space-between;gap:8px;margin-top:6px}
+.placement-report+.placement-report{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}
+.placement-report-title{margin:10px 0 4px;font-size:16px}
+.report-place-filter+.external-report-source:not([hidden]){display:inline-flex;margin-inline-start:12px;vertical-align:middle}
