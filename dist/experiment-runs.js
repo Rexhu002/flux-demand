@@ -2,13 +2,19 @@
 
 function scheduleDemoRuns(params){
     const sources=[{id:'mock-hive',label:'模拟 Hive'}],now=Date.now(),states=['paused','failed','ready','running','queued','queued','ended'];
-    const all=(typeof hiveFixture==='undefined'?[]:hiveFixture?.portfolio||[]).map((r,i)=>{
+    const portfolio=typeof hiveFixture==='undefined'?[]:[...(hiveFixture?.portfolio||[])];
+    const linked=typeof rows!=='undefined'&&rows.find(r=>r.id===1001);
+    if(linked)for(const stage of allSegments(linked)){
+      const places=reportPlacementScope(companyId,linked.id,stage).options;
+      if(places.length)portfolio.push({id:linked.id,title:linked.title,segment:stage.number,placement:places.length===1?places[0]:places});
+    }
+    const all=portfolio.map((r,i)=>{
       const status=states[i%states.length],placement=r.placements||r.placement;
-      return {demandId:r.id,title:r.title,segment:1,placement,source:sources[0].id,sourceLabel:sources[0].label,configVersion:'demo-'+r.id,
+      return {demandId:r.id,title:r.title,segment:r.segment||1,placement,source:sources[0].id,sourceLabel:sources[0].label,configVersion:'demo-'+r.id+'-'+(r.segment||1),
         status,archived:false,inFlight:status==='running',nextAttemptAt:['ended','paused','running'].includes(status)?null:now+(i+1)*60000,lastAttemptAt:now-300000,lastSuccessAt:i===0?null:now-3600000,
         consecutiveFailures:status==='paused'?3:status==='failed'?1:0,errorCode:['failed','paused'].includes(status)?'SOURCE_UNAVAILABLE':null,
-        dataThrough:Array.isArray(placement)?Object.fromEntries(placement.map(p=>[p,hiveFixture.asOf])):hiveFixture.asOf,placementErrors:Array.isArray(placement)?{[placement[1]]:'TIMEOUT'}:{}};
-    }).filter(r=>(!params.status||r.status===params.status)&&(!params.source||r.source===params.source))
+        dataThrough:Array.isArray(placement)?Object.fromEntries(placement.map(p=>[p,hiveFixture.asOf])):hiveFixture.asOf,placementErrors:Array.isArray(placement)&&placement.length>1?{[placement[1]]:'TIMEOUT'}:{}};
+    }).filter(r=>(!params.demandId||r.demandId===Number(params.demandId)&&r.segment===Number(params.segment))&&(!params.status||r.status===params.status)&&(!params.source||r.source===params.source))
       .sort((a,b)=>(a.nextAttemptAt??Infinity)-(b.nextAttemptAt??Infinity)||a.demandId-b.demandId);
     return {sources,enabled:true,canOperate:false,page:params.page,pageSize:50,total:all.length,runs:all.slice((params.page-1)*50,params.page*50)};
 }

@@ -320,6 +320,14 @@ async function experimentRunList(db,env,company,params,sourceId){
   const status=params.get('status')||'',source=params.get('source')||'',archived=params.get('includeArchived')||'false';
   if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(size)||size<1||!Number.isSafeInteger(page*pageSize)||
     status&&!expRunStates.includes(status)||!['true','false'].includes(archived))return expReply({error:'无效的分页或筛选条件'},400);
+  const filters=[],bindings=[];
+  for(const [param,column] of [['demandId','demand'],['segment','segment']]){
+    if(!params.has(param))continue;
+    const value=numberParam(param,0);
+    if(!Number.isSafeInteger(value)||value<1)return expReply({error:'无效的需求或分段'},400);
+    filters.push('AND experiment_runs.'+column+'=?');
+    bindings.push(column==='demand'?String(value):value);
+  }
   const sources=registeredSources(env,company).map(({id,label})=>({id,label}));
   const base={enabled:!!sourceId,sources,page,pageSize,canOperate:true};
   if(!sourceId)return expReply({...base,total:0,runs:[]});
@@ -335,7 +343,7 @@ async function experimentRunList(db,env,company,params,sourceId){
       min(?,coalesce(nullif(json_extract(config,'$.end'),''),'9999-12-31'),coalesce(date(nullif(closed,''),'-1 day'),'9999-12-31')) last_day,
       (lease>? AND EXISTS(SELECT 1 FROM experiment_request_leases l WHERE l.request=experiment_runs.request AND l.expires>?)) in_flight
     FROM experiment_runs JOIN ${table} r ON r.collection='demands' AND r.record_id=demand ${local?'':'AND r.company_id=experiment_runs.company'}
-    WHERE company=? AND (?='' OR source=?) AND (? OR NOT coalesce(json_extract(r.payload,'$.archived'),0))
+    WHERE company=? ${filters.join(' ')} AND (?='' OR source=?) AND (? OR NOT coalesce(json_extract(r.payload,'$.archived'),0))
       AND coalesce(json_extract(r.payload,'$.visibility'),'workspace')<>'private' AND ${expLive}
   ), classified AS (
     SELECT *,CASE WHEN in_flight THEN 'running' WHEN failures>=3 THEN 'paused' WHEN failures>0 THEN 'failed'
@@ -353,7 +361,7 @@ async function experimentRunList(db,env,company,params,sourceId){
          AND json_extract(d.payload,'$.retry')=1 AND json_extract(p.value,'$.refreshError') IS NOT NULL GROUP BY p.key
     )) place_errors
   FROM (SELECT count(*) total FROM filtered) counts LEFT JOIN slice ON 1 ORDER BY ${order}`)
-    .bind(expYesterday(now),now,now,company,source,source,Number(archived==='true'),now,now,status,status,pageSize,(page-1)*pageSize).all();
+    .bind(expYesterday(now),now,now,company,...bindings,source,source,Number(archived==='true'),now,now,status,status,pageSize,(page-1)*pageSize).all();
   const labels=new Map(sources.map(s=>[s.id,s.label]));
   const runs=results.filter(r=>r.version!=null).map(r=>{
     const places=JSON.parse(r.places||'null'),meta=JSON.parse(r.placement_meta||'{}');

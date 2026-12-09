@@ -569,6 +569,11 @@ test('run directory pages only the active company, filters sources and archived/
   assert.equal(list.runs[0].status,'queued');assert.equal(list.runs[0].lastAttemptAt,null);
   assert.equal(list.runs[0].sourceLabel,'模拟数仓');
   const page2=await h.json(runList+'&pageSize=2&page=2');assert.deepEqual(page2.runs.map(r=>r.demandId),[11]);
+  const target=await h.json(runList+'&pageSize=1&demandId=11&segment=1');
+  assert.deepEqual([target.total,target.runs[0].demandId],[1,11]);
+  assert.equal((await h.json(runList+'&demandId=11&segment=2')).total,0);
+  assert.equal((await h.json(runList+'&demandId=12')).total,0);
+  assert.equal((await h.api(runList+'&segment=0')).status,400);
   const beyond=await h.json(runList+'&page=100');assert.equal(beyond.total,3);assert.deepEqual(beyond.runs,[]);
   assert.equal((await h.json(runList+'&pageSize=201&includeArchived=true')).pageSize,200);
   assert.equal((await h.json(runList+'&includeArchived=true')).runs.find(r=>r.demandId===8).archived,true);

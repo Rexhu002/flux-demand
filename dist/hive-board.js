@@ -31,7 +31,7 @@ function ensureHiveCatalog(){
   hiveRequest().then(data=>{
     for(const def of data.datasets)hiveRegister(def);
     Object.assign(state,{configured:data.configured,schemas:data.schemas});
-  }).catch(e=>state.error=e.message).finally(()=>{state.loading=false;if(view.nav==='数据看板')renderDataBoard();else if(view.nav==='设置')refreshHiveManager();});
+  }).catch(e=>state.error=e.message).finally(()=>{state.loading=false;if(view.nav==='数据看板')renderDataBoard();else if(view.nav==='数据管理'){refreshHiveManager();showHiveConnection();}});
 }
 function hiveDemoRows(def,period){
   const rows=[];
@@ -201,7 +201,7 @@ document.addEventListener('submit',async e=>{
       localStorage.setItem(hiveDemoKey(),JSON.stringify([...all.filter(d=>d.id!==id),saved]));
     }else saved=await hiveRequest({action:id?'update':'create',id,revision:Number(form.dataset.revision||0),...def});
     hiveRegister(saved);hiveResult=null;historyReads.clear();boardSessions.delete(saved.id);dialog.close();
-    if(view.nav==='设置'){
+    if(view.nav==='数据管理'){
       if(id===dataBoard.dataset)selectBoardDataset(id,true);
       refreshHiveManager();
     }else selectBoardDataset(saved.id,!!id);
@@ -254,9 +254,5 @@ function refreshHiveManager(){
   const host=document.querySelector('#hive-manager');
   if(!host||!hiveAvailable())return;
   ensureHiveCatalog();
-  const definitions=Object.values(boardDatasets).filter(s=>s.hive);
-  host.innerHTML='<div class="hive-manager-head"><h3>看板数据集</h3><button type="button" class="outline" data-add-hive>添加 Hive 表</button></div>'+
-    (hiveCatalog.error?'<p role="alert">'+esc(hiveCatalog.error)+'</p>':hiveCatalog.loading?'<p>正在读取数据集…</p>':'')+
-    (definitions.length?definitions.map(s=>'<div class="hive-manager-row"><div><strong>'+esc(s.name)+'</strong><small>'+esc(s.hive.table)+' · '+s.hive.dimensions.length+' 个维度 · '+s.measures.length+' 个指标</small></div><button type="button" class="outline" data-edit-hive="'+esc(s.hive.id)+'">编辑</button></div>').join(''):
-    '<p>添加公司 Hive 表，配置统计日期、维度和指标后，即可在数据看板中选择。</p>');
+  renderDatasetDirectory(host);
 }

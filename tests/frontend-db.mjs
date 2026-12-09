@@ -112,7 +112,29 @@ await vm.runInContext(`(async()=>{
   assert.equal(threePlaces.metricGroups.length,3);assert.equal(threePlaces.didWindows[0].placements.length,2);
   assert.equal(reportPlacementScope('other-company',42,threePlaces).selected.length,3);
   reportPlacementSelections.delete(filterScope.key);
-  assert.equal(workspacePageForHash('#schedules'),'取数调度');
+  assert.equal(workspacePageForHash('#schedules'),'数据管理');
+  for(const [hash,section] of [['#company/data','sources'],['#company/datasets','datasets'],['#schedules','schedules'],['#data','sources']]){
+    assert.equal(dataAdminRoute(hash).section,section);assert.equal(workspacePageForHash(hash),'数据管理');
+  }
+  assert.equal(workspacePageForHash('#experiments/42/2?source=external'),'实验数据');
+  {
+    const target=dataAdminRoute(dataLink('schedules',{demandId:42,segment:2,placement:'A & B'}));
+    assert.equal(target.params.get('placement'),'A & B');
+    const original=companyProfile,fields=new Map(Object.keys(tableMappings).map(k=>[k,original[k]]));
+    fields.set('business_table','demo.changed');
+    const mapped=mappedProfile(fields,original);
+    assert.equal(mapped.business_table,'demo.changed');assert.equal(mapped.experiment_table,original.experiment_table);
+    assert.equal(mapped.markdown.replace('business_table: demo.changed','business_table: '+original.business_table),original.markdown);
+  }
+  {
+    window.location.hash='#data/datasets?id=external-experiment-v1';
+    const catalog={innerHTML:'',querySelector(){return null;}};
+    renderDatasetDirectory(catalog);
+    assert.match(catalog.innerHTML,/open><summary><strong>外部实验分天结果/);
+    assert.ok(catalog.innerHTML.includes('data-catalog-open="experiments"'));
+    assert.ok(catalog.innerHTML.includes('href="#data/schedules"'));
+    window.location.hash='';
+  }
   assert.ok(scheduleProviders.has('experiments'));assert.ok(!scheduleProviders.has('revenue'));
   const mockProvider={list:async({company,filters})=>({company,source:filters.source})};
   FlowdeskSchedules.registerProvider('revenue',mockProvider);

@@ -484,12 +484,20 @@ function setExperimentRoute(id,run){
   if(window.location.hash!==hash)history.pushState(null,'',window.location.pathname+window.location.search+hash);
 }
 function restoreExperimentRoute(){
-  const match=/^#experiments\/(\d+)\/(\d+)$/.exec(window.location.hash);
+  const [path,query]=window.location.hash.split('?');
+  const match=/^#experiments\/(\d+)\/(\d+)$/.exec(path);
   if(!match)return;
   const row=trackedExperiments().find(r=>r.id===Number(match[1]));
   if(!row)return;
   selectedExperiment=row.id;experimentScope=scopeForExperimentTarget(row,experimentScope);
-  viewingSegment=allSegments(row).some(s=>s.number===Number(match[2]))?{id:row.id,number:Number(match[2])}:null;
+  const stage=allSegments(row).find(s=>s.number===Number(match[2]));
+  viewingSegment=stage?{id:row.id,number:stage.number}:null;
+  const params=new URLSearchParams(query);
+  if(stage&&params.get('source')==='external'){
+    lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source:'external'};
+    const scope=reportPlacementScope(companyId,row.id,stage),place=params.get('placement');
+    if(scope.options.includes(place))reportPlacementSelections.set(scope.key,[place]);
+  }
 }
 function chooseExperiment(id){
   const row=rows.find(r=>r.id===id);

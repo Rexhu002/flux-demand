@@ -86,7 +86,7 @@ node tests/gantt-today.cjs
 
 ## 公司工作说明与 Agent
 
-顶部公司选择器可新建或切换空间。在「公司与 Agent」按「分析规则」「数据表与字段」「Agent 接入」直接维护配置，保存后写入数据库。初始配置来自 `dist/workspace.md`。可在公司页导出当前说明或打开 Agent 读取地址。
+顶部公司选择器可新建或切换空间。管理员在「数据管理」维护数据源、公司表与字段映射、Hive 数据集，并查看取数调度。「设置」负责分析规则、成员授权和 Agent 接入。初始配置来自 `dist/workspace.md`。可在公司页导出当前说明或打开 Agent 读取地址。
 
 在「Agent 接入」中填写部署反向代理的同源路径后，点击「保存并试跑」会发送 JSON POST，包含 question、date、companyId、configVersion、workspace 和 evidence。接口返回 `{"summary":"分析结论"}`。凭据由代理注入。也可以使用「复制给个人 AI」带出同一份上下文。
 

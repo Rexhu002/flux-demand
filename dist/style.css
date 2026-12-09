@@ -541,8 +541,8 @@ schedule-task-list small{display:block;font-weight:400}
 schedule-task-list .run-error,schedule-task-list [data-state=failed],schedule-task-list [data-state=paused]{color:#a3362c}
 schedule-task-list summary{cursor:pointer}
 
-#schedule-space{min-width:0}
-#schedule-space schedule-task-list{display:block;margin-top:14px;padding:clamp(12px,2vw,24px);min-width:0;max-width:100%}
+#data-admin-space{min-width:0}
+#data-admin-space schedule-task-list{display:block;margin-top:14px;padding:clamp(12px,2vw,24px);min-width:0;max-width:100%}
 .run-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}
 .run-toolbar>button{margin-left:auto}
 .run-toolbar select{max-width:100%;font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:6px;padding:5px}
@@ -555,3 +555,20 @@ schedule-task-list summary{cursor:pointer}
 .schedule-empty{padding:18px 4px;color:#566054}
 .schedule-settings-link a,.schedule-empty a{color:#345940;text-underline-offset:3px}
 @media(max-width:720px){.run-toolbar{align-items:flex-start;gap:8px}.run-toolbar .run-filters{flex-basis:100%;gap:8px}.run-toolbar>button{margin-left:0}.run-table{max-width:100%;overflow-x:auto}}
+
+.data-admin-tabs{display:flex;gap:18px;border-bottom:1px solid var(--line);margin:10px 0 16px}
+.data-admin-tabs a{padding:8px 2px;color:#536054;text-decoration:none;border-bottom:2px solid transparent}
+.data-admin-tabs a[aria-current=page]{color:#213e2d;border-color:currentColor;font-weight:650}
+.data-source-grid,.data-map-fields{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.data-admin-card{padding:16px 18px;margin-bottom:12px;min-width:0}
+.data-admin-card h2{font-size:17px;margin:0 0 10px}
+.data-admin-card external-source-picker:not(:empty){border:0;padding:0}
+.data-admin-card a,.data-scope a,.run-table th a,.dataset-info-link{color:#375b42;text-underline-offset:3px}
+.data-map-fields label{display:grid;gap:4px;font-size:14px}
+.data-map-fields input{border:1px solid var(--line);border-radius:6px;padding:7px;min-width:0}
+.data-map-actions{display:flex;align-items:center;gap:10px;margin-top:12px}
+.data-dataset{padding:12px 0;border-top:1px solid var(--line)}
+.data-dataset summary{cursor:pointer}.data-dataset small{color:#5b6659;margin-left:12px;overflow-wrap:anywhere}
+.data-dataset dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}.data-dataset dd{margin:0}
+.target-placement{font-weight:650;background:#edf3e9}.dataset-info-link{font-size:13px}
+@media(max-width:640px){.data-source-grid,.data-map-fields{grid-template-columns:1fr}.data-dataset small{display:block;margin-left:1em}}

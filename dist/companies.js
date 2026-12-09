@@ -33,7 +33,7 @@ async function readCompanyDirectory(){
 function goCompany(id){
   const url=new URL(window.location.href);
   if(id==='default')url.searchParams.delete('company');else url.searchParams.set('company',id);
-  url.hash='company';window.location.assign(url.href);
+  url.hash=view.nav==='数据管理'?dataLink(dataAdminRoute(window.location.hash)?.section||'sources'):'company';window.location.assign(url.href);
 }
 function companyNavigation(){
   const label=$('#company-picker');
@@ -44,7 +44,7 @@ function showCompanyProfile(){
   history.replaceState(null,'',window.location.pathname+window.location.search+'#company');
   render();
 }
-const settingsSections=[['rules','分析规则'],['data','数据表与字段'],['datasets','看板数据集'],['agent','Agent 接入'],['access','成员与权限'],['usage','使用情况'],['updates','版本更新']];
+const settingsSections=[['rules','分析规则'],['agent','Agent 接入'],['access','成员与权限'],['usage','使用情况'],['updates','版本更新']];
 function companySectionForHash(hash){
   if(hash==='#company')return 'rules';
   return settingsSections.find(([key])=>hash==='#company/'+key)?.[0]||null;
@@ -81,29 +81,25 @@ function renderCompanyPage(force=false){
     settingsRow('每日复核开始时间','rollout_update_time',input('rollout_update_time','type="time" required'),'北京时间。首页或工作助理打开期间自动检查，延迟出数后重新核查。')+
     settingsRow('异动跟进阈值','followup_change_pct','<div class="settings-number">'+input('followup_change_pct','type="number" min="0.001" step="any" required')+'<span>%</span></div>','主指标向不利方向变化达到此比例时，列入跟进。')+
     '<details class="settings-notes"><summary>给 Agent 的业务说明</summary><textarea aria-label="给 Agent 的业务说明" name="instructions" rows="9" maxlength="48000" required>'+esc(p.instructions)+'</textarea></details>';
-  const dataFields=[['经营日表','business_table'],['实验日表','experiment_table'],['日期分区字段','partition_field'],['流量组字段','sid_field']].map(([label,key])=>settingsRow(label,key,input(key,'required maxlength="200" class="settings-code"'))).join('');
-  const runPanel=canViewSchedules()?'<p class="schedule-settings-link"><a href="#schedules">查看取数调度 →</a></p>':'';
   const activeAgent=p.agent_path?'公司 Agent · '+p.agent_path:demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的公司 Agent':'内置分析规则';
   const agentFields='<p class="agent-effective"><strong>实验跟进</strong> '+esc(activeAgent)+' · '+(record.version?'版本 '+record.version:'初始配置')+'</p>'+settingsRow('公司 Agent 接口','agent_path',input('agent_path','placeholder="/agents/experiment-followup" class="settings-code"'),'填写本站代理的 POST 路径。留空时使用'+(demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的适配器':'内置分析规则')+'。')+
     '<div class="settings-links"><button type="button" class="outline" data-company-prompt>复制给个人 AI</button><button type="button" class="outline" data-company-export>导出公司说明</button>'+
     (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制前可预览公司说明、实验数据和 SID，并选择统计日期范围。</p>'+(canUseWorkAssistant()?'<div class="settings-assistant"><div><strong>工作助理模型</strong><p class="settings-help">管理员连接公司 One API 后，可在工作助理选择模型，生成待办摘要。</p></div><button type="button" class="outline" data-nav="工作助理">打开工作助理</button></div>':'');
   host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-updates="'+canCheckUpdates+'" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
-    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('data',dataFields+(demoMode?'':'<external-source-picker></external-source-picker>')+runPanel)+panel('datasets',hiveAvailable()?'<div id="hive-manager"></div>':'<p>当前账号没有维护数据集的权限。</p>')+panel('agent',agentFields+(canUseWorkAssistant()?'<section data-im-settings></section>':''))+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
-    '<footer class="settings-actions" '+(['access','usage','updates','datasets'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
+    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('agent',agentFields+(canUseWorkAssistant()?'<section data-im-settings></section>':''))+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
+    '<footer class="settings-actions" '+(['access','usage','updates'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
   if(canCheckUpdates)loadDeployment(host.querySelector('#settings-updates'));
   if(settingsSection==='agent')loadAssistantIm(host.querySelector('[data-im-settings]'));
-  if(settingsSection==='datasets')refreshHiveManager();
   if(settingsSection==='access')loadTeamPage();
   if(settingsSection==='usage')loadUsage(host.querySelector('#settings-usage'));
 }
 function selectSettingsSection(form,key){
   settingsSection=key;
-  form.querySelector('.settings-actions').hidden=['access','usage','updates','datasets'].includes(key);
+  form.querySelector('.settings-actions').hidden=['access','usage','updates'].includes(key);
   for(const panel of form.querySelectorAll('.settings-pane'))panel.hidden=panel.id!=='settings-'+key;
   for(const btn of form.querySelectorAll('[data-settings-section]'))btn.setAttribute('aria-pressed',String(btn.dataset.settingsSection===key));
   if(key==='updates')loadDeployment(form.querySelector('#settings-updates'));
   if(key==='agent')loadAssistantIm(form.querySelector('[data-im-settings]'));
-  if(key==='datasets')refreshHiveManager();
   if(key==='access')loadTeamPage();
   if(key==='usage')loadUsage(form.querySelector('#settings-usage'));
 }
@@ -125,9 +121,18 @@ function updateSettingsState(form){
 function companyEditor(){
   openDialog(dhead('新建公司空间')+'<form id="company-create"><div class="dbody"><label class="field">公司名称<input name="company" required maxlength="100" autofocus></label><p class="muted">'+(demoMode?'新空间使用模拟实验数据。':'新空间的业务记录从空库开始。')+'创建后可编辑分析规则和 Agent 接口。</p><p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">创建并进入</button></div></form>');
 }
+async function persistCompanyProfile(id,version,profile){
+  let record={id,name:profile.company,markdown:profile.markdown,version:version+1};
+  if(browserCompanyProfiles){
+    const list=localCompanies(),old=list.find(c=>c.id===id);
+    if((old?.version||0)!==version)throw Error('配置已更新，请刷新后再编辑');
+    localStorage.setItem(companyStoreKey,JSON.stringify([...list.filter(c=>c.id!==id),record]));
+  }else record=await companyRequest({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,version,markdown:profile.markdown})});
+  return record;
+}
 function companyMarkdown(form,p){
   const fields={...p};
-  for(const k of ['company','primary_metric','followup_change_pct','business_table','experiment_table','partition_field','sid_field'])fields[k]=String(form.get(k)||'').trim();
+  for(const k of ['company','primary_metric','followup_change_pct','business_table','experiment_table','partition_field','sid_field'])if(form.has(k))fields[k]=String(form.get(k)||'').trim();
   const body=String(form.get('instructions')||'').trim();
   if(!body)throw Error('请填写业务说明');
   const lines=p.markdown.slice(4,p.markdown.indexOf('\n---\n')).split('\n').map(l=>{const key=l.split(':',1)[0];return key+': '+fields[key]});
@@ -240,12 +245,7 @@ document.addEventListener('submit',async e=>{
   try{
     const id=create?crypto.randomUUID():companyId,profile=companyMarkdown(values,scope);
     const version=create?0:Number(form.dataset.version);
-    let record={id,name:profile.company,markdown:profile.markdown,version:version+1};
-    if(browserCompanyProfiles){
-      const list=localCompanies(),old=list.find(c=>c.id===id);
-      if((old?.version||0)!==version)throw Error('配置已更新，请刷新后再编辑');
-      localStorage.setItem(companyStoreKey,JSON.stringify([...list.filter(c=>c.id!==id),record]));
-    }else record=await companyRequest({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,version,markdown:profile.markdown})});
+    const record=await persistCompanyProfile(id,version,profile);
     if(create){goCompany(id);return;}
     companies=companies.map(c=>c.id===id?record:c);
     companyProfile=profile;form.dataset.dirty='false';companyNavigation();renderCompanyPage(true);

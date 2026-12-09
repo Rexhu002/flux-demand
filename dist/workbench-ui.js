@@ -6,7 +6,7 @@ const findInput = document.getElementById('find-query');
 const findResults = document.getElementById('find-results');
 function drawFinder(){
   const term=findInput.value.trim().toLocaleLowerCase();
-  const pages=Object.values(workspaceRoutes).filter(name=>(name!=='工作助理'||canUseWorkAssistant())&&(name!=='取数调度'||canViewSchedules())&&name.toLocaleLowerCase().includes(term));
+  const pages=Object.values(workspaceRoutes).filter(name=>(name!=='工作助理'||canUseWorkAssistant())&&(name!=='数据管理'||canViewSchedules())&&name.toLocaleLowerCase().includes(term));
   const demands=rows.filter(r=>!r.archived&&[r.title,'AD-'+r.id,demandOwnerText(r)].some(v=>String(v||'').toLocaleLowerCase().includes(term))).sort(byPoolRank);
   const group=(label,items)=>items.length?'<section><h3>'+label+'</h3>'+items.join('')+'</section>':'';
   findResults.innerHTML=group('页面',pages.map(n=>'<button type="button" data-find-page="'+esc(n)+'"><span>'+esc(n)+'</span>'+icon('right')+'</button>'))+

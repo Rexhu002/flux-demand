@@ -261,7 +261,8 @@ function renderDataBoard(){
   const shortcuts='<div class="board-collection">'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?save('update'):'')+save('new')+'</div></div>';
   const compact=window.matchMedia?.('(max-width:760px)').matches;
   const fieldList=compact?'<details class="mobile-fields"><summary>数据字段</summary>'+library+'</details>':library;
-  const fields='<aside class="studio-library"><div class="studio-source">'+selector+'<div><span>图表类型</span>'+toggle+'</div></div>'+fieldList+'</aside>';
+  const datasetInfo=canViewSchedules()?'<a class="dataset-info-link" href="'+dataLink('datasets',{id:q.dataset})+'">数据集详情</a>':'';
+  const fields='<aside class="studio-library"><div class="studio-source">'+selector+datasetInfo+'<div><span>图表类型</span>'+toggle+'</div></div>'+fieldList+'</aside>';
   const editor=boardEditing?'<aside id="board-editor" class="studio-inspector"><header>'+boardPanelTabs()+'<button type="button" data-board-config aria-label="收起配置栏">«</button></header>'+config+'</aside>':'';
   $('#dataset-space').innerHTML=shortcuts+'<div id="board-explorer-layout" class="studio-grid'+(boardEditing?' editing':'')+'" data-panel="'+boardPanel+'">'+fields+editor+
     '<div class="studio-canvas"><div class="studio-shelves">'+query+scope+'</div>'+result+pending+'</div></div>';

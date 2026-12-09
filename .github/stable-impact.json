@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需新增数据迁移。",
   "dataModel": "沿用各模块自己的调度记录。",
-  "contracts": "独立取数调度页面新增按业务模块登记的前端提供方接口；实验任务 API 和适配器协议保持兼容。",
+  "contracts": "数据管理集中管理数据源、数据集与调度；原设置和调度链接仍可打开。实验任务列表新增可选 demandId、segment 筛选，v1 适配器继续可用。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

@@ -27,6 +27,7 @@ class ScheduleTaskList extends HTMLElement{
     this.archiveCheck=this.querySelector('[data-run-archived]');this.content=this.querySelector('[data-runs-content]');
     this.notice=this.querySelector('[data-runs-notice]');
     this.moduleSelect=this.querySelector('[data-run-module]');
+    if(this.dataset.demand){this.moduleSelect.disabled=true;this.archiveCheck.checked=true;}
     this.onchange=event=>{
       if(event.target===this.moduleSelect){
         this.statusSelect.value='';this.sourceSelect.innerHTML='<option value="">全部数据源</option>';this.archiveCheck.checked=false;
@@ -69,6 +70,7 @@ class ScheduleTaskList extends HTMLElement{
       this.content.innerHTML='<p class="schedule-empty">'+esc(scheduleModules.get(key))+'尚未接入取数调度。</p>';return;
     }
     const params={page:this.page,pageSize:50,status:this.statusSelect.value,source:this.sourceSelect.value,includeArchived:this.archiveCheck.checked};
+    if(this.dataset.demand){params.demandId=this.dataset.demand;params.segment=this.dataset.segment;}
     this.notice.textContent=message||'正在读取任务…';
     try{
       const result=await provider.list({company:this.company,filters:params,demo:this.hasAttribute('data-demo')});
@@ -94,13 +96,13 @@ class ScheduleTaskList extends HTMLElement{
     },30000);
   }
   draw(result){
-    if(!result.enabled){this.content.innerHTML='<p class="schedule-empty">当前模块尚未启用数据源。 <a href="#company/data">前往数据源设置</a></p>';return;}
+    if(!result.enabled){this.content.innerHTML='<p class="schedule-empty">当前模块尚未启用数据源。 <a href="#data/sources">前往数据源设置</a></p>';return;}
     if(!result.total){this.content.textContent='当前条件下没有取数任务。';return;}
     const rows=result.runs.map((r,i)=>{
-      const marks=(r.scopes||[]).map(({name,through,error})=>'<div>'+esc(name)+' · '+esc(through||'水位未知')+
+      const marks=(r.scopes||[]).map(({name,through,error})=>'<div '+(name===this.dataset.placement?'class="target-placement"':'')+'>'+esc(name)+' · '+esc(through||'水位未知')+
         (error?' <strong class="run-error">刷新失败 · '+esc(error)+'</strong>':'')+'</div>').join('')||'—';
       const canAct=this.canOperate&&r.canRefresh&&!this.pendingModules.has(this.moduleSelect.value);
-      return '<tr><th scope="row">'+esc(r.title)+'<small>'+esc(r.subtitle||'')+'</small><details><summary>任务详情</summary><dl>'+
+      return '<tr><th scope="row">'+(this.moduleSelect.value==='experiments'&&!r.archived&&r.demandId&&r.segment?'<a href="#experiments/'+Number(r.demandId)+'/'+Number(r.segment)+'?source=external'+(this.dataset.placement?'&amp;placement='+encodeURIComponent(this.dataset.placement):'')+'">'+esc(r.title)+'</a>':esc(r.title))+'<small>'+esc(r.subtitle||'')+'</small><details><summary>任务详情</summary><dl>'+
         '<dt>数据源</dt><dd>'+esc(r.sourceLabel)+' · '+esc(r.source)+'</dd><dt>配置版本</dt><dd><code>'+esc(r.configVersion||'—')+'</code></dd>'+
         '<dt>上次尝试</dt><dd>'+runTime(r.lastAttemptAt)+'</dd></dl></details></th>'+
         '<td><b class="run-state" data-state="'+esc(r.status)+'">'+esc(runStatusNames[r.status]||r.status)+'</b><small>连续失败 '+(r.consecutiveFailures??'未知')+' 次</small>'+

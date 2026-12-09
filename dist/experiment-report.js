@@ -29,6 +29,7 @@ function externalAvailabilityLabel(row){
   }
   return '<experiment-availability hidden data-company="'+esc(companyId)+'" data-demand="'+esc(row.id)+'" data-segment="'+runNumber(row)+'"></experiment-availability>';
 }
+let lastReportSource;
 if(typeof customElements!=='undefined'){
 const availabilityCache=new Map();
 class ExperimentAvailability extends HTMLElement{
@@ -47,7 +48,7 @@ class ExperimentAvailability extends HTMLElement{
   show(day){this.textContent='外部 · '+(day||'暂无完整日');this.hidden=false;}
 }
 customElements.define('experiment-availability',ExperimentAvailability);
-let lastReportSource, lastReportView;
+let lastReportView;
 const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'CTR（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
 function externalSeries(days,arms,totals){
   const split=days.some(day=>day.groups)||totals?.some(t=>t.split),merged=days.some(day=>day.control)||totals?.some(t=>!t.split);
@@ -295,12 +296,14 @@ class ExternalExperiment extends HTMLElement{
     const stamp=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
     const meta=[d.source,d.placement,d.aggregation&&({source_group_mean:'组均值',source_group_sum:'组总量'})[d.aggregation],
       d.lastSuccess&&'最近成功 '+stamp(d.lastSuccess),(d.configVersion||d.dataThrough)&&'源端产出至 '+(d.dataThrough||'未知')].filter(Boolean);
+    const taskLink=this.dataset?.experimentRow&&d.state!=='unsupported'&&typeof canViewSchedules==='function'&&canViewSchedules()?
+      '<a class="outline" href="'+esc(dataLink('schedules',{demandId:this.dataset.experimentRow,segment:this.dataset.segment,placement:d.placement||this.placement||''}))+'">查看取数任务</a><a class="outline" href="#data/datasets?id=external-experiment-v1">数据集详情</a>':'';
     if(this.did){
       const output=externalDidReport(d,this.did,this.didPair);
       const status=[notice,state,errors[d.error],d.paused&&'自动重试已暂停'].filter(Boolean).join(' · ');
       const metadata='<p class="exp-note">'+esc(meta.join(' · '))+'</p>';
       const focused=this.contains(document.activeElement)?document.activeElement.dataset.externalControl:null;
-      this.innerHTML='<div class="report-meta-bar">'+metadata+'<div class="exp-actions">'+(d.canRefresh?'<button type="button" class="outline" data-external-control="refresh">刷新数据</button>':'')+
+      this.innerHTML='<div class="report-meta-bar">'+metadata+'<div class="exp-actions">'+taskLink+(d.canRefresh?'<button type="button" class="outline" data-external-control="refresh">刷新数据</button>':'')+
         ((d.canDownload??d.canRefresh)&&output.estimate?'<button type="button" class="outline" data-external-download>下载 DID 报告</button>':'')+'</div></div>'+
         '<p role="status">'+esc(status)+'</p>'+output.html;
       const select=this.querySelector('[data-external-control="did-pair"]');
@@ -336,7 +339,7 @@ class ExternalExperiment extends HTMLElement{
     const focus=this.contains(document.activeElement)?document.activeElement.dataset.externalControl:null;
     const scroll=this.querySelector('.external-days');
     const scrollLeft=scroll?.scrollLeft||0,scrollTop=scroll?.scrollTop||0;
-    this.innerHTML='<div class="report-meta-bar">'+(meta.length?'<p class="exp-note">'+esc(meta.join(' · '))+'</p>':'')+'<div class="exp-actions">'+
+    this.innerHTML='<div class="report-meta-bar">'+(meta.length?'<p class="exp-note">'+esc(meta.join(' · '))+'</p>':'')+'<div class="exp-actions">'+taskLink+
       (d.canRefresh?'<button type="button" class="outline" data-refresh data-external-control="refresh">刷新数据</button>':'')+
       ((d.canDownload??d.canRefresh)&&(latest||d.periodGroups?.length)?'<button type="button" class="outline" data-external-download data-external-control="download">下载本页报告</button>':'')+'</div></div>'+
       '<p role="status">'+esc([notice,state,errors[d.error],d.paused&&'自动重试已暂停',d.error&&d.lastAttempt&&stamp(d.lastAttempt)].filter(Boolean).join(' · '))+'</p>'+

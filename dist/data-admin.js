@@ -1,0 +1,119 @@
+'use strict';
+
+const dataSections={sources:'数据源',datasets:'数据集',schedules:'取数调度'};
+const mappingDrafts=new Map();
+const tableMappings={business_table:'经营日表',experiment_table:'实验日表',partition_field:'日期分区字段',sid_field:'流量组字段'};
+
+function dataAdminRoute(hash=''){
+  const aliases={'#data':'sources','#schedules':'schedules','#company/data':'sources','#company/datasets':'datasets'};
+  if(Object.hasOwn(aliases,hash))return {section:aliases[hash],params:new URLSearchParams()};
+  const [path,query]=hash.split('?');
+  const section=path.startsWith('#data/')&&path.slice(6);
+  return section&&Object.hasOwn(dataSections,section)?{section,params:new URLSearchParams(query)}:null;
+}
+function dataLink(section,params={}){
+  const query=new URLSearchParams(params).toString();
+  return '#data/'+section+(query?'?'+query:'');
+}
+function showDataAdmin(host){
+  const route=dataAdminRoute(window.location.hash)||dataAdminRoute('#data');
+  const key=dataLink(route.section,route.params);
+  if(host.dataset.route===key&&host.firstElementChild)return;
+  host.dataset.route=key;
+  const nav='<nav class="data-admin-tabs" aria-label="数据管理分区">'+Object.entries(dataSections).map(([id,label])=>
+    '<a href="'+dataLink(id)+'" '+(route.section===id?'aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>';
+  if(route.section==='schedules'){
+    const task=route.params.get('demandId'),segment=route.params.get('segment');
+    const scoped=/^[1-9]\d*$/.test(task)&&/^[1-9]\d*$/.test(segment);
+    host.innerHTML=nav+(scoped?'<p class="data-scope">AD-'+esc(task)+' · 第 '+esc(segment)+' 段 '+esc(route.params.get('placement')||'')+'　<a href="#data/schedules">查看全部任务</a></p>':'')+
+      '<schedule-task-list class="pool" data-company="'+esc(companyId)+'" '+(demoMode?'data-demo ':'')+
+      (scoped?'data-demand="'+task+'" data-segment="'+segment+'" data-placement="'+esc(route.params.get('placement')||'')+'"':'')+'></schedule-task-list>';
+    return;
+  }
+  if(route.section==='datasets'){
+    host.innerHTML=nav+'<section id="hive-manager" class="pool data-admin-card" aria-label="数据集"></section>';
+    refreshHiveManager();return;
+  }
+  const record=companies.find(c=>c.id===companyId);
+  const draft=mappingDrafts.get(companyId);
+  host.innerHTML=nav+'<div class="data-source-grid"><section class="pool data-admin-card"><h2>Hive 查询源</h2><p data-hive-connection></p><a href="#data/datasets">查看数据集 →</a></section>'+
+    '<section class="pool data-admin-card">'+(demoMode?'<h2>外部实验数据源</h2><p>模拟 Hive · 已启用</p>':'<external-source-picker></external-source-picker>')+'<a href="#data/schedules">查看取数任务 →</a></section></div>'+
+    '<form id="source-mapping-form" class="pool data-admin-card" data-version="'+(draft?.version??record.version)+'"><h2>公司表与字段映射</h2><div class="data-map-fields">'+
+    Object.entries(tableMappings).map(([key,label])=>'<label>'+label+'<input required maxlength="200" name="'+key+'" value="'+esc(draft?.values[key]??companyProfile[key])+'"></label>').join('')+
+    '</div><div class="data-map-actions"><button class="primary" type="submit" '+(draft?'':'disabled')+'>保存映射</button><span role="status"></span></div></form>';
+  ensureHiveCatalog();showHiveConnection();
+}
+function showHiveConnection(){
+  const el=document.querySelector('[data-hive-connection]');
+  if(el)el.textContent=demoMode?'模拟 Hive 查询代理':hiveCatalog?.error||(!hiveCatalog||hiveCatalog.loading?'正在读取查询源…':hiveCatalog.configured?'部署环境已配置查询代理':'部署环境尚未配置查询代理');
+}
+function mappedProfile(values,profile){
+  const markdown=profile.markdown.replace(/\r\n/g,'\n');
+  const delimiter=markdown.indexOf('\n---\n');
+  const header=markdown.slice(0,delimiter).split('\n').map(line=>{
+    const key=line.split(':',1)[0];
+    if(!Object.hasOwn(tableMappings,key))return line;
+    const value=String(values.get(key)||'').trim();
+    if(!value||value.length>200||/[\r\n]/.test(value))throw Error('请填写有效的表名和字段名');
+    return key+': '+value;
+  });
+  return parseCompanyProfile(header.join('\n')+markdown.slice(delimiter));
+}
+document.addEventListener('input',e=>{
+  if(e.target.form?.id==='source-mapping-form'){
+    const form=e.target.form;
+    const values=Object.fromEntries(new FormData(form));
+    const dirty=Object.keys(tableMappings).some(k=>values[k].trim()!==companyProfile[k]);
+    if(dirty)mappingDrafts.set(companyId,{version:Number(form.dataset.version),values});
+    else mappingDrafts.delete(companyId);
+    form.querySelector('button').disabled=!dirty;
+  }
+});
+document.addEventListener('submit',async e=>{
+  const form=e.target;if(form.id!=='source-mapping-form')return;
+  e.preventDefault();
+  if(form.dataset.busy)return;
+  form.dataset.busy='1';const values=new FormData(form),notice=form.querySelector('[role=status]');
+  const controls=form.querySelectorAll('input,button');for(const el of controls)el.disabled=true;
+  try{
+    const profile=mappedProfile(values,companyProfile);
+    const record=await persistCompanyProfile(companyId,Number(form.dataset.version),profile);
+    companies=companies.map(c=>c.id===companyId?record:c);companyProfile=profile;
+    mappingDrafts.delete(companyId);form.dataset.version=record.version;notice.textContent='已保存映射';
+    if(!form.isConnected&&view.nav==='数据管理'){
+      const host=document.getElementById('data-admin-space');delete host.dataset.route;showDataAdmin(host);
+    }
+    const settings=document.querySelector('#company-settings');
+    if(settings&&settings.dataset.dirty!=='true')settings.remove();
+  }catch(error){notice.textContent=error.message;}
+  finally{delete form.dataset.busy;for(const el of controls)el.disabled=false;form.querySelector('button').disabled=!Object.keys(tableMappings).some(k=>form.elements[k].value.trim()!==companyProfile[k]);}
+});
+function renderDatasetDirectory(host){
+  const selected=dataAdminRoute(window.location.hash)?.params.get('id');
+  const saved=databaseRecords('boardViews');
+  const definitions=Object.entries(boardDatasets);
+  const catalog=definitions.map(([id,spec])=>{
+    const views=saved.filter(v=>(v.query?.dataset||'revenue')===id);
+    const fields=spec.dims.map(k=>boardDims[k]||k).join('、');
+    const metrics=spec.measures.map(k=>boardMeasures[k]?.[0]||k).join('、');
+    return '<details class="data-dataset" '+(selected===id?'open':'')+'><summary><strong>'+esc(spec.name)+'</strong><small>'+esc(spec.hive?.table||'内置数据集')+' · '+spec.dims.length+' 个维度 · '+spec.measures.length+' 个指标</small></summary>'+
+      '<dl><dt>维度</dt><dd>'+esc(fields)+'</dd><dt>指标</dt><dd>'+esc(metrics)+'</dd><dt>已保存的看板</dt><dd>'+
+      (views.length?views.map(v=>'<button type="button" class="scene-link" data-catalog-view="'+esc(v.id)+'">'+esc(v.name)+'</button>').join(' '):'暂无引用')+'</dd></dl>'+
+      '<div class="exp-actions"><button type="button" class="outline" data-catalog-open="'+esc(id)+'">在看板中查看</button>'+
+      (spec.hive?'<button type="button" class="outline" data-edit-hive="'+esc(id)+'">编辑 Hive 配置</button>':'')+'</div></details>';
+  }).join('');
+  const externalId='external-experiment-v1';
+  const external='<details class="data-dataset" '+(selected===externalId?'open':'')+'><summary><strong>外部实验分天结果</strong><small>实验数据源 v1 · 按实验分段和版位读取</small></summary>'+
+    '<dl><dt>维度</dt><dd>需求、实验分段、流量版位、实验臂、日期</dd><dt>基础指标</dt><dd>消耗、曝光、点击、深转化</dd><dt>使用位置</dt><dd>实验报告的普通分析和 DID 分析</dd></dl>'+
+    '<a href="#data/schedules">查看取数任务</a></details>';
+  host.innerHTML='<div class="hive-manager-head"><h2>数据集目录</h2><button type="button" class="outline" data-add-hive>添加 Hive 表</button></div>'+
+    (hiveCatalog?.error?'<p role="alert">'+esc(hiveCatalog.error)+'</p>':hiveCatalog?.loading?'<p role="status">正在读取 Hive 数据集…</p>':'')+
+    (selected&&selected!==externalId&&!Object.hasOwn(boardDatasets,selected)&&!hiveCatalog?.loading?'<p role="status">当前空间找不到指定的数据集。</p>':'')+catalog+external;
+  if(selected)host.querySelector('details[open]')?.scrollIntoView({block:'nearest'});
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-catalog-view],[data-catalog-open]');if(!button||!canViewSchedules())return;
+  history.pushState(null,'','#dataset');view.nav='数据看板';render();
+  if(button.hasAttribute('data-catalog-view'))activateSavedBoard(button.dataset.catalogView);
+  else selectBoardDataset(button.dataset.catalogOpen);
+});

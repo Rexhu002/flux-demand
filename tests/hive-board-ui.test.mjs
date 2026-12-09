@@ -8,7 +8,7 @@ test('demo table wizard reads fields, registers selected dimensions and measures
   const selects=[{dataset:{hiveColumn:'placement'},value:'dim'},{dataset:{hiveColumn:'spend'},value:'avg'}];
   const nodes=new Map(),node=k=>{if(!nodes.has(k))nodes.set(k,{});return nodes.get(k);};
   const form={id:'hive-board-form',isConnected:true,dataset:{},elements:{table:{value:'demo.ad_placement_daily'},dayColumn:{value:'dt'},dateFormat:{value:'iso'},datasetName:{value:'版位消耗'}},querySelector:node,querySelectorAll:()=>selects};
-  const context=vm.createContext({demoMode:true,view:{nav:'设置'},boardSessions:new Map(),dataBoard:{dataset:'revenue'},companyId:'demo',crypto,dialog:{close(){}},toast(){},esc:String,
+  const context=vm.createContext({demoMode:true,view:{nav:'数据管理'},boardSessions:new Map(),dataBoard:{dataset:'revenue'},companyId:'demo',crypto,dialog:{close(){}},toast(){},esc:String,
     selectBoardDataset:id=>{context.selected=id;},boardDatasets:{},boardDims:{},boardMeasures:{},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},document:{querySelector:()=>null,addEventListener:(k,cb)=>events[k]=cb}});
   vm.runInContext(source,context);schemaButton.form=form;
