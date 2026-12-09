@@ -100,23 +100,16 @@ function externalComparisons(days,series,reference,totals){
 }
 function externalOrdinaryReport(days,series,reference,scope,basis,trend,totals){
   const pairs=externalComparisons(days,series,reference,totals);
-  const primary=typeof companyProfile!=='undefined'?companyProfile?.primary_metric:'cost';
-  const [label,key,unit]=groupMetrics.find(([,k])=>k===primary)||groupMetrics[0];
-  const cards=[],tables=[],matrices=[];
+  const tables=[],matrices=[];
   for(const {a,b,control,treatment,count,first,last} of pairs){
     const name=treatment.label+' 相对 '+control.label;
     const range=first+' 至 '+last+' · '+count+' 个完整日';
-    const change=k=>groupNumber(relativeLift(a[k],b[k]),'%',true);
-    const quality=[['CTR','ctr'],['CVR','cvr'],['CPA','cpa']].filter(([,k])=>k!==key)
-      .map(([short,k])=>'<span>'+short+' <b>'+change(k)+'</b></span>').join('');
-    cards.push(reportTakeawayCard(name+' · '+label+' · 原值变化',change(key),range,quality,
-      '对照 '+groupNumber(a[key],unit)+' · 实验 '+groupNumber(b[key],unit)));
     tables.push({scope:JSON.stringify([!!control.split,control.key]),control:control.label,name:treatment.label,
       baseline:control.key,range,a,b,scale:null,basis:basis+' 外部源未提供分流分母，仅展示原值变化。'});
     matrices.push('<details><summary>'+esc(name)+'</summary>'+reportComparisonMatrix(a,b,['指标',control.label,treatment.label,'原值绝对差','原值相对差'],[],'')+'</details>');
   }
   const empty='<p class="exp-empty">暂无已产出的成对数据。</p>';
-  return ordinaryReportLayout({summary:cards.length>1?'':'<div class="experiment-takeaway">'+(cards.join('')||empty)+'</div>',
+  return ordinaryReportLayout({summary:'',
     core:reportCoreSection(scope,strategyComparisonTables(tables)||empty),trend,
     groups:matrices.length?'<section class="group-review"><h3>实验分组报告</h3>'+matrices.join('')+'</section>':''});
 }

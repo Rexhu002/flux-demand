@@ -256,9 +256,9 @@ function trendChart(series) {
 }
 
 function datum(value) { return value==='' || value==null?'—':esc(value); }
-function groupMetricTrend(stage,group,key){
+function groupMetricTrend(stage,group,key,days=groupDays(stage,group)){
   const [label,,unit]=groupMetrics.find(([,k])=>k===key);
-  const daily=groupDays(stage,group).map(day=>({
+  const daily=days.map(day=>({
     date:day.date,unit:unit||(key==='cost'||key==='cpa'?'元':'次'),
     control:groupTotals([day],0,group.custom)[key],treatment:groupTotals([day],1,group.custom)[key]
   })).reverse();
@@ -272,8 +272,9 @@ function workspaceTrendAndDays(daily,label,unit){
 function experimentTrendPanel(active,stage){
   const linked=sidSpendReadings(stage);
   const groups=linked?.groups||scopedMetricGroups(stage);
+  const shared=workspaceTrendDates(stage,groups);
   const aggregateLabel=linked&&!linked.uniquePair?'整段汇总 · ':'';
-  const spendGroup=groups.map((g,i)=>({i,date:groupDays(stage,g).at(-1)?.date||''})).sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const spendGroup=groups.map((g,i)=>({i,date:shared.get(g).at(-1)?.date||''})).sort((a,b)=>b.date.localeCompare(a.date))[0];
   const spendDays=completeSpendDays(stage);
   const hasDailySpend=spendDays.length>0;
   const focus=companyProfile.primary_metric,label=companyProfile.metricLabel;
@@ -289,8 +290,8 @@ function experimentTrendPanel(active,stage){
   const daily=(hasDailySpend?'<option value="spend" '+(preferred==='spend'?'selected':'')+'>'+aggregateLabel+(focus==='cost'?'主指标 · ':'')+'消耗</option>':'')+
     (stage.primaryMetric&&stage.primaryMetric!=='消耗'?'<option value="daily" '+(preferred==='daily'?'selected':'')+'>'+(stage.primaryMetric===label?'主指标 · ':'辅助指标 · ')+esc(stage.primaryMetric)+'</option>':'');
   const selector='<label>趋势指标 <select data-core-trend data-id-ref="'+active.id+'" data-run-ref="'+stage.number+'">'+pending+daily+choices+'</select></label>';
-  const chart=preferred==='pending'?'<p class="exp-empty">等待完整日'+esc(label)+'数据。</p>':preferred==='spend'?workspaceTrendAndDays(spendDays,'消耗','元'):preferred==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,groups[spendGroup.i],focus);
-  return reportTrendSection('全部完整日',selector,'<span>● 对照组　<span class="test-color">● 实验组</span></span>',chart);
+  const chart=preferred==='pending'?'<p class="exp-empty">等待完整日'+esc(label)+'数据。</p>':preferred==='spend'?workspaceTrendAndDays(spendDays,'消耗','元'):preferred==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,groups[spendGroup.i],focus,shared.get(groups[spendGroup.i]));
+  return reportTrendSection(preferred.includes('/')?'各组共同完整日':'工作区日报',selector,'<span>● 对照组　<span class="test-color">● 实验组</span></span>',chart);
 }
 document.addEventListener('change',e=>{
   const select=e.target;
@@ -299,9 +300,19 @@ document.addEventListener('change',e=>{
   const stage=row&&allSegments(row).find(s=>s.number===Number(select.dataset.runRef));if(!stage)return;
   updateWorkspaceTrend(select,stage);
 });
+function workspaceTrendDates(stage,groups){
+  const result=new Map();
+  for(const {entries,shared} of workspaceComparisonScopes(stage,groups)){
+    for(const {group,days} of entries)result.set(group,days.filter(d=>shared.has(d.date)));
+  }
+  return result;
+}
 function updateWorkspaceTrend(select,stage){
   const [index,key]=select.value.split('/');
-  select.closest('.core-trend').querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?workspaceTrendAndDays(completeSpendDays(stage),'消耗','元'):select.value==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage))[index],key);
+  const panel=select.closest('.core-trend');
+  const groups=key?(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage)):[];
+  panel.querySelector('h3').textContent='逐日趋势 · '+(key?'各组共同完整日':'工作区日报');
+  panel.querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?workspaceTrendAndDays(completeSpendDays(stage),'消耗','元'):select.value==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,groups[index],key,workspaceTrendDates(stage,groups).get(groups[index]));
 }
 
 function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=false){
@@ -320,7 +331,7 @@ function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=f
   }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
   const groups=readOnly?(reportGroups.length?'<section class="group-review"><h3>实验分组报告</h3>'+reportGroups.map(g=>
     '<details><summary>'+esc(g.name)+'</summary>'+groupTable(stage,g)+'</details>').join('')+'</section>':''):groupReportPanel(active,stage,reportGroups);
-  return ordinaryReportLayout({summary:reportGroups.length>1?'<details><summary>主指标与判断依据</summary>'+takeaway+'</details>':takeaway,core:experimentCorePanel(stage,linked),context:decisionTimeline(stage)+automaticPlacementTotals(stage)+
+  return ordinaryReportLayout({summary:reportGroups.length?'':takeaway,core:experimentCorePanel(stage,linked),context:(reportGroups.length?'<details><summary>各策略单独统计 · 主指标与判断依据</summary>'+takeaway+'</details>':'')+decisionTimeline(stage)+automaticPlacementTotals(stage)+
     (linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':''),trend:experimentTrendPanel(active,stage),groups});
 }
 

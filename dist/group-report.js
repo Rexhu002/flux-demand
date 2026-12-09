@@ -452,7 +452,7 @@ function coreMetricTable(stage,group,includeEvidence=true){
     headers:['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows});
 }
 // A baseline column is shared only when it represents the same observations.
-function strategyComparisonTables(comparisons){
+function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完整日'){
   const buckets=new Map();
   for(const pair of comparisons){
     if(!buckets.has(pair.scope))buckets.set(pair.scope,[]);
@@ -476,23 +476,52 @@ function strategyComparisonTables(comparisons){
     const bases=new Set(pairs.map(p=>p.basis));
     const dates=!common?'<details><summary>查看各策略纳入日期</summary>'+pairs.map(p=>'<p>'+esc(p.name+' · '+(p.dates.join('、')||'暂无完整日'))+'</p>').join('')+'</details>':'';
     const notes=(bases.size===1?first.basis:pairs.map(p=>p.name+'：'+p.basis).join('；'))+(normalized?'。等流量变化仅用于规模指标。':'');
-    const description='按各策略纳入的完整日比较日均消耗原值，'+pairs.map(experimentSpendDescription).join('，')+'。';
+    const description='按'+dayBasis+'比较日均消耗原值，'+pairs.map(experimentSpendDescription).join('，')+'。';
     return '<div class="core-readout"><p><strong>'+esc([first.place,first.control].filter(Boolean).join(' · '))+'</strong> · '+
       esc(common?first.range:pairs.map(p=>p.name+' '+p.range).join('；'))+'</p><p class="strategy-description">'+esc(description)+'</p><div class="monitor-scroll strategy-matrix" tabindex="0" aria-label="策略对照指标"><table><thead>'+
       headers+'</thead><tbody>'+body+'</tbody></table></div><small>'+esc(notes)+'</small>'+dates+'</div>';
   }).join('');
 }
+function workspaceComparisonScopes(stage,groups){
+  const arms=knownArms(stage);
+  // Partition by placement and metric definition before intersecting calendar days.
+  const scopes=new Map();
+  for(const group of groups){
+    const key=JSON.stringify([group.mergedPlacements||group.placement||'',!!group.custom]);
+    if(!scopes.has(key))scopes.set(key,[]);
+    scopes.get(key).push({group,days:groupDays(stage,group)});
+  }
+  return [...scopes.values()].map(entries=>{
+    const dates=entries.map(({days})=>new Set(days.map(d=>d.date)));
+    const members=role=>new Set(entries.flatMap(({group})=>partitionSidMembers(role==='control'?group.controlSid:group.sid)));
+    const controls=members('control'),treatments=members('treatment');
+    const covered=arms.every(arm=>partitionSidMembers(arm.sid).every(sid=>(arm.role==='control'?controls:treatments).has(sid)));
+    const shared=new Set(covered?[...dates[0]].filter(date=>dates.every(set=>set.has(date))):[]);
+    return {entries,shared};
+  });
+}
 function workspaceComparisonTables(stage,groups){
   const arms=knownArms(stage);
-  return strategyComparisonTables(groups.map((g,index)=>{
-    const days=groupDays(stage,g),a=groupTotals(days,0,g.custom),b=groupTotals(days,1,g.custom);
-    const traffic=groupTraffic(g,days);
-    const control=arms.find(arm=>arm.role==='control'&&arm.sid===g.controlSid)?.name||'基线';
-    return {scope:JSON.stringify([g.placement||'',g.controlSid||['unknown',index],!!g.custom]),place:g.mergedPlacements?'版位合计':g.placement,dates:days.map(d=>d.date),
-      control:control+(g.controlSid?' · '+g.controlSid:''),name:g.name,baseline:JSON.stringify(days.map(day=>[day.date,...day.values.filter((_,i)=>i%2===0)])),
+  function pair(group,days,index,full){
+    const a=groupTotals(days,0,group.custom),b=groupTotals(days,1,group.custom);
+    const traffic=groupTraffic(group,days);
+    const control=arms.find(arm=>arm.role==='control'&&arm.sid===group.controlSid)?.name||'基线';
+    return {scope:JSON.stringify([group.controlSid||['unknown',index]]),place:group.mergedPlacements?'版位合计':group.placement,
+      dates:days.map(d=>d.date),control:full&&group.controlSid?control+' · '+group.controlSid:control,name:group.name,
+      baseline:JSON.stringify(days.map(day=>[day.date,...day.values.filter((_,i)=>i%2===0)])),
       range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整日':'暂无完整日',
-      a,b,scale:traffic.scale,basis:traffic.scale==null&&!g.mergedPlacements?'缺少有效分流量，无法折算等流量变化':traffic.basis};
-  }));
+      a,b,scale:full?traffic.scale:null,basis:full?(traffic.scale==null&&!group.mergedPlacements?'缺少有效分流量，无法折算等流量变化':traffic.basis):'规模指标取日均，比率按同期分子、分母的合计值计算。'};
+  }
+  return workspaceComparisonScopes(stage,groups).map(({entries,shared})=>{
+    const raw=entries.map(({group,days},i)=>pair(group,days.filter(d=>shared.has(d.date)),i,false));
+    const otherDates=new Set(entries.flatMap(({days})=>days.filter(d=>!shared.has(d.date)).map(d=>d.date)));
+    const main=shared.size?strategyComparisonTables(raw):'<p class="exp-empty">当前版位暂无各组共同出数的完整日。</p>';
+    const counts=otherDates.size?'另有 '+otherDates.size+' 天仅部分组有数据。':'';
+    const full=entries.map(({group,days},i)=>pair(group,days,i,true));
+    const detail=otherDates.size||full.some(p=>p.scale!=null)||entries.some(e=>e.group.mergedPlacements)?
+      '<details class="pair-observations"><summary>各策略完整日与分流口径</summary>'+strategyComparisonTables(full,'各策略分别纳入的完整日')+'</details>':'';
+    return main+(counts?'<p class="exp-note">'+counts+'</p>':'')+detail;
+  }).join('');
 }
 function automaticPlacementTotals(stage){
   if(!stage.mergeTrackingPlacements)return '';
@@ -639,8 +668,8 @@ document.addEventListener('click',e=>{
   if(currentPlot){
     const selector=snapshot.querySelector('[data-core-trend]');
     if(selector){
-      selector.replaceWith(currentPlot.selectedOptions[0]?.textContent||'');
-      snapshot.querySelector('.core-trend-plot').innerHTML=currentPlot.closest('.core-trend').querySelector('.core-trend-plot').innerHTML;
+      snapshot.querySelector('.core-trend').innerHTML=currentPlot.closest('.core-trend').innerHTML;
+      snapshot.querySelector('[data-core-trend]').replaceWith(currentPlot.selectedOptions[0]?.textContent||'');
     }
   }
   const html=staticExperimentReport(row.title+' · 实验报告','<p>工作区数据 · '+esc(segmentLabel(stage))+'</p><p>流量版位 · '+

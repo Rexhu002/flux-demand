@@ -214,3 +214,36 @@ test('demo offers both report sources for the selected experiment and preserves 
   assert.doesNotMatch(result.readout,/data-group-(?:add|edit)/);
   assert.equal(result.privatePreview,'');
 });
+
+test('workspace and simulated Hive compare every arm on the same completed dates',async()=>{
+  const app=await openAssistant();
+  const checks=app.eval(`(()=>{
+    const result=[];
+    for(const row of rows.filter(r=>r.experimentArms?.length)){
+      for(const stage of allSegments(row)){
+        const snapshot=demoExternalSnapshot(row,stage);
+        if(!snapshot)continue;
+        const ready=snapshot.days.filter(d=>d.status==='ready');
+        const groups=scopedMetricGroups(stage);
+        for(const {entries,shared} of workspaceComparisonScopes(stage,groups)){
+          for(const {group,days} of entries){
+            const control=snapshot.arms.find(a=>a.role==='control'&&a.sids.join(',')===group.controlSid);
+            const treatment=snapshot.arms.find(a=>a.role==='treatment'&&a.sids.join(',')===group.sid);
+            const actual=days.filter(d=>shared.has(d.date));
+            const external=ready.map(d=>({values:['impressions','clicks','spend','deep'].flatMap(k=>[d.groups[control.id][k],d.groups[treatment.id][k]])}));
+            result.push({id:row.id,run:stage.number,sid:group.sid,dates:actual.map(d=>d.date),expectedDates:ready.map(d=>d.date),
+              actual:[0,1].map(i=>groupTotals(actual,i,false)),external:[0,1].map(i=>groupTotals(external,i,false)),
+              extraZero:days.some(d=>!shared.has(d.date)&&d.values[5]===0)});
+          }
+        }
+      }
+    }
+    return result;
+  })()`);
+  assert.ok(checks.some(c=>c.id===1001&&c.run===2&&c.sid==='B2'&&c.extraZero));
+  assert.ok(checks.some(c=>c.id===1001&&c.run===1));
+  for(const check of checks){
+    assert.deepEqual(check.dates,check.expectedDates);
+    assert.deepEqual(check.actual,check.external);
+  }
+});

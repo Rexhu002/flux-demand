@@ -30,21 +30,26 @@ vm.runInContext(`{
   const allocation={...g,share:20,controlShare:80};
   {
     const second={...allocation,name:'C',sid:'C'};
-    const matrix=workspaceComparisonTables({...row,experimentArms:arms},[allocation,second]);
+    const stage={...row,experimentArms:arms};
+    const primary=html=>html.split('<details class="pair-observations">')[0];
+    const matrix=primary(workspaceComparisonTables(stage,[allocation,second]));
     assert.equal(matrix.split('<table>').length-1,1);
-    assert.ok(matrix.includes('按各策略纳入的完整日比较日均消耗原值，B 持平（100 元），C 持平（100 元）。'));
+    assert.ok(matrix.includes('按各组共同出数的完整日比较日均消耗原值，B 持平（100 元），C 持平（100 元）。'));
+    assert.equal(matrix.split('scope="row"').length-1,7);
+    assert.equal(matrix.split('scope="colgroup"').length-1,2);
+    assert.ok(matrix.includes('rowspan="2" scope="col">线上'));
     assert.ok(matrix.includes('class="exp-delta-flat">0%')&&matrix.includes('class="exp-delta-up">+')&&matrix.includes('class="exp-delta-down">-'));
     assert.ok(experimentSpendDescription({name:'B',a:{cost:0},b:{cost:1}}).includes('从 0 元涨至 1 元'));
     assert.ok(experimentSpendDescription({name:'C',a:{cost:null},b:{cost:1}}).includes('暂无成对数据'));
-    assert.equal(matrix.split('scope="row"').length-1,7);
-    assert.equal(matrix.split('scope="colgroup"').length-1,2);
-    assert.ok(matrix.includes('rowspan="2" scope="col">线上 · A'));
-    const partial=workspaceComparisonTables({...row,experimentArms:arms},[allocation,{...second,days:days.slice(0,1)}]);
-    assert.equal(partial.split('<table>').length-1,1);
-    assert.ok(partial.includes('查看各策略纳入日期'));
-    assert.equal(partial.split('<th scope="col">线上 · A</th>').length-1,2);
-    const another=workspaceComparisonTables({...row,experimentArms:arms},[allocation,{...second,controlSid:'A2'}]);
-    assert.equal(another.split('<table>').length-1,2);
+    const partial=workspaceComparisonTables(stage,[allocation,{...second,days:days.slice(0,1)}]);
+    assert.ok(primary(partial).includes('1 个完整日')&&primary(partial).includes('另有 1 天仅部分组有数据'));
+    assert.ok(partial.includes('查看各策略纳入日期')&&partial.includes('2 个完整日'));
+    const missing=workspaceComparisonTables(stage,[allocation]);
+    assert.ok(primary(missing).includes('暂无各组共同出数')&&missing.includes('2 个完整日'));
+    const disjoint=workspaceComparisonTables(stage,[{...allocation,days:days.slice(0,1)},{...second,days:days.slice(1)}]);
+    assert.ok(primary(disjoint).includes('暂无各组共同出数'));
+    const another=workspaceComparisonTables(row,[allocation,{...second,controlSid:'A2'}]);
+    assert.equal(primary(another).split('<table>').length-1,2);
   }
   const estimate=spendComparison(allocation,[demoDay]);
   assert.ok(estimate.includes('−75%')||estimate.includes('-75%'));assert.ok(estimate.includes('变化 0%（计划分流估算'));
