@@ -20,17 +20,19 @@ function registeredSources(env,company){
   });
 }
 
-function experimentDidWindow(stage,placement){
+function experimentDidWindow(stage,placements){
   if(!Array.isArray(stage.didWindows))return null;
   const metricLabel=metric=>metric==='点击率'||/^ctr$/i.test(metric)?'CTR':metric;
   return stage.didWindows.find(w=>w&&w.experimentId===(stage.experimentId||'')&&metricLabel(w.metric)===metricLabel(stage.primaryMetric||'消耗')&&
     (w.unit||'')===(stage.unit||(stage.primaryMetric?'':'元'))&&[w.start,w.intervention,w.end].every(expDay)&&w.start<w.intervention&&w.intervention<=w.end&&
-    (!w.placements?.length||w.placements.length===1&&w.placements[0]===placement));
+    (!w.placements?.length||w.placements.some(p=>placements.includes(p))));
 }
 
 function experimentSpec(stage){
-  const placements=stage.trackingPlacements??stage.placements,configured=stage.experimentArms;
-  if(!Array.isArray(placements)||placements.length!==1||!placements[0]||!Array.isArray(configured)||configured.length<2)return null;
+  const raw=stage.trackingPlacements??stage.placements,configured=stage.experimentArms;
+  if(!Array.isArray(raw)||raw.some(p=>typeof p!=='string'||p.trim().length>120))return null;
+  const placements=[...new Set(raw.map(p=>p.trim()).filter(Boolean))].sort();
+  if(!placements.length||!Array.isArray(configured)||configured.length<2)return null;
   const seen=new Set(),arms=[];
   for(const arm of configured){
     if(!['control','treatment'].includes(arm?.role)||typeof arm.sid!=='string')return null;
@@ -53,8 +55,9 @@ function experimentSpec(stage){
   if(!expDay(first))return null;
   // Keep the original two-arm key byte-for-byte so upgrades retain existing caches and leases.
   const config={placement:placements[0],controlSids,treatmentSids,first,end,sidStart,launch,start};
+  if(placements.length>1)config.placements=placements;
   if(arms.length>2)config.membership=arms.map(({role,sids})=>[role,sids]);
-  const did=experimentDidWindow(stage,placements[0]);
+  const did=experimentDidWindow(stage,placements);
   if(did){
     const firstDid=[did.start,sidStart&&expShift(sidStart,1)].filter(Boolean).sort().at(-1);
     if(firstDid<first)config.didFirst=firstDid;
@@ -82,7 +85,7 @@ export function experimentConfigWrites(db,company,id,row,guard,args){
     (SELECT json_extract(value,'$.segment') FROM json_each(?))`).bind(...scope,...args,payload);
   const sameSeries="json_remove(excluded.config,'$.didFirst')=json_remove(config,'$.didFirst') AND excluded.source=source";
   const fields=['due','lease','failures'].map(k=>k+'=0').concat(['request','cursor','error'].map(k=>k+'=NULL'),
-    ['success','aggregation','watermark','last_attempt'].map(k=>k+'=CASE WHEN '+sameSeries+' THEN '+k+' END'));
+    ['success','aggregation','watermark','last_attempt','placement_meta'].map(k=>k+'=CASE WHEN '+sameSeries+' THEN '+k+' END'));
   const write=db.prepare(`INSERT INTO experiment_runs(company,demand,segment,source,config,version,closed)
     SELECT ?,?,json_extract(j.value,'$.segment'),s.source,json_extract(j.value,'$.config'),json_extract(j.value,'$.version'),json_extract(j.value,'$.closed')
     FROM experiment_sources s,json_each(?) j WHERE s.company=? AND ${guard}
@@ -109,6 +112,13 @@ async function seedExperiments(db,scope){
   }
 }
 
+function placementDayStatus(entries){
+  if(entries.some(p=>p.status==='pending'))return 'pending';
+  return entries.some(p=>p.status==='no_data')?'no_data':'ready';
+}
+function exactPlacementMap(value,names){
+  return !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===names.length&&names.every(n=>Object.hasOwn(value,n));
+}
 export function validateExperimentResponse(input,q){
   const invalid=()=>{throw Error('INVALID_RESPONSE');};
   if(input?.schemaVersion!==1||input.requestId!==q.requestId||input.configVersion!==q.configVersion||
@@ -118,12 +128,27 @@ export function validateExperimentResponse(input,q){
     if(!value||!expMetrics.every(k=>Number.isFinite(value[k])&&value[k]>=0))invalid();
     return Object.fromEntries(expMetrics.map(k=>[k,value[k]]));
   }
-  const seen=new Set();
-  const days=input.days.map(d=>{
-    if(!d||!expDay(d.date)||d.date<q.startDate||d.date>q.endDate||seen.has(d.date)||!['ready','pending','no_data'].includes(d.status))invalid();
-    if(input.dataThrough&&d.status==='pending'&&d.date<=input.dataThrough)invalid();
-    seen.add(d.date);
-    const out={date:d.date,status:d.status};
+  const places=q.placements===undefined?[q.placement]:q.placements;
+  if(!Array.isArray(places)||!places.length||places.some(p=>typeof p!=='string'||!p.trim()||p!==p.trim()||p.length>120)||
+    !places.includes(q.placement)||new Set(places).size!==places.length)invalid();
+  let meta=null;
+  if(Object.hasOwn(input,'placementMeta')){
+    if(!exactPlacementMap(input.placementMeta,places))invalid();
+    meta=Object.fromEntries(places.map(p=>{
+      const v=input.placementMeta[p];
+      if(!v||!(v.dataThrough===null||expDay(v.dataThrough))||
+        (v.error!=null&&!['TIMEOUT','SOURCE_UNAVAILABLE','RATE_LIMITED','ACCESS_DENIED','INVALID_QUERY'].includes(v.error)))invalid();
+      return [p,{dataThrough:v.dataThrough,error:v.error||null}];
+    }));
+    const marks=Object.values(meta).map(v=>v.dataThrough);
+    if(input.dataThrough!==(marks.includes(null)?null:expMin(...marks)))invalid();
+  }
+  function entry(d,date,place){
+    if(!d||!['ready','pending','no_data'].includes(d.status)||Object.hasOwn(d,'placements')||
+      ['metrics',...expMetrics].some(k=>Object.hasOwn(d,k)))invalid();
+    const mark=meta?meta[place].dataThrough:input.dataThrough;
+    if(d.status==='pending'&&mark&&date<=mark||meta?.[place]?.error&&d.status!=='pending')invalid();
+    const out={status:d.status};
     const grouped=Object.hasOwn(d,'groups'),control=Object.hasOwn(d,'control'),treatment=Object.hasOwn(d,'treatment');
     if(d.status!=='ready'){
       if(grouped||control||treatment)invalid();
@@ -137,8 +162,51 @@ export function validateExperimentResponse(input,q){
       out.control=metrics(d.control);out.treatment=metrics(d.treatment);
     }
     return out;
+  }
+  const seen=new Set();
+  const days=input.days.map(d=>{
+    if(!d||!expDay(d.date)||d.date<q.startDate||d.date>q.endDate||seen.has(d.date))invalid();
+    seen.add(d.date);
+    if(!Object.hasOwn(d,'placements')){
+      if(places.length!==1||meta?.[places[0]]?.error)invalid();
+      return {date:d.date,...entry(d,d.date,places[0])};
+    }
+    if(!exactPlacementMap(d.placements,places)||['groups','control','treatment','metrics',...expMetrics].some(k=>Object.hasOwn(d,k)))invalid();
+    const values=Object.fromEntries(places.map(p=>[p,entry(d.placements[p],d.date,p)]));
+    if(placementDayStatus(Object.values(values))!==d.status)invalid();
+    if(places.length===1){
+      if(meta?.[places[0]]?.error)throw Error(meta[places[0]].error);
+      return {date:d.date,...values[places[0]]};
+    }
+    return {date:d.date,status:d.status,placements:values};
   });
-  return {days,aggregation:input.aggregation,dataThrough:input.dataThrough};
+  return {days,aggregation:input.aggregation,dataThrough:input.dataThrough,...(meta?{placementMeta:meta}:{})};
+}
+
+// Keep a failed placement's prior observations. Retry markers are independent of cached day status.
+async function mergePlacementPage(db,job,result,names,at){
+  const previous=JSON.parse(job.placement_meta||'{}');
+  const meta=Object.fromEntries(names.map(name=>{
+    const status=result.placementMeta?.[name];
+    if(status?.error)return [name,{dataThrough:previous[name]?.dataThrough??null,lastSuccess:previous[name]?.lastSuccess??null}];
+    return [name,{dataThrough:status?status.dataThrough:result.dataThrough,lastSuccess:at}];
+  }));
+  const failed=names.filter(name=>result.placementMeta?.[name]?.error);
+  if(failed.length===names.length)throw Error(result.placementMeta[failed[0]].error);
+  if(failed.length){
+    const dates=result.days.map(d=>d.date).sort();
+    const {results}=await db.prepare('SELECT day,payload FROM experiment_days WHERE version=? AND day BETWEEN ? AND ?')
+      .bind(job.version,dates[0],dates.at(-1)).all();
+    const prior=new Map(results.map(row=>[row.day,JSON.parse(row.payload)]));
+    for(const day of result.days){
+      for(const name of failed){
+        day.placements[name]={...(prior.get(day.date)?.placements?.[name]||{status:'pending'}),refreshError:result.placementMeta[name].error};
+      }
+      day.retry=true;
+      day.status=placementDayStatus(Object.values(day.placements));
+    }
+  }
+  return JSON.stringify(meta);
 }
 async function readExperimentJson(response){
   const reader=response.body?.getReader(),chunks=[];let bytes=0;
@@ -168,9 +236,9 @@ async function runExperiment(db,env,job,now,fetcher){
   const record=await expOne(expRecord(db,company,job.demand).read);
   const current=record&&segmentSpec(JSON.parse(record.payload),job.segment);
   if(!current||JSON.stringify(current.config)!==job.config)return;
-  const {arms}=current;
+  const {arms}=current,placements=spec.placements||[spec.placement];
   // Keep large per-arm replies within the bounded response reader.
-  const pageDays=Math.min(31,Math.max(1,Math.floor(512/arms.length)));
+  const pageDays=Math.min(31,Math.max(1,Math.floor(512/(arms.length*placements.length))));
   const end=expMin(expShift(start,pageDays-1),last);
   // Claim both the configuration and a global HTTP slot in one transaction.
   const leaseUntil=now+30000;
@@ -185,26 +253,27 @@ async function runExperiment(db,env,job,now,fetcher){
   try{
     const source=registeredSources(env,company).find(s=>s.id===job.source);
     if(!source)throw Error('SOURCE_UNAVAILABLE');
-    const q={schemaVersion:1,requestId,configVersion:version,timezone:'Asia/Shanghai',placement:spec.placement,startDate:start,endDate:end,controlSids:spec.controlSids,treatmentSids:spec.treatmentSids,arms};
+    const q={schemaVersion:1,requestId,configVersion:version,timezone:'Asia/Shanghai',placement:spec.placement,placements,startDate:start,endDate:end,controlSids:spec.controlSids,treatmentSids:spec.treatmentSids,arms};
     const response=await fetcher(source.url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
       headers:{'Content-Type':'application/json',...(source.token?{Authorization:'Bearer '+source.token}:{})},body:JSON.stringify(q)});
     if(!response.ok){await response.body?.cancel();throw Error(({400:'INVALID_QUERY',401:'ACCESS_DENIED',403:'ACCESS_DENIED',429:'RATE_LIMITED'})[response.status]||'SOURCE_UNAVAILABLE');}
     const result=validateExperimentResponse(await readExperimentJson(response),q);
     if(job.aggregation&&job.aggregation!==result.aggregation)throw Error('INVALID_RESPONSE');
     const at=Date.now(),more=end<last;
+    const placementMeta=spec.placements?await mergePlacementPage(db,job,result,placements,at):null;
     await db.batch([
       db.prepare(`INSERT INTO experiment_days(version,day,payload) SELECT ?,json_extract(value,'$.date'),value FROM json_each(?)
         WHERE EXISTS(SELECT 1 FROM experiment_runs WHERE ${owned}) ON CONFLICT(version,day) DO UPDATE SET payload=excluded.payload`)
         .bind(version,JSON.stringify(result.days),version,requestId),
       db.prepare(`WITH next_page(day) AS (
-        SELECT COALESCE(?,(SELECT min(day) FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND json_extract(payload,'$.status')='pending'),?)
-      ) UPDATE experiment_runs SET lease=0,request=NULL,failures=0,error=NULL,success=?,aggregation=?,watermark=?,
+        SELECT COALESCE(?,(SELECT min(day) FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND (json_extract(payload,'$.status')='pending' OR json_extract(payload,'$.retry')=1)),?)
+      ) UPDATE experiment_runs SET lease=0,request=NULL,failures=0,error=NULL,success=?,aggregation=?,watermark=?,placement_meta=?,
         (cursor,due)=(SELECT day,CASE WHEN ? AND day>? THEN ? ELSE ? END FROM next_page) WHERE ${owned}`)
-        .bind(more?expShift(end,1):null,version,first,last,expShift(end,1),at,result.aggregation,result.dataThrough,
+        .bind(more?expShift(end,1):null,version,first,last,expShift(end,1),at,result.aggregation,result.dataThrough,placementMeta,
           Number(windowEnded),last,Number.MAX_SAFE_INTEGER,more?at+1000:at+expRetry,version,requestId)
     ]);
   }catch(e){
-    const code=['INVALID_RESPONSE','INVALID_QUERY','ACCESS_DENIED','RATE_LIMITED','SOURCE_UNAVAILABLE'].includes(e.message)?e.message:
+    const code=['TIMEOUT','INVALID_RESPONSE','INVALID_QUERY','ACCESS_DENIED','RATE_LIMITED','SOURCE_UNAVAILABLE'].includes(e.message)?e.message:
       ['TimeoutError','AbortError'].includes(e.name)?'TIMEOUT':'SOURCE_UNAVAILABLE';
     const failures=['ACCESS_DENIED','INVALID_QUERY'].includes(code)?3:job.failures+1;
     await db.batch([db.prepare(`UPDATE experiment_runs SET request=NULL,lease=0,failures=?,error=?,due=? WHERE ${owned}`)
@@ -275,7 +344,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     if(!(await setting()))return expReply({enabled:false});
     const table=company==='default'?'workspace_records':'company_records';
     const {results}=await db.prepare(`SELECT demand,segment,
-      (SELECT MAX(day) FROM experiment_days WHERE version=experiment_runs.version AND day BETWEEN json_extract(experiment_runs.config,'$.first') AND ? AND json_extract(payload,'$.status')='ready') latest
+      (SELECT MAX(day) FROM experiment_days WHERE version=experiment_runs.version AND day BETWEEN json_extract(experiment_runs.config,'$.first') AND ? AND (json_extract(payload,'$.status')='ready' OR EXISTS(SELECT 1 FROM json_each(experiment_days.payload,'$.placements') p WHERE json_extract(p.value,'$.status')='ready'))) latest
       FROM experiment_runs JOIN ${table} r ON r.record_id=experiment_runs.demand AND r.collection='demands'
       ${company==='default'?'':'AND r.company_id=experiment_runs.company'}
       WHERE company=? AND segment=COALESCE(json_array_length(r.payload,'$.segmentHistory'),0)+1
@@ -309,10 +378,12 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   if(!current)return expReply({enabled:true,state:'unsupported'});
   const {config:spec,arms,did}=current;
   const run=await expOne(db.prepare(`SELECT * FROM experiment_runs WHERE company=? AND demand=? AND segment=? AND config=? AND ${expLive}`).bind(company,id,segment,JSON.stringify(spec)));
-  if(!run)return expReply({enabled:true,state:'loading',source:source?.label||sourceId});
+  if(!run)return expReply({enabled:true,state:'loading',source:source?.label||sourceId,placements:spec.placements||[spec.placement],placement:spec.placements?.includes(url.searchParams.get('placement'))?url.searchParams.get('placement'):spec.placement});
   const now=Date.now(),last=expMin(spec.end,run.closed&&expShift(run.closed,-1),expYesterday(now));
   const didView=url.searchParams.get('view')==='did';
-  const window=didView&&did?{start:did.start,intervention:did.intervention,end:did.end}:null;
+  const placements=spec.placements||[spec.placement],requested=url.searchParams.get('placement');
+  const placement=placements.includes(requested)?requested:spec.placement;
+  const window=didView&&did&&(!did.placements?.length||did.placements.includes(placement))?{start:did.start,intervention:did.intervention,end:did.end}:null;
   const first=window?[window.start,spec.didFirst||spec.first].sort().at(-1):spec.first;
   const until=window?expMin(last,window.end):last;
   if(request.method==='POST'){
@@ -328,18 +399,21 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   if(before&&!expDay(before))return expReply({error:'无效日期'},400);
   const end=expMin(until,before&&expShift(before,-1)),start=[first,expShift(end,-89)].sort().at(-1);
   let days=[],older=null;
-  const liveDays=`version=? AND day BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM experiment_runs WHERE version=? AND ${expLive})`;
+  const liveDays=`d.version=? AND d.day BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM experiment_runs WHERE version=? AND ${expLive})`;
+  const scopeSql=spec.placements?`SELECT d.day,p.value AS body FROM experiment_days d JOIN json_each(d.payload,'$.placements') p WHERE p.key=? AND ${liveDays}`:
+    `SELECT d.day,d.payload AS body FROM experiment_days d WHERE ${liveDays}`;
+  const scopeArgs=(from,to)=>[...(spec.placements?[placement]:[]),run.version,from,to,run.version];
+  const readDay=r=>({date:r.day,...JSON.parse(r.body)});
   if(didView){
-    // Missing observations count against coverage without materializing a row for every missing date.
     if(window){
-      const {results}=await db.prepare(`SELECT payload FROM experiment_days WHERE ${liveDays} AND json_extract(payload,'$.status')='ready' ORDER BY day DESC LIMIT 91`)
-        .bind(run.version,first,end,run.version).all();
-      days=results.slice(0,90).reverse().map(r=>JSON.parse(r.payload));
+      const {results}=await db.prepare(`WITH scoped AS (${scopeSql}) SELECT * FROM scoped WHERE json_extract(body,'$.status')='ready' ORDER BY day DESC LIMIT 91`)
+        .bind(...scopeArgs(first,end)).all();
+      days=results.slice(0,90).reverse().map(readDay);
       if(results.length>90)older=days[0].date;
     }
   }else{
-    const {results}=await db.prepare(`SELECT payload FROM experiment_days WHERE ${liveDays} ORDER BY day`).bind(run.version,start,end,run.version).all();
-    const saved=new Map(results.map(r=>{const d=JSON.parse(r.payload);return [d.date,d];}));
+    const {results}=await db.prepare(`SELECT * FROM (${scopeSql}) ORDER BY day`).bind(...scopeArgs(start,end)).all();
+    const saved=new Map(results.map(r=>{const d=readDay(r);return [d.date,d];}));
     for(let date=start;date<=end;date=expShift(date,1))days.push(saved.get(date)||{date,status:'pending'});
     if(start>first)older=start;
   }
@@ -347,15 +421,19 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   let periodGroups;
   if(!didView&&spec.first<expShift(last,-89)){
     const totals=expMetrics.map(key=>`SUM(json_extract(g.value,'$.${key}')) AS ${key}`).join(',');
-    const {results}=await db.prepare(`SELECT (json_type(d.payload,'$.groups') IS NOT NULL) split,g.key id,
+    const {results}=await db.prepare(`WITH scoped AS (${scopeSql}) SELECT (json_type(d.body,'$.groups') IS NOT NULL) split,g.key id,
       MIN(d.day) first,MAX(d.day) last,COUNT(*) n,${totals}
-      FROM experiment_days d JOIN json_each(COALESCE(json_extract(d.payload,'$.groups'),
-        json_object('control',json_extract(d.payload,'$.control'),'treatment',json_extract(d.payload,'$.treatment')))) g
-      WHERE d.version=? AND d.day BETWEEN ? AND ? AND json_extract(d.payload,'$.status')='ready'
-        AND EXISTS(SELECT 1 FROM experiment_runs WHERE version=? AND ${expLive})
-      GROUP BY split,g.key`).bind(run.version,spec.first,last,run.version).all();
+      FROM scoped d JOIN json_each(COALESCE(json_extract(d.body,'$.groups'),
+        json_object('control',json_extract(d.body,'$.control'),'treatment',json_extract(d.body,'$.treatment')))) g
+      WHERE json_extract(d.body,'$.status')='ready' GROUP BY split,g.key`).bind(...scopeArgs(spec.first,last)).all();
     periodGroups=results;
   }
-  return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement:spec.placement,arms:arms.map(({id,role,name})=>({id,role,name})),state:until<first?'pending':run.request||run.due===0?'loading':run.error?'failed':!run.success?'loading':'ready',
-    error:run.error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess:run.success,dataThrough:run.watermark,aggregation:run.aggregation,periodGroups,...(didView?{didWindow:window}:{}),days,older,canRefresh:!!manager&&until>=first});
+  const meta=spec.placements?JSON.parse(run.placement_meta||'{}')[placement]:null;
+  const localError=spec.placements&&await expOne(db.prepare(`SELECT json_extract(body,'$.refreshError') AS code FROM (${scopeSql}) WHERE json_extract(body,'$.refreshError') IS NOT NULL LIMIT 1`).bind(...scopeArgs(first,until)));
+  const error=run.error||localError?.code||null;
+  const lastSuccess=spec.placements?meta?.lastSuccess??null:run.success;
+  const state=until<first?'pending':run.request||run.due===0?'loading':error?'failed':!lastSuccess?'loading':'ready';
+  return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement,placements,arms:arms.map(({id,role,name})=>({id,role,name})),state,
+    error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess,dataThrough:spec.placements?meta?.dataThrough??null:run.watermark,
+    segmentDataThrough:run.watermark,aggregation:run.aggregation,periodGroups,...(didView?{didWindow:window}:{}),days,older,canRefresh:!!manager&&until>=first});
 }

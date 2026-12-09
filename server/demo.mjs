@@ -16,7 +16,7 @@ function demoPortfolio(asOf){
     make(1004,'信息流广告频控优化','信息流','Q','林可',1500,[['频控放宽','缩短同类广告的最小展示间隔',-0.02]],{expEnd:asOf}),
     make(1005,'相关推荐双策略分流','周边推荐卡','R','周宁',1000,[['相似商品','优先推荐相似商品',0.04],['相似品牌','按品牌相关性排序',0.06,0.5]]),
     make(1006,'搜索结果页广告重排','搜索结果页','S','许言',600,[['新版排序','增加相关性权重',0.05]],{launch:asOf}),
-    make(1007,'视频结束页素材优选','视频结束页','V','沈悦',900,[['素材优选','优先展示高质量短素材',0.03]]),
+    make(1007,'视频结束页素材优选','视频结束页','V','沈悦',900,[['素材优选','优先展示高质量短素材',0.03]],{placements:['视频结束页','视频暂停页']}),
     make(1008,'首刷广告保护','信息流首刷','N','林可',700,[['首刷保护','延后首条广告展示',-0.01]],{state:'已结束',expEnd:asOf,collected:today})
   ];
 }
@@ -30,7 +30,13 @@ function demoPortfolioPartitions(portfolio,dt,asOf){
     for(const arm of arms){
       const assigned=Math.round(traffic*arm.ratio),impressions=Math.round(assigned*(1+arm.lift/5));
       const clicks=Math.round(impressions*(0.035+arm.lift/30));
-      result.push({dt,sid:arm.sid,placement:spec.placement,assigned,impressions,clicks,deep:Math.round(clicks*0.13),spend_yuan:Math.round(spend*arm.ratio*(1+arm.lift)*100)/100});
+      const fact={dt,sid:arm.sid,placement:spec.placement,assigned,impressions,clicks,deep:Math.round(clicks*0.13),spend_yuan:Math.round(spend*arm.ratio*(1+arm.lift)*100)/100};
+      result.push(fact);
+      if(spec.placements&&dt<asOf){
+        const second={...fact,placement:spec.placements[1]};
+        for(const k of ['assigned','impressions','clicks','deep','spend_yuan'])second[k]=Math.round(second[k]*0.6);
+        result.push(second);
+      }
     }
   }
   return result;
@@ -52,7 +58,7 @@ function demoSnapshot(asOf){
     }
     experiment.push(...demoPortfolioPartitions(portfolio,dt,asOf));
   }
-  return {asOf,switchDate,portfolio,batch:'demo-'+asOf,operating,experiment,delayed:[{dt:asOf,sid:'C'}]};
+  return {asOf,switchDate,portfolio,batch:'demo-'+asOf,operating,experiment,delayed:[{dt:asOf,sid:'C'},{dt:asOf,sid:'V1',placement:'视频暂停页'}]};
 }
 export function demoApi(url,method){
   if(method!=='GET')return Response.json({error:'仅支持读取模拟数据'}, {status:405});

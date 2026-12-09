@@ -223,11 +223,12 @@ test('workspace and simulated Hive compare every arm on the same completed dates
       for(const stage of allSegments(row)){
         const snapshot=demoExternalSnapshot(row,stage);
         if(!snapshot)continue;
-        const ready=snapshot.days.filter(d=>d.status==='ready');
         const groups=scopedMetricGroups(stage);
         for(const {entries,shared} of workspaceComparisonScopes(stage,groups)){
           for(const {group,days} of entries){
-            const control=snapshot.arms.find(a=>a.role==='control'&&a.sids.join(',')===group.controlSid);
+            const data=snapshot.byPlacement?.[group.placement]||snapshot;
+            const ready=data.days.filter(d=>d.status==='ready');
+            const control=data.arms.find(a=>a.role==='control'&&a.sids.join(',')===group.controlSid);
             const treatment=snapshot.arms.find(a=>a.role==='treatment'&&a.sids.join(',')===group.sid);
             const actual=days.filter(d=>shared.has(d.date));
             const external=ready.map(d=>({values:['impressions','clicks','spend','deep'].flatMap(k=>[d.groups[control.id][k],d.groups[treatment.id][k]])}));

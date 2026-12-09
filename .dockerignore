@@ -178,3 +178,5 @@
 !scripts/mock-experiment-source.mjs
 !scripts/实验数据源.md
 !tests/experiment-sources.test.mjs
+!drizzle/0021_experiment_did.sql
+!drizzle/0022_experiment_placements.sql

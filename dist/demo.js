@@ -10,19 +10,26 @@ function demoExternalSnapshot(row,stage,canDownload=true,did=false){
   if(!demoMode||!hiveFixture||row.visibility==='private')return '';
   const places=trackPlacements(stage);
   const candidates=places.length?places:observedPlacements(stage);
-  const placement=candidates.length===1?candidates[0]:null;
+  if(!candidates.length)return '';
+  const snapshots=candidates.map(placement=>demoPlacementSnapshot(stage,placement,canDownload,did,candidates.length>1));
+  if(snapshots.some(v=>!v))return '';
+  if(snapshots.length===1)return snapshots[0];
+  const byPlacement=Object.fromEntries(snapshots.map(v=>[v.placement,{...v,placements:candidates}]));
+  return {...byPlacement[candidates[0]],byPlacement};
+}
+function demoPlacementSnapshot(stage,placement,canDownload,did,multi){
   const configured=knownArms(stage);
   if(!placement||!['control','treatment'].every(role=>configured.some(a=>a.role===role)))return '';
   const arms=configured.map((a,i)=>({id:'arm-'+(i+1),name:a.name,role:a.role,sids:partitionSidMembers(a.sid)}));
   const ids=arms.flatMap(a=>a.sids);
   if(arms.some(a=>!a.sids.length)||new Set(ids).size!==ids.length)return '';
   const facts=hiveFixture.experiment.filter(f=>f.placement===placement&&ids.includes(f.sid));
-  if(!facts.length)return '';
-  const w=did&&stage.didWindows?.find(v=>validDidWindow(v)&&didSeriesMatches(v,didSeries(stage)));
+  if(!facts.length&&!multi)return '';
+  const w=did&&stage.didWindows?.find(v=>validDidWindow(v)&&didSeriesMatches(v,didSeries(stage))&&(!v.placements?.length||v.placements.includes(placement)));
   const calendar=experimentCalendar(stage),start=w?[w.start,calendar.first].filter(Boolean).sort().at(-1):[hiveFixture.experiment[0].dt,calendar.first,calendar.launch&&revDay(calendar.launch,1),stage.expStart].filter(Boolean).sort().at(-1);
   const end=[hiveFixture.asOf,calendar.last,stage.expEnd].filter(Boolean).sort()[0];
   const values=new Map(facts.map(f=>[JSON.stringify([f.dt,f.sid]),f]));
-  const delayed=new Set(hiveFixture.delayed.filter(f=>ids.includes(f.sid)).map(f=>f.dt));
+  const delayed=new Set(hiveFixture.delayed.filter(f=>ids.includes(f.sid)&&(!f.placement||f.placement===placement)).map(f=>f.dt));
   const days=[];
   for(let date=start;date<=end;date=revDay(date,1)){
     if(delayed.has(date)){days.push({date,status:'pending'});continue;}
@@ -90,15 +97,16 @@ async function loadHiveDemo(){
     const arms=[{role:'control',sid:spec.control,name:'线上对照',strategy:'沿用线上策略'},
       ...spec.arms.map(({name,sid,strategy})=>({role:'treatment',name,sid,strategy}))];
     const share=100/(1+spec.arms.reduce((sum,arm)=>sum+arm.ratio,0));
-    const metricGroups=spec.arms.map(arm=>({name:arm.name,sid:arm.sid,controlSid:spec.control,controlStrategy:arms[0].strategy,change:arm.strategy,
-      placement:spec.placement,share:share*arm.ratio,controlShare:share,custom:false,screenshot:'',note:'',
-      days:groupDaysFromHive(spec.placement,arm.sid,spec.control,spec.launch,spec.expEnd)}));
+    const places=spec.placements||[spec.placement];
+    const metricGroups=places.flatMap(placement=>spec.arms.map(arm=>({name:arm.name,sid:arm.sid,controlSid:spec.control,controlStrategy:arms[0].strategy,change:arm.strategy,
+      placement,share:share*arm.ratio,controlShare:share,custom:false,screenshot:'',note:'',
+      days:groupDaysFromHive(placement,arm.sid,spec.control,spec.launch,spec.expEnd)})));
     const created=spec.launch+'T08:00:00+08:00';
     const logs=[{at:created,text:'上线模拟实验'}];
     if(spec.state==='已结束')logs.push({at:updatedAt,text:'状态由「实验中」调整为「已结束」'});
     return {id:spec.id,title:spec.title,owner:spec.owner,rank:spec.id-1000,priority:spec.id===1002?'P0 紧急':'P1 高',cat:'流量策略',
       state:spec.state,created,updated:updatedAt,archived:false,desc:spec.arms.map(a=>a.strategy).join('；'),metric:'消耗',primaryMetric:'消耗',unit:'元',
-      sidDaily:sidDaily(spec.placement,arms,spec.launch,spec.expEnd),experimentId:spec.experimentId,sid:spec.arms[0].sid,experimentArms:arms,launchDate:spec.launch,expStart:spec.launch,expEnd:spec.expEnd||'',
+      ...(spec.placements?{placements:places}:{}),sidDaily:places.flatMap(placement=>sidDaily(placement,arms,spec.launch,spec.expEnd)),experimentId:spec.experimentId,sid:spec.arms[0].sid,experimentArms:arms,launchDate:spec.launch,expStart:spec.launch,expEnd:spec.expEnd||'',
       collected:spec.collected||'',dailyMeasurements:[],metricGroups,logs,source:'模拟 Hive · ads_sid_day'};
   });
   const today=revDay(hive.asOf,1);

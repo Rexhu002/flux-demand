@@ -7,6 +7,18 @@ export function mockExperimentResult(q,through=new Date(Date.now()+8*3600000-day
   if(q.schemaVersion!==1||q.timezone!=='Asia/Shanghai'||!q.requestId||!q.configVersion||!q.placement||
     !dateOk(q.startDate)||!dateOk(q.endDate)||q.startDate>q.endDate||Date.parse(q.endDate)-Date.parse(q.startDate)>30*dayMs||
     ![q.controlSids,q.treatmentSids].every(a=>Array.isArray(a)&&a.length&&a.every(v=>typeof v==='string'&&v)))throw Error('INVALID_QUERY');
+  if(q.placements!==undefined){
+    const {placements,...legacy}=q;
+    if(!Array.isArray(placements)||!placements.length||!placements.includes(q.placement)||new Set(placements).size!==placements.length||
+      placements.some(p=>typeof p!=='string'||!p.trim()||p!==p.trim()||p.length>120))throw Error('INVALID_QUERY');
+    if(placements.length>1){
+      const pages=placements.map(placement=>mockExperimentResult({...legacy,placement},through,mode));
+      return {...pages[0],placementMeta:Object.fromEntries(placements.map(p=>[p,{dataThrough:through}])),
+        days:pages[0].days.map(({date,status},i)=>({date,status,placements:Object.fromEntries(placements.map((p,j)=>{
+          const {date:day,...entry}=pages[j].days[i];return [p,entry];
+        }))}))};
+    }
+  }
   const days=[];
   for(let t=Date.parse(q.startDate);t<=Date.parse(q.endDate);t+=dayMs){
     const date=new Date(t).toISOString().slice(0,10);

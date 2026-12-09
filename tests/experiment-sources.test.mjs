@@ -58,7 +58,7 @@ test('late requests, A → B → A, sealed segments and stale refresh',async t=>
   await h.save(demand);
   const c=(await h.json(detail)).configVersion;assert.notEqual(c,a);
   await h.tick(simulated('2020-11-21',(q,init)=>{
-    assert.deepEqual(Object.keys(q).sort(),['schemaVersion','requestId','configVersion','placement','timezone','startDate','endDate','controlSids','treatmentSids','arms'].sort());
+    assert.deepEqual(Object.keys(q).sort(),['schemaVersion','requestId','configVersion','placement','placements','timezone','startDate','endDate','controlSids','treatmentSids','arms'].sort());
     assert.deepEqual(q.controlSids,['c1','c2']);assert.deepEqual(q.treatmentSids,['t1','t2']);assert.equal(q.configVersion,c);assert.equal(init.redirect,'error');
   }));
   release.resolve();await old;
@@ -110,7 +110,7 @@ test('matching demand ids in two companies, assigned member scope and read-only 
   for(const [path,body] of [[settings,null],[detail,{configVersion:a.configVersion}],[detail+'&company='+other,null],[detail+'&company='+other,{configVersion:b.configVersion}]]){
     assert.equal((await h.api(path,body,member)).status,403);
   }
-  await h.save({...demand,placements:['feed','search']});assert.equal((await h.json(detail)).state,'unsupported');
+  await h.save({...demand,placements:[]});assert.equal((await h.json(detail)).state,'unsupported');
   assert.equal((await h.api(detail,null,member)).status,403);
   await h.tick(()=>assert.fail('unsupported experiment queried'));
 });
@@ -449,4 +449,109 @@ test('dates alone enable external DID for a segment without a reporting ID or me
   const result=await h.json(detail+'&view=did');
   assert.equal(result.days[0].date,window.start);
   assert.equal(result.days.at(-1).date,window.end);
+});
+
+test('multi-placement pages validate exact keys and the conservative watermark before any caching',()=>{
+  const q={schemaVersion:1,requestId:'req',configVersion:'version',timezone:'Asia/Shanghai',placement:'feed',placements:['feed','search'],
+    startDate:'2020-11-20',endDate:'2020-11-20',controlSids:['a'],treatmentSids:['b'],
+    arms:[{id:'a',role:'control',sids:['a']},{id:'b',role:'treatment',sids:['b']}]};
+  const valid=mockExperimentResult(q,q.endDate,'groups');
+  assert.equal(validateExperimentResponse(valid,q).days[0].placements.feed.groups.a.deep,0);
+  for(const mutate of [
+    r=>delete r.days[0].placements.search,r=>r.days[0].placements.extra={status:'pending'},
+    r=>{r.days[0].placements.other=r.days[0].placements.feed;delete r.days[0].placements.feed;},
+    r=>delete r.days[0].placements,r=>r.days[0].treatment={},
+    r=>delete r.days[0].placements.feed.groups.a,r=>r.days[0].placements.feed.groups.extra={},
+    r=>r.days[0].placements.feed.status='no_data',r=>r.days[0].placements.feed.status='pending',
+    r=>r.days[0].placements.search={status:'no_data'},
+    r=>{r.days[0].status='pending';r.days[0].placements.search={status:'pending'};},
+    r=>r.placementMeta.search.dataThrough=null,r=>r.placementMeta.search.error='private internal error'
+  ]){
+    const r=structuredClone(valid);mutate(r);assert.throws(()=>validateExperimentResponse(r,q),/INVALID_RESPONSE/);
+  }
+  const d=valid.days[0];d.placements.search={status:'no_data'};d.status='no_data';
+  assert.equal(validateExperimentResponse(valid,q).days[0].placements.feed.status,'ready');
+  valid.dataThrough=null;valid.placementMeta.search.dataThrough=null;d.placements.search.status='pending';d.status='pending';
+  assert.equal(validateExperimentResponse(valid,q).days[0].placements.search.status,'pending');
+  for(const invalid of [[],['feed','feed'],['search'],['','feed'],['feed',42]])assert.throws(()=>validateExperimentResponse(valid,{...q,placements:invalid}),/INVALID_RESPONSE/);
+});
+
+test('multi-placement jobs isolate pending, partial failures and stale replies while single-place caches stay compatible',async t=>{
+  const h=fixture(t),row={...multiRow,placements:['search','feed']},end='2020-11-22',path=p=>detail+'&placement='+p;
+  await h.enable();await h.save(row);
+  const fetchPage=change=>async(url,init)=>{
+    const q=JSON.parse(init.body);assert.deepEqual(q.placements,['feed','search']);assert.equal(q.placement,'feed');
+    const result=mockExperimentResult(q,end,'groups');change?.(result);return Response.json(result);
+  };
+  await h.tick(fetchPage(r=>{
+    r.placementMeta.search.dataThrough=r.dataThrough='2020-11-21';r.days.at(-1).placements.search={status:'pending'};r.days.at(-1).status='pending';
+  }));
+  const feed=await h.json(path('feed')),search=await h.json(path('search'));
+  assert.equal(feed.state,'ready');assert.equal(feed.days.at(-1).status,'ready');assert.equal(feed.dataThrough,end);
+  assert.deepEqual(feed.placements,['feed','search']);assert.equal(search.days.at(-1).status,'pending');assert.equal(search.dataThrough,'2020-11-21');
+  assert.equal((await h.json('/api/experiment-data?view=availability')).runs[0].latest,end);
+  await h.save({...row,placements:['feed','search']});assert.equal((await h.json(detail)).configVersion,feed.configVersion);
+  await h.tick(fetchPage(),Date.now()+31*60000);assert.equal((await h.json(path('search'))).days.at(-1).status,'ready');
+  const saved=(await h.json(path('search'))).days;
+  async function requeue(){
+    await h.db.batch([h.db.prepare('UPDATE experiment_runs SET last_attempt=0,due=0')]);
+    await h.json(detail,{configVersion:feed.configVersion});
+  }
+  await requeue();await h.tick(fetchPage(r=>{
+    r.placementMeta.search={error:'TIMEOUT',dataThrough:null};r.dataThrough=null;
+    for(const day of r.days){day.status='pending';day.placements.search={status:'pending'};day.placements.feed.groups['arm-1'].spend=123;}
+  }));
+  const failed=await h.json(path('search')),good=await h.json(path('feed'));
+  assert.equal(failed.state,'failed');assert.equal(failed.error,'TIMEOUT');assert.equal(failed.dataThrough,end);
+  assert.deepEqual(failed.days.map(({refreshError,...d})=>d),saved);assert.ok(failed.lastSuccess);
+  assert.equal(good.error,null);assert.equal(good.days[0].groups['arm-1'].spend,123);
+  h.restart();await h.tick(fetchPage(),Date.now()+31*60000);assert.equal((await h.json(path('search'))).error,null);
+  await requeue();await h.tick(fetchPage(r=>delete r.days.at(-1).placements.feed));
+  assert.equal((await h.json(detail)).error,'INVALID_RESPONSE');assert.deepEqual((await h.json(path('search'))).days,saved);
+  await requeue();
+  const hold=Promise.withResolvers(),started=Promise.withResolvers();
+  const old=h.tick(async(...args)=>{started.resolve();await hold.promise;return fetchPage()(...args);});
+  await started.promise;await h.save({...row,placements:['search','feed','third']});
+  const next=await h.json(detail);assert.notEqual(next.configVersion,feed.configVersion);
+  hold.resolve();await old;assert.equal((await h.json(detail)).days[0].status,'pending');
+  await h.save({...row,placements:['feed']});
+  await h.tick(async(url,init)=>{const q=JSON.parse(init.body);delete q.placements;return Response.json(mockExperimentResult(q,end,'merged'));});
+  assert.ok((await h.json(detail)).days[0].control);
+});
+
+test('multi-placement long reports and DID page only the chosen placement',async t=>{
+  const h=fixture(t),row={...demand,sidStart:'2020-07-01',launchDate:'2020-07-10',expStart:'2020-07-10',placements:['one','two'],
+    didWindows:[{experimentId:'',metric:'消耗',unit:'元',start:'2020-07-03',intervention:'2020-07-10',end:'2020-11-21'}]};
+  await h.enable();await h.save(row);
+  for(let i=0;i<6;i++)await h.tick(simulated('2020-11-22'),Date.now()+i*2000);
+  const a=await h.json(detail+'&placement=one'),b=await h.json(detail+'&placement=two');
+  assert.ok(a.periodGroups.length);assert.notDeepEqual(a.periodGroups,b.periodGroups);
+  for(const page of [a,b]){
+    const earlier=await h.json(detail+'&placement='+page.placement+'&before='+page.older);
+    const all=[...earlier.days,...page.days].filter(d=>d.status==='ready');
+    assert.ok(Math.abs(page.periodGroups.find(g=>g.id==='control').spend-all.reduce((sum,d)=>sum+d.control.spend,0))<1e-8);
+  }
+  const did=await h.json(detail+'&view=did&placement=two');assert.equal(did.days.length,90);assert.ok(did.older);
+  assert.equal((await h.json(detail+'&view=did&placement=two&before='+did.older)).days[0].date,'2020-07-03');
+});
+
+test('upgrade discovers existing multi-placement segments without resaving or resetting a single-placement cache',async t=>{
+  const h=fixture(t);
+  await h.enable();await h.save(demand);await h.tick(simulated(demand.expEnd));
+  const single=await h.json(detail);
+  await h.save({...demand,id:2,placements:['feed','search']});
+  // Reconstruct the deployed schema and scheduler state before migration 0022.
+  await h.db.batch([
+    h.db.prepare("DELETE FROM experiment_runs WHERE demand='2'"),
+    h.db.prepare('DELETE FROM experiment_seed'),
+    h.db.prepare('ALTER TABLE experiment_runs DROP COLUMN placement_meta'),
+    h.db.prepare("DELETE FROM schema_migrations WHERE name='0022_experiment_placements.sql'")
+  ]);
+  h.restart();
+  const calls=[];await h.tick(simulated(demand.expEnd,q=>calls.push(q.placements)));
+  assert.deepEqual(calls,[['feed','search']]);
+  const upgraded=await h.json(detail.replace('id=1','id=2')+'&placement=search');
+  assert.equal(upgraded.days.at(-1).status,'ready');
+  const existing=await h.json(detail);assert.equal(existing.configVersion,single.configVersion);
+  assert.deepEqual(existing.days,single.days);
 });
