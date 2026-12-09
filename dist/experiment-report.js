@@ -10,7 +10,7 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
       preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};
     did='data-did="'+esc(JSON.stringify(context))+'" ';
   }
-  return '<div class="external-report-source" hidden><span>报告数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
+  return '<div class="external-report-source" hidden><span>数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div><span class="report-placement-slot" hidden></span></div>'+
     '<external-experiment data-experiment-row="'+esc(id)+'" data-company="'+esc(company)+'" data-segment="'+esc(segment)+'" '+did+(preview?'data-preview="'+esc(JSON.stringify(preview))+'"':'')+' hidden></external-experiment>';
 }
 function externalAvailabilityLabel(row){
@@ -190,6 +190,7 @@ class ExternalExperiment extends HTMLElement{
     this.scope=JSON.stringify([this.company,this.dataset.experimentRow,this.dataset.segment]);
     if(lastReportView?.scope===this.scope){this.placement=lastReportView.placement;this.metric=lastReportView.metric;this.reference=lastReportView.reference;this.didPair=lastReportView.didPair;}
     this.selector=this.previousElementSibling;
+    this.placementSlot=this.selector.querySelector('.report-placement-slot');
     this.selector.onclick=e=>{
       const source=e.target.closest('[data-report-source]')?.dataset.reportSource;
       if(source){lastReportSource={scope:this.scope,source};this.syncSource();}
@@ -210,6 +211,7 @@ class ExternalExperiment extends HTMLElement{
     this.selector.hidden=!available;
     this.hidden=!available||source!=='external';
     this.nextElementSibling.hidden=!this.hidden;
+    this.placementSlot.hidden=this.hidden||!(this.data?.placements?.length>1);
     for(const button of this.selector.querySelectorAll('button')){
       const selected=button.dataset.reportSource===source;
       button.setAttribute('aria-pressed',String(selected));button.classList.toggle('active',selected);
@@ -272,9 +274,16 @@ class ExternalExperiment extends HTMLElement{
       this.timer=setTimeout(()=>this.refresh(),30000);
     }
   }
-  bindPlacementPicker(){
-    const picker=this.querySelector('[data-external-control="placement"]');
+  bindPlacementPicker(markup){
+    if(!this.placementSlot)return;
+    this.placementSlot.hidden=this.hidden||!markup;
+    if(this.pickerMarkup===markup)return;
+    const hadFocus=this.placementSlot.contains(document.activeElement);
+    this.pickerMarkup=markup;
+    this.placementSlot.innerHTML=markup;
+    const picker=this.placementSlot.querySelector('[data-external-control="placement"]');
     if(!picker)return;
+    if(hadFocus)picker.focus({preventScroll:true});
     picker.onchange=()=>{
       this.placement=picker.value;this.pages=[];this.didPair=null;this.reference=null;
       lastReportView={scope:this.scope,placement:this.placement,metric:this.metric};
@@ -289,6 +298,7 @@ class ExternalExperiment extends HTMLElement{
     const d=this.data,days=d.days||[],metric=this.metric;
     const placePicker=d.placements?.length>1?'<label class="external-placement">流量版位 <select data-external-control="placement">'+
       d.placements.map(name=>'<option value="'+esc(name)+'" '+(name===d.placement?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>':'';
+    this.bindPlacementPicker(placePicker);
     const state={unsupported:'请至少选择一个版位，配置观察日期、至少一个对照组和一个实验组，各组 SID 须有效且互不重复。',pending:'待产出',loading:'取数中',failed:d.lastSuccess?'刷新失败':'查询失败',ready:d.placements?.length>1&&days.at(-1)?.status==='pending'?'最近日期待产出':''}[d.state];
     const errors={ACCESS_DENIED:'数据源拒绝授权',RATE_LIMITED:'数据源限流',TIMEOUT:'数据源超时',INVALID_QUERY:'数据源不接受当前查询',INVALID_RESPONSE:'数据格式未通过校验',SOURCE_UNAVAILABLE:'数据源暂不可用'};
     const stamp=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
@@ -299,10 +309,9 @@ class ExternalExperiment extends HTMLElement{
       const status=[notice,state,errors[d.error],d.paused&&'自动重试已暂停'].filter(Boolean).join(' · ');
       const metadata='<p class="exp-note">'+esc(meta.join(' · '))+'</p>';
       const focused=this.contains(document.activeElement)?document.activeElement.dataset.externalControl:null;
-      this.innerHTML=placePicker+'<div class="exp-actions">'+(d.canRefresh?'<button type="button" class="outline" data-external-control="refresh">刷新数据</button>':'')+
-        ((d.canDownload??d.canRefresh)&&output.estimate?'<button type="button" class="outline" data-external-download>下载 DID 报告</button>':'')+'</div>'+metadata+
+      this.innerHTML='<div class="report-meta-bar">'+metadata+'<div class="exp-actions">'+(d.canRefresh?'<button type="button" class="outline" data-external-control="refresh">刷新数据</button>':'')+
+        ((d.canDownload??d.canRefresh)&&output.estimate?'<button type="button" class="outline" data-external-download>下载 DID 报告</button>':'')+'</div></div>'+
         '<p role="status">'+esc(status)+'</p>'+output.html;
-      this.bindPlacementPicker();
       const select=this.querySelector('[data-external-control="did-pair"]');
       if(select)select.onchange=()=>{this.didPair=select.value;lastReportView={scope:this.scope,placement:this.placement,didPair:this.didPair,metric:this.metric,reference:this.reference};this.draw(this.lastNotice);};
       const refresh=this.querySelector('[data-external-control="refresh"]'),download=this.querySelector('[data-external-download]');
@@ -336,14 +345,12 @@ class ExternalExperiment extends HTMLElement{
     const focus=this.contains(document.activeElement)?document.activeElement.dataset.externalControl:null;
     const scroll=this.querySelector('.external-days');
     const scrollLeft=scroll?.scrollLeft||0,scrollTop=scroll?.scrollTop||0;
-    this.innerHTML=placePicker+'<div class="exp-caption"><h3>普通实验分析</h3><div class="exp-actions">'+
+    this.innerHTML='<div class="report-meta-bar">'+(meta.length?'<p class="exp-note">'+esc(meta.join(' · '))+'</p>':'')+'<div class="exp-actions">'+
       (d.canRefresh?'<button type="button" class="outline" data-refresh data-external-control="refresh">刷新数据</button>':'')+
       ((d.canDownload??d.canRefresh)&&(latest||d.periodGroups?.length)?'<button type="button" class="outline" data-external-download data-external-control="download">下载本页报告</button>':'')+'</div></div>'+
-      (meta.length?'<p class="exp-note">'+esc(meta.join(' · '))+'</p>':'')+
       '<p role="status">'+esc([notice,state,errors[d.error],d.paused&&'自动重试已暂停',d.error&&d.lastAttempt&&stamp(d.lastAttempt)].filter(Boolean).join(' · '))+'</p>'+
       coverageNote+reference+report+daily+
       (d.older?'<button type="button" class="outline" data-older data-external-control="older">更早日期</button>':'')+(this.pages.length?'<button type="button" class="outline" data-newer data-external-control="newer">较近日期</button>':'');
-    this.bindPlacementPicker();
     const nextScroll=this.querySelector('.external-days');
     if(nextScroll){nextScroll.scrollLeft=scrollLeft;nextScroll.scrollTop=scrollTop;}
     if(focus)this.querySelector('[data-external-control="'+focus+'"]')?.focus({preventScroll:true});

@@ -6,8 +6,8 @@ const experimentMethods={ordinary:'普通实验分析',did:'DID 分析'};
 
 function experimentMethodControls(method=experimentAnalysisMethod,member=false){
   const attr=member?'data-member-method':'data-analysis-method';
-  return '<div class="exp-caption"><div class="seg" role="group" aria-label="分析方法">'+Object.entries(experimentMethods).map(([key,label])=>
-    '<button type="button" '+attr+'="'+key+'" aria-pressed="'+(key===method)+'" class="'+(key===method?'active':'')+'">'+label+'</button>').join('')+'</div></div>';
+  return '<header class="experiment-report-heading"><h3>实验报告</h3><div class="seg" role="group" aria-label="分析方法">'+Object.entries(experimentMethods).map(([key,label])=>
+    '<button type="button" '+attr+'="'+key+'" aria-pressed="'+(key===method)+'" class="'+(key===method?'active':'')+'">'+label+'</button>').join('')+'</div></header>';
 }
 function workspaceDownload(row,stage,groups){
   const did=experimentAnalysisMethod==='did';
@@ -375,9 +375,8 @@ function experimentDetail(active) {
   const external=typeof demoMode!=='undefined'&&!demoMode&&active.visibility!=='private'?
     externalReportControls(active.id,stage.number,companyId,null,stage,!stage.closed&&!active.archived):typeof demoMode!=='undefined'&&demoMode?demoExternalReportControls(active,stage,companyId):'';
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    segmentControls(active,stage)+
-    (stage.closed?'':'<div class="exp-actions"><button class="outline" data-recovery-action data-experiment-settings="'+row.id+'">记录回收决策</button></div>')+
-    experimentSetupDisclosure(stage,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+
+    '<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,stage)+
+    experimentSetupDisclosure(stage,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
     experimentMethodControls()+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+

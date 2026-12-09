@@ -1,7 +1,7 @@
 {
-  "dataMigration": "0022_experiment_placements.sql 为分段增加版位刷新元信息，已启用公司的多版位需求自动进入重扫队列。",
-  "dataModel": "experiment_days.payload 可存按版位划分的状态和指标；保留单版位缓存版本。",
-  "contracts": "v1 请求增加 placements。多版位响应使用 days[].placements，可通过 placementMeta 报告版位水位或部分失败。单版位继续兼容原适配器。",
+  "dataMigration": "无新迁移。",
+  "dataModel": "实验数据与分段归属沿用现有模型。",
+  "contracts": "调整实验分段、报告、分析方法与数据范围的界面层级，适配器继续使用 v1 协议。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

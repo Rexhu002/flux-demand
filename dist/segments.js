@@ -407,14 +407,25 @@ function segmentOptions(row,selected){
   }).join('');
 }
 function segmentSelect(row,stage,origin){
-  return '<label>流量组　<select aria-label="查看分析分段及自定义对照" data-origin="'+origin+'" data-active-run="'+stage.number+'" data-segment-row="'+row.id+'">'+segmentOptions(row,stage.number)+'</select></label>';
+  return '<label>'+(origin==='experiment'?'实验分段':'流量组')+'　<select aria-label="查看分析分段及自定义对照" data-origin="'+origin+'" data-active-run="'+stage.number+'" data-segment-row="'+row.id+'">'+segmentOptions(row,stage.number)+'</select></label>';
 }
 function segmentControls(row,stage){
-  return '<div class="sid-toolbar">'+segmentSelect(row,stage,'experiment')+manualTrackingButton(row,stage)+
-    (typeof demoMode!=='undefined'&&!demoMode?experimentPlatformButton(row.id,stage.number,companyId):'')+
-    (stage.closed?'<small>只读快照 · '+esc(stage.closed)+' 切换</small>':'')+
-    '<button class="outline" data-export-segments="'+row.id+'">导出分段记录</button></div>';
+  const recovery=!stage.closed&&!row.archived?'<button type="button" class="outline" data-recovery-action data-experiment-settings="'+row.id+'">记录回收决策</button>':'';
+  return '<div class="sid-toolbar report-segment-bar">'+segmentSelect(row,stage,'experiment')+
+    (stage.closed?'<small>只读快照 · '+esc(stage.closed)+' 切换</small>':'')+(typeof demoMode!=='undefined'&&!demoMode?experimentPlatformButton(row.id,stage.number,companyId):'')+
+    '<details class="segment-actions"><summary>分段操作</summary><div>'+manualTrackingButton(row,stage)+recovery+
+    '<button type="button" class="outline" data-export-segments="'+row.id+'">导出分段记录</button></div></details></div>';
 }
+// Close the segment menu after an action or when focus returns to the report.
+document.addEventListener('click',event=>{
+  const menu=document.querySelector('.segment-actions[open]');
+  if(menu&&(!menu.contains(event.target)||event.target.closest('button')))menu.open=false;
+});
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  const menu=event.target.closest?.('.segment-actions[open]');
+  if(menu){menu.open=false;menu.querySelector('summary').focus();}
+});
 function demandSegmentControls(row,showArms=true){
   const current=activeSegment(row);
   return '<div class="sid-toolbar">'+segmentSelect(row,current,'demand')+
