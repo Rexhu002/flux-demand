@@ -408,3 +408,35 @@ test('segment totals and availability stay independent of the visible page',asyn
   await h.json(settings,{source:null});
   assert.deepEqual(await h.json(path),{enabled:false});
 });
+
+test('DID backfills the saved baseline with the current SIDs while ordinary results stay scoped and cached',async t=>{
+  const h=fixture(t);
+  const row={...demand,experimentId:'did-example',primaryMetric:'消耗',unit:'元',sidStart:'2020-11-01',launchDate:'2020-11-19'};
+  await h.save(row);await h.enable();await h.tick(simulated(row.expEnd));
+  const before=await h.json(detail);
+  const window={experimentId:row.experimentId,metric:'消耗',unit:'元',start:'2020-11-10',intervention:'2020-11-19',end:'2020-11-21'};
+  await h.save({...row,didWindows:[window]});
+  const cached=await h.json(detail);
+  assert.equal(cached.configVersion,before.configVersion);
+  assert.deepEqual(cached.days,before.days);
+  const requests=[];
+  await h.tick(simulated(row.expEnd,q=>requests.push(q)));
+  assert.equal(requests[0].startDate,window.start);
+  const did=await h.json(detail+'&view=did');
+  assert.equal(did.days[0].date,window.start);
+  assert.equal(did.days.at(-1).date,window.end);
+  assert.equal(did.days[0].status,'ready');
+  assert.deepEqual((await h.json(detail)).days,before.days);
+  const reader={issuer:'sites',subject:'unassigned'};
+  assert.equal((await h.api(detail+'&view=did',null,reader)).status,403);
+  const long={...row,sidStart:'2020-01-01',didWindows:[{...window,start:'2019-12-01'}]};
+  await h.save(long);
+  for(let i=0;i<12;i++)await h.tick(simulated(row.expEnd),Date.now()+2000*i);
+  let page=await h.json(detail+'&view=did'),pages=1,earliest=page.days[0].date;
+  while(page.older){
+    const cursor=page.older;
+    page=await h.json(detail+'&view=did&before='+cursor);
+    assert.ok(page.days.at(-1).date<cursor);earliest=page.days[0].date;pages++;
+  }
+  assert.ok(pages>1);assert.equal(earliest,'2020-01-02');
+});

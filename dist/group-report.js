@@ -482,14 +482,14 @@ function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完
       headers+'</thead><tbody>'+body+'</tbody></table></div><small>'+esc(notes)+'</small>'+dates+'</div>';
   }).join('');
 }
-function workspaceComparisonScopes(stage,groups){
+function workspaceComparisonScopes(stage,groups,readDays=groupDays){
   const arms=knownArms(stage);
   // Partition by placement and metric definition before intersecting calendar days.
   const scopes=new Map();
   for(const group of groups){
     const key=JSON.stringify([group.mergedPlacements||group.placement||'',!!group.custom]);
     if(!scopes.has(key))scopes.set(key,[]);
-    scopes.get(key).push({group,days:groupDays(stage,group)});
+    scopes.get(key).push({group,days:readDays(stage,group)});
   }
   return [...scopes.values()].map(entries=>{
     const dates=entries.map(({days})=>new Set(days.map(d=>d.date)));

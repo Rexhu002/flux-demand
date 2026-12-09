@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+test('external DID isolates split and merged comparisons and excludes intervention and missing ratios',()=>{
+  const elements=new Map();
+  const context={document:{addEventListener(){}},window:{},HTMLElement:class{},
+    customElements:{define:(k,v)=>elements.set(k,v)},esc:String,
+    revDay:(date,offset)=>new Date(Date.parse(date)+offset*86400000).toISOString().slice(0,10)};
+  for(const file of ['did','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),context);
+  const Report=elements.get('external-experiment'),el=new Report();
+  el.querySelector=()=>null;el.contains=()=>false;
+  const date=n=>'2026-11-'+n;
+  const w={start:date(20),intervention:date(23),end:date(26)};
+  el.did={id:1,experimentId:'test',primaryMetric:'点击率',unit:'%',window:{...w,placements:[]},first:w.start,last:w.end,excluded:[date(20)]};
+  const value=clicks=>({impressions:100,clicks,deep:1,spend:1});
+  const groups=(c,t)=>({a:value(c),b:value(t)});
+  el.data={source:'外部测试源',placement:'feed',didWindow:w,arms:[{id:'a',role:'control',name:'基线'},{id:'b',role:'treatment',name:'策略'}],
+    days:[{date:date(20),status:'ready',groups:groups(1,99)},{date:date(21),status:'ready',groups:groups(10,15)},
+      {date:date(22),status:'pending'},{date:date(23),status:'ready',groups:groups(0,99)},
+      {date:date(24),status:'ready',groups:groups(12,22)},{date:date(25),status:'ready',groups:{a:{...value(0),impressions:0},b:value(20)}},
+      {date:date(26),status:'ready',control:value(5),treatment:value(7)}]};
+  el.draw();
+  assert.match(el.innerHTML,/DID 估计值　\+5 个百分点/);
+  assert.match(el.innerHTML,/干预前纳入 2026-11-21；干预后纳入 2026-11-24。/);
+  assert.doesNotMatch(el.innerHTML,/data-did-setup/);
+  el.didPair=JSON.stringify([false,'control','treatment']);el.draw();
+  assert.match(el.innerHTML,/缺少干预前两组同日观测/);
+  assert.match(el.innerHTML,/干预前纳入 无；干预后纳入 2026-11-26/);
+});

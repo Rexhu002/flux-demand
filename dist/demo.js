@@ -2,11 +2,11 @@
 
 const demoMode=new URLSearchParams(window.location?.search||'').get('demo')==='hive';
 let hiveFixture=null;
-function demoExternalReportControls(row,stage,company,canDownload=true){
-  const data=demoExternalSnapshot(row,stage,canDownload);
-  return data?externalReportControls(row.id,stage.number,company,data):'';
+function demoExternalReportControls(row,stage,company,canDownload=true,method=experimentAnalysisMethod){
+  const data=demoExternalSnapshot(row,stage,canDownload,method==='did');
+  return data?externalReportControls(row.id,stage.number,company,data,stage,canDownload&&!row.archived&&!stage.closed,method):'';
 }
-function demoExternalSnapshot(row,stage,canDownload=true){
+function demoExternalSnapshot(row,stage,canDownload=true,did=false){
   if(!demoMode||!hiveFixture||row.visibility==='private')return '';
   const places=trackPlacements(stage);
   const candidates=places.length?places:observedPlacements(stage);
@@ -18,7 +18,8 @@ function demoExternalSnapshot(row,stage,canDownload=true){
   if(arms.some(a=>!a.sids.length)||new Set(ids).size!==ids.length)return '';
   const facts=hiveFixture.experiment.filter(f=>f.placement===placement&&ids.includes(f.sid));
   if(!facts.length)return '';
-  const calendar=experimentCalendar(stage),start=[hiveFixture.experiment[0].dt,calendar.first,calendar.launch&&revDay(calendar.launch,1),stage.expStart].filter(Boolean).sort().at(-1);
+  const w=did&&stage.didWindows?.find(v=>validDidWindow(v)&&didSeriesMatches(v,didSeries(stage)));
+  const calendar=experimentCalendar(stage),start=w?[w.start,calendar.first].filter(Boolean).sort().at(-1):[hiveFixture.experiment[0].dt,calendar.first,calendar.launch&&revDay(calendar.launch,1),stage.expStart].filter(Boolean).sort().at(-1);
   const end=[hiveFixture.asOf,calendar.last,stage.expEnd].filter(Boolean).sort()[0];
   const values=new Map(facts.map(f=>[JSON.stringify([f.dt,f.sid]),f]));
   const delayed=new Set(hiveFixture.delayed.filter(f=>ids.includes(f.sid)).map(f=>f.dt));
@@ -35,7 +36,7 @@ function demoExternalSnapshot(row,stage,canDownload=true){
   }
   const firstPending=days.find(day=>day.status==='pending');
   return {enabled:true,source:'模拟外部数据源 · Hive 示例',placement,arms,days,aggregation:'source_group_sum',
-    state:days.some(day=>day.status==='ready')?'ready':'pending',dataThrough:firstPending?revDay(firstPending.date,-1):hiveFixture.asOf,canRefresh:false,canDownload};
+    didWindow:w?{start:w.start,intervention:w.intervention,end:w.end}:null,state:days.some(day=>day.status==='ready')?'ready':'pending',dataThrough:firstPending?revDay(firstPending.date,-1):hiveFixture.asOf,canRefresh:false,canDownload};
 }
 function hiveGroupReader(facts,updatedAt){
   const partitions=new Map();
@@ -78,7 +79,9 @@ async function loadHiveDemo(){
     const metricGroups=arms.slice(1).map(arm=>({name:arm.name,sid:arm.sid,controlSid:'A',controlStrategy:arms[0].strategy,change:arm.strategy,
       placement:'周边推荐卡',share:arm.sid==='C'?20:40,controlShare:40,screenshot:'',custom:false,note:'',
       days:groupDaysFromHive('周边推荐卡',arm.sid,'A',start,old?hive.switchDate:'')}));
-    return {sidDaily:sidDaily('周边推荐卡',arms,start,old?hive.switchDate:null),sid:b,start,expStart:start,launchDate:start,experimentId:'HIVE-RANK',state:'实验中',primaryMetric:'消耗',unit:'元',experimentArms:arms,metricGroups,partitionDelays:old?[]:hive.delayed,dailyMeasurements:[]};
+    const didWindows=[{experimentId:'HIVE-RANK',metric:'消耗',unit:'元',start:revDay(start,1),intervention:revDay(start,2),
+      end:old?revDay(hive.switchDate,-1):hive.asOf,observationSource:JSON.stringify([0,'A',b]),placements:['周边推荐卡']}];
+    return {didWindows,sidDaily:sidDaily('周边推荐卡',arms,start,old?hive.switchDate:null),sid:b,start,expStart:start,launchDate:start,experimentId:'HIVE-RANK',state:'实验中',primaryMetric:'消耗',unit:'元',experimentArms:arms,metricGroups,partitionDelays:old?[]:hive.delayed,dailyMeasurements:[]};
   }
   const history={...stage(true),number:1,closed:hive.switchDate,switchReason:'策略 B 更换流量组'};
   const row={...base,...stage(false),sidStart:hive.switchDate,id:1001,title:'推荐卡排序 · Hive 联调',source:'模拟 Hive · ads_sid_day',

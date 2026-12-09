@@ -20,6 +20,13 @@ function registeredSources(env,company){
   });
 }
 
+function experimentDidWindow(stage,placement){
+  if(!Array.isArray(stage.didWindows))return null;
+  return stage.didWindows.find(w=>w&&w.experimentId===stage.experimentId&&w.metric===stage.primaryMetric&&
+    (w.unit||'')===(stage.unit||'')&&[w.start,w.intervention,w.end].every(expDay)&&w.start<w.intervention&&w.intervention<=w.end&&
+    (!w.placements?.length||w.placements.length===1&&w.placements[0]===placement));
+}
+
 function experimentSpec(stage){
   const placements=stage.trackingPlacements??stage.placements,configured=stage.experimentArms;
   if(!Array.isArray(placements)||placements.length!==1||!placements[0]||!Array.isArray(configured)||configured.length<2)return null;
@@ -46,7 +53,12 @@ function experimentSpec(stage){
   // Keep the original two-arm key byte-for-byte so upgrades retain existing caches and leases.
   const config={placement:placements[0],controlSids,treatmentSids,first,end,sidStart,launch,start};
   if(arms.length>2)config.membership=arms.map(({role,sids})=>[role,sids]);
-  return {config,arms};
+  const did=experimentDidWindow(stage,placements[0]);
+  if(did){
+    const firstDid=[did.start,sidStart&&expShift(sidStart,1)].filter(Boolean).sort().at(-1);
+    if(firstDid<first)config.didFirst=firstDid;
+  }
+  return {config,arms,did};
 }
 function segmentSpec(row,number){
   if(!row||row.visibility==='private')return null;
@@ -67,13 +79,14 @@ export function experimentConfigWrites(db,company,id,row,guard,args){
   const payload=JSON.stringify(values);
   const trim=db.prepare(`DELETE FROM experiment_runs WHERE ${scoped} AND ${guard} AND segment NOT IN
     (SELECT json_extract(value,'$.segment') FROM json_each(?))`).bind(...scope,...args,payload);
+  const sameSeries="json_remove(excluded.config,'$.didFirst')=json_remove(config,'$.didFirst') AND excluded.source=source";
   const fields=['due','lease','failures'].map(k=>k+'=0').concat(['request','cursor','error'].map(k=>k+'=NULL'),
-    ['success','aggregation','watermark','last_attempt'].map(k=>k+'=CASE WHEN excluded.config=config AND excluded.source=source THEN '+k+' END'));
+    ['success','aggregation','watermark','last_attempt'].map(k=>k+'=CASE WHEN '+sameSeries+' THEN '+k+' END'));
   const write=db.prepare(`INSERT INTO experiment_runs(company,demand,segment,source,config,version,closed)
     SELECT ?,?,json_extract(j.value,'$.segment'),s.source,json_extract(j.value,'$.config'),json_extract(j.value,'$.version'),json_extract(j.value,'$.closed')
     FROM experiment_sources s,json_each(?) j WHERE s.company=? AND ${guard}
     ON CONFLICT(company,demand,segment) DO UPDATE SET
-    version=CASE WHEN excluded.config=config AND excluded.source=source THEN version ELSE excluded.version END,
+    version=CASE WHEN ${sameSeries} THEN version ELSE excluded.version END,
     config=excluded.config,source=excluded.source,closed=excluded.closed,${fields.join(',')}
     WHERE excluded.config<>config OR excluded.closed<>closed OR excluded.source<>source`).bind(...scope,payload,company,...args);
   return [trim,write,db.prepare(`DELETE FROM experiment_seed WHERE ${scoped} AND ${guard}`).bind(...scope,...args)];
@@ -146,10 +159,10 @@ async function runExperiment(db,env,job,now,fetcher){
   const configuredEnd=expMin(spec.end,job.closed&&expShift(job.closed,-1));
   const last=expMin(configuredEnd,expYesterday(now));
   const windowEnded=last===configuredEnd;
-  const start=job.cursor||spec.first;
+  const first=spec.didFirst||spec.first,start=job.cursor||first;
   if(start>last){
     const nextCheck=windowEnded?Number.MAX_SAFE_INTEGER:now+expRetry;
-    await db.batch([db.prepare(`UPDATE experiment_runs SET due=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND lease<=? AND ${expLive}`).bind(nextCheck,version,job.due,job.cursor,job.closed,now)]);return;
+    await db.batch([db.prepare(`UPDATE experiment_runs SET due=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND config=? AND lease<=? AND ${expLive}`).bind(nextCheck,version,job.due,job.cursor,job.closed,job.config,now)]);return;
   }
   const record=await expOne(expRecord(db,company,job.demand).read);
   const current=record&&segmentSpec(JSON.parse(record.payload),job.segment);
@@ -162,8 +175,8 @@ async function runExperiment(db,env,job,now,fetcher){
   const leaseUntil=now+30000;
   const [,claim]=await db.batch([
     db.prepare('DELETE FROM experiment_request_leases WHERE expires<=?').bind(now),
-    db.prepare(`UPDATE experiment_runs SET request=?,lease=?,last_attempt=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND lease<=? AND ${expLive}
-      AND (SELECT count(*) FROM experiment_request_leases)<2`).bind(requestId,leaseUntil,now,version,job.due,job.cursor,job.closed,now),
+    db.prepare(`UPDATE experiment_runs SET request=?,lease=?,last_attempt=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND config=? AND lease<=? AND ${expLive}
+      AND (SELECT count(*) FROM experiment_request_leases)<2`).bind(requestId,leaseUntil,now,version,job.due,job.cursor,job.closed,job.config,now),
     db.prepare('INSERT INTO experiment_request_leases(request,expires) SELECT request,lease FROM experiment_runs WHERE version=? AND request=?').bind(version,requestId)
   ]);
   if(!claim.meta.changes)return;
@@ -186,7 +199,7 @@ async function runExperiment(db,env,job,now,fetcher){
         SELECT COALESCE(?,(SELECT min(day) FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND json_extract(payload,'$.status')='pending'),?)
       ) UPDATE experiment_runs SET lease=0,request=NULL,failures=0,error=NULL,success=?,aggregation=?,watermark=?,
         (cursor,due)=(SELECT day,CASE WHEN ? AND day>? THEN ? ELSE ? END FROM next_page) WHERE ${owned}`)
-        .bind(more?expShift(end,1):null,version,spec.first,last,expShift(end,1),at,result.aggregation,result.dataThrough,
+        .bind(more?expShift(end,1):null,version,first,last,expShift(end,1),at,result.aggregation,result.dataThrough,
           Number(windowEnded),last,Number.MAX_SAFE_INTEGER,more?at+1000:at+expRetry,version,requestId)
     ]);
   }catch(e){
@@ -261,7 +274,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     if(!(await setting()))return expReply({enabled:false});
     const table=company==='default'?'workspace_records':'company_records';
     const {results}=await db.prepare(`SELECT demand,segment,
-      (SELECT MAX(day) FROM experiment_days WHERE version=experiment_runs.version AND day<=? AND json_extract(payload,'$.status')='ready') latest
+      (SELECT MAX(day) FROM experiment_days WHERE version=experiment_runs.version AND day BETWEEN json_extract(experiment_runs.config,'$.first') AND ? AND json_extract(payload,'$.status')='ready') latest
       FROM experiment_runs JOIN ${table} r ON r.record_id=experiment_runs.demand AND r.collection='demands'
       ${company==='default'?'':'AND r.company_id=experiment_runs.company'}
       WHERE company=? AND segment=COALESCE(json_array_length(r.payload,'$.segmentHistory'),0)+1
@@ -293,14 +306,18 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   if(!row||hidden||row.visibility==='private')return expReply({error:'当前没有可查看的实验'},404);
   const current=segmentSpec(row,segment);
   if(!current)return expReply({enabled:true,state:'unsupported'});
-  const {config:spec,arms}=current;
+  const {config:spec,arms,did}=current;
   const run=await expOne(db.prepare(`SELECT * FROM experiment_runs WHERE company=? AND demand=? AND segment=? AND config=? AND ${expLive}`).bind(company,id,segment,JSON.stringify(spec)));
   if(!run)return expReply({enabled:true,state:'loading',source:source?.label||sourceId});
   const now=Date.now(),last=expMin(spec.end,run.closed&&expShift(run.closed,-1),expYesterday(now));
+  const didView=url.searchParams.get('view')==='did';
+  const window=didView&&did?{start:did.start,intervention:did.intervention,end:did.end}:null;
+  const first=window?[window.start,spec.didFirst||spec.first].sort().at(-1):spec.first;
+  const until=window?expMin(last,window.end):last;
   if(request.method==='POST'){
     const body=await request.json().catch(()=>null);
     if(body?.configVersion!==run.version)return expReply({error:'实验配置已变更，请重新查看'},409);
-    if(last>=spec.first){
+    if(until>=first){
       const [changed]=await db.batch([db.prepare(`UPDATE experiment_runs SET due=0,cursor=NULL,failures=0 WHERE version=? AND lease<=? AND (error IS NULL OR due<=?) AND (last_attempt IS NULL OR last_attempt<=?) AND ${expLive}`).bind(run.version,now,now,now-expCooldown)]);
       if(!changed.meta.changes)return expReply({error:'已在取数或刚刚查询过，请稍后再试'},429);
     }
@@ -308,13 +325,26 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   }
   const before=url.searchParams.get('before');
   if(before&&!expDay(before))return expReply({error:'无效日期'},400);
-  const end=expMin(last,before&&expShift(before,-1)),start=[spec.first,expShift(end,-89)].sort().at(-1);
-  const {results}=await db.prepare(`SELECT payload FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM experiment_runs WHERE version=? AND ${expLive}) ORDER BY day`).bind(run.version,start,end,run.version).all();
-  const saved=new Map(results.map(r=>{const d=JSON.parse(r.payload);return [d.date,d];})),days=[];
-  for(let date=start;date<=end;date=expShift(date,1))days.push(saved.get(date)||{date,status:'pending'});
+  const end=expMin(until,before&&expShift(before,-1)),start=[first,expShift(end,-89)].sort().at(-1);
+  let days=[],older=null;
+  const liveDays=`version=? AND day BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM experiment_runs WHERE version=? AND ${expLive})`;
+  if(didView){
+    // Missing observations count against coverage without materializing a row for every missing date.
+    if(window){
+      const {results}=await db.prepare(`SELECT payload FROM experiment_days WHERE ${liveDays} AND json_extract(payload,'$.status')='ready' ORDER BY day DESC LIMIT 91`)
+        .bind(run.version,first,end,run.version).all();
+      days=results.slice(0,90).reverse().map(r=>JSON.parse(r.payload));
+      if(results.length>90)older=days[0].date;
+    }
+  }else{
+    const {results}=await db.prepare(`SELECT payload FROM experiment_days WHERE ${liveDays} ORDER BY day`).bind(run.version,start,end,run.version).all();
+    const saved=new Map(results.map(r=>{const d=JSON.parse(r.payload);return [d.date,d];}));
+    for(let date=start;date<=end;date=expShift(date,1))days.push(saved.get(date)||{date,status:'pending'});
+    if(start>first)older=start;
+  }
   // Summaries always cover the segment. Only daily detail is paged.
   let periodGroups;
-  if(spec.first<expShift(last,-89)){
+  if(!didView&&spec.first<expShift(last,-89)){
     const totals=expMetrics.map(key=>`SUM(json_extract(g.value,'$.${key}')) AS ${key}`).join(',');
     const {results}=await db.prepare(`SELECT (json_type(d.payload,'$.groups') IS NOT NULL) split,g.key id,
       MIN(d.day) first,MAX(d.day) last,COUNT(*) n,${totals}
@@ -325,6 +355,6 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
       GROUP BY split,g.key`).bind(run.version,spec.first,last,run.version).all();
     periodGroups=results;
   }
-  return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement:spec.placement,arms:arms.map(({id,role,name})=>({id,role,name})),state:last<spec.first?'pending':run.request||run.due===0?'loading':run.error?'failed':!run.success?'loading':'ready',
-    error:run.error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess:run.success,dataThrough:run.watermark,aggregation:run.aggregation,periodGroups,days,older:start>spec.first?start:null,canRefresh:!!manager&&last>=spec.first});
+  return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement:spec.placement,arms:arms.map(({id,role,name})=>({id,role,name})),state:until<first?'pending':run.request||run.due===0?'loading':run.error?'failed':!run.success?'loading':'ready',
+    error:run.error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess:run.success,dataThrough:run.watermark,aggregation:run.aggregation,periodGroups,...(didView?{didWindow:window}:{}),days,older,canRefresh:!!manager&&until>=first});
 }
