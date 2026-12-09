@@ -21,19 +21,38 @@ function registeredSources(env,company){
 }
 
 function experimentSpec(stage){
-  const placements=stage.trackingPlacements??stage.placements,arms=stage.experimentArms;
-  if(!Array.isArray(placements)||placements.length!==1||!placements[0]||!Array.isArray(arms)||arms.length!==2)return null;
-  const group=role=>{
-    const arm=arms.find(a=>a?.role===role);
-    return [...new Set((typeof arm?.sid==='string'?arm.sid:'').split(/[,，、]/).map(s=>s.trim()).filter(Boolean))].sort();
-  };
-  const controlSids=group('control'),treatmentSids=group('treatment');
-  if(!controlSids.length||!treatmentSids.length||controlSids.some(s=>treatmentSids.includes(s)))return null;
+  const placements=stage.trackingPlacements??stage.placements,configured=stage.experimentArms;
+  if(!Array.isArray(placements)||placements.length!==1||!placements[0]||!Array.isArray(configured)||configured.length<2)return null;
+  const seen=new Set(),arms=[];
+  for(const arm of configured){
+    if(!['control','treatment'].includes(arm?.role)||typeof arm.sid!=='string')return null;
+    const sids=arm.sid.split(/[,，、]/).map(s=>s.trim()).sort();
+    for(const sid of sids){
+      if(!sid||seen.has(sid))return null;
+      seen.add(sid);
+    }
+    arms.push({role:arm.role,name:arm.name||(arm.role==='control'?'对照组':'实验组'),sids});
+  }
+  // SID membership, independent of input order, determines each arm's slot in this version.
+  arms.sort((a,b)=>a.role!==b.role?(a.role==='control'?-1:1):a.sids[0]<b.sids[0]?-1:1);
+  arms.forEach((arm,i)=>{arm.id='arm-'+(i+1);});
+  const union=role=>arms.filter(a=>a.role===role).flatMap(a=>a.sids).sort();
+  const controlSids=union('control'),treatmentSids=union('treatment');
+  if(!controlSids.length||!treatmentSids.length)return null;
   const sidStart=stage.sidStart||stage.start||'',launch=stage.launchDate||'',start=stage.expStart||'',end=stage.expEnd||'';
   if(![sidStart,launch,start,end].every(v=>!v||expDay(v))||!(sidStart||launch||start))return null;
   const first=[start,...[sidStart,launch].filter(Boolean).map(v=>expShift(v,1))].sort().at(-1);
   if(!expDay(first))return null;
-  return {placement:placements[0],controlSids,treatmentSids,first,end,sidStart,launch,start};
+  // Keep the original two-arm key byte-for-byte so upgrades retain existing caches and leases.
+  const config={placement:placements[0],controlSids,treatmentSids,first,end,sidStart,launch,start};
+  if(arms.length>2)config.membership=arms.map(({role,sids})=>[role,sids]);
+  return {config,arms};
+}
+function segmentSpec(row,number){
+  if(!row||row.visibility==='private')return null;
+  const history=row.segmentHistory||[];
+  const stage=number===history.length+1?row:history.find(s=>s.number===number);
+  return stage&&experimentSpec(stage);
 }
 
 // Commit these statements under the same revision guard as the demand, including A → B → A.
@@ -43,7 +62,7 @@ export function experimentConfigWrites(db,company,id,row,guard,args){
   const values=stages.flatMap(stage=>{
     if(!Number.isSafeInteger(stage?.number)||stage.number<1||stage.closed&&!expDay(stage.closed))return [];
     const spec=experimentSpec(stage);
-    return spec?[{segment:stage.number,config:JSON.stringify(spec),version:crypto.randomUUID(),closed:stage.closed||''}]:[];
+    return spec?[{segment:stage.number,config:JSON.stringify(spec.config),version:crypto.randomUUID(),closed:stage.closed||''}]:[];
   });
   const payload=JSON.stringify(values);
   const trim=db.prepare(`DELETE FROM experiment_runs WHERE ${scoped} AND ${guard} AND segment NOT IN
@@ -81,17 +100,27 @@ export function validateExperimentResponse(input,q){
   if(input?.schemaVersion!==1||input.requestId!==q.requestId||input.configVersion!==q.configVersion||
      !['source_group_mean','source_group_sum'].includes(input.aggregation)||!(input.dataThrough===null||expDay(input.dataThrough))||
      !Array.isArray(input.days)||input.days.length!==1+(Date.parse(q.endDate)-Date.parse(q.startDate))/expDayMs)invalid();
+  function metrics(value){
+    if(!value||!expMetrics.every(k=>Number.isFinite(value[k])&&value[k]>=0))invalid();
+    return Object.fromEntries(expMetrics.map(k=>[k,value[k]]));
+  }
   const seen=new Set();
   const days=input.days.map(d=>{
     if(!d||!expDay(d.date)||d.date<q.startDate||d.date>q.endDate||seen.has(d.date)||!['ready','pending','no_data'].includes(d.status))invalid();
     if(input.dataThrough&&d.status==='pending'&&d.date<=input.dataThrough)invalid();
     seen.add(d.date);
     const out={date:d.date,status:d.status};
-    for(const group of ['control','treatment']){
-      if(d.status!=='ready'){if(group in d)invalid();continue;}
-      const metrics=d[group];
-      if(!metrics||!expMetrics.every(k=>Number.isFinite(metrics[k])&&metrics[k]>=0))invalid();
-      out[group]=Object.fromEntries(expMetrics.map(k=>[k,metrics[k]]));
+    const grouped=Object.hasOwn(d,'groups'),control=Object.hasOwn(d,'control'),treatment=Object.hasOwn(d,'treatment');
+    if(d.status!=='ready'){
+      if(grouped||control||treatment)invalid();
+    }else if(grouped){
+      const ids=q.arms?.map(arm=>arm.id);
+      if(control||treatment||!ids?.length||!d.groups||typeof d.groups!=='object'||Array.isArray(d.groups)||
+        Object.keys(d.groups).length!==ids.length||!ids.every(id=>Object.hasOwn(d.groups,id)))invalid();
+      out.groups=Object.fromEntries(ids.map(id=>[id,metrics(d.groups[id])]));
+    }else{
+      if(!control||!treatment)invalid();
+      out.control=metrics(d.control);out.treatment=metrics(d.treatment);
     }
     return out;
   });
@@ -122,7 +151,13 @@ async function runExperiment(db,env,job,now,fetcher){
     const nextCheck=windowEnded?Number.MAX_SAFE_INTEGER:now+expRetry;
     await db.batch([db.prepare(`UPDATE experiment_runs SET due=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND lease<=? AND ${expLive}`).bind(nextCheck,version,job.due,job.cursor,job.closed,now)]);return;
   }
-  const end=expMin(expShift(start,30),last);
+  const record=await expOne(expRecord(db,company,job.demand).read);
+  const current=record&&segmentSpec(JSON.parse(record.payload),job.segment);
+  if(!current||JSON.stringify(current.config)!==job.config)return;
+  const {arms}=current;
+  // Keep large per-arm replies within the bounded response reader.
+  const pageDays=Math.min(31,Math.max(1,Math.floor(512/arms.length)));
+  const end=expMin(expShift(start,pageDays-1),last);
   // Claim both the configuration and a global HTTP slot in one transaction.
   const leaseUntil=now+30000;
   const [,claim]=await db.batch([
@@ -136,7 +171,7 @@ async function runExperiment(db,env,job,now,fetcher){
   try{
     const source=registeredSources(env,company).find(s=>s.id===job.source);
     if(!source)throw Error('SOURCE_UNAVAILABLE');
-    const q={schemaVersion:1,requestId,configVersion:version,timezone:'Asia/Shanghai',placement:spec.placement,startDate:start,endDate:end,controlSids:spec.controlSids,treatmentSids:spec.treatmentSids};
+    const q={schemaVersion:1,requestId,configVersion:version,timezone:'Asia/Shanghai',placement:spec.placement,startDate:start,endDate:end,controlSids:spec.controlSids,treatmentSids:spec.treatmentSids,arms};
     const response=await fetcher(source.url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
       headers:{'Content-Type':'application/json',...(source.token?{Authorization:'Bearer '+source.token}:{})},body:JSON.stringify(q)});
     if(!response.ok){await response.body?.cancel();throw Error(({400:'INVALID_QUERY',401:'ACCESS_DENIED',403:'ACCESS_DENIED',429:'RATE_LIMITED'})[response.status]||'SOURCE_UNAVAILABLE');}
@@ -208,9 +243,9 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   const row=stored&&JSON.parse(stored.payload);
   const hidden=await expOne(db.prepare('SELECT 1 FROM demand_visibility WHERE company_id=? AND demand_id=? AND is_private=1').bind(company,Number(id)));
   if(!row||hidden||row.visibility==='private')return expReply({error:'当前没有可查看的实验'},404);
-  const history=row.segmentHistory||[],stage=segment===history.length+1?row:history.find(s=>s.number===segment);
-  const spec=stage&&experimentSpec(stage);
-  if(!spec)return expReply({enabled:true,state:'unsupported'});
+  const current=segmentSpec(row,segment);
+  if(!current)return expReply({enabled:true,state:'unsupported'});
+  const {config:spec,arms}=current;
   const run=await expOne(db.prepare(`SELECT * FROM experiment_runs WHERE company=? AND demand=? AND segment=? AND config=? AND ${expLive}`).bind(company,id,segment,JSON.stringify(spec)));
   if(!run)return expReply({enabled:true,state:'loading',source:source?.label||sourceId});
   const now=Date.now(),last=expMin(spec.end,run.closed&&expShift(run.closed,-1),expYesterday(now));
@@ -229,6 +264,6 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   const {results}=await db.prepare(`SELECT payload FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM experiment_runs WHERE version=? AND ${expLive}) ORDER BY day`).bind(run.version,start,end,run.version).all();
   const saved=new Map(results.map(r=>{const d=JSON.parse(r.payload);return [d.date,d];})),days=[];
   for(let date=start;date<=end;date=expShift(date,1))days.push(saved.get(date)||{date,status:'pending'});
-  return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement:spec.placement,state:last<spec.first?'pending':run.request||run.due===0?'loading':run.error?'failed':!run.success?'loading':'ready',
+  return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement:spec.placement,arms:arms.map(({id,role,name})=>({id,role,name})),state:last<spec.first?'pending':run.request||run.due===0?'loading':run.error?'failed':!run.success?'loading':'ready',
     error:run.error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess:run.success,dataThrough:run.watermark,aggregation:run.aggregation,days,older:start>spec.first?start:null,canRefresh:!!manager&&last>=spec.first});
 }

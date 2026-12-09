@@ -58,7 +58,7 @@ test('late requests, A → B → A, sealed segments and stale refresh',async t=>
   await h.save(demand);
   const c=(await h.json(detail)).configVersion;assert.notEqual(c,a);
   await h.tick(simulated('2020-11-21',(q,init)=>{
-    assert.deepEqual(Object.keys(q).sort(),['schemaVersion','requestId','configVersion','placement','timezone','startDate','endDate','controlSids','treatmentSids'].sort());
+    assert.deepEqual(Object.keys(q).sort(),['schemaVersion','requestId','configVersion','placement','timezone','startDate','endDate','controlSids','treatmentSids','arms'].sort());
     assert.deepEqual(q.controlSids,['c1','c2']);assert.deepEqual(q.treatmentSids,['t1','t2']);assert.equal(q.configVersion,c);assert.equal(init.redirect,'error');
   }));
   release.resolve();await old;
@@ -211,4 +211,95 @@ test('upgrade repairs an already stuck run, preserves its cache and honors inher
   await h.tick(fetcher,now);assert.equal(calls,0);
   await h.tick(fetcher,expires+1);assert.equal(calls,2);
   assert.equal((await h.json(detail)).days.at(-1).status,'ready');
+});
+
+const multiRow={...demand,experimentArms:[...arms('t1'),{role:'treatment',name:'方案二',sid:'t2,t3',strategy:'独立策略'},
+  {role:'treatment',name:'方案三',sid:'t4',strategy:'独立策略'}]};
+test('multi-arm reads keep names and cache on reorder, rotate on repartition and reject late results',async t=>{
+  const h=fixture(t);await h.enable();await h.save(multiRow);
+  let first;
+  await h.tick(simulated('2020-11-22',q=>{first=q;}));
+  const old=await h.json(detail);
+  assert.equal(old.state,'ready');assert.equal(first.arms.length,4);
+  assert.deepEqual(first.controlSids,['c1','c2']);assert.deepEqual(first.treatmentSids,['t1','t2','t3','t4']);
+  assert.deepEqual(first.arms.flatMap(a=>Object.keys(a).sort()),Array(4).fill(['id','name','role','sids']).flat());
+  assert.deepEqual(Object.keys(old.days[0].groups),first.arms.map(a=>a.id));assert.equal(old.days[0].groups[first.arms[0].id].deep,0);
+  const renamed={...multiRow,experimentArms:multiRow.experimentArms.slice().reverse().map(a=>({...a,sid:a.sid.split(',').reverse().join(','),name:a.name+'新版'}))};
+  await h.save(renamed);await h.tick(()=>assert.fail('labels caused a query'));
+  const next=await h.json(detail);assert.equal(next.configVersion,old.configVersion);assert.deepEqual(next.days,old.days);
+  assert.deepEqual(next.arms,old.arms.map(a=>({...a,name:a.name+'新版'})));
+  await h.db.batch([h.db.prepare('UPDATE experiment_runs SET due=0,cursor=NULL')]);
+  const started=Promise.withResolvers(),release=Promise.withResolvers();
+  const pending=h.tick(async(url,init)=>{
+    const q=JSON.parse(init.body);started.resolve(q);await release.promise;return Response.json(mockExperimentResult(q));
+  });
+  const incoming=await started.promise;
+  try{
+    assert.deepEqual(incoming.arms,first.arms.map(a=>({...a,name:a.name+'新版'})));
+    // Same union, different membership: merge two arms without losing any SID.
+    const subset={...multiRow,experimentArms:[...arms('t1,t4'),multiRow.experimentArms[2]]};
+    await h.save(subset);const removed=await h.json(detail);assert.notEqual(removed.configVersion,next.configVersion);
+    await h.save(multiRow);const restored=await h.json(detail);
+    assert.notEqual(restored.configVersion,old.configVersion);assert.notEqual(restored.configVersion,removed.configVersion);
+  }finally{release.resolve();await pending;}
+  assert.equal((await h.json(detail)).lastSuccess,null);
+  await h.tick(async(url,init)=>{
+    const {arms:ignored,...legacy}=JSON.parse(init.body);
+    assert.deepEqual(legacy.treatmentSids,['t1','t2','t3','t4']);
+    return Response.json(mockExperimentResult(legacy));
+  });
+  const combined=await h.json(detail);assert.ok(combined.days[0].control&&combined.days[0].treatment);
+  assert.equal(combined.days[0].groups,undefined);assert.equal(combined.arms.length,4);
+  assert.deepEqual((await h.json('/api/workspace')).records.demands[0].experimentArms,multiRow.experimentArms);
+});
+
+test('incomplete, ambiguous and unknown arms fail atomically and preserve the complete cached page',async t=>{
+  const h=fixture(t);await h.enable();await h.save(multiRow);await h.tick(simulated('2020-11-22'));
+  const cached=await h.json(detail);
+  for(const corrupt of [
+    d=>delete d.groups[Object.keys(d.groups)[1]],
+    d=>{const k=Object.keys(d.groups)[0];d.groups.extra=d.groups[k];delete d.groups[k];},
+    d=>delete d.groups,
+    d=>{d.treatment=Object.values(d.groups)[0];d.control=d.treatment;},
+    d=>{delete d.groups;d.treatment={spend:0};},
+    d=>{Object.values(d.groups)[1].clicks=-1;},
+    d=>{d.status='no_data';},d=>{d.status='pending';},
+    d=>{d.status='no_data';d.control=null;delete d.groups;}
+  ]){
+    await h.db.batch([h.db.prepare('UPDATE experiment_runs SET due=0,cursor=NULL,failures=0')]);
+    await h.tick(async(url,init)=>{
+      const r=mockExperimentResult(JSON.parse(init.body));r.dataThrough=null;
+      Object.values(r.days[0].groups)[0].spend=123456;corrupt(r.days[1]);return Response.json(r);
+    });
+    const failed=await h.json(detail);assert.equal(failed.error,'INVALID_RESPONSE');
+    assert.deepEqual(failed.days,cached.days);assert.equal(failed.lastSuccess,cached.lastSuccess);
+  }
+});
+
+test('upgrade seeds unsupported multi-arm records without editing them or invalidating two-arm cache',async t=>{
+  const h=fixture(t);await h.enable();await h.save(demand);await h.tick(simulated('2020-11-22'));const before=await h.json(detail);
+  const other='internal';
+  await h.db.batch([h.db.prepare('INSERT INTO company_profiles(id,name,markdown,version) VALUES(?,?,?,1)').bind(other,'第二家公司',''),
+    h.db.prepare('INSERT INTO experiment_sources VALUES(?,?)').bind(other,'test')]);
+  await h.save({...multiRow,id:2});
+  await h.json('/api/workspace?company='+other,{revision:0,changes:[{c:'demands',k:'2',v:{...multiRow,id:2}}]});
+  await h.db.batch([h.db.prepare("DELETE FROM experiment_runs WHERE demand='2'"),h.db.prepare('DELETE FROM experiment_seed'),
+    h.db.prepare("DELETE FROM schema_migrations WHERE name='0020_experiment_multi_arm.sql'")]);
+  h.restart();
+  assert.deepEqual(h.db.prepare('SELECT company,demand FROM experiment_seed ORDER BY company').all().results.map(r=>[r.company,r.demand]),[['default','2'],[other,'2']]);
+  const after=await h.json(detail);assert.equal(after.configVersion,before.configVersion);assert.deepEqual(after.days,before.days);
+  await h.tick(simulated('2020-11-22'));assert.equal((await h.json(detail.replace('id=1','id=2'))).state,'ready');
+});
+
+test('multiple control arms have distinct IDs and role unions; aggregation cannot change between pages',async t=>{
+  const h=fixture(t);await h.enable();
+  const row={...multiRow,experimentArms:[...multiRow.experimentArms,{role:'control',name:'第二基线',strategy:'固定',sid:'c3'}]};
+  await h.save(row);
+  await h.tick(simulated('2020-11-21',q=>{
+    assert.deepEqual(q.controlSids,['c1','c2','c3']);assert.equal(q.arms.filter(a=>a.role==='control').length,2);
+    assert.equal(new Set(q.arms.map(a=>a.id)).size,5);
+  }));
+  const first=await h.json(detail);
+  await h.tick(async(url,init)=>Response.json({...mockExperimentResult(JSON.parse(init.body)),aggregation:'source_group_sum'}),Date.now()+31*60000);
+  const failed=await h.json(detail);assert.equal(failed.error,'INVALID_RESPONSE');assert.deepEqual(failed.days,first.days);
 });

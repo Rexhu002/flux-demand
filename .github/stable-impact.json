@@ -1,7 +1,7 @@
 {
-  "dataMigration": "无需数据库迁移。",
-  "dataModel": "需求流量版位沿用 placements 数组，保留已保存的历史版位。",
-  "contracts": "列表和需求表单从公司 placementPresets 多选流量版位，现有 API 兼容。",
-  "environment": "沿用现有部署配置。",
+  "dataMigration": "0020 将已启用数据源的历史多臂需求加入待检查队列。升级后自动取数，无需重存需求。",
+  "dataModel": "沿用现有实验臂与分天缓存。保留已有双臂配置版本和结果，新增按臂的 days[].groups 结构。",
+  "contracts": "实验数据源 v1 新增可选 arms。原适配器可继续读取两类 SID 并返回 control 和 treatment。",
+  "environment": "沿用现有数据源登记与凭据。",
   "breakingChanges": []
 }
