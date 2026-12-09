@@ -4,11 +4,37 @@ function externalReportControls(id,segment,company=companyId,preview=null){
   return '<div class="external-report-source" hidden><span>报告数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
     '<external-experiment data-experiment-row="'+esc(id)+'" data-company="'+esc(company)+'" data-segment="'+esc(segment)+'" '+(preview?'data-preview="'+esc(JSON.stringify(preview))+'"':'')+' hidden></external-experiment>';
 }
+function externalAvailabilityLabel(row){
+  if(row.visibility==='private'||typeof companyId==='undefined')return '';
+  if(typeof demoMode!=='undefined'&&demoMode){
+    const data=demoExternalSnapshot(row,activeSegment(row));
+    const day=data?.days?.findLast(d=>d.status==='ready');
+    return data?'<small>外部 · '+esc(day?.date||'待产出')+'</small>':'';
+  }
+  return '<experiment-availability hidden data-company="'+esc(companyId)+'" data-demand="'+esc(row.id)+'" data-segment="'+runNumber(row)+'"></experiment-availability>';
+}
 if(typeof customElements!=='undefined'){
+const availabilityCache=new Map();
+class ExperimentAvailability extends HTMLElement{
+  async connectedCallback(){
+    const company=this.dataset.company;
+    let cached=availabilityCache.get(company);
+    if(!cached||Date.now()-cached.at>30000){
+      cached={at:Date.now(),request:externalRequest(company,{view:'availability'}).catch(()=>null)};
+      availabilityCache.set(company,cached);
+    }
+    const result=await cached.request;
+    if(!this.isConnected||this.dataset.company!==company)return;
+    const run=result?.runs?.find(r=>String(r.demand)===this.dataset.demand&&String(r.segment)===this.dataset.segment);
+    if(run)this.show(run.latest);
+  }
+  show(day){this.textContent='外部 · '+(day||'暂无完整日');this.hidden=false;}
+}
+customElements.define('experiment-availability',ExperimentAvailability);
 let lastReportSource, lastReportView;
 const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'点击率（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
-function externalSeries(days,arms){
-  const split=days.some(day=>day.groups),merged=days.some(day=>day.control);
+function externalSeries(days,arms,totals){
+  const split=days.some(day=>day.groups)||totals?.some(t=>t.split),merged=days.some(day=>day.control)||totals?.some(t=>!t.split);
   const series=[];
   if(split){
     const count={control:0,treatment:0};
@@ -36,13 +62,29 @@ function externalTable(days,metric,series){
   return '<table><thead><tr><th>日期（北京时间）</th>'+series.map(item=>'<th scope="col">'+esc(item.label)+'</th>').join('')+'<th>产出状态</th></tr></thead><tbody>'+
     days.slice().reverse().map(day=>'<tr><td>'+esc(day.date)+'</td>'+series.map(item=>'<td>'+externalNumber(externalValue(day,item,metric))+'</td>').join('')+'<td>'+({ready:'已产出',pending:'待产出',no_data:'已产出但无数据'})[day.status]+'</td></tr>').join('')+'</tbody></table>';
 }
-function externalComparisons(days,series,reference){
+function externalComparisons(days,series,reference,totals){
   const pairs=[];
   // A response may switch between arm-level and role-level rows on different dates.
   for(const split of [true,false]){
     const pool=series.filter(item=>!!item.split===split);
     const control=pool.find(item=>item.role==='control'&&item.key===reference)||pool.find(item=>item.role==='control');
     if(!control)continue;
+    if(totals){
+      const subset=totals.filter(t=>!!t.split===split);
+      const summed=arm=>{
+        const t=subset.find(t=>t.id===arm.key);
+        if(!t||!t.n)return null;
+        const ratio=(a,b)=>b?a/b:null;
+        return {first:t.first,last:t.last,count:t.n,metrics:{imp:t.impressions/t.n,click:t.clicks/t.n,cost:t.spend/t.n,deep:t.deep/t.n,
+          ctr:ratio(100*t.clicks,t.impressions),cvr:ratio(100*t.deep,t.clicks),cpa:ratio(t.spend,t.deep)}};
+      };
+      const base=summed(control);
+      for(const treatment of pool.filter(item=>item.role==='treatment')){
+        const target=summed(treatment);
+        if(base&&target)pairs.push({control,treatment,first:base.first,last:base.last,count:base.count,a:base.metrics,b:target.metrics});
+      }
+      continue;
+    }
     const ready=days.filter(day=>day.status==='ready'&&!!day.groups===split);
     if(!ready.length)continue;
     for(const treatment of pool.filter(item=>item.role==='treatment')){
@@ -56,8 +98,8 @@ function externalComparisons(days,series,reference){
   }
   return pairs;
 }
-function externalOrdinaryReport(days,series,reference,scope,basis,trend){
-  const pairs=externalComparisons(days,series,reference);
+function externalOrdinaryReport(days,series,reference,scope,basis,trend,totals){
+  const pairs=externalComparisons(days,series,reference,totals);
   const primary=typeof companyProfile!=='undefined'?companyProfile?.primary_metric:'cost';
   const [label,key,unit]=groupMetrics.find(([,k])=>k===primary)||groupMetrics[0];
   const cards=[],tables=[],matrices=[];
@@ -69,13 +111,13 @@ function externalOrdinaryReport(days,series,reference,scope,basis,trend){
       .map(([short,k])=>'<span>'+short+' <b>'+change(k)+'</b></span>').join('');
     cards.push(reportTakeawayCard(name+' · '+label+' · 原值变化',change(key),range,quality,
       '对照 '+groupNumber(a[key],unit)+' · 实验 '+groupNumber(b[key],unit)));
-    tables.push(reportCoreTable({title:name,range,basis,headers:['核心指标',control.label,treatment.label,'原值变化'],
-      rows:groupMetrics.map(([label,k,u])=>[label,groupNumber(a[k],u),groupNumber(b[k],u),change(k)])}));
+    tables.push({scope:JSON.stringify([!!control.split,control.key]),control:control.label,name:treatment.label,
+      baseline:control.key,range,a,b,scale:null,basis:basis+' 外部源未提供分流分母，仅展示原值变化。'});
     matrices.push('<details><summary>'+esc(name)+'</summary>'+reportComparisonMatrix(a,b,['指标',control.label,treatment.label,'原值绝对差','原值相对差'],[],'')+'</details>');
   }
-  const empty='<p class="exp-empty">本页暂无已产出的成对数据。</p>';
-  return ordinaryReportLayout({summary:'<div class="experiment-takeaway">'+(cards.join('')||empty)+'</div>',
-    core:reportCoreSection(scope,tables.join('')||empty),trend,
+  const empty='<p class="exp-empty">暂无已产出的成对数据。</p>';
+  return ordinaryReportLayout({summary:cards.length>1?'':'<div class="experiment-takeaway">'+(cards.join('')||empty)+'</div>',
+    core:reportCoreSection(scope,strategyComparisonTables(tables)||empty),trend,
     groups:matrices.length?'<section class="group-review"><h3>实验分组报告</h3>'+matrices.join('')+'</section>':''});
 }
 function externalTrend(days,metric,series){
@@ -156,6 +198,15 @@ class ExternalExperiment extends HTMLElement{
         return;
       }
       this.lastNotice=notice;this.data=data;this.syncSource();
+      if(data.enabled&&!this.pages.length){
+        const day=data.periodGroups?.map(t=>t.last).sort().at(-1)||data.days?.findLast(d=>d.status==='ready')?.date;
+        if(day){
+          availabilityCache.delete(this.company);
+          for(const node of document.querySelectorAll('experiment-availability')){
+            if(node.dataset.company===this.company&&node.dataset.demand===this.dataset.experimentRow&&node.dataset.segment===this.dataset.segment)node.show(day);
+          }
+        }
+      }
       if(!data.enabled){this.replaceChildren();return;}
       this.draw(notice);
       if(data.state!=='unsupported')this.timer=setTimeout(()=>this.refresh(),data.state==='loading'?3000:60000);
@@ -177,8 +228,8 @@ class ExternalExperiment extends HTMLElement{
     const stamp=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
     const meta=[d.source,d.placement,d.aggregation&&({source_group_mean:'组均值',source_group_sum:'组总量'})[d.aggregation],
       d.lastSuccess&&'最近成功 '+stamp(d.lastSuccess),(d.configVersion||d.dataThrough)&&'源端产出至 '+(d.dataThrough||'未知')].filter(Boolean);
-    const arms=d.arms||[],series=externalSeries(days,arms);
-    const merged=arms.length>2&&days.some(day=>day.control);
+    const arms=d.arms||[],series=externalSeries(days,arms,d.periodGroups);
+    const merged=arms.length>2&&(days.some(day=>day.control)||d.periodGroups?.some(t=>!t.split));
     const coverage=merged?['control','treatment'].map(role=>(role==='control'?'对照组':'实验组')+'包含'+arms.filter(a=>a.role===role).map(a=>a.name).join('、')).join('；'):'';
     const latest=days.findLast(day=>day.status==='ready');
     const summary=latest?'<section class="external-summary"><h4>最近已产出日 · '+esc(latest.date)+' · '+externalMetrics[metric]+'</h4><dl>'+
@@ -190,21 +241,21 @@ class ExternalExperiment extends HTMLElement{
     const coverageNote=merged?'<p class="exp-note">合并组：'+esc(coverage)+'</p>':'';
     const scope=d.older||this.pages.length?'本页完整日':'本段全部完整日';
     const basis=({source_group_mean:'源端组均值',source_group_sum:'源端组总量'})[d.aggregation]||'源端原值';
-    const method=basis+' · 规模指标取逐日均值；比率按本页已产出日的分子、分母分别加总后计算。';
+    const method=basis+' · 规模指标取逐日均值；比率按已产出日的分子、分母分别加总后计算。';
     const selector='<label>趋势指标 <select data-external-control="metric">'+Object.entries(externalMetrics).map(([v,label])=>'<option value="'+v+'" '+(v===metric?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
     const splitControls=series.filter(item=>item.split&&item.role==='control');
     const selectedRef=splitControls.find(item=>item.key===this.reference)||splitControls[0];
     const reference=splitControls.length>1?'<label>对照基准 <select data-external-control="reference">'+splitControls.map(item=>'<option value="'+esc(item.key)+'" '+(item===selectedRef?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label>':'';
     const plot=externalTrend(days,metric,series)||'<p class="exp-empty">等待完整日趋势数据。</p>';
     const trend=reportTrendSection(scope,selector,'',metricNote+summary+plot);
-    const report=days.length?externalOrdinaryReport(days,series,selectedRef?.key,scope,method,trend):'';
+    const report=days.length?externalOrdinaryReport(days,series,selectedRef?.key,d.periodGroups?'本段全部完整日':scope,method,trend,d.periodGroups):'';
     const daily=days.length?'<div class="exp-caption"><h3>每日观测 · '+externalMetrics[metric]+'</h3><small>'+esc(range)+'</small></div><div class="tablewrap external-days">'+table+'</div>':'';
     const focus=this.contains(document.activeElement)?document.activeElement.dataset.externalControl:null;
     const scroll=this.querySelector('.external-days');
     const scrollLeft=scroll?.scrollLeft||0,scrollTop=scroll?.scrollTop||0;
     this.innerHTML='<div class="exp-caption"><h3>普通实验分析</h3><div class="exp-actions">'+
       (d.canRefresh?'<button type="button" class="outline" data-refresh data-external-control="refresh">刷新数据</button>':'')+
-      ((d.canDownload??d.canRefresh)&&latest?'<button type="button" class="outline" data-external-download data-external-control="download">下载本页报告</button>':'')+'</div></div>'+
+      ((d.canDownload??d.canRefresh)&&(latest||d.periodGroups?.length)?'<button type="button" class="outline" data-external-download data-external-control="download">下载本页报告</button>':'')+'</div></div>'+
       (meta.length?'<p class="exp-note">'+esc(meta.join(' · '))+'</p>':'')+
       '<p role="status">'+esc([notice,state,errors[d.error],d.paused&&'自动重试已暂停',d.error&&d.lastAttempt&&stamp(d.lastAttempt)].filter(Boolean).join(' · '))+'</p>'+
       coverageNote+reference+report+daily+

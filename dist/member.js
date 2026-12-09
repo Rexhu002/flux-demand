@@ -85,11 +85,8 @@ function memberExperimentList(rows,route){
   const entries=shown.map(r=>memberRouteLink('#experiments/'+(scope?scope+'/':'')+esc(r.id),
     '<small>AD-'+esc(r.id)+'</small><b>'+esc(r.title)+'</b><span class="exp-entry-meta">'+memberStatus(r)+'</span>',r===selected,'exp-entry')).join('');
   const info=selected?'<section class="pool member-panel member-exp-detail"><header><small>AD-'+esc(selected.id)+'</small><h2>'+esc(selected.title)+'</h2>'+
-    memberStatus(selected)+'</header><div class="member-facts"><section><h3>实验进度</h3>'+
-    (selected.segment?'<b>第 '+esc(selected.segment)+' 段实验</b>':'')+
-    (memberDateLine('上线',selected.launchDate)+memberDateLine('流量组生效',selected.sidStart)+memberDateLine('观察期',selected.expStart,selected.expEnd)||'暂无实验日期')+
-    '</section><section><h3>出数与回收</h3>'+(memberDateLine('最近出数日',selected.latestDay)+memberDateLine('数据回收',selected.collected)||'暂无完整日数据')+
-    '</section></div><section data-member-metrics="'+esc(selected.id)+'" aria-live="polite">正在读取实验数据…</section><a class="member-back" href="#demands/'+esc(selected.id)+'">查看关联需求</a></section>':
+    memberStatus(selected)+'</header><section data-member-metrics="'+esc(selected.id)+'" data-member-segment="'+esc(id?(parts[parts.indexOf(id)+1]||''):'')+'" aria-live="polite">'+(!id||!parts[parts.indexOf(id)+1]||Number(parts[parts.indexOf(id)+1])===selected.segment?
+      (selected.segment?'第 '+esc(selected.segment)+' 段实验':'')+memberDateLine('工作区最近出数日',selected.latestDay):'')+'正在读取实验数据…</section><a class="member-back" href="#demands/'+esc(selected.id)+'">查看关联需求</a></section>':
     '<section class="pool exp-empty">'+(id?'当前没有可查看的关联实验。':'当前范围内没有符合条件的实验。')+'</section>';
   return '<div class="exp-split"><aside class="pool exp-directory"><div class="exp-directory-head"><h2>实验目录</h2><nav class="member-segment" aria-label="实验状态">'+filters+
     '</nav></div><nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav></aside>'+info+'</div>';
@@ -119,12 +116,23 @@ async function loadMemberMetrics(panel,state){
     if(!panel.isConnected)return;
     if(!report||report.id!==id)throw Error('实验数据暂不可用。');
     const stages=allSegments(report);
+    const requested=panel.dataset.memberSegment;
+    const chosen=requested?stages.findIndex(s=>String(s.number)===requested):stages.length-1;
+    if(chosen<0){
+      panel.innerHTML='<p>当前没有可查看的实验段。</p><a href="#experiments/'+id+'">查看当前实验段</a>';
+      return;
+    }
     panel.innerHTML='<label class="member-stage-label">流量组 / 实验段 <select aria-label="实验段">'+stages.map((s,i)=>
-      '<option value="'+i+'"'+(i===stages.length-1?' selected':'')+'>'+esc(segmentLabel(s))+'</option>').join('')+'</select></label><div class="member-readout"></div>';
+      '<option value="'+i+'"'+(i===chosen?' selected':'')+'>'+esc(segmentLabel(s))+'</option>').join('')+'</select></label><div class="member-readout"></div>';
     const select=panel.querySelector('select'),detail=panel.querySelector('.member-readout');
     const draw=()=>{
       const stage=stages[Number(select.value)];
-      detail.innerHTML=experimentSetupDisclosure(stage)+(state.access.demoPreview?demoExternalReportControls(row,stage,state.access.companyId,false):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId))+
+      const groupDates=(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage)).flatMap(g=>groupDays(stage,g).map(d=>d.date));
+      const latest=[...groupDates,...completeSpendDays(stage).map(d=>d.date),...completeDaily(stage).map(d=>d.date)].sort().at(-1);
+      const facts='<div class="member-facts"><section><h3>实验进度</h3><b>第 '+esc(stage.number)+' 段实验</b>'+
+        memberDateLine('上线',stage.launchDate)+memberDateLine('流量组生效',stage.start)+memberDateLine('观察期',stage.expStart,stage.expEnd)+
+        '</section><section><h3>出数与回收</h3>'+(memberDateLine('工作区最近出数日',latest)+memberDateLine('数据回收',stage.collected)||'暂无工作区完整日数据')+'</section></div>';
+      detail.innerHTML=facts+experimentSetupDisclosure(stage)+(state.access.demoPreview?demoExternalReportControls(row,stage,state.access.companyId,false):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId))+
         '<div data-workspace-report>'+memberStageReport(stage,row)+'</div>';
     };
     detail.addEventListener('change',event=>{
@@ -132,7 +140,7 @@ async function loadMemberMetrics(panel,state){
         event.stopPropagation();updateWorkspaceTrend(event.target,stages[Number(select.value)]);
       }
     });
-    select.onchange=draw;draw();
+    select.onchange=()=>{setExperimentRoute(id,stages[Number(select.value)].number);draw();};draw();
   }catch(error){
     if(!panel.isConnected)return;
     panel.innerHTML='<p role="status">'+esc(error.message||'实验数据读取失败。')+'</p><button class="outline" type="button">重新读取</button>';

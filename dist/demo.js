@@ -3,6 +3,10 @@
 const demoMode=new URLSearchParams(window.location?.search||'').get('demo')==='hive';
 let hiveFixture=null;
 function demoExternalReportControls(row,stage,company,canDownload=true){
+  const data=demoExternalSnapshot(row,stage,canDownload);
+  return data?externalReportControls(row.id,stage.number,company,data):'';
+}
+function demoExternalSnapshot(row,stage,canDownload=true){
   if(!demoMode||!hiveFixture||row.visibility==='private')return '';
   const places=trackPlacements(stage);
   const candidates=places.length?places:observedPlacements(stage);
@@ -30,8 +34,8 @@ function demoExternalReportControls(row,stage,company,canDownload=true){
     days.push({date,status:'ready',groups});
   }
   const firstPending=days.find(day=>day.status==='pending');
-  return externalReportControls(row.id,stage.number,company,{enabled:true,source:'模拟外部数据源 · Hive 示例',placement,arms,days,aggregation:'source_group_sum',
-    state:days.some(day=>day.status==='ready')?'ready':'pending',dataThrough:firstPending?revDay(firstPending.date,-1):hiveFixture.asOf,canRefresh:false,canDownload});
+  return {enabled:true,source:'模拟外部数据源 · Hive 示例',placement,arms,days,aggregation:'source_group_sum',
+    state:days.some(day=>day.status==='ready')?'ready':'pending',dataThrough:firstPending?revDay(firstPending.date,-1):hiveFixture.asOf,canRefresh:false,canDownload};
 }
 function hiveGroupReader(facts,updatedAt){
   const partitions=new Map();

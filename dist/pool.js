@@ -84,7 +84,7 @@ function adjustGroupButton(row){
   return row.archived?'':'<button type="button" class="glance-open" data-switch-sid="'+row.id+'">实验配置</button>'+(globalThis.rolloutButton?.(row)||'');
 }
 function experimentGlanceCard(row,readings){
-  const waiting=readings.some(r=>r.metric===companyProfile.metricLabel)?'':'<p class="glance-wait">主指标 · '+esc(companyProfile.metricLabel)+'　等待完整日数据</p>';
+  const waiting=readings.some(r=>r.metric===companyProfile.metricLabel)?'':'<p class="glance-wait">工作区主指标 · '+esc(companyProfile.metricLabel)+'　等待完整日数据</p>';
   const linked=sidSpendReadings(row),pending=linked?.pending;
   const target=[experimentCalendar(row).last,row.expEnd||'9999'].sort()[0];
   const paired=linked?.groups||[],ready=paired.flatMap(g=>{
@@ -99,7 +99,7 @@ function experimentGlanceCard(row,readings){
   const evidence=experimentEvidence(row),primary=readings.filter(r=>r.metric===companyProfile.metricLabel);
   const shown=primary.flatMap(r=>evidenceForReading(evidence,r));
   const remaining=evidence.filter(e=>!shown.includes(e));
-  const body=decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[])).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
+  const body=(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[])).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
   return '<article class="glance-card"><header class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button><button type="button" class="mobile-exp-link" aria-label="查看'+esc(row.title)+'实验明细" data-experiment-link="'+row.id+'">'+icon('right')+'</button>'+
     '<small>'+esc([row.state,row.experimentArms?row.experimentArms.map(a=>a.name+' · '+a.sid).join(' / '):row.sid?'SID '+row.sid:''].filter(Boolean).join(' · '))+'</small></header>'+body+
     '<footer>'+adjustGroupButton(row)+'<button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+
@@ -183,13 +183,13 @@ function glanceComparison(demands){
   const head=['实验名称 / 分组','对照组'+metric,'实验组'+metric,(normalized?'等流量':'')+metric+'变化','CTR 变化','CVR 变化','CPA 变化'];
   const body=entries.map(({key,row,reading:r,group})=>{
     const active=key===deskSelection;
-    return '<tr class="'+(active?'selected':'')+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([group,r?.placement].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
+    return '<tr class="'+(active?'selected':'')+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button>'+(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+'<small>'+esc([group,r?.placement].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
       [deskValues(r?.control,r?.unit),deskValues(r?.treatment,r?.unit),r?deskChange(r):'待出数',...['点击率','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta':'')+'">'+(i===2&&r?'<button type="button" class="delta-evidence" aria-controls="home-inspector" aria-label="'+esc(row.title+' · '+group+' · '+(r.comparison||'相对变化')+' '+v+'，查看计算依据')+'">'+esc(v)+'</button>'+(!uniform?'<small>'+esc(r.comparison||'相对变化')+'</small>':''):esc(v))+'</td>').join('')+'</tr>';
   }).join('');
   const choice=(v,label,active)=>'<option value="'+esc(v)+'" '+(v===active?'selected':'')+'>'+esc(label)+'</option>';
   return '<div class="desk-controls"><label class="desk-search">'+icon('search')+'<input type="search" id="desk-search" placeholder="搜索实验名称或 SID" aria-label="搜索实验名称或 SID" value="'+esc(deskQuery)+'"></label>'+
     (placements.length?'<select id="desk-placement" aria-label="按版位筛选">'+choice('','全部版位',deskPlacement)+placements.map(v=>choice(v,v,deskPlacement)).join('')+'</select>':'')+
-    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><caption class="desk-change-caption">'+(comparisons.has('等流量变化')?'组值为原始值，等流量变化按分流量折算。':'变化为较对照组的相对变化（%）。')+'点击变化值查看依据。</caption><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
+    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><caption class="desk-change-caption">工作区数据 · '+(comparisons.has('等流量变化')?'组值为原始值，等流量变化按分流量折算。':'变化为较对照组的相对变化（%）。')+'点击变化值查看依据。</caption><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
 }
 document.addEventListener('click',event=>{
   const showBasis=event.target.closest('.delta-evidence');

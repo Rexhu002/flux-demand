@@ -28,6 +28,20 @@ vm.runInContext(`{
   const arms=[{role:'control',name:'线上',sid:'A',strategy:'保持排序'},{role:'treatment',name:'实验一',sid:'B',strategy:'素材优先'},{role:'treatment',name:'实验二',sid:'C',strategy:'头像优先'}];
   const demoDay={...days[0],values:[800,200,80,20,800,200,8,2]};
   const allocation={...g,share:20,controlShare:80};
+  {
+    const second={...allocation,name:'C',sid:'C'};
+    const matrix=workspaceComparisonTables({...row,experimentArms:arms},[allocation,second]);
+    assert.equal(matrix.split('<table>').length-1,1);
+    assert.equal(matrix.split('scope="row"').length-1,7);
+    assert.equal(matrix.split('scope="colgroup"').length-1,2);
+    assert.ok(matrix.includes('rowspan="2" scope="col">线上 · A'));
+    const partial=workspaceComparisonTables({...row,experimentArms:arms},[allocation,{...second,days:days.slice(0,1)}]);
+    assert.equal(partial.split('<table>').length-1,1);
+    assert.ok(partial.includes('查看各策略纳入日期'));
+    assert.equal(partial.split('<th scope="col">线上 · A</th>').length-1,2);
+    const another=workspaceComparisonTables({...row,experimentArms:arms},[allocation,{...second,controlSid:'A2'}]);
+    assert.equal(another.split('<table>').length-1,2);
+  }
   const estimate=spendComparison(allocation,[demoDay]);
   assert.ok(estimate.includes('−75%')||estimate.includes('-75%'));assert.ok(estimate.includes('变化 0%（计划分流估算'));
   assert.ok(spendComparison(allocation,[{...demoDay,traffic:[800,400]}]).includes('变化 -50%（实际入组量'));

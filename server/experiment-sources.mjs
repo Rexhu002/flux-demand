@@ -256,6 +256,18 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     }
     return expReply({source:(await setting())?.source||null,sources:sources.map(({id,label})=>({id,label}))});
   }
+  if(url.searchParams.get('view')==='availability'){
+    if(!manager||request.method!=='GET')return expReply({error:'没有读取权限'},403);
+    if(!(await setting()))return expReply({enabled:false});
+    const table=company==='default'?'workspace_records':'company_records';
+    const {results}=await db.prepare(`SELECT demand,segment,
+      (SELECT MAX(day) FROM experiment_days WHERE version=experiment_runs.version AND day<=? AND json_extract(payload,'$.status')='ready') latest
+      FROM experiment_runs JOIN ${table} r ON r.record_id=experiment_runs.demand AND r.collection='demands'
+      ${company==='default'?'':'AND r.company_id=experiment_runs.company'}
+      WHERE company=? AND segment=COALESCE(json_array_length(r.payload,'$.segmentHistory'),0)+1
+      AND COALESCE(json_extract(r.payload,'$.visibility'),'')<>'private' AND ${expLive}`).bind(expYesterday(Date.now()),company).all();
+    return expReply({enabled:true,runs:results});
+  }
   const id=url.searchParams.get('id'),segment=Number(url.searchParams.get('segment'));
   if(!/^[1-9]\d*$/.test(id||'')||!Number.isSafeInteger(segment)||segment<1)return expReply({error:'请选择有效的实验段'},400);
   if(!manager&&(!readAssigned||!(await readAssigned(id))))return expReply({error:'当前没有可查看的实验'},403);
@@ -300,6 +312,19 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   const {results}=await db.prepare(`SELECT payload FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM experiment_runs WHERE version=? AND ${expLive}) ORDER BY day`).bind(run.version,start,end,run.version).all();
   const saved=new Map(results.map(r=>{const d=JSON.parse(r.payload);return [d.date,d];})),days=[];
   for(let date=start;date<=end;date=expShift(date,1))days.push(saved.get(date)||{date,status:'pending'});
+  // Summaries always cover the segment. Only daily detail is paged.
+  let periodGroups;
+  if(spec.first<expShift(last,-89)){
+    const totals=expMetrics.map(key=>`SUM(json_extract(g.value,'$.${key}')) AS ${key}`).join(',');
+    const {results}=await db.prepare(`SELECT (json_type(d.payload,'$.groups') IS NOT NULL) split,g.key id,
+      MIN(d.day) first,MAX(d.day) last,COUNT(*) n,${totals}
+      FROM experiment_days d JOIN json_each(COALESCE(json_extract(d.payload,'$.groups'),
+        json_object('control',json_extract(d.payload,'$.control'),'treatment',json_extract(d.payload,'$.treatment')))) g
+      WHERE d.version=? AND d.day BETWEEN ? AND ? AND json_extract(d.payload,'$.status')='ready'
+        AND EXISTS(SELECT 1 FROM experiment_runs WHERE version=? AND ${expLive})
+      GROUP BY split,g.key`).bind(run.version,spec.first,last,run.version).all();
+    periodGroups=results;
+  }
   return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement:spec.placement,arms:arms.map(({id,role,name})=>({id,role,name})),state:last<spec.first?'pending':run.request||run.due===0?'loading':run.error?'failed':!run.success?'loading':'ready',
-    error:run.error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess:run.success,dataThrough:run.watermark,aggregation:run.aggregation,days,older:start>spec.first?start:null,canRefresh:!!manager&&last>=spec.first});
+    error:run.error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess:run.success,dataThrough:run.watermark,aggregation:run.aggregation,periodGroups,days,older:start>spec.first?start:null,canRefresh:!!manager&&last>=spec.first});
 }

@@ -382,3 +382,29 @@ test('incomplete or invalid platform mappings do not produce clickable targets',
     assert.deepEqual(await h.json(path),{url:null});
   }
 });
+
+test('segment totals and availability stay independent of the visible page',async t=>{
+  const h=fixture(t);
+  await h.save({...demand,expEnd:'2021-03-31'});
+  await h.enable();
+  await h.tick(simulated('2021-03-31'));
+  const first=await h.json(detail);
+  assert.equal(first.days.length,90);
+  assert.ok(first.older);
+  const older=await h.json(detail+'&before='+first.older);
+  assert.deepEqual(older.periodGroups,first.periodGroups);
+  const ready=[...older.days,...first.days].filter(day=>day.status==='ready');
+  assert.ok(ready.length>0);
+  for(const role of ['control','treatment']){
+    const group=first.periodGroups.find(g=>g.id===role&&!g.split);
+    assert.equal(group.n,ready.length);
+    assert.equal(group.first,ready[0].date);
+    assert.equal(group.spend,ready.reduce((sum,day)=>sum+day[role].spend,0));
+  }
+  const path='/api/experiment-data?view=availability';
+  const availability=await h.json(path);
+  assert.deepEqual(availability.runs,[{demand:'1',segment:1,latest:ready.at(-1).date}]);
+  assert.equal((await h.api(path,null,{issuer:'sites',subject:'unknown'})).status,403);
+  await h.json(settings,{source:null});
+  assert.deepEqual(await h.json(path),{enabled:false});
+});

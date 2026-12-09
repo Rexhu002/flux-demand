@@ -243,7 +243,8 @@ function demandExperimentSummary(r){
   const state=planned?'计划分组':live.length||r.sid?'第 '+stage.number+' 段':'尚未配置';
   return '<section class="request-config"><div class="result-heading"><div><h3>实验配置</h3><span class="arm-status">'+esc(state+counts)+
     (stage.start?' · '+esc(stage.start)+' 生效':'')+'</span></div><div class="exp-actions">'+edit+view+'</div></div>'+
-    (shownOutcomes||(live.length?'<p class="exp-note">当前段暂无可展示的完整日对照数据。</p>':''))+
+    (live.length&&typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(r):'')+
+    (shownOutcomes?'<small>工作区数据</small>'+shownOutcomes:live.length?'<p class="exp-note">工作区暂无完整日对照数据。</p>':'')+
     (arms.length?armOverview(stage,arms):'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
     '<details class="config-params"><summary>观察周期与取数设置</summary>'+experimentSetupFacts(stage)+'</details>'+
     '</section>';
@@ -260,9 +261,10 @@ function workflowDetail(r,showConfig=true) {
     html+='<p class="exp-note">'+esc([reading.group,reading.start&&reading.start+' 至 '+reading.date,reading.kind,reading.metric,reading.comparison,delta].filter(Boolean).join(' · '))+'</p>';
   }
   if(linked.pending)html+='<p class="exp-note">'+esc(linked.pending)+'</p>';
+  html+=workspaceComparisonTables(stage,linked.groups);
   for(const group of linked.groups){
-    html+='<section class="linked-readout"><p class="exp-note">对照 SID '+esc(group.controlSid)+' / 实验 SID '+esc(group.sid)+'</p>'+
-      coreMetricTable(stage,group)+'<details class="demand-group"><summary>'+esc(group.name)+' · 分组指标</summary>'+groupTable(stage,group)+'</details></section>';
+    html+='<details class="demand-group"><summary>'+esc(group.name)+' · 分组指标</summary><p>对照 SID '+esc(group.controlSid)+' / 实验 SID '+esc(group.sid)+'</p>'+
+      evidenceMarkup([observationEvidence(stage,group)])+groupTable(stage,group)+'</details>';
   }
   if(linked.uniquePair&&linked.readings.some(r=>!r.metrics))html+=coreMetricTable(stage,null);
   return html;
