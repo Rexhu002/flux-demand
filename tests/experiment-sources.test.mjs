@@ -303,3 +303,24 @@ test('multiple control arms have distinct IDs and role unions; aggregation canno
   await h.tick(async(url,init)=>Response.json({...mockExperimentResult(JSON.parse(init.body)),aggregation:'source_group_sum'}),Date.now()+31*60000);
   const failed=await h.json(detail);assert.equal(failed.error,'INVALID_RESPONSE');assert.deepEqual(failed.days,first.days);
 });
+
+test('external report uses an independent navigation key and one snapshot for summary, plot and daily table',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const {readFileSync}=await import('node:fs');
+  const elements=new Map();
+  const context={HTMLElement:class{},customElements:{define:(key,ctor)=>elements.set(key,ctor)},esc:String,document:{activeElement:null}};
+  runInNewContext(readFileSync(new URL('../dist/external-experiment.js',import.meta.url),'utf8'),context);
+  const controls=context.externalReportControls(27,2,'company');
+  assert.match(controls,/data-experiment-row="27"/);assert.doesNotMatch(controls,/\sdata-id=/);
+  const Report=elements.get('external-experiment'),el=new Report();
+  el.querySelector=()=>null;el.contains=()=>false;el.metric='ctr';el.pages=[];
+  const values={spend:30,deep:1,clicks:7,impressions:100};
+  el.data={state:'ready',days:[{date:'2026-12-01',status:'ready',control:values,treatment:values},{date:'2026-12-02',status:'pending'}]};
+  el.draw();assert.match(el.innerHTML,/最近已产出日 · 2026-12-01/);assert.match(el.innerHTML,/待产出/);
+  el.data.days[1]={date:'2026-12-02',status:'ready',control:{...values,clicks:23},treatment:{...values,clicks:0}};
+  el.draw();
+  assert.match(el.innerHTML,/最近已产出日 · 2026-12-02.*?<dd>23<\/dd>.*?<dd>0<\/dd>/);
+  assert.match(el.innerHTML,/<title>2026-12-02 · 对照组 23<\/title>/);
+  assert.match(el.innerHTML,/<td>2026-12-02<\/td><td>23<\/td><td>0<\/td>/);
+  assert.doesNotMatch(el.innerHTML,/待产出/);
+});

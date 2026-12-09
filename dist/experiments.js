@@ -302,11 +302,17 @@ function experimentDetail(active) {
   const stage=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
   const row=stage.closed?{id:active.id,title:active.title,...stage}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
-  const grouped=(stage.metricGroups||[]).flatMap(g=>{
+  const linked=sidSpendReadings(stage);
+  const reportGroups=linked?.groups||scopedMetricGroups(stage);
+  const pairKey=g=>JSON.stringify([g.placement||'',g.controlSid,g.sid,!!g.custom]);
+  const pairs=new Set(reportGroups.map(pairKey));
+  const historicalGroups=(stage.metricGroups||[]).filter(g=>!pairs.has(pairKey(g)));
+  const grouped=[...reportGroups,...historicalGroups].flatMap(g=>{
     const pairedCalendar=experimentCalendar(stage,undefined,undefined,[g.controlSid,g.sid]);
     pairedCalendar.placement=g.placement;
-    return g.days.map(d=>({...d,placement:g.placement,reason:ordinaryExclusionReason(pairedCalendar,d),pair:[g.controlSid||'—',g.sid||'—'].join(' / '),
-      control:d.values[4],treatment:d.values[5],source:'分组日报 · '+g.name}));
+    const historicalReason=pairs.has(pairKey(g))?'':'当前分组之外';
+    return g.days.map(d=>({...d,placement:g.placement,reason:ordinaryExclusionReason(pairedCalendar,d)||historicalReason,pair:[g.controlSid||'—',g.sid||'—'].join(' / '),
+      control:d.values[4],treatment:d.values[5],source:'分组观测 · '+g.name}));
   }).sort((a,b)=>b.date.localeCompare(a.date));
   const rolled=new Map(dailyRollups(spendRow,recorded).map(s=>[s.date,s]));
   const actual=recorded.map(s=>{
@@ -331,18 +337,19 @@ function experimentDetail(active) {
     const period=[r.placement,range,r.kind].filter(Boolean).join(' · ');
     return '<div><span>'+esc([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '))+'</span><strong>'+esc(delta||'—')+'</strong>'+(period?'<small class="reading-period">'+esc(period)+'</small>':'')+'<p class="experiment-quality">'+quality+'</p><small>'+esc([r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '))+'</small>'+evidenceMarkup(evidenceForReading(evidence,r))+'</div>';
   }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
-  const linked=sidSpendReadings(stage);
-  const reportGroups=linked?.groups||scopedMetricGroups(stage);
   function ordinaryAnalysisPanel(){
     return experimentCorePanel(stage,linked)+decisionTimeline(stage)+automaticPlacementTotals(stage)+(linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':'')+
       experimentTrendPanel(active,stage)+groupReportPanel(active,stage,reportGroups);
   }
+  const external=typeof demoMode!=='undefined'&&!demoMode&&active.visibility!=='private'?
+    externalReportControls(active.id,stage.number):'';
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+manualTrackingButton(active,stage)+(!stage.closed?(globalThis.rolloutButton?.(active)||''):'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    experimentMethodControls(active,stage,reportGroups)+segmentControls(active,stage)+takeaway+
-    (typeof demoMode==='undefined'||demoMode||active.visibility==='private'?'':'<external-experiment data-id="'+active.id+'" data-segment="'+stage.number+'"></external-experiment>')+
+    segmentControls(active,stage)+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-recovery-action data-experiment-settings="'+row.id+'">记录回收决策</button></div>')+
     '<details class="experiment-config"><summary>分组与统计设置 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</summary>'+armOverview(stage)+(stage.closed?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
-    '</details><section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
+    '</details>'+
+    external+'<div data-workspace-report>'+experimentMethodControls(active,stage,reportGroups)+takeaway+
+    '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+
     '<div class="exp-caption"><h3>每日观测 · 消耗'+(recorded.length&&linked&&!linked.uniquePair?' · 整段汇总':'')+'</h3>'+(stage.closed?'':'<button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button>')+'</div>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
@@ -350,7 +357,7 @@ function experimentDetail(active) {
     (excluded.length?'<details><summary>仅留档的观测（'+excluded.length+'）</summary>'+observationTable(excluded)+'</details>':'')+
     (old.length?'<details><summary>其他实验编号或指标的历史观测（'+old.length+'）</summary>'+old.map(s=>'<p>'+esc([s.date,s.placement||'未标注版位',s.experimentId,s.metric,s.unit,'对照 '+s.control,'实验 '+s.treatment].join(' · '))+'</p>').join('')+'</details>':'')+
     (row.dailyRevisions?.length?'<details><summary>日报修订前的原始值（'+row.dailyRevisions.length+'）</summary>'+row.dailyRevisions.map(s=>'<p>'+esc([s.date,s.placement||'未标注版位',s.metric,'对照 '+s.control,'实验 '+s.treatment,s.unit,s.source,'修订于 '+s.supersededAt].join(' · '))+'</p>').join('')+'</details>':'')+
-    '<div class="exp-context"><span>护栏　'+datum(row.guardrail)+'</span><span>回收结论　'+datum(row.conclusion)+'</span></div></section>';
+    '<div class="exp-context"><span>护栏　'+datum(row.guardrail)+'</span><span>回收结论　'+datum(row.conclusion)+'</span></div></div></section>';
 }
 
 function experimentEntry(row,selected){

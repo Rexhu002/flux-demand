@@ -1,7 +1,7 @@
 {
-  "dataMigration": "0020 将已启用数据源的历史多臂需求加入待检查队列。升级后自动取数，无需重存需求。",
-  "dataModel": "沿用现有实验臂与分天缓存。保留已有双臂配置版本和结果，新增按臂的 days[].groups 结构。",
-  "contracts": "实验数据源 v1 新增可选 arms。原适配器可继续读取两类 SID 并返回 control 和 treatment。",
+  "dataMigration": "本次交互更新无需迁移数据。",
+  "dataModel": "外部结果与工作区录入、DID 仍各自保存。",
+  "contracts": "沿用实验数据源 v1。报告按来源、实验段、指标和当前页展示和下载。",
   "environment": "沿用现有数据源登记与凭据。",
   "breakingChanges": []
 }

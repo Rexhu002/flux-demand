@@ -123,7 +123,11 @@ async function loadMemberMetrics(panel,state){
     panel.innerHTML='<label class="member-stage-label">流量组 / 实验段 <select aria-label="实验段">'+stages.map((s,i)=>
       '<option value="'+i+'"'+(i===stages.length-1?' selected':'')+'>'+esc(segmentLabel(s))+'</option>').join('')+'</select></label><div class="member-readout"></div>';
     const select=panel.querySelector('select'),detail=panel.querySelector('.member-readout');
-    const draw=()=>{const stage=stages[Number(select.value)];detail.innerHTML=memberStageReport(stage)+(state.access.demoPreview?'':'<external-experiment data-id="'+id+'" data-segment="'+stage.number+'"></external-experiment>');};
+    const draw=()=>{
+      const stage=stages[Number(select.value)];
+      detail.innerHTML=(state.access.demoPreview?'':externalReportControls(id,stage.number,state.access.companyId))+
+        '<div data-workspace-report>'+memberStageReport(stage)+'</div>';
+    };
     select.onchange=draw;draw();
   }catch(error){
     if(!panel.isConnected)return;

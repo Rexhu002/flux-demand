@@ -491,3 +491,8 @@ external-experiment [role=status]:empty{display:none}
 .gscroll .gtask-label,.gscroll .ghead>b:first-child,.gscroll .gname[href],.gscroll .drop-lane>b{z-index:3}
 .unscheduled a.backlog-card{cursor:pointer;text-decoration:none;color:inherit}
 @media(max-width:700px){.gscroll .gantt{--gtitle:100px;--gowner:52px;--gengineers:68px}.gscroll .gperson{padding-inline:4px}}
+
+.external-report-source:not([hidden]){display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}
+.external-summary dl{display:flex;flex-wrap:wrap;gap:8px 24px;margin:6px 0 12px}
+.external-summary dt{font-size:.85rem;color:var(--muted)}.external-summary dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
+external-experiment h4{margin:12px 0 5px}
