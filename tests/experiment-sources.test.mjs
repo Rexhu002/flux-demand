@@ -440,3 +440,13 @@ test('DID backfills the saved baseline with the current SIDs while ordinary resu
   }
   assert.ok(pages>1);assert.equal(earliest,'2020-01-02');
 });
+
+test('dates alone enable external DID for a segment without a reporting ID or metric',async t=>{
+  const h=fixture(t);
+  const window={experimentId:'',metric:'消耗',unit:'元',start:'2020-11-10',intervention:'2020-11-19',end:'2020-11-21'};
+  await h.save({...demand,sidStart:'2020-11-01',didWindows:[window]});
+  await h.enable();await h.tick(simulated(demand.expEnd));
+  const result=await h.json(detail+'&view=did');
+  assert.equal(result.days[0].date,window.start);
+  assert.equal(result.days.at(-1).date,window.end);
+});

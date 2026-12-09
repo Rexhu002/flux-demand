@@ -4,7 +4,38 @@ function didSeriesMatches(a,b) {
   return a.experimentId===b.experimentId && experimentMetricLabel(a.metric)===experimentMetricLabel(b.metric) && (a.unit||'')===(b.unit||'');
 }
 function didSeries(row) {
-  return {experimentId:row.experimentId||'',metric:row.primaryMetric||'',unit:row.unit||''};
+  return {experimentId:row.experimentId||'',metric:row.primaryMetric||'消耗',unit:row.unit||(row.primaryMetric?'':'元')};
+}
+function currentDidWindow(row){
+  const series=didSeries(row);
+  return row.didWindows?.find(w=>didSeriesMatches(w,series));
+}
+const didDates=[['start','基线开始日'],['intervention','策略生效日'],['end','观察结束日']];
+function didDateFields(w,required=false){
+  return '<div class="formgrid">'+didDates.map(([key,label])=>'<label class="field">'+label+
+    '<input type="date" name="did_'+key+'" '+(required?'required ':'')+'value="'+esc(w?.[key]||'')+'"></label>').join('')+'</div>'+
+    '<p class="exp-note">基线截至策略生效前一天，生效次日起统计实验表现。</p>';
+}
+function didDateError(row,config){
+  if(!validDidWindow(config))return '请填全三个日期，基线开始日须早于策略生效日，观察结束日须在生效日当天或之后。';
+  if(row.sidStart&&config.start<row.sidStart)return '基线开始日须在当前分段生效日当天或之后。';
+  return '';
+}
+function replaceDidWindow(row,prior,config,now){
+  const windows=(row.didWindows||[]).filter(w=>w!==prior);
+  if(config)windows.push(config);
+  const text=config?'设置 DID 分析窗口：'+config.start+' 至 '+config.end+'，干预日 '+config.intervention:'清除本段 DID 分析窗口';
+  return {...row,didWindows:windows,updated:now,logs:[...(row.logs||[]),{at:now,text}]};
+}
+function applyDidDates(row,form,now){
+  const fields=didDates.map(([key])=>form.elements['did_'+key]);
+  if(!fields.some(field=>field&&field.value!==field.defaultValue))return row;
+  const prior=currentDidWindow(row);
+  if(fields.every(field=>!field.value))return prior?replaceDidWindow(row,prior,null,now):row;
+  const config={...didSeries(row),...prior,...Object.fromEntries(didDates.map(([key],i)=>[key,fields[i].value]))};
+  const error=didDateError(row,config);
+  if(error)throw Error(error);
+  return replaceDidWindow(row,prior,config,now);
 }
 function validDidWindow(w) {
   return [w.start,w.intervention,w.end].every(date=>typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
@@ -127,12 +158,12 @@ function didPanel(row,readOnly=false) {
   return head+didResult(w,didEstimate(row,w,row.closed||reportToday()));
 }
 function didPanelHeader(row,readOnly,w,external=false){
-  const metric=experimentMetricLabel(row.primaryMetric)||'';
-  const canConfigure=!readOnly&&row.experimentId&&metric;
+  const metric=experimentMetricLabel(didSeries(row).metric);
+  const canConfigure=!readOnly;
   return '<div class="exp-caption"><h3>双重差分（DID）'+(metric?' · '+esc(metric):'')+'</h3>'+(canConfigure?'<button class="outline" '+(external?'data-did-external ':'')+'data-did-setup="'+row.id+'">'+(w?'调整窗口':'设置分析窗口')+'</button>':'')+'</div>';
 }
 function didWindowHint(row,readOnly){
-  return '<p class="exp-note">'+(readOnly?'本段尚未配置 DID 分析窗口。':row.experimentId&&row.primaryMetric?'设置基线期、干预日期和结束日期，即可比较两组前后变化。':'填写实验编号和日报指标后可设置 DID 分析。')+'</p>';
+  return '<p class="exp-note">'+(readOnly?'本段尚未配置 DID 分析窗口。':'设置分析日期后，即可比较实验组与对照组在策略生效前后的变化。')+'</p>';
 }
 function didResult(w,d){
   const line=(label,field)=>{
@@ -146,16 +177,15 @@ function didResult(w,d){
     '<p class="exp-note">截至 '+d.through+'，干预前覆盖 '+d.pre.count+'/'+d.pre.expected+' 天，干预后覆盖 '+d.post.count+'/'+d.post.expected+' 天。按有配对观测的日期等权计算。因果解读依赖干预前两组趋势平行。</p>';
 }
 function didSetup(row,external=false) {
-  if(!row?.experimentId||!row.primaryMetric)return;
+  if(!row||row.archived)return;
   const s=didSeries(row),w=(row.didWindows||[]).find(c=>didSeriesMatches(c,s));
-  const field=(label,name,value)=>'<label class="field">'+label+'<input type="date" name="'+name+'" required value="'+esc(value||'')+'"></label>';
   const options=didSources(row,s),unique=uniqueDidGroup(row,options);
   const choice=w?.observationSource||(unique?options[0].key:'daily');
   const source='<label class="field">观测来源<select name="observationSource">'+[...options,{key:'daily',label:'整段实验日报'}].map(o=>
     '<option value="'+esc(o.key)+'" '+(choice===o.key?'selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select></label>';
-  openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-external="'+(external?1:0)+'" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc(s.experimentId)+' · '+esc(experimentMetricLabel(s.metric))+'</p>'+
+  openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-external="'+(external?1:0)+'" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc([s.experimentId,experimentMetricLabel(s.metric)].filter(Boolean).join(' · '))+'</p>'+
     '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天仅保留原始记录，干预后从次日计算。</p>'+
-    (external?'<p class="exp-note">这三个日期同时用于工作区与外部取数。外部报告仅使用本段已登记版位的配对数据。</p>':source+placementPicker('didPlacements',w?w.placements||[]:trackPlacements(row),row))+field('基线期开始','start',w?.start)+field('干预日期','intervention',w?.intervention)+field('干预期结束','end',w?.end)+
+    (external?'<p class="exp-note">这三个日期同时用于工作区与外部取数。外部报告仅使用本段已登记版位的配对数据。</p>':source+placementPicker('didPlacements',w?w.placements||[]:trackPlacements(row),row))+didDateFields(w,true)+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存窗口</button></div></form>');
 }
 document.addEventListener('click',event=>{
@@ -174,19 +204,15 @@ document.addEventListener('submit',async event=>{
     form.querySelector('.exp-error').textContent='实验信息已更新，请重新打开设置。';return;
   }
   const fd=new FormData(form);
-  const config={...didSeries(row),placements:fd.getAll('didPlacements'),observationSource:fd.get('observationSource'),start:fd.get('start'),intervention:fd.get('intervention'),end:fd.get('end')};
+  const config={...didSeries(row),placements:fd.getAll('didPlacements'),observationSource:fd.get('observationSource'),...Object.fromEntries(didDates.map(([key])=>[key,fd.get('did_'+key)]))};
   if(form.dataset.external==='1'){
     const prior=row.didWindows?.find(w=>didSeriesMatches(w,config));
     config.placements=prior?.placements||trackPlacements(row);
     config.observationSource=prior?prior.observationSource:(didSources(row,config)[0]?.key||'daily');
   }
   if(config.placements.length>1&&config.observationSource==='daily'){form.querySelector('.exp-error').textContent='合并多个版位请先选择有 SID 的分组来源。';return;}
-  if(row.sidStart && config.start<row.sidStart){form.querySelector('.exp-error').textContent='基线期须从本段生效日或之后开始。';return;}
-  if(!validDidWindow(config)){
-    form.querySelector('.exp-error').textContent='基线开始日期须早于干预日期，结束日期须在干预日当天或之后。';return;
-  }
-  const now=new Date().toISOString();
-  const next={...row,didWindows:[...(row.didWindows||[]).filter(w=>!didSeriesMatches(w,config)),config],updated:now,
-    logs:[...row.logs,{at:now,text:'设置 DID 分析窗口：'+config.start+' 至 '+config.end+'，干预日 '+config.intervention}]};
+  const error=didDateError(row,config);
+  if(error){form.querySelector('.exp-error').textContent=error;return;}
+  const next=replaceDidWindow(row,currentDidWindow(row),config,new Date().toISOString());
   if(await save(records.map(r=>r.id===row.id?next:r))){dialog.close();render();toast('DID 分析窗口已保存');}
 });

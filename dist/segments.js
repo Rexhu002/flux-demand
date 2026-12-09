@@ -58,7 +58,8 @@ function armOverview(stage,arms=knownArms(stage)){
     '<tr><td>'+(a.role==='control'?'对照组':'实验组')+'</td><td>'+esc(a.name)+'</td><td>'+esc(a.sid||'待分配')+'</td><td>'+esc(a.share==null?'未填写':a.share+'%')+'</td><td>'+esc(a.strategy||'待补充')+'</td></tr>').join('')+'</tbody></table></div>';
 }
 function experimentSetupFacts(stage){
-  const values=[['实际上线日',stage.launchDate],['观察周期',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
+  const did=currentDidWindow(stage);
+  const values=[...(did?didDates.map(([key,label])=>['DID '+label,did[key]]):[]),['实际上线日',stage.launchDate],['观察周期',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
     ['实验编号',stage.experimentId],['日报指标',[stage.primaryMetric,stage.unit].filter(Boolean).join(' · ')],
     ['护栏指标与表现',stage.guardrail],['来源备注',stage.source]].filter(([,value])=>value);
   return values.length?'<dl class="request-facts">'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>':'';
@@ -96,13 +97,14 @@ function armInitialDate(row,existing){
   if(!existing&&row?.launchDate&&row.launchDate<=reportToday())return row.launchDate;
   return reportToday();
 }
-const experimentSetupKeys=['experimentId','launchDate','expStart','primaryMetric','unit','guardrail'];
+const experimentSetupKeys=['launchDate','expStart'];
 function experimentSetupBaseline(row){
   return JSON.stringify([runNumber(row),knownArms(row),row.experimentArmDraft,row.armDraftStart,row.sidStart,row.expEnd,
-    ...experimentSetupKeys.map(k=>row[k]),trackPlacements(row),!!row.mergeTrackingPlacements]);
+    ...experimentSetupKeys.map(k=>row[k]),row.experimentId,row.primaryMetric,row.unit,row.didWindows,trackPlacements(row),!!row.mergeTrackingPlacements]);
 }
 function mountExperimentSetup(target,row={}){
   const existing=hasExistingSegment(row),arms=existing?knownArms(row):row.experimentArmDraft||[];
+  const did=currentDidWindow(row);
   target.innerHTML='<section><h3>实验分组与 SID</h3><p class="exp-note">同组多个 SID 用逗号分隔。复制一列 SID 可按分组逐行粘贴。</p>'+
     armSections(arms,true)+'</section><div data-arm-effective class="formgrid"><label class="field">分组生效日（北京时间）<input required name="armStart" type="date" max="'+reportToday()+'" value="'+esc(armInitialDate(row,existing))+'"></label>'+
     (existing?'<label class="field">调整原因<input name="armReason" maxlength="120"></label>':'')+'</div>'+
@@ -110,14 +112,21 @@ function mountExperimentSetup(target,row={}){
     '<p class="arm-effect" role="status"></p><details class="config-params"><summary>统计日期</summary><div class="formgrid">'+
     flowField(row,'launchDate','date')+flowField(row,'expStart','date')+
     '<label class="field">观察结束<input name="armEnd" type="date" value="'+esc(row.expEnd)+'"></label></div></details>'+
-    '<details class="config-params"><summary>DID 指标与放量护栏</summary><div class="formgrid">'+
-    ['experimentId','primaryMetric','unit','guardrail'].map(k=>flowField(row,k)).join('')+'</div></details>';
+    '<details class="config-params"><summary>DID 分析时间（选填）</summary>'+didDateFields(did)+'</details>';
   target.dataset.initial=JSON.stringify(armInputs(target));target.dataset.run=String(runNumber(row));
   target.dataset.isNew=String(row.id==null);
   target.dataset.baseline=experimentSetupBaseline(row);target.dataset.draftBaseline=draftValues(target);
   const update=()=>{
     const edited=armInputs(target),newRun=existing&&!matchingArms(row,edited)&&JSON.stringify(edited)!==target.dataset.initial;
     const form=target.closest('form'),date=form.elements.armStart.value;
+    if(did&&target.dataset.newDidRun!==String(newRun)){
+      for(const [key] of didDates){
+        const field=form.elements['did_'+key],pristine=field.value===field.defaultValue;
+        field.defaultValue=newRun?'':did[key];
+        if(pristine)field.value=field.defaultValue;
+      }
+      target.dataset.newDidRun=String(newRun);
+    }
     target.querySelector('[data-arm-effective]').hidden=existing&&!newRun;
     form.elements.armStart.required=!existing||newRun;
     if(form.elements.armReason)form.elements.armReason.required=newRun;
@@ -224,6 +233,7 @@ function applyExperimentSetup(row,form,now){
     next=applyDemandArms(row,form,now);
   }
   const changed=Object.keys(values);
+  next=applyDidDates(next,form,now);
   if(!changed.length)return next;
   next={...next,...values};
   const issue=validateWorkflow(next,next.sidStart,{...values,...(next.sidStart!==row.sidStart?{sidStart:next.sidStart}:{})});

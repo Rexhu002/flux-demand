@@ -195,6 +195,11 @@ function applyDailyBatch(records, payload, now=new Date().toISOString()) {
     if (prior.length===1 && !finalizing && Object.keys(sample).every(k=>sample[k]===old[k])) continue;
     const updated={...row,experimentId:sample.experimentId,primaryMetric:row.primaryMetric||sample.metric,unit:auxiliarySpend?row.unit:sample.unit,
       dailyMeasurements:[...series.filter(s=>snapshotKey(s,options)!==key),{...sample,updatedAt:now}],updated:now};
+    // Bind dates configured before the first measurement to the imported experiment series.
+    if(row.didWindows?.length&&(!row.experimentId||!row.primaryMetric)){
+      const pending=currentDidWindow(row);
+      if(pending)updated.didWindows=row.didWindows.map(w=>w===pending?{...w,...didSeries(updated)}:w);
+    }
     if(old)updated.dailyRevisions=[...(row.dailyRevisions||[]),...prior.map(previous=>({...previous,supersededAt:now}))];
     lookup.set(row.id,updated);
     changed.set(row.id,(changed.get(row.id)||0)+1);
@@ -375,7 +380,7 @@ function experimentDetail(active) {
     experimentSetupDisclosure(stage,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+
     experimentMethodControls()+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
-    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
+    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
     '<details class="observation-ledger"><summary>消耗录入与修订记录</summary>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+

@@ -23,8 +23,8 @@ function registeredSources(env,company){
 function experimentDidWindow(stage,placement){
   if(!Array.isArray(stage.didWindows))return null;
   const metricLabel=metric=>metric==='点击率'||/^ctr$/i.test(metric)?'CTR':metric;
-  return stage.didWindows.find(w=>w&&w.experimentId===stage.experimentId&&metricLabel(w.metric)===metricLabel(stage.primaryMetric)&&
-    (w.unit||'')===(stage.unit||'')&&[w.start,w.intervention,w.end].every(expDay)&&w.start<w.intervention&&w.intervention<=w.end&&
+  return stage.didWindows.find(w=>w&&w.experimentId===(stage.experimentId||'')&&metricLabel(w.metric)===metricLabel(stage.primaryMetric||'消耗')&&
+    (w.unit||'')===(stage.unit||(stage.primaryMetric?'':'元'))&&[w.start,w.intervention,w.end].every(expDay)&&w.start<w.intervention&&w.intervention<=w.end&&
     (!w.placements?.length||w.placements.length===1&&w.placements[0]===placement));
 }
 
