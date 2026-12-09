@@ -78,6 +78,16 @@ test('manual modal appends named SID queries through SQLite and rejects overlap 
     assert.notEqual(second.manualObservations[0].id,second.manualObservations[1].id);
     assert.deepEqual(second.metricGroups,original.metricGroups);assert.deepEqual(second.didWindows,original.didWindows);
     assert.match(ctx.segmentOptions(second,1),new RegExp(second.manualObservations[1].id));
+    elements.abStart.value=date(24);
+    ctx.chooseExperimentStart=async(sid,start,launch,manual)=>{
+      assert.equal(sid,date(22));assert.equal(start,date(24));assert.equal(manual,true);return 'cancel';
+    };
+    await submit({target:form,preventDefault(){}});assert.equal((await stored()).manualObservations.length,2);
+    ctx.chooseExperimentStart=async()=>'follow';
+    await submit({target:form,preventDefault(){}});
+    const corrected=await stored();
+    assert.equal(corrected.manualObservations.at(-1).abStart,date(23));
+    assert.equal(corrected.expStart,original.expStart);assert.equal(corrected.sidStart,original.sidStart);
     elements.controlSids.value='A';await submit({target:form,preventDefault(){}});assert.match(error.textContent,/一次/);
   }finally{db.close();}
 });

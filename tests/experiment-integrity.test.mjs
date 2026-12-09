@@ -288,3 +288,27 @@ test('shared experiment setup applies settings and SID changes atomically to the
   assert.deepEqual(ctx.trackPlacements(reassigned),['search']);assert.equal(reassigned.mergeTrackingPlacements,undefined);
   assert.equal(row.segmentHistory,undefined);assert.equal(row.sid,'B');
 });
+
+test('SID next-day follow and manual overrides survive date edits, clearing and segment rollover',()=>{
+  const c=app();
+  for(const [day,next] of [['2026-12-02','2026-12-03'],['2026-12-31','2027-01-01'],['2024-02-28','2024-02-29'],['2026-02-28','2026-03-01']])
+    assert.equal(c.sidNextDay(day),next);
+  const el={armStart:{value:'2026-12-02'},expStart:{value:''},expStartMode:{value:'follow'}};
+  c.updateStartControls(el,{target:el.armStart},true);assert.equal(el.expStart.value,'2026-12-03');
+  el.expStart.value='2026-12-04';c.updateStartControls(el,{target:el.expStart},false);
+  assert.equal(el.expStartMode.value,'manual');
+  el.armStart.value='2026-12-05';c.updateStartControls(el,{target:el.armStart},true);assert.equal(el.expStart.value,'2026-12-04');
+  el.expStartMode.value='follow';c.updateStartControls(el,{target:el.expStartMode},false);assert.equal(el.expStart.value,'2026-12-06');
+  el.armStart.value='';c.updateStartControls(el,{target:el.armStart},true);assert.equal(el.expStart.value,'2026-12-06');
+  const legacy={logs:[],sid:'B',sidStart:'2026-11-20',expStart:'2026-11-22'};
+  assert.equal(c.experimentStartMode(legacy),'manual');
+  const switched=c.switchSegment(legacy,{sid:'C',original:'B',reason:'放量',start:'2026-11-25'},updatedAt,'2026-11-30');
+  assert.equal(switched.expStart,'2026-11-22');assert.equal(switched.expStartMode,'manual');
+  assert.equal(switched.segmentHistory[0].expStart,'2026-11-22');
+  assert.equal(switched.segmentHistory[0].start,'2026-11-20');assert.ok(!Object.hasOwn(legacy,'expStartMode'));
+  assert.equal(c.experimentStartMode({...legacy,expStart:'2026-11-21',expStartMode:'manual'}),'manual');
+  assert.match(c.startDateAdvice('2026-12-02','2026-12-04'),/2026-12-03 不会取数/);
+  assert.match(c.startDateAdvice('2026-12-02','2026-12-01','2026-12-04'),/推后到 2026-12-05/);
+  assert.equal(c.startDateAdvice('','2026-12-04'),'');
+  assert.equal(c.startDateAdvice('2026-12-02','2026-12-03'),'');
+});

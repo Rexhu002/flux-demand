@@ -1,6 +1,6 @@
 'use strict';
 
-const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expEnd','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions','placements','trackingPlacements','mergeTrackingPlacements','manualWindow','manualObservations','sidDaily'];
+const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expStartMode','expEnd','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions','placements','trackingPlacements','mergeTrackingPlacements','manualWindow','manualObservations','sidDaily'];
 let viewingSegment=null;
 function runNumber(row){return (row.segmentHistory||[]).length+1}
 function segmentLabel(s){
@@ -10,21 +10,73 @@ function activeSegment(row){
   return {number:runNumber(row),sid:row.sid||'',start:row.sidStart||'',closed:'',state:row.state,...Object.fromEntries(segmentFields.filter(k=>k in row).map(k=>[k,row[k]]))};
 }
 function allSegments(row){return [...(row.segmentHistory||[]),activeSegment(row)]}
-function switchSegment(row,{sid,original,start,reason,arms,guardrail=row.guardrail||'',expEnd=row.expEnd||''},now=new Date().toISOString(),today=reportToday()){
+function sidNextDay(date){
+  return date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date))?revDay(date,1):'';
+}
+function experimentStartMode(row){
+  if(['manual','follow'].includes(row.expStartMode))return row.expStartMode;
+  return row.expStart&&row.expStart!==sidNextDay(row.sidStart||row.armDraftStart)?'manual':'follow';
+}
+function startDateAdvice(sid,date,launch='',manual=false){
+  const rule=sidNextDay(sid);
+  if(!rule||!date||date===rule)return '';
+  if(manual)return '本段 SID 切换日为 '+sid+'，次日为 '+rule+'。当前 A/B 期从 '+date+' 开始，将按自选窗口查看已产出的完整日。';
+  const first=[rule,date,sidNextDay(launch)].sort().at(-1),lastSkipped=revDay(first,-1);
+  const skipped=rule===lastSkipped?rule:rule+' 至 '+lastSkipped;
+  return 'SID 切换日为 '+sid+'，按规则实验开始日应为 '+rule+'。'+
+    (date<rule?'当前填写 '+date+'，实际取数首日会推后到 '+first+'。':
+    '保留 '+date+' 后，实验首日将从 '+first+' 开始，'+skipped+' 不会取数。');
+}
+async function chooseExperimentStart(sid,date,launch='',manual=false){
+  const message=startDateAdvice(sid,date,launch,manual);
+  if(!message)return 'keep';
+  const modal=document.createElement('dialog');
+  modal.className='date-rule-dialog';
+  modal.setAttribute('aria-label','确认实验日期');
+  modal.innerHTML='<form method="dialog"><div class="dbody"><h2>确认实验日期</h2><p>'+esc(message)+'</p></div><div class="actions">'+
+    '<button class="outline" value="cancel" autofocus>返回编辑</button><button class="outline" value="keep">保留当前值</button>'+
+    '<button class="primary" value="follow">按规则修正为 '+esc(sidNextDay(sid))+'</button></div></form>';
+  document.body.append(modal);
+  return new Promise(resolve=>{
+    modal.addEventListener('close',()=>{const action=modal.returnValue;modal.remove();resolve(action||'cancel');},{once:true});
+    modal.showModal();
+  });
+}
+function updateStartControls(elements,event,sidChanged){
+  const {armStart,expStart,expStartMode}=elements;
+  if(event?.target===expStart)expStartMode.value='manual';
+  if(expStartMode.value==='follow'&&armStart.value&&(sidChanged||event?.target===expStartMode))
+    expStart.value=sidNextDay(armStart.value);
+}
+async function reviewExperimentSetup(form){
+  const panel=form.querySelector('#demand-arm-fields');
+  if(!panel||panel.hidden||form.id==='reqform'&&panel.dataset.draftBaseline===draftValues(panel))return true;
+  const {armStart,expStart,expStartMode,launchDate}=form.elements;
+  const launch=panel.dataset.newRun==='true'&&launchDate.value===launchDate.defaultValue?'':launchDate.value;
+  const action=await chooseExperimentStart(armStart.value,expStart.value,launch);
+  if(action==='cancel')return false;
+  if(action==='follow'){
+    expStartMode.value='follow';expStart.value=sidNextDay(armStart.value);
+    expStartMode.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  return true;
+}
+function switchSegment(row,{sid,original,start,reason,arms,expStartMode=experimentStartMode(row),expStart,guardrail=row.guardrail||'',expEnd=row.expEnd||''},now=new Date().toISOString(),today=reportToday()){
   sid=sid.trim();original=original.trim();reason=reason.trim();
   if(!sid||(!arms && sid===(row.sid||original)))throw new Error('请输入不同于当前流量组的新 SID。');
   if(hasExistingSegment(row)&&!reason)throw new Error('请填写本次调整实验分组的原因。');
   const last=[row.sidStart||'',row.collected||'',...(row.dailyMeasurements||[]).map(s=>s.date),...(row.sidDaily||[]).map(s=>s.date),...(row.metricGroups||[]).flatMap(g=>g.days.map(d=>d.date))].sort().at(-1);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isFinite(Date.parse(start))||revDay(start,0)!==start||start>today||start<last)
     throw new Error('切换日期应在旧段最近观测或回收日当天及以后，且不晚于今天。');
+  expStart??=expStartMode==='manual'?(row.expStart||''):sidNextDay(start);
   if(expEnd && expEnd<start)throw new Error('观察结束日早于本次生效日，请调整或清空结束日。');
   if(arms && !hasExistingSegment(row)){
-    return {...row,sid,sidChangeReason:reason,sidStart:start,expStart:row.expStart&&row.expStart>start?row.expStart:start,guardrail,expEnd,armDraftStart:undefined,experimentArmDraft:undefined,experimentArms:arms,updated:now,
+    return {...row,sid,sidChangeReason:reason,sidStart:start,expStart,expStartMode,guardrail,expEnd,armDraftStart:undefined,experimentArmDraft:undefined,experimentArms:arms,updated:now,
       logs:[...row.logs,{at:now,text:'设置实验分组：'+arms.map(a=>a.name+' ('+a.sid+')').join(' / ')+'；生效日 '+start+(reason?'；'+reason:'')}]};
   }
   const previous={...activeSegment(row),sid:row.sid||original,closed:start,closedAt:now,switchReason:reason};
   const history=[...(row.segmentHistory||[]),previous];
-  const next={...row,experimentArms:arms,sid,sidChangeReason:reason,sidStart:start,segmentHistory:history,manualWindow:null,manualObservations:[],sidDaily:[],launchDate:'',expStart:start,expEnd,collected:'',control:'',treatment:'',
+  const next={...row,experimentArms:arms,sid,sidChangeReason:reason,sidStart:start,segmentHistory:history,manualWindow:null,manualObservations:[],sidDaily:[],launchDate:'',expStart,expStartMode,expEnd,collected:'',control:'',treatment:'',
     guardrail,source:row.source||'',conclusion:'',conclusionChangeReason:'',conclusionChangeAt:'',dailyMeasurements:[],dailyRevisions:[],didWindows:[],metricGroups:[],partitionDelays:[],experimentDecisions:[],updated:now};
   next.logs=[...row.logs,{at:now,text:'切换流量组：'+segmentLabel(previous)+' → '+segmentLabel(activeSegment(next))+'；生效日 '+start+(reason?'；'+reason:'')}];
   return Array.isArray(row.placements)?withDemandPlacements(next,row.placements):next;
@@ -99,26 +151,41 @@ function armInitialDate(row,existing){
 }
 const experimentSetupKeys=['launchDate','expStart'];
 function experimentSetupBaseline(row){
-  return JSON.stringify([runNumber(row),knownArms(row),row.experimentArmDraft,row.armDraftStart,row.sidStart,row.expEnd,
+  return JSON.stringify([runNumber(row),knownArms(row),row.experimentArmDraft,row.armDraftStart,row.sidStart,row.expStartMode,row.expEnd,
     ...experimentSetupKeys.map(k=>row[k]),row.experimentId,row.primaryMetric,row.unit,row.didWindows,trackPlacements(row),!!row.mergeTrackingPlacements]);
 }
 function mountExperimentSetup(target,row={}){
   const existing=hasExistingSegment(row),arms=existing?knownArms(row):row.experimentArmDraft||[];
   const did=currentDidWindow(row);
+  const initialSid=existing?row.sidStart||'':armInitialDate(row,false),mode=experimentStartMode(row);
+  const beginDate=row.expStart||(!existing&&mode==='follow'?sidNextDay(initialSid):'');
   target.innerHTML='<section><h3>实验分组与 SID</h3><p class="exp-note">同组多个 SID 用逗号分隔。复制一列 SID 可按分组逐行粘贴。</p>'+
-    armSections(arms,true)+'</section><div data-arm-effective class="formgrid"><label class="field">分组生效日（北京时间）<input required name="armStart" type="date" max="'+reportToday()+'" value="'+esc(armInitialDate(row,existing))+'"></label>'+
+    armSections(arms,true)+'</section><div data-arm-effective class="formgrid"><label class="field">SID 切换日（北京时间）<input required name="armStart" type="date" max="'+reportToday()+'" value="'+esc(initialSid)+'"></label>'+
+    '<label class="field">实验开始日<input name="expStart" type="date" value="'+esc(beginDate)+'"></label>'+
+    '<label class="field">开始日规则<select name="expStartMode"><option value="follow" '+(mode==='follow'?'selected':'')+'>跟随切换日（次日）</option><option value="manual" '+(mode==='manual'?'selected':'')+'>手动指定</option></select></label>'+
     (existing?'<label class="field">调整原因<input name="armReason" maxlength="120"></label>':'')+'</div>'+
     (existing?'':'<label><input name="activateDraft" type="checkbox">保存后让分组生效并开始追踪</label>')+
     '<p class="arm-effect" role="status"></p><details class="config-params"><summary>统计日期</summary><div class="formgrid">'+
-    flowField(row,'launchDate','date')+flowField(row,'expStart','date')+
+    flowField(row,'launchDate','date')+
     '<label class="field">观察结束<input name="armEnd" type="date" value="'+esc(row.expEnd)+'"></label></div></details>'+
     '<details class="config-params"><summary>DID 分析时间（选填）</summary>'+didDateFields(did)+'</details>';
   target.dataset.initial=JSON.stringify(armInputs(target));target.dataset.run=String(runNumber(row));
   target.dataset.isNew=String(row.id==null);
-  target.dataset.baseline=experimentSetupBaseline(row);target.dataset.draftBaseline=draftValues(target);
-  const update=()=>{
+  target.dataset.baseline=experimentSetupBaseline(row);
+  let switching=false,currentSid=initialSid,nextSid=armInitialDate(row,true),previousDate=initialSid,originalBegin=beginDate,originalMode=mode;
+  const update=event=>{
     const edited=armInputs(target),newRun=existing&&!matchingArms(row,edited)&&JSON.stringify(edited)!==target.dataset.initial;
-    const form=target.closest('form'),date=form.elements.armStart.value;
+    const form=target.closest('form'),field=form.elements.armStart;
+    const changedRun=switching!==newRun;
+    if(changedRun){
+      if(newRun){currentSid=field.value;originalBegin=form.elements.expStart.value;originalMode=form.elements.expStartMode.value;field.value=currentSid===initialSid?nextSid:currentSid;}
+      else{nextSid=field.value;field.value=currentSid;}
+      switching=newRun;
+    }
+    const date=field.value;
+    updateStartControls(form.elements,event,date!==previousDate||changedRun);
+    if(changedRun&&!newRun&&originalMode==='follow'&&form.elements.expStartMode.value==='follow')form.elements.expStart.value=originalBegin;
+    previousDate=date;target.dataset.newRun=String(newRun);
     if(did&&target.dataset.newDidRun!==String(newRun)){
       for(const [key] of didDates){
         const field=form.elements['did_'+key],pristine=field.value===field.defaultValue;
@@ -127,22 +194,24 @@ function mountExperimentSetup(target,row={}){
       }
       target.dataset.newDidRun=String(newRun);
     }
-    target.querySelector('[data-arm-effective]').hidden=existing&&!newRun;
-    form.elements.armStart.required=!existing||newRun;
-    if(form.elements.armReason)form.elements.armReason.required=newRun;
+    field.required=newRun||!!form.elements.activateDraft?.checked;
+    if(form.elements.armReason){
+      form.elements.armReason.required=newRun;form.elements.armReason.closest('label').hidden=!newRun;
+    }
     const planned=!existing&&!form.elements.activateDraft.checked;
     const launch=form.elements.launchDate,begin=form.elements.expStart;
-    const first=date&&[revDay(date,1),launch.value&&(!newRun||launch.value!==launch.defaultValue)?revDay(launch.value,1):'',!newRun||begin.value!==begin.defaultValue?begin.value:''].sort().at(-1);
+    const first=date&&[revDay(date,1),launch.value&&(!newRun||launch.value!==launch.defaultValue)?revDay(launch.value,1):'',begin.value].sort().at(-1);
     const ids=groups=>new Set(groups.flatMap(a=>a.sid.split(/[,，、]/).map(s=>s.trim()).filter(Boolean)));
     const before=ids(arms),after=ids(edited);
     const added=[...after].filter(id=>!before.has(id)),removed=[...before].filter(id=>!after.has(id));
     const delta=[added.length?'新增 SID '+added.join('、'):'',removed.length?'移出 SID '+removed.join('、'):''].filter(Boolean).join('；');
-    target.querySelector('.arm-effect').textContent=planned?'保存为计划分组，SID 可稍后填写。':
+    target.querySelector('.arm-effect').textContent=(planned?'保存为计划分组，SID 可稍后填写。':
       existing&&!newRun?'沿用第 '+runNumber(row)+' 段及已有观测。':
-      (newRun?'将封存第 '+runNumber(row)+' 段并开始第 '+(runNumber(row)+1)+' 段。':'登记后开始第 1 段。')+(newRun&&delta?delta+'。':'')+
+      (newRun?'将封存第 '+runNumber(row)+' 段并开始第 '+(runNumber(row)+1)+' 段。':'登记后开始第 1 段。')+(newRun&&delta?delta+'。':''))+
       (first?(form.elements.armEnd.value&&first>form.elements.armEnd.value?'观察结束日前没有完整统计日。':'首个可统计的完整日为 '+first+'。'):'');
   };
   target.oninput=update;target.onchange=update;update();
+  target.dataset.draftBaseline=draftValues(target);
 }
 function openDemandArms(form,row){
   const target=form.querySelector('#demand-arm-fields'),button=form.querySelector('[data-edit-arms]');
@@ -202,12 +271,12 @@ function applyDemandArms(row,form,now){
   const start=form.elements.armStart.value,expEnd=form.elements.armEnd.value;
   if(!existing&&!activate)return saveArmDraft(row,readArmFields(scope,true),start,expEnd,row.guardrail||'',now);
   const arms=readArmFields(scope);
-  if(existing&&(changed('armStart')||changed('armReason'))&&matchingArms(row,arms))
-    throw Error('生效日与调整原因仅在开始新实验段时使用。');
-  return saveArmConfiguration(row,arms,{start,expEnd,expStart:form.elements.expStart?.value,reason:form.elements.armReason?.value||''},now);
+  if(existing&&changed('armReason')&&matchingArms(row,arms))
+    throw Error('调整原因仅在开始新实验段时使用。');
+  return saveArmConfiguration(row,arms,{start,expEnd,...(form.elements.expStartMode?{expStart:form.elements.expStart.value,expStartMode:form.elements.expStartMode.value}:{}),reason:form.elements.armReason?.value||''},now);
 }
 function saveArmDraft(row,arms,start,expEnd,guardrail,now){
-  if(!start||start>reportToday())throw Error('请填写有效的分组生效日。');
+  if(start&&start>reportToday())throw Error('请填写有效的分组生效日。');
   if(expEnd&&expEnd<start)throw Error('观察结束日不能早于分组生效日。');
   if(JSON.stringify(arms)===JSON.stringify(row.experimentArmDraft||[])&&start===row.armDraftStart&&
       expEnd===(row.expEnd||'')&&guardrail===(row.guardrail||''))return row;
@@ -227,17 +296,32 @@ function applyExperimentSetup(row,form,now){
   const sameArms=panel.dataset.initial===JSON.stringify(armInputs(panel));
   const armStart=form.elements.armStart,armEnd=form.elements.armEnd;
   let next=row;
-  if(sameArms&&!form.elements.activateDraft?.checked&&armStart.value===armStart.defaultValue&&!form.elements.armReason?.value){
+  if(sameArms&&!form.elements.activateDraft?.checked&&(armStart.value===armStart.defaultValue||hasExistingSegment(row))&&!form.elements.armReason?.value){
     if(armEnd.value!==armEnd.defaultValue)values.expEnd=armEnd.value;
   }else{
     next=applyDemandArms(row,form,now);
   }
+  if(form.elements.expStartMode){
+    const mode=form.elements.expStartMode.value,begin=form.elements.expStart.value;
+    const changedRule=mode!==experimentStartMode(row),changedSid=armStart.value!==armStart.defaultValue;
+    if(mode!==next.expStartMode&&(changedRule||changedSid||Object.hasOwn(values,'expStart')||next!==row))values.expStartMode=mode;
+    if((next!==row||changedSid||changedRule)&&begin!==(next.expStart||''))values.expStart=begin;
+    if(hasExistingSegment(row)&&next.sidStart===row.sidStart&&changedSid){
+      const lastClosed=row.segmentHistory?.at(-1)?.closed;
+      if(armStart.value&&lastClosed&&armStart.value<lastClosed)throw Error('当前段切换日不能早于上一段封存日 '+lastClosed+'。');
+      values.sidStart=armStart.value;
+    }
+    if(!hasExistingSegment(row)&&!form.elements.activateDraft?.checked&&armStart.value&&!next.armDraftStart){
+      values.armDraftStart=armStart.value;
+      if(begin!==(next.expStart||''))values.expStart=begin;
+    }
+  }
   const changed=Object.keys(values);
-  next=applyDidDates(next,form,now);
-  if(!changed.length)return next;
+  if(!changed.length)return applyDidDates(next,form,now);
   next={...next,...values};
   const issue=validateWorkflow(next,next.sidStart,{...values,...(next.sidStart!==row.sidStart?{sidStart:next.sidStart}:{})});
   if(issue)throw Error(issue);
+  next=applyDidDates(next,form,now);
   return {...next,updated:now,logs:[...(next.logs||[]),{at:now,text:'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、')}]};
 }
 function segmentForm(row){
@@ -474,6 +558,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('submit',async e=>{
   const f=e.target;if(f.id!=='sid-form')return;e.preventDefault();
   try{
+    if(!await reviewExperimentSetup(f))return;
     const records=rows;
     const row=records.find(r=>r.id===Number(f.dataset.row));
     if(!row||row.archived)throw Error('需求已归档或不可编辑。');

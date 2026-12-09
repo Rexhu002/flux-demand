@@ -219,7 +219,9 @@ function manualDialogBody(row,stage,record){
   const initialGroups=groups.length?groups:[{name:'实验组 1',sids:[]}];
   const config=editable?'<form id="manual-observation-form" data-tracking-row="'+row.id+'" data-run="'+stage.number+'">'+
     field('对照名称','name','text')+'<div class="formgrid">'+field('基准期开始','baseStart')+field('基准期结束','baseEnd')+
-    field('A/B 期开始','abStart')+field('A/B 期结束','abEnd')+'</div>'+placementPicker('manualPlacements',record?w.placements||[]:demandPlacements(row),stage)+
+    field('A/B 期开始','abStart','date',record?w.abStart:(sidNextDay(stage.start||stage.sidStart)||stage.expStart))+field('A/B 期结束','abEnd')+'</div>'+
+    ((stage.start||stage.sidStart)?'<div class="exp-note">本段 SID 切换日 '+esc(stage.start||stage.sidStart)+'　<button class="outline" type="button" data-manual-start="'+esc(sidNextDay(stage.start||stage.sidStart))+'">A/B 期开始跟随切换日</button></div>':'')+
+    placementPicker('manualPlacements',record?w.placements||[]:demandPlacements(row),stage)+
     '<label><input type="checkbox" name="mergePlacements" '+(w.mergePlacements?'checked':'')+'>同时查看所选版位合计</label>'+
     field('共享对照 SID','controlSids','text',controls.join(', '))+manualSidChoices(available,'controlSids')+
     '<div data-manual-arms>'+initialGroups.map(g=>manualArmEditor(g,available)).join('')+'</div><button type="button" class="outline" data-add-manual-arm>添加实验组</button>'+
@@ -252,6 +254,12 @@ function openManualObservation(row,stage,id){
   watchFormDraft(modal.querySelector('#manual-observation-form'));
   if(!modal.open)modal.showModal();
 }
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-manual-start]');
+  if(!button)return;
+  const field=button.form.elements.abStart;
+  field.value=button.dataset.manualStart;field.dispatchEvent(new Event('input',{bubbles:true}));
+});
 document.addEventListener('click',e=>{
   const add=e.target.closest('[data-add-manual-arm]'),remove=e.target.closest('[data-remove-manual-arm]');
   if(add||remove){
@@ -329,6 +337,15 @@ document.addEventListener('submit',async event=>{
     form.querySelector('[data-manual-preview]').innerHTML='<h3>对照预览</h3>'+manualResults(stage,record);
     return;
   }
+  const sid=stage.start||stage.sidStart;
+  const choice=await chooseExperimentStart(sid,record.abStart,'',true);
+  if(choice==='cancel')return;
+  if(choice==='follow'){
+    form.elements.abStart.value=record.abStart=sidNextDay(sid);
+    const corrected=observationError(record);
+    if(corrected){error.textContent=corrected;return;}
+  }
+  if(rows.find(r=>r.id===row.id)!==row){error.textContent='需求已更新，请重新打开。';return;}
   record.id=crypto.randomUUID();record.savedAt=new Date().toISOString();
   record.name=form.elements.name.value.trim()||('自定义对照 '+(manualRecords(stage).length+1));
   if(form.dataset.saving)return;

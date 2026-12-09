@@ -640,3 +640,19 @@ test('run directory retains per-placement watermarks and attributes a partial ou
   assert.deepEqual(row.placement,['feed','search']);assert.deepEqual(row.dataThrough,{feed:demand.expEnd,search:demand.expEnd});
   assert.deepEqual(row.placementErrors,{search:'TIMEOUT'});assert.equal(row.consecutiveFailures,0);
 });
+
+test('SID date preferences persist in SQLite while adapter requests keep the original full-day boundary',async t=>{
+  const h=fixture(t);await h.enable();
+  let row={...demand,sidStart:'2020-12-02',expStart:'2020-12-04',expEnd:'2020-12-07',expStartMode:'manual'};
+  for(const [start,mode,expected] of [['2020-12-04','manual','2020-12-04'],['2020-12-01','manual','2020-12-03'],['2020-12-03','follow','2020-12-03']]){
+    row={...row,expStart:start,expStartMode:mode};await h.save(row);h.restart();
+    const stored=(await h.json('/api/workspace')).records.demands[0];
+    assert.deepEqual([stored.expStart,stored.expStartMode],[start,mode]);
+    let request;
+    await h.tick(simulated('2020-12-07',q=>{request=q;}));
+    assert.equal(request.startDate,expected);assert.ok(!Object.hasOwn(request,'expStartMode'));
+  }
+  const version=(await h.json(detail)).configVersion;
+  await h.save({...row,expStartMode:'manual'});
+  assert.equal((await h.json(detail)).configVersion,version);
+});

@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需新增数据迁移。",
-  "dataModel": "沿用各模块自己的调度记录。",
-  "contracts": "数据管理集中管理数据源、数据集与调度；原设置和调度链接仍可打开。实验任务列表新增可选 demandId、segment 筛选，v1 适配器继续可用。",
+  "dataModel": "实验分段可选 expStartMode 记录开始日是否跟随 SID 切换日；历史数据在读取时保留原值。",
+  "contracts": "实验数据源 v1 请求、首日计算和既有适配器配置保持兼容。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

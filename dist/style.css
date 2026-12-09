@@ -572,3 +572,5 @@ schedule-task-list summary{cursor:pointer}
 .data-dataset dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}.data-dataset dd{margin:0}
 .target-placement{font-weight:650;background:#edf3e9}.dataset-info-link{font-size:13px}
 @media(max-width:640px){.data-source-grid,.data-map-fields{grid-template-columns:1fr}.data-dataset small{display:block;margin-left:1em}}
+
+.date-rule-dialog{max-width:min(31rem,94vw);height:auto}.date-rule-dialog h2{margin:0;font-size:1.15rem}.date-rule-dialog p{line-height:1.6}.date-rule-dialog .actions{flex-wrap:wrap}

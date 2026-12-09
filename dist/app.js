@@ -347,7 +347,7 @@ function openDialog(html){
   if(ownerPicker?.dataset?.liveOwner)void loadOwnerPicker(ownerPicker);
 }
 function demandEditSignature(form){
-  const setupFields=new Set([...experimentSetupKeys,...didDates.map(([key])=>'did_'+key),'armStart','armEnd','armReason','activateDraft','trackingPlacements','mergeTrackingPlacements']);
+  const setupFields=new Set([...experimentSetupKeys,...didDates.map(([key])=>'did_'+key),'armStart','armEnd','expStartMode','armReason','activateDraft','trackingPlacements','mergeTrackingPlacements']);
   return JSON.stringify([...new FormData(form)].filter(([key])=>!setupFields.has(key)));
 }
 // Include unnamed SID and placement controls as well as named form fields.
@@ -462,6 +462,7 @@ async function save(next){
 document.addEventListener('submit', async event => {
   if (event.target.id !== 'reqform') return;
   event.preventDefault();
+  if(!await reviewExperimentSetup(event.target))return;
   const fd = new FormData(event.target), values = {...readWorkflow(fd),placements:fd.getAll('placements')};
   values.owners=selectedPeople(fd,'owner');
   values.owner=values.owners.join('、');

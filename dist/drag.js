@@ -131,6 +131,14 @@ const nodeLabels=Object.fromEntries(Object.entries(ganttStages).map(([kind,stage
 function timelineIssue(row,patch){
   return validateWorkflow({...row,...patch},row.sidStart,patch);
 }
+async function reviewTimelineStart(row,patch){
+  if(!patch.expStart||patch.expStart===row.expStart)return true;
+  const action=await chooseExperimentStart(row.sidStart,patch.expStart,row.launchDate);
+  if(action==='cancel')return false;
+  patch.expStartMode=action==='follow'?'follow':'manual';
+  if(action==='follow')patch.expStart=sidNextDay(row.sidStart);
+  return true;
+}
 function newNodePatch(track,date){
   return Object.fromEntries(timelineFields[track].map(key=>[key,date]));
 }
@@ -299,6 +307,13 @@ async function finishDrag(commit) {
     log=changed.map(k=>(fieldLabels[k]||nodeLabels[g.track])+'由 '+row[k]+' 调整为 '+patch[k]).join('，');
     message='日期已保存';
   }
+  if(patch.expStart){
+    if(!await reviewTimelineStart(row,patch))return;
+    const issue=timelineIssue(row,patch);
+    if(issue){toast(issue);return;}
+    if(latest!==rows){toast('需求已更新，请重新拖动');return;}
+    log=nodeLabels.exp+'排期：'+pairDates(patch.expStart,patch.expEnd??row.expEnd);
+  }
   const now=new Date().toISOString();
   const next=latest.map(r=>{
     let result=r.id===row.id ? {...r,...patch,updated:now,logs:[...r.logs,{at:now,text:log}]} : r;
@@ -428,9 +443,14 @@ document.addEventListener('submit',async event=>{
     return;
   }
   const patch=Object.fromEntries(timelineFields[kind].map(k=>[k,fd.get(k)]));
+  if(patch.expStart){
+    if(!await reviewTimelineStart(row,patch))return;
+    form.elements.expStart.value=patch.expStart;
+    if(rows.find(r=>r.id===row.id)!==current){error.textContent='需求已更新，请重新打开。';return;}
+  }
   const issue=timelineIssue(row,patch);
   if(issue){error.textContent=issue;return;}
   const now=new Date().toISOString();
-  const updated={...row,...patch,updated:now,logs:[...row.logs,{at:now,text:'添加'+nodeLabels[kind]+'：'+Object.values(patch).join(' 至 ')}]};
+  const updated={...row,...patch,updated:now,logs:[...row.logs,{at:now,text:'添加'+nodeLabels[kind]+'：'+timelineFields[kind].map(k=>patch[k]).join(' 至 ')}]};
   if(await save(rows.map(r=>r.id===row.id?updated:r))){dialog.close();render();toast('日期已保存');}
 });

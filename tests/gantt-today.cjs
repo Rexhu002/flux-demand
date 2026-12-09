@@ -118,7 +118,7 @@ for(const [track,{fields}] of Object.entries(vm.runInContext('ganttStages',conte
   }
 }
 const demo={expStart:'2026-11-29',expEnd:'',collected:'2026-12-05',sidStart:'2026-11-28'};
-assert.match(context.timelineIssue(demo,{expStart:'2026-11-27'}),/SID/);
+assert.equal(context.timelineIssue(demo,{expStart:'2026-11-27'}),''); // SID mismatch is reviewed on save.
 assert.match(context.timelineIssue(demo,{expStart:'2026-12-06'}),/回收/);
 assert.match(context.timelineIssue(demo,{expEnd:'2026-11-28'}),/结束日期/);
 assert.equal(context.timelineIssue({...demo,expEnd:'2026-11-27'},{planStart:'2026-11-25'}),'');

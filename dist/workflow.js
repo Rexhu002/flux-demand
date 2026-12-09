@@ -3,7 +3,7 @@
 const engineeringRoster = ['杨帆', '顾言', '何川', '苏禾'];
 const fieldLabels = {
   planStart: '研发开始', planEnd: '研发结束', experimentId: '实验编号',
-  launchDate: '实际上线日', expStart: '观察开始', expEnd: '观察结束', primaryMetric: '日报指标',
+  launchDate: '实际上线日', expStart: '实验开始日', expStartMode:'开始日规则', sidStart:'SID 切换日', armDraftStart:'计划切换日', expEnd: '观察结束', primaryMetric: '日报指标',
   unit: '指标单位', control: '对照组数值', treatment: '实验组数值',
   guardrail: '护栏指标与表现', collected: '实际回收日期', source: '数据来源',
   conclusion: '回收结论'
@@ -199,7 +199,7 @@ function readWorkflow(fd){
 
 function validateWorkflow(obj,sidStart=obj.sidStart,changed=obj) {
   const touches=key=>Object.hasOwn(changed,key);
-  if(sidStart && ['launchDate','expStart','expEnd','collected'].some(k=>(touches(k)||touches('sidStart'))&&obj[k]&&obj[k]<sidStart))
+  if(sidStart && ['launchDate','expEnd','collected'].some(k=>(touches(k)||k!=='launchDate'&&touches('sidStart'))&&obj[k]&&obj[k]<sidStart))
     return '当前段的实验与回收日期不能早于 SID 生效日 '+sidStart+'。';
   for(const {label,fields:[start,end]} of Object.values(ganttStages)){
     if(end&&(touches(start)||touches(end))&&obj[start]&&obj[end]&&obj[end]<obj[start])
