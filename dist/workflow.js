@@ -124,9 +124,9 @@ async function loadOwnerPicker(host){
     host.querySelector('button').onclick=()=>loadOwnerPicker(host);
   }
 }
-function workflowForm(r) {
-  return '<fieldset class="workflow-section"><legend>研发与排期</legend>'+personPicker('engineers',r?.engineers||[])+'<div class="formgrid">'+
-    flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div></fieldset>';
+function workflowForm(r,ownerPicker){
+  return '<div class="demand-edit-grid demand-people"><div>'+ownerPicker+'</div><div>'+personPicker('engineers',r?.engineers||[])+'</div></div>'+
+    '<div class="demand-edit-grid">'+flowField(r,'planStart','date')+flowField(r,'planEnd','date')+'</div>';
 }
 
 function decisionSnapshot(row,outcome,reason,at){
@@ -245,7 +245,7 @@ function demandExperimentSummary(r){
     (stage.start?' · '+esc(stage.start)+' 生效':'')+'</span></div><div class="exp-actions">'+edit+view+'</div></div>'+
     (live.length&&typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(r):'')+
     (shownOutcomes?'<small>工作区数据</small>'+shownOutcomes:live.length?'<p class="exp-note">工作区暂无完整日对照数据。</p>':'')+
-    (arms.length?armOverview(stage,arms):'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
+    (arms.length?'<details class="config-params"><summary>分组与 SID（'+arms.length+' 组）</summary>'+armOverview(stage,arms)+'</details>':'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
     '<details class="config-params"><summary>观察周期与取数设置</summary>'+experimentSetupFacts(stage)+'</details>'+
     '</section>';
 }

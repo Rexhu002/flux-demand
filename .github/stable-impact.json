@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需数据库迁移。",
-  "dataModel": "需求详情顶部展示原有 metric 字段，名称调整为“主指标”。历史业务描述保留。",
-  "contracts": "需求读写接口和已存数据兼容。",
+  "dataModel": "需求增加选填文本 demandSummary（最多 4000 字），展示于详情概览。",
+  "contracts": "版位枚举、分组与历史需求数据保持兼容。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

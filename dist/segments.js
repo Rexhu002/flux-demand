@@ -89,7 +89,8 @@ function armSections(arms,draft=false){
 function demandArmEditor(row){
   const arms=row?knownArms(row):[],draft=row?.experimentArmDraft||[];
   const groups=arms.length?arms:draft;
-  return '<section class="inline-arm-config"><div class="result-heading"><div><h3>实验配置</h3><p>'+esc(groups.length?groups.map(g=>g.name+' · '+(g.sid||'待分配')).join(' / '):row?.sid?'当前 SID '+row.sid:'尚未配置分组')+'</p></div>'+
+  const summary=groups.length?['control','treatment'].map(role=>groups.filter(g=>g.role===role).length+' 个'+(role==='control'?'对照组':'实验组')).join(' / '):row?.sid?'当前 SID '+row.sid:'尚未配置';
+  return '<section class="inline-arm-config"><div class="result-heading"><h3>实验配置</h3><span class="arm-status">'+esc(summary)+'</span>'+
     (row?.archived?'':'<button type="button" class="outline" data-edit-arms aria-expanded="false" aria-controls="demand-arm-fields">编辑实验配置</button>')+'</div><div id="demand-arm-fields" hidden></div></section>';
 }
 function armInitialDate(row,existing){
@@ -330,7 +331,9 @@ function demandPlacementChoices(selected){
   }).join('')||'<p>暂无可选版位</p>';
 }
 function placementPicker(name,selected,row={},empty='全部版位'){
-  if(name==='placements')return '<details class="placement-picker" data-placement-name="placements" data-empty="'+esc(empty)+'"><summary>流量版位 · <span>'+esc(selected.join('、')||empty)+'</span></summary><div class="placement-options">'+demandPlacementChoices(selected)+'</div></details>';
+  if(name==='placements')return '<div class="field demand-placement" data-empty="'+esc(empty)+'"><label for="demand-placement-toggle">流量版位</label>'+
+    '<button id="demand-placement-toggle" class="demand-select" type="button" aria-expanded="false" aria-controls="demand-placement-options"><span>'+esc(selected.join('、')||empty)+'</span></button>'+
+    '<div id="demand-placement-options" class="demand-placement-menu" role="group" aria-label="流量版位" hidden>'+demandPlacementChoices(selected)+'</div></div>';
   const options=new Set([...selected,...demandPlacements(row),...observedPlacements(row),
     ...(typeof rows==='undefined'?[]:rows.flatMap(r=>demandPlacements(r))),...placementPresets()]);
   return '<details class="placement-picker" data-placement-name="'+name+'" data-empty="'+empty+'"><summary>流量版位 · <span>'+esc(selected.join('、')||empty)+'</span></summary>'+
@@ -340,6 +343,31 @@ function placementPicker(name,selected,row={},empty='全部版位'){
 function placementValues(picker){
   return [...picker.querySelectorAll('input:checked')].map(input=>input.value);
 }
+function setDemandPlacementOpen(field,open){
+  field.querySelector('.demand-select').setAttribute('aria-expanded',String(open));
+  field.querySelector('.demand-placement-menu').hidden=!open;
+}
+document.addEventListener('click',event=>{
+  const field=document.querySelector('#reqform .demand-placement');
+  if(!field)return;
+  const toggle=event.target.closest('.demand-select');
+  if(toggle)setDemandPlacementOpen(field,toggle.getAttribute('aria-expanded')==='false');
+  else if(!field.contains(event.target))setDemandPlacementOpen(field,false);
+});
+document.addEventListener('focusout',event=>{
+  const field=event.target.closest?.('.demand-placement');
+  if(field&&event.relatedTarget&&!field.contains(event.relatedTarget))setDemandPlacementOpen(field,false);
+});
+document.addEventListener('keydown',event=>{
+  const field=event.target.closest?.('.demand-placement');
+  if(event.key!=='Escape'||!field||field.querySelector('.demand-placement-menu').hidden)return;
+  event.preventDefault();event.stopImmediatePropagation();
+  setDemandPlacementOpen(field,false);field.querySelector('.demand-select').focus();
+},true);
+document.addEventListener('change',event=>{
+  const field=event.target.closest?.('.demand-placement');
+  if(field)field.querySelector('.demand-select span').textContent=placementValues(field).join('、')||field.dataset.empty;
+});
 function addPlacement(picker){
   const input=picker.querySelector('[data-placement-new]'),value=input.value.trim();
   if(!value)return;
