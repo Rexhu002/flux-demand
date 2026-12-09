@@ -25,7 +25,7 @@
   }
 
   // Older saves stored only the operation text. Project known field names, never free-form notes.
-  const settingNames=new Set(['实验编号','实际上线日','观察开始','观察结束','日报指标','指标单位',
+  const settingNames=new Set(['实验追踪版位','版位合计','实验编号','实际上线日','观察开始','观察结束','日报指标','指标单位',
     '对照组数值','实验组数值','护栏指标与表现','实际回收日期','数据来源','回收结论','分组名称']);
   function configurationChange(text){
     if(text.startsWith('设置实验分组：'))return {title:'登记实验分组',stage:1};

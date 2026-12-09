@@ -70,7 +70,7 @@ test('preparation, first SID assignment and a genuine rollout preserve the plan 
   const ctx=app(), arms=[{role:'control',name:'基线',sid:'C-01',strategy:'原排序',share:20},
     {role:'treatment',name:'实验',sid:'T-01',strategy:'新排序',share:20}];
   const prepared={id:7,state:'开发中',logs:[],launchDate:'2026-11-21',guardrail:'CPA 上涨不超过 5%',expEnd:'2026-11-30',experimentArmDraft:arms};
-  assert.match(ctx.workflowDetail(prepared),/准备实验/);
+  assert.match(ctx.workflowDetail(prepared),/编辑实验配置/);
   const first=ctx.switchSegment(prepared,{arms,sid:'T-01',original:'',start:prepared.launchDate,reason:''},updatedAt,'2026-11-30');
   assert.equal(ctx.runNumber(first),1);
   assert.equal(first.state,'开发中');
@@ -122,7 +122,7 @@ test('editing a demand exposes draft and live SID mappings and keeps prior obser
     experimentArms:[{role:'control',name:'基线',sid:'A1,A2',strategy:'原排序',share:40},{role:'treatment',name:'新排序',sid:'B1,B2',strategy:'调权',share:40}],
     manualObservations:[{id:'old'}]};
   const summary=ctx.demandExperimentSummary(row);
-  for(const text of ['信息流、搜索','A1,A2','B1,B2','调权','40%','编辑分组与 SID','查看实验数据'])assert.ok(summary.includes(text),text);
+  for(const text of ['信息流、搜索','A1,A2','B1,B2','调权','40%','编辑实验配置','查看实验数据'])assert.ok(summary.includes(text),text);
   const choices=row.experimentArms.map(a=>({...a}));
   const field=(value='')=>({value,defaultValue:value});
   const scope={hidden:false,dataset:{run:'1'},querySelectorAll:()=>choices.map(a=>({
@@ -250,4 +250,34 @@ test('cosmetic edits keep exact SID joins, observations and segment; a strategy 
   const next=ctx.saveArmConfiguration(renamed,reordered,{...opts,reason:'新策略'},updatedAt);
   assert.equal(ctx.runNumber(next),2);
   assert.deepEqual(next.segmentHistory[0].dailyMeasurements,row.dailyMeasurements);
+});
+
+test('shared experiment setup applies settings and SID changes atomically to the selected segment',()=>{
+  const ctx=app(),row={id:9,logs:[],sid:'B',sidStart:'2026-11-21',experimentId:'old',
+    placements:['feed'],guardrail:'old guardrail',experimentArms:[
+      {role:'control',name:'control',sid:'A',strategy:'baseline'},
+      {role:'treatment',name:'variant',sid:'B',strategy:'variant'}]};
+  const field=(value='')=>({value,defaultValue:value});
+  const elements=Object.fromEntries(['experimentId','launchDate','expStart','primaryMetric','unit','guardrail','source','armStart','armEnd','armReason'].map(k=>[k,field(row[k]||'')]));
+  elements.armStart=field('2026-11-30');elements.mergeTrackingPlacements={checked:false};
+  const arms=row.experimentArms.map(a=>({...a}));
+  const selected=['feed'];
+  const picker={querySelectorAll:()=>selected.map(value=>({value}))};
+  const panel={dataset:{baseline:ctx.experimentSetupBaseline(row),placements:'["feed"]',run:'1',draftBaseline:'original'},
+    querySelector:()=>picker,querySelectorAll:()=>arms.map(a=>({dataset:{armRole:a.role},
+      querySelector:key=>field(a[{'[data-arm-name]':'name','[data-arm-strategy]':'strategy','[data-arm-sid]':'sid','[data-arm-share]':'share'}[key]])}))};
+  const form={elements,querySelector:()=>panel};
+  panel.dataset.initial=JSON.stringify(ctx.armInputs(panel));ctx.draftValues=()=> 'edited';
+  elements.guardrail.value='new guardrail';elements.experimentId.value='new';
+  const metadata=ctx.applyExperimentSetup(row,form,updatedAt);
+  assert.equal(ctx.runNumber(metadata),1);assert.equal(metadata.guardrail,'new guardrail');
+  assert.throws(()=>ctx.applyExperimentSetup(metadata,form,updatedAt),/配置已更新/);
+  arms[1].sid='C';elements.armReason.value='rollout';selected.push('search');elements.mergeTrackingPlacements.checked=true;
+  const next=ctx.applyExperimentSetup(row,form,updatedAt);
+  assert.equal(next.sid,'C');assert.equal(next.experimentId,'new');assert.equal(next.mergeTrackingPlacements,true);
+  assert.equal(next.segmentHistory[0].experimentId,'old');assert.equal(next.segmentHistory[0].guardrail,'old guardrail');
+  assert.equal(next.segmentHistory[0].experimentArms[1].sid,'B');assert.deepEqual(next.segmentHistory[0].placements,['feed']);
+  assert.deepEqual(Array.from(next.trackingPlacements),['feed','search']);
+  selected.pop();assert.throws(()=>ctx.applyExperimentSetup(row,form,updatedAt),/至少选择两个/);
+  assert.equal(row.segmentHistory,undefined);assert.equal(row.sid,'B');
 });

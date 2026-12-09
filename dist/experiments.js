@@ -327,7 +327,7 @@ function experimentDetail(active) {
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
   const focusLabel=companyProfile.metricLabel;
   const focusReadings=currentExperimentReadouts(row).filter(r=>r.metric===focusLabel);
-  const spend=focusReadings[0],evidence=experimentAnalysisMethod==='ordinary'?experimentEvidence(stage):[];
+  const evidence=experimentAnalysisMethod==='ordinary'?experimentEvidence(stage):[];
   const shownEvidence=focusReadings.flatMap(r=>evidenceForReading(evidence,r));
   const takeaway=experimentAnalysisMethod==='did'?'':'<div class="experiment-takeaway" data-run="'+stage.number+'">'+(focusReadings.length?focusReadings.map(r=>{
     const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
@@ -346,8 +346,7 @@ function experimentDetail(active) {
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+manualTrackingButton(active,stage)+(!stage.closed?(globalThis.rolloutButton?.(active)||''):'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentControls(active,stage)+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-recovery-action data-experiment-settings="'+row.id+'">记录回收决策</button></div>')+
-    '<details class="experiment-config"><summary>分组与统计设置 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</summary>'+armOverview(stage)+(stage.closed?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'<div class="exp-context"><span>主指标　'+esc(focusLabel)+'</span><span>单位　'+esc(spend?.unit||(focusLabel==='消耗'?'元':'—'))+'</span><span>上线日　'+datum(calendar.launch)+(calendar.launch && !row.launchDate?'（按观察开始日）':'')+'</span><span>观察期　'+esc(pairDates(row.expStart,row.expEnd))+'</span></div>'+
-    '</details>'+
+    experimentSetupDisclosure(stage,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+
     external+'<div data-workspace-report>'+experimentMethodControls(active,stage,reportGroups)+takeaway+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed):ordinaryAnalysisPanel())+'</section>'+

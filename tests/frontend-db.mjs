@@ -106,7 +106,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(poolColumns.at(-2).field,"experiment");assert.equal(poolColumns.at(-1).field,"actions");
   assert.ok(poolTable([demand]).includes('data-edit-demand="'+demand.id+'">编辑</button>'));
   for(const entry of [poolTable([demand]),experimentGlanceCard(demand,[])]){
-    assert.ok(entry.includes('data-switch-sid="'+demand.id+'">调整实验分组'));
+    assert.ok(entry.includes('data-switch-sid="'+demand.id+'">实验配置'));
   }
   assert.ok(!workflowDetail(demand).includes('data-switch-sid'));
   assert.ok(!poolTable([{...demand,archived:true}]).includes('data-switch-sid'));
@@ -547,7 +547,7 @@ await vm.runInContext(`(async()=>{
   assert.equal(getStandupContext().since,meetingContext.cutoff);
   const glance=$('#demand-glance').innerHTML;
   assert.equal((glance.match(/class="glance-card"/g)||[]).length,7);
-  assert.ok(glance.includes('查看实验明细')&&glance.includes('调整实验分组'));
+  assert.ok(glance.includes('查看实验明细')&&glance.includes('实验配置'));
   assert.ok(!glance.includes('昨日实验跟进'));
   glanceView='table';renderDemandGlance();
   assert.ok($('#demand-glance').innerHTML.includes('R0 / R2'));

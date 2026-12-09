@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需数据库迁移。",
-  "dataModel": "使用需求 ID、实验段号及该段实验编号解析平台详情链接。",
-  "contracts": "新增可选只读查询 /api/experiment-data?view=platform-link。实验取数协议 v1 保持兼容。",
-  "environment": "应用方可通过 FLOWDESK_EXPERIMENT_PLATFORM_LINKS 按公司配置详情页模板或分段映射。",
+  "dataModel": "实验配置统一复用现有需求字段、分组草稿和分段快照。",
+  "contracts": "实验数据源 v1、分段平台链接及工作区写入协议保持兼容。",
+  "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

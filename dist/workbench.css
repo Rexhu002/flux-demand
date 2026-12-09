@@ -605,24 +605,24 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .config-params,.arm-options{margin-top:7px;font-size:13px}
 .config-params>summary,.arm-options>summary{cursor:pointer;color:#485d4b}
 .request-detail>.request-history:not([open]){padding-block:9px}
-#sid-form .arm-section{margin-block:8px}
-#sid-form .arm-section .result-heading{justify-content:space-between;margin-bottom:4px}
-#sid-form .arm-section h3{font-size:14px;margin:0}
-#sid-form .arm-entry{display:grid;grid-template-columns:minmax(95px,.8fr) minmax(120px,1fr) minmax(130px,1.25fr) minmax(104px,.8fr) auto;align-items:start;gap:8px;margin:4px 0;padding:8px;border-radius:6px}
-#sid-form .arm-entry legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-#sid-form .arm-entry .formgrid{display:contents}
-#sid-form .arm-entry .field{display:grid;gap:4px;min-width:0;margin:0;font-size:12px}
-#sid-form .arm-entry :is(input,textarea){box-sizing:border-box;width:100%;min-width:0;margin:0}
-#sid-form .arm-entry textarea{min-height:34px;height:34px;resize:vertical}
-#sid-form .arm-entry [data-remove-arm]{align-self:end;font-size:12px;padding-inline:6px}
-#sid-form [data-arm-effective][hidden]{display:none}
-#sid-form .arm-effect{margin:10px 0 0;color:#365740;font-size:13px}
+#demand-arm-fields .arm-section{margin-block:8px}
+#demand-arm-fields .arm-section .result-heading{justify-content:space-between;margin-bottom:4px}
+#demand-arm-fields .arm-section h3{font-size:14px;margin:0}
+#demand-arm-fields .arm-entry{display:grid;grid-template-columns:minmax(95px,.8fr) minmax(120px,1fr) minmax(130px,1.25fr) minmax(104px,.8fr) auto;align-items:start;gap:8px;margin:4px 0;padding:8px;border-radius:6px}
+#demand-arm-fields .arm-entry legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#demand-arm-fields .arm-entry .formgrid{display:contents}
+#demand-arm-fields .arm-entry .field{display:grid;gap:4px;min-width:0;margin:0;font-size:12px}
+#demand-arm-fields .arm-entry :is(input,textarea){box-sizing:border-box;width:100%;min-width:0;margin:0}
+#demand-arm-fields .arm-entry textarea{min-height:34px;height:34px;resize:vertical}
+#demand-arm-fields .arm-entry [data-remove-arm]{align-self:end;font-size:12px;padding-inline:6px}
+#demand-arm-fields [data-arm-effective][hidden]{display:none}
+#demand-arm-fields .arm-effect{margin:10px 0 0;color:#365740;font-size:13px}
 #sid-form .exp-error:empty{display:none}
 @media(max-width:680px){
   .request-detail .request-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
-  #sid-form .arm-entry{grid-template-columns:repeat(2,minmax(0,1fr))}
-  #sid-form .arm-entry [data-remove-arm]{justify-self:start}
-  #sid-form .arm-entry textarea{height:40px}
+  #demand-arm-fields .arm-entry{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #demand-arm-fields .arm-entry [data-remove-arm]{justify-self:start}
+  #demand-arm-fields .arm-entry textarea{height:40px}
   .request-detail .request-summary-line{gap:4px 6px}
   .request-detail .request-facts>div{flex-wrap:wrap;gap:0 4px}
 }

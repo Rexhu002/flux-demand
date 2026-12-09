@@ -99,7 +99,7 @@ function memberStageReport(stage){
   const daily=groups.flatMap(g=>groupDays(stage,g).map(d=>[d.date,g.name,g.placement||'—',groupNumber(d.values[4],'元'),groupNumber(d.values[5],'元')]));
   const samples=completeDaily(stage);
   const tables=groups.map(g=>coreMetricTable(stage,g,false)).join('')||coreMetricTable(stage,null,false);
-  return armOverview(stage)+'<h3>核心指标 · 全部完整日</h3>'+tables+automaticPlacementTotals(stage)+
+  return '<h3>核心指标 · 全部完整日</h3>'+tables+automaticPlacementTotals(stage)+
     (groups.length?'<details><summary>分组对照明细</summary>'+groups.map(g=>groupTable(stage,g)).join('')+'</details>':'')+
     (daily.length?'<details><summary>每日消耗明细</summary>'+monitorTable(['统计日','实验组','版位','对照组消耗','实验组消耗'],daily.sort((a,b)=>b[0].localeCompare(a[0])))+'</details>':'')+
     (samples.length?'<details><summary>指标日报 · '+esc(stage.primaryMetric||'')+'</summary>'+monitorTable(['统计日','对照组','实验组'],samples.map(s=>[s.date,groupNumber(s.control,s.unit),groupNumber(s.treatment,s.unit)]))+'</details>':'')+
@@ -125,7 +125,7 @@ async function loadMemberMetrics(panel,state){
     const select=panel.querySelector('select'),detail=panel.querySelector('.member-readout');
     const draw=()=>{
       const stage=stages[Number(select.value)];
-      detail.innerHTML=(state.access.demoPreview?'':experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId))+
+      detail.innerHTML=experimentSetupDisclosure(stage)+(state.access.demoPreview?'':experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId))+
         '<div data-workspace-report>'+memberStageReport(stage)+'</div>';
     };
     select.onchange=draw;draw();

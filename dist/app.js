@@ -337,7 +337,8 @@ function openDialog(html){
   if(ownerPicker?.dataset?.liveOwner)void loadOwnerPicker(ownerPicker);
 }
 function demandEditSignature(form){
-  return JSON.stringify([...new FormData(form)].filter(([key])=>!['armStart','armEnd','armReason','activateDraft'].includes(key)));
+  const setupFields=new Set([...experimentSetupKeys,'armStart','armEnd','armReason','activateDraft','trackingPlacements','mergeTrackingPlacements']);
+  return JSON.stringify([...new FormData(form)].filter(([key])=>!setupFields.has(key)));
 }
 // Include unnamed SID and placement controls as well as named form fields.
 function draftValues(form){
@@ -355,13 +356,10 @@ function canLeaveFormDraft(container){
 }
 function discardDemandChanges(){
   if(!canLeaveFormDraft(dialog))return false;
-  const sidForm=dialog.querySelector('#sid-form');
-  if(sidForm?.dataset.initial&&armFormSignature(sidForm)!==sidForm.dataset.initial)return window.confirm('分组有未保存的修改。放弃修改并离开？');
   const form=dialog.querySelector('#reqform');
   if(!form?.dataset.initial)return true;
   const fields=form.querySelector('#demand-arm-fields');
-  const armsChanged=fields&&!fields.hidden&&(fields.dataset.initial!==JSON.stringify(armInputs(fields))||
-    ['armStart','armEnd','armReason'].some(k=>form.elements[k]&&form.elements[k].value!==form.elements[k].defaultValue)||form.elements.activateDraft?.checked);
+  const armsChanged=fields&&!fields.hidden&&fields.dataset.draftBaseline!==draftValues(fields);
   return (!armsChanged&&form.dataset.initial===demandEditSignature(form))||window.confirm('需求有未保存的修改。放弃修改并离开？');
 }
 function returnToDemand(){
@@ -497,7 +495,7 @@ document.addEventListener('submit', async event => {
   };
   try{
     const original=previous||next;
-    const grouped=applyDemandArms(original,event.target,now);
+    const grouped=applyExperimentSetup(original,event.target,now);
     if(grouped!==original){
       const originalLogs=(original.logs||[]).length;
       next={...grouped,...values,id:next.id,created:next.created,archived:next.archived,updated:now,
