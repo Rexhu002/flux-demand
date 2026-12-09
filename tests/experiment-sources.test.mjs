@@ -342,7 +342,7 @@ test('external report uses an independent navigation key and one snapshot for su
   assert.match(el.innerHTML,/实验组（合并） 相对 对照组（合并）/);
   assert.match(el.innerHTML,/<th scope="row">点击率<\/th><td>5%<\/td>/);
   assert.match(el.innerHTML,/<th scope="row">CPA<\/th><td>30<\/td><td>—<\/td>/);
-  assert.match(el.innerHTML,/<th scope="row">消耗<\/th><td>30<\/td><td>0<\/td><td>-100%<\/td>/);
+  assert.match(el.innerHTML,/<th scope="row">消耗<\/th><td>30<\/td><td>0<\/td><td class="exp-delta-down">-100%<\/td>/);
   el.reference='c2';el.draw();
   assert.match(el.innerHTML,/策略 B 相对 第二基线/);
   assert.match(el.innerHTML,/已产出但无数据/);

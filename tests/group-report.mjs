@@ -32,6 +32,10 @@ vm.runInContext(`{
     const second={...allocation,name:'C',sid:'C'};
     const matrix=workspaceComparisonTables({...row,experimentArms:arms},[allocation,second]);
     assert.equal(matrix.split('<table>').length-1,1);
+    assert.ok(matrix.includes('按各策略纳入的完整日比较日均消耗原值，B 持平（100 元），C 持平（100 元）。'));
+    assert.ok(matrix.includes('class="exp-delta-flat">0%')&&matrix.includes('class="exp-delta-up">+')&&matrix.includes('class="exp-delta-down">-'));
+    assert.ok(experimentSpendDescription({name:'B',a:{cost:0},b:{cost:1}}).includes('从 0 元涨至 1 元'));
+    assert.ok(experimentSpendDescription({name:'C',a:{cost:null},b:{cost:1}}).includes('暂无成对数据'));
     assert.equal(matrix.split('scope="row"').length-1,7);
     assert.equal(matrix.split('scope="colgroup"').length-1,2);
     assert.ok(matrix.includes('rowspan="2" scope="col">线上 · A'));

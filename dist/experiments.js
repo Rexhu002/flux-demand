@@ -267,7 +267,7 @@ function groupMetricTrend(stage,group,key){
 function workspaceTrendAndDays(daily,label,unit){
   const plotted=daily.filter(s=>s.control!=null&&s.treatment!=null);
   return trendChart(plotted)+(daily.length?'<details class="trend-days"><summary>每日观测 · '+esc(label)+'</summary>'+
-    monitorTable(['统计日','对照组','实验组','原值变化'],daily.map(s=>[s.date,groupNumber(s.control,unit||s.unit),groupNumber(s.treatment,unit||s.unit),groupNumber(relativeLift(s.control,s.treatment),'%',true)]))+'</details>':'');
+    experimentChangeTable(['统计日','对照组','实验组','原值变化'],daily.map(s=>[s.date,groupNumber(s.control,unit||s.unit),groupNumber(s.treatment,unit||s.unit),relativeLift(s.control,s.treatment)]))+'</details>':'');
 }
 function experimentTrendPanel(active,stage){
   const linked=sidSpendReadings(stage);
@@ -349,7 +349,7 @@ function experimentDetail(active) {
   const reasonFor=s=>s.reason??ordinaryExclusionReason(calendar,s);
   const included=raw.filter(s=>!reasonFor(s)),excluded=raw.filter(s=>reasonFor(s));
   const observationTable=list=>'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>流量版位</th><th>对照组</th><th>实验组</th><th>原值变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+list.map(s=>
-    '<tr><td>'+esc(s.date)+(s.pair?'<small class="observation-sids">SID '+esc(s.pair)+'</small>' : '')+'</td><td>'+esc(s.placement||'未标注')+'</td><td>'+esc(s.control)+'</td><td>'+esc(s.treatment)+'</td><td>'+(reasonFor(s)?'—':esc(relativeChange(s)))+'</td><td>'+esc(s.source)+'</td><td>'+esc(reasonFor(s)||'完整日')+'</td></tr>').join('')+'</tbody></table></div>';
+    '<tr><td>'+esc(s.date)+(s.pair?'<small class="observation-sids">SID '+esc(s.pair)+'</small>' : '')+'</td><td>'+esc(s.placement||'未标注')+'</td><td>'+esc(s.control)+'</td><td>'+esc(s.treatment)+'</td>'+experimentChangeCell(reasonFor(s)||s.control==null||s.treatment==null||s.control===''||s.treatment===''?null:relativeLift(Number(s.control),Number(s.treatment)),'%',reasonFor(s)?'—':relativeChange(s)||'—')+'<td>'+esc(s.source)+'</td><td>'+esc(reasonFor(s)||'完整日')+'</td></tr>').join('')+'</tbody></table></div>';
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
 
   const external=typeof demoMode!=='undefined'&&!demoMode&&active.visibility!=='private'?

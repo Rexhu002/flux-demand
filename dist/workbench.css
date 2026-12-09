@@ -849,8 +849,14 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .board-filter-chip .board-remove-filter:hover{color:var(--ink);background:var(--edge)}
 
 .strategy-matrix{max-width:100%;overflow-x:auto}.strategy-matrix table{width:100%;font-variant-numeric:tabular-nums}
-.strategy-matrix th,.strategy-matrix td{white-space:nowrap;text-align:right}.strategy-matrix thead th{text-align:center}
-.strategy-matrix tbody th{position:sticky;left:0;text-align:left;background:var(--surface,#fff)}
+.strategy-matrix th,.strategy-matrix td{white-space:nowrap}
+.strategy-matrix tbody th{position:sticky;left:0;background:var(--surface,#fff)}
 .strategy-matrix [scope=colgroup]{border-inline-start:1px solid var(--line);background:var(--panel,#f2f5f0)}
 
 experiment-availability:not([hidden]){display:block;font-size:.8rem;color:var(--muted)}
+
+:is(.exp-detail,.member-readout,.core-readout,.group-matrix,external-experiment) table tr > :is(th,td):not([hidden]){text-align:center}
+td.exp-delta-up{color:#ae3235}
+td.exp-delta-down{color:#187149}
+td.exp-delta-flat{color:#5d665f}
+.core-readout .strategy-description{margin:6px 0 10px;line-height:1.6}
