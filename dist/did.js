@@ -207,7 +207,7 @@ function didPanel(row,readOnly=false){
     didObservations(row,{...w,observationSource:o.key,metric:metric.label,unit:metric.unit},cache)));
   const selected=Math.max(0,available.findIndex(o=>o.key===chosen));
   const picker=comparisons.length>1?'<label>比较分组 <select data-did-detail>'+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
-  return head+didMatrix(comparisons,w)+'<section class="did-comparisons">'+picker+comparisons.map((p,i)=>'<div data-did-result="'+i+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
+  return head+didMatrix(comparisons,w)+'<section class="did-comparisons">'+picker+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }
 document.addEventListener('change',event=>{
   if(!event.target.matches?.('[data-did-detail]'))return;

@@ -440,7 +440,7 @@ function experimentDetail(active) {
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     '<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
-    experimentMethodControls()+reportPlacementFilter(scope)+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
+    experimentMethodControls()+reportPlacementFilter(scope)+(typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
@@ -493,10 +493,12 @@ function restoreExperimentRoute(){
   const stage=allSegments(row).find(s=>s.number===Number(match[2]));
   viewingSegment=stage?{id:row.id,number:stage.number}:null;
   const params=new URLSearchParams(query);
-  if(stage&&params.get('source')==='external'){
-    lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source:'external'};
-    const scope=reportPlacementScope(companyId,row.id,stage),place=params.get('placement');
-    if(scope.options.includes(place))reportPlacementSelections.set(scope.key,[place]);
+  if(stage&&['workspace','external'].includes(params.get('source'))){
+    lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source:params.get('source')};
+    if(Object.hasOwn(experimentMethods,params.get('method')))experimentAnalysisMethod=params.get('method');
+    const scope=reportPlacementScope(companyId,row.id,stage);
+    const selected=params.getAll('placement').filter(p=>scope.options.includes(p));
+    if(selected.length)reportPlacementSelections.set(scope.key,selected);
   }
 }
 function chooseExperiment(id){

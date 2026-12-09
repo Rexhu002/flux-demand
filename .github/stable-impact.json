@@ -1,7 +1,7 @@
 {
-  "dataMigration": "无需新增数据迁移。",
-  "dataModel": "需求可选 weeklyNotes 按周保存判断、下一步与显示顺序。新日会沿用报告快照和 usedForBriefing 标记。",
-  "contracts": "既有报告快照可继续读取。日会只以显式标记为已汇报的版本推进进度。",
-  "environment": "无需新增部署配置。",
+  "dataMigration": "0024 增加公司级读取成功记录，并从可确认成功的历史导入回填。业务数据和旧报告原样保留。",
+  "dataModel": "需求新增可选 reportReferences；周报快照新增可选 weekDecisions。",
+  "contracts": "实验适配器 v1 无变化。旧周报继续支持原有的上周判断提取规则。新增管理员只读 view=health。",
+  "environment": "沿用当前公司数据源、查询代理和导入配置。",
   "breakingChanges": []
 }

@@ -565,6 +565,25 @@ ctx.fetch=(path,options)=>path.startsWith('/api/demo/')?demoApi(new URL(path,'ht
 await vm.runInContext(`(async()=>{
   const state=await loadHiveDemo(),records=state.records.demands,date=hiveFixture.asOf;
   {
+    const row=records[0],stage=activeSegment(row),scope=reportPlacementScope(companyId,row.id,stage);
+    const sample=referenceSummary(row,stage,{querySelector:()=>null});
+    assert.equal(sample.source,'workspace');assert.ok(sample.lines.some(line=>line.includes('SID')));
+    const ref={...sample,id:'test-ref',date,at:date+'T04:00:00Z',meeting:true,week:true,owner:'rd',review:date,action:'核对零消耗',result:''};
+    const quoted={...row,reportReferences:[ref]};
+    const context={date,cutoff:date+'T09:00:00Z',changes:new Map(),demands:[quoted]};
+    const standup=standupText(standupDraft(context),true);
+    assert.ok(standup.includes('引用记录')&&standup.includes(ref.action));
+    const period=workPeriod('week',date,date),weekly=workMarkdown(createWorkReport(period,revenueSource(),[quoted]));
+    assert.ok(weekly.includes(ref.action)&&weekly.includes(ref.lines[0]));
+    assert.equal(standupReferences({...quoted,visibility:'private'},context).length,0);
+    const later={...ref,result:'已核实计费',lines:['更新后的数值']};
+    assert.equal(referenceBucket(later,date),'handled');
+    assert.ok(!weekly.includes('更新后的数值'));
+    assert.ok(referenceLink(quoted,ref).includes('source=workspace'));
+    assert.deepEqual(sample.places,scope.selected);
+  }
+
+  {
     const q={dataset:'experiments',...experimentBoardPreset()},period={start:revDay(date,-6),end:date};
     const source=boardDatasetRecords('experiments',records,date);
     const result=workspaceBoardGroups(source,q,period);

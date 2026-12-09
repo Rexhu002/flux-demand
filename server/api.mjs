@@ -209,6 +209,7 @@ function identity(collection,row){
       if(row.usedForBriefing!==undefined&&typeof row.usedForBriefing!=='boolean')invalid('汇报标记无效');
       if(row.demandIds!==undefined&&(!Array.isArray(row.demandIds)||row.demandIds.some(id=>!Number.isSafeInteger(id)||id<1)))invalid('报告关联需求无效');
       if(!['day','week','standup'].includes(row.mode)||!day(row.start)||!day(row.end)||row.end<row.start||!['全部','实验中','已结束'].includes(row.scope)||typeof row.markdown!=='string'||!row.markdown.trim())invalid('历史报告内容或周期无效');
+      if(row.weekDecisions!==undefined&&(row.mode!=='week'||!Array.isArray(row.weekDecisions)||row.weekDecisions.some(n=>!n||!row.demandIds?.includes(n.id)||typeof n.judgment!=='string'||n.judgment.length>2000||typeof n.nextStep!=='string'||n.nextStep.length>2000)))invalid('周报判断格式无效');
       if(row.mode==='standup'){
         if(row.followupKeys!==undefined&&(!Array.isArray(row.followupKeys)||row.followupKeys.some(k=>typeof k!=='string')))invalid('日会跟进项格式无效');
         const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
@@ -278,6 +279,17 @@ function identity(collection,row){
        !['产品方案设计','技术/设计方案产出','待排期','开发中','实验中','已结束','暂停'].includes(row.state)) invalid('需求字段无效');
     for(const field of ['engineers','segmentHistory','dailyMeasurements','didWindows'])
       if(row[field]!=null && !Array.isArray(row[field]))invalid('实验或研发字段无效');
+    if(row.reportReferences!==undefined){
+      const refs=row.reportReferences;
+      const short=(v,n)=>typeof v==='string'&&v.length<=n;
+      const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+      if(!Array.isArray(refs)||new Set(refs.map(r=>r?.id)).size!==refs.length||refs.some(r=>!r||!short(r.id,100)||!r.id||!date(r.date)||!Number.isFinite(Date.parse(r.at))||
+        !Number.isSafeInteger(r.segment)||r.segment<1||!['workspace','external'].includes(r.source)||!['did','ordinary'].includes(r.method)||
+        r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!short(c.place,120)||!short(c.value,300)))||
+        r.period!=null&&(!date(r.period.start)||!date(r.period.through)||r.period.through<r.period.start)||
+        !Array.isArray(r.places)||r.places.some(p=>!short(p,120))||!Array.isArray(r.lines)||r.lines.some(l=>!short(l,15000))||
+        typeof r.week!=='boolean'||typeof r.meeting!=='boolean'||!short(r.action,500)||!short(r.owner,200)||!short(r.result,500)||!short(r.review,10)||r.action&&(!r.owner||!date(r.review))))invalid('实验引用或跟进记录无效');
+    }
     if(row.weeklyNotes!==undefined){
       if(!row.weeklyNotes||typeof row.weeklyNotes!=='object'||Array.isArray(row.weeklyNotes))invalid('需求周报格式无效');
       for(const [week,n] of Object.entries(row.weeklyNotes)){
@@ -436,7 +448,7 @@ async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
     // Compact only after permission checks. A weekly draft needs just its prior decisions.
     snapshot.records.reportHistory=snapshot.records.reportHistory.map(row=>{
       const {markdown,...metadata}=row;
-      if(row.mode==='week'&&row.usedForBriefing)metadata.briefingLines=markdown.split('\n')
+      if(row.mode==='week'&&row.usedForBriefing&&!Array.isArray(row.weekDecisions))metadata.briefingLines=markdown.split('\n')
         .filter(line=>line.startsWith('#')||line.startsWith('本周判断与下一步　'))
         .map(line=>line.startsWith('#')?(/^### AD-\d+ /.exec(line)?.[0]||'#'):line).join('\n');
       return metadata;

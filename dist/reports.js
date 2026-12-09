@@ -168,7 +168,8 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const findings=evidence?[...evidence.observations,...evidence.recoveries,...evidence.differences]:[];
     const changes=activity.get(row.id);
     const note=readWeekNote(row,period.start);
-    if(!note&&!carry.has(row.id)&&!changes&&!current.length&&!findings.length&&!details.length)continue;
+    const refs=typeof demandReferences==='function'?demandReferences(row).filter(ref=>referenceWeek(ref,period)):[];
+    if(!refs.length&&!note&&!carry.has(row.id)&&!changes&&!current.length&&!findings.length&&!details.length)continue;
     const state=reportDemandStatus(row,period.through).state;
     const logs=changes?.logs.filter(l=>!l.startsWith('填写需求日报 '))||[];
     const lines=['状态　'+state,'上次判断　'+(previous.get(row.id)||(prior?prior.date+' 进展 · '+prior.decision:'此前未记录判断'))];
@@ -176,8 +177,8 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const suggested=current.find(n=>n.decision)?.decision||'';
     const judgment=(note?.judgment||suggested).replace(/\s+/g,' ').trim(),nextStep=note?.nextStep?.replace(/\s+/g,' ').trim();
     const conclusion=[judgment,nextStep&&'下一步：'+nextStep].filter(Boolean).join('；');
-    lines.push(...logs,...findings,'本周判断与下一步　'+(conclusion||'待负责人补充'));
-    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,note,suggested,lines,details,summary:conclusion||details[0]?.summary||logs.at(-1)||''};
+    lines.push(...logs,...(refs.length&&findings.length?['工作区实验观测',...findings]:findings),...refs.map(ref=>'引用记录　'+referenceText(ref)),'本周判断与下一步　'+(conclusion||'待负责人补充'));
+    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,details,summary:conclusion||details[0]?.summary||logs.at(-1)||''};
     if(note?.hidden)skipped.push(item);
     else{weeklyItems.push(item);matrices.push(...details);}
   }
@@ -304,6 +305,14 @@ function generateWorkDraft(p){
   if(p.weekly){
     for(const record of archivedReports('week')){
       if(!record.usedForBriefing||record.end>=p.start)continue;
+      if(Array.isArray(record.weekDecisions)){
+        for(const note of record.weekDecisions){
+          if(previous.has(note.id))continue;
+          previous.set(note.id,record.start+' 周报 · '+[note.judgment,note.nextStep&&'下一步：'+note.nextStep].filter(Boolean).join('；'));
+          if(note.nextStep&&record.start===revDay(p.start,-7))carry.add(note.id);
+        }
+        continue;
+      }
       let id=null;
       for(const line of (record.markdown??record.briefingLines??'').split('\n')){
         if(line.startsWith('#'))id=Number(/^### AD-(\d+) /.exec(line)?.[1])||null;
@@ -350,7 +359,7 @@ function chapterBody(chapter){
     if(!visible.length)return skipped+add+selector+(chapter.weeklyItems?(skipped?'':'<p>本周暂无需求进展或实验观测。</p>'):dailyTable([]));
     const card=(item,index)=>{
       const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">复制本条图文</button>';
-      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
+      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+(item.refs||[]).map(ref=>referenceCheckLink(item,ref)).join(' ')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
       const costs=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
         .filter(group=>group.days.length&&group.costChange!=null)
         .map(group=>group.group.name+' '+groupNumber(group.costChange,'%',true));
@@ -397,6 +406,7 @@ function saveGeneratedReport(p,draft,retry=false){
   draft.markdown=workMarkdown(draft);
   showReportSaveState(p,draft);
   draft.savePromise=createReportSnapshot(p,p.weekly?'week':'day',p.scope,draft.markdown,[...new Set([...(draft.demandRows||draft.weeklyItems||[]).map(r=>r.id),...(draft.matrices||[]).map(m=>JSON.parse(m.readerKey)[0])])]).then(async record=>{
+    if(p.weekly)record.weekDecisions=(draft.weeklyItems||[]).map(item=>({id:item.id,judgment:item.note?.judgment||item.suggested||'',nextStep:item.note?.nextStep||''})).filter(note=>note.judgment||note.nextStep);
     await persistReportSnapshot(record);draft.snapshotId=record.id;
     draft.saveState='saved';
     if(view.nav==='工作报告'&&viewingReportHistory&&!historyReader.id)renderReportHistory();

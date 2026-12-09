@@ -656,3 +656,20 @@ test('SID date preferences persist in SQLite while adapter requests keep the ori
   await h.save({...row,expStartMode:'manual'});
   assert.equal((await h.json(detail)).configVersion,version);
 });
+
+test('source health reports registration, activation, successful output and company permissions',async t=>{
+  const h=fixture(t);
+  const path='/api/experiment-data?view=health';
+  const initial=await h.json(path);
+  assert.equal(initial.uses[0].state,'已登记，尚未启用');
+  assert.equal(JSON.stringify(initial).includes('fixture-secret'),false);
+  await h.enable();await h.save(demand);
+  assert.equal((await h.json(path)).uses[0].success,null);
+  await h.tick(simulated('2020-11-22'));
+  const api=await h.json(path);
+  assert.ok(api.uses[0].success);
+  assert.equal(api.uses[0].name,'模拟数仓');
+  assert.equal(api.uses[0].through,'2020-11-22');
+  assert.equal((await h.api(path,null,{issuer:'local',subject:'reader'})).status,403);
+  assert.equal((await h.api(path+'&company=missing')).status,403);
+});

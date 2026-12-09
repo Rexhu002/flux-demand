@@ -78,6 +78,7 @@ function getStandupContext(now = new Date()) {
   }
   for (const row of sharedRows) {
     const updates = standupChanges(row, reminders.get(row.id) || [], start, now.getTime(), date);
+    if(typeof standupReferences==='function'&&standupReferences(row,{date,cutoff,since,pendingStart}).length)selected.add(row.id);
     if (updates.length) {
       changes.set(row.id, updates);
       selected.add(row.id);

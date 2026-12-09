@@ -129,8 +129,12 @@ function render(){
     if(window.location.hash==='#assistant')window.history?.replaceState(null,'','#home');
   }
   activityNotice();
-  const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['工作助理','bell'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['数据管理','layers'],['设置','sliders']];
-  $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,7],['工作环境',7,10]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).filter(([name])=>(name!=='工作助理'||canUseWorkAssistant())&&(name!=='数据管理'||canViewSchedules())).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
+  const groups=[
+    ['日常工作',[['首页','home'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['工作助理','bell']]],
+    ['经营分析',[['经营监控','bid'],['数据看板','panel']]],
+    ['管理与工具',[['常用工具箱','layers'],['数据管理','layers'],['设置','sliders']]]
+  ];
+  $('#mainnav').innerHTML=groups.map(([label,entries])=>'<div class="nav-group"><h2>'+label+'</h2>'+entries.filter(([name])=>(name!=='工作助理'||canUseWorkAssistant())&&(name!=='数据管理'||canViewSchedules())).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';

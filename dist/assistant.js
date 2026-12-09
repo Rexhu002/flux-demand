@@ -547,11 +547,15 @@ function renderAssistant(){
   if(!root)return;
   const owner=assistantOwner(),items=assistantCurrent(),tab=assistantView.tab;
   const demandIds=new Set(rows.map(r=>r.id));
-  const owners=[...new Set([...rows.flatMap(demandOwners),...databaseRecords('assistantItems').filter(i=>i.kind!=='rule'||!demandIds.has(i.demandId)).map(i=>i.owner),owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+  const refs=typeof referenceTasks==='function'?referenceTasks(''):[];
+  const owners=[...new Set([...rows.flatMap(demandOwners),...refs.map(t=>t.r.owner),...databaseRecords('assistantItems').filter(i=>i.kind!=='rule'||!demandIds.has(i.demandId)).map(i=>i.owner),owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
   const tabs=[['today','待处理'],['focus','今天跟进'],['waiting','等待提醒'],['handled','处理记录']];
   const today=reportToday();
   const inTab=(item,key)=>key==='focus'?assistantIsFocus(item,today):item.bucket===key;
   const counts=Object.fromEntries(tabs.map(([k])=>[k,items.filter(i=>inTab(i,k)).length]));
+  const dueRefs=refs.filter(t=>!owner||t.r.owner===owner);
+  for(const task of dueRefs)counts[referenceBucket(task.r,today)]++;
+  const tabRefs=dueRefs.filter(t=>referenceBucket(t.r,today)===tab);
   const tabbar=tabs.map(([k,label])=>'<button type="button" data-as-tab="'+k+'" aria-pressed="'+(tab===k)+'">'+label+' <small>'+counts[k]+'</small></button>').join('');
   const history=tab==='handled',outcome=assistantView.historyFilter||'all';
   const resultFor=item=>item.status==='open'&&item.episode?.phase==='recovered'?'recovered':item.status;
@@ -567,7 +571,8 @@ function renderAssistant(){
     '<section class="pool as-inbox"><nav class="as-tabs" aria-label="提醒状态">'+tabbar+'</nav>'+
     '<div class="as-list-head"><p>'+hint[tab]+'</p>'+filter+'</div>'+
     (notice?'<div class="as-notice" role="status">'+esc(notice.text)+' <button type="button" data-as-destination>查看'+tabs.find(([k])=>k===notice.tab)[1]+'</button></div>':'')+
-    (visible.length?assistantList(visible):'<p class="as-empty">'+empty[tab]+'</p>')+'</section>'+
+    (visible.length?assistantList(visible):tabRefs.length?'':'<p class="as-empty">'+empty[tab]+'</p>')+'</section>'+
+    (typeof assistantReferenceList==='function'?assistantReferenceList(tab,tabRefs.filter(t=>!history||outcome==='all'||outcome==='done')):'')+
     (tab==='today'?'<section class="pool as-brief"><button type="button" class="as-brief-toggle" data-as-ai-panel aria-expanded="'+assistantView.aiOpen+'">公司 AI 简报 '+(assistantView.aiOpen?'▴':'▾')+'</button>'+
     (assistantView.aiOpen?'<div class="as-brief-content"><p>'+ (brief.length?'可用公司模型整理前 '+brief.length+' 项可共享提醒。':'有可共享的待办时，可生成行动摘要。')+'</p><div class="as-brief-controls">'+(ai?.controls?.()||'')+
     (brief.length&&ai?'<button type="button" class="outline" data-as-brief data-assistant-ai-run '+(ai.ready?.()&&!summary?.pending?'':'disabled')+'>生成摘要</button>':'')+'</div>'+
@@ -580,7 +585,9 @@ function assistantPendingCount(now=Date.now()){
   if(!workspaceState||!companyProfile)return 0;
   const items=assistantCurrent(Number(now));
   assistantSchedule(assistantView.cache.until);
-  return items.filter(item=>item.bucket==='today').length;
+  const today=new Date(Number(now)+8*3600000).toISOString().slice(0,10);
+  const due=typeof referenceTasks==='function'?referenceTasks(assistantOwner()).filter(t=>referenceBucket(t.r,today)==='today').length:0;
+  return items.filter(item=>item.bucket==='today').length+due;
 }
 function assistantUpdateCount(){
   if(typeof syncAssistantCount==='function')syncAssistantCount();

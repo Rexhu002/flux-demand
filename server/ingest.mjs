@@ -89,10 +89,14 @@ async function importRows(db,company,feed,payload,demandPolicy){
   return {inserted,unchanged:keys.length-inserted,partition:payload.records.map(r=>r.date).sort().at(-1)};
 }
 async function markAttempt(db,company,feed,error,partition=null){
-  await db.batch([db.prepare(`INSERT INTO ingest_status VALUES(?,?,?,?,?,?) ON CONFLICT(company_id,feed) DO UPDATE SET
+  const at=new Date().toISOString();
+  const statements=[db.prepare(`INSERT INTO ingest_status VALUES(?,?,?,?,?,?) ON CONFLICT(company_id,feed) DO UPDATE SET
     last_attempt=excluded.last_attempt,last_partition=coalesce(max(ingest_status.last_partition,excluded.last_partition),ingest_status.last_partition,excluded.last_partition),
     last_error=excluded.last_error,failed_batches=ingest_status.failed_batches+excluded.failed_batches`)
-    .bind(company,feed,new Date().toISOString(),partition,error,Number(!!error))]);
+    .bind(company,feed,at,partition,error,Number(!!error))];
+  if(!error)statements.push(db.prepare(`INSERT INTO source_read_health VALUES(?,?,?,?) ON CONFLICT(company,source) DO UPDATE SET
+    success_at=excluded.success_at,through_day=coalesce(max(through_day,excluded.through_day),excluded.through_day,through_day)`).bind(company,feed,at,partition));
+  await db.batch(statements);
 }
 export async function ingestApi(request,db,env){
   const url=new URL(request.url),company=url.searchParams.get('company')||'default',feed=url.pathname.split('/').pop();

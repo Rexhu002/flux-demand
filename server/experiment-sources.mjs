@@ -383,6 +383,34 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     if(!manager)return expReply({error:'没有操作权限'},403);
     if(request.headers.get('sec-fetch-site')==='cross-site'||!request.headers.get('content-type')?.startsWith('application/json'))return expReply({error:'请从工作台操作'},403);
   }else if(request.method!=='GET')return expReply({error:'不支持的操作'},405);
+  if(url.searchParams.get('view')==='health'){
+    if(!manager||request.method!=='GET')return expReply({error:'仅管理员可读取接入状态'},manager?405:403);
+    const config=await setting(),sources=registeredSources(env,company);
+    const registered=sources.find(s=>s.id===config?.source);
+    const exp=await expOne(db.prepare(`SELECT max(success) success,max(watermark) through_day,
+      sum(CASE WHEN error IS NOT NULL AND error<>'' OR EXISTS(SELECT 1 FROM experiment_days d,json_each(json_extract(d.payload,'$.placements')) p WHERE d.version=experiment_runs.version AND json_extract(d.payload,'$.retry')=1 AND json_extract(p.value,'$.refreshError') IS NOT NULL) THEN 1 ELSE 0 END) errors
+      FROM experiment_runs WHERE company=? AND ${expLive}`).bind(company));
+    const {results:feeds}=await db.prepare('SELECT * FROM ingest_status WHERE company_id=?').bind(company).all();
+    const {results:checks}=await db.prepare('SELECT source,success_at,through_day FROM source_read_health WHERE company=?').bind(company).all();
+    const {results:datasets}=await db.prepare('SELECT payload FROM hive_board_datasets WHERE company_id=? ORDER BY name').bind(company).all();
+    const health=new Map(checks.map(s=>[s.source,s]));
+    const uses=[
+      {area:'实验数据',name:registered?.label||'外部实验适配器',state:registered?(exp.success?'已有成功记录':'已启用，等待首次成功'):config?'原数据源已撤销':sources.length?'已登记，尚未启用':'未登记',success:exp.success,through:exp.through_day,issue:exp.errors?'有 '+exp.errors+' 项任务需核对':'',link:'#data/schedules'}
+    ];
+    const keys=JSON.parse(env.FLOWDESK_INGEST_KEYS||'{}')[company]||{};
+    for(const [key,area] of [['revenue','经营监控'],['experiments','实验数据']]){
+      const f=feeds.find(r=>r.feed===key),h=health.get(key);
+      uses.push({area,name:key==='revenue'?'经营日表导入':'SID 日表导入',state:typeof keys[key]==='string'?'已配置导入':f?'存在历史导入记录':'未配置导入',
+        success:h?.success_at||null,through:f?.last_partition||null,issue:f?.last_error?'最近一批导入失败':'',link:'#data/sources'});
+    }
+    const hive=!!JSON.parse(env.FLOWDESK_HIVE_CONNECTIONS||'{}')[company];
+    if(!datasets.length)uses.push({area:'数据看板',name:'Hive 查询源',state:hive?'已配置，尚无数据集':'未配置查询代理',link:'#data/datasets'});
+    for(const entry of datasets){
+      const def=JSON.parse(entry.payload),h=health.get(def.id+'/'+def.revision);
+      uses.push({area:'数据看板',name:def.name,state:!hive?'查询代理未配置':h?'已查询':'已登记，尚无成功查询',success:h?.success_at||null,through:h?.through_day||null,link:'#data/datasets?id='+encodeURIComponent(def.id)});
+    }
+    return expReply({uses});
+  }
   if(url.searchParams.get('view')==='runs'){
     if(!manager)return expReply({error:'没有读取权限'},403);
     if(request.method!=='GET')return expReply({error:'取数任务列表仅支持读取'},405);

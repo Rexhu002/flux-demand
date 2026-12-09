@@ -30,3 +30,15 @@ test('external DID isolates split and merged comparisons and excludes interventi
   assert.match(el.innerHTML,/缺少干预前两组同日观测/);
   assert.match(el.innerHTML,/干预前纳入 无；干预后纳入 2026-11-26/);
 });
+
+test('citing external results preserves SID, the last true zero and pending dates at different periods',()=>{
+  const registry=new Map(),ctx={document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},customElements:{define:(key,ctor)=>registry.set(key,ctor)}};
+  for(const file of ['group-report','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
+  const Report=registry.get('external-experiment'),el=new Report(),metrics=spend=>({impressions:100,clicks:5,deep:1,spend});
+  el.data={enabled:true,source:'外部测试',placement:'feed',aggregation:'source_group_sum',configVersion:'v1',arms:[
+    {id:'a',role:'control',name:'对照',sids:['A']},{id:'b',role:'treatment',name:'策略',sids:['B']}],
+    days:[{date:'2026-12-07',status:'ready',groups:{a:metrics(15),b:metrics(0)}},{date:'2026-12-08',status:'pending'}]};
+  const week=el.citationLines('ordinary',{start:'2026-12-07',through:'2026-12-07'}).join(' ');
+  assert.match(week,/SID A/);assert.match(week,/SID B/);assert.match(week,/0 元/);assert.match(week,/-100%/);
+  assert.doesNotMatch(week,/12-08/);assert.match(el.citationLines('ordinary').join(' '),/12-08 · 待产出/);
+});

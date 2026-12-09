@@ -53,6 +53,7 @@
 !dist/pool-widths.js
 !dist/pool-filters.js
 !dist/pool.js
+!dist/report-reference.js
 !dist/reports.js
 !dist/revenue.js
 !dist/rollout.js
@@ -184,3 +185,4 @@
 !drizzle/0021_experiment_did.sql
 !drizzle/0022_experiment_placements.sql
 !drizzle/0023_experiment_failure_streak.sql
+!drizzle/0024_source_read_health.sql

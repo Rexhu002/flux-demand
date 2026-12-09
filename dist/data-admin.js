@@ -36,12 +36,12 @@ function showDataAdmin(host){
   }
   const record=companies.find(c=>c.id===companyId);
   const draft=mappingDrafts.get(companyId);
-  host.innerHTML=nav+'<div class="data-source-grid"><section class="pool data-admin-card"><h2>Hive 查询源</h2><p data-hive-connection></p><a href="#data/datasets">查看数据集 →</a></section>'+
+  host.innerHTML=nav+'<section class="pool data-admin-card" aria-label="接入状态"><h2>业务数据接入状态</h2><div data-health-summary role="status">正在读取…</div></section><div class="data-source-grid"><section class="pool data-admin-card"><h2>Hive 查询源</h2><p data-hive-connection></p><a href="#data/datasets">查看数据集 →</a></section>'+
     '<section class="pool data-admin-card">'+(demoMode?'<h2>外部实验数据源</h2><p>模拟 Hive · 已启用</p>':'<external-source-picker></external-source-picker>')+'<a href="#data/schedules">查看取数任务 →</a></section></div>'+
     '<form id="source-mapping-form" class="pool data-admin-card" data-version="'+(draft?.version??record.version)+'"><h2>公司表与字段映射</h2><div class="data-map-fields">'+
     Object.entries(tableMappings).map(([key,label])=>'<label>'+label+'<input required maxlength="200" name="'+key+'" value="'+esc(draft?.values[key]??companyProfile[key])+'"></label>').join('')+
     '</div><div class="data-map-actions"><button class="primary" type="submit" '+(draft?'':'disabled')+'>保存映射</button><span role="status"></span></div></form>';
-  ensureHiveCatalog();showHiveConnection();
+  ensureHiveCatalog();showHiveConnection();showDataHealth(host.querySelector('[data-health-summary]'));
 }
 function showHiveConnection(){
   const el=document.querySelector('[data-hive-connection]');
@@ -117,3 +117,20 @@ document.addEventListener('click',e=>{
   if(button.hasAttribute('data-catalog-view'))activateSavedBoard(button.dataset.catalogView);
   else selectBoardDataset(button.dataset.catalogOpen);
 });
+
+async function showDataHealth(target){
+  if(!target)return;
+  const company=companyId;
+  try{
+    const day=demoMode?hiveFixture?.asOf:null;
+    const demoUses=[
+      {area:'实验数据',name:'模拟外部实验适配器',state:day?'已有模拟分区':'等待模拟数据',through:day,link:'#data/schedules'},
+      {area:'经营监控',name:'模拟 Hive 经营日表',state:day?'已有模拟分区':'等待模拟数据',through:day,link:'#revenue'},
+      {area:'数据看板',name:'模拟 Hive 查询代理',state:'按需查询',link:'#data/datasets'}
+    ];
+    const {uses}=demoMode?{uses:demoUses}:await externalRequest(company,{view:'health'});
+    if(!target.isConnected||company!==companyId)return;
+    target.innerHTML='<div class="tablewrap"><table><thead><tr><th>用途 / 数据源</th><th>接入状态</th><th>最近成功（北京时间）</th><th>最近有数据的日期</th><th>查看</th></tr></thead><tbody>'+
+      uses.map(u=>'<tr><th scope="row">'+esc(u.area)+' · '+esc(u.name)+'</th><td>'+esc(u.state)+(u.issue?' · '+esc(u.issue):'')+'</td><td>'+esc(u.success?new Date(u.success).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无记录')+'</td><td>'+esc(u.through||'—')+'</td><td><a href="'+esc(u.link)+'">'+({'#data/schedules':'取数任务','#revenue':'经营详情','#data/sources':'下方字段映射'}[u.link]||'数据集')+'</a></td></tr>').join('')+'</tbody></table></div>';
+  }catch(e){if(target.isConnected&&company===companyId)target.textContent='接入状态读取失败，请重新打开数据源页面。';}
+}

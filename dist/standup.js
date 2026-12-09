@@ -77,7 +77,7 @@ function standupDemand(row, context) {
   const evidence = hasExperiment && typeof standupEvidence === 'function' ? standupEvidence(stage,context.date) : '';
   return {id:row.id,title:row.title,status:[...new Set(status.filter(Boolean))].join(' · '),plan,
     experiment:hasExperiment ? lines.join('。') : '尚未开展实验', stage:hasExperiment ? ['第 '+stage.number+' 段',pair].filter(Boolean).join(' · ') : '',
-    evidence,groups:detail,followups:context.focused?.get(row.id)||[]};
+    evidence,groups:detail,referenceItems:typeof standupReferences==='function'?standupReferences(row,context):[],references:typeof standupReferences==='function'?standupReferences(row,context).map(referenceText):[],followups:context.focused?.get(row.id)||[]};
 }
 
 function standupScope(context) {
@@ -97,7 +97,8 @@ function standupText(draft, markdown = false) {
   const cell = value => String(value).replaceAll('\\','\\\\').replaceAll('|','\\|').replace(/\r?\n/g,' ');
   const lines = [heading(draft.title,1),'',draft.scope];
   for (const item of draft.items) {
-    lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan,'实验数据　'+item.experiment);
+    lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan,(item.references?.length?'工作区实验数据　':'实验数据　')+item.experiment);
+    for(const line of item.references||[])lines.push('引用记录　'+line);
     for(const line of item.followups||[])lines.push('今天跟进　'+line);
     if (item.stage) lines.push('',item.stage);
     for (const group of item.groups) {
@@ -141,11 +142,12 @@ function standupDetails(item, rich) {
 
 function standupBody(draft, rich = false) {
   return draft.items.map(item => {
-    const lines = [['状态',item.status],['方案',item.plan],['实验数据',item.experiment]];
+    const lines = [['状态',item.status],['方案',item.plan],[item.references?.length?'工作区实验数据':'实验数据',item.experiment]];
+    for(const line of item.references||[])lines.push(['引用记录',line]);
     for(const line of item.followups||[])lines.push(['今天跟进',line]);
     const summary = rich ? lines.map(([k,v]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>').join('') :
       '<dl>'+lines.map(([k,v]) => '<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>';
-    return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+standupDetails(item,rich)+'</article>';
+    return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+(!rich?(item.referenceItems||[]).map(ref=>referenceCheckLink(item,ref)).join(' '):'')+standupDetails(item,rich)+'</article>';
   }).join('');
 }
 

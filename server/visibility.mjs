@@ -22,6 +22,8 @@ function validateAssignment(c,next,previous,available){
   if(c==='demands'){
     const before=owners(previous),after=owners(next);
     check(after,before);
+    const existing=new Map((previous?.reportReferences||[]).map(r=>[r.id,r.owner]));
+    for(const ref of next.reportReferences||[])if(ref.owner)check([ref.owner],[existing.get(ref.id)]);
 
     check(next.engineers||[],previous?.engineers||[]);
   }else if(next.owner){
@@ -42,7 +44,7 @@ export async function privateAccessPlan(db,company,changes,actor){
     const policy=actor?.demandPolicy;
     const priorPayload=policy?.needsPrevious?"CASE WHEN collection='demands' THEN payload END AS previous,":'';
     const {results:old}=await db.prepare(`SELECT collection,record_id,${priorPayload}json_extract(payload,'$.owner') owner,json_extract(payload,'$.owners') owners,
-      json_extract(payload,'$.engineers') engineers,json_extract(payload,'$.title') title,CASE WHEN collection='demands' THEN CAST(record_id AS INTEGER)
+      json_extract(payload,'$.reportReferences') refs,json_extract(payload,'$.engineers') engineers,json_extract(payload,'$.title') title,CASE WHEN collection='demands' THEN CAST(record_id AS INTEGER)
       ELSE json_extract(payload,'$.demandId') END AS ref FROM ${table} WHERE ${where}(collection,record_id) IN
       (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`)
       .bind(...(company?[company]:[]),JSON.stringify(part.map(x=>[x.c,x.k]))).all();
@@ -51,7 +53,7 @@ export async function privateAccessPlan(db,company,changes,actor){
       const key=c+'/'+k;
       if(hidden(prior.get(key)?.ref)||hidden(c==='demands'?Number(k):v?.demandId))privacyDenied();
       const old=prior.get(key);
-      validateAssignment(c,v,old?{owner:old.owner,owners:JSON.parse(old.owners),engineers:JSON.parse(old.engineers)}:null,actor?.assignmentRoster);
+      validateAssignment(c,v,old?{reportReferences:JSON.parse(old.refs),owner:old.owner,owners:JSON.parse(old.owners),engineers:JSON.parse(old.engineers)}:null,actor?.assignmentRoster);
       if(c!=='demands')continue;
       if(!v){
         if(policy&&old){
