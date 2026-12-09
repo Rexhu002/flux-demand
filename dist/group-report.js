@@ -688,7 +688,7 @@ document.addEventListener('click',e=>{
   }
   const html=staticExperimentReport(row.title+' · 实验报告','<p>工作区数据 · '+esc(segmentLabel(stage))+'</p><p>流量版位 · '+
     esc(trackPlacements(stage).join('、')||'全部版位')+'</p>'+armOverview(stage)+'<h2>普通实验分析</h2>'+snapshot.innerHTML+
-    manualRecords(stage).map(record=>'<h2>手动观测 · '+esc(record.name)+'</h2>'+manualResults(stage,record)).join('')+
+    manualRecords(stage).map(record=>'<h2>自定义对照 · '+esc(record.name)+'</h2>'+manualResults(stage,record)).join('')+
     ((stage.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+stage.didWindows.map(w=>'<p>'+esc(didReportLine({...stage,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):''));
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
   a.href=url;a.download='实验报告-AD-'+row.id+'-第'+stage.number+'段.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

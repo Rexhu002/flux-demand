@@ -81,7 +81,7 @@ function experimentGlanceReading(r,evidence=[]){
     '</section>';
 }
 function adjustGroupButton(row){
-  return row.archived?'':'<button type="button" class="glance-open" data-switch-sid="'+row.id+'">实验配置</button>'+(globalThis.rolloutButton?.(row)||'');
+  return row.archived?'':'<button type="button" class="glance-open" data-switch-sid="'+row.id+'">实验配置</button>';
 }
 function experimentGlanceCard(row,readings){
   const waiting=readings.some(r=>r.metric===companyProfile.metricLabel)?'':'<p class="glance-wait">工作区主指标 · '+esc(companyProfile.metricLabel)+'　等待完整日数据</p>';

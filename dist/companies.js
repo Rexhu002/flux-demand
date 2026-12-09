@@ -76,7 +76,7 @@ function renderCompanyPage(force=false){
   const panel=(key,html)=>'<section id="settings-'+key+'" class="settings-pane" aria-label="'+settingsSections.find(s=>s[0]===key)[1]+'" '+(settingsSection===key?'':'hidden')+'>'+html+'</section>';
   const ruleFields=settingsRow('公司名称','company',input('company','required maxlength="100"'))+
     settingsRow('实验主指标','primary_metric','<select id="setting-primary_metric" name="primary_metric">'+options+'</select>','用于首页需求表现和实验分析。')+
-    settingsRow('默认 CPA 上涨护栏（%）','rollout_guard_pct',input('rollout_guard_pct','type="number" required min="0.01" max="10000" step="0.01"'),'供新放量计划使用，可在需求中调整。')+
+    settingsRow('默认 CPA 上涨护栏（%）','rollout_guard_pct',input('rollout_guard_pct','type="number" required min="0.01" max="10000" step="0.01"'),'供新放量计划使用，可在工作助理的放量计划中调整。')+
     settingsRow('护栏连续完整日','rollout_guard_days',input('rollout_guard_days','type="number" required min="1" max="14"'))+
     settingsRow('每日复核开始时间','rollout_update_time',input('rollout_update_time','type="time" required'),'北京时间。首页或工作助理打开期间自动检查，延迟出数后重新核查。')+
     settingsRow('异动跟进阈值','followup_change_pct','<div class="settings-number">'+input('followup_change_pct','type="number" min="0.001" step="any" required')+'<span>%</span></div>','主指标向不利方向变化达到此比例时，列入跟进。')+

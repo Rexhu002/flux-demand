@@ -3,9 +3,22 @@
 const rolloutMetrics={cpa:'CPA',cvr:'CVR',ctr:'CTR',deep:'深转化',cost:'消耗'};
 const rolloutOutcomes=['按计划放量','延后复查','调整方案'];
 function rolloutKey(row){return 'rollout-'+row.id+'-'+runNumber(row);}
-function rolloutButton(row){
-  if(!row||row.archived||row.state!=='实验中'||!canUseWorkAssistant())return '';
-  return '<button type="button" class="outline" data-rollout="'+row.id+'">放量前检查</button>';
+function openRolloutPlans(){
+  if(!canUseWorkAssistant())return;
+  const owner=assistantOwner();
+  const eligible=rows.filter(row=>row.state==='实验中'&&!row.archived&&(!owner||demandOwners(row).includes(owner)));
+  const plans=new Map(databaseRecords('assistantItems').filter(item=>item.kind==='rollout').map(plan=>[plan.id,plan]));
+  const configured=[],available=[];
+  for(const row of eligible){
+    const plan=plans.get(rolloutKey(row));
+    const detail=plan?[plan.date||'日期待定',plan.target!=null?'目标流量 '+plan.target+'%':''].filter(Boolean).join(' · '):'';
+    const item='<li><div><strong>'+esc(row.title)+'</strong><small>AD-'+row.id+' · 第 '+runNumber(row)+' 段'+(detail?' · '+esc(detail):'')+'</small></div>'+
+      '<button type="button" class="outline" data-rollout="'+row.id+'">'+(plan?'查看计划':'设置计划')+'</button></li>';
+    (plan?configured:available).push(item);
+  }
+  const section=(label,items)=>items.length?'<section><h3>'+label+'</h3><ul>'+items.join('')+'</ul></section>':'';
+  openDialog(dhead('放量计划')+'<div class="dbody rollout-plans">'+(section('已有计划',configured)+section('可设置的实验',available)||
+    '<p>当前负责人范围内没有实验中的需求。</p>')+'</div>');
 }
 function rolloutPlan(row){
   return databaseRecords('assistantItems').find(item=>item.id===rolloutKey(row));
@@ -124,15 +137,16 @@ function openRollout(row){
   const history=prior.flatMap(p=>p.history.map(h=>({...h,run:p.segment}))).sort((a,b)=>b.at.localeCompare(a.at));
   const snapshots=prior.flatMap(p=>(p.snapshots||[]).map(s=>({...s,run:p.segment}))).sort((a,b)=>b.at.localeCompare(a.at));
   const ai=plan&&row.visibility!=='private'?(companyProfile.agent_path||experimentFollowupAgent?'<button type="button" class="outline" data-rollout-ai>分析本次证据</button>':window.WorkAssistantAI.controls()+'<button type="button" class="outline" data-rollout-ai data-assistant-ai-run '+(window.WorkAssistantAI.ready()?'':'disabled')+'>分析本次证据</button>'):'';
-  openDialog(dhead('放量前检查',row.title)+'<div class="dbody rollout-body"><p>AD-'+row.id+' · 第 '+runNumber(row)+' 段 · '+esc(trackPlacements(activeSegment(row)).join('、')||'全部版位')+'</p>'+
+  openDialog(dhead('放量计划',row.title)+'<div class="dbody rollout-body"><p>AD-'+row.id+' · 第 '+runNumber(row)+' 段 · '+esc(trackPlacements(activeSegment(row)).join('、')||'全部版位')+'</p>'+
     '<details '+(!plan?'open':'')+'><summary>放量计划与护栏'+(plan?' · '+esc(plan.date||'未定日期')+(plan.target?' · '+plan.target+'%':''):'')+'</summary>'+rolloutConfig(row,plan)+'</details>'+
     (latest?'<p class="rollout-last">上次决定 · '+esc([latest.outcome,latest.review&&latest.review+' 复查',latest.note].filter(Boolean).join(' · '))+'</p>':'')+
     (check?'<h3 class="rollout-result">'+esc(check.status)+'</h3><p>'+esc(rolloutCoverage(check))+'</p><p>截至 '+check.through+' · '+rolloutMetrics[plan.guard.metric]+' '+(plan.guard.direction==='up'?'上涨':'下降')+' ≥ '+plan.guard.threshold+'% · 连续 '+plan.guard.days+' 个完整日'+(plan.guard.metric==='cpa'&&plan.guard.minDeep?' · 每组每天至少 '+plan.guard.minDeep+' 个深转化':'')+'</p>'+rolloutTable(check)+ai+'<p data-rollout-analysis role="status"></p>'+
     '<form id="rollout-decision" class="rollout-form"><label class="field">本次决定<select name="outcome" required><option value="">选择决定…</option>'+rolloutOptions(Object.fromEntries(rolloutOutcomes.map(o=>[o,o])),'')+'</select></label><label class="field">下次复查<input type="date" name="review" min="'+revDay(today,1)+'"></label><label class="field rollout-wide">判断依据或下一步<input name="note" maxlength="800"></label><button class="primary">记录决定</button></form>':'')+
     (snapshots.length?'<details><summary>检查记录（'+snapshots.length+'）</summary>'+snapshots.map(s=>'<details><summary>'+esc(assistantTime(s.at)+' · 第 '+s.run+' 段 · '+s.check.status)+'</summary><p>计划 '+esc(s.date||'日期待定')+(s.target?' · '+esc(s.target)+'%':'')+'</p>'+rolloutTable(s.check)+'</details>').join('')+'</details>':'')+
-    (history.length?'<details><summary>以往决定（'+history.length+'）</summary>'+history.map(h=>'<details><summary>'+esc(assistantTime(h.at)+' · 第 '+h.run+' 段 · '+h.outcome)+'</summary><p>'+esc([h.note,h.review&&'复查 '+h.review].filter(Boolean).join(' · '))+'</p>'+rolloutTable(h.check)+'</details>').join('')+'</details>':'')+'<p data-rollout-error role="alert"></p></div>');
+    (history.length?'<details><summary>以往决定（'+history.length+'）</summary>'+history.map(h=>'<details><summary>'+esc(assistantTime(h.at)+' · 第 '+h.run+' 段 · '+h.outcome)+'</summary><p>'+esc([h.note,h.review&&'复查 '+h.review].filter(Boolean).join(' · '))+'</p>'+rolloutTable(h.check)+'</details>').join('')+'</details>':'')+'<p data-rollout-error role="alert"></p></div><div class="actions"><button type="button" class="outline" data-rollout-plans>全部放量计划</button></div>');
 }
 document.addEventListener('click',async event=>{
+  if(event.target.closest('[data-rollout-plans]')){openRolloutPlans();return;}
   const open=event.target.closest('[data-rollout]');
   if(open){const row=rows.find(r=>r.id===Number(open.dataset.rollout));if(row)openRollout(row);return;}
   const button=event.target.closest('[data-rollout-ai]');

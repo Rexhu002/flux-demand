@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需数据库迁移。",
-  "dataModel": "实验配置可选填 DID 的基线开始、生效和观察结束日期，沿用 didWindows。",
-  "contracts": "既有指标、观察源和历史分段兼容，外部取数继续使用 v1 协议。",
+  "dataModel": "放量计划入口集中在工作助理，自定义对照位于实验报告的流量组旁。",
+  "contracts": "继续读取历史手动观测、分段和放量计划，存储格式兼容。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

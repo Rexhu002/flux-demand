@@ -408,7 +408,7 @@ function details(id){
   const documentAction=url?'<a class="outline prd-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">打开 PRD ↗</a>':
     '<button class="outline" type="button" data-add-prd>添加 PRD 链接</button>';
   const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.visibility==='private'?' · 仅自己可见':'')+(r.archived?' · 已归档':'')+'</span>'+
-    pill(r.priority,prs,prColors,true)+pill(r.state,states,stateColors)+documentAction+(globalThis.rolloutButton?.(r)||'')+(hasLinkedExperiment(r)?manualTrackingButton(r,activeSegment(r)):'')+'</div>'+
+    pill(r.priority,prs,prColors,true)+pill(r.state,states,stateColors)+documentAction+'</div>'+
     '<div class="request-intro"><h3>需求概述</h3><p>'+esc(r.demandSummary||'待补充')+'</p></div>'+
     '<dl class="request-facts">'+fact('主指标',r.metric||'待补充')+fact('负责人',demandOwnerText(r))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).map(assignmentDisplay).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+(r.demandEnd?fact('需求结束日期',r.demandEnd):'')+'</dl></section>';

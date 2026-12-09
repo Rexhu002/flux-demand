@@ -38,7 +38,7 @@ test('manual windows use paired full days; ordinary observation end and DID inte
   assert.deepEqual(ctx.didEstimate(row,row.didWindows[0],date(29)),did);
   assert.match(ctx.manualResults(s),/CPA/);
   assert.match(ctx.manualTrackingButton(row,s),/data-manual-open/);
-  assert.match(ctx.segmentOptions(row,1),/原手动观测/);
+  assert.match(ctx.segmentOptions(row,1),/历史自定义对照/);
   const next=ctx.switchSegment(row,{sid:'C',original:'B',start:date(30),reason:'换组',expEnd:''},'2026-11-30T12:00:00Z',date(30));
   assert.equal(next.manualWindow,null);
   assert.deepEqual(next.segmentHistory[0].manualWindow,w);

@@ -563,7 +563,7 @@ function renderAssistant(){
   const current=items.filter(i=>i.bucket==='today'),brief=aiBriefItems(current),ai=window.WorkAssistantAI;
   const key=assistantSummaryKey(brief),summary=assistantView.summary,aiText=summary?.key===key?summary.text:'';
   const notice=assistantView.notice;
-  root.innerHTML='<div class="as-toolbar"><label>负责人 <select id="as-owner"><option value="">全部负责人</option>'+owners.map(n=>'<option value="'+esc(n)+'" '+(owner===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><small class="as-onsite">站内提醒 · 北京时间</small><button type="button" class="outline" data-as-rules>规则设置</button><button type="button" class="primary" data-as-new>新建提醒</button></div>'+
+  root.innerHTML='<div class="as-toolbar"><label>负责人 <select id="as-owner"><option value="">全部负责人</option>'+owners.map(n=>'<option value="'+esc(n)+'" '+(owner===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><small class="as-onsite">站内提醒 · 北京时间</small><button type="button" class="outline" data-rollout-plans>放量计划</button><button type="button" class="outline" data-as-rules>规则设置</button><button type="button" class="primary" data-as-new>新建提醒</button></div>'+
     '<section class="pool as-inbox"><nav class="as-tabs" aria-label="提醒状态">'+tabbar+'</nav>'+
     '<div class="as-list-head"><p>'+hint[tab]+'</p>'+filter+'</div>'+
     (notice?'<div class="as-notice" role="status">'+esc(notice.text)+' <button type="button" data-as-destination>查看'+tabs.find(([k])=>k===notice.tab)[1]+'</button></div>':'')+

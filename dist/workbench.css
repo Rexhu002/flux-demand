@@ -889,3 +889,11 @@ td.exp-delta-flat{color:#5d665f}
   .demand-edit-grid{grid-template-columns:minmax(0,1fr)}
   .demand-plan-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.rollout-plans h3{margin:0 0 6px}
+.rollout-plans section+section{margin-top:18px}
+.rollout-plans ul{list-style:none;margin:0;padding:0}
+.rollout-plans li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.rollout-plans li div{min-width:0;overflow-wrap:anywhere}
+.rollout-plans li small{display:block;color:var(--subtle)}
+.rollout-plans li button{flex:none}

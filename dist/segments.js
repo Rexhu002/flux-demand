@@ -402,15 +402,15 @@ function segmentOptions(row,selected){
     const records=manualRecords(s);
     return main+records.map(r=>{
       const scope=r.controlSids?.length?' · '+observationScope(r):'';
-      return '<option value="manual/'+s.number+'/'+esc(r.id)+'">手动 · '+esc(r.name+scope)+' · '+esc(r.abStart)+' 至 '+esc(r.abEnd)+'</option>';
+      return '<option value="manual/'+s.number+'/'+esc(r.id)+'">自定义对照 · '+esc(r.name+scope)+' · '+esc(r.abStart)+' 至 '+esc(r.abEnd)+'</option>';
     }).join('');
   }).join('');
 }
 function segmentSelect(row,stage,origin){
-  return '<label>流量组　<select aria-label="查看分析分段及手动观测" data-origin="'+origin+'" data-active-run="'+stage.number+'" data-segment-row="'+row.id+'">'+segmentOptions(row,stage.number)+'</select></label>';
+  return '<label>流量组　<select aria-label="查看分析分段及自定义对照" data-origin="'+origin+'" data-active-run="'+stage.number+'" data-segment-row="'+row.id+'">'+segmentOptions(row,stage.number)+'</select></label>';
 }
 function segmentControls(row,stage){
-  return '<div class="sid-toolbar">'+segmentSelect(row,stage,'experiment')+
+  return '<div class="sid-toolbar">'+segmentSelect(row,stage,'experiment')+manualTrackingButton(row,stage)+
     (typeof demoMode!=='undefined'&&!demoMode?experimentPlatformButton(row.id,stage.number,companyId):'')+
     (stage.closed?'<small>只读快照 · '+esc(stage.closed)+' 切换</small>':'')+
     '<button class="outline" data-export-segments="'+row.id+'">导出分段记录</button></div>';

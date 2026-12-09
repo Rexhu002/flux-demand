@@ -295,11 +295,11 @@ function identity(collection,row){
          segment.mergeTrackingPlacements&&(segment.trackingPlacements??segment.placements??[]).length<2))invalid('自动追踪版位合并配置无效');
       for(const w of segment.didWindows||[])validatePlacements(w?.placements);
       const records=segment?.manualObservations??[];
-      if(!Array.isArray(records))invalid('手动观测记录格式无效');
+      if(!Array.isArray(records))invalid('自定义对照记录格式无效');
       const ids=new Set();
       for(const r of records){
         if(!r||typeof r.id!=='string'||!/^[a-f0-9-]{36}$/i.test(r.id)||ids.has(r.id)||typeof r.name!=='string'||!r.name.trim()||r.name.length>80||
-           typeof r.savedAt!=='string'||!Number.isFinite(Date.parse(r.savedAt)))invalid('手动观测编号或名称无效');
+           typeof r.savedAt!=='string'||!Number.isFinite(Date.parse(r.savedAt)))invalid('自定义对照编号或名称无效');
         ids.add(r.id);
         const validList=v=>Array.isArray(v)&&v.every(id=>typeof id==='string'&&id===id.trim()&&id.length>0&&id.length<=240&&!/[,，、]/.test(id));
         if(!validList(r.controlSids))invalid('对照 SID 无效');
@@ -323,9 +323,9 @@ function identity(collection,row){
       for(const w of [...records,...(segment?.manualWindow!=null?[segment.manualWindow]:[])]){
         const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
         if(![w.baseStart,w.baseEnd,w.abStart,w.abEnd].every(day)||w.baseStart>w.baseEnd||w.baseEnd>=w.abStart||w.abStart>w.abEnd)
-          invalid('手动观测的两段日期无效或重叠');
+          invalid('自定义对照的两段日期无效或重叠');
         const number=segment===row?(row.segmentHistory||[]).length+1:segment.number;
-        if(number>1&&w.baseStart<(segment.sidStart||segment.start||''))invalid('手动观测不能跨越旧 SID 分段');
+        if(number>1&&w.baseStart<(segment.sidStart||segment.start||''))invalid('自定义对照不能跨越旧 SID 分段');
       }
       if(segment?.sidDaily!=null){
         if(!Array.isArray(segment.sidDaily))invalid('SID 日明细格式无效');

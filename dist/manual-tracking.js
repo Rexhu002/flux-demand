@@ -119,7 +119,7 @@ function manualTables(stage,w,sources){
 }
 
 function manualRecords(stage){
-  const legacy=stage.manualWindow?[{...stage.manualWindow,id:'legacy',name:'原手动观测'}]:[];
+  const legacy=stage.manualWindow?[{...stage.manualWindow,id:'legacy',name:'历史自定义对照'}]:[];
   return [...legacy,...(stage.manualObservations||[])];
 }
 function manualReadOnly(row,stage){
@@ -128,9 +128,9 @@ function manualReadOnly(row,stage){
 function manualTrackingButton(row,stage){
   if(manualReadOnly(row,stage)&&!manualRecords(stage).length){
     return typeof workspaceState!=='undefined'&&workspaceState?.access?.publicReadOnly&&!stage.closed?
-      '<a class="outline" href="?demo=hive#experiments">试用手动观测</a>':'';
+      '<a class="outline" href="?demo=hive#experiments">试用自定义对照</a>':'';
   }
-  return '<button class="outline" type="button" data-manual-open="'+row.id+'" data-run="'+stage.number+'">手动观测</button>';
+  return '<button class="outline" type="button" data-manual-open="'+row.id+'" data-run="'+stage.number+'">自定义对照</button>';
 }
 function sidKey(ids){return JSON.stringify([...ids].sort());}
 function manualSidSources(stage,record){
@@ -218,19 +218,20 @@ function manualDialogBody(row,stage,record){
   const groups=record?observationArms(w):defaults.groups;
   const initialGroups=groups.length?groups:[{name:'实验组 1',sids:[]}];
   const config=editable?'<form id="manual-observation-form" data-tracking-row="'+row.id+'" data-run="'+stage.number+'">'+
-    field('观测名称','name','text')+'<div class="formgrid">'+field('基准期开始','baseStart')+field('基准期结束','baseEnd')+
+    field('对照名称','name','text')+'<div class="formgrid">'+field('基准期开始','baseStart')+field('基准期结束','baseEnd')+
     field('A/B 期开始','abStart')+field('A/B 期结束','abEnd')+'</div>'+placementPicker('manualPlacements',record?w.placements||[]:demandPlacements(row),stage)+
     '<label><input type="checkbox" name="mergePlacements" '+(w.mergePlacements?'checked':'')+'>同时查看所选版位合计</label>'+
     field('共享对照 SID','controlSids','text',controls.join(', '))+manualSidChoices(available,'controlSids')+
     '<div data-manual-arms>'+initialGroups.map(g=>manualArmEditor(g,available)).join('')+'</div><button type="button" class="outline" data-add-manual-arm>添加实验组</button>'+
     '<p class="exp-note">勾选至少两个实验组可查看合计，共享对照只计一次。合并版位时，只统计所选版位和 SID 均齐全的完整日。</p>'+
     '<p class="exp-error" role="alert"></p><div data-manual-preview aria-live="polite"></div></form>':'';
-  return '<div class="dhead"><div><small>'+esc(row.title)+' · 第 '+stage.number+' 段</small><h2 id="manual-dialog-title">手动观测</h2></div>'+
-    '<button type="button" class="iconbtn" data-manual-close aria-label="关闭手动观测">'+icon('close')+'</button></div><div class="dbody">'+
+  return '<div class="dhead"><div><small>'+esc(row.title)+' · 第 '+stage.number+' 段</small><h2 id="manual-dialog-title">自定义对照</h2></div>'+
+    '<button type="button" class="iconbtn" data-manual-close aria-label="关闭自定义对照">'+icon('close')+'</button></div><div class="dbody">'+
+    (record?'':'<p class="exp-note">按日期、版位和 SID 对比工作区已有数据，保存后可从流量组下拉列表再次查看。</p>')+
     (record?'<h3>'+esc(record.name)+'</h3>'+manualResults(stage,record):'')+
     (record&&editable?'<details><summary>调整取数口径</summary>'+config+'</details>':config)+'</div>'+
-    (editable?'<div class="actions"><button class="outline" type="button" data-manual-close>关闭</button><button class="outline" form="manual-observation-form" type="submit" name="preview">预览取数</button><button class="primary" form="manual-observation-form" type="submit">'+
-      (record?'另存为新观测':'保存观测')+'</button></div>':'');
+    (editable?'<div class="actions"><button class="outline" type="button" data-manual-close>关闭</button><button class="outline" form="manual-observation-form" type="submit" name="preview">预览结果</button><button class="primary" form="manual-observation-form" type="submit">'+
+      (record?'另存为新对照':'保存对照')+'</button></div>':'');
 }
 function openManualObservation(row,stage,id){
   const records=manualRecords(stage);
@@ -325,16 +326,16 @@ document.addEventListener('submit',async event=>{
   if(stage.number>1&&stage.start&&record.baseStart<stage.start){error.textContent='基准期须从本段 SID 生效日或之后开始。';return;}
   error.textContent='';
   if(event.submitter?.name==='preview'){
-    form.querySelector('[data-manual-preview]').innerHTML='<h3>取数预览</h3>'+manualResults(stage,record);
+    form.querySelector('[data-manual-preview]').innerHTML='<h3>对照预览</h3>'+manualResults(stage,record);
     return;
   }
   record.id=crypto.randomUUID();record.savedAt=new Date().toISOString();
-  record.name=form.elements.name.value.trim()||('观测 '+(manualRecords(stage).length+1));
+  record.name=form.elements.name.value.trim()||('自定义对照 '+(manualRecords(stage).length+1));
   if(form.dataset.saving)return;
   form.dataset.saving='1';
   try{
     const next={...row,manualObservations:[...(row.manualObservations||[]),record],updated:record.savedAt,
-      logs:[...row.logs,{at:record.savedAt,text:'保存手动观测「'+record.name+'」：基准期 '+record.baseStart+' 至 '+record.baseEnd+'，A/B 期 '+record.abStart+' 至 '+record.abEnd}]};
+      logs:[...row.logs,{at:record.savedAt,text:'保存自定义对照「'+record.name+'」：基准期 '+record.baseStart+' 至 '+record.baseEnd+'，A/B 期 '+record.abStart+' 至 '+record.abEnd}]};
     if(!await save(rows.map(r=>r.id===row.id?next:r)))return;
     const current=activeSegment(next);
     for(const select of document.querySelectorAll('select[data-segment-row="'+row.id+'"]')){
@@ -343,7 +344,7 @@ document.addEventListener('submit',async event=>{
     if(form.isConnected)openManualObservation(next,current,record.id);
     if(typeof demoMode!=='undefined'&&demoMode){
       try{localStorage.setItem(demoObservationKey(row,stage)+record.id,JSON.stringify(record));}
-      catch{toast('本次观测已保存至当前页面，浏览器存储不可用');return;}
+      catch{toast('本次对照已保存至当前页面，浏览器存储不可用');return;}
     }
     toast('已保存至流量组');
   }finally{delete form.dataset.saving;}
