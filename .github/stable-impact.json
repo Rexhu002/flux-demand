@@ -1,7 +1,7 @@
 {
-  "dataMigration": "无新迁移。",
-  "dataModel": "实验数据与分段归属沿用现有模型。",
-  "contracts": "实验报告可按多个版位筛选工作区和外部数据，继续使用既有 v1 接口。",
+  "dataMigration": "0023 为取数任务补充实际连续失败次数。老版本立即暂停的精确次数无法回溯，显示为未知。",
+  "dataModel": "新增 experiment_runs.failure_streak，仅用于监控。",
+  "contracts": "新增公司管理员只读的 GET /api/experiment-data?view=runs，操作沿用单段刷新接口。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

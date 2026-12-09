@@ -173,6 +173,7 @@
 !drizzle/0019_experiment_request_leases.sql
 !drizzle/0020_experiment_multi_arm.sql
 !dist/external-experiment.js
+!dist/experiment-runs.js
 !dist/experiment-report.js
 !server/experiment-sources.mjs
 !scripts/mock-experiment-source.mjs
@@ -180,3 +181,4 @@
 !tests/experiment-sources.test.mjs
 !drizzle/0021_experiment_did.sql
 !drizzle/0022_experiment_placements.sql
+!drizzle/0023_experiment_failure_streak.sql

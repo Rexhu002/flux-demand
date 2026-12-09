@@ -43,14 +43,14 @@ class ExternalSourcePicker extends HTMLElement{
       '<label>当前公司数据源 <select aria-label="当前公司实验数据源"><option value="">未启用</option>'+
       data.sources.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.label)+'</option>').join('')+'</select></label> <button type="button" class="outline">保存数据源</button> <span role="status"></span>':
       '<p class="settings-help">尚未登记数据源。请部署管理员在服务器配置 FLOWDESK_EXPERIMENT_SOURCES。</p>');
-    const select=this.querySelector('[data-external-control="metric"]'),ref=this.querySelector('[data-external-control="reference"]'),button=this.querySelector('button');
+    const select=this.querySelector('select'),button=this.querySelector('button');
     if(!select)return;
     if(data.source&&!data.sources.some(s=>s.id===data.source))select.add(new Option('已启用的数据源不在登记表中',data.source));
     select.value=data.source||'';button.disabled=true;
     select.onchange=()=>button.disabled=select.value===(data.source||'');
     button.onclick=async()=>{
       button.disabled=true;
-      try{this.draw(await externalRequest(this.company,{view:'settings'},{source:select.value||null}));if(this.isConnected)this.querySelector('[role=status]').textContent='已保存';}
+      try{this.draw(await externalRequest(this.company,{view:'settings'},{source:select.value||null}));if(this.isConnected){this.querySelector('[role=status]').textContent='已保存';this.dispatchEvent(new CustomEvent('experiment-source-changed',{bubbles:true}));}}
       catch(e){this.querySelector('[role=status]').textContent=e.message;button.disabled=false;}
     };
   }

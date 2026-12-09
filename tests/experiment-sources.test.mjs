@@ -555,3 +555,83 @@ test('upgrade discovers existing multi-placement segments without resaving or re
   const existing=await h.json(detail);assert.equal(existing.configVersion,single.configVersion);
   assert.deepEqual(existing.days,single.days);
 });
+
+const runList='/api/experiment-data?view=runs';
+test('run directory pages only the active company, filters sources and archived/private demands, and exposes safe metadata',async t=>{
+  const h=fixture(t);
+  assert.deepEqual((await h.json(runList)).runs,[]);
+  assert.equal((await h.json(runList)).enabled,false);
+  await h.enable();
+  for(const id of [11,2,7,8])await h.save({...demand,id,archived:id===8});
+  await h.save({...demand,id:12,visibility:'private'});
+  const list=await h.json(runList+'&pageSize=2');
+  assert.equal(list.total,3);assert.equal(list.pageSize,2);assert.deepEqual(list.runs.map(r=>r.demandId),[2,7]);
+  assert.equal(list.runs[0].status,'queued');assert.equal(list.runs[0].lastAttemptAt,null);
+  assert.equal(list.runs[0].sourceLabel,'模拟数仓');
+  const page2=await h.json(runList+'&pageSize=2&page=2');assert.deepEqual(page2.runs.map(r=>r.demandId),[11]);
+  const beyond=await h.json(runList+'&page=100');assert.equal(beyond.total,3);assert.deepEqual(beyond.runs,[]);
+  assert.equal((await h.json(runList+'&pageSize=201&includeArchived=true')).pageSize,200);
+  assert.equal((await h.json(runList+'&includeArchived=true')).runs.find(r=>r.demandId===8).archived,true);
+  assert.equal((await h.json(runList+'&source=missing')).total,0);
+  assert.equal((await h.json(runList+'&status=ended')).total,0);
+  for(const q of ['page=0','pageSize=x','status=any','includeArchived=maybe'])assert.equal((await h.api(runList+'&'+q)).status,400);
+  assert.doesNotMatch(JSON.stringify(list),/http:|fixture-secret|t1,t2|controlSids|treatmentSids|experimentArms/);
+  assert.equal((await h.api(runList,{source:'test'})).status,405);
+  const grant=(id,role)=>({type:'saveMember',id,roleId:role,subject:id,displayName:id,expiresAt:null,demandIds:[],revenueScopes:[]});
+  await h.json('/api/team-access',{revision:0,operation:grant('reader','system:member')});
+  await h.json('/api/team-access',{revision:1,operation:grant('admin','system:admin')});
+  const who=subject=>({issuer:'sites',subject});
+  assert.equal((await h.api(runList,null,who('reader'))).status,403);
+  assert.equal((await h.api(runList,null,who('admin'))).status,200);
+  await h.db.batch([h.db.prepare("INSERT INTO company_profiles(id,name,markdown,version) VALUES('other','其他','',1)")]);
+  assert.equal((await h.api(runList+'&company=other',null,who('admin'))).status,403);
+  assert.deepEqual((await h.json(runList+'&company=other')).runs,[]);
+  await h.json(settings,{source:null});assert.equal((await h.json(runList)).total,0);
+});
+
+test('live runs show both leases, failures, pause and guarded reset, then completed or ready windows',async t=>{
+  const h=fixture(t);await h.enable();await h.save(demand);await h.save({...demand,id:2,expEnd:''});
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();let n=0;
+  const work=h.tick(async(url,init)=>{if(++n===2)entered.resolve();await release.promise;return Response.json(mockExperimentResult(JSON.parse(init.body)));});
+  await entered.promise;
+  try{
+    const inFlight=await h.json(runList+'&status=running');assert.equal(inFlight.total,2);
+    assert.ok(inFlight.runs.every(r=>r.inFlight&&!r.canRefresh));assert.equal((await h.api(detail,{configVersion:inFlight.runs[0].configVersion})).status,429);
+  }finally{release.resolve();await work;}
+  assert.equal((await h.json(runList+'&status=ended')).runs[0].nextAttemptAt,null);
+  await h.db.batch([h.db.prepare("UPDATE experiment_runs SET cursor='9999-01-01',due=? WHERE demand='2'").bind(Date.now()+1800000)]);
+  assert.equal((await h.json(runList+'&status=ready')).runs[0].demandId,2);
+  async function expire(){await h.db.batch([h.db.prepare("UPDATE experiment_runs SET due=0,last_attempt=0,cursor=NULL WHERE demand='1'")]);}
+  const fetchFail=()=>new Response('',{status:503});
+  for(let i=1;i<=3;i++){
+    await expire();await h.tick(fetchFail);
+    const row=(await h.json(runList+'&status='+(i<3?'failed':'paused'))).runs[0];
+    assert.equal(row.consecutiveFailures,i);assert.equal(row.errorCode,'SOURCE_UNAVAILABLE');assert.ok(row.lastSuccessAt);
+    assert.equal(row.nextAttemptAt===null,i===3);
+  }
+  const paused=(await h.json(runList+'&status=paused')).runs[0];
+  assert.equal((await h.api(detail,{configVersion:paused.configVersion})).status,429);
+  await expire();await h.json(detail,{configVersion:paused.configVersion});
+  const queued=(await h.json(runList+'&status=queued')).runs[0];assert.equal(queued.consecutiveFailures,0);
+  await h.tick(()=>new Response('',{status:403}));
+  assert.equal((await h.json(runList+'&status=paused')).runs[0].consecutiveFailures,1);
+  await h.db.batch([h.db.prepare("UPDATE experiment_runs SET error='FUTURE_CODE' WHERE demand='1'")]);
+  assert.equal((await h.json(runList+'&status=paused')).runs[0].errorCode,'FUTURE_CODE');
+  await expire();await h.json(detail,{configVersion:paused.configVersion});await h.tick(simulated(demand.expEnd));
+  assert.equal((await h.json(runList+'&status=ended')).runs[0].consecutiveFailures,0);
+});
+
+test('run directory retains per-placement watermarks and attributes a partial outage only to its failing placement',async t=>{
+  const h=fixture(t);await h.enable();await h.save({...demand,placements:['feed','search']});
+  await h.tick(simulated(demand.expEnd));
+  await h.db.batch([h.db.prepare('UPDATE experiment_runs SET cursor=NULL,due=0')]);
+  await h.tick(async(url,init)=>{
+    const q=JSON.parse(init.body),r=mockExperimentResult(q,demand.expEnd);
+    r.dataThrough=null;r.placementMeta.search={error:'TIMEOUT',dataThrough:null};
+    for(const d of r.days){d.status='pending';d.placements.search={status:'pending'};}
+    return Response.json(r);
+  });
+  const row=(await h.json(runList)).runs[0];assert.equal(row.status,'queued');assert.equal(row.errorCode,null);
+  assert.deepEqual(row.placement,['feed','search']);assert.deepEqual(row.dataThrough,{feed:demand.expEnd,search:demand.expEnd});
+  assert.deepEqual(row.placementErrors,{search:'TIMEOUT'});assert.equal(row.consecutiveFailures,0);
+});

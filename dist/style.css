@@ -529,3 +529,15 @@ external-experiment [role=status]:empty{display:none}
 .placement-report+.placement-report{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}
 .placement-report-title{margin:10px 0 4px;font-size:16px}
 .report-place-filter+.external-report-source:not([hidden]){display:inline-flex;margin-inline-start:12px;vertical-align:middle}
+
+experiment-run-list{display:block;margin-top:20px;border-top:1px solid var(--line);padding-top:12px;min-width:0}
+.run-filters,.run-pagination{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.run-filters label{display:inline-flex;align-items:center;gap:5px}
+.run-pagination{justify-content:flex-end;margin-top:10px}
+experiment-run-list .tablewrap{overflow:auto;max-width:100%}
+experiment-run-list table{width:100%;font-size:13px}
+experiment-run-list td,experiment-run-list th{vertical-align:top;white-space:nowrap;text-align:left}
+experiment-run-list th[scope=row]{white-space:normal;min-width:9em}
+experiment-run-list small{display:block;font-weight:400}
+experiment-run-list .run-error,experiment-run-list [data-state=failed],experiment-run-list [data-state=paused]{color:#a3362c}
+experiment-run-list summary{cursor:pointer}

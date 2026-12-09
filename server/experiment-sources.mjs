@@ -84,7 +84,7 @@ export function experimentConfigWrites(db,company,id,row,guard,args){
   const trim=db.prepare(`DELETE FROM experiment_runs WHERE ${scoped} AND ${guard} AND segment NOT IN
     (SELECT json_extract(value,'$.segment') FROM json_each(?))`).bind(...scope,...args,payload);
   const sameSeries="json_remove(excluded.config,'$.didFirst')=json_remove(config,'$.didFirst') AND excluded.source=source";
-  const fields=['due','lease','failures'].map(k=>k+'=0').concat(['request','cursor','error'].map(k=>k+'=NULL'),
+  const fields=['due','lease','failures','failure_streak'].map(k=>k+'=0').concat(['request','cursor','error'].map(k=>k+'=NULL'),
     ['success','aggregation','watermark','last_attempt','placement_meta'].map(k=>k+'=CASE WHEN '+sameSeries+' THEN '+k+' END'));
   const write=db.prepare(`INSERT INTO experiment_runs(company,demand,segment,source,config,version,closed)
     SELECT ?,?,json_extract(j.value,'$.segment'),s.source,json_extract(j.value,'$.config'),json_extract(j.value,'$.version'),json_extract(j.value,'$.closed')
@@ -267,7 +267,7 @@ async function runExperiment(db,env,job,now,fetcher){
         .bind(version,JSON.stringify(result.days),version,requestId),
       db.prepare(`WITH next_page(day) AS (
         SELECT COALESCE(?,(SELECT min(day) FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND (json_extract(payload,'$.status')='pending' OR json_extract(payload,'$.retry')=1)),?)
-      ) UPDATE experiment_runs SET lease=0,request=NULL,failures=0,error=NULL,success=?,aggregation=?,watermark=?,placement_meta=?,
+      ) UPDATE experiment_runs SET lease=0,request=NULL,failures=0,failure_streak=0,error=NULL,success=?,aggregation=?,watermark=?,placement_meta=?,
         (cursor,due)=(SELECT day,CASE WHEN ? AND day>? THEN ? ELSE ? END FROM next_page) WHERE ${owned}`)
         .bind(more?expShift(end,1):null,version,first,last,expShift(end,1),at,result.aggregation,result.dataThrough,placementMeta,
           Number(windowEnded),last,Number.MAX_SAFE_INTEGER,more?at+1000:at+expRetry,version,requestId)
@@ -276,7 +276,7 @@ async function runExperiment(db,env,job,now,fetcher){
     const code=['TIMEOUT','INVALID_RESPONSE','INVALID_QUERY','ACCESS_DENIED','RATE_LIMITED','SOURCE_UNAVAILABLE'].includes(e.message)?e.message:
       ['TimeoutError','AbortError'].includes(e.name)?'TIMEOUT':'SOURCE_UNAVAILABLE';
     const failures=['ACCESS_DENIED','INVALID_QUERY'].includes(code)?3:job.failures+1;
-    await db.batch([db.prepare(`UPDATE experiment_runs SET request=NULL,lease=0,failures=?,error=?,due=? WHERE ${owned}`)
+    await db.batch([db.prepare(`UPDATE experiment_runs SET request=NULL,lease=0,failures=?,failure_streak=failure_streak+1,error=?,due=? WHERE ${owned}`)
       .bind(failures,code,Date.now()+expCooldown*2**Math.min(failures-1,1),version,requestId)]);
   }finally{
     await db.batch([db.prepare('DELETE FROM experiment_request_leases WHERE request=?').bind(requestId)]);
@@ -312,6 +312,61 @@ function platformDetailUrl(rule,id,segment,stage){
   }catch{return null;}
 }
 
+const expRunStates=['running','queued','failed','paused','ready','ended'];
+
+async function experimentRunList(db,env,company,params,sourceId){
+  const numberParam=(key,otherwise)=>params.has(key)&&!/^\d+$/.test(params.get(key))?NaN:Number(params.get(key)??otherwise);
+  const page=numberParam('page',1),size=numberParam('pageSize',50),pageSize=Math.min(size,200);
+  const status=params.get('status')||'',source=params.get('source')||'',archived=params.get('includeArchived')||'false';
+  if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(size)||size<1||!Number.isSafeInteger(page*pageSize)||
+    status&&!expRunStates.includes(status)||!['true','false'].includes(archived))return expReply({error:'无效的分页或筛选条件'},400);
+  const sources=registeredSources(env,company).map(({id,label})=>({id,label}));
+  const base={enabled:!!sourceId,sources,page,pageSize,canOperate:true};
+  if(!sourceId)return expReply({...base,total:0,runs:[]});
+  const now=Date.now(),local=company==='default',table=local?'workspace_records':'company_records';
+  const order='next_at IS NULL,next_at,demand_id,segment';
+  // A single snapshot supplies the count and the requested page, including an empty last page.
+  const {results}=await db.prepare(`WITH visible AS (
+    SELECT CAST(demand AS INTEGER) demand_id,json_extract(r.payload,'$.title') title,segment,
+      coalesce(json_extract(r.payload,'$.archived'),0) archived,source,version,due,cursor,last_attempt,success,
+      failures,failure_streak,error,watermark,placement_meta,lease,json_extract(config,'$.placement') place,
+      json_extract(config,'$.placements') places,json_extract(config,'$.first') report_start,
+      coalesce(json_extract(config,'$.didFirst'),json_extract(config,'$.first')) query_start,
+      min(?,coalesce(nullif(json_extract(config,'$.end'),''),'9999-12-31'),coalesce(date(nullif(closed,''),'-1 day'),'9999-12-31')) last_day,
+      (lease>? AND EXISTS(SELECT 1 FROM experiment_request_leases l WHERE l.request=experiment_runs.request AND l.expires>?)) in_flight
+    FROM experiment_runs JOIN ${table} r ON r.collection='demands' AND r.record_id=demand ${local?'':'AND r.company_id=experiment_runs.company'}
+    WHERE company=? AND (?='' OR source=?) AND (? OR NOT coalesce(json_extract(r.payload,'$.archived'),0))
+      AND coalesce(json_extract(r.payload,'$.visibility'),'workspace')<>'private' AND ${expLive}
+  ), classified AS (
+    SELECT *,CASE WHEN in_flight THEN 'running' WHEN failures>=3 THEN 'paused' WHEN failures>0 THEN 'failed'
+      WHEN due=${Number.MAX_SAFE_INTEGER} THEN 'ended'
+      WHEN due<=? OR success IS NULL OR cursor IS NULL OR cursor<=last_day THEN 'queued' ELSE 'ready' END status,
+      CASE WHEN in_flight OR failures>=3 OR due=${Number.MAX_SAFE_INTEGER} THEN NULL WHEN due=0 THEN ? ELSE due END next_at
+    FROM visible
+  ), filtered AS (SELECT * FROM classified WHERE ?='' OR status=?),
+  slice AS (SELECT * FROM filtered ORDER BY ${order} LIMIT ? OFFSET ?)
+  SELECT counts.total,slice.*,
+    (SELECT json_group_object(name,code) FROM (
+       SELECT p.key name,json_extract(p.value,'$.refreshError') code,max(d.day) latest
+       FROM experiment_days d JOIN json_each(d.payload,'$.placements') p
+       WHERE slice.places IS NOT NULL AND d.version=slice.version AND d.day BETWEEN slice.query_start AND slice.last_day
+         AND json_extract(d.payload,'$.retry')=1 AND json_extract(p.value,'$.refreshError') IS NOT NULL GROUP BY p.key
+    )) place_errors
+  FROM (SELECT count(*) total FROM filtered) counts LEFT JOIN slice ON 1 ORDER BY ${order}`)
+    .bind(expYesterday(now),now,now,company,source,source,Number(archived==='true'),now,now,status,status,pageSize,(page-1)*pageSize).all();
+  const labels=new Map(sources.map(s=>[s.id,s.label]));
+  const runs=results.filter(r=>r.version!=null).map(r=>{
+    const places=JSON.parse(r.places||'null'),meta=JSON.parse(r.placement_meta||'{}');
+    return {demandId:r.demand_id,title:r.title,segment:r.segment,archived:!!r.archived,placement:places||r.place,
+      source:r.source,sourceLabel:labels.get(r.source)??r.source,configVersion:r.version,status:r.status,inFlight:!!r.in_flight,
+      nextAttemptAt:r.next_at,lastAttemptAt:r.last_attempt,lastSuccessAt:r.success,consecutiveFailures:r.failure_streak,
+      errorCode:r.error,dataThrough:places?Object.fromEntries(places.map(p=>[p,meta[p]?.dataThrough??null])):r.watermark,
+      placementErrors:JSON.parse(r.place_errors||'{}'),
+      canRefresh:r.last_day>=r.report_start&&r.lease<=now&&(!r.error||r.due<=now)&&(r.last_attempt==null||r.last_attempt<=now-expCooldown)};
+  });
+  return expReply({...base,total:results[0].total,runs});
+}
+
 export async function experimentSourceApi(request,db,env,company,{manager,readAssigned,principal}){
   const url=new URL(request.url),settings=url.searchParams.get('view')==='settings';
   const setting=()=>expOne(db.prepare('SELECT source FROM experiment_sources WHERE company=?').bind(company));
@@ -320,6 +375,11 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     if(!manager)return expReply({error:'没有操作权限'},403);
     if(request.headers.get('sec-fetch-site')==='cross-site'||!request.headers.get('content-type')?.startsWith('application/json'))return expReply({error:'请从工作台操作'},403);
   }else if(request.method!=='GET')return expReply({error:'不支持的操作'},405);
+  if(url.searchParams.get('view')==='runs'){
+    if(!manager)return expReply({error:'没有读取权限'},403);
+    if(request.method!=='GET')return expReply({error:'取数任务列表仅支持读取'},405);
+    return experimentRunList(db,env,company,url.searchParams,(await setting())?.source);
+  }
   if(settings){
     if(!manager)return expReply({error:'没有设置权限'},403);
     const sources=registeredSources(env,company);
@@ -329,7 +389,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
       const table=company==='default'?'workspace_records':'company_records',scope=company==='default'?'':' AND company_id=?';
       const args=company==='default'?[]:[company],changed='COALESCE((SELECT source FROM experiment_sources WHERE company=?),\'\')<>?';
       const params=[company,body.source||''];
-      const reset=body.source?'request=NULL,lease=0,failures=0,error=NULL,due=CASE WHEN due=? THEN due ELSE 0 END':'request=NULL,lease=0';
+      const reset=body.source?'request=NULL,lease=0,failures=0,failure_streak=0,error=NULL,due=CASE WHEN due=? THEN due ELSE 0 END':'request=NULL,lease=0';
       const stmts=[db.prepare(`UPDATE experiment_runs SET ${reset} WHERE company=? AND ${changed}`)
         .bind(...(body.source?[Number.MAX_SAFE_INTEGER]:[]),company,...params)];
       if(body.source)stmts.push(db.prepare(`INSERT OR IGNORE INTO experiment_seed SELECT ?,record_id FROM ${table} WHERE collection='demands'${scope} AND ${changed}`).bind(company,...args,...params),
@@ -390,7 +450,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     const body=await request.json().catch(()=>null);
     if(body?.configVersion!==run.version)return expReply({error:'实验配置已变更，请重新查看'},409);
     if(until>=first){
-      const [changed]=await db.batch([db.prepare(`UPDATE experiment_runs SET due=0,cursor=NULL,failures=0 WHERE version=? AND lease<=? AND (error IS NULL OR due<=?) AND (last_attempt IS NULL OR last_attempt<=?) AND ${expLive}`).bind(run.version,now,now,now-expCooldown)]);
+      const [changed]=await db.batch([db.prepare(`UPDATE experiment_runs SET due=0,cursor=NULL,failures=0,failure_streak=0 WHERE version=? AND lease<=? AND (error IS NULL OR due<=?) AND (last_attempt IS NULL OR last_attempt<=?) AND ${expLive}`).bind(run.version,now,now,now-expCooldown)]);
       if(!changed.meta.changes)return expReply({error:'已在取数或刚刚查询过，请稍后再试'},429);
     }
     return expReply({accepted:true},202);
