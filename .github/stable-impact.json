@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需数据库迁移。",
-  "dataModel": "放量计划入口集中在工作助理，自定义对照位于实验报告的流量组旁。",
-  "contracts": "继续读取历史手动观测、分段和放量计划，存储格式兼容。",
+  "dataModel": "DID 与普通实验报告统一使用策略对比表、逐日趋势与分组明细。",
+  "contracts": "继续使用既有 DID 分析日期和外部取数 v1，不需要调整业务配置。",
   "environment": "无需新增部署配置。",
   "breakingChanges": []
 }

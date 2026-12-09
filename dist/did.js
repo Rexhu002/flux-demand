@@ -60,7 +60,7 @@ function uniqueDidGroup(row,options){
   const arms=knownArms(row);
   return options.length===1&&arms.filter(a=>a.role==='control').length===1&&arms.filter(a=>a.role==='treatment').length===1;
 }
-function didObservations(row,w){
+function didObservations(row,w,cache){
   const options=didSources(row,w);
   const single=uniqueDidGroup(row,options);
   const selected=w.observationSource?options.find(o=>o.key===w.observationSource):single?options[0]:null;
@@ -90,10 +90,12 @@ function didObservations(row,w){
   if(selected)label=selected.label+(single?' · 缺日时使用同一对分组的实验日报':'');
   if(selected&&row.experimentArms?.length>2&&places.length<=1){
     const peers=scopedMetricGroups(row).filter(g=>(g.placement||'')===(group.placement||'')&&!!g.custom===!!group.custom);
-    const scopes=workspaceComparisonScopes(row,peers,(stage,g)=>{
+    const scopeKey=JSON.stringify([group.placement,!!group.custom]);
+    const scopes=cache?.get(scopeKey)||workspaceComparisonScopes(row,peers,(stage,g)=>{
       const cal=experimentCalendar(stage,undefined,undefined,[g.controlSid,g.sid]);
       return g.days.filter(day=>!exclusionReason(cal,day));
     });
+    cache?.set(scopeKey,scopes);
     const common=scopes[0]?.shared;
     for(const date of samples.keys())if(!common?.has(date))samples.delete(date);
     label+=' · 各组共同完整日';
@@ -151,12 +153,66 @@ function didIncludedDates(d){
   const dates=phase=>phase.dates?.join('、')||'无';
   return '干预前纳入 '+dates(d.pre)+'；干预后纳入 '+dates(d.post)+'。';
 }
-function didPanel(row,readOnly=false) {
-  const identity=didSeries(row),w=(row.didWindows||[]).find(c=>didSeriesMatches(c,identity));
-  const head=didPanelHeader(row,readOnly,w);
-  if(!w||!validDidWindow(w))return head+didWindowHint(row,readOnly);
-  return head+didResult(w,didEstimate(row,w,row.closed||reportToday()));
+function didMetricList(w){
+  const metrics=groupMetrics.map(([label,key,unit])=>({label,key,unit:unit||({cost:'元',cpa:'元'})[key]||'次'}));
+  const name=experimentMetricLabel(w.metric);
+  const primary=metrics.find(m=>m.label===name);
+  if(primary)primary.unit=w.unit||'';
+  else metrics.unshift({label:name,key:'custom',unit:w.unit||''});
+  return metrics;
 }
+function didComparison(w,label,key,read){
+  const metrics=didMetricList(w);
+  const values=metrics.map(metric=>{
+    const source=read(metric);
+    const result=estimateDidSamples(w,source.calendar.last,source);
+    return {metric,result,samples:metric.label===experimentMetricLabel(w.metric)?source.samples:null};
+  });
+  return {label,key,values,focus:values.find(v=>v.samples)};
+}
+function didMatrix(comparisons,w){
+  const highlights=comparisons.map(pair=>{
+    const {metric,result}=pair.focus;
+    return pair.label+' '+(result.effect===null?'缺少完整日数据':didFormat(result.effect,metric.unit,true,metric.label));
+  });
+  const headers=comparisons.map(pair=>'<th scope="col">'+esc(pair.label)+'</th>').join('');
+  const body=comparisons[0].values.map(({metric},i)=>'<tr><th scope="row">'+esc(metric.label)+'</th>'+comparisons.map(pair=>{
+    const result=pair.values[i].result,delta=result.effect;
+    const amount=delta===null?'—':didFormat(delta,metric.unit,true,metric.label);
+    return '<td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(amount)+'</td>';
+  }).join('')+'</tr>').join('');
+  return reportCoreSection('各策略 DID 净变化','<p class="strategy-description">'+esc(experimentMetricLabel(w.metric)+'净变化：'+highlights.join('，'))+'</p>'+
+    '<p class="exp-note">基线期 '+esc(w.start)+' 至 '+esc(revDay(w.intervention,-1))+' · 生效后 '+esc(didPostPeriod(w))+'。逐日配对后比较两组的前后变化，缺少可比数据时显示 —。</p>'+
+    '<div class="strategy-matrix"><table><thead><tr><th scope="col">指标</th>'+headers+'</tr></thead><tbody>'+body+'</tbody></table></div>');
+}
+function didComparisonDetail(w,pair){
+  const {metric,result,samples}=pair.focus;
+  const dates=[...result.pre.dates,...result.post.dates].reverse();
+  const daily=dates.map(date=>({...samples.get(date),unit:metric.unit}));
+  return didResult(w,result)+reportTrendSection(metric.label+' · '+pair.label,'','',
+    workspaceTrendAndDays(daily,metric.label,metric.unit));
+}
+function didPanel(row,readOnly=false){
+  const w=currentDidWindow(row),head=didPanelHeader(row,readOnly,w);
+  if(!w||!validDidWindow(w))return head+didWindowHint(row,readOnly);
+  const options=didSources(row,w).filter(o=>!w.placements?.length||w.placements.includes(o.group.placement));
+  const chosen=w.observationSource;
+  const multiplePlaces=new Set(options.map(o=>o.group.placement)).size>1;
+  const available=options.map(o=>({key:o.key,label:o.group.name+' 相对 '+(knownArms(row).find(a=>a.role==='control'&&a.sid===o.group.controlSid)?.name||o.group.controlSid)+(multiplePlaces&&o.group.placement?' · '+o.group.placement:'')}));
+  if(chosen&&!available.some(o=>o.key===chosen)||!available.length||!chosen&&!uniqueDidGroup(row,options)&&row.dailyMeasurements?.length){
+    available.unshift({key:chosen&&!available.some(o=>o.key===chosen)?chosen:'daily',label:chosen&&chosen!=='daily'&&!options.some(o=>o.key===chosen)?'已保存的分组':'整段实验日报'});
+  }
+  const cache=new Map();
+  const comparisons=available.map(o=>didComparison(w,o.label,o.key,metric=>
+    didObservations(row,{...w,observationSource:o.key,metric:metric.label,unit:metric.unit},cache)));
+  const selected=Math.max(0,available.findIndex(o=>o.key===chosen));
+  const picker=comparisons.length>1?'<label>比较分组 <select data-did-detail>'+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
+  return head+didMatrix(comparisons,w)+'<section class="did-comparisons">'+picker+comparisons.map((p,i)=>'<div data-did-result="'+i+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
+}
+document.addEventListener('change',event=>{
+  if(!event.target.matches?.('[data-did-detail]'))return;
+  for(const panel of event.target.closest('.did-comparisons').querySelectorAll('[data-did-result]'))panel.hidden=panel.dataset.didResult!==event.target.value;
+});
 function didPanelHeader(row,readOnly,w,external=false){
   const metric=experimentMetricLabel(didSeries(row).metric);
   const canConfigure=!readOnly;
@@ -171,7 +227,7 @@ function didResult(w,d){
     return '<tr><td>'+label+'</td><td>'+esc(didFormat(d.pre[field],w.unit,false,w.metric))+'</td><td>'+esc(didFormat(d.post[field],w.unit,false,w.metric))+'</td><td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(didFormat(delta,w.unit,true,w.metric))+'</td></tr>';
   };
   return '<p class="exp-context">基线期 '+w.start+' 至 '+revDay(w.intervention,-1)+' · 干预后 '+didPostPeriod(w)+'</p>'+
-    '<div class="analysis-table"><table><thead><tr><th>分组</th><th>干预前均值</th><th>干预后均值</th><th>变化量</th></tr></thead><tbody>'+line('实验组','treatment')+line('对照组','control')+'</tbody></table></div>'+
+    '<div class="analysis-table strategy-matrix"><table><thead><tr><th>分组</th><th>干预前均值</th><th>干预后均值</th><th>变化量</th></tr></thead><tbody>'+line('实验组','treatment')+line('对照组','control')+'</tbody></table></div>'+
     '<p class="did-result"><b>'+esc(d.effect===null?didMissing(d):'DID 估计值　'+didFormat(d.effect,w.unit,true,w.metric))+'</b></p>'+
     '<details><summary>数据来源与纳入日期</summary><p>'+esc(d.label)+' · '+esc(didIncludedDates(d))+'</p></details>'+
     '<p class="exp-note">截至 '+d.through+'，干预前覆盖 '+d.pre.count+'/'+d.pre.expected+' 天，干预后覆盖 '+d.post.count+'/'+d.post.expected+' 天。按有配对观测的日期等权计算。因果解读依赖干预前两组趋势平行。</p>';

@@ -170,14 +170,18 @@ function externalDidReport(data,ctx,choice){
   }
   const pair=pairs.find(p=>p.key===choice)||pairs.find(p=>p.treatment.label===ctx.preferred&&(!ctx.preferredControl||p.control.label===ctx.preferredControl))||pairs[0];
   const selector=pairs.length>1?'<label>比较分组 <select data-external-control="did-pair">'+pairs.map(p=>'<option value="'+esc(p.key)+'" '+(p===pair?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
-  const samples=new Map();
-  for(const day of days){
-    if(day.status==='ready'&&pair)samples.set(day.date,{date:day.date,control:externalValue(day,pair.control,key),treatment:externalValue(day,pair.treatment,key)});
-  }
   const calendar={first:ctx.first,last:ctx.last,excluded:new Set([...ctx.excluded,w.intervention])};
-  const label=[data.source,data.placement,pair?.label,({source_group_sum:'组总量',source_group_mean:'组均值'})[data.aggregation]].filter(Boolean).join(' · ');
-  const estimate=estimateDidSamples(w,ctx.last,{calendar,samples,label});
-  return {html:head+selector+didResult({...w,unit:ctx.unit,metric:ctx.primaryMetric},estimate),estimate};
+  const window={...w,metric:ctx.primaryMetric,unit:ctx.unit};
+  const comparisons=(pairs.length?pairs:[{label:'实验组相对对照组'}]).map(p=>didComparison(window,p.label,p.key,metric=>{
+    const samples=new Map(),key=({cost:'spend',imp:'impressions',click:'clicks'})[metric.key]||metric.key;
+    for(const day of days){
+      if(day.status==='ready'&&p.control)samples.set(day.date,{date:day.date,control:externalValue(day,p.control,key),treatment:externalValue(day,p.treatment,key)});
+    }
+    const label=[data.source,data.placement,p.label,({source_group_sum:'组总量',source_group_mean:'组均值'})[data.aggregation]].filter(Boolean).join(' · ');
+    return {calendar,samples,label};
+  }));
+  const selected=comparisons.find(p=>p.key===pair?.key)||comparisons[0];
+  return {html:head+didMatrix(comparisons,window)+selector+didComparisonDetail(window,selected),estimate:selected.focus.result};
 }
 
 class ExternalExperiment extends HTMLElement{

@@ -373,7 +373,7 @@ function ordinaryReportLayout({summary,core,context='',trend,groups}){
 }
 function staticExperimentReport(title,content){
   const body=document.createElement('template');body.innerHTML=content;
-  for(const el of body.content.querySelectorAll('button,.inspect-day'))el.remove();
+  for(const el of body.content.querySelectorAll('button,.inspect-day,[data-did-result][hidden]'))el.remove();
   for(const select of body.content.querySelectorAll('select'))select.replaceWith(select.selectedOptions[0]?.textContent||'');
   return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+
     'body{font:16px/1.5 system-ui;margin:2em;color:#26372d}table{border-collapse:collapse}th,td{border:1px solid #ccd5cb;padding:.45em;text-align:center}'+
@@ -671,7 +671,10 @@ document.addEventListener('click',e=>{
   }
   if(b.dataset.reportMethod==='did'){
     const title='AD-'+row.id+' 第 '+stage.number+' 段 · 工作区 DID 报告';
-    downloadExperimentDocument(title,'<p>工作区数据 · '+esc(segmentLabel(stage))+'</p>'+didPanel(stage,true));
+    const report=document.querySelector('#exp-content [data-workspace-report] #experiment-analysis');
+    const snapshot=report?.cloneNode(true),choice=report?.querySelector('[data-did-detail]')?.value;
+    for(const option of snapshot?.querySelectorAll('[data-did-detail] option')||[])option.toggleAttribute('selected',option.value===choice);
+    downloadExperimentDocument(title,'<p>工作区数据 · '+esc(segmentLabel(stage))+'</p>'+(snapshot?.innerHTML||didPanel(stage,true)));
     return;
   }
   const linked=sidSpendReadings(stage),groups=linked?.groups||scopedMetricGroups(stage);
