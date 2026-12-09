@@ -76,6 +76,23 @@ export async function hiveBoardApi(request,db,env,company,fetcher=fetch){
     if(!conn)return send({error:'当前公司尚未配置 Hive 查询连接。请在服务器配置 FLOWDESK_HIVE_CONNECTIONS 后重试。'},503);
     const input=await request.json();
     if(input.action==='schema')return send({fields:await hiveSchema(conn,input.table,fetcher)});
+    if(input.action==='compare'){
+      if(!HiveFields.idPattern.test(input.id)||!hiveDay(input.day))return send({error:'请选择已保存的数据集和对账日期'},400);
+      const {results}=await db.prepare('SELECT payload FROM hive_board_datasets WHERE company_id=? AND id=?').bind(company,input.id).all();
+      if(!results.length)return send({error:'当前公司没有此数据集'},404);
+      const old=JSON.parse(results[0].payload);
+      if((old.revision||0)!==input.revision)return send({error:'原数据集已更新，请重新打开配置'},409);
+      const next=hiveDefinition(input.definition,await hiveSchema(conn,input.definition.table,fetcher));
+      const metric=old.metrics.find(m=>m.field===input.field&&next.metrics.some(n=>n.field===m.field&&n.agg===m.agg));
+      if(!metric)return send({error:'请选择两表中字段和聚合方式相同的指标'},400);
+      const compare=async def=>{
+        const rows=await hiveBoardRows(conn,{...def,dimensions:[],metrics:[metric]},input.day,input.day,fetcher);
+        const [value,count]=rows[0]?.metrics[0]||[null,0];
+        return count?(metric.agg==='avg'?value/count:value):null;
+      };
+      const [before,after]=await Promise.all([compare(old),compare(next)]);
+      return send({day:input.day,field:metric.field,agg:metric.agg,before,after});
+    }
     if(['create','update','restore'].includes(input.action)){
       const restoring=input.action==='restore',editing=input.action==='update';
       const items=restoring?input.datasets:[input];

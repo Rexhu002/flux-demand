@@ -45,7 +45,7 @@ function getStandupContext(now = new Date()) {
   const sharedRows=rows.filter(row=>row.visibility!=='private');
   const byId=new Map(sharedRows.map(row=>[row.id,row]));
   const canReadReminders=canUseWorkAssistant();
-  const items=canReadReminders?assistantCurrent(now.getTime()):[];
+  const items=canReadReminders?(typeof workInboxItems==='function'?workInboxItems(now.getTime()):assistantCurrent(now.getTime())):[];
   const entries=canReadReminders?homeInboxEntries(items,rows,date):[];
   const carried=new Set(Array.isArray(lastMeeting?.followupKeys)?lastMeeting.followupKeys:[]),followupKeys=[];
   for(const item of items){

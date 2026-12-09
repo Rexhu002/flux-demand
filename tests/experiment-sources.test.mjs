@@ -665,9 +665,13 @@ test('source health reports registration, activation, successful output and comp
   assert.equal(JSON.stringify(initial).includes('fixture-secret'),false);
   await h.enable();await h.save(demand);
   assert.equal((await h.json(path)).uses[0].success,null);
+  assert.deepEqual((await h.json(path)).uses[0].coverage,{expected:1,complete:0,late:1});
+  assert.equal((await h.json(runList+'&coverage=late')).total,1);
   await h.tick(simulated('2020-11-22'));
   const api=await h.json(path);
   assert.ok(api.uses[0].success);
+  assert.deepEqual(api.uses[0].coverage,{expected:1,complete:1,late:0});
+  assert.equal((await h.json(runList+'&coverage=late')).total,0);
   assert.equal(api.uses[0].name,'模拟数仓');
   assert.equal(api.uses[0].through,'2020-11-22');
   assert.equal((await h.api(path,null,{issuer:'local',subject:'reader'})).status,403);

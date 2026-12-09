@@ -14,7 +14,7 @@ function scheduleDemoRuns(params){
         status,archived:false,inFlight:status==='running',nextAttemptAt:['ended','paused','running'].includes(status)?null:now+(i+1)*60000,lastAttemptAt:now-300000,lastSuccessAt:i===0?null:now-3600000,
         consecutiveFailures:status==='paused'?3:status==='failed'?1:0,errorCode:['failed','paused'].includes(status)?'SOURCE_UNAVAILABLE':null,
         dataThrough:Array.isArray(placement)?Object.fromEntries(placement.map(p=>[p,hiveFixture.asOf])):hiveFixture.asOf,placementErrors:Array.isArray(placement)&&placement.length>1?{[placement[1]]:'TIMEOUT'}:{}};
-    }).filter(r=>(!params.demandId||r.demandId===Number(params.demandId)&&r.segment===Number(params.segment))&&(!params.status||r.status===params.status)&&(!params.source||r.source===params.source))
+    }).filter(r=>(params.coverage!=='late'||r.status!=='ready'&&r.status!=='ended'||Object.keys(r.placementErrors||{}).length)&&(!params.demandId||r.demandId===Number(params.demandId)&&r.segment===Number(params.segment))&&(!params.status||r.status===params.status)&&(!params.source||r.source===params.source))
       .sort((a,b)=>(a.nextAttemptAt??Infinity)-(b.nextAttemptAt??Infinity)||a.demandId-b.demandId);
     return {sources,enabled:true,canOperate:false,page:params.page,pageSize:50,total:all.length,runs:all.slice((params.page-1)*50,params.page*50)};
 }

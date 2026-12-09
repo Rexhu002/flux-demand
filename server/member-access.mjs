@@ -61,7 +61,12 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
   if(detail){
     if(!results.length)return memberReply({error:'当前没有可查看的需求'},404);
     const row=JSON.parse(results[0].payload);
-    if(view==='member-timeline')return memberReply({id:Number(demandId),timeline:globalThis.DemandTimeline.events(row)});
+    if(view==='member-timeline'){
+      const reviews=(row.reportReferences||[]).filter(ref=>ref.owner===verified.subject&&ref.action).map(ref=>({
+        action:ref.action,segment:ref.segment,review:ref.review,state:ref.state||(ref.result?'done':'open'),result:ref.result
+      }));
+      return memberReply({id:Number(demandId),timeline:globalThis.DemandTimeline.events(row),...(reviews.length?{reviews}:{})});
+    }
     return memberReply({experiment:globalThis.FlowTeam.memberExperiment(row)});
   }
   const demands=results.map(r=>{

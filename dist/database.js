@@ -293,7 +293,7 @@ async function loadFullWorkspace(){
 let pendingHomeAction=0;
 document.addEventListener('click',async event=>{
   if(workspaceState?.projection!=='home')return;
-  const action=event.target.closest('#db-export,[data-nav],[data-find-row],[data-find-page],[data-id],[data-home-schedule],[data-rollout],[data-edit-demand],[data-switch-sid],[data-experiment-settings],[data-experiment-link],[data-glance-create],[data-daily-add],[data-history-day],[data-migrate],[data-assistant-remind]');
+  const action=event.target.closest('#db-export,[data-nav],[data-find-row],[data-find-page],[data-id],[data-home-schedule],[data-rollout],[data-edit-demand],[data-switch-sid],[data-experiment-settings],[data-experiment-link],[data-glance-create],[data-daily-add],[data-history-day],[data-migrate],[data-assistant-remind],[data-edit-reference]');
   if(!action||action.dataset.nav==='首页')return;
   event.preventDefault();event.stopImmediatePropagation();
   const sequence=++pendingHomeAction,route=window.location.hash;

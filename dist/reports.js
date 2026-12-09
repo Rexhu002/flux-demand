@@ -145,7 +145,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
   const sections=[{heading:'经营表现',lines:reportBusinessLines(source,period,comparison)}];
   const title='媒体商业化'+period.title+' · '+period.start+(period.weekly?' 至 '+period.end:'');
   const note='周期对比 · 本期 '+reportDateRange(period.start,period.through)+'，对比期（'+reportComparisonLabel(period,comparison.kind)+'）'+
-    reportDateRange(comparison.start,comparison.end)+'。'+(scopeFilter==='全部'?'':'实验数据范围：'+scopeFilter+'（截至 '+period.through+'）。')+'统计时区：北京时间。实验统计仅含完整自然日，上线和 SID 切换当天仅留档；DID 另排除干预当天。'+(period.through<period.end?'｜本周进行中，数据截至 '+period.through:'');
+    reportDateRange(comparison.start,comparison.end)+'。'+(scopeFilter==='全部'?'':'实验数据范围：'+scopeFilter+'（截至 '+period.through+'）。')+'统计时区：北京时间。实验统计仅含完整自然日，上线和 SID 切换当天仅留档；DID 另排除干预当天。'+(period.through<period.end?'｜本周进行中，数据及引用跟进截至 '+period.through:'');
   const demands=reportDemandActivity(records,period);
   const priorDemands=reportDemandActivity(records,{start:comparison.start,through:comparison.end,weekly:period.weekly});
   const changeCounts=activity=>'有更新记录的需求 '+activity.count+' 条，变更记录 '+activity.changes+' 条。';
@@ -168,7 +168,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const findings=evidence?[...evidence.observations,...evidence.recoveries,...evidence.differences]:[];
     const changes=activity.get(row.id);
     const note=readWeekNote(row,period.start);
-    const refs=typeof demandReferences==='function'?demandReferences(row).filter(ref=>referenceWeek(ref,period)):[];
+    const refs=typeof demandReferences==='function'?demandReferences(row).map(ref=>referenceAt(ref,period.through)).filter(ref=>ref&&referenceWeek(ref,period)):[];
     if(!refs.length&&!note&&!carry.has(row.id)&&!changes&&!current.length&&!findings.length&&!details.length)continue;
     const state=reportDemandStatus(row,period.through).state;
     const logs=changes?.logs.filter(l=>!l.startsWith('填写需求日报 '))||[];
@@ -431,6 +431,10 @@ function renderWorkReports(){
   let draft=workReportView.drafts.get(p.key);
   if(!draft||draft.revision!==workspaceState.revision||draft.profile!==companyProfile)draft=generateWorkDraft(p);
   if(reportReader.period!==p.key){reportReader.period=p.key;reportReader.section='';reportReader.demand='';}
+  const later=p.weekly&&p.through<p.end&&typeof demandReferences==='function'?rows.flatMap(row=>demandReferences(row).filter(ref=>{
+    const day=activityDayFormat.format(new Date(ref.at));
+    return ref.week&&day>p.through&&day<=p.end;
+  }).map(ref=>'<li>'+esc(row.title+' · '+activityDayFormat.format(new Date(ref.at))+' · '+(ref.action||'实验数据引用')+(ref.result?' · '+ref.result:''))+'</li>')):[];
   const chapters=reportChapters(draft);
   const chapter=chapters.find(c=>c.key===reportReader.section)||chapters[0];
   reportReader.section=chapter.key;
@@ -444,6 +448,7 @@ function renderWorkReports(){
     '<button class="outline" id="report-generate">刷新预览</button></div></section>'+
     '<div class="report-reader"><aside class="reader-nav"><h3>报告目录</h3><nav aria-label="报告目录">'+nav+'</nav></aside><section class="pool report-output">'+
     '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2><details class="reader-note"><summary>统计口径</summary><p>'+esc(draft.note)+'</p></details></div><div class="exp-actions"><button type="button" class="outline" id="report-current-version" hidden>查看此版本</button><button type="button" class="outline" id="report-archive" hidden>重新保存历史</button><button type="button" class="outline" id="report-mark-preview" disabled>标记为本次汇报版</button><button class="primary" id="report-copy">复制图文</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
+    (later.length?'<details class="reader-note"><summary>截止日后补充（'+later.length+'）</summary><p>仅供本次核对。复制、下载和归档使用截止日当时的记录。</p><ul>'+later.join('')+'</ul></details>':'')+
     '<p class="report-save-note" id="report-save-status" role="status"></p>'+
     '<label class="report-jump">当前章节 <select id="report-jump">'+chapters.map(option).join('')+'</select></label>'+
     '<section class="report-part" id="reader-section"><h3 tabindex="-1">'+esc(chapter.label)+'</h3>'+chapterBody(chapter)+'</section></section></div>';

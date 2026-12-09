@@ -23,7 +23,12 @@ function validateAssignment(c,next,previous,available){
     const before=owners(previous),after=owners(next);
     check(after,before);
     const existing=new Map((previous?.reportReferences||[]).map(r=>[r.id,r.owner]));
-    for(const ref of next.reportReferences||[])if(ref.owner)check([ref.owner],[existing.get(ref.id)]);
+    for(const ref of next.reportReferences||[]){
+      if(!ref.owner)continue;
+      check([ref.owner],[existing.get(ref.id)]);
+      if(existing.get(ref.id)!==ref.owner&&!after.includes(ref.owner)&&!(next.engineers||[]).includes(ref.owner))
+        throw Object.assign(Error('复查只能分配给已登记的项目参与人'),{status:400});
+    }
 
     check(next.engineers||[],previous?.engineers||[]);
   }else if(next.owner){

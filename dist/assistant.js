@@ -545,7 +545,7 @@ function renderAssistant(){
   if(!canUseWorkAssistant())return;
   const root=document.getElementById('assistant-space');
   if(!root)return;
-  const owner=assistantOwner(),items=assistantCurrent(),tab=assistantView.tab;
+  const owner=assistantOwner(),items=typeof workInboxItems==='function'?workInboxItems():assistantCurrent(),tab=assistantView.tab;
   const demandIds=new Set(rows.map(r=>r.id));
   const refs=typeof referenceTasks==='function'?referenceTasks(''):[];
   const owners=[...new Set([...rows.flatMap(demandOwners),...refs.map(t=>t.r.owner),...databaseRecords('assistantItems').filter(i=>i.kind!=='rule'||!demandIds.has(i.demandId)).map(i=>i.owner),owner].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
@@ -554,12 +554,12 @@ function renderAssistant(){
   const inTab=(item,key)=>key==='focus'?assistantIsFocus(item,today):item.bucket===key;
   const counts=Object.fromEntries(tabs.map(([k])=>[k,items.filter(i=>inTab(i,k)).length]));
   const dueRefs=refs.filter(t=>!owner||t.r.owner===owner);
-  for(const task of dueRefs)counts[referenceBucket(task.r,today)]++;
-  const tabRefs=dueRefs.filter(t=>referenceBucket(t.r,today)===tab);
+
   const tabbar=tabs.map(([k,label])=>'<button type="button" data-as-tab="'+k+'" aria-pressed="'+(tab===k)+'">'+label+' <small>'+counts[k]+'</small></button>').join('');
   const history=tab==='handled',outcome=assistantView.historyFilter||'all';
+  const tabRefs=dueRefs.filter(t=>referenceBucket(t.r,today)===tab&&(!history||outcome==='all'||outcome==='done'));
   const resultFor=item=>item.status==='open'&&item.episode?.phase==='recovered'?'recovered':item.status;
-  const visible=items.filter(i=>inTab(i,tab)&&(!history||outcome==='all'||resultFor(i)===outcome));
+  const visible=items.filter(i=>i.kind!=='reference'&&inTab(i,tab)&&(!history||outcome==='all'||resultFor(i)===outcome));
   const outcomes=[['all','全部结果'],['done','已完成'],['ignored','已忽略'],['recovered','指标已恢复'],['open','条件已结束']];
   const filter=history&&counts.handled?'<label>处理结果 <select id="as-outcome">'+outcomes.map(([k,v])=>'<option value="'+k+'" '+(k===outcome?'selected':'')+'>'+v+'</option>').join('')+'</select></label>':'';
   const hint={focus:'由你选定的今日事项，按北京时间更新。',today:'已触发的事项，可直接进入对应需求或实验分组核对。',waiting:'达到指定时间或完整日数后，提醒会移入「待处理」。',handled:'查看处理结果，以及指标恢复或观测结束的提醒。'};
@@ -572,7 +572,7 @@ function renderAssistant(){
     '<div class="as-list-head"><p>'+hint[tab]+'</p>'+filter+'</div>'+
     (notice?'<div class="as-notice" role="status">'+esc(notice.text)+' <button type="button" data-as-destination>查看'+tabs.find(([k])=>k===notice.tab)[1]+'</button></div>':'')+
     (visible.length?assistantList(visible):tabRefs.length?'':'<p class="as-empty">'+empty[tab]+'</p>')+'</section>'+
-    (typeof assistantReferenceList==='function'?assistantReferenceList(tab,tabRefs.filter(t=>!history||outcome==='all'||outcome==='done')):'')+
+    (typeof assistantReferenceList==='function'?assistantReferenceList(tab,tabRefs):'')+
     (tab==='today'?'<section class="pool as-brief"><button type="button" class="as-brief-toggle" data-as-ai-panel aria-expanded="'+assistantView.aiOpen+'">公司 AI 简报 '+(assistantView.aiOpen?'▴':'▾')+'</button>'+
     (assistantView.aiOpen?'<div class="as-brief-content"><p>'+ (brief.length?'可用公司模型整理前 '+brief.length+' 项可共享提醒。':'有可共享的待办时，可生成行动摘要。')+'</p><div class="as-brief-controls">'+(ai?.controls?.()||'')+
     (brief.length&&ai?'<button type="button" class="outline" data-as-brief data-assistant-ai-run '+(ai.ready?.()&&!summary?.pending?'':'disabled')+'>生成摘要</button>':'')+'</div>'+
@@ -583,11 +583,9 @@ function renderAssistant(){
 function assistantPendingCount(now=Date.now()){
   if(!canUseWorkAssistant())return 0;
   if(!workspaceState||!companyProfile)return 0;
-  const items=assistantCurrent(Number(now));
+  const items=typeof workInboxItems==='function'?workInboxItems(Number(now)):assistantCurrent(Number(now));
   assistantSchedule(assistantView.cache.until);
-  const today=new Date(Number(now)+8*3600000).toISOString().slice(0,10);
-  const due=typeof referenceTasks==='function'?referenceTasks(assistantOwner()).filter(t=>referenceBucket(t.r,today)==='today').length:0;
-  return items.filter(item=>item.bucket==='today').length+due;
+  return items.filter(item=>item.bucket==='today').length;
 }
 function assistantUpdateCount(){
   if(typeof syncAssistantCount==='function')syncAssistantCount();
@@ -770,7 +768,7 @@ async function assistantBrief(){
   if(!canUseWorkAssistant())return;
   const ai=window.WorkAssistantAI;
   if(!ai?.ready())return;
-  const items=aiBriefItems(assistantCurrent().filter(i=>i.bucket==='today'));
+  const items=aiBriefItems((typeof workInboxItems==='function'?workInboxItems():assistantCurrent()).filter(i=>i.bucket==='today'));
   const key=assistantSummaryKey(items);
   if(!items.length||assistantView.summary?.key===key&&assistantView.summary.pending)return;
   const request=++assistantView.request;

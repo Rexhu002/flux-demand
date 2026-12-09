@@ -25,8 +25,9 @@ function showDataAdmin(host){
   if(route.section==='schedules'){
     const task=route.params.get('demandId'),segment=route.params.get('segment');
     const scoped=/^[1-9]\d*$/.test(task)&&/^[1-9]\d*$/.test(segment);
-    host.innerHTML=nav+(scoped?'<p class="data-scope">AD-'+esc(task)+' · 第 '+esc(segment)+' 段 '+esc(route.params.get('placement')||'')+'　<a href="#data/schedules">查看全部任务</a></p>':'')+
-      '<schedule-task-list class="pool" data-company="'+esc(companyId)+'" '+(demoMode?'data-demo ':'')+
+    const late=route.params.get('coverage')==='late';
+    host.innerHTML=nav+(late?'<p class="data-scope">仅显示应产出日期尚未齐全的实验分段　<a href="#data/schedules">查看全部任务</a></p>':'')+(scoped?'<p class="data-scope">AD-'+esc(task)+' · 第 '+esc(segment)+' 段 '+esc(route.params.get('placement')||'')+'　<a href="#data/schedules">查看全部任务</a></p>':'')+
+      '<schedule-task-list class="pool" data-company="'+esc(companyId)+'" '+(demoMode?'data-demo ':'')+(late?'data-late ':'')+
       (scoped?'data-demand="'+task+'" data-segment="'+segment+'" data-placement="'+esc(route.params.get('placement')||'')+'"':'')+'></schedule-task-list>';
     return;
   }
@@ -128,9 +129,14 @@ async function showDataHealth(target){
       {area:'经营监控',name:'模拟 Hive 经营日表',state:day?'已有模拟分区':'等待模拟数据',through:day,link:'#revenue'},
       {area:'数据看板',name:'模拟 Hive 查询代理',state:'按需查询',link:'#data/datasets'}
     ];
+    if(demoMode&&day&&typeof scheduleDemoRuns==='function'){
+      const all=scheduleDemoRuns({page:1}),late=scheduleDemoRuns({page:1,coverage:'late'}).total;
+      demoUses[0].coverage={expected:all.total,complete:all.total-late,late};
+      if(late)demoUses[0].link='#data/schedules?coverage=late';
+    }
     const {uses}=demoMode?{uses:demoUses}:await externalRequest(company,{view:'health'});
     if(!target.isConnected||company!==companyId)return;
     target.innerHTML='<div class="tablewrap"><table><thead><tr><th>用途 / 数据源</th><th>接入状态</th><th>最近成功（北京时间）</th><th>最近有数据的日期</th><th>查看</th></tr></thead><tbody>'+
-      uses.map(u=>'<tr><th scope="row">'+esc(u.area)+' · '+esc(u.name)+'</th><td>'+esc(u.state)+(u.issue?' · '+esc(u.issue):'')+'</td><td>'+esc(u.success?new Date(u.success).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无记录')+'</td><td>'+esc(u.through||'—')+'</td><td><a href="'+esc(u.link)+'">'+({'#data/schedules':'取数任务','#revenue':'经营详情','#data/sources':'下方字段映射'}[u.link]||'数据集')+'</a></td></tr>').join('')+'</tbody></table></div>';
+      uses.map(u=>'<tr><th scope="row">'+esc(u.area)+' · '+esc(u.name)+'</th><td>'+esc(u.state)+(u.coverage?' · 应产出 '+Number(u.coverage.expected)+' 段，已齐 '+Number(u.coverage.complete)+' 段，未齐 '+Number(u.coverage.late)+' 段':'')+(u.issue?' · '+esc(u.issue):'')+'</td><td>'+esc(u.success?new Date(u.success).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无记录')+'</td><td>'+esc(u.through||'—')+'</td><td><a href="'+esc(u.link)+'">'+({'#data/schedules?coverage=late':'查看未齐分段','#data/schedules':'取数任务','#revenue':'经营详情','#data/sources':'下方字段映射'}[u.link]||'数据集')+'</a></td></tr>').join('')+'</tbody></table></div>';
   }catch(e){if(target.isConnected&&company===companyId)target.textContent='接入状态读取失败，请重新打开数据源页面。';}
 }

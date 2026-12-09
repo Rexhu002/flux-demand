@@ -1,7 +1,7 @@
 {
-  "dataMigration": "0024 增加公司级读取成功记录，并从可确认成功的历史导入回填。业务数据和旧报告原样保留。",
-  "dataModel": "需求新增可选 reportReferences；周报快照新增可选 weekDecisions。",
-  "contracts": "实验适配器 v1 无变化。旧周报继续支持原有的上周判断提取规则。新增管理员只读 view=health。",
+  "dataMigration": "本次没有新增迁移。已有需求、实验分段和已保存的报告可直接使用。",
+  "dataModel": "实验引用可选保存跟进状态、追加进展和编辑前版本。旧引用继续可读，缺少编辑历史时按已知记录生成报告。",
+  "contracts": "实验适配器 v1 沿用。取数健康概况增加分段覆盖数，调度列表支持 coverage=late。Hive 管理员可按同日、同指标对账。普通成员的项目详情可选返回本人复查事项。",
   "environment": "沿用当前公司数据源、查询代理和导入配置。",
   "breakingChanges": []
 }

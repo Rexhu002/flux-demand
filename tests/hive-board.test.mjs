@@ -26,6 +26,14 @@ test('company Hive table registration, scoped catalog, aggregate read and config
   assert.equal((await run({...def,table:'noaccess.daily'})).status,400);
   assert.equal((await run({...def,metrics:[{field:'placement',agg:'avg'}]})).status,400);
   const saved=await (await run(def)).json();assert.match(saved.id,/^hive-/);
+  const compare={action:'compare',id:saved.id,revision:saved.revision,day:'2026-12-01',field:'cost',definition:{...def,table:'ads.replacement'}};
+  const compareRead=async(_,opts)=>Response.json({data:opts.body.startsWith('SHOW')?schema:
+    [['20261201',opts.body.includes('replacement')?0:36,3]]});
+  const response=await hiveBoardApi(req(compare),db,env,'default',compareRead);
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{day:compare.day,field:'cost',agg:'avg',before:12,after:0});
+  assert.equal((await run({...compare,revision:999})).status,409);
+  assert.equal((await run(compare,'other')).status,404);
   assert.equal((await run(def)).status,409);
   const catalog=await (await run()).json();assert.deepEqual(catalog.datasets,[saved]);
   const query={action:'read',id:saved.id,start:'2026-12-01',end:'2026-12-02'};

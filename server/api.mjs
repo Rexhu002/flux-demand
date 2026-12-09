@@ -283,12 +283,17 @@ function identity(collection,row){
       const refs=row.reportReferences;
       const short=(v,n)=>typeof v==='string'&&v.length<=n;
       const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-      if(!Array.isArray(refs)||new Set(refs.map(r=>r?.id)).size!==refs.length||refs.some(r=>!r||!short(r.id,100)||!r.id||!date(r.date)||!Number.isFinite(Date.parse(r.at))||
+      const invalidRef=r=>!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
+        r.observation!==undefined&&!short(r.observation,2000)||!short(r.id,100)||!r.id||!date(r.date)||!Number.isFinite(Date.parse(r.at))||
         !Number.isSafeInteger(r.segment)||r.segment<1||!['workspace','external'].includes(r.source)||!['did','ordinary'].includes(r.method)||
-        r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!short(c.place,120)||!short(c.value,300)))||
+        r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!short(c.place,120)||!short(c.value,300)||c.before!==undefined&&c.before!==''&&!date(c.before)))||
         r.period!=null&&(!date(r.period.start)||!date(r.period.through)||r.period.through<r.period.start)||
         !Array.isArray(r.places)||r.places.some(p=>!short(p,120))||!Array.isArray(r.lines)||r.lines.some(l=>!short(l,15000))||
-        typeof r.week!=='boolean'||typeof r.meeting!=='boolean'||!short(r.action,500)||!short(r.owner,200)||!short(r.result,500)||!short(r.review,10)||r.action&&(!r.owner||!date(r.review))))invalid('实验引用或跟进记录无效');
+        typeof r.week!=='boolean'||typeof r.meeting!=='boolean'||!short(r.action,500)||!short(r.owner,200)||!short(r.result,500)||!short(r.review,10)||r.action&&(!r.owner||!date(r.review));
+      if(!Array.isArray(refs)||new Set(refs.map(r=>r?.id)).size!==refs.length||refs.some(r=>invalidRef(r)||
+        r.notes!==undefined&&(!Array.isArray(r.notes)||r.notes.some(n=>!n||!short(n.text,500)||!Number.isFinite(Date.parse(n.at))))||
+        r.previous!==undefined&&(!Array.isArray(r.previous)||r.previous.some(v=>invalidRef(v)||v.id!==r.id||v.previous!==undefined||v.notes!==undefined))))
+        invalid('实验引用或跟进记录无效');
     }
     if(row.weeklyNotes!==undefined){
       if(!row.weeklyNotes||typeof row.weeklyNotes!=='object'||Array.isArray(row.weeklyNotes))invalid('需求周报格式无效');
@@ -407,6 +412,7 @@ function homeDemand(row){
     return fields;
   }
   const summary=compact(row);
+  if(row.reportReferences)summary.reportReferences=row.reportReferences.filter(r=>r.action).map(({id,owner,segment,review,action,result,state})=>({id,owner,segment,review,action,result,state}));
   if(!row.archived && row.sidDaily?.length && (row.experimentArms?.length || row.metricGroups?.length))summary.sidDaily=row.sidDaily;
   if(row.segmentHistory)summary.segmentHistory=row.segmentHistory.map(compact);
   return summary;

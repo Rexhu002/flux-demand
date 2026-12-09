@@ -64,7 +64,7 @@ function demoCalendarEvents(today,now=Date.now()){
   }
   return events;
 }
-function homeInboxEntries(items=assistantCurrent(),records=rows,date=reportToday()){
+function homeInboxEntries(items=typeof workInboxItems==='function'?workInboxItems():assistantCurrent(),records=rows,date=reportToday()){
   const byId=new Map(records.map(row=>[row.id,row]));
   const entries=[];
   for(const item of items){
@@ -83,6 +83,7 @@ function homeStandupDemandIds(entries=homeInboxEntries()){
 function homeInboxAction(item,row,today){
   const assistantAction={label:'查看提醒',attrs:homeReminderLink(item)};
   if(!row)return assistantAction;
+  if(item.kind==='reference')return {label:'查看复查',attrs:'data-edit-reference="'+esc(item.refId)+'" data-row="'+esc(row.id)+'"'};
   const id=esc(row.id);
   if(item.rollout)return {label:'查看放量依据',attrs:'data-rollout="'+id+'"'};
   if(row.archived)return {label:'查看需求',attrs:'data-id="'+id+'"'};
@@ -115,7 +116,7 @@ function homeReminderLink(item){
 function homeInboxList(entries,today){
   return '<ol class="home-inbox-list">'+entries.map(({item,row,focused})=>{
     const action=homeInboxAction(item,row,today);
-    const subject=row&&item.key?'<button type="button" class="home-reminder-subject" '+homeReminderLink(item)+' aria-label="'+esc('查看提醒 · '+item.title)+'">'+esc(item.title)+'</button>':'<strong>'+esc(item.title)+'</strong>';
+    const subject=row&&item.key&&item.kind!=='reference'?'<button type="button" class="home-reminder-subject" '+homeReminderLink(item)+' aria-label="'+esc('查看提醒 · '+item.title)+'">'+esc(item.title)+'</button>':'<strong>'+esc(item.title)+'</strong>';
     const latest=focused&&item.followups?.at(-1);
     const timing=focused&&item.reviewAt?'复查 '+assistantTime(item.reviewAt):item.when;
     const reason=[...new Set([timing,latest?.note||item.reason].filter(Boolean))].join(' · ');

@@ -27,6 +27,7 @@ class ScheduleTaskList extends HTMLElement{
     this.archiveCheck=this.querySelector('[data-run-archived]');this.content=this.querySelector('[data-runs-content]');
     this.notice=this.querySelector('[data-runs-notice]');
     this.moduleSelect=this.querySelector('[data-run-module]');
+    if(this.hasAttribute('data-late'))this.moduleSelect.disabled=true;
     if(this.dataset.demand){this.moduleSelect.disabled=true;this.archiveCheck.checked=true;}
     this.onchange=event=>{
       if(event.target===this.moduleSelect){
@@ -70,6 +71,7 @@ class ScheduleTaskList extends HTMLElement{
       this.content.innerHTML='<p class="schedule-empty">'+esc(scheduleModules.get(key))+'尚未接入取数调度。</p>';return;
     }
     const params={page:this.page,pageSize:50,status:this.statusSelect.value,source:this.sourceSelect.value,includeArchived:this.archiveCheck.checked};
+    if(this.hasAttribute('data-late'))params.coverage='late';
     if(this.dataset.demand){params.demandId=this.dataset.demand;params.segment=this.dataset.segment;}
     this.notice.textContent=message||'正在读取任务…';
     try{

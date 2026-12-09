@@ -2,7 +2,7 @@
 
 const hiveDemoTables={
   'demo.ad_placement_daily':[['dt','date'],['placement','varchar'],['device','varchar'],['spend','double'],['impressions','bigint']],
-  'demo.campaign_daily':[['dt','date'],['campaign','varchar'],['channel','varchar'],['clicks','bigint'],['conversions','bigint']]
+  'demo.campaign_daily':[['dt','date'],['campaign','varchar'],['channel','varchar'],['spend','double'],['clicks','bigint'],['conversions','bigint']]
 };
 const hiveAggNames={sum:'求和',avg:'平均值',min:'最小值',max:'最大值'};
 let hiveCatalog=null,hiveResult=null;
@@ -39,7 +39,7 @@ function hiveDemoRows(def,period){
     for(let i=0;i<2;i++){
       const vals={placement:['信息流','详情页'][i],device:['iOS','Android'][i],campaign:['品牌推广','应用推广'][i],channel:['推荐','搜索'][i]};
       const n=Number(d.slice(-2))+i+2;
-      Object.assign(vals,{spend:n*35,impressions:n*520,clicks:n*13,conversions:n*2});
+      Object.assign(vals,{spend:n*(def.table==='demo.campaign_daily'?38:35),impressions:n*520,clicks:n*13,conversions:n*2});
       const dims=def.dimensions.map(k=>String(vals[k]));
       rows.push({date:d,dims,metrics:def.metrics.map(m=>[vals[m.field],1])});
     }
@@ -130,6 +130,8 @@ function hiveDateField(form){
 }
 document.addEventListener('change',e=>{
   const form=e.target.form;if(form?.id!=='hive-board-form')return;
+  const preview=form.querySelector('[data-table-replacement]');
+  if(preview&&!preview.contains(e.target)){preview.remove();form.querySelector('[type=submit]').textContent='保存数据集';}
   if(e.target.name==='dayColumn'||e.target.hasAttribute('data-hive-column'))hiveDateField(form);
 });
 document.addEventListener('input',e=>{
@@ -164,6 +166,43 @@ document.addEventListener('click',async e=>{
     hiveDateField(form);form.dataset.loaded=table;form.querySelector('[type=submit]').disabled=false;
   }catch(e){error.textContent=e.message;}finally{button.disabled=false;}
 });
+function hiveReplacementPreview(form,old,def,impacted){
+  const key=JSON.stringify([old.id,old.revision,def]);
+  const existing=form.querySelector('[data-table-replacement]');
+  if(existing?.dataset.key===key)return true;
+  existing?.remove();
+  const box=document.createElement('section');
+  box.dataset.tableReplacement='';box.dataset.key=key;
+  const metrics=old.metrics.filter(m=>def.metrics.some(n=>n.field===m.field&&n.agg===m.agg));
+  box.innerHTML='<h3>核对底表替换</h3><p>'+esc(old.table)+' → '+esc(def.table)+'</p><p>关联看板 · '+esc(impacted.map(v=>v.name).join('、')||'暂无')+'</p>'+
+    (metrics.length?'<label>对账日期 <input type="date" data-compare-day value="'+revDay(reportToday(),-1)+'"></label> <label>指标 <select data-compare-field>'+metrics.map(m=>'<option value="'+esc(m.field)+'">'+esc(m.field+' · '+hiveAggNames[m.agg])+'</option>').join('')+'</select></label> <button type="button" class="outline" data-compare-run>对比数值</button>':'<p>两表暂无同字段、同聚合口径的指标。</p>')+
+    '<p role="status"></p>';
+  form.querySelector('[role=alert]').before(box);
+  form.querySelector('[type=submit]').textContent='确认保存底表替换';
+  const compare=box.querySelector('[data-compare-run]'),status=box.querySelector('[role=status]');
+  let seq=0;
+  box.onchange=()=>{seq++;status.textContent='';if(compare)compare.disabled=false;};
+  if(compare)compare.onclick=async()=>{
+    const day=box.querySelector('[data-compare-day]').value,field=box.querySelector('[data-compare-field]').value;
+    if(!day){status.textContent='请先选择日期';return;}
+    const request=++seq;
+    compare.disabled=true;status.textContent='正在读取两张表…';
+    try{
+      const metric=metrics.find(m=>m.field===field);
+      const demoValue=definition=>{
+        const parts=hiveDemoRows({...definition,dimensions:[],metrics:[metric]},{start:day,end:day}).map(r=>r.metrics[0][0]).filter(Number.isFinite);
+        if(!parts.length)return null;
+        const sum=parts.reduce((a,b)=>a+b,0);
+        return {sum,avg:sum/parts.length,min:Math.min(...parts),max:Math.max(...parts)}[metric.agg];
+      };
+      const result=demoMode?{before:demoValue(old),after:demoValue(def)}:await hiveRequest({action:'compare',id:old.id,revision:old.revision||0,day,field,definition:def});
+      const fmt=n=>n==null?'无数据':n.toLocaleString('zh-CN',{maximumFractionDigits:6});
+      if(request===seq)status.textContent=[day,field,'原表 '+fmt(result.before),'新表 '+fmt(result.after),'差值 '+fmt(result.before==null||result.after==null?null:result.after-result.before)].join(' · ');
+    }catch(e){if(request===seq)status.textContent=e.message;}
+    finally{if(request===seq)compare.disabled=false;}
+  };
+  box.scrollIntoView?.({block:'nearest'});compare?.focus();return false;
+}
 document.addEventListener('submit',async e=>{
   const form=e.target;if(form.id!=='hive-board-form')return;
   e.preventDefault();const f=form.elements,button=form.querySelector('[type=submit]'),error=form.querySelector('[role=alert]');
@@ -187,9 +226,10 @@ document.addEventListener('submit',async e=>{
     if(old){
       const changed=[...old.dimensions.filter(k=>!def.dimensions.includes(k)),...old.metrics.filter(m=>!def.metrics.some(n=>n.field===m.field&&n.agg===m.agg)).map(m=>m.field)]
         .map(k=>id+'_'+HiveFields.key(old,k));
-      const impacted=databaseRecords('boardViews').filter(v=>v.query.dataset===id&&(def.date!==old.date||def.format!==old.format||
+      const impacted=databaseRecords('boardViews').filter(v=>v.query.dataset===id&&(def.table!==old.table||def.date!==old.date||def.format!==old.format||
         [...v.query.dimensions,...v.query.metrics,...v.query.filters].some(k=>changed.includes(k))));
-      if(impacted.length&&!window.confirm('以下看板使用了变更的字段或统计口径：'+impacted.map(v=>v.name).join('、')+'。继续保存？'))return;
+      if(def.table!==old.table){if(!hiveReplacementPreview(form,old,def,impacted))return;}
+      else if(impacted.length&&!window.confirm('以下看板使用了变更的字段或统计口径：'+impacted.map(v=>v.name).join('、')+'。继续保存？'))return;
     }
     let saved;
     if(demoMode){

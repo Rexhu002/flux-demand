@@ -314,6 +314,11 @@ function platformDetailUrl(rule,id,segment,stage){
 
 const expRunStates=['running','queued','failed','paused','ready','ended'];
 
+// A confirmed no-data day is complete. A missing day or placement retry is still outstanding.
+const coverageFirst="json_extract(experiment_runs.config,'$.first')";
+const coverageLast="min(date('now','+8 hours','-1 day'),coalesce(nullif(json_extract(experiment_runs.config,'$.end'),''),'9999-12-31'),coalesce(date(nullif(experiment_runs.closed,''),'-1 day'),'9999-12-31'))";
+const coverageExpected=`max(0,cast(julianday(${coverageLast})-julianday(${coverageFirst}) as integer)+1)`;
+const coverageLate=`(${coverageExpected} > (SELECT count(*) FROM experiment_days cd WHERE cd.version=experiment_runs.version AND cd.day BETWEEN ${coverageFirst} AND ${coverageLast} AND json_extract(cd.payload,'$.status') IN ('ready','no_data') AND coalesce(json_extract(cd.payload,'$.retry'),0)=0))`;
 async function experimentRunList(db,env,company,params,sourceId){
   const numberParam=(key,otherwise)=>params.has(key)&&!/^\d+$/.test(params.get(key))?NaN:Number(params.get(key)??otherwise);
   const page=numberParam('page',1),size=numberParam('pageSize',50),pageSize=Math.min(size,200);
@@ -321,6 +326,7 @@ async function experimentRunList(db,env,company,params,sourceId){
   if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(size)||size<1||!Number.isSafeInteger(page*pageSize)||
     status&&!expRunStates.includes(status)||!['true','false'].includes(archived))return expReply({error:'无效的分页或筛选条件'},400);
   const filters=[],bindings=[];
+  if(params.get('coverage')==='late')filters.push('AND '+coverageLate);
   for(const [param,column] of [['demandId','demand'],['segment','segment']]){
     if(!params.has(param))continue;
     const value=numberParam(param,0);
@@ -387,15 +393,18 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     if(!manager||request.method!=='GET')return expReply({error:'仅管理员可读取接入状态'},manager?405:403);
     const config=await setting(),sources=registeredSources(env,company);
     const registered=sources.find(s=>s.id===config?.source);
+    const table=company==='default'?'workspace_records':'company_records';
     const exp=await expOne(db.prepare(`SELECT max(success) success,max(watermark) through_day,
+      coalesce(sum(${coverageExpected}>0),0) expected,coalesce(sum(${coverageLate}),0) late,
       sum(CASE WHEN error IS NOT NULL AND error<>'' OR EXISTS(SELECT 1 FROM experiment_days d,json_each(json_extract(d.payload,'$.placements')) p WHERE d.version=experiment_runs.version AND json_extract(d.payload,'$.retry')=1 AND json_extract(p.value,'$.refreshError') IS NOT NULL) THEN 1 ELSE 0 END) errors
-      FROM experiment_runs WHERE company=? AND ${expLive}`).bind(company));
+      FROM experiment_runs JOIN ${table} r ON r.collection='demands' AND r.record_id=demand ${company==='default'?'':'AND r.company_id=experiment_runs.company'}
+      WHERE company=? AND NOT coalesce(json_extract(r.payload,'$.archived'),0) AND coalesce(json_extract(r.payload,'$.visibility'),'workspace')<>'private' AND ${expLive}`).bind(company));
     const {results:feeds}=await db.prepare('SELECT * FROM ingest_status WHERE company_id=?').bind(company).all();
     const {results:checks}=await db.prepare('SELECT source,success_at,through_day FROM source_read_health WHERE company=?').bind(company).all();
     const {results:datasets}=await db.prepare('SELECT payload FROM hive_board_datasets WHERE company_id=? ORDER BY name').bind(company).all();
     const health=new Map(checks.map(s=>[s.source,s]));
     const uses=[
-      {area:'实验数据',name:registered?.label||'外部实验适配器',state:registered?(exp.success?'已有成功记录':'已启用，等待首次成功'):config?'原数据源已撤销':sources.length?'已登记，尚未启用':'未登记',success:exp.success,through:exp.through_day,issue:exp.errors?'有 '+exp.errors+' 项任务需核对':'',link:'#data/schedules'}
+      {area:'实验数据',name:registered?.label||'外部实验适配器',state:registered?(exp.success?'已有成功记录':'已启用，等待首次成功'):config?'原数据源已撤销':sources.length?'已登记，尚未启用':'未登记',coverage:{expected:exp.expected,complete:exp.expected-exp.late,late:exp.late},success:exp.success,through:exp.through_day,issue:exp.errors?'有 '+exp.errors+' 项任务需核对':'',link:exp.late?'#data/schedules?coverage=late':'#data/schedules'}
     ];
     const keys=JSON.parse(env.FLOWDESK_INGEST_KEYS||'{}')[company]||{};
     for(const [key,area] of [['revenue','经营监控'],['experiments','实验数据']]){

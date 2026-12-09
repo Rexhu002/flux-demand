@@ -157,18 +157,19 @@ async function loadMemberMetrics(panel,state){
 async function loadMemberTimeline(panel,state){
   const id=Number(panel.dataset.memberTimeline);
   try{
-    let items;
+    let items,reviews=[];
     if(state.access.demoPreview){
-      items=state.records.demands.find(row=>row.id===id)?.timeline;
+      const row=state.records.demands.find(row=>row.id===id);items=row?.timeline;reviews=row?.reviews||[];
     }else{
       const query=new URLSearchParams({company:state.access.companyId,view:'member-timeline',id:String(id)});
       const response=await fetch('/api/workspace?'+query,{cache:'no-store'});
       if(!response.ok)throw Error('时间线读取失败，请检查项目访问权限。');
       const detail=await response.json();
-      if(detail.id===id)items=detail.timeline;
+      if(detail.id===id){items=detail.timeline;reviews=detail.reviews||[];}
     }
     if(!Array.isArray(items))throw Error('时间线暂不可用。');
-    if(panel.isConnected)panel.innerHTML=DemandTimeline.render(items,state.records.demands.find(row=>row.id===id)?.state);
+    const reviewList=reviews.length?'<h3>分给我的复查</h3><ul>'+reviews.map(r=>'<li><strong>'+esc(r.action)+'</strong> · 第 '+esc(r.segment)+' 段 · '+esc(r.review)+' · '+esc(referenceStatusNames[r.state])+(r.result?' · '+esc(r.result):'')+'</li>').join('')+'</ul>':'';
+    if(panel.isConnected)panel.innerHTML=reviewList+DemandTimeline.render(items,state.records.demands.find(row=>row.id===id)?.state);
   }catch(error){
     if(!panel.isConnected)return;
     panel.innerHTML='<p>'+esc(error.message)+'</p><button type="button" class="outline">重新读取</button>';

@@ -581,6 +581,14 @@ await vm.runInContext(`(async()=>{
     assert.ok(!weekly.includes('更新后的数值'));
     assert.ok(referenceLink(quoted,ref).includes('source=workspace'));
     assert.deepEqual(sample.places,scope.selected);
+    const updated={...ref,at:revDay(date,1)+'T05:00:00Z',result:'等待研发回复',state:'waiting',previous:[ref]};
+    assert.equal(referenceAt(updated,date).result,'');
+    assert.equal(referenceAt({...updated,previous:[]},date),undefined);
+    assert.equal(standupReferences({...quoted,reportReferences:[updated]},context)[0].result,'');
+    assert.equal(referenceBucket(updated,revDay(date,2)),'today');
+    const snapshot={enabled:true,days:[{date,status:'ready',control:{spend:0},treatment:{spend:20}}]};
+    assert.equal(referenceFreshness(snapshot),referenceFreshness({...snapshot,lastSuccess:Date.now(),days:snapshot.days.map(d=>({...d,refreshError:'TIMEOUT'}))}));
+    assert.notEqual(referenceFreshness(snapshot),referenceFreshness({...snapshot,days:[{date,status:'pending'}]}));
   }
 
   {

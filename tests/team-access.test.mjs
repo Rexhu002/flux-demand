@@ -216,6 +216,10 @@ test('ordinary members read only live assigned project schedules and experiment 
     {...row(4),engineers:[dev.subject],visibility:'private'},{...row(5),owner:dev.subject,archived:true},
     {...row(6),owners:[outsider.subject,dev.subject],owner:[outsider.subject,dev.subject].join('、')}];
   const write=(revision,rows)=>call('/api/workspace',owner,{revision,changes:rows.map(v=>({c:'demands',k:String(v.id),v}))});
+  const review={id:'review-a',at:'2026-11-05T00:00:00Z',date:'2026-11-05',review:'2026-11-06',owner:dev.subject,
+    action:'核对实验消耗',segment:1,source:'workspace',method:'ordinary',meeting:false,week:false,result:'已询问',state:'waiting',places:[],lines:[]};
+  assert.equal((await write(0,[{...data,reportReferences:[{...review,owner:outsider.subject}]}])).status,400);
+  data.reportReferences=[review,{...review,id:'review-b',owner:outsider.subject,action:'其他人的事项'}];data.engineers=[outsider.subject];
   const seeded=await write(0,demands);assert.equal(seeded.status,200,await seeded.text());
   // A prior release's stored sample also exercises the projection over measurement dates.
   await db.batch([db.prepare("UPDATE workspace_records SET payload=json_set(payload,'$.dailyMeasurements',json(?)) WHERE collection='demands' AND record_id='1'").bind(JSON.stringify([{date:'2026-11-04',value:123},{date:'2026-11-05',control:100,treatment:104,metric:'消耗',unit:'元',privateNote:'never-return'},{date:'2026-11-15',value:456}]))]);
@@ -227,6 +231,7 @@ test('ordinary members read only live assigned project schedules and experiment 
   const timeline=id=>call('/api/workspace?view=member-timeline&id='+id,dev);
   const timelineResult=await (await timeline(1)).json();
   assert.equal(timelineResult.id,1);
+  assert.deepEqual(timelineResult.reviews,[{action:review.action,segment:1,review:review.review,state:'waiting',result:review.result}]);
   assert.ok(timelineResult.timeline.some(event=>event.title==='研发开始'));
   assert.doesNotMatch(JSON.stringify(timelineResult),/never-return|private metrics|internal.test|prdUrl|owner|engineers/);
   for(const id of [3,4,5,888])assert.equal((await timeline(id)).status,404);
