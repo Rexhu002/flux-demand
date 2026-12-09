@@ -332,6 +332,7 @@ function segmentSelect(row,stage,origin){
 }
 function segmentControls(row,stage){
   return '<div class="sid-toolbar">'+segmentSelect(row,stage,'experiment')+
+    (typeof demoMode!=='undefined'&&!demoMode?experimentPlatformButton(row.id,stage.number,companyId):'')+
     (stage.closed?'<small>只读快照 · '+esc(stage.closed)+' 切换</small>':'')+
     '<button class="outline" data-export-segments="'+row.id+'">导出分段记录</button></div>';
 }

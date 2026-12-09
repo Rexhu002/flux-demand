@@ -324,3 +324,37 @@ test('external report uses an independent navigation key and one snapshot for su
   assert.match(el.innerHTML,/<td>2026-12-02<\/td><td>23<\/td><td>0<\/td>/);
   assert.doesNotMatch(el.innerHTML,/待产出/);
 });
+
+test('application-owned platform links resolve the selected segment before a source is enabled',async t=>{
+  const h=fixture(t),path=detail+'&view=platform-link';
+  const stage={...demand,number:1,start:demand.sidStart,closed:'2020-11-22',experimentId:'past'};
+  const row={...demand,owner:'reader',owners:['reader'],experimentId:'本期/42 ?#',segmentHistory:[stage]};
+  const reader={issuer:'sites',subject:'reader'};
+  await h.json('/api/team-access',{revision:0,operation:{type:'saveMember',id:'grant',roleId:'system:member',subject:'reader',displayName:'测试成员',expiresAt:null,demandIds:[],revenueScopes:[]}});
+  await h.save(row);
+  const rule={template:'https://platform.example/experiments/{experimentId}?d={demandId}&segment={segment}',
+    bySegment:{'1/1':'https://archive.example/details?task=first'}};
+  assert.deepEqual(await h.json(path),{url:null});
+  h.env.FLOWDESK_EXPERIMENT_PLATFORM_LINKS=JSON.stringify({default:rule});
+  assert.deepEqual(await h.json(path),{url:rule.bySegment['1/1']});
+  const current=path.replace('segment=1','segment=2');
+  const target='https://platform.example/experiments/'+encodeURIComponent(row.experimentId)+'?d=1&segment=2';
+  assert.deepEqual(await (await h.api(current,null,reader)).json(),{url:target});
+  assert.deepEqual(await h.json(detail),{enabled:false});
+  assert.equal((await h.api(current,null,{issuer:'sites',subject:'unknown'})).status,403);
+  assert.equal((await h.api(current+'&company=other',null,reader)).status,403);
+  assert.equal((await h.api(path.replace('segment=1','segment=3'))).status,404);
+  await h.save({...row,visibility:'private'});
+  assert.deepEqual(await h.json(current),{url:target});
+  assert.equal((await h.api(current,null,reader)).ok,false);
+});
+test('incomplete or invalid platform mappings do not produce clickable targets',async t=>{
+  const h=fixture(t),path=detail+'&view=platform-link';
+  await h.save(demand);
+  for(const rule of [{template:'https://example.test/{experimentId}'},{template:'https://example.test/home'},
+    {template:'https://{demandId}.example.test/detail'},{template:'https://example.test/{unknown}'},
+    {bySegment:{'1/1':'javascript:void(0)'}},{bySegment:{'1/1':'http://user:pass@example.test/details'}}]){
+    h.env.FLOWDESK_EXPERIMENT_PLATFORM_LINKS=JSON.stringify({default:rule});
+    assert.deepEqual(await h.json(path),{url:null});
+  }
+});

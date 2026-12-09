@@ -207,9 +207,30 @@ export async function tickExperimentSources(db,env,fetcher=fetch,now=Date.now(),
   await Promise.all(results.map(job=>runExperiment(db,env,job,now,fetcher)));
 }
 
-export async function experimentSourceApi(request,db,env,company,{manager,readAssigned}){
+// Resolve only the selected segment. Company mappings and unrelated URLs stay on the server.
+function platformDetailUrl(rule,id,segment,stage){
+  const key=id+'/'+segment;
+  const override=rule?.bySegment&&Object.hasOwn(rule.bySegment,key);
+  const pattern=override?rule.bySegment[key]:rule?.template;
+  if(typeof pattern!=='string'||!/^https?:\/\/[^/?#{}\\\s]+(?:[/?#]|$)/i.test(pattern))return null;
+  const values={experimentId:stage.experimentId,demandId:id,segment};
+  let valid=true,usesId=false;
+  const result=pattern.replace(/\{([^{}]+)\}/g,(token,name)=>{
+    if(override||!Object.hasOwn(values,name)||values[name]==null||values[name]===''||['.','..'].includes(values[name])){
+      valid=false;return '';
+    }
+    if(name!=='segment')usesId=true;
+    return encodeURIComponent(String(values[name]));
+  });
+  if(!valid||!override&&!usesId||/[{}\\]/.test(result))return null;
+  try{
+    const url=new URL(result);
+    return ['https:','http:'].includes(url.protocol)&&url.hostname&&!url.username&&!url.password?url.href:null;
+  }catch{return null;}
+}
+
+export async function experimentSourceApi(request,db,env,company,{manager,readAssigned,principal}){
   const url=new URL(request.url),settings=url.searchParams.get('view')==='settings';
-  const sources=registeredSources(env,company);
   const setting=()=>expOne(db.prepare('SELECT source FROM experiment_sources WHERE company=?').bind(company));
   if(company!=='default'&&!await expOne(db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(company)))return expReply({error:'公司空间不可用'},403);
   if(request.method==='POST'){
@@ -218,6 +239,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   }else if(request.method!=='GET')return expReply({error:'不支持的操作'},405);
   if(settings){
     if(!manager)return expReply({error:'没有设置权限'},403);
+    const sources=registeredSources(env,company);
     if(request.method==='POST'){
       const body=await request.json().catch(()=>null);
       if(!body||body.source!==null&&!sources.some(s=>s.id===body.source))return expReply({error:'请选择已登记的数据源'},400);
@@ -237,9 +259,23 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   const id=url.searchParams.get('id'),segment=Number(url.searchParams.get('segment'));
   if(!/^[1-9]\d*$/.test(id||'')||!Number.isSafeInteger(segment)||segment<1)return expReply({error:'请选择有效的实验段'},400);
   if(!manager&&(!readAssigned||!(await readAssigned(id))))return expReply({error:'当前没有可查看的实验'},403);
+  if(url.searchParams.get('view')==='platform-link'){
+    if(request.method!=='GET')return expReply({error:'仅支持读取平台链接'},405);
+    if(!env.FLOWDESK_EXPERIMENT_PLATFORM_LINKS)return expReply({url:null});
+    const registry=JSON.parse(env.FLOWDESK_EXPERIMENT_PLATFORM_LINKS);
+    if(!registry||!Object.hasOwn(registry,company))return expReply({url:null});
+    const record=expRecord(db,company,id);
+    const item=await expOne(db.prepare(`SELECT r.payload FROM ${record.table} r WHERE ${record.where}
+      AND NOT EXISTS(SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND v.demand_id=? AND v.is_private=1 AND v.principal<>?)`)
+      .bind(...record.args,company,Number(id),principal||''));
+    const row=item&&JSON.parse(item.payload),history=row?.segmentHistory||[];
+    const stage=segment===history.length+1?row:history.find(s=>s.number===segment);
+    if(!stage)return expReply({error:'当前没有可查看的实验段'},404);
+    return expReply({url:platformDetailUrl(registry[company],id,segment,stage)});
+  }
   const sourceId=(await setting())?.source;
   if(!sourceId)return expReply({enabled:false});
-  const source=sources.find(s=>s.id===sourceId),record=expRecord(db,company,id),stored=await expOne(record.read);
+  const source=registeredSources(env,company).find(s=>s.id===sourceId),record=expRecord(db,company,id),stored=await expOne(record.read);
   const row=stored&&JSON.parse(stored.payload);
   const hidden=await expOne(db.prepare('SELECT 1 FROM demand_visibility WHERE company_id=? AND demand_id=? AND is_private=1').bind(company,Number(id)));
   if(!row||hidden||row.visibility==='private')return expReply({error:'当前没有可查看的实验'},404);

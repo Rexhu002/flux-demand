@@ -1,7 +1,7 @@
 {
-  "dataMigration": "本次交互更新无需迁移数据。",
-  "dataModel": "外部结果与工作区录入、DID 仍各自保存。",
-  "contracts": "沿用实验数据源 v1。报告按来源、实验段、指标和当前页展示和下载。",
-  "environment": "沿用现有数据源登记与凭据。",
+  "dataMigration": "无需数据库迁移。",
+  "dataModel": "使用需求 ID、实验段号及该段实验编号解析平台详情链接。",
+  "contracts": "新增可选只读查询 /api/experiment-data?view=platform-link。实验取数协议 v1 保持兼容。",
+  "environment": "应用方可通过 FLOWDESK_EXPERIMENT_PLATFORM_LINKS 按公司配置详情页模板或分段映射。",
   "breakingChanges": []
 }

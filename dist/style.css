@@ -496,3 +496,6 @@ external-experiment [role=status]:empty{display:none}
 .external-summary dl{display:flex;flex-wrap:wrap;gap:8px 24px;margin:6px 0 12px}
 .external-summary dt{font-size:.85rem;color:var(--muted)}.external-summary dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
 external-experiment h4{margin:12px 0 5px}
+
+experiment-platform-link:empty{display:none}
+experiment-platform-link a{display:inline-flex;align-items:center;text-decoration:none}

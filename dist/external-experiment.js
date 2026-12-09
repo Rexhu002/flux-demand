@@ -1,5 +1,9 @@
 'use strict';
 
+function experimentPlatformButton(id,segment,company){
+  return '<experiment-platform-link data-experiment-row="'+esc(id)+'" data-segment="'+esc(segment)+'" data-company="'+esc(company)+'"></experiment-platform-link>';
+}
+
 function externalReportControls(id,segment,company=companyId){
   return '<div class="external-report-source" hidden><span>报告数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
     '<external-experiment data-experiment-row="'+esc(id)+'" data-company="'+esc(company)+'" data-segment="'+esc(segment)+'" hidden></external-experiment>';
@@ -14,6 +18,24 @@ async function externalRequest(company,params,body){
   if(!res.ok)throw Object.assign(Error(data.error||'读取失败'),{status:res.status});
   return data;
 }
+
+class ExperimentPlatformLink extends HTMLElement{
+  async connectedCallback(){
+    const seq=this.sequence=(this.sequence||0)+1;
+    try{
+      const data=await externalRequest(this.dataset.company,{view:'platform-link',id:this.dataset.experimentRow,segment:this.dataset.segment});
+      if(!this.isConnected||this.sequence!==seq)return;
+      const href=safeHttpUrl(data.url);
+      if(!href){this.replaceChildren();return;}
+      const link=document.createElement('a');
+      link.className='outline';link.href=href;link.target='_blank';link.rel='noopener noreferrer';
+      link.textContent='在实验平台查看 ↗';link.setAttribute('aria-label','在实验平台查看第 '+this.dataset.segment+' 段详情（新标签页）');
+      this.replaceChildren(link);
+    }catch{if(this.sequence===seq)this.replaceChildren();}
+  }
+  disconnectedCallback(){this.sequence++;this.replaceChildren();}
+}
+customElements.define('experiment-platform-link',ExperimentPlatformLink);
 
 class ExternalSourcePicker extends HTMLElement{
   async connectedCallback(){

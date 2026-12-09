@@ -125,7 +125,7 @@ async function loadMemberMetrics(panel,state){
     const select=panel.querySelector('select'),detail=panel.querySelector('.member-readout');
     const draw=()=>{
       const stage=stages[Number(select.value)];
-      detail.innerHTML=(state.access.demoPreview?'':externalReportControls(id,stage.number,state.access.companyId))+
+      detail.innerHTML=(state.access.demoPreview?'':experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId))+
         '<div data-workspace-report>'+memberStageReport(stage)+'</div>';
     };
     select.onchange=draw;draw();

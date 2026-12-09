@@ -170,7 +170,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const grant=companyGrants.find(e=>e.roleId===team.memberRole);
       if(!managementRole&&!grant)refuse();
       const readAssigned=grant?async id=>(await assignedProgressRead(db,companyId,[],verified,grant,viewer,id,'member-experiment')).ok:null;
-      return await experimentSourceApi(request,db,env,companyId,{manager:!!managementRole,readAssigned});
+      return await experimentSourceApi(request,db,env,companyId,{manager:!!managementRole,readAssigned,principal:visibilityPrincipal(verified)});
     }
     if(url.pathname==='/api/hive-board'){
       if(!managementRole)refuse();
