@@ -61,7 +61,7 @@ function dayAt(n){let d=new Date();d.setDate(d.getDate()+n);return d}
 function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:initialStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+initialStates[s]}]}})}
 let rows=[];
 
-const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#assistant':'工作助理','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#tools':'常用工具箱','#company':'设置'};
+const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#assistant':'工作助理','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#schedules':'取数调度','#tools':'常用工具箱','#company':'设置'};
 function workspacePageForHash(hash){
   if(/^#experiments\/\d+\/\d+$/.test(hash))return '实验数据';
   if(hash==='#demands/feedback')return '需求空间';
@@ -122,13 +122,14 @@ function render(){
     });
     return;
   }
+  if(view.nav==='取数调度'&&!canViewSchedules()){view.nav='首页';history.replaceState(null,'','#home');}
   if(view.nav==='工作助理'&&!canUseWorkAssistant()){
     view.nav='首页';
     if(window.location.hash==='#assistant')window.history?.replaceState(null,'','#home');
   }
   activityNotice();
-  const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['工作助理','bell'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['设置','sliders']];
-  $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,7],['工作环境',7,9]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).filter(([name])=>name!=='工作助理'||canUseWorkAssistant()).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
+  const navigation=[['首页','home'],['经营监控','bid'],['数据看板','panel'],['工作助理','bell'],['需求空间','grid'],['实验数据','chart'],['工作报告','docs'],['常用工具箱','layers'],['取数调度','clock'],['设置','sliders']];
+  $('#mainnav').innerHTML=[['经营分析',0,3],['策略协作',3,7],['工作环境',7,10]].map(([label,start,end])=>'<div class="nav-group"><h2>'+label+'</h2>'+navigation.slice(start,end).filter(([name])=>(name!=='工作助理'||canUseWorkAssistant())&&(name!=='取数调度'||canViewSchedules())).map(([name,symbol])=>navbtn(name,icon(symbol))).join('')+'</div>').join('');
 $('#pagetitle').textContent=$('#crumb').textContent=view.nav;
 const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';
@@ -141,7 +142,10 @@ $('#assistant-space').hidden=!assistantOpen;
 syncAssistantCount();
 const homeOpen=view.nav==='首页';
 $('#home-space').hidden=!homeOpen;
-const companyOpen=view.nav==='设置';
+const companyOpen=view.nav==='设置',schedulesOpen=view.nav==='取数调度';
+const schedules=$('#schedule-space');
+schedules.hidden=!schedulesOpen;
+if(!schedulesOpen&&schedules.firstElementChild)schedules.replaceChildren();
 companyNavigation();
 $('#company-space').hidden=!companyOpen;
 const toolboxOpen=view.nav==='常用工具箱';
@@ -149,9 +153,9 @@ $('#toolbox').hidden=!toolboxOpen;
 $('#work-reports').hidden=!reportsOpen;
 $('#revenue-monitor').hidden=!revenueOpen;
 $('#experiments').hidden=!experimentsOpen;
-$('#request-pool').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
-$('#metrics').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
-$('#create').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||homeOpen||assistantOpen;
+$('#request-pool').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||schedulesOpen||homeOpen||assistantOpen;
+$('#metrics').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||schedulesOpen||homeOpen||assistantOpen;
+$('#create').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolboxOpen||companyOpen||schedulesOpen||homeOpen||assistantOpen;
 const inDemands=view.nav==='需求空间',feedbackOpen=inDemands&&window.location?.hash==='#demands/feedback';
 $('#demand-sections').hidden=!inDemands;
 $('#feedback-space').hidden=!feedbackOpen;
@@ -165,6 +169,11 @@ if(feedbackOpen){
 }
 if(assistantOpen){$('#subtitle').textContent='需求进度、实验异常和自设提醒在这里跟进。提醒仅在工作台内显示，时间按北京时间。';renderAssistant();return;}
 if(homeOpen){renderHome();return;}
+if(schedulesOpen){
+  $('#subtitle').textContent='';
+  if(!schedules.firstElementChild)schedules.innerHTML='<schedule-task-list class="pool" data-company="'+esc(companyId)+'" '+(demoMode?'data-demo':'')+'></schedule-task-list>';
+  return;
+}
 if(companyOpen){$('#subtitle').textContent='管理当前公司的实验口径、数据来源和 Agent。';renderCompanyPage();return;}
 if(boardOpen){
   $('#subtitle').textContent='选择数据集，按维度、指标和日期查看明细。';

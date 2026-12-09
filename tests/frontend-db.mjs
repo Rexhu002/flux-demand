@@ -112,6 +112,13 @@ await vm.runInContext(`(async()=>{
   assert.equal(threePlaces.metricGroups.length,3);assert.equal(threePlaces.didWindows[0].placements.length,2);
   assert.equal(reportPlacementScope('other-company',42,threePlaces).selected.length,3);
   reportPlacementSelections.delete(filterScope.key);
+  assert.equal(workspacePageForHash('#schedules'),'取数调度');
+  assert.ok(scheduleProviders.has('experiments'));assert.ok(!scheduleProviders.has('revenue'));
+  const mockProvider={list:async({company,filters})=>({company,source:filters.source})};
+  FlowdeskSchedules.registerProvider('revenue',mockProvider);
+  const mockScope=await scheduleProviders.get('revenue').list({company:'finance',filters:{source:'daily'}});
+  assert.equal(mockScope.company,'finance');assert.equal(mockScope.source,'daily');
+  assert.notEqual(scheduleProviders.get('experiments'),mockProvider);scheduleProviders.delete('revenue');
   const withPrd=poolTable([{...demand,prdUrl:'https://example.test/spec'}]);
   assert.ok(withPrd.includes('data-pool-field="prdUrl"><a class="pool-prd-link" href="https://example.test/spec"'));
   assert.ok(poolTable([{...demand,prdUrl:'javascript:void(0)'}]).includes('data-pool-field="prdUrl">—</td>'));

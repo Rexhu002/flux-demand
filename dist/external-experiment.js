@@ -50,7 +50,7 @@ class ExternalSourcePicker extends HTMLElement{
     select.onchange=()=>button.disabled=select.value===(data.source||'');
     button.onclick=async()=>{
       button.disabled=true;
-      try{this.draw(await externalRequest(this.company,{view:'settings'},{source:select.value||null}));if(this.isConnected){this.querySelector('[role=status]').textContent='已保存';this.dispatchEvent(new CustomEvent('experiment-source-changed',{bubbles:true}));}}
+      try{this.draw(await externalRequest(this.company,{view:'settings'},{source:select.value||null}));if(this.isConnected)this.querySelector('[role=status]').textContent='已保存';}
       catch(e){this.querySelector('[role=status]').textContent=e.message;button.disabled=false;}
     };
   }

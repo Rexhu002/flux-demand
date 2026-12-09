@@ -530,14 +530,28 @@ external-experiment [role=status]:empty{display:none}
 .placement-report-title{margin:10px 0 4px;font-size:16px}
 .report-place-filter+.external-report-source:not([hidden]){display:inline-flex;margin-inline-start:12px;vertical-align:middle}
 
-experiment-run-list{display:block;margin-top:20px;border-top:1px solid var(--line);padding-top:12px;min-width:0}
 .run-filters,.run-pagination{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .run-filters label{display:inline-flex;align-items:center;gap:5px}
 .run-pagination{justify-content:flex-end;margin-top:10px}
-experiment-run-list .tablewrap{overflow:auto;max-width:100%}
-experiment-run-list table{width:100%;font-size:13px}
-experiment-run-list td,experiment-run-list th{vertical-align:top;white-space:nowrap;text-align:left}
-experiment-run-list th[scope=row]{white-space:normal;min-width:9em}
-experiment-run-list small{display:block;font-weight:400}
-experiment-run-list .run-error,experiment-run-list [data-state=failed],experiment-run-list [data-state=paused]{color:#a3362c}
-experiment-run-list summary{cursor:pointer}
+schedule-task-list .tablewrap{overflow:auto;max-width:100%}
+schedule-task-list table{width:100%;font-size:13px}
+schedule-task-list td,schedule-task-list th{vertical-align:top;white-space:nowrap;text-align:left}
+schedule-task-list th[scope=row]{white-space:normal;min-width:9em}
+schedule-task-list small{display:block;font-weight:400}
+schedule-task-list .run-error,schedule-task-list [data-state=failed],schedule-task-list [data-state=paused]{color:#a3362c}
+schedule-task-list summary{cursor:pointer}
+
+#schedule-space{min-width:0}
+#schedule-space schedule-task-list{display:block;margin-top:14px;padding:clamp(12px,2vw,24px);min-width:0;max-width:100%}
+.run-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}
+.run-toolbar>button{margin-left:auto}
+.run-toolbar select{max-width:100%;font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:6px;padding:5px}
+.run-module{font-weight:600}
+.run-table details{font-weight:400;color:#455547;margin-top:5px}
+.run-table dl{margin:6px 0;background:#f5f7f3;padding:8px;border-radius:6px}
+.run-table dd{margin:0 0 4px;overflow-wrap:anywhere;white-space:normal}
+.run-table dt{font-size:12px;color:#596253}
+.run-table summary{width:fit-content}
+.schedule-empty{padding:18px 4px;color:#566054}
+.schedule-settings-link a,.schedule-empty a{color:#345940;text-underline-offset:3px}
+@media(max-width:720px){.run-toolbar{align-items:flex-start;gap:8px}.run-toolbar .run-filters{flex-basis:100%;gap:8px}.run-toolbar>button{margin-left:0}.run-table{max-width:100%;overflow-x:auto}}

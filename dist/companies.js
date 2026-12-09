@@ -82,7 +82,7 @@ function renderCompanyPage(force=false){
     settingsRow('异动跟进阈值','followup_change_pct','<div class="settings-number">'+input('followup_change_pct','type="number" min="0.001" step="any" required')+'<span>%</span></div>','主指标向不利方向变化达到此比例时，列入跟进。')+
     '<details class="settings-notes"><summary>给 Agent 的业务说明</summary><textarea aria-label="给 Agent 的业务说明" name="instructions" rows="9" maxlength="48000" required>'+esc(p.instructions)+'</textarea></details>';
   const dataFields=[['经营日表','business_table'],['实验日表','experiment_table'],['日期分区字段','partition_field'],['流量组字段','sid_field']].map(([label,key])=>settingsRow(label,key,input(key,'required maxlength="200" class="settings-code"'))).join('');
-  const runPanel=(demoMode||[FlowTeam.superRole,FlowTeam.adminRole].includes(workspaceState?.access?.managementRole))?'<experiment-run-list data-company="'+esc(companyId)+'" '+(demoMode?'data-demo':'')+'></experiment-run-list>':'';
+  const runPanel=canViewSchedules()?'<p class="schedule-settings-link"><a href="#schedules">查看取数调度 →</a></p>':'';
   const activeAgent=p.agent_path?'公司 Agent · '+p.agent_path:demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的公司 Agent':'内置分析规则';
   const agentFields='<p class="agent-effective"><strong>实验跟进</strong> '+esc(activeAgent)+' · '+(record.version?'版本 '+record.version:'初始配置')+'</p>'+settingsRow('公司 Agent 接口','agent_path',input('agent_path','placeholder="/agents/experiment-followup" class="settings-code"'),'填写本站代理的 POST 路径。留空时使用'+(demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的适配器':'内置分析规则')+'。')+
     '<div class="settings-links"><button type="button" class="outline" data-company-prompt>复制给个人 AI</button><button type="button" class="outline" data-company-export>导出公司说明</button>'+
@@ -91,7 +91,6 @@ function renderCompanyPage(force=false){
     '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('data',dataFields+(demoMode?'':'<external-source-picker></external-source-picker>')+runPanel)+panel('datasets',hiveAvailable()?'<div id="hive-manager"></div>':'<p>当前账号没有维护数据集的权限。</p>')+panel('agent',agentFields+(canUseWorkAssistant()?'<section data-im-settings></section>':''))+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
     '<footer class="settings-actions" '+(['access','usage','updates','datasets'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
   if(canCheckUpdates)loadDeployment(host.querySelector('#settings-updates'));
-  if(settingsSection==='data')host.querySelector('experiment-run-list')?.load();
   if(settingsSection==='agent')loadAssistantIm(host.querySelector('[data-im-settings]'));
   if(settingsSection==='datasets')refreshHiveManager();
   if(settingsSection==='access')loadTeamPage();
@@ -103,7 +102,6 @@ function selectSettingsSection(form,key){
   for(const panel of form.querySelectorAll('.settings-pane'))panel.hidden=panel.id!=='settings-'+key;
   for(const btn of form.querySelectorAll('[data-settings-section]'))btn.setAttribute('aria-pressed',String(btn.dataset.settingsSection===key));
   if(key==='updates')loadDeployment(form.querySelector('#settings-updates'));
-  if(key==='data')form.querySelector('experiment-run-list')?.load();
   if(key==='agent')loadAssistantIm(form.querySelector('[data-im-settings]'));
   if(key==='datasets')refreshHiveManager();
   if(key==='access')loadTeamPage();
