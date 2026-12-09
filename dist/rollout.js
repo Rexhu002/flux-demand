@@ -1,6 +1,6 @@
 'use strict';
 
-const rolloutMetrics={cpa:'CPA',cvr:'CVR',ctr:'点击率',deep:'深转化',cost:'消耗'};
+const rolloutMetrics={cpa:'CPA',cvr:'CVR',ctr:'CTR',deep:'深转化',cost:'消耗'};
 const rolloutOutcomes=['按计划放量','延后复查','调整方案'];
 function rolloutKey(row){return 'rollout-'+row.id+'-'+runNumber(row);}
 function rolloutButton(row){
@@ -12,7 +12,7 @@ function rolloutPlan(row){
 }
 function proposedGuard(row){
   const match=String(row.guardrail||'').match(/(CPA|CVR|CTR|点击率|深转化|消耗).{0,12}?(上涨|上升|涨幅|下降|下跌|降幅).{0,12}?(\d+(?:\.\d+)?)\s*%/i);
-  const metric=match&&Object.keys(rolloutMetrics).find(k=>rolloutMetrics[k]===match[1]||k===match[1].toLowerCase());
+  const metric=match&&Object.keys(rolloutMetrics).find(k=>rolloutMetrics[k]===experimentMetricLabel(match[1])||k===match[1].toLowerCase());
   return {metric:metric||'cpa',direction:match&&/降|跌/.test(match[2])?'down':'up',threshold:match?Number(match[3]):Number(companyProfile.rollout_guard_pct||10),days:Number(companyProfile.rollout_guard_days||2),minDeep:5};
 }
 function rolloutCheck(row,guard,today){

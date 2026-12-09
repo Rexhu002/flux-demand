@@ -11,6 +11,10 @@ vm.runInContext(`{
   const after='2025-04-15T00:01:00+08:00',row={id:3,title:'比较',owner:'李',state:'实验中',logs:[],sid:'B',launchDate:'2025-04-10'};
   const raw='2025-04-10,100,200,12,25,10,25,1,2\\n2025-04-11,100,200,10,30,20,40,1,6\\n2025-04-12,900,800,180,120,180,160,18,24';
   const g={name:'B',share:40,sid:'B',controlSid:'A',change:'调整提示',screenshot:'javascript:bad',custom:false,days:parseGroupDays(raw,false,after),note:''};row.metricGroups=[g];
+  assert.equal(groupNumber(1.2,'%',false,'ctr'),'1.20%');
+  assert.equal(groupNumber(0,'%',false,'点击率'),'0.00%');
+  assert.equal(groupNumber(null,'%',false,'CTR'),'—');
+  assert.ok(didSeriesMatches({experimentId:'E',metric:'点击率',unit:'%'},{experimentId:'E',metric:'CTR',unit:'%'}));
   const days=groupDays(row,g);
   assert.equal(days.length,2);
   const a=groupTotals(days,0,false),b=groupTotals(days,1,false);

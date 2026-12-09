@@ -2,7 +2,7 @@
 
 const baseColumns=['曝光','点击','消耗','深转化'];
 const groupMetrics=[
-  ['消耗','cost'],['曝光','imp'],['点击','click'],['点击率','ctr','%'],['深转化','deep'],['CVR','cvr','%'],['CPA','cpa']
+  ['消耗','cost'],['曝光','imp'],['点击','click'],['CTR','ctr','%'],['深转化','deep'],['CVR','cvr','%'],['CPA','cpa']
 ];
 function groupColumns(custom){
   return ['日期',...(custom?[...baseColumns,'CVR 转化数','CVR 基数']:baseColumns).flatMap(n=>['对照'+n,'实验'+n]),'对照入组量（可选）','实验入组量（可选）'];
@@ -150,10 +150,13 @@ function groupTotals(days,side,custom){
     ctr:ratio(click,imp,100),cvr:ratio(custom?sum(4):deep,custom?sum(5):click,100),cpa:ratio(cost,deep)};
 }
 function relativeLift(a,b){return a==null||b==null||a===0?null:(b-a)/a*100;}
-function groupNumber(n,suffix='',signed=false){
+function experimentMetricLabel(metric){
+  return metric==='点击率'||/^ctr$/i.test(metric)?'CTR':metric;
+}
+function groupNumber(n,suffix='',signed=false,metric=''){
   if(n==null||!Number.isFinite(n))return '—';
   const rounded=Number(n.toFixed(2));
-  return (signed&&rounded>0?'+':'')+rounded.toLocaleString('zh-CN',{maximumFractionDigits:2})+suffix;
+  return (signed&&rounded>0?'+':'')+(rounded||0).toLocaleString('zh-CN',{minimumFractionDigits:experimentMetricLabel(metric)==='CTR'?2:0,maximumFractionDigits:2})+suffix;
 }
 function hasGroupTraffic(day){
   return Array.isArray(day.traffic)&&day.traffic.length===2&&day.traffic.every(v=>Number.isSafeInteger(v)&&v>=0);
@@ -334,7 +337,7 @@ function periodReading(stage,g,key,days=groupDays(stage,g)){
 function dailyPeriodReading(series){
   if(!series.length)return null;
   const first=series[0],last=series.at(-1),mean=k=>series.reduce((n,s)=>n+Number(s[k]),0)/series.length;
-  return {...first,start:last.date,days:series.length,kind:series.length+' 个完整日 · 逐日均值',
+  return {...first,metric:experimentMetricLabel(first.metric),start:last.date,days:series.length,kind:series.length+' 个完整日 · 逐日均值',
     control:mean('control'),treatment:mean('treatment'),comparison:'原值变化',basis:'原始日报均值'};
 }
 function groupFindings(days,custom,group){
@@ -392,16 +395,16 @@ function reportTakeawayCard(title,delta,period,quality,basis,evidence=''){
 function reportCoreSection(scope,content){
   return '<section class="experiment-core"><h3>核心指标 · '+esc(scope)+'</h3>'+content+'</section>';
 }
-function experimentChangeCell(value,unit='%',unavailable='—'){
+function experimentChangeCell(value,unit='%',unavailable='—',metric=''){
   if(!Number.isFinite(value))return '<td class="exp-delta-flat">'+esc(unavailable)+'</td>';
   const direction=value>0?'up':value<0?'down':'flat';
   const text=value!==0&&Number(Math.abs(value).toFixed(2))===0?
-    (value>0?'↑':'↓')+' <0.01'+unit:groupNumber(value,unit,true);
+    (value>0?'↑':'↓')+' <0.01'+unit:groupNumber(value,unit,true,metric);
   return '<td class="exp-delta-'+direction+'">'+esc(text)+'</td>';
 }
-function experimentChangeTable(headers,rows){
+function experimentChangeTable(headers,rows,metric){
   return '<div class="monitor-scroll"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
-    rows.map(([label,a,b,change])=>'<tr><th scope="row">'+esc(label)+'</th><td>'+esc(a)+'</td><td>'+esc(b)+'</td>'+experimentChangeCell(change)+'</tr>').join('')+'</tbody></table></div>';
+    rows.map(([label,a,b,change])=>'<tr><th scope="row">'+esc(label)+'</th><td>'+esc(a)+'</td><td>'+esc(b)+'</td>'+experimentChangeCell(change,'%','—',metric||label)+'</tr>').join('')+'</tbody></table></div>';
 }
 function experimentSpendDescription(pair){
   const a=pair.a.cost,b=pair.b.cost;
@@ -424,8 +427,8 @@ function reportComparisonMatrix(a,b,headers,groupCells,notes){
   const block=html=>'<td rowspan="'+groupMetrics.length+'">'+html+'</td>';
   const body=groupMetrics.map(([label,key,unit],i)=>{
     const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
-    return '<tr>'+(i===0?groupCells.map(block).join(''):'')+'<th scope="row">'+label+'</th><td>'+groupNumber(a[key],unit)+'</td><td>'+
-      groupNumber(b[key],unit)+'</td>'+experimentChangeCell(diff,unit?' pp':'')+experimentChangeCell(relativeLift(a[key],b[key]))+
+    return '<tr>'+(i===0?groupCells.map(block).join(''):'')+'<th scope="row">'+label+'</th><td>'+groupNumber(a[key],unit,false,key)+'</td><td>'+
+      groupNumber(b[key],unit,false,key)+'</td>'+experimentChangeCell(diff,unit?' pp':'','—',key)+experimentChangeCell(relativeLift(a[key],b[key]),'%','—',key)+
       (i===0&&notes?block(notes):'')+'</tr>';
   }).join('');
   return '<div class="tablewrap group-matrix"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
@@ -448,9 +451,9 @@ function coreMetricTable(stage,group,includeEvidence=true){
   const stats=group?periodMetrics(group,days):null;
   const range=group?(days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整日':'等待完整日数据'):'逐日均值';
   const rows=groupMetrics.map(([label,key,unit])=>{
-    const sample=samples.find(s=>s.metric===label);
+    const sample=samples.find(s=>experimentMetricLabel(s.metric)===label);
     const m=stats?.metrics[key]||sample||{};
-    return [label,groupNumber(m.control,unit),groupNumber(m.treatment,unit),stats?m.change:relativeLift(m.control,m.treatment)];
+    return [label,groupNumber(m.control,unit,false,key),groupNumber(m.treatment,unit,false,key),stats?m.change:relativeLift(m.control,m.treatment)];
   });
   const basis=stats?(stats.scale==null&&!group.mergedPlacements?'规模指标缺少有效分流量，暂无法折算':stats.basis)+' · 规模取日均，比例按合计计算':samples.map(s=>s.metric+' '+s.start+' 至 '+s.date+' · '+s.days+' 天').join(' / ');
   return reportCoreTable({title:group?[group.name,group.controlSid&&group.sid&&'（'+group.controlSid+' / '+group.sid+'）'].filter(Boolean).join(' '):'指标日报',range,basis,
@@ -472,13 +475,13 @@ function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完
       const raw=relativeLift(pair.a[key],pair.b[key]);
       const volume=['cost','imp','click','deep'].includes(key);
       const adjusted=volume&&Number.isFinite(pair.scale)&&pair.b[key]!=null?relativeLift(pair.a[key],pair.b[key]*pair.scale):null;
-      return experimentChangeCell(raw)+(normalized?experimentChangeCell(adjusted):'');
+      return experimentChangeCell(raw,'%', '—',key)+(normalized?experimentChangeCell(adjusted):'');
     };
     const shareHead=common?'<th rowspan="2" scope="col">'+esc(first.control)+'</th>':'';
     const headers='<tr><th rowspan="2" scope="col">核心指标</th>'+shareHead+pairs.map(p=>'<th scope="colgroup" colspan="'+(2+Number(!common)+Number(normalized))+'">'+esc(p.name)+'</th>').join('')+'</tr><tr>'+
       pairs.map(p=>(common?'':head(p.control))+head('实验值')+head('原值变化')+(normalized?head('等流量变化'):'')).join('')+'</tr>';
-    const body=groupMetrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?'<td>'+groupNumber(first.a[key],unit)+'</td>':'')+
-      pairs.map(p=>(common?'':'<td>'+groupNumber(p.a[key],unit)+'</td>')+'<td>'+groupNumber(p.b[key],unit)+'</td>'+changes(p,key)).join('')+'</tr>').join('');
+    const body=groupMetrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?'<td>'+groupNumber(first.a[key],unit,false,key)+'</td>':'')+
+      pairs.map(p=>(common?'':'<td>'+groupNumber(p.a[key],unit,false,key)+'</td>')+'<td>'+groupNumber(p.b[key],unit,false,key)+'</td>'+changes(p,key)).join('')+'</tr>').join('');
     const bases=new Set(pairs.map(p=>p.basis));
     const dates=!common?'<details><summary>查看各策略纳入日期</summary>'+pairs.map(p=>'<p>'+esc(p.name+' · '+(p.dates.join('、')||'暂无完整日'))+'</p>').join('')+'</details>':'';
     const notes=(bases.size===1?first.basis:pairs.map(p=>p.name+'：'+p.basis).join('；'))+(normalized?'。等流量变化仅用于规模指标。':'');
@@ -732,7 +735,7 @@ function groupMarkdown(stage,g,days){
   lines.push('','| 指标 | 对照组 | 实验组 | 原值绝对差 | 原值相对差 |','| --- | ---: | ---: | ---: | ---: |');
   for(const [label,key,unit] of groupMetrics){
     const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
-    lines.push('| '+[label,groupNumber(a[key],unit),groupNumber(b[key],unit),groupNumber(diff,unit?' pp':'',true),groupNumber(relativeLift(a[key],b[key]),'%',true)].join(' | ')+' |');
+    lines.push('| '+[label,groupNumber(a[key],unit,false,key),groupNumber(b[key],unit,false,key),groupNumber(diff,unit?' pp':'',true,key),groupNumber(relativeLift(a[key],b[key]),'%',true,key)].join(' | ')+' |');
   }
   lines.push('','结论：'+groupFindings(days,g.custom,g));
   if(g.note)lines.push('复盘备注：'+g.note);

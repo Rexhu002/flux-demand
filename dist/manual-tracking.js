@@ -39,7 +39,7 @@ function manualMetrics(source,days){
   }
   const mean=key=>days.length?days.reduce((n,d)=>n+d[key],0)/days.length:null;
   const control=mean('control'),treatment=mean('treatment');
-  return [{label:source.metric,unit:source.unit,control,treatment,change:relativeLift(control,treatment)}];
+  return [{label:experimentMetricLabel(source.metric),unit:source.unit,control,treatment,change:relativeLift(control,treatment)}];
 }
 
 function observationArms(record){
@@ -106,7 +106,7 @@ function manualTables(stage,w,sources){
   for(const [i,source] of sources.entries()){
     const base=manualPeriodDays(stage,source,w.baseStart,w.baseEnd,true),ab=manualPeriodDays(stage,source,w.abStart,w.abEnd,false);
     const a=manualMetrics(source,base),b=manualMetrics(source,ab);
-    const values=m=>[groupNumber(m.control,m.unit),groupNumber(m.treatment,m.unit),groupNumber(m.change,'%',true)];
+    const values=m=>[groupNumber(m.control,m.unit,false,m.label),groupNumber(m.treatment,m.unit,false,m.label),groupNumber(m.change,'%',true,m.label)];
     const dates=days=>days.map(d=>d.date).join('、')||'暂无完整日';
     const coverage='基准期 '+base.length+' 天 · A/B 期 '+ab.length+' 天';
     const scope=source.group?.mergedPlacements?' 基准期：'+(base.length?a[0].basis:'暂无完整日')+'。A/B 期：'+(ab.length?b[0].basis:'暂无完整日')+'。':'';

@@ -41,7 +41,7 @@ function experimentScopeButtons(attr,scope,counts){
 }
 function currentDaily(row) {
   return (row.dailyMeasurements || []).filter(s=>s.experimentId===row.experimentId &&
-    s.metric===row.primaryMetric && s.unit===(row.unit||'')).sort((a,b)=>b.date.localeCompare(a.date));
+    experimentMetricLabel(s.metric)===experimentMetricLabel(row.primaryMetric) && s.unit===(row.unit||'')).sort((a,b)=>b.date.localeCompare(a.date));
 }
 function dailyPlacementOptions(row){
   return [...new Set([...(row.placements||[]),...(row.trackingPlacements||[])])];
@@ -55,7 +55,7 @@ function dailyPlacement(sample,options=[]){
 function dailyRollups(row,samples,selected=trackPlacements(row)){
   const options=dailyPlacementOptions(row),series=new Map(),result=[];
   for(const sample of samples){
-    const key=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
+    const key=JSON.stringify([sample.experimentId,experimentMetricLabel(sample.metric),sample.unit]);
     if(!series.has(key))series.set(key,{places:new Set(),dates:new Map()});
     const part=series.get(key),place=dailyPlacement(sample,options);
     if(place)part.places.add(place);
@@ -153,7 +153,7 @@ function trackedExperiments() {
   return rows.filter(r=>!r.archived && hasLinkedExperiment(r))
     .sort((a,b)=>Number(b.state==='实验中')-Number(a.state==='实验中') || b.updated.localeCompare(a.updated));
 }
-function snapshotKey(s,options) { return JSON.stringify([s.experimentId,s.metric,s.unit,s.date,dailyPlacement(s,options)]); }
+function snapshotKey(s,options) { return JSON.stringify([s.experimentId,experimentMetricLabel(s.metric),s.unit,s.date,dailyPlacement(s,options)]); }
 function applyDailyBatch(records, payload, now=new Date().toISOString()) {
   if (payload?.schemaVersion!==1 || payload.timezone!==dailyTimezone || !Array.isArray(payload.records) || !payload.records.length)
     throw new Error('请使用版本 1 的日报 JSON，统计时区为 Asia/Shanghai，records 至少包含一条记录。');
@@ -184,7 +184,7 @@ function applyDailyBatch(records, payload, now=new Date().toISOString()) {
     const series=row.dailyMeasurements||[];
     const auxiliarySpend=sample.metric==='消耗'&&row.primaryMetric&&row.primaryMetric!=='消耗'&&sample.unit==='元';
     if ((row.experimentId && row.experimentId!==sample.experimentId) || (!auxiliarySpend&&
-      ((row.primaryMetric && row.primaryMetric!==sample.metric)||((row.unit||series.length)&&(row.unit||'')!==sample.unit))))fail('实验编号、日报指标或单位与需求不一致。');
+      ((row.primaryMetric && experimentMetricLabel(row.primaryMetric)!==experimentMetricLabel(sample.metric))||((row.unit||series.length)&&(row.unit||'')!==sample.unit))))fail('实验编号、日报指标或单位与需求不一致。');
     const key=snapshotKey(sample,options), batchKey=JSON.stringify([row.id,key]);
     if (batchKeys.has(batchKey)) fail('同一批次含重复观测，每个统计日、指标和版位只能有一条。');
     batchKeys.add(batchKey);
@@ -208,7 +208,7 @@ function applyDailyBatch(records, payload, now=new Date().toISOString()) {
   for(const {id,sample} of imported){
     const row=lookup.get(id);
     if(!summaries.has(id)){
-      const calendar=experimentCalendar(row),key=s=>JSON.stringify([s.experimentId,s.metric,s.unit,s.date]);
+      const calendar=experimentCalendar(row),key=s=>JSON.stringify([s.experimentId,experimentMetricLabel(s.metric),s.unit,s.date]);
       const reasons=new Map(dailyRollups(row,row.dailyMeasurements).map(s=>[key(s),ordinaryExclusionReason(calendar,s)]));
       summaries.set(id,{calendar,reasons,key});
     }
@@ -232,7 +232,7 @@ async function commitDaily(payload) {
   return result;
 }
 
-function trendChart(series) {
+function trendChart(series,metric) {
   if (series.length<2) return '<p class="exp-empty">记录至少两个统计日后可查看趋势。</p>';
   const end=Date.parse(series[0].date), period=86400000;
   const samples=[...series].reverse();
@@ -240,7 +240,7 @@ function trendChart(series) {
   const start=Date.parse(samples[0].date);
   const x=d=>55+(Date.parse(d)-start)/(end-start)*480;
   const y=v=>max===min?61:108-((v-min)/(max-min))*88;
-  const fmt=v=>Number(v.toPrecision(5)).toLocaleString('zh-CN',{maximumSignificantDigits:5});
+  const fmt=v=>experimentMetricLabel(metric)==='CTR'?groupNumber(v,'',false,metric):Number(v.toPrecision(5)).toLocaleString('zh-CN',{maximumSignificantDigits:5});
   const tracks=['control','treatment'].map((key,i)=>{
     const color=i?'#bd6943':'#69816a';
     let path='';
@@ -248,10 +248,10 @@ function trendChart(series) {
       const gap=index===0 || Date.parse(s.date)-Date.parse(samples[index-1].date)>period;
       path+=(gap?'M':'L')+x(s.date)+' '+y(s[key])+' ';
     });
-    return '<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.2"/>'+samples.map(s=>'<circle cx="'+x(s.date)+'" cy="'+y(s[key])+'" r="3.5" fill="'+color+'"><title>'+s.date+' '+(i?'实验组':'对照组')+' '+s[key]+'</title></circle>').join('');
+    return '<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.2"/>'+samples.map(s=>'<circle cx="'+x(s.date)+'" cy="'+y(s[key])+'" r="3.5" fill="'+color+'"><title>'+s.date+' '+(i?'实验组':'对照组')+' '+(experimentMetricLabel(metric)==='CTR'?fmt(s[key]):s[key])+'</title></circle>').join('');
   }).join('');
   const bands=chartInspectionBands(samples.map(s=>({
-    x:x(s.date),text:[s.date,'对照组　'+s.control+' '+s.unit,'实验组　'+s.treatment+' '+s.unit,'相对变化　'+relativeChange(s)].join('\n')
+    x:x(s.date),text:[s.date,'对照组　'+fmt(s.control)+' '+s.unit,'实验组　'+fmt(s.treatment)+' '+s.unit,'相对变化　'+relativeChange(s)].join('\n')
   })),55,535,18,112);
   return '<svg class="trend-chart" viewBox="0 0 560 142" role="group" aria-label="对照组与实验组逐日趋势，详细数值见下方日报">'+
     '<path d="M55 20H535M55 64H535M55 108H535" stroke="#e1e5de" fill="none"/>'+
@@ -270,8 +270,8 @@ function groupMetricTrend(stage,group,key,days=groupDays(stage,group)){
 }
 function workspaceTrendAndDays(daily,label,unit){
   const plotted=daily.filter(s=>s.control!=null&&s.treatment!=null);
-  return trendChart(plotted)+(daily.length?'<details class="trend-days"><summary>每日观测 · '+esc(label)+'</summary>'+
-    experimentChangeTable(['统计日','对照组','实验组','原值变化'],daily.map(s=>[s.date,groupNumber(s.control,unit||s.unit),groupNumber(s.treatment,unit||s.unit),relativeLift(s.control,s.treatment)]))+'</details>':'');
+  return trendChart(plotted,label)+(daily.length?'<details class="trend-days"><summary>每日观测 · '+esc(experimentMetricLabel(label))+'</summary>'+
+    experimentChangeTable(['统计日','对照组','实验组','原值变化'],daily.map(s=>[s.date,groupNumber(s.control,unit||s.unit,false,label),groupNumber(s.treatment,unit||s.unit,false,label),relativeLift(s.control,s.treatment)]),label)+'</details>':'');
 }
 function experimentTrendPanel(active,stage){
   const linked=sidSpendReadings(stage);
@@ -285,14 +285,14 @@ function experimentTrendPanel(active,stage){
   let preferred='pending';
   if(spendGroup?.date)preferred=spendGroup.i+'/'+focus;
   if(focus==='cost' && hasDailySpend && (!spendGroup?.date || !aggregateLabel && spendDays[0].date>spendGroup.date))preferred='spend';
-  if(preferred==='pending' && stage.primaryMetric===label && completeDaily(stage).length)preferred='daily';
+  if(preferred==='pending' && experimentMetricLabel(stage.primaryMetric)===label && completeDaily(stage).length)preferred='daily';
   const choices=groups.map((g,i)=>'<optgroup label="'+esc(g.name)+'">'+groupMetrics.map(([label,key])=>{
     const value=i+'/'+key;
     return '<option value="'+value+'" '+(value===preferred?'selected':'')+'>'+esc(label)+'</option>';
   }).join('')+'</optgroup>').join('');
   const pending=preferred==='pending'?'<option value="pending" selected>主指标 · '+esc(label)+'</option>':'';
   const daily=(hasDailySpend?'<option value="spend" '+(preferred==='spend'?'selected':'')+'>'+aggregateLabel+(focus==='cost'?'主指标 · ':'')+'消耗</option>':'')+
-    (stage.primaryMetric&&stage.primaryMetric!=='消耗'?'<option value="daily" '+(preferred==='daily'?'selected':'')+'>'+(stage.primaryMetric===label?'主指标 · ':'辅助指标 · ')+esc(stage.primaryMetric)+'</option>':'');
+    (stage.primaryMetric&&stage.primaryMetric!=='消耗'?'<option value="daily" '+(preferred==='daily'?'selected':'')+'>'+(experimentMetricLabel(stage.primaryMetric)===label?'主指标 · ':'辅助指标 · ')+esc(experimentMetricLabel(stage.primaryMetric))+'</option>':'');
   const selector='<label>趋势指标 <select data-core-trend data-id-ref="'+active.id+'" data-run-ref="'+stage.number+'">'+pending+daily+choices+'</select></label>';
   const chart=preferred==='pending'?'<p class="exp-empty">等待完整日'+esc(label)+'数据。</p>':preferred==='spend'?workspaceTrendAndDays(spendDays,'消耗','元'):preferred==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,groups[spendGroup.i],focus,shared.get(groups[spendGroup.i]));
   return reportTrendSection(preferred.includes('/')?'各组共同完整日':'工作区日报',selector,'<span>● 对照组　<span class="test-color">● 实验组</span></span>',chart);
@@ -325,13 +325,13 @@ function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=f
   const evidence=experimentEvidence(stage);
   const shownEvidence=focusReadings.flatMap(r=>evidenceForReading(evidence,r));
   const takeaway='<div class="experiment-takeaway" data-run="'+stage.number+'">'+(focusReadings.length?focusReadings.map(r=>{
-    const delta='change' in r?groupNumber(r.change,'%',true):relativeChange(r);
-    const quality=[['点击率','CTR'],['CVR','CVR'],['CPA','CPA']].filter(([label])=>label!==focusLabel)
-      .map(([label,short])=>'<span>'+short+' <b>'+esc(deskAux(r,label))+'</b></span>').join('');
+    const delta='change' in r?groupNumber(r.change,'%',true,r.metric):relativeChange(r);
+    const quality=['CTR','CVR','CPA'].filter(label=>label!==focusLabel)
+      .map(label=>'<span>'+label+' <b>'+esc(deskAux(r,label))+'</b></span>').join('');
     const range=r.start&&r.date&&r.start!==r.date?r.start+' 至 '+r.date:r.date;
     const period=[r.placement,range,r.kind].filter(Boolean).join(' · ');
     return reportTakeawayCard([r.group,focusLabel,r.comparison||'相对变化'].filter(Boolean).join(' · '),delta,period,quality,
-      [r.basis,'对照 '+groupNumber(Number(r.control),r.unit),'实验 '+groupNumber(Number(r.treatment),r.unit)].filter(Boolean).join(' · '),evidenceMarkup(evidenceForReading(evidence,r)));
+      [r.basis,'对照 '+groupNumber(Number(r.control),r.unit,false,r.metric),'实验 '+groupNumber(Number(r.treatment),r.unit,false,r.metric)].filter(Boolean).join(' · '),evidenceMarkup(evidenceForReading(evidence,r)));
   }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
   const groups=readOnly?(reportGroups.length?'<section class="group-review"><h3>实验分组报告</h3>'+reportGroups.map(g=>
     '<details><summary>'+esc(g.name)+'</summary>'+groupTable(stage,g)+'</details>').join('')+'</section>':''):groupReportPanel(active,stage,reportGroups);
@@ -381,7 +381,7 @@ function experimentDetail(active) {
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
     (included.length?observationTable(included):'<p class="exp-empty">暂无完整日观测。</p>')+
     (excluded.length?'<details><summary>仅留档的观测（'+excluded.length+'）</summary>'+observationTable(excluded)+'</details>':'')+
-    (old.length?'<details><summary>其他实验编号或指标的历史观测（'+old.length+'）</summary>'+old.map(s=>'<p>'+esc([s.date,s.placement||'未标注版位',s.experimentId,s.metric,s.unit,'对照 '+s.control,'实验 '+s.treatment].join(' · '))+'</p>').join('')+'</details>':'')+
+    (old.length?'<details><summary>其他实验编号或指标的历史观测（'+old.length+'）</summary>'+old.map(s=>'<p>'+esc([s.date,s.placement||'未标注版位',s.experimentId,experimentMetricLabel(s.metric),s.unit,'对照 '+s.control,'实验 '+s.treatment].join(' · '))+'</p>').join('')+'</details>':'')+
     (row.dailyRevisions?.length?'<details><summary>日报修订前的原始值（'+row.dailyRevisions.length+'）</summary>'+row.dailyRevisions.map(s=>'<p>'+esc([s.date,s.placement||'未标注版位',s.metric,'对照 '+s.control,'实验 '+s.treatment,s.unit,s.source,'修订于 '+s.supersededAt].join(' · '))+'</p>').join('')+'</details>':'')+
     '</details><div class="exp-context"><span>护栏　'+datum(row.guardrail)+'</span><span>回收结论　'+datum(row.conclusion)+'</span></div></div></section>';
 }

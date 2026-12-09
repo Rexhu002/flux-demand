@@ -170,8 +170,8 @@ test('changing the company metric regenerates the preview and keeps the earlier 
   await page.evaluate('rows=exampleExperiments([],reportToday())');
   await page.dispatch('click','[data-report-mode]','week');
   const previous=await eventually(()=>page.history().find(r=>r.mode==='week'&&r.markdown.includes('主指标 消耗')));
-  await page.evaluate("companyProfile={...companyProfile,primary_metric:'ctr',metricLabel:'点击率'};renderWorkReports()");
-  const next=await eventually(()=>page.history().find(r=>r.mode==='week'&&r.markdown.includes('主指标 点击率')));
+  await page.evaluate("companyProfile={...companyProfile,primary_metric:'ctr',metricLabel:'CTR'};renderWorkReports()");
+  const next=await eventually(()=>page.history().find(r=>r.mode==='week'&&r.markdown.includes('主指标 CTR')));
   assert.notEqual(previous.id,next.id);
   assert.equal(page.history().find(r=>r.id===previous.id).markdown,previous.markdown);
 });

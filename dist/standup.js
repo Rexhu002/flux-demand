@@ -34,7 +34,7 @@ function standupGroup(stage, group, through) {
   const rows = days.length ? groupMetrics.map(([label,key,unit]) => {
     const metric = result.metrics[key];
     const suffix = unit || (['cost','cpa'].includes(key) ? ' 元' : '');
-    return {label,control:groupNumber(metric.control,suffix), treatment:groupNumber(metric.treatment,suffix), change:metric.change};
+    return {label,control:groupNumber(metric.control,suffix,false,key), treatment:groupNumber(metric.treatment,suffix,false,key), change:metric.change};
   }) : [];
   return {name, pair:'对照 SID '+group.controlSid+' / 实验 SID '+group.sid, share, range, rows,
     summary:name+'（'+share+'）'+(days.length ? '，'+days.length+' 个完整日，'+costSummary : '，'+range),
@@ -106,7 +106,7 @@ function standupText(draft, markdown = false) {
         if (markdown) lines.push('| 指标 | 对照组 | 实验组 | 变化 |','| --- | ---: | ---: | ---: |');
         else lines.push('指标　对照组 / 实验组　变化');
         for (const r of group.rows) {
-          const change = groupNumber(r.change,'%',true);
+          const change = groupNumber(r.change,'%',true,r.label);
           lines.push(markdown ? '| '+[r.label,r.control,r.treatment,change].map(cell).join(' | ')+' |' : r.label+'　'+r.control+' / '+r.treatment+'　'+change);
         }
       }
@@ -126,7 +126,7 @@ function standupChart(group) {
     const width = Math.round(47*Math.abs(r.change || 0)/max);
     const bar = '<span aria-hidden="true" style="display:inline-block;vertical-align:middle;position:relative;width:64px;height:10px;border-left:0;background:linear-gradient(to right,transparent 49%,#a0aaa6 49%,#a0aaa6 51%,transparent 51%)"><span style="display:block;position:absolute;top:2px;height:6px;'+(r.change < 0 ? 'right:50%;background:#76849a' : 'left:50%;background:#277268')+';width:'+width+'%"></span></span>';
     return '<tr><th scope="row" style="'+rule+'text-align:left">'+esc(r.label)+'</th>'+[r.control,r.treatment].map(v => '<td style="'+rule+'text-align:right">'+esc(v)+'</td>').join('')+
-      '<td style="'+rule+'text-align:right;white-space:nowrap">'+bar+' <span style="display:inline-block;min-width:49px">'+esc(groupNumber(r.change,'%',true))+'</span></td></tr>';
+      '<td style="'+rule+'text-align:right;white-space:nowrap">'+bar+' <span style="display:inline-block;min-width:49px">'+esc(groupNumber(r.change,'%',true,r.label))+'</span></td></tr>';
   }).join('');
   return '<table class="standup-chart" style="width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px"><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table>';
 }

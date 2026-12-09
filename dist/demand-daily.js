@@ -13,7 +13,7 @@ function dailyStage(row,stage,date){
     const place=group.placement||'未标注版位';
     if(!placements.has(place))placements.set(place,[]);
     const {metrics}=periodMetrics(group,days);
-    const summary='全部完整日 · 规模按等流量折算 · '+groupMetrics.map(([metric,key])=>metric+' '+groupNumber(metrics[key].change,'%',true)).join('，');
+    const summary='全部完整日 · 规模按等流量折算 · '+groupMetrics.map(([metric,key])=>metric+' '+groupNumber(metrics[key].change,'%',true,key)).join('，');
     const visible=reportGroupAt(group,date);
     placements.get(place).push({group:visible,days,summary,costChange:metrics.cost.change,range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
   }

@@ -41,7 +41,7 @@ class ExperimentAvailability extends HTMLElement{
 }
 customElements.define('experiment-availability',ExperimentAvailability);
 let lastReportSource, lastReportView;
-const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'点击率（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
+const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'CTR（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
 function externalSeries(days,arms,totals){
   const split=days.some(day=>day.groups)||totals?.some(t=>t.split),merged=days.some(day=>day.control)||totals?.some(t=>!t.split);
   const series=[];
@@ -66,10 +66,10 @@ function externalValue(day,series,metric){
   if(metric==='cpa')return values.deep?values.spend/values.deep:undefined;
   return values[metric];
 }
-const externalNumber=value=>Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:4}):'—';
+const externalNumber=(value,metric)=>metric==='ctr'?groupNumber(value,'',false,metric):Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:4}):'—';
 function externalTable(days,metric,series){
   return '<table><thead><tr><th>日期（北京时间）</th>'+series.map(item=>'<th scope="col">'+esc(item.label)+'</th>').join('')+'<th>产出状态</th></tr></thead><tbody>'+
-    days.slice().reverse().map(day=>'<tr><td>'+esc(day.date)+'</td>'+series.map(item=>'<td>'+externalNumber(externalValue(day,item,metric))+'</td>').join('')+'<td>'+({ready:'已产出',pending:'待产出',no_data:'已产出但无数据'})[day.status]+'</td></tr>').join('')+'</tbody></table>';
+    days.slice().reverse().map(day=>'<tr><td>'+esc(day.date)+'</td>'+series.map(item=>'<td>'+externalNumber(externalValue(day,item,metric),metric)+'</td>').join('')+'<td>'+({ready:'已产出',pending:'待产出',no_data:'已产出但无数据'})[day.status]+'</td></tr>').join('')+'</tbody></table>';
 }
 function externalComparisons(days,series,reference,totals){
   const pairs=[];
@@ -139,23 +139,23 @@ function externalTrend(days,metric,series){
       const x=58+i*550/Math.max(1,days.length-1),y=84-74*(value/max);
       const line=previous?'<line x1="'+previous.x+'" y1="'+previous.y+'" x2="'+x+'" y2="'+y+'" stroke="'+item.color+'" stroke-width="2"/>':'';
       previous={x,y};
-      return line+'<circle cx="'+x+'" cy="'+y+'" r="2.7" fill="'+item.color+'"><title>'+esc(d.date+' · '+item.label+' '+externalNumber(value))+'</title></circle>';
+      return line+'<circle cx="'+x+'" cy="'+y+'" r="2.7" fill="'+item.color+'"><title>'+esc(d.date+' · '+item.label+' '+externalNumber(value,metric))+'</title></circle>';
     }).join('');
   }).join('');
   const legend=series.map(item=>'<span><i style="color:'+item.color+'">●</i> '+esc(item.label)+'</span>').join('');
   const bands=chartInspectionBands(days.map((day,i)=>({x:58+i*550/Math.max(1,days.length-1),
-    text:[day.date+' · '+externalMetrics[metric],...series.map(item=>item.label+'　'+externalNumber(externalValue(day,item,metric)))].join('\n')
+    text:[day.date+' · '+externalMetrics[metric],...series.map(item=>item.label+'　'+externalNumber(externalValue(day,item,metric),metric))].join('\n')
   })),58,608,10,84);
   return '<div class="external-key">'+legend+'</div><svg class="trend-chart" viewBox="0 0 620 110" role="group" aria-label="'+externalMetrics[metric]+'分天趋势">'+
     '<path d="M58 10H608M58 47H608M58 84H608" stroke="#e1e5de" fill="none"/>'+
-    '<g font-size="10" fill="currentColor" text-anchor="end"><text x="52" y="14">'+groupNumber(max)+'</text><text x="52" y="86">0</text></g>'+plot+bands+
+    '<g font-size="10" fill="currentColor" text-anchor="end"><text x="52" y="14">'+externalNumber(max,metric)+'</text><text x="52" y="86">'+externalNumber(0,metric)+'</text></g>'+plot+bands+
     '<g font-size="10" fill="currentColor"><text x="58" y="105">'+days[0].date+'</text><text x="608" y="105" text-anchor="end">'+days.at(-1).date+'</text></g></svg>';
 }
 
 function externalDidReport(data,ctx,choice){
   const w=ctx.window,head=didPanelHeader(ctx,!ctx.editable,w,true);
   if(!w)return {html:head+didWindowHint(ctx,!ctx.editable)};
-  const key={消耗:'spend',曝光:'impressions',点击:'clicks',深转化:'deep',点击率:'ctr',CVR:'cvr',CPA:'cpa'}[ctx.primaryMetric];
+  const key={消耗:'spend',曝光:'impressions',点击:'clicks',深转化:'deep',CTR:'ctr',CVR:'cvr',CPA:'cpa'}[experimentMetricLabel(ctx.primaryMetric)];
   const unit={spend:['元'],impressions:['','次'],clicks:['','次'],deep:['','次','个'],ctr:['%','％'],cvr:['%','％'],cpa:['元','元/次']}[key];
   let note='';
   if(!unit?.includes(ctx.unit))note='外部源未提供与本段指标及单位匹配的观测。';
@@ -177,7 +177,7 @@ function externalDidReport(data,ctx,choice){
   const calendar={first:ctx.first,last:ctx.last,excluded:new Set([...ctx.excluded,w.intervention])};
   const label=[data.source,data.placement,pair?.label,({source_group_sum:'组总量',source_group_mean:'组均值'})[data.aggregation]].filter(Boolean).join(' · ');
   const estimate=estimateDidSamples(w,ctx.last,{calendar,samples,label});
-  return {html:head+selector+didResult({...w,unit:ctx.unit},estimate),estimate};
+  return {html:head+selector+didResult({...w,unit:ctx.unit,metric:ctx.primaryMetric},estimate),estimate};
 }
 
 class ExternalExperiment extends HTMLElement{
@@ -296,8 +296,8 @@ class ExternalExperiment extends HTMLElement{
     const coverage=merged?['control','treatment'].map(role=>(role==='control'?'对照组':'实验组')+'包含'+arms.filter(a=>a.role===role).map(a=>a.name).join('、')).join('；'):'';
     const latest=days.findLast(day=>day.status==='ready');
     const summary=latest?'<section class="external-summary"><h4>最近已产出日 · '+esc(latest.date)+' · '+externalMetrics[metric]+'</h4><dl>'+
-      series.filter(item=>latest.groups?item.split:!item.split).map(item=>'<div><dt>'+esc(item.label)+'</dt><dd>'+externalNumber(externalValue(latest,item,metric))+'</dd></div>').join('')+'</dl></section>':'';
-    const formula={ctr:'点击率 = 点击 / 曝光',cvr:'CVR = 深转化 / 点击',cpa:'CPA = 消耗 / 深转化'}[metric];
+      series.filter(item=>latest.groups?item.split:!item.split).map(item=>'<div><dt>'+esc(item.label)+'</dt><dd>'+externalNumber(externalValue(latest,item,metric),metric)+'</dd></div>').join('')+'</dl></section>':'';
+    const formula={ctr:'CTR = 点击 / 曝光',cvr:'CVR = 深转化 / 点击',cpa:'CPA = 消耗 / 深转化'}[metric];
     const metricNote=formula?'<p class="exp-note">'+formula+'，分母为零时显示 —。</p>':'';
     const table=days.length?externalTable(days,metric,series):'';
     const range=days.length?days[0].date+' 至 '+days.at(-1).date:'';

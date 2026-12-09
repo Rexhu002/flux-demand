@@ -1,7 +1,7 @@
 'use strict';
 
 function didSeriesMatches(a,b) {
-  return a.experimentId===b.experimentId && a.metric===b.metric && (a.unit||'')===(b.unit||'');
+  return a.experimentId===b.experimentId && experimentMetricLabel(a.metric)===experimentMetricLabel(b.metric) && (a.unit||'')===(b.unit||'');
 }
 function didSeries(row) {
   return {experimentId:row.experimentId||'',metric:row.primaryMetric||'',unit:row.unit||''};
@@ -12,7 +12,7 @@ function validDidWindow(w) {
     w.start<w.intervention && w.intervention<=w.end;
 }
 function didSources(row,w){
-  const metric=groupMetrics.find(([label])=>label===w.metric);
+  const metric=groupMetrics.find(([label])=>label===experimentMetricLabel(w.metric));
   const units={cost:['元'],imp:['','次'],click:['','次'],deep:['','次','个'],ctr:['%','％'],cvr:['%','％'],cpa:['元','元/次']};
   const list=[];
   const arms=knownArms(row);
@@ -93,9 +93,10 @@ function estimateDidSamples(w,through,{samples,calendar,label}){
   const effect=pre.count&&post.count?(post.treatment-pre.treatment)-(post.control-pre.control):null;
   return {pre,post,effect,label,through:through<w.end?through:w.end};
 }
-function didFormat(value,unit='',signed=false) {
+function didFormat(value,unit='',signed=false,metric) {
   if(value===null)return '—';
   const suffix=signed&&['%','％'].includes(unit)?'个百分点':unit;
+  if(experimentMetricLabel(metric)==='CTR')return groupNumber(value,suffix==='个百分点'?' 个百分点':suffix,signed,metric);
   return (signed&&value>0?'+':'')+Number(value.toPrecision(7)).toLocaleString('zh-CN',{maximumSignificantDigits:7})+(suffix?' '+suffix:'');
 }
 function didMissing(estimate) {
@@ -111,9 +112,9 @@ function didReportLine(row,w,through) {
   const d=didEstimate(row,w,through);
   const periods='干预前 '+w.start+' 至 '+revDay(w.intervention,-1)+'，干预后 '+didPostPeriod(w)+'；统计截至 '+d.through+'。';
   const coverage=' 前后期有效天数分别为 '+d.pre.count+'/'+d.pre.expected+'、'+d.post.count+'/'+d.post.expected+'。';
-  const means=p=>'对照 '+didFormat(p.control,w.unit)+'、实验 '+didFormat(p.treatment,w.unit);
-  const outcome=d.effect==null?didMissing(d):'DID 估计值 '+didFormat(d.effect,w.unit,true)+'。干预前均值：'+means(d.pre)+'；干预后均值：'+means(d.post)+'。';
-  return 'AD-'+row.id+' '+w.experimentId+'｜'+w.metric+'：'+outcome+' '+periods+coverage+' 数据来源：'+d.label+'。'+didIncludedDates(d);
+  const means=p=>'对照 '+didFormat(p.control,w.unit,false,w.metric)+'、实验 '+didFormat(p.treatment,w.unit,false,w.metric);
+  const outcome=d.effect==null?didMissing(d):'DID 估计值 '+didFormat(d.effect,w.unit,true,w.metric)+'。干预前均值：'+means(d.pre)+'；干预后均值：'+means(d.post)+'。';
+  return 'AD-'+row.id+' '+w.experimentId+'｜'+experimentMetricLabel(w.metric)+'：'+outcome+' '+periods+coverage+' 数据来源：'+d.label+'。'+didIncludedDates(d);
 }
 function didIncludedDates(d){
   const dates=phase=>phase.dates?.join('、')||'无';
@@ -126,7 +127,7 @@ function didPanel(row,readOnly=false) {
   return head+didResult(w,didEstimate(row,w,row.closed||reportToday()));
 }
 function didPanelHeader(row,readOnly,w,external=false){
-  const metric=row.primaryMetric||'';
+  const metric=experimentMetricLabel(row.primaryMetric)||'';
   const canConfigure=!readOnly&&row.experimentId&&metric;
   return '<div class="exp-caption"><h3>双重差分（DID）'+(metric?' · '+esc(metric):'')+'</h3>'+(canConfigure?'<button class="outline" '+(external?'data-did-external ':'')+'data-did-setup="'+row.id+'">'+(w?'调整窗口':'设置分析窗口')+'</button>':'')+'</div>';
 }
@@ -136,11 +137,11 @@ function didWindowHint(row,readOnly){
 function didResult(w,d){
   const line=(label,field)=>{
     const delta=d.effect===null?null:d.post[field]-d.pre[field];
-    return '<tr><td>'+label+'</td><td>'+esc(didFormat(d.pre[field],w.unit))+'</td><td>'+esc(didFormat(d.post[field],w.unit))+'</td><td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(didFormat(delta,w.unit,true))+'</td></tr>';
+    return '<tr><td>'+label+'</td><td>'+esc(didFormat(d.pre[field],w.unit,false,w.metric))+'</td><td>'+esc(didFormat(d.post[field],w.unit,false,w.metric))+'</td><td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(didFormat(delta,w.unit,true,w.metric))+'</td></tr>';
   };
   return '<p class="exp-context">基线期 '+w.start+' 至 '+revDay(w.intervention,-1)+' · 干预后 '+didPostPeriod(w)+'</p>'+
     '<div class="analysis-table"><table><thead><tr><th>分组</th><th>干预前均值</th><th>干预后均值</th><th>变化量</th></tr></thead><tbody>'+line('实验组','treatment')+line('对照组','control')+'</tbody></table></div>'+
-    '<p class="did-result"><b>'+esc(d.effect===null?didMissing(d):'DID 估计值　'+didFormat(d.effect,w.unit,true))+'</b></p>'+
+    '<p class="did-result"><b>'+esc(d.effect===null?didMissing(d):'DID 估计值　'+didFormat(d.effect,w.unit,true,w.metric))+'</b></p>'+
     '<details><summary>数据来源与纳入日期</summary><p>'+esc(d.label)+' · '+esc(didIncludedDates(d))+'</p></details>'+
     '<p class="exp-note">截至 '+d.through+'，干预前覆盖 '+d.pre.count+'/'+d.pre.expected+' 天，干预后覆盖 '+d.post.count+'/'+d.post.expected+' 天。按有配对观测的日期等权计算。因果解读依赖干预前两组趋势平行。</p>';
 }
@@ -152,7 +153,7 @@ function didSetup(row,external=false) {
   const choice=w?.observationSource||(unique?options[0].key:'daily');
   const source='<label class="field">观测来源<select name="observationSource">'+[...options,{key:'daily',label:'整段实验日报'}].map(o=>
     '<option value="'+esc(o.key)+'" '+(choice===o.key?'selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select></label>';
-  openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-external="'+(external?1:0)+'" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc(s.experimentId)+' · '+esc(s.metric)+'</p>'+
+  openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-external="'+(external?1:0)+'" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc(s.experimentId)+' · '+esc(experimentMetricLabel(s.metric))+'</p>'+
     '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天仅保留原始记录，干预后从次日计算。</p>'+
     (external?'<p class="exp-note">这三个日期同时用于工作区与外部取数。外部报告仅使用本段已登记版位的配对数据。</p>':source+placementPicker('didPlacements',w?w.placements||[]:trackPlacements(row),row))+field('基线期开始','start',w?.start)+field('干预日期','intervention',w?.intervention)+field('干预期结束','end',w?.end)+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存窗口</button></div></form>');

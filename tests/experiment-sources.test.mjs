@@ -322,9 +322,9 @@ test('external report uses an independent navigation key and one snapshot for su
   el.draw();assert.match(el.innerHTML,/最近已产出日 · 2026-12-01/);assert.match(el.innerHTML,/待产出/);
   el.data.days[1]={date:'2026-12-02',status:'ready',control:{...values,clicks:23},treatment:{...values,clicks:0}};
   el.draw();
-  assert.match(el.innerHTML,/最近已产出日 · 2026-12-02.*?<dd>23<\/dd>.*?<dd>0<\/dd>/);
-  assert.match(el.innerHTML,/<title>2026-12-02 · 对照组 23<\/title>/);
-  assert.match(el.innerHTML,/<td>2026-12-02<\/td><td>23<\/td><td>0<\/td>/);
+  assert.match(el.innerHTML,/最近已产出日 · 2026-12-02.*?<dd>23\.00<\/dd>.*?<dd>0\.00<\/dd>/);
+  assert.match(el.innerHTML,/<title>2026-12-02 · 对照组 23\.00<\/title>/);
+  assert.match(el.innerHTML,/<td>2026-12-02<\/td><td>23\.00<\/td><td>0\.00<\/td>/);
   assert.doesNotMatch(el.innerHTML,/待产出/);
   assert.match(el.innerHTML,/核心指标 · 本段全部完整日/);
   assert.match(el.innerHTML,/逐日趋势 · 本段全部完整日/);
@@ -340,7 +340,7 @@ test('external report uses an independent navigation key and one snapshot for su
   assert.match(el.innerHTML,/核心指标 · 本页完整日/);
   assert.match(el.innerHTML,/策略 B 相对 基线/);
   assert.match(el.innerHTML,/实验组（合并） 相对 对照组（合并）/);
-  assert.match(el.innerHTML,/<th scope="row">点击率<\/th><td>5%<\/td>/);
+  assert.match(el.innerHTML,/<th scope="row">CTR<\/th><td>5\.00%<\/td>/);
   assert.match(el.innerHTML,/<th scope="row">CPA<\/th><td>30<\/td><td>—<\/td>/);
   assert.match(el.innerHTML,/<th scope="row">消耗<\/th><td>30<\/td><td>0<\/td><td class="exp-delta-down">-100%<\/td>/);
   el.reference='c2';el.draw();

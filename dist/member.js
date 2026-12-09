@@ -98,7 +98,7 @@ function memberStageReport(stage,row){
   const linked=sidSpendReadings(stage);
   return workspaceOrdinaryReport(row,stage,stage,linked,linked?.groups||groups,true)+
     (daily.length?'<details><summary>每日消耗明细</summary>'+monitorTable(['统计日','实验组','版位','对照组消耗','实验组消耗'],daily.sort((a,b)=>b[0].localeCompare(a[0])))+'</details>':'')+
-    (samples.length?'<details><summary>指标日报 · '+esc(stage.primaryMetric||'')+'</summary>'+monitorTable(['统计日','对照组','实验组'],samples.map(s=>[s.date,groupNumber(s.control,s.unit),groupNumber(s.treatment,s.unit)]))+'</details>':'')+
+    (samples.length?'<details><summary>指标日报 · '+esc(experimentMetricLabel(stage.primaryMetric)||'')+'</summary>'+monitorTable(['统计日','对照组','实验组'],samples.map(s=>[s.date,groupNumber(s.control,s.unit,false,stage.primaryMetric),groupNumber(s.treatment,s.unit,false,stage.primaryMetric)]))+'</details>':'')+
     manualRecords(stage).map(w=>'<details><summary>手动观测 · '+esc(w.name)+'</summary>'+manualResults(stage,w)+'</details>').join('');
 }
 async function loadMemberMetrics(panel,state){

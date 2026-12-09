@@ -8,7 +8,7 @@ test('external DID isolates split and merged comparisons and excludes interventi
   const context={document:{addEventListener(){}},window:{},HTMLElement:class{},
     customElements:{define:(k,v)=>elements.set(k,v)},esc:String,
     revDay:(date,offset)=>new Date(Date.parse(date)+offset*86400000).toISOString().slice(0,10)};
-  for(const file of ['did','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),context);
+  for(const file of ['did','group-report','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),context);
   const Report=elements.get('external-experiment'),el=new Report();
   el.querySelector=()=>null;el.contains=()=>false;
   const date=n=>'2026-11-'+n;
@@ -22,7 +22,7 @@ test('external DID isolates split and merged comparisons and excludes interventi
       {date:date(24),status:'ready',groups:groups(12,22)},{date:date(25),status:'ready',groups:{a:{...value(0),impressions:0},b:value(20)}},
       {date:date(26),status:'ready',control:value(5),treatment:value(7)}]};
   el.draw();
-  assert.match(el.innerHTML,/DID 估计值　\+5 个百分点/);
+  assert.match(el.innerHTML,/DID 估计值　\+5\.00 个百分点/);
   assert.match(el.innerHTML,/干预前纳入 2026-11-21；干预后纳入 2026-11-24。/);
   assert.doesNotMatch(el.innerHTML,/data-did-setup/);
   el.didPair=JSON.stringify([false,'control','treatment']);el.draw();
