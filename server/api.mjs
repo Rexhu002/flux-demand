@@ -237,6 +237,8 @@ function identity(collection,row){
           for(const key of keys)if(typeof key==='string'&&key.startsWith(dataset+'_'+prefix)&&/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key.slice(dataset.length+1+prefix.length)))list.push(key);
         }
       }
+      if(row.fieldLabels!==undefined&&(!row.fieldLabels||typeof row.fieldLabels!=='object'||Array.isArray(row.fieldLabels)||
+        Object.entries(row.fieldLabels).some(([key,label])=>!dims.includes(key)&&!metrics.includes(key)||typeof label!=='string'||label.length>180)))invalid('看板字段显示名无效');
       const filterValue=v=>typeof v==='string'?v.length<=2000:Array.isArray(v)&&v.length<=200&&v.every(i=>typeof i==='string'&&i.length<=2000);
       if(q?.criteria!==undefined&&(!q.criteria||typeof q.criteria!=='object'||Array.isArray(q.criteria)||
         Object.entries(q.criteria).some(([k,v])=>!dims.slice(1).includes(k)||!filterValue(v))))invalid('看板数据集筛选无效');
@@ -255,6 +257,12 @@ function identity(collection,row){
     return row.id;
   }
   if(collection==='demands'){
+    if(row.ganttExperimentPlan!==undefined){
+      const p=row.ganttExperimentPlan;
+      const day=v=>v===''||typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+      if(!p||!Number.isSafeInteger(p.segment)||p.segment<1||!day(p.start)||!day(p.end)||p.start&&p.end&&p.start>p.end)
+        invalid('实验计划排期无效');
+    }
     for(const key of ['productDesignStart','productDesignEnd','technicalDesignStart','technicalDesignEnd','scheduleQueueDate','demandEnd','pauseDate']){
       const date=row[key];
       if(date!=null&&date!==''&&(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date))invalid('需求排期日期无效');

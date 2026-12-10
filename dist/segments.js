@@ -1,6 +1,6 @@
 'use strict';
 
-const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expStartMode','expEnd','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions','placements','trackingPlacements','mergeTrackingPlacements','manualWindow','manualObservations','sidDaily'];
+const segmentFields=['experimentId','primaryMetric','unit','launchDate','expStart','expStartMode','expEnd','ganttExperimentPlan','control','treatment','guardrail','source','collected','conclusion','conclusionChangeReason','conclusionChangeAt','sidChangeReason','dailyMeasurements','dailyRevisions','didWindows','metricGroups','experimentArms','partitionDelays','experimentDecisions','placements','trackingPlacements','mergeTrackingPlacements','manualWindow','manualObservations','sidDaily'];
 let viewingSegment=null;
 function runNumber(row){return (row.segmentHistory||[]).length+1}
 function segmentLabel(s){

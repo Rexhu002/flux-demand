@@ -112,9 +112,10 @@ function previewTimeline(g) {
   const grid = g.grid.getBoundingClientRect();
   const offset = g.x - g.startX + g.scroll.scrollLeft - g.initialScroll;
   const days = Math.round(offset / (grid.width / g.days));
-  g.patch = shiftTimeline(g.row, g.track, g.edge, days);
-  const updated = {...g.row, ...g.patch};
-  g.error = timelineIssue(g.row,g.patch);
+  const schedule=ganttScheduleRow(g.row);
+  g.patch = shiftTimeline(schedule, g.track, g.edge, days);
+  const updated = {...schedule, ...g.patch};
+  g.error = ganttPatchIssue(g.row,g.patch,g.track);
   g.inside = g.x >= grid.left+g.scroll.scrollLeft && g.x <= bounds.right && g.y >= bounds.top && g.y <= bounds.bottom;
   const [firstKey, lastKey] = timelineFields[g.track];
   const start = updated[firstKey] || updated[lastKey];
@@ -128,6 +129,11 @@ function previewTimeline(g) {
 }
 
 const nodeLabels=Object.fromEntries(Object.entries(ganttStages).map(([kind,stage])=>[kind,stage.label]));
+function ganttPatchIssue(row,patch,kind){
+  if(kind!=='exp')return timelineIssue(row,patch);
+  const dates={...ganttScheduleRow(row),...patch};
+  return dates.expStart&&dates.expEnd&&dates.expEnd<dates.expStart?'计划结束日期不能早于开始日期':'';
+}
 function timelineIssue(row,patch){
   return validateWorkflow({...row,...patch},row.sidStart,patch);
 }
@@ -195,7 +201,7 @@ function previewBacklog(g) {
   g.lane.style.setProperty('--drop-index', index);
   const kind=g.create||'dev';
   g.patch=newNodePatch(kind,g.date);
-  g.error=timelineIssue(g.row,g.patch);
+  g.error=ganttPatchIssue(g.row,g.patch,kind);
   return g.error||(g.legend?g.row.title+' · ':'')+nodeLabels[kind]+' · '+g.date+' · '+chinaCalendarDay(g.date).label;
 }
 
@@ -302,18 +308,13 @@ async function finishDrag(commit) {
   } else {
     if (!g.inside || g.error) { if (g.error) toast(g.error); return; }
     patch=g.patch;
-    const changed=Object.keys(patch).filter(k=>row[k]!==patch[k]);
+    const schedule=ganttScheduleRow(row);
+    const changed=Object.keys(patch).filter(k=>schedule[k]!==patch[k]);
     if (!changed.length) return;
-    log=changed.map(k=>(fieldLabels[k]||nodeLabels[g.track])+'由 '+row[k]+' 调整为 '+patch[k]).join('，');
+    log=changed.map(k=>(fieldLabels[k]||nodeLabels[g.track])+'由 '+schedule[k]+' 调整为 '+patch[k]).join('，');
     message='日期已保存';
   }
-  if(patch.expStart){
-    if(!await reviewTimelineStart(row,patch))return;
-    const issue=timelineIssue(row,patch);
-    if(issue){toast(issue);return;}
-    if(latest!==rows){toast('需求已更新，请重新拖动');return;}
-    log=nodeLabels.exp+'排期：'+pairDates(patch.expStart,patch.expEnd??row.expEnd);
-  }
+  if(!g.board&&(g.track==='exp'||g.create==='exp'))patch=ganttExperimentPatch(row,patch);
   const now=new Date().toISOString();
   const next=latest.map(r=>{
     let result=r.id===row.id ? {...r,...patch,updated:now,logs:[...r.logs,{at:now,text:log}]} : r;
@@ -357,8 +358,9 @@ function showGanttPeriod(id,kind){
   const body=dialog.querySelector('.request-detail');
   if(!body||!row||!Object.hasOwn(ganttStages,kind)||!hasGanttStage(row,kind))return;
   const {fields:[start,end],label}=ganttStages[kind];
+  const schedule=ganttScheduleRow(row);
   body.insertAdjacentHTML('afterbegin','<section class="gantt-selected"><div><small>选中的排期</small><h3>'+esc(label)+'</h3><span>'+
-    esc(end?pairDates(row[start],row[end]):row[start])+'</span></div></section>');
+    esc(end?pairDates(schedule[start],schedule[end]):schedule[start])+'</span></div></section>');
 }
 
 document.addEventListener('click',async event=>{
@@ -369,13 +371,20 @@ document.addEventListener('click',async event=>{
   if(!ganttEditAllowed(row)||!Object.hasOwn(ganttStages,kind)||!hasGanttStage(row,kind))return;
   if(button.dataset.periodKey!==ganttPeriodKey(row,kind)){toast('排期已更新，请核对最新日期。');return;}
   const {fields,label}=ganttStages[kind];
-  const dates=Object.fromEntries(fields.map(field=>[field,row[field]||'']));
+  if(kind==='exp'&&(row.expStart||row.expEnd)){
+    const action=await chooseGanttExperimentAction(row);
+    if(action==='edit'){editActualExperimentWindow(row);return;}
+    if(action!=='clear'||rows.find(r=>r.id===id)!==row)return;
+  }
+  const schedule=ganttScheduleRow(row);
+  const dates=Object.fromEntries(fields.map(field=>[field,schedule[field]||'']));
   const [start,end]=fields;
-  const period=end?pairDates(row[start],row[end]):row[start];
+  const period=end?pairDates(schedule[start],schedule[end]):schedule[start];
   const changedAt=new Date().toISOString();
   const remaining=Object.keys(ganttStages).some(other=>other!==kind&&hasGanttStage(row,other));
   const scrollLeft=button.closest('.gscroll').scrollLeft;
-  const cleared={...row,...Object.fromEntries(fields.map(field=>[field,''])),updated:changedAt,
+  const empty=Object.fromEntries(fields.map(field=>[field,'']));
+  const cleared={...row,...(kind==='exp'?ganttExperimentPatch(row,empty):empty),updated:changedAt,
     logs:[...(row.logs||[]),{at:changedAt,text:'删除甘特图排期：'+label+'（'+period+'）'}]};
   button.disabled=true;
   if(!await save(rows.map(item=>item.id===id?cleared:item))){button.disabled=false;return;}
@@ -393,7 +402,7 @@ document.addEventListener('click',async event=>{
       toast('需求已更新，请核对最新排期。');return;
     }
     const now=new Date().toISOString();
-    const restored={...latest,...dates,updated:now,logs:[...(latest.logs||[]),{at:now,text:'撤销删除甘特图排期：'+label+'（'+period+'）'}]};
+    const restored={...latest,...(kind==='exp'?{ganttExperimentPlan:row.ganttExperimentPlan}:dates),updated:now,logs:[...(latest.logs||[]),{at:now,text:'撤销删除甘特图排期：'+label+'（'+period+'）'}]};
     if(!await save(rows.map(item=>item.id===id?restored:item)))return;
     if(company!==companyId)return;
     if(view.nav==='需求空间'&&view.layout==='gantt')redraw();else render();
@@ -415,7 +424,7 @@ document.addEventListener('click',event=>{
   const picker=legend?'<label class="field">需求<select name="target" required><option value="">选择需求</option>'+
     candidates.map(r=>'<option value="'+r.id+'">AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>':'';
   const inputs=kind==='rank'?rankField(row):picker+timelineFields[kind].map((key,i)=>{
-    const label=fieldLabels[key]||(timelineFields[kind].length===1?'节点日期':i?'结束日期':'开始日期');
+    const label=(kind==='exp'?(i?'计划结束日期':'计划开始日期'):fieldLabels[key])||(timelineFields[kind].length===1?'节点日期':i?'结束日期':'开始日期');
     return '<label class="field">'+label+'<input required type="date" name="'+key+'"></label>';
   }).join('');
   const title=kind==='rank'?'调整需求顺序':'添加'+nodeLabels[kind];
@@ -443,14 +452,81 @@ document.addEventListener('submit',async event=>{
     return;
   }
   const patch=Object.fromEntries(timelineFields[kind].map(k=>[k,fd.get(k)]));
-  if(patch.expStart){
-    if(!await reviewTimelineStart(row,patch))return;
-    form.elements.expStart.value=patch.expStart;
-    if(rows.find(r=>r.id===row.id)!==current){error.textContent='需求已更新，请重新打开。';return;}
-  }
-  const issue=timelineIssue(row,patch);
+  const issue=ganttPatchIssue(row,patch,kind);
   if(issue){error.textContent=issue;return;}
   const now=new Date().toISOString();
-  const updated={...row,...patch,updated:now,logs:[...row.logs,{at:now,text:'添加'+nodeLabels[kind]+'：'+timelineFields[kind].map(k=>patch[k]).join(' 至 ')}]};
+  const updated={...row,...(kind==='exp'?ganttExperimentPatch(row,patch):patch),updated:now,logs:[...row.logs,{at:now,text:'添加'+nodeLabels[kind]+'：'+timelineFields[kind].map(k=>patch[k]).join(' 至 ')}]};
   if(await save(rows.map(r=>r.id===row.id?updated:r))){dialog.close();render();toast('日期已保存');}
 });
+
+function experimentWindowPrompt(title,html,buttons){
+  const modal=document.createElement('dialog');
+  modal.className='date-rule-dialog';modal.setAttribute('aria-label',title);
+  modal.innerHTML='<form method="dialog"><div class="dbody"><h2>'+esc(title)+'</h2>'+html+'</div><div class="actions">'+
+    '<button class="outline" value="cancel" autofocus>返回</button>'+buttons+'</div></form>';
+  document.body.append(modal);
+  return new Promise(resolve=>{
+    modal.addEventListener('close',()=>{const action=modal.returnValue;modal.remove();resolve(action||'cancel');},{once:true});
+    modal.showModal();
+  });
+}
+function chooseGanttExperimentAction(row){
+  return experimentWindowPrompt('移除实验排期', '<p>'+esc(row.title)+'</p><p>实际观察期：'+esc(pairDates(row.expStart,row.expEnd))+'。仅移除计划排期会继续按原观察期取数。</p>',
+    '<button class="outline" value="edit">调整实际观察期…</button><button class="primary" value="clear">仅移除计划排期</button>');
+}
+function ordinaryQueryWindow(row,yesterday){
+  const first=[row.expStart,row.sidStart&&shiftDate(row.sidStart,1),row.launchDate&&shiftDate(row.launchDate,1)].filter(Boolean).sort().at(-1);
+  const changed=Date.parse(row.updated)||Date.parse(row.created);
+  const fallback=Number.isFinite(changed)?new Date(changed+8*3600000).toISOString().slice(0,10):yesterday;
+  const closed=(row.archived||row.state==='已结束')&&(row.externalEnd||row.demandEnd||row.collected||row.expEnd||fallback);
+  const last=[row.expEnd,closed,yesterday].filter(Boolean).sort()[0];
+  return first&&first<=last?{first,last}:null;
+}
+function experimentWindowImpact(before,after,yesterday){
+  const prior=ordinaryQueryWindow(before,yesterday),next=ordinaryQueryWindow(after,yesterday);
+  const label=w=>w?w.first+' 至 '+w.last:'暂无完整日';
+  const extra=[];
+  if(next){
+    if(!prior||next.last<prior.first||next.first>prior.last)extra.push(label(next));
+    else{
+      if(next.first<prior.first)extra.push(label({first:next.first,last:shiftDate(prior.first,-1)}));
+      if(next.last>prior.last)extra.push(label({first:shiftDate(prior.last,1),last:next.last}));
+    }
+  }
+  return '原普通分析范围：'+label(prior)+'。调整后：'+label(next)+'。'+(extra.length?'新增可补查日期：'+extra.join('、')+'。':'当前没有新增可补查日期。')+
+    (!after.expEnd&&!after.archived&&after.state!=='已结束'?'未设结束日，后续随完整自然日向前更新。':'');
+}
+async function confirmObservationChange(before,after){
+  if(before.expStart===after.expStart&&before.expEnd===after.expEnd)return true;
+  if(!(before.experimentArms?.length>=2)||ganttSegment(before)!==ganttSegment(after)||before.visibility==='private')return true;
+  const text=experimentWindowImpact(before,after,revDay(reportToday(),-1));
+  return 'apply'===await experimentWindowPrompt('确认实际观察期', '<p>'+esc(before.title)+'</p><p>'+esc(text)+'</p><p>已启用的外部源会按新配置重新取数。</p>',
+    '<button class="primary" value="apply">确认调整观察期</button>');
+}
+function editActualExperimentWindow(row){
+  if(rows.find(r=>r.id===row.id)!==row)return;
+  openDialog(dhead('调整实际观察期',row.title)+'<form id="actual-experiment-window"><div class="dbody">'+
+    '<label class="field">实际观察开始<input type="date" name="expStart" value="'+esc(row.expStart||'')+'"></label>'+
+    '<label class="field">实际观察结束<input type="date" name="expEnd" value="'+esc(row.expEnd||'')+'"></label>'+
+    '<p data-impact></p><p>保存后，已启用的外部源将按新配置取数。</p><p role="alert"></p></div><div class="actions"><button type="button" data-close class="outline">取消</button><button class="primary">保存观察期</button></div></form>');
+  const form=dialog.querySelector('#actual-experiment-window');
+  const read=()=>({expStart:form.elements.expStart.value,expEnd:form.elements.expEnd.value});
+  form.oninput=()=>{form.querySelector('[data-impact]').textContent=experimentWindowImpact(row,{...row,...read()},revDay(reportToday(),-1));};form.oninput();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const button=form.querySelector('.primary');if(button.disabled)return;button.disabled=true;
+    try{
+      const unchanged=()=>rows.find(r=>r.id===row.id)===row;
+      if(!unchanged())throw Error('需求已更新，请重新打开。');
+      const dates=read(),reviewedStart=dates.expStart;
+      if(!await reviewTimelineStart(row,dates))return;
+      form.elements.expStart.value=dates.expStart;form.oninput();
+      if(!unchanged())throw Error('需求已更新，请重新打开。');
+      const issue=timelineIssue(row,dates);if(issue)throw Error(issue);
+      if((row.expStart||'')===dates.expStart&&(row.expEnd||'')===dates.expEnd){dialog.close();return;}
+      const now=new Date().toISOString();
+      const next={...row,...ganttExperimentPatch(row,{}),...dates,updated:now,logs:[...(row.logs||[]),{at:now,text:'调整实际观察期：'+pairDates(dates.expStart,dates.expEnd)}]};
+      if(await save(rows.map(r=>r.id===row.id?next:r),{reviewedWindow:reviewedStart===dates.expStart?next:null})){dialog.close();render();toast('实际观察期已更新');}
+    }catch(e){form.querySelector('[role=alert]').textContent=e.message;}finally{button.disabled=false;}
+  };
+}

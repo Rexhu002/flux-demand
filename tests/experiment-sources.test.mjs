@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import vm from 'node:vm';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {openDatabase} from '../server/sqlite.mjs';
@@ -703,4 +704,28 @@ test('archived and ended demands backfill only to the inclusive cutoff and leave
   const detailAfter=await h.json(detail);
   assert.equal(ended.configVersion,detailAfter.configVersion);
   assert.equal(detailAfter.days.at(-1).date,'2020-11-24');
+});
+
+test('plan removal preserves the external version and a saved citation retains every SID after a group change',async t=>{
+  const h=fixture(t),now=Date.parse('2020-11-26T02:00:00Z');
+  const row={...demand,expStart:'2020-11-20'};
+  await h.enable();await h.save(row);
+  await h.tick(simulated('2020-11-25'),now);
+  const before=await h.json(detail);
+  assert.deepEqual(before.days.map(d=>d.date),['2020-11-20','2020-11-21','2020-11-22']);
+  const elements=new Map();
+  const ctx=vm.createContext({HTMLElement:class{},customElements:{define:(name,element)=>elements.set(name,element)},document:{addEventListener(){}}});
+  for(const name of ['group-report','experiment-report'])vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
+  const cite=elements.get('external-experiment').citationLines;
+  const citation=cite({data:before,placement:'feed'},'ordinary');
+  assert.ok(citation.some(s=>s.includes('对照（SID c1、c2）')&&s.includes('实验（SID t1、t2）')));
+  const cleared={...row,ganttExperimentPlan:{segment:1,start:'',end:''}};
+  await h.save(cleared);await h.tick(()=>assert.fail('changed query from a plan edit'),now+60000);
+  const after=await h.json(detail);
+  assert.equal(after.configVersion,before.configVersion);assert.deepEqual(after.days,before.days);
+  await h.save({...cleared,expEnd:'2020-11-25',experimentArms:arms('new-sid')});
+  await h.tick(simulated('2020-11-25'),now+120000);
+  const updated=await h.json(detail);assert.notEqual(updated.configVersion,before.configVersion);assert.equal(updated.days.length,6);
+  assert.ok(cite({data:updated,placement:'feed'},'ordinary').some(s=>s.includes('new-sid')));
+  assert.ok(citation.every(s=>!s.includes('new-sid')));
 });

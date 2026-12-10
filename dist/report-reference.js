@@ -14,9 +14,22 @@ function referenceLink(row,ref){
   for(const place of ref.places)p.append('placement',place);
   return '#experiments/'+row.id+'/'+ref.segment+'?'+p;
 }
+// Persist portable fragments. Resolve them against the active deployment only at export.
+function reportShareLink(fragment){
+  const url=new URL(window.location.href);
+  url.search='';url.username='';url.password='';
+  if(typeof companyId!=='undefined'&&companyId!=='default')url.searchParams.set('company',companyId);
+  if(typeof demoMode!=='undefined'&&demoMode)url.searchParams.set('demo','hive');
+  url.hash=fragment;
+  return url.href;
+}
+function reportShareMarkdown(markdown){
+  return markdown.replace(/^(\[核对实验引用\]\()(#experiments\/\d+\/\d+\?[^\s()]+)(\))$/gm,
+    (_line,left,fragment,right)=>left+reportShareLink(fragment)+right);
+}
 function referenceText(ref){
   return [ref.date+' 引用','第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',ref.method==='did'?'DID':'普通分析',
-    ref.places.join('、'),ref.period&&('引用周期 '+ref.period.start+' 至 '+ref.period.through),...ref.lines,ref.action&&['跟进 '+ref.action,'负责人 '+(assignmentDisplay(ref.owner)||'未分配'),'复查 '+ref.review,referenceStatusNames[referenceState(ref)],ref.result&&('最近进展 '+activityDayFormat.format(new Date(ref.at))+' '+ref.result)].filter(Boolean).join(' · ')].filter(Boolean).join(' ｜ ');
+    ref.places.join('、'),ref.period&&('引用周期 '+ref.period.start+' 至 '+ref.period.through),...ref.lines.map(line=>line.replaceAll('（SID ）','（当时未记录 SID）')),ref.action&&['跟进 '+ref.action,'负责人 '+(assignmentDisplay(ref.owner)||'未分配'),'复查 '+ref.review,referenceStatusNames[referenceState(ref)],ref.result&&('最近进展 '+activityDayFormat.format(new Date(ref.at))+' '+ref.result)].filter(Boolean).join(' · ')].filter(Boolean).join(' ｜ ');
 }
 function referenceState(ref){
   return ref.state|| (ref.result?'done':'open');
@@ -73,6 +86,8 @@ function referenceSummary(row,stage,container,period=null){
       if(!w||!validDidWindow(w))throw Error('请先配置 DID 时间窗口');
       const select=container.querySelector('[data-did-result]:not([hidden])');
       windowSpec={...w};const key=select?.dataset.observation;observation=key||w.observationSource||'';
+      const arms=knownArms(scoped);
+      if(arms.length)lines.push(arms.map(a=>a.name+(a.sid?'（SID '+a.sid+'）':'（未记录 SID）')).join(' / '));
       lines.push(didReportLine({...scoped,id:row.id},key?{...w,observationSource:key}:w,reportToday()));
     }else{
       lines.push(...workspaceReferenceLines(scoped,period));

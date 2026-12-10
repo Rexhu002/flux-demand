@@ -501,16 +501,18 @@ async function reviewDemandTransition(before,row){
     };panel.showModal();
   });
 }
-async function save(next){
+async function save(next,{reviewedWindow}={}){
   try{
-    const drafts=[];
+    const originalRows=rows,originalCompany=companyId,drafts=[];
     for(const row of next){
       const before=rows.find(r=>r.id===row.id);
       if(!before||before===row)continue;
+      if(row!==reviewedWindow&&(before.expStart!==row.expStart||before.expEnd!==row.expEnd)&&!await confirmObservationChange(before,row))return false;
       const result=await reviewDemandTransition(before,row);
       if(result===false)return false;
       if(result?.refs)drafts.push(result);
     }
+    if(originalRows!==rows||originalCompany!==companyId)throw Error('工作区已更新，请核对最新需求后重试。');
     next=rankPool(next);
     const refreshed=await writeCollections({demands:next});
     if(demoMode)for(const {key,refs} of drafts)localStorage.setItem(key,JSON.stringify(refs));

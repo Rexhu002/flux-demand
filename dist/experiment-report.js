@@ -197,6 +197,7 @@ function externalCitationLines(el,method,period=null){
       const d=el.data;
       if(!d?.enabled||!d.configVersion&&!d.days?.length)throw Error('当前版位的外部结果尚未就绪');
       lines.push([el.placement||d.placement,d.source,d.aggregation==='source_group_mean'?'组均值':d.aggregation==='source_group_sum'?'组总量':'',d.dataThrough&&'产出至 '+d.dataThrough].filter(Boolean).join(' · '));
+      if(d.arms?.length)lines.push(d.arms.map(a=>a.name+(a.sids?.length?'（SID '+a.sids.join('、')+'）':'（未记录 SID）')).join(' / '));
       if(method==='did'){
         const w=el.did?.window;
         if(!w)throw Error('请先配置 DID 时间窗口');
@@ -208,7 +209,6 @@ function externalCitationLines(el,method,period=null){
       }else{
         const days=(d.days||[]).filter(day=>!period||day.date>=period.start&&day.date<=period.through);
         const totals=period?null:d.periodGroups,pairs=externalComparisons(days,externalSeries(days,d.arms||[],totals),el.reference,totals);
-        if(d.arms?.length)lines.push(d.arms.map(a=>a.name+'（SID '+(a.sids||[]).join('、')+'）').join(' / '));
         for(const p of pairs)lines.push(p.treatment.label+' 相对 '+p.control.label+' · '+p.first+' 至 '+p.last+'（'+p.count+' 个完整日） · 日均消耗 '+groupNumber(p.a.cost,' 元')+' / '+groupNumber(p.b.cost,' 元')+' · 原值变化 '+groupNumber(relativeLift(p.a.cost,p.b.cost),'%',true));
         const last=days.at(-1);
         if(last)lines.push(last.date+' · '+({pending:'待产出',no_data:'已产出但无成对数据',ready:'已产出'})[last.status]+(last.status==='ready'?' · '+externalSeries(days,d.arms||[]).filter(s=>s.split===!!last.groups).map(s=>s.label+' '+externalNumber(externalValue(last,s,'spend'),'spend')+' 元').join(' / '):''));

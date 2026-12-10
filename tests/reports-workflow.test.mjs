@@ -205,3 +205,18 @@ test('weekly writing survives refresh, copy, pin, omission, reload and the next 
   const later=reopened.evaluate('generateWorkDraft(workPeriod("week","2025-04-22","2025-04-23")).weeklyItems.find(r=>r.id===2).lines');
   assert.ok([...later].some(line=>line.startsWith('上次判断')&&line.includes(note.nextStep)));
 });
+
+test('archived experiment links export with company, segment and placement on the sharing deployment',()=>{
+  const c=vm.createContext({URL,URLSearchParams,companyId:'east',demoMode:false,document:{addEventListener(){}},
+    window:{location:{href:'https://workspace.test/internal/?company=east&login=temporary#reports'}}});
+  vm.runInContext(read('report-reference.js'),c);
+  const ref={id:'ref-1',source:'external',method:'did',segment:2,at:'2026-12-08T01:00:00Z',places:['信息流','详情页']};
+  const fragment=c.referenceLink({id:8},ref);
+  const archive='[核对实验引用]('+fragment+')',url='https://workspace.test/internal/?company=east'+fragment;
+  assert.equal(c.reportShareMarkdown(archive),'[核对实验引用]('+url+')');
+  assert.ok(fragment.startsWith('#experiments/8/2?'));assert.ok(fragment.includes('method=did'));
+  assert.equal(new URL(url).searchParams.has('login'),false);
+  assert.deepEqual(new URLSearchParams(fragment.split('?')[1]).getAll('placement'),ref.places);
+  c.window.location.href='https://demo.test/?demo=hive';c.demoMode=true;c.companyId='default';
+  assert.equal(c.reportShareMarkdown(archive),'[核对实验引用](https://demo.test/?demo=hive'+fragment+')');
+});

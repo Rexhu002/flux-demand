@@ -292,13 +292,25 @@ function ganttColors(kind){
   const [bg,ink]=stateColors[states.indexOf(ganttStages[kind].label)];
   return '--phase-bg:'+bg+';--phase-ink:'+ink+';';
 }
-function hasGanttStage(row,kind){return ganttStages[kind].fields.some(key=>row[key]);}
+function ganttSegment(row){return row.segmentHistory?row.segmentHistory.length+1:row.segment||1;}
+function ganttScheduleRow(row){
+  const plan=row.ganttExperimentPlan;
+  return plan&&plan.segment===ganttSegment(row)?{...row,expStart:plan.start,expEnd:plan.end}:row;
+}
+function ganttExperimentPatch(row,dates){
+  const current=ganttScheduleRow(row);
+  return {ganttExperimentPlan:{segment:ganttSegment(row),start:dates.expStart??current.expStart??'',end:dates.expEnd??current.expEnd??''}};
+}
+function hasGanttStage(row,kind){
+  const schedule=kind==='exp'?ganttScheduleRow(row):row;
+  return ganttStages[kind].fields.some(key=>schedule[key]);
+}
 function ganttEditAllowed(row){
   const access=typeof workspaceState==='undefined'?null:workspaceState?.access;
   return !!row&&!row.archived&&!access?.restricted&&!access?.assignedProgress&&!access?.publicReadOnly;
 }
 function ganttPeriodKey(row,kind){
-  const values=ganttStages[kind].fields.map(field=>row[field]||'');
+  const values=ganttStages[kind].fields.map(field=>ganttScheduleRow(row)[field]||'');
   if(kind==='exp')values.push(row.sidStart||'',(row.segmentHistory||[]).length);
   return JSON.stringify(values);
 }
@@ -330,7 +342,7 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const today=reportToday();
   const tracks = r => Object.entries(ganttStages).filter(([kind])=>hasGanttStage(r,kind)).map(([kind,stage])=>{
     const [start,end]=stage.fields;
-    return [r[start],r[end||start],kind,stage.label];
+    const schedule=ganttScheduleRow(r);return [schedule[start],schedule[end||start],kind,stage.label];
   });
   // A date edit also changes updated. Neither value should reposition the row.
   const rank = row => Number.isSafeInteger(row.rank) && row.rank > 0 ? row.rank : Infinity;
@@ -402,7 +414,7 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const legend=Object.entries(ganttStages).map(([kind,stage])=>'<button type="button" class="glegend-source" data-legend-node="'+kind+'" style="'+ganttColors(kind)+'" title="拖到需求行的日期，或点击选择需求">'+stage.label+'</button>').join('');
   const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="定位月份" value="'+monthKey+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
-  return heading+calendarKey+'<p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'左右滑动查看相邻月份。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。排期不会自动更改当前状态。拖色条中间平移，拖两端调整周期。点色条查看详情，悬停点 × 删除该段排期。</p>'+
+  return heading+calendarKey+'<p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'左右滑动查看相邻月份。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。实验排期只更新计划日期。拖色条中间平移，拖两端调整周期。点色条查看详情，悬停点 × 删除该段排期。</p>'+
     '<section class="gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+scheduled.map(row).join('')+dropLane+'</div></section>'+
     empty+backlog;
 }

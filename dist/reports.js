@@ -603,13 +603,13 @@ async function createReportSnapshot(period,mode,scope,markdown,demandIds=[]){
 }
 async function archiveReport(...args){return persistReportSnapshot(await createReportSnapshot(...args));
 }
-function snapshotBody(markdown){
+function snapshotBody(markdown,sharing=false){
   const out=[],lines=markdown.split('\n');
   for(let i=0;i<lines.length;i++){
     const line=lines[i];
     if(!line.trim())continue;
     const citation=/^\[核对实验引用\]\((#experiments\/\d+\/\d+\?[^\s()]+)\)$/.exec(line);
-    if(citation){out.push('<p><a href="'+esc(citation[1])+'">核对实验引用</a></p>');continue;}
+    if(citation){out.push('<p><a href="'+esc(sharing?reportShareLink(citation[1]):citation[1])+'">核对实验引用</a></p>');continue;}
     const head=/^(#{1,5}) (.*)$/.exec(line);
     if(head){const level=Math.min(6,head[1].length+1);out.push('<h'+level+'>'+esc(head[2])+'</h'+level+'>');continue;}
     if(line.startsWith('|')&&/^\|[ :|-]+\|$/.test(lines[i+1]||'')){
@@ -682,7 +682,7 @@ function renderReportHistory(){
   $('#work-reports').innerHTML=reportLibraryNav()+content;
 }
 function downloadReportText(markdown,filename){
-  const url=URL.createObjectURL(new Blob([markdown],{type:'text/markdown;charset=utf-8'}));
+  const url=URL.createObjectURL(new Blob([reportShareMarkdown(markdown)],{type:'text/markdown;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download=filename+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 async function markBriefVersion(record,used){
@@ -694,14 +694,15 @@ async function markBriefVersion(record,used){
   }
 }
 async function copyReportRich(markdown){
+  const portable=reportShareMarkdown(markdown);
   if(navigator.clipboard?.write&&typeof ClipboardItem!=='undefined'){
     try{
-      const html=snapshotBody(markdown);
-      await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([markdown],{type:'text/plain'})})]);
+      const html=snapshotBody(markdown,true);
+      await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([portable],{type:'text/plain'})})]);
       return true;
     }catch{}
   }
-  return copyReportText(markdown);
+  return copyReportText(portable);
 }
 async function copyReportText(markdown){
   try{await navigator.clipboard.writeText(markdown);return true;}

@@ -140,3 +140,16 @@ for(const [month,start,end] of [['2026-12','2026-12-30','2027-01-04'],['2024-02'
   }
 }
 console.log('PASS year boundary, leap day, single continuous bars and read-only backlog');
+
+{
+  const row={expStart:'2020-11-20',expEnd:'2020-11-22',segmentHistory:[]};
+  const ctx=vm.createContext({row,document:{addEventListener(){}}});
+  vm.runInContext(source,ctx);
+  const cleared={...row,...ctx.ganttExperimentPatch(row,{expStart:'',expEnd:''})};
+  assert.equal(ctx.hasGanttStage(cleared,'exp'),false);
+  assert.equal(cleared.expStart,'2020-11-20');assert.equal(cleared.expEnd,'2020-11-22');
+  assert.equal(ctx.hasGanttStage({...cleared,segmentHistory:[row]},'exp'),true);
+  assert.equal(ctx.hasGanttStage({...cleared,segmentHistory:undefined,segment:1},'exp'),false);
+  const shifted={...cleared,...ctx.ganttExperimentPatch(cleared,{expStart:'2020-12-02',expEnd:'2020-12-05'})};
+  assert.equal(ctx.ganttScheduleRow(shifted).expStart,'2020-12-02');assert.equal(shifted.expEnd,'2020-11-22');
+}

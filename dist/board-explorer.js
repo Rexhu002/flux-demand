@@ -529,6 +529,8 @@ async function persistBoardView(targetId,newName,renameOnly=false){
   if(all.some(v=>v.id!==targetId&&v.name===name))throw Error('该名称已被使用，请换一个名称。');
   const query=boardSnapshot(explorerDraft);delete query.selected;
   const record=renameOnly?{...target,name}:{id:targetId||crypto.randomUUID(),name,query,source:boardSourceKind(),savedAt:new Date().toISOString()};
+  if(!renameOnly&&boardDatasets[query.dataset]?.hive)
+    record.fieldLabels=Object.fromEntries([...query.dimensions,...query.metrics,...query.filters].map(k=>[k,boardFieldName(k)||k]));
   await writeCollections({boardViews:[...all.filter(v=>v.id!==record.id),record]});
   return record.id;
 }
@@ -552,6 +554,70 @@ document.addEventListener('click',e=>{
   const action=e.target.closest('[data-save-board]');
   if(action)openBoardSave(action.dataset.saveBoard==='update');
 });
+const hiveShelves={dimensions:'横轴',metrics:'指标',filters:'筛选'};
+function hiveMissingFields(query,spec){
+  return Object.entries(hiveShelves).flatMap(([shelf,label])=>{
+    const available=shelf==='metrics'?spec.measures:spec.dims.filter(k=>shelf!=='filters'||k!=='date');
+    return query[shelf].filter(k=>!available.includes(k)).map(key=>({shelf,label,key,available}));
+  });
+}
+function repairHiveQuery(original,missing,choices){
+  const query=boardSnapshot(original);
+  for(const [i,{shelf,key,available}] of missing.entries()){
+    const choice=choices[i];
+    if(!choice||choice.field!==null&&!available.includes(choice.field))throw Error('请逐项选择替换字段或移除。');
+    const field=choice.field;
+    query[shelf]=query[shelf].flatMap(k=>k!==key?[k]:field?[field]:[]);
+    if(shelf==='filters'){
+      delete query.criteria[key];
+      if(field)query.criteria[field]=choice.values;
+    }
+    if(shelf==='metrics'){
+      for(const option of ['metricAgg','metricCalc','seriesStyle']){
+        if(field&&Object.hasOwn(query[option],key))query[option][field]=query[option][key];
+        delete query[option][key];
+      }
+      if(query.rankMetric===key)query.rankMetric=field;
+    }
+  }
+  if(!query.metrics.length||!query.dimensions.length)throw Error('至少保留一个横轴和一个指标。');
+  for(const shelf of Object.keys(hiveShelves))if(new Set(query[shelf]).size!==query[shelf].length)throw Error('同一栏不能重复使用一个字段。');
+  if(!query.rankMetric)query.rankMetric=query.metrics[0];
+  return query;
+}
+function reviewHiveFields(saved,spec,missing){
+  const original=saved.query;
+  const fields=missing.map(({shelf,label,key,available},i)=>{
+    const fallback=key.replace(original.dataset+'_','');
+    const name=saved.fieldLabels?.[key]||spec.hive.retiredLabels?.[fallback]||boardFieldName(key)||('旧字段 '+fallback);
+    const raw=original.criteria?.[key],values=(Array.isArray(raw)?raw:[raw]).filter(v=>v!=null&&v!=='');
+    const options=available.filter(k=>!original[shelf].includes(k)).map(k=>'<option value="'+esc(k)+'">'+esc(boardFieldName(k)||k)+'</option>').join('');
+    return '<fieldset><legend>'+esc(label+' · '+name+'（已移除）')+'</legend>'+
+      '<label class="field">处理方式<select name="field'+i+'" required><option value="">请选择</option>'+options+'<option value="remove">'+(shelf==='filters'?'移除此筛选，放开该限制':'移除这项')+'</option></select></label>'+
+      (shelf==='filters'?'<label class="field">筛选值（每行一个）<textarea name="values'+i+'" rows="2">'+esc(values.join('\n'))+'</textarea></label>':'')+'</fieldset>';
+  }).join('');
+  openDialog(dhead('修复看板字段',saved.name)+'<form id="board-repair"><div class="dbody"><p>底表字段已变化。请核对下面各项，再运行查询。</p>'+fields+
+    '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary">按此配置查看</button></div></form>');
+  const form=dialog.querySelector('#board-repair');
+  form.onchange=()=>missing.forEach(({shelf},i)=>{if(shelf==='filters')form.elements['values'+i].disabled=form.elements['field'+i].value==='remove';});
+  form.onsubmit=e=>{
+    e.preventDefault();
+    try{
+      if(boardDatasets[original.dataset]!==spec||databaseRecords('boardViews').find(v=>v.id===saved.id)!==saved)throw Error('配置已更新，请重新打开看板。');
+      const choices=missing.map(({shelf,key},i)=>{
+        const value=form.elements['field'+i].value,field=value==='remove'?null:value;
+        const raw=original.criteria?.[key],old=(Array.isArray(raw)?raw:[raw]).filter(v=>v!=null&&v!=='');
+        const text=shelf==='filters'?form.elements['values'+i].value:'';
+        const values=text===old.join('\n')?old:text.split('\n').map(s=>s.trim()).filter(Boolean);
+        if(shelf==='filters'&&field&&old.length&&!values.length)throw Error('请填写替换后的筛选值，或明确选择移除此筛选。');
+        return {field,values};
+      });
+      const query=repairHiveQuery(original,missing,choices);
+      dialog.close();openSavedBoardQuery(saved,query);
+      toast('已按修复配置查看。可在编辑中更新原看板或另存。');
+    }catch(error){form.querySelector('[role=alert]').textContent=error.message;}
+  };
+}
 function activateSavedBoard(id){
   const saved=databaseRecords('boardViews').find(v=>v.id===id);
   if(!saved)return;
@@ -561,23 +627,19 @@ function activateSavedBoard(id){
   if(saved.query.dataset&&!Object.hasOwn(boardDatasets,saved.query.dataset)){
     toast(hiveCatalog?.loading?'正在读取数据集，请稍后重试':hiveCatalog?.error||'当前空间找不到这个数据集');return;
   }
-  let query=saved.query;
-  const spec=boardDatasets[query.dataset];
-  if(spec?.hive){
-    const dimensions=query.dimensions.filter(k=>spec.dims.includes(k)),metrics=query.metrics.filter(k=>spec.measures.includes(k)),filters=query.filters.filter(k=>spec.dims.includes(k));
-    if(dimensions.length!==query.dimensions.length||metrics.length!==query.metrics.length||filters.length!==query.filters.length){
-      if(!window.confirm('此看板使用的部分字段已被移除。使用可用字段打开并重新配置？'))return;
-      query={...query,dimensions:dimensions.length?dimensions:['date'],metrics:metrics.length?metrics:[spec.metric],filters,
-        criteria:Object.fromEntries(Object.entries(query.criteria||{}).filter(([k])=>filters.includes(k))),rankMetric:metrics.includes(query.rankMetric)?query.rankMetric:metrics[0]||spec.metric};
-    }
-  }
+  const query=saved.query,spec=boardDatasets[query.dataset];
+  const missing=spec?.hive?hiveMissingFields(query,spec):[];
+  if(missing.length){reviewHiveFields(saved,spec,missing);return;}
+  openSavedBoardQuery(saved,query);
+}
+function openSavedBoardQuery(saved,query){
   rememberBoardSession(query.dataset||'revenue');
   boardFromMockMonitor=saved.source==='monitorSample';
   openedBoardView=saved.id;
   boardPast.length=0;boardFuture.length=0;explorerUi.search='';explorerUi.message='';
   Object.assign(explorerDraft,boardSnapshot({...query,selected:null}));runBoardQuery();
   boardEditing=false;boardReadMode='chart';renderDataBoard();
-  document.getElementById('board-view-'+id)?.focus({preventScroll:true});
+  document.getElementById('board-view-'+saved.id)?.focus({preventScroll:true});
 }
 document.addEventListener('click',e=>{
   const shortcut=e.target.closest('[data-open-board]');

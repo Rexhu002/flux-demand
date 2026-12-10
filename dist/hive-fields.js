@@ -24,7 +24,14 @@ globalThis.HiveFields=(()=>{
         if(source[name].trim())target[name]=source[name].trim();
       }
     }
-    return {...def,keys,labels,units};
+    const retired=new Map();
+    for(const [id,label] of Object.entries((previous||input).retiredLabels||{})){
+      if(/^[dm](?:[0-9]|1[01]|f_[A-Za-z_][A-Za-z0-9_]{0,63})$/.test(id)&&typeof label==='string'&&label.length<=64)retired.set(id,label);
+    }
+    if(previous)for(const name of fields(previous))retired.set(key(previous,name),previous.labels?.[name]||name);
+    for(const id of Object.values(keys))retired.delete(id);
+    const retiredLabels=Object.fromEntries([...retired].slice(-128));
+    return {...def,keys,labels,units,...(retired.size?{retiredLabels}:{})};
   }
   function portable(input){
     if(!input||!idPattern.test(input.id)||typeof input.name!=='string'||!input.name.trim()||input.name.length>60||
