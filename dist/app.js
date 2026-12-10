@@ -259,7 +259,14 @@ function refreshDemandState(id){
       select.value=record.state;
       select.title=record.state;
       select.setAttribute('aria-label','编辑状态：'+record.state);
-      row.querySelector('.pool-exp-cell').innerHTML=poolExperimentCell(record);
+      const summary=poolExperimentSummary(record);
+      row.querySelector('.pool-exp-cell').innerHTML=poolExperimentCell(record,summary);
+      const titleLine=row.querySelector('.pool-title-line');
+      if(titleLine){
+        const existing=titleLine.parentElement.querySelector('.direction-slot');
+        const badge=hasLinkedExperiment(record)?experimentDirectionLabel(record,summary.readings):'';
+        if(existing)existing.outerHTML=badge;else if(badge)titleLine.insertAdjacentHTML('afterend',badge);
+      }
       row.querySelector('.date').textContent=displayDate(record.updated);
       $('#metrics').innerHTML=demandCards(group);
       return;

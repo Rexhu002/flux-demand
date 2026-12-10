@@ -23,7 +23,76 @@ function externalDayOverview(run,expanded=false){
   return '<small class="external-summary-values" title="'+esc([heading,...parts.map(p=>p.label)].join('\n'))+'"><b>'+esc(heading)+'</b>'+
     visible.map(p=>'<span>'+esc(p.label)+'</span>').join('')+(parts.length>visible.length?'<span>另有 '+(parts.length-visible.length)+' 个版位</span>':'')+'</small>';
 }
-function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==='undefined'?'':companyId){
+// Count treatment arms once across placements. Keep merged-only evidence separate.
+function experimentMetricSpec(){
+  const key=(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
+  const labels={cost:'消耗',imp:'曝光',click:'点击',ctr:'CTR',deep:'深转化',cvr:'CVR',cpa:'CPA'};
+  return {key,label:labels[key]||'消耗',lower:key==='cpa'};
+}
+function directionBadge(comparisons,total,source,metric){
+  const groups=new Map();
+  for(const {id,change} of comparisons){
+    if(!Number.isFinite(change))continue;
+    const sign=Math.sign(metric.lower?-change:change);
+    const flags=groups.get(id)||{up:false,down:false};
+    if(sign>0)flags.up=true;
+    if(sign<0)flags.down=true;
+    groups.set(id,flags);
+  }
+  const split=[...groups].filter(([id])=>id!==null).map(([,value])=>value);
+  const merged=!split.length&&groups.has(null);
+  const assessed=merged?[groups.get(null)]:split;
+  const n=assessed.length,up=assessed.filter(g=>g.up).length;
+  const state=up?'positive':assessed.some(g=>g.down)?'negative':n?'flat':'pending';
+  const name={positive:'正向',negative:'负向',flat:'持平',pending:'待判断'}[state];
+  const ratio=n?up+'/'+n+' 组（'+Number((100*up/n).toFixed(1))+'%）':'';
+  const text=name+(merged?' · 合并结果':n?' · '+(up?'':'正向 ')+ratio:'');
+  const info=[metric.label+(metric.lower?'下降':'上升')+'为正向',source,merged?'数据源只给出合并结果，无法统计单组比例':'正向组数 / 可判断组数。同一实验组只计一次，任一版位正向即计为正向',
+    !merged&&total>n?(total-n)+' 组暂无可比结果，未计入比例':'',!merged&&groups.has(null)?'合并结果未计入单组比例':''].filter(Boolean).join(' · ');
+  return '<span class="experiment-direction direction-'+state+'" title="'+esc(info)+'" aria-label="'+esc(metric.label+'方向：'+text+'。'+info)+'">'+esc(text)+'</span>';
+}
+function externalDirectionValue(v,key){
+  if(!v)return null;
+  if(key==='ctr')return v.impressions>0?v.clicks/v.impressions:null;
+  if(key==='cvr')return v.clicks>0?v.deep/v.clicks:null;
+  if(key==='cpa')return v.deep>0?v.spend/v.deep:null;
+  return v[{cost:'spend',imp:'impressions',click:'clicks',deep:'deep'}[key]];
+}
+function externalDirectionBadge(run){
+  const metric=experimentMetricSpec(),arms=run.arms.filter(a=>a.role==='treatment');
+  const control=run.arms.find(a=>a.role==='control'),comparisons=[];
+  for(const place of run.placements){
+    const day=place.latest;if(!day)continue;
+    const baseline=externalDirectionValue(day.groups?day.groups[control?.id]:day.control,metric.key);
+    if(!Number.isFinite(baseline))continue;
+    const pairs=day.groups?arms.map(a=>[a.id,day.groups[a.id]]):[[arms.length===1?arms[0].id:null,day.treatment]];
+    for(const [id,values] of pairs){
+      const value=externalDirectionValue(values,metric.key);
+      if(Number.isFinite(value))comparisons.push({id,change:value-baseline});
+    }
+  }
+  return comparisons.length?directionBadge(comparisons,arms.length,'外部取数 · 各版位最近完整日 · 对照 '+(control?.name||'对照组'),metric):'';
+}
+function workspaceDirectionBadge(row,readings){
+  const metric=experimentMetricSpec();
+  const canonical=s=>String(s||'').split(/[,，、]/).map(v=>v.trim()).filter(Boolean).sort().join(',');
+  const arms=new Set((row.experimentArms||[]).filter(a=>a.role==='treatment').map(a=>canonical(a.sid)).filter(Boolean));
+  if(!arms.size)for(const g of row.metricGroups||[])if(g.sid)arms.add(canonical(g.sid));
+  const values=readings.filter(r=>r.metric===metric.label).map(r=>{
+    const id=r.controlSid&&r.sid?canonical(r.sid):arms.size===1?[...arms][0]:null;
+    let change=r.change;
+    if(!Number.isFinite(change)&&(r.comparison!=='等流量变化'||r.control===0&&r.basis&&r.basis!=='缺少有效分流量')&&r.control!=null&&r.treatment!=null&&r.control!==''&&r.treatment!=='')
+      change=Number(r.treatment)-Number(r.control);
+    return {id,change};
+  });
+  return directionBadge(values,arms.size,'工作区当前段 · 完整日对照结果',metric);
+}
+function experimentDirectionLabel(row,readings=[],company){
+  const fallback=workspaceDirectionBadge(row,readings);
+  const external=externalAvailabilityLabel(row,false,company,true);
+  return '<span class="direction-slot">'+external+'<span class="direction-fallback">'+fallback+'</span></span>';
+}
+function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==='undefined'?'':companyId,directionOnly=false){
   if(!company||row.visibility==='private')return '';
   const segment=row.segment||runNumber(row);
   if(typeof demoMode!=='undefined'&&demoMode){
@@ -31,11 +100,16 @@ function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==
     const data=demoExternalSnapshot(row,stage);
     if(!data)return '';
     const places=Object.values(data.byPlacement||{single:data}).map(p=>({placement:p.placement,latest:p.days.findLast(d=>d.status==='ready'),status:p.days.at(-1)?.status||'pending'}));
+    const run={arms:data.arms,aggregation:data.aggregation,placements:places};
+    if(directionOnly){
+      const badge=externalDirectionBadge(run);
+      return badge?'<span data-external-direction>'+badge+'</span>':'';
+    }
     const last=places.map(p=>p.latest?.date||'').sort().at(-1)||'';
-    return '<span class="experiment-rollup" data-external-ready="'+esc(last)+'">'+externalDayOverview({arms:data.arms,aggregation:data.aggregation,placements:places},expanded)+'</span>';
+    return '<span class="experiment-rollup" data-external-ready="'+esc(last)+'">'+externalDayOverview(run,expanded)+'</span>';
   }
   if(typeof externalRequest!=='function')return '';
-  return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-segment="'+esc(segment)+'"'+(expanded?' data-expanded':'')+'></experiment-availability>';
+  return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-segment="'+esc(segment)+'"'+(expanded?' data-expanded':'')+(directionOnly?' data-direction-only':'')+'></experiment-availability>';
 }
 
 function updateExperimentCoverage(){
@@ -76,6 +150,12 @@ if(typeof customElements!=='undefined'){
       if(!node.isConnected||node.generation!==generation)continue;
       const run=data.get(id);
       const current=run&&String(run.segment)===node.dataset.segment?run:null;
+      if(node.hasAttribute('data-direction-only')){
+        const badge=current?externalDirectionBadge(current):'';
+        node.innerHTML=badge;node.hidden=!badge;
+        node.toggleAttribute('data-external-direction',!!badge);
+        continue;
+      }
       node.innerHTML=current?externalDayOverview(current,node.hasAttribute('data-expanded')):'';
       const latest=current?.placements.map(p=>p.latest?.date||'').sort().at(-1);
       if(latest)node.dataset.externalReady=latest;else delete node.dataset.externalReady;

@@ -66,10 +66,10 @@ function workspacePlacementStage(stage,scope){
     control:'',treatment:''};
 }
 
-function experimentMethodControls(method=experimentAnalysisMethod,member=false){
+function experimentMethodControls(method=experimentAnalysisMethod,member=false,actions=''){
   const attr=member?'data-member-method':'data-analysis-method';
   return '<header class="experiment-report-heading"><h3>实验报告</h3><div class="seg" role="group" aria-label="分析方法">'+Object.entries(experimentMethods).map(([key,label])=>
-    '<button type="button" '+attr+'="'+key+'" aria-pressed="'+(key===method)+'" class="'+(key===method?'active':'')+'">'+label+'</button>').join('')+'</div></header>';
+    '<button type="button" '+attr+'="'+key+'" aria-pressed="'+(key===method)+'" class="'+(key===method?'active':'')+'">'+label+'</button>').join('')+'</div>'+actions+'</header>';
 }
 function workspaceDownload(row,stage,groups){
   const did=experimentAnalysisMethod==='did';
@@ -440,7 +440,7 @@ function experimentDetail(active) {
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     '<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
-    experimentMethodControls()+reportPlacementFilter(scope)+(typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
+    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportPlacementFilter(scope)+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
@@ -465,7 +465,7 @@ function experimentEntry(row,selected,reportedYesterday=false){
   const code='AD-'+row.id+(row.experimentId?' · '+row.experimentId:'')+(row.sid?' · SID '+row.sid:'');
   const measure=poolExperimentSummary(row);
   return '<button type="button" class="exp-entry exp-summary-host" data-workspace-yesterday="'+reportedYesterday+'" data-exp-select="'+row.id+'" aria-controls="exp-content"'+
-    (selected?' aria-current="true"':'')+'><b>'+esc(row.title)+'</b><small>'+esc(code)+'</small>'+
+    (selected?' aria-current="true"':'')+'><b>'+esc(row.title)+'</b>'+(typeof experimentDirectionLabel==='function'?experimentDirectionLabel(row,measure.readings):'')+'<small>'+esc(code)+'</small>'+
     '<span class="exp-entry-meta">'+pill(row.state,states,stateColors)+'<small class="'+(measure.hasWorkspace?'workspace-result':'workspace-empty')+'">工作区 · '+esc(measure.label)+'</small></span>'+(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+'</button>';
 }
 let experimentPoolReturn=null;

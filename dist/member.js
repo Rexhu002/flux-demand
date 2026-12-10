@@ -42,7 +42,7 @@ function memberSchedule(r){
 }
 function memberStatus(row){return pill(row.state,states,stateColors);}
 function memberExternalSummary(row,company,expanded=false){
-  return row.segment&&typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row,expanded,company):'';
+  return row.segment&&typeof externalAvailabilityLabel==='function'?experimentDirectionLabel(row,[],company)+externalAvailabilityLabel(row,expanded,company):'';
 }
 function memberProjectList(rows,company){
   if(!rows.length)return '<p class="member-empty">当前没有分配给你的项目。被选为需求负责人或参与研发后，可在这里查看进度。</p>';

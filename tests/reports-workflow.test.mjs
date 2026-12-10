@@ -220,3 +220,36 @@ test('archived experiment links export with company, segment and placement on th
   c.window.location.href='https://demo.test/?demo=hive';c.demoMode=true;c.companyId='default';
   assert.equal(c.reportShareMarkdown(archive),'[核对实验引用](https://demo.test/?demo=hive'+fragment+')');
 });
+
+test('report citations and follow-ups have independent controls and preserve each other when edited',async()=>{
+  let html='',form,keys=0,savedRow;
+  const row={id:9,title:'推荐卡排序',owners:['rd'],engineers:[]};
+  const sample={segment:1,source:'workspace',method:'ordinary',places:['推荐'],lines:['对照 10 元 · 实验 12 元'],checks:[]};
+  const storage=new Map(),error={},submit={disabled:false},preview={};
+  const c=vm.createContext({URLSearchParams,companyId:'north',demoMode:true,workspaceState:{access:{}},document:{addEventListener:noop,getElementById:()=>form},
+    esc:String,icon:()=>'',dhead:(_,title)=>'<h2>'+title+'</h2>',activityUuid:()=>String(++keys),reportToday:()=>'2026-12-10',revDay:()=>'2026-12-11',assignmentDisplay:String,
+    storedDemandOwners:r=>r.owners,assignmentPeople:()=>[{id:'rd',label:'研发'}],window:{location:{hash:''}},dialog:{close(){}},
+    workReportView:{drafts:new Map()},toast(){},render(){},databaseRecords:()=>[row],
+    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>{storage.set(k,v);savedRow=JSON.parse(v);}},
+    openDialog:markup=>{
+      html=markup;const elements={};
+      for(const m of markup.matchAll(/<(input|select|textarea)\b[^>]* name="(\w+)"[^>]*>/g))
+        elements[m[2]]={checked:/ checked/.test(m[0]),value:'',focus(){}};
+      form={elements,querySelector:q=>q==='.primary'?submit:q.includes('alert')?error:preview};
+    }});
+  vm.runInContext(read('report-reference.js'),c);
+  const send=()=>form.onsubmit({preventDefault(){}});
+  c.openReference(row,null,sample,null,'cite');
+  assert.match(html,/将引用的内容/);assert.ok(form.elements.meeting.checked);assert.equal(form.elements.week.checked,false);
+  assert.equal(form.elements.action,undefined);await send();
+  assert.equal(savedRow[0].meeting,true);assert.equal(savedRow[0].action,'');
+  c.openReference(row,null,sample,null,'follow');assert.equal(form.elements.week,undefined);assert.ok(form.elements.action);
+  Object.assign(form.elements.action,{value:'确认实验组回收'});form.elements.owner.value='';form.elements.review.value='2026-12-11';
+  await send();assert.match(error.textContent,/负责人/);assert.equal(savedRow.length,1);
+  form.elements.owner.value='rd';await send();
+  const ref=savedRow[1];assert.equal(ref.week,false);assert.equal(ref.meeting,false);assert.equal(ref.action,'确认实验组回收');
+  c.openReference(row,ref,sample,null,'cite');form.elements.meeting.checked=false;form.elements.week.checked=true;await send();
+  assert.equal(savedRow[1].action,ref.action);assert.equal(savedRow[1].owner,'rd');assert.equal(savedRow[1].week,true);
+  assert.equal(savedRow[1].previous.length,1);assert.deepEqual(savedRow[1].lines,sample.lines);
+  assert.equal(c.referenceToolbar({...row,visibility:'private'}, {number:1}),'');
+});

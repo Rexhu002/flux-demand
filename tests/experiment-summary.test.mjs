@@ -23,6 +23,10 @@ test('external-only experiments surface in the catalog, demand table, board and 
   for(const html of [c.experimentEntry(row,true),c.poolExperimentCell(row),c.poolBoardExperiment(row),c.memberProjectList([{...row,segment:2}],'north')]){
     assert.match(html,/最近完整日消耗/);assert.match(html,/100 元/);assert.match(html,/112 元/);assert.match(html,/2026-12-08/);
   }
+  const three={...row,experimentArms:[{id:'a',role:'control'},...['b','c','d'].map(id=>({id,role:'treatment'}))]};
+  c.demoExternalSnapshot=()=>({...snapshot,arms:three.experimentArms,days:[{date:day.date,status:'ready',groups:{a:{spend:10},b:{spend:12},c:{spend:8},d:{spend:10}}}]});
+  assert.match(c.experimentEntry(three,true),/正向 · 1\/3 组（33.3%）/);
+  assert.match(c.poolBoardExperiment(three),/正向 · 1\/3 组（33.3%）/);
   assert.doesNotMatch(c.externalAvailabilityLabel({...row,visibility:'private'}),/112/);
   const byArm={...run,placements:[{placement:'A',status:'pending',latest:{date:day.date,groups:{a:{spend:0},b:{spend:10}}}},...run.placements.slice(1)]};
   const expanded=c.externalDayOverview(byArm,true);
@@ -50,4 +54,29 @@ test('visible rows share one request, refresh in place and discard earlier resul
   events['experiment-summary-refresh']({detail:{company:'a'}});await new Promise(resolve=>setTimeout(resolve,80));
   pending[2].resolve({runs:[]});await new Promise(setImmediate);
   assert.equal(sidebar.hidden,true);assert.equal(sidebar.dataset.externalReady,undefined);
+});
+
+test('direction uses the configured metric and unique comparable treatment arms',()=>{
+  const c=vm.createContext({esc,companyProfile:{primary_metric:'cost'}});
+  vm.runInContext(read('experiment-summary'),c);
+  const metric=(spend,deep=2)=>({spend,deep,impressions:100,clicks:20});
+  const arms=[{id:'a',role:'control',name:'原策略'},...['b','c','d','e'].map(id=>({id,role:'treatment',name:id}))];
+  const place=(...costs)=>({latest:{date:'2026-12-01',groups:Object.fromEntries(costs.map((n,i)=>[arms[i].id,metric(n)]))}});
+  const sample={arms,placements:[place(10,12,9,10),place(10,9,8,10)]};
+  assert.match(c.externalDirectionBadge(sample),/正向 · 1\/3 组（33.3%）/);
+  assert.match(c.externalDirectionBadge(sample),/1 组暂无可比结果/);
+  assert.match(c.externalDirectionBadge({...sample,placements:[place(10,10,10)]}),/持平 · 正向 0\/2/);
+  assert.match(c.externalDirectionBadge({...sample,placements:[place(10,8,10)]}),/负向 · 正向 0\/2/);
+  c.companyProfile.primary_metric='cpa';
+  assert.match(c.externalDirectionBadge({...sample,placements:[place(10,8,12,10)]}),/正向 · 1\/3/);
+  c.companyProfile.primary_metric='ctr';
+  assert.match(c.externalDirectionBadge(sample),/持平 · 正向 0\/3/);
+  c.companyProfile.primary_metric='cost';
+  assert.match(c.externalDirectionBadge({arms,placements:[{latest:day}]}),/正向 · 合并结果/);
+  const row={experimentArms:arms.map(a=>({...a,sid:a.id}))};
+  const w=(sid,change)=>({metric:'消耗',sid,controlSid:'a',change,comparison:'等流量变化',control:10,treatment:20});
+  const readings=[w('b',2),w('b',-2),w('c',-1),w('d',0),w('e',null),{...w('e',15),metric:'点击'}];
+  assert.match(c.workspaceDirectionBadge(row,readings),/正向 · 1\/3 组（33.3%）/);
+  assert.match(c.workspaceDirectionBadge(row,[w('b',null)]),/待判断/);
+  assert.equal(c.externalDirectionBadge({arms,placements:[{latest:null}]}),'');
 });
