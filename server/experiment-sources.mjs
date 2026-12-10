@@ -412,44 +412,101 @@ async function experimentRunList(db,env,company,params,sourceId){
 }
 
 // Read only the latest paired, ordinary-analysis day for each placement of the current segment.
-async function experimentSummaries(db,company,ids,source,scope){
+async function experimentSummaries(db,company,ids,source,scope,compact){
   const table=company==='default'?'workspace_records':'company_records';
   const statusOf=alias=>`CASE WHEN p.multi THEN (SELECT json_extract(v.value,'$.status') FROM json_each(${alias}.payload,'$.placements') v WHERE v.key=p.place) ELSE json_extract(${alias}.payload,'$.status') END`;
-  const {results}=await db.prepare(`WITH visible AS MATERIALIZED (
+  const didStage=compact?`json_object('experimentId',r.payload->>'$.experimentId','primaryMetric',r.payload->>'$.primaryMetric',
+    'unit',r.payload->>'$.unit','didWindows',r.payload->'$.didWindows')`:'NULL';
+  const visible=`visible AS MATERIALIZED (
     SELECT demand,segment,version,aggregation,error,config,json_extract(r.payload,'$.experimentArms') arms,
-      json_extract(config,'$.first') first,${coverageLast} last
+      ${didStage} didStage,json_extract(config,'$.first') first,${coverageLast} last
     FROM experiment_runs JOIN ${table} r ON r.collection='demands' AND r.record_id=demand
       ${company==='default'?'':'AND r.company_id=experiment_runs.company'}
     WHERE company=? AND source=? AND demand IN (SELECT value FROM json_each(?))
       AND segment=coalesce(json_array_length(r.payload,'$.segmentHistory'),0)+1
       AND coalesce(json_extract(r.payload,'$.visibility'),'workspace')<>'private' AND ${expLive}
       ${scope?'AND ('+scope.sql+')':''}
-  ), places AS (
+  )`;
+  const args=[company,source,JSON.stringify(ids),...(scope?.args||[])];
+  const {results}=await db.prepare(`WITH ${visible}, places AS (
     SELECT v.*,k.value place,json_type(config,'$.placements') IS NOT NULL multi FROM visible v,
       json_each(coalesce(json_extract(config,'$.placements'),json_array(json_extract(config,'$.placement')))) k
   ), latest AS MATERIALIZED (
     SELECT p.*,(SELECT day FROM experiment_days d WHERE d.version=p.version AND d.day BETWEEN p.first AND p.last
       AND ${statusOf('d')}='ready' ORDER BY d.day DESC LIMIT 1) day FROM places p
-  ) SELECT p.demand,p.segment,p.version,p.aggregation,p.error,p.arms,p.place,p.day,
+  ) SELECT p.demand,p.segment,p.version,p.aggregation,p.error,p.arms,p.place,p.day,p.config,p.last,p.didStage,
     CASE WHEN p.multi THEN (SELECT value FROM json_each(d.payload,'$.placements') WHERE key=p.place) ELSE d.payload END body,
     ${statusOf('edge')} lastStatus,
     CASE WHEN p.multi THEN (SELECT json_extract(value,'$.refreshError') FROM json_each(edge.payload,'$.placements') WHERE key=p.place) END lastError
     FROM latest p LEFT JOIN experiment_days d ON d.version=p.version AND d.day=p.day
     LEFT JOIN experiment_days edge ON edge.version=p.version AND edge.day=p.last AND p.first<=p.last
-    ORDER BY p.demand,p.place`).bind(company,source,JSON.stringify(ids),...(scope?.args||[])).all();
-  const runs=new Map();
+    ORDER BY p.demand,p.place`).bind(...args).all();
+  const runs=new Map(),windows=[];
   for(const r of results){
     if(!runs.has(r.demand)){
       const arms=experimentArms(JSON.parse(r.arms||'[]'))||[];
       runs.set(r.demand,{demand:r.demand,segment:r.segment,configVersion:r.version,aggregation:r.aggregation,
         arms:arms.map(({id,name,role})=>({id,name,role})),placements:[]});
     }
+    if(compact){
+      const stage=JSON.parse(r.didStage),config=JSON.parse(r.config),w=experimentDidWindow(stage,[r.place]);
+      if(w){
+        const run=runs.get(r.demand);
+        run.did??={start:w.start,intervention:w.intervention,end:w.end,metric:w.metric,unit:w.unit,comparisons:[]};
+        windows.push({version:r.version,place:r.place,first:[w.start,config.didFirst||config.first].sort().at(-1),
+          last:expMin(w.end,r.last),cut:w.intervention,launch:config.launch||config.start||'',multi:!!config.placements,
+          controls:run.arms.filter(a=>a.role==='control').map(a=>a.id)});
+      }
+    }
     const day=r.body&&JSON.parse(r.body);
     const groups=day?.groups?{groups:day.groups}:day?{control:day.control,treatment:day.treatment}:{};
     runs.get(r.demand).placements.push({placement:r.place,status:r.lastStatus||'pending',failed:!!(r.error||r.lastError||day?.refreshError),
       latest:r.day?{date:r.day,...groups}:null});
   }
+  if(windows.length)await appendDidSummaries(db,visible,args,windows,runs);
   return [...runs.values()];
+}
+
+// Aggregate paired daily values in the database. Only phase averages leave SQLite.
+async function appendDidSummaries(db,visible,args,windows,runs){
+  const extract=key=>"json_extract(g.value,'$."+key+"')";
+  const expressions={cost:extract('spend'),imp:extract('impressions'),click:extract('clicks'),deep:extract('deep'),
+    ctr:'100.0*'+extract('clicks')+'/'+extract('impressions'),cvr:'100.0*'+extract('deep')+'/'+extract('clicks'),
+    cpa:'1.0*'+extract('spend')+'/'+extract('deep')};
+  const metrics=Object.keys(expressions);
+  const projected=metrics.map(k=>expressions[k]+' AS '+k).join(',');
+  const means=metrics.flatMap(k=>['a','b'].map((side,i)=>
+    `avg(CASE WHEN a.${k} IS NOT NULL AND b.${k} IS NOT NULL THEN ${side}.${k} END) AS ${k}${i}`)).join(',');
+  const {results}=await db.prepare(`WITH ${visible}, days AS (
+    SELECT v.demand,v.version,w.value->>'$.place' place,d.day,(d.day<w.value->>'$.cut') pre,w.value->'$.controls' controls,
+      CASE WHEN w.value->>'$.multi' THEN (SELECT value FROM json_each(d.payload,'$.placements') WHERE key=w.value->>'$.place') ELSE d.payload END body
+    FROM json_each(?) w JOIN visible v ON v.version=w.value->>'$.version'
+    JOIN experiment_days d ON d.version=v.version AND d.day BETWEEN w.value->>'$.first' AND w.value->>'$.last'
+    WHERE d.day NOT IN (w.value->>'$.cut',w.value->>'$.launch')
+  ), arms AS MATERIALIZED (
+    SELECT demand,version,place,day,pre,g.key id,(body->'$.groups' IS NOT NULL) split,
+      (g.key='control' OR g.key IN (SELECT value FROM json_each(controls))) baseline,${projected}
+    FROM days JOIN json_each(coalesce(body->'$.groups',json_object('control',body->'$.control','treatment',body->'$.treatment'))) g
+    WHERE body->>'$.status'='ready'
+  ) SELECT a.demand,a.version,a.place,a.pre,a.split,a.id control,b.id treatment,${means}
+    FROM arms a JOIN arms b USING(version,place,day,split) WHERE a.baseline AND NOT b.baseline
+    GROUP BY a.version,a.place,a.pre,a.split,a.id,b.id`).bind(...args,JSON.stringify(windows)).all();
+  const pairs=new Map();
+  for(const phase of results){
+    const key=JSON.stringify([phase.version,phase.place,phase.control,phase.treatment]);
+    const pair=pairs.get(key)||{};
+    pair[phase.pre?'pre':'post']=phase;pairs.set(key,pair);
+  }
+  for(const {pre,post} of pairs.values()){
+    if(!pre||!post)continue;
+    const values={};
+    for(const k of metrics){
+      const [base,treat,after,observed]=[pre[k+'0'],pre[k+'1'],post[k+'0'],post[k+'1']];
+      if([base,treat,after,observed].every(Number.isFinite))values[k]={reference:treat+after-base,effect:(observed-treat)-(after-base)};
+    }
+    const run=runs.get(post.demand);
+    run.did.comparisons.push({placement:post.place,control:post.control,treatment:post.treatment,split:!!post.split,values});
+  }
 }
 
 export async function experimentSourceApi(request,db,env,company,{manager,readAssigned,assignmentScope,principal}){
@@ -523,7 +580,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     if(ids.length>50||ids.some(id=>!/^[1-9]\d{0,15}$/.test(id)))return expReply({error:'请选择 1 至 50 条需求'},400);
     const sourceId=(await setting())?.source;
     if(!sourceId)return expReply({enabled:false,runs:[]});
-    return expReply({enabled:true,runs:await experimentSummaries(db,company,ids,sourceId,manager?null:assignmentScope)});
+    return expReply({enabled:true,runs:await experimentSummaries(db,company,ids,sourceId,manager?null:assignmentScope,url.searchParams.get('compact')==='1')});
   }
   if(url.searchParams.get('view')==='availability'){
     if(!manager||request.method!=='GET')return expReply({error:'没有读取权限'},403);

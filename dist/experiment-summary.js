@@ -23,10 +23,14 @@ function externalDayOverview(run,expanded=false){
   return '<small class="external-summary-values" title="'+esc([heading,...parts.map(p=>p.label)].join('\n'))+'"><b>'+esc(heading)+'</b>'+
     visible.map(p=>'<span>'+esc(p.label)+'</span>').join('')+(parts.length>visible.length?'<span>另有 '+(parts.length-visible.length)+' 个版位</span>':'')+'</small>';
 }
+const poolMetricNames={cost:'消耗',imp:'曝光',click:'点击',ctr:'CTR',deep:'深转化',cvr:'CVR',cpa:'CPA'};
 function experimentMetricSpec(){
   const key=(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
-  const labels={cost:'消耗',imp:'曝光',click:'点击',ctr:'CTR',deep:'深转化',cvr:'CVR',cpa:'CPA'};
-  return {key,label:labels[key]||'消耗',lower:key==='cpa'};
+  return {key,label:poolMetricNames[key]||'消耗',lower:key==='cpa'};
+}
+function summaryPercent(lift){
+  const precision=lift!==0&&Math.abs(lift)<0.01?{maximumSignificantDigits:2}:{maximumFractionDigits:2};
+  return lift.toLocaleString('zh-CN',{...precision,signDisplay:'exceptZero'})+'%';
 }
 function measuredDirection(control,treatment){
   if(!Number.isFinite(control)||!Number.isFinite(treatment))return null;
@@ -35,7 +39,7 @@ function measuredDirection(control,treatment){
   if(control!==0&&!Number.isFinite(lift))return null;
   return {sign:Math.sign(delta),lift:control===0?null:lift};
 }
-function directionBadge(comparisons,source,metric){
+function selectDirection(comparisons,metric){
   // An adapter can return merged data for one placement and per-arm data for another.
   const split=comparisons.filter(c=>!c.merged);
   const candidates=split.length?split:comparisons;
@@ -46,19 +50,22 @@ function directionBadge(comparisons,source,metric){
     if(!best||rank(item)>rank(best)||(rank(item)===rank(best)&&size(item)>size(best)))best=item;
   }
   const state=best?['flat','negative','positive'][rank(best)]:'pending';
+  return {best,state,count:candidates.length};
+}
+function directionBadge(comparisons,source,metric){
+  const {best,state,count}=selectDirection(comparisons,metric);
   const name={positive:'正向',negative:'负向',flat:'持平',pending:'待判断'}[state];
   let text=name;
   if(best){
     if(best.lift==null)text+=' · 对照为 0';
     else{
-      const precision=best.lift!==0&&Math.abs(best.lift)<0.01?{maximumSignificantDigits:2}:{maximumFractionDigits:2};
-      text+=' '+best.lift.toLocaleString('zh-CN',{...precision,signDisplay:'exceptZero'})+'%';
+      text+=' '+summaryPercent(best.lift);
     }
     if(best.merged)text+=' · 合并结果';
   }
   const info=[source,metric.label+(metric.lower?'下降':'上升')+'为正向',best?.label,
     best?(best.lift==null?'对照值为 0，无法计算相对涨跌幅':'相对对照组的涨跌幅'):'暂无可比数据',
-    candidates.length>1?'有正向结果时显示改善幅度最大的一组，否则显示表现最差的一组':''].filter(Boolean).join(' · ');
+    count>1?'有正向结果时显示改善幅度最大的一组，否则显示表现最差的一组':''].filter(Boolean).join(' · ');
   return '<span class="experiment-direction direction-'+state+'" title="'+esc(info)+'" aria-label="'+esc(metric.label+'方向：'+text+'。'+info)+'">'+esc(text)+'</span>';
 }
 function externalDirectionValue(v,key){
@@ -68,7 +75,7 @@ function externalDirectionValue(v,key){
   if(key==='cpa')return v.deep>0?v.spend/v.deep:null;
   return v[{cost:'spend',imp:'impressions',click:'clicks',deep:'deep'}[key]];
 }
-function externalDirectionBadge(run){
+function externalOrdinaryCandidates(run){
   const metric=experimentMetricSpec(),arms=run.arms.filter(a=>a.role==='treatment');
   const control=run.arms.find(a=>a.role==='control'),comparisons=[];
   for(const place of run.placements){
@@ -82,12 +89,16 @@ function externalDirectionBadge(run){
       if(!result)continue;
       const reference=day.groups?control?.name:run.arms.filter(a=>a.role==='control').length===1?control?.name:'对照组合并';
       const label=[pair.name,'对比'+(reference||'对照组'),place.placement,day.date].filter(Boolean).join(' · ');
-      comparisons.push({...result,merged:pair.merged,label});
+      comparisons.push({...result,merged:pair.merged,label,baseline:day.groups?day.groups[control?.id]:day.control,values:pair.values});
     }
   }
+  return comparisons;
+}
+function externalDirectionBadge(run){
+  const metric=experimentMetricSpec(),comparisons=externalOrdinaryCandidates(run);
   return comparisons.length?directionBadge(comparisons,'外部取数 · 各版位最近完整日',metric):'';
 }
-function workspaceDirectionBadge(row,readings){
+function workspaceOrdinaryCandidates(row,readings){
   const metric=experimentMetricSpec();
   const canonical=s=>String(s||'').split(/[,，、]/).map(v=>v.trim()).filter(Boolean).sort().join(',');
   const arms=new Set((row.experimentArms||[]).filter(a=>a.role==='treatment').map(a=>canonical(a.sid)).filter(Boolean));
@@ -105,25 +116,114 @@ function workspaceDirectionBadge(row,readings){
     if(!result)continue;
     const merged=!(r.controlSid&&r.sid)&&arms.size!==1;
     const label=[r.group||r.sid,r.placement,r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date,r.comparison].filter(Boolean).join(' · ');
-    comparisons.push({...result,merged,label});
+    comparisons.push({...result,merged,label,metrics:r.metrics||[]});
   }
-  return directionBadge(comparisons,'工作区当前段 · 完整日对照结果',metric);
+  return comparisons;
+}
+function workspaceDirectionBadge(row,readings){
+  return directionBadge(workspaceOrdinaryCandidates(row,readings),'工作区当前段 · 完整日对照结果',experimentMetricSpec());
+}
+function summaryDidWindow(row){
+  const w=row.didWindows?.length&&currentDidWindow(row);
+  return w&&validDidWindow(w)?w:null;
+}
+function didSummaryValues(comparison){
+  const values={};
+  for(const {metric,result} of comparison.values){
+    if(Number.isFinite(result.effect))values[metric.key]={effect:result.effect,reference:result.pre.treatment+result.post.control-result.pre.control};
+  }
+  return values;
+}
+function didCandidate(values,label,merged=false){
+  const key=experimentMetricSpec().key,main=values[key];
+  if(!main)return null;
+  // Compare observed performance with the treatment level predicted from the control trend.
+  const changes=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,v.reference>0?100*v.effect/v.reference:null]));
+  return {sign:Math.sign(main.effect),lift:changes[key],label,merged,changes,net:values};
+}
+function compactExperimentResult(candidates,method,source,reason=''){
+  const metric=experimentMetricSpec(),{best,state}=selectDirection(candidates,metric);
+  const did=method==='did',methodName=did?'DID 实验':'普通实验';
+  const direction={positive:'正向',negative:'负向',flat:'持平',pending:'待判断'}[state];
+  const format=(key,lift)=>{
+    if(Number.isFinite(lift))return summaryPercent(lift);
+    if(did&&best?.net?.[key]){
+      const unit={cost:'元',cpa:'元',ctr:' 个百分点',cvr:' 个百分点'}[key]||'次';
+      return groupNumber(best.net[key].effect,unit,true);
+    }
+    return '对照为 0';
+  };
+  const headline=[methodName,direction,best?metric.label+' '+format(metric.key,best.lift):''].filter(Boolean).join(' · ');
+  const title=[source,best?.label,best?.merged?'合并结果':'',best?(did?'相对净变化 = DID 净变化 / 按对照趋势推算的实验组指标。推算值非正时显示净变化原值。':'相对对照组的主指标涨跌幅'):'',reason].filter(Boolean).join(' · ');
+  let others='';
+  if(best){
+    others=Object.entries(poolMetricNames).filter(([k])=>k!==metric.key&&(Number.isFinite(best.changes?.[k])||did&&best.net?.[k])).map(([k,label])=>
+      '<span>'+label+' '+esc(format(k,best.changes[k]))+'</span>').join('');
+  }
+  return '<span class="compact-experiment-result" data-summary-method="'+method+'" data-summary-source="'+(source.startsWith('外部')?'external':'workspace')+'" title="'+esc(title)+'">'+
+    '<span class="experiment-direction direction-'+state+'">'+esc(headline)+'</span>'+
+    (others?'<small class="compact-changes">'+others+'</small>':!best?'<small>'+esc(reason||(did?'等待干预前后完整数据':'等待完整日数据'))+'</small>':'')+'</span>';
+}
+function compactWorkspaceResult(row,readings){
+  const w=summaryDidWindow(row);
+  if(w){
+    const pairs=workspaceDidComparisons(row,w);
+    const candidates=pairs.map(p=>didCandidate(didSummaryValues(p),p.label,p.key==='daily')).filter(Boolean);
+    return compactExperimentResult(candidates,'did','工作区 · '+w.start+' 至 '+w.end);
+  }
+  const candidates=workspaceOrdinaryCandidates(row,readings);
+  for(const c of candidates)c.changes=Object.fromEntries(Object.entries(poolMetricNames).map(([k,label])=>[k,c.metrics.find(m=>m.label===label)?.lift]));
+  return compactExperimentResult(candidates,'ordinary','工作区 · 当前段完整日',!candidates.length?readings.find(r=>r.basis==='缺少有效分流量')?.basis:'');
+}
+function compactExternalResult(run,method){
+  if(run.did||method==='did'){
+    if(!run.did)return '';
+    const pairs=run.did.metric&&!externalDidMetricSupported(run.did.metric,run.did.unit)?[]:run.did.comparisons;
+    const candidates=pairs.map(pair=>{
+      const name=(key,role)=>pair.split?run.arms.find(a=>a.id===key)?.name:role;
+      const label=[pair.placement,name(pair.treatment,'实验组')+' 对比 '+name(pair.control,'对照组')].join(' · ');
+      return didCandidate(pair.values,label,!pair.split&&run.arms.filter(a=>a.role==='treatment').length>1);
+    }).filter(Boolean);
+    return candidates.length||method==='ordinary'?compactExperimentResult(candidates,'did','外部取数 · '+run.did.start+' 至 '+run.did.end):'';
+  }
+  const candidates=externalOrdinaryCandidates(run);
+  for(const c of candidates)c.changes=Object.fromEntries(Object.keys(poolMetricNames).map(k=>[k,measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift]));
+  return candidates.length?compactExperimentResult(candidates,'ordinary','外部取数 · 各版位最近完整日'):'';
+}
+function poolExperimentResult(row,readings=[],company){
+  const stage=row.experimentReadout||row,method=summaryDidWindow(stage)?'did':'ordinary';
+  const external=externalAvailabilityLabel(row,false,company,method);
+  return '<span class="pool-experiment-result">'+external+'<span class="compact-fallback">'+compactWorkspaceResult(stage,readings)+'</span></span>';
 }
 function experimentDirectionLabel(row,readings=[],company){
   const fallback=workspaceDirectionBadge(row,readings);
   const external=externalAvailabilityLabel(row,false,company,true);
   return '<span class="direction-slot">'+external+'<span class="direction-fallback">'+fallback+'</span></span>';
 }
-function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==='undefined'?'':companyId,directionOnly=false){
+function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==='undefined'?'':companyId,mode=false){
   if(!company||row.visibility==='private')return '';
   const segment=row.segment||runNumber(row);
   if(typeof demoMode!=='undefined'&&demoMode){
     const stage=activeSegment(row.experimentReadout||row);
-    const data=demoExternalSnapshot(row,stage);
+    const data=demoExternalSnapshot(row,stage,true,mode==='did');
     if(!data)return '';
     const places=Object.values(data.byPlacement||{single:data}).map(p=>({placement:p.placement,latest:p.days.findLast(d=>d.status==='ready'),status:p.days.at(-1)?.status||'pending'}));
     const run={arms:data.arms,aggregation:data.aggregation,placements:places};
-    if(directionOnly){
+    if(mode==='ordinary'||mode==='did'){
+      if(mode==='did'){
+        const w=summaryDidWindow(stage),cal=experimentCalendar(stage);
+        run.did={...w,comparisons:[]};
+        for(const d of Object.values(data.byPlacement||{single:data})){
+          if(!d.didWindow||['start','intervention','end'].some(k=>d.didWindow[k]!==w[k]))continue;
+          const ctx={window:w,primaryMetric:w.metric,unit:w.unit,first:cal.first,last:[cal.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...cal.excluded.keys()]};
+          const {comparisons,pairs}=externalDidComparisons(d,ctx);
+          pairs.forEach((p,i)=>run.did.comparisons.push({placement:d.placement,treatment:p.treatment.key,control:p.control.key,split:!!p.control.split,values:didSummaryValues(comparisons[i])}));
+        }
+      }
+      const summary=compactExternalResult(run,mode);
+      return summary?'<span data-compact-ready>'+summary+'</span>':'';
+    }
+    if(mode===true){
       const badge=externalDirectionBadge(run);
       return badge?'<span data-external-direction>'+badge+'</span>':'';
     }
@@ -131,7 +231,9 @@ function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==
     return '<span class="experiment-rollup" data-external-ready="'+esc(last)+'">'+externalDayOverview(run,expanded)+'</span>';
   }
   if(typeof externalRequest!=='function')return '';
-  return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-segment="'+esc(segment)+'"'+(expanded?' data-expanded':'')+(directionOnly?' data-direction-only':'')+'></experiment-availability>';
+  const w=mode==='did'&&summaryDidWindow(row.experimentReadout||row);
+  const expected=w?' data-window="'+esc([w.start,w.intervention,w.end].join('/'))+'"':'';
+  return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-segment="'+esc(segment)+'"'+expected+(expanded?' data-expanded':'')+(mode===true?' data-direction-only':mode?' data-compact="'+mode+'"':'')+'></experiment-availability>';
 }
 
 function updateExperimentCoverage(){
@@ -165,13 +267,21 @@ if(typeof customElements!=='undefined'){
   }
   async function load(company,ids,entries){
     let runs=[],failure=false;
-    try{runs=(await externalRequest(company,{view:'summaries',ids:ids.join(',')})).runs||[];}
+    const compact=ids.some(id=>entries.get(id).some(([node])=>node.dataset.compact));
+    try{runs=(await externalRequest(company,{view:'summaries',ids:ids.join(','),...(compact?{compact:'1'}:{})})).runs||[];}
     catch(error){failure=![401,403,404].includes(error.status);}
     const data=new Map(runs.map(run=>[String(run.demand),run]));
     for(const id of ids)for(const [node,generation] of entries.get(id)){
       if(!node.isConnected||node.generation!==generation)continue;
       const run=data.get(id);
       const current=run&&String(run.segment)===node.dataset.segment?run:null;
+      if(node.dataset.compact){
+        const w=current?.did,match=!node.dataset.window||w&&node.dataset.window===[w.start,w.intervention,w.end].join('/');
+        const summary=current&&match?compactExternalResult(current,node.dataset.compact):'';
+        node.innerHTML=summary;node.hidden=!summary;
+        node.toggleAttribute('data-compact-ready',!!summary);
+        continue;
+      }
       if(node.hasAttribute('data-direction-only')){
         const badge=current?externalDirectionBadge(current):'';
         node.innerHTML=badge;node.hidden=!badge;

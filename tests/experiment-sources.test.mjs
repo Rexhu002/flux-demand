@@ -436,6 +436,18 @@ test('DID backfills the saved baseline with the current SIDs while ordinary resu
   assert.equal(did.days[0].date,window.start);
   assert.equal(did.days.at(-1).date,window.end);
   assert.equal(did.days[0].status,'ready');
+  const {runs}=await h.json('/api/experiment-data?view=summaries&compact=1&ids=1');
+  const summary=runs[0].did;
+  assert.equal(summary.start,window.start);
+  assert.ok(summary.comparisons.length);
+  const pair=summary.comparisons[0];
+  const series=(d,side)=>d.groups?d.groups[pair[side]]:d[side];
+  const means=(days,side)=>days.reduce((n,d)=>n+series(d,side).spend,0)/days.length;
+  const pre=did.days.filter(d=>d.date<window.intervention),post=did.days.filter(d=>d.date>window.intervention);
+  const expected=means(pre,'treatment')+means(post,'control')-means(pre,'control');
+  assert.ok(Math.abs(pair.values.cost.reference-expected)<1e-8);
+  assert.ok(Math.abs(pair.values.cost.effect-(means(post,'treatment')-expected))<1e-8);
+
   assert.deepEqual((await h.json(detail)).days,before.days);
   const reader={issuer:'sites',subject:'unassigned'};
   assert.equal((await h.api(detail+'&view=did',null,reader)).status,403);
@@ -759,4 +771,35 @@ test('experiment summaries follow the current segment and hide private results a
   await h.save({...next,visibility:'private'});assert.deepEqual((await h.json(path)).runs,[]);
   assert.equal((await h.api('/api/experiment-data?view=summaries&ids='+Array.from({length:51},(_,i)=>i+1).join(','))).status,400);
   assert.equal((await h.api('/api/experiment-data?view=summaries&ids=bad')).status,400);
+});
+
+test('compact DID compares matching days per placement and arm, and never averages unpaired rates',async t=>{
+  const h=fixture(t),window={experimentId:'',metric:'消耗',unit:'元',start:'2020-11-16',intervention:'2020-11-19',end:'2020-11-22'};
+  const row={...demand,sidStart:'2020-11-15',placements:['feed','search'],didWindows:[window],
+    experimentArms:[...demand.experimentArms,{role:'treatment',name:'C',strategy:'另一策略',sid:'t3'}]};
+  await h.save(row);await h.enable();
+  await h.tick(async(url,init)=>{
+    const q=JSON.parse(init.body),r=mockExperimentResult(q,q.endDate,'groups');
+    r.days=r.days.map(({date})=>{
+      const after=date>window.intervention;
+      const blocks=Object.fromEntries(q.placements.map(place=>{
+        const spend=(place==='feed'?100:200)+(after?20:0);
+        const groups=Object.fromEntries(q.arms.map((arm,i)=>[arm.id,{spend:spend+(i===0?0:i===1?(after?18:10):(after?-8:0)),
+          impressions:i===1&&!after?0:100,clicks:10,deep:2}]));
+        return [place,{status:'ready',groups}];
+      }));
+      return {date,status:'ready',placements:blocks};
+    });return Response.json(r);
+  });
+  const path='/api/experiment-data?view=summaries&compact=1&ids=1';
+  const {comparisons}= (await h.json(path)).runs[0].did;
+  assert.equal(comparisons.length,4);
+  for(const r of comparisons){
+    assert.ok(r.split);
+    if(r.treatment==='arm-2'){
+      assert.equal(r.values.cost.effect,8);assert.equal(r.values.cost.reference,r.placement==='feed'?130:230);
+      assert.equal(r.values.ctr,undefined);
+    }else assert.equal(r.values.cost.effect,-8);
+  }
+  assert.equal((await h.api(path,null,{issuer:'sites',subject:'unassigned'})).status,403);
 });

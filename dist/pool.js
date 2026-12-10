@@ -266,18 +266,14 @@ document.addEventListener('click',e=>{
   document.querySelector('[data-glance-scope="'+glanceScope+'"]').focus({preventScroll:true});
 });
 
-function poolExperimentCell(row,summary=poolExperimentSummary(row)){
-  const {label,detail,hasWorkspace}=summary,linked=hasLinkedExperiment(row);
-  const action=row.archived?'data-id':linked?'data-experiment-link':'data-daily-add';
-  const external=linked&&typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'';
-  return '<button type="button" class="pool-exp-summary exp-summary-host" '+action+'="'+row.id+'">'+external+
-    '<span class="'+(hasWorkspace?'workspace-result':'workspace-empty')+'" title="'+esc(detail)+'">'+esc((hasWorkspace?'工作区 · ':'')+label)+'</span><small class="'+(hasWorkspace?'':'workspace-empty')+'">'+esc(detail)+'</small></button>';
+function poolExperimentCell(row){
+  const linked=hasLinkedExperiment(row),action=row.archived?'data-id':linked?'data-experiment-link':'data-daily-add';
+  const result=linked?poolExperimentResult(row,currentExperimentReadouts(row)):'暂无实验数据';
+  return '<button type="button" class="pool-exp-summary" '+action+'="'+row.id+'">'+result+'</button>';
 }
 function poolBoardExperiment(row){
   if(!hasLinkedExperiment(row))return '';
-  const {label,detail,hasWorkspace,readings}=poolExperimentSummary(row);
-  const external=typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'';
-  return '<span class="board-exp-data exp-summary-host">'+(typeof experimentDirectionLabel==='function'?experimentDirectionLabel(row,readings):'')+external+'<span class="'+(hasWorkspace?'workspace-result':'workspace-empty')+'" title="'+esc(detail)+'">'+(hasWorkspace?'工作区实验数据 · ':'实验数据 · ')+esc(label)+'</span></span>';
+  return '<span class="board-exp-data" aria-label="实验数据">'+poolExperimentResult(row,currentExperimentReadouts(row))+'</span>';
 }
 let mobileFullTable=false;
 document.addEventListener('click',event=>{
@@ -335,9 +331,7 @@ function poolTable(data) {
     const title='<button type="button" class="cell-value title-value" data-id="'+r.id+'">'+esc(r.title)+'</button>';
     const rename=workspaceState?.access?.publicReadOnly?'':'<button type="button" data-field="title" class="rename-demand" title="编辑需求名称" aria-label="编辑需求名称：'+esc(r.title)+'">'+icon('pencil')+'</button>';
     const category = selectCell(r,'cat',cats,esc(r.cat));
-    const summary=poolExperimentSummary(r);
-    const direction=hasLinkedExperiment(r)&&typeof experimentDirectionLabel==='function'?experimentDirectionLabel(r,summary.readings):'';
-    const name = '<div class="requestname"><button class="tile" data-id="'+r.id+'" aria-label="打开需求详情" style="'+tint(colors)+'">'+icon(colors[2])+'</button><div><span class="editable pool-title-line">'+title+rename+'</span>'+direction+
+    const name = '<div class="requestname"><button class="tile" data-id="'+r.id+'" aria-label="打开需求详情" style="'+tint(colors)+'">'+icon(colors[2])+'</button><div><span class="editable pool-title-line">'+title+rename+'</span>'+
       '<div class="meta"><button data-id="'+r.id+'" class="code req-code">AD-'+r.id+'</button>'+(r.visibility==='private'?'<small class="privacy-mark">仅自己可见</small>':'')+'<i></i>'+category+'</div></div></div>';
     const priority = selectCell(r,'priority',prs,pill(r.priority,prs,prColors,true));
     const rank = r.archived ? '—' : cellButton(r,'rank','<span class="rank-number">#'+r.rank+'</span>');
@@ -346,7 +340,7 @@ function poolTable(data) {
     const actions='<div class="pool-row-actions">'+adjustGroupButton(r)+'<button type="button" class="glance-open" data-edit-demand="'+r.id+'">编辑</button></div>';
     const prd=safeHttpUrl(r.prdUrl);
     const documentLink=prd?'<a class="pool-prd-link" href="'+esc(prd)+'" target="_blank" rel="noopener noreferrer" aria-label="打开需求文档：'+esc(r.title)+'">打开文档 ↗</a>':'—';
-    const cells={title:name,actions,priority,rank,state:status,owner,engineers:demandPersonCell(r,'engineers'),prdUrl:documentLink,placements:poolPlacementCell(r),updated:displayDate(r.updated),experiment:poolExperimentCell(r,summary)};
+    const cells={title:name,actions,priority,rank,state:status,owner,engineers:demandPersonCell(r,'engineers'),prdUrl:documentLink,placements:poolPlacementCell(r),updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
     const classes={updated:'date',experiment:'pool-exp-cell'};
     return '<tr data-id="'+r.id+'">'+poolColumns.map(({field})=>
       '<td data-pool-field="'+field+'"'+(classes[field]?' class="'+classes[field]+'"':'')+'>'+cells[field]+'</td>').join('')+'</tr>';

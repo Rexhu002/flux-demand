@@ -20,13 +20,18 @@ test('external-only experiments surface in the catalog, demand table, board and 
   for(const name of ['group-report','experiment-summary','experiments','pool','member'])vm.runInContext(read(name),c);
   // Use the actual entry templates with an empty workspace measurement series.
   vm.runInContext('completeDaily=completeSpendDays=()=>[];sidSpendReadings=dailyPeriodReading=()=>null;',c);
-  for(const html of [c.experimentEntry(row,true),c.poolExperimentCell(row),c.poolBoardExperiment(row),c.memberProjectList([{...row,segment:2}],'north')]){
+  for(const html of [c.experimentEntry(row,true)]){
     assert.match(html,/最近完整日消耗/);assert.match(html,/100 元/);assert.match(html,/112 元/);assert.match(html,/2026-12-08/);
+  }
+  for(const html of [c.poolExperimentCell(row),c.poolBoardExperiment(row),c.memberProjectList([{...row,segment:2}],'north')]){
+    assert.match(html,/普通实验 · 正向 · 消耗 \+12%/);
+    assert.doesNotMatch(html,/最近完整日消耗|100 元|112 元/);
   }
   const three={...row,experimentArms:[{id:'a',role:'control'},...['b','c','d'].map(id=>({id,role:'treatment'}))]};
   c.demoExternalSnapshot=()=>({...snapshot,arms:three.experimentArms,days:[{date:day.date,status:'ready',groups:{a:{spend:100},b:{spend:108},c:{spend:98},d:{spend:100}}}]});
-  for(const html of [c.experimentEntry(three,true),c.poolBoardExperiment(three)]){
-    assert.match(html,/>正向 \+8%<\/span>/);
+  assert.match(c.experimentEntry(three,true),/>正向 \+8%</);
+  for(const html of [c.poolExperimentCell(three),c.poolBoardExperiment(three)]){
+    assert.match(html,/>普通实验 · 正向 · 消耗 \+8%<\/span>/);
     assert.doesNotMatch(html,/33.3%/);
   }
   assert.doesNotMatch(c.externalAvailabilityLabel({...row,visibility:'private'}),/112/);
@@ -98,4 +103,17 @@ test('workspace lift preserves traffic adjustment and computes a relative change
   assert.match(badge({...w('b',null),comparison:'原值变化',control:80,treatment:84}),/>正向 \+5%</);
   assert.match(badge({...w('b',null),comparison:'原值变化',control:0}),/>正向 · 对照为 0</);
   assert.match(badge({...w('b',null),comparison:'原值变化',control:null}),/>待判断</);
+});
+
+test('DID net lift uses the control trend and keeps secondary metrics on the winning arm',()=>{
+  const c=vm.createContext({esc,companyProfile:{primary_metric:'cost'}});
+  vm.runInContext(read('experiment-summary'),c);
+  const values=(cost,ctr)=>({cost:{effect:cost,reference:100},ctr:{effect:ctr,reference:10}});
+  const did={start:'2026-11-20',end:'2026-11-27',comparisons:[
+    {control:'a',treatment:'b',split:true,placement:'推荐',values:values(8,1)},
+    {control:'a',treatment:'c',split:true,placement:'搜索',values:values(-2,9)}]};
+  const html=c.compactExternalResult({...run,did},'did');
+  assert.match(html,/DID 实验 · 正向 · 消耗 \+8%/);
+  assert.match(html,/CTR \+10%/);assert.doesNotMatch(html,/90%/);
+  assert.equal(c.compactExternalResult(run,'did'),'');
 });

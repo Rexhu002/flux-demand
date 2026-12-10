@@ -292,7 +292,8 @@ await vm.runInContext(`(async()=>{
   assert.equal(pair.control,10);assert.equal(pair.treatment,12);
   assert.ok(shared.readings.some(r=>r.group==='整段汇总'));assert.ok(shared.pending.includes('（C）'));
   const periodDay=workPeriod('day',testDay);
-  const surfaces=[poolTable([multi]),workflowDetail(multi),experimentDetail(multi),
+  const compactTable=poolTable([multi]);assert.ok(compactTable.includes('普通实验'));assert.ok(compactTable.includes('pool-exp-cell'));
+  const surfaces=[workflowDetail(multi),experimentDetail(multi),
     workMarkdown(createWorkReport(periodDay,{records:[],demo:false},[multi],'全部'))];
   for(const surface of surfaces){
     for(const token of ['A / B',testDay,'（C）','待出数','整段汇总'])assert.ok(surface.includes(token),token);

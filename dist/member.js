@@ -44,12 +44,17 @@ function memberStatus(row){return pill(row.state,states,stateColors);}
 function memberExternalSummary(row,company,expanded=false){
   return row.segment&&typeof externalAvailabilityLabel==='function'?experimentDirectionLabel(row,[],company)+externalAvailabilityLabel(row,expanded,company):'';
 }
+function memberPoolExperiment(row,company){
+  if(!row.segment||typeof poolExperimentResult!=='function')return '';
+  const readings=row.experimentReadout?currentExperimentReadouts(row.experimentReadout):[];
+  return poolExperimentResult(row,readings,company);
+}
 function memberProjectList(rows,company){
   if(!rows.length)return '<p class="member-empty">当前没有分配给你的项目。被选为需求负责人或参与研发后，可在这里查看进度。</p>';
   const body=rows.map(r=>{
     const schedule=memberSchedule(r);
     const link=memberHasExperiment(r)?'<a href="#experiments/'+esc(r.id)+'">查看实验进度</a>':'—';
-    return '<tr><th scope="row"><a class="member-project-link" href="#demands/'+esc(r.id)+'">'+memberProjectTitle(r)+'</a></th><td>'+memberStatus(r)+'</td><td>'+(schedule||'待排期')+'</td><td>'+memberExternalSummary(r,company)+link+'</td></tr>';
+    return '<tr><th scope="row"><a class="member-project-link" href="#demands/'+esc(r.id)+'">'+memberProjectTitle(r)+'</a></th><td>'+memberStatus(r)+'</td><td>'+(schedule||'待排期')+'</td><td>'+memberPoolExperiment(r,company)+link+'</td></tr>';
   }).join('');
   return '<div class="member-scroll"><table><thead><tr><th>需求</th><th>状态</th><th>排期</th><th>关联实验</th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
@@ -58,7 +63,7 @@ function memberProjectBoard(rows,company){
   return '<div class="board member-board">'+states.filter(state=>rows.some(r=>r.state===state)).map(state=>{
     const group=rows.filter(r=>r.state===state);
     return '<section class="member-lane"><h3>'+memberStatus(group[0])+' <small>'+group.length+'</small></h3>'+group.map(r=>
-      '<a class="boardcard" href="#demands/'+esc(r.id)+'">'+memberProjectTitle(r)+memberExternalSummary(r,company)+'<span>'+esc(r.planStart||r.planEnd?pairDates(r.planStart,r.planEnd):'待排期')+'</span></a>').join('')+'</section>';
+      '<a class="boardcard" href="#demands/'+esc(r.id)+'">'+memberProjectTitle(r)+memberPoolExperiment(r,company)+'<span>'+esc(r.planStart||r.planEnd?pairDates(r.planStart,r.planEnd):'待排期')+'</span></a>').join('')+'</section>';
   }).join('')+'</div>';
 }
 function memberDemandPage(rows,route,company){

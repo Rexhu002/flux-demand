@@ -192,9 +192,7 @@ function didComparisonDetail(w,pair){
   return didResult(w,result)+reportTrendSection(metric.label+' · '+pair.label,'','',
     workspaceTrendAndDays(daily,metric.label,metric.unit));
 }
-function didPanel(row,readOnly=false){
-  const w=currentDidWindow(row),head=didPanelHeader(row,readOnly,w);
-  if(!w||!validDidWindow(w))return head+didWindowHint(row,readOnly);
+function workspaceDidComparisons(row,w){
   const options=didSources(row,w).filter(o=>!w.placements?.length||w.placements.includes(o.group.placement));
   const chosen=w.observationSource;
   const multiplePlaces=new Set(options.map(o=>o.group.placement)).size>1;
@@ -203,9 +201,14 @@ function didPanel(row,readOnly=false){
     available.unshift({key:chosen&&!available.some(o=>o.key===chosen)?chosen:'daily',label:chosen&&chosen!=='daily'&&!options.some(o=>o.key===chosen)?'已保存的分组':'整段实验日报'});
   }
   const cache=new Map();
-  const comparisons=available.map(o=>didComparison(w,o.label,o.key,metric=>
+  return available.map(o=>didComparison(w,o.label,o.key,metric=>
     didObservations(row,{...w,observationSource:o.key,metric:metric.label,unit:metric.unit},cache)));
-  const selected=Math.max(0,available.findIndex(o=>o.key===chosen));
+}
+function didPanel(row,readOnly=false){
+  const w=currentDidWindow(row),head=didPanelHeader(row,readOnly,w);
+  if(!w||!validDidWindow(w))return head+didWindowHint(row,readOnly);
+  const chosen=w.observationSource,comparisons=workspaceDidComparisons(row,w);
+  const selected=Math.max(0,comparisons.findIndex(o=>o.key===chosen));
   const picker=comparisons.length>1?'<label>比较分组 <select data-did-detail>'+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
   return head+didMatrix(comparisons,w)+'<section class="did-comparisons">'+picker+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }

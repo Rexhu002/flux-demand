@@ -466,6 +466,7 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
   .pool-compact td[data-pool-field="title"] {grid-area:1/1}
   .pool-compact td[data-pool-field="state"] {grid-area:1/2}
   .pool-compact td[data-pool-field="placements"] {grid-area:2/1}
+  #results .pool-compact td.pool-exp-cell:has(.pool-experiment-result){display:block;grid-column:1/-1;grid-row:4}
   .pool-compact td[data-pool-field="owner"] {grid-area:2/2}
   .pool-compact td[data-pool-field="engineers"] {grid-area:3/1/4/4}
   .pool-compact tr:has(.pool-prd-link) td[data-pool-field="engineers"] {grid-column:1/3}
@@ -910,7 +911,7 @@ td.exp-delta-flat{color:#5d665f}
 
 .direction-slot{display:inline-flex;align-items:center;vertical-align:middle;max-width:100%}
 .direction-slot:has([data-external-direction])>.direction-fallback{display:none}
-.direction-slot .experiment-direction{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:2px 7px;border-radius:5px;font-size:11.5px;font-weight:650;line-height:1.5;white-space:normal;font-variant-numeric:tabular-nums}
+:is(.direction-slot,.compact-experiment-result) .experiment-direction{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:2px 7px;border-radius:5px;font-size:11.5px;font-weight:650;line-height:1.5;white-space:normal;font-variant-numeric:tabular-nums}
 .direction-positive{color:#9b352c;background:#fae9e5}
 .direction-negative{color:#246344;background:#e5f1e8}
 .direction-flat,.direction-pending{color:#546054;background:#edf0eb}
@@ -918,7 +919,7 @@ td.exp-delta-flat{color:#5d665f}
 .record-title-line{display:flex;align-items:baseline;gap:6px;min-width:0;max-width:100%}
 .record-title-line>:first-child{min-width:0;overflow-wrap:anywhere}
 .record-title-line>.status{flex:none;white-space:nowrap}
-.exp-entry .direction-slot,.board-exp-data .direction-slot,.requestname .direction-slot{display:flex;margin-block:3px}
+.exp-entry .direction-slot{display:flex;margin-block:3px}
 .experiment-report-heading{flex-wrap:wrap;row-gap:8px}
 .reference-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-inline-start:auto}
 .reference-tools .outline{min-height:30px;display:inline-flex;align-items:center;gap:5px;padding:4px 9px;font-size:13px}
@@ -941,3 +942,11 @@ td.exp-delta-flat{color:#5d665f}
 .ref-history li{display:grid;gap:4px;border-bottom:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
 .ref-history li:first-child{padding-top:0}
 @media(max-width:720px){.reference-tools{flex-basis:100%;margin-inline-start:0}}
+
+/* Demand lists display one consistent result from a single group, source and method. */
+.pool-experiment-result:has([data-compact-ready])>.compact-fallback{display:none}
+.pool-experiment-result,.compact-experiment-result{display:grid;gap:3px;min-width:0}
+.pool-experiment-result experiment-availability[hidden]{display:none}
+.pool-exp-summary .compact-experiment-result,.board-exp-data,.compact-experiment-result small{white-space:normal}
+.compact-experiment-result .compact-changes{display:flex;flex-wrap:wrap;gap:1px 8px;font-size:12px;line-height:1.5;color:var(--muted);font-variant-numeric:tabular-nums}
+.compact-changes>span{white-space:nowrap;font-weight:400}

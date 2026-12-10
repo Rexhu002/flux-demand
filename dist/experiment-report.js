@@ -21,9 +21,6 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
     '<div class="placement-report-stack" hidden>'+reports+'</div>';
 }
 let lastReportSource;
-if(typeof customElements!=='undefined'){
-let lastReportView;
-const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'CTR（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
 function externalSeries(days,arms,totals){
   const split=days.some(day=>day.groups)||totals?.some(t=>t.split),merged=days.some(day=>day.control)||totals?.some(t=>!t.split);
   const series=[];
@@ -48,6 +45,34 @@ function externalValue(day,series,metric){
   if(metric==='cpa')return values.deep?values.spend/values.deep:undefined;
   return values[metric];
 }
+function externalDidComparisons(data,ctx){
+  const w=ctx.window;
+  const days=data.days||[],series=externalSeries(days,data.arms||[]),pairs=[];
+  for(const control of series.filter(a=>a.role==='control')){
+    for(const treatment of series.filter(a=>a.role==='treatment'&&!!a.split===!!control.split)){
+      pairs.push({control,treatment,key:JSON.stringify([!!control.split,control.key,treatment.key]),label:treatment.label+' 相对 '+control.label});
+    }
+  }
+  const calendar={first:ctx.first,last:ctx.last,excluded:new Set([...ctx.excluded,w.intervention])};
+  const window={...w,metric:ctx.primaryMetric,unit:ctx.unit};
+  const comparisons=(pairs.length?pairs:[{label:'实验组相对对照组'}]).map(p=>didComparison(window,p.label,p.key,metric=>{
+    const samples=new Map(),key=({cost:'spend',imp:'impressions',click:'clicks'})[metric.key]||metric.key;
+    for(const day of days){
+      if(day.status==='ready'&&p.control)samples.set(day.date,{date:day.date,control:externalValue(day,p.control,key),treatment:externalValue(day,p.treatment,key)});
+    }
+    const label=[data.source,data.placement,p.label,({source_group_sum:'组总量',source_group_mean:'组均值'})[data.aggregation]].filter(Boolean).join(' · ');
+    return {calendar,samples,label};
+  }));
+  return {pairs,comparisons,window};
+}
+function externalDidMetricSupported(metric,units){
+  const key={消耗:'spend',曝光:'impressions',点击:'clicks',深转化:'deep',CTR:'ctr',CVR:'cvr',CPA:'cpa'}[experimentMetricLabel(metric)];
+  const unit={spend:['元'],impressions:['','次'],clicks:['','次'],deep:['','次','个'],ctr:['%','％'],cvr:['%','％'],cpa:['元','元/次']}[key];
+  return unit?.includes(units);
+}
+if(typeof customElements!=='undefined'){
+let lastReportView;
+const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'CTR（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
 const externalNumber=(value,metric)=>metric==='ctr'?groupNumber(value,'',false,metric):Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:4}):'—';
 function externalTable(days,metric,series){
   return '<table><thead><tr><th>日期（北京时间）</th>'+series.map(item=>'<th scope="col">'+esc(item.label)+'</th>').join('')+'<th>产出状态</th></tr></thead><tbody>'+
@@ -137,31 +162,14 @@ function externalTrend(days,metric,series){
 function externalDidReport(data,ctx,choice){
   const w=ctx.window,head=didPanelHeader(ctx,!ctx.editable,w,true);
   if(!w)return {html:head+didWindowHint(ctx,!ctx.editable)};
-  const key={消耗:'spend',曝光:'impressions',点击:'clicks',深转化:'deep',CTR:'ctr',CVR:'cvr',CPA:'cpa'}[experimentMetricLabel(ctx.primaryMetric)];
-  const unit={spend:['元'],impressions:['','次'],clicks:['','次'],deep:['','次','个'],ctr:['%','％'],cvr:['%','％'],cpa:['元','元/次']}[key];
   let note='';
-  if(!unit?.includes(ctx.unit))note='外部源未提供与本段指标及单位匹配的观测。';
+  if(!externalDidMetricSupported(ctx.primaryMetric,ctx.unit))note='外部源未提供与本段指标及单位匹配的观测。';
   else if(w.placements.length&&!w.placements.includes(data.placement))note='窗口版位与外部数据源版位不一致。';
   else if(!data.didWindow||['start','intervention','end'].some(k=>data.didWindow[k]!==w[k]))note='正在等待与本段分析窗口匹配的外部数据。';
   if(note)return {html:head+'<p role="status">'+esc(note)+'</p>'};
-  const days=data.days||[],series=externalSeries(days,data.arms||[]),pairs=[];
-  for(const control of series.filter(a=>a.role==='control')){
-    for(const treatment of series.filter(a=>a.role==='treatment'&&!!a.split===!!control.split)){
-      pairs.push({control,treatment,key:JSON.stringify([!!control.split,control.key,treatment.key]),label:treatment.label+' 相对 '+control.label});
-    }
-  }
+  const {pairs,comparisons,window}=externalDidComparisons(data,ctx);
   const pair=pairs.find(p=>p.key===choice)||pairs.find(p=>p.treatment.label===ctx.preferred&&(!ctx.preferredControl||p.control.label===ctx.preferredControl))||pairs[0];
   const selector=pairs.length>1?'<label>比较分组 <select data-external-control="did-pair">'+pairs.map(p=>'<option value="'+esc(p.key)+'" '+(p===pair?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
-  const calendar={first:ctx.first,last:ctx.last,excluded:new Set([...ctx.excluded,w.intervention])};
-  const window={...w,metric:ctx.primaryMetric,unit:ctx.unit};
-  const comparisons=(pairs.length?pairs:[{label:'实验组相对对照组'}]).map(p=>didComparison(window,p.label,p.key,metric=>{
-    const samples=new Map(),key=({cost:'spend',imp:'impressions',click:'clicks'})[metric.key]||metric.key;
-    for(const day of days){
-      if(day.status==='ready'&&p.control)samples.set(day.date,{date:day.date,control:externalValue(day,p.control,key),treatment:externalValue(day,p.treatment,key)});
-    }
-    const label=[data.source,data.placement,p.label,({source_group_sum:'组总量',source_group_mean:'组均值'})[data.aggregation]].filter(Boolean).join(' · ');
-    return {calendar,samples,label};
-  }));
   const selected=comparisons.find(p=>p.key===pair?.key)||comparisons[0];
   return {html:head+didMatrix(comparisons,window)+selector+didComparisonDetail(window,selected),pairKey:pair?.key,estimate:selected.focus.result};
 }

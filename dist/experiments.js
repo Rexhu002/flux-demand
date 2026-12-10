@@ -479,8 +479,9 @@ function focusExperimentEvidence(target,panel=document.querySelector('.experimen
   evidence.scrollIntoView({block:'center'});
   return true;
 }
-function setExperimentRoute(id,run){
-  const hash='#experiments/'+id+'/'+run;
+function setExperimentRoute(id,run,summary){
+  const query=summary?new URLSearchParams({source:summary.summarySource,method:summary.summaryMethod}).toString():'';
+  const hash='#experiments/'+id+'/'+run+(query?'?'+query:'');
   if(window.location.hash!==hash)history.pushState(null,'',window.location.pathname+window.location.search+hash);
 }
 function restoreExperimentRoute(){
@@ -606,7 +607,13 @@ document.addEventListener('click',e=>{
     dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';const target=rows.find(r=>r.id===selectedExperiment);
     experimentScope=scopeForExperimentTarget(target,experimentScope);
     viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;
-    if(target)setExperimentRoute(target.id,viewingSegment?.number||runNumber(target));
+    const compact=b.querySelector('.pool-experiment-result')||(!b.dataset.sid&&b.closest('.request-detail')?.querySelector('.pool-experiment-result'));
+    const result=compact?.querySelector('[data-compact-ready] [data-summary-method]')||compact?.querySelector('.compact-fallback [data-summary-method]');
+    if(result&&target){
+      experimentAnalysisMethod=result.dataset.summaryMethod;
+      lastReportSource={scope:JSON.stringify([companyId,String(target.id),String(runNumber(target))]),source:result.dataset.summarySource};
+    }
+    if(target)setExperimentRoute(target.id,viewingSegment?.number||runNumber(target),result?.dataset);
     if(b.dataset.sid)experimentAnalysisMethod='ordinary';
     render();
     if(target)recordUsage('experiment.view',target.id);
