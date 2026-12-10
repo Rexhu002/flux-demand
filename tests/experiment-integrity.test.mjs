@@ -289,6 +289,23 @@ test('shared experiment setup applies settings and SID changes atomically to the
   assert.equal(row.segmentHistory,undefined);assert.equal(row.sid,'B');
 });
 
+test('experiment and demand editors share placement enums, preserve untouched legacy scope and support clearing',()=>{
+  const ctx=app(),row={id:1,logs:[],sid:'B',placements:['需求入口'],trackingPlacements:['旧入口'],segmentHistory:[{placements:['封存入口']}]};
+  ctx.workspaceState={access:{placementPresets:['首页','搜索']}};
+  const html=ctx.placementPicker('segmentPlacements',ctx.trackPlacements(row),row,'未指定');
+  assert.match(html,/name="segmentPlacements" value="旧入口" checked/);
+  assert.match(html,/历史值/);assert.match(html,/value="搜索"/);assert.doesNotMatch(html,/data-placement-new/);
+  const box=(name,value,defaultChecked,checked)=>({type:'checkbox',name,value,defaultChecked,checked});
+  const save=(...elements)=>ctx.applyExperimentSetup(row,{elements,querySelector:()=>null},updatedAt);
+  const outer=box('placements','首页',false,true);
+  assert.equal(save(box('segmentPlacements','旧入口',true,true)),row);
+  assert.deepEqual(Array.from(save(outer).placements),['首页']);
+  const result=save(outer,box('segmentPlacements','首页',true,false),box('segmentPlacements','搜索',false,true));
+  assert.deepEqual(Array.from(result.placements),['搜索']);
+  assert.equal(result.trackingPlacements,undefined);assert.equal(result.segmentHistory,row.segmentHistory);
+  assert.deepEqual(Array.from(save(box('segmentPlacements','旧入口',true,false)).placements),[]);
+});
+
 test('SID next-day follow and manual overrides survive date edits, clearing and segment rollover',()=>{
   const c=app();
   for(const [day,next] of [['2026-12-02','2026-12-03'],['2026-12-31','2027-01-01'],['2024-02-28','2024-02-29'],['2026-02-28','2026-03-01']])

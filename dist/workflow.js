@@ -243,7 +243,7 @@ function demandExperimentSummary(r){
   const counts=arms.length?' · '+arms.filter(a=>a.role==='control').length+' 个对照组 / '+arms.filter(a=>a.role==='treatment').length+' 个实验组':'';
   const state=planned?'计划分组':live.length||r.sid?'第 '+stage.number+' 段':'尚未配置';
   return '<section class="request-config exp-summary-host"><div class="result-heading"><div><h3>实验配置</h3>'+(hasLinkedExperiment(r)&&typeof experimentDirectionLabel==='function'?experimentDirectionLabel(r,currentExperimentReadouts(r)):'')+'<span class="arm-status">'+esc(state+counts)+
-    (stage.start?' · '+esc(stage.start)+' 生效':'')+'</span></div><div class="exp-actions">'+edit+view+'</div></div>'+
+    (stage.start?' · '+esc(stage.start)+' 生效':'')+' · '+esc(trackPlacements(stage).join('、')||'未指定版位')+'</span></div><div class="exp-actions">'+edit+view+'</div></div>'+
     (live.length&&typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(r,true):'')+
     (shownOutcomes?'<small>工作区数据</small>'+shownOutcomes:live.length?'<p class="exp-note workspace-empty">工作区暂无完整日对照数据。</p>':'')+
     (arms.length?'<details class="config-params"><summary>分组与 SID（'+arms.length+' 组）</summary>'+armOverview(stage,arms)+'</details>':'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+

@@ -358,12 +358,12 @@ function openDialog(html){
   if(ownerPicker?.dataset?.liveOwner)void loadOwnerPicker(ownerPicker);
 }
 function demandEditSignature(form){
-  const setupFields=new Set([...experimentSetupKeys,...didDates.map(([key])=>'did_'+key),'armStart','armEnd','expStartMode','armReason','activateDraft','trackingPlacements','mergeTrackingPlacements']);
+  const setupFields=new Set([...experimentSetupKeys,...didDates.map(([key])=>'did_'+key),'armStart','armEnd','expStartMode','armReason','activateDraft','trackingPlacements','mergeTrackingPlacements','segmentPlacements']);
   return JSON.stringify([...new FormData(form)].filter(([key])=>!setupFields.has(key)));
 }
 // Include unnamed SID and placement controls as well as named form fields.
-function draftValues(form){
-  return JSON.stringify(Array.from(form.querySelectorAll('input,select,textarea'),field=>{
+function draftValues(form,skipName){
+  return JSON.stringify([...form.querySelectorAll('input,select,textarea')].filter(field=>field.name!==skipName).map(field=>{
     if(field.type==='checkbox'||field.type==='radio')return [field.name,field.value,field.checked];
     return [field.name,field.value];
   }));
@@ -531,7 +531,7 @@ document.addEventListener('submit', async event => {
   if (event.target.id !== 'reqform') return;
   event.preventDefault();
   if(!await reviewExperimentSetup(event.target))return;
-  const fd = new FormData(event.target), values = {...readWorkflow(fd),placements:fd.getAll('placements')};
+  const fd = new FormData(event.target), values = readWorkflow(fd);
   if(fd.has('externalEnd'))values.externalEnd=String(fd.get('externalEnd')||'');
   values.owners=selectedPeople(fd,'owner');
   values.owner=values.owners.join('、');
@@ -539,7 +539,6 @@ document.addEventListener('submit', async event => {
     values[key] = String(fd.get(key) || '').trim();
   }
   const previous = rows.find(row=>row.id===activeId);
-  if(previous?.placements===undefined&&!values.placements.length)delete values.placements;
   if(values.prdUrl&&!safeHttpUrl(values.prdUrl)){
     const input=event.target.elements.prdUrl;
     input.setCustomValidity('请填写有效的 HTTP 或 HTTPS 文档链接。');
@@ -554,7 +553,7 @@ document.addEventListener('submit', async event => {
     return;
   }
   const now = new Date().toISOString();
-  const labels = {...fieldLabels,externalEnd:'外部取数截止日', title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',metric:'主指标',demandSummary:'需求概述',prdUrl:'PRD 链接',engineers:'参与研发',placements:'流量版位'};
+  const labels = {...fieldLabels,externalEnd:'外部取数截止日', title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',metric:'主指标',demandSummary:'需求概述',prdUrl:'PRD 链接',engineers:'参与研发'};
   const changes = [];
   for (const [name,value] of Object.entries(values)) {
     if (!previous) break;
@@ -562,8 +561,8 @@ document.addEventListener('submit', async event => {
       if(previous.owner===values.owner && JSON.stringify(storedDemandOwners(previous))!==JSON.stringify(value)) changes.push('调整负责人名单');
       continue;
     }
-    const before = ['engineers','placements'].includes(name) ? [...(previous[name]||[])].sort().join('、') : previous[name]??'';
-    const after = ['engineers','placements'].includes(name) ? [...value].sort().join('、') : value;
+    const before = name==='engineers' ? [...(previous[name]||[])].sort().join('、') : previous[name]??'';
+    const after = name==='engineers' ? [...value].sort().join('、') : value;
     if (after === before) continue;
     if (['metric','demandSummary','title','conclusion','source','guardrail','prdUrl'].includes(name)) changes.push('更新'+labels[name]);
     else changes.push(labels[name]+'由「'+(before||'未填写')+'」调整为「'+(after||'未填写')+'」');
@@ -591,10 +590,12 @@ document.addEventListener('submit', async event => {
     id:previous?.id??Math.max(workspaceState?.access?.demandPrivacy?.nextId||1001,Math.max(1000,...rows.map(x=>x.id))+1), created:previous?.created??now, updated:now,
     archived:previous?.archived??false, logs:[...(previous?.logs??[]),...(changes.length?[{at:now,text:changes.join('；')}]:[])]
   };
+  let experimentChanged=false;
   try{
     const original=previous||next;
     const grouped=applyExperimentSetup(original,event.target,now);
     if(grouped!==original){
+      experimentChanged=true;
       const originalLogs=(original.logs||[]).length;
       next={...grouped,...values,id:next.id,created:next.created,archived:next.archived,updated:now,
         logs:[...next.logs,...grouped.logs.slice(originalLogs)]};
@@ -602,14 +603,13 @@ document.addEventListener('submit', async event => {
   }catch(issue){
     showArmIssue(event.target,issue,event.target.querySelector('#form-error'));return;
   }
-  if(previous&&JSON.stringify(previous.placements||[])!==JSON.stringify(next.placements||[]))next=withDemandPlacements(next,next.placements);
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!await save(next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {
     view.nav='需求空间';
     view.page=1;
   }
-  if (previous && previous.state!==next.state && changes.length===1) refreshDemandState(next.id);
+  if (previous && !experimentChanged && previous.state!==next.state && changes.length===1) refreshDemandState(next.id);
   else render();
   details(next.id); toast(previous?'需求已更新':'需求已创建');
 });

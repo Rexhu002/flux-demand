@@ -50,7 +50,7 @@ function updateStartControls(elements,event,sidChanged){
 }
 async function reviewExperimentSetup(form){
   const panel=form.querySelector('#demand-arm-fields');
-  if(!panel||panel.hidden||form.id==='reqform'&&panel.dataset.draftBaseline===draftValues(panel))return true;
+  if(!panel||panel.hidden||panel.dataset.fieldsBaseline===draftValues(panel,'segmentPlacements'))return true;
   const {armStart,expStart,expStartMode,launchDate}=form.elements;
   const launch=panel.dataset.newRun==='true'&&launchDate.value===launchDate.defaultValue?'':launchDate.value;
   const action=await chooseExperimentStart(armStart.value,expStart.value,launch);
@@ -117,7 +117,7 @@ function experimentSetupFacts(stage){
   return values.length?'<dl class="request-facts">'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>':'';
 }
 function experimentSetupDisclosure(stage,edit=''){
-  return '<details class="experiment-config"><summary>实验配置 · '+esc(trackPlacements(stage).join('、')||'全部版位')+'</summary>'+
+  return '<details class="experiment-config"><summary>实验配置 · '+esc(trackPlacements(stage).join('、')||'未指定版位')+'</summary>'+
     armOverview(stage)+experimentSetupFacts(stage)+edit+'</details>';
 }
 function armFields(role,arm={},draft=false){
@@ -159,7 +159,10 @@ function mountExperimentSetup(target,row={}){
   const did=currentDidWindow(row);
   const initialSid=existing?row.sidStart||'':armInitialDate(row,false),mode=experimentStartMode(row);
   const beginDate=row.expStart||(!existing&&mode==='follow'?sidNextDay(initialSid):'');
-  target.innerHTML='<section><h3>实验分组与 SID</h3><p class="exp-note">同组多个 SID 用逗号分隔。复制一列 SID 可按分组逐行粘贴。</p>'+
+  const demandSelection=editedPlacementValues(target.closest('form'),'placements');
+  const scopePicker=values=>placementPicker('segmentPlacements',values,row,'未指定');
+  target.innerHTML=scopePicker(demandSelection??trackPlacements(row))+
+    '<section><h3>实验分组与 SID</h3><p class="exp-note">同组多个 SID 用逗号分隔。复制一列 SID 可按分组逐行粘贴。</p>'+
     armSections(arms,true)+'</section><div data-arm-effective class="formgrid"><label class="field">SID 切换日（北京时间）<input required name="armStart" type="date" max="'+reportToday()+'" value="'+esc(initialSid)+'"></label>'+
     '<label class="field">实验开始日<input name="expStart" type="date" value="'+esc(beginDate)+'"></label>'+
     '<label class="field">开始日规则<select name="expStartMode"><option value="follow" '+(mode==='follow'?'selected':'')+'>跟随切换日（次日）</option><option value="manual" '+(mode==='manual'?'selected':'')+'>手动指定</option></select></label>'+
@@ -180,6 +183,10 @@ function mountExperimentSetup(target,row={}){
     if(changedRun){
       if(newRun){currentSid=field.value;originalBegin=form.elements.expStart.value;originalMode=form.elements.expStartMode.value;field.value=currentSid===initialSid?nextSid:currentSid;}
       else{nextSid=field.value;field.value=currentSid;}
+      if(!demandSelection&&Array.isArray(row.trackingPlacements)&&Array.isArray(row.placements)&&
+        editedPlacementValues(form,'segmentPlacements')===null){
+        target.querySelector('.demand-placement').outerHTML=scopePicker(newRun?row.placements:trackPlacements(row));
+      }
       switching=newRun;
     }
     const date=field.value;
@@ -212,6 +219,7 @@ function mountExperimentSetup(target,row={}){
   };
   target.oninput=update;target.onchange=update;update();
   target.dataset.draftBaseline=draftValues(target);
+  target.dataset.fieldsBaseline=draftValues(target,'segmentPlacements');
 }
 function openDemandArms(form,row){
   const target=form.querySelector('#demand-arm-fields'),button=form.querySelector('[data-edit-arms]');
@@ -220,7 +228,7 @@ function openDemandArms(form,row){
     target.replaceChildren();target.hidden=true;button.setAttribute('aria-expanded','false');button.textContent='编辑实验配置';return;
   }
   target.hidden=false;mountExperimentSetup(target,row||{});
-  button.setAttribute('aria-expanded','true');button.textContent='撤销本次配置编辑';target.querySelector('input').focus();
+  button.setAttribute('aria-expanded','true');button.textContent='撤销本次配置编辑';target.querySelector('[data-arm-sid]')?.focus();
 }
 // Match membership as a set but retain stored SID strings used by observations and imports.
 function armIdentity(arm){
@@ -284,9 +292,21 @@ function saveArmDraft(row,arms,start,expEnd,guardrail,now){
     logs:[...(row.logs||[]),{at:now,text:'更新实验分组草稿'}]};
 }
 function applyExperimentSetup(row,form,now){
+  const placements=editedPlacementValues(form,'segmentPlacements')??editedPlacementValues(form,'placements');
+  const next=applyExperimentFields(row,form,now);
+  if(placements===null)return next;
+  const current=trackPlacements(next);
+  const sameScope=stored=>stored.length===placements.length&&placements.every(p=>stored.includes(p));
+  if(sameScope(current)&&sameScope(next.placements||[]))return next;
+  const label=placements.join('、')||'未指定';
+  const change=sameScope(current)?'需求流量版位同步为「'+label+'」':'流量版位由「'+(current.join('、')||'未指定')+'」调整为「'+label+'」';
+  return {...withDemandPlacements(next,placements),updated:now,logs:[...(next.logs||[]),{at:now,text:change}]};
+}
+function applyExperimentFields(row,form,now){
   const panel=form.querySelector('#demand-arm-fields');
   if(!panel||panel.hidden||panel.dataset.draftBaseline===draftValues(panel))return row;
   if(panel.dataset.isNew!=='true'&&panel.dataset.baseline!==experimentSetupBaseline(row))throw Error('实验配置已更新，请重新打开。');
+  if(panel.dataset.fieldsBaseline===draftValues(panel,'segmentPlacements'))return row;
   const values={};
   for(const k of experimentSetupKeys){
     const field=form.elements[k];
@@ -416,22 +436,29 @@ function placementChoice(name,value,checked){
 function placementPresets(){
   return typeof workspaceState!=='undefined'&&workspaceState?.access?.placementPresets||['信息流','详情页推荐卡','周边推荐卡','搜索结果页','激励视频'];
 }
-function demandPlacementChoices(selected){
+function demandPlacementChoices(selected,name='placements'){
   const presets=placementPresets();
   return [...new Set([...selected,...presets])].map(value=>{
-    const option=placementChoice('placements',value,selected.includes(value));
+    const option=placementChoice(name,value,selected.includes(value));
     return presets.includes(value)?option:option.replace('</label>',' <small>历史值</small></label>');
   }).join('')||'<p>暂无可选版位</p>';
 }
 function placementPicker(name,selected,row={},empty='全部版位'){
-  if(name==='placements')return '<div class="field demand-placement" data-empty="'+esc(empty)+'"><label for="demand-placement-toggle">流量版位</label>'+
-    '<button id="demand-placement-toggle" class="demand-select" type="button" aria-expanded="false" aria-controls="demand-placement-options"><span>'+esc(selected.join('、')||empty)+'</span></button>'+
-    '<div id="demand-placement-options" class="demand-placement-menu" role="group" aria-label="流量版位" hidden>'+demandPlacementChoices(selected)+'</div></div>';
+  if(name==='placements'||name==='segmentPlacements'){
+    const id=name==='placements'?'demand-placement':'segment-placement';
+    return '<div class="field demand-placement" data-empty="'+esc(empty)+'"><label for="'+id+'-toggle">流量版位</label>'+
+      '<button id="'+id+'-toggle" class="demand-select" type="button" aria-expanded="false" aria-controls="'+id+'-options"><span>'+esc(selected.join('、')||empty)+'</span></button>'+
+      '<div id="'+id+'-options" class="demand-placement-menu" role="group" aria-label="流量版位" hidden>'+demandPlacementChoices(selected,name)+'</div></div>';
+  }
   const options=new Set([...selected,...demandPlacements(row),...observedPlacements(row),
     ...(typeof rows==='undefined'?[]:rows.flatMap(r=>demandPlacements(r))),...placementPresets()]);
   return '<details class="placement-picker" data-placement-name="'+name+'" data-empty="'+empty+'"><summary>流量版位 · <span>'+esc(selected.join('、')||empty)+'</span></summary>'+
     '<div class="placement-options">'+[...options].map(v=>placementChoice(name,v,selected.includes(v))).join('')+'</div>'+
     '<div class="add-person"><input data-placement-new maxlength="120" placeholder="自定义版位" aria-label="自定义版位"><button type="button" class="outline" data-placement-add>添加版位</button></div></details>';
+}
+function editedPlacementValues(form,name){
+  const inputs=Array.from(form.elements).filter(input=>input.type==='checkbox'&&input.name===name);
+  return inputs.some(input=>input.checked!==input.defaultChecked)?inputs.filter(input=>input.checked).map(input=>input.value):null;
 }
 function placementValues(picker){
   return [...picker.querySelectorAll('input:checked')].map(input=>input.value);
@@ -441,11 +468,12 @@ function setDemandPlacementOpen(field,open){
   field.querySelector('.demand-placement-menu').hidden=!open;
 }
 document.addEventListener('click',event=>{
-  const field=document.querySelector('#reqform .demand-placement');
-  if(!field)return;
+  const field=event.target.closest('.demand-placement');
+  for(const open of document.querySelectorAll('.demand-placement-menu:not([hidden])')){
+    if(open.parentElement!==field)setDemandPlacementOpen(open.parentElement,false);
+  }
   const toggle=event.target.closest('.demand-select');
-  if(toggle)setDemandPlacementOpen(field,toggle.getAttribute('aria-expanded')==='false');
-  else if(!field.contains(event.target))setDemandPlacementOpen(field,false);
+  if(field&&toggle)setDemandPlacementOpen(field,toggle.getAttribute('aria-expanded')==='false');
 });
 document.addEventListener('focusout',event=>{
   const field=event.target.closest?.('.demand-placement');
