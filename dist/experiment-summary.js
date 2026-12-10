@@ -23,32 +23,42 @@ function externalDayOverview(run,expanded=false){
   return '<small class="external-summary-values" title="'+esc([heading,...parts.map(p=>p.label)].join('\n'))+'"><b>'+esc(heading)+'</b>'+
     visible.map(p=>'<span>'+esc(p.label)+'</span>').join('')+(parts.length>visible.length?'<span>另有 '+(parts.length-visible.length)+' 个版位</span>':'')+'</small>';
 }
-// Count treatment arms once across placements. Keep merged-only evidence separate.
 function experimentMetricSpec(){
   const key=(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
   const labels={cost:'消耗',imp:'曝光',click:'点击',ctr:'CTR',deep:'深转化',cvr:'CVR',cpa:'CPA'};
   return {key,label:labels[key]||'消耗',lower:key==='cpa'};
 }
-function directionBadge(comparisons,total,source,metric){
-  const groups=new Map();
-  for(const {id,change} of comparisons){
-    if(!Number.isFinite(change))continue;
-    const sign=Math.sign(metric.lower?-change:change);
-    const flags=groups.get(id)||{up:false,down:false};
-    if(sign>0)flags.up=true;
-    if(sign<0)flags.down=true;
-    groups.set(id,flags);
+function measuredDirection(control,treatment){
+  if(!Number.isFinite(control)||!Number.isFinite(treatment))return null;
+  const delta=treatment-control;
+  const lift=relativeLift(control,treatment);
+  if(control!==0&&!Number.isFinite(lift))return null;
+  return {sign:Math.sign(delta),lift:control===0?null:lift};
+}
+function directionBadge(comparisons,source,metric){
+  // An adapter can return merged data for one placement and per-arm data for another.
+  const split=comparisons.filter(c=>!c.merged);
+  const candidates=split.length?split:comparisons;
+  const rank=c=>c.sign===0?0:(metric.lower?-c.sign:c.sign)>0?2:1;
+  const size=c=>c.lift==null?-1:Math.abs(c.lift);
+  let best;
+  for(const item of candidates){
+    if(!best||rank(item)>rank(best)||(rank(item)===rank(best)&&size(item)>size(best)))best=item;
   }
-  const split=[...groups].filter(([id])=>id!==null).map(([,value])=>value);
-  const merged=!split.length&&groups.has(null);
-  const assessed=merged?[groups.get(null)]:split;
-  const n=assessed.length,up=assessed.filter(g=>g.up).length;
-  const state=up?'positive':assessed.some(g=>g.down)?'negative':n?'flat':'pending';
+  const state=best?['flat','negative','positive'][rank(best)]:'pending';
   const name={positive:'正向',negative:'负向',flat:'持平',pending:'待判断'}[state];
-  const ratio=n?up+'/'+n+' 组（'+Number((100*up/n).toFixed(1))+'%）':'';
-  const text=name+(merged?' · 合并结果':n?' · '+(up?'':'正向 ')+ratio:'');
-  const info=[metric.label+(metric.lower?'下降':'上升')+'为正向',source,merged?'数据源只给出合并结果，无法统计单组比例':'正向组数 / 可判断组数。同一实验组只计一次，任一版位正向即计为正向',
-    !merged&&total>n?(total-n)+' 组暂无可比结果，未计入比例':'',!merged&&groups.has(null)?'合并结果未计入单组比例':''].filter(Boolean).join(' · ');
+  let text=name;
+  if(best){
+    if(best.lift==null)text+=' · 对照为 0';
+    else{
+      const precision=best.lift!==0&&Math.abs(best.lift)<0.01?{maximumSignificantDigits:2}:{maximumFractionDigits:2};
+      text+=' '+best.lift.toLocaleString('zh-CN',{...precision,signDisplay:'exceptZero'})+'%';
+    }
+    if(best.merged)text+=' · 合并结果';
+  }
+  const info=[source,metric.label+(metric.lower?'下降':'上升')+'为正向',best?.label,
+    best?(best.lift==null?'对照值为 0，无法计算相对涨跌幅':'相对对照组的涨跌幅'):'暂无可比数据',
+    candidates.length>1?'有正向结果时显示改善幅度最大的一组，否则显示表现最差的一组':''].filter(Boolean).join(' · ');
   return '<span class="experiment-direction direction-'+state+'" title="'+esc(info)+'" aria-label="'+esc(metric.label+'方向：'+text+'。'+info)+'">'+esc(text)+'</span>';
 }
 function externalDirectionValue(v,key){
@@ -65,27 +75,39 @@ function externalDirectionBadge(run){
     const day=place.latest;if(!day)continue;
     const baseline=externalDirectionValue(day.groups?day.groups[control?.id]:day.control,metric.key);
     if(!Number.isFinite(baseline))continue;
-    const pairs=day.groups?arms.map(a=>[a.id,day.groups[a.id]]):[[arms.length===1?arms[0].id:null,day.treatment]];
-    for(const [id,values] of pairs){
-      const value=externalDirectionValue(values,metric.key);
-      if(Number.isFinite(value))comparisons.push({id,change:value-baseline});
+    const pairs=day.groups?arms.map(a=>({name:a.name,values:day.groups[a.id]})):
+      [{name:arms.length===1?arms[0].name:'实验组合并',values:day.treatment,merged:arms.length>1}];
+    for(const pair of pairs){
+      const result=measuredDirection(baseline,externalDirectionValue(pair.values,metric.key));
+      if(!result)continue;
+      const reference=day.groups?control?.name:run.arms.filter(a=>a.role==='control').length===1?control?.name:'对照组合并';
+      const label=[pair.name,'对比'+(reference||'对照组'),place.placement,day.date].filter(Boolean).join(' · ');
+      comparisons.push({...result,merged:pair.merged,label});
     }
   }
-  return comparisons.length?directionBadge(comparisons,arms.length,'外部取数 · 各版位最近完整日 · 对照 '+(control?.name||'对照组'),metric):'';
+  return comparisons.length?directionBadge(comparisons,'外部取数 · 各版位最近完整日',metric):'';
 }
 function workspaceDirectionBadge(row,readings){
   const metric=experimentMetricSpec();
   const canonical=s=>String(s||'').split(/[,，、]/).map(v=>v.trim()).filter(Boolean).sort().join(',');
   const arms=new Set((row.experimentArms||[]).filter(a=>a.role==='treatment').map(a=>canonical(a.sid)).filter(Boolean));
   if(!arms.size)for(const g of row.metricGroups||[])if(g.sid)arms.add(canonical(g.sid));
-  const values=readings.filter(r=>r.metric===metric.label).map(r=>{
-    const id=r.controlSid&&r.sid?canonical(r.sid):arms.size===1?[...arms][0]:null;
-    let change=r.change;
-    if(!Number.isFinite(change)&&(r.comparison!=='等流量变化'||r.control===0&&r.basis&&r.basis!=='缺少有效分流量')&&r.control!=null&&r.treatment!=null&&r.control!==''&&r.treatment!=='')
-      change=Number(r.treatment)-Number(r.control);
-    return {id,change};
-  });
-  return directionBadge(values,arms.size,'工作区当前段 · 完整日对照结果',metric);
+  const comparisons=[];
+  for(const r of readings){
+    if(r.metric!==metric.label)continue;
+    let result;
+    if(Number.isFinite(r.change))result={sign:Math.sign(r.change),lift:r.change};
+    else{
+      if(r.comparison==='等流量变化'&&!(r.control===0&&r.basis&&r.basis!=='缺少有效分流量'))continue;
+      if([r.control,r.treatment].some(v=>v==null||v===''))continue;
+      result=measuredDirection(Number(r.control),Number(r.treatment));
+    }
+    if(!result)continue;
+    const merged=!(r.controlSid&&r.sid)&&arms.size!==1;
+    const label=[r.group||r.sid,r.placement,r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date,r.comparison].filter(Boolean).join(' · ');
+    comparisons.push({...result,merged,label});
+  }
+  return directionBadge(comparisons,'工作区当前段 · 完整日对照结果',metric);
 }
 function experimentDirectionLabel(row,readings=[],company){
   const fallback=workspaceDirectionBadge(row,readings);
