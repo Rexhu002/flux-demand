@@ -23,7 +23,8 @@ function externalDayOverview(run,expanded=false){
   return '<small class="external-summary-values" title="'+esc([heading,...parts.map(p=>p.label)].join('\n'))+'"><b>'+esc(heading)+'</b>'+
     visible.map(p=>'<span>'+esc(p.label)+'</span>').join('')+(parts.length>visible.length?'<span>另有 '+(parts.length-visible.length)+' 个版位</span>':'')+'</small>';
 }
-const poolMetricNames={cost:'消耗',imp:'曝光',click:'点击',ctr:'CTR',deep:'深转化',cvr:'CVR',cpa:'CPA'};
+const poolMetricNames={cost:'消耗',click:'点击',deep:'深转化',imp:'曝光',ctr:'CTR',cvr:'CVR',cpa:'CPA'};
+const poolCountLabels={click:'点击数',deep:'转化数'};
 function experimentMetricSpec(){
   const key=(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
   return {key,label:poolMetricNames[key]||'消耗',lower:key==='cpa'};
@@ -153,12 +154,17 @@ function compactExperimentResult(candidates,method,source,reason=''){
     }
     return '对照为 0';
   };
-  const headline=[methodName,direction,best?metric.label+' '+format(metric.key,best.lift):''].filter(Boolean).join(' · ');
+  const headline=[methodName,direction,best?(poolCountLabels[metric.key]||metric.label)+' '+format(metric.key,best.lift):''].filter(Boolean).join(' · ');
   const title=[source,best?.label,best?.merged?'合并结果':'',best?(did?'相对净变化 = DID 净变化 / 按对照趋势推算的实验组指标。推算值非正时显示净变化原值。':'相对对照组的主指标涨跌幅'):'',reason].filter(Boolean).join(' · ');
   let others='';
   if(best){
-    others=Object.entries(poolMetricNames).filter(([k])=>k!==metric.key&&(Number.isFinite(best.changes?.[k])||did&&best.net?.[k])).map(([k,label])=>
-      '<span>'+label+' '+esc(format(k,best.changes[k]))+'</span>').join('');
+    for(const [key,label] of Object.entries(poolMetricNames)){
+      if(key===metric.key)continue;
+      const change=best.changes?.[key],available=Number.isFinite(change)||did&&best.net?.[key];
+      if(!available&&!poolCountLabels[key])continue;
+      const value=available?format(key,change):'—';
+      others+='<span'+(key==='deep'?' title="转化数按深转化统计"':'')+'>'+(poolCountLabels[key]||label)+' '+esc(value)+'</span>';
+    }
   }
   return '<span class="compact-experiment-result" data-summary-method="'+method+'" data-summary-source="'+(source.startsWith('外部')?'external':'workspace')+'" title="'+esc(title)+'">'+
     '<span class="experiment-direction direction-'+state+'">'+esc(headline)+'</span>'+

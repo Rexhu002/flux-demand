@@ -117,3 +117,22 @@ test('DID net lift uses the control trend and keeps secondary metrics on the win
   assert.match(html,/CTR \+10%/);assert.doesNotMatch(html,/90%/);
   assert.equal(c.compactExternalResult(run,'did'),'');
 });
+
+test('demand summaries put click and deep conversion changes directly after spend',()=>{
+  const c=vm.createContext({esc,document:{addEventListener:noop},companyProfile:{primary_metric:'cost'}});
+  for(const name of ['group-report','experiment-summary'])vm.runInContext(read(name),c);
+  const comparison={control:{spend:100,clicks:40,deep:10,impressions:1000},treatment:{spend:108,clicks:44,deep:8,impressions:1200}};
+  const ordinary=c.compactExternalResult({...run,placements:[{latest:comparison}]},'ordinary');
+  const did={start:'2026-11-20',end:'2026-11-27',comparisons:[{placement:'推荐',control:'a',treatment:'b',split:true,
+    values:{cost:{effect:8,reference:100},click:{effect:4,reference:40},deep:{effect:-2,reference:10},imp:{effect:200,reference:1000}}}]};
+  const workspace=c.compactWorkspaceResult({},[{metric:'消耗',change:8,metrics:[{label:'曝光',lift:20},{label:'点击',lift:10},{label:'深转化',lift:-20}]}]);
+  for(const html of [ordinary,c.compactExternalResult({...run,did},'did'),workspace]){
+    const visible=html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+    assert.match(visible,/消耗 \+8% 点击数 \+10% 转化数 -20% 曝光 \+20%/);
+  }
+  const incomplete=c.compactWorkspaceResult({},[{metric:'消耗',change:0,metrics:[{label:'点击',lift:0}]}]);
+  assert.match(incomplete,/点击数 0%/);assert.match(incomplete,/转化数 —/);
+  c.companyProfile.primary_metric='click';
+  const clicks=c.compactExternalResult({...run,placements:[{latest:comparison}]},'ordinary');
+  assert.equal((clicks.match(/点击数/g)||[]).length,1);
+});
