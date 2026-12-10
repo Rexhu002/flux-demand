@@ -915,6 +915,9 @@ td.exp-delta-flat{color:#5d665f}
 .direction-negative{color:#246344;background:#e5f1e8}
 .direction-flat,.direction-pending{color:#546054;background:#edf0eb}
 .direction-slot experiment-availability:not([hidden]){display:inline-flex}
+.record-title-line{display:flex;align-items:baseline;gap:6px;min-width:0;max-width:100%}
+.record-title-line>:first-child{min-width:0;overflow-wrap:anywhere}
+.record-title-line>.status{flex:none;white-space:nowrap}
 .exp-entry .direction-slot,.board-exp-data .direction-slot,.requestname .direction-slot{display:flex;margin-block:3px}
 .experiment-report-heading{flex-wrap:wrap;row-gap:8px}
 .reference-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-inline-start:auto}

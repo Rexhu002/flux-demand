@@ -2,9 +2,9 @@
 
 const poolColumns = [
   {field:'title', label:'需求名称', min:166},
+  {field:'state', label:'状态', min:80},
   {field:'priority', label:'优先级', min:90},
   {field:'rank', label:'绝对优先级', min:100},
-  {field:'state', label:'状态', min:80},
   {field:'owner', label:'负责人', min:86},
   {field:'engineers', label:'研发', min:96},
   {field:'prdUrl', label:'需求文档', min:88},

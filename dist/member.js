@@ -65,7 +65,7 @@ function memberDemandPage(rows,route,company){
   if(/^\d+$/.test(route)){
     const row=rows.find(r=>String(r.id)===route);
     return '<section class="pool member-panel"><a class="member-back" href="#demands">返回需求池</a>'+
-      (row?'<header><small>AD-'+esc(row.id)+'</small><h2>'+esc(row.title)+'</h2>'+memberStatus(row)+'</header>'+memberExternalSummary(row,company,true)+'<h3>排期</h3>'+
+      (row?'<header><small>AD-'+esc(row.id)+'</small><div class="record-title-line"><h2>'+esc(row.title)+'</h2>'+memberStatus(row)+'</div></header>'+memberExternalSummary(row,company,true)+'<h3>排期</h3>'+
         (memberSchedule(row)||'待排期')+'<div data-member-timeline="'+esc(row.id)+'" aria-live="polite">正在读取需求时间线…</div>'+(memberHasExperiment(row)?'<p><a class="outline" href="#experiments/'+esc(row.id)+'">查看实验进度</a></p>':''):
         '<p>当前没有可查看的需求。</p>')+'</section>';
   }
@@ -89,9 +89,9 @@ function memberExperimentList(rows,route,company){
   const filters=[['','实验中'],['ended','已结束'],['all','全部']].map(([key,label])=>
     memberRouteLink('#experiments'+(key?'/'+key:''),label,scope===key)).join('');
   const entries=shown.map(r=>memberRouteLink('#experiments/'+(scope?scope+'/':'')+esc(r.id),
-    '<small>AD-'+esc(r.id)+'</small><b>'+esc(r.title)+'</b><span class="exp-entry-meta">'+memberStatus(r)+'</span>'+memberExternalSummary(r,company),r===selected,'exp-entry')).join('');
-  const info=selected?'<section class="pool member-panel member-exp-detail"><header><small>AD-'+esc(selected.id)+'</small><h2>'+esc(selected.title)+'</h2>'+
-    memberStatus(selected)+'</header><section data-member-metrics="'+esc(selected.id)+'" data-member-segment="'+esc(id?(parts[parts.indexOf(id)+1]||''):'')+'" aria-live="polite">'+(!id||!parts[parts.indexOf(id)+1]||Number(parts[parts.indexOf(id)+1])===selected.segment?
+    '<span class="record-title-line"><b>'+esc(r.title)+'</b>'+memberStatus(r)+'</span><small>AD-'+esc(r.id)+'</small>'+memberExternalSummary(r,company),r===selected,'exp-entry')).join('');
+  const info=selected?'<section class="pool member-panel member-exp-detail"><header><small>AD-'+esc(selected.id)+'</small><div class="record-title-line"><h2>'+esc(selected.title)+'</h2>'+
+    memberStatus(selected)+'</div></header><section data-member-metrics="'+esc(selected.id)+'" data-member-segment="'+esc(id?(parts[parts.indexOf(id)+1]||''):'')+'" aria-live="polite">'+(!id||!parts[parts.indexOf(id)+1]||Number(parts[parts.indexOf(id)+1])===selected.segment?
       (selected.segment?'第 '+esc(selected.segment)+' 段实验':'')+memberDateLine('工作区最近出数日',selected.latestDay):'')+'正在读取实验数据…</section><a class="member-back" href="#demands/'+esc(selected.id)+'">查看关联需求</a></section>':
     '<section class="pool exp-empty">'+(id?'当前没有可查看的关联实验。':'当前范围内没有符合条件的实验。')+'</section>';
   return '<div class="exp-split"><aside class="pool exp-directory"><div class="exp-directory-head"><h2>实验目录</h2><nav class="member-segment" aria-label="实验状态">'+filters+

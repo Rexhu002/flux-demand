@@ -437,7 +437,7 @@ function experimentDetail(active) {
 
   const external=typeof demoMode!=='undefined'&&!demoMode&&active.visibility!=='private'?
     externalReportControls(active.id,stage.number,companyId,null,original,!stage.closed&&!active.archived):typeof demoMode!=='undefined'&&demoMode?demoExternalReportControls(active,original,companyId):'';
-  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
+  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><div class="record-title-line"><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2>'+pill(active.state,states,stateColors)+'</div></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     '<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
     (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportPlacementFilter(scope)+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
@@ -465,8 +465,8 @@ function experimentEntry(row,selected,reportedYesterday=false){
   const code='AD-'+row.id+(row.experimentId?' · '+row.experimentId:'')+(row.sid?' · SID '+row.sid:'');
   const measure=poolExperimentSummary(row);
   return '<button type="button" class="exp-entry exp-summary-host" data-workspace-yesterday="'+reportedYesterday+'" data-exp-select="'+row.id+'" aria-controls="exp-content"'+
-    (selected?' aria-current="true"':'')+'><b>'+esc(row.title)+'</b>'+(typeof experimentDirectionLabel==='function'?experimentDirectionLabel(row,measure.readings):'')+'<small>'+esc(code)+'</small>'+
-    '<span class="exp-entry-meta">'+pill(row.state,states,stateColors)+'<small class="'+(measure.hasWorkspace?'workspace-result':'workspace-empty')+'">工作区 · '+esc(measure.label)+'</small></span>'+(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+'</button>';
+    (selected?' aria-current="true"':'')+'><span class="record-title-line"><b>'+esc(row.title)+'</b>'+pill(row.state,states,stateColors)+'</span>'+(typeof experimentDirectionLabel==='function'?experimentDirectionLabel(row,measure.readings):'')+'<small>'+esc(code)+'</small>'+
+    '<small class="'+(measure.hasWorkspace?'workspace-result':'workspace-empty')+'">工作区 · '+esc(measure.label)+'</small>'+(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+'</button>';
 }
 let experimentPoolReturn=null;
 function focusExperimentEvidence(target,panel=document.querySelector('.experiment-takeaway')){
@@ -530,7 +530,7 @@ function renderExperiments(){
     return scopedMetricGroups(row).some(group=>groupDays(row,group,{start:yesterday,through:yesterday}).length);
   }).map(r=>r.id));
   const entries=visible.map(row=>experimentEntry(row,row.id===selectedExperiment,reported.has(row.id))).join('');
-  const options=visible.map(row=>'<option value="'+row.id+'"'+(row.id===selectedExperiment?' selected':'')+'>'+esc(row.title)+' · AD-'+row.id+'</option>').join('');
+  const options=visible.map(row=>'<option value="'+row.id+'"'+(row.id===selectedExperiment?' selected':'')+'>'+esc(row.title)+' · '+esc(row.state)+' · AD-'+row.id+'</option>').join('');
   $('#experiments').innerHTML='<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录</h2>'+filters+
     '<p class="exp-data-coverage" role="status" title="工作区或外部取数昨日至少有一组完整日数据，同一需求只计一次">昨日已出数 <b data-directory-coverage="'+yesterday+'">'+reported.size+' / '+visible.length+'</b> 项</p></div>'+
     (visible.length?'<nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+

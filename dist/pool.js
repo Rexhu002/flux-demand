@@ -100,8 +100,9 @@ function experimentGlanceCard(row,readings){
   const shown=primary.flatMap(r=>evidenceForReading(evidence,r));
   const remaining=evidence.filter(e=>!shown.includes(e));
   const body=(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[])).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
-  return '<article class="glance-card" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(readings.length)+'"><header class="glance-context"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button><button type="button" class="mobile-exp-link" aria-label="查看'+esc(row.title)+'实验明细" data-experiment-link="'+row.id+'">'+icon('right')+'</button>'+
-    '<small>'+esc([row.state,row.experimentArms?row.experimentArms.map(a=>a.name+' · '+a.sid).join(' / '):row.sid?'SID '+row.sid:''].filter(Boolean).join(' · '))+'</small></header>'+body+
+  const groups=row.experimentArms?row.experimentArms.map(a=>a.name+' · '+a.sid).join(' / '):row.sid?'SID '+row.sid:'';
+  return '<article class="glance-card" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(readings.length)+'"><header class="glance-context"><span class="record-title-line"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+pill(row.state,states,stateColors)+'</span><button type="button" class="mobile-exp-link" aria-label="查看'+esc(row.title)+'实验明细" data-experiment-link="'+row.id+'">'+icon('right')+'</button>'+
+    (groups?'<small>'+esc(groups)+'</small>':'')+'</header>'+body+
     '<footer>'+adjustGroupButton(row)+'<button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+
     (!readings.length?'<button class="glance-open" data-daily-add="'+row.id+'">录入实验数据</button>':'')+'</footer></article>';
 }
@@ -139,7 +140,8 @@ function renderDeskInspector(item){
   const decision='<section class="desk-decision">'+(recent?decisionTimeline(row):'<p>本段实验尚未记录决策。</p>')+
     (row.collected?'<p>实际回收日期 · '+esc(row.collected)+'</p>':'')+
     '<button type="button" class="outline" data-recovery-action data-experiment-settings="'+row.id+'">'+(recent?'更新回收记录':'记录回收决策')+'</button></section>';
-  panel.innerHTML='<header><span class="code">AD-'+row.id+' · '+esc(row.experimentId||'未填实验编号')+'</span><h2>'+esc(row.title)+'</h2><p>'+esc([row.state,reading?.placement,reading?.sid?'SID '+reading.controlSid+' / '+reading.sid:''].filter(Boolean).join(' · '))+'</p></header>'+
+  const scope=[reading?.placement,reading?.sid?'SID '+reading.controlSid+' / '+reading.sid:''].filter(Boolean).join(' · ');
+  panel.innerHTML='<header><span class="code">AD-'+row.id+' · '+esc(row.experimentId||'未填实验编号')+'</span><div class="record-title-line"><h2>'+esc(row.title)+'</h2>'+pill(row.state,states,stateColors)+'</div>'+(scope?'<p>'+esc(scope)+'</p>':'')+'</header>'+
     '<div class="desk-tabs" role="group" aria-label="实验详情">'+tabs+'</div>'+
     (deskTab==='evidence'?deskEvidence(row,reading,item.pendingSid):decision)+
     '<footer>'+adjustGroupButton(row)+assistantReminderButton(row,reading)+'<button type="button" class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button></footer>';
