@@ -900,3 +900,9 @@ td.exp-delta-flat{color:#5d665f}
 
 .citation-comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:1rem; overflow-wrap:anywhere }
 .citation-comparison h4 { margin:.5rem 0 }
+
+.external-summary-values{display:grid;gap:2px;font-size:.78rem;line-height:1.45;color:var(--ink);font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
+.external-summary-values b{font-size:.72rem;font-weight:600;color:var(--muted)}
+.external-summary-values span{display:block}
+:is(.exp-summary-host,.glance-card):has([data-external-ready]:not([data-external-ready=""])) .workspace-empty{display:none}
+.pool-exp-summary .external-summary-values span{white-space:normal}

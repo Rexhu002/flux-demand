@@ -29,7 +29,19 @@ async function memberCompanies(db,entries){
 }
 // This role reads assigned projects directly from SQLite/D1.
 // Detail reads use the same assignment predicate and return allowlisted experiment fields.
+function assignedDemandScope(companyId,verified,grant){
+  return {sql:`NOT COALESCE(json_extract(r.payload,'$.archived'),0)
+    AND EXISTS (SELECT 1 FROM company_access_configs WHERE company_id=? AND revision=?)
+    AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<?)
+    AND NOT EXISTS (SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND v.demand_id=CAST(r.record_id AS INTEGER)
+      AND v.is_private=1 AND v.principal<>?)
+    AND ((json_type(r.payload,'$.owners') IS NOT 'array' AND json_extract(r.payload,'$.owner')=?)
+      OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.owners') WHERE type='text' AND value=?)
+      OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.engineers') WHERE type='text' AND value=?))`,args:[companyId,grant.accessRevision,grant.expiresAt,grant.expiresAt?Date.parse(grant.expiresAt):null,
+      companyId,visibilityPrincipal(verified),verified.subject,verified.subject,verified.subject]};
+}
 async function assignedProgressRead(db,companyId,companies,verified,grant,viewer,demandId=null,view=null){
+  const scope=assignedDemandScope(companyId,verified,grant);
   const scoped=companyId!=='default';
   const table=scoped?'company_records':'workspace_records';
   const dates=['productDesignStart','productDesignEnd','technicalDesignStart','technicalDesignEnd','scheduleQueueDate','planStart','planEnd','pauseDate','demandEnd','launchDate','sidStart','expStart','expEnd','collected'];
@@ -52,16 +64,8 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
       OR coalesce(json_extract(r.payload,'$.experimentId'),'')<>'') hasData,${fields},${latestDay} latestDay`;
   const {results}=await db.prepare(`SELECT ${columns}
     FROM ${table} r WHERE ${scoped?'r.company_id=? AND ':''}r.collection='demands' ${detail?'AND r.record_id=?':''}
-    AND NOT COALESCE(json_extract(r.payload,'$.archived'),0)
-    AND EXISTS (SELECT 1 FROM company_access_configs WHERE company_id=? AND revision=?)
-    AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<?)
-    AND NOT EXISTS (SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND v.demand_id=CAST(r.record_id AS INTEGER)
-      AND v.is_private=1 AND v.principal<>?)
-    AND ((json_type(r.payload,'$.owners') IS NOT 'array' AND json_extract(r.payload,'$.owner')=?)
-      OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.owners') WHERE type='text' AND value=?)
-      OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.engineers') WHERE type='text' AND value=?))
-    ORDER BY id DESC`).bind(...(detail?[]:[verified.subject]),...(scoped?[companyId]:[]),...(detail?[demandId]:[]),companyId,grant.accessRevision,grant.expiresAt,grant.expiresAt?Date.parse(grant.expiresAt):null,
-      companyId,visibilityPrincipal(verified),verified.subject,verified.subject,verified.subject).all();
+    AND ${scope.sql}
+    ORDER BY id DESC`).bind(...(detail?[]:[verified.subject]),...(scoped?[companyId]:[]),...(detail?[demandId]:[]),...scope.args).all();
   if(detail){
     if(!results.length)return memberReply({error:'当前没有可查看的需求'},404);
     const row=JSON.parse(results[0].payload);
@@ -189,7 +193,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const grant=companyGrants.find(e=>e.roleId===team.memberRole);
       if(!managementRole&&!grant)refuse();
       const readAssigned=grant?async id=>(await assignedProgressRead(db,companyId,[],verified,grant,viewer,id,'member-experiment')).ok:null;
-      return await experimentSourceApi(request,db,env,companyId,{manager:!!managementRole,readAssigned,principal:visibilityPrincipal(verified)});
+      return await experimentSourceApi(request,db,env,companyId,{manager:!!managementRole,readAssigned,assignmentScope:!managementRole&&grant?assignedDemandScope(companyId,verified,grant):null,principal:visibilityPrincipal(verified)});
     }
     if(url.pathname==='/api/hive-board'){
       if(!managementRole)refuse();

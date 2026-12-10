@@ -20,34 +20,8 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
   return '<div class="external-report-source" hidden><span>数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
     '<div class="placement-report-stack" hidden>'+reports+'</div>';
 }
-function externalAvailabilityLabel(row){
-  if(row.visibility==='private'||typeof companyId==='undefined')return '';
-  if(typeof demoMode!=='undefined'&&demoMode){
-    const data=demoExternalSnapshot(row,activeSegment(row));
-    const day=data?.days?.findLast(d=>d.status==='ready');
-    return data?'<small>外部 · '+esc(day?.date||'待产出')+'</small>':'';
-  }
-  return '<experiment-availability hidden data-company="'+esc(companyId)+'" data-demand="'+esc(row.id)+'" data-segment="'+runNumber(row)+'"></experiment-availability>';
-}
 let lastReportSource;
 if(typeof customElements!=='undefined'){
-const availabilityCache=new Map();
-class ExperimentAvailability extends HTMLElement{
-  async connectedCallback(){
-    const company=this.dataset.company;
-    let cached=availabilityCache.get(company);
-    if(!cached||Date.now()-cached.at>30000){
-      cached={at:Date.now(),request:externalRequest(company,{view:'availability'}).catch(()=>null)};
-      availabilityCache.set(company,cached);
-    }
-    const result=await cached.request;
-    if(!this.isConnected||this.dataset.company!==company)return;
-    const run=result?.runs?.find(r=>String(r.demand)===this.dataset.demand&&String(r.segment)===this.dataset.segment);
-    if(run)this.show(run.latest);
-  }
-  show(day){this.textContent='外部 · '+(day||'暂无完整日');this.hidden=false;}
-}
-customElements.define('experiment-availability',ExperimentAvailability);
 let lastReportView;
 const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'CTR（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
 function externalSeries(days,arms,totals){
@@ -292,15 +266,7 @@ class ExternalExperiment extends HTMLElement{
         return;
       }
       this.lastNotice=notice;this.data=data;this.syncSource();
-      if(data.enabled&&!this.did&&!this.pages.length&&!(data.placements?.length>1)){
-        const day=data.periodGroups?.map(t=>t.last).sort().at(-1)||data.days?.findLast(d=>d.status==='ready')?.date;
-        if(day){
-          availabilityCache.delete(this.company);
-          for(const node of document.querySelectorAll('experiment-availability')){
-            if(node.dataset.company===this.company&&node.dataset.demand===this.dataset.experimentRow&&node.dataset.segment===this.dataset.segment)node.show(day);
-          }
-        }
-      }
+      if(!this.did&&!this.pages.length)document.dispatchEvent(new CustomEvent('experiment-summary-refresh',{detail:{company:this.company,id:this.dataset.experimentRow}}));
       if(!data.enabled){this.replaceChildren();return;}
       this.draw(notice);
       if(data.state!=='unsupported')this.timer=setTimeout(()=>this.refresh(),data.state==='loading'?3000:60000);

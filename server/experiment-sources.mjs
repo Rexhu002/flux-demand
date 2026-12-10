@@ -28,11 +28,7 @@ function experimentDidWindow(stage,placements){
     (!w.placements?.length||w.placements.some(p=>placements.includes(p))));
 }
 
-function experimentSpec(stage){
-  const raw=stage.trackingPlacements??stage.placements,configured=stage.experimentArms;
-  if(!Array.isArray(raw)||raw.some(p=>typeof p!=='string'||p.trim().length>120))return null;
-  const placements=[...new Set(raw.map(p=>p.trim()).filter(Boolean))].sort();
-  if(!placements.length||!Array.isArray(configured)||configured.length<2)return null;
+function experimentArms(configured){
   const seen=new Set(),arms=[];
   for(const arm of configured){
     if(!['control','treatment'].includes(arm?.role)||typeof arm.sid!=='string')return null;
@@ -46,6 +42,16 @@ function experimentSpec(stage){
   // SID membership, independent of input order, determines each arm's slot in this version.
   arms.sort((a,b)=>a.role!==b.role?(a.role==='control'?-1:1):a.sids[0]<b.sids[0]?-1:1);
   arms.forEach((arm,i)=>{arm.id='arm-'+(i+1);});
+  return arms;
+}
+
+function experimentSpec(stage){
+  const raw=stage.trackingPlacements??stage.placements,configured=stage.experimentArms;
+  if(!Array.isArray(raw)||raw.some(p=>typeof p!=='string'||p.trim().length>120))return null;
+  const placements=[...new Set(raw.map(p=>p.trim()).filter(Boolean))].sort();
+  if(!placements.length||!Array.isArray(configured)||configured.length<2)return null;
+  const arms=experimentArms(configured);
+  if(!arms)return null;
   const union=role=>arms.filter(a=>a.role===role).flatMap(a=>a.sids).sort();
   const controlSids=union('control'),treatmentSids=union('treatment');
   if(!controlSids.length||!treatmentSids.length)return null;
@@ -405,7 +411,48 @@ async function experimentRunList(db,env,company,params,sourceId){
   return expReply({...base,total:results[0].total,runs});
 }
 
-export async function experimentSourceApi(request,db,env,company,{manager,readAssigned,principal}){
+// Read only the latest paired, ordinary-analysis day for each placement of the current segment.
+async function experimentSummaries(db,company,ids,source,scope){
+  const table=company==='default'?'workspace_records':'company_records';
+  const statusOf=alias=>`CASE WHEN p.multi THEN (SELECT json_extract(v.value,'$.status') FROM json_each(${alias}.payload,'$.placements') v WHERE v.key=p.place) ELSE json_extract(${alias}.payload,'$.status') END`;
+  const {results}=await db.prepare(`WITH visible AS MATERIALIZED (
+    SELECT demand,segment,version,aggregation,error,config,json_extract(r.payload,'$.experimentArms') arms,
+      json_extract(config,'$.first') first,${coverageLast} last
+    FROM experiment_runs JOIN ${table} r ON r.collection='demands' AND r.record_id=demand
+      ${company==='default'?'':'AND r.company_id=experiment_runs.company'}
+    WHERE company=? AND source=? AND demand IN (SELECT value FROM json_each(?))
+      AND segment=coalesce(json_array_length(r.payload,'$.segmentHistory'),0)+1
+      AND coalesce(json_extract(r.payload,'$.visibility'),'workspace')<>'private' AND ${expLive}
+      ${scope?'AND ('+scope.sql+')':''}
+  ), places AS (
+    SELECT v.*,k.value place,json_type(config,'$.placements') IS NOT NULL multi FROM visible v,
+      json_each(coalesce(json_extract(config,'$.placements'),json_array(json_extract(config,'$.placement')))) k
+  ), latest AS MATERIALIZED (
+    SELECT p.*,(SELECT day FROM experiment_days d WHERE d.version=p.version AND d.day BETWEEN p.first AND p.last
+      AND ${statusOf('d')}='ready' ORDER BY d.day DESC LIMIT 1) day FROM places p
+  ) SELECT p.demand,p.segment,p.version,p.aggregation,p.error,p.arms,p.place,p.day,
+    CASE WHEN p.multi THEN (SELECT value FROM json_each(d.payload,'$.placements') WHERE key=p.place) ELSE d.payload END body,
+    ${statusOf('edge')} lastStatus,
+    CASE WHEN p.multi THEN (SELECT json_extract(value,'$.refreshError') FROM json_each(edge.payload,'$.placements') WHERE key=p.place) END lastError
+    FROM latest p LEFT JOIN experiment_days d ON d.version=p.version AND d.day=p.day
+    LEFT JOIN experiment_days edge ON edge.version=p.version AND edge.day=p.last AND p.first<=p.last
+    ORDER BY p.demand,p.place`).bind(company,source,JSON.stringify(ids),...(scope?.args||[])).all();
+  const runs=new Map();
+  for(const r of results){
+    if(!runs.has(r.demand)){
+      const arms=experimentArms(JSON.parse(r.arms||'[]'))||[];
+      runs.set(r.demand,{demand:r.demand,segment:r.segment,configVersion:r.version,aggregation:r.aggregation,
+        arms:arms.map(({id,name,role})=>({id,name,role})),placements:[]});
+    }
+    const day=r.body&&JSON.parse(r.body);
+    const groups=day?.groups?{groups:day.groups}:day?{control:day.control,treatment:day.treatment}:{};
+    runs.get(r.demand).placements.push({placement:r.place,status:r.lastStatus||'pending',failed:!!(r.error||r.lastError||day?.refreshError),
+      latest:r.day?{date:r.day,...groups}:null});
+  }
+  return [...runs.values()];
+}
+
+export async function experimentSourceApi(request,db,env,company,{manager,readAssigned,assignmentScope,principal}){
   const url=new URL(request.url),settings=url.searchParams.get('view')==='settings';
   const setting=()=>expOne(db.prepare('SELECT source FROM experiment_sources WHERE company=?').bind(company));
   if(company!=='default'&&!await expOne(db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(company)))return expReply({error:'公司空间不可用'},403);
@@ -468,6 +515,15 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
       await db.batch(stmts);
     }
     return expReply({source:(await setting())?.source||null,sources:sources.map(({id,label})=>({id,label}))});
+  }
+  if(url.searchParams.get('view')==='summaries'){
+    if(request.method!=='GET')return expReply({error:'实验摘要仅支持读取'},405);
+    if(!manager&&!assignmentScope)return expReply({error:'没有读取权限'},403);
+    const ids=[...new Set((url.searchParams.get('ids')||'').split(','))];
+    if(ids.length>50||ids.some(id=>!/^[1-9]\d{0,15}$/.test(id)))return expReply({error:'请选择 1 至 50 条需求'},400);
+    const sourceId=(await setting())?.source;
+    if(!sourceId)return expReply({enabled:false,runs:[]});
+    return expReply({enabled:true,runs:await experimentSummaries(db,company,ids,sourceId,manager?null:assignmentScope)});
   }
   if(url.searchParams.get('view')==='availability'){
     if(!manager||request.method!=='GET')return expReply({error:'没有读取权限'},403);

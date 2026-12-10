@@ -242,10 +242,10 @@ function demandExperimentSummary(r){
   const settings=experimentSetupFacts(stage);
   const counts=arms.length?' · '+arms.filter(a=>a.role==='control').length+' 个对照组 / '+arms.filter(a=>a.role==='treatment').length+' 个实验组':'';
   const state=planned?'计划分组':live.length||r.sid?'第 '+stage.number+' 段':'尚未配置';
-  return '<section class="request-config"><div class="result-heading"><div><h3>实验配置</h3><span class="arm-status">'+esc(state+counts)+
+  return '<section class="request-config exp-summary-host"><div class="result-heading"><div><h3>实验配置</h3><span class="arm-status">'+esc(state+counts)+
     (stage.start?' · '+esc(stage.start)+' 生效':'')+'</span></div><div class="exp-actions">'+edit+view+'</div></div>'+
-    (live.length&&typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(r):'')+
-    (shownOutcomes?'<small>工作区数据</small>'+shownOutcomes:live.length?'<p class="exp-note">工作区暂无完整日对照数据。</p>':'')+
+    (live.length&&typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(r,true):'')+
+    (shownOutcomes?'<small>工作区数据</small>'+shownOutcomes:live.length?'<p class="exp-note workspace-empty">工作区暂无完整日对照数据。</p>':'')+
     (arms.length?'<details class="config-params"><summary>分组与 SID（'+arms.length+' 组）</summary>'+armOverview(stage,arms)+'</details>':'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
     (settings?'<details class="config-params"><summary>统计日期与指标</summary>'+settings+'</details>':'')+
     '</section>';
@@ -254,7 +254,7 @@ function workflowDetail(r,showConfig=true) {
   const stage=activeSegment(r),linked=sidSpendReadings(stage);
   let html=(showConfig?demandExperimentSummary(r):'')+'<div class="result-heading"><h3>实验表现</h3>'+
     '<button class="outline" data-linked-report="'+r.id+'">查看关联日报</button></div>'+decisionTimeline(stage);
-  html+=automaticPlacementTotals(stage);
+  html+=(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(r,true):'')+automaticPlacementTotals(stage);
   if(!linked)return html+(hasLinkedExperiment(r)?demandSegmentControls(r,false):'')+'<p class="exp-note">配置对照组和实验组 SID 后，这里会显示匹配的完整日数据。</p>';
   html+='<h4>自动追踪 · 全部完整日</h4>'+demandSegmentControls(r,false);
   for(const reading of currentExperimentReadouts(r)){

@@ -107,10 +107,19 @@ test('matching demand ids in two companies, assigned member scope and read-only 
   await h.tick(simulated('2020-11-22'));
   const a=await h.json(detail),b=await h.json(detail+'&company='+other);assert.notEqual(a.configVersion,b.configVersion);
   assert.notDeepEqual(a.days[0].treatment,b.days[0].treatment);
+  const overview='/api/experiment-data?view=summaries&ids=1,2';
+  const summary=(await h.json(overview)).runs[0];
+  assert.deepEqual(summary.placements[0].latest,{date:a.days.at(-1).date,control:a.days.at(-1).control,treatment:a.days.at(-1).treatment});
+  assert.notDeepEqual(summary.placements[0].latest,(await h.json(overview+'&company='+other)).runs[0].placements[0].latest);
+  const assigned=await (await h.api(overview,null,member)).json();assert.deepEqual(assigned.runs,[summary]);
+  assert.equal((await h.api(overview+'&company='+other,null,member)).status,403);
+  assert.ok(summary.arms.every(a=>!Object.hasOwn(a,'sids')));
   let res=await h.api(detail,null,member);assert.equal(res.status,200);assert.equal((await res.json()).canRefresh,false);
   for(const [path,body] of [[settings,null],[detail,{configVersion:a.configVersion}],[detail+'&company='+other,null],[detail+'&company='+other,{configVersion:b.configVersion}]]){
     assert.equal((await h.api(path,body,member)).status,403);
   }
+  await h.save({...demand,id:2,owner:'',owners:undefined});
+  assert.deepEqual((await (await h.api(overview,null,member)).json()).runs.map(r=>r.demand),['1']);
   await h.save({...demand,placements:[]});assert.equal((await h.json(detail)).state,'unsupported');
   assert.equal((await h.api(detail,null,member)).status,403);
   await h.tick(()=>assert.fail('unsupported experiment queried'));
@@ -489,10 +498,16 @@ test('multi-placement jobs isolate pending, partial failures and stale replies w
   }));
   const feed=await h.json(path('feed')),search=await h.json(path('search'));
   assert.equal(feed.state,'ready');assert.equal(feed.days.at(-1).status,'ready');assert.equal(feed.dataThrough,end);
+  const overview=()=>h.json('/api/experiment-data?view=summaries&ids=1');
+  const result=(await overview()).runs[0];
+  assert.equal(result.segment,1);assert.equal(result.configVersion,feed.configVersion);
+  assert.deepEqual(result.placements.map(p=>[p.placement,p.latest.date,p.status]),[['feed',end,'ready'],['search','2020-11-21','pending']]);
+  assert.deepEqual(result.placements[0].latest.groups,feed.days.at(-1).groups);
   assert.deepEqual(feed.placements,['feed','search']);assert.equal(search.days.at(-1).status,'pending');assert.equal(search.dataThrough,'2020-11-21');
   assert.equal((await h.json('/api/experiment-data?view=availability')).runs[0].latest,end);
   await h.save({...row,placements:['feed','search']});assert.equal((await h.json(detail)).configVersion,feed.configVersion);
   await h.tick(fetchPage(),Date.now()+31*60000);assert.equal((await h.json(path('search'))).days.at(-1).status,'ready');
+  assert.equal((await overview()).runs[0].placements[1].latest.date,end);
   const saved=(await h.json(path('search'))).days;
   async function requeue(){
     await h.db.batch([h.db.prepare('UPDATE experiment_runs SET last_attempt=0,due=0')]);
@@ -728,4 +743,20 @@ test('plan removal preserves the external version and a saved citation retains e
   const updated=await h.json(detail);assert.notEqual(updated.configVersion,before.configVersion);assert.equal(updated.days.length,6);
   assert.ok(cite({data:updated,placement:'feed'},'ordinary').some(s=>s.includes('new-sid')));
   assert.ok(citation.every(s=>!s.includes('new-sid')));
+});
+
+test('experiment summaries follow the current segment and hide private results and disabled sources',async t=>{
+  const h=fixture(t),path='/api/experiment-data?view=summaries&ids=1';
+  await h.save(demand);assert.deepEqual(await h.json(path),{enabled:false,runs:[]});
+  await h.enable();await h.tick(simulated('2020-11-22'));
+  const first=(await h.json(path)).runs[0];assert.ok(first.placements[0].latest);
+  const next={...demand,sidStart:'2020-11-22',expStart:'2020-11-23',expEnd:'2020-11-25',experimentArms:arms('new-sid'),
+    segmentHistory:[{...demand,number:1,closed:'2020-11-22'}]};
+  await h.save(next);const pending=(await h.json(path)).runs;
+  assert.equal(pending.length,1);assert.equal(pending[0].segment,2);assert.notEqual(pending[0].configVersion,first.configVersion);
+  assert.equal(pending[0].placements[0].latest,null);
+  await h.tick(simulated('2020-11-25'));assert.equal((await h.json(path)).runs[0].placements[0].latest.date,'2020-11-25');
+  await h.save({...next,visibility:'private'});assert.deepEqual((await h.json(path)).runs,[]);
+  assert.equal((await h.api('/api/experiment-data?view=summaries&ids='+Array.from({length:51},(_,i)=>i+1).join(','))).status,400);
+  assert.equal((await h.api('/api/experiment-data?view=summaries&ids=bad')).status,400);
 });

@@ -209,7 +209,7 @@ function completeSpendDays(stage){
   return completeDaily(spendSeriesRow(stage));
 }
 function hasLinkedExperiment(r){
-  return experimentKeys.some(k=>r[k]!=null && r[k]!=='') || r.state==='实验中' || !!(r.trackedExperiment || r.segmentHistory?.length || r.dailyMeasurements?.length || r.metricGroups?.length || r.sid);
+  return experimentKeys.some(k=>r[k]!=null && r[k]!=='') || r.state==='实验中' || !!(r.trackedExperiment || r.experimentArms?.length || r.segmentHistory?.length || r.dailyMeasurements?.length || r.metricGroups?.length || r.sid);
 }
 function trackedExperiments() {
   return rows.filter(r=>!r.archived && hasLinkedExperiment(r))
@@ -461,12 +461,12 @@ document.addEventListener('report-placements-changed',event=>{
   panel.querySelector('.report-place-filter summary')?.focus({preventScroll:true});
 });
 
-function experimentEntry(row,selected){
+function experimentEntry(row,selected,reportedYesterday=false){
   const code='AD-'+row.id+(row.experimentId?' · '+row.experimentId:'')+(row.sid?' · SID '+row.sid:'');
-  const measure=poolExperimentSummary(row).label;
-  return '<button type="button" class="exp-entry" data-exp-select="'+row.id+'" aria-controls="exp-content"'+
+  const measure=poolExperimentSummary(row);
+  return '<button type="button" class="exp-entry exp-summary-host" data-workspace-yesterday="'+reportedYesterday+'" data-exp-select="'+row.id+'" aria-controls="exp-content"'+
     (selected?' aria-current="true"':'')+'><b>'+esc(row.title)+'</b><small>'+esc(code)+'</small>'+
-    '<span class="exp-entry-meta">'+pill(row.state,states,stateColors)+'<small>工作区 · '+esc(measure)+'</small></span>'+(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+'</button>';
+    '<span class="exp-entry-meta">'+pill(row.state,states,stateColors)+'<small class="'+(measure.hasWorkspace?'workspace-result':'workspace-empty')+'">工作区 · '+esc(measure.label)+'</small></span>'+(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+'</button>';
 }
 let experimentPoolReturn=null;
 function focusExperimentEvidence(target,panel=document.querySelector('.experiment-takeaway')){
@@ -501,9 +501,9 @@ function restoreExperimentRoute(){
     if(selected.length)reportPlacementSelections.set(scope.key,selected);
   }
 }
-function chooseExperiment(id){
+function chooseExperiment(id,openCurrent=false){
   const row=rows.find(r=>r.id===id);
-  if(!row||id===selectedExperiment)return;
+  if(!row||id===selectedExperiment&&!openCurrent)return;
   recordUsage('experiment.view',id);
   selectedExperiment=id;viewingSegment=null;setExperimentRoute(id,runNumber(row));
   document.querySelectorAll('.exp-entry').forEach(button=>{
@@ -525,17 +525,18 @@ function renderExperiments(){
   const scroll=$('.exp-directory-list')?.scrollTop||0;
   const counts=Object.fromEntries(experimentScopes.map(scope=>[scope,all.filter(r=>matchesExperimentScope(r,scope)).length]));
   const filters=experimentScopeButtons('data-exp-scope',experimentScope,counts);
-  const reported=visible.filter(row=>{
+  const reported=new Set(visible.filter(row=>{
     if(completeDaily(row).some(day=>day.date===yesterday))return true;
     return scopedMetricGroups(row).some(group=>groupDays(row,group,{start:yesterday,through:yesterday}).length);
-  }).length;
-  const entries=visible.map(row=>experimentEntry(row,row.id===selectedExperiment)).join('');
+  }).map(r=>r.id));
+  const entries=visible.map(row=>experimentEntry(row,row.id===selectedExperiment,reported.has(row.id))).join('');
   const options=visible.map(row=>'<option value="'+row.id+'"'+(row.id===selectedExperiment?' selected':'')+'>'+esc(row.title)+' · AD-'+row.id+'</option>').join('');
   $('#experiments').innerHTML='<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录</h2>'+filters+
-    '<p class="exp-data-coverage" role="status" title="当前筛选范围内，昨日至少有一条可统计的完整日数据的实验数">工作区昨日已出数 <b>'+reported+' / '+visible.length+'</b> 项</p></div>'+
+    '<p class="exp-data-coverage" role="status" title="工作区或外部取数昨日至少有一组完整日数据，同一需求只计一次">昨日已出数 <b data-directory-coverage="'+yesterday+'">'+reported.size+' / '+visible.length+'</b> 项</p></div>'+
     (visible.length?'<nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
     '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'选择实验录入</button><button class="outline" id="daily-integration">批量导入实验数据</button>'+(['material','ordering'].every(k=>rows.some(r=>r.sampleKey==='core-v1-'+k))?'':'<button class="outline" data-add-example-experiments>添加示例实验</button>')+'</div></aside>'+
     '<div id="exp-content">'+(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>')+'</div></div>';
+  if(typeof updateExperimentCoverage==='function')updateExperimentCoverage();
   if(scroll&&visible.length)$('.exp-directory-list').scrollTop=scroll;
 }
 
@@ -583,7 +584,15 @@ function integrationDialog() {
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-exp-select],[data-exp-scope],[data-experiment-link],[data-daily-add],#new-daily,#daily-integration,#download-daily');
   if (!b) return;
-  if (b.dataset.expSelect)chooseExperiment(Number(b.dataset.expSelect));
+  const external=!!e.target.closest('[data-external-ready]:not([data-external-ready=""])');
+  if(external&&(b.dataset.expSelect||b.dataset.experimentLink)){
+    const row=rows.find(r=>r.id===Number(b.dataset.expSelect||b.dataset.experimentLink));
+    if(row){
+      lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(runNumber(row))]),source:'external'};
+      experimentAnalysisMethod='ordinary';
+    }
+  }
+  if (b.dataset.expSelect)chooseExperiment(Number(b.dataset.expSelect),external);
   if (b.dataset.expScope){
     experimentScope=b.dataset.expScope;renderExperiments();
     const currentRow=rows.find(r=>r.id===selectedExperiment);if(currentRow)setExperimentRoute(currentRow.id,viewingSegment?.number||runNumber(currentRow));
