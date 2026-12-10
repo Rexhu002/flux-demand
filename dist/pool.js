@@ -69,23 +69,30 @@ function poolExperimentSummary(row){
   return {label:'暂无实验数据',detail:row.archived?'已归档':'录入实验数据'};
 }
 
+function homeReportAttrs(r){
+  if(!r)return '';
+  return ' data-summary-source="'+(r?.source||'workspace')+'" data-summary-method="'+(r?.method||'ordinary')+'"';
+}
+function homeBaseline(r){return r?.method==='did'?'按对照趋势推算':'对照组';}
+function homeMetricLabel(label){return ({'点击':'点击数','深转化':'转化数'})[label]||label;}
 function experimentGlanceReading(r,evidence=[]){
   const formatValue=v=>Number(v).toLocaleString('zh-CN',{maximumSignificantDigits:9})+(r.unit?' '+r.unit:'');
-  const delta='change' in r?groupNumber(r.change,'%',true,r.metric):relativeChange(r);
+  const delta=deskChange(r);
   return '<section class="glance-observation"><small class="glance-caption">'+esc([r.metric===companyProfile.metricLabel?'主指标':'辅助指标',r.group,r.placement,r.kind,r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date].filter(Boolean).join(' · '))+'</small>'+
-    '<div class="glance-reading"><span>'+esc(r.metric)+' · '+esc(r.comparison||'相对变化')+'</span><strong>'+esc(Number(r.control)===0?'—':delta)+'</strong></div>'+
-    '<dl class="glance-pair"><div><dt>对照组</dt><dd>'+esc(formatValue(r.control))+'</dd></div><div><dt>实验组</dt><dd>'+esc(formatValue(r.treatment))+'</dd></div></dl>'+
-    (Number(r.control)===0?'<small>对照值为 0，无法计算相对变化</small>':'')+
-    (r.basis?'<small>'+esc(r.basis)+(r.metrics?' · 两组展示实际值，规模取日均':'')+'</small>':'')+
-    evidenceMarkup(evidence,true)+(r.metrics?'<div class="glance-lifts">'+r.metrics.map(m=>'<span>'+esc(m.label)+' <b>'+groupNumber(m.lift,'%',true,m.label)+'</b></span>').join('')+'</div>':'')+
+    '<div class="glance-reading"><span>'+esc(r.metric)+' · '+esc(r.comparison||'相对变化')+'</span><strong>'+esc(delta)+'</strong></div>'+
+    '<dl class="glance-pair"><div><dt>'+homeBaseline(r)+'</dt><dd>'+esc(formatValue(r.control))+'</dd></div><div><dt>实验组</dt><dd>'+esc(formatValue(r.treatment))+'</dd></div></dl>'+
+    (Number(r.control)===0&&r.method!=='did'?'<small>对照值为 0，无法计算相对变化</small>':'')+
+    (r.basis?'<small>'+esc(r.basis)+(r.metrics&&!r.source?' · 两组展示实际值，规模取日均':'')+'</small>':'')+
+    evidenceMarkup(evidence,true)+(r.metrics?'<div class="glance-lifts">'+r.metrics.map(m=>'<span'+(m.label==='深转化'?' title="转化数按深转化统计"':'')+'>'+esc(homeMetricLabel(m.label))+' <b>'+homeAuxChange(m)+'</b></span>').join('')+'</div>':'')+
     '</section>';
 }
 function adjustGroupButton(row){
   return row.archived?'':'<button type="button" class="glance-open" data-switch-sid="'+row.id+'">实验配置</button>';
 }
 function experimentGlanceCard(row,readings){
-  const waiting=readings.some(r=>r.metric===companyProfile.metricLabel)?'':'<p class="glance-wait workspace-empty">工作区主指标 · '+esc(companyProfile.metricLabel)+'　等待完整日数据</p>';
-  const linked=sidSpendReadings(row),pending=linked?.pending;
+  const projected=readings.some(r=>r.source);
+  const waiting=readings.some(r=>r.metric===companyProfile.metricLabel)?'':'<p class="glance-wait workspace-empty">主指标 · '+esc(companyProfile.metricLabel)+'　等待完整日数据</p>';
+  const linked=projected?null:sidSpendReadings(row),pending=linked?.pending;
   const target=[experimentCalendar(row).last,row.expEnd||'9999'].sort()[0];
   const paired=linked?.groups||[],ready=paired.flatMap(g=>{
     const days=groupDays(row,g,{start:target,through:target});
@@ -96,38 +103,43 @@ function experimentGlanceCard(row,readings){
   const coverage=paired.length||unpaired?target+' · '+ready.length+'/'+(paired.length+unpaired)+' 组配对数据齐备'+(zero.length?' · '+zero.join('、')+' 当日零消耗':''):'';
   const decision=row.experimentDecisions?.at(-1);
   const decisionLabel=decision?'<small class="glance-decision">最近决策 · '+esc(decision.outcome)+' · '+esc(activityDayFormat.format(new Date(decision.at)))+'</small>':'';
-  const evidence=experimentEvidence(row),primary=readings.filter(r=>r.metric===companyProfile.metricLabel);
+  const evidence=projected?[]:experimentEvidence(row),primary=readings.filter(r=>r.metric===companyProfile.metricLabel);
   const shown=primary.flatMap(r=>evidenceForReading(evidence,r));
   const remaining=evidence.filter(e=>!shown.includes(e));
-  const body=(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[])).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
+  const body=decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[])).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
   const groups=row.experimentArms?row.experimentArms.map(a=>a.name+' · '+a.sid).join(' / '):row.sid?'SID '+row.sid:'';
-  return '<article class="glance-card" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(readings.length)+'"><header class="glance-context"><span class="record-title-line"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+pill(row.state,states,stateColors)+'</span><button type="button" class="mobile-exp-link" aria-label="查看'+esc(row.title)+'实验明细" data-experiment-link="'+row.id+'">'+icon('right')+'</button>'+
+  return '<article class="glance-card" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(readings.length)+'"><header class="glance-context"><span class="record-title-line"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+pill(row.state,states,stateColors)+'</span><button type="button" class="mobile-exp-link" aria-label="查看'+esc(row.title)+'实验明细" data-experiment-link="'+row.id+'"'+homeReportAttrs(readings[0])+'>'+icon('right')+'</button>'+
     (groups?'<small>'+esc(groups)+'</small>':'')+'</header>'+body+
-    '<footer>'+adjustGroupButton(row)+'<button class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button>'+
+    '<footer>'+adjustGroupButton(row)+'<button class="glance-open" data-experiment-link="'+row.id+'"'+homeReportAttrs(readings[0])+'>查看实验明细</button>'+
     (!readings.length?'<button class="glance-open" data-daily-add="'+row.id+'">录入实验数据</button>':'')+'</footer></article>';
 }
 
 let glanceScope=defaultExperimentScope,glanceView='table';
 let deskSelection='',deskTab='evidence',deskQuery='',deskSort='',deskPlacement='';
 function deskChange(r){
+  if(r?.method==='did'&&r.change==null&&Number.isFinite(r.effect))return groupNumber(r.effect,r.unit==='%'?' 个百分点':r.unit,true,r.metric);
   return !r?'—':'change' in r?groupNumber(r.change,'%',true,r.metric):relativeChange(r)||'—';
 }
+function homeAuxChange(m){
+  if(m?.lift==null&&Number.isFinite(m?.effect))return groupNumber(m.effect,m.unit==='%'?' 个百分点':m.unit,true,m.label);
+  return groupNumber(m?.lift,'%',true,m?.label);
+}
 function deskAux(r,label){
-  return r?.metric===label?deskChange(r):groupNumber(r?.metrics?.find(m=>experimentMetricLabel(m.label)===label)?.lift,'%',true,label);
+  return r?.metric===label?deskChange(r):homeAuxChange(r?.metrics?.find(m=>experimentMetricLabel(m.label)===label));
 }
 function deskValues(v,unit,metric){
   return v==null||v===''?'—':groupNumber(Number(v),unit,false,metric);
 }
 function deskEvidence(row,r,pendingSid){
-  const entries=experimentEvidence(row);
-  if(!r)return (typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row,true):'')+'<p class="desk-empty">工作区暂无此分组的完整日数据。</p>'+evidenceMarkup(entries.filter(e=>!pendingSid||e.group?.sid===pendingSid));
-  const group=evidenceForReading(entries,r)[0]?.group;
+  const entries=r?.source?[]:experimentEvidence(row);
+  if(!r)return '<p class="desk-empty">此分组暂无可比的完整日数据。</p>'+evidenceMarkup(entries.filter(e=>!pendingSid||e.group?.sid===pendingSid));
+  const group=entries.length&&evidenceForReading(entries,r)[0]?.group;
   const metrics=[...(r.metrics||[])];
   const qualify=[r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date,r.kind,r.basis].filter(Boolean).join(' · ');
   return '<div class="desk-evidence-hero"><span>'+esc(r.metric+' · '+(r.comparison||'相对变化'))+'</span><strong>'+esc(deskChange(r))+'</strong><small>'+esc(r.group||'实验日报')+'</small></div>'+
-    '<dl class="desk-pair"><div><dt>对照组</dt><dd>'+esc(deskValues(r.control,r.unit,r.metric))+'</dd></div><div><dt>实验组</dt><dd>'+esc(deskValues(r.treatment,r.unit,r.metric))+'</dd></div></dl>'+
+    '<dl class="desk-pair"><div><dt>'+homeBaseline(r)+'</dt><dd>'+esc(deskValues(r.control,r.unit,r.metric))+'</dd></div><div><dt>实验组</dt><dd>'+esc(deskValues(r.treatment,r.unit,r.metric))+'</dd></div></dl>'+
     evidenceMarkup(evidenceForReading(entries,r))+'<p class="desk-basis">'+esc(qualify)+'</p>'+
-    (metrics.length?'<dl class="desk-lifts">'+metrics.map(m=>'<div><dt>'+esc(m.label)+'</dt><dd>'+groupNumber(m.lift,'%',true,m.label)+'</dd></div>').join('')+'</dl>':'')+
+    (metrics.length?'<dl class="desk-lifts">'+metrics.map(m=>'<div><dt>'+esc(homeMetricLabel(m.label))+'</dt><dd>'+homeAuxChange(m)+'</dd></div>').join('')+'</dl>':'')+
     (group?'<section class="desk-trend"><h3>逐日'+esc(r.metric)+'趋势</h3><p>对照组 <i></i> 实验组 <b></b></p>'+groupMetricTrend(row,group,companyProfile.primary_metric)+'</section>':'');
 }
 function renderDeskInspector(item){
@@ -144,7 +156,7 @@ function renderDeskInspector(item){
   panel.innerHTML='<header><span class="code">AD-'+row.id+' · '+esc(row.experimentId||'未填实验编号')+'</span><div class="record-title-line"><h2>'+esc(row.title)+'</h2>'+pill(row.state,states,stateColors)+'</div>'+(scope?'<p>'+esc(scope)+'</p>':'')+'</header>'+
     '<div class="desk-tabs" role="group" aria-label="实验详情">'+tabs+'</div>'+
     (deskTab==='evidence'?deskEvidence(row,reading,item.pendingSid):decision)+
-    '<footer>'+adjustGroupButton(row)+assistantReminderButton(row,reading)+'<button type="button" class="glance-open" data-experiment-link="'+row.id+'">查看实验明细</button></footer>';
+    '<footer>'+adjustGroupButton(row)+assistantReminderButton(row,reading)+'<button type="button" class="glance-open" data-experiment-link="'+row.id+'"'+homeReportAttrs(reading)+'>查看实验明细</button></footer>';
 }
 function glanceComparison(demands){
   const entries=[];
@@ -155,13 +167,13 @@ function glanceComparison(demands){
     const arms=knownArms(row);
     const primary=readings.filter(r=>r.metric===companyProfile.metricLabel);
     const candidates=primary.map(reading=>({reading,group:reading.group||reading.metric}));
-    for(const arm of arms.filter(a=>a.role==='treatment')){
+    for(const arm of arms.filter(a=>a.role==='treatment'&&!primary.some(r=>r.source))){
       if(!primary.some(r=>r.sid===arm.sid||(!r.sid&&arms.filter(a=>a.role==='treatment').length===1)))candidates.push({reading:null,pendingSid:arm.sid,group:arm.name+' · '+arm.sid});
     }
     if(!candidates.length)candidates.push({reading:null,group:'待出数'});
     candidates.forEach(({reading,group,pendingSid})=>{
       if(deskPlacement&&reading?.placement!==deskPlacement)return;
-      if([row.title,'AD-'+row.id,row.experimentId,group,reading?.placement,...arms.filter(a=>a.role==='control').map(a=>a.sid)].join(' ').toLowerCase().includes(q)){
+      if([row.title,'AD-'+row.id,row.experimentId,group,reading?.placement,...arms.filter(a=>a.role==='control'||reading?.source&&group.includes(a.name)).map(a=>a.sid)].join(' ').toLowerCase().includes(q)){
         entries.push({key:encodeURIComponent(JSON.stringify([row.id,runNumber(row),reading?.controlSid,reading?.sid,reading?.placement||'',group])),row,reading,group,pendingSid});
       }
     });
@@ -182,16 +194,17 @@ function glanceComparison(demands){
   const comparisons=new Set(entries.filter(e=>e.reading).map(e=>e.reading.comparison||'相对变化'));
   const uniform=comparisons.size===1;
   const normalized=uniform&&comparisons.has('等流量变化');
-  const head=['实验名称 / 分组','对照组'+metric,'实验组'+metric,(normalized?'等流量':'')+metric+'变化','CTR 变化','CVR 变化','CPA 变化'];
+  const hasDid=entries.some(e=>e.reading?.method==='did');
+  const head=['实验名称 / 分组',(hasDid?'比较基准':'对照组')+metric,'实验组'+metric,(normalized?'等流量':'')+metric+'变化','点击数变化','转化数变化','CTR 变化','CVR 变化','CPA 变化'];
   const body=entries.map(({key,row,reading:r,group})=>{
     const active=key===deskSelection;
-    return '<tr class="'+(active?'selected':'')+'" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(r)+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button>'+(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+'<small>'+esc([group,r?.placement].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
-      [deskValues(r?.control,r?.unit,r?.metric),deskValues(r?.treatment,r?.unit,r?.metric),r?deskChange(r):'待出数',...['CTR','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta':'')+'">'+(i===2&&r?'<button type="button" class="delta-evidence" aria-controls="home-inspector" aria-label="'+esc(row.title+' · '+group+' · '+(r.comparison||'相对变化')+' '+v+'，查看计算依据')+'">'+esc(v)+'</button>'+(!uniform?'<small>'+esc(r.comparison||'相对变化')+'</small>':''):esc(v))+'</td>').join('')+'</tr>';
+    return '<tr class="'+(active?'selected':'')+'" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(r)+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([group,r?.placement,r?.kind&&r.source?r.kind:''].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
+      [deskValues(r?.control,r?.unit,r?.metric),deskValues(r?.treatment,r?.unit,r?.metric),r?deskChange(r):'待出数',...['点击','深转化','CTR','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta':'')+'">'+(i===2&&r?'<button type="button" class="delta-evidence" aria-controls="home-inspector" aria-label="'+esc(row.title+' · '+group+' · '+(r.comparison||'相对变化')+' '+v+'，查看计算依据')+'">'+esc(v)+'</button>'+(!uniform?'<small>'+esc(r.comparison||'相对变化')+'</small>':''):esc(v))+'</td>').join('')+'</tr>';
   }).join('');
   const choice=(v,label,active)=>'<option value="'+esc(v)+'" '+(v===active?'selected':'')+'>'+esc(label)+'</option>';
   return '<div class="desk-controls"><label class="desk-search">'+icon('search')+'<input type="search" id="desk-search" placeholder="搜索实验名称或 SID" aria-label="搜索实验名称或 SID" value="'+esc(deskQuery)+'"></label>'+
     (placements.length?'<select id="desk-placement" aria-label="按版位筛选">'+choice('','全部版位',deskPlacement)+placements.map(v=>choice(v,v,deskPlacement)).join('')+'</select>':'')+
-    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><caption class="desk-change-caption">工作区数据 · '+(comparisons.has('等流量变化')?'组值为原始值，等流量变化按分流量折算。':'变化为较对照组的相对变化（%）。')+'点击变化值查看依据。</caption><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
+    '<select id="desk-sort" aria-label="排序">'+[['','默认排序'],['loss','降幅优先'],['gain','增幅优先'],['name','实验名称']].map(([v,label])=>choice(v,label,deskSort)).join('')+'</select></div><div class="tablewrap desk-table" role="region" aria-label="实验组对照" tabindex="0"><table><caption class="desk-change-caption">'+(hasDid?'DID 以对照趋势推算的实验组指标为基准。':'')+(comparisons.has('等流量变化')?'组值为原始值，等流量变化按分流量折算。':'变化为较对照组的相对变化（%）。')+'点击变化值查看依据。</caption><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(!entries.length?'<p class="desk-empty">没有匹配的实验或分组。</p>':'');
 }
 document.addEventListener('click',event=>{
   const showBasis=event.target.closest('.delta-evidence');
@@ -229,19 +242,88 @@ document.addEventListener('click',event=>{
   glanceView=trigger.dataset.glanceView;renderDemandGlance();document.querySelector('[data-glance-view="'+glanceView+'"]').focus({preventScroll:true});
 });
 const homeReadoutCache=new WeakMap();
+// Keep one subscription per visible demand so interacting with the table does not refetch data.
+const homeFeeds=new Map();
+let homePaintPending=false;
+function syncHomeFeeds(panel,eligible){
+  if(!panel.parentElement||typeof customElements==='undefined'||demoMode)return;
+  const wanted=new Set(eligible.filter(r=>r.visibility!=='private'));
+  for(const [row,node] of homeFeeds){
+    if(!wanted.has(row)||node.dataset.company!==companyId){node.remove();homeFeeds.delete(row);}
+  }
+  for(const row of wanted){
+    if(homeFeeds.has(row))continue;
+    const node=document.createElement('experiment-availability');
+    Object.assign(node.dataset,{company:companyId,demand:String(row.id),segment:String(runNumber(row)),compact:'1'});
+    node.hidden=true;
+    node.homeReceive=(run,failed)=>{
+      if(!homeFeeds.has(row)||node.dataset.company!==companyId)return;
+      if(failed&&node.run)return; // keep the last successful result during a transient read failure
+      if(JSON.stringify(node.run||null)===JSON.stringify(run))return;
+      node.run=run;
+      if(homePaintPending||view.nav!=='首页')return;
+      homePaintPending=true;
+      queueMicrotask(()=>{
+        homePaintPending=false;
+        if(view.nav!=='首页')return;
+        const focused=document.activeElement,field=panel.contains(focused)&&focused.id;
+        const cursor=field==='desk-search'?[focused.selectionStart,focused.selectionEnd]:null;
+        const scroll=panel.querySelector('.desk-table')?.scrollLeft||0;
+        renderDemandGlance();
+        if(field){const next=document.getElementById(field);next?.focus({preventScroll:true});if(cursor)next?.setSelectionRange(...cursor);}
+        if(scroll)panel.querySelector('.desk-table')?.scrollTo(scroll,0);
+      });
+    };
+    homeFeeds.set(row,node);panel.before(node);
+  }
+}
+function homeDidReading(candidate,group,placement,w,source){
+  if(!candidate)return null;
+  const values=candidate.net;
+  const metric=experimentMetricSpec(),main=values[metric.key];
+  return {method:'did',source,metric:metric.label,unit:homeMetricUnit(metric.key),group,placement,start:w.start,date:w.end,
+    kind:(source==='external'?'外部取数':'工作区')+' · DID 实验',comparison:'DID 净变化',basis:'基准为按对照组趋势推算的实验组指标',
+    control:main.reference,treatment:main.reference+main.effect,change:candidate.lift,effect:main.effect,
+    metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:candidate.changes[k],effect:values[k]?.effect,unit:homeMetricUnit(k)}))};
+}
+function homeMetricUnit(key){return ({cost:'元',cpa:'元',ctr:'%',cvr:'%'})[key]||'次';}
+function homeExternalReadings(run,w){
+  if(!run)return [];
+  if(w){
+    if(!run.did||['start','intervention','end'].some(k=>w[k]!==run.did[k]))return [];
+    return externalDidCandidates(run).map(c=>homeDidReading(c,c.group,c.placement,w,'external'));
+  }
+  const metric=experimentMetricSpec(),factor=['ctr','cvr'].includes(metric.key)?100:1;
+  return externalOrdinaryCandidates(run).map(c=>({source:'external',method:'ordinary',metric:metric.label,unit:homeMetricUnit(metric.key),
+    group:c.group,placement:c.placement,date:c.date,kind:'外部取数 · 普通实验',comparison:'相对变化',
+    basis:run.aggregation==='source_group_mean'?'组均值 · 最近完整日':'组总量 · 最近完整日',
+    control:externalDirectionValue(c.baseline,metric.key)*factor,treatment:externalDirectionValue(c.values,metric.key)*factor,change:c.lift,
+    metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift}))}));
+}
 function homeReadouts(row,today){
-  const key=today+'/'+companyProfile.primary_metric;
+  const key=today+'/'+companyProfile.primary_metric,run=homeFeeds.get(row)?.run;
   const cached=homeReadoutCache.get(row);
-  if(cached?.key===key)return cached.readings;
-  const readings=currentExperimentReadouts(row);
-  homeReadoutCache.set(row,{key,readings});
+  if(cached?.key===key&&cached.run===run)return cached.readings;
+  const w=summaryDidWindow(row);
+  const external=demoMode&&row.visibility!=='private'?demoExperimentSummary(row,w?'did':'ordinary'):run;
+  let readings=homeExternalReadings(external,w);
+  if(!readings.length){
+    if(w){
+      const sources=didSources(row,w);
+      readings=workspaceDidComparisons(row,w).map(p=>homeDidReading(didCandidate(didSummaryValues(p),p.label),p.label,
+        sources.find(s=>s.key===p.key)?.group.placement,w,'workspace')).filter(Boolean);
+    }else readings=currentExperimentReadouts(row);
+  }
+  homeReadoutCache.set(row,{key,run,readings});
   return readings;
 }
 function renderDemandGlance(){
   const panel=$('#demand-glance');
   const active=rows.filter(r=>!r.archived);
   const today=reportToday();
-  const demands=active.filter(r=>hasLinkedExperiment(r)&&matchesExperimentScope(r,glanceScope)).map(row=>({row,readings:homeReadouts(row,today)}));
+  const eligible=active.filter(r=>hasLinkedExperiment(r)&&matchesExperimentScope(r,glanceScope));
+  syncHomeFeeds(panel,eligible);
+  const demands=eligible.map(row=>({row,readings:homeReadouts(row,today)}));
   demands.sort((a,b)=>(b.readings[0]?.date||'').localeCompare(a.readings[0]?.date||'')||byPoolRank(a.row,b.row));
   const reporting=demands.filter(item=>item.readings.length).length;
   const modes='<div class="compare-modes" aria-label="展示方式" role="group">'+[['cards','卡片'],['table','对照表']].map(([key,label])=>'<button type="button" data-glance-view="'+key+'" aria-pressed="'+(glanceView===key)+'">'+label+'</button>').join('')+'</div>';

@@ -90,7 +90,7 @@ function externalOrdinaryCandidates(run){
       if(!result)continue;
       const reference=day.groups?control?.name:run.arms.filter(a=>a.role==='control').length===1?control?.name:'对照组合并';
       const label=[pair.name,'对比'+(reference||'对照组'),place.placement,day.date].filter(Boolean).join(' · ');
-      comparisons.push({...result,merged:pair.merged,label,baseline:day.groups?day.groups[control?.id]:day.control,values:pair.values});
+      comparisons.push({...result,merged:pair.merged,label,group:pair.name+' 对比 '+reference,placement:place.placement,date:day.date,baseline:day.groups?day.groups[control?.id]:day.control,values:pair.values});
     }
   }
   return comparisons;
@@ -181,15 +181,20 @@ function compactWorkspaceResult(row,readings){
   for(const c of candidates)c.changes=Object.fromEntries(Object.entries(poolMetricNames).map(([k,label])=>[k,c.metrics.find(m=>m.label===label)?.lift]));
   return compactExperimentResult(candidates,'ordinary','工作区 · 当前段完整日',!candidates.length?readings.find(r=>r.basis==='缺少有效分流量')?.basis:'');
 }
+function externalDidCandidates(run){
+  const pairs=run.did.metric&&!externalDidMetricSupported(run.did.metric,run.did.unit)?[]:run.did.comparisons;
+  return pairs.map(pair=>{
+    const name=(key,role)=>pair.split?run.arms.find(a=>a.id===key)?.name:role;
+    const group=name(pair.treatment,'实验组')+' 对比 '+name(pair.control,'对照组');
+    const label=[pair.placement,group].join(' · ');
+    const c=didCandidate(pair.values,label,!pair.split&&run.arms.filter(a=>a.role==='treatment').length>1);
+    return c&&{...c,placement:pair.placement,group};
+  }).filter(Boolean);
+}
 function compactExternalResult(run,method){
   if(run.did||method==='did'){
     if(!run.did)return '';
-    const pairs=run.did.metric&&!externalDidMetricSupported(run.did.metric,run.did.unit)?[]:run.did.comparisons;
-    const candidates=pairs.map(pair=>{
-      const name=(key,role)=>pair.split?run.arms.find(a=>a.id===key)?.name:role;
-      const label=[pair.placement,name(pair.treatment,'实验组')+' 对比 '+name(pair.control,'对照组')].join(' · ');
-      return didCandidate(pair.values,label,!pair.split&&run.arms.filter(a=>a.role==='treatment').length>1);
-    }).filter(Boolean);
+    const candidates=externalDidCandidates(run);
     return candidates.length||method==='ordinary'?compactExperimentResult(candidates,'did','外部取数 · '+run.did.start+' 至 '+run.did.end):'';
   }
   const candidates=externalOrdinaryCandidates(run);
@@ -206,26 +211,32 @@ function experimentDirectionLabel(row,readings=[],company){
   const external=externalAvailabilityLabel(row,false,company,true);
   return '<span class="direction-slot">'+external+'<span class="direction-fallback">'+fallback+'</span></span>';
 }
+function demoExperimentSummary(row,mode){
+  const stage=activeSegment(row.experimentReadout||row);
+  const data=demoExternalSnapshot(row,stage,true,mode==='did');
+  if(!data)return null;
+  const places=Object.values(data.byPlacement||{single:data}).map(p=>({placement:p.placement,latest:p.days.findLast(d=>d.status==='ready'),status:p.days.at(-1)?.status||'pending'}));
+  const run={arms:data.arms,aggregation:data.aggregation,placements:places};
+  if(mode==='did'){
+    const w=summaryDidWindow(stage),cal=experimentCalendar(stage);
+    run.did={...w,comparisons:[]};
+    for(const d of Object.values(data.byPlacement||{single:data})){
+      if(!d.didWindow||['start','intervention','end'].some(k=>d.didWindow[k]!==w[k]))continue;
+      const ctx={window:w,primaryMetric:w.metric,unit:w.unit,first:cal.first,last:[cal.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...cal.excluded.keys()]};
+      const {comparisons,pairs}=externalDidComparisons(d,ctx);
+      pairs.forEach((p,i)=>run.did.comparisons.push({placement:d.placement,treatment:p.treatment.key,control:p.control.key,split:!!p.control.split,values:didSummaryValues(comparisons[i])}));
+    }
+  }
+  return run;
+}
 function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==='undefined'?'':companyId,mode=false){
   if(!company||row.visibility==='private')return '';
   const segment=row.segment||runNumber(row);
   if(typeof demoMode!=='undefined'&&demoMode){
-    const stage=activeSegment(row.experimentReadout||row);
-    const data=demoExternalSnapshot(row,stage,true,mode==='did');
-    if(!data)return '';
-    const places=Object.values(data.byPlacement||{single:data}).map(p=>({placement:p.placement,latest:p.days.findLast(d=>d.status==='ready'),status:p.days.at(-1)?.status||'pending'}));
-    const run={arms:data.arms,aggregation:data.aggregation,placements:places};
+    const run=demoExperimentSummary(row,mode);
+    if(!run)return '';
+    const places=run.placements;
     if(mode==='ordinary'||mode==='did'){
-      if(mode==='did'){
-        const w=summaryDidWindow(stage),cal=experimentCalendar(stage);
-        run.did={...w,comparisons:[]};
-        for(const d of Object.values(data.byPlacement||{single:data})){
-          if(!d.didWindow||['start','intervention','end'].some(k=>d.didWindow[k]!==w[k]))continue;
-          const ctx={window:w,primaryMetric:w.metric,unit:w.unit,first:cal.first,last:[cal.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...cal.excluded.keys()]};
-          const {comparisons,pairs}=externalDidComparisons(d,ctx);
-          pairs.forEach((p,i)=>run.did.comparisons.push({placement:d.placement,treatment:p.treatment.key,control:p.control.key,split:!!p.control.split,values:didSummaryValues(comparisons[i])}));
-        }
-      }
       const summary=compactExternalResult(run,mode);
       return summary?'<span data-compact-ready>'+summary+'</span>':'';
     }
@@ -250,23 +261,14 @@ function updateExperimentCoverage(){
     const count=entries.filter(e=>e.dataset.workspaceYesterday==='true'||e.querySelector('[data-external-ready]')?.dataset.externalReady===yesterday).length;
     header.textContent=count+' / '+entries.length;
   }
-  const panel=document.querySelector('#demand-glance'),count=panel?.querySelector('[data-glance-coverage]');
-  if(count&&panel.querySelectorAll){
-    const byDemand=new Map();
-    for(const item of panel.querySelectorAll('[data-glance-demand]')){
-      const hasData=item.dataset.workspaceReady==='true'||!!item.querySelector('[data-external-ready]')?.dataset.externalReady;
-      const id=item.dataset.glanceDemand;
-      byDemand.set(id,hasData||byDemand.get(id));
-    }
-    const ready=[...byDemand.values()].filter(Boolean).length;
-    count.textContent=ready+' 项需求有数据 · '+(byDemand.size-ready)+' 项待出数';
-  }
+
 }
 
 if(typeof customElements!=='undefined'){
   const mounted=new Set(),queued=new Set();
   let batchTimer=null,poll=null;
   function queue(node){
+    if(node.homeReceive&&view.nav!=='首页')return;
     node.generation=(node.generation||0)+1;
     queued.add(node);
     if(batchTimer===null)batchTimer=setTimeout(flush,40);
@@ -281,6 +283,7 @@ if(typeof customElements!=='undefined'){
       if(!node.isConnected||node.generation!==generation)continue;
       const run=data.get(id);
       const current=run&&String(run.segment)===node.dataset.segment?run:null;
+      if(node.homeReceive){node.homeReceive(current,failure);continue;}
       if(node.dataset.compact){
         const w=current?.did,match=!node.dataset.window||w&&node.dataset.window===[w.start,w.intervention,w.end].join('/');
         const summary=current&&match?compactExternalResult(current,node.dataset.compact):'';

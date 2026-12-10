@@ -608,7 +608,7 @@ document.addEventListener('click',e=>{
     experimentScope=scopeForExperimentTarget(target,experimentScope);
     viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;
     const compact=b.querySelector('.pool-experiment-result')||(!b.dataset.sid&&b.closest('.request-detail')?.querySelector('.pool-experiment-result'));
-    const result=compact?.querySelector('[data-compact-ready] [data-summary-method]')||compact?.querySelector('.compact-fallback [data-summary-method]');
+    const result=b.dataset.summaryMethod?b:compact?.querySelector('[data-compact-ready] [data-summary-method]')||compact?.querySelector('.compact-fallback [data-summary-method]');
     if(result&&target){
       experimentAnalysisMethod=result.dataset.summaryMethod;
       lastReportSource={scope:JSON.stringify([companyId,String(target.id),String(runNumber(target))]),source:result.dataset.summarySource};

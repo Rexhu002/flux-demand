@@ -136,3 +136,21 @@ test('demand summaries put click and deep conversion changes directly after spen
   const clicks=c.compactExternalResult({...run,placements:[{latest:comparison}]},'ordinary');
   assert.equal((clicks.match(/点击数/g)||[]).length,1);
 });
+
+
+test('home table and cards use external results even when there are no workspace observations',()=>{
+  const c=vm.createContext({esc,document:{addEventListener:noop},companyProfile:{primary_metric:'cost',metricLabel:'消耗'},
+    window:{addEventListener:noop},defaultExperimentScope:'实验中',externalDidMetricSupported:()=>true});
+  for(const name of ['group-report','experiment-summary','pool'])vm.runInContext(read(name),c);
+  const latest={date:day.date,control:{spend:100,clicks:20,deep:10},treatment:{spend:125,clicks:24,deep:8}};
+  const src={...run,placements:[{placement:'推荐',latest}]};
+  const [r]=c.homeExternalReadings(src,null);
+  assert.deepEqual([r.source,r.method,r.placement,r.control,r.treatment,c.deskChange(r),c.deskAux(r,'点击'),c.deskAux(r,'深转化')],
+    ['external','ordinary','推荐',100,125,'+25%','+20%','-20%']);
+  const w={start:'2026-12-01',intervention:'2026-12-04',end:'2026-12-08'};
+  src.did={...w,comparisons:[{split:true,control:'a',treatment:'b',placement:'推荐',values:{cost:{reference:200,effect:-20},deep:{reference:0,effect:3}}}]};
+  const [d]=c.homeExternalReadings(src,w);
+  assert.deepEqual([d.method,d.control,d.treatment,c.deskChange(d),c.deskAux(d,'深转化')],['did',200,180,'-10%','+3次']);
+  assert.match(c.homeReportAttrs(d),/data-summary-source="external" data-summary-method="did"/);
+  assert.equal(c.homeExternalReadings(src,{...w,end:'2026-12-09'}).length,0);
+});
