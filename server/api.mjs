@@ -283,10 +283,15 @@ function identity(collection,row){
       const refs=row.reportReferences;
       const short=(v,n)=>typeof v==='string'&&v.length<=n;
       const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-      const invalidRef=r=>!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
+      const optionalText=(v,n)=>v===undefined||short(v,n);
+      const strings=(v,n)=>Array.isArray(v)&&v.every(x=>short(x,n));
+      const windowDates=w=>w&&['start','intervention','end'].every(k=>date(w[k]))&&w.start<=w.intervention&&w.intervention<=w.end;
+      const validContext=c=>!c||typeof c==='object'&&windowDates(c.window)&&strings(c.window.placements,120)&&
+        strings(c.excluded,10)&&short(c.primaryMetric,120)&&short(c.unit,120)&&optionalText(c.preferred,200)&&optionalText(c.preferredControl,200);
+      const invalidRef=r=>r?.windowSpec!==undefined&&!windowDates(r.windowSpec)||r?.groupKeys!==undefined&&!strings(r.groupKeys,2000)||!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
         r.observation!==undefined&&!short(r.observation,2000)||!short(r.id,100)||!r.id||!date(r.date)||!Number.isFinite(Date.parse(r.at))||
         !Number.isSafeInteger(r.segment)||r.segment<1||!['workspace','external'].includes(r.source)||!['did','ordinary'].includes(r.method)||
-        r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!short(c.place,120)||!short(c.value,300)||c.before!==undefined&&c.before!==''&&!date(c.before)))||
+        r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!optionalText(c.reference,2000)||!optionalText(c.pair,2000)||!optionalText(c.version,200)||!validContext(c.did)||!short(c.place,120)||!short(c.value,300)||c.before!==undefined&&c.before!==''&&!date(c.before)))||
         r.period!=null&&(!date(r.period.start)||!date(r.period.through)||r.period.through<r.period.start)||
         !Array.isArray(r.places)||r.places.some(p=>!short(p,120))||!Array.isArray(r.lines)||r.lines.some(l=>!short(l,15000))||
         typeof r.week!=='boolean'||typeof r.meeting!=='boolean'||!short(r.action,500)||!short(r.owner,200)||!short(r.result,500)||!short(r.review,10)||r.action&&(!r.owner||!date(r.review));
@@ -297,10 +302,12 @@ function identity(collection,row){
     }
     if(row.weeklyNotes!==undefined){
       if(!row.weeklyNotes||typeof row.weeklyNotes!=='object'||Array.isArray(row.weeklyNotes))invalid('需求周报格式无效');
+      const validNote=n=>n&&['judgment','nextStep'].every(k=>typeof n[k]==='string'&&n[k].length<=2000)&&
+        typeof n.pinned==='boolean'&&typeof n.hidden==='boolean'&&(!Object.hasOwn(n,'updatedAt')||typeof n.updatedAt==='string'&&Number.isFinite(Date.parse(n.updatedAt)));
       for(const [week,n] of Object.entries(row.weeklyNotes)){
         if(!/^\d{4}-\d{2}-\d{2}$/.test(week)||!Number.isFinite(Date.parse(week))||new Date(week).toISOString().slice(0,10)!==week||
-          new Date(week).getUTCDay()!==1||!n||['judgment','nextStep'].some(k=>typeof n[k]!=='string'||n[k].length>2000)||
-          typeof n.pinned!=='boolean'||typeof n.hidden!=='boolean')invalid('需求周报的周起始日或内容无效');
+          new Date(week).getUTCDay()!==1||!validNote(n)||
+          n.previous!==undefined&&(!Array.isArray(n.previous)||n.previous.some(v=>!validNote(v)||v.previous!==undefined)))invalid('需求周报的周起始日或内容无效');
       }
     }
     if(row.dailyProgress!=null){

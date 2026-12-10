@@ -75,9 +75,10 @@ function standupDemand(row, context) {
   const decision = stage.experimentDecisions?.at(-1);
   if (hasExperiment && (stage.conclusion || decision)) lines.push('本段整体结论 · '+(stage.conclusion || [decision.outcome,decision.reason].filter(Boolean).join('，')));
   const evidence = hasExperiment && typeof standupEvidence === 'function' ? standupEvidence(stage,context.date) : '';
+  const referenceItems=typeof standupReferences==='function'?standupReferences(row,context):[];
   return {id:row.id,title:row.title,status:[...new Set(status.filter(Boolean))].join(' · '),plan,
     experiment:hasExperiment ? lines.join('。') : '尚未开展实验', stage:hasExperiment ? ['第 '+stage.number+' 段',pair].filter(Boolean).join(' · ') : '',
-    evidence,groups:detail,referenceItems:typeof standupReferences==='function'?standupReferences(row,context):[],references:typeof standupReferences==='function'?standupReferences(row,context).map(referenceText):[],followups:context.focused?.get(row.id)||[]};
+    evidence,groups:detail,referenceItems,references:referenceItems.map(r=>(r.action?(referenceState(r)==='done'?'本次已完成 · ':'仍需讨论 · '):'')+referenceText(r)),followups:context.focused?.get(row.id)||[]};
 }
 
 function standupScope(context) {
@@ -98,7 +99,10 @@ function standupText(draft, markdown = false) {
   const lines = [heading(draft.title,1),'',draft.scope];
   for (const item of draft.items) {
     lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan,(item.references?.length?'工作区实验数据　':'实验数据　')+item.experiment);
-    for(const line of item.references||[])lines.push('引用记录　'+line);
+    for(const [i,line] of (item.references||[]).entries()){
+      lines.push('引用记录　'+line);
+      if(markdown&&item.referenceItems?.[i])lines.push('[核对实验引用]('+referenceLink(item,item.referenceItems[i])+')');
+    }
     for(const line of item.followups||[])lines.push('今天跟进　'+line);
     if (item.stage) lines.push('',item.stage);
     for (const group of item.groups) {

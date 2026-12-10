@@ -227,7 +227,7 @@ test('ordinary members read only live assigned project schedules and experiment 
   assert.equal(state.access.assignedProgress,true);
   assert.deepEqual(Object.keys(state.records),['demands']);
   assert.deepEqual(state.records.demands.map(r=>r.id),[6,2,1]);
-  assert.deepEqual(state.records.demands.at(-1),{id:1,title:data.title,state:'实验中',planStart:data.planStart,expStart:data.expStart,expEnd:data.expEnd,sidStart:data.sidStart,latestDay:'2026-11-05',segment:1});
+  assert.deepEqual(state.records.demands.at(-1),{id:1,title:data.title,state:'实验中',planStart:data.planStart,expStart:data.expStart,expEnd:data.expEnd,sidStart:data.sidStart,latestDay:'2026-11-05',segment:1,reviews:[{action:review.action,review:review.review,segment:1,state:'waiting'}]});
   const timeline=id=>call('/api/workspace?view=member-timeline&id='+id,dev);
   const timelineResult=await (await timeline(1)).json();
   assert.equal(timelineResult.id,1);

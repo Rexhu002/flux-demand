@@ -10,7 +10,7 @@ function demandReferences(row){
   return row.reportReferences||[];
 }
 function referenceLink(row,ref){
-  const p=new URLSearchParams({source:ref.source,method:ref.method});
+  const p=new URLSearchParams({source:ref.source,method:ref.method,ref:ref.id,at:ref.at});
   for(const place of ref.places)p.append('placement',place);
   return '#experiments/'+row.id+'/'+ref.segment+'?'+p;
 }
@@ -36,7 +36,7 @@ function standupReferences(row,context){
     if(!ref)return false;
     const saved=Date.parse(ref.at);
     if(!ref.meeting||saved>until)return false;
-    const changed=context.since?saved>Date.parse(context.since):ref.date>=(context.pendingStart||context.date);
+    const changed=context.since?saved>Date.parse(context.since):activityDayFormat.format(new Date(saved))>=(context.pendingStart||context.date);
     return changed||Boolean(ref.action&&referenceState(ref)!=='done'&&ref.review<=context.date);
   });
 }
@@ -58,32 +58,38 @@ function referenceSummary(row,stage,container,period=null){
   const scope=reportPlacementScope(companyId,row.id,stage);
   const external=container.querySelector('.placement-report-stack:not([hidden])');
   const method=experimentAnalysisMethod;
-  let observation='';
+  let observation='',windowSpec,groupKeys;
   const lines=[],checks=[];
   if(external){
     for(const el of external.querySelectorAll('external-experiment')){
       if(period&&el.pages?.length)throw Error('请返回最近日期后再按本周统计');
-      lines.push(...el.citationLines(method,period));checks.push({place:el.placement||'',before:el.pages?.at(-1)||'',value:referenceFreshness(el.data,period,method)});
+      lines.push(...el.citationLines(method,period));checks.push({place:el.placement||'',before:el.pages?.at(-1)||'',reference:el.querySelector('[data-external-control="reference"]')?.value||el.reference||'',pair:el.querySelector('[data-external-control="did-pair"]')?.value||el.didPair||'',did:el.did||null,version:el.data?.configVersion||'',value:referenceFreshness(el.data,period,method)});
     }
   }else{
     const scoped=workspacePlacementStage(stage,scope);
+    groupKeys=referenceGroupKeys(scoped);
     if(method==='did'){
       const w=currentDidWindow(scoped);
       if(!w||!validDidWindow(w))throw Error('请先配置 DID 时间窗口');
       const select=container.querySelector('[data-did-result]:not([hidden])');
-      const key=select?.dataset.observation;observation=key||w.observationSource||'';
+      windowSpec={...w};const key=select?.dataset.observation;observation=key||w.observationSource||'';
       lines.push(didReportLine({...scoped,id:row.id},key?{...w,observationSource:key}:w,reportToday()));
     }else{
       lines.push(...workspaceReferenceLines(scoped,period));
     }
   }
-  return {segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,lines,checks,period,observation};
+  return {segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,lines,checks,period,observation,...(groupKeys?{groupKeys}:{}),...(windowSpec?{windowSpec}:{})};
+}
+function referenceGroupKeys(stage){
+  return standupCurrentGroups(stage).map(g=>JSON.stringify([g.placement||'',g.controlSid,g.sid])).sort();
 }
 function referenceContext(ref){return JSON.stringify([ref.segment,ref.source,ref.method,[...ref.places].sort()]);}
 function referenceToolbar(row,stage){
   if(row.visibility==='private'||workspaceState?.access?.restricted)return '';
   const saved=demandReferences(row).filter(r=>r.segment===stage.number);
-  return '<div class="exp-actions report-reference-actions"><button type="button" class="outline" data-cite-experiment="'+row.id+'" data-segment="'+stage.number+'">'+(saved.length?'新增另一条引用或跟进':'引用与跟进')+'</button>'+
+  const [path,query]=window.location.hash.split('?'),params=new URLSearchParams(query);
+  const review=path==='#experiments/'+row.id+'/'+stage.number&&params.has('ref')?'<reference-comparison data-row="'+row.id+'" data-segment="'+stage.number+'" data-ref="'+esc(params.get('ref'))+'" data-at="'+esc(params.get('at')||'')+'"></reference-comparison>':'';
+  return review+'<div class="exp-actions report-reference-actions"><button type="button" class="outline" data-cite-experiment="'+row.id+'" data-segment="'+stage.number+'">'+(saved.length?'新增另一条引用或跟进':'引用与跟进')+'</button>'+
     (saved.length?'<details><summary>已记录（'+saved.length+'）</summary>'+saved.map(r=>'<p>'+esc(r.date+' · '+referenceText(r))+' <button type="button" class="scene-link" data-edit-reference="'+esc(r.id)+'" data-row="'+row.id+'">编辑记录</button></p>').join('')+'</details>':'')+'</div>';
 }
 function projectReferenceOwners(row){
@@ -209,6 +215,7 @@ async function referenceSourceData(company,row,stage,ref,place,before=''){
     const demo=demoExternalSnapshot(row,stage,true,ref.method==='did');
     return demo?.byPlacement?.[place]||demo;
   }
+  if(!before&&ref.period&&ref.method==='ordinary')before=revDay(ref.period.through,1);
   const params={id:row.id,segment:ref.segment,placement:place,...(before?{before}:{}),...(ref.method==='did'?{view:'did'}:{})};
   const data=await externalRequest(company,params);
   if(ref.method==='did'){
@@ -226,6 +233,45 @@ function referenceCheckLink(row,ref){
     '<reference-freshness data-id="'+row.id+'" data-ref="'+esc(ref.id)+'" data-at="'+esc(ref.at)+'" role="status" style="display:inline-block;min-width:1px;min-height:1em"></reference-freshness>';
 }
 if(typeof customElements!=='undefined'){
+  class ReferenceComparison extends HTMLElement{
+    async connectedCallback(){
+      const company=companyId,row=rows.find(r=>r.id===Number(this.dataset.row));
+      const saved=demandReferences(row).find(r=>r.id===this.dataset.ref);
+      const ref=saved&&[saved,...(saved.previous||[])].find(r=>r.at===this.dataset.at&&r.segment===Number(this.dataset.segment));
+      if(!ref){this.textContent='这次引用的版本已不可用。';return;}
+      const stage=allSegments(row).find(s=>s.number===ref.segment);
+      const list=lines=>lines.map(line=>'<p>'+esc(line)+'</p>').join('');
+      const period=ref.period?ref.period.start+' 至 '+ref.period.through:ref.method==='did'?'DID 观测窗口':'分段累计';
+      this.innerHTML='<section class="pool"><h3>核对实验引用 · '+esc(period)+'</h3><div class="citation-comparison"><div><h4>引用时 · '+esc(activityDayFormat.format(new Date(ref.at)))+'</h4>'+list(ref.lines)+'</div><div><h4>当前同口径数据</h4><div role="status">正在核对…</div></div></div></section>';
+      const output=this.querySelector('[role=status]');
+      try{
+        const scope=reportPlacementScope(company,row.id,stage);
+        if(ref.places.some(p=>!scope.options.includes(p)))throw Error('原版位已变更，无法按原口径比较。');
+        let lines;
+        if(ref.source==='workspace'){
+          const scoped=workspacePlacementStage(stage,{...scope,selected:ref.places});
+          if(ref.groupKeys&&JSON.stringify(ref.groupKeys)!==JSON.stringify(referenceGroupKeys(scoped)))throw Error('此分段的 SID 分组已变更。');
+          if(ref.method==='ordinary')lines=workspaceReferenceLines(scoped,ref.period);
+          else{
+            if(!ref.windowSpec)throw Error('旧引用未记录完整 DID 窗口，可查看左侧留存结果。');
+            const w={...ref.windowSpec,observationSource:ref.observation};
+            if(w.observationSource&&w.observationSource!=='daily'&&!didSources(scoped,w).some(o=>o.key===w.observationSource))throw Error('原比较组已变更。');
+            lines=[didReportLine({...scoped,id:row.id},w,reportToday())];
+          }
+        }else{
+          const pairs=await Promise.all((ref.checks||[]).map(async check=>{
+            const data=await referenceSourceData(company,row,stage,ref,check.place,check.before);
+            if(!data?.enabled||check.place&&data.placement!==check.place||check.version&&check.version!==data.configVersion)throw Error('数据源或分段配置已变更，无法按原口径比较。');
+            if(ref.method==='did'&&!check.did)throw Error('旧引用未记录完整 DID 窗口，可查看左侧留存结果。');
+            return customElements.get('external-experiment').citationLines({data,placement:check.place,reference:check.reference,did:check.did,didPair:check.pair},ref.method,ref.period);
+          }));
+          lines=pairs.flat();
+        }
+        if(output.isConnected&&company===companyId)output.innerHTML=list(lines);
+      }catch(err){if(output.isConnected&&company===companyId)output.textContent=err.message;}
+    }
+  }
+  customElements.define('reference-comparison',ReferenceComparison);
   class ReferenceFreshness extends HTMLElement{
     connectedCallback(){
       if(typeof IntersectionObserver==='undefined'){this.check();return;}
@@ -264,7 +310,7 @@ if(typeof customElements!=='undefined'){
           let lines;
           if(ref.method==='ordinary')lines=workspaceReferenceLines(scoped,ref.period);
           else{
-            const w=currentDidWindow(scoped);
+            const w=ref.windowSpec||currentDidWindow(scoped);
             lines=w&&validDidWindow(w)?[didReportLine({...scoped,id:row.id},ref.observation?{...w,observationSource:ref.observation}:w,reportToday())]:[];
           }
           changed=JSON.stringify(lines)!==JSON.stringify(ref.lines);

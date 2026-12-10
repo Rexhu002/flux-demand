@@ -195,8 +195,9 @@ test('weekly writing survives refresh, copy, pin, omission, reload and the next 
   const reopened=await openReports(db);
   await reopened.dispatch('click','[data-report-mode]','week');
   assert.match(reopened.html(),/周五复核详情页/);
+  assert.equal(reopened.evaluate('weekNoteAt(readWeekNote(rows.find(r=>r.id===2),"'+week+'"),"2025-04-15")'),null);
   const omitted={...note,hidden:true};
-  await reopened.evaluate('persistWeekNote(2,"'+week+'",'+JSON.stringify(JSON.stringify(note))+','+JSON.stringify(omitted)+')');
+  await reopened.evaluate('persistWeekNote(2,"'+week+'",'+JSON.stringify(reopened.evaluate('JSON.stringify(readWeekNote(rows.find(r=>r.id===2),"'+week+'"))'))+','+JSON.stringify(omitted)+')');
   await reopened.dispatch('click','#report-generate');
   assert.match(reopened.html(),/本周略过（1）/);
   assert.doesNotMatch(reopened.evaluate('workMarkdown(workReportView.drafts.get(currentWorkPeriod().key))'),/### AD-2 |周五复核/);

@@ -66,10 +66,13 @@ function memberDemandPage(rows,route){
         (memberSchedule(row)||'待排期')+'<div data-member-timeline="'+esc(row.id)+'" aria-live="polite">正在读取需求时间线…</div>'+(memberHasExperiment(row)?'<p><a class="outline" href="#experiments/'+esc(row.id)+'">查看实验进度</a></p>':''):
         '<p>当前没有可查看的需求。</p>')+'</section>';
   }
+  const reviewMode=route==='reviews';
+  const reviews=rows.flatMap(row=>(row.reviews||[]).filter(r=>r.state!=='done').map(r=>({row,r}))).sort((a,b)=>a.r.review.localeCompare(b.r.review));
+  const reviewList=()=>reviews.length?'<ul>'+reviews.map(({row,r})=>'<li><a href="#experiments/'+esc(row.id)+'/'+esc(r.segment)+'">'+esc(row.title+' · 第 '+r.segment+' 段')+'</a> · '+esc(r.action)+' · '+esc(r.review)+' 复查 · '+esc(r.state==='waiting'?'等待回复':'待处理')+'</li>').join('')+'</ul>':'<p class="member-empty">当前没有分给你的待复查事项。</p>';
   const board=route==='board',gantt=/^gantt(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?$/.exec(route);
   return '<section class="pool member-panel"><div class="member-pool-head"><div><h2>需求池</h2><p>我参与的项目 · '+rows.length+' 条需求</p></div>'+
-    '<nav class="member-segment" aria-label="需求视图">'+memberRouteLink('#demands','列表',!board&&!gantt)+memberRouteLink('#demands/board','看板',board)+memberRouteLink('#demands/gantt','甘特图',!!gantt)+'</nav></div>'+
-    (gantt?ganttView(rows,{readOnly:true,monthKey:gantt[1]||reportToday().slice(0,7)}):board?memberProjectBoard(rows):memberProjectList(rows))+'</section>';
+    '<nav class="member-segment" aria-label="需求视图">'+memberRouteLink('#demands','列表',!board&&!gantt&&!reviewMode)+memberRouteLink('#demands/reviews','我的待复查（'+reviews.length+'）',reviewMode)+memberRouteLink('#demands/board','看板',board)+memberRouteLink('#demands/gantt','甘特图',!!gantt)+'</nav></div>'+
+    (reviewMode?reviewList():gantt?ganttView(rows,{readOnly:true,monthKey:gantt[1]||reportToday().slice(0,7)}):board?memberProjectBoard(rows):memberProjectList(rows))+'</section>';
 }
 function memberRouteLink(href,label,active,cls=''){
   return '<a href="'+href+'" class="'+cls+(active?' active':'')+'"'+(active?' aria-current="page"':'')+'>'+label+'</a>';

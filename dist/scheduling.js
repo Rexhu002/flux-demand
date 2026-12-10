@@ -27,7 +27,7 @@ class ScheduleTaskList extends HTMLElement{
     this.archiveCheck=this.querySelector('[data-run-archived]');this.content=this.querySelector('[data-runs-content]');
     this.notice=this.querySelector('[data-runs-notice]');
     this.moduleSelect=this.querySelector('[data-run-module]');
-    if(this.hasAttribute('data-late'))this.moduleSelect.disabled=true;
+    if(this.hasAttribute('data-late')||this.hasAttribute('data-unpaired'))this.moduleSelect.disabled=true;
     if(this.dataset.demand){this.moduleSelect.disabled=true;this.archiveCheck.checked=true;}
     this.onchange=event=>{
       if(event.target===this.moduleSelect){
@@ -72,6 +72,7 @@ class ScheduleTaskList extends HTMLElement{
     }
     const params={page:this.page,pageSize:50,status:this.statusSelect.value,source:this.sourceSelect.value,includeArchived:this.archiveCheck.checked};
     if(this.hasAttribute('data-late'))params.coverage='late';
+    if(this.hasAttribute('data-unpaired'))params.coverage='unpaired';
     if(this.dataset.demand){params.demandId=this.dataset.demand;params.segment=this.dataset.segment;}
     this.notice.textContent=message||'正在读取任务…';
     try{
@@ -101,6 +102,7 @@ class ScheduleTaskList extends HTMLElement{
     if(!result.enabled){this.content.innerHTML='<p class="schedule-empty">当前模块尚未启用数据源。 <a href="#data/sources">前往数据源设置</a></p>';return;}
     if(!result.total){this.content.textContent='当前条件下没有取数任务。';return;}
     const rows=result.runs.map((r,i)=>{
+      const missing=(r.unpairedDays||[]).map(d=>'<small>'+esc(d.date+' · '+(d.places.length?d.places.join('、'):r.placement)+' · 无成对数据')+'</small>').join('');
       const marks=(r.scopes||[]).map(({name,through,error})=>'<div '+(name===this.dataset.placement?'class="target-placement"':'')+'>'+esc(name)+' · '+esc(through||'水位未知')+
         (error?' <strong class="run-error">刷新失败 · '+esc(error)+'</strong>':'')+'</div>').join('')||'—';
       const canAct=this.canOperate&&r.canRefresh&&!this.pendingModules.has(this.moduleSelect.value);
@@ -108,7 +110,7 @@ class ScheduleTaskList extends HTMLElement{
         '<dt>数据源</dt><dd>'+esc(r.sourceLabel)+' · '+esc(r.source)+'</dd><dt>配置版本</dt><dd><code>'+esc(r.configVersion||'—')+'</code></dd>'+
         '<dt>上次尝试</dt><dd>'+runTime(r.lastAttemptAt)+'</dd></dl></details></th>'+
         '<td><b class="run-state" data-state="'+esc(r.status)+'">'+esc(runStatusNames[r.status]||r.status)+'</b><small>连续失败 '+(r.consecutiveFailures??'未知')+' 次</small>'+
-        (r.errorCode?'<small class="run-error">'+esc(r.errorCode)+'</small>':'')+'</td><td>'+marks+'</td>'+
+        (r.errorCode?'<small class="run-error">'+esc(r.errorCode)+'</small>':'')+'</td><td>'+marks+missing+'</td>'+
         '<td>'+runTime(r.nextAttemptAt)+'</td><td>'+runTime(r.lastSuccessAt)+'</td>'+
         '<td>'+(this.canOperate?'<button type="button" class="outline" data-run-refresh="'+i+'" '+(canAct?'':'disabled title="在途、冷却期或暂无完整日"')+'>'+(r.status==='paused'?'重置暂停':'手动刷新')+'</button>':'只读')+'</td></tr>';
     }).join('');

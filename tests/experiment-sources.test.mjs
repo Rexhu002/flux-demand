@@ -672,6 +672,14 @@ test('source health reports registration, activation, successful output and comp
   assert.ok(api.uses[0].success);
   assert.deepEqual(api.uses[0].coverage,{expected:1,complete:1,late:0});
   assert.equal((await h.json(runList+'&coverage=late')).total,0);
+  const version=(await h.json(detail)).configVersion;
+  const change=h.db.prepare("UPDATE experiment_days SET payload=json(?) WHERE version=? AND day=?");
+  await h.db.batch([change.bind(JSON.stringify({date:'2020-11-21',status:'no_data'}),version,'2020-11-21')]);
+  const changed=(await h.json(path)).uses[0].dayCoverage;
+  assert.equal(changed.confirmed,changed.expected);
+  const unpaired=(await h.json(runList+'&coverage=unpaired')).runs[0];
+  assert.ok(unpaired.unpairedDays.some(d=>d.date==='2020-11-21'));
+  assert.ok(changed.paired<changed.confirmed);
   assert.equal(api.uses[0].name,'模拟数仓');
   assert.equal(api.uses[0].through,'2020-11-22');
   assert.equal((await h.api(path,null,{issuer:'local',subject:'reader'})).status,403);

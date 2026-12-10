@@ -586,6 +586,14 @@ await vm.runInContext(`(async()=>{
     assert.equal(referenceAt({...updated,previous:[]},date),undefined);
     assert.equal(standupReferences({...quoted,reportReferences:[updated]},context)[0].result,'');
     assert.equal(referenceBucket(updated,revDay(date,2)),'today');
+    const completed={...ref,date:revDay(date,-2),at:date+'T01:00:00Z',state:'done',result:'研发已确认'};
+    assert.equal(standupReferences({...row,reportReferences:[completed]},context)[0].state,'done');
+    assert.notEqual(referenceLink(row,ref),referenceLink(row,{...ref,at:updated.at}));
+    const tue={judgment:'继续观察',updatedAt:'2026-12-08T03:00:00Z'};
+    const thu={judgment:'决定放量',updatedAt:'2026-12-10T03:00:00Z',previous:[tue]};
+    assert.equal(weekNoteAt(thu,'2026-12-08').judgment,tue.judgment);
+    assert.equal(weekNoteAt(thu,'2026-12-10').judgment,thu.judgment);
+    assert.ok(memberDemandPage([{...row,reviews:[{action:'检查 B2',segment:2,review:date,state:'open'}]}],'reviews').includes('#experiments/'+row.id+'/2'));
     const snapshot={enabled:true,days:[{date,status:'ready',control:{spend:0},treatment:{spend:20}}]};
     assert.equal(referenceFreshness(snapshot),referenceFreshness({...snapshot,lastSuccess:Date.now(),days:snapshot.days.map(d=>({...d,refreshError:'TIMEOUT'}))}));
     assert.notEqual(referenceFreshness(snapshot),referenceFreshness({...snapshot,days:[{date,status:'pending'}]}));
