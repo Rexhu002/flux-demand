@@ -22,10 +22,10 @@ function scheduleDemoRuns(params){
       const dayCoverage={expected:days.length,confirmed:days.filter(([,p])=>p.every(d=>d.status!=='pending')).length,paired:days.filter(([,p])=>p.every(d=>d.status==='ready')).length};
       const unpairedDays=days.map(([date,p])=>({date,places:p.filter(d=>d.status==='no_data').map(d=>d.place)})).filter(d=>d.places.length).slice(0,10);
       return {dayCoverage,unpairedDays,demandId:r.id,title:r.title,segment:r.segment||1,placement,source:sources[0].id,sourceLabel:sources[0].label,configVersion:'demo-'+r.id+'-'+(r.segment||1),
-        status,archived:false,inFlight:status==='running',nextAttemptAt:['ended','paused','running'].includes(status)?null:now+(i+1)*60000,lastAttemptAt:now-300000,lastSuccessAt:i===0?null:now-3600000,
+        status,archived:!!(row?.archived||r.archived),inFlight:status==='running',nextAttemptAt:['ended','paused','running'].includes(status)?null:now+(i+1)*60000,lastAttemptAt:now-300000,lastSuccessAt:i===0?null:now-3600000,
         consecutiveFailures:status==='paused'?3:status==='failed'?1:0,errorCode:['failed','paused'].includes(status)?'SOURCE_UNAVAILABLE':null,
         dataThrough:Array.isArray(placement)?Object.fromEntries(placement.map(p=>[p,hiveFixture.asOf])):hiveFixture.asOf,placementErrors:Array.isArray(placement)&&placement.length>1?{[placement[1]]:'TIMEOUT'}:{}};
-    }).filter(r=>(params.coverage!=='unpaired'||r.unpairedDays.length)&&(params.coverage!=='late'||r.status!=='ready'&&r.status!=='ended'||Object.keys(r.placementErrors||{}).length)&&(!params.demandId||r.demandId===Number(params.demandId)&&r.segment===Number(params.segment))&&(!params.status||r.status===params.status)&&(!params.source||r.source===params.source))
+    }).filter(r=>(!r.archived||params.includeArchived===true||params.includeArchived==='true'||params.archivedActive==='1')&&(params.archivedActive!=='1'||r.archived&&r.status!=='ended')&&(params.coverage!=='unpaired'||r.unpairedDays.length)&&(params.coverage!=='late'||r.status!=='ready'&&r.status!=='ended'||Object.keys(r.placementErrors||{}).length)&&(!params.demandId||r.demandId===Number(params.demandId)&&r.segment===Number(params.segment))&&(!params.status||r.status===params.status)&&(!params.source||r.source===params.source))
       .sort((a,b)=>(a.nextAttemptAt??Infinity)-(b.nextAttemptAt??Infinity)||a.demandId-b.demandId);
     return {sources,enabled:true,canOperate:false,page:params.page,pageSize:50,total:all.length,runs:all.slice((params.page-1)*50,params.page*50)};
 }

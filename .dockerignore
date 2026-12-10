@@ -33,6 +33,8 @@
 !dist/china-calendar.js
 !dist/companies.js
 !dist/data-board.js
+!dist/followup.js
+!dist/home-series.js
 !dist/database.js
 !dist/demand-daily.js
 !dist/demo.js
@@ -186,3 +188,4 @@
 !drizzle/0022_experiment_placements.sql
 !drizzle/0023_experiment_failure_streak.sql
 !drizzle/0024_source_read_health.sql
+!drizzle/0025_experiment_lifecycle.sql

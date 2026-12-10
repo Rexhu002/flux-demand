@@ -1,7 +1,7 @@
 {
-  "dataMigration": "本次没有新增迁移。已有需求、实验分段和已保存的报告可直接使用。",
-  "dataModel": "周报判断保留带时间的修订，实验引用可选记录比较窗口、版位和分组。已归档报告保留原文。",
-  "contracts": "实验适配器 v1 沿用。健康接口增加 dayCoverage；调度接口支持 coverage=unpaired；普通成员的需求摘要可包含仅分给本人的未完成复查。",
+  "dataMigration": "0025 重新检查已结束或已归档需求的取数截止日，保留已有分天结果和历史报告。",
+  "dataModel": "需求可记录外部取数截止日。复查交接保留历史负责人，跟进追加保留去重标识。",
+  "contracts": "工作区增加 appendFollowup 写入和首页可选紧凑表示。调度列表支持 archivedActive=1。实验适配器 v1 和原有接口继续可用。",
   "environment": "沿用当前公司数据源、查询代理和导入配置。",
   "breakingChanges": []
 }

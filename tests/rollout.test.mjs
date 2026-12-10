@@ -107,3 +107,13 @@ test('home and full experiment views resolve the same configured multi-SID pair 
   assert.equal(app.rolloutCheck(partial,plan.guard,today).status,'证据不足');
   assert.equal(app.rolloutCheck({...full,sidStart:date(-1)},plan.guard,today).status,'证据不足');
 });
+
+test('compact SID history preserves original dates, ordering, sparse coverage and precise zero-valued readings',async()=>{
+  await import('../dist/home-series.js');
+  const facts=Array.from({length:90},(_,i)=>({date:new Date(Date.UTC(2026,8,2*i+1)).toISOString().slice(0,10),
+    sid:i%2?'B':'A',placement:'feed',impressions:0,clicks:i,spend:i/3,deep:0,updatedAt:'2026-12-01T00:00:00Z'}));
+  const packed=FlowHomeSeries.pack(facts);
+  assert.ok(JSON.stringify(packed).length<JSON.stringify(facts).length/2);
+  assert.deepEqual(JSON.parse(JSON.stringify(FlowHomeSeries.unpack(packed))),facts);
+  assert.equal(FlowHomeSeries.pack([...facts,{...facts[0],assigned:0}]),null);
+});

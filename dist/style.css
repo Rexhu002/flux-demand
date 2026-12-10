@@ -579,3 +579,7 @@ schedule-task-list summary{cursor:pointer}
 .week-editor form{display:grid;gap:8px;padding:10px 0}.week-editor form>label{display:grid;gap:4px;font-size:14px}
 .week-editor textarea{font:inherit;color:inherit;resize:vertical;padding:8px;border-radius:6px;border:1px solid var(--line)}
 .week-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.week-controls [role=status]{font-size:13px}
+
+dialog.demand-transition{width:min(30rem,calc(100vw - 2rem));max-height:85vh;padding:0}
+.demand-transition form{display:flex;flex-direction:column;max-height:85vh}
+.demand-transition .dbody{overflow:auto}.demand-transition h2{margin:0;font-size:1.1rem}

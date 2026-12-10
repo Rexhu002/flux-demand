@@ -21,7 +21,7 @@ async function workspaceRequest(method='GET',body,projection='',reportId=''){
     mutation=pendingWorkspaceMutation;
     headers['Idempotency-Key']=mutation.id;
   }
-  const query=[companyId==='default'?'':'company='+encodeURIComponent(companyId),projection?'view='+encodeURIComponent(projection):'',reportId?'id='+encodeURIComponent(reportId):''].filter(Boolean).join('&');
+  const query=[companyId==='default'?'':'company='+encodeURIComponent(companyId),projection?'view='+encodeURIComponent(projection)+(projection==='home'?'&series=1':''):'',reportId?'id='+encodeURIComponent(reportId):''].filter(Boolean).join('&');
   const response=await fetch('/api/workspace'+(query?'?'+query:''),{method,cache:'no-store',credentials:'same-origin',
     headers,body:payload});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
@@ -226,8 +226,25 @@ async function writeCollections(updates,{restore=false}={}){
     const before=change&&databaseRecords('demands').find(r=>String(r.id)===change.k);
     const version=!restore&&change?.v&&before&&versionMap?.[change.k]&&before.rank===change.v.rank&&!!before.archived===!!change.v.archived?versionMap[change.k]:null;
     const assignmentRevision=peopleChanged?workspaceState.access?.assignmentRevision:undefined;
-    const result=restore&&!browserReportStorage()?await restoreBackupChanges(workspaceState.revision,changes):
-      await workspaceRequest('POST',{revision:workspaceState.revision,changes,assignmentRevision,...(version?{demandVersion:version}:{})});
+    const submit=demandVersion=>workspaceRequest('POST',{revision:workspaceState.revision,changes,assignmentRevision,...(demandVersion?{demandVersion}:{})});
+    let result;
+    try{
+      result=restore&&!browserReportStorage()?await restoreBackupChanges(workspaceState.revision,changes):await submit(version);
+    }catch(error){
+      if(!version||error.status!==409||!error.message.startsWith('该需求已被更新')||
+         JSON.stringify(before.reportReferences)!==JSON.stringify(change.v.reportReferences))throw error;
+      const current=await workspaceRequest('GET',undefined,'work');
+      const latest=current.records?.demands.find(r=>String(r.id)===change.k);
+      const withoutReferences=({reportReferences,...record})=>JSON.stringify(record);
+      if(current.access?.restricted||!latest||withoutReferences(before)!==withoutReferences(latest))throw error;
+      const currentVersion=current.access?.demandVersions?.[change.k];
+      if(!currentVersion)throw error;
+      const merged={...change.v};
+      if(latest.reportReferences)merged.reportReferences=latest.reportReferences;else delete merged.reportReferences;
+      change.v=merged;
+      result=await submit(currentVersion);
+      updates={...updates,demands:updates.demands.map(r=>String(r.id)===change.k?merged:r)};
+    }
     const refreshAfterSave=version&&result.revision!==workspaceState.revision+1;
     // Keep the collection-wide precondition if intervening edits are absent from this snapshot.
     if(!version||result.revision===workspaceState.revision+1)workspaceState.revision=result.revision;
@@ -274,7 +291,23 @@ function hasLegacyData(){
   if(companyId!=='default')return false;
   try{return Object.keys(legacyKeys).some(c=>localStorage.getItem(legacyKeys[c])!==null);}catch{return false;}
 }
-function updateRowsFromDatabase(){rows=rankPool(readDemands(JSON.stringify(databaseRecords('demands'))));}
+function updateRowsFromDatabase(){
+  const records=databaseRecords('demands');
+  if(workspaceState.projection!=='home'){
+    rows=rankPool(readDemands(JSON.stringify(records)));return;
+  }
+  rows=rankPool(readDemands(records.map(r=>({...r}))));
+  for(const row of rows){
+    const packed=row.homeSidSeries;
+    if(!packed)continue;
+    delete row.homeSidSeries;
+    Object.defineProperty(row,'sidDaily',{enumerable:true,configurable:true,get(){
+      const value=FlowHomeSeries.unpack(packed);
+      Object.defineProperty(this,'sidDaily',{enumerable:true,configurable:true,writable:true,value});
+      return value;
+    }});
+  }
+}
 let fullWorkspaceLoad=null;
 async function loadFullWorkspace(){
   if(workspaceState?.projection!=='home')return;

@@ -119,19 +119,22 @@ function validDeliveryDate(value){
   return value===''||typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
     Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 }
-async function memberWrite(request,db,company,entries,verified){
+async function memberWrite(request,db,company,entries,verified,attempt=0){
   if(request.headers.get('sec-fetch-site')==='cross-site')refuse();
   if(!request.headers.get('content-type')?.startsWith('application/json'))throw accessError(415,'请提交 JSON');
   let body;
   try{body=await request.json();}catch{throw accessError(400,'无效的 JSON');}
   const edit=body?.deliveryUpdate;
-  if(!edit||Object.keys(body).some(k=>!['revision','deliveryUpdate','demandVersion'].includes(k))||
+  if(!edit||Object.keys(body).some(k=>!['revision','deliveryUpdate','demandVersion','previousDates'].includes(k))||
     Object.keys(edit).some(k=>!['id','planStart','planEnd'].includes(k)))refuse();
   if(!Number.isSafeInteger(body.revision)||body.revision<0||!Number.isSafeInteger(edit.id)||
     ![edit.planStart,edit.planEnd].every(validDeliveryDate)||edit.planStart&&edit.planEnd&&edit.planEnd<edit.planStart)
     throw accessError(400,'请检查需求编号、版本和排期日期');
-  const query=company==='default'?db.prepare("SELECT payload FROM workspace_records WHERE collection='demands' AND record_id=?").bind(String(edit.id)):
-    db.prepare("SELECT payload FROM company_records WHERE company_id=? AND collection='demands' AND record_id=?").bind(company,String(edit.id));
+  const previous=body.previousDates;
+  if(previous!==undefined&&(!body.demandVersion||!Array.isArray(previous)||previous.length!==2||!previous.every(validDeliveryDate)))
+    throw accessError(400,'原排期无效');
+  const query=company==='default'?db.prepare("SELECT payload,record_version FROM workspace_records WHERE collection='demands' AND record_id=?").bind(String(edit.id)):
+    db.prepare("SELECT payload,record_version FROM company_records WHERE company_id=? AND collection='demands' AND record_id=?").bind(company,String(edit.id));
   const {results}=await query.all();
   if(!results.length)refuse();
   const row=JSON.parse(results[0].payload);
@@ -142,12 +145,17 @@ async function memberWrite(request,db,company,entries,verified){
   const updated=new Date().toISOString();
   const record={...row,planStart:edit.planStart,planEnd:edit.planEnd,updated,
     logs:[...row.logs,{at:updated,actor:verified.subject,text:'更新研发排期：'+(edit.planStart||'待定')+' 至 '+(edit.planEnd||'待定')}]};
-  const patch={revision:body.revision,demandVersion:body.demandVersion,changes:[{c:'demands',k:String(row.id),v:record}]};
+  // A stale window can apply a delivery edit when both original dates still match.
+  const datesMatch=previous&&previous[0]===(row.planStart||'')&&previous[1]===(row.planEnd||'');
+  const patch={revision:body.revision,demandVersion:datesMatch?results[0].record_version:body.demandVersion,changes:[{c:'demands',k:String(row.id),v:record}]};
   const headers=new Headers({'Content-Type':'application/json'});
   const key=request.headers.get('Idempotency-Key');
   if(key)headers.set('Idempotency-Key',key);
-  return workspaceApi(new Request(request.url,{method:'POST',headers,body:JSON.stringify(patch)}),db,'',
+  const result=await workspaceApi(new Request(request.url,{method:'POST',headers,body:JSON.stringify(patch)}),db,'',
     {...verified,operation:'delivery',entitlement,requestFingerprint:JSON.stringify([body.revision,edit.id,edit.planStart,edit.planEnd,...(body.demandVersion===undefined?[]:[body.demandVersion])])});
+  if(datesMatch&&attempt<2&&result.status===409&&(await result.clone().json()).error.startsWith('该需求已被更新'))
+    return memberWrite(new Request(request.url,{method:'POST',headers:request.headers,body:JSON.stringify(body)}),db,company,entries,verified,attempt+1);
+  return result;
 }
 
 import {hiveBoardApi} from './hive-board.mjs';

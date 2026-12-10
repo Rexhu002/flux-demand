@@ -28,6 +28,9 @@ class ScheduleTaskList extends HTMLElement{
     this.notice=this.querySelector('[data-runs-notice]');
     this.moduleSelect=this.querySelector('[data-run-module]');
     if(this.hasAttribute('data-late')||this.hasAttribute('data-unpaired'))this.moduleSelect.disabled=true;
+    if(this.hasAttribute('data-archived-active')){
+      this.moduleSelect.disabled=true;this.archiveCheck.checked=true;this.archiveCheck.disabled=true;
+    }
     if(this.dataset.demand){this.moduleSelect.disabled=true;this.archiveCheck.checked=true;}
     this.onchange=event=>{
       if(event.target===this.moduleSelect){
@@ -71,6 +74,7 @@ class ScheduleTaskList extends HTMLElement{
       this.content.innerHTML='<p class="schedule-empty">'+esc(scheduleModules.get(key))+'尚未接入取数调度。</p>';return;
     }
     const params={page:this.page,pageSize:50,status:this.statusSelect.value,source:this.sourceSelect.value,includeArchived:this.archiveCheck.checked};
+    if(this.hasAttribute('data-archived-active'))params.archivedActive='1';
     if(this.hasAttribute('data-late'))params.coverage='late';
     if(this.hasAttribute('data-unpaired'))params.coverage='unpaired';
     if(this.dataset.demand){params.demandId=this.dataset.demand;params.segment=this.dataset.segment;}

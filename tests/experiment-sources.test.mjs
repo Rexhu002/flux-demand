@@ -685,3 +685,22 @@ test('source health reports registration, activation, successful output and comp
   assert.equal((await h.api(path,null,{issuer:'local',subject:'reader'})).status,403);
   assert.equal((await h.api(path+'&company=missing')).status,403);
 });
+
+test('archived and ended demands backfill only to the inclusive cutoff and leave the active archive list',async t=>{
+  const h=fixture(t);await h.enable();
+  await h.save({...demand,expEnd:''});
+  await h.save({...demand,expEnd:'',archived:true,state:'已结束',demandEnd:'2020-11-22'});
+  const path='/api/experiment-data?view=runs&archivedActive=1';
+  assert.equal((await h.json(path)).total,1);
+  const windows=[];
+  await h.tick(simulated('2020-12-20',q=>windows.push([q.startDate,q.endDate])));
+  assert.deepEqual(windows,[['2020-11-20','2020-11-22']]);
+  assert.equal((await h.json(path)).total,0);
+  const ended=(await h.json('/api/experiment-data?view=runs&includeArchived=true')).runs[0];
+  assert.equal(ended.status,'ended');
+  await h.save({...demand,expEnd:'',archived:true,state:'已结束',demandEnd:'2020-11-22',externalEnd:'2020-11-24'});
+  await h.tick(simulated('2020-12-20',q=>assert.equal(q.endDate,'2020-11-24')));
+  const detailAfter=await h.json(detail);
+  assert.equal(ended.configVersion,detailAfter.configVersion);
+  assert.equal(detailAfter.days.at(-1).date,'2020-11-24');
+});

@@ -23,6 +23,15 @@ function validateAssignment(c,next,previous,available){
     const before=owners(previous),after=owners(next);
     check(after,before);
     const existing=new Map((previous?.reportReferences||[]).map(r=>[r.id,r.owner]));
+    const former=new Set([...before,...(previous?.engineers||[])]),current=new Set([...after,...(next.engineers||[])]);
+    const incoming=new Map((next.reportReferences||[]).map(r=>[r.id,r]));
+    const open=r=>r.action&&(r.state||(r.result?'done':'open'))!=='done';
+    for(const ref of previous?.reportReferences||[]){
+      if(!open(ref)||!former.has(ref.owner)||current.has(ref.owner))continue;
+      const replacement=incoming.get(ref.id);
+      if(!replacement?.action||open(replacement)&&!current.has(replacement.owner))
+        throw Object.assign(Error('请先将离开项目成员的待复查事项交给现有参与人'),{status:400});
+    }
     for(const ref of next.reportReferences||[]){
       if(!ref.owner)continue;
       check([ref.owner],[existing.get(ref.id)]);

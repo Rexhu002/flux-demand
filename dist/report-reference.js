@@ -104,6 +104,7 @@ function referenceOwnerSelect(row,selected){
 function openReference(row,ref,sample=null,weekly=null){
   if(!row||(!ref&&!sample)||row.visibility==='private'||workspaceState.access?.restricted)return;
   const base=ref?JSON.stringify(ref):null,company=companyId;
+  const noteKey=activityUuid();
   const data=sample||ref;
   const proposed=ref?.period&&weekly?weekly:sample;
   const changed=ref&&proposed&&JSON.stringify(ref.lines)!==JSON.stringify(proposed.lines);
@@ -134,11 +135,27 @@ function openReference(row,ref,sample=null,weekly=null){
       const stored=databaseRecords('demands'),current=stored.find(r=>r.id===row.id);
       if(!current||current.visibility==='private')throw Error('需求已不可用');
       const refs=demandReferences(current),old=refs.find(r=>r.id===ref?.id);
-      if((old?JSON.stringify(old):null)!==base)throw Error('记录已更新，请重新打开核对');
       const action=f.action.value.trim(),owner=action?f.owner.value:'',review=action?f.review.value:'';
       if(action&&(!owner||!review))throw Error('请为跟进事项选择负责人和复查日期');
       if(!action&&!f.week.checked&&!f.meeting.checked)throw Error('请选择引用目标或填写跟进事项');
       if(owner&&owner!==old?.owner&&!projectReferenceOwners(current).some(p=>p.id===owner))throw Error('请选择本需求已登记的负责人或研发');
+      const note=f.note?.value.trim();
+      if(ref?.action&&note&&action===ref.action&&owner===ref.owner&&review===ref.review&&f.week.checked===ref.week&&f.meeting.checked===ref.meeting&&
+          !f.refresh?.checked&&(!weekly||!!ref.period===(f.period.value==='week'))){
+        const edit={id:row.id,ref:ref.id,key:noteKey,owner,action,note,state:f.taskState.value,expectedState:referenceState(ref)};
+        if(demoMode){
+          const key='flowdesk-demo-references/'+company+'/'+row.id;
+          const append=()=>localStorage.setItem(key,JSON.stringify(FlowFollowup.append({...current,reportReferences:demandReferences(current)},edit).reportReferences));
+          if(globalThis.navigator?.locks)await navigator.locks.request(key,append);else append();
+        }else{
+          await workspaceRequest('POST',{appendFollowup:edit});
+          if(company!==companyId)return;
+          try{await refreshReportingWorkspace();}
+          catch{workReportView.drafts.clear();dialog.close();toast('跟进已保存，刷新页面可查看最新记录。');return;}
+        }
+        workReportView.drafts.clear();dialog.close();render();toast('跟进已保存');return;
+      }
+      if((old?JSON.stringify(old):null)!==base)throw Error('记录已更新，请重新打开核对');
       const now=new Date().toISOString(),next={...(old&&!f.refresh?.checked&&(!weekly||!!old.period===(f.period.value==='week'))?old:(selectedSample()||data)),id:old?.id||activityUuid(),date:old?.date||reportToday(),at:now,
         action,owner,review,result:action?(f.note?.value.trim()||old?.result||''):'',state:f.taskState?.value||'open',week:f.week.checked,meeting:f.meeting.checked};
       if(old){

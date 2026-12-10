@@ -249,7 +249,7 @@ test('ordinary members read only live assigned project schedules and experiment 
     assert.equal((await call(path,dev)).status,403,path);
   }
   assert.equal((await call('/api/workspace',dev,editDates(1,1))).status,403);
-  assert.ok((await write(1,[{...row(1),owner:outsider.subject},{...row(2),engineers:[]}])).ok);
+  assert.ok((await write(1,[{...row(1),owner:outsider.subject,reportReferences:data.reportReferences.map(r=>({...r,owner:outsider.subject}))},{...row(2),engineers:[]}])).ok);
   assert.deepEqual((await snapshot(dev)).records.demands.map(r=>r.id),[6]);
   assert.equal((await detail(1)).status,404);
   assert.equal((await timeline(1)).status,404);
@@ -276,4 +276,48 @@ test('account badge uses the authenticated member name and effective role names 
   assert.ok((await set(5,{...member,id:'owner-profile',subject:owner.subject,roleId:'system:super',displayName:'登记姓名'})).ok);
   assert.deepEqual((await snapshot(owner)).access.viewer,{name:'登记姓名',roles:['超级管理员']});
   assert.deepEqual((await (await call('/api/account',owner)).json()).viewer,{name:'登记姓名',roles:['超级管理员']});
+});
+
+function openFollowup(subject){
+  return {id:'follow',at:'2026-12-07T00:00:00Z',date:'2026-12-07',review:'2026-12-10',owner:subject,
+    action:'核对消耗',segment:1,source:'workspace',method:'ordinary',meeting:true,week:true,result:'',state:'open',places:[],lines:[]};
+}
+test('changing project participants preserves open reviews and hands them to the incoming member',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());const {call,set,snapshot}=client(()=>db);
+  for(const [i,subject] of [dev.subject,'newowner'].entries()){
+    assert.ok((await set(i,{...member,id:'member'+i,subject,roleId:FlowTeam.memberRole})).ok);
+  }
+  const ref=openFollowup(dev.subject),done={...ref,id:'prior',state:'done'};
+  const v={...row(1),owner:dev.subject,reportReferences:[ref,done]};
+  const save=(revision,v)=>call('/api/workspace',owner,{revision,changes:[{c:'demands',k:'1',v}]});
+  assert.ok((await save(0,v)).ok);
+  assert.equal((await snapshot(dev)).records.demands[0].reviews.length,1);
+  for(const references of [[ref,done],[done]]){
+    assert.equal((await save(1,{...v,owner:'newowner',reportReferences:references})).status,400);
+  }
+  const next={...ref,owner:'newowner',previous:[ref]};
+  assert.ok((await save(1,{...v,owner:'newowner',reportReferences:[next,done]})).ok);
+  assert.equal((await snapshot(dev)).records.demands.length,0);
+  assert.equal((await snapshot({...dev,subject:'newowner'})).records.demands[0].reviews.length,1);
+  assert.deepEqual((await snapshot(owner)).records.demands[0].reportReferences,[next,done]);
+});
+test('follow-up appends and delivery dates survive either write order, retries and competing notes',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());const {call,set,snapshot}=client(()=>db);
+  assert.ok((await set(0,role)).ok);assert.ok((await set(1,member)).ok);
+  const ref=openFollowup(dev.subject),v={...row(1),owner:dev.subject,reportReferences:[ref]};
+  assert.ok((await call('/api/workspace',owner,{revision:0,changes:[{c:'demands',k:'1',v}]})).ok);
+  const append=(key,note,extra={},as=owner)=>call('/api/workspace',as,{appendFollowup:{
+    id:1,ref:ref.id,key,note,action:ref.action,owner:ref.owner,expectedState:'open',state:'open',...extra}});
+  assert.equal((await append('denied','备注',{},dev)).status,403);
+  assert.ok((await append('first','排期前')).ok);
+  const schedule={...editDates(1,1),demandVersion:'r1',previousDates:['','']};
+  assert.ok((await call('/api/workspace',dev,schedule)).ok);
+  for(const r of await Promise.all([append('second','排期后'),append('third','等待答复',{state:'waiting'})]))assert.ok(r.ok,await r.text());
+  assert.ok((await append('second','排期后')).ok);
+  assert.equal((await append('second','不同内容')).status,409);
+  assert.equal((await append('other','完成',{state:'done'})).status,409);
+  assert.equal((await call('/api/workspace',dev,{...schedule,deliveryUpdate:{...schedule.deliveryUpdate,planEnd:'2026-12-08'}})).status,409);
+  const result=(await snapshot(owner)).records.demands[0];
+  assert.equal(result.planEnd,'2026-12-04');assert.equal(result.reportReferences[0].state,'waiting');
+  assert.deepEqual(result.reportReferences[0].notes.map(n=>n.text).sort(),['排期前','排期后','等待答复'].sort());
 });

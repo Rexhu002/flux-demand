@@ -30,7 +30,7 @@ const priorStates=new Map([
   ['待回收','实验中'],['已回收','已结束'],['已完成','已结束']
 ]);
 function readDemands(stored){
-  return JSON.parse(stored).map(row=>{
+  return (Array.isArray(stored)?stored:JSON.parse(stored)).map(row=>{
     const state=priorStates.get(row.state), boardState=priorStates.get(row.boardState);
     if(!state && !boardState)return row;
     const next={...row};
@@ -425,7 +425,7 @@ function details(id){
     pill(r.priority,prs,prColors,true)+pill(r.state,states,stateColors)+documentAction+'</div>'+
     '<div class="request-intro"><h3>需求概述</h3><p>'+esc(r.demandSummary||'待补充')+'</p></div>'+
     '<dl class="request-facts">'+fact('主指标',r.metric||'待补充')+fact('负责人',demandOwnerText(r))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
-    fact('参与研发',(r.engineers||[]).map(assignmentDisplay).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+(r.demandEnd?fact('需求结束日期',r.demandEnd):'')+'</dl></section>';
+    fact('参与研发',(r.engineers||[]).map(assignmentDisplay).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+(r.demandEnd?fact('需求结束日期',r.demandEnd):'')+(r.externalEnd?fact('外部取数截止日',r.externalEnd):'')+'</dl></section>';
   const history=demandActivityTimeline(r);
   openDialog(dhead('需求详情',r.title)+'<div class="dbody request-detail">'+overview+DemandTimeline.render(DemandTimeline.events(r),r.state)+demandExperimentSummary(r)+diagnosisDetail(r)+
     '<details class="request-history request-experiment"><summary>实验指标明细与观测记录</summary>'+workflowDetail(r,false)+'</details>'+feedbackLinked(r)+history+'</div>'+
@@ -445,7 +445,7 @@ function form(r){
   const overview='<section class="demand-edit-section"><label class="field">需求名称<input name="title" required maxlength="100" value="'+esc(r?.title)+'"></label>'+
     '<label class="field">需求概述<textarea name="demandSummary" rows="2" maxlength="4000" placeholder="简述这项需求要做什么">'+esc(r?.demandSummary)+'</textarea></label>'+
     '<div class="demand-edit-grid"><label class="field">主指标<input name="metric" maxlength="500" value="'+esc(r?.metric)+'"></label>'+
-    placementPicker('placements',r?.placements||[],r||{},'未指定')+'</div></section>';
+    placementPicker('placements',r?.placements||[],r||{},'未指定')+((r?.archived||r?.state==='已结束')&&hasLinkedExperiment(r)?'<label class="field">外部取数截止日<input name="externalEnd" type="date" value="'+esc(r.externalEnd||r.demandEnd||r.collected||r.expEnd||'')+'"></label>':'')+'</div></section>';
   const plan='<section class="demand-edit-section"><h3>协作与排期</h3><div class="demand-edit-grid demand-plan-fields">'+
     selectField('状态','state',states,r?.state)+selectField('策略方向','cat',cats,r?.cat??view.nav)+
     selectField('优先级','priority',prs,r?.priority??prs[2])+rankField(r)+'</div>'+
@@ -459,8 +459,63 @@ function form(r){
   editor.dataset.initial=demandEditSignature(editor);
   editor.querySelector('[name="title"]').focus();
 }
+async function reviewDemandTransition(before,row){
+  const members=r=>[...storedDemandOwners(r),...(r.engineers||[])];
+  const closingState=row.archived&&!before.archived||row.state==='已结束'&&before.state!=='已结束';
+  if(!row.archived&&row.state!=='已结束'&&(before.archived||before.state==='已结束'))delete row.externalEnd;
+  if(!closingState&&['owner','owners','engineers'].every(k=>JSON.stringify(before[k])===JSON.stringify(row[k])))return;
+  const previous=members(before),remaining=members(row);
+  const left=previous.filter(id=>!remaining.includes(id));
+  const closing=closingState&&hasLinkedExperiment(row)&&row.visibility!=='private';
+  if(!left.length&&!closing)return;
+  const refs=demandReferences(before),pending=refs.filter(r=>left.includes(r.owner)&&r.action&&referenceState(r)!=='done');
+  if(!pending.length&&!closing)return;
+  const people=assignmentPeople().filter(p=>remaining.includes(p.id)).sort((a,b)=>remaining.indexOf(a.id)-remaining.indexOf(b.id));
+  if(pending.length&&!people.length)throw Error('请为项目选择一位可接手复查的在册参与人。');
+  const options=people.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.label)+'</option>').join('');
+  const panel=document.createElement('dialog');
+  panel.className='demand-transition';
+  panel.setAttribute('aria-labelledby','transition-title');
+  panel.innerHTML='<form><div class="dhead"><h2 id="transition-title">'+esc(row.title)+'</h2><button type="button" aria-label="返回修改" class="iconbtn" data-transition-close>'+icon('close')+'</button></div><div class="dbody">'+
+    (pending.length?'<h3>交接 '+pending.length+' 条待复查</h3>'+(pending.length>1?'<label class="field">统一交给<select data-all><option value="">逐条指定</option>'+options+'</select></label>':'')+
+    pending.map(r=>'<label class="field">'+esc(r.action+' · 原负责人 '+assignmentDisplay(r.owner))+'<select data-to>'+options+'</select></label>').join(''):'')+
+    (closing?'<label class="field">外部取数截止日（含当天）<input type="date" required name="cutoff" '+(row.expEnd?'max="'+esc(row.expEnd)+'" ':'')+'value="'+esc([row.externalEnd||row.demandEnd||row.collected||row.expEnd||reportToday(),row.expEnd||'9999'].sort()[0])+'"></label><p>截止日及之前的缺失数据会继续补查。'+(row.expEnd?'实验观察期另截至 '+esc(row.expEnd)+'。':'')+'</p>':'')+
+    '</div><div class="actions"><button type="button" class="outline" data-back>返回修改</button><button class="primary">确认保存</button></div></form>';
+  document.body.append(panel);
+  return new Promise(resolve=>{
+    const done=value=>{panel.close();panel.remove();resolve(value);};
+    panel.oncancel=e=>{e.preventDefault();done(false);};
+    panel.querySelector('[data-back]').onclick=panel.querySelector('[data-transition-close]').onclick=()=>done(false);
+    const all=panel.querySelector('[data-all]');if(all)all.onchange=()=>{if(all.value)for(const s of panel.querySelectorAll('[data-to]'))s.value=all.value;};
+    panel.querySelector('form').onsubmit=e=>{
+      e.preventDefault();
+      if(closing)row.externalEnd=e.target.elements.cutoff.value;
+      const now=new Date().toISOString(),assign=new Map([...panel.querySelectorAll('[data-to]')].map((s,i)=>[pending[i].id,s.value]));
+      if(!assign.size){done(true);return;}
+      const updated=refs.map(r=>{
+        if(!assign.has(r.id))return r;
+        const {previous=[],notes,...old}=r;
+        return {...r,at:now,owner:assign.get(r.id),previous:[...previous,old]};
+      });
+      row.reportReferences=updated;done({key:'flowdesk-demo-references/'+companyId+'/'+row.id,refs:updated});
+    };panel.showModal();
+  });
+}
 async function save(next){
-  try{next=rankPool(next);const refreshed=await writeCollections({demands:next});if(!refreshed)rows=next;return true;}
+  try{
+    const drafts=[];
+    for(const row of next){
+      const before=rows.find(r=>r.id===row.id);
+      if(!before||before===row)continue;
+      const result=await reviewDemandTransition(before,row);
+      if(result===false)return false;
+      if(result?.refs)drafts.push(result);
+    }
+    next=rankPool(next);
+    const refreshed=await writeCollections({demands:next});
+    if(demoMode)for(const {key,refs} of drafts)localStorage.setItem(key,JSON.stringify(refs));
+    if(!refreshed)rows=next;return true;
+  }
   catch(error){alert(error.message);return false;}
 }
 document.addEventListener('submit', async event => {
@@ -468,6 +523,7 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   if(!await reviewExperimentSetup(event.target))return;
   const fd = new FormData(event.target), values = {...readWorkflow(fd),placements:fd.getAll('placements')};
+  if(fd.has('externalEnd'))values.externalEnd=String(fd.get('externalEnd')||'');
   values.owners=selectedPeople(fd,'owner');
   values.owner=values.owners.join('、');
   for (const key of ['title','cat','priority','state','metric','demandSummary','prdUrl']) {
@@ -489,7 +545,7 @@ document.addEventListener('submit', async event => {
     return;
   }
   const now = new Date().toISOString();
-  const labels = {...fieldLabels, title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',metric:'主指标',demandSummary:'需求概述',prdUrl:'PRD 链接',engineers:'参与研发',placements:'流量版位'};
+  const labels = {...fieldLabels,externalEnd:'外部取数截止日', title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',metric:'主指标',demandSummary:'需求概述',prdUrl:'PRD 链接',engineers:'参与研发',placements:'流量版位'};
   const changes = [];
   for (const [name,value] of Object.entries(values)) {
     if (!previous) break;

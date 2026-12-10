@@ -1,3 +1,5 @@
+import '../dist/followup.js';
+import '../dist/home-series.js';
 import {experimentConfigWrites} from './experiment-sources.mjs';
 import {privateAccessPlan,privacyStatements,projectVisibleRecords,visibilityPrincipal} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
@@ -300,6 +302,7 @@ function identity(collection,row){
         r.previous!==undefined&&(!Array.isArray(r.previous)||r.previous.some(v=>invalidRef(v)||v.id!==r.id||v.previous!==undefined||v.notes!==undefined))))
         invalid('实验引用或跟进记录无效');
     }
+    if(row.externalEnd!=null&&row.externalEnd!==''&&(!/^\d{4}-\d{2}-\d{2}$/.test(row.externalEnd)||!Number.isFinite(Date.parse(row.externalEnd))||new Date(row.externalEnd).toISOString().slice(0,10)!==row.externalEnd))invalid('外部取数截止日无效');
     if(row.weeklyNotes!==undefined){
       if(!row.weeklyNotes||typeof row.weeklyNotes!=='object'||Array.isArray(row.weeklyNotes))invalid('需求周报格式无效');
       const validNote=n=>n&&['judgment','nextStep'].every(k=>typeof n[k]==='string'&&n[k].length<=2000)&&
@@ -412,20 +415,23 @@ function identity(collection,row){
   if(row.adType1||row.workstreamId)dimensions.push(row.adType1||'',row.workstreamId||'');
   return JSON.stringify(dimensions);
 }
-function homeDemand(row){
+function homeDemand(row,compactFacts=false){
   function compact(stage){
-    const {sidDaily,dailyRevisions,manualObservations,dailyProgress,desc,metricGroups,...fields}=stage;
+    const {sidDaily,homeSidSeries,dailyRevisions,manualObservations,dailyProgress,desc,metricGroups,...fields}=stage;
     if(metricGroups)fields.metricGroups=metricGroups.map(({revisions,noteChanges,screenshot,...group})=>group);
     return fields;
   }
   const summary=compact(row);
   if(row.reportReferences)summary.reportReferences=row.reportReferences.filter(r=>r.action).map(({id,owner,segment,review,action,result,state})=>({id,owner,segment,review,action,result,state}));
-  if(!row.archived && row.sidDaily?.length && (row.experimentArms?.length || row.metricGroups?.length))summary.sidDaily=row.sidDaily;
+  if(!row.archived && row.sidDaily?.length && (row.experimentArms?.length || row.metricGroups?.length)){
+    const packed=compactFacts&&FlowHomeSeries.pack(row.sidDaily);
+    if(packed)summary.homeSidSeries=packed;else summary.sidDaily=row.sidDaily;
+  }
   if(row.segmentHistory)summary.segmentHistory=row.segmentHistory.map(compact);
   return summary;
 }
 async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
-  const home=view==='home',index=view==='report-index'||view==='reporting';
+  const home=view==='home'||view==='home-series',index=view==='report-index'||view==='reporting';
   const scope=company||'default',principal=visibilityPrincipal(actor);
   // A single report check uses the same visibility rules as a full workspace read.
   const chinaNow=Date.now()+8*3600000;
@@ -470,10 +476,10 @@ async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
   }
   if(access)Object.assign(snapshot.access,access);
   if(home){
-    snapshot.records.demands=snapshot.records.demands.map(homeDemand);
+    snapshot.records.demands=snapshot.records.demands.map(row=>homeDemand(row,view==='home-series'));
     snapshot.records.revenue=snapshot.records.revenue.map(({customers,...row})=>row);
   }
-  return reply({schemaVersion:1,revision:results[0].revision,...snapshot,...(['home','work','reporting'].includes(view)?{projection:view}:{})});
+  return reply({schemaVersion:1,revision:results[0].revision,...snapshot,...(home?{projection:'home'}:['work','reporting'].includes(view)?{projection:view}:{})});
 }
 async function markReportVersion(db,company,actor,mark){
   if(!mark||typeof mark.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(mark.id)||typeof mark.used!=='boolean')invalid('报告版本或标记无效');
@@ -514,6 +520,31 @@ async function appendReportSnapshot(db,company,record){
       ['kind','start','end'].some(key=>saved.comparison?.[key]!==record.comparison?.[key]))invalid('历史版本编号冲突，原始版本已保留',409);
   return reply({added:false,record:saved});
 }
+async function appendDemandFollowup(request,db,company,actor,edit){
+  if(!Number.isSafeInteger(edit?.id)||edit.id<1||typeof edit.ref!=='string'||!edit.ref||edit.ref.length>100)invalid('跟进编号无效');
+  const k=String(edit.id),table=company?'company_records':'workspace_records';
+  const query=db.prepare(`SELECT payload,record_version FROM ${table} WHERE ${company?'company_id=? AND ':''}
+    collection='demands' AND record_id=? AND coalesce(json_extract(payload,'$.visibility'),'workspace')<>'private'
+    AND NOT EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=? AND demand_id=? AND is_private=1)`)
+    .bind(...(company?[company]:[]),k,company||'default',edit.id);
+  const headers=new Headers({'Content-Type':'application/json'});
+  for(let attempt=0;attempt<4;attempt++){
+    const {results:[record]}=await query.all();
+    if(!record)invalid('需求已不可用',404);
+    const row=JSON.parse(record.payload),next=FlowFollowup.append(row,edit);
+    if(row===next)return reply({saved:true});
+    // Use the usual permission, policy, audit and CAS path. Retry only a concurrent edit.
+    try{
+      const patch={revision:0,demandVersion:record.record_version,changes:[{c:'demands',k,v:next}]};
+      const response=await commitWorkspace(new Request(request.url,{method:'POST',headers,body:JSON.stringify(patch)}),db,company,actor);
+      if(response.ok)return reply({saved:true});
+      if(response.status!==409||!(await response.clone().json()).error.startsWith('其他页面已更新'))return response;
+    }catch(error){
+      if(error.status!==409||!error.message.startsWith('该需求已被更新'))throw error;
+    }
+  }
+  invalid('该需求正在更新，请再次保存跟进',409);
+}
 async function commitWorkspace(request,db,company,actor,attempt=0){
   if(!request.headers.get('content-type')?.startsWith('application/json'))return reply({error:'需要 JSON 请求'},415);
   if(request.headers.get('sec-fetch-site')==='cross-site')return reply({error:'只能从工作台提交修改'},403);
@@ -526,6 +557,10 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   if(patch&&Object.hasOwn(patch,'restore')){
     if(Object.keys(patch).length!==1)invalid('请单独提交备份恢复');
     return reply(await restoreBackup(db,company,patch.restore,identity,collections,actor));
+  }
+  if(patch&&Object.hasOwn(patch,'appendFollowup')){
+    if(Object.keys(patch).length!==1)invalid('请单独提交跟进');
+    return appendDemandFollowup(request,db,company,actor,patch.appendFollowup);
   }
   if(patch&&Object.hasOwn(patch,'markReport')){
     if(Object.keys(patch).length!==1)invalid('请单独提交汇报标记');
@@ -745,7 +780,7 @@ export async function workspaceApi(request,db,template='',actor=null,readAccess=
     if(url.pathname==='/api/companies')return await companyDirectory(request,db,url,template);
     const company=url.searchParams.get('company');
     if(request.method==='GET'){
-      const view=url.searchParams.get('view'),reportId=url.searchParams.get('id');
+      const requested=url.searchParams.get('view'),view=requested==='home'&&url.searchParams.get('series')==='1'?'home-series':requested,reportId=url.searchParams.get('id');
       if(view==='report'&&!/^[a-zA-Z0-9-]{1,80}$/.test(reportId||''))invalid('报告版本编号无效');
       return await getWorkspace(db,company==='default'?null:company,actor,{view,reportId:view==='report'?reportId:null,access:readAccess});
     }

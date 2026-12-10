@@ -71,6 +71,14 @@ function segmentSpec(row,number){
   return stage&&experimentSpec(stage);
 }
 
+function experimentClosedDay(row,stage){
+  if(stage.closed)return stage.closed;
+  if(!row.archived&&row.state!=='已结束')return '';
+  const changed=Date.parse(row.updated)||Date.parse(row.created);
+  const fallback=Number.isFinite(changed)?new Date(changed+8*3600000).toISOString().slice(0,10):expYesterday(Date.now());
+  const end=[row.externalEnd,row.demandEnd,row.collected,row.expEnd,fallback].find(expDay);
+  return expShift(end,1);
+}
 // Commit these statements under the same revision guard as the demand, including A → B → A.
 export function experimentConfigWrites(db,company,id,row,guard,args){
   const scoped='company=? AND demand=?',scope=[company,String(id)];
@@ -78,21 +86,26 @@ export function experimentConfigWrites(db,company,id,row,guard,args){
   const values=stages.flatMap(stage=>{
     if(!Number.isSafeInteger(stage?.number)||stage.number<1||stage.closed&&!expDay(stage.closed))return [];
     const spec=experimentSpec(stage);
-    return spec?[{segment:stage.number,config:JSON.stringify(spec.config),version:crypto.randomUUID(),closed:stage.closed||''}]:[];
+    return spec?[{segment:stage.number,config:JSON.stringify(spec.config),version:crypto.randomUUID(),closed:experimentClosedDay(row,stage)}]:[];
   });
   const payload=JSON.stringify(values);
+  // Keep an inferred legacy cutoff fixed when an unrelated edit changes row.updated.
+  const keepInferred=Boolean(row&&(row.archived||row.state==='已结束')&&![row.externalEnd,row.demandEnd,row.collected,row.expEnd].some(expDay));
+  const currentSegment=stages.at(-1)?.number;
+  const closingDate=keepInferred?`CASE WHEN json_extract(j.value,'$.segment')=? THEN coalesce((SELECT nullif(old.closed,'') FROM experiment_runs old
+    WHERE old.company=s.company AND old.demand=? AND old.segment=json_extract(j.value,'$.segment')),json_extract(j.value,'$.closed')) ELSE json_extract(j.value,'$.closed') END`:"json_extract(j.value,'$.closed')";
   const trim=db.prepare(`DELETE FROM experiment_runs WHERE ${scoped} AND ${guard} AND segment NOT IN
     (SELECT json_extract(value,'$.segment') FROM json_each(?))`).bind(...scope,...args,payload);
   const sameSeries="json_remove(excluded.config,'$.didFirst')=json_remove(config,'$.didFirst') AND excluded.source=source";
   const fields=['due','lease','failures','failure_streak'].map(k=>k+'=0').concat(['request','cursor','error'].map(k=>k+'=NULL'),
     ['success','aggregation','watermark','last_attempt','placement_meta'].map(k=>k+'=CASE WHEN '+sameSeries+' THEN '+k+' END'));
   const write=db.prepare(`INSERT INTO experiment_runs(company,demand,segment,source,config,version,closed)
-    SELECT ?,?,json_extract(j.value,'$.segment'),s.source,json_extract(j.value,'$.config'),json_extract(j.value,'$.version'),json_extract(j.value,'$.closed')
+    SELECT ?,?,json_extract(j.value,'$.segment'),s.source,json_extract(j.value,'$.config'),json_extract(j.value,'$.version'),${closingDate}
     FROM experiment_sources s,json_each(?) j WHERE s.company=? AND ${guard}
     ON CONFLICT(company,demand,segment) DO UPDATE SET
     version=CASE WHEN ${sameSeries} THEN version ELSE excluded.version END,
     config=excluded.config,source=excluded.source,closed=excluded.closed,${fields.join(',')}
-    WHERE excluded.config<>config OR excluded.closed<>closed OR excluded.source<>source`).bind(...scope,payload,company,...args);
+    WHERE excluded.config<>config OR excluded.closed<>closed OR excluded.source<>source`).bind(...scope,...(keepInferred?[currentSegment??0,String(id)]:[]),payload,company,...args);
   return [trim,write,db.prepare(`DELETE FROM experiment_seed WHERE ${scoped} AND ${guard}`).bind(...scope,...args)];
 }
 
@@ -329,6 +342,7 @@ async function experimentRunList(db,env,company,params,sourceId){
   if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(size)||size<1||!Number.isSafeInteger(page*pageSize)||
     status&&!expRunStates.includes(status)||!['true','false'].includes(archived))return expReply({error:'无效的分页或筛选条件'},400);
   const filters=[],bindings=[];
+  if(params.get('archivedActive')==='1')filters.push("AND coalesce(json_extract(r.payload,'$.archived'),0)=1 AND (experiment_runs.due<"+Number.MAX_SAFE_INTEGER+" OR experiment_runs.failures>0)");
   const unpaired=params.get('coverage')==='unpaired';
   const missingPair="(json_extract(cd.payload,'$.status')='no_data' OR EXISTS(SELECT 1 FROM json_each(cd.payload,'$.placements') pp WHERE json_extract(pp.value,'$.status')='no_data'))";
   if(unpaired)filters.push(`AND EXISTS(SELECT 1 FROM experiment_days cd WHERE cd.version=experiment_runs.version AND cd.day BETWEEN ${coverageFirst} AND ${coverageLast} AND ${missingPair})`);
@@ -377,7 +391,7 @@ async function experimentRunList(db,env,company,params,sourceId){
          AND json_extract(d.payload,'$.retry')=1 AND json_extract(p.value,'$.refreshError') IS NOT NULL GROUP BY p.key
     )) place_errors
   FROM (SELECT count(*) total FROM filtered) counts LEFT JOIN slice ON 1 ORDER BY ${order}`)
-    .bind(expYesterday(now),now,now,company,...bindings,source,source,Number(archived==='true'),now,now,status,status,pageSize,(page-1)*pageSize).all();
+    .bind(expYesterday(now),now,now,company,...bindings,source,source,Number(archived==='true'||params.get('archivedActive')==='1'),now,now,status,status,pageSize,(page-1)*pageSize).all();
   const labels=new Map(sources.map(s=>[s.id,s.label]));
   const runs=results.filter(r=>r.version!=null).map(r=>{
     const places=JSON.parse(r.places||'null'),meta=JSON.parse(r.placement_meta||'{}');
