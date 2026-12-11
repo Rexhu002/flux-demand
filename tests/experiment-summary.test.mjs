@@ -17,11 +17,13 @@ test('external-only experiments surface in the catalog, demand table, board and 
     demoExternalSnapshot:()=>snapshot,activeSegment:r=>r,runNumber:r=>r.segmentHistory.length+1,
     states:['实验中'],stateColors:[],pill:()=>'',companyProfile:{primary_metric:'cost'},sidSpendReadings:()=>null,completeDaily:()=>[],completeSpendDays:()=>[],
     dailyPeriodReading:()=>null,experimentKeys:['sid'],groupNumber:(n,unit)=>n+unit,relativeLift:(a,b)=>100*(b-a)/a});
-  for(const name of ['group-report','experiment-summary','experiments','pool','member'])vm.runInContext(read(name),c);
+  for(const name of ['group-report','segment-overview','experiment-summary','experiments','pool','member'])vm.runInContext(read(name),c);
+  Object.assign(c,{reportToday:()=>'2026-12-09',experimentCalendar:()=>({first:'',last:'2026-12-08',excluded:new Map()}),
+    knownArms:r=>r.experimentArms||[],trackPlacements:()=>[],scopedMetricGroups:()=>[]});
   // Use the actual entry templates with an empty workspace measurement series.
   vm.runInContext('completeDaily=completeSpendDays=()=>[];sidSpendReadings=dailyPeriodReading=()=>null;',c);
   for(const html of [c.experimentEntry(row,true)]){
-    assert.match(html,/最近完整日消耗/);assert.match(html,/100 元/);assert.match(html,/112 元/);assert.match(html,/2026-12-08/);
+    assert.match(html,/本段累计消耗/);assert.match(html,/100 元/);assert.match(html,/112 元/);assert.match(html,/2026-12-08/);
   }
   for(const html of [c.poolExperimentCell(row),c.poolBoardExperiment(row),c.memberProjectList([{...row,segment:2}],'north')]){
     assert.match(html,/普通实验 · 正向 · 消耗 \+12%/);

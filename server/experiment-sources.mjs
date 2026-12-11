@@ -419,11 +419,77 @@ async function experimentRunList(db,env,company,params,sourceId){
   return expReply({...base,total:results[0].total,runs});
 }
 
+// Sum base metrics over all configured placements before comparing groups. An incomplete
+// date or a date mixing incompatible split/merged arms cannot contribute a partial total.
+async function segmentOverviews(db,specs){
+  const overviews=new Map();
+  if(!specs.length)return overviews;
+  for(const s of specs)overviews.set(s.version,{first:s.first,last:s.last,places:s.places.length,pairs:[],didPairs:[]});
+  const raw=expMetrics.map(k=>`sum(g.value->>'$.${k}') ${k}`).join(',');
+  const sums=expMetrics.flatMap(k=>['a','b'].map(side=>`sum(${side}.${k}) ${side}_${k}`));
+  const ratios={ctr:['clicks','impressions',100],cvr:['deep','clicks',100],cpa:['spend','deep',1]};
+  for(const [k,[num,den,factor]] of Object.entries(ratios))for(const side of ['a','b'])
+    sums.push(`avg(CASE WHEN a.${den}>0 AND b.${den}>0 THEN ${factor}.0*${side}.${num}/${side}.${den} END) ${side}_${k}`);
+  const {results}=await db.prepare(`WITH windows AS MATERIALIZED (
+    SELECT w.value s,version FROM json_each(?) w JOIN experiment_runs ON version=w.value->>'$.version'
+    WHERE company=w.value->>'$.company' AND ${expLive}
+  ), blocks AS (
+    SELECT w.version,w.s,d.day,p.value body FROM windows w JOIN experiment_days d ON d.version=w.version
+      AND d.day BETWEEN w.s->>'$.from' AND w.s->>'$.last'
+    JOIN json_each(coalesce(d.payload->'$.placements',json_array(json(d.payload)))) p
+    WHERE p.value->>'$.status'='ready' AND (d.payload->'$.placements' IS NULL OR p.key IN (SELECT value FROM json_each(w.s,'$.places')))
+  ), daily AS MATERIALIZED (
+    SELECT version,s,day,
+      CASE WHEN body->'$.groups' IS NULL AND json_array_length(s,'$.arms')=2 THEN
+        CASE g.key WHEN 'control' THEN s->>'$.controlId' ELSE s->>'$.treatmentId' END ELSE g.key END arm,
+      ${raw} FROM blocks JOIN json_each(coalesce(body->'$.groups',json_object('control',body->'$.control','treatment',body->'$.treatment'))) g
+    GROUP BY version,day,arm HAVING count(*)=json_array_length(s,'$.places')
+  ), phases AS (
+    SELECT *, 'ab' phase FROM daily WHERE day>=s->>'$.first'
+    UNION ALL SELECT *, CASE WHEN day<s->>'$.cut' THEN 'pre' ELSE 'post' END FROM daily
+    WHERE day BETWEEN s->>'$.didStart' AND s->>'$.didEnd' AND (day<=s->>'$.preEnd' OR day>s->>'$.cut')
+      AND day<>s->>'$.launch'
+  ) SELECT a.version,a.phase,a.arm control,b.arm treatment,count(*) n,min(a.day) first,max(a.day) last,${sums.join(',')}
+    FROM phases a JOIN phases b USING(version,day,phase)
+    WHERE (a.arm='control' OR a.arm IN (SELECT value FROM json_each(a.s,'$.controls')))
+      AND (b.arm='treatment' OR b.arm IN (SELECT value FROM json_each(a.s,'$.treatments')))
+    GROUP BY a.version,a.phase,a.arm,b.arm ORDER BY a.version,a.arm,b.arm,a.phase`).bind(JSON.stringify(specs)).all();
+  const pre=new Map();
+  for(const r of results){
+    const result=overviews.get(r.version),key=JSON.stringify([r.version,r.control,r.treatment]);
+    const values=side=>Object.fromEntries(expMetrics.map(k=>[k,r[side+'_'+k]]));
+    const pair={control:r.control,treatment:r.treatment,split:r.control!=='control',n:r.n,first:r.first,last:r.last};
+    if(r.phase==='ab')result.pairs.push({...pair,a:values('a'),b:values('b')});
+    else if(r.phase==='pre')pre.set(key,r);
+  }
+  for(const post of results.filter(r=>r.phase==='post')){
+    const before=pre.get(JSON.stringify([post.version,post.control,post.treatment]));
+    if(!before)continue;
+    const values={};
+    for(const [key,k] of Object.entries({imp:'impressions',click:'clicks',cost:'spend',deep:'deep',ctr:'ctr',cvr:'cvr',cpa:'cpa'})){
+      const mean=(p,side)=>expMetrics.includes(k)?p[side+'_'+k]/p.n:p[side+'_'+k];
+      const a=mean(before,'a'),b=mean(before,'b'),c=mean(post,'a'),d=mean(post,'b');
+      if([a,b,c,d].every(Number.isFinite))values[key]={reference:b+c-a,effect:(d-b)-(c-a)};
+    }
+    overviews.get(post.version).didPairs.push({control:post.control,treatment:post.treatment,split:post.control!=='control',
+      first:before.first,last:post.last,pre:before.n,post:post.n,values,placement:'全部版位'});
+  }
+  return overviews;
+}
+function overviewSpec(company,version,config,arms,did,last,places=config.placements||[config.placement]){
+  const controls=arms.filter(a=>a.role==='control').map(a=>a.id),treatments=arms.filter(a=>a.role==='treatment').map(a=>a.id);
+  const allowed=did&&(!did.placements?.length||places.every(p=>did.placements.includes(p)));
+  const didStart=allowed?[did.start,config.sidStart&&expShift(config.sidStart,1),config.didFirst||config.first].filter(Boolean).sort().at(-1):null;
+  return {company,version,places,arms:arms.map(a=>a.id),controls,treatments,controlId:controls[0],treatmentId:treatments[0],
+    from:expMin(config.first,didStart),first:config.first,last,cut:allowed?did.intervention:null,preEnd:allowed?did.baselineEnd||expShift(did.intervention,-1):null,
+    didStart,didEnd:allowed?expMin(last,did.end):null,launch:config.launch||''};
+}
+
 // Read only the latest paired, ordinary-analysis day for each placement of the current segment.
-async function experimentSummaries(db,company,ids,source,scope,compact){
+async function experimentSummaries(db,company,ids,source,scope,compact,overview){
   const table=company==='default'?'workspace_records':'company_records';
   const statusOf=alias=>`CASE WHEN p.multi THEN (SELECT json_extract(v.value,'$.status') FROM json_each(${alias}.payload,'$.placements') v WHERE v.key=p.place) ELSE json_extract(${alias}.payload,'$.status') END`;
-  const didStage=compact?`json_object('experimentId',r.payload->>'$.experimentId','primaryMetric',r.payload->>'$.primaryMetric',
+  const didStage=compact||overview?`json_object('experimentId',r.payload->>'$.experimentId','primaryMetric',r.payload->>'$.primaryMetric',
     'unit',r.payload->>'$.unit','expEnd',r.payload->>'$.expEnd','didWindows',r.payload->'$.didWindows')`:'NULL';
   const visible=`visible AS MATERIALIZED (
     SELECT demand,segment,version,aggregation,error,config,json_extract(r.payload,'$.experimentArms') arms,
@@ -449,19 +515,23 @@ async function experimentSummaries(db,company,ids,source,scope,compact){
     FROM latest p LEFT JOIN experiment_days d ON d.version=p.version AND d.day=p.day
     LEFT JOIN experiment_days edge ON edge.version=p.version AND edge.day=p.last AND p.first<=p.last
     ORDER BY p.demand,p.place`).bind(...args).all();
-  const runs=new Map(),windows=[];
+  const runs=new Map(),windows=[],specs=[];
   for(const r of results){
     if(!runs.has(r.demand)){
       const arms=experimentArms(JSON.parse(r.arms||'[]'))||[];
+      if(overview){
+        const cfg=JSON.parse(r.config),did=experimentDidWindow(JSON.parse(r.didStage),cfg.placements||[cfg.placement]);
+        specs.push(overviewSpec(company,r.version,cfg,arms,did,r.last));
+      }
       runs.set(r.demand,{demand:r.demand,segment:r.segment,configVersion:r.version,aggregation:r.aggregation,
         arms:arms.map(({id,name,role})=>({id,name,role})),placements:[]});
     }
-    if(compact){
+    if(compact||overview){
       const stage=JSON.parse(r.didStage),config=JSON.parse(r.config),w=experimentDidWindow(stage,[r.place]);
       if(w){
         const run=runs.get(r.demand);
         run.did??={start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end,metric:w.metric,unit:w.unit,comparisons:[]};
-        windows.push({version:r.version,place:r.place,first:[w.start,config.didFirst||config.first].sort().at(-1),
+        if(compact)windows.push({version:r.version,place:r.place,first:[w.start,config.didFirst||config.first].sort().at(-1),
           last:expMin(w.end,r.last),cut:w.intervention,baselineEnd:w.baselineEnd||expShift(w.intervention,-1),sidStart:config.sidStart||'',launch:config.launch||'',multi:!!config.placements,
           controls:run.arms.filter(a=>a.role==='control').map(a=>a.id)});
       }
@@ -470,6 +540,10 @@ async function experimentSummaries(db,company,ids,source,scope,compact){
     const groups=day?.groups?{groups:day.groups}:day?{control:day.control,treatment:day.treatment}:{};
     runs.get(r.demand).placements.push({placement:r.place,status:r.lastStatus||'pending',failed:!!(r.error||r.lastError||day?.refreshError),
       latest:r.day?{date:r.day,...groups}:null});
+  }
+  if(specs.length){
+    const totals=await segmentOverviews(db,specs);
+    for(const run of runs.values())run.overview=totals.get(run.configVersion);
   }
   if(windows.length)await appendDidSummaries(db,visible,args,windows,runs);
   return [...runs.values()];
@@ -588,7 +662,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     if(ids.length>50||ids.some(id=>!/^[1-9]\d{0,15}$/.test(id)))return expReply({error:'请选择 1 至 50 条需求'},400);
     const sourceId=(await setting())?.source;
     if(!sourceId)return expReply({enabled:false,runs:[]});
-    return expReply({enabled:true,runs:await experimentSummaries(db,company,ids,sourceId,manager?null:assignmentScope,url.searchParams.get('compact')==='1')});
+    return expReply({enabled:true,runs:await experimentSummaries(db,company,ids,sourceId,manager?null:assignmentScope,url.searchParams.get('compact')==='1',url.searchParams.get('overview')==='1')});
   }
   if(url.searchParams.get('view')==='availability'){
     if(!manager||request.method!=='GET')return expReply({error:'没有读取权限'},403);
@@ -602,6 +676,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
       AND COALESCE(json_extract(r.payload,'$.visibility'),'')<>'private' AND ${expLive}`).bind(expYesterday(Date.now()),company).all();
     return expReply({enabled:true,runs:results});
   }
+  if(url.searchParams.get('view')==='overview'&&request.method!=='GET')return expReply({error:'实验概览仅支持读取'},405);
   const id=url.searchParams.get('id'),segment=Number(url.searchParams.get('segment'));
   if(!/^[1-9]\d*$/.test(id||'')||!Number.isSafeInteger(segment)||segment<1)return expReply({error:'请选择有效的实验段'},400);
   if(!manager&&(!readAssigned||!(await readAssigned(id))))return expReply({error:'当前没有可查看的实验'},403);
@@ -645,6 +720,17 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
       if(!changed.meta.changes)return expReply({error:'已在取数或刚刚查询过，请稍后再试'},429);
     }
     return expReply({accepted:true},202);
+  }
+  if(url.searchParams.get('view')==='overview'){
+    let selected=placements;
+    if(url.searchParams.has('places')){
+      try{selected=JSON.parse(url.searchParams.get('places'));}catch{return expReply({error:'无效的版位选择'},400);}
+      if(!Array.isArray(selected)||!selected.length||selected.length>placements.length||new Set(selected).size!==selected.length||
+        !selected.every(p=>placements.includes(p)))return expReply({error:'版位不属于本段或选择重复'},400);
+    }
+    const totals=await segmentOverviews(db,[overviewSpec(company,run.version,spec,arms,did,last,selected)]);
+    return expReply({enabled:true,segment,arms:arms.map(({id,name,role})=>({id,name,role})),aggregation:run.aggregation,
+      configVersion:run.version,overview:totals.get(run.version)});
   }
   const before=url.searchParams.get('before');
   if(before&&!expDay(before))return expReply({error:'无效日期'},400);

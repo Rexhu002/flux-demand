@@ -14,25 +14,26 @@ function reportPlacementScope(company,id,stage){
   return {key,options,selected:selected.length?selected:options};
 }
 function reportPlacementFilter(scope){
-  if(scope.options.length<2)return '';
+  if(!scope.options.length)return '';
   const label=scope.selected.length===scope.options.length?'全部版位':scope.selected.length===1?scope.selected[0]:'已选 '+scope.selected.length+' 个版位';
   return '<details class="report-place-filter" data-report-place-key="'+esc(scope.key)+'"><summary>流量版位　<b>'+esc(label)+'</b></summary>'+
-    '<fieldset><legend>选择流量版位</legend>'+scope.options.map(name=>'<label><input type="checkbox" value="'+esc(name)+'" '+(scope.selected.includes(name)?'checked':'')+'>'+esc(name)+'</label>').join('')+
-    '<div><button type="button" class="outline" data-report-places-all>全选</button><button type="button" class="primary" data-report-places-apply>应用</button></div></fieldset></details>';
+    '<fieldset><legend>选择流量版位</legend><label><input type="checkbox" data-report-places-all '+(scope.selected.length===scope.options.length?'checked':'')+'>全部版位</label>'+scope.options.map(name=>'<label><input type="checkbox" data-report-place value="'+esc(name)+'" '+(scope.selected.includes(name)?'checked':'')+'>'+esc(name)+'</label>').join('')+
+    '<div><button type="button" class="primary" data-report-places-apply>应用</button></div></fieldset></details>';
 }
 document.addEventListener('change',e=>{
   const menu=e.target.closest?.('.report-place-filter');
-  if(menu)menu.querySelector('[data-report-places-apply]').disabled=!menu.querySelector('input:checked');
+  if(!menu)return;
+  const boxes=[...menu.querySelectorAll('[data-report-place]')],all=menu.querySelector('[data-report-places-all]');
+  if(e.target===all)for(const box of boxes)box.checked=all.checked;
+  all.checked=boxes.every(b=>b.checked);
+  all.indeterminate=!all.checked&&boxes.some(b=>b.checked);
+  menu.querySelector('[data-report-places-apply]').disabled=!boxes.some(b=>b.checked);
 });
 document.addEventListener('click',e=>{
   const menu=e.target.closest('.report-place-filter');
   for(const opened of document.querySelectorAll('.report-place-filter[open]'))if(opened!==menu)opened.open=false;
   if(!menu)return;
-  const boxes=[...menu.querySelectorAll('input')];
-  if(e.target.closest('[data-report-places-all]')){
-    for(const box of boxes)box.checked=true;
-    menu.querySelector('[data-report-places-apply]').disabled=false;
-  }
+  const boxes=[...menu.querySelectorAll('[data-report-place]')];
   if(!e.target.closest('[data-report-places-apply]'))return;
   const selected=boxes.filter(b=>b.checked).map(b=>b.value);
   if(!selected.length)return;
@@ -43,7 +44,10 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('toggle',e=>{
   const menu=e.target;
-  if(menu.open||!menu.matches?.('.report-place-filter'))return;
+  if(!menu.matches?.('.report-place-filter'))return;
+  const all=menu.querySelector('[data-report-places-all]');
+  all.indeterminate=!all.defaultChecked;
+  if(menu.open)return;
   for(const box of menu.querySelectorAll('input'))box.checked=box.defaultChecked;
   menu.querySelector('[data-report-places-apply]').disabled=false;
 },true);
@@ -440,7 +444,7 @@ function experimentDetail(active) {
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><div class="record-title-line"><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2>'+pill(active.state,states,stateColors)+'</div></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     '<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
-    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportPlacementFilter(scope)+external+'<div data-workspace-report>'+workspaceDownload(active,stage,reportGroups)+
+    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportPlacementFilter(scope)+external+'<div data-workspace-report>'+overviewPanel(workspaceSegmentOverview(overviewStage(active,stage)),original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null)+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
@@ -500,6 +504,7 @@ function restoreExperimentRoute(){
     const scope=reportPlacementScope(companyId,row.id,stage);
     const selected=params.getAll('placement').filter(p=>scope.options.includes(p));
     if(selected.length)reportPlacementSelections.set(scope.key,selected);
+    else reportPlacementSelections.delete(scope.key);
   }
 }
 function chooseExperiment(id,openCurrent=false){
@@ -589,6 +594,7 @@ document.addEventListener('click',e=>{
   if(external&&(b.dataset.expSelect||b.dataset.experimentLink)){
     const row=rows.find(r=>r.id===Number(b.dataset.expSelect||b.dataset.experimentLink));
     if(row){
+      reportPlacementSelections.delete(JSON.stringify([companyId,row.id,runNumber(row)]));
       lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(runNumber(row))]),source:'external'};
       experimentAnalysisMethod='ordinary';
     }
@@ -610,6 +616,7 @@ document.addEventListener('click',e=>{
     const compact=b.querySelector('.pool-experiment-result')||(!b.dataset.sid&&b.closest('.request-detail')?.querySelector('.pool-experiment-result'));
     const result=b.dataset.summaryMethod?b:compact?.querySelector('[data-compact-ready] [data-summary-method]')||compact?.querySelector('.compact-fallback [data-summary-method]');
     if(result&&target){
+      reportPlacementSelections.delete(JSON.stringify([companyId,target.id,viewingSegment?.number||runNumber(target)]));
       experimentAnalysisMethod=result.dataset.summaryMethod;
       lastReportSource={scope:JSON.stringify([companyId,String(target.id),String(runNumber(target))]),source:result.dataset.summarySource};
     }

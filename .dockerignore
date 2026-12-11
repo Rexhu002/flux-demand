@@ -181,6 +181,7 @@
 !dist/experiment-runs.js
 !dist/data-admin.js
 !dist/scheduling.js
+!dist/segment-overview.js
 !dist/experiment-summary.js
 !dist/experiment-refresh.js
 !dist/experiment-report.js

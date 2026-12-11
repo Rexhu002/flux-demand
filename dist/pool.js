@@ -56,7 +56,7 @@ function currentExperimentReadouts(row){
 
 }
 function poolExperimentSummary(row){
-  const readings=currentExperimentReadouts(row),reading=readings[0];
+  const readings=typeof workspaceSegmentOverview==='function'?homeExternalReadings(workspaceSegmentOverview(row),summaryDidWindow(row)):currentExperimentReadouts(row),reading=readings[0];
   if(reading){
     const group=row.metricGroups?.find(g=>reading.metrics&&g.sid===reading.sid&&g.controlSid===reading.controlSid&&g.placement===reading.placement);
     const basis=group?observationEvidence(row,group):reading.days?observationEvidence(row,null,reportToday(),reading.metric):null;
@@ -289,17 +289,18 @@ function homeDidReading(candidate,group,placement,w,source){
 }
 function homeMetricUnit(key){return ({cost:'元',cpa:'元',ctr:'%',cvr:'%'})[key]||'次';}
 function homeExternalReadings(run,w){
+  const source=run?.aggregation==='workspace'?'workspace':'external';
   if(!run)return [];
   if(w){
     if(!run.did||['start','intervention','end','baselineEnd'].some(k=>w[k]!==run.did[k]))return [];
-    return externalDidCandidates(run).map(c=>homeDidReading(c,c.group,c.placement,w,'external'));
+    return externalDidCandidates(run).map(c=>homeDidReading(c,c.group,c.placement,c.start?{start:c.start,end:c.date}:w,source));
   }
   const metric=experimentMetricSpec(),factor=['ctr','cvr'].includes(metric.key)?100:1;
-  return externalOrdinaryCandidates(run).map(c=>({source:'external',method:'ordinary',metric:metric.label,unit:homeMetricUnit(metric.key),
-    group:c.group,placement:c.placement,date:c.date,kind:'外部取数 · 普通实验',comparison:'相对变化',
-    basis:run.aggregation==='source_group_mean'?'组均值 · 最近完整日':'组总量 · 最近完整日',
-    control:externalDirectionValue(c.baseline,metric.key)*factor,treatment:externalDirectionValue(c.values,metric.key)*factor,change:c.lift,
-    metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift}))}));
+  return externalOrdinaryCandidates(run).map(c=>({source,method:'ordinary',metric:metric.label,unit:homeMetricUnit(metric.key),
+    group:c.group,placement:c.placement,start:c.start,date:c.date,kind:(source==='workspace'?'工作区':'外部取数')+' · 普通实验',comparison:'相对变化',
+    basis:run.overview?'全部版位 · 本段完整日累计':run.aggregation==='source_group_mean'?'组均值 · 最近完整日':'组总量 · 最近完整日',
+    control:run.overview?overviewValue(c.baseline,metric.key):externalDirectionValue(c.baseline,metric.key)*factor,treatment:run.overview?overviewValue(c.values,metric.key):externalDirectionValue(c.values,metric.key)*factor,change:c.lift,
+    metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:c.changes?c.changes[k]:measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift}))}));
 }
 function homeReadouts(row,today){
   const key=today+'/'+companyProfile.primary_metric,run=homeFeeds.get(row)?.run;
@@ -308,7 +309,8 @@ function homeReadouts(row,today){
   const w=summaryDidWindow(row);
   const external=demoMode&&row.visibility!=='private'?demoExperimentSummary(row,w?'did':'ordinary'):run;
   let readings=homeExternalReadings(external,w);
-  if(!readings.length){
+  if(!external&&typeof workspaceSegmentOverview==='function')readings=homeExternalReadings(workspaceSegmentOverview(row),w);
+  else if(!readings.length&&!external?.overview){
     if(w){
       const sources=didSources(row,w);
       readings=workspaceDidComparisons(row,w).map(p=>homeDidReading(didCandidate(didSummaryValues(p),p.label),p.label,
@@ -351,12 +353,12 @@ document.addEventListener('click',e=>{
 
 function poolExperimentCell(row){
   const linked=hasLinkedExperiment(row),action=row.archived?'data-id':linked?'data-experiment-link':'data-daily-add';
-  const result=linked?poolExperimentResult(row,currentExperimentReadouts(row)):'暂无实验数据';
+  const result=linked?poolExperimentResult(row):'暂无实验数据';
   return '<button type="button" class="pool-exp-summary" '+action+'="'+row.id+'">'+result+'</button>';
 }
 function poolBoardExperiment(row){
   if(!hasLinkedExperiment(row))return '';
-  return '<span class="board-exp-data" aria-label="实验数据">'+poolExperimentResult(row,currentExperimentReadouts(row))+'</span>';
+  return '<span class="board-exp-data" aria-label="实验数据">'+poolExperimentResult(row)+'</span>';
 }
 let mobileFullTable=false;
 document.addEventListener('click',event=>{

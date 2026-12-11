@@ -2,6 +2,11 @@
 
 // Overview numbers are display-only. Keep external results separate from editable workspace observations.
 function externalDayOverview(run,expanded=false){
+  if(run.overview){
+    const o=run.overview,title='全部版位 · 本段累计消耗';
+    const lines=o.pairs.map(p=>overviewArm(run,p.treatment)+' 对比 '+overviewArm(run,p.control)+'：'+groupNumber(p.a.spend,' 元')+' / '+groupNumber(p.b.spend,' 元')+' · '+p.first+' 至 '+p.last+'（'+p.n+' 天）');
+    return '<small class="external-summary-values" title="'+esc([title,...lines].join(' · '))+'"><b>'+title+'</b><span>'+esc((expanded?lines:lines.slice(0,1)).join('；')||'等待共同完整日')+'</span></small>';
+  }
   const parts=run.placements.map(place=>{
     const day=place.latest;
     if(!day)return {label:place.placement+' · '+(place.failed?'取数失败':place.status==='no_data'?'已产出，无成对数据':'待产出'),date:''};
@@ -77,6 +82,16 @@ function externalDirectionValue(v,key){
   return v[{cost:'spend',imp:'impressions',click:'clicks',deep:'deep'}[key]];
 }
 function externalOrdinaryCandidates(run){
+  if(run.overview){
+    const key=experimentMetricSpec().key;
+    return run.overview.pairs.flatMap(p=>{
+      const measured=measuredDirection(overviewValue(p.a,key),overviewValue(p.b,key));
+      if(!measured)return [];
+      const group=overviewArm(run,p.treatment)+' 对比 '+overviewArm(run,p.control)+(run.aggregation==='workspace'&&p.split?'（'+p.control+' / '+p.treatment+'）':'');
+      return [{...measured,group,placement:'全部版位',start:p.first,date:p.last,label:group+' · 全部版位 · '+p.first+' 至 '+p.last,
+        merged:!p.split&&run.arms.length>2,baseline:p.a,values:p.b,changes:Object.fromEntries(Object.keys(poolMetricNames).map(k=>[k,relativeLift(overviewValue(p.a,k),overviewValue(p.b,k))]))}];
+    });
+  }
   const metric=experimentMetricSpec(),arms=run.arms.filter(a=>a.role==='treatment');
   const control=run.arms.find(a=>a.role==='control'),comparisons=[];
   for(const place of run.placements){
@@ -96,8 +111,8 @@ function externalOrdinaryCandidates(run){
   return comparisons;
 }
 function externalDirectionBadge(run){
-  const metric=experimentMetricSpec(),comparisons=externalOrdinaryCandidates(run);
-  return comparisons.length?directionBadge(comparisons,'外部取数 · 各版位最近完整日',metric):'';
+  const metric=experimentMetricSpec(),comparisons=run.overview&&run.did?externalDidCandidates(run):externalOrdinaryCandidates(run);
+  return comparisons.length||run.overview?directionBadge(comparisons,run.overview?'全部版位 · 当前分段':'外部取数 · 各版位最近完整日',metric):'';
 }
 function workspaceOrdinaryCandidates(row,readings){
   const metric=experimentMetricSpec();
@@ -172,6 +187,9 @@ function compactExperimentResult(candidates,method,source,reason=''){
 }
 function compactWorkspaceResult(row,readings){
   const w=summaryDidWindow(row);
+  if(typeof workspaceSegmentOverview==='function'){
+    return compactExternalResult(workspaceSegmentOverview(row),w?'did':'ordinary');
+  }
   if(w){
     const pairs=workspaceDidComparisons(row,w);
     const candidates=pairs.map(p=>didCandidate(didSummaryValues(p),p.label,p.key==='daily')).filter(Boolean);
@@ -182,16 +200,20 @@ function compactWorkspaceResult(row,readings){
   return compactExperimentResult(candidates,'ordinary','工作区 · 当前段完整日',!candidates.length?readings.find(r=>r.basis==='缺少有效分流量')?.basis:'');
 }
 function externalDidCandidates(run){
-  const pairs=run.did.metric&&!externalDidMetricSupported(run.did.metric,run.did.unit)?[]:run.did.comparisons;
+  const pairs=run.did?.metric&&!externalDidMetricSupported(run.did.metric,run.did.unit)?[]:(run.overview?.didPairs||run.did?.comparisons||[]);
   return pairs.map(pair=>{
     const name=(key,role)=>pair.split?run.arms.find(a=>a.id===key)?.name:role;
     const group=name(pair.treatment,'实验组')+' 对比 '+name(pair.control,'对照组');
     const label=[pair.placement,group].join(' · ');
     const c=didCandidate(pair.values,label,!pair.split&&run.arms.filter(a=>a.role==='treatment').length>1);
-    return c&&{...c,placement:pair.placement,group};
+    return c&&{...c,placement:pair.placement,group,start:pair.first,date:pair.last};
   }).filter(Boolean);
 }
 function compactExternalResult(run,method){
+  if(run.overview){
+    const did=method==='did',candidates=did?externalDidCandidates(run):externalOrdinaryCandidates(run);
+    return compactExperimentResult(candidates,method,(run.aggregation==='workspace'?'工作区':'外部取数')+' · 全部版位 · 当前分段');
+  }
   if(run.did||method==='did'){
     if(!run.did)return '';
     const candidates=externalDidCandidates(run);
@@ -207,26 +229,18 @@ function poolExperimentResult(row,readings=[],company){
   return '<span class="pool-experiment-result">'+external+'<span class="compact-fallback">'+compactWorkspaceResult(stage,readings)+'</span></span>';
 }
 function experimentDirectionLabel(row,readings=[],company){
-  const fallback=workspaceDirectionBadge(row,readings);
+  const stage=row.experimentReadout||row;
+  const fallback=typeof workspaceSegmentOverview==='function'?externalDirectionBadge(workspaceSegmentOverview(stage)):workspaceDirectionBadge(row,readings);
   const external=externalAvailabilityLabel(row,false,company,true);
   return '<span class="direction-slot">'+external+'<span class="direction-fallback">'+fallback+'</span></span>';
 }
 function demoExperimentSummary(row,mode){
   const stage=activeSegment(row.experimentReadout||row);
-  const data=demoExternalSnapshot(row,stage,true,mode==='did');
+  const data=demoExternalSnapshot(row,stage,true,!!summaryDidWindow(stage));
   if(!data)return null;
   const places=Object.values(data.byPlacement||{single:data}).map(p=>({placement:p.placement,latest:p.days.findLast(d=>d.status==='ready'),status:p.days.at(-1)?.status||'pending'}));
-  const run={arms:data.arms,aggregation:data.aggregation,placements:places};
-  if(mode==='did'){
-    const w=summaryDidWindow(stage),cal=didCalendar(stage,w);
-    run.did={...w,comparisons:[]};
-    for(const d of Object.values(data.byPlacement||{single:data})){
-      if(!d.didWindow||['start','intervention','end','baselineEnd'].some(k=>d.didWindow[k]!==w[k]))continue;
-      const ctx={window:w,primaryMetric:w.metric,unit:w.unit,first:cal.first,last:[cal.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...cal.excluded.keys()]};
-      const {comparisons,pairs}=externalDidComparisons(d,ctx);
-      pairs.forEach((p,i)=>run.did.comparisons.push({placement:d.placement,treatment:p.treatment.key,control:p.control.key,split:!!p.control.split,values:didSummaryValues(comparisons[i])}));
-    }
-  }
+  const run=overviewFromSnapshot(overviewStage(row,stage),data);
+  run.placements=places;
   return run;
 }
 function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==='undefined'?'':companyId,mode=false){
@@ -235,7 +249,6 @@ function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==
   if(typeof demoMode!=='undefined'&&demoMode){
     const run=demoExperimentSummary(row,mode);
     if(!run)return '';
-    const places=run.placements;
     if(mode==='ordinary'||mode==='did'){
       const summary=compactExternalResult(run,mode);
       return summary?'<span data-compact-ready>'+summary+'</span>':'';
@@ -244,7 +257,7 @@ function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==
       const badge=externalDirectionBadge(run);
       return badge?'<span data-external-direction>'+badge+'</span>':'';
     }
-    const last=places.map(p=>p.latest?.date||'').sort().at(-1)||'';
+    const last=run.overview.pairs.map(p=>p.last).sort().at(-1)||'';
     return '<span class="experiment-rollup" data-external-ready="'+esc(last)+'">'+externalDayOverview(run,expanded)+'</span>';
   }
   if(typeof externalRequest!=='function')return '';
@@ -275,8 +288,7 @@ if(typeof customElements!=='undefined'){
   }
   async function load(company,ids,entries){
     let runs=[],failure=false;
-    const compact=ids.some(id=>entries.get(id).some(([node])=>node.dataset.compact));
-    try{runs=(await externalRequest(company,{view:'summaries',ids:ids.join(','),...(compact?{compact:'1'}:{})})).runs||[];}
+    try{runs=(await externalRequest(company,{view:'summaries',ids:ids.join(','),overview:'1'})).runs||[];}
     catch(error){failure=![401,403,404].includes(error.status);}
     const data=new Map(runs.map(run=>[String(run.demand),run]));
     for(const id of ids)for(const [node,generation] of entries.get(id)){
@@ -298,7 +310,7 @@ if(typeof customElements!=='undefined'){
         continue;
       }
       node.innerHTML=current?externalDayOverview(current,node.hasAttribute('data-expanded')):'';
-      const latest=current?.placements.map(p=>p.latest?.date||'').sort().at(-1);
+      const latest=current?.overview?current.overview.pairs.map(p=>p.last).sort().at(-1):current?.placements.map(p=>p.latest?.date||'').sort().at(-1);
       if(latest)node.dataset.externalReady=latest;else delete node.dataset.externalReady;
       if(failure)node.textContent='外部摘要读取失败';
       node.hidden=!current&&!failure;

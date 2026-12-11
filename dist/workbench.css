@@ -956,3 +956,9 @@ td.exp-delta-flat{color:#5d665f}
 .did-date-config [data-baseline-confirm] input{width:auto;flex:none}
 .did-date-config [data-did-preview]{line-height:1.6}
 .did-date-issues{color:var(--red,#a13533);line-height:1.6}
+
+.segment-overview{padding:1rem;border:1px solid var(--line);border-radius:.65rem;margin:.75rem 0}
+.segment-overview header{display:flex;align-items:baseline;gap:1rem}.segment-overview h4{margin:0}
+.segment-overview header span,.segment-overview small{font-size:.8rem;color:var(--muted)}
+.segment-overview th,.segment-overview td{text-align:center;white-space:nowrap}.segment-overview small{display:block}
+.segment-overview .up{color:#ad3434}.segment-overview .down{color:#287441}

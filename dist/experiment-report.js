@@ -10,15 +10,18 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
       preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};
     did='data-did="'+esc(JSON.stringify(context))+'" ';
   }
-  const places=stage?reportPlacementScope(company,id,stage).selected:[];
+  const scope=stage&&reportPlacementScope(company,id,stage),places=scope?.selected||[];
+  const subset=scope&&places.length<scope.options.length?places:null;
   const reports=(places.length?places:['']).map(place=>{
     const snapshot=preview?.byPlacement?.[place]||preview;
     return '<section class="placement-report">'+(places.length>1?'<h3 class="placement-report-title">'+esc(place)+'</h3>':'')+
       '<external-experiment data-experiment-row="'+esc(id)+'" data-company="'+esc(company)+'" data-segment="'+esc(segment)+'" data-placement="'+esc(place)+'" '+did+
       (snapshot?'data-preview="'+esc(JSON.stringify(snapshot))+'"':'')+'></external-experiment></section>';
   }).join('');
+  const overview=preview&&stage?overviewPanel(overviewFromSnapshot(stage,preview,subset),segment,method,subset):
+    '<segment-overview data-experiment-row="'+esc(id)+'" data-segment="'+esc(segment)+'" data-company="'+esc(company)+'" data-method="'+esc(method)+'"'+(subset?' data-places="'+esc(JSON.stringify(subset))+'"':'')+'></segment-overview>';
   return '<div class="external-report-source" hidden><span>数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
-    '<div class="placement-report-stack" hidden>'+reports+'</div>';
+    '<div class="placement-report-stack" hidden>'+overview+reports+'</div>';
 }
 let lastReportSource;
 function externalSeries(days,arms,totals){

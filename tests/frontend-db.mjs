@@ -224,7 +224,7 @@ await vm.runInContext(`(async()=>{
   const testDay=revDay(reportToday(),-1), launch=revDay(testDay,-1), now=new Date().toISOString();
   const g={name:'验证组',custom:false,days:[{date:testDay,values:[100,100,10,20,10,12,1,2],updatedAt:now}]};
   const groupOnly={id:25,launchDate:launch,metricGroups:[g],state:'开发中'};
-  assert.ok(poolExperimentCell(groupOnly).includes('缺少有效分流量'));
+  assert.ok(poolExperimentCell(groupOnly).includes('全部版位'));
   view.nav='首页';render();
   assert.ok($('#demand-glance').innerHTML.includes('实验中需求表现'));
   assert.ok($('#demand-glance').innerHTML.includes(esc(source.title)));

@@ -145,7 +145,7 @@ async function loadMemberMetrics(panel,state){
         memberDateLine('上线',stage.launchDate)+memberDateLine('流量组生效',stage.start)+memberDateLine('观察期',stage.expStart,stage.expEnd)+
         '</section><section><h3>出数与回收</h3>'+(memberDateLine('工作区最近出数日',latest)+memberDateLine('数据回收',stage.collected)||'暂无工作区完整日数据')+'</section></div>';
       detail.innerHTML=facts+experimentSetupDisclosure(original)+experimentMethodControls(method,true)+reportPlacementFilter(scope)+(state.access.demoPreview?demoExternalReportControls(row,original,state.access.companyId,false,method):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId,null,original,false,method))+
-        '<div data-workspace-report>'+(method==='did'?didPanel(stage,true):memberStageReport(stage,row))+'</div>';
+        '<div data-workspace-report>'+overviewPanel(workspaceSegmentOverview(overviewStage(row,stage)),original.number,method,scope.selected.length<scope.options.length?scope.selected:null)+(method==='did'?didPanel(stage,true):memberStageReport(stage,row))+'</div>';
     };
     detail.addEventListener('report-placements-changed',()=>{draw();detail.querySelector('.report-place-filter summary')?.focus({preventScroll:true});});
     detail.addEventListener('click',event=>{

@@ -834,3 +834,54 @@ test('confirmed first-segment baseline backfills only DID; first ordinary day co
   assert.equal((await h.json(detail+'&view=did')).didWindow.baselineEnd,'2020-12-05');
   assert.equal((await h.json(detail)).configVersion,did.configVersion);
 });
+
+test('segment overview and directory share full-window totals across all ready placements and isolate SID segments',async t=>{
+  const h=fixture(t),row={...demand,placements:['feed','search']};
+  await h.save(row);await h.enable();
+  await h.tick(async(url,init)=>{
+    const q=JSON.parse(init.body),r=mockExperimentResult(q,'2020-11-22');
+    const metric=spend=>({spend,impressions:100,clicks:10,deep:1});
+    r.days=r.days.map(({date},i)=>({date,status:i===1?'no_data':'ready',placements:Object.fromEntries(q.placements.map((p,j)=>
+      [p,i===1&&j?{status:'no_data'}:{status:'ready',control:metric(10+i),treatment:metric(20+i)}]))}));
+    return Response.json(r);
+  });
+  const summary='/api/experiment-data?view=summaries&overview=1&ids=1';
+  const overview=(await h.json(detail+'&view=overview&placement=feed&before=2020-11-21')).overview;
+  assert.deepEqual((await h.json(summary)).runs[0].overview,overview);
+  const scoped=place=>detail+'&view=overview&places='+encodeURIComponent(JSON.stringify(place));
+  const single=(await h.json(scoped(['feed']))).overview.pairs[0];
+  assert.deepEqual([single.n,single.a.spend,single.b.spend],[3,33,63]);
+  assert.equal((await h.api(scoped(['unknown']))).status,400);
+  assert.equal((await h.api(scoped([]))).status,400);
+  const p=overview.pairs[0];
+  assert.deepEqual([p.first,p.last,p.n,p.a.spend,p.b.spend],['2020-11-20','2020-11-22',2,44,84]);
+  await h.save({...row,segmentHistory:[{...row,number:1,closed:'2020-11-23'}],sidStart:'2020-11-23',expStart:'2020-11-24',expEnd:'2020-11-25',experimentArms:arms('new')});
+  assert.deepEqual((await h.json(summary)).runs[0].overview.pairs,[]);
+  assert.deepEqual((await h.json(detail+'&view=overview')).overview.pairs,overview.pairs);
+});
+
+test('overview spans more than one report page and clips DID baselines to the selected SID segment',async t=>{
+  const h=fixture(t),end='2025-05-20',switchDay='2025-02-01';
+  const window={experimentId:'',metric:'消耗',unit:'元',start:'2025-01-20',intervention:'2025-02-05',end,baselineScope:'same-sids'};
+  const row={...demand,placements:['feed','search'],sidStart:switchDay,expStart:'2025-02-07',expEnd:end,didWindows:[window]};
+  await h.save(row);await h.enable();
+  const fetcher=async(url,init)=>{
+    const q=JSON.parse(init.body),r=mockExperimentResult(q,end,'groups');
+    r.days=r.days.map(({date})=>({date,status:'ready',placements:Object.fromEntries(q.placements.map((p,i)=>{
+      const pre=date<window.intervention,impressions=i?900:100,clicks=i?9:50;
+      const cost=date<=switchDay?100000:pre?10:20;
+      const v=spend=>({spend,impressions,clicks,deep:0});
+      return [p,{status:'ready',groups:{'arm-1':v(cost),'arm-2':v(cost+(pre?1:8))}}];
+    }))}));
+    return Response.json(r);
+  };
+  for(let i=0;i<12;i++)await h.tick(fetcher,Date.now()+i*31*60000);
+  const o=(await h.json(detail+'&view=overview&before=2025-02-20')).overview;
+  assert.equal(o.pairs[0].first,row.expStart);assert.equal(o.pairs[0].last,end);assert.ok(o.pairs[0].n>90);
+  assert.equal(o.pairs[0].a.clicks/o.pairs[0].a.impressions,0.059);
+  const did=o.didPairs[0];
+  assert.equal(did.first,'2025-02-02');assert.equal(did.pre,3);assert.equal(did.last,end);
+  assert.deepEqual(did.values.cost,{reference:42,effect:14});assert.equal(did.values.cpa,undefined);
+  assert.deepEqual((await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0].overview,o);
+  assert.equal((await h.api(detail+'&view=overview',null,{issuer:'sites',subject:'unknown'})).status,403);
+});

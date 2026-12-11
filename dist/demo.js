@@ -4,7 +4,7 @@ const demoMode=new URLSearchParams(window.location?.search||'').get('demo')==='h
 let hiveFixture=null;
 function demoExternalReportControls(row,stage,company,canDownload=true,method=experimentAnalysisMethod){
   const data=demoExternalSnapshot(row,stage,canDownload,method==='did');
-  return data?externalReportControls(row.id,stage.number,company,data,stage,canDownload&&!row.archived&&!stage.closed,method):'';
+  return data?externalReportControls(row.id,stage.number,company,data,overviewStage(row,stage),canDownload&&!row.archived&&!stage.closed,method):'';
 }
 function demoExternalSnapshot(row,stage,canDownload=true,did=false){
   if(!demoMode||!hiveFixture||row.visibility==='private')return '';
