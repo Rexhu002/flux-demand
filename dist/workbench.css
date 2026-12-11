@@ -950,3 +950,9 @@ td.exp-delta-flat{color:#5d665f}
 .pool-exp-summary .compact-experiment-result,.board-exp-data,.compact-experiment-result small{white-space:normal}
 .compact-experiment-result .compact-changes{display:flex;flex-wrap:wrap;gap:1px 8px;font-size:12px;line-height:1.5;color:var(--muted);font-variant-numeric:tabular-nums}
 .compact-changes>span{white-space:nowrap;font-weight:400}
+
+.did-date-config [data-baseline-confirm]:not([hidden]){display:flex;align-items:baseline;gap:.5rem;margin-top:.75rem}
+.did-date-config [data-baseline-confirm][hidden],.did-date-config [data-did-issues]:empty{display:none}
+.did-date-config [data-baseline-confirm] input{width:auto;flex:none}
+.did-date-config [data-did-preview]{line-height:1.6}
+.did-date-issues{color:var(--red,#a13533);line-height:1.6}

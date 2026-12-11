@@ -91,7 +91,8 @@ function reportExperiments(records,period){
         const visible=reportGroupAt(g,period.through);
         matrices.push({heading,demandId:active.id,summary:g.name+' · '+reading.comparison+' '+reading.metric+' '+groupNumber(reading.change,'%',true),readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,visible,period),markdown:groupMarkdown(r,visible,days)});
       }
-      for(const config of r.didWindows||[]){
+      for(const stored of r.didWindows||[]){
+        const config=resolveDidWindow(r,stored,cutoff);
         if(config.start<=cutoff && (config.end>=period.start || (inside(r.collected) && didSeriesMatches(config,didSeries(r)))))
           differences.push(prefix+didReportLine(r,config,cutoff));
       }

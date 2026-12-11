@@ -25,8 +25,8 @@ function demoPlacementSnapshot(stage,placement,canDownload,did,multi){
   if(arms.some(a=>!a.sids.length)||new Set(ids).size!==ids.length)return '';
   const facts=hiveFixture.experiment.filter(f=>f.placement===placement&&ids.includes(f.sid));
   if(!facts.length&&!multi)return '';
-  const w=did&&stage.didWindows?.find(v=>validDidWindow(v)&&didSeriesMatches(v,didSeries(stage))&&(!v.placements?.length||v.placements.includes(placement)));
-  const calendar=experimentCalendar(stage),start=w?[w.start,calendar.first].filter(Boolean).sort().at(-1):[hiveFixture.experiment[0].dt,calendar.first,calendar.launch&&revDay(calendar.launch,1),stage.expStart].filter(Boolean).sort().at(-1);
+  const w=did&&resolveDidWindow(stage,stage.didWindows?.find(v=>validDidWindow(resolveDidWindow(stage,v))&&didSeriesMatches(v,didSeries(stage))&&(!v.placements?.length||v.placements.includes(placement))));
+  const calendar=w?didCalendar(stage,w):experimentCalendar(stage),start=w?[w.start,calendar.first].filter(Boolean).sort().at(-1):[hiveFixture.experiment[0].dt,calendar.first,calendar.launch&&revDay(calendar.launch,1),stage.expStart].filter(Boolean).sort().at(-1);
   const end=[hiveFixture.asOf,calendar.last,stage.expEnd].filter(Boolean).sort()[0];
   const values=new Map(facts.map(f=>[JSON.stringify([f.dt,f.sid]),f]));
   const delayed=new Set(hiveFixture.delayed.filter(f=>ids.includes(f.sid)&&(!f.placement||f.placement===placement)).map(f=>f.dt));

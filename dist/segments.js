@@ -110,8 +110,8 @@ function armOverview(stage,arms=knownArms(stage)){
     '<tr><td>'+(a.role==='control'?'对照组':'实验组')+'</td><td>'+esc(a.name)+'</td><td>'+esc(a.sid||'待分配')+'</td><td>'+esc(a.share==null?'未填写':a.share+'%')+'</td><td>'+esc(a.strategy||'待补充')+'</td></tr>').join('')+'</tbody></table></div>';
 }
 function experimentSetupFacts(stage){
-  const did=currentDidWindow(stage);
-  const values=[...(did?didDates.map(([key,label])=>['DID '+label,did[key]]):[]),['实际上线日',stage.launchDate],['观察周期',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
+  const did=storedDidWindow(stage);
+  const values=[...(did?didDates.map(([key,label])=>['DID '+label,key==='end'&&did.endMode==='segment'?'随分段更新':did[key]]):[]),['策略生效日',stage.launchDate||stage.sidStart||stage.start],['A/B 统计区间',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
     ['实验编号',stage.experimentId],['日报指标',[stage.primaryMetric,stage.unit].filter(Boolean).join(' · ')],
     ['护栏指标与表现',stage.guardrail],['来源备注',stage.source]].filter(([,value])=>value);
   return values.length?'<dl class="request-facts">'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>':'';
@@ -156,22 +156,22 @@ function experimentSetupBaseline(row){
 }
 function mountExperimentSetup(target,row={}){
   const existing=hasExistingSegment(row),arms=existing?knownArms(row):row.experimentArmDraft||[];
-  const did=currentDidWindow(row);
+  const did=storedDidWindow(row);
   const initialSid=existing?row.sidStart||'':armInitialDate(row,false),mode=experimentStartMode(row);
-  const beginDate=row.expStart||(!existing&&mode==='follow'?sidNextDay(initialSid):'');
+  const beginDate=row.expStart||(mode==='follow'?sidNextDay(initialSid):'');
   const demandSelection=editedPlacementValues(target.closest('form'),'placements');
   const scopePicker=values=>placementPicker('segmentPlacements',values,row,'未指定');
   target.innerHTML=scopePicker(demandSelection??trackPlacements(row))+
     '<section><h3>实验分组与 SID</h3><p class="exp-note">同组多个 SID 用逗号分隔。复制一列 SID 可按分组逐行粘贴。</p>'+
     armSections(arms,true)+'</section><div data-arm-effective class="formgrid"><label class="field">SID 切换日（北京时间）<input required name="armStart" type="date" max="'+reportToday()+'" value="'+esc(initialSid)+'"></label>'+
-    '<label class="field">实验开始日<input name="expStart" type="date" value="'+esc(beginDate)+'"></label>'+
-    '<label class="field">开始日规则<select name="expStartMode"><option value="follow" '+(mode==='follow'?'selected':'')+'>跟随切换日（次日）</option><option value="manual" '+(mode==='manual'?'selected':'')+'>手动指定</option></select></label>'+
     (existing?'<label class="field">调整原因<input name="armReason" maxlength="120"></label>':'')+'</div>'+
     (existing?'':'<label><input name="activateDraft" type="checkbox">保存后让分组生效并开始追踪</label>')+
-    '<p class="arm-effect" role="status"></p><details class="config-params"><summary>统计日期</summary><div class="formgrid">'+
-    flowField(row,'launchDate','date')+
-    '<label class="field">观察结束<input name="armEnd" type="date" value="'+esc(row.expEnd)+'"></label></div></details>'+
-    '<details class="config-params"><summary>DID 分析时间（选填）</summary>'+didDateFields(did)+'</details>';
+    '<p class="arm-effect" role="status"></p><details class="config-params"><summary>调整 A/B 统计日期</summary><div class="formgrid">'+
+    '<label class="field">策略生效日<input name="launchDate" type="date" value="'+esc(row.launchDate||'')+'"><small>实际影响流量的日期，留空沿用 SID 切换日</small></label>'+
+    '<label class="field">计划首个统计日<input name="expStart" type="date" value="'+esc(beginDate)+'"></label>'+
+    '<label class="field">首日规则<select name="expStartMode"><option value="follow" '+(mode==='follow'?'selected':'')+'>跟随切换日（次日）</option><option value="manual" '+(mode==='manual'?'selected':'')+'>手动指定</option></select></label>'+
+    '<label class="field">最后统计日（含当天）<input name="armEnd" type="date" value="'+esc(row.expEnd||'')+'"><small>留空持续追踪</small></label></div></details>'+
+    '<details class="config-params" '+(did?'open':'')+'><summary>DID 分析时间（选填）</summary>'+didDateFields(did)+'</details>';
   target.dataset.initial=JSON.stringify(armInputs(target));target.dataset.run=String(runNumber(row));
   target.dataset.isNew=String(row.id==null);
   target.dataset.baseline=experimentSetupBaseline(row);
@@ -196,9 +196,11 @@ function mountExperimentSetup(target,row={}){
     if(did&&target.dataset.newDidRun!==String(newRun)){
       for(const [key] of didDates){
         const field=form.elements['did_'+key],pristine=field.value===field.defaultValue;
-        field.defaultValue=newRun?'':did[key];
+        field.defaultValue=newRun||key==='end'&&did.endMode==='segment'||key==='intervention'&&did.interventionMode==='segment'?'':did[key]||'';
         if(pristine)field.value=field.defaultValue;
       }
+      const check=form.elements.didSameSids;
+      check.checked=check.defaultChecked=!newRun&&did.baselineScope==='same-sids';
       target.dataset.newDidRun=String(newRun);
     }
     field.required=newRun||!!form.elements.activateDraft?.checked;
@@ -207,7 +209,8 @@ function mountExperimentSetup(target,row={}){
     }
     const planned=!existing&&!form.elements.activateDraft.checked;
     const launch=form.elements.launchDate,begin=form.elements.expStart;
-    const first=date&&[revDay(date,1),launch.value&&(!newRun||launch.value!==launch.defaultValue)?revDay(launch.value,1):'',begin.value].sort().at(-1);
+    const effective=(!newRun||launch.value!==launch.defaultValue)&&launch.value||date;
+    const first=[sidNextDay(date),sidNextDay(effective),begin.value].filter(Boolean).sort().at(-1);
     const ids=groups=>new Set(groups.flatMap(a=>a.sid.split(/[,，、]/).map(s=>s.trim()).filter(Boolean)));
     const before=ids(arms),after=ids(edited);
     const added=[...after].filter(id=>!before.has(id)),removed=[...before].filter(id=>!after.has(id));
@@ -215,7 +218,8 @@ function mountExperimentSetup(target,row={}){
     target.querySelector('.arm-effect').textContent=(planned?'保存为计划分组，SID 可稍后填写。':
       existing&&!newRun?'沿用第 '+runNumber(row)+' 段及已有观测。':
       (newRun?'将封存第 '+runNumber(row)+' 段并开始第 '+(runNumber(row)+1)+' 段。':'登记后开始第 1 段。')+(newRun&&delta?delta+'。':''))+
-      (first?(form.elements.armEnd.value&&first>form.elements.armEnd.value?'观察结束日前没有完整统计日。':'首个可统计的完整日为 '+first+'。'):'');
+      (first?(form.elements.armEnd.value&&first>form.elements.armEnd.value?'观察结束日前没有完整统计日。':(effective?effective+' 策略生效，当天排除。':'')+'A/B 从 '+first+' 起统计'+(form.elements.armEnd.value?'，截至 '+form.elements.armEnd.value:'，持续追踪')+'。'):'');
+    updateDidPreview(form,{...row,number:runNumber(row)+(newRun?1:0),experimentArms:edited,sidStart:date,launchDate:effective,expEnd:form.elements.armEnd.value});
   };
   target.oninput=update;target.onchange=update;update();
   target.dataset.draftBaseline=draftValues(target);
@@ -341,7 +345,7 @@ function applyExperimentFields(row,form,now){
   next={...next,...values};
   const issue=validateWorkflow(next,next.sidStart,{...values,...(next.sidStart!==row.sidStart?{sidStart:next.sidStart}:{})});
   if(issue)throw Error(issue);
-  next=applyDidDates(next,form,now);
+  next=applyDidDates(next,form,now,changed.some(k=>['sidStart','launchDate','expEnd'].includes(k)));
   return {...next,updated:now,logs:[...(next.logs||[]),{at:now,text:'更新实验设置：'+changed.map(k=>fieldLabels[k]).join('、')}]};
 }
 function segmentForm(row){
@@ -593,5 +597,5 @@ document.addEventListener('submit',async e=>{
     const next=applyExperimentSetup(row,f,new Date().toISOString());
     if(next!==row&&!await save(records.map(r=>r.id===row.id?next:r)))return;
     finishDemandDialog(row.id);toast(next===row?'当前配置已是最新':'实验配置已保存');
-  }catch(error){showArmIssue(f,error,f.querySelector('.exp-error'));}
+  }catch(error){showArmIssue(f,error,f.querySelector('[role=alert]'));}
 });

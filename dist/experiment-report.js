@@ -3,8 +3,8 @@
 function externalReportControls(id,segment,company=companyId,preview=null,stage=null,editable=false,method=typeof experimentAnalysisMethod==='undefined'?'ordinary':experimentAnalysisMethod){
   let did='';
   if(stage&&method==='did'){
-    const series=didSeries(stage),w=stage.didWindows?.find(v=>validDidWindow(v)&&didSeriesMatches(v,series));
-    const calendar=experimentCalendar(stage);
+    const series=didSeries(stage),w=resolveDidWindow(stage,stage.didWindows?.find(v=>validDidWindow(resolveDidWindow(stage,v))&&didSeriesMatches(v,series)));
+    const calendar=w?didCalendar(stage,w):experimentCalendar(stage);
     const selected=w&&didSources(stage,w).find(o=>o.key===w.observationSource);
     const context={id,experimentId:series.experimentId,primaryMetric:series.metric,unit:series.unit,editable,window:w?{start:w.start,intervention:w.intervention,end:w.end,placements:w.placements||[]}:null,
       preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};

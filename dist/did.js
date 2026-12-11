@@ -6,41 +6,108 @@ function didSeriesMatches(a,b) {
 function didSeries(row) {
   return {experimentId:row.experimentId||'',metric:row.primaryMetric||'消耗',unit:row.unit||(row.primaryMetric?'':'元')};
 }
-function currentDidWindow(row){
-  const series=didSeries(row);
-  return row.didWindows?.find(w=>didSeriesMatches(w,series));
+function storedDidWindow(row){
+  return row.didWindows?.find(w=>didSeriesMatches(w,didSeries(row)));
 }
-const didDates=[['start','基线开始日'],['intervention','策略生效日'],['end','观察结束日']];
-function didDateFields(w,required=false){
-  return '<div class="formgrid">'+didDates.map(([key,label])=>'<label class="field">'+label+
-    '<input type="date" name="did_'+key+'" '+(required?'required ':'')+'value="'+esc(w?.[key]||'')+'"></label>').join('')+'</div>'+
-    '<p class="exp-note">基线截至策略生效前一天，生效次日起统计实验表现。</p>';
+function resolveDidWindow(row,w,through){
+  if(w?.endMode!=='segment')return w;
+  const {endMode,...fixed}=w;
+  const limit=[row.expEnd,row.closed&&revDay(row.closed,-1)].filter(Boolean).sort()[0];
+  // The reporting calendar clips planned dates to the last completed day.
+  const end=limit||[through||revDay(reportToday(),-1),w.intervention].sort().at(-1);
+  return {...fixed,end};
 }
-function didDateError(row,config){
-  if(!validDidWindow(config))return '请填全三个日期，基线开始日须早于策略生效日，观察结束日须在生效日当天或之后。';
-  if(row.sidStart&&config.start<row.sidStart)return '基线开始日须在当前分段生效日当天或之后。';
-  return '';
+function currentDidWindow(row){return resolveDidWindow(row,storedDidWindow(row));}
+const didDates=[['start','基线开始日'],['intervention','策略生效日'],['end','本次分析截至']];
+function firstDidSegment(row){return (row.number||runNumber(row))===1;}
+function canReadEarlierBaseline(row,w){
+  return w?.baselineScope==='same-sids'&&w.intervention>=(row.sidStart||row.start||'')&&firstDidSegment(row)&&['control','treatment'].every(role=>
+    knownArms(row).some(a=>a.role===role&&a.sid?.trim()));
+}
+function didCalendar(row,w,sids){
+  const calendar=experimentCalendar(row,undefined,undefined,sids);
+  if(canReadEarlierBaseline(row,w)&&calendar.first&&w.start<calendar.first)calendar.first=w.start;
+  calendar.excluded.set(w.intervention,'策略生效日');
+  return calendar;
+}
+function didDateFields(w){
+  const value=k=>(k==='end'&&w?.endMode==='segment')||(k==='intervention'&&w?.interventionMode==='segment')?'':w?.[k]||'';
+  return '<div class="did-date-config"><div class="formgrid">'+didDates.map(([k,label])=>'<label class="field">'+label+
+    '<input type="date" name="did_'+k+'" value="'+esc(value(k))+'">'+
+    (k==='intervention'?'<small>留空沿用本段策略生效日</small>':k==='end'?'<small>留空随分段持续追踪</small>':'')+'</label>').join('')+'</div>'+
+    '<label data-baseline-confirm hidden><input type="checkbox" name="didSameSids" '+(w?.baselineScope==='same-sids'?'checked':'')+'>已确认基线期使用相同的对照组和实验组 SID，分流口径可比</label>'+
+    '<p class="exp-note" data-did-preview role="status"></p><p class="did-date-issues" data-did-issues aria-live="polite"></p></div>';
+}
+function didInputConfig(row,form){
+  const e=form.elements,start=e.did_start.value,cut=e.did_intervention.value,end=e.did_end.value;
+  return {start,intervention:cut||row.launchDate||row.sidStart||row.start||'',end,
+    ...(!cut?{interventionMode:'segment'}:{}),...(!end?{endMode:'segment'}:{}),
+    ...(start&&(row.sidStart||row.start)&&start<(row.sidStart||row.start)&&firstDidSegment(row)&&e.didSameSids?.checked?{baselineScope:'same-sids'}:{})};
+}
+function didDateIssues(row,w){
+  const issues=[],sid=row.sidStart||row.start;
+  if(!w.start)issues.push('请选择基线开始日。');
+  if(!w.intervention)issues.push('请选择策略生效日，或先登记本段的生效日期。');
+  if(w.start&&w.intervention&&w.start>=w.intervention)issues.push('基线开始日须早于策略生效日 '+w.intervention+'。');
+  if(sid&&w.intervention&&w.intervention<sid)issues.push('策略生效日不能早于本段 SID 切换日 '+sid+'。');
+  if(w.intervention){
+    const earliest=revDay(w.intervention,1);
+    if(w.end&&w.end<earliest)issues.push('本次分析截至日最早可选 '+earliest+'，策略生效当天不统计。');
+    if(row.expEnd&&row.expEnd<earliest)issues.push('分段最后统计日 '+row.expEnd+' 早于实验期首日 '+earliest+'。');
+    else if(row.expEnd&&w.end>row.expEnd)issues.push('本次分析截至日超过分段最后统计日 '+row.expEnd+'。');
+  }
+  if(w.start&&sid&&w.start<sid&&!canReadEarlierBaseline(row,w))issues.push(firstDidSegment(row)?
+    '基线早于 SID 登记日 '+sid+'。请核实当时的两组 SID 和分流口径，再勾选确认；分组不同请使用可比的分段。':
+    '基线跨越了 SID 切换日 '+sid+'。请选择本段内的基线，旧分组数据可在历史分段查看。');
+  if(sid&&w.intervention&&w.start>=sid&&revDay(sid,1)>=w.intervention)issues.push('SID 切换日不统计，本段在策略生效前没有完整基线日。');
+  return issues;
+}
+function didDateError(row,w){return didDateIssues(row,w).join(' ');}
+function updateDidPreview(form,row){
+  const block=form.querySelector('.did-date-config');
+  if(!block)return;
+  const w=didInputConfig(row,form),sid=row.sidStart||row.start;
+  const confirm=block.querySelector('[data-baseline-confirm]');
+  confirm.hidden=!(w.start&&sid&&w.start<sid&&firstDidSegment(row));
+  const started=didDates.some(([k])=>form.elements['did_'+k].value);
+  const base=w.start&&w.intervention?w.start+' 至 '+revDay(w.intervention,-1):'待选择';
+  const after=w.intervention?revDay(w.intervention,1):'待确定';
+  const groups=knownArms(row).map(a=>(a.name||(a.role==='control'?'对照组':'实验组'))+'（'+(a.sid||'SID 待登记')+'）');
+  block.querySelector('[data-did-preview]').textContent=started?'基线期 '+base+' ｜ 生效日 '+(w.intervention||'待确定')+' 当天排除 ｜ 实验期 '+after+' 起'+(w.end||row.expEnd?'，截至 '+(w.end||row.expEnd):'，随最新完整日更新')+(groups.length?'。比较分组：'+groups.join(' / '):''):'填写基线开始日即可配置 DID，前后期都需要两组同日数据。';
+  block.querySelector('[data-did-issues]').textContent=started?didDateError(row,w):'';
 }
 function replaceDidWindow(row,prior,config,now){
   const windows=(row.didWindows||[]).filter(w=>w!==prior);
   if(config)windows.push(config);
-  const text=config?'设置 DID 分析窗口：'+config.start+' 至 '+config.end+'，干预日 '+config.intervention:'清除本段 DID 分析窗口';
+  const text=config?'设置 DID 分析窗口：'+config.start+' 至 '+(config.end||'分段截止')+'，干预日 '+config.intervention:'清除本段 DID 分析窗口';
   return {...row,didWindows:windows,updated:now,logs:[...(row.logs||[]),{at:now,text}]};
 }
-function applyDidDates(row,form,now){
-  const fields=didDates.map(([key])=>form.elements['did_'+key]);
-  if(!fields.some(field=>field&&field.value!==field.defaultValue))return row;
-  const prior=currentDidWindow(row);
-  if(fields.every(field=>!field.value))return prior?replaceDidWindow(row,prior,null,now):row;
-  const config={...didSeries(row),...prior,...Object.fromEntries(didDates.map(([key],i)=>[key,fields[i].value]))};
-  const error=didDateError(row,config);
+function readDidConfig(row,form,prior){
+  const config={...prior,...didSeries(row)};
+  for(const key of ['baselineScope','endMode','interventionMode'])delete config[key];
+  return {...config,...didInputConfig(row,form)};
+}
+function applyDidDates(row,form,now,datesChanged=false){
+  const fields=didDates.map(([key])=>form.elements['did_'+key]),confirm=form.elements.didSameSids;
+  if(!fields.every(Boolean))return row;
+  const prior=storedDidWindow(row);
+  const edited=fields.some(f=>f.value!==f.defaultValue)||confirm&&confirm.checked!==confirm.defaultChecked;
+  if(!edited&&!(datesChanged&&prior))return row;
+  if(fields.every(f=>!f.value))return prior?replaceDidWindow(row,prior,null,now):row;
+  const config=readDidConfig(row,form,prior),error=didDateError(row,config);
   if(error)throw Error(error);
-  return replaceDidWindow(row,prior,config,now);
+  return edited||prior?.intervention!==config.intervention?replaceDidWindow(row,prior,config,now):row;
 }
 function validDidWindow(w) {
   return [w.start,w.intervention,w.end].every(date=>typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
     Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date) &&
     w.start<w.intervention && w.intervention<=w.end;
+}
+const didGroupCache=new WeakMap();
+function didSidGroups(row){
+  // Workspace rows are replaced on edits and refresh. Reuse SID pairing across metrics and comparison arms.
+  if(!didGroupCache.has(row))didGroupCache.set(row,scopedMetricGroups(row));
+  return didGroupCache.get(row);
 }
 function didSources(row,w){
   const metric=groupMetrics.find(([label])=>label===experimentMetricLabel(w.metric));
@@ -48,9 +115,13 @@ function didSources(row,w){
   const list=[];
   const arms=knownArms(row);
   if(metric&&units[metric[1]].includes(w.unit||'')){
-    (row.metricGroups||[]).forEach((g,index)=>{
+    const stored=(row.reportOriginal||row).metricGroups||[];
+    const groups=row.sidDaily?.length?didSidGroups(row):row.metricGroups||[];
+    groups.forEach(g=>{
       if(!g.sid||!g.controlSid||!arms.some(a=>a.role==='control'&&a.sid===g.controlSid)||!arms.some(a=>a.role==='treatment'&&a.sid===g.sid))return;
-      list.push({key:JSON.stringify([row.reportOriginal?row.reportOriginal.metricGroups.indexOf(g):index,g.controlSid,g.sid]),group:g,metric:metric[1],
+      const original=stored.indexOf(g);
+      const index=original>=0?original:stored.findIndex(v=>v.sid===g.sid&&v.controlSid===g.controlSid&&v.placement===g.placement&&!!v.custom===!!g.custom);
+      list.push({key:JSON.stringify([index>=0?index:g.placement||'',g.controlSid,g.sid]),group:g,metric:metric[1],
         label:[g.name,g.placement].filter(Boolean).join(' · ')+'（'+g.controlSid+' / '+g.sid+'）'});
     });
   }
@@ -65,13 +136,12 @@ function didObservations(row,w,cache){
   const single=uniqueDidGroup(row,options);
   const selected=w.observationSource?options.find(o=>o.key===w.observationSource):single?options[0]:null;
   const aggregate=!selected&&(!w.observationSource||w.observationSource==='daily');
-  const group=selected?.group, calendar=experimentCalendar(row,undefined,undefined,group?[group.controlSid,group.sid]:undefined);
-  calendar.excluded.set(w.intervention,'干预日');
+  const group=selected?.group, calendar=didCalendar(row,w,group?[group.controlSid,group.sid]:undefined);
   const samples=new Map();
   if(aggregate||selected&&single){
     const places=w.placements?.length?w.placements:group?.placement?[group.placement]:[];
     for(const d of dailyRollups(row,(row.dailyMeasurements||[]).filter(s=>didSeriesMatches(s,w)),places)){
-      if(!d.rollupReason&&!exclusionReason(calendar,d))samples.set(d.date,d);
+      if(d.date>=(row.sidStart||row.start||'')&&!d.rollupReason&&!exclusionReason(calendar,d))samples.set(d.date,d);
     }
   }
   const places=w.placements||[];
@@ -92,7 +162,7 @@ function didObservations(row,w,cache){
     const peers=scopedMetricGroups(row).filter(g=>(g.placement||'')===(group.placement||'')&&!!g.custom===!!group.custom);
     const scopeKey=JSON.stringify([group.placement,!!group.custom]);
     const scopes=cache?.get(scopeKey)||workspaceComparisonScopes(row,peers,(stage,g)=>{
-      const cal=experimentCalendar(stage,undefined,undefined,[g.controlSid,g.sid]);
+      const cal=didCalendar(stage,w,[g.controlSid,g.sid]);
       return g.days.filter(day=>!exclusionReason(cal,day));
     });
     cache?.set(scopeKey,scopes);
@@ -142,6 +212,7 @@ function didPostPeriod(w) {
   return w.intervention===w.end?'窗口内无干预后完整日':revDay(w.intervention,1)+' 至 '+w.end;
 }
 function didReportLine(row,w,through) {
+  w=resolveDidWindow(row,w,through);
   const d=didEstimate(row,w,through);
   const periods='干预前 '+w.start+' 至 '+revDay(w.intervention,-1)+'，干预后 '+didPostPeriod(w)+'；统计截至 '+d.through+'。';
   const coverage=' 前后期有效天数分别为 '+d.pre.count+'/'+d.pre.expected+'、'+d.post.count+'/'+d.post.expected+'。';
@@ -244,8 +315,10 @@ function didSetup(row,external=false) {
     '<option value="'+esc(o.key)+'" '+(choice===o.key?'selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select></label>';
   openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-external="'+(external?1:0)+'" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc([s.experimentId,experimentMetricLabel(s.metric)].filter(Boolean).join(' · '))+'</p>'+
     '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天仅保留原始记录，干预后从次日计算。</p>'+
-    (external?'<p class="exp-note">这三个日期同时用于工作区与外部取数。外部报告仅使用本段已登记版位的配对数据。</p>':source+placementPicker('didPlacements',w?w.placements||[]:trackPlacements(row),row))+didDateFields(w,true)+
+    (external?'<p class="exp-note">这三个日期同时用于工作区与外部取数。外部报告仅使用本段已登记版位的配对数据。</p>':source+placementPicker('didPlacements',w?w.placements||[]:trackPlacements(row),row))+didDateFields(w)+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存窗口</button></div></form>');
+  const form=dialog.querySelector('#did-form');
+  form.oninput=()=>updateDidPreview(form,row);form.oninput();
 }
 document.addEventListener('click',event=>{
   const b=event.target.closest('[data-did-setup]');
@@ -263,7 +336,7 @@ document.addEventListener('submit',async event=>{
     form.querySelector('.exp-error').textContent='实验信息已更新，请重新打开设置。';return;
   }
   const fd=new FormData(form);
-  const config={...didSeries(row),placements:fd.getAll('didPlacements'),observationSource:fd.get('observationSource'),...Object.fromEntries(didDates.map(([key])=>[key,fd.get('did_'+key)]))};
+  const config={...readDidConfig(row,form,storedDidWindow(row)),placements:fd.getAll('didPlacements'),observationSource:fd.get('observationSource')};
   if(form.dataset.external==='1'){
     const prior=row.didWindows?.find(w=>didSeriesMatches(w,config));
     config.placements=prior?.placements||trackPlacements(row);
@@ -272,6 +345,6 @@ document.addEventListener('submit',async event=>{
   if(config.placements.length>1&&config.observationSource==='daily'){form.querySelector('.exp-error').textContent='合并多个版位请先选择有 SID 的分组来源。';return;}
   const error=didDateError(row,config);
   if(error){form.querySelector('.exp-error').textContent=error;return;}
-  const next=replaceDidWindow(row,currentDidWindow(row),config,new Date().toISOString());
+  const next=replaceDidWindow(row,storedDidWindow(row),config,new Date().toISOString());
   if(await save(records.map(r=>r.id===row.id?next:r))){dialog.close();render();toast('DID 分析窗口已保存');}
 });

@@ -268,7 +268,9 @@ test('shared experiment setup applies settings and SID changes atomically to the
   panel.dataset.initial=JSON.stringify(ctx.armInputs(panel));ctx.draftValues=()=> 'edited';
   elements.did_start=field();elements.did_intervention=field();elements.did_end=field();
   elements.did_start.value='2026-11-21';elements.did_intervention.value='2026-11-24';
-  assert.throws(()=>ctx.applyExperimentSetup(row,form,updatedAt),/填全三个日期/);
+  const rolling=ctx.applyExperimentSetup(row,form,updatedAt);
+  assert.equal(rolling.didWindows[0].endMode,'segment');
+  assert.equal(ctx.currentDidWindow(rolling).end,'2026-11-29');
   elements.did_end.value='2026-11-29';
   const metadata=ctx.applyExperimentSetup(row,form,updatedAt);
   assert.equal(ctx.runNumber(metadata),1);assert.equal(metadata.guardrail,'old guardrail');assert.equal(ctx.currentDidWindow(metadata).intervention,'2026-11-24');
@@ -328,4 +330,32 @@ test('SID next-day follow and manual overrides survive date edits, clearing and 
   assert.match(c.startDateAdvice('2026-12-02','2026-12-01','2026-12-04'),/推后到 2026-12-05/);
   assert.equal(c.startDateAdvice('','2026-12-04'),'');
   assert.equal(c.startDateAdvice('2026-12-02','2026-12-03'),'');
+});
+
+
+test('December switch separates the first A/B day from the event and checks DID conflicts together',()=>{
+  const ctx=app(),sidStart='2026-12-08',first='2026-12-09',end='2026-12-10';
+  const arms=[{role:'control',sid:'C'},{role:'treatment',sid:'T'}];
+  const dates=['2026-12-01','2026-12-07',sidStart,first,end];
+  const group={controlSid:'C',sid:'T',placement:'feed',name:'策略',days:dates.map(date=>({date,updatedAt:'2026-12-11T01:00:00+08:00',values:[100,100,20,20,50,65,2,3]}))};
+  const row={sidStart,expStart:first,experimentArms:arms,metricGroups:[group],dailyMeasurements:[]};
+  ctx.reportToday=()=> '2026-12-11';
+  assert.deepEqual(Array.from(ctx.groupDays(row,group),d=>d.date),[first,end]);
+  assert.deepEqual(Array.from(ctx.groupDays({...row,launchDate:first},group),d=>d.date),[end]);
+  const w={...ctx.didSeries(row),start:dates[0],intervention:sidStart,end:'2026-12-07'};
+  const error=ctx.didDateError(row,w);
+  assert.match(error,/最早可选 2026-12-09/);assert.match(error,/核实当时的两组 SID/);
+  assert.match(ctx.didDateError(row,{...w,end:sidStart}),/最早可选/);
+  const saved={...w,baselineScope:'same-sids',end:'',endMode:'segment'};
+  const current=ctx.currentDidWindow({...row,didWindows:[saved]});
+  assert.equal(current.end,end);assert.equal(ctx.didDateError(row,saved),'');
+  const estimate=ctx.didEstimate(row,current,end);
+  assert.deepEqual(Array.from(estimate.pre.dates),dates.slice(0,2));
+  assert.deepEqual(Array.from(estimate.post.dates),[first,end]);
+  assert.match(ctx.didDateError({...row,segmentHistory:[{}]},saved),/历史分段/);
+  assert.equal(ctx.didEstimate({...row,segmentHistory:[{}]},current,end).pre.count,0);
+  ctx.reportToday=()=> '2026-12-12';
+  assert.equal(ctx.resolveDidWindow(row,saved).end,'2026-12-11');
+  assert.equal(ctx.resolveDidWindow({...row,closed:'2026-12-10'},saved).end,first);
+  assert.equal(ctx.resolveDidWindow(row,current).end,end); // a captured report keeps its exact dates
 });

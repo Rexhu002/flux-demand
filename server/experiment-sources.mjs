@@ -23,7 +23,12 @@ function registeredSources(env,company){
 function experimentDidWindow(stage,placements){
   if(!Array.isArray(stage.didWindows))return null;
   const metricLabel=metric=>metric==='点击率'||/^ctr$/i.test(metric)?'CTR':metric;
-  return stage.didWindows.find(w=>w&&w.experimentId===(stage.experimentId||'')&&metricLabel(w.metric)===metricLabel(stage.primaryMetric||'消耗')&&
+  const windows=stage.didWindows.map(w=>{
+    if(!w||w.endMode!=='segment'||!expDay(w.intervention))return w;
+    const limit=expMin(stage.expEnd,stage.closed&&expShift(stage.closed,-1));
+    return {...w,end:limit||[expYesterday(Date.now()),w.intervention].sort().at(-1)};
+  });
+  return windows.find(w=>w&&w.experimentId===(stage.experimentId||'')&&metricLabel(w.metric)===metricLabel(stage.primaryMetric||'消耗')&&
     (w.unit||'')===(stage.unit||(stage.primaryMetric?'':'元'))&&[w.start,w.intervention,w.end].every(expDay)&&w.start<w.intervention&&w.intervention<=w.end&&
     (!w.placements?.length||w.placements.some(p=>placements.includes(p))));
 }
@@ -65,7 +70,9 @@ function experimentSpec(stage){
   if(arms.length>2)config.membership=arms.map(({role,sids})=>[role,sids]);
   const did=experimentDidWindow(stage,placements);
   if(did){
-    const firstDid=[did.start,sidStart&&expShift(sidStart,1)].filter(Boolean).sort().at(-1);
+    const firstSegment=(stage.number||1+(stage.segmentHistory||[]).length)===1;
+    const earlier=firstSegment&&did.intervention>=sidStart&&did.baselineScope==='same-sids';
+    const firstDid=earlier?did.start:[did.start,sidStart&&expShift(sidStart,1)].filter(Boolean).sort().at(-1);
     if(firstDid<first)config.didFirst=firstDid;
   }
   return {config,arms,did};
@@ -416,7 +423,7 @@ async function experimentSummaries(db,company,ids,source,scope,compact){
   const table=company==='default'?'workspace_records':'company_records';
   const statusOf=alias=>`CASE WHEN p.multi THEN (SELECT json_extract(v.value,'$.status') FROM json_each(${alias}.payload,'$.placements') v WHERE v.key=p.place) ELSE json_extract(${alias}.payload,'$.status') END`;
   const didStage=compact?`json_object('experimentId',r.payload->>'$.experimentId','primaryMetric',r.payload->>'$.primaryMetric',
-    'unit',r.payload->>'$.unit','didWindows',r.payload->'$.didWindows')`:'NULL';
+    'unit',r.payload->>'$.unit','expEnd',r.payload->>'$.expEnd','didWindows',r.payload->'$.didWindows')`:'NULL';
   const visible=`visible AS MATERIALIZED (
     SELECT demand,segment,version,aggregation,error,config,json_extract(r.payload,'$.experimentArms') arms,
       ${didStage} didStage,json_extract(config,'$.first') first,${coverageLast} last
@@ -454,7 +461,7 @@ async function experimentSummaries(db,company,ids,source,scope,compact){
         const run=runs.get(r.demand);
         run.did??={start:w.start,intervention:w.intervention,end:w.end,metric:w.metric,unit:w.unit,comparisons:[]};
         windows.push({version:r.version,place:r.place,first:[w.start,config.didFirst||config.first].sort().at(-1),
-          last:expMin(w.end,r.last),cut:w.intervention,launch:config.launch||config.start||'',multi:!!config.placements,
+          last:expMin(w.end,r.last),cut:w.intervention,sidStart:config.sidStart||'',launch:config.launch||'',multi:!!config.placements,
           controls:run.arms.filter(a=>a.role==='control').map(a=>a.id)});
       }
     }
@@ -482,7 +489,7 @@ async function appendDidSummaries(db,visible,args,windows,runs){
       CASE WHEN w.value->>'$.multi' THEN (SELECT value FROM json_each(d.payload,'$.placements') WHERE key=w.value->>'$.place') ELSE d.payload END body
     FROM json_each(?) w JOIN visible v ON v.version=w.value->>'$.version'
     JOIN experiment_days d ON d.version=v.version AND d.day BETWEEN w.value->>'$.first' AND w.value->>'$.last'
-    WHERE d.day NOT IN (w.value->>'$.cut',w.value->>'$.launch')
+    WHERE d.day NOT IN (w.value->>'$.cut',w.value->>'$.launch',w.value->>'$.sidStart')
   ), arms AS MATERIALIZED (
     SELECT demand,version,place,day,pre,g.key id,(body->'$.groups' IS NOT NULL) split,
       (g.key='control' OR g.key IN (SELECT value FROM json_each(controls))) baseline,${projected}

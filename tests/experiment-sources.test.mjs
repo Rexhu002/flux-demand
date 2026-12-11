@@ -803,3 +803,29 @@ test('compact DID compares matching days per placement and arm, and never averag
   }
   assert.equal((await h.api(path,null,{issuer:'sites',subject:'unassigned'})).status,403);
 });
+
+
+test('confirmed first-segment baseline backfills only DID; first ordinary day counts in the DID summary',async t=>{
+  const h=fixture(t),sid='2020-12-08',first='2020-12-09',end='2020-12-10';
+  const w={experimentId:'',metric:'消耗',unit:'元',start:'2020-12-01',intervention:sid,end:'',endMode:'segment'};
+  const row={...demand,sidStart:sid,expStart:first,expEnd:end,didWindows:[w]};
+  await h.save(row);await h.enable();
+  await h.save({...row,title:"首次取数排队时编辑"});
+  const collect=async(q,init)=>{
+    const query=JSON.parse(init.body),result=mockExperimentResult(query,end);
+    for(const day of result.days){
+      const cost=day.date===sid?10000:day.date===first?130:day.date===end?150:100;
+      const metrics=spend=>({spend,impressions:1000,clicks:20,deep:5});
+      day.status='ready';day.control=metrics(100);day.treatment=metrics(cost);
+    }
+    return Response.json(result);
+  };
+  await h.tick(collect);
+  assert.equal((await h.json(detail+'&view=did')).days[0].date,first);
+  await h.save({...row,didWindows:[{...w,baselineScope:'same-sids'}]});await h.tick(collect);
+  const did=await h.json(detail+'&view=did');
+  assert.deepEqual([did.days[0].date,did.didWindow.end],[w.start,end]);
+  assert.deepEqual((await h.json(detail)).days.map(d=>d.date),[first,end]);
+  const summary=await h.json('/api/experiment-data?view=summaries&ids=1&compact=1');
+  assert.equal(summary.runs[0].did.comparisons[0].values.cost.effect,40);
+});

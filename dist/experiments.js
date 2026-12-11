@@ -73,7 +73,7 @@ function experimentMethodControls(method=experimentAnalysisMethod,member=false,a
 }
 function workspaceDownload(row,stage,groups){
   const did=experimentAnalysisMethod==='did';
-  const available=did?stage.didWindows?.some(w=>validDidWindow(w)&&didSeriesMatches(w,didSeries(stage))):
+  const available=did?stage.didWindows?.some(w=>validDidWindow(resolveDidWindow(stage,w))&&didSeriesMatches(w,didSeries(stage))):
     groups.length||stage.dailyMeasurements?.length||stage.didWindows?.length||manualRecords(stage).length;
   return available?'<div class="exp-actions"><button class="outline" data-group-export data-report-method="'+experimentAnalysisMethod+'" data-report-row="'+row.id+'" data-report-stage="'+stage.number+'">'+(did?'下载 DID 报告':'下载实验报告')+'</button></div>':'';
 }
@@ -169,7 +169,7 @@ function delayedPartitionDates(stage,sids){
   return new Set(matchingPartitionDelays(stage,sids).map(part=>part.date));
 }
 function experimentCalendar(row,identity=didSeries(row),today=reportToday(),sids) {
-  const launch=row.launchDate||row.expStart;
+  const launch=row.launchDate||'';
   const excluded=new Map();
   if(launch)excluded.set(launch,'上线日');
   const switchIn=row.sidStart||row.start, switchOut=row.closed;
@@ -259,7 +259,7 @@ function applyDailyBatch(records, payload, now=new Date().toISOString()) {
       dailyMeasurements:[...series.filter(s=>snapshotKey(s,options)!==key),{...sample,updatedAt:now}],updated:now};
     // Bind dates configured before the first measurement to the imported experiment series.
     if(row.didWindows?.length&&(!row.experimentId||!row.primaryMetric)){
-      const pending=currentDidWindow(row);
+      const pending=storedDidWindow(row);
       if(pending)updated.didWindows=row.didWindows.map(w=>w===pending?{...w,...didSeries(updated)}:w);
     }
     if(old)updated.dailyRevisions=[...(row.dailyRevisions||[]),...prior.map(previous=>({...previous,supersededAt:now}))];
@@ -409,7 +409,7 @@ function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=f
 function experimentDetail(active) {
   const original=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
   const scope=reportPlacementScope(companyId,active.id,original),stage=workspacePlacementStage(original,scope);
-  const row=stage.closed||stage!==original?{...active,...stage}:active;
+  const row=stage.closed||stage!==original?{...active,...stage,sidStart:stage.start}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
   const linked=sidSpendReadings(stage);
   const reportGroups=linked?.groups||scopedMetricGroups(stage);

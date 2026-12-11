@@ -218,7 +218,7 @@ function demoExperimentSummary(row,mode){
   const places=Object.values(data.byPlacement||{single:data}).map(p=>({placement:p.placement,latest:p.days.findLast(d=>d.status==='ready'),status:p.days.at(-1)?.status||'pending'}));
   const run={arms:data.arms,aggregation:data.aggregation,placements:places};
   if(mode==='did'){
-    const w=summaryDidWindow(stage),cal=experimentCalendar(stage);
+    const w=summaryDidWindow(stage),cal=didCalendar(stage,w);
     run.did={...w,comparisons:[]};
     for(const d of Object.values(data.byPlacement||{single:data})){
       if(!d.didWindow||['start','intervention','end'].some(k=>d.didWindow[k]!==w[k]))continue;
