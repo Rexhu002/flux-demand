@@ -256,6 +256,7 @@ function syncHomeFeeds(panel,eligible){
     const node=document.createElement('experiment-availability');
     Object.assign(node.dataset,{company:companyId,demand:String(row.id),segment:String(runNumber(row)),compact:'1'});
     node.hidden=true;
+    node.homePanel=panel;
     node.homeReceive=(run,failed)=>{
       if(!homeFeeds.has(row)||node.dataset.company!==companyId)return;
       if(failed&&node.run)return; // keep the last successful result during a transient read failure

@@ -4,8 +4,33 @@ function experimentPlatformButton(id,segment,company){
   return '<experiment-platform-link data-experiment-row="'+esc(id)+'" data-segment="'+esc(segment)+'" data-company="'+esc(company)+'"></experiment-platform-link>';
 }
 
+// Detail, reference and freshness panels can ask for exactly the same page at once.
+const externalReads=new Map();
+document.addEventListener('experiment-data-refresh',({detail})=>{
+  for(const entry of externalReads.values()){
+    if(entry.company===detail?.company&&(!detail.demandId||!entry.ids||entry.ids.includes(String(detail.demandId))))entry.stale=true;
+  }
+});
 async function externalRequest(company,params,body){
-  const res=await fetch('/api/experiment-data?'+new URLSearchParams({company,...params}),{
+  const query=new URLSearchParams({company,...params});
+  query.sort();
+  const key=query.toString();
+  if(body)return fetchExternalData(key,body);
+  let entry=externalReads.get(key);
+  if(!entry||entry.stale){
+    const previous=entry?.promise;
+    entry={company,ids:params.ids?params.ids.split(','):params.id!=null?[String(params.id)]:null};
+    // A signal during an older GET needs one fresh read after it settles.
+    entry.promise=(previous?previous.catch(()=>{}).then(()=>fetchExternalData(key)):fetchExternalData(key)).finally(()=>{
+      if(externalReads.get(key)===entry)externalReads.delete(key);
+    });
+    externalReads.set(key,entry);
+  }
+  // DID readers assemble multiple pages in their local result.
+  return structuredClone(await entry.promise);
+}
+async function fetchExternalData(query,body){
+  const res=await fetch('/api/experiment-data?'+query,{
     cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
   const data=await res.json();
   if(!res.ok)throw Object.assign(Error(data.error||'读取失败'),{status:res.status});
@@ -50,7 +75,7 @@ class ExternalSourcePicker extends HTMLElement{
     select.onchange=()=>button.disabled=select.value===(data.source||'');
     button.onclick=async()=>{
       button.disabled=true;
-      try{this.draw(await externalRequest(this.company,{view:'settings'},{source:select.value||null}));if(this.isConnected){this.querySelector('[role=status]').textContent='已保存';document.dispatchEvent(new CustomEvent('experiment-summary-refresh',{detail:{company:this.company}}));showDataHealth(document.querySelector('[data-health-summary]'));}}
+      try{this.draw(await externalRequest(this.company,{view:'settings'},{source:select.value||null}));emitExperimentRefresh({company:this.company,reason:'config'});if(this.isConnected){this.querySelector('[role=status]').textContent='已保存';showDataHealth(document.querySelector('[data-health-summary]'));}}
       catch(e){this.querySelector('[role=status]').textContent=e.message;button.disabled=false;}
     };
   }

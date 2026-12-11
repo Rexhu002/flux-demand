@@ -42,25 +42,31 @@ test('external-only experiments surface in the catalog, demand table, board and 
 });
 
 test('visible rows share one request, refresh in place and discard earlier results',async()=>{
-  const registry=new Map(),events={},pending=[];
-  const ctx=vm.createContext({esc,document:{hidden:false,querySelector:()=>null,addEventListener:(n,f)=>events[n]=f},
+  const registry=new Map(),pending=[],doc=new EventTarget();
+  Object.assign(doc,{hidden:false,querySelector:()=>null});
+  const ctx=vm.createContext({esc,document:doc,CustomEvent,
     customElements:{define:(n,cls)=>registry.set(n,cls)},HTMLElement:class{hasAttribute(){return false;}},
     externalRequest:(company,params)=>{const p=Promise.withResolvers();pending.push({company,params,...p});return p.promise;},
     setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,groupNumber:(n,u)=>n+u,relativeLift:(a,b)=>100*(b-a)/a});
-  vm.runInContext(read('experiment-summary'),ctx);
-  const Node=registry.get('experiment-availability');
+  for(const name of ['experiment-refresh','experiment-summary'])vm.runInContext(read(name),ctx);
+  const Node=registry.get('experiment-availability'),settle=()=>new Promise(resolve=>setTimeout(resolve,160));
   const make=demand=>Object.assign(new Node(),{dataset:{company:'a',segment:'2',demand},hidden:true,isConnected:true});
   const sidebar=make('1'),cell=make('1'),other=make('2');
-  for(const n of [sidebar,cell,other])n.connectedCallback();await new Promise(resolve=>setTimeout(resolve,80));
+  for(const n of [sidebar,cell,other])n.connectedCallback();await settle();
   assert.equal(pending.length,1);assert.equal(pending[0].params.ids,'1,2');
-  events['experiment-summary-refresh']({detail:{company:'a',id:'1'}});await new Promise(resolve=>setTimeout(resolve,80));
+  const notify=(company,demandId)=>ctx.emitExperimentRefresh({company,demandId,reason:'manual'});
+  notify('b','1');notify('a','1');notify('a','1');await settle();
+  assert.equal(pending.length,1,'wait for the existing company batch');
+  pending[0].resolve({runs:[]});await settle();
+  assert.equal(pending.length,2);assert.equal(pending[1].params.ids,'1');
   pending[1].resolve({runs:[run]});await new Promise(setImmediate);
   assert.equal(sidebar.dataset.externalReady,day.date);assert.equal(sidebar.innerHTML,cell.innerHTML);
-  pending[0].resolve({runs:[]});await new Promise(setImmediate);
   assert.equal(sidebar.hidden,false);assert.equal(other.hidden,true);
-  events['experiment-summary-refresh']({detail:{company:'a'}});await new Promise(resolve=>setTimeout(resolve,80));
+  doc.hidden=true;notify('a');await settle();assert.equal(pending.length,2);
+  doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));await settle();
   pending[2].resolve({runs:[]});await new Promise(setImmediate);
   assert.equal(sidebar.hidden,true);assert.equal(sidebar.dataset.externalReady,undefined);
+  for(const n of [sidebar,cell,other])n.disconnectedCallback();
 });
 
 test('direction shows the largest favorable relative lift, its arm and placement, or the largest loss',()=>{

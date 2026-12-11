@@ -1,7 +1,7 @@
 {
-  "dataMigration": "本包补发 0026_experiment_seed_dedup.sql。启动时自动更新四个实验排队触发器，保留已有需求、取数结果和待处理队列。",
-  "dataModel": "修复取数排队时再次保存需求可能返回 503 的问题。",
-  "contracts": "沿用现有外部实验数据源 v1 协议。",
+  "dataMigration": "无需数据迁移。",
+  "dataModel": "外部实验报告、实验摘要、首页、调度与引用支持按公司和需求联动刷新。",
+  "contracts": "新增浏览器事件 experiment-data-refresh，沿用外部实验数据源 v1 读写协议。",
   "environment": "沿用当前公司数据源、查询代理和导入配置。",
   "breakingChanges": []
 }

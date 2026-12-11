@@ -303,7 +303,7 @@ function referenceFreshness(data,period=null,method='ordinary'){
   for(let i=0;i<stable.length;i++)hash=Math.imul(hash^stable.charCodeAt(i),16777619);
   return ['v2',latest,(hash>>>0).toString(16)].join('/');
 }
-async function referenceSourceData(company,row,stage,ref,place,before=''){
+async function referenceSourceData(company,row,stage,ref,place,before='',visible=()=>true){
   if(demoMode){
     const demo=demoExternalSnapshot(row,stage,true,ref.method==='did');
     return demo?.byPlacement?.[place]||demo;
@@ -314,6 +314,7 @@ async function referenceSourceData(company,row,stage,ref,place,before=''){
   if(ref.method==='did'){
     let before=data.older;
     while(before){
+      if(!visible())throw Error('已离开当前视图');
       const page=await externalRequest(company,{...params,before});
       if(page.configVersion!==data.configVersion||page.lastSuccess!==data.lastSuccess||page.older&&page.older>=before)throw Error('数据正在更新');
       data.days=[...page.days,...data.days];before=page.older;
@@ -327,7 +328,12 @@ function referenceCheckLink(row,ref){
 }
 if(typeof customElements!=='undefined'){
   class ReferenceComparison extends HTMLElement{
-    async connectedCallback(){
+    connectedCallback(){
+      this.watcher=watchExperimentReads(this,{company:companyId,demandId:this.dataset.row,segment:this.dataset.segment,
+        anchor:this.parentElement,read:()=>this.check()});
+    }
+    disconnectedCallback(){this.watcher?.close();}
+    async check(){
       const company=companyId,row=rows.find(r=>r.id===Number(this.dataset.row));
       const saved=demandReferences(row).find(r=>r.id===this.dataset.ref);
       const ref=saved&&[saved,...(saved.previous||[])].find(r=>r.at===this.dataset.at&&r.segment===Number(this.dataset.segment));
@@ -353,7 +359,7 @@ if(typeof customElements!=='undefined'){
           }
         }else{
           const pairs=await Promise.all((ref.checks||[]).map(async check=>{
-            const data=await referenceSourceData(company,row,stage,ref,check.place,check.before);
+            const data=await referenceSourceData(company,row,stage,ref,check.place,check.before,()=>this.watcher.visible());
             if(!data?.enabled||check.place&&data.placement!==check.place||check.version&&check.version!==data.configVersion)throw Error('数据源或分段配置已变更，无法按原口径比较。');
             if(ref.method==='did'&&!check.did)throw Error('旧引用未记录完整 DID 窗口，可查看左侧留存结果。');
             return customElements.get('external-experiment').citationLines({data,placement:check.place,reference:check.reference,did:check.did,didPair:check.pair},ref.method,ref.period);
@@ -367,13 +373,12 @@ if(typeof customElements!=='undefined'){
   customElements.define('reference-comparison',ReferenceComparison);
   class ReferenceFreshness extends HTMLElement{
     connectedCallback(){
-      if(typeof IntersectionObserver==='undefined'){this.check();return;}
-      this.observer=new IntersectionObserver(entries=>{
-        if(entries.some(entry=>entry.isIntersecting)){this.observer.disconnect();this.check();}
-      });
-      this.observer.observe(this);
+      const row=rows.find(r=>r.id===Number(this.dataset.id));
+      const ref=demandReferences(row).find(r=>r.id===this.dataset.ref);
+      const version=ref&&[ref,...(ref.previous||[])].find(r=>r.at===this.dataset.at);
+      this.watcher=watchExperimentReads(this,{company:companyId,demandId:this.dataset.id,segment:version?.segment,read:()=>this.check()});
     }
-    disconnectedCallback(){this.observer?.disconnect();}
+    disconnectedCallback(){this.watcher?.close();}
     async check(){
       const company=companyId,row=rows.find(r=>r.id===Number(this.dataset.id));
       const saved=demandReferences(row).find(r=>r.id===this.dataset.ref);
@@ -384,7 +389,7 @@ if(typeof customElements!=='undefined'){
         let changed=false;
         if(ref.source==='external'&&Array.isArray(ref.checks)){
           const changes=await Promise.all(ref.checks.map(async check=>{
-            const data=await referenceSourceData(company,row,stage,ref,check.place,check.before);
+            const data=await referenceSourceData(company,row,stage,ref,check.place,check.before,()=>this.watcher.visible());
             if(!data?.enabled)throw Error('数据源不可用');
             const value=referenceFreshness(data,ref.period,ref.method);
             if(!check.value.startsWith('v2/')){

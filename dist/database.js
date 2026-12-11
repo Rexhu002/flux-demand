@@ -204,7 +204,7 @@ async function writeCollections(updates,{restore=false}={}){
   }
   if(workspaceState.projection==='home')throw Error('请先打开所需明细再保存');
   if(databaseBusy)throw new Error('正在保存上一项修改，请稍后重试。');
-  const changes=[];let peopleChanged=false;
+  const changes=[],experimentChanges=[];let peopleChanged=false;
   for(const [c,records] of Object.entries(updates)){
     const old=new Map(databaseRecords(c).map(r=>[recordKey(c,r),r]));
     for(const v of records){
@@ -212,11 +212,15 @@ async function writeCollections(updates,{restore=false}={}){
       const previous=old.get(k);
       if(JSON.stringify(previous)!==JSON.stringify(v)){
         changes.push({c,k,v});
+        if(c==='demands'&&typeof experimentInputsChanged==='function'&&experimentInputsChanged(previous,v))experimentChanges.push(k);
         if(c==='demands'&&(!previous||['owner','owners','engineers'].some(field=>JSON.stringify(previous[field])!==JSON.stringify(v[field]))))peopleChanged=true;
       }
       old.delete(k);
     }
-    for(const k of old.keys())changes.push({c,k,v:null});
+    for(const k of old.keys()){
+      changes.push({c,k,v:null});
+      if(c==='demands')experimentChanges.push(k);
+    }
   }
   if(!changes.length)return;
   databaseBusy=true;
@@ -265,6 +269,8 @@ async function writeCollections(updates,{restore=false}={}){
       updates={...updates,reportHistory:[...merged.values()]};
     }
     Object.assign(workspaceState.records,updates);
+    if(typeof emitExperimentRefresh==='function')for(const demandId of experimentChanges)
+      emitExperimentRefresh({company:companyId,demandId,reason:'config'});
     if(refreshAfterSave){
       // The edit has already committed; a failed refresh must never resubmit it.
       try{

@@ -51,6 +51,7 @@ class ScheduleTaskList extends HTMLElement{
         let message;
         try{
           await provider.refresh({company:this.company,ref:row.ref});
+          if(key==='experiments')emitExperimentRefresh({company:this.company,demandId:row.demandId,segment:row.segment,configVersion:row.configVersion,reason:'manual'},this);
           message='已加入取数队列。';
         }catch(e){message=e.message||'操作失败，请更新列表后重试。';}
         finally{this.pendingModules.delete(key);}
@@ -60,11 +61,13 @@ class ScheduleTaskList extends HTMLElement{
         this.load();
       }
     };
-    this.load();
+    this.watcher=watchExperimentReads(this,{company:this.company,demandId:this.dataset.demand,segment:this.dataset.segment,
+      accept:()=>this.moduleSelect.value==='experiments'&&!this.hasAttribute('data-demo'),
+      read:()=>this.load()});
   }
-  disconnectedCallback(){this.seq++;clearTimeout(this.timer);}
+  disconnectedCallback(){this.watcher?.close();this.seq++;clearTimeout(this.timer);}
   async load(message=''){
-    if(!this.isConnected)return;
+    if(!this.isConnected||document.hidden)return;
     const seq=++this.seq;clearTimeout(this.timer);
     const key=this.moduleSelect.value,provider=scheduleProviders.get(key);
     this.querySelector('.run-filters').hidden=!provider;
@@ -98,7 +101,7 @@ class ScheduleTaskList extends HTMLElement{
   poll(){
     if(!this.isConnected||this.hasAttribute('data-demo'))return;
     this.timer=setTimeout(()=>{
-      if(this.offsetParent&&!document.hidden&&!this.pendingModules.has(this.moduleSelect.value)&&!this.content.contains(document.activeElement))this.load();
+      if(this.watcher?.visible()&&!this.pendingModules.has(this.moduleSelect.value)&&!this.content.contains(document.activeElement))this.load();
       else this.poll();
     },30000);
   }

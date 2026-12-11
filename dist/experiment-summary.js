@@ -265,10 +265,10 @@ function updateExperimentCoverage(){
 }
 
 if(typeof customElements!=='undefined'){
-  const mounted=new Set(),queued=new Set();
+  const mounted=new Set(),queued=new Set(),busyCompanies=new Set();
   let batchTimer=null,poll=null;
   function queue(node){
-    if(node.homeReceive&&view.nav!=='首页')return;
+    if(!node.watcher?.visible()||node.homeReceive&&view.nav!=='首页')return;
     node.generation=(node.generation||0)+1;
     queued.add(node);
     if(batchTimer===null)batchTimer=setTimeout(flush,40);
@@ -308,32 +308,43 @@ if(typeof customElements!=='undefined'){
   function flush(){
     batchTimer=null;
     const companies=new Map();
-    for(const node of queued){
-      if(!node.isConnected)continue;
+    for(const node of [...queued]){
+      if(busyCompanies.has(node.dataset.company))continue;
+      queued.delete(node);
+      if(!node.watcher?.visible())continue;
       const {company,demand}=node.dataset;
       if(!companies.has(company))companies.set(company,new Map());
       const entries=companies.get(company);
       if(!entries.has(demand))entries.set(demand,[]);
       entries.get(demand).push([node,node.generation]);
     }
-    queued.clear();
+
     for(const [company,entries] of companies){
       const ids=[...entries.keys()];
-      for(let i=0;i<ids.length;i+=50)void load(company,ids.slice(i,i+50),entries);
+      busyCompanies.add(company);
+      void (async()=>{
+        try{
+          for(let i=0;i<ids.length;i+=50){
+            const batch=ids.slice(i,i+50).filter(id=>entries.get(id).some(([node])=>node.watcher?.visible()));
+            if(batch.length)await load(company,batch,entries);
+          }
+        }finally{
+          busyCompanies.delete(company);
+          if(queued.size&&batchTimer===null)batchTimer=setTimeout(flush,40);
+        }
+      })();
     }
   }
   function refreshMounted(){if(!document.hidden)for(const node of mounted)queue(node);}
-  document.addEventListener('visibilitychange',refreshMounted);
-  document.addEventListener('experiment-summary-refresh',event=>{
-    for(const node of mounted)if(node.dataset.company===event.detail.company&&(!event.detail.id||node.dataset.demand===String(event.detail.id)))queue(node);
-  });
   customElements.define('experiment-availability',class extends HTMLElement{
     connectedCallback(){
-      mounted.add(this);queue(this);
+      mounted.add(this);
+      this.watcher=watchExperimentReads(this,{company:this.dataset.company,demandId:this.dataset.demand,
+        anchor:this.homePanel||this.parentElement||this,read:()=>queue(this)});
       if(!poll)poll=setInterval(refreshMounted,60000);
     }
     disconnectedCallback(){
-      this.generation++;mounted.delete(this);queued.delete(this);
+      this.watcher?.close();this.generation++;mounted.delete(this);queued.delete(this);
       if(!mounted.size){clearInterval(poll);poll=null;clearTimeout(batchTimer);batchTimer=null;}
     }
   });

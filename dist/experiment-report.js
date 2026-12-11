@@ -211,7 +211,9 @@ class ExternalExperiment extends HTMLElement{
     this.selector=this.stack.previousElementSibling;
     this.selector.onclick=e=>{
       const source=e.target.closest('[data-report-source]')?.dataset.reportSource;
-      if(source){lastReportSource={scope:this.scope,source};this.syncSource();}
+      if(source){lastReportSource={scope:this.scope,source};this.syncSource();
+        if(source==='external')for(const report of this.stack.querySelectorAll('external-experiment'))report.watcher?.invalidate();
+      }
     };
     if(this.dataset.preview){
       this.data=JSON.parse(this.dataset.preview);this.syncSource();this.draw();return;
@@ -219,9 +221,10 @@ class ExternalExperiment extends HTMLElement{
     if(typeof externalRequest!=='function'){this.unavailable=true;this.syncSource();return;}
     this.syncSource();
     this.innerHTML='<p role="status" class="exp-note">正在读取本段报告来源…</p>';
-    this.refresh();
+    this.watcher=watchExperimentReads(this,{company:this.company,demandId:this.dataset.experimentRow,segment:this.dataset.segment,
+      anchor:this.stack.parentElement,read:cause=>this.refresh(false,cause)});
   }
-  disconnectedCallback(){clearTimeout(this.timer);this.sequence=(this.sequence||0)+1;}
+  disconnectedCallback(){this.watcher?.close();clearTimeout(this.timer);this.sequence=(this.sequence||0)+1;}
   syncSource(){
     const reports=[...this.stack.querySelectorAll('external-experiment')];
     const available=reports.some(report=>report.data?.enabled);
@@ -237,15 +240,40 @@ class ExternalExperiment extends HTMLElement{
     }
   }
   get params(){return {id:this.dataset.experimentRow,segment:this.dataset.segment,...(this.placement?{placement:this.placement}:{}),...(this.pages.at(-1)?{before:this.pages.at(-1)}:{})};}
-  async refresh(manual=false){
+  notify(reason,version){
+    emitExperimentRefresh({company:this.company,demandId:this.dataset.experimentRow,segment:this.dataset.segment,
+      placement:this.placement,configVersion:version||null,reason},this);
+  }
+  poll(delay){
+    this.timer=setTimeout(()=>this.watcher.invalidate('poll'),delay);
+  }
+  async refresh(manual=false,cause='navigate'){
+    if(!manual&&lastReportSource?.scope===this.scope&&lastReportSource?.source==='workspace'&&this.data?.enabled)return;
+    if(manual&&this.activeManual)return;
+    if(manual)this.activeManual=true;
+    while(this.activeRead){
+      // Serialize a poll/invalidation behind a manual read; a page change must use its new cursor.
+      await this.activeRead;
+      if(!this.watcher?.visible()){if(manual)this.activeManual=false;return;}
+    }
+    const read=this.readPage(manual,cause);
+    this.activeRead=read;
+    try{await read;}finally{if(this.activeRead===read)this.activeRead=null;if(manual)this.activeManual=false;}
+  }
+  async readPage(manual,cause){
     clearTimeout(this.timer);
     const seq=this.sequence=(this.sequence||0)+1;
     try{
       let notice='';
       if(manual){
-        try{await externalRequest(this.company,this.did?{...this.params,view:'did'}:this.params,{configVersion:this.data.configVersion});}
+        try{
+          const version=this.data.configVersion;
+          await externalRequest(this.company,this.did?{...this.params,view:'did'}:this.params,{configVersion:version});
+          this.notify('manual',version);
+        }
         catch(e){notice=e.message;}
       }
+      if(!this.isConnected||seq!==this.sequence||!this.watcher.visible())return;
       const params=this.did?{...this.params,view:'did'}:this.params;
       const data=await externalRequest(this.company,params);
       if(this.placement&&data.placement&&data.placement!==this.placement){
@@ -256,7 +284,7 @@ class ExternalExperiment extends HTMLElement{
         let cursor=data.older;
         const pages=[data.days];
         while(cursor){
-          if(!this.isConnected||seq!==this.sequence)return;
+          if(!this.isConnected||seq!==this.sequence||!this.watcher.visible())return;
           const page=await externalRequest(this.company,{...params,before:cursor});
           if(!this.isConnected||seq!==this.sequence)return;
           if(!page.enabled||page.configVersion!==data.configVersion||page.placement!==data.placement||page.lastSuccess!==data.lastSuccess||
@@ -270,14 +298,18 @@ class ExternalExperiment extends HTMLElement{
       }
       if(!this.isConnected||seq!==this.sequence)return;
       if(!notice&&!this.lastNotice&&!manual&&JSON.stringify(data)===JSON.stringify(this.data)){
-        if(data.enabled&&data.state!=='unsupported')this.timer=setTimeout(()=>this.refresh(),data.state==='loading'?3000:60000);
+        if(data.enabled&&data.state!=='unsupported')this.poll(data.state==='loading'?3000:60000);
         return;
       }
+      const previous=this.data;
       this.lastNotice=notice;this.data=data;this.syncSource();
-      if(!this.did&&!this.pages.length)document.dispatchEvent(new CustomEvent('experiment-summary-refresh',{detail:{company:this.company,id:this.dataset.experimentRow}}));
+      if(previous&&cause!=='event'&&(manual||cause!=='navigate')&&(previous.enabled||data.enabled)){
+        const keys=['enabled','configVersion','lastSuccess','dataThrough','days','periodGroups','arms','didWindow','state','error','paused','aggregation'];
+        if(keys.some(key=>JSON.stringify(previous[key])!==JSON.stringify(data[key])))this.notify('auto',data.configVersion);
+      }
       if(!data.enabled){this.replaceChildren();return;}
       this.draw(notice);
-      if(data.state!=='unsupported')this.timer=setTimeout(()=>this.refresh(),data.state==='loading'?3000:60000);
+      if(data.state!=='unsupported')this.poll(data.state==='loading'?3000:60000);
     }catch(e){
       if(!this.isConnected||seq!==this.sequence)return;
       if([401,403,404].includes(e.status)){
@@ -286,7 +318,7 @@ class ExternalExperiment extends HTMLElement{
       this.lastNotice='外部数据读取失败，稍后重试。';
       this.data={...this.data,enabled:true,state:'failed'};
       this.syncSource();this.draw(this.lastNotice);
-      this.timer=setTimeout(()=>this.refresh(),30000);
+      this.poll(30000);
     }
   }
   citationLines(method,period=null){return externalCitationLines(this,method,period);}
