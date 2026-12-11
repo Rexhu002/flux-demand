@@ -79,11 +79,11 @@ function experimentGlanceReading(r,evidence=[]){
   const formatValue=v=>Number(v).toLocaleString('zh-CN',{maximumSignificantDigits:9})+(r.unit?' '+r.unit:'');
   const delta=deskChange(r);
   return '<section class="glance-observation"><small class="glance-caption">'+esc([r.metric===companyProfile.metricLabel?'主指标':'辅助指标',r.group,r.placement,r.kind,r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date].filter(Boolean).join(' · '))+'</small>'+
-    '<div class="glance-reading"><span>'+esc(r.metric)+' · '+esc(r.comparison||'相对变化')+'</span><strong>'+esc(delta)+'</strong></div>'+
+    '<div class="glance-reading"><span>'+esc(r.metric)+' · '+esc(r.comparison||'相对变化')+'</span>'+homeDeltaValue('strong',delta)+'</div>'+
     '<dl class="glance-pair"><div><dt>'+homeBaseline(r)+'</dt><dd>'+esc(formatValue(r.control))+'</dd></div><div><dt>实验组</dt><dd>'+esc(formatValue(r.treatment))+'</dd></div></dl>'+
     (Number(r.control)===0&&r.method!=='did'?'<small>对照值为 0，无法计算相对变化</small>':'')+
     (r.basis?'<small>'+esc(r.basis)+(r.metrics&&!r.source?' · 两组展示实际值，规模取日均':'')+'</small>':'')+
-    evidenceMarkup(evidence,true)+(r.metrics?'<div class="glance-lifts">'+r.metrics.map(m=>'<span'+(m.label==='深转化'?' title="转化数按深转化统计"':'')+'>'+esc(homeMetricLabel(m.label))+' <b>'+homeAuxChange(m)+'</b></span>').join('')+'</div>':'')+
+    evidenceMarkup(evidence,true)+(r.metrics?'<div class="glance-lifts">'+r.metrics.map(m=>'<span'+(m.label==='深转化'?' title="转化数按深转化统计"':'')+'>'+esc(homeMetricLabel(m.label))+' '+homeDeltaValue('b',homeAuxChange(m))+'</span>').join('')+'</div>':'')+
     '</section>';
 }
 function adjustGroupButton(row){
@@ -120,6 +120,14 @@ function deskChange(r){
   if(r?.method==='did'&&r.change==null&&Number.isFinite(r.effect))return groupNumber(r.effect,r.unit==='%'?' 个百分点':r.unit,true,r.metric);
   return !r?'—':'change' in r?groupNumber(r.change,'%',true,r.metric):relativeChange(r)||'—';
 }
+// Use the displayed precision so a change rounded to zero stays neutral.
+function homeDeltaClass(text){
+  const value=Number.parseFloat(text.replaceAll(',',''));
+  return 'exp-delta-'+(value>0?'up':value<0?'down':'flat');
+}
+function homeDeltaValue(tag,text){
+  return '<'+tag+' class="home-experiment-change '+homeDeltaClass(text)+'">'+esc(text)+'</'+tag+'>';
+}
 function homeAuxChange(m){
   if(m?.lift==null&&Number.isFinite(m?.effect))return groupNumber(m.effect,m.unit==='%'?' 个百分点':m.unit,true,m.label);
   return groupNumber(m?.lift,'%',true,m?.label);
@@ -136,10 +144,10 @@ function deskEvidence(row,r,pendingSid){
   const group=entries.length&&evidenceForReading(entries,r)[0]?.group;
   const metrics=[...(r.metrics||[])];
   const qualify=[r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date,r.kind,r.basis].filter(Boolean).join(' · ');
-  return '<div class="desk-evidence-hero"><span>'+esc(r.metric+' · '+(r.comparison||'相对变化'))+'</span><strong>'+esc(deskChange(r))+'</strong><small>'+esc(r.group||'实验日报')+'</small></div>'+
+  return '<div class="desk-evidence-hero"><span>'+esc(r.metric+' · '+(r.comparison||'相对变化'))+'</span>'+homeDeltaValue('strong',deskChange(r))+'<small>'+esc(r.group||'实验日报')+'</small></div>'+
     '<dl class="desk-pair"><div><dt>'+homeBaseline(r)+'</dt><dd>'+esc(deskValues(r.control,r.unit,r.metric))+'</dd></div><div><dt>实验组</dt><dd>'+esc(deskValues(r.treatment,r.unit,r.metric))+'</dd></div></dl>'+
     evidenceMarkup(evidenceForReading(entries,r))+'<p class="desk-basis">'+esc(qualify)+'</p>'+
-    (metrics.length?'<dl class="desk-lifts">'+metrics.map(m=>'<div><dt>'+esc(homeMetricLabel(m.label))+'</dt><dd>'+homeAuxChange(m)+'</dd></div>').join('')+'</dl>':'')+
+    (metrics.length?'<dl class="desk-lifts">'+metrics.map(m=>'<div><dt>'+esc(homeMetricLabel(m.label))+'</dt>'+homeDeltaValue('dd',homeAuxChange(m))+'</div>').join('')+'</dl>':'')+
     (group?'<section class="desk-trend"><h3>逐日'+esc(r.metric)+'趋势</h3><p>对照组 <i></i> 实验组 <b></b></p>'+groupMetricTrend(row,group,companyProfile.primary_metric)+'</section>':'');
 }
 function renderDeskInspector(item){
@@ -197,9 +205,9 @@ function glanceComparison(demands){
   const hasDid=entries.some(e=>e.reading?.method==='did');
   const head=['实验名称 / 分组',(hasDid?'比较基准':'对照组')+metric,'实验组'+metric,(normalized?'等流量':'')+metric+'变化','点击数变化','转化数变化','CTR 变化','CVR 变化','CPA 变化'];
   const body=entries.map(({key,row,reading:r,group})=>{
-    const active=key===deskSelection;
-    return '<tr class="'+(active?'selected':'')+'" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(r)+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([group,r?.placement,r?.kind&&r.source?r.kind:''].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+esc(r?deskChange(r):'待出数')+'</span></th>'+
-      [deskValues(r?.control,r?.unit,r?.metric),deskValues(r?.treatment,r?.unit,r?.metric),r?deskChange(r):'待出数',...['点击','深转化','CTR','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta':'')+'">'+(i===2&&r?'<button type="button" class="delta-evidence" aria-controls="home-inspector" aria-label="'+esc(row.title+' · '+group+' · '+(r.comparison||'相对变化')+' '+v+'，查看计算依据')+'">'+esc(v)+'</button>'+(!uniform?'<small>'+esc(r.comparison||'相对变化')+'</small>':''):esc(v))+'</td>').join('')+'</tr>';
+    const active=key===deskSelection,delta=r?deskChange(r):'待出数';
+    return '<tr class="'+(active?'selected':'')+'" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(r)+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([group,r?.placement,r?.kind&&r.source?r.kind:''].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+homeDeltaValue('span',delta)+'</span></th>'+
+      [deskValues(r?.control,r?.unit,r?.metric),deskValues(r?.treatment,r?.unit,r?.metric),delta,...['点击','深转化','CTR','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta '+homeDeltaClass(v):i>2?homeDeltaClass(v):'')+'">'+(i===2&&r?'<button type="button" class="delta-evidence" aria-controls="home-inspector" aria-label="'+esc(row.title+' · '+group+' · '+(r.comparison||'相对变化')+' '+v+'，查看计算依据')+'">'+esc(v)+'</button>'+(!uniform?'<small>'+esc(r.comparison||'相对变化')+'</small>':''):esc(v))+'</td>').join('')+'</tr>';
   }).join('');
   const choice=(v,label,active)=>'<option value="'+esc(v)+'" '+(v===active?'selected':'')+'>'+esc(label)+'</option>';
   return '<div class="desk-controls"><label class="desk-search">'+icon('search')+'<input type="search" id="desk-search" placeholder="搜索实验名称或 SID" aria-label="搜索实验名称或 SID" value="'+esc(deskQuery)+'"></label>'+

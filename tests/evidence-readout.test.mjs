@@ -107,6 +107,16 @@ test('home comparison distinguishes normalized spend from raw daily spend in the
   assert.match(single,/等流量消耗变化/);
   assert.match(single,/对照组消耗/);
   assert.match(single,/class="delta-evidence"[^>]*>\+6%/);
+  assert.match(single,/desk-delta exp-delta-up/);
+  const metrics=[{label:'点击',lift:-4},{label:'深转化',lift:0},{label:'CPA',lift:-1}];
+  const colored=ctx.glanceComparison([{...entry,readings:[{...reading,metrics}]}]);
+  assert.match(colored,/<td class="exp-delta-down">-4%/);
+  assert.match(colored,/<td class="exp-delta-down">-1%/);
+  assert.match(colored,/<td class="exp-delta-flat">0%/);
+  assert.match(colored,/<td class="exp-delta-flat">—/);
+  const card=ctx.experimentGlanceReading({...reading,metrics});
+  assert.match(card,/<strong class="home-experiment-change exp-delta-up">\+6%/);
+  assert.match(card,/<b class="home-experiment-change exp-delta-down">-4%/);
   const mixed=ctx.glanceComparison([{...entry,readings:[reading,{...reading,comparison:'原值变化',sid:'R3',group:'整段汇总'}]}]);
   assert.match(mixed,/<small>等流量变化<\/small>/);
   assert.match(mixed,/<small>原值变化<\/small>/);
