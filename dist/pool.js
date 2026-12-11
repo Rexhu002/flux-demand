@@ -291,7 +291,7 @@ function homeDidReading(candidate,group,placement,w,source){
   const values=candidate.net;
   const metric=experimentMetricSpec(),main=values[metric.key];
   return {method:'did',source,metric:metric.label,unit:homeMetricUnit(metric.key),group,placement,start:w.start,date:w.end,
-    kind:(source==='external'?'外部取数':'工作区')+' · DID 实验',comparison:'DID 净变化',basis:'基准为按对照组趋势推算的实验组指标',
+    kind:(source==='external'?'外部取数':'工作区')+' · DID 实验',comparison:Number.isFinite(candidate.lift)?'DID 相对净变化':'DID 净变化',basis:'基准为按对照组趋势推算的实验组指标',
     control:main.reference,treatment:main.reference+main.effect,change:candidate.lift,effect:main.effect,
     metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:candidate.changes[k],effect:values[k]?.effect,unit:homeMetricUnit(k)}))};
 }

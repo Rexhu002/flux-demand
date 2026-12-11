@@ -261,15 +261,21 @@ function didComparison(w,label,key,read){
   });
   return {label,key,values,focus:values.find(v=>v.samples)};
 }
-function didEffectTable(labels,metrics,effectAt){
-  const headers=labels.map(label=>'<th scope="col">'+esc(label)+'</th>').join('');
-  const body=metrics.map((metric,i)=>'<tr><th scope="row">'+esc(metric.label)+'</th>'+labels.map((_,j)=>{
-    const delta=effectAt(i,j);
-    const amount=delta===null?'—':didFormat(delta,metric.unit,true,metric.label);
-    return '<td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(amount)+'</td>';
-  }).join('')+'</tr>').join('');
-  return '<div class="strategy-matrix"><table><thead><tr><th scope="col">指标</th>'+headers+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+// Both DID sources and the segment overview use the same public-facing columns.
+function didStrategyTable(pairs,metrics){
+  const columns=pairs.map(({label,values})=>{
+    const a={},b={},effects={};
+    for(const [,key] of metrics){
+      const v=values[key];
+      a[key]=v?.reference;
+      b[key]=v?.actual??(v?v.reference+v.effect:null);
+      effects[key]=v?.effect;
+    }
+    return {name:label,control:'推算值',a,b,effects};
+  });
+  return strategyMetricTable(columns,false,false,metrics,'did');
 }
+const didTableNote='推算值为按对照组同期变化推算的实验组生效后日均值。净变化为实验值减推算值。相对净变化为净变化除以推算值，推算值小于或等于 0 时显示 —。';
 function didMatrix(comparisons,w){
   const highlights=comparisons.map(pair=>{
     const {metric,result}=pair.focus;
@@ -277,7 +283,13 @@ function didMatrix(comparisons,w){
   });
   return reportCoreSection('各策略 DID 净变化','<p class="strategy-description">'+esc(experimentMetricLabel(w.metric)+'净变化：'+highlights.join('，'))+'</p>'+
     '<p class="exp-note">基线期 '+esc(w.start)+' 至 '+esc(didBaselineEnd(w))+' · 生效后 '+esc(didPostPeriod(w))+'。逐日配对后比较两组的前后变化，缺少可比数据时显示 —。</p>'+
-    didEffectTable(comparisons.map(p=>p.label),comparisons[0].values.map(v=>v.metric),(i,j)=>comparisons[j].values[i].result.effect));
+    '<p class="exp-note">'+didTableNote+'</p>'+didStrategyTable(comparisons.map(pair=>{
+      const values={};
+      for(const {metric,result} of pair.values){
+        if(Number.isFinite(result.effect))values[metric.key]={reference:result.pre.treatment+result.post.control-result.pre.control,actual:result.post.treatment,effect:result.effect};
+      }
+      return {label:pair.label,values};
+    }),comparisons[0].values.map(({metric:m})=>[m.label,m.key,['%','％'].includes(m.unit)?'%':m.unit?' '+m.unit:''])));
 }
 function didComparisonDetail(w,pair){
   const {metric,result,samples}=pair.focus;

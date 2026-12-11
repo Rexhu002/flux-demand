@@ -460,20 +460,26 @@ function coreMetricTable(stage,group,includeEvidence=true){
     evidence:includeEvidence?evidenceMarkup(group?[observationEvidence(stage,group)]:experimentEvidence(stage).filter(e=>!e.group)):'',
     headers:['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows});
 }
-function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,changeLabel='原值变化'){
+function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,method='ordinary'){
   const first=pairs[0];
   const head=tag=>'<th scope="col">'+esc(tag)+'</th>';
-  const changes=(pair,key)=>{
+  const did=method==='did';
+  const changes=(pair,key,unit)=>{
+    if(did){
+      const effect=pair.effects[key],reference=pair.a[key];
+      const netUnit=unit.trim()==='%'?' 个百分点':unit;
+      return experimentChangeCell(effect,netUnit,'—',key)+experimentChangeCell(reference>0&&Number.isFinite(effect)?100*effect/reference:null,'%', '—',key);
+    }
     const raw=relativeLift(pair.a[key],pair.b[key]);
     const volume=['cost','imp','click','deep'].includes(key);
     const adjusted=volume&&Number.isFinite(pair.scale)&&pair.b[key]!=null?relativeLift(pair.a[key],pair.b[key]*pair.scale):null;
     return experimentChangeCell(raw,'%', '—',key)+(normalized?experimentChangeCell(adjusted):'');
   };
   const shareHead=common?'<th rowspan="2" scope="col">'+esc(first.control)+'</th>':'';
-  const headers='<tr><th rowspan="2" scope="col">核心指标</th>'+shareHead+pairs.map(p=>'<th scope="colgroup" colspan="'+(2+Number(!common)+Number(normalized))+'">'+esc(p.name)+'</th>').join('')+'</tr><tr>'+
-    pairs.map(p=>(common?'':head(p.control))+head('实验值')+head(changeLabel)+(normalized?head('等流量变化'):'')).join('')+'</tr>';
-  const body=metrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?'<td>'+groupNumber(first.a[key],unit,false,key)+'</td>':'')+
-    pairs.map(p=>(common?'':'<td>'+groupNumber(p.a[key],unit,false,key)+'</td>')+'<td>'+groupNumber(p.b[key],unit,false,key)+'</td>'+changes(p,key)).join('')+'</tr>').join('');
+  const headers='<tr><th rowspan="2" scope="col">核心指标</th>'+shareHead+pairs.map(p=>'<th scope="colgroup" colspan="'+(2+Number(!common)+Number(normalized)+Number(did))+'">'+esc(p.name)+'</th>').join('')+'</tr><tr>'+
+    pairs.map(p=>(common?'':head(p.control))+head('实验值')+(did?head('净变化')+head('相对净变化'):head('原值变化'))+(normalized?head('等流量变化'):'')).join('')+'</tr>';
+  const body=metrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?'<td>'+esc(groupNumber(first.a[key],unit,false,key))+'</td>':'')+
+    pairs.map(p=>(common?'':'<td>'+esc(groupNumber(p.a[key],unit,false,key))+'</td>')+'<td>'+esc(groupNumber(p.b[key],unit,false,key))+'</td>'+changes(p,key,unit)).join('')+'</tr>').join('');
   return '<div class="monitor-scroll strategy-matrix" tabindex="0" aria-label="策略对照指标"><table><thead>'+headers+'</thead><tbody>'+body+'</tbody></table></div>';
 }
 // A baseline column is shared only when it represents the same observations.

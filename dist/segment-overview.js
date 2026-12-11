@@ -113,30 +113,22 @@ function overviewPanel(run,segment,method,subset=null){
   const metrics=groupMetrics.map(([label,key,unit])=>[label,key,unit||({cost:' 元',cpa:' 元'})[key]||'']);
   const comparisons=pairs.map(p=>{
     const a={},b={};
-    for(const [,key] of metrics){
-      if(did){
-        const v=p.values[key];
-        a[key]=v?.reference??null;b[key]=v?v.reference+v.effect:null;
-      }else{
-        a[key]=overviewValue(p.a,key);b[key]=overviewValue(p.b,key);
-      }
+    if(!did)for(const [,key] of metrics){
+      a[key]=overviewValue(p.a,key);b[key]=overviewValue(p.b,key);
     }
     const control=overviewArm(run,p.control),name=overviewArm(run,p.treatment);
     const range=p.first+' 至 '+p.last+' · '+(did?'干预前 '+p.pre+' 天 / 后 '+p.post+' 天':p.n+' 个完整日');
     const label=name+' 对比 '+control;
-    return {name:did?label:name,control:did?'推算值':control,label,scope:p.control,range,a,b};
+    return {name,control,label,scope:p.control,range,a,b,values:p.values};
   });
   const ranges=[...new Set(comparisons.map(p=>p.range))];
   const period=ranges.length===1?ranges[0]:comparisons.map(p=>p.label+'：'+p.range).join('；');
-  const note=did?'按日合计所选版位后计算干预前后的净变化。':
+  const note=did?'按日合计所选版位后计算干预前后的净变化。'+didTableNote:
     (run.aggregation==='source_group_mean'?'规模指标累计源端各组均值。':'规模指标按本段累计。')+'CTR、CVR、CPA 按累计分子和分母计算。';
   const shared=!did&&comparisons.every(p=>p.scope===comparisons[0].scope&&p.range===comparisons[0].range&&
     metrics.every(([,k])=>p.a[k]===comparisons[0].a[k]));
-  const comparisonTable=strategyMetricTable(comparisons,shared,false,metrics,did?'相对净变化':'原值变化');
-  const content=did?didEffectTable(comparisons.map(p=>p.label),
-    metrics.map(([label,key,unit])=>({label,unit:unit.trim()||'次',key})),
-    (i,j)=>pairs[j].values[metrics[i][1]]?.effect??null)+
-    '<details><summary>推算值、实验值与相对净变化</summary>'+comparisonTable+'</details>':comparisonTable;
+  const content=did?didStrategyTable(comparisons,metrics.map(([label,key,unit])=>[label,key,unit||' 次'])):
+    strategyMetricTable(comparisons,shared,false,metrics);
   return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(period)+'。'+note+'</p>'+content+'</section>';
 }
 if(typeof customElements!=='undefined')customElements.define('segment-overview',class extends HTMLElement{

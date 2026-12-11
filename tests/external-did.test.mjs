@@ -22,6 +22,7 @@ test('external DID isolates split and merged comparisons and excludes interventi
       {date:date(24),status:'ready',groups:groups(12,22)},{date:date(25),status:'ready',groups:{a:{...value(0),impressions:0},b:value(20)}},
       {date:date(26),status:'ready',control:value(5),treatment:value(7)}]};
   el.draw();
+  assert.match(el.innerHTML,/17.00%<\/td><td>22.00%<\/td><td class="exp-delta-up">\+5.00 个百分点<\/td><td class="exp-delta-up">\+29.41%/);
   assert.match(el.innerHTML,/各策略 DID 净变化/);assert.match(el.innerHTML,/逐日趋势/);
   assert.match(el.innerHTML,/DID 估计值　\+5\.00 个百分点/);
   assert.match(el.innerHTML,/干预前纳入 2026-11-21；干预后纳入 2026-11-24。/);

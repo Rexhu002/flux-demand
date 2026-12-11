@@ -180,7 +180,10 @@ test('segment overview follows the detail metric rows and keeps strategies in co
       assert.match(matrix,/100 元<\/td><td>110 元<\/td><td class="exp-delta-up">\+10%/);
     }else{
       assert.match(matrix,/\+0.25 个百分点/);assert.match(matrix,/<td class="exp-delta-down">-10 元/);
-      assert.match(html,/推算值、实验值与相对净变化/);
+      assert.match(matrix,/<th scope="col">推算值<\/th><th scope="col">实验值<\/th><th scope="col">净变化<\/th><th scope="col">相对净变化<\/th>/);
+      assert.match(matrix,/100 元<\/td><td>110 元<\/td><td class="exp-delta-up">\+10 元<\/td><td class="exp-delta-up">\+10%/);
+      assert.match(matrix,/\+0.25 个百分点<\/td><td class="exp-delta-flat">—/);
+      assert.doesNotMatch(html,/<details>/);
     }
   }
 });
