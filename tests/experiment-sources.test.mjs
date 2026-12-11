@@ -822,12 +822,19 @@ test('confirmed first-segment baseline backfills only DID; first ordinary day co
   };
   await h.tick(collect);
   assert.equal((await h.json(detail+'&view=did')).days[0].date,first);
+  assert.equal((await h.json(detail+'&view=overview')).overview.didEmpty.reason,'BASELINE_OUTSIDE_WINDOW');
   await h.save({...row,didWindows:[{...w,baselineScope:'same-sids'}]});await h.tick(collect);
   const did=await h.json(detail+'&view=did');
   assert.deepEqual([did.days[0].date,did.didWindow.end],[w.start,end]);
   assert.deepEqual((await h.json(detail)).days.map(d=>d.date),[first,end]);
   const summary=await h.json('/api/experiment-data?view=summaries&ids=1&compact=1');
   assert.equal(summary.runs[0].did.comparisons[0].values.cost.effect,-60);
+  const o=(await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0].overview;
+  const pair=o.didPairs[0];
+  assert.deepEqual([pair.first,pair.last,pair.pre,pair.post],[w.start,end,7,2]);
+  assert.deepEqual(pair.values.cost,summary.runs[0].did.comparisons[0].values.cost);
+  assert.deepEqual((await h.json(detail+'&view=overview')).overview,o);
+  assert.deepEqual([o.pairs[0].first,o.pairs[0].n],[first,2]);
   await h.save({...row,didWindows:[{...w,baselineScope:'same-sids',baselineEnd:'2020-12-05'}]});
   const trimmed=await h.json('/api/experiment-data?view=summaries&ids=1&compact=1');
   assert.equal(trimmed.runs[0].did.comparisons[0].values.cost.effect,40);
@@ -860,7 +867,7 @@ test('segment overview and directory share full-window totals across all ready p
   assert.deepEqual((await h.json(detail+'&view=overview')).overview.pairs,overview.pairs);
 });
 
-test('overview spans more than one report page and clips DID baselines to the selected SID segment',async t=>{
+test('overview spans more than one report page and uses the confirmed baseline while excluding the SID switch day',async t=>{
   const h=fixture(t),end='2025-05-20',switchDay='2025-02-01';
   const window={experimentId:'',metric:'消耗',unit:'元',start:'2025-01-20',intervention:'2025-02-05',end,baselineScope:'same-sids'};
   const row={...demand,placements:['feed','search'],sidStart:switchDay,expStart:'2025-02-07',expEnd:end,didWindows:[window]};
@@ -880,8 +887,36 @@ test('overview spans more than one report page and clips DID baselines to the se
   assert.equal(o.pairs[0].first,row.expStart);assert.equal(o.pairs[0].last,end);assert.ok(o.pairs[0].n>90);
   assert.equal(o.pairs[0].a.clicks/o.pairs[0].a.impressions,0.059);
   const did=o.didPairs[0];
-  assert.equal(did.first,'2025-02-02');assert.equal(did.pre,3);assert.equal(did.last,end);
+  assert.equal(did.first,window.start);assert.equal(did.pre,15);assert.equal(did.last,end);
   assert.deepEqual(did.values.cost,{reference:42,effect:14});assert.equal(did.values.cpa,undefined);
   assert.deepEqual((await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0].overview,o);
   assert.equal((await h.api(detail+'&view=overview',null,{issuer:'sites',subject:'unknown'})).status,403);
+});
+
+
+test('DID overview explains missing phases and incomplete placement coverage without dropping usable single-placement results',async t=>{
+  const h=fixture(t),start='2020-12-01',cut='2020-12-08',first='2020-12-09',end='2020-12-10';
+  const w={experimentId:'',metric:'消耗',unit:'元',start,intervention:cut,end,baselineScope:'same-sids'};
+  await h.save({...demand,placements:['feed','search'],sidStart:cut,expStart:first,expEnd:end,didWindows:[w]});
+  await h.enable();
+  const get=async(places)=> (await h.json(detail+'&view=overview'+(places?'&places='+encodeURIComponent(JSON.stringify(places)):''))).overview;
+  const metric=spend=>({spend,impressions:10,clicks:1,deep:0});
+  for(const [missing,partial] of [['pre',true],['post',false],['both',false]]){
+    await h.db.batch([h.db.prepare('UPDATE experiment_runs SET cursor=NULL,due=0')]);
+    await h.tick(async(url,init)=>{
+      const q=JSON.parse(init.body),r=mockExperimentResult(q,end);
+      r.days=r.days.map(({date})=>{
+        const phase=date<cut?'pre':'post',absent=missing==='both'||missing===phase;
+        const placements=Object.fromEntries(q.placements.map(place=>[place,absent&&(!partial||place==='search')?
+          {status:'no_data'}:{status:'ready',control:metric(10),treatment:metric(phase==='pre'?20:30)}]));
+        return {date,status:Object.values(placements).some(b=>b.status==='no_data')?'no_data':'ready',placements};
+      });
+      return Response.json(r);
+    });
+    const o=await get(),summary=(await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0].overview;
+    assert.deepEqual(o.didPairs,[]);
+    assert.deepEqual(o.didEmpty,{reason:{pre:'NO_BASELINE',post:'NO_POST',both:'NO_PAIRED_DAYS'}[missing],partialPlacements:partial});
+    assert.deepEqual(summary,o);
+    if(partial)assert.deepEqual((await get(['feed'])).didPairs[0].values.cost,{reference:20,effect:10});
+  }
 });

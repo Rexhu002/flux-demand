@@ -212,7 +212,7 @@ function externalDidCandidates(run){
 function compactExternalResult(run,method){
   if(run.overview){
     const did=method==='did',candidates=did?externalDidCandidates(run):externalOrdinaryCandidates(run);
-    return compactExperimentResult(candidates,method,(run.aggregation==='workspace'?'工作区':'外部取数')+' · 全部版位 · 当前分段');
+    return compactExperimentResult(candidates,method,(run.aggregation==='workspace'?'工作区':'外部取数')+' · 全部版位 · 当前分段',did&&run.overview.didEmpty?didOverviewEmptyText(run.overview.didEmpty):'');
   }
   if(run.did||method==='did'){
     if(!run.did)return '';

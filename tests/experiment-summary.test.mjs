@@ -187,3 +187,21 @@ test('segment overview follows the detail metric rows and keeps strategies in co
     }
   }
 });
+
+
+test('DID overview keeps confirmed pre-switch samples separate from ordinary totals and explains a missing placement',()=>{
+  const c=vm.createContext({esc,document:{addEventListener(){}},revDay:(date,n)=>new Date(Date.parse(date)+n*864e5).toISOString().slice(0,10),
+    knownArms:s=>s.experimentArms,experimentCalendar:()=>({first:'2026-12-09',last:'2026-12-10',excluded:new Map([['2026-12-08','SID 切换日']])})});
+  for(const name of ['group-report','did','segment-overview'])vm.runInContext(read(name),c);
+  const arms=[{role:'control',sid:'c'},{role:'treatment',sid:'t'}],places=['feed','search'];
+  const stage={number:1,sidStart:'2026-12-08',expStart:'2026-12-09',experimentArms:arms};
+  const w={start:'2026-12-01',intervention:stage.sidStart,end:'2026-12-10',baselineScope:'same-sids'};
+  const records=Array.from({length:10},(_,i)=>places.map(place=>({date:'2026-12-'+String(i+1).padStart(2,'0'),place,
+    control:'c',treatment:'t',split:true,a:{spend:100},b:{spend:i<7?105:i===7?10000:110}}))).flat();
+  const overview=rows=>c.browserSegmentOverview(stage,arms,places,rows,w,'workspace');
+  const {pairs,didPairs}=overview(records).overview;
+  assert.deepEqual([pairs[0].n,didPairs[0].pre,didPairs[0].post,didPairs[0].values.cost.effect],[2,7,2,10]);
+  const partial=overview(records.filter(r=>r.place==='feed'||r.date>w.intervention));
+  assert.equal(partial.overview.didEmpty.reason,'NO_BASELINE');
+  assert.match(c.overviewPanel(partial,1,'did'),/基线期没有两组共同出数的完整日。部分版位已有数据/);
+});

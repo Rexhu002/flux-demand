@@ -1,7 +1,7 @@
 {
   "dataMigration": "无需数据迁移。",
-  "dataModel": "DID 概览与分组明细共用策略对照表，首页区分净变化原值和相对净变化。",
-  "contracts": "沿用现有实验概览与外部数据源接口。",
+  "dataModel": "使用已有 DID 回填日期和已存的分天结果，无需重取数据。",
+  "contracts": "概览与 DID 报告共用基线起点，空结果增加可选的 overview.didEmpty 原因与版位覆盖提示。",
   "environment": "沿用当前公司数据源、查询代理和导入配置。",
   "breakingChanges": []
 }

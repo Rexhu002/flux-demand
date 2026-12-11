@@ -419,6 +419,11 @@ async function experimentRunList(db,env,company,params,sourceId){
   return expReply({...base,total:results[0].total,runs});
 }
 
+// didFirst already incorporates segment eligibility and explicit same-SID baseline backfill.
+function didReadStart(config,window){
+  return [window.start,config.didFirst||config.first].sort().at(-1);
+}
+
 // Sum base metrics over all configured placements before comparing groups. An incomplete
 // date or a date mixing incompatible split/merged arms cannot contribute a partial total.
 async function segmentOverviews(db,specs){
@@ -442,20 +447,22 @@ async function segmentOverviews(db,specs){
     SELECT version,s,day,
       CASE WHEN body->'$.groups' IS NULL AND json_array_length(s,'$.arms')=2 THEN
         CASE g.key WHEN 'control' THEN s->>'$.controlId' ELSE s->>'$.treatmentId' END ELSE g.key END arm,
-      ${raw} FROM blocks JOIN json_each(coalesce(body->'$.groups',json_object('control',body->'$.control','treatment',body->'$.treatment'))) g
-    GROUP BY version,day,arm HAVING count(*)=json_array_length(s,'$.places')
+      count(*) placeCount,${raw} FROM blocks JOIN json_each(coalesce(body->'$.groups',json_object('control',body->'$.control','treatment',body->'$.treatment'))) g
+    GROUP BY version,day,arm
   ), phases AS (
-    SELECT *, 'ab' phase FROM daily WHERE day>=s->>'$.first'
-    UNION ALL SELECT *, CASE WHEN day<s->>'$.cut' THEN 'pre' ELSE 'post' END FROM daily
+    SELECT *, 'ab' phase FROM daily WHERE day>=s->>'$.first' AND placeCount=json_array_length(s,'$.places')
+    UNION ALL SELECT *, CASE WHEN placeCount=json_array_length(s,'$.places') THEN '' ELSE 'partial-' END
+      || CASE WHEN day<s->>'$.cut' THEN 'pre' ELSE 'post' END FROM daily
     WHERE day BETWEEN s->>'$.didStart' AND s->>'$.didEnd' AND (day<=s->>'$.preEnd' OR day>s->>'$.cut')
-      AND day<>s->>'$.launch'
+      AND day NOT IN (s->>'$.launch',s->>'$.sidStart',s->>'$.cut')
   ) SELECT a.version,a.phase,a.arm control,b.arm treatment,count(*) n,min(a.day) first,max(a.day) last,${sums.join(',')}
     FROM phases a JOIN phases b USING(version,day,phase)
     WHERE (a.arm='control' OR a.arm IN (SELECT value FROM json_each(a.s,'$.controls')))
       AND (b.arm='treatment' OR b.arm IN (SELECT value FROM json_each(a.s,'$.treatments')))
     GROUP BY a.version,a.phase,a.arm,b.arm ORDER BY a.version,a.arm,b.arm,a.phase`).bind(JSON.stringify(specs)).all();
-  const pre=new Map();
+  const pre=new Map(),coverage=new Map(specs.map(s=>[s.version,new Set()]));
   for(const r of results){
+    coverage.get(r.version).add(r.phase);
     const result=overviews.get(r.version),key=JSON.stringify([r.version,r.control,r.treatment]);
     const values=side=>Object.fromEntries(expMetrics.map(k=>[k,r[side+'_'+k]]));
     const pair={control:r.control,treatment:r.treatment,split:r.control!=='control',n:r.n,first:r.first,last:r.last};
@@ -474,15 +481,24 @@ async function segmentOverviews(db,specs){
     overviews.get(post.version).didPairs.push({control:post.control,treatment:post.treatment,split:post.control!=='control',
       first:before.first,last:post.last,pre:before.n,post:post.n,values,placement:'全部版位'});
   }
+  for(const s of specs){
+    const overview=overviews.get(s.version);
+    if(overview.didPairs.length)continue;
+    const phases=coverage.get(s.version),pre=phases.has('pre'),post=phases.has('post');
+    const reason=!s.windowConfigured?'NO_WINDOW':!s.cut?'PLACEMENT_SCOPE':
+      s.didStart>s.preEnd?'BASELINE_OUTSIDE_WINDOW':pre&&post?'UNMATCHED_GROUPS':
+      pre?'NO_POST':post?'NO_BASELINE':'NO_PAIRED_DAYS';
+    overview.didEmpty={reason,partialPlacements:(!pre&&phases.has('partial-pre'))||(!post&&phases.has('partial-post'))};
+  }
   return overviews;
 }
 function overviewSpec(company,version,config,arms,did,last,places=config.placements||[config.placement]){
   const controls=arms.filter(a=>a.role==='control').map(a=>a.id),treatments=arms.filter(a=>a.role==='treatment').map(a=>a.id);
   const allowed=did&&(!did.placements?.length||places.every(p=>did.placements.includes(p)));
-  const didStart=allowed?[did.start,config.sidStart&&expShift(config.sidStart,1),config.didFirst||config.first].filter(Boolean).sort().at(-1):null;
+  const didStart=allowed?didReadStart(config,did):null;
   return {company,version,places,arms:arms.map(a=>a.id),controls,treatments,controlId:controls[0],treatmentId:treatments[0],
     from:expMin(config.first,didStart),first:config.first,last,cut:allowed?did.intervention:null,preEnd:allowed?did.baselineEnd||expShift(did.intervention,-1):null,
-    didStart,didEnd:allowed?expMin(last,did.end):null,launch:config.launch||''};
+    didStart,sidStart:config.sidStart||'',windowConfigured:!!did,didEnd:allowed?expMin(last,did.end):null,launch:config.launch||''};
 }
 
 // Read only the latest paired, ordinary-analysis day for each placement of the current segment.
@@ -531,7 +547,7 @@ async function experimentSummaries(db,company,ids,source,scope,compact,overview)
       if(w){
         const run=runs.get(r.demand);
         run.did??={start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end,metric:w.metric,unit:w.unit,comparisons:[]};
-        if(compact)windows.push({version:r.version,place:r.place,first:[w.start,config.didFirst||config.first].sort().at(-1),
+        if(compact)windows.push({version:r.version,place:r.place,first:didReadStart(config,w),
           last:expMin(w.end,r.last),cut:w.intervention,baselineEnd:w.baselineEnd||expShift(w.intervention,-1),sidStart:config.sidStart||'',launch:config.launch||'',multi:!!config.placements,
           controls:run.arms.filter(a=>a.role==='control').map(a=>a.id)});
       }
@@ -710,7 +726,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   const placements=spec.placements||[spec.placement],requested=url.searchParams.get('placement');
   const placement=placements.includes(requested)?requested:spec.placement;
   const window=didView&&did&&(!did.placements?.length||did.placements.includes(placement))?{start:did.start,...(did.baselineEnd?{baselineEnd:did.baselineEnd}:{}),intervention:did.intervention,end:did.end}:null;
-  const first=window?[window.start,spec.didFirst||spec.first].sort().at(-1):spec.first;
+  const first=window?didReadStart(spec,window):spec.first;
   const until=window?expMin(last,window.end):last;
   if(request.method==='POST'){
     const body=await request.json().catch(()=>null);

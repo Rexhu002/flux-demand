@@ -19,8 +19,11 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
   const cutoff=(stage.archived||stage.state==='已结束')&&(stage.externalEnd||stage.demandEnd||stage.collected||stage.expEnd||String(stage.updated||'').slice(0,10));
   const last=[cal.last,stage.expEnd,cutoff].filter(Boolean).sort()[0];
   const overview={places:places.length,first,last,pairs:[],didPairs:[]},strategies=new Map();
+  const didFirst=w?didCalendar(stage,w).first:cal.first;
+  const allowed=w&&(!w.placements?.length||places.every(p=>w.placements.includes(p)));
+  const coverage=new Set();
   for(const r of records){
-    if(r.date<cal.first||r.date>last||cal.excluded.has(r.date)||!places.includes(r.place))continue;
+    if(r.date<didFirst||r.date>last||cal.excluded.has(r.date)||!places.includes(r.place))continue;
     const key=JSON.stringify([r.control,r.treatment,r.split,!!r.custom]);
     if(!strategies.has(key))strategies.set(key,new Map());
     const days=strategies.get(key);
@@ -31,14 +34,18 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
   for(const [key,days] of strategies){
     const [control,treatment,split]=JSON.parse(key),ab=[],pre=[],post=[];
     for(const [date,blocks] of [...days].sort(([a],[b])=>a.localeCompare(b))){
-      if(!places.every(p=>blocks.get(p)))continue;
+      const phase=allowed&&date>=w.start&&date<=w.end?(date<=didBaselineEnd(w)?'pre':date>w.intervention?'post':''):'';
+      if(!places.every(p=>blocks.get(p))){
+        if(phase)coverage.add('partial-'+phase);
+        continue;
+      }
+      if(phase)coverage.add(phase);
       const a={},b={};
       for(const pair of blocks.values()){addOverviewValues(a,pair.a);addOverviewValues(b,pair.b);}
       const day={date,a,b};
       if(date>=first)ab.push(day);
-      if(!w||w.placements?.length&&!places.every(p=>w.placements.includes(p))||date<w.start||date>w.end)continue;
-      if(date<=didBaselineEnd(w))pre.push(day);
-      if(date>w.intervention)post.push(day);
+      if(phase==='pre')pre.push(day);
+      if(phase==='post')post.push(day);
     }
     if(ab.length){
       const a={},b={};
@@ -57,6 +64,12 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
       }
       overview.didPairs.push({control,treatment,split,placement:'全部版位',first:pre[0].date,last:post.at(-1).date,pre:pre.length,post:post.length,values});
     }
+  }
+  if(!overview.didPairs.length){
+    const pre=coverage.has('pre'),post=coverage.has('post');
+    const reason=!w?'NO_WINDOW':!allowed?'PLACEMENT_SCOPE':didFirst>didBaselineEnd(w)?'BASELINE_OUTSIDE_WINDOW':
+      pre&&post?'UNMATCHED_GROUPS':pre?'NO_POST':post?'NO_BASELINE':'NO_PAIRED_DAYS';
+    overview.didEmpty={reason,partialPlacements:(!pre&&coverage.has('partial-pre'))||(!post&&coverage.has('partial-post'))};
   }
   return {segment:stage.number||runNumber(stage),arms,did:w,aggregation,overview};
 }
@@ -82,12 +95,13 @@ function workspaceSegmentOverview(row){
   const arms=configured.map(a=>({id:a.sid,role:a.role,name:a.name})),records=[];
   const places=trackPlacements(stage);
   const scope=places.length?places:[...new Set(groups.map(g=>g.placement||''))];
-  const cal=experimentCalendar(stage);
+  const cal=experimentCalendar(stage),w=summaryDidWindow(stage);
+  const first=w?didCalendar(stage,w).first:cal.first;
   for(const g of groups){
     const control=g.controlSid||'control',treatment=g.sid||g.name||'treatment';
     if(!arms.some(a=>a.id===control))arms.push({id:control,role:'control',name:'对照组'});
     if(!arms.some(a=>a.id===treatment))arms.push({id:treatment,role:'treatment',name:g.name||'实验组'});
-    const calendar={...cal,delayed:delayedPartitionDates(stage,[g.controlSid,g.sid])};
+    const calendar={...cal,first,delayed:delayedPartitionDates(stage,[g.controlSid,g.sid])};
     for(const d of g.days||[]){
       if(exclusionReason(calendar,d))continue;
       const side=i=>({impressions:d.values[i],clicks:d.values[2+i],spend:d.values[4+i],deep:d.values[6+i],
@@ -95,7 +109,7 @@ function workspaceSegmentOverview(row){
       records.push({date:d.date,place:g.placement||'',control,treatment,custom:g.custom,split:true,a:side(0),b:side(1)});
     }
   }
-  const run=browserSegmentOverview(stage,arms,scope,records,summaryDidWindow(stage),'workspace');
+  const run=browserSegmentOverview(stage,arms,scope,records,w,'workspace');
   if(!groups.length){
     const days=completeSpendDays(stage).filter(d=>d.date<=run.overview.last&&Number.isFinite(d.control)&&Number.isFinite(d.treatment)).sort((a,b)=>a.date.localeCompare(b.date));
     if(days.length){
@@ -106,10 +120,18 @@ function workspaceSegmentOverview(row){
   workspaceOverviewCache.set(row,{today,run});return run;
 }
 function overviewArm(run,key){return run.arms.find(a=>a.id===key)?.name||(key==='control'?'对照组合并':'实验组合并');}
+function didOverviewEmptyText(empty){
+  if(!empty)return '等待基线期和干预期的完整日数据。';
+  const text={NO_WINDOW:'本段尚未配置有效的 DID 分析窗口。',PLACEMENT_SCOPE:'所选版位超出了 DID 窗口，请选择窗口内的版位。',
+    BASELINE_OUTSIDE_WINDOW:'基线期早于本段允许取数的起点，没有可纳入的基线日。',
+    NO_BASELINE:'基线期没有两组共同出数的完整日。',NO_POST:'干预期没有两组共同出数的完整日。',
+    NO_PAIRED_DAYS:'基线期和干预期均无两组共同出数的完整日。',UNMATCHED_GROUPS:'两期均有数据，但没有同一对实验组和对照组可供比较。'};
+  return (text[empty.reason]||'等待完整日数据。')+(empty.partialPlacements?'部分版位已有数据，所选版位尚无共同出数的可比完整日。可筛选单个版位查看。':'');
+}
 function overviewPanel(run,segment,method,subset=null){
   const o=run?.overview,did=method==='did',pairs=(did?o?.didPairs:o?.pairs)||[];
   const head='<header><h4>实验数据概览</h4><span>第 '+esc(segment)+' 段 · '+esc(subset?subset.join('、'):'全部版位')+(o?.places&&!subset?'（'+o.places+'）':'')+'</span></header>';
-  if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+(did?'等待本段内干预前、后所选版位共同出数。':'等待本段所选版位共同出数的完整日。')+'</p></section>';
+  if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+(did?didOverviewEmptyText(o?.didEmpty):'等待本段所选版位共同出数的完整日。')+'</p></section>';
   const metrics=groupMetrics.map(([label,key,unit])=>[label,key,unit||({cost:' 元',cpa:' 元'})[key]||'']);
   const comparisons=pairs.map(p=>{
     const a={},b={};
