@@ -18,7 +18,7 @@ function resolveDidWindow(row,w,through){
   return {...fixed,end};
 }
 function currentDidWindow(row){return resolveDidWindow(row,storedDidWindow(row));}
-const didDates=[['start','基线开始日'],['end','本次分析截至']];
+const didDates=[['start','空转开始日'],['baselineEnd','空转结束日'],['end','本次分析截至']];
 function firstDidSegment(row){return (row.number||runNumber(row))===1;}
 function canReadEarlierBaseline(row,w){
   return w?.baselineScope==='same-sids'&&w.intervention>=(row.sidStart||row.start||'')&&firstDidSegment(row)&&['control','treatment'].every(role=>
@@ -30,25 +30,35 @@ function didCalendar(row,w,sids){
   calendar.excluded.set(w.intervention,'策略生效日');
   return calendar;
 }
-function didDateFields(w){
+function didBaselineEnd(w){
+  return w.baselineEnd||(w.intervention?revDay(w.intervention,-1):'');
+}
+function baselineOverride(field){
+  return field?.dataset?.auto==='1'?'':field?.value||'';
+}
+function didDateFields(w,report=false){
   const value=k=>k==='end'&&w?.endMode==='segment'?'':w?.[k]||'';
   const historical=w?.interventionMode!=='segment'&&w?.intervention;
-  return '<div class="did-date-config"><div class="formgrid">'+didDates.map(([k,label])=>'<label class="field">'+label+
-    '<input type="date" name="did_'+k+'" value="'+esc(value(k))+'">'+
-    (k==='end'?'<small>留空随分段持续追踪</small>':'')+'</label>').join('')+'</div>'+
+  return '<div class="did-date-config"><div class="formgrid">'+didDates.slice(0,2).map(([k,label])=>'<label class="field">'+label+
+    '<input type="date" name="did_'+k+'" value="'+esc(value(k))+'"'+(k==='baselineEnd'?' data-auto="'+(w?.baselineEnd?'0':'1')+'"':'')+'></label>').join('')+'</div>'+
+    (report?'<details class="config-params" '+(value('end')?'open':'')+'><summary>固定复盘区间</summary><label class="field">本次分析截至<input type="date" name="did_end" value="'+esc(value('end'))+'"><small>留空随分段持续追踪</small></label></details>':
+      '<input type="date" name="did_end" hidden value="'+esc(value('end'))+'">')+
     (historical?'<label data-historical-cut><input type="checkbox" name="didHistoricalCut" value="'+esc(historical)+'" checked>沿用历史 DID 分界日 '+esc(historical)+'（取消勾选即可跟随分段）</label>':'')+
     '<label data-baseline-confirm hidden><input type="checkbox" name="didSameSids" '+(w?.baselineScope==='same-sids'?'checked':'')+'>已确认基线期使用相同的对照组和实验组 SID，分流口径可比</label>'+
     '<p class="exp-note" data-did-preview role="status"></p><p class="did-date-issues" data-did-issues aria-live="polite"></p></div>';
 }
 function didInputConfig(row,form){
   const e=form.elements,start=e.did_start.value,cut=e.didHistoricalCut?.checked?e.didHistoricalCut.value:'',end=e.did_end.value;
-  return {start,intervention:cut||row.launchDate||row.sidStart||row.start||'',end,
+  const baselineEnd=baselineOverride(e.did_baselineEnd);
+  return {start,...(baselineEnd?{baselineEnd}:{}),intervention:cut||row.launchDate||row.sidStart||row.start||'',end,
     ...(!cut?{interventionMode:'segment'}:{}),...(!end?{endMode:'segment'}:{}),
     ...(start&&(row.sidStart||row.start)&&start<(row.sidStart||row.start)&&firstDidSegment(row)&&e.didSameSids?.checked?{baselineScope:'same-sids'}:{})};
 }
 function didDateIssues(row,w){
   const issues=[],sid=row.sidStart||row.start;
-  if(!w.start)issues.push('请选择基线开始日。');
+  if(!w.start)issues.push('请选择空转开始日。');
+  if(w.baselineEnd&&w.baselineEnd<w.start)issues.push('空转结束日不能早于空转开始日。');
+  if(w.baselineEnd&&w.intervention&&w.baselineEnd>=w.intervention)issues.push('空转结束日须早于策略生效日 '+w.intervention+'。');
   if(!w.intervention)issues.push('请先在「实验配置」登记本段的策略生效日或 SID 切换日。');
   if(w.start&&w.intervention&&w.start>=w.intervention)issues.push('基线开始日须早于策略生效日 '+w.intervention+'。');
   if(sid&&w.intervention&&w.intervention<sid)issues.push('策略生效日不能早于本段 SID 切换日 '+sid+'。');
@@ -61,34 +71,38 @@ function didDateIssues(row,w){
   if(w.start&&sid&&w.start<sid&&!canReadEarlierBaseline(row,w))issues.push(firstDidSegment(row)?
     '基线早于 SID 登记日 '+sid+'。请核实当时的两组 SID 和分流口径，再勾选确认；分组不同请使用可比的分段。':
     '基线跨越了 SID 切换日 '+sid+'。请选择本段内的基线，旧分组数据可在历史分段查看。');
-  if(sid&&w.intervention&&w.start>=sid&&revDay(sid,1)>=w.intervention)issues.push('SID 切换日不统计，本段在策略生效前没有完整基线日。');
+  if(sid&&w.intervention&&w.start>=sid&&didBaselineEnd(w)<revDay(sid,1))issues.push('SID 切换日不统计，本段在策略生效前没有完整基线日。');
   return issues;
 }
 function didDateError(row,w){return didDateIssues(row,w).join(' ');}
-function updateDidPreview(form,row){
+function updateDidPreview(form,row,event){
   const block=form.querySelector('.did-date-config');
   if(!block)return;
+  const until=form.elements.did_baselineEnd;
+  const cut=didInputConfig(row,form).intervention,automatic=cut?revDay(cut,-1):'';
+  if(event?.target===until)until.dataset.auto=!until.value||until.value===automatic?'1':'0';
+  if(until.dataset.auto==='1')until.value=automatic;
   const w=didInputConfig(row,form),sid=row.sidStart||row.start;
   const historical=form.elements.didHistoricalCut;
   if(historical)historical.closest('label').hidden=historical.disabled||(historical.checked&&historical.value===(row.launchDate||sid));
   const confirm=block.querySelector('[data-baseline-confirm]');
   confirm.hidden=!(w.start&&sid&&w.start<sid&&firstDidSegment(row));
-  const started=didDates.some(([k])=>form.elements['did_'+k].value);
-  const base=w.start&&w.intervention?w.start+' 至 '+revDay(w.intervention,-1):'待选择';
+  const started=Boolean(w.start||w.baselineEnd||w.end);
+  const base=w.start&&w.intervention?w.start+' 至 '+didBaselineEnd(w):'待选择';
   const after=w.intervention?revDay(w.intervention,1):'待确定';
   const groups=knownArms(row).map(a=>(a.name||(a.role==='control'?'对照组':'实验组'))+'（'+(a.sid||'SID 待登记')+'）');
-  block.querySelector('[data-did-preview]').textContent=started?'基线期 '+base+' ｜ 生效日 '+(w.intervention||'待确定')+' 当天排除 ｜ 实验期 '+after+' 起'+(w.end||row.expEnd?'，截至 '+(w.end||row.expEnd):'，随最新完整日更新')+(groups.length?'。比较分组：'+groups.join(' / '):''):'填写基线开始日即可配置 DID。分析沿用分段的策略生效日。';
+  block.querySelector('[data-did-preview]').textContent=started?'空转期 '+base+(w.baselineEnd&&revDay(w.baselineEnd,1)<w.intervention?'（中间空档不计入）':'')+' ｜ 生效日 '+(w.intervention||'待确定')+' 当天排除 ｜ 实验期 '+after+' 起'+(w.end||row.expEnd?'，截至 '+(w.end||row.expEnd):'，随最新完整日更新')+(groups.length?'。比较分组：'+groups.join(' / '):''):'填写空转开始日即可配置 DID，结束日默认取策略生效前一天。分析沿用分段的策略生效日。';
   block.querySelector('[data-did-issues]').textContent=started?didDateError(row,w):'';
 }
 function replaceDidWindow(row,prior,config,now){
   const windows=(row.didWindows||[]).filter(w=>w!==prior);
   if(config)windows.push(config);
-  const text=config?'设置 DID 分析窗口：'+config.start+' 至 '+(config.end||'分段截止')+'，干预日 '+config.intervention:'清除本段 DID 分析窗口';
+  const text=config?'设置 DID 分析窗口：'+config.start+' 至 '+didBaselineEnd(config)+'（空转），分析至 '+(config.end||'分段截止')+'，干预日 '+config.intervention:'清除本段 DID 分析窗口';
   return {...row,didWindows:windows,updated:now,logs:[...(row.logs||[]),{at:now,text}]};
 }
 function readDidConfig(row,form,prior){
   const config={...prior,...didSeries(row)};
-  for(const key of ['baselineScope','endMode','interventionMode'])delete config[key];
+  for(const key of ['baselineScope','baselineEnd','endMode','interventionMode'])delete config[key];
   return {...config,...didInputConfig(row,form)};
 }
 function applyDidDates(row,form,now,datesChanged=false){
@@ -96,9 +110,9 @@ function applyDidDates(row,form,now,datesChanged=false){
   if(!fields.every(Boolean))return row;
   const prior=storedDidWindow(row);
   const historical=form.elements.didHistoricalCut;
-  const edited=fields.some(f=>f.value!==f.defaultValue)||confirm&&confirm.checked!==confirm.defaultChecked||historical&&historical.checked!==historical.defaultChecked;
+  const edited=fields.some(f=>(f===form.elements.did_baselineEnd?baselineOverride(f):f.value)!==f.defaultValue)||confirm&&confirm.checked!==confirm.defaultChecked||historical&&historical.checked!==historical.defaultChecked;
   if(!edited&&!(datesChanged&&prior))return row;
-  if(fields.every(f=>!f.value))return prior?replaceDidWindow(row,prior,null,now):row;
+  if(!form.elements.did_start.value&&!baselineOverride(form.elements.did_baselineEnd)&&(!form.elements.did_end.value||form.elements.did_end.hidden))return prior?replaceDidWindow(row,prior,null,now):row;
   const config=readDidConfig(row,form,prior),error=didDateError(row,config);
   if(error)throw Error(error);
   return edited||prior?.intervention!==config.intervention?replaceDidWindow(row,prior,config,now):row;
@@ -106,7 +120,7 @@ function applyDidDates(row,form,now,datesChanged=false){
 function validDidWindow(w) {
   return [w.start,w.intervention,w.end].every(date=>typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
     Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date) &&
-    w.start<w.intervention && w.intervention<=w.end;
+    w.start<w.intervention && w.intervention<=w.end && (!w.baselineEnd||(w.start<=w.baselineEnd&&w.baselineEnd<w.intervention));
 }
 const didGroupCache=new WeakMap();
 function didSidGroups(row){
@@ -184,14 +198,15 @@ function didEstimate(row,w,through) {
 }
 function estimateDidSamples(w,through,{samples,calendar,label}){
   const pre={count:0,control:0,treatment:0,dates:[]},post={count:0,control:0,treatment:0,dates:[]};
+  const baseEnd=didBaselineEnd(w);
   through=through<calendar.last?through:calendar.last;
   for(const s of [...samples.values()].sort((a,b)=>a.date.localeCompare(b.date))) {
-    if(calendar.excluded.has(s.date)||s.date<calendar.first||s.date<w.start || s.date>w.end || s.date>through || !Number.isFinite(s.control)||!Number.isFinite(s.treatment))continue;
+    if((s.date>baseEnd&&s.date<=w.intervention)||calendar.excluded.has(s.date)||s.date<calendar.first||s.date<w.start || s.date>w.end || s.date>through || !Number.isFinite(s.control)||!Number.isFinite(s.treatment))continue;
     const phase=s.date<w.intervention?pre:post;
     phase.dates.push(s.date);
     phase.count++;phase.control+=s.control;phase.treatment+=s.treatment;
   }
-  for(const [phase,start,end] of [[pre,w.start,revDay(w.intervention,-1)],[post,w.intervention,w.end]]) {
+  for(const [phase,start,end] of [[pre,w.start,baseEnd],[post,w.intervention,w.end]]) {
     const cutoff=end>through?through:end;
     const first=start<calendar.first?calendar.first:start;
     const skipped=[...calendar.excluded.keys()].filter(date=>date>=first && date<=cutoff).length;
@@ -219,7 +234,7 @@ function didPostPeriod(w) {
 function didReportLine(row,w,through) {
   w=resolveDidWindow(row,w,through);
   const d=didEstimate(row,w,through);
-  const periods='干预前 '+w.start+' 至 '+revDay(w.intervention,-1)+'，干预后 '+didPostPeriod(w)+'；统计截至 '+d.through+'。';
+  const periods='干预前 '+w.start+' 至 '+didBaselineEnd(w)+'，干预后 '+didPostPeriod(w)+'；统计截至 '+d.through+'。';
   const coverage=' 前后期有效天数分别为 '+d.pre.count+'/'+d.pre.expected+'、'+d.post.count+'/'+d.post.expected+'。';
   const means=p=>'对照 '+didFormat(p.control,w.unit,false,w.metric)+'、实验 '+didFormat(p.treatment,w.unit,false,w.metric);
   const outcome=d.effect==null?didMissing(d):'DID 估计值 '+didFormat(d.effect,w.unit,true,w.metric)+'。干预前均值：'+means(d.pre)+'；干预后均值：'+means(d.post)+'。';
@@ -258,7 +273,7 @@ function didMatrix(comparisons,w){
     return '<td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(amount)+'</td>';
   }).join('')+'</tr>').join('');
   return reportCoreSection('各策略 DID 净变化','<p class="strategy-description">'+esc(experimentMetricLabel(w.metric)+'净变化：'+highlights.join('，'))+'</p>'+
-    '<p class="exp-note">基线期 '+esc(w.start)+' 至 '+esc(revDay(w.intervention,-1))+' · 生效后 '+esc(didPostPeriod(w))+'。逐日配对后比较两组的前后变化，缺少可比数据时显示 —。</p>'+
+    '<p class="exp-note">基线期 '+esc(w.start)+' 至 '+esc(didBaselineEnd(w))+' · 生效后 '+esc(didPostPeriod(w))+'。逐日配对后比较两组的前后变化，缺少可比数据时显示 —。</p>'+
     '<div class="strategy-matrix"><table><thead><tr><th scope="col">指标</th>'+headers+'</tr></thead><tbody>'+body+'</tbody></table></div>');
 }
 function didComparisonDetail(w,pair){
@@ -305,7 +320,7 @@ function didResult(w,d){
     const delta=d.effect===null?null:d.post[field]-d.pre[field];
     return '<tr><td>'+label+'</td><td>'+esc(didFormat(d.pre[field],w.unit,false,w.metric))+'</td><td>'+esc(didFormat(d.post[field],w.unit,false,w.metric))+'</td><td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(didFormat(delta,w.unit,true,w.metric))+'</td></tr>';
   };
-  return '<p class="exp-context">基线期 '+w.start+' 至 '+revDay(w.intervention,-1)+' · 干预后 '+didPostPeriod(w)+'</p>'+
+  return '<p class="exp-context">基线期 '+w.start+' 至 '+didBaselineEnd(w)+' · 干预后 '+didPostPeriod(w)+'</p>'+
     '<div class="analysis-table strategy-matrix"><table><thead><tr><th>分组</th><th>干预前均值</th><th>干预后均值</th><th>变化量</th></tr></thead><tbody>'+line('实验组','treatment')+line('对照组','control')+'</tbody></table></div>'+
     '<p class="did-result"><b>'+esc(d.effect===null?didMissing(d):'DID 估计值　'+didFormat(d.effect,w.unit,true,w.metric))+'</b></p>'+
     '<details><summary>数据来源与纳入日期</summary><p>'+esc(d.label)+' · '+esc(didIncludedDates(d))+'</p></details>'+
@@ -320,10 +335,10 @@ function didSetup(row,external=false) {
     '<option value="'+esc(o.key)+'" '+(choice===o.key?'selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select></label>';
   openDialog(dhead('设置 DID 分析窗口')+'<form id="did-form" data-external="'+(external?1:0)+'" data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><p>'+esc([s.experimentId,experimentMetricLabel(s.metric)].filter(Boolean).join(' · '))+'</p>'+
     '<p class="exp-note">公式为（实验组干预后均值 − 干预前均值）−（对照组干预后均值 − 干预前均值）。干预当天仅保留原始记录，干预后从次日计算。</p>'+
-    (external?'<p class="exp-note">工作区与外部取数共用本段生效日和分析窗口。外部报告仅使用本段已登记版位的配对数据。</p>':source+placementPicker('didPlacements',w?w.placements||[]:trackPlacements(row),row))+didDateFields(w)+
+    (external?'<p class="exp-note">工作区与外部取数共用本段生效日和分析窗口。外部报告仅使用本段已登记版位的配对数据。</p>':source+placementPicker('didPlacements',w?w.placements||[]:trackPlacements(row),row))+didDateFields(w,true)+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button class="primary" type="submit">保存窗口</button></div></form>');
   const form=dialog.querySelector('#did-form');
-  form.oninput=()=>updateDidPreview(form,row);form.oninput();
+  form.oninput=event=>updateDidPreview(form,row,event);form.oninput();
 }
 document.addEventListener('click',event=>{
   const b=event.target.closest('[data-did-setup]');

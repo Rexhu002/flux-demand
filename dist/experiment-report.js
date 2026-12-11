@@ -6,7 +6,7 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
     const series=didSeries(stage),w=resolveDidWindow(stage,stage.didWindows?.find(v=>validDidWindow(resolveDidWindow(stage,v))&&didSeriesMatches(v,series)));
     const calendar=w?didCalendar(stage,w):experimentCalendar(stage);
     const selected=w&&didSources(stage,w).find(o=>o.key===w.observationSource);
-    const context={id,experimentId:series.experimentId,primaryMetric:series.metric,unit:series.unit,editable,window:w?{start:w.start,intervention:w.intervention,end:w.end,placements:w.placements||[]}:null,
+    const context={id,experimentId:series.experimentId,primaryMetric:series.metric,unit:series.unit,editable,window:w?{start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end,placements:w.placements||[]}:null,
       preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};
     did='data-did="'+esc(JSON.stringify(context))+'" ';
   }
@@ -165,7 +165,7 @@ function externalDidReport(data,ctx,choice){
   let note='';
   if(!externalDidMetricSupported(ctx.primaryMetric,ctx.unit))note='外部源未提供与本段指标及单位匹配的观测。';
   else if(w.placements.length&&!w.placements.includes(data.placement))note='窗口版位与外部数据源版位不一致。';
-  else if(!data.didWindow||['start','intervention','end'].some(k=>data.didWindow[k]!==w[k]))note='正在等待与本段分析窗口匹配的外部数据。';
+  else if(!data.didWindow||['start','intervention','end','baselineEnd'].some(k=>data.didWindow[k]!==w[k]))note='正在等待与本段分析窗口匹配的外部数据。';
   if(note)return {html:head+'<p role="status">'+esc(note)+'</p>'};
   const {pairs,comparisons,window}=externalDidComparisons(data,ctx);
   const pair=pairs.find(p=>p.key===choice)||pairs.find(p=>p.treatment.label===ctx.preferred&&(!ctx.preferredControl||p.control.label===ctx.preferredControl))||pairs[0];

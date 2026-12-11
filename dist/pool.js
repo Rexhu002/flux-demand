@@ -290,7 +290,7 @@ function homeMetricUnit(key){return ({cost:'元',cpa:'元',ctr:'%',cvr:'%'})[key
 function homeExternalReadings(run,w){
   if(!run)return [];
   if(w){
-    if(!run.did||['start','intervention','end'].some(k=>w[k]!==run.did[k]))return [];
+    if(!run.did||['start','intervention','end','baselineEnd'].some(k=>w[k]!==run.did[k]))return [];
     return externalDidCandidates(run).map(c=>homeDidReading(c,c.group,c.placement,w,'external'));
   }
   const metric=experimentMetricSpec(),factor=['ctr','cvr'].includes(metric.key)?100:1;

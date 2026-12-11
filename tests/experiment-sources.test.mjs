@@ -814,7 +814,7 @@ test('confirmed first-segment baseline backfills only DID; first ordinary day co
   const collect=async(q,init)=>{
     const query=JSON.parse(init.body),result=mockExperimentResult(query,end);
     for(const day of result.days){
-      const cost=day.date===sid?10000:day.date===first?130:day.date===end?150:100;
+      const cost=day.date===sid?10000:day.date===first?130:day.date===end?150:day.date==='2020-12-07'?800:100;
       const metrics=spend=>({spend,impressions:1000,clicks:20,deep:5});
       day.status='ready';day.control=metrics(100);day.treatment=metrics(cost);
     }
@@ -827,5 +827,10 @@ test('confirmed first-segment baseline backfills only DID; first ordinary day co
   assert.deepEqual([did.days[0].date,did.didWindow.end],[w.start,end]);
   assert.deepEqual((await h.json(detail)).days.map(d=>d.date),[first,end]);
   const summary=await h.json('/api/experiment-data?view=summaries&ids=1&compact=1');
-  assert.equal(summary.runs[0].did.comparisons[0].values.cost.effect,40);
+  assert.equal(summary.runs[0].did.comparisons[0].values.cost.effect,-60);
+  await h.save({...row,didWindows:[{...w,baselineScope:'same-sids',baselineEnd:'2020-12-05'}]});
+  const trimmed=await h.json('/api/experiment-data?view=summaries&ids=1&compact=1');
+  assert.equal(trimmed.runs[0].did.comparisons[0].values.cost.effect,40);
+  assert.equal((await h.json(detail+'&view=did')).didWindow.baselineEnd,'2020-12-05');
+  assert.equal((await h.json(detail)).configVersion,did.configVersion);
 });

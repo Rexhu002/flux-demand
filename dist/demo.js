@@ -43,7 +43,7 @@ function demoPlacementSnapshot(stage,placement,canDownload,did,multi){
   }
   const firstPending=days.find(day=>day.status==='pending');
   return {enabled:true,source:'模拟外部数据源 · Hive 示例',placement,arms,days,aggregation:'source_group_sum',
-    didWindow:w?{start:w.start,intervention:w.intervention,end:w.end}:null,state:days.some(day=>day.status==='ready')?'ready':'pending',dataThrough:firstPending?revDay(firstPending.date,-1):hiveFixture.asOf,canRefresh:false,canDownload};
+    didWindow:w?{start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end}:null,state:days.some(day=>day.status==='ready')?'ready':'pending',dataThrough:firstPending?revDay(firstPending.date,-1):hiveFixture.asOf,canRefresh:false,canDownload};
 }
 function hiveGroupReader(facts,updatedAt){
   const partitions=new Map();

@@ -30,6 +30,7 @@ function experimentDidWindow(stage,placements){
   });
   return windows.find(w=>w&&w.experimentId===(stage.experimentId||'')&&metricLabel(w.metric)===metricLabel(stage.primaryMetric||'消耗')&&
     (w.unit||'')===(stage.unit||(stage.primaryMetric?'':'元'))&&[w.start,w.intervention,w.end].every(expDay)&&w.start<w.intervention&&w.intervention<=w.end&&
+    (!w.baselineEnd||expDay(w.baselineEnd)&&w.start<=w.baselineEnd&&w.baselineEnd<w.intervention)&&
     (!w.placements?.length||w.placements.some(p=>placements.includes(p))));
 }
 
@@ -459,9 +460,9 @@ async function experimentSummaries(db,company,ids,source,scope,compact){
       const stage=JSON.parse(r.didStage),config=JSON.parse(r.config),w=experimentDidWindow(stage,[r.place]);
       if(w){
         const run=runs.get(r.demand);
-        run.did??={start:w.start,intervention:w.intervention,end:w.end,metric:w.metric,unit:w.unit,comparisons:[]};
+        run.did??={start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end,metric:w.metric,unit:w.unit,comparisons:[]};
         windows.push({version:r.version,place:r.place,first:[w.start,config.didFirst||config.first].sort().at(-1),
-          last:expMin(w.end,r.last),cut:w.intervention,sidStart:config.sidStart||'',launch:config.launch||'',multi:!!config.placements,
+          last:expMin(w.end,r.last),cut:w.intervention,baselineEnd:w.baselineEnd||expShift(w.intervention,-1),sidStart:config.sidStart||'',launch:config.launch||'',multi:!!config.placements,
           controls:run.arms.filter(a=>a.role==='control').map(a=>a.id)});
       }
     }
@@ -489,7 +490,7 @@ async function appendDidSummaries(db,visible,args,windows,runs){
       CASE WHEN w.value->>'$.multi' THEN (SELECT value FROM json_each(d.payload,'$.placements') WHERE key=w.value->>'$.place') ELSE d.payload END body
     FROM json_each(?) w JOIN visible v ON v.version=w.value->>'$.version'
     JOIN experiment_days d ON d.version=v.version AND d.day BETWEEN w.value->>'$.first' AND w.value->>'$.last'
-    WHERE d.day NOT IN (w.value->>'$.cut',w.value->>'$.launch',w.value->>'$.sidStart')
+    WHERE (d.day<=w.value->>'$.baselineEnd' OR d.day>w.value->>'$.cut') AND d.day NOT IN (w.value->>'$.cut',w.value->>'$.launch',w.value->>'$.sidStart')
   ), arms AS MATERIALIZED (
     SELECT demand,version,place,day,pre,g.key id,(body->'$.groups' IS NOT NULL) split,
       (g.key='control' OR g.key IN (SELECT value FROM json_each(controls))) baseline,${projected}
@@ -633,7 +634,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
   const didView=url.searchParams.get('view')==='did';
   const placements=spec.placements||[spec.placement],requested=url.searchParams.get('placement');
   const placement=placements.includes(requested)?requested:spec.placement;
-  const window=didView&&did&&(!did.placements?.length||did.placements.includes(placement))?{start:did.start,intervention:did.intervention,end:did.end}:null;
+  const window=didView&&did&&(!did.placements?.length||did.placements.includes(placement))?{start:did.start,...(did.baselineEnd?{baselineEnd:did.baselineEnd}:{}),intervention:did.intervention,end:did.end}:null;
   const first=window?[window.start,spec.didFirst||spec.first].sort().at(-1):spec.first;
   const until=window?expMin(last,window.end):last;
   if(request.method==='POST'){

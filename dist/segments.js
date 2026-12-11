@@ -61,7 +61,7 @@ async function reviewExperimentSetup(form){
   }
   return true;
 }
-function switchSegment(row,{sid,original,start,reason,arms,expStartMode=experimentStartMode(row),expStart,guardrail=row.guardrail||'',expEnd=row.expEnd||''},now=new Date().toISOString(),today=reportToday()){
+function switchSegment(row,{sid,original,start,reason,arms,expStartMode='follow',expStart,guardrail=row.guardrail||'',expEnd=row.expEnd||''},now=new Date().toISOString(),today=reportToday()){
   sid=sid.trim();original=original.trim();reason=reason.trim();
   if(!sid||(!arms && sid===(row.sid||original)))throw new Error('请输入不同于当前流量组的新 SID。');
   if(hasExistingSegment(row)&&!reason)throw new Error('请填写本次调整实验分组的原因。');
@@ -113,7 +113,7 @@ function experimentSetupFacts(stage){
   const did=storedDidWindow(stage);
   const effective=stage.launchDate||stage.sidStart||stage.start;
   const historicalCut=did?.interventionMode!=='segment'&&did?.intervention!==effective?did?.intervention:'';
-  const values=[['策略生效日',effective],['历史 DID 分界日',historicalCut],...(did?didDates.map(([key,label])=>['DID '+label,key==='end'&&did.endMode==='segment'?'随分段更新':did[key]]):[]),['A/B 统计区间',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
+  const values=[['策略生效日',effective],['历史 DID 分界日',historicalCut],...(did?didDates.map(([key,label])=>['DID '+label,key==='end'&&did.endMode==='segment'?'随分段更新':key==='baselineEnd'?didBaselineEnd(did):did[key]]):[]),['A/B 统计区间',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
     ['实验编号',stage.experimentId],['日报指标',[stage.primaryMetric,stage.unit].filter(Boolean).join(' · ')],
     ['护栏指标与表现',stage.guardrail],['来源备注',stage.source]].filter(([,value])=>value);
   return values.length?'<dl class="request-facts">'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>':'';
@@ -159,8 +159,8 @@ function experimentSetupBaseline(row){
 function mountExperimentSetup(target,row={}){
   const existing=hasExistingSegment(row),arms=existing?knownArms(row):row.experimentArmDraft||[];
   const did=storedDidWindow(row);
-  const initialSid=existing?row.sidStart||'':armInitialDate(row,false),mode=experimentStartMode(row);
-  const beginDate=row.expStart||(mode==='follow'?sidNextDay(initialSid):'');
+  const initialSid=existing?row.sidStart||'':armInitialDate(row,false),mode=existing||row.expStartMode?experimentStartMode(row):'follow';
+  const beginDate=mode==='follow'&&!existing?sidNextDay(initialSid):row.expStart||(mode==='follow'?sidNextDay(initialSid):'');
   const demandSelection=editedPlacementValues(target.closest('form'),'placements');
   const scopePicker=values=>placementPicker('segmentPlacements',values,row,'未指定');
   target.innerHTML=scopePicker(demandSelection??trackPlacements(row))+
@@ -197,17 +197,21 @@ function mountExperimentSetup(target,row={}){
         editedPlacementValues(form,'segmentPlacements')===null){
         target.querySelector('.demand-placement').outerHTML=scopePicker(newRun?row.placements:trackPlacements(row));
       }
+      form.elements.expStartMode.value=newRun?'follow':originalMode;
       switching=newRun;
     }
     const date=field.value;
     updateStartControls(form.elements,event,date!==previousDate||changedRun);
-    if(changedRun&&!newRun&&originalMode==='follow'&&form.elements.expStartMode.value==='follow')form.elements.expStart.value=originalBegin;
+    if(changedRun&&!newRun)form.elements.expStart.value=originalBegin;
     previousDate=date;target.dataset.newRun=String(newRun);
     if(did&&target.dataset.newDidRun!==String(newRun)){
       for(const [key] of didDates){
-        const field=form.elements['did_'+key],pristine=field.value===field.defaultValue;
+        const field=form.elements['did_'+key],pristine=(key==='baselineEnd'?baselineOverride(field):field.value)===field.defaultValue;
         field.defaultValue=newRun||key==='end'&&did.endMode==='segment'?'':did[key]||'';
-        if(pristine)field.value=field.defaultValue;
+        if(pristine){
+          field.value=field.defaultValue;
+          if(key==='baselineEnd')field.dataset.auto=field.value?'0':'1';
+        }
       }
       const historical=form.elements.didHistoricalCut;
       if(historical){historical.disabled=newRun;historical.checked=historical.defaultChecked=!newRun;}
@@ -231,7 +235,7 @@ function mountExperimentSetup(target,row={}){
       existing&&!newRun?'沿用第 '+runNumber(row)+' 段及已有观测。':
       (newRun?'将封存第 '+runNumber(row)+' 段并开始第 '+(runNumber(row)+1)+' 段。':'登记后开始第 1 段。')+(newRun&&delta?delta+'。':''))+
       (first?(form.elements.armEnd.value&&first>form.elements.armEnd.value?'观察结束日前没有完整统计日。':(effective?effective+' 策略生效，当天排除。':'')+'A/B 从 '+first+' 起统计'+(form.elements.armEnd.value?'，截至 '+form.elements.armEnd.value:'，持续追踪')+'。'):'');
-    updateDidPreview(form,{...row,number:runNumber(row)+(newRun?1:0),experimentArms:edited,sidStart:date,launchDate:effective,expEnd:form.elements.armEnd.value});
+    updateDidPreview(form,{...row,number:runNumber(row)+(newRun?1:0),experimentArms:edited,sidStart:date,launchDate:effective,expEnd:form.elements.armEnd.value},event);
   };
   target.oninput=update;target.onchange=update;update();
   target.dataset.draftBaseline=draftValues(target);

@@ -100,7 +100,7 @@
       out.sidDaily=list(value?.sidDaily,'sid date placement updatedAt confirmedAt impressions clicks spend deep assigned');
       out.metricGroups=(value?.metricGroups||[]).map(g=>({...pick(g,'name custom share controlShare sid controlSid placement change controlStrategy'),
         days:list(g.days,'date values traffic updatedAt confirmedAt')}));
-      out.didWindows=list(value?.didWindows,'start intervention end endMode interventionMode baselineScope observationSource metric unit experimentId placements');
+      out.didWindows=list(value?.didWindows,'start baselineEnd intervention end endMode interventionMode baselineScope observationSource metric unit experimentId placements');
       out.manualObservations=(value?.manualObservations||[]).map(manual);
       if(value?.manualWindow)out.manualWindow=manual(value.manualWindow);
       return out;

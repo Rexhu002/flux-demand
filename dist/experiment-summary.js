@@ -221,7 +221,7 @@ function demoExperimentSummary(row,mode){
     const w=summaryDidWindow(stage),cal=didCalendar(stage,w);
     run.did={...w,comparisons:[]};
     for(const d of Object.values(data.byPlacement||{single:data})){
-      if(!d.didWindow||['start','intervention','end'].some(k=>d.didWindow[k]!==w[k]))continue;
+      if(!d.didWindow||['start','intervention','end','baselineEnd'].some(k=>d.didWindow[k]!==w[k]))continue;
       const ctx={window:w,primaryMetric:w.metric,unit:w.unit,first:cal.first,last:[cal.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...cal.excluded.keys()]};
       const {comparisons,pairs}=externalDidComparisons(d,ctx);
       pairs.forEach((p,i)=>run.did.comparisons.push({placement:d.placement,treatment:p.treatment.key,control:p.control.key,split:!!p.control.split,values:didSummaryValues(comparisons[i])}));
@@ -249,7 +249,7 @@ function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==
   }
   if(typeof externalRequest!=='function')return '';
   const w=mode==='did'&&summaryDidWindow(row.experimentReadout||row);
-  const expected=w?' data-window="'+esc([w.start,w.intervention,w.end].join('/'))+'"':'';
+  const expected=w?' data-window="'+esc([w.start,w.intervention,w.end,w.baselineEnd].filter(Boolean).join('/'))+'"':'';
   return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-segment="'+esc(segment)+'"'+expected+(expanded?' data-expanded':'')+(mode===true?' data-direction-only':mode?' data-compact="'+mode+'"':'')+'></experiment-availability>';
 }
 
@@ -285,7 +285,7 @@ if(typeof customElements!=='undefined'){
       const current=run&&String(run.segment)===node.dataset.segment?run:null;
       if(node.homeReceive){node.homeReceive(current,failure);continue;}
       if(node.dataset.compact){
-        const w=current?.did,match=!node.dataset.window||w&&node.dataset.window===[w.start,w.intervention,w.end].join('/');
+        const w=current?.did,match=!node.dataset.window||w&&node.dataset.window===[w.start,w.intervention,w.end,w.baselineEnd].filter(Boolean).join('/');
         const summary=current&&match?compactExternalResult(current,node.dataset.compact):'';
         node.innerHTML=summary;node.hidden=!summary;
         node.toggleAttribute('data-compact-ready',!!summary);

@@ -266,7 +266,7 @@ test('shared experiment setup applies settings and SID changes atomically to the
       querySelector:key=>field(a[{'[data-arm-name]':'name','[data-arm-strategy]':'strategy','[data-arm-sid]':'sid','[data-arm-share]':'share'}[key]])}))};
   const form={elements,querySelector:()=>panel};
   panel.dataset.initial=JSON.stringify(ctx.armInputs(panel));ctx.draftValues=()=> 'edited';
-  elements.did_start=field();elements.did_end=field();
+  elements.did_start=field();elements.did_baselineEnd=field();elements.did_end=field();
   elements.did_start.value='2026-11-21';elements.launchDate.value='2026-11-24';
   const rolling=ctx.applyExperimentSetup(row,form,updatedAt);
   assert.equal(rolling.didWindows[0].endMode,'segment');
@@ -323,7 +323,7 @@ test('SID next-day follow and manual overrides survive date edits, clearing and 
   const legacy={logs:[],sid:'B',sidStart:'2026-11-20',expStart:'2026-11-22'};
   assert.equal(c.experimentStartMode(legacy),'manual');
   const switched=c.switchSegment(legacy,{sid:'C',original:'B',reason:'放量',start:'2026-11-25'},updatedAt,'2026-11-30');
-  assert.equal(switched.expStart,'2026-11-22');assert.equal(switched.expStartMode,'manual');
+  assert.equal(switched.expStart,'2026-11-26');assert.equal(switched.expStartMode,'follow');
   assert.equal(switched.segmentHistory[0].expStart,'2026-11-22');
   assert.equal(switched.segmentHistory[0].start,'2026-11-20');assert.ok(!Object.hasOwn(legacy,'expStartMode'));
   assert.equal(c.experimentStartMode({...legacy,expStart:'2026-11-21',expStartMode:'manual'}),'manual');
@@ -373,4 +373,18 @@ test('segment and report editors share the effective day while an old DID bounda
   assert.equal(input().intervention,'2026-12-11');assert.equal(input().interventionMode,undefined);
   fields.didHistoricalCut.checked=false;row.launchDate='';
   assert.equal(input().intervention,'2026-12-08');assert.equal(input().interventionMode,'segment');
+});
+
+test('DID uses only the inclusive idle period and skips days between idle traffic and the intervention',()=>{
+  const c=app(),w={start:'2026-12-01',baselineEnd:'2026-12-05',intervention:'2026-12-08',end:'2026-12-10'};
+  const dates=Array.from({length:10},(_,i)=>'2026-12-'+String(i+1).padStart(2,'0'));
+  const source={calendar:{first:w.start,last:w.end,excluded:new Set([w.intervention])},samples:new Map(dates.map((date,i)=>
+    [date,{date,control:100,treatment:i<5?100:i<8?900:120}]))};
+  const result=c.estimateDidSamples(w,w.end,source);
+  assert.deepEqual(Array.from(result.pre.dates),dates.slice(0,5));
+  assert.deepEqual(Array.from(result.post.dates),dates.slice(8));
+  assert.deepEqual([result.pre.expected,result.post.expected,result.effect],[5,2,20]);
+  assert.equal(c.estimateDidSamples({...w,baselineEnd:undefined},w.end,source).pre.count,7);
+  assert.match(c.didDateError({}, {...w,baselineEnd:'2026-11-30'}),/空转结束日不能早于空转开始日/);
+  assert.match(c.didDateError({}, {...w,baselineEnd:w.intervention}),/空转结束日须早于/);
 });
