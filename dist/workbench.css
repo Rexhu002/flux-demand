@@ -959,6 +959,4 @@ td.exp-delta-flat{color:#5d665f}
 
 .segment-overview{padding:1rem;border:1px solid var(--line);border-radius:.65rem;margin:.75rem 0}
 .segment-overview header{display:flex;align-items:baseline;gap:1rem}.segment-overview h4{margin:0}
-.segment-overview header span,.segment-overview small{font-size:.8rem;color:var(--muted)}
-.segment-overview th,.segment-overview td{text-align:center;white-space:nowrap}.segment-overview small{display:block}
-.segment-overview .up{color:#ad3434}.segment-overview .down{color:#287441}
+.segment-overview header span{font-size:.8rem;color:var(--muted)}

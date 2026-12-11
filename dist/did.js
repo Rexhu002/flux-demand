@@ -261,20 +261,23 @@ function didComparison(w,label,key,read){
   });
   return {label,key,values,focus:values.find(v=>v.samples)};
 }
+function didEffectTable(labels,metrics,effectAt){
+  const headers=labels.map(label=>'<th scope="col">'+esc(label)+'</th>').join('');
+  const body=metrics.map((metric,i)=>'<tr><th scope="row">'+esc(metric.label)+'</th>'+labels.map((_,j)=>{
+    const delta=effectAt(i,j);
+    const amount=delta===null?'—':didFormat(delta,metric.unit,true,metric.label);
+    return '<td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(amount)+'</td>';
+  }).join('')+'</tr>').join('');
+  return '<div class="strategy-matrix"><table><thead><tr><th scope="col">指标</th>'+headers+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+}
 function didMatrix(comparisons,w){
   const highlights=comparisons.map(pair=>{
     const {metric,result}=pair.focus;
     return pair.label+' '+(result.effect===null?'缺少完整日数据':didFormat(result.effect,metric.unit,true,metric.label));
   });
-  const headers=comparisons.map(pair=>'<th scope="col">'+esc(pair.label)+'</th>').join('');
-  const body=comparisons[0].values.map(({metric},i)=>'<tr><th scope="row">'+esc(metric.label)+'</th>'+comparisons.map(pair=>{
-    const result=pair.values[i].result,delta=result.effect;
-    const amount=delta===null?'—':didFormat(delta,metric.unit,true,metric.label);
-    return '<td class="exp-delta-'+(delta>0?'up':delta<0?'down':'flat')+'">'+esc(amount)+'</td>';
-  }).join('')+'</tr>').join('');
   return reportCoreSection('各策略 DID 净变化','<p class="strategy-description">'+esc(experimentMetricLabel(w.metric)+'净变化：'+highlights.join('，'))+'</p>'+
     '<p class="exp-note">基线期 '+esc(w.start)+' 至 '+esc(didBaselineEnd(w))+' · 生效后 '+esc(didPostPeriod(w))+'。逐日配对后比较两组的前后变化，缺少可比数据时显示 —。</p>'+
-    '<div class="strategy-matrix"><table><thead><tr><th scope="col">指标</th>'+headers+'</tr></thead><tbody>'+body+'</tbody></table></div>');
+    didEffectTable(comparisons.map(p=>p.label),comparisons[0].values.map(v=>v.metric),(i,j)=>comparisons[j].values[i].result.effect));
 }
 function didComparisonDetail(w,pair){
   const {metric,result,samples}=pair.focus;

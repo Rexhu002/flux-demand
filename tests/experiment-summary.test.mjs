@@ -162,3 +162,25 @@ test('home table and cards use external results even when there are no workspace
   assert.match(c.homeReportAttrs(d),/data-summary-source="external" data-summary-method="did"/);
   assert.equal(c.homeExternalReadings(src,{...w,end:'2026-12-09'}).length,0);
 });
+
+test('segment overview follows the detail metric rows and keeps strategies in columns for AB and DID',()=>{
+  const c=vm.createContext({esc,document:{addEventListener:noop}});
+  for(const name of ['group-report','did','segment-overview'])vm.runInContext(read(name),c);
+  const amounts=spend=>({spend,impressions:1000,clicks:15,deep:3});
+  const pairs=['b','c'].map((treatment,i)=>({control:'a',treatment,first:'2026-12-01',last:'2026-12-05',n:5,a:amounts(100),b:amounts(110+i)}));
+  const didPairs=pairs.map((p,i)=>({...p,pre:2,post:3,values:{cost:{reference:100,effect:i?-10:10},ctr:{reference:0,effect:0.25}}}));
+  const run={arms:[{id:'a',name:'基线'},{id:'b',name:'策略 B'},{id:'c',name:'策略 C'}],overview:{places:2,pairs,didPairs}};
+  const metrics=['消耗','曝光','点击','CTR','深转化','CVR','CPA'];
+  for(const method of ['ordinary','did']){
+    const html=c.overviewPanel(run,2,method);
+    const matrix=html.split('<table>')[1].split('</table>')[0];
+    assert.deepEqual([...matrix.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map(match=>match[1]),metrics);
+    assert.match(matrix.split('</thead>')[0],/策略 B.*策略 C/);
+    if(method==='ordinary'){
+      assert.match(matrix,/100 元<\/td><td>110 元<\/td><td class="exp-delta-up">\+10%/);
+    }else{
+      assert.match(matrix,/\+0.25 个百分点/);assert.match(matrix,/<td class="exp-delta-down">-10 元/);
+      assert.match(html,/推算值、实验值与相对净变化/);
+    }
+  }
+});

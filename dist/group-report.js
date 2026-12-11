@@ -460,6 +460,22 @@ function coreMetricTable(stage,group,includeEvidence=true){
     evidence:includeEvidence?evidenceMarkup(group?[observationEvidence(stage,group)]:experimentEvidence(stage).filter(e=>!e.group)):'',
     headers:['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows});
 }
+function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,changeLabel='原值变化'){
+  const first=pairs[0];
+  const head=tag=>'<th scope="col">'+esc(tag)+'</th>';
+  const changes=(pair,key)=>{
+    const raw=relativeLift(pair.a[key],pair.b[key]);
+    const volume=['cost','imp','click','deep'].includes(key);
+    const adjusted=volume&&Number.isFinite(pair.scale)&&pair.b[key]!=null?relativeLift(pair.a[key],pair.b[key]*pair.scale):null;
+    return experimentChangeCell(raw,'%', '—',key)+(normalized?experimentChangeCell(adjusted):'');
+  };
+  const shareHead=common?'<th rowspan="2" scope="col">'+esc(first.control)+'</th>':'';
+  const headers='<tr><th rowspan="2" scope="col">核心指标</th>'+shareHead+pairs.map(p=>'<th scope="colgroup" colspan="'+(2+Number(!common)+Number(normalized))+'">'+esc(p.name)+'</th>').join('')+'</tr><tr>'+
+    pairs.map(p=>(common?'':head(p.control))+head('实验值')+head(changeLabel)+(normalized?head('等流量变化'):'')).join('')+'</tr>';
+  const body=metrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?'<td>'+groupNumber(first.a[key],unit,false,key)+'</td>':'')+
+    pairs.map(p=>(common?'':'<td>'+groupNumber(p.a[key],unit,false,key)+'</td>')+'<td>'+groupNumber(p.b[key],unit,false,key)+'</td>'+changes(p,key)).join('')+'</tr>').join('');
+  return '<div class="monitor-scroll strategy-matrix" tabindex="0" aria-label="策略对照指标"><table><thead>'+headers+'</thead><tbody>'+body+'</tbody></table></div>';
+}
 // A baseline column is shared only when it represents the same observations.
 function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完整日'){
   const buckets=new Map();
@@ -470,25 +486,12 @@ function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完
   return [...buckets.values()].map(pairs=>{
     const first=pairs[0],common=pairs.every(p=>p.baseline===first.baseline);
     const normalized=pairs.some(p=>Number.isFinite(p.scale));
-    const head=tag=>'<th scope="col">'+esc(tag)+'</th>';
-    const changes=(pair,key)=>{
-      const raw=relativeLift(pair.a[key],pair.b[key]);
-      const volume=['cost','imp','click','deep'].includes(key);
-      const adjusted=volume&&Number.isFinite(pair.scale)&&pair.b[key]!=null?relativeLift(pair.a[key],pair.b[key]*pair.scale):null;
-      return experimentChangeCell(raw,'%', '—',key)+(normalized?experimentChangeCell(adjusted):'');
-    };
-    const shareHead=common?'<th rowspan="2" scope="col">'+esc(first.control)+'</th>':'';
-    const headers='<tr><th rowspan="2" scope="col">核心指标</th>'+shareHead+pairs.map(p=>'<th scope="colgroup" colspan="'+(2+Number(!common)+Number(normalized))+'">'+esc(p.name)+'</th>').join('')+'</tr><tr>'+
-      pairs.map(p=>(common?'':head(p.control))+head('实验值')+head('原值变化')+(normalized?head('等流量变化'):'')).join('')+'</tr>';
-    const body=groupMetrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?'<td>'+groupNumber(first.a[key],unit,false,key)+'</td>':'')+
-      pairs.map(p=>(common?'':'<td>'+groupNumber(p.a[key],unit,false,key)+'</td>')+'<td>'+groupNumber(p.b[key],unit,false,key)+'</td>'+changes(p,key)).join('')+'</tr>').join('');
     const bases=new Set(pairs.map(p=>p.basis));
     const dates=!common?'<details><summary>查看各策略纳入日期</summary>'+pairs.map(p=>'<p>'+esc(p.name+' · '+(p.dates.join('、')||'暂无完整日'))+'</p>').join('')+'</details>':'';
     const notes=(bases.size===1?first.basis:pairs.map(p=>p.name+'：'+p.basis).join('；'))+(normalized?'。等流量变化仅用于规模指标。':'');
     const description='按'+dayBasis+'比较日均消耗原值，'+pairs.map(experimentSpendDescription).join('，')+'。';
     return '<div class="core-readout"><p><strong>'+esc([first.place,first.control].filter(Boolean).join(' · '))+'</strong> · '+
-      esc(common?first.range:pairs.map(p=>p.name+' '+p.range).join('；'))+'</p><p class="strategy-description">'+esc(description)+'</p><div class="monitor-scroll strategy-matrix" tabindex="0" aria-label="策略对照指标"><table><thead>'+
-      headers+'</thead><tbody>'+body+'</tbody></table></div><small>'+esc(notes)+'</small>'+dates+'</div>';
+      esc(common?first.range:pairs.map(p=>p.name+' '+p.range).join('；'))+'</p><p class="strategy-description">'+esc(description)+'</p>'+strategyMetricTable(pairs,common,normalized)+'<small>'+esc(notes)+'</small>'+dates+'</div>';
   }).join('');
 }
 function workspaceComparisonScopes(stage,groups,readDays=groupDays){
