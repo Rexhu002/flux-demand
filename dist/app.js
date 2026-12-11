@@ -351,7 +351,7 @@ function openDialog(html){
   if(ownerPicker?.dataset?.liveOwner)void loadOwnerPicker(ownerPicker);
 }
 function demandEditSignature(form){
-  const setupFields=new Set([...experimentSetupKeys,...didDates.map(([key])=>'did_'+key),'armStart','armEnd','didSameSids','expStartMode','armReason','activateDraft','trackingPlacements','mergeTrackingPlacements','segmentPlacements']);
+  const setupFields=new Set([...experimentSetupKeys,...didDates.map(([key])=>'did_'+key),'armStart','armEnd','didSameSids','didHistoricalCut','expStartMode','armReason','activateDraft','trackingPlacements','mergeTrackingPlacements','segmentPlacements']);
   return JSON.stringify([...new FormData(form)].filter(([key])=>!setupFields.has(key)));
 }
 // Include unnamed SID and placement controls as well as named form fields.

@@ -266,8 +266,8 @@ test('shared experiment setup applies settings and SID changes atomically to the
       querySelector:key=>field(a[{'[data-arm-name]':'name','[data-arm-strategy]':'strategy','[data-arm-sid]':'sid','[data-arm-share]':'share'}[key]])}))};
   const form={elements,querySelector:()=>panel};
   panel.dataset.initial=JSON.stringify(ctx.armInputs(panel));ctx.draftValues=()=> 'edited';
-  elements.did_start=field();elements.did_intervention=field();elements.did_end=field();
-  elements.did_start.value='2026-11-21';elements.did_intervention.value='2026-11-24';
+  elements.did_start=field();elements.did_end=field();
+  elements.did_start.value='2026-11-21';elements.launchDate.value='2026-11-24';
   const rolling=ctx.applyExperimentSetup(row,form,updatedAt);
   assert.equal(rolling.didWindows[0].endMode,'segment');
   assert.equal(ctx.currentDidWindow(rolling).end,'2026-11-29');
@@ -276,7 +276,8 @@ test('shared experiment setup applies settings and SID changes atomically to the
   assert.equal(ctx.runNumber(metadata),1);assert.equal(metadata.guardrail,'old guardrail');assert.equal(ctx.currentDidWindow(metadata).intervention,'2026-11-24');
   assert.throws(()=>ctx.applyExperimentSetup(metadata,form,updatedAt),/配置已更新/);
   arms[1].sid='C';elements.armReason.value='rollout';
-  for(const key of ['did_start','did_intervention','did_end'])elements[key].value='';
+  elements.launchDate.defaultValue=metadata.launchDate;
+  for(const key of ['did_start','did_end'])elements[key].value='';
   panel.dataset.baseline=ctx.experimentSetupBaseline(metadata);
   const next=ctx.applyExperimentSetup(metadata,form,updatedAt);
   assert.equal(ctx.currentDidWindow(next),undefined);assert.equal(ctx.currentDidWindow(next.segmentHistory[0]).end,'2026-11-29');
@@ -358,4 +359,18 @@ test('December switch separates the first A/B day from the event and checks DID 
   assert.equal(ctx.resolveDidWindow(row,saved).end,'2026-12-11');
   assert.equal(ctx.resolveDidWindow({...row,closed:'2026-12-10'},saved).end,first);
   assert.equal(ctx.resolveDidWindow(row,current).end,end); // a captured report keeps its exact dates
+});
+
+test('segment and report editors share the effective day while an old DID boundary can be retained or released',()=>{
+  const ctx=app(),row={sidStart:'2026-12-08',launchDate:'2026-12-10'};
+  const fields={did_start:{value:'2026-12-09'},did_end:{value:'2026-12-12'}};
+  const input=()=>ctx.didInputConfig(row,{elements:fields});
+  assert.doesNotMatch(ctx.didDateFields(),/did_intervention|didHistoricalCut/);
+  assert.equal(input().intervention,'2026-12-10');assert.equal(input().interventionMode,'segment');
+  const prior={intervention:'2026-12-11'};
+  assert.match(ctx.didDateFields(prior),/沿用历史 DID 分界日 2026-12-11/);
+  fields.didHistoricalCut={checked:true,value:prior.intervention};
+  assert.equal(input().intervention,'2026-12-11');assert.equal(input().interventionMode,undefined);
+  fields.didHistoricalCut.checked=false;row.launchDate='';
+  assert.equal(input().intervention,'2026-12-08');assert.equal(input().interventionMode,'segment');
 });

@@ -52,7 +52,7 @@ async function reviewExperimentSetup(form){
   const panel=form.querySelector('#demand-arm-fields');
   if(!panel||panel.hidden||panel.dataset.fieldsBaseline===draftValues(panel,'segmentPlacements'))return true;
   const {armStart,expStart,expStartMode,launchDate}=form.elements;
-  const launch=panel.dataset.newRun==='true'&&launchDate.value===launchDate.defaultValue?'':launchDate.value;
+  const launch=launchDate.value;
   const action=await chooseExperimentStart(armStart.value,expStart.value,launch);
   if(action==='cancel')return false;
   if(action==='follow'){
@@ -111,7 +111,9 @@ function armOverview(stage,arms=knownArms(stage)){
 }
 function experimentSetupFacts(stage){
   const did=storedDidWindow(stage);
-  const values=[...(did?didDates.map(([key,label])=>['DID '+label,key==='end'&&did.endMode==='segment'?'随分段更新':did[key]]):[]),['策略生效日',stage.launchDate||stage.sidStart||stage.start],['A/B 统计区间',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
+  const effective=stage.launchDate||stage.sidStart||stage.start;
+  const historicalCut=did?.interventionMode!=='segment'&&did?.intervention!==effective?did?.intervention:'';
+  const values=[['策略生效日',effective],['历史 DID 分界日',historicalCut],...(did?didDates.map(([key,label])=>['DID '+label,key==='end'&&did.endMode==='segment'?'随分段更新':did[key]]):[]),['A/B 统计区间',stage.expStart||stage.expEnd?pairDates(stage.expStart,stage.expEnd):''],
     ['实验编号',stage.experimentId],['日报指标',[stage.primaryMetric,stage.unit].filter(Boolean).join(' · ')],
     ['护栏指标与表现',stage.guardrail],['来源备注',stage.source]].filter(([,value])=>value);
   return values.length?'<dl class="request-facts">'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>':'';
@@ -164,10 +166,10 @@ function mountExperimentSetup(target,row={}){
   target.innerHTML=scopePicker(demandSelection??trackPlacements(row))+
     '<section><h3>实验分组与 SID</h3><p class="exp-note">同组多个 SID 用逗号分隔。复制一列 SID 可按分组逐行粘贴。</p>'+
     armSections(arms,true)+'</section><div data-arm-effective class="formgrid"><label class="field">SID 切换日（北京时间）<input required name="armStart" type="date" max="'+reportToday()+'" value="'+esc(initialSid)+'"></label>'+
+    '<label class="field">策略生效日<input name="launchDate" type="date" value="'+esc(row.launchDate||'')+'"><small>普通 A/B 和 DID 共用，留空沿用 SID 切换日</small></label>'+
     (existing?'<label class="field">调整原因<input name="armReason" maxlength="120"></label>':'')+'</div>'+
     (existing?'':'<label><input name="activateDraft" type="checkbox">保存后让分组生效并开始追踪</label>')+
     '<p class="arm-effect" role="status"></p><details class="config-params"><summary>调整 A/B 统计日期</summary><div class="formgrid">'+
-    '<label class="field">策略生效日<input name="launchDate" type="date" value="'+esc(row.launchDate||'')+'"><small>实际影响流量的日期，留空沿用 SID 切换日</small></label>'+
     '<label class="field">计划首个统计日<input name="expStart" type="date" value="'+esc(beginDate)+'"></label>'+
     '<label class="field">首日规则<select name="expStartMode"><option value="follow" '+(mode==='follow'?'selected':'')+'>跟随切换日（次日）</option><option value="manual" '+(mode==='manual'?'selected':'')+'>手动指定</option></select></label>'+
     '<label class="field">最后统计日（含当天）<input name="armEnd" type="date" value="'+esc(row.expEnd||'')+'"><small>留空持续追踪</small></label></div></details>'+
@@ -176,11 +178,19 @@ function mountExperimentSetup(target,row={}){
   target.dataset.isNew=String(row.id==null);
   target.dataset.baseline=experimentSetupBaseline(row);
   let switching=false,currentSid=initialSid,nextSid=armInitialDate(row,true),previousDate=initialSid,originalBegin=beginDate,originalMode=mode;
+  let currentLaunch=row.launchDate||'',nextLaunch='';
   const update=event=>{
     const edited=armInputs(target),newRun=existing&&!matchingArms(row,edited)&&JSON.stringify(edited)!==target.dataset.initial;
     const form=target.closest('form'),field=form.elements.armStart;
     const changedRun=switching!==newRun;
     if(changedRun){
+      const launch=form.elements.launchDate;
+      if(newRun){
+        currentLaunch=launch.value;
+        launch.value=currentLaunch===launch.defaultValue?nextLaunch:currentLaunch;
+      }else{
+        nextLaunch=launch.value;launch.value=currentLaunch;
+      }
       if(newRun){currentSid=field.value;originalBegin=form.elements.expStart.value;originalMode=form.elements.expStartMode.value;field.value=currentSid===initialSid?nextSid:currentSid;}
       else{nextSid=field.value;field.value=currentSid;}
       if(!demandSelection&&Array.isArray(row.trackingPlacements)&&Array.isArray(row.placements)&&
@@ -196,9 +206,11 @@ function mountExperimentSetup(target,row={}){
     if(did&&target.dataset.newDidRun!==String(newRun)){
       for(const [key] of didDates){
         const field=form.elements['did_'+key],pristine=field.value===field.defaultValue;
-        field.defaultValue=newRun||key==='end'&&did.endMode==='segment'||key==='intervention'&&did.interventionMode==='segment'?'':did[key]||'';
+        field.defaultValue=newRun||key==='end'&&did.endMode==='segment'?'':did[key]||'';
         if(pristine)field.value=field.defaultValue;
       }
+      const historical=form.elements.didHistoricalCut;
+      if(historical){historical.disabled=newRun;historical.checked=historical.defaultChecked=!newRun;}
       const check=form.elements.didSameSids;
       check.checked=check.defaultChecked=!newRun&&did.baselineScope==='same-sids';
       target.dataset.newDidRun=String(newRun);
@@ -209,7 +221,7 @@ function mountExperimentSetup(target,row={}){
     }
     const planned=!existing&&!form.elements.activateDraft.checked;
     const launch=form.elements.launchDate,begin=form.elements.expStart;
-    const effective=(!newRun||launch.value!==launch.defaultValue)&&launch.value||date;
+    const effective=launch.value||date;
     const first=[sidNextDay(date),sidNextDay(effective),begin.value].filter(Boolean).sort().at(-1);
     const ids=groups=>new Set(groups.flatMap(a=>a.sid.split(/[,，、]/).map(s=>s.trim()).filter(Boolean)));
     const before=ids(arms),after=ids(edited);
@@ -314,7 +326,7 @@ function applyExperimentFields(row,form,now){
   const values={};
   for(const k of experimentSetupKeys){
     const field=form.elements[k];
-    if(field.value!==field.defaultValue)values[k]=field.value.trim();
+    if(field.value!==field.defaultValue||(panel.dataset.newRun==='true'&&k==='launchDate'))values[k]=field.value.trim();
   }
   // Date-only edits also work on older records whose SID configuration is incomplete.
   const sameArms=panel.dataset.initial===JSON.stringify(armInputs(panel));
