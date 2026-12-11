@@ -4,12 +4,21 @@ const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const sha=git('rev-parse','HEAD'),previous=process.argv[2]||null;
 const tested=readFileSync('.github/upgrade-from','utf8').trim().split(/\s+/);
 const refs=new Set([...tested,...(previous?[previous]:[])]);
+// Older packages shipped the entire migration directory. Later packages use an explicit file list.
+function shippedMigrations(ref){
+  const paths=git('ls-tree','-r','--name-only',ref,'--','drizzle').split('\n').filter(path=>path.endsWith('.sql'));
+  if(!git('ls-tree','--name-only',ref,'--','scripts/release-files.mjs'))return paths;
+  const included=new Set(git('show',ref+':.dockerignore').split(/\r?\n/));
+  return paths.filter(path=>included.has('!'+path));
+}
+const currentMigrations=shippedMigrations(sha);
 const comparisons={};
 for(const base of refs){
   git('merge-base','--is-ancestor',base,sha);
   const changedFiles=git('diff','--no-renames','--name-only','-z',base,sha).split('\0').filter(Boolean);
+  const oldMigrations=new Set(shippedMigrations(base));
   comparisons[base]={behindBy:Number(git('rev-list','--count',base+'..'+sha)),changedFiles,
-    newMigrations:git('diff','--diff-filter=A','--name-only',base,sha,'--','drizzle/*.sql').split('\n').filter(Boolean)};
+    newMigrations:currentMigrations.filter(path=>!oldMigrations.has(path))};
 }
 const diff=comparisons[previous||tested[0]];
 const impact=JSON.parse(readFileSync('.github/stable-impact.json','utf8'));

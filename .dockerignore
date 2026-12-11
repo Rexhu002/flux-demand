@@ -136,6 +136,8 @@
 !tests/company.test.mjs
 !tests/database.test.mjs
 !tests/demand-privacy.test.mjs
+!tests/demand-timeline.test.mjs
+!tests/external-did.test.mjs
 !tests/demo.test.mjs
 !tests/deployment-check.test.mjs
 !tests/evidence-readout.test.mjs
@@ -191,3 +193,4 @@
 !drizzle/0023_experiment_failure_streak.sql
 !drizzle/0024_source_read_health.sql
 !drizzle/0025_experiment_lifecycle.sql
+!drizzle/0026_experiment_seed_dedup.sql
