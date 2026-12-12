@@ -167,6 +167,19 @@ function referenceOwnerSelect(row,selected){
 function externalDidPreview(lines){
   return lines.filter(line=>line.includes(' · DID ')&&line.includes(' · 前后有效天数 '));
 }
+function referenceHeadline(ref){
+  const first=externalDidPreview(ref.lines)[0];
+  if(first)return first.split(' · 前后有效天数')[0];
+  const did=ref.lines.find(line=>line.includes('DID 估计值 '));
+  if(did)return workspaceDidHighlights(did).slice(0,2).join(' · ');
+  const line=ref.lines.find(l=>!l.includes('（SID ')&&!l.includes('产出至 '))||ref.lines[0];
+  return [ref.method==='did'?'DID':'普通实验',line].filter(Boolean).join(' · ');
+}
+function workspaceDidHighlights(did){
+  const parts=did.split('。').map(s=>s.trim());
+  return [parts.find(p=>p.startsWith('数据来源：'))?.slice(5),parts[0],
+    parts.find(p=>p.includes('干预后均值')),parts.find(p=>p.includes('有效天数'))].filter(Boolean);
+}
 function referencePreview(lines){
   if(!lines.length)return '<p>本次没有可附的实验数据。</p>';
   const items=values=>values.map(line=>'<p>'+esc(line)+'</p>').join('');
@@ -178,9 +191,9 @@ function referencePreview(lines){
   }
   const did=lines.find(line=>line.includes('DID 估计值 '));
   if(did){
-    const [summary,...details]=did.split('。');
-    return items([summary])+'<details><summary>分组、有效日期与计算依据</summary>'+
-      items([...lines.filter(line=>line!==did),...details.filter(Boolean)])+'</details>';
+    const summary=workspaceDidHighlights(did);
+    return '<div class="reference-outcome">'+items(summary)+'</div><details><summary>分组 SID 与分析窗口</summary>'+
+      items([...lines.filter(line=>line!==did),...did.split('。').filter(p=>p.trim()&&!summary.includes(p.trim()))])+'</details>';
   }
   const result=lines.findIndex((line,i)=>i>0&&/日均消耗|原值变化|等流量变化|相对变化|DID|[+−-]\d[\d.]*%/.test(line));
   const selected=new Set([0,result>0?result:1]);

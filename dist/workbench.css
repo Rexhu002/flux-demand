@@ -1045,3 +1045,39 @@ experiment-availability:not([hidden]){display:block;font-size:.8rem;color:var(--
 .review-warning a,.review-warning button{color:inherit;font-weight:600;text-decoration:underline}
 .board-coverage{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0;font-size:13px}
 .board-coverage span{padding:4px 9px;color:var(--subtle)}
+
+/* Reserve the middle of a short period for opening and dragging it. */
+.gremove-slot.short-period{justify-content:flex-end}
+.gremove-slot.short-period .gremove-period{position:relative;left:auto;transform:translate(calc(100% - 3px),-35%)}
+.gremove-slot.short-period.last-column{justify-content:flex-start}
+.gremove-slot.short-period.last-column .gremove-period{transform:translate(calc(-100% + 3px),-35%)}
+.gremove-slot:not(.short-period) .gremove-period{transform:translateY(-58%)}
+dialog.date-rule-dialog[open],dialog.date-rule-dialog[open]>form{height:fit-content;min-height:0;max-height:90dvh}
+dialog.date-rule-dialog[open]{overflow:auto}
+.date-rule-dialog .remove-schedule{border-color:#c68778;color:#a33022;background:#fff6f3}
+.date-rule-dialog .remove-schedule:hover{background:#ffe9e3}
+#dataset-space .explore-chip button[data-clear-board],.demand-table .cell-form button{
+  min-width:28px;min-height:28px;flex-shrink:0;border-radius:4px
+}
+#dataset-space .explore-chip button[data-clear-board]:hover,.demand-table .cell-form button:hover{background:#172c2112}
+#data-admin-space td a{display:inline-flex;align-items:center;min-height:30px}
+.arm-list>.arm-entry:only-child [data-remove-arm],.report-group-choice[hidden]{display:none!important}
+.arm-section .result-heading:has([data-undo-arm]){flex-wrap:wrap}
+[data-workspace-report]>.report-group-choice{margin:0 0 12px}
+.as-item-actions .as-secondary{grid-column:1/-1;text-align:right;font-size:13px;color:var(--subtle)}
+.as-secondary summary{cursor:pointer;padding:6px 7px}
+.as-secondary[open] button{display:block;margin-left:auto}
+#results .board .empty-column{flex-basis:115px;min-height:80px}
+#results .board .empty-column h3{font-size:13px;line-height:1.5;word-break:keep-all}
+@media(min-width:721px){
+  .compact-rail #sidebar-identity .identity-copy small,.member-shell[data-compact=true] .member-rail .sidefoot small{
+    display:block;width:62px;position:relative;left:50%;transform:translateX(-50%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+  }
+}
+@media(max-width:700px){
+  #results .gtools{padding:8px 10px;gap:6px}
+  #results .glegend,#results .calendar-key{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;width:100%;max-width:100%;min-width:0;padding-block:4px}
+  #results .glegend-source{flex-shrink:0;min-height:32px}
+  #results .gantt-help{margin:0 10px 6px}
+  #request-pool:has(.gscroll) .filterbar{padding-block:4px}
+}

@@ -705,7 +705,10 @@ document.addEventListener('click',e=>{
   if(b.dataset.reportMethod==='did'){
     const title='AD-'+row.id+' 第 '+stage.number+' 段 · 工作区 DID 报告';
     const report=document.querySelector('#exp-content [data-workspace-report] #experiment-analysis');
-    const snapshot=report?.cloneNode(true),choice=report?.querySelector('[data-did-detail]')?.value;
+    const picker=report?.closest('[data-workspace-report]')?.querySelector('.report-group-choice');
+    if(picker&&!report.querySelector('[data-did-result]:not([hidden])')){toast('请先选择比较分组');return;}
+    const snapshot=report?.cloneNode(true),choice=picker?.querySelector('select')?.value;
+    if(snapshot&&picker&&!report.contains(picker))snapshot.prepend(picker.cloneNode(true));
     for(const option of snapshot?.querySelectorAll('[data-did-detail] option')||[])option.toggleAttribute('selected',option.value===choice);
     downloadExperimentDocument(title,'<p>工作区数据 · '+esc(segmentLabel(stage))+' · '+esc(trackPlacements(filtered).join('、'))+'</p>'+(snapshot?.innerHTML||didPanel(filtered,true)));
     return;

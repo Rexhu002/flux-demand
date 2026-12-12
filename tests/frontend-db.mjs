@@ -206,6 +206,23 @@ await vm.runInContext(`(async()=>{
     assert.ok($('#active-filters').innerHTML.includes('data-filter-value="开发中"'));
     assert.ok($('#active-filters').innerHTML.includes('data-filter-value="实验中"'));
   }
+  {
+    const input={focus(){},select(){}},host={innerHTML:'',querySelector:()=>input,isConnected:true};
+    const pencil={dataset:{field:'title'},closest:name=>name==='tr'?{dataset:{id:'801'}}:host};
+    const root=$('#results'),original=root.querySelector,owner=workspaceState.access.preferenceOwner;
+    root.querySelector=selector=>selector.includes('data-field="title"')?pencil:original(selector);
+    view.layout='list';draw();openCell(pencil);input.value='待保存的标题';
+    view.layout='board';draw();assert.equal(activeCell,null);
+    input.value='';workspaceState.access.preferenceOwner='different-owner';
+    view.layout='list';draw();assert.equal(activeCell,null);
+    workspaceState.access.preferenceOwner=owner;
+    draw();assert.equal(input.value,'待保存的标题');
+    closeCell();draw();assert.equal(activeCell,null);
+    openCell(pencil);input.value='不应覆盖并发修改';
+    view.layout='board';draw();const oldTitle=rows[0].title;rows[0].title='已另存的标题';
+    view.layout='list';draw();assert.equal(activeCell,null);
+    rows[0].title=oldTitle;root.querySelector=original;
+  }
   view.engineer=['研发丙'];assert.deepEqual(globalThis.filtered().map(r=>r.id),[801]);
   workspaceState.access.assignmentPeople=previousRoster;
   rows=filterRows;Object.assign(view,filterBaseline);

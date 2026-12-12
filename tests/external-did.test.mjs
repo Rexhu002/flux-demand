@@ -72,3 +72,31 @@ test('external DID keeps the clicked arm in the preview, daily draft and saved q
   el.data.arms.pop();
   assert.throws(()=>el.citationLines('did'),/原 DID 比较组已不可用/);
 });
+
+test('source switch maps placement and both SID sets in either direction without falling back to strategy B',()=>{
+  const ctx={document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},
+    customElements:{define(){}},Option:class{},esc:String};
+  for(const file of ['did','group-report','experiments','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
+  const pair=(c,t)=>JSON.stringify([true,c,t]);
+  const panels=['B','C1、C2','C1、C2'].map((s,i)=>({hidden:i!==0,dataset:{placement:i===2?'其他':'推荐',pair:pair('A',s),didResult:String(i)}}));
+  const select={querySelector(){},prepend(){},closest(){return {hidden:false}}};
+  const ws={querySelector:()=>select,querySelectorAll:()=>panels};
+  const report={placement:'推荐',did:{window:{}},data:{arms:[
+    {id:'a',role:'control',sids:['A']},{id:'b',role:'treatment',sids:['B']},{id:'c',role:'treatment',sids:['C2','C1']}]},
+    didPair:pair('a','c'),draw(){this.drawn=this.didPair;}};
+  const stack={nextElementSibling:ws,querySelectorAll:()=>[report],dataset:{}};
+  ctx.syncDidFocus=()=>{};
+  ctx.externalDidComparisons=()=>({pairs:['b','c'].map(t=>({key:pair('a',t)}))});
+  assert.equal(ctx.transferDidChoice(stack,'workspace'),pair('A','C1、C2'));
+  assert.deepEqual(panels.map(p=>p.hidden),[true,false,true]);
+  report.didPair=pair('a','b');
+  assert.equal(ctx.transferDidChoice(stack,'external'),pair('a','c'));
+  assert.equal(report.drawn,pair('a','c'));
+  panels[2].dataset.placement='推荐';
+  assert.equal(ctx.transferDidChoice(stack,'workspace'),'');
+  assert.ok(panels.every(p=>p.hidden));
+  panels[1].hidden=false;
+  report.data.arms[2].sids=['changed'];
+  assert.equal(ctx.transferDidChoice(stack,'external'),'');
+  assert.equal(report.drawn,'unmatched');
+});

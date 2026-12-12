@@ -326,17 +326,20 @@ function didPanel(row,readOnly=false,pair=""){
     const group=sources.find(s=>s.key===p.key)?.group;
     return group?JSON.stringify([true,group.controlSid,group.sid]):JSON.stringify([false,'control','treatment']);
   };
+  const place=p=>sources.find(s=>s.key===p.key)?.group.placement||'';
   const matches=pair?sources.filter(o=>JSON.stringify([true,o.group.controlSid,o.group.sid])===pair&&comparisons.some(p=>p.key===o.key)):[];
   const requested=pair==='[false,"control","treatment"]'?'daily':matches.length===1?matches[0].key:null;
   const selected=pair?comparisons.findIndex(o=>o.key===requested):Math.max(0,comparisons.findIndex(o=>o.key===chosen));
-  const picker=comparisons.length>1||selected<0?'<label class="report-group-choice">比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>请确认版位和分组</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
-  return '<section class="did-comparisons"><did-focus hidden></did-focus>'+picker+head+didMatrix(comparisons,w)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
+  const picker=comparisons.length?'<label class="report-group-choice" '+(comparisons.length===1&&selected>=0?'hidden':'')+'>比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>请确认版位和分组</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
+  return '<section class="did-comparisons"><did-focus hidden></did-focus>'+picker+head+didMatrix(comparisons,w)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-placement="'+esc(place(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }
 function syncDidFocus(section){
   const current=section.querySelector('[data-did-result]:not([hidden])');
   focusStrategyMatrix(section.querySelector('.strategy-matrix table'),current?.dataset.observation);
   const workspace=section.closest('[data-workspace-report]');
   if(workspace){
+    const picker=workspace.querySelector('.report-group-choice');
+    if(picker&&picker.parentElement!==workspace)workspace.prepend(picker);
     workspace.dataset.focusPair=current?.dataset.pair||'';
     markReportPair(workspace);
   }
@@ -346,8 +349,12 @@ if(typeof customElements!=='undefined')customElements.define('did-focus',class e
 });
 document.addEventListener('change',event=>{
   if(!event.target.matches?.('[data-did-detail]'))return;
-  for(const panel of event.target.closest('.did-comparisons').querySelectorAll('[data-did-result]'))panel.hidden=panel.dataset.didResult!==event.target.value;
-  syncDidFocus(event.target.closest('.did-comparisons'));
+  const workspace=event.target.closest('[data-workspace-report]');
+  const section=event.target.closest('.did-comparisons')||workspace?.querySelector('.did-comparisons');
+  if(!section)return;
+  for(const panel of section.querySelectorAll('[data-did-result]'))panel.hidden=panel.dataset.didResult!==event.target.value;
+  syncDidFocus(section);
+  if(workspace&&typeof rememberWorkspacePair==='function')rememberWorkspacePair(workspace);
 });
 function didPanelHeader(row,readOnly,w,external=false){
   const metric=experimentMetricLabel(didSeries(row).metric);

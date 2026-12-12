@@ -153,3 +153,9 @@ console.log('PASS year boundary, leap day, single continuous bars and read-only 
   const shifted={...cleared,...ctx.ganttExperimentPatch(cleared,{expStart:'2020-12-02',expEnd:'2020-12-05'})};
   assert.equal(ctx.ganttScheduleRow(shifted).expStart,'2020-12-02');assert.equal(shifted.expEnd,'2020-11-22');
 }
+
+context.records=[slot(8,1,'2026-11-04'),slot(9,2,'2026-11-05','2026-11-12')];
+const shortMarkup=render();
+assert.match(shortMarkup,/class="gremove-slot short-period"[^>]*><button[^>]*data-demand="8"/);
+assert.match(shortMarkup,/class="gremove-slot"[^>]*><button[^>]*data-demand="9"/);
+console.log('PASS short schedule bars place their removal control outside the drag target');

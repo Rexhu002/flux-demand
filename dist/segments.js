@@ -129,8 +129,13 @@ function armFields(role,arm={},draft=false){
     '<label class="field">SID'+(draft?'（待分配可留空）':'')+'<input data-arm-sid placeholder="多个 SID 用逗号分隔" '+(draft?'':'required')+' maxlength="240" value="'+esc(arm.sid)+'"></label></div>'+
     '<label class="field">策略描述<textarea data-arm-strategy '+(draft?'':'required')+' maxlength="500" rows="2">'+esc(arm.strategy)+'</textarea></label>'+
     '<label class="field">计划流量占比（%，可选）<input type="number" data-arm-share min="0" max="100" step="any" value="'+esc(arm.share??'')+'"></label>'+
-    '<button type="button" class="outline" data-remove-arm>移除此组</button></fieldset>';
+    '<button type="button" class="outline" data-remove-arm aria-label="移除'+esc(label+' '+(arm.name||label))+'">移除此组</button></fieldset>';
 }
+document.addEventListener('input',e=>{
+  if(!e.target.matches?.('[data-arm-name]'))return;
+  const entry=e.target.closest('.arm-entry');
+  if(entry)entry.querySelector('[data-remove-arm]').setAttribute('aria-label','移除'+(entry.dataset.armRole==='control'?'对照组':'实验组')+' '+e.target.value);
+});
 function armSections(arms,draft=false){
   const section=role=>{
     const label=role==='control'?'对照组':'实验组',items=arms.filter(a=>a.role===role);
@@ -583,6 +588,28 @@ document.addEventListener('change',e=>{
   render();
 });
 document.addEventListener('click',e=>{
+  const replace=e.target.closest('[data-remove-arm]');
+  if(replace){
+    const entry=replace.closest('.arm-entry'),list=entry.closest('.arm-list');
+    if(list.children.length===1){
+      const field=entry.querySelector('[data-arm-sid]');
+      field.focus();field.select();
+      toast('需保留一组，可直接修改组名和 SID');return;
+    }
+    const anchor=entry.nextElementSibling,next=anchor||entry.previousElementSibling;
+    entry.remove();next.querySelector('[data-arm-name]').focus();
+    list.dispatchEvent(new Event('input',{bubbles:true}));
+    const header=list.previousElementSibling;
+    header.querySelector('[data-undo-arm]')?.remove();
+    const undo=document.createElement('button');
+    undo.type='button';undo.className='outline';undo.dataset.undoArm='';
+    undo.textContent='撤销移除';
+    undo.onclick=()=>{
+      list.insertBefore(entry,anchor?.isConnected?anchor:null);undo.remove();
+      list.dispatchEvent(new Event('input',{bubbles:true}));entry.querySelector('input').focus();
+    };
+    header.append(undo);return;
+  }
   const add=e.target.closest('[data-add-arm]');
   if(add){
     const list=add.closest('.arm-section').querySelector('.arm-list'),role=add.dataset.addArm;
@@ -590,8 +617,7 @@ document.addEventListener('click',e=>{
     list.insertAdjacentHTML('beforeend',armFields(role,{name},true));
     list.lastElementChild.querySelector('input').focus();list.dispatchEvent(new Event('input',{bubbles:true}));return;
   }
-  const remove=e.target.closest('[data-remove-arm]');
-  if(remove){const list=remove.closest('.arm-list');remove.closest('.arm-entry').remove();list.dispatchEvent(new Event('input',{bubbles:true}));return;}
+
   const b=e.target.closest('[data-switch-sid],[data-export-segments]');
   if(!b)return;
   const row=rows.find(r=>r.id===Number(b.dataset.switchSid||b.dataset.exportSegments));

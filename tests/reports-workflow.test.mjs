@@ -332,3 +332,23 @@ test('new demand blocks only while there are no eligible owners, preserving the 
   page.evaluate("assignmentOptions=()=>[['dev','成员']];showOwnerSetup(draftForm)");
   assert.equal(page.evaluate('enroll.button.disabled'),false);
 });
+
+test('copy one week card includes pending text and never commits skip, pin or judgment',async t=>{
+  const db=await newDb(t),page=await openReports(db);
+  const demand={id:1,title:'推荐卡',state:'开发中',cat:'流量策略',priority:'P1 高',rank:1,owner:'',
+    created:currentDay,updated:currentDay,logs:[{at:currentDay+'T01:00:00Z',text:'放量检查'}]};
+  await page.evaluate('writeCollections({demands:'+JSON.stringify([demand])+'}).then(updateRowsFromDatabase)');
+  await page.dispatch('click','[data-report-mode]','week');
+  await eventually(()=>page.history().some(r=>r.mode==='week'));
+  page.evaluate(`
+    globalThis.copied=[];
+    copyReportRich=async text=>{copied.push(text);return true};
+    weekScratchMemory.set(weekScratchKey(1,currentWorkPeriod().start),{base:'null',
+      fields:{judgment:'暂缓放量',nextStep:'核查回传',pinned:true,hidden:true}});
+  `);
+  await page.dispatch('click','[data-copy-brief]','1');
+  assert.match(page.evaluate('copied[0]'),/暂缓放量.*核查回传/);
+  assert.equal(page.evaluate('weekScratchMemory.size'),1);
+  assert.equal(page.evaluate('rows.find(r=>r.id===1).weeklyNotes'),undefined);
+  assert.equal(page.evaluate('workReportView.drafts.get(currentWorkPeriod().key).weeklyItems.length'),1);
+});

@@ -521,7 +521,10 @@ function assistantRow(item){
     '<h3>'+esc(item.title)+'</h3>'+context+
     (!handled&&item.nextStep?'<p class="as-next"><strong>下一步</strong>'+esc(item.nextStep)+'</p>':'')+
     assistantEpisode(item)+(explanation?'<p class="as-reason"><strong>'+(item.kind==='rule'?'触发原因':'备注')+'</strong>'+esc(explanation)+'</p>':'')+
-    assistantFollowupHistory(item)+'</div><div class="as-item-actions">'+link+(item.rollout?'':actions.join(''))+'<button type="button" data-im-reminder="'+esc(item.key)+'">发送到 IM</button>'+'</div></li>';
+    assistantFollowupHistory(item)+'</div><div class="as-item-actions">'+link+
+    (item.rollout?'':actions.slice(0,2).join(''))+
+    '<details class="as-secondary"><summary>更多操作</summary>'+
+      (item.rollout?'':actions.slice(2).join(''))+'<button type="button" data-im-reminder="'+esc(item.key)+'">发送到 IM</button></details></div></li>';
 }
 function assistantList(items){
   return '<ul class="as-items">'+items.map(assistantRow).join('')+'</ul>';

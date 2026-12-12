@@ -469,7 +469,7 @@ async function quickSave(id,field,raw,previous) {
   }
   const choices={priority:prs,state:states,cat:cats}[field];
   if (choices && !choices.includes(value)) return;
-  if (String(row[field])===value) { render(); return; }
+  if (String(row[field])===value) { closeCell();render(); return; }
   const now=new Date().toISOString();
   const log=poolLabels[field]+'由「'+row[field]+'」调整为「'+value+'」';
   const updated=current.map(r=>r.id!==id?r:{...r,[field]:field==='rank'?r.rank:value,updated:now,logs:[...r.logs,{at:now,text:log}]});
@@ -526,21 +526,45 @@ document.addEventListener('submit',async event=>{
 });
 
 let activeCell = null;
-function closeCell() {
+const titleDrafts=new Map();
+function titleDraftKey(id){
+  return JSON.stringify([companyId,workspaceState.access?.preferenceOwner,id]);
+}
+function closeCell(keep=false) {
+  if(activeCell?.field==='title'){
+    const {id,previous,key,host}=activeCell;
+    const value=host.querySelector('input')?.value;
+    if(keep&&value!=null&&value!==previous)titleDrafts.set(key,{id,previous,value});
+    else titleDrafts.delete(key);
+  }
   if (activeCell?.host.isConnected) activeCell.host.innerHTML=activeCell.html;
   activeCell=null;
 }
 
-function openCell(button) {
+function restoreTitleScratch(root){
+  for(const [key,draft] of titleDrafts){
+    if(key!==titleDraftKey(draft.id))continue;
+    const row=rows.find(r=>r.id===draft.id);
+    if(!row||row.title!==draft.previous){titleDrafts.delete(key);continue;}
+    const button=root.querySelector('tr[data-id="'+draft.id+'"] [data-field="title"]');
+    if(button){openCell(button,draft);break;}
+  }
+}
+function openCell(button,draft=null) {
+  if(activeCell?.field==='title'&&activeCell.host.querySelector('input')?.value!==activeCell.previous&&
+      !confirm('需求名称尚未保存，放弃修改并编辑其他字段？'))return;
   closeCell();
   const field=button.dataset.field, id=Number(button.closest('tr').dataset.id);
   const row=rows.find(r=>r.id===id), host=button.closest('.editable');
   if (!row || !host) return;
-  activeCell={id,field,previous:row[field],host,html:host.innerHTML};
+  activeCell={id,field,key:titleDraftKey(id),previous:row[field],host,html:host.innerHTML};
   const max=rows.filter(r=>!r.archived).length;
   const attrs=field==='rank'?'type="number" min="1" max="'+max+'" step="1"':'type="text" maxlength="'+(field==='title'?100:30)+'"';
   host.innerHTML='<form class="cell-form"><input required '+attrs+' aria-label="'+poolLabels[field]+'" value="'+esc(row[field])+'"><button type="submit" title="保存" aria-label="保存">✓</button><button type="button" data-cancel-cell title="取消" aria-label="取消">×</button></form>';
-  const input=host.querySelector('input');input.focus();input.select();
+  const input=host.querySelector('input');
+  if(field==='title')draft??=titleDrafts.get(activeCell.key);
+  if(draft&&draft.previous===row.title){input.value=draft.value;input.title='尚未保存，按 Enter 保存或 Esc 取消';}
+  else{input.focus();input.select();}
 }
 
 document.addEventListener('submit',event=>{

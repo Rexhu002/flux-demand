@@ -489,7 +489,7 @@ function experimentWindowPrompt(title,html,buttons){
 }
 function chooseGanttExperimentAction(row){
   return experimentWindowPrompt('移除实验排期', '<p>'+esc(row.title)+'</p><p>实际观察期：'+esc(pairDates(row.expStart,row.expEnd))+'。仅移除计划排期会继续按原观察期取数。</p>',
-    '<button class="outline" value="edit">调整实际观察期…</button><button class="primary" value="clear">仅移除计划排期</button>');
+    '<button class="outline" value="edit">调整实际观察期…</button><button class="outline remove-schedule" value="clear">仅移除计划排期</button>');
 }
 function ordinaryQueryWindow(row,yesterday){
   const first=[row.expStart,row.sidStart&&shiftDate(row.sidStart,1),row.launchDate&&shiftDate(row.launchDate,1)].filter(Boolean).sort().at(-1);

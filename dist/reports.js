@@ -176,11 +176,12 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const lines=['状态　'+state,'上次判断　'+(previous.get(row.id)||(prior?prior.date+' 进展 · '+prior.decision:'此前未记录判断'))];
     for(const n of current)if(n.progress||n.plan||n.design)lines.push(n.date+'　'+[n.progress,n.plan,n.design].filter(Boolean).join(' · '));
     const suggested=current.find(n=>n.decision)?.decision||'';
-    const judgment=(note?.judgment||suggested).replace(/\s+/g,' ').trim(),nextStep=note?.nextStep?.replace(/\s+/g,' ').trim();
-    const conclusion=[judgment,nextStep&&'下一步：'+nextStep].filter(Boolean).join('；');
+    const conclusion=weekConclusion(note,suggested);
     lines.splice(1,0,'本周判断与下一步　'+(conclusion||'待负责人补充'));
-    lines.push(...logs,...(refs.length&&findings.length?['工作区实验观测',...findings]:findings),...refs.map(ref=>'引用记录　'+referenceText(ref)));
-    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,details,summary:conclusion||details[0]?.summary||logs.at(-1)||''};
+    lines.splice(2,0,...refs.map(ref=>'引用记录　'+referenceText(ref)));
+    lines.push(...logs,...(refs.length&&findings.length?['工作区实验观测',...findings]:findings));
+    const citation=refs.length?referenceHeadline(refs.reduce((a,b)=>a.at>b.at?a:b)):'';
+    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,details,summary:conclusion||citation||details[0]?.summary||logs.at(-1)||''};
     if(note?.hidden)skipped.push(item);
     else{weeklyItems.push(item);matrices.push(...details);}
   }
@@ -230,7 +231,7 @@ function showWeekChanges(){
   const notice=$('#week-changes');
   if(!notice)return;
   notice.hidden=!count;
-  notice.textContent=count?'有 '+count+' 条未保存修改 · '+(afterCutoff?'截止日之后的修改不计入此版本':'复制或下载将先保存这些修改'):'';
+  notice.textContent=count?'有 '+count+' 条未保存修改 · '+(afterCutoff?'截止日之后的修改不计入此版本':'整份复制或下载会先保存，单条复制仅复制草稿'):'';
   const copy=$('#report-copy'),download=$('#report-download');
   if(copy)copy.textContent=count&&!afterCutoff?'保存并复制图文':'复制图文';
   if(download)download.innerHTML=icon('download')+(count&&!afterCutoff?'保存并下载 Markdown':'下载 Markdown');
@@ -356,10 +357,22 @@ document.addEventListener('submit',async event=>{
       const editor=document.querySelector('form[data-week-note="'+id+'"]');
       const card=editor?.closest?.('.reader-item');if(card)card.open=true;
     }
-    toast('周报修改已保存');
+    toast(fields.hidden?'已移至「本周略过」，可在列表底部恢复':'周报修改已保存');
   }catch(error){status.textContent=error.message;}
   finally{delete form.dataset.saving;for(const control of form.elements)control.disabled=false;}
 });
+function weekConclusion(note,suggested){
+  const clean=text=>(text||'').replace(/\s+/g,' ').trim();
+  const next=clean(note?.nextStep);
+  return [clean(note?.judgment||suggested),next&&'下一步：'+next].filter(Boolean).join('；');
+}
+// Copying a card must not commit its hidden/pinned flags or discard its draft.
+function weeklyCopyItem(item,fields){
+  if(!fields)return item;
+  const lines=[...item.lines];
+  lines[1]='本周判断与下一步　'+(weekConclusion(fields,item.suggested)||'待负责人补充');
+  return {...item,lines};
+}
 function weeklyBriefText(item){
   return ['### AD-'+item.id+' '+item.title,...item.lines,...(item.refs||[]).map(ref=>'[核对实验引用]('+referenceLink(item,ref)+')'),...item.details.flatMap(m=>['#### '+m.heading,m.markdown])].join('\n\n');
 }
@@ -445,7 +458,7 @@ function chapterBody(chapter){
     const skipped=chapter.skipped?.length?'<details class="reader-other"><summary>本周略过（'+chapter.skipped.length+'）</summary>'+chapter.skipped.map(item=>'<section><h4>'+esc(item.title)+'</h4>'+weekEditor(item)+'</section>').join('')+'</details>':'';
     if(!visible.length)return skipped+add+selector+(chapter.weeklyItems?(skipped?'':'<p>本周暂无需求进展或实验观测。</p>'):dailyTable([]));
     const card=(item,index)=>{
-      const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">复制本条图文</button>';
+      const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">'+(chapter.weeklyItems?'复制本条草稿':'复制本条图文')+'</button>';
       if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+(item.refs||[]).map(ref=>referenceCheckLink(item,ref)).join(' ')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
       const costs=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
         .filter(group=>group.days.length&&group.costChange!=null)
@@ -609,9 +622,16 @@ document.addEventListener('click',async e=>{
   }
   const one=e.target.closest('[data-copy-brief]');
   if(one){
-    const p=currentWorkPeriod(),draft=await prepareWeekOutput(p,workReportView.drafts.get(p.key),one.dataset.copyBrief);
-    const item=(draft?.weeklyItems||draft?.demandRows||[]).find(r=>String(r.id)===one.dataset.copyBrief);
-    if(item&&await copyReportRich(draft.title+'\n\n'+(p.weekly?weeklyBriefText(item):dailyMarkdown([item]))))toast('已复制这条需求的汇报');
+    const p=currentWorkPeriod(),draft=workReportView.drafts.get(p.key);
+    let item=(draft?.weeklyItems||draft?.demandRows||[]).find(r=>String(r.id)===one.dataset.copyBrief);
+    if(!item){toast('未找到这条汇报，请重新打开报告');return;}
+    const edited=p.weekly&&readWeekScratch(weekScratchKey(item.id,item.week));
+    if(edited){
+      if(p.through<reportToday()){
+        if(!confirm('本次只复制截止日当时的记录，未保存的修改会保留。继续复制？'))return;
+      }else item=weeklyCopyItem(item,edited.fields);
+    }
+    if(await copyReportRich(draft.title+'\n\n'+(p.weekly?weeklyBriefText(item):dailyMarkdown([item]))))toast(edited&&p.through>=reportToday()?'已复制本条草稿，未保存修改':'已复制这条需求的汇报');
     return;
   }
   const mark=e.target.closest('#report-mark-preview');
