@@ -12,6 +12,10 @@ function recordKey(collection,row){
 let pendingWorkspaceMutation=null;
 async function workspaceRequest(method='GET',body,projection='',reportId=''){
   const payload=body?JSON.stringify(body):undefined;
+  // Only measure large changes. Never silently split one atomic bulk edit.
+  if(body?.changes?.length>1&&payload.length>8*1024*1024/3&&new Blob([payload]).size>8*1024*1024){
+    throw Object.assign(Error('本次修改连同历史明细超过 8 MiB，尚未提交。请减少选择的条数，分批保存。'),{status:413});
+  }
   const headers=body?{'Content-Type':'application/json'}:{};
   let mutation;
   if(body?.changes||body?.deliveryUpdate){
@@ -166,7 +170,8 @@ globalThis.addEventListener?.('storage',event=>{
   }
 });
 async function restoreBackupChanges(revision,changes){
-  // Use a bounded SQL parameter for each chunk, including multibyte text.
+  // Large SID arrays travel with their demand. The server stores their
+  // pages separately, so only the HTTP envelope limits that transfer.
   const chunks=[];
   let chunk=[],bytes=2,total=0,oversizedEnvelope=false;
   for(const change of changes){
@@ -183,7 +188,12 @@ async function restoreBackupChanges(revision,changes){
     return [...new Uint8Array(sha)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
   };
   const hashes=[];
-  for(const part of chunks)hashes.push(await digest(JSON.stringify(part)));
+  for(const [index,part] of chunks.entries()){
+    const content=JSON.stringify(part);
+    const envelope=JSON.stringify({restore:{id:'0'.repeat(64),action:'part',index,changes:[]}}).length-2;
+    if(new Blob([content]).size+envelope>8*1024*1024)throw Error('单条备份记录连同上传信息超过 8 MiB，请检查该记录后重新导入。');
+    hashes.push(await digest(content));
+  }
   // Each authorized operator uploads their own copy. A paused job cannot
   // expose another operator's parts or block them from starting independently.
   const {preferenceOwner,assignmentRevision}=workspaceState.access||{};
@@ -440,26 +450,40 @@ async function mergeBackup(records,restoreCatalog){
   if(databaseBusy)throw Error('正在保存上一项修改，请稍后重试。');
   const original=workspaceState,revision=original.revision,company=companyId;
   const changed=()=>databaseBusy||workspaceState!==original||original.revision!==revision||company!==companyId;
+  let verifyOnly;
   if(Array.isArray(records?.reportHistory)&&['work','reporting'].includes(workspaceState.projection)){
     const current=await workspaceRequest();
-    if(changed()||current.access?.restricted||current.revision!==revision)throw Error('工作区已更新，请刷新后重新导入');
-    workspaceState.records.reportHistory=current.records.reportHistory;
-    workspaceState.projection='reporting';
+    if(changed()||current.access?.restricted||current.access?.preferenceOwner!==original.access?.preferenceOwner)
+      throw Error('工作区已更新，请刷新后重新导入');
+    // A previous commit may have succeeded without its response arriving.
+    // A newer revision permits only a read-only check of the entire backup.
+    if(current.revision!==revision){
+      if(restoreCatalog)throw Error('工作区已更新，请刷新后重新导入');
+      verifyOnly=current;
+    }else{
+      workspaceState.records.reportHistory=current.records.reportHistory;
+      workspaceState.projection='reporting';
+    }
   }
   const merged={};
   for(const c of collectionNames){
     if(savedCollections.includes(c)&&records?.[c]===undefined)continue;
     if(c==='assistantItems'&&!canUseWorkAssistant()&&Array.isArray(records?.[c])&&!records[c].length)continue;
     if(!Array.isArray(records?.[c]))throw new Error('备份缺少数据集 '+c);
-    const seen=new Map(databaseRecords(c).map(r=>[recordKey(c,r),r]));
+    const seen=new Map(((verifyOnly||original).records[c]||[]).map(r=>[recordKey(c,r),r]));
     const incoming=c==='demands'?readDemands(JSON.stringify(records[c])):records[c];
     for(const row of incoming){
       const key=recordKey(c,row),current=seen.get(key);
+      if(verifyOnly&&!current)throw Error('工作区已更新，请刷新后重新导入');
       if(c==='reportHistory'&&current&&sameStoredReport(current,row))continue;
       if(current && JSON.stringify(current)!==JSON.stringify(row))throw new Error('记录编号或经营明细冲突（'+c+' / '+key+'）。整批未导入，数据库已有记录已保留。');
       seen.set(key,row);
     }
     merged[c]=[...seen.values()];
+  }
+  if(verifyOnly){
+    workspaceState=verifyOnly;
+    updateRowsFromDatabase();render();toast('已核对，备份记录均已存在');return;
   }
   if(restoreCatalog){
     await restoreCatalog();

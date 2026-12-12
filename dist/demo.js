@@ -106,7 +106,7 @@ async function loadHiveDemo(){
     if(spec.state==='已结束')logs.push({at:updatedAt,text:'状态由「实验中」调整为「已结束」'});
     return {id:spec.id,title:spec.title,owner:spec.owner,rank:spec.id-1000,priority:spec.id===1002?'P0 紧急':'P1 高',cat:'流量策略',
       state:spec.state,created,updated:updatedAt,archived:false,desc:spec.arms.map(a=>a.strategy).join('；'),metric:'消耗',primaryMetric:'消耗',unit:'元',
-      ...(spec.placements?{placements:places}:{}),sidDaily:places.flatMap(placement=>sidDaily(placement,arms,spec.launch,spec.expEnd)),experimentId:spec.experimentId,sid:spec.arms[0].sid,experimentArms:arms,launchDate:spec.launch,expStart:spec.launch,expEnd:spec.expEnd||'',
+      placements:places,sidDaily:places.flatMap(placement=>sidDaily(placement,arms,spec.launch,spec.expEnd)),experimentId:spec.experimentId,sid:spec.arms[0].sid,experimentArms:arms,launchDate:spec.launch,expStart:spec.launch,expEnd:spec.expEnd||'',
       collected:spec.collected||'',dailyMeasurements:[],metricGroups,logs,source:'模拟 Hive · ads_sid_day'};
   });
   const today=revDay(hive.asOf,1);

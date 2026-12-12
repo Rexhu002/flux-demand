@@ -1326,3 +1326,48 @@ segment-overview{display:block}
 /* Keep last-read notices visible beside the value, including in a narrow directory. */
 .summary-read-warning{display:block;color:var(--ink);font-size:.76rem;font-weight:600;line-height:1.45;white-space:normal}
 .direction-slot experiment-availability:has(.summary-read-warning){flex-wrap:wrap}
+
+/* Selection is local to the current demand page. Only show actions once it has a selection. */
+#request-pool:has(.pool-batch-bar:not([hidden])){overflow:clip}
+#results .pool-batch-check{display:inline-grid;place-items:center;vertical-align:middle;width:26px;height:30px;flex:none;padding:0;color:var(--subtle)}
+#results th .pool-batch-check{margin-right:7px}
+#results .pool-batch-check span{box-sizing:border-box;width:16px;height:16px;display:grid;place-items:center;border:1px solid var(--muted);border-radius:4px;background:var(--surface)}
+#results .pool-batch-check svg{width:14px;height:14px;stroke-width:3}
+#results .pool-batch-check svg circle{display:none}
+#results .pool-batch-check[aria-checked=false] svg,#results .pool-batch-check[aria-checked=mixed] svg{display:none}
+#results .pool-batch-check[aria-checked=mixed] span::before{content:"";width:9px;border-block-start:2px solid}
+#results .pool-batch-check:not([aria-checked=false]) span{color:white;background:var(--forest);border-color:var(--forest)}
+#results .pool-batch-check:hover span{box-shadow:0 0 0 3px var(--leaf);border-color:var(--forest)}
+#results .requestname:has(.pool-batch-check){display:flex;gap:6px;align-items:center}
+#results .requestname:has(.pool-batch-check)>div{min-width:0;flex:1}
+#results .demand-table tr.pool-batch-selected td{background:color-mix(in srgb,var(--leaf) 50%,var(--surface))}
+#results .pool-batch-bar:not([hidden]){display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;position:sticky;bottom:12px;z-index:4;margin:8px auto;max-width:100%;width:fit-content;padding:7px 10px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--edge);box-shadow:0 4px 16px #1833261f;font-size:var(--type-control)}
+.pool-batch-bar strong{padding-inline:4px}
+.pool-batch-bar button:not(.primary){color:var(--forest);padding:6px}
+#pool-batch-form .people{max-height:125px;overflow:auto;padding:4px}
+#pool-batch-form .dbody>p:first-child{margin:0 0 12px;color:var(--subtle)}
+#pool-batch-form h3{font-size:var(--type-item);margin:16px 0 6px}
+#pool-batch-form ol{list-style:none;margin:0;padding:0}
+#pool-batch-form li{display:grid;gap:8px;grid-template-columns:2fr 3fr;padding:7px 0;border-top:1px solid var(--line);font-size:var(--type-control);overflow-wrap:anywhere}
+#pool-batch-form li span{color:var(--subtle)}
+@media(max-width:700px){
+  #results .pool-batch-bar:not([hidden]){gap:3px;padding:6px;font-size:var(--type-context)}
+  #results .pool-batch-bar button{padding:6px;font-size:inherit}
+}
+
+/* Follow-up shortcuts stay inside the date fields' forms. */
+#feedback-form .actions,#as-followup-form .actions{flex-wrap:wrap}
+:is(#feedback-form,#as-followup-form,#as-reminder-form) .followup-dates{display:flex;flex-wrap:wrap;gap:6px;margin:-6px 0 10px}
+:is(#feedback-form,#as-followup-form,#as-reminder-form) .followup-dates button{padding:4px 9px;min-height:30px;border:1px solid var(--edge);border-radius:6px;font-size:13px;color:var(--forest)}
+:is(#feedback-form,#as-followup-form,#as-reminder-form) .followup-dates button:hover{background:#edf2e9}
+@media(max-width:440px){
+  :is(#feedback-form,#as-followup-form) .actions{gap:6px}
+  :is(#feedback-form,#as-followup-form) .actions button{padding-inline:8px;font-size:13px}
+}
+
+/* HOME-CITATION */
+[data-home-cite].glance-open{min-height:32px;font-weight:600;color:var(--accent-ink);white-space:nowrap}
+.desk-evidence-hero [data-home-cite]{float:inline-end;margin:-4px 0 0 6px}
+[data-home-cite]:disabled{cursor:progress;opacity:.7}
+.standup-item [data-reference-week]{margin-inline-start:10px}
+@media(max-width:700px){[data-home-cite].glance-open{min-height:40px}}

@@ -53,24 +53,36 @@ function drawFeedbackResults(){
 
 function feedbackForm(item,demandId=null,back=null,draft=null){
   const readonly=Boolean(workspaceState.access?.publicReadOnly);
+  const today=reportToday();
+  const workday=typeof chinaNextWorkday==='function'&&chinaNextWorkday(today)!==revDay(today,1)?'<button type="button" data-feedback-days="workday">下个工作日</button>':'';
   const id=item?.id||activityUuid(),link=item?.demandId??demandId;
   const linkedRows=rows.filter(r=>!r.archived||r.id===link);
   const history=item?.updates.length?'<section class="feedback-history"><h3>跟进记录</h3><ol>'+[...item.updates].reverse().map(u=>'<li><small>'+esc(activityTime(u.at))+' · '+esc(u.status)+'</small><p>'+esc(u.note)+'</p></li>').join('')+'</ol></section>':'';
   openDialog(dhead(item?'跟进反馈':'记会议反馈')+'<form id="feedback-form" data-watch-draft data-feedback-key="'+esc(id)+'" data-back="'+(back||'')+'" data-version="'+esc(item?.updatedAt||'')+'"><div class="dbody">'+
     '<fieldset class="feedback-fields"'+(readonly?' disabled':'')+'><label class="field">反馈内容<textarea name="text" rows="3" required maxlength="2000" placeholder="会上提了什么？需要解决什么问题？">'+esc(item?.text??draft?.text)+'</textarea></label>'+
-    '<div class="formgrid"><label class="field">会议日期<input type="date" name="meetingDate" required value="'+esc(item?.meetingDate||reportToday())+'"></label><label class="field">会议名称<input name="meeting" maxlength="120" value="'+esc(item?.meeting)+'" placeholder="例如：策略周会"></label></div>'+
+    '<div class="formgrid"><label class="field">会议日期<input type="date" name="meetingDate" required value="'+esc(item?.meetingDate??draft?.meetingDate??today)+'"></label><label class="field">会议名称<input name="meeting" maxlength="120" value="'+esc(item?.meeting??draft?.meeting)+'" placeholder="例如：策略周会"></label></div>'+
     '<label class="field">关联需求<select name="demandId">'+feedbackOption('','暂不关联',link)+
     (link&&!linkedRows.some(r=>r.id===link)?feedbackOption(link,feedbackDemandName(link),link):'')+linkedRows.map(r=>feedbackOption(r.id,feedbackDemandName(r.id),link)).join('')+'</select></label>'+
-    '<div class="formgrid"><label class="field">跟进人'+assignmentSelect(item?.owner||'',true)+'</label><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate??draft?.dueDate)+'"></label></div>'+
+    '<div class="formgrid"><label class="field">跟进人'+assignmentSelect(item?.owner||'',true)+'</label><div><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate??draft?.dueDate)+'"></label>'+
+    (readonly?'':'<div class="followup-dates" role="group" aria-label="填入下次跟进日期"><button type="button" data-feedback-days="1">明天</button>'+workday+'<button type="button" data-feedback-days="7">一周后</button></div>')+'</div></div>'+
     (item?'<label class="field">处理状态<select name="status">'+feedbackStates.map(s=>feedbackOption(s,s,item.status)).join('')+'</select></label>':'')+
     (item&&!readonly?'<label class="field">本次跟进<textarea rows="2" name="note" maxlength="1500" placeholder="补充进展、下一步或处理结论"></textarea></label>':'')+'</fieldset>'+history+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>关闭</button>'+
-    (readonly?'':'<button class="primary" type="submit">'+(item?'保存跟进':'保存反馈')+'</button>')+'</div></form>');
+    (readonly?'':'<button class="primary" type="submit">'+(item?'保存跟进':'保存反馈')+'</button>')+
+    (readonly||item?'':'<button type="submit" class="outline" data-feedback-continue title="保存后沿用会议日期和关联需求">保存并继续</button>')+'</div></form>');
   if(!readonly)dialog.querySelector(item?'[name="note"]':'[name="text"]').focus();
 }
 document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-feedback-new],[data-feedback-id],[data-feedback-demand]');
+  const b=e.target.closest('[data-feedback-new],[data-feedback-id],[data-feedback-demand],[data-feedback-days]');
   if(!b)return;
+  if(b.hasAttribute('data-feedback-days')){
+    const form=b.form;
+    if(!workspaceState.access?.publicReadOnly&&form?.id==='feedback-form'&&!form.inert){
+      const days=b.dataset.feedbackDays;
+      form.elements.dueDate.value=days==='workday'?chinaNextWorkday(reportToday()):revDay(reportToday(),Number(days));
+    }
+    return;
+  }
   if(b.hasAttribute('data-feedback-demand'))return details(Number(b.dataset.feedbackDemand));
   if(b.hasAttribute('data-feedback-new')){
     const demand=Number(b.dataset.feedbackNew)||null;
@@ -93,6 +105,11 @@ document.addEventListener('submit',async e=>{
   const now=new Date().toISOString(),status=old?field('status'):'待跟进',note=field('note');
   const entry={id,text:field('text'),meetingDate:field('meetingDate'),meeting:field('meeting'),owner:field('owner'),dueDate:field('dueDate'),
     demandId:Number(field('demandId'))||null,status,createdAt:old?.createdAt||now,updatedAt:now,updates:old?.updates||[]};
+  const validDay=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+  if(!validDay(entry.meetingDate)||entry.dueDate&&!validDay(entry.dueDate)){error.textContent='请检查会议日期和下次跟进日期。';return;}
+  if(entry.demandId&&entry.demandId!==old?.demandId&&!rows.some(r=>r.id===entry.demandId)){
+    error.textContent='关联需求已不可用，请核对后再保存。';return;
+  }
   if(old){
     const changes=[];
     for(const [field,label] of [['status','状态'],['owner','跟进人'],['dueDate','下次跟进日期'],['demandId','关联需求']]){
@@ -102,13 +119,23 @@ document.addEventListener('submit',async e=>{
     if(!note&&!changes.length){dialog.close();if(form.dataset.back)details(Number(form.dataset.back));return;}
     entry.updates=[...entry.updates,{at:now,status,note:[note,...changes].filter(Boolean).join('\n')}];
   }
-  submit.disabled=true;
+  const another=!old&&e.submitter?.hasAttribute('data-feedback-continue');
+  submit.disabled=true;form.inert=true;form.dataset.editorSaving='';
   try{
     await writeCollections({feedback:old?items.map(f=>f.id===id?entry:f):[...items,entry]});
   }catch(ex){error.textContent=ex.message;submit.disabled=false;return;}
+  finally{form.inert=false;delete form.dataset.editorSaving;}
   savedFeedbackId=entry.id;
   const back=Number(form.dataset.back);
   if(document.querySelector('#feedback-form')===form){
+    const linked=rows.find(r=>r.id===entry.demandId);
+    if(another&&dialog.open&&!workspaceState.access?.publicReadOnly&&(!entry.demandId||linked)){
+      render();
+      feedbackForm(null,entry.demandId,back,{meetingDate:entry.meetingDate,meeting:linked?.visibility==='private'?'':entry.meeting});
+      if(back)dialog.dataset.returnDemand=String(back);
+      toast('已保存，下一条沿用会议日期和关联需求');
+      return;
+    }
     dialog.close();render();if(back)details(back);
   }
   toast(old?'已保存跟进':'已记录反馈');

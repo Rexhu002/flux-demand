@@ -1,3 +1,4 @@
+import {hydrateSidDaily} from './sid-storage.mjs';
 // Principals originate in the verified session, never in a demand or its owner display name.
 export function visibilityPrincipal(actor){
   return actor?.issuer&&actor?.subject&&actor.kind!=='service'?JSON.stringify([actor.issuer,actor.subject]):'';
@@ -62,6 +63,17 @@ export async function privateAccessPlan(db,company,changes,actor){
       ELSE json_extract(payload,'$.demandId') END AS ref FROM ${table} WHERE ${where}(collection,record_id) IN
       (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`)
       .bind(...(company?[company]:[]),JSON.stringify(part.map(x=>[x.c,x.k]))).all();
+    if(policy?.needsPrevious){
+      const rows=[];
+      for(const item of old){
+        if(hidden(item.ref))privacyDenied();
+        if(item.previous){
+          item.previous=JSON.parse(item.previous);
+          rows.push(item.previous);
+        }
+      }
+      await hydrateSidDaily(db,company,rows);
+    }
     const prior=new Map(old.map(r=>[r.collection+'/'+r.record_id,r]));
     for(const {c,k,v} of part){
       const key=c+'/'+k;
@@ -71,7 +83,7 @@ export async function privateAccessPlan(db,company,changes,actor){
       if(c!=='demands')continue;
       if(!v){
         if(policy&&old){
-          const removed=await policy.validate(actor,policy.needsPrevious?JSON.parse(old.previous):{id:Number(k)},null,actor.policyDeadline);
+          const removed=await policy.validate(actor,policy.needsPrevious?old.previous:{id:Number(k)},null,actor.policyDeadline);
           if(actor.policyFields)for(const field of removed)actor.policyFields.add(field);
         }
         continue;
@@ -82,7 +94,7 @@ export async function privateAccessPlan(db,company,changes,actor){
       if(priv!==Boolean(acl?.is_private)&&(!principal||(acl?acl.principal!==principal:prior.has(key)&&!(actor?.owner||actor?.managementRole))))privacyDenied();
       if(acl&&!prior.has(key)&&acl.principal!==principal)privacyDenied();
       if(policy){
-        const previous=old?(policy.needsPrevious?JSON.parse(old.previous):{owner:old.owner,owners:JSON.parse(old.owners),engineers:JSON.parse(old.engineers)}):null;
+        const previous=old?(policy.needsPrevious?old.previous:{owner:old.owner,owners:JSON.parse(old.owners),engineers:JSON.parse(old.engineers)}):null;
         const fields=await policy.validate(actor,previous,v,actor.policyDeadline);
         if(actor.policyFields)for(const field of fields)actor.policyFields.add(field);
       }

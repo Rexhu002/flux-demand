@@ -472,6 +472,25 @@ function generateWorkDraft(p){
   return draft;
 }
 const reportReader={period:'',section:'',demand:''};
+function showWeeklyReference(row,ref){
+  viewingReportHistory=false;
+  Object.assign(workReportView,{mode:'week',date:ref.date,weekCutoff:'',weekThroughYesterday:false});
+  const p=currentWorkPeriod();
+  workReportView.drafts.delete(p.key);
+  Object.assign(reportReader,{period:p.key,section:'weekly',demand:String(row.id)});
+  dialog.close();
+  view.nav='工作报告';
+  if(window.location.hash!=='#reports')history.pushState(null,'',window.location.pathname+window.location.search+'#reports');
+  render();
+  const host=document.getElementById('reader-section');
+  if(!host||focusDraftReference(host,row,ref))return;
+  const skipped=host.querySelector('.reader-other');
+  if(skipped&&workReportView.drafts.get(p.key)?.skipped?.some(item=>item.id===row.id)){
+    skipped.open=true;
+    skipped.querySelector('summary')?.focus();
+    toast('该需求已设为本周略过。恢复后，引用才会出现在周报正文。');
+  }else toast('该引用未纳入本期周报，请核对日期。');
+}
 let reportSettingsOpen=false;
 function reportChapters(draft){
   const chapters=[];

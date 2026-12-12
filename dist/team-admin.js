@@ -22,6 +22,13 @@ function teamDemoKey(){return 'flowdesk-team-demo-v1/'+encodeURIComponent(compan
 function teamDemoState(){
   const stored=localStorage.getItem(teamDemoKey());
   const state=stored?JSON.parse(stored):{revision:0,issuer:'demo',login:'demo',config:FlowTeam.defaults()};
+  // A saved empty directory is intentional. Only seed a fresh Hive rehearsal.
+  if(stored===null&&demoMode&&typeof hiveFixture!=='undefined'&&hiveFixture){
+    state.config.members=[...names,...engineeringRoster].map((subject,i)=>({
+      id:'demo-'+i,issuer:'demo',subject,displayName:subject,roleId:FlowTeam.memberRole,
+      demandIds:[],revenueScopes:[],expiresAt:null,demandWorkstreams:null
+    }));
+  }
   return {...state,canGrantSuper:true,config:FlowTeam.normalize(state.config)};
 }
 function teamButton(action,label,id='',primary=false){

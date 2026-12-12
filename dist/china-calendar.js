@@ -387,6 +387,15 @@ function chinaCalendarDay(date){
   const label=special ? special.name+(kind==='makeup'?' · 调休上班':' · 放假') : kind==='weekend'?'周末':'工作日';
   return {date,kind,label,weekday:'日一二三四五六'[weekday]};
 }
+function chinaNextWorkday(today){
+  const day=new Date(today+'T00:00:00Z');
+  let date;
+  do{
+    day.setUTCDate(day.getUTCDate()+1);
+    date=day.toISOString().slice(0,10);
+  }while(['holiday','weekend'].includes(chinaCalendarDay(date).kind));
+  return date;
+}
 
 const dailyTimezone = 'Asia/Shanghai';
 function reportToday() {

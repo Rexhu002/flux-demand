@@ -469,21 +469,32 @@ function openAssistantEvidence(item){
   }).join('')+'</tbody></table></div>':'<p>该区间暂无这组 SID 与版位的可比完整日数据。</p>';
   openDialog(dhead('异常区间的完整日',item.title)+'<div class="dbody as-evidence"><p>'+esc(context)+'</p><h3>'+esc(range.start+' 至 '+range.through)+'</h3>'+body+'</div>');
 }
+function assistantCanFinish(item){
+  return item.bucket==='today'&&!item.rollout&&item.status==='open'&&
+    !(Date.parse(item.reviewAt)>Date.now()||Date.parse(item.snoozeUntil)>Date.now());
+}
+function assistantDatePresets(label){
+  const today=reportToday();
+  const workday=typeof chinaNextWorkday==='function'&&chinaNextWorkday(today)!==revDay(today,1)?'<button type="button" data-as-review-days="workday">下个工作日 09:00</button>':'';
+  return '<div class="followup-dates" role="group" aria-label="填入'+label+'"><button type="button" data-as-review-days="1">明天 09:00</button>'+workday+'<button type="button" data-as-review-days="7">一周后 09:00</button></div>';
+}
 function openAssistantFollowup(item){
-  if(!canUseWorkAssistant())return;
+  if(!canUseWorkAssistant()||item.rollout)return;
   const review=item.reviewAt?assistantTime(item.reviewAt).replace(' ','T'):'';
   const schedule=item.bucket==='handled'?'':'<label class="field">下次复查（北京时间，选填）<input type="datetime-local" name="review" value="'+esc(review)+'"></label>'+
+    assistantDatePresets('下次复查时间')+
     '<p class="as-hint">'+(review?'保留当前时间会沿用已有安排，清空会取消复查。':'设定后可在「等待提醒」查看，到时回到「待处理」。')+'</p>';
-  openDialog(dhead('记录跟进结果',item.title)+'<form id="as-followup-form" data-key="'+esc(item.key)+'" data-original-review="'+esc(item.reviewAt||'')+'"><div class="dbody"><label class="field">这次跟进的结果<textarea name="note" rows="4" maxlength="2000" required placeholder="例如：已核对出价配置，维持当前流量，等次日消耗出数后复核。"></textarea></label>'+schedule+'<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存跟进</button></div></form>');
+  const finish=assistantCanFinish(item)?'<button type="submit" class="outline" data-as-finish>保存并完成提醒</button>':'';
+  openDialog(dhead('记录跟进结果',item.title)+'<form id="as-followup-form" data-watch-draft data-key="'+esc(item.key)+'" data-original-review="'+esc(item.reviewAt||'')+'"><div class="dbody"><label class="field">这次跟进的结果<textarea name="note" rows="4" maxlength="2000" required placeholder="例如：已核对出价配置，维持当前流量，等次日消耗出数后复核。"></textarea></label>'+schedule+'<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存跟进</button>'+finish+'</div></form>');
   document.getElementById('as-followup-form')?.elements.note.focus();
 }
-async function submitAssistantFollowup(form){
+async function submitAssistantFollowup(form,finish=false){
   const submit=form.querySelector('[type=submit]'),error=form.querySelector('[role=alert]');
   if(!canUseWorkAssistant()||submit.disabled)return;
   error.textContent='';
   try{
     const item=assistantCurrent().find(i=>i.key===form.dataset.key);
-    if(!item)throw Error('当前提醒已更新，请重新打开后核对。');
+    if(!item||item.rollout)throw Error('当前提醒已更新，请重新打开后核对。');
     const note=form.elements.note.value.trim();
     if(!note||note.length>2000)throw Error('请填写 1 至 2000 字的跟进结果。');
     const initial=form.dataset.originalReview||'',field=form.elements.review;
@@ -494,15 +505,23 @@ async function submitAssistantFollowup(form){
       const time=Date.parse(field.value+'+08:00');
       if(field.value&&(!Number.isFinite(time)||time<=Date.now()))throw Error('复查时间须晚于当前时间。');
       reviewAt=field.value?new Date(time).toISOString():'';
+      if(reviewAt&&assistantTime(reviewAt).replace(' ','T')!==field.value)throw Error('请检查复查日期和时间。');
     }
-    submit.disabled=true;
+    if(finish){
+      if(!assistantCanFinish(item)||initial!==(item.reviewAt||''))throw Error('提醒状态或复查时间已更新，请重新打开后核对。');
+      if(reviewAt&&reviewAt!==initial)throw Error('已安排复查，请选择「保存跟进」。');
+      reviewAt='';
+    }
+    submit.disabled=true;form.inert=true;form.dataset.editorSaving='';
     const followups=[...(item.followups||[]),{at:new Date().toISOString(),note,reviewAt}];
-    await assistantSave({...item,followups,reviewAt});
+    await assistantSave({...item,followups,reviewAt,...(finish?{status:'done',snoozeUntil:''}:{})});
+    const text=finish?'已保存跟进并完成提醒':'跟进结果已保存';
     const updated=assistantCurrent().find(i=>i.key===item.key);
-    if(updated)assistantView.notice={text:'跟进结果已保存',key:item.key,tab:updated.bucket};
+    if(updated)assistantView.notice={text,key:item.key,tab:updated.bucket};
     if(form.isConnected)dialog.close();
-    renderAssistant();assistantUpdateCount();toast('跟进结果已保存');
+    renderAssistant();assistantUpdateCount();toast(text);
   }catch(err){submit.disabled=false;error.textContent=err.message;}
+  finally{form.inert=false;delete form.dataset.editorSaving;}
 }
 async function toggleAssistantFocus(button,item){
   if(!canUseWorkAssistant()||button.disabled||item.bucket==='handled')return;
@@ -680,7 +699,7 @@ function openAssistantReminder(row=null,groupOrSid=null){
     '<fieldset class="as-trigger"><legend>什么时候提醒</legend><label><input type="radio" name="trigger" value="date" '+(!days?'checked':'')+'>指定时间</label><label><input type="radio" name="trigger" value="days" '+(days?'checked':'')+'>实验数据满完整日</label></fieldset>'+
     '<div class="formgrid"><label class="field">关联需求<select name="demandId"><option value="">不关联需求</option>'+choices.map(option).join('')+'</select></label>'+
     '<label class="field">负责人'+assignmentSelect(suggestedReminderOwner(row))+'</label></div>'+
-    '<div data-as-date-fields><label class="field">提醒时间（北京时间）<input type="datetime-local" name="due" value="'+revDay(reportToday(),1)+'T09:00"></label></div>'+
+    '<div data-as-date-fields><label class="field">提醒时间（北京时间）<input type="datetime-local" name="due" value="'+revDay(reportToday(),1)+'T09:00"></label>'+assistantDatePresets('提醒时间')+'</div>'+
     '<div data-as-days-fields><div class="formgrid"><label class="field">实验分组与版位<select name="pair"></select></label><label class="field">目标完整日数<input type="number" name="minDays" min="1" max="365" step="1" value="3"></label></div></div>'+
     '<label class="field">备注<textarea name="reason" rows="2" maxlength="2000" placeholder="选填，例如这次需要比较哪些指标"></textarea></label>'+
     '<div class="as-preview" data-as-preview role="status" aria-live="polite" aria-atomic="true"><strong></strong><span></span></div><p class="exp-error" role="alert"></p></div>'+
@@ -823,6 +842,10 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('input',event=>{
   const el=event.target;
+  if(el.form?.id==='as-followup-form'&&el.name==='review'){
+    const finish=el.form.querySelector('[data-as-finish]');
+    if(finish)finish.hidden=!!el.value&&el.value!==el.defaultValue;
+  }
   if(el.form?.id==='as-rules-form'){
     const group=el.closest('.as-rule-group');
     if(group&&el.type==='checkbox'){
@@ -834,6 +857,17 @@ document.addEventListener('input',event=>{
   if(el.form?.id==='as-reminder-form'&&['due','minDays'].includes(el.name))assistantFormPreview(el.form);
 });
 document.addEventListener('click',event=>{
+  const preset=event.target.closest('[data-as-review-days]');
+  if(preset){
+    const form=preset.form;
+    const field=form?.id==='as-followup-form'?form.elements.review:form?.id==='as-reminder-form'?form.elements.due:null;
+    if(!canUseWorkAssistant()||!field||field.disabled||form.inert)return;
+    const days=preset.dataset.asReviewDays;
+    const date=days==='workday'?chinaNextWorkday(reportToday()):revDay(reportToday(),Number(days));
+    field.value=date+'T09:00';
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    return;
+  }
   if(event.target.closest('[data-rule-preview]')){
     if(canUseWorkAssistant())previewAssistantRules(document.getElementById('as-rules-form'));
     return;
@@ -867,7 +901,7 @@ document.addEventListener('click',event=>{
 document.addEventListener('submit',event=>{
   if(event.target.id==='as-rules-form'){event.preventDefault();saveAssistantRules(event.target);}
   if(event.target.id==='as-reminder-form'){event.preventDefault();assistantSubmit(event.target);}
-  if(event.target.id==='as-followup-form'){event.preventDefault();submitAssistantFollowup(event.target);}
+  if(event.target.id==='as-followup-form'){event.preventDefault();submitAssistantFollowup(event.target,event.submitter?.hasAttribute('data-as-finish'));}
 });
 function assistantRefresh(){
   if(!canUseWorkAssistant())return;

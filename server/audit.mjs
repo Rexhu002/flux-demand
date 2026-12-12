@@ -1,3 +1,4 @@
+import {hydrateSidDaily} from './sid-storage.mjs';
 import {usageDemandEditStatement} from './usage.mjs';
 
 const auditLabels={
@@ -115,6 +116,7 @@ async function auditPrevious(db,company,changes){
     const {results}=await stmt.bind(...(company?[company]:[]),JSON.stringify(keys)).all();
     for(const r of results)previous.set(r.collection+'/'+r.record_id,JSON.parse(r.payload));
   }
+  await hydrateSidDaily(db,company,[...previous.values()]);
   return previous;
 }
 async function changedRevenueDates(db,company,changes){

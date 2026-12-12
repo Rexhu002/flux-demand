@@ -2,11 +2,12 @@
 import {isDeepStrictEqual} from 'node:util';
 import {secretMatches} from './local-auth.mjs';
 import {workspaceApi,workspaceRecordKey,workspaceBodyLimit,workspaceRecordLimit} from './api.mjs';
+import {hydrateSidDaily,splitSidChange,sidPageLimit} from './sid-storage.mjs';
 
 const feeds=['revenue','experiments'];
 const ingestBodyLimit=2*1024*1024;
 const warningBytes=workspaceRecordLimit*0.8;
-const readGroupSize=8; // At most 7.2 MB of canonical records per SQLite read.
+const readGroupSize=8; // At most 7.2 MB of core records per SQLite read.
 const problem=(status,message)=>Object.assign(Error(message),{status});
 const capacityProblem=(message,code,limitBytes,recovery,details={})=>Object.assign(problem(413,message),{
   capacity:{code,limitBytes,retryable:false,recovery,...details}
@@ -57,9 +58,18 @@ function mergeObservations(demand,records,rows,now){
 function recordCapacityProblem(feed,records){
   const first=records[0];
   const recovery=feed==='experiments'?
-    '本批未写入。请暂停同步 AD-'+first.demandId+(records.length>1?' 等 '+records.length+' 条需求':'')+'，保留原批和游标，备份后核对外部实验数据源。请勿逐条重试或删除历史。':
+    '本批未写入。请暂停同步 AD-'+first.demandId+(records.length>1?' 等 '+records.length+' 条需求':'')+'，保留原批和游标，备份后核对需求主体大小。SID 日明细已单独存储，请勿逐条重试或删除历史。':
     '本批未写入。请核对第 '+first.recordIndex+' 条经营记录的明细粒度，保留原批和游标，勿截断数据。';
   return capacityProblem('单条记录超过 900 KB','WORKSPACE_RECORD_TOO_LARGE',workspaceRecordLimit,recovery,{records});
+}
+async function demandCoreBytes(change){
+  try{return jsonBytes((await splitSidChange(change)).change);}
+  catch(error){
+    if(error.status!==413)throw error;
+    throw capacityProblem(error.message,'SID_OBSERVATION_TOO_LARGE',sidPageLimit,
+      '本批未写入。请暂停同步 AD-'+change.k+'，保留原批和游标，备份后核对单条 SID 观测的字段，勿截断历史。',
+      {demandId:Number(change.k)});
+  }
 }
 async function importRows(db,company,feed,payload,demandPolicy){
   if(payload?.schemaVersion!==1||payload.timezone!=='Asia/Shanghai'||feed==='revenue'&&payload.currency!=='CNY'||
@@ -93,7 +103,9 @@ async function importRows(db,company,feed,payload,demandPolicy){
     grouped.get(k).push(i);
   });
   const ids=[...grouped.keys()],changes=[],warnings=[],oversized=[];
-  let inserted=0,writeBytes=jsonBytes({revision,changes});
+  const envelopeBytes=jsonBytes({revision,changes});
+  let inserted=0,writeBytes=envelopeBytes;
+  const tooLargeForOneWrite=[];
   for(let offset=0;offset<ids.length;offset+=readGroupSize){
     const group=ids.slice(offset,offset+readGroupSize);
     const stored=(await db.prepare(query).bind(...(scoped?[company]:[]),collection,JSON.stringify(group),...(feed==='experiments'?[company]:[])).all()).results;
@@ -107,28 +119,47 @@ async function importRows(db,company,feed,payload,demandPolicy){
         if(rows.length>1)throw problem(400,'同批出现重复记录，请按统计粒度去重');
         if(old)continue;
         added=1;
-      }else added=mergeObservations(old,payload.records,rows,now);
-      // Match commitWorkspace's UTF-8 check on {c,k,v}, including the key,
-      // the history, and all new observations for this demand in this POST.
-      const size=jsonBytes(change);
+      }else{
+        // Only restore records returned by the company and visibility checks.
+        // Limit expanded history to one extra demand while measuring the batch.
+        if(old)await hydrateSidDaily(db,company,[old]);
+        added=mergeObservations(old,payload.records,rows,now);
+      }
+      // The HTTP body contains full observations. Only the stored core,
+      // including the SID references, counts towards the record limit.
+      // Replays leave legacy inline rows untouched. Their current bytes are
+      // reportable even if a legacy sample cannot yet be repacked into a page.
+      const fullSize=added?jsonBytes(change):0;
+      const currentBytes=()=>jsonBytes({...change,v:JSON.parse(raw)});
+      const size=feed==='revenue'?fullSize:added?await demandCoreBytes(change):currentBytes();
       if(added&&size>workspaceRecordLimit){
-        const id=feed==='experiments'?{demandId:Number(k),currentBytes:jsonBytes({...change,v:JSON.parse(raw)})}:{recordIndex:rows[0]+1};
+        const id=feed==='experiments'?{demandId:Number(k),currentBytes:currentBytes()}:{recordIndex:rows[0]+1};
         oversized.push({...id,projectedBytes:size,excessBytes:size-workspaceRecordLimit});
         continue;
       }
       if(feed==='experiments'&&size>=warningBytes)warnings.push({
         code:'WORKSPACE_RECORD_NEAR_LIMIT',demandId:Number(k),usedBytes:size,limitBytes:workspaceRecordLimit,
-        remainingBytes:Math.max(0,workspaceRecordLimit-size),message:'需求记录容量已达 80% 或以上，请备份并评估切换至外部实验数据源。'
+        remainingBytes:Math.max(0,workspaceRecordLimit-size),message:'需求主体容量已达 80% 或以上，请备份并核对主体字段。SID 日明细单独存储。'
       });
       if(!added)continue;
-      writeBytes+=size+(inserted?1:0); // Comma between serialized changes.
+      if(fullSize+envelopeBytes>workspaceBodyLimit)tooLargeForOneWrite.push({demandId:Number(k),projectedBytes:fullSize+envelopeBytes});
+      writeBytes+=fullSize+(inserted?1:0); // Comma between serialized changes.
       if(writeBytes<=workspaceBodyLimit)changes.push(change);
       inserted+=added;
     }
   }
   if(oversized.length)throw recordCapacityProblem(feed,oversized);
-  if(writeBytes>workspaceBodyLimit)throw capacityProblem('单次写入上限为 8 MiB','WORKSPACE_BATCH_TOO_LARGE',workspaceBodyLimit,
-    '本批未写入。请按需求分批提交，保留每个需求同日的全部记录，所有批次成功后再推进游标。',{projectedBytes:writeBytes});
+  if(writeBytes>workspaceBodyLimit){
+    const recovery=tooLargeForOneWrite.length?
+      '本批未写入。单个需求展开后已超过 8 MiB。请暂停同步并保留原批和游标，备份后核对外部实验数据源，勿截断历史。':
+      '本批未写入。请按需求分批提交，保留每个需求同日的全部记录，所有批次成功后再推进游标。';
+    throw capacityProblem('单次写入上限为 8 MiB','WORKSPACE_BATCH_TOO_LARGE',workspaceBodyLimit,recovery,
+      {projectedBytes:writeBytes,...(tooLargeForOneWrite.length?{records:tooLargeForOneWrite}:{})});
+  }
+  if(writeBytes>=workspaceBodyLimit*0.8)warnings.push({
+    code:'WORKSPACE_BATCH_NEAR_LIMIT',usedBytes:writeBytes,remainingBytes:workspaceBodyLimit-writeBytes,limitBytes:workspaceBodyLimit,
+    message:'合并历史后的工作区写入已达 8 MiB 上限的 80% 或以上，请核对完整需求大小。'
+  });
   if(changes.length){
     const req=new Request('http://localhost/api/workspace?company='+encodeURIComponent(company),{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,changes})});

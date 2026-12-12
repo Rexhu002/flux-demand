@@ -26,10 +26,22 @@ const demand={id:1,title:'模拟分组切换',owner:member.subject,state:'实验
 const report={id:'qa-week',mode:'week',start:'2026-01-05',end:'2026-01-11',scope:'全部',savedAt:'2026-01-12T08:00:00Z',markdown:'# 模拟周报\n历史实验结果'};
 const income={date:'2026-01-02',scene:'信息流',adType1:'图片',workstreamId:'样例',revenue:42,impressions:100};
 
-async function open(rootDir){
+const sidRehearsal=baseline.startsWith('f6d7cc1');
+if(sidRehearsal){
+  const day={date:'2026-01-06',sid:'second',placement:'推荐',impressions:100,clicks:1,spend:1.2,deep:0,updatedAt:'2026-01-09T00:00:00Z'};
+  demand.sidDaily=[day];
+  demand.segmentHistory[0].sidDaily=[{...day,sid:'first',date:'2026-01-02',spend:0}];
+}
+function convert(input,output,...options){
+  const info=JSON.parse(execFileSync(process.execPath,['scripts/sid-storage-copy.mjs','--input',input,'--output',output,...options],{cwd:newDir,encoding:'utf8'}));
+  assert.equal(info.changed,2);
+  assert.equal(info.observations,4);
+  return output;
+}
+async function open(rootDir,dbpath=database){
   const load=name=>import(pathToFileURL(join(rootDir,'server',name)));
   const {openDatabase}=await load('sqlite.mjs'),{workbenchApi}=await load('member-access.mjs');
-  const db=openDatabase(database);
+  const db=openDatabase(dbpath);
   const request=(path,options={},actor=admin)=>workbenchApi(new Request(new URL(path,'https://local.test'),options),db,{},'',actor);
   async function api(path,body,actor){
     const res=await request(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{},actor);
@@ -68,8 +80,9 @@ try{
     await old.importIncome();
     before=(await old.api('/api/workspace')).records;
   }finally{old.close();}
+  const candidate=sidRehearsal?convert(database,join(scratch,'paged.sqlite')):database;
   for(let pass=0;pass<2;pass++){
-    const current=await open(newDir);
+    const current=await open(newDir,candidate);
     try{
       const records=(await current.api('/api/workspace')).records;
       assert.deepEqual(records.demands,before.demands);
@@ -86,8 +99,19 @@ try{
       assert.deepEqual(scoped.records.demands.map(row=>row.id),[1]);
       assert.equal(scoped.records.demands[0].segment,2);
       assert.ok(!('segmentHistory' in scoped.records.demands[0]));
+      if(sidRehearsal){
+        assert.equal(scoped.records.demands[0].latestDay,'2026-01-06');
+        const detail=await current.api('/api/workspace?view=member-experiment&id=1',null,member);
+        assert.deepEqual(detail.experiment.sidDaily,demand.sidDaily);
+      }
       if(pass===0)await current.importIncome();
     }finally{current.close();}
+  }
+  if(sidRehearsal){
+    const reverted=await open(oldDir,convert(candidate,join(scratch,'rollback.sqlite'),'--inline'));
+    try{assert.deepEqual((await reverted.api('/api/workspace')).records,before);}
+    finally{reverted.close();}
+    console.log('PASS previous binary opens the converted rollback copy, all workspace records identical');
   }
   console.log('PASS previous release '+baseline+' → candidate package, including restart, assignments, daily reimport, SID history and saved weekly report');
 }finally{rmSync(scratch,{recursive:true,force:true});}

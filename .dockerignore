@@ -223,3 +223,11 @@
 !tests/report-recovery.test.mjs
 !tests/optimization-planning.test.mjs
 !tests/summary-failure.test.mjs
+!server/sid-storage.mjs
+!drizzle/0027_workspace_sid_pages.sql
+!scripts/sid-storage-copy.mjs
+!tests/home-citation.test.mjs
+!tests/meeting-followup.test.mjs
+!tests/pool-batch.test.mjs
+!tests/sid-restore.test.mjs
+!tests/sid-storage.test.mjs

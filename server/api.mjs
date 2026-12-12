@@ -1,3 +1,4 @@
+import {splitSidChange,hydrateSidDaily,sidPageStatements} from './sid-storage.mjs';
 import '../dist/followup.js';
 import '../dist/home-series.js';
 import {experimentConfigWrites} from './experiment-sources.mjs';
@@ -111,7 +112,9 @@ async function validateObservationDates(db,company,changes){
     const query=company?"SELECT payload FROM company_records WHERE company_id=? AND collection='demands' AND record_id=?":
       "SELECT payload FROM workspace_records WHERE collection='demands' AND record_id=?";
     const {results}=await db.prepare(query).bind(...(company?[company,k]:[k])).all();
-    const previous=futureObservations(results.length?JSON.parse(results[0].payload):null,today);
+    const old=results.length?JSON.parse(results[0].payload):null;
+    await hydrateSidDaily(db,company,[old]);
+    const previous=futureObservations(old,today);
     // An old future-dated record may be retained or removed during unrelated edits.
     const remaining=new Map();
     for(const sample of previous)remaining.set(sample,(remaining.get(sample)||0)+1);
@@ -504,6 +507,7 @@ async function getWorkspace(db,company,actor,{view='',reportId,access,series=fal
     if(view==='report-index')return reply({reports:snapshot.records.reportHistory});
   }
   if(access)Object.assign(snapshot.access,access);
+  if(!reportOnly)await hydrateSidDaily(db,company,snapshot.records.demands,{home});
   if(series&&['work','reporting'].includes(view)&&FlowHomeSeries.compactWorkspace(snapshot.records.demands))
     snapshot.seriesFormat=1;
   if(home){
@@ -567,7 +571,9 @@ async function appendDemandFollowup(request,db,company,actor,edit){
   for(let attempt=0;attempt<4;attempt++){
     const {results:[record]}=await query.all();
     if(!record)invalid('需求已不可用',404);
-    const row=JSON.parse(record.payload),next=FlowFollowup.append(row,edit);
+    const row=JSON.parse(record.payload);
+    await hydrateSidDaily(db,company,[row]);
+    const next=FlowFollowup.append(row,edit);
     if(row===next)return reply({saved:true});
     // Use the usual permission, policy, audit and CAS path. Retry only a concurrent edit.
     try{
@@ -592,7 +598,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   if(actor?.workAssistant===false&&[patch?.changes,patch?.restore?.changes].some(changes=>Array.isArray(changes)&&changes.some(item=>item?.c==='assistantItems')))invalid('仅超级管理员可操作工作助理',403);
   if(patch&&Object.hasOwn(patch,'restore')){
     if(Object.keys(patch).length!==1)invalid('请单独提交备份恢复');
-    return reply(await restoreBackup(db,company,patch.restore,identity,collections,actor));
+    return reply(await restoreBackup(db,company,patch.restore,identity,collections,actor,validateObservationDates));
   }
   if(patch&&Object.hasOwn(patch,'appendFollowup')){
     if(Object.keys(patch).length!==1)invalid('请单独提交跟进');
@@ -719,8 +725,6 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
     const key=JSON.stringify([change.c,change.k]);
     if(seen.has(key))invalid('同一记录重复提交');
     seen.add(key);
-    const size=new TextEncoder().encode(JSON.stringify(change)).length;
-    if(size>workspaceRecordLimit)invalid('单条记录超过 900 KB',413);
   }
   // Read old values only after verifying their revision. CAS in the batch
   // protects this read against any later concurrent modification.
@@ -738,12 +742,19 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   // Delete superseded rollups before inserting detail, even when the import spans SQL chunks.
   const revenueDeletes=patch.changes.filter(change=>change.c==='revenue'&&change.v===null);
   const ordered=revenueDeletes.length?[...revenueDeletes,...patch.changes.filter(change=>change.c!=='revenue'||change.v!==null)]:patch.changes;
-  for(const change of ordered){
+  // Validation, policy, audit and experiment configuration work on full
+  // observations. Split only at the persistence boundary, inside the same CAS.
+  const stored=[],pages=[];
+  for(const incoming of ordered){
+    const part=await splitSidChange(incoming),change=part.change;
     const size=new TextEncoder().encode(JSON.stringify(change)).length;
+    if(size>workspaceRecordLimit)invalid('单条记录超过 900 KB',413);
     if(bytes+size>workspaceRecordLimit)flush();
+    stored.push(change);pages.push(...part.pages);
     chunk.push(change);bytes+=size+1;
   }
   flush();
+  batch.push(...sidPageStatements(db,company,stored,pages,guard));
   batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,requestId||token,guard,patch.origin==='backup'));
   const demandEvents=patch.changes.filter(c=>c.c==='demands').map(c=>({id:Number(c.k),action:c.v?'save':'delete'}));
   if(demandEvents.length)batch.push(db.prepare(`INSERT INTO demand_change_feed(company_id,revision,operation,items)

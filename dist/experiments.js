@@ -564,14 +564,15 @@ function restoreExperimentRoute(keepPreferences=false){
     const snapshot=saved&&[saved,...(saved.previous||[])].find(r=>r.segment===stage.number&&r.at===params.get('at'));
     const source=params.get('source'),method=params.get('method');
     const quote=snapshot?.source===source&&snapshot.method===method?snapshot:null;
-    const pair=!refId&&history.state?.company===companyId?history.state.reportPair:'';
+    const pair=quote?.basis==='overview'?validatedReportPair(quote.observation):
+      !refId&&history.state?.company===companyId?history.state.reportPair:'';
     lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source,pair,
-      observation:quote?.observation,checks:quote?.checks};
+      frozen:!!quote,observation:quote?.method==='did'?quote.observation:'',checks:quote?.basis==='overview'?undefined:quote?.checks};
     if(Object.hasOwn(experimentMethods,method))experimentAnalysisMethod=method;
     if(keepPreferences)return;
     const scope=reportPlacementScope(companyId,row.id,stage);
     if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(scope,quote);
-    const selected=params.getAll('placement').filter(p=>scope.options.includes(p));
+    const selected=(quote?.places||params.getAll('placement')).filter(p=>scope.options.includes(p));
     if(selected.length)reportPlacementSelections.set(scope.key,selected);
     else reportPlacementSelections.delete(scope.key);
   }
@@ -613,12 +614,13 @@ function renderExperiments(){
     return scopedMetricGroups(row).some(group=>groupDays(row,group,{start:yesterday,through:yesterday}).length);
   }).map(r=>r.id));
   const entries=visible.map(row=>experimentEntry(row,row.id===selectedExperiment,reported.has(row.id))).join('');
+  const unavailable=typeof unavailableReferenceNotice==='function'&&unavailableReferenceNotice(selected);
   const options=visible.map(row=>'<option value="'+row.id+'"'+(row.id===selectedExperiment?' selected':'')+'>'+esc(row.title)+' · '+esc(row.state)+' · AD-'+row.id+'</option>').join('');
   $('#experiments').innerHTML='<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录</h2>'+filters+
     '<p class="exp-data-coverage" role="status" title="工作区或外部取数昨日至少有一组完整日数据，同一需求只计一次">昨日已出数 <b data-directory-coverage="'+yesterday+'">'+reported.size+' / '+visible.length+'</b> 项</p></div>'+
     (visible.length?'<nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
     '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'选择实验录入</button><button class="outline" id="daily-integration">批量导入实验数据</button>'+(['material','ordering'].every(k=>rows.some(r=>r.sampleKey==='core-v1-'+k))?'':'<button class="outline" data-add-example-experiments>添加示例实验</button>')+'</div></aside>'+
-    '<div id="exp-content">'+(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>')+'</div></div>';
+    '<div id="exp-content">'+(unavailable||(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>'))+'</div></div>';
   if(typeof updateExperimentCoverage==='function')updateExperimentCoverage();
   if(scroll&&visible.length)$('.exp-directory-list').scrollTop=scroll;
 }

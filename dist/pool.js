@@ -73,6 +73,18 @@ function homeReportAttrs(r){
   if(!r)return '';
   return ' data-summary-pair="'+esc(r.pairKey||'')+'" data-summary-source="'+(r?.source||'workspace')+'" data-summary-method="'+(r?.method||'ordinary')+'"';
 }
+function homeReadingKey(r){
+  return JSON.stringify([r.source,r.method,r.pairKey,r.metric,r.group,r.placement,r.start,r.date,r.control,r.treatment]);
+}
+function homeCitationButton(row,r){
+  if(!r?.pairKey||!r.source||r.placement!=='全部版位'||typeof canRecordExperiment!=='function'||
+    !canRecordExperiment(row)||homeFeeds.get(row)?.readWarning)return '';
+  // External DID citations use placement-level observations. A sum of multiple
+  // placements cannot be silently replaced by the first placement's estimate.
+  if(r.source==='external'&&r.method==='did'&&trackPlacements(row).length>1)return '';
+  return '<button type="button" class="glance-open" data-home-cite="'+row.id+'" data-segment="'+runNumber(row)+
+    '" data-home-reading="'+esc(homeReadingKey(r))+'" aria-label="'+esc('引用到报告 · '+r.group)+'">引用到报告</button>';
+}
 function homeBaseline(r){return r?.method==='did'?'按对照趋势推算':'对照组';}
 function homeMetricLabel(label){return ({'点击':'点击数','深转化':'转化数'})[label]||label;}
 function experimentGlanceReading(r,evidence=[],row){
@@ -84,7 +96,7 @@ function experimentGlanceReading(r,evidence=[],row){
     (Number(r.control)===0&&r.method!=='did'?'<small>对照值为 0，无法计算相对变化</small>':'')+
     (r.basis?'<small>'+esc(r.basis)+(r.metrics&&!r.source?' · 两组展示实际值，规模取日均':'')+'</small>':'')+
     evidenceMarkup(evidence,true)+(r.metrics?'<div class="glance-lifts">'+r.metrics.map(m=>'<span'+(m.label==='深转化'?' title="转化数按深转化统计"':'')+'>'+esc(homeMetricLabel(m.label))+' '+homeDeltaValue('b',homeAuxChange(m))+'</span>').join('')+'</div>':'')+
-    '</section>';
+    homeCitationButton(row,r)+'</section>';
 }
 function adjustGroupButton(row){
   return row.archived?'':'<button type="button" class="glance-open" data-switch-sid="'+row.id+'">实验配置</button>';
@@ -153,7 +165,7 @@ function deskEvidence(row,r,pendingSid){
   const group=entries.length&&evidenceForReading(entries,r)[0]?.group;
   const metrics=[...(r.metrics||[])];
   const qualify=[r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date,r.kind,r.basis].filter(Boolean).join(' · ');
-  return '<div class="desk-evidence-hero"><span>'+esc(r.metric+' · '+(r.comparison||'相对变化'))+'</span>'+homeDeltaValue('strong',deskChange(r))+'<small>'+esc(r.group||'实验日报')+'</small></div>'+
+  return '<div class="desk-evidence-hero">'+homeCitationButton(row,r)+'<span>'+esc(r.metric+' · '+(r.comparison||'相对变化'))+'</span>'+homeDeltaValue('strong',deskChange(r))+'<small>'+esc(r.group||'实验日报')+'</small></div>'+
     '<dl class="desk-pair"><div><dt>'+homeBaseline(r)+'</dt><dd>'+esc(deskValues(r.control,r.unit,r.metric))+'</dd></div><div><dt>实验组</dt><dd>'+esc(deskValues(r.treatment,r.unit,r.metric))+'</dd></div></dl>'+
     evidenceMarkup(evidenceForReading(entries,r))+'<p class="desk-basis">'+esc(qualify)+'</p>'+
     (metrics.length?'<dl class="desk-lifts">'+metrics.map(m=>'<div><dt>'+esc(homeMetricLabel(m.label))+'</dt>'+homeDeltaValue('dd',homeAuxChange(m))+'</div>').join('')+'</dl>':'')+
@@ -192,7 +204,7 @@ function glanceComparison(demands,counts){
     candidates.forEach(({reading,group,pendingSid,mix})=>{
       if(deskPlacement&&reading?.placement!==deskPlacement)return;
       if([row.title,'AD-'+row.id,row.experimentId,group,reading?.placement,...arms.filter(a=>a.role==='control'||reading?.source&&group.includes(a.name)).map(a=>a.sid)].join(' ').toLowerCase().includes(q)){
-        entries.push({key:encodeURIComponent(JSON.stringify([row.id,runNumber(row),reading?.controlSid,reading?.sid,reading?.placement||'',group])),row,reading,group,pendingSid,mix});
+        entries.push({key:encodeURIComponent(JSON.stringify([row.id,runNumber(row),reading?.controlSid,reading?.sid,reading?.placement||'',group,reading?.pairKey])),row,reading,group,pendingSid,mix});
       }
     });
   }
@@ -435,7 +447,145 @@ document.addEventListener('click',async event=>{
   if(menu.isConnected)menu.hidePopover();
   render();document.getElementById(menu.dataset.pick)?.focus({preventScroll:true});toast('流量版位已保存');
 });
+// Selection lives in this rendered page only. Sorting, paging or filtering replaces it.
+function poolBatchAllowed(){
+  const access=workspaceState?.access;
+  return view.nav==='需求空间'&&view.layout==='list'&&!!access&&!access.restricted&&!access.assignedProgress&&!access.publicReadOnly
+    &&(demoMode||FlowTeam.isSystem(access.managementRole))&&workspaceState.projection!=='home';
+}
+function poolBatchCheck(row){
+  const label=row?'选择需求 '+row.title:'选择本页全部需求';
+  return '<button type="button" role="checkbox" aria-checked="false" class="pool-batch-check" '+(row?'data-pool-select="'+row.id+'"':'data-pool-all')+
+    ' title="'+esc(label)+'" aria-label="'+esc(label)+'"><span>'+icon('check')+'</span></button>';
+}
+function poolBatchBar(){
+  return '<div class="pool-batch-bar" data-batch-company="'+esc(companyId)+'" hidden><strong role="status" title="翻页或重新筛选后清空选择"></strong>'+
+    '<button type="button" data-pool-all>全选本页</button><button type="button" data-pool-clear>取消选择</button>'+
+    '<button type="button" class="primary" data-pool-batch-edit>批量编辑</button></div>';
+}
+function poolBatchPlan(records,ids,owners,engineers,priority){
+  if(priority&&!prs.includes(priority))throw Error('请选择有效的优先级。');
+  for(const [role,people] of [['owners',owners],['engineers',engineers]]){
+    if(!people.length)continue;
+    const allowed=new Map(assignmentOptions([],role));
+    if(personnelReadOnly()||people.some(id=>!allowed.has(id)))throw Error('成员名单或分配权限已变化，请重新选择。');
+  }
+  const byId=new Map(records.map(row=>[row.id,row]));
+  return ids.map(id=>{
+    const row=byId.get(id);
+    if(!row||row.archived)throw Error('所选需求已变化，请刷新后重新选择。');
+    const patch={},notes=[];
+    const previous=storedDemandOwners(row),added=owners.filter(id=>!previous.includes(id));
+    if(added.length){
+      patch.owners=[...new Set([...previous,...added])];patch.owner=patch.owners.join('、');
+      notes.push('追加负责人 '+added.map(assignmentDisplay).join('、'));
+    }
+    const extra=engineers.filter(id=>!row.engineers?.includes(id));
+    if(extra.length){
+      patch.engineers=[...(row.engineers||[]),...extra];
+      notes.push('追加研发 '+extra.map(assignmentDisplay).join('、'));
+    }
+    if(priority&&priority!==row.priority){
+      patch.priority=priority;
+      notes.push('优先级 '+row.priority+' → '+priority);
+    }
+    return {row,patch,notes};
+  });
+}
+function poolBatchRecords(records,plan,now){
+  const changes=new Map(plan.filter(item=>item.notes.length).map(item=>[item.row.id,item]));
+  return records.map(row=>{
+    const item=changes.get(row.id);
+    if(!item)return row;
+    const log={at:now,text:'批量编辑 · '+item.notes.join('，')};
+    return {...row,...item.patch,updated:now,logs:[...(row.logs||[]),log]};
+  });
+}
+function openPoolBatch(ids,bar){
+  const state=workspaceState,revision=state.revision,company=companyId,identity=state.access.preferenceOwner;
+  const records=databaseRecords('demands'),selected=new Set(ids);
+  const scope=(verifyPage=true)=>{
+    if(!poolBatchAllowed()||state!==workspaceState||company!==companyId||identity!==state.access.preferenceOwner||
+       revision!==state.revision||records!==databaseRecords('demands')||!bar.isConnected||!ids.length||selected.size!==ids.length)return false;
+    if(!verifyPage)return true;
+    const page=filtered().slice((view.page-1)*per,view.page*per);
+    return ids.every(id=>page.some(row=>!row.archived&&row.id===id));
+  };
+  if(!scope()){toast('需求列表已变化，请重新选择');return;}
+  const targets=records.filter(row=>selected.has(row.id));
+  const memberFields=personnelReadOnly()?'<p>当前账号只能批量调整优先级。</p>':
+    !assignmentPeople().length?'<p>暂无可分配成员。<a href="#company/access" target="_blank" rel="noopener">前往设置登记成员 ↗</a>，登记后请重新载入本页。</p>':
+    '<p>只追加所选成员，已有成员会保留，重复人员自动跳过。</p>'+personPicker('owner',[])+personPicker('engineers',[]);
+  openDialog(dhead('批量编辑 · 本页已选 '+ids.length+' 条')+'<form id="pool-batch-form"><div class="dbody">'+memberFields+
+    '<label class="field">优先级<select name="priority"><option value="">保留各自优先级</option>'+prs.map(p=>'<option>'+esc(p)+'</option>').join('')+'</select></label>'+
+    '<h3>变更预览</h3><ol data-batch-preview></ol><p class="exp-error" role="alert"></p></div>'+
+    '<div class="actions"><button class="outline" type="button" data-close>取消</button><button type="submit" class="primary" disabled>确认修改</button></div></form>');
+  const form=dialog.querySelector('#pool-batch-form'),error=form.querySelector('[role=alert]'),submit=form.querySelector('[type=submit]');
+  const preview=(verifyPage=false)=>{
+    try{
+      if(!scope(verifyPage))throw Error('公司、权限或需求列表已变化，请取消后重新选择。');
+      const fd=new FormData(form);
+      const plan=poolBatchPlan(targets,ids,selectedPeople(fd,'owner'),selectedPeople(fd,'engineers'),fd.get('priority'));
+      const count=plan.filter(item=>item.notes.length).length;
+      form.querySelector('[data-batch-preview]').innerHTML=plan.map(({row,notes})=>
+        '<li><strong>'+esc(row.title)+(row.visibility==='private'?' · 仅自己可见':'')+'</strong><span>'+esc(notes.join('，')||'保持不变')+'</span></li>').join('');
+      submit.textContent=count?'确认修改 '+count+' 条':'确认修改';
+      submit.disabled=!count;error.textContent='';
+      return count?plan:null;
+    }catch(e){submit.disabled=true;error.textContent=e.message;return null;}
+  };
+  form.onchange=()=>preview();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(form.inert||!form.isConnected||!dialog.open)return;
+    const plan=preview(true);
+    if(!plan)return;
+    form.inert=true;form.setAttribute('data-editor-saving','');form.setAttribute('aria-busy','true');
+    submit.textContent='保存中…';
+    try{
+      // Patch the original database records; the display list also contains derived ranks.
+      const demands=poolBatchRecords(records,plan,new Date().toISOString());
+      const refreshed=await writeCollections({demands});
+      if(company!==companyId||identity!==workspaceState.access?.preferenceOwner)return;
+      if(!refreshed)updateRowsFromDatabase();
+      dialog.close();render();toast('已修改 '+plan.filter(item=>item.notes.length).length+' 条需求');
+    }catch(e){
+      form.inert=false;form.removeAttribute('data-editor-saving');form.removeAttribute('aria-busy');
+      preview();error.textContent=e.message||'保存失败，请重试。';
+    }
+  };
+  preview();
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-pool-select],[data-pool-all],[data-pool-clear],[data-pool-batch-edit]');
+  if(!button||!poolBatchAllowed())return;
+  const root=button.closest('#results'),bar=root?.querySelector('.pool-batch-bar');
+  if(!bar||bar.dataset.batchCompany!==companyId)return;
+  const checks=[...root.querySelectorAll('[data-pool-select]')];
+  const selected=item=>item.getAttribute('aria-checked')==='true';
+  const set=(item,on)=>{
+    item.setAttribute('aria-checked',String(on));
+    item.closest('tr').classList.toggle('pool-batch-selected',on);
+  };
+  if(button.hasAttribute('data-pool-batch-edit')){
+    openPoolBatch(checks.filter(selected).map(item=>Number(item.dataset.poolSelect)),bar);return;
+  }
+  if(button.hasAttribute('data-pool-select'))set(button,!selected(button));
+  else{
+    const on=button.hasAttribute('data-pool-all')&&!checks.every(selected);
+    for(const check of checks)set(check,on);
+  }
+  const count=checks.filter(selected).length;
+  bar.hidden=!count;
+  bar.querySelector('strong').textContent='本页已选 '+count+' / '+checks.length+' 条';
+  bar.querySelector('[data-pool-all]').hidden=count===checks.length;
+  const all=root.querySelector('thead [data-pool-all]');
+  all.setAttribute('aria-checked',count===checks.length?'true':count?'mixed':'false');
+  if(button.closest('.pool-batch-bar')&&(bar.hidden||button.hidden))(bar.hidden?checks[0]:bar.querySelector('[data-pool-batch-edit]')).focus({preventScroll:true});
+});
+
 function poolTable(data) {
+  const batch=data.length&&poolBatchAllowed();
   const compact=!mobileFullTable&&globalThis.matchMedia?.('(min-width:701px)').matches;
   const fields=compact?poolColumns.filter(c=>!['priority','placements','updated'].includes(c.field)):poolColumns;
   const updated = view.nav==='已归档'||view.order==='updated';
@@ -444,14 +594,14 @@ function poolTable(data) {
     const sorted=field==='rank'||field==='updated', active=field===(updated?'updated':'rank');
     const order=active?(updated?'descending':'ascending'):'none';
     const caption=sorted?'<button class="sort-field" data-sort="'+field+'">'+label+(active?(updated?' ↓':' ↑'):'')+'</button>':label;
-    return '<th scope="col" data-pool-heading="'+field+'"'+(sorted?' aria-sort="'+order+'"':'')+'>'+caption+poolResizeHandle(column)+'</th>';
+    return '<th scope="col" data-pool-heading="'+field+'"'+(sorted?' aria-sort="'+order+'"':'')+'>'+(field==='title'&&batch?poolBatchCheck(): '')+caption+poolResizeHandle(column)+'</th>';
   }).join('');
   const body = data.map(r=>{
     const colors = catColors[cats.indexOf(r.cat)];
     const title='<button type="button" class="cell-value title-value" title="'+esc(r.title)+'" data-id="'+r.id+'">'+esc(r.title)+'</button>';
     const rename=workspaceState?.access?.publicReadOnly?'':'<button type="button" data-field="title" class="rename-demand" title="编辑需求名称" aria-label="编辑需求名称：'+esc(r.title)+'">'+icon('pencil')+'</button>';
     const category = selectCell(r,'cat',cats,esc(r.cat));
-    const name = '<div class="requestname"><button class="tile" data-id="'+r.id+'" aria-label="打开需求详情" style="'+tint(colors)+'">'+icon(colors[2])+'</button><div><span class="editable pool-title-line">'+title+rename+'</span>'+
+    const name = '<div class="requestname">'+(batch?poolBatchCheck(r):'<button class="tile" data-id="'+r.id+'" aria-label="打开需求详情" style="'+tint(colors)+'">'+icon(colors[2])+'</button>')+'<div><span class="editable pool-title-line">'+title+rename+'</span>'+
       '<div class="meta"><button data-id="'+r.id+'" class="code req-code">AD-'+r.id+'</button>'+(r.visibility==='private'?'<small class="privacy-mark">仅自己可见</small>':'')+'<i></i>'+category+'</div></div></div>';
     const priority = selectCell(r,'priority',prs,pill(r.priority,prs,prColors,true));
     const rank = r.archived ? '—' : cellButton(r,'rank','<span class="rank-number">#'+r.rank+'</span>');
@@ -468,7 +618,7 @@ function poolTable(data) {
   const columns='<colgroup>'+fields.map(c=>'<col class="'+c.field+'-col">').join('')+'</colgroup>';
   const widths=Array.from(poolWidths,([field,width])=>'--width-'+field+':'+width+'px').join(';');
   const density='<button type="button" class="outline mobile-density" data-pool-density aria-pressed="'+mobileFullTable+'" title="'+(mobileFullTable?'返回摘要':'显示全部字段，可单独调整每列宽度')+'">'+(mobileFullTable?'返回摘要':'查看全部字段')+'</button>';
-  return density+'<div class="tablewrap '+(mobileFullTable?'pool-full':'pool-compact')+'"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+  return density+'<div class="tablewrap '+(mobileFullTable?'pool-full':'pool-compact')+'"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>'+(batch?poolBatchBar():'');
 }
 
 async function quickSave(id,field,raw,previous) {

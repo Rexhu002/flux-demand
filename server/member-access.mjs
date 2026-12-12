@@ -1,3 +1,4 @@
+import {hydrateSidDaily} from './sid-storage.mjs';
 import {experimentSourceApi} from './experiment-sources.mjs';
 import {sitesDisplayName} from './identity.mjs';
 import {deploymentApi} from './deployment.mjs';
@@ -48,7 +49,10 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
   const fields=dates.map(key=>"json_extract(r.payload,'$."+key+"') AS "+key).join(',');
   const latestDay=`(SELECT max(dt) FROM (
     SELECT json_extract(value,'$.date') dt FROM json_each(r.payload,'$.dailyMeasurements')
-    UNION ALL SELECT json_extract(value,'$.date') FROM json_each(r.payload,'$.sidDaily')
+    UNION ALL SELECT json_extract(value,'$.date') FROM json_each(CASE WHEN json_type(r.payload,'$.sidDaily')='array' THEN r.payload->'$.sidDaily' END)
+    UNION ALL SELECT json_extract(d.value,'$.date') FROM workspace_sid_pages p,json_each(p.payload) d
+      WHERE p.company_id=${scoped?'r.company_id':"'default'"} AND p.demand_id=r.record_id
+      AND p.segment=coalesce(json_array_length(r.payload,'$.segmentHistory'),0)+1 AND json_type(r.payload,'$.sidDaily')='object'
     UNION ALL SELECT json_extract(d.value,'$.date') FROM json_each(r.payload,'$.metricGroups') g,json_each(g.value,'$.days') d
     ) WHERE dt<date('now','+8 hours') AND dt>max(coalesce(json_extract(r.payload,'$.sidStart'),''),coalesce(json_extract(r.payload,'$.launchDate'),''))
     AND dt>=coalesce(json_extract(r.payload,'$.expStart'),'') AND dt<=coalesce(nullif(json_extract(r.payload,'$.expEnd'),''),'9999-12-31'))`;
@@ -60,7 +64,7 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
     json_extract(r.payload,'$.state') state,json_extract(r.payload,'$.analysisMetric') analysisMetric,json_array_length(r.payload,'$.segmentHistory') pastSegments,
     json_extract(r.payload,'$.ganttExperimentPlan.start') planA,json_extract(r.payload,'$.ganttExperimentPlan.end') planB,json_extract(r.payload,'$.ganttExperimentPlan.segment') planSegment,
     (coalesce(json_array_length(r.payload,'$.metricGroups'),0)>0 OR coalesce(json_array_length(r.payload,'$.dailyMeasurements'),0)>0
-      OR coalesce(json_array_length(r.payload,'$.sidDaily'),0)>0 OR coalesce(json_array_length(r.payload,'$.experimentArms'),0)>0
+      OR (coalesce(json_array_length(r.payload,'$.sidDaily'),0)>0 OR coalesce(json_extract(r.payload,'$.sidDaily.count'),0)>0) OR coalesce(json_array_length(r.payload,'$.experimentArms'),0)>0
       OR coalesce(json_extract(r.payload,'$.experimentId'),'')<>'') hasData,${fields},${latestDay} latestDay`;
   const {results}=await db.prepare(`SELECT ${columns}
     FROM ${table} r WHERE ${scoped?'r.company_id=? AND ':''}r.collection='demands' ${detail?'AND r.record_id=?':''}
@@ -69,6 +73,7 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
   if(detail){
     if(!results.length)return memberReply({error:'当前没有可查看的需求'},404);
     const row=JSON.parse(results[0].payload);
+    await hydrateSidDaily(db,companyId,[row]);
     if(view==='member-timeline'){
       const reviews=(row.reportReferences||[]).filter(ref=>ref.owner===verified.subject&&ref.action).map(ref=>({
         action:ref.action,segment:ref.segment,review:ref.review,state:ref.state||(ref.result?'done':'open'),result:ref.result
@@ -149,6 +154,7 @@ async function memberWrite(request,db,company,entries,verified,attempt=0){
   const row=JSON.parse(results[0].payload);
   const matching=entries.filter(e=>globalThis.FlowTeam.allows([e],company,row,'delivery.progress.update'));
   if(row.archived||!matching.length)refuse();
+  await hydrateSidDaily(db,company,[row]);
   const expiresAt=matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)));
   const entitlement={revision:matching[0].accessRevision,expiresAt};
   const updated=new Date().toISOString();

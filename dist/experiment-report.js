@@ -1,20 +1,19 @@
 'use strict';
 
+function externalDidContext(id,stage,editable=false){
+  const series=didSeries(stage),w=resolveDidWindow(stage,stage.didWindows?.find(v=>validDidWindow(resolveDidWindow(stage,v))&&didSeriesMatches(v,series)));
+  const analysis=didAnalysisWindow(stage,series);
+  const calendar=w?didCalendar(stage,w):experimentCalendar(stage);
+  const selected=w&&didSources(stage,w).find(o=>o.key===w.observationSource);
+  return {id,experimentId:series.experimentId,primaryMetric:analysis.metric,unit:analysis.unit,editable,window:w?{start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end,placements:w.placements||[]}:null,
+    preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};
+}
 function externalReportControls(id,segment,company=companyId,preview=null,stage=null,editable=false,method=typeof experimentAnalysisMethod==='undefined'?'ordinary':experimentAnalysisMethod){
   const scope=stage&&reportPlacementScope(company,id,stage),places=scope?.selected||[];
   const subset=scope&&places.length<scope.options.length?places:null;
   const template=scope&&typeof analysisTemplates!=='undefined'&&analysisTemplates.resolve(scope,stage,method);
   if(template?.analysisMetric)stage={...stage,analysisMetric:template.analysisMetric};
-  let did='';
-  if(stage&&method==='did'){
-    const series=didSeries(stage),w=resolveDidWindow(stage,stage.didWindows?.find(v=>validDidWindow(resolveDidWindow(stage,v))&&didSeriesMatches(v,series)));
-    const analysis=didAnalysisWindow(stage,series);
-    const calendar=w?didCalendar(stage,w):experimentCalendar(stage);
-    const selected=w&&didSources(stage,w).find(o=>o.key===w.observationSource);
-    const context={id,experimentId:series.experimentId,primaryMetric:analysis.metric,unit:analysis.unit,editable,window:w?{start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end,placements:w.placements||[]}:null,
-      preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};
-    did='data-did="'+esc(JSON.stringify(context))+'" ';
-  }
+  const did=stage&&method==='did'?'data-did="'+esc(JSON.stringify(externalDidContext(id,stage,editable)))+'" ':'';
   const range=template?.period,order=template?.order;
   const attrs=template?' data-order="'+order.join(',')+'"'+(template.trend?' data-trend="'+analysisTemplates.externalKey(template.trend)+'"':'')+
     (range?' data-since="'+esc(range.start)+'" data-through="'+esc(range.through)+'"':''):'';
@@ -411,7 +410,16 @@ class ExternalExperiment extends HTMLElement{
     const defaultSource=this.dataset.preview||this.data?.state==='unsupported'?'workspace':'external';
     const source=lastReportSource?.scope===this.scope?lastReportSource.source:defaultSource;
     this.selector.hidden=!available;
-    this.stack.hidden=source!=='external'||(!available&&!loading);
+    const missing=source==='external'&&!available&&!loading&&lastReportSource?.scope===this.scope&&lastReportSource.frozen;
+    if(missing){
+      this.stack.dataset.sourceUnavailable='true';
+      if(!this.stack.querySelector('[data-missing-citation-source]'))
+        this.stack.insertAdjacentHTML('afterbegin','<p role="alert" data-missing-citation-source>原外部来源不可用，请核对上方留存的引用。</p>');
+    }else if(this.stack.dataset?.sourceUnavailable){
+      delete this.stack.dataset.sourceUnavailable;
+      this.stack.querySelector('[data-missing-citation-source]')?.remove();
+    }
+    this.stack.hidden=source!=='external'||(!available&&!loading&&!missing);
     this.stack.nextElementSibling.hidden=!this.stack.hidden;
     for(const button of this.selector.querySelectorAll('button')){
       const selected=button.dataset.reportSource===source;

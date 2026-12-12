@@ -71,7 +71,7 @@ node .github/upgrade-check.mjs
 
 ## 接口与维护
 
-`GET /api/workspace` 返回版本号和当前空间的数据集。`POST /api/workspace` 提交基础版本号及增量记录。保存成功后才确认写入；版本冲突返回 HTTP 409，刷新后重新提交。报告快照可通过同一接口发送 `{appendReport: record}` 幂等追加，返回首次保存的记录。归档不会推进业务版本号。每项需求的实验、分段和日志作为完整记录一起提交。单次写入上限 8 MiB，单条记录上限 900 KB。当前按工作区快照加载，适合单团队工作台。
+`GET /api/workspace` 返回版本号和当前空间的数据集。`POST /api/workspace` 提交基础版本号及增量记录。保存成功后才确认写入；版本冲突返回 HTTP 409，刷新后重新提交。报告快照可通过同一接口发送 `{appendReport: record}` 幂等追加，返回首次保存的记录。归档不会推进业务版本号。每项需求的实验、分段和日志作为完整记录一起提交。单次写入上限 8 MiB。SID 日明细独立分页存储，需求主体变更和其他单条变更的上限各为 900000 字节。当前按工作区快照加载，适合单团队工作台。
 
 本地 Node 服务使用内置 SQLite。托管版使用 Sites D1。两者共用 SQL 表结构、读写接口及前端。源代码中 `server/api.mjs` 实现 API，`server/sqlite.mjs` 提供本地事务与迁移，`dist/` 顶层文件是可直接部署的前端资源。
 
@@ -236,10 +236,14 @@ node scripts/bind-owner.mjs default --apply
 
 #### 容量预警与整批恢复
 
-工作区按 UTF-8 计算每条变更 `{c,k,v}` 的 JSON 字节数，上限为 900000 字节。一个需求的所有 SID 日明细、历史分段、日志和其他字段共用这份容量。实验导入或幂等重跑成功时，达到 80% 的需求各返回一条可选 `warnings`。同步任务应采集这些预警并通知维护人，预警不计入失败批数。
+实验导入仍提交逐条观测，工作区接口仍读写完整的 `sidDaily` 数组。服务端按公司、需求和实验段将非空数组分页存储，每页最多 256 KiB。主体与明细在同一事务中更新。旧版内嵌明细可直接读取，在该需求下一次成功写入时转为分页存储。重复提交相同观测会跳过写入。
+
+容量按 UTF-8 JSON 字节数计算。需求主体变更 `{c,k,v}` 的 900000 字节上限包含分段摘要、日志和其他字段，分页的 SID 明细另存。工作区单次写入的 8 MiB 上限仍包含本次变更涉及的全部需求和展开后的历史明细。
+
+导入成功时，可选数组 `warnings` 会报告达到 80% 的容量项。`WORKSPACE_RECORD_NEAR_LIMIT` 按需求报告保存后的主体大小，重跑时按现存记录计算。`WORKSPACE_BATCH_NEAR_LIMIT` 报告本次工作区写入总大小。同步任务应采集预警并通知维护人，预警不计入失败批数。
 
 ```json
-{"inserted":18,"unchanged":0,"partition":"2026-11-20","warnings":[{"code":"WORKSPACE_RECORD_NEAR_LIMIT","demandId":1001,"usedBytes":899072,"remainingBytes":928,"limitBytes":900000,"message":"需求记录容量已达 80% 或以上，请备份并评估切换至外部实验数据源。"}]}
+{"inserted":18,"unchanged":0,"partition":"2026-11-20","warnings":[{"code":"WORKSPACE_RECORD_NEAR_LIMIT","demandId":1001,"usedBytes":899072,"remainingBytes":928,"limitBytes":900000,"message":"需求主体容量已达 80% 或以上，请备份并核对主体字段。SID 日明细单独存储。"}]}
 ```
 
 收到 HTTP 413 时，整次请求的业务变更均未写入。保留原始批次和任务游标。响应保留 `error`，增加 `code`、`limitBytes`、`retryable:false` 和 `recovery`。请按错误码处理，避免自动重试相同请求。
@@ -247,8 +251,9 @@ node scripts/bind-owner.mjs default --apply
 | 错误码 | 原因与处理 |
 |---|---|
 | `INGEST_BATCH_TOO_LARGE` | 请求超过 2 MiB。按完整业务记录分批，实验数据应保留同一需求同日的所有版位和 SID。 |
-| `WORKSPACE_BATCH_TOO_LARGE` | 合并历史后的工作区写入超过 8 MiB，`projectedBytes` 为整批字节数。按需求分批，待所有批次成功后再推进游标。 |
-| `WORKSPACE_RECORD_TOO_LARGE` | 单条变更超过 900000 字节。查看 `records` 中各项的预计大小 `projectedBytes` 和超出量 `excessBytes`。实验返回 `demandId`、原占用 `currentBytes`，经营数据返回从 1 开始的 `recordIndex`。 |
+| `WORKSPACE_BATCH_TOO_LARGE` | 合并历史后的工作区写入超过 8 MiB，`projectedBytes` 为整批字节数。若响应含 `records`，列出的每个需求单独写入也超限，应暂停同步。否则按需求分批，全部成功后再推进游标。 |
+| `WORKSPACE_RECORD_TOO_LARGE` | 需求主体变更或单条经营变更超过 900000 字节。查看 `records` 中各项的预计大小 `projectedBytes` 和超出量 `excessBytes`。实验返回 `demandId`、原占用 `currentBytes`，经营数据返回从 1 开始的 `recordIndex`。 |
+| `SID_OBSERVATION_TOO_LARGE` | 单条 SID 观测无法装入 256 KiB 的一页。按 `demandId` 核对原始字段及旧版内嵌明细。 |
 
 单需求超限时暂停相关同步，不要逐条试写，以免只入库部分 SID。切段和拆批都不会增加容量。停服备份完整数据目录，在副本上核对最近完整日、全部分段与源端记录。长周期实验可按[外部实验数据源接入说明](scripts/实验数据源.md)验证独立存储的只读结果，核对历史覆盖、实验分组、版位和指标后再切换报告来源。切换不会迁移或清除工作区历史。仍需写回工作区时，先验证容量足以容纳完整批次，再按原始记录重放。勿删减历史、截断经营明细或直接修改数据库。分批时每个请求单独提交，`partition` 仅表示该批最新日期，不能证明其他批次已完成。
 
@@ -328,3 +333,20 @@ DATA_DIR=/srv/flowdesk-rehearsal node scripts/migrate-personnel.mjs default /srv
 本地 Node + SQLite 在完成当前请求的授权检查后，可复用同一数据库的工作区只读结果和已授权实验汇总。工作区按公司、用户、权限与名册、视图和北京日期区分。实验汇总只复用仍可读取的配置版本和相同观测窗口。进程内最多保留 256 项，按字符串长度估算的内容预算为 24 MiB，每项最长复用 90 秒。本连接写入或其他连接提交后，下一次读取核对 SQLite 计数并失效。重启后重新计算。D1 不使用此进程缓存。
 
 工作区 GET 大响应允许 gzip 传输，保留 no-store。API 返回结构不变。压测时分别记录首次和重复读取时延、传输字节和解压后的大小。导入频繁时，重复读取的耗时可能接近首次读取。
+
+### SID 分天数据升级和回退
+
+迁移 0027 增加两张表，启动时不批量改写历史需求。下次成功保存需求时，当前段和历史段的非空 `sidDaily` 数组按公司、需求、段号分成不超过 256 KiB 的明细页，与需求主体在同一个事务中提交。每条观测连同数组外壳必须能放进一页。工作区读取时先检查可见范围，再校验每页和整段的摘要与数量。缺页或校验失败时会提示刷新核对。备份导入暂存和最终提交都会复核，恢复单条需求时仍需满足工作区的 8 MiB 写入限制。分存改善单条需求的容量，对外 API、公司策略、JSON 导出仍使用展开的数组，外部取数的 `experiment_days` 保持独立。
+
+自托管升级前，先完成正在进行的备份导入，停服务，保留旧程序、配置密钥和整个数据目录的完整备份。建议用新版 Node.js 24 部署包在隔离目录演练。以下两个命令使用独立的新路径，均只读输入，不覆盖现有文件。目录应仅允许运维账号访问。
+
+```sh
+# 用旧库的备份副本预演，生成新版使用的数据库
+node scripts/sid-storage-copy.mjs --input ./backup/flowdesk.sqlite --output ./trial.sqlite
+# 需要演练回退时，停止测试服务后，用新版工具从测试库生成旧版可读副本
+node scripts/sid-storage-copy.mjs --input ./trial.sqlite --output ./rollback.sqlite --inline
+```
+
+核对命令输出的需求数 `checked`、改写数 `changed`、观测条数 `observations`。用匹配的程序在隔离环境打开对应副本，核对当前段、历史段、普通成员视图和周报。预演环境关闭真实外部取数和通知。切换前确认备份之后的写入均已纳入，并检查副本所属账号和权限。不要混用不同副本的 SQLite 日志文件。
+
+**旧程序不能直接接管已分存的数据库。** 如需保留升级后的写入，应先停服备份最新数据，再用新版工具对该备份运行 `--inline`。合并后单条变更超过旧版 900000 字节时会拒绝生成，保留新库和新程序，核对差异后再决定如何回退。直接恢复升级前的备份会丢失之后的新增记录。不要手工修改页引用，内部集成请读取授权的工作区接口。

@@ -162,16 +162,18 @@ function standupDetails(item, rich) {
 function standupBody(draft, rich = false) {
   return draft.items.map(standupOutput).map(item => {
     const lines = [['状态',item.status],['方案',item.plan]];
-    for(const line of item.references||[])lines.push(['引用记录',line]);
+    for(const [i,line] of (item.references||[]).entries())lines.push(['引用记录',line,item.referenceItems?.[i]]);
     if(item.experiment!==null)lines.push([item.references?.length?'工作区实验数据':'实验数据',item.experiment]);
     for(const line of item.followups||[])lines.push(['今天跟进',line]);
-    const summary = rich ? lines.map(([k,v]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>').join('') :
-      '<dl>'+lines.map(([k,v]) => '<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>';
-    return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+(item.referenceItems||[]).map(ref=>rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':referenceCheckLink(item,ref)).join(' ')+standupDetails(item,rich)+'</article>';
+    const links=ref=>!ref?'':rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':
+      '<div>'+referenceCheckLink(item,ref)+(ref.week?weeklyReferenceLink(item,ref):'')+'</div>';
+    const summary = rich ? lines.map(([k,v,ref]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>'+links(ref)).join('') :
+      '<dl>'+lines.map(([k,v,ref]) => '<div><dt>'+k+'</dt><dd>'+esc(v)+links(ref)+'</dd></div>').join('')+'</dl>';
+    return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+standupDetails(item,rich)+'</article>';
   }).join('');
 }
 
-function showStandup() {
+function showStandup(target) {
   const context = getStandupContext();
   const draft = standupDraft(context);
   const usageKey = draftActivityKey(draft);
@@ -180,6 +182,8 @@ function showStandup() {
   openDialog(dhead('日会草稿')+'<div class="dbody standup-body"><header><strong>'+esc(context.date)+'</strong><span>'+draft.items.length+' 项需求</span></header><p class="standup-scope">'+esc(draft.scope)+'</p>'+
     (standupBody(draft) || '<p class="standup-empty">当前没有需要汇报的变动或今日待办。</p>')+'</div><div class="actions standup-actions"><button type="button" class="outline" data-standup-history>日会历史</button><span aria-live="polite" role="status" data-standup-status></span>'+
     (draft.items.length ? '<button type="button" class="primary" data-standup-copy>复制整份草稿</button><button type="button" class="outline" data-standup-confirm>标记已汇报</button>' : '<button type="button" class="primary" data-close>完成</button>')+'</div>');
+  if(target&&!focusDraftReference(dialog,target.row,target.ref))
+    dialog.querySelector('[data-standup-status]').textContent='该引用未纳入当前日会，请核对上次汇报时间。';
 }
 
 async function copyStandupClipboard(draft, plainText) {
