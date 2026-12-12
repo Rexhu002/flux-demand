@@ -3,8 +3,8 @@
 // Overview numbers are display-only. Keep external results separate from editable workspace observations.
 function externalDayOverview(run,expanded=false){
   if(run.overview){
-    const o=run.overview,title='全部版位 · 本段累计消耗';
-    const lines=o.pairs.map(p=>overviewArm(run,p.treatment)+' 对比 '+overviewArm(run,p.control)+'：'+groupNumber(p.a.spend,' 元')+' / '+groupNumber(p.b.spend,' 元')+' · '+p.first+' 至 '+p.last+'（'+p.n+' 天）');
+    const o=run.overview,title='外部 · 全部版位 · 本段累计消耗';
+    const lines=o.pairs.map(p=>overviewArm(run,p.treatment)+' '+groupNumber(p.b.spend,' 元')+' / '+overviewArm(run,p.control)+' '+groupNumber(p.a.spend,' 元')+' · '+p.first+' 至 '+p.last+'（'+p.n+' 天）');
     return '<small class="external-summary-values" title="'+esc([title,...lines].join(' · '))+'"><b>'+title+'</b><span>'+esc((expanded?lines:lines.slice(0,1)).join('；')||'等待共同完整日')+'</span></small>';
   }
   const parts=run.placements.map(place=>{
@@ -229,10 +229,16 @@ function externalDidCandidates(run){
     return c&&{...c,pairKey:JSON.stringify([!!pair.split,pair.control,pair.treatment]),placement:pair.placement,group,start:days.first,date:days.last};
   }).filter(Boolean);
 }
+// Paired days can be complete even when a ratio has no denominator.
+function overviewHasPairs(run,did){
+  return Boolean((did?run?.overview?.didPairs:run?.overview?.pairs)?.length);
+}
 function compactExternalResult(run,method){
   if(run.overview){
     const did=method==='did',candidates=did?externalDidCandidates(run):externalOrdinaryCandidates(run);
-    return compactExperimentResult(candidates,method,(run.aggregation==='workspace'?'工作区':'外部取数')+' · 全部版位 · 当前分段',did&&run.overview.didEmpty?didOverviewEmptyText(run.overview.didEmpty):'',run);
+    const reason=did&&run.overview.didEmpty?didOverviewEmptyText(run.overview.didEmpty):
+      !candidates.length&&overviewHasPairs(run,did)?experimentMetricSpec(run).label+' 暂无可比数据':'';
+    return compactExperimentResult(candidates,method,(run.aggregation==='workspace'?'工作区':'外部取数')+' · 全部版位 · 当前分段',reason,run);
   }
   if(run.did||method==='did'){
     if(!run.did)return '';

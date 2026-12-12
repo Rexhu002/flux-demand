@@ -231,3 +231,7 @@
 !tests/pool-batch.test.mjs
 !tests/sid-restore.test.mjs
 !tests/sid-storage.test.mjs
+!tests/collaboration-flow.test.mjs
+!tests/experiment-consistency.test.mjs
+!tests/experiment-lifecycle.test.mjs
+!tests/workday-boundaries.test.mjs

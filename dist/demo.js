@@ -88,7 +88,7 @@ async function loadHiveDemo(){
       days:groupDaysFromHive('周边推荐卡',arm.sid,'A',start,old?hive.switchDate:'')}));
     const didWindows=[{experimentId:'HIVE-RANK',metric:'消耗',unit:'元',start:revDay(start,1),intervention:revDay(start,2),
       end:old?revDay(hive.switchDate,-1):hive.asOf,observationSource:JSON.stringify([0,'A',b]),placements:['周边推荐卡']}];
-    return {didWindows,sidDaily:sidDaily('周边推荐卡',arms,start,old?hive.switchDate:null),sid:b,start,expStart:start,launchDate:start,experimentId:'HIVE-RANK',state:'实验中',primaryMetric:'消耗',unit:'元',experimentArms:arms,metricGroups,partitionDelays:old?[]:hive.delayed,dailyMeasurements:[]};
+    return {didWindows,placements:['周边推荐卡'],sidDaily:sidDaily('周边推荐卡',arms,start,old?hive.switchDate:null),sid:b,start,expStart:start,launchDate:start,experimentId:'HIVE-RANK',state:'实验中',primaryMetric:'消耗',unit:'元',experimentArms:arms,metricGroups,partitionDelays:old?[]:hive.delayed,dailyMeasurements:[]};
   }
   const history={...stage(true),number:1,closed:hive.switchDate,switchReason:'策略 B 更换流量组'};
   const row={...base,...stage(false),sidStart:hive.switchDate,id:1001,title:'推荐卡排序 · Hive 联调',source:'模拟 Hive · ads_sid_day',

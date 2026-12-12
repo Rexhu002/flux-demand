@@ -172,6 +172,7 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
 .exp-directory{position:sticky;top:12px;display:flex;flex-direction:column;max-height:calc(100dvh - 24px)}
 .exp-directory-head{padding:16px 14px 12px;border-bottom:1px solid var(--line)}
 .exp-directory-head h2{margin:0 0 12px;font-size:17px}
+.exp-scope-hint{margin:5px 0 0;line-height:1.45;font-size:12px;color:var(--muted)}
 .exp-directory-head .seg{display:flex;width:fit-content;flex-wrap:wrap}
 .exp-directory-head .seg button{white-space:nowrap}
 .exp-filter-count{font-variant-numeric:tabular-nums}
@@ -194,7 +195,7 @@ html:has(#request-pool:not([hidden])){scrollbar-gutter:stable}
   .exp-directory-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;border:0;padding:10px 12px}
   .exp-directory-head h2{margin:0}
   .exp-data-coverage{width:100%;margin:0}
-  .exp-directory-list{display:none}
+  .exp-directory-list,.exp-scope-hint{display:none}
   .exp-directory #exp-picker{display:block;margin:0 12px 10px;width:calc(100% - 24px);min-height:36px;padding:4px 8px;background:white;border:1px solid var(--line);border-radius:5px}
   .exp-directory-tools{padding:8px 12px}
 }
@@ -478,6 +479,7 @@ external-experiment [role=status]:empty{display:none}
 .external-days{max-height:240px;overflow:auto}
 
 .gscroll{container-type:inline-size}
+.gscroll:not(.member-gscroll){container-name:timeline}
 .gscroll .gantt{--gcols:calc(var(--gtitle) + var(--gowner) + var(--gengineers));--cell:max(20px,calc((100cqw - var(--gcols)) / var(--focus-days)));min-width:calc(var(--gcols) + var(--days) * var(--cell))}
 .member-gscroll .gantt{--gcols:var(--gtitle)}
 .gmonth-row::before{content:"";position:sticky;left:0;z-index:3;grid-row:1;grid-column:1/-2;background:#f4f6ef}
@@ -564,6 +566,19 @@ schedule-task-list summary{cursor:pointer}
 .data-admin-card h2{font-size:17px;margin:0 0 10px}
 .data-admin-card external-source-picker:not(:empty){border:0;padding:0}
 .data-admin-card a,.data-scope a,.run-table th a,.dataset-info-link{color:#375b42;text-underline-offset:3px}
+[data-health-summary]{container:source-health / inline-size}
+@container source-health (max-width:680px){
+  [data-health-summary] table,[data-health-summary] tbody{display:block;width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  [data-health-summary] thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  [data-health-summary] tbody tr{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+  [data-health-summary] tr+tr{margin-top:12px}
+  [data-health-summary] tbody th{padding:7px 10px;color:inherit;font-size:14px;font-weight:600}
+  [data-health-summary] td{padding:0 10px;border:0;line-height:1.6}
+  [data-health-summary] td:nth-child(3)::before{content:"最近成功（北京时间） "}
+  [data-health-summary] td:nth-child(4)::before{content:"最近有数据的日期 "}
+  [data-health-summary] td::before{font-size:13px;color:var(--subtle)}
+  [data-health-summary] a{display:inline-block;padding-block:4px}
+}
 .data-map-fields label{display:grid;gap:4px;font-size:14px}
 .data-map-fields input{border:1px solid var(--line);border-radius:6px;padding:7px;min-width:0}
 .data-map-actions{display:flex;align-items:center;gap:10px;margin-top:12px}

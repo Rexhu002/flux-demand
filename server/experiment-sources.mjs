@@ -746,12 +746,15 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
     if(!manager||request.method!=='GET')return expReply({error:'没有读取权限'},403);
     if(!(await setting()))return expReply({enabled:false});
     const table=company==='default'?'workspace_records':'company_records';
+    // Correcting a cutoff keeps the series and its cache. Use the same
+    // ordinary-day window as summaries, even when later cached days exist.
     const {results}=await db.prepare(`SELECT demand,segment,
-      (SELECT MAX(day) FROM experiment_days WHERE version=experiment_runs.version AND day BETWEEN json_extract(experiment_runs.config,'$.first') AND ? AND (json_extract(payload,'$.status')='ready' OR EXISTS(SELECT 1 FROM json_each(experiment_days.payload,'$.placements') p WHERE json_extract(p.value,'$.status')='ready'))) latest
+      (SELECT MAX(day) FROM experiment_days WHERE version=experiment_runs.version AND day BETWEEN ${coverageFirst} AND ${coverageLast}
+        AND (json_extract(payload,'$.status')='ready' OR EXISTS(SELECT 1 FROM json_each(experiment_days.payload,'$.placements') p WHERE json_extract(p.value,'$.status')='ready'))) latest
       FROM experiment_runs JOIN ${table} r ON r.record_id=experiment_runs.demand AND r.collection='demands'
       ${company==='default'?'':'AND r.company_id=experiment_runs.company'}
       WHERE company=? AND segment=COALESCE(json_array_length(r.payload,'$.segmentHistory'),0)+1
-      AND COALESCE(json_extract(r.payload,'$.visibility'),'')<>'private' AND ${expLive}`).bind(expYesterday(Date.now()),company).all();
+      AND COALESCE(json_extract(r.payload,'$.visibility'),'')<>'private' AND ${expLive}`).bind(company).all();
     return expReply({enabled:true,runs:results});
   }
   if(url.searchParams.get('view')==='overview'&&request.method!=='GET')return expReply({error:'实验概览仅支持读取'},405);

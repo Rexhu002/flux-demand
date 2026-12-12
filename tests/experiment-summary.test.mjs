@@ -23,7 +23,7 @@ test('external-only experiments surface in the catalog, demand table, board and 
   // Use the actual entry templates with an empty workspace measurement series.
   vm.runInContext('completeDaily=completeSpendDays=()=>[];sidSpendReadings=dailyPeriodReading=()=>null;',c);
   for(const html of [c.experimentEntry(row,true)]){
-    assert.match(html,/本段累计消耗/);assert.match(html,/100 元/);assert.match(html,/112 元/);assert.match(html,/2026-12-08/);
+    assert.match(html,/本段累计消耗/);assert.match(html,/策略 B 112 元 \/ 基线 100 元/);assert.match(html,/2026-12-08/);
   }
   for(const html of [c.poolExperimentCell(row),c.poolBoardExperiment(row),c.memberProjectList([{...row,segment:2}],'north')]){
     assert.match(html,/普通实验 · 正向 · 消耗 \+12%/);

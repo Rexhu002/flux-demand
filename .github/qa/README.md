@@ -1,0 +1,26 @@
+# 自动化走查
+
+`Deployment compatibility` 在主分支推送、合并请求和手动运行时触发。年度数据演练与页面走查、原有全量测试、部署包验证、跨版本演练、Docker 验证都通过，主分支提交才有资格进入稳定版。公开体验版和 Sites 的部署流程独立于 GitHub 的 stable 分支。
+
+## 在源码目录复跑
+
+使用 Node.js 24 和带中文字体的 Chrome 或 Chromium。脚本只使用临时数据库及模拟 Hive 数据。请在未配置生产连接的测试环境执行。页面脚本依赖锁定的 playwright-core，通过系统 Chrome 运行，必要时以 CHROME_BIN 指定路径。此目录不进入公司部署包。
+
+```sh
+node --test tests/*.test.mjs
+node .github/qa/year.mjs --output outputs/qa/year.json
+npm ci --prefix .github/qa --ignore-scripts --no-audit --no-fund
+node scripts/build-worker.mjs
+node .github/qa/screens.cjs outputs/qa/ui
+node .github/qa/report.mjs outputs/qa
+```
+
+打开 `outputs/qa/index.html`，按尺寸展开，点击截图查看原图。可在最后一条命令末尾传入上次的 `year.json` 路径。主分支会尝试下载上一次成功推送的同规模结果，历史缺失时照常执行。GitHub Actions 的 `flowdesk-verification` 保留结果和截图 14 天，`flowdesk-year` 保留测量数据 30 天。首次接入没有历史对照。性能数据受机器与负载影响，仅用于趋势判断。历史文件仅解析已知数值，不能改变测试成败。
+
+## 怎么看结果
+
+- 年度数据包括 2,000 条需求、300 个切组实验、600 个分段、365 天经营、50 名成员、552 份报告和 100 个看板。1 个实验覆盖全年，另外 299 个各 28 天。业务数据通过实际 API 构造，审计记录用 SQL 补足到 10 万。读取、写入、权限、幂等、分页和重开后内容有断言。按接口分别报告新建连接和复用连接的耗时，保留所有测量样本。运行时如需约束资源，Linux 可在年度命令前加 taskset 并选择本机允许的两个逻辑核。
+- `tests/experiment-consistency.test.mjs` 验证多版位普通实验与 DID、迟到数据、换组、不可计算的 CPA、跨模块摘要及历史引用。按保存时点核对快照，避免把当前数据回写成过去的报告。
+- `tests/experiment-lifecycle.test.mjs`、`tests/collaboration-flow.test.mjs` 和 `tests/workday-boundaries.test.mjs` 覆盖分段、排队与超时、服务重开、结案、多人提交、已提交但丢失响应、撤权及北京时间边界。使用本地模拟的身份与源端响应。
+- Chromium 直接读取打包后的 Worker，拒绝非测试来源与非只读请求。4 个宽度分别执行 29 个状态。断言覆盖多选刷新、清空、分析方式和数据源切换、同屏关键指标、弹窗焦点与边界、数据源与调度就绪、皮肤切换。页面异常或断言失败会阻断稳定版。检查控件名称时使用标签和提示等候选信息，不能替代真实读屏测试。小尺寸和疑似裁剪清单供人工复核。截图反映测试视口，未做逐像素图片比对。
+- 每个宽度使用独立模拟会话，浏览器使用小型可核对样本。年度压测单独测服务接口。未覆盖公司真实 SSO、Hive、生产并发或实际人手操作时间。

@@ -306,7 +306,7 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #board-explorer-layout[data-panel=fields] .explore-config,#board-explorer-layout[data-panel=style] .explore-library{display:none}
 .board-side .explore-library section{display:block}
 #dataset-space .dataset-table tbody th{position:sticky;left:0;background:#fafbf7}
-#work-reports{margin-top:8px}
+#work-reports{margin-top:8px;container:report-space / inline-size}
 #work-reports .report-settings{margin:0 0 12px;background:white}
 #work-reports #report-generate{margin-left:auto}
 .report-reader{display:grid;grid-template-columns:minmax(170px,220px) minmax(0,1fr);align-items:start;gap:14px}
@@ -344,8 +344,11 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
   .board-workbar{gap:6px;margin:4px 0}
   .board-config-toggle{margin:0}
   #board-explorer-layout:not(.editing) .board-side{display:none}
+}
+@container report-space (max-width:700px){
   .report-reader{display:block}.reader-nav{display:none}
-  #work-reports .report-jump{display:flex;margin:12px 12px 0}
+  #work-reports .report-jump{display:flex;margin:12px 12px 0;white-space:nowrap}
+  .reader-demand{white-space:nowrap}
   .reader-demand select,.report-jump select{font-size:16px}
   #work-reports .report-part,.report-output .report-heading{padding:12px}
   .report-settings{padding:10px}.report-controls .rev-date{display:flex;align-items:center}
@@ -1141,6 +1144,16 @@ experiment-availability:not([hidden]){display:block;font-size:.8rem;color:var(--
   .strategy-matrix table:has([scope=colgroup]:not(.other-pair) ~ [scope=colgroup]:not(.other-pair)){table-layout:auto}
   .strategy-matrix table:has([scope=colgroup]:not(.other-pair) ~ [scope=colgroup]:not(.other-pair)) :is(th,td){min-width:74px}
 }
+/* Keep the two people controls under the title when the navigation narrows the timeline. */
+@media(min-width:701px){
+  @container timeline (max-width:680px){
+    .gscroll:not(.member-gscroll) .gantt{--gtitle:0px;--gowner:88px;--gengineers:112px}
+    .gscroll :is(.gtask-label,.ghead>b:first-child,.gtask[data-gantt-slot]>.gname){grid-column:1/4;grid-row:1;padding-block:2px}
+    .gscroll :is(.gperson,.gperson-head){grid-column:2;grid-row:2;padding-block:2px;font-size:14px}
+    .gscroll :is(.gperson+.gperson,.gperson-head+.gperson-head){grid-column:3}
+    .gscroll :is(.gticks,.gtrack){grid-column:4;grid-row:1/3}
+  }
+}
 @media(max-width:700px){
   .gscroll:not(.member-gscroll) .gantt{--gowner:0px;--gengineers:0px}
   .gscroll .gperson,.gscroll .ghead>b.gperson-head{display:none}
@@ -1371,3 +1384,8 @@ segment-overview{display:block}
 [data-home-cite]:disabled{cursor:progress;opacity:.7}
 .standup-item [data-reference-week]{margin-inline-start:10px}
 @media(max-width:700px){[data-home-cite].glance-open{min-height:40px}}
+
+/* Constrain both summary grids to the kanban card so metric pairs wrap as units. */
+#results .boardcard .board-exp-data :is(.pool-experiment-result,.compact-experiment-result){grid-template-columns:minmax(0,1fr)}
+#results .boardcard .board-exp-data .experiment-direction{width:fit-content;min-width:0;overflow-wrap:anywhere;word-break:keep-all;text-wrap:balance}
+#results .boardcard .board-exp-data .compact-changes>span{flex:none;max-width:100%;white-space:normal;overflow-wrap:anywhere}

@@ -42,3 +42,60 @@ jobs:
           echo 'MOCK PRIVATE SQL' > "$ctx/scripts/company-internal.sql"
           docker build -t flowdesk-compat:test "$ctx"
           docker run --rm flowdesk-compat:test sh -ec 'test ! -e /app/scripts/company-internal.sql && test -s /app/outputs/flowdesk.tar.gz'
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Exercise one year of synthetic SQLite data
+        run: node .github/qa/year.mjs --output outputs/qa/year.json
+      - name: Verify calendar behavior outside the deployment timezone
+        env:
+          TZ: America/Los_Angeles
+        run: node --test tests/workday-boundaries.test.mjs tests/experiment-lifecycle.test.mjs
+      - name: Exercise the bundled UI at four widths
+        run: |
+          if [ -z "$(fc-list :lang=zh | head -n 1)" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -qy fonts-noto-cjk
+          fi
+          npm ci --prefix .github/qa --ignore-scripts --no-audit --no-fund
+          node scripts/build-worker.mjs
+          node .github/qa/screens.cjs outputs/qa/ui
+      - name: Read previous successful main measurements when available
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh run list --workflow compatibility.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$previous" ]; then
+            gh run download "$previous" -n flowdesk-year -D "$RUNNER_TEMP/previous"
+          fi
+      - name: Summarize results
+        if: always()
+        run: node .github/qa/report.mjs outputs/qa "$RUNNER_TEMP/previous/year.json"
+      - name: Keep timings for the next comparison
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: flowdesk-year
+          path: outputs/qa/year.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Retain local-only test evidence even on assertion failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: flowdesk-verification
+          path: outputs/qa/
+          retention-days: 14
+          if-no-files-found: error
