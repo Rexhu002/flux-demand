@@ -88,7 +88,7 @@ function externalOrdinaryCandidates(run){
       const measured=measuredDirection(overviewValue(p.a,key),overviewValue(p.b,key));
       if(!measured)return [];
       const group=overviewArm(run,p.treatment)+' 对比 '+overviewArm(run,p.control)+(run.aggregation==='workspace'&&p.split?'（'+p.control+' / '+p.treatment+'）':'');
-      return [{...measured,group,placement:'全部版位',start:p.first,date:p.last,label:group+' · 全部版位 · '+p.first+' 至 '+p.last,
+      return [{...measured,pairKey:JSON.stringify([!!p.split,p.control,p.treatment]),group,placement:'全部版位',start:p.first,date:p.last,label:group+' · 全部版位 · '+p.first+' 至 '+p.last,
         merged:!p.split&&run.arms.length>2,baseline:p.a,values:p.b,changes:Object.fromEntries(Object.keys(poolMetricNames).map(k=>[k,relativeLift(overviewValue(p.a,k),overviewValue(p.b,k))]))}];
     });
   }
@@ -110,12 +110,17 @@ function externalOrdinaryCandidates(run){
   }
   return comparisons;
 }
+function summaryGroupName(candidates,best){
+  if(!best?.group)return '';
+  const ties=candidates.filter(c=>c.merged===best.merged&&c.sign===best.sign&&c.lift===best.lift);
+  return ties.length>1?ties.length+' 组同幅':best.group.split(' 对比 ')[0];
+}
 function externalDirectionBadge(run){
   const metric=experimentMetricSpec(),comparisons=run.overview&&run.did?externalDidCandidates(run):externalOrdinaryCandidates(run);
   if(!run.overview)return comparisons.length?directionBadge(comparisons,'外部取数 · 各版位最近完整日',metric):'';
   const basis=(run.aggregation==='workspace'?'工作区':'外部')+' · '+(run.did?'DID':'普通实验');
   const {best}=selectDirection(comparisons,metric);
-  const caption=[basis,best?.group?.split(' 对比 ')[0]].filter(Boolean).join(' · ');
+  const caption=[basis,summaryGroupName(comparisons,best)].filter(Boolean).join(' · ');
   return directionBadge(comparisons,basis+' · 全部版位 · 当前分段',metric)+'<span class="dir-source">'+esc(caption)+'</span>';
 }
 function workspaceOrdinaryCandidates(row,readings){
@@ -182,10 +187,12 @@ function compactExperimentResult(candidates,method,source,reason=''){
       const change=best.changes?.[key],available=Number.isFinite(change)||did&&best.net?.[key];
       if(!available&&!poolCountLabels[key])continue;
       const value=available?format(key,change):'—';
-      others+='<span'+(key==='deep'?' title="转化数按深转化统计"':'')+'>'+(poolCountLabels[key]||label)+' '+esc(value)+'</span>';
+      others+='<span'+(poolCountLabels[key]?'':' class="secondary-reading"')+(key==='deep'?' title="转化数按深转化统计"':'')+'>'+(poolCountLabels[key]||label)+' '+esc(value)+'</span>';
     }
   }
-  return '<span class="compact-experiment-result" data-summary-method="'+method+'" data-summary-source="'+(source.startsWith('外部')?'external':'workspace')+'" title="'+esc(title)+'">'+
+  const scope=best?.group?[source.startsWith('外部')?'外部':'工作区',summaryGroupName(candidates,best)].join(' · '):'';
+  return '<span class="compact-experiment-result" data-summary-pair="'+esc(best?.pairKey||'')+'" data-summary-method="'+method+'" data-summary-source="'+(source.startsWith('外部')?'external':'workspace')+'" title="'+esc(title)+'">'+
+    (scope?'<small class="compact-scope">'+esc(scope)+'</small>':'')+
     '<span class="experiment-direction direction-'+state+'">'+esc(headline)+'</span>'+
     (others?'<small class="compact-changes">'+others+'</small>':!best?'<small>'+esc(reason||(did?'等待干预前后完整数据':'等待完整日数据'))+'</small>':'')+'</span>';
 }
@@ -210,7 +217,7 @@ function externalDidCandidates(run){
     const group=name(pair.treatment,'实验组')+' 对比 '+name(pair.control,'对照组');
     const label=[pair.placement,group].join(' · ');
     const c=didCandidate(pair.values,label,!pair.split&&run.arms.filter(a=>a.role==='treatment').length>1);
-    return c&&{...c,placement:pair.placement,group,start:pair.first,date:pair.last};
+    return c&&{...c,pairKey:JSON.stringify([!!pair.split,pair.control,pair.treatment]),placement:pair.placement,group,start:pair.first,date:pair.last};
   }).filter(Boolean);
 }
 function compactExternalResult(run,method){

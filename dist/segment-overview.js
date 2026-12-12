@@ -136,6 +136,12 @@ function didOverviewEmptyText(empty){
     NO_PAIRED_DAYS:'基线期和干预期均无两组共同出数的完整日。',UNMATCHED_GROUPS:'两期均有数据，但没有同一对实验组和对照组可供比较。'};
   return (text[empty.reason]||'等待完整日数据。')+(empty.partialPlacements?'部分版位已有数据，所选版位尚无共同出数的可比完整日。可筛选单个版位查看。':'');
 }
+function markReportPair(container){
+  if(!container)return;
+  for(const header of container.querySelectorAll('.segment-overview [data-overview-pair]')){
+    header.classList.toggle('active-pair',header.dataset.overviewPair===container.dataset.focusPair);
+  }
+}
 function overviewPanel(run,segment,method,subset=null){
   const o=run?.overview,did=method==='did',pairs=(did?o?.didPairs:o?.pairs)||[];
   const head='<header><h4>实验数据概览</h4><span>第 '+esc(segment)+' 段 · '+esc(subset?subset.join('、'):'全部版位')+(o?.places&&!subset?'（'+o.places+'）':'')+'</span></header>';
@@ -150,7 +156,7 @@ function overviewPanel(run,segment,method,subset=null){
     const control=overviewArm(run,p.control),name=overviewArm(run,p.treatment);
     const range=p.first+' 至 '+p.last+' · '+(did?'干预前 '+p.pre+' 天 / 后 '+p.post+' 天':p.n+' 个完整日');
     const label=name+' 对比 '+control;
-    return {name,control,label,scope:p.control,range,a,b,values:p.values};
+    return {name,control,label,scope:p.control,range,a,b,values:p.values,pairKey:JSON.stringify([!!p.split,p.control,p.treatment])};
   });
   const ranges=[...new Set(comparisons.map(p=>p.range))];
   const period=ranges.length===1?ranges[0]:comparisons.map(p=>p.label+'：'+p.range).join('；');
@@ -160,7 +166,7 @@ function overviewPanel(run,segment,method,subset=null){
     metrics.every(([,k])=>p.a[k]===comparisons[0].a[k]));
   const content=did?didStrategyTable(comparisons,metrics.map(([label,key,unit])=>[label,key,unit||' 次'])):
     strategyMetricTable(comparisons,shared,false,metrics);
-  return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(period)+'。'+esc(omitted)+note+'</p>'+content+'</section>';
+  return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(period)+'。'+esc(omitted)+'</p>'+content+'<details class="overview-explain"><summary>计算口径</summary><p>'+note+'</p></details>'+'</section>';
 }
 if(typeof customElements!=='undefined')customElements.define('segment-overview',class extends HTMLElement{
   connectedCallback(){
@@ -169,7 +175,10 @@ if(typeof customElements!=='undefined')customElements.define('segment-overview',
       read:async()=>{
         try{
           const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(subset?{places:JSON.stringify(subset)}:{})});
-          if(this.isConnected)this.innerHTML=overviewPanel(run,this.dataset.segment,this.dataset.method,subset);
+          if(this.isConnected){
+            this.innerHTML=overviewPanel(run,this.dataset.segment,this.dataset.method,subset);
+            markReportPair(this.closest('.placement-report-stack'));
+          }
         }catch{if(this.isConnected)this.textContent='本段数据概览暂时无法读取';}
       }});
   }

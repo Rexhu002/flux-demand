@@ -476,7 +476,7 @@ function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,method
     return experimentChangeCell(raw,'%', '—',key)+(normalized?experimentChangeCell(adjusted):'');
   };
   const shareHead=common?'<th rowspan="2" scope="col">'+esc(first.control)+'</th>':'';
-  const headers='<tr><th rowspan="2" scope="col">核心指标</th>'+shareHead+pairs.map(p=>'<th scope="colgroup" colspan="'+(2+Number(!common)+Number(normalized)+Number(did))+'">'+esc(p.name)+'</th>').join('')+'</tr><tr>'+
+  const headers='<tr><th rowspan="2" scope="col">核心指标</th>'+shareHead+pairs.map(p=>'<th scope="colgroup"'+(p.pairKey?' data-overview-pair="'+esc(p.pairKey)+'"':'')+' colspan="'+(2+Number(!common)+Number(normalized)+Number(did))+'">'+esc(p.name)+'</th>').join('')+'</tr><tr>'+
     pairs.map(p=>(common?'':head(p.control))+head('实验值')+(did?head('净变化')+head('相对净变化'):head('原值变化'))+(normalized?head('等流量变化'):'')).join('')+'</tr>';
   const body=metrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?'<td>'+esc(groupNumber(first.a[key],unit,false,key))+'</td>':'')+
     pairs.map(p=>(common?'':'<td>'+esc(groupNumber(p.a[key],unit,false,key))+'</td>')+'<td>'+esc(groupNumber(p.b[key],unit,false,key))+'</td>'+changes(p,key,unit)).join('')+'</tr>').join('');

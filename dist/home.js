@@ -93,7 +93,7 @@ function homeInboxAction(item,row,today){
       if(item.kind==='rule'&&!item.sid&&!stage.closed&&item.segment===runNumber(row)){
         return {label:'配置分组',attrs:'data-switch-sid="'+id+'"'};
       }
-      const pair=item.sid?' data-control-sid="'+esc(item.controlSid)+'" data-sid="'+esc(item.sid)+'" data-placement="'+esc(item.placement)+'"':'';
+      const pair=item.sid?' data-control-sid="'+esc(item.controlSid)+'" data-sid="'+esc(item.sid)+'" data-placement="'+esc(item.placement)+'"'+(item.reason?' data-alert-reason="'+esc(item.reason)+'"':''):'';
       return {label:'核对数据',attrs:'data-experiment-link="'+id+'" data-run="'+esc(stage.number)+'"'+pair};
     }
   }

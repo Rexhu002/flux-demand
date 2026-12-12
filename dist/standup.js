@@ -98,7 +98,7 @@ function standupText(draft, markdown = false) {
   const cell = value => String(value).replaceAll('\\','\\\\').replaceAll('|','\\|').replace(/\r?\n/g,' ');
   const lines = [heading(draft.title,1),'',draft.scope];
   for (const item of draft.items) {
-    lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan,(item.references?.length?'工作区实验数据　':'实验数据　')+item.experiment);
+    lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan);
     for(const [i,line] of (item.references||[]).entries()){
       lines.push('引用记录　'+line);
       if(item.referenceItems?.[i]){
@@ -106,6 +106,7 @@ function standupText(draft, markdown = false) {
         lines.push(markdown?'[核对实验引用]('+link+')':'核对实验引用 '+reportShareLink(link));
       }
     }
+    lines.push((item.references?.length?'工作区实验数据　':'实验数据　')+item.experiment);
     for(const line of item.followups||[])lines.push('今天跟进　'+line);
     if (item.stage) lines.push('',item.stage);
     for (const group of item.groups) {
@@ -149,12 +150,14 @@ function standupDetails(item, rich) {
 
 function standupBody(draft, rich = false) {
   return draft.items.map(item => {
-    const lines = [['状态',item.status],['方案',item.plan],[item.references?.length?'工作区实验数据':'实验数据',item.experiment]];
+    const lines = [['状态',item.status],['方案',item.plan]];
     for(const line of item.references||[])lines.push(['引用记录',line]);
+    const alternate=!rich&&item.referenceItems?.some(r=>r.source==='external');
+    if(!alternate)lines.push([item.references?.length?'工作区实验数据':'实验数据',item.experiment]);
     for(const line of item.followups||[])lines.push(['今天跟进',line]);
     const summary = rich ? lines.map(([k,v]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>').join('') :
       '<dl>'+lines.map(([k,v]) => '<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>';
-    return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+(item.referenceItems||[]).map(ref=>rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':referenceCheckLink(item,ref)).join(' ')+standupDetails(item,rich)+'</article>';
+    return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+(alternate?'<details class="standup-details"><summary>另看工作区实验数据</summary><p>'+esc(item.experiment)+'</p></details>':'')+(item.referenceItems||[]).map(ref=>rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':referenceCheckLink(item,ref)).join(' ')+standupDetails(item,rich)+'</article>';
   }).join('');
 }
 

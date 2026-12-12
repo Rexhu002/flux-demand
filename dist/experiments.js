@@ -446,7 +446,7 @@ function experimentDetail(active) {
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
     (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportPlacementFilter(scope)+external+'<div data-workspace-report>'+overviewPanel(workspaceSegmentOverview(overviewStage(active,stage)),original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null)+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
-    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
+    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived,reportPairFor(companyId,active.id,original.number,'workspace')):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
     '<details class="observation-ledger"><summary>消耗录入与修订记录</summary>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
@@ -478,15 +478,28 @@ function focusExperimentEvidence(target,panel=document.querySelector('.experimen
   const evidence=[...panel.querySelectorAll('[data-evidence-target]')].find(node=>
     ['controlSid','sid','placement'].every(key=>(node.dataset[key]||'')===(target[key]||'')));
   if(!evidence)return false;
-  evidence.open=true;
+  for(let section=evidence;section;section=section.parentElement?.closest('details'))section.open=true;
+  if(target.alertReason){
+    const reason=document.createElement('p');
+    reason.className='evidence-alert';reason.textContent='提醒依据 · '+target.alertReason;
+    evidence.querySelector('summary').insertAdjacentElement('afterend',reason);
+  }
   evidence.querySelector('summary').focus({preventScroll:true});
   evidence.scrollIntoView({block:'center'});
   return true;
 }
 function setExperimentRoute(id,run,summary){
-  const query=summary?new URLSearchParams({source:summary.summarySource,method:summary.summaryMethod}).toString():'';
-  const hash='#experiments/'+id+'/'+run+(query?'?'+query:'');
-  if(window.location.hash!==hash)history.pushState(null,'',window.location.pathname+window.location.search+hash);
+  const params=new URLSearchParams();
+  if(summary){
+    params.set('source',summary.summarySource);
+    params.set('method',summary.summaryMethod);
+    if(summary.placement)params.set('placement',summary.placement);
+  }
+  const hash='#experiments/'+id+'/'+run+(params.size?'?'+params:'');
+  // The pair may contain workspace SIDs. Keep it in this history entry, never the share URL.
+  const state=summary?.summaryPair?{reportPair:summary.summaryPair,company:companyId}:null;
+  if(window.location.hash!==hash)history.pushState(state,'',window.location.pathname+window.location.search+hash);
+  else history.replaceState(state,'',hash);
 }
 function restoreExperimentRoute(){
   const [path,query]=window.location.hash.split('?');
@@ -499,7 +512,11 @@ function restoreExperimentRoute(){
   viewingSegment=stage?{id:row.id,number:stage.number}:null;
   const params=new URLSearchParams(query);
   if(stage&&['workspace','external'].includes(params.get('source'))){
-    lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source:params.get('source')};
+    const refId=params.get('ref');
+    const saved=refId&&demandReferences(row).find(r=>r.id===refId);
+    const snapshot=saved&&[saved,...(saved.previous||[])].find(r=>r.segment===stage.number&&r.at===params.get('at'));
+    const pair=refId?(snapshot?.checks?.length===1?snapshot.checks[0].pair:''):history.state?.company===companyId?history.state.reportPair:'';
+    lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source:params.get('source'),pair};
     if(Object.hasOwn(experimentMethods,params.get('method')))experimentAnalysisMethod=params.get('method');
     const scope=reportPlacementScope(companyId,row.id,stage);
     const selected=params.getAll('placement').filter(p=>scope.options.includes(p));
@@ -613,15 +630,14 @@ document.addEventListener('click',e=>{
     dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';const target=rows.find(r=>r.id===selectedExperiment);
     experimentScope=scopeForExperimentTarget(target,experimentScope);
     viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;
-    const compact=b.querySelector('.pool-experiment-result')||(!b.dataset.sid&&b.closest('.request-detail')?.querySelector('.pool-experiment-result'));
+    const compact=b.dataset.sid?null:b.querySelector('.pool-experiment-result')||b.closest('.request-detail')?.querySelector('.pool-experiment-result');
     const result=b.dataset.summaryMethod?b:compact?.querySelector('[data-compact-ready] [data-summary-method]')||compact?.querySelector('.compact-fallback [data-summary-method]');
-    if(result&&target){
-      reportPlacementSelections.delete(JSON.stringify([companyId,target.id,viewingSegment?.number||runNumber(target)]));
-      experimentAnalysisMethod=result.dataset.summaryMethod;
-      lastReportSource={scope:JSON.stringify([companyId,String(target.id),String(runNumber(target))]),source:result.dataset.summarySource};
+    const summary=b.dataset.sid?{summarySource:'workspace',summaryMethod:'ordinary',placement:b.dataset.placement}:result?.dataset;
+    if(target){
+      const run=viewingSegment?.number||runNumber(target);
+      setExperimentRoute(target.id,run,summary);
+      if(summary)restoreExperimentRoute();
     }
-    if(target)setExperimentRoute(target.id,viewingSegment?.number||runNumber(target),result?.dataset);
-    if(b.dataset.sid)experimentAnalysisMethod='ordinary';
     render();
     if(target)recordUsage('experiment.view',target.id);
     if(!b.dataset.sid||!focusExperimentEvidence(b.dataset)){

@@ -71,7 +71,7 @@ function poolExperimentSummary(row){
 
 function homeReportAttrs(r){
   if(!r)return '';
-  return ' data-summary-source="'+(r?.source||'workspace')+'" data-summary-method="'+(r?.method||'ordinary')+'"';
+  return ' data-summary-pair="'+esc(r.pairKey||'')+'" data-summary-source="'+(r?.source||'workspace')+'" data-summary-method="'+(r?.method||'ordinary')+'"';
 }
 function homeBaseline(r){return r?.method==='did'?'按对照趋势推算':'对照组';}
 function homeMetricLabel(label){return ({'点击':'点击数','深转化':'转化数'})[label]||label;}
@@ -161,10 +161,10 @@ function renderDeskInspector(item){
     (row.collected?'<p>实际回收日期 · '+esc(row.collected)+'</p>':'')+
     '<button type="button" class="outline" data-recovery-action data-experiment-settings="'+row.id+'">'+(recent?'更新回收记录':'记录回收决策')+'</button></section>';
   const scope=[reading?.placement,reading?.sid?'SID '+reading.controlSid+' / '+reading.sid:''].filter(Boolean).join(' · ');
-  panel.innerHTML='<header><span class="code">AD-'+row.id+' · '+esc(row.experimentId||'未填实验编号')+'</span><div class="record-title-line"><h2>'+esc(row.title)+'</h2>'+pill(row.state,states,stateColors)+'</div>'+(scope?'<p>'+esc(scope)+'</p>':'')+'</header>'+
+  panel.innerHTML='<header><div class="inspect-heading"><span class="code">AD-'+row.id+' · '+esc(row.experimentId||'未填实验编号')+'</span><button type="button" class="glance-open" data-experiment-link="'+row.id+'"'+homeReportAttrs(reading)+'>查看实验明细</button></div><div class="record-title-line"><h2>'+esc(row.title)+'</h2>'+pill(row.state,states,stateColors)+'</div>'+(scope?'<p>'+esc(scope)+'</p>':'')+'</header>'+
     '<div class="desk-tabs" role="group" aria-label="实验详情">'+tabs+'</div>'+
     (deskTab==='evidence'?deskEvidence(row,reading,item.pendingSid):decision)+
-    '<footer>'+adjustGroupButton(row)+assistantReminderButton(row,reading)+'<button type="button" class="glance-open" data-experiment-link="'+row.id+'"'+homeReportAttrs(reading)+'>查看实验明细</button></footer>';
+    '<footer>'+adjustGroupButton(row)+assistantReminderButton(row,reading)+'</footer>';
 }
 function glanceComparison(demands,counts){
   const entries=[];
@@ -294,7 +294,7 @@ function homeDidReading(candidate,group,placement,w,source){
   if(!candidate)return null;
   const values=candidate.net;
   const metric=experimentMetricSpec(),main=values[metric.key];
-  return {method:'did',source,metric:metric.label,unit:homeMetricUnit(metric.key),group,placement,start:w.start,date:w.end,
+  return {method:'did',source,pairKey:candidate.pairKey,metric:metric.label,unit:homeMetricUnit(metric.key),group,placement,start:w.start,date:w.end,
     kind:(source==='external'?'外部取数':'工作区')+' · DID 实验',comparison:Number.isFinite(candidate.lift)?'DID 相对净变化':'DID 净变化',basis:'基准为按对照组趋势推算的实验组指标',
     control:main.reference,treatment:main.reference+main.effect,change:candidate.lift,effect:main.effect,
     metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:candidate.changes[k],effect:values[k]?.effect,unit:homeMetricUnit(k)}))};
@@ -308,7 +308,7 @@ function homeExternalReadings(run,w){
     return externalDidCandidates(run).map(c=>homeDidReading(c,c.group,c.placement,c.start?{start:c.start,end:c.date}:w,source));
   }
   const metric=experimentMetricSpec(),factor=['ctr','cvr'].includes(metric.key)?100:1;
-  return externalOrdinaryCandidates(run).map(c=>({source,method:'ordinary',metric:metric.label,unit:homeMetricUnit(metric.key),
+  return externalOrdinaryCandidates(run).map(c=>({source,method:'ordinary',pairKey:c.pairKey,metric:metric.label,unit:homeMetricUnit(metric.key),
     group:c.group,placement:c.placement,start:c.start,date:c.date,kind:(source==='workspace'?'工作区':'外部取数')+' · 普通实验',comparison:'相对变化',
     basis:run.overview?'全部版位 · 本段完整日累计':run.aggregation==='source_group_mean'?'组均值 · 最近完整日':'组总量 · 最近完整日',
     control:run.overview?overviewValue(c.baseline,metric.key):externalDirectionValue(c.baseline,metric.key)*factor,treatment:run.overview?overviewValue(c.values,metric.key):externalDirectionValue(c.values,metric.key)*factor,change:c.lift,

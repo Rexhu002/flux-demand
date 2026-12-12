@@ -24,6 +24,14 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
     '<div class="placement-report-stack" hidden>'+overview+reports+'</div>';
 }
 let lastReportSource;
+function reportPairFor(company,id,segment,source){
+  const scope=JSON.stringify([company,String(id),String(segment)]);
+  if(lastReportSource?.scope!==scope||lastReportSource.source!==source||!lastReportSource.pair)return '';
+  try{
+    const key=JSON.parse(lastReportSource.pair);
+    return Array.isArray(key)&&key.length===3&&typeof key[0]==='boolean'&&key.slice(1).every(id=>typeof id==='string')?lastReportSource.pair:'';
+  }catch{return '';}
+}
 function externalSeries(days,arms,totals){
   const split=days.some(day=>day.groups)||totals?.some(t=>t.split),merged=days.some(day=>day.control)||totals?.some(t=>!t.split);
   const series=[];
@@ -162,8 +170,8 @@ function externalTrend(days,metric,series){
     '<g font-size="10" fill="currentColor"><text x="58" y="105">'+days[0].date+'</text><text x="608" y="105" text-anchor="end">'+days.at(-1).date+'</text></g></svg>';
 }
 
-function externalDidReport(data,ctx,choice){
-  const w=ctx.window,head=didPanelHeader(ctx,!ctx.editable,w,true);
+function externalDidReport(data,ctx,choice,quoteOnly=false){
+  const w=ctx.window,head=quoteOnly?"":didPanelHeader(ctx,!ctx.editable,w,true);
   if(!w)return {html:head+didWindowHint(ctx,!ctx.editable)};
   let note='';
   if(!externalDidMetricSupported(ctx.primaryMetric,ctx.unit))note='外部源未提供与本段指标及单位匹配的观测。';
@@ -173,8 +181,13 @@ function externalDidReport(data,ctx,choice){
   const {pairs,comparisons,window}=externalDidComparisons(data,ctx);
   const pair=pairs.find(p=>p.key===choice)||pairs.find(p=>p.treatment.label===ctx.preferred&&(!ctx.preferredControl||p.control.label===ctx.preferredControl))||pairs[0];
   const selector=pairs.length>1?'<label>比较分组 <select data-external-control="did-pair">'+pairs.map(p=>'<option value="'+esc(p.key)+'" '+(p===pair?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
+  if(choice&&pair?.key!==choice){
+    return {html:head+'<p role="alert">所选分组当前不可用，请重新选择比较分组后再引用。</p>'+
+      (pairs.length?'<label>比较分组 <select data-external-control="did-pair"><option selected disabled>请选择分组</option>'+pairs.map(p=>'<option value="'+esc(p.key)+'">'+esc(p.label)+'</option>').join('')+'</select></label>':'')};
+  }
   const selected=comparisons.find(p=>p.key===pair?.key)||comparisons[0];
-  return {html:head+didMatrix(comparisons,window)+selector+didComparisonDetail(window,selected),pairKey:pair?.key,estimate:selected.focus.result};
+  const html=quoteOnly?"":head+didMatrix(comparisons,window)+selector+didComparisonDetail(window,selected);
+  return {html,pairKey:pair?.key,pairLabel:pair?.label,estimate:selected.focus.result};
 }
 
 function externalCitationLines(el,method,period=null){
@@ -186,11 +199,16 @@ function externalCitationLines(el,method,period=null){
       if(method==='did'){
         const w=el.did?.window;
         if(!w)throw Error('请先配置 DID 时间窗口');
-        const report=externalDidReport(d,el.did,el.didPair);
+        const report=externalDidReport(d,el.did,el.didPair,true);
         if(el.didPair&&report.pairKey!==el.didPair)throw Error('原 DID 比较组已不可用。');
         const result=report.estimate;
         if(!result)throw Error('DID 数据尚未就绪');
-        lines.push(result.label+' · '+w.start+' 至 '+w.end+' · 干预日 '+w.intervention+' · '+el.did.primaryMetric+' '+didFormat(result.effect,el.did.unit,true,el.did.primaryMetric)+' · 前后有效天数 '+result.pre.count+' / '+result.post.count);
+        const metric=el.did.primaryMetric,fmt=(v,signed=false)=>didFormat(v,el.did.unit,signed,metric);
+        const estimate=result.pre.count&&result.post.count?result.pre.treatment+result.post.control-result.pre.control:null;
+        const lift=estimate>0?groupNumber(100*result.effect/estimate,'%',true):'';
+        const conclusion=Number.isFinite(result.effect)?'净变化 '+fmt(result.effect,true)+(lift?'（'+lift+'）':'')+' · 实际日均 '+fmt(result.post.treatment)+' · 推算日均 '+fmt(estimate):didMissing(result);
+        lines.push([d.placement||el.placement,report.pairLabel,'DID '+metric+conclusion,'前后有效天数 '+result.pre.count+' / '+result.post.count].filter(Boolean).join(' · '));
+        lines.push('分析窗口 '+w.start+' 至 '+w.end+' · 干预日 '+w.intervention);
       }else{
         const days=(d.days||[]).filter(day=>!period||day.date>=period.start&&day.date<=period.through);
         const totals=period?null:d.periodGroups,pairs=externalComparisons(days,externalSeries(days,d.arms||[],totals),el.reference,totals);
@@ -210,7 +228,17 @@ class ExternalExperiment extends HTMLElement{
     this.placement=this.dataset.placement;
     this.viewKey=JSON.stringify([this.scope,this.placement]);
     if(lastReportView?.key===this.viewKey){this.metric=lastReportView.metric;this.reference=lastReportView.reference;this.didPair=lastReportView.didPair;}
+    const pair=reportPairFor(this.company,this.dataset.experimentRow,this.dataset.segment,'external');
+    if(this.did&&pair)this.didPair=pair;
+    if(!this.did&&pair){
+      const [,control]=JSON.parse(pair);
+      this.reference=control;
+    }
     this.stack=this.closest('.placement-report-stack');
+    if(!this.did&&pair){
+      this.stack.dataset.focusPair=pair;
+      markReportPair(this.stack);
+    }
     this.selector=this.stack.previousElementSibling;
     this.selector.onclick=e=>{
       const source=e.target.closest('[data-report-source]')?.dataset.reportSource;
@@ -336,6 +364,10 @@ class ExternalExperiment extends HTMLElement{
       '<a class="outline" href="'+esc(dataLink('schedules',{demandId:this.dataset.experimentRow,segment:this.dataset.segment,placement:d.placement||this.placement||''}))+'">查看取数任务</a><a class="outline" href="#data/datasets?id=external-experiment-v1">数据集详情</a>':'';
     if(this.did){
       const output=externalDidReport(d,this.did,this.didPair);
+      if(this.stack?.querySelectorAll('external-experiment').length===1){
+        this.stack.dataset.focusPair=output.pairKey||'';
+        markReportPair(this.stack);
+      }
       const status=[notice,state,errors[d.error],d.paused&&'自动重试已暂停'].filter(Boolean).join(' · ');
       const metadata='<p class="exp-note">'+esc(meta.join(' · '))+'</p>';
       const focused=this.contains(document.activeElement)?document.activeElement.dataset.externalControl:null;
@@ -343,7 +375,26 @@ class ExternalExperiment extends HTMLElement{
         ((d.canDownload??d.canRefresh)&&output.estimate?'<button type="button" class="outline" data-external-download>下载 DID 报告</button>':'')+'</div></div>'+
         '<p role="status">'+esc(status)+'</p>'+output.html;
       const select=this.querySelector('[data-external-control="did-pair"]');
-      if(select)select.onchange=()=>{this.didPair=select.value;lastReportView={key:this.viewKey,didPair:this.didPair,metric:this.metric,reference:this.reference};this.draw(this.lastNotice);};
+      if(select)select.onchange=()=>{
+        this.didPair=select.value;
+        lastReportView={key:this.viewKey,didPair:this.didPair,metric:this.metric,reference:this.reference};
+        if(this.stack.querySelectorAll('external-experiment').length===1){
+          lastReportSource={scope:this.scope,source:'external',pair:this.didPair};
+          history.replaceState({...history.state,company:this.company,reportPair:this.didPair},'');
+        }
+        this.draw(this.lastNotice);
+      };
+      if(this.stack?.querySelectorAll('external-experiment').length===1){
+        const prior=this.stack.querySelector('.report-group-choice');
+        if(select){
+          const label=select.closest('label');
+          label.classList.add('report-group-choice');
+          const refocus=prior?.contains(document.activeElement);
+          if(prior)prior.replaceWith(label);else this.stack.prepend(label);
+          if(refocus)select.focus({preventScroll:true});
+        }else prior?.remove();
+      }
+      if(output.pairKey)this.didPair=output.pairKey;
       const refresh=this.querySelector('[data-external-control="refresh"]'),download=this.querySelector('[data-external-download]');
       if(refresh)refresh.onclick=()=>{refresh.disabled=true;this.refresh(true);};
       if(download)download.onclick=()=>downloadExperimentDocument('AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · '+(this.placement?this.placement+' · ':'')+'外部 DID 报告',metadata+output.html);

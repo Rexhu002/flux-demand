@@ -43,3 +43,32 @@ test('citing external results preserves SID, the last true zero and pending date
   assert.match(week,/SID A/);assert.match(week,/SID B/);assert.match(week,/0 元/);assert.match(week,/-100%/);
   assert.doesNotMatch(week,/12-08/);assert.match(el.citationLines('ordinary').join(' '),/12-08 · 待产出/);
 });
+
+test('external DID keeps the clicked arm in the preview, daily draft and saved quote, refusing a missing arm',()=>{
+  const registry=new Map(),ctx={document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},
+    customElements:{define:(k,v)=>registry.set(k,v)},esc:String,companyProfile:{primary_metric:'cost'},
+    revDay:(date,n)=>new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10)};
+  for(const file of ['did','group-report','experiments','experiment-summary','segment-overview','inspect','experiment-report','pool','report-reference']){
+    runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
+  }
+  const Report=registry.get('external-experiment'),el=new Report();
+  const w={start:'2026-12-08',intervention:'2026-12-09',end:'2026-12-10'};
+  el.did={id:1,experimentId:'test',primaryMetric:'消耗',unit:'元',window:{...w,placements:[]},first:w.start,last:w.end,excluded:[]};
+  const day=(date,n)=>({date,status:'ready',groups:{a:{spend:861+n},b:{spend:911+n},c:{spend:461+n}}});
+  el.data={enabled:true,source:'模拟',placement:'推荐',dataThrough:w.end,didWindow:w,arms:[
+    {id:'a',role:'control',name:'基线'},{id:'b',role:'treatment',name:'策略 B'},{id:'c',role:'treatment',name:'策略 C'}],
+    days:[day(w.start,0),day(w.end,2)]};
+  const [c]=ctx.externalDidCandidates({...el.data,overview:{didPairs:[{split:true,control:'a',treatment:'c',values:{cost:{reference:463,effect:0}}}]}});
+  const r=ctx.homeDidReading(c,c.group,'推荐',w,'external');
+  assert.match(ctx.homeReportAttrs(r),/data-summary-pair=.*"a","c"/);
+  el.didPair=r.pairKey;
+  const lines=el.citationLines('did'),preview=ctx.referencePreview(lines).split('<details>')[0];
+  const text=ctx.referenceText({lines,date:w.end,method:'did',source:'external',segment:2,places:['推荐']});
+  for(const message of [text,preview]){
+    assert.match(message,/策略 C 相对 基线/);assert.doesNotMatch(message,/策略 B|消耗 0 元/);
+    assert.match(message,/净变化 0 元（0%） · 实际日均 463 元 · 推算日均 463 元/);
+    assert.match(message,/2026-12-10/);
+  }
+  el.data.arms.pop();
+  assert.throws(()=>el.citationLines('did'),/原 DID 比较组已不可用/);
+});

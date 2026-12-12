@@ -28,8 +28,12 @@ function reportShareMarkdown(markdown){
     (_line,left,fragment,right)=>left+reportShareLink(fragment)+right);
 }
 function referenceText(ref){
-  return [ref.date+' 引用','第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',ref.method==='did'?'DID':'普通分析',
-    ref.places.join('、'),ref.period&&('引用周期 '+ref.period.start+' 至 '+ref.period.through),...ref.lines.map(line=>line.replaceAll('（SID ）','（当时未记录 SID）')),ref.action&&['跟进 '+ref.action,'负责人 '+(assignmentDisplay(ref.owner)||'未分配'),'复查 '+ref.review,referenceStatusNames[referenceState(ref)],ref.result&&('最近进展 '+activityDayFormat.format(new Date(ref.at))+' '+ref.result)].filter(Boolean).join(' · ')].filter(Boolean).join(' ｜ ');
+  const did=externalDidPreview(ref.lines);
+  const compact=ref.source==='external'&&ref.method==='did'&&did.length;
+  const watermarks=ref.lines.filter(line=>line.includes('产出至 '));
+  const lines=compact?[...did,...(watermarks.length>1?watermarks:watermarks.map(line=>'数据截至 '+line.split('产出至 ').at(-1)))]:ref.lines;
+  return [ref.date+' 引用','第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',compact?'':ref.method==='did'?'DID':'普通分析',
+    compact?'':ref.places.join('、'),ref.period&&('引用周期 '+ref.period.start+' 至 '+ref.period.through),...lines.map(line=>line.replaceAll('（SID ）','（当时未记录 SID）')),ref.action&&['跟进 '+ref.action,'负责人 '+(assignmentDisplay(ref.owner)||'未分配'),'复查 '+ref.review,referenceStatusNames[referenceState(ref)],ref.result&&('最近进展 '+activityDayFormat.format(new Date(ref.at))+' '+ref.result)].filter(Boolean).join(' · ')].filter(Boolean).join(' ｜ ');
 }
 function referenceState(ref){
   return ref.state|| (ref.result?'done':'open');
@@ -105,7 +109,8 @@ function referenceSummary(row,stage,container,period=null){
       const w=currentDidWindow(scoped);
       if(!w||!validDidWindow(w))throw Error('请先配置 DID 时间窗口');
       const select=container.querySelector('[data-did-result]:not([hidden])');
-      windowSpec={...w};const key=select?.dataset.observation;observation=key||w.observationSource||'';
+      windowSpec={...w};if(!select&&container.querySelector('[data-did-detail]'))throw Error('请先确认要引用的版位和分组');
+      const key=select?.dataset.observation;observation=key||w.observationSource||'';
       const quote=workspaceDidQuote(scoped,row.id,w,observation);
       didFacts=quote.facts;lines.push(...quote.lines);
     }else{
@@ -133,6 +138,7 @@ function referenceToolbar(row,stage){
   return '<div class="reference-tools" role="group" aria-label="实验记录">'+
     '<button type="button" class="outline" data-cite-experiment="'+row.id+'" data-intent="cite"'+attrs+'>'+icon('docs')+'引用到报告</button>'+
     '<button type="button" class="outline" data-cite-experiment="'+row.id+'" data-intent="follow"'+attrs+'>'+icon('flag')+'新建跟进</button>'+
+    (saved.some(r=>r.meeting&&r.date===reportToday())?'<button type="button" class="scene-link" data-standup-open>查看日会草稿</button>':'')+
     (saved.length?'<button type="button" class="scene-link" data-reference-history'+attrs+'>本段记录（'+saved.length+'）</button>':'')+'</div>';
 }
 function referenceHistory(row,segment){
@@ -158,9 +164,18 @@ function referenceOwnerSelect(row,selected){
   return '<select name="owner"><option value="">选择项目参与人</option>'+people.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+
     (selected&&!people.some(p=>p.id===selected)?'<option selected value="'+esc(selected)+'">'+esc(assignmentDisplay(selected))+'（历史分配）</option>':'')+'</select>';
 }
+function externalDidPreview(lines){
+  return lines.filter(line=>line.includes(' · DID ')&&line.includes(' · 前后有效天数 '));
+}
 function referencePreview(lines){
   if(!lines.length)return '<p>本次没有可附的实验数据。</p>';
   const items=values=>values.map(line=>'<p>'+esc(line)+'</p>').join('');
+  const results=externalDidPreview(lines);
+  if(results.length){
+    const details=lines.filter(line=>!results.includes(line)&&!line.includes('产出至 '));
+    return '<div class="reference-outcome">'+items(results)+'</div>'+items(lines.filter(line=>line.includes('产出至 ')))+
+      '<details><summary>分组 SID 与分析窗口</summary>'+items(details)+'</details>';
+  }
   const did=lines.find(line=>line.includes('DID 估计值 '));
   if(did){
     const [summary,...details]=did.split('。');
@@ -391,7 +406,7 @@ if(typeof customElements!=='undefined'){
           }));
           lines=pairs.flat();
         }
-        if(output.isConnected&&company===companyId)output.innerHTML=list(lines);
+        if(output.isConnected&&company===companyId)output.innerHTML=JSON.stringify(lines)===JSON.stringify(ref.lines)?'<p role="status">与引用时一致</p>':list(lines);
       }catch(err){if(output.isConnected&&company===companyId)output.textContent=err.message;}
     }
   }

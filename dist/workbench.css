@@ -227,7 +227,7 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 .desk-table th,.desk-table td{padding:10px 8px}.desk-table th:first-child{padding-left:15px}.desk-table tbody th{background:white;white-space:normal;color:var(--ink);font-size:14px;border-top:0;border-bottom:1px solid var(--line)}
 .desk-table td{text-align:right}.desk-table thead th:not(:first-child){text-align:right}
 .desk-table th button{padding:0;font-weight:650;text-align:left}.desk-table th small{display:block;color:var(--muted);font-size:12px;font-weight:400;margin-top:3px}
-.desk-table .selected :is(td,th){background:#e9f0e4}.desk-table .selected th{box-shadow:inset 3px 0 #526c51}
+.desk-table .selected :is(td,th){background:#f1f4f6}.desk-table .selected th{box-shadow:inset 3px 0 #526c51}
 .desk-table :is(td,th):last-child{padding-right:15px}.desk-delta{font-size:17px;font-weight:680}
 #home-inspector{grid-area:inspector;min-width:0;border:1px solid var(--edge);border-radius:11px;background:white;padding:16px;max-height:calc(100dvh - 45px);overflow:auto;position:sticky;top:10px}
 #home-inspector header h2{font-size:21px;margin:4px 0}#home-inspector header :is(p,.code),.desk-basis,.desk-empty{font-size:13px;color:var(--muted)}
@@ -990,3 +990,34 @@ experiment-availability:not([hidden]){display:block;font-size:.8rem;color:var(--
 .segment-overview{padding:1rem;border:1px solid var(--line);border-radius:.65rem;margin:.75rem 0}
 .segment-overview header{display:flex;align-items:baseline;gap:1rem}.segment-overview h4{margin:0}
 .segment-overview header span{font-size:.8rem;color:var(--muted)}
+
+/* Keep the selected experiment, its source and its next action in view. */
+.inspect-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.inspect-heading .glance-open{min-height:32px;white-space:nowrap;color:var(--accent-ink)}
+.desk-table .delta-evidence{min-width:38px;min-height:32px}
+#home-inspector .desk-evidence-hero{background:#f1f4f6}
+.reference-outcome{border-left:3px solid var(--forest);padding:4px 12px;background:#fff;border-radius:4px;font-weight:600;line-height:1.65}
+.report-group-choice{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-weight:600;font-size:14px;margin:6px 0}
+.report-group-choice select{min-height:34px;max-width:100%;border-radius:6px;border:1px solid var(--edge);background:white;padding:4px 8px;font:inherit}
+.overview-explain{margin-top:8px;color:var(--muted);font-size:13px}
+.overview-explain summary{cursor:pointer;width:fit-content}
+.exp-detail .segment-overview{padding:12px 14px;margin:10px 0}
+.exp-detail .experiment-segment-context{margin:10px 0;padding:8px 12px}
+.exp-detail .segment-overview .exp-note{margin:4px 0 8px}
+.compact-experiment-result .compact-scope{color:var(--muted);font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+@media(min-width:1080px){
+  #metrics .demand-card{flex-direction:row;align-items:center;padding:10px 8px;min-height:48px;gap:4px}
+  #metrics .demand-card strong{font-size:18px}
+  #metrics .demand-track,#metrics .demand-card small{display:none}
+  #metrics.demand-overview{grid-template-columns:1.05fr 1.18fr 1.55fr repeat(5,1fr)}
+  #request-pool .poolhead,#request-pool .filterbar{padding-block:6px}
+  #results .demand-table td{padding-block:6px}
+  #results .demand-table .compact-experiment-result{gap:2px}
+  #results .demand-table .compact-changes{line-height:1.3;gap:2px 6px}
+  #results .pool-compact .demand-table .compact-changes .secondary-reading{display:none}
+  #results .demand-table .compact-scope{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #results .demand-table .compact-experiment-result{min-width:0}
+}
+
+.segment-overview th.active-pair{background:#ffefe5;color:#87391a;box-shadow:inset 0 3px var(--accent)}
+.observation-evidence .evidence-alert{background:#fff2de;border-radius:5px;padding:8px 10px;color:#773810;font-weight:600}

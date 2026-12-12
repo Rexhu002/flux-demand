@@ -89,12 +89,13 @@ test('the evidence link opens the exact stage, SID pair and placement',()=>{
     scrollIntoView(){this.scrolled=true;}
   });
   const first=makePane('推荐卡'),second=makePane('详情页');
+  const folded={open:false};second.parentElement={closest:()=>folded};
   const panel={dataset:{run:'2'},querySelectorAll:()=>[first,second]};
   assert.equal(ctx.focusExperimentEvidence({...second.dataset,run:'1'},panel),false);
   assert.equal(ctx.focusExperimentEvidence({...second.dataset,placement:'已移除版位',run:'2'},panel),false);
   assert.equal(ctx.focusExperimentEvidence({...second.dataset,run:'2'},panel),true);
   assert.equal(first.open,false);
-  assert.ok(second.open&&second.focused&&second.scrolled);
+  assert.ok(folded.open&&second.open&&second.focused&&second.scrolled);
 });
 
 test('home comparison distinguishes normalized spend from raw daily spend in the same list',()=>{

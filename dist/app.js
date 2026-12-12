@@ -429,13 +429,13 @@ function details(id){
     '<button class="outline" type="button" data-add-prd>添加 PRD 链接</button>';
   const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.visibility==='private'?' · 仅自己可见':'')+(r.archived?' · 已归档':'')+'</span>'+
     pill(r.priority,prs,prColors,true)+documentAction+'</div>'+
-    '<div class="request-intro"><h3>需求概述</h3><p>'+esc(r.demandSummary||'待补充')+'</p></div>'+
+    '<div class="request-intro"'+(r.demandSummary?'':' hidden')+'><h3>需求概述</h3><p>'+esc(r.demandSummary||'')+'</p></div>'+
     '<dl class="request-facts">'+fact('主指标',r.metric||'待补充')+fact('负责人',demandOwnerText(r))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).map(assignmentDisplay).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+(r.demandEnd?fact('需求结束日期',r.demandEnd):'')+(r.externalEnd?fact('外部取数截止日',r.externalEnd):'')+'</dl></section>';
   const history=demandActivityTimeline(r);
   openDialog(dhead('需求详情',r.title,r.state)+'<div class="dbody request-detail">'+overview+DemandTimeline.render(DemandTimeline.events(r),r.state)+demandExperimentSummary(r)+(hasLinkedExperiment(r)?'<section class="request-config"><h3>实验数据</h3>'+poolExperimentResult(r,currentExperimentReadouts(r))+'</section>':'')+diagnosisDetail(r)+
     '<details class="request-history request-experiment"><summary>实验指标明细与观测记录</summary>'+workflowDetail(r,false)+'</details>'+feedbackLinked(r)+history+'</div>'+
-    '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="primary" id="edit">编辑需求</button></div>');
+    '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="'+(hasLinkedExperiment(r)&&!r.archived?'outline':'primary')+'" id="edit">编辑需求</button></div>');
 }
 function selectField(label,key,values,value){return '<label class="field">'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
 function visibilitySetting(row){

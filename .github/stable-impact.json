@@ -1,7 +1,7 @@
 {
-  "dataMigration": "无需数据迁移。",
-  "dataModel": "使用已有 DID 回填日期和已存的分天结果，无需重取数据。",
-  "contracts": "概览与 DID 报告共用基线起点，空结果增加可选的 overview.didEmpty 原因与版位覆盖提示。",
-  "environment": "沿用当前公司数据源、查询代理和导入配置。",
+  "dataMigration": "无需迁移，已保存的历史引用和报告保留原文。",
+  "dataModel": "沿用分段、版位、实验组和引用快照，无需重新取数。",
+  "contracts": "首页核对入口直接定位分组。新建外部 DID 引用区分实际日均、推算日均和净变化。适配器协议和权限不变。",
+  "environment": "不新增环境变量。",
   "breakingChanges": []
 }

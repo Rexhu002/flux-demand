@@ -59,7 +59,7 @@
 
 @media (min-width: 1060px) {
   #home-space:not([hidden]), #home-space:has(#home-inspector[hidden]) {
-    grid-template-columns: minmax(290px,1.25fr) minmax(235px,1fr) minmax(220px,.9fr);
+    grid-template-columns: minmax(290px,1.24fr) minmax(265px,1.18fr) minmax(210px,.73fr);
     grid-template-areas: "income inbox calendar" "experiments experiments inspector";
     align-items: stretch;
   }
@@ -78,7 +78,7 @@
   #home-summary .desk-bars {height:24px}
   #home-followups .desk-note {padding:12px}
   #home-followups header {flex-wrap:wrap}
-  #home-followups .home-inbox-list small {-webkit-line-clamp:1}
+  #home-followups .home-inbox-list small {-webkit-line-clamp:2}
   #home-inspector, #demand-glance {align-self:start}
 }
 

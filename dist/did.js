@@ -270,7 +270,7 @@ function didComparison(w,label,key,read){
 }
 // Both DID sources and the segment overview use the same public-facing columns.
 function didStrategyTable(pairs,metrics){
-  const columns=pairs.map(({label,values})=>{
+  const columns=pairs.map(({label,values,pairKey})=>{
     const a={},b={},effects={};
     for(const [,key] of metrics){
       const v=values[key];
@@ -278,7 +278,7 @@ function didStrategyTable(pairs,metrics){
       b[key]=v?.actual??(v?v.reference+v.effect:null);
       effects[key]=v?.effect;
     }
-    return {name:label,control:'推算值',a,b,effects};
+    return {name:label,control:'推算值',a,b,effects,pairKey};
   });
   return strategyMetricTable(columns,false,false,metrics,'did');
 }
@@ -317,13 +317,15 @@ function workspaceDidComparisons(row,w){
   return available.map(o=>didComparison(w,o.label,o.key,metric=>
     didObservations(row,{...w,observationSource:o.key,metric:metric.label,unit:metric.unit},cache)));
 }
-function didPanel(row,readOnly=false){
+function didPanel(row,readOnly=false,pair=""){
   const w=currentDidWindow(row),head=didPanelHeader(row,readOnly,w);
   if(!w||!validDidWindow(w))return head+didWindowHint(row,readOnly);
   const chosen=w.observationSource,comparisons=workspaceDidComparisons(row,w);
-  const selected=Math.max(0,comparisons.findIndex(o=>o.key===chosen));
-  const picker=comparisons.length>1?'<label>比较分组 <select data-did-detail>'+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
-  return head+didMatrix(comparisons,w)+'<section class="did-comparisons">'+picker+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
+  const matches=pair?didSources(row,w).filter(o=>JSON.stringify([true,o.group.controlSid,o.group.sid])===pair&&comparisons.some(p=>p.key===o.key)):[];
+  const requested=pair==='[false,"control","treatment"]'?'daily':matches.length===1?matches[0].key:null;
+  const selected=pair?comparisons.findIndex(o=>o.key===requested):Math.max(0,comparisons.findIndex(o=>o.key===chosen));
+  const picker=comparisons.length>1||selected<0?'<label class="report-group-choice">比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>请确认版位和分组</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
+  return '<section class="did-comparisons">'+picker+head+didMatrix(comparisons,w)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }
 document.addEventListener('change',event=>{
   if(!event.target.matches?.('[data-did-detail]'))return;
