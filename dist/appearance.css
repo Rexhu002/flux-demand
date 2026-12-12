@@ -9,7 +9,7 @@ svg[data-skin=classic]{
 [data-skin=bay]{
   --canvas:#f1f5fb;--ink:#14243f;--subtle:#455974;--muted:#566780;
   --forest:#153e7c;--leaf:#dfebff;--edge:#d4dfed;--line:#e1e8f2;--wash:#f5f8fe;
-  --accent:#205dda;--on-accent:#fff;--accent-ink:#174fae;--radius:9px;
+  --accent:#205dda;--on-accent:#fff;--accent-ink:#174fae;
   --rail:#101e38;--rail-active:#23477e;--rail-hover:#1b3358;
   --rail-text:#e0ebff;--rail-muted:#acbfdd;--rail-selected:#fff;--signal:#6ddff5;
   --income:#143973;--income-end:#11527b;--spark:#99c1ef;--spark-hot:#71f5db
@@ -17,7 +17,7 @@ svg[data-skin=classic]{
 [data-skin=iris]{
   --canvas:#f6f5fc;--ink:#262139;--subtle:#534e6a;--muted:#675e7f;
   --forest:#513a87;--leaf:#eae4fd;--edge:#dedbec;--line:#e9e5f1;--wash:#f8f7fd;
-  --accent:#6b48c5;--on-accent:#fff;--accent-ink:#5936a8;--radius:16px;
+  --accent:#6b48c5;--on-accent:#fff;--accent-ink:#5936a8;
   --rail:#eeebfa;--rail-active:#dad1f8;--rail-hover:#e5dff7;
   --rail-text:#3d3554;--rail-muted:#63597b;--rail-selected:#3d227d;--signal:#7044ce;
   --income:#412d76;--income-end:#554087;--spark:#c4b9f0;--spark-hot:#ffcc96
@@ -25,7 +25,7 @@ svg[data-skin=classic]{
 [data-skin=amber]{
   --canvas:#f7f3eb;--ink:#34291f;--subtle:#685646;--muted:#726253;
   --forest:#633d27;--leaf:#f6e5cc;--edge:#e3dacb;--line:#ebe2d5;--wash:#fcf8f1;
-  --accent:#f3ad3f;--on-accent:#36210c;--accent-ink:#924412;--radius:7px;
+  --accent:#f3ad3f;--on-accent:#36210c;--accent-ink:#924412;
   --rail:#2e2623;--rail-active:#564233;--rail-hover:#44352f;
   --rail-text:#f7ebda;--rail-muted:#d6c3ae;--rail-selected:#fff7e5;--signal:#ffc56b;
   --income:#533628;--income-end:#764527;--spark:#dfbda0;--spark-hot:#ffda73
@@ -52,7 +52,7 @@ svg[data-skin=classic]{
 }
 :root[data-skin] .seg button{color:var(--subtle)}
 :root[data-skin] .seg button.active{background:#fff;color:var(--forest)}
-:root[data-skin] :is(.desk-note,.desk-revenue,#demand-glance:has(.desk-table),.boardcard,.rev-stat,.toolcard){border-radius:var(--radius)}
+:root[data-skin] :is(.boardcard,.rev-stat,.toolcard){border-radius:var(--radius)}
 :root[data-skin] .desk-revenue{color:white;background:linear-gradient(115deg,var(--income),var(--income-end))}
 :root[data-skin] .desk-revenue :is(.home-muted,small,figcaption,.home-change-line>b){color:#ffffffde}
 :root[data-skin] .desk-revenue :is(.desk-income-label button,.desk-spark button,.home-change-line>span:last-child:not(:first-child)){color:var(--spark-hot)}
@@ -94,7 +94,7 @@ flow-skin-picker{display:block;min-width:0}
 .skin-dialog flow-skin-picker{padding:20px;overflow:auto}
 #settings-appearance p{margin:4px 0 16px;color:var(--subtle);font-size:14px}
 .skin-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.skin-options button{display:block;width:100%;border:1px solid var(--edge);border-radius:11px;padding:5px;background:white;overflow:hidden;text-align:left;filter:none}
+.skin-options button{display:block;width:100%;border:1px solid var(--edge);border-radius:var(--radius);padding:5px;background:white;overflow:hidden;text-align:left;filter:none}
 .skin-options button:hover{border-color:var(--accent-ink)}
 .skin-options button[aria-pressed=true]{border-color:var(--forest);box-shadow:0 0 0 1px var(--forest)}
 .skin-options button:focus-visible{outline:2px dashed var(--accent-ink);outline-offset:3px}

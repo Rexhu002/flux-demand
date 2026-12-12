@@ -1,6 +1,9 @@
 /* Shared reading order for dense workbench views. */
 :root {
+  --type-page: 1.625rem;
+  --type-section: 1.125rem;
   --type-item: 1rem;
+  --type-record: .9375rem;
   --type-control: .875rem;
   --type-context: .8125rem;
   --type-meta: .75rem;
@@ -18,7 +21,7 @@
 .gtask .gname b,
 .member-project-link strong,
 .member-lane .boardcard strong {
-  font-size: .9375rem;
+  font-size: var(--type-record);
   font-weight: 650;
   line-height: 1.4;
 }
@@ -48,15 +51,45 @@
 }
 .report-output .reader-item-body p, .report-output .brief-facts dd { line-height: 1.6; }
 
-#dataset-space .board-result-heading h2 { font-size: 1.125rem; }
+#dataset-space .board-result-heading h2,
+#work-reports .report-heading h2,
+#request-pool .pooltitle h2,
+#demand-glance .glance-head h2,
+.desk-note header h2,
+.desk-income-label h2,
+.member-panel > h2,
+.settings-heading h2,
+.dhead h2 { font-size: var(--type-section); font-weight: 650; line-height: 1.4; }
+
+#company-settings .settings-nav button,
+.primary, .outline, .seg button { font-size: var(--type-control); }
+.priority, .status {
+  font-size: var(--type-control);
+  font-weight: 550;
+  border-radius: var(--radius-tag);
+}
+.status i { display: none; }
+.demand-table .state-select .status {
+  font-size: var(--type-context);
+  padding-inline: .2rem;
+  justify-content: center;
+  letter-spacing: -.015em;
+}
+.demand-table .priority { padding-inline: .25rem; gap: .2rem; font-size: var(--type-context); }
+:is(.direction-slot,.compact-experiment-result) .experiment-direction {
+  border-radius: var(--radius-tag);
+  font-size: var(--type-context);
+}
+.desk-table th button { font-size: var(--type-record); }
+.desk-table th small, .desk-note header h2 small, .desk-revenue small,
+.desk-spark figcaption, .desk-spark figcaption button { font-size: var(--type-context); }
 #dataset-space .board-latest dd { font-size: clamp(1.5rem, 2vw, 1.75rem); }
 .as-item-body .as-next { margin-top: .25rem; font-size: var(--type-control); color: var(--ink); }
 .as-episode button { font-size: var(--type-context); min-height: 24px; }
 
 #home-summary .desk-rev-cell + .desk-rev-cell strong { font-size: clamp(1.125rem, 1.45vw, 1.375rem); }
-#home-summary .desk-rev-cell small { font-size: var(--type-meta); }
 
 @media (max-width: 600px) {
-  #work-reports .report-heading h2 { font-size: 1.3125rem; }
+  :root { --type-page: 1.5rem; }
   #dataset-space .board-result-heading h2 { font-size: 1rem; }
 }

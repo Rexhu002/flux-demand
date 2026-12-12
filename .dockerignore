@@ -213,3 +213,6 @@
 !tests/review-planning.test.mjs
 !tests/review-workbench.test.mjs
 !tests/review-writing.test.mjs
+!tests/visual-board.test.mjs
+!tests/visual-experiment.test.mjs
+!tests/visual-pool.test.mjs

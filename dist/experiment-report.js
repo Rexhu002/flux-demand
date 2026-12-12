@@ -23,7 +23,7 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
       (snapshot?'data-preview="'+esc(JSON.stringify(snapshot))+'"':'')+'></external-experiment></section>';
   }).join('');
   const overview=preview&&stage?overviewPanel(overviewFromSnapshot(range?{...stage,expStart:range.start,expEnd:range.through}:stage,preview,subset),segment,method,subset,order):
-    '<segment-overview data-experiment-row="'+esc(id)+'" data-segment="'+esc(segment)+'" data-company="'+esc(company)+'" data-method="'+esc(method)+'"'+attrs+(subset?' data-places="'+esc(JSON.stringify(subset))+'"':'')+'></segment-overview>';
+    '<segment-overview data-experiment-row="'+esc(id)+'" data-segment="'+esc(segment)+'" data-company="'+esc(company)+'" data-method="'+esc(method)+'" data-analysis-metric="'+esc(stage?.analysisMetric||'')+'"'+attrs+(subset?' data-places="'+esc(JSON.stringify(subset))+'"':'')+'></segment-overview>';
   return '<div class="external-report-source" hidden><span>数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
     '<div class="placement-report-stack" hidden>'+overview+reports+'</div>';
 }
@@ -446,7 +446,7 @@ class ExternalExperiment extends HTMLElement{
     if(this.did){
       const output=externalDidReport(d,this.did,this.didPair,false,order);
       if(this.stack?.querySelectorAll('external-experiment').length===1){
-        this.stack.dataset.focusPair=output.pairKey||'';
+        this.stack.dataset.focusPair=output.pairKey||this.didPair||'';
         markReportPair(this.stack);
       }
       const status=[notice,state,errors[d.error],d.paused&&'自动重试已暂停'].filter(Boolean).join(' · ');
@@ -503,6 +503,14 @@ class ExternalExperiment extends HTMLElement{
     const selector='<label>趋势指标 <select data-external-control="metric">'+Object.entries(externalMetrics).map(([v,label])=>'<option value="'+v+'" '+(v===metric?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
     const splitControls=series.filter(item=>item.split&&item.role==='control');
     const selectedRef=splitControls.find(item=>item.key===this.reference)||splitControls[0];
+    const single=this.stack?.querySelectorAll('external-experiment').length===1;
+    const control=single&&splitControls.length>1?selectedRef.key:'';
+    if(this.stack&&control!==(this.stack.dataset.focusControl||'')){
+      this.stack.dataset.focusControl=control;
+      const pair=validatedReportPair(this.stack.dataset.focusPair);
+      if(!pair||control&&JSON.parse(pair)[1]!==control)this.stack.dataset.focusPair='';
+      markReportPair(this.stack);
+    }
     const reference=splitControls.length>1?'<label>对照基准 <select data-external-control="reference">'+splitControls.map(item=>'<option value="'+esc(item.key)+'" '+(item===selectedRef?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label>':'';
     const plot=externalTrend(days,metric,series)||'<p class="exp-empty">等待完整日趋势数据。</p>';
     const trend=reportTrendSection(scope,selector,'',metricNote+summary+plot);

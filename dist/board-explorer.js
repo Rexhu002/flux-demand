@@ -200,7 +200,27 @@ function explorerMarkup(records,latest){
   const config='<div class="explore-config">'+(boardPanel==='chart'?chart:analysis)+'</div>';
   return {library,config,query,scope};
 }
-let boardEditing=!!window.matchMedia?.('(min-width: 1100px)').matches,boardReadMode='chart',boardPanel='chart';
+// null follows available space. A manual choice or saved view takes precedence.
+let boardEditing=null,boardReadMode='chart',boardPanel='chart';
+let boardSpaceObserver;
+function boardColumns(width){
+  // Reserve a 600px plot plus panel padding, borders, fields, inspector and gaps.
+  if(width>=600+54+164+218+20)return 3;
+  if(width>=600+30+164+10)return 2;
+  return 1;
+}
+function boardLayout(space){
+  if(!boardSpaceObserver&&typeof ResizeObserver!=='undefined'){
+    boardSpaceObserver=new ResizeObserver(()=>{
+      if(space.hidden||!space.clientWidth)return;
+      const grid=space.querySelector('#board-explorer-layout');
+      if(grid&&Number(grid.dataset.columns)!==boardColumns(space.clientWidth))renderDataBoard();
+    });
+    boardSpaceObserver.observe(space);
+  }
+  const columns=boardColumns(space.clientWidth);
+  return {columns,editing:boardEditing??(columns===3)};
+}
 const boardSections=new Set(['rank','compare','appearance']);
 document.addEventListener('toggle',e=>{const key=e.target.dataset?.section;if(key&&e.target.matches('.studio-tool')){if(e.target.open)boardSections.add(key);else boardSections.delete(key);}},true);
 const analysisViews={
@@ -254,17 +274,17 @@ function renderDataBoard(){
   if(boardTotal)applyMetricCalculations([boardTotal],q);
   renderedBoardRows=prepareAnalysis(rows,q);
   const {library,config,query,scope}=explorerMarkup(records,endOfData);
-  const toggle='<button type="button" class="studio-launch" data-board-config aria-controls="board-editor" aria-expanded="'+boardEditing+'">'+icon('sliders')+esc(explorerTypes[explorerDraft.display])+'　›</button>';
+  const space=$('#dataset-space'),{columns,editing}=boardLayout(space);
+  const toggle='<button type="button" class="studio-launch" data-board-config aria-controls="board-editor" aria-expanded="'+editing+'">'+icon('sliders')+esc(explorerTypes[explorerDraft.display])+'　›</button>';
   const result=error?'<p class="pool as-empty" role="alert">'+esc(error)+(stale?' <button type="button" class="outline" data-hive-reload>重新加载字段</button>':' <button type="button" class="outline" data-hive-retry>重试</button>')+'</p>':waiting?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':boardMarkup(renderedBoardRows,coverage,q.dataset==='revenue'&&!records.length&&!sourceData.demo&&!sourceData.mock);
   const selector=boardSelect('board-dataset','数据集',Object.fromEntries(Object.entries(boardDatasets).map(([k,v])=>[k,v.name])),q.dataset);
   const save=(mode)=>'<button type="button" class="outline" data-save-board="'+mode+'">'+boardSaveLabel(mode)+'</button>';
   const shortcuts='<div class="board-collection">'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?save('update'):'')+save('new')+'</div></div>';
-  const compact=window.matchMedia?.('(max-width:760px)').matches;
-  const fieldList=compact?'<details class="mobile-fields"><summary>数据字段</summary>'+library+'</details>':library;
+  const fieldList=columns===1?'<details class="mobile-fields"><summary>数据字段</summary>'+library+'</details>':library;
   const datasetInfo=canViewSchedules()?'<a class="dataset-info-link" href="'+dataLink('datasets',{id:q.dataset})+'">数据集详情</a>':'';
   const fields='<aside class="studio-library"><div class="studio-source">'+selector+datasetInfo+'<div><span>图表类型</span>'+toggle+'</div></div>'+fieldList+'</aside>';
-  const editor=boardEditing?'<aside id="board-editor" class="studio-inspector"><header>'+boardPanelTabs()+'<button type="button" data-board-config aria-label="收起配置栏">«</button></header>'+config+'</aside>':'';
-  $('#dataset-space').innerHTML=shortcuts+boardBasisNotice()+'<div id="board-explorer-layout" class="studio-grid'+(boardEditing?' editing':'')+'" data-panel="'+boardPanel+'">'+fields+editor+
+  const editor=editing?'<aside id="board-editor" class="studio-inspector"><header>'+boardPanelTabs()+'<button type="button" data-board-config aria-label="收起配置栏">«</button></header>'+config+'</aside>':'';
+  space.innerHTML=shortcuts+boardBasisNotice()+'<div id="board-explorer-layout" class="studio-grid'+(editing?' editing':'')+'" data-columns="'+columns+'" data-panel="'+boardPanel+'">'+fields+editor+
     '<div class="studio-canvas"><div class="studio-shelves">'+query+scope+'</div>'+result+pending+'</div></div>';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
   restoreMetricPicker(picker);
@@ -400,8 +420,9 @@ document.addEventListener('click',e=>{
     document.querySelector('[data-board-read="'+boardReadMode+'"]')?.focus({preventScroll:true});return;
   }
   if(e.target.closest('[data-board-table-jump]')){boardReadMode='detail';renderDataBoard();document.querySelector('#board-detail-heading')?.focus();return;}
-  if(e.target.closest('[data-board-config]')){
-    boardEditing=!boardEditing;renderDataBoard();
+  const config=e.target.closest('[data-board-config]');
+  if(config){
+    boardEditing=config.getAttribute('aria-expanded')==='false';renderDataBoard();
     document.querySelector('[data-board-config]').focus({preventScroll:true});return;
   }
   const opened=document.querySelector('details[name="board-shelf-menus"][open]');

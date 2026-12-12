@@ -400,7 +400,7 @@ function updateWorkspaceTrend(select,stage){
   panel.querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(groupMetrics.find(([,k])=>k===stage.reportTrend)?.[0]||demandProfile(stage).metricLabel)+'数据。</p>':select.value==='spend'?workspaceTrendAndDays(completeSpendDays(stage),'消耗','元'):select.value==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,groups[index],key,workspaceTrendDates(stage,groups).get(groups[index]));
 }
 
-function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=false){
+function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=false,hasOverview=false){
   const focusLabel=demandProfile(row).metricLabel;
   const focusReadings=currentExperimentReadouts(row).filter(r=>r.metric===focusLabel);
   const evidence=experimentEvidence(stage);
@@ -416,16 +416,25 @@ function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=f
   }).join(''):'<p>'+esc(focusLabel)+' · 待完整日数据</p>')+evidence.filter(e=>!shownEvidence.includes(e)).map(e=>'<div>'+evidenceMarkup([e])+'</div>').join('')+'</div>';
   const groups=readOnly?(reportGroups.length?'<section class="group-review"><h3>实验分组报告</h3>'+reportGroups.map(g=>
     '<details><summary>'+esc(g.name)+'</summary>'+groupTable(stage,g)+'</details>').join('')+'</section>':''):groupReportPanel(active,stage,reportGroups);
-  return ordinaryReportLayout({summary:reportGroups.length?'':takeaway,core:experimentCorePanel(stage,linked),context:(reportGroups.length?'<details><summary>各策略单独统计 · 主指标与判断依据</summary>'+takeaway+'</details>':'')+decisionTimeline(stage)+automaticPlacementTotals(stage)+
+  const disclosure=reportGroups.length?'各策略单独统计 · 主指标与判断依据':hasOverview?'日报主指标与判断依据':'';
+  return ordinaryReportLayout({summary:disclosure?'':takeaway,core:experimentCorePanel(stage,linked),context:(disclosure?'<details><summary>'+disclosure+'</summary>'+takeaway+'</details>':'')+decisionTimeline(stage)+automaticPlacementTotals(stage)+
     (linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':''),trend:experimentTrendPanel(active,stage),groups});
 }
 
+function segmentConclusion(stage){
+  const text=typeof stage.conclusion==='string'?stage.conclusion.trim():'';
+  if(!text)return '';
+  const compact=text.replace(/\s+/g,' '),letters=Array.from(compact);
+  const body=letters.length>90||text.split('\n').length>3?
+    '<details><summary>'+esc(letters.slice(0,64).join(''))+(letters.length>64?'…':'')+' <span>查看全文</span></summary><p>'+esc(text)+'</p></details>':'<p>'+esc(text)+'</p>';
+  return '<div class="segment-conclusion"><strong>第 '+esc(stage.number)+' 段回收结论</strong>'+body+'</div>';
+}
 function experimentDetail(active) {
   const original=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
   const scope=reportPlacementScope(companyId,active.id,original),target=overviewStage(active,original);
   if(typeof analysisTemplates!=='undefined')experimentAnalysisMethod=analysisTemplates.restore(scope,target,experimentAnalysisMethod);
   const stage=reportAnalysisStage(target,scope,experimentAnalysisMethod);
-  const choice=experimentAnalysisMethod==='did'&&reportChoiceFor(companyId,active.id,original.number,'workspace');
+  const choice=typeof reportChoiceFor==='function'?reportChoiceFor(companyId,active.id,original.number,'workspace'):{};
   const row=stage.closed||stage!==original?{...active,...stage,sidStart:stage.start}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
   const linked=sidSpendReadings(stage);
@@ -451,15 +460,17 @@ function experimentDetail(active) {
   const observationTable=list=>'<div class="tablewrap exp-history"><table><thead><tr><th>统计日</th><th>流量版位</th><th>对照组</th><th>实验组</th><th>原值变化</th><th>来源</th><th>统计状态</th></tr></thead><tbody>'+list.map(s=>
     '<tr><td>'+esc(s.date)+(s.pair?'<small class="observation-sids">SID '+esc(s.pair)+'</small>' : '')+'</td><td>'+esc(s.placement||'未标注')+'</td><td>'+esc(s.control)+'</td><td>'+esc(s.treatment)+'</td>'+experimentChangeCell(reasonFor(s)||s.control==null||s.treatment==null||s.control===''||s.treatment===''?null:relativeLift(Number(s.control),Number(s.treatment)),'%',reasonFor(s)?'—':relativeChange(s)||'—')+'<td>'+esc(s.source)+'</td><td>'+esc(reasonFor(s)||'完整日')+'</td></tr>').join('')+'</tbody></table></div>';
   const old=row.dailyMeasurements?.filter(s=>!recorded.includes(s)) || [];
+  const overview=workspaceSegmentOverview(overviewStage(active,stage));
 
   const external=typeof demoMode!=='undefined'&&!demoMode&&active.visibility!=='private'?
     externalReportControls(active.id,stage.number,companyId,null,overviewStage(active,original),!stage.closed&&!active.archived):typeof demoMode!=='undefined'&&demoMode?demoExternalReportControls(active,original,companyId):'';
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><div class="record-title-line"><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2>'+pill(active.state,states,stateColors)+'</div></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
-    '<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
+    segmentConclusion(original)+'<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
-    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,overviewStage(active,original),experimentAnalysisMethod)+external+'<div data-workspace-report>'+overviewPanel(workspaceSegmentOverview(overviewStage(active,stage)),original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder)+workspaceDownload(active,stage,reportGroups)+
+    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,overviewStage(active,original),experimentAnalysisMethod)+external+'<div data-workspace-report>'+
+    overviewPanel(overview,original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder,choice.pair)+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
-    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived,choice.pair,choice.observation):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
+    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived,choice.pair,choice.observation):workspaceOrdinaryReport(active,stage,row,linked,reportGroups,false,!!overview.overview.pairs.length))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
     '<details class="observation-ledger"><summary>消耗录入与修订记录</summary>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
@@ -467,7 +478,7 @@ function experimentDetail(active) {
     (excluded.length?'<details><summary>仅留档的观测（'+excluded.length+'）</summary>'+observationTable(excluded)+'</details>':'')+
     (old.length?'<details><summary>其他实验编号或指标的历史观测（'+old.length+'）</summary>'+old.map(s=>'<p>'+esc([s.date,s.placement||'未标注版位',s.experimentId,experimentMetricLabel(s.metric),s.unit,'对照 '+s.control,'实验 '+s.treatment].join(' · '))+'</p>').join('')+'</details>':'')+
     (row.dailyRevisions?.length?'<details><summary>日报修订前的原始值（'+row.dailyRevisions.length+'）</summary>'+row.dailyRevisions.map(s=>'<p>'+esc([s.date,s.placement||'未标注版位',s.metric,'对照 '+s.control,'实验 '+s.treatment,s.unit,s.source,'修订于 '+s.supersededAt].join(' · '))+'</p>').join('')+'</details>':'')+
-    '</details><div class="exp-context"><span>护栏　'+datum(row.guardrail)+'</span><span>回收结论　'+datum(row.conclusion)+'</span></div></div></section>';
+    '</details>'+(original.guardrail?'<div class="exp-context"><span>护栏　'+datum(original.guardrail)+'</span></div>':'')+'</div></section>';
 }
 
 document.addEventListener('report-placements-changed',event=>{

@@ -441,7 +441,7 @@ function poolTable(data) {
     const sorted=field==='rank'||field==='updated', active=field===(updated?'updated':'rank');
     const order=active?(updated?'descending':'ascending'):'none';
     const caption=sorted?'<button class="sort-field" data-sort="'+field+'">'+label+(active?(updated?' ↓':' ↑'):'')+'</button>':label;
-    return '<th scope="col" '+(sorted?'aria-sort="'+order+'"':'')+'>'+caption+poolResizeHandle(column)+'</th>';
+    return '<th scope="col" data-pool-heading="'+field+'"'+(sorted?' aria-sort="'+order+'"':'')+'>'+caption+poolResizeHandle(column)+'</th>';
   }).join('');
   const body = data.map(r=>{
     const colors = catColors[cats.indexOf(r.cat)];
@@ -464,7 +464,7 @@ function poolTable(data) {
   }).join('') || '<tr><td colspan="'+fields.length+'" class="empty">没有符合条件的需求</td></tr>';
   const columns='<colgroup>'+fields.map(c=>'<col class="'+c.field+'-col">').join('')+'</colgroup>';
   const widths=Array.from(poolWidths,([field,width])=>'--width-'+field+':'+width+'px').join(';');
-  const density='<button type="button" class="outline mobile-density" data-pool-density aria-pressed="'+mobileFullTable+'">'+(mobileFullTable?'返回摘要':'查看全部字段')+'</button>';
+  const density='<button type="button" class="outline mobile-density" data-pool-density aria-pressed="'+mobileFullTable+'" title="'+(mobileFullTable?'返回摘要':'显示全部字段，可单独调整每列宽度')+'">'+(mobileFullTable?'返回摘要':'查看全部字段')+'</button>';
   return density+'<div class="tablewrap '+(mobileFullTable?'pool-full':'pool-compact')+'"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 

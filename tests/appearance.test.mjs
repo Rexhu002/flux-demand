@@ -74,3 +74,33 @@ test('new palettes keep text readable and leave status, experiment direction and
     }
   }
 });
+
+test('all eleven dense labels and the empty revenue state meet the ordinary text contrast target',()=>{
+  const line=read('app.js').split('\n').find(s=>s.startsWith('const stateColors='));
+  const pairs=[...line.matchAll(/\['(#[a-f\d]{6})','(#[a-f\d]{6})'\]/g)];
+  assert.equal(pairs.length,11);
+  const css=read('workbench.css');
+  const banner=css.match(/\.desk-revenue\{[^}]*color:(#[a-f\d]{6});background:(#[a-f\d]{6})/);
+  assert.match(css,/\.desk-revenue \.home-quiet\{[^}]*color:inherit/);
+  for(const [,ink,surface] of [...pairs,banner]){
+    const [dark,bright]=[light(ink),light(surface)].sort((a,b)=>a-b);
+    assert.ok((bright+.05)/(dark+.05)>=4.5,ink+' and '+surface);
+  }
+});
+
+test('the settings scope follows navigation without saving the company form',()=>{
+  const js=read('companies.js'),ctx={browserCompanyProfiles:false,settingsSection:'rules'};
+  vm.runInNewContext(js.slice(js.indexOf('function settingsScope('),js.indexOf('function renderCompanyPage('))+
+    js.slice(js.indexOf('function selectSettingsSection('),js.indexOf('function settingsDirty(')),ctx);
+  const actions={},scope={},fields={'.settings-actions':actions,'[data-settings-scope]':scope};
+  const form={querySelector:s=>fields[s],querySelectorAll:()=>[]};
+  ctx.selectSettingsSection(form,'appearance');
+  assert.equal(actions.hidden,true);
+  assert.match(scope.textContent,/个人偏好.*当前浏览器/);
+  ctx.selectSettingsSection(form,'rules');
+  assert.equal(actions.hidden,false);
+  assert.match(scope.textContent,/公司设置.*团队共享/);
+  ctx.browserCompanyProfiles=true;
+  ctx.selectSettingsSection(form,'rules');
+  assert.doesNotMatch(scope.textContent,/团队共享/);
+});

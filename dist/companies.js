@@ -57,6 +57,10 @@ function savedSettings(profile){
 function settingsRow(label,name,control,hint=''){
   return '<div class="settings-row"><div><label for="setting-'+name+'">'+label+'</label>'+(hint?'<p>'+hint+'</p>':'')+'</div><div class="settings-control">'+control+'</div></div>';
 }
+function settingsScope(key){
+  if(key==='appearance')return '个人偏好 · 仅在当前浏览器生效';
+  return (browserCompanyProfiles?'保存在当前浏览器':'公司设置 · 团队共享')+' · 北京时间';
+}
 function renderCompanyPage(force=false){
   const host=$('#company-space');
   const requested=companySectionForHash(window.location?.hash)||settingsSection;
@@ -72,7 +76,13 @@ function renderCompanyPage(force=false){
   const p=savedSettings(companyProfile),record=companies.find(c=>c.id===companyId);
   const input=(name,attrs='')=>'<input id="setting-'+name+'" name="'+name+'" value="'+esc(p[name])+'" '+attrs+'>';
   const options=groupMetrics.map(([label,key])=>'<option value="'+key+'" '+(key===p.primary_metric?'selected':'')+'>'+esc(label)+'</option>').join('');
-  const tabs=settingsSections.filter(([key])=>(key!=='usage'||canSeeUsage)&&(key!=='updates'||canCheckUpdates)).map(([key,label])=>'<button type="button" data-settings-section="'+key+'" aria-controls="settings-'+key+'" aria-pressed="'+(settingsSection===key)+'">'+label+'</button>').join('');
+  const available=settingsSections.filter(([key])=>(key!=='usage'||canSeeUsage)&&(key!=='updates'||canCheckUpdates));
+  const settingsGroup=(label,personal)=>{
+    const buttons=available.filter(([key])=>(key==='appearance')===personal).map(([key,name])=>
+      '<button type="button" data-settings-section="'+key+'" aria-controls="settings-'+key+'" aria-pressed="'+(settingsSection===key)+'">'+name+'</button>').join('');
+    return '<div class="settings-group" role="group" aria-label="'+label+'"><span aria-hidden="true">'+label+'</span><div>'+buttons+'</div></div>';
+  };
+  const tabs=settingsGroup('公司设置',false)+settingsGroup('个人偏好',true);
   const panel=(key,html)=>'<section id="settings-'+key+'" class="settings-pane" aria-label="'+settingsSections.find(s=>s[0]===key)[1]+'" '+(settingsSection===key?'':'hidden')+'>'+html+'</section>';
   const ruleFields=settingsRow('公司名称','company',input('company','required maxlength="100"'))+
     settingsRow('实验主指标','primary_metric','<select id="setting-primary_metric" name="primary_metric">'+options+'</select>','用于首页需求表现和实验分析。')+
@@ -85,8 +95,8 @@ function renderCompanyPage(force=false){
   const agentFields='<p class="agent-effective"><strong>实验跟进</strong> '+esc(activeAgent)+' · '+(record.version?'版本 '+record.version:'初始配置')+'</p>'+settingsRow('公司 Agent 接口','agent_path',input('agent_path','placeholder="/agents/experiment-followup" class="settings-code"'),'填写本站代理的 POST 路径。留空时使用'+(demoMode?'模拟 Agent':experimentFollowupAgent?'已注册的适配器':'内置分析规则')+'。')+
     '<div class="settings-links"><button type="button" class="outline" data-company-prompt>复制给个人 AI</button><button type="button" class="outline" data-company-export>导出公司说明</button>'+
     (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制前可预览公司说明、实验数据和 SID，并选择统计日期范围。</p>'+(canUseWorkAssistant()?'<div class="settings-assistant"><div><strong>工作助理模型</strong><p class="settings-help">管理员连接公司 One API 后，可在工作助理选择模型，生成待办摘要。</p></div><button type="button" class="outline" data-nav="工作助理">打开工作助理</button></div>':'');
-  host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-updates="'+canCheckUpdates+'" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
-    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields+(typeof canViewSchedules==='function'&&canViewSchedules()?'<nav class="setup-shortcuts" aria-label="数据接入"><strong>数据管理</strong><a href="#data/sources">数据源与字段</a><a href="#data/datasets">管理数据集</a><a href="#data/schedules">取数调度</a></nav>':''))+panel('appearance','<h3>界面皮肤</h3><p>点击即切换。只改变当前浏览器的外观，不影响团队设置和实验涨跌色。</p><flow-skin-picker></flow-skin-picker>')+panel('agent',agentFields+(canUseWorkAssistant()?'<section data-im-settings></section>':''))+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
+  host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-updates="'+canCheckUpdates+'" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p data-settings-scope>'+settingsScope(settingsSection)+'</p></div></header>'+
+    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields+(typeof canViewSchedules==='function'&&canViewSchedules()?'<nav class="setup-shortcuts" aria-label="数据接入"><strong>数据管理</strong><a href="#data/sources">数据源与字段</a><a href="#data/datasets">管理数据集</a><a href="#data/schedules">取数调度</a></nav>':''))+panel('appearance','<h3>界面皮肤</h3><p>选择后立即切换。实验涨跌始终用红色和绿色表示。</p><flow-skin-picker></flow-skin-picker>')+panel('agent',agentFields+(canUseWorkAssistant()?'<section data-im-settings></section>':''))+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
     '<footer class="settings-actions" '+(['appearance','access','usage','updates'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
   if(canCheckUpdates)loadDeployment(host.querySelector('#settings-updates'));
   if(settingsSection==='agent')loadAssistantIm(host.querySelector('[data-im-settings]'));
@@ -95,6 +105,8 @@ function renderCompanyPage(force=false){
 }
 function selectSettingsSection(form,key){
   settingsSection=key;
+  const scope=form.querySelector('[data-settings-scope]');
+  if(scope)scope.textContent=settingsScope(key);
   form.querySelector('.settings-actions').hidden=['appearance','access','usage','updates'].includes(key);
   for(const panel of form.querySelectorAll('.settings-pane'))panel.hidden=panel.id!=='settings-'+key;
   for(const btn of form.querySelectorAll('[data-settings-section]'))btn.setAttribute('aria-pressed',String(btn.dataset.settingsSection===key));

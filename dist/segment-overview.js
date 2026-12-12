@@ -136,15 +136,62 @@ function didOverviewEmptyText(empty){
     NO_PAIRED_DAYS:'基线期和干预期均无两组共同出数的完整日。',UNMATCHED_GROUPS:'两期均有数据，但没有同一对实验组和对照组可供比较。'};
   return (text[empty.reason]||'等待完整日数据。')+(empty.partialPlacements?'部分版位已有数据，所选版位尚无共同出数的可比完整日。可筛选单个版位查看。':'');
 }
+// Use the rows already prepared for the overview. Never substitute a daily
+// observation, a different metric, or another strategy for a selected pair.
+function overviewReadings(comparisons,did,metric){
+  const [label,key,unit]=metric;
+  const differentRanges=comparisons.some(p=>p.range!==comparisons[0].range);
+  const items=comparisons.map(p=>{
+    const a=p.a[key],b=p.b[key],net=p.values?.[key];
+    const zero=!did&&a===0&&Number.isFinite(b);
+    const value=did?net?.effect:Number.isFinite(a)&&Number.isFinite(b)?relativeLift(a,b):null;
+    return {pair:p.pairKey,name:p.name,control:p.control,scope:p.scope,range:differentRanges?p.range:undefined,zero,value:Number.isFinite(value)?value:null};
+  });
+  return {label,did,unit:did?(unit==='%'?' 个百分点':unit||' 次'):'%',items};
+}
+function overviewObservation({label,did,unit,items},pair,control){
+  const available=control?items.filter(r=>r.scope===control):items;
+  const focus=pair?available.find(r=>r.pair===pair):available.find(r=>r.value!=null)||available[0];
+  if(focus&&available.some(r=>r!==focus&&r.pair===focus.pair))
+    return '<p class="observation-missing">当前分组有多条对比结果，请查看下表。</p>';
+  if(!focus||focus.value==null){
+    const subject=focus?focus.name+' · '+label:'所选分组 · '+label;
+    const message=focus?.zero?focus.control+'的对照值为 0，无法计算相对变化。':'暂无可比数据，请查看分组明细。';
+    return '<p class="observation-missing">'+esc(subject+'　'+message)+'</p>';
+  }
+  const value=focus.value,direction=value>0?'up':value<0?'down':'flat';
+  const rounded=Number(value.toFixed(2));
+  const number=value!==0&&rounded===0?(value>0?'↑':'↓')+' <0.01':
+    rounded.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'exceptZero'});
+  const compare=r=>{
+    const base=did?'推算值':r.control;
+    const relation=r.value===0?'与'+base+'持平':(r.value>0?'高于':'低于')+base;
+    return r.name+' '+relation;
+  };
+  const other=available.find(r=>r!==focus&&r.scope===focus.scope&&r.range===focus.range&&r.value!=null);
+  const text=[compare(focus),other&&compare(other)].filter(Boolean).join('，')+'。';
+  const extra=items.length-(other?2:1);
+  return '<div class="observation-metric"><span>'+esc(focus.name+' · '+label+(did?'净变化':'相对变化'))+'</span>'+
+    '<strong class="exp-delta-'+direction+'">'+esc(number+unit)+'</strong></div>'+
+    '<div class="observation-copy"><span>本段观察'+(did?' · 对照组 '+esc(focus.control):'')+'</span><p>'+esc(text)+'</p>'+
+    (focus.range?'<small>'+esc(focus.range)+'</small>':'')+(extra?'<small>另有 '+extra+' 组对比见下表</small>':'')+'</div>';
+}
 function markReportPair(container){
   if(!container)return;
   for(const table of container.querySelectorAll('.segment-overview .strategy-matrix table')){
     focusStrategyMatrix(table,container.dataset.focusPair);
   }
+  const focus=container.querySelector('.experiment-focus');
+  if(focus){
+    const pair=container.dataset.focusPair|| (container.querySelector('.report-group-choice option:disabled:checked')?'unmatched':'');
+    focus.innerHTML=overviewObservation(JSON.parse(focus.dataset.readings),pair,container.dataset.focusControl);
+  }
 }
-function overviewPanel(run,segment,method,subset=null,order){
+function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
   const o=run?.overview,did=method==='did',pairs=(did?o?.didPairs:o?.pairs)||[];
-  const head='<header><h4>实验数据概览</h4><span>第 '+esc(segment)+' 段 · '+esc(subset?subset.join('、'):'全部版位')+(o?.places&&!subset?'（'+o.places+'）':'')+'</span></header>';
+  const source=run?.aggregation==='workspace'?'工作区数据':run?.aggregation==='source_group_mean'?'外部取数 · 组均值':'外部取数';
+  const head='<header><h4>实验数据概览</h4><span>第 '+esc(segment)+' 段 · '+esc(subset?subset.join('、'):'全部版位')+(o?.places&&!subset?'（'+o.places+'）':'')+
+    ' · '+(did?'DID 分析':'普通实验')+' · '+source+'</span></header>';
   const omitted=did&&o?.omittedDays?.length?' 各组仅比较共同完整日。部分组未出数，排除 '+o.omittedDays.slice(0,4).join('、')+(o.omittedDays.length>4?' 等 '+o.omittedDays.length+' 天':'')+'。':'';
   if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(omitted)+(did?didOverviewEmptyText(o?.didEmpty):'等待本段所选版位共同出数的完整日。')+'</p></section>';
   const metrics=orderedMetrics(groupMetrics,order).map(([label,key,unit])=>[label,key,unit||({cost:' 元',cpa:' 元'})[key]||'']);
@@ -159,14 +206,19 @@ function overviewPanel(run,segment,method,subset=null,order){
     return {name,control,label,scope:p.control,range,a,b,values:p.values,pairKey:JSON.stringify([!!p.split,p.control,p.treatment])};
   });
   const ranges=[...new Set(comparisons.map(p=>p.range))];
-  const period=ranges.length===1?ranges[0]:comparisons.map(p=>p.label+'：'+p.range).join('；');
+  const period=ranges.length===1?'<p class="exp-note">'+esc(ranges[0])+'</p>':
+    '<details class="overview-explain"><summary>各组纳入日期不同，查看统计范围</summary>'+comparisons.map(p=>'<p>'+esc(p.label+' · '+p.range)+'</p>').join('')+'</details>';
+  const primary=run.analysisMetric||(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
+  const metric=metrics.find(([,key])=>key===primary);
+  const readings=metric&&overviewReadings(comparisons,did,metric);
+  const focus=readings?'<div class="experiment-focus" data-readings="'+esc(JSON.stringify(readings))+'">'+overviewObservation(readings,focusPair)+'</div>':'';
   const note=did?'按日合计所选版位后计算干预前后的净变化。'+didTableNote:
     (run.aggregation==='source_group_mean'?'规模指标累计源端各组均值。':'规模指标按本段累计。')+'CTR、CVR、CPA 按累计分子和分母计算。';
   const shared=!did&&comparisons.every(p=>p.scope===comparisons[0].scope&&p.range===comparisons[0].range&&
     metrics.every(([,k])=>p.a[k]===comparisons[0].a[k]));
   const content=did?didStrategyTable(comparisons,metrics.map(([label,key,unit])=>[label,key,unit||' 次'])):
     strategyMetricTable(comparisons,shared,false,metrics);
-  return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(period)+'。'+esc(omitted)+'</p>'+content+'<details class="overview-explain"><summary>计算口径</summary><p>'+note+'</p></details>'+'</section>';
+  return '<section class="segment-overview">'+head+period+focus+(omitted?'<p class="exp-note">'+esc(omitted)+'</p>':'')+content+'<details class="overview-explain"><summary>计算口径</summary><p>'+note+'</p></details>'+'</section>';
 }
 if(typeof customElements!=='undefined')customElements.define('segment-overview',class extends HTMLElement{
   connectedCallback(){
@@ -177,7 +229,7 @@ if(typeof customElements!=='undefined')customElements.define('segment-overview',
           const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(this.dataset.since?{since:this.dataset.since,through:this.dataset.through}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
           if(this.isConnected){
             this.result=run;
-            this.innerHTML=overviewPanel(run,this.dataset.segment,this.dataset.method,subset,this.dataset.order?.split(','));
+            this.innerHTML=overviewPanel({...run,analysisMetric:this.dataset.analysisMetric||run.analysisMetric},this.dataset.segment,this.dataset.method,subset,this.dataset.order?.split(','));
             markReportPair(this.closest('.placement-report-stack'));
           }
         }catch{if(this.isConnected){this.result=null;this.textContent='本段数据概览暂时无法读取';}}

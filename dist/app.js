@@ -41,7 +41,7 @@ function readDemands(stored){
   });
 }
 const catColors=[['#e5eee1','#5b8052','sliders','#9dbb8b'],['#fff0e1','#b47742','bid','#eaa672'],['#ede9f7','#8a72ad','target','#b4a0d4'],['#e6edf7','#6783a9','chart','#8aa9ce']];
-const stateColors=[['#fff2d7','#9a7018'],['#edeafa','#79639b'],['#f9eddc','#936739'],['#e8effa','#5978a6'],['#deeee8','#35735f'],['#e4f1e4','#48794b'],['#ececec','#585858']],prColors=[['#fbe6df','#ab5337'],['#fff0df','#a36c2a'],['#f1f2ea','#666f54'],['#f0f1f1','#717b78']];
+const stateColors=[['#fff2d7','#8b6516'],['#edeafa','#725d92'],['#f9eddc','#896035'],['#e8effa','#4e6a92'],['#deeee8','#35735f'],['#e4f1e4','#447347'],['#ececec','#585858']],prColors=[['#fbe6df','#a14e34'],['#fff0df','#916025'],['#f1f2ea','#666f54'],['#f0f1f1','#636c6a']];
 const names=['林可','陈昊','周宁','沈悦','许言'],av=[['#f4dfc8','#815d3d'],['#e2ecdb','#58764f'],['#e4e5f2','#67678e'],['#f3dfde','#94645e'],['#dcebef','#4b7481']];
 const seeds=[
 ['信息流广告动态频控优化',0,1,2,0,'按用户活跃度调整信息流广告间隔，观察人均收入和次日留存。'],
