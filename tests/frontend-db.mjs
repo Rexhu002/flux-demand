@@ -243,7 +243,7 @@ await vm.runInContext(`(async()=>{
   const groupOnly={id:25,launchDate:launch,metricGroups:[g],state:'开发中'};
   assert.ok(poolExperimentCell(groupOnly).includes('全部版位'));
   view.nav='首页';render();
-  assert.ok($('#demand-glance').innerHTML.includes('实验中需求表现'));
+  assert.ok($('#demand-glance').innerHTML.includes('全部实验表现'));
   assert.ok($('#demand-glance').innerHTML.includes(esc(source.title)));
   const readout=currentExperimentReadouts(groupOnly)[0];
   assert.equal(readout.control,10);assert.equal(readout.treatment,12);
@@ -261,6 +261,7 @@ await vm.runInContext(`(async()=>{
   assert.ok(allCards.includes('4 项需求有数据 · 1 项待出数'));assert.ok(!allCards.includes('<details'));
   rows=[demos[0],{...demos[1],state:'已结束',logs:[{at:now,text:'状态由「实验中」调整为「已结束」'}]}];
   glanceScope='已结束';renderDemandGlance();
+  assert.match($('#demand-glance').innerHTML,/已结束需求表现/);
   assert.ok(!$('#demand-glance').innerHTML.includes(esc(demos[0].title)));
   assert.ok($('#demand-glance').innerHTML.includes(esc(demos[1].title)));
   view.experiment=['已结束'];assert.deepEqual(overviewRows().map(r=>r.id),[demos[1].id]);

@@ -106,3 +106,20 @@ test('scoped SID ingestion uses the same save policy; credentials remain company
   assert.equal(ws.revision,1);assert.equal(ws.records.demands[0].sidDaily,undefined);
   assert.equal((await request('/api/integrations/v1/experiments?company=other',{subject:null,headers:{Authorization:'Bearer '+key},body})).status,401);
 });
+
+test('versioned scripts get private caching and compression, unversioned and account responses stay uncached',async t=>{
+  const {request}=await startContractHost(t);
+  const html=await (await request('/')).text();
+  const script=html.match(/src="(app\.js\?v=[a-f0-9]+)"/)[1];
+  const asset=await request('/'+script,{headers:{'Accept-Encoding':'gzip'}});
+  assert.equal(asset.status,200);
+  assert.equal(asset.headers.get('Content-Encoding'),'gzip');
+  assert.match(asset.headers.get('Cache-Control'),/^private, .*immutable$/);
+  assert.match(await asset.text(),/function deferBoardPage/);
+  for(const path of ['/','/app.js','/app.js?v=stale','/api/workspace']){
+    const r=await request(path);
+    assert.equal(r.headers.get('Cache-Control'),'no-store');
+    await r.arrayBuffer();
+  }
+  assert.equal((await request('/'+script,{subject:null})).status,401);
+});

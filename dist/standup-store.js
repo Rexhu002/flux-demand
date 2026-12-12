@@ -95,6 +95,7 @@ function getStandupContext(now = new Date()) {
 
 async function saveStandupSnapshot(context, markdown) {
   const {date, since, cutoff} = context;
+  if(!crypto.subtle)throw Error('保存日会历史需要安全连接，请使用 HTTPS 或本机端口转发。');
   const digest = await crypto.subtle.digest('SHA-256', await new Blob([JSON.stringify(['standup', date, since, cutoff, markdown])]).arrayBuffer());
   const id = 's-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
   const record = {id, mode:'standup', standupWorkflow:2, start:date, end:date, scope:'全部', observedThroughAt:cutoff,

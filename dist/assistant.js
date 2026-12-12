@@ -534,7 +534,7 @@ function assistantRow(item){
   const explanation=datePrefix&&item.when?.startsWith(datePrefix[1])?reason.slice(datePrefix[0].length):reason;
   const context=meta.length?'<small class="as-context">'+esc(meta.join(' · '))+'</small>':'';
   return '<li class="as-item" tabindex="-1" data-assistant-item-key="'+esc(item.key)+'"><div class="as-item-body">'+
-    '<div class="as-origin"><b>'+esc(item.sourceLabel==='实验监控'?'实验监控 · 工作区':item.sourceLabel||'提醒')+'</b>'+status+(item.when?'<span>'+esc(item.when)+'</span>':'')+'</div>'+
+    '<div class="as-origin"><b>'+esc(item.sourceLabel==='实验监控'?'实验监控 · 工作区':item.sourceLabel||'提醒')+'</b>'+status+(typeof monitorState!=='undefined'&&monitorState.errors?.includes(String(item.demandId))?'<b class="monitor-stale">数据未更新</b>':'')+(item.when?'<span>'+esc(item.when)+'</span>':'')+'</div>'+
     '<h3>'+esc(item.title)+'</h3>'+context+
     (!handled&&item.nextStep?'<p class="as-next"><strong>下一步</strong>'+esc(item.nextStep)+'</p>':'')+
     assistantEpisode(item)+(explanation?'<p class="as-reason"><strong>'+(item.kind==='rule'?'触发原因':'备注')+'</strong>'+esc(explanation)+'</p>':'')+
@@ -588,7 +588,7 @@ function renderAssistant(){
   const key=assistantSummaryKey(brief),summary=assistantView.summary,aiText=summary?.key===key?summary.text:'';
   const notice=assistantView.notice;
   root.innerHTML='<div class="as-toolbar"><label>负责人 <select id="as-owner"><option value="">全部负责人</option>'+owners.map(n=>'<option value="'+esc(n)+'" '+(owner===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><small class="as-onsite">站内提醒 · 北京时间</small><button type="button" class="outline" data-rollout-plans>放量计划</button><button type="button" class="outline" data-as-rules>规则设置</button><button type="button" class="primary" data-as-new>新建提醒</button></div>'+
-    (typeof monitorState!=='undefined'&&monitorState.failed?'<p role="status">外部实验数据读取失败，当前提醒可能未更新，请在实验报告核对。</p>':'')+
+    (typeof monitorFailureNotice==='function'?monitorFailureNotice():'')+
     '<section class="pool as-inbox"><nav class="as-tabs" aria-label="提醒状态">'+tabbar+'</nav>'+
     '<div class="as-list-head"><p>'+hint[tab]+'</p>'+filter+'</div>'+
     (notice?'<div class="as-notice" role="status">'+esc(notice.text)+' <button type="button" data-as-destination>查看'+tabs.find(([k])=>k===notice.tab)[1]+'</button></div>':'')+

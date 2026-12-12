@@ -1109,3 +1109,42 @@ dialog.date-rule-dialog[open]{overflow:auto}
 .home-changes>button{display:grid;width:100%;grid-template-columns:minmax(120px,28%) 1fr;gap:10px;overflow-wrap:anywhere}
 .home-changes>button span{color:var(--subtle);font-variant-numeric:tabular-nums}
 @media(max-width:650px){.home-changes>button{grid-template-columns:1fr;gap:3px}.home-changes>div{flex-wrap:wrap}}
+
+/* Audit follow-up: keep basis and retry state alongside the affected content. */
+.basis-change,.monitor-retry,.report-alternative,.revenue-plan,.setup-shortcuts{
+  padding:.72rem .9rem;border:1px solid var(--edge);border-radius:9px;
+  background:var(--canvas);color:var(--ink);font-size:.9rem;line-height:1.6;overflow-wrap:anywhere;
+}
+.basis-change,.monitor-retry{border-inline-start:3px solid var(--accent);margin:.5rem 0}
+.monitor-retry ul{max-height:12rem;overflow:auto;padding-inline-start:1.3rem}
+.basis-change small{font-size:.84rem;color:var(--muted);margin-left:.75rem}
+.monitor-retry summary,.report-alternative summary,.revenue-plan summary,details.tool-section>summary{cursor:pointer;font-weight:600}
+.revenue-plan,.setup-shortcuts,.report-alternative{margin:.9rem 0}
+.setup-shortcuts{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem}
+.setup-shortcuts a,.schedule-empty a{color:var(--forest);text-underline-offset:3px}
+.revenue-plan label{display:block;margin:.65rem 0}
+.revenue-plan textarea{display:block;width:100%;font:inherit;resize:vertical;padding:.65rem}
+.ref-editor .ref-basis,.monitor-stale,.coverage-basis{font-weight:600;color:var(--forest)}
+.ref-editor .ref-basis{background:var(--leaf);padding:.45rem .7rem;border-radius:7px}
+.ref-editor .ref-preview p,.ref-editor .ref-context{overflow-wrap:anywhere;line-height:1.65}
+#report-reference-form .ref-editor{min-width:0}
+#report-reference-form .field select{min-width:0;max-width:100%}
+@media(max-width:760px){
+ .ref-editor .formgrid{grid-template-columns:minmax(0,1fr)}
+ .ref-targets,.analysis-tools,.home-inbox .home-follow-actions{flex-wrap:wrap}
+ .report-alternative{overflow-x:auto}
+ .basis-change small{display:block;margin:0}
+}
+
+#toast.show{max-width:min(92vw,42rem);white-space:normal;overflow-wrap:anywhere}
+#toast button:focus-visible{outline-color:currentColor}
+@media (pointer:coarse){
+ .gremove-period{min-width:28px;height:28px;opacity:1;pointer-events:auto}
+ #toast button{min-height:40px;padding:.35rem .6rem}
+}
+@media(max-width:650px){
+ .analysis-tools .analysis-range{flex-basis:100%;white-space:normal}
+ .report-period-bar{flex-wrap:wrap;gap:.5rem}
+ .ref-editor input,.ref-editor textarea,.ref-editor select{font-size:1rem}
+ .data-admin-tabs{overflow-x:auto}
+}

@@ -41,7 +41,7 @@ function demoMonitorRun(row){
   return {segment:runNumber(row),aggregation:data.aggregation,arms:data.arms,
     placements:blocks.map(b=>b.placement),days:[...calendar.values()].sort((a,b)=>a.date.localeCompare(b.date))};
 }
-const monitorState={key:'',data:new Map(),loaded:0,serial:0,pending:null,failed:false};
+const monitorState={key:'',data:new Map(),loaded:0,serial:0,pending:null,failed:false,success:new Map(),errors:[]};
 function monitorScope(){
   return JSON.stringify([companyId,workspaceState.access?.preferenceOwner,demoMode,workspaceState.revision,reportToday()]);
 }
@@ -56,51 +56,70 @@ function monitoredDemand(row){
 function monitorVisible(){
   return !document.hidden&&workspaceState&&canUseWorkAssistant()&&['首页','工作助理'].includes(view.nav);
 }
-function loadMonitorEvidence(force=false){
+function monitorFailureNotice(){
+  const s=monitorState;
+  if(!s.failed||!monitorVisible()||s.key!==monitorScope())return '';
+  const names=s.errors.map(id=>{
+    const row=rows.find(r=>String(r.id)===id),time=s.success.get(id);
+    return '<li>'+esc(row?.title||id)+' · '+(time?'上次成功 '+assistantTime(new Date(time).toISOString()):'暂无成功记录')+'</li>';
+  });
+  return '<details class="monitor-retry"><summary>有 '+names.length+' 条实验未更新 · 查看详情</summary>'+
+    '<ul>'+names.join('')+'</ul><button type="button" class="outline" data-evidence-retry>仅重试失败项</button></details>';
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest?.('[data-evidence-retry]');
+  if(!b||b.disabled||!monitorVisible())return;
+  b.disabled=true;
+  try{await loadMonitorEvidence(true,true);}finally{b.disabled=false;}
+});
+function loadMonitorEvidence(force=false,retry=false){
   if(!monitorVisible()||!demoMode&&typeof externalRequest!=='function')return;
   const s=monitorState,key=monitorScope();
   if(s.key===key&&s.pending)return s.pending;
   if(!force&&s.key===key&&Date.now()-s.loaded<60000)return;
   const serial=++s.serial,company=companyId;
-  if(s.key!==key){s.key=key;s.data=new Map();s.failed=false;s.loaded=0;assistantView.cache=null;}
-  const records=rows.filter(r=>!r.archived&&r.state==='实验中'&&r.visibility!=='private'&&r.experimentArms?.length>=2);
-  const current=()=>serial===s.serial&&monitorVisible()&&key===monitorScope();
-  const data=new Map();
-  function apply(failed){
-    if(!current())return;
-    s.loaded=Date.now();
-    const changed=s.invalidated||s.failed!==failed||!failed&&(data.size!==s.data.size||[...data].some(([id,r])=>JSON.stringify(s.data.get(id))!==JSON.stringify(r)));
-    if(!failed)s.data=data;
-    s.failed=failed;s.invalidated=false;
-    if(changed){assistantView.cache=null;assistantRefresh();}
+  if(s.key!==key){
+    Object.assign(s,{key,data:new Map(),failed:false,loaded:0,success:new Map(),errors:[]});
+    assistantView.cache=null;
   }
+  const records=rows.filter(r=>!r.archived&&r.state==='实验中'&&r.visibility!=='private'&&r.experimentArms?.length>=2&&
+    (!retry||s.errors.includes(String(r.id))));
+  const current=()=>serial===s.serial&&monitorVisible()&&key===monitorScope();
+  const data=new Map(s.data),success=new Map(s.success),errors=[];
   s.pending=Promise.resolve().then(async()=>{
-    if(demoMode){
-      for(const row of records){
-        const run=demoMonitorRun(row);
-        if(run)data.set(String(row.id),run);
-      }
-    }else for(let i=0;i<records.length;i+=10){
+    for(let i=0;i<records.length;i+=10){
       if(!current())return;
-      const ids=records.slice(i,i+10).map(r=>r.id).join(',');
-      const response=await externalRequest(company,{view:'summaries',ids,evidence:'1'});
-      if(!response.enabled)break;
-      for(const run of response.runs)data.set(String(run.demand),run);
+      const batch=records.slice(i,i+10),ids=batch.map(r=>String(r.id));
+      try{
+        const response=demoMode?{enabled:true,runs:batch.flatMap(r=>{
+          const run=demoMonitorRun(r);return run?[{...run,demand:r.id}]:[];
+        })}:await externalRequest(company,{view:'summaries',ids:ids.join(','),evidence:'1'});
+        if(!response.enabled){data.clear();success.clear();errors.length=0;break;}
+        const received=new Map(response.runs.map(run=>[String(run.demand),run]));
+        for(const id of ids){
+          if(received.has(id))data.set(id,received.get(id));else data.delete(id);
+          success.set(id,Date.now());
+        }
+      }catch{errors.push(...ids);}
     }
-    apply(false);
-  }).catch(()=>apply(true)).finally(()=>{if(serial===s.serial)s.pending=null;});
+    if(!current())return;
+    const changed=s.invalidated||JSON.stringify(s.errors)!==JSON.stringify(errors)||data.size!==s.data.size||
+      [...data].some(([id,r])=>JSON.stringify(s.data.get(id))!==JSON.stringify(r));
+    Object.assign(s,{loaded:Date.now(),data,success,errors,failed:!!errors.length,invalidated:false});
+    if(changed){assistantView.cache=null;assistantRefresh();}
+  }).finally(()=>{if(serial===s.serial)s.pending=null;});
   return s.pending;
 }
 function monitorUnavailable(row){
   return (demoMode||typeof externalRequest==='function')&&row.visibility!=='private'&&row.experimentArms?.length>=2&&
-    (monitorState.key!==monitorScope()||!monitorState.loaded||monitorState.failed);
+    (monitorState.key!==monitorScope()||!monitorState.loaded||monitorState.errors.includes(String(row.id)));
 }
 let monitorTimer;
 document.addEventListener('experiment-data-refresh',event=>{
   if(event.detail?.company!==companyId)return;
   const s=monitorState;
   s.serial++;s.pending=null;s.loaded=0;
-  if(event.detail.reason==='config'){s.data.clear();s.invalidated=true;assistantView.cache=null;}
+  if(event.detail.reason==='config'){s.data.clear();s.success.clear();s.errors=[];s.failed=false;s.invalidated=true;assistantView.cache=null;}
   clearTimeout(monitorTimer);
   monitorTimer=setTimeout(()=>loadMonitorEvidence(true),150);
 });

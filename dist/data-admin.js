@@ -42,7 +42,10 @@ function showDataAdmin(host){
     '<section class="pool data-admin-card">'+(demoMode?'<h2>外部实验数据源</h2><p>模拟 Hive · 已启用</p>':'<external-source-picker></external-source-picker>')+'<a href="#data/schedules">查看取数任务 →</a></section></div>'+
     '<form id="source-mapping-form" class="pool data-admin-card" data-version="'+(draft?.version??record.version)+'"><h2>公司表与字段映射</h2><div class="data-map-fields">'+
     Object.entries(tableMappings).map(([key,label])=>'<label>'+label+'<input required maxlength="200" name="'+key+'" value="'+esc(draft?.values[key]??companyProfile[key])+'"></label>').join('')+
-    '</div><div class="data-map-actions"><button class="primary" type="submit" '+(draft?'':'disabled')+'>保存映射</button><span role="status"></span></div></form>';
+    '</div><details class="revenue-plan"><summary>经营应到清单 · '+(revenueScheduleText()?'已配置':'按已到明细')+'</summary>'+
+    '<label>每行一个分区，依次填写场景、广告类型、业务线 ID、生效日、截止日。以 | 分隔，日期含首尾。</label>'+
+    '<textarea rows="4" aria-label="经营应到清单" maxlength="12000" name="revenue_schedule" placeholder="推荐卡 | 图片 | 业务线A | 2026-01-01 | &#10;激励视频">'+esc(draft?.values.revenue_schedule??revenueScheduleText())+'</textarea>'+
+    '<p>无细分的日表只填场景。日期留空表示不限。两期均缺少应到明细时，暂停展示涨跌幅。</p></details><div class="data-map-actions"><button class="primary" type="submit" '+(draft?'':'disabled')+'>保存映射</button><span role="status"></span></div></form>';
   ensureHiveCatalog();showHiveConnection();showDataHealth(host.querySelector('[data-health-summary]'));
 }
 function showHiveConnection(){
@@ -59,13 +62,20 @@ function mappedProfile(values,profile){
     if(!value||value.length>200||/[\r\n]/.test(value))throw Error('请填写有效的表名和字段名');
     return key+': '+value;
   });
+  if(values.has('revenue_schedule')){
+    const text=values.get('revenue_schedule').trim();
+    revenueSchedule(text);
+    const old=header.findIndex(l=>l.startsWith('revenue_schedule:'));
+    if(old>=0)header.splice(old,1);
+    if(text)header.push('revenue_schedule: '+JSON.stringify(text));
+  }
   return parseCompanyProfile(header.join('\n')+markdown.slice(delimiter));
 }
 document.addEventListener('input',e=>{
   if(e.target.form?.id==='source-mapping-form'){
     const form=e.target.form;
     const values=Object.fromEntries(new FormData(form));
-    const dirty=Object.keys(tableMappings).some(k=>values[k].trim()!==companyProfile[k]);
+    const dirty=values.revenue_schedule.trim()!==revenueScheduleText()||Object.keys(tableMappings).some(k=>values[k].trim()!==companyProfile[k]);
     if(dirty)mappingDrafts.set(companyId,{version:Number(form.dataset.version),values});
     else mappingDrafts.delete(companyId);
     form.querySelector('button').disabled=!dirty;
@@ -76,7 +86,7 @@ document.addEventListener('submit',async e=>{
   e.preventDefault();
   if(form.dataset.busy)return;
   form.dataset.busy='1';const values=new FormData(form),notice=form.querySelector('[role=status]');
-  const controls=form.querySelectorAll('input,button');for(const el of controls)el.disabled=true;
+  const controls=form.querySelectorAll('input,textarea,button');for(const el of controls)el.disabled=true;
   try{
     const profile=mappedProfile(values,companyProfile);
     const record=await persistCompanyProfile(companyId,Number(form.dataset.version),profile);
@@ -88,7 +98,7 @@ document.addEventListener('submit',async e=>{
     const settings=document.querySelector('#company-settings');
     if(settings&&settings.dataset.dirty!=='true')settings.remove();
   }catch(error){notice.textContent=error.message;}
-  finally{delete form.dataset.busy;for(const el of controls)el.disabled=false;form.querySelector('button').disabled=!Object.keys(tableMappings).some(k=>form.elements[k].value.trim()!==companyProfile[k]);}
+  finally{delete form.dataset.busy;for(const el of controls)el.disabled=false;form.querySelector('button').disabled=form.elements.revenue_schedule.value.trim()===revenueScheduleText()&&!Object.keys(tableMappings).some(k=>form.elements[k].value.trim()!==companyProfile[k]);}
 });
 function renderDatasetDirectory(host){
   const selected=dataAdminRoute(window.location.hash)?.params.get('id');

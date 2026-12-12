@@ -264,7 +264,7 @@ function renderDataBoard(){
   const datasetInfo=canViewSchedules()?'<a class="dataset-info-link" href="'+dataLink('datasets',{id:q.dataset})+'">数据集详情</a>':'';
   const fields='<aside class="studio-library"><div class="studio-source">'+selector+datasetInfo+'<div><span>图表类型</span>'+toggle+'</div></div>'+fieldList+'</aside>';
   const editor=boardEditing?'<aside id="board-editor" class="studio-inspector"><header>'+boardPanelTabs()+'<button type="button" data-board-config aria-label="收起配置栏">«</button></header>'+config+'</aside>':'';
-  $('#dataset-space').innerHTML=shortcuts+'<div id="board-explorer-layout" class="studio-grid'+(boardEditing?' editing':'')+'" data-panel="'+boardPanel+'">'+fields+editor+
+  $('#dataset-space').innerHTML=shortcuts+boardBasisNotice()+'<div id="board-explorer-layout" class="studio-grid'+(boardEditing?' editing':'')+'" data-panel="'+boardPanel+'">'+fields+editor+
     '<div class="studio-canvas"><div class="studio-shelves">'+query+scope+'</div>'+result+pending+'</div></div>';
   const strip=document.querySelector('.board-shortcuts');if(strip)strip.scrollLeft=scroll;
   restoreMetricPicker(picker);
@@ -497,6 +497,37 @@ document.addEventListener('focusin',e=>{
   if(menu&&!menu.contains(e.target))menu.open=false;
 });
 
+// Store only the meaning of the fields this board consumes. A rename or reordering
+// must not flag an unrelated change. Do not store connection strings or credentials.
+function boardBasis(query){
+  const spec=boardDatasets[query.dataset],def=spec?.hive;
+  if(!def)return null;
+  const keys=new Set(query.metrics);
+  return {revision:def.revision||0,table:def.table,date:def.date,format:def.format,
+    metrics:spec.measures.flatMap((id,i)=>keys.has(id)?[{id,agg:def.metrics[i].agg,unit:def.units?.[def.metrics[i].field]||''}]:[])};
+}
+function boardBasisChanges(saved){
+  const prior=saved?.hiveBasis,now=saved&&boardBasis(saved.query);
+  if(!prior||!now)return [];
+  const changes=[];
+  if(prior.table!==now.table)changes.push('底表 '+prior.table+' → '+now.table);
+  if(prior.date!==now.date||prior.format!==now.format)changes.push('日期 '+prior.date+' ('+prior.format+') → '+now.date+' ('+now.format+')');
+  const describe=m=>[hiveAggNames[m.agg]||m.agg,m.unit].filter(Boolean).join(' / ');
+  for(const m of now.metrics){
+    const old=Array.isArray(prior.metrics)&&prior.metrics.find(x=>x?.id===m.id);
+    if(old&&(old.agg!==m.agg||old.unit!==m.unit))
+      changes.push(boardFieldName(m.id)+' · '+describe(old)+' → '+describe(m));
+  }
+  return changes;
+}
+function boardBasisNotice(){
+  const saved=openedBoardView&&databaseRecords('boardViews').find(v=>v.id===openedBoardView);
+  if(!saved||saved.query.dataset!==dataBoard.dataset)return '';
+  if(!saved.hiveBasis&&boardDatasets[saved.query.dataset]?.hive)return '<aside class="basis-change" role="status">此看板未留存历史口径，当前使用最新数据集。核对后可更新配置。</aside>';
+  const changes=boardBasisChanges(saved);
+  return changes.length?'<aside class="basis-change" role="status"><strong>已按当前数据集计算</strong> '+esc(changes.join(' / '))+
+    '<small>核对后可更新看板配置，或另存为新看板。</small></aside>':'';
+}
 let openedBoardView='';
 function savedBoardChoices(){
   const views=[...databaseRecords('boardViews')].sort((a,b)=>b.savedAt.localeCompare(a.savedAt));
@@ -528,9 +559,11 @@ async function persistBoardView(targetId,newName,renameOnly=false){
   if(!name)throw Error('请输入看板名称。');
   if(all.some(v=>v.id!==targetId&&v.name===name))throw Error('该名称已被使用，请换一个名称。');
   const query=boardSnapshot(explorerDraft);delete query.selected;
-  const record=renameOnly?{...target,name}:{id:targetId||crypto.randomUUID(),name,query,source:boardSourceKind(),savedAt:new Date().toISOString()};
-  if(!renameOnly&&boardDatasets[query.dataset]?.hive)
+  const record=renameOnly?{...target,name}:{id:targetId||(crypto.randomUUID?.()||activityUuid()),name,query,source:boardSourceKind(),savedAt:new Date().toISOString()};
+  if(!renameOnly&&boardDatasets[query.dataset]?.hive){
+    record.hiveBasis=boardBasis(query);
     record.fieldLabels=Object.fromEntries([...query.dimensions,...query.metrics,...query.filters].map(k=>[k,boardFieldName(k)||k]));
+  }
   await writeCollections({boardViews:[...all.filter(v=>v.id!==record.id),record]});
   return record.id;
 }

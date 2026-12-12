@@ -265,7 +265,7 @@ document.addEventListener('submit',async e=>{
     const id=form.dataset.editId,old=boardDatasets[id]?.hive;
     const next=HiveFields.decorate(def,def,old);
     if(old){
-      const changed=[...old.dimensions.filter(k=>!def.dimensions.includes(k)),...old.metrics.filter(m=>!def.metrics.some(n=>n.field===m.field&&n.agg===m.agg)).map(m=>m.field)]
+      const changed=[...old.dimensions.filter(k=>!def.dimensions.includes(k)),...old.metrics.filter(m=>!def.metrics.some(n=>n.field===m.field&&n.agg===m.agg&&(def.units?.[m.field]||'')===(old.units?.[m.field]||''))).map(m=>m.field)]
         .map(k=>id+'_'+HiveFields.key(old,k));
       const impacted=databaseRecords('boardViews').filter(v=>v.query.dataset===id&&(def.table!==old.table||def.date!==old.date||def.format!==old.format||
         [...v.query.dimensions,...v.query.metrics,...v.query.filters].some(k=>changed.includes(k))));
@@ -278,7 +278,7 @@ document.addEventListener('submit',async e=>{
       if(all.some(s=>s.name===def.name&&s.id!==id))throw Error('已有同名数据集');
       const stored=all.find(s=>s.id===id);
       if(id&&(!stored||(stored.revision||0)!==Number(form.dataset.revision)))throw Error('数据集已更新，请刷新后重试');
-      saved={...next,id:id||'hive-'+crypto.randomUUID(),revision:(stored?.revision||0)+1};
+      saved={...next,id:id||'hive-'+(crypto.randomUUID?.()||activityUuid()),revision:(stored?.revision||0)+1};
       localStorage.setItem(hiveDemoKey(),JSON.stringify([...all.filter(d=>d.id!==id),saved]));
     }else saved=await hiveRequest({action:id?'update':'create',id,revision:Number(form.dataset.revision||0),...def});
     hiveRegister(saved);hiveResult=null;historyReads.clear();boardSessions.delete(saved.id);dialog.close();

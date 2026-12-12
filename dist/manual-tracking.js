@@ -345,7 +345,7 @@ document.addEventListener('submit',async event=>{
     if(corrected){error.textContent=corrected;return;}
   }
   if(rows.find(r=>r.id===row.id)!==row){error.textContent='需求已更新，请重新打开。';return;}
-  record.id=crypto.randomUUID();record.savedAt=new Date().toISOString();
+  record.id=(crypto.randomUUID?.()||activityUuid());record.savedAt=new Date().toISOString();
   record.name=form.elements.name.value.trim()||('自定义对照 '+(manualRecords(stage).length+1));
   if(form.dataset.saving)return;
   form.dataset.saving='1';

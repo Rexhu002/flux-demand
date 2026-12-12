@@ -18,7 +18,7 @@ if(typeof customElements!=='undefined'){
 class ScheduleTaskList extends HTMLElement{
   connectedCallback(){
     this.page=1;this.seq=0;this.pendingModules=new Set();this.company=this.dataset.company;
-    this.innerHTML='<div class="run-toolbar"><label class="run-module">业务模块 <select data-run-module>'+[...scheduleModules].map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label>'+
+    this.innerHTML='<div class="run-toolbar"><label class="run-module">业务模块 <select data-run-module>'+[...scheduleModules].map(([key,label])=>'<option value="'+key+'">'+label+' · '+(scheduleProviders.has(key)?'定时取数':key==='revenue'?'外部推送':'按需查询')+'</option>').join('')+'</select></label>'+
       '<div class="run-filters"><label>状态 <select data-run-status><option value="">全部状态</option><option value="attention">需处理（失败、暂停或版位异常）</option>'+Object.entries(runStatusNames).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label>'+
       '<label>数据源 <select data-run-source><option value="">全部数据源</option></select></label>'+
       '<label><input type="checkbox" data-run-archived> 包含已归档</label></div><button type="button" class="outline" data-runs-reload>更新列表</button></div>'+
@@ -76,7 +76,8 @@ class ScheduleTaskList extends HTMLElement{
     this.querySelector('[data-runs-reload]').hidden=!provider;
     if(!provider){
       this.notice.textContent='';this.items=[];this.canOperate=false;
-      this.content.innerHTML='<p class="schedule-empty">'+esc(scheduleModules.get(key))+'尚未接入取数调度。</p>';return;
+      this.content.innerHTML=key==='revenue'?'<p class="schedule-empty">经营日报由外部推送或手动导入。延迟时请先核对上游分区及应到清单。 <a href="#data/sources">查看接入状态</a></p>':
+        '<p class="schedule-empty">看板按需查询，打开看板时读取当前数据集。 <a href="#data/datasets">查看数据集</a></p>';return;
     }
     const params={page:this.page,pageSize:50,status:this.statusSelect.value,source:this.sourceSelect.value,includeArchived:this.archiveCheck.checked};
     if(this.hasAttribute('data-archived-active'))params.archivedActive='1';

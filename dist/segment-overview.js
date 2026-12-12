@@ -174,12 +174,13 @@ if(typeof customElements!=='undefined')customElements.define('segment-overview',
     this.watcher=watchExperimentReads(this,{company:this.dataset.company,demandId:this.dataset.experimentRow,segment:this.dataset.segment,anchor:this.parentElement,
       read:async()=>{
         try{
-          const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(this.dataset.since?{since:this.dataset.since}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
+          const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(this.dataset.since?{since:this.dataset.since,through:this.dataset.through}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
           if(this.isConnected){
+            this.result=run;
             this.innerHTML=overviewPanel(run,this.dataset.segment,this.dataset.method,subset,this.dataset.order?.split(','));
             markReportPair(this.closest('.placement-report-stack'));
           }
-        }catch{if(this.isConnected)this.textContent='本段数据概览暂时无法读取';}
+        }catch{if(this.isConnected){this.result=null;this.textContent='本段数据概览暂时无法读取';}}
       }});
   }
   disconnectedCallback(){this.watcher?.close();}

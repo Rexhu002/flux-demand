@@ -7,6 +7,8 @@ import {localAuthenticator,storedLocalSecret} from './local-auth.mjs';
 import {demoApi} from './demo.mjs';
 import {loadCompanyPolicies} from './company-policy.mjs';
 import http from 'node:http';
+import {gzipSync} from 'node:zlib';
+import {prepareWebAssets} from '../scripts/web-assets.mjs';
 import {Readable} from 'node:stream';
 import {ingestApi} from './ingest.mjs';
 import {readFile,access} from 'node:fs/promises';
@@ -21,6 +23,8 @@ for(const [company,policy] of serverEnv.companyPolicies)console.info(JSON.string
 const auth=localAuthenticator(process.env,directory);
 const db=openDatabase(resolve(directory,'flowdesk.sqlite'));
 const site=new URL('../dist/',import.meta.url);
+const webAssets=Object.create(null),versions=prepareWebAssets(webAssets);
+const compressed=new Map();
 const deployedBaseline=upstreamBaseline(new URL('../',import.meta.url));
 const companyBuild=(await readFile(new URL('../COMPANY_BUILD',import.meta.url),'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;})).trim();
 serverEnv.FLOWDESK_COMPANY_BUILD=companyBuild;
@@ -67,8 +71,18 @@ const server=http.createServer(async(req,res)=>{
     }
     const asset=path==='/'?'index.html':path.slice(1);
     if(!/^[a-z0-9-]+\.(html|css|js|md)$/.test(asset)){res.writeHead(404);res.end();return;}
-    const content=await readFile(new URL(asset,site));
-    res.writeHead(200,{'Content-Type':types[asset.split('.').pop()]+'; charset=utf-8'});res.end(content);
+    const key='/'+asset;
+    let content=webAssets[key]??await readFile(new URL(asset,site));
+    if(versions[key]&&new URL(req.url,'http://localhost').searchParams.get('v')===versions[key])
+      res.setHeader('Cache-Control','private, max-age=31536000, immutable');
+    if(Object.hasOwn(webAssets,key)){
+      res.setHeader('Vary','Accept-Encoding');
+      if((req.headers['accept-encoding']||'').split(',').some(part=>/^\s*gzip\s*(?:;\s*q=(?:1(?:\.0+)?|0?\.\d*[1-9]\d*))?\s*$/i.test(part))){
+        if(!compressed.has(key))compressed.set(key,gzipSync(content));
+        res.setHeader('Content-Encoding','gzip');content=compressed.get(key);
+      }
+    }
+    res.writeHead(200,{'Content-Type':types[asset.split('.').pop()]+'; charset=utf-8'});res.end(req.method==='HEAD'?undefined:content);
   }catch(error){res.writeHead(error.code==='ENOENT'?404:500);res.end();}
 });
 let maintenanceRunning=false;

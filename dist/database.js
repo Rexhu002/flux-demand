@@ -154,6 +154,7 @@ async function restoreBackupChanges(revision,changes){
   chunks.push(chunk);
   if(!oversizedEnvelope&&total+128<8*1024*1024)return workspaceRequest('POST',{revision,changes,origin:'backup'});
   const digest=async value=>{
+    if(!crypto.subtle)throw Error('导入备份需要安全连接，请使用 HTTPS 或本机端口转发。');
     const sha=await crypto.subtle.digest('SHA-256',await new Blob([value]).arrayBuffer());
     return [...new Uint8Array(sha)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
   };

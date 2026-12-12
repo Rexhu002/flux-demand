@@ -237,6 +237,13 @@ function identity(collection,row){
           for(const key of keys)if(typeof key==='string'&&key.startsWith(dataset+'_'+prefix)&&/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key.slice(dataset.length+1+prefix.length)))list.push(key);
         }
       }
+      if(row.hiveBasis!==undefined){
+        const b=row.hiveBasis;
+        if(!isHive||!b||!Number.isSafeInteger(b.revision)||b.revision<0||
+          ![b.table,b.date].every(v=>typeof v==='string'&&v.length<=160)||!['compact','iso'].includes(b.format)||
+          !Array.isArray(b.metrics)||b.metrics.length>12||b.metrics.some(m=>!m||!metrics.includes(m.id)||!q.metrics?.includes(m.id)||
+            !['avg','min','max','sum'].includes(m.agg)||typeof m.unit!=='string'||m.unit.length>16))invalid('看板统计口径无效');
+      }
       if(row.fieldLabels!==undefined&&(!row.fieldLabels||typeof row.fieldLabels!=='object'||Array.isArray(row.fieldLabels)||
         Object.entries(row.fieldLabels).some(([key,label])=>!dims.includes(key)&&!metrics.includes(key)||typeof label!=='string'||label.length>180)))invalid('看板字段显示名无效');
       const filterValue=v=>typeof v==='string'?v.length<=2000:Array.isArray(v)&&v.length<=200&&v.every(i=>typeof i==='string'&&i.length<=2000);
@@ -299,7 +306,11 @@ function identity(collection,row){
       const windowDates=w=>w&&['start','intervention','end'].every(k=>date(w[k]))&&w.start<=w.intervention&&w.intervention<=w.end;
       const validContext=c=>!c||typeof c==='object'&&windowDates(c.window)&&strings(c.window.placements,120)&&
         strings(c.excluded,10)&&short(c.primaryMetric,120)&&short(c.unit,120)&&optionalText(c.preferred,200)&&optionalText(c.preferredControl,200);
-      const invalidRef=r=>r?.analysisMetric!==undefined&&!['cost','imp','click','deep','ctr','cvr','cpa'].includes(r.analysisMetric)||r?.didFacts!==undefined&&!short(r.didFacts,60000)||r?.windowSpec!==undefined&&!windowDates(r.windowSpec)||r?.groupKeys!==undefined&&!strings(r.groupKeys,2000)||!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
+      const invalidRef=r=>r?.basis!==undefined&&(r.basis!=='overview'||!r.period||r.method!=='ordinary')||
+        r?.overviewVersion!==undefined&&!short(r.overviewVersion,200)||
+        r?.metricOrder!==undefined&&(!Array.isArray(r.metricOrder)||r.metricOrder.length!==7||new Set(r.metricOrder).size!==7||
+          !r.metricOrder.every(k=>['cost','imp','click','deep','ctr','cvr','cpa'].includes(k)))||
+        r?.analysisMetric!==undefined&&!['cost','imp','click','deep','ctr','cvr','cpa'].includes(r.analysisMetric)||r?.didFacts!==undefined&&!short(r.didFacts,60000)||r?.windowSpec!==undefined&&!windowDates(r.windowSpec)||r?.groupKeys!==undefined&&!strings(r.groupKeys,2000)||!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
         r.observation!==undefined&&!short(r.observation,2000)||!short(r.id,100)||!r.id||!date(r.date)||!Number.isFinite(Date.parse(r.at))||
         !Number.isSafeInteger(r.segment)||r.segment<1||!['workspace','external'].includes(r.source)||!['did','ordinary'].includes(r.method)||
         r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!optionalText(c.reference,2000)||!optionalText(c.pair,2000)||!optionalText(c.version,200)||!validContext(c.did)||!short(c.place,120)||!short(c.value,300)||c.before!==undefined&&c.before!==''&&!date(c.before)))||

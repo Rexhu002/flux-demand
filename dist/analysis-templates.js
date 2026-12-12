@@ -91,10 +91,15 @@ const analysisTemplates=(()=>{
     if(!savePreferences(key,prefs)&&typeof toast==='function')toast('无法记住分段选择，请检查浏览器存储权限。');
   }
   let currentSession='',explicitSession='',temporaryMethod='';
-  function bypass(scope){
+  function bypass(scope,ref){
     // A reference or explicit summary link owns this visit only.
     explicitSession=context(scope).session;
     active.delete(explicitSession);
+    if(ref?.method==='ordinary'&&ref.period&&ref.places?.every(p=>scope.options.includes(p))){
+      const {start,through}=ref.period;
+      const order=Array.isArray(ref.metricOrder)&&ref.metricOrder.length===keys.length&&keys.every(k=>ref.metricOrder.includes(k))?ref.metricOrder:keys;
+      active.set(explicitSession,{method:'ordinary',name:'引用时段',fixed:{start,through},places:ref.places,order,trend:ref.analysisMetric||'cost'});
+    }
   }
   function reportInfo(scope,stage){
     const w=typeof currentDidWindow==='function'&&currentDidWindow(stage);
@@ -172,7 +177,7 @@ const analysisTemplates=(()=>{
     const t=active.get(context(scope).session);
     if(!t||t.method!==method)return null;
     if(match(t,scope.options).blocked)return null;
-    return {...t,period:period(stage,t.span)};
+    return {...t,period:t.fixed||period(stage,t.span)};
   }
   function activate(scope,t){
     const {session}=context(scope);
@@ -186,7 +191,10 @@ const analysisTemplates=(()=>{
   }
   function apply(scope,t){
     const {session}=context(scope);
-    if(!t){forget(scope);reportPlacementSelections.delete(scope.key);return;}
+    if(!t){
+      if(active.get(session)?.fixed){active.delete(session);return;}
+      forget(scope);reportPlacementSelections.delete(scope.key);return;
+    }
     if(!activate(scope,t))return false;
     explicitSession='';
     remember(scope,active.get(session));
@@ -202,6 +210,7 @@ const analysisTemplates=(()=>{
     const {session}=context(scope),t=active.get(session);
     if(t){
       const updated={...t,places:selected,modified:true};
+      if(t.fixed){active.set(session,updated);return;}
       active.set(session,updated);remember(scope,updated);
     }
   }
@@ -236,7 +245,7 @@ const analysisTemplates=(()=>{
       '<button type="button" class="outline analysis-open" data-analysis-open aria-haspopup="dialog">'+glyph+'分析模板'+(t?'<b>'+esc(t.name)+(t.modified?' · 已调整':'')+'</b>':'')+'</button>'+
       '<div class="at-shortcuts">'+shortcuts(info)+'</div>'+
       (notice?'<span class="analysis-range" role="status">'+esc(notice)+'</span>':'')+
-      (t?'<span class="analysis-range">'+esc(spanLabel(t))+(t.period?' · '+esc(periodLabel(t.period)):'')+'</span><button type="button" class="scene-link" data-analysis-reset>重置</button>':'')+'</div>';
+      (t?'<span class="analysis-range">'+esc(t.fixed?'按引用日期核对':spanLabel(t))+(t.period?' · '+esc(periodLabel(t.period)):'')+'</span><button type="button" class="scene-link" data-analysis-reset>'+(t.fixed?'查看整段':'重置')+'</button>':'')+'</div>';
   }
   function open(trigger,scope,shortcut){
     const panel=trigger.closest('.exp-detail,.member-readout');

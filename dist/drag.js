@@ -422,7 +422,10 @@ document.addEventListener('click',async event=>{
     const restored={...latest,...(kind==='exp'?{ganttExperimentPlan:row.ganttExperimentPlan}:dates),updated:now,logs:[...(latest.logs||[]),{at:now,text:'撤销删除甘特图排期：'+label+'（'+period+'）'}]};
     if(!await save(rows.map(item=>item.id===id?restored:item)))return;
     if(company!==companyId)return;
-    if(view.nav==='需求空间'&&view.layout==='gantt')redraw();else render();
+    if(view.nav==='需求空间'&&view.layout==='gantt'){
+      redraw();
+      document.querySelector('#results .gbar[data-id="'+id+'"][data-track="'+kind+'"]')?.focus({preventScroll:true});
+    }else render();
     toast('已恢复「'+label+'」排期');
   }});
 });

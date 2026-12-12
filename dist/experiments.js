@@ -533,7 +533,7 @@ function restoreExperimentRoute(){
     lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source:params.get('source'),pair};
     if(Object.hasOwn(experimentMethods,params.get('method')))experimentAnalysisMethod=params.get('method');
     const scope=reportPlacementScope(companyId,row.id,stage);
-    if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(scope);
+    if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(scope,snapshot);
     const selected=params.getAll('placement').filter(p=>scope.options.includes(p));
     if(selected.length)reportPlacementSelections.set(scope.key,selected);
     else reportPlacementSelections.delete(scope.key);

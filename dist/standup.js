@@ -97,7 +97,7 @@ function standupDraft(context) {
 
 // One selection for preview, HTML, text, Markdown and retained meeting snapshots.
 function standupOutput(item){
-  if(!item.referenceItems?.some(r=>r.source==='external'))return item;
+  if(!item.referenceItems?.some(r=>r.source==='external'||r.basis==='overview'))return item;
   return {...item,experiment:null,groups:[],stage:'',evidence:''};
 }
 function standupText(draft, markdown = false) {

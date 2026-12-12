@@ -342,7 +342,7 @@ class ExternalExperiment extends HTMLElement{
       button.setAttribute('aria-pressed',String(selected));button.classList.toggle('active',selected);
     }
   }
-  get params(){return {id:this.dataset.experimentRow,segment:this.dataset.segment,...(this.placement?{placement:this.placement}:{}),...(this.pages.at(-1)?{before:this.pages.at(-1)}:{})};}
+  get params(){return {id:this.dataset.experimentRow,segment:this.dataset.segment,...(this.placement?{placement:this.placement}:{}),...(this.pages.at(-1)?{before:this.pages.at(-1)}:this.dataset.through?{before:revDay(this.dataset.through,1)}:{})};}
   notify(reason,version){
     emitExperimentRefresh({company:this.company,demandId:this.dataset.experimentRow,segment:this.dataset.segment,
       placement:this.placement,configVersion:version||null,reason},this);
@@ -383,10 +383,10 @@ class ExternalExperiment extends HTMLElement{
         if(!this.isConnected||seq!==this.sequence)return;
         this.data={enabled:data.enabled,state:'unsupported'};this.syncSource();this.draw('版位配置已变更，请重新打开本段报告。');return;
       }
-      if(this.did&&data.didWindow&&data.older){
+      if((this.did&&data.didWindow||this.dataset.since)&&data.older){
         let cursor=data.older;
         const pages=[data.days];
-        while(cursor){
+        while(cursor&&(!this.dataset.since||cursor>this.dataset.since)){
           if(!this.isConnected||seq!==this.sequence||!this.watcher.visible())return;
           const page=await externalRequest(this.company,{...params,before:cursor});
           if(!this.isConnected||seq!==this.sequence)return;

@@ -198,7 +198,23 @@ function observedRevenueSlices(records,scene){
   if(scene&&!slices.size)slices.set(revenueSliceKey({scene}),{scene});
   return slices;
 }
-function checkRevenueDays(range,slices){
+// One exact revenue slice per line. Optional boundaries are inclusive Shanghai dates.
+function revenueSchedule(value){
+  const valid=d=>!d||(/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&revDay(d,0)===d);
+  if(!value?.trim())return [];
+  return value.trim().split(/\r?\n/).filter(s=>s.trim()).map((line,i)=>{
+    const fields=line.split('|').map(v=>v.trim());
+    const [scene,adType1='',workstreamId='',from='',until='']=fields;
+    if(!scene||fields.length>5||fields.some(v=>v.length>200)||!valid(from)||!valid(until)||from&&until&&from>until)
+      throw Error('经营应到清单第 '+(i+1)+' 行无效，请核对场景和起止日期。');
+    return {scene,adType1,workstreamId,from,until};
+  });
+}
+function revenueScheduleText(){
+  if(typeof companyProfile==='undefined'||!companyProfile?.revenue_schedule)return '';
+  try{const text=JSON.parse(companyProfile.revenue_schedule);return typeof text==='string'?text:'';}catch{return '';}
+}
+function checkRevenueDays(range,slices,schedule=[]){
   const dailySlices=new Map(),missing=[],incompleteScenes=new Set();
   for(const row of range.selected){
     if(!dailySlices.has(row.date))dailySlices.set(row.date,new Set());
@@ -206,20 +222,35 @@ function checkRevenueDays(range,slices){
   }
   for(const {date} of range.daily){
     const absent=[];
-    for(const [key,row] of slices){
+    const expected=new Map(slices);
+    for(const row of schedule){
+      if((row.from&&date<row.from)||(row.until&&date>row.until))continue;
+      expected.set(revenueSliceKey(row),row);
+    }
+    for(const [key,row] of expected){
       if(dailySlices.get(date)?.has(key))continue;
       incompleteScenes.add(row.scene);
       absent.push(revenueSliceLabel(row));
     }
-    if(!slices.size||absent.length)missing.push({date,scenes:absent.sort()});
+    if(!expected.size||absent.length)missing.push({date,scenes:absent.sort()});
   }
   return {full:range.daily.length-missing.length,missing,expected:range.daily.length,incompleteScenes:[...incompleteScenes]};
 }
-function assessRevenueCoverage(current,prior,scene){
+function assessRevenueCoverage(current,prior,scene,adType='',ignoreSchedule=false){
+  let schedule=[],invalid=false;
+  try{schedule=ignoreSchedule?[]:revenueSchedule(revenueScheduleText()).filter(r=>(!scene||r.scene===scene)&&(!adType||r.adType1===adType));}
+  catch{invalid=true;}
   const slices=observedRevenueSlices([...prior.selected,...current.selected],scene);
-  const names=[...new Set([...slices.values()].map(row=>row.scene))].sort();
-  const a=checkRevenueDays(prior,slices),b=checkRevenueDays(current,slices);
-  return {names,prior:a,current:b,complete:!!names.length&&!a.missing.length&&!b.missing.length};
+  // Retired slices must not be required outside their effective dates.
+  const dates=[...prior.daily,...current.daily].map(d=>d.date);
+  const active=schedule.filter(r=>dates.some(date=>(!r.from||date>=r.from)&&(!r.until||date<=r.until)));
+  const names=[...new Set([...slices.values(),...active].map(row=>row.scene))].sort();
+  const sameScope=active.every(r=>dates.every(date=>(!r.from||date>=r.from)&&(!r.until||date<=r.until)));
+  for(const row of schedule)slices.delete(revenueSliceKey(row));
+  const a=checkRevenueDays(prior,slices,active),b=checkRevenueDays(current,slices,active);
+  const complete=!invalid&&sameScope&&!!names.length&&!a.missing.length&&!b.missing.length;
+  const basis=invalid?'应到清单格式异常':!sameScope?'应到范围发生变化':!active.length?'按已到明细':complete?'应到明细已齐':'应到明细未齐';
+  return {names,prior:a,current:b,complete,basis};
 }
 
 function sceneRevenueChanges(current,prior,coverage){
@@ -309,7 +340,7 @@ function renderRevenue() {
   const lastClosed=selected.reduce((v,r)=>r.date<=yesterday&&r.date>v?r.date:v,'');
   const end=revenueView.end||lastClosed||yesterday, span=revenueView.period;
   const current=businessRange(selected,end,span), prior=businessRange(selected,revenueView.baseline||revDay(end,span===1?-7:-span),span);
-  const coverage=assessRevenueCoverage(current,prior,revenueView.scene);
+  const coverage=assessRevenueCoverage(current,prior,revenueView.scene,revenueView.adType,source.mock);
   const complete=coverage.complete;
   const key=revenueView.metric, metric=businessMetrics[key], hasData=current.days>0;
   analysisInput=buildAnalysisInput(key,revenueView.scene,span,demo,current,prior);
@@ -326,7 +357,7 @@ function renderRevenue() {
   const controls=(revenueView.expanded?'<div class="rev-screen-head"><h1 class="rev-screen-title">经营监控</h1><button id="rev-expand" class="outline">退出大屏</button></div>':'')+'<button type="button" class="outline rev-filter-toggle" data-mobile-rev-filters aria-controls="rev-filter-panel" aria-expanded="'+mobileRevenueFilters+'">'+icon('sliders')+(mobileRevenueFilters?'收起筛选':'调整筛选')+'</button><div id="rev-filter-panel" class="rev-toolbar '+(mobileRevenueFilters?'mobile-open':'')+'"><div class="rev-source">'+(source.mock?'':'<b>'+revenueSourceLabel(source)+'</b>')+'<span>最近统计日 '+latest+'</span></div><div class="rev-controls">'+
     '<div class="seg">'+[1,7,14,30].map(n=>'<button data-rev-period="'+n+'" class="'+(span===n?'active':'')+'">'+(n===1?'单日':'近 '+n+' 天')+'</button>').join('')+'</div>'+
     (types.length?inputs('全部广告类型',types,'rev-type',revenueView.adType):'')+inputs('全部场景',scenes,'rev-scene',revenueView.scene)+'<label class="rev-date">截至 <input type="date" id="rev-end" aria-label="截至日期" max="'+yesterday+'" value="'+end+'"></label><label class="rev-date">基期截至 <input type="date" id="rev-base" max="'+yesterday+'" value="'+prior.end+'"></label>'+(revenueView.baseline?'<button class="outline" data-auto-base>自动基期</button>':'')+'<button id="rev-import" class="outline">'+icon('download')+'导入数据</button>'+(revenueView.expanded?'':'<button id="rev-expand" class="outline">大屏模式</button>')+'</div></div>'+
-    '<div class="monitor-scope">'+(source.mock?'<b class="monitor-mock-label">模拟经营数据</b>':'')+'<strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>统计 '+current.start+(span>1?' 至 '+current.end:'')+'　/　对照 '+prior.start+(span>1?' 至 '+prior.end:'')+'</span><button class="outline" data-monitor-board="'+end+'" '+(source.mock?'data-monitor-mock':'')+'>在数据看板查看明细</button>'+(canViewSchedules()&&!source.mock?'<a class="dataset-info-link" href="#data/datasets?id=revenue">数据集详情</a>':'')+'</div>'+
+    '<div class="monitor-scope"><span class="coverage-basis">'+esc(coverage.basis)+'</span>'+(source.mock?'<b class="monitor-mock-label">模拟经营数据</b>':'')+'<strong>'+esc(revenueView.adType||'全部广告类型')+' · '+esc(revenueView.scene||'全部场景')+'</strong><span>统计 '+current.start+(span>1?' 至 '+current.end:'')+'　/　对照 '+prior.start+(span>1?' 至 '+prior.end:'')+'</span><button class="outline" data-monitor-board="'+end+'" '+(source.mock?'data-monitor-mock':'')+'>在数据看板查看明细</button>'+(canViewSchedules()&&!source.mock?'<a class="dataset-info-link" href="#data/datasets?id=revenue">数据集详情</a>':'')+'</div>'+
     '<nav class="monitor-nav" aria-label="经营诊断视图">'+monitorViews.map(([id,label])=>'<button type="button" data-monitor-panel="'+id+'" aria-pressed="'+(revenueView.panel===id)+'">'+label+'</button>').join('')+'</nav>';
   const monitor=$('#revenue-monitor');
   let content;

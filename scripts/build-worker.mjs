@@ -2,13 +2,15 @@ import './package.mjs';
 import {releaseFiles} from './release-files.mjs';
 import {upstreamBaseline} from './baseline.mjs';
 import {readFileSync,writeFileSync,mkdirSync,copyFileSync} from 'node:fs';
+import {prepareWebAssets} from './web-assets.mjs';
 const assets={};
 for(const file of releaseFiles().filter(file=>file.startsWith('dist/'))){
   assets[file.slice(4)]=readFileSync(file,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
+const assetVersions=prepareWebAssets(assets);
 const modules=['dist/followup.js','dist/home-series.js','dist/access-policy.js','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/experiment-sources.mjs','server/assistant-ai.mjs','server/im-settings.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','server/member-access.mjs'];
-const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
+const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assetVersions='+JSON.stringify(assetVersions)+';\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
 export default {async scheduled(event,env){
   await tickExperimentSources(env.DB,env);
   while((await pruneUsage(env.DB)).more){}
@@ -28,7 +30,7 @@ export default {async scheduled(event,env){
   const name=path==='/'?'/index.html':path;
   if(!Object.hasOwn(assets,name))return new Response(null,{status:404});
   const mime=name.endsWith('.md')?'text/markdown':name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html';
-  return new Response(request.method==='HEAD'?null:assets[name],{headers:{'Content-Type':mime+'; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}});
+  return new Response(request.method==='HEAD'?null:assets[name],{headers:{'Content-Type':mime+'; charset=utf-8','Cache-Control':assetVersions[name]&&new URL(request.url).searchParams.get('v')===assetVersions[name]?'private, max-age=31536000, immutable':'no-cache','X-Content-Type-Options':'nosniff'}});
 }};
 `;
 mkdirSync('dist/server',{recursive:true});mkdirSync('dist/.openai',{recursive:true});

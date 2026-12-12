@@ -455,7 +455,7 @@ async function segmentOverviews(db,specs){
       count(*) placeCount,${raw} FROM blocks JOIN json_each(coalesce(body->'$.groups',json_object('control',body->'$.control','treatment',body->'$.treatment'))) g
     GROUP BY version,day,arm
   ), phases AS (
-    SELECT *, 'ab' phase FROM daily WHERE day>=s->>'$.first' AND placeCount=json_array_length(s,'$.places')
+    SELECT *, 'ab' phase FROM daily WHERE day BETWEEN s->>'$.first' AND coalesce(s->>'$.through',s->>'$.last') AND placeCount=json_array_length(s,'$.places')
     UNION ALL SELECT *, CASE WHEN placeCount=json_array_length(s,'$.places') THEN '' ELSE 'partial-' END
       || CASE WHEN day<s->>'$.cut' THEN 'pre' ELSE 'post' END FROM daily
     WHERE day BETWEEN s->>'$.didStart' AND s->>'$.didEnd' AND (day<=s->>'$.preEnd' OR day>s->>'$.cut')
@@ -781,7 +781,10 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
     // An ordinary report can narrow its display without changing the stored config or DID baseline.
     const since=url.searchParams.get('since');
     if(since!==null&&!expDay(since))return expReply({error:'无效的概览开始日期'},400);
+    const through=url.searchParams.get('through');
+    if(through!==null&&(!expDay(through)||since&&since>through))return expReply({error:'无效的概览截止日期'},400);
     const viewSpec=overviewSpec(company,run.version,spec,arms,did,last,selected);
+    if(through)viewSpec.through=expMin(last,through);
     if(since&&since>viewSpec.first){
       viewSpec.first=since;
       viewSpec.from=expMin(since,viewSpec.didStart);

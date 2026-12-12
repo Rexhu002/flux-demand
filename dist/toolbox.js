@@ -35,8 +35,10 @@ function renderToolbox(){
     const url=toolUrl(tool.url);
     return '<div class="toolcard"><a class="tool-open" target="_blank" rel="noopener noreferrer" href="'+esc(url.href)+'">'+mark+'<span><b>'+name+'</b><small>'+esc(url.host)+'</small></span></a><button class="tool-edit" data-tool-edit="'+id+'" aria-label="编辑'+name+'入口">编辑</button></div>';
   }).join('');
-  $('#toolbox').innerHTML='<section class="pool tool-section"><h2>常用操作</h2><div class="tool-grid">'+builtins+'</div></section><section class="pool tool-section"><h2>联调演示</h2><a class="tool-demo-link" href="/?demo=hive"><span class="tool-icon">'+icon('panel')+'</span><span><b>模拟 Hive 与 Agent</b><small>查看经营分区、SID 实验日报与诊断结果</small></span></a></section>'+
-    '<section class="pool tool-section"><header><h2>自定义工具</h2><button class="outline" data-tool-edit="">'+icon('plus')+'添加工具</button></header><div class="tool-grid">'+custom+'</div></section>'+(demoMode?'':databaseControls());
+  const actions='<section class="pool tool-section"><h2>常用操作</h2><div class="tool-grid">'+builtins+'</div></section>';
+  const rehearsal='<details class="pool tool-section"><summary>联调演示 · 仅使用模拟数据</summary><a class="tool-demo-link" href="/?demo=hive"><span class="tool-icon">'+icon('panel')+'</span><span><b>模拟 Hive 与 Agent</b><small>查看经营分区、SID 实验日报与诊断结果</small></span></a></details>';
+  $('#toolbox').innerHTML=actions+(
+    '<section class="pool tool-section"><header><h2>自定义工具</h2><button class="outline" data-tool-edit="">'+icon('plus')+'添加工具</button></header><div class="tool-grid">'+custom+'</div></section>'+(demoMode?'':databaseControls())+rehearsal);
 }
 function editTool(id){
   const item=readTools().find(t=>t.id===id),preset=suggestedTools.find(t=>t.id===id);
@@ -63,7 +65,7 @@ document.addEventListener('submit',async e=>{
   e.preventDefault();
   const fd=new FormData(f),name=String(fd.get('name')??'').trim(),url=toolUrl(String(fd.get('url')??'').trim());
   if(!name||!url){f.querySelector('.exp-error').textContent='请填写名称和有效的 HTTP 或 HTTPS 链接。';return;}
-  const id=f.dataset.toolKey||crypto.randomUUID(),items=readTools();
+  const id=f.dataset.toolKey||(crypto.randomUUID?.()||activityUuid()),items=readTools();
   const index=items.findIndex(t=>t.id===id);
   const entry={id,name,url:url.href};
   if(index<0)items.push(entry);else items[index]=entry;

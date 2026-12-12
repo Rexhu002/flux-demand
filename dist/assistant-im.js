@@ -20,7 +20,7 @@ function demoImConfig(body){
   if(!['create','update'].includes(body.action))return {simulated:true};
   const editing=body.action==='update',old=bots.find(b=>b.id===body.bot);
   if(editing&&(!old||old.version!==body.version))throw Error('配置已变化，请刷新后重试。');
-  const bot={id:editing?old.id:crypto.randomUUID(),name:body.name,provider:editing?old.provider:body.provider,enabled:body.enabled,version:(old?.version||0)+1,editable:true};
+  const bot={id:editing?old.id:(crypto.randomUUID?.()||activityUuid()),name:body.name,provider:editing?old.provider:body.provider,enabled:body.enabled,version:(old?.version||0)+1,editable:true};
   localStorage.setItem(key,JSON.stringify(editing?bots.map(b=>b.id===bot.id?bot:b):[...bots,bot]));
   return {saved:true,id:bot.id};
 }

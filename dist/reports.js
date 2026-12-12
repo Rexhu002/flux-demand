@@ -108,7 +108,7 @@ function reportBusinessLines(source,period,comparison){
   const current=businessRange(source.records,period.through,period.days);
   const prior=businessRange(source.records,comparison.end,period.days);
   const coverage=assessRevenueCoverage(current,prior,'');
-  const lines=['经营数据来源 · '+revenueSourceLabel(source)];
+  const lines=['经营数据来源 · '+revenueSourceLabel(source)+' · '+coverage.basis];
   if(!current.days&&!prior.days){
     lines.push('本期和对比期均暂无经营日报。');
     return lines;
@@ -146,7 +146,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
   const sections=[{heading:'经营表现',lines:reportBusinessLines(source,period,comparison)}];
   const title='媒体商业化'+period.title+' · '+period.start+(period.weekly?' 至 '+period.end:'');
   const note='周期对比 · 本期 '+reportDateRange(period.start,period.through)+'，对比期（'+reportComparisonLabel(period,comparison.kind)+'）'+
-    reportDateRange(comparison.start,comparison.end)+'。'+(scopeFilter==='全部'?'':'实验数据范围：'+scopeFilter+'（截至 '+period.through+'）。')+'统计时区：北京时间。实验统计仅含完整自然日，上线和 SID 切换当天仅留档；DID 另排除干预当天。'+(period.through<period.end?'｜本周进行中，数据及引用跟进截至 '+period.through:'');
+    reportDateRange(comparison.start,comparison.end)+'。'+(scopeFilter==='全部'?'':'自动纳入的实验：'+scopeFilter+'（截至 '+period.through+'）。')+'统计时区：北京时间。实验统计仅含完整自然日，上线和 SID 切换当天仅留档；DID 另排除干预当天。'+(period.through<period.end?'｜本周进行中，数据及引用跟进截至 '+period.through:'');
   const demands=reportDemandActivity(records,period);
   const priorDemands=reportDemandActivity(records,{start:comparison.start,through:comparison.end,weekly:period.weekly});
   const changeCounts=activity=>'有更新记录的需求 '+activity.count+' 条，变更记录 '+activity.changes+' 条。';
@@ -179,11 +179,14 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const conclusion=weekConclusion(note,suggested);
     lines.splice(1,0,'本周判断与下一步　'+(conclusion||'待负责人补充'));
     lines.splice(2,0,...refs.map(ref=>'引用记录　'+referenceText(ref)));
-    lines.push(...logs,...(refs.length&&findings.length?['工作区实验观测',...findings]:findings));
-    const citation=refs.length?referenceHeadline(refs.reduce((a,b)=>a.at>b.at?a:b)):'';
-    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,details,summary:conclusion||citation||details[0]?.summary||logs.at(-1)||''};
+    // A deliberate quote owns the briefing. Keep other calculations available for inspection only.
+    lines.push(...logs,...(refs.length?[]:findings));
+    const supplemental=refs.length&&(findings.length||details.length)?{findings,details}:null;
+    const latest=refs.length?refs.reduce((a,b)=>a.at>b.at?a:b):null;
+    const citation=latest?[latest.source==='external'?'外部取数':'工作区',referenceHeadline(latest)].join(' · '):'';
+    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,supplemental,details:refs.length?[]:details,summary:conclusion||citation||details[0]?.summary||logs.at(-1)||''};
     if(note?.hidden)skipped.push(item);
-    else{weeklyItems.push(item);matrices.push(...details);}
+    else{weeklyItems.push(item);matrices.push(...item.details);}
   }
   weeklyItems.sort((a,b)=>Number(!!b.note?.pinned)-Number(!!a.note?.pinned));
   return {title,note,weeklyItems,skipped,sections:[...sections,activityComparison],matrices};
@@ -459,7 +462,8 @@ function chapterBody(chapter){
     if(!visible.length)return skipped+add+selector+(chapter.weeklyItems?(skipped?'':'<p>本周暂无需求进展或实验观测。</p>'):dailyTable([]));
     const card=(item,index)=>{
       const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">'+(chapter.weeklyItems?'复制本条草稿':'复制本条图文')+'</button>';
-      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+(item.refs||[]).map(ref=>referenceCheckLink(item,ref)).join(' ')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
+      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+(item.refs||[]).map(ref=>referenceCheckLink(item,ref)).join(' ')+(item.supplemental?'<details class="report-alternative"><summary>查看其他口径 · 工作区分组观测</summary><p>仅供核对，按各组可用日统计。复制、下载和归档保留手动引用。</p>'+
+        item.supplemental.findings.map(line=>'<p>'+esc(line)+'</p>').join('')+item.supplemental.details.map(m=>m.html).join('')+'</details>':'')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
       const costs=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
         .filter(group=>group.days.length&&group.costChange!=null)
         .map(group=>group.group.name+' '+groupNumber(group.costChange,'%',true));
@@ -550,9 +554,9 @@ function renderWorkReports(){
   const nav=chapters.map((c,i)=>(c.matrix&&!chapters[i-1]?.matrix?'<h4>实验分组明细</h4>':'')+entry(c,i)).join('');
   $('#work-reports').innerHTML=reportLibraryNav()+'<section class="pool report-settings"><div class="report-period-bar"><div class="seg">'+
     [['day','日报'],['week','周报']].map(([k,label])=>'<button data-report-mode="'+k+'" aria-pressed="'+(workReportView.mode===k)+'" class="'+(workReportView.mode===k?'active':'')+'">'+label+'</button>').join('')+
-    '</div><span>'+esc(reportDateRange(p.start,p.through)+' · 对比 '+reportDateRange(p.comparison.start,p.comparison.end)+' · 实验数据：'+workReportView.scope)+'</span><button type="button" class="outline" data-report-settings aria-expanded="'+reportSettingsOpen+'" aria-controls="report-period-controls">调整</button></div><div class="report-controls" id="report-period-controls" '+(reportSettingsOpen?'':'hidden')+'><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
+    '</div><span>'+esc(reportDateRange(p.start,p.through)+' · 对比 '+reportDateRange(p.comparison.start,p.comparison.end)+' · 自动纳入实验：'+workReportView.scope+(p.weekly?' · 手动引用 '+(draft.weeklyItems||[]).reduce((n,r)=>n+r.refs.length,0)+' 条':''))+'</span><button type="button" class="outline" data-report-settings aria-expanded="'+reportSettingsOpen+'" aria-controls="report-period-controls">调整</button></div><div class="report-controls" id="report-period-controls" '+(reportSettingsOpen?'':'hidden')+'><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
     (p.weekly?'<label class="rev-date">汇报截止日 <input type="date" id="week-cutoff" min="'+p.start+'" max="'+[p.end,reportToday()].sort()[0]+'" value="'+p.through+'"></label>':'')+
-    '<button type="button" class="outline" data-report-yesterday>'+(p.weekly?'截至昨日':'最近完整日')+'</button>'+(p.weekly?'<button type="button" class="outline" data-report-full-week>上一个完整周</button>':'')+''+comparisonControls(p)+'<span class="report-scope-label">实验数据范围</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
+    '<button type="button" class="outline" data-report-yesterday>'+(p.weekly?'截至昨日':'最近完整日')+'</button>'+(p.weekly?'<button type="button" class="outline" data-report-full-week>上一个完整周</button>':'')+''+comparisonControls(p)+'<span class="report-scope-label">自动纳入的实验</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
     '<button class="outline" id="report-generate">刷新预览</button></div></section>'+
     '<div class="report-reader"><aside class="reader-nav"><h3>报告目录</h3><nav aria-label="报告目录">'+nav+'</nav></aside><section class="pool report-output">'+
     '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2>'+(p.weekly&&p.through<p.end?'<p class="report-cutoff">本次汇报截至 '+esc(p.through)+'</p>':'')+'<details class="reader-note"><summary>统计口径</summary><p>'+esc(draft.note)+'</p></details></div><div class="exp-actions"><button type="button" class="outline" id="report-current-version" hidden>查看此版本</button><button type="button" class="outline" id="report-archive" hidden>重新保存历史</button><button type="button" class="outline" id="report-mark-preview" disabled>标记为本次汇报版</button><button class="primary" id="report-copy">复制图文</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
@@ -697,6 +701,7 @@ async function createReportSnapshot(period,mode,scope,markdown,demandIds=[]){
   const {kind,start:priorStart,end:priorEnd}=period.comparison||reportComparison(period);
   const comparison={kind,start:priorStart,end:priorEnd};
   const content=JSON.stringify([mode,start,end,through,scope,kind,priorStart,priorEnd,markdown]);
+  if(!crypto.subtle)throw Error('保存报告历史需要安全连接，请使用 HTTPS 或本机端口转发。');
   const hash=await crypto.subtle.digest('SHA-256',await new Blob([content]).arrayBuffer());
   const id='r-'+Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
   return {id,mode,start,end,through,scope,comparison,markdown,demandIds,savedAt:new Date().toISOString()};

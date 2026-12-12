@@ -888,6 +888,11 @@ test('overview spans more than one report page and uses the confirmed baseline w
   const o=(await h.json(detail+'&view=overview&before=2025-02-20')).overview;
   const short=(await h.json(detail+'&view=overview&since=2025-05-14')).overview;
   assert.equal(short.pairs[0].n,7);assert.equal(short.pairs[0].first,'2025-05-14');
+  const frozen=(await h.json(detail+'&view=overview&since=2025-05-14&through=2025-05-16')).overview;
+  assert.deepEqual([frozen.pairs[0].n,frozen.pairs[0].last,frozen.pairs[0].a.spend],[3,'2025-05-16',120]);
+  assert.deepEqual(frozen.didPairs,o.didPairs);
+  assert.equal((await h.api(detail+'&view=overview&through=invalid')).status,400);
+  assert.equal((await h.api(detail+'&view=overview&since=2025-05-14&through=2025-05-13')).status,400);
   assert.equal(short.pairs[0].a.spend,280);assert.deepEqual(short.didPairs,o.didPairs);
   assert.equal((await h.api(detail+'&view=overview&since=invalid')).status,400);
   assert.deepEqual((await h.json(detail+'&view=overview&since=2000-01-01')).overview,o);

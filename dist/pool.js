@@ -355,7 +355,7 @@ function renderDemandGlance(){
   const comparison=glanceView==='table'&&demands.length?glanceComparison(demands,counts):'';
   const modes='<div class="compare-modes" aria-label="展示方式" role="group">'+[['cards','卡片'],['table','对照表']].map(([key,label])=>'<button type="button" data-glance-view="'+key+'" aria-pressed="'+(glanceView===key)+'">'+label+'</button>').join('')+'</div>';
   const changes=typeof glanceChanges==='function'?glanceChanges(active,demands,panel.querySelector?.('.home-changes')?.open):'';
-  const heading=changes+'<header class="glance-head"><h2>实验中需求表现</h2>'+modes+experimentScopeButtons('data-glance-scope',glanceScope)+'<span data-glance-coverage>'+counts.ready+' 项需求有数据 · '+(counts.total-counts.ready)+' 项待出数</span></header>';
+  const heading=changes+'<header class="glance-head"><h2>'+(glanceScope==='全部'?'全部实验表现':glanceScope+'需求表现')+'</h2>'+modes+experimentScopeButtons('data-glance-scope',glanceScope)+'<span data-glance-coverage>'+counts.ready+' 项需求有数据 · '+(counts.total-counts.ready)+' 项待出数</span></header>';
   if(glanceView!=='table'||!demands.length)renderDeskInspector(null);
   if(demands.length){
     panel.innerHTML=heading+(glanceView==='table'?comparison:'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>');

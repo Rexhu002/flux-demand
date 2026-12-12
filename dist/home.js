@@ -47,9 +47,9 @@ function homeRevenue(records,date){
       const base=prior.total.revenue,delta=revenue-base;
       const ratio=base?groupNumber(delta/base*100,'%',true):'上周同日收入为 0，无法计算变化率';
       change='<span class="home-muted">'+label+'</span><b class="home-delta '+(delta<0?'fall':delta>0?'rise':'')+'">'+groupNumber(delta,' 元',true)+'</b><span>'+ratio+'</span>';
-    }else change='<span class="home-muted">'+label+' 两日场景覆盖不一致，请核对广告类型和业务线明细</span>';
+    }else change='<span class="home-muted">'+label+' '+esc(coverage.basis)+' · 两日场景覆盖不一致，请核对广告类型和业务线明细</span>';
   }
-  return '<div class="desk-rev-cell"><small>'+date.slice(5)+' · 昨日'+(coverage.current.full?'':' · 已到明细')+'</small><strong class="home-amount">¥'+groupNumber(revenue)+'</strong></div>'+
+  return '<div class="desk-rev-cell"><small>'+date.slice(5)+' · 昨日 · '+esc(coverage.basis)+'</small><strong class="home-amount">¥'+groupNumber(revenue)+'</strong></div>'+
     '<div class="desk-rev-cell"><small>'+prior.end.slice(5)+' · 上周同日'+(prior.days&&!coverage.prior.full?' · 已到明细':'')+'</small><strong>'+(prior.days?'¥'+groupNumber(prior.total.revenue):'—')+'</strong></div><div class="home-change-line">'+change+'</div>';
 }
 function demoCalendarEvents(today,now=Date.now()){
@@ -135,7 +135,7 @@ function homeInboxCard(entries,today,owner){
   return '<section class="desk-note home-inbox"><header><h2>'+(focused.length?'今天跟进':'今日待处理')+' <small>'+visible.length+' 项</small></h2>'+
     '<div class="home-follow-actions"><button type="button" data-home-assistant data-nav="工作助理">打开工作助理</button>'+
     '<button type="button" class="home-standup" data-standup-open>日会草稿</button></div></header>'+
-    '<p class="home-inbox-owner">'+(owner?'关注 '+esc(owner):'全部负责人')+'</p>'+body+(more>0?overflow(visible.slice(2),'其余'):'')+
+    (typeof monitorFailureNotice==='function'?monitorFailureNotice():'')+'<p class="home-inbox-owner">'+(owner?'关注 '+esc(owner):'全部负责人')+'</p>'+body+(more>0?overflow(visible.slice(2),'其余'):'')+
     (focused.length&&others.length?overflow(others,'其他待处理'):'')+'</section>';
 }
 function homeOpenReminder(key){
@@ -248,8 +248,10 @@ function glanceDiff(previous,stamp,measures){
   if(previous.segment!==stamp.segment)notes.push('切换至第 '+stamp.segment+' 段');
   else if(previous.arms!==stamp.arms)notes.push('SID 分组调整');
   else if(measures&&previous.values){
+    const comparable=measures.some(item=>Object.hasOwn(previous.values,item.key));
     for(const item of measures){
       const old=previous.values[item.key];
+      if(comparable&&old===undefined)notes.push(item.group+' · 首次出数 · '+item.label+' '+item.value);
       if(old!==undefined&&old!==item.value)notes.push(item.group+' · '+item.label+' '+old+' → '+item.value);
     }
     if(measures.length&&!Object.keys(previous.values).length)notes.push('主指标已出数');

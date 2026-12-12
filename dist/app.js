@@ -61,6 +61,33 @@ function dayAt(n){let d=new Date();d.setDate(d.getDate()+n);return d}
 function seed(){return seeds.map(([title,c,p,s,o,desc],i)=>{let d=dayAt(-Math.floor(i/3));d.setHours(10,50-i,0,0);let created=new Date(d.getTime()-(s?3:0)*day).toISOString();let updated=d.toISOString();return {...exampleSchedule(i,s),id:1024-i,title,cat:cats[c],priority:prs[p],state:initialStates[s],owner:names[o],desc:desc||'',metric:'',created,updated,archived:false,logs:[{at:created,text:'创建需求'},{at:updated,text:'示例需求初始化 · '+initialStates[s]}]}})}
 let rows=[];
 
+// Only the analytics, data management and backup screens need the board editor.
+let boardLoad;
+function deferBoardPage(host){
+  if(typeof renderDataBoard==='function')return false;
+  const url=document.documentElement?.dataset?.boardModule;
+  if(!url)return false;
+  const page=view.nav;
+  host.innerHTML='<p role="status" class="pool board-loading">正在加载数据模块…</p>';
+  if(!boardLoad){
+    const script=document.createElement('script');
+    script.src=url;
+    boardLoad=new Promise((resolve,reject)=>{
+      script.onload=()=>typeof renderDataBoard==='function'?resolve():reject();
+      script.onerror=()=>{script.remove();reject();};
+    });
+    document.head.append(script);
+  }
+  boardLoad.then(()=>{
+    if(view.nav===page&&host.querySelector('.board-loading')){host.replaceChildren();render();}
+  },()=>{
+    boardLoad=null;
+    if(view.nav!==page)return;
+    host.innerHTML='<p role="alert" class="pool">数据模块加载失败。<button class="outline" type="button">重新加载</button></p>';
+    host.querySelector('button').onclick=()=>render();
+  });
+  return true;
+}
 const workspaceRoutes={'#home':'首页','#revenue':'经营监控','#dataset':'数据看板','#assistant':'工作助理','#demands':'需求空间','#experiments':'实验数据','#reports':'工作报告','#data':'数据管理','#tools':'常用工具箱','#company':'设置'};
 function workspacePageForHash(hash){
   if(dataAdminRoute(hash))return '数据管理';
@@ -140,7 +167,7 @@ const experimentsOpen=view.nav==='实验数据';
 const revenueOpen=view.nav==='经营监控';
 const boardOpen=view.nav==='数据看板';
 $('#dataset-space').hidden=!boardOpen;
-if(!boardOpen){if(!openedBoardView)boardFromMockMonitor=false;destroyBoardChart();}
+if(!boardOpen&&typeof destroyBoardChart==='function'){if(!openedBoardView)boardFromMockMonitor=false;destroyBoardChart();}
 const reportsOpen=view.nav==='工作报告';
 const assistantOpen=view.nav==='工作助理';
 $('#assistant-space').hidden=!assistantOpen;
@@ -175,6 +202,10 @@ if(feedbackOpen){
 }
 if(assistantOpen){$('#subtitle').textContent='需求进度、实验异常和自设提醒在这里跟进。提醒仅在工作台内显示，时间按北京时间。';renderAssistant();return;}
 if(homeOpen){renderHome();return;}
+if(dataAdminOpen||boardOpen||toolboxOpen||revenueOpen){
+  const target=dataAdminOpen?adminSpace:boardOpen?$('#dataset-space'):toolboxOpen?$('#toolbox'):$('#revenue-monitor');
+  if(deferBoardPage(target))return;
+}
 if(dataAdminOpen){
   $('#subtitle').textContent='';
   showDataAdmin(adminSpace);
@@ -343,7 +374,15 @@ function toast(msg,action){
     button.onclick=async()=>{button.disabled=true;try{await action.run();}finally{button.disabled=false;}};
     notice.append(button);
   }
-  toastTimer=setTimeout(()=>notice.classList.remove('show'),action?10000:2500);
+  const hide=()=>{notice.classList.remove('show');notice.querySelector?.('button')?.remove();};
+  const pause=()=>clearTimeout(toastTimer),resume=()=>{
+    pause();toastTimer=setTimeout(hide,action?10000:2500);
+  };
+  notice.onfocusin=notice.onpointerenter=action?pause:null;
+  notice.onfocusout=notice.onpointerleave=action?()=>{
+    if(!notice.contains(document.activeElement)&&!notice.matches(':hover'))resume();
+  }:null;
+  resume();
 }
 function openDialog(html){
   const fromDemand=dialog.open&&dialog.querySelector('.request-detail')&&/<form id="(?:reqform|experiment-settings|sid-form|feedback-form)"/.test(html);

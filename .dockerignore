@@ -96,6 +96,7 @@
 !drizzle/meta/_journal.json
 !scripts/baseline.mjs
 !scripts/build-worker.mjs
+!scripts/web-assets.mjs
 !scripts/check-upstream.mjs
 !scripts/package.mjs
 !scripts/release-files.mjs
@@ -205,3 +206,4 @@
 !drizzle/0025_experiment_lifecycle.sql
 !drizzle/0026_experiment_seed_dedup.sql
 !dist/assistant-evidence.js
+!tests/cross-module.test.mjs
