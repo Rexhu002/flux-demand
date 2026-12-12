@@ -78,7 +78,7 @@ function yesterdayEvidence(records,date,profile){
 }
 
 async function showExperimentFollowup(){
-  const context=followupContext(),{workspace:p,date,evidence:items}=context;
+  const context=followupContext(false),{workspace:p,date,evidence:items}=context;
   const flagged=items.filter(i=>!['已核对','仅留档'].includes(i.state));
   const ordered=[...flagged,...items.filter(i=>!flagged.includes(i))];
   const body=ordered.map(i=>{
@@ -91,7 +91,11 @@ async function showExperimentFollowup(){
   const target=dialog.querySelector('#followup-analysis');
   target.textContent='正在分析昨日实验…';
   try{
-    const result=await callCompanyAgent(context);
+    const {company,timezone,primary_metric,metricLabel,threshold,followup_change_pct}=p;
+    const workspace={company,timezone,primary_metric,metricLabel,threshold,followup_change_pct,
+      markdown:savedSettings(p).instructions,agent_path:p.agent_path};
+    const result=await callCompanyAgent({question:context.question,date,companyId:context.companyId,
+      configVersion:context.configVersion,workspace,evidence:items});
     if(typeof result?.summary!=='string')throw Error('结果格式无效');
     if(target.isConnected)target.textContent=result.summary;
   }catch(error){if(target.isConnected)target.textContent='Agent 调用失败（'+error.message+'）。下方保留本次逐组核对结果。';}

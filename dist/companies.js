@@ -97,7 +97,14 @@ function renderCompanyPage(force=false){
     (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制前可预览公司说明、实验数据和 SID，并选择统计日期范围。</p>'+(canUseWorkAssistant()?'<div class="settings-assistant"><div><strong>工作助理模型</strong><p class="settings-help">管理员连接公司 One API 后，可在工作助理选择模型，生成待办摘要。</p></div><button type="button" class="outline" data-nav="工作助理">打开工作助理</button></div>':'');
   host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-updates="'+canCheckUpdates+'" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p data-settings-scope>'+settingsScope(settingsSection)+'</p></div></header>'+
     '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields+(typeof canViewSchedules==='function'&&canViewSchedules()?'<nav class="setup-shortcuts" aria-label="数据接入"><strong>数据管理</strong><a href="#data/sources">数据源与字段</a><a href="#data/datasets">管理数据集</a><a href="#data/schedules">取数调度</a></nav>':''))+panel('appearance','<h3>界面皮肤</h3><p>选择后立即切换。实验涨跌始终用红色和绿色表示。</p><flow-skin-picker></flow-skin-picker>')+panel('agent',agentFields+(canUseWorkAssistant()?'<section data-im-settings></section>':''))+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
-    '<footer class="settings-actions" '+(['appearance','access','usage','updates'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
+    '<footer class="settings-actions" '+(['appearance','access','usage','updates'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p><small id="agent-test-scope"></small></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run aria-describedby="agent-test-scope">测试实验分析</button></div></footer></form>';
+  const endpoint=host.querySelector('#setting-agent_path'),scopeHint=host.querySelector('#agent-test-scope');
+  function describeTest(){
+    const path=endpoint.value.trim();
+    const destination=path||(experimentFollowupAgent?(demoMode?'模拟 Agent':'已注册的公司 Agent'):'');
+    scopeHint.textContent=destination?'试跑将向 '+destination+' 发送业务说明及昨日可共享的需求、分组 SID 和指标，用于实验跟进。':'试跑仅用站内规则核对昨日实验。';
+  }
+  if(endpoint&&scopeHint){describeTest();endpoint.addEventListener('input',describeTest);}
   if(canCheckUpdates)loadDeployment(host.querySelector('#settings-updates'));
   if(settingsSection==='agent')loadAssistantIm(host.querySelector('[data-im-settings]'));
   if(settingsSection==='access')loadTeamPage();
@@ -167,11 +174,11 @@ async function callCompanyAgent(context){
   const path=context.workspace.agent_path;
   if(!path)return experimentFollowupAgent(structuredClone(context));
   validateAgentPath(path);
-  const response=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(context),signal:AbortSignal.timeout(30000)});
+  const response=await fetch(path,{method:'POST',redirect:'error',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(context),signal:AbortSignal.timeout(30000)});
   if(!response.ok)throw Error('接口返回 HTTP '+response.status);
   return response.json();
 }
-function followupContext(includeComplete=true){
+function followupContext(includeComplete=false){
   const date=revDay(reportToday(),-1);
   const sharedRows=rows.filter(r=>r.visibility!=='private');
   return {question:'昨天哪些实验需求需要我跟进？',date,companyId,configVersion:companies.find(c=>c.id===companyId)?.version||0,workspace:companyProfile,evidence:yesterdayEvidence(sharedRows,date,companyProfile),

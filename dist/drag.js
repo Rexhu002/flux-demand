@@ -259,6 +259,22 @@ function redrawCurrentSchedule() {
   if(pane&&left!=null)pane.scrollLeft=left;
 }
 
+function scheduleUndo(row,kind,patch,updated,log){
+  const company=companyId,afterKey=ganttPeriodKey({...row,...patch},kind);
+  const original=Object.fromEntries(Object.keys(patch).map(k=>[k,row[k]]));
+  return {label:'撤销',run:async()=>{
+    const current=rows.find(r=>r.id===row.id);
+    if(company!==companyId||!ganttEditAllowed(current)||current.updated!==updated||ganttPeriodKey(current,kind)!==afterKey){
+      toast('需求已更新，请核对最新排期。');return;
+    }
+    const at=new Date().toISOString();
+    const restored={...current,...original,updated:at,logs:[...(current.logs||[]),{at,text:'撤销排期调整 · '+log}]};
+    if(!await save(rows.map(r=>r.id===row.id?restored:r))||company!==companyId)return;
+    redrawCurrentSchedule();
+    toast('已恢复原排期');
+  }};
+}
+
 async function finishDrag(commit) {
   const g = gesture;
   gesture = null;
@@ -334,20 +350,7 @@ async function finishDrag(commit) {
   if (await save(next) && company===companyId) {
     if (g.board) refreshDemandState(row.id);
     else redrawCurrentSchedule();
-    const kind=!g.board&&(g.track||g.create||'dev'),afterKey=kind&&ganttPeriodKey(next.find(r=>r.id===row.id),kind);
-    const undo=!g.board&&{label:'撤销',run:async()=>{
-      const current=rows.find(r=>r.id===row.id);
-      if(company!==companyId||!ganttEditAllowed(current)||current.updated!==now||ganttPeriodKey(current,kind)!==afterKey){
-        toast('需求已更新，请核对最新排期。');return;
-      }
-      const at=new Date().toISOString();
-      const restored={...current,...Object.fromEntries(Object.keys(patch).map(k=>[k,row[k]])),updated:at,
-        logs:[...(current.logs||[]),{at,text:'撤销排期调整 · '+log}]};
-      if(!await save(rows.map(r=>r.id===row.id?restored:r))||company!==companyId)return;
-      redrawCurrentSchedule();
-      toast('已恢复原排期');
-    }};
-    toast(message,undo);
+    toast(message,!g.board&&scheduleUndo(row,g.track||g.create||'dev',patch,now,log));
   }
 }
 
@@ -437,7 +440,7 @@ document.addEventListener('click',event=>{
   const kind=legend||'rank';
   const candidates=legend?filtered().filter(r=>!r.archived&&!hasGanttStage(r,kind)):[row];
   if(!candidates.length){toast('当前筛选下没有可添加该节点的需求');return;}
-  ganttEntry={row,kind,candidates};
+  ganttEntry={row,kind,candidates,company:companyId};
   const picker=legend?'<label class="field">需求<select name="target" required><option value="">选择需求</option>'+
     candidates.map(r=>'<option value="'+r.id+'">AD-'+r.id+' · '+esc(r.title)+'</option>').join('')+'</select></label>':'';
   const inputs=kind==='rank'?rankField(row):picker+timelineFields[kind].map((key,i)=>{
@@ -455,12 +458,12 @@ document.addEventListener('submit',async event=>{
   const form=event.target;
   if(form.id!=='gantt-entry')return;
   event.preventDefault();
-  const {kind,candidates}=ganttEntry;
+  const {kind,candidates,company}=ganttEntry;
   const row=ganttEntry.row||candidates.find(r=>r.id===Number(form.elements.target.value));
   if(!row)return;
   const current=rows.find(r=>r.id===row.id);
   const error=form.querySelector('[role=alert]');
-  if(JSON.stringify(current)!==JSON.stringify(row)){error.textContent='需求已更新，请重新打开。';return;}
+  if(company!==companyId||!ganttEditAllowed(current)||JSON.stringify(current)!==JSON.stringify(row)){error.textContent='需求已更新，请重新打开。';return;}
   const fd=new FormData(form);
   if(kind==='rank'){
     const position=Number(fd.get('rank'));
@@ -472,8 +475,18 @@ document.addEventListener('submit',async event=>{
   const issue=ganttPatchIssue(row,patch,kind);
   if(issue){error.textContent=issue;return;}
   const now=new Date().toISOString();
-  const updated={...row,...(kind==='exp'?ganttExperimentPatch(row,patch):patch),updated:now,logs:[...row.logs,{at:now,text:'添加'+nodeLabels[kind]+'：'+timelineFields[kind].map(k=>patch[k]).join(' 至 ')}]};
-  if(await save(rows.map(r=>r.id===row.id?updated:r))){dialog.close();render();toast('日期已保存');}
+  const changes=kind==='exp'?ganttExperimentPatch(row,patch):patch;
+  const log='添加'+nodeLabels[kind]+'：'+timelineFields[kind].map(k=>patch[k]).join(' 至 ');
+  const updated={...row,...changes,updated:now,logs:[...(row.logs||[]),{at:now,text:log}]};
+  const submit=form.querySelector('[type=submit]');
+  if(submit.disabled)return;
+  submit.disabled=true;
+  try{
+    if(!await save(rows.map(r=>r.id===row.id?updated:r))||company!==companyId)return;
+    if(form.isConnected)dialog.close();
+    redrawCurrentSchedule();
+    toast('日期已保存',scheduleUndo(row,kind,changes,now,log));
+  }finally{submit.disabled=false;}
 });
 
 function experimentWindowPrompt(title,html,buttons){

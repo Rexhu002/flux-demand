@@ -287,14 +287,17 @@ function weekEditor(item){
   const key=weekScratchKey(item.id,item.week),note=readWeekNote(rows.find(r=>r.id===item.id)||{},item.week);
   const draft=readWeekScratch(key);
   const fields=draft?.fields||note||{},base=draft?.base??JSON.stringify(note);
+  const conflict=draft&&base!==JSON.stringify(note)&&!sameWeekFields(fields,note);
+  const latest=note?[note.judgment,note.nextStep&&'下一步：'+note.nextStep,note.pinned&&'置顶',note.hidden&&'本周略过'].filter(Boolean).join(' · '):'';
   return '<details class="week-editor" '+(draft?'open':'')+'><summary>编辑本周判断与下一步</summary>'+
     '<form data-week-note="'+item.id+'" data-week="'+esc(item.week)+'" data-base="'+esc(base)+'">'+
+    (conflict?'<div data-week-conflict><p role="alert">已保存的周报有变化，请核对后调整下方草稿。最新记录为「'+esc(latest||'空')+'」。</p><button type="button" class="outline" data-week-rebase="'+esc(JSON.stringify(note))+'">已核对，继续编辑草稿</button></div>':'')+
     '<label>本周判断<textarea name="judgment" maxlength="2000" rows="2" placeholder="'+esc(item.suggested||'填写本周结论')+'">'+esc(fields.judgment||'')+'</textarea></label>'+
     '<label>下一步<textarea name="nextStep" maxlength="2000" rows="2" placeholder="写下动作、负责人或复核日期">'+esc(fields.nextStep||'')+'</textarea></label>'+
     '<div class="week-controls"><label><input type="checkbox" name="pinned" '+(fields.pinned?'checked':'')+'>置顶</label>'+
     '<label><input type="checkbox" name="hiddenItem" '+(fields.hidden?'checked':'')+'>本周略过</label>'+
     '<button type="submit" class="primary">保存周报修改</button><button type="button" data-week-reset class="outline" '+(draft?'':'hidden')+'>撤销未保存修改</button>'+
-    '<span role="status">'+(draft?'有未保存的修改':'')+'</span></div></form></details>';
+    '<button type="button" data-week-review class="outline" hidden>保留草稿并核对最新记录</button><span role="status">'+(draft?'有未保存的修改':'')+'</span></div></form></details>';
 }
 function weekFormValue(form){
   const e=form.elements;
@@ -313,6 +316,18 @@ document.addEventListener('input',event=>{
   status.textContent=retained?'草稿保留在本标签页，保存后写入周报':'草稿仅保留在当前页面，刷新前请保存';
 });
 document.addEventListener('click',event=>{
+  const rebase=event.target.closest('[data-week-rebase]');
+  if(rebase){
+    const form=rebase.form;
+    if(exportingWeek||form.dataset.saving)return;
+    const key=weekScratchKey(form.dataset.weekNote,form.dataset.week);
+    form.dataset.base=rebase.dataset.weekRebase;
+    writeWeekScratch(key,{base:form.dataset.base,fields:weekFormValue(form)});
+    rebase.closest('[data-week-conflict]').remove();
+    form.querySelector('[role=status]').textContent='已保留草稿，保存后才会更新周报';
+    form.elements.judgment.focus();
+    return;
+  }
   const reset=event.target.closest('[data-week-reset]');
   if(!reset)return;
   const form=reset.form;
@@ -320,10 +335,19 @@ document.addEventListener('click',event=>{
   clearWeekScratch(weekScratchKey(form.dataset.weekNote,form.dataset.week));
   renderWorkReports();
 });
+function sameWeekFields(fields,note){
+  return note&&['judgment','nextStep','pinned','hidden'].every(k=>fields[k]===note[k]);
+}
 async function persistWeekNote(id,week,base,note){
   const demands=databaseRecords('demands'),row=demands.find(r=>r.id===id);
   if(!row||row.visibility==='private')throw Error('该需求已不可用');
   const existing=readWeekNote(row,week);
+  // A reload after a lost reply can restore both the submitted draft and the
+  // server's saved copy. Acknowledge it without appending a duplicate revision.
+  if(sameWeekFields(note,existing)){
+    const scratch=readWeekScratch(weekScratchKey(id,week));
+    if(scratch?.base===base&&sameWeekFields(note,scratch.fields))return existing;
+  }
   const previous=[...(existing?.previous||[])];
   if(existing){
     const {previous:ignored,...snapshot}=existing;
@@ -340,10 +364,10 @@ async function persistWeekNote(id,week,base,note){
     return note;
   }
   check();
-  const updated={...row,weeklyNotes:{...row.weeklyNotes,[week]:note}};
+  const updated=resumeReportEdit({...row,weeklyNotes:{...row.weeklyNotes,[week]:note}},week);
   await writeCollections({demands:demands.map(r=>r.id===id?updated:r)});
   updateRowsFromDatabase();
-  return note;
+  return updated.weeklyNotes[week];
 }
 document.addEventListener('submit',async event=>{
   const form=event.target;
@@ -367,7 +391,11 @@ document.addEventListener('submit',async event=>{
       const card=editor?.closest?.('.reader-item');if(card)card.open=true;
     }
     toast(readWeekScratch(key)?'已保存提交的版本，后续修改仍在草稿中':fields.hidden?'已移至「本周略过」，可在列表底部恢复':'周报修改已保存');
-  }catch(error){status.textContent=error.message;if(form.isConnected===false)toast(error.message);}
+  }catch(error){
+    status.textContent=error.message;
+    form.querySelector('[data-week-review]').hidden=false;
+    if(form.isConnected===false)toast(error.message);
+  }
   finally{delete form.dataset.saving;for(const control of form.elements)control.disabled=false;}
 });
 function weekConclusion(note,suggested){
@@ -518,8 +546,9 @@ function saveGeneratedReport(p,draft,retry=false){
   draft.saveState='pending';
   draft.markdown=workMarkdown(draft);
   showReportSaveState(p,draft);
-  draft.savePromise=createReportSnapshot(p,p.weekly?'week':'day',p.scope,draft.markdown,[...new Set([...(draft.demandRows||draft.weeklyItems||[]).map(r=>r.id),...(draft.matrices||[]).map(m=>JSON.parse(m.readerKey)[0])])]).then(async record=>{
-    if(p.weekly)record.weekDecisions=(draft.weeklyItems||[]).map(item=>({id:item.id,judgment:item.note?.judgment||item.suggested||'',nextStep:item.note?.nextStep||''})).filter(note=>note.judgment||note.nextStep);
+  const decisions=p.weekly?(draft.weeklyItems||[]).map(item=>({id:item.id,judgment:item.note?.judgment||item.suggested||'',nextStep:item.note?.nextStep||''})).filter(note=>note.judgment||note.nextStep):undefined;
+  const demandIds=[...new Set([...(draft.demandRows||draft.weeklyItems||[]).map(r=>r.id),...(draft.matrices||[]).map(m=>JSON.parse(m.readerKey)[0])])];
+  draft.savePromise=createReportSnapshot(p,p.weekly?'week':'day',p.scope,draft.markdown,demandIds,decisions).then(async record=>{
     await persistReportSnapshot(record);draft.snapshotId=record.id;
     draft.saveState='saved';
     if(view.nav==='工作报告'&&viewingReportHistory&&!historyReader.id)renderReportHistory();
@@ -660,7 +689,7 @@ document.addEventListener('click',async e=>{
     finally{showReportSaveState(period,draft);}
     return;
   }
-  const b=e.target.closest('[data-report-scope],[data-report-mode],#report-generate,#report-archive,#report-copy,#report-download');
+  const b=e.target.closest('[data-report-scope],[data-report-mode],[data-week-review],#report-generate,#report-archive,#report-copy,#report-download');
   if(!b)return;
   if(b.dataset.reportScope){
     workReportView.scope=b.dataset.reportScope;
@@ -668,12 +697,21 @@ document.addEventListener('click',async e=>{
   }
   if(b.dataset.reportMode){if(workReportView.mode!==b.dataset.reportMode)workReportView.weekThroughYesterday=false;workReportView.mode=b.dataset.reportMode;renderWorkReports();document.querySelector('[data-report-mode][aria-pressed=true]')?.focus({preventScroll:true});return;}
   const period=currentWorkPeriod();
-  if(b.id==='report-generate'){
+  if(b.id==='report-generate'||b.hasAttribute('data-week-review')){
+    const reviewId=b.form?.dataset.weekNote;
     b.disabled=true;
     try{
       if(!await refreshReportingWorkspace())return;
       workReportView.drafts.clear();
-      if(view.nav==='工作报告'&&!viewingReportHistory)renderWorkReports();
+      if(view.nav==='工作报告'&&!viewingReportHistory){
+        renderWorkReports();
+        if(reviewId&&currentWorkPeriod().key===period.key){
+          const editor=document.querySelector('form[data-week-note="'+reviewId+'"]');
+          const card=editor?.closest('.reader-item,.reader-other');
+          if(card)card.open=true;
+          editor?.elements.judgment.focus();
+        }
+      }
     }catch(error){toast('刷新失败：'+error.message);}
     finally{b.disabled=false;}
     return;
@@ -706,15 +744,25 @@ function reportLibraryNav(){
   return '<div class="library-nav" role="group" aria-label="工作报告视图">'+
     [['live','报告预览'],['history','报告历史']].map(([key,label])=>'<button type="button" data-report-library="'+key+'" aria-pressed="'+(viewingReportHistory===(key==='history'))+'">'+label+'</button>').join('')+'</div>';
 }
-async function createReportSnapshot(period,mode,scope,markdown,demandIds=[]){
+async function createReportSnapshot(period,mode,scope,markdown,demandIds=[],weekDecisions){
   const {start,end,through}=period;
   const {kind,start:priorStart,end:priorEnd}=period.comparison||reportComparison(period);
   const comparison={kind,start:priorStart,end:priorEnd};
-  const content=JSON.stringify([mode,start,end,through,scope,kind,priorStart,priorEnd,markdown]);
+  // The same printed line can represent a judgment alone or a structured
+  // action for next week. Preserve both versions and keep daily IDs stable.
+  const content=[mode,start,end,through,scope,kind,priorStart,priorEnd,markdown];
   if(!crypto.subtle)throw Error('保存报告历史需要安全连接，请使用 HTTPS 或本机端口转发。');
-  const hash=await crypto.subtle.digest('SHA-256',await new Blob([content]).arrayBuffer());
-  const id='r-'+Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
-  return {id,mode,start,end,through,scope,comparison,markdown,demandIds,savedAt:new Date().toISOString()};
+  const digest=async fields=>{
+    const hash=await crypto.subtle.digest('SHA-256',await new Blob([JSON.stringify(fields)]).arrayBuffer());
+    return 'r-'+Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+  };
+  let id=await digest(content);
+  // Reuse an existing pre-upgrade version only if its stored actions match.
+  if(weekDecisions){
+    const legacy=databaseRecords('reportHistory').find(r=>r.id===id);
+    if(!legacy||JSON.stringify(legacy.weekDecisions)!==JSON.stringify(weekDecisions))id=await digest([...content,weekDecisions]);
+  }
+  return {id,mode,start,end,through,scope,comparison,markdown,demandIds,...(weekDecisions?{weekDecisions}:{}),savedAt:new Date().toISOString()};
 }
 async function archiveReport(...args){return persistReportSnapshot(await createReportSnapshot(...args));
 }

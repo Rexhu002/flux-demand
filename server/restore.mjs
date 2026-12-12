@@ -23,7 +23,9 @@ async function beginRestore(db,company,scope,op,now,principal,rosterRevision){
   ]);
   const job=await restoreJob(db,scope,op.id);
   if(!job||job.principal!==principal||job.revision!==op.revision||job.parts!==op.parts)restoreError('工作区或备份已变化，请刷新后重新导入',409);
-  return {complete:job.state==='complete',revision:job.state==='complete'?job.revision+1:job.revision};
+  if(job.state==='complete')return {complete:true,revision:job.revision+1};
+  const {results:[progress]}=await db.prepare('SELECT COUNT(*) AS received FROM backup_restore_parts WHERE scope=? AND id=?').bind(scope,op.id).all();
+  return {complete:false,revision:job.revision,received:progress.received,expiresAt:job.expires_at};
 }
 async function stageRestore(db,company,scope,op,job,now,identify,collections,actor){
   if(!Number.isSafeInteger(op.index)||op.index<0||op.index>=job.parts||!Array.isArray(op.changes)||!op.changes.length)
@@ -72,7 +74,7 @@ async function finishRestore(db,company,scope,id,job,now,actor){
   const record=`CASE WHEN ${recordType}='assistantItems' THEN json_remove(${rawRecord},'$.focusDate') ELSE ${rawRecord} END`;
   // A report can also be appended outside the workspace CAS. Accept an already
   // saved, identical snapshot even if its first-saved timestamp is different.
-  const reportFields=['mode','start','end','through','scope','markdown','sinceAt','observedThroughAt','comparison.kind','comparison.start','comparison.end'];
+  const reportFields=['mode','start','end','through','scope','markdown','sinceAt','observedThroughAt','weekDecisions','comparison.kind','comparison.start','comparison.end'];
   const sameReport=reportFields.map(key=>`json_extract(old.payload,'$.${key}') IS json_extract(item.value,'$.v.${key}')`).join(' AND ');
   const insert=db.prepare(`INSERT INTO ${target}(${company?'company_id,':''}collection,record_id,payload,record_version)
     SELECT ${company?'part.scope,':''}${recordType},${recordId},${record},?

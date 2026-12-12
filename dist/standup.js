@@ -97,8 +97,12 @@ function standupDraft(context) {
 
 // One selection for preview, HTML, text, Markdown and retained meeting snapshots.
 function standupOutput(item){
-  if(!item.referenceItems?.some(r=>r.source==='external'||r.basis==='overview'))return item;
-  return {...item,experiment:null,groups:[],stage:'',evidence:''};
+  if(item.referenceItems?.some(r=>r.source==='external'||r.basis==='overview'))
+    return {...item,experiment:null,groups:[],stage:'',evidence:''};
+  if(item.referenceItems?.some(r=>r.method==='did'&&r.source==='workspace')){
+    return {...item,experiment:null,stage:item.stage&&'工作区普通分析 · '+item.stage,ordinaryDetail:true};
+  }
+  return item;
 }
 function standupText(draft, markdown = false) {
   const heading = (text,level) => markdown ? '#'.repeat(level)+' '+text : text;
@@ -152,7 +156,7 @@ function standupDetails(item, rich) {
   if (!item.stage) return '';
   const content = '<p class="standup-stage">'+esc(item.stage)+'</p>'+item.groups.map(g => '<section class="standup-group"><h4>'+esc(g.name)+'</h4><p>'+esc([g.pair,g.share,g.range].filter(Boolean).join(' · '))+'</p>'+standupChart(g)+
     (g.basis ? '<p>'+esc(g.basis)+'</p>' : '')+(g.note ? '<p><strong>分组结论　</strong>'+esc(g.note)+'</p>' : '')+'</section>').join('')+(item.evidence ? '<p class="standup-evidence">'+esc(item.evidence)+'</p>' : '');
-  return rich ? content : '<details class="standup-details"><summary>实验数据明细'+(item.groups.length ? ' · '+item.groups.length+' 组' : '')+'</summary>'+content+'</details>';
+  return rich ? content : '<details class="standup-details"><summary>'+(item.ordinaryDetail?'查看工作区普通分析':'实验数据明细')+(item.groups.length ? ' · '+item.groups.length+' 组' : '')+'</summary>'+content+'</details>';
 }
 
 function standupBody(draft, rich = false) {

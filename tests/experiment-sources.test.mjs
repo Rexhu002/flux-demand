@@ -819,6 +819,7 @@ test('confirmed first-segment baseline backfills only DID; first ordinary day co
       const cost=day.date===sid?10000:day.date===first?130:day.date===end?150:day.date==='2020-12-07'?800:100;
       const metrics=spend=>({spend,impressions:1000,clicks:20,deep:5});
       day.status='ready';day.control=metrics(100);day.treatment=metrics(cost);
+      if(day.date===end)day.treatment.deep=0;
     }
     return Response.json(result);
   };
@@ -834,6 +835,9 @@ test('confirmed first-segment baseline backfills only DID; first ordinary day co
   const o=(await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0].overview;
   const pair=o.didPairs[0];
   assert.deepEqual([pair.first,pair.last,pair.pre,pair.post],[w.start,end,7,2]);
+  assert.deepEqual(pair.metricDays.cpa,{first:w.start,last:first,pre:7,post:1});
+  assert.deepEqual(pair.values.cpa,{reference:40,effect:-14});
+  assert.equal(pair.metricDays.ctr,undefined);
   assert.deepEqual(pair.values.cost,summary.runs[0].did.comparisons[0].values.cost);
   assert.deepEqual((await h.json(detail+'&view=overview')).overview,o);
   assert.deepEqual([o.pairs[0].first,o.pairs[0].n],[first,2]);
@@ -901,6 +905,7 @@ test('overview spans more than one report page and uses the confirmed baseline w
   const did=o.didPairs[0];
   assert.equal(did.first,window.start);assert.equal(did.pre,15);assert.equal(did.last,end);
   assert.deepEqual(did.values.cost,{reference:42,effect:14});assert.equal(did.values.cpa,undefined);
+  assert.deepEqual(did.metricDays.cpa,{pre:0,post:0,first:null,last:null});
   assert.deepEqual((await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0].overview,o);
   assert.equal((await h.api(detail+'&view=overview',null,{issuer:'sites',subject:'unknown'})).status,403);
 });

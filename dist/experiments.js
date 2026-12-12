@@ -67,7 +67,7 @@ function workspacePlacementStage(stage,scope){
   const selected=new Set(scope.selected),inScope=row=>selected.has(row.placement);
   const windowInScope=w=>!w.placements?.length||w.placements.some(p=>selected.has(p));
   const windowSubset=w=>({...w,placements:(w.placements?.length?w.placements:scope.selected).filter(p=>selected.has(p))});
-  return {...stage,reportOriginal:stage,placements:scope.selected,trackingPlacements:scope.selected,
+  const filtered={...stage,reportOriginal:stage,placements:scope.selected,trackingPlacements:scope.selected,
     metricGroups:(stage.metricGroups||[]).filter(inScope),sidDaily:(stage.sidDaily||[]).filter(inScope),
     dailyMeasurements:(stage.dailyMeasurements||[]).filter(inScope),dailyRevisions:(stage.dailyRevisions||[]).filter(inScope),
     partitionDelays:(stage.partitionDelays||[]).filter(d=>!d.placement||inScope(d)),
@@ -75,6 +75,17 @@ function workspacePlacementStage(stage,scope){
     manualObservations:(stage.manualObservations||[]).filter(windowInScope).map(windowSubset),
     manualWindow:stage.manualWindow&&windowInScope(stage.manualWindow)?windowSubset(stage.manualWindow):null,
     control:'',treatment:''};
+  // Rebind only a filtered-out default, never a saved reference or a different
+  // SID pair. Ambiguous matches stay unselected until the user chooses one.
+  for(const w of filtered.didWindows){
+    if(!w.observationSource||w.observationSource==='daily')continue;
+    const prior=didSources(stage,w).find(o=>o.key===w.observationSource)?.group;
+    if(!prior||selected.has(prior.placement))continue;
+    const matches=didSources(filtered,w).filter(({group:g})=>w.placements.includes(g.placement)&&
+      g.controlSid===prior.controlSid&&g.sid===prior.sid&&!!g.custom===!!prior.custom);
+    if(matches.length===1)w.observationSource=matches[0].key;
+  }
+  return filtered;
 }
 
 function experimentMethodControls(method=experimentAnalysisMethod,member=false,actions=''){
@@ -353,21 +364,24 @@ function workspaceTrendAndDays(daily,label,unit){
   return trendChart(plotted,label)+(daily.length?'<details class="trend-days"><summary>每日观测 · '+esc(experimentMetricLabel(label))+'</summary>'+
     experimentChangeTable(['统计日','对照组','实验组','原值变化'],daily.map(s=>[s.date,groupNumber(s.control,unit||s.unit,false,label),groupNumber(s.treatment,unit||s.unit,false,label),relativeLift(s.control,s.treatment)]),label)+'</details>':'');
 }
-function experimentTrendPanel(active,stage){
+function experimentTrendPanel(active,stage,pair=''){
   const linked=sidSpendReadings(stage);
   const groups=linked?.groups||scopedMetricGroups(stage);
   const shared=workspaceTrendDates(stage,groups);
   const aggregateLabel=linked&&!linked.uniquePair?'整段汇总 · ':'';
-  const spendGroup=groups.map((g,i)=>({i,date:shared.get(g).at(-1)?.date||''})).sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const pairKey=g=>JSON.stringify([true,g.controlSid,g.sid]);
+  const ranked=groups.map((g,i)=>({i,date:shared.get(g).at(-1)?.date||''})).sort((a,b)=>b.date.localeCompare(a.date));
+  const chosen=pair?ranked.filter(({i})=>pairKey(groups[i])===pair):[];
+  const spendGroup=chosen.length===1?chosen[0]:ranked[0];
   const spendDays=completeSpendDays(stage);
   const hasDailySpend=spendDays.length>0;
   const fallback=demandProfile(stage),focus=stage.reportTrend||fallback.primary_metric;
   const label=groupMetrics.find(([,key])=>key===focus)?.[0]||fallback.metricLabel;
   let preferred='pending';
   if(spendGroup?.date)preferred=spendGroup.i+'/'+focus;
-  if(focus==='cost' && hasDailySpend && (!spendGroup?.date || !aggregateLabel && spendDays[0].date>spendGroup.date))preferred='spend';
+  if(focus==='cost' && hasDailySpend && (!spendGroup?.date || chosen.length!==1 && !aggregateLabel && spendDays[0].date>spendGroup.date))preferred='spend';
   if(preferred==='pending' && experimentMetricLabel(stage.primaryMetric)===label && completeDaily(stage).length)preferred='daily';
-  const choices=groups.map((g,i)=>'<optgroup label="'+esc(g.name)+'">'+groupMetrics.map(([label,key])=>{
+  const choices=groups.map((g,i)=>'<optgroup label="'+esc(g.name)+'" data-trend-pair="'+esc(pairKey(g))+'">'+groupMetrics.map(([label,key])=>{
     const value=i+'/'+key;
     return '<option value="'+value+'" '+(value===preferred?'selected':'')+'>'+esc(label)+'</option>';
   }).join('')+'</optgroup>').join('');
@@ -384,6 +398,13 @@ document.addEventListener('change',e=>{
   const row=rows.find(r=>r.id===Number(select.dataset.idRef));
   const stage=row&&allSegments(row).find(s=>s.number===Number(select.dataset.runRef));if(!stage)return;
   updateWorkspaceTrend(select,reportAnalysisStage(overviewStage(row,stage),reportPlacementScope(companyId,row.id,stage),'ordinary'));
+  const workspace=select.closest('[data-workspace-report]');
+  const pair=select.selectedOptions?.[0]?.parentElement?.dataset.trendPair;
+  if(workspace&&pair&&workspace.dataset.focusPair!==pair&&workspace.querySelector('.experiment-focus')){
+    workspace.dataset.focusPair=pair;
+    markReportPair(workspace);
+    rememberWorkspacePair(workspace);
+  }
 });
 function workspaceTrendDates(stage,groups){
   const result=new Map();
@@ -400,7 +421,7 @@ function updateWorkspaceTrend(select,stage){
   panel.querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(groupMetrics.find(([,k])=>k===stage.reportTrend)?.[0]||demandProfile(stage).metricLabel)+'数据。</p>':select.value==='spend'?workspaceTrendAndDays(completeSpendDays(stage),'消耗','元'):select.value==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,groups[index],key,workspaceTrendDates(stage,groups).get(groups[index]));
 }
 
-function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=false,hasOverview=false){
+function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=false,hasOverview=false,focusPair=''){
   const focusLabel=demandProfile(row).metricLabel;
   const focusReadings=currentExperimentReadouts(row).filter(r=>r.metric===focusLabel);
   const evidence=experimentEvidence(stage);
@@ -418,7 +439,7 @@ function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=f
     '<details><summary>'+esc(g.name)+'</summary>'+groupTable(stage,g)+'</details>').join('')+'</section>':''):groupReportPanel(active,stage,reportGroups);
   const disclosure=reportGroups.length?'各策略单独统计 · 主指标与判断依据':hasOverview?'日报主指标与判断依据':'';
   return ordinaryReportLayout({summary:disclosure?'':takeaway,core:experimentCorePanel(stage,linked),context:(disclosure?'<details><summary>'+disclosure+'</summary>'+takeaway+'</details>':'')+decisionTimeline(stage)+automaticPlacementTotals(stage)+
-    (linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':''),trend:experimentTrendPanel(active,stage),groups});
+    (linked?.pending?'<p class="exp-note">'+esc(linked.pending)+'</p>':''),trend:experimentTrendPanel(active,stage,focusPair),groups});
 }
 
 function segmentConclusion(stage){
@@ -467,10 +488,10 @@ function experimentDetail(active) {
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><div class="record-title-line"><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2>'+pill(active.state,states,stateColors)+'</div></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentConclusion(original)+'<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
-    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,overviewStage(active,original),experimentAnalysisMethod)+external+'<div data-workspace-report>'+
+    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,overviewStage(active,original),experimentAnalysisMethod)+external+'<div data-workspace-report data-focus-pair="'+esc(choice.pair||'')+'">'+
     overviewPanel(overview,original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder,choice.pair)+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
-    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived,choice.pair,choice.observation):workspaceOrdinaryReport(active,stage,row,linked,reportGroups,false,!!overview.overview.pairs.length))+'</section>'+
+    (experimentAnalysisMethod==='did'?didPanel({...stage,id:active.id,sidStart:stage.start||stage.sidStart},!!stage.closed||active.archived,choice.pair,choice.observation):workspaceOrdinaryReport(active,stage,row,linked,reportGroups,false,!!overview.overview.pairs.length,choice.pair))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
     '<details class="observation-ledger"><summary>消耗录入与修订记录</summary>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
@@ -527,7 +548,7 @@ function setExperimentRoute(id,run,summary){
   if(window.location.hash!==hash)history.pushState(state,'',window.location.pathname+window.location.search+hash);
   else history.replaceState(state,'',hash);
 }
-function restoreExperimentRoute(){
+function restoreExperimentRoute(keepPreferences=false){
   const [path,query]=window.location.hash.split('?');
   const match=/^#experiments\/(\d+)\/(\d+)$/.exec(path);
   if(!match)return;
@@ -547,6 +568,7 @@ function restoreExperimentRoute(){
     lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source,pair,
       observation:quote?.observation,checks:quote?.checks};
     if(Object.hasOwn(experimentMethods,method))experimentAnalysisMethod=method;
+    if(keepPreferences)return;
     const scope=reportPlacementScope(companyId,row.id,stage);
     if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(scope,quote);
     const selected=params.getAll('placement').filter(p=>scope.options.includes(p));
@@ -554,11 +576,19 @@ function restoreExperimentRoute(){
     else reportPlacementSelections.delete(scope.key);
   }
 }
-function chooseExperiment(id,openCurrent=false){
+function directorySummary(entry,clicked){
+  const workspace=entry?.querySelector('.direction-fallback [data-summary-method]');
+  const external=entry?.querySelector('[data-external-direction] [data-summary-method]');
+  if(clicked?.closest('.workspace-result,.workspace-empty,.direction-fallback'))return workspace?.dataset;
+  if(!external&&clicked?.closest('[data-external-ready]'))return {summarySource:'external',summaryMethod:'ordinary'};
+  return (external||workspace)?.dataset;
+}
+function chooseExperiment(id,summary,explicit=false){
   const row=rows.find(r=>r.id===id);
-  if(!row||id===selectedExperiment&&!openCurrent)return;
+  if(!row||id===selectedExperiment&&!summary)return;
   recordUsage('experiment.view',id);
-  selectedExperiment=id;viewingSegment=null;setExperimentRoute(id,runNumber(row));
+  selectedExperiment=id;viewingSegment=null;setExperimentRoute(id,runNumber(row),summary);
+  if(summary)restoreExperimentRoute(!explicit);
   document.querySelectorAll('.exp-entry').forEach(button=>{
     if(Number(button.dataset.expSelect)===id)button.setAttribute('aria-current','true');
     else button.removeAttribute('aria-current');
@@ -638,18 +668,17 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-exp-select],[data-exp-scope],[data-experiment-link],[data-daily-add],#new-daily,#daily-integration,#download-daily');
   if (!b) return;
   const external=!!e.target.closest('[data-external-ready]:not([data-external-ready=""])');
-  if(external&&(b.dataset.expSelect||b.dataset.experimentLink)){
-    const row=rows.find(r=>r.id===Number(b.dataset.expSelect||b.dataset.experimentLink));
+  if(external&&b.dataset.experimentLink){
+    const row=rows.find(r=>r.id===Number(b.dataset.experimentLink));
     if(row){
-      if(b.dataset.experimentLink){
-        if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(reportPlacementScope(companyId,row.id,activeSegment(row)));
-        reportPlacementSelections.delete(JSON.stringify([companyId,row.id,runNumber(row)]));
-      }
+      if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(reportPlacementScope(companyId,row.id,activeSegment(row)));
+      reportPlacementSelections.delete(JSON.stringify([companyId,row.id,runNumber(row)]));
       lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(runNumber(row))]),source:'external'};
       experimentAnalysisMethod='ordinary';
     }
   }
-  if (b.dataset.expSelect)chooseExperiment(Number(b.dataset.expSelect),external);
+  if (b.dataset.expSelect)chooseExperiment(Number(b.dataset.expSelect),directorySummary(b,e.target),
+    !!e.target.closest('.direction-slot,.workspace-result,.workspace-empty,[data-external-ready]'));
   if (b.dataset.expScope){
     experimentScope=b.dataset.expScope;renderExperiments();
     const currentRow=rows.find(r=>r.id===selectedExperiment);if(currentRow)setExperimentRoute(currentRow.id,viewingSegment?.number||runNumber(currentRow));
@@ -686,7 +715,10 @@ document.addEventListener('click',e=>{
   }
 });
 document.addEventListener('change',e=>{
-  if(e.target.id==='exp-picker'){chooseExperiment(Number(e.target.value));return;}
+  if(e.target.id==='exp-picker'){
+    const id=Number(e.target.value);
+    chooseExperiment(id,directorySummary(document.querySelector('[data-exp-select="'+id+'"]')));return;
+  }
   if(e.target.form?.id!=='daily-form')return;
   if(e.target.name==='entryScope'){
     const fields=e.target.form.elements;

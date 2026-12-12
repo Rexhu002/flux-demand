@@ -1322,3 +1322,7 @@ segment-overview{display:block}
 .segment-conclusion summary span{color:var(--accent-ink);font-size:14px;font-weight:500;white-space:nowrap}
 .segment-conclusion details[open] summary span{display:none}
 .segment-conclusion details[open] summary::after{content:" 收起";color:var(--accent-ink);font-size:14px;font-weight:500}
+
+/* Keep last-read notices visible beside the value, including in a narrow directory. */
+.summary-read-warning{display:block;color:var(--ink);font-size:.76rem;font-weight:600;line-height:1.45;white-space:normal}
+.direction-slot experiment-availability:has(.summary-read-warning){flex-wrap:wrap}

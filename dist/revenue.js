@@ -386,7 +386,9 @@ function renderRevenue() {
     '<section class="pool rev-breakdown"><div class="rev-heading"><h2>分场景收入</h2><span>人民币 CNY</span></div>'+
     (rows?'<div class="tablewrap"><table><thead><tr><th>广告场景</th><th>广告收入</th><th>收入占比</th><th>展示量</th><th>展示 eCPM</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="rev-empty">该时段暂无日报。</p>')+
     '<details class="rev-defs"><summary>指标口径</summary><p>展示 eCPM = 广告收入 ÷ 展示量 × 1,000。单日与上周同星期对比，多日范围与前一等长周期对比。缺失日期在趋势图上留空。</p></details></section>';
-  monitor.innerHTML=controls+content;
+  const adapterNotice=typeof analyzeWithSkill==='function'&&hasData&&['trend','evidence'].includes(revenueView.panel)?
+    '<p class="rev-caption">诊断分析将向'+(demoMode?'模拟 Agent':'已注册的经营诊断适配器')+'发送所选场景和广告类型两期的收入、展现、eCPM 日汇总及覆盖情况，不含客户明细。</p>':'';
+  monitor.innerHTML=controls+adapterNotice+content;
 }
 
 function revenueExample(){

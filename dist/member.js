@@ -1,5 +1,18 @@
 'use strict';
 
+// A replaced workspace is also the cancellation token for reads started by its old UI.
+function clearMemberAccess(state,status){
+  if(!state?.access?.restricted||state!==workspaceState||![401,403].includes(status))return false;
+  const {companyId}=state.access;
+  workspaceState={access:{restricted:true,companyId,companies:[]},records:{demands:[]}};
+  if(typeof pendingWorkspaceMutation!=='undefined'&&pendingWorkspaceMutation?.companyId===companyId)pendingWorkspaceMutation=null;
+  const panel=document.getElementById('detail');
+  if(panel?.open)panel.close();
+  panel?.replaceChildren();
+  renderMemberWorkspace(workspaceState,'访问权限已变更，请重新登录或联系管理员。');
+  return true;
+}
+
 function identityBadge(viewer){
   if(!viewer?.name)return '';
   const name=viewer.name,role=viewer.roles?.join('、')||'当前公司暂无角色';
@@ -120,10 +133,11 @@ async function loadMemberMetrics(panel,state){
     if(!state.access.demoPreview){
       const query=new URLSearchParams({company:state.access.companyId,view:'member-experiment',id:String(id)});
       const res=await fetch('/api/workspace?'+query,{cache:'no-store'});
+      if(state!==workspaceState||!panel.isConnected||clearMemberAccess(state,res.status))return;
       if(!res.ok)throw Error([401,403,404].includes(res.status)?'当前没有可查看的实验。':'实验数据读取失败。');
       report=(await res.json()).experiment;
     }
-    if(!panel.isConnected)return;
+    if(state!==workspaceState||!panel.isConnected)return;
     if(!report||report.id!==id)throw Error('实验数据暂不可用。');
     const stages=allSegments(report);
     const requested=panel.dataset.memberSegment;
@@ -161,7 +175,7 @@ async function loadMemberMetrics(panel,state){
     });
     select.onchange=()=>{setExperimentRoute(id,stages[Number(select.value)].number);draw();};draw();
   }catch(error){
-    if(!panel.isConnected)return;
+    if(state!==workspaceState||!panel.isConnected)return;
     panel.innerHTML='<p role="status">'+esc(error.message||'实验数据读取失败。')+'</p><button class="outline" type="button">重新读取</button>';
     panel.querySelector('button').onclick=()=>loadMemberMetrics(panel,state);
   }
@@ -175,15 +189,16 @@ async function loadMemberTimeline(panel,state){
     }else{
       const query=new URLSearchParams({company:state.access.companyId,view:'member-timeline',id:String(id)});
       const response=await fetch('/api/workspace?'+query,{cache:'no-store'});
+      if(state!==workspaceState||!panel.isConnected||clearMemberAccess(state,response.status))return;
       if(!response.ok)throw Error('时间线读取失败，请检查项目访问权限。');
       const detail=await response.json();
       if(detail.id===id){items=detail.timeline;reviews=detail.reviews||[];}
     }
     if(!Array.isArray(items))throw Error('时间线暂不可用。');
     const reviewList=reviews.length?'<h3>分给我的复查</h3><ul>'+reviews.map(r=>'<li><strong>'+esc(r.action)+'</strong> · 第 '+esc(r.segment)+' 段 · '+esc(r.review)+' · '+esc(referenceStatusNames[r.state])+(r.result?' · '+esc(r.result):'')+'</li>').join('')+'</ul>':'';
-    if(panel.isConnected)panel.innerHTML=reviewList+DemandTimeline.render(items,state.records.demands.find(row=>row.id===id)?.state);
+    if(state===workspaceState&&panel.isConnected)panel.innerHTML=reviewList+DemandTimeline.render(items,state.records.demands.find(row=>row.id===id)?.state);
   }catch(error){
-    if(!panel.isConnected)return;
+    if(state!==workspaceState||!panel.isConnected)return;
     panel.innerHTML='<p>'+esc(error.message)+'</p><button type="button" class="outline">重新读取</button>';
     panel.querySelector('button').onclick=()=>loadMemberTimeline(panel,state);
   }
@@ -218,12 +233,15 @@ function memberRevenueTable(records,scopes=[]){
     '</th><td>'+fmt.format(amounts.get(date))+'</td></tr>').join('')+'</tbody></table></div></section>';
 }
 
+let memberReadTicket=0;
 function renderMemberWorkspace(state,notice=''){
+  if(workspaceState!==state)return;
   const host=document.getElementById('member-workspace'),{access,records}=state;
   const company=access.companies.find(item=>item.id===access.companyId);
   const switcher=access.companies.length>1?'<label class="member-switch">公司空间 <select aria-label="切换公司空间">'+
     access.companies.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===access.companyId?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>':'';
   const demands=records.demands||[],revenue=memberRevenueTable(records.revenue||[],access.revenueScopes);
+  host.setAttribute('aria-busy','false');
   const demandSection=!access.assignedProgress&&(demands.length||access.canEditDelivery)?'<section class="pool member-panel"><h2>我的需求</h2>'+
     memberDemandTable(demands,access.canEditDelivery,access.activity?.audit)+'</section>':'';
   host.innerHTML=access.assignedProgress?memberSections(demands,access,company,switcher,notice):'<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
@@ -264,19 +282,24 @@ function renderMemberWorkspace(state,notice=''){
   };
   const reload=async message=>{
     if(access.demoPreview){window.location.reload();return;}
-    const current=await workspaceRequest();
+    const ticket=++memberReadTicket;
+    let current;
+    try{current=await workspaceRequest();}
+    catch(error){
+      if(state!==workspaceState||ticket!==memberReadTicket||clearMemberAccess(state,error.status))return;
+      throw error;
+    }
+    if(state!==workspaceState||ticket!==memberReadTicket)return;
     if(!current.access?.restricted){window.location.reload();return;}
     workspaceState=current;
     renderMemberWorkspace(current,message);
   };
   refresh.onclick=async()=>{
+    if(state!==workspaceState)return;
     setBusy(true);
     try{await reload('数据已刷新');}
     catch(error){
-      if(access.assignedProgress&&[401,403].includes(error.status)){
-        workspaceState={...state,access:{...access,viewer:null},records:{demands:[]}};
-        renderMemberWorkspace(workspaceState,'访问权限已变更，请重新登录或联系管理员。');return;
-      }
+      if(state!==workspaceState)return;
       status.textContent='刷新失败，'+error.message;setBusy(false);
     }
   };
@@ -285,6 +308,7 @@ function renderMemberWorkspace(state,notice=''){
   for(const form of host.querySelectorAll('form')){
     form.onsubmit=async event=>{
       event.preventDefault();
+      if(state!==workspaceState)return;
       const id=Number(form.closest('[data-member-demand]').dataset.memberDemand);
       const planStart=form.elements.planStart.value,planEnd=form.elements.planEnd.value;
       if(planStart&&planEnd&&planEnd<planStart){status.textContent='研发结束日期应在开始日期当天或之后。';form.elements.planEnd.focus();return;}
@@ -295,9 +319,11 @@ function renderMemberWorkspace(state,notice=''){
         await workspaceRequest('POST',{revision:state.revision,...(state.access.demandVersions?.[id]?{
           demandVersion:state.access.demandVersions[id],previousDates:[before.planStart||'',before.planEnd||'']
         }:{}),deliveryUpdate:{id,planStart,planEnd}});
+        if(state!==workspaceState)return;
         committed=true;
         await reload('AD-'+id+' 的排期已保存');
       }catch(error){
+        if(state!==workspaceState||clearMemberAccess(state,error.status))return;
         status.textContent=(committed?'排期已保存，请刷新查看最新记录。':'排期未保存。')+error.message;
         setBusy(false);
         if(committed)form.querySelector('button').disabled=true;

@@ -48,27 +48,41 @@ async function usageSummary(db,company,days,now) {
   monthFloor.setUTCDate(1);monthFloor.setUTCMonth(monthFloor.getUTCMonth()-11);
   const first=monthFloor.toISOString().slice(0,7);
   const {results} = await db.prepare(`WITH recent AS (
-      SELECT actor_id,object_id,action FROM usage_events WHERE company_id=? AND day BETWEEN ? AND ?
+      SELECT rowid event_order,actor_id,object_id,action,occurred_at FROM usage_events WHERE company_id=? AND day BETWEEN ? AND ?
+    ), timeline AS (
+      SELECT *,MAX(CASE WHEN action='standup.open' THEN occurred_at END) OVER (
+        PARTITION BY actor_id,object_id ORDER BY occurred_at,event_order ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ) last_open FROM recent WHERE action IN ('standup.open','standup.copy')
+    ), copies AS (
+      SELECT actor_id,object_id,ROUND((julianday(occurred_at)-julianday(last_open))*86400000) elapsed_ms,
+        ROW_NUMBER() OVER (PARTITION BY actor_id,object_id ORDER BY occurred_at,event_order) position
+      FROM timeline WHERE action='standup.copy' AND last_open IS NOT NULL
     ), drafts AS (
-      SELECT actor_id,object_id,MAX(action='standup.open') opened,MAX(action='standup.copy') copied FROM recent
-      WHERE action IN ('standup.open','standup.copy') GROUP BY actor_id,object_id
+      SELECT actor_id,object_id,MAX(action='standup.open') opened,MAX(action='standup.copy') copied FROM timeline
+      GROUP BY actor_id,object_id
     ), archived AS (
       SELECT month,users,events FROM usage_monthly WHERE company_id=? AND month>=? AND action='*'
     )
     SELECT 'feature' kind,action label,COUNT(DISTINCT actor_id) users,COUNT(*) events FROM recent GROUP BY action
     UNION ALL SELECT 'window','',COUNT(DISTINCT actor_id),COUNT(*) FROM recent
     UNION ALL SELECT 'drafts','',COALESCE(SUM(opened),0),COALESCE(SUM(opened*copied),0) FROM drafts
+    UNION ALL SELECT 'ordered','',0,COUNT(*) FROM copies WHERE position=1
+    UNION ALL SELECT 'timing','',COUNT(*),AVG(elapsed_ms) FROM copies WHERE position=1 AND elapsed_ms>0
+    UNION ALL SELECT 'expired',MIN(day),0,0 FROM usage_events WHERE company_id=? AND day<?
     UNION ALL SELECT 'month',month,users,events FROM archived
     UNION ALL SELECT 'month',substr(day,1,7),COUNT(DISTINCT actor_id),COUNT(*) FROM usage_events
       WHERE company_id=? AND day BETWEEN ? AND ? AND substr(day,1,7) NOT IN (SELECT month FROM archived)
-      GROUP BY substr(day,1,7)`).bind(company,start,end,company,first,company,first+'-01',end).all();
+      GROUP BY substr(day,1,7)`).bind(company,start,end,company,first,company,usageDay(now,-89),company,first+'-01',end).all();
   const byAction=new Map(results.filter(row=>row.kind==='feature').map(row=>[row.label,row]));
   const features=usageActions.map(action=>({action,events:byAction.get(action)?.events||0,users:byAction.get(action)?.users||0}));
   const drafts=results.find(row=>row.kind==='drafts');
+  const ordered=results.find(row=>row.kind==='ordered').events,timing=results.find(row=>row.kind==='timing');
   const months=results.filter(row=>row.kind==='month').map(row=>({month:row.label,activeUsers:row.users,events:row.events}))
     .sort((a,b)=>b.month.localeCompare(a.month));
   return {days,start,end,activeUsers:results.find(row=>row.kind==='window').users,features,
-    funnel:{openedDrafts:drafts.users,copiedDrafts:drafts.events},months};
+    funnel:{openedDrafts:drafts.users,copiedDrafts:ordered},
+    draftTiming:{samples:timing.users,meanMs:timing.events,unordered:drafts.events-ordered},
+    oldestExpiredDay:results.find(row=>row.kind==='expired').label,months};
 }
 
 function usageObject(action,id) {

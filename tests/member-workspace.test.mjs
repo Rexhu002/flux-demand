@@ -95,3 +95,63 @@ test('ordinary member view shows project milestones and a read-only empty state'
   assert.match(memberPage(state,null,'#demands/5').host.innerHTML,/返回需求池/);
   state.records.demands=[];assert.match(memberPage(state).host.innerHTML,/当前没有分配给你的项目/);
 });
+
+test('losing access clears every member workspace, including income scopes, dialogs and old in-flight reads',async()=>{
+  for(const assignedProgress of [false,true]){
+    const state=snapshot(),{promise,resolve}=Promise.withResolvers();
+    Object.assign(state.access,{assignedProgress,viewer:{name:'已撤销姓名'},revenueScopes:['内部业务'],demandVersions:{1:1}});
+    if(assignedProgress)state.records={demands:state.records.demands};
+    let calls=0;
+    const page=memberPage(state,async()=>{
+      if(!calls++)return promise;
+      throw Object.assign(Error('无权查看'),{status:403});
+    });
+    const original=page.ctx.document.getElementById;
+    const dialog={open:true,innerHTML:'历史操作',close(){this.open=false;},replaceChildren(){this.innerHTML='';}};
+    page.ctx.document.getElementById=id=>id==='detail'?dialog:original(id);
+    const early=page.refresh.onclick();
+    await page.refresh.onclick();
+    resolve({...state,revision:4});
+    await early;
+    page.ctx.renderMemberWorkspace(state);
+    assert.match(page.host.innerHTML,/访问权限已变更/);
+    assert.doesNotMatch(page.host.innerHTML,/导航页|已撤销姓名|内部业务|100\.00|调整排期|广告团队/);
+    assert.equal(dialog.open,false);
+    assert.equal(dialog.innerHTML,'');
+    assert.deepEqual(JSON.parse(JSON.stringify(page.ctx.workspaceState.records)),{demands:[]});
+    assert.equal(page.ctx.workspaceState.access.demandVersions,undefined);
+  }
+});
+
+test('a denied delivery submission or reload clears the screen while transient failures keep the draft',async()=>{
+  for(const [status,method] of [[401,'POST'],[403,'GET'],[503,'POST']]){
+    const state=snapshot();
+    const page=memberPage(state,async(current='GET')=>{
+      if(current===method)throw Object.assign(Error('请求失败'),{status});
+      return {};
+    });
+    await page.form.onsubmit({preventDefault(){}});
+    if(status===503){
+      assert.match(page.host.innerHTML,/导航页/);
+      assert.match(page.status.textContent,/排期未保存/);
+      assert.equal(page.ctx.workspaceState,state);
+    }else{
+      assert.match(page.host.innerHTML,/访问权限已变更/);
+      assert.doesNotMatch(page.host.innerHTML,/导航页|广告收入/);
+    }
+  }
+});
+
+test('member experiment and timeline requests cannot restore content after losing access',async()=>{
+  const state=snapshot();
+  state.access.assignedProgress=true;
+  const page=memberPage(state),{promise,resolve}=Promise.withResolvers();
+  const panel={isConnected:true,dataset:{memberTimeline:'1',memberMetrics:'1'},innerHTML:''};
+  Object.assign(page.ctx,{URLSearchParams,fetch:async url=>url.includes('member-timeline')?promise:{ok:false,status:403}});
+  const pending=page.ctx.loadMemberTimeline(panel,state);
+  await page.ctx.loadMemberMetrics(panel,state);
+  resolve({ok:true,json:async()=>({id:1,timeline:[]})});
+  await pending;
+  assert.match(page.host.innerHTML,/访问权限已变更/);
+  assert.equal(panel.innerHTML,'');
+});

@@ -95,10 +95,14 @@ const analysisTemplates=(()=>{
     // A reference or explicit summary link owns this visit only.
     explicitSession=context(scope).session;
     active.delete(explicitSession);
-    if(ref?.method==='ordinary'&&ref.period&&ref.places?.every(p=>scope.options.includes(p))){
-      const {start,through}=ref.period;
+    if(!ref?.places?.every(p=>scope.options.includes(p)))return;
+    const legacy=ref.method==='did'&&(ref.windowSpec?.metric||ref.checks?.[0]?.did?.primaryMetric);
+    const saved=keys.includes(ref.analysisMetric)?ref.analysisMetric:legacy&&groupMetrics.find(([label])=>label===experimentMetricLabel(legacy))?.[1];
+    if(saved||ref.method==='ordinary'&&ref.period){
+      const fixed=ref.method==='ordinary'&&ref.period?{start:ref.period.start,through:ref.period.through}:null;
       const order=Array.isArray(ref.metricOrder)&&ref.metricOrder.length===keys.length&&keys.every(k=>ref.metricOrder.includes(k))?ref.metricOrder:keys;
-      active.set(explicitSession,{method:'ordinary',name:'引用时段',fixed:{start,through},places:ref.places,order,trend:ref.analysisMetric||'cost'});
+      const analysisMetric=saved||'cost';
+      active.set(explicitSession,{method:ref.method,name:'核对引用',fixed,places:ref.places,order,analysisMetric,trend:ref.method==='ordinary'?analysisMetric:''});
     }
   }
   function reportInfo(scope,stage){
@@ -192,7 +196,7 @@ const analysisTemplates=(()=>{
   function apply(scope,t){
     const {session}=context(scope);
     if(!t){
-      if(active.get(session)?.fixed){active.delete(session);return;}
+      if(active.get(session)?.analysisMetric){active.delete(session);return;}
       forget(scope);reportPlacementSelections.delete(scope.key);return;
     }
     if(!activate(scope,t))return false;
@@ -210,7 +214,7 @@ const analysisTemplates=(()=>{
     const {session}=context(scope),t=active.get(session);
     if(t){
       const updated={...t,places:selected,modified:true};
-      if(t.fixed){active.set(session,updated);return;}
+      if(t.analysisMetric){active.set(session,updated);return;}
       active.set(session,updated);remember(scope,updated);
     }
   }
@@ -219,6 +223,7 @@ const analysisTemplates=(()=>{
     if(!t)return filtered;
     const range=t.period;
     return {...filtered,reportOrder:t.order,reportTrend:t.trend,reportPeriod:range,
+      ...(t.analysisMetric?{analysisMetric:t.analysisMetric}:{}),
       ...(range?{expStart:range.start,expEnd:range.through,control:'',treatment:''}:{})};
   }
   function periodLabel(range){
@@ -240,12 +245,15 @@ const analysisTemplates=(()=>{
   function toolbar(scope,stage,method){
     const t=resolve(scope,stage,method),stale=active.get(context(scope).session);
     const info={...reportInfo(scope,stage),method};
+    const primary=t?.analysisMetric||stage.analysisMetric||(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
+    const trend=t?.analysisMetric?' · 引用主指标 '+labels[primary]:
+      t?.trend&&method==='ordinary'?' · 模板趋势 '+labels[t.trend]+' · 概览与引用主指标 '+(labels[primary]||labels.cost):'';
     const notice=scope.restoreNotice||(stale&&stale.method===method&&!t?'版位已变更，模板未生效。当前显示全部版位。':'');
     return '<div class="analysis-tools" data-analysis-scope="'+esc(JSON.stringify(info))+'">'+reportPlacementFilter(scope)+
       '<button type="button" class="outline analysis-open" data-analysis-open aria-haspopup="dialog">'+glyph+'分析模板'+(t?'<b>'+esc(t.name)+(t.modified?' · 已调整':'')+'</b>':'')+'</button>'+
       '<div class="at-shortcuts">'+shortcuts(info)+'</div>'+
       (notice?'<span class="analysis-range" role="status">'+esc(notice)+'</span>':'')+
-      (t?'<span class="analysis-range">'+esc(t.fixed?'按引用日期核对':spanLabel(t))+(t.period?' · '+esc(periodLabel(t.period)):'')+'</span><button type="button" class="scene-link" data-analysis-reset>'+(t.fixed?'查看整段':'重置')+'</button>':'')+'</div>';
+      (t?'<span class="analysis-range">'+esc(t.fixed?'按引用日期核对':spanLabel(t))+(t.period?' · '+esc(periodLabel(t.period)):'')+esc(trend)+'</span><button type="button" class="scene-link" data-analysis-reset>'+(t.fixed?'查看整段':'重置')+'</button>':'')+'</div>';
   }
   function open(trigger,scope,shortcut){
     const panel=trigger.closest('.exp-detail,.member-readout');
@@ -301,6 +309,7 @@ const analysisTemplates=(()=>{
     function list(message=''){
       const items=read(key),pins=preferences(key).pins;
       modal.innerHTML=header('实验分析模板')+'<div class="at-scroll">'+
+        '<p class="at-empty">模板可调整分析方法、版位、周期、指标顺序和趋势。概览与引用沿用本段主指标。</p>'+
         '<div class="at-section"><h3>我的模板</h3><button type="button" class="primary" data-at-save '+(!key?'disabled':'')+'>保存当前分析</button></div>'+
         (items.length?items.map((t,i)=>entry(t,i,false,pins)).join(''):'<p class="at-empty">'+(key?'把常看的版位和指标存下来，下次直接套用。':'当前账号暂时无法保存个人模板。')+'</p>')+
         '<div class="at-section"><h3>内置模板</h3></div>'+presets.map((t,i)=>entry(t,i,true,pins)).join('')+

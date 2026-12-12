@@ -15,8 +15,9 @@ async function workspaceRequest(method='GET',body,projection='',reportId=''){
   const headers=body?{'Content-Type':'application/json'}:{};
   let mutation;
   if(body?.changes||body?.deliveryUpdate){
-    if(pendingWorkspaceMutation?.companyId!==companyId||pendingWorkspaceMutation.payload!==payload){
-      pendingWorkspaceMutation={companyId,payload,id:activityUuid()};
+    const owner=workspaceState?.access?.preferenceOwner;
+    if(pendingWorkspaceMutation?.companyId!==companyId||pendingWorkspaceMutation.owner!==owner||pendingWorkspaceMutation.payload!==payload){
+      pendingWorkspaceMutation={companyId,owner,payload,id:activityUuid()};
     }
     mutation=pendingWorkspaceMutation;
     headers['Idempotency-Key']=mutation.id;
@@ -25,10 +26,32 @@ async function workspaceRequest(method='GET',body,projection='',reportId=''){
   const response=await fetch('/api/workspace'+(query?'?'+query:''),{method,cache:'no-store',credentials:'same-origin',
     headers,body:payload});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
+  if(response.status===403&&pendingWorkspaceMutation===mutation)pendingWorkspaceMutation=null;
   if(!response.ok||data.error)throw Object.assign(Error(data.error||'数据库连接失败'),{status:response.status});
   if(data.seriesFormat===1)FlowHomeSeries.expandWorkspace(data.records.demands);
   if(mutation&&pendingWorkspaceMutation===mutation)pendingWorkspaceMutation=null;
   return data;
+}
+// Retry only the same edit. Replacing the generated timestamp must reproduce
+// the entire unacknowledged row, including all unrelated fields and revisions.
+function resumeReportEdit(row,week){
+  const pending=pendingWorkspaceMutation;
+  if(!pending||pending.companyId!==companyId||pending.owner!==workspaceState?.access?.preferenceOwner)return row;
+  const {changes,revision,origin}=JSON.parse(pending.payload);
+  if(origin||revision!==workspaceState.revision||changes?.length!==1||changes[0].c!=='demands')return row;
+  const saved=changes[0].v;
+  if(saved?.id!==row.id)return row;
+  let candidate;
+  if(week){
+    const at=saved.weeklyNotes?.[week]?.updatedAt;
+    if(!at)return row;
+    candidate={...row,weeklyNotes:{...row.weeklyNotes,[week]:{...row.weeklyNotes[week],updatedAt:at}}};
+  }else{
+    const log=row.logs.at(-1);
+    if(!log?.text.startsWith('填写需求日报 ')||log.at!==row.updated)return row;
+    candidate={...row,updated:saved.updated,logs:[...row.logs.slice(0,-1),{...log,at:saved.updated}]};
+  }
+  return JSON.stringify(candidate)===JSON.stringify(saved)?saved:row;
 }
 function databaseRecords(collection){return workspaceState.records[collection]||[];}
 function browserReportStorage(){
@@ -39,6 +62,7 @@ function reportStoragePrefix(){
 }
 function sameStoredReport(a,b){
   return ['id','mode','start','end','through','scope','markdown','sinceAt','observedThroughAt'].every(key=>a[key]===b[key])&&
+    JSON.stringify(a.weekDecisions)===JSON.stringify(b.weekDecisions)&&
     ['kind','start','end'].every(key=>a.comparison?.[key]===b.comparison?.[key]);
 }
 function rememberReport(record){
@@ -160,18 +184,30 @@ async function restoreBackupChanges(revision,changes){
   };
   const hashes=[];
   for(const part of chunks)hashes.push(await digest(JSON.stringify(part)));
-  // Re-selecting the same file after an interrupted upload reuses its session.
-  const id=await digest(JSON.stringify([companyId,revision,hashes]));
+  // Each authorized operator uploads their own copy. A paused job cannot
+  // expose another operator's parts or block them from starting independently.
+  const {preferenceOwner,assignmentRevision}=workspaceState.access||{};
+  const id=await digest(JSON.stringify([companyId,revision,hashes,...(preferenceOwner?[preferenceOwner,assignmentRevision]:[])]));
   const send=operation=>workspaceRequest('POST',{restore:{id,...operation}});
   const started=await send({action:'begin',revision,parts:chunks.length});
   if(started.complete)return started;
   const progress=document.querySelector('[data-restore-progress]');
+  const expiry=started.expiresAt?'，有效期至 '+new Date(started.expiresAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）':'';
+  const stage='当前账号'+(started.received?'已暂存 '+started.received+' / '+chunks.length+' 包':'')+expiry;
   for(const [index,part] of chunks.entries()){
-    if(progress)progress.textContent='正在上传备份 '+(index+1)+' / '+chunks.length;
-    await send({action:'part',index,changes:part});
+    if(progress)progress.textContent=stage+' · 正在核对并上传 '+(index+1)+' / '+chunks.length;
+    try{await send({action:'part',index,changes:part});}
+    catch(error){
+      if(error.status)throw error;
+      throw Error('上传中断，当前账号已确认 '+Math.max(started.received||0,index)+' / '+chunks.length+' 包'+expiry+'。本次尚未提交。请重新选择同一文件核对并继续。'+error.message);
+    }
   }
   if(progress)progress.textContent='正在校验并恢复备份…';
-  return send({action:'commit'});
+  try{return await send({action:'commit'});}
+  catch(error){
+    if(error.status)throw error;
+    throw Error('尚未收到导入结果。请刷新核对后重选同一文件，已导入的相同记录会保留。'+error.message);
+  }
 }
 async function writeCollections(updates,{restore=false}={}){
   if(!canUseWorkAssistant()&&Object.hasOwn(updates,'assistantItems'))throw Error('仅超级管理员可操作工作助理');
@@ -282,7 +318,13 @@ async function writeCollections(updates,{restore=false}={}){
         if(browserReportStorage())restoreBrowserReportSnapshots();
         updateRowsFromDatabase();
         return true;
-      }catch{toast('修改已保存，其他需求的更新将在刷新后显示。');}
+      }catch{
+        // A successful retry may have merged other people's follow-ups. Keep
+        // that committed row paired with its new version even while offline.
+        updateRowsFromDatabase();
+        toast('修改已保存，其他需求的更新将在刷新后显示。');
+        return true;
+      }
     }
   }finally{databaseBusy=false;}
 }

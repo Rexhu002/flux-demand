@@ -227,7 +227,7 @@ test('ordinary members read only live assigned project schedules and experiment 
   assert.equal(state.access.assignedProgress,true);
   assert.deepEqual(Object.keys(state.records),['demands']);
   assert.deepEqual(state.records.demands.map(r=>r.id),[6,2,1]);
-  assert.deepEqual(state.records.demands.at(-1),{id:1,title:data.title,state:'实验中',planStart:data.planStart,expStart:data.expStart,expEnd:data.expEnd,sidStart:data.sidStart,latestDay:'2026-11-05',segment:1,reviews:[{action:review.action,review:review.review,segment:1,state:'waiting'}]});
+  assert.deepEqual(state.records.demands.at(-1),{id:1,title:data.title,state:'实验中',planStart:data.planStart,expStart:data.expStart,expEnd:data.expEnd,sidStart:data.sidStart,latestDay:'2026-11-05',segment:1,analysisMetric:'cost',reviews:[{action:review.action,review:review.review,segment:1,state:'waiting'}]});
   const timeline=id=>call('/api/workspace?view=member-timeline&id='+id,dev);
   const timelineResult=await (await timeline(1)).json();
   assert.equal(timelineResult.id,1);
@@ -320,4 +320,25 @@ test('follow-up appends and delivery dates survive either write order, retries a
   const result=(await snapshot(owner)).records.demands[0];
   assert.equal(result.planEnd,'2026-12-04');assert.equal(result.reportReferences[0].state,'waiting');
   assert.deepEqual(result.reportReferences[0].notes.map(n=>n.text).sort(),['排期前','排期后','等待答复'].sort());
+});
+
+test('member directory and report follow explicit and company metrics without exposing the company profile',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const {call,set,snapshot}=client(()=>db);
+  const markdown='---\ncompany: 示例\nprimary_metric: cvr\nexperiment_table: private_table\n---\nprivate_notes\nprimary_metric: deep';
+  await db.batch([db.prepare('INSERT INTO company_profiles(id,name,markdown,version) VALUES(?,?,?,1)').bind('default','示例',markdown)]);
+  assert.ok((await set(0,{...member,roleId:FlowTeam.memberRole})).ok);
+  const data={...row(1),state:'实验中',owner:dev.subject,analysisMetric:'ctr',segmentHistory:[
+    {number:1,analysisMetric:'click'},{number:2,analysisMetric:''},{number:3,analysisMetric:'private_notes'}]};
+  const changes=[data,{...row(2),state:'实验中',owner:dev.subject}].map(v=>({c:'demands',k:String(v.id),v}));
+  const result=await call('/api/workspace',owner,{revision:0,changes});
+  assert.equal(result.status,200,await result.text());
+  const list=await snapshot();
+  assert.deepEqual(list.records.demands.map(r=>[r.id,r.analysisMetric]),[[2,'cvr'],[1,'ctr']]);
+  const read=async id=>(await (await call('/api/workspace?view=member-experiment&id='+id,dev)).json()).experiment;
+  const report=await read(1);
+  assert.equal(report.analysisMetric,'ctr');
+  assert.equal((await read(2)).analysisMetric,'cvr');
+  assert.deepEqual(report.segmentHistory.map(s=>s.analysisMetric),['click','cvr','cvr']);
+  assert.doesNotMatch(JSON.stringify({report,list}),/private_notes|private_table|markdown/);
 });

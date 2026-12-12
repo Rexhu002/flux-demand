@@ -1,4 +1,5 @@
 import {imScope,imRows,imPublic,imSave,imCredentials,checkImAddress,imGatewayOrigins} from './im-settings.mjs';
+import {visibilityPrincipal} from './visibility.mjs';
 const imProviders=['feishu','wecom','webhook'];
 const imReply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 function configuredBots(env,company,actor){
@@ -13,6 +14,32 @@ function configuredBots(env,company,actor){
     ids.add(b.id);
   }
   return bots;
+}
+async function imSourceVisible(db,company,actor,source){
+  if(!db||!Number.isSafeInteger(source?.id)||typeof source.private!=='boolean')return false;
+  const named=company!=='default';
+  const {results:[row]}=await db.prepare(`SELECT v.principal,v.is_private,json_extract(r.payload,'$.visibility') visibility
+    FROM ${named?'company_records':'workspace_records'} r
+    LEFT JOIN demand_visibility v ON v.company_id=? AND v.demand_id=?
+    WHERE r.collection='demands' AND r.record_id=? ${named?'AND r.company_id=?':''}`)
+    .bind(company,source.id,String(source.id),...(named?[company]:[])).all();
+  if(!row)return false;
+  const privateNow=!!row.is_private||row.visibility==='private';
+  return privateNow===source.private&&(!privateNow||!!row.is_private&&row.principal===visibilityPrincipal(actor));
+}
+async function imReceipt(response,provider){
+  if(!response.ok)return 'rejected';
+  if(provider!=='webhook'){
+    const result=await response.json();
+    return (provider==='wecom'?result?.errcode:result?.code??result?.StatusCode)===0?'accepted':'rejected';
+  }
+  // Plain or empty 2xx responses acknowledge HTTP submission only.
+  const raw=await response.text();
+  let result;
+  try{result=JSON.parse(raw);}catch{return 'submitted';}
+  const flags=[result?.accepted,result?.success,result?.ok];
+  if(flags.includes(false)||result===false||result?.error)return 'rejected';
+  return flags.includes(true)?'accepted':'submitted';
 }
 export async function assistantImApi(request,env,company,actor,fetcher=fetch,db=null){
   if(!actor?.subject||!actor.issuer||actor.workAssistant!==true)return imReply({error:'仅超级管理员可使用个人机器人。'},403);
@@ -48,18 +75,24 @@ export async function assistantImApi(request,env,company,actor,fetcher=fetch,db=
   const test=body.action==='test';
   if(!test&&(body.action!=='send'||typeof body.text!=='string'||!body.text.trim()||new TextEncoder().encode(body.text).length>2000))
     return imReply({error:'提醒正文须在 2000 字节以内。'},400);
+  if(!test&&body.source!==undefined&&!await imSourceVisible(db,company,actor,body.source))
+    return imReply({error:'关联需求的可见范围已变化，请刷新后重新预览。'},409);
   const text=test?'流策工作助理 · 机器人连接测试':body.text.trim();
   const payload=bot.provider==='feishu'?{msg_type:'text',content:{text}}:
     bot.provider==='wecom'?{msgtype:'text',text:{content:text}}:{version:1,event:test?'assistant.test':'assistant.reminder',text};
+  const callId=crypto.randomUUID();
+  let receipt;
   try{
     const response=await fetcher(bot.url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
       headers:{'Content-Type':'application/json',...(bot.provider==='webhook'&&bot.token?{Authorization:'Bearer '+bot.token}:{})},body:JSON.stringify(payload)});
-    let ok=response.ok;
-    if(ok&&bot.provider!=='webhook'){
-      const result=await response.json();
-      ok=(bot.provider==='wecom'?result?.errcode:result?.code??result?.StatusCode)===0;
-    }
-    if(ok)return imReply({accepted:true});
-    return imReply({error:'机器人未接受消息，请检查 Webhook、平台限制及机器人设置。'},502);
-  }catch{return imReply({error:'未收到机器人确认，请先查看 IM 会话，再决定是否重试。'},502);}
+    receipt=await imReceipt(response,bot.provider);
+  }catch{receipt='unknown';}
+  // Keep the original success body for existing integrations. Only log receipt metadata.
+  console.info('IM receipt',callId,receipt);
+  const result=receipt==='unknown'?imReply({error:'未收到机器人确认，请先查看 IM 会话，再决定是否重试。'},502):
+    receipt==='rejected'?imReply({error:'机器人未接受消息，请检查 Webhook、平台限制及机器人设置。'},502):
+    imReply({accepted:true});
+  result.headers.set('X-Flowdesk-IM-Receipt',receipt);
+  result.headers.set('X-Flowdesk-IM-Call',callId);
+  return result;
 }

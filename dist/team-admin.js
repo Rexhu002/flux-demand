@@ -1,6 +1,19 @@
 'use strict';
 
 let teamPage=null,teamLoadNo=0;
+// Team and picker endpoints use different names for the same roster revision.
+function syncAssignmentDirectory(state){
+  const access=workspaceState?.access,revision=state.assignmentRevision??state.revision;
+  if(!access||!Array.isArray(state.assignmentPeople))return;
+  if(Number.isSafeInteger(access.assignmentRevision)&&(!Number.isSafeInteger(revision)||revision<access.assignmentRevision))return;
+  Object.assign(access,{assignmentPeople:state.assignmentPeople,assignmentRevision:revision,canEditDemandPersonnel:state.canEditDemandPersonnel!==false});
+}
+function showTeamSnapshot(state,company){
+  if(company!==companyId||teamPage?.company===company&&teamPage.revision>state.revision)return;
+  syncAssignmentDirectory(state);
+  teamPage={...state,company};
+  teamRender();
+}
 function teamPanel(){
   if(!demoMode&&!workspaceState?.access?.manageMembers)return '<p>公司管理员可在正式工作台管理角色与成员。</p><a class="outline" href="?demo=hive#company/access">试用角色与成员分配</a>';
   return '<div id="team-admin" aria-live="polite"><p>正在读取成员授权…</p></div>';
@@ -54,7 +67,7 @@ async function loadTeamPage(){
       const res=await fetch('/api/team-access?company='+encodeURIComponent(company),{credentials:'same-origin',cache:'no-store'});
       state=await res.json();if(!res.ok)throw Error(state.error||'读取授权失败');
     }
-    if(ticket===teamLoadNo&&company===companyId){teamPage={...state,company};if(state.assignmentPeople&&workspaceState?.access)workspaceState.access.assignmentPeople=state.assignmentPeople;teamRender();}
+    if(ticket===teamLoadNo)showTeamSnapshot(state,company);
   }catch(e){
     const host=document.querySelector('#team-admin');
     if(host&&ticket===teamLoadNo&&company===companyId)host.innerHTML='<p role="alert">'+esc(e.message)+'</p>'+teamButton('reload','重试');
@@ -150,7 +163,11 @@ document.addEventListener('submit',async e=>{
       const res=await fetch('/api/team-access?company='+encodeURIComponent(company),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,operation:op})});
       updated=await res.json();if(!res.ok)throw Error(updated.error||'保存失败');
     }
-    if(company===companyId){if(updated.assignmentPeople&&workspaceState?.access)workspaceState.access.assignmentPeople=updated.assignmentPeople;teamPage={...updated,company};if(dialog.querySelector('#team-editor')===f)dialog.close();teamRender();toast('已保存权限配置');}
+    if(company===companyId){
+      showTeamSnapshot(updated,company);
+      if(dialog.querySelector('#team-editor')===f)dialog.close();
+      toast('已保存权限配置');
+    }
   }catch(err){error.textContent=err.message;submit.disabled=false;
     if(err.message.includes('重新载入')){
       const reload=document.createElement('button');reload.type='button';reload.className='outline';reload.textContent='载入最新授权';

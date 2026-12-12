@@ -60,7 +60,7 @@ function selectDirection(comparisons,metric){
   const splitLabel=positive&&negative?positive+' 组正向 · '+negative+' 组负向':'';
   return {best,state,count:candidates.length,splitLabel};
 }
-function directionBadge(comparisons,source,metric){
+function directionBadge(comparisons,source,metric,run){
   const {best,state,count,splitLabel}=selectDirection(comparisons,metric);
   const name={positive:'正向',negative:'负向',flat:'持平',pending:'待判断'}[state];
   let text=name;
@@ -74,7 +74,8 @@ function directionBadge(comparisons,source,metric){
   const info=[source,metric.label+(metric.lower?'下降':'上升')+'为正向',best?.label,
     best?(best.lift==null?'对照值为 0，无法计算相对涨跌幅':'相对对照组的涨跌幅'):'暂无可比数据',
     count>1?'有正向结果时显示改善幅度最大的一组，否则显示表现最差的一组':''].filter(Boolean).join(' · ');
-  return '<span class="experiment-direction direction-'+state+'" title="'+esc(info)+'" aria-label="'+esc(metric.label+'方向：'+text+'。'+info)+'">'+esc(text)+'</span>'+(splitLabel?'<small class="direction-mix">'+splitLabel+'</small>':'');
+  const route=run?' data-summary-source="'+(run.aggregation==='workspace'?'workspace':'external')+'" data-summary-method="'+(run.did?'did':'ordinary')+'" data-summary-pair="'+esc(best?.pairKey||'')+'"':'';
+  return '<span class="experiment-direction direction-'+state+'"'+route+' title="'+esc(info)+'" aria-label="'+esc(metric.label+'方向：'+text+'。'+info)+'">'+esc(text)+'</span>'+(splitLabel?'<small class="direction-mix">'+splitLabel+'</small>':'');
 }
 function externalDirectionValue(v,key){
   if(!v)return null;
@@ -127,7 +128,7 @@ function externalDirectionBadge(run){
   const basis=(run.aggregation==='workspace'?'工作区':'外部')+' · '+(run.did?'DID':'普通实验');
   const {best}=selectDirection(comparisons,metric);
   const caption=[basis,overviewBasis(run,!!run.did),summaryGroupName(comparisons,best)].filter(Boolean).join(' · ');
-  return directionBadge(comparisons,basis+' · 全部版位 · 当前分段',metric)+'<span class="dir-source">'+esc(caption)+'</span>';
+  return directionBadge(comparisons,basis+' · 全部版位 · 当前分段',metric,run)+'<span class="dir-source">'+esc(caption)+'</span>';
 }
 function workspaceOrdinaryCandidates(row,readings){
   const metric=experimentMetricSpec(row);
@@ -224,7 +225,8 @@ function externalDidCandidates(run){
     const group=name(pair.treatment,'实验组')+' 对比 '+name(pair.control,'对照组');
     const label=[pair.placement,group].join(' · ');
     const c=didCandidate(pair.values,label,!pair.split&&run.arms.filter(a=>a.role==='treatment').length>1,run);
-    return c&&{...c,pairKey:JSON.stringify([!!pair.split,pair.control,pair.treatment]),placement:pair.placement,group,start:pair.first,date:pair.last};
+    const days=pair.metricDays?.[experimentMetricSpec(run).key]||pair;
+    return c&&{...c,pairKey:JSON.stringify([!!pair.split,pair.control,pair.treatment]),placement:pair.placement,group,start:days.first,date:days.last};
   }).filter(Boolean);
 }
 function compactExternalResult(run,method){
@@ -312,25 +314,33 @@ if(typeof customElements!=='undefined'){
     for(const id of ids)for(const [node,generation] of entries.get(id)){
       if(!node.isConnected||node.generation!==generation)continue;
       const run=data.get(id);
-      const current=run&&String(run.segment)===node.dataset.segment?{...run,analysisMetric:node.dataset.analysisMetric}:null;
-      if(node.homeReceive){node.homeReceive(current,failure);continue;}
+      const active=run&&String(run.segment)===node.dataset.segment?{...run,analysisMetric:node.dataset.analysisMetric}:null;
+      // Retain a successful result only for this mounted, unchanged scope on transient failures.
+      // An empty authorized response, a revoked grant or a configuration event clears it.
+      if(!failure){
+        node.lastSummary=active;
+        node.readAt=active?new Date(Date.now()+8*3600000).toISOString().slice(5,16).replace('T',' '):'';
+      }
+      const current=failure?node.lastSummary:active;
+      const warning=!failure?'':current?'刷新失败 · 上次读取 '+node.readAt+' 北京时间':'外部读取失败 · 暂看工作区';
+      if(node.homeReceive){node.homeReceive(current,failure,warning);continue;}
+      const notice=warning?'<small class="summary-read-warning">'+esc(warning)+'</small>':'';
       if(node.dataset.compact){
         const w=current?.did,match=!node.dataset.window||w&&node.dataset.window===[w.start,w.intervention,w.end,w.baselineEnd].filter(Boolean).join('/');
         const summary=current&&match?compactExternalResult(current,node.dataset.compact):'';
-        node.innerHTML=summary;node.hidden=!summary;
+        node.innerHTML=notice+summary;node.hidden=!summary&&!notice;
         node.toggleAttribute('data-compact-ready',!!summary);
         continue;
       }
       if(node.hasAttribute('data-direction-only')){
         const badge=current?externalDirectionBadge(current):'';
-        node.innerHTML=badge;node.hidden=!badge;
+        node.innerHTML=notice+badge;node.hidden=!badge&&!notice;
         node.toggleAttribute('data-external-direction',!!badge);
         continue;
       }
-      node.innerHTML=current?externalDayOverview(current,node.hasAttribute('data-expanded')):'';
+      node.innerHTML=notice+(current?externalDayOverview(current,node.hasAttribute('data-expanded')):'');
       const latest=current?.overview?current.overview.pairs.map(p=>p.last).sort().at(-1):current?.placements.map(p=>p.latest?.date||'').sort().at(-1);
       if(latest)node.dataset.externalReady=latest;else delete node.dataset.externalReady;
-      if(failure)node.textContent='外部摘要读取失败';
       node.hidden=!current&&!failure;
     }
     updateExperimentCoverage();
@@ -370,11 +380,23 @@ if(typeof customElements!=='undefined'){
     connectedCallback(){
       mounted.add(this);
       this.watcher=watchExperimentReads(this,{company:this.dataset.company,demandId:this.dataset.demand,
-        anchor:this.homePanel||this.parentElement||this,read:()=>queue(this)});
+        anchor:this.homePanel||this.parentElement||this,accept:detail=>{
+          if(detail.reason==='config'||detail.configVersion&&detail.configVersion!==this.lastSummary?.configVersion){
+            this.generation=(this.generation||0)+1;
+            this.lastSummary=null;
+            if(this.homeReceive)this.homeReceive(null,false,'');
+            else{
+              this.innerHTML='';this.hidden=true;
+              delete this.dataset.externalReady;
+              this.removeAttribute?.('data-compact-ready');this.removeAttribute?.('data-external-direction');
+            }
+          }
+          return true;
+        },read:()=>queue(this)});
       if(!poll)poll=setInterval(refreshMounted,60000);
     }
     disconnectedCallback(){
-      this.watcher?.close();this.generation++;mounted.delete(this);queued.delete(this);
+      this.watcher?.close();this.generation++;this.lastSummary=null;mounted.delete(this);queued.delete(this);
       if(!mounted.size){clearInterval(poll);poll=null;clearTimeout(batchTimer);batchTimer=null;}
     }
   });

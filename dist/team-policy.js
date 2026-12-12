@@ -75,8 +75,13 @@
       (permission==='revenue.summary.read'?e.revenueScopes.includes(row.workstreamId||row.scene):
         e.demandIds.includes(row.id)&&(!e.demandWorkstreams||e.demandWorkstreams.includes(row.workstreamId||row.cat))));
   }
+  // Only a recognized metric key may leave the company profile or a historical stage.
+  function memberMetric(value,companyMetric='cost'){
+    const keys=['cost','imp','click','deep','ctr','cvr','cpa'];
+    return keys.includes(value)?value:keys.includes(companyMetric)?companyMetric:'cost';
+  }
   // Project only the experiment fields used by the read-only reports.
-  function memberExperiment(row){
+  function memberExperiment(row,companyMetric){
     function pick(value,keys){
       const out={};
       for(const key of keys.split(' ')){
@@ -94,6 +99,7 @@
     }
     function stage(value){
       const out=pick(value,'number state start closed sid sidStart experimentId primaryMetric unit launchDate expStart expEnd collected placements trackingPlacements mergeTrackingPlacements');
+      out.analysisMetric=memberMetric(value?.analysisMetric,companyMetric);
       if(value?.experimentArms?.length)out.experimentArms=list(value.experimentArms,'name role sid share strategy');
       out.partitionDelays=list(value?.partitionDelays,'dt sid');
       out.dailyMeasurements=list(value?.dailyMeasurements,'date updatedAt confirmedAt control treatment unit metric experimentId placement rollupPlacements');
@@ -107,5 +113,5 @@
     }
     return {...stage(row),id:row.id,segmentHistory:(row.segmentHistory||[]).map(stage)};
   }
-  globalThis.FlowTeam={memberExperiment,permissions,defaults,apply,allows,superRole,adminRole,memberRole,isSystem,isFixed,normalize};
+  globalThis.FlowTeam={memberExperiment,memberMetric,permissions,defaults,apply,allows,superRole,adminRole,memberRole,isSystem,isFixed,normalize};
 })();

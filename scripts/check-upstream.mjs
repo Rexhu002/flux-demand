@@ -39,8 +39,9 @@ function patchFiles(path){
 
 try{
   const {values:v}=parseArgs({options:{
-    baseline:{type:'string'},mirror:{type:'string'},ref:{type:'string'},compare:{type:'string'},patch:{type:'string'},'patch-files':{type:'string'},'verify-tree':{type:'string'},tree:{type:'string'},manifest:{type:'string'}
+    baseline:{type:'string'},mirror:{type:'string'},ref:{type:'string'},compare:{type:'string'},patch:{type:'string'},'patch-files':{type:'string'},'verify-tree':{type:'string'},'release-dir':{type:'string'},tree:{type:'string'},manifest:{type:'string'}
   }});
+  if(v['release-dir']&&!v['verify-tree'])throw Error('--release-dir 需要同时提供 --verify-tree 部署目录');
   if([v.mirror,v.compare,v.manifest].filter(Boolean).length>1||!(v.mirror||v.compare||v.manifest||v['verify-tree'])||(!v.mirror&&v.ref))
     throw Error('选择 --mirror <镜像目录> [--ref refs/heads/stable] 或 --compare <GitHub 比较 JSON>，可加 --baseline <文件> 和 --patch <补丁>。');
   const base=v.baseline?readFileSync(v.baseline,'utf8').trim():upstreamBaseline(root);

@@ -18,6 +18,14 @@ function resolveDidWindow(row,w,through){
   return {...fixed,end};
 }
 function currentDidWindow(row){return resolveDidWindow(row,storedDidWindow(row));}
+// Locate the stored window by its original daily series first. The report's
+// display metric is independent of that series and must not rename it on disk.
+function didAnalysisWindow(row,w){
+  if(!w)return w;
+  const key=row.analysisMetric||(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric);
+  const metric=key&&didMetricList(w).find(m=>m.key===key);
+  return metric?{...w,metric:metric.label,unit:metric.unit}:w;
+}
 const didDates=[['start','空转开始日'],['baselineEnd','空转结束日'],['end','本次分析截至']];
 function firstDidSegment(row){return (row.number||runNumber(row))===1;}
 function canReadEarlierBaseline(row,w){
@@ -27,6 +35,8 @@ function canReadEarlierBaseline(row,w){
 function didCalendar(row,w,sids){
   const calendar=experimentCalendar(row,undefined,undefined,sids);
   if(canReadEarlierBaseline(row,w)&&calendar.first&&w.start<calendar.first)calendar.first=w.start;
+  const cutoff=(row.archived||row.state==='已结束')&&(row.externalEnd||row.demandEnd||row.collected||row.expEnd||String(row.updated||'').slice(0,10));
+  calendar.last=[calendar.last,row.expEnd,cutoff].filter(Boolean).sort()[0];
   calendar.excluded.set(w.intervention,'策略生效日');
   return calendar;
 }
@@ -196,7 +206,6 @@ function didObservations(row,w,cache){
     for(const date of samples.keys())if(scopes.length!==selectedPlaces.length||!scopes.every(s=>s.shared.has(date)))samples.delete(date);
     label+=' · 各组共同完整日';
   }
-  if(row.expEnd&&calendar.last>row.expEnd)calendar.last=row.expEnd;
   if(places.length)label+=' · '+(places.length>1?'合并流量版位 ':'流量版位 ')+places.join('、');
   return {samples,calendar,label};
 }
@@ -310,15 +319,15 @@ function workspaceDidComparisons(row,w){
   const chosen=w.observationSource;
   const multiplePlaces=new Set(options.map(o=>o.group.placement)).size>1;
   const available=options.map(o=>({key:o.key,label:o.group.name+' 相对 '+(knownArms(row).find(a=>a.role==='control'&&a.sid===o.group.controlSid)?.name||o.group.controlSid)+(multiplePlaces&&o.group.placement?' · '+o.group.placement:'')}));
-  if(chosen&&!available.some(o=>o.key===chosen)||!available.length||!chosen&&!uniqueDidGroup(row,options)&&row.dailyMeasurements?.length){
-    available.unshift({key:chosen&&!available.some(o=>o.key===chosen)?chosen:'daily',label:chosen&&chosen!=='daily'&&!options.some(o=>o.key===chosen)?'已保存的分组':'整段实验日报'});
+  if(chosen==='daily'||!available.length||!chosen&&!uniqueDidGroup(row,options)&&row.dailyMeasurements?.length){
+    available.unshift({key:'daily',label:'整段实验日报'});
   }
   const cache=new Map();
   return available.map(o=>didComparison(w,o.label,o.key,metric=>
     didObservations(row,{...w,observationSource:o.key,metric:metric.label,unit:metric.unit},cache)));
 }
 function didPanel(row,readOnly=false,pair="",observation=""){
-  const w=currentDidWindow(row),head=didPanelHeader(row,readOnly,w);
+  const w=didAnalysisWindow(row,currentDidWindow(row)),head=didPanelHeader(row,readOnly,w);
   if(!w||!validDidWindow(w))return head+didWindowHint(row,readOnly);
   const chosen=w.observationSource,comparisons=workspaceDidComparisons(row,w);
   const sources=didSources(row,w);
@@ -331,7 +340,7 @@ function didPanel(row,readOnly=false,pair="",observation=""){
   const requested=pair==='[false,"control","treatment"]'?'daily':matches.length===1?matches[0].key:null;
   // A saved observation distinguishes the same SID pair on different placements.
   const selected=observation?comparisons.findIndex(o=>o.key===observation&&(o.key==='daily'||sources.some(s=>s.key===o.key))):
-    pair?comparisons.findIndex(o=>o.key===requested):Math.max(0,comparisons.findIndex(o=>o.key===chosen));
+    pair?comparisons.findIndex(o=>o.key===requested):chosen?comparisons.findIndex(o=>o.key===chosen):0;
   const picker=comparisons.length?'<label class="report-group-choice" '+(comparisons.length===1&&selected>=0?'hidden':'')+'>比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>请确认版位和分组</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
   return '<section class="did-comparisons"><did-focus hidden></did-focus>'+picker+head+didMatrix(comparisons,w,row.reportOrder)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-placement="'+esc(place(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }
@@ -359,7 +368,7 @@ document.addEventListener('change',event=>{
   if(workspace&&typeof rememberWorkspacePair==='function')rememberWorkspacePair(workspace);
 });
 function didPanelHeader(row,readOnly,w,external=false){
-  const metric=experimentMetricLabel(didSeries(row).metric);
+  const metric=experimentMetricLabel(w?.metric||didSeries(row).metric);
   const canConfigure=!readOnly;
   return '<div class="exp-caption"><h3>双重差分（DID）'+(metric?' · '+esc(metric):'')+'</h3>'+(canConfigure?'<button class="outline" '+(external?'data-did-external ':'')+'data-did-setup="'+row.id+'">'+(w?'调整窗口':'设置分析窗口')+'</button>':'')+'</div>';
 }

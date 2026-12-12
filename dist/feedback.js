@@ -2,6 +2,7 @@
 
 const feedbackStates=['待跟进','跟进中','已处理'];
 const feedbackFilter={status:['待跟进','跟进中'],owner:[]};
+let savedFeedbackId='';
 function feedbackRecords(){return databaseRecords('feedback');}
 function feedbackDemandName(id){
   const demand=rows.find(r=>r.id===id);
@@ -30,8 +31,7 @@ function feedbackCard(f){
 }
 function renderFeedback(){
   const items=feedbackRecords();
-  const owners=[...new Set(items.map(f=>f.owner).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
-  feedbackFilter.owner=feedbackFilter.owner.filter(id=>owners.includes(id));
+  const owners=[...new Set([...feedbackFilter.owner,...items.map(f=>f.owner).filter(Boolean)])].sort((a,b)=>a.localeCompare(b,'zh'));
   $('#feedback-space').innerHTML='<div class="feedback-heading"><h2>会议反馈</h2>'+feedbackCreateButton()+'</div>'+
     (typeof workspaceState.access?.publicReadOnly==='boolean'?'<p>公开体验库对访客可见，请仅填写示例内容。</p>':'')+
     '<div class="feedback-filters">'+multiPicker('feedback-status','状态',feedbackStates,feedbackFilter.status)+
@@ -43,20 +43,25 @@ function drawFeedbackResults(){
   const filtered=items.filter(f=>anySelected(feedbackFilter.owner,[f.owner])&&anySelected(feedbackFilter.status,[f.status]))
     .sort((a,b)=>Number(a.status==='已处理')-Number(b.status==='已处理')||(a.dueDate||'9999').localeCompare(b.dueDate||'9999')||b.updatedAt.localeCompare(a.updatedAt));
   $('#feedback-count').textContent=filtered.length+' 条反馈';
-  $('#feedback-results').innerHTML=filtered.length?filtered.map(feedbackCard).join(''):'<p class="feedback-empty">'+(items.length?'当前筛选下没有反馈。':'还没有会议反馈。散会后点「记反馈」，先记下要跟进的事。')+'</p>';
+  const saved=items.find(f=>f.id===savedFeedbackId);
+  savedFeedbackId='';
+  const receipt=saved&&!filtered.includes(saved)?'<p class="feedback-last" role="status">'+esc(feedbackDemandName(saved.demandId))+
+    ' · 已保存，不在当前筛选中，剩余 '+filtered.length+' 条。<button type="button" class="feedback-link" data-feedback-id="'+esc(saved.id)+'">'+
+    (saved.status==='已处理'?'查看已处理项':'查看刚保存的反馈')+'</button></p>':'';
+  $('#feedback-results').innerHTML=receipt+(filtered.length?filtered.map(feedbackCard).join(''):receipt?'':'<p class="feedback-empty">'+(items.length?'当前筛选下没有反馈。':'还没有会议反馈。散会后点「记反馈」，先记下要跟进的事。')+'</p>');
 }
 
-function feedbackForm(item,demandId=null,back=null){
+function feedbackForm(item,demandId=null,back=null,draft=null){
   const readonly=Boolean(workspaceState.access?.publicReadOnly);
   const id=item?.id||activityUuid(),link=item?.demandId??demandId;
   const linkedRows=rows.filter(r=>!r.archived||r.id===link);
   const history=item?.updates.length?'<section class="feedback-history"><h3>跟进记录</h3><ol>'+[...item.updates].reverse().map(u=>'<li><small>'+esc(activityTime(u.at))+' · '+esc(u.status)+'</small><p>'+esc(u.note)+'</p></li>').join('')+'</ol></section>':'';
   openDialog(dhead(item?'跟进反馈':'记会议反馈')+'<form id="feedback-form" data-watch-draft data-feedback-key="'+esc(id)+'" data-back="'+(back||'')+'" data-version="'+esc(item?.updatedAt||'')+'"><div class="dbody">'+
-    '<fieldset class="feedback-fields"'+(readonly?' disabled':'')+'><label class="field">反馈内容<textarea name="text" rows="3" required maxlength="2000" placeholder="会上提了什么？需要解决什么问题？">'+esc(item?.text)+'</textarea></label>'+
+    '<fieldset class="feedback-fields"'+(readonly?' disabled':'')+'><label class="field">反馈内容<textarea name="text" rows="3" required maxlength="2000" placeholder="会上提了什么？需要解决什么问题？">'+esc(item?.text??draft?.text)+'</textarea></label>'+
     '<div class="formgrid"><label class="field">会议日期<input type="date" name="meetingDate" required value="'+esc(item?.meetingDate||reportToday())+'"></label><label class="field">会议名称<input name="meeting" maxlength="120" value="'+esc(item?.meeting)+'" placeholder="例如：策略周会"></label></div>'+
     '<label class="field">关联需求<select name="demandId">'+feedbackOption('','暂不关联',link)+
     (link&&!linkedRows.some(r=>r.id===link)?feedbackOption(link,feedbackDemandName(link),link):'')+linkedRows.map(r=>feedbackOption(r.id,feedbackDemandName(r.id),link)).join('')+'</select></label>'+
-    '<div class="formgrid"><label class="field">跟进人'+assignmentSelect(item?.owner||'',true)+'</label><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate)+'"></label></div>'+
+    '<div class="formgrid"><label class="field">跟进人'+assignmentSelect(item?.owner||'',true)+'</label><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate??draft?.dueDate)+'"></label></div>'+
     (item?'<label class="field">处理状态<select name="status">'+feedbackStates.map(s=>feedbackOption(s,s,item.status)).join('')+'</select></label>':'')+
     (item&&!readonly?'<label class="field">本次跟进<textarea rows="2" name="note" maxlength="1500" placeholder="补充进展、下一步或处理结论"></textarea></label>':'')+'</fieldset>'+history+
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>关闭</button>'+
@@ -101,8 +106,7 @@ document.addEventListener('submit',async e=>{
   try{
     await writeCollections({feedback:old?items.map(f=>f.id===id?entry:f):[...items,entry]});
   }catch(ex){error.textContent=ex.message;submit.disabled=false;return;}
-  if(!anySelected(feedbackFilter.status,[status]))feedbackFilter.status=[status];
-  if(!anySelected(feedbackFilter.owner,[entry.owner]))feedbackFilter.owner=[];
+  savedFeedbackId=entry.id;
   const back=Number(form.dataset.back);
   if(document.querySelector('#feedback-form')===form){
     dialog.close();render();if(back)details(back);

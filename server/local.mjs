@@ -7,7 +7,8 @@ import {localAuthenticator,storedLocalSecret} from './local-auth.mjs';
 import {demoApi} from './demo.mjs';
 import {loadCompanyPolicies} from './company-policy.mjs';
 import http from 'node:http';
-import {gzipSync} from 'node:zlib';
+import {gzip,gzipSync} from 'node:zlib';
+import {promisify} from 'node:util';
 import {prepareWebAssets} from '../scripts/web-assets.mjs';
 import {Readable} from 'node:stream';
 import {ingestApi} from './ingest.mjs';
@@ -24,7 +25,10 @@ const auth=localAuthenticator(process.env,directory);
 const db=openDatabase(resolve(directory,'flowdesk.sqlite'));
 const site=new URL('../dist/',import.meta.url);
 const webAssets=Object.create(null),versions=prepareWebAssets(webAssets);
-const compressed=new Map();
+const compressed=new Map(),gzipJson=promisify(gzip);
+function acceptsGzip(req){
+  return (req.headers['accept-encoding']||'').split(',').some(part=>/^\s*gzip\s*(?:;\s*q=(?:1(?:\.0+)?|0?\.\d*[1-9]\d*))?\s*$/i.test(part));
+}
 const deployedBaseline=upstreamBaseline(new URL('../',import.meta.url));
 const companyBuild=(await readFile(new URL('../COMPANY_BUILD',import.meta.url),'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;})).trim();
 serverEnv.FLOWDESK_COMPANY_BUILD=companyBuild;
@@ -61,7 +65,16 @@ const server=http.createServer(async(req,res)=>{
       const request=new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
         body:req.method==='POST'?Buffer.concat(chunks):undefined});
       const result=await workbenchApi(request,db,serverEnv,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'',verified,deployedBaseline);
-      res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
+      const headers=Object.fromEntries(result.headers);
+      let data=Buffer.from(await result.arrayBuffer());
+      if(request.method==='GET'&&result.ok&&path==='/api/workspace'&&data.length>=16384){
+        headers.vary='Accept-Encoding';
+        if(acceptsGzip(req)){
+          data=await gzipJson(data,{level:1});
+          headers['content-encoding']='gzip';headers['content-length']=data.length;
+        }
+      }
+      res.writeHead(result.status,headers);res.end(data);return;
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);res.end();return;}
     if(path==='/download/flowdesk.tar.gz'){
@@ -77,7 +90,7 @@ const server=http.createServer(async(req,res)=>{
       res.setHeader('Cache-Control','private, max-age=31536000, immutable');
     if(Object.hasOwn(webAssets,key)){
       res.setHeader('Vary','Accept-Encoding');
-      if((req.headers['accept-encoding']||'').split(',').some(part=>/^\s*gzip\s*(?:;\s*q=(?:1(?:\.0+)?|0?\.\d*[1-9]\d*))?\s*$/i.test(part))){
+      if(acceptsGzip(req)){
         if(!compressed.has(key))compressed.set(key,gzipSync(content));
         res.setHeader('Content-Encoding','gzip');content=compressed.get(key);
       }

@@ -114,7 +114,8 @@ function experimentGlanceCard(row,readings){
   const shown=primary.flatMap(r=>evidenceForReading(evidence,r));
   const remaining=evidence.filter(e=>!shown.includes(e));
   const mix=homeDirectionMix(row,primary);
-  const body=(mix?'<small class="direction-mix">'+mix+'</small>':'')+decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[],row)).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
+  const notice=!readings.length&&homeFeeds.get(row)?.readWarning;
+  const body=(notice?'<small class="summary-read-warning">'+esc(notice)+'</small>':'')+(mix?'<small class="direction-mix">'+mix+'</small>':'')+decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[],row)).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
   const groups=row.experimentArms?row.experimentArms.map(a=>a.name+' · '+a.sid).join(' / '):row.sid?'SID '+row.sid:'';
   return '<article class="glance-card" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(readings.length)+'"><header class="glance-context"><span class="record-title-line"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+pill(row.state,states,stateColors)+'</span><button type="button" class="mobile-exp-link" aria-label="查看'+esc(row.title)+'实验明细" data-experiment-link="'+row.id+'"'+homeReportAttrs(readings[0])+'>'+icon('right')+'</button>'+
     (groups?'<small>'+esc(groups)+'</small>':'')+'</header>'+body+
@@ -220,7 +221,7 @@ function glanceComparison(demands,counts){
   const head=['实验名称 / 分组',(hasDid?'比较基准':'对照组')+metric,'实验组'+metric,(normalized?'等流量':'')+metric+'变化','点击数变化','转化数变化','CTR 变化','CVR 变化','CPA 变化'];
   const body=entries.map(({key,row,reading:r,group,mix})=>{
     const active=key===deskSelection,delta=r?deskChange(r):'待出数';
-    return '<tr class="'+(active?'selected':'')+'" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(r)+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([labels.size>1?demandProfile(row).metricLabel:'',group,mix,r?.placement,r?.kind&&r.source?r.kind:''].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+homeDeltaValue('span',delta)+'</span></th>'+
+    return '<tr class="'+(active?'selected':'')+'" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(r)+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([labels.size>1?demandProfile(row).metricLabel:'',group,mix,r?.placement,r?.kind&&r.source?r.kind:homeFeeds.get(row)?.readWarning||''].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+homeDeltaValue('span',delta)+'</span></th>'+
       [deskValues(r?.control,r?.unit,r?.metric),deskValues(r?.treatment,r?.unit,r?.metric),delta,...['点击','深转化','CTR','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta '+homeDeltaClass(v):i>2?homeDeltaClass(v):'')+'">'+(i===2&&r?'<button type="button" class="delta-evidence" aria-controls="home-inspector" aria-label="'+esc(row.title+' · '+group+' · '+(r.comparison||'相对变化')+' '+v+'，查看计算依据')+'">'+esc(v)+'</button>'+(!uniform?'<small>'+esc(r.comparison||'相对变化')+'</small>':''):esc(v))+'</td>').join('')+'</tr>';
   }).join('');
   const choice=(v,label,active)=>'<option value="'+esc(v)+'" '+(v===active?'selected':'')+'>'+esc(label)+'</option>';
@@ -279,10 +280,10 @@ function syncHomeFeeds(panel,eligible){
     Object.assign(node.dataset,{company:companyId,demand:String(row.id),segment:String(runNumber(row)),analysisMetric:row.analysisMetric||'',compact:'1'});
     node.hidden=true;
     node.homePanel=panel;
-    node.homeReceive=(run,failed)=>{
+    node.homeReceive=(run,failed,warning='')=>{
       if(!homeFeeds.has(row)||node.dataset.company!==companyId)return;
       const previousFailure=node.failed;node.failed=failed;
-      if(failed&&node.run)return; // keep the last successful result during a transient read failure
+      node.readWarning=warning;
       if(previousFailure===failed&&JSON.stringify(node.run)===JSON.stringify(run))return;
       node.run=run;
       if(homePaintPending||view.nav!=='首页')return;
@@ -326,7 +327,8 @@ function homeExternalReadings(run,w){
     metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:c.changes?c.changes[k]:measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift}))}));
 }
 function homeReadouts(row,today){
-  const key=today+'/'+demandProfile(row).primary_metric,run=homeFeeds.get(row)?.run;
+  const feed=homeFeeds.get(row),warning=feed?.readWarning;
+  const key=today+'/'+demandProfile(row).primary_metric+'/'+(warning||''),run=feed?.run;
   const cached=homeReadoutCache.get(row);
   if(cached?.key===key&&cached.run===run)return cached.readings;
   const w=summaryDidWindow(row);
@@ -340,6 +342,7 @@ function homeReadouts(row,today){
         sources.find(s=>s.key===p.key)?.group.placement,w,'workspace',row)).filter(Boolean);
     }else readings=currentExperimentReadouts(row);
   }
+  if(warning)readings=readings.map(r=>({...r,kind:[warning,r.kind].filter(Boolean).join(' · ')}));
   homeReadoutCache.set(row,{key,run,readings});
   return readings;
 }
@@ -469,6 +472,8 @@ function poolTable(data) {
 }
 
 async function quickSave(id,field,raw,previous) {
+  const editor=field==='title'&&activeCell?.field===field&&activeCell.id===id?activeCell:null;
+  if(editor?.saving)return;
   const value = String(raw).trim();
   const current=rows;
   const row = current.find(r=>r.id===id);
@@ -486,7 +491,11 @@ async function quickSave(id,field,raw,previous) {
   const log=poolLabels[field]+'由「'+row[field]+'」调整为「'+value+'」';
   const updated=current.map(r=>r.id!==id?r:{...r,[field]:field==='rank'?r.rank:value,updated:now,logs:[...r.logs,{at:now,text:log}]});
   const next=field==='rank'?rankPool(updated,id,Number(value)):updated;
-  if (!await save(next)) {
+  if(editor)editor.saving=true;
+  let saved;
+  try{saved=await save(next);}
+  finally{if(editor)editor.saving=false;}
+  if (!saved) {
     if (choices) {
       const select=document.querySelector('tr[data-id="'+id+'"] [data-quick-select="'+field+'"]');
       const latest=rows.find(r=>r.id===id);
@@ -498,9 +507,30 @@ async function quickSave(id,field,raw,previous) {
     const index=filtered().findIndex(r=>r.id===id);
     if (index>=0) view.page=Math.floor(index/per)+1;
   }
+  // A response acknowledges only the text that was submitted. The editor may
+  // already contain a second draft, even if filtering has detached the cell.
+  let pendingTitle=false,selection;
+  if(editor&&rows.find(r=>r.id===id)?.title===value){
+    const current=activeCell?.key===editor.key&&activeCell.field==='title'?activeCell:null;
+    const input=current?.host.querySelector('input');
+    const latest=input?.value??titleDrafts.get(editor.key)?.value;
+    if(current)current.previous=value;
+    if(latest!=null&&latest!==raw&&latest!==value){
+      pendingTitle=true;
+      titleDrafts.set(editor.key,{id,previous:value,value:latest});
+      if(input&&document.activeElement===input)selection=[input.selectionStart,input.selectionEnd];
+    }else{
+      if(input)input.value=value;
+      titleDrafts.delete(editor.key);
+    }
+  }
   if (field==='state') refreshDemandState(id);
   else render();
-  toast(poolLabels[field]+'已保存');
+  if(selection&&activeCell?.key===editor.key&&activeCell.field==='title'){
+    const input=activeCell.host.querySelector('input');
+    input?.focus({preventScroll:true});input?.setSelectionRange(...selection);
+  }
+  toast(pendingTitle?'已保存提交的名称，后续修改尚未保存':poolLabels[field]+'已保存');
 }
 
 let personEditor=null;

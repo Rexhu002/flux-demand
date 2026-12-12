@@ -6,7 +6,8 @@ import {restoreBackup} from './restore.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
 const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems','feedback'];
-const bodyLimit=8*1024*1024;
+export const workspaceBodyLimit=8*1024*1024;
+export const workspaceRecordLimit=900000;
 function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
@@ -442,6 +443,7 @@ function homeDemand(row,compactFacts=false){
     return fields;
   }
   const summary=compact(row);
+  delete summary.weeklyNotes;
   if(row.reportReferences)summary.reportReferences=row.reportReferences.filter(r=>r.action).map(({id,owner,segment,review,action,result,state})=>({id,owner,segment,review,action,result,state}));
   if(!row.archived && row.sidDaily?.length && (row.experimentArms?.length || row.metricGroups?.length)){
     const packed=compactFacts&&FlowHomeSeries.pack(row.sidDaily);
@@ -456,13 +458,20 @@ async function getWorkspace(db,company,actor,{view='',reportId,access,series=fal
   // A single report check uses the same visibility rules as a full workspace read.
   const chinaNow=Date.now()+8*3600000;
   const chinaDay=offset=>new Date(chinaNow+offset*86400000).toISOString().slice(0,10);
+  // Only memoize named read-only projections after member/role checks. Encode
+  // the same effective privileges and full roster projection used in this response.
+  const memo=principal&&['home-series','work','reporting'].includes(view)&&series
+    ?db.readMemo?.(JSON.stringify(['workspace',scope,principal,view,chinaDay(0),
+       !!actor.owner,!!actor.managementRole,actor.workAssistant!==false,access])):null;
+  const respond=json=>new Response(json,{headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+  if(memo?.value)return respond(memo.value);
   const homeFilter=` AND (r.collection IN ('demands','assistantItems') OR (r.collection='revenue' AND json_extract(r.payload,'$.date') BETWEEN ? AND ?))`;
   const personalFocus=`LEFT JOIN assistant_focus f ON r.collection='assistantItems' AND f.company_id=? AND f.item_id=r.record_id AND f.principal=?`;
   const payload=`CASE r.collection WHEN 'assistantItems' THEN CASE WHEN f.focus_date IS NULL THEN json_remove(r.payload,'$.focusDate')
     ELSE json_set(r.payload,'$.focusDate',f.focus_date) END ${index?`WHEN 'reportHistory' THEN CASE
       WHEN (json_extract(r.payload,'$.mode')='week' AND json_extract(r.payload,'$.usedForBriefing')=1)
         OR EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=? AND is_private=1 AND principal<>?) THEN r.payload
-      ELSE json_remove(r.payload,'$.markdown') END`:''} ${home?`WHEN 'demands' THEN json_remove(r.payload,'$.dailyRevisions','$.manualObservations','$.dailyProgress','$.weeklyNotes','$.desc')
+      ELSE json_remove(r.payload,'$.markdown') END`:''} ${home?`WHEN 'demands' THEN ${db.readMemo?'r.payload':"json_remove(r.payload,'$.dailyRevisions','$.manualObservations','$.dailyProgress','$.weeklyNotes','$.desc')"}
     WHEN 'revenue' THEN json_remove(r.payload,'$.customers')`:''} ELSE r.payload END AS payload`;
   const reportOnly=['report','report-index'].includes(view);
   const selection=home?homeFilter:view==='work'?" AND r.collection<>'reportHistory'":reportOnly?` AND ((r.collection='reportHistory'${reportId?' AND r.record_id=?':''}) OR (r.collection='demands' AND r.record_id IN
@@ -501,7 +510,11 @@ async function getWorkspace(db,company,actor,{view='',reportId,access,series=fal
     snapshot.records.demands=snapshot.records.demands.map(row=>homeDemand(row,view==='home-series'));
     snapshot.records.revenue=snapshot.records.revenue.map(({customers,...row})=>row);
   }
-  return reply({schemaVersion:1,revision:results[0].revision,...snapshot,...(home?{projection:'home'}:['work','reporting'].includes(view)?{projection:view}:{})});
+  const data={schemaVersion:1,revision:results[0].revision,...snapshot,...(home?{projection:'home'}:['work','reporting'].includes(view)?{projection:view}:{})};
+  if(!memo)return reply(data);
+  const json=JSON.stringify(data);
+  memo.put(json);
+  return respond(json);
 }
 async function markReportVersion(db,company,actor,mark){
   if(!mark||typeof mark.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(mark.id)||typeof mark.used!=='boolean')invalid('报告版本或标记无效');
@@ -523,7 +536,7 @@ async function appendReportSnapshot(db,company,record){
   const id=identity('reportHistory',record);
   if(record.mode!=='standup'&&!record.comparison)invalid('新增快照缺少对比周期');
   const payload=JSON.stringify(record);
-  if(new TextEncoder().encode(payload).length>900000)invalid('单条记录超过 900 KB',413);
+  if(new TextEncoder().encode(payload).length>workspaceRecordLimit)invalid('单条记录超过 900 KB',413);
   const insert=company?
     db.prepare(`INSERT INTO company_records(company_id,collection,record_id,payload)
       SELECT id,'reportHistory',?,? FROM company_profiles WHERE id=?
@@ -539,6 +552,7 @@ async function appendReportSnapshot(db,company,record){
   if(!results.length)invalid('公司空间不存在',404);
   const saved=JSON.parse(results[0].payload);
   if(['mode','start','end','through','scope','markdown','sinceAt','observedThroughAt'].some(key=>saved[key]!==record[key])||
+      JSON.stringify(saved.weekDecisions)!==JSON.stringify(record.weekDecisions)||
       ['kind','start','end'].some(key=>saved.comparison?.[key]!==record.comparison?.[key]))invalid('历史版本编号冲突，原始版本已保留',409);
   return reply({added:false,record:saved});
 }
@@ -571,7 +585,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   if(!request.headers.get('content-type')?.startsWith('application/json'))return reply({error:'需要 JSON 请求'},415);
   if(request.headers.get('sec-fetch-site')==='cross-site')return reply({error:'只能从工作台提交修改'},403);
   const raw=await request.text();
-  if(new TextEncoder().encode(raw).length>bodyLimit)invalid('单次写入上限为 8 MiB',413);
+  if(new TextEncoder().encode(raw).length>workspaceBodyLimit)invalid('单次写入上限为 8 MiB',413);
   let patch;
   try{patch=JSON.parse(raw);}catch{invalid('无效的 JSON');}
   if(actor?.demandPolicy)actor={...actor,operation:patch?.restore?'restore':actor.operation||'edit',policyDeadline:actor.policyDeadline||Date.now()+10000,policyFields:new Set()};
@@ -706,7 +720,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
     if(seen.has(key))invalid('同一记录重复提交');
     seen.add(key);
     const size=new TextEncoder().encode(JSON.stringify(change)).length;
-    if(size>900000)invalid('单条记录超过 900 KB',413);
+    if(size>workspaceRecordLimit)invalid('单条记录超过 900 KB',413);
   }
   // Read old values only after verifying their revision. CAS in the batch
   // protects this read against any later concurrent modification.
@@ -726,7 +740,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   const ordered=revenueDeletes.length?[...revenueDeletes,...patch.changes.filter(change=>change.c!=='revenue'||change.v!==null)]:patch.changes;
   for(const change of ordered){
     const size=new TextEncoder().encode(JSON.stringify(change)).length;
-    if(bytes+size>900000)flush();
+    if(bytes+size>workspaceRecordLimit)flush();
     chunk.push(change);bytes+=size+1;
   }
   flush();

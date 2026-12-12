@@ -40,7 +40,7 @@ function assignedDemandScope(companyId,verified,grant){
       OR EXISTS (SELECT 1 FROM json_each(r.payload,'$.engineers') WHERE type='text' AND value=?))`,args:[companyId,grant.accessRevision,grant.expiresAt,grant.expiresAt?Date.parse(grant.expiresAt):null,
       companyId,visibilityPrincipal(verified),verified.subject,verified.subject,verified.subject]};
 }
-async function assignedProgressRead(db,companyId,companies,verified,grant,viewer,demandId=null,view=null){
+async function assignedProgressRead(db,companyId,companies,verified,grant,viewer,demandId,view,companyMetric){
   const scope=assignedDemandScope(companyId,verified,grant);
   const scoped=companyId!=='default';
   const table=scoped?'company_records':'workspace_records';
@@ -57,7 +57,7 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
     (SELECT json_group_array(json_object('action',value->>'action','review',value->>'review','segment',value->>'segment','state',coalesce(value->>'state','open')))
       FROM json_each(r.payload,'$.reportReferences') WHERE value->>'owner'=? AND length(value->>'action')>0
         AND coalesce(value->>'state',CASE WHEN length(value->>'result')>0 THEN 'done' ELSE 'open' END)<>'done') reviews,
-    json_extract(r.payload,'$.state') state,json_array_length(r.payload,'$.segmentHistory') pastSegments,
+    json_extract(r.payload,'$.state') state,json_extract(r.payload,'$.analysisMetric') analysisMetric,json_array_length(r.payload,'$.segmentHistory') pastSegments,
     json_extract(r.payload,'$.ganttExperimentPlan.start') planA,json_extract(r.payload,'$.ganttExperimentPlan.end') planB,json_extract(r.payload,'$.ganttExperimentPlan.segment') planSegment,
     (coalesce(json_array_length(r.payload,'$.metricGroups'),0)>0 OR coalesce(json_array_length(r.payload,'$.dailyMeasurements'),0)>0
       OR coalesce(json_array_length(r.payload,'$.sidDaily'),0)>0 OR coalesce(json_array_length(r.payload,'$.experimentArms'),0)>0
@@ -75,14 +75,17 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
       }));
       return memberReply({id:Number(demandId),timeline:globalThis.DemandTimeline.events(row),...(reviews.length?{reviews}:{})});
     }
-    return memberReply({experiment:globalThis.FlowTeam.memberExperiment(row)});
+    return memberReply({experiment:globalThis.FlowTeam.memberExperiment(row,companyMetric)});
   }
   const demands=results.map(r=>{
     const out={id:r.id,title:r.title,state:r.state};
     for(const key of [...dates,'latestDay'])if(typeof r[key]==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r[key]))out[key]=r[key];
     if(r.planSegment===(r.pastSegments||0)+1)out.ganttExperimentPlan={segment:r.planSegment,start:r.planA,end:r.planB};
     const reviews=JSON.parse(r.reviews);if(reviews.length)out.reviews=reviews;
-    if(r.hasData||r.pastSegments>0||out.launchDate||out.sidStart||out.expStart||r.state==='实验中')out.segment=(r.pastSegments||0)+1;
+    if(r.hasData||r.pastSegments>0||out.launchDate||out.sidStart||out.expStart||r.state==='实验中'){
+      out.segment=(r.pastSegments||0)+1;
+      out.analysisMetric=globalThis.FlowTeam.memberMetric(r.analysisMetric,companyMetric);
+    }
     return out;
   });
   return memberReply({schemaVersion:1,revision:0,access:{viewer,preferenceOwner:visibilityPrincipal(verified),restricted:true,assignedProgress:true,companyId,companies:companies.map(({id,name})=>({id,name}))},
@@ -268,7 +271,10 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const detail=view==='member-experiment'||view==='member-timeline';
       const id=url.searchParams.get('id');
       if(detail&&!/^[1-9]\d*$/.test(id||''))return memberReply({error:'需求编号无效'},400);
-      return await assignedProgressRead(db,companyId,companies,verified,progressGrant,viewer,detail?id:null,view);
+      const markdown=companies.find(c=>c.id===companyId).markdown||template||'';
+      const header=/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown)?.[1];
+      const metric=team.memberMetric(/^primary_metric:[ \t]*(\S+)[ \t]*$/m.exec(header||'')?.[1]);
+      return await assignedProgressRead(db,companyId,companies,verified,progressGrant,viewer,detail?id:null,view,metric);
     }
     const profile=entries.find(e=>e.companyId===companyId&&typeof e.displayName==='string'&&e.displayName.trim());
     const identity=profile?{...verified,label:profile.displayName.trim().slice(0,80)}:verified;

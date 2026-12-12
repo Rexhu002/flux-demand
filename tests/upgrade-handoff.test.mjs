@@ -64,3 +64,21 @@ test('policy metadata, self-only creation, delete validation and revision replay
   assert.equal(feed.nextRevision,3);assert.deepEqual(feed.changes.map(c=>c.items),[[{id:2,action:'save'}],[{id:2,action:'delete'}]]);
   assert.equal((await request('/api/deployment/changes',{subject:'someone'})).status,403);
 });
+
+test('unpacked baseline checks detect local edits and reject mismatched packages',async t=>{
+  const {mkdir}=await import('node:fs/promises');
+  const base='1'.repeat(40),original=await temp(t),deployed=await temp(t);
+  for(const dir of [original,deployed]){
+    await mkdir(join(dir,'server'));
+    await writeFile(join(dir,'BASELINE'),base+'\n');
+    await writeFile(join(dir,'.dockerignore'),'**\n!BASELINE\n!server/api.mjs\n');
+    await writeFile(join(dir,'server/api.mjs'),'original');
+  }
+  const compare=()=>JSON.parse(execFileSync(process.execPath,['scripts/check-upstream.mjs','--verify-tree',deployed,'--release-dir',original,'--baseline',join(deployed,'BASELINE')],{cwd:root,encoding:'utf8'})).tree;
+  assert.deepEqual(compare(),{added:[],modified:[],deleted:[]});
+  await writeFile(join(deployed,'server/api.mjs'),'changed');
+  await symlink('missing',join(deployed,'custom-link'));
+  assert.deepEqual(compare(),{added:['custom-link'],modified:['server/api.mjs'],deleted:[]});
+  assert.throws(()=>verifyTree(deployed,'2'.repeat(40),{'release-dir':original}),/基准不符/);
+  assert.throws(()=>verifyTree(deployed,base,{'release-dir':deployed}),/独立解压/);
+});

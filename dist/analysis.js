@@ -6,13 +6,27 @@ function buildAnalysisInput(key, scene, periodDays, demo, current, prior) {
     value:range.days?range.total[key]:null,
     totals:range.days?range.total:null,
     days:range.daily.map(p=>({date:p.date,totals:p.total})),
-    sceneDays:range.selected.map(({opportunities,filled,...record})=>record)
+    sceneDays:range.selected.map(({date,scene,adType1,revenue,impressions,traffic})=>({
+      date,scene,adType1,revenue,impressions,
+      traffic:traffic&&{requests:traffic.requests,recall:traffic.recall,effectiveClicks:traffic.effectiveClicks}
+    }))
   });
   return {
     schemaVersion:1, metric:{key,label:businessMetrics[key].label,unit:businessMetrics[key].unit},
     scene:scene||null, periodDays, timezone:'Asia/Shanghai',currency:'CNY',
     source:demo?'demo':'business_report',current:pack(current),prior:pack(prior)
   };
+}
+
+// The adapter receives only daily totals for the selected scope. Keep raw records local.
+function diagnosticRequest(input){
+  const {schemaVersion,metric,scene,adType1,periodDays,timezone,currency,source,coverage}=input;
+  const metrics=t=>t&&({revenue:t.revenue,impressions:t.impressions,ecpm:t.ecpm});
+  const period=({start,end,coveredDays,value,totals,days})=>({start,end,coveredDays,value,totals:metrics(totals),
+    days:days.map(d=>({date:d.date,totals:metrics(d.totals)}))});
+  return {schemaVersion,metric,scene,adType1,periodDays,timezone,currency,source,
+    coverage:coverage&&{complete:coverage.complete,basis:coverage.basis},
+    current:period(input.current),prior:period(input.prior)};
 }
 
 let analyzeWithSkill=null;
@@ -63,7 +77,7 @@ async function showMetricAnalysis(input) {
   if(!analyzeWithSkill)return;
   const target=dialog.querySelector('#skill-analysis');
   try {
-    const result=await analyzeWithSkill(structuredClone({...input,workspace:companyProfile}),{signal:controller.signal});
+    const result=await analyzeWithSkill(structuredClone(diagnosticRequest(input)),{signal:controller.signal});
     if(controller.signal.aborted || !target.isConnected || !dialog.open)return;
     if(typeof result?.summary!=='string'||!result.summary.trim() ||
       (result.findings!==undefined && !(Array.isArray(result.findings)&&result.findings.every(s=>typeof s==='string'))))

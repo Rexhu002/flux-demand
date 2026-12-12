@@ -541,7 +541,7 @@ function assistantRow(item){
     assistantFollowupHistory(item)+'</div><div class="as-item-actions">'+link+
     (item.rollout?'':actions.slice(0,2).join(''))+
     (item.rollout&&item.externalEvidence?'':'<details class="as-secondary"><summary>更多操作</summary>'+
-      (item.rollout?'':actions.slice(2).join(''))+(item.externalEvidence?'':'<button type="button" data-im-reminder="'+esc(item.key)+'">发送到 IM</button>')+'</details>')+'</div></li>';
+      (item.rollout?'':actions.slice(2).join(''))+(item.externalEvidence||item.demandId&&!row?'':'<button type="button" data-im-reminder="'+esc(item.key)+'">'+(row?.visibility==='private'?'自填 IM 消息':'发送到 IM')+'</button>')+'</details>')+'</div></li>';
 }
 function assistantList(items){
   return '<ul class="as-items">'+items.map(assistantRow).join('')+'</ul>';

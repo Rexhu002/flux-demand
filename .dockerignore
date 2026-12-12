@@ -216,3 +216,10 @@
 !tests/visual-board.test.mjs
 !tests/visual-experiment.test.mjs
 !tests/visual-pool.test.mjs
+!tests/experiment-alignment.test.mjs
+!tests/governance-boundaries.test.mjs
+!tests/ingest-capacity.test.mjs
+!tests/projection-cache.test.mjs
+!tests/report-recovery.test.mjs
+!tests/optimization-planning.test.mjs
+!tests/summary-failure.test.mjs

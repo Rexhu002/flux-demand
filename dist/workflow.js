@@ -149,9 +149,7 @@ async function loadOwnerPicker(host){
     if(!res.ok||!Array.isArray(state.assignmentPeople))throw Error();
     if(!host.isConnected||company!==companyId)return;
     const pristine=form.id==='reqform'&&form.dataset.initial===demandEditSignature(form);
-    workspaceState.access.assignmentPeople=state.assignmentPeople;
-    workspaceState.access.assignmentRevision=state.assignmentRevision;
-    workspaceState.access.canEditDemandPersonnel=state.canEditDemandPersonnel!==false;
+    syncAssignmentDirectory(state);
     host.innerHTML=personPicker('owner',JSON.parse(host.dataset.liveOwner));
     refreshNewEngineers(form);
     if(pristine)form.dataset.initial=demandEditSignature(form);

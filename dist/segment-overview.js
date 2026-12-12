@@ -55,16 +55,19 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
       overview.pairs.push({control,treatment,split,first:ab[0].date,last:ab.at(-1).date,n:ab.length,a,b});
     }
     if(pre.length&&post.length){
-      const values={};
+      const values={},metricDays={};
       for(const k of Object.keys(overviewMetrics)){
-        const mean=list=>{
-          const paired=list.map(d=>[overviewValue(d.a,k),overviewValue(d.b,k)]).filter(v=>v.every(Number.isFinite));
-          return paired.length?[0,1].map(i=>paired.reduce((n,v)=>n+v[i],0)/paired.length):[];
-        };
-        const [a,b]=mean(pre),[c,d]=mean(post);
+        const valid=list=>list.map(d=>({date:d.date,a:overviewValue(d.a,k),b:overviewValue(d.b,k)}))
+          .filter(d=>Number.isFinite(d.a)&&Number.isFinite(d.b));
+        const before=valid(pre),after=valid(post);
+        if(before.length!==pre.length||after.length!==post.length)
+          metricDays[k]={pre:before.length,post:after.length,first:before[0]?.date,last:after.at(-1)?.date};
+        const mean=list=>list.length?['a','b'].map(side=>list.reduce((n,v)=>n+v[side],0)/list.length):[];
+        const [a,b]=mean(before),[c,d]=mean(after);
         if([a,b,c,d].every(Number.isFinite))values[k]={reference:b+c-a,effect:(d-b)-(c-a)};
       }
-      overview.didPairs.push({control,treatment,split,placement:'全部版位',first:pre[0].date,last:post.at(-1).date,pre:pre.length,post:post.length,values});
+      overview.didPairs.push({control,treatment,split,placement:'全部版位',first:pre[0].date,last:post.at(-1).date,pre:pre.length,post:post.length,values,
+        ...(Object.keys(metricDays).length?{metricDays}:{})});
     }
   }
   if(omitted.size)overview.omittedDays=[...omitted].sort();
@@ -91,9 +94,42 @@ function overviewFromSnapshot(stage,snapshot,subset=null){
   return browserSegmentOverview(stage,arms,blocks.map(b=>b.placement),records,summaryDidWindow(stage),snapshot.aggregation);
 }
 const workspaceOverviewCache=new WeakMap();
+// Daily observations can fill missing dates only for an unambiguous SID pair.
+// The aggregate daily series has its own identity and is never assigned to an arm.
+function includeDidDaily(stage,overview,w){
+  const sources=didSources(stage,w),single=uniqueDidGroup(stage,sources);
+  const choices=single?[sources[0]]:[];
+  if(w.observationSource==='daily'||!single&&!w.observationSource)choices.unshift({key:'daily'});
+  for(const {key,group} of choices){
+    const control=group?.controlSid||'control',treatment=group?.sid||'treatment',split=!!group;
+    const existing=overview.didPairs.find(p=>p.control===control&&p.treatment===treatment&&p.split===split);
+    const pair=existing||{control,treatment,split,placement:'全部版位',values:{}};
+    for(const metric of didMetricList(w)){
+      const spec={...w,metric:metric.label,unit:metric.unit,observationSource:key};
+      const primary=metric.label===experimentMetricLabel(w.metric);
+      if(metric.key==='custom'||(existing||!primary)&&!stage.dailyMeasurements.some(s=>didSeriesMatches(s,spec)))continue;
+      const {pre,post,effect}=didEstimate(stage,spec,overview.last);
+      const days={pre:pre.count,post:post.count,first:pre.dates[0],last:post.dates.at(-1)};
+      (pair.metricDays??={})[metric.key]=days;
+      if(!Number.isFinite(effect)){
+        delete pair.values[metric.key];
+        if(primary&&overview.didEmpty?.reason==='NO_PAIRED_DAYS'&&(days.pre||days.post))
+          overview.didEmpty.reason=days.pre?'NO_POST':'NO_BASELINE';
+        continue;
+      }
+      if(!existing&&(primary||!pair.first))Object.assign(pair,days);
+      pair.values[metric.key]={reference:pre.treatment+post.control-pre.control,effect};
+    }
+    if(!existing&&pair.first){
+      if(split)overview.didPairs.push(pair);else overview.didPairs.unshift(pair);
+      delete overview.didEmpty;
+    }
+  }
+}
 function workspaceSegmentOverview(row){
   const cached=workspaceOverviewCache.get(row),today=reportToday();
-  if(cached?.today===today)return cached.run;
+  const companyMetric=typeof companyProfile!=='undefined'&&companyProfile?.primary_metric;
+  if(cached?.today===today&&cached.companyMetric===companyMetric)return cached.run;
   const stage=row.experimentReadout||row,groups=scopedMetricGroups(stage),configured=knownArms(stage);
   const arms=configured.map(a=>({id:a.sid,role:a.role,name:a.name})),records=[];
   const places=trackPlacements(stage);
@@ -118,6 +154,8 @@ function workspaceSegmentOverview(row){
     }
   }
   const run=browserSegmentOverview(stage,arms,scope,records,w,'workspace');
+  if(w&&stage.dailyMeasurements?.length&&(!w.placements?.length||scope.every(p=>w.placements.includes(p))))
+    includeDidDaily(stage,run.overview,didAnalysisWindow(stage,w));
   if(!groups.length){
     const days=completeSpendDays(stage).filter(d=>d.date<=run.overview.last&&Number.isFinite(d.control)&&Number.isFinite(d.treatment)).sort((a,b)=>a.date.localeCompare(b.date));
     if(days.length){
@@ -125,7 +163,7 @@ function workspaceSegmentOverview(row){
         a:{spend:days.reduce((n,d)=>n+d.control,0)},b:{spend:days.reduce((n,d)=>n+d.treatment,0)}});
     }
   }
-  workspaceOverviewCache.set(row,{today,run});return run;
+  workspaceOverviewCache.set(row,{today,companyMetric,run});return run;
 }
 function overviewArm(run,key){return run.arms.find(a=>a.id===key)?.name||(key==='control'?'对照组合并':'实验组合并');}
 function didOverviewEmptyText(empty){
@@ -152,6 +190,14 @@ function overviewReadings(comparisons,did,metric){
 function overviewObservation({label,did,unit,items},pair,control){
   const available=control?items.filter(r=>r.scope===control):items;
   const focus=pair?available.find(r=>r.pair===pair):available.find(r=>r.value!=null)||available[0];
+  if(!did&&pair&&!focus){
+    const counts=new Map();
+    for(const r of items)counts.set(r.pair,(counts.get(r.pair)||0)+1);
+    const unique=items.filter(r=>counts.get(r.pair)===1);
+    const options=unique.map(r=>'<option value="'+esc(r.pair)+'">'+esc(r.name+' 对比 '+r.control)+'</option>').join('');
+    return '<p class="observation-missing">当前来源无法唯一匹配原比较组。'+(options?
+      '<label>请重新选择分组 <select data-overview-reselect><option disabled selected value="">选择实验组与对照组</option>'+options+'</select></label>':'请核对下表。')+'</p>';
+  }
   if(focus&&available.some(r=>r!==focus&&r.pair===focus.pair))
     return '<p class="observation-missing">当前分组有多条对比结果，请查看下表。</p>';
   if(!focus||focus.value==null){
@@ -195,20 +241,22 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
   const omitted=did&&o?.omittedDays?.length?' 各组仅比较共同完整日。部分组未出数，排除 '+o.omittedDays.slice(0,4).join('、')+(o.omittedDays.length>4?' 等 '+o.omittedDays.length+' 天':'')+'。':'';
   if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(omitted)+(did?didOverviewEmptyText(o?.didEmpty):'等待本段所选版位共同出数的完整日。')+'</p></section>';
   const metrics=orderedMetrics(groupMetrics,order).map(([label,key,unit])=>[label,key,unit||({cost:' 元',cpa:' 元'})[key]||'']);
+  const primary=run.analysisMetric||(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
   const comparisons=pairs.map(p=>{
     const a={},b={};
     if(!did)for(const [,key] of metrics){
       a[key]=overviewValue(p.a,key);b[key]=overviewValue(p.b,key);
     }
     const control=overviewArm(run,p.control),name=overviewArm(run,p.treatment);
-    const range=p.first+' 至 '+p.last+' · '+(did?'干预前 '+p.pre+' 天 / 后 '+p.post+' 天':p.n+' 个完整日');
+    const days=p.metricDays?.[primary]||(did&&!p.values?.[primary]?{pre:0,post:0}:p);
+    const range=(days.first&&days.last?days.first+' 至 '+days.last+' · ':'')+
+      (did?overviewMetrics[primary]+' 有效日 · 干预前 '+days.pre+' 天 / 后 '+days.post+' 天':p.n+' 个完整日');
     const label=name+' 对比 '+control;
     return {name,control,label,scope:p.control,range,a,b,values:p.values,pairKey:JSON.stringify([!!p.split,p.control,p.treatment])};
   });
   const ranges=[...new Set(comparisons.map(p=>p.range))];
   const period=ranges.length===1?'<p class="exp-note">'+esc(ranges[0])+'</p>':
     '<details class="overview-explain"><summary>各组纳入日期不同，查看统计范围</summary>'+comparisons.map(p=>'<p>'+esc(p.label+' · '+p.range)+'</p>').join('')+'</details>';
-  const primary=run.analysisMetric||(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
   const metric=metrics.find(([,key])=>key===primary);
   const readings=metric&&overviewReadings(comparisons,did,metric);
   const focus=readings?'<div class="experiment-focus" data-readings="'+esc(JSON.stringify(readings))+'">'+overviewObservation(readings,focusPair)+'</div>':'';

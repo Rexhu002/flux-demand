@@ -10,7 +10,12 @@ async function assistantImRequest(body){
     method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
   }:{cache:'no-store',credentials:'same-origin'});
   const result=await response.json();
-  if(!response.ok)throw Error(result.error||'机器人接口暂时不可用。');
+  const call=response.headers.get('X-Flowdesk-IM-Call');
+  if(call){
+    result.callId=call;
+    result.receipt=response.headers.get('X-Flowdesk-IM-Receipt');
+  }
+  if(!response.ok)throw Error((result.error||'机器人接口暂时不可用。')+(call?' 调用号 '+call:''));
   return result;
 }
 function demoImConfig(body){
@@ -67,9 +72,16 @@ function editImBot(bot,gateways,host){
     }catch(err){error.textContent=err.message;submit.disabled=false;}
   };
 }
+function imReminderSource(item){
+  if(!item?.demandId)return undefined;
+  const row=rows.find(r=>r.id===item.demandId);
+  return row?{id:row.id,private:row.visibility==='private'}:null;
+}
 async function openImPreview(item,testId){
   if(!canUseWorkAssistant()||item?.externalEvidence)return;
-  const text=item?[item.title,item.when,item.nextStep||item.reason].filter(Boolean).join('\n'):'流策工作助理 · 机器人连接测试';
+  const source=imReminderSource(item);
+  if(source===null){toast('当前无法核对关联需求，请刷新后重试。');return;}
+  const text=source?.private?'':item?[item.title,item.when,item.nextStep||item.reason].filter(Boolean).join('\n'):'流策工作助理 · 机器人连接测试';
   openDialog(dhead(item?'发送提醒到 IM':'测试机器人')+'<div class="dbody" data-im-preview><p role="status">正在读取个人机器人…</p></div>');
   const host=document.querySelector('[data-im-preview]');
   try{
@@ -77,17 +89,24 @@ async function openImPreview(item,testId){
     if(!host.isConnected)return;
     const options=bots.filter(b=>b.enabled!==false&&(!testId||b.id===testId));
     if(!options.length){host.innerHTML='<p>没有可用机器人。请前往「设置 → Agent 接入 → 个人 IM 机器人」添加或启用。</p>';return;}
-    host.innerHTML='<label class="field">接收会话<select data-im-recipient>'+options.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.name)+' · '+esc(assistantImProviders[b.provider])+'</option>').join('')+'</select></label>'+
+    const origin=source?.private?'关联需求仅自己可见，已留空消息。请手动填写可分享的内容。':source?'来源 · 工作区需求提醒':item?'来源 · 自设提醒':'';
+    host.innerHTML=(origin?'<p class="settings-help">'+origin+'</p>':'')+'<label class="field">接收会话<select data-im-recipient>'+options.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.name)+' · '+esc(assistantImProviders[b.provider])+'</option>').join('')+'</select></label>'+
       '<label class="field">消息预览<textarea rows="5" data-im-message '+(testId?'readonly':'')+'>'+esc(text)+'</textarea></label><p class="settings-help">'+(demoMode?'模拟发送仅在本次演练生效。':'所选会话的成员都能看到这条消息。')+'</p><p role="status" data-im-status></p><div class="actions"><button type="button" class="outline" data-close>关闭</button><button type="button" class="primary" data-im-confirm>'+ (demoMode?'模拟发送':'确认发送')+'</button></div>';
     const confirm=host.querySelector('[data-im-confirm]');
     confirm.onclick=async()=>{
-      if(confirm.disabled)return;
+      if(confirm.disabled||!host.isConnected||!dialog.open)return;
       const message=host.querySelector('[data-im-message]'),recipient=host.querySelector('[data-im-recipient]'),status=host.querySelector('[data-im-status]');
+      const latest=item&&canUseWorkAssistant()&&assistantCurrent().find(i=>i.key===item.key);
+      if(!canUseWorkAssistant()||item&&(!latest||latest.externalEvidence||latest.demandId!==item.demandId||
+          source&&imReminderSource(latest)?.private!==source.private)){
+        message.value='';confirm.disabled=true;status.textContent='权限或提醒来源已变化，请刷新后重新预览。';return;
+      }
       if(!message.value.trim()||new TextEncoder().encode(message.value).length>2000){status.textContent='请将消息调整到 1 至 2000 字节以内。';message.focus();return;}
       confirm.disabled=true;recipient.disabled=true;message.readOnly=true;status.textContent='发送中…';
       try{
-        const result=await assistantImRequest({action:testId?'test':'send',bot:recipient.value,text:message.value});
-        status.textContent=result.simulated?'模拟发送成功。':'机器人已接收消息。';
+        const result=await assistantImRequest({action:testId?'test':'send',bot:recipient.value,text:message.value,source});
+        const outcome=result.receipt==='accepted'?'机器人已接收消息，无法确认成员是否已读。':'已提交，网关未提供接收回执。请在 IM 会话中核对。';
+        status.textContent=result.simulated?'模拟发送成功。':outcome+(result.callId?' 调用号 '+result.callId:'');
         confirm.hidden=true;
       }catch(err){status.textContent=err.message;confirm.disabled=false;recipient.disabled=false;message.readOnly=!!testId;}
     };

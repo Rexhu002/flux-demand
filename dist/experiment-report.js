@@ -1,18 +1,20 @@
 'use strict';
 
 function externalReportControls(id,segment,company=companyId,preview=null,stage=null,editable=false,method=typeof experimentAnalysisMethod==='undefined'?'ordinary':experimentAnalysisMethod){
-  let did='';
-  if(stage&&method==='did'){
-    const series=didSeries(stage),w=resolveDidWindow(stage,stage.didWindows?.find(v=>validDidWindow(resolveDidWindow(stage,v))&&didSeriesMatches(v,series)));
-    const calendar=w?didCalendar(stage,w):experimentCalendar(stage);
-    const selected=w&&didSources(stage,w).find(o=>o.key===w.observationSource);
-    const context={id,experimentId:series.experimentId,primaryMetric:series.metric,unit:series.unit,editable,window:w?{start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end,placements:w.placements||[]}:null,
-      preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};
-    did='data-did="'+esc(JSON.stringify(context))+'" ';
-  }
   const scope=stage&&reportPlacementScope(company,id,stage),places=scope?.selected||[];
   const subset=scope&&places.length<scope.options.length?places:null;
   const template=scope&&typeof analysisTemplates!=='undefined'&&analysisTemplates.resolve(scope,stage,method);
+  if(template?.analysisMetric)stage={...stage,analysisMetric:template.analysisMetric};
+  let did='';
+  if(stage&&method==='did'){
+    const series=didSeries(stage),w=resolveDidWindow(stage,stage.didWindows?.find(v=>validDidWindow(resolveDidWindow(stage,v))&&didSeriesMatches(v,series)));
+    const analysis=didAnalysisWindow(stage,series);
+    const calendar=w?didCalendar(stage,w):experimentCalendar(stage);
+    const selected=w&&didSources(stage,w).find(o=>o.key===w.observationSource);
+    const context={id,experimentId:series.experimentId,primaryMetric:analysis.metric,unit:analysis.unit,editable,window:w?{start:w.start,...(w.baselineEnd?{baselineEnd:w.baselineEnd}:{}),intervention:w.intervention,end:w.end,placements:w.placements||[]}:null,
+      preferred:selected?.group.name,preferredControl:selected&&knownArms(stage).find(a=>a.role==='control'&&a.sid===selected.group.controlSid)?.name,first:calendar.first,last:[calendar.last,stage.expEnd].filter(Boolean).sort()[0],excluded:[...calendar.excluded.keys()]};
+    did='data-did="'+esc(JSON.stringify(context))+'" ';
+  }
   const range=template?.period,order=template?.order;
   const attrs=template?' data-order="'+order.join(',')+'"'+(template.trend?' data-trend="'+analysisTemplates.externalKey(template.trend)+'"':'')+
     (range?' data-since="'+esc(range.start)+'" data-through="'+esc(range.through)+'"':''):'';
@@ -33,7 +35,7 @@ function reportChoiceFor(company,id,segment,source,placement){
   if(lastReportSource?.scope!==scope||lastReportSource.source!==source)return {};
   const choice=source==='external'&&Array.isArray(lastReportSource.checks)?
     lastReportSource.checks.find(check=>check.place===placement):lastReportSource;
-  return {pair:validatedReportPair(choice?.pair),observation:choice?.observation,reference:choice?.reference};
+  return {pair:choice?.pair==='unmatched'?'unmatched':validatedReportPair(choice?.pair),observation:choice?.observation,reference:choice?.reference};
 }
 function validatedReportPair(pair){
   if(!pair)return '';
@@ -56,12 +58,69 @@ function didIdentity(placement,encoded,arms){
   });
   return sets.every(Boolean)?JSON.stringify([placement,...sets]):'';
 }
+function rememberReportChoice(report,source,pair){
+  lastReportSource={scope:report.scope,source,pair};
+  const state={...history.state,company:report.company,reportPair:pair};
+  const [path,query]=(window.location?.hash||'').split('?');
+  if(path&&path==='#experiments/'+report.dataset.experimentRow+'/'+report.dataset.segment){
+    const params=new URLSearchParams(query);
+    // Keep the source and the source-specific pair together on reload. A
+    // saved citation link still opens the original snapshot.
+    if(!params.has('ref')){
+      params.set('source',source);params.set('method',report.did?'did':'ordinary');
+      history.replaceState(state,'',path+'?'+params);
+      return;
+    }
+  }
+  history.replaceState(state,'');
+}
 function rememberWorkspacePair(workspace){
   const report=workspace.previousElementSibling?.querySelector('external-experiment');
-  if(report?.scope&&workspace.dataset.focusPair){
-    lastReportSource={scope:report.scope,source:'workspace',pair:workspace.dataset.focusPair};
-    history.replaceState({...history.state,company:report.company,reportPair:workspace.dataset.focusPair},'');
+  if(report?.scope&&workspace.dataset.focusPair)rememberReportChoice(report,'workspace',workspace.dataset.focusPair);
+}
+function setOrdinaryPair(target,pair){
+  target.dataset.focusPair=pair;
+  const reports=target.querySelectorAll('external-experiment');
+  if(validatedReportPair(pair)){
+    const [split,control]=JSON.parse(pair);
+    if(split)for(const report of reports){
+      if(report.data&&report.reference!==control&&report.querySelector('[data-external-control="reference"]')){
+        report.reference=control;
+        report.draw(report.lastNotice);
+      }
+    }
+    const trend=target.querySelector('[data-core-trend]');
+    if(trend){
+      const groups=[...trend.querySelectorAll('[data-trend-pair]')].filter(group=>group.dataset.trendPair===pair);
+      const metric=trend.value.split('/')[1]||'cost';
+      const option=groups.length===1&&[...groups[0].children].find(item=>item.value.endsWith('/'+metric));
+      if(option&&trend.value!==option.value){
+        trend.value=option.value;
+        trend.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+    }
   }
+  markReportPair(target);
+  return pair;
+}
+// Both overviews share the same placement filter. Only transfer a unique
+// comparison of the same two SID sets, never the ordinal position or name.
+function transferOrdinaryChoice(stack,source){
+  const workspace=stack.nextElementSibling;
+  const [origin,target]=source==='workspace'?[stack,workspace]:[workspace,stack];
+  const arms=stack.querySelector('segment-overview')?.result?.arms||stack.querySelector('external-experiment')?.data?.arms||[];
+  const items=container=>JSON.parse(container.querySelector('.experiment-focus')?.dataset.readings||'{}').items||[];
+  const control=origin.dataset.focusControl;
+  const candidates=items(origin).filter(item=>!control||item.scope===control);
+  const selected=origin.dataset.focusPair;
+  if(selected==='unmatched')return target.dataset.focusPair||'';
+  const current=selected?candidates.find(item=>item.pair===selected):candidates.find(item=>item.value!=null)||candidates[0];
+  if(!current&&!selected)return target.dataset.focusPair||'';
+  const identity=(container,item)=>didIdentity('',item?.pair,container===stack?arms:null);
+  const key=identity(origin,current);
+  const matches=key&&candidates.filter(item=>identity(origin,item)===key).length===1?
+    items(target).filter(item=>identity(target,item)===key):[];
+  return setOrdinaryPair(target,matches.length===1?matches[0].pair:'unmatched');
 }
 function transferDidChoice(stack,source){
   const workspace=stack.nextElementSibling,select=workspace.querySelector('[data-did-detail]');
@@ -146,6 +205,17 @@ function externalDidMetricSupported(metric,units){
   return unit?.includes(units);
 }
 if(typeof customElements!=='undefined'){
+  document.addEventListener('change',event=>{
+    const select=event.target;
+    if(!select.hasAttribute?.('data-overview-reselect')||!validatedReportPair(select.value))return;
+    const container=select.closest('.placement-report-stack,[data-workspace-report]');
+    const workspace=container.hasAttribute('data-workspace-report');
+    const report=(workspace?container.previousElementSibling:container)?.querySelector('external-experiment');
+    const pair=setOrdinaryPair(container,select.value);
+    if(report)rememberReportChoice(report,workspace?'workspace':'external',pair);
+    const focus=container.querySelector('.experiment-focus');
+    focus.tabIndex=-1;focus.focus({preventScroll:true});
+  });
 let lastReportView;
 const externalMetrics={spend:'消耗（元）',impressions:'曝光',clicks:'点击',deep:'深转化',ctr:'CTR（%）',cvr:'CVR（%）',cpa:'CPA（元）'};
 const externalNumber=(value,metric)=>metric==='ctr'?groupNumber(value,'',false,metric):Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:4}):'—';
@@ -305,7 +375,7 @@ class ExternalExperiment extends HTMLElement{
     const {pair,reference}=reportChoiceFor(this.company,this.dataset.experimentRow,this.dataset.segment,'external',this.placement);
     if(!this.did&&reference)this.reference=reference;
     if(this.did&&pair)this.didPair=pair;
-    if(!this.did&&pair){
+    if(!this.did&&validatedReportPair(pair)){
       const [,control]=JSON.parse(pair);
       this.reference=control;
     }
@@ -318,9 +388,8 @@ class ExternalExperiment extends HTMLElement{
     this.selector.onclick=e=>{
       const source=e.target.closest('[data-report-source]')?.dataset.reportSource;
       if(source&&source!==(this.stack.hidden?'workspace':'external')){
-        const pair=this.did?transferDidChoice(this.stack,source):'';
-        lastReportSource={scope:this.scope,source,pair};
-        history.replaceState({...history.state,company:this.company,reportPair:pair},'');
+        const pair=this.did?transferDidChoice(this.stack,source):transferOrdinaryChoice(this.stack,source);
+        rememberReportChoice(this,source,pair);
         this.syncSource();
         if(source==='external')for(const report of this.stack.querySelectorAll('external-experiment'))report.watcher?.invalidate();
       }
@@ -461,8 +530,7 @@ class ExternalExperiment extends HTMLElement{
         this.stack.dataset.lastPlacement=this.placement;
         lastReportView={key:this.viewKey,didPair:this.didPair,metric:this.metric,reference:this.reference};
         if(this.stack.querySelectorAll('external-experiment').length===1){
-          lastReportSource={scope:this.scope,source:'external',pair:this.didPair};
-          history.replaceState({...history.state,company:this.company,reportPair:this.didPair},'');
+          rememberReportChoice(this,'external',this.didPair);
         }
         this.draw(this.lastNotice);
       };
@@ -508,7 +576,7 @@ class ExternalExperiment extends HTMLElement{
     if(this.stack&&control!==(this.stack.dataset.focusControl||'')){
       this.stack.dataset.focusControl=control;
       const pair=validatedReportPair(this.stack.dataset.focusPair);
-      if(!pair||control&&JSON.parse(pair)[1]!==control)this.stack.dataset.focusPair='';
+      if(pair&&control&&JSON.parse(pair)[1]!==control)this.stack.dataset.focusPair='';
       markReportPair(this.stack);
     }
     const reference=splitControls.length>1?'<label>对照基准 <select data-external-control="reference">'+splitControls.map(item=>'<option value="'+esc(item.key)+'" '+(item===selectedRef?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label>':'';

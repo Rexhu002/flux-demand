@@ -92,6 +92,7 @@ function demandActivityTimeline(row) {
 
 async function loadAudit(container) {
   if (!activityAllowed('audit') || !container || container.dataset.loading === '1') return;
+  const memberState=workspaceState.access?.restricted?workspaceState:null;
   container.dataset.loading = '1';
   const list = container.querySelector('[data-audit-list]');
   const controls = container.querySelector('[data-audit-controls]');
@@ -104,9 +105,11 @@ async function loadAudit(container) {
     const query = new URLSearchParams({company:companyId,demand:id});
     query.set('after',cursor||'0');
     const response = await fetch('/api/audit?'+query,{credentials:'same-origin',cache:'no-store'});
+    if (memberState && (workspaceState!==memberState || !container.isConnected)) return;
+    if (memberState && !response.ok && clearMemberAccess(memberState,response.status)) return;
     if (!response.ok) throw Error(response.status===403?'当前账号无权查看该需求的操作记录。':'读取失败，请重试。');
     const result = await response.json();
-    if (!container.isConnected) return;
+    if (!container.isConnected || memberState && workspaceState!==memberState) return;
     container.dataset.loaded = '1';
     container.dataset.cursor = result.next == null ? '' : String(result.next);
     controls.innerHTML = result.next == null ? '' : '<button type="button" class="outline" data-audit-next>查看更多记录</button>';
@@ -119,6 +122,7 @@ async function loadAudit(container) {
     list.insertAdjacentHTML('beforeend',auditEntries(result.events));
     status.textContent = list.children.length ? '' : '暂无操作记录。';
   } catch (error) {
+    if (memberState && workspaceState!==memberState) return;
     status.textContent = error.message || '读取失败，请重试。';
     controls.innerHTML = '<button type="button" class="outline" data-audit-next>重新读取</button>';
   } finally {
@@ -144,13 +148,22 @@ function sampleUsageSummary(days) {
 function activityUsagePane() {
   return '<div class="activity-usage"><div class="activity-heading"><h3>团队使用情况</h3><div class="seg" role="group" aria-label="统计周期">'+
     [7,30].map(days=>'<button type="button" data-usage-days="'+days+'" aria-pressed="'+(days===7)+'">近 '+days+' 天</button>').join('')+
-    '</div></div>'+(demoMode?'<p class="settings-help"><strong>模拟示例</strong> · 仅展示统计样式。</p>':'')+'<div data-usage-result aria-live="polite"></div><p class="settings-help">按北京时间统计当前公司的已登录成员。使用明细保留 90 天，之后保留按月汇总。功能统计仅收集动作和对象编号。</p></div>';
+    '</div></div>'+(demoMode?'<p class="settings-help"><strong>模拟示例</strong> · 仅展示统计样式。</p>':'')+'<div data-usage-result aria-live="polite"></div>'+
+    '<details class="settings-help"><summary>统计范围与记录保留</summary>'+
+    '<p>按北京时间统计本公司已记录的五类动作。查看经营监控包含成员工作台展示收入。网络中断可能造成漏记。</p>'+
+    '<p>使用明细含公司、登录来源与账号标识、事件号、动作、对象标识和时间。日会草稿用内容摘要值或随机编号，不记录正文。按最近 90 个自然日滚动保留，过期数据按批清理，可能有延迟。</p>'+
+    '<p>月汇总长期保留公司、月份、动作、去重人数和次数，此处展示近 12 个月。业务审计另存操作人、需求编号、时间和变更详情，未设置自动过期。</p></details></div>';
 }
 
 function usageSummary(result) {
   const n = v=>esc(Number(v||0).toLocaleString('zh-CN'));
   const {openedDrafts,copiedDrafts} = result.funnel;
-  const adoption = openedDrafts ? (copiedDrafts/openedDrafts*100).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%' : '—';
+  const copyRate = openedDrafts ? (copiedDrafts/openedDrafts*100).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%' : '—';
+  const timing=result.draftTiming;
+  const interval=timing?.samples&&Number.isFinite(timing.meanMs)&&timing.meanMs>0?
+    '<p class="settings-help">最近一次打开至首次复制的平均间隔 '+(timing.meanMs<1000?'不足 1 秒':n(Math.round(timing.meanMs/1000))+' 秒')+'（'+n(timing.samples)+' 份）。按服务器接收时间计算，可能包含等待时间。</p>':'';
+  const unordered=timing?.unordered?'另有 '+n(timing.unordered)+' 份只在打开前收到复制记录，未计入已复制份数。':'';
+  const pending=result.oldestExpiredDay?'<p class="settings-help">过期使用明细正分批清理，最早待清日期为 '+esc(result.oldestExpiredDay)+'。</p>':'';
   const stat = (label,value,extra)=>'<div><dt>'+label+'</dt><dd>'+value+'</dd><small>'+extra+'</small></div>';
   const featureRows = Object.entries(usageFeatures).map(([action,label])=>{
     const feature = result.features.find(f=>f.action===action);
@@ -158,8 +171,8 @@ function usageSummary(result) {
   }).join('');
   const months = result.months.map(m=>'<tr><th scope="row">'+esc(m.month)+'</th><td>'+n(m.activeUsers)+'</td><td>'+n(m.events)+'</td></tr>').join('');
   return '<p class="settings-help">'+esc(result.start)+' 至 '+esc(result.end)+'</p><dl class="activity-stats">'+
-    stat('活跃成员',n(result.activeUsers),'所选周期去重人数')+stat('日会草稿采用率',adoption,'打开 '+n(openedDrafts)+' 份 · 已复制 '+n(copiedDrafts)+' 份')+
-    '</dl><p class="settings-help">同一成员多次复制同一份草稿，采用数计一次。</p><h4>功能使用</h4>'+
+    stat('活跃成员',n(result.activeUsers),'触发下列动作的去重人数')+stat('日会草稿复制率',copyRate,'打开 '+n(openedDrafts)+' 份 · 已复制 '+n(copiedDrafts)+' 份')+
+    '</dl><p class="settings-help">在本期打开的非空草稿中，统计同一成员在期内打开后复制的比例。同人同稿只计一次，复制不代表已汇报。'+unordered+'</p>'+interval+pending+'<h4>功能使用</h4>'+
     '<table><thead><tr><th scope="col">功能</th><th scope="col">使用人数</th><th scope="col">操作次数</th></tr></thead><tbody>'+featureRows+'</tbody></table>'+
     '<h4>按月汇总</h4>'+(months?'<table><thead><tr><th scope="col">月份</th><th scope="col">活跃人数</th><th scope="col">操作次数</th></tr></thead><tbody>'+months+'</tbody></table>':'<p>暂无月度记录。</p>');
 }

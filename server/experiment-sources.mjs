@@ -431,15 +431,37 @@ function didReadStart(config,window){
 
 // Sum base metrics over all configured placements before comparing groups. An incomplete
 // date or a date mixing incompatible split/merged arms cannot contribute a partial total.
+// Specs are built exclusively from freshly authorized runs. Only the aggregate
+// for one immutable configuration + window is reusable, never membership or the
+// selection of demands. D1 does not share process memory across requests.
 async function segmentOverviews(db,specs){
+  if(!db.readMemo)return computeSegmentOverviews(db,specs);
+  const results=new Map(),pending=[],entries=new Map();
+  for(const spec of specs){
+    const memo=db.readMemo('overview/'+JSON.stringify(spec));
+    if(memo.value)results.set(spec.version,JSON.parse(memo.value));
+    else{pending.push(spec);entries.set(spec.version,memo);}
+  }
+  if(pending.length){
+    for(const [version,overview] of await computeSegmentOverviews(db,pending)){
+      entries.get(version).put(JSON.stringify(overview));
+      results.set(version,overview);
+    }
+  }
+  return results;
+}
+async function computeSegmentOverviews(db,specs){
   const overviews=new Map();
   if(!specs.length)return overviews;
   for(const s of specs)overviews.set(s.version,{first:s.first,last:s.last,places:s.places.length,pairs:[],didPairs:[]});
   const raw=expMetrics.map(k=>`sum(g.value->>'$.${k}') ${k}`).join(',');
   const sums=expMetrics.flatMap(k=>['a','b'].map(side=>`sum(${side}.${k}) ${side}_${k}`));
   const ratios={ctr:['clicks','impressions',100],cvr:['deep','clicks',100],cpa:['spend','deep',1]};
-  for(const [k,[num,den,factor]] of Object.entries(ratios))for(const side of ['a','b'])
-    sums.push(`avg(CASE WHEN a.${den}>0 AND b.${den}>0 THEN ${factor}.0*${side}.${num}/${side}.${den} END) ${side}_${k}`);
+  for(const [k,[num,den,factor]] of Object.entries(ratios)){
+    const valid=`a.${den}>0 AND b.${den}>0`;
+    for(const side of ['a','b'])sums.push(`avg(CASE WHEN ${valid} THEN ${factor}.0*${side}.${num}/${side}.${den} END) ${side}_${k}`);
+    for(const fn of ['count','min','max'])sums.push(`${fn}(CASE WHEN ${valid} THEN a.day END) ${fn}_${k}`);
+  }
   const {results}=await db.prepare(`WITH windows AS MATERIALIZED (
     SELECT w.value s,version FROM json_each(?) w JOIN experiment_runs ON version=w.value->>'$.version'
     WHERE company=w.value->>'$.company' AND ${expLive}
@@ -483,8 +505,14 @@ async function segmentOverviews(db,specs){
       const a=mean(before,'a'),b=mean(before,'b'),c=mean(post,'a'),d=mean(post,'b');
       if([a,b,c,d].every(Number.isFinite))values[key]={reference:b+c-a,effect:(d-b)-(c-a)};
     }
+    const metricDays={};
+    for(const k of Object.keys(ratios)){
+      const pre=before['count_'+k],after=post['count_'+k];
+      if(pre!==before.n||after!==post.n)metricDays[k]={pre,post:after,first:before['min_'+k],last:post['max_'+k]};
+    }
     overviews.get(post.version).didPairs.push({control:post.control,treatment:post.treatment,split:post.control!=='control',
-      first:before.first,last:post.last,pre:before.n,post:post.n,values,placement:'全部版位'});
+      first:before.first,last:post.last,pre:before.n,post:post.n,values,placement:'全部版位',
+      ...(Object.keys(metricDays).length?{metricDays}:{})});
   }
   for(const s of specs){
     const overview=overviews.get(s.version);

@@ -32,8 +32,12 @@ async function externalRequest(company,params,body){
 async function fetchExternalData(query,body){
   const res=await fetch('/api/experiment-data?'+query,{
     cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
-  const data=await res.json();
-  if(!res.ok)throw Object.assign(Error(data.error||'读取失败'),{status:res.status});
+  // A proxy can return a plain-text authentication challenge instead of JSON.
+  // Preserve its HTTP status so a rejected read cannot keep the old summary.
+  let data;
+  try{data=await res.json();}
+  catch{throw Object.assign(Error('读取失败'),{status:res.status});}
+  if(!res.ok)throw Object.assign(Error(data?.error||'读取失败'),{status:res.status});
   return data;
 }
 

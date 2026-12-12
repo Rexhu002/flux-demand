@@ -87,7 +87,8 @@ function workspaceDidQuote(stage,id,w,observation){
 function workspaceDidChanged(ref,stage,id){
   const w=currentDidWindow(stage);
   if(!w||!validDidWindow(w))return true;
-  const quote=workspaceDidQuote(stage,id,w,ref.observation);
+  const window=ref.windowSpec?{...w,metric:ref.windowSpec.metric,unit:ref.windowSpec.unit}:w;
+  const quote=workspaceDidQuote(stage,id,window,ref.observation);
   if(ref.didFacts)return ref.didFacts!==quote.facts;
   // Legacy snapshots may consist of just the result or a SID header and result.
   return ref.lines.at(-1)!==quote.lines.at(-1)||(ref.lines.length>1&&ref.lines[0]!==quote.lines[0]);
@@ -130,17 +131,18 @@ function referenceSummary(row,stage,container,period=null,byGroup=false){
   const external=container.querySelector('.placement-report-stack:not([hidden])');
   const method=experimentAnalysisMethod;
   const requestedWeek=!!period;
-  const templatePeriod=!period&&method==='ordinary'&&typeof analysisTemplates!=='undefined'&&analysisTemplates.resolve(scope,overviewStage(row,stage),method)?.period;
+  const template=typeof analysisTemplates!=='undefined'&&analysisTemplates.resolve(scope,overviewStage(row,stage),method);
+  const templatePeriod=!period&&method==='ordinary'&&template?.period;
   if(templatePeriod){
     if(templatePeriod.start>templatePeriod.through)throw Error('所选时间范围内尚无完整日');
     period={...templatePeriod,range:'template'};
   }
   // Persist the metric for a like-for-like recheck even after the demand or company default changes.
-  const analysisMetric=method==='ordinary'?demandProfile(stage.analysisMetric?stage:row).primary_metric:undefined;
+  const analysisMetric=template?.analysisMetric||demandProfile(stage).primary_metric;
   let observation='',windowSpec,groupKeys,didFacts;
   const lines=[],checks=[];
   if(!byGroup&&!requestedWeek&&method==='ordinary'&&typeof workspaceSegmentOverview==='function'){
-    const view=overviewStage(row,stage),template=typeof analysisTemplates!=='undefined'&&analysisTemplates.resolve(scope,view,method);
+    const view=overviewStage(row,stage);
     const scoped=workspacePlacementStage(view,scope);
     const host=external?.querySelector('segment-overview');
     const paged=external&&Array.from(external.querySelectorAll('external-experiment')).some(el=>el.pages?.length);
@@ -164,14 +166,16 @@ function referenceSummary(row,stage,container,period=null,byGroup=false){
       lines.push(...el.citationLines(method,period,analysisMetric));checks.push({place:el.placement||'',before:el.pages?.at(-1)||'',reference:el.querySelector('[data-external-control="reference"]')?.value||el.reference||'',pair:el.querySelector('[data-external-control="did-pair"]')?.value||el.didPair||'',did:el.did||null,version:el.data?.configVersion||'',value:referenceFreshness(el.data,period,method)});
     }
   }else{
-    const scoped=workspacePlacementStage(stage,scope);
+    const scoped=workspacePlacementStage(overviewStage(row,stage),scope);
     groupKeys=referenceGroupKeys(scoped);
     if(method==='did'){
-      const w=currentDidWindow(scoped);
+      const w=didAnalysisWindow({analysisMetric},currentDidWindow(scoped));
       if(!w||!validDidWindow(w))throw Error('请先配置 DID 时间窗口');
       const select=container.querySelector('[data-did-result]:not([hidden])');
       windowSpec={...w};if(!select&&container.querySelector('[data-did-detail]'))throw Error('请先确认要引用的版位和分组');
       const key=select?.dataset.observation;observation=key||w.observationSource||'';
+      if(observation&&observation!=='daily'&&!didSources(scoped,w).some(o=>o.key===observation&&
+        (!w.placements?.length||w.placements.includes(o.group.placement))))throw Error('请先确认要引用的版位和分组');
       const quote=workspaceDidQuote(scoped,row.id,w,observation);
       didFacts=quote.facts;lines.push(...quote.lines);
     }else{
@@ -184,6 +188,17 @@ function referenceGroupKeys(stage){
   return standupCurrentGroups(stage).map(g=>JSON.stringify([g.placement||'',g.controlSid,g.sid])).sort();
 }
 function referenceContext(ref){return JSON.stringify([ref.segment,ref.source,ref.method,[...ref.places].sort()]);}
+function stableReferenceJson(value){
+  return JSON.stringify(value,(_key,v)=>v&&typeof v==='object'&&!Array.isArray(v)
+    ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+}
+function duplicateReference(refs,next){
+  // Ignore record identity and edit history only. Dates, targets, results,
+  // source checks and the entire selection must all match the saved version.
+  const signature=({id,at,previous,notes,...snapshot})=>stableReferenceJson(snapshot);
+  const key=signature(next);
+  return refs.find(ref=>ref.date===next.date&&ref.segment===next.segment&&signature(ref)===key);
+}
 function canRecordExperiment(row){
   const access=workspaceState?.access;
   return row.visibility!=='private'&&!access?.restricted&&(!access?.publicReadOnly||(typeof demoMode!=='undefined'&&demoMode));
@@ -271,10 +286,13 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
   const context=['第 '+data.segment+' 段',data.source==='external'?'外部取数':'工作区数据',data.method==='did'?'DID 分析':'普通分析',...data.places].join(' · ');
   const title=follow?(ref?.action?'更新跟进':'新建跟进'):(hasTargets?'编辑报告引用':'引用到报告');
   const participants=follow?projectReferenceOwners(row):[];
+  const unassigned=follow&&!participants.length&&!ref?.owner;
+  const keepFeedback=unassigned&&typeof feedbackForm==='function'&&!workspaceState.access?.publicReadOnly;
   const owner=ref?.owner||(participants.length===1?participants[0].id:'');
   const tasks=follow?'<label class="field">跟进事项<textarea name="action" maxlength="500" '+(hasTargets&&ref?.action?'':'required')+' placeholder="下一步要核对什么？">'+esc(ref?.action||'')+'</textarea></label>'+
     '<div class="formgrid"><label class="field">负责人'+referenceOwnerSelect(row,owner)+'</label><label class="field">复查日期<input name="review" type="date" value="'+esc(ref?.review||revDay(reportToday(),1))+'"></label></div>'+
-    (!participants.length&&!ref?.owner?'<p class="settings-help">请先在需求中分配已登记的负责人或研发，再创建跟进。</p>':'')+
+    (unassigned?'<p class="settings-help" role="status">当前需求没有可选跟进人。请先在需求中分配已登记的负责人或研发。没有权限时请联系管理员。'+
+      (keepFeedback?'可先将事项和复查日期转入会议反馈，稍后分配跟进人。':'')+'</p>':'')+
     (ref?.action?'<div class="formgrid"><label class="field">状态<select name="taskState">'+Object.entries(referenceStatusNames).map(([k,v])=>'<option value="'+k+'" '+(referenceState(ref)===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label></div><label class="field">追加进展<textarea name="note" maxlength="500"></textarea></label>'+
       (ref.notes?.length||ref.result?'<details><summary>历史进展</summary>'+(ref.notes?.length?ref.notes.map(n=>'<p>'+esc(activityDayFormat.format(new Date(n.at))+' · '+n.text)+'</p>').join(''):'<p>'+esc(ref.result)+'</p>')+'</details>':''):''):'';
   const targets=follow?'':'<fieldset class="ref-targets"><legend>加入哪份草稿？</legend><label><input name="meeting" type="checkbox" '+(!hasTargets||ref.meeting?'checked':'')+'> 日会草稿</label><label><input name="week" type="checkbox" '+(ref?.week?'checked':'')+'> 周报草稿</label></fieldset>'+
@@ -285,9 +303,15 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
   const preview='<section class="ref-preview"><h3>'+(follow?'关联的实验结果':'将引用的内容')+'</h3><div data-ref-lines>'+referencePreview(data.lines)+'</div></section>';
   openDialog(dhead(row.title,title)+'<form id="report-reference-form"><div class="dbody ref-editor"><p class="ref-context">'+esc(context)+'</p>'+tasks+targets+
     (follow?'<details class="ref-attachment"><summary>关联的实验结果</summary><div data-ref-lines>'+referencePreview(data.lines)+'</div></details>':preview)+
-    '<p role="alert" class="exp-error"></p></div><div class="actions">'+cancel+'<button type="submit" class="primary">'+
+    '<p role="alert" class="exp-error"></p></div><div class="actions">'+cancel+
+    (keepFeedback?'<button type="button" class="outline" data-ref-feedback>转为会议反馈</button>':'')+
+    '<button type="submit" class="primary"'+(unassigned?' disabled':'')+'>'+
     (follow?(ref?.action?'保存跟进':'创建跟进'):(hasTargets?'保存引用':'加入草稿'))+'</button></div></form>');
   const form=document.getElementById('report-reference-form'),f=form.elements;
+  if(keepFeedback)form.querySelector('[data-ref-feedback]').onclick=()=>{
+    if(company!==companyId||!canRecordExperiment(row)||workspaceState.access?.publicReadOnly)return;
+    feedbackForm(null,row.id,null,{text:f.action.value,dueDate:f.review.value});
+  };
   function selectedSample(){
     if(follow)return ref||sample;
     if(byGroup&&f.period.value==='group')return byGroup;
@@ -347,6 +371,11 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
         next.previous.push(snapshot);
         next.notes=notes?[...notes]:old.result?[{at:old.at,text:old.result}]:[];
         if(f.note?.value.trim())next.notes.push({at:now,text:f.note.value.trim()});
+      }
+      const duplicate=!old&&!follow&&duplicateReference(refs,next);
+      if(duplicate){
+        form.querySelector('[role=alert]').innerHTML='相同的实验结果已加入所选草稿。<button type="button" class="scene-link" data-edit-reference="'+esc(duplicate.id)+'" data-row="'+row.id+'" data-intent="cite">查看或更新已有引用</button>';
+        return;
       }
       const updated=old?refs.map(r=>r.id===old.id?next:r):[...refs,next];
       if(demoMode)localStorage.setItem('flowdesk-demo-references/'+company+'/'+row.id,JSON.stringify(updated));
@@ -421,8 +450,7 @@ function referenceFreshness(data,period=null,method='ordinary'){
   const arms=(data?.arms||[]).map(({id,role,sids})=>({id,role,sids:[...(sids||[])].sort()})).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
   const content=[data?.enabled,data?.configVersion,data?.aggregation,arms,method==='did'?data?.didWindow:null,days,
     period?null:[...(data?.periodGroups||[])].sort((a,b)=>String(a.id).localeCompare(String(b.id))||a.split-b.split)];
-  const stable=JSON.stringify(content,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)
-    ?Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value);
+  const stable=stableReferenceJson(content);
   let hash=2166136261;
   for(let i=0;i<stable.length;i++)hash=Math.imul(hash^stable.charCodeAt(i),16777619);
   return ['v2',latest,(hash>>>0).toString(16)].join('/');
@@ -474,7 +502,7 @@ if(typeof customElements!=='undefined'){
         if(ref.basis==='overview'&&ref.source==='external'){
           lines=await externalOverviewRecheck(company,row,stage,ref);
         }else if(ref.source==='workspace'){
-          const scoped=workspacePlacementStage(stage,{...scope,selected:ref.places});
+          const scoped=workspacePlacementStage(overviewStage(row,stage),{...scope,selected:ref.places});
           if(ref.groupKeys&&JSON.stringify(ref.groupKeys)!==JSON.stringify(referenceGroupKeys(scoped)))throw Error('此分段的 SID 分组已变更。');
           if(ref.method==='ordinary')lines=workspaceRecheck(row,scoped,ref);
           else{
@@ -533,7 +561,7 @@ if(typeof customElements!=='undefined'){
           return;
         }else if(ref.source==='workspace'){
           const scope=reportPlacementScope(company,row.id,stage);
-          const scoped=workspacePlacementStage(stage,{...scope,selected:ref.places});
+          const scoped=workspacePlacementStage(overviewStage(row,stage),{...scope,selected:ref.places});
           changed=ref.places.some(p=>!scope.options.includes(p))||
             (ref.groupKeys&&JSON.stringify(ref.groupKeys)!==JSON.stringify(referenceGroupKeys(scoped)))||
             (ref.method==='did'?workspaceDidChanged(ref,scoped,row.id):
