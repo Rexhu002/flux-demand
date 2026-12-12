@@ -487,8 +487,11 @@ async function quickSave(id,field,raw,previous) {
   const updated=current.map(r=>r.id!==id?r:{...r,[field]:field==='rank'?r.rank:value,updated:now,logs:[...r.logs,{at:now,text:log}]});
   const next=field==='rank'?rankPool(updated,id,Number(value)):updated;
   if (!await save(next)) {
-    const select=document.querySelector('tr[data-id="'+id+'"] [data-quick-select="state"]');
-    if (field==='state' && select) select.value=row.state;
+    if (choices) {
+      const select=document.querySelector('tr[data-id="'+id+'"] [data-quick-select="'+field+'"]');
+      const latest=rows.find(r=>r.id===id);
+      if (select?.value===value && latest) select.value=latest[field];
+    }
     return;
   }
   if (field==='rank' && view.order!=='updated') {

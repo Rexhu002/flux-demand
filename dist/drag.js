@@ -251,6 +251,14 @@ function moveDrag(event) {
   preview(g);
 }
 
+// The user may have scrolled, changed months or switched views before choosing undo.
+function redrawCurrentSchedule() {
+  const left=document.querySelector('.gscroll')?.scrollLeft;
+  render();
+  const pane=document.querySelector('.gscroll');
+  if(pane&&left!=null)pane.scrollLeft=left;
+}
+
 async function finishDrag(commit) {
   const g = gesture;
   gesture = null;
@@ -323,14 +331,11 @@ async function finishDrag(commit) {
     if (ranks?.has(r.id)) result={...result,boardState:column,boardRank:ranks.get(r.id)};
     return result;
   });
-  const scrollLeft=g.scroll.scrollLeft;
-  if (await save(next)) {
+  if (await save(next) && company===companyId) {
     if (g.board) refreshDemandState(row.id);
-    else render();
-    const scroll=document.querySelector(g.board?'.board':'.gscroll');
-    if (scroll) scroll.scrollLeft=scrollLeft;
-    const kind=g.track,afterKey=kind&&ganttPeriodKey(next.find(r=>r.id===row.id),kind);
-    const undo=!g.board&&!g.backlog&&{label:'撤销',run:async()=>{
+    else redrawCurrentSchedule();
+    const kind=!g.board&&(g.track||g.create||'dev'),afterKey=kind&&ganttPeriodKey(next.find(r=>r.id===row.id),kind);
+    const undo=!g.board&&{label:'撤销',run:async()=>{
       const current=rows.find(r=>r.id===row.id);
       if(company!==companyId||!ganttEditAllowed(current)||current.updated!==now||ganttPeriodKey(current,kind)!==afterKey){
         toast('需求已更新，请核对最新排期。');return;
@@ -339,9 +344,7 @@ async function finishDrag(commit) {
       const restored={...current,...Object.fromEntries(Object.keys(patch).map(k=>[k,row[k]])),updated:at,
         logs:[...(current.logs||[]),{at,text:'撤销排期调整 · '+log}]};
       if(!await save(rows.map(r=>r.id===row.id?restored:r))||company!==companyId)return;
-      render();
-      const pane=document.querySelector('.gscroll');
-      if(pane)pane.scrollLeft=scrollLeft;
+      redrawCurrentSchedule();
       toast('已恢复原排期');
     }};
     toast(message,undo);
@@ -399,19 +402,13 @@ document.addEventListener('click',async event=>{
   const period=end?pairDates(schedule[start],schedule[end]):schedule[start];
   const changedAt=new Date().toISOString();
   const remaining=Object.keys(ganttStages).some(other=>other!==kind&&hasGanttStage(row,other));
-  const scrollLeft=button.closest('.gscroll').scrollLeft;
   const empty=Object.fromEntries(fields.map(field=>[field,'']));
   const cleared={...row,...(kind==='exp'?ganttExperimentPatch(row,empty):empty),updated:changedAt,
     logs:[...(row.logs||[]),{at:changedAt,text:'删除甘特图排期：'+label+'（'+period+'）'}]};
   button.disabled=true;
   if(!await save(rows.map(item=>item.id===id?cleared:item))){button.disabled=false;return;}
   if(company!==companyId||view.nav!=='需求空间'||view.layout!=='gantt')return;
-  function redraw(){
-    render();
-    const scroll=document.querySelector('#results .gscroll');
-    if(scroll)scroll.scrollLeft=scrollLeft;
-  }
-  redraw();
+  redrawCurrentSchedule();
   document.querySelector('#results '+(remaining?'.gname':'.backlog-card')+'[data-id="'+id+'"]')?.focus({preventScroll:true});
   toast('已删除「'+label+'」排期'+(remaining?'':'，需求已回到未排期列表'),{label:'撤销',run:async()=>{
     const latest=rows.find(item=>item.id===id);
@@ -423,7 +420,7 @@ document.addEventListener('click',async event=>{
     if(!await save(rows.map(item=>item.id===id?restored:item)))return;
     if(company!==companyId)return;
     if(view.nav==='需求空间'&&view.layout==='gantt'){
-      redraw();
+      redrawCurrentSchedule();
       document.querySelector('#results .gbar[data-id="'+id+'"][data-track="'+kind+'"]')?.focus({preventScroll:true});
     }else render();
     toast('已恢复「'+label+'」排期');

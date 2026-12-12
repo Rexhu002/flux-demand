@@ -236,6 +236,8 @@ node scripts/bind-owner.mjs default --apply
 
 公司 Agent 默认跟踪 GitHub 的 `stable` 分支。兼容性工作流在 main 的目标提交通过后才推进稳定分支，发布对应部署包、变更路径、数据库迁移和接入方影响。首个受演练的起点为 `4d458d90e270679bd133d5424ad14f9f5d252c4d`，已测试的直接升级起点见稳定清单的 testedFrom。其他分叉或中间提交请在公司数据库副本复验。[稳定清单](https://github.com/Rexhu002/flux-demand/releases/latest/download/stable.json) · [稳定部署包](https://github.com/Rexhu002/flux-demand/releases/latest/download/flowdesk.tar.gz)
 
+离线升级时请从同一稳定版下载 `flowdesk.tar.gz` 和 `SHA256SUMS`，放在同一个目录执行 `sha256sum -c SHA256SUMS`。校验通过后，用 `tar -xOzf flowdesk.tar.gz BASELINE` 核对目标提交。自动化工具也可读取同版本 `stable.json` 的 `artifact.name`、`artifact.bytes` 和 `artifact.sha256`。旧版清单可能没有此字段。校验值用于检查文件是否完整，需从可信渠道获取。先用数据副本演练，部署后重启服务以更新静态资源清单。
+
 历史姓名默认保留在原需求、原字段中，可显示、保留或移除。未登记的历史姓名不能被新增到其他需求或字段。owners 为空数组且 owner 为空时表示未分配；旧数据数组为空但 owner 有姓名时，迁移工具按旧文本拆分。更新已有需求的其他字段可保留空负责人。映射工具按显式映射表操作，不按同名自动认领。
 
 先用新程序在备份副本上完成 SQLite 结构升级，再运行以下命令。映射文件内容示例为 `{"示例甲":"employee-a"}`，目标必须是此公司有效的已登记账号。工具输出仅供本域使用的未匹配姓名、需求编号和字段。确认预览后才加 `--apply`。应用操作在一个事务内更新需求版本、工作区版本、审计和变更游标，重复执行会跳过已归一的记录。

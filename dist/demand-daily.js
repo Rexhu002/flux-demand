@@ -122,7 +122,7 @@ function dailyMarkdown(items){
 function writeDailyProgress(row,date,values,now){
   const entries=(row.dailyProgress||[]).filter(n=>n.date!==date);
   if(progressFields.some(([k])=>values[k]))entries.push({date,...values});
-  return {...row,dailyProgress:entries,updated:now,logs:[...row.logs,{at:now,text:'填写需求日报 '+date}]};
+  return {...row,dailyProgress:entries,updated:now,logs:[...(row.logs||[]),{at:now,text:'填写需求日报 '+date}]};
 }
 
 document.addEventListener('click',e=>{
@@ -133,6 +133,7 @@ document.addEventListener('click',e=>{
   if(b.dataset.linkedReport){
     const recent=[...(row.dailyProgress||[]).map(n=>n.date),...(row.logs||[]).filter(l=>!l.text.startsWith('填写需求日报 ')).map(l=>activityDayFormat.format(new Date(l.at)))].sort().at(-1);
     workReportView.date=b.dataset.reportDay||((row.archived||['已结束','暂停'].includes(row.state))&&recent)||reportToday();
+    workReportView.weekCutoff='';workReportView.weekThroughYesterday=false;
     viewingReportHistory=false;workReportView.mode='day';view.nav='工作报告';
     if(window.location.hash!=='#reports')history.pushState(null,'',window.location.pathname+window.location.search+'#reports');
     if(hasLinkedExperiment(row))workReportView.scope=scopeForExperimentTarget(row,workReportView.scope,reportDemandStatus(row,workReportView.date).state);
@@ -143,21 +144,87 @@ document.addEventListener('click',e=>{
   }
   openProgressEditor(row,currentWorkPeriod().through);
 });
-function openProgressEditor(row,date){
-  if(!row||row.archived)return;
-  const note=(row.dailyProgress||[]).find(n=>n.date===date)||{};
-  openDialog(dhead(date+' · 需求日报',row.title)+'<form id="daily-progress-form" data-row="'+row.id+'" data-date="'+date+'"><div class="dbody">'+
-    progressFields.map(([k,label])=>'<label class="field">'+label+'<textarea rows="2" maxlength="2000" name="'+k+'">'+esc(note[k]||'')+'</textarea></label>').join('')+
-    '</div><div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存进展</button></div></form>');
+const dailyScratch=new Map();
+function dailyDraftKey(id,date){
+  return 'flowdesk-daily-draft/'+JSON.stringify([companyId,demoMode,workspaceState.access?.preferenceOwner||'current',Number(id),date]);
 }
+function savedProgress(row,date){
+  const note=row.dailyProgress?.find(n=>n.date===date);
+  return Object.fromEntries(progressFields.map(([k])=>[k,note?.[k]||'']));
+}
+function readDailyDraft(key){
+  if(dailyScratch.has(key))return dailyScratch.get(key);
+  if(!workspaceState.access?.preferenceOwner)return null;
+  try{return JSON.parse(sessionStorage.getItem(key));}catch{return null;}
+}
+function clearDailyDraft(key){
+  dailyScratch.delete(key);
+  try{sessionStorage.removeItem(key);}catch{}
+}
+function dailyFormValues(form){
+  return Object.fromEntries(progressFields.map(([k])=>[k,form.elements[k].value]));
+}
+function openProgressEditor(row,date){
+  if(!row||row.archived||row.visibility==='private')return;
+  const key=dailyDraftKey(row.id,date),draft=readDailyDraft(key);
+  const current=savedProgress(row,date),base=JSON.stringify(current),note=draft?.fields||current;
+  const conflict=draft&&draft.base!==base;
+  openDialog(dhead(date+' · 需求日报',row.title)+'<form id="daily-progress-form" data-row="'+row.id+'" data-date="'+date+'" data-current="'+esc(base)+'" data-key="'+esc(key)+'" data-base="'+esc(draft?.base||base)+'"><div class="dbody">'+
+    (conflict?'<details open><summary>已保存的内容有变化，请先核对</summary>'+progressFields.map(([k,label])=>'<p>'+label+'　'+esc(current[k]||'未填写')+'</p>').join('')+'</details>':'')+
+    progressFields.map(([k,label])=>'<label class="field">'+label+'<textarea rows="2" maxlength="2000" name="'+k+'">'+esc(note[k]||'')+'</textarea></label>').join('')+
+    '<p role="status">'+(draft?'已恢复未保存的草稿':'')+'</p></div><div class="actions"><button type="button" class="outline" data-daily-reset '+(draft?'':'hidden')+'>撤销未保存修改</button><button type="button" class="outline" data-close>关闭</button><button type="submit" class="primary">'+(conflict?'核对后覆盖保存':'保存进展')+'</button></div></form>');
+}
+document.addEventListener('input',e=>{
+  const f=e.target.form;
+  if(f?.id!=='daily-progress-form')return;
+  const {key,base}=f.dataset,fields=dailyFormValues(f);
+  const status=f.querySelector('[role=status]'),reset=f.querySelector('[data-daily-reset]');
+  reset.hidden=JSON.stringify(fields)===base;
+  if(reset.hidden){clearDailyDraft(key);status.textContent='';return;}
+  const entry={base,fields};
+  dailyScratch.set(key,entry);
+  if(!workspaceState.access?.preferenceOwner){status.textContent='草稿仅保留在当前页面，刷新前请保存';return;}
+  try{
+    sessionStorage.setItem(key,JSON.stringify(entry));
+    status.textContent='草稿保留在本标签页，保存进展后写入日报';
+  }catch{status.textContent='草稿仅保留在当前页面，刷新前请保存';}
+});
+document.addEventListener('click',e=>{
+  const f=e.target.closest('[data-daily-reset]')?.form;
+  if(!f||f.dataset.saving)return;
+  clearDailyDraft(f.dataset.key);
+  openProgressEditor(rows.find(r=>r.id===Number(f.dataset.row)),f.dataset.date);
+});
 document.addEventListener('submit',async e=>{
   const f=e.target;if(f.id!=='daily-progress-form')return;e.preventDefault();
-  const row=rows.find(r=>r.id===Number(f.dataset.row));if(!row||row.archived)return;
-  const data=new FormData(f),values=Object.fromEntries(progressFields.map(([k])=>[k,String(data.get(k)||'').trim()]));
-  const next=writeDailyProgress(row,f.dataset.date,values,new Date().toISOString());
-  const button=f.querySelector('[type="submit"]');button.disabled=true;
+  if(f.dataset.saving)return;
+  const {date,key,base}=f.dataset,status=f.querySelector('[role=status]');
+  const row=rows.find(r=>r.id===Number(f.dataset.row));
+  if(!row||row.archived||row.visibility==='private'||key!==dailyDraftKey(row.id,date)){status.textContent='此需求当前不可编辑，草稿已保留';return;}
+  const fields=dailyFormValues(f),values=Object.fromEntries(progressFields.map(([k])=>[k,fields[k].trim()]));
+  const current=JSON.stringify(savedProgress(row,date));
+  if(JSON.stringify(values)===current){clearDailyDraft(key);dialog.close();return;}
+  if(base!==current){
+    if(f.dataset.current!==current){openProgressEditor(row,date);return;}
+    if(!confirm('确认用草稿覆盖该日期已保存的进展？'))return;
+  }
+  const next=writeDailyProgress(row,date,values,new Date().toISOString());
+  const submitted=JSON.stringify(readDailyDraft(key));
+  f.dataset.saving='1';status.textContent='正在保存进展…';
+  for(const element of f.elements)element.disabled=true;
   try{
-    if(!await save(rows.map(r=>r.id===row.id?next:r)))return;
-    dialog.close();render();document.getElementById('daily-demand-'+row.id)?.focus();toast('当日进展已保存');
-  }finally{button.disabled=false;}
+    if(!await save(rows.map(r=>r.id===row.id?next:r))){status.textContent='进展未保存，草稿已保留，可重试';return;}
+    if(JSON.stringify(readDailyDraft(key))===submitted)clearDailyDraft(key);
+    if(f.isConnected&&dialog.open)dialog.close();
+    if(view.nav==='工作报告'&&!viewingReportHistory){
+      render();
+      const target=document.getElementById('daily-demand-'+row.id);
+      if(!dialog.open&&target){
+        const card=target.closest('details');
+        if(card)card.open=true;
+        target.focus();
+      }
+    }
+    toast('当日进展已保存');
+  }finally{delete f.dataset.saving;for(const element of f.elements)element.disabled=false;}
 });

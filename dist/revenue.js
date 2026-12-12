@@ -236,24 +236,38 @@ function checkRevenueDays(range,slices,schedule=[]){
   }
   return {full:range.daily.length-missing.length,missing,expected:range.daily.length,incompleteScenes:[...incompleteScenes]};
 }
-function assessRevenueCoverage(current,prior,scene,adType='',ignoreSchedule=false){
+function assessRevenueCoverage(current,prior={daily:[],selected:[]},scene='',adType='',ignoreSchedule=false){
   let schedule=[],invalid=false;
   try{schedule=ignoreSchedule?[]:revenueSchedule(revenueScheduleText()).filter(r=>(!scene||r.scene===scene)&&(!adType||r.adType1===adType));}
   catch{invalid=true;}
   const slices=observedRevenueSlices([...prior.selected,...current.selected],scene);
   // Retired slices must not be required outside their effective dates.
   const dates=[...prior.daily,...current.daily].map(d=>d.date);
-  const active=schedule.filter(r=>dates.some(date=>(!r.from||date>=r.from)&&(!r.until||date<=r.until)));
+  const applies=(r,date)=>(!r.from||date>=r.from)&&(!r.until||date<=r.until);
+  const active=schedule.filter(r=>dates.some(date=>applies(r,date)));
   const names=[...new Set([...slices.values(),...active].map(row=>row.scene))].sort();
-  const sameScope=active.every(r=>dates.every(date=>(!r.from||date>=r.from)&&(!r.until||date<=r.until)));
-  for(const row of schedule)slices.delete(revenueSliceKey(row));
+  // Adjacent validity windows for one slice may cover both periods together.
+  const windows=new Map();
+  for(const row of schedule){
+    const key=revenueSliceKey(row);
+    if(!windows.has(key))windows.set(key,[]);
+    windows.get(key).push(row);
+  }
+  const changedScenes=new Set();
+  for(const [key,rules] of windows){
+    const observed=slices.delete(key);
+    const expected=dates.filter(date=>rules.some(r=>applies(r,date))).length;
+    if((observed||expected)&&expected!==dates.length)changedScenes.add(rules[0].scene);
+  }
+  const sameScope=!changedScenes.size;
   const a=checkRevenueDays(prior,slices,active),b=checkRevenueDays(current,slices,active);
   const complete=!invalid&&sameScope&&!!names.length&&!a.missing.length&&!b.missing.length;
   const basis=invalid?'应到清单格式异常':!sameScope?'应到范围发生变化':!active.length?'按已到明细':complete?'应到明细已齐':'应到明细未齐';
-  return {names,prior:a,current:b,complete,basis};
+  return {names,prior:a,current:b,complete,basis,invalid,changedScenes:[...changedScenes]};
 }
 
 function sceneRevenueChanges(current,prior,coverage){
+  if(coverage.invalid)return [];
   const group=range=>{
     const map=new Map();
     for(const r of range.selected){
@@ -262,9 +276,9 @@ function sceneRevenueChanges(current,prior,coverage){
     return map;
   };
   const a=group(prior),b=group(current),changes=[];
-  const incomplete=new Set([...coverage.current.incompleteScenes,...coverage.prior.incompleteScenes]);
+  const incomplete=new Set([...coverage.current.incompleteScenes,...coverage.prior.incompleteScenes,...(coverage.changedScenes||[])]);
   for(const scene of coverage.names){
-    if(incomplete.has(scene))continue;
+    if(incomplete.has(scene)||!a.has(scene)||!b.has(scene))continue;
     const before=a.get(scene)/prior.daily.length,after=b.get(scene)/current.daily.length;
     const diff=after-before;
     changes.push({scene,before,after,diff});
@@ -277,16 +291,17 @@ function revenuePulse(current,prior,coverage){
   const changes=sceneRevenueChanges(current,prior,coverage);
   const heading=(r)=>r.start===r.end?r.end:r.start+' 至 '+r.end;
   const gaps=(label,c)=>c.missing.map(m=>'<li>'+label+' '+m.date+' · '+esc(m.scenes.join('、')||'当天无记录')+'</li>').join('');
-  const health='<details class="pulse-health"><summary>'+ (coverage.complete?'观测场景覆盖完整':'覆盖待补齐')+' · 基期 '+coverage.prior.full+'/'+prior.daily.length+' 天，本期 '+coverage.current.full+'/'+current.daily.length+' 天</summary>'+
-    '<p>按两期出现过的场景、广告类型和业务线组合逐日核对。源表组合全集与取数时间由数据源提供。</p>'+
-    (coverage.complete?'':'<ul>'+gaps('基期',coverage.prior)+gaps('本期',coverage.current)+'</ul>')+'</details>';
+  const health='<details class="pulse-health"><summary>'+ (coverage.complete?'观测场景覆盖完整':'暂不可比')+' · 基期 '+coverage.prior.full+'/'+prior.daily.length+' 天，本期 '+coverage.current.full+'/'+current.daily.length+' 天</summary>'+
+    '<p>按场景、广告类型和业务线逐日核对。已配置应到清单的组合按生效日期核对，其余组合按两期已到明细核对。</p>'+
+    (coverage.changedScenes?.length?'<p>应到范围变化的场景 · '+esc(coverage.changedScenes.join('、'))+'</p>':'')+
+    (coverage.prior.missing.length||coverage.current.missing.length?'<ul>'+gaps('基期',coverage.prior)+gaps('本期',coverage.current)+'</ul>':'')+'</details>';
   const kpis=[['日均广告收入','revenue','元'],['日均展现','impressions','次'],['周期 eCPM','ecpm','元']];
   const cards=kpis.map(([label,key,unit])=>{
     const read=(range,check)=>check.full===check.expected && check.full>0?(key==='ecpm'?range.total.ecpm:range.total[key]/range.daily.length):null;
     const before=read(prior,coverage.prior),after=read(current,coverage.current);
     const value=v=>v==null?'—':displayBusiness(key,v)+' '+unit;
-    let diff='待补齐可比数据';
-    if(before!=null&&after!=null)diff='差值 '+signed(after-before)+' '+unit+' · '+(before===0?'基期为 0':groupNumber(relativeLift(before,after),'%',true));
+    let diff='待核对可比数据';
+    if(coverage.complete&&before!=null&&after!=null)diff='差值 '+signed(after-before)+' '+unit+' · '+(before===0?'基期为 0':groupNumber(relativeLift(before,after),'%',true));
     return '<div class="pulse-kpi"><span>'+label+'</span><strong>'+value(after)+'</strong><small>基期 '+value(before)+'</small><small>'+diff+'</small></div>';
   }).join('');
   const rankFilter='<form id="rank-filter-form" class="monitor-filters"><label>涨跌方向 '+inputs('全部方向',['增长','下降'],'rank-direction',monitorFilters.direction)+'</label>'+
@@ -301,7 +316,7 @@ function revenuePulse(current,prior,coverage){
   return '<section class="pool rev-pulse"><header><h2>收入异动</h2><span>'+esc(revenueView.scene||'全部场景')+' · 北京时间</span></header><p>本期 '+heading(current)+'　对比　基期 '+heading(prior)+'</p>'+health+
     '<div class="pulse-kpis">'+cards+'</div><h3>场景贡献</h3><p>按日均收入差额排序，占比以筛选前全部可比场景的增长或下降金额为分母。点击场景查看量价诊断。</p>'+
     rankFilter+'<div class="pulse-ranks'+(monitorFilters.direction?' one-direction':'')+'">'+ranks('增长',changes.filter(r=>r.diff>0))+ranks('下降',changes.filter(r=>r.diff<0))+'</div>'+
-    (coverage.complete?'':'<p>覆盖不足的场景已列在覆盖明细中，贡献仅代表可比场景。</p>')+'</section>';
+    (coverage.complete?'':'<p>已排除明细缺失或应到范围变化的场景，贡献仅代表可比场景。</p>')+'</section>';
 }
 
 function revenueDrivers(input){

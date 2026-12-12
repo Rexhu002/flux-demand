@@ -167,7 +167,7 @@ function calendarList(events,today,showEnd=false){
 }
 function homeRevenueHistory(records,end){
   const range=businessRange(records,end,14),days=range.daily;
-  const missing=new Set(checkRevenueDays(range,observedRevenueSlices(range.selected)).missing.map(day=>day.date));
+  const missing=new Set(assessRevenueCoverage(range).current.missing.map(day=>day.date));
   const max=Math.max(1,...days.map(d=>d.total?.revenue||0));
   return '<figure class="desk-spark"><figcaption>近 14 天广告收入趋势<button type="button" data-home-trend data-home-revenue data-nav="经营监控">查看趋势</button></figcaption><div class="desk-bars" role="group" aria-label="每日广告收入，使用左右方向键选择日期">'+days.map(({date,total},index)=>{
     const label=date+' · '+(total?groupNumber(total.revenue,' 元')+(missing.has(date)?' · 仅含已到明细':''):'暂无数据');

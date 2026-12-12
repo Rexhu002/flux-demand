@@ -395,9 +395,12 @@ async function exportDatabase(){
   const a=document.createElement('a');a.href=url;a.download='流策工作台-'+reportToday()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 async function mergeBackup(records,restoreCatalog){
+  if(databaseBusy)throw Error('正在保存上一项修改，请稍后重试。');
+  const original=workspaceState,revision=original.revision,company=companyId;
+  const changed=()=>databaseBusy||workspaceState!==original||original.revision!==revision||company!==companyId;
   if(Array.isArray(records?.reportHistory)&&['work','reporting'].includes(workspaceState.projection)){
     const current=await workspaceRequest();
-    if(current.access?.restricted||current.revision!==workspaceState.revision)throw Error('工作区已更新，请刷新后重新导入');
+    if(changed()||current.access?.restricted||current.revision!==revision)throw Error('工作区已更新，请刷新后重新导入');
     workspaceState.records.reportHistory=current.records.reportHistory;
     workspaceState.projection='reporting';
   }
@@ -416,7 +419,11 @@ async function mergeBackup(records,restoreCatalog){
     }
     merged[c]=[...seen.values()];
   }
-  if(restoreCatalog)await restoreCatalog();
+  if(restoreCatalog){
+    await restoreCatalog();
+    // Diffing a stale merged list against a newer workspace would delete concurrent additions.
+    if(changed())throw Error('Hive 数据集已恢复，工作区刚有修改，业务数据尚未导入。请刷新后重新导入。');
+  }
   await writeCollections(merged,{restore:true});
   updateRowsFromDatabase();render();toast('导入完成');
 }

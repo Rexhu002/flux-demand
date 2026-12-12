@@ -28,12 +28,18 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
     '<div class="placement-report-stack" hidden>'+overview+reports+'</div>';
 }
 let lastReportSource;
-function reportPairFor(company,id,segment,source){
+function reportChoiceFor(company,id,segment,source,placement){
   const scope=JSON.stringify([company,String(id),String(segment)]);
-  if(lastReportSource?.scope!==scope||lastReportSource.source!==source||!lastReportSource.pair)return '';
+  if(lastReportSource?.scope!==scope||lastReportSource.source!==source)return {};
+  const choice=source==='external'&&Array.isArray(lastReportSource.checks)?
+    lastReportSource.checks.find(check=>check.place===placement):lastReportSource;
+  return {pair:validatedReportPair(choice?.pair),observation:choice?.observation,reference:choice?.reference};
+}
+function validatedReportPair(pair){
+  if(!pair)return '';
   try{
-    const key=JSON.parse(lastReportSource.pair);
-    return Array.isArray(key)&&key.length===3&&typeof key[0]==='boolean'&&key.slice(1).every(id=>typeof id==='string')?lastReportSource.pair:'';
+    const key=JSON.parse(pair);
+    return Array.isArray(key)&&key.length===3&&typeof key[0]==='boolean'&&key.slice(1).every(id=>typeof id==='string')?pair:'';
   }catch{return '';}
 }
 // Pair IDs belong to their source. Cross-source matches require one exact
@@ -296,7 +302,8 @@ class ExternalExperiment extends HTMLElement{
     this.viewKey=JSON.stringify([this.scope,this.placement]);
     if(lastReportView?.key===this.viewKey){this.metric=lastReportView.metric;this.reference=lastReportView.reference;this.didPair=lastReportView.didPair;}
     if(this.dataset.trend)this.metric=this.dataset.trend;
-    const pair=reportPairFor(this.company,this.dataset.experimentRow,this.dataset.segment,'external');
+    const {pair,reference}=reportChoiceFor(this.company,this.dataset.experimentRow,this.dataset.segment,'external',this.placement);
+    if(!this.did&&reference)this.reference=reference;
     if(this.did&&pair)this.didPair=pair;
     if(!this.did&&pair){
       const [,control]=JSON.parse(pair);

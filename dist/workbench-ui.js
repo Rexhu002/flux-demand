@@ -11,16 +11,30 @@ function drawFinder(){
   const demands=rows.filter(r=>{
     if(r.archived)return false;
     const result=demandMatch(r,term);
-    if(result)matches.set(r,result.label);
+    if(result)matches.set(r,result);
     return !!result;
-  }).sort(byPoolRank);
+  });
+  const exact=r=>term===String(r.id)||term==='ad-'+r.id||term===r.title.toLocaleLowerCase();
+  demands.sort((a,b)=>(term?Number(exact(b))-Number(exact(a)):0)||byPoolRank(a,b));
+  const limit=term?50:5;
+  document.getElementById('find-count').textContent=term?'找到 '+pages.length+' 个页面、'+demands.length+' 条需求'+(demands.length>limit?'，显示前 '+limit+' 条':''):'';
+  const entry=row=>{
+    const {label,segment}=matches.get(row);
+    const report=segment&&hasLinkedExperiment(row);
+    const title=esc(row.title),number=esc(row.id);
+    const detail='<button type="button" data-find-row="'+number+'"><span>'+title+'<small>AD-'+number+
+      ' · '+esc(demandOwnerText(row))+' · '+esc(row.state)+(label?' · '+esc(label):'')+'</small></span></button>';
+    if(!report)return detail;
+    return '<div class="find-match">'+detail+'<button type="button" data-experiment-link="'+number+'" data-run="'+esc(segment)+
+      '" aria-label="查看'+title+'第 '+esc(segment)+' 段实验">第 '+esc(segment)+' 段实验</button></div>';
+  };
   const group=(label,items)=>items.length?'<section><h3>'+label+'</h3>'+items.join('')+'</section>':'';
   findResults.innerHTML=group('页面',pages.map(n=>'<button type="button" data-find-page="'+esc(n)+'"><span>'+esc(n)+'</span>'+icon('right')+'</button>'))+
-    group(term?'需求':'优先需求',demands.slice(0,term?50:5).map(r=>'<button type="button" data-find-row="'+esc(r.id)+'"><span>'+esc(r.title)+'<small>AD-'+esc(r.id)+' · '+esc(demandOwnerText(r))+' · '+esc(r.state)+(matches.get(r)?' · '+esc(matches.get(r)):'')+'</small></span>'+icon('right')+'</button>'))||
+    group(term?'需求':'优先需求',demands.slice(0,limit).map(entry))||
     '<p role="status">没有匹配的页面或需求。</p>';
 }
 function openFinder(){
-  if(dialog.open||finder.open||!workspaceState)return;
+  if(document.querySelector('dialog[open]')||!workspaceState||workspaceState.access?.restricted)return;
   if(document.body.classList.contains('navopen'))dismissNav();
   findInput.value='';drawFinder();finder.showModal();findInput.focus();
 }
@@ -39,8 +53,21 @@ document.addEventListener('keydown',event=>{
   }
 });
 finder.addEventListener('click',event=>{
+  // A click from the home projection can be replayed after a newer workspace loads.
+  const link=event.target.closest('[data-experiment-link]');
+  if(link){
+    const row=rows.find(r=>!r.archived&&r.id===Number(link.dataset.experimentLink));
+    const match=row&&demandMatch(row,findInput.value.trim().toLocaleLowerCase());
+    if(!match||!hasLinkedExperiment(row)||match.segment!==Number(link.dataset.run)){
+      event.stopPropagation();drawFinder();findInput.focus();document.getElementById('find-count').textContent='实验分段已更新，请重新选择';return;
+    }
+    finder.close();return;
+  }
   if(event.target===finder||event.target.closest('[data-find-close]')){finder.close();return;}
   const item=event.target.closest('[data-find-page],[data-find-row]');if(!item)return;
+  if(item.dataset.findRow&&!rows.some(row=>!row.archived&&row.id===Number(item.dataset.findRow))){
+    drawFinder();findInput.focus();document.getElementById('find-count').textContent='需求列表已更新，请重新选择';return;
+  }
   finder.close();
   if(item.dataset.findPage){
     document.querySelector('#mainnav [data-nav="'+CSS.escape(item.dataset.findPage)+'"]').click();

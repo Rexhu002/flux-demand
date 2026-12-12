@@ -317,7 +317,7 @@ function workspaceDidComparisons(row,w){
   return available.map(o=>didComparison(w,o.label,o.key,metric=>
     didObservations(row,{...w,observationSource:o.key,metric:metric.label,unit:metric.unit},cache)));
 }
-function didPanel(row,readOnly=false,pair=""){
+function didPanel(row,readOnly=false,pair="",observation=""){
   const w=currentDidWindow(row),head=didPanelHeader(row,readOnly,w);
   if(!w||!validDidWindow(w))return head+didWindowHint(row,readOnly);
   const chosen=w.observationSource,comparisons=workspaceDidComparisons(row,w);
@@ -329,7 +329,9 @@ function didPanel(row,readOnly=false,pair=""){
   const place=p=>sources.find(s=>s.key===p.key)?.group.placement||'';
   const matches=pair?sources.filter(o=>JSON.stringify([true,o.group.controlSid,o.group.sid])===pair&&comparisons.some(p=>p.key===o.key)):[];
   const requested=pair==='[false,"control","treatment"]'?'daily':matches.length===1?matches[0].key:null;
-  const selected=pair?comparisons.findIndex(o=>o.key===requested):Math.max(0,comparisons.findIndex(o=>o.key===chosen));
+  // A saved observation distinguishes the same SID pair on different placements.
+  const selected=observation?comparisons.findIndex(o=>o.key===observation&&(o.key==='daily'||sources.some(s=>s.key===o.key))):
+    pair?comparisons.findIndex(o=>o.key===requested):Math.max(0,comparisons.findIndex(o=>o.key===chosen));
   const picker=comparisons.length?'<label class="report-group-choice" '+(comparisons.length===1&&selected>=0?'hidden':'')+'>比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>请确认版位和分组</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
   return '<section class="did-comparisons"><did-focus hidden></did-focus>'+picker+head+didMatrix(comparisons,w,row.reportOrder)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-placement="'+esc(place(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }

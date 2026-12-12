@@ -2,15 +2,15 @@ import './package.mjs';
 import {releaseFiles} from './release-files.mjs';
 import {upstreamBaseline} from './baseline.mjs';
 import {readFileSync,writeFileSync,mkdirSync,copyFileSync} from 'node:fs';
-import {prepareWebAssets} from './web-assets.mjs';
+import {prepareWebAssets,workerAssets} from './web-assets.mjs';
 const assets={};
 for(const file of releaseFiles().filter(file=>file.startsWith('dist/'))){
   assets[file.slice(4)]=readFileSync(file,'utf8');
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
-const assetVersions=prepareWebAssets(assets);
+const bundles={},assetVersions=prepareWebAssets(assets,bundles);
 const modules=['dist/followup.js','dist/home-series.js','dist/access-policy.js','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/experiment-sources.mjs','server/assistant-ai.mjs','server/im-settings.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','server/member-access.mjs'];
-const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assetVersions='+JSON.stringify(assetVersions)+';\nconst assets='+JSON.stringify(assets)+';\nconst artifact='+JSON.stringify(artifact)+';\n'+`
+const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assetVersions='+JSON.stringify(assetVersions)+';\n'+workerAssets(assets,bundles)+'\nconst artifact='+JSON.stringify(artifact)+';\n'+`
 export default {async scheduled(event,env){
   await tickExperimentSources(env.DB,env);
   while((await pruneUsage(env.DB)).more){}

@@ -213,11 +213,23 @@ const weekScratchMemory=new Map();
 let exportingWeek=false;
 function readWeekScratch(key){
   if(weekScratchMemory.has(key))return weekScratchMemory.get(key);
+  if(!workspaceState.access?.preferenceOwner)return null;
   try{return JSON.parse(sessionStorage.getItem(key));}catch{return null;}
 }
 function clearWeekScratch(key){
   weekScratchMemory.delete(key);
   try{sessionStorage.removeItem(key);}catch{}
+}
+function writeWeekScratch(key,entry){
+  weekScratchMemory.set(key,entry);
+  if(!workspaceState.access?.preferenceOwner)return false;
+  try{sessionStorage.setItem(key,JSON.stringify(entry));return true;}catch{return false;}
+}
+function finishWeekSave(key,submitted,stored){
+  const latest=readWeekScratch(key);
+  if(!latest)return;
+  if(JSON.stringify(latest)===JSON.stringify(submitted))clearWeekScratch(key);
+  else if(latest.base===submitted.base)writeWeekScratch(key,{...latest,base:JSON.stringify(stored)});
 }
 function pendingWeekNotes(draft,id){
   const items=[...(draft?.weeklyItems||[]),...(draft?.skipped||[])];
@@ -257,15 +269,9 @@ async function prepareWeekOutput(p,draft,id){
     for(const {item,key,entry} of pending){
       if(!current())return null;
       if(JSON.stringify(readWeekScratch(key))!==JSON.stringify(entry))throw Error('编辑内容已变化，请再次确认');
-      await persistWeekNote(item.id,item.week,entry.base,entry.fields);
+      const stored=await persistWeekNote(item.id,item.week,entry.base,entry.fields);
       workReportView.drafts.clear();
-      const latest=readWeekScratch(key);
-      if(JSON.stringify(latest)===JSON.stringify(entry))clearWeekScratch(key);
-      else if(latest){
-        latest.base=JSON.stringify(readWeekNote(rows.find(r=>r.id===item.id)||{},item.week));
-        weekScratchMemory.set(key,latest);
-        try{sessionStorage.setItem(key,JSON.stringify(latest));}catch{}
-      }
+      finishWeekSave(key,entry,stored);
     }
     if(!current())return null;
     renderWorkReports();
@@ -302,12 +308,9 @@ document.addEventListener('input',event=>{
   const key=weekScratchKey(form.dataset.weekNote,form.dataset.week);
   const entry={base:form.dataset.base,fields:weekFormValue(form)};
   const changed=!weekScratchMemory.has(key);
-  weekScratchMemory.set(key,entry);
+  const retained=writeWeekScratch(key,entry);
   if(changed)showWeekChanges();
-  try{
-    sessionStorage.setItem(key,JSON.stringify(entry));
-    status.textContent='草稿保留在本标签页，保存后写入周报';
-  }catch{status.textContent='请在离开前保存';}
+  status.textContent=retained?'草稿保留在本标签页，保存后写入周报':'草稿仅保留在当前页面，刷新前请保存';
 });
 document.addEventListener('click',event=>{
   const reset=event.target.closest('[data-week-reset]');
@@ -334,12 +337,13 @@ async function persistWeekNote(id,week,base,note){
     const key=weekNoteKey(id,week);
     const commit=()=>{check();localStorage.setItem(key,JSON.stringify(note));};
     if(globalThis.navigator?.locks)await navigator.locks.request(key,commit);else commit();
-    return;
+    return note;
   }
   check();
   const updated={...row,weeklyNotes:{...row.weeklyNotes,[week]:note}};
   await writeCollections({demands:demands.map(r=>r.id===id?updated:r)});
   updateRowsFromDatabase();
+  return note;
 }
 document.addEventListener('submit',async event=>{
   const form=event.target;
@@ -347,21 +351,23 @@ document.addEventListener('submit',async event=>{
   event.preventDefault();
   if(form.dataset.saving||exportingWeek)return;
   const id=Number(form.dataset.weekNote),week=form.dataset.week;
+  const key=weekScratchKey(id,week);
   const status=form.querySelector('[role=status]');
   const fields=weekFormValue(form);
   form.dataset.saving='1';
   for(const control of form.elements)control.disabled=true;
   try{
-    await persistWeekNote(id,week,form.dataset.base,fields);
-    clearWeekScratch(weekScratchKey(id,week));
+    const entry={base:form.dataset.base,fields};
+    const stored=await persistWeekNote(id,week,entry.base,fields);
+    finishWeekSave(key,entry,stored);
     workReportView.drafts.clear();
     if(view.nav==='工作报告'){
       renderWorkReports();
       const editor=document.querySelector('form[data-week-note="'+id+'"]');
       const card=editor?.closest?.('.reader-item');if(card)card.open=true;
     }
-    toast(fields.hidden?'已移至「本周略过」，可在列表底部恢复':'周报修改已保存');
-  }catch(error){status.textContent=error.message;}
+    toast(readWeekScratch(key)?'已保存提交的版本，后续修改仍在草稿中':fields.hidden?'已移至「本周略过」，可在列表底部恢复':'周报修改已保存');
+  }catch(error){status.textContent=error.message;if(form.isConnected===false)toast(error.message);}
   finally{delete form.dataset.saving;for(const control of form.elements)control.disabled=false;}
 });
 function weekConclusion(note,suggested){
@@ -398,7 +404,9 @@ function workMarkdown(report){
 function currentWorkPeriod(){
   if(!workReportView.date)workReportView.date=reportToday();
   const until=workReportView.mode==='week'&&workReportView.weekThroughYesterday?revDay(reportToday(),-1):reportToday();
-  const p=workPeriod(workReportView.mode,workReportView.date,workReportView.mode==='week'&&workReportView.weekCutoff||until);
+  let p=workPeriod(workReportView.mode,workReportView.date,until);
+  const cutoff=workReportView.weekCutoff;
+  if(p.weekly&&cutoff>=p.start&&cutoff<=p.end&&cutoff<=reportToday())p=workPeriod('week',workReportView.date,cutoff);
   const preference=workReportView.comparisons[workReportView.mode];
   const comparison=reportComparison(p,preference.kind,preference.end);
   return {...p,scope:workReportView.scope,comparison,key:[p.key,workReportView.scope,comparison.kind,comparison.start,comparison.end].join('/')};
@@ -450,6 +458,7 @@ function chapterBody(chapter){
     const items=chapter.items||chapter.weeklyItems;
     if(reportReader.demand&&!items.some(r=>String(r.id)===reportReader.demand)){
       const row=rows.find(r=>String(r.id)===reportReader.demand);
+      if(chapter.items&&row?.visibility==='private')return '<p>仅自己可见的需求不会纳入共享日报。</p><button class="outline" data-all-progress>查看全部需求进展</button>';
       if(chapter.items&&row&&!row.archived)return '<p>「'+esc(row.title)+'」当天暂无可展示的进展。填写后即可纳入日报。</p><button class="outline" data-progress-edit="'+esc(row.id)+'">填写当日进展</button> <button class="outline" data-all-progress>查看全部需求进展</button>';
       reportReader.demand='';
     }
@@ -605,12 +614,13 @@ document.addEventListener('change',e=>{
   }
   if(e.target.id==='week-cutoff'){
     if(e.target.value&&e.target.validity.valid){workReportView.weekCutoff=e.target.value;renderWorkReports();}
+    else e.target.value=currentWorkPeriod().through;
     return;
   }
   if(e.target.id!=='report-date')return;
+  if(!e.target.value || !e.target.validity.valid){e.target.value=workReportView.date;return;}
   workReportView.weekCutoff='';
   workReportView.weekThroughYesterday=false;
-  if(!e.target.value || !e.target.validity.valid){e.target.value=workReportView.date;return;}
   workReportView.date=e.target.value;renderWorkReports();
 });
 document.addEventListener('click',async e=>{

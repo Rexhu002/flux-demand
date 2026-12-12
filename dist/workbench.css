@@ -1148,3 +1148,12 @@ dialog.date-rule-dialog[open]{overflow:auto}
  .ref-editor input,.ref-editor textarea,.ref-editor select{font-size:1rem}
  .data-admin-tabs{overflow-x:auto}
 }
+
+/* Group the matched segment with its demand while keeping independent keyboard targets. */
+#find-results .find-match{display:flex;align-items:center;gap:6px}
+#find-results [data-find-row]{min-width:0;overflow-wrap:anywhere;line-height:1.5}
+#find-results [data-experiment-link]{width:auto;flex:none;color:var(--accent-ink);font-size:14px;font-weight:600;white-space:nowrap}
+#find-results button:is(:focus-visible,:hover){background:var(--leaf,#eef2e9)}
+#find-results button:focus-visible{outline:2px solid var(--accent-ink);outline-offset:-2px}
+.find-count:not(:empty){display:block;padding:10px 20px;border-top:1px solid var(--edge);color:var(--muted);font-size:13px}
+#detail form[aria-busy=true][inert] .primary{opacity:.7}

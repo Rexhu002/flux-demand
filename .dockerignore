@@ -207,3 +207,9 @@
 !drizzle/0026_experiment_seed_dedup.sql
 !dist/assistant-evidence.js
 !tests/cross-module.test.mjs
+!tests/review-analytics.test.mjs
+!tests/review-collaboration.test.mjs
+!tests/review-experiments.test.mjs
+!tests/review-planning.test.mjs
+!tests/review-workbench.test.mjs
+!tests/review-writing.test.mjs

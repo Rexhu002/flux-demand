@@ -162,6 +162,8 @@ document.addEventListener('click',e=>{
 function demandMatch(row,query){
   const has=value=>typeof value==='string'&&value.toLocaleLowerCase().includes(query);
   if(!query||has(row.title)||has('AD-'+row.id)||has(demandOwnerText(row)))return {label:''};
+  const engineer=(row.engineers||[]).find(id=>has(assignmentDisplay(id)));
+  if(engineer)return {label:'研发 · '+assignmentDisplay(engineer)};
   const stages=[row,...(row.segmentHistory||[]).slice().reverse()];
   for(const stage of stages){
     const prefix=stage===row?'':'第 '+stage.number+' 段 · ';
@@ -175,7 +177,7 @@ function demandMatch(row,query){
       const value=values.find(has);
       if(value){
         const start=Math.max(0,value.toLocaleLowerCase().indexOf(query)-8);
-        return {label:prefix+label+' · '+(start?'…':'')+value.slice(start,start+52)+(value.length>start+52?'…':'')};
+        return {segment:stage===row?runNumber(row):stage.number,label:prefix+label+' · '+(start?'…':'')+value.slice(start,start+52)+(value.length>start+52?'…':'')};
       }
     }
   }

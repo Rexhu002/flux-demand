@@ -99,7 +99,7 @@ function customerDiagnosis(current,prior,coverage,source){
   const tagFilter='<div class="monitor-filters"><label>客户 showtag '+inputs('全部标签',[...tags].sort(),'monitor-customer-tag',monitorFilters.customerTag)+'</label>'+filterResetButton('customers')+'</div>';
   const rows=visibleTags.map(tag=>{
     const a=completeA?customerPeriod(prior,tag,poi):null,b=completeB?customerPeriod(current,tag,poi):null;
-    return {tag,a,b,diff:a&&b?b.daily-a.daily:null};
+    return {tag,a,b,diff:coverage.complete&&a&&b?b.daily-a.daily:null};
   }).sort((x,y)=>(x.diff??Infinity)-(y.diff??Infinity)||x.tag.localeCompare(y.tag));
   const fmt=(a,b,key)=>groupNumber(a?.[key])+' / '+groupNumber(b?.[key]);
   const body=rows.map(({tag,a,b,diff})=>[tag,fmt(a,b,'daily'),groupNumber(diff,'',true),fmt(a,b,'acp'),fmt(a,b,'poiDays'),revenueView.scene?fmt(a,b,'arpu'):'选择单场景']);
@@ -119,7 +119,8 @@ function evidencePanel(current,prior,coverage){
   const tags=new Set(records.flatMap(r=>(r.customers||[]).map(c=>c.tag)));
   const analyzed=coverage.complete?[...tags].filter(tag=>acpDecomposition(prior,current,tag)).length:0;
   const delta=current.total.revenue/current.daily.length-prior.total.revenue/prior.daily.length;
-  const facts=coverage.complete?'已核对场景、广告类型和业务线的逐日记录。日均收入差额 '+groupNumber(delta,' 元',true)+'。':'部分经营明细缺失，请在下方核对日期和来源。';
+  const scopeIssue=coverage.invalid||coverage.changedScenes?.length;
+  const facts=coverage.complete?'已核对场景、广告类型和业务线的逐日记录。日均收入差额 '+groupNumber(delta,' 元',true)+'。':scopeIssue?coverage.basis+'，两期合计暂不可比。':'部分经营明细缺失，请在下方核对日期和来源。';
   const suspect=r=>r.revenue>0&&(r.impressions===0||r.traffic?.effectiveClicks===0);
   const anomalies=records.filter(suspect);
   const sensitivity=range=>range.selected.filter(r=>!suspect(r)).reduce((sum,r)=>sum+r.revenue,0)/range.daily.length;
@@ -146,7 +147,7 @@ function evidencePanel(current,prior,coverage){
   return '<section class="pool monitor-panel"><h2>证据与缺口</h2><dl class="monitor-evidence">'+[
     ['事实',facts],['诊断线索',top?'优先核查「'+top.scene+'」，其日均收入差额为 '+groupNumber(top.diff,' 元',true)+'。':'当前没有可定位的非零场景变化。'],
     ['待验证假设','对照配置变更、客户状态及关联实验，核验量价变化的业务原因。'],
-    ['下一步',!coverage.complete?'先补齐缺失场景日，然后复算差额。':!has('traffic')?'补充商业请求、召回及有效点击，核验流量链路。':!has('customers')?'补充客户 showtag 明细，定位供给侧跌点。':'核验客户与流量标签映射，再补充客户或 POI 明细做结构拆解。']
+    ['下一步',!coverage.complete?(scopeIssue?'核对应到清单和生效日期，选择范围一致的两期。':'先补齐缺失场景日，然后复算差额。'):!has('traffic')?'补充商业请求、召回及有效点击，核验流量链路。':!has('customers')?'补充客户 showtag 明细，定位供给侧跌点。':'核验客户与流量标签映射，再补充客户或 POI 明细做结构拆解。']
   ].map(([label,v])=>'<div><dt>'+label+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
   evidenceControls+(visible.length?monitorTable(['证据来源','状态','核验范围'],visible):'<p class="rev-empty">当前范围没有此状态的证据项。</p>')+audit+(!coverage.complete?'<ul>'+[['本期',coverage.current],['基期',coverage.prior]].flatMap(([label,v])=>v.missing.map(m=>'<li>'+label+' '+esc(m.date)+' · '+esc(m.scenes.join('、')||'无记录')+'</li>')).join('')+'</ul>':'')+'</section>';
 }

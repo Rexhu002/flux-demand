@@ -425,6 +425,7 @@ function experimentDetail(active) {
   const scope=reportPlacementScope(companyId,active.id,original),target=overviewStage(active,original);
   if(typeof analysisTemplates!=='undefined')experimentAnalysisMethod=analysisTemplates.restore(scope,target,experimentAnalysisMethod);
   const stage=reportAnalysisStage(target,scope,experimentAnalysisMethod);
+  const choice=experimentAnalysisMethod==='did'&&reportChoiceFor(companyId,active.id,original.number,'workspace');
   const row=stage.closed||stage!==original?{...active,...stage,sidStart:stage.start}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
   const linked=sidSpendReadings(stage);
@@ -458,7 +459,7 @@ function experimentDetail(active) {
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
     (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,overviewStage(active,original),experimentAnalysisMethod)+external+'<div data-workspace-report>'+overviewPanel(workspaceSegmentOverview(overviewStage(active,stage)),original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder)+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
-    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived,reportPairFor(companyId,active.id,original.number,'workspace')):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
+    (experimentAnalysisMethod==='did'?didPanel(row,!!stage.closed||active.archived,choice.pair,choice.observation):workspaceOrdinaryReport(active,stage,row,linked,reportGroups))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
     '<details class="observation-ledger"><summary>消耗录入与修订记录</summary>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
@@ -529,11 +530,14 @@ function restoreExperimentRoute(){
     const refId=params.get('ref');
     const saved=refId&&demandReferences(row).find(r=>r.id===refId);
     const snapshot=saved&&[saved,...(saved.previous||[])].find(r=>r.segment===stage.number&&r.at===params.get('at'));
-    const pair=refId?(snapshot?.checks?.length===1?snapshot.checks[0].pair:''):history.state?.company===companyId?history.state.reportPair:'';
-    lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source:params.get('source'),pair};
-    if(Object.hasOwn(experimentMethods,params.get('method')))experimentAnalysisMethod=params.get('method');
+    const source=params.get('source'),method=params.get('method');
+    const quote=snapshot?.source===source&&snapshot.method===method?snapshot:null;
+    const pair=!refId&&history.state?.company===companyId?history.state.reportPair:'';
+    lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source,pair,
+      observation:quote?.observation,checks:quote?.checks};
+    if(Object.hasOwn(experimentMethods,method))experimentAnalysisMethod=method;
     const scope=reportPlacementScope(companyId,row.id,stage);
-    if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(scope,snapshot);
+    if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(scope,quote);
     const selected=params.getAll('placement').filter(p=>scope.options.includes(p));
     if(selected.length)reportPlacementSelections.set(scope.key,selected);
     else reportPlacementSelections.delete(scope.key);

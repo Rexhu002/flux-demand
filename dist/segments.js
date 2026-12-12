@@ -637,7 +637,7 @@ document.addEventListener('submit',async e=>{
     const row=records.find(r=>r.id===Number(f.dataset.row));
     if(!row||row.archived)throw Error('需求已归档或不可编辑。');
     const next=applyExperimentSetup(row,f,new Date().toISOString());
-    if(next!==row&&!await save(records.map(r=>r.id===row.id?next:r)))return;
+    if(next!==row&&!await saveFromEditor(f,records.map(r=>r.id===row.id?next:r)))return;
     finishDemandDialog(row.id);toast(next===row?'当前配置已是最新':'实验配置已保存');
   }catch(error){showArmIssue(f,error,f.querySelector('[role=alert]'));}
 });

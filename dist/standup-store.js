@@ -7,7 +7,10 @@ function standupChanges(row, reminders, start, end, date) {
     if (!inWindow(log.at) || !log.text) continue;
     const progressDate = /^填写需求日报 (\d{4}-\d{2}-\d{2})$/.exec(log.text)?.[1];
     const note = progressDate && row.dailyProgress?.find(item => item.date === progressDate);
-    updates.add(note?.progress || note?.decision || log.text);
+    if(!note){updates.add(log.text);continue;}
+    const progress=[note.progress,note.decision].filter(Boolean);
+    if(!progress.length)progress.push(note.plan||note.design||log.text);
+    for(const line of progress)updates.add(line);
   }
   if (!updates.size && inWindow(row.created)) updates.add('创建需求');
   else if (!updates.size && inWindow(row.updated)) updates.add('需求已更新');

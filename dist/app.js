@@ -117,7 +117,8 @@ function filtered(group=overviewRows()){
 }
 function navbtn(n,mark){return '<button class="navitem '+(view.nav===n?'active':'')+'" '+(view.nav===n?'aria-current="page" ':'')+'title="'+n+'" aria-label="'+n+'" data-nav="'+n+'">'+mark+'<span>'+n+'</span>'+(n==='工作助理'?'<small data-assistant-count hidden></small>':'')+'</button>'}
 function inputs(label,items,id,value){return '<span class="selectwrap"><select id="'+id+'" aria-label="'+label+'"><option value="">'+label+'</option>'+items.map(x=>'<option '+(x===value?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>'+icon('down')+'</span>'}
-function displayDate(v){let d=new Date(v);return String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+const demandDate=new Intl.DateTimeFormat('zh-CN',{timeZone:dailyTimezone,month:'2-digit',day:'2-digit'});
+function displayDate(v){return Number.isFinite(Date.parse(v))?demandDate.format(new Date(v)).replace('/','-'):'—'}
 function demandCards(group){
   const counts=new Map(states.map(state=>[state,0]));
   const start=Date.parse(revDay(reportToday(),-6)+'T00:00:00+08:00'), now=Date.now();
@@ -292,7 +293,8 @@ function refreshDemandState(id){
       select.title=record.state;
       select.setAttribute('aria-label','编辑状态：'+record.state);
       row.querySelector('.pool-exp-cell').innerHTML=poolExperimentCell(record);
-      row.querySelector('.date').textContent=displayDate(record.updated);
+      const date=row.querySelector('.date');
+      if(date)date.textContent=displayDate(record.updated);
       $('#metrics').innerHTML=demandCards(group);
       return;
     }
@@ -407,17 +409,42 @@ function draftValues(form,skipName){
 function watchFormDraft(form){
   if(form)form.dataset.draftBaseline=draftValues(form);
 }
-function canLeaveFormDraft(container){
+function hasFormDraft(container){
   const form=container.querySelector('form[data-draft-baseline]');
-  return !form||form.dataset.draftBaseline===draftValues(form)||window.confirm('有未保存的修改。放弃修改并关闭？');
+  return !!form&&form.dataset.draftBaseline!==draftValues(form);
 }
-function discardDemandChanges(){
-  if(!canLeaveFormDraft(dialog))return false;
+function canLeaveFormDraft(container){
+  return !hasFormDraft(container)||window.confirm('有未保存的修改。放弃修改并关闭？');
+}
+function hasDemandEdits(){
   const form=dialog.querySelector('#reqform');
-  if(!form?.dataset.initial)return true;
+  if(!form?.dataset.initial)return false;
   const fields=form.querySelector('#demand-arm-fields');
   const armsChanged=fields&&!fields.hidden&&fields.dataset.draftBaseline!==draftValues(fields);
-  return (!armsChanged&&form.dataset.initial===demandEditSignature(form))||window.confirm('需求有未保存的修改。放弃修改并离开？');
+  return !!armsChanged||form.dataset.initial!==demandEditSignature(form);
+}
+function discardDemandChanges(){
+  if(dialog.querySelector('form[data-editor-saving]'))return false;
+  return canLeaveFormDraft(dialog)&&(!hasDemandEdits()||window.confirm('需求有未保存的修改。放弃修改并离开？'));
+}
+window.addEventListener('beforeunload',event=>{
+  if(!dialog.open||!(dialog.querySelector('form[data-editor-saving]')||hasFormDraft(dialog)||hasDemandEdits()))return;
+  event.preventDefault();event.returnValue='';
+});
+// The lock starts after validation so error fields can still receive focus.
+// An async confirmation may open another dialog without releasing this editor.
+async function saveFromEditor(form,records){
+  if(form.inert||!form.isConnected)return false;
+  const button=form.querySelector('[type="submit"]'),text=button?.textContent;
+  const focus=document.activeElement;
+  form.inert=true;form.setAttribute('data-editor-saving','');form.setAttribute('aria-busy','true');
+  if(button)button.textContent='保存中…';
+  try{return await save(records);}
+  finally{
+    form.inert=false;form.removeAttribute('data-editor-saving');form.removeAttribute('aria-busy');
+    if(button)button.textContent=text;
+    if(form.isConnected&&form.contains(focus))focus.focus({preventScroll:true});
+  }
 }
 function returnToDemand(){
   const id=Number(dialog.dataset.returnDemand);
@@ -556,8 +583,9 @@ async function reviewDemandTransition(before,row){
 async function save(next,{reviewedWindow}={}){
   try{
     const originalRows=rows,originalCompany=companyId,drafts=[];
+    const originals=new Map(originalRows.map(row=>[row.id,row]));
     for(const row of next){
-      const before=rows.find(r=>r.id===row.id);
+      const before=originals.get(row.id);
       if(!before||before===row)continue;
       if(row!==reviewedWindow&&(before.expStart!==row.expStart||before.expEnd!==row.expEnd)&&!await confirmObservationChange(before,row))return false;
       const result=await reviewDemandTransition(before,row);
@@ -650,7 +678,7 @@ document.addEventListener('submit', async event => {
     showArmIssue(event.target,issue,event.target.querySelector('#form-error'));return;
   }
   const records=[next,...rows.filter(x=>x.id!==next.id)];
-  if (!await save(next.archived?records:rankPool(records,next.id,position))) return;
+  if (!await saveFromEditor(event.target,next.archived?records:rankPool(records,next.id,position))) return;
   if (!previous) {
     view.nav='需求空间';
     view.page=1;
@@ -664,7 +692,7 @@ document.addEventListener('submit', async event => {
   }
   toast(previous?'需求已更新':'需求已创建');
 });
-function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','主指标','目标说明','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接','需求概述'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,demandOwnerText(r),r.desc,demandProfile(r).metricLabel,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||'',r.demandSummary||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
+function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','主指标','目标说明','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接','需求概述'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,demandOwnerText(r),r.desc,demandProfile(r).metricLabel,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||'',r.demandSummary||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+reportToday()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
 document.addEventListener('click',async e=>{
   const remind=e.target.closest('[data-assistant-remind]');
   if(remind&&canUseWorkAssistant()){
