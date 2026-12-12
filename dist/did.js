@@ -283,7 +283,7 @@ function didStrategyTable(pairs,metrics){
   return strategyMetricTable(columns,false,false,metrics,'did');
 }
 const didTableNote='推算值为按对照组同期变化推算的实验组生效后日均值。净变化为实验值减推算值。相对净变化为净变化除以推算值，推算值小于或等于 0 时显示 —。';
-function didMatrix(comparisons,w){
+function didMatrix(comparisons,w,order){
   const highlights=comparisons.map(pair=>{
     const {metric,result}=pair.focus;
     return pair.label+' '+(result.effect===null?'缺少完整日数据':didFormat(result.effect,metric.unit,true,metric.label));
@@ -296,7 +296,7 @@ function didMatrix(comparisons,w){
         if(Number.isFinite(result.effect))values[metric.key]={reference:result.pre.treatment+result.post.control-result.pre.control,actual:result.post.treatment,effect:result.effect};
       }
       return {label:pair.label,values,pairKey:pair.key};
-    }),comparisons[0].values.map(({metric:m})=>[m.label,m.key,['%','％'].includes(m.unit)?'%':m.unit?' '+m.unit:''])));
+    }),orderedMetrics(comparisons[0].values.map(({metric:m})=>[m.label,m.key,['%','％'].includes(m.unit)?'%':m.unit?' '+m.unit:'']),order)));
 }
 function didComparisonDetail(w,pair){
   const {metric,result,samples}=pair.focus;
@@ -331,7 +331,7 @@ function didPanel(row,readOnly=false,pair=""){
   const requested=pair==='[false,"control","treatment"]'?'daily':matches.length===1?matches[0].key:null;
   const selected=pair?comparisons.findIndex(o=>o.key===requested):Math.max(0,comparisons.findIndex(o=>o.key===chosen));
   const picker=comparisons.length?'<label class="report-group-choice" '+(comparisons.length===1&&selected>=0?'hidden':'')+'>比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>请确认版位和分组</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
-  return '<section class="did-comparisons"><did-focus hidden></did-focus>'+picker+head+didMatrix(comparisons,w)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-placement="'+esc(place(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
+  return '<section class="did-comparisons"><did-focus hidden></did-focus>'+picker+head+didMatrix(comparisons,w,row.reportOrder)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-placement="'+esc(place(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }
 function syncDidFocus(section){
   const current=section.querySelector('[data-did-result]:not([hidden])');

@@ -96,6 +96,11 @@ function referenceSummary(row,stage,container,period=null){
   const scope=reportPlacementScope(companyId,row.id,stage);
   const external=container.querySelector('.placement-report-stack:not([hidden])');
   const method=experimentAnalysisMethod;
+  const templatePeriod=!period&&method==='ordinary'&&typeof analysisTemplates!=='undefined'&&analysisTemplates.resolve(scope,overviewStage(row,stage),method)?.period;
+  if(templatePeriod){
+    if(templatePeriod.start>templatePeriod.through)throw Error('所选时间范围内尚无完整日');
+    period={...templatePeriod,range:'template'};
+  }
   // Persist the metric for a like-for-like recheck even after the demand or company default changes.
   const analysisMetric=method==='ordinary'?demandProfile(stage.analysisMetric?stage:row).primary_metric:undefined;
   let observation='',windowSpec,groupKeys,didFacts;
@@ -207,7 +212,8 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
   if(!row||(!ref&&!sample)||!canRecordExperiment(row))return;
   const follow=intent==='follow',base=ref?JSON.stringify(ref):null,company=companyId,noteKey=activityUuid();
   const data=ref||sample,hasTargets=!!(ref?.meeting||ref?.week);
-  const proposed=ref?.period?weekly:sample;
+  const wasWeekly=!!ref?.period&&ref.period.range!=='template';
+  const proposed=wasWeekly?weekly:sample;
   const changed=ref&&proposed&&JSON.stringify(ref.lines)!==JSON.stringify(proposed.lines);
   const context=['第 '+data.segment+' 段',data.source==='external'?'外部取数':'工作区数据',data.method==='did'?'DID 分析':'普通分析',...data.places].join(' · ');
   const title=follow?(ref?.action?'更新跟进':'新建跟进'):(hasTargets?'编辑报告引用':'引用到报告');
@@ -219,7 +225,7 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
     (ref?.action?'<div class="formgrid"><label class="field">状态<select name="taskState">'+Object.entries(referenceStatusNames).map(([k,v])=>'<option value="'+k+'" '+(referenceState(ref)===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label></div><label class="field">追加进展<textarea name="note" maxlength="500"></textarea></label>'+
       (ref.notes?.length||ref.result?'<details><summary>历史进展</summary>'+(ref.notes?.length?ref.notes.map(n=>'<p>'+esc(activityDayFormat.format(new Date(n.at))+' · '+n.text)+'</p>').join(''):'<p>'+esc(ref.result)+'</p>')+'</details>':''):''):'';
   const targets=follow?'':'<fieldset class="ref-targets"><legend>加入哪份草稿？</legend><label><input name="meeting" type="checkbox" '+(!hasTargets||ref.meeting?'checked':'')+'> 日会草稿</label><label><input name="week" type="checkbox" '+(ref?.week?'checked':'')+'> 周报草稿</label></fieldset>'+
-    (weekly?'<label class="field">引用范围<select name="period"><option value="stage">当前实验结果</option><option value="week" '+(ref?.period?'selected':'')+'>本周完整日 · '+esc(weekly.period.start+' 至 '+weekly.period.through)+'</option></select></label>':'')+
+    (weekly?'<label class="field">引用范围<select name="period"><option value="stage">当前实验结果'+(sample?.period?' · '+esc(sample.period.start+' 至 '+sample.period.through):'')+'</option><option value="week" '+(wasWeekly?'selected':'')+'>本周完整日 · '+esc(weekly.period.start+' 至 '+weekly.period.through)+'</option></select></label>':'')+
     (changed?'<label class="ref-refresh"><input type="checkbox" name="refresh"> 用当前数据更新这条引用</label>':'');
   const cancel=fromHistory?'<button type="button" class="outline" data-reference-history data-row="'+row.id+'" data-segment="'+data.segment+'">返回记录</button>':'<button type="button" class="outline" data-close>取消</button>';
   const preview='<section class="ref-preview"><h3>'+(follow?'关联的实验结果':'将引用的内容')+'</h3><div data-ref-lines>'+referencePreview(data.lines)+'</div></section>';
@@ -230,10 +236,14 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
   const form=document.getElementById('report-reference-form'),f=form.elements;
   function selectedSample(){
     if(follow)return ref||sample;
-    if(ref&&!f.refresh?.checked&&(!weekly||Boolean(ref.period)===(f.period.value==='week')))return ref;
+    if(ref&&!f.refresh?.checked&&(!weekly||wasWeekly===(f.period.value==='week')))return ref;
     return (weekly&&f.period.value==='week'?weekly:sample)||data;
   }
-  const previewChange=()=>{form.querySelector('[data-ref-lines]').innerHTML=referencePreview(selectedSample().lines);};
+  const previewChange=()=>{
+    const selected=selectedSample();
+    form.querySelector('[data-ref-lines]').innerHTML=(selected.period?'<p>引用周期 '+esc(selected.period.start+' 至 '+selected.period.through)+'</p>':'')+referencePreview(selected.lines);
+  };
+  previewChange();
   if(f.period)f.period.onchange=previewChange;
   if(f.refresh)f.refresh.onchange=previewChange;
   (follow?f.action:f.meeting).focus();

@@ -456,7 +456,7 @@ function coreMetricTable(stage,group,includeEvidence=true){
   const samples=group?[]:[dailyPeriodReading(completeSpendDays(stage)),dailyPeriodReading(completeDaily(stage))].filter(Boolean);
   const stats=group?periodMetrics(group,days):null;
   const range=group?(days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整日':'等待完整日数据'):'逐日均值';
-  const rows=groupMetrics.map(([label,key,unit])=>{
+  const rows=orderedMetrics(groupMetrics,stage.reportOrder).map(([label,key,unit])=>{
     const sample=samples.find(s=>experimentMetricLabel(s.metric)===label);
     const m=stats?.metrics[key]||sample||{};
     return [label,groupNumber(m.control,unit,false,key),groupNumber(m.treatment,unit,false,key),stats?m.change:relativeLift(m.control,m.treatment)];
@@ -489,6 +489,11 @@ function focusStrategyMatrix(table,key){
     scroller.scrollLeft=0;
   }
 }
+function orderedMetrics(metrics,order){
+  if(!order)return metrics;
+  const rank=key=>order.includes(key)?order.indexOf(key):order.length;
+  return [...metrics].sort((a,b)=>rank(a[1])-rank(b[1]));
+}
 function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,method='ordinary'){
   const first=pairs[0];
   const head=tag=>'<th scope="col">'+esc(tag)+'</th>';
@@ -512,7 +517,7 @@ function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,method
   return '<div class="monitor-scroll strategy-matrix" tabindex="0" aria-label="策略对照指标"><table><thead>'+headers+'</thead><tbody>'+body+'</tbody></table></div>';
 }
 // A baseline column is shared only when it represents the same observations.
-function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完整日'){
+function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完整日',order){
   const buckets=new Map();
   for(const pair of comparisons){
     if(!buckets.has(pair.scope))buckets.set(pair.scope,[]);
@@ -526,7 +531,7 @@ function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完
     const notes=(bases.size===1?first.basis:pairs.map(p=>p.name+'：'+p.basis).join('；'))+(normalized?'。等流量变化仅用于规模指标。':'');
     const description='按'+dayBasis+'比较日均消耗原值，'+pairs.map(experimentSpendDescription).join('，')+'。';
     return '<div class="core-readout"><p><strong>'+esc([first.place,first.control].filter(Boolean).join(' · '))+'</strong> · '+
-      esc(common?first.range:pairs.map(p=>p.name+' '+p.range).join('；'))+'</p><p class="strategy-description">'+esc(description)+'</p>'+strategyMetricTable(pairs,common,normalized)+'<small>'+esc(notes)+'</small>'+dates+'</div>';
+      esc(common?first.range:pairs.map(p=>p.name+' '+p.range).join('；'))+'</p><p class="strategy-description">'+esc(description)+'</p>'+strategyMetricTable(pairs,common,normalized,orderedMetrics(groupMetrics,order))+'<small>'+esc(notes)+'</small>'+dates+'</div>';
   }).join('');
 }
 function workspaceComparisonScopes(stage,groups,readDays=groupDays){
@@ -562,11 +567,11 @@ function workspaceComparisonTables(stage,groups){
   return workspaceComparisonScopes(stage,groups).map(({entries,shared})=>{
     const raw=entries.map(({group,days},i)=>pair(group,days.filter(d=>shared.has(d.date)),i,false));
     const otherDates=new Set(entries.flatMap(({days})=>days.filter(d=>!shared.has(d.date)).map(d=>d.date)));
-    const main=shared.size?strategyComparisonTables(raw):'<p class="exp-empty">当前版位暂无各组共同出数的完整日。</p>';
+    const main=shared.size?strategyComparisonTables(raw,undefined,stage.reportOrder):'<p class="exp-empty">当前版位暂无各组共同出数的完整日。</p>';
     const counts=otherDates.size?'另有 '+otherDates.size+' 天仅部分组有数据。':'';
     const full=entries.map(({group,days},i)=>pair(group,days,i,true));
     const detail=otherDates.size||full.some(p=>p.scale!=null)||entries.some(e=>e.group.mergedPlacements)?
-      '<details class="pair-observations"><summary>各策略完整日与分流口径</summary>'+strategyComparisonTables(full,'各策略分别纳入的完整日')+'</details>':'';
+      '<details class="pair-observations"><summary>各策略完整日与分流口径</summary>'+strategyComparisonTables(full,'各策略分别纳入的完整日',stage.reportOrder)+'</details>':'';
     return main+(counts?'<p class="exp-note">'+counts+'</p>':'')+detail;
   }).join('');
 }
@@ -586,7 +591,7 @@ function automaticPlacementTotals(stage){
 }
 function experimentCorePanel(stage,linked=sidSpendReadings(stage)){
   const groups=linked?.groups||scopedMetricGroups(stage);
-  return reportCoreSection('本段全部完整日',groups.length?workspaceComparisonTables(stage,groups):(linked&&!linked.uniquePair?'':coreMetricTable(stage,null,false))+'<p class="exp-note">在「实验分组报告」录入曝光、点击、消耗和深转化后，可计算全部七项指标。</p>');
+  return reportCoreSection(stage.reportPeriod?analysisTemplates.periodLabel(stage.reportPeriod):'本段全部完整日',groups.length?workspaceComparisonTables(stage,groups):(linked&&!linked.uniquePair?'':coreMetricTable(stage,null,false))+'<p class="exp-note">在「实验分组报告」录入曝光、点击、消耗和深转化后，可计算全部七项指标。</p>');
 }
 
 function groupReportPanel(row,stage,groups=scopedMetricGroups(stage)){
@@ -707,7 +712,7 @@ document.addEventListener('click',e=>{
     if(!stage.closed)groupEditor(row,b.hasAttribute('data-group-add')?-1:Number(b.dataset.groupEdit));
     return;
   }
-  const filtered=workspacePlacementStage(stage,reportPlacementScope(companyId,row.id,stage));
+  const filtered=reportAnalysisStage(overviewStage(row,stage),reportPlacementScope(companyId,row.id,stage),b.dataset.reportMethod);
   if(b.dataset.reportMethod==='did'){
     const title='AD-'+row.id+' 第 '+stage.number+' 段 · 工作区 DID 报告';
     const report=document.querySelector('#exp-content [data-workspace-report] #experiment-analysis');

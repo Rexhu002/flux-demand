@@ -142,12 +142,12 @@ function markReportPair(container){
     focusStrategyMatrix(table,container.dataset.focusPair);
   }
 }
-function overviewPanel(run,segment,method,subset=null){
+function overviewPanel(run,segment,method,subset=null,order){
   const o=run?.overview,did=method==='did',pairs=(did?o?.didPairs:o?.pairs)||[];
   const head='<header><h4>实验数据概览</h4><span>第 '+esc(segment)+' 段 · '+esc(subset?subset.join('、'):'全部版位')+(o?.places&&!subset?'（'+o.places+'）':'')+'</span></header>';
   const omitted=did&&o?.omittedDays?.length?' 各组仅比较共同完整日。部分组未出数，排除 '+o.omittedDays.slice(0,4).join('、')+(o.omittedDays.length>4?' 等 '+o.omittedDays.length+' 天':'')+'。':'';
   if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(omitted)+(did?didOverviewEmptyText(o?.didEmpty):'等待本段所选版位共同出数的完整日。')+'</p></section>';
-  const metrics=groupMetrics.map(([label,key,unit])=>[label,key,unit||({cost:' 元',cpa:' 元'})[key]||'']);
+  const metrics=orderedMetrics(groupMetrics,order).map(([label,key,unit])=>[label,key,unit||({cost:' 元',cpa:' 元'})[key]||'']);
   const comparisons=pairs.map(p=>{
     const a={},b={};
     if(!did)for(const [,key] of metrics){
@@ -174,9 +174,9 @@ if(typeof customElements!=='undefined')customElements.define('segment-overview',
     this.watcher=watchExperimentReads(this,{company:this.dataset.company,demandId:this.dataset.experimentRow,segment:this.dataset.segment,anchor:this.parentElement,
       read:async()=>{
         try{
-          const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(subset?{places:JSON.stringify(subset)}:{})});
+          const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(this.dataset.since?{since:this.dataset.since}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
           if(this.isConnected){
-            this.innerHTML=overviewPanel(run,this.dataset.segment,this.dataset.method,subset);
+            this.innerHTML=overviewPanel(run,this.dataset.segment,this.dataset.method,subset,this.dataset.order?.split(','));
             markReportPair(this.closest('.placement-report-stack'));
           }
         }catch{if(this.isConnected)this.textContent='本段数据概览暂时无法读取';}

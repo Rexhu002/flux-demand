@@ -138,24 +138,24 @@ async function loadMemberMetrics(panel,state){
     let method='ordinary';
     const draw=()=>{
       const original=stages[Number(select.value)],scope=reportPlacementScope(state.access.companyId,id,original);
-      const stage=workspacePlacementStage(original,scope);
+      const stage=reportAnalysisStage(overviewStage(row,original),scope,method);
       const groupDates=(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage)).flatMap(g=>groupDays(stage,g).map(d=>d.date));
       const latest=[...groupDates,...completeSpendDays(stage).map(d=>d.date),...completeDaily(stage).map(d=>d.date)].sort().at(-1);
       const facts='<div class="member-facts"><section><h3>实验进度</h3><b>第 '+esc(stage.number)+' 段实验</b>'+
-        memberDateLine('上线',stage.launchDate)+memberDateLine('流量组生效',stage.start)+memberDateLine('观察期',stage.expStart,stage.expEnd)+
+        memberDateLine('上线',stage.launchDate)+memberDateLine('流量组生效',stage.start)+memberDateLine('观察期',original.expStart,original.expEnd)+
         '</section><section><h3>出数与回收</h3>'+(memberDateLine('工作区最近出数日',latest)+memberDateLine('数据回收',stage.collected)||'暂无工作区完整日数据')+'</section></div>';
-      detail.innerHTML=facts+experimentSetupDisclosure(original)+experimentMethodControls(method,true)+reportPlacementFilter(scope)+(state.access.demoPreview?demoExternalReportControls(row,original,state.access.companyId,false,method):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId,null,original,false,method))+
-        '<div data-workspace-report>'+overviewPanel(workspaceSegmentOverview(overviewStage(row,stage)),original.number,method,scope.selected.length<scope.options.length?scope.selected:null)+(method==='did'?didPanel(stage,true):memberStageReport(stage,row))+'</div>';
+      detail.innerHTML=facts+experimentSetupDisclosure(original)+experimentMethodControls(method,true)+reportFilterBar(scope,overviewStage(row,original),method)+(state.access.demoPreview?demoExternalReportControls(row,original,state.access.companyId,false,method):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId,null,overviewStage(row,original),false,method))+
+        '<div data-workspace-report>'+overviewPanel(workspaceSegmentOverview(overviewStage(row,stage)),original.number,method,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder)+(method==='did'?didPanel(stage,true):memberStageReport(stage,row))+'</div>';
     };
-    detail.addEventListener('report-placements-changed',()=>{draw();detail.querySelector('.report-place-filter summary')?.focus({preventScroll:true});});
+    detail.addEventListener('report-placements-changed',e=>{method=e.detail?.analysisMethod||method;draw();detail.querySelector(e.detail?.analysisMethod?'[data-analysis-open]':'.report-place-filter summary')?.focus({preventScroll:true});});
     detail.addEventListener('click',event=>{
       const button=event.target.closest('[data-member-method]');
-      if(button&&button.dataset.memberMethod!==method){method=button.dataset.memberMethod;draw();detail.querySelector('[data-member-method="'+method+'"]').focus();}
+      if(button&&button.dataset.memberMethod!==method){if(typeof analysisTemplates!=='undefined')analysisTemplates.forget(reportPlacementScope(state.access.companyId,id,stages[Number(select.value)]));method=button.dataset.memberMethod;draw();detail.querySelector('[data-member-method="'+method+'"]').focus();}
     });
     detail.addEventListener('change',event=>{
       if(event.target.matches('[data-core-trend]')){
         const stage=stages[Number(select.value)];
-        event.stopPropagation();updateWorkspaceTrend(event.target,workspacePlacementStage(stage,reportPlacementScope(state.access.companyId,id,stage)));
+        event.stopPropagation();updateWorkspaceTrend(event.target,reportAnalysisStage(overviewStage(row,stage),reportPlacementScope(state.access.companyId,id,stage),method));
       }
     });
     select.onchange=()=>{setExperimentRoute(id,stages[Number(select.value)].number);draw();};draw();

@@ -42,6 +42,8 @@
 !dist/did.js
 !dist/drag.js
 !dist/experiments.js
+!dist/analysis-templates.js
+!dist/analysis-templates.css
 !dist/feedback.css
 !dist/feedback.js
 !dist/group-report.js
@@ -146,6 +148,7 @@
 !tests/deployment-check.test.mjs
 !tests/evidence-readout.test.mjs
 !tests/experiment-integrity.test.mjs
+!tests/analysis-templates.test.mjs
 !tests/feedback.test.mjs
 !tests/frontend-db.mjs
 !tests/gantt-today.cjs

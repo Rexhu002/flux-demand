@@ -85,7 +85,7 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
     if(r.hasData||r.pastSegments>0||out.launchDate||out.sidStart||out.expStart||r.state==='实验中')out.segment=(r.pastSegments||0)+1;
     return out;
   });
-  return memberReply({schemaVersion:1,revision:0,access:{viewer,restricted:true,assignedProgress:true,companyId,companies:companies.map(({id,name})=>({id,name}))},
+  return memberReply({schemaVersion:1,revision:0,access:{viewer,preferenceOwner:visibilityPrincipal(verified),restricted:true,assignedProgress:true,companyId,companies:companies.map(({id,name})=>({id,name}))},
     records:{demands}});
 }
 async function memberRead(request,db,companyId,entries,companies,verified,viewer){

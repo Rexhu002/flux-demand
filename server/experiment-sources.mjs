@@ -778,7 +778,15 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
       if(!Array.isArray(selected)||!selected.length||selected.length>placements.length||new Set(selected).size!==selected.length||
         !selected.every(p=>placements.includes(p)))return expReply({error:'版位不属于本段或选择重复'},400);
     }
-    const totals=await segmentOverviews(db,[overviewSpec(company,run.version,spec,arms,did,last,selected)]);
+    // An ordinary report can narrow its display without changing the stored config or DID baseline.
+    const since=url.searchParams.get('since');
+    if(since!==null&&!expDay(since))return expReply({error:'无效的概览开始日期'},400);
+    const viewSpec=overviewSpec(company,run.version,spec,arms,did,last,selected);
+    if(since&&since>viewSpec.first){
+      viewSpec.first=since;
+      viewSpec.from=expMin(since,viewSpec.didStart);
+    }
+    const totals=await segmentOverviews(db,[viewSpec]);
     return expReply({enabled:true,segment,arms:arms.map(({id,name,role})=>({id,name,role})),aggregation:run.aggregation,
       configVersion:run.version,overview:totals.get(run.version)});
   }
