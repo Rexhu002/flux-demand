@@ -27,7 +27,7 @@ function showDataAdmin(host){
     const scoped=/^[1-9]\d*$/.test(task)&&/^[1-9]\d*$/.test(segment);
     const archivedActive=route.params.get('archivedActive')==='1';
     const late=route.params.get('coverage')==='late',unpaired=route.params.get('coverage')==='unpaired';
-    host.innerHTML=nav+'<p class="data-scope">'+(archivedActive?'已归档仍在取数或待处理 · <a href="#data/schedules">全部取数任务</a>':'<a href="#data/schedules?archivedActive=1">已归档仍在取数或待处理</a>')+'</p>'+(unpaired?'<p class="data-scope">显示有已产出但无成对数据的实验段，可查看最近 10 个缺数日期及版位。 <a href="#data/schedules">查看全部任务</a></p>':'')+(late?'<p class="data-scope">仅显示应产出日期尚未齐全的实验分段　<a href="#data/schedules">查看全部任务</a></p>':'')+(scoped?'<p class="data-scope">AD-'+esc(task)+' · 第 '+esc(segment)+' 段 '+esc(route.params.get('placement')||'')+'　<a href="#data/schedules">查看全部任务</a></p>':'')+
+    host.innerHTML=nav+'<p class="data-scope">'+(archivedActive?'已归档仍在取数或待处理 · <a href="#data/schedules">全部取数任务</a>':'<a href="#data/schedules?archivedActive=1">查看仍在取数或待处理的归档任务</a>')+'</p>'+(unpaired?'<p class="data-scope">显示有已产出但无成对数据的实验段，可查看最近 10 个缺数日期及版位。 <a href="#data/schedules">查看全部任务</a></p>':'')+(late?'<p class="data-scope">仅显示应产出日期尚未齐全的实验分段　<a href="#data/schedules">查看全部任务</a></p>':'')+(scoped?'<p class="data-scope">AD-'+esc(task)+' · 第 '+esc(segment)+' 段 '+esc(route.params.get('placement')||'')+'　<a href="#data/schedules">查看全部任务</a></p>':'')+
       '<schedule-task-list class="pool" data-company="'+esc(companyId)+'" '+(demoMode?'data-demo ':'')+(archivedActive?'data-archived-active ':'')+(late?'data-late ':'')+(unpaired?'data-unpaired ':'')+
       (scoped?'data-demand="'+task+'" data-segment="'+segment+'" data-placement="'+esc(route.params.get('placement')||'')+'"':'')+'></schedule-task-list>';
     return;

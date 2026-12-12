@@ -460,6 +460,29 @@ function coreMetricTable(stage,group,includeEvidence=true){
     evidence:includeEvidence?evidenceMarkup(group?[observationEvidence(stage,group)]:experimentEvidence(stage).filter(e=>!e.group)):'',
     headers:['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows});
 }
+// A shared baseline and the row labels are outside the comparison column groups.
+function focusStrategyMatrix(table,key){
+  if(!table?.tHead)return;
+  const heads=[...table.tHead.rows[0].querySelectorAll('[data-overview-pair]')];
+  const matched=heads.some(h=>h.dataset.overviewPair===key);
+  const columns=[];
+  for(const h of heads){
+    const active=h.dataset.overviewPair===key;
+    h.classList.toggle('active-pair',active);
+    h.classList.toggle('other-pair',matched&&!active);
+    for(let i=0;i<h.colSpan;i++)columns.push(matched&&!active);
+  }
+  if(!columns.length)return;
+  for(const row of [...table.rows].slice(1)){
+    const offset=row.cells.length-columns.length;
+    columns.forEach((hide,i)=>row.cells[offset+i]?.classList.toggle('other-pair',hide));
+  }
+  const scroller=table.parentElement;
+  if(scroller.dataset.selectedPair!==key){
+    scroller.dataset.selectedPair=key||'';
+    scroller.scrollLeft=0;
+  }
+}
 function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,method='ordinary'){
   const first=pairs[0];
   const head=tag=>'<th scope="col">'+esc(tag)+'</th>';

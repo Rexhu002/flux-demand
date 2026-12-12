@@ -46,7 +46,7 @@ async function eventually(check) {
 async function openReports(db, rejectAppend=()=>false) {
   const nodes=new Map(),handlers=new Map();
   function element(selector) {
-    if(selector.includes('[open]'))return null;
+    if(selector.includes('[open]')||selector.includes('[data-saving='))return null;
     if(!nodes.has(selector))nodes.set(selector,{
       innerHTML:'',textContent:'',dataset:{},value:'',validity:{valid:true},
       classList:{add:noop,remove:noop,toggle:noop,contains:()=>false},
@@ -252,4 +252,83 @@ test('report citations and follow-ups have independent controls and preserve eac
   assert.equal(savedRow[1].action,ref.action);assert.equal(savedRow[1].owner,'rd');assert.equal(savedRow[1].week,true);
   assert.equal(savedRow[1].previous.length,1);assert.deepEqual(savedRow[1].lines,sample.lines);
   assert.equal(c.referenceToolbar({...row,visibility:'private'}, {number:1}),'');
+});
+
+test('weekly export saves unsent edits before generating the file and labels earlier rollout decisions',async t=>{
+  const db=await newDb(t),page=await openReports(db);
+  const demands=[1,2].map(id=>({id,title:'需求 '+id,state:'开发中',cat:'流量策略',priority:'P1 高',rank:id,owner:'',created:currentDay,updated:currentDay,
+    logs:[{at:currentDay+'T01:00:00Z',text:'放量检查 · 按计划放量'}]}));
+  await page.evaluate('writeCollections({demands:'+JSON.stringify(demands)+'}).then(updateRowsFromDatabase)');
+  await page.dispatch('click','[data-report-mode]','week');
+  await eventually(()=>page.history().some(r=>r.mode==='week'));
+  page.evaluate(`
+    globalThis.fileBody='';
+    downloadReportText=text=>fileBody=text;
+    for(const id of [1,2]){
+      weekScratchMemory.set(weekScratchKey(id,currentWorkPeriod().start),{base:'null',
+        fields:{judgment:'暂缓放量'+id,nextStep:'核查回传'+id,pinned:false,hidden:false}});
+    }
+    showWeekChanges();
+  `);
+  assert.match(page.element('#week-changes').textContent,/2 条/);
+  await page.dispatch('click','#report-download');
+  const text=page.evaluate('fileBody');
+  assert.match(text,/暂缓放量1.*核查回传1/);
+  assert.match(text,/暂缓放量2.*核查回传2/);
+  assert.match(text,/历史决定 · 2025-04-17 · 放量检查/);
+  assert.ok(text.indexOf('暂缓放量1')<text.indexOf('按计划放量'));
+  assert.ok(page.history().some(r=>r.mode==='week'&&r.markdown===text));
+  assert.equal(page.evaluate('weekScratchMemory.size'),0);
+  page.evaluate(`
+    fileBody='';
+    weekScratchMemory.set(weekScratchKey(1,currentWorkPeriod().start),{base:'null',
+      fields:{judgment:'不能覆盖别人的判断',nextStep:'',pinned:false,hidden:false}});
+  `);
+  await page.dispatch('click','#report-download');
+  assert.equal(page.evaluate('fileBody'),'');
+  assert.equal(page.evaluate('weekScratchMemory.size'),1);
+});
+
+test('moving across New Year can be undone, but a newer edit blocks stale undo',async t=>{
+  const page=await openReports(await newDb(t));
+  page.evaluate(`
+    globalThis.performance={now:()=>0};globalThis.cancelAnimationFrame=()=>{};
+    rows=[{id:7,planStart:'2026-12-28',planEnd:'2027-01-05',logs:[]}];
+    globalThis.undo=null;
+    toast=(msg,action)=>{if(action)undo=action.run;};
+    save=async records=>{rows=records;return true;};
+    render=()=>{};
+    globalThis.move=()=>{
+      gesture={active:true,inside:true,row:rows[0],track:'dev',patch:shiftTimeline(rows[0],'dev','move',-3),
+        source:{style:{},classList:{remove(){}},hasPointerCapture:()=>false},hint:{remove(){}},scroll:{scrollLeft:80}};
+      return finishDrag(true);
+    };
+  `);
+  await page.evaluate('move()');
+  assert.equal(page.evaluate('rows[0].planStart'),'2026-12-25');
+  assert.equal(page.evaluate('rows[0].planEnd'),'2027-01-02');
+  await page.evaluate('undo()');
+  assert.equal(page.evaluate('rows[0].planEnd'),'2027-01-05');
+  await page.evaluate('move()');
+  await page.evaluate('rows[0].updated="another edit";undo()');
+  assert.equal(page.evaluate('rows[0].planStart'),'2026-12-25');
+});
+
+test('new demand blocks only while there are no eligible owners, preserving the existing form',async t=>{
+  const page=await openReports(await newDb(t));
+  page.evaluate(`
+    globalThis.enroll={button:{},panel:{remove(){},querySelector(){return {};}}};
+    const draftForm={dataset:{creating:'1'},querySelector(s){
+      if(s.includes('submit'))return enroll.button;
+      if(s.includes('hidden'))return null;
+      if(s.includes('body'))return {insertAdjacentHTML(_,text){enroll.message=text;}};
+      return enroll.panel;
+    }};
+    assignmentOptions=()=>[];
+    showOwnerSetup(draftForm);
+  `);
+  assert.equal(page.evaluate('enroll.button.disabled'),true);
+  assert.match(page.evaluate('enroll.message'),/暂无可选负责人/);
+  page.evaluate("assignmentOptions=()=>[['dev','成员']];showOwnerSetup(draftForm)");
+  assert.equal(page.evaluate('enroll.button.disabled'),false);
 });

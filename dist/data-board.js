@@ -167,7 +167,13 @@ function boardDetail(g){
     [r.date,r.adType,r.scene,...(showScope?[r.workstreamId||'未指定']:[]),...(customer?[r.tag]:[]),groupNumber(r.revenue),...(customer?[]:[groupNumber(r.impressions)]),groupNumber(r.clicks)]);
   return '<div class="board-raw"><h3>'+esc(g.label)+' · 来源明细</h3>'+monitorTable(headers,body)+'</div>';
 }
-function boardMarkup(rows,coverageLabel){
+function boardValueCoverage(rows,q,period){
+  // Count visible cells after calculation, not raw records. A genuine zero is present.
+  const daily=q.dimensions.length===1&&q.dimensions[0]==='date'&&(!q.grain||q.grain==='day')&&q.limit==='0';
+  const total=daily?period.days:rows.length;
+  return q.metrics.map(key=>({key,total,daily,count:rows.reduce((n,row)=>n+Number(Number.isFinite(row.values[key])),0)}));
+}
+function boardMarkup(rows,coverageLabel,unconnected=false){
   const {dimensions,metrics}=dataBoard,customer=dimensions.includes('tag')||!!dataBoard.tag;
   const detail=dataBoard.display==='table'||boardReadMode==='detail';
   const period=boardPeriod(dataBoard,revDay(reportToday(),-1)),columns=analysisColumns(dataBoard,period);
@@ -198,14 +204,19 @@ function boardMarkup(rows,coverageLabel){
   const notes='<footer class="board-result-notes">'+esc(caption)+'</footer>';
   const drill=rows.some(g=>g.mixed)?'<p>当前粒度包含多个实验分组。<button type="button" class="scene-link" data-expand-sid>按 SID 和版位展开</button></p>':'';
   let content='<p class="rev-empty">所选范围没有记录。可调整日期或筛选条件后重新查询。</p>';
+  if(unconnected)content='<p class="rev-empty">尚未接入经营数据。'+(canViewSchedules()?'<a href="#data/sources">查看数据源设置</a>':'请联系管理员接入经营数据。')+'</p>';
+  const counts=boardValueCoverage(rows,dataBoard,period);
+  const coverage=rows.length&&counts.some(m=>m.count<m.total)?'<div class="board-coverage" role="status">'+counts.map(m=>
+    '<span class="'+(m.count<m.total?'incomplete':'')+'">'+esc(metricPresentation(dataBoard,m.key)[0])+' '+m.count+'/'+m.total+(m.daily?' 天':' 组')+'有值</span>').join('')+'</div>':'';
   if(rows.length){
     if(detail)content='<div class="board-detail-intro"><h3 id="board-detail-heading" tabindex="-1">指标明细 · '+rows.length+' 项</h3><small>点击第一列查看来源记录。缺数或无法计算时显示 —</small></div>'+table;
     else if(['pivot','heat'].includes(dataBoard.display))content=boardMatrix(rows,dataBoard.display==='heat');
+    else if(!counts.some(m=>m.count))content='<p class="rev-empty">有来源记录，但所选指标都缺值或无法计算。请查看明细核对。</p>';
     else if(single)content=value;
     else content=boardMetricSummary(rows)+'<div class="dataset-plot"><small class="board-load" role="status">图表加载中…</small><canvas id="dataset-plot" role="img" aria-label="指标图表，切换到明细可查看具体数值"></canvas></div><div id="board-series"></div>';
   }
   if(!detail&&columns.length&&rows.length)content+='<h3>分析明细</h3>'+table;
-  return '<section class="pool monitor-panel dataset-panel">'+header+'<small class="board-pending" '+(boardChanged()?'':'hidden')+'>当前结果来自上次查询</small>'+drill+content+notes+'</section>';
+  return '<section class="pool monitor-panel dataset-panel">'+header+'<small class="board-pending" '+(boardChanged()?'':'hidden')+'>当前结果来自上次查询</small>'+drill+coverage+content+notes+'</section>';
 }
 
 function boardMetricSummary(rows){
@@ -252,14 +263,16 @@ function boardChartSeries(rows){
   });
   const horizontal=dataBoard.display==='horizontal',valAxis=horizontal?'x':'y',scales={};
   scales[horizontal?'y':'x']={grid:{display:dataBoard.grid},ticks:{autoSkip:true,maxTicksLimit:12}};
-  const units=[...new Set(dataBoard.metrics.map(k=>metricPresentation(dataBoard,k)[1]))];
+  const visibleMetrics=dataBoard.metrics.filter(k=>rows.some(r=>Number.isFinite(r.values[k])));
+  const units=[...new Set(visibleMetrics.map(k=>metricPresentation(dataBoard,k)[1]))];
   units.forEach((unit,i)=>{
     scales[valAxis+i]={axis:valAxis,type:'linear',position:horizontal?(i%2?'top':'bottom'):(i%2?'right':'left'),
       beginAtZero:true,grid:{display:dataBoard.grid&&i===0},title:{display:true,text:unit}};
   });
   const colors=['#aa5934','#527255','#416d8b','#966184','#987631','#4b8181','#755b9d','#966152'];
   const datasets=[];
-  for(const group of series.values())for(const metric of dataBoard.metrics){
+  for(const group of series.values())for(const metric of visibleMetrics){
+    if(!group.indices.some(i=>i!=null&&Number.isFinite(rows[i].values[metric])))continue;
     const [name,unit]=metricPresentation(dataBoard,metric),color=colors[datasets.length%colors.length],area=dataBoard.display==='area';
     const combo=dataBoard.display==='combo'?comboSeries(dataBoard,metric,dataBoard.metrics.indexOf(metric)):null;
     const axisId=combo?'combo'+combo.axis+units.indexOf(unit):valAxis+units.indexOf(unit);

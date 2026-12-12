@@ -394,7 +394,10 @@ class ExternalExperiment extends HTMLElement{
           if(refocus)select.focus({preventScroll:true});
         }else prior?.remove();
       }
-      if(output.pairKey)this.didPair=output.pairKey;
+      if(output.pairKey){
+        this.didPair=output.pairKey;
+        focusStrategyMatrix(this.querySelector('.strategy-matrix table'),output.pairKey);
+      }
       const refresh=this.querySelector('[data-external-control="refresh"]'),download=this.querySelector('[data-external-download]');
       if(refresh)refresh.onclick=()=>{refresh.disabled=true;this.refresh(true);};
       if(download)download.onclick=()=>downloadExperimentDocument('AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · '+(this.placement?this.placement+' · ':'')+'外部 DID 报告',metadata+output.html);

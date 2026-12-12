@@ -138,8 +138,8 @@ function didOverviewEmptyText(empty){
 }
 function markReportPair(container){
   if(!container)return;
-  for(const header of container.querySelectorAll('.segment-overview [data-overview-pair]')){
-    header.classList.toggle('active-pair',header.dataset.overviewPair===container.dataset.focusPair);
+  for(const table of container.querySelectorAll('.segment-overview .strategy-matrix table')){
+    focusStrategyMatrix(table,container.dataset.focusPair);
   }
 }
 function overviewPanel(run,segment,method,subset=null){

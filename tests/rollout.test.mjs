@@ -117,3 +117,17 @@ test('compact SID history preserves original dates, ordering, sparse coverage an
   assert.deepEqual(JSON.parse(JSON.stringify(FlowHomeSeries.unpack(packed))),facts);
   assert.equal(FlowHomeSeries.pack([...facts,{...facts[0],assigned:0}]),null);
 });
+
+test('a risky rollout requires a reason or future review without changing normal decisions',()=>{
+  const app=workspace(),{row,plan}=fixture(),check=app.rolloutCheck(row,plan.guard,dt(8));
+  for(const status of ['零消耗','护栏越线','证据不足']){
+    const decide=(note,review='')=>app.rolloutDecisionError({...check,status},'按计划放量',review,note,dt(8));
+    assert.match(decide('   '),/依据/);
+    assert.equal(decide('已核对投放范围'),'');
+    assert.equal(decide('',dt(9)),'');
+    assert.match(decide('',dt(8)),/明天/);
+  }
+  const ok={status:'未触发护栏',pairs:[{status:'未触发护栏',observations:[{}]}],missing:[]};
+  assert.equal(app.rolloutDecisionError(ok,'按计划放量','','',dt(8)),'');
+  assert.match(app.rolloutDecisionError({...ok,missing:['策略 C']},'按计划放量','','',dt(8)),/依据/);
+});

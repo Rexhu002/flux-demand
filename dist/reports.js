@@ -45,7 +45,7 @@ function reportDemandActivity(records,period){
     }).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
     if(!logs.length)continue;
     changes+=logs.length;
-    lines.push({id:row.id,title:row.title,state:reportDemandStatus(row,period.through).state,logs:logs.map(l=>l.text),last:Date.parse(logs.at(-1).at),text:'AD-'+row.id+' '+row.title+'｜'+logs.map(l=>(period.weekly?activityDayFormat.format(new Date(l.at)).slice(5)+' ':'')+l.text).join('；')});
+    lines.push({id:row.id,title:row.title,state:reportDemandStatus(row,period.through).state,logs:logs.map(l=>period.weekly&&l.text.startsWith('放量检查 · ')?'历史决定 · '+activityDayFormat.format(new Date(l.at))+' · '+l.text:l.text),last:Date.parse(logs.at(-1).at),text:'AD-'+row.id+' '+row.title+'｜'+logs.map(l=>(period.weekly?activityDayFormat.format(new Date(l.at)).slice(5)+' ':'')+l.text).join('；')});
   }
   lines.sort((a,b)=>b.last-a.last);
   return {count:lines.length,changes,lines:lines.map(x=>x.text),entries:lines};
@@ -178,7 +178,8 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const suggested=current.find(n=>n.decision)?.decision||'';
     const judgment=(note?.judgment||suggested).replace(/\s+/g,' ').trim(),nextStep=note?.nextStep?.replace(/\s+/g,' ').trim();
     const conclusion=[judgment,nextStep&&'下一步：'+nextStep].filter(Boolean).join('；');
-    lines.push(...logs,...(refs.length&&findings.length?['工作区实验观测',...findings]:findings),...refs.map(ref=>'引用记录　'+referenceText(ref)),'本周判断与下一步　'+(conclusion||'待负责人补充'));
+    lines.splice(1,0,'本周判断与下一步　'+(conclusion||'待负责人补充'));
+    lines.push(...logs,...(refs.length&&findings.length?['工作区实验观测',...findings]:findings),...refs.map(ref=>'引用记录　'+referenceText(ref)));
     const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,details,summary:conclusion||details[0]?.summary||logs.at(-1)||''};
     if(note?.hidden)skipped.push(item);
     else{weeklyItems.push(item);matrices.push(...details);}
@@ -203,10 +204,78 @@ function weekNoteAt(note,through,requireDate=false){
 function weekScratchKey(id,week){
   return weekNoteKey(id,week)+'/draft/'+encodeURIComponent(workspaceState.access?.preferenceOwner||'current');
 }
+// Scope unsaved notes exactly like the editor, including company, week and user.
+const weekScratchMemory=new Map();
+let exportingWeek=false;
+function readWeekScratch(key){
+  if(weekScratchMemory.has(key))return weekScratchMemory.get(key);
+  try{return JSON.parse(sessionStorage.getItem(key));}catch{return null;}
+}
+function clearWeekScratch(key){
+  weekScratchMemory.delete(key);
+  try{sessionStorage.removeItem(key);}catch{}
+}
+function pendingWeekNotes(draft,id){
+  const items=[...(draft?.weeklyItems||[]),...(draft?.skipped||[])];
+  return items.filter(item=>id==null||String(item.id)===String(id)).flatMap(item=>{
+    const key=weekScratchKey(item.id,item.week),entry=readWeekScratch(key);
+    return entry?[{item,key,entry}]:[];
+  });
+}
+function showWeekChanges(){
+  if(workReportView.mode!=='week'||viewingReportHistory)return;
+  const draft=workReportView.drafts.get(currentWorkPeriod().key);
+  const count=pendingWeekNotes(draft).length;
+  const afterCutoff=currentWorkPeriod().through<reportToday();
+  const notice=$('#week-changes');
+  if(!notice)return;
+  notice.hidden=!count;
+  notice.textContent=count?'有 '+count+' 条未保存修改 · '+(afterCutoff?'截止日之后的修改不计入此版本':'复制或下载将先保存这些修改'):'';
+  const copy=$('#report-copy'),download=$('#report-download');
+  if(copy)copy.textContent=count&&!afterCutoff?'保存并复制图文':'复制图文';
+  if(download)download.innerHTML=icon('download')+(count&&!afterCutoff?'保存并下载 Markdown':'下载 Markdown');
+}
+async function prepareWeekOutput(p,draft,id){
+  if(!p.weekly||!draft)return draft;
+  const pending=pendingWeekNotes(draft,id);
+  if(!pending.length)return draft;
+  if(exportingWeek||document.querySelector('form[data-week-note][data-saving="1"]')){
+    toast('正在保存周报，请稍后再试');return null;
+  }
+  if(p.through<reportToday()){
+    if(!confirm('修改时间晚于汇报截止日 '+p.through+'，本次输出只包含截止日当时的记录。继续使用该版本？草稿会保留。'))return null;
+    return draft;
+  }
+  const company=companyId;
+  const current=()=>company===companyId&&view.nav==='工作报告'&&!viewingReportHistory&&currentWorkPeriod().key===p.key;
+  exportingWeek=true;
+  try{
+    for(const {item,key,entry} of pending){
+      if(!current())return null;
+      if(JSON.stringify(readWeekScratch(key))!==JSON.stringify(entry))throw Error('编辑内容已变化，请再次确认');
+      await persistWeekNote(item.id,item.week,entry.base,entry.fields);
+      workReportView.drafts.clear();
+      const latest=readWeekScratch(key);
+      if(JSON.stringify(latest)===JSON.stringify(entry))clearWeekScratch(key);
+      else if(latest){
+        latest.base=JSON.stringify(readWeekNote(rows.find(r=>r.id===item.id)||{},item.week));
+        weekScratchMemory.set(key,latest);
+        try{sessionStorage.setItem(key,JSON.stringify(latest));}catch{}
+      }
+    }
+    if(!current())return null;
+    renderWorkReports();
+    const next=workReportView.drafts.get(p.key);
+    if(!next||pendingWeekNotes(next,id).length)throw Error('还有新的修改，请再次确认');
+    return next;
+  }catch(error){
+    if(current()){renderWorkReports();toast('未输出周报 · '+error.message);}
+    return null;
+  }finally{exportingWeek=false;}
+}
 function weekEditor(item){
   const key=weekScratchKey(item.id,item.week),note=readWeekNote(rows.find(r=>r.id===item.id)||{},item.week);
-  let draft;
-  try{draft=JSON.parse(sessionStorage.getItem(key));}catch{}
+  const draft=readWeekScratch(key);
   const fields=draft?.fields||note||{},base=draft?.base??JSON.stringify(note);
   return '<details class="week-editor" '+(draft?'open':'')+'><summary>编辑本周判断与下一步</summary>'+
     '<form data-week-note="'+item.id+'" data-week="'+esc(item.week)+'" data-base="'+esc(base)+'">'+
@@ -226,8 +295,13 @@ document.addEventListener('input',event=>{
   if(!form?.dataset.weekNote)return;
   form.querySelector('[data-week-reset]').hidden=false;
   const status=form.querySelector('[role=status]');
+  const key=weekScratchKey(form.dataset.weekNote,form.dataset.week);
+  const entry={base:form.dataset.base,fields:weekFormValue(form)};
+  const changed=!weekScratchMemory.has(key);
+  weekScratchMemory.set(key,entry);
+  if(changed)showWeekChanges();
   try{
-    sessionStorage.setItem(weekScratchKey(form.dataset.weekNote,form.dataset.week),JSON.stringify({base:form.dataset.base,fields:weekFormValue(form)}));
+    sessionStorage.setItem(key,JSON.stringify(entry));
     status.textContent='草稿保留在本标签页，保存后写入周报';
   }catch{status.textContent='请在离开前保存';}
 });
@@ -235,7 +309,8 @@ document.addEventListener('click',event=>{
   const reset=event.target.closest('[data-week-reset]');
   if(!reset)return;
   const form=reset.form;
-  try{sessionStorage.removeItem(weekScratchKey(form.dataset.weekNote,form.dataset.week));}catch{}
+  if(exportingWeek)return;
+  clearWeekScratch(weekScratchKey(form.dataset.weekNote,form.dataset.week));
   renderWorkReports();
 });
 async function persistWeekNote(id,week,base,note){
@@ -266,7 +341,7 @@ document.addEventListener('submit',async event=>{
   const form=event.target;
   if(!form.dataset.weekNote)return;
   event.preventDefault();
-  if(form.dataset.saving)return;
+  if(form.dataset.saving||exportingWeek)return;
   const id=Number(form.dataset.weekNote),week=form.dataset.week;
   const status=form.querySelector('[role=status]');
   const fields=weekFormValue(form);
@@ -274,7 +349,7 @@ document.addEventListener('submit',async event=>{
   for(const control of form.elements)control.disabled=true;
   try{
     await persistWeekNote(id,week,form.dataset.base,fields);
-    try{sessionStorage.removeItem(weekScratchKey(id,week));}catch{}
+    clearWeekScratch(weekScratchKey(id,week));
     workReportView.drafts.clear();
     if(view.nav==='工作报告'){
       renderWorkReports();
@@ -469,9 +544,11 @@ function renderWorkReports(){
     '<div class="report-reader"><aside class="reader-nav"><h3>报告目录</h3><nav aria-label="报告目录">'+nav+'</nav></aside><section class="pool report-output">'+
     '<div class="report-heading"><div><h2>'+esc(draft.title)+'</h2>'+(p.weekly&&p.through<p.end?'<p class="report-cutoff">本次汇报截至 '+esc(p.through)+'</p>':'')+'<details class="reader-note"><summary>统计口径</summary><p>'+esc(draft.note)+'</p></details></div><div class="exp-actions"><button type="button" class="outline" id="report-current-version" hidden>查看此版本</button><button type="button" class="outline" id="report-archive" hidden>重新保存历史</button><button type="button" class="outline" id="report-mark-preview" disabled>标记为本次汇报版</button><button class="primary" id="report-copy">复制图文</button><button class="outline" id="report-download">'+icon('download')+'下载 Markdown</button></div></div>'+
     (later.length?'<details class="reader-note"><summary>截止日后补充（'+later.length+'）</summary><p>仅供本次核对。复制、下载和归档使用截止日当时的记录。</p><ul>'+later.join('')+'</ul></details>':'')+
+    (p.weekly?'<p id="week-changes" role="status" hidden></p>':'')+
     '<p class="report-save-note" id="report-save-status" role="status"></p>'+
     '<label class="report-jump">当前章节 <select id="report-jump">'+chapters.map(option).join('')+'</select></label>'+
     '<section class="report-part" id="reader-section"><h3 tabindex="-1">'+esc(chapter.label)+'</h3>'+chapterBody(chapter)+'</section></section></div>';
+  showWeekChanges();
   saveGeneratedReport(p,draft);
 }
 document.addEventListener('click',event=>{
@@ -532,7 +609,7 @@ document.addEventListener('click',async e=>{
   }
   const one=e.target.closest('[data-copy-brief]');
   if(one){
-    const p=currentWorkPeriod(),draft=workReportView.drafts.get(p.key);
+    const p=currentWorkPeriod(),draft=await prepareWeekOutput(p,workReportView.drafts.get(p.key),one.dataset.copyBrief);
     const item=(draft?.weeklyItems||draft?.demandRows||[]).find(r=>String(r.id)===one.dataset.copyBrief);
     if(item&&await copyReportRich(draft.title+'\n\n'+(p.weekly?weeklyBriefText(item):dailyMarkdown([item]))))toast('已复制这条需求的汇报');
     return;
@@ -540,6 +617,7 @@ document.addEventListener('click',async e=>{
   const mark=e.target.closest('#report-mark-preview');
   if(mark){
     const period=currentWorkPeriod(),draft=workReportView.drafts.get(period.key);
+    if(pendingWeekNotes(draft).length){toast('请先保存或撤销周报修改，再标记汇报版');return;}
     const record=databaseRecords('reportHistory').find(r=>r.id===draft?.snapshotId);
     if(!record)return;
     mark.disabled=true;
@@ -566,7 +644,8 @@ document.addEventListener('click',async e=>{
     finally{b.disabled=false;}
     return;
   }
-  const draft=workReportView.drafts.get(period.key);
+  let draft=workReportView.drafts.get(period.key);
+  if(b.id==='report-copy'||b.id==='report-download')draft=await prepareWeekOutput(period,draft);
   if(!draft)return;
   const markdown=draft.markdown||workMarkdown(draft);
   let action='';

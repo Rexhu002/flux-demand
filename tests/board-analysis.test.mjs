@@ -60,3 +60,45 @@ test('per-metric changes follow aggregation and leave other metrics in original 
   assert.equal(rows[0].baseValues.a,120);
   assert.equal(c.aggregateBoardRecords([null,0,6],v=>v,'avg'),3);
 });
+
+test('metric availability distinguishes real zero from missing days and omits empty axes',()=>{
+  const c=engine();
+  const q=vm.runInContext("Object.assign(dataBoard,{metrics:['revenue','clicks']})",c);
+  const rows=[0,10,null].map((revenue,i)=>({fields:{date:'2026-12-0'+(i+1)},values:{revenue,clicks:null}}));
+  const coverage=c.boardValueCoverage(rows,q,{days:7});
+  assert.equal(coverage[0].count,2);
+  assert.equal(coverage[0].total,7);
+  assert.equal(coverage[1].count,0);
+  const chart=c.boardChartSeries(rows);
+  assert.equal(chart.datasets.length,1);
+  assert.equal(chart.datasets[0].data[0],0);
+  assert.equal(chart.scales.y1,undefined);
+  rows[1].values.clicks=0;
+  assert.equal(c.boardChartSeries(rows).datasets.length,2);
+});
+
+test('group focus switches every subheading and metric cell, leaving the shared baseline intact',()=>{
+  const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}}});
+  vm.runInContext(readFileSync(new URL('../dist/group-report.js',import.meta.url),'utf8'),ctx);
+  const cell=()=>{const item={};item.classList={toggle:(key,on)=>item[key]=on};return item;};
+  for(const shared of [false,true]){
+    const span=shared?2:4;
+    const groups=['B','C'].map(key=>Object.assign(cell(),{dataset:{overviewPair:key},colSpan:span}));
+    const headers={cells:Array.from({length:span*2},cell)};
+    const row={cells:Array.from({length:span*2+1+Number(shared)},cell)};
+    const table={rows:[{},headers,row],tHead:{rows:[{querySelectorAll:()=>groups}]},parentElement:{dataset:{},scrollLeft:440}};
+    ctx.focusStrategyMatrix(table,'C');
+    assert.equal(table.parentElement.scrollLeft,0);
+    assert.ok(groups[1]['active-pair']);
+    assert.equal(row.cells[0]['other-pair'],undefined);
+    if(shared)assert.equal(row.cells[1]['other-pair'],undefined);
+    for(const cells of [headers.cells,row.cells.slice(1+Number(shared))]){
+      assert.ok(cells.slice(0,span).every(c=>c['other-pair']));
+      assert.ok(cells.slice(span).every(c=>!c['other-pair']));
+    }
+    ctx.focusStrategyMatrix(table,'B');
+    assert.equal(row.cells.at(-1)['other-pair'],true);
+    ctx.focusStrategyMatrix(table,'unknown');
+    assert.ok(row.cells.every(c=>!c['other-pair']));
+  }
+});

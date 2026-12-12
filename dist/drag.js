@@ -278,6 +278,7 @@ async function finishDrag(commit) {
   if (!row || JSON.stringify(row)!==JSON.stringify(g.row)) {
     rows=latest; render(); toast('需求已更新，请重新拖动'); return;
   }
+  const company=companyId;
   let patch, ranks, log, message;
   if(g.reorder || (g.backlog && g.target)){
     if(!g.target)return;
@@ -312,7 +313,8 @@ async function finishDrag(commit) {
     const changed=Object.keys(patch).filter(k=>schedule[k]!==patch[k]);
     if (!changed.length) return;
     log=changed.map(k=>(fieldLabels[k]||nodeLabels[g.track])+'由 '+schedule[k]+' 调整为 '+patch[k]).join('，');
-    message='日期已保存';
+    const dates=timelineFields[g.track].map(k=>patch[k]??schedule[k]).filter(Boolean);
+    message=ganttStages[g.track].label+' · '+dates.join(' 至 ')+' 已保存';
   }
   if(!g.board&&(g.track==='exp'||g.create==='exp'))patch=ganttExperimentPatch(row,patch);
   const now=new Date().toISOString();
@@ -327,7 +329,22 @@ async function finishDrag(commit) {
     else render();
     const scroll=document.querySelector(g.board?'.board':'.gscroll');
     if (scroll) scroll.scrollLeft=scrollLeft;
-    toast(message);
+    const kind=g.track,afterKey=kind&&ganttPeriodKey(next.find(r=>r.id===row.id),kind);
+    const undo=!g.board&&!g.backlog&&{label:'撤销',run:async()=>{
+      const current=rows.find(r=>r.id===row.id);
+      if(company!==companyId||!ganttEditAllowed(current)||current.updated!==now||ganttPeriodKey(current,kind)!==afterKey){
+        toast('需求已更新，请核对最新排期。');return;
+      }
+      const at=new Date().toISOString();
+      const restored={...current,...Object.fromEntries(Object.keys(patch).map(k=>[k,row[k]])),updated:at,
+        logs:[...(current.logs||[]),{at,text:'撤销排期调整 · '+log}]};
+      if(!await save(rows.map(r=>r.id===row.id?restored:r))||company!==companyId)return;
+      render();
+      const pane=document.querySelector('.gscroll');
+      if(pane)pane.scrollLeft=scrollLeft;
+      toast('已恢复原排期');
+    }};
+    toast(message,undo);
   }
 }
 

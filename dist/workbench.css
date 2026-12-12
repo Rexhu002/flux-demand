@@ -1021,3 +1021,27 @@ experiment-availability:not([hidden]){display:block;font-size:.8rem;color:var(--
 
 .segment-overview th.active-pair{background:#ffefe5;color:#87391a;box-shadow:inset 0 3px var(--accent)}
 .observation-evidence .evidence-alert{background:#fff2de;border-radius:5px;padding:8px 10px;color:#773810;font-weight:600}
+
+/* Keep the visible comparison tied to the group picker, including embedded reports. */
+.strategy-matrix{container:comparison / inline-size}
+@container comparison (max-width:680px){
+  .strategy-matrix .other-pair{display:none}
+  .strategy-matrix table{min-width:0;width:100%;table-layout:fixed}
+  .strategy-matrix table :is(th,td){font-size:13px;padding:8px 3px;white-space:normal;overflow-wrap:anywhere;line-height:1.45;text-align:center}
+  .strategy-matrix tbody th{position:static}
+  .strategy-matrix table:has([scope=colgroup]:not(.other-pair) ~ [scope=colgroup]:not(.other-pair)){table-layout:auto}
+  .strategy-matrix table:has([scope=colgroup]:not(.other-pair) ~ [scope=colgroup]:not(.other-pair)) :is(th,td){min-width:74px}
+}
+@media(max-width:700px){
+  .gscroll:not(.member-gscroll) .gantt{--gowner:0px;--gengineers:0px}
+  .gscroll .gperson,.gscroll .ghead>b.gperson-head{display:none}
+  .gscroll:not(.member-gscroll) :is(.gticks,.gtrack){grid-column:4}
+}
+.demand-edit-body:has([data-owner-setup]) .demand-people .settings-help{display:none}
+.review-warning,#week-changes,.board-coverage .incomplete{
+  color:#80430e;background:#fff4df;border-radius:7px
+}
+.review-warning,#week-changes{padding:10px 14px;font-size:14px;line-height:1.6;margin:6px 0 12px}
+.review-warning a,.review-warning button{color:inherit;font-weight:600;text-decoration:underline}
+.board-coverage{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0;font-size:13px}
+.board-coverage span{padding:4px 9px;color:var(--subtle)}

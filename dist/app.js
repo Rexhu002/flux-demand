@@ -462,6 +462,10 @@ function form(r){
     visibilitySetting(r)+'<p id="form-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>取消</button>'+
     '<button class="primary" type="submit">'+(r?'保存更改':'创建需求')+'</button></div></form>');
   const editor=dialog.querySelector('#reqform');
+  if(!r){
+    editor.dataset.creating='1';
+    if(!editor.querySelector('[data-live-owner]'))showOwnerSetup(editor);
+  }
   editor.dataset.initial=demandEditSignature(editor);
   editor.querySelector('[name="title"]').focus();
 }
@@ -545,7 +549,7 @@ document.addEventListener('submit', async event => {
     input.addEventListener('input',()=>input.setCustomValidity(''),{once:true});
     return;
   }
-  const error = !values.title || !previous&&!values.owner ? '请填写需求名称和负责人。' : validateWorkflow(values,previous?.sidStart);
+  const error = !values.title?'请填写需求名称。':!previous&&!values.owner?'请选择至少一位负责人。' : validateWorkflow(values,previous?.sidStart);
   if (error) {
     $('#form-error').textContent = error;
     $('#form-error').scrollIntoView({block:'nearest'});
@@ -610,7 +614,12 @@ document.addEventListener('submit', async event => {
   }
   if (previous && !experimentChanged && previous.state!==next.state && changes.length===1) refreshDemandState(next.id);
   else render();
-  details(next.id); toast(previous?'需求已更新':'需求已创建');
+  details(next.id);
+  if(!previous&&!filtered().some(row=>row.id===next.id)){
+    dialog.querySelector('.request-detail')?.insertAdjacentHTML('afterbegin',
+      '<p class="review-warning" role="status">需求已创建，当前列表筛选未包含它。返回列表后可清空筛选查看。</p>');
+  }
+  toast(previous?'需求已更新':'需求已创建');
 });
 function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','主指标','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接','需求概述'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,demandOwnerText(r),r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||'',r.demandSummary||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
 document.addEventListener('click',async e=>{

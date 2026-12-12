@@ -255,7 +255,7 @@ function renderDataBoard(){
   renderedBoardRows=prepareAnalysis(rows,q);
   const {library,config,query,scope}=explorerMarkup(records,endOfData);
   const toggle='<button type="button" class="studio-launch" data-board-config aria-controls="board-editor" aria-expanded="'+boardEditing+'">'+icon('sliders')+esc(explorerTypes[explorerDraft.display])+'　›</button>';
-  const result=error?'<p class="pool as-empty" role="alert">'+esc(error)+(stale?' <button type="button" class="outline" data-hive-reload>重新加载字段</button>':' <button type="button" class="outline" data-hive-retry>重试</button>')+'</p>':waiting?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':boardMarkup(renderedBoardRows,coverage);
+  const result=error?'<p class="pool as-empty" role="alert">'+esc(error)+(stale?' <button type="button" class="outline" data-hive-reload>重新加载字段</button>':' <button type="button" class="outline" data-hive-retry>重试</button>')+'</p>':waiting?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':boardMarkup(renderedBoardRows,coverage,q.dataset==='revenue'&&!records.length&&!sourceData.demo&&!sourceData.mock);
   const selector=boardSelect('board-dataset','数据集',Object.fromEntries(Object.entries(boardDatasets).map(([k,v])=>[k,v.name])),q.dataset);
   const save=(mode)=>'<button type="button" class="outline" data-save-board="'+mode+'">'+boardSaveLabel(mode)+'</button>';
   const shortcuts='<div class="board-collection">'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?save('update'):'')+save('new')+'</div></div>';

@@ -123,8 +123,19 @@ function recordRolloutCheck(plan,check,at){
   if(previous&&JSON.stringify(previous.check)===JSON.stringify(check)&&previous.date===plan.date&&previous.target===plan.target)return plan;
   return {...plan,updatedAt:at,snapshots:[...snapshots,{at,check,date:plan.date,target:plan.target}]};
 }
+function rolloutNeedsReview(check){
+  return check.status!=='未触发护栏'||!check.pairs.length||!!check.missing.length||
+    check.pairs.some(p=>p.status!=='未触发护栏'||p.observations.some(o=>o.detail));
+}
+function rolloutDecisionError(check,outcome,review,note,today){
+  if((outcome==='延后复查'&&!review)||(review&&review<=today))return '请选择明天或之后的复查日期。';
+  if(outcome==='按计划放量'&&rolloutNeedsReview(check)&&!note.trim()&&!review)
+    return '当前存在风险或证据不足，请填写放量依据或选择下次复查日期。';
+  return '';
+}
 function rolloutTable(check){
-  const lines=check.pairs.map(p=>'<section><h4>'+esc([p.placement,p.name,p.control+' / '+p.sid].filter(Boolean).join(' · '))+'　'+esc(p.status)+'</h4><div class="tablewrap"><table><thead><tr><th>完整日</th><th>对照组</th><th>实验组</th><th>'+esc(rolloutMetrics[check.guard.metric])+' 变化</th><th>等流量消耗变化</th><th>数据说明</th></tr></thead><tbody>'+p.observations.map(d=>'<tr><td>'+esc(d.date)+'</td><td>'+groupNumber(d.control)+'</td><td>'+groupNumber(d.treatment)+'</td><td>'+groupNumber(d.change,'%',true)+'</td><td>'+groupNumber(d.spend,'%',true)+'</td><td>'+esc(d.detail||'完整日')+'</td></tr>').join('')+'</tbody></table></div></section>');
+  const metric=rolloutMetrics[check.guard.metric]+'（'+({cpa:'元',cvr:'%',ctr:'%',deep:'次',cost:'元'})[check.guard.metric]+'）';
+  const lines=check.pairs.map(p=>'<section><h4>'+esc([p.placement,p.name,p.control+' / '+p.sid].filter(Boolean).join(' · '))+'　'+esc(p.status)+'</h4><div class="tablewrap"><table><thead><tr><th>完整日</th><th>对照组 '+esc(metric)+'</th><th>实验组 '+esc(metric)+'</th><th>'+esc(rolloutMetrics[check.guard.metric])+' 变化</th><th>等流量消耗变化</th><th>数据说明</th></tr></thead><tbody>'+p.observations.map(d=>'<tr><td>'+esc(d.date)+'</td><td>'+groupNumber(d.control)+'</td><td>'+groupNumber(d.treatment)+'</td><td>'+groupNumber(d.change,'%',true)+'</td><td>'+groupNumber(d.spend,'%',true)+'</td><td>'+esc(d.detail||(d.rawSpend?.[1]===0?'实验组零消耗，需复核':'完整日'))+'</td></tr>').join('')+'</tbody></table></div></section>');
   return lines.join('')+(check.missing.length?'<p>等待配对数据 · '+esc(check.missing.join('、'))+'</p>':'')+(!lines.length?'<p>当前版位没有可用的分组对照。</p>':'');
 }
 let rolloutSession=null;
@@ -139,8 +150,9 @@ function openRollout(row){
   const ai=plan&&row.visibility!=='private'?(companyProfile.agent_path||experimentFollowupAgent?'<button type="button" class="outline" data-rollout-ai>分析本次证据</button>':window.WorkAssistantAI.controls()+'<button type="button" class="outline" data-rollout-ai data-assistant-ai-run '+(window.WorkAssistantAI.ready()?'':'disabled')+'>分析本次证据</button>'):'';
   openDialog(dhead('放量计划',row.title)+'<div class="dbody rollout-body"><p>AD-'+row.id+' · 第 '+runNumber(row)+' 段 · '+esc(trackPlacements(activeSegment(row)).join('、')||'全部版位')+'</p>'+
     '<details '+(!plan?'open':'')+'><summary>放量计划与护栏'+(plan?' · '+esc(plan.date||'未定日期')+(plan.target?' · '+plan.target+'%':''):'')+'</summary>'+rolloutConfig(row,plan)+'</details>'+
-    (latest?'<p class="rollout-last">上次决定 · '+esc([latest.outcome,latest.review&&latest.review+' 复查',latest.note].filter(Boolean).join(' · '))+'</p>':'')+
+    (latest?'<p class="rollout-last">上次决定 · '+esc([assistantTime(latest.at),latest.outcome,latest.review&&latest.review+' 复查',latest.note].filter(Boolean).join(' · '))+'</p>':'')+
     (check?'<h3 class="rollout-result">'+esc(check.status)+'</h3><p>'+esc(rolloutCoverage(check))+'</p><p>截至 '+check.through+' · '+rolloutMetrics[plan.guard.metric]+' '+(plan.guard.direction==='up'?'上涨':'下降')+' ≥ '+plan.guard.threshold+'% · 连续 '+plan.guard.days+' 个完整日'+(plan.guard.metric==='cpa'&&plan.guard.minDeep?' · 每组每天至少 '+plan.guard.minDeep+' 个深转化':'')+'</p>'+rolloutTable(check)+ai+'<p data-rollout-analysis role="status"></p>'+
+    (rolloutNeedsReview(check)?'<p class="review-warning">当前存在风险或证据不足。若仍按计划放量，请填写依据或安排复查。这里只记录决定，不调整流量。</p>':'')+
     '<form id="rollout-decision" class="rollout-form"><label class="field">本次决定<select name="outcome" required><option value="">选择决定…</option>'+rolloutOptions(Object.fromEntries(rolloutOutcomes.map(o=>[o,o])),'')+'</select></label><label class="field">下次复查<input type="date" name="review" min="'+revDay(today,1)+'"></label><label class="field rollout-wide">判断依据或下一步<input name="note" maxlength="800"></label><button class="primary">记录决定</button></form>':'')+
     (snapshots.length?'<details><summary>检查记录（'+snapshots.length+'）</summary>'+snapshots.map(s=>'<details><summary>'+esc(assistantTime(s.at)+' · 第 '+s.run+' 段 · '+s.check.status)+'</summary><p>计划 '+esc(s.date||'日期待定')+(s.target?' · '+esc(s.target)+'%':'')+'</p>'+rolloutTable(s.check)+'</details>').join('')+'</details>':'')+
     (history.length?'<details><summary>以往决定（'+history.length+'）</summary>'+history.map(h=>'<details><summary>'+esc(assistantTime(h.at)+' · 第 '+h.run+' 段 · '+h.outcome)+'</summary><p>'+esc([h.note,h.review&&'复查 '+h.review].filter(Boolean).join(' · '))+'</p>'+rolloutTable(h.check)+'</details>').join('')+'</details>':'')+'<p data-rollout-error role="alert"></p></div><div class="actions"><button type="button" class="outline" data-rollout-plans>全部放量计划</button></div>');
@@ -182,9 +194,13 @@ document.addEventListener('submit',async event=>{
       log='更新放量计划 · '+(next.date||'待定')+' · '+rolloutMetrics[next.guard.metric]+' 护栏 '+next.guard.threshold+'%';
     }else{
       const outcome=data.get('outcome'),review=data.get('review'),note=data.get('note').trim();
-      if((outcome==='延后复查'&&!review)||(review&&review<=reportToday()))throw Error('请选择明天或之后的复查日期。');
+      const problem=rolloutDecisionError(check,outcome,review,note,reportToday());
+      if(problem){
+        form.elements[review||outcome==='延后复查'?'review':'note'].focus();
+        throw Error(problem);
+      }
       const entry={at:now,outcome,note,review,signals:rolloutSignals(check),check,date:next.date,target:next.target};
-      next.history=[...next.history,entry];log='放量检查 · '+outcome+(review?' · 复查 '+review:'')+(note?' · '+note:'');
+      next.history=[...next.history,entry];log='放量检查 · '+outcome+(rolloutNeedsReview(check)?' · '+check.status+' · '+rolloutCoverage(check):'')+(review?' · 复查 '+review:'')+(note?' · '+note:'');
     }
     next=recordRolloutCheck(next,rolloutCheck(row,next.guard,reportToday()),now);
     const records=databaseRecords('assistantItems');

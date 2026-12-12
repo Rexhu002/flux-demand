@@ -102,6 +102,43 @@ function liveOwnerPicker(selected){
   if(demoMode)return personPicker('owner',selected);
   return '<div data-live-owner="'+esc(JSON.stringify(selected))+'" role="group" aria-label="负责人">正在读取当前公司成员…</div>';
 }
+function showOwnerSetup(form){
+  if(!form.dataset?.creating||personnelReadOnly())return;
+  const submit=form.querySelector('[type="submit"]');
+  const missing=!assignmentOptions([],'owners').length&& !form.querySelector('input[type="hidden"][name="owner"]');
+  submit.disabled=missing;
+  form.querySelector('[data-owner-setup]')?.remove();
+  if(!missing)return;
+  const canManage=demoMode||workspaceState.access?.manageMembers;
+  const next=canManage?'<a href="#company/access" target="_blank" rel="noopener">登记成员 ↗</a>':'请联系管理员登记成员并确认分配权限。';
+  form.querySelector('.demand-edit-body').insertAdjacentHTML('afterbegin',
+    '<section class="review-warning" data-owner-setup role="status"><strong>暂无可选负责人</strong>　管理员也需在可分配名单内。'+next+
+    '<br>已填写的内容会留在这里。登记完成后，<button type="button" class="scene-link">刷新成员名单</button>。</section>');
+  const panel=form.querySelector('[data-owner-setup]');
+  panel.querySelector('button').onclick=async event=>{
+    const button=event.currentTarget;
+    const owner=form.querySelector('[data-live-owner]');
+    if(owner){
+      button.disabled=true;
+      await loadOwnerPicker(owner);
+      button.disabled=false;
+    }else{
+      form.querySelector('.demand-people > div').innerHTML=personPicker('owner',[]);
+      refreshNewEngineers(form);
+      showOwnerSetup(form);
+    }
+    if(!submit.disabled){
+      form.querySelector('input[name="owner"]')?.focus();
+      toast('名单已更新，请选择负责人');
+    }else if(!button.disabled)toast('暂无可选负责人，请确认成员登记和分配权限');
+  };
+}
+function refreshNewEngineers(form){
+  if(!form.dataset?.creating)return;
+  const cell=form.querySelector('.demand-people > div:nth-child(2)');
+  const ids=[...cell.querySelectorAll('input:checked')].map(el=>el.value);
+  cell.innerHTML=personPicker('engineers',ids.filter(id=>assignmentOptions([],'engineers').some(([key])=>key===id)));
+}
 async function loadOwnerPicker(host){
   const form=host.closest('form'),company=companyId;
   const submit=form.querySelector('[type="submit"]');
@@ -116,8 +153,10 @@ async function loadOwnerPicker(host){
     workspaceState.access.assignmentRevision=state.assignmentRevision;
     workspaceState.access.canEditDemandPersonnel=state.canEditDemandPersonnel!==false;
     host.innerHTML=personPicker('owner',JSON.parse(host.dataset.liveOwner));
+    refreshNewEngineers(form);
     if(pristine)form.dataset.initial=demandEditSignature(form);
     submit.disabled=false;
+    showOwnerSetup(form);
   }catch{
     if(!host.isConnected)return;
     host.innerHTML='读取成员名单失败。<button type="button" class="outline">重试</button>';
