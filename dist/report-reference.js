@@ -57,12 +57,13 @@ function standupReferences(row,context){
     return changed||Boolean(ref.action&&referenceState(ref)!=='done'&&ref.review<=context.date);
   });
 }
-function workspaceReferenceLines(stage,period){
+function workspaceReferenceLines(stage,period,analysisMetric){
+  if(analysisMetric)stage={...stage,analysisMetric};
   const lines=[];
   for(const group of standupCurrentGroups(stage)){
     if(period){
-      const days=groupDays(stage,group,period),reading=periodReading(stage,group,'cost',days);
-      lines.push([group.name,'SID '+group.controlSid+' / '+group.sid,period.start+' 至 '+period.through,reading?reading.kind+' · '+reading.comparison+' '+groupNumber(reading.change,'%',true):'等待完整日'].join(' · '));
+      const days=groupDays(stage,group,period),reading=periodReading(stage,group,analysisMetric||'cost',days);
+      lines.push([group.name,'SID '+group.controlSid+' / '+group.sid,period.start+' 至 '+period.through,reading?reading.kind+' · '+(analysisMetric?reading.metric+' · ':'')+reading.comparison+' '+groupNumber(reading.change,'%',true):'等待完整日'].join(' · '));
     }else{
       const result=standupGroup(stage,group,reportToday());
       lines.push([result.summary,result.pair,result.range].filter(Boolean).join(' · '));
@@ -95,12 +96,14 @@ function referenceSummary(row,stage,container,period=null){
   const scope=reportPlacementScope(companyId,row.id,stage);
   const external=container.querySelector('.placement-report-stack:not([hidden])');
   const method=experimentAnalysisMethod;
+  // Persist the metric for a like-for-like recheck even after the demand or company default changes.
+  const analysisMetric=method==='ordinary'?demandProfile(stage.analysisMetric?stage:row).primary_metric:undefined;
   let observation='',windowSpec,groupKeys,didFacts;
   const lines=[],checks=[];
   if(external){
     for(const el of external.querySelectorAll('external-experiment')){
       if(period&&el.pages?.length)throw Error('请返回最近日期后再按本周统计');
-      lines.push(...el.citationLines(method,period));checks.push({place:el.placement||'',before:el.pages?.at(-1)||'',reference:el.querySelector('[data-external-control="reference"]')?.value||el.reference||'',pair:el.querySelector('[data-external-control="did-pair"]')?.value||el.didPair||'',did:el.did||null,version:el.data?.configVersion||'',value:referenceFreshness(el.data,period,method)});
+      lines.push(...el.citationLines(method,period,analysisMetric));checks.push({place:el.placement||'',before:el.pages?.at(-1)||'',reference:el.querySelector('[data-external-control="reference"]')?.value||el.reference||'',pair:el.querySelector('[data-external-control="did-pair"]')?.value||el.didPair||'',did:el.did||null,version:el.data?.configVersion||'',value:referenceFreshness(el.data,period,method)});
     }
   }else{
     const scoped=workspacePlacementStage(stage,scope);
@@ -114,10 +117,10 @@ function referenceSummary(row,stage,container,period=null){
       const quote=workspaceDidQuote(scoped,row.id,w,observation);
       didFacts=quote.facts;lines.push(...quote.lines);
     }else{
-      lines.push(...workspaceReferenceLines(scoped,period));
+      lines.push(...workspaceReferenceLines(scoped,period,analysisMetric));
     }
   }
-  return {segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,lines,checks,period,observation,...(groupKeys?{groupKeys}:{}),...(windowSpec?{windowSpec,didFacts}:{})};
+  return {...(analysisMetric?{analysisMetric}:{}),segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,lines,checks,period,observation,...(groupKeys?{groupKeys}:{}),...(windowSpec?{windowSpec,didFacts}:{})};
 }
 function referenceGroupKeys(stage){
   return standupCurrentGroups(stage).map(g=>JSON.stringify([g.placement||'',g.controlSid,g.sid])).sort();
@@ -403,7 +406,7 @@ if(typeof customElements!=='undefined'){
         if(ref.source==='workspace'){
           const scoped=workspacePlacementStage(stage,{...scope,selected:ref.places});
           if(ref.groupKeys&&JSON.stringify(ref.groupKeys)!==JSON.stringify(referenceGroupKeys(scoped)))throw Error('此分段的 SID 分组已变更。');
-          if(ref.method==='ordinary')lines=workspaceReferenceLines(scoped,ref.period);
+          if(ref.method==='ordinary')lines=workspaceReferenceLines(scoped,ref.period,ref.analysisMetric);
           else{
             if(!ref.windowSpec)throw Error('旧引用未记录完整 DID 窗口，可查看左侧留存结果。');
             const w={...ref.windowSpec,observationSource:ref.observation};
@@ -415,7 +418,7 @@ if(typeof customElements!=='undefined'){
             const data=await referenceSourceData(company,row,stage,ref,check.place,check.before,()=>this.watcher.visible());
             if(!data?.enabled||check.place&&data.placement!==check.place||check.version&&check.version!==data.configVersion)throw Error('数据源或分段配置已变更，无法按原口径比较。');
             if(ref.method==='did'&&!check.did)throw Error('旧引用未记录完整 DID 窗口，可查看左侧留存结果。');
-            return customElements.get('external-experiment').citationLines({data,placement:check.place,reference:check.reference,did:check.did,didPair:check.pair},ref.method,ref.period);
+            return customElements.get('external-experiment').citationLines({data,analysisMetric:ref.analysisMetric,placement:check.place,reference:check.reference,did:check.did,didPair:check.pair},ref.method,ref.period);
           }));
           lines=pairs.flat();
         }
@@ -461,7 +464,7 @@ if(typeof customElements!=='undefined'){
           changed=ref.places.some(p=>!scope.options.includes(p))||
             (ref.groupKeys&&JSON.stringify(ref.groupKeys)!==JSON.stringify(referenceGroupKeys(scoped)))||
             (ref.method==='did'?workspaceDidChanged(ref,scoped,row.id):
-              JSON.stringify(workspaceReferenceLines(scoped,ref.period))!==JSON.stringify(ref.lines));
+              JSON.stringify(workspaceReferenceLines(scoped,ref.period,ref.analysisMetric))!==JSON.stringify(ref.lines));
         }
         if(this.isConnected&&company===companyId)this.textContent=changed?'引用的实验观测已有变化，可重新核对':'';
       }catch{if(this.isConnected)this.textContent='暂时无法核对最新数据';}

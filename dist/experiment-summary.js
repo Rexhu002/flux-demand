@@ -117,12 +117,16 @@ function summaryGroupName(candidates,best){
   const ties=candidates.filter(c=>c.merged===best.merged&&c.sign===best.sign&&c.lift===best.lift);
   return ties.length>1?ties.length+' 组同幅':best.group.split(' 对比 ')[0];
 }
+function overviewBasis(run,did=false){
+  if(did||!run.overview||!['cost','click','imp','deep'].includes(experimentMetricSpec(run).key))return '';
+  return run.aggregation==='source_group_mean'?'组均值累计':'总量对比';
+}
 function externalDirectionBadge(run){
   const metric=experimentMetricSpec(run),comparisons=run.overview&&run.did?externalDidCandidates(run):externalOrdinaryCandidates(run);
   if(!run.overview)return comparisons.length?directionBadge(comparisons,'外部取数 · 各版位最近完整日',metric):'';
   const basis=(run.aggregation==='workspace'?'工作区':'外部')+' · '+(run.did?'DID':'普通实验');
   const {best}=selectDirection(comparisons,metric);
-  const caption=[basis,summaryGroupName(comparisons,best)].filter(Boolean).join(' · ');
+  const caption=[basis,overviewBasis(run,!!run.did),summaryGroupName(comparisons,best)].filter(Boolean).join(' · ');
   return directionBadge(comparisons,basis+' · 全部版位 · 当前分段',metric)+'<span class="dir-source">'+esc(caption)+'</span>';
 }
 function workspaceOrdinaryCandidates(row,readings){
@@ -192,7 +196,7 @@ function compactExperimentResult(candidates,method,source,reason='',row){
       others+='<span'+(poolCountLabels[key]?'':' class="secondary-reading"')+(key==='deep'?' title="转化数按深转化统计"':'')+'>'+(poolCountLabels[key]||label)+' '+esc(value)+'</span>';
     }
   }
-  const scope=best?.group?[source.startsWith('外部')?'外部':'工作区',summaryGroupName(candidates,best)].join(' · '):'';
+  const scope=best?.group?[source.startsWith('外部')?'外部':'工作区',row&&overviewBasis(row,did),summaryGroupName(candidates,best)].filter(Boolean).join(' · '):'';
   return '<span class="compact-experiment-result" data-summary-pair="'+esc(best?.pairKey||'')+'" data-summary-method="'+method+'" data-summary-source="'+(source.startsWith('外部')?'external':'workspace')+'" title="'+esc(title)+'">'+
     (scope?'<small class="compact-scope">'+esc(scope)+'</small>':'')+
     '<span class="experiment-direction direction-'+state+'">'+esc(headline)+'</span>'+

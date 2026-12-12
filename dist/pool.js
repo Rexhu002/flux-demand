@@ -320,7 +320,7 @@ function homeExternalReadings(run,w){
   }
   const metric=experimentMetricSpec(run),factor=['ctr','cvr'].includes(metric.key)?100:1;
   return externalOrdinaryCandidates(run).map(c=>({source,method:'ordinary',pairKey:c.pairKey,metric:metric.label,unit:homeMetricUnit(metric.key),
-    group:c.group,placement:c.placement,start:c.start,date:c.date,kind:(source==='workspace'?'工作区':'外部取数')+' · 普通实验',comparison:'相对变化',
+    group:c.group,placement:c.placement,start:c.start,date:c.date,kind:[(source==='workspace'?'工作区':'外部取数')+' · 普通实验',overviewBasis(run)].filter(Boolean).join(' · '),comparison:'相对变化',
     basis:run.overview?'全部版位 · 本段完整日累计':run.aggregation==='source_group_mean'?'组均值 · 最近完整日':'组总量 · 最近完整日',
     control:run.overview?overviewValue(c.baseline,metric.key):externalDirectionValue(c.baseline,metric.key)*factor,treatment:run.overview?overviewValue(c.values,metric.key):externalDirectionValue(c.values,metric.key)*factor,change:c.lift,
     metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:c.changes?c.changes[k]:measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift}))}));

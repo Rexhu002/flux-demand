@@ -299,7 +299,7 @@ function identity(collection,row){
       const windowDates=w=>w&&['start','intervention','end'].every(k=>date(w[k]))&&w.start<=w.intervention&&w.intervention<=w.end;
       const validContext=c=>!c||typeof c==='object'&&windowDates(c.window)&&strings(c.window.placements,120)&&
         strings(c.excluded,10)&&short(c.primaryMetric,120)&&short(c.unit,120)&&optionalText(c.preferred,200)&&optionalText(c.preferredControl,200);
-      const invalidRef=r=>r?.didFacts!==undefined&&!short(r.didFacts,60000)||r?.windowSpec!==undefined&&!windowDates(r.windowSpec)||r?.groupKeys!==undefined&&!strings(r.groupKeys,2000)||!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
+      const invalidRef=r=>r?.analysisMetric!==undefined&&!['cost','imp','click','deep','ctr','cvr','cpa'].includes(r.analysisMetric)||r?.didFacts!==undefined&&!short(r.didFacts,60000)||r?.windowSpec!==undefined&&!windowDates(r.windowSpec)||r?.groupKeys!==undefined&&!strings(r.groupKeys,2000)||!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
         r.observation!==undefined&&!short(r.observation,2000)||!short(r.id,100)||!r.id||!date(r.date)||!Number.isFinite(Date.parse(r.at))||
         !Number.isSafeInteger(r.segment)||r.segment<1||!['workspace','external'].includes(r.source)||!['did','ordinary'].includes(r.method)||
         r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!optionalText(c.reference,2000)||!optionalText(c.pair,2000)||!optionalText(c.version,200)||!validContext(c.did)||!short(c.place,120)||!short(c.value,300)||c.before!==undefined&&c.before!==''&&!date(c.before)))||

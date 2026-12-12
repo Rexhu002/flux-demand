@@ -100,3 +100,24 @@ test('source switch maps placement and both SID sets in either direction without
   assert.equal(ctx.transferDidChoice(stack,'external'),'');
   assert.equal(report.drawn,'unmatched');
 });
+
+test('ordinary references carry the selected metric through weekly quotes, last-day merged results and frozen rechecks',()=>{
+  const registry=new Map(),ctx={document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},customElements:{define:(key,ctor)=>registry.set(key,ctor)}};
+  for(const file of ['group-report','experiment-report','report-reference'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
+  const Report=registry.get('external-experiment'),el=new Report();
+  const metrics=(spend,deep)=>({impressions:2000,clicks:150,deep,spend});
+  el.data={enabled:true,source:'模拟',aggregation:'source_group_sum',configVersion:'v1',placement:'feed',arms:[],
+    days:[{date:'2026-12-07',status:'ready',control:metrics(1000,100),treatment:metrics(1100,125)}]};
+  el.placement='feed';el.querySelector=()=>null;
+  Object.assign(ctx,{companyId:'default',companyProfile:{primary_metric:'cost',metricLabel:'消耗'},
+    experimentAnalysisMethod:'ordinary',reportPlacementScope:()=>({selected:['feed']})});
+  const container={querySelector:()=>({querySelectorAll:()=>[el]})};
+  const quote=ctx.referenceSummary({id:1},{number:1,analysisMetric:'cpa'},container,{start:'2026-12-07',through:'2026-12-07'});
+  assert.equal(quote.analysisMetric,'cpa');assert.match(quote.lines.join(' '),/CPA 10 元 \/ 8.8 元 · 相对变化 -12%/);
+  assert.match(quote.lines.at(-1),/对照组 CPA 10 元.*实验组 CPA 8.8 元/);
+  assert.doesNotMatch(quote.lines.join(' '),/日均消耗/);
+  ctx.companyProfile.primary_metric='ctr';
+  assert.deepEqual(Report.citationLines({data:el.data,analysisMetric:quote.analysisMetric},'ordinary',quote.period),quote.lines);
+  assert.match(el.citationLines('ordinary',null,'ctr').join(' '),/CTR 7.50%/);
+  assert.match(el.citationLines('ordinary').join(' '),/日均消耗.*原值变化 \+10%/);
+});

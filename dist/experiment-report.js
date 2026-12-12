@@ -244,7 +244,7 @@ function externalDidReport(data,ctx,choice,quoteOnly=false){
   return {html,pairKey:pair?.key,pairLabel:pair?.label,estimate:selected.focus.result};
 }
 
-function externalCitationLines(el,method,period=null){
+function externalCitationLines(el,method,period=null,analysisMetric=el.analysisMetric){
     const lines=[];
       const d=el.data;
       if(!d?.enabled||!d.configVersion&&!d.days?.length)throw Error('当前版位的外部结果尚未就绪');
@@ -266,9 +266,18 @@ function externalCitationLines(el,method,period=null){
       }else{
         const days=(d.days||[]).filter(day=>!period||day.date>=period.start&&day.date<=period.through);
         const totals=period?null:d.periodGroups,pairs=externalComparisons(days,externalSeries(days,d.arms||[],totals),el.reference,totals);
-        for(const p of pairs)lines.push(p.treatment.label+' 相对 '+p.control.label+' · '+p.first+' 至 '+p.last+'（'+p.count+' 个完整日） · 日均消耗 '+groupNumber(p.a.cost,' 元')+' / '+groupNumber(p.b.cost,' 元')+' · 原值变化 '+groupNumber(relativeLift(p.a.cost,p.b.cost),'%',true));
+        const [label,key]=groupMetrics.find(([,k])=>k===analysisMetric)||groupMetrics[0];
+        const field=({cost:'spend',click:'clicks',imp:'impressions'})[key]||key;
+        const unit=({cost:' 元',cpa:' 元',ctr:'%',cvr:'%'})[key]||' 次';
+        const volume=['cost','click','imp','deep'].includes(key);
+        for(const p of pairs){
+          const a=p.a[key],b=p.b[key];
+          lines.push(p.treatment.label+' 相对 '+p.control.label+' · '+p.first+' 至 '+p.last+'（'+p.count+' 个完整日） · '+
+            (volume?'日均':'')+label+' '+groupNumber(a,unit,false,key)+' / '+groupNumber(b,unit,false,key)+
+            (volume?' · 原值变化 ':' · 相对变化 ')+groupNumber(relativeLift(a,b),'%',true,key));
+        }
         const last=days.at(-1);
-        if(last)lines.push(last.date+' · '+({pending:'待产出',no_data:'已产出但无成对数据',ready:'已产出'})[last.status]+(last.status==='ready'?' · '+externalSeries(days,d.arms||[]).filter(s=>s.split===!!last.groups).map(s=>s.label+' '+externalNumber(externalValue(last,s,'spend'),'spend')+' 元').join(' / '):''));
+        if(last)lines.push(last.date+' · '+({pending:'待产出',no_data:'已产出但无成对数据',ready:'已产出'})[last.status]+(last.status==='ready'?' · '+externalSeries(days,d.arms||[]).filter(s=>!!s.split===!!last.groups).map(s=>s.label+' '+label+' '+groupNumber(externalValue(last,s,field),unit,false,key)).join(' / '):''));
         if(!pairs.length&&!last)lines.push('尚无已产出数据');
       }
     return lines;
@@ -410,7 +419,7 @@ class ExternalExperiment extends HTMLElement{
       this.poll(30000);
     }
   }
-  citationLines(method,period=null){return externalCitationLines(this,method,period);}
+  citationLines(method,period=null,analysisMetric){return externalCitationLines(this,method,period,analysisMetric);}
   draw(notice=''){
     const d=this.data,days=d.days||[],metric=this.metric;
     const state={unsupported:'请至少选择一个版位，配置观察日期、至少一个对照组和一个实验组，各组 SID 须有效且互不重复。',pending:'待产出',loading:'取数中',failed:d.lastSuccess?'刷新失败':'查询失败',ready:d.placements?.length>1&&days.at(-1)?.status==='pending'?'最近日期待产出':''}[d.state];
