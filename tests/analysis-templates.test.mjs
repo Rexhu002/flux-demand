@@ -71,3 +71,56 @@ test('the same template filters workspace and adapter days and reorders both mat
   }
   assert.equal(snapshot.days.length,3);
 });
+
+test('pinned templates follow rename and deletion, support three slots, and stay in one account',()=>{
+  const store=new Map(),{api}=session(store),key=api.storageKey('acme','A',false);
+  for(const name of ['效率','收入','转化'])assert.equal(api.togglePin(key,name),'');
+  assert.match(api.togglePin(key,'第四个'),/最多/);
+  api.updateLinks(key,'效率','每日效率');api.updateLinks(key,'收入',null);
+  const reload=session(store).api;
+  assert.deepEqual(plain(reload.preferences(key).pins),['每日效率','转化']);
+  assert.equal(reload.preferences(api.storageKey('acme','B',false)).pins.length,0);
+  reload.togglePin(key,'转化');
+  assert.deepEqual(plain(reload.preferences(key).pins),['每日效率']);
+});
+
+test('reopening remembers the selected template per segment, recalculates dates and protects explicit links',()=>{
+  const store=new Map(),{ctx,api}=session(store),scope=ctx.reportPlacementScope('acme',5,segment);
+  const key=api.storageKey('acme','A',false),t={...api.presets[1],name:'我的效率',places:['feed','other']};
+  api.write(key,[t]);api.restore(scope,segment,'ordinary');api.apply(scope,t);
+  assert.doesNotMatch(store.get(key+'/views'),/new-c|new-t|2026|other/);
+  const reload=session(store);
+  reload.ctx.reportToday=()=> '2026-12-13';
+  const target=reload.ctx.reportPlacementScope('acme',5,segment);
+  assert.equal(reload.api.restore(target,segment,'ordinary'),'ordinary');
+  assert.deepEqual(plain(target.selected),['feed']);
+  assert.equal(reload.api.resolve(target,segment,'ordinary').period.start,'2026-12-06');
+  reload.api.bypass(target);
+  assert.equal(reload.api.restore(target,segment,'did'),'did');
+  assert.equal(reload.api.resolve(target,segment,'ordinary'),null);
+  const other=reload.ctx.reportPlacementScope('acme',5,{...segment,number:3});
+  reload.api.restore(other,segment,'ordinary');
+  assert.equal(reload.api.resolve(other,segment,'ordinary'),null);
+  reload.api.restore(target,segment,'ordinary');
+  assert.equal(reload.api.resolve(target,segment,'ordinary').name,'我的效率');
+  reload.api.apply(target,null);
+  assert.equal(reload.api.preferences(key).views.length,0);
+});
+
+test('no unavailable template is silently restored if a placement or DID window disappears',()=>{
+  const store=new Map(),{ctx,api}=session(store);
+  const scope=ctx.reportPlacementScope('acme',5,segment);
+  api.apply(scope,api.presets[1]);
+  api.adjustPlaces(scope,['feed']);
+  const reload=session(store),updated={...segment,placements:['search']};
+  const current=reload.ctx.reportPlacementScope('acme',5,updated);
+  reload.api.restore(current,updated,'ordinary');
+  assert.match(current.restoreNotice,/未恢复/);
+  assert.equal(reload.api.resolve(current,updated,'ordinary'),null);
+  assert.match(api.eligibility(api.presets[2],api.reportInfo(scope,segment)).reason,/未配置 DID/);
+  const didStage={...segment,didWindows:[{experimentId:'',metric:'消耗',unit:'元',start:'2026-11-29',intervention:'2026-12-02',end:'2026-12-20',placements:['feed']}]};
+  const info=api.reportInfo(scope,didStage);
+  assert.match(info.didRange,/2026-11-29 至 2026-12-01 · 干预后 2026-12-03 至 2026-12-11/);
+  assert.match(api.eligibility(api.presets[2],info).reason,/search/);
+  assert.equal(api.eligibility({...api.presets[2],places:['feed']},info).reason,'');
+});

@@ -422,7 +422,9 @@ function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=f
 
 function experimentDetail(active) {
   const original=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
-  const scope=reportPlacementScope(companyId,active.id,original),stage=reportAnalysisStage(overviewStage(active,original),scope,experimentAnalysisMethod);
+  const scope=reportPlacementScope(companyId,active.id,original),target=overviewStage(active,original);
+  if(typeof analysisTemplates!=='undefined')experimentAnalysisMethod=analysisTemplates.restore(scope,target,experimentAnalysisMethod);
+  const stage=reportAnalysisStage(target,scope,experimentAnalysisMethod);
   const row=stage.closed||stage!==original?{...active,...stage,sidStart:stage.start}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
   const linked=sidSpendReadings(stage);
@@ -531,7 +533,7 @@ function restoreExperimentRoute(){
     lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source:params.get('source'),pair};
     if(Object.hasOwn(experimentMethods,params.get('method')))experimentAnalysisMethod=params.get('method');
     const scope=reportPlacementScope(companyId,row.id,stage);
-    if(typeof analysisTemplates!=='undefined')analysisTemplates.forget(scope);
+    if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(scope);
     const selected=params.getAll('placement').filter(p=>scope.options.includes(p));
     if(selected.length)reportPlacementSelections.set(scope.key,selected);
     else reportPlacementSelections.delete(scope.key);
@@ -624,8 +626,10 @@ document.addEventListener('click',e=>{
   if(external&&(b.dataset.expSelect||b.dataset.experimentLink)){
     const row=rows.find(r=>r.id===Number(b.dataset.expSelect||b.dataset.experimentLink));
     if(row){
-      if(typeof analysisTemplates!=='undefined')analysisTemplates.forget(reportPlacementScope(companyId,row.id,activeSegment(row)));
-      reportPlacementSelections.delete(JSON.stringify([companyId,row.id,runNumber(row)]));
+      if(b.dataset.experimentLink){
+        if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(reportPlacementScope(companyId,row.id,activeSegment(row)));
+        reportPlacementSelections.delete(JSON.stringify([companyId,row.id,runNumber(row)]));
+      }
       lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(runNumber(row))]),source:'external'};
       experimentAnalysisMethod='ordinary';
     }

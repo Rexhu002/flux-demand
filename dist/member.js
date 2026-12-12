@@ -138,6 +138,7 @@ async function loadMemberMetrics(panel,state){
     let method='ordinary';
     const draw=()=>{
       const original=stages[Number(select.value)],scope=reportPlacementScope(state.access.companyId,id,original);
+      if(typeof analysisTemplates!=='undefined')method=analysisTemplates.restore(scope,overviewStage(row,original),method);
       const stage=reportAnalysisStage(overviewStage(row,original),scope,method);
       const groupDates=(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage)).flatMap(g=>groupDays(stage,g).map(d=>d.date));
       const latest=[...groupDates,...completeSpendDays(stage).map(d=>d.date),...completeDaily(stage).map(d=>d.date)].sort().at(-1);
