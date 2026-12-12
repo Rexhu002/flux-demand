@@ -354,7 +354,7 @@ async function experimentRunList(db,env,company,params,sourceId){
   const page=numberParam('page',1),size=numberParam('pageSize',50),pageSize=Math.min(size,200);
   const status=params.get('status')||'',source=params.get('source')||'',archived=params.get('includeArchived')||'false';
   if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(size)||size<1||!Number.isSafeInteger(page*pageSize)||
-    status&&!expRunStates.includes(status)||!['true','false'].includes(archived))return expReply({error:'无效的分页或筛选条件'},400);
+    status&&status!=='attention'&&!expRunStates.includes(status)||!['true','false'].includes(archived))return expReply({error:'无效的分页或筛选条件'},400);
   const filters=[],bindings=[];
   if(params.get('archivedActive')==='1')filters.push("AND coalesce(json_extract(r.payload,'$.archived'),0)=1 AND (experiment_runs.due<"+Number.MAX_SAFE_INTEGER+" OR experiment_runs.failures>0)");
   const unpaired=params.get('coverage')==='unpaired';
@@ -373,6 +373,11 @@ async function experimentRunList(db,env,company,params,sourceId){
   if(!sourceId)return expReply({...base,total:0,runs:[]});
   const now=Date.now(),local=company==='default',table=local?'workspace_records':'company_records';
   const order='next_at IS NULL,next_at,demand_id,segment';
+  const attention=status==='attention'?` OR status IN ('failed','paused') OR (places IS NOT NULL AND EXISTS(
+    SELECT 1 FROM experiment_days d JOIN json_each(d.payload,'$.placements') p
+    WHERE d.version=classified.version AND d.day BETWEEN classified.query_start AND classified.last_day
+      AND json_extract(d.payload,'$.retry')=1 AND json_extract(p.value,'$.refreshError') IS NOT NULL))`:'';
+
   // A single snapshot supplies the count and the requested page, including an empty last page.
   const {results}=await db.prepare(`WITH visible AS (
     SELECT CAST(demand AS INTEGER) demand_id,json_extract(r.payload,'$.title') title,segment,
@@ -391,7 +396,7 @@ async function experimentRunList(db,env,company,params,sourceId){
       WHEN due<=? OR success IS NULL OR cursor IS NULL OR cursor<=last_day THEN 'queued' ELSE 'ready' END status,
       CASE WHEN in_flight OR failures>=3 OR due=${Number.MAX_SAFE_INTEGER} THEN NULL WHEN due=0 THEN ? ELSE due END next_at
     FROM visible
-  ), filtered AS (SELECT * FROM classified WHERE ?='' OR status=?),
+  ), filtered AS (SELECT * FROM classified WHERE ?='' OR status=?${attention}),
   slice AS (SELECT * FROM filtered ORDER BY ${order} LIMIT ? OFFSET ?)
   SELECT counts.total,slice.*,
     ${unpaired?`(SELECT json_group_array(json_object('date',day,'places',json(places))) FROM (

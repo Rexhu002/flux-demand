@@ -129,6 +129,9 @@ export async function hiveBoardApi(request,db,env,company,fetcher=fetch){
       const {results}=await db.prepare('SELECT payload FROM hive_board_datasets WHERE company_id=? AND id=?').bind(company,input.id).all();
       if(!results.length)return send({error:'当前公司没有此数据集'},404);
       const def=JSON.parse(results[0].payload),ops=input.ops??{};
+      const revision=def.revision||0;
+      if(input.revision!==undefined&&input.revision!==revision)
+        return send({code:'DATASET_CHANGED',error:'数据集已更新，请重新加载字段后再查询。'},409);
       if(typeof ops!=='object'||Array.isArray(ops)||Object.entries(ops).some(([field,op])=>!def.metrics.some(m=>m.field===field)||!['sum','avg','min','max','count'].includes(op)))return send({error:'指标聚合方式无效'},400);
       def.metrics=def.metrics.map(m=>Object.hasOwn(ops,m.field)?{...m,agg:ops[m.field]}:m);
       const rows=await hiveBoardRows(conn,def,input.start,input.end,fetcher);
@@ -136,7 +139,9 @@ export async function hiveBoardApi(request,db,env,company,fetcher=fetch){
       await db.batch([db.prepare(`INSERT INTO source_read_health VALUES(?,?,?,?) ON CONFLICT(company,source) DO UPDATE SET
         success_at=excluded.success_at,through_day=coalesce(max(through_day,excluded.through_day),excluded.through_day,through_day)`)
         .bind(company,def.id+'/'+def.revision,new Date().toISOString(),through)]);
-      return send({rows});
+      return send({rows,revision,
+        dimensions:def.dimensions.map(field=>HiveFields.key(def,field)),
+        metrics:def.metrics.map(m=>HiveFields.key(def,m.field))});
     }
     return send({error:'未知操作'},400);
   }catch(e){return send({error:e.status?e.message:e instanceof SyntaxError?'配置或 JSON 格式无效':'无法读取 Hive，请核对服务器连接或缩短查询范围'},e.status||502);}

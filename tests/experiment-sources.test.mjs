@@ -643,6 +643,7 @@ test('live runs show both leases, failures, pause and guarded reset, then comple
     assert.equal(row.nextAttemptAt===null,i===3);
   }
   const paused=(await h.json(runList+'&status=paused')).runs[0];
+  assert.equal((await h.json(runList+'&status=attention')).runs[0].configVersion,paused.configVersion);
   assert.equal((await h.api(detail,{configVersion:paused.configVersion})).status,429);
   await expire();await h.json(detail,{configVersion:paused.configVersion});
   const queued=(await h.json(runList+'&status=queued')).runs[0];assert.equal(queued.consecutiveFailures,0);
@@ -667,6 +668,7 @@ test('run directory retains per-placement watermarks and attributes a partial ou
   const row=(await h.json(runList)).runs[0];assert.equal(row.status,'queued');assert.equal(row.errorCode,null);
   assert.deepEqual(row.placement,['feed','search']);assert.deepEqual(row.dataThrough,{feed:demand.expEnd,search:demand.expEnd});
   assert.deepEqual(row.placementErrors,{search:'TIMEOUT'});assert.equal(row.consecutiveFailures,0);
+  assert.deepEqual((await h.json(runList+'&status=attention')).runs[0].placementErrors,{search:'TIMEOUT'});
 });
 
 test('SID date preferences persist in SQLite while adapter requests keep the original full-day boundary',async t=>{

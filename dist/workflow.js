@@ -318,7 +318,7 @@ function ganttColumn(first,date){
   return Math.round((Date.parse(date)-Date.parse(first))/86400000)+1;
 }
 
-function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
+function ganttView(data,{readOnly=false,monthKey=ganttMonth,deferred=null}={}) {
   const [year,month]=monthKey.split('-').map(Number);
   const months=[-1,0,1].map(offset=>{
     const key=localDate(new Date(year,month-1+offset,1)).slice(0,7);
@@ -335,8 +335,12 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   // A date edit also changes updated. Neither value should reposition the row.
   const rank = row => Number.isSafeInteger(row.rank) && row.rank > 0 ? row.rank : Infinity;
   const ordered = [...data].sort((a,b) => rank(a)-rank(b) || a.id-b.id);
-  const scheduled=ordered.filter(r=>tracks(r).length);
-  const noSchedule=ordered.filter(r=>!tracks(r).length);
+  const scheduled=[],noSchedule=[],byRow=new Map();
+  for(const r of ordered){
+    const periods=tracks(r);
+    if(periods.length){byRow.set(r,periods);scheduled.push(r);}
+    else noSchedule.push(r);
+  }
   const inMonth=([a,b])=>(a||b)<=last && (b||a)>=first;
   const column=date=>Math.max(1,Math.min(days,ganttColumn(first,date)));
   function bar([a,b,kind,label],r,lane) {
@@ -358,7 +362,7 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   }
   function row(r) {
     const laneEnds=[];
-    const periods=tracks(r).sort(([a,b],[c,d])=>(a||b).localeCompare(c||d));
+    const periods=byRow.get(r).sort(([a,b],[c,d])=>(a||b).localeCompare(c||d));
     const bars=periods.map(t=>{
       const start=t[0]||t[1], end=t[1]||t[0];
       let lane=laneEnds.findIndex(previous=>previous<start);
@@ -372,6 +376,12 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
     return '<div class="grow gtask" data-rank-target="'+r.id+'"><div class="gtask-label">'+rankHandle(r)+'<button class="gname" data-id="'+r.id+'" title="'+title+'"><b>'+title+'</b></button></div>'+ganttPeople(r)+track+'</div>';
   }
 
+  // Keep every title and drag target in order. Materialize the expensive controls near the viewport.
+  function scheduleRow(r,i){
+    if(!deferred||scheduled.length<=80||i<24||typeof IntersectionObserver==='undefined')return row(r);
+    const slot=deferred.push(()=>row(r))-1;
+    return '<div class="grow gtask" data-rank-target="'+r.id+'" data-gantt-slot="'+slot+'"><button class="gname" data-id="'+r.id+'">'+esc(r.title)+'</button><div class="gtrack"></div></div>';
+  }
   const ticks=calendar.map(({date,kind,label,weekday})=>{
     const marker={holiday:'休',makeup:'班'}[kind]||weekday;
     const hint=(date===today?'今天 · ':'')+date+' 星期'+weekday+' · '+label;
@@ -402,12 +412,36 @@ function ganttView(data,{readOnly=false,monthKey=ganttMonth}={}) {
   const legend=Object.entries(ganttStages).map(([kind,stage])=>'<button type="button" class="glegend-source" data-legend-node="'+kind+'" style="'+ganttColors(kind)+'" title="拖到需求行的日期，或点击选择需求">'+stage.label+'</button>').join('');
   const heading='<div class="gtools"><div class="gmonths"><button class="outline" data-shift="-1" aria-label="上个月">'+icon('left')+'</button><input type="month" id="gmonth" aria-label="定位月份" value="'+monthKey+'"><button class="outline" data-shift="1" aria-label="下个月">'+icon('right')+'</button><button id="gcurrent" class="outline">本月</button></div><div class="glegend" role="group" aria-label="拖动状态图例安排日期">'+legend+'</div></div>';
   const dropLane = noSchedule.length ? '<div class="grow drop-lane"><b>拖入日期排期</b><div class="schedule-track"></div></div>' : '';
-  return heading+calendarKey+'<p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'左右滑动查看相邻月份。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。实验排期只更新计划日期。拖色条中间平移，拖两端调整周期。点色条查看详情，悬停点 × 删除该段排期。</p>'+
-    '<section class="gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+scheduled.map(row).join('')+dropLane+'</div></section>'+
+  return heading+calendarKey+'<details class="gantt-help"><summary>拖动图例排期 · 悬停删除 · 查看操作说明</summary><p class="drag-help">'+(noSchedule.length?'拖动未排期需求名称，到日期上排期，到其他名称上排序。':'')+'左右滑动查看相邻月份。拖动 ⠿ 调整需求顺序；将图例拖到需求行的日期格。实验排期只更新计划日期。拖色条中间平移，拖两端调整周期。点色条查看详情，悬停点 × 删除该段排期。</p></details>'+
+    '<section class="gscroll" tabindex="0" aria-label="排期时间轴，可左右滚动">'+gridOpen+band+'<div class="grow ghead"><b>需求名称</b><b class="gperson-head">负责人</b><b class="gperson-head">研发</b><div class="gticks">'+ticks+'</div></div>'+scheduled.map(scheduleRow).join('')+dropLane+'</div></section>'+
     empty+backlog;
 }
 
 // Keep the selected month in view with adjacent dates ready for scrolling and dragging.
+function mountGanttRows(root,deferred){
+  if(!deferred.length)return;
+  const grid=root.querySelector('.gantt');
+  function fill(slot){
+    const index=slot.dataset.ganttSlot,render=deferred[index];
+    if(!render||!slot.isConnected)return;
+    observer.unobserve(slot);
+    const focused=slot.contains(document.activeElement);
+    slot.insertAdjacentHTML('afterend',render());
+    deferred[index]=null;
+    const next=slot.nextElementSibling;
+    slot.remove();
+    if(focused)next.querySelector('.gname')?.focus({preventScroll:true});
+  }
+  const observer=new IntersectionObserver(entries=>{
+    if(!grid.isConnected){observer.disconnect();return;}
+    for(const entry of entries)if(entry.isIntersecting)fill(entry.target);
+  },{rootMargin:'800px 0px'});
+  for(const slot of grid.querySelectorAll('[data-gantt-slot]'))observer.observe(slot);
+  grid.addEventListener('focusin',event=>{
+    const slot=event.target.closest('[data-gantt-slot]');
+    if(slot)fill(slot);
+  });
+}
 function mountGantt(root,changeMonth){
   const scroll=root.querySelector?.('.gscroll');
   const grid=scroll?.querySelector?.('.gantt');

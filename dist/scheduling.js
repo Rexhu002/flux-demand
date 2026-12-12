@@ -19,7 +19,7 @@ class ScheduleTaskList extends HTMLElement{
   connectedCallback(){
     this.page=1;this.seq=0;this.pendingModules=new Set();this.company=this.dataset.company;
     this.innerHTML='<div class="run-toolbar"><label class="run-module">业务模块 <select data-run-module>'+[...scheduleModules].map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label>'+
-      '<div class="run-filters"><label>状态 <select data-run-status><option value="">全部状态</option>'+Object.entries(runStatusNames).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label>'+
+      '<div class="run-filters"><label>状态 <select data-run-status><option value="">全部状态</option><option value="attention">需处理（失败、暂停或版位异常）</option>'+Object.entries(runStatusNames).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label>'+
       '<label>数据源 <select data-run-source><option value="">全部数据源</option></select></label>'+
       '<label><input type="checkbox" data-run-archived> 包含已归档</label></div><button type="button" class="outline" data-runs-reload>更新列表</button></div>'+
       '<p class="settings-help" role="status" data-runs-notice></p><div data-runs-content></div>';
@@ -71,6 +71,8 @@ class ScheduleTaskList extends HTMLElement{
     const seq=++this.seq;clearTimeout(this.timer);
     const key=this.moduleSelect.value,provider=scheduleProviders.get(key);
     this.querySelector('.run-filters').hidden=!provider;
+    const attention=this.querySelector('option[value="attention"]');
+    if(attention)attention.hidden=key!=='experiments';
     this.querySelector('[data-runs-reload]').hidden=!provider;
     if(!provider){
       this.notice.textContent='';this.items=[];this.canOperate=false;

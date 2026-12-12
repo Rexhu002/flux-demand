@@ -21,11 +21,12 @@ async function workspaceRequest(method='GET',body,projection='',reportId=''){
     mutation=pendingWorkspaceMutation;
     headers['Idempotency-Key']=mutation.id;
   }
-  const query=[companyId==='default'?'':'company='+encodeURIComponent(companyId),projection?'view='+encodeURIComponent(projection)+(projection==='home'?'&series=1':''):'',reportId?'id='+encodeURIComponent(reportId):''].filter(Boolean).join('&');
+  const query=[companyId==='default'?'':'company='+encodeURIComponent(companyId),projection?'view='+encodeURIComponent(projection)+(['home','work','reporting'].includes(projection)?'&series=1':''):'',reportId?'id='+encodeURIComponent(reportId):''].filter(Boolean).join('&');
   const response=await fetch('/api/workspace'+(query?'?'+query:''),{method,cache:'no-store',credentials:'same-origin',
     headers,body:payload});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
   if(!response.ok||data.error)throw Object.assign(Error(data.error||'数据库连接失败'),{status:response.status});
+  if(data.seriesFormat===1)FlowHomeSeries.expandWorkspace(data.records.demands);
   if(mutation&&pendingWorkspaceMutation===mutation)pendingWorkspaceMutation=null;
   return data;
 }
@@ -210,7 +211,7 @@ async function writeCollections(updates,{restore=false}={}){
     for(const v of records){
       const k=recordKey(c,v);
       const previous=old.get(k);
-      if(JSON.stringify(previous)!==JSON.stringify(v)){
+      if(previous!==v&&JSON.stringify(previous)!==JSON.stringify(v)){
         changes.push({c,k,v});
         if(c==='demands'&&typeof experimentInputsChanged==='function'&&experimentInputsChanged(previous,v))experimentChanges.push(k);
         if(c==='demands'&&(!previous||['owner','owners','engineers'].some(field=>JSON.stringify(previous[field])!==JSON.stringify(v[field]))))peopleChanged=true;

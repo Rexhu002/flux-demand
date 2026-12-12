@@ -67,11 +67,31 @@ function workspaceReferenceLines(stage,period){
   if(!period){const evidence=standupEvidence(stage,reportToday());if(evidence)lines.push(evidence);}
   return lines.length?lines:['暂无完整日分组数据'];
 }
+function workspaceDidQuote(stage,id,w,observation){
+  const row={...stage,id},window=observation?{...w,observationSource:observation}:w;
+  const today=reportToday(),d=didEstimate(row,window,today);
+  const arms=knownArms(stage),lines=[];
+  if(arms.length)lines.push(arms.map(a=>a.name+(a.sid?'（SID '+a.sid+'）':'（未记录 SID）')).join(' / '));
+  lines.push(didReportLine(row,window,today,d));
+  // Only the observation facts participate in freshness, never translated labels.
+  const facts=JSON.stringify([arms.map(a=>[a.role,a.sid]).sort(),window.metric,window.unit,window.start,
+    didBaselineEnd(window),window.intervention,window.end,window.baselineScope,window.observationSource,
+    d.pre.dates,d.pre.control,d.pre.treatment,d.post.dates,d.post.control,d.post.treatment]);
+  return {lines,facts};
+}
+function workspaceDidChanged(ref,stage,id){
+  const w=currentDidWindow(stage);
+  if(!w||!validDidWindow(w))return true;
+  const quote=workspaceDidQuote(stage,id,w,ref.observation);
+  if(ref.didFacts)return ref.didFacts!==quote.facts;
+  // Legacy snapshots may consist of just the result or a SID header and result.
+  return ref.lines.at(-1)!==quote.lines.at(-1)||(ref.lines.length>1&&ref.lines[0]!==quote.lines[0]);
+}
 function referenceSummary(row,stage,container,period=null){
   const scope=reportPlacementScope(companyId,row.id,stage);
   const external=container.querySelector('.placement-report-stack:not([hidden])');
   const method=experimentAnalysisMethod;
-  let observation='',windowSpec,groupKeys;
+  let observation='',windowSpec,groupKeys,didFacts;
   const lines=[],checks=[];
   if(external){
     for(const el of external.querySelectorAll('external-experiment')){
@@ -86,14 +106,13 @@ function referenceSummary(row,stage,container,period=null){
       if(!w||!validDidWindow(w))throw Error('请先配置 DID 时间窗口');
       const select=container.querySelector('[data-did-result]:not([hidden])');
       windowSpec={...w};const key=select?.dataset.observation;observation=key||w.observationSource||'';
-      const arms=knownArms(scoped);
-      if(arms.length)lines.push(arms.map(a=>a.name+(a.sid?'（SID '+a.sid+'）':'（未记录 SID）')).join(' / '));
-      lines.push(didReportLine({...scoped,id:row.id},key?{...w,observationSource:key}:w,reportToday()));
+      const quote=workspaceDidQuote(scoped,row.id,w,observation);
+      didFacts=quote.facts;lines.push(...quote.lines);
     }else{
       lines.push(...workspaceReferenceLines(scoped,period));
     }
   }
-  return {segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,lines,checks,period,observation,...(groupKeys?{groupKeys}:{}),...(windowSpec?{windowSpec}:{})};
+  return {segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,lines,checks,period,observation,...(groupKeys?{groupKeys}:{}),...(windowSpec?{windowSpec,didFacts}:{})};
 }
 function referenceGroupKeys(stage){
   return standupCurrentGroups(stage).map(g=>JSON.stringify([g.placement||'',g.controlSid,g.sid])).sort();
@@ -142,6 +161,12 @@ function referenceOwnerSelect(row,selected){
 function referencePreview(lines){
   if(!lines.length)return '<p>本次没有可附的实验数据。</p>';
   const items=values=>values.map(line=>'<p>'+esc(line)+'</p>').join('');
+  const did=lines.find(line=>line.includes('DID 估计值 '));
+  if(did){
+    const [summary,...details]=did.split('。');
+    return items([summary])+'<details><summary>分组、有效日期与计算依据</summary>'+
+      items([...lines.filter(line=>line!==did),...details.filter(Boolean)])+'</details>';
+  }
   const result=lines.findIndex((line,i)=>i>0&&/日均消耗|原值变化|等流量变化|相对变化|DID|[+−-]\d[\d.]*%/.test(line));
   const selected=new Set([0,result>0?result:1]);
   const rest=lines.filter((_,i)=>!selected.has(i));
@@ -355,7 +380,7 @@ if(typeof customElements!=='undefined'){
             if(!ref.windowSpec)throw Error('旧引用未记录完整 DID 窗口，可查看左侧留存结果。');
             const w={...ref.windowSpec,observationSource:ref.observation};
             if(w.observationSource&&w.observationSource!=='daily'&&!didSources(scoped,w).some(o=>o.key===w.observationSource))throw Error('原比较组已变更。');
-            lines=[didReportLine({...scoped,id:row.id},w,reportToday())];
+            lines=workspaceDidQuote(scoped,row.id,w,ref.observation).lines;
           }
         }else{
           const pairs=await Promise.all((ref.checks||[]).map(async check=>{
@@ -405,13 +430,10 @@ if(typeof customElements!=='undefined'){
         }else if(ref.source==='workspace'){
           const scope=reportPlacementScope(company,row.id,stage);
           const scoped=workspacePlacementStage(stage,{...scope,selected:ref.places});
-          let lines;
-          if(ref.method==='ordinary')lines=workspaceReferenceLines(scoped,ref.period);
-          else{
-            const w=ref.windowSpec||currentDidWindow(scoped);
-            lines=w&&validDidWindow(w)?[didReportLine({...scoped,id:row.id},ref.observation?{...w,observationSource:ref.observation}:w,reportToday())]:[];
-          }
-          changed=JSON.stringify(lines)!==JSON.stringify(ref.lines);
+          changed=ref.places.some(p=>!scope.options.includes(p))||
+            (ref.groupKeys&&JSON.stringify(ref.groupKeys)!==JSON.stringify(referenceGroupKeys(scoped)))||
+            (ref.method==='did'?workspaceDidChanged(ref,scoped,row.id):
+              JSON.stringify(workspaceReferenceLines(scoped,ref.period))!==JSON.stringify(ref.lines));
         }
         if(this.isConnected&&company===companyId)this.textContent=changed?'引用的实验观测已有变化，可重新核对':'';
       }catch{if(this.isConnected)this.textContent='暂时无法核对最新数据';}

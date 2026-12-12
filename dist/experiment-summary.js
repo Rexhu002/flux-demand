@@ -112,7 +112,11 @@ function externalOrdinaryCandidates(run){
 }
 function externalDirectionBadge(run){
   const metric=experimentMetricSpec(),comparisons=run.overview&&run.did?externalDidCandidates(run):externalOrdinaryCandidates(run);
-  return comparisons.length||run.overview?directionBadge(comparisons,run.overview?'全部版位 · 当前分段':'外部取数 · 各版位最近完整日',metric):'';
+  if(!run.overview)return comparisons.length?directionBadge(comparisons,'外部取数 · 各版位最近完整日',metric):'';
+  const basis=(run.aggregation==='workspace'?'工作区':'外部')+' · '+(run.did?'DID':'普通实验');
+  const {best}=selectDirection(comparisons,metric);
+  const caption=[basis,best?.group?.split(' 对比 ')[0]].filter(Boolean).join(' · ');
+  return directionBadge(comparisons,basis+' · 全部版位 · 当前分段',metric)+'<span class="dir-source">'+esc(caption)+'</span>';
 }
 function workspaceOrdinaryCandidates(row,readings){
   const metric=experimentMetricSpec();

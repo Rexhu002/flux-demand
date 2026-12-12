@@ -298,7 +298,7 @@ function identity(collection,row){
       const windowDates=w=>w&&['start','intervention','end'].every(k=>date(w[k]))&&w.start<=w.intervention&&w.intervention<=w.end;
       const validContext=c=>!c||typeof c==='object'&&windowDates(c.window)&&strings(c.window.placements,120)&&
         strings(c.excluded,10)&&short(c.primaryMetric,120)&&short(c.unit,120)&&optionalText(c.preferred,200)&&optionalText(c.preferredControl,200);
-      const invalidRef=r=>r?.windowSpec!==undefined&&!windowDates(r.windowSpec)||r?.groupKeys!==undefined&&!strings(r.groupKeys,2000)||!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
+      const invalidRef=r=>r?.didFacts!==undefined&&!short(r.didFacts,60000)||r?.windowSpec!==undefined&&!windowDates(r.windowSpec)||r?.groupKeys!==undefined&&!strings(r.groupKeys,2000)||!r||r.state!==undefined&&!['open','waiting','done'].includes(r.state)||
         r.observation!==undefined&&!short(r.observation,2000)||!short(r.id,100)||!r.id||!date(r.date)||!Number.isFinite(Date.parse(r.at))||
         !Number.isSafeInteger(r.segment)||r.segment<1||!['workspace','external'].includes(r.source)||!['did','ordinary'].includes(r.method)||
         r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!optionalText(c.reference,2000)||!optionalText(c.pair,2000)||!optionalText(c.version,200)||!validContext(c.did)||!short(c.place,120)||!short(c.value,300)||c.before!==undefined&&c.before!==''&&!date(c.before)))||
@@ -438,7 +438,7 @@ function homeDemand(row,compactFacts=false){
   if(row.segmentHistory)summary.segmentHistory=row.segmentHistory.map(compact);
   return summary;
 }
-async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
+async function getWorkspace(db,company,actor,{view='',reportId,access,series=false}={}){
   const home=view==='home'||view==='home-series',index=view==='report-index'||view==='reporting';
   const scope=company||'default',principal=visibilityPrincipal(actor);
   // A single report check uses the same visibility rules as a full workspace read.
@@ -483,6 +483,8 @@ async function getWorkspace(db,company,actor,{view='',reportId,access}={}){
     if(view==='report-index')return reply({reports:snapshot.records.reportHistory});
   }
   if(access)Object.assign(snapshot.access,access);
+  if(series&&['work','reporting'].includes(view)&&FlowHomeSeries.compactWorkspace(snapshot.records.demands))
+    snapshot.seriesFormat=1;
   if(home){
     snapshot.records.demands=snapshot.records.demands.map(row=>homeDemand(row,view==='home-series'));
     snapshot.records.revenue=snapshot.records.revenue.map(({customers,...row})=>row);
@@ -790,7 +792,7 @@ export async function workspaceApi(request,db,template='',actor=null,readAccess=
     if(request.method==='GET'){
       const requested=url.searchParams.get('view'),view=requested==='home'&&url.searchParams.get('series')==='1'?'home-series':requested,reportId=url.searchParams.get('id');
       if(view==='report'&&!/^[a-zA-Z0-9-]{1,80}$/.test(reportId||''))invalid('报告版本编号无效');
-      return await getWorkspace(db,company==='default'?null:company,actor,{view,reportId:view==='report'?reportId:null,access:readAccess});
+      return await getWorkspace(db,company==='default'?null:company,actor,{view,reportId:view==='report'?reportId:null,access:readAccess,series:url.searchParams.get('series')==='1'});
     }
     if(request.method==='POST')return await commitWorkspace(request,db,company==='default'?null:company,actor);
     return reply({error:'不支持该操作'},405);

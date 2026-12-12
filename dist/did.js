@@ -150,6 +150,13 @@ function uniqueDidGroup(row,options){
   const arms=knownArms(row);
   return options.length===1&&arms.filter(a=>a.role==='control').length===1&&arms.filter(a=>a.role==='treatment').length===1;
 }
+// The summary and the individual DID table must use the same eligible days.
+function didSharedDays(row,w,groups){
+  return workspaceComparisonScopes(row,groups,(stage,g)=>{
+    const cal=didCalendar(stage,w,[g.controlSid,g.sid]);
+    return g.days.filter(day=>!exclusionReason(cal,day));
+  });
+}
 function didObservations(row,w,cache){
   const options=didSources(row,w);
   const single=uniqueDidGroup(row,options);
@@ -177,16 +184,16 @@ function didObservations(row,w,cache){
   }
   let label=aggregate?'整段实验日报':'原分组已不可用';
   if(selected)label=selected.label+(single?' · 缺日时使用同一对分组的实验日报':'');
-  if(selected&&row.experimentArms?.length>2&&places.length<=1){
-    const peers=scopedMetricGroups(row).filter(g=>(g.placement||'')===(group.placement||'')&&!!g.custom===!!group.custom);
-    const scopeKey=JSON.stringify([group.placement,!!group.custom]);
-    const scopes=cache?.get(scopeKey)||workspaceComparisonScopes(row,peers,(stage,g)=>{
-      const cal=didCalendar(stage,w,[g.controlSid,g.sid]);
-      return g.days.filter(day=>!exclusionReason(cal,day));
-    });
-    cache?.set(scopeKey,scopes);
-    const common=scopes[0]?.shared;
-    for(const date of samples.keys())if(!common?.has(date))samples.delete(date);
+  if(selected&&row.experimentArms?.length>2){
+    const selectedPlaces=places.length?places:[group.placement||''];
+    const scopeKey=JSON.stringify([selectedPlaces,!!group.custom]);
+    let scopes=cache?.get(scopeKey);
+    if(!scopes){
+      const peers=scopedMetricGroups(row).filter(g=>selectedPlaces.includes(g.placement||'')&&!!g.custom===!!group.custom);
+      scopes=didSharedDays(row,w,peers);
+      cache?.set(scopeKey,scopes);
+    }
+    for(const date of samples.keys())if(scopes.length!==selectedPlaces.length||!scopes.every(s=>s.shared.has(date)))samples.delete(date);
     label+=' · 各组共同完整日';
   }
   if(row.expEnd&&calendar.last>row.expEnd)calendar.last=row.expEnd;
@@ -231,9 +238,9 @@ function didMissing(estimate) {
 function didPostPeriod(w) {
   return w.intervention===w.end?'窗口内无干预后完整日':revDay(w.intervention,1)+' 至 '+w.end;
 }
-function didReportLine(row,w,through) {
+function didReportLine(row,w,through,estimate) {
   w=resolveDidWindow(row,w,through);
-  const d=didEstimate(row,w,through);
+  const d=estimate||didEstimate(row,w,through);
   const periods='干预前 '+w.start+' 至 '+didBaselineEnd(w)+'，干预后 '+didPostPeriod(w)+'；统计截至 '+d.through+'。';
   const coverage=' 前后期有效天数分别为 '+d.pre.count+'/'+d.pre.expected+'、'+d.post.count+'/'+d.post.expected+'。';
   const means=p=>'对照 '+didFormat(p.control,w.unit,false,w.metric)+'、实验 '+didFormat(p.treatment,w.unit,false,w.metric);

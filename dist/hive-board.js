@@ -17,7 +17,7 @@ function hiveRegister(def){
 async function hiveRequest(body){
   const res=await fetch('/api/hive-board?company='+encodeURIComponent(companyId),body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}:{cache:'no-store'});
   const result=await res.json();
-  if(!res.ok)throw Error(result.error||'Hive 请求失败');
+  if(!res.ok)throw Object.assign(Error(result.error||'Hive 请求失败'),{code:result.code});
   return result;
 }
 function ensureHiveCatalog(){
@@ -47,9 +47,47 @@ function hiveDemoRows(def,period){
   return rows;
 }
 const historyReads=new Map();
+function resetHiveReads(){historyReads.clear();hiveResult=null;}
+function orderedHiveRows(spec,data){
+  const def=spec.hive;
+  const order=(fields,ids)=>{
+    const indices=fields.map(field=>ids?.indexOf(HiveFields.key(def,field))??-1);
+    if(!Array.isArray(ids)||ids.length!==fields.length||indices.includes(-1))
+      throw Object.assign(Error('数据集字段已变更，请重新加载。'),{code:'DATASET_CHANGED'});
+    return indices;
+  };
+  if(data.revision!==(def.revision||0))throw Object.assign(Error('数据集版本不一致，请重新加载。'),{code:'DATASET_CHANGED'});
+  const dims=order(def.dimensions,data.dimensions),metrics=order(def.metrics.map(m=>m.field),data.metrics);
+  return data.rows.map(r=>{
+    if(r.dims?.length!==dims.length||r.metrics?.length!==metrics.length)throw Error('数据列不完整，已停止展示。');
+    return {date:r.date,dims:dims.map(i=>r.dims[i]),metrics:metrics.map(i=>r.metrics[i])};
+  });
+}
+async function reloadHiveDataset(button){
+  const company=companyId,id=dataBoard.dataset,prior=boardDatasets[id];
+  button.disabled=true;
+  try{
+    const def=(await hiveRequest()).datasets.find(v=>v.id===id);
+    if(company!==companyId||dataBoard.dataset!==id||boardDatasets[id]!==prior||view.nav!=='数据看板')return;
+    if(!def)throw Error('当前空间已找不到此数据集。');
+    hiveRegister(def);resetHiveReads();boardSessions.delete(id);
+    boardPast.length=0;boardFuture.length=0;
+    const spec=boardDatasets[id],missing=hiveMissingFields(dataBoard,spec);
+    if(missing.length){
+      renderDataBoard();
+      reviewHiveFields({id:openedBoardView,name:spec.name,query:boardSnapshot(dataBoard),live:true},spec,missing);
+      return;
+    }
+    if(hiveMissingFields(explorerDraft,spec).length)Object.assign(explorerDraft,boardSnapshot(dataBoard));
+    renderDataBoard();toast('字段已更新，已保留可用的看板配置');
+  }catch(e){if(company===companyId)toast(e.message);}
+  finally{button.disabled=false;}
+}
 function hiveSource(q,period=boardPeriod(q,revDay(reportToday(),-1))){
 
   const spec=boardDatasets[q.dataset];
+  if(typeof hiveMissingFields==='function'&&hiveMissingFields(q,spec).length)
+    return {records:[],error:'数据集中有字段已移除，请核对看板配置。',stale:true};
   const ops=Object.fromEntries(spec.hive.metrics.flatMap((m,i)=>q.metricAgg?.[spec.measures[i]]?[[m.field,q.metricAgg[spec.measures[i]]]]:[]));
   const key=JSON.stringify([companyId,q.dataset,spec.hive.revision,ops,period.start,period.end]);
   const historical=arguments.length>1;
@@ -65,8 +103,9 @@ function hiveSource(q,period=boardPeriod(q,revDay(reportToday(),-1))){
     });
     if(period.days>366){state.error='Hive 查询最多支持 366 天，请缩短日期范围。';state.loading=false;}
     else if(demoMode){state.records=normalize(hiveDemoRows(spec.hive,period));state.loading=false;}
-    else hiveRequest({action:'read',id:q.dataset,ops,start:period.start,end:period.end}).then(data=>state.records=normalize(data.rows))
-      .catch(e=>state.error=e.message).finally(()=>{
+    else hiveRequest({action:'read',id:q.dataset,revision:spec.hive.revision||0,ops,start:period.start,end:period.end})
+      .then(data=>state.records=normalize(orderedHiveRows(spec,data)))
+      .catch(e=>{state.error=e.message;state.stale=e.code==='DATASET_CHANGED';}).finally(()=>{
         state.loading=false;
         if((historical?historyReads.get(key)===state:hiveResult===state)&&view.nav==='数据看板'&&dataBoard.dataset===q.dataset)renderDataBoard();
       });
@@ -142,7 +181,9 @@ document.addEventListener('click',async e=>{
   const edit=e.target.closest('[data-edit-hive]');
   if(edit){const spec=boardDatasets[edit.dataset.editHive||dataBoard.dataset];if(spec?.hive)openHiveDataset(spec.hive);return;}
   if(e.target.closest('[data-add-hive]')){openHiveDataset();return;}
-  if(e.target.closest('[data-hive-retry]')){historyReads.clear();hiveResult=null;renderDataBoard();return;}
+  const reload=e.target.closest('[data-hive-reload]');
+  if(reload){reloadHiveDataset(reload);return;}
+  if(e.target.closest('[data-hive-retry]')){resetHiveReads();renderDataBoard();return;}
   const button=e.target.closest('[data-hive-schema]');if(!button)return;
   const form=button.form,table=form.elements.table.value.trim(),error=form.querySelector('[role=alert]');
   error.textContent='';button.disabled=true;form.querySelector('[type=submit]').disabled=true;
@@ -268,7 +309,7 @@ async function restoreHiveDefinitions(defs){
     }
     localStorage.setItem(hiveDemoKey(),JSON.stringify(all));restored=defs;
   }else restored=(await hiveRequest({action:'restore',datasets:defs})).datasets;
-  restored.forEach(hiveRegister);hiveResult=null;
+  restored.forEach(hiveRegister);resetHiveReads();
 }
 function openHiveImport(definitions,records){
   if(!Array.isArray(definitions)||definitions.length>100)throw Error('Hive 备份格式无效，每批最多支持 100 个数据集');

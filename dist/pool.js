@@ -114,7 +114,7 @@ function experimentGlanceCard(row,readings){
     (!readings.length?'<button class="glance-open" data-daily-add="'+row.id+'">录入实验数据</button>':'')+'</footer></article>';
 }
 
-let glanceScope=defaultExperimentScope,glanceView='table';
+let glanceScope=defaultExperimentScope,glanceView=globalThis.matchMedia?.('(max-width: 700px)').matches?'cards':'table';
 let deskSelection='',deskTab='evidence',deskQuery='',deskSort='',deskPlacement='';
 function deskChange(r){
   if(r?.method==='did'&&r.change==null&&Number.isFinite(r.effect))return groupNumber(r.effect,r.unit==='%'?' 个百分点':r.unit,true,r.metric);
@@ -166,9 +166,9 @@ function renderDeskInspector(item){
     (deskTab==='evidence'?deskEvidence(row,reading,item.pendingSid):decision)+
     '<footer>'+adjustGroupButton(row)+assistantReminderButton(row,reading)+'<button type="button" class="glance-open" data-experiment-link="'+row.id+'"'+homeReportAttrs(reading)+'>查看实验明细</button></footer>';
 }
-function glanceComparison(demands){
+function glanceComparison(demands,counts){
   const entries=[];
-  const placements=[...new Set(demands.flatMap(d=>d.readings.map(r=>r.placement).filter(Boolean)))].sort();
+  const placements=[...new Set(demands.flatMap(d=>d.readings.map(r=>r.placement).filter(v=>v&&v!=='全部版位')))].sort();
   if(!placements.includes(deskPlacement))deskPlacement='';
   const q=deskQuery.trim().toLowerCase();
   for(const {row,readings} of demands){
@@ -185,6 +185,10 @@ function glanceComparison(demands){
         entries.push({key:encodeURIComponent(JSON.stringify([row.id,runNumber(row),reading?.controlSid,reading?.sid,reading?.placement||'',group])),row,reading,group,pendingSid});
       }
     });
+  }
+  if(counts){
+    counts.total=new Set(entries.map(e=>e.row.id)).size;
+    counts.ready=new Set(entries.filter(e=>e.reading).map(e=>e.row.id)).size;
   }
   if(deskSort==='name')entries.sort((a,b)=>a.row.title.localeCompare(b.row.title,'zh-CN'));
   if(deskSort==='loss'||deskSort==='gain'){
@@ -272,15 +276,15 @@ function syncHomeFeeds(panel,eligible){
       node.run=run;
       if(homePaintPending||view.nav!=='首页')return;
       homePaintPending=true;
-      queueMicrotask(()=>{
+      (globalThis.requestAnimationFrame||queueMicrotask)(()=>{
         homePaintPending=false;
         if(view.nav!=='首页')return;
         const focused=document.activeElement,field=panel.contains(focused)&&focused.id;
         const cursor=field==='desk-search'?[focused.selectionStart,focused.selectionEnd]:null;
-        const scroll=panel.querySelector('.desk-table')?.scrollLeft||0;
+        const table=panel.querySelector('.desk-table'),scroll=[table?.scrollLeft||0,table?.scrollTop||0];
         renderDemandGlance();
         if(field){const next=document.getElementById(field);next?.focus({preventScroll:true});if(cursor)next?.setSelectionRange(...cursor);}
-        if(scroll)panel.querySelector('.desk-table')?.scrollTo(scroll,0);
+        if(table)panel.querySelector('.desk-table')?.scrollTo(...scroll);
       });
     };
     homeFeeds.set(row,node);panel.before(node);
@@ -336,12 +340,13 @@ function renderDemandGlance(){
   syncHomeFeeds(panel,eligible);
   const demands=eligible.map(row=>({row,readings:homeReadouts(row,today)}));
   demands.sort((a,b)=>(b.readings[0]?.date||'').localeCompare(a.readings[0]?.date||'')||byPoolRank(a.row,b.row));
-  const reporting=demands.filter(item=>item.readings.length).length;
+  const counts={total:demands.length,ready:demands.filter(item=>item.readings.length).length};
+  const comparison=glanceView==='table'&&demands.length?glanceComparison(demands,counts):'';
   const modes='<div class="compare-modes" aria-label="展示方式" role="group">'+[['cards','卡片'],['table','对照表']].map(([key,label])=>'<button type="button" data-glance-view="'+key+'" aria-pressed="'+(glanceView===key)+'">'+label+'</button>').join('')+'</div>';
-  const heading='<header class="glance-head"><h2>实验中需求表现</h2>'+modes+experimentScopeButtons('data-glance-scope',glanceScope)+'<span data-glance-coverage>'+reporting+' 项需求有数据 · '+(demands.length-reporting)+' 项待出数</span></header>';
+  const heading='<header class="glance-head"><h2>实验中需求表现</h2>'+modes+experimentScopeButtons('data-glance-scope',glanceScope)+'<span data-glance-coverage>'+counts.ready+' 项需求有数据 · '+(counts.total-counts.ready)+' 项待出数</span></header>';
   if(glanceView!=='table'||!demands.length)renderDeskInspector(null);
   if(demands.length){
-    panel.innerHTML=heading+(glanceView==='table'?glanceComparison(demands):'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>');
+    panel.innerHTML=heading+(glanceView==='table'?comparison:'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>');
     if(typeof updateExperimentCoverage==='function')updateExperimentCoverage();
     return;
   }
@@ -368,10 +373,15 @@ function poolBoardExperiment(row){
   if(!hasLinkedExperiment(row))return '';
   return '<span class="board-exp-data" aria-label="实验数据">'+poolExperimentResult(row)+'</span>';
 }
+globalThis.matchMedia?.('(min-width:701px)').addEventListener('change',()=>{
+  if(view.nav==='需求空间'&&view.layout==='list')draw();
+});
 let mobileFullTable=false;
+try{mobileFullTable=localStorage.getItem('flowdesk-pool-all-columns')==='1';}catch{}
 document.addEventListener('click',event=>{
   if(!event.target.closest('[data-pool-density]'))return;
   mobileFullTable=!mobileFullTable;
+  try{localStorage.setItem('flowdesk-pool-all-columns',mobileFullTable?'1':'0');}catch{}
   draw();
   document.querySelector('[data-pool-density]')?.focus({preventScroll:true});
 });
@@ -411,8 +421,10 @@ document.addEventListener('click',async event=>{
   render();document.getElementById(menu.dataset.pick)?.focus({preventScroll:true});toast('流量版位已保存');
 });
 function poolTable(data) {
+  const compact=!mobileFullTable&&globalThis.matchMedia?.('(min-width:701px)').matches;
+  const fields=compact?poolColumns.filter(c=>!['priority','placements','updated'].includes(c.field)):poolColumns;
   const updated = view.nav==='已归档'||view.order==='updated';
-  const head=poolColumns.map(column=>{
+  const head=fields.map(column=>{
     const {field,label}=column;
     const sorted=field==='rank'||field==='updated', active=field===(updated?'updated':'rank');
     const order=active?(updated?'descending':'ascending'):'none';
@@ -421,7 +433,7 @@ function poolTable(data) {
   }).join('');
   const body = data.map(r=>{
     const colors = catColors[cats.indexOf(r.cat)];
-    const title='<button type="button" class="cell-value title-value" data-id="'+r.id+'">'+esc(r.title)+'</button>';
+    const title='<button type="button" class="cell-value title-value" title="'+esc(r.title)+'" data-id="'+r.id+'">'+esc(r.title)+'</button>';
     const rename=workspaceState?.access?.publicReadOnly?'':'<button type="button" data-field="title" class="rename-demand" title="编辑需求名称" aria-label="编辑需求名称：'+esc(r.title)+'">'+icon('pencil')+'</button>';
     const category = selectCell(r,'cat',cats,esc(r.cat));
     const name = '<div class="requestname"><button class="tile" data-id="'+r.id+'" aria-label="打开需求详情" style="'+tint(colors)+'">'+icon(colors[2])+'</button><div><span class="editable pool-title-line">'+title+rename+'</span>'+
@@ -435,10 +447,10 @@ function poolTable(data) {
     const documentLink=prd?'<a class="pool-prd-link" href="'+esc(prd)+'" target="_blank" rel="noopener noreferrer" aria-label="打开需求文档：'+esc(r.title)+'">打开文档 ↗</a>':'—';
     const cells={title:name,actions,priority,rank,state:status,owner,engineers:demandPersonCell(r,'engineers'),prdUrl:documentLink,placements:poolPlacementCell(r),updated:displayDate(r.updated),experiment:poolExperimentCell(r)};
     const classes={updated:'date',experiment:'pool-exp-cell'};
-    return '<tr data-id="'+r.id+'">'+poolColumns.map(({field})=>
+    return '<tr data-id="'+r.id+'">'+fields.map(({field})=>
       '<td data-pool-field="'+field+'"'+(classes[field]?' class="'+classes[field]+'"':'')+'>'+cells[field]+'</td>').join('')+'</tr>';
-  }).join('') || '<tr><td colspan="'+poolColumns.length+'" class="empty">没有符合条件的需求</td></tr>';
-  const columns='<colgroup>'+poolColumns.map(c=>'<col class="'+c.field+'-col">').join('')+'</colgroup>';
+  }).join('') || '<tr><td colspan="'+fields.length+'" class="empty">没有符合条件的需求</td></tr>';
+  const columns='<colgroup>'+fields.map(c=>'<col class="'+c.field+'-col">').join('')+'</colgroup>';
   const widths=Array.from(poolWidths,([field,width])=>'--width-'+field+':'+width+'px').join(';');
   const density='<button type="button" class="outline mobile-density" data-pool-density aria-pressed="'+mobileFullTable+'">'+(mobileFullTable?'返回摘要':'查看全部字段')+'</button>';
   return density+'<div class="tablewrap '+(mobileFullTable?'pool-full':'pool-compact')+'"><table class="demand-table" style="'+widths+'">'+columns+'<thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';

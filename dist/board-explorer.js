@@ -235,7 +235,7 @@ function renderDataBoard(){
     coverage=boardDatasets[q.dataset].name+' · '+boardDateLabel(period.start,period.end);
     if(q.dataset==='experiments')coverage+=' · 实验状态：'+(q.filters.includes('experimentState')&&q.criteria.experimentState||'全部');
   }
-  let waiting=sourceData.loading,error=sourceData.error;
+  let waiting=sourceData.loading,error=sourceData.error,stale=sourceData.stale;
   const totalsNeeded=q.previous||q.yoy||q.share;
   const allQuery={...q,dimensions:[]};
   boardTotal=totalsNeeded&&rows.length?periodGroups(records,allQuery,period)[0]||null:null;
@@ -244,7 +244,7 @@ function renderDataBoard(){
     if(!q[kind]&&!Object.values(q.metricCalc||{}).includes(kind))continue;
     const prior=comparisonRange(period,kind);
     const history=boardDatasets[q.dataset].hive?hiveSource(q,prior):sourceData;
-    waiting=waiting||history.loading;error=error||history.error;
+    waiting=waiting||history.loading;error=error||history.error;stale=stale||history.stale;
     if(!history.loading&&!history.error){
       comparisonValues(rows,analysisGroups(history.records,q,prior),q,period,prior,kind);
       if(boardTotal)boardTotal[kind]=periodGroups(history.records,allQuery,prior)[0]?.values||{};
@@ -255,7 +255,7 @@ function renderDataBoard(){
   renderedBoardRows=prepareAnalysis(rows,q);
   const {library,config,query,scope}=explorerMarkup(records,endOfData);
   const toggle='<button type="button" class="studio-launch" data-board-config aria-controls="board-editor" aria-expanded="'+boardEditing+'">'+icon('sliders')+esc(explorerTypes[explorerDraft.display])+'　›</button>';
-  const result=error?'<p class="pool as-empty" role="alert">'+esc(error)+' <button type="button" class="outline" data-hive-retry>重试</button></p>':waiting?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':boardMarkup(renderedBoardRows,coverage);
+  const result=error?'<p class="pool as-empty" role="alert">'+esc(error)+(stale?' <button type="button" class="outline" data-hive-reload>重新加载字段</button>':' <button type="button" class="outline" data-hive-retry>重试</button>')+'</p>':waiting?'<p class="pool as-empty" role="status">正在读取 Hive 数据…</p>':boardMarkup(renderedBoardRows,coverage);
   const selector=boardSelect('board-dataset','数据集',Object.fromEntries(Object.entries(boardDatasets).map(([k,v])=>[k,v.name])),q.dataset);
   const save=(mode)=>'<button type="button" class="outline" data-save-board="'+mode+'">'+boardSaveLabel(mode)+'</button>';
   const shortcuts='<div class="board-collection">'+savedBoardChoices()+'<div class="board-bar-actions">'+(openedBoardView?save('update'):'')+save('new')+'</div></div>';
@@ -441,7 +441,7 @@ document.addEventListener('click',e=>{
   }
   else if(d.boardType){editBoard({display:d.boardType});document.querySelector('[data-board-type="'+d.boardType+'"]')?.focus({preventScroll:true});}
   else if('boardRun' in d){if(runBoardQuery()){
-    if(boardDatasets[dataBoard.dataset].hive)hiveResult=null;
+    if(boardDatasets[dataBoard.dataset].hive)resetHiveReads();
     renderDataBoard();
     document.querySelector('[data-board-run]')?.focus({preventScroll:true});
     if(window.matchMedia('(max-width:760px)').matches)document.querySelector('.studio-canvas .dataset-panel')?.scrollIntoView({block:'start'});
@@ -603,7 +603,7 @@ function reviewHiveFields(saved,spec,missing){
   form.onsubmit=e=>{
     e.preventDefault();
     try{
-      if(boardDatasets[original.dataset]!==spec||databaseRecords('boardViews').find(v=>v.id===saved.id)!==saved)throw Error('配置已更新，请重新打开看板。');
+      if(boardDatasets[original.dataset]!==spec||!saved.live&&databaseRecords('boardViews').find(v=>v.id===saved.id)!==saved)throw Error('配置已更新，请重新打开看板。');
       const choices=missing.map(({shelf,key},i)=>{
         const value=form.elements['field'+i].value,field=value==='remove'?null:value;
         const raw=original.criteria?.[key],old=(Array.isArray(raw)?raw:[raw]).filter(v=>v!=null&&v!=='');

@@ -3,8 +3,31 @@
 // Compact homogeneous SID facts by column. Keep the original order and precision,
 // including actual zero values. Irregular historical records use the original representation.
 globalThis.FlowHomeSeries={
+  // Work/reporting transport only. Never compact an editable record in storage.
+  compactWorkspace(demands){
+    let changed=false;
+    const compact=stage=>{
+      if(!Array.isArray(stage?.sidDaily)||stage.sidDaily.length<8)return;
+      const series=this.pack(stage.sidDaily);
+      if(series){stage.sidDaily=series;changed=true;}
+    };
+    for(const row of demands){
+      compact(row);
+      if(Array.isArray(row.segmentHistory))row.segmentHistory.forEach(compact);
+    }
+    return changed;
+  },
+  expandWorkspace(demands){
+    const expand=stage=>{
+      if(stage?.sidDaily&&!Array.isArray(stage.sidDaily))stage.sidDaily=this.unpack(stage.sidDaily);
+    };
+    for(const row of demands){
+      expand(row);
+      if(Array.isArray(row.segmentHistory))row.segmentHistory.forEach(expand);
+    }
+  },
   pack(rows){
-    if(rows.length<8)return null;
+    if(rows.length<8||rows.some(row=>!row||typeof row!=='object'||Array.isArray(row)))return null;
     const keys=Object.keys(rows[0]);
     if(rows.some(row=>Object.keys(row).length!==keys.length||keys.some(k=>!Object.hasOwn(row,k)||typeof row[k]==='object')))return null;
     const columns=keys.map(key=>{

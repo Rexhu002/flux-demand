@@ -21,7 +21,7 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
   const overview={places:places.length,first,last,pairs:[],didPairs:[]},strategies=new Map();
   const didFirst=w?didCalendar(stage,w).first:cal.first;
   const allowed=w&&(!w.placements?.length||places.every(p=>w.placements.includes(p)));
-  const coverage=new Set();
+  const coverage=new Set(),omitted=new Set();
   for(const r of records){
     if(r.date<didFirst||r.date>last||cal.excluded.has(r.date)||!places.includes(r.place))continue;
     const key=JSON.stringify([r.control,r.treatment,r.split,!!r.custom]);
@@ -39,13 +39,15 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
         if(phase)coverage.add('partial-'+phase);
         continue;
       }
-      if(phase)coverage.add(phase);
+      const included=phase&&places.every(p=>blocks.get(p).didShared!==false);
+      if(phase&&!included)omitted.add(date);
+      if(included)coverage.add(phase);
       const a={},b={};
       for(const pair of blocks.values()){addOverviewValues(a,pair.a);addOverviewValues(b,pair.b);}
       const day={date,a,b};
-      if(date>=first)ab.push(day);
-      if(phase==='pre')pre.push(day);
-      if(phase==='post')post.push(day);
+      if(date>=first&&places.every(p=>blocks.get(p).shared!==false))ab.push(day);
+      if(included&&phase==='pre')pre.push(day);
+      if(included&&phase==='post')post.push(day);
     }
     if(ab.length){
       const a={},b={};
@@ -65,6 +67,7 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
       overview.didPairs.push({control,treatment,split,placement:'全部版位',first:pre[0].date,last:post.at(-1).date,pre:pre.length,post:post.length,values});
     }
   }
+  if(omitted.size)overview.omittedDays=[...omitted].sort();
   if(!overview.didPairs.length){
     const pre=coverage.has('pre'),post=coverage.has('post');
     const reason=!w?'NO_WINDOW':!allowed?'PLACEMENT_SCOPE':didFirst>didBaselineEnd(w)?'BASELINE_OUTSIDE_WINDOW':
@@ -97,6 +100,11 @@ function workspaceSegmentOverview(row){
   const scope=places.length?places:[...new Set(groups.map(g=>g.placement||''))];
   const cal=experimentCalendar(stage),w=summaryDidWindow(stage);
   const first=w?didCalendar(stage,w).first:cal.first;
+  const shared=new Map(),didShared=new Map();
+  if(stage.experimentArms?.length>2){
+    for(const scope of workspaceComparisonScopes(stage,groups))for(const {group} of scope.entries)shared.set(group,scope.shared);
+    if(w)for(const scope of didSharedDays(stage,w,groups))for(const {group} of scope.entries)didShared.set(group,scope.shared);
+  }
   for(const g of groups){
     const control=g.controlSid||'control',treatment=g.sid||g.name||'treatment';
     if(!arms.some(a=>a.id===control))arms.push({id:control,role:'control',name:'对照组'});
@@ -106,7 +114,7 @@ function workspaceSegmentOverview(row){
       if(exclusionReason(calendar,d))continue;
       const side=i=>({impressions:d.values[i],clicks:d.values[2+i],spend:d.values[4+i],deep:d.values[6+i],
         ...(g.custom?{cvrNum:d.values[8+i],cvrDen:d.values[10+i]}:{})});
-      records.push({date:d.date,place:g.placement||'',control,treatment,custom:g.custom,split:true,a:side(0),b:side(1)});
+      records.push({date:d.date,shared:shared.get(g)?.has(d.date),didShared:didShared.get(g)?.has(d.date),place:g.placement||'',control,treatment,custom:g.custom,split:true,a:side(0),b:side(1)});
     }
   }
   const run=browserSegmentOverview(stage,arms,scope,records,w,'workspace');
@@ -131,7 +139,8 @@ function didOverviewEmptyText(empty){
 function overviewPanel(run,segment,method,subset=null){
   const o=run?.overview,did=method==='did',pairs=(did?o?.didPairs:o?.pairs)||[];
   const head='<header><h4>实验数据概览</h4><span>第 '+esc(segment)+' 段 · '+esc(subset?subset.join('、'):'全部版位')+(o?.places&&!subset?'（'+o.places+'）':'')+'</span></header>';
-  if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+(did?didOverviewEmptyText(o?.didEmpty):'等待本段所选版位共同出数的完整日。')+'</p></section>';
+  const omitted=did&&o?.omittedDays?.length?' 各组仅比较共同完整日。部分组未出数，排除 '+o.omittedDays.slice(0,4).join('、')+(o.omittedDays.length>4?' 等 '+o.omittedDays.length+' 天':'')+'。':'';
+  if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(omitted)+(did?didOverviewEmptyText(o?.didEmpty):'等待本段所选版位共同出数的完整日。')+'</p></section>';
   const metrics=groupMetrics.map(([label,key,unit])=>[label,key,unit||({cost:' 元',cpa:' 元'})[key]||'']);
   const comparisons=pairs.map(p=>{
     const a={},b={};
@@ -151,7 +160,7 @@ function overviewPanel(run,segment,method,subset=null){
     metrics.every(([,k])=>p.a[k]===comparisons[0].a[k]));
   const content=did?didStrategyTable(comparisons,metrics.map(([label,key,unit])=>[label,key,unit||' 次'])):
     strategyMetricTable(comparisons,shared,false,metrics);
-  return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(period)+'。'+note+'</p>'+content+'</section>';
+  return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(period)+'。'+esc(omitted)+note+'</p>'+content+'</section>';
 }
 if(typeof customElements!=='undefined')customElements.define('segment-overview',class extends HTMLElement{
   connectedCallback(){

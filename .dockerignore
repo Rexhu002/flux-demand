@@ -134,6 +134,7 @@
 !tests/board-analysis.test.mjs
 !tests/company-identity.test.mjs
 !tests/company.test.mjs
+!tests/consistency.test.mjs
 !tests/database.test.mjs
 !tests/demand-privacy.test.mjs
 !tests/demand-timeline.test.mjs
