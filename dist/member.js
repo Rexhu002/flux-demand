@@ -199,7 +199,7 @@ function memberSections(demands,access,company,switcher,notice){
     '<strong>流策</strong><span class="brandeng">Flowdesk</span><button class="rail-control member-collapse" type="button" data-member-collapse aria-controls="member-directory" title="'+(compact?'展开目录':'收起目录')+'" aria-expanded="'+!compact+'" aria-label="'+(compact?'展开目录':'收起目录')+'">'+icon('left')+'</button></div>'+
     '<nav class="nav-group" id="member-directory" aria-label="工作台目录"><h2>工作空间</h2>'+item('#demands','需求空间','grid',!experiment)+item('#experiments','实验数据','chart',experiment)+'</nav>'+
     (access.viewer?'<div class="sidefoot" aria-label="当前账号">'+identityBadge(access.viewer)+'</div>':'')+'</aside><div class="member-canvas">'+
-    '<div class="top"><span class="crumb">'+icon('panel')+' 工作空间 <span class="slash">/</span> <strong>'+page+'</strong></span>'+
+    '<div class="top"><span class="crumb">'+icon('panel')+' 工作空间 <span class="slash">/</span> <strong>'+page+'</strong></span><flow-skin-trigger></flow-skin-trigger>'+
     (access.demoPreview?'<span class="member-preview-label">预览 · '+esc(access.previewName||'未分配成员')+'（普通成员）</span>':'')+
     (switcher||'<span>'+esc(company?.name||'公司空间')+'</span>')+'</div><div class="member-page"><header class="intro"><h1>'+page+'</h1>'+
     '<button class="outline" type="button" data-member-refresh>刷新数据</button></header><p id="member-status" role="status">'+esc(notice)+'</p>'+
@@ -226,7 +226,7 @@ function renderMemberWorkspace(state,notice=''){
   const demandSection=!access.assignedProgress&&(demands.length||access.canEditDelivery)?'<section class="pool member-panel"><h2>我的需求</h2>'+
     memberDemandTable(demands,access.canEditDelivery,access.activity?.audit)+'</section>':'';
   host.innerHTML=access.assignedProgress?memberSections(demands,access,company,switcher,notice):'<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
-    '<div class="member-actions">'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
+    '<div class="member-actions"><flow-skin-trigger></flow-skin-trigger>'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
     '<p id="member-status" role="status" aria-live="polite">'+esc(notice)+'</p>'+demandSection+revenue+
     (access.activity?.usage?'<p class="member-empty">工作台记录需求变更和功能使用次数。</p>':'')+
     (!demandSection&&!revenue?'<section class="pool member-panel"><p class="member-empty">当前空间暂无可查看的记录。</p></section>':'')+

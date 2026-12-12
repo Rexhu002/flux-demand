@@ -68,6 +68,9 @@
 !dist/team-policy.js
 !dist/toolbox.js
 !dist/typography.css
+!dist/appearance.js
+!dist/appearance.css
+!tests/appearance.test.mjs
 !dist/update-compare.js
 !dist/workbench-ui.js
 !dist/workbench.css

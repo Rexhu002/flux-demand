@@ -44,7 +44,7 @@ function showCompanyProfile(){
   history.replaceState(null,'',window.location.pathname+window.location.search+'#company');
   render();
 }
-const settingsSections=[['rules','分析规则'],['agent','Agent 接入'],['access','成员与权限'],['usage','使用情况'],['updates','版本更新']];
+const settingsSections=[['rules','分析规则'],['appearance','界面皮肤'],['agent','Agent 接入'],['access','成员与权限'],['usage','使用情况'],['updates','版本更新']];
 function companySectionForHash(hash){
   if(hash==='#company')return 'rules';
   return settingsSections.find(([key])=>hash==='#company/'+key)?.[0]||null;
@@ -86,8 +86,8 @@ function renderCompanyPage(force=false){
     '<div class="settings-links"><button type="button" class="outline" data-company-prompt>复制给个人 AI</button><button type="button" class="outline" data-company-export>导出公司说明</button>'+
     (browserCompanyProfiles?'':'<a target="_blank" rel="noopener" href="/api/companies?md='+encodeURIComponent(companyId)+'">读取已保存的 Markdown</a>')+'</div><p class="settings-help">复制前可预览公司说明、实验数据和 SID，并选择统计日期范围。</p>'+(canUseWorkAssistant()?'<div class="settings-assistant"><div><strong>工作助理模型</strong><p class="settings-help">管理员连接公司 One API 后，可在工作助理选择模型，生成待办摘要。</p></div><button type="button" class="outline" data-nav="工作助理">打开工作助理</button></div>':'');
   host.innerHTML='<form class="pool settings-sheet" id="company-settings" data-updates="'+canCheckUpdates+'" data-company="'+esc(companyId)+'" data-version="'+record.version+'"><header class="settings-heading"><span class="settings-mark">'+icon('sliders')+'</span><div><h2>'+esc(p.company)+'</h2><p>'+ (browserCompanyProfiles?'保存在当前浏览器':'团队共享配置')+' · 北京时间</p></div></header>'+
-    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('agent',agentFields+(canUseWorkAssistant()?'<section data-im-settings></section>':''))+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
-    '<footer class="settings-actions" '+(['access','usage','updates'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
+    '<div class="settings-nav" role="group" aria-label="设置分区">'+tabs+'</div>'+panel('rules',ruleFields)+panel('appearance','<h3>界面皮肤</h3><p>点击即切换。只改变当前浏览器的外观，不影响团队设置和实验涨跌色。</p><flow-skin-picker></flow-skin-picker>')+panel('agent',agentFields+(canUseWorkAssistant()?'<section data-im-settings></section>':''))+panel('access',teamPanel()+'<details><summary>查看权限设计示例</summary>'+renderAccessPreview()+'</details>')+(canSeeUsage?panel('usage',activityUsagePane()):'')+(canCheckUpdates?panel('updates',''):'')+
+    '<footer class="settings-actions" '+(['appearance','access','usage','updates'].includes(settingsSection)?'hidden':'')+'><div><span data-settings-state role="status">'+(record.version?'已保存 · 版本 '+record.version:'使用初始配置')+'</span><p class="exp-error" role="alert"></p></div><div><button type="button" class="outline" data-settings-discard hidden>撤销修改</button><button type="submit" class="primary" data-settings-save disabled>保存设置</button><button type="submit" class="outline" data-settings-run>测试实验分析</button></div></footer></form>';
   if(canCheckUpdates)loadDeployment(host.querySelector('#settings-updates'));
   if(settingsSection==='agent')loadAssistantIm(host.querySelector('[data-im-settings]'));
   if(settingsSection==='access')loadTeamPage();
@@ -95,7 +95,7 @@ function renderCompanyPage(force=false){
 }
 function selectSettingsSection(form,key){
   settingsSection=key;
-  form.querySelector('.settings-actions').hidden=['access','usage','updates'].includes(key);
+  form.querySelector('.settings-actions').hidden=['appearance','access','usage','updates'].includes(key);
   for(const panel of form.querySelectorAll('.settings-pane'))panel.hidden=panel.id!=='settings-'+key;
   for(const btn of form.querySelectorAll('[data-settings-section]'))btn.setAttribute('aria-pressed',String(btn.dataset.settingsSection===key));
   if(key==='updates')loadDeployment(form.querySelector('#settings-updates'));
