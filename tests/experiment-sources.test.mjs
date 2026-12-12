@@ -922,3 +922,24 @@ test('DID overview explains missing phases and incomplete placement coverage wit
     if(partial)assert.deepEqual((await get(['feed'])).didPairs[0].values.cost,{reference:20,effect:10});
   }
 });
+
+test('assistant evidence is read-only, bounded to current ordinary days, super-admin only and does not alter the source version',async t=>{
+  const h=fixture(t),path='/api/experiment-data?view=summaries&evidence=1&ids=1';
+  await h.save({...demand,analysisMetric:'cpa'});
+  assert.deepEqual(await h.json(path),{enabled:false,runs:[]});
+  await h.enable();await h.tick(simulated('2020-11-22'));
+  const data=(await h.json(path)).runs[0];
+  assert.deepEqual(data.placements,['feed']);
+  assert.deepEqual(data.arms.map(a=>a.sids),[['c1','c2'],['t1','t2']]);
+  assert.deepEqual(data.days.map(d=>d.date),['2020-11-20','2020-11-21','2020-11-22']);
+  assert.equal(data.days[0].control.deep,0);
+  assert.doesNotMatch(JSON.stringify(data),/fixture-secret|http:|测试策略|实验需求/);
+  assert.equal((await h.api(path+',2,3,4,5,6,7,8,9,10,11')).status,400);
+  await h.save({...demand,analysisMetric:'ctr'});
+  await h.tick(()=>assert.fail('metric edit requested another adapter query'));
+  assert.deepEqual((await h.json(path)).runs[0],data);
+  await h.json('/api/team-access',{revision:0,operation:{type:'saveMember',id:'grant',roleId:'system:admin',subject:'admin',displayName:'管理员',expiresAt:null,demandIds:[],revenueScopes:[]}});
+  assert.equal((await h.api(path,null,{issuer:'sites',subject:'admin'})).status,403);
+  await h.save({...demand,visibility:'private'});
+  assert.deepEqual((await h.json(path)).runs,[]);
+});

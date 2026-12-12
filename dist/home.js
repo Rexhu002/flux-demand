@@ -216,3 +216,85 @@ document.addEventListener('click',event=>{
       (events.length?calendarList(events,today,true):'<p>未来七天暂无模拟日程。</p>')+'</div>');
   }
 });
+
+
+// Home comparisons are local to this browser + company + account. Do not store titles,
+// raw SIDs, notes or observations, and never treat an in-flight read as a new baseline.
+function glanceFingerprint(value){
+  let h=2166136261;
+  for(const c of JSON.stringify(value))h=Math.imul(h^c.charCodeAt(0),16777619);
+  return (h>>>0).toString(36);
+}
+function glanceStamp(row){
+  const ids=knownArms(row).map(a=>[a.role,partitionSidMembers(a.sid).sort()]).sort();
+  return {state:row.state,segment:runNumber(row),arms:glanceFingerprint([row.sidStart,ids.length?ids:row.sid]),
+    plan:glanceFingerprint([row.productDesignStart,row.productDesignEnd,row.technicalDesignStart,row.technicalDesignEnd,
+      row.scheduleQueueDate,row.planStart,row.planEnd,row.ganttExperimentPlan,row.expStart,row.expEnd,row.pauseDate,row.demandEnd])};
+}
+function glanceMeasures(row,readings,version){
+  const metric=experimentMetricSpec(row);
+  const scope=[metric.key,version,trackPlacements(row).slice().sort(),row.expStart,row.launchDate,row.expEnd,
+    row.didWindows?.map(w=>[w.start,w.baselineEnd,w.intervention,w.endMode==='segment'?'':w.end])];
+  return readings.filter(r=>r.metric===metric.label&&Number.isFinite(r.change)).map(r=>({
+    group:r.group||r.metric,label:r.metric,value:summaryPercent(r.change),
+    key:glanceFingerprint([scope,r.source,r.method,r.pairKey||[r.controlSid,r.sid,r.placement],r.comparison])
+  }));
+}
+function glanceDiff(previous,stamp,measures){
+  if(!previous)return ['新增需求'];
+  const notes=[];
+  if(previous.state!==stamp.state)notes.push(previous.state+' → '+stamp.state);
+  if(previous.plan!==stamp.plan)notes.push('排期调整');
+  if(previous.segment!==stamp.segment)notes.push('切换至第 '+stamp.segment+' 段');
+  else if(previous.arms!==stamp.arms)notes.push('SID 分组调整');
+  else if(measures&&previous.values){
+    for(const item of measures){
+      const old=previous.values[item.key];
+      if(old!==undefined&&old!==item.value)notes.push(item.group+' · '+item.label+' '+old+' → '+item.value);
+    }
+    if(measures.length&&!Object.keys(previous.values).length)notes.push('主指标已出数');
+  }
+  return notes;
+}
+let pendingGlance=null;
+function glanceChanges(active,demands,opened){
+  pendingGlance=null;
+  if(typeof demandPreferenceKey==='undefined'||!demandPreferenceKey||view.nav!=='首页')return '';
+  const key=demandPreferenceKey+'/glance-v1',shown=new Map(demands.map(d=>[d.row,d.readings]));
+  const next={},changes=[];
+  try{
+    const saved=localStorage.getItem(key);
+    const before=JSON.parse(saved||'{}')||{},seed={};
+    for(const row of active){
+      if(row.visibility==='private')continue;
+      const prev=before[row.id],stamp=glanceStamp(row),feed=homeFeeds.get(row);
+      const ready=shown.has(row)&&(!feed||feed.run!==undefined&&!feed.failed);
+      const measures=ready?glanceMeasures(row,shown.get(row),feed?.run?.configVersion):null;
+      const same=prev&&prev.segment===stamp.segment&&prev.arms===stamp.arms;
+      const values=measures?Object.fromEntries(measures.map(m=>[m.key,m.value])):same?prev.values:undefined;
+      next[row.id]={...stamp,values};
+      // Initialize on first visit. Ignore hidden/private rows and leave new rows unread.
+      if(!saved){seed[row.id]=next[row.id];continue;}
+      if(prev){
+        seed[row.id]={...prev};
+        if(same&&measures&&(!prev.values||measures.length&&Object.keys(prev.values).length&&
+          measures.every(m=>!Object.hasOwn(prev.values,m.key))))seed[row.id].values=values;
+      }
+      const notes=glanceDiff(prev,stamp,measures);
+      if(notes.length)changes.push({row,notes});
+    }
+    const encoded=JSON.stringify(seed);
+    if(encoded!==saved)localStorage.setItem(key,encoded);
+    if(!changes.length)return '';
+    pendingGlance={key,next};
+  }catch{return '';}
+  return '<details class="home-changes" '+(opened?'open':'')+'><summary>自上次查看以来 · '+changes.length+' 项需求有变化</summary>'+
+    '<div><p>按同一分段、分组、来源和指标比较涨跌幅。标记已读后开始下一次对比。</p><button type="button" data-read-changes>全部标为已读</button></div>'+
+    changes.map(({row,notes})=>'<button type="button" data-id="'+row.id+'"><b>'+esc(row.title)+'</b><span>'+esc(notes.join('；'))+'</span></button>').join('')+'</details>';
+}
+document.addEventListener('click',event=>{
+  if(!event.target.closest('[data-read-changes]')||!pendingGlance||view.nav!=='首页'||pendingGlance.key!==demandPreferenceKey+'/glance-v1')return;
+  try{localStorage.setItem(pendingGlance.key,JSON.stringify(pendingGlance.next));}
+  catch{toast('浏览器无法保存已读状态');return;}
+  renderDemandGlance();toast('已更新对比起点');
+});

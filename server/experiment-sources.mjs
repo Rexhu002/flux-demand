@@ -507,7 +507,7 @@ function overviewSpec(company,version,config,arms,did,last,places=config.placeme
 }
 
 // Read only the latest paired, ordinary-analysis day for each placement of the current segment.
-async function experimentSummaries(db,company,ids,source,scope,compact,overview){
+async function experimentSummaries(db,company,ids,source,scope,compact,overview,evidence){
   const table=company==='default'?'workspace_records':'company_records';
   const statusOf=alias=>`CASE WHEN p.multi THEN (SELECT json_extract(v.value,'$.status') FROM json_each(${alias}.payload,'$.placements') v WHERE v.key=p.place) ELSE json_extract(${alias}.payload,'$.status') END`;
   const didStage=compact||overview?`json_object('experimentId',r.payload->>'$.experimentId','primaryMetric',r.payload->>'$.primaryMetric',
@@ -523,6 +523,32 @@ async function experimentSummaries(db,company,ids,source,scope,compact,overview)
       ${scope?'AND ('+scope.sql+')':''}
   )`;
   const args=[company,source,JSON.stringify(ids),...(scope?.args||[])];
+  // A rule may need 30 consecutive full days. Read only ordinary observations for
+  // current live versions, with the same company, privacy and segment fence as summaries.
+  if(evidence){
+    const {results}=await db.prepare(`WITH ${visible}
+      SELECT v.demand,v.segment,v.version,v.aggregation,v.arms,v.config,d.day,d.payload
+      FROM visible v LEFT JOIN experiment_days d ON d.version=v.version
+        AND d.day BETWEEN max(v.first,date(v.last,'-29 days')) AND v.last
+      ORDER BY v.demand,d.day`).bind(...args).all();
+    const runs=new Map();
+    for(const r of results){
+      if(!runs.has(r.demand)){
+        const cfg=JSON.parse(r.config);
+        runs.set(r.demand,{demand:r.demand,segment:r.segment,configVersion:r.version,aggregation:r.aggregation,
+          arms:experimentArms(JSON.parse(r.arms||'[]'))||[],placements:cfg.placements||[cfg.placement],days:[]});
+      }
+      if(r.day){
+        const data=JSON.parse(r.payload);
+        const clean=block=>block?.status==='ready'&&!block.refreshError?
+          {status:'ready',...(block.groups?{groups:block.groups}:{control:block.control,treatment:block.treatment})}:
+          {status:block?.status==='no_data'?'no_data':'pending'};
+        const placements=data.placements?Object.fromEntries(Object.entries(data.placements).map(([name,block])=>[name,clean(block)])):null;
+        runs.get(r.demand).days.push({date:r.day,...(placements?{placements}:clean(data))});
+      }
+    }
+    return [...runs.values()];
+  }
   const {results}=await db.prepare(`WITH ${visible}, places AS (
     SELECT v.*,k.value place,json_type(config,'$.placements') IS NOT NULL multi FROM visible v,
       json_each(coalesce(json_extract(config,'$.placements'),json_array(json_extract(config,'$.placement')))) k
@@ -612,7 +638,7 @@ async function appendDidSummaries(db,visible,args,windows,runs){
   }
 }
 
-export async function experimentSourceApi(request,db,env,company,{manager,readAssigned,assignmentScope,principal}){
+export async function experimentSourceApi(request,db,env,company,{manager,workAssistant,readAssigned,assignmentScope,principal}){
   const url=new URL(request.url),settings=url.searchParams.get('view')==='settings';
   const setting=()=>expOne(db.prepare('SELECT source FROM experiment_sources WHERE company=?').bind(company));
   if(company!=='default'&&!await expOne(db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(company)))return expReply({error:'公司空间不可用'},403);
@@ -680,10 +706,13 @@ export async function experimentSourceApi(request,db,env,company,{manager,readAs
     if(request.method!=='GET')return expReply({error:'实验摘要仅支持读取'},405);
     if(!manager&&!assignmentScope)return expReply({error:'没有读取权限'},403);
     const ids=[...new Set((url.searchParams.get('ids')||'').split(','))];
+    const evidence=url.searchParams.get('evidence')==='1';
+    if(evidence&&(!manager||!workAssistant))return expReply({error:'仅超级管理员可读取助理实验依据'},403);
+    if(evidence&&ids.length>10)return expReply({error:'每次最多读取 10 项实验依据'},400);
     if(ids.length>50||ids.some(id=>!/^[1-9]\d{0,15}$/.test(id)))return expReply({error:'请选择 1 至 50 条需求'},400);
     const sourceId=(await setting())?.source;
     if(!sourceId)return expReply({enabled:false,runs:[]});
-    return expReply({enabled:true,runs:await experimentSummaries(db,company,ids,sourceId,manager?null:assignmentScope,url.searchParams.get('compact')==='1',url.searchParams.get('overview')==='1')});
+    return expReply({enabled:true,runs:await experimentSummaries(db,company,ids,sourceId,manager?null:assignmentScope,url.searchParams.get('compact')==='1',url.searchParams.get('overview')==='1',evidence)});
   }
   if(url.searchParams.get('view')==='availability'){
     if(!manager||request.method!=='GET')return expReply({error:'没有读取权限'},403);

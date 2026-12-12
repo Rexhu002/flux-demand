@@ -68,7 +68,7 @@ function editImBot(bot,gateways,host){
   };
 }
 async function openImPreview(item,testId){
-  if(!canUseWorkAssistant())return;
+  if(!canUseWorkAssistant()||item?.externalEvidence)return;
   const text=item?[item.title,item.when,item.nextStep||item.reason].filter(Boolean).join('\n'):'流策工作助理 · 机器人连接测试';
   openDialog(dhead(item?'发送提醒到 IM':'测试机器人')+'<div class="dbody" data-im-preview><p role="status">正在读取个人机器人…</p></div>');
   const host=document.querySelector('[data-im-preview]');

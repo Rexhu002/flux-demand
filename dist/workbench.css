@@ -1081,3 +1081,31 @@ dialog.date-rule-dialog[open]{overflow:auto}
   #results .gantt-help{margin:0 10px 6px}
   #request-pool:has(.gscroll) .filterbar{padding-block:4px}
 }
+
+
+/* Personal demand shortcuts and the changes since the last home review. */
+#request-pool .poolhead,#request-pool .pooltitle{flex-wrap:wrap;gap:8px}
+#personal-views{min-height:30px;max-width:14em;overflow:hidden;text-overflow:ellipsis}
+#personal-views span{overflow:hidden;text-overflow:ellipsis}
+#personal-views[hidden]{display:none}
+#personal-view-menu{padding:12px}
+#personal-view-menu>strong{font-size:14px}
+#personal-view-menu>p,.home-changes p{color:var(--muted);font-size:12px;margin:4px 0 8px}
+.named-view,#save-personal-view,.home-changes>div{display:flex;align-items:center;gap:8px}
+.named-view button,.home-changes>button{padding:8px;border-radius:6px;color:var(--ink);background:transparent;text-align:left}
+.named-view button:first-child{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;flex:1}
+.named-view b{overflow-wrap:anywhere;font-weight:520}
+.named-view small{flex:none;color:var(--muted)}
+.named-view button:is(:hover,[aria-pressed=true]),.home-changes>button:hover{background:var(--canvas);color:var(--accent-ink)}
+.named-view svg{width:15px;height:15px}
+#save-personal-view{border-top:1px solid var(--line);padding-top:10px;margin-top:6px}
+#save-personal-view input{min-width:0;flex:1;padding:8px;border:1px solid var(--edge);border-radius:6px}
+.direction-mix{font-size:12px;color:var(--subtle);font-weight:500;line-height:1.5}
+.home-changes{padding:9px 14px;margin-bottom:10px;border:1px solid var(--edge);border-radius:var(--radius);background:var(--surface);font-size:13px}
+#demand-glance:has(.desk-table) .home-changes{border:0;border-bottom:1px solid var(--line);border-radius:0;margin:0}
+.home-changes summary{font-weight:600;cursor:pointer;color:var(--accent-ink)}
+.home-changes>div{justify-content:space-between;padding-top:5px}
+.home-changes>div button{flex:none;color:var(--accent-ink);font-weight:600;padding:5px}
+.home-changes>button{display:grid;width:100%;grid-template-columns:minmax(120px,28%) 1fr;gap:10px;overflow-wrap:anywhere}
+.home-changes>button span{color:var(--subtle);font-variant-numeric:tabular-nums}
+@media(max-width:650px){.home-changes>button{grid-template-columns:1fr;gap:3px}.home-changes>div{flex-wrap:wrap}}

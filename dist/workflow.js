@@ -170,7 +170,7 @@ function workflowForm(r,ownerPicker){
 
 function decisionSnapshot(row,outcome,reason,at){
   return {at,outcome,reason,segment:runNumber(row),arms:knownArms(row).map(({role,sid})=>({role,sid})),
-    guardrail:row.guardrail||'',metric:companyProfile.metricLabel,observations:currentExperimentReadouts(row)};
+    guardrail:row.guardrail||'',metric:demandProfile(row).metricLabel,observations:currentExperimentReadouts(row)};
 }
 function decisionTimeline(stage){
   const decisions=stage.experimentDecisions||[];
@@ -189,7 +189,7 @@ function experimentSettings(row,recovery=false){
       const secondary=(item.metrics||[]).map(m=>m.label+' '+groupNumber(m.lift,'%',true)).join('　');
       return '<li>'+esc(heading)+'<small class="recovery-values">'+esc(values)+'</small>'+(secondary?'<details><summary>辅助指标</summary><p>'+esc(secondary)+'</p></details>':'')+'</li>';
     }).join('');
-    openDialog(dhead('实验回收',row.title)+'<form id="experiment-settings" data-recovery data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><section class="recovery-evidence"><h3>第 '+runNumber(row)+' 段 · '+esc(companyProfile.metricLabel)+'</h3>'+(evidence?'<ul>'+evidence+'</ul>':'<p>暂无完整日观测</p>')+
+    openDialog(dhead('实验回收',row.title)+'<form id="experiment-settings" data-recovery data-row="'+row.id+'" data-run="'+runNumber(row)+'"><div class="dbody"><section class="recovery-evidence"><h3>第 '+runNumber(row)+' 段 · '+esc(demandProfile(row).metricLabel)+'</h3>'+(evidence?'<ul>'+evidence+'</ul>':'<p>暂无完整日观测</p>')+
       (row.guardrail?'<p>护栏 · '+esc(row.guardrail)+'</p>':'')+(last?'<p>最近决策 · '+esc(last.outcome)+' · '+esc(last.reason)+'</p>':'')+'</section>'+
       '<label class="field">本次决策<select name="experimentOutcome"><option value="">'+(last?'沿用已记录决策':'请选择')+'</option><option>继续观察</option><option>放量</option><option>回滚</option></select></label>'+
       '<label class="field">决策理由<input name="decisionReason" maxlength="500" placeholder="记录新决策时填写"></label>'+flowField(row,'collected','date')+

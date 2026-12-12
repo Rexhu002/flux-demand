@@ -30,8 +30,8 @@ function externalDayOverview(run,expanded=false){
 }
 const poolMetricNames={cost:'消耗',click:'点击',deep:'深转化',imp:'曝光',ctr:'CTR',cvr:'CVR',cpa:'CPA'};
 const poolCountLabels={click:'点击数',deep:'转化数'};
-function experimentMetricSpec(){
-  const key=(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
+function experimentMetricSpec(row){
+  const key=Object.hasOwn(poolMetricNames,row?.analysisMetric)?row.analysisMetric:(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
   return {key,label:poolMetricNames[key]||'消耗',lower:key==='cpa'};
 }
 function summaryPercent(lift){
@@ -56,10 +56,12 @@ function selectDirection(comparisons,metric){
     if(!best||rank(item)>rank(best)||(rank(item)===rank(best)&&size(item)>size(best)))best=item;
   }
   const state=best?['flat','negative','positive'][rank(best)]:'pending';
-  return {best,state,count:candidates.length};
+  const positive=candidates.filter(c=>rank(c)===2).length,negative=candidates.filter(c=>rank(c)===1).length;
+  const splitLabel=positive&&negative?positive+' 组正向 · '+negative+' 组负向':'';
+  return {best,state,count:candidates.length,splitLabel};
 }
 function directionBadge(comparisons,source,metric){
-  const {best,state,count}=selectDirection(comparisons,metric);
+  const {best,state,count,splitLabel}=selectDirection(comparisons,metric);
   const name={positive:'正向',negative:'负向',flat:'持平',pending:'待判断'}[state];
   let text=name;
   if(best){
@@ -72,7 +74,7 @@ function directionBadge(comparisons,source,metric){
   const info=[source,metric.label+(metric.lower?'下降':'上升')+'为正向',best?.label,
     best?(best.lift==null?'对照值为 0，无法计算相对涨跌幅':'相对对照组的涨跌幅'):'暂无可比数据',
     count>1?'有正向结果时显示改善幅度最大的一组，否则显示表现最差的一组':''].filter(Boolean).join(' · ');
-  return '<span class="experiment-direction direction-'+state+'" title="'+esc(info)+'" aria-label="'+esc(metric.label+'方向：'+text+'。'+info)+'">'+esc(text)+'</span>';
+  return '<span class="experiment-direction direction-'+state+'" title="'+esc(info)+'" aria-label="'+esc(metric.label+'方向：'+text+'。'+info)+'">'+esc(text)+'</span>'+(splitLabel?'<small class="direction-mix">'+splitLabel+'</small>':'');
 }
 function externalDirectionValue(v,key){
   if(!v)return null;
@@ -83,7 +85,7 @@ function externalDirectionValue(v,key){
 }
 function externalOrdinaryCandidates(run){
   if(run.overview){
-    const key=experimentMetricSpec().key;
+    const key=experimentMetricSpec(run).key;
     return run.overview.pairs.flatMap(p=>{
       const measured=measuredDirection(overviewValue(p.a,key),overviewValue(p.b,key));
       if(!measured)return [];
@@ -92,7 +94,7 @@ function externalOrdinaryCandidates(run){
         merged:!p.split&&run.arms.length>2,baseline:p.a,values:p.b,changes:Object.fromEntries(Object.keys(poolMetricNames).map(k=>[k,relativeLift(overviewValue(p.a,k),overviewValue(p.b,k))]))}];
     });
   }
-  const metric=experimentMetricSpec(),arms=run.arms.filter(a=>a.role==='treatment');
+  const metric=experimentMetricSpec(run),arms=run.arms.filter(a=>a.role==='treatment');
   const control=run.arms.find(a=>a.role==='control'),comparisons=[];
   for(const place of run.placements){
     const day=place.latest;if(!day)continue;
@@ -116,7 +118,7 @@ function summaryGroupName(candidates,best){
   return ties.length>1?ties.length+' 组同幅':best.group.split(' 对比 ')[0];
 }
 function externalDirectionBadge(run){
-  const metric=experimentMetricSpec(),comparisons=run.overview&&run.did?externalDidCandidates(run):externalOrdinaryCandidates(run);
+  const metric=experimentMetricSpec(run),comparisons=run.overview&&run.did?externalDidCandidates(run):externalOrdinaryCandidates(run);
   if(!run.overview)return comparisons.length?directionBadge(comparisons,'外部取数 · 各版位最近完整日',metric):'';
   const basis=(run.aggregation==='workspace'?'工作区':'外部')+' · '+(run.did?'DID':'普通实验');
   const {best}=selectDirection(comparisons,metric);
@@ -124,7 +126,7 @@ function externalDirectionBadge(run){
   return directionBadge(comparisons,basis+' · 全部版位 · 当前分段',metric)+'<span class="dir-source">'+esc(caption)+'</span>';
 }
 function workspaceOrdinaryCandidates(row,readings){
-  const metric=experimentMetricSpec();
+  const metric=experimentMetricSpec(row);
   const canonical=s=>String(s||'').split(/[,，、]/).map(v=>v.trim()).filter(Boolean).sort().join(',');
   const arms=new Set((row.experimentArms||[]).filter(a=>a.role==='treatment').map(a=>canonical(a.sid)).filter(Boolean));
   if(!arms.size)for(const g of row.metricGroups||[])if(g.sid)arms.add(canonical(g.sid));
@@ -146,7 +148,7 @@ function workspaceOrdinaryCandidates(row,readings){
   return comparisons;
 }
 function workspaceDirectionBadge(row,readings){
-  return directionBadge(workspaceOrdinaryCandidates(row,readings),'工作区当前段 · 完整日对照结果',experimentMetricSpec());
+  return directionBadge(workspaceOrdinaryCandidates(row,readings),'工作区当前段 · 完整日对照结果',experimentMetricSpec(row));
 }
 function summaryDidWindow(row){
   const w=row.didWindows?.length&&currentDidWindow(row);
@@ -159,15 +161,15 @@ function didSummaryValues(comparison){
   }
   return values;
 }
-function didCandidate(values,label,merged=false){
-  const key=experimentMetricSpec().key,main=values[key];
+function didCandidate(values,label,merged=false,row){
+  const key=experimentMetricSpec(row).key,main=values[key];
   if(!main)return null;
   // Compare observed performance with the treatment level predicted from the control trend.
   const changes=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,v.reference>0?100*v.effect/v.reference:null]));
   return {sign:Math.sign(main.effect),lift:changes[key],label,merged,changes,net:values};
 }
-function compactExperimentResult(candidates,method,source,reason=''){
-  const metric=experimentMetricSpec(),{best,state}=selectDirection(candidates,metric);
+function compactExperimentResult(candidates,method,source,reason='',row){
+  const metric=experimentMetricSpec(row),{best,state,splitLabel}=selectDirection(candidates,metric);
   const did=method==='did',methodName=did?'DID 实验':'普通实验';
   const direction={positive:'正向',negative:'负向',flat:'持平',pending:'待判断'}[state];
   const format=(key,lift)=>{
@@ -194,6 +196,7 @@ function compactExperimentResult(candidates,method,source,reason=''){
   return '<span class="compact-experiment-result" data-summary-pair="'+esc(best?.pairKey||'')+'" data-summary-method="'+method+'" data-summary-source="'+(source.startsWith('外部')?'external':'workspace')+'" title="'+esc(title)+'">'+
     (scope?'<small class="compact-scope">'+esc(scope)+'</small>':'')+
     '<span class="experiment-direction direction-'+state+'">'+esc(headline)+'</span>'+
+    (splitLabel?'<small class="direction-mix">'+splitLabel+'</small>':'')+
     (others?'<small class="compact-changes">'+others+'</small>':!best?'<small>'+esc(reason||(did?'等待干预前后完整数据':'等待完整日数据'))+'</small>':'')+'</span>';
 }
 function compactWorkspaceResult(row,readings){
@@ -203,12 +206,12 @@ function compactWorkspaceResult(row,readings){
   }
   if(w){
     const pairs=workspaceDidComparisons(row,w);
-    const candidates=pairs.map(p=>didCandidate(didSummaryValues(p),p.label,p.key==='daily')).filter(Boolean);
-    return compactExperimentResult(candidates,'did','工作区 · '+w.start+' 至 '+w.end);
+    const candidates=pairs.map(p=>didCandidate(didSummaryValues(p),p.label,p.key==='daily',row)).filter(Boolean);
+    return compactExperimentResult(candidates,'did','工作区 · '+w.start+' 至 '+w.end,'',row);
   }
   const candidates=workspaceOrdinaryCandidates(row,readings);
   for(const c of candidates)c.changes=Object.fromEntries(Object.entries(poolMetricNames).map(([k,label])=>[k,c.metrics.find(m=>m.label===label)?.lift]));
-  return compactExperimentResult(candidates,'ordinary','工作区 · 当前段完整日',!candidates.length?readings.find(r=>r.basis==='缺少有效分流量')?.basis:'');
+  return compactExperimentResult(candidates,'ordinary','工作区 · 当前段完整日',!candidates.length?readings.find(r=>r.basis==='缺少有效分流量')?.basis:'',row);
 }
 function externalDidCandidates(run){
   const pairs=run.did?.metric&&!externalDidMetricSupported(run.did.metric,run.did.unit)?[]:(run.overview?.didPairs||run.did?.comparisons||[]);
@@ -216,23 +219,23 @@ function externalDidCandidates(run){
     const name=(key,role)=>pair.split?run.arms.find(a=>a.id===key)?.name:role;
     const group=name(pair.treatment,'实验组')+' 对比 '+name(pair.control,'对照组');
     const label=[pair.placement,group].join(' · ');
-    const c=didCandidate(pair.values,label,!pair.split&&run.arms.filter(a=>a.role==='treatment').length>1);
+    const c=didCandidate(pair.values,label,!pair.split&&run.arms.filter(a=>a.role==='treatment').length>1,run);
     return c&&{...c,pairKey:JSON.stringify([!!pair.split,pair.control,pair.treatment]),placement:pair.placement,group,start:pair.first,date:pair.last};
   }).filter(Boolean);
 }
 function compactExternalResult(run,method){
   if(run.overview){
     const did=method==='did',candidates=did?externalDidCandidates(run):externalOrdinaryCandidates(run);
-    return compactExperimentResult(candidates,method,(run.aggregation==='workspace'?'工作区':'外部取数')+' · 全部版位 · 当前分段',did&&run.overview.didEmpty?didOverviewEmptyText(run.overview.didEmpty):'');
+    return compactExperimentResult(candidates,method,(run.aggregation==='workspace'?'工作区':'外部取数')+' · 全部版位 · 当前分段',did&&run.overview.didEmpty?didOverviewEmptyText(run.overview.didEmpty):'',run);
   }
   if(run.did||method==='did'){
     if(!run.did)return '';
     const candidates=externalDidCandidates(run);
-    return candidates.length||method==='ordinary'?compactExperimentResult(candidates,'did','外部取数 · '+run.did.start+' 至 '+run.did.end):'';
+    return candidates.length||method==='ordinary'?compactExperimentResult(candidates,'did','外部取数 · '+run.did.start+' 至 '+run.did.end,'',run):'';
   }
   const candidates=externalOrdinaryCandidates(run);
   for(const c of candidates)c.changes=Object.fromEntries(Object.keys(poolMetricNames).map(k=>[k,measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift]));
-  return candidates.length?compactExperimentResult(candidates,'ordinary','外部取数 · 各版位最近完整日'):'';
+  return candidates.length?compactExperimentResult(candidates,'ordinary','外部取数 · 各版位最近完整日','',run):'';
 }
 function poolExperimentResult(row,readings=[],company){
   const stage=row.experimentReadout||row,method=summaryDidWindow(stage)?'did':'ordinary';
@@ -274,7 +277,7 @@ function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==
   if(typeof externalRequest!=='function')return '';
   const w=mode==='did'&&summaryDidWindow(row.experimentReadout||row);
   const expected=w?' data-window="'+esc([w.start,w.intervention,w.end,w.baselineEnd].filter(Boolean).join('/'))+'"':'';
-  return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-segment="'+esc(segment)+'"'+expected+(expanded?' data-expanded':'')+(mode===true?' data-direction-only':mode?' data-compact="'+mode+'"':'')+'></experiment-availability>';
+  return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-analysis-metric="'+esc(row.analysisMetric||'')+'" data-segment="'+esc(segment)+'"'+expected+(expanded?' data-expanded':'')+(mode===true?' data-direction-only':mode?' data-compact="'+mode+'"':'')+'></experiment-availability>';
 }
 
 function updateExperimentCoverage(){
@@ -305,7 +308,7 @@ if(typeof customElements!=='undefined'){
     for(const id of ids)for(const [node,generation] of entries.get(id)){
       if(!node.isConnected||node.generation!==generation)continue;
       const run=data.get(id);
-      const current=run&&String(run.segment)===node.dataset.segment?run:null;
+      const current=run&&String(run.segment)===node.dataset.segment?{...run,analysisMetric:node.dataset.analysisMetric}:null;
       if(node.homeReceive){node.homeReceive(current,failure);continue;}
       if(node.dataset.compact){
         const w=current?.did,match=!node.dataset.window||w&&node.dataset.window===[w.start,w.intervention,w.end,w.baselineEnd].filter(Boolean).join('/');

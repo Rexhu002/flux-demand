@@ -30,7 +30,9 @@ function standupGroup(stage, group, through) {
   const range = days.length ? days[0].date+' 至 '+days.at(-1).date+'，'+days.length+' 个完整日' : '等待首个完整日数据';
   const name = [group.placement, group.name || '实验组'].filter(Boolean).join(' · ');
   const cost = result.metrics.cost;
-  const costSummary = cost.change != null ? '等流量消耗 '+groupNumber(cost.change, '%', true) : '日均消耗 对照 '+groupNumber(cost.control,' 元')+' / 实验 '+groupNumber(cost.treatment,' 元');
+  const focus=typeof demandProfile==='function'&&typeof companyProfile!=='undefined'?demandProfile(stage):null;
+  const main=focus&&result.metrics[focus.primary_metric];
+  const costSummary = main&&focus.primary_metric!=='cost'?focus.metricLabel+' '+(main.change==null?'暂无可比数据':groupNumber(main.change,'%',true)):cost.change != null ? '等流量消耗 '+groupNumber(cost.change, '%', true) : '日均消耗 对照 '+groupNumber(cost.control,' 元')+' / 实验 '+groupNumber(cost.treatment,' 元');
   const rows = days.length ? groupMetrics.map(([label,key,unit]) => {
     const metric = result.metrics[key];
     const suffix = unit || (['cost','cpa'].includes(key) ? ' 元' : '');
@@ -93,11 +95,16 @@ function standupDraft(context) {
   return {title:context.date+' 日会草稿',scope:standupScope(context),items:context.demands.map(r => standupDemand(r,context))};
 }
 
+// One selection for preview, HTML, text, Markdown and retained meeting snapshots.
+function standupOutput(item){
+  if(!item.referenceItems?.some(r=>r.source==='external'))return item;
+  return {...item,experiment:null,groups:[],stage:'',evidence:''};
+}
 function standupText(draft, markdown = false) {
   const heading = (text,level) => markdown ? '#'.repeat(level)+' '+text : text;
   const cell = value => String(value).replaceAll('\\','\\\\').replaceAll('|','\\|').replace(/\r?\n/g,' ');
   const lines = [heading(draft.title,1),'',draft.scope];
-  for (const item of draft.items) {
+  for (const item of draft.items.map(standupOutput)) {
     lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan);
     for(const [i,line] of (item.references||[]).entries()){
       lines.push('引用记录　'+line);
@@ -106,7 +113,7 @@ function standupText(draft, markdown = false) {
         lines.push(markdown?'[核对实验引用]('+link+')':'核对实验引用 '+reportShareLink(link));
       }
     }
-    lines.push((item.references?.length?'工作区实验数据　':'实验数据　')+item.experiment);
+    if(item.experiment!==null)lines.push((item.references?.length?'工作区实验数据　':'实验数据　')+item.experiment);
     for(const line of item.followups||[])lines.push('今天跟进　'+line);
     if (item.stage) lines.push('',item.stage);
     for (const group of item.groups) {
@@ -149,15 +156,14 @@ function standupDetails(item, rich) {
 }
 
 function standupBody(draft, rich = false) {
-  return draft.items.map(item => {
+  return draft.items.map(standupOutput).map(item => {
     const lines = [['状态',item.status],['方案',item.plan]];
     for(const line of item.references||[])lines.push(['引用记录',line]);
-    const alternate=!rich&&item.referenceItems?.some(r=>r.source==='external');
-    if(!alternate)lines.push([item.references?.length?'工作区实验数据':'实验数据',item.experiment]);
+    if(item.experiment!==null)lines.push([item.references?.length?'工作区实验数据':'实验数据',item.experiment]);
     for(const line of item.followups||[])lines.push(['今天跟进',line]);
     const summary = rich ? lines.map(([k,v]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>').join('') :
       '<dl>'+lines.map(([k,v]) => '<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>';
-    return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+(alternate?'<details class="standup-details"><summary>另看工作区实验数据</summary><p>'+esc(item.experiment)+'</p></details>':'')+(item.referenceItems||[]).map(ref=>rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':referenceCheckLink(item,ref)).join(' ')+standupDetails(item,rich)+'</article>';
+    return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+(item.referenceItems||[]).map(ref=>rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':referenceCheckLink(item,ref)).join(' ')+standupDetails(item,rich)+'</article>';
   }).join('');
 }
 

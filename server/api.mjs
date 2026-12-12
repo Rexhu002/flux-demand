@@ -274,6 +274,7 @@ function identity(collection,row){
        row.owners.some(name=>typeof name!=='string'||!name.trim()||name!==name.trim())||
        new Set(row.owners).size!==row.owners.length||row.owners.length>0&&row.owner!==row.owners.join('、')))invalid('需求负责人名单无效');
     if(row.visibility!==undefined&&!['workspace','private'].includes(row.visibility))invalid('无效的可见范围');
+    if(row.analysisMetric!=null&&!['','cost','imp','click','deep','ctr','cvr','cpa'].includes(row.analysisMetric))invalid('请选择有效的实验主指标');
     if(row.demandSummary!=null&&(typeof row.demandSummary!=='string'||row.demandSummary.length>4000))invalid('需求概述最多 4000 字');
     if(row.prdUrl!=null && row.prdUrl!==''){
       if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');

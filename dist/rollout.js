@@ -29,6 +29,7 @@ function proposedGuard(row){
   return {metric:metric||'cpa',direction:match&&/降|跌/.test(match[2])?'down':'up',threshold:match?Number(match[3]):Number(companyProfile.rollout_guard_pct||10),days:Number(companyProfile.rollout_guard_days||2),minDeep:5};
 }
 function rolloutCheck(row,guard,today){
+  if(typeof monitoredDemand==='function'&&!row.monitorVersion)row=monitoredDemand(row);
   const stage=activeSegment(row),through=revDay(today,-1),start=revDay(through,1-guard.days);
   const groups=scopedMetricGroups(stage),arms=knownArms(stage);
   const selected=trackPlacements(stage);
@@ -51,8 +52,9 @@ function rolloutCheck(row,guard,today){
       let detail='';
       if(!day){
         const calendar=experimentCalendar(stage,undefined,undefined,[group.controlSid,group.sid]);
-        detail=calendar.delayed.has(date)?'分区延迟':date===stage.start||date===stage.launchDate?'上线或切换日，仅留档':'缺完整日对照';
-      }else if(small)detail='两组深转化量未达到下限';
+        detail=group.mergedDay===date?'外部仅有合并组':calendar.delayed.has(date)?'分区延迟':date===stage.start||date===stage.launchDate?'上线或切换日，仅留档':'缺完整日对照';
+      }else if(group.mean&&guard.metric==='cpa'&&guard.minDeep>0)detail='组均值无法核验转化总量';
+      else if(small)detail='两组深转化量未达到下限';
       else if(!Number.isFinite(signal?.change))detail='缺少可比基数';
       observations.push({date,detail,control:signal?.control??null,treatment:signal?.treatment??null,change:signal?.change??null,
         spend:metrics?.cost.change??null,rawSpend:metrics?[metrics.cost.control,metrics.cost.treatment]:null,deep:metrics?.deep.change??null,
@@ -67,7 +69,7 @@ function rolloutCheck(row,guard,today){
   const order=['零消耗','护栏越线','证据不足','未触发护栏'];
   pairs.sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status));
   const status=(!pairs.length||missing.length)&&!pairs.some(p=>order.indexOf(p.status)<2)?'证据不足':pairs[0].status;
-  return {through,run:stage.number,guard:{...guard},status,pairs,missing,absent};
+  return {...(row.monitorVersion?{externalVersion:row.monitorVersion}:{}),through,run:stage.number,guard:{...guard},status,pairs,missing,absent};
 }
 function rolloutSignals(check){
   return check.pairs.filter(p=>p.status!=='未触发护栏').map(p=>JSON.stringify([p.placement,p.control,p.sid,p.status])).sort();
@@ -99,7 +101,7 @@ function rolloutReminder(row,plan,today){
   const pair=check.pairs[0],metric=rolloutMetrics[plan.guard.metric];
   const reason=[reviewDue?'已到约定复查日':changedRisk?'出现新的风险':'',dataArrived?'数据已补齐：'+recovered.map(p=>[p.placement,p.name].filter(Boolean).join(' · ')).join('、'):'',plan.date?'计划 '+plan.date+' 放量':'',
     '截至 '+check.through,check.status,rolloutCoverage(check),pair?[pair.placement,pair.name,metric,groupNumber(pair.observations.at(-1).change,'%',true)].filter(Boolean).join(' · '):'尚无可配对的实验数据'].filter(Boolean).join(' · ');
-  return {...assistantRule(row,['rollout',plan.segment],row.title+' · 放量前检查',reason,-1,{segment:plan.segment}),rollout:true,sourceLabel:'放量前检查',when:plan.target?'目标流量 '+plan.target+'%':'',nextStep:'查看逐日对照，记录本次决定。'};
+  return {...assistantRule(row,['rollout',plan.segment],row.title+' · 放量前检查',reason,-1,{segment:plan.segment}),rollout:true,externalEvidence:!!check.externalVersion,sourceLabel:check.externalVersion?'放量前检查 · 外部取数':'放量前检查',when:plan.target?'目标流量 '+plan.target+'%':'',nextStep:'查看逐日对照，记录本次决定。'};
 }
 function rolloutPreviousDecision(plan){
   const last=plan.history.at(-1);
@@ -136,7 +138,7 @@ function rolloutDecisionError(check,outcome,review,note,today){
 function rolloutTable(check){
   const metric=rolloutMetrics[check.guard.metric]+'（'+({cpa:'元',cvr:'%',ctr:'%',deep:'次',cost:'元'})[check.guard.metric]+'）';
   const lines=check.pairs.map(p=>'<section><h4>'+esc([p.placement,p.name,p.control+' / '+p.sid].filter(Boolean).join(' · '))+'　'+esc(p.status)+'</h4><div class="tablewrap"><table><thead><tr><th>完整日</th><th>对照组 '+esc(metric)+'</th><th>实验组 '+esc(metric)+'</th><th>'+esc(rolloutMetrics[check.guard.metric])+' 变化</th><th>等流量消耗变化</th><th>数据说明</th></tr></thead><tbody>'+p.observations.map(d=>'<tr><td>'+esc(d.date)+'</td><td>'+groupNumber(d.control)+'</td><td>'+groupNumber(d.treatment)+'</td><td>'+groupNumber(d.change,'%',true)+'</td><td>'+groupNumber(d.spend,'%',true)+'</td><td>'+esc(d.detail||(d.rawSpend?.[1]===0?'实验组零消耗，需复核':'完整日'))+'</td></tr>').join('')+'</tbody></table></div></section>');
-  return lines.join('')+(check.missing.length?'<p>等待配对数据 · '+esc(check.missing.join('、'))+'</p>':'')+(!lines.length?'<p>当前版位没有可用的分组对照。</p>':'');
+  return '<p class="muted">'+(check.externalVersion?'外部取数 · 按版位逐日对比':'工作区记录')+'</p>'+lines.join('')+(check.missing.length?'<p>等待配对数据 · '+esc(check.missing.join('、'))+'</p>':'')+(!lines.length?'<p>当前版位没有可用的分组对照。</p>':'');
 }
 let rolloutSession=null;
 function openRollout(row){
@@ -147,7 +149,7 @@ function openRollout(row){
   const prior=databaseRecords('assistantItems').filter(p=>p.kind==='rollout'&&p.demandId===row.id);
   const history=prior.flatMap(p=>p.history.map(h=>({...h,run:p.segment}))).sort((a,b)=>b.at.localeCompare(a.at));
   const snapshots=prior.flatMap(p=>(p.snapshots||[]).map(s=>({...s,run:p.segment}))).sort((a,b)=>b.at.localeCompare(a.at));
-  const ai=plan&&row.visibility!=='private'?(companyProfile.agent_path||experimentFollowupAgent?'<button type="button" class="outline" data-rollout-ai>分析本次证据</button>':window.WorkAssistantAI.controls()+'<button type="button" class="outline" data-rollout-ai data-assistant-ai-run '+(window.WorkAssistantAI.ready()?'':'disabled')+'>分析本次证据</button>'):'';
+  const ai=plan&&!check.externalVersion&&row.visibility!=='private'?(companyProfile.agent_path||experimentFollowupAgent?'<button type="button" class="outline" data-rollout-ai>分析本次证据</button>':window.WorkAssistantAI.controls()+'<button type="button" class="outline" data-rollout-ai data-assistant-ai-run '+(window.WorkAssistantAI.ready()?'':'disabled')+'>分析本次证据</button>'):'';
   openDialog(dhead('放量计划',row.title)+'<div class="dbody rollout-body"><p>AD-'+row.id+' · 第 '+runNumber(row)+' 段 · '+esc(trackPlacements(activeSegment(row)).join('、')||'全部版位')+'</p>'+
     '<details '+(!plan?'open':'')+'><summary>放量计划与护栏'+(plan?' · '+esc(plan.date||'未定日期')+(plan.target?' · '+plan.target+'%':''):'')+'</summary>'+rolloutConfig(row,plan)+'</details>'+
     (latest?'<p class="rollout-last">上次决定 · '+esc([assistantTime(latest.at),latest.outcome,latest.review&&latest.review+' 复查',latest.note].filter(Boolean).join(' · '))+'</p>':'')+
@@ -164,7 +166,7 @@ document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-rollout-ai]');
   if(!button||!canUseWorkAssistant())return;
   const {row,plan,check}=rolloutSession;
-  if(row.visibility==='private')return;
+  if(check?.externalVersion||row.visibility==='private')return;
   const output=dialog.querySelector('[data-rollout-analysis]');
   button.disabled=true;output.textContent='正在核对本次放量证据…';
   try{
@@ -185,6 +187,7 @@ document.addEventListener('submit',async event=>{
   const data=new FormData(form),now=new Date().toISOString();
   submit.disabled=true;
   try{
+    if(typeof monitorUnavailable==='function'&&(monitorUnavailable(row)||check&&JSON.stringify(check)!==JSON.stringify(rolloutCheck(row,plan.guard,reportToday()))))throw Error('实验依据正在更新或已变化，请重新打开检查。');
     if(row!==rows.find(r=>r.id===row.id)||plan!==rolloutPlan(row))throw Error('需求已更新，请重新打开检查。');
     let next={...plan,id:rolloutKey(row),kind:'rollout',demandId:row.id,segment:run,createdAt:plan?.createdAt||now,updatedAt:now,history:plan?.history||[]},log;
     if(form.id==='rollout-config'){
@@ -222,12 +225,17 @@ async function pollRollouts(now=new Date()){
     const current=workspaceState,page=view.nav,revision=current.revision;
     const fresh=demoMode?current:await workspaceRequest('GET',undefined,page==='首页'?'home':'work');
     if(current!==workspaceState||revision!==current.revision||databaseBusy||dialog.open||view.nav!==page||!fresh.access?.workAssistant)return;
+    if(typeof loadMonitorEvidence==='function'){
+      await loadMonitorEvidence();
+      if(current!==workspaceState||revision!==current.revision||databaseBusy||dialog.open||view.nav!==page)return;
+    }
     const byId=new Map(fresh.records.demands.map(row=>[row.id,row]));
     const changes=[];
     for(const plan of fresh.records.assistantItems||[]){
       if(plan.kind!=='rollout')continue;
       const row=byId.get(plan.demandId);
       if(!row||row.archived||row.state!=='实验中'||runNumber(row)!==plan.segment)continue;
+      if(typeof monitorUnavailable==='function'&&(fresh.revision!==revision||monitorUnavailable(row)))continue;
       const next=recordRolloutCheck(plan,rolloutCheck(row,plan.guard,china.slice(0,10)),now.toISOString());
       if(next!==plan)changes.push({c:'assistantItems',k:plan.id,v:next});
     }

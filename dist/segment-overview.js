@@ -74,7 +74,7 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
       pre&&post?'UNMATCHED_GROUPS':pre?'NO_POST':post?'NO_BASELINE':'NO_PAIRED_DAYS';
     overview.didEmpty={reason,partialPlacements:(!pre&&coverage.has('partial-pre'))||(!post&&coverage.has('partial-post'))};
   }
-  return {segment:stage.number||runNumber(stage),arms,did:w,aggregation,overview};
+  return {analysisMetric:stage.analysisMetric,segment:stage.number||runNumber(stage),arms,did:w,aggregation,overview};
 }
 function overviewFromSnapshot(stage,snapshot,subset=null){
   const blocks=Object.values(snapshot.byPlacement||{only:snapshot}).filter(p=>!subset||subset.includes(p.placement)),arms=snapshot.arms,records=[];

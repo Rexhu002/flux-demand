@@ -59,7 +59,7 @@ function reportExperiments(records,period){
     for(const stage of allSegments(active)){
       if(stage.start && stage.start>period.through)continue;
       if(stage.closed && stage.closed<period.start)continue;
-      const r={...stage,id:active.id,title:active.title};
+      const r={...stage,id:active.id,title:active.title},profile=demandProfile(stage);
       const prefix=(stage.sid || active.segmentHistory?.length)?segmentLabel(stage)+'｜':'';
       const cutoff=stage.closed && stage.closed<period.through?stage.closed:period.through;
       const linked=sidSpendReadings(r,cutoff);
@@ -78,16 +78,16 @@ function reportExperiments(records,period){
       }
       for(const {days,last} of groups.values()){
         const unit=last.unit?' '+last.unit:'';
-        observations.push(prefix+'AD-'+r.id+' '+last.experimentId+'｜'+(linked&&!linked.uniquePair?'整段汇总 · ':'')+(last.metric==='消耗'?'主指标 · ':'辅助指标 · ')+last.metric+'，'+last.date+' 对照组 '+last.control+unit+'，实验组 '+last.treatment+unit+'，相对变化 '+relativeChange(last)+'。'+(period.weekly?' 本期观测 '+days.size+' 天。':'')+' 来源：'+last.source+'。');
+        observations.push(prefix+'AD-'+r.id+' '+last.experimentId+'｜'+(linked&&!linked.uniquePair?'整段汇总 · ':'')+(last.metric===profile.metricLabel?'主指标 · ':'辅助指标 · ')+last.metric+'，'+last.date+' 对照组 '+last.control+unit+'，实验组 '+last.treatment+unit+'，相对变化 '+relativeChange(last)+'。'+(period.weekly?' 本期观测 '+days.size+' 天。':'')+' 来源：'+last.source+'。');
       }
       for(const g of linked?.groups||r.metricGroups||[]){
         const days=groupDays(r,g,period);
         if(!days.length)continue;
         const heading=active.title+' · '+segmentLabel(stage)+' · '+g.name;
-        const reading=periodReading(r,g,companyProfile.primary_metric,days);
+        const reading=periodReading(r,g,profile.primary_metric,days);
         const {actual,traffic}=periodMetrics(g,days);
         const weights=(actual?'实际入组量':'计划分流')+' '+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / ');
-        observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+reading.comparison+' '+groupNumber(reading.change,'%',true)+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(companyProfile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
+        observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+reading.comparison+' '+groupNumber(reading.change,'%',true)+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(profile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
         const visible=reportGroupAt(g,period.through);
         matrices.push({heading,demandId:active.id,summary:g.name+' · '+reading.comparison+' '+reading.metric+' '+groupNumber(reading.change,'%',true),readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,visible,period),markdown:groupMarkdown(r,visible,days)});
       }

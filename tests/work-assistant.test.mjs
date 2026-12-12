@@ -248,3 +248,80 @@ test('workspace and simulated Hive compare every arm on the same completed dates
     assert.deepEqual(check.actual,check.external);
   }
 });
+
+test('ordinary, DID, home and directory use a demand-specific metric; mixed outcomes do not hide the losing arm',async()=>{
+  const page=await openAssistant();
+  const result=page.eval(`(()=>{
+    const v=spend=>({spend,deep:10,impressions:100,clicks:20});
+    const run={analysisMetric:'cpa',aggregation:'source_group_sum',arms:[{role:'control',id:'a',name:'对照'},{role:'treatment',id:'b',name:'B'},{role:'treatment',id:'c',name:'C'}],
+      overview:{pairs:['b','c'].map((id,i)=>({split:true,control:'a',treatment:id,first:'2025-04-18',last:'2025-04-20',a:v(100),b:v(i?140:90)}))}};
+    const ordinary=[compactExternalResult(run,'ordinary'),externalDirectionBadge(run),homeExternalReadings(run,null)[0]];
+    run.did={start:'2025-04-16',end:'2025-04-20'};
+    run.overview.didPairs=run.overview.pairs.map(p=>({...p,values:{cpa:{effect:p.b.spend-100,reference:100}}}));
+    return [...ordinary,compactExternalResult(run,'did'),homeExternalReadings(run,run.did)[0]];
+  })()`);
+  for(const i of [0,1,3]){
+    assert.match(result[i],/正向.*-10%/);
+    assert.match(result[i],/1 组正向 · 1 组负向/);
+  }
+  assert.equal(result[2].metric,'CPA');assert.equal(result[4].change,-10);
+});
+test('monitor uses matching arms, raw external daily values and excludes merged multi-arm days without writing back',async()=>{
+  const page=await openAssistant();
+  const result=page.eval(`(()=>{
+    const row=rows.find(r=>r.id===1001),before=JSON.stringify(row),data=demoMonitorRun(row);
+    const c=spend=>({spend,deep:10,clicks:50,impressions:500});
+    const place=data.placements[0];
+    data.days=[{date:'2025-04-19',control:c(100),treatment:c(0),status:'ready'},
+      {date:'2025-04-20',status:'ready',groups:Object.fromEntries(data.arms.map(a=>[a.id,c(a.sids[0]==='B2'?70:100)]))}];
+    const projected=monitorProjection(row,data),group=projected.metricGroups.find(g=>g.sid==='B2');
+    const rules=assistantRuleItems([projected],reportToday());
+    const check=rolloutCheck(projected,{metric:'cost',direction:'down',threshold:15,days:1},reportToday());
+    return [group.days.length,group.mergedDay,periodMetrics(group,group.days).metrics.cost.change,
+      rules.some(r=>r.sid==='B2'&&r.externalEvidence&&r.reason.includes('外部组总量')),check.status,before===JSON.stringify(row),
+      monitorProjection(row,{...data,segment:1})===row,aiBriefItems(rules).some(r=>r.externalEvidence)];
+  })()`);
+  assert.deepEqual(Array.from(result),[1,'2025-04-19',-30,true,'护栏越线',true,true,false]);
+});
+test('standup HTML, plain copy and Markdown snapshot suppress duplicate workspace values for an external quote',async()=>{
+  const page=await openAssistant();
+  const variants=page.eval(`(()=>{
+    const draft={title:'日会',scope:'昨日',items:[{id:1,title:'推荐',plan:'继续',status:'实验中',references:['外部数据 +10%'],
+      referenceItems:[{id:'quote',source:'external',segment:1,places:['推荐']}],followups:['明天复查'],
+      experiment:'工作区 +20%',evidence:'旧依据',stage:'旧阶段',groups:[{rows:[],name:'旧对照'}]}]};
+    return [standupText(draft),standupText(draft,true),standupBody(draft),standupBody(draft,true)];
+  })()`);
+  for(const html of variants){
+    assert.match(html,/外部数据 \+10%/);assert.match(html,/明天复查/);
+    assert.doesNotMatch(html,/工作区|旧依据|旧阶段|旧对照/);
+  }
+});
+test('named views restore multiple filters, widths and layout under a personal key; search explains historical SID hits',async()=>{
+  const page=await openAssistant();
+  const result=page.eval(`(()=>{
+    restoreDemandPreferences('owner-a');
+    Object.assign(view,{layout:'board',status:['实验中','待排期'],q:'B1'});poolWidths.set('title',450);
+    storeNamedViews([{name:'重点',settings:demandViewSnapshot()}]);
+    restoreDemandPreferences('owner-b');const isolated=!namedViews().length;
+    restoreDemandPreferences('owner-a');poolWidths.clear();applyNamedView(namedViews()[0].settings);
+    const row=rows.find(r=>r.id===1001);
+    return [isolated,view.layout,view.status.join(','),view.q,poolWidths.get('title'),demandMatch(row,'b1').label,demandMatch(row,'hive-rank').label];
+  })()`);
+  assert.deepEqual(Array.from(result).slice(0,5),[true,'board','实验中,待排期','B1',450]);
+  assert.match(result[5],/第 1 段 · SID · B1/);assert.match(result[6],/实验编号/);
+});
+test('home changes compare like-for-like, skip private rows and never persist names or SID strings',async()=>{
+  const storage=new Map(),page=await openAssistant(storage);
+  const result=page.eval(`(()=>{
+    view.nav='首页';restoreDemandPreferences('reader');
+    const row={...rows.find(r=>r.id===1001),title:'敏感标题',sid:'敏感SID'},secret={...row,id:999,title:'隐藏',visibility:'private'};
+    const run=(n,source='external')=>glanceChanges([row,secret],[{row,readings:[{source,method:'ordinary',pairKey:'a',metric:'消耗',change:n}]}],false);
+    const initial=run(8),changed=run(12),switched=run(12,'workspace');
+    row.planEnd='2025-05-01';row.state='开发中';
+    return [initial,changed,switched,run(8)];
+  })()`);
+  assert.equal(result[0],'');assert.match(result[1],/\+8% → \+12%/);assert.equal(result[2],'');
+  assert.match(result[3],/实验中 → 开发中.*排期调整/);
+  const value=[...storage.entries()].find(([key])=>key.endsWith('/glance-v1'))[1];
+  assert.doesNotMatch(value,/敏感|隐藏|999|推荐卡/);
+});

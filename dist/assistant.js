@@ -70,7 +70,7 @@ const assistantEvidenceActions={
 };
 function assistantGroupEpisodes(row,stage,g,yesterday,profile,settings=defaultAssistantRules){
   const metric=profile.primary_metric,group={segment:stage.number,sid:g.sid,controlSid:g.controlSid,placement:g.placement||''};
-  const identity=date=>['episode',stage.number,group.controlSid,group.sid,group.placement,metric,date];
+  const identity=date=>['episode',stage.number,group.controlSid,group.sid,group.placement,metric,date,...(g.externalBasis?['external',row.monitorVersion]:[])];
   const closed=stage.closed||row.archived||row.state!=='实验中'||stage.expEnd&&stage.expEnd<yesterday;
   const rules=[];
   let current=null,lastChangeDay='',changeDays=0;
@@ -98,7 +98,8 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile,settings=defaultAs
     const state=zero?'零消耗':'指标异动';
     if(!current){
       current=assistantRule(row,identity(day.date),row.title,'',0,group);
-      current.sourceLabel='实验监控';current.aliases=[];
+      current.sourceLabel=g.externalBasis?'外部取数 · 分天监控':'实验监控';current.aliases=[];
+      if(g.externalBasis)current.externalEvidence=true;
       current.episode={firstDate:day.date,lastDate:'',affectedDays:0,consecutiveDays:0,recoveredAt:'',phase:'active',metric:profile.metricLabel};
       rules.push(current);
     }
@@ -110,7 +111,7 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile,settings=defaultAs
     const gap=comparable?control*(traffic[1]/traffic[0])-treatment:null;
     ep.impactYuan=Number.isFinite(gap)&&gap>0?gap:null;
     ep.impactBasis=ep.impactYuan===null?'':basis+' · 对照消耗折算至实验组流量后减去实验组消耗';
-    current.aliases.push(JSON.stringify([row.id,'evidence',day.date,stage.number,g.controlSid,g.sid,group.placement,state]));
+    if(!g.externalBasis)current.aliases.push(JSON.stringify([row.id,'evidence',day.date,stage.number,g.controlSid,g.sid,group.placement,state]));
     if(day.date!==ep.firstDate)current.aliases.push(JSON.stringify([row.id,...identity(day.date)]));
   }
   if(current){
@@ -178,7 +179,7 @@ function previewAssistantRules(form){
   const box=form.querySelector('[data-rule-result]');
   try{
     const draft=ruleDraft(form);
-    const matches=assistantRuleItems(rows,reportToday(),draft).filter(r=>r.bucket==='today');
+    const matches=assistantRuleItems(typeof monitoredDemand==='function'?rows.map(monitoredDemand):rows,reportToday(),draft).filter(r=>r.bucket==='today');
     const grouped=new Map();
     for(const item of matches){
       if(!grouped.has(item.demandId))grouped.set(item.demandId,[]);
@@ -207,7 +208,7 @@ function openAssistantRules(){
     const enabled=Object.keys(conditions).filter(key=>conditionOn(current,group,key)).length;
     return '<details class="as-rule-group"><summary>'+groups[group]+' <span data-rule-count>'+enabled+' / '+Object.keys(conditions).length+' 项启用</span></summary><div class="as-condition-grid">'+switches+'</div>'+fields+'</details>';
   }).join('');
-  openDialog(dhead('规则设置')+`<form id="as-rules-form"><div class="dbody"><p class="as-rule-scope">${demoMode?'本次演练保存在当前浏览器。':'设置对当前公司空间生效。'}当前主指标为${esc(companyProfile.metricLabel)}。</p>
+  openDialog(dhead('规则设置')+`<form id="as-rules-form"><div class="dbody"><p class="as-rule-scope">${demoMode?'本次演练保存在当前浏览器。':'设置对当前公司空间生效。'}公司默认主指标为${esc(companyProfile.metricLabel)}，需求可单独指定。外部数据按版位和分组检查最近 30 个完整日，不用合并结果推断单组。</p>
     <section class="as-rule-preview"><button class="outline" type="button" data-rule-preview>预览命中需求</button><div role="status" data-rule-result>预览按全部可见需求试算，待办列表另计处理状态和负责人。</div></section>${options}<p role="alert" class="exp-error"></p></div>
     <div class="actions"><button type="button" class="outline" data-close>取消</button><button type="submit" class="primary">保存规则</button></div></form>`);
   document.getElementById('as-rules-form').dataset.initial=JSON.stringify(current);
@@ -240,6 +241,20 @@ function assistantRuleItems(records,today,settings=defaultAssistantRules){
   const activeByPair=new Map();
   const pairKey=(id,stage,group)=>JSON.stringify([id,stage,group.controlSid,group.sid,group.placement||'']);
   for(const row of (settings.metrics?records:[])){
+    // A delayed sibling can block an entire external day. Keep a confirmed
+    // workspace zero-spend warning separate; never splice it into an external series.
+    if(row.monitorOriginal&&conditionOn(settings,'metrics','zero')){
+      const original=activeSegment(row.monitorOriginal);
+      for(const group of scopedMetricGroups(original)){
+        const paired=row.metricGroups.find(g=>g.sid===group.sid&&g.controlSid===group.controlSid&&g.placement===group.placement);
+        if(!paired||paired.days.some(d=>d.date===yesterday)||paired.mergedDay===yesterday)continue;
+        const signal=assistantGroupEpisodes(row,original,group,yesterday,demandProfile(original,profile),settings)
+          .find(rule=>rule.bucket==='today'&&rule.episode.state==='零消耗'&&rule.episode.lastDate===yesterday);
+        if(!signal)continue;
+        signal.reason+=' 外部当天尚无分组结果，此提醒仅依据工作区。';
+        rules.push(signal);activeByPair.set(pairKey(row.id,original.number,group),signal);
+      }
+    }
     if(!row.metricGroups?.length&&!row.segmentHistory?.length)continue;
     for(const stage of allSegments(row)){
       if(!stage.metricGroups?.length)continue;
@@ -249,7 +264,7 @@ function assistantRuleItems(records,today,settings=defaultAssistantRules){
       for(const group of stage.metricGroups){
         if((stage.trackingPlacements??stage.placements)?.length&&!(stage.trackingPlacements??stage.placements).includes(group.placement))continue;
         if(!controls.has(group.controlSid)||!treatments.has(group.sid))continue;
-        const episodes=assistantGroupEpisodes(row,stage,group,yesterday,profile,settings);
+        const episodes=assistantGroupEpisodes(row,stage,group,yesterday,stage.analysisMetric?demandProfile(stage,profile):profile,settings);
         for(const rule of episodes){
           rules.push(rule);
           if(rule.bucket==='today')activeByPair.set(pairKey(row.id,stage.number,group),rule);
@@ -268,20 +283,20 @@ function assistantRuleItems(records,today,settings=defaultAssistantRules){
       settings.cpa!=null&&!(Number.isFinite(item.metrics?.cpa?.change)&&item.metrics.cpa.change>=settings.cpa)))continue;
     const episode=activeByPair.get(pairKey(item.id,item.segment,item));
     if(episode){
-      if(['待核对','待出数'].includes(item.state))episode.aliases.push(JSON.stringify([row.id,'evidence',item.date,item.segment,item.controlSid||'',item.sid||'',item.placement||'',item.state]));
+      if(!episode.externalEvidence&&['待核对','待出数'].includes(item.state))episode.aliases.push(JSON.stringify([row.id,'evidence',item.date,item.segment,item.controlSid||'',item.sid||'',item.placement||'',item.state]));
       continue;
     }
-    const metric=profile.metricLabel;
+    const metric=item.metricLabel||profile.metricLabel;
     let reason=item.reason;
     if(item.state==='指标异动'){
       reason=metric+' '+groupNumber(item.change,'%',true)+'（'+item.basis+'），达到 '+groupNumber(profile.threshold,'%')+' 的不利变动阈值。';
     }else if(item.state==='零消耗'){
       reason='实验组消耗为 0 元'+(Number.isFinite(item.control)?'，对照组消耗 '+groupNumber(item.control,' 元'):'')+'。';
     }
-    const identity=['evidence',item.date,item.segment,item.controlSid||'',item.sid||'',item.placement||'',item.state];
+    const identity=['evidence',item.date,item.segment,item.controlSid||'',item.sid||'',item.placement||'',item.state,...(row.monitorVersion?['external',row.monitorVersion]:[])];
     const rule=assistantRule(row,identity,row.title+' · '+item.state,item.date+' · '+(item.armName||'当前实验')+' · '+reason,
       item.state==='零消耗'?0:item.state==='指标异动'?1:6,item);
-    rules.push({...rule,sourceLabel:'实验监控',when:item.date+' 数据',nextStep:assistantEvidenceActions[item.state],statusLabel:'待处理'});
+    rules.push({...rule,...(row.monitorVersion?{externalEvidence:true}:{}),sourceLabel:row.monitorVersion?'外部取数 · 分天监控':'实验监控',when:item.date+' 数据',nextStep:assistantEvidenceActions[item.state],statusLabel:'待处理'});
   }
   return rules;
 }
@@ -317,6 +332,7 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),p
     const rule=entry.kind==='rule'&&(rules.get(entry.ruleKey)||aliases.get(entry.ruleKey));
     const item=rule?{...entry,...rule,status:entry.status,snoozeUntil:entry.snoozeUntil}:{...entry,key:entry.kind==='rule'?'rule/'+entry.ruleKey:entry.id,rank:2};
     if(rule)item.id=entry.id;
+    if(entry.kind==='rule'&&entry.ruleKey?.includes(',"external",'))item.externalEvidence=true;
     const siblings=rule&&related.get(rule.key);
     if(siblings?.length>1){
       // A late partition can join two formerly separate episodes. Keep notes from both.
@@ -327,7 +343,7 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),p
       if(siblings.some(r=>r.focusDate===today))item.focusDate=today;
     }
     item.owner=responsible;
-    item.sourceLabel=rule?.sourceLabel||({date:'定时提醒',days:'完整日提醒'}[entry.kind])||(entry.segment?'实验监控':'需求进度');
+    item.sourceLabel=rule?.sourceLabel||(item.externalEvidence?'外部取数 · 分天监控':'')||({date:'定时提醒',days:'完整日提醒'}[entry.kind])||(entry.segment?'实验监控':'需求进度');
     if(!item.nextStep&&entry.kind==='rule')item.nextStep=entry.segment?'打开该阶段的实验明细，核对原提醒。':'打开关联需求，核对进展。';
     if(entry.status==='done'||entry.status==='ignored'){
       item.bucket='handled';
@@ -342,7 +358,7 @@ function assistantInbox(records,saved,owner,today=reportToday(),now=Date.now(),p
       item.statusLabel=due<=now?'待处理':'待触发';
       item.when=assistantTime(entry.dueAt)+(due<=now?' 已到提醒时间':' 提醒');
     }else if(entry.kind==='days'){
-      const progress=assistantDayProgress(entry,row),ready=progress.count>=entry.minDays;
+      const progress=assistantDayProgress(entry,row?.monitorOriginal||row),ready=progress.count>=entry.minDays;
       item.bucket=ready?'today':progress.closed?'handled':'waiting';
       item.statusLabel=ready?'待处理':progress.closed?'条件已结束':'待触发';
       item.when='第 '+entry.segment+' 段 · 已有 '+progress.count+' / '+entry.minDays+' 个完整日';
@@ -399,7 +415,7 @@ function assistantCurrent(now=Date.now()){
   const sameData=cached&&cached.settings===settings&&cached.rosterKey===rosterKey&&cached.rows===rows&&cached.profile===companyProfile&&cached.owner===owner&&cached.today===today;
   const linkedRows=sameData?cached.linkedRows:rows.map(row=>{
     const owners=storedDemandOwners(row).filter(id=>people.has(id));
-    return {...row,owners,owner:owners.join('、')};
+    return {...(typeof monitoredDemand==='function'?monitoredDemand(row):row),owners,owner:owners.join('、')};
   });
   const rules=sameData?cached.rules:assistantRuleItems(linkedRows.filter(r=>!owner||(r.owners||[r.owner]).includes(owner)),today,settings);
   const items=assistantInbox(linkedRows,saved,owner,today,now,rules);
@@ -438,14 +454,15 @@ function assistantFollowupHistory(item){
 }
 function openAssistantEvidence(item){
   if(!canUseWorkAssistant()||!item.episode)return;
-  const row=rows.find(r=>r.id===item.demandId),stage=row&&allSegments(row).find(s=>s.number===item.segment);
+  const origin=rows.find(r=>r.id===item.demandId),row=item.externalEvidence?monitoredDemand(origin):origin;
+  const stage=row&&allSegments(row).find(s=>s.number===item.segment);
   const group=stage?.metricGroups?.find(g=>g.controlSid===item.controlSid&&g.sid===item.sid&&(g.placement||'')===(item.placement||''));
   const e=item.episode,range={start:e.firstDate,through:e.recoveredAt||e.lastDate};
   const days=group?groupDays(stage,group,range):[];
-  const context=[row?.title,'第 '+item.segment+' 段',item.placement,'对照 '+(item.controlSid||'—')+' / 实验 '+(item.sid||'—')].filter(Boolean).join(' · ');
+  const context=[item.externalEvidence?group?.externalBasis||'外部取数':'工作区',row?.title,'第 '+item.segment+' 段',item.placement,'对照 '+(item.controlSid||'—')+' / 实验 '+(item.sid||'—')].filter(Boolean).join(' · ');
   const measure=groupMetrics.find(([label])=>label===e.metric)||groupMetrics.find(([,key])=>key==='cost');
   const [label,key]=measure;
-  const comparison=['cost','click','imp','deep'].includes(key)?'等流量变化':'相对变化';
+  const comparison=!item.externalEvidence&&['cost','click','imp','deep'].includes(key)?'等流量变化':'相对变化';
   const body=days.length?'<div class="tablewrap"><table><thead><tr><th>完整日</th><th>对照组'+esc(label)+'</th><th>实验组'+esc(label)+'</th><th>'+comparison+'</th></tr></thead><tbody>'+days.map(day=>{
     const entry=periodReading(stage,group,key,[day]);
     return '<tr><td>'+esc(day.date)+(day.date===e.recoveredAt?' · 恢复':'')+'</td><td>'+esc(groupNumber(entry.control,entry.unit))+'</td><td>'+esc(groupNumber(entry.treatment,entry.unit))+'</td><td>'+esc(groupNumber(entry.change,'%',true))+'</td></tr>';
@@ -517,21 +534,21 @@ function assistantRow(item){
   const explanation=datePrefix&&item.when?.startsWith(datePrefix[1])?reason.slice(datePrefix[0].length):reason;
   const context=meta.length?'<small class="as-context">'+esc(meta.join(' · '))+'</small>':'';
   return '<li class="as-item" tabindex="-1" data-assistant-item-key="'+esc(item.key)+'"><div class="as-item-body">'+
-    '<div class="as-origin"><b>'+esc(item.sourceLabel||'提醒')+'</b>'+status+(item.when?'<span>'+esc(item.when)+'</span>':'')+'</div>'+
+    '<div class="as-origin"><b>'+esc(item.sourceLabel==='实验监控'?'实验监控 · 工作区':item.sourceLabel||'提醒')+'</b>'+status+(item.when?'<span>'+esc(item.when)+'</span>':'')+'</div>'+
     '<h3>'+esc(item.title)+'</h3>'+context+
     (!handled&&item.nextStep?'<p class="as-next"><strong>下一步</strong>'+esc(item.nextStep)+'</p>':'')+
     assistantEpisode(item)+(explanation?'<p class="as-reason"><strong>'+(item.kind==='rule'?'触发原因':'备注')+'</strong>'+esc(explanation)+'</p>':'')+
     assistantFollowupHistory(item)+'</div><div class="as-item-actions">'+link+
     (item.rollout?'':actions.slice(0,2).join(''))+
-    '<details class="as-secondary"><summary>更多操作</summary>'+
-      (item.rollout?'':actions.slice(2).join(''))+'<button type="button" data-im-reminder="'+esc(item.key)+'">发送到 IM</button></details></div></li>';
+    (item.rollout&&item.externalEvidence?'':'<details class="as-secondary"><summary>更多操作</summary>'+
+      (item.rollout?'':actions.slice(2).join(''))+(item.externalEvidence?'':'<button type="button" data-im-reminder="'+esc(item.key)+'">发送到 IM</button>')+'</details>')+'</div></li>';
 }
 function assistantList(items){
   return '<ul class="as-items">'+items.map(assistantRow).join('')+'</ul>';
 }
 function aiBriefItems(items){
   const shareable=new Set(rows.filter(r=>r.visibility!=='private').map(r=>r.id));
-  return items.filter(i=>!i.demandId||shareable.has(i.demandId)).slice(0,3);
+  return items.filter(i=>!i.externalEvidence&&(!i.demandId||shareable.has(i.demandId))).slice(0,3);
 }
 function assistantSummaryKey(items){
   return JSON.stringify([companyId,assistantOwner(),reportToday(),items.slice(0,3).map(i=>[i.key,i.title,i.reason])]);
@@ -571,6 +588,7 @@ function renderAssistant(){
   const key=assistantSummaryKey(brief),summary=assistantView.summary,aiText=summary?.key===key?summary.text:'';
   const notice=assistantView.notice;
   root.innerHTML='<div class="as-toolbar"><label>负责人 <select id="as-owner"><option value="">全部负责人</option>'+owners.map(n=>'<option value="'+esc(n)+'" '+(owner===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><small class="as-onsite">站内提醒 · 北京时间</small><button type="button" class="outline" data-rollout-plans>放量计划</button><button type="button" class="outline" data-as-rules>规则设置</button><button type="button" class="primary" data-as-new>新建提醒</button></div>'+
+    (typeof monitorState!=='undefined'&&monitorState.failed?'<p role="status">外部实验数据读取失败，当前提醒可能未更新，请在实验报告核对。</p>':'')+
     '<section class="pool as-inbox"><nav class="as-tabs" aria-label="提醒状态">'+tabbar+'</nav>'+
     '<div class="as-list-head"><p>'+hint[tab]+'</p>'+filter+'</div>'+
     (notice?'<div class="as-notice" role="status">'+esc(notice.text)+' <button type="button" data-as-destination>查看'+tabs.find(([k])=>k===notice.tab)[1]+'</button></div>':'')+

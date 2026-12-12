@@ -201,3 +201,4 @@
 !drizzle/0024_source_read_health.sql
 !drizzle/0025_experiment_lifecycle.sql
 !drizzle/0026_experiment_seed_dedup.sql
+!dist/assistant-evidence.js

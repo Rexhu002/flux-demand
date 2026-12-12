@@ -31,15 +31,16 @@ async function loadCompanyProfile(){
 
 // Each observation keeps its demand, segment, placement and SID pair together.
 function yesterdayEvidence(records,date,profile){
-  const evidence=[],key=profile.primary_metric;
+  const evidence=[];
   for(const row of records){
     const status=reportDemandStatus(row,date);
     if(status.archived||status.state!=='实验中'||row.created&&activityDayFormat.format(new Date(row.created))>date)continue;
     const stage=allSegments(row).find(s=>(!s.start||s.start<=date)&&(!s.closed||s.closed>date));
     if(!stage)continue;
+    const metric=stage.analysisMetric?demandProfile(stage,profile):profile,key=metric.primary_metric;
     const cal=experimentCalendar(stage),arms=knownArms(stage);
     const controls=arms.filter(a=>a.role==='control'),tests=arms.filter(a=>a.role==='treatment');
-    const base={id:row.id,title:row.title,date,segment:stage.number,source:stage.source||row.source||'工作台实验记录'};
+    const base={id:row.id,title:row.title,date,segment:stage.number,metricLabel:metric.metricLabel,source:stage.source||row.source||'工作台实验记录'};
     if(cal.excluded.has(date)||observationDateReason(cal,date)||date<cal.first||date>cal.last){
       evidence.push({...base,state:'仅留档',reason:cal.excluded.get(date)||'不在完整观测期'});continue;
     }
@@ -57,6 +58,9 @@ function yesterdayEvidence(records,date,profile){
           strategy:arm.strategy||group.change,controlStrategy:controlArm.strategy||group.controlStrategy};
         const obs=groupDays(stage,group,{start:date,through:date})[0];
         const delayed=delayedPartitionDates(stage,[arm.sid,group.controlSid]).has(date);
+        if(!obs&&group.mergedDay===date){
+          evidence.push({...item,state:'待核对',reason:'外部数据仅有合并组，无法判断单个策略'});continue;
+        }
         if(!obs||delayed){
           evidence.push({...item,state:'待出数',reason:delayed?'数据源标记分区延迟':group.days.some(d=>d.date===date)?'等待完整自然日数据':'尚无当日配对数据'});continue;
         }
@@ -79,7 +83,7 @@ async function showExperimentFollowup(){
   const ordered=[...flagged,...items.filter(i=>!flagged.includes(i))];
   const body=ordered.map(i=>{
     const meta=['第 '+i.segment+' 段',i.placement,i.sid&&'实验 '+i.sid,i.controlSid&&'对照 '+i.controlSid].filter(Boolean);
-    const values='control' in i?'<p>'+esc(p.metricLabel)+' · 对照 '+groupNumber(i.control)+' / 实验 '+groupNumber(i.treatment)+(i.change!=null?' · '+esc(i.basis)+' '+groupNumber(i.change,'%',true):'')+'</p>':'';
+    const values='control' in i?'<p>'+esc(i.metricLabel||p.metricLabel)+' · 对照 '+groupNumber(i.control)+' / 实验 '+groupNumber(i.treatment)+(i.change!=null?' · '+esc(i.basis)+' '+groupNumber(i.change,'%',true):'')+'</p>':'';
     return '<section><h3>'+esc(i.title)+' · '+esc(i.state)+'</h3><small>'+esc(meta.join(' / '))+'</small>'+values+'<p>'+esc(i.reason)+'</p><small>'+esc(i.source)+'</small></section>';
   }).join('');
   openDialog(dhead('实验分析结果')+'<div class="dbody profile-body"><p>'+esc([date,p.company,p.metricLabel].join(' · '))+' · '+flagged.length+' 项待跟进</p>'+ '<p class="muted">'+(p.agent_path?'公司 Agent · '+esc(p.agent_path):demoMode?'模拟 Hive · 模拟 Agent':experimentFollowupAgent?'工作台数据 · 公司 Agent':'工作台数据 · 内置规则')+'</p><div id="followup-analysis" aria-live="polite"></div>'+(body||'<p>该统计日没有实验中的需求。</p>')+'</div>');

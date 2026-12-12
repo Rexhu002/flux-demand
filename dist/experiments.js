@@ -352,7 +352,7 @@ function experimentTrendPanel(active,stage){
   const spendGroup=groups.map((g,i)=>({i,date:shared.get(g).at(-1)?.date||''})).sort((a,b)=>b.date.localeCompare(a.date))[0];
   const spendDays=completeSpendDays(stage);
   const hasDailySpend=spendDays.length>0;
-  const focus=companyProfile.primary_metric,label=companyProfile.metricLabel;
+  const {primary_metric:focus,metricLabel:label}=demandProfile(stage);
   let preferred='pending';
   if(spendGroup?.date)preferred=spendGroup.i+'/'+focus;
   if(focus==='cost' && hasDailySpend && (!spendGroup?.date || !aggregateLabel && spendDays[0].date>spendGroup.date))preferred='spend';
@@ -387,11 +387,11 @@ function updateWorkspaceTrend(select,stage){
   const panel=select.closest('.core-trend');
   const groups=key?(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage)):[];
   panel.querySelector('h3').textContent='逐日趋势 · '+(key?'各组共同完整日':'工作区日报');
-  panel.querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(companyProfile.metricLabel)+'数据。</p>':select.value==='spend'?workspaceTrendAndDays(completeSpendDays(stage),'消耗','元'):select.value==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,groups[index],key,workspaceTrendDates(stage,groups).get(groups[index]));
+  panel.querySelector('.core-trend-plot').innerHTML=select.value==='pending'?'<p class="exp-empty">等待完整日'+esc(demandProfile(stage).metricLabel)+'数据。</p>':select.value==='spend'?workspaceTrendAndDays(completeSpendDays(stage),'消耗','元'):select.value==='daily'?workspaceTrendAndDays(completeDaily(stage),stage.primaryMetric,stage.unit):groupMetricTrend(stage,groups[index],key,workspaceTrendDates(stage,groups).get(groups[index]));
 }
 
 function workspaceOrdinaryReport(active,stage,row,linked,reportGroups,readOnly=false){
-  const focusLabel=companyProfile.metricLabel;
+  const focusLabel=demandProfile(row).metricLabel;
   const focusReadings=currentExperimentReadouts(row).filter(r=>r.metric===focusLabel);
   const evidence=experimentEvidence(stage);
   const shownEvidence=focusReadings.flatMap(r=>evidenceForReading(evidence,r));

@@ -4,6 +4,11 @@ const baseColumns=['曝光','点击','消耗','深转化'];
 const groupMetrics=[
   ['消耗','cost'],['曝光','imp'],['点击','click'],['CTR','ctr','%'],['深转化','deep'],['CVR','cvr','%'],['CPA','cpa']
 ];
+// A demand can override the display/decision metric. It never changes the identity of a stored time series.
+function demandProfile(row,profile=companyProfile){
+  const selected=row?.analysisMetric&&groupMetrics.find(([,key])=>key===row.analysisMetric);
+  return selected?{...profile,primary_metric:selected[1],metricLabel:selected[0]}:profile;
+}
 function groupColumns(custom){
   return ['日期',...(custom?[...baseColumns,'CVR 转化数','CVR 基数']:baseColumns).flatMap(n=>['对照'+n,'实验'+n]),'对照入组量（可选）','实验入组量（可选）'];
 }
@@ -162,6 +167,7 @@ function hasGroupTraffic(day){
   return Array.isArray(day.traffic)&&day.traffic.length===2&&day.traffic.every(v=>Number.isSafeInteger(v)&&v>=0);
 }
 function groupTraffic(group,days){
+  if(group.externalBasis)return {actual:false,traffic:[null,null],scale:1,basis:group.externalBasis+' · 原值对比'};
   const actual=days.length>0&&days.every(hasGroupTraffic);
   if(group.mergedPlacements&&!actual&&days.some(d=>d.traffic||d.partialTraffic)){
     return {actual:false,traffic:[null,null],scale:null,basis:'实际入组量仅覆盖部分版位或日期，暂无法折算'};
@@ -261,7 +267,7 @@ function experimentEvidence(stage,through=reportToday()){
   const arms=knownArms(stage),controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
   const groups=scopedMetricGroups(stage,arms);
   const entries=groups.map(g=>observationEvidence(stage,g,through));
-  const scalarMetric=companyProfile.metricLabel||'消耗';
+  const scalarMetric=demandProfile(stage).metricLabel||'消耗';
   const solePair=controls.length===1&&treatments.length===1?{controlSid:controls[0].sid,sid:treatments[0].sid}:null;
   const daily=observationEvidence(stage,null,through,scalarMetric,solePair);
   if((!entries.length&&!treatments.length)||(daily.complete&&(!entries.some(e=>e.complete)||!solePair)))entries.push(daily);
@@ -331,7 +337,7 @@ function periodReading(stage,g,key,days=groupDays(stage,g)){
   return {date:days.at(-1).date,start:days[0].date,days:days.length,assigned:actual?traffic:null,kind:days.length+' 个完整日',sid:g.sid,controlSid:g.controlSid,
     group:[g.name,g.sid&&'（'+(g.controlSid||'—')+' / '+g.sid+'）'].filter(Boolean).join(''),placement:g.placement,metric:label,
     unit:({ctr:'%',cvr:'%',cost:'元',cpa:'元'})[key]||'次',control:m.control,treatment:m.treatment,change:m.change,
-    comparison:volume?'等流量变化':'相对变化',basis:volume?(scale==null?'缺少有效分流量':basis):'期间合计比率',
+    comparison:volume&&!g.externalBasis?'等流量变化':'相对变化',basis:volume?(scale==null?'缺少有效分流量':basis):'期间合计比率',
     metrics:groupMetrics.filter(([,k])=>k!==key).map(([label,k])=>({label,lift:metrics[k].change}))};
 }
 function dailyPeriodReading(series){

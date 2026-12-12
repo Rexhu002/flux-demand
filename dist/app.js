@@ -81,7 +81,7 @@ function experimentSelected(row){
 }
 function overviewRows(){
   const query=view.q.trim().toLowerCase();
-  return scope().filter(row=>(!query||(row.title+' AD-'+row.id).toLowerCase().includes(query))&&experimentSelected(row)&&
+  return scope().filter(row=>(!query||demandMatch(row,query))&&experimentSelected(row)&&
     anySelected(view.pr,[row.priority])&&(!view.owner.length||anySelected(view.owner,demandOwners(row)))&&anySelected(view.engineer,row.engineers||[]));
 }
 function filtered(group=overviewRows()){
@@ -144,6 +144,7 @@ if(!boardOpen){if(!openedBoardView)boardFromMockMonitor=false;destroyBoardChart(
 const reportsOpen=view.nav==='工作报告';
 const assistantOpen=view.nav==='工作助理';
 $('#assistant-space').hidden=!assistantOpen;
+if(typeof loadMonitorEvidence==='function')loadMonitorEvidence();
 syncAssistantCount();
 const homeOpen=view.nav==='首页';
 $('#home-space').hidden=!homeOpen;
@@ -309,7 +310,7 @@ function refreshDemandState(id){
   window.scrollTo(x,y);
 }
 function draw(){clearTimeout(demandSearchTimer);document.querySelector('.pooltitle [data-pool-density]')?.remove?.();closeCell(true);showDemandFilters();const group=overviewRows(),data=filtered(group);$('#metrics').innerHTML=demandCards(group);$('#poolcount').textContent=data.length;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('active',view.layout===b.dataset.layout));
-const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);saveDemandPreferences();
+const pages=Math.max(1,Math.ceil(data.length/per));view.page=Math.min(view.page,pages);saveDemandPreferences();drawNamedViews();
 if(view.layout==='board'&&!data.length){
   $('#results').innerHTML=emptyDemandBoard(scope().length);$('#pager').innerHTML='';return;
 }
@@ -431,7 +432,7 @@ function details(id){
   const overview='<section class="request-overview"><div class="request-summary-line"><span class="code muted">AD-'+r.id+' · '+esc(r.cat)+(r.visibility==='private'?' · 仅自己可见':'')+(r.archived?' · 已归档':'')+'</span>'+
     pill(r.priority,prs,prColors,true)+documentAction+'</div>'+
     '<div class="request-intro"'+(r.demandSummary?'':' hidden')+'><h3>需求概述</h3><p>'+esc(r.demandSummary||'')+'</p></div>'+
-    '<dl class="request-facts">'+fact('主指标',r.metric||'待补充')+fact('负责人',demandOwnerText(r))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
+    '<dl class="request-facts">'+fact('主指标',demandProfile(r).metricLabel+(r.analysisMetric?'':' · 跟随公司'))+(r.metric?fact('目标说明',r.metric):'')+fact('负责人',demandOwnerText(r))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).map(assignmentDisplay).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+(r.demandEnd?fact('需求结束日期',r.demandEnd):'')+(r.externalEnd?fact('外部取数截止日',r.externalEnd):'')+'</dl></section>';
   const history=demandActivityTimeline(r);
   openDialog(dhead('需求详情',r.title,r.state)+'<div class="dbody request-detail">'+overview+DemandTimeline.render(DemandTimeline.events(r),r.state)+demandExperimentSummary(r)+(hasLinkedExperiment(r)?'<section class="request-config"><h3>实验数据</h3>'+poolExperimentResult(r,currentExperimentReadouts(r))+'</section>':'')+diagnosisDetail(r)+
@@ -451,7 +452,8 @@ function form(r){
   activeId=r?.id??null;
   const overview='<section class="demand-edit-section"><label class="field">需求名称<input name="title" required maxlength="100" value="'+esc(r?.title)+'"></label>'+
     '<label class="field">需求概述<textarea name="demandSummary" rows="2" maxlength="4000" placeholder="简述这项需求要做什么">'+esc(r?.demandSummary)+'</textarea></label>'+
-    '<div class="demand-edit-grid"><label class="field">主指标<input name="metric" maxlength="500" value="'+esc(r?.metric)+'"></label>'+
+    '<div class="demand-edit-grid"><label class="field">主指标<select name="analysisMetric"><option value="">跟随公司 · '+esc(companyProfile.metricLabel)+'</option>'+groupMetrics.map(([label,key])=>'<option value="'+key+'" '+(r?.analysisMetric===key?'selected':'')+'>'+label+(key==='cpa'?'（下降为正向）':'')+'</option>').join('')+'</select></label>'+
+    '<label class="field">目标说明<input name="metric" maxlength="500" placeholder="选填，例如目标提升 3%" value="'+esc(r?.metric)+'"></label>'+
     placementPicker('placements',r?.placements||[],r||{},'未指定')+((r?.archived||r?.state==='已结束')&&hasLinkedExperiment(r)?'<label class="field">外部取数截止日<input name="externalEnd" type="date" value="'+esc(r.externalEnd||r.demandEnd||r.collected||r.expEnd||'')+'"></label>':'')+'</div></section>';
   const plan='<section class="demand-edit-section"><h3>协作与排期</h3><div class="demand-edit-grid demand-plan-fields">'+
     selectField('状态','state',states,r?.state)+selectField('策略方向','cat',cats,r?.cat??view.nav)+
@@ -539,7 +541,7 @@ document.addEventListener('submit', async event => {
   if(fd.has('externalEnd'))values.externalEnd=String(fd.get('externalEnd')||'');
   values.owners=selectedPeople(fd,'owner');
   values.owner=values.owners.join('、');
-  for (const key of ['title','cat','priority','state','metric','demandSummary','prdUrl']) {
+  for (const key of ['title','cat','priority','state','metric','analysisMetric','demandSummary','prdUrl']) {
     values[key] = String(fd.get(key) || '').trim();
   }
   const previous = rows.find(row=>row.id===activeId);
@@ -557,7 +559,7 @@ document.addEventListener('submit', async event => {
     return;
   }
   const now = new Date().toISOString();
-  const labels = {...fieldLabels,externalEnd:'外部取数截止日', title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',metric:'主指标',demandSummary:'需求概述',prdUrl:'PRD 链接',engineers:'参与研发'};
+  const labels = {...fieldLabels,externalEnd:'外部取数截止日', title:'名称',cat:'策略方向',priority:'优先级',state:'状态',owner:'负责人',metric:'目标说明',analysisMetric:'主指标',demandSummary:'需求概述',prdUrl:'PRD 链接',engineers:'参与研发'};
   const changes = [];
   for (const [name,value] of Object.entries(values)) {
     if (!previous) break;
@@ -568,7 +570,8 @@ document.addEventListener('submit', async event => {
     const before = name==='engineers' ? [...(previous[name]||[])].sort().join('、') : previous[name]??'';
     const after = name==='engineers' ? [...value].sort().join('、') : value;
     if (after === before) continue;
-    if (['metric','demandSummary','title','conclusion','source','guardrail','prdUrl'].includes(name)) changes.push('更新'+labels[name]);
+    if(name==='analysisMetric')changes.push('主指标调整为'+(value?demandProfile(values).metricLabel:'跟随公司'));
+    else if (['metric','demandSummary','title','conclusion','source','guardrail','prdUrl'].includes(name)) changes.push('更新'+labels[name]);
     else changes.push(labels[name]+'由「'+(before||'未填写')+'」调整为「'+(after||'未填写')+'」');
   }
   const checkbox=event.target.elements.privateDemand;
@@ -622,7 +625,7 @@ document.addEventListener('submit', async event => {
   }
   toast(previous?'需求已更新':'需求已创建');
 });
-function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','主指标','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接','需求概述'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,demandOwnerText(r),r.desc,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||'',r.demandSummary||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
+function exportRows(){const data=filtered();const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};const lines=[['编号','需求名称','策略方向','优先级','绝对优先级','状态','负责人','业务问题与预期收益','主指标','目标说明','参与研发',...Object.values(fieldLabels),'最近完整日相对变化','更新时间','已归档','决策与变更记录','PRD 链接','需求概述'],...data.map(r=>['AD-'+r.id,r.title,r.cat,r.priority,r.rank??'',r.state,demandOwnerText(r),r.desc,demandProfile(r).metricLabel,r.metric,(r.engineers||[]).join('、'),...Object.keys(fieldLabels).map(k=>r[k]??''),relativeChange(completeDaily(r)[0]||{}),r.updated,r.archived?'是':'否',r.logs.map(l=>l.at+' '+l.text).join('\n'),r.prdUrl||'',r.demandSummary||''])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='策略需求-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出 '+data.length+' 条需求')}
 document.addEventListener('click',async e=>{
   const remind=e.target.closest('[data-assistant-remind]');
   if(remind&&canUseWorkAssistant()){

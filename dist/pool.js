@@ -43,7 +43,7 @@ function selectCell(r, field, options, html) {
 }
 
 function currentExperimentReadouts(row){
-  const key=companyProfile.primary_metric,linked=sidSpendReadings(row);
+  const key=demandProfile(row).primary_metric,linked=sidSpendReadings(row);
   const groups=linked?.groups||row.metricGroups||[];
   const results=groups.map(g=>periodReading(row,g,key)).filter(Boolean);
   const main=dailyPeriodReading(completeDaily(row)),spend=dailyPeriodReading(completeSpendDays(row));
@@ -75,10 +75,10 @@ function homeReportAttrs(r){
 }
 function homeBaseline(r){return r?.method==='did'?'按对照趋势推算':'对照组';}
 function homeMetricLabel(label){return ({'点击':'点击数','深转化':'转化数'})[label]||label;}
-function experimentGlanceReading(r,evidence=[]){
+function experimentGlanceReading(r,evidence=[],row){
   const formatValue=v=>Number(v).toLocaleString('zh-CN',{maximumSignificantDigits:9})+(r.unit?' '+r.unit:'');
   const delta=deskChange(r);
-  return '<section class="glance-observation"><small class="glance-caption">'+esc([r.metric===companyProfile.metricLabel?'主指标':'辅助指标',r.group,r.placement,r.kind,r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date].filter(Boolean).join(' · '))+'</small>'+
+  return '<section class="glance-observation"><small class="glance-caption">'+esc([r.metric===demandProfile(row).metricLabel?'主指标':'辅助指标',r.group,r.placement,r.kind,r.start&&r.start!==r.date?r.start+' 至 '+r.date:r.date].filter(Boolean).join(' · '))+'</small>'+
     '<div class="glance-reading"><span>'+esc(r.metric)+' · '+esc(r.comparison||'相对变化')+'</span>'+homeDeltaValue('strong',delta)+'</div>'+
     '<dl class="glance-pair"><div><dt>'+homeBaseline(r)+'</dt><dd>'+esc(formatValue(r.control))+'</dd></div><div><dt>实验组</dt><dd>'+esc(formatValue(r.treatment))+'</dd></div></dl>'+
     (Number(r.control)===0&&r.method!=='did'?'<small>对照值为 0，无法计算相对变化</small>':'')+
@@ -89,9 +89,16 @@ function experimentGlanceReading(r,evidence=[]){
 function adjustGroupButton(row){
   return row.archived?'':'<button type="button" class="glance-open" data-switch-sid="'+row.id+'">实验配置</button>';
 }
+function homeDirectionMix(row,readings){
+  if(readings.length<2||readings.some(r=>r.source!==readings[0].source||(r.method||r.comparison)!==(readings[0].method||readings[0].comparison)))return '';
+  return selectDirection(readings.flatMap(r=>{
+    const delta=r.effect??r.change??(r.control===0?r.treatment:null);
+    return Number.isFinite(delta)?[{sign:Math.sign(delta),lift:r.change}]:[];
+  }),experimentMetricSpec(row)).splitLabel;
+}
 function experimentGlanceCard(row,readings){
   const projected=readings.some(r=>r.source);
-  const waiting=readings.some(r=>r.metric===companyProfile.metricLabel)?'':'<p class="glance-wait workspace-empty">主指标 · '+esc(companyProfile.metricLabel)+'　等待完整日数据</p>';
+  const waiting=readings.some(r=>r.metric===demandProfile(row).metricLabel)?'':'<p class="glance-wait workspace-empty">主指标 · '+esc(demandProfile(row).metricLabel)+'　等待完整日数据</p>';
   const linked=projected?null:sidSpendReadings(row),pending=linked?.pending;
   const target=[experimentCalendar(row).last,row.expEnd||'9999'].sort()[0];
   const paired=linked?.groups||[],ready=paired.flatMap(g=>{
@@ -103,10 +110,11 @@ function experimentGlanceCard(row,readings){
   const coverage=paired.length||unpaired?target+' · '+ready.length+'/'+(paired.length+unpaired)+' 组配对数据齐备'+(zero.length?' · '+zero.join('、')+' 当日零消耗':''):'';
   const decision=row.experimentDecisions?.at(-1);
   const decisionLabel=decision?'<small class="glance-decision">最近决策 · '+esc(decision.outcome)+' · '+esc(activityDayFormat.format(new Date(decision.at)))+'</small>':'';
-  const evidence=projected?[]:experimentEvidence(row),primary=readings.filter(r=>r.metric===companyProfile.metricLabel);
+  const evidence=projected?[]:experimentEvidence(row),primary=readings.filter(r=>r.metric===demandProfile(row).metricLabel);
   const shown=primary.flatMap(r=>evidenceForReading(evidence,r));
   const remaining=evidence.filter(e=>!shown.includes(e));
-  const body=decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[])).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
+  const mix=homeDirectionMix(row,primary);
+  const body=(mix?'<small class="direction-mix">'+mix+'</small>':'')+decisionLabel+(coverage?'<p class="glance-coverage">'+esc(coverage)+'</p>':'')+waiting+readings.map(r=>experimentGlanceReading(r,primary.includes(r)?evidenceForReading(evidence,r):[],row)).join('')+evidenceMarkup(remaining,true,true)+(pending?'<p class="glance-wait">'+esc(pending)+'</p>':'');
   const groups=row.experimentArms?row.experimentArms.map(a=>a.name+' · '+a.sid).join(' / '):row.sid?'SID '+row.sid:'';
   return '<article class="glance-card" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(readings.length)+'"><header class="glance-context"><span class="record-title-line"><button class="glance-demand" data-id="'+row.id+'">'+esc(row.title)+'</button>'+pill(row.state,states,stateColors)+'</span><button type="button" class="mobile-exp-link" aria-label="查看'+esc(row.title)+'实验明细" data-experiment-link="'+row.id+'"'+homeReportAttrs(readings[0])+'>'+icon('right')+'</button>'+
     (groups?'<small>'+esc(groups)+'</small>':'')+'</header>'+body+
@@ -148,7 +156,7 @@ function deskEvidence(row,r,pendingSid){
     '<dl class="desk-pair"><div><dt>'+homeBaseline(r)+'</dt><dd>'+esc(deskValues(r.control,r.unit,r.metric))+'</dd></div><div><dt>实验组</dt><dd>'+esc(deskValues(r.treatment,r.unit,r.metric))+'</dd></div></dl>'+
     evidenceMarkup(evidenceForReading(entries,r))+'<p class="desk-basis">'+esc(qualify)+'</p>'+
     (metrics.length?'<dl class="desk-lifts">'+metrics.map(m=>'<div><dt>'+esc(homeMetricLabel(m.label))+'</dt>'+homeDeltaValue('dd',homeAuxChange(m))+'</div>').join('')+'</dl>':'')+
-    (group?'<section class="desk-trend"><h3>逐日'+esc(r.metric)+'趋势</h3><p>对照组 <i></i> 实验组 <b></b></p>'+groupMetricTrend(row,group,companyProfile.primary_metric)+'</section>':'');
+    (group?'<section class="desk-trend"><h3>逐日'+esc(r.metric)+'趋势</h3><p>对照组 <i></i> 实验组 <b></b></p>'+groupMetricTrend(row,group,demandProfile(row).primary_metric)+'</section>':'');
 }
 function renderDeskInspector(item){
   const panel=$('#home-inspector');
@@ -173,16 +181,17 @@ function glanceComparison(demands,counts){
   const q=deskQuery.trim().toLowerCase();
   for(const {row,readings} of demands){
     const arms=knownArms(row);
-    const primary=readings.filter(r=>r.metric===companyProfile.metricLabel);
-    const candidates=primary.map(reading=>({reading,group:reading.group||reading.metric}));
+    const primary=readings.filter(r=>r.metric===demandProfile(row).metricLabel);
+    const mix=homeDirectionMix(row,primary);
+    const candidates=primary.map((reading,index)=>({reading,group:reading.group||reading.metric,mix:index===0?mix:''}));
     for(const arm of arms.filter(a=>a.role==='treatment'&&!primary.some(r=>r.source))){
       if(!primary.some(r=>r.sid===arm.sid||(!r.sid&&arms.filter(a=>a.role==='treatment').length===1)))candidates.push({reading:null,pendingSid:arm.sid,group:arm.name+' · '+arm.sid});
     }
     if(!candidates.length)candidates.push({reading:null,group:'待出数'});
-    candidates.forEach(({reading,group,pendingSid})=>{
+    candidates.forEach(({reading,group,pendingSid,mix})=>{
       if(deskPlacement&&reading?.placement!==deskPlacement)return;
       if([row.title,'AD-'+row.id,row.experimentId,group,reading?.placement,...arms.filter(a=>a.role==='control'||reading?.source&&group.includes(a.name)).map(a=>a.sid)].join(' ').toLowerCase().includes(q)){
-        entries.push({key:encodeURIComponent(JSON.stringify([row.id,runNumber(row),reading?.controlSid,reading?.sid,reading?.placement||'',group])),row,reading,group,pendingSid});
+        entries.push({key:encodeURIComponent(JSON.stringify([row.id,runNumber(row),reading?.controlSid,reading?.sid,reading?.placement||'',group])),row,reading,group,pendingSid,mix});
       }
     });
   }
@@ -202,15 +211,16 @@ function glanceComparison(demands,counts){
   const selected=entries.find(e=>e.key===deskSelection)||entries[0];
   deskSelection=selected?.key||'';
   renderDeskInspector(selected);
-  const metric=companyProfile.metricLabel;
+  const labels=new Set(entries.map(e=>demandProfile(e.row).metricLabel));
+  const metric=labels.size===1?[...labels][0]:'主指标';
   const comparisons=new Set(entries.filter(e=>e.reading).map(e=>e.reading.comparison||'相对变化'));
   const uniform=comparisons.size===1;
   const normalized=uniform&&comparisons.has('等流量变化');
   const hasDid=entries.some(e=>e.reading?.method==='did');
   const head=['实验名称 / 分组',(hasDid?'比较基准':'对照组')+metric,'实验组'+metric,(normalized?'等流量':'')+metric+'变化','点击数变化','转化数变化','CTR 变化','CVR 变化','CPA 变化'];
-  const body=entries.map(({key,row,reading:r,group})=>{
+  const body=entries.map(({key,row,reading:r,group,mix})=>{
     const active=key===deskSelection,delta=r?deskChange(r):'待出数';
-    return '<tr class="'+(active?'selected':'')+'" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(r)+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([group,r?.placement,r?.kind&&r.source?r.kind:''].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+homeDeltaValue('span',delta)+'</span></th>'+
+    return '<tr class="'+(active?'selected':'')+'" data-glance-demand="'+row.id+'" data-workspace-ready="'+Boolean(r)+'" data-desk-row="'+key+'"><th scope="row"><button type="button" aria-controls="home-inspector" aria-pressed="'+active+'" data-desk-select="'+key+'">'+esc(row.title)+'</button><small>'+esc([labels.size>1?demandProfile(row).metricLabel:'',group,mix,r?.placement,r?.kind&&r.source?r.kind:''].filter(Boolean).join(' · '))+'</small><span class="desk-mobile-delta">'+esc(r?.comparison==='等流量变化'?'等流量'+metric:metric)+' '+homeDeltaValue('span',delta)+'</span></th>'+
       [deskValues(r?.control,r?.unit,r?.metric),deskValues(r?.treatment,r?.unit,r?.metric),delta,...['点击','深转化','CTR','CVR','CPA'].map(label=>deskAux(r,label))].map((v,i)=>'<td class="'+(i===2?'desk-delta '+homeDeltaClass(v):i>2?homeDeltaClass(v):'')+'">'+(i===2&&r?'<button type="button" class="delta-evidence" aria-controls="home-inspector" aria-label="'+esc(row.title+' · '+group+' · '+(r.comparison||'相对变化')+' '+v+'，查看计算依据')+'">'+esc(v)+'</button>'+(!uniform?'<small>'+esc(r.comparison||'相对变化')+'</small>':''):esc(v))+'</td>').join('')+'</tr>';
   }).join('');
   const choice=(v,label,active)=>'<option value="'+esc(v)+'" '+(v===active?'selected':'')+'>'+esc(label)+'</option>';
@@ -266,13 +276,14 @@ function syncHomeFeeds(panel,eligible){
   for(const row of wanted){
     if(homeFeeds.has(row))continue;
     const node=document.createElement('experiment-availability');
-    Object.assign(node.dataset,{company:companyId,demand:String(row.id),segment:String(runNumber(row)),compact:'1'});
+    Object.assign(node.dataset,{company:companyId,demand:String(row.id),segment:String(runNumber(row)),analysisMetric:row.analysisMetric||'',compact:'1'});
     node.hidden=true;
     node.homePanel=panel;
     node.homeReceive=(run,failed)=>{
       if(!homeFeeds.has(row)||node.dataset.company!==companyId)return;
+      const previousFailure=node.failed;node.failed=failed;
       if(failed&&node.run)return; // keep the last successful result during a transient read failure
-      if(JSON.stringify(node.run||null)===JSON.stringify(run))return;
+      if(previousFailure===failed&&JSON.stringify(node.run)===JSON.stringify(run))return;
       node.run=run;
       if(homePaintPending||view.nav!=='首页')return;
       homePaintPending=true;
@@ -290,10 +301,10 @@ function syncHomeFeeds(panel,eligible){
     homeFeeds.set(row,node);panel.before(node);
   }
 }
-function homeDidReading(candidate,group,placement,w,source){
+function homeDidReading(candidate,group,placement,w,source,row){
   if(!candidate)return null;
   const values=candidate.net;
-  const metric=experimentMetricSpec(),main=values[metric.key];
+  const metric=experimentMetricSpec(row),main=values[metric.key];
   return {method:'did',source,pairKey:candidate.pairKey,metric:metric.label,unit:homeMetricUnit(metric.key),group,placement,start:w.start,date:w.end,
     kind:(source==='external'?'外部取数':'工作区')+' · DID 实验',comparison:Number.isFinite(candidate.lift)?'DID 相对净变化':'DID 净变化',basis:'基准为按对照组趋势推算的实验组指标',
     control:main.reference,treatment:main.reference+main.effect,change:candidate.lift,effect:main.effect,
@@ -305,9 +316,9 @@ function homeExternalReadings(run,w){
   if(!run)return [];
   if(w){
     if(!run.did||['start','intervention','end','baselineEnd'].some(k=>w[k]!==run.did[k]))return [];
-    return externalDidCandidates(run).map(c=>homeDidReading(c,c.group,c.placement,c.start?{start:c.start,end:c.date}:w,source));
+    return externalDidCandidates(run).map(c=>homeDidReading(c,c.group,c.placement,c.start?{start:c.start,end:c.date}:w,source,run));
   }
-  const metric=experimentMetricSpec(),factor=['ctr','cvr'].includes(metric.key)?100:1;
+  const metric=experimentMetricSpec(run),factor=['ctr','cvr'].includes(metric.key)?100:1;
   return externalOrdinaryCandidates(run).map(c=>({source,method:'ordinary',pairKey:c.pairKey,metric:metric.label,unit:homeMetricUnit(metric.key),
     group:c.group,placement:c.placement,start:c.start,date:c.date,kind:(source==='workspace'?'工作区':'外部取数')+' · 普通实验',comparison:'相对变化',
     basis:run.overview?'全部版位 · 本段完整日累计':run.aggregation==='source_group_mean'?'组均值 · 最近完整日':'组总量 · 最近完整日',
@@ -315,7 +326,7 @@ function homeExternalReadings(run,w){
     metrics:Object.entries(poolMetricNames).filter(([k])=>k!==metric.key).map(([k,label])=>({label,lift:c.changes?c.changes[k]:measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift}))}));
 }
 function homeReadouts(row,today){
-  const key=today+'/'+companyProfile.primary_metric,run=homeFeeds.get(row)?.run;
+  const key=today+'/'+demandProfile(row).primary_metric,run=homeFeeds.get(row)?.run;
   const cached=homeReadoutCache.get(row);
   if(cached?.key===key&&cached.run===run)return cached.readings;
   const w=summaryDidWindow(row);
@@ -325,8 +336,8 @@ function homeReadouts(row,today){
   else if(!readings.length&&!external?.overview){
     if(w){
       const sources=didSources(row,w);
-      readings=workspaceDidComparisons(row,w).map(p=>homeDidReading(didCandidate(didSummaryValues(p),p.label),p.label,
-        sources.find(s=>s.key===p.key)?.group.placement,w,'workspace')).filter(Boolean);
+      readings=workspaceDidComparisons(row,w).map(p=>homeDidReading(didCandidate(didSummaryValues(p),p.label,false,row),p.label,
+        sources.find(s=>s.key===p.key)?.group.placement,w,'workspace',row)).filter(Boolean);
     }else readings=currentExperimentReadouts(row);
   }
   homeReadoutCache.set(row,{key,run,readings});
@@ -343,7 +354,8 @@ function renderDemandGlance(){
   const counts={total:demands.length,ready:demands.filter(item=>item.readings.length).length};
   const comparison=glanceView==='table'&&demands.length?glanceComparison(demands,counts):'';
   const modes='<div class="compare-modes" aria-label="展示方式" role="group">'+[['cards','卡片'],['table','对照表']].map(([key,label])=>'<button type="button" data-glance-view="'+key+'" aria-pressed="'+(glanceView===key)+'">'+label+'</button>').join('')+'</div>';
-  const heading='<header class="glance-head"><h2>实验中需求表现</h2>'+modes+experimentScopeButtons('data-glance-scope',glanceScope)+'<span data-glance-coverage>'+counts.ready+' 项需求有数据 · '+(counts.total-counts.ready)+' 项待出数</span></header>';
+  const changes=typeof glanceChanges==='function'?glanceChanges(active,demands,panel.querySelector?.('.home-changes')?.open):'';
+  const heading=changes+'<header class="glance-head"><h2>实验中需求表现</h2>'+modes+experimentScopeButtons('data-glance-scope',glanceScope)+'<span data-glance-coverage>'+counts.ready+' 项需求有数据 · '+(counts.total-counts.ready)+' 项待出数</span></header>';
   if(glanceView!=='table'||!demands.length)renderDeskInspector(null);
   if(demands.length){
     panel.innerHTML=heading+(glanceView==='table'?comparison:'<div class="glance-grid">'+demands.map(({row,readings})=>experimentGlanceCard(row,readings)).join('')+'</div>');
@@ -381,7 +393,7 @@ try{mobileFullTable=localStorage.getItem('flowdesk-pool-all-columns')==='1';}cat
 document.addEventListener('click',event=>{
   if(!event.target.closest('[data-pool-density]'))return;
   mobileFullTable=!mobileFullTable;
-  try{localStorage.setItem('flowdesk-pool-all-columns',mobileFullTable?'1':'0');}catch{}
+  try{if(!demandPreferenceKey)localStorage.setItem('flowdesk-pool-all-columns',mobileFullTable?'1':'0');}catch{}
   draw();
   document.querySelector('[data-pool-density]')?.focus({preventScroll:true});
 });

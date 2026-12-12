@@ -7,10 +7,16 @@ const findResults = document.getElementById('find-results');
 function drawFinder(){
   const term=findInput.value.trim().toLocaleLowerCase();
   const pages=Object.values(workspaceRoutes).filter(name=>(name!=='工作助理'||canUseWorkAssistant())&&(name!=='数据管理'||canViewSchedules())&&name.toLocaleLowerCase().includes(term));
-  const demands=rows.filter(r=>!r.archived&&[r.title,'AD-'+r.id,demandOwnerText(r)].some(v=>String(v||'').toLocaleLowerCase().includes(term))).sort(byPoolRank);
+  const matches=new Map();
+  const demands=rows.filter(r=>{
+    if(r.archived)return false;
+    const result=demandMatch(r,term);
+    if(result)matches.set(r,result.label);
+    return !!result;
+  }).sort(byPoolRank);
   const group=(label,items)=>items.length?'<section><h3>'+label+'</h3>'+items.join('')+'</section>':'';
   findResults.innerHTML=group('页面',pages.map(n=>'<button type="button" data-find-page="'+esc(n)+'"><span>'+esc(n)+'</span>'+icon('right')+'</button>'))+
-    group(term?'需求':'优先需求',demands.slice(0,term?50:5).map(r=>'<button type="button" data-find-row="'+esc(r.id)+'"><span>'+esc(r.title)+'<small>AD-'+esc(r.id)+' · '+esc(demandOwnerText(r))+' · '+esc(r.state)+'</small></span>'+icon('right')+'</button>'))||
+    group(term?'需求':'优先需求',demands.slice(0,term?50:5).map(r=>'<button type="button" data-find-row="'+esc(r.id)+'"><span>'+esc(r.title)+'<small>AD-'+esc(r.id)+' · '+esc(demandOwnerText(r))+' · '+esc(r.state)+(matches.get(r)?' · '+esc(matches.get(r)):'')+'</small></span>'+icon('right')+'</button>'))||
     '<p role="status">没有匹配的页面或需求。</p>';
 }
 function openFinder(){

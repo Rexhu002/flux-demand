@@ -39,6 +39,7 @@ function commitPoolWidth(handle, width) {
   if (width===undefined) poolWidths.delete(field);
   else poolWidths.set(field,width);
   applyPoolWidth(handle,width);
+  if(typeof demandPreferenceKey!=='undefined'&&demandPreferenceKey){saveDemandPreferences();drawNamedViews();return;}
   try {
     if (width===undefined) localStorage.removeItem(widthKey(field));
     else localStorage.setItem(widthKey(field),String(width));
