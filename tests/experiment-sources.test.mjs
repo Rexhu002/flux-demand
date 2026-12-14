@@ -126,16 +126,25 @@ test('matching demand ids in two companies, assigned member scope and read-only 
 });
 test('expired lease resumes once; a disabled or private in-flight query cannot publish results',async t=>{
   const h=fixture(t);await h.enable();await h.save(demand);
-  await h.db.batch([h.db.prepare("UPDATE experiment_runs SET request='from-dead-process',lease=?").bind(Date.now()+100)]);
-  h.restart();await h.tick(()=>assert.fail('unexpired lease ran'));
+  // Simulate both sides of expiry independently of the time SQLite takes to reopen.
+  const leaseUntil=Date.now()+100;
+  await h.db.batch([h.db.prepare("UPDATE experiment_runs SET request='from-dead-process',lease=?").bind(leaseUntil)]);
+  h.restart();
   let calls=0;
-  await Promise.all([1,2].map(()=>h.tick(simulated('2020-11-22',()=>calls++),Date.now()+200)));assert.equal(calls,1);
+  const adapter=simulated('2020-11-22',()=>calls++);
+  // Assert outside the adapter because the scheduler handles thrown errors as source failures.
+  await h.tick(adapter,leaseUntil-1);
+  assert.equal(calls,0,'unexpired lease ran');
+  await Promise.all([h.tick(adapter,leaseUntil),h.tick(adapter,leaseUntil)]);
+  assert.equal(calls,1,'only one worker may resume at expiry');
   await h.db.batch([h.db.prepare('UPDATE experiment_runs SET cursor=NULL,due=0')]);
   const started=Promise.withResolvers(),release=Promise.withResolvers();
   const stale=h.tick(async(url,init)=>{started.resolve();await release.promise;return Response.json(mockExperimentResult(JSON.parse(init.body)));});
   await started.promise;await h.json(settings,{source:null});await h.save({...demand,visibility:'private'});
   release.resolve();await stale;assert.deepEqual(await h.json(detail),{enabled:false});
-  await h.enable();await h.tick(()=>assert.fail('private experiment queried'));assert.equal((await h.api(detail)).status,404);
+  await h.enable();await h.tick(adapter);
+  assert.equal(calls,1,'private experiment queried');
+  assert.equal((await h.api(detail)).status,404);
   assert.equal(h.db.prepare('SELECT count(*) n FROM experiment_days').all().results[0].n,0);
 });
 
