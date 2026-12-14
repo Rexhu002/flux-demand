@@ -98,7 +98,7 @@
       return out;
     }
     function stage(value){
-      const out=pick(value,'number state start closed sid sidStart experimentId primaryMetric unit launchDate expStart expEnd collected placements trackingPlacements mergeTrackingPlacements');
+      const out=pick(value,'number state start closed sid sidStart experimentId primaryMetric unit launchDate expStart expStartMode carryThrough priorSwitchDays expEnd collected placements trackingPlacements mergeTrackingPlacements');
       out.analysisMetric=memberMetric(value?.analysisMetric,companyMetric);
       if(value?.experimentArms?.length)out.experimentArms=list(value.experimentArms,'name role sid share strategy');
       out.partitionDelays=list(value?.partitionDelays,'dt sid');

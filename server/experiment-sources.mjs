@@ -63,10 +63,13 @@ function experimentSpec(stage){
   if(!controlSids.length||!treatmentSids.length)return null;
   const sidStart=stage.sidStart||stage.start||'',launch=stage.launchDate||'',start=stage.expStart||'',end=stage.expEnd||'';
   if(![sidStart,launch,start,end].every(v=>!v||expDay(v))||!(sidStart||launch||start))return null;
-  const first=[start,...[sidStart,launch].filter(Boolean).map(v=>expShift(v,1))].sort().at(-1);
+  const inherited=stage.expStartMode==='inherit';
+  if(inherited&&(!sidStart||!start||start>=sidStart||!Array.isArray(stage.priorSwitchDays)))return null;
+  const first=[start,...[!inherited&&sidStart,launch].filter(Boolean).map(v=>expShift(v,1))].sort().at(-1);
   if(!expDay(first))return null;
   // Keep the original two-arm key byte-for-byte so upgrades retain existing caches and leases.
   const config={placement:placements[0],controlSids,treatmentSids,first,end,sidStart,launch,start};
+  if(inherited)config.excludedDays=[...stage.priorSwitchDays,sidStart];
   if(placements.length>1)config.placements=placements;
   if(arms.length>2)config.membership=arms.map(({role,sids})=>[role,sids]);
   const did=experimentDidWindow(stage,placements);
@@ -255,7 +258,10 @@ async function runExperiment(db,env,job,now,fetcher){
   const configuredEnd=expMin(spec.end,job.closed&&expShift(job.closed,-1));
   const last=expMin(configuredEnd,expYesterday(now));
   const windowEnded=last===configuredEnd;
-  const first=spec.didFirst||spec.first,start=job.cursor||first;
+  // Keep adapter requests contiguous and never fetch or wait for mixed switch days.
+  const excluded=spec.excludedDays||[];
+  const advance=day=>{while(excluded.includes(day))day=expShift(day,1);return day;};
+  const first=spec.didFirst||spec.first,start=advance(job.cursor||first);
   if(start>last){
     const nextCheck=windowEnded?Number.MAX_SAFE_INTEGER:now+expRetry;
     await db.batch([db.prepare(`UPDATE experiment_runs SET due=? WHERE version=? AND due=? AND cursor IS ? AND closed=? AND config=? AND lease<=? AND ${expLive}`).bind(nextCheck,version,job.due,job.cursor,job.closed,job.config,now)]);return;
@@ -266,7 +272,8 @@ async function runExperiment(db,env,job,now,fetcher){
   const {arms}=current,placements=spec.placements||[spec.placement];
   // Keep large per-arm replies within the bounded response reader.
   const pageDays=Math.min(31,Math.max(1,Math.floor(512/(arms.length*placements.length))));
-  const end=expMin(expShift(start,pageDays-1),last);
+  const cut=excluded.find(d=>d>start);
+  const end=expMin(expShift(start,pageDays-1),last,cut&&expShift(cut,-1));
   // Claim both the configuration and a global HTTP slot in one transaction.
   const leaseUntil=now+30000;
   const [,claim]=await db.batch([
@@ -286,7 +293,7 @@ async function runExperiment(db,env,job,now,fetcher){
     if(!response.ok){await response.body?.cancel();throw Error(({400:'INVALID_QUERY',401:'ACCESS_DENIED',403:'ACCESS_DENIED',429:'RATE_LIMITED'})[response.status]||'SOURCE_UNAVAILABLE');}
     const result=validateExperimentResponse(await readExperimentJson(response),q);
     if(job.aggregation&&job.aggregation!==result.aggregation)throw Error('INVALID_RESPONSE');
-    const at=Date.now(),more=end<last;
+    const at=Date.now(),next=advance(expShift(end,1)),more=next<=last;
     const placementMeta=spec.placements?await mergePlacementPage(db,job,result,placements,at):null;
     await db.batch([
       db.prepare(`INSERT INTO experiment_days(version,day,payload) SELECT ?,json_extract(value,'$.date'),value FROM json_each(?)
@@ -296,7 +303,7 @@ async function runExperiment(db,env,job,now,fetcher){
         SELECT COALESCE(?,(SELECT min(day) FROM experiment_days WHERE version=? AND day BETWEEN ? AND ? AND (json_extract(payload,'$.status')='pending' OR json_extract(payload,'$.retry')=1)),?)
       ) UPDATE experiment_runs SET lease=0,request=NULL,failures=0,failure_streak=0,error=NULL,success=?,aggregation=?,watermark=?,placement_meta=?,
         (cursor,due)=(SELECT day,CASE WHEN ? AND day>? THEN ? ELSE ? END FROM next_page) WHERE ${owned}`)
-        .bind(more?expShift(end,1):null,version,first,last,expShift(end,1),at,result.aggregation,result.dataThrough,placementMeta,
+        .bind(more?next:null,version,first,last,next,at,result.aggregation,result.dataThrough,placementMeta,
           Number(windowEnded),last,Number.MAX_SAFE_INTEGER,more?at+1000:at+expRetry,version,requestId)
     ]);
   }catch(e){
@@ -344,7 +351,8 @@ const expRunStates=['running','queued','failed','paused','ready','ended'];
 // A confirmed no-data day is complete. A missing day or placement retry is still outstanding.
 const coverageFirst="json_extract(experiment_runs.config,'$.first')";
 const coverageLast="min(date('now','+8 hours','-1 day'),coalesce(nullif(json_extract(experiment_runs.config,'$.end'),''),'9999-12-31'),coalesce(date(nullif(experiment_runs.closed,''),'-1 day'),'9999-12-31'))";
-const coverageExpected=`max(0,cast(julianday(${coverageLast})-julianday(${coverageFirst}) as integer)+1)`;
+const coverageExpected=`max(0,cast(julianday(${coverageLast})-julianday(${coverageFirst}) as integer)+1-
+  (SELECT count(*) FROM json_each(experiment_runs.config,'$.excludedDays') WHERE value BETWEEN ${coverageFirst} AND ${coverageLast}))`;
 const coveredDays=(condition)=>`(SELECT count(*) FROM experiment_days cd WHERE cd.version=experiment_runs.version AND cd.day BETWEEN ${coverageFirst} AND ${coverageLast} AND coalesce(json_extract(cd.payload,'$.retry'),0)=0 AND ${condition})`;
 const pairedDays=coveredDays("json_extract(cd.payload,'$.status')='ready'");
 const confirmedDays=coveredDays("json_extract(cd.payload,'$.status') IN ('ready','no_data')");
@@ -426,7 +434,7 @@ async function experimentRunList(db,env,company,params,sourceId){
 
 // didFirst already incorporates segment eligibility and explicit same-SID baseline backfill.
 function didReadStart(config,window){
-  return [window.start,config.didFirst||config.first].sort().at(-1);
+  return [window.start,config.didFirst||config.first,config.excludedDays?expShift(config.sidStart,1):''].sort().at(-1);
 }
 
 // Sum base metrics over all configured placements before comparing groups. An incomplete
@@ -588,7 +596,12 @@ async function experimentSummaries(db,company,ids,source,scope,compact,overview,
     ${statusOf('edge')} lastStatus,
     CASE WHEN p.multi THEN (SELECT json_extract(value,'$.refreshError') FROM json_each(edge.payload,'$.placements') WHERE key=p.place) END lastError
     FROM latest p LEFT JOIN experiment_days d ON d.version=p.version AND d.day=p.day
-    LEFT JOIN experiment_days edge ON edge.version=p.version AND edge.day=p.last AND p.first<=p.last
+    -- The day after a switch, report freshness against the last eligible date.
+    LEFT JOIN experiment_days edge ON edge.version=p.version AND p.first<=p.last AND edge.day=CASE
+      WHEN p.last IN (SELECT value FROM json_each(p.config,'$.excludedDays')) THEN
+        (SELECT max(date(c.value,'-1 day')) FROM json_each(p.config,'$.excludedDays') c
+         WHERE c.value<=p.last AND date(c.value,'-1 day') NOT IN (SELECT value FROM json_each(p.config,'$.excludedDays')))
+      ELSE p.last END
     ORDER BY p.demand,p.place`).bind(...args).all();
   const runs=new Map(),windows=[],specs=[];
   for(const r of results){
@@ -843,7 +856,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
   }else{
     const {results}=await db.prepare(`SELECT * FROM (${scopeSql}) ORDER BY day`).bind(...scopeArgs(start,end)).all();
     const saved=new Map(results.map(r=>{const d=readDay(r);return [d.date,d];}));
-    for(let date=start;date<=end;date=expShift(date,1))days.push(saved.get(date)||{date,status:'pending'});
+    for(let date=start;date<=end;date=expShift(date,1))if(!spec.excludedDays?.includes(date))days.push(saved.get(date)||{date,status:'pending'});
     if(start>first)older=start;
   }
   // Summaries always cover the segment. Only daily detail is paged.

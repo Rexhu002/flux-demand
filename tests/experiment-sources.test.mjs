@@ -958,3 +958,44 @@ test('assistant evidence is read-only, bounded to current ordinary days, super-a
   await h.save({...demand,visibility:'private'});
   assert.deepEqual((await h.json(path)).runs,[]);
 });
+
+test('inherited ordinary window re-queries new SIDs, skips switch day and keeps prior data and DID separate',async t=>{
+  const h=fixture(t),first='2020-12-09',cut='2020-12-14',end='2020-12-17',current='/api/experiment-data?id=1&segment=2';
+  const before={...demand,sidStart:'2020-12-08',expStart:first,expEnd:end};
+  await h.save(before);await h.enable();await h.tick(simulated(end));
+  const old=await h.json(detail);
+  const history={number:1,start:before.sidStart,closed:cut,expStart:first,expEnd:end,switchReason:'仅增加对照组',
+    experimentArms:before.experimentArms,placements:before.placements};
+  const row={...before,sidStart:cut,segmentHistory:[history],expStartMode:'inherit',carryThrough:'2020-12-13',priorSwitchDays:[],
+    experimentArms:arms('t1,t2').map(a=>a.role==='control'?{...a,sid:'c1,c2,c3'}:a),
+    didWindows:[{start:first,intervention:'2020-12-16',end,experimentId:'',metric:'消耗',unit:'元'}]};
+  for(const invalid of [{expStart:'2020-12-08'},{segmentHistory:[]},{segmentHistory:[{...history,switchReason:''}]},{priorSwitchDays:['2020-12-10']}]){
+    const response=await h.api('/api/workspace',{revision:1,changes:[{c:'demands',k:'1',v:{...row,...invalid}}]});
+    assert.equal(response.status,400);
+  }
+  await h.save(row);h.restart();
+  const requests=[],fetcher=simulated(end,q=>{if(q.controlSids.includes('c3'))requests.push(q);});
+  await h.tick(fetcher);
+  assert.ok(requests.length);assert.deepEqual([requests[0].startDate,requests[0].endDate],[first,'2020-12-13']);
+  assert.equal(requests[0].schemaVersion,1);assert.ok(!Object.hasOwn(requests[0],'expStartMode'));
+  assert.notEqual(old.configVersion,requests[0].configVersion);
+  assert.deepEqual((await h.json(detail)).days,old.days.slice(0,5));
+  await h.tick(fetcher,Date.now()+2000);
+  assert.deepEqual([requests[1].startDate,requests[1].endDate],['2020-12-15',end]);
+  const days=(await h.json(current)).days;
+  assert.equal(days.length,8);assert.ok(days.every(d=>d.date!==cut&&d.status==='ready'));
+  const overview=(await h.json(current+'&view=overview')).overview;
+  assert.equal(overview.pairs[0].n,8);
+  assert.equal(overview.didPairs[0].pre,1);
+  assert.deepEqual((await h.json(current+'&view=did')).days.map(d=>d.date),['2020-12-15','2020-12-16',end]);
+  assert.deepEqual((await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0].overview,overview);
+  assert.equal((await h.json('/api/experiment-data?view=runs&segment=2&coverage=late')).total,0);
+  await h.save({...row,title:'再次编辑，不改切换日'});await h.tick(()=>assert.fail('unexpected re-query'));
+  assert.equal((await h.json(current)).configVersion,requests[0].configVersion);
+  await h.save({...row,expEnd:cut,didWindows:[]});
+  await h.tick(fetcher);
+  const latest=(await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0];
+  assert.equal(latest.placements[0].status,'ready');
+  assert.equal(latest.overview.pairs[0].n,5);
+  assert.equal((await h.json('/api/experiment-data?view=runs&segment=2')).runs[0].status,'ended');
+});

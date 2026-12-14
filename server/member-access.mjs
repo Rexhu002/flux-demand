@@ -54,7 +54,10 @@ async function assignedProgressRead(db,companyId,companies,verified,grant,viewer
       WHERE p.company_id=${scoped?'r.company_id':"'default'"} AND p.demand_id=r.record_id
       AND p.segment=coalesce(json_array_length(r.payload,'$.segmentHistory'),0)+1 AND json_type(r.payload,'$.sidDaily')='object'
     UNION ALL SELECT json_extract(d.value,'$.date') FROM json_each(r.payload,'$.metricGroups') g,json_each(g.value,'$.days') d
-    ) WHERE dt<date('now','+8 hours') AND dt>max(coalesce(json_extract(r.payload,'$.sidStart'),''),coalesce(json_extract(r.payload,'$.launchDate'),''))
+    ) WHERE dt<date('now','+8 hours') AND dt>coalesce(json_extract(r.payload,'$.launchDate'),'')
+    AND CASE WHEN r.payload->>'$.expStartMode'='inherit' THEN dt<>r.payload->>'$.sidStart'
+      AND dt NOT IN (SELECT value FROM json_each(r.payload,'$.priorSwitchDays'))
+      ELSE dt>coalesce(json_extract(r.payload,'$.sidStart'),'') END
     AND dt>=coalesce(json_extract(r.payload,'$.expStart'),'') AND dt<=coalesce(nullif(json_extract(r.payload,'$.expEnd'),''),'9999-12-31'))`;
   const detail=demandId!==null;
   const columns=detail?'r.record_id AS id,r.payload':`CAST(r.record_id AS INTEGER) id,json_extract(r.payload,'$.title') title,

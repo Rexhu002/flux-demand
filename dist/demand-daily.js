@@ -3,7 +3,7 @@
 const progressFields=[['progress','状态进展'],['plan','方案'],['design','实验方案'],['decision','结论与下一步']];
 
 function dailyStage(row,stage,date){
-  const label=segmentLabel(stage), period={start:stage.start||'0001-01-01',through:date};
+  const label=segmentLabel(stage), period={start:stage.expStartMode==='inherit'?stage.expStart:stage.start||'0001-01-01',through:date};
   const placements=new Map(), observations=new Map();
   const linked=sidSpendReadings(stage,date);
   for(const group of linked?.groups||stage.metricGroups||[]){
@@ -26,6 +26,7 @@ function dailyStage(row,stage,date){
   }
   const lines=[...observations.values()].map(s=>(linked&&!linked.uniquePair?'整段汇总 · ':'')+'最近完整日 '+s.date+' · '+s.experimentId+' · '+(s.metric==='消耗'?'主指标 · ':'辅助指标 · ')+s.metric+'：对照 '+s.control+(s.unit||'')+'，实验 '+s.treatment+(s.unit||'')+'，相对变化 '+relativeChange(s));
   lines.unshift(...sidSpendLines(linked));
+  if(stage.expStartMode==='inherit')lines.unshift(carryExplanation(stage));
   for(const w of stage.didWindows||[])if(w.start<=date)lines.push(didReportLine({...stage,id:row.id},w,date));
   if(stage.collected && stage.collected<=date)lines.push('数据回收 '+stage.collected+' · '+(stage.conclusion||'待补充结论'));
   if(!lines.length&&!placements.size&&!(stage.experimentId||stage.sid||stage.metricGroups?.length||row.state==='实验中'))return null;

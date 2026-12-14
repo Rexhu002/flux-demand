@@ -110,7 +110,7 @@ const analysisTemplates=(()=>{
     const did=!!w&&validDidWindow(w);
     const limit=period(stage,1).through;
     const ranges=Object.fromEntries(spans.map(n=>[n,periodLabel(n?period(stage,n):{
-      start:[stage.expStart,(stage.sidStart||stage.start)&&revDay(stage.sidStart||stage.start,1),stage.launchDate&&revDay(stage.launchDate,1)].filter(Boolean).sort().at(-1)||'',through:limit
+      start:[stage.expStart,stage.expStartMode!=='inherit'&&(stage.sidStart||stage.start)&&revDay(stage.sidStart||stage.start,1),stage.launchDate&&revDay(stage.launchDate,1)].filter(Boolean).sort().at(-1)||'',through:limit
     })]));
     let didRange='';
     if(did){
@@ -173,7 +173,7 @@ const analysisTemplates=(()=>{
     if(!span)return null;
     const ended=(stage.archived||stage.state==='已结束')&&(stage.externalEnd||stage.demandEnd||stage.collected||stage.expEnd||String(stage.updated||'').slice(0,10));
     const through=[revDay(reportToday(),-1),stage.closed&&revDay(stage.closed,-1),stage.expEnd,ended].filter(Boolean).sort()[0];
-    const start=[revDay(through,1-span),stage.expStart,(stage.sidStart||stage.start)&&revDay(stage.sidStart||stage.start,1),
+    const start=[revDay(through,1-span),stage.expStart,stage.expStartMode!=='inherit'&&(stage.sidStart||stage.start)&&revDay(stage.sidStart||stage.start,1),
       stage.launchDate&&revDay(stage.launchDate,1)].filter(Boolean).sort().at(-1);
     return {start,through};
   }

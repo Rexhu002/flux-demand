@@ -616,7 +616,7 @@ class ExternalExperiment extends HTMLElement{
     const download=this.querySelector('[data-external-download]');
     if(download)download.onclick=()=>{
       const title='AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · '+(this.placement?this.placement+' · ':'')+'外部实验报告';
-      downloadExperimentDocument(title,'<p>'+esc(meta.join(' · '))+'</p><p>'+esc(range)+' · '+externalMetrics[metric]+'</p>'+coverageNote+report+daily);
+      downloadExperimentDocument(title,(this.closest('.exp-detail')?.querySelector('[data-overlap]')?.outerHTML||'')+'<p>'+esc(meta.join(' · '))+'</p><p>'+esc(range)+' · '+externalMetrics[metric]+'</p>'+coverageNote+report+daily);
     };
     const older=this.querySelector('[data-older]'),newer=this.querySelector('[data-newer]');
     if(older)older.onclick=()=>{this.pages.push(d.older);this.refresh();};

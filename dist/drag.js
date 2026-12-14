@@ -505,7 +505,7 @@ function chooseGanttExperimentAction(row){
     '<button class="outline" value="edit">调整实际观察期…</button><button class="outline remove-schedule" value="clear">仅移除计划排期</button>');
 }
 function ordinaryQueryWindow(row,yesterday){
-  const first=[row.expStart,row.sidStart&&shiftDate(row.sidStart,1),row.launchDate&&shiftDate(row.launchDate,1)].filter(Boolean).sort().at(-1);
+  const first=[row.expStart,row.expStartMode!=='inherit'&&row.sidStart&&shiftDate(row.sidStart,1),row.launchDate&&shiftDate(row.launchDate,1)].filter(Boolean).sort().at(-1);
   const changed=Date.parse(row.updated)||Date.parse(row.created);
   const fallback=Number.isFinite(changed)?new Date(changed+8*3600000).toISOString().slice(0,10):yesterday;
   const closed=(row.archived||row.state==='已结束')&&(row.externalEnd||row.demandEnd||row.collected||row.expEnd||fallback);
@@ -527,9 +527,9 @@ function experimentWindowImpact(before,after,yesterday){
     (!after.expEnd&&!after.archived&&after.state!=='已结束'?'未设结束日，后续随完整自然日向前更新。':'');
 }
 async function confirmObservationChange(before,after){
-  if(before.expStart===after.expStart&&before.expEnd===after.expEnd)return true;
+  if(before.expStart===after.expStart&&before.expEnd===after.expEnd&&(before.expStartMode==='inherit')===(after.expStartMode==='inherit'))return true;
   if(!(before.experimentArms?.length>=2)||ganttSegment(before)!==ganttSegment(after)||before.visibility==='private')return true;
-  const text=experimentWindowImpact(before,after,revDay(reportToday(),-1));
+  const text=after.expStartMode==='inherit'?carryExplanation(after):experimentWindowImpact(before,after,revDay(reportToday(),-1));
   return 'apply'===await experimentWindowPrompt('确认实际观察期', '<p>'+esc(before.title)+'</p><p>'+esc(text)+'</p><p>已启用的外部源会按新配置重新取数。</p>',
     '<button class="primary" value="apply">确认调整观察期</button>');
 }

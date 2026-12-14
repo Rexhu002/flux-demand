@@ -63,6 +63,7 @@ function reportExperiments(records,period){
       const prefix=(stage.sid || active.segmentHistory?.length)?segmentLabel(stage)+'｜':'';
       const cutoff=stage.closed && stage.closed<period.through?stage.closed:period.through;
       const linked=sidSpendReadings(r,cutoff);
+      if(stage.expStartMode==='inherit')observations.push(prefix+'AD-'+r.id+' '+carryExplanation(stage));
       const pendingDay=[cutoff,experimentCalendar(r).last,r.expEnd||'9999'].sort()[0];
       observations.push(...sidSpendLines(linked&&{...linked,pending:inside(pendingDay)?linked.pending:'',readings:linked.readings.filter(item=>inside(item.date)&&!item.metrics)}).map(line=>prefix+'AD-'+r.id+' '+line));
       const groups=new Map(), calendars=new Map();

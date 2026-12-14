@@ -13,6 +13,7 @@ function manualPeriodDays(stage,source,start,end,baseline){
   const pair=source.group?[source.group.controlSid,source.group.sid]:undefined;
   const cal=experimentCalendar(stage,undefined,undefined,pair);
   // An explicitly selected manual window is independent of the ordinary observation plan.
+  if(stage.expStartMode==='inherit')cal.first=sidNextDay(stage.sidStart||stage.start);
   if(baseline&&stage.number===1)cal.first='';
   return source.days.filter(d=>d.date>=start&&d.date<=end&&!exclusionReason(cal,d)&&
     (baseline||!stage.launchDate||d.date>stage.launchDate)).sort((a,b)=>a.date.localeCompare(b.date));

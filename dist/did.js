@@ -34,6 +34,7 @@ function canReadEarlierBaseline(row,w){
 }
 function didCalendar(row,w,sids){
   const calendar=experimentCalendar(row,undefined,undefined,sids);
+  if(row.expStartMode==='inherit')calendar.first=revDay(row.sidStart||row.start,1);
   if(canReadEarlierBaseline(row,w)&&calendar.first&&w.start<calendar.first)calendar.first=w.start;
   const cutoff=(row.archived||row.state==='已结束')&&(row.externalEnd||row.demandEnd||row.collected||row.expEnd||String(row.updated||'').slice(0,10));
   calendar.last=[calendar.last,row.expEnd,cutoff].filter(Boolean).sort()[0];

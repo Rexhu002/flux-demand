@@ -67,7 +67,8 @@
       for(const [key,label] of [['expStart','实验观察开始'],['expEnd','实验观察结束']]){
         const plan=s.ganttExperimentPlan;
         const date=plan?.segment===i+1?plan[key==='expStart'?'start':'end']:s[key];
-        if(!closed||businessDay(date)<=closed)add(date,label,'计划',stage);
+        const inherited=key==='expStart'&&s.expStartMode==='inherit'&&plan?.segment!==i+1;
+        if(!closed||businessDay(date)<=closed)add(date,inherited?'沿用上一段统计起点':label,'计划',stage);
       }
       for(const decision of Array.isArray(s.experimentDecisions)?s.experimentDecisions:[]){
         if(['继续观察','放量','回滚'].includes(decision?.outcome))add(decision.at,'实验决策 · '+decision.outcome,'记录',stage);

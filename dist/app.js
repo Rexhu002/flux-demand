@@ -589,7 +589,7 @@ async function save(next,{reviewedWindow}={}){
     for(const row of next){
       const before=originals.get(row.id);
       if(!before||before===row)continue;
-      if(row!==reviewedWindow&&(before.expStart!==row.expStart||before.expEnd!==row.expEnd)&&!await confirmObservationChange(before,row))return false;
+      if(row!==reviewedWindow&&(before.expStart!==row.expStart||before.expEnd!==row.expEnd||(before.expStartMode==='inherit')!==(row.expStartMode==='inherit'))&&!await confirmObservationChange(before,row))return false;
       const result=await reviewDemandTransition(before,row);
       if(result===false)return false;
       if(result?.refs)drafts.push(result);

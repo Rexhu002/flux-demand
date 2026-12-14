@@ -19,7 +19,9 @@ function experimentSample(row,demand,now,indices){
   if(!Number.isSafeInteger(row.segment)||row.segment<1)throw problem(400,'需要明确的实验段编号');
   const stages=[...(demand.segmentHistory||[]),demand],stage=stages[row.segment-1];
   if(!stage)throw problem(400,'实验段不存在');
-  const start=stage.sidStart||stage.start;
+  const inherited=stage.expStartMode==='inherit';
+  const start=inherited?stage.expStart:stage.sidStart||stage.start;
+  if(inherited&&(row.date===(stage.sidStart||stage.start)||stage.priorSwitchDays?.includes(row.date)))throw problem(400,'SID 切换日不计入统计');
   if(start&&row.date<start||stage.closed&&row.date>=stage.closed)throw problem(400,'统计日不属于指定的 SID 分段');
   const groups=stage.experimentArms?.map(a=>a.sid)??(stage.metricGroups||[]).flatMap(g=>[g.controlSid,g.sid]);
   const members=groups.flatMap(s=>String(s||'').split(/[,，、]/).map(x=>x.trim()));

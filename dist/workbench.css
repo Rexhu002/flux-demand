@@ -683,7 +683,14 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 #demand-arm-fields .arm-entry textarea{min-height:34px;height:34px;resize:vertical}
 #demand-arm-fields .arm-entry [data-remove-arm]{align-self:end;font-size:12px;padding-inline:6px}
 #demand-arm-fields [data-arm-effective][hidden]{display:none}
-#demand-arm-fields .arm-effect{margin:10px 0 0;color:#365740;font-size:13px}
+#demand-arm-fields .arm-effect{margin:10px 0 0;color:var(--subtle);font-size:13px}
+#demand-arm-fields[data-inherited] [data-switch-reason]{grid-column:1/-1}
+#demand-arm-fields[data-inherited] .arm-effect,[data-overlap]{
+  margin:10px 0;padding:9px 12px;border-inline-start:3px solid var(--accent);background:var(--canvas);
+  color:var(--ink);font-size:14px;line-height:1.6;overflow-wrap:anywhere
+}
+#demand-arm-fields [data-arm-effective] select{width:100%;min-width:0}
+#demand-arm-fields input[readonly]{background:var(--canvas);color:var(--subtle)}
 #sid-form .exp-error:empty{display:none}
 @media(max-width:680px){
   .request-detail .request-facts{grid-template-columns:repeat(2,minmax(0,1fr))}

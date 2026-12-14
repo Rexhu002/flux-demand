@@ -388,3 +388,35 @@ test('DID uses only the inclusive idle period and skips days between idle traffi
   assert.match(c.didDateError({}, {...w,baselineEnd:'2026-11-30'}),/空转结束日不能早于空转开始日/);
   assert.match(c.didDateError({}, {...w,baselineEnd:w.intervention}),/空转结束日须早于/);
 });
+
+test('inherited A/B start follows the preceding effective window, not previous data or DID',()=>{
+  const c=app(),first='2026-12-09',day='2026-12-14',now='2026-12-23T10:00:00+08:00';
+  const old={logs:[],sid:'B',sidStart:'2026-12-06',launchDate:'2026-12-08',expStart:'2026-12-07',sidDaily:[{date:first,sid:'B'}]};
+  const args={sid:'C',original:'B',reason:'策略未变，调整对照组',start:day,expStartMode:'inherit'};
+  const change=(row,settings)=>c.switchSegment(row,{...args,...settings},now,'2026-12-23');
+  assert.throws(()=>change({logs:[]}),/上一段/);
+  assert.throws(()=>change(old,{reason:''}),/原因/);
+  assert.throws(()=>change(old,{start:first}),/上一段/);
+  const row=change(old);
+  assert.deepEqual([row.sidStart,row.expStart,row.carryThrough,row.expStartMode],[day,first,'2026-12-13','inherit']);
+  assert.equal(row.segmentHistory[0].closed,day);
+  assert.equal(row.segmentHistory[0].switchReason,args.reason);
+  assert.equal(row.sidDaily.length,0);
+  assert.equal(row.segmentHistory[0].sidDaily.length,1);
+  assert.match(c.segmentStartNotice(c.activeSegment(row)),/2026-12-09 至 2026-12-13.*新 SID.*2026-12-14/);
+  assert.match(c.segmentStartNotice(row,'did'),/DID.*2026-12-15/);
+  assert.match(row.logs.at(-1).text,/调整对照组/);
+  c.reportToday=()=> '2026-12-23';
+  const chain=change(row,{sid:'D',start:'2026-12-18'});
+  const stage=c.activeSegment(chain),cal=c.experimentCalendar(stage);
+  assert.equal(cal.first,first);
+  for(const d of [day,'2026-12-18'])assert.equal(c.exclusionReason(cal,{date:d,updatedAt:now}),'SID 切换日');
+  assert.equal(c.didCalendar(stage,{start:first,intervention:'2026-12-20'}).first,'2026-12-19');
+  const days=[first,day,'2026-12-15','2026-12-18','2026-12-19'].map(date=>({date,updatedAt:now}));
+  assert.deepEqual(c.groupDays(stage,{days}).map(d=>d.date),[first,'2026-12-15','2026-12-19']);
+  const fresh=change(chain,{sid:'E',start:'2026-12-21',expStartMode:'follow'});
+  assert.equal(fresh.expStart,'2026-12-22');
+  assert.equal(fresh.priorSwitchDays,undefined);
+  assert.equal(fresh.carryThrough,undefined);
+  assert.equal(fresh.segmentHistory.at(-1).expStart,first);
+});

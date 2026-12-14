@@ -197,9 +197,10 @@ function experimentCalendar(row,identity=didSeries(row),today=reportToday(),sids
   const excluded=new Map();
   if(launch)excluded.set(launch,'上线日');
   const switchIn=row.sidStart||row.start, switchOut=row.closed;
+  if(row.expStartMode==='inherit')for(const date of row.priorSwitchDays||[])excluded.set(date,'SID 切换日');
   if(switchIn)excluded.set(switchIn,'SID 切换日');
   if(switchOut)excluded.set(switchOut,'SID 切换日');
-  return {launch,excluded,dailyOptions:dailyPlacementOptions(row),placements:row.trackingPlacements??row.placements??[],observationStart:row.expStart,end:row.expEnd,delayed:delayedPartitionDates(row,sids),first:switchIn?revDay(switchIn,1):'',last:revDay(switchOut && switchOut<today?switchOut:today,-1),today};
+  return {launch,excluded,dailyOptions:dailyPlacementOptions(row),placements:row.trackingPlacements??row.placements??[],observationStart:row.expStart,end:row.expEnd,delayed:delayedPartitionDates(row,sids),first:row.expStartMode==='inherit'?row.expStart:switchIn?revDay(switchIn,1):'',last:revDay(switchOut && switchOut<today?switchOut:today,-1),today};
 }
 function savedBeforeDayEnd(sample) {
   const time=Object.hasOwn(sample,'confirmedAt')?sample.confirmedAt:sample.updatedAt;
@@ -456,7 +457,7 @@ function experimentDetail(active) {
   if(typeof analysisTemplates!=='undefined')experimentAnalysisMethod=analysisTemplates.restore(scope,target,experimentAnalysisMethod);
   const stage=reportAnalysisStage(target,scope,experimentAnalysisMethod);
   const choice=typeof reportChoiceFor==='function'?reportChoiceFor(companyId,active.id,original.number,'workspace'):{};
-  const row=stage.closed||stage!==original?{...active,...stage,sidStart:stage.start}:active;
+  const row=stage.closed||stage!==original?{...active,...stage,sidStart:stage.start,expStartMode:stage.expStartMode,priorSwitchDays:stage.priorSwitchDays,carryThrough:stage.carryThrough}:active;
   const spendRow=spendSeriesRow(row),recorded=currentDaily(spendRow),calendar=experimentCalendar(spendRow);
   const linked=sidSpendReadings(stage);
   const reportGroups=linked?.groups||scopedMetricGroups(stage);
@@ -488,7 +489,7 @@ function experimentDetail(active) {
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><div class="record-title-line"><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2>'+pill(active.state,states,stateColors)+'</div></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentConclusion(original)+'<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
-    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,overviewStage(active,original),experimentAnalysisMethod)+external+'<div data-workspace-report data-focus-pair="'+esc(choice.pair||'')+'">'+
+    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,overviewStage(active,original),experimentAnalysisMethod)+segmentStartNotice(original,experimentAnalysisMethod)+external+'<div data-workspace-report data-focus-pair="'+esc(choice.pair||'')+'">'+
     overviewPanel(overview,original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder,choice.pair)+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel({...stage,id:active.id,sidStart:stage.start||stage.sidStart},!!stage.closed||active.archived,choice.pair,choice.observation):workspaceOrdinaryReport(active,stage,row,linked,reportGroups,false,!!overview.overview.pairs.length,choice.pair))+'</section>'+

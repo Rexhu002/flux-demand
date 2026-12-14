@@ -32,6 +32,7 @@ function demoPlacementSnapshot(stage,placement,canDownload,did,multi){
   const delayed=new Set(hiveFixture.delayed.filter(f=>ids.includes(f.sid)&&(!f.placement||f.placement===placement)).map(f=>f.dt));
   const days=[];
   for(let date=start;date<=end;date=revDay(date,1)){
+    if(stage.expStartMode==='inherit'&&calendar.excluded.has(date)&&!w)continue;
     if(delayed.has(date)){days.push({date,status:'pending'});continue;}
     if(ids.some(id=>!values.has(JSON.stringify([date,id])))){days.push({date,status:'no_data'});continue;}
     const groups=Object.fromEntries(arms.map(a=>{

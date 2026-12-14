@@ -13,6 +13,27 @@ function reply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
 function invalid(message,status=400){throw Object.assign(new Error(message),{status});}
+// An inherited start is a snapshot of the preceding segment, not an arbitrary backdate.
+function validateInheritedStarts(row){
+  let previous;
+  const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+  const shift=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
+  for(const stage of [...(row.segmentHistory||[]),row]){
+    if(stage?.expStartMode==='inherit'){
+      const cut=stage.sidStart||stage.start,prior=previous?.sidStart||previous?.start;
+      if(!previous||previous.deleted||!day(cut)||cut!==previous.closed||stage.launchDate||prior&&prior>cut||
+        !day(stage.expStart)||![prior,previous.launchDate,previous.expStart,previous.expEnd].every(d=>!d||day(d))||
+        typeof previous.switchReason!=='string'||!previous.switchReason.trim())invalid('沿用统计起点需要有效的上一段、切换日和调整原因');
+      const carried=previous.expStartMode==='inherit';
+      const first=[previous.expStart,!carried&&prior&&shift(prior,1),previous.launchDate&&shift(previous.launchDate,1)].filter(Boolean).sort().at(-1);
+      const through=[shift(cut,-1),previous.expEnd].filter(Boolean).sort()[0];
+      const skipped=carried?[...new Set([...previous.priorSwitchDays,prior])]:[];
+      if(!first||first>through||stage.expStart!==first||stage.carryThrough!==through||
+        JSON.stringify(stage.priorSwitchDays)!==JSON.stringify(skipped))invalid('沿用的统计起点或切换日期与上一段不一致');
+    }
+    previous=stage;
+  }
+}
 function validatePlacements(values){
   if(values===undefined)return;
   if(!Array.isArray(values)||values.some(v=>typeof v!=='string'||!v.trim()||v!==v.trim()||v.length>120)||new Set(values).size!==values.length)invalid('流量版位须为不重复的名称列表');
@@ -348,6 +369,7 @@ function identity(collection,row){
       }
     }
     validateArms(row.experimentArmDraft,true);
+    validateInheritedStarts(row);
     for(const segment of [row,...(row.segmentHistory||[])]){
       validatePlacements(segment?.placements);validatePlacements(segment?.trackingPlacements);
       validateDailyPlacements(segment?.dailyMeasurements);

@@ -37,7 +37,7 @@ function sampleMap(row){
     const add=(day,sids,series,summary)=>{
       if(!day?.date)return;
       const number=i+1,key=JSON.stringify([number,...sids,series,day.date]);
-      const excluded=[stage.start,stage.sidStart,stage.launchDate].filter(Boolean).includes(day.date)||day.date===stage.closed;
+      const excluded=[stage.start,stage.sidStart,stage.launchDate,...(stage.expStartMode==='inherit'?stage.priorSwitchDays||[]:[])].filter(Boolean).includes(day.date)||day.date===stage.closed;
       result.set(key,{value:JSON.stringify(summary),date:day.date,sids,segment:number,excluded});
     };
     for(const day of stage.dailyMeasurements||[]){
@@ -86,6 +86,10 @@ function demandAudit(old,row){
     if(armLabel(old)!==armLabel(row))groups.push(delta('arms','分组与策略',armLabel(old),armLabel(row)));
     if(segment!==oldSegment)groups.push(delta('segment','实验段',oldSegment,segment));
     groups.push(...fieldDeltas(old,row,[['sidStart','分组生效日']]));
+    if(row.expStartMode==='inherit'||old.expStartMode==='inherit'){
+      const start=s=>s.expStartMode==='inherit'?'沿用上一段 · '+s.expStart:(s.expStart||'切换日次日');
+      if(start(old)!==start(row))groups.push(delta('expStartMode','A/B 统计起点',start(old),start(row)));
+    }
     add('experiment.group',groups,{segment,effectiveDate:row.sidStart||null,reason:auditText(segment>oldSegment?row.segmentHistory?.at(-1)?.switchReason:row.sidChangeReason!==old.sidChangeReason?row.sidChangeReason:'')});
     if(segment===oldSegment){
       const current=row.experimentDecisions?.at(-1),previous=old.experimentDecisions?.at(-1);

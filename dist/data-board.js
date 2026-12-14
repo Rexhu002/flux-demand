@@ -49,7 +49,7 @@ function boardPendingExperiments(demands,groups,q,period){
     if(row.archived||!hasLinkedExperiment(row)||withData.has(demand)||
       !boardAccept(filter('demand'),demand)||!boardAccept(filter('experimentState'),row.state))return false;
     return allSegments(row).some(stage=>{
-      const start=[stage.start,stage.launchDate,stage.expStart].filter(Boolean).sort().at(-1);
+      const start=[stage.expStartMode!=='inherit'&&stage.start,stage.launchDate,stage.expStart].filter(Boolean).sort().at(-1);
       const end=[stage.closed,stage.expEnd].filter(Boolean).sort()[0];
       if(start&&start>period.end||end&&end<period.start||!boardAccept(filter('stage'),'第 '+stage.number+' 段'))return false;
       const place=filter('placement'),pair=filter('pair'),arms=knownArms(stage);

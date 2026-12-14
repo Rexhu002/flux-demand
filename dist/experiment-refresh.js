@@ -67,7 +67,7 @@ function watchExperimentReads(node,{company,demandId,segment,anchor=node,accept=
 
 function experimentInputsChanged(before,after){
   if(!before||!after)return true;
-  const fields=['experimentId','experimentArms','segmentHistory','sid','sidStart','launchDate','expStart','expEnd','placements',
+  const fields=['experimentId','experimentArms','segmentHistory','sid','sidStart','launchDate','expStart','expStartMode','priorSwitchDays','expEnd','placements',
     'trackingPlacements','didWindows','primaryMetric','unit','externalEnd','demandEnd','collected','state','archived','visibility'];
   return fields.some(key=>JSON.stringify(before[key])!==JSON.stringify(after[key]));
 }

@@ -20,10 +20,11 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
   const last=[cal.last,stage.expEnd,cutoff].filter(Boolean).sort()[0];
   const overview={places:places.length,first,last,pairs:[],didPairs:[]},strategies=new Map();
   const didFirst=w?didCalendar(stage,w).first:cal.first;
+  const from=stage.expStartMode==='inherit'&&first<didFirst?first:didFirst;
   const allowed=w&&(!w.placements?.length||places.every(p=>w.placements.includes(p)));
   const coverage=new Set(),omitted=new Set();
   for(const r of records){
-    if(r.date<didFirst||r.date>last||cal.excluded.has(r.date)||!places.includes(r.place))continue;
+    if(r.date<from||r.date>last||cal.excluded.has(r.date)||!places.includes(r.place))continue;
     const key=JSON.stringify([r.control,r.treatment,r.split,!!r.custom]);
     if(!strategies.has(key))strategies.set(key,new Map());
     const days=strategies.get(key);
@@ -34,7 +35,7 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
   for(const [key,days] of strategies){
     const [control,treatment,split]=JSON.parse(key),ab=[],pre=[],post=[];
     for(const [date,blocks] of [...days].sort(([a],[b])=>a.localeCompare(b))){
-      const phase=allowed&&date>=w.start&&date<=w.end?(date<=didBaselineEnd(w)?'pre':date>w.intervention?'post':''):'';
+      const phase=allowed&&date>=didFirst&&date>=w.start&&date<=w.end?(date<=didBaselineEnd(w)?'pre':date>w.intervention?'post':''):'';
       if(!places.every(p=>blocks.get(p))){
         if(phase)coverage.add('partial-'+phase);
         continue;
@@ -135,7 +136,7 @@ function workspaceSegmentOverview(row){
   const places=trackPlacements(stage);
   const scope=places.length?places:[...new Set(groups.map(g=>g.placement||''))];
   const cal=experimentCalendar(stage),w=summaryDidWindow(stage);
-  const first=w?didCalendar(stage,w).first:cal.first;
+  const first=w&&stage.expStartMode!=='inherit'?didCalendar(stage,w).first:cal.first;
   const shared=new Map(),didShared=new Map();
   if(stage.experimentArms?.length>2){
     for(const scope of workspaceComparisonScopes(stage,groups))for(const {group} of scope.entries)shared.set(group,scope.shared);

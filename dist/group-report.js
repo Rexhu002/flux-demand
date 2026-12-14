@@ -103,7 +103,7 @@ function sidSpendReadings(stage,through=reportToday()){
   const arms=knownArms(stage),controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
   if(!controls.length||!treatments.length)return null;
   const target=[through,experimentCalendar(stage).last,stage.expEnd||'9999'].sort()[0];
-  const period={start:stage.start||stage.sidStart||'0001-01-01',through:target};
+  const period={start:stage.expStartMode==='inherit'?stage.expStart:stage.start||stage.sidStart||'0001-01-01',through:target};
   const groups=scopedMetricGroups(stage,arms);
   const uniquePair=controls.length===1&&treatments.length===1;
   const readings=[];
@@ -744,7 +744,7 @@ document.addEventListener('click',e=>{
     }
   }
   const html=staticExperimentReport(row.title+' · 实验报告','<p>工作区数据 · '+esc(segmentLabel(stage))+'</p><p>流量版位 · '+
-    esc(trackPlacements(filtered).join('、')||'全部版位')+'</p>'+armOverview(stage)+'<h2>普通实验分析</h2>'+snapshot.innerHTML+
+    esc(trackPlacements(filtered).join('、')||'全部版位')+'</p>'+armOverview(stage)+segmentStartNotice(stage)+'<h2>普通实验分析</h2>'+snapshot.innerHTML+
     manualRecords(filtered).map(record=>'<h2>自定义对照 · '+esc(record.name)+'</h2>'+manualResults(filtered,record)).join('')+
     ((filtered.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+filtered.didWindows.map(w=>'<p>'+esc(didReportLine({...filtered,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):''));
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
@@ -769,7 +769,7 @@ document.addEventListener('submit',async e=>{
     const today=reportToday();
     // Only the first segment can keep pre-launch observations for its explicitly matched SID pair.
     const permitsBaseline=runNumber(row)===1&&control&&treatment;
-    if(parsed.some(d=>d.date>today||(!permitsBaseline&&row.sidStart&&d.date<row.sidStart)))throw Error('日报日期须在本段范围内且不能晚于今天。');
+    if(parsed.some(d=>d.date>today||(row.expStartMode==='inherit'?d.date<row.expStart||d.date===row.sidStart||row.priorSwitchDays?.includes(d.date):!permitsBaseline&&row.sidStart&&d.date<row.sidStart)))throw Error('日报日期须在本段范围内且不能晚于今天。');
     const {days,revisions}=reconcileGroupDays(prior,parsed,new Set(f.getAll('confirmDay')),now);
     const controlShare=get('controlShare')===''?null:Number(get('controlShare'));
     if(controlShare!=null&&controlShare+Number(get('share'))>100.000001)throw Error('对照组与实验组的计划分流比例之和不能超过 100%。');
