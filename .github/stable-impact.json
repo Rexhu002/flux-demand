@@ -1,7 +1,7 @@
 {
-  "dataMigration": "无新增数据库迁移。已有实验分段与取数缓存不会自动改写。",
-  "dataModel": "普通 A/B 可选沿用上一段有效起点。选择后分段保存 expStartMode=inherit、expStart、carryThrough 和 priorSwitchDays，sidStart 仍记录实际切换日。",
-  "contracts": "外部数据源 v1、权限和 DID 窗口不变。按新 SID 重新查询连续完整日，跳过切换日。自定义工作区字段白名单需保留新增字段。",
-  "environment": "无新增环境变量或依赖。",
+  "dataMigration": "本次仅更新协作与接入文档，无新增数据库迁移。",
+  "dataModel": "工作区字段、实验数据和历史分段的存储方式不变。",
+  "contracts": "补充沿用上一段统计起点的查询示例。外部数据源 v1、公司策略和工作区接口不变。",
+  "environment": "无新增依赖或环境变量，已有部署无需为本文档更新单独升级。",
   "breakingChanges": []
 }

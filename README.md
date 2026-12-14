@@ -2,6 +2,12 @@
 
 工作台使用单个共享数据库。需求、绝对优先级、排期、实验数据、SID 历史、变更日志、经营日报和工具链接写入服务器。列宽仍按浏览器保存。经营监控在空库时展示标注为模拟的经营数据，覆盖截至昨日的近 60 天。导入首批经营日报后自动使用真实数据。正式工作报告仅使用已导入的经营数据。模拟 Hive 数据可在演示模式中查看。
 
+## 开发协作
+
+[Codex 接手](https://github.com/Rexhu002/flux-demand/blob/main/AGENTS.md) · [提交 PR](https://github.com/Rexhu002/flux-demand/blob/main/CONTRIBUTING.md) · [架构与测试](https://github.com/Rexhu002/flux-demand/blob/main/ARCHITECTURE.md) · [业务规则](https://github.com/Rexhu002/flux-demand/blob/main/BUSINESS_RULES.md) · [任务分工](https://github.com/Rexhu002/flux-demand/blob/main/ROADMAP.md) · [更新记录](https://github.com/Rexhu002/flux-demand/blob/main/CHANGELOG.md)
+
+开发者从 GitHub main 开独立分支，交付 PR。维护者统一集成和发布。公司部署使用经过校验的稳定版。上面的链接指向上游开发文档，内网部署不依赖访问 GitHub。
+
 ## 部署
 
 从工作台的「常用工具箱 → 下载公司稳定版」取得 tar.gz 压缩包，在公司服务器解压。构建镜像时会生成同一份可下载部署包。

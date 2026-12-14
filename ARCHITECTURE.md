@@ -1,0 +1,44 @@
+# 流策架构与改动入口
+
+[协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
+
+## 两个运行入口
+
+| 层次 | 公司自托管 | Sites 工作台 |
+| --- | --- | --- |
+| 前端 | [页面和脚本顺序](dist/index.html)，[资源处理](scripts/web-assets.mjs) | 同一套前端源码，构建时打入 Worker |
+| 服务 | [Node 24 HTTP 服务](server/local.mjs)，[本机登录或公司身份](server/local-auth.mjs) | [构建脚本](scripts/build-worker.mjs) 生成 Worker 的 fetch 和 scheduled 入口 |
+| 数据 | [SQLite 封装](server/sqlite.mjs)，数据库位于 `DATA_DIR` | D1 绑定 `DB` |
+| 共用路径 | [请求与成员范围](server/member-access.mjs) → [工作区 API](server/api.mjs) | 共用 API 和 [SQL 迁移](drizzle/)，部署环境及数据库各自独立 |
+
+自托管的公司策略、集成导入、身份代理有专用入口。改路由时核对两端实际注册范围。公开体验版另有独立的部署和模拟数据，不能用它验证公司登录或生产取数。
+
+## 从一个动作追到数据
+
+**保存需求。** [app.js](dist/app.js) 组织表单和页面，[database.js](dist/database.js) 处理读写、版本和恢复。服务端先核对身份、公司和可见性，再校验工作区变更。批量写使用工作区版本，单条需求可使用需求版本。遇到冲突要保留用户输入并重读最新记录，避免用旧快照覆盖别人的修改。写入时还需考虑 [审计](server/audit.mjs)、[SID 分页存储](server/sid-storage.mjs) 和实验配置版本。
+
+**调整实验。** [segments.js](dist/segments.js) 维护表单、分段快照和首日规则。保存事务登记取数配置，服务端 [experiment-sources.mjs](server/experiment-sources.mjs) 在事务外按租约调用已登记适配器，结果进入 `experiment_days`。读取时按公司、需求、分段和当前配置版本定位，检查可见性。页面重读由 [experiment-refresh.js](dist/experiment-refresh.js) 协调。修改日期、版位或分组时，一起核对首日计算、历史快照、调度水位和摘要。
+
+**看数与引用。** 工作区数据从手填、日报和 SID 记录读取，外部结果从 `/api/experiment-data` 读取。普通实验与 DID 共用报告组件，但样本窗口不同。浏览器侧 [概览](dist/segment-overview.js) 与服务端 `segmentOverviews` 分别聚合，需用同一夹具核对。首页、实验目录、需求池共用 [摘要](dist/experiment-summary.js)。[引用](dist/report-reference.js) 将当时的筛选、日期和数值带进跟进与工作报告。
+
+## 按任务找文件
+
+下表中的测试文件均在 [tests](tests/) 下，可用 `node --test tests/experiment-consistency.test.mjs` 这样的命令单独运行。
+
+| 任务 | 主要入口 | 建议先跑 |
+| --- | --- | --- |
+| 需求、筛选、甘特图、时间线 | [需求池](dist/pool.js)、[筛选](dist/pool-filters.js)、[排期](dist/workflow.js)、[拖拽](dist/drag.js)、[时间线](dist/demand-timeline.js) | [排期](tests/review-planning.test.mjs)、[时间线](tests/demand-timeline.test.mjs)、[工作日](tests/workday-boundaries.test.mjs) |
+| 分组、普通实验、DID | [实验页](dist/experiments.js)、[指标](dist/group-report.js)、[DID](dist/did.js)、[自定义对照](dist/manual-tracking.js) | [分段](tests/experiment-integrity.test.mjs)、[一致性](tests/experiment-consistency.test.mjs)、[生命周期](tests/experiment-lifecycle.test.mjs) |
+| 外部数据与调度 | [报告](dist/experiment-report.js)、[数据管理](dist/data-admin.js)、[调度](dist/scheduling.js)、[适配器协议](scripts/实验数据源.md) | [取数](tests/experiment-sources.test.mjs)、[刷新](tests/experiment-refresh.test.mjs)、[外部 DID](tests/external-did.test.mjs) |
+| 首页、日会、日报与周报 | [首页](dist/home.js)、[日会](dist/standup.js)、[需求日报](dist/demand-daily.js)、[报告与历史](dist/reports.js) | [首页引用](tests/home-citation.test.mjs)、[报告](tests/reports-workflow.test.mjs)、[快照](tests/report-snapshot-storage.test.mjs) |
+| 收入、看板与公司数据 | [经营数据](dist/revenue.js)、[探索器](dist/board-explorer.js)、[Hive 查询](server/hive-board.mjs)、[集成导入](server/ingest.mjs) | [经营口径](tests/revenue-readout.test.mjs)、[数据集](tests/hive-board.test.mjs)、[容量](tests/ingest-capacity.test.mjs) |
+| 成员、权限与公司策略 | [角色](dist/team-policy.js)、[授权](server/team-access.mjs)、[可见性](server/visibility.mjs)、[公司策略](server/company-policy.mjs) | [普通成员](tests/member-api.test.mjs)、[隐私](tests/demand-privacy.test.mjs)、[接入契约](tests/company-access-validation.test.mjs) |
+| 工作助理与 IM | [助理](dist/assistant.js)、[模型](server/assistant-ai.mjs)、[机器人](server/assistant-im.mjs) | [规则](tests/assistant-rules.test.mjs)、[模型](tests/assistant-ai.test.mjs)、[机器人](tests/assistant-im.test.mjs) |
+| 数据恢复与多人编辑 | [工作区](server/api.mjs)、[恢复](server/restore.mjs)、[迁移](drizzle/) | [协作](tests/collaboration-flow.test.mjs)、[恢复](tests/backup-restore.test.mjs)、[SID 恢复](tests/sid-restore.test.mjs) |
+
+## 新增文件容易漏掉的地方
+
+- 前端使用普通脚本及全局函数。先确认 [页面加载顺序](dist/index.html)，再检查 [资源分组](scripts/web-assets.mjs) 和测试中独立加载脚本的场景。
+- [Worker 构建](scripts/build-worker.mjs) 按模块清单拼接并处理导入行。检查新模块的顺序、跨文件同名声明和 Node 专用依赖，再对输出执行 `node --check dist/server/index.js`。
+- [部署清单](.dockerignore) 默认排除所有文件。[打包程序](scripts/package.mjs) 和 Docker 按 [逐项清单](scripts/release-files.mjs) 选取文件。新增运行文件、SQL 迁移、随包测试时补齐清单，再从解压目录复测。仓库协作文档和内部配置无需加入运行包。
+- 修改持久化结构时以新迁移承接老数据，在 [升级演练](.github/upgrade-check.mjs) 覆盖旧版本读写。公司专有扩展优先查阅 [策略接入](scripts/公司策略接入.md) 和 [数据源协议](scripts/实验数据源.md)。
