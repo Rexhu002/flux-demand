@@ -236,7 +236,8 @@ function markReportPair(container){
 function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
   const o=run?.overview,did=method==='did',pairs=(did?o?.didPairs:o?.pairs)||[];
   const source=run?.aggregation==='workspace'?'工作区数据':run?.aggregation==='source_group_mean'?'外部取数 · 组均值':'外部取数';
-  const head='<header><h4>实验数据概览</h4><span>第 '+esc(segment)+' 段 · '+esc(subset?subset.join('、'):'全部版位')+(o?.places&&!subset?'（'+o.places+'）':'')+
+  const basis=pairs.length?'<span class="overview-basis">'+(did?'生效后日均':'累计与日均')+'</span>':'';
+  const head='<header><h4>实验数据概览</h4>'+basis+'<span>第 '+esc(segment)+' 段 · '+esc(subset?subset.join('、'):'全部版位')+(o?.places&&!subset?'（'+o.places+'）':'')+
     ' · '+(did?'DID 分析':'普通实验')+' · '+source+'</span></header>';
   const omitted=did&&o?.omittedDays?.length?' 各组仅比较共同完整日。部分组未出数，排除 '+o.omittedDays.slice(0,4).join('、')+(o.omittedDays.length>4?' 等 '+o.omittedDays.length+' 天':'')+'。':'';
   if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(omitted)+(did?didOverviewEmptyText(o?.didEmpty):'等待本段所选版位共同出数的完整日。')+'</p></section>';
@@ -252,7 +253,7 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
     const range=(days.first&&days.last?days.first+' 至 '+days.last+' · ':'')+
       (did?overviewMetrics[primary]+' 有效日 · 干预前 '+days.pre+' 天 / 后 '+days.post+' 天':p.n+' 个完整日');
     const label=name+' 对比 '+control;
-    return {name,control,label,scope:p.control,range,a,b,values:p.values,pairKey:JSON.stringify([!!p.split,p.control,p.treatment])};
+    return {name,control,label,scope:p.control,range,a,b,totalDays:did?undefined:p.n,values:p.values,pairKey:JSON.stringify([!!p.split,p.control,p.treatment])};
   });
   const ranges=[...new Set(comparisons.map(p=>p.range))];
   const period=ranges.length===1?'<p class="exp-note">'+esc(ranges[0])+'</p>':
@@ -261,8 +262,8 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
   const readings=metric&&overviewReadings(comparisons,did,metric);
   const focus=readings?'<div class="experiment-focus" data-readings="'+esc(JSON.stringify(readings))+'">'+overviewObservation(readings,focusPair)+'</div>':'';
   const note=did?'按日合计所选版位后计算干预前后的净变化。'+didTableNote:
-    (run.aggregation==='source_group_mean'?'规模指标累计源端各组均值。':'规模指标按本段累计。')+'CTR、CVR、CPA 按累计分子和分母计算。';
-  const shared=!did&&comparisons.every(p=>p.scope===comparisons[0].scope&&p.range===comparisons[0].range&&
+    (run.aggregation==='source_group_mean'?'规模指标累计源端各组均值。':'规模指标按本段累计。')+'日均为累计值除以该对比组在所选版位共同出数的完整天数。CTR、CVR、CPA 按累计分子和分母计算。';
+  const shared=!did&&comparisons.every(p=>p.scope===comparisons[0].scope&&p.totalDays===comparisons[0].totalDays&&p.range===comparisons[0].range&&
     metrics.every(([,k])=>p.a[k]===comparisons[0].a[k]));
   const content=did?didStrategyTable(comparisons,metrics.map(([label,key,unit])=>[label,key,unit||' 次'])):
     strategyMetricTable(comparisons,shared,false,metrics);

@@ -1305,8 +1305,14 @@ segment-overview{display:block}
 .exp-detail .segment-overview,.member-readout .segment-overview{container:results / inline-size;margin:8px 0 14px;padding:12px 0 0;border:0;border-top:1px solid var(--line);border-radius:0}
 .segment-overview>header{align-items:baseline;flex-wrap:wrap;gap:4px 14px;line-height:1.55;overflow-wrap:anywhere}
 .segment-overview>header h4{color:var(--forest);font-size:16px}
+.segment-overview>header .overview-basis{border-inline-start:1px solid var(--edge);padding-inline-start:12px;line-height:1.2;white-space:nowrap}
 .segment-overview>header span,.segment-overview>.exp-note{font-size:14px;color:var(--subtle)}
 .segment-overview>.exp-note{padding:0;line-height:1.6;overflow-wrap:anywhere}
+.segment-overview .strategy-matrix tbody :is(td,th){padding-block:7px}
+.segment-overview .overview-daily{display:block;color:var(--subtle);font-size:var(--type-context);line-height:1.4;font-weight:400;text-wrap:balance}
+@container comparison (max-width:680px){
+  .segment-overview .overview-daily{font-size:var(--type-meta)}
+}
 .experiment-focus{display:grid;grid-template-columns:minmax(0,30%) minmax(0,1fr);margin:16px 0 20px;overflow-wrap:anywhere}
 .experiment-focus>div{display:grid;gap:6px;align-content:center}
 .experiment-focus span,.experiment-focus small{color:var(--subtle);font-size:14px;line-height:1.5}

@@ -498,6 +498,14 @@ function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,method
   const first=pairs[0];
   const head=tag=>'<th scope="col">'+esc(tag)+'</th>';
   const did=method==='did';
+  const volume=key=>['cost','imp','click','deep'].includes(key);
+  const valueCell=(pair,side,key,unit)=>{
+    const value=pair[side][key],days=pair.totalDays;
+    // Only the ordinary overview supplies totals. Placement tables and DID already use means.
+    const daily=volume(key)&&Number.isSafeInteger(days)&&days>0&&Number.isFinite(value)
+      ?'<small class="overview-daily">日均 '+esc(groupNumber(value/days,unit,false,key))+'</small>':'';
+    return '<td>'+esc(groupNumber(value,unit,false,key))+daily+'</td>';
+  };
   const changes=(pair,key,unit)=>{
     if(did){
       const effect=pair.effects[key],reference=pair.a[key];
@@ -505,15 +513,14 @@ function strategyMetricTable(pairs,common,normalized,metrics=groupMetrics,method
       return experimentChangeCell(effect,netUnit,'—',key)+experimentChangeCell(reference>0&&Number.isFinite(effect)?100*effect/reference:null,'%', '—',key);
     }
     const raw=relativeLift(pair.a[key],pair.b[key]);
-    const volume=['cost','imp','click','deep'].includes(key);
-    const adjusted=volume&&Number.isFinite(pair.scale)&&pair.b[key]!=null?relativeLift(pair.a[key],pair.b[key]*pair.scale):null;
+    const adjusted=volume(key)&&Number.isFinite(pair.scale)&&pair.b[key]!=null?relativeLift(pair.a[key],pair.b[key]*pair.scale):null;
     return experimentChangeCell(raw,'%', '—',key)+(normalized?experimentChangeCell(adjusted):'');
   };
   const shareHead=common?'<th rowspan="2" scope="col">'+esc(first.control)+'</th>':'';
   const headers='<tr><th rowspan="2" scope="col">核心指标</th>'+shareHead+pairs.map(p=>'<th scope="colgroup"'+(p.pairKey?' data-overview-pair="'+esc(p.pairKey)+'"':'')+' colspan="'+(2+Number(!common)+Number(normalized)+Number(did))+'">'+esc(p.name)+'</th>').join('')+'</tr><tr>'+
     pairs.map(p=>(common?'':head(p.control))+head('实验值')+(did?head('净变化')+head('相对净变化'):head('原值变化'))+(normalized?head('等流量变化'):'')).join('')+'</tr>';
-  const body=metrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?'<td>'+esc(groupNumber(first.a[key],unit,false,key))+'</td>':'')+
-    pairs.map(p=>(common?'':'<td>'+esc(groupNumber(p.a[key],unit,false,key))+'</td>')+'<td>'+esc(groupNumber(p.b[key],unit,false,key))+'</td>'+changes(p,key,unit)).join('')+'</tr>').join('');
+  const body=metrics.map(([label,key,unit])=>'<tr><th scope="row">'+esc(label)+'</th>'+(common?valueCell(first,'a',key,unit):'')+
+    pairs.map(p=>(common?'':valueCell(p,'a',key,unit))+valueCell(p,'b',key,unit)+changes(p,key,unit)).join('')+'</tr>').join('');
   return '<div class="monitor-scroll strategy-matrix" tabindex="0" aria-label="策略对照指标"><table><thead>'+headers+'</thead><tbody>'+body+'</tbody></table></div>';
 }
 // A baseline column is shared only when it represents the same observations.

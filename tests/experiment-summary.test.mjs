@@ -177,7 +177,7 @@ test('segment overview follows the detail metric rows and keeps strategies in co
     assert.deepEqual([...matrix.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map(match=>match[1]),metrics);
     assert.match(matrix.split('</thead>')[0],/策略 B.*策略 C/);
     if(method==='ordinary'){
-      assert.match(matrix,/100 元<\/td><td>110 元<\/td><td class="exp-delta-up">\+10%/);
+      assert.match(matrix,/100 元<small class="overview-daily">日均 20 元<\/small><\/td><td>110 元<small class="overview-daily">日均 22 元<\/small><\/td><td class="exp-delta-up">\+10%/);
     }else{
       assert.match(matrix,/\+0.25 个百分点/);assert.match(matrix,/<td class="exp-delta-down">-10 元/);
       assert.match(matrix,/<th scope="col">推算值<\/th><th scope="col">实验值<\/th><th scope="col">净变化<\/th><th scope="col">相对净变化<\/th>/);

@@ -94,7 +94,9 @@ function checkScreens(c,row,{control,treatment,change,start,end,method='ordinary
   const overview=detail(c,row,'#experiments/31/'+segment+'?source=workspace&method='+method);
   assert.ok(overview.includes('第 '+segment+' 段')&&overview.includes(date(start)+' 至 '+date(end)),overview);
   const net=method==='did'?(effect>0?'+':'')+effect+' 元 ':'';
-  assert.ok(overview.includes(metric+' '+control+' 元 '+treatment+' 元 '+net+label),overview);
+  // Single-day spend is both a total and a daily mean. DID and CPA use their existing values.
+  const amount=value=>value+' 元'+(method==='ordinary'&&metric==='消耗'&&start===end?' 日均 '+value+' 元':'');
+  assert.ok(overview.includes(metric+' '+amount(control)+' '+amount(treatment)+' '+net+label),overview);
   return r;
 }
 
@@ -122,7 +124,7 @@ test('ordinary uses the common complete days of the chosen placements and restor
   const reading=checkScreens(c,row,{control:400,treatment:380,change:-5,start:9,end:9});
   const select=places=>detail(c,row,'#experiments/31/1?source=workspace&method=ordinary'+places.map(p=>'&placement='+p).join(''));
   const subset=select(['feed','search']);
-  assert.match(subset,/feed、search.*2 个完整日.*消耗相对变化 \+10\.00%.*消耗 600 元 660 元 \+10%/);
+  assert.match(subset,/feed、search.*2 个完整日.*消耗相对变化 \+10\.00%.*消耗 600 元 日均 300 元 660 元 日均 330 元 \+10%/);
   const quote=saved(c.referenceSummary(row,c.activeSegment(row),{querySelector:()=>null}),11);
   assert.deepEqual([...quote.places],['feed','search']);
   assert.equal(quote.period.through,date(10));
@@ -130,7 +132,7 @@ test('ordinary uses the common complete days of the chosen placements and restor
   const all=await c.homeReadingReference(row,reading);
   assert.deepEqual([...all.places],['feed','search','detail']);
   assert.match(all.lines[0],/1 个完整日.*消耗 400 元 \/ 380 元.*-5%/);
-  assert.match(select(['feed']),/消耗 200 元 80 元 -60%/);
+  assert.match(select(['feed']),/消耗 200 元 日均 100 元 80 元 日均 40 元 -60%/);
   const withQuote={...row,reportReferences:[quote]};
   await compare(c,withQuote,quote,false);
   assert.equal(detail(c,withQuote,c.referenceLink(row,quote)),subset);
@@ -173,7 +175,7 @@ test('SID transition separates current assistant evidence from the archived expe
   assert.deepEqual([episode.metric,episode.control,episode.treatment,episode.change],['消耗',100,75,-25]);
   await assert.rejects(c.homeReadingReference(next,reading),/已更新/);
   await compare(c,next,quote,false);
-  assert.match(detail(c,next,c.referenceLink(next,quote)),/第 1 段.*组B.*消耗 100 元 130 元 \+30%/);
+  assert.match(detail(c,next,c.referenceLink(next,quote)),/第 1 段.*组B.*消耗 100 元 日均 100 元 130 元 日均 130 元 \+30%/);
 });
 
 test('CPA uses pooled costs and conversions, keeps its unit and treats lower as positive',async()=>{

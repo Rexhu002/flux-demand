@@ -42,6 +42,8 @@ test('DID uses net effects in points, retains true zero and follows the active c
   run.analysisMetric='ctr';
   run.overview.didPairs=run.overview.pairs.map((p,i)=>({...p,pre:1,post:1,values:{ctr:{reference:0,effect:i?-0.25:0}}}));
   const html=c.overviewPanel(run,2,'did');
+  assert.match(html,/生效后日均/);
+  assert.doesNotMatch(html,/overview-daily/);
   assert.match(focus(html),/DID 分析.*策略 B · CTR净变化.*0.00 个百分点.*策略 B 与推算值持平/);
   const slot={dataset:{readings:html.match(/data-readings="([^"]*)"/)[1].replaceAll('&quot;','"')}};
   const panel={dataset:{focusPair:key('c')},querySelectorAll:()=>[],querySelector:()=>slot};
@@ -76,6 +78,7 @@ test('the external overview uses the selected segment metric without extra reads
   el.connectedCallback();await read();
   assert.equal(requests.length,1);assert.equal(requests[0].view,'overview');
   assert.match(focus(el.innerHTML),/搜索.*外部取数 · 组均值.*CPA相对变化.*-47.10%/);
+  assert.match(el.innerHTML,/日均 33.33 元/);
   assert.equal(run.analysisMetric,undefined);
 });
 test('review conclusions are scoped to the selected segment, escaped and expandable when long',()=>{
@@ -85,4 +88,28 @@ test('review conclusions are scoped to the selected segment, escaped and expanda
   const old=c.segmentConclusion({number:1,closed:'2026-12-08',conclusion:'旧段记录 <img>'.repeat(16)+'末尾'});
   assert.match(old,/第 1 段回收结论.*<summary>.*查看全文.*&lt;img>.*末尾/);
   assert.doesNotMatch(old,/新段结论|<img>/);
+});
+
+test('overview daily means use each pair’s complete days, even when dates have gaps, and leave rates unchanged',()=>{
+  const {c}=app(),run=fixture();
+  const [b,d]=run.overview.pairs;
+  b.n=2; // Dec 9 and 11 only, two placements each. Totals already include both placements.
+  b.b.spend=0;
+  d.b.spend=100;
+  const amounts=html=>[...html.matchAll(/<small class="overview-daily">日均 ([^<]+)<\/small>/g)].map(m=>m[1]);
+  for(const source of ['workspace','source_group_sum','source_group_mean']){
+    run.aggregation=source;
+    const rows=c.overviewPanel(run,2,'ordinary').split('<tbody>')[1].split('</tbody>')[0].split('</tr>');
+    assert.deepEqual(amounts(rows[0]),['50 元','0 元','33.33 元','33.33 元']);
+    assert.deepEqual(amounts(rows[1]),['50','50','33.33','33.33']);
+    assert.deepEqual(amounts(rows[2]),['5','5','3.33','3.33']);
+    assert.deepEqual(amounts(rows[4]),['1','1','0.67','0.67']);
+    for(const i of [3,5,6])assert.deepEqual(amounts(rows[i]),[]);
+    assert.match(rows[3],/10.00%/);
+    assert.match(rows[6],/50 元/);
+  }
+  run.overview.pairs=[{...b,a:{spend:40},b:{spend:24}}];
+  assert.deepEqual(amounts(c.overviewPanel(run,2,'ordinary')),['20 元','12 元']);
+  run.overview.pairs[0].n=0;
+  assert.deepEqual(amounts(c.overviewPanel(run,2,'ordinary')),[]);
 });
