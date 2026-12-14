@@ -69,6 +69,26 @@
   border-radius: var(--radius-tag);
 }
 .status i { display: none; }
+/* Status labels share their colors with the editable list, including in themed views. */
+#metrics .stage-card .status, #results .column h3 .status, #statusfilter-options .status {
+  font-size: var(--type-context);
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#metrics .stage-card .status, #results .column h3 .status {
+  gap: 3px;
+  letter-spacing: -.015em;
+  text-wrap: balance;
+}
+#metrics .stage-card .status i { display: block; flex: none; }
+#statusfilter-options label { padding-block: 4px; }
+#results .empty-column h3 { margin-inline: -4px; }
+#results .column h3 { display: flex; align-items: center; gap: 5px; }
+#results .column h3 small { flex: none; }
 .demand-table .state-select .status {
   font-size: var(--type-context);
   padding-inline: .2rem;

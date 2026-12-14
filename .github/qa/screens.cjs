@@ -85,6 +85,44 @@ async function run(){
         if(info.modal&&(!info.focusInside||info.panel.x< -1||info.panel.right>width+1||info.panel.bottom>height+1))issue('Dialog focus or bounds');
         result.screens.push({width,height,name,file,...info});
       }
+      async function checkStageColors(selector,minimum){
+        const problems=await page.evaluate(({selector,minimum})=>{
+          const errors=[],root=document.documentElement,original=root.dataset.skin;
+          const palette=el=>{
+            const {color,backgroundColor}=getComputedStyle(el);
+            return [color,backgroundColor].join('/');
+          };
+          const stages=[...document.querySelectorAll('#metrics .stage-card')];
+          const targets=[...document.querySelectorAll(selector)];
+          if(stages.length!==7||targets.length<minimum)errors.push('Missing labels '+selector);
+          try{
+            for(const skin of ['classic','bay','iris','amber']){
+              if(skin==='classic')delete root.dataset.skin;
+              else root.dataset.skin=skin;
+              const byState=new Map();
+              for(const stage of stages){
+                const state=stage.dataset.metric,label=stage.querySelector('.status');
+                if(!label||label.textContent.trim()!==state){errors.push('Missing stage '+state);continue;}
+                byState.set(state,palette(label));
+                const dot=label.querySelector('i');
+                if(!dot||getComputedStyle(dot).backgroundColor!==getComputedStyle(label).color)
+                  errors.push(skin+' dot '+state);
+                if(stage.matches('[aria-pressed=true]')&&palette(stage)!==palette(label))
+                  errors.push(skin+' selected '+state);
+              }
+              for(const target of targets){
+                const state=target.dataset.filterValue||target.textContent.trim();
+                if(byState.get(state)!==palette(target))errors.push(skin+' '+selector+' '+state);
+              }
+            }
+          }finally{
+            if(original===undefined)delete root.dataset.skin;
+            else root.dataset.skin=original;
+          }
+          return errors;
+        },{selector,minimum});
+        assert.deepEqual(problems,[]);
+      }
       async function dismiss(selector='#detail'){
         await page.keyboard.press('Escape');
         await q(selector).waitFor({state:'hidden'});
@@ -109,8 +147,20 @@ async function run(){
             assert.equal(await q('#work-reports .report-jump select').isVisible(),true);
           }
           if(args[0]==='pool'){
+            await checkStageColors('#results .state-select .status',1);
+            const toggle='#metrics [data-toggle-demand-stages]';
+            const expand=await q(toggle).isVisible();
+            if(expand)await click(toggle);
+            const stage='#metrics [data-metric="开发中"]';
+            await click(stage+' .status');
+            assert.equal(await q(stage).getAttribute('aria-pressed'),'true');
+            await checkStageColors('#active-filters [data-remove-filter=status]',1);
+            await click('#active-filters [data-remove-filter=status]');
+            assert.equal(await q(stage).getAttribute('aria-pressed'),'false');
+            if(expand)await click(toggle);
             await click('#statusfilter');
             await capture('filters','#statusfilter-options');
+            await checkStageColors('#statusfilter-options .status',7);
             await click('#statusfilter-options [value="实验中"]');
             await click('#statusfilter-options [value="已结束"]');
             await dismiss('#statusfilter-options');
@@ -119,6 +169,7 @@ async function run(){
             await page.reload();
             await q('#statusfilter').waitFor();
             assert.equal(await q('#statusfilter-options input:checked').count(),2);
+            await checkStageColors('#active-filters [data-remove-filter=status]',2);
             assert.equal(await q('[data-layout=board]').evaluate(el=>el.classList.contains('active')||el.getAttribute('aria-pressed')==='true'),true);
             await click('#statusfilter');
             await click('#statusfilter-options [data-pick-clear]');
@@ -138,8 +189,10 @@ async function run(){
             await capture('demand','#detail[open]');
             await dismiss();
             for(const layout of ['board','gantt','list']){
+              current=layout==='board'?'kanban':layout;
               await click('[data-layout='+layout+']');
               if(layout==='board'){
+                await checkStageColors('#results .column h3 .status',7);
                 const cards=q('#results .boardcard .board-exp-data');
                 await cards.first().waitFor();
                 assert.match(await q('.boardcard[data-id="1007"] .experiment-direction:visible').first().innerText(),/\+3\.01%/);
@@ -153,6 +206,7 @@ async function run(){
                 }));
                 if(overflow.length)issue('Truncated metrics '+JSON.stringify(overflow));
               }
+              if(layout==='gantt')await checkStageColors('#results .glegend-source',7);
               if(layout==='gantt'&&width===768){
                 const fixed=await q('.gscroll .gperson-head').last().evaluate(el=>el.getBoundingClientRect().right-el.closest('.gscroll').getBoundingClientRect().left);
                 assert.ok(fixed>0&&fixed<245,'Gantt people columns consume the date area');

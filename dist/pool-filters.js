@@ -42,7 +42,8 @@ function pickerCaption(label,selected){
 function multiPicker(id,label,options,selected){
   const choices=options.map(option=>{
     const [value,text]=Array.isArray(option)?option:[option,option];
-    return '<label><input type="checkbox" data-pick-option value="'+esc(value)+'" '+(selected.includes(value)?'checked':'')+'><span>'+esc(text)+'</span></label>';
+    const name=id==='statusfilter'?pill(value,states,stateColors):'<span>'+esc(text)+'</span>';
+    return '<label><input type="checkbox" data-pick-option value="'+esc(value)+'" '+(selected.includes(value)?'checked':'')+'>'+name+'</label>';
   }).join('');
   return '<button type="button" class="pick-trigger" id="'+id+'" popovertarget="'+id+'-options" data-pick-label="'+esc(label)+'">'+pickerCaption(label,selected)+'</button>'+
     '<div popover="auto" class="pick-options" data-pick="'+id+'" id="'+id+'-options" role="group" aria-label="'+esc(label)+'筛选">'+

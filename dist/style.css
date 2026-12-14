@@ -52,7 +52,8 @@ dialog{padding:0;color:inherit;border:1px solid #daddd4;border-radius:14px;max-w
 .demand-card:focus-visible{outline:3px solid #377bc1;outline-offset:2px}
 .demand-label,.demand-count{display:flex;align-items:center;gap:8px}
 .demand-label{font-size:14px;font-weight:600;line-height:1.4}
-.demand-label i{width:8px;height:8px;flex:none;border-radius:50%;background:var(--stage-color)}
+#metrics .stage-card[aria-pressed=true]{background:var(--stage-bg);color:var(--stage-color);outline-color:var(--stage-color)}
+#metrics .stage-card:focus-visible{outline:2px dashed var(--stage-color);outline-offset:-4px}
 .demand-count{align-items:baseline;justify-content:space-between}
 .demand-card strong{font-size:clamp(25px,2vw,33px);line-height:1;font-variant-numeric:tabular-nums}
 .demand-card small{font-size:12px;color:#58665b}

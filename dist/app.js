@@ -134,8 +134,8 @@ function demandCards(group){
   return total+toggle+states.map((state,i)=>{
     const count=counts.get(state), share=group.length?count/group.length*100:0;
     const percent=Number(share.toFixed(1))+'%';
-    return '<button type="button" class="demand-card stage-card '+(demandStagesExpanded?'stage-open':'')+'" style="--stage-color:'+stateColors[i][1]+'" data-metric="'+state+'" aria-controls="results" aria-pressed="'+view.status.includes(state)+'">'+
-      '<span class="demand-label"><i aria-hidden="true"></i>'+state+'</span><span class="demand-count"><strong>'+count+'</strong><small>占比 '+percent+'</small></span>'+
+    return '<button type="button" class="demand-card stage-card '+(demandStagesExpanded?'stage-open':'')+'" style="--stage-bg:'+stateColors[i][0]+';--stage-color:'+stateColors[i][1]+'" data-metric="'+state+'" aria-controls="results" aria-pressed="'+view.status.includes(state)+'">'+
+      pill(state,states,stateColors)+'<span class="demand-count"><strong>'+count+'</strong><small>占比 '+percent+'</small></span>'+
       '<span class="demand-track" aria-hidden="true"><i style="width:'+share+'%"></i></span></button>';
   }).join('');
 }
@@ -241,7 +241,7 @@ $('#filters').innerHTML=multiPicker('statusfilter','状态',states,view.status)+
   multiPicker('expfilter','实验',['已关联实验','实验中','已结束'],view.experiment);
 $('#search').value=view.q;draw()}
 function boardColumnHeading(state,count){
-  return esc(state)+' <small>'+count+'</small>';
+  return pill(state,states,stateColors)+' <small>'+count+'</small>';
 }
 function emptyDemandBoard(total){
   const title=total?'没有符合筛选条件的需求':'看板上还没有需求';
@@ -266,7 +266,9 @@ function showDemandFilters(){
     const values=key==='q'?(view.q.trim()?[view.q]:[]):view[key];
     for(const value of values){
       const text=label+' · '+(['owner','engineer'].includes(key)?assignmentDisplay(value):value);
-      chips.push('<button type="button" data-remove-filter="'+key+'" data-filter-value="'+esc(value)+'" aria-label="移除'+esc(text)+'">'+esc(text)+' '+icon('close')+'</button>');
+      const colors=key==='status'&&stateColors[states.indexOf(value)];
+      const style=colors?' style="'+tint(colors)+'"':'';
+      chips.push('<button type="button" data-remove-filter="'+key+'" data-filter-value="'+esc(value)+'"'+style+' aria-label="移除'+esc(text)+'">'+esc(text)+' '+icon('close')+'</button>');
     }
   }
   const bar=$('#active-filters');

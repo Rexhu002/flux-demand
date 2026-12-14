@@ -73,7 +73,7 @@ svg[data-skin=classic]{
 :root[data-skin] .monitor-nav button[aria-pressed=true]{border-color:var(--accent);color:var(--forest)}
 :root[data-skin] .exp-entry[aria-current]{border-left-color:var(--accent)}
 :root[data-skin] .demand-card[aria-pressed=true]{outline-color:var(--accent-ink)}
-:root[data-skin] :is(.demand-card,.exp-entry:not([aria-current]),.reader-nav button:not([aria-current=true]),#find-results button):is(:hover,:focus-visible){background:var(--wash)}
+:root[data-skin] :is(.demand-card:not([aria-pressed=true]),.exp-entry:not([aria-current]),.reader-nav button:not([aria-current=true]),#find-results button):is(:hover,:focus-visible){background:var(--wash)}
 :root[data-skin] .explore-chip.metric{background:var(--wash);border-color:var(--edge);color:var(--accent-ink)}
 :root[data-skin] .segment-overview th.active-pair{background:var(--leaf);color:var(--forest)}
 :root[data-skin] #toolbox .tool-section:nth-of-type(2){background:var(--leaf)}
