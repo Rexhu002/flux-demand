@@ -3,6 +3,10 @@
 // Report-only preferences. Never write these to an experiment or a shared template.
 const reportDates=(()=>{
   const choices=new Map(),stamps=new Map(),previous=new Map(),maxExcluded=366;
+  // Keep an ephemeral pointer to the scope before an exploratory date change.
+  // No extra SID rows are serialized into the report or browser history.
+  const origins=new WeakMap();
+  const original=stage=>origins.get(stage);
   const reasons=['数据延迟','数据错误','流量调整','策略变更','故障恢复','活动影响'];
   const reasonText=period=>period?.excluded?.length?
     (reasons.includes(period.reason)?'手动排除 · '+period.reason:'手动排除，未补充原因'):'';
@@ -137,17 +141,19 @@ const reportDates=(()=>{
     return {period:{start:from,through:to,excluded,range:'filter'},pre,post};
   }
   function project(stage,period,method){
-    if(period?.range!=='filter')return stage;
+    if(period?.range!=='filter'&&!(method==='did'&&period?.range==='overview'))return stage;
     const skip=new Set(period.excluded);
     const rows=list=>Array.isArray(list)?list.filter(d=>dayIn(d.date,period)&&!skip.has(d.date)):list;
     // Keep original editor indices when both placement and date filters are applied.
     const groups=new Map((stage.metricGroups||[]).map(g=>[g,{...g,days:rows(g.days)}]));
     const original=stage.reportOriginal;
-    return {...stage,reportDateFilter:period,reportPeriod:period,control:'',treatment:'',
+    const filtered={...stage,reportDateFilter:period,reportPeriod:period,control:'',treatment:'',
       ...(method==='ordinary'?{expStart:latest(stage.expStart,period.start),expEnd:earliest(stage.expEnd,period.through)}:{}),
       dailyMeasurements:rows(stage.dailyMeasurements),sidDaily:rows(stage.sidDaily),
       dailyRevisions:rows(stage.dailyRevisions),metricGroups:stage.metricGroups?.map(g=>groups.get(g)),
       ...(original?{reportOriginal:{...original,metricGroups:original.metricGroups?.map(g=>groups.get(g)||g)}}:{})};
+    origins.set(filtered,stage);
+    return filtered;
   }
   function label(period){
     return period?.range==='filter'?'统计日期 '+period.start+' 至 '+period.through+
@@ -158,7 +164,7 @@ const reportDates=(()=>{
     return text?'<p class="exp-note">'+esc(text)+'</p>':'';
   }
   function button(scope,stage,method,period){
-    const b=limits(stage,method),custom=period?.range==='filter',excluded=period?.excluded||[];
+    const b=limits(stage,method),custom=period?.range==='filter'||period?.range==='overview',excluded=period?.excluded||[];
     const short=d=>d.slice(period.start.slice(0,4)===period.through.slice(0,4)?5:0).replaceAll('-','/');
     const text=period?.start?short(period.start)+' – '+short(period.through):'全部完整日';
     const info=JSON.stringify({key:scope.key,method,b,period});
@@ -183,7 +189,11 @@ const reportDates=(()=>{
     if(!undo&&JSON.stringify(old||null)!==JSON.stringify(period||null))previous.set(id,old||null);
     trigger.dispatchEvent(new CustomEvent('report-placements-changed',{bubbles:true,detail:{dates:true}}));
   }
-  function open(trigger,info){
+  function openDay(trigger,date){
+    const info=JSON.parse(trigger.closest('[data-rd]').dataset.rd);
+    open(trigger,info,date);
+  }
+  function open(trigger,info,date){
     const {b,method,period}=info;
     const keep=trigger.closest?.('#exp-content')&&typeof workspaceState!=='undefined'&&workspaceState?.access?.preferenceOwner&&
       typeof rows!=='undefined'&&rows.find(r=>r.id===selectedExperiment)?.visibility!=='private'&&
@@ -211,7 +221,11 @@ const reportDates=(()=>{
     const reason=q('[name=reason]');
     reason.value=metadata(period||{}).reason||'';
     const omitted=new Set(period?.excluded||[]);
-    let month=latest(b.start,earliest(through.value,b.through)).slice(0,7),selection;
+    if(date&&usable(date,b)&&date>=start.value&&date<=through.value){
+      omitted.add(date);
+      reason.value='';
+    }
+    let month=(date&&omitted.has(date)?date:latest(b.start,earliest(through.value,b.through))).slice(0,7),selection;
     const spanStart=n=>n?latest(b.start,revDay(b.through,1-n)):b.start;
     function draw(focus){
       const result=inspect(b,start.value,through.value,omitted);
@@ -267,5 +281,5 @@ const reportDates=(()=>{
     if(el.matches('.rd-undo'))update(el,info,null,true);
     else if(el.matches('.rd-reset'))update(el,info,null);else open(el,info);
   });
-  return {button,limits,inspect,get,set,clear,project,note,label,reasonText,exploration,remember,restore,reconcile};
+  return {button,openDay,limits,inspect,get,set,clear,project,original,note,label,reasonText,exploration,remember,restore,reconcile};
 })();

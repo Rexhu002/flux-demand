@@ -81,7 +81,7 @@ function validateMetricGroups(groups,arms){
   if(!Array.isArray(groups))invalid('实验分组格式无效');
   for(const group of groups){
     if(!group || typeof group.name!=='string'||!group.name.trim()||typeof group.custom!=='boolean'||
-      !Number.isFinite(group.share)||group.share<0||group.share>100||!Array.isArray(group.days))invalid('实验分组字段无效');
+      (group.share!==undefined&&(!Number.isFinite(group.share)||group.share<0||group.share>100))||!Array.isArray(group.days))invalid('实验分组字段无效');
     for(const field of ['sid','controlSid','change','screenshot','note'])if(typeof group[field]!=='string')invalid('实验分组说明无效');
     for(const [key,max] of [['placement',120],['hypothesis',500]])if(group[key]!=null && (typeof group[key]!=='string'||group[key].length>max))invalid('实验版位或验证点无效');
     if(group.noteChanges!==undefined){
@@ -97,7 +97,7 @@ function validateMetricGroups(groups,arms){
     if(group.controlStrategy!=null&&(typeof group.controlStrategy!=='string'||group.controlStrategy.length>500))invalid('对照组策略无效');
     if(arms && (!arms.some(a=>a.role==='control'&&a.sid===group.controlSid&&a.strategy===group.controlStrategy)||
       !arms.some(a=>a.role==='treatment'&&a.sid===group.sid&&a.strategy===group.change)))invalid('报告分组与本段配置不一致');
-    if(group.controlShare!=null&&(!Number.isFinite(group.controlShare)||group.controlShare<0||group.controlShare+group.share>100.000001))invalid('实验计划分流比例无效');
+    if(group.controlShare!=null&&(!Number.isFinite(group.controlShare)||group.controlShare<0||group.controlShare+(group.share??0)>100.000001))invalid('实验计划分流比例无效');
     const seen=new Set();
     for(const d of group.days){
       if(d?.traffic!=null&&(!Array.isArray(d.traffic)||d.traffic.length!==2||d.traffic.some(v=>!Number.isSafeInteger(v)||v<0)))invalid('分组实际入组量无效');
@@ -331,7 +331,8 @@ function identity(collection,row){
       const windowDates=w=>w&&['start','intervention','end'].every(k=>date(w[k]))&&w.start<=w.intervention&&w.intervention<=w.end;
       const validContext=c=>!c||typeof c==='object'&&windowDates(c.window)&&strings(c.window.placements,120)&&
         strings(c.excluded,10)&&short(c.primaryMetric,120)&&short(c.unit,120)&&optionalText(c.preferred,200)&&optionalText(c.preferredControl,200);
-      const invalidRef=r=>r?.basis!==undefined&&(r.basis!=='overview'||!r.period||r.method!=='ordinary')||
+      const invalidRef=r=>r?.basis!==undefined&&(r.basis!=='overview'||!r.period||r.method==='did'&&(!r.windowSpec||r.places?.length<2))||
+        r?.flowReview!==undefined&&(r.flowReview!==1||r.basis!=='overview'||r.method!=='ordinary')||
         r?.overviewVersion!==undefined&&!short(r.overviewVersion,200)||
         r?.metricOrder!==undefined&&(!Array.isArray(r.metricOrder)||r.metricOrder.length!==7||new Set(r.metricOrder).size!==7||
           !r.metricOrder.every(k=>['cost','imp','click','deep','ctr','cvr','cpa'].includes(k)))||
@@ -421,6 +422,7 @@ function identity(collection,row){
           if(!d||typeof d.sid!=='string'||!d.sid.trim()||d.sid.length>240||typeof d.placement!=='string'||
              typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||new Date(d.date).toISOString().slice(0,10)!==d.date||
              !Number.isFinite(Date.parse(d.updatedAt))||['impressions','clicks','spend','deep'].some(k=>!Number.isFinite(d[k])||d[k]<0)||
+             d.assignmentUnit!==undefined&&(d.assigned==null||!['user','device','request'].includes(d.assignmentUnit))||
              d.assigned!=null&&(!Number.isSafeInteger(d.assigned)||d.assigned<0))invalid('SID 日明细字段无效');
           const key=JSON.stringify([d.date,d.placement,d.sid]);
           if(seen.has(key))invalid('SID 日明细重复');

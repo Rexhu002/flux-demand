@@ -17,8 +17,9 @@ const reportData=(()=>{
     if(!permitted())return '';
     const period=reportDates.get(scope,method),omit=period?.excluded?.length;
     const attrs=' data-report-row="'+esc(row.id)+'" data-report-stage="'+esc(stage.number)+'"';
-    return '<div class="report-data-actions">'+(period?'<button type="button" class="scene-link" data-report-impact aria-haspopup="dialog"'+attrs+'>'+(omit?'对比排除前后':'对比整段')+'</button>':'')+
-      '<button type="button" class="outline" data-report-xlsx'+attrs+' title="导出当前筛选下全部分组的概览、分天明细与统计范围（Excel）">'+icon('download')+'导出数据</button></div>';
+    return '<div class="report-data-actions">'+(period?.range==='filter'?'<button type="button" class="scene-link" data-report-impact aria-haspopup="dialog"'+attrs+'>'+(omit?'对比排除前后':'对比整段')+'</button>':'')+
+      '<button type="button" class="outline" data-report-review aria-haspopup="dialog"'+attrs+' title="核对配对缺口和指标突变">逐日核对</button>'+
+      '<button type="button" class="outline" data-report-xlsx'+attrs+' title="导出当前筛选与比较组的概览、分天明细与统计范围（Excel）">'+icon('download')+'导出数据</button></div>';
   }
 
   function context(button){
@@ -46,18 +47,39 @@ const reportData=(()=>{
       if(date<start||date>through||skipped.has(date))return '';
       return !did?'实验期':date<=bounds.preEnd?'空转期':date>bounds.cut?'生效后':'';
     }
+    const owner=stack||box.querySelector('[data-workspace-report]');
+    const selected=()=>owner?.dataset.focusPair||'';
+    // A legacy two-arm DID source identifies its single comparison as
+    // control/treatment in detail but by arm ID in the aggregate.
+    const originalPair=selected();
+    const pair=did&&stack&&originalPair==='[false,"control","treatment"]'&&
+      stack.querySelector('external-experiment')?.data?.arms?.length===2?'':originalPair;
+    if(pair&&!validatedReportPair(pair))invalid(changed);
     const key=JSON.stringify(scope.selected);
     function check(){
-      if(!button.isConnected||!permitted()||companyId!==company||selectedExperiment!==row.id||experimentAnalysisMethod!==method||
+      if(selected()!==originalPair||!button.isConnected||!permitted()||companyId!==company||selectedExperiment!==row.id||experimentAnalysisMethod!==method||
         box.querySelector('.placement-report-stack:not([hidden])')!==stack||
         JSON.stringify(reportPlacementScope(company,row.id,original).selected)!==key)invalid(changed);
     }
-    return {row,company,stage,target,scope,method,did,subset,stack,period,start,through,phase,bounds,check,
+    return {row,company,stage,target,scope,method,did,subset,stack,period,start,through,phase,bounds,check,pair,
       primary:stage.analysisMetric||demandProfile(stage).primary_metric||'cost'};
   }
 
   function matching(a,b){
-    return !!a&&!!b&&a.configVersion===b.configVersion&&a.segmentSuccess===b.segmentSuccess&&a.aggregation===b.aggregation;
+    if(!a||!b||a.configVersion!==b.configVersion||a.segmentSuccess!==b.segmentSuccess||a.aggregation!==b.aggregation)return false;
+    return !a.overview||!b.overview||a.planSwitch===b.planSwitch&&JSON.stringify(a.plan)===JSON.stringify(b.plan);
+  }
+  function selectedRun(run,c){
+    if(!c.pair)return run;
+    const key=c.did?'didPairs':'pairs';
+    const matches=run.overview[key].filter(p=>JSON.stringify([!!p.split,p.control,p.treatment])===c.pair);
+    const [split,a,b]=JSON.parse(c.pair);
+    // A valid arm can have zero paired days after exclusions. Keep the empty
+    // summary and its daily coverage instead of substituting another pair.
+    if(matches.length>1||!matches.length&&(split?
+      !run.arms.some(x=>x.id===a&&x.role==='control')||!run.arms.some(x=>x.id===b&&x.role==='treatment'):
+      a!=='control'||b!=='treatment'))invalid(changed);
+    return {...run,overview:{...run.overview,[key]:matches}};
   }
   function current(c,detail){
     if(!c.stack)return workspaceSegmentOverview(c.stage,detail);
@@ -132,37 +154,44 @@ const reportData=(()=>{
       const lift=Number.isFinite(diff)&&a>0?diff/a:null;
       const days=p.metricDays?.[key]||p;
       const control=overviewArm(run,p.control),treatment=overviewArm(run,p.treatment);
-      return {id:JSON.stringify([p.control,p.treatment,!!p.split]),control,treatment,days,a,b,diff,lift};
+      const flow=!did&&typeof reportReview!=='undefined'?reportReview.assess(run,p):null;
+      return {id:JSON.stringify([p.control,p.treatment,!!p.split]),control,treatment,days,a,b,diff,lift,flow};
     });
   }
   function summary(run,c){
     const count=c.did?[['空转期天数','integer'],['生效后天数','integer']]:[['完整天数','integer']];
     const headers=c.did?[['推算日均'],['生效后实验日均'],['净变化'],['相对净变化','change']]:
       [['对照值'],['实验值'],['绝对差'],['相对变化','change'],['对照日均'],['实验日均']];
+    if(!c.did)headers.push(['折算变化','change',16],['折算依据与分流核对','text',79]);
     const columns=[['对照组','text',22],['实验组','text',24],['指标'],['最早有效日','day'],['最晚有效日','day'],...count,...headers,['说明','text',37]];
     const rows=[];
     const metrics=orderedMetrics(groupMetrics,c.stage.reportOrder).map(([,k])=>k);
     for(const k of metrics)for(const v of readings(run,c.did,k)){
       const {control,treatment,days,a,b,diff,lift}=v;
       const n=days.n;
+      const adjusted=v.flow?reportReview.change(v.flow,k,a,b):null;
+      const basis=v.flow?reportReview.detail(v.flow):'';
       const info=!Number.isFinite(diff)?'缺少有效配对数据':lift===null?(c.did?'推算值非正':'对照值为零')+'，无法计算相对变化':'';
       rows.push([control,treatment,overviewMetrics[k],days.first,days.last,...(c.did?[days.pre,days.post]:[n]),
         show(a,k),show(b,k),Number.isFinite(diff)?[diff,isRate(k)?'points':'number']:null,lift,
-        ...(c.did?[]:scale(k)&&n>0?[show(a/n,k),show(b/n,k)]:[null,null]),info]);
+        ...(c.did?[]:[...(scale(k)&&n>0?[show(a/n,k),show(b/n,k)]:[null,null]),
+          adjusted==null?null:adjusted/100,scale(k)?basis:'组内比率，不折算']),info]);
     }
     return {name:'实验概览',columns,rows,freeze:2};
   }
 
   // A shared control is one observation, not one per treatment. Keep unequal
   // per-pair readings separate and flag them rather than silently summing them.
-  function daily(run,c,blocks,details){
+  function daily(run,c,blocks,details,observations=null){
     const columns=[['日期','day'],['阶段'],['流量版位','text',26],['数据状态','text',30],['角色'],['分组','text',23],
       ['对比对象','text',34],...names.map(k=>[overviewMetrics[k]+(['cost','cpa'].includes(k)?'（元）':'')])];
     const rows=[],byArm=new Map();
+    const pair=c.pair&&JSON.parse(c.pair);
     function add(date,place,status,control,treatment,a,b,metric){
       const phase=c.phase(date);
-      if(!phase)return;
+      if(!phase||pair&&control&&(control!==pair[1]||treatment!==pair[2]))return;
       if(!control){
+        observations?.push({date,place,phase,status});
         rows.push([date,phase,place||'未标注',status,'','','',...names.map(()=>null)]);
         return;
       }
@@ -174,7 +203,7 @@ const reportData=(()=>{
         const readings=byArm.get(identity);
         if(!readings.has(signature)){
           const row=[date,phase,place||'未标注',status,role,overviewArm(run,id),'',...numbers];
-          readings.set(signature,{row,others:new Set()});
+          readings.set(signature,{row,others:new Set(),...(observations?{sample:{date,place,role,id,phase,metric,values,name:row[5]}}:{})});
           rows.push(row);
         }
         readings.get(signature).others.add(overviewArm(run,other));
@@ -195,16 +224,32 @@ const reportData=(()=>{
         }
       }
     }else{
-      for(const d of details){
-        if(c.did?d.ordinaryOnly:d.dailyMetric)continue;
-        const shared=c.did?d.didShared:d.shared;
-        const state=d.dailyMetric?'日观测 · '+overviewMetrics[d.dailyMetric]:shared===false?'非共同完整日':'已产出';
+      // The overview sums a day only if the same pair has one comparable
+      // record in every selected placement. Keep other rows for inspection.
+      const byDay=new Map();
+      const match=d=>JSON.stringify([d.date,d.control,d.treatment,!!d.custom]);
+      const points=details.filter(d=>!(c.did?d.ordinaryOnly:d.dailyMetric));
+      for(const d of points){
+        if(d.dailyMetric)continue;
+        const id=match(d);
+        if(!byDay.has(id))byDay.set(id,{places:new Set(),duplicate:false,shared:true});
+        const set=byDay.get(id);
+        if(set.places.has(d.place))set.duplicate=true;
+        set.places.add(d.place);
+        if((c.did?d.didShared:d.shared)===false)set.shared=false;
+      }
+      for(const d of points){
+        const set=byDay.get(match(d));
+        const state=d.dailyMetric?'日观测 · '+overviewMetrics[d.dailyMetric]:
+          set.duplicate?'同一分组有多条记录，请核对':
+          set.places.size<run.overview.places?'已产出 · 其他版位未齐':!set.shared?'非共同完整日':'已产出';
         add(d.date,d.place,state,d.control,d.treatment,d.a,d.b,d.dailyMetric);
       }
     }
-    for(const readings of byArm.values())for(const {row,others} of readings.values()){
+    for(const readings of byArm.values())for(const {row,others,sample} of readings.values()){
       row[6]=[...others].join('、');
       if(readings.size>1)row[3]='配对值不同 · 请分开核对';
+      if(observations)observations.push({...sample,status:row[3]});
     }
     rows.sort((a,b)=>a[0].localeCompare(b[0])||a[2].localeCompare(b[2])||a[4].localeCompare(b[4],'zh-CN')||a[5].localeCompare(b[5]));
     return {name:'分天明细',columns,rows,freeze:2};
@@ -215,7 +260,7 @@ const reportData=(()=>{
     const rows=[['需求编号','AD-'+row.id],['需求名称',row.title],['实验分段','第 '+stage.number+' 段'],
       ['数据来源',source],['分析方式',did?'DID 分析':'普通实验分析'],['主指标',overviewMetrics[c.primary]||'消耗'],
       ['统计日期',c.start+' 至 '+c.through+'（北京时间，包含首尾）'],['手动排除日期',period?.excluded?.join('、')||'无'],
-      ['版位',scope.selected.join('、')||'未标注'],['覆盖分组','所选版位下所有对照组与实验组的比较，按组核对。'],
+      ['版位',scope.selected.join('、')||'未标注'],['覆盖分组',c.pairLabel||'所选版位下所有对照组与实验组的比较，按组核对。'],
       ['聚合口径',({'source_group_mean':'组均值','source_group_sum':'组总量',workspace:'工作区观测'})[run.aggregation]||'外部取数'],
       ['统计说明','概览按所选版位共同出数的完整日计算。分天明细按版位与分组列出，共用对照只列一次。配对值不同时按对比对象分别核对。'],
       ['数值说明','消耗与 CPA 单位为元。CTR、CVR 绝对差的单位为百分点。空白表示无值或不适用，真实 0 保留。']];
@@ -227,7 +272,9 @@ const reportData=(()=>{
     if(did)rows.push(['空转期截至',bounds.preEnd],['策略生效日',bounds.cut],['生效后首日',revDay(bounds.cut,1)],
       ['计算口径','推算日均 = 空转期实验日均 + 生效后对照日均 − 空转期对照日均。净变化 = 生效后实验日均 − 推算日均。'],
       ['相对净变化','净变化 ÷ 推算日均，推算值非正时留空。各指标使用各自有效的配对日期。']);
-    else rows.push(['计算口径','原值对比。规模数值按日累计，日均按完整日数计算。CTR、CVR、CPA 用累计分子和分母计算。']);
+    else rows.push(['计算口径','原值对比。规模数值按日累计，日均按完整日数计算。CTR、CVR、CPA 用累计分子和分母计算。'],
+      ['分流与覆盖','顺序为对照 / 实验。折算仅用于规模指标，计划估算不能证明实验有效。分流异常需核实，折算变化留空表示不适用或证据不足。']);
+    if(!did&&Number.isInteger(run.eligible))rows.push(['可比较日期数',String(run.eligible)+' 天，实际纳入天数见实验概览']);
     for(const block of blocks){
       const state=block.state==='failed'?' · 刷新失败，保留上次成功结果':'';
       rows.push(['数据截至 · '+block.placement,(block.dataThrough||'未知')+state]);
@@ -236,10 +283,20 @@ const reportData=(()=>{
     rows.push(['导出时间',new Date().toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间）']);
     return {name:'统计范围',columns:[['项目','text',31],['内容','text',86]],rows,filter:false};
   }
-  async function download(c){
-    const detail=[],run=current(c,detail);
+  async function download(c,review=false){
+    const detail=[],run=selectedRun(current(c,detail),c);
+    if(c.pair){
+      const [,a,b]=JSON.parse(c.pair);
+      c.pairLabel=overviewArm(run,b)+' 对比 '+overviewArm(run,a);
+    }
     const blocks=c.stack?await externalBlocks(c,run):[];
     c.check();
+    if(review){
+      const observations=[];
+      daily(run,c,blocks,detail,observations);
+      reportReview.showDaily(c,observations);
+      return;
+    }
     const total=summary(run,c),days=daily(run,c,blocks,detail);
     if(!total.rows.length&&!days.rows.length)invalid(none);
     if(!total.rows.length)total.rows.push(['暂无共同完整日',c.did?'需空转与生效后配对':'请看分天明细']);
@@ -290,7 +347,8 @@ const reportData=(()=>{
       const entries=impactRows(full?whole:before,after,c.did,picker.value);
       const cell=v=>{
         if(!Number.isFinite(v?.lift))return '<span>—<small>'+(Number.isFinite(v?.diff)?(c.did?'推算值非正':'对照值为零'):'无可比数据')+'</small></span>';
-        return '<span>'+describeChange(100*v.lift,'%')+'<small>'+(c.did?'前 '+v.days.pre+' 天 / 后 '+v.days.post+' 天':v.days.n+' 个完整日')+'</small></span>';
+        const eq=v.flow&&v.flow.scale!==1?reportReview.change(v.flow,picker.value,v.a,v.b):null;
+        return '<span>'+describeChange(100*v.lift,'%')+(eq===null?'':'<small>'+reportReview.name(v.flow)+' '+describeChange(eq,'%')+'</small>')+'<small>'+(c.did?'前 '+v.days.pre+' 天 / 后 '+v.days.post+' 天':v.days.n+' 个完整日')+'</small></span>';
       };
       dialog.querySelector('[data-impact-results]').innerHTML=entries.length?entries.map(p=>
         '<article><h3>'+esc(p.treatment+' 对比 '+p.control)+'</h3><div><span>'+(full?'本段全部':'排除前')+'</span><span>'+(full?'当前筛选':'排除后')+'</span><span>差值</span>'+
@@ -302,7 +360,7 @@ const reportData=(()=>{
     if(toggle)toggle.onchange=async()=>{
       toggle.disabled=true;
       try{
-        if(!whole)whole=await baseline(c,after,true);
+        if(!whole)whole=selectedRun(await baseline(c,after,true),c);
         full=toggle.checked;render();
       }catch{
         toggle.checked=false;
@@ -320,24 +378,24 @@ const reportData=(()=>{
     document.body.append(dialog);dialog.showModal();
   }
   if(typeof document!=='undefined')document.addEventListener('click',async event=>{
-    const button=event.target.closest?.('#exp-content [data-report-xlsx],#exp-content [data-report-impact]');
+    const button=event.target.closest?.('#exp-content [data-report-xlsx],#exp-content [data-report-impact],#exp-content [data-report-review]');
     if(!button||button.disabled)return;
-    const exportData=button.hasAttribute('data-report-xlsx');
+    const exportData=button.hasAttribute('data-report-xlsx'),review=button.hasAttribute('data-report-review');
     const saved=button.innerHTML;
     try{
       const c=context(button);
       button.disabled=true;button.setAttribute('aria-busy','true');
-      button.textContent=exportData?'正在导出…':'正在对比…';
+      button.textContent=exportData?'正在导出…':review?'核对中…':'正在对比…';
       const host=c.stack?.querySelector('segment-overview');
       if(host&&!host.result?.overview){
         await host.readResult();
         c.check();
       }
-      if(exportData)await download(c);
+      if(exportData||review)await download(c,review);
       else if(c.period?.range==='filter'){
         const after=current(c);
         const before=await baseline(c,after,!c.period.excluded.length);
-        c.check();compare(c,before,after);
+        c.check();compare(c,selectedRun(before,c),selectedRun(after,c));
       }else invalid(changed);
     }catch(e){
       const expected=[changed,pending,none,denied];
@@ -347,5 +405,5 @@ const reportData=(()=>{
       button.disabled=false;button.removeAttribute('aria-busy');button.innerHTML=saved;
     }
   });
-  return {actions,matching,readings,summary,daily,impactRows,baseline,externalBlocks,provenance,describeChange};
+  return {actions,matching,readings,summary,daily,impactRows,baseline,selectedRun,externalBlocks,provenance,describeChange};
 })();

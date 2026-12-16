@@ -43,7 +43,7 @@ function sampleMap(row){
     for(const day of stage.dailyMeasurements||[]){
       add(day,[stage.sid||''],[day.experimentId,day.metric,day.unit,day.placement||''],[day.control,day.treatment,day.source,day.confirmedAt,day.updatedAt]);
     }
-    for(const day of stage.sidDaily||[])add(day,[day.sid],['sid',day.placement],[day.impressions,day.clicks,day.spend,day.deep,day.assigned]);
+    for(const day of stage.sidDaily||[])add(day,[day.sid],['sid',day.placement],[day.impressions,day.clicks,day.spend,day.deep,day.assigned,day.assignmentUnit]);
     for(const group of stage.metricGroups||[])for(const day of group.days||[]){
       add(day,[group.controlSid,group.sid],[group.placement,group.name],[day.values,day.traffic,day.confirmedAt,day.updatedAt]);
     }

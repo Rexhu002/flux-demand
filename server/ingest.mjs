@@ -34,6 +34,13 @@ function experimentSample(row,demand,now,indices){
       throw problem(400,'无效的 SID 指标 '+key);
     sample[key]=row[key];
   }
+  // Opt-in contract for independent, mutually exclusive first assignments.
+  // Legacy assigned counts alone cannot establish a randomization unit.
+  if(row.assignmentUnit!==undefined){
+    if(sample.assigned==null||!['user','device','request'].includes(row.assignmentUnit))
+      throw problem(400,'随机分配单位须与入组量同时提供，支持 user、device 或 request');
+    sample.assignmentUnit=row.assignmentUnit;
+  }
   if(!indices.has(stage))indices.set(stage,new Map((stage.sidDaily||[]).map(day=>[sidKey(day),day])));
   const index=indices.get(stage),key=sidKey(row),old=index.get(key);
   if(old){

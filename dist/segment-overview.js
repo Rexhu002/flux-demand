@@ -46,6 +46,7 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
       const a={},b={};
       for(const pair of blocks.values()){addOverviewValues(a,pair.a);addOverviewValues(b,pair.b);}
       const day={date,a,b};
+      if(aggregation==='workspace'&&places.length===1)day.allocation=blocks.get(places[0]).allocation;
       if(date>=first&&places.every(p=>blocks.get(p).shared!==false))ab.push(day);
       if(included&&phase==='pre')pre.push(day);
       if(included&&phase==='post')post.push(day);
@@ -53,7 +54,9 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
     if(ab.length){
       const a={},b={};
       for(const day of ab){addOverviewValues(a,day.a);addOverviewValues(b,day.b);}
-      overview.pairs.push({control,treatment,split,first:ab[0].date,last:ab.at(-1).date,n:ab.length,a,b});
+      const pair={control,treatment,split,first:ab[0].date,last:ab.at(-1).date,n:ab.length,a,b};
+      if(typeof reportReview!=='undefined'&&ab.every(d=>d.allocation))pair.flow=reportReview.workspace(ab.map(d=>d.allocation));
+      overview.pairs.push(pair);
     }
     if(pre.length&&post.length){
       const values={},metricDays={};
@@ -78,7 +81,10 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
       pre&&post?'UNMATCHED_GROUPS':pre?'NO_POST':post?'NO_BASELINE':'NO_PAIRED_DAYS';
     overview.didEmpty={reason,partialPlacements:(!pre&&coverage.has('partial-pre'))||(!post&&coverage.has('partial-post'))};
   }
-  return {analysisMetric:stage.analysisMetric,segment:stage.number||runNumber(stage),arms,did:w,aggregation,overview};
+  const eligible=first&&last&&first<=last?1+(Date.parse(last)-Date.parse(first))/86400000-
+    [...cal.excluded.keys()].filter(d=>d>=first&&d<=last).length:undefined;
+  return {analysisMetric:stage.analysisMetric,segment:stage.number||runNumber(stage),arms,did:w,aggregation,overview,eligible,
+    ...(stage.expStartMode==='inherit'?{planSwitch:stage.sidStart||stage.start}:{})};
 }
 function overviewFromSnapshot(stage,snapshot,subset=null){
   const blocks=Object.values(snapshot.byPlacement||{only:snapshot}).filter(p=>!subset||subset.includes(p.placement)),arms=snapshot.arms,records=[];
@@ -159,11 +165,23 @@ function workspaceSegmentOverview(row,detail=null){
       if(exclusionReason(calendar,d))continue;
       const side=i=>({impressions:d.values[i],clicks:d.values[2+i],spend:d.values[4+i],deep:d.values[6+i],
         ...(g.custom?{cvrNum:d.values[8+i],cvrDen:d.values[10+i]}:{})});
-      records.push({date:d.date,shared:shared.get(g)?.has(d.date),didShared:didShared.get(g)?.has(d.date),place:g.placement||'',control,treatment,custom:g.custom,split:true,a:side(0),b:side(1)});
+      records.push({date:d.date,allocation:{day:d,group:g},shared:shared.get(g)?.has(d.date),didShared:didShared.get(g)?.has(d.date),place:g.placement||'',control,treatment,custom:g.custom,split:true,a:side(0),b:side(1)});
     }
   }
-  if(detail)for(const r of records)detail.push(r);
+  if(detail)for(const {allocation,...r} of records)detail.push(r);
   const run=browserSegmentOverview(stage,arms,scope,records,w,'workspace');
+  const original=typeof reportDates!=='undefined'&&reportDates.original?.(stage);
+  if(original&&run.overview.pairs.some(p=>p.flow?.review?.unit)){
+    const full=workspaceSegmentOverview(original);
+    for(const p of run.overview.pairs){
+      if(!p.flow||p.flow.review?.state==='suspect')continue;
+      const match=full.overview.pairs.find(q=>q.control===p.control&&q.treatment===p.treatment);
+      if(match?.flow?.review?.state!=='suspect')continue;
+      const why='本段全部日期触发复核，调整观察范围后仍需查明原因';
+      p.flow={...p.flow,scale:null,basis:'疑似分流异常，暂停折算',
+        review:{...p.flow.review,state:'suspect',why,block:true}};
+    }
+  }
   if(w&&stage.dailyMeasurements?.length&&(!w.placements?.length||scope.every(p=>w.placements.includes(p))))
     includeDidDaily(stage,run.overview,didAnalysisWindow(stage,w),detail);
   if(!groups.length){
@@ -195,7 +213,9 @@ function overviewReadings(comparisons,did,metric){
     const zero=!did&&a===0&&Number.isFinite(b);
     const lift=did&&net?.reference>0?100*net.effect/net.reference:null;
     const value=did?net?.effect:Number.isFinite(a)&&Number.isFinite(b)?relativeLift(a,b):null;
-    return {pair:p.pairKey,name:p.name,control:p.control,scope:p.scope,lift,range:differentRanges?p.range:undefined,zero,value:Number.isFinite(value)?value:null};
+    const adjusted=p.flow&&p.flow.scale!==1?reportReview.change(p.flow,key,a,b):null;
+    const equivalent=adjusted===null?'':reportReview.name(p.flow)+' '+groupNumber(adjusted,'%',true);
+    return {pair:p.pairKey,name:p.name,control:p.control,scope:p.scope,lift,equivalent,range:differentRanges?p.range:undefined,zero,value:Number.isFinite(value)?value:null};
   });
   return {label,did,unit:did?(unit==='%'?' 个百分点':unit||' 次'):'%',items};
 }
@@ -231,8 +251,9 @@ function overviewObservation({label,did,unit,items},pair,control){
   const extra=items.length-(other?2:1);
   return '<div class="observation-metric"><span>'+esc(focus.name+' · '+label+(did?'净变化':'相对变化'))+'</span>'+
     '<strong class="exp-delta-'+direction+'">'+esc(number+unit)+'</strong>'+
+    (focus.equivalent?'<small>'+esc(focus.equivalent)+'</small>':'')+
     (did?'<small class="exp-delta-'+direction+'">'+(Number.isFinite(focus.lift)?'相对净变化 '+esc(groupNumber(focus.lift,'%',true)):'推算值非正，无法计算相对净变化')+'</small>':'')+'</div>'+
-    '<div class="observation-copy"><span>本段观察'+(did?' · 对照组 '+esc(focus.control):'')+'</span><p>'+esc(text)+'</p>'+
+    '<div class="observation-copy"><span>本段观察'+(did?' · 对照组 '+esc(focus.control):' · 原值')+'</span><p>'+esc(text)+'</p>'+
     (focus.range?'<small>'+esc(focus.range)+'</small>':'')+(extra?'<small>另有 '+extra+' 组对比见下表</small>':'')+'</div>';
 }
 function markReportPair(container){
@@ -244,6 +265,10 @@ function markReportPair(container){
   if(focus){
     const pair=container.dataset.focusPair|| (container.querySelector('.report-group-choice option:disabled:checked')?'unmatched':'');
     focus.innerHTML=overviewObservation(JSON.parse(focus.dataset.readings),pair,container.dataset.focusControl);
+    const selection=container.querySelector('[data-report-focus]');
+    if(selection)selection.value=pair||'';
+    for(const li of container.querySelectorAll('.review-split [data-review-pair]'))
+      li.hidden=!!validatedReportPair(pair)&&pair!==li.dataset.reviewPair;
   }
 }
 function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
@@ -266,7 +291,8 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
     const range=(days.first&&days.last?days.first+' 至 '+days.last+' · ':'')+
       (did?overviewMetrics[primary]+' 有效日 · 干预前 '+days.pre+' 天 / 后 '+days.post+' 天':p.n+' 个完整日');
     const label=name+' 对比 '+control;
-    return {name,control,label,scope:p.control,range,a,b,totalDays:did?undefined:p.n,values:p.values,pairKey:JSON.stringify([!!p.split,p.control,p.treatment])};
+    const flow=!did&&typeof reportReview!=='undefined'?reportReview.assess(run,p):null;
+    return {name,control,label,scope:p.control,range,a,b,flow,totalDays:did?undefined:p.n,values:p.values,pairKey:JSON.stringify([!!p.split,p.control,p.treatment])};
   });
   const ranges=[...new Set(comparisons.map(p=>p.range))];
   const period=ranges.length===1?'<p class="exp-note">'+esc(ranges[0])+'</p>':
@@ -280,7 +306,13 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
     metrics.every(([,k])=>p.a[k]===comparisons[0].a[k]));
   const content=did?didStrategyTable(comparisons,metrics.map(([label,key,unit])=>[label,key,unit||' 次'])):
     strategyMetricTable(comparisons,shared,false,metrics);
-  return '<section class="segment-overview">'+head+period+focus+(omitted?'<p class="exp-note">'+esc(omitted)+'</p>':'')+content+'<details class="overview-explain"><summary>计算口径</summary><p>'+note+'</p></details>'+'</section>';
+  const distinct=new Set(comparisons.map(p=>p.pairKey)).size===comparisons.length;
+  const hasOverviewChoice=!did||o.places>1&&run.aggregation!=='workspace';
+  const selector=hasOverviewChoice&&distinct&&comparisons.length>1?'<label class="report-pair-select">重点比较 <select data-report-focus>'+
+    '<option value="">全部分组</option>'+comparisons.map(p=>'<option value="'+esc(p.pairKey)+'" '+(p.pairKey===focusPair?'selected':'')+'>'+esc(p.label)+'</option>').join('')+
+    '</select><small>逐日核对、导出和引用跟随选择</small></label>':'';
+  const review=!did&&typeof reportReview!=='undefined'?reportReview.panel(run,comparisons):'';
+  return '<section class="segment-overview">'+head+period+selector+focus+review+(omitted?'<p class="exp-note">'+esc(omitted)+'</p>':'')+content+'<details class="overview-explain"><summary>计算口径</summary><p>'+note+'</p></details>'+'</section>';
 }
 if(typeof customElements!=='undefined')customElements.define('segment-overview',class extends HTMLElement{
   connectedCallback(){

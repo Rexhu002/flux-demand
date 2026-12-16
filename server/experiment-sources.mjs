@@ -79,7 +79,7 @@ function experimentSpec(stage){
     const firstDid=earlier?did.start:[did.start,sidStart&&expShift(sidStart,1)].filter(Boolean).sort().at(-1);
     if(firstDid<first)config.didFirst=firstDid;
   }
-  return {config,arms,did};
+  return {config,arms,did,stage};
 }
 function segmentSpec(row,number){
   if(!row||row.visibility==='private')return null;
@@ -846,7 +846,16 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
       viewSpec.from=expMin(viewSpec.first,viewSpec.didStart);
     }
     const totals=await segmentOverviews(db,[viewSpec]);
+    // Match the stored arm slots by membership. Plan edits never enter the
+    // external request or change its cache key. No SID list is exposed here.
+    const end=expMin(viewSpec.last,through);
+    const blocked=new Set([...(spec.excludedDays||[]),...excluded]);
+    const eligible=viewSpec.first<=end?1+(Date.parse(end)-Date.parse(viewSpec.first))/86400000-
+      [...blocked].filter(d=>d>=viewSpec.first&&d<=end).length:0;
+    const shares=new Map(current.stage.experimentArms.map(a=>[a.sid.split(/[,，、]/).map(s=>s.trim()).sort()[0],a.share]));
+    const plan=Object.fromEntries(arms.filter(a=>Number.isFinite(shares.get(a.sids[0]))).map(a=>[a.id,shares.get(a.sids[0])]));
     return expReply({enabled:true,segment,arms:arms.map(({id,name,role})=>({id,name,role})),aggregation:run.aggregation,
+      eligible,...(Object.keys(plan).length?{plan}:{}),...(spec.excludedDays?{planSwitch:spec.sidStart}:{}),
       configVersion:run.version,segmentSuccess:run.success,overview:totals.get(run.version)});
   }
   const before=url.searchParams.get('before');

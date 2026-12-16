@@ -7,11 +7,11 @@ import vm from 'node:vm';
 function session(){
   const ctx=vm.createContext({Blob,TextEncoder,URLSearchParams,demoMode:false,workspaceState:{access:{}},
     document:{addEventListener(){}},window:{addEventListener(){}},companyId:'alpha',esc:String,icon:()=>'',reportToday:()=> '2026-12-12'});
-  for(const name of ['revenue','did','segments','group-report','experiments','report-dates','segment-overview','sheet-export',
+  for(const name of ['revenue','did','segments','group-report','experiments','report-dates','manual-tracking','report-review','experiment-summary','segment-overview','sheet-export',
     'report-data','board-dates','board-analysis','data-board','report-reference','standup']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx,{filename:name});
   }
-  return Object.assign(ctx,vm.runInContext('({reportData,sheetExport,reportDates,reportPlacementSelections})',ctx));
+  return Object.assign(ctx,vm.runInContext('({reportData,sheetExport,reportDates,reportPlacementSelections,reportReview})',ctx));
 }
 const arm=(id,role,name)=>({id,role,name});
 const stats=(spend,clicks=10)=>({spend,impressions:200,clicks,deep:0});
@@ -223,4 +223,136 @@ test('a shortened window can compare against the whole segment and its untrimmed
   assert.equal(requests[1].since,undefined);assert.equal(requests[1].through,undefined);
   assert.equal(requests[1].places,'["feed"]');
   await assert.rejects(x.reportData.baseline(c,{...run,configVersion:'newer'},true),/已更新/);
+});
+
+test('unequal allocation: keep raw totals, attach only eligible volume estimates, and never rescale rates or source means',()=>{
+  const c=session(),run=snapshot(),p=run.overview.pairs[0];
+  run.plan={c:40,t:20};run.overview.places=1;
+  const flow=c.reportReview.assess(run,p);
+  assert.equal(flow.review.state,'unknown');assert.match(flow.review.why,/实际入组/);
+  assert.equal(flow.scale,2);assert.equal(flow.actual,false);
+  const rows=c.reportData.summary(run,scope).rows;
+  assert.equal(rows[0][9],0.25);
+  assert.equal(rows[0][12],1.5);
+  assert.match(rows[0][13],/计划估算.*暂不能判断/);
+  for(const key of ['CTR','CVR','CPA'])assert.equal(rows.find(r=>r[2]===key)[12],null);
+  const lines=c.overviewQuoteLines(run,'cost','',true);
+  assert.match(lines[0],/原值变化 .25%.*计划估算.*150%/);
+  assert.doesNotMatch(c.overviewQuoteLines(run,'cost')[0],/计划估算/);
+  assert.match(c.overviewQuoteLines(run,'ctr','',true)[0],/比率不折算/);
+  assert.doesNotMatch(c.overviewQuoteLines(run,'ctr','',true)[0],/×2/);
+  assert.equal(c.reportReview.assess({...run,aggregation:'source_group_mean'},p).scale,null);
+  assert.equal(c.reportReview.assess({...run,planSwitch:'2026-12-03'},p).scale,null);
+  assert.equal(c.reportReview.assess(run,{...p,split:false}).scale,null);
+  assert.equal(c.reportReview.assess({...run,overview:{places:2}},p).scale,null);
+  assert.equal(c.reportReview.assess({...run,plan:{c:70,t:40}},p).scale,null);
+  assert.equal(c.reportReview.assess({...run,plan:{c:50,t:0}},p).scale,null);
+});
+test('sample checks use explicit first-assignment counts and flag opposing daily shifts even when totals cancel',()=>{
+  const c=session(),plan={controlShare:50,share:50};
+  const check=(counts,group=plan)=>c.groupTraffic(group,counts.map((traffic,i)=>({date:'2026-12-0'+(i+1),traffic,assignmentUnit:'user'})));
+  const good=check([[4000,2000]],{controlShare:40,share:20});
+  assert.equal(good.scale,2);assert.equal(good.review.state,'clear');
+  for(const counts of [[[7000,3000]],[[8000,2000],[2000,8000]],[[0,250]]]){
+    const flagged=check(counts);
+    assert.equal(flagged.review.state,'suspect');assert.equal(flagged.scale,null);
+    assert.match(flagged.basis,/疑似分流异常/);
+  }
+  assert.equal(check([[80,20]]).review.state,'suspect');
+  assert.equal(check([[8,2]]).review.state,'unknown');
+  assert.equal(check([[99,1]],{controlShare:99,share:1}).review.state,'unknown');
+  assert.equal(c.groupTraffic(plan,[{traffic:[7000,3000]}]).review.state,'unknown');
+  assert.equal(c.groupTraffic(plan,[{traffic:[7,3],assignmentUnit:'user'},{traffic:[7,3],assignmentUnit:'device'}]).scale,null);
+  assert.equal(check([[1000,500]],{...plan,planConflict:true}).scale,null);
+  assert.equal(check([[1000,500]],{...plan,planSwitch:'2026-12-02'}).scale,null);
+});
+test('a filtered workspace keeps the full-segment warning and uses only paired dates for outcomes',()=>{
+  const x=session(),days=['2026-12-02','2026-12-03','2026-12-04'];
+  const stage={number:2,placements:['推荐'],start:'2026-12-01',expStart:days[0],expEnd:days[2],
+    experimentArms:[{role:'control',sid:'A',share:40,name:'对照'},{role:'treatment',sid:'B,C',share:20,name:'测试'}],
+    sidDaily:days.flatMap(date=>['A','B','C'].map(sid=>({sid,date,placement:'推荐',impressions:sid==='A'?1:9000,
+      assigned:sid==='A'?4000:date===days[1]?2200:1000,assignmentUnit:'device',spend:sid==='A'?100:30,clicks:1,deep:0,updatedAt:'2026-12-06T00:00:00Z'})))};
+  const before=x.workspaceSegmentOverview(stage),p=before.overview.pairs[0];
+  assert.equal(p.n,3);assert.equal(p.flow.review.state,'suspect');assert.equal(p.flow.scale,null);
+  assert.equal(x.overviewValue(p.a,'cost'),300);assert.equal(x.overviewValue(p.b,'cost'),180);
+  const filter={range:'filter',start:days[0],through:days[2],excluded:[days[1]]};
+  const run=x.workspaceSegmentOverview(x.reportDates.project(stage,filter,'ordinary'));
+  const pair=run.overview.pairs[0];
+  assert.equal(pair.n,2);assert.equal(pair.flow.review.state,'suspect');assert.equal(pair.flow.scale,null);
+  assert.match(pair.flow.review.why,/全部日期/);
+  const independent=x.workspaceSegmentOverview({...stage,sidDaily:stage.sidDaily.filter(d=>d.date!==days[1])});
+  const normal=independent.overview.pairs[0].flow;
+  assert.equal(normal.review.state,'clear');assert.equal(normal.scale,2);
+  assert.equal(run.eligible,2);
+  assert.deepEqual(Array.from(pair.flow.traffic),[8000,4000]);
+  assert.equal(x.reportReview.change(normal,'cost',200,120),20);
+  assert.equal(x.reportReview.change(normal,'ctr',100,80),null);
+  assert.equal(stage.sidDaily.length,9);
+});
+
+test('a spike is a review cue only, not an exclusion. Keep real zeros and separate phases, placements and switch intervals',()=>{
+  const {reportReview}=session();
+  const date=i=>'2026-12-'+String(i).padStart(2,'0');
+  const c={stack:{},stage:{},start:date(1),through:date(11),phase:d=>d===date(11)?'':'实验期'};
+  const daily=Array.from({length:7},(_,i)=>({date:date(i+1),place:'推荐',id:'c',role:'对照组',phase:'实验期',
+    status:'已产出',values:stats(i===4?0:i===6?500:100)}));
+  daily.push({date:date(8),place:'推荐',status:'待产出'},{date:date(9),place:'推荐',status:'已产出，无成对数据'});
+  const original=structuredClone(daily);
+  const scan=(items,stage={})=>reportReview.dailySignals({...c,stage},items,'cost');
+  const report=scan(daily);
+  assert.equal(report.examined,1);assert.deepEqual([...report.outliers],[date(5),date(7)]);
+  assert.match([...report.issues.get(date(5))][0],/0 元.*100 元/);
+  assert.match([...report.issues.get(date(8))][0],/待产出/);
+  assert.match([...report.issues.get(date(9))][0],/无成对/);
+  assert.match([...report.issues.get(date(10))][0],/缺少配对/);
+  assert.equal(report.issues.has(date(11)),false);
+  for(const key of ['place','phase','id']){
+    assert.equal(scan(daily.map((d,i)=>i===0?{...d,[key]:'另一段'}:d)).examined,0);
+  }
+  assert.equal(scan(daily,{expStartMode:'inherit',sidStart:date(3)}).examined,0);
+  const duplicate=scan([...daily,daily[6]]);
+  assert.equal(duplicate.examined,0);
+  assert.match([...duplicate.issues.get(date(7))][0],/多条记录/);
+  const measured=daily.slice(0,7).map(d=>({...d,metric:'cost',status:'日观测 · 消耗',values:d.values.spend}));
+  assert.deepEqual([...scan(measured).outliers],[date(5),date(7)]);
+  assert.deepEqual(daily,original);
+});
+test('one chosen pair applies to both summary and detail, flags incomplete placements and cannot fall through to another arm',()=>{
+  const {reportData}=session(),run=snapshot();
+  run.overview.places=2;
+  run.arms.push(arm('t2','treatment','实验 C'));
+  run.overview.pairs.push({...run.overview.pairs[0],treatment:'t2'});
+  const c={...scope,pair:JSON.stringify([true,'c','t2'])};
+  const selected=reportData.selectedRun(run,c);
+  assert.deepEqual(selected.overview.pairs.map(p=>p.treatment),['t2']);
+  const point={date:scope.start,control:'c',place:'推荐',treatment:'t2',a:stats(10),b:stats(0)};
+  const observations=[];
+  const raw=reportData.daily(selected,c,[],[point,{...point,treatment:'t',b:stats(30)}],observations);
+  assert.equal(raw.rows.length,2);assert.doesNotMatch(JSON.stringify(raw),/实验 B/);
+  assert.equal(observations.length,2);assert.ok(observations.every(s=>s.status.includes('版位未齐')));
+  const full=reportData.daily(selected,c,[],[point,{...point,place:'视频'}]);
+  assert.ok(full.rows.every(r=>r[3]==='已产出'));
+  const duplicate=reportData.daily(selected,c,[],[point,point]);
+  assert.ok(duplicate.rows.every(r=>r[3].includes('多条记录')));
+  assert.equal(reportData.selectedRun(run,{...c,did:true}).overview.didPairs.length,0);
+  assert.throws(()=>reportData.selectedRun(run,{...c,pair:JSON.stringify([true,'c','gone'])}),/已更新/);
+});
+test('multi-placement DID references freeze the paired overview, dates and method. Changes to version or baseline cannot pass as current',async()=>{
+  const x=session(),run=snapshot();
+  const w={experimentId:'',metric:'消耗',unit:'元',start:'2026-12-01',intervention:'2026-12-05',end:'2026-12-10'};
+  const stage={number:1,didWindows:[w]}, row={id:31};
+  const ref={period:{start:w.start,through:w.end,range:'filter',excluded:['2026-12-07']},places:['推荐','视频'],
+    method:'did',segment:1,windowSpec:w,analysisMetric:'cost',overviewVersion:'cfg1',observation:JSON.stringify([true,'c','t'])};
+  const requests=[];x.externalRequest=async(company,p)=>{assert.equal(company,'alpha');requests.push(p);return run;};
+  run.overview.places=2;
+  run.overview.didPairs.push({...run.overview.didPairs[0],treatment:'other'});
+  const quote=await x.externalOverviewRecheck('alpha',row,stage,ref);
+  assert.equal(requests.length,1);assert.equal(requests[0].reportMethod,'did');assert.equal(requests[0].exclude,'2026-12-07');
+  assert.equal(requests[0].places,JSON.stringify(ref.places));
+  assert.equal(quote.length,2);assert.match(quote[0],/按日合计/);
+  assert.match(quote[1],/实验 B.*前 3 天.*后 1 天.*130 元.*143 元.*10%/);
+  assert.match(x.overviewPanel(run,1,'did'),/data-report-focus/);
+  await assert.rejects(x.externalOverviewRecheck('alpha',row,stage,{...ref,overviewVersion:'other'}),/配置已变更/);
+  await assert.rejects(x.externalOverviewRecheck('alpha',row,stage,{...ref,windowSpec:{...w,intervention:'2026-12-06'}}),/窗口已变更/);
+  assert.equal(requests.length,2);
 });

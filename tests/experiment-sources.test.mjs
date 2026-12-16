@@ -1065,3 +1065,22 @@ test('report date exclusions recalculate ordinary and DID pairs without changing
   assert.deepEqual(await h.json(url),all);
   assert.equal(all.overview.pairs[0].b.spend,10259);
 });
+
+test('overview returns the segment plan in stable arm order without sending it to the adapter',async t=>{
+  const h=fixture(t);await h.enable();
+  const configured=arms('t1').map((a,i)=>({...a,share:i?20:40})).reverse();
+  await h.save({...demand,experimentArms:configured});
+  await h.tick(async(_,init)=>{
+    const q=JSON.parse(init.body);
+    assert.ok(q.arms.every(a=>a.share===undefined));
+    return Response.json(mockExperimentResult(q));
+  });
+  const result=await h.json(detail+'&view=overview&since=2020-11-20&through=2020-11-22&exclude=2020-11-21');
+  assert.equal(result.eligible,2);
+  assert.deepEqual(result.plan,{'arm-1':40,'arm-2':20});
+  assert.ok(result.arms.every(a=>!a.sids));
+  await h.save({...demand,experimentArms:configured.map(a=>({...a,share:30}))});
+  const next=await h.json(detail+'&view=overview');
+  assert.equal(next.configVersion,result.configVersion);assert.equal(next.eligible,3);
+  assert.deepEqual(next.plan,{'arm-1':30,'arm-2':30});
+});

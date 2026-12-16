@@ -930,9 +930,9 @@ table{font-variant-numeric:tabular-nums}thead th{background:#eef1ea;color:#46534
 experiment-availability:not([hidden]){display:block;font-size:.8rem;color:var(--muted)}
 
 :is(.exp-detail,.member-readout,.core-readout,.group-matrix,external-experiment) table tr > :is(th,td):not([hidden]){text-align:center}
-:is(td,.home-experiment-change).exp-delta-up{color:#ae3235}
-:is(td,.home-experiment-change).exp-delta-down{color:#187149}
-:is(td,.home-experiment-change).exp-delta-flat{color:#5d665f}
+:is(td,.home-experiment-change,.review-lift).exp-delta-up{color:#ae3235}
+:is(td,.home-experiment-change,.review-lift).exp-delta-down{color:#187149}
+:is(td,.home-experiment-change,.review-lift).exp-delta-flat{color:#5d665f}
 .core-readout .strategy-description{margin:6px 0 10px;line-height:1.6}
 
 .request-intro{margin:10px 0 0}
@@ -1460,3 +1460,16 @@ segment-overview{display:block}
 #dataset-space [data-board-xlsx]{font-size:.875rem;min-height:34px;display:inline-flex;gap:5px;align-items:center}
 #dataset-space [data-board-xlsx] svg{width:16px;height:16px}
 @media(max-width:640px){#dataset-space .board-result-tools{margin-inline-start:0;width:100%;justify-content:space-between}}
+
+.segment-overview .review-split{margin:4px 0 10px;font-size:var(--type-context);overflow-wrap:anywhere;line-height:1.55;color:var(--subtle)}
+.review-split summary{cursor:pointer;padding:6px 10px;border-radius:7px;background:var(--wash,#f4f6f2);color:var(--forest)}
+.review-split.needs-check summary{color:var(--warning-ink,#914211);background:var(--warm-wash,#fff2e5);font-weight:650}
+.review-split ul{list-style:none;padding:0;margin:0 10px}
+.review-split li{padding:9px 0;border-bottom:1px solid var(--line)}
+.review-split li strong{color:var(--ink)}
+.review-split p{margin:7px 10px}
+.segment-overview .review-lift{display:block;font-size:var(--type-context);font-weight:500;white-space:nowrap;margin-top:3px}
+
+.segment-overview .report-pair-select{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:var(--type-context);color:var(--subtle);margin:5px 0}
+.report-pair-select select{max-width:100%;min-height:32px;min-width:0;flex-shrink:1;border:1px solid var(--line);background:var(--paper,#fff);padding:2px 8px;border-radius:7px;color:var(--ink);font:inherit}
+.report-pair-select small{font-size:inherit;color:var(--subtle)}
