@@ -143,3 +143,9 @@ dialog.analysis-modal.rd-impact[open]{width:min(39rem,calc(100vw - 20px))}
 .rd-impact .at-scroll>label select{width:auto;min-width:8rem}
 
 .rd-impact .ri-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+.rd-filter{flex-wrap:wrap}
+.rd-modal .rd-reason:not([hidden]){display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.rd-modal .rd-reason select{padding:5px 10px;min-height:34px;border-radius:7px;border:1px solid var(--line);color:var(--ink);background:var(--paper,#fff);font:inherit}
+.rd-filter .rd-undo{min-height:32px;padding:0 4px}
+.analysis-tools .rd-context{color:var(--subtle)}

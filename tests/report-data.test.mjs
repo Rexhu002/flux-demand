@@ -192,3 +192,35 @@ test('sub-centesimal shifts are directional without displaying a negative zero',
   assert.match(r.describeChange(-0.002,' pp'),/下降不足 0.01 个百分点/);
   assert.match(r.describeChange(4.325,' pp'),/[+]4.33 pp/);
 });
+
+test('an exploratory date range restores only predefined reasons, and saved quotes & Excel carry the same filter',()=>{
+  const {x,row,scope,period}=visit();
+  const filtered={...period,reason:'数据延迟',adjustedAt:'2026-12-10T00:30:00.000Z'};
+  x.reportDates.set(scope,'ordinary',filtered);
+  x.reportDates.remember(row,'workspace');
+  const other=visit();
+  other.x.history.state=JSON.parse(JSON.stringify(x.history.state));
+  other.x.reportDates.restore(other.scope,other.group);
+  assert.deepEqual({...other.x.reportDates.get(other.scope,'ordinary'),excluded:[...other.x.reportDates.get(other.scope,'ordinary').excluded]},filtered);
+  assert.match(x.referencePeriodText(filtered),/排除 2026-12-03.*探索性筛选.*数据延迟/);
+  assert.match(x.referencePeriodText(period),/手动排除，未补充原因/);
+  const meta=x.reportData.provenance(snapshot(),{row,stage:{number:1},scope,period:filtered},[]);
+  assert.match(JSON.stringify(meta.rows),/2026-12-03.*cfg1.*探索性筛选.*数据延迟.*调整时间/);
+  const saved=other.x.history.state.reportFilter.ordinary;
+  saved.reason='unrecognized';saved.adjustedAt='not-a-date';
+  other.x.reportDates.restore(other.scope,other.group);
+  assert.equal(other.x.reportDates.get(other.scope,'ordinary').reason,undefined);
+  assert.equal(other.x.reportDates.get(other.scope,'ordinary').adjustedAt,undefined);
+});
+test('a shortened window can compare against the whole segment and its untrimmed dates without mixing versions',async()=>{
+  const {x,row,group,scope,period}=visit(),run=snapshot(),requests=[];
+  x.externalRequest=async(_,query)=>{requests.push(query);return run;};
+  const c={check(){},target:group,stage:group,scope,row,method:'ordinary',period,subset:['feed'],
+    stack:{querySelector:()=>({result:run})}};
+  await x.reportData.baseline(c,run,false);
+  await x.reportData.baseline(c,run,true);
+  assert.equal(requests[0].since,period.start);assert.equal(requests[0].exclude,undefined);
+  assert.equal(requests[1].since,undefined);assert.equal(requests[1].through,undefined);
+  assert.equal(requests[1].places,'["feed"]');
+  await assert.rejects(x.reportData.baseline(c,{...run,configVersion:'newer'},true),/已更新/);
+});

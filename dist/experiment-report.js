@@ -18,7 +18,7 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
   const did=stage&&method==='did'?'data-did="'+esc(JSON.stringify(externalDidContext(id,stage,editable)))+'" ':'';
   const range=manual||template?.period,order=template?.order;
   const attrs=(template?' data-order="'+order.join(',')+'"'+(template.trend?' data-trend="'+analysisTemplates.externalKey(template.trend)+'"':''):'')+(range?' data-since="'+esc(range.start)+'" data-through="'+esc(range.through)+'"':'')+
-    (manual?' data-excluded="'+esc(manual.excluded.join(','))+'"':'');
+    (manual?' data-excluded="'+esc(manual.excluded.join(','))+'" data-reason="'+esc(manual.reason||'')+'"':'');
   const reports=(places.length?places:['']).map(place=>{
     const snapshot=preview?.byPlacement?.[place]||preview;
     return '<section class="placement-report">'+(places.length>1?'<h3 class="placement-report-title">'+esc(place)+'</h3>':'')+
@@ -516,7 +516,7 @@ class ExternalExperiment extends HTMLElement{
   draw(notice=''){
     const order=this.dataset?.order?.split(','),since=this.dataset?.since,through=this.dataset?.through;
     const excluded=new Set((this.dataset?.excluded||'').split(',').filter(Boolean));
-    const dateNote=this.dataset?.excluded!==undefined?reportDates.note({start:since,through,excluded:[...excluded],range:'filter'}):'';
+    const dateNote=this.dataset?.excluded!==undefined?reportDates.note({start:since,through,excluded:[...excluded],range:'filter',reason:this.dataset.reason}):'';
     const d=since?{...this.data,periodGroups:undefined,older:null,days:(this.data.days||[]).filter(day=>day.date>=since&&day.date<=through&&!excluded.has(day.date))}:this.data;
     const days=d.days||[],metric=this.metric;
     const state={unsupported:'请至少选择一个版位，配置观察日期、至少一个对照组和一个实验组，各组 SID 须有效且互不重复。',pending:'待产出',loading:'取数中',failed:d.lastSuccess?'刷新失败':'查询失败',ready:d.placements?.length>1&&days.at(-1)?.status==='pending'?'最近日期待产出':''}[d.state];

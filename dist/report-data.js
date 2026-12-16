@@ -15,9 +15,9 @@ const reportData=(()=>{
   }
   function actions(row,stage,scope,method){
     if(!permitted())return '';
-    const omit=reportDates.get(scope,method)?.excluded?.length;
+    const period=reportDates.get(scope,method),omit=period?.excluded?.length;
     const attrs=' data-report-row="'+esc(row.id)+'" data-report-stage="'+esc(stage.number)+'"';
-    return '<div class="report-data-actions">'+(omit?'<button type="button" class="scene-link" data-report-impact aria-haspopup="dialog"'+attrs+'>对比排除前后</button>':'')+
+    return '<div class="report-data-actions">'+(period?'<button type="button" class="scene-link" data-report-impact aria-haspopup="dialog"'+attrs+'>'+(omit?'对比排除前后':'对比整段')+'</button>':'')+
       '<button type="button" class="outline" data-report-xlsx'+attrs+' title="导出当前筛选下全部分组的概览、分天明细与统计范围（Excel）">'+icon('download')+'导出数据</button></div>';
   }
 
@@ -66,15 +66,16 @@ const reportData=(()=>{
     if(!run?.enabled||!run.overview)invalid(pending);
     return run;
   }
-  async function beforeOmission(c,run){
-    const stage={...c.stage,reportDateFilter:{...c.period,excluded:[]}};
-    if(!c.stack){
-      const scoped=workspacePlacementStage(c.target,c.scope);
-      return workspaceSegmentOverview(reportDates.project(scoped,stage.reportDateFilter,c.method));
-    }
+  async function baseline(c,run,full){
+    // Always start from the unfiltered segment. Selecting a new window must
+    // restore days removed by project(), also when the DID baseline is earlier.
+    const scoped=workspacePlacementStage(c.target,c.scope);
+    const range=full?null:{...c.period,excluded:[]};
+    const stage=range?reportDates.project(scoped,range,c.method):scoped;
+    if(!c.stack)return workspaceSegmentOverview(stage);
     if(demoMode)return overviewFromSnapshot(stage,demoExternalSnapshot(c.row,c.target,true,c.did),c.subset);
     const before=await externalRequest(c.company,{id:c.row.id,segment:c.stage.number,view:'overview',
-      reportMethod:c.method,since:c.period.start,through:c.period.through,...(c.subset?{places:JSON.stringify(c.subset)}:{})});
+      reportMethod:c.method,...(range?{since:range.start,through:range.through}:{}),...(c.subset?{places:JSON.stringify(c.subset)}:{})});
     c.check();
     if(!before?.overview||!matching(before,run)||!matching(current(c),run))invalid(changed);
     return before;
@@ -218,6 +219,11 @@ const reportData=(()=>{
       ['聚合口径',({'source_group_mean':'组均值','source_group_sum':'组总量',workspace:'工作区观测'})[run.aggregation]||'外部取数'],
       ['统计说明','概览按所选版位共同出数的完整日计算。分天明细按版位与分组列出，共用对照只列一次。配对值不同时按对比对象分别核对。'],
       ['数值说明','消耗与 CPA 单位为元。CTR、CVR 绝对差的单位为百分点。空白表示无值或不适用，真实 0 保留。']];
+    if(run.configVersion)rows.push(['取数配置版本',run.configVersion]);
+    if(period?.range==='filter'){
+      rows.push(['筛选性质','探索性筛选，未修改实验配置'],['排除原因',reportDates.reasonText(period)||'无排除日期']);
+      if(period.adjustedAt)rows.push(['调整时间',new Date(period.adjustedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间）']);
+    }
     if(did)rows.push(['空转期截至',bounds.preEnd],['策略生效日',bounds.cut],['生效后首日',revDay(bounds.cut,1)],
       ['计算口径','推算日均 = 空转期实验日均 + 生效后对照日均 − 空转期对照日均。净变化 = 生效后实验日均 − 推算日均。'],
       ['相对净变化','净变化 ÷ 推算日均，推算值非正时留空。各指标使用各自有效的配对日期。']);
@@ -264,28 +270,45 @@ const reportData=(()=>{
     const dialog=document.createElement('dialog');
     dialog.className='analysis-modal rd-impact';
     dialog.setAttribute('aria-labelledby','rd-impact-title');
-    const dates=c.period.excluded;
+    const dates=c.period.excluded,all=reportDates.limits(workspacePlacementStage(c.target,c.scope),c.method);
+    const narrowed=all&&(all.start!==c.start||all.through!==c.through);
+    let full=!dates.length,whole=full?before:null;
+    const title=dates.length?'对比排除前后':'对比整段';
     const options=names.map(k=>'<option value="'+k+'" '+(c.primary===k?'selected':'')+'>'+esc(overviewMetrics[k])+'</option>').join('');
-    dialog.innerHTML='<div class="dhead"><h2 id="rd-impact-title">对比排除前后</h2><button type="button" class="close" aria-label="关闭" data-dismiss>×</button></div>'+
+    dialog.innerHTML='<div class="dhead"><h2 id="rd-impact-title">'+title+'</h2><button type="button" class="close" aria-label="关闭" data-dismiss>×</button></div>'+
       '<div class="at-scroll"><p>'+esc(['第 '+c.stage.number+' 段',c.stack?'外部取数':'工作区数据',c.did?'DID 分析':'普通实验分析',c.scope.selected.join('、')].filter(Boolean).join(' · '))+'<br>'+esc(c.start+' 至 '+c.through)+'</p>'+
-      '<p class="ri-omitted">排除 '+dates.length+' 天　'+esc(dates.join('、'))+'</p>'+
+      (dates.length?'<p class="ri-omitted">排除 '+dates.length+' 天　'+esc(dates.join('、'))+'<br>'+esc(reportDates.reasonText(c.period))+'</p>':'')+
+      (dates.length&&narrowed?'<label><input type="checkbox" data-ri-whole> 与本段全部完整日对比</label>':'')+
+      '<p data-ri-baseline></p>'+
       '<label>查看指标 <select>'+options+'</select></label><div data-impact-results aria-live="polite"></div>'+
-      '<p>两列使用相同日期范围、版位和分组，只改变手动排除的日期。差值用未四舍五入的涨幅相减，单位为百分点（pp）。'+
+      '<p>两列保持相同的分段、版位和分组。差值用未四舍五入的涨幅相减，单位为百分点（pp）。'+
       (c.did?'DID 对比相对推算值的净变化。':'按原值对比实验组相对对照组的变化。')+'</p></div>'+
       '<footer><button type="button" class="outline" data-edit>调整日期</button><button type="button" class="primary" data-dismiss>完成</button></footer>';
     const picker=dialog.querySelector('select');
     function render(){
-      const entries=impactRows(before,after,c.did,picker.value);
+      dialog.querySelector('[data-ri-baseline]').textContent=full&&all?'整段范围 '+all.start+' 至 '+all.through:'固定所选日期范围，仅对比手动排除的影响。';
+      const entries=impactRows(full?whole:before,after,c.did,picker.value);
       const cell=v=>{
         if(!Number.isFinite(v?.lift))return '<span>—<small>'+(Number.isFinite(v?.diff)?(c.did?'推算值非正':'对照值为零'):'无可比数据')+'</small></span>';
         return '<span>'+describeChange(100*v.lift,'%')+'<small>'+(c.did?'前 '+v.days.pre+' 天 / 后 '+v.days.post+' 天':v.days.n+' 个完整日')+'</small></span>';
       };
       dialog.querySelector('[data-impact-results]').innerHTML=entries.length?entries.map(p=>
-        '<article><h3>'+esc(p.treatment+' 对比 '+p.control)+'</h3><div><span>排除前</span><span>排除后</span><span>差值</span>'+
+        '<article><h3>'+esc(p.treatment+' 对比 '+p.control)+'</h3><div><span>'+(full?'本段全部':'排除前')+'</span><span>'+(full?'当前筛选':'排除后')+'</span><span>差值</span>'+
         cell(p.before)+cell(p.after)+'<span>'+(p.change==null?'—':describeChange(p.change,' pp'))+'</span></div></article>').join(''):
         '<p>这段时间内还没有共同出数的完整日期。</p>';
     }
     picker.onchange=render;render();
+    const toggle=dialog.querySelector('[data-ri-whole]');
+    if(toggle)toggle.onchange=async()=>{
+      toggle.disabled=true;
+      try{
+        if(!whole)whole=await baseline(c,after,true);
+        full=toggle.checked;render();
+      }catch{
+        toggle.checked=false;
+        dialog.querySelector('[data-ri-baseline]').textContent='无法核对同一批数据。请关闭对话框并重新对比。';
+      }finally{toggle.disabled=false;}
+    };
     dialog.onclick=e=>{
       if(e.target.closest('[data-dismiss]'))dialog.close();
       if(e.target.closest('[data-edit]')){
@@ -311,11 +334,11 @@ const reportData=(()=>{
         c.check();
       }
       if(exportData)await download(c);
-      else if(c.period?.excluded?.length){
+      else if(c.period?.range==='filter'){
         const after=current(c);
-        const before=await beforeOmission(c,after);
+        const before=await baseline(c,after,!c.period.excluded.length);
         c.check();compare(c,before,after);
-      }else invalid('请先选择需要排除的日期。');
+      }else invalid(changed);
     }catch(e){
       const expected=[changed,pending,none,denied];
       const safe=expected.includes(e.message)||/^(DID 分析需要|存在超过 Excel|导出内容过多|外部取数暂不支持|当前所选版位|原外部来源不可用)/.test(e.message);
@@ -324,5 +347,5 @@ const reportData=(()=>{
       button.disabled=false;button.removeAttribute('aria-busy');button.innerHTML=saved;
     }
   });
-  return {actions,matching,readings,summary,daily,impactRows,externalBlocks,provenance,describeChange};
+  return {actions,matching,readings,summary,daily,impactRows,baseline,externalBlocks,provenance,describeChange};
 })();

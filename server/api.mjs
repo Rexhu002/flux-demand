@@ -340,6 +340,8 @@ function identity(collection,row){
         !Number.isSafeInteger(r.segment)||r.segment<1||!['workspace','external'].includes(r.source)||!['did','ordinary'].includes(r.method)||
         r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!optionalText(c.reference,2000)||!optionalText(c.pair,2000)||!optionalText(c.version,200)||!validContext(c.did)||!short(c.place,120)||!short(c.value,300)||c.before!==undefined&&c.before!==''&&!date(c.before)))||
         r.period!=null&&(!date(r.period.start)||!date(r.period.through)||r.period.through<r.period.start||
+          r.period.reason!==undefined&&(!r.period.excluded?.length||!['数据延迟','数据错误','流量调整','策略变更','故障恢复','活动影响'].includes(r.period.reason))||
+          r.period.adjustedAt!==undefined&&(r.period.range!=='filter'||!short(r.period.adjustedAt,24)||!Number.isFinite(Date.parse(r.period.adjustedAt))||new Date(r.period.adjustedAt).toISOString()!==r.period.adjustedAt)||
           (r.period.range==='filter'||r.period.excluded!==undefined)&&
           (r.period.range!=='filter'||!Array.isArray(r.period.excluded)||r.period.excluded.length>366||
             new Set(r.period.excluded).size!==r.period.excluded.length||r.period.excluded.some(d=>!date(d)||d<r.period.start||d>r.period.through)))||

@@ -27,19 +27,24 @@ function reportShareMarkdown(markdown){
   return markdown.replace(/^(\[核对实验引用\]\()(#experiments\/\d+\/\d+\?[^\s()]+)(\))$/gm,
     (_line,left,fragment,right)=>left+reportShareLink(fragment)+right);
 }
+function referenceExploration(period){
+  return typeof reportDates!=='undefined'?reportDates.exploration(period):'';
+}
 function referencePeriodText(period){
-  return period.start+' 至 '+period.through+(period.excluded?.length?' · 排除 '+period.excluded.join('、'):'');
+  return period.start+' 至 '+period.through+(period.excluded?.length?' · 排除 '+period.excluded.join('、'):'')+
+    (referenceExploration(period)?' · '+referenceExploration(period):'');
 }
 // Destination and follow-up edits cannot silently replace the original measurement.
 function referenceSampleKey(ref){
   const p=ref.period;
   return JSON.stringify([ref.segment,ref.method,ref.source,ref.analysisMetric,ref.basis,ref.observation,
-    ref.places,p&&[p.start,p.through,p.range,p.excluded||[]],ref.lines]);
+    ref.places,p&&[p.start,p.through,p.range,p.excluded||[],p.reason||''],ref.lines]);
 }
 function referenceBrief(ref,links,meeting=false){
   const kind=ref.method==='did'?'DID 分析':ref.basis==='overview'?'普通实验 · 概览':'普通实验';
   const date=ref.period?'<div class="brief-window">'+esc(ref.period.start+' 至 '+ref.period.through)+
-    (ref.period.excluded?.length?'<span>已排除 '+esc(ref.period.excluded.join('、'))+'</span>':'')+'</div>':'';
+    (ref.period.excluded?.length?'<span>已排除 '+esc(ref.period.excluded.join('、'))+'</span>':'')+
+    (referenceExploration(ref.period)?'<span>'+esc(referenceExploration(ref.period))+'</span>':'')+'</div>':'';
   const meta=['第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',kind,ref.places.join('、')].filter(Boolean);
   const state=referenceState(ref);
   const task=ref.action?'<div class="brief-follow"><strong>'+esc(referenceStatusNames[state]||'待处理')+'</strong> '+esc(ref.action)+
