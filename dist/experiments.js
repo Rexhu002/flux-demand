@@ -195,12 +195,13 @@ function delayedPartitionDates(stage,sids){
 function experimentCalendar(row,identity=didSeries(row),today=reportToday(),sids) {
   const launch=row.launchDate||'';
   const excluded=new Map();
+  for(const date of row.reportDateFilter?.excluded||[])excluded.set(date,'报告已排除');
   if(launch)excluded.set(launch,'上线日');
   const switchIn=row.sidStart||row.start, switchOut=row.closed;
   if(row.expStartMode==='inherit')for(const date of row.priorSwitchDays||[])excluded.set(date,'SID 切换日');
   if(switchIn)excluded.set(switchIn,'SID 切换日');
   if(switchOut)excluded.set(switchOut,'SID 切换日');
-  return {launch,excluded,dailyOptions:dailyPlacementOptions(row),placements:row.trackingPlacements??row.placements??[],observationStart:row.expStart,end:row.expEnd,delayed:delayedPartitionDates(row,sids),first:row.expStartMode==='inherit'?row.expStart:switchIn?revDay(switchIn,1):'',last:revDay(switchOut && switchOut<today?switchOut:today,-1),today};
+  return {launch,excluded,dailyOptions:dailyPlacementOptions(row),placements:row.trackingPlacements??row.placements??[],observationStart:row.expStart,end:row.expEnd,delayed:delayedPartitionDates(row,sids),first:row.expStartMode==='inherit'?row.expStart:switchIn?revDay(switchIn,1):'',last:[revDay(switchOut && switchOut<today?switchOut:today,-1),row.reportDateFilter?.through].filter(Boolean).sort()[0],today};
 }
 function savedBeforeDayEnd(sample) {
   const time=Object.hasOwn(sample,'confirmedAt')?sample.confirmedAt:sample.updatedAt;
@@ -510,7 +511,7 @@ document.addEventListener('report-placements-changed',event=>{
   const method=event.detail?.analysisMethod;
   if(method)experimentAnalysisMethod=method;
   panel.innerHTML=experimentDetail(row);
-  panel.querySelector(method?'[data-analysis-open]':'.report-place-filter summary')?.focus({preventScroll:true});
+  panel.querySelector(event.detail?.dates?'.rd-open':method?'[data-analysis-open]':'.report-place-filter summary')?.focus({preventScroll:true});
 });
 
 function experimentEntry(row,selected,reportedYesterday=false){

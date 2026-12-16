@@ -13,17 +13,19 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
   const subset=scope&&places.length<scope.options.length?places:null;
   const template=scope&&typeof analysisTemplates!=='undefined'&&analysisTemplates.resolve(scope,stage,method);
   if(template?.analysisMetric)stage={...stage,analysisMetric:template.analysisMetric};
+  const manual=scope&&typeof reportDates!=='undefined'&&reportDates.get(scope,method);
+  if(manual)stage=reportDates.project(stage,manual,method);
   const did=stage&&method==='did'?'data-did="'+esc(JSON.stringify(externalDidContext(id,stage,editable)))+'" ':'';
-  const range=template?.period,order=template?.order;
-  const attrs=template?' data-order="'+order.join(',')+'"'+(template.trend?' data-trend="'+analysisTemplates.externalKey(template.trend)+'"':'')+
-    (range?' data-since="'+esc(range.start)+'" data-through="'+esc(range.through)+'"':''):'';
+  const range=manual||template?.period,order=template?.order;
+  const attrs=(template?' data-order="'+order.join(',')+'"'+(template.trend?' data-trend="'+analysisTemplates.externalKey(template.trend)+'"':''):'')+(range?' data-since="'+esc(range.start)+'" data-through="'+esc(range.through)+'"':'')+
+    (manual?' data-excluded="'+esc(manual.excluded.join(','))+'"':'');
   const reports=(places.length?places:['']).map(place=>{
     const snapshot=preview?.byPlacement?.[place]||preview;
     return '<section class="placement-report">'+(places.length>1?'<h3 class="placement-report-title">'+esc(place)+'</h3>':'')+
       '<external-experiment data-experiment-row="'+esc(id)+'" data-company="'+esc(company)+'" data-segment="'+esc(segment)+'" data-placement="'+esc(place)+'" '+did+attrs+
-      (snapshot?'data-preview="'+esc(JSON.stringify(snapshot))+'"':'')+'></external-experiment></section>';
+      (snapshot?' data-preview="'+esc(JSON.stringify(snapshot))+'"':'')+'></external-experiment></section>';
   }).join('');
-  const overview=preview&&stage?overviewPanel(overviewFromSnapshot(range?{...stage,expStart:range.start,expEnd:range.through}:stage,preview,subset),segment,method,subset,order):
+  const overview=preview&&stage?overviewPanel(overviewFromSnapshot(range&&!manual?{...stage,expStart:range.start,expEnd:range.through}:stage,preview,subset),segment,method,subset,order):
     '<segment-overview data-experiment-row="'+esc(id)+'" data-segment="'+esc(segment)+'" data-company="'+esc(company)+'" data-method="'+esc(method)+'" data-analysis-metric="'+esc(stage?.analysisMetric||'')+'"'+attrs+(subset?' data-places="'+esc(JSON.stringify(subset))+'"':'')+'></segment-overview>';
   return '<div class="external-report-source" hidden><span>数据来源</span><div class="seg" role="group" aria-label="报告数据来源"><button type="button" data-report-source="external">外部取数</button><button type="button" data-report-source="workspace">工作区数据</button></div></div>'+
     '<div class="placement-report-stack" hidden>'+overview+reports+'</div>';
@@ -343,7 +345,7 @@ function externalCitationLines(el,method,period=null,analysisMetric=el.analysisM
         lines.push([d.placement||el.placement,report.pairLabel,'DID '+metric+conclusion,'前后有效天数 '+result.pre.count+' / '+result.post.count].filter(Boolean).join(' · '));
         lines.push('分析窗口 '+w.start+' 至 '+w.end+' · 干预日 '+w.intervention);
       }else{
-        const days=(d.days||[]).filter(day=>!period||day.date>=period.start&&day.date<=period.through);
+        const days=(d.days||[]).filter(day=>!period||day.date>=period.start&&day.date<=period.through&&!period.excluded?.includes(day.date));
         const totals=period?null:d.periodGroups,pairs=externalComparisons(days,externalSeries(days,d.arms||[],totals),el.reference,totals);
         const [label,key]=groupMetrics.find(([,k])=>k===analysisMetric)||groupMetrics[0];
         const field=({cost:'spend',click:'clicks',imp:'impressions'})[key]||key;
@@ -511,7 +513,9 @@ class ExternalExperiment extends HTMLElement{
   citationLines(method,period=null,analysisMetric){return externalCitationLines(this,method,period,analysisMetric);}
   draw(notice=''){
     const order=this.dataset?.order?.split(','),since=this.dataset?.since,through=this.dataset?.through;
-    const d=since?{...this.data,periodGroups:undefined,older:null,days:(this.data.days||[]).filter(day=>day.date>=since&&day.date<=through)}:this.data;
+    const excluded=new Set((this.dataset?.excluded||'').split(',').filter(Boolean));
+    const dateNote=this.dataset?.excluded!==undefined?reportDates.note({start:since,through,excluded:[...excluded],range:'filter'}):'';
+    const d=since?{...this.data,periodGroups:undefined,older:null,days:(this.data.days||[]).filter(day=>day.date>=since&&day.date<=through&&!excluded.has(day.date))}:this.data;
     const days=d.days||[],metric=this.metric;
     const state={unsupported:'请至少选择一个版位，配置观察日期、至少一个对照组和一个实验组，各组 SID 须有效且互不重复。',pending:'待产出',loading:'取数中',failed:d.lastSuccess?'刷新失败':'查询失败',ready:d.placements?.length>1&&days.at(-1)?.status==='pending'?'最近日期待产出':''}[d.state];
     const errors={ACCESS_DENIED:'数据源拒绝授权',RATE_LIMITED:'数据源限流',TIMEOUT:'数据源超时',INVALID_QUERY:'数据源不接受当前查询',INVALID_RESPONSE:'数据格式未通过校验',SOURCE_UNAVAILABLE:'数据源暂不可用'};
@@ -558,7 +562,7 @@ class ExternalExperiment extends HTMLElement{
       }
       const refresh=this.querySelector('[data-external-control="refresh"]'),download=this.querySelector('[data-external-download]');
       if(refresh)refresh.onclick=()=>{refresh.disabled=true;this.refresh(true);};
-      if(download)download.onclick=()=>downloadExperimentDocument('AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · '+(this.placement?this.placement+' · ':'')+'外部 DID 报告',metadata+output.html);
+      if(download)download.onclick=()=>downloadExperimentDocument('AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · '+(this.placement?this.placement+' · ':'')+'外部 DID 报告',dateNote+metadata+output.html);
       if(focused)this.querySelector('[data-external-control="'+focused+'"]')?.focus({preventScroll:true});
       return;
     }
@@ -616,7 +620,7 @@ class ExternalExperiment extends HTMLElement{
     const download=this.querySelector('[data-external-download]');
     if(download)download.onclick=()=>{
       const title='AD-'+this.dataset.experimentRow+' 第 '+this.dataset.segment+' 段 · '+(this.placement?this.placement+' · ':'')+'外部实验报告';
-      downloadExperimentDocument(title,(this.closest('.exp-detail')?.querySelector('[data-overlap]')?.outerHTML||'')+'<p>'+esc(meta.join(' · '))+'</p><p>'+esc(range)+' · '+externalMetrics[metric]+'</p>'+coverageNote+report+daily);
+      downloadExperimentDocument(title,dateNote+(this.closest('.exp-detail')?.querySelector('[data-overlap]')?.outerHTML||'')+'<p>'+esc(meta.join(' · '))+'</p><p>'+esc(range)+' · '+externalMetrics[metric]+'</p>'+coverageNote+report+daily);
     };
     const older=this.querySelector('[data-older]'),newer=this.querySelector('[data-newer]');
     if(older)older.onclick=()=>{this.pages.push(d.older);this.refresh();};

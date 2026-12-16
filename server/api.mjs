@@ -339,7 +339,10 @@ function identity(collection,row){
         r.observation!==undefined&&!short(r.observation,2000)||!short(r.id,100)||!r.id||!date(r.date)||!Number.isFinite(Date.parse(r.at))||
         !Number.isSafeInteger(r.segment)||r.segment<1||!['workspace','external'].includes(r.source)||!['did','ordinary'].includes(r.method)||
         r.checks!==undefined&&(!Array.isArray(r.checks)||r.checks.some(c=>!c||!optionalText(c.reference,2000)||!optionalText(c.pair,2000)||!optionalText(c.version,200)||!validContext(c.did)||!short(c.place,120)||!short(c.value,300)||c.before!==undefined&&c.before!==''&&!date(c.before)))||
-        r.period!=null&&(!date(r.period.start)||!date(r.period.through)||r.period.through<r.period.start)||
+        r.period!=null&&(!date(r.period.start)||!date(r.period.through)||r.period.through<r.period.start||
+          (r.period.range==='filter'||r.period.excluded!==undefined)&&
+          (r.period.range!=='filter'||!Array.isArray(r.period.excluded)||r.period.excluded.length>366||
+            new Set(r.period.excluded).size!==r.period.excluded.length||r.period.excluded.some(d=>!date(d)||d<r.period.start||d>r.period.through)))||
         !Array.isArray(r.places)||r.places.some(p=>!short(p,120))||!Array.isArray(r.lines)||r.lines.some(l=>!short(l,15000))||
         typeof r.week!=='boolean'||typeof r.meeting!=='boolean'||!short(r.action,500)||!short(r.owner,200)||!short(r.result,500)||!short(r.review,10)||r.action&&(!r.owner||!date(r.review));
       if(!Array.isArray(refs)||new Set(refs.map(r=>r?.id)).size!==refs.length||refs.some(r=>invalidRef(r)||

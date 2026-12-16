@@ -1008,3 +1008,29 @@ test('inherited ordinary window re-queries new SIDs, skips switch day and keeps 
   assert.equal(latest.overview.pairs[0].n,5);
   assert.equal((await h.json('/api/experiment-data?view=runs&segment=2')).runs[0].status,'ended');
 });
+
+test('report date exclusions recalculate ordinary and DID pairs without changing stored days or triggering queries',async t=>{
+  const h=fixture(t),sid='2020-12-08',first='2020-12-09',end='2020-12-11';
+  const w={experimentId:'',metric:'消耗',unit:'元',start:'2020-12-01',intervention:sid,end,baselineScope:'same-sids'};
+  await h.save({...demand,sidStart:sid,expStart:first,expEnd:end,didWindows:[w]});await h.enable();
+  await h.tick(async(q,init)=>{
+    const result=mockExperimentResult(JSON.parse(init.body),end);
+    const metrics=spend=>({spend,impressions:1000,clicks:20,deep:5});
+    for(const day of result.days){
+      day.status='ready';day.control=metrics(100);
+      day.treatment=metrics(['2020-12-04','2020-12-10'].includes(day.date)?9999:day.date<sid?100:130);
+    }
+    return Response.json(result);
+  });
+  const url=detail+'&view=overview',all=await h.json(url);
+  const narrow=url+'&since=2020-12-03&through=2020-12-11&reportMethod=did&exclude=';
+  const result=(await h.json(narrow+'2020-12-04,2020-12-10')).overview;
+  const pair=result.didPairs[0];
+  assert.deepEqual([pair.first,pair.last,pair.pre,pair.post,pair.values.cost.effect],['2020-12-03',end,4,2,30]);
+  const ab=(await h.json(url+'&since='+first+'&through='+end+'&reportMethod=ordinary&exclude=2020-12-10')).overview.pairs[0];
+  assert.deepEqual([ab.n,ab.b.spend],[2,260]);
+  for(const invalid of ['bad','2020-12-01','2020-12-04,2020-12-04','2020-12-12'])
+    assert.equal((await h.api(narrow+invalid)).status,400);
+  assert.deepEqual(await h.json(url),all);
+  assert.equal(all.overview.pairs[0].b.spend,10259);
+});

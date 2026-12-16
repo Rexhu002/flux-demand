@@ -276,7 +276,7 @@ if(typeof customElements!=='undefined')customElements.define('segment-overview',
     this.watcher=watchExperimentReads(this,{company:this.dataset.company,demandId:this.dataset.experimentRow,segment:this.dataset.segment,anchor:this.parentElement,
       read:async()=>{
         try{
-          const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(this.dataset.since?{since:this.dataset.since,through:this.dataset.through}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
+          const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(this.dataset.since?{since:this.dataset.since,through:this.dataset.through}:{}),...(this.dataset.excluded!==undefined?{reportMethod:this.dataset.method,exclude:this.dataset.excluded}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
           if(this.isConnected){
             this.result=run;
             this.innerHTML=overviewPanel({...run,analysisMetric:this.dataset.analysisMetric||run.analysisMetric},this.dataset.segment,this.dataset.method,subset,this.dataset.order?.split(','));

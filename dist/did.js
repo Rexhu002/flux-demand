@@ -38,6 +38,7 @@ function didCalendar(row,w,sids){
   if(canReadEarlierBaseline(row,w)&&calendar.first&&w.start<calendar.first)calendar.first=w.start;
   const cutoff=(row.archived||row.state==='已结束')&&(row.externalEnd||row.demandEnd||row.collected||row.expEnd||String(row.updated||'').slice(0,10));
   calendar.last=[calendar.last,row.expEnd,cutoff].filter(Boolean).sort()[0];
+  if(row.reportDateFilter)calendar.first=[calendar.first,row.reportDateFilter.start].filter(Boolean).sort().at(-1);
   calendar.excluded.set(w.intervention,'策略生效日');
   return calendar;
 }

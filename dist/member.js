@@ -162,7 +162,7 @@ async function loadMemberMetrics(panel,state){
       detail.innerHTML=facts+experimentSetupDisclosure(original)+experimentMethodControls(method,true)+reportFilterBar(scope,overviewStage(row,original),method)+segmentStartNotice(original,method)+(state.access.demoPreview?demoExternalReportControls(row,original,state.access.companyId,false,method):experimentPlatformButton(id,stage.number,state.access.companyId)+externalReportControls(id,stage.number,state.access.companyId,null,overviewStage(row,original),false,method))+
         '<div data-workspace-report>'+overviewPanel(workspaceSegmentOverview(overviewStage(row,stage)),original.number,method,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder)+(method==='did'?didPanel(stage,true):memberStageReport(stage,row))+'</div>';
     };
-    detail.addEventListener('report-placements-changed',e=>{method=e.detail?.analysisMethod||method;draw();detail.querySelector(e.detail?.analysisMethod?'[data-analysis-open]':'.report-place-filter summary')?.focus({preventScroll:true});});
+    detail.addEventListener('report-placements-changed',e=>{method=e.detail?.analysisMethod||method;draw();detail.querySelector(e.detail?.dates?'.rd-open':e.detail?.analysisMethod?'[data-analysis-open]':'.report-place-filter summary')?.focus({preventScroll:true});});
     detail.addEventListener('click',event=>{
       const button=event.target.closest('[data-member-method]');
       if(button&&button.dataset.memberMethod!==method){if(typeof analysisTemplates!=='undefined')analysisTemplates.forget(reportPlacementScope(state.access.companyId,id,stages[Number(select.value)]));method=button.dataset.memberMethod;draw();detail.querySelector('[data-member-method="'+method+'"]').focus();}

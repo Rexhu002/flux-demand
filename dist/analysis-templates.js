@@ -95,11 +95,15 @@ const analysisTemplates=(()=>{
     // A reference or explicit summary link owns this visit only.
     explicitSession=context(scope).session;
     active.delete(explicitSession);
+    if(typeof reportDates!=='undefined'){
+      for(const method of ['ordinary','did'])reportDates.clear(scope,method);
+      if(ref?.period?.range==='filter')reportDates.set(scope,ref.method,ref.period);
+    }
     if(!ref?.places?.every(p=>scope.options.includes(p)))return;
     const legacy=ref.method==='did'&&(ref.windowSpec?.metric||ref.checks?.[0]?.did?.primaryMetric);
     const saved=keys.includes(ref.analysisMetric)?ref.analysisMetric:legacy&&groupMetrics.find(([label])=>label===experimentMetricLabel(legacy))?.[1];
     if(saved||ref.method==='ordinary'&&ref.period){
-      const fixed=ref.method==='ordinary'&&ref.period?{start:ref.period.start,through:ref.period.through}:null;
+      const fixed=ref.method==='ordinary'&&ref.period&&ref.period.range!=='filter'?{start:ref.period.start,through:ref.period.through}:null;
       const order=Array.isArray(ref.metricOrder)&&ref.metricOrder.length===keys.length&&keys.every(k=>ref.metricOrder.includes(k))?ref.metricOrder:keys;
       const analysisMetric=saved||'cost';
       active.set(explicitSession,{method:ref.method,name:'核对引用',fixed,places:ref.places,order,analysisMetric,trend:ref.method==='ordinary'?analysisMetric:''});
@@ -220,6 +224,8 @@ const analysisTemplates=(()=>{
   }
   function stageView(stage,scope,method){
     const filtered=workspacePlacementStage(stage,scope),t=resolve(scope,stage,method);
+    const manual=typeof reportDates!=='undefined'&&reportDates.get(scope,method);
+    if(manual)return reportDates.project(t?{...filtered,reportOrder:t.order,reportTrend:t.trend,...(t.analysisMetric?{analysisMetric:t.analysisMetric}:{})}:filtered,manual,method);
     if(!t)return filtered;
     const range=t.period;
     return {...filtered,reportOrder:t.order,reportTrend:t.trend,reportPeriod:range,
@@ -245,15 +251,17 @@ const analysisTemplates=(()=>{
   function toolbar(scope,stage,method){
     const t=resolve(scope,stage,method),stale=active.get(context(scope).session);
     const info={...reportInfo(scope,stage),method};
+    const manual=typeof reportDates!=='undefined'&&reportDates.get(scope,method);
     const primary=t?.analysisMetric||stage.analysisMetric||(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
     const trend=t?.analysisMetric?' · 引用主指标 '+labels[primary]:
       t?.trend&&method==='ordinary'?' · 模板趋势 '+labels[t.trend]+' · 概览与引用主指标 '+(labels[primary]||labels.cost):'';
     const notice=scope.restoreNotice||(stale&&stale.method===method&&!t?'版位已变更，模板未生效。当前显示全部版位。':'');
     return '<div class="analysis-tools" data-analysis-scope="'+esc(JSON.stringify(info))+'">'+reportPlacementFilter(scope)+
+      (typeof reportDates!=='undefined'?reportDates.button(scope,stage,method,manual||t?.period):'')+
       '<button type="button" class="outline analysis-open" data-analysis-open aria-haspopup="dialog">'+glyph+'分析模板'+(t?'<b>'+esc(t.name)+(t.modified?' · 已调整':'')+'</b>':'')+'</button>'+
       '<div class="at-shortcuts">'+shortcuts(info)+'</div>'+
       (notice?'<span class="analysis-range" role="status">'+esc(notice)+'</span>':'')+
-      (t?'<span class="analysis-range">'+esc(t.fixed?'按引用日期核对':spanLabel(t))+(t.period?' · '+esc(periodLabel(t.period)):'')+esc(trend)+'</span><button type="button" class="scene-link" data-analysis-reset>'+(t.fixed?'查看整段':'重置')+'</button>':'')+'</div>';
+      (t?'<span class="analysis-range">'+esc(manual?'日期以筛选为准':t.fixed?'按引用日期核对':spanLabel(t))+(!manual&&t.period?' · '+esc(periodLabel(t.period)):'')+esc(trend)+'</span><button type="button" class="scene-link" data-analysis-reset>'+(t.fixed?'查看整段':'重置')+'</button>':'')+'</div>';
   }
   function open(trigger,scope,shortcut){
     const panel=trigger.closest('.exp-detail,.member-readout');

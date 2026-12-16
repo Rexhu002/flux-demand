@@ -27,13 +27,16 @@ function reportShareMarkdown(markdown){
   return markdown.replace(/^(\[核对实验引用\]\()(#experiments\/\d+\/\d+\?[^\s()]+)(\))$/gm,
     (_line,left,fragment,right)=>left+reportShareLink(fragment)+right);
 }
+function referencePeriodText(period){
+  return period.start+' 至 '+period.through+(period.excluded?.length?' · 排除 '+period.excluded.join('、'):'');
+}
 function referenceText(ref){
   const did=externalDidPreview(ref.lines);
   const compact=ref.source==='external'&&ref.method==='did'&&did.length;
   const watermarks=ref.lines.filter(line=>line.includes('产出至 '));
   const lines=compact?[...did,...(watermarks.length>1?watermarks:watermarks.map(line=>'数据截至 '+line.split('产出至 ').at(-1)))]:ref.lines;
   return [ref.date+' 引用','第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',compact?'':ref.method==='did'?'DID':'普通分析',
-    compact?'':ref.places.join('、'),ref.period&&('引用周期 '+ref.period.start+' 至 '+ref.period.through),...lines.map(line=>line.replaceAll('（SID ）','（当时未记录 SID）')),ref.action&&['跟进 '+ref.action,'负责人 '+(assignmentDisplay(ref.owner)||'未分配'),'复查 '+ref.review,referenceStatusNames[referenceState(ref)],ref.result&&('最近进展 '+activityDayFormat.format(new Date(ref.at))+' '+ref.result)].filter(Boolean).join(' · ')].filter(Boolean).join(' ｜ ');
+    compact?'':ref.places.join('、'),ref.period&&('引用周期 '+referencePeriodText(ref.period)),...lines.map(line=>line.replaceAll('（SID ）','（当时未记录 SID）')),ref.action&&['跟进 '+ref.action,'负责人 '+(assignmentDisplay(ref.owner)||'未分配'),'复查 '+ref.review,referenceStatusNames[referenceState(ref)],ref.result&&('最近进展 '+activityDayFormat.format(new Date(ref.at))+' '+ref.result)].filter(Boolean).join(' · ')].filter(Boolean).join(' ｜ ');
 }
 function referenceState(ref){
   return ref.state|| (ref.result?'done':'open');
@@ -116,11 +119,12 @@ function overviewQuoteLines(run,metric,observation=''){
 }
 function overviewQuoteStage(stage,period){
   if(!period)return stage;
+  if(period.range==='filter')return reportDates.project(stage,period,'ordinary');
   return {...stage,expStart:[stage.expStart,period.start].filter(Boolean).sort().at(-1),
     expEnd:[stage.expEnd,period.through].filter(Boolean).sort()[0]};
 }
 function workspaceRecheck(row,stage,ref){
-  if(ref.basis!=='overview')return workspaceReferenceLines(stage,ref.period,ref.analysisMetric);
+  if(ref.basis!=='overview')return workspaceReferenceLines(ref.period?.range==='filter'?overviewQuoteStage(stage,ref.period):stage,ref.period,ref.analysisMetric);
   const run=workspaceSegmentOverview(overviewQuoteStage(overviewStage(row,stage),ref.period));
   return overviewQuoteLines(run,ref.analysisMetric,ref.observation);
 }
@@ -129,6 +133,7 @@ async function externalOverviewRecheck(company,row,stage,ref){
   const run=demoMode?overviewFromSnapshot(overviewQuoteStage(overviewStage(row,stage),ref.period),
     demoExternalSnapshot(row,stage,true,false),ref.places.length?ref.places:null):
     await externalRequest(company,{view:'overview',id:row.id,segment:ref.segment,since:start,through,
+      ...(ref.period.excluded?.length?{exclude:ref.period.excluded.join(',')}:{}),
       ...(ref.places.length?{places:JSON.stringify(ref.places)}:{})});
   if(!run?.overview||ref.overviewVersion&&run.configVersion!==ref.overviewVersion)throw Error('数据源或分段配置已变更，无法按原口径比较。');
   return overviewQuoteLines(run,ref.analysisMetric,ref.observation);
@@ -185,6 +190,7 @@ function referenceSummary(row,stage,container,period=null,byGroup=false,focusedP
   if(external?.dataset?.sourceUnavailable)throw Error('原外部来源不可用，暂时无法引用。');
   const method=experimentAnalysisMethod;
   const requestedWeek=!!period;
+  if(!period&&typeof reportDates!=='undefined')period=reportDates.get(scope,method)||null;
   const template=typeof analysisTemplates!=='undefined'&&analysisTemplates.resolve(scope,overviewStage(row,stage),method);
   const templatePeriod=!period&&method==='ordinary'&&template?.period;
   if(templatePeriod){
@@ -224,7 +230,8 @@ function referenceSummary(row,stage,container,period=null,byGroup=false,focusedP
       lines.push(...el.citationLines(method,period,analysisMetric));checks.push({place:el.placement||'',before:el.pages?.at(-1)||'',reference:el.querySelector('[data-external-control="reference"]')?.value||el.reference||'',pair:el.querySelector('[data-external-control="did-pair"]')?.value||el.didPair||'',did:el.did||null,version:el.data?.configVersion||'',value:referenceFreshness(el.data,period,method)});
     }
   }else{
-    const scoped=workspacePlacementStage(overviewStage(row,stage),scope);
+    let scoped=workspacePlacementStage(overviewStage(row,stage),scope);
+    if(period?.range==='filter')scoped=reportDates.project(scoped,period,method);
     groupKeys=referenceGroupKeys(scoped);
     if(method==='did'){
       const w=didAnalysisWindow({analysisMetric},currentDidWindow(scoped));
@@ -381,7 +388,7 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
   if(!row||(!ref&&!sample)||!canRecordExperiment(row))return;
   const follow=intent==='follow',base=ref?JSON.stringify(ref):null,company=companyId,noteKey=activityUuid();
   const data=ref||sample,hasTargets=!!(ref?.meeting||ref?.week);
-  const wasWeekly=!!ref?.period&&!['template','overview'].includes(ref.period.range);
+  const wasWeekly=!!ref?.period&&!['template','overview','filter'].includes(ref.period.range);
   const proposed=wasWeekly?weekly:sample;
   const changed=ref&&proposed&&JSON.stringify(ref.lines)!==JSON.stringify(proposed.lines);
   const context=['第 '+data.segment+' 段',data.source==='external'?'外部取数':'工作区数据',data.method==='did'?'DID 分析':'普通分析',...data.places].join(' · ');
@@ -426,7 +433,7 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
   const previewChange=()=>{
     const selected=selectedSample();
     form.querySelector('[data-ref-lines]').innerHTML=(selected.basis==='overview'?'<p class="ref-basis">沿用概览 · 主指标 '+esc(overviewMetrics[selected.analysisMetric]||'消耗')+' · 原值变化</p>':
-      selected.method==='ordinary'&&selected.source==='workspace'?'<p class="ref-basis">各组独立统计，规模按等流量折算。天数和涨跌方向可能与概览不同。</p>':'')+(selected.period?'<p>引用周期 '+esc(selected.period.start+' 至 '+selected.period.through)+'</p>':'')+referencePreview(selected.lines);
+      selected.method==='ordinary'&&selected.source==='workspace'?'<p class="ref-basis">各组独立统计，规模按等流量折算。天数和涨跌方向可能与概览不同。</p>':'')+(selected.period?'<p>引用周期 '+esc(referencePeriodText(selected.period))+'</p>':'')+referencePreview(selected.lines);
   };
   previewChange();
   if(f.period)f.period.onchange=previewChange;
@@ -542,7 +549,7 @@ document.addEventListener('click',e=>{
         if(!ref&&intent==='cite'&&sample?.basis==='overview'&&sample.source==='workspace'&&standupCurrentGroups(stage).length)
           byGroup=referenceSummary(row,stage,detail,null,true);
         const period=workPeriod('week',ref?.date||reportToday(),revDay(reportToday(),-1));
-        if(intent==='cite'&&sample&&sample.method==='ordinary'&&period.days>0&&!Array.from(detail.querySelectorAll('external-experiment')).some(el=>el.pages?.length)){
+        if(intent==='cite'&&sample&&sample.period?.range!=='filter'&&sample.method==='ordinary'&&period.days>0&&!Array.from(detail.querySelectorAll('external-experiment')).some(el=>el.pages?.length)){
           try{weekly=referenceSummary(row,stage,detail,{start:period.start,through:period.through});}catch{weekly=null;}
         }
       }
@@ -582,7 +589,7 @@ function assistantReferenceList(tab,tasks){
 }
 
 function referenceFreshness(data,period=null,method='ordinary'){
-  const days=(data?.days||[]).filter(d=>!period||d.date>=period.start&&d.date<=period.through)
+  const days=(data?.days||[]).filter(d=>!period||d.date>=period.start&&d.date<=period.through&&!period.excluded?.includes(d.date))
     .map(({date,status,groups,control,treatment})=>({date,status,groups,control,treatment}))
     .sort((a,b)=>a.date.localeCompare(b.date));
   const latest=days.findLast(d=>d.status==='ready')?.date||'';
@@ -599,12 +606,12 @@ async function referenceSourceData(company,row,stage,ref,place,before='',visible
     const demo=demoExternalSnapshot(row,stage,true,ref.method==='did');
     return demo?.byPlacement?.[place]||demo;
   }
-  if(!before&&ref.period&&ref.method==='ordinary')before=revDay(ref.period.through,1);
+  if(!before&&ref.period)before=revDay(ref.period.through,1);
   const params={id:row.id,segment:ref.segment,placement:place,...(before?{before}:{}),...(ref.method==='did'?{view:'did'}:{})};
   const data=await externalRequest(company,params);
-  if(ref.method==='did'){
+  if(ref.method==='did'||ref.period){
     let before=data.older;
-    while(before){
+    while(before&&(!ref.period||before>ref.period.start)){
       if(!visible())throw Error('已离开当前视图');
       const page=await externalRequest(company,{...params,before});
       if(page.configVersion!==data.configVersion||page.lastSuccess!==data.lastSuccess||page.older&&page.older>=before)throw Error('数据正在更新');
@@ -631,7 +638,7 @@ if(typeof customElements!=='undefined'){
       if(!ref){this.textContent='这次引用的版本已不可用。';return;}
       const stage=allSegments(row).find(s=>s.number===ref.segment);
       const list=lines=>lines.map(line=>'<p>'+esc(line)+'</p>').join('');
-      const period=ref.period?ref.period.start+' 至 '+ref.period.through:ref.method==='did'?'DID 观测窗口':'分段累计';
+      const period=ref.period?referencePeriodText(ref.period):ref.method==='did'?'DID 观测窗口':'分段累计';
       this.innerHTML='<section class="pool"><h3>核对实验引用 · '+esc(period)+'</h3><div class="citation-comparison"><div><h4>引用时 · '+esc(activityDayFormat.format(new Date(ref.at)))+'</h4>'+list(ref.lines)+'</div><div><h4>当前同口径数据</h4><div role="status">正在核对…</div></div></div></section>';
       const output=this.querySelector('[role=status]');
       try{
@@ -641,7 +648,8 @@ if(typeof customElements!=='undefined'){
         if(ref.basis==='overview'&&ref.source==='external'){
           lines=await externalOverviewRecheck(company,row,stage,ref);
         }else if(ref.source==='workspace'){
-          const scoped=workspacePlacementStage(overviewStage(row,stage),{...scope,selected:ref.places});
+          let scoped=workspacePlacementStage(overviewStage(row,stage),{...scope,selected:ref.places});
+          if(ref.method==='did'&&ref.period?.range==='filter')scoped=reportDates.project(scoped,ref.period,'did');
           if(ref.groupKeys&&JSON.stringify(ref.groupKeys)!==JSON.stringify(referenceGroupKeys(scoped)))throw Error('此分段的 SID 分组已变更。');
           if(ref.method==='ordinary')lines=workspaceRecheck(row,scoped,ref);
           else{
@@ -700,7 +708,8 @@ if(typeof customElements!=='undefined'){
           return;
         }else if(ref.source==='workspace'){
           const scope=reportPlacementScope(company,row.id,stage);
-          const scoped=workspacePlacementStage(overviewStage(row,stage),{...scope,selected:ref.places});
+          let scoped=workspacePlacementStage(overviewStage(row,stage),{...scope,selected:ref.places});
+          if(ref.method==='did'&&ref.period?.range==='filter')scoped=reportDates.project(scoped,ref.period,'did');
           changed=ref.places.some(p=>!scope.options.includes(p))||
             (ref.groupKeys&&JSON.stringify(ref.groupKeys)!==JSON.stringify(referenceGroupKeys(scoped)))||
             (ref.method==='did'?workspaceDidChanged(ref,scoped,row.id):

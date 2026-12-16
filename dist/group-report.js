@@ -720,6 +720,7 @@ document.addEventListener('click',e=>{
     return;
   }
   const filtered=reportAnalysisStage(overviewStage(row,stage),reportPlacementScope(companyId,row.id,stage),b.dataset.reportMethod);
+  const dateNote=filtered.reportDateFilter?reportDates.note(filtered.reportDateFilter):'';
   if(b.dataset.reportMethod==='did'){
     const title='AD-'+row.id+' 第 '+stage.number+' 段 · 工作区 DID 报告';
     const report=document.querySelector('#exp-content [data-workspace-report] #experiment-analysis');
@@ -728,7 +729,7 @@ document.addEventListener('click',e=>{
     const snapshot=report?.cloneNode(true),choice=picker?.querySelector('select')?.value;
     if(snapshot&&picker&&!report.contains(picker))snapshot.prepend(picker.cloneNode(true));
     for(const option of snapshot?.querySelectorAll('[data-did-detail] option')||[])option.toggleAttribute('selected',option.value===choice);
-    downloadExperimentDocument(title,'<p>工作区数据 · '+esc(segmentLabel(stage))+' · '+esc(trackPlacements(filtered).join('、'))+'</p>'+(snapshot?.innerHTML||didPanel(filtered,true)));
+    downloadExperimentDocument(title,dateNote+'<p>工作区数据 · '+esc(segmentLabel(stage))+' · '+esc(trackPlacements(filtered).join('、'))+'</p>'+(snapshot?.innerHTML||didPanel(filtered,true)));
     return;
   }
   const linked=sidSpendReadings(filtered),groups=linked?.groups||scopedMetricGroups(filtered);
@@ -743,7 +744,7 @@ document.addEventListener('click',e=>{
       snapshot.querySelector('[data-core-trend]').replaceWith(currentPlot.selectedOptions[0]?.textContent||'');
     }
   }
-  const html=staticExperimentReport(row.title+' · 实验报告','<p>工作区数据 · '+esc(segmentLabel(stage))+'</p><p>流量版位 · '+
+  const html=staticExperimentReport(row.title+' · 实验报告',dateNote+'<p>工作区数据 · '+esc(segmentLabel(stage))+'</p><p>流量版位 · '+
     esc(trackPlacements(filtered).join('、')||'全部版位')+'</p>'+armOverview(stage)+segmentStartNotice(stage)+'<h2>普通实验分析</h2>'+snapshot.innerHTML+
     manualRecords(filtered).map(record=>'<h2>自定义对照 · '+esc(record.name)+'</h2>'+manualResults(filtered,record)).join('')+
     ((filtered.didWindows||[]).length?'<h2>DID 分析（双重差分）</h2>'+filtered.didWindows.map(w=>'<p>'+esc(didReportLine({...filtered,id:row.id},w,experimentCalendar(stage).last))+'</p>').join(''):''));

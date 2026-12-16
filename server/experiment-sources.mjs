@@ -478,6 +478,7 @@ async function computeSegmentOverviews(db,specs){
       AND d.day BETWEEN w.s->>'$.from' AND w.s->>'$.last'
     JOIN json_each(coalesce(d.payload->'$.placements',json_array(json(d.payload)))) p
     WHERE p.value->>'$.status'='ready' AND (d.payload->'$.placements' IS NULL OR p.key IN (SELECT value FROM json_each(w.s,'$.places')))
+      AND (w.s->'$.excluded' IS NULL OR d.day NOT IN (SELECT value FROM json_each(w.s,'$.excluded')))
   ), daily AS MATERIALIZED (
     SELECT version,s,day,
       CASE WHEN body->'$.groups' IS NULL AND json_array_length(s,'$.arms')=2 THEN
@@ -822,7 +823,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
       if(!Array.isArray(selected)||!selected.length||selected.length>placements.length||new Set(selected).size!==selected.length||
         !selected.every(p=>placements.includes(p)))return expReply({error:'版位不属于本段或选择重复'},400);
     }
-    // An ordinary report can narrow its display without changing the stored config or DID baseline.
+    // Filter this report only. Legacy date templates still leave the DID baseline alone.
     const since=url.searchParams.get('since');
     if(since!==null&&!expDay(since))return expReply({error:'无效的概览开始日期'},400);
     const through=url.searchParams.get('through');
@@ -832,6 +833,17 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
     if(since&&since>viewSpec.first){
       viewSpec.first=since;
       viewSpec.from=expMin(since,viewSpec.didStart);
+    }
+    const method=url.searchParams.get('reportMethod')||'ordinary';
+    const omit=url.searchParams.get('exclude'),excluded=omit?omit.split(','):[];
+    if(!['ordinary','did'].includes(method)||excluded.length>366||new Set(excluded).size!==excluded.length||
+      excluded.some(d=>!since||!through||!expDay(d)||d<since||d>through))
+      return expReply({error:'无效的报告日期筛选'},400);
+    if(excluded.length)viewSpec.excluded=excluded;
+    if(method==='did'&&viewSpec.didStart){
+      if(since&&since>viewSpec.didStart)viewSpec.didStart=since;
+      if(through)viewSpec.didEnd=expMin(through,viewSpec.didEnd);
+      viewSpec.from=expMin(viewSpec.first,viewSpec.didStart);
     }
     const totals=await segmentOverviews(db,[viewSpec]);
     return expReply({enabled:true,segment,arms:arms.map(({id,name,role})=>({id,name,role})),aggregation:run.aggregation,

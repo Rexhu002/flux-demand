@@ -7,7 +7,7 @@ function session(store=new Map()){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},companyId:'acme',reportToday:()=> '2026-12-12',
     esc:v=>String(v??'').replaceAll('<','&lt;'),workspaceState:{access:{preferenceOwner:'A'}},
     localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}});
-  for(const name of ['revenue','did','segments','group-report','experiments','analysis-templates','experiment-summary','segment-overview']){
+  for(const name of ['revenue','did','segments','group-report','experiments','report-dates','analysis-templates','experiment-summary','segment-overview']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx,{filename:name});
   }
   return {ctx,api:vm.runInContext('analysisTemplates',ctx)};
@@ -123,4 +123,60 @@ test('no unavailable template is silently restored if a placement or DID window 
   assert.match(info.didRange,/2026-11-29 至 2026-12-01 · 干预后 2026-12-03 至 2026-12-11/);
   assert.match(api.eligibility(api.presets[2],info).reason,/search/);
   assert.equal(api.eligibility({...api.presets[2],places:['feed']},info).reason,'');
+});
+
+test('report filters reject invalid or empty ranges and keep both DID phases',()=>{
+  const {ctx}=session(),dates=vm.runInContext('reportDates',ctx);
+  const b=dates.limits(segment,'ordinary');
+  assert.deepEqual(plain(b),{start:'2026-11-29',through:'2026-12-11',blocked:[]});
+  assert.ok(dates.inspect(b,b.through,b.start,[]).error);
+  assert.ok(dates.inspect(b,b.start,b.start,[b.start]).error);
+  const did={...b,cut:'2026-12-03',preEnd:'2026-12-01',blocked:['2026-12-03']};
+  const data=dates.inspect(did,'2026-11-30','2026-12-06',['2026-11-30','2026-12-02','2026-12-03','2026-12-05']);
+  assert.deepEqual(plain(data.period.excluded),['2026-11-30','2026-12-05']);
+  assert.deepEqual([data.pre,data.post],[1,2]);
+  assert.ok(dates.inspect(did,'2026-12-01',b.through,['2026-12-01']).error);
+  assert.ok(dates.inspect(did,b.start,'2026-12-04',['2026-12-04']).error);
+});
+test('excluded outliers drop from workspace and external totals, scoped to segment and method, clearing restores the input',()=>{
+  const {ctx,api}=session(),dates=vm.runInContext('reportDates',ctx);
+  const days=['2026-12-01','2026-12-02','2026-12-03','2026-12-04'],spend=[500,50,9999,0];
+  const group={placement:'feed',name:'实验',controlSid:'new-c',sid:'new-t',days:days.map((date,i)=>({date,values:[100,120,10,11,40,spend[i],3,4],updatedAt:'2026-12-12T02:00:00Z'}))};
+  const row={...segment,metricGroups:[group],placements:['feed']},original=structuredClone(row);
+  const snapshot={placement:'feed',arms:segment.experimentArms.map(a=>({...a,id:a.sid})),days:days.map((date,i)=>({date,status:'ready',
+    control:{impressions:100,clicks:10,spend:40,deep:3},treatment:{impressions:120,clicks:11,spend:spend[i],deep:4}}))};
+  const scope=ctx.reportPlacementScope('acme',5,row),period=dates.inspect(dates.limits(row,'ordinary'),days[1],days[3],[days[2]]).period;
+  dates.set(scope,'ordinary',period);
+  for(const other of [['acme',6,row],['acme',5,{...row,number:3}],['other',5,row]])
+    assert.equal(dates.get(ctx.reportPlacementScope(...other),'ordinary'),undefined);
+  assert.equal(dates.get(scope,'did'),undefined);
+  const view=api.stageView(row,scope,'ordinary');
+  assert.equal(ctx.groupDays(view,group).length,2);
+  for(const run of [ctx.workspaceSegmentOverview(view),ctx.overviewFromSnapshot(view,snapshot)]){
+    const p=run.overview.pairs[0];assert.deepEqual([p.n,p.a.spend,p.b.spend],[2,80,50]);
+  }
+  dates.clear(scope,'ordinary');
+  assert.equal(ctx.workspaceSegmentOverview(api.stageView(row,scope,'ordinary')).overview.pairs[0].b.spend,10549);
+  assert.deepEqual(row,original);
+});
+
+test('DID filters preserve a confirmed earlier baseline, trim both phases and keep the original window',()=>{
+  const {ctx,api}=session(),dates=vm.runInContext('reportDates',ctx);
+  const w={start:'2026-12-01',intervention:'2026-12-05',end:'2026-12-10',metric:'消耗',unit:'元',experimentId:'',baselineScope:'same-sids'};
+  const days=Array.from({length:10},(_,i)=>({date:ctx.revDay(w.start,i),values:[100,120,10,11,10,[3,7].includes(i)?900:i<4?20:30,3,4],updatedAt:'2026-12-12T14:00:00Z'}));
+  const group={placement:'feed',name:'实验',controlSid:'new-c',sid:'new-t',days};
+  const row={...segment,number:1,start:w.intervention,expStart:'2026-12-06',placements:['feed'],didWindows:[w],metricGroups:[group]};
+  const scope=ctx.reportPlacementScope('acme',5,row),b=dates.limits(row,'did');
+  assert.equal(b.start,w.start);
+  const period=dates.inspect(b,'2026-12-02','2026-12-09',['2026-12-04','2026-12-08']).period;
+  dates.set(scope,'did',period);
+  const view=api.stageView(row,scope,'did'),pair=ctx.workspaceSegmentOverview(view).overview.didPairs[0];
+  assert.deepEqual([pair.pre,pair.post,pair.values.cost.effect],[2,3,10]);
+  const estimate=ctx.didEstimate(view,w,'2026-12-11');
+  assert.deepEqual([estimate.pre.count,estimate.post.count,estimate.effect],[2,3,10]);
+  assert.equal(view.didWindows[0],w);
+  assert.equal(row.metricGroups[0].days.length,10);
+  api.bypass(scope,{method:'did',period,places:['feed']});
+  assert.equal(dates.get(scope,'did'),period);
+  api.bypass(scope);assert.equal(dates.get(scope,'did'),undefined);
 });

@@ -1,0 +1,155 @@
+'use strict';
+
+// Report-only preferences. Never write these to an experiment or a shared template.
+const reportDates=(()=>{
+  const choices=new Map(),maxExcluded=366;
+  const key=(scope,method)=>JSON.stringify([scope.key,method,
+    typeof workspaceState!=='undefined'&&workspaceState?.access?.preferenceOwner,typeof demoMode!=='undefined'&&demoMode]);
+  const get=(scope,method)=>choices.get(key(scope,method));
+  const set=(scope,method,period)=>choices.set(key(scope,method),period);
+  const clear=(scope,method)=>choices.delete(key(scope,method));
+  const latest=(...dates)=>dates.filter(Boolean).sort().at(-1);
+  const earliest=(...dates)=>dates.filter(Boolean).sort()[0];
+  const count=(a,b)=>a&&b&&a<=b?1+(Date.parse(b)-Date.parse(a))/86400000:0;
+  const dayIn=(date,range)=>date>=range.start&&date<=range.through;
+  function limits(stage,method){
+    const did=method==='did',w=did&&currentDidWindow(stage);
+    if(did&&(!w||!validDidWindow(w)))return null;
+    const cal=did?didCalendar(stage,w):experimentCalendar(stage);
+    const end=(stage.archived||stage.state==='已结束')&&(stage.externalEnd||stage.demandEnd||stage.collected||stage.expEnd||String(stage.updated||'').slice(0,10));
+    const through=earliest(cal.last,stage.expEnd,end,w?.end);
+    let start=did?latest(w.start,cal.first):latest(cal.first,stage.expStart,cal.launch&&revDay(cal.launch,1));
+    if(!start){
+      for(const list of [stage.dailyMeasurements,stage.sidDaily,...(stage.metricGroups||[]).map(g=>g.days)])
+        for(const d of Array.isArray(list)?list:[])if(d.date&&(!start||d.date<start))start=d.date;
+    }
+    if(!start||start>through)return null;
+    const blocked=[...cal.excluded.keys()].filter(d=>d>=start&&d<=through);
+    return {start,through,blocked,...(did?{preEnd:didBaselineEnd(w),cut:w.intervention}:{})};
+  }
+  const usable=(date,b)=>dayIn(date,b)&&!b.blocked.includes(date)&&(!b.cut||date<=b.preEnd||date>b.cut);
+  function inspect(b,from,to,omit){
+    if(!from||!to||![from,to].every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&revDay(d,0)===d))return {error:'请填全有效的开始和结束日期。'};
+    if(from>to)return {error:'开始日期不能晚于结束日期。'};
+    if(from<b.start||to>b.through)return {error:'日期应在本段可分析范围内。'};
+    const excluded=[...new Set(omit)].filter(d=>d>=from&&d<=to&&usable(d,b)).sort();
+    if(excluded.length>maxExcluded)return {error:'最多排除 366 天，请缩小日期范围。'};
+    const skipped=new Set([...b.blocked,...excluded]);
+    const days=(a,z)=>count(a,z)-[...skipped].filter(d=>d>=a&&d<=z).length;
+    const pre=b.cut?days(from,earliest(to,b.preEnd)):0,post=b.cut?days(latest(from,revDay(b.cut,1)),to):days(from,to);
+    if(b.cut&&(!pre||!post))return {error:'DID 需要空转期和干预后各保留至少一天。'};
+    if(!post)return {error:'没有可分析日期，请至少保留一天。'};
+    return {period:{start:from,through:to,excluded,range:'filter'},pre,post};
+  }
+  function project(stage,period,method){
+    if(period?.range!=='filter')return stage;
+    const skip=new Set(period.excluded);
+    const rows=list=>Array.isArray(list)?list.filter(d=>dayIn(d.date,period)&&!skip.has(d.date)):list;
+    // Keep original editor indices when both placement and date filters are applied.
+    const groups=new Map((stage.metricGroups||[]).map(g=>[g,{...g,days:rows(g.days)}]));
+    const original=stage.reportOriginal;
+    return {...stage,reportDateFilter:period,reportPeriod:period,control:'',treatment:'',
+      ...(method==='ordinary'?{expStart:latest(stage.expStart,period.start),expEnd:earliest(stage.expEnd,period.through)}:{}),
+      dailyMeasurements:rows(stage.dailyMeasurements),sidDaily:rows(stage.sidDaily),
+      dailyRevisions:rows(stage.dailyRevisions),metricGroups:stage.metricGroups?.map(g=>groups.get(g)),
+      ...(original?{reportOriginal:{...original,metricGroups:original.metricGroups?.map(g=>groups.get(g)||g)}}:{})};
+  }
+  function label(period){
+    return period?.range==='filter'?'统计日期 '+period.start+' 至 '+period.through+
+      (period.excluded?.length?' · 已排除 '+period.excluded.join('、'):''):'';
+  }
+  function note(period){
+    const text=label(period);
+    return text?'<p class="exp-note">'+esc(text)+'</p>':'';
+  }
+  function button(scope,stage,method,period){
+    const b=limits(stage,method),custom=period?.range==='filter',excluded=period?.excluded||[];
+    const short=d=>d.slice(period.start.slice(0,4)===period.through.slice(0,4)?5:0).replaceAll('-','/');
+    const text=period?.start?short(period.start)+' – '+short(period.through):'全部完整日';
+    const info=JSON.stringify({key:scope.key,method,b,period});
+    const icon='<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>';
+    const hint=b?label(period)||'选择统计范围或排除异常日':method==='did'?'请先配置有效的 DID 时间窗口':'当前分段暂无完整日';
+    return '<span class="rd-filter" data-rd="'+esc(info)+'"><button type="button" class="outline rd-open" aria-haspopup="dialog" title="'+esc(hint)+'" '+(b?'':'disabled')+'>'+
+      icon+'统计日期 <b>'+esc(b?text:'暂无可选日')+'</b>'+(excluded.length?'<em>已排除 '+excluded.length+' 天</em>':'')+'</button>'+
+      (custom?'<button type="button" class="rd-reset" aria-label="清空日期筛选" title="清空日期筛选">×</button>':'')+'</span>';
+  }
+  function update(trigger,info,period){
+    if(!trigger.isConnected)return;
+    if(period)set(info,info.method,period);else clear(info,info.method);
+    trigger.dispatchEvent(new CustomEvent('report-placements-changed',{bubbles:true,detail:{dates:true}}));
+  }
+  function open(trigger,info){
+    const {b,method,period}=info;
+    if(!b)return;
+    const dialog=document.createElement('dialog');
+    dialog.className='analysis-modal rd-modal';dialog.setAttribute('aria-labelledby','rd-title');
+    const dateField=(name,title)=>'<label>'+title+'<input type="date" name="'+name+'" min="'+esc(b.start)+'" max="'+esc(b.through)+'"></label>';
+    const presets=[0,...(b.cut?[]:[7,14,30].filter(n=>n<count(b.start,b.through)))];
+    dialog.innerHTML='<header class="dhead"><h2 id="rd-title">筛选统计日期</h2><button type="button" aria-label="关闭" class="iconbtn" data-rd-close>×</button></header>'+
+      '<div class="at-scroll"><p class="rd-hint">'+esc(b.cut?'空转期截至 '+b.preEnd+'，干预后从 '+revDay(b.cut,1)+' 开始。':'本段可选 '+b.start+' 至 '+b.through+'（北京时间）。')+'</p>'+
+      '<div class="rd-presets">'+presets.map(n=>'<button type="button" data-rd-span="'+n+'">'+(n?'近 '+n+' 天':'全部完整日')+'</button>').join('')+'</div>'+
+      '<div class="rd-inputs">'+dateField('start','开始日期')+dateField('through','结束日期')+'</div>'+
+      '<div class="rd-title"><strong>排除异常日</strong><button type="button" class="scene-link" data-rd-clear>清空排除</button></div>'+
+      '<p class="rd-hint">点选日期排除，再点恢复。灰色日期不参与统计。</p>'+
+      '<div class="rd-month"><button type="button" aria-label="上个月" data-step="-1">‹</button><b aria-live="polite"></b><button type="button" aria-label="下个月" data-step="1">›</button></div>'+
+      '<div class="rd-week">'+'一二三四五六日'.split('').map(d=>'<span>'+d+'</span>').join('')+'</div>'+
+      '<div class="rd-grid"></div><div class="rd-list"></div><p role="status"></p></div>'+
+      '<footer><button type="button" class="scene-link" data-rd-reset>清空日期筛选</button><button type="button" class="outline" data-rd-close>取消</button><button type="button" class="primary" data-rd-apply>应用</button></footer>';
+    const q=s=>dialog.querySelector(s),start=q('[name=start]'),through=q('[name=through]'),apply=q('[data-rd-apply]');
+    start.value=period?.start||b.start;through.value=period?.through||b.through;
+    if(!start.value||!through.value){start.value=b.start;through.value=b.through;}
+    const omitted=new Set(period?.excluded||[]);
+    let month=latest(b.start,earliest(through.value,b.through)).slice(0,7),selection;
+    const spanStart=n=>n?latest(b.start,revDay(b.through,1-n)):b.start;
+    function draw(focus){
+      const result=inspect(b,start.value,through.value,omitted);
+      selection=result.period;apply.disabled=!selection;
+      const status=q('[role=status]');
+      status.classList.toggle('rd-error',!!result.error);
+      status.textContent=result.error||((b.cut?'空转期 '+result.pre+' 天 · 干预后 '+result.post+' 天':'保留 '+result.post+' 天')+'。仅统计两组都已出数的日期，筛选只影响本报告和引用。');
+      for(const el of dialog.querySelectorAll('[data-rd-span]'))el.setAttribute('aria-pressed',String(start.value===spanStart(+el.dataset.rdSpan)&&through.value===b.through&&(!+el.dataset.rdSpan||start.value!==b.start)));
+      q('[data-rd-clear]').disabled=!omitted.size;
+      q('[data-step="-1"]').disabled=month<=b.start.slice(0,7);
+      q('[data-step="1"]').disabled=month>=b.through.slice(0,7);
+      q('.rd-month b').textContent=month.replace('-',' 年 ')+' 月';
+      const first=month+'-01',offset=(new Date(first).getUTCDay()+6)%7;
+      let grid='';
+      for(let day=first;day.startsWith(month+'-');day=revDay(day,1)){
+        const allowed=day>=start.value&&day<=through.value&&usable(day,b),removed=allowed&&omitted.has(day);
+        grid+='<button type="button" '+(day===first?'style="grid-column:'+(offset+1)+'" ':'')+'data-rd-date="'+day+'" aria-pressed="'+removed+
+          '" aria-label="'+(allowed?removed?'恢复 ':'排除 ':'不可选 ')+day+'" '+(allowed?'':'disabled')+'>'+Number(day.slice(8))+'</button>';
+      }
+      q('.rd-grid').innerHTML=grid;
+      const selected=[...omitted].filter(d=>d>=start.value&&d<=through.value&&usable(d,b)).sort();
+      q('.rd-list').innerHTML=selected.map(d=>'<button type="button" data-rd-date="'+d+'" aria-label="恢复 '+d+'">'+d+' ×</button>').join('');
+      if(focus)q('.rd-grid [data-rd-date="'+focus+'"]')?.focus({preventScroll:true});
+    }
+    dialog.oninput=e=>{
+      const day=e.target.value;
+      if(day&&dayIn(day,b))month=day.slice(0,7);
+      draw();
+    };
+    dialog.onclick=e=>{
+      const el=e.target.closest('button');if(!el)return;
+      const d=el.dataset;
+      if('rdClose' in d){dialog.close();return;}
+      if('rdReset' in d||'rdApply' in d){
+        dialog.close();update(trigger,info,'rdApply' in d?selection:null);return;
+      }
+      if('rdSpan' in d){start.value=spanStart(+d.rdSpan);through.value=b.through;month=through.value.slice(0,7);}
+      if(d.step)month=revDay(month+'-01',+d.step===1?32:-1).slice(0,7);
+      if(d.rdDate){if(omitted.has(d.rdDate))omitted.delete(d.rdDate);else omitted.add(d.rdDate);}
+      if('rdClear' in d)omitted.clear();
+      draw(d.rdDate);
+    };
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);draw();dialog.showModal();
+  }
+  document.addEventListener('click',event=>{
+    const el=event.target.closest?.('.rd-open,.rd-reset');
+    if(!el)return;
+    const info=JSON.parse(el.closest('[data-rd]').dataset.rd);
+    if(el.matches('.rd-reset'))update(el,info,null);else open(el,info);
+  });
+  return {button,limits,inspect,get,set,clear,project,note,label};
+})();
