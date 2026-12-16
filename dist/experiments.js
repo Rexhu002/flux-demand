@@ -2,6 +2,17 @@
 
 let selectedExperiment = null;
 let experimentAnalysisMethod='ordinary';
+let reportMethodScope='';
+function experimentDefaultMethod(stage){
+  return typeof summaryDidWindow==='function'&&summaryDidWindow(stage)?'did':'ordinary';
+}
+function openReportMethod(key,stage){
+  // A different segment should not inherit the previous experiment's method.
+  if(key!==reportMethodScope){
+    experimentAnalysisMethod=experimentDefaultMethod(stage);
+    reportMethodScope=key;
+  }
+}
 const experimentMethods={ordinary:'普通实验分析',did:'DID 分析'};
 
 const reportPlacementSelections=new Map();
@@ -16,8 +27,8 @@ function reportPlacementScope(company,id,stage){
 function reportAnalysisStage(stage,scope,method){
   return typeof analysisTemplates==='undefined'?workspacePlacementStage(stage,scope):analysisTemplates.stageView(stage,scope,method);
 }
-function reportFilterBar(scope,stage,method){
-  return typeof analysisTemplates==='undefined'?reportPlacementFilter(scope):analysisTemplates.toolbar(scope,stage,method);
+function reportFilterBar(scope,stage,method,actions=''){
+  return typeof analysisTemplates==='undefined'?reportPlacementFilter(scope)+actions:analysisTemplates.toolbar(scope,stage,method,actions);
 }
 function reportPlacementFilter(scope){
   if(!scope.options.length)return '';
@@ -107,6 +118,7 @@ document.addEventListener('click',event=>{
   const tools=button.closest('.exp-detail')?.querySelector('[data-analysis-scope]');
   if(tools)analysisTemplates.forget(JSON.parse(tools.dataset.analysisScope));
   experimentAnalysisMethod=button.dataset.analysisMethod;
+  if(typeof reportDates!=='undefined')reportDates.remember(row);
   $('#exp-content').innerHTML=experimentDetail(row);
   $('#exp-content [aria-pressed="true"][data-analysis-method]').focus({preventScroll:true});
 });
@@ -455,6 +467,8 @@ function segmentConclusion(stage){
 function experimentDetail(active) {
   const original=(viewingSegment?.id===active.id && active.segmentHistory?.find(s=>s.number===viewingSegment.number))||activeSegment(active);
   const scope=reportPlacementScope(companyId,active.id,original),target=overviewStage(active,original);
+  openReportMethod(scope.key,target);
+  if(typeof reportDates!=='undefined')reportDates.reconcile(scope,target);
   if(typeof analysisTemplates!=='undefined')experimentAnalysisMethod=analysisTemplates.restore(scope,target,experimentAnalysisMethod);
   const stage=reportAnalysisStage(target,scope,experimentAnalysisMethod);
   const choice=typeof reportChoiceFor==='function'?reportChoiceFor(companyId,active.id,original.number,'workspace'):{};
@@ -490,7 +504,7 @@ function experimentDetail(active) {
   return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><div class="record-title-line"><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2>'+pill(active.state,states,stateColors)+'</div></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentConclusion(original)+'<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
-    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,overviewStage(active,original),experimentAnalysisMethod)+segmentStartNotice(original,experimentAnalysisMethod)+external+'<div data-workspace-report data-focus-pair="'+esc(choice.pair||'')+'">'+
+    (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,target,experimentAnalysisMethod,typeof reportData==='undefined'?'':reportData.actions(active,original,scope,experimentAnalysisMethod))+segmentStartNotice(original,experimentAnalysisMethod)+external+'<div data-workspace-report data-focus-pair="'+esc(choice.pair||'')+'">'+
     overviewPanel(overview,original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder,choice.pair)+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
     (experimentAnalysisMethod==='did'?didPanel({...stage,id:active.id,sidStart:stage.start||stage.sidStart},!!stage.closed||active.archived,choice.pair,choice.observation):workspaceOrdinaryReport(active,stage,row,linked,reportGroups,false,!!overview.overview.pairs.length,choice.pair))+'</section>'+
@@ -510,6 +524,7 @@ document.addEventListener('report-placements-changed',event=>{
   if(!row)return;
   const method=event.detail?.analysisMethod;
   if(method)experimentAnalysisMethod=method;
+  if(typeof reportDates!=='undefined')reportDates.remember(row);
   panel.innerHTML=experimentDetail(row);
   panel.querySelector(event.detail?.dates?'.rd-open':method?'[data-analysis-open]':'.report-place-filter summary')?.focus({preventScroll:true});
 });
@@ -518,8 +533,8 @@ function experimentEntry(row,selected,reportedYesterday=false){
   const code='AD-'+row.id+(row.experimentId?' · '+row.experimentId:'')+(row.sid?' · SID '+row.sid:'');
   const measure=poolExperimentSummary(row);
   return '<button type="button" class="exp-entry exp-summary-host" data-workspace-yesterday="'+reportedYesterday+'" data-exp-select="'+row.id+'" aria-controls="exp-content"'+
-    (selected?' aria-current="true"':'')+'><span class="record-title-line"><b>'+esc(row.title)+'</b>'+pill(row.state,states,stateColors)+'</span>'+(typeof experimentDirectionLabel==='function'?experimentDirectionLabel(row,measure.readings):'')+'<small>'+esc(code)+'</small>'+
-    '<small class="'+(measure.hasWorkspace?'workspace-result':'workspace-empty')+'">工作区 · '+esc(measure.label)+'</small>'+(typeof externalAvailabilityLabel==='function'?externalAvailabilityLabel(row):'')+'</button>';
+    (selected?' aria-current="true"':'')+'><span class="record-title-line"><b>'+esc(row.title)+'</b>'+pill(row.state,states,stateColors)+'</span>'+(typeof experimentDirectionLabel==='function'?experimentDirectionLabel(row,measure.readings,undefined,true):'')+'<small class="dir-code">'+esc(code)+'</small>'+
+    '<small data-dir-match hidden></small><small class="'+(measure.hasWorkspace?'workspace-result':'workspace-empty')+'">工作区 · '+esc(measure.label)+'</small></button>';
 }
 let experimentPoolReturn=null;
 function focusExperimentEvidence(target,panel=document.querySelector('.experiment-takeaway')){
@@ -570,13 +585,27 @@ function restoreExperimentRoute(keepPreferences=false){
       !refId&&history.state?.company===companyId?history.state.reportPair:'';
     lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source,pair,
       frozen:!!quote,observation:quote?.method==='did'?quote.observation:'',checks:quote?.basis==='overview'?undefined:quote?.checks};
-    if(Object.hasOwn(experimentMethods,method))experimentAnalysisMethod=method;
+    if(Object.hasOwn(experimentMethods,method)){
+      reportMethodScope=reportPlacementScope(companyId,row.id,stage).key;
+      experimentAnalysisMethod=method;
+    }
     if(keepPreferences)return;
     const scope=reportPlacementScope(companyId,row.id,stage);
     if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(scope,quote);
     const selected=(quote?.places||params.getAll('placement')).filter(p=>scope.options.includes(p));
     if(selected.length)reportPlacementSelections.set(scope.key,selected);
     else reportPlacementSelections.delete(scope.key);
+  }
+  if(stage&&!params.has('ref')&&!keepPreferences&&row.visibility!=='private'&&typeof reportDates!=='undefined'){
+    const scope=reportPlacementScope(companyId,row.id,stage);
+    const saved=reportDates.restore(scope,overviewStage(row,stage));
+    if(saved){
+      reportMethodScope=scope.key;
+      experimentAnalysisMethod=saved.method;
+      const target=JSON.stringify([companyId,String(row.id),String(stage.number)]);
+      if(saved.source&&typeof lastReportSource!=='undefined'&&(lastReportSource?.scope!==target||lastReportSource.source!==saved.source))
+        lastReportSource={scope:target,source:saved.source,pair:history.state?.company===companyId?history.state.reportPair:''};
+    }
   }
 }
 function directorySummary(entry,clicked){
@@ -586,11 +615,17 @@ function directorySummary(entry,clicked){
   if(!external&&clicked?.closest('[data-external-ready]'))return {summarySource:'external',summaryMethod:'ordinary'};
   return (external||workspace)?.dataset;
 }
-function chooseExperiment(id,summary,explicit=false){
+function chooseExperiment(id,summary,explicit=false,matchedSegment){
+  const historical=Number(matchedSegment);
+
   const row=rows.find(r=>r.id===id);
-  if(!row||id===selectedExperiment&&!summary)return;
+  if(!row)return;
+  const prior=historical&&row.segmentHistory?.find(s=>s.number===historical);
+  if(prior)summary=null;
+  if(id===selectedExperiment&&!summary&&(viewingSegment?.number||runNumber(row))===(prior?.number||runNumber(row)))return;
   recordUsage('experiment.view',id);
-  selectedExperiment=id;viewingSegment=null;setExperimentRoute(id,runNumber(row),summary);
+  selectedExperiment=id;viewingSegment=prior?{id,number:prior.number}:null;
+  setExperimentRoute(id,prior?.number||runNumber(row),summary);
   if(summary)restoreExperimentRoute(!explicit);
   document.querySelectorAll('.exp-entry').forEach(button=>{
     if(Number(button.dataset.expSelect)===id)button.setAttribute('aria-current','true');
@@ -602,12 +637,61 @@ function chooseExperiment(id,summary,explicit=false){
   title.focus({preventScroll:true});
   if(title.getBoundingClientRect().bottom<0)title.scrollIntoView({block:'start'});
 }
+function directorySearch(directory,list){
+  const search=directory.querySelector('[data-directory-query]');
+  if(!search)return;
+  const result=directory.querySelector('[data-directory-results]'),picker=directory.querySelector('#exp-picker');
+  if(!picker?.options||!result)return;
+  const entries=[...directory.querySelectorAll('[data-exp-select]')];
+  // Match the same fields, including archived SID segments, as demand search.
+  const options=[...picker.options],titles=options.map(o=>o.textContent);
+  const empty=new Option('选择匹配的实验','');
+  empty.disabled=true;
+  let hits=[];
+  function filter(){
+    const term=search.value.trim().toLocaleLowerCase();
+    hits=[];
+    const choices=[];
+    entries.forEach((entry,i)=>{
+      const row=list[i],match=term?demandMatch(row,term):{};
+      entry.hidden=!match;
+      if(!match)return;
+      const old=match.segment&&match.segment!==runNumber(row);
+      const hint=entry.querySelector('[data-dir-match]');
+      hint.textContent=match.label||'';hint.hidden=!match.label;
+      if(old)entry.dataset.matchSegment=String(match.segment);
+      else delete entry.dataset.matchSegment;
+      options[i].textContent=titles[i]+(match.label?' · '+match.label:'');
+      hits.push(entry);choices.push(options[i]);
+    });
+    const current=hits.find(e=>e.hasAttribute('aria-current')&&!e.dataset.matchSegment);
+    empty.textContent=hits.length?'选择匹配的实验':'无匹配实验';
+    picker.replaceChildren(...(current?choices:[empty,...choices]));
+    picker.value=current?.dataset.expSelect||'';
+    picker.disabled=!hits.length;
+    result.hidden=!term;
+    result.textContent=hits.length?'匹配 '+hits.length+' 项，回车打开首项':'没有匹配项，请换关键词或切换状态。';
+    directory.querySelector('.exp-directory-list').scrollTop=0;
+  }
+  search.addEventListener('input',filter);
+  search.addEventListener('keydown',event=>{
+    if(event.isComposing)return;
+    if(event.key==='Escape'&&search.value){
+      event.preventDefault();event.stopPropagation();search.value='';filter();
+    }else if(event.key==='Enter'&&hits.length){
+      event.preventDefault();hits[0].click();
+    }
+  });
+  if(search.value)filter();
+}
 function renderExperiments(){
   const all=trackedExperiments(),yesterday=revDay(reportToday(),-1);
   const visible=all.filter(r=>matchesExperimentScope(r,experimentScope));
   const selected=visible.find(r=>r.id===selectedExperiment)||visible[0];
   if(selected?.id!==selectedExperiment)viewingSegment=null;
   selectedExperiment=selected?.id??null;
+  const previousSearch=$('[data-directory-query]');
+  const search=previousSearch?.dataset.company===String(companyId)?previousSearch.value:'';
   const scroll=$('.exp-directory-list')?.scrollTop||0;
   const counts=Object.fromEntries(experimentScopes.map(scope=>[scope,all.filter(r=>matchesExperimentScope(r,scope)).length]));
   const filters=experimentScopeButtons('data-exp-scope',experimentScope,counts);
@@ -619,10 +703,15 @@ function renderExperiments(){
   const unavailable=typeof unavailableReferenceNotice==='function'&&unavailableReferenceNotice(selected);
   const options=visible.map(row=>'<option value="'+row.id+'"'+(row.id===selectedExperiment?' selected':'')+'>'+esc(row.title)+' · '+esc(row.state)+' · AD-'+row.id+'</option>').join('');
   $('#experiments').innerHTML='<div class="exp-split"><aside class="pool exp-directory" aria-labelledby="exp-directory-title"><div class="exp-directory-head"><h2 id="exp-directory-title">实验目录</h2>'+filters+
-    '<p class="exp-data-coverage" role="status" title="工作区或外部取数昨日至少有一组完整日数据，同一需求只计一次">昨日已出数 <b data-directory-coverage="'+yesterday+'">'+reported.size+' / '+visible.length+'</b> 项</p>'+(visible.length?'<p class="exp-scope-hint">目录按当前段全部版位汇总，切换报告不影响目录。</p>':'')+'</div>'+
-    (visible.length?'<nav class="exp-directory-list" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
+    '<p class="exp-data-coverage" role="status" title="工作区或外部取数昨日至少有一组完整日数据，同一需求只计一次">昨日已出数 <b data-directory-coverage="'+yesterday+'">'+reported.size+' / '+visible.length+'</b> 项</p>'+(visible.length?
+      '<input type="search" data-directory-query data-company="'+esc(companyId)+'" value="'+esc(search)+'" placeholder="搜索需求、SID 或版位" aria-label="搜索实验目录，支持历史 SID" aria-controls="experiment-options">'+
+      '<p data-directory-results class="exp-scope-hint" role="status" hidden></p>':'')+
+    (visible.length?'<p class="exp-scope-hint">当前段 · 全部版位 · 点击涨幅核对</p>':'')+'</div>'+
+    (visible.length?'<nav class="exp-directory-list" id="experiment-options" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
     '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'选择实验录入</button><button class="outline" id="daily-integration">批量导入实验数据</button>'+(['material','ordering'].every(k=>rows.some(r=>r.sampleKey==='core-v1-'+k))?'':'<button class="outline" data-add-example-experiments>添加示例实验</button>')+'</div></aside>'+
     '<div id="exp-content">'+(unavailable||(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>'))+'</div></div>';
+  const directory=$('#experiments .exp-directory');
+  if(visible.length&&directory?.querySelector)directorySearch(directory,visible);
   if(typeof updateExperimentCoverage==='function')updateExperimentCoverage();
   if(scroll&&visible.length)$('.exp-directory-list').scrollTop=scroll;
 }
@@ -678,11 +767,12 @@ document.addEventListener('click',e=>{
       if(typeof analysisTemplates!=='undefined')analysisTemplates.bypass(reportPlacementScope(companyId,row.id,activeSegment(row)));
       reportPlacementSelections.delete(JSON.stringify([companyId,row.id,runNumber(row)]));
       lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(runNumber(row))]),source:'external'};
+      reportMethodScope=reportPlacementScope(companyId,row.id,activeSegment(row)).key;
       experimentAnalysisMethod='ordinary';
     }
   }
-  if (b.dataset.expSelect)chooseExperiment(Number(b.dataset.expSelect),directorySummary(b,e.target),
-    !!e.target.closest('.direction-slot,.workspace-result,.workspace-empty,[data-external-ready]'));
+  if(b.dataset.expSelect)chooseExperiment(Number(b.dataset.expSelect),directorySummary(b,e.target),
+    !!e.target.closest('.direction-slot,.workspace-result,.workspace-empty,[data-external-ready]'),b.dataset.matchSegment);
   if (b.dataset.expScope){
     experimentScope=b.dataset.expScope;renderExperiments();
     const currentRow=rows.find(r=>r.id===selectedExperiment);if(currentRow)setExperimentRoute(currentRow.id,viewingSegment?.number||runNumber(currentRow));
@@ -721,7 +811,9 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
   if(e.target.id==='exp-picker'){
     const id=Number(e.target.value);
-    chooseExperiment(id,directorySummary(document.querySelector('[data-exp-select="'+id+'"]')));return;
+    const entry=document.querySelector('[data-exp-select="'+id+'"]');
+    if(entry)chooseExperiment(id,directorySummary(entry),false,entry.dataset.matchSegment);
+    return;
   }
   if(e.target.form?.id!=='daily-form')return;
   if(e.target.name==='entryScope'){

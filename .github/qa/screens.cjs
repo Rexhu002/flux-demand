@@ -127,6 +127,16 @@ async function run(){
         await page.keyboard.press('Escape');
         await q(selector).waitFor({state:'hidden'});
       }
+      async function verifyXlsx(selector){
+        const [download]=await Promise.all([page.waitForEvent('download'),click(selector)]);
+        assert.match(download.suggestedFilename(),/\.xlsx$/);
+        const stream=await download.createReadStream(),parts=[];
+        for await(const part of stream)parts.push(part);
+        const bytes=Buffer.concat(parts);
+        assert.equal(bytes.readUInt32LE(0),0x04034b50);
+        assert.ok(bytes.includes('xl/worksheets/sheet2.xml'));
+        await download.delete();
+      }
       async function navigate(key,label,id){
         current=key;
         if(key!=='home'){
@@ -223,6 +233,18 @@ async function run(){
             const exp='#exp-content ';
             await q(exp+'.experiment-config summary').first().waitFor({state:'attached'});
             assert.match(await q(exp+'.experiment-config summary').first().textContent(),/周边推荐卡/);
+            const search=q('[data-directory-query]'),segment=q('[data-origin="experiment"][data-segment-row="1001"]');
+            assert.equal(await q(exp+'[data-analysis-method=did]').getAttribute('aria-pressed'),'true');
+            assert.equal(await q(exp+'[data-report-source=external]').getAttribute('aria-pressed'),'true');
+            await search.fill('B1');
+            assert.equal(await q('[data-exp-select="1001"]').getAttribute('data-match-segment'),'1');
+            await search.press('Enter');assert.equal(await segment.inputValue(),'1');
+            await search.fill('推荐卡');await search.press('Enter');assert.equal(await segment.inputValue(),'2');
+            await search.fill('no such experiment 123');
+            assert.match(await q('[data-directory-results]').textContent(),/没有匹配项/);
+            await search.press('Escape');assert.equal(await search.inputValue(),'');
+            await click(exp+'[data-analysis-method=ordinary]');
+            await capture('ordinary',exp+'.exp-detail');
             await click(exp+'[data-report-source=external]');
             await click(exp+'[data-analysis-method=did]');
             await q(exp+'[data-analysis-method=did][aria-pressed=true]').waitFor();
@@ -232,11 +254,52 @@ async function run(){
             await q(exp+'[data-report-source=workspace][aria-pressed=true]').waitFor();
             assert.equal(await q('#detail[open]').count(),0);
             await click(exp+'[data-analysis-method=ordinary]');
+            await click(exp+'.rd-open');
+            const modal='.rd-modal[open] ',days=q(modal+'.rd-grid button:enabled');
+            if(await days.count()<3&&await q(modal+'[data-step="-1"]').isEnabled())await click(modal+'[data-step="-1"]');
+            const day=days.first(),date=await day.getAttribute('data-rd-date');
+            await day.click();
+            await click(modal+'[data-rd-apply]');
+            await q(exp+'.rd-open em').waitFor();
+            await page.reload();await q(exp+'.rd-open em').waitFor();
+            assert.equal(await q(exp+'[data-report-source=workspace]').getAttribute('aria-pressed'),'true');
+            assert.equal(await q(exp+'[data-analysis-method=ordinary]').getAttribute('aria-pressed'),'true');
+            await click(exp+'[data-report-source=external]');
+            await click(exp+'[data-report-impact]');
+            await capture('impact','dialog.rd-impact[open]');
+            assert.ok((await q('dialog.rd-impact').innerText()).includes(date));
+            await dismiss('dialog.rd-impact');
+            await verifyXlsx(exp+'[data-report-xlsx]');
             await click(exp+'[data-intent=cite]');
+            const form='#detail[open] #report-reference-form ';
+            await click(form+'input[name=week]');
             await capture('citation','#detail[open]');
+            await click(form+'[type=submit]');
+            await q(exp+'[data-reference-week]').waitFor();
+            await click(exp+'[data-edit-reference][data-intent=follow]');
+            const action='复核完整日覆盖范围';
+            await q(form+'[name=action]').fill(action);
+            await q(form+'[name=owner]').selectOption({index:1});
+            await click(form+'[type=submit]');
+            await q('#report-reference-form').waitFor({state:'hidden'});
+            await click(exp+'[data-reference-meeting]');
+            const quote=q('#detail[open] .standup-body .brief-reference').first();
+            await quote.waitFor();
+            assert.ok((await quote.innerText()).includes(date));
+            assert.ok((await quote.innerText()).includes(action));
             await dismiss();
+            await click(exp+'[data-reference-week]');
+            const weekly=q('#work-reports .brief-reference').first();
+            await weekly.waitFor();
+            assert.ok((await weekly.innerText()).includes(date));
+            assert.ok((await weekly.innerText()).includes(action));
+            await weekly.locator('[data-open-reference]').click();
+            await q(exp+'reference-comparison').waitFor();
+            assert.match(await q(exp+'.rd-open').innerText(),/已排除/);
+            await click(exp+'.rd-reset');
           }
           if(args[0]==='board'){
+            await verifyXlsx('#dataset-space [data-board-xlsx]');
             await click('#board-filter-date');
             await click('#board-custom-range');
             await capture('dates','dialog.board-date-dialog[open]');
@@ -286,7 +349,10 @@ async function run(){
       }
     }
   }finally{await browser.close();}
-  assert.equal(result.screens.length,widths.length*(pages.length+19));
+  const required=[...pages.map(([key])=>key),'filters','create','batch','demand','kanban','gantt','feedback','new-feedback',
+    'ordinary','did','impact','citation','weekly','history','dates','datasets','schedules','access','bay','iris','amber'].sort();
+  for(const [width] of widths)assert.deepEqual(result.screens.filter(s=>s.width===width).map(s=>s.name).sort(),required,
+    'missing or duplicate QA capture at '+width+' px');
   assert.equal(result.errors.length,0,'see screens.json');
   result.ok=true;
 }

@@ -29,6 +29,7 @@
 | --- | --- | --- |
 | 需求、筛选、甘特图、时间线 | [需求池](dist/pool.js)、[筛选](dist/pool-filters.js)、[排期](dist/workflow.js)、[拖拽](dist/drag.js)、[时间线](dist/demand-timeline.js) | [排期](tests/review-planning.test.mjs)、[时间线](tests/demand-timeline.test.mjs)、[工作日](tests/workday-boundaries.test.mjs) |
 | 分组、普通实验、DID | [实验页](dist/experiments.js)、[指标](dist/group-report.js)、[DID](dist/did.js)、[自定义对照](dist/manual-tracking.js) | [分段](tests/experiment-integrity.test.mjs)、[一致性](tests/experiment-consistency.test.mjs)、[生命周期](tests/experiment-lifecycle.test.mjs) |
+| 报告筛选和 Excel 导出 | [日期](dist/report-dates.js)、[实验明细与对比](dist/report-data.js)、[看板](dist/data-board.js)、[工作簿](dist/sheet-export.js) | [导出与重访](tests/report-data.test.mjs)、[跨页取数](tests/experiment-sources.test.mjs) |
 | 外部数据与调度 | [报告](dist/experiment-report.js)、[数据管理](dist/data-admin.js)、[调度](dist/scheduling.js)、[适配器协议](scripts/实验数据源.md) | [取数](tests/experiment-sources.test.mjs)、[刷新](tests/experiment-refresh.test.mjs)、[外部 DID](tests/external-did.test.mjs) |
 | 首页、日会、日报与周报 | [首页](dist/home.js)、[日会](dist/standup.js)、[需求日报](dist/demand-daily.js)、[报告与历史](dist/reports.js) | [首页引用](tests/home-citation.test.mjs)、[报告](tests/reports-workflow.test.mjs)、[快照](tests/report-snapshot-storage.test.mjs) |
 | 收入、看板与公司数据 | [经营数据](dist/revenue.js)、[探索器](dist/board-explorer.js)、[Hive 查询](server/hive-board.mjs)、[集成导入](server/ingest.mjs) | [经营口径](tests/revenue-readout.test.mjs)、[数据集](tests/hive-board.test.mjs)、[容量](tests/ingest-capacity.test.mjs) |

@@ -97,7 +97,7 @@ function standupDraft(context) {
 
 // One selection for preview, HTML, text, Markdown and retained meeting snapshots.
 function standupOutput(item){
-  if(item.referenceItems?.some(r=>r.source==='external'||r.basis==='overview'))
+  if(item.referenceItems?.some(r=>r.source==='external'||r.basis==='overview'||r.period?.range==='filter'))
     return {...item,experiment:null,groups:[],stage:'',evidence:''};
   if(item.referenceItems?.some(r=>r.method==='did'&&r.source==='workspace')){
     return {...item,experiment:null,stage:item.stage&&'工作区普通分析 · '+item.stage,ordinaryDetail:true};
@@ -168,7 +168,7 @@ function standupBody(draft, rich = false) {
     const links=ref=>!ref?'':rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':
       '<div>'+referenceCheckLink(item,ref)+(ref.week?weeklyReferenceLink(item,ref):'')+'</div>';
     const summary = rich ? lines.map(([k,v,ref]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>'+links(ref)).join('') :
-      '<dl>'+lines.map(([k,v,ref]) => '<div><dt>'+k+'</dt><dd>'+esc(v)+links(ref)+'</dd></div>').join('')+'</dl>';
+      '<dl>'+lines.map(([k,v,ref]) => '<div><dt>'+k+'</dt><dd>'+(Array.isArray(ref?.lines)&&Array.isArray(ref.places)&&typeof referenceBrief==='function'?referenceBrief(ref,links(ref),true):esc(v)+links(ref))+'</dd></div>').join('')+'</dl>';
     return '<article class="standup-item"><h3>'+esc(item.title)+'</h3>'+summary+standupDetails(item,rich)+'</article>';
   }).join('');
 }
@@ -264,6 +264,12 @@ document.addEventListener('click',event => {
   const button = event.target.closest('[data-standup-open],[data-standup-copy],[data-standup-confirm]');
   if (!button) return;
   if (button.hasAttribute('data-standup-open')) {
+    if(button.dataset?.referenceMeeting){
+      button.disabled=true;
+      reviewSavedReference(companyId,Number(button.dataset.row),{id:button.dataset.referenceMeeting,at:button.dataset.at},false)
+        .finally(()=>{button.disabled=false;});
+      return;
+    }
     if(typeof workspaceState!=='undefined'&&workspaceState&&!demoMode){
       const page=view.nav;button.disabled=true;
       refreshReportingWorkspace().then(ready=>{if(ready&&view.nav===page&&button.isConnected)showStandup();})

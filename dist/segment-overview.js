@@ -97,7 +97,7 @@ function overviewFromSnapshot(stage,snapshot,subset=null){
 const workspaceOverviewCache=new WeakMap();
 // Daily observations can fill missing dates only for an unambiguous SID pair.
 // The aggregate daily series has its own identity and is never assigned to an arm.
-function includeDidDaily(stage,overview,w){
+function includeDidDaily(stage,overview,w,detail=null){
   const sources=didSources(stage,w),single=uniqueDidGroup(stage,sources);
   const choices=single?[sources[0]]:[];
   if(w.observationSource==='daily'||!single&&!w.observationSource)choices.unshift({key:'daily'});
@@ -109,7 +109,15 @@ function includeDidDaily(stage,overview,w){
       const spec={...w,metric:metric.label,unit:metric.unit,observationSource:key};
       const primary=metric.label===experimentMetricLabel(w.metric);
       if(metric.key==='custom'||(existing||!primary)&&!stage.dailyMeasurements.some(s=>didSeriesMatches(s,spec)))continue;
-      const {pre,post,effect}=didEstimate(stage,spec,overview.last);
+      const observations=didObservations(stage,spec);
+      const {pre,post,effect}=estimateDidSamples(spec,overview.last,observations);
+      if(detail)for(const date of [...pre.dates,...post.dates]){
+        const sample=observations.samples.get(date);
+        // A paired group observation overrides a same-day daily measurement.
+        // Only true daily supplements belong here; group rows are already present.
+        if(!Object.hasOwn(sample,'metric'))continue;
+        detail.push({date,control,treatment,place:trackPlacements(stage).join('、'),dailyMetric:metric.key,a:sample.control,b:sample.treatment});
+      }
       const days={pre:pre.count,post:post.count,first:pre.dates[0],last:post.dates.at(-1)};
       (pair.metricDays??={})[metric.key]=days;
       if(!Number.isFinite(effect)){
@@ -127,10 +135,10 @@ function includeDidDaily(stage,overview,w){
     }
   }
 }
-function workspaceSegmentOverview(row){
+function workspaceSegmentOverview(row,detail=null){
   const cached=workspaceOverviewCache.get(row),today=reportToday();
   const companyMetric=typeof companyProfile!=='undefined'&&companyProfile?.primary_metric;
-  if(cached?.today===today&&cached.companyMetric===companyMetric)return cached.run;
+  if(!detail&&cached?.today===today&&cached.companyMetric===companyMetric)return cached.run;
   const stage=row.experimentReadout||row,groups=scopedMetricGroups(stage),configured=knownArms(stage);
   const arms=configured.map(a=>({id:a.sid,role:a.role,name:a.name})),records=[];
   const places=trackPlacements(stage);
@@ -154,12 +162,14 @@ function workspaceSegmentOverview(row){
       records.push({date:d.date,shared:shared.get(g)?.has(d.date),didShared:didShared.get(g)?.has(d.date),place:g.placement||'',control,treatment,custom:g.custom,split:true,a:side(0),b:side(1)});
     }
   }
+  if(detail)for(const r of records)detail.push(r);
   const run=browserSegmentOverview(stage,arms,scope,records,w,'workspace');
   if(w&&stage.dailyMeasurements?.length&&(!w.placements?.length||scope.every(p=>w.placements.includes(p))))
-    includeDidDaily(stage,run.overview,didAnalysisWindow(stage,w));
+    includeDidDaily(stage,run.overview,didAnalysisWindow(stage,w),detail);
   if(!groups.length){
     const days=completeSpendDays(stage).filter(d=>d.date<=run.overview.last&&Number.isFinite(d.control)&&Number.isFinite(d.treatment)).sort((a,b)=>a.date.localeCompare(b.date));
     if(days.length){
+      if(detail)for(const d of days)detail.push({date:d.date,control:'control',treatment:'treatment',place:scope.join('、'),a:{spend:d.control},b:{spend:d.treatment},ordinaryOnly:true});
       run.overview.pairs.push({control:'control',treatment:'treatment',split:false,first:days[0].date,last:days.at(-1).date,n:days.length,
         a:{spend:days.reduce((n,d)=>n+d.control,0)},b:{spend:days.reduce((n,d)=>n+d.treatment,0)}});
     }
@@ -183,8 +193,9 @@ function overviewReadings(comparisons,did,metric){
   const items=comparisons.map(p=>{
     const a=p.a[key],b=p.b[key],net=p.values?.[key];
     const zero=!did&&a===0&&Number.isFinite(b);
+    const lift=did&&net?.reference>0?100*net.effect/net.reference:null;
     const value=did?net?.effect:Number.isFinite(a)&&Number.isFinite(b)?relativeLift(a,b):null;
-    return {pair:p.pairKey,name:p.name,control:p.control,scope:p.scope,range:differentRanges?p.range:undefined,zero,value:Number.isFinite(value)?value:null};
+    return {pair:p.pairKey,name:p.name,control:p.control,scope:p.scope,lift,range:differentRanges?p.range:undefined,zero,value:Number.isFinite(value)?value:null};
   });
   return {label,did,unit:did?(unit==='%'?' 个百分点':unit||' 次'):'%',items};
 }
@@ -219,7 +230,8 @@ function overviewObservation({label,did,unit,items},pair,control){
   const text=[compare(focus),other&&compare(other)].filter(Boolean).join('，')+'。';
   const extra=items.length-(other?2:1);
   return '<div class="observation-metric"><span>'+esc(focus.name+' · '+label+(did?'净变化':'相对变化'))+'</span>'+
-    '<strong class="exp-delta-'+direction+'">'+esc(number+unit)+'</strong></div>'+
+    '<strong class="exp-delta-'+direction+'">'+esc(number+unit)+'</strong>'+
+    (did?'<small class="exp-delta-'+direction+'">'+(Number.isFinite(focus.lift)?'相对净变化 '+esc(groupNumber(focus.lift,'%',true)):'推算值非正，无法计算相对净变化')+'</small>':'')+'</div>'+
     '<div class="observation-copy"><span>本段观察'+(did?' · 对照组 '+esc(focus.control):'')+'</span><p>'+esc(text)+'</p>'+
     (focus.range?'<small>'+esc(focus.range)+'</small>':'')+(extra?'<small>另有 '+extra+' 组对比见下表</small>':'')+'</div>';
 }
@@ -273,8 +285,9 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
 if(typeof customElements!=='undefined')customElements.define('segment-overview',class extends HTMLElement{
   connectedCallback(){
     const subset=this.dataset.places?JSON.parse(this.dataset.places):null;
-    this.watcher=watchExperimentReads(this,{company:this.dataset.company,demandId:this.dataset.experimentRow,segment:this.dataset.segment,anchor:this.parentElement,
-      read:async()=>{
+    // On a phone the export action can be visible while the overview is below
+    // the fold. An explicit read shares the watcher request and its result.
+    this.readResult=async()=>{
         try{
           const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(this.dataset.since?{since:this.dataset.since,through:this.dataset.through}:{}),...(this.dataset.excluded!==undefined?{reportMethod:this.dataset.method,exclude:this.dataset.excluded}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
           if(this.isConnected){
@@ -283,7 +296,8 @@ if(typeof customElements!=='undefined')customElements.define('segment-overview',
             markReportPair(this.closest('.placement-report-stack'));
           }
         }catch{if(this.isConnected){this.result=null;this.textContent='本段数据概览暂时无法读取';}}
-      }});
+    };
+    this.watcher=watchExperimentReads(this,{company:this.dataset.company,demandId:this.dataset.experimentRow,segment:this.dataset.segment,anchor:this.parentElement,read:this.readResult});
   }
   disconnectedCallback(){this.watcher?.close();}
 });

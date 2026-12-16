@@ -1402,3 +1402,61 @@ segment-overview{display:block}
 #results .boardcard .board-exp-data :is(.pool-experiment-result,.compact-experiment-result){grid-template-columns:minmax(0,1fr)}
 #results .boardcard .board-exp-data .experiment-direction{width:fit-content;min-width:0;overflow-wrap:anywhere;word-break:keep-all;text-wrap:balance}
 #results .boardcard .board-exp-data .compact-changes>span{flex:none;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+
+/* Directory totals always refer to the current, unfiltered segment. */
+.exp-directory-head [data-directory-query]{display:block;width:100%;min-width:0;min-height:34px;margin:8px 0 0;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface,#fff);font-size:.875rem;color:var(--ink)}
+.exp-directory-head [data-directory-results]{width:100%;font-size:.875rem;color:var(--forest)}
+.exp-directory-head:has([data-directory-results]:not([hidden])) .exp-scope-hint:not([data-directory-results]){display:none}
+.exp-directory-list .exp-entry{gap:3px;padding:10px}
+.exp-directory-list .exp-entry[hidden],.exp-entry:has(.dir-period) :is(.workspace-result,.workspace-empty),.exp-entry[data-match-segment] :is(.direction-slot,.dir-code,.workspace-result,.workspace-empty){display:none}
+.exp-entry .direction-slot{margin:0}
+.exp-entry .direction-slot .dir-period{flex-basis:100%;font-size:.8125rem;color:var(--subtle)}
+.exp-entry .direction-slot :is(.dir-source,.experiment-direction){font-size:.8125rem}
+.exp-entry .dir-code{font-size:.8125rem}
+.exp-entry [data-dir-match]{color:var(--forest);font-weight:600;font-size:.8125rem}
+@container (max-width:740px){
+  .exp-directory-head [data-directory-query]{margin:0}
+  .exp-directory-tools{padding-block:5px}
+}
+
+/* Bind each quote to its own report destinations and follow-up. */
+.reference-destinations{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;flex-basis:100%;border-left:3px solid var(--forest);padding:2px 10px;background:var(--wash,#f6f8f4);font-size:.875rem;border-radius:4px}
+.reference-destinations .scene-link{padding:6px 0;font-size:inherit}
+.reference-destinations>span{color:var(--subtle,#536155)}
+.brief-reference{border:1px solid var(--line);border-radius:9px;padding:10px 14px;margin:5px 0 10px;white-space:normal;line-height:1.55;background:var(--wash,#f6f8f4);overflow-wrap:anywhere}
+.brief-source,.brief-links,.brief-window{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;font-size:.84rem;color:var(--subtle,#536155)}
+.brief-source small{margin-inline-start:auto;font-size:inherit}
+.brief-source b{font-weight:600;color:var(--forest)}
+.brief-window span{color:#97431d;font-weight:500}
+.brief-reading{margin:6px 0 0;font-size:.94rem}
+.brief-reading p,.report-output .reader-item-body .brief-reading p{margin:2px 0;font-size:inherit;line-height:1.5}
+.brief-reading details{font-size:.865rem}
+.brief-follow{border-top:1px solid var(--line);margin-top:7px;padding-top:7px;font-size:.9rem}
+.brief-follow strong{font-size:.85rem;margin-inline-end:4px}
+.brief-follow small{display:block;font-size:.84rem;color:var(--subtle,#536155)}
+.brief-links{margin-top:5px}
+.brief-links .scene-link{padding:2px 0}
+.brief-links>div{display:contents}
+.standup-item dd .brief-reference{margin-top:0}
+.weekly-facts{margin:12px 0;font-size:.94rem}
+.weekly-facts>div{display:grid;grid-template-columns:8.4em minmax(0,1fr);gap:6px 10px;margin:5px 0}
+.weekly-facts dt,.weekly-trail{color:var(--subtle,#536155)}
+.weekly-facts dd{margin:0;white-space:pre-line}
+.weekly-trail{font-size:.875rem;line-height:1.6;padding-inline-start:1.25em;margin:8px 0}
+.reader-item[open]:has(.brief-reference)>summary small{display:none}
+@media(max-width:680px){
+  .weekly-facts>div{grid-template-columns:auto;gap:2px;margin:8px 0}
+  .weekly-facts dt{font-size:.84rem}
+  .standup-item dl>div:has(.brief-reference){display:block;margin-top:10px}
+  .standup-item dl>div:has(.brief-reference)>dt{margin-bottom:4px}
+  .brief-reference{padding:10px}
+  .brief-source small{margin-inline-start:0}
+  .reference-destinations{gap:0 12px}
+  .reference-destinations>span{flex-basis:100%}
+}
+
+#dataset-space .board-result-heading{flex-wrap:wrap}
+#dataset-space .board-result-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-inline-start:auto}
+#dataset-space [data-board-xlsx]{font-size:.875rem;min-height:34px;display:inline-flex;gap:5px;align-items:center}
+#dataset-space [data-board-xlsx] svg{width:16px;height:16px}
+@media(max-width:640px){#dataset-space .board-result-tools{margin-inline-start:0;width:100%;justify-content:space-between}}

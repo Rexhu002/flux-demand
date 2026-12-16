@@ -149,9 +149,10 @@ async function loadMemberMetrics(panel,state){
     panel.innerHTML='<label class="member-stage-label">流量组 / 实验段 <select aria-label="实验段">'+stages.map((s,i)=>
       '<option value="'+i+'"'+(i===chosen?' selected':'')+'>'+esc(segmentLabel(s))+'</option>').join('')+'</select></label><div class="member-readout"></div>';
     const select=panel.querySelector('select'),detail=panel.querySelector('.member-readout');
-    let method='ordinary';
+    let method=experimentDefaultMethod(stages[Number(select.value)]);
     const draw=()=>{
       const original=stages[Number(select.value)],scope=reportPlacementScope(state.access.companyId,id,original);
+      if(typeof reportDates!=='undefined')reportDates.reconcile(scope,overviewStage(row,original));
       if(typeof analysisTemplates!=='undefined')method=analysisTemplates.restore(scope,overviewStage(row,original),method);
       const stage=reportAnalysisStage(overviewStage(row,original),scope,method);
       const groupDates=(sidSpendReadings(stage)?.groups||scopedMetricGroups(stage)).flatMap(g=>groupDays(stage,g).map(d=>d.date));
@@ -173,7 +174,7 @@ async function loadMemberMetrics(panel,state){
         event.stopPropagation();updateWorkspaceTrend(event.target,reportAnalysisStage(overviewStage(row,stage),reportPlacementScope(state.access.companyId,id,stage),method));
       }
     });
-    select.onchange=()=>{setExperimentRoute(id,stages[Number(select.value)].number);draw();};draw();
+    select.onchange=()=>{const stage=stages[Number(select.value)];method=experimentDefaultMethod(stage);setExperimentRoute(id,stage.number);draw();};draw();
   }catch(error){
     if(state!==workspaceState||!panel.isConnected)return;
     panel.innerHTML='<p role="status">'+esc(error.message||'实验数据读取失败。')+'</p><button class="outline" type="button">重新读取</button>';

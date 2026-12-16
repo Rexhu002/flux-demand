@@ -92,7 +92,7 @@ async function loadHiveDemo(){
     return {didWindows,placements:['周边推荐卡'],sidDaily:sidDaily('周边推荐卡',arms,start,old?hive.switchDate:null),sid:b,start,expStart:start,launchDate:start,experimentId:'HIVE-RANK',state:'实验中',primaryMetric:'消耗',unit:'元',experimentArms:arms,metricGroups,partitionDelays:old?[]:hive.delayed,dailyMeasurements:[]};
   }
   const history={...stage(true),number:1,closed:hive.switchDate,switchReason:'策略 B 更换流量组'};
-  const row={...base,...stage(false),sidStart:hive.switchDate,id:1001,title:'推荐卡排序 · Hive 联调',source:'模拟 Hive · ads_sid_day',
+  const row={...base,...stage(false),sidStart:hive.switchDate,id:1001,owner:'林可',engineers:['杨帆'],title:'推荐卡排序 · Hive 联调',source:'模拟 Hive · ads_sid_day',
     created:firstDay+'T00:00:00+08:00',updated:updatedAt,logs:[{at:updatedAt,text:'加载模拟分区 '+hive.batch}],segmentHistory:[history]};
   const portfolio=hive.portfolio.map(spec=>{
     const arms=[{role:'control',sid:spec.control,name:'线上对照',strategy:'沿用线上策略'},

@@ -30,6 +30,26 @@ function reportShareMarkdown(markdown){
 function referencePeriodText(period){
   return period.start+' 至 '+period.through+(period.excluded?.length?' · 排除 '+period.excluded.join('、'):'');
 }
+// Destination and follow-up edits cannot silently replace the original measurement.
+function referenceSampleKey(ref){
+  const p=ref.period;
+  return JSON.stringify([ref.segment,ref.method,ref.source,ref.analysisMetric,ref.basis,ref.observation,
+    ref.places,p&&[p.start,p.through,p.range,p.excluded||[]],ref.lines]);
+}
+function referenceBrief(ref,links,meeting=false){
+  const kind=ref.method==='did'?'DID 分析':ref.basis==='overview'?'普通实验 · 概览':'普通实验';
+  const date=ref.period?'<div class="brief-window">'+esc(ref.period.start+' 至 '+ref.period.through)+
+    (ref.period.excluded?.length?'<span>已排除 '+esc(ref.period.excluded.join('、'))+'</span>':'')+'</div>':'';
+  const meta=['第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',kind,ref.places.join('、')].filter(Boolean);
+  const state=referenceState(ref);
+  const task=ref.action?'<div class="brief-follow"><strong>'+esc(referenceStatusNames[state]||'待处理')+'</strong> '+esc(ref.action)+
+    '<small>'+esc([assignmentDisplay(ref.owner)||'未分配',ref.review&&ref.review+' 复查',ref.result&&'进展 '+ref.result].filter(Boolean).join(' · '))+'</small></div>':'';
+  const flag=meeting&&ref.action?(state==='done'?'本次已完成':'仍需讨论'):'';
+  return '<section class="brief-reference"><div class="brief-source">'+(flag?'<b>'+flag+'</b>':'')+
+    esc(meta.join(' · '))+'<small>'+esc(ref.date)+' 引用</small></div>'+date+
+    '<div class="brief-reading">'+referencePreview(ref.lines.map(s=>s.replaceAll('（SID ）','（当时未记录 SID）')))+
+    '</div>'+task+'<div class="brief-links">'+links+'</div></section>';
+}
 function referenceText(ref){
   const did=externalDidPreview(ref.lines);
   const compact=ref.source==='external'&&ref.method==='did'&&did.length;
@@ -299,7 +319,7 @@ function focusDraftReference(host,row,ref){
     el.dataset.id===String(row.id)&&el.dataset.ref===ref.id&&el.dataset.at===ref.at);
   if(!node)return false;
   node.previousElementSibling?.focus({preventScroll:true});
-  node.closest('dd,.reader-item')?.scrollIntoView({block:'nearest'});
+  node.closest('.brief-reference,dd,.reader-item')?.scrollIntoView({block:'nearest'});
   return true;
 }
 async function reviewSavedReference(company,id,ref,weekly){
@@ -317,12 +337,18 @@ async function reviewSavedReference(company,id,ref,weekly){
 function referenceToolbar(row,stage){
   if(!canRecordExperiment(row))return '';
   const saved=demandReferences(row).filter(r=>r.segment===stage.number),attrs=' data-row="'+row.id+'" data-segment="'+stage.number+'"';
-  const latest=saved.filter(r=>r.date===reportToday()&&r.week).sort((a,b)=>b.at.localeCompare(a.at))[0];
+  const today=reportToday();
+  const quotes=saved.filter(r=>r.date===today&&(r.week||r.meeting)).sort((a,b)=>b.at.localeCompare(a.at));
+  const latest=quotes[0],daily=quotes.find(r=>r.meeting),weekly=quotes.find(r=>r.week);
+  const jump=latest?'<div class="reference-destinations" role="group" aria-label="今日引用">'+
+    '<span>今日已引用'+(quotes.length>1?' '+quotes.length+' 条':'')+'</span>'+
+    (daily?'<button type="button" class="scene-link" data-standup-open data-reference-meeting="'+esc(daily.id)+'" data-row="'+row.id+'" data-at="'+esc(daily.at)+'">查看日会草稿</button>':'')+
+    (weekly?weeklyReferenceLink(row,weekly):'')+
+    (quotes.length===1?'<button type="button" class="scene-link" data-intent="follow" data-edit-reference="'+esc(latest.id)+'"'+attrs+'>'+(latest.action?'更新跟进':'给引用补跟进')+'</button>':'')+'</div>':'';
   return '<div class="reference-tools" role="group" aria-label="实验记录">'+
     '<button type="button" class="outline" data-cite-experiment="'+row.id+'" data-intent="cite"'+attrs+'>'+icon('docs')+'引用到报告</button>'+
     '<button type="button" class="outline" data-cite-experiment="'+row.id+'" data-intent="follow"'+attrs+'>'+icon('flag')+'独立跟进</button>'+
-    (latest&&!latest.meeting?weeklyReferenceLink(row,latest):saved.some(r=>r.meeting&&r.date===reportToday())?'<button type="button" class="scene-link" data-standup-open>查看日会草稿</button>':'')+
-    (saved.length?'<button type="button" class="scene-link" data-reference-history'+attrs+'>本段记录（'+saved.length+'）</button>':'')+'</div>';
+    (saved.length?'<button type="button" class="scene-link" data-reference-history'+attrs+'>本段记录（'+saved.length+'）</button>':'')+'</div>'+jump;
 }
 function referenceHistory(row,segment){
   if(!canRecordExperiment(row))return;
@@ -390,7 +416,7 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
   const data=ref||sample,hasTargets=!!(ref?.meeting||ref?.week);
   const wasWeekly=!!ref?.period&&!['template','overview','filter'].includes(ref.period.range);
   const proposed=wasWeekly?weekly:sample;
-  const changed=ref&&proposed&&JSON.stringify(ref.lines)!==JSON.stringify(proposed.lines);
+  const changed=ref&&proposed&&referenceSampleKey(ref)!==referenceSampleKey(proposed);
   const context=['第 '+data.segment+' 段',data.source==='external'?'外部取数':'工作区数据',data.method==='did'?'DID 分析':'普通分析',...data.places].join(' · ');
   const title=follow?(ref?.action?'更新跟进':hasTargets?'给引用补跟进':'独立跟进'):(hasTargets?'编辑报告引用':'引用到报告');
   const guidance=!follow?'':hasTargets?'<p class="settings-help">此跟进会更新这条引用，保留已选的草稿和实验结果。</p>':

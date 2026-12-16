@@ -248,7 +248,7 @@ const analysisTemplates=(()=>{
       return '<button type="button" class="at-shortcut" data-at-pin-use="'+esc(name)+'" title="'+esc(title)+'" aria-pressed="'+(current?.name===name&&!current.modified)+'">'+esc(name)+'</button>';
     }).join('');
   }
-  function toolbar(scope,stage,method){
+  function toolbar(scope,stage,method,actions=''){
     const t=resolve(scope,stage,method),stale=active.get(context(scope).session);
     const info={...reportInfo(scope,stage),method};
     const manual=typeof reportDates!=='undefined'&&reportDates.get(scope,method);
@@ -259,7 +259,7 @@ const analysisTemplates=(()=>{
     return '<div class="analysis-tools" data-analysis-scope="'+esc(JSON.stringify(info))+'">'+reportPlacementFilter(scope)+
       (typeof reportDates!=='undefined'?reportDates.button(scope,stage,method,manual||t?.period):'')+
       '<button type="button" class="outline analysis-open" data-analysis-open aria-haspopup="dialog">'+glyph+'分析模板'+(t?'<b>'+esc(t.name)+(t.modified?' · 已调整':'')+'</b>':'')+'</button>'+
-      '<div class="at-shortcuts">'+shortcuts(info)+'</div>'+
+      '<div class="at-shortcuts">'+shortcuts(info)+'</div>'+actions+
       (notice?'<span class="analysis-range" role="status">'+esc(notice)+'</span>':'')+
       (t?'<span class="analysis-range">'+esc(manual?'日期以筛选为准':t.fixed?'按引用日期核对':spanLabel(t))+(!manual&&t.period?' · '+esc(periodLabel(t.period)):'')+esc(trend)+'</span><button type="button" class="scene-link" data-analysis-reset>'+(t.fixed?'查看整段':'重置')+'</button>':'')+'</div>';
   }

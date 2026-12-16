@@ -61,6 +61,8 @@ function didIdentity(placement,encoded,arms){
 }
 function rememberReportChoice(report,source,pair){
   lastReportSource={scope:report.scope,source,pair};
+  if(typeof reportDates!=='undefined'&&typeof rows!=='undefined'&&report.closest?.('#exp-content'))
+    reportDates.remember(rows.find(r=>String(r.id)===report.dataset.experimentRow),source);
   const state={...history.state,company:report.company,reportPair:pair};
   const [path,query]=(window.location?.hash||'').split('?');
   if(path&&path==='#experiments/'+report.dataset.experimentRow+'/'+report.dataset.segment){
@@ -409,7 +411,7 @@ class ExternalExperiment extends HTMLElement{
     const reports=[...this.stack.querySelectorAll('external-experiment')];
     const available=reports.some(report=>report.data?.enabled);
     const loading=reports.some(report=>!report.data&&!report.unavailable);
-    const defaultSource=this.dataset.preview||this.data?.state==='unsupported'?'workspace':'external';
+    const defaultSource=this.data?.state==='unsupported'?'workspace':'external';
     const source=lastReportSource?.scope===this.scope?lastReportSource.source:defaultSource;
     this.selector.hidden=!available;
     const missing=source==='external'&&!available&&!loading&&lastReportSource?.scope===this.scope&&lastReportSource.frozen;

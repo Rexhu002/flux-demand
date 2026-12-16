@@ -2,7 +2,84 @@
 
 // Report-only preferences. Never write these to an experiment or a shared template.
 const reportDates=(()=>{
-  const choices=new Map(),maxExcluded=366;
+  const choices=new Map(),stamps=new Map(),maxExcluded=366;
+  // A visit belongs to one browser history entry. A shared URL and a citation
+  // never inherit this temporary filter. Avoid carrying IDs or labels in the URL.
+  function scopeStamp(scope,stage){
+    const owner=typeof workspaceState!=='undefined'&&workspaceState?.access?.preferenceOwner;
+    if(!owner)return '';
+    const raw=JSON.stringify([owner,typeof demoMode!=='undefined'&&demoMode,scope.key,scope.options,
+      stage.start,stage.sidStart,stage.closed,stage.launchDate,stage.expStart,stage.expStartMode,
+      stage.expEnd,stage.priorSwitchDays,stage.didWindows,stage.experimentId,stage.sid,
+      stage.experimentArms?.map(a=>[a.role,a.sid]).sort()]);
+    // Equality check only. Revalidate permissions, dates and placements on the freshly loaded stage.
+    let a=2166136261,b=5381;
+    for(let i=0;i<raw.length;i++){
+      const x=raw.charCodeAt(i);
+      a=Math.imul(a^x,16777619);b=Math.imul(b,33)^x;
+    }
+    return (a>>>0).toString(36)+'/'+(b>>>0).toString(36);
+  }
+  function remember(row,source){
+    if(typeof history==='undefined'||!row||row.visibility==='private'||typeof viewingSegment==='undefined')return;
+    const [path,query]=String(window?.location?.hash||'').split('?');
+    if(!/^#experiments(?:\/\d+\/\d+)?$/.test(path)||new URLSearchParams(query).has('ref'))return;
+    const stage=overviewStage(row,viewingSegment?.id===row.id&&row.segmentHistory?.find(s=>s.number===viewingSegment.number)||activeSegment(row));
+    const scope=reportPlacementScope(companyId,row.id,stage),stamp=scopeStamp(scope,stage);
+    if(!stamp)return;
+    const target='#experiments/'+row.id+'/'+stage.number;
+    const selected=scope.selected.length===scope.options.length?[]:scope.selected.map(p=>scope.options.indexOf(p));
+    const previous=typeof lastReportSource!=='undefined'&&lastReportSource?.scope===JSON.stringify([companyId,String(row.id),String(stage.number)])?lastReportSource.source:'';
+    const visit={stamp,method:experimentAnalysisMethod,source:source||previous,selected,
+      ordinary:get(scope,'ordinary'),did:get(scope,'did')};
+    try{
+      const state=path===target?history.state:null;
+      const params=new URLSearchParams(path===target?query:'');
+      if(params.has('source')){
+        params.set('method',visit.method);
+        if(visit.source)params.set('source',visit.source);
+      }
+      history.replaceState({...state,reportFilter:visit},'',target+(params.size?'?'+params:''));
+    }catch{/* An unavailable History API must never prevent reading a report. */}
+  }
+  // The same segment number may be edited in place. Never keep a range across
+  // a change in SID membership or experiment dates, even without a full reload.
+  function reconcile(scope,stage){
+    const stamp=scopeStamp(scope,stage),id=key(scope,'config');
+    if(!stamp)return;
+    const old=stamps.get(id);
+    stamps.set(id,stamp);
+    if(!old||old===stamp)return;
+    const hadDates=get(scope,'ordinary')||get(scope,'did');
+    clear(scope,'ordinary');clear(scope,'did');
+    if(hadDates)scope.restoreNotice='实验分组或日期已变化，已清空上次的日期筛选。';
+  }
+  function restore(scope,stage){
+    if(typeof history==='undefined')return null;
+    const visit=history.state?.reportFilter;
+    if(!visit?.stamp||visit.stamp!==scopeStamp(scope,stage)||!['ordinary','did'].includes(visit.method))return null;
+    const selected=visit.selected;
+    if(!Array.isArray(selected)||selected.length>scope.options.length||new Set(selected).size!==selected.length||
+      selected.some(i=>!Number.isInteger(i)||i<0||i>=scope.options.length))return null;
+    const checked={};
+    for(const method of ['ordinary','did']){
+      const period=visit[method];
+      if(!period)continue;
+      const bounds=limits(stage,method);
+      if(!bounds||!Array.isArray(period.excluded)||period.excluded.length>maxExcluded||
+        period.excluded.some(d=>typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||revDay(d,0)!==d))return null;
+      const result=inspect(bounds,period.start,period.through,period.excluded);
+      if(!result.period||result.period.excluded.length!==period.excluded.length)return null;
+      checked[method]=result.period;
+    }
+    stamps.set(key(scope,'config'),visit.stamp);
+    if(selected.length)reportPlacementSelections.set(scope.key,selected.map(i=>scope.options[i]));
+    else reportPlacementSelections.delete(scope.key);
+    for(const method of ['ordinary','did']){
+      if(checked[method])set(scope,method,checked[method]);else clear(scope,method);
+    }
+    return {method:visit.method,source:['workspace','external'].includes(visit.source)?visit.source:''};
+  }
   const key=(scope,method)=>JSON.stringify([scope.key,method,
     typeof workspaceState!=='undefined'&&workspaceState?.access?.preferenceOwner,typeof demoMode!=='undefined'&&demoMode]);
   const get=(scope,method)=>choices.get(key(scope,method));
@@ -74,12 +151,18 @@ const reportDates=(()=>{
       (custom?'<button type="button" class="rd-reset" aria-label="清空日期筛选" title="清空日期筛选">×</button>':'')+'</span>';
   }
   function update(trigger,info,period){
-    if(!trigger.isConnected)return;
+    if(!trigger.isConnected){
+      if(typeof toast==='function')toast('实验报告已更新，请重新选择日期。');
+      return;
+    }
     if(period)set(info,info.method,period);else clear(info,info.method);
     trigger.dispatchEvent(new CustomEvent('report-placements-changed',{bubbles:true,detail:{dates:true}}));
   }
   function open(trigger,info){
     const {b,method,period}=info;
+    const keep=trigger.closest?.('#exp-content')&&typeof workspaceState!=='undefined'&&workspaceState?.access?.preferenceOwner&&
+      typeof rows!=='undefined'&&rows.find(r=>r.id===selectedExperiment)?.visibility!=='private'&&
+      !new URLSearchParams(window.location.hash.split('?')[1]).has('ref');
     if(!b)return;
     const dialog=document.createElement('dialog');
     dialog.className='analysis-modal rd-modal';dialog.setAttribute('aria-labelledby','rd-title');
@@ -106,7 +189,7 @@ const reportDates=(()=>{
       selection=result.period;apply.disabled=!selection;
       const status=q('[role=status]');
       status.classList.toggle('rd-error',!!result.error);
-      status.textContent=result.error||((b.cut?'空转期 '+result.pre+' 天 · 干预后 '+result.post+' 天':'保留 '+result.post+' 天')+'。仅统计两组都已出数的日期，筛选只影响本报告和引用。');
+      status.textContent=result.error||((b.cut?'空转期 '+result.pre+' 天 · 干预后 '+result.post+' 天':'保留 '+result.post+' 天')+'。仅按两组都已出数的日期计算，筛选用于本报告与引用。'+(keep?'刷新本页后保留。':''));
       for(const el of dialog.querySelectorAll('[data-rd-span]'))el.setAttribute('aria-pressed',String(start.value===spanStart(+el.dataset.rdSpan)&&through.value===b.through&&(!+el.dataset.rdSpan||start.value!==b.start)));
       q('[data-rd-clear]').disabled=!omitted.size;
       q('[data-step="-1"]').disabled=month<=b.start.slice(0,7);
@@ -151,5 +234,5 @@ const reportDates=(()=>{
     const info=JSON.parse(el.closest('[data-rd]').dataset.rd);
     if(el.matches('.rd-reset'))update(el,info,null);else open(el,info);
   });
-  return {button,limits,inspect,get,set,clear,project,note,label};
+  return {button,limits,inspect,get,set,clear,project,note,label,remember,restore,reconcile};
 })();

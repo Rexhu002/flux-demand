@@ -65,14 +65,15 @@ function directionBadge(comparisons,source,metric,run){
   const name={positive:'正向',negative:'负向',flat:'持平',pending:'待判断'}[state];
   let text=name;
   if(best){
-    if(best.lift==null)text+=' · 对照为 0';
+    if(best.lift==null)text+=run?.did?' · 无相对值':' · 对照为 0';
     else{
       text+=' '+summaryPercent(best.lift);
     }
     if(best.merged)text+=' · 合并结果';
   }
   const info=[source,metric.label+(metric.lower?'下降':'上升')+'为正向',best?.label,
-    best?(best.lift==null?'对照值为 0，无法计算相对涨跌幅':'相对对照组的涨跌幅'):'暂无可比数据',
+    best?(run?.did?(best.lift==null?'推算值非正，无法计算相对涨跌幅':'DID 净变化除以按对照趋势推算的实验组指标'):
+      best.lift==null?'对照值为 0，无法计算相对涨跌幅':'相对对照组的涨跌幅'):'暂无可比数据',
     count>1?'有正向结果时显示改善幅度最大的一组，否则显示表现最差的一组':''].filter(Boolean).join(' · ');
   const route=run?' data-summary-source="'+(run.aggregation==='workspace'?'workspace':'external')+'" data-summary-method="'+(run.did?'did':'ordinary')+'" data-summary-pair="'+esc(best?.pairKey||'')+'"':'';
   return '<span class="experiment-direction direction-'+state+'"'+route+' title="'+esc(info)+'" aria-label="'+esc(metric.label+'方向：'+text+'。'+info)+'">'+esc(text)+'</span>'+(splitLabel?'<small class="direction-mix">'+splitLabel+'</small>':'');
@@ -254,10 +255,29 @@ function poolExperimentResult(row,readings=[],company){
   const external=externalAvailabilityLabel(row,false,company,method);
   return '<span class="pool-experiment-result">'+external+'<span class="compact-fallback">'+compactWorkspaceResult(stage,readings)+'</span></span>';
 }
-function experimentDirectionLabel(row,readings=[],company){
+// One read and one comparable result per directory item. Never show the
+// ordinary workspace total under a DID badge from an external source.
+function directoryEvidence(run){
+  const did=!!run.did,metric=experimentMetricSpec(run);
+  const list=did?externalDidCandidates(run):externalOrdinaryCandidates(run);
+  const selected=selectDirection(list,metric).best;
+  const pair=(did?run.overview?.didPairs:run.overview?.pairs)?.find(p=>JSON.stringify([!!p.split,p.control,p.treatment])===selected?.pairKey);
+  if(!pair)return '<small class="dir-period">'+esc(metric.label+' · '+(overviewHasPairs(run,did)?'暂无可比数据':did?'等待两期数据':'等待完整日数据'))+'</small>';
+  const days=did?pair.metricDays?.[metric.key]||pair:pair;
+  const span=did?'干预前 '+days.pre+' 天 / 后 '+days.post+' 天':days.n+' 个完整日';
+  const detail=did?selected.group+' · DID 相对净变化':(run.aggregation==='workspace'?'工作区':'外部')+' · 本段累计消耗 · '+
+    overviewArm(run,pair.treatment)+' '+groupNumber(pair.b.spend,' 元')+' / '+overviewArm(run,pair.control)+' '+groupNumber(pair.a.spend,' 元');
+  const latest=days.last?' · 截至 '+days.last.slice(5).replace('-','/'):'';
+  return '<small class="dir-period" title="'+esc(detail+' · '+days.first+' 至 '+days.last)+'">'+esc(metric.label+' · '+span+latest)+'</small>';
+}
+function directoryExternalReady(run){
+  return run.overview?.pairs.map(p=>p.last).sort().at(-1)||'';
+}
+function experimentDirectionLabel(row,readings=[],company,directory=false){
   const stage=row.experimentReadout||row;
-  const fallback=typeof workspaceSegmentOverview==='function'?externalDirectionBadge(workspaceSegmentOverview(stage)):workspaceDirectionBadge(row,readings);
-  const external=externalAvailabilityLabel(row,false,company,true);
+  const workspace=typeof workspaceSegmentOverview==='function'?workspaceSegmentOverview(stage):null;
+  const fallback=workspace?externalDirectionBadge(workspace)+(directory?directoryEvidence(workspace):''):workspaceDirectionBadge(row,readings);
+  const external=externalAvailabilityLabel(row,false,company,directory?'directory':true);
   return '<span class="direction-slot">'+external+'<span class="direction-fallback">'+fallback+'</span></span>';
 }
 function demoExperimentSummary(row,mode){
@@ -279,8 +299,9 @@ function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==
       const summary=compactExternalResult(run,mode);
       return summary?'<span data-compact-ready>'+summary+'</span>':'';
     }
-    if(mode===true){
+    if(mode===true||mode==='directory'){
       const badge=externalDirectionBadge(run);
+      if(mode==='directory')return badge?'<span data-external-direction data-external-ready="'+esc(directoryExternalReady(run))+'">'+badge+directoryEvidence(run)+'</span>':'';
       return badge?'<span data-external-direction>'+badge+'</span>':'';
     }
     const last=run.overview.pairs.map(p=>p.last).sort().at(-1)||'';
@@ -289,7 +310,7 @@ function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==
   if(typeof externalRequest!=='function')return '';
   const w=mode==='did'&&summaryDidWindow(row.experimentReadout||row);
   const expected=w?' data-window="'+esc([w.start,w.intervention,w.end,w.baselineEnd].filter(Boolean).join('/'))+'"':'';
-  return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-analysis-metric="'+esc(row.analysisMetric||'')+'" data-segment="'+esc(segment)+'"'+expected+(expanded?' data-expanded':'')+(mode===true?' data-direction-only':mode?' data-compact="'+mode+'"':'')+'></experiment-availability>';
+  return '<experiment-availability hidden data-company="'+esc(company)+'" data-demand="'+esc(row.id)+'" data-analysis-metric="'+esc(row.analysisMetric||'')+'" data-segment="'+esc(segment)+'"'+expected+(expanded?' data-expanded':'')+(mode==='directory'?' data-direction-only data-directory-item':mode===true?' data-direction-only':mode?' data-compact="'+mode+'"':'')+'></experiment-availability>';
 }
 
 function updateExperimentCoverage(){
@@ -340,7 +361,10 @@ if(typeof customElements!=='undefined'){
       }
       if(node.hasAttribute('data-direction-only')){
         const badge=current?externalDirectionBadge(current):'';
-        node.innerHTML=notice+badge;node.hidden=!badge&&!notice;
+        const directory=node.hasAttribute('data-directory-item');
+        if(directory&&badge)node.dataset.externalReady=directoryExternalReady(current);
+        else delete node.dataset.externalReady;
+        node.innerHTML=notice+badge+(directory&&badge?directoryEvidence(current):'');node.hidden=!badge&&!notice;
         node.toggleAttribute('data-external-direction',!!badge);
         continue;
       }

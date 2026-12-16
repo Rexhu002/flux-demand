@@ -1,7 +1,7 @@
 {
-  "dataMigration": "无新增迁移，既有实验配置、观测和报告引用保留。",
-  "dataModel": "筛选后创建的实验引用可在 period 中保存起止日、range=filter 和 excluded 排除日期。旧引用仍按原口径核对。",
-  "contracts": "实验概览读取接口支持 reportMethod 与 exclude 可选参数。外部实验数据源 v1、取数调度、公司策略和既有读取权限不变。",
-  "environment": "无新增依赖或环境变量。请同步更新前端静态文件与服务端。",
+  "dataMigration": "无数据库迁移，保留原实验数据与报告历史。",
+  "dataModel": "无新增业务字段。浏览器在当前页面历史中保留筛选，Excel 文件仅在本地生成。",
+  "contracts": "实验概览和分天读取增加可选响应字段 segmentSuccess，用于核对跨页一致性。适配器 v1、取数调度和权限规则不变。",
+  "environment": "无新增环境变量或依赖。请同时更新前端、服务端和静态资源清单。",
   "breakingChanges": []
 }

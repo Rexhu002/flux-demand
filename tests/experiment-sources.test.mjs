@@ -915,6 +915,37 @@ test('overview spans more than one report page and uses the confirmed baseline w
   assert.equal(did.first,window.start);assert.equal(did.pre,15);assert.equal(did.last,end);
   assert.deepEqual(did.values.cost,{reference:42,effect:14});assert.equal(did.values.cpa,undefined);
   assert.deepEqual(did.metricDays.cpa,{pre:0,post:0,first:null,last:null});
+  // The download spans two pages for each placement. Use the actual GET handler
+  // with the normal application authorization; no additional source job is sent.
+  const reads=[];
+  const ctx=vm.createContext({demoMode:false,document:{addEventListener(){}},externalRequest:async(company,p,body)=>{
+    assert.equal(company,'default');assert.equal(body,undefined);
+    reads.push(p);
+    return h.json('/api/experiment-data?'+new URLSearchParams(p));
+  }});
+  vm.runInContext(readFileSync(new URL('../dist/segment-overview.js',import.meta.url),'utf8'),ctx);
+  vm.runInContext(readFileSync(new URL('../dist/report-data.js',import.meta.url),'utf8'),ctx);
+  const data=vm.runInContext('reportData',ctx);
+  for(const isDid of [false,true]){
+    const start=isDid?window.start:row.expStart,excluded='2025-05-14';
+    const overview=await h.json(detail+'&view=overview&since='+start+'&through='+end+'&exclude='+excluded+'&reportMethod='+(isDid?'did':'ordinary'));
+    const panels=await Promise.all(row.placements.map(async p=>({data:await h.json(detail+'&placement='+p+(isDid?'&view=did':''))})));
+    assert.ok(overview.segmentSuccess>0);
+    assert.ok(panels.every(p=>p.data.older&&p.data.segmentSuccess===overview.segmentSuccess));
+    const phase=date=>date===excluded||date<start||date===switchDay||isDid&&date===window.intervention?'':!isDid?'实验期':date<window.intervention?'空转期':'生效后';
+    const c={start,did:isDid,phase,check(){},row,company:'default',stage:{number:1},scope:{selected:row.placements},
+      stack:{querySelectorAll:()=>panels,querySelector:()=>({result:overview})}};
+    const blocks=await data.externalBlocks(c,overview);
+    assert.equal(blocks.length,2);
+    const pair=isDid?overview.overview.didPairs[0]:overview.overview.pairs[0];
+    for(const b of blocks){
+      assert.equal(b.days.length,isDid?pair.pre+pair.post:pair.n);
+      assert.equal(b.days.some(d=>d.date===excluded),false);
+    }
+    if(!isDid)assert.equal(blocks.flatMap(b=>b.days).reduce((sum,d)=>sum+d.groups['arm-1'].spend,0),pair.a.spend);
+  }
+  assert.equal(reads.length,8);
+  assert.equal(reads.filter(r=>r.before).length,4);
   assert.deepEqual((await h.json('/api/experiment-data?view=summaries&ids=1&overview=1')).runs[0].overview,o);
   assert.equal((await h.api(detail+'&view=overview',null,{issuer:'sites',subject:'unknown'})).status,403);
 });

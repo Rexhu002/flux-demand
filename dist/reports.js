@@ -185,7 +185,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const supplemental=refs.length&&(findings.length||details.length)?{findings,details}:null;
     const latest=refs.length?refs.reduce((a,b)=>a.at>b.at?a:b):null;
     const citation=latest?[latest.source==='external'?'外部取数':'工作区',referenceHeadline(latest)].join(' · '):'';
-    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,supplemental,details:refs.length?[]:details,summary:conclusion||citation||details[0]?.summary||logs.at(-1)||''};
+    const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,supplemental,details:refs.length?[]:details,progressLines:[...logs,...(refs.length?[]:findings)],summary:conclusion||citation||details[0]?.summary||logs.at(-1)||''};
     if(note?.hidden)skipped.push(item);
     else{weeklyItems.push(item);matrices.push(...item.details);}
   }
@@ -411,6 +411,22 @@ function weeklyCopyItem(item,fields){
   lines[1]='本周判断与下一步　'+(weekConclusion(fields,item.suggested)||'待负责人补充');
   return {...item,lines};
 }
+// Structured preview only. Markdown and immutable saved versions use item.lines.
+function weeklyPreview(item){
+  const refs=item.refs||[];
+  const fact=(key,value)=>'<div><dt>'+esc(key)+'</dt><dd>'+esc(value)+'</dd></div>';
+  const fixed=(i,label)=>fact(label,item.lines[i].split('　').slice(1).join('　'));
+  const evidence=item.progressLines||[];
+  const end=item.lines.length-evidence.length;
+  const facts=fixed(1,'本周判断与下一步')+fixed(2+refs.length,'上次判断')+
+    item.lines.slice(3+refs.length,end).map(line=>{
+      const [date,...parts]=line.split('　');
+      return fact(date,parts.join('　'));
+    }).join('');
+  const trail=evidence.map(line=>'<li>'+esc(line.startsWith(item.title+' · ')?line.slice(item.title.length+3):line)+'</li>').join('');
+  return '<dl class="weekly-facts">'+facts+'</dl>'+refs.map(ref=>referenceBrief(ref,referenceCheckLink(item,ref))).join('')+
+    (trail?'<ul class="weekly-trail">'+trail+'</ul>':'');
+}
 function weeklyBriefText(item){
   return ['### AD-'+item.id+' '+item.title,...item.lines,...(item.refs||[]).map(ref=>'[核对实验引用]('+referenceLink(item,ref)+')'),...item.details.flatMap(m=>['#### '+m.heading,m.markdown])].join('\n\n');
 }
@@ -519,7 +535,7 @@ function chapterBody(chapter){
     if(!visible.length)return skipped+add+selector+(chapter.weeklyItems?(skipped?'':'<p>本周暂无需求进展或实验观测。</p>'):dailyTable([]));
     const card=(item,index)=>{
       const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">'+(chapter.weeklyItems?'复制本条草稿':'复制本条图文')+'</button>';
-      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+item.lines.map(line=>'<p>'+esc(line)+'</p>').join('')+(item.refs||[]).map(ref=>referenceCheckLink(item,ref)).join(' ')+(item.supplemental?'<details class="report-alternative"><summary>查看其他口径 · 工作区分组观测</summary><p>仅供核对，按各组可用日统计。复制、下载和归档保留手动引用。</p>'+
+      if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+weeklyPreview(item)+(item.supplemental?'<details class="report-alternative"><summary>查看其他口径 · 工作区分组观测</summary><p>仅供核对，按各组可用日统计。复制、下载和归档保留手动引用。</p>'+
         item.supplemental.findings.map(line=>'<p>'+esc(line)+'</p>').join('')+item.supplemental.details.map(m=>m.html).join('')+'</details>':'')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
       const costs=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
         .filter(group=>group.days.length&&group.costChange!=null)

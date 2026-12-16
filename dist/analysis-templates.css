@@ -117,3 +117,29 @@ dialog.analysis-modal.rd-modal[open]{width:min(27rem,calc(100vw - 24px));font-va
   .rd-modal .rd-inputs input{font-size:.8125rem}
   .rd-modal .rd-grid button{height:32px}
 }
+
+.report-data-actions{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.report-data-actions .outline{display:inline-flex;align-items:center;gap:6px;min-height:34px;font-size:.875rem}
+.report-data-actions .outline svg{width:16px;height:16px}
+.report-data-actions .scene-link{min-height:34px;padding:4px;font-size:.875rem}
+dialog.analysis-modal.rd-impact[open]{width:min(39rem,calc(100vw - 20px))}
+.rd-impact .at-scroll{overflow-wrap:anywhere}
+.rd-impact .at-scroll>p:first-child{margin-top:0}
+.rd-impact .at-scroll .ri-omitted{padding:8px 12px;border-radius:8px;color:var(--ink);background:var(--wash,#f6f8f4)}
+.rd-impact select{margin-left:4px;padding:6px 9px;border-radius:6px;border:1px solid var(--line);background:transparent;color:inherit}
+.rd-impact article{margin:14px 0;padding:14px 0 2px;border-top:1px solid var(--line)}
+.rd-impact article h3{margin:0 0 10px;font-size:.94rem}
+.rd-impact article>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;font-variant-numeric:tabular-nums;gap:4px}
+.rd-impact article>div>span:nth-child(-n+3),.rd-impact article small{font-size:.82rem;color:var(--subtle,#536155)}
+.rd-impact article small{display:block;margin-top:3px}
+.rd-impact .dhead button{font-size:1.35rem;color:inherit;padding:0;background:transparent;width:34px;height:34px}
+.rd-impact footer{justify-content:flex-end}
+@media(max-width:540px){.rd-impact .at-scroll{padding:12px}.rd-impact article strong{font-size:.91rem}.rd-impact article small{font-size:.76rem}.rd-impact .dhead{padding:10px 14px}}
+
+.rd-impact .exp-delta-up{color:#ae3235}
+.rd-impact .exp-delta-down{color:#187149}
+.rd-impact .at-scroll .ri-omitted{margin:10px 0}
+.rd-impact .at-scroll>label{display:flex;align-items:center;gap:6px}
+.rd-impact .at-scroll>label select{width:auto;min-width:8rem}
+
+.rd-impact .ri-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

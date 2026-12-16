@@ -200,7 +200,8 @@ function boardMarkup(rows,coverageLabel,unconnected=false){
   const axes='按'+dimensions.map(k=>boardDims[k]).join(' / ')+'查看';
   const modes=rows.length&&dataBoard.display!=='table'?'<div class="board-read-switch" role="group" aria-label="结果显示方式">'+
     [['chart','图表','chart'],['detail','明细','list']].map(([k,label,glyph])=>'<button type="button" data-board-read="'+k+'" aria-pressed="'+((detail?'detail':'chart')===k)+'">'+icon(glyph)+label+'</button>').join('')+'</div>':'';
-  const header='<header class="board-result-heading"><div><div class="board-grain">'+esc(axes)+'</div><h2>'+esc(title)+'</h2></div>'+modes+'</header>';
+  const exportButton=rows.length&&boardCanDownload()?'<button type="button" class="outline" data-board-xlsx="'+period.end+'" title="导出当前查询结果和筛选条件（Excel）">'+icon('download')+'导出数据</button>':'';
+  const header='<header class="board-result-heading"><div><div class="board-grain">'+esc(axes)+'</div><h2>'+esc(title)+'</h2></div><div class="board-result-tools">'+modes+exportButton+'</div></header>';
   const notes='<footer class="board-result-notes">'+esc(caption)+'</footer>';
   const drill=rows.some(g=>g.mixed)?'<p>当前粒度包含多个实验分组。<button type="button" class="scene-link" data-expand-sid>按 SID 和版位展开</button></p>':'';
   let content='<p class="rev-empty">所选范围没有记录。可调整日期或筛选条件后重新查询。</p>';
@@ -323,3 +324,50 @@ async function mountBoardChart(rows){
     }
   }catch{if(canvas.isConnected)canvas.parentElement.innerHTML='图表暂时无法显示。<button type="button" class="outline" data-board-table-jump>查看指标明细</button>';}
 }
+
+function boardCanDownload(){
+  if(typeof sheetExport==='undefined'||typeof workspaceState==='undefined')return false;
+  const a=workspaceState.access;
+  return !a?.restricted&&(!a?.publicReadOnly||demoMode);
+}
+function boardWorkbook(q,period,groups,total,title,caption){
+  const {dimensions,metrics,dataset}=q;
+  const analysis=analysisColumns(q,period);
+  const unitCell=(value,unit)=>!Number.isFinite(value)?null:unit==='%'?[value/100,'percent']:value;
+  const label=(name,unit)=>[name,unit].filter(Boolean).join(' · ');
+  const head=dimensions.map(k=>[boardDims[k],k==='date'&&q.grain==='day'?'day':'text',k==='date'?18:28]);
+  const facts=[...metrics.map(k=>[label(...metricPresentation(q,k)),'number']),
+    ...analysis.map(c=>[label(c.label,c.unit),'number']),['来源记录数','integer']];
+  if(dataset==='revenue')facts.push(['预期记录数','integer']);
+  const values=g=>[...metrics.map(k=>unitCell(g.values[k],metricPresentation(q,k)[1])),
+    ...analysis.map(c=>unitCell(c.read(g),c.unit)),g.records.length,...(dataset==='revenue'?[g.expected]:[])];
+  const rows=groups.map(g=>[...dimensions.map(k=>k==='demand'&&g.fields.title?g.fields[k]+' · '+g.fields.title:g.fields[k]),...values(g)]);
+  const sheets=[{name:'看板明细',columns:[...head,...facts],rows,freeze:Math.min(2,head.length)}];
+  if(total&&analysis.length)sheets.push({name:'全部分组汇总',columns:facts,rows:[values(total)],filter:false,freeze:0});
+  const info=[['看板',title],['数据集',boardDatasets[dataset].name],['统计日期',boardDateLabel(period.start,period.end)],
+    ['维度',dimensions.map(k=>boardDims[k]+(k==='date'?' · '+boardGrains[q.grain]:'' )).join(' / ')],
+    ['指标',metrics.map(k=>label(...metricPresentation(q,k))).join('、')],['展示范围',q.limit!=='0'?'Top '+q.limit+(q.others?' · 其余项按看板设置合并':''):'全部分组']];
+  for(const key of q.filters){
+    const selection=dataset==='revenue'?q[key]:q.criteria[key];
+    const value=Array.isArray(selection)?selection.join('、'):selection;
+    info.push(['筛选 · '+boardDims[key],value||'全部']);
+  }
+  info.push(['数据说明',caption],['明细行数',String(rows.length)],['缺失值','无法计算或无值时留空，真实 0 按数值保留。']);
+  sheets.push({name:'查询条件',columns:[['项目','text',26],['内容','text',90]],rows:info,filter:false});
+  return sheets;
+}
+document.addEventListener('click',e=>{
+  const action=e.target.closest?.('#dataset-space [data-board-xlsx]');
+  if(!action||!action.isConnected||!boardCanDownload())return;
+  if(boardChanged()){toast('筛选或字段已修改，请先点击查询，再导出结果。');return;}
+  const panel=action.closest('.dataset-panel');
+  if(!panel||!renderedBoardRows.length)return;
+  const period=boardPeriod(dataBoard,action.dataset.boardXlsx);
+  const title=panel.querySelector('.board-result-heading h2').textContent;
+  const caption=panel.querySelector('.board-result-notes').textContent;
+  try{
+    const sheets=boardWorkbook(dataBoard,period,renderedBoardRows,boardTotal,title,caption);
+    sheetExport.save('看板-'+title+'-'+period.start+'至'+period.end,sheets);
+    toast('已导出 Excel，共 '+renderedBoardRows.length+' 行看板明细。');
+  }catch(e){toast(e.message);}
+});

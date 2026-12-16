@@ -847,7 +847,7 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
     }
     const totals=await segmentOverviews(db,[viewSpec]);
     return expReply({enabled:true,segment,arms:arms.map(({id,name,role})=>({id,name,role})),aggregation:run.aggregation,
-      configVersion:run.version,overview:totals.get(run.version)});
+      configVersion:run.version,segmentSuccess:run.success,overview:totals.get(run.version)});
   }
   const before=url.searchParams.get('before');
   if(before&&!expDay(before))return expReply({error:'无效日期'},400);
@@ -889,5 +889,5 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
   const state=until<first?'pending':run.request||run.due===0?'loading':error?'failed':!lastSuccess?'loading':'ready';
   return expReply({enabled:true,source:source?.label||sourceId,configVersion:run.version,placement,placements,arms:arms.map(({id,role,name,sids})=>({id,role,name,...(manager?{sids}:{})})),state,
     error,paused:run.failures>=3,lastAttempt:run.last_attempt,lastSuccess,dataThrough:spec.placements?meta?.dataThrough??null:run.watermark,
-    segmentDataThrough:run.watermark,aggregation:run.aggregation,periodGroups,...(didView?{didWindow:window}:{}),days,older,canRefresh:!!manager&&until>=first});
+    segmentDataThrough:run.watermark,segmentSuccess:run.success,aggregation:run.aggregation,periodGroups,...(didView?{didWindow:window}:{}),days,older,canRefresh:!!manager&&until>=first});
 }

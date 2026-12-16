@@ -152,21 +152,26 @@ function prepareAnalysis(rows,q){
 }
 function analysisColumns(q,period){
   const cols=[];
+  // One raw reading feeds the table and the spreadsheet, including empty baselines.
+  function add(label,unit,read,suffix='',signed=false){
+    cols.push({label,unit,read,value:r=>groupNumber(read(r),suffix,signed)});
+  }
   for(const kind of ['previous','yoy'])if(q[kind]){
     const p=comparisonRange(period,kind),label=kind==='previous'?'环比':'同比';
     for(const m of q.metrics){
-      const name=metricPresentation(q,m,false)[0];
-      cols.push({label:name+' · '+boardDateLabel(p.start,p.end),value:r=>groupNumber(r[kind]?.[m])},
-        {label:name+' · '+label,value:r=>{
-          const prior=r[kind]?.[m],v=(r.baseValues||r.values)[m];return Number.isFinite(v)&&Number.isFinite(prior)&&prior!==0?groupNumber((v-prior)/Math.abs(prior)*100,'%',true):'—';
-        }});
+      const [name,unit]=metricPresentation(q,m,false);
+      add(name+' · '+boardDateLabel(p.start,p.end),unit,r=>r[kind]?.[m]);
+      add(name+' · '+label,'%',r=>{
+        const prior=r[kind]?.[m],v=(r.baseValues||r.values)[m];
+        return Number.isFinite(v)&&Number.isFinite(prior)&&prior!==0?(v-prior)/Math.abs(prior)*100:null;
+      },'%',true);
     }
   }
-  const name=metricPresentation(q,q.rankMetric)[0];
-  if(q.share&&additiveMeasure(q,q.rankMetric))cols.push({label:name+(q.shareBase==='visible'?' · 展示项占比':' · 筛选后占比'),value:r=>groupNumber(r.share,'%')});
+  const [name,unit]=metricPresentation(q,q.rankMetric);
+  if(q.share&&additiveMeasure(q,q.rankMetric))add(name+(q.shareBase==='visible'?' · 展示项占比':' · 筛选后占比'),'%',r=>r.share,'%');
   if(q.dimensions.includes('date')){
-    if(q.running&&additiveMeasure(q,q.rankMetric))cols.push({label:name+' · 累计',value:r=>groupNumber(r.running)});
-    if(q.average)cols.push({label:name+' · 7 期移动平均',value:r=>groupNumber(r.average)});
+    if(q.running&&additiveMeasure(q,q.rankMetric))add(name+' · 累计',unit,r=>r.running);
+    if(q.average)add(name+' · 7 期移动平均',unit,r=>r.average);
   }
   return cols;
 }

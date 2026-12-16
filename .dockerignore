@@ -43,6 +43,8 @@
 !dist/drag.js
 !dist/experiments.js
 !dist/report-dates.js
+!dist/sheet-export.js
+!dist/report-data.js
 !dist/analysis-templates.js
 !dist/analysis-templates.css
 !dist/feedback.css
