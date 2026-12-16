@@ -522,7 +522,13 @@ function openReference(row,ref,sample=null,weekly=null,intent=ref?.action?'follo
   if(f.refresh)f.refresh.onchange=previewChange;
   (follow?f.action:f.meeting).focus();
   const finish=(message,saved)=>{
-    workReportView.drafts.clear();dialog.close();render();
+    workReportView.drafts.clear();
+    if(Number(dialog.dataset.returnDemand)===row.id&&form.isConnected){
+      finishDemandDialog(row.id);
+      toast(message);
+      return;
+    }
+    dialog.close();render();
     if(fromHistory)referenceHistory(rows.find(r=>r.id===row.id)||row,data.segment);
     else if(typeof view!=='undefined'&&view.nav==='实验数据')document.querySelector('[data-cite-experiment="'+row.id+'"][data-intent="'+intent+'"]')?.focus({preventScroll:true});
     const review=saved&&!fromHistory?{label:saved.meeting?'查看日会草稿':'查看周报草稿',

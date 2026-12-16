@@ -5,7 +5,7 @@ const auditLabels={
   'identity.bind':'绑定公司账号','demand.create':'创建需求','demand.remove':'删除需求','demand.archive':'更新归档状态',
   'demand.status':'更新需求状态','demand.schedule':'调整研发排期','demand.priority':'调整优先级',
   'demand.edit':'更新需求','demand.restore':'从备份导入需求','experiment.group':'调整实验分组',
-  'experiment.result':'更新实验结论','experiment.data':'更新实验数据','revenue.import':'更新经营数据'
+  'experiment.reference':'更新实验引用与跟进','experiment.result':'更新实验结论','experiment.data':'更新实验数据','revenue.import':'更新经营数据'
 };
 const memberAuditActions=['demand.create','demand.status','demand.schedule'];
 const auditText=value=>String(value??'').slice(0,1500);
@@ -68,6 +68,34 @@ function sampleDifference(old,row){
   if(excluded)changes.push(delta('excluded','上线或切换日记录','',excluded+' 条，留存但不纳入统计'));
   return {changes,dataStart:days[0],dataEnd:days.at(-1),segment:segments.size===1?[...segments][0]:null};
 }
+// Audit the saved scope, not the report body, task text, link or raw data.
+// Previews are local to the reader and do not write audit records.
+function referenceAudit(old,row){
+  if(!old.reportReferences?.length&&!row.reportReferences?.length)return [];
+  const before=new Map((old.reportReferences||[]).map(r=>[r.id,r]));
+  const after=new Map((row.reportReferences||[]).map(r=>[r.id,r]));
+  const scope=r=>{
+    if(!r)return '';
+    const p=r.period;
+    return [r.source==='external'?'外部取数':'工作区数据',r.method==='did'?'DID':'普通分析',
+      r.places.join('、'),p&&p.start+' 至 '+p.through,p?.range==='filter'&&'探索性筛选',
+      p?.excluded?.length&&'排除 '+p.excluded.join('、')+'（'+(p.reason||'手动排除，未补充原因')+'）',
+      r.overviewVersion&&'版本 '+r.overviewVersion].filter(Boolean).join(' · ');
+  };
+  const state=r=>r?[r.meeting&&'日会',r.week&&'周报',r.action&&
+    (r.state==='done'||!r.state&&r.result?'跟进完成':r.state==='waiting'?'等待回复':'待跟进')].filter(Boolean).join('、'):'';
+  const events=[];
+  for(const id of new Set([...before.keys(),...after.keys()])){
+    const a=before.get(id),b=after.get(id);
+    if(b&&a&&JSON.stringify(a)===JSON.stringify(b))continue;
+    const current=b||a;
+    const changes=[delta('reference','引用口径',scope(a),scope(b)),delta('destination','用途',state(a),state(b)),
+      delta('review','复查日期',a?.review,b?.review)].filter(d=>d.before!==d.after);
+    events.push({action:'experiment.reference',segment:current.segment,changes,referenceId:id,
+      dataStart:current.period?.start,dataEnd:current.period?.through});
+  }
+  return events;
+}
 function demandAudit(old,row){
   if(!row)return old?[{action:'demand.remove',changes:[]}]:[];
   const events=[];
@@ -75,6 +103,7 @@ function demandAudit(old,row){
   if(!old){
     events.push({action:'demand.create',changes:[delta('title','需求标题','',row.title),delta('state','需求状态','',row.state)]});
   }else{
+    for(const event of referenceAudit(old,row))events.push(event);
     add('demand.status',fieldDeltas(old,row,[['state','需求状态']]));
     add('demand.schedule',fieldDeltas(old,row,[['planStart','研发开始'],['planEnd','研发结束']]));
     if(Boolean(row.archived)!==Boolean(old.archived))add('demand.archive',[delta('archived','归档状态',old.archived?'已归档':'未归档',row.archived?'已归档':'未归档')]);
@@ -202,7 +231,7 @@ export async function readAudit(db,companyId,demandId,{restricted=false,before=n
   const events=results.slice(0,50).map(r=>{
     const d=JSON.parse(r.detail);
     return {id:r.id,at:r.at,actor:{kind:r.actor_kind,id:r.actor_id,label:r.actor_label},action:r.action,label:auditLabels[r.action],
-      changes:d.changes||[],effectiveDate:d.effectiveDate||null,dataStart:d.dataStart||null,dataEnd:d.dataEnd||null,
+      ...(d.referenceId?{referenceId:d.referenceId}:{}),changes:d.changes||[],effectiveDate:d.effectiveDate||null,dataStart:d.dataStart||null,dataEnd:d.dataEnd||null,
       segment:d.segment||null,reason:d.reason||'',delegatedBy:r.delegated_by,requestId:r.request_id};
   });
   const legacy=restricted?[]:(await db.prepare('SELECT legacy_count FROM audit_events WHERE company_id=? AND demand_id=? AND NOT EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=? AND demand_id=? AND is_private=1 AND principal<>?) ORDER BY id LIMIT 1').bind(companyId,demandId,companyId,demandId,principal).all()).results;

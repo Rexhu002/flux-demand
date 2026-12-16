@@ -114,3 +114,53 @@ test('explicit focus wins over automatic priority and includes open items awaiti
   assert.match(first,/data-home-as-key="saved\/3"/);
   assert.doesNotMatch(first,/核对需求 (?:1|4|5|999)</);
 });
+
+function projects(){
+  const ctx=workspace();
+  Object.assign(ctx,{companyId:'default',assignmentDisplay:String,demandOwnerText:row=>row.owner,feedbackRecords:()=>[],
+    demandReferences:r=>r.reportReferences||[],referenceState:r=>r.state||'open',workspaceState:{access:{}},
+    referenceStatusNames:{done:'已完成'},safeHttpUrl:s=>s,activeSegment:r=>({...r,number:2}),
+    referenceBrief:r=>r.lines[0],referenceText:r=>r.lines[0],referenceLink:()=>'#review',reportShareLink:s=>s,
+    canRecordExperiment:()=>true,hasLinkedExperiment:()=>false});
+  vm.runInContext(readFileSync(new URL('../dist/project-progress.js',import.meta.url),'utf8'),ctx);
+  return {ctx,...vm.runInContext('projectProgress',ctx)};
+}
+test('an in-flight project appears once with its earliest deadline, optional materials and direct actions, independently of the personal assistant',()=>{
+  const {list,copyText,detail}=projects();
+  const action={id:'x',segment:2,at:today,review:'2026-12-12',action:'核对策略',owner:'组员',date:today,lines:['引用快照']};
+  const a={...records[0],reportReferences:[action]};
+  const b={...records[1],reportReferences:[{...action,review:today}, {...action,review:yesterday,state:'done'}]};
+  const c={...records[2],reportReferences:[{...action,review:yesterday}],visibility:'private'};
+  const notes=[{id:'N',demandId:b.id,dueDate:'2026-11-21',text:'核对延迟'}, {demandId:b.id,text:'忽略',status:'已处理'},
+    {demandId:c.id,text:'不引入私密跟进'}];
+  const rows=[a,b,c,records[4],{...records[3],state:'已结束'}];
+  const original=structuredClone({rows,notes});
+  const ordered=list(rows,notes,today);
+  assert.deepEqual(Array.from(ordered,p=>p.row.id),[2,1,3]);
+  assert.equal(ordered[0].lead.feedback.id,'N');
+  assert.equal(ordered[0].recorded.length,2);
+  assert.equal(ordered[1].lead.date,yesterday);
+  assert.equal(ordered[1].recorded.length,1);
+  assert.equal(ordered[2].recorded.length,0);
+  assert.equal(ordered[2].refs.length,0);
+  assert.equal(copyText(c),'');
+  assert.doesNotMatch(detail(c),/data-copy-project|核对策略|引用快照/);
+  assert.match(detail(a),/data-edit-reference="x".*引用快照/s);
+  assert.match(copyText(a),/核对策略\n最近引用快照.*引用快照.*核对原引用/s);
+  assert.doesNotMatch(copyText(a),/PRD|已填目标/);
+  assert.match(copyText({...a,prdUrl:'https://example.org/brief'}),/PRD 链接（未读取正文）/);
+  assert.deepEqual({rows,notes},original);
+});
+test('standalone follow-ups do not masquerade as citations, and a read-only page cannot copy project data',()=>{
+  const {ctx,copyText,detail}=projects();
+  const row={...records[0],reportReferences:[{id:'R',at:today,date:today,segment:2,action:'<核对>',state:'done',lines:[]}]};
+  const html=detail(row);
+  assert.match(html,/独立跟进.*&lt;核对>/s);
+  assert.doesNotMatch(html,/data-open-reference|1 条引用/);
+  assert.doesNotMatch(copyText(row),/最近引用快照/);
+  for(const permission of ['publicReadOnly','restricted']){
+    ctx.workspaceState.access={[permission]:true};
+    assert.doesNotMatch(detail(row),/data-copy-project/);
+    assert.equal(copyText(row),'');
+  }
+});

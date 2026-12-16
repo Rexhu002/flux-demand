@@ -51,6 +51,7 @@
 !dist/feedback.js
 !dist/group-report.js
 !dist/home.js
+!dist/project-progress.js
 !dist/index.html
 !dist/inspect.js
 !dist/manual-tracking.js
