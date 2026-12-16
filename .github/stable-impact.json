@@ -1,7 +1,7 @@
 {
-  "dataMigration": "无数据库迁移，保留原实验数据与报告历史。",
-  "dataModel": "无新增业务字段。浏览器在当前页面历史中保留筛选，Excel 文件仅在本地生成。",
-  "contracts": "实验概览和分天读取增加可选响应字段 segmentSuccess，用于核对跨页一致性。适配器 v1、取数调度和权限规则不变。",
+  "dataMigration": "无 SQL 迁移。保留历史明细、引用和报告。升级前同时备份代码与数据库，旧版写入校验可能不接受省略计划份额或多版位 DID 的新记录，回退时配套恢复。",
+  "dataModel": "可选的 sidDaily.assignmentUnit、实验引用 period.reason、period.adjustedAt、flowReview 及多版位 DID 概览窗口。计划份额未知时允许省略 metricGroups.share。旧数据按原有口径读取。",
+  "contracts": "工作区实验导入可随 assigned 声明 assignmentUnit。概览读取增加 eligible、plan、planSwitch 等可选信息。新增 experiment.reference 审计事件。外部只读适配器 v1、取数调度与权限保持不变。",
   "environment": "无新增环境变量或依赖。请同时更新前端、服务端和静态资源清单。",
   "breakingChanges": []
 }
