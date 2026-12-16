@@ -267,8 +267,7 @@ function markReportPair(container){
     focus.innerHTML=overviewObservation(JSON.parse(focus.dataset.readings),pair,container.dataset.focusControl);
     const selection=container.querySelector('[data-report-focus]');
     if(selection)selection.value=pair||'';
-    for(const li of container.querySelectorAll('.review-split [data-review-pair]'))
-      li.hidden=!!validatedReportPair(pair)&&pair!==li.dataset.reviewPair;
+    if(typeof reportReview!=='undefined')reportReview.highlight(container,pair);
   }
 }
 function overviewPanel(run,segment,method,subset=null,order,focusPair=''){

@@ -253,6 +253,12 @@ test('sample checks use explicit first-assignment counts and flag opposing daily
   const check=(counts,group=plan)=>c.groupTraffic(group,counts.map((traffic,i)=>({date:'2026-12-0'+(i+1),traffic,assignmentUnit:'user'})));
   const good=check([[4000,2000]],{controlShare:40,share:20});
   assert.equal(good.scale,2);assert.equal(good.review.state,'clear');
+  assert.match(c.reportReview.detail(good),/对照占比预期 66.67%、实际 66.67%/);
+  const suspect=check([[8000,2000]]);
+  assert.match(c.reportReview.detail(suspect),/预期 50%、实际 80%.*暂停折算/);
+  const mixed=c.reportReview.panel({eligible:4},[{pairKey:'a',label:'B',totalDays:4,flow:good},{pairKey:'b',label:'C',totalDays:3,flow:suspect}]);
+  assert.match(mixed,/配对 4\/4 天 · 另有 1 组需复核/);
+  assert.match(mixed,/疑似分流异常 · 请先核对入组 · 配对 3\/4 天/);
   for(const counts of [[[7000,3000]],[[8000,2000],[2000,8000]],[[0,250]]]){
     const flagged=check(counts);
     assert.equal(flagged.review.state,'suspect');assert.equal(flagged.scale,null);

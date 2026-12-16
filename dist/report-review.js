@@ -33,12 +33,15 @@ const reportReview=(()=>{
     const r=flow.review;
     const plan=Array.isArray(r.plan)&&validAssignmentPlan(r.plan)?'计划 '+format(r.plan,'%'):'';
     const actual=flow.actual?'入组 '+format(flow.traffic):'';
-    const basis=key&&!volumes.has(key)?'比率不折算':Number.isFinite(flow.scale)?name(flow)+' ×'+Number(flow.scale.toPrecision(6)):r.block?'暂停折算':'仅看原值';
-    return [plan,actual,basis,states[r.state]+'（'+r.why+'）'].filter(Boolean).join(' · ');
+    const percent=v=>Number((v*100).toFixed(2))+'%';
+    const share=r.total?'两组合计 '+groupNumber(r.total.n)+'，对照占比预期 '+percent(r.total.q)+'、实际 '+percent(r.total.p):'';
+    const basis=key&&!volumes.has(key)?'比率不折算':flow.scale===1?'按原值比较':
+      Number.isFinite(flow.scale)?name(flow)+' ×'+Number(flow.scale.toPrecision(6)):r.block?'暂停折算':'仅看原值';
+    return [plan,actual,share,basis,states[r.state]+'（'+r.why+'）'].filter(Boolean).join(' · ');
   }
   function quote(run,pair,key){
     const flow=assess(run,pair),lift=change(flow,key,overviewValue(pair.a,key),overviewValue(pair.b,key));
-    const adjusted=lift===null?'':' · '+name(flow)+'变化 '+groupNumber(lift,'%',true);
+    const adjusted=lift===null||flow.scale===1?'':' · '+name(flow)+'变化 '+groupNumber(lift,'%',true);
     return detail(flow,key)+adjusted;
   }
   function cell(flow,key,a,b){
@@ -47,21 +50,37 @@ const reportReview=(()=>{
     const tone=adjusted>0?'up':adjusted<0?'down':'flat';
     return '<small class="review-lift exp-delta-'+tone+'">'+name(flow)+' '+esc(groupNumber(adjusted,'%',true))+'</small>';
   }
+  function verdict(pairs,eligible){
+    const statesInScope=new Set(pairs.map(p=>p.flow.review.state));
+    const status=statesInScope.has('suspect')?'suspect':statesInScope.has('unknown')?'unknown':'clear';
+    const basis=new Set(pairs.map(({flow})=>flow.scale===1?'原值':Number.isFinite(flow.scale)?name(flow):'仅看原值'));
+    const gaps=pairs.filter(p=>Number.isInteger(eligible)&&p.totalDays<eligible);
+    const gap=pairs.length===1&&Number.isInteger(eligible)?' · 配对 '+pairs[0].totalDays+'/'+eligible+' 天':
+      gaps.length?' · '+gaps.length+' 组有缺口':'';
+    return states[status]+(status==='suspect'?' · 请先核对入组':' · '+[...basis].join(' / '))+gap;
+  }
+  function highlight(container,pair){
+    const panel=container.querySelector('.review-split');
+    if(!panel)return;
+    const options=[...panel.querySelectorAll('[data-review-pair]')];
+    const selected=options.filter(li=>li.dataset.reviewPair===pair);
+    const current=selected.length===1?selected[0]:null;
+    for(const li of options)li.hidden=Boolean(current&&li!==current);
+    const summary=panel.querySelector('summary');
+    summary.textContent=current?current.dataset.verdict:summary.dataset.all;
+  }
   function panel(run,pairs){
     const flows=pairs.map(p=>p.flow);
-    const suspect=flows.some(f=>f.review.state==='suspect');
-    const status=suspect?'suspect':flows.some(f=>f.review.state==='unknown')?'unknown':'clear';
-    const bases=[...new Set(flows.map(f=>Number.isFinite(f.scale)?name(f):'仅看原值'))];
-    const eligible=run.eligible;
-    const short=pairs.filter(p=>Number.isInteger(eligible)&&p.totalDays<eligible);
-    const gap=short.length?' · '+(pairs.length>1?short.length+' 组有缺口':'缺 '+(eligible-pairs[0].totalDays)+' 天'):'';
-    const summary=states[status]+(suspect?' · 请先核对入组':' · '+bases.join(' / '))+gap;
+    const flags=flows.filter(f=>f.review.state==='suspect').length;
+    const summary='分流与覆盖　'+verdict(pairs,run.eligible);
     const items=pairs.map(p=>{
-      const n=Number.isInteger(eligible)?' · 配对 '+p.totalDays+'/'+eligible+' 天':'';
-      return '<li data-review-pair="'+esc(p.pairKey)+'"><strong>'+esc(p.label+n)+'</strong><br>'+esc(detail(p.flow))+'</li>';
+      const n=Number.isInteger(run.eligible)?' · 配对 '+p.totalDays+'/'+run.eligible+' 天':'';
+      const others=flags-Number(p.flow.review.state==='suspect');
+      const single='分流与覆盖　'+verdict([p],run.eligible)+(others?' · 另有 '+others+' 组需复核':'');
+      return '<li data-review-pair="'+esc(p.pairKey)+'" data-verdict="'+esc(single)+'"><strong>'+esc(p.label+n)+'</strong><br>'+esc(detail(p.flow))+'</li>';
     }).join('');
     const known=flows.some(f=>f.review.total);
-    return '<details class="review-split'+(suspect?' needs-check':'')+'"><summary>分流与覆盖　'+esc(summary)+'</summary>'+
+    return '<details class="review-split'+(flags?' needs-check':'')+'"><summary data-all="'+esc(summary)+'">'+esc(summary)+'</summary>'+
       '<ul>'+items+'</ul><p>顺序为对照 / 实验。规模指标保留原值，折算时只把实验值换算到对照规模。CTR、CVR、CPA 不折算。曝光、点击、消耗均为结果，不能代替入组量。</p>'+
       (known?'<p>在同一版位、同一分配规则下核对首次入组。两组合计至少 100，各组期望至少 10。整段及逐日分别筛查，逐日校正天数。反复筛选、比较多组时仅供复核。</p>':'')+
       '<p>计划估算假设两组按计划分流。折算和分流检查都不能证明因果效果。</p></details>';
@@ -162,5 +181,5 @@ const reportReview=(()=>{
     document.body.append(dialog);dialog.showModal();
   }
 
-  return {workspace,assess,change,detail,cell,panel,quote,name,dailySignals,showDaily};
+  return {workspace,assess,change,detail,cell,panel,highlight,quote,name,dailySignals,showDaily};
 })();
