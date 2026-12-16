@@ -41,7 +41,8 @@ module.exports=async function verifyReopen({page,db,env,site,capture}){
   },Date.now()+60000);
   await page.goto(site+'/#experiments/52/1?source=external&method=did&ref=review&at='+encodeURIComponent(ref.at));
   const comparison=page.locator('reference-comparison');
-  await comparison.scrollIntoViewIfNeeded();
+  const center=el=>el.scrollIntoView({block:'center',behavior:'instant'});
+  await comparison.evaluate(center);
   await comparison.getByText('与引用时一致').waitFor();
   const stack=page.locator('#exp-content .placement-report-stack:not([hidden])');
   // The watcher intentionally does not read while this panel is offscreen.
@@ -49,11 +50,13 @@ module.exports=async function verifyReopen({page,db,env,site,capture}){
   const overview=stack.locator('segment-overview');
   const selected=overview.locator('[data-report-focus]');
   await selected.waitFor();
+  // Placement panels finishing their reads can replace the select. Resolve
+  // and scroll in one frame, then check the live controls after capture settles.
+  await selected.evaluate(center);
+  await capture('did-reopen','#exp-content segment-overview .segment-overview');
   assert.equal(await selected.inputValue(),key);
   assert.match(await overview.locator('.experiment-focus').innerText(),/^实验 C[\s\S]*-20%/);
   assert.match(await overview.innerText(),/干预前 3 天 \/ 后 5 天/);
-  await selected.scrollIntoViewIfNeeded();
-  await capture('did-reopen','#exp-content segment-overview .segment-overview');
   if(page.viewportSize().width===390){
     // The citation action is accessible before the overview comes into view.
     await page.reload();
