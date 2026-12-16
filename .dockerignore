@@ -163,6 +163,7 @@
 !tests/member-workspace.test.mjs
 !tests/package-isolation.test.mjs
 !tests/report-period.test.mjs
+!tests/report-data.test.mjs
 !tests/report-snapshot-storage.test.mjs
 !tests/reports-workflow.test.mjs
 !tests/revenue-readout.test.mjs
