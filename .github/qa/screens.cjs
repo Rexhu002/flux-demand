@@ -372,6 +372,8 @@ async function run(){
             await capture('history','#work-reports');
           }
         }
+        current='did-reopen';
+        await require('./did-reopen.cjs')({page,db,env,site,capture});
       }catch(e){
         issue(e.stack||e);
         await page.screenshot({path:join(out,width+'-failure.png')}).catch(()=>{});
@@ -382,7 +384,7 @@ async function run(){
     }
   }finally{await browser.close();}
   const required=[...pages.map(([key])=>key),'filters','create','batch','demand','kanban','gantt','feedback','new-feedback',
-    'ordinary','did','impact','diagnostics','citation','projects','evidence','weekly','history','dates','datasets','schedules','access','bay','iris','amber'].sort();
+    'ordinary','did','did-reopen','impact','diagnostics','citation','projects','evidence','weekly','history','dates','datasets','schedules','access','bay','iris','amber'].sort();
   for(const [width] of widths)assert.deepEqual(result.screens.filter(s=>s.width===width).map(s=>s.name).sort(),required,
     'missing or duplicate QA capture at '+width+' px');
   assert.equal(result.errors.length,0,'see screens.json');

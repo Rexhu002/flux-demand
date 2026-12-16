@@ -608,7 +608,7 @@ document.addEventListener('click',async e=>{
   }catch(error){if(visible())toast(error.message);}
   finally{button.disabled=false;button.textContent='引用到报告';}
 });
-document.addEventListener('click',e=>{
+document.addEventListener('click',async e=>{
   const week=e.target.closest('[data-reference-week]');
   if(week){
     week.disabled=true;
@@ -633,7 +633,20 @@ document.addEventListener('click',e=>{
     let sample=null,weekly=null,byGroup=null;
     if(detail){
       const stage=allSegments(row).find(s=>s.number===Number(button.dataset.segment||ref?.segment));
-      if(stage){sample=referenceSummary(row,stage,detail,null,false,ref?.basis==='overview'?ref.observation:'');if(ref&&referenceContext(ref)!==referenceContext(sample))sample=null;
+      if(stage){
+        // On narrow screens the action is above the lazy overview. Explicit
+        // citation reads the same authorized result as export, never a refresh.
+        const host=detail.querySelector('.placement-report-stack:not([hidden]) segment-overview');
+        if(!ref&&intent==='cite'&&host?.readResult&&!host.result?.overview&&
+          (experimentAnalysisMethod==='ordinary'||reportPlacementScope(companyId,row.id,stage).selected.length>1)){
+          const company=companyId;
+          button.disabled=true;button.setAttribute('aria-busy','true');
+          try{await host.readResult();}finally{button.disabled=false;button.removeAttribute('aria-busy');}
+          if(company!==companyId||dialog.open||!button.isConnected||!host.isConnected||
+            host.closest('[hidden]')||!canRecordExperiment(row))return;
+        }
+        sample=referenceSummary(row,stage,detail,null,false,ref?.basis==='overview'?ref.observation:'');
+        if(ref&&referenceContext(ref)!==referenceContext(sample))sample=null;
         if(!ref&&intent==='cite'&&sample?.basis==='overview'&&sample.method==='ordinary'&&sample.source==='workspace'&&standupCurrentGroups(stage).length)
           byGroup=referenceSummary(row,stage,detail,null,true);
         const period=workPeriod('week',ref?.date||reportToday(),revDay(reportToday(),-1));

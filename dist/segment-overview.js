@@ -320,7 +320,13 @@ if(typeof customElements!=='undefined')customElements.define('segment-overview',
     // the fold. An explicit read shares the watcher request and its result.
     this.readResult=async()=>{
         try{
-          const run=await externalRequest(this.dataset.company,{id:this.dataset.experimentRow,segment:this.dataset.segment,view:'overview',...(this.dataset.since?{since:this.dataset.since,through:this.dataset.through}:{}),...(this.dataset.excluded!==undefined?{reportMethod:this.dataset.method,exclude:this.dataset.excluded}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
+          // A reopened DID snapshot has a fixed end even when the user never
+          // excluded a date. Do not treat that snapshot as an exploratory filter.
+          const {company,experimentRow:id,segment,method,since,through,excluded,frozenDid}=this.dataset;
+          const run=await externalRequest(company,{id,segment,view:'overview',
+            ...(since?{since,through}:{}),
+            ...(excluded!==undefined||frozenDid!==undefined?{reportMethod:method}:{}),
+            ...(excluded?{exclude:excluded}:{}),...(subset?{places:JSON.stringify(subset)}:{})});
           if(this.isConnected){
             this.result=run;
             this.innerHTML=overviewPanel({...run,analysisMetric:this.dataset.analysisMetric||run.analysisMetric},this.dataset.segment,this.dataset.method,subset,this.dataset.order?.split(','));

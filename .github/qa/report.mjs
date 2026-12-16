@@ -11,7 +11,7 @@ const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const steps={
   home:'首页与实验摘要',projects:'在办项目与最近安排',evidence:'需求结论与引用',diagnostics:'逐日核对',pool:'需求池',filters:'多选与刷新保留',create:'新建需求',batch:'批量编辑预览',demand:'需求详情',
   kanban:'需求看板',gantt:'甘特排期',feedback:'反馈列表','new-feedback':'记录会议反馈',experiment:'实验目录与默认分析',ordinary:'普通实验',impact:'异常日排除前后',
-  did:'外部数据与 DID',citation:'引用到工作报告',reports:'日报',weekly:'周报',history:'报告历史',assistant:'工作助理',
+  did:'外部数据与 DID','did-reopen':'复核多版位 DID 快照',citation:'引用到工作报告',reports:'日报',weekly:'周报',history:'报告历史',assistant:'工作助理',
   monitor:'经营监控',board:'数据看板',dates:'自定义查询日期',tools:'工具箱',data:'数据源状态',datasets:'数据集目录',
   schedules:'取数调度',settings:'分析规则',access:'成员与权限',bay:'海湾蓝',iris:'雾藤紫',amber:'琥珀砂'
 };

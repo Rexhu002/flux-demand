@@ -18,7 +18,7 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
   const did=stage&&method==='did'?'data-did="'+esc(JSON.stringify(externalDidContext(id,stage,editable)))+'" ':'';
   const range=manual||template?.period,order=template?.order;
   const attrs=(template?' data-order="'+order.join(',')+'"'+(template.trend?' data-trend="'+analysisTemplates.externalKey(template.trend)+'"':''):'')+(range?' data-since="'+esc(range.start)+'" data-through="'+esc(range.through)+'"':'')+
-    (manual?.range==='filter'?' data-excluded="'+esc((manual.excluded||[]).join(','))+'" data-reason="'+esc(manual.reason||'')+'"':'');
+    (manual?.range==='overview'&&method==='did'?' data-frozen-did':manual?.range==='filter'?' data-excluded="'+esc((manual.excluded||[]).join(','))+'" data-reason="'+esc(manual.reason||'')+'"':'');
   const reports=(places.length?places:['']).map(place=>{
     const snapshot=preview?.byPlacement?.[place]||preview;
     return '<section class="placement-report">'+(places.length>1?'<h3 class="placement-report-title">'+esc(place)+'</h3>':'')+
