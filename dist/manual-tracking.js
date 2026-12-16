@@ -136,17 +136,18 @@ function sidKey(ids){return JSON.stringify([...ids].sort());}
 function manualSidSources(stage,record){
   // Keep placements and CVR definitions separate. A reported SID bucket is indivisible.
   const scopes=new Map();
-  function add(placement,custom,ids,date,values,traffic,share,raw){
+  function add(placement,custom,ids,date,values,traffic,share,raw,unit){
     const key=JSON.stringify([placement,custom]);
     if(!scopes.has(key))scopes.set(key,{placement,custom,dates:new Map()});
     const dates=scopes.get(key).dates;
     if(!dates.has(date))dates.set(date,new Map());
     const map=dates.get(date),bucket=sidKey(ids),old=map.get(bucket);
     if(old&&old.raw&&!raw)return;
-    if(!old||raw&&!old.raw){map.set(bucket,{values,traffic,share:share??old?.share,raw});return;}
+    if(!old||raw&&!old.raw){map.set(bucket,{values,traffic,share:share??old?.share,raw,unit});return;}
     // A shared control can occur in several pairs. Count identical readings once.
     if(JSON.stringify(old.values)!==JSON.stringify(values)||traffic!=null&&old.traffic!=null&&old.traffic!==traffic)old.conflict=true;
     old.traffic??=traffic;
+    if(old.unit!==unit)old.unit=null;
     if(old.share!==share)old.share=null;
   }
   for(const g of stage.metricGroups||[]){
@@ -161,7 +162,7 @@ function manualSidSources(stage,record){
   }
   for(const d of stage.sidDaily||[]){
     if(savedBeforeDayEnd(d))continue;
-    add(d.placement||'',false,[d.sid],d.date,[d.impressions,d.clicks,d.spend,d.deep],d.assigned,null,true);
+    add(d.placement||'',false,[d.sid],d.date,[d.impressions,d.clicks,d.spend,d.deep],d.assigned,null,true,d.assignmentUnit);
   }
   function total(map,ids,subgroups){
     const singles=ids.map(id=>map.get(sidKey([id])));
@@ -170,7 +171,9 @@ function manualSidSources(stage,record){
     if(parts.some(p=>!p||p.conflict))return null;
     const sum=field=>parts.every(p=>Number.isFinite(p[field]))?parts.reduce((n,p)=>n+p[field],0):null;
     const traffic=sum('traffic');
+    const units=new Set(parts.map(p=>p.unit));
     return {values:parts[0].values.map((_,i)=>parts.reduce((n,p)=>n+p.values[i],0)),traffic,share:sum('share'),
+      unit:units.size===1?parts[0].unit:'mixed',
       partialTraffic:traffic==null&&parts.some(p=>p.traffic!=null||p.partialTraffic)};
   }
   const sources=[];
@@ -181,7 +184,10 @@ function manualSidSources(stage,record){
       if(!a||!b)continue;
       controlShares.add(a.share);shares.add(b.share);
       const day={date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:a.values.flatMap((v,i)=>[v,b.values[i]])};
-      if(a.traffic!=null&&b.traffic!=null)day.traffic=[a.traffic,b.traffic];
+      if(a.traffic!=null&&b.traffic!=null){
+        day.traffic=[a.traffic,b.traffic];
+        if(a.unit||b.unit)day.assignmentUnit=a.unit===b.unit?a.unit:'mixed';
+      }
       else if(a.traffic!=null||b.traffic!=null||a.partialTraffic||b.partialTraffic)day.partialTraffic=true;
       days.push(day);
     }

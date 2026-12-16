@@ -265,7 +265,15 @@ async function run(){
             assert.equal(await q(exp+'[data-report-source=workspace]').getAttribute('aria-pressed'),'true');
             assert.equal(await q(exp+'[data-analysis-method=ordinary]').getAttribute('aria-pressed'),'true');
             await click(exp+'[data-report-source=external]');
+            const selected=exp+'.placement-report-stack:not([hidden]) [data-report-focus]';
+            await q(selected).selectOption({index:2});
+            assert.match(await q(exp+'.placement-report-stack:not([hidden]) .experiment-focus').innerText(),/^策略 C/);
+            await click(exp+'[data-report-review]');
+            await capture('diagnostics','dialog.rd-diagnostics[open]');
+            assert.match(await q('.rd-diagnostics').innerText(),/策略 C/);
+            await dismiss('dialog.rd-diagnostics');
             await click(exp+'[data-report-impact]');
+            assert.equal(await q('.rd-impact article').count(),1);
             await capture('impact','dialog.rd-impact[open]');
             assert.ok((await q('dialog.rd-impact').innerText()).includes(date));
             await dismiss('dialog.rd-impact');
@@ -274,6 +282,10 @@ async function run(){
             const form='#detail[open] #report-reference-form ';
             await click(form+'input[name=week]');
             await capture('citation','#detail[open]');
+            const reading=await q(form+'[data-ref-lines]').innerText();
+            assert.match(reading,/手动排除，未补充原因/);
+            assert.match(reading,/策略 C.*计划估算/);
+            assert.doesNotMatch(reading,/策略 B/);
             await click(form+'[type=submit]');
             await q(exp+'[data-reference-week]').waitFor();
             await click(exp+'[data-edit-reference][data-intent=follow]');
@@ -297,6 +309,26 @@ async function run(){
             await q(exp+'reference-comparison').waitFor();
             assert.match(await q(exp+'.rd-open').innerText(),/已排除/);
             await click(exp+'.rd-reset');
+            if(await q('#menu').isVisible()&&await q('#menu').getAttribute('aria-expanded')!=='true')await click('#menu');
+            await click('#mainnav [data-nav="首页"]');
+            await click('#home-projects');
+            await capture('projects','#detail[open]');
+            const projects='#detail .pp-list ';
+            await q(projects+'select').selectOption('actions');
+            await q(projects+'input').fill(action);
+            assert.equal(await q(projects+'.pp-name').count(),1);
+            await click(projects+'.pp-name[data-id="1001"]');
+            const record='#detail .pp-evidence';
+            await click(record+'>summary');
+            await q(record+' .brief-reference').scrollIntoViewIfNeeded();
+            await capture('evidence','#detail[open]');
+            const facts=await q(record).innerText();
+            assert.ok(facts.includes(action)&&facts.includes(date));
+            assert.match(facts,/策略 C.*计划估算/);
+            await click('#detail [data-project-return]');
+            assert.equal(await q(projects+'input').inputValue(),action);
+            assert.equal(await q(projects+'select').inputValue(),'actions');
+            await dismiss();
           }
           if(args[0]==='board'){
             await verifyXlsx('#dataset-space [data-board-xlsx]');
@@ -340,6 +372,8 @@ async function run(){
             await capture('history','#work-reports');
           }
         }
+        current='did-reopen';
+        await require('./did-reopen.cjs')({page,db,env,site,capture});
       }catch(e){
         issue(e.stack||e);
         await page.screenshot({path:join(out,width+'-failure.png')}).catch(()=>{});
@@ -350,7 +384,7 @@ async function run(){
     }
   }finally{await browser.close();}
   const required=[...pages.map(([key])=>key),'filters','create','batch','demand','kanban','gantt','feedback','new-feedback',
-    'ordinary','did','impact','citation','weekly','history','dates','datasets','schedules','access','bay','iris','amber'].sort();
+    'ordinary','did','did-reopen','impact','diagnostics','citation','projects','evidence','weekly','history','dates','datasets','schedules','access','bay','iris','amber'].sort();
   for(const [width] of widths)assert.deepEqual(result.screens.filter(s=>s.width===width).map(s=>s.name).sort(),required,
     'missing or duplicate QA capture at '+width+' px');
   assert.equal(result.errors.length,0,'see screens.json');

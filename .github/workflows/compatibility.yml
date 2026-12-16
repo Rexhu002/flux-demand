@@ -40,7 +40,14 @@ jobs:
           ctx=$(mktemp -d)
           tar -xzf outputs/flowdesk.tar.gz -C "$ctx"
           echo 'MOCK PRIVATE SQL' > "$ctx/scripts/company-internal.sql"
-          docker build -t flowdesk-compat:test "$ctx"
+          # A PR merge commit is not on main. Keep the verified upstream base
+          # separate from the CI build identifier. Never override a release stamp.
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$(cat "$ctx/BASELINE")" == unknown ]]; then
+            base=$(git merge-base HEAD origin/main)
+            args=(--build-arg "FLOWDESK_UPSTREAM_SHA=$base" --build-arg "FLOWDESK_COMPANY_BUILD=pr-$(git rev-parse --short=12 HEAD)")
+          fi
+          docker build "${args[@]}" -t flowdesk-compat:test "$ctx"
           docker run --rm flowdesk-compat:test sh -ec 'test ! -e /app/scripts/company-internal.sql && test -s /app/outputs/flowdesk.tar.gz'
   rehearsal:
     runs-on: ubuntu-24.04

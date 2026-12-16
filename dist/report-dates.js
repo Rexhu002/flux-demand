@@ -2,7 +2,21 @@
 
 // Report-only preferences. Never write these to an experiment or a shared template.
 const reportDates=(()=>{
-  const choices=new Map(),stamps=new Map(),maxExcluded=366;
+  const choices=new Map(),stamps=new Map(),previous=new Map(),maxExcluded=366;
+  // Keep an ephemeral pointer to the scope before an exploratory date change.
+  // No extra SID rows are serialized into the report or browser history.
+  const origins=new WeakMap();
+  const original=stage=>origins.get(stage);
+  const reasons=['数据延迟','数据错误','流量调整','策略变更','故障恢复','活动影响'];
+  const reasonText=period=>period?.excluded?.length?
+    (reasons.includes(period.reason)?'手动排除 · '+period.reason:'手动排除，未补充原因'):'';
+  const exploration=period=>period?.range==='filter'?['探索性筛选',reasonText(period)].filter(Boolean).join(' · '):'';
+  // Only bounded, pre-defined labels enter history. Never store a user's free text there.
+  function metadata(period){
+    const at=period.adjustedAt;
+    return {...(period.excluded?.length&&reasons.includes(period.reason)?{reason:period.reason}:{}),
+      ...(typeof at==='string'&&at.length===24&&Number.isFinite(Date.parse(at))&&new Date(at).toISOString()===at?{adjustedAt:at}:{})};
+  }
   // A visit belongs to one browser history entry. A shared URL and a citation
   // never inherit this temporary filter. Avoid carrying IDs or labels in the URL.
   function scopeStamp(scope,stage){
@@ -70,7 +84,7 @@ const reportDates=(()=>{
         period.excluded.some(d=>typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||revDay(d,0)!==d))return null;
       const result=inspect(bounds,period.start,period.through,period.excluded);
       if(!result.period||result.period.excluded.length!==period.excluded.length)return null;
-      checked[method]=result.period;
+      checked[method]={...result.period,...metadata(period)};
     }
     stamps.set(key(scope,'config'),visit.stamp);
     if(selected.length)reportPlacementSelections.set(scope.key,selected.map(i=>scope.options[i]));
@@ -83,8 +97,16 @@ const reportDates=(()=>{
   const key=(scope,method)=>JSON.stringify([scope.key,method,
     typeof workspaceState!=='undefined'&&workspaceState?.access?.preferenceOwner,typeof demoMode!=='undefined'&&demoMode]);
   const get=(scope,method)=>choices.get(key(scope,method));
-  const set=(scope,method,period)=>choices.set(key(scope,method),period);
-  const clear=(scope,method)=>choices.delete(key(scope,method));
+  function set(scope,method,period){
+    const id=key(scope,method);
+    previous.delete(id);
+    choices.set(id,period);
+  }
+  function clear(scope,method){
+    const id=key(scope,method);
+    previous.delete(id);
+    choices.delete(id);
+  }
   const latest=(...dates)=>dates.filter(Boolean).sort().at(-1);
   const earliest=(...dates)=>dates.filter(Boolean).sort()[0];
   const count=(a,b)=>a&&b&&a<=b?1+(Date.parse(b)-Date.parse(a))/86400000:0;
@@ -119,28 +141,30 @@ const reportDates=(()=>{
     return {period:{start:from,through:to,excluded,range:'filter'},pre,post};
   }
   function project(stage,period,method){
-    if(period?.range!=='filter')return stage;
+    if(period?.range!=='filter'&&!(method==='did'&&period?.range==='overview'))return stage;
     const skip=new Set(period.excluded);
     const rows=list=>Array.isArray(list)?list.filter(d=>dayIn(d.date,period)&&!skip.has(d.date)):list;
     // Keep original editor indices when both placement and date filters are applied.
     const groups=new Map((stage.metricGroups||[]).map(g=>[g,{...g,days:rows(g.days)}]));
     const original=stage.reportOriginal;
-    return {...stage,reportDateFilter:period,reportPeriod:period,control:'',treatment:'',
+    const filtered={...stage,reportDateFilter:period,reportPeriod:period,control:'',treatment:'',
       ...(method==='ordinary'?{expStart:latest(stage.expStart,period.start),expEnd:earliest(stage.expEnd,period.through)}:{}),
       dailyMeasurements:rows(stage.dailyMeasurements),sidDaily:rows(stage.sidDaily),
       dailyRevisions:rows(stage.dailyRevisions),metricGroups:stage.metricGroups?.map(g=>groups.get(g)),
       ...(original?{reportOriginal:{...original,metricGroups:original.metricGroups?.map(g=>groups.get(g)||g)}}:{})};
+    origins.set(filtered,stage);
+    return filtered;
   }
   function label(period){
     return period?.range==='filter'?'统计日期 '+period.start+' 至 '+period.through+
-      (period.excluded?.length?' · 已排除 '+period.excluded.join('、'):''):'';
+      (period.excluded?.length?' · 已排除 '+period.excluded.join('、'):'')+' · '+exploration(period):'';
   }
   function note(period){
     const text=label(period);
     return text?'<p class="exp-note">'+esc(text)+'</p>':'';
   }
   function button(scope,stage,method,period){
-    const b=limits(stage,method),custom=period?.range==='filter',excluded=period?.excluded||[];
+    const b=limits(stage,method),custom=period?.range==='filter'||period?.range==='overview',excluded=period?.excluded||[];
     const short=d=>d.slice(period.start.slice(0,4)===period.through.slice(0,4)?5:0).replaceAll('-','/');
     const text=period?.start?short(period.start)+' – '+short(period.through):'全部完整日';
     const info=JSON.stringify({key:scope.key,method,b,period});
@@ -148,17 +172,28 @@ const reportDates=(()=>{
     const hint=b?label(period)||'选择统计范围或排除异常日':method==='did'?'请先配置有效的 DID 时间窗口':'当前分段暂无完整日';
     return '<span class="rd-filter" data-rd="'+esc(info)+'"><button type="button" class="outline rd-open" aria-haspopup="dialog" title="'+esc(hint)+'" '+(b?'':'disabled')+'>'+
       icon+'统计日期 <b>'+esc(b?text:'暂无可选日')+'</b>'+(excluded.length?'<em>已排除 '+excluded.length+' 天</em>':'')+'</button>'+
-      (custom?'<button type="button" class="rd-reset" aria-label="清空日期筛选" title="清空日期筛选">×</button>':'')+'</span>';
+      (custom?'<button type="button" class="rd-reset" aria-label="清空日期筛选" title="清空日期筛选">×</button>':'')+
+      (previous.has(key(scope,method))?'<button type="button" class="scene-link rd-undo" aria-label="撤销上次日期调整">撤销</button>':'')+'</span>';
   }
-  function update(trigger,info,period){
+  function update(trigger,info,period,undo=false){
     if(!trigger.isConnected){
       if(typeof toast==='function')toast('实验报告已更新，请重新选择日期。');
       return;
     }
+    const id=key(info,info.method),old=choices.get(id);
+    if(undo){
+      if(!previous.has(id))return;
+      period=previous.get(id);
+    }
     if(period)set(info,info.method,period);else clear(info,info.method);
+    if(!undo&&JSON.stringify(old||null)!==JSON.stringify(period||null))previous.set(id,old||null);
     trigger.dispatchEvent(new CustomEvent('report-placements-changed',{bubbles:true,detail:{dates:true}}));
   }
-  function open(trigger,info){
+  function openDay(trigger,date){
+    const info=JSON.parse(trigger.closest('[data-rd]').dataset.rd);
+    open(trigger,info,date);
+  }
+  function open(trigger,info,date){
     const {b,method,period}=info;
     const keep=trigger.closest?.('#exp-content')&&typeof workspaceState!=='undefined'&&workspaceState?.access?.preferenceOwner&&
       typeof rows!=='undefined'&&rows.find(r=>r.id===selectedExperiment)?.visibility!=='private'&&
@@ -176,20 +211,28 @@ const reportDates=(()=>{
       '<p class="rd-hint">点选日期排除，再点恢复。灰色日期不参与统计。</p>'+
       '<div class="rd-month"><button type="button" aria-label="上个月" data-step="-1">‹</button><b aria-live="polite"></b><button type="button" aria-label="下个月" data-step="1">›</button></div>'+
       '<div class="rd-week">'+'一二三四五六日'.split('').map(d=>'<span>'+d+'</span>').join('')+'</div>'+
-      '<div class="rd-grid"></div><div class="rd-list"></div><p role="status"></p></div>'+
+      '<div class="rd-grid"></div><div class="rd-list"></div>'+
+      '<label class="rd-reason" hidden>本次排除原因（选填）<select name="reason"><option value="">暂不填写</option>'+
+      reasons.map(t=>'<option>'+t+'</option>').join('')+'</select></label><p role="status"></p></div>'+
       '<footer><button type="button" class="scene-link" data-rd-reset>清空日期筛选</button><button type="button" class="outline" data-rd-close>取消</button><button type="button" class="primary" data-rd-apply>应用</button></footer>';
     const q=s=>dialog.querySelector(s),start=q('[name=start]'),through=q('[name=through]'),apply=q('[data-rd-apply]');
     start.value=period?.start||b.start;through.value=period?.through||b.through;
     if(!start.value||!through.value){start.value=b.start;through.value=b.through;}
+    const reason=q('[name=reason]');
+    reason.value=metadata(period||{}).reason||'';
     const omitted=new Set(period?.excluded||[]);
-    let month=latest(b.start,earliest(through.value,b.through)).slice(0,7),selection;
+    if(date&&usable(date,b)&&date>=start.value&&date<=through.value){
+      omitted.add(date);
+      reason.value='';
+    }
+    let month=(date&&omitted.has(date)?date:latest(b.start,earliest(through.value,b.through))).slice(0,7),selection;
     const spanStart=n=>n?latest(b.start,revDay(b.through,1-n)):b.start;
     function draw(focus){
       const result=inspect(b,start.value,through.value,omitted);
       selection=result.period;apply.disabled=!selection;
       const status=q('[role=status]');
       status.classList.toggle('rd-error',!!result.error);
-      status.textContent=result.error||((b.cut?'空转期 '+result.pre+' 天 · 干预后 '+result.post+' 天':'保留 '+result.post+' 天')+'。仅按两组都已出数的日期计算，筛选用于本报告与引用。'+(keep?'刷新本页后保留。':''));
+      status.textContent=result.error||((b.cut?'空转期 '+result.pre+' 天 · 干预后 '+result.post+' 天':'保留 '+result.post+' 天')+' 可选。仅统计配对完整日。探索性筛选只用于本次查看、导出和引用，不改实验配置。'+(keep?'刷新本页后保留。':''));
       for(const el of dialog.querySelectorAll('[data-rd-span]'))el.setAttribute('aria-pressed',String(start.value===spanStart(+el.dataset.rdSpan)&&through.value===b.through&&(!+el.dataset.rdSpan||start.value!==b.start)));
       q('[data-rd-clear]').disabled=!omitted.size;
       q('[data-step="-1"]').disabled=month<=b.start.slice(0,7);
@@ -204,6 +247,8 @@ const reportDates=(()=>{
       }
       q('.rd-grid').innerHTML=grid;
       const selected=[...omitted].filter(d=>d>=start.value&&d<=through.value&&usable(d,b)).sort();
+      q('.rd-reason').hidden=!selected.length;
+      if(!selected.length)reason.value='';
       q('.rd-list').innerHTML=selected.map(d=>'<button type="button" data-rd-date="'+d+'" aria-label="恢复 '+d+'">'+d+' ×</button>').join('');
       if(focus)q('.rd-grid [data-rd-date="'+focus+'"]')?.focus({preventScroll:true});
     }
@@ -217,7 +262,8 @@ const reportDates=(()=>{
       const d=el.dataset;
       if('rdClose' in d){dialog.close();return;}
       if('rdReset' in d||'rdApply' in d){
-        dialog.close();update(trigger,info,'rdApply' in d?selection:null);return;
+        const next='rdApply' in d&&selection?{...selection,...metadata({...selection,reason:reason.value}),adjustedAt:new Date().toISOString()}:null;
+        dialog.close();update(trigger,info,next);return;
       }
       if('rdSpan' in d){start.value=spanStart(+d.rdSpan);through.value=b.through;month=through.value.slice(0,7);}
       if(d.step)month=revDay(month+'-01',+d.step===1?32:-1).slice(0,7);
@@ -229,10 +275,11 @@ const reportDates=(()=>{
     document.body.append(dialog);draw();dialog.showModal();
   }
   document.addEventListener('click',event=>{
-    const el=event.target.closest?.('.rd-open,.rd-reset');
+    const el=event.target.closest?.('.rd-open,.rd-reset,.rd-undo');
     if(!el)return;
     const info=JSON.parse(el.closest('[data-rd]').dataset.rd);
-    if(el.matches('.rd-reset'))update(el,info,null);else open(el,info);
+    if(el.matches('.rd-undo'))update(el,info,null,true);
+    else if(el.matches('.rd-reset'))update(el,info,null);else open(el,info);
   });
-  return {button,limits,inspect,get,set,clear,project,note,label,remember,restore,reconcile};
+  return {button,openDay,limits,inspect,get,set,clear,project,original,note,label,reasonText,exploration,remember,restore,reconcile};
 })();

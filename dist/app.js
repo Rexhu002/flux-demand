@@ -176,6 +176,7 @@ if(typeof loadMonitorEvidence==='function')loadMonitorEvidence();
 syncAssistantCount();
 const homeOpen=view.nav==='首页';
 $('#home-space').hidden=!homeOpen;
+$('#home-projects').hidden=!homeOpen;
 const companyOpen=view.nav==='设置',dataAdminOpen=view.nav==='数据管理';
 const adminSpace=$('#data-admin-space');
 adminSpace.hidden=!dataAdminOpen;
@@ -389,7 +390,7 @@ function toast(msg,action){
   resume();
 }
 function openDialog(html){
-  const fromDemand=dialog.open&&dialog.querySelector('.request-detail')&&/<form id="(?:reqform|experiment-settings|sid-form|feedback-form)"/.test(html);
+  const fromDemand=dialog.open&&dialog.querySelector('.request-detail')&&/<form id="(?:reqform|experiment-settings|sid-form|feedback-form|report-reference-form)"/.test(html);
   if(fromDemand)dialog.dataset.returnDemand=String(activeId);else delete dialog.dataset.returnDemand;
   dialog.innerHTML=html;
   watchFormDraft(dialog.querySelector('form[data-watch-draft]'));
@@ -452,7 +453,7 @@ function returnToDemand(){
   const id=Number(dialog.dataset.returnDemand);
   if(!id)return false;
   const feedback=dialog.querySelector('#feedback-form');
-  const focus=feedback?'[data-feedback-new]':dialog.querySelector('#sid-form,#reqform [data-edit-arms][aria-expanded="true"]')?'[data-demand-arm-shortcut]':'#edit';
+  const focus=dialog.querySelector('#report-reference-form')?'.pp-summary [data-edit-reference],.pp-summary summary':feedback?'[data-feedback-new]':dialog.querySelector('#sid-form,#reqform [data-edit-arms][aria-expanded="true"]')?'[data-demand-arm-shortcut]':'#edit';
   details(id);dialog.querySelector(focus)?.focus({preventScroll:true});
   return true;
 }
@@ -503,7 +504,7 @@ function details(id){
     '<dl class="request-facts">'+fact('主指标',demandProfile(r).metricLabel+(r.analysisMetric?'':' · 跟随公司'))+(r.metric?fact('目标说明',r.metric):'')+fact('负责人',demandOwnerText(r))+fact('流量版位',demandPlacementLabel(r))+fact('绝对优先级',r.archived?'—':'#'+r.rank)+fact('更新时间',new Date(r.updated).toLocaleDateString('zh-CN'))+
     fact('参与研发',(r.engineers||[]).map(assignmentDisplay).join('、')||'待圈选')+fact('计划研发周期',pairDates(r.planStart,r.planEnd))+(r.demandEnd?fact('需求结束日期',r.demandEnd):'')+(r.externalEnd?fact('外部取数截止日',r.externalEnd):'')+'</dl></section>';
   const history=demandActivityTimeline(r);
-  openDialog(dhead('需求详情',r.title,r.state)+'<div class="dbody request-detail">'+overview+DemandTimeline.render(DemandTimeline.events(r),r.state)+demandExperimentSummary(r)+(hasLinkedExperiment(r)?'<section class="request-config"><h3>实验数据</h3>'+poolExperimentResult(r,currentExperimentReadouts(r))+'</section>':'')+diagnosisDetail(r)+
+  openDialog(dhead('需求详情',r.title,r.state)+'<div class="dbody request-detail">'+overview+projectProgress.detail(r)+DemandTimeline.render(DemandTimeline.events(r),r.state)+demandExperimentSummary(r)+(hasLinkedExperiment(r)?'<section class="request-config"><h3>实验数据</h3>'+poolExperimentResult(r,currentExperimentReadouts(r))+'</section>':'')+diagnosisDetail(r)+
     '<details class="request-history request-experiment"><summary>实验指标明细与观测记录</summary>'+workflowDetail(r,false)+'</details>'+feedbackLinked(r)+history+'</div>'+
     '<div class="actions"><button class="outline left" id="archive">'+icon('archive')+(r.archived?'恢复到需求池':'归档需求')+'</button>'+assistantReminderButton(r)+'<button class="'+(hasLinkedExperiment(r)&&!r.archived?'outline':'primary')+'" id="edit">编辑需求</button></div>');
 }

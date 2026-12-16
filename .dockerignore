@@ -51,6 +51,7 @@
 !dist/feedback.js
 !dist/group-report.js
 !dist/home.js
+!dist/project-progress.js
 !dist/index.html
 !dist/inspect.js
 !dist/manual-tracking.js
@@ -193,6 +194,7 @@
 !dist/experiment-runs.js
 !dist/data-admin.js
 !dist/scheduling.js
+!dist/report-review.js
 !dist/segment-overview.js
 !dist/experiment-summary.js
 !dist/experiment-refresh.js

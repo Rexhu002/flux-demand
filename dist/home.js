@@ -190,6 +190,7 @@ function renderHome(){
   const today=reportToday(),date=revDay(today,-1),entries=canUseWorkAssistant()?homeInboxEntries():[],events=demoCalendarEvents(today);
   const records=databaseRecords('revenue');
   $('#pagetitle').textContent='工作概览';
+  $('#home-projects').textContent='项目进展 · '+rows.filter(projectProgress.active).length+' 项';
   $('#subtitle').textContent=companyProfile.company+' · '+today+'（北京时间）';
   $('#home-summary').innerHTML='<section class="desk-revenue"><div class="desk-income-label"><h2>广告收入</h2><button type="button" data-home-revenue data-nav="经营监控">经营监控 '+icon('right')+'</button></div>'+homeRevenue(records,date)+(records.length?homeRevenueHistory(records,date):'')+'</section>';
   $('#home-followups').innerHTML=(canUseWorkAssistant()?homeInboxCard(entries,today,assistantOwner()):'<section class="desk-note"><header><h2>日会</h2><button type="button" class="home-standup" data-standup-open>日会草稿</button></header></section>')+

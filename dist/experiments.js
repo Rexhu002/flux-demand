@@ -584,7 +584,7 @@ function restoreExperimentRoute(keepPreferences=false){
     const pair=quote?.basis==='overview'?validatedReportPair(quote.observation):
       !refId&&history.state?.company===companyId?history.state.reportPair:'';
     lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source,pair,
-      frozen:!!quote,observation:quote?.method==='did'?quote.observation:'',checks:quote?.basis==='overview'?undefined:quote?.checks};
+      frozen:!!quote,observation:quote?.method==='did'&&quote.basis!=='overview'?quote.observation:'',checks:quote?.basis==='overview'?undefined:quote?.checks};
     if(Object.hasOwn(experimentMethods,method)){
       reportMethodScope=reportPlacementScope(companyId,row.id,stage).key;
       experimentAnalysisMethod=method;

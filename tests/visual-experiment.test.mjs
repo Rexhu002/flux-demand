@@ -20,7 +20,9 @@ function fixture(){
   return {aggregation:'workspace',arms:[{name:'基线',id:'a'},{name:'策略 B',id:'b'},{name:'策略 C',id:'c'}],
     overview:{places:2,pairs:[pair('b',105.8),pair('c',53.6)],didPairs:[]}};
 }
-function focus(html){return html.split('<table>')[0].replace(/<[^>]*>/g,' ');}
+// The options name every strategy, even when only one has been selected.
+// Assertions target the actual reading, not the text inside a collapsed picker.
+function focus(html){return html.split('<table>')[0].replace(/<select\b[^>]*>[\s\S]*?<\/select>/g,'').replace(/<[^>]*>/g,' ');}
 test('ordinary observation precedes the original matrix and follows the selected metric, scope and pair',()=>{
   const {c}=app(),run=fixture(),copy=structuredClone(run);
   const html=c.overviewPanel(run,2,'ordinary',['推荐卡'],['cpa','cost']);
@@ -60,6 +62,7 @@ test('unavailable comparisons and zero denominators do not produce invented chan
   c.companyProfile.primary_metric='cpa';
   run.overview.pairs[0].a.deep=0;
   const unavailable=focus(c.overviewPanel(run,1,'ordinary',null,null,key('b')));
+  assert.match(c.overviewPanel(run,1,'ordinary',null,null,key('b')),/data-report-focus[\s\S]*selected>策略 B 对比 基线/);
   assert.match(unavailable,/策略 B · CPA.*暂无可比数据/);
   assert.doesNotMatch(unavailable,/%|Infinity|NaN|策略 C/);
   assert.match(c.overviewPanel(run,1,'did'),/等待基线期/);

@@ -103,7 +103,7 @@
       if(value?.experimentArms?.length)out.experimentArms=list(value.experimentArms,'name role sid share strategy');
       out.partitionDelays=list(value?.partitionDelays,'dt sid');
       out.dailyMeasurements=list(value?.dailyMeasurements,'date updatedAt confirmedAt control treatment unit metric experimentId placement rollupPlacements');
-      out.sidDaily=list(value?.sidDaily,'sid date placement updatedAt confirmedAt impressions clicks spend deep assigned');
+      out.sidDaily=list(value?.sidDaily,'sid date placement updatedAt confirmedAt impressions clicks spend deep assigned assignmentUnit');
       out.metricGroups=(value?.metricGroups||[]).map(g=>({...pick(g,'name custom share controlShare sid controlSid placement change controlStrategy'),
         days:list(g.days,'date values traffic updatedAt confirmedAt')}));
       out.didWindows=list(value?.didWindows,'start baselineEnd intervention end endMode interventionMode baselineScope observationSource metric unit experimentId placements');

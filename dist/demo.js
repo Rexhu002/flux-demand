@@ -20,7 +20,7 @@ function demoExternalSnapshot(row,stage,canDownload=true,did=false){
 function demoPlacementSnapshot(stage,placement,canDownload,did,multi){
   const configured=knownArms(stage);
   if(!placement||!['control','treatment'].every(role=>configured.some(a=>a.role===role)))return '';
-  const arms=configured.map((a,i)=>({id:'arm-'+(i+1),name:a.name,role:a.role,sids:partitionSidMembers(a.sid)}));
+  const arms=configured.map((a,i)=>({id:'arm-'+(i+1),name:a.name,role:a.role,sids:partitionSidMembers(a.sid),share:a.share}));
   const ids=arms.flatMap(a=>a.sids);
   if(arms.some(a=>!a.sids.length)||new Set(ids).size!==ids.length)return '';
   const facts=hiveFixture.experiment.filter(f=>f.placement===placement&&ids.includes(f.sid));
@@ -77,12 +77,13 @@ async function loadHiveDemo(){
   function sidDaily(placement,arms,start,end){
     const ids=new Set(arms.map(a=>a.sid));
     return exp.filter(d=>d.placement===placement&&ids.has(d.sid)&&d.dt>=start&&(!end||d.dt<=end)).map(d=>({
-      sid:d.sid,date:d.dt,placement:d.placement,impressions:d.impressions,clicks:d.clicks,spend:d.spend_yuan,deep:d.deep,assigned:d.assigned,updatedAt
+      sid:d.sid,date:d.dt,placement:d.placement,impressions:d.impressions,clicks:d.clicks,spend:d.spend_yuan,deep:d.deep,assigned:d.assigned,assignmentUnit:'user',updatedAt
     }));
   }
   function stage(old){
     const b=old?'B1':'B2',arms=[{role:'control',name:'基线',sid:'A',strategy:'线上排序'},
       {role:'treatment',name:'策略 B',sid:b,strategy:old?'初版排序':'调整竞价权重'},{role:'treatment',name:'策略 C',sid:'C',strategy:'素材优先'}];
+    for(const a of arms)a.share=a.sid==='C'?20:40;
     const start=old?firstDay:hive.switchDate;
     const metricGroups=arms.slice(1).map(arm=>({name:arm.name,sid:arm.sid,controlSid:'A',controlStrategy:arms[0].strategy,change:arm.strategy,
       placement:'周边推荐卡',share:arm.sid==='C'?20:40,controlShare:40,screenshot:'',custom:false,note:'',
@@ -98,6 +99,7 @@ async function loadHiveDemo(){
     const arms=[{role:'control',sid:spec.control,name:'线上对照',strategy:'沿用线上策略'},
       ...spec.arms.map(({name,sid,strategy})=>({role:'treatment',name,sid,strategy}))];
     const share=100/(1+spec.arms.reduce((sum,arm)=>sum+arm.ratio,0));
+    arms.forEach((a,i)=>{a.share=i?spec.arms[i-1].ratio*share:share;});
     const places=spec.placements||[spec.placement];
     const metricGroups=places.flatMap(placement=>spec.arms.map(arm=>({name:arm.name,sid:arm.sid,controlSid:spec.control,controlStrategy:arms[0].strategy,change:arm.strategy,
       placement,share:share*arm.ratio,controlShare:share,custom:false,screenshot:'',note:'',

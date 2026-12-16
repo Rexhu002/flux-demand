@@ -18,7 +18,7 @@ function externalReportControls(id,segment,company=companyId,preview=null,stage=
   const did=stage&&method==='did'?'data-did="'+esc(JSON.stringify(externalDidContext(id,stage,editable)))+'" ':'';
   const range=manual||template?.period,order=template?.order;
   const attrs=(template?' data-order="'+order.join(',')+'"'+(template.trend?' data-trend="'+analysisTemplates.externalKey(template.trend)+'"':''):'')+(range?' data-since="'+esc(range.start)+'" data-through="'+esc(range.through)+'"':'')+
-    (manual?' data-excluded="'+esc(manual.excluded.join(','))+'"':'');
+    (manual?.range==='overview'&&method==='did'?' data-frozen-did':manual?.range==='filter'?' data-excluded="'+esc((manual.excluded||[]).join(','))+'" data-reason="'+esc(manual.reason||'')+'"':'');
   const reports=(places.length?places:['']).map(place=>{
     const snapshot=preview?.byPlacement?.[place]||preview;
     return '<section class="placement-report">'+(places.length>1?'<h3 class="placement-report-title">'+esc(place)+'</h3>':'')+
@@ -87,7 +87,10 @@ function setOrdinaryPair(target,pair){
   if(validatedReportPair(pair)){
     const [split,control]=JSON.parse(pair);
     if(split)for(const report of reports){
-      if(report.data&&report.reference!==control&&report.querySelector('[data-external-control="reference"]')){
+      if(report.did&&report.data&&reports.length>1&&report.didPair!==pair){
+        report.didPair=pair;
+        report.draw(report.lastNotice);
+      }else if(report.data&&report.reference!==control&&report.querySelector('[data-external-control="reference"]')){
         report.reference=control;
         report.draw(report.lastNotice);
       }
@@ -111,12 +114,13 @@ function setOrdinaryPair(target,pair){
 function transferOrdinaryChoice(stack,source){
   const workspace=stack.nextElementSibling;
   const [origin,target]=source==='workspace'?[stack,workspace]:[workspace,stack];
-  const arms=stack.querySelector('segment-overview')?.result?.arms||stack.querySelector('external-experiment')?.data?.arms||[];
+  const arms=stack.querySelector('external-experiment')?.data?.arms||stack.querySelector('segment-overview')?.result?.arms||[];
   const items=container=>JSON.parse(container.querySelector('.experiment-focus')?.dataset.readings||'{}').items||[];
   const control=origin.dataset.focusControl;
   const candidates=items(origin).filter(item=>!control||item.scope===control);
   const selected=origin.dataset.focusPair;
   if(selected==='unmatched')return target.dataset.focusPair||'';
+  if(!selected&&origin.querySelector('[data-report-focus]'))return setOrdinaryPair(target,'');
   const current=selected?candidates.find(item=>item.pair===selected):candidates.find(item=>item.value!=null)||candidates[0];
   if(!current&&!selected)return target.dataset.focusPair||'';
   const identity=(container,item)=>didIdentity('',item?.pair,container===stack?arms:null);
@@ -210,12 +214,15 @@ function externalDidMetricSupported(metric,units){
 if(typeof customElements!=='undefined'){
   document.addEventListener('change',event=>{
     const select=event.target;
-    if(!select.hasAttribute?.('data-overview-reselect')||!validatedReportPair(select.value))return;
+    const picker=select.hasAttribute?.('data-report-focus');
+    if(!picker&&!select.hasAttribute?.('data-overview-reselect'))return;
+    if(!validatedReportPair(select.value)&&!(picker&&select.value===''))return;
     const container=select.closest('.placement-report-stack,[data-workspace-report]');
     const workspace=container.hasAttribute('data-workspace-report');
     const report=(workspace?container.previousElementSibling:container)?.querySelector('external-experiment');
     const pair=setOrdinaryPair(container,select.value);
     if(report)rememberReportChoice(report,workspace?'workspace':'external',pair);
+    if(picker)return;
     const focus=container.querySelector('.experiment-focus');
     focus.tabIndex=-1;focus.focus({preventScroll:true});
   });
@@ -383,7 +390,7 @@ class ExternalExperiment extends HTMLElement{
       this.reference=control;
     }
     this.stack=this.closest('.placement-report-stack');
-    if(!this.did&&pair){
+    if(pair&&(!this.did||lastReportSource?.pair===pair&&!lastReportSource.checks)){
       this.stack.dataset.focusPair=pair;
       markReportPair(this.stack);
     }
@@ -516,7 +523,7 @@ class ExternalExperiment extends HTMLElement{
   draw(notice=''){
     const order=this.dataset?.order?.split(','),since=this.dataset?.since,through=this.dataset?.through;
     const excluded=new Set((this.dataset?.excluded||'').split(',').filter(Boolean));
-    const dateNote=this.dataset?.excluded!==undefined?reportDates.note({start:since,through,excluded:[...excluded],range:'filter'}):'';
+    const dateNote=this.dataset?.excluded!==undefined?reportDates.note({start:since,through,excluded:[...excluded],range:'filter',reason:this.dataset.reason}):'';
     const d=since?{...this.data,periodGroups:undefined,older:null,days:(this.data.days||[]).filter(day=>day.date>=since&&day.date<=through&&!excluded.has(day.date))}:this.data;
     const days=d.days||[],metric=this.metric;
     const state={unsupported:'请至少选择一个版位，配置观察日期、至少一个对照组和一个实验组，各组 SID 须有效且互不重复。',pending:'待产出',loading:'取数中',failed:d.lastSuccess?'刷新失败':'查询失败',ready:d.placements?.length>1&&days.at(-1)?.status==='pending'?'最近日期待产出':''}[d.state];

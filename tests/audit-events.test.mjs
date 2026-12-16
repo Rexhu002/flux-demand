@@ -121,3 +121,29 @@ test('conclusion revisions use only a newly supplied reason; removing an old seg
     assert.equal(reduced.segment,1);assert.equal(reduced.reason,'');
   }finally{db.close();}
 });
+
+test('a saved exploratory reference records scope, author, date exclusions and destination once without copying the report body',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  assert.equal((await commit(db,0,changes(demand),'initial')).status,200);
+  const ref={id:'evidence-01',date,at:date+'T06:00:00Z',segment:1,method:'ordinary',source:'external',
+    places:['模拟版位'],basis:'overview',overviewVersion:'v-test',meeting:true,week:true,
+    period:{range:'filter',start:'2026-10-01',through:date,excluded:['2026-10-23'],adjustedAt:'2026-11-01T04:00:00.000Z'},
+    lines:['不复制数值正文'],action:'不复制任务正文',review:'2026-11-05',result:'',owner:'Rex'};
+  const saved={...demand,reportReferences:[ref]};
+  for(let i=0;i<2;i++){
+    const res=await commit(db,1,changes(saved),'add-ref');
+    assert.equal(res.status,200,await res.text());
+  }
+  const {events}=await readAudit(db,'default',42);
+  const audit=events.filter(e=>e.action==='experiment.reference');
+  assert.equal(audit.length,1);
+  assert.equal(audit[0].actor.label,'Rex');assert.equal(audit[0].referenceId,ref.id);
+  assert.equal(audit[0].dataStart,ref.period.start);assert.equal(audit[0].dataEnd,date);
+  const text=JSON.stringify(audit);
+  assert.match(text,/外部取数.*模拟版位.*探索性筛选.*排除 2026-10-23.*未补充原因.*v-test/);
+  assert.match(text,/日会、周报、待跟进/);assert.doesNotMatch(text,/不复制/);
+  assert.equal((await commit(db,2,changes({...saved,title:'改名'}),'title')).status,200);
+  assert.equal((await readAudit(db,'default',42)).events.filter(e=>e.referenceId).length,1);
+  assert.ok((await readAudit(db,'default',42,{restricted:true})).events.every(e=>!e.referenceId));
+  assert.deepEqual((await readAudit(db,'other',42)).events,[]);
+});

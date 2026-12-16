@@ -293,3 +293,34 @@ test('company policy receives full prior SID history and failures never expose p
   assert.equal((await send([next],'experiments','default')).status,401);
   assert.deepEqual((await workspace(null,'default')).records.demands,[otherSource]);
 });
+
+test('only declared first assignment units travel with workspace SID counts, through storage and replay',async t=>{
+  const {seed,send,workspace}=fixture(t);
+  seed(demand(30));
+  const part={...observation(30,'A',2),assignmentUnit:'user'};
+  assert.equal((await send([{...part,assignmentUnit:'impressions'}])).status,400);
+  assert.equal((await send([{...part,assigned:undefined}])).status,400);
+  assert.equal((await send([part])).body.inserted,1);
+  assert.equal((await send([part])).body.unchanged,1);
+  assert.equal((await send([{...part,assignmentUnit:'device'}])).status,409);
+  const row=(await workspace()).records.demands[0];
+  assert.equal(row.sidDaily[0].assignmentUnit,'user');
+  assert.equal(row.sidDaily[0].assigned,5000);
+});
+
+test('a manual report with no allocation can save the original data. Invalid supplied shares remain rejected',async t=>{
+  const {workspace,db}=fixture(t);
+  const g={name:'实验',controlSid:'A',sid:'B',controlStrategy:'原策略',change:'新策略',note:'',screenshot:'',placement,
+    custom:false,days:[{date:'2025-01-06',updatedAt:'2025-01-07T12:00:00Z',values:[50,33,1,2,10,0,0,0]}]};
+  const row={...demand(39),metricGroups:[g]};
+  const {revision}=await workspace({revision:0,changes:[change(row)]});
+  const saved=(await workspace()).records.demands[0];
+  assert.deepEqual(saved.metricGroups,[g]);
+  for(const invalid of [{share:'50'},{share:null},{share:-1},{controlShare:102},{controlShare:50,share:51}]){
+    const req=new Request('https://test/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({revision,changes:[change({...saved,metricGroups:[{...g,...invalid}]})]})});
+    const res=await workspaceApi(req,db,'',{issuer:'local',subject:'owner',owner:true});
+    assert.equal(res.status,400,JSON.stringify(invalid));
+  }
+  assert.equal((await workspace()).revision,revision);
+});
