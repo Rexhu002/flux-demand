@@ -1,18 +1,28 @@
 'use strict';
 globalThis.ProjectInbox=(()=>{
   let modal,counts={},total=0,filter='',tab='',page=1,items=[],apps=[],busy=false,sequence=0,started=false;
+  let rehearsal,chat;
+  const unavailable=()=>globalThis.FlowPublicDemo&&!demoMode||demoMode&&(!canUseWorkAssistant()||workspaceState?.access?.restricted);
+  const canChat=()=>!unavailable()&&canUseWorkAssistant()&&!workspaceState.access.restricted;
   const names={pending:'待确认',stale:'需要复核',approved:'已更新',rejected:'已忽略',revoked:'来源已停用',expired:'已过期'};
   const time=stamp=>stamp?new Date(stamp).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—';
   const eligible=row=>row&&!row.archived&&(row.state!=='已结束'||!workspaceState.access?.restricted)&&row.visibility!=='private'&&(!workspaceState.access?.restricted||row.canEditDelivery);
   const targets=()=>workspaceState.records.demands.filter(eligible);
   const marker=n=>n?' <b>'+n+'</b>':'';
   function launch(row,compact=false){
-    if(demoMode||!eligible(row))return '';
+    if(unavailable()||!eligible(row))return '';
     const n=counts[row.id]||0;
-    return '<button type="button" class="'+(compact?'scene-link':'outline')+'" data-inbox="'+row.id+'" '+
+    const ask=!compact&&canChat()?'<button type="button" class="outline" data-agent-chat="'+row.id+'">问助理</button>':'';
+    return ask+'<button type="button" class="'+(compact?'scene-link':'outline')+'" data-inbox="'+row.id+'" '+
       (compact?'data-compact '+(!n?'hidden':''):'')+'>'+(n?'待确认'+marker(n):'项目建议')+'</button>';
   }
   async function api(route,body){
+    if(unavailable())throw Error('当前空间不可用');
+    if(demoMode){
+      rehearsal??=FlowRehearsal({rows:targets,save:demands=>writeCollections({demands:
+        workspaceState.records.demands.map(r=>demands.find(x=>x.id===r.id)||r)}),today:reportToday()});
+      return rehearsal(route,body);
+    }
     const url=new URL('/api/agent/v1/'+route,location.origin);
     url.searchParams.set('company',companyId);
     const response=await fetch(url,{cache:'no-store',credentials:'same-origin',method:body?'POST':'GET',
@@ -23,12 +33,14 @@ globalThis.ProjectInbox=(()=>{
   }
   let poll=0;
   async function badges(){
-    if(demoMode||document.hidden||!workspaceState||workspaceState.access?.restricted&&!workspaceState.access.canEditDelivery)return;
+    if(unavailable()||document.hidden||!workspaceState||workspaceState.access?.restricted&&!workspaceState.access.canEditDelivery)return;
     const check=++poll;
     try{
       const data=await api('suggestions?view=counts');
       if(check!==poll||!data.counts)return;
       counts=data.counts;total=data.count;
+      const pending=modal?.querySelector('[data-tab=pending]');
+      if(pending)pending.innerHTML='待确认'+marker(total);
       for(const button of document.querySelectorAll('[data-inbox]')){
         const id=button.dataset.inbox,n=id?counts[id]:total;
         button.hidden=button.hasAttribute('data-compact')&&!n;
@@ -38,12 +50,19 @@ globalThis.ProjectInbox=(()=>{
     }catch{/* The inbox itself reports errors. Never block workspace startup. */}
   }
   function start(){
-    if(demoMode||workspaceState?.access?.restricted&&!workspaceState.access.canEditDelivery)return;
+    if(unavailable()||workspaceState?.access?.restricted&&!workspaceState.access.canEditDelivery)return;
     const button=document.querySelector('#app .top [data-inbox]');
     if(button)button.hidden=!!workspaceState.access?.restricted;
+    const ask=document.querySelector('#app .top [data-agent-chat]');
+    if(ask)ask.hidden=!canChat();
     void badges();
     if(started)return;
     started=true;
+    if(demoMode){
+      const entry=new URLSearchParams(window.location?.search||'').get('inbox');
+      if(entry==='ruliu'||entry==='chat')open('',false,entry==='chat');
+      return;
+    }
     document.addEventListener('visibilitychange',badges);
     globalThis.setInterval?.(badges,60000);
   }
@@ -98,6 +117,7 @@ globalThis.ProjectInbox=(()=>{
     const confirmLabel=schedule?'确认更新排期':group?'确认切换分段':'确认更新状态';
     return '<article data-suggestion="'+id+'"><header><div><small>AD-'+demandId+' · '+esc(label)+' · '+time(source.occurredAt||item.createdAt)+'</small>'+
       '<h3>'+esc(title)+'</h3></div><span class="pi-tag" data-state="'+status+'">'+names[status]+'</span></header>'+
+      (demoMode&&source.quote?'<blockquote><b>'+esc(source.authorRef)+'</b>'+esc(source.quote)+'</blockquote>':'')+
       (stale?'<p class="pi-warning">'+(blocked?'当前分段或组名已变化，请忽略旧建议并重新提出。':'需求已修改，请核对最新值后生成新预览。')+'</p>':'')+
       diffTable(item,blocked?item.before:before,pending&&!blocked)+
       '<details><summary>'+esc(pending?'有效至 '+time(item.expiresAt):item.decidedBy?item.decidedBy+' · '+time(item.decidedAt):names[status])+
@@ -111,11 +131,35 @@ globalThis.ProjectInbox=(()=>{
   }
   function tabs(){
     for(const btn of modal.querySelectorAll('[data-tab]'))btn.setAttribute('aria-pressed',String(tab===btn.dataset.tab));
+    modal.querySelector('[data-pi=refresh]').hidden=tab==='chat';
+    modal.classList.toggle('pi-chat',tab==='chat');
     modal.querySelector('[data-pi="create"]').hidden=tab!=='pending'||!targets().length;
   }
   async function load(note=''){
     const ticket=++sequence;
     tabs();message(note);body().innerHTML='<p>正在读取…</p>';
+    if(tab==='chat'&&canChat()){
+      await loadFullWorkspace();
+      if(ticket!==sequence)return;
+      chat??=FlowProjectChat.session({host:body,targets,notice:message,
+        pending:id=>run(async()=>{filter=id;tab='pending';page=1;await load();}),
+        propose:async input=>{
+          if(busy)throw Error('正在处理，请稍后重试');
+          busy=true;
+          try{
+            const result=await api('suggestions',{schemaVersion:1,eventId:activityUuid(),...input});
+            void badges();
+            return ()=>{
+              filter=result.demandId;page=1;tab='pending';tabs();items=[result];
+              message('已生成预览，核对后才会更新。');
+              body().innerHTML=card(result)+action('all','查看全部待确认','scene-link');
+            };
+          }finally{busy=false;}
+        }});
+      chat.show(filter||undefined);
+      return;
+    }
+    chat?.cancel();
     if(tab==='settings'){
       const data=await api('connectors');
       if(ticket!==sequence)return;
@@ -132,7 +176,7 @@ globalThis.ProjectInbox=(()=>{
     items=data.items;
     if(page>1&&!items.length){page--;return load(note);}
     body().innerHTML=(filter?'<div class="pi-line"><strong>AD-'+filter+'</strong>'+action('all','查看全部需求','scene-link')+'</div>':'')+
-      '<p>确认后更新工作台记录。不会直接更改线上投放。时间为北京时间。</p>'+
+      (demoMode?'<p>如流消息为模拟示例。确认只更新本页，刷新浏览器即可重新体验。</p>':'<p>确认后更新工作台记录。不会直接更改线上投放。时间为北京时间。</p>')+
       (items.map(card).join('')||'<div class="pi-empty"><strong>'+(tab==='history'?'暂无处理记录':'暂无待确认的建议')+'</strong>'+
         (tab==='pending'?'<p>接入应用后，符合条件的建议会出现在这里。也可以直接填写或粘贴变更。</p>':'')+'</div>')+
       (data.count>20?'<div class="pi-line">'+(page>1?action('prev','上一页'):'')+'<span>'+page+' / '+Math.ceil(data.count/20)+'</span>'+
@@ -241,7 +285,7 @@ globalThis.ProjectInbox=(()=>{
   }
   async function sync(){
     const old=workspaceState,revision=old.revision;
-    const state=await workspaceRequest('GET',undefined,old.access.restricted?'':old.projection||'work');
+    const state=demoMode?old:await workspaceRequest('GET',undefined,old.access.restricted?'':old.projection||'work');
     if(databaseBusy||old!==workspaceState||revision!==old.revision)throw Error();
     workspaceState=state;
     if(state.access.restricted){renderMemberWorkspace(state);return;}
@@ -264,8 +308,8 @@ globalThis.ProjectInbox=(()=>{
       await api('connectors',{connector:app.id,generation:app.generation,enabled:!app.enabled});
       void badges();return load('接入状态已更新。');
     }
-    if(button.dataset.tab){tab=button.dataset.tab;page=1;return load();}
-    if(action==='create')return edit();
+    if(button.dataset.tab){if(tab==='chat')filter='';tab=button.dataset.tab;page=1;return load();}
+    if(action==='create'){await loadFullWorkspace();return edit();}
     if(['prev','next','cancel','all','refresh'].includes(action)){
       if(action==='all'){filter='';page=1;}
       if(action==='prev')page--;
@@ -287,34 +331,38 @@ globalThis.ProjectInbox=(()=>{
         note='AD-'+item.demandId+' '+(item.action==='schedule.update'?'排期':kinds[item.action])+'已更新，记录已保存。';
         try{
           await sync();
-          if(item.action!=='schedule.update')emitExperimentRefresh({company:companyId,demandId:item.demandId,reason:'config'});
+          if(!demoMode&&item.action!=='schedule.update')emitExperimentRefresh({company:companyId,demandId:item.demandId,reason:'config'});
         }catch{note='变更已保存，请刷新工作台查看最新排期。';}
       }
       void badges();await load(note);
     }
   }
-  function open(id,settings){
-    if(demoMode||busy)return;
+  function open(id,settings,talk=false){
+    if(unavailable()||busy)return;
+    if(settings&&demoMode)return;
     if(!modal){
       modal=document.createElement('dialog');modal.id='project-inbox';modal.setAttribute('aria-labelledby','pi-title');
       document.body.append(modal);
       modal.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
       modal.onclick=e=>{
         const button=e.target.closest('button[type=button]');
-        if(!button||busy)return;
-        if(button.hasAttribute('data-dismiss')){modal.close();return;}
+        if(!button||busy||button.closest('.pc-shell'))return;
+        if(button.hasAttribute('data-dismiss')){chat?.cancel();modal.close();return;}
         void run(()=>click(button));
       };
     }
-    filter=id||'';tab=settings?'settings':'pending';page=1;
-    modal.innerHTML='<header><h2 id="pi-title">项目建议</h2><button type="button" class="iconbtn" data-dismiss aria-label="关闭项目建议">'+icon('close')+'</button></header>'+
-      '<nav><button type="button" data-tab="pending">待确认</button><button type="button" data-tab="history">处理记录</button>'+
-      (canUseWorkAssistant()?'<button type="button" data-tab="settings">接入管理</button>':'')+
+    filter=id||'';tab=settings?'settings':talk&&canChat()?'chat':'pending';page=1;
+    modal.innerHTML='<header><h2 id="pi-title">项目助理</h2><button type="button" class="iconbtn" data-dismiss aria-label="关闭项目建议">'+icon('close')+'</button></header>'+
+      '<nav>'+(canChat()?'<button type="button" data-tab="chat">对话</button>':'')+
+      '<button type="button" data-tab="pending">待确认'+marker(total)+'</button><button type="button" data-tab="history">处理记录</button>'+
+      (!demoMode&&canUseWorkAssistant()?'<button type="button" data-tab="settings">接入管理</button>':'')+
       action('refresh','刷新','scene-link')+action('create','提建议','outline')+'</nav>'+
       '<div role="status"></div><div class="pi-body"></div>';
     modal.showModal();void run(()=>load());
   }
   document.addEventListener('click',e=>{
+    const ask=e.target.closest?.('[data-agent-chat]');
+    if(ask)return open(ask.dataset.agentChat,false,true);
     const button=e.target.closest?.('[data-inbox],[data-inbox-settings]');
     if(button)open(button.dataset.inbox,button.hasAttribute('data-inbox-settings'));
   });

@@ -254,3 +254,7 @@
 !scripts/项目助理.md
 !drizzle/0029_agent_actions.sql
 !dist/segment-model.js
+!dist/agent-actions.js
+!dist/agent-rehearsal.js
+!dist/project-chat.js
+!tests/agent-chat.test.mjs

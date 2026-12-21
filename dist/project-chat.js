@@ -1,0 +1,136 @@
+'use strict';
+globalThis.FlowProjectChat=(()=>{
+  const visible=rows=>rows.filter(r=>!r.archived&&r.visibility!=='private');
+  const arms=row=>row.experimentArms||[];
+  const segment=row=>(row.segmentHistory?.length||0)+1;
+  const title=row=>'AD-'+row.id+' · '+row.title;
+  function facts(row){
+    const groups=arms(row).map(a=>a.name+' · SID '+a.sid+' · '+(a.share==null?'计划流量未填':Number(a.share.toFixed(2))+'%'));
+    const lines=[title(row)+' · '+row.state];
+    if(row.planStart||row.planEnd)lines.push('研发排期 '+(row.planStart||'未定')+' 至 '+(row.planEnd||'未定'));
+    if(groups.length)lines.push('第 '+segment(row)+' 段'+(row.sidStart?' · '+row.sidStart+' 切换':'')+
+      (row.expStart?' · '+row.expStart+' 起观察':''),...groups);
+    if(row.placements?.length)lines.push('版位 '+row.placements.join('、'));
+    return lines.join('\n');
+  }
+  function resolve(text,rows,selected,today){
+    text=text.trim();rows=visible(rows);
+    const ids=[...text.matchAll(/\bAD-(\d+)/ig)].map(m=>m[1]);
+    const matches=rows.filter(r=>[r.title,r.title.split(' · ')[0]].some(t=>t.length>=2&&text.includes(t)));
+    const explicit=ids[0]||String(matches[0]?.id||'');
+    const row=rows.find(r=>String(r.id)===(explicit||selected));
+    if(new Set([...ids,...matches.map(r=>String(r.id))]).size>1||explicit&&!row)
+      return {reply:'请一次指定一条可见的共享需求。可以用上方的需求选择器。'};
+    let command=text.replace(/^(?:请|帮我|麻烦|把|将|给|\s)+/,'').replace(/^AD-\d+\s*/i,'');
+    if(row)for(const name of [row.title,row.title.split(' · ')[0]])if(command.startsWith(name))command=command.slice(name.length).trim();
+    command=command.replace(/^(?:的|把|将|需求的|这个需求的|当前需求的|\s)+/,'');
+    if(row&&/^(?:切换|调|修改|改)(?:到|成|为|至)/.test(command))command=command.replace(/^(?:切换|调|修改|改)(?:到|成|为|至)/,'状态改为');
+    // Expand an explicit "today" using the currently selected stage only.
+    if(row&&/^今天\s*/.test(command))command=command.replace(/^今天\s*/,'第'+segment(row)+'段 '+today+' ');
+    const intent=row&&FlowProjectIntent(command,{demandId:String(row.id),occurredAt:today+'T12:00:00+08:00'});
+    if(intent)return {row,intent};
+    if(/待确认|如流|未处理/.test(text))return {row,inbox:true};
+    if(/改为|调整为|改成|切换到|切到|[=＝]|改到|调整到|(?:修改|改下|改一下|更新|变更|调整).*(?:状态|SID|流量|排期)/i.test(text))
+      return {row,reply:row?'还没有生成建议。试试「状态改为暂停」，或点下方的变更模板，填好组名、日期和新值后发送。':'请先在上方选择需求，或加上 AD 编号。我不会猜测要改哪一条。'};
+    if(row){
+      let reply=facts(row);
+      if(/进度|进展|最近|下一步|跟进|现状|怎么样|到哪/.test(text)){
+        const last=row.logs?.at(-1);
+        if(last?.text)reply+='\n最近记录 '+String(last.at||'').slice(0,10)+' · '+last.text;
+        reply+='\n建议 '+(row.state==='暂停'?'确认阻塞原因和恢复时间。':row.state==='实验中'?'核对本段完整日和各组数据覆盖，再整理实验结论。':row.state==='已结束'?'检查是否已回收数据并归档结论。':'与负责人核对下一次交付和排期。');
+      }else if(/实验效果|表现|涨幅|消耗|效果|数据如何/.test(text)){
+        reply+='\n这里没有导入实验结果。请打开实验报告查看当前分段的完整日数据。';
+      }else if(!explicit&&!/分组|流量|SID|状态|实验|版位|排期|时间|哪天|进展|详情|几段|情况|介绍/i.test(text))
+        reply='当前可查项目进展、研发排期、SID 与计划流量，也能生成待确认建议。试试「最近有什么进展？」或「分组和流量」。';
+      return {row,reply};
+    }
+    const status=FlowProjectStates.find(s=>text.includes(s));
+    const list=rows.filter(r=>status?r.state===status:r.state!=='已结束');
+    if(status||/项目|需求|进展|进度|在做|跟进|实验|推进|排期/.test(text))
+      return {reply:(status||'未结束')+'的共享需求共 '+list.length+' 条'+(list.length>10?'，列出前 10 条':'')+'。'+
+        list.slice(0,10).map(r=>'\n'+title(r)+' · '+r.state+(r.planEnd?' · 计划至 '+r.planEnd:'')).join('')};
+    return {reply:'可以问我「哪些需求在实验中」，也可以选一个项目追问进度、SID 或计划流量。要调整记录，请先选需求再输入变更。'};
+  }
+  function session({host,targets,pending,propose,notice}){
+    let selected='',memory=[],draft='',useModel=false,request=0;
+    const selectedRow=()=>targets().find(r=>String(r.id)===selected);
+    function turn(role,content,label=''){
+      memory.push({role,content,label});if(memory.length>30)memory.shift();
+    }
+    function choose(id){
+      if(selected!==id){selected=id;memory=[];draft='';request++;}
+    }
+    function show(id){
+      if(id!==undefined)choose(id);
+      if(!selectedRow())choose('');
+      const row=selectedRow(),root=host(),companyModel=useModel&&!demoMode;
+      const btn=(key,name)=>'<button type="button" data-talk="'+key+'">'+esc(name)+'</button>';
+      const prompt='<div class="pc-hello"><strong>'+(row?'想了解这条需求的哪一部分？':'想先看看哪些项目？')+'</strong>'+
+        '<p>'+(row?'可以追问进度、查分组，或输入新的状态。':'从共享需求里选一个项目，或直接输入 AD 编号。')+'修改前会先给你看差异。</p></div>';
+      root.innerHTML='<div class="pc-shell"><div class="pc-tools"><select aria-label="对话中的需求" data-talk-scope><option value="">全部共享需求</option>'+
+        targets().map(r=>'<option value="'+r.id+'" '+(row===r?'selected':'')+'>'+esc(title(r))+'</option>').join('')+'</select>'+
+        (demoMode?'<small>模拟 · 本地规则</small>':'<select aria-label="回答方式" data-talk-mode><option value="local">本地规则</option><option value="ai" '+(companyModel?'selected':'')+'>公司 AI</option></select>')+
+        (memory.length?btn('clear','清空对话'):'')+'</div>'+
+        (companyModel?'<div class="pc-ai">'+WorkAssistantAI.controls()+'<small>发送问题时附带当前项目的状态、排期、分组及最近 3 轮模型对话。明确修改指令在本地识别。</small></div>':'')+
+        '<div class="pc-log" role="log" aria-label="对话记录">'+(memory.length?memory.map(m=>'<div class="pc-'+m.role+'">'+(m.label?'<small>'+esc(m.label)+'</small>':'')+esc(m.content)+'</div>').join(''):prompt)+'</div>'+
+        '<div class="pc-short">'+(row?btn('progress','最近进展')+btn('groups','分组和流量')+btn('status','改状态')+
+          (arms(row).length?btn('sid','换 SID')+btn('split','调流量'):''):btn('projects','在推进哪些需求')+btn('experiments','实验中的需求'))+btn('pending','查看待确认')+'</div>'+
+        '<form class="pc-compose"><textarea maxlength="1000" aria-label="给项目助理发消息" rows="2" placeholder="'+(row?'问进度，或输入「状态改为暂停」':'输入问题，或指定 AD 编号')+'">'+esc(draft)+'</textarea>'+
+        '<button type="submit" class="primary">发送</button></form><small class="pc-note">'+(demoMode?'仅操作本页模拟数据，刷新页面可重新体验。':'对话仅在本页保留。变更需要在待确认中核对。')+'</small></div>';
+      const input=root.querySelector('textarea'),log=root.querySelector('.pc-log'),form=root.querySelector('form');
+      log.scrollTop=log.scrollHeight;
+      input.oninput=()=>{draft=input.value;};
+      input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit();}};
+      root.querySelector('[data-talk-scope]').onchange=e=>{notice('');show(e.target.value);};
+      const mode=root.querySelector('[data-talk-mode]');
+      if(mode)mode.onchange=()=>{useModel=mode.value==='ai';memory=[];request++;notice('');show();};
+      const ask=async text=>{
+        if(!text||form.dataset.sending)return;
+        notice('');
+        const res=resolve(text,targets(),selected,reportToday());
+        if(res.row)choose(String(res.row.id));
+        if(res.inbox){draft='';return pending(selected);}
+        const previous=memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
+        const model=companyModel&&res.row&&!res.intent&&!/还没有生成建议/.test(res.reply);
+        turn('user',text,model?'发给公司 AI':'');draft='';
+        const ticket=++request;
+        try{
+          if(res.intent){
+            const result=await propose(res.intent);
+            if(ticket!==request)return;
+            turn('assistant','已为 '+title(res.row)+' 生成建议。请在「待确认」核对，处理结果见「处理记录」。');
+            return result();
+          }
+          if(model){
+            if(!WorkAssistantAI.ready())throw Error('没有可用的公司模型，可切回本地规则继续。');
+            form.dataset.sending='true';form.querySelector('button').disabled=true;input.value='';
+            const bubble=document.createElement('div');bubble.className='pc-user';bubble.textContent=text;log.append(bubble);log.scrollTop=log.scrollHeight;
+            notice('公司模型正在回答…');
+            const result=await WorkAssistantAI.chat(text,facts(res.row).slice(0,2200),previous);
+            if(request!==ticket||!root.contains(form))return;
+            turn('assistant',result.answer,'公司 AI');notice('');
+          }else turn('assistant',res.reply+(companyModel&&!res.row?'\n选择具体需求后可向公司 AI 提问。':''),'工作台 · 本地规则');
+        }catch(err){
+          if(request!==ticket||!root.contains(form))return;
+          draft=text;turn('assistant',err.message,'未完成');notice('');
+        }
+        show();root.querySelector('textarea').focus();
+      };
+      form.onsubmit=e=>{e.preventDefault();void ask(input.value.trim());};
+      const prompts={projects:'正在推进哪些需求？',experiments:'哪些需求在实验中？',progress:'最近有什么进展？',groups:'目前的分组和流量？',pending:'有哪些待确认？'};
+      for(const b of root.querySelectorAll('[data-talk]'))b.onclick=()=>{
+        const key=b.dataset.talk;
+        if(key==='clear'){memory=[];draft='';request++;notice('');return show();}
+        if(prompts[key])return void ask(prompts[key]);
+        const prefix='第'+segment(row)+'段 '+reportToday()+' ';
+        input.value=draft=key==='status'?'状态改为':key==='sid'?prefix+(arms(row).find(a=>a.role==='treatment')||arms(row)[0]).name+' SID改为':
+          prefix+arms(row).map(a=>a.name+' 流量改为'+(a.share==null?'':Number(a.share.toFixed(4)))+'%').join('；');
+        input.focus();
+        if(key==='split'){const i=input.value.indexOf('流量改为')+4;input.setSelectionRange(i,input.value.indexOf('%',i));}
+        notice(key==='status'?'填写目标状态后发送。':'核对分段和日期，填入新值。可在末尾加「 原因 调整说明」。');
+      };
+    }
+    return {show,cancel(){request++;}};
+  }
+  return {resolve,session};
+})();

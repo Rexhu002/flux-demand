@@ -102,8 +102,40 @@ async function main(){
     assert.equal(saved.sid,'b1,b2');
     assert.equal(saved.experimentArms[1].share,35);
     assert.equal(saved.expStart,'2020-11-23');
+    // Rehearsal uses the normal DOM and production confirmation flow but never calls a writable API.
+    const network=[];
+    page.on('request',r=>{if(r.method()!=='GET'||r.url().includes('/api/agent/v1/'))network.push([r.method(),new URL(r.url()).pathname]);});
+    await page.goto(url+'/?demo=hive&inbox=ruliu');
+    await inbox.locator('blockquote').first().waitFor();
+    assert.equal(await inbox.locator('blockquote').count(),3);
+    await page.screenshot({path:join(out,'ruliu.png')});
+    await inbox.locator('[data-pi=approve]').first().click();
+    await inbox.getByText(/AD-1009 需求状态已更新/).waitFor();
+    for(const id of ['1001','1002']){
+      await inbox.locator('[data-pi=approve]').first().click();
+      await inbox.getByText(new RegExp('AD-'+id+' SID 与计划流量已更新')).waitFor();
+    }
+    await inbox.locator('[data-tab=history]').click();
+    await inbox.locator('article').filter({hasText:'AD-1001'}).locator('[data-pi=detail]').click();
+    await page.locator('#detail [data-agent-chat]').click();
+    await inbox.locator('[data-talk=groups]').click();
+    await inbox.locator('[role=log]').getByText(/SID B3/).waitFor();
+    await page.screenshot({path:join(out,'chat.png')});
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:join(out,'chat-mobile.png')});
+    assert.ok(await inbox.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await inbox.locator('textarea').fill('状态改为暂停');
+    await inbox.locator('textarea').press('Enter');
+    await inbox.locator('[data-pi=approve]').click();
+    await inbox.getByText(/AD-1001 需求状态已更新/).waitFor();
+    await page.reload();
+    await inbox.locator('blockquote').first().waitFor();
+    assert.equal(await inbox.locator('blockquote').count(),3);
+    assert.deepEqual(network.filter(([,p])=>/^\/api\/(agent|workspace|assistant)/.test(p)),[]);
+    assert.equal((await query()).revision,4);
+
     assert.deepEqual(errors,[]);
-    console.log('PASS isolated app, authenticated activation, replay, mobile, revise, approve, history, detail, paste, ignore, status, SID and traffic shares');
+    console.log('PASS isolated app, authenticated activation, replay, mobile, revise, approve, history, detail, paste, ignore, status, SID, traffic shares and project chat rehearsal');
   }catch(e){
     if(page){
       console.log((await page.locator('body').innerText()).slice(-460));

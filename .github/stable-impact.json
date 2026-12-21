@@ -1,7 +1,7 @@
 {
-  "dataMigration": "应用 0028、0029 迁移，新增接入开关、建议表、动作字段和索引。无历史回填。请备份整个数据目录，普通工作区导出不含建议与接入授权。",
-  "dataModel": "agent_connectors 保存接入开关与版本，agent_suggestions 保存排期、需求状态、SID 及计划流量变更建议、差异和处理记录，原需求结构不变。",
-  "contracts": "新增 /api/agent/v1 用户确认接口与自托管端应用建议接口。默认只允许排期，可按接入声明 actions 启用状态和实验分组建议。后两项需要管理员确认，分段变更可能触发既有取数。",
-  "environment": "可选 FLOWDESK_AGENT_CONNECTORS 与独立如流桥接配置 FLOWDESK_INFOFLOW_FILE。仅如流长连接需要额外安装适配器目录的 SDK，见 scripts/项目助理.md。",
+  "dataMigration": "相对 601e137 无新迁移。此前版本按原流程应用 0028、0029 等迁移。",
+  "dataModel": "对话仅保留在当前页面。正式变更建议复用既有建议表与处理记录。",
+  "contracts": "新增超级管理员可选的 POST /api/assistant/chat，按公司模型白名单返回纯文本。变更建议仍经 /api/agent/v1 确认，如流协议不变。",
+  "environment": "无新增必填配置。默认本地规则，可沿用工作助理的公司 One API。启用前请确认项目分组与 SID 的网关使用范围。",
   "breakingChanges": []
 }

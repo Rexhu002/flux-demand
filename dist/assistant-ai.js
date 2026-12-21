@@ -72,5 +72,13 @@ window.WorkAssistantAI=(()=>{
     if(!response.ok||!result.summary)throw Error(result.error||'放量分析暂不可用');
     return result.summary;
   }
-  return Object.freeze({controls,ready,summarize,rollout});
+  async function chat(question,context,history){
+    if(demoMode||!ready())throw Error('请先选择可用的公司模型。');
+    const response=await fetch(endpoint('chat'),{method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({model:selected,question,context,history})});
+    const result=await response.json();
+    if(!response.ok||!result.answer)throw Error(result.error||'公司模型暂时不可用。');
+    return result;
+  }
+  return Object.freeze({controls,ready,summarize,rollout,chat});
 })();

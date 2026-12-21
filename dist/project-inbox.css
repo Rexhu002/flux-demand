@@ -39,3 +39,42 @@
   #project-inbox .pi-diff div{grid-template-columns:1fr 1.45fr .25fr 1.45fr}
   #project-inbox footer button{font-size:12px;padding-inline:7px}
 }
+
+.top [data-agent-chat]:not([hidden]){display:inline-flex;align-items:center;gap:6px;color:var(--forest);background:var(--leaf);border-radius:9px;padding:7px 10px;font-size:.875rem;white-space:nowrap}
+.top [data-agent-chat][hidden]{display:none!important}
+#project-inbox [data-tab] b{background:var(--leaf);color:var(--forest);border-radius:999px;padding:2px 6px}
+#project-inbox blockquote{margin:10px 0 0;border-left:3px solid var(--forest);padding:4px 10px;color:var(--subtle);line-height:1.6;font-size:.875rem}
+#project-inbox blockquote b{margin-right:10px;color:var(--ink)}
+#project-inbox.pi-chat{height:min(690px,88dvh)}
+#project-inbox.pi-chat .pi-body{display:flex;flex:1;min-height:0;padding-block:12px}
+#project-inbox .pc-shell{display:flex;flex-direction:column;width:100%;min-width:0;gap:10px}
+#project-inbox .pc-tools,#project-inbox .pc-short,#project-inbox .pc-compose{display:flex;gap:8px;align-items:center}
+#project-inbox .pc-tools select{flex:1;font-size:.875rem}
+#project-inbox .pc-tools [data-talk-mode]{flex:0 0 105px}
+#project-inbox .pc-tools button{font-size:.875rem;color:var(--subtle);white-space:nowrap}
+#project-inbox .pc-log{flex:1;overflow:auto;min-height:80px;overscroll-behavior:contain;display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:6px 4px 10px 0}
+#project-inbox .pc-log>div{border-radius:12px;padding:10px 14px;line-height:1.65;font-size:1rem;max-width:94%;white-space:pre-wrap;overflow-wrap:anywhere;flex:none}
+#project-inbox .pc-assistant{background:var(--canvas)}
+#project-inbox .pc-log small{display:block;margin:0 0 4px;color:var(--subtle)}
+#project-inbox .pc-user{align-self:flex-end;background:var(--leaf);color:var(--ink)}
+#project-inbox .pc-log .pc-hello{margin:auto;text-align:center;white-space:normal;max-width:340px}
+#project-inbox .pc-hello strong{font-size:1.2rem}
+#project-inbox .pc-hello p{font-size:.94rem;line-height:1.8;color:var(--subtle)}
+#project-inbox .pc-short{flex-wrap:wrap;gap:6px}
+#project-inbox .pc-short button{font-size:.875rem;color:var(--ink);border:1px solid var(--edge);padding:6px 9px;border-radius:9px}
+#project-inbox :is(.pc-short button,.pc-tools button):hover,.top [data-agent-chat]:hover{background:var(--canvas)}
+#project-inbox .pc-compose{padding:10px 12px;border:1px solid var(--edge);border-radius:12px;align-items:flex-end}
+#project-inbox .pc-compose:focus-within{border-color:var(--forest)}
+#project-inbox textarea{resize:none;outline:none;border:none;min-width:0;background:transparent;color:var(--ink);flex:1;font:inherit;font-size:1rem;line-height:1.6}
+#project-inbox .pc-note{margin:0;text-align:center}
+#project-inbox .pc-ai small{display:block}
+@media(max-width:1000px){.top [data-agent-chat] span{display:none}}
+@media(max-width:540px){
+  #project-inbox.pi-chat{height:94dvh;max-height:94dvh}
+  #project-inbox .pc-tools{gap:5px}
+  #project-inbox .pc-tools small{font-size:.75rem}
+  #project-inbox .pc-tools [data-talk-mode]{flex-basis:88px}
+  #project-inbox .pc-short{gap:5px}
+  #project-inbox .pc-short button{padding:5px 7px}
+  #project-inbox .pc-note{font-size:.75rem}
+}
