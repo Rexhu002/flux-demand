@@ -2,6 +2,12 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+## 项目空间 V2
+
+[项目路由与页面](dist/project-space.js)使用 `#projects/<需求编号>/<栏目>`，文档可追加文档 ID。复用[项目进展](dist/project-progress.js)、[实验摘要](dist/experiment-summary.js)、原有实验报告、会议反馈与需求编辑器。维持同一组需求及权限边界。
+
+[编辑器](dist/project-writer.js)将可选的 `projectDocs` 写入需求，并通过原工作区版本检查持久化。[文档结构校验](dist/project-docs.js)在浏览器、Node 和 Worker 共用。首页精简投影省略正文，受限成员接口沿用原字段白名单。测试见[接口](tests/project-space.test.mjs)与[浏览器走查](.github/qa/project-space.cjs)。
+
 ## 项目助理
 
 [收件箱](dist/project-inbox.js)和[变更识别](dist/agent-intent.js)共用[建议协议](server/agent.mjs)。[如流桥接](adapters/infoflow/bridge.mjs)是可选的公司侧进程，核心服务不导入 SDK。应用只在自托管端通过受限服务路由提交建议。用户确认经 member-access 和 workspaceApi，版本校验与回执和业务修改同事务提交。服务端和实验配置表单共用[分段模型](dist/segment-model.js)。参考[接入说明](scripts/项目助理.md)、[跨公司回归](tests/project-agent.test.mjs)和[浏览器验收](.github/qa/project-inbox.cjs)。

@@ -1,6 +1,7 @@
 import {splitSidChange,hydrateSidDaily,sidPageStatements} from './sid-storage.mjs';
 import '../dist/followup.js';
 import '../dist/home-series.js';
+import '../dist/project-docs.js';
 import {experimentConfigWrites} from './experiment-sources.mjs';
 import {privateAccessPlan,privacyStatements,projectVisibleRecords,visibilityPrincipal} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
@@ -307,6 +308,9 @@ function identity(collection,row){
        new Set(row.owners).size!==row.owners.length||row.owners.length>0&&row.owner!==row.owners.join('、')))invalid('需求负责人名单无效');
     if(row.visibility!==undefined&&!['workspace','private'].includes(row.visibility))invalid('无效的可见范围');
     if(row.analysisMetric!=null&&!['','cost','imp','click','deep','ctr','cvr','cpa'].includes(row.analysisMetric))invalid('请选择有效的实验主指标');
+    if(row.projectDocs!==undefined){
+      try{globalThis.ProjectDocs.validate(row.projectDocs);}catch(error){invalid(error.message);}
+    }
     if(row.demandSummary!=null&&(typeof row.demandSummary!=='string'||row.demandSummary.length>4000))invalid('需求概述最多 4000 字');
     if(row.prdUrl!=null && row.prdUrl!==''){
       if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');
@@ -476,6 +480,7 @@ function homeDemand(row,compactFacts=false){
   }
   const summary=compact(row);
   delete summary.weeklyNotes;
+  delete summary.projectDocs;
   if(row.reportReferences)summary.reportReferences=row.reportReferences.filter(r=>r.action).map(({id,owner,segment,review,action,result,state})=>({id,owner,segment,review,action,result,state}));
   if(!row.archived && row.sidDaily?.length && (row.experimentArms?.length || row.metricGroups?.length)){
     const packed=compactFacts&&FlowHomeSeries.pack(row.sidDaily);

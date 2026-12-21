@@ -196,5 +196,5 @@ const projectProgress=(()=>{
     if(!row||!canCopy(row))return;
     if(await copyReportText(copyText(row)))toast('已复制项目摘要');
   });
-  return {active,list,detail,copyText};
+  return {active,list,detail,copyText,one,canCopy,evidence,follow};
 })();

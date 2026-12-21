@@ -78,6 +78,7 @@ jobs:
           node scripts/build-worker.mjs
           node .github/qa/screens.cjs outputs/qa/ui
           node .github/qa/project-inbox.cjs outputs/qa/inbox
+          node .github/qa/project-space.cjs outputs/qa/project-space
       - name: Read previous successful main measurements when available
         if: github.event_name == 'push'
         continue-on-error: true

@@ -501,7 +501,7 @@ function experimentDetail(active) {
 
   const external=typeof demoMode!=='undefined'&&!demoMode&&active.visibility!=='private'?
     externalReportControls(active.id,stage.number,companyId,null,overviewStage(active,original),!stage.closed&&!active.archived):typeof demoMode!=='undefined'&&demoMode?demoExternalReportControls(active,original,companyId):'';
-  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><div class="record-title-line"><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2>'+pill(active.state,states,stateColors)+'</div></div><div class="exp-actions">'+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
+  return '<section class="pool exp-detail" aria-labelledby="experiment-title"><div class="exp-heading"><div><p class="code">AD-'+row.id+' · '+esc(row.experimentId||'待填实验编号')+'</p><div class="record-title-line"><h2 id="experiment-title" tabindex="-1">'+esc(row.title)+'</h2>'+pill(active.state,states,stateColors)+'</div></div><div class="exp-actions">'+(projectReportReturn?.id===row.id?'<a class="outline" href="'+esc(projectReportReturn.hash)+'">返回项目</a>':'')+(experimentPoolReturn===row.id?'<button class="outline" data-nav="需求空间">返回需求筛选结果</button>':'')+(!stage.closed?assistantReminderButton(row):'')+'<button class="outline" data-id="'+row.id+'">关联需求</button><button class="outline" data-linked-report="'+row.id+'" '+(stage.closed?'data-report-day="'+revDay(stage.closed,-1)+'"':'')+'>查看关联日报</button></div></div>'+
     segmentConclusion(original)+'<section class="experiment-segment-context" aria-label="当前实验分段">'+segmentControls(active,original)+
     experimentSetupDisclosure(original,stage.closed||active.archived?'':'<button class="outline" data-experiment-settings="'+row.id+'">编辑实验配置</button>')+'</section>'+
     (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,target,experimentAnalysisMethod,typeof reportData==='undefined'?'':reportData.actions(active,original,scope,experimentAnalysisMethod))+segmentStartNotice(original,experimentAnalysisMethod)+external+'<div data-workspace-report data-focus-pair="'+esc(choice.pair||'')+'">'+
@@ -536,7 +536,7 @@ function experimentEntry(row,selected,reportedYesterday=false){
     (selected?' aria-current="true"':'')+'><span class="record-title-line"><b>'+esc(row.title)+'</b>'+pill(row.state,states,stateColors)+'</span>'+(typeof experimentDirectionLabel==='function'?experimentDirectionLabel(row,measure.readings,undefined,true):'')+'<small class="dir-code">'+esc(code)+'</small>'+
     '<small data-dir-match hidden></small><small class="'+(measure.hasWorkspace?'workspace-result':'workspace-empty')+'">工作区 · '+esc(measure.label)+'</small></button>';
 }
-let experimentPoolReturn=null;
+let experimentPoolReturn=null,projectReportReturn=null;
 function focusExperimentEvidence(target,panel=document.querySelector('.experiment-takeaway')){
   if(!panel||target.run&&String(target.run)!==panel.dataset.run)return false;
   const evidence=[...panel.querySelectorAll('[data-evidence-target]')].find(node=>
@@ -782,11 +782,12 @@ document.addEventListener('click',e=>{
     if(current && current.offsetParent)current.parentElement.scrollTop=Math.max(0,current.offsetTop);
   }
   if (b.dataset.experimentLink) {
+    projectReportReturn=view.nav==='项目空间'?{id:Number(b.dataset.experimentLink),hash:window.location.hash}:null;
     experimentPoolReturn=view.nav==='需求空间'?Number(b.dataset.experimentLink):null;
     dialog.close();selectedExperiment=Number(b.dataset.experimentLink);view.nav='实验数据';const target=rows.find(r=>r.id===selectedExperiment);
     experimentScope=scopeForExperimentTarget(target,experimentScope);
     viewingSegment=b.dataset.run?{id:selectedExperiment,number:Number(b.dataset.run)}:null;
-    const compact=b.dataset.sid?null:b.querySelector('.pool-experiment-result')||b.closest('.request-detail')?.querySelector('.pool-experiment-result');
+    const compact=b.dataset.sid?null:b.querySelector('.pool-experiment-result')||b.closest('.request-detail,.v-data')?.querySelector('.pool-experiment-result');
     const result=b.dataset.summaryMethod?b:compact?.querySelector('[data-compact-ready] [data-summary-method]')||compact?.querySelector('.compact-fallback [data-summary-method]');
     const summary=b.dataset.sid?{summarySource:'workspace',summaryMethod:'ordinary',placement:b.dataset.placement}:result?.dataset;
     if(target){

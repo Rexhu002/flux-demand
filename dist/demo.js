@@ -133,6 +133,11 @@ async function loadHiveDemo(){
     const res=await fetch('/api/demo/agent?'+params,{signal,cache:'no-store'});
     if(!res.ok)throw Error('模拟诊断失败');return res.json();
   });
+  if(new URLSearchParams(window.location?.search||'').get('edition')==='v2'){
+    row.demandSummary='比较周边推荐卡的竞价权重和素材优先策略，观察消耗与深转化变化，复核 CPA。';
+    row.expEnd=revDay(hive.asOf,3);
+    row.title='推荐卡排序';
+  }
   const demands=[row,...portfolio,development];
   restoreDemoObservations(demands);
   return {revision:0,records:{revenue,demands,tools:[]}};

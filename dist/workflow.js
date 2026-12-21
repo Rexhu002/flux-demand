@@ -260,18 +260,18 @@ function relativeChange(r) {
   return (delta>0?'+':'')+delta.toFixed(2)+'%';
 }
 
-function demandExperimentSummary(r){
+function demandExperimentSummary(r,project=false){
   const stage=activeSegment(r),live=knownArms(stage),planned=!live.length&&r.experimentArmDraft?.length;
   const arms=planned?r.experimentArmDraft:live;
   const edit=r.archived?'':'<button class="outline" type="button" data-demand-arm-shortcut="'+r.id+'">编辑实验配置</button>';
-  const view=hasLinkedExperiment(r)&&!r.archived?'<button class="primary" type="button" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'';
+  const view=!project&&hasLinkedExperiment(r)&&!r.archived?'<button class="primary" type="button" data-experiment-link="'+r.id+'" data-run="'+stage.number+'">查看实验数据</button>':'';
 
   const settings=experimentSetupFacts(stage);
   const counts=arms.length?' · '+arms.filter(a=>a.role==='control').length+' 个对照组 / '+arms.filter(a=>a.role==='treatment').length+' 个实验组':'';
   const state=planned?'计划分组':live.length||r.sid?'第 '+stage.number+' 段':'尚未配置';
   return '<section class="request-config exp-summary-host"><div class="result-heading"><div><h3>实验配置</h3>'+'<span class="arm-status">'+esc(state+counts)+
     (stage.start?' · '+esc(stage.start)+' 生效':'')+(trackPlacements(stage).length?' · '+esc(trackPlacements(stage).join('、')):'')+'</span></div><div class="exp-actions">'+edit+view+'</div></div>'+
-    (arms.length?'<details class="config-params"><summary>分组与 SID（'+arms.length+' 组）</summary>'+armOverview(stage,arms)+'</details>':'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
+    (arms.length?'<details class="config-params"'+(project?' open':'')+'><summary>分组与 SID（'+arms.length+' 组）</summary>'+armOverview(stage,arms)+'</details>':'<p class="exp-note">'+esc(r.sid?'当前 SID '+r.sid+' · 待补充分组映射':'待配置对照组与实验组')+'</p>')+
     (settings?'<details class="config-params"><summary>统计日期与指标</summary>'+settings+'</details>':'')+
     '</section>';
 }

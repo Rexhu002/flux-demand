@@ -1,0 +1,72 @@
+'use strict';
+// V2 documents travel with their demand through authorization, revision checks and backups.
+globalThis.ProjectDocs=(()=>{
+  const kinds=['方案','会议纪要','实验分析','笔记'];
+  const validKey=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(id);
+  function validate(docs){
+    if(docs===undefined)return;
+    if(!Array.isArray(docs)||docs.length>30)throw Error('每个项目最多保存 30 篇文档');
+    const ids=new Set();
+    function check(v,root){
+      const allowed=['title','body','kind','updated','version',...(root?['id','previous','archived']:[])];
+      if(!v||Object.keys(v).some(k=>!allowed.includes(k))||
+         typeof v.title!=='string'||!v.title.trim()||v.title.length>100||typeof v.body!=='string'||v.body.length>30000||
+         !kinds.includes(v.kind)||typeof v.updated!=='string'||!Number.isFinite(Date.parse(v.updated))||
+         !Number.isSafeInteger(v.version)||v.version<1)throw Error('请检查文档格式，标题最多 100 字，正文最多 3 万字');
+    }
+    for(const d of docs){
+      check(d,true);
+      if(!validKey(d.id)||d.id==='new'||ids.has(d.id)||d.archived!==undefined&&typeof d.archived!=='boolean')throw Error('文档编号或归档标记无效');
+      ids.add(d.id);
+      if(d.previous!==undefined){
+        check(d.previous,false);
+        if(d.previous.version+1!==d.version)throw Error('请检查文档版本');
+      }
+    }
+    if(new TextEncoder().encode(JSON.stringify(docs)).length>300000)throw Error('含上一版本的项目文档超过 300 KB，请精简内容或改用外部文档链接');
+  }
+  function put(docs,input,at){
+    const old=docs.find(d=>d.id===input.id);
+    if((old?.version||0)!==input.version)throw Error('文档已有新版本。请保留草稿并核对，不会覆盖已保存的正文。');
+    const next={id:input.id,title:input.title.trim(),body:input.body,kind:input.kind,updated:at,version:input.version+1};
+    if(old){
+      const {title,body,kind,updated,version}=old;
+      next.previous={title,body,kind,updated,version};
+    }
+    const list=[next,...docs.filter(d=>d!==old)];
+    validate(list);
+    return list;
+  }
+  // A deliberately small Markdown subset. Raw HTML and unsupported links remain plain text.
+  function markdown(src){
+    const escape=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    function inline(s){
+      let html='',pos=0;
+      for(const m of s.matchAll(/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,2048})\)/gi)){
+        html+=escape(s.slice(pos,m.index));pos=m.index+m[0].length;
+        if(m[1])html+='<strong>'+escape(m[1])+'</strong>';
+        else if(m[2])html+='<code>'+escape(m[2])+'</code>';
+        else{
+          let safe;
+          try{const url=new URL(m[4]);if(!url.username&&!url.password)safe=url.href;}catch{}
+          html+=safe?'<a target="_blank" rel="noopener noreferrer" href="'+escape(safe)+'">'+escape(m[3])+'</a>':escape(m[0]);
+        }
+      }
+      return html+escape(s.slice(pos));
+    }
+    let html='',list='';
+    for(const line of src.split(/\r?\n/)){
+      const match=/^(#{1,3}|[-*]|\d+\.|>)\s+(.+)$/.exec(line);
+      const tag=match?(match[1].startsWith('#')?'h'+(match[1].length+1):match[1]==='>'?'blockquote':'li'):'p';
+      const group=tag==='li'?(/\d/.test(match[1])?'ol':'ul'):'';
+      if(group!==list){
+        if(list)html+='</'+list+'>';
+        if(group)html+='<'+group+'>';
+        list=group;
+      }
+      if(line.trim())html+='<'+tag+'>'+inline(match?.[2]||line)+'</'+tag+'>';
+    }
+    return html+(list?'</'+list+'>':'');
+  }
+  return {kinds,validate,put,markdown};
+})();
