@@ -7,3 +7,4 @@ dist/.openai/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+adapters/infoflow/node_modules/

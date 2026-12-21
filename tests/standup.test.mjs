@@ -12,7 +12,7 @@ function page(clipboard = {}) {
     ClipboardItem:class {constructor(data){this.data=data;}},
     dhead:title=>'<h2>'+title+'</h2>',
     esc:value=>String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')});
-  for (const file of ['activity','china-calendar','workflow','did','segments','experiments','revenue','reports','group-report','standup']) {
+  for (const file of ['activity','china-calendar','workflow','did','segment-model','segments','experiments','revenue','reports','group-report','standup']) {
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),browser);
   }
   browser.companyProfile = {primary_metric:'cost'};

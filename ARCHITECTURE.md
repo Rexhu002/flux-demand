@@ -2,6 +2,10 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+## 项目助理
+
+[收件箱](dist/project-inbox.js)和[变更识别](dist/agent-intent.js)共用[建议协议](server/agent.mjs)。[如流桥接](adapters/infoflow/bridge.mjs)是可选的公司侧进程，核心服务不导入 SDK。应用只在自托管端通过受限服务路由提交建议。用户确认经 member-access 和 workspaceApi，版本校验与回执和业务修改同事务提交。服务端和实验配置表单共用[分段模型](dist/segment-model.js)。参考[接入说明](scripts/项目助理.md)、[跨公司回归](tests/project-agent.test.mjs)和[浏览器验收](.github/qa/project-inbox.cjs)。
+
 ## 两个运行入口
 
 | 层次 | 公司自托管 | Sites 工作台 |

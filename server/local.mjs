@@ -1,3 +1,4 @@
+import {agentApi} from './agent.mjs';
 import {tickExperimentSources} from './experiment-sources.mjs';
 import {upstreamBaseline} from '../scripts/baseline.mjs';
 import {isActivityRoute} from './activity-access.mjs';
@@ -45,8 +46,10 @@ const server=http.createServer(async(req,res)=>{
       const result=await ingestApi(request,db,serverEnv);
       res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
     }
-    const verified=auth.identify(new Headers(req.headers));
-    if(!verified){
+    const agentRoute=path.startsWith('/api/agent/v1/');
+    const channel=agentRoute&&/^Bearer /i.test(req.headers.authorization||'');
+    const verified=channel?null:auth.identify(new Headers(req.headers));
+    if(!verified&&!channel){
       if(auth.basic)res.setHeader('WWW-Authenticate','Basic realm="Flowdesk"');
       res.writeHead(401,{'Content-Type':'text/plain; charset=utf-8'});res.end('请使用授权账号登录工作台');return;
     }
@@ -55,16 +58,16 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
     const assistantRoute=path.startsWith('/api/assistant/');
-    if(path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
+    if(agentRoute||path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
-        if(bytes>(assistantRoute?24*1024:8*1024*1024)){res.writeHead(413);res.end('请求过大');return;}
+        if(bytes>(agentRoute||assistantRoute?24*1024:8*1024*1024)){res.writeHead(413);res.end('请求过大');return;}
         chunks.push(chunk);
       }
       const request=new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,
         body:req.method==='POST'?Buffer.concat(chunks):undefined});
-      const result=await workbenchApi(request,db,serverEnv,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'',verified,deployedBaseline);
+      const result=channel?await agentApi(request,db,serverEnv):await workbenchApi(request,db,serverEnv,path==='/api/companies'?await readFile(new URL('workspace.md',site),'utf8'):'',verified,deployedBaseline);
       const headers=Object.fromEntries(result.headers);
       let data=Buffer.from(await result.arrayBuffer());
       if(request.method==='GET'&&result.ok&&path==='/api/workspace'&&data.length>=16384){

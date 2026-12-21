@@ -9,7 +9,7 @@ for(const file of releaseFiles().filter(file=>file.startsWith('dist/'))){
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
 const bundles={},assetVersions=prepareWebAssets(assets,bundles);
-const modules=['dist/followup.js','dist/home-series.js','dist/access-policy.js','server/sid-storage.mjs','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/experiment-sources.mjs','server/assistant-ai.mjs','server/im-settings.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','server/member-access.mjs'];
+const modules=['dist/followup.js','dist/home-series.js','dist/access-policy.js','server/sid-storage.mjs','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/experiment-sources.mjs','server/assistant-ai.mjs','server/im-settings.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','dist/segment-model.js','dist/agent-intent.js','server/agent.mjs','server/member-access.mjs'];
 const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assetVersions='+JSON.stringify(assetVersions)+';\n'+workerAssets(assets,bundles)+'\nconst artifact='+JSON.stringify(artifact)+';\n'+`
 export default {async scheduled(event,env){
   await tickExperimentSources(env.DB,env);
@@ -17,7 +17,8 @@ export default {async scheduled(event,env){
 },async fetch(request,env,ctx){
   const path=new URL(request.url).pathname;
   if(path.startsWith('/api/demo/'))return demoApi(new URL(request.url),request.method);
-  if(path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||isActivityRoute(path)||path.startsWith('/api/assistant/')||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
+  if(path.startsWith('/api/agent/v1/')&&/^Bearer /i.test(request.headers.get('authorization')||''))return new Response(null,{status:401});
+  if(path.startsWith('/api/agent/v1/')||path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||isActivityRoute(path)||path.startsWith('/api/assistant/')||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
     const result=await workbenchApi(request,env.DB,env,assets['/workspace.md'],siteIdentity(request,env),${JSON.stringify(upstreamBaseline(new URL('../',import.meta.url)))});
     if(result.ok&&env.FLOWDESK_EXPERIMENT_SOURCES&&request.method==='POST'&&(path==='/api/experiment-data'||path==='/api/workspace')){
       const company=new URL(request.url).searchParams.get('company')||'default';

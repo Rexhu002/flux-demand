@@ -12,6 +12,7 @@ node .github/qa/year.mjs --output outputs/qa/year.json
 npm ci --prefix .github/qa --ignore-scripts --no-audit --no-fund
 node scripts/build-worker.mjs
 node .github/qa/screens.cjs outputs/qa/ui
+node .github/qa/project-inbox.cjs outputs/qa/inbox
 node .github/qa/report.mjs outputs/qa
 ```
 

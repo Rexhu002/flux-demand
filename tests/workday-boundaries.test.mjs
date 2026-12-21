@@ -22,7 +22,7 @@ function workspace(at,row,minDays,alarms=[]){
     databaseRecords:key=>key==='assistantItems'?saved:[]
   });
   const reportClicks=[];
-  for(const file of ['china-calendar','workflow','did','segments','experiments','revenue','group-report','demand-daily','reports','assistant']){
+  for(const file of ['china-calendar','workflow','did','segment-model','segments','experiments','revenue','group-report','demand-daily','reports','assistant']){
     app.document.addEventListener=(type,listener)=>{if(file==='reports'&&type==='click')reportClicks.push(listener);};
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),app,{filename:file+'.js'});
   }

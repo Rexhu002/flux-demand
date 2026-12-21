@@ -1,0 +1,321 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openDatabase} from '../server/sqlite.mjs';
+import {workbenchApi} from '../server/member-access.mjs';
+import {agentApi} from '../server/agent.mjs';
+import {infoflowIntent,listenInfoflow,validateBridge,verifiedInfoflowReceiver} from '../adapters/infoflow/bridge.mjs';
+
+const root={issuer:'sites',subject:'test-admin',owner:true},dev={issuer:'sites',subject:'test-dev'};
+const token='sample-'.repeat(6),other='second-'.repeat(6);
+const settings={company:'default',token,url:'http://127.0.0.1:8080',appId:'sample',appSecret:'unused',
+  botId:'77',groups:[{id:'90',senders:['31']}],privateSenders:['31']};
+const when=Date.now(),text='AD-1001 研发改到 2026 年12月22日至24日，预计25日上线'.replace(' 年','年');
+function groupEvent(content=text){
+  return {data:{chatType:'group',msgType:'mixed',raw:{groupid:90,message:{
+    header:{fromuserid:'31',servertime:when,msgtype:'MIXED',messageid:'9007199254740993'},
+    body:[{type:'AT',robotid:77},{type:'TEXT',content}]}}}};
+}
+const event=infoflowIntent(groupEvent(),settings);
+const agent='/api/agent/v1/';
+const schedule={schemaVersion:1,target:{demandId:'1001'},action:'schedule.update',evidenceType:'plan',eventId:'a',
+  values:{planStart:'2026-12-22',planEnd:'2026-12-24'}};
+const decision={version:1,decision:'approve'};
+function change(id,extra={}){
+  return {c:'demands',k:String(id),v:{id,title:'测试项目'+id,owner:'',cat:'广告体验',priority:'P1 高',state:'待排期',
+    created:'2026-12-01',updated:'2026-12-01',logs:[],...extra}};
+}
+async function ok(response,status=200){
+  const r=await response,data=await r.json();
+  assert.equal(r.status,status,JSON.stringify(data).slice(0,240));return data;
+}
+async function setup(t){
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const env={FLOWDESK_AGENT_CONNECTORS:JSON.stringify(['default','west'].map((company,i)=>({
+    company,id:'im',label:i?'企业 Agent':'测试如流',token:i?other:token,demandIds:['1001','1002','1003','1004']
+  })))};
+  const sql=(q,...params)=>db.prepare(q).bind(...params).all().results;
+  db.batch([db.prepare("INSERT INTO company_profiles(id,name,markdown,version) VALUES('west','模拟空间','-',1)")]);
+  function client(company){
+    function call(route,body,who=root,headers={}){
+      const url=new URL(route.startsWith('/')?route:agent+route,'https://test.example');
+      url.searchParams.set('company',company);
+      const service=typeof who==='string';
+      const request=new Request(url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...headers,
+        ...(service?{authorization:'Bearer '+who}:{})},body:body?JSON.stringify(body):undefined});
+      return service?agentApi(request,db,env):workbenchApi(request,db,env,'',who);
+    }
+    const toggle=async(enabled=true)=>{
+      const {connectors:[app]}=await ok(call('connectors'));
+      await ok(call('connectors',{connector:app.id,enabled,generation:app.generation}));
+    };
+    return {call,toggle};
+  }
+  for(const company of ['default','west']){
+    await ok(client(company).call('/api/workspace',{revision:0,changes:[change(1001),change(1002,{visibility:'private'}),
+      change(1003,{archived:true}),change(1004,{state:'已结束'}),change(1005)]}));
+  }
+  return {...client('default'),west:client('west'),env,db,sql};
+}
+test('explicit bot mention in allowed group or opt-in DM only, minimal event, no inferred facts',async()=>{
+  assert.deepEqual(event.values,schedule.values);
+  assert.equal(event.target.demandId,'1001');
+  assert.doesNotMatch(JSON.stringify(event),/预计|9007199254740993|测试项目/);
+  const alternate=groupEvent();alternate.data.raw.message.body.shift();
+  assert.equal(infoflowIntent(alternate,settings),null);
+  alternate.data.raw.message.header.at={atrobotids:['77']};
+  assert.deepEqual(infoflowIntent(alternate,settings),event);
+  for(const content of [text+'？',text+' AD-1002',text.replace('2026年12月22日','2026-02-29'),'已发版','AD-1001 研发改到明天','研发 12/22~24','AD-1001 研发排期 12月24日到21日'])
+    assert.equal(infoflowIntent(groupEvent(content),settings),null);
+  for(const group of [{id:'91',senders:['31']},{id:'90',senders:['42']},{id:'90',senders:['31'],demandId:'1005'}])
+    assert.equal(infoflowIntent(groupEvent(),{...settings,groups:[group]}),null);
+  const dm={data:{chatType:'private',msgType:'text',raw:{FromUserId:'31',Content:'AD-1001 研发排期 12/22~24',MsgId:'m',CreateTime:when}}};
+  assert.ok(infoflowIntent(dm,settings));
+  assert.equal(infoflowIntent(dm,{...settings,privateSenders:undefined}),null);
+  assert.equal(infoflowIntent(dm,settings,when+86400001),null);
+  assert.throws(()=>validateBridge({...settings,url:'http://example.invalid'}));
+  assert.equal(globalThis.FlowScheduleIntent('AD-1 研发 1月1日至2日',{occurredAt:'2026-12-31T18:00Z'}).values.planStart,'2027-01-01');
+});
+test('channel → minimal receipt → authenticated preview → approval, exactly once with linked audit',async t=>{
+  const {call,toggle,sql,env,db}=await setup(t);
+  assert.equal((await call('suggestions',event,token)).status,401);
+  await toggle();
+  const handlers={},log=[];
+  listenInfoflow({on:(name,fn)=>handlers[name]=fn},settings,(url,init)=>agentApi(new Request(url,init),db,env),s=>log.push(s));
+  await handlers['group.*'](groupEvent());
+  await handlers['group.*'](groupEvent());
+  assert.deepEqual(log,['proposed','replayed']);
+  const receipt=await ok(call('suggestions',event,token));
+  assert.equal(receipt.title,undefined);assert.equal(receipt.before,undefined);
+  assert.equal((await call('suggestions',{...event,values:{...event.values,planEnd:'2026-12-28'}},token)).status,409);
+  const {items:[preview],count}=await ok(call('suggestions'));
+  assert.equal(count,1);assert.equal(preview.status,'pending');assert.deepEqual(preview.values,event.values);
+  assert.equal((await ok(call('/api/workspace'))).revision,1);
+  const path='suggestions/'+receipt.id;
+  assert.equal((await call(path+'/decision',decision,token)).status,403);
+  assert.equal((await call(path+'/decision',{...decision,actor:'root'})).status,422);
+  await Promise.all([1,2].map(()=>ok(call(path+'/decision',decision))));
+  assert.equal((await ok(call(path,undefined,token))).status,'approved');
+  assert.equal((await ok(call('suggestions?view=history'))).count,1);
+  const {revision,records}=await ok(call('/api/workspace'));
+  const record=records.demands.find(d=>d.id===1001);
+  assert.equal(revision,2);assert.equal(record.logs.length,1);assert.equal(record.state,'待排期');
+  assert.equal(record.planEnd,schedule.values.planEnd);assert.equal(record.sidStart,undefined);
+  assert.equal(sql("SELECT actor_kind FROM audit_events WHERE request_id=? AND action='demand.schedule'",receipt.id)[0].actor_kind,'user');
+  assert.equal(sql('SELECT * FROM experiment_seed').length,0);
+});
+test('two companies, scope, private and closed demands, token rotation and switch-off invalidate pending changes',async t=>{
+  const {call,toggle,west,env}=await setup(t);await toggle();await west.toggle();
+  const first=await ok(call('suggestions',event,token),201);
+  const second=await ok(west.call('suggestions',event,other),201);
+  assert.notEqual(first.id,second.id);
+  assert.equal((await west.call('suggestions',event,token)).status,401);
+  assert.equal((await west.call('suggestions/'+first.id)).status,404);
+  assert.equal((await call('suggestions',null,token)).status,403);
+  for(const demandId of ['1002','1003','1004','1005','9999'])
+    assert.equal((await call('suggestions',{...event,target:{demandId}},token)).status,404);
+  for(const patch of [{values:{...event.values,state:'实验中'}},{schemaVersion:2},{action:'experiment.launch'},{subject:'x'}])
+    assert.equal((await call('suggestions',{...event,...patch},token)).status,422);
+  await toggle(false);await toggle();
+  assert.equal((await call('suggestions/'+first.id+'/decision',decision)).status,409);
+  assert.equal((await ok(call('suggestions'))).count,0);
+  env.FLOWDESK_AGENT_CONNECTORS=env.FLOWDESK_AGENT_CONNECTORS.replace(other,'new-token'.repeat(5));
+  assert.equal((await west.call('suggestions',event,other)).status,401);
+  assert.equal((await west.call('suggestions/'+second.id+'/decision',decision)).status,409);
+});
+test('manual path without model or connector, scoped conflict, new preview, expiry and rejection',async t=>{
+  const {call,db,env}=await setup(t);delete env.FLOWDESK_AGENT_CONNECTORS;
+  const {id}=await ok(call('suggestions',schedule),201),path='suggestions/'+id;
+  await ok(call('/api/workspace',{revision:1,changes:[change(1001,{planEnd:'2026-12-23'})]}));
+  assert.equal((await call(path+'/decision',decision)).status,409);
+  const latest=await ok(call(path));assert.equal(latest.status,'stale');
+  const updated=await ok(call(path+'/revise',{version:1,values:schedule.values,demandVersion:latest.currentVersion}));
+  assert.equal(updated.history.length,1);assert.equal(updated.version,2);
+  assert.equal((await call(path+'/decision',decision)).status,409);
+  await ok(call('/api/workspace',{revision:2,changes:[change(1005,{title:'无关改动'})]}));
+  await ok(call(path+'/decision',{version:2,decision:'reject'}));
+  assert.equal((await call(path+'/decision',{version:2,decision:'approve'})).status,409);
+  const next=await ok(call('suggestions',{...schedule,eventId:'new'}),201);
+  db.batch([db.prepare("UPDATE agent_suggestions SET expires_at='2000-01-01T00:00:00.000Z' WHERE id=?").bind(next.id)]);
+  assert.equal((await call('suggestions/'+next.id+'/decision',decision)).status,410);
+  assert.equal((await ok(call('/api/workspace'))).revision,3);
+});
+test('delivery role can only confirm assigned projects and must still be authorized at commit',async t=>{
+  const {call,db}=await setup(t);
+  const set=(revision,operation)=>ok(call('/api/team-access',{revision,operation}));
+  await set(0,{type:'saveRole',id:'coord',name:'排期协调',permissions:['demand.read','delivery.progress.update']});
+  await set(1,{type:'saveMember',id:'dev-role',subject:dev.subject,displayName:'样例',roleId:'coord',demandIds:[1001],revenueScopes:[],expiresAt:null});
+  const {id}=await ok(call('suggestions',schedule),201);
+  await ok(call('suggestions',{...schedule,eventId:'b',target:{demandId:'1005'}}),201);
+  assert.equal((await ok(call('suggestions',null,dev))).count,1);
+  assert.equal((await call('connectors',null,dev)).status,403);
+  const batch=db.batch.bind(db);let race=true;
+  db.batch=statements=>{
+    if(race&&statements.some(s=>s.sql.includes("state='approved'"))){
+      race=false;batch([db.prepare("UPDATE company_access_configs SET revision=revision+1 WHERE company_id='default'")]);
+    }
+    return batch(statements);
+  };
+  const path='suggestions/'+id+'/decision';
+  assert.equal((await call(path,decision,dev)).status,409);
+  assert.equal((await ok(call('suggestions/'+id))).status,'pending');
+  await ok(call(path,decision,dev));
+  await set(3,{type:'removeMember',id:'dev-role'});
+  assert.equal((await call(path,decision,dev)).status,403);
+});
+
+test('company-hosted verified event receiver, bounded dispatch and malformed config fallback',async t=>{
+  const {call,env}=await setup(t);
+  const output=[],log=[];
+  const accept=verifiedInfoflowReceiver({...settings,appId:undefined,appSecret:undefined},async(url,options)=>{
+    output.push(JSON.parse(options.body));return Response.json({id:'ok'},{status:201});
+  },msg=>log.push(msg));
+  for(let i=0;i<13;i++)await accept(groupEvent().data.raw);
+  assert.equal(output.length,12);assert.equal(log.at(-1),'rate limited');
+  assert.deepEqual(output[0],event);
+  env.FLOWDESK_AGENT_CONNECTORS='x';
+  assert.equal((await call('suggestions',event,token)).status,503);
+  await ok(call('suggestions',schedule),201);
+  assert.equal((await ok(call('suggestions?view=counts'))).counts['1001'],1);
+});
+test('a structured company agent can use v1 independently, receipts respect source, company policy can veto writes',async t=>{
+  const {call,toggle,env,sql}=await setup(t);await toggle();
+  const input={...schedule,source:{kind:'agent',occurredAt:new Date().toISOString(),authorRef:'employee-ref'}};
+  const {id}=await ok(call('suggestions',input,token),201);
+  assert.equal((await ok(call('capabilities',null,token))).canDecide,false);
+  assert.equal((await call('suggestions',schedule,root,{'sec-fetch-site':'cross-site'})).status,403);
+  env.companyPolicies=new Map([['default',{needsPrevious:true,async validate(){throw Object.assign(Error('模拟策略阻止'),{status:422});}}]]);
+  assert.equal((await call('suggestions/'+id+'/decision',decision)).status,422);
+  assert.equal(sql('SELECT state FROM agent_suggestions')[0].state,'pending');
+  assert.equal(sql('SELECT revision FROM workspace_head')[0].revision,1);
+  delete env.companyPolicies;
+  await ok(call('/api/workspace',{revision:1,changes:[change(1005,{title:'其他需求'})]}));
+  await ok(call('suggestions/'+id+'/decision',decision));
+  assert.equal((await ok(call('suggestions/'+id,null,token))).resultVersion,'r3');
+});
+test('paged lists, concurrent rejection versus approval and loss of visibility',async t=>{
+  const {call,sql}=await setup(t);
+  for(let i=0;i<21;i++)await ok(call('suggestions',{...schedule,eventId:'change-'+i}),201);
+  const first=await ok(call('suggestions')),second=await ok(call('suggestions?page=2'));
+  assert.equal(first.items.length,20);assert.equal(second.items.length,1);
+  assert.equal(new Set([...first.items,...second.items].map(s=>s.id)).size,21);
+  const {id}=second.items[0],path='suggestions/'+id+'/decision';
+  const results=await Promise.all(['approve','reject'].map(decision=>call(path,{version:1,decision})));
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  const {state}=sql('SELECT state FROM agent_suggestions WHERE id=?',id)[0];
+  const revision=state==='approved'?2:1;
+  assert.equal((await ok(call('/api/workspace'))).revision,revision);
+  await ok(call('/api/workspace',{revision,changes:[change(1001,{visibility:'private'})]}));
+  assert.equal((await ok(call('suggestions?view=counts'))).count,0);
+  assert.equal((await ok(call('suggestions?view=history'))).count,0);
+  assert.equal((await call('suggestions/'+id)).status,404);
+});
+
+test('scheduled experiment receives no new job or SID changes from a preview, revision or approval',async t=>{
+  const {call,env,db,sql}=await setup(t);
+  const {tickExperimentSources}=await import('../server/experiment-sources.mjs');
+  const {mockExperimentResult}=await import('../scripts/mock-experiment-source.mjs');
+  env.FLOWDESK_EXPERIMENT_SOURCES=JSON.stringify({default:[{id:'mock',label:'样例',url:'http://127.0.0.1:8091/v1/experiment-data/query',token:'fixture'}]});
+  const record=change(1001,{state:'实验中',placements:['feed'],expStart:'2020-11-20',sidStart:'2020-11-19',expEnd:'2020-11-22',
+    experimentArms:[{role:'control',name:'基线',sid:'a',strategy:'原策略'},{role:'treatment',name:'推荐',sid:'b',strategy:'调整'}]});
+  await ok(call('/api/workspace',{revision:1,changes:[record]}));
+  await ok(call('/api/experiment-data?view=settings',{source:'mock'}));
+  await tickExperimentSources(db,env,async(url,init)=>Response.json(mockExperimentResult(JSON.parse(init.body),'2020-11-22')));
+  const runs=()=>sql("SELECT * FROM experiment_runs WHERE demand='1001'");
+  const before=runs();assert.equal(before.length,1);
+  const {id,currentVersion}=await ok(call('suggestions',schedule),201);
+  await ok(call('suggestions/'+id+'/revise',{version:1,values:schedule.values,demandVersion:currentVersion}));
+  assert.deepEqual(runs(),before);
+  await ok(call('suggestions/'+id+'/decision',{version:2,decision:'approve'}));
+  assert.deepEqual(runs(),before);
+  const current=(await ok(call('/api/workspace'))).records.demands.find(r=>r.id===1001);
+  assert.deepEqual(current.experimentArms,record.v.experimentArms);
+  assert.equal(current.sidStart,record.v.sidStart);
+  assert.equal(current.state,'实验中');
+});
+
+const groupUpdate='AD-1001 第1段 2020-11-22 对照组 流量=60%；实验组 SID=b1,b2 流量=40% 原因 对照调整';
+function fromChat(content,id='group1'){
+  const e=groupEvent(content);
+  e.data.raw.message.header.messageid=id;
+  return infoflowIntent(e,settings);
+}
+async function expanded(t){
+  const h=await setup(t),apps=JSON.parse(h.env.FLOWDESK_AGENT_CONNECTORS);
+  apps[0].actions=['schedule.update','demand.status','experiment.groups'];
+  h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(apps);await h.toggle();
+  const initial=change(1001,{state:'实验中',placements:['feed'],expStart:'2020-11-20',sidStart:'2020-11-19',sid:'b',
+    experimentArms:[{role:'control',name:'对照组',sid:'a',strategy:'原策略',share:50},{role:'treatment',name:'实验组',sid:'b',strategy:'调整',share:50}],
+    sidDaily:[{date:'2020-11-21',sid:'b',placement:'feed',impressions:12,clicks:1,spend:3,deep:1,updatedAt:'2020-11-22T00:00:00Z'}]});
+  await ok(h.call('/api/workspace',{revision:1,changes:[initial]}));
+  return {...h,initial:initial.v,read:async()=> (await ok(h.call('/api/workspace'))).records.demands.find(r=>r.id===1001)};
+}
+test('Ruliu group change seals a hydrated stage, validates all shares and SIDs, refuses old stages and preserves immutable records',async t=>{
+  const {call,sql,read,initial}=await expanded(t);
+  const input=fromChat(groupUpdate);
+  assert.equal(input.action,'experiment.groups');
+  const post=values=>call('suggestions',{...input,values:{...input.values,...values}},token);
+  for(const change of [{share:51},{share:-1},{sid:'a'},{sid:'a,b'},{sid:'x,x'},{strategy:'改策略'},{share:'10'}])
+    assert.equal((await post({changes:[{name:'实验组',...change}]})).status,422);
+  for(const effectiveDate of ['2999-01-01','2020-11-20','2020-02-30'])assert.equal((await post({effectiveDate})).status,422);
+  assert.equal((await post({segment:2})).status,409);
+  const receipt=await ok(post({}),201),path='suggestions/'+receipt.id;
+  assert.doesNotMatch(JSON.stringify(receipt),/b1|实验组|sid/);
+  const stale=await ok(call('suggestions',fromChat(groupUpdate,'other'),token),201);
+  assert.deepEqual(await read(),initial);
+  const preview=await ok(call(path));assert.equal(preview.before.arms[1].share,50);
+  assert.equal((await call(path+'/decision',decision,token)).status,403);
+  await ok(call(path+'/decision',decision));
+  await ok(call(path+'/decision',decision));
+  const row=await read();
+  assert.equal(row.segmentHistory.length,1);
+  assert.equal(row.segmentHistory[0].closed,'2020-11-22');
+  assert.deepEqual(row.segmentHistory[0].sidDaily,initial.sidDaily);
+  assert.deepEqual(row.segmentHistory[0].experimentArms,initial.experimentArms);
+  assert.deepEqual(row.sidDaily,[]);
+  assert.equal(row.sid,'b1,b2');assert.equal(row.expStart,'2020-11-23');assert.equal(row.state,'实验中');
+  assert.deepEqual(row.experimentArms.map(a=>a.share),[60,40]);
+  assert.match(sql("SELECT detail FROM audit_events WHERE request_id=? AND action='experiment.group'",receipt.id)[0].detail,/40%/);
+  assert.equal((await call('suggestions/'+stale.id+'/decision',decision)).status,409);
+  assert.equal((await call('suggestions/'+stale.id+'/revise',{version:1,demandVersion:'r3',values:input.values})).status,409);
+  assert.equal((await ok(call('suggestions',input,token))).status,'approved');
+});
+test('share-only change starts a new stage; reason required for approval; zero is valid',async t=>{
+  const {call,read}=await expanded(t);
+  const input=fromChat('AD-1001 第1段 2020-11-22 实验组 流量=0%');
+  const {id}=await ok(call('suggestions',input,token),201),path='suggestions/'+id;
+  assert.equal((await call(path+'/decision',decision)).status,422);
+  await ok(call(path+'/revise',{version:1,values:{...input.values,reason:'暂停该组'},demandVersion:'r2'}));
+  await ok(call(path+'/decision',{decision:'approve',version:2}));
+  const row=await read();
+  assert.equal(row.sid,'b');assert.equal(row.experimentArms[1].share,0);assert.equal(row.segmentHistory[0].experimentArms[1].share,50);
+});
+test('explicit status changes preserve arms and actual launch, closing asks for cutoff, reopening clears it',async t=>{
+  const {call,read,initial}=await expanded(t);
+  assert.equal(fromChat('AD-1001 状态改成已结束？'),null);
+  assert.equal(fromChat('AD-1001 实验已上线'),null);
+  const status=fromChat('AD-1001 需求状态改为已结束');
+  const {id}=await ok(call('suggestions',status,token),201),path='suggestions/'+id;
+  assert.equal((await call(path+'/decision',decision)).status,422);
+  await ok(call(path+'/revise',{version:1,values:{state:'已结束',externalEnd:'2020-11-23'},demandVersion:'r2'}));
+  await ok(call(path+'/decision',{decision:'approve',version:2}));
+  assert.equal((await read()).externalEnd,'2020-11-23');
+  assert.equal((await ok(call('suggestions?view=history'))).count,1);
+  const reopen=await ok(call('suggestions',fromChat('AD-1001 状态改为开发中','reopen'),token),201);
+  await ok(call('suggestions/'+reopen.id+'/decision',decision));
+  const row=await read();assert.equal(row.state,'开发中');assert.equal(row.externalEnd,undefined);
+  assert.equal(row.launchDate,undefined);assert.deepEqual(row.experimentArms,initial.experimentArms);
+});
+test('old schedule-only connectors and delivery users cannot propose, read or approve status or group changes',async t=>{
+  const {call,west}=await expanded(t);await west.toggle();
+  const set=(revision,operation)=>ok(call('/api/team-access',{revision,operation}));
+  await set(0,{type:'saveRole',id:'coord',name:'排期协调',permissions:['demand.read','delivery.progress.update']});
+  await set(1,{type:'saveMember',id:'dev-role',subject:dev.subject,displayName:'样例',roleId:'coord',demandIds:[1001],revenueScopes:[],expiresAt:null});
+  for(const input of [fromChat(groupUpdate),fromChat('AD-1001 状态改为暂停','pause')]){
+    assert.equal((await west.call('suggestions',input,other)).status,403);
+    const {id}=await ok(call('suggestions',input,token),201);
+    assert.equal((await call('suggestions',input,dev)).status,403);
+    assert.equal((await call('suggestions/'+id,null,dev)).status,404);
+    assert.equal((await call('suggestions/'+id+'/decision',decision,dev)).status,404);
+  }
+  assert.equal((await ok(call('suggestions?view=counts',null,dev))).count,0);
+});

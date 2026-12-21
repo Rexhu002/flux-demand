@@ -51,7 +51,7 @@ function validateDailyPlacements(samples){
     seen.add(key);
   }
 }
-function validateArms(arms,draft=false){
+export function validateArms(arms,draft=false){
   if(arms===undefined)return;
   if(!Array.isArray(arms))invalid('实验分组配置格式无效');
   if(draft&&!arms.length)return;
@@ -654,9 +654,14 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   const token=crypto.randomUUID(), seen=new Set();
   // Recheck the authorization version and expiry in the transaction that commits a member's edit.
   const entitlement=actor?.assignmentEntitlement||actor?.entitlement;
-  const accessClause=entitlement?` AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
+  let accessClause=entitlement?` AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
     AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:'';
   const accessArgs=entitlement?[company||'default',entitlement.revision,entitlement.expiresAt,entitlement.expiresAt]:[];
+  const decision=actor?.agentDecision;
+  if(decision){
+    accessClause+=decision.sql;
+    accessArgs.push(...decision.args);
+  }
   const target=company?'company_records':'workspace_records';
   const scopeWhere=company?'company_id=? AND ':'';
   const scopeArgs=company?[company]:[];
@@ -784,13 +789,14 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   }
   flush();
   batch.push(...sidPageStatements(db,company,stored,pages,guard));
-  batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,requestId||token,guard,patch.origin==='backup'));
+  batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,decision?.id||requestId||token,guard,patch.origin==='backup'));
   const demandEvents=patch.changes.filter(c=>c.c==='demands').map(c=>({id:Number(c.k),action:c.v?'save':'delete'}));
   if(demandEvents.length)batch.push(db.prepare(`INSERT INTO demand_change_feed(company_id,revision,operation,items)
     SELECT ?,?,?,? WHERE EXISTS (${guard.guardSql})`).bind(company||'default',expectedRevision+1,actor?.operation||'edit',JSON.stringify(demandEvents),...guard.guardArgs));
   if(demandEvents.length&&(await db.prepare('SELECT source FROM experiment_sources WHERE company=?').bind(company||'default').all()).results.length){
     for(const {c,k,v} of patch.changes)if(c==='demands')batch.push(...experimentConfigWrites(db,company||'default',k,v,'EXISTS ('+guard.guardSql+')',guard.guardArgs));
   }
+  if(decision)batch.push(decision.receipt(writeVersion,guard));
   if(replay)batch.push(replay.receipt(expectedRevision+1,guard));
   let result;
   try{result=await db.batch(batch);}

@@ -3,6 +3,7 @@ WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 DATA_DIR=/app/data
 COPY dist/*.md dist/*.js dist/*.css dist/*.html ./dist/
 COPY server ./server
+COPY adapters ./adapters
 COPY drizzle ./drizzle
 COPY scripts ./scripts
 COPY tests ./tests

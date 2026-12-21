@@ -87,7 +87,7 @@ const projectProgress=(()=>{
     return '<li><button type="button" data-id="'+row.id+'" class="pp-name"><strong>'+esc(row.title)+'</strong><small>'+esc(meta)+'</small></button>'+
       '<span>'+pill(row.state,states,stateColors)+'</span>'+
       '<div class="pp-step">'+(lead?focus(lead,today):'<span class="pp-quiet">'+esc(progressInfo(row))+'</span>')+(recorded.length>1?'<small>共 '+recorded.length+' 项跟进</small>':'')+'</div>'+
-      '<div class="pp-actions">'+(prd?'<a class="scene-link" target="_blank" rel="noopener noreferrer" title="仅打开链接，未读取正文" href="'+esc(prd)+'">PRD ↗</a>':'')+
+      '<div class="pp-actions">'+(globalThis.ProjectInbox?.launch(row,true)||'')+(prd?'<a class="scene-link" target="_blank" rel="noopener noreferrer" title="仅打开链接，未读取正文" href="'+esc(prd)+'">PRD ↗</a>':'')+
       (hasLinkedExperiment(row)?'<button class="scene-link" type="button" data-experiment-link="'+row.id+'">看实验</button>':'')+
       '<button class="scene-link" type="button" data-id="'+row.id+'">详情</button></div></li>';
   }
