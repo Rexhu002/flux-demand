@@ -7,7 +7,7 @@ function session(store=new Map()){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},companyId:'acme',reportToday:()=> '2026-12-12',
     esc:v=>String(v??'').replaceAll('<','&lt;'),workspaceState:{access:{preferenceOwner:'A'}},
     localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}});
-  for(const name of ['revenue','did','segments','group-report','experiments','report-dates','analysis-templates','experiment-summary','segment-overview']){
+  for(const name of ['revenue','did','segment-model','segments','group-report','experiments','report-dates','analysis-templates','experiment-summary','segment-overview']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx,{filename:name});
   }
   return {ctx,api:vm.runInContext('analysisTemplates',ctx)};

@@ -252,3 +252,5 @@
 !adapters/infoflow/package-lock.json
 !tests/project-agent.test.mjs
 !scripts/项目助理.md
+!drizzle/0029_agent_actions.sql
+!dist/segment-model.js

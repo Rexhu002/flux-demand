@@ -55,7 +55,7 @@ export function infoflowIntent(event,config,now=Date.now()){
   }else return null;
   if(!message||author===config.botId||!time||now-time>=86400000||time>now+300000)return null;
   const occurredAt=new Date(time).toISOString(),timezone=config.timezone||'Asia/Shanghai';
-  const intent=globalThis.FlowScheduleIntent(text,{occurredAt,timezone,demandId});
+  const intent=globalThis.FlowProjectIntent(text,{occurredAt,timezone,demandId});
   if(!intent)return null;
   const opaque=(...parts)=>createHmac('sha256',config.token).update(JSON.stringify(parts)).digest('hex');
   const eventId=opaque('message',chat,message);

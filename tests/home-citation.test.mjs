@@ -11,7 +11,7 @@ function session(){
     history:{state:null,pushState(){}},experimentKeys:['experimentId'],
     companyId:'acme',companyProfile:{primary_metric:'cost',metricLabel:'消耗'},workspaceState:{access:{}},
     demoMode:false,esc:String,reportToday:()=> '2026-12-11',icon:()=>'',view:{nav:'首页'},dialog:{close(){}},render(){}});
-  for(const file of ['revenue','segments','did','group-report','experiments','manual-tracking','analysis-templates',
+  for(const file of ['revenue','segment-model','segments','did','group-report','experiments','manual-tracking','analysis-templates',
     'experiment-summary','experiment-report','segment-overview','standup','report-reference','reports','pool']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),c,{filename:file});
   }

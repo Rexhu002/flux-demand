@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 const board=new Set(['data-board.js','board-dates.js','hive-board.js','board-analysis.js','board-explorer.js']);
 const groups=new Map([
   ['workspace-profile.js','workspace'],['demand-timeline.js','timeline'],['followup.js','planning'],
-  ['segments.js','observations'],['segment-overview.js','experiments'],['analysis.js','monitor'],
+  ['segment-model.js','observations'],['segment-overview.js','experiments'],['analysis.js','monitor'],
   ['demand-daily.js','reports'],['pool-widths.js','demands'],['assistant-im.js','assistant'],
   ['activity.js','navigation'],['drag.js','controls']
 ]);

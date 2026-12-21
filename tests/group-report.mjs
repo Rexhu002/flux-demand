@@ -2,7 +2,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const ctx=vm.createContext({assert,URL,document:{addEventListener(){}},window:{addEventListener(){}}});
-for(const name of ['china-calendar','workflow','did','segments','experiments','revenue','reports','group-report','demand-daily']){
+for(const name of ['china-calendar','workflow','did','segment-model','segments','experiments','revenue','reports','group-report','demand-daily']){
   vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
 }
 vm.runInContext(`{

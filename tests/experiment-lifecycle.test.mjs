@@ -74,7 +74,7 @@ function fixture(t){
   // midnight calculations in this realm use the same clock as the APIs.
   const app=vm.createContext({Date,URL,document:{addEventListener(){}},window:{addEventListener(){}},
     companyProfile:{primary_metric:'cost',metricLabel:'消耗'}});
-  for(const name of ['china-calendar','segments','workflow','did','experiments','revenue','group-report','manual-tracking','pool']){
+  for(const name of ['china-calendar','segment-model','segments','workflow','did','experiments','revenue','group-report','manual-tracking','pool']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),app,{filename:name+'.js'});
   }
   return {at,api,ingest,save,read,tick,restart,app};

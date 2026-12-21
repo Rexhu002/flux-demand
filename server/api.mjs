@@ -51,7 +51,7 @@ function validateDailyPlacements(samples){
     seen.add(key);
   }
 }
-function validateArms(arms,draft=false){
+export function validateArms(arms,draft=false){
   if(arms===undefined)return;
   if(!Array.isArray(arms))invalid('实验分组配置格式无效');
   if(draft&&!arms.length)return;

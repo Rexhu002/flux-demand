@@ -28,7 +28,7 @@ function fieldDeltas(old,row,fields){
 }
 function armLabel(row){
   return row.experimentArms?.length?row.experimentArms.map(a=>
-    (a.role==='control'?'对照':'实验')+' '+a.name+' · '+a.sid+(a.strategy?' · '+a.strategy:'')).join('；'):row.sid||'';
+    (a.role==='control'?'对照':'实验')+' '+a.name+' · '+a.sid+(a.share!=null?' · 计划 '+a.share+'%':'')+(a.strategy?' · '+a.strategy:'')).join('；'):row.sid||'';
 }
 function sampleMap(row){
   const result=new Map();

@@ -12,7 +12,7 @@ async function main(){
   const dir=mkdtempSync(join(tmpdir(),'agent-')),token=randomUUID(),password=randomUUID();
   const out=resolve(process.argv[2]||'outputs/qa/inbox');mkdirSync(out,{recursive:true});
   const app=spawn(process.execPath,['server/local.mjs'],{cwd:resolve(__dirname,'../..'),env:{DATA_DIR:dir,PORT:'0',
-    FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([{company:'default',id:'chat',label:'如流 · 测试群',token,demandIds:['1001']}])}});
+    FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([{company:'default',id:'chat',label:'如流 · 测试群',token,demandIds:['1001'],actions:['schedule.update','demand.status','experiment.groups']}])}});
   let browser,page;
   try{
     const [ready]=await once(app.stdout,'data',{signal:AbortSignal.timeout(10000)});
@@ -22,7 +22,9 @@ async function main(){
       assert.equal(res.status,200);return res.json();
     };
     await query({revision:0,changes:[{c:'demands',k:'1001',v:{id:1001,title:'推荐卡排序',owner:'',cat:'广告体验',priority:'P1 高',
-      state:'待排期',created:'2026-12-01',updated:'2026-12-01',logs:[],rank:1,planStart:'2026-12-21',planEnd:'2026-12-23'}}]});
+      state:'待排期',placements:['feed'],sidStart:'2020-11-19',sid:'b',expStart:'2020-11-20',
+      experimentArms:[{role:'control',name:'对照组',sid:'a',strategy:'原策略',share:50},{role:'treatment',name:'实验组',sid:'b',strategy:'调整',share:50}],
+      created:'2026-12-01',updated:'2026-12-01',logs:[],rank:1,planStart:'2026-12-21',planEnd:'2026-12-23'}}]});
     const executablePath=[process.env.CHROME_BIN,'/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&existsSync(p));
     browser=await chromium.launch({executablePath,headless:true});
     page=await browser.newPage({httpCredentials:{username:'owner',password},viewport:{width:1360,height:840},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
@@ -75,8 +77,33 @@ async function main(){
     await inbox.locator('[data-pi=reject]').click();
     await inbox.getByText(/已忽略建议/).waitFor();
     assert.equal((await query()).revision,2);
+    await inbox.locator('[data-pi=create]').click();
+    await inbox.locator('[name=paste]').fill('状态改为实验中');
+    await inbox.getByText('生成待确认预览').click();
+    await inbox.getByText('确认更新状态').click();
+    await inbox.getByText(/需求状态已更新/).waitFor();
+    assert.equal((await query()).records.demands[0].state,'实验中');
+    message.data.raw.message.header.messageid='event-2';
+    message.data.raw.message.body[1].content='AD-1001 第1段 2020-11-22 实验组 SID=b1,b2 流量=40%；对照组 流量=60% 原因 调整分流';
+    await emit(message);assert.equal(log.at(-1),'proposed');
+    await inbox.locator('[data-pi=refresh]').click();
+    await inbox.getByText('确认切换分段').waitFor();
+    await page.screenshot({path:join(out,'experiment.png')});
+    await inbox.locator('[data-pi=revise]').click();
+    assert.equal(await inbox.locator('[name=sid1]').inputValue(),'b1,b2');
+    await inbox.locator('[name=share1]').fill('35');
+    await inbox.getByText('生成待确认预览').click();
+    await inbox.getByText('35%',{exact:true}).waitFor();
+    assert.equal((await query()).revision,3);
+    await inbox.getByText('确认切换分段').click();
+    await inbox.getByText(/计划流量已更新/).waitFor();
+    const saved=(await query()).records.demands[0];
+    assert.equal(saved.segmentHistory[0].sid,'b');
+    assert.equal(saved.sid,'b1,b2');
+    assert.equal(saved.experimentArms[1].share,35);
+    assert.equal(saved.expStart,'2020-11-23');
     assert.deepEqual(errors,[]);
-    console.log('PASS isolated app, authenticated activation, replay, mobile, revise, approve, history, detail, paste and ignore');
+    console.log('PASS isolated app, authenticated activation, replay, mobile, revise, approve, history, detail, paste, ignore, status, SID and traffic shares');
   }catch(e){
     if(page){
       console.log((await page.locator('body').innerText()).slice(-460));

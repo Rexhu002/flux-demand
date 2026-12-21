@@ -10,7 +10,7 @@ class FixedDate extends Date {
   constructor(...args){super(...(args.length?args:[FixedDate.now()]));}
   static now(){return Date.parse(noon(11));}
 }
-const files=['database','china-calendar','workflow','activity','workspace-profile','revenue','segments','did','group-report',
+const files=['database','china-calendar','workflow','activity','workspace-profile','revenue','segment-model','segments','did','group-report',
   'experiments','manual-tracking','analysis-templates','experiment-summary','experiment-report','segment-overview',
   'inspect','demand-daily','standup-store','standup','report-reference','reports','pool','home','assistant','assistant-evidence'];
 const scripts=files.map(file=>new vm.Script(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),{filename:file+'.js'}));

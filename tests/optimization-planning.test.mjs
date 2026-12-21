@@ -55,7 +55,7 @@ test('directory opens the displayed DID comparison and a workspace click explici
   assert.equal(ctx.directorySummary(entry,{closest:()=>true}),workspace);
 });
 test('a CPA trend preset identifies the separate primary metric for overview and citation',()=>{
-  const ctx=load(['revenue','did','segments','group-report','experiments','analysis-templates']);
+  const ctx=load(['revenue','did','segment-model','segments','group-report','experiments','analysis-templates']);
   const api=runInContext('analysisTemplates',ctx);
   const stage={number:1,placements:['feed'],expStart:'2026-12-01',analysisMetric:'cost'};
   const scope=ctx.reportPlacementScope('one',17,stage);

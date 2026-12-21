@@ -6,7 +6,7 @@ import vm from 'node:vm';
 function session(){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){},location:{}},history:{state:null},URLSearchParams,
     HTMLElement:class{},customElements:{define(key,ctor){if(key==='external-experiment')ctx.Report=ctor;}},companyId:'acme',experimentKeys:['experimentId'],demoMode:false,reportToday:()=> '2026-12-12',esc:String});
-  for(const name of ['revenue','did','segments','group-report','experiments','manual-tracking','inspect','experiment-report','report-reference']){
+  for(const name of ['revenue','did','segment-model','segments','group-report','experiments','manual-tracking','inspect','experiment-report','report-reference']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx,{filename:name});
   }
   return ctx;

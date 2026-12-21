@@ -232,3 +232,90 @@ test('scheduled experiment receives no new job or SID changes from a preview, re
   assert.equal(current.sidStart,record.v.sidStart);
   assert.equal(current.state,'实验中');
 });
+
+const groupUpdate='AD-1001 第1段 2020-11-22 对照组 流量=60%；实验组 SID=b1,b2 流量=40% 原因 对照调整';
+function fromChat(content,id='group1'){
+  const e=groupEvent(content);
+  e.data.raw.message.header.messageid=id;
+  return infoflowIntent(e,settings);
+}
+async function expanded(t){
+  const h=await setup(t),apps=JSON.parse(h.env.FLOWDESK_AGENT_CONNECTORS);
+  apps[0].actions=['schedule.update','demand.status','experiment.groups'];
+  h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(apps);await h.toggle();
+  const initial=change(1001,{state:'实验中',placements:['feed'],expStart:'2020-11-20',sidStart:'2020-11-19',sid:'b',
+    experimentArms:[{role:'control',name:'对照组',sid:'a',strategy:'原策略',share:50},{role:'treatment',name:'实验组',sid:'b',strategy:'调整',share:50}],
+    sidDaily:[{date:'2020-11-21',sid:'b',placement:'feed',impressions:12,clicks:1,spend:3,deep:1,updatedAt:'2020-11-22T00:00:00Z'}]});
+  await ok(h.call('/api/workspace',{revision:1,changes:[initial]}));
+  return {...h,initial:initial.v,read:async()=> (await ok(h.call('/api/workspace'))).records.demands.find(r=>r.id===1001)};
+}
+test('Ruliu group change seals a hydrated stage, validates all shares and SIDs, refuses old stages and preserves immutable records',async t=>{
+  const {call,sql,read,initial}=await expanded(t);
+  const input=fromChat(groupUpdate);
+  assert.equal(input.action,'experiment.groups');
+  const post=values=>call('suggestions',{...input,values:{...input.values,...values}},token);
+  for(const change of [{share:51},{share:-1},{sid:'a'},{sid:'a,b'},{sid:'x,x'},{strategy:'改策略'},{share:'10'}])
+    assert.equal((await post({changes:[{name:'实验组',...change}]})).status,422);
+  for(const effectiveDate of ['2999-01-01','2020-11-20','2020-02-30'])assert.equal((await post({effectiveDate})).status,422);
+  assert.equal((await post({segment:2})).status,409);
+  const receipt=await ok(post({}),201),path='suggestions/'+receipt.id;
+  assert.doesNotMatch(JSON.stringify(receipt),/b1|实验组|sid/);
+  const stale=await ok(call('suggestions',fromChat(groupUpdate,'other'),token),201);
+  assert.deepEqual(await read(),initial);
+  const preview=await ok(call(path));assert.equal(preview.before.arms[1].share,50);
+  assert.equal((await call(path+'/decision',decision,token)).status,403);
+  await ok(call(path+'/decision',decision));
+  await ok(call(path+'/decision',decision));
+  const row=await read();
+  assert.equal(row.segmentHistory.length,1);
+  assert.equal(row.segmentHistory[0].closed,'2020-11-22');
+  assert.deepEqual(row.segmentHistory[0].sidDaily,initial.sidDaily);
+  assert.deepEqual(row.segmentHistory[0].experimentArms,initial.experimentArms);
+  assert.deepEqual(row.sidDaily,[]);
+  assert.equal(row.sid,'b1,b2');assert.equal(row.expStart,'2020-11-23');assert.equal(row.state,'实验中');
+  assert.deepEqual(row.experimentArms.map(a=>a.share),[60,40]);
+  assert.match(sql("SELECT detail FROM audit_events WHERE request_id=? AND action='experiment.group'",receipt.id)[0].detail,/40%/);
+  assert.equal((await call('suggestions/'+stale.id+'/decision',decision)).status,409);
+  assert.equal((await call('suggestions/'+stale.id+'/revise',{version:1,demandVersion:'r3',values:input.values})).status,409);
+  assert.equal((await ok(call('suggestions',input,token))).status,'approved');
+});
+test('share-only change starts a new stage; reason required for approval; zero is valid',async t=>{
+  const {call,read}=await expanded(t);
+  const input=fromChat('AD-1001 第1段 2020-11-22 实验组 流量=0%');
+  const {id}=await ok(call('suggestions',input,token),201),path='suggestions/'+id;
+  assert.equal((await call(path+'/decision',decision)).status,422);
+  await ok(call(path+'/revise',{version:1,values:{...input.values,reason:'暂停该组'},demandVersion:'r2'}));
+  await ok(call(path+'/decision',{decision:'approve',version:2}));
+  const row=await read();
+  assert.equal(row.sid,'b');assert.equal(row.experimentArms[1].share,0);assert.equal(row.segmentHistory[0].experimentArms[1].share,50);
+});
+test('explicit status changes preserve arms and actual launch, closing asks for cutoff, reopening clears it',async t=>{
+  const {call,read,initial}=await expanded(t);
+  assert.equal(fromChat('AD-1001 状态改成已结束？'),null);
+  assert.equal(fromChat('AD-1001 实验已上线'),null);
+  const status=fromChat('AD-1001 需求状态改为已结束');
+  const {id}=await ok(call('suggestions',status,token),201),path='suggestions/'+id;
+  assert.equal((await call(path+'/decision',decision)).status,422);
+  await ok(call(path+'/revise',{version:1,values:{state:'已结束',externalEnd:'2020-11-23'},demandVersion:'r2'}));
+  await ok(call(path+'/decision',{decision:'approve',version:2}));
+  assert.equal((await read()).externalEnd,'2020-11-23');
+  assert.equal((await ok(call('suggestions?view=history'))).count,1);
+  const reopen=await ok(call('suggestions',fromChat('AD-1001 状态改为开发中','reopen'),token),201);
+  await ok(call('suggestions/'+reopen.id+'/decision',decision));
+  const row=await read();assert.equal(row.state,'开发中');assert.equal(row.externalEnd,undefined);
+  assert.equal(row.launchDate,undefined);assert.deepEqual(row.experimentArms,initial.experimentArms);
+});
+test('old schedule-only connectors and delivery users cannot propose, read or approve status or group changes',async t=>{
+  const {call,west}=await expanded(t);await west.toggle();
+  const set=(revision,operation)=>ok(call('/api/team-access',{revision,operation}));
+  await set(0,{type:'saveRole',id:'coord',name:'排期协调',permissions:['demand.read','delivery.progress.update']});
+  await set(1,{type:'saveMember',id:'dev-role',subject:dev.subject,displayName:'样例',roleId:'coord',demandIds:[1001],revenueScopes:[],expiresAt:null});
+  for(const input of [fromChat(groupUpdate),fromChat('AD-1001 状态改为暂停','pause')]){
+    assert.equal((await west.call('suggestions',input,other)).status,403);
+    const {id}=await ok(call('suggestions',input,token),201);
+    assert.equal((await call('suggestions',input,dev)).status,403);
+    assert.equal((await call('suggestions/'+id,null,dev)).status,404);
+    assert.equal((await call('suggestions/'+id+'/decision',decision,dev)).status,404);
+  }
+  assert.equal((await ok(call('suggestions?view=counts',null,dev))).count,0);
+});

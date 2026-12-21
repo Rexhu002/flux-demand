@@ -56,7 +56,7 @@ test('company jobs import full days into existing views with scoped credentials,
   assert.equal(ws.records.demands[0].segmentHistory[0].sidDaily.length,3);
   assert.equal(ws.records.demands[0].sidDaily.length,1);
   const ui=vm.createContext({reportToday:()=>'2025-01-07',document:{addEventListener(){}},window:{addEventListener(){}}});
-  for(const name of ['segments','experiments','revenue','group-report','manual-tracking'])
+  for(const name of ['segment-model','segments','experiments','revenue','group-report','manual-tracking'])
     vm.runInContext(readFileSync(new URL('dist/'+name+'.js',root),'utf8'),ui);
   const historic=ws.records.demands[0].segmentHistory[0];
   const [report]=ui.scopedMetricGroups(historic);
