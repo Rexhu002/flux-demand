@@ -1,0 +1,92 @@
+// Localhost only. The app and both credentials are disposable; no IM network calls.
+const {chromium}=require('playwright-core');
+const {join,resolve}=require('node:path');
+const {existsSync,mkdtempSync,rmSync,mkdirSync}=require('node:fs');
+const {spawn}=require('node:child_process');
+const {randomUUID}=require('node:crypto');
+const {tmpdir}=require('node:os');
+const {once}=require('node:events');
+const assert=require('node:assert/strict');
+async function main(){
+  const {listenInfoflow}=await import('../../adapters/infoflow/bridge.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'agent-')),token=randomUUID(),password=randomUUID();
+  const out=resolve(process.argv[2]||'outputs/qa/inbox');mkdirSync(out,{recursive:true});
+  const app=spawn(process.execPath,['server/local.mjs'],{cwd:resolve(__dirname,'../..'),env:{DATA_DIR:dir,PORT:'0',
+    FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([{company:'default',id:'chat',label:'如流 · 测试群',token,demandIds:['1001']}])}});
+  let browser,page;
+  try{
+    const [ready]=await once(app.stdout,'data',{signal:AbortSignal.timeout(10000)});
+    const url='http://'+String(ready).match(/127\.0\.0\.1:\d+/)[0],auth='Basic '+Buffer.from('owner:'+password).toString('base64');
+    const query=async body=>{
+      const res=await fetch(url+'/api/workspace',{method:body?'POST':'GET',headers:{authorization:auth,'content-type':'application/json'},body:body&&JSON.stringify(body)});
+      assert.equal(res.status,200);return res.json();
+    };
+    await query({revision:0,changes:[{c:'demands',k:'1001',v:{id:1001,title:'推荐卡排序',owner:'',cat:'广告体验',priority:'P1 高',
+      state:'待排期',created:'2026-12-01',updated:'2026-12-01',logs:[],rank:1,planStart:'2026-12-21',planEnd:'2026-12-23'}}]});
+    const executablePath=[process.env.CHROME_BIN,'/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&existsSync(p));
+    browser=await chromium.launch({executablePath,headless:true});
+    page=await browser.newPage({httpCredentials:{username:'owner',password},viewport:{width:1360,height:840},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
+    const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    page.setDefaultTimeout(6000);
+    await page.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
+    await page.goto(url+'/#company/agent');
+    const inbox=page.locator('#project-inbox');
+    await page.locator('[data-inbox-settings]').click();
+    await inbox.getByText('启用接入',{exact:true}).click();
+    await inbox.getByText('停用接入',{exact:true}).waitFor();
+    await inbox.locator('[data-dismiss]').click();
+    const log=[];
+    const emit=listenInfoflow({on(){}},{company:'default',url,appId:'offline',appSecret:'unused',token,
+      botId:'90',groups:[{id:'101',senders:['author']}]},fetch,s=>log.push(s));
+    const message={data:{chatType:'group',msgType:'mixed',raw:{groupid:101,message:{
+      header:{fromuserid:'author',messageid:'event-1',servertime:Date.now()},body:[
+        {type:'AT',robotid:90},{type:'TEXT',content:'AD-1001 研发改到 2026年12月22日至24日，预计25日上线'}]}}}};
+    await emit(message);await emit(message);assert.deepEqual(log,['proposed','replayed']);
+    assert.equal((await query()).revision,1);
+    await page.goto(url+'/#home');await page.reload();
+    await page.locator('.top [data-inbox]').filter({hasText:'1'}).click();
+    await inbox.locator('[data-pi=revise]').waitFor();
+    await page.screenshot({path:join(out,'review.png')});
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await inbox.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.screenshot({path:join(out,'mobile.png')});
+    await page.setViewportSize({width:1360,height:840});
+    await inbox.locator('[data-pi=revise]').click();
+    await inbox.locator('[name=planEnd]').fill('2026-12-25');
+    await inbox.getByText('生成待确认预览').click();
+    await inbox.getByText('2026-12-25',{exact:true}).waitFor();
+    assert.equal((await query()).revision,1);
+    await inbox.locator('[data-pi=approve]').click();
+    await inbox.getByText(/排期已更新/).waitFor();
+    const next=await query();
+    assert.equal(next.revision,2);
+    assert.equal(next.records.demands[0].planEnd,'2026-12-25');
+    assert.equal(next.records.demands[0].state,'待排期');
+    await inbox.locator('[data-tab=history]').click();
+    await inbox.locator('summary').click();
+    await inbox.getByText(/于 .*调整/).waitFor();
+    await page.screenshot({path:join(out,'history.png')});
+    await inbox.locator('[data-pi=detail]').click();
+    await page.locator('#detail [data-inbox]').click();
+    await inbox.locator('[data-pi=create]').click();
+    await inbox.locator('[name=paste]').fill('研发排期 2026 年 12 月 26 日至 28 日');
+    assert.equal(await inbox.locator('[name=planEnd]').inputValue(),'2026-12-28');
+    await inbox.getByText('生成待确认预览').click();
+    await inbox.locator('[data-pi=reject]').click();
+    await inbox.getByText(/已忽略建议/).waitFor();
+    assert.equal((await query()).revision,2);
+    assert.deepEqual(errors,[]);
+    console.log('PASS isolated app, authenticated activation, replay, mobile, revise, approve, history, detail, paste and ignore');
+  }catch(e){
+    if(page){
+      console.log((await page.locator('body').innerText()).slice(-460));
+      await page.screenshot({path:join(out,'failure.png')});
+    }
+    throw e;
+  }finally{
+    await browser?.close();
+    app.kill();await once(app,'exit',{signal:AbortSignal.timeout(4000)}).catch(()=>app.kill('SIGKILL'));
+    rmSync(dir,{recursive:true,force:true});
+  }
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

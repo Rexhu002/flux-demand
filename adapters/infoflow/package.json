@@ -1,0 +1,9 @@
+{
+  "name": "flowdesk-infoflow",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@core-workspace/infoflow-sdk-nodejs": "0.1.7"
+  }
+}

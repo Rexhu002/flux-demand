@@ -428,6 +428,7 @@ async function startWorkspace(){
     if(browserReportStorage())restoreBrowserReportSnapshots();
     updateRowsFromDatabase();
     restoreDemandPreferences(workspaceState.access?.preferenceOwner);
+    globalThis.ProjectInbox?.start();
     if(view.nav==='实验数据')restoreExperimentRoute();
     render();
     document.querySelector('#app').hidden=false;

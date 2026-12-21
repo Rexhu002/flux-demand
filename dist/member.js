@@ -246,7 +246,7 @@ function renderMemberWorkspace(state,notice=''){
   const demandSection=!access.assignedProgress&&(demands.length||access.canEditDelivery)?'<section class="pool member-panel"><h2>我的需求</h2>'+
     memberDemandTable(demands,access.canEditDelivery,access.activity?.audit)+'</section>':'';
   host.innerHTML=access.assignedProgress?memberSections(demands,access,company,switcher,notice):'<header class="member-head"><div><p>流策 · 成员工作台</p><h1>'+esc(company?.name||'公司空间')+'</h1></div>'+
-    '<div class="member-actions"><flow-skin-trigger></flow-skin-trigger>'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
+    '<div class="member-actions">'+(access.canEditDelivery?'<button class="outline" type="button" data-inbox="">待确认</button>':'')+'<flow-skin-trigger></flow-skin-trigger>'+switcher+'<button class="outline" type="button" data-member-refresh>刷新数据</button></div></header>'+
     '<p id="member-status" role="status" aria-live="polite">'+esc(notice)+'</p>'+demandSection+revenue+
     (access.activity?.usage?'<p class="member-empty">工作台记录需求变更和功能使用次数。</p>':'')+
     (!demandSection&&!revenue?'<section class="pool member-panel"><p class="member-empty">当前空间暂无可查看的记录。</p></section>':'')+
@@ -254,6 +254,7 @@ function renderMemberWorkspace(state,notice=''){
   document.getElementById('app').hidden=true;
   document.getElementById('db-loading').hidden=true;
   host.hidden=false;
+  globalThis.ProjectInbox?.start();
   if(access.assignedProgress&&host.querySelector('.gscroll')?.querySelector?.('.gantt')){
     mountGantt(host,month=>{
       history.replaceState(null,'','#demands/gantt/'+month);

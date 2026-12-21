@@ -1,3 +1,4 @@
+import {agentApi} from './agent.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {experimentSourceApi} from './experiment-sources.mjs';
 import {sitesDisplayName} from './identity.mjs';
@@ -254,6 +255,8 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       if(url.pathname==='/api/assistant/im')return await assistantImApi(request,env,companyId,manager,fetch,db);
       return await assistantAiApi(request,env);
     }
+    if(url.pathname.startsWith('/api/agent/v1/'))
+      return await agentApi(request,db,env,{actor:manager,entries:companyGrants});
     if(managementRole){
       if(isActivityRoute(url.pathname)){
         if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();

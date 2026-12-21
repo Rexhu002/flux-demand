@@ -241,3 +241,14 @@
 !tests/experiment-consistency.test.mjs
 !tests/experiment-lifecycle.test.mjs
 !tests/workday-boundaries.test.mjs
+!dist/project-inbox.css
+!dist/project-inbox.js
+!dist/agent-intent.js
+!drizzle/0028_project_agent.sql
+!server/agent.mjs
+!adapters/infoflow/bridge.mjs
+!adapters/infoflow/check.mjs
+!adapters/infoflow/package.json
+!adapters/infoflow/package-lock.json
+!tests/project-agent.test.mjs
+!scripts/项目助理.md
