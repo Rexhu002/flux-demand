@@ -9,12 +9,13 @@ globalThis.ProjectInbox=(()=>{
   const eligible=row=>row&&!row.archived&&(row.state!=='已结束'||!workspaceState.access?.restricted)&&row.visibility!=='private'&&(!workspaceState.access?.restricted||row.canEditDelivery);
   const targets=()=>workspaceState.records.demands.filter(eligible);
   const marker=n=>n?' <b>'+n+'</b>':'';
+  const labelForProject=()=>typeof projectEdition!=='undefined'&&projectEdition?'本项目待确认':'待确认';
   function launch(row,compact=false){
     if(unavailable()||!eligible(row))return '';
     const n=counts[row.id]||0;
     const ask=!compact&&canChat()?'<button type="button" class="outline" data-agent-chat="'+row.id+'">问助理</button>':'';
     return ask+'<button type="button" class="'+(compact?'scene-link':'outline')+'" data-inbox="'+row.id+'" '+
-      (compact?'data-compact '+(!n?'hidden':''):'')+'>'+(n?'待确认'+marker(n):'项目建议')+'</button>';
+      (compact?'data-compact '+(!n?'hidden':''):'')+'>'+(n?labelForProject()+marker(n):'项目建议')+'</button>';
   }
   async function api(route,body){
     if(unavailable())throw Error('当前空间不可用');
@@ -44,7 +45,7 @@ globalThis.ProjectInbox=(()=>{
       for(const button of document.querySelectorAll('[data-inbox]')){
         const id=button.dataset.inbox,n=id?counts[id]:total;
         button.hidden=button.hasAttribute('data-compact')&&!n;
-        button.innerHTML=id?(n?'待确认'+marker(n):'项目建议'):icon('check')+'<span>待确认</span>'+marker(n);
+        button.innerHTML=id?(n?labelForProject()+marker(n):'项目建议'):icon('check')+'<span>待确认</span>'+marker(n);
         if(!id)button.setAttribute('aria-label','我的待确认 · '+total+' 项');
       }
     }catch{/* The inbox itself reports errors. Never block workspace startup. */}

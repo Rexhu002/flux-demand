@@ -141,3 +141,80 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   .vw-tools{padding:12px}
   .vw-insert,.vw-editor>input,.vw-editor>textarea{padding-inline:14px}
 }
+
+/* Project results and document handoff */
+#project-space .v-data .pool-experiment-result{width:100%;white-space:normal;max-width:none}
+.v-comparisons,.v-comparison{display:grid;min-width:0;gap:9px}
+#project-space .v-comparisons small{font-size:.875rem;line-height:1.5}
+.v-comparison{border-top:1px solid var(--vline);padding-top:10px}
+.v-compare-label,.v-values{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px}
+.v-compare-label{justify-content:space-between;font-size:1rem}
+.v-values{font-size:.9rem;font-variant-numeric:tabular-nums;color:var(--muted)}
+.v-values>span{white-space:nowrap}
+.v-values b{font-weight:600}
+.v-values>span:first-child{font-weight:650;color:var(--ink)}
+#project-space .vw-editor .vw-tools select{width:auto;flex:0 1 auto;padding-right:30px}
+#project-space .vw-editor .vw-tools{padding-block:8px}
+#project-space .vw-editor>input{padding-block:12px;min-height:48px}
+#project-space .vw-editor .vw-insert{padding-bottom:10px;border-bottom:1px solid var(--vline)}
+#project-space .vw-insert button{min-height:30px;padding:4px 10px;font-size:.875rem}
+#project-space .vw-editor>textarea{padding-top:14px;min-height:max(360px,calc(100dvh - 502px))}
+#project-space .vw-editor>textarea[hidden]{display:none}
+.v-doc-origin,.v-meeting{margin:0;color:var(--forest);font-size:.93rem}
+.v-doc-origin{display:flex;gap:8px;align-items:center;overflow-wrap:anywhere}
+.v-doc-origin svg{width:18px;flex:none}
+.v-meeting summary,.v-more-metrics summary{cursor:pointer;padding-block:6px}
+.v-more-metrics{margin:8px 0;color:var(--forest);font-size:.9rem}
+.v-more-metrics>.experiment-core{color:var(--ink)}
+.v-report [data-v-coverage]{color:var(--forest);margin:6px 0;font-size:.9rem;font-weight:550}
+.v-report [data-v-coverage].v-missing{color:var(--amber,#965419)}
+#experiments .v-directory-toggle{display:none}
+.v-report .reference-tools button{white-space:nowrap}
+@media(max-width:800px){
+  #experiments .v-directory-toggle{display:inline-flex;align-items:center;gap:6px;min-height:36px;margin-bottom:8px}
+  #experiments .v-directory-toggle[aria-expanded=false]+.v-report>.exp-directory{display:none}
+  #experiments .v-report{grid-template-columns:minmax(0,1fr)}
+  .v-report .exp-heading,.v-report .exp-heading>.exp-actions{gap:6px;align-items:center}
+  .v-report .exp-heading>.exp-actions{display:flex;flex-wrap:wrap;width:auto}
+  .v-report .exp-actions .outline,.v-report .reference-tools button{padding:6px 9px;min-height:34px;width:auto;flex:none;font-size:.875rem}
+  .v-report .experiment-report-heading,.v-report .reference-tools{display:flex;flex-wrap:wrap;gap:6px;margin-block:6px}
+  .v-report .strategy-matrix table{min-width:415px;table-layout:auto}
+  .v-report .strategy-matrix :is(th,td){white-space:nowrap;padding-inline:8px}
+  #project-space .vw-grid:has(.vw-editor) .vw-paper{order:-1}
+  #project-space .vw-tools>div{gap:10px}
+  #project-space .vw-editor .vw-tools{gap:5px}
+  #project-space .vw-editor .vw-tools select{max-width:112px}
+  #project-space .vw-editor .vw-insert{flex-wrap:nowrap;overflow:auto}
+  #project-space .vw-editor .vw-insert button{flex:none}
+  .v-values{gap:6px 12px}
+}
+.v-values .exp-delta-down{color:#137450}
+.v-values .exp-delta-up{color:#ae3235}
+#experiments .v-report .v-more-toggle{display:none}
+@media(max-width:800px){
+  main:has(#experiments:not([hidden]) .v-report)>.intro{display:none}
+  #experiments .v-report .v-more-toggle{display:inline-flex;order:1}
+  .v-report .exp-detail:not(.v-expanded) .exp-heading .exp-actions>:not(.v-more-toggle,[data-project-back],[data-nav]),
+  .v-report .exp-detail:not(.v-expanded) :is(.segment-actions,.experiment-config),
+  .v-report .exp-detail:not(.v-expanded) .reference-tools:has([data-intent=analysis])>:not([data-intent=analysis]),
+  .v-report .exp-detail:not(.v-expanded) .analysis-tools>:not(.rd-filter,.report-place-filter,.analysis-range,[data-analysis-reset]){display:none}
+  #experiments .v-report .exp-detail{padding:12px}
+  #experiments .v-report .exp-heading{display:flex;flex-wrap:wrap;gap:6px}
+  .v-report .exp-heading .code{margin:0}
+  .v-report .exp-heading .record-title-line h2{font-size:1.2rem}
+  #experiments .v-report .experiment-segment-context{margin:6px 0;padding:0}
+  #experiments .v-report .report-segment-bar{margin:4px 0;gap:4px;padding:0}
+  .v-report .report-segment-bar label{width:100%;display:flex;align-items:center}
+  .v-report .report-segment-bar label select{width:0;flex:1;min-width:0}
+  #experiments .v-report .experiment-report-heading{margin:6px 0;padding:6px 0;gap:4px}
+  #experiments .v-report .reference-tools{margin:0}
+  #experiments .v-report .analysis-tools{margin:6px 0;gap:6px;padding:0}
+  #experiments .v-report .analysis-tools :is(.rd-open,.report-place-filter summary){padding:6px;font-size:.875rem;min-height:34px;gap:4px}
+  #experiments .v-report .external-report-source{margin:8px 0;padding:0}
+  #experiments .v-report .report-group-choice{margin:6px 0}
+  #experiments .v-report .segment-overview{margin-block:6px;padding-block:8px}
+  #experiments .v-report .experiment-focus{padding-block:6px;margin-block:6px}
+}
+
+#feedback-form select.v-fixed-demand{appearance:none;background-image:none;cursor:default}
+.v-doc-origin{margin-bottom:12px}

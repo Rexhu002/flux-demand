@@ -132,7 +132,7 @@ const projectProgress=(()=>{
   }
   function follow(item,row){
     if(item.ref&&canRecordExperiment(row))return '<button class="scene-link" type="button" data-edit-reference="'+esc(item.ref.id)+'" data-row="'+row.id+'" data-intent="follow">更新跟进</button>';
-    if(item.feedback)return '<button class="scene-link" type="button" data-feedback-id="'+esc(item.feedback.id)+'" data-feedback-return="'+row.id+'">查看反馈</button>';
+    if(item.feedback)return '<button class="scene-link" type="button" data-feedback-id="'+esc(item.feedback.id)+'" data-feedback-return="'+row.id+'">'+(typeof view!=='undefined'&&view.nav==='项目空间'?'更新跟进':'查看反馈')+'</button>';
     return '';
   }
   function evidence(row,refs){

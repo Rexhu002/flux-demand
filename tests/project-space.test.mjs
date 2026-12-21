@@ -35,3 +35,17 @@ test('V2 documents round-trip with authorized workspace records, omit bodies fro
   const home=await (await request('?view=home')).json();
   assert.equal(home.records.demands[0].projectDocs,undefined);
 });
+
+test('project follow-up records retain the source revision without copying document text',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const sourceDoc={id:sample.id,version:1};
+  const feedback={id:'doc-review',text:'确认覆盖',sourceDoc,meeting:'',meetingDate:'2026-12-21',demandId:1001,
+    owner:'',dueDate:'2026-12-22',status:'待跟进',createdAt:at,updatedAt:at,updates:[]};
+  const post=v=>workspaceApi(new Request('https://local.test/api/workspace',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:0,changes:[{c:'feedback',k:v.id,v}]})}),db);
+  for(const bad of [null,{...sourceDoc,version:0},{...sourceDoc,id:'../invalid'},{...sourceDoc,body:'unwanted'}])
+    assert.equal((await post({...feedback,sourceDoc:bad})).status,400);
+  assert.equal((await post(feedback)).status,200);
+  const data=await (await workspaceApi(new Request('https://local.test/api/workspace?view=work'),db)).json();
+  assert.deepEqual(data.records.feedback[0].sourceDoc,sourceDoc);
+});

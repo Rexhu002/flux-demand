@@ -205,10 +205,36 @@ function compactExperimentResult(candidates,method,source,reason='',row){
     (splitLabel?'<small class="direction-mix">'+splitLabel+'</small>':'')+
     (others?'<small class="compact-changes">'+others+'</small>':!best?'<small>'+esc(reason||(did?'等待干预前后完整数据':'等待完整日数据'))+'</small>':'')+'</span>';
 }
-function compactWorkspaceResult(row,readings){
+// Project cards must attribute each secondary metric to the same comparison.
+function projectComparisons(run,stage,method,candidates){
+  const did=method==='did',metric=experimentMetricSpec(run);
+  const bounds=reportDates.limits(stage,method);
+  const eligible=bounds&&reportDates.inspect(bounds,bounds.start,bounds.through,[]);
+  const pairs=did?run.overview.didPairs:run.overview.pairs;
+  const source=run.aggregation==='workspace'?'工作区数据':'外部取数';
+  const metricCell=(item,key)=>{
+    const change=item.changes?.[key],net=item.net?.[key];
+    const value=Number.isFinite(change)?change:net?.effect;
+    const formatted=Number.isFinite(change)?summaryPercent(change):Number.isFinite(value)?
+      groupNumber(value,({cost:' 元',cpa:' 元',ctr:' 个百分点',cvr:' 个百分点'})[key]||' 次',true):'—';
+    return '<span>'+esc(poolCountLabels[key]||poolMetricNames[key])+' <b class="exp-delta-'+(value>0?'up':value<0?'down':'flat')+'">'+esc(formatted)+'</b></span>';
+  };
+  const entries=candidates.map(item=>{
+    const pair=pairs.find(p=>JSON.stringify([!!p.split,p.control,p.treatment])===item.pairKey);
+    const days=pair?.metricDays?.[metric.key]||pair;
+    const count=(n,total)=>n+(total>=n&&n>0?'/'+total:'')+' 天';
+    const coverage=did?'干预前 '+count(days.pre,eligible?.pre)+' · 干预后 '+count(days.post,eligible?.post):'有效 '+count(days.n,run.eligible??eligible?.post);
+    const keys=[...new Set([metric.key,'cost','click','deep','ctr','cvr','cpa'])];
+    return '<span class="v-comparison"><span class="v-compare-label"><strong>'+esc(item.group)+'</strong><small>'+esc(coverage)+'</small></span>'+
+      '<span class="v-values">'+keys.map(k=>metricCell(item,k)).join('')+'</span></span>';
+  });
+  return '<span class="v-comparisons" data-summary-source="'+(run.aggregation==='workspace'?'workspace':'external')+'" data-summary-method="'+method+'">'+
+    '<small>'+source+' · '+(did?'DID 相对净变化':'普通实验 · 原值涨幅')+' · 当前分段完整日</small>'+entries.join('')+'</span>';
+}
+function compactWorkspaceResult(row,readings,project=false){
   const w=summaryDidWindow(row);
   if(typeof workspaceSegmentOverview==='function'){
-    return compactExternalResult(workspaceSegmentOverview(row),w?'did':'ordinary');
+    return compactExternalResult(workspaceSegmentOverview(row),w?'did':'ordinary',project?overviewStage(row,activeSegment(row)):null);
   }
   if(w){
     const pairs=workspaceDidComparisons(row,w);
@@ -234,9 +260,10 @@ function externalDidCandidates(run){
 function overviewHasPairs(run,did){
   return Boolean((did?run?.overview?.didPairs:run?.overview?.pairs)?.length);
 }
-function compactExternalResult(run,method){
+function compactExternalResult(run,method,projectStage=null){
   if(run.overview){
     const did=method==='did',candidates=did?externalDidCandidates(run):externalOrdinaryCandidates(run);
+    if(projectStage&&candidates.length)return projectComparisons(run,projectStage,method,candidates);
     const reason=did&&run.overview.didEmpty?didOverviewEmptyText(run.overview.didEmpty):
       !candidates.length&&overviewHasPairs(run,did)?experimentMetricSpec(run).label+' 暂无可比数据':'';
     return compactExperimentResult(candidates,method,(run.aggregation==='workspace'?'工作区':'外部取数')+' · 全部版位 · 当前分段',reason,run);
@@ -250,10 +277,10 @@ function compactExternalResult(run,method){
   for(const c of candidates)c.changes=Object.fromEntries(Object.keys(poolMetricNames).map(k=>[k,measuredDirection(externalDirectionValue(c.baseline,k),externalDirectionValue(c.values,k))?.lift]));
   return candidates.length?compactExperimentResult(candidates,'ordinary','外部取数 · 各版位最近完整日','',run):'';
 }
-function poolExperimentResult(row,readings=[],company){
+function poolExperimentResult(row,readings=[],company,project=false){
   const stage=row.experimentReadout||row,method=summaryDidWindow(stage)?'did':'ordinary';
-  const external=externalAvailabilityLabel(row,false,company,method);
-  return '<span class="pool-experiment-result">'+external+'<span class="compact-fallback">'+compactWorkspaceResult(stage,readings)+'</span></span>';
+  const external=externalAvailabilityLabel(row,false,company,method,project);
+  return '<span class="pool-experiment-result">'+external+'<span class="compact-fallback">'+compactWorkspaceResult(stage,readings,project)+'</span></span>';
 }
 // One read and one comparable result per directory item. Never show the
 // ordinary workspace total under a DID badge from an external source.
@@ -289,14 +316,14 @@ function demoExperimentSummary(row,mode){
   run.placements=places;
   return run;
 }
-function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==='undefined'?'':companyId,mode=false){
+function externalAvailabilityLabel(row,expanded=false,company=typeof companyId==='undefined'?'':companyId,mode=false,project=false){
   if(!company||row.visibility==='private')return '';
   const segment=row.segment||runNumber(row);
   if(typeof demoMode!=='undefined'&&demoMode){
     const run=demoExperimentSummary(row,mode);
     if(!run)return '';
     if(mode==='ordinary'||mode==='did'){
-      const summary=compactExternalResult(run,mode);
+      const summary=compactExternalResult(run,mode,project?overviewStage(row,activeSegment(row)):null);
       return summary?'<span data-compact-ready>'+summary+'</span>':'';
     }
     if(mode===true||mode==='directory'){
@@ -354,7 +381,8 @@ if(typeof customElements!=='undefined'){
       const notice=warning?'<small class="summary-read-warning">'+esc(warning)+'</small>':'';
       if(node.dataset.compact){
         const w=current?.did,match=!node.dataset.window||w&&node.dataset.window===[w.start,w.intervention,w.end,w.baselineEnd].filter(Boolean).join('/');
-        const summary=current&&match?compactExternalResult(current,node.dataset.compact):'';
+        const project=node.closest?.('#project-space .v-data')&&rows.find(r=>String(r.id)===id);
+        const summary=current&&match?compactExternalResult(current,node.dataset.compact,project?overviewStage(project,activeSegment(project)):null):'';
         node.innerHTML=notice+summary;node.hidden=!summary&&!notice;
         node.toggleAttribute('data-compact-ready',!!summary);
         continue;

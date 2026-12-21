@@ -795,6 +795,7 @@ window.addEventListener('hashchange',()=>{
   const next=workspacePageForHash(window.location.hash);
   if(next==='实验数据')restoreExperimentRoute();
   if(next==='项目空间'){
+    if(view.nav==='实验数据'&&projectEdition)rememberProjectReport();
     document.body.classList.remove('navopen');view.nav=next;render();
     window.scrollTo?.({top:0,behavior:'instant'});return;
   }

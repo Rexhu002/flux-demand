@@ -401,6 +401,8 @@ function referenceToolbar(row,stage){
     (weekly?weeklyReferenceLink(row,weekly):'')+
     (quotes.length===1?'<button type="button" class="scene-link" data-intent="follow" data-edit-reference="'+esc(latest.id)+'"'+attrs+'>'+(latest.action?'更新跟进':'给引用补跟进')+'</button>':'')+'</div>':'';
   return '<div class="reference-tools" role="group" aria-label="实验记录">'+
+    (typeof projectEdition!=='undefined'&&projectEdition&&!row.archived&&projectProgress.canCopy(row)?
+      '<button type="button" class="primary" data-cite-experiment="'+row.id+'" data-intent="analysis"'+attrs+'>'+icon('pencil')+' 用当前结果写分析</button>':'')+
     '<button type="button" class="outline" data-cite-experiment="'+row.id+'" data-intent="cite"'+attrs+'>'+icon('docs')+'引用到报告</button>'+
     '<button type="button" class="outline" data-cite-experiment="'+row.id+'" data-intent="follow"'+attrs+'>'+icon('flag')+'独立跟进</button>'+
     (saved.length?'<button type="button" class="scene-link" data-reference-history'+attrs+'>本段记录（'+saved.length+'）</button>':'')+'</div>'+jump;
@@ -637,7 +639,7 @@ document.addEventListener('click',async e=>{
         // On narrow screens the action is above the lazy overview. Explicit
         // citation reads the same authorized result as export, never a refresh.
         const host=detail.querySelector('.placement-report-stack:not([hidden]) segment-overview');
-        if(!ref&&intent==='cite'&&host?.readResult&&!host.result?.overview&&
+        if(!ref&&(intent==='cite'||intent==='analysis')&&host?.readResult&&!host.result?.overview&&
           (experimentAnalysisMethod==='ordinary'||reportPlacementScope(companyId,row.id,stage).selected.length>1)){
           const company=companyId;
           button.disabled=true;button.setAttribute('aria-busy','true');
@@ -646,6 +648,13 @@ document.addEventListener('click',async e=>{
             host.closest('[hidden]')||!canRecordExperiment(row))return;
         }
         sample=referenceSummary(row,stage,detail,null,false,ref?.basis==='overview'?ref.observation:'');
+        if(intent==='analysis'){
+          if(!projectProgress.canCopy(row)||rows.find(r=>r.id===row.id)!==row||!button.isConnected)return;
+          const snapshot=ProjectWriter.capture(row,stage,detail,sample);
+          if(!snapshot)throw Error('当前比较还没有可用结果，请核对分组或数据来源。');
+          ProjectWriter.analyze(row,snapshot);
+          return;
+        }
         if(ref&&referenceContext(ref)!==referenceContext(sample))sample=null;
         if(!ref&&intent==='cite'&&sample?.basis==='overview'&&sample.method==='ordinary'&&sample.source==='workspace'&&standupCurrentGroups(stage).length)
           byGroup=referenceSummary(row,stage,detail,null,true);
@@ -655,6 +664,7 @@ document.addEventListener('click',async e=>{
         }
       }
     }
+    if(intent==='analysis')return;
     openReference(row,ref,sample,weekly,intent,fromHistory,byGroup);
   }catch(err){
     if(ref){openReference(row,ref,null,null,intent,fromHistory);return;}

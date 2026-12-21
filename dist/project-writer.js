@@ -22,7 +22,22 @@ globalThis.ProjectWriter=(()=>{
       {id:'sample-review',kind:'会议纪要',title:'排序策略分组复核',version:1,updated:row.updated,
         body:'## 待核对\n- 确认切换日前后的 SID 和分流计划\n- 检查各版位数据产出是否齐全\n- 在实验报告中保留本次比较的引用\n\n> 模拟会议记录。'}];
   }
-  const newLink=r=>'<a class="outline" href="'+route(r,'new')+'">'+icon('plus')+' 新建文档</a>';
+  // Keep unfinished documents independently. The first draft retains the old /new URL.
+  const isNew=id=>id==='new'||/^pending-[\da-f-]{36}$/i.test(id||'');
+  function unfinished(row){
+    const prefix=draftKey(row,'new').slice(0,-3),pending=[];
+    try{
+      for(let i=0;i<sessionStorage.length;i++){
+        const key=sessionStorage.key(i);
+        if(!key.startsWith(prefix))continue;
+        const id=key.slice(prefix.length),draft=isNew(id)&&getDraft(row,id);
+        if(draft)pending.push({id,title:draft.title||'未命名'+draft.kind});
+      }
+    }catch{}
+    return pending;
+  }
+  function blankId(row){return getDraft(row)?'pending-'+activityUuid():'new';}
+  const newLink=r=>'<a class="outline" data-vw-new href="'+route(r,blankId(r))+'">'+icon('plus')+' 新建文档</a>';
   function prd(row){
     const url=safeHttpUrl(row.prdUrl);
     return url?'<a class="vw-item" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+icon('docs')+'<span>打开外部 PRD<small>外部链接 · 未读取正文</small></span></a>':'';
@@ -43,9 +58,11 @@ globalThis.ProjectWriter=(()=>{
   function article(d){
     return '<article class="vw-article"><h1>'+esc(d.title)+'</h1>'+ProjectDocs.markdown(d.body)+'</article>';
   }
-  function reader(d,locked){
+  function reader(row,d,locked){
     return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(d.updated.slice(0,10))+'</span><div>'+
       (d.previous?act('previous','上一版','v-link'):'')+act('download','下载 MD','v-link')+
+      (!locked&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'?
+        act('follow',icon('flag')+' 记录跟进','outline'):'')+
       (!locked?act('archive',d.archived?'恢复文档':'归档','v-link')+(!d.archived?act('edit','编辑','primary'):''):'')+
       '</div></div>'+article(d);
   }
@@ -66,35 +83,121 @@ globalThis.ProjectWriter=(()=>{
     if(!projectProgress.canCopy(row))return null;
     return demandReferences(row).filter(r=>r.lines?.length).sort((a,b)=>b.at.localeCompare(a.at))[0];
   }
-  function analyze(row){
-    const stage=activeSegment(row),doc=route(row,'new');
-    if(getDraft(row)){
-      toast('已有未保存的新文档，已为你保留草稿。');
-      window.location.hash=doc;return;
+  // This tab only. Keep comparison IDs out of share links and never borrow a
+  // selection from a different operator, segment or changed experiment.
+  const visits=new Map();
+  const visitKey=(row,n)=>JSON.stringify([ProjectSpace.userKey(),row.id,n]);
+  const stamp=stage=>JSON.stringify([stage.start,stage.closed,stage.sidStart,stage.expStart,stage.expEnd,
+    stage.expStartMode,stage.launchDate,stage.didWindows,stage.experimentArms,trackPlacements(stage),stage.analysisMetric]);
+  function recall(row,n){
+    if(!projectProgress.canCopy(row)||row.archived)return null;
+    const key=visitKey(row,n),entry=visits.get(key),stage=allSegments(row).find(s=>s.number===n);
+    if(!entry||!stage||entry.stamp!==stamp(stage)){visits.delete(key);return null;}
+    return entry;
+  }
+  function capture(row,stage,detail,sample){
+    if(!projectProgress.canCopy(row)||row.archived)return;
+    const stack=detail.querySelector('.placement-report-stack:not([hidden])');
+    const host=stack||detail.querySelector('[data-workspace-report]');
+    const source=stack?'external':'workspace',method=experimentAnalysisMethod;
+    const pair=validatedReportPair(host?.dataset.focusPair)||'';
+    const observation=host?.querySelector('[data-did-result]:not([hidden])')?.dataset.observation||'';
+    const scope=reportPlacementScope(companyId,row.id,stage);
+    const entry={stamp:stamp(stage),source,method,places:[...scope.selected],pair,observation};
+    const selector=host?.querySelector('.report-group-choice select,[data-report-focus]');
+    const comparison=selector?.value&&selector.selectedOptions?.[0]?.textContent?.trim();
+    const key=visitKey(row,stage.number);
+    visits.delete(key);visits.set(key,entry);
+    if(visits.size>20)visits.delete(visits.keys().next().value);
+    try{
+      const result=sample||referenceSummary(row,stage,detail);
+      if(!result?.lines?.length||result.source!==source)return;
+      const versions=[result.overviewVersion,...(result.checks||[]).map(c=>c.version)].filter(Boolean);
+      const lines=[...result.lines];
+      if(method==='did'&&stack&&entry.places.length<=1){
+        const el=stack.querySelector('external-experiment');
+        const d=el?.didCoverage;
+        if(d)lines.push('干预前覆盖 '+d.pre.count+'/'+d.pre.expected+' 天 · 干预后覆盖 '+d.post.count+'/'+d.post.expected+' 天');
+      }
+      entry.snapshot={...result,lines,comparison,date:reportToday(),time:new Date().toISOString(),versions:[...new Set(versions)]};
+      return entry.snapshot;
+    }catch(error){
+      if(sample)throw error;
+      // Selection can still be restored while the report is loading.
     }
-    const ref=projectProgress.canCopy(row)?demandReferences(row).filter(r=>r.lines?.length&&Number(r.segment)===stage.number)
-      .sort((a,b)=>b.at.localeCompare(a.at))[0]:null;
-    const scope=['AD-'+row.id,'第 '+stage.number+' 段',demandPlacementLabel(row),'主指标 '+demandProfile(row).metricLabel,
+  }
+  function snapshotText(row,ref){
+    const live=!ref.id;
+    const meta=[live?'分析快照':'已引用快照',ref.time?activityTime(ref.time):ref.date,
+      '第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',ref.method==='did'?'DID':'普通实验',
+      ref.places?.join('、')].filter(Boolean).join(' · ');
+    const lines=[meta,ref.period&&referencePeriodText(ref.period),...ref.lines,
+      ref.versions?.length?'配置版本 '+ref.versions.join('、'):''];
+    if(!live)lines.push('[核对报告]('+reportShareLink(referenceLink(row,ref))+')');
+    return lines.filter(Boolean).join('\n');
+  }
+  function cardSnapshot(row,stage){
+    if(!projectProgress.canCopy(row))return;
+    const card=document.querySelector('#project-space .v-data .pool-experiment-result');
+    const badge=card?.querySelector('[data-compact-ready] .v-comparisons')||card?.querySelector('.compact-fallback .v-comparisons');
+    if(!badge||card.querySelector('.summary-read-warning'))return;
+    const {summarySource:source,summaryMethod:method}=badge.dataset;
+    const run=source==='workspace'?workspaceSegmentOverview(row):
+      demoMode?demoExperimentSummary(row,method):badge.closest('experiment-availability')?.lastSummary;
+    if(!run?.overview||Number(run.segment)!==stage.number)return;
+    const b=reportDates.limits(overviewStage(row,stage),method);
+    if(!b)return;
+    const ref={segment:stage.number,analysisMetric:experimentMetricSpec(run).key,windowSpec:run.did,
+      source,method,places:trackPlacements(stage),period:{start:b.start,through:b.through,range:'overview'},
+      date:reportToday(),time:new Date().toISOString(),versions:run.configVersion?[run.configVersion]:[]};
+    ref.lines=method==='did'?didOverviewLines(run,ref):overviewQuoteLines(run,ref.analysisMetric,'',true);
+    if(!ref.lines.length)return;
+    return ref;
+  }
+  function analyze(row,sample=null){
+    const stage=sample?allSegments(row).find(s=>s.number===sample.segment):activeSegment(row);
+    if(!stage||row.archived||workspaceState.access?.publicReadOnly||workspaceState.access?.restricted)return;
+    const recent=recall(row,stage.number);
+    const ref=sample||recent?.snapshot||(!recent&&cardSnapshot(row,stage))||(!recent&&projectProgress.canCopy(row)?demandReferences(row)
+      .filter(r=>r.lines?.length&&Number(r.segment)===stage.number).sort((a,b)=>b.at.localeCompare(a.at))[0]:null);
+    const scope=['AD-'+row.id,'第 '+stage.number+' 段',ref?.places?.join('、')||trackPlacements(stage).join('、')||demandPlacementLabel(row),
+      '主指标 '+demandProfile(ref?.analysisMetric?{...row,analysisMetric:ref.analysisMetric}:row).metricLabel,
       stage.start&&'SID 切换 '+stage.start].filter(Boolean).join(' · ');
     const groups=knownArms(stage).map(a=>'- '+[a.role==='control'?'对照':'实验',a.name,a.sid&&'SID '+a.sid,
       a.share!=null?'计划流量 '+a.share+'%':''].filter(Boolean).join(' · ')).join('\n');
     const body=templates['实验分析'].replace('## 对比范围',()=> '## 对比范围\n'+scope+'\n'+groups)
-      .replace('## 实验数据',()=>ref?'## 实验数据\n已引用快照 · '+ref.date+'\n'+referenceText(ref)+'\n[核对报告]('+reportShareLink(referenceLink(row,ref))+')':'## 实验数据');
-    const draft={title:(row.title+' · 第 '+stage.number+' 段实验分析').slice(0,100),kind:'实验分析',body,version:0};
-    try{sessionStorage.setItem(draftKey(row),JSON.stringify(draft));}
+      .replace('## 实验数据',()=>ref?'## 实验数据\n'+snapshotText(row,ref):'## 实验数据');
+    if(body.length>30000){toast('数据快照超出文档长度，请缩小分析范围后再试');return;}
+    const key=ref?JSON.stringify([ref.segment,ref.method,ref.source,ref.period,ref.places,ref.versions,ref.comparison,ref.lines]):null;
+    const existing=unfinished(row).find(item=>{
+      const draft=getDraft(row,item.id);
+      return draft.kind==='实验分析'&&draft.analysisKey===key&&draft.segment===stage.number&&
+        (!sample||draft.body===body);
+    });
+    if(existing){window.location.hash=route(row,existing.id);return;}
+    const id=blankId(row);
+    const draft={title:(row.title+' · 第 '+stage.number+' 段实验分析'+(ref?.comparison?' · '+ref.comparison:'')).slice(0,100),kind:'实验分析',body,
+      version:0,analysisKey:key,segment:stage.number};
+    try{sessionStorage.setItem(draftKey(row,id),JSON.stringify(draft));}
     catch{toast('无法暂存分析草稿，请在项目文档中新建。');return;}
-    window.location.hash=doc;
+    window.location.hash=route(row,id);
   }
+  document.addEventListener('click',event=>{
+    const a=event.target.closest?.('[data-vw-new]');
+    if(!a)return;
+    const row=rows.find(r=>r.id===Number(ProjectSpace.route(a.hash)?.[1]));
+    if(row)a.href=route(row,blankId(row));
+  });
   function render(row,id,locked){
     const list=docs(row),live=list.filter(d=>!d.archived),archive=list.filter(d=>d.archived);
-    const current=selected(row,id),draft=getDraft(row,current?.id);
+    const current=selected(row,id),draft=getDraft(row,id||current?.id);
     const aside='<aside class="v-card vw-index"><div class="v-line"><h2>文档</h2>'+(!locked?newLink(row):'')+'</div>'+
-      prd(row)+(!locked&&getDraft(row)?'<a class="vw-item" href="'+route(row,'new')+'">继续未保存的新文档</a>':'')+
+      prd(row)+(!locked?unfinished(row).map(item=>'<a class="vw-item" href="'+route(row,item.id)+'" '+(item.id===id?'aria-current="page"':'')+'><span>'+esc(item.title)+'<small>继续草稿</small></span></a>').join(''):'')+
       live.map(d=>item(row,d,d.id===current?.id)).join('')+
       (archive.length?'<details '+(current?.archived?'open':'')+'><summary>已归档 · '+archive.length+'</summary>'+archive.map(d=>item(row,d,d.id===current?.id)).join('')+'</details>':'')+
       '<small>'+(demoMode?'模拟文档保存在当前浏览器。':'文档与需求共享可见范围。')+'</small></aside>';
-    const page=id==='new'&&!locked?editor(row,null,getDraft(row)):current?
-      ((!locked&&draft&&!current.archived?'<div class="vw-resume">有未保存的草稿 '+act('edit','继续编辑','v-link')+'</div>':'')+reader(current,locked)):
+    const page=isNew(id)&&!current&&!locked?editor(row,null,draft):current?
+      ((!locked&&draft&&!current.archived?'<div class="vw-resume">有未保存的草稿 '+act('edit','继续编辑','v-link')+'</div>':'')+reader(row,current,locked)):
       '<div class="v-empty"><strong>'+(id?'找不到这篇文档':'还没有项目文档')+'</strong><p>可以从方案、会议纪要或实验分析开始。</p>'+(!locked?newLink(row):'')+'</div>';
     return '<div class="vw-grid">'+aside+'<section class="v-card vw-paper" data-paper>'+page+'</section></div>';
   }
@@ -126,22 +229,22 @@ globalThis.ProjectWriter=(()=>{
   function mount(root,row,id){
     const host=root.querySelector('[data-paper]'),d=selected(row,id),locked=row.archived||workspaceState.access?.publicReadOnly;
     if(!host)return;
-    const key=draftKey(row,d?.id);
+    const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0;
     function fields(form){
       return {title:form.elements.title.value,kind:form.elements.kind.value,body:form.elements.body.value,version:base};
     }
     function remember(form){
       const hint=form.querySelector('[data-draft]');
-      try{sessionStorage.setItem(key,JSON.stringify(fields(form)));hint.textContent='草稿已暂存至当前标签页 · Ctrl / ⌘ S 保存';}
+      try{sessionStorage.setItem(key,JSON.stringify({...getDraft(row,slot),...fields(form)}));hint.textContent='草稿已暂存至当前标签页 · Ctrl / ⌘ S 保存';}
       catch{hint.textContent='无法暂存草稿，请先保存文档再离开。';}
     }
     function leave(){
-      if(id==='new')window.location.hash=route(row);
+      if(!d&&isNew(id))window.location.hash=route(row);
       else ProjectSpace.render();
     }
     function bind(form){
-      const draft=getDraft(row,d?.id);base=draft?.version??d?.version??0;
+      const draft=getDraft(row,slot);base=draft?.version??d?.version??0;
       const input=form.elements.body;
       form.oninput=()=>remember(form);
       form.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();form.requestSubmit();}};
@@ -162,12 +265,21 @@ globalThis.ProjectWriter=(()=>{
         }catch(error){form.querySelector('[data-draft]').textContent=error.message;toast(error.message);}
         finally{button.disabled=false;form.removeAttribute('inert');}
       };
-      function insert(text){
+      let positioned=false;
+      input.addEventListener('focus',()=>{positioned=true;});
+      function insert(text,quote=false){
         if(!text)return;
-        const prefix=input.selectionStart?'\n\n':'';
-        if(input.value.length+text.length+prefix.length>30000){toast('文档过长，请先精简内容');return;}
-        input.setRangeText(prefix+text,input.selectionStart,input.selectionStart,'end');input.focus();remember(form);
+        const s=input.value,heading=/^## 实验数据[ \t]*$/m.exec(s);
+        const target=quote&&!positioned&&heading?heading.index+heading[0].length:
+          positioned?input.selectionStart:s.length;
+        const left=s.slice(0,target),right=s.slice(target);
+        const space=part=>part?'\n'.repeat(Math.max(0,2-(part.match(/\n*$/)?.[0].length||0))):'';
+        const block=space(left)+text+(right?'\n'.repeat(Math.max(0,2-right.match(/^\n*/)[0].length)):'');
+        if(s.length+block.length>30000){toast('文档过长，请先精简内容');return;}
+        input.setRangeText(block,target,target,'end');input.focus();positioned=false;remember(form);
       }
+      input.addEventListener('click',()=>{positioned=true;});
+      input.addEventListener('keydown',()=>{positioned=true;});
       form.onclick=e=>{
         const btn=e.target.closest('[data-vw]'),a=btn?.dataset.vw;
         if(a==='preview'){
@@ -185,7 +297,7 @@ globalThis.ProjectWriter=(()=>{
         if(a==='summary')insert(projectProgress.copyText(row));
         if(a==='quote'){
           const ref=canQuote(row);
-          if(ref)insert('## 实验引用 · 第 '+ref.segment+' 段 · '+ref.date+'\n'+referenceText(ref)+'\n[核对报告]('+reportShareLink(referenceLink(row,ref))+')');
+          if(ref)insert(snapshotText(row,ref),true);
         }
         if(a==='cancel')leave();
         if(a==='discard'&&confirm('丢弃本次未保存的草稿？已保存版本保持不变。')){
@@ -203,6 +315,11 @@ globalThis.ProjectWriter=(()=>{
       if(a==='previous'&&d.previous)host.innerHTML='<div class="vw-tools">上一版 · v'+d.previous.version+'<div>'+act('back','当前版本')+(!locked&&!d.archived?act('restore','用此版编辑'):'')+'</div></div>'+article(d.previous);
       if(a==='back')ProjectSpace.render();
       if(locked)return;
+      if(a==='follow'&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'){
+        const next=d.body.match(/^## 下一步[ \t]*\n+([^#\n][^\n]*)/m)?.[1]?.replace(/^[-*]\s+/,'').trim();
+        feedbackForm(null,row.id,row.id,{text:next?.length<=2000?next:'',sourceDoc:{id:d.id,version:d.version}});
+        return;
+      }
       if(a==='archive'){
         try{
           await persist(row,d.id,d.version,list=>list.map(v=>v.id===d.id?{...v,archived:!v.archived}:v),(d.archived?'恢复':'归档')+'项目文档「'+d.title+'」');
@@ -220,5 +337,5 @@ globalThis.ProjectWriter=(()=>{
     };
     const form=host.querySelector('form');if(form)bind(form);
   }
-  return {recent,render,mount,analyze};
+  return {recent,render,mount,analyze,capture,recall,docs};
 })();

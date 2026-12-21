@@ -221,6 +221,11 @@ function identity(collection,row){
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     const instant=s=>text(s,32)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;
     const statuses=['待跟进','跟进中','已处理'];
+    if(row.sourceDoc!==undefined){
+      const doc=row.sourceDoc;
+      if(!row.demandId||!doc||!text(doc.id,64)||!/^[a-zA-Z0-9_-]+$/.test(doc.id)||
+        !Number.isSafeInteger(doc.version)||doc.version<1||Object.keys(doc).length!==2)invalid('请核对跟进关联的项目文档');
+    }
     if(!text(row.id,80)||!/^[a-zA-Z0-9-]+$/.test(row.id)||!text(row.text,2000)||!row.text.trim()||
       !day(row.meetingDate)||!text(row.meeting,120)||!text(row.owner,256)||(row.dueDate!==''&&!day(row.dueDate))||
       (row.demandId!==null&&(!Number.isSafeInteger(row.demandId)||row.demandId<1))||!statuses.includes(row.status)||

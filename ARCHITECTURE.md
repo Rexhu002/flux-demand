@@ -8,6 +8,8 @@
 
 [编辑器](dist/project-writer.js)将可选的 `projectDocs` 写入需求，并通过原工作区版本检查持久化。[文档结构校验](dist/project-docs.js)在浏览器、Node 和 Worker 共用。首页精简投影省略正文，受限成员接口沿用原字段白名单。测试见[接口](tests/project-space.test.mjs)与[浏览器走查](.github/qa/project-space.cjs)。
 
+「用当前结果写分析」复用 `referenceSummary` 并写入项目文档草稿，项目卡使用同一概览的对比数据。选组与上次查看的快照仅保留在当前页面内存，按公司、用户、需求、分段及配置核对。保存的 Markdown 记录取数口径及当时结果，不随数据刷新。草稿使用当前标签页的 sessionStorage，正式文档沿用需求保存。跟进复用 feedback 的可选 `sourceDoc: {id,version}` 关联文档，沿用同一项目可见范围，文档更新后在入口标注版本变化。
+
 ## 项目助理
 
 [收件箱](dist/project-inbox.js)和[变更识别](dist/agent-intent.js)共用[建议协议](server/agent.mjs)。[如流桥接](adapters/infoflow/bridge.mjs)是可选的公司侧进程，核心服务不导入 SDK。应用只在自托管端通过受限服务路由提交建议。用户确认经 member-access 和 workspaceApi，版本校验与回执和业务修改同事务提交。服务端和实验配置表单共用[分段模型](dist/segment-model.js)。参考[接入说明](scripts/项目助理.md)、[跨公司回归](tests/project-agent.test.mjs)和[浏览器验收](.github/qa/project-inbox.cjs)。

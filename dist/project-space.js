@@ -26,9 +26,11 @@ globalThis.ProjectSpace=(()=>{
   function next(item,full=false){
     if(!item)return '<span class="v-dim">暂无后续安排</span>';
     const today=reportToday(),when=item.date===today?'今天':item.date;
+    const origin=item.feedback?.sourceDoc,doc=full&&origin&&ProjectWriter.docs(active).find(d=>d.id===origin.id);
     const raw=item.text||item.label||'',text=item.label==='排期'&&when==='今天'?raw.replace(/^今日/,''):raw;
     return '<span class="v-next">'+(when?'<time class="'+(item.date<=today?'v-due':'')+'">'+esc(item.date<today?'逾期 · '+when:when)+'</time>':'')+
-      '<span>'+esc([item.owner,text].filter(Boolean).join(' · '))+'</span></span>'+(full?projectProgress.follow(item,active):'');
+      '<span>'+esc([assignmentDisplay(item.owner)||item.owner,text].filter(Boolean).join(' · '))+
+      (doc?'<br>'+link(path(active,'docs',doc.id),esc(doc.title)+' · v'+Number(origin.version)+(doc.version!==origin.version?'（已更新）':'')):'')+'</span></span>'+(full?projectProgress.follow(item,active):'');
   }
   function directory(){
     const current=projectProgress.list(rows,feedbackRecords(),reportToday());
@@ -83,7 +85,7 @@ globalThis.ProjectSpace=(()=>{
     const write=analysis&&linked&&!readOnly(row)?btn('analysis',icon('pencil')+' 写实验分析'):'';
     return '<section class="v-card v-data">'+heading('实验表现','<div class="v-tools">'+report+write+'</div>')+
       (linked?'<div class="v-meta"><span>第 '+stage.number+' 段</span>'+(stage.start?'<span>SID 切换 '+esc(stage.start)+'</span>':'')+'<span>主指标 '+esc(demandProfile(row).metricLabel)+'</span><span>'+esc(demandPlacementLabel(row))+'</span></div>'+
-        poolExperimentResult(row,currentExperimentReadouts(row)):empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
+        poolExperimentResult(row,currentExperimentReadouts(row),companyId,true):empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
   }
   function overview(row,info){
     const copy=projectProgress.canCopy(row)?'<button class="v-link" data-copy-project="'+row.id+'">复制项目摘要</button>':'';
@@ -137,7 +139,9 @@ globalThis.ProjectSpace=(()=>{
       results();
     }
     if(b.dataset.v2==='pool')window.location.hash='#demands';
-    if(b.dataset.v2==='analysis'&&active&&!readOnly(active))ProjectWriter.analyze(active);
+    if(b.dataset.v2==='analysis'&&active&&!readOnly(active)){
+      try{ProjectWriter.analyze(active);}catch(error){toast(error.message);}
+    }
     if(b.dataset.v2==='create'&&!workspaceState.access.publicReadOnly)form();
     if(b.dataset.v2==='edit'&&active&&!readOnly(active))form(active);
   });
