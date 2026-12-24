@@ -65,8 +65,25 @@ module.exports=async function replacement(page,projects,out){
   await capture('review');
   await page.setViewportSize({width:360,height:844});await capture('mobile');
   await page.setViewportSize({width:1360,height:840});
-  await send.evaluate(e=>{e.click();e.click();});
-  await contains(dialog.locator('.vi-source'),/如流/);
+  // Both messages show "如流". Hold the actual local writer until after
+  // the double submit, then wait for the next record, not a shared label.
+  await page.evaluate(()=>new Promise((ready,reject)=>{
+    const key=FlowMemoryStore.open(rows.find(row=>row.id===1001)).storageKey;
+    navigator.locks.request(key,()=>new Promise(release=>{
+      globalThis.releaseSampleLock=release;
+      ready();
+    })).catch(reject);
+  }));
+  try{
+    await send.evaluate(e=>{e.click();e.click();});
+    assert.equal(await dialog.locator('form').evaluate(f=>f.inert),true);
+    assert.equal(await type.inputValue(),'decision');
+  }finally{
+    await page.evaluate(()=>{releaseSampleLock();delete globalThis.releaseSampleLock;});
+  }
+  await contains(dialog.locator('.vi-project'),/2 条待收录/);
+  assert.match(await text.inputValue(),/素材分层明细/);
+  assert.match(await dialog.locator('.vi-source').innerText(),/如流/);
   assert.equal(await type.inputValue(),'blocker');
   await dialog.locator('[data-vi=close]').first().click();await dialog.waitFor({state:'hidden'});
   await contains(original,/两个完整日足够核对素材覆盖/);
