@@ -9,7 +9,7 @@ globalThis.ProjectAttention=(()=>{
   const link=()=>allowed()?'<a class="outline" href="#projects/attention">'+icon('bell')+' 需要关注</a>':'';
   const slot=row=>eligible(row)?'<div data-va-inline hidden></div>':'';
   const btn=(key,text,cls='v-link')=>'<button type="button" class="'+cls+'" data-va="'+key+'">'+text+'</button>';
-  const go=(row,type,doc,text)=>'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,doc))+'">'+esc(text)+'</a>';
+  const go=(row,type,doc,text,version)=>'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,doc,version))+'">'+esc(text)+'</a>';
   const settings=()=>engine.dispositions(ProjectSpace.read(suffix,[]),reportToday());
   const saveSetting=(id,value)=>{
     const values=settings();
@@ -37,8 +37,8 @@ globalThis.ProjectAttention=(()=>{
     return '<div class="va-proof"><p>'+esc(item.reason)+'</p>'+
       (done?'<p>'+esc(done.updates?.at(-1)?.note||done.text)+'</p>':'')+
       numbers(snapshot,true)+(snapshot?'<p>'+esc([...snapshot.coverage,'统计范围 '+referencePeriodText(snapshot.period)].join('\n'))+'</p>':'')+
-      '<div class="v-tools">'+(note?go(row,'memory',note.id,'查看手记 · v'+note.version):'')+
-      (doc?go(row,'docs',doc.id,(item.kind==='analysis'?'上次分析':'查看文档')+' · v'+doc.version):'')+
+      '<div class="v-tools">'+(note?go(row,'memory',note.id,'查看手记 · v'+note.version,note.version):'')+
+      (doc?go(row,'docs',doc.id,(item.kind==='analysis'?'上次分析':'查看文档')+' · v'+doc.version,doc.version):'')+
       (item.kind==='due'||done?go(row,item.work?.label==='排期'?'history':'follow',item.work?.label==='排期'?'changes':'',item.work?.label==='排期'?'查看时间线':'跟进记录'):'')+
       (snapshot?go(row,'experiments','','核对实验'):'')+
       (item.kind==='state'?go(row,'history','changes','查看变更'):'')+'</div></div>';

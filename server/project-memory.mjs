@@ -25,6 +25,10 @@ export async function projectMemoryApi(request,db,company,actor,author){
   }
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
+  const revision=qs.get('revision');
+  if(revision!==null&&(post||!valid(revision)||qs.getAll('revision').length!==1||
+     qs.getAll('history').length!==1||!model.validId(qs.get('history'))||
+     ['view','before','kind','withdrawn','q'].some(k=>qs.has(k))))invalid();
   const extracts=qs.get('view')==='extracts',docId=qs.get('document');
   if(extracts&&(post||!model.validId(docId)))invalid();
   let command;
@@ -147,6 +151,17 @@ export async function projectMemoryApi(request,db,company,actor,author){
        kind&&!Object.hasOwn(model.kinds,kind)||history&&!model.validId(history)||
        before&&(!Number.isSafeInteger(Number(before))||Number(before)<1))invalid();
     const params=[principal,...keys],conditions=[scope];
+    if(revision!==null){
+      // A citation pins one revision, even when the note has since been
+      // corrected or withdrawn. Read the head in the same visibility snapshot.
+      const rows=await query('SELECT '+fields+',m.revision,m.state FROM project_memory m WHERE '+scope+
+        ' AND m.thread=? AND (m.revision=? OR '+current+') ORDER BY m.revision DESC LIMIT 2',
+        [...params,history,Number(revision)]);
+      const match=rows.find(r=>r.revision===Number(revision));
+      return reply({items:match?[decode(match)]:[],heads:[],next:null,
+        edition:{revision:Number(revision),latest:rows[0]?.revision??null,state:rows[0]?.state??null},
+        version:target.version,personal:!!target.personal,archived:!!target.archived,segment:target.segment});
+    }
     if(history){conditions.push('m.thread=?');params.push(history);}
     else{
       conditions.push(current,qs.get('withdrawn')==='1'?"m.state='withdrawn'":"m.state<>'withdrawn'");

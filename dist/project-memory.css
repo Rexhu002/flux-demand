@@ -42,6 +42,8 @@
 #project-space .vm-filter input{width:100%;min-width:0;border:0;outline:0;box-shadow:none;padding:8px;background:transparent;color:var(--ink);height:36px;font-size:.89rem}
 #project-space .vm-filter select{padding:0 10px;background-color:var(--surface);color:var(--ink);height:38px;width:auto;max-width:43%;border-radius:8px;font-size:.89rem;border:1px solid var(--vline)}
 .vm-subline{padding:0 0 5px}
+.vm-edition{display:flex;align-items:center;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;background:var(--canvas);color:var(--ink);border-left:3px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:.86rem}
+#project-space .vm-edition .v-link{font-size:inherit}
 .vm-note,.vm-source{padding:17px 0;border-bottom:1px solid var(--vline,var(--edge))}
 .vm-source{padding:14px 0;gap:4px}
 .vm-source strong{font-weight:600;font-size:.91rem;min-width:0}

@@ -86,7 +86,7 @@ globalThis.ProjectDocs=(()=>{
     const escape=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     function inline(s){
       let html='',pos=0;
-      for(const m of s.matchAll(/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,2048}|#projects\/[1-9]\d{0,15}\/(?:docs\/[a-z0-9_-]{1,64}\/v[1-9]\d{0,15}|(?:overview|history|experiments|follow|docs|memory)(?:\/[a-z0-9_-]{1,80})?))\)/gi)){
+      for(const m of s.matchAll(/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,2048}|#projects\/[1-9]\d{0,15}\/(?:(?:docs\/[a-z0-9_-]{1,64}|memory\/[a-z0-9_-]{1,80})\/v[1-9]\d{0,15}|(?:overview|history|experiments|follow|docs|memory)(?:\/[a-z0-9_-]{1,80})?))\)/gi)){
         html+=escape(s.slice(pos,m.index));pos=m.index+m[0].length;
         if(m[1])html+='<strong>'+escape(m[1])+'</strong>';
         else if(m[2])html+='<code>'+escape(m[2])+'</code>';

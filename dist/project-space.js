@@ -6,11 +6,11 @@ globalThis.ProjectSpace=(()=>{
   function route(hash){
     if(hash==='#projects/attention')return [hash,null,'attention'];
     const match=/^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+)(?:\/v([1-9]\d{0,15}))?)?)?)?$/.exec(hash||'');
-    if(match?.[4]&&(match[2]!=='docs'||!Number.isSafeInteger(+match[4])))return null;
+    if(match?.[4]&&(!['docs','memory'].includes(match[2])||!Number.isSafeInteger(+match[4])))return null;
     return match;
   }
   const path=(r,page='',doc='',version)=>'#projects/'+r.id+(page?'/'+page:'')+(doc?'/'+doc:'')+
-    (doc&&page==='docs'&&Number.isSafeInteger(version)&&version>0?'/v'+version:'');
+    (doc&&['docs','memory'].includes(page)&&Number.isSafeInteger(version)&&version>0?'/v'+version:'');
   const link=(href,text,cls='v-link')=>'<a class="'+cls+'" href="'+esc(href)+'">'+text+'</a>';
   const btn=(key,text,cls='outline')=>'<button type="button" class="'+cls+'" data-v2="'+key+'">'+text+'</button>';
   const stamp=iso=>iso?new Date(iso).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'}):'';
@@ -20,12 +20,12 @@ globalThis.ProjectSpace=(()=>{
   const heading=(title,more='')=>'<div class="v-line"><h2>'+title+'</h2>'+more+'</div>';
   const userKey=()=>['flowdesk/v2',demoMode?'demo':'db',companyId,workspaceState.access?.preferenceOwner||''].map(encodeURIComponent).join('/');
   function read(key,fallback){try{return JSON.parse(localStorage.getItem(userKey()+key))??fallback;}catch{return fallback;}}
-  function recent(row,page,doc){
+  function recent(row,page,doc,version){
     const saved=read('/recent',[]);
     const list=Array.isArray(saved)?saved.filter(r=>r&&Number.isSafeInteger(r.id)&&
       Object.hasOwn(sections,r.page)&&(!r.doc||/^[a-zA-Z0-9_-]+$/.test(r.doc))):[];
     if(!row)return list;
-    const updated=[{id:row.id,page,doc},...list.filter(r=>r.id!==row.id)].slice(0,12);
+    const updated=[{id:row.id,page,doc,version},...list.filter(r=>r.id!==row.id)].slice(0,12);
     try{localStorage.setItem(userKey()+'/recent',JSON.stringify(updated));}catch{}
   }
   let scope='进行中',q='',active=null;
@@ -38,17 +38,17 @@ globalThis.ProjectSpace=(()=>{
     const raw=item.text||item.label||'',text=item.label==='排期'&&when==='今天'?raw.replace(/^今日/,''):raw;
     return '<span class="v-next">'+(when?'<time class="'+(item.date<=today?'v-due':'')+'">'+esc(item.date<today?'逾期 · '+when:when)+'</time>':'')+
       '<span>'+esc([assignmentDisplay(item.owner)||item.owner,text].filter(Boolean).join(' · '))+
-      (memory?'<br>'+link(path(active,'memory',memory.id),'项目记忆 · v'+Number(memory.version)):'')+
-      (doc?'<br>'+link(path(active,'docs',doc.id,doc.version===origin.version?undefined:origin.version),esc(doc.title)+' · v'+Number(origin.version)+(doc.version!==origin.version?'（已更新）':'')):'')+'</span></span>'+(full?projectProgress.follow(item,active):'');
+      (memory?'<br>'+link(path(active,'memory',memory.id,memory.version),'项目记忆 · v'+Number(memory.version)):'')+
+      (doc?'<br>'+link(path(active,'docs',doc.id,origin.version),esc(doc.title)+' · v'+Number(origin.version)+(doc.version!==origin.version?'（已更新）':'')):'')+'</span></span>'+(full?projectProgress.follow(item,active):'');
   }
   function directory(){
     const current=projectProgress.list(rows,feedbackRecords(),reportToday());
 
     const byId=new Map(rows.map(r=>[r.id,r]));
     const top=recent().filter(entry=>byId.has(entry.id)).slice(0,3);
-    const cards=top.map(({id,page,doc})=>{
+    const cards=top.map(({id,page,doc,version})=>{
       const r=byId.get(id);
-      return link(path(r,page,doc),'<div class="v-line"><span class="v-sub">'+icon('layers')+' AD-'+r.id+'</span>'+status(r)+'</div><h3>'+esc(r.title)+'</h3>'+
+      return link(path(r,page,doc,version),'<div class="v-line"><span class="v-sub">'+icon('layers')+' AD-'+r.id+'</span>'+status(r)+'</div><h3>'+esc(r.title)+'</h3>'+
         '<div class="v-line"><span>'+esc(demandOwnerText(r))+'</span><span>继续查看'+sections[page]+' →</span></div>','v-card v-recent');
     }).join('');
     const filters=['进行中','待处理','已结束','已归档','全部'];
@@ -141,7 +141,7 @@ globalThis.ProjectSpace=(()=>{
     active=id?rows.find(r=>r.id===+id):null;
     MemoryPanel.unmount();
     if(page==='attention')return ProjectAttention.board(root);
-    if(active)recent(active,page,docId);
+    if(active)recent(active,page,docId,Number(version)||null);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(!id)results();
@@ -150,7 +150,7 @@ globalThis.ProjectSpace=(()=>{
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){
       if(page==='overview')ProjectAttention.mount(root,active);
-      MemoryPanel.mount(root,active,page,docId);
+      MemoryPanel.mount(root,active,page,docId,Number(version)||null);
     }
   }
   document.addEventListener('click',e=>{
@@ -184,5 +184,5 @@ globalThis.ProjectSpace=(()=>{
       window.location.hash=path({id:e.target.value},page||'overview');
     }
   });
-  return {route,render:renderPage,path,userKey,read};
+  return {route,render:renderPage,path,userKey,read,recent};
 })();

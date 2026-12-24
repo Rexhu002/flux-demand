@@ -1,7 +1,7 @@
 {
   "dataMigration": "V2 新增 0030_project_memory.sql 和 0031_project_inbox.sql。自托管随启动迁移，D1 需先应用迁移。升级前备份完整数据库。旧项目无需回填。",
   "dataModel": "独立 project_memory 表按公司、项目、记录和版本追加手记。project_inbox 单独保存短期候选摘要和回执。工作区 JSON 不含手记或候选摘要。项目文档新增可选 assistant 标记、版本化实验依据 basis，跟进新增 sourceMemory、sourceDoc 和可选 sourceDocMark。摘录在手记中保留文档出处，复核可通过 verificationRef 指向已有报告引用版本。旧版可能无法校验含来源标记的文档，回退请保留完整备份。",
-  "contracts": "新增管理员 GET/POST /api/project-memory 和只读 view=attention、view=extracts、view=lessons 投影，手记新增可选 extractLine 与复核假设用的 reference。项目建议继续走 /api/agent/v1 确认，增加可选 memory.propose 授权和 /api/agent/v1/observations。外部实验与原变更建议协议不变。项目对话仍使用 /api/assistant/chat，可手动附上少量共享记录。",
+  "contracts": "新增管理员 GET/POST /api/project-memory 和只读 view=attention、view=extracts、view=lessons 投影，记录可通过 history 和 revision 精确读取旧版，手记新增可选 extractLine 与复核假设用的 reference。项目建议继续走 /api/agent/v1 确认，增加可选 memory.propose 授权和 /api/agent/v1/observations。外部实验与原变更建议协议不变。项目对话仍使用 /api/assistant/chat，可手动附上少量共享记录。",
   "environment": "无新增必填配置。如流项目线索需显式启用群 observations 并重新核对应用授权。默认本地查阅，可沿用公司 One API。公开演练不连接公司服务。",
   "breakingChanges": []
 }

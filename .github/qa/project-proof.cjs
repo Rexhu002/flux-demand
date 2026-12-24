@@ -86,6 +86,8 @@ module.exports=async function proofs(page,projects,out,query){
   await back.locator('summary').click();
   await back.locator('a').click();
   await seen(proof,/复核引用/);
+  const pin=page.url();
+  assert.match(pin,/\/memory\/[a-z0-9_-]+\/v2$/i);
   if(query){
     assert.deepEqual(calls.at(-1).reference,{id:'recall-qa',at:'2026-12-15T13:00:00.000Z'});
     assert.doesNotMatch(JSON.stringify(calls),/保存时的分组|不应出现的其他段/);
@@ -103,7 +105,29 @@ module.exports=async function proofs(page,projects,out,query){
     await page.waitForURL(/#experiments\/1001\/2\?.*ref=/);
     await q('reference-comparison').first().waitFor();
     await shot('compare');
+    await page.goto(pin);
   }
+  const note=q('.vm-list .vm-note').first();
+  await note.locator('[data-memory=reopen]').click();
+  await dialog.locator('[type=submit]').click();
+  await seen(note,/版本记录 · 3/);
+  assert.equal(page.url(),pin.slice(0,-3),'own edit moves to current note');
+  await page.goto(pin);
+  await seen(q('.vm-edition'),/引用版本 v2.*只读.*v3/);
+  await seen(note,/未获支持/);
+  await seen(proof,/复核引用/);
+  assert.equal(await note.locator('[data-memory]').count(),0);
+  await q('.vm-edition').scrollIntoViewIfNeeded();
+  await shot('pinned');
+  await q('.vm-edition a').click();
+  await seen(note,/版本记录 · 3/);
+  assert.equal(await proof.count(),0,'reopened item must not carry old proof');
+  await page.goto(pin+'9');
+  await seen(q('.vm-list'),/版本 v29 不可用/);
+  assert.equal(await note.count(),0);
+  await q('.vm-subline [data-memory=notes]').click();
+  await seen(note,/版本记录 · 3/);
+  assert.ok(page.url().endsWith('/memory'));
   assert.deepEqual(errors,[]);
   console.log('PASS '+mode+' saved reference → choose a compatible hypothesis → optional evidence + explicit review → exact historical snapshot with no mutation');
 };

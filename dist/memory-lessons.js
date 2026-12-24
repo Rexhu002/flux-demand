@@ -106,7 +106,7 @@ globalThis.FlowLessons=(()=>{
     return {title:criteria?'类似项目 · '+criteria:'类似项目的决定与复核',lines,privateOnly:true,lessons:true,notice};
   }
   function path(s){
-    if(s.memory)return ProjectSpace.path({id:s.id},'memory',s.memory);
+    if(s.memory)return ProjectSpace.path({id:s.id},'memory',s.memory,s.version);
     return s.segment?ProjectStory.path({id:s.id},{segment:s.segment,kind:'decision'}):ProjectSpace.path({id:s.id});
   }
   function display(reply,cite){

@@ -57,8 +57,14 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,kind,q,withdrawn,view,document:docId}){
+    function localPage({before,limit=40,history,revision,kind,q,withdrawn,view,document:docId}){
       const events=localEvents(),latest=FlowMemory.latest(events);
+      if(revision){
+        const head=latest.find(e=>e.id===history);
+        return {items:events.filter(e=>e.id===history&&e.version===revision),heads:[],next:null,
+          edition:{revision,latest:head?.version??null,state:head?.state??null},
+          version:'demo',archived:!!row.archived,personal:row.visibility==='private'};
+      }
       if(view==='lessons')return {demand:row.id,version:'demo',...FlowMemory.lessons(latest)};
       if(view==='extracts'){
         const doc=ProjectWriter.docs(row).find(d=>d.id===docId&&!d.archived);

@@ -62,7 +62,7 @@ module.exports=async function extracts(page,projects,out,query){
   await memory.locator('.ve-original summary').click();
   await show(memory.locator('.ve-original'),/变化可能来自素材覆盖/);
   await memory.locator('a[href*="/docs/"]').click();
-  assert.equal(page.url(),firstHref);
+  assert.equal(page.url(),firstHref+'/v1');
   await q('[data-vw=edit]').click();
   await field.fill('补充一行说明\n'+body+'\n## 待验证\n- 波动可能与卡片样式有关');
   await save();

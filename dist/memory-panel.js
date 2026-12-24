@@ -4,7 +4,7 @@ globalThis.MemoryPanel=(()=>{
   const prompts=['现在卡在哪里？','上次为什么换组？','还有哪些待验证？','这段效果怎么样？','今天要关注什么？','有哪些待确认？'];
   const groups={note:'人工记录',doc:'项目文档',experiment:'实验分段',follow:'跟进与引用',message:'消息建议',log:'需求变更'};
   const pending=new Map();
-  const path=(row,id)=>ProjectSpace.path(row,'memory',id);
+  const path=(row,id,version)=>ProjectSpace.path(row,'memory',id,version);
   const date=stamp=>stamp?activityTime(stamp).slice(5):'';
   const opt=(key,name,selected)=>'<option value="'+esc(key)+'" '+(selected?'selected':'')+'>'+esc(name)+'</option>';
   const kinds=selected=>Object.entries(model.kinds).map(([k,name])=>opt(k,name,k===selected)).join('');
@@ -32,7 +32,7 @@ globalThis.MemoryPanel=(()=>{
     if(!citation)return '';
     const d=ProjectWriter.docs(row).find(d=>d.id===citation.id);
     if(!d)return '<span>原文档 v'+Number(citation.version)+' 已不可用</span>';
-    return link(ProjectSpace.path(row,'docs',d.id,d.version===citation.version?undefined:citation.version),d.title+' · v'+citation.version+
+    return link(ProjectSpace.path(row,'docs',d.id,citation.version),d.title+' · v'+citation.version+
       (d.version===citation.version?'':'（当前 v'+d.version+'）')+(d.archived?' · 已归档':''));
   }
   function compose(row,full=false){
@@ -72,7 +72,7 @@ globalThis.MemoryPanel=(()=>{
     const s=item.source;
     if(s.type==='project')return link(FlowLessons.path(s),s.memory?'回查手记 · v'+s.version:s.segment?'回查分段':'打开原项目');
     if(s.type==='inbox')return button(item.pending?'pending':'handled',label||'查看建议');
-    if(s.type==='memory')return link(path(row,s.id),label||'查看原文');
+    if(s.type==='memory')return link(path(row,s.id,s.version),label||'查看原文');
     if(s.type==='intake')return ProjectIntake.button(row);
     const name={docs:'打开文档',experiments:'查看实验',history:'查看变更',follow:'查看跟进',overview:'概览'}[s.type];
     return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:s.type==='history'?'changes':'',s.type==='docs'?s.version:undefined),label||name);
@@ -182,7 +182,7 @@ globalThis.MemoryPanel=(()=>{
     document.addEventListener('visibilitychange',resume);
     cleanup=()=>{done=true;clearTimeout(timer);observer?.disconnect();document.removeEventListener('visibilitychange',resume);};
   }
-  function mount(root,row,section,focus){
+  function mount(root,row,section,focus,revision){
     const capture=root.querySelector('.vm-capture');
     if(!capture)return;
     const store=FlowMemoryStore.open(row),form=capture.querySelector('form'),input=form.querySelector('textarea');
@@ -251,10 +251,10 @@ globalThis.MemoryPanel=(()=>{
           if(!active())return;
           const proposed=ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
           output.innerHTML='<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
-            '</strong>'+button('correct','更正')+'</div><p>'+esc(clip(n.text))+'</p><div class="v-tools">'+link(path(row,n.id),'查看原文')+
+            '</strong>'+button('correct','更正')+'</div><p>'+esc(clip(n.text))+'</p><div class="v-tools">'+link(path(row,n.id,n.version),'查看原文')+
             (!n.personal&&row.state!=='已结束'?button('follow','转为跟进'):'')+'</div>'+
             (proposed?'<div class="vm-suggest">当前仍为「'+esc(row.state)+'」 '+button('propose','核对状态 → '+proposed)+'</div>':'')+'</div>';
-          if(panel){focus=null;choose('notes');}
+          if(panel)choose('notes');
         }
         if(!prompt&&input.value===original&&mode?.value===selected){
           input.value='';if(mode)mode.value='';remember();
@@ -292,8 +292,16 @@ globalThis.MemoryPanel=(()=>{
       }
       renderSources();
     }
+    function unpin(id){
+      if(!panel||!active()||!focus&&!revision)return;
+      focus=id||null;revision=null;
+      // Local filtering changes the view without remounting the editor.
+      history.replaceState(history.state,'',path(row,id));
+      ProjectSpace.recent(row,'memory',id);
+    }
     function choose(name){
-      tab=name;search.value='';focus=null;loading++;
+      unpin();
+      tab=name;search.value='';loading++;
       for(const b of root.querySelectorAll('.vm-tab'))b.setAttribute('aria-pressed',String(name===b.dataset.memory));
       filter.innerHTML=name==='notes'?opt('','全部类型')+kinds()+opt('withdrawn','已撤回'):
         opt('','全部来源')+Object.entries(groups).filter(([k])=>k!=='note').map(([k,label])=>opt(k,label)).join('');
@@ -305,7 +313,11 @@ globalThis.MemoryPanel=(()=>{
       if(tab==='sources'){renderSources();return;}
       const generation=++loading,params={limit:panel?30:40};
       if(panel){
-        if(focus)params.history=focus;
+        if(focus){
+          params.history=focus;
+          params.limit=1;
+          if(revision)params.revision=revision;
+        }
         else{
           if(filter.value==='withdrawn')params.withdrawn='1';
           else if(filter.value)params.kind=filter.value;
@@ -326,11 +338,19 @@ globalThis.MemoryPanel=(()=>{
           ProjectAttention.receive(row,restricted?null:data);
         }
         if(!panel)return;
-        records=focus?data.items.slice(0,1):more?FlowMemory.latest([...records,...data.items]):data.items;
+        // Never substitute the current text for the cited text, including
+        // while an older API is still serving an upgraded client.
+        const exact=revision&&data.edition?.revision===revision;
+        records=revision?(exact?data.items.filter(n=>n.id===focus&&n.version===revision):[]):
+          focus?data.items.slice(0,1):more?FlowMemory.latest([...records,...data.items]):data.items;
+        const prior=revision&&records.length&&data.edition.latest!==revision;
+        const pinned=!prior?'':'<div class="vm-edition"><span>引用版本 v'+revision+' · 只读'+
+          (data.edition.state==='withdrawn'?' · 此记录已撤回':' · 此后有更新')+'</span>'+
+          link(path(row,focus),'查看最新版本 v'+Number(data.edition.latest)+' →')+'</div>';
         next=focus?null:data.next;
         root.querySelector('.vm-subline').innerHTML=warn+(focus?button('notes','← 返回全部记忆'):
           (demoMode?'模拟项目 · 仅保存在当前浏览器':data.personal?'仅自己可见':'项目管理员可见')+' · 按最近更新排列');
-        list.innerHTML=records.map(n=>noteCard(row,n)).join('')||empty(focus?'这条记录已不可见。':
+        list.innerHTML=pinned+records.map(n=>noteCard(row,n,!!prior)).join('')||empty(revision?'引用的手记版本 v'+revision+' 不可用。':focus?'这条记录已不可见。':
           filter.value||search.value?'没有符合条件的记录。':'写下第一条想法、决定或阻塞，随后可以提问、复核或转为跟进。');
         const intent=pendingReview;
         pendingReview=null;
@@ -339,7 +359,7 @@ globalThis.MemoryPanel=(()=>{
           const done=intent.done&&feedbackRecords().find(f=>f.id===intent.done.id&&f.updatedAt===intent.done.updatedAt&&
             f.demandId===row.id&&f.status==='已处理'&&f.sourceMemory?.id===n?.id&&f.sourceMemory?.version===n?.version);
           const check=n?.kind==='hypothesis'&&!intent.done||n?.kind==='blocker'&&done&&!n.personal;
-          if(!restricted&&check&&n.version===intent.version&&n.state==='open'&&n.mine&&
+          if(!prior&&!restricted&&check&&n.version===intent.version&&n.state==='open'&&n.mine&&
              n.personal===(row.visibility==='private')&&!readonly(row))revise(n,'verify',intent.doc,done,intent.reference);
           else toast('这条记录已更新，请核对后再复核。');
         }
@@ -399,6 +419,7 @@ globalThis.MemoryPanel=(()=>{
           d.close();if(!active())return;
           output.innerHTML='';answer=null;
           if(op==='withdraw'&&focus)choose('notes');
+          else if(focus===n.id&&revision){unpin(n.id);refresh();}
           toast('已'+model.operations[op]+' · 历史版本已保留');
         }catch(error){showError(d.querySelector('.vm-issue'),error);}
         finally{editor.inert=false;}
@@ -491,8 +512,8 @@ globalThis.MemoryPanel=(()=>{
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&active()){refresh();reloadSources();}},options);
     document.addEventListener('project-suggestions-closed',()=>{if(active())reloadSources();},options);
     if(panel){
-      filter.onchange=()=>{focus=null;refresh();};
-      search.oninput=()=>{clearTimeout(delay);focus=null;delay=setTimeout(()=>refresh(),150);};
+      filter.onchange=()=>{unpin();refresh();};
+      search.oninput=()=>{clearTimeout(delay);unpin();delay=setTimeout(()=>refresh(),150);};
       if(focus){
         filter.innerHTML=opt('','全部类型')+kinds()+opt('withdrawn','已撤回');
         for(const b of root.querySelectorAll('.vm-tab'))b.setAttribute('aria-pressed',String(b.dataset.memory==='notes'));

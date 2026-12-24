@@ -98,7 +98,7 @@ globalThis.FlowProjectChat=(()=>{
             add('AD-'+s.id+(s.memory?' · 手记 v'+s.version:s.segment?' · 第 '+s.segment+' 段':''),FlowLessons.path(s));
           if(!projectRow)continue;
           const name={memory:'项目手记',experiments:'实验与分析',overview:'项目概览',docs:'项目文档',history:'变更记录',follow:'跟进记录'}[s.type];
-          if(name)add(name,ProjectSpace.path(projectRow,s.type,['docs','memory'].includes(s.type)?s.id:s.type==='history'?'changes':'',s.type==='docs'?s.version:undefined));
+          if(name)add(name,ProjectSpace.path(projectRow,s.type,['docs','memory'].includes(s.type)?s.id:s.type==='history'?'changes':'',['memory','docs'].includes(s.type)?s.version:undefined));
           if(sources.length===5)break;
         }
         return sources.length?'<div class="pc-links">'+sources.join('')+'</div>':'';

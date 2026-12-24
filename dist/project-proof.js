@@ -98,7 +98,7 @@ globalThis.ProjectProof=(()=>{
       function render(choose=false){
         if(!host.isConnected||!store.current())return;
         const action=(i,s)=>'<button type="button" class="v-link" data-vp-choice="'+i+'">'+esc(s)+'</button>';
-        const links=linked.map(n=>'<a class="v-link" href="'+esc(ProjectSpace.path(row,'memory',n.id))+'">'+
+        const links=linked.map(n=>'<a class="v-link" href="'+esc(ProjectSpace.path(row,'memory',n.id,n.version))+'">'+
           esc(join([FlowMemory.stateName(n),n.verificationRef.at!==ref.at?'引用旧版':'',clip(n.text)]))+' →</a>').join('');
         host.innerHTML=(links?'<details><summary>关联复核 · '+linked.length+'</summary>'+links+'</details>':'')+
           (choose?'<div class="vp-options">选择要复核的想法 '+action(-2,'收起')+

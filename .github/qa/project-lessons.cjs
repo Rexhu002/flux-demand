@@ -86,7 +86,7 @@ module.exports=async function lessons(page,projects,out,query){
   await perform('其他项目有哪些未获支持的假设？',/未获支持/);
   const hit=answer.locator('a[href*="/memory/"]').first();
   await hit.click();
-  await page.waitForURL(query?new RegExp('5091/memory/'+seedId+'$'):/1005\/memory\/sample-1005-2$/);
+  await page.waitForURL(query?new RegExp('5091/memory/'+seedId+'/v2$'):/1005\/memory\/sample-1005-2\/v2$/);
   await seen(q('.vm-note').first(),/素材分层/);
   await shot('source');
   await page.goto(path);

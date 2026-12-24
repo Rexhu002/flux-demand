@@ -97,6 +97,8 @@ test('same project id across companies, member, service, archive, private-to-sha
   const visible=await ok(call(entry,null,admin));
   assert.equal(visible.items.length,1);assert.doesNotMatch(JSON.stringify(visible),/仅私人内容/);
   assert.deepEqual((await ok(call(entry+'&history=personal',null,admin))).items,[]);
+  const blocked=await ok(call(entry+'&history=personal&revision=1',null,admin));
+  assert.deepEqual(blocked.items,[]);assert.deepEqual(blocked.edition,{revision:1,latest:null,state:null});
   assert.equal((await ok(call())).items.length,2);
   await edit(3,{...row,archived:true});
   const archived=await ok(call());
@@ -106,6 +108,7 @@ test('same project id across companies, member, service, archive, private-to-sha
   await ok(call(),404);
   await edit(5,row);
   assert.deepEqual((await ok(call())).items,[]);
+  assert.deepEqual((await ok(call(entry+'&history=shared&revision=1'))).items,[]);
   assert.equal((await ok(call(entry,null,root,'west'))).items[0].text,'西区记录');
 });
 test('server checks profile authorization again at the transaction and keeps audit atomic',async t=>{
@@ -319,4 +322,30 @@ test('lessons check both projects, both visibility transitions and the company o
   }
   await ok(call('/api/workspace',{revision:4,changes:[{...change({...anchor,visibility:'private'}),k:'2'}]}));
   for(const viewer of [root,admin])await ok(call(comparePath,null,viewer),404);
+});
+
+test('memory citations pin a single revision and carry only the later disposition, never a substitute text',async t=>{
+  const {call,add,update,grant}=await setup(t);
+  await grant(0,admin,'system:admin');
+  const base=entry+'&history=check';
+  const first=(await ok(call(entry,add('check')))).item;
+  const changed=(await ok(call(entry,update(first,'correct',{kind:'hypothesis',text:'最近一次的替换文案'})))).item;
+  const read=await ok(call(base+'&revision=1',null,admin));
+  assert.deepEqual(read.items.map(x=>[x.version,x.text,x.mine]),[[1,first.text,false]]);
+  assert.deepEqual(read.edition,{revision:1,latest:2,state:'open'});
+  assert.equal(read.next,null);assert.doesNotMatch(JSON.stringify(read),/替换文案/);
+  assert.deepEqual((await ok(call(base+'&revision=7'))).items,[]);
+  assert.deepEqual((await ok(call(base+'&revision=1',null,root,'west'))).items,[]);
+  await ok(call(entry,update(changed,'withdraw')));
+  const old=await ok(call(base+'&revision=2'));
+  assert.equal(old.items[0].text,changed.text);assert.equal(old.items[0].mine,true);
+  assert.deepEqual(old.edition,{revision:2,latest:3,state:'withdrawn'});
+  assert.equal((await ok(call(base+'&revision=3'))).items[0].state,'withdrawn');
+  assert.deepEqual((await ok(call())).items,[]);
+  for(const s of ['','1.1','1&before=20','1&view=extracts&document=plan','1&kind=idea','1&revision=2',
+    '1&history=other','0','01','-1','9007199254740992'])await ok(call(base+'&revision='+s),400);
+  await ok(call(entry+'&revision=1'),400);
+  await ok(call(base+'&revision=1',add('other')),400);
+  const rendered=globalThis.ProjectDocs.markdown('[手记](#projects/1/memory/check/v2) [错误](#projects/1/memory/check/v0) [多余](#projects/1/memory/check/v2?x)');
+  assert.match(rendered,/href="#projects\/1\/memory\/check\/v2"/);assert.equal(rendered.split('<a ').length,2);
 });
