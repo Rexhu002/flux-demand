@@ -63,6 +63,11 @@ globalThis.ProjectFocus=(()=>{
     const newer=(row.logs||[]).some(l=>time(l.at)>=time(item.at)&&/(?:^|；)状态由「|^确认需求状态/.test(l.text));
     return newer?'':hint;
   }
+  function statusMatches(row,stage,items,reference){
+    const latest=items.find(n=>n.hint);
+    return !!latest&&latest.id===reference.id&&latest.version===reference.version&&
+      !!reference.status&&statusChange(row,latest,stage)===reference.status;
+  }
   function detect({row,stage,work,notes=[],docs=[],snapshot,topic,canSuggest=false,today}){
     if(row.archived||row.state==='已结束')return [];
     const list=[];
@@ -193,5 +198,5 @@ globalThis.ProjectFocus=(()=>{
       hidden&&hidden+' 条已收起',limited,warning,'仅供核对，不会改动项目']);
     return {title:single?'本项目需要关注':'共享项目需要关注',lines,notice,privateOnly:true,focus:true};
   }
-  return {label,detect,compare,projectNotes,statusChange,statusTerms,statusLimit,dispositions,waits,reply};
+  return {label,detect,compare,projectNotes,statusChange,statusMatches,statusTerms,statusLimit,dispositions,waits,reply};
 })();

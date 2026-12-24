@@ -5,6 +5,7 @@ import {validateArms,workspaceApi} from './api.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 import {agentMemoryChannel} from './agent-memory.mjs';
+import {memoryStatusGuards} from './project-memory.mjs';
 
 // V1 is an intent boundary. No channel gets a workspace patch, login or implicit delegation.
 const agentRoot='/api/agent/v1/',agentManual='workspace';
@@ -130,11 +131,23 @@ function agentView(ctx,s,target){
     before:JSON.parse(s.original),values:JSON.parse(s.proposed),current:target.current,history:JSON.parse(s.history),
     decidedBy:s.decided_by?JSON.parse(s.decided_by)[1]:null};
 }
+const agentNoEvidence={sql:'',args:[]};
+function agentNoteConflict(){agentFail(409,'状态依据已变化，请核对最新手记。未修改需求。');}
+async function agentCheckNotes(ctx,entries){
+  const pending=entries.filter(({view})=>view.source?.memory&&['pending','stale'].includes(view.status));
+  const refs=pending.map(({row,stage,view})=>({row,stage:stage??(row.segmentHistory?.length||0)+1,
+    reference:{...view.source.memory,status:(view.history[0]?.values||view.values).state}}));
+  const guards=await memoryStatusGuards(ctx.db,ctx.company,refs);
+  pending.forEach(({view},i)=>{view.memoryStatus=guards[i]?'current':'changed';});
+  return guards[0]||agentNoEvidence;
+}
 async function agentGet(ctx,id){
   const {results:[s]}=await ctx.db.prepare('SELECT * FROM agent_suggestions WHERE company=? AND id=?').bind(ctx.company,id).all();
   if(!s||ctx.service&&(s.connector!==ctx.service.id||s.generation!==ctx.service.generation))agentMissing();
   const target=await agentTarget(ctx,s.demand_id,s.action);
-  return {s,target,view:agentView(ctx,s,target)};
+  const view=agentView(ctx,s,target);
+  const note=await agentCheckNotes(ctx,[{row:target.row,view}]);
+  return {s,target,view,note};
 }
 async function agentList(ctx,params){
   const filter=params.get('demandId');
@@ -170,20 +183,28 @@ async function agentList(ctx,params){
       schedule:r.n-r.status_count-r.grouping_count,stale:r.changed,newest:r.newest,updates:r.updates};
   }
   if(params.get('view')!=='counts'&&count>(page-1)*20){
+    const sources=[];
     const {results:visible}=await ctx.db.prepare(`SELECT s.*,d.record_version,
       json_extract(d.payload,'$.title') title,json_extract(d.payload,'$.state') state_now,
       json_extract(d.payload,'$.workstreamId') workstream,json_extract(d.payload,'$.cat') cat,
       json_extract(d.payload,'$.planStart') start,json_extract(d.payload,'$.planEnd') end,
+      CASE WHEN json_extract(s.source,'$.memory.id') IS NOT NULL THEN COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)+1 END stage,
       CASE WHEN s.action<>'schedule.update' AND d.record_version<>s.demand_version THEN d.payload END changed
       ${clause} AND s.demand_id IN (SELECT value FROM json_each(?))
       ORDER BY s.created_at DESC,s.id LIMIT 20 OFFSET ?`)
       .bind(...bind,JSON.stringify(Object.keys(counts)),(page-1)*20).all();
     for(const s of visible){
       const row={id:Number(s.demand_id),state:s.state_now,workstreamId:s.workstream,cat:s.cat,title:s.title};
+      const changed=s.changed&&JSON.parse(s.changed);
       const current=s.action==='schedule.update'?{planStart:s.start||'',planEnd:s.end||''}:
-        s.changed?agentCurrent(JSON.parse(s.changed),s.action):JSON.parse(s.original);
-      if(agentAllowed(ctx,row))items.push(agentView(ctx,s,{row,version:s.record_version,current}));
+        changed?agentCurrent(changed,s.action):JSON.parse(s.original);
+      if(agentAllowed(ctx,row)){
+        const view=agentView(ctx,s,{row,version:s.record_version,current});
+        items.push(view);
+        if(view.source.memory)sources.push({row:changed||row,stage:s.stage,view});
+      }
     }
+    await agentCheckNotes(ctx,sources);
   }
   if(topics)await agentMemory.counts(ctx,topics,filter,!!filter&&params.get('origins')==='1');
   return agentReply({items,count,counts,page,...(topics?{topics}:{})});
@@ -192,7 +213,15 @@ async function agentList(ctx,params){
 function agentEvidence(body,ctx){
   if(!ctx.service){
     if(body.source!==undefined)agentFail(422,'工作台来源由登录身份生成');
-    return {kind:'workspace',authorRef:ctx.actor.subject};
+    const source={kind:'workspace',authorRef:ctx.actor.subject};
+    if(body.memory!==undefined){
+      agentOnly(body.memory,['id','version']);
+      const {id,version}=body.memory;
+      if(body.action!=='demand.status'||!ctx.actor.managementRole||!globalThis.FlowMemory.validId(id)||
+         !Number.isSafeInteger(version)||version<1)agentFail(422,'状态手记引用无效');
+      source.memory={id,version};
+    }
+    return source;
   }
   const source=body.source;
   agentOnly(source,['kind','conversationRef','messageRef','authorRef','occurredAt','timezone']);
@@ -204,7 +233,7 @@ function agentEvidence(body,ctx){
   return Object.fromEntries(Object.entries(source).sort());
 }
 async function agentCreate(ctx,body){
-  agentOnly(body,['schemaVersion','target','eventId','source','evidenceType','action','values']);
+  agentOnly(body,['schemaVersion','target','eventId','source','evidenceType','action','values',...(ctx.service?[]:['memory'])]);
   agentOnly(body.target,['demandId']);
   const action=body.action;
   if(body.schemaVersion!==1||!agentKinds.includes(action)||!agentRef(body.eventId)||
@@ -224,6 +253,18 @@ async function agentCreate(ctx,body){
   };
   const prior=await existing();
   if(prior)return prior;
+  let evidence=agentNoEvidence;
+  if(source.memory){
+    const owner=visibilityPrincipal(actor);
+    if(!owner)agentMissing();
+    const [note]=await memoryStatusGuards(db,company,[{row:target.row,stage:(target.row.segmentHistory?.length||0)+1,
+      reference:{...source.memory,status:values.state}}],owner);
+    if(!note)agentNoteConflict();
+    evidence={sql:note.sql+` AND NOT EXISTS(SELECT 1 FROM agent_suggestions p WHERE p.company=?
+        AND p.demand_id=? AND p.connector='workspace' AND p.action='demand.status' AND p.state='pending'
+        AND p.expires_at>${agentNow} AND json_extract(p.source,'$.memory.id')=? AND json_extract(p.source,'$.memory.version')=?)`,
+      args:[...note.args,company,id,source.memory.id,source.memory.version]};
+  }
   const now=Date.now(),occurred=service?Date.parse(source.occurredAt):now;
   if(occurred>now+300000||occurred<=now-86400000)agentFail(410,'来源消息已过期或时间异常');
   agentApply(target.row,action,values,new Date(now).toISOString());
@@ -232,26 +273,28 @@ async function agentCreate(ctx,body){
   const [result]=await db.batch([db.prepare(`INSERT INTO agent_suggestions
     (company,id,connector,generation,label,event_key,input_hash,source,demand_id,demand_version,original,proposed,created_at,expires_at,action)
     SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM ${table} d WHERE ${where} d.collection='demands' AND d.record_id=? AND d.record_version=?
-    ${guard.sql}${auth.sql} ON CONFLICT(company,connector,event_key) DO NOTHING`)
+    ${guard.sql}${auth.sql}${evidence.sql} ON CONFLICT(company,connector,event_key) DO NOTHING`)
     .bind(company,suggestion,connector,service?.generation||'',service?.label||'工作台',key,hash,JSON.stringify(source),id,
       target.version,JSON.stringify(target.current),JSON.stringify(values),new Date(now).toISOString(),
-      new Date(Math.min(now,occurred)+86400000).toISOString(),action,...args,id,target.version,...guard.args,...auth.args)]);
+      new Date(Math.min(now,occurred)+86400000).toISOString(),action,...args,id,target.version,...guard.args,...auth.args,...evidence.args)]);
   if(result.meta.changes)return agentReply((await agentGet(ctx,suggestion)).view,201);
   return await existing()||agentConflict();
 }
 async function agentDecision(ctx,id,body,revise){
   agentOnly(body,revise?['version','values','demandVersion']:['version','decision']);
   if(!Number.isSafeInteger(body.version)||(!revise&&!['approve','reject'].includes(body.decision)))agentFail(422,'请核对建议版本和操作');
-  const {company,db,actor}=ctx,{s,target,view}=await agentGet(ctx,id);
+  const {company,db,actor}=ctx,{s,target,view,note}=await agentGet(ctx,id);
   const who=visibilityPrincipal(actor),at=new Date().toISOString();
   if(view.version!==body.version)agentConflict();
   const replay=v=>!revise&&v.s.decided_by===who&&v.s.state===(body.decision==='approve'?'approved':'rejected')&&v.s.version===body.version;
   if(replay({s}))return agentReply(view);
   if(view.status==='expired')agentFail(410,'建议已过期，请重新提出');
   if(!['pending','stale'].includes(view.status))agentConflict();
+  if(view.memoryStatus==='changed'&&body.decision!=='reject')agentNoteConflict();
   const app=agentSourceGuard(company,agentAppFor(ctx,s)),auth=agentAuthGuard(company,actor.entitlement);
-  const guard=`company=? AND id=? AND state='pending' AND version=? AND expires_at>${agentNow}${app.sql}`;
-  const params=[company,id,body.version,...app.args];
+  const evidence=body.decision==='reject'?agentNoEvidence:note;
+  const guard=`company=? AND id=? AND state='pending' AND version=? AND expires_at>${agentNow}${app.sql}${evidence.sql}`;
+  const params=[company,id,body.version,...app.args,...evidence.args];
   let changed;
   if(revise||body.decision==='reject'){
     const {table,where,args}=agentScope(company);

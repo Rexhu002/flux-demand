@@ -813,3 +813,15 @@ test('a project queue count separates message, system and agent without snippets
   assert.deepEqual((await ok(call(route))).topics,{});
   assert.equal((await ok(call(intake+'&origin=message'))).count,0);
 });
+
+test('an external channel cannot attach a human project-memory reference or read its workspace provenance',async t=>{
+  const {call}=await expanded(t);
+  const status=fromChat('AD-1001 需求状态改为暂停','ext-only');
+  await ok(call('suggestions',{...status,memory:{id:'any',version:1}},token),422);
+  const receipt=await ok(call('suggestions',status,token),201);
+  assert.equal(receipt.source,undefined);
+  assert.equal(receipt.memoryStatus,undefined);
+  const view=await ok(call('suggestions/'+receipt.id));
+  assert.equal(view.source.kind,'message');
+  assert.equal(view.source.memory,undefined);
+});

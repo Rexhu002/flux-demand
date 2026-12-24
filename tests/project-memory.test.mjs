@@ -595,3 +595,129 @@ test('a draft can recheck 30 visible versions in one read without a copy of note
   await edit(4,{...row,visibility:'workspace'});
   assert.deepEqual((await ok(call(path+'&threads=secret',null,admin))).items,[]);
 });
+
+const statusRoute='/api/agent/v1/suggestions';
+const reference=({id,version})=>({id,version});
+const linkedStatus=(note,eventId='trail',state='暂停')=>({schemaVersion:1,eventId,target:{demandId:'1'},
+  action:'demand.status',evidenceType:'statement',values:{state},memory:reference(note)});
+const statusApproval={version:1,decision:'approve'};
+const recordStatus=async(h,text='项目已暂停，先处理素材回查',actor=root)=>(await ok(h.call(entry,
+  h.add(crypto.randomUUID(),{text,kind:'progress'}),actor))).item;
+
+test('only explicit, owned, current status evidence can link a shared preview and is not copied as prose',async t=>{
+  const h=await setup(t),{call,grant,sql}=h;
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  const n=await recordStatus(h),body=linkedStatus(n);
+  for(const memory of [null,{},[],{...body.memory,version:0},{...body.memory,quote:'text'},{...body.memory,id:'a/b'}])
+    await ok(call(statusRoute,{...body,memory}),422);
+  await ok(call(statusRoute,{...body,source:{kind:'workspace'}}),422);
+  await ok(call(statusRoute,{...body,action:'schedule.update',evidenceType:'plan',
+    values:{planStart:'2026-12-12',planEnd:'2026-12-13'}}),422);
+  await ok(call(statusRoute,body,admin),409);
+  await ok(call(statusRoute,body,member),403);
+  await ok(call(statusRoute,body,root,'west'),409);
+  await ok(call(statusRoute,linkedStatus(n,'bad','开发中')),409);
+  await ok(call(statusRoute,linkedStatus({...n,version:2})),409);
+  const uncertain=await recordStatus(h,'如果项目已暂停，需要再确认');
+  await ok(call(statusRoute,linkedStatus(uncertain)),409);
+  const created=await ok(call(statusRoute,body),201);
+  assert.deepEqual(created.source,{kind:'workspace',authorRef:root.subject,memory:reference(n)});
+  assert.equal(created.memoryStatus,'current');
+  assert.equal((await ok(call(statusRoute,body))).id,created.id);
+  await ok(call(statusRoute,{...body,eventId:'concurrent'}),409);
+  assert.equal(sql('SELECT * FROM agent_suggestions').length,1);
+  assert.doesNotMatch(JSON.stringify(created),/素材回查|checkpoint|private_to/);
+  assert.doesNotMatch(JSON.stringify(await ok(call(statusRoute+'?view=counts&topics=1'))),new RegExp(n.id));
+  assert.equal((await ok(call(statusRoute+'?view=pending',null,admin))).items[0].memoryStatus,'current');
+  await recordStatus(h,'本周素材比对完成');
+  await recordStatus(h,'项目已恢复',admin);
+  const path=statusRoute+'/'+created.id+'/decision';
+  const result=await ok(call(path,statusApproval,admin));
+  assert.equal(result.status,'approved');
+  assert.equal((await ok(call(path,statusApproval,admin))).resultVersion,result.resultVersion);
+  assert.equal((await ok(call(statusRoute+'?view=history'))).items[0].source.memory.id,n.id);
+  assert.doesNotMatch(JSON.stringify(sql('SELECT * FROM audit_events')),/素材回查/);
+  const project=(await ok(call('/api/workspace'))).records.demands[0];
+  assert.equal(project.state,'暂停');assert.equal(project.logs.length,1);
+  assert.doesNotMatch(JSON.stringify(project),/素材回查/);
+});
+
+test('a newer thread or withdrawal blocks only the linked status, even across edits, and permits dismissal',async t=>{
+  const h=await setup(t),{call,update,version}=h;
+  const n=await recordStatus(h),body=linkedStatus(n);
+  const created=await ok(call(statusRoute,body),201),path=statusRoute+'/'+created.id;
+  const revise={version:1,demandVersion:version,values:{state:'开发中'}};
+  const edited=await ok(call(path+'/revise',revise));
+  assert.equal(edited.version,2);assert.equal(edited.memoryStatus,'current');
+  assert.deepEqual(edited.source.memory,reference(n));
+  await recordStatus(h,'项目已恢复');
+  assert.equal((await ok(call(path))).memoryStatus,'changed');
+  assert.equal((await ok(call(statusRoute))).items[0].memoryStatus,'changed');
+  assert.equal((await ok(call(statusRoute,body))).id,created.id);
+  await ok(call(path+'/revise',{...revise,version:2}),409);
+  await ok(call(path+'/decision',{...statusApproval,version:2}),409);
+  assert.equal((await ok(call(path+'/decision',{decision:'reject',version:2}))).status,'rejected');
+  await ok(call(statusRoute,{...body,eventId:'again'}),409);
+  const n2=await recordStatus(h);
+  const second=await ok(call(statusRoute,linkedStatus(n2,'second')),201);
+  await ok(call(entry,update(n2,'withdraw')));
+  await ok(call(statusRoute+'/'+second.id+'/decision',statusApproval),409);
+  assert.equal((await ok(call())).version,version);
+  const manual=await ok(call(statusRoute,{...body,eventId:'manual',memory:undefined}),201);
+  assert.equal(manual.memoryStatus,undefined);
+  assert.equal((await ok(call(statusRoute+'/'+manual.id+'/decision',statusApproval))).status,'approved');
+});
+
+test('linked status checks include withdrawals committed during preview creation and final workspace writes',async t=>{
+  const h=await setup(t),{call,sql,db,version}=h;
+  const batch=db.batch.bind(db);
+  function withdrawDuring(thread,pattern){
+    let insert=true;
+    db.batch=statements=>{
+      if(insert&&statements.some(s=>pattern.test(s.sql))){
+        insert=false;
+        batch([db.prepare(`INSERT INTO project_memory
+          (company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
+          SELECT company,demand,thread,revision+1,event_id||'race',actor,private_to,kind,'withdrawn',at,
+          json_set(payload,'$.state','withdrawn','$.version',revision+1),command_hash,nonce FROM project_memory WHERE thread=?`).bind(thread)]);
+      }
+      return batch(statements);
+    };
+    return ()=>assert.equal(insert,false);
+  }
+  const old=await recordStatus(h),ran=withdrawDuring(old.id,/INSERT INTO agent_suggestions/);
+  await ok(call(statusRoute,linkedStatus(old)),409);ran();
+  assert.equal(sql('SELECT id FROM agent_suggestions').length,0);
+  const next=await recordStatus(h),card=await ok(call(statusRoute,linkedStatus(next)),201);
+  const raced=withdrawDuring(next.id,/UPDATE agent_suggestions SET state='approved'/);
+  await ok(call(statusRoute+'/'+card.id+'/decision',statusApproval),409);raced();
+  assert.equal((await ok(call())).version,version);
+  assert.equal(sql('SELECT state FROM agent_suggestions')[0].state,'pending');
+  assert.equal((await ok(call('/api/workspace'))).records.demands[0].state,row.state);
+});
+
+test('a page of linked statuses uses one bounded evidence read, with distinct projects and no contact details',async t=>{
+  const h=await setup(t),{call,db}=h;
+  const list=Array.from({length:21},(_,i)=>i+2);
+  await ok(call('/api/workspace',{revision:1,changes:list.map(id=>({c:'demands',k:String(id),v:{...row,id,title:'需求 '+id}}))}));
+  for(const id of list){
+    const path='/api/project-memory?id='+id;
+    const demandVersion=(await ok(call(path))).version;
+    const n=(await ok(call(path,{demandVersion,op:'add',kind:'progress',text:'项目已暂停，等待私有说明',eventId:'shared-reference'}))).item;
+    await ok(call(statusRoute,{...linkedStatus(n,'preview-'+id),target:{demandId:String(id)}}),201);
+    if(id%2===0)await ok(call(path,{demandVersion,op:'add',kind:'progress',text:'项目已恢复',eventId:'current'}));
+  }
+  const prepare=db.prepare.bind(db);
+  let reads=0;
+  db.prepare=query=>{if(query.includes('JOIN project_memory root'))reads++;return prepare(query);};
+  const counts=await ok(call(statusRoute+'?view=counts&topics=1'));
+  assert.equal(counts.count,21);
+  assert.equal(reads,0);
+  for(const page of [1,2]){
+    const result=await ok(call(statusRoute+'?page='+page));
+    assert.equal(reads,page);
+    assert.equal(result.items.length,page===1?20:1);
+    for(const card of result.items)assert.equal(card.memoryStatus,+card.demandId%2===0?'changed':'current');
+    assert.doesNotMatch(JSON.stringify(result),/私有说明|newer.actor|checkpoint/);
+  }
+});

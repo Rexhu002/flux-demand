@@ -33,14 +33,13 @@ globalThis.ProjectAttention=(()=>{
     const [batch]=await FlowMemoryStore.attention([row],signal);
     if(!allowedNow()||batch?.demand!==row.id||batch.version!==store.expected||!Array.isArray(batch.items))
       throw Error('项目有变化，请刷新后核对。');
-    const latest=batch.items.find(n=>n.hint);
+    const reference={demandId:String(row.id),id:expected.id,version:expected.version,status:desired};
     const pending=ProjectIntake.topic(row)?.status;
-    if(pending||stale(null,row.id)||!latest||latest.id!==expected.id||latest.version!==expected.version||
-       engine.statusChange(row,latest,activeSegment(row))!==desired){
+    if(pending||stale(null,row.id)||!engine.statusMatches(row,activeSegment(row),batch.items,reference)){
       if(!pending)ProjectSync.invalidate(store.key,row.id);
       throw Object.assign(Error(pending?'已有待确认的状态建议，请先核对。':'状态依据已变化，未带入旧建议。'),{staleStatus:true});
     }
-    return {demandId:String(row.id),id:latest.id,version:latest.version,status:desired};
+    return reference;
   }
   const statusText=until=>until==='skip'?'已忽略本次':'明天再看';
   function numbers(ref,all=false){

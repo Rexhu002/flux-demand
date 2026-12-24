@@ -12,6 +12,49 @@ const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m
 const memoryRoot=`JOIN project_memory root ON root.company=m.company AND root.demand=m.demand
   AND root.thread=m.thread AND root.revision=1 AND root.detached=0 AND root.private_to=m.private_to`;
 
+// The attention projection and the confirmation path must pick exactly the
+// same candidate set. SQLite prunes only; ProjectFocus reads the actual words.
+function memoryStatusClause(){
+  const match=globalThis.ProjectFocus.statusTerms.map(()=>"instr(json_extract(m.payload,'$.text'),?)>0").join(' OR ');
+  return `json_extract(m.payload,'$.origin') IS NULL AND COALESCE(json_extract(m.payload,'$.segment'),v.stage)=v.stage
+    AND (${match})`;
+}
+
+// Callers have already authorized the visible, shared projects. Bind creation
+// to the signed-in author. A later reviewer rechecks the original author's
+// statements, never their own. Do not return their identity or note contents.
+export async function memoryStatusGuards(db,company,refs,author=null){
+  if(!refs.length)return [];
+  const {statusLimit,statusTerms,projectNotes,statusMatches}=globalThis.ProjectFocus;
+  const keys=refs.map(({row,reference,stage})=>[row.id,reference.id,reference.version,stage]);
+  const {results}=await db.prepare(`WITH requested AS (
+      SELECT j.key idx,root.demand,root.actor,root.seq origin,json_extract(j.value,'$[3]') stage
+      FROM json_each(?) j JOIN project_memory root ON root.company=?
+        AND root.demand=json_extract(j.value,'$[0]') AND root.thread=json_extract(j.value,'$[1]')
+        AND root.revision=json_extract(j.value,'$[2]')
+      WHERE root.detached=0 AND root.private_to='' AND root.state='open' ${author===null?'':'AND root.actor=?'}
+    ), ranked AS (
+      SELECT v.idx,v.origin,m.seq,row_number() OVER(PARTITION BY v.idx ORDER BY m.seq DESC) pos
+      FROM requested v JOIN project_memory m ON m.company=? AND m.demand=v.demand AND m.actor=v.actor
+      WHERE m.private_to='' AND m.detached=0 AND m.state='open' AND m.kind IN ('progress','decision')
+        AND ${memoryCurrent} AND ${memoryStatusClause()}
+    ) SELECT r.idx,r.origin,r.seq,m.payload,(SELECT max(seq) FROM project_memory) checkpoint
+      FROM ranked r JOIN project_memory m ON m.seq=r.seq WHERE r.pos<=?`)
+    .bind(JSON.stringify(keys),company,...(author===null?[]:[author]),company,...statusTerms,statusLimit).all();
+  const notes=refs.map(()=>[]);
+  for(const r of results)notes[r.idx].push({...JSON.parse(r.payload),seq:r.seq,mine:true});
+  return refs.map(({row,stage,reference},idx)=>{
+    if(!statusMatches(row,{number:stage},projectNotes(notes[idx]).items,reference))return null;
+    const {origin,checkpoint}=results.find(r=>r.idx===idx);
+    // Include withdrawals and new threads, not just corrections to the
+    // referenced version. This predicate is part of the actual write.
+    return {sql:` AND EXISTS(SELECT 1 FROM project_memory root WHERE root.seq=? AND root.detached=0
+      AND root.private_to='' AND NOT EXISTS(SELECT 1 FROM project_memory newer
+        WHERE newer.company=root.company AND newer.demand=root.demand AND newer.detached=0
+          AND newer.actor=root.actor AND newer.private_to='' AND newer.seq>?))`,args:[origin,checkpoint]};
+  });
+}
+
 // Only match text the reviewer already sees, inside one visible project and
 // privacy boundary. Keep one result per segment, but never hide an exact
 // document citation even if the user has since corrected the note.
@@ -165,7 +208,6 @@ export async function projectMemoryApi(request,db,company,actor,author){
     // This is a bounded read of the projects the caller can still see. Keep
     // revisions, visibility and ownership in the same database snapshot.
     const {statusLimit,statusTerms,projectNotes}=globalThis.ProjectFocus;
-    const match=statusTerms.map(()=>"instr(json_extract(m.payload,'$.text'),?)>0").join(' OR ');
     const results=await query(`WITH visible AS (
       SELECT CAST(d.record_id AS INTEGER) id,d.record_version version,
         CASE WHEN a.is_private=1 THEN a.principal ELSE '' END audience,
@@ -179,8 +221,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
       WHERE m.company=? AND m.detached=0 AND m.state='open' AND m.private_to=v.audience
         AND (m.kind='blocker' OR m.actor=?) AND ${current}
         AND (m.kind IN ('blocker','hypothesis') OR json_extract(m.payload,'$.origin.kind')='document'
-          OR (json_extract(m.payload,'$.origin') IS NULL AND COALESCE(json_extract(m.payload,'$.segment'),v.stage)=v.stage
-            AND (${match})))
+          OR (${memoryStatusClause()}))
     ), ranked AS (
       SELECT *,row_number() OVER(PARTITION BY demand,bucket ORDER BY seq DESC) pos FROM candidates
     ) SELECT v.id,v.version,r.seq,r.mine,m.payload FROM visible v
