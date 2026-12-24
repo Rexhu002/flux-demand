@@ -55,7 +55,8 @@ globalThis.ProjectExtract=(()=>{
         const writingHere=writing===c.line;
         const op=writingHere?'保存中…':follow?link(ProjectSpace.path(row,'follow'),follow.status+' · 查看'):
           todo?(canFollow?action('follow','记录跟进'):'<small>仅供查阅</small>'):
-          note?link(ProjectSpace.path(row,'memory',note.id,note.version),'已收录 · '+FlowMemory.stateName(note)):
+          note?link(ProjectSpace.path(row,'memory',note.id,note.version),
+            note.replacedBy?'已被替代 · 查看原摘录':'已收录 · '+FlowMemory.stateName(note)):
           issue?action('retry','重新核对'):confirmLine===c.line?
             '<span>'+(related?'另记一条'+label+'？':'确认为项目决定？')+'</span>'+action('back','取消')+action('save','确认收录',loading):
             action(related||c.intent==='decision'?'check':'save',related?'另记一条':'记为'+label,loading||!!writing);

@@ -64,12 +64,15 @@ globalThis.FlowExtract=(()=>{
   function summary(doc,all){
     const bySource=new Map();
     for(const n of all){
-      if(n.origin?.kind!=='document'||n.origin.docId!==doc.id||n.state==='withdrawn')continue;
-      bySource.set(JSON.stringify([n.origin.intent,n.origin.quote]),n);
+      const cited=n.initialExcerpt||n;
+      if(cited.origin?.kind!=='document'||cited.origin.docId!==doc.id||n.state==='withdrawn')continue;
+      bySource.set(JSON.stringify([cited.origin.intent,cited.origin.quote]),
+        cited===n?cited:{...cited,replacedBy:n.version});
     }
     return items(doc).flatMap(c=>{
       const saved=bySource.get(JSON.stringify([c.intent,c.text]));
-      return saved?[{line:c.line,id:saved.id,version:saved.version,kind:saved.kind,state:saved.state,docVersion:saved.doc.version}]:[];
+      return saved?[{line:c.line,id:saved.id,version:saved.version,kind:saved.kind,state:saved.state,docVersion:saved.doc.version,
+        ...(saved.replacedBy?{replacedBy:saved.replacedBy}:{})}]:[];
     });
   }
   // A small comparison marker keeps the attention projection free of the

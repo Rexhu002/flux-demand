@@ -11,6 +11,7 @@ globalThis.FlowEvidence=(()=>{
   function note(item){
     const tag=FlowMemory.stateName(item);
     return {group:'note',title:join([tag,FlowMemory.sourceName(item),item.author,'v'+item.version]),text:item.text+
+      (item.previousDecision?'\n替代 v'+item.previousDecision.version+(item.reason?' · 调整原因 · '+item.reason:' · 未补充调整原因'):'')+
       (item.result?'\n'+(globalThis.FlowRecovery?.label(item)||'复核记录')+' · '+item.result:'')+
       (item.verificationRef?'\n复核引用 · '+FlowProof.label(item.verificationRef):''),
       at:item.at,source:source('memory',{id:item.id,version:item.version}),item};
@@ -200,5 +201,5 @@ globalThis.FlowEvidence=(()=>{
   function text(answer){
     return [answer.title,...answer.lines.map(r=>join([r.title,day(r.at)])+'\n'+r.text),answer.notice].filter(Boolean).join('\n\n');
   }
-  return {historyQuestion,blockers,analogous,gather,answer,text,looksRelevant,clip,fragments,matches};
+  return {historyQuestion,blockers,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
 })();

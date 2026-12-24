@@ -35,7 +35,7 @@ globalThis.ProjectReading=(()=>{
     if(!result){
       // The timeline may show both the issue and its eventual resolution.
       // One changed thread should surface once here, at the resolution.
-      let events=data.events.filter(e=>e.phase!=='issue');
+      let events=data.events.filter(e=>e.phase!=='issue'&&e.phase!=='former');
       const clipped=events.length>maxItems;
       if(clipped){
         const time=e=>String(e.item?.at||e.at||'');

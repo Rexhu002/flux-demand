@@ -213,3 +213,24 @@ test('document hints link a visible current edition, do not include other note b
   await call(endpoint,{...change,eventId:'withdraw-note',op:'withdraw',baseVersion:3});
   assert.equal((await call(index)).matches,undefined);
 });
+
+test('a new decision leaves the previous excerpt attached to its own edition, never reactivates it from the same document',async t=>{
+  const {call,extract,version,record,set}=await setup(t);
+  const original=(await call(endpoint,extract())).item;
+  const replace={op:'supersede',id:original.id,baseVersion:1,eventId:'change-direction',demandVersion:version,text:'继续观察两天'};
+  const next=(await call(endpoint,replace)).item;
+  assert.equal(next.doc,null);assert.equal(next.origin,undefined);
+  assert.equal(next.kind,'decision');assert.equal(next.segment,1);
+  assert.doesNotMatch(JSON.stringify(next),/周会|保持两组|会议/);
+  const page=await call(index);
+  assert.deepEqual(page.items,[{line:2,id:original.id,kind:'decision',state:'open',version:1,docVersion:1,replacedBy:2}]);
+  await call(endpoint,extract(),409,admin);
+  const moved=ProjectDocs.put([doc],{...doc,body:'更新纪要\n'+doc.body},'2026-12-20T12:00:00Z');
+  await set(1,{...record,projectDocs:moved});
+  const updated=await call(index);
+  assert.equal(updated.items[0].line,3);assert.equal(updated.items[0].version,1);
+  await call(endpoint,extract(0,{demandVersion:updated.version,doc:{id:doc.id,version:2},extractLine:3}),409,admin);
+  const history=(await call(endpoint+'&view=story')).items;
+  assert.equal(history[1].origin.docId,doc.id);assert.equal(history[1].replacedBy,2);
+  assert.equal(history[0].origin,undefined);assert.equal(history[0].text,next.text);
+});

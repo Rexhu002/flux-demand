@@ -125,21 +125,28 @@ globalThis.MemoryPanel=(()=>{
     const same=n.personal===(row.visibility==='private');
     const editable=n.mine&&same&&!history&&!readonly(row)&&n.state!=='withdrawn';
     const open=n.state==='open',actionable=open&&['blocker','hypothesis'].includes(n.kind);
-    const feedback=!history&&feedbackRecords().find(f=>f.demandId===row.id&&f.sourceMemory?.id===n.id);
+    const feedback=!history&&feedbackRecords().find(f=>f.demandId===row.id&&f.sourceMemory?.id===n.id&&
+      (!n.previousDecision||f.sourceMemory.version>n.previousDecision.version));
     const status=editable&&ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
     const follow=feedback?link(ProjectSpace.path(row,'follow'),'跟进 · '+feedback.status):
       open&&!readonly(row)&&!n.personal&&same&&row.state!=='已结束'?button('follow','转为跟进'):'';
     const actions=editable?((actionable?button('verify',n.kind==='blocker'?'标记解决':'复核假设'):
       !open?button('reopen','重新打开'):'')+(ProjectIntake.canReply(row,n)?button('reply','模拟群回复'):'')+
+      (open&&n.kind==='decision'&&!model.generated(n)?button('supersede','更新决定'):'')+
       button('correct','更正')+button('withdraw','撤回')):'';
     const resolution=FlowRecovery.label(n);
     const meta=[n.author,n.via==='chat'&&model.sourceName(n),activityTime(n.at),n.segment&&'第 '+n.segment+' 段',n.personal&&'仅自己可见'].filter(Boolean).join(' · ');
     const rootDoc=docLink(row,n.doc),checkDoc=docLink(row,n.verificationDoc);
+    const old=n.previousDecision;
+    const prior=old?'<div class="vm-turn">'+
+      (n.reason?'<p><b>调整原因</b> '+esc(n.reason)+'</p>':'')+
+      '<div class="vm-ref">'+link(path(row,n.id,old.version),'上个决定 v'+old.version+(old.segment?' · 第 '+old.segment+' 段':''))+
+      (n.op==='correct'?' · 决定更新于 '+esc(activityTime(n.decisionAt)):'')+'</div></div>':'';
     const flags=history?[]:model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
     return '<article class="vm-note" data-record="'+esc(n.id)+'"><div class="vm-meta">'+badge(n)+
       '<span>'+esc(meta)+'</span>'+(history?'<small>'+esc(model.operations[n.op])+' · v'+n.version+'</small>':'')+'</div>'+
       (flags.length?'<small class="vm-review">'+esc(flags.join(' · '))+'，引用前请复核</small>':'')+
-      '<p>'+esc(n.text)+'</p>'+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
+      '<p>'+esc(n.text)+'</p>'+prior+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
       (n.origin?.kind==='document'&&n.text!==n.origin.quote?'<details class="ve-original"><summary>收录时的原文</summary><p>'+esc(n.origin.quote)+'</p></details>':'')+
       (rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+button('propose','核对状态 → '+status)+'</div>':'')+
@@ -155,7 +162,7 @@ globalThis.MemoryPanel=(()=>{
     return summary.heads.filter(n=>!n.personal).map(n=>{
       const reasons=model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
       return [model.kinds[n.kind],model.sourceName(n),n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version,
-        clip(n.text,300),...reasons].filter(Boolean).join(' · ');
+        clip(n.text,300),n.reason&&'调整原因 '+clip(n.reason,160),...reasons].filter(Boolean).join(' · ');
     }).join('\n');
   }
   function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectSync?.stop();globalThis.ProjectAttention?.stop();globalThis.ProjectStory?.stop();}
@@ -446,32 +453,40 @@ globalThis.MemoryPanel=(()=>{
       d.showModal();return d;
     }
     function revise(n,op,suggestedDoc,done,reference){
-      const names={correct:'更正记录',withdraw:'撤回记录',reopen:'重新打开',verify:n.kind==='blocker'?'解决阻塞':'复核假设'};
+      const names={correct:'更正记录',withdraw:'撤回记录',reopen:'重新打开',verify:n.kind==='blocker'?'解决阻塞':'复核假设',supersede:'更新决定'};
       const prompt=op==='withdraw'?'撤回后不再用于项目简报与回答。可在「已撤回」和版本记录中查看原文。':
         op==='reopen'?'这条记录将重新出现在待处理事项中，原复核结果保留在版本记录里。':'';
       const source=n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'';
       const context=source+'<p class="vm-original">'+esc(n.text)+'</p>'+(done?
         '<p>关联跟进已处理 · '+esc(date(done.updatedAt))+'</p><p class="vm-original">'+
         esc(clip(done.updates?.at(-1)?.note||done.text,400))+'</p><small>请核对原阻塞是否已解决。关闭窗口可保留当前状态。</small>':'');
-      const body=op==='correct'?source+(model.generated(n)?
+      const reason=value=>'<label>调整原因（选填）<textarea name="reason" rows="2" maxlength="2000" placeholder="什么新信息让你改变了决定？">'+esc(value||'')+'</textarea></label>';
+      const stageLabel=s=>s?'第 '+Number(s)+' 段':'不关联实验段';
+      const body=op==='supersede'?'<small>上个决定 v'+n.version+' · '+stageLabel(n.segment)+'</small>'+context+
+        '<label>新决定<textarea name="text" rows="3" maxlength="2000" required placeholder="现在决定怎么做？"></textarea></label>'+
+        reason()+docOptions(row)+'<small>按本次记录时间保存 · '+stageLabel(matchSegment)+'。简报与答复将采用新决定，旧版留在项目脉络。不会改变项目状态、实验或跟进。</small>':
+        op==='correct'?source+(n.previousDecision?'<input type="hidden" name="kind" value="decision">':model.generated(n)?
         '<input type="hidden" name="kind" value="hypothesis"><small>AI 推断保留为待验证，已有决定请另记一条。</small>':
         '<label>记录类型<select name="kind">'+kinds(n.kind)+'</select></label>')+
         '<label>原文<textarea name="text" rows="5" maxlength="2000" required>'+esc(n.text)+'</textarea></label>'+
-        (n.origin?.kind==='document'?'':docOptions(row,n.doc))+'<small>更正会生成新版本，原文和复核结果仍可回查。更正后的假设需重新复核。</small>':
+        (n.previousDecision?reason(n.reason):'')+(n.origin?.kind==='document'?'':docOptions(row,n.doc))+
+        (n.kind==='decision'?'<small>更正保留原决定的时间和分段。若方向有变化，请使用「更新决定」。</small>':
+          '<small>更正会生成新版本，原文和复核结果仍可回查。更正后的假设需重新复核。</small>'):
         op==='verify'?context+ProjectProof.picker(row,n,reference)+(n.kind==='hypothesis'?'<label>复核结果<select name="state" required>'+
           '<option value="">请选择</option>'+opt('supported','有证据支持')+opt('refuted','未获支持')+'</select>'+
           '<small>还无法判断时，可取消并保留待验证。</small></label>':'')+
           '<label>补充说明（选填）<textarea rows="3" maxlength="2000" name="result" placeholder="可以写下依据或处理方式"></textarea></label>'+
           (suggestedDoc?'<small>已带入待核对的文档。可更换或选择不关联，复核结果由你决定。</small>':'')+
           docOptions(row,suggestedDoc):context+'<p>'+esc(prompt)+'</p>';
-      const d=dialog(names[op],body,op==='withdraw'?'确认撤回':op==='correct'?'保存更正':done?'确认已解决':'确认');
+      const d=dialog(names[op],body,op==='withdraw'?'确认撤回':op==='correct'?'保存更正':op==='supersede'?'确认更新决定':done?'确认已解决':'确认');
       const editor=d.querySelector('form'),fields=editor.elements;
       const proof=ProjectProof.attach(editor,row,n,reference);
       editor.onsubmit=async e=>{
         e.preventDefault();if(editor.inert||!active())return;
         editor.inert=true;
         try{
-          const changes=op==='correct'?{kind:fields.kind.value,text:fields.text.value,...getDoc(row,editor)}:
+          const changes=op==='correct'||op==='supersede'?{...(op==='correct'?{kind:fields.kind.value}:{}),text:fields.text.value,
+            ...(fields.reason?{reason:fields.reason.value.trim()}:{}),...getDoc(row,editor)}:
             op==='verify'?{state:fields.state?.value||'resolved',result:fields.result.value.trim(),...getDoc(row,editor),...proof()}:{};
           await store.save({op,id:n.id,baseVersion:n.version,...changes});
           d.close();if(!active())return;
@@ -511,7 +526,8 @@ globalThis.MemoryPanel=(()=>{
         version=data.version;before=data.next;
         for(const n of data.items)buffer.push(['',model.stateName(n)+' · '+n.author+' · '+activityTime(n.at)+' · v'+n.version+
           (n.segment?' · 第 '+n.segment+' 段':'')+(n.personal?' · 仅自己可见':''),originText(n),n.text,
-          n.result&&(FlowRecovery.label(n)||'复核')+' · '+n.result,ProjectProof.text(row,n),
+          n.previousDecision&&'替代 v'+n.previousDecision.version+' · 决定更新于 '+activityTime(n.decisionAt),
+          n.reason&&'调整原因 · '+n.reason,n.result&&(FlowRecovery.label(n)||'复核')+' · '+n.result,ProjectProof.text(row,n),
           ...[n.doc,n.verificationDoc].filter(Boolean).map(d=>'关联文档 · '+d.id+' · v'+d.version),'记录编号 '+n.id].filter(Boolean).join('\n'));
       }while(before);
       if(buffer.length===2){toast('还没有可导出的记录');return;}
@@ -553,7 +569,7 @@ globalThis.MemoryPanel=(()=>{
       if(op==='follow'&&!n.personal&&row.visibility!=='private'){
         return feedbackForm(null,row.id,row.id,{text:n.text,sourceMemory:{id:n.id,version:n.version}});
       }
-      if(n.mine&&['verify','correct','reopen','withdraw'].includes(op))revise(n,op);
+      if(n.mine&&['verify','correct','reopen','withdraw','supersede'].includes(op))revise(n,op);
     }
     root.addEventListener('click',e=>{
       const b=e.target.closest('button[data-memory]');

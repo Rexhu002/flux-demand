@@ -374,3 +374,78 @@ test('the open or resolved memory state is selected before pagination and never 
   await ok(call(entry+'&kind=blocker&state=open',undefined,member),403);
   assert.equal((await ok(call(entry+'&kind=blocker&state=open',undefined,root,'west'))).items.length,0);
 });
+
+test('superseding a decision moves its scope without inheriting the prior source, only the history projection returns superseded editions',async t=>{
+  const {call,grant,edit,update,sql}=await setup(t);
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  const a={...row,sidStart:'2026-12-01',sid:'example-a'};
+  await edit(1,a);
+  const current=await ok(call());
+  const prior=(await ok(call(entry,{op:'add',eventId:'plan-first',text:'暂不放量，等转化回传',via:'chat',kind:'decision',
+    demandVersion:current.version}))).item;
+  const b={...a,sidStart:'2026-12-09',sid:'example-b',segmentHistory:[{number:1,start:'2026-12-01',closed:'2026-12-09',sid:'example-a'}]};
+  await edit(2,b);
+  await ok(call('/api/workspace',{revision:3,changes:[{c:'demands',k:'2',v:{...row,id:2,title:'另一个项目'}}]}));
+  const before=await ok(call('/api/workspace'));
+  const demandVersion=(await ok(call())).version;
+  const text='保持对照组，继续观察三个完整日',reason='补齐版位后两组都有配对数据';
+  const replace=update(prior,'supersede',{text,reason,demandVersion});
+  await ok(call(entry,replace,admin),403);
+  await ok(call(entry,replace,member),403);
+  await ok(call(entry,{...replace,baseVersion:2}),409);
+  await ok(call(entry,{...replace,text:prior.text+'。'}),422);
+  await ok(call(entry,{...replace,demandVersion:prior.demandVersion}),409);
+  await ok(call(entry,{...replace,doc:{id:'plan',version:9}}),409);
+  for(const extra of [{kind:'progress'},{via:'chat'},{previousDecision:prior},{segment:1},{text:' '},{reason:42}])
+    await ok(call(entry,{...replace,...extra}),400);
+  const [one,two]=await Promise.all([ok(call(entry,replace)),ok(call(entry,replace))]);
+  assert.notEqual(one.replayed,two.replayed);
+  const next=one.item;
+  assert.equal(next.kind,'decision');assert.equal(next.version,2);
+  assert.equal(next.segment,2);assert.equal(next.recordedSegment,2);
+  assert.equal(next.via,undefined);assert.equal(next.origin,undefined);
+  assert.equal(next.reason,reason);assert.equal(next.decisionAt,next.at);
+  assert.deepEqual(next.previousDecision,{version:1,segment:1});
+  await ok(call(entry,{...replace,eventId:'another',text:'此前的编辑窗口'}),409);
+  const lessons=(await ok(call(comparePath))).projects[0].items;
+  assert.equal(lessons.length,1);assert.equal(lessons[0].text,text);assert.equal(lessons[0].reason,reason);
+  const written=await ok(call());
+  assert.equal(written.items.length,1);assert.equal(written.heads[0].text,text);
+  assert.doesNotMatch(JSON.stringify(written),/暂不放量|回传/);
+  assert.equal((await ok(call(entry+'&q=配对数据'))).items[0].id,next.id);
+  const story=entry+'&view=story';
+  const timeline=await ok(call(story+'&limit=1'));
+  assert.equal(timeline.items[0].text,text);assert.equal(timeline.items[0].replacedBy,undefined);
+  const older=await ok(call(story+'&limit=1&before='+timeline.next));
+  assert.equal(older.items.length,1);assert.equal(older.items[0].text,prior.text);
+  assert.equal(older.items[0].replacedBy,2);assert.equal(older.items[0].via,'chat');
+  assert.deepEqual((await ok(call(story,null,root,'west'))).items,[]);
+  for(const param of ['history=plan-first','withdrawn=1','kind=decision','q=流量','view=extracts'])
+    await ok(call(story+'&'+param),400);
+  const badType=update(next,'correct',{demandVersion,text,kind:'progress'});
+  await ok(call(entry,badType),422);
+  const corrected=(await ok(call(entry,{...badType,kind:'decision',text:'保持对照组，继续观察三天'}))).item;
+  assert.equal(corrected.decisionAt,next.decisionAt);assert.equal(corrected.reason,reason);
+  const newest=(await ok(call(entry,update(corrected,'supersede',{demandVersion,text:'继续观察五天'})))).item;
+  assert.equal(newest.reason,'');
+  assert.deepEqual((await ok(call(story))).items.map(n=>[n.version,n.replacedBy]),[[4,undefined],[3,4],[1,2]]);
+  assert.deepEqual((await ok(call())).items.map(n=>n.version),[4]);
+  await ok(call(entry,update(newest,'withdraw',{demandVersion})));
+  assert.deepEqual((await ok(call(story))).items,[]);
+  assert.deepEqual((await ok(call())).heads,[]);
+  assert.deepEqual((await ok(call(comparePath))).projects[0].items,[]);
+  assert.equal((await ok(call(entry+'&history=plan-first&revision=2'))).items[0].text,text);
+  assert.deepEqual((await ok(call('/api/workspace'))).records,before.records);
+  const logs=sql("SELECT detail FROM audit_events WHERE action='project.memory'");
+  assert.equal(logs.length,5);assert.match(logs[1].detail,/更新决定/);
+  assert.doesNotMatch(JSON.stringify(logs),/放量|观察|配对|回传/);
+});
+
+test('a non-decision cannot be superseded, nor can an editor fabricate a reason for another type',async t=>{
+  const {call,add,update}=await setup(t);
+  for(const kind of ['hypothesis','progress','blocker']){
+    const n=(await ok(call(entry,add(kind,{kind})))).item;
+    await ok(call(entry,update(n,'supersede',{text:'确认新结论'})),409);
+    await ok(call(entry,update(n,'correct',{kind,text:'补充说明',reason:'伪造调整'})),400);
+  }
+});

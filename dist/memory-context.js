@@ -26,7 +26,7 @@ globalThis.ProjectContext=(()=>{
   async function story(row,older){
     const store=FlowMemoryStore.open(row);
     const [page,inbox]=await Promise.all([
-      store.load({limit:100,...(older?.next?{before:older.next}:{})}).catch(error=>{
+      store.load({view:'story',limit:100,...(older?.next?{before:older.next}:{})}).catch(error=>{
         if(older||[401,403,404].includes(error.status))throw error;
         return {items:[],failed:true};
       }),
@@ -34,8 +34,9 @@ globalThis.ProjectContext=(()=>{
     ]);
     if(!store.current())throw Error('项目已切换，请重新查看。');
     if(page.version&&store.expected&&store.expected!==page.version)throw Error('项目已更新，请刷新工作台后再回顾。');
-    const items=FlowMemory.latest([...(older?.items||[]),...page.items]);
-    const context=from(row,[],items,inbox.messages);
+    const items=[...(older?.items||[]),...page.items];
+    const context=from(row,[],items.filter(n=>!n.replacedBy),inbox.messages);
+    context.previous=items.filter(n=>n.replacedBy);
     const notice=[page.failed?'手记暂未读取':page.next?'部分手记尚未加载':null,
       inbox.failed?'已处理建议暂未读取':inbox.limited?'已处理建议仅查最近一页':null].filter(Boolean).join(' · ');
     return {events:FlowStory.build(context),next:page.next,items,inbox,notice,stages:context.stages,

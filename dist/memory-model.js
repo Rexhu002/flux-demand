@@ -4,7 +4,7 @@
 globalThis.FlowMemory=(()=>{
   const kinds={progress:'进展',decision:'决定',hypothesis:'待验证',blocker:'阻塞'};
   const states={open:'',supported:'有证据支持',refuted:'未获支持',resolved:'已解决',withdrawn:'已撤回'};
-  const operations={add:'记录',correct:'更正',verify:'复核',reopen:'重新打开',withdraw:'撤回'};
+  const operations={add:'记录',correct:'更正',verify:'复核',reopen:'重新打开',withdraw:'撤回',supersede:'更新决定'};
   const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(id);
   function fail(message,status=400){throw Object.assign(Error(message),{status});}
   function only(value,keys){
@@ -17,9 +17,10 @@ globalThis.FlowMemory=(()=>{
   function command(input){
     const op=input?.op;
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
-    const edit=op==='add'||op==='correct',verify=op==='verify';
+    const edit=op==='add'||op==='correct',verify=op==='verify',replace=op==='supersede';
     only(input,['eventId','op','demandVersion',...(op!=='add'?['id','baseVersion']:[]),
-      ...(edit?['kind','text']:[]),...(verify?['state','result','reference','via']:[]),...(edit||verify?['doc']:[]),...(op==='add'?['extractLine','via']:[])]);
+      ...(edit?['kind','text']:[]),...(replace?['text']:[]),...(replace||op==='correct'?['reason']:[]),
+      ...(verify?['state','result','reference','via']:[]),...(edit||verify||replace?['doc']:[]),...(op==='add'?['extractLine','via']:[])]);
     const {eventId,demandVersion,id,baseVersion,kind,state,doc,extractLine,reference,via}=input;
     if(via!==undefined&&(via!=='chat'||doc!==undefined||extractLine!==undefined))fail('请检查手记的记录方式');
     if(via&&verify&&(state!=='resolved'||!input.result))fail('请检查原阻塞和解决记录');
@@ -38,6 +39,8 @@ globalThis.FlowMemory=(()=>{
     if(extractLine!==undefined&&(!doc||!Number.isSafeInteger(extractLine)||extractLine<1||extractLine>30001))
       fail('请核对摘录所在的文档和行号');
     return {op,eventId,demandVersion,...(op==='add'?{}:{id,baseVersion}),...(edit?{kind,text:body(input.text)}:{}),
+      ...(replace?{text:body(input.text)}:{}),
+      ...(input.reason===undefined?{}:{reason:input.reason===''?'':body(input.reason)}),
       ...(verify?{state,result:input.result==null||input.result===''?'':body(input.result)}:{}),
       ...(doc?{doc:{id:doc.id,version:doc.version}}:{}),...(extractLine?{extractLine}:{}),
       ...(via?{via}:{}),...(reference?{reference:FlowProof.choice(reference)}:{})};
@@ -54,6 +57,18 @@ globalThis.FlowMemory=(()=>{
       created:before?.created||at,by:before?.by||author,at,author,personal:!!personal,
       segment:before?before.segment:segment,recordedSegment:segment,demandVersion:c.demandVersion};
     if(c.op==='withdraw')return {...next,state:'withdrawn'};
+    if(c.op==='supersede'){
+      if(before.kind!=='decision'||before.state!=='open'||generated(before))
+        fail('只能更新当前有效的人工决定。',409);
+      if(FlowMatches.text(c.text)===FlowMatches.text(before.text))fail('新决定与原决定相同。若只是勘误，请用「更正」。',422);
+      // The new decision is made now. Do not transfer an old IM quotation,
+      // document, experimental stage, model label or verification to it.
+      return {id:next.id,version:next.version,op:c.op,created:next.created,by:next.by,author,at,
+        personal:!!personal,segment,recordedSegment:segment,demandVersion:c.demandVersion,
+        kind:'decision',text:c.text,doc:c.doc||null,state:'open',result:'',verificationDoc:null,
+        decisionAt:at,reason:c.reason||'',previousDecision:{version:before.version,segment:before.segment||null}};
+    }
+    if(c.reason!==undefined&&!before?.previousDecision)fail('只有更新后的决定可以更正调整原因。');
     delete next.verificationRef;
     delete next.verificationVia;
     delete next.verificationOrigin;
@@ -66,6 +81,10 @@ globalThis.FlowMemory=(()=>{
     }
     if(c.op==='reopen'&&before.state==='open')fail('记录仍在跟进中。',409);
     if(c.op==='correct'||c.op==='add'){
+      if(before?.previousDecision){
+        if(c.kind!=='decision')fail('已更新的决定不能改为其他类型。可撤回整条记录。',422);
+        if(c.reason!==undefined)next.reason=c.reason;
+      }
       if(generated(before)&&c.kind!=='hypothesis')
         fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
@@ -107,6 +126,7 @@ globalThis.FlowMemory=(()=>{
       counts.set(n.state,count+1);
       const clip=s=>!s?'':s.length>180?s.slice(0,180)+'…':s;
       items.push({id:n.id,version:n.version,kind:n.kind,state:n.state,text:clip(n.text),result:clip(n.result),
+        ...(n.reason?{reason:clip(n.reason)}:{}),
         segment:n.segment||null,at:n.at,source:sourceName(n),doc:n.doc||null,verificationDoc:n.verificationDoc||null,
         ...(n.verificationRef?{basis:FlowProof.label(n.verificationRef)}:{}),
         ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{})});

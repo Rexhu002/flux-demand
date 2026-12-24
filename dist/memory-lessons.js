@@ -71,7 +71,8 @@ globalThis.FlowLessons=(()=>{
           n.kind==='decision'&&n.state==='open'))continue;
         const status=FlowMemory.stateName(n);
         const label=join([check?'假设 · '+status:blocked?'阻塞 · '+status:'人工决定',n.source]);
-        const body=[n.text,check||blocked?(n.result?(check?'复核记录 · ':'处理记录 · ')+n.result:'未补充'+(check?'复核依据':'处理办法')):''].filter(Boolean).join('\n');
+        const body=[n.text,n.reason&&'调整原因 · '+n.reason,
+          check||blocked?(n.result?(check?'复核记录 · ':'处理记录 · ')+n.result:'未补充'+(check?'复核依据':'处理办法')):''].filter(Boolean).join('\n');
         const flags=FlowMemory.review(n,docs||=docsOf(row));
         add({label,category:n.state==='open'?'decision':n.state,at:n.at,segment:n.segment,note:n,body,
           relevance:(check?4:blocked?3:2)-(flags.length?3:0),

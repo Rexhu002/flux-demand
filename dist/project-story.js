@@ -45,7 +45,7 @@ globalThis.ProjectStory=(()=>{
     const {type,id}=e.source;
     if(type==='inbox')return '<button type="button" class="v-link" data-vs="history">处理记录</button>';
     const sub=type==='memory'||type==='docs'?id:type==='history'?'changes':'';
-    const action=e.phase==='issue'?'查看原阻塞':e.phase==='resolution'?'查看解决记录':label[type];
+    const action=e.phase==='issue'?'查看原阻塞':e.phase==='resolution'?'查看解决记录':e.phase==='former'?'查看旧决定':label[type];
     return action?'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,sub,['memory','docs'].includes(type)?e.source.version:undefined))+'">'+action+icon('right')+'</a>':'';
   }
   function card(row,e){

@@ -113,3 +113,33 @@ test('opening and resolving an issue follow the two actual dates and versions, a
   assert.equal(E.compare(reopened,next).count,1);
   assert.equal(FlowStory.select(reopened.events,{origin:'message'}).length,0);
 });
+
+test('an explicit change has its own effective date and source, a typo correction and reading catch-up do not double count it',()=>{
+  const previous={...makeNote('decision'),kind:'decision',text:'先不放量，只看素材',segment:1,
+    origin:{kind:'message',at:'2026-12-02T18:00:00Z',label:'项目群'}};
+  const next={...makeNote('decision',3),kind:'decision',op:'correct',text:'继续观察两天',created:day,
+    previousDecision:{version:1,segment:1},decisionAt:'2026-12-09T12:00:00Z',at:'2026-12-12T12:00:00Z',reason:'数据已补齐'};
+  const before=context({notes:[previous]});
+  const records=FlowEvidence.gather({row,notes:[next]});
+  const full={events:FlowStory.build({row,records,previous:[{...previous,replacedBy:2}]})};
+  const decisions=FlowStory.select(full.events,{kind:'decision'});
+  assert.deepEqual(decisions.map(e=>[e.day,e.segment,e.source.version]),[['2026-12-03',1,1],['2026-12-09',2,3]]);
+  assert.deepEqual(FlowStory.select(full.events,{origin:'message'}),[decisions[0]]);
+  assert.match(decisions[0].title,/已被 v2 替代/);assert.match(decisions[1].text,/数据已补齐/);
+  assert.match(decisions[1].detail,/更正于 2026-12-12/);
+  const current=FlowEvidence.answer('现在的决定是什么？',{row,records});
+  assert.equal(current.lines.length,1);assert.doesNotMatch(JSON.stringify(current),/先不放量|项目群/);
+  const diff=E.compare(full,E.create(row,before,when));
+  assert.equal(diff.count,1);assert.equal(diff.events[0].source.version,3);
+  assert.equal(diff.events[0].delta,'有更新');assert.equal(diff.missing,0);
+  assert.equal(E.compare(full,E.create(row,full,when)).count,0);
+  for(const q of ['我们为什么改了决定？','决定是怎么变化的？','之前的决定是什么？']){
+    assert.equal(FlowStory.question(q),true,q);assert.equal(FlowMemory.classify(q),'ask');
+    const result=FlowStory.answer(full.events,FlowStory.filters(q,[]));
+    assert.deepEqual(result.lines.map(r=>r.source.version),[1,3]);
+  }
+  assert.equal(FlowStory.question('今天改了决定，继续观察两天'),false);
+  const q='第 1 段的决定是什么？';
+  assert.equal(FlowStory.question(q),true);
+  assert.deepEqual(FlowStory.answer(full.events,FlowStory.filters(q,[])).lines.map(n=>n.source.version),[1]);
+});

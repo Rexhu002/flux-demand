@@ -30,6 +30,8 @@ globalThis.FlowStory=(()=>{
     // Keep an ordinary statement such as “从立项到现在出现三次延迟” writable.
     if(!/(?:[?？]|吗|么|呢|哪些|多少|几次|几条|怎么|什么|如何|啥|^请|^帮我|^有没有|^看一?下|^查一?下|^回顾|^复盘|^梳理|^整理|^生成|到现在$|到今天$|前后$|回顾$|时间线$|脉络$|历程$)/.test(t))return false;
     if(incoming(t))return true;
+    if(/第\d+段/.test(t)&&/决定|决策|结论/.test(t))return true;
+    if(/(?:决定|决策).{0,12}(?:调整|更新|变化|改过|改了|变过|变了|演变|替代|变更)|(?:改了|调整了|改变|更新了|替代).{0,7}(?:决定|决策)|(?:过去|旧的?|原来|历史|之前|以前|最初)的?(?:决定|决策)/.test(t))return true;
     return /(?:项目脉络|项目历程|项目时间线|怎么走到今天|从(?:最开始|开始|立项|上线|第一天).{0,7}(?:现在|今天|到哪)|一路.{0,4}经历了什么|[换切]组前后|切换(?:分段|组|SID)前后|按时间.{0,6}(?:整理|回顾|复盘|发生)|第\d+段.{0,4}(?:回顾|发生了什么|做了什么)|(?:整理|生成|梳理|回顾|复盘)(?:一下|这个|本|整个|这次)*项目(?:回顾|历程|过程|经过|时间线)|(?:都|曾经|已经|之前|过去|项目|我们).{0,5}(?:做过|有过|作出过|做了).{0,4}(?:哪些|什么)(?:决定|决策))/i.test(t);
   }
   function filters(q,stages){
@@ -49,12 +51,12 @@ globalThis.FlowStory=(()=>{
       tag=FlowMemory.stateName(note);
       segment=validSegment(note.segment);
       const origin=note.origin;
-      at=origin?.kind==='document'?note.created:origin?.at||note.created||note.at;
-      title=join([FlowMemory.sourceName(note),origin?.label,tag]);
+      at=note.decisionAt||(origin?.kind==='document'?note.created:origin?.at||note.created||note.at);
+      title=join([FlowMemory.sourceName(note),origin?.label,note.previousDecision?'更新决定':tag]);
       detail=join([note.author&&note.author+(origin?' 收录':' 记录'),
         origin?.kind==='document'?'文档 v'+note.doc.version+' 第 '+origin.line+' 行':origin&&time(note.created)&&'收录于 '+time(note.created).slice(0,16),
         origin?.edited&&'收录时有调整',note.verificationVia==='chat'&&'在对话中确认解决',
-        note.version>1&&FlowMemory.operations[note.op]+'于 '+time(note.at).slice(0,16),
+        note.version>1&&note.op!=='supersede'&&FlowMemory.operations[note.op]+'于 '+time(note.at).slice(0,16),
         'v'+note.version,note.personal&&'仅自己可见',r.warning]);
     }else if(r.group==='experiment'){
       type=r.decision||r.conclusion?'decision':'experiment';
@@ -77,8 +79,13 @@ globalThis.FlowStory=(()=>{
     const local=time(at);
     return {...r,at,local,day:local.slice(0,10),type,tag,title,detail,segment};
   }
-  function build({row,records,stages=[]}){
+  function build({row,records,stages=[],previous=[]}){
     const events=[];
+    for(const n of previous){
+      if(!n.replacedBy||n.kind!=='decision'||n.state!=='open')continue;
+      const earlier=entry(FlowEvidence.note(n));
+      if(earlier)events.push({...earlier,phase:'former',tag:'旧决定',title:earlier.title+'（已被 v'+n.replacedBy+' 替代）'});
+    }
     for(const record of records){
       const e=entry(record);
       if(!e)continue;

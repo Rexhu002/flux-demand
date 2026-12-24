@@ -227,6 +227,10 @@
   text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 :is(#project-space,#project-inbox,.vi-dialog) [data-vm-match][hidden]{display:none}
 
+.vm-turn{border-inline-start:2px solid var(--vline);padding-inline-start:10px;margin:6px 0}
+.vm-note .vm-turn p{font-size:.88rem;line-height:1.55;color:var(--muted);white-space:pre-line}
+.vm-note .vm-turn b{font-weight:580;color:var(--ink);margin-inline-end:4px}
+
 /* One optional association, always unchecked. Never hide the original quote. */
 :is(#project-space,#project-inbox,.vi-dialog) [data-resolution]:not([hidden]){display:grid;gap:7px;padding:10px 12px;border-radius:9px;background:color-mix(in srgb,var(--leaf) 55%,var(--surface));min-width:0;margin:5px 0}
 :is(#project-space,#project-inbox,.vi-dialog) [data-resolution] label{display:flex;align-items:flex-start;gap:9px;cursor:pointer;line-height:1.5;min-width:0}

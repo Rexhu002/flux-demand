@@ -70,15 +70,23 @@ globalThis.FlowMemoryStore=(()=>{
         const doc=ProjectWriter.docs(row).find(d=>d.id===docId&&!d.archived);
         if(!doc)throw Error('文档不存在或已归档。');
         const personal=row.visibility==='private';
-        const items=FlowExtract.summary(doc,latest.filter(n=>!!n.personal===personal));
+        const roots=new Map(events.filter(n=>n.version===1&&n.origin?.kind==='document'&&!!n.personal===personal).map(n=>[n.id,n]));
+        const items=FlowExtract.summary(doc,latest.filter(n=>!!n.personal===personal)
+          .map(n=>n.previousDecision?{...n,initialExcerpt:roots.get(n.id)}:n));
         return {items,version:'demo',docVersion:doc.version,
           ...FlowMatches.documentLinks(FlowExtract.items(doc),doc.basis?.segment,FlowMatches.index(latest,personal),items)};
       }
       let list=history?events.filter(e=>e.id===history).reverse():latest.filter(e=>
         (e.state==='withdrawn')===(withdrawn==='1')&&(!kind||kind===e.kind)&&(!state||state===e.state)&&
-        (!q||(e.text+'\n'+e.result).toLowerCase().includes(q.toLowerCase())));
+        (!q||(e.text+'\n'+e.result+'\n'+(e.reason||'')).toLowerCase().includes(q.toLowerCase())));
+      if(view==='story'){
+        const active=new Set(list.map(n=>n.id));
+        const former=new Set(events.filter(n=>n.op==='supersede'&&active.has(n.id)).map(n=>n.id+'/'+(n.version-1)));
+        const old=events.filter(n=>n.kind==='decision'&&n.state==='open'&&former.has(n.id+'/'+n.version));
+        list=list.concat(old.map(n=>({...n,replacedBy:n.version+1}))).sort((a,b)=>b.seq-a.seq);
+      }
       if(before)list=list.filter(e=>e.seq<before);
-      const heads=Object.keys(FlowMemory.kinds).flatMap(k=>{
+      const heads=view==='story'?[]:Object.keys(FlowMemory.kinds).flatMap(k=>{
         const items=latest.filter(e=>e.kind===k&&e.state==='open');
         return items.length?[{...items[0],count:items.length}]:[];
       });
@@ -105,8 +113,11 @@ globalThis.FlowMemoryStore=(()=>{
       Object.assign(item,{mine:true,eventId:c.eventId,seq:(events.at(-1)?.seq||0)+1});
       if(origin&&c.op==='verify')item.verificationOrigin=origin;
       else if(origin){item.origin=origin;item.segment=sourceSegment??null;}
-      if(c.extractLine&&FlowMemory.latest(events).some(n=>n.state!=='withdrawn'&&!!n.personal===item.personal&&
-        FlowExtract.same(n.origin,item.origin)))throw Error('这条原文已被收录，请查看现有手记。');
+      if(c.extractLine){
+        const live=new Set(FlowMemory.latest(events).filter(n=>n.state!=='withdrawn'&&!!n.personal===item.personal).map(n=>n.id));
+        if(events.some(n=>n.version===1&&live.has(n.id)&&FlowExtract.same(n.origin,item.origin)))
+          throw Error('这条原文已被收录，请查看现有手记。');
+      }
       try{localStorage.setItem(storageKey,JSON.stringify([...events,item]));}
       catch{throw Error('浏览器未能保存记录，输入已保留。请检查本机存储空间。');}
       return {item};

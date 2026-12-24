@@ -7,6 +7,10 @@ import '../dist/project-focus.js';
 import {visibilityPrincipal} from './visibility.mjs';
 
 const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+// An excerpt belongs to the first edition. Later decisions may replace its
+// meaning without inheriting its source or making that line a new candidate.
+const memoryRoot=`JOIN project_memory root ON root.company=m.company AND root.demand=m.demand
+  AND root.thread=m.thread AND root.revision=1 AND root.detached=0 AND root.private_to=m.private_to`;
 
 // Only match text the reviewer already sees, inside one visible project and
 // privacy boundary. Keep one result per segment, but never hide an exact
@@ -17,18 +21,24 @@ export async function memoryAssociations(db,scope,keys,privateTo,candidates,docI
   const texts=candidates.filter(c=>key(c.intent||c.kind,c.text)).map(c=>text(c.text));
   if(!docId&&!texts.length)return [];
   const values=[...keys,privateTo,JSON.stringify([...new Set(texts)])];
-  const origin=docId?` OR (json_extract(m.payload,'$.origin.docId')=?
-    AND json_extract(m.payload,'$.origin.quote') IN (SELECT value FROM json_each(?)))`:'';
+  const origin=docId?` OR (json_extract(root.payload,'$.origin.docId')=?
+    AND json_extract(root.payload,'$.origin.quote') IN (SELECT value FROM json_each(?)))`:'';
   if(docId)values.push(docId,JSON.stringify(candidates.map(c=>c.text)));
   const sql=`WITH found AS (
     SELECT m.seq,m.kind,rtrim(json_extract(m.payload,'$.text'),' 。') body,
       json_extract(m.payload,'$.segment') stage
-      ${docId?",json_extract(m.payload,'$.origin.docId') doc,json_extract(m.payload,'$.origin.quote') quote,json_extract(m.payload,'$.origin.intent') intent":''}
-    FROM project_memory m WHERE ${scope} AND m.private_to=? AND m.detached=0 AND m.state<>'withdrawn' AND ${memoryCurrent}
+      ${docId?",CASE WHEN json_extract(root.payload,'$.origin.docId') IS NOT NULL THEN root.seq END AS original":''}
+    FROM project_memory m ${docId?memoryRoot:''} WHERE ${scope} AND m.private_to=? AND m.detached=0 AND m.state<>'withdrawn' AND ${memoryCurrent}
       AND (rtrim(json_extract(m.payload,'$.text'),' 。') IN (SELECT value FROM json_each(?))${origin})
-    ) SELECT seq,payload FROM project_memory WHERE seq IN
-      (SELECT max(seq) FROM found GROUP BY kind,body,stage${docId?',doc,quote,intent':''}) ORDER BY seq DESC`;
-  return (await db.prepare(sql).bind(...values).all()).results.map(r=>({...JSON.parse(r.payload),seq:r.seq}));
+    ), picked AS (SELECT max(seq) seq${docId?',original':''} FROM found GROUP BY kind,body,stage${docId?',original':''})
+    SELECT p.seq,m.payload${docId?',first.payload original':''} FROM picked p JOIN project_memory m ON m.seq=p.seq
+    ${docId?'LEFT JOIN project_memory first ON p.original=first.seq AND m.revision>1':''}
+    ORDER BY p.seq DESC`;
+  return (await db.prepare(sql).bind(...values).all()).results.map(r=>{
+    const note={...JSON.parse(r.payload),seq:r.seq};
+    if(note.previousDecision&&r.original)note.initialExcerpt=JSON.parse(r.original);
+    return note;
+  });
 }
 
 // Project records are an independent revision stream. A note cannot stale an IM
@@ -51,6 +61,8 @@ export async function projectMemoryApi(request,db,company,actor,author){
   }
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
+  const story=view==='story';
+  if(story&&(post||qs.getAll('view').length!==1||['q','history','revision','kind','withdrawn','state'].some(k=>qs.has(k))))invalid();
   const state=qs.get('state'),type=qs.get('kind');
   if(state!==null&&(post||qs.has('view')||qs.has('history')||qs.has('withdrawn')||qs.getAll('state').length!==1||
     qs.getAll('kind').length!==1||!(type==='blocker'&&['open','resolved'].includes(state)||
@@ -193,20 +205,28 @@ export async function projectMemoryApi(request,db,company,actor,author){
     }
     if(history){conditions.push('m.thread=?');params.push(history);}
     else{
-      conditions.push(current);
+      // Only the chronological projection includes the edition immediately
+      // preceding each explicit change of decision. Corrections alone do not
+      // create a historical decision. Withdrawal hides the entire thread.
+      conditions.push(story?`(${current} OR (m.kind='decision' AND m.state='open'
+        AND EXISTS(SELECT 1 FROM project_memory s WHERE s.company=m.company AND s.demand=m.demand AND s.thread=m.thread
+          AND s.revision=m.revision+1 AND s.private_to=m.private_to AND s.detached=0 AND json_extract(s.payload,'$.op')='supersede')
+        AND NOT EXISTS(SELECT 1 FROM project_memory w WHERE w.company=m.company AND w.demand=m.demand
+          AND w.thread=m.thread AND w.revision>m.revision AND w.state='withdrawn')))`:current);
       if(state){conditions.push('m.state=?');params.push(state);}
       else conditions.push(qs.get('withdrawn')==='1'?"m.state='withdrawn'":"m.state<>'withdrawn'");
       if(kind){conditions.push('m.kind=?');params.push(kind);}
       if(q){
-        conditions.push("instr(lower(json_extract(m.payload,'$.text') || char(10) || json_extract(m.payload,'$.result')),lower(?))>0");
+        conditions.push("instr(lower(json_extract(m.payload,'$.text') || char(10) || json_extract(m.payload,'$.result') || char(10) || COALESCE(json_extract(m.payload,'$.reason'),'')),lower(?))>0");
         params.push(q);
       }
     }
     if(before){conditions.push('m.seq<?');params.push(Number(before));}
-    const rows=await query(`SELECT ${fields} FROM project_memory m WHERE ${conditions.join(' AND ')} ORDER BY m.seq DESC LIMIT ?`,[...params,limit+1]);
-    const items=rows.slice(0,limit).map(decode);
+    const extra=story?`,CASE WHEN ${current} THEN NULL ELSE m.revision+1 END AS replacedBy`:'';
+    const rows=await query(`SELECT ${fields}${extra} FROM project_memory m WHERE ${conditions.join(' AND ')} ORDER BY m.seq DESC LIMIT ?`,[...params,limit+1]);
+    const items=rows.slice(0,limit).map(r=>r.replacedBy?{...decode(r),replacedBy:r.replacedBy}:decode(r));
     // Always include the latest open questions and decisions, even if older than the first page.
-    const heads=history||before||q||kind||qs.get('withdrawn')==='1'?[]:
+    const heads=story||history||before||q||kind||qs.get('withdrawn')==='1'?[]:
       await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count
         FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
         SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);
@@ -240,10 +260,10 @@ export async function projectMemoryApi(request,db,company,actor,author){
     refs:JSON.parse(target.refs||'[]'),personal:!!target.personal});
   // Reordering a list or saving a new version with the same excerpt should
   // not create another task. Check the latest state in the insertion itself.
-  const unique=command.extractLine?` AND NOT EXISTS(SELECT 1 FROM project_memory m
+  const unique=command.extractLine?` AND NOT EXISTS(SELECT 1 FROM project_memory m ${memoryRoot}
     WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to=? AND ${current}
-      AND m.state<>'withdrawn' AND json_extract(m.payload,'$.origin.docId')=?
-      AND json_extract(m.payload,'$.origin.intent')=? AND json_extract(m.payload,'$.origin.quote')=?)`:'';
+      AND m.state<>'withdrawn' AND json_extract(root.payload,'$.origin.docId')=?
+      AND json_extract(root.payload,'$.origin.intent')=? AND json_extract(root.payload,'$.origin.quote')=?)`:'';
   const [written]=await db.batch(memoryStatements(db,{company,id,next,actor,principal,author,hash,nonce,eventId:command.eventId,
     legacy:target.legacy,condition:`SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?${unique}`,
     bindings:[...args,target.version,target.personal,...(command.extractLine?

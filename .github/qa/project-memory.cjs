@@ -253,6 +253,11 @@ async function main(){
     await matches(page,url+projects,out);
     await page.close();page=await fresh();
     await matches(page,url+'/?edition=v2#projects',out,query);
+    const decisions=require('./project-decisions.cjs');
+    await page.close();page=await fresh();
+    await decisions(page,url+projects,out);
+    await page.close();page=await fresh();
+    await decisions(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){
