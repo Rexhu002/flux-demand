@@ -76,6 +76,8 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 .v-trim{white-space:pre-line;max-height:10em;overflow:auto}
 .v-copy{white-space:pre-wrap}
 #project-space .v-data .pool-experiment-result{margin-top:14px}
+#project-space .v-refill{display:flex;align-items:center;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;border-top:1px solid var(--vline);padding-top:8px;margin-top:12px}
+#project-space .v-refill button{font-size:.85rem}
 #project-space .v-data .compact-experiment-result{gap:10px}
 #project-space .v-data .experiment-direction{font-size:1rem;width:fit-content;max-width:100%;padding:6px 10px}
 #project-space .v-data .compact-changes{display:flex;flex-wrap:wrap;gap:10px 16px;font-size:.915rem}
@@ -188,8 +190,8 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   #project-space .vw-editor .vw-insert button{flex:none}
   .v-values{gap:6px 12px}
 }
-.v-values .exp-delta-down{color:#137450}
-.v-values .exp-delta-up{color:#ae3235}
+:is(.v-values,.va-measures) .exp-delta-down{color:#137450}
+:is(.v-values,.va-measures) .exp-delta-up{color:#ae3235}
 #experiments .v-report .v-more-toggle{display:none}
 @media(max-width:800px){
   main:has(#experiments:not([hidden]) .v-report)>.intro{display:none}

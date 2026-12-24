@@ -1,7 +1,7 @@
 {
   "dataMigration": "V2 新增 0030_project_memory.sql。自托管随启动迁移，D1 需先应用迁移。升级前备份完整数据库。旧项目无需回填。",
-  "dataModel": "独立 project_memory 表按公司、项目、记录和版本追加手记。工作区 JSON 不含手记。项目文档新增可选 assistant 标记，跟进新增 sourceMemory 引用。旧版可能无法校验含来源标记的文档，回退请保留完整备份。",
-  "contracts": "新增管理员 GET/POST /api/project-memory。项目建议继续走 /api/agent/v1 确认，外部实验和如流适配器协议不变。项目对话仍使用 /api/assistant/chat，可手动附上少量共享记录。",
+  "dataModel": "独立 project_memory 表按公司、项目、记录和版本追加手记。工作区 JSON 不含手记。项目文档新增可选 assistant 标记、版本化实验依据 basis，跟进新增 sourceMemory 引用。旧版可能无法校验含来源标记的文档，回退请保留完整备份。",
+  "contracts": "新增管理员 GET/POST /api/project-memory 和只读 view=attention 紧凑投影。项目建议继续走 /api/agent/v1 确认，外部实验和如流适配器协议不变。项目对话仍使用 /api/assistant/chat，可手动附上少量共享记录。",
   "environment": "无新增必填配置。默认本地查阅，可沿用公司 One API。公开演练不连接公司服务。",
   "breakingChanges": []
 }

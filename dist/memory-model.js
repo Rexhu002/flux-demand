@@ -62,9 +62,16 @@ globalThis.FlowMemory=(()=>{
     return [...byId.values()].sort((a,b)=>b.seq-a.seq);
   }
   const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
+  // Explicit questions only. A statement such as “今天要关注点击率” stays a note.
+  function attentionQuestion(text){
+    const q=String(text||'').trim().replace(/[?？。！!]+$/,'').replace(/\s+/g,'');
+    return !/为什么|为何|如何|怎么|上次|以前|已经|决定/.test(q)&&
+      /(?:(?:关注|注意|留意|先做|先看|要做|要看|处理|复核)(?:什么|啥|哪些)(?:项目|需求|事情|事|内容|问题|提醒|变化|数据)?|(?:哪些|什么|啥|有没有|还有)(?:项目|事|事情|需求|变化|问题|内容)?(?:要|需要|值得|该|应该)?(?:我)?(?:先)?(?:关注|留意|处理|复核)的?|(?:有哪些|有没有|还有|有什么|哪些|什么|查看|看看)(?:项目|新的?|待处理的?)?提醒|(?:需要|要|值得)(?:我)?(?:关注|处理|留意)的(?:项目|需求|事|变化)?有哪些|今天的?提醒)(?:吗|么|呢|呀|啊)?$/.test(q);
+  }
   // Never treat a question, tentative plan or assistant guess as a confirmed change.
   function classify(text){
     const t=String(text||'').trim();
+    if(attentionQuestion(t))return 'ask';
     if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|类似项目|历史上|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
       return 'ask';
     if(/(?:猜测|假设|怀疑|待验证|需要验证|可能|不确定|或许|我觉得|我认为|我在想|猜想|疑似)/.test(t))return 'hypothesis';
@@ -98,5 +105,5 @@ globalThis.FlowMemory=(()=>{
     const found=choices.filter(([,pattern])=>pattern.test(text));
     return found.length===1&&found[0][0]!==current?found[0][0]:'';
   }
-  return {review,statusHint,kinds,states,operations,stateName,validId,command,evolve,latest,classify};
+  return {review,statusHint,kinds,states,operations,stateName,validId,command,evolve,latest,classify,attentionQuestion};
 })();

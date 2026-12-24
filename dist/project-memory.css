@@ -97,6 +97,16 @@
 }
 
 #project-inbox .vm-draft{display:block;padding:6px 0 0;font-size:.86rem;color:var(--forest)}
+#project-inbox .pc-links{display:flex;gap:4px 14px;flex-wrap:wrap;margin-top:8px}
+#project-inbox .pc-links button{font-size:.86rem;font-weight:550;padding:3px 0;color:var(--forest)}
+#project-inbox .pc-log .pc-focus{width:100%;max-width:100%;padding:10px 15px;white-space:normal}
+#project-inbox .pc-focus section{padding:9px 0;border-top:1px solid var(--edge)}
+#project-inbox .pc-focus-head,#project-inbox .pc-focus section>div{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+#project-inbox .pc-focus-head{margin-bottom:8px}
+#project-inbox .pc-focus .pc-links{margin:0}
+#project-inbox .pc-focus section strong{font-size:.93rem;font-weight:630}
+#project-inbox .pc-focus section p{font-size:.9rem;line-height:1.6;white-space:pre-wrap}
+#project-inbox .pc-focus small{font-size:.83rem}
 #project-inbox .pc-context{font-size:.85rem;color:var(--muted)}
 #project-inbox .pc-context summary{cursor:pointer}
 #project-inbox .pc-context div{max-height:19vh;overflow:auto}

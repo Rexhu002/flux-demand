@@ -77,9 +77,38 @@ globalThis.FlowProjectChat=(()=>{
       const prompt='<div class="pc-hello"><strong>'+(row?'想了解这条需求的哪一部分？':'想先看看哪些项目？')+'</strong>'+
         '<p>'+(row?'可以追问进度、查分组，或输入新的状态。':'从共享需求里选一个项目，或直接输入 AD 编号。')+'修改前会先给你看差异。</p></div>';
       const canSave=project(row)&&!workspaceState.access.publicReadOnly;
+      const destinations=[];
+      function links(answer){
+        if(!answer||!inProjects())return '';
+        const sources=[],seen=new Set();
+        const add=(name,route)=>{
+          if(!name||seen.has(route))return;
+          seen.add(route);
+          const index=destinations.push(route)-1;
+          sources.push('<button type="button" class="scene-link" data-pc-source="'+index+'">'+esc(name)+'</button>');
+        };
+        if(answer.focus)add(row?'查看本项目提醒':'查看项目提醒','attention');
+        const projectRow=project(row);
+        for(const {source:s} of answer.lines){
+          if(s.type==='project'&&rows.some(r=>r.id===s.id&&!r.archived&&r.visibility!=='private'))
+            add('AD-'+s.id,ProjectSpace.path({id:s.id},s.segment?'experiments':''));
+          if(!projectRow)continue;
+          const name={memory:'项目手记',experiments:'实验与分析',overview:'项目概览',docs:'项目文档',history:'变更记录',follow:'跟进记录'}[s.type];
+          if(name)add(name,ProjectSpace.path(projectRow,s.type,['docs','memory'].includes(s.type)?s.id:''));
+          if(sources.length===5)break;
+        }
+        return sources.length?'<div class="pc-links">'+sources.join('')+'</div>':'';
+      }
       function chatTurn(m,i){
+        if(m.answer?.focus){
+          const a=m.answer;
+          return '<div class="pc-assistant pc-focus"><div class="pc-focus-head"><strong>'+esc(a.title)+'</strong>'+
+            links({...a,lines:[]})+'</div>'+
+            a.lines.map(line=>'<section><div><strong>'+esc(line.title)+'</strong>'+links({lines:[line]})+'</div>'+
+              '<p>'+esc(line.text)+'</p></section>').join('')+'<small>'+esc(a.notice)+'</small></div>';
+        }
         const save=canSave&&m.role==='assistant'&&(m.label==='公司 AI'||m.answer?.lines.length&&!m.answer.privateOnly);
-        return '<div class="pc-'+m.role+'">'+(m.label?'<small>'+esc(m.label)+'</small>':'')+esc(m.content)+
+        return '<div class="pc-'+m.role+'">'+(m.label?'<small>'+esc(m.label)+'</small>':'')+esc(m.content)+links(m.answer)+
           (save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'')+'</div>';
       }
       root.innerHTML='<div class="pc-shell"><div class="pc-tools"><select aria-label="对话中的需求" data-talk-scope><option value="">全部共享需求</option>'+
@@ -89,7 +118,7 @@ globalThis.FlowProjectChat=(()=>{
         (companyModel?'<div class="pc-ai">'+WorkAssistantAI.controls()+'<small>发送问题时附带当前项目的状态、排期、分组及最近 3 轮模型对话。明确修改指令在本地识别。</small></div>':'')+
         (companyModel&&project(row)?'<details class="pc-context"><summary>本次附上项目记录（可选，最多 3 条）</summary><div></div></details>':'')+
         '<div class="pc-log" role="log" aria-label="对话记录">'+(memory.length?memory.map(chatTurn).join(''):prompt)+'</div>'+
-        '<div class="pc-short">'+(row?btn('progress','最近进展')+(inProjects()&&!companyModel?btn('decisions','最近决定'):'')+btn('groups','分组和流量')+btn('status','改状态')+
+        '<div class="pc-short">'+(inProjects()&&!companyModel?btn('focus','今天要关注什么'):'')+(row?btn('progress','最近进展')+(inProjects()&&!companyModel?btn('decisions','最近决定'):'')+btn('groups','分组和流量')+btn('status','改状态')+
           (arms(row).length?btn('sid','换 SID')+btn('split','调流量'):''):btn('projects','在推进哪些需求')+btn('experiments','实验中的需求'))+btn('pending','查看待确认')+'</div>'+
         '<form class="pc-compose"><textarea maxlength="1000" aria-label="给项目助理发消息" rows="2" placeholder="'+(row?'问进度，或输入「状态改为暂停」':'输入问题，或指定 AD 编号')+'">'+esc(draft)+'</textarea>'+
         '<button type="submit" class="primary">发送</button></form><small class="pc-note">'+(demoMode?'仅操作本页模拟数据，刷新页面可重新体验。':'对话仅在本页保留。变更需要在待确认中核对。')+'</small></div>';
@@ -107,6 +136,13 @@ globalThis.FlowProjectChat=(()=>{
           area.innerHTML=choices.map((n,i)=>'<label><input type="checkbox" value="'+i+'">'+esc(quoted(n))+'</label>').join('')||'暂无可附上的共享记录。';
         }catch{area.textContent='本次无法附上项目记录。';}
       };
+      for(const b of root.querySelectorAll('[data-pc-source]'))b.onclick=()=>{
+        if(scope!==ProjectSpace.userKey()||row&&!project(row))return notice('请重新选择当前项目。',true);
+        const destination=destinations[Number(b.dataset.pcSource)];
+        root.closest('dialog')?.close();
+        if(destination==='attention')return ProjectAttention.goTo(project(row));
+        if(destination)location.hash=destination;
+      };
       for(const b of root.querySelectorAll('[data-pc-write]'))b.onclick=()=>{
         try{
           const m=memory[Number(b.dataset.pcWrite)],target=project(row);
@@ -118,6 +154,9 @@ globalThis.FlowProjectChat=(()=>{
       };
       if(initial)input.focus();
       log.scrollTop=log.scrollHeight;
+      const last=log.lastElementChild;
+      if(last?.classList.contains('pc-assistant')&&last.offsetHeight>log.clientHeight)
+        log.scrollTop+=last.getBoundingClientRect().top-log.getBoundingClientRect().top-4;
       input.oninput=()=>{draft=input.value;};
       input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit();}};
       root.querySelector('[data-talk-scope]').onchange=e=>{notice('');show(e.target.value);};
@@ -163,6 +202,12 @@ globalThis.FlowProjectChat=(()=>{
             const result=await WorkAssistantAI.chat(text,contextText.slice(0,2200),previous);
             if(request!==ticket||!root.contains(form))return;
             turn('assistant',result.answer,'公司 AI');notice('');
+          }else if(inProjects()&&!companyModel&&FlowMemory.attentionQuestion(text)&&
+              (project(res.row)||!row&&!res.row&&!/请一次指定|请先在上方/.test(res.reply))){
+            form.dataset.sending='true';form.querySelector('button').disabled=true;input.value='';
+            const answer=await ProjectAttention.reply(project(res.row));
+            if(request!==ticket||!root.contains(form))return;
+            turn('assistant',FlowEvidence.text(answer),'本地核对 · 未写入项目',answer);
           }else if(project(res.row)&&FlowEvidence.looksRelevant(text)&&!/还没有生成建议/.test(res.reply)){
             form.dataset.sending='true';form.querySelector('button').disabled=true;input.value='';
             const answer=await ProjectContext.ask(project(res.row),text);
@@ -176,7 +221,7 @@ globalThis.FlowProjectChat=(()=>{
         show();root.querySelector('textarea').focus();
       };
       form.onsubmit=e=>{e.preventDefault();void ask(input.value.trim());};
-      const prompts={decisions:'最近做了哪些决定？',projects:'正在推进哪些需求？',experiments:'哪些需求在实验中？',progress:'最近有什么进展？',groups:'目前的分组和流量？',pending:'有哪些待确认？'};
+      const prompts={focus:'今天要关注什么？',decisions:'最近做了哪些决定？',projects:'正在推进哪些需求？',experiments:'哪些需求在实验中？',progress:'最近有什么进展？',groups:'目前的分组和流量？',pending:'有哪些待确认？'};
       for(const b of root.querySelectorAll('[data-talk]'))b.onclick=()=>{
         const key=b.dataset.talk;
         if(key==='clear'){memory=[];draft='';request++;notice('');return show();}

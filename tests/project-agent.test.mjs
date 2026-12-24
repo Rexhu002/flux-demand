@@ -147,6 +147,7 @@ test('delivery role can only confirm assigned projects and must still be authori
   const {id}=await ok(call('suggestions',schedule),201);
   await ok(call('suggestions',{...schedule,eventId:'b',target:{demandId:'1005'}}),201);
   assert.equal((await ok(call('suggestions',null,dev))).count,1);
+  assert.equal((await ok(call('suggestions?view=counts&topics=1',null,dev))).topics,undefined);
   assert.equal((await call('connectors',null,dev)).status,403);
   const batch=db.batch.bind(db);let race=true;
   db.batch=statements=>{
@@ -249,6 +250,23 @@ async function expanded(t){
   await ok(h.call('/api/workspace',{revision:1,changes:[initial]}));
   return {...h,initial:initial.v,read:async()=> (await ok(h.call('/api/workspace'))).records.demands.find(r=>r.id===1001)};
 }
+test('V2 count topics identify stale suggestions without exposing proposal values, sources or cross-company details',async t=>{
+  const {call,west,initial}=await expanded(t);
+  const first=await ok(call('suggestions',fromChat(groupUpdate),token),201);
+  await ok(call('suggestions',fromChat('AD-1001 需求状态改为暂停','state-change'),token),201);
+  await ok(call('suggestions',schedule),201);
+  const path='suggestions?view=counts&topics=1';
+  const summary=await ok(call(path)),item=summary.topics['1001'];
+  assert.deepEqual(summary.items,[]);
+  assert.deepEqual([item.status,item.schedule,item.groups,item.stale,item.updates],[1,1,1,0,3]);
+  assert.doesNotMatch(JSON.stringify(summary),/message|author|测试项目|暂停|b1|群|实验组|proposed|source/);
+  assert.equal((await ok(call('suggestions?view=counts'))).topics,undefined);
+  assert.deepEqual((await ok(west.call(path))).topics,{});
+  await ok(call('/api/workspace',{revision:2,changes:[change(1001,{...initial,title:'改了名字'})]}));
+  assert.equal((await ok(call(path))).topics['1001'].stale,3);
+  await ok(call('suggestions/'+first.id+'/decision',{version:1,decision:'reject'}));
+  assert.equal((await ok(call(path))).topics['1001'].groups,0);
+});
 test('Ruliu group change seals a hydrated stage, validates all shares and SIDs, refuses old stages and preserves immutable records',async t=>{
   const {call,sql,read,initial}=await expanded(t);
   const input=fromChat(groupUpdate);

@@ -149,13 +149,20 @@ async function agentList(ctx,params){
     AND NOT EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=s.company AND demand_id=CAST(s.demand_id AS INTEGER) AND is_private=1)`;
   const active=JSON.stringify(ctx.apps.filter(a=>a.enabled).map(a=>[a.id,a.generation]));
   const bind=[...args,ctx.company,...(filter?[filter]:[]),active];
+  // Use the same authorized rows as the inbox. No values, message content,
+  // source IDs or mutable project payloads are exposed in the topic counts.
+  const topics=params.get('view')==='counts'&&params.get('topics')==='1'&&ctx.actor.managementRole?{}:null;
+  const categories=topics?",sum(s.action='demand.status') status_count,sum(s.action='experiment.groups') grouping_count,"+
+    " sum(s.demand_version<>d.record_version) changed,max(s.created_at) newest,sum(s.version) updates":'';
   const {results}=await ctx.db.prepare(`SELECT s.demand_id,json_extract(d.payload,'$.state') state,
-    json_extract(d.payload,'$.workstreamId') workstreamId,json_extract(d.payload,'$.cat') cat,count(*) n
+    json_extract(d.payload,'$.workstreamId') workstreamId,json_extract(d.payload,'$.cat') cat,count(*) n${categories}
     ${clause} GROUP BY s.demand_id`).bind(...bind).all();
   const items=[],counts={};let count=0;
   for(const r of results){
     if(!agentAllowed(ctx,{...r,id:Number(r.demand_id)}))continue;
     counts[r.demand_id]=r.n;count+=r.n;
+    if(topics)topics[r.demand_id]={status:r.status_count,groups:r.grouping_count,
+      schedule:r.n-r.status_count-r.grouping_count,stale:r.changed,newest:r.newest,updates:r.updates};
   }
   if(params.get('view')!=='counts'&&count>(page-1)*20){
     const {results:visible}=await ctx.db.prepare(`SELECT s.*,d.record_version,
@@ -173,7 +180,7 @@ async function agentList(ctx,params){
       if(agentAllowed(ctx,row))items.push(agentView(ctx,s,{row,version:s.record_version,current}));
     }
   }
-  return agentReply({items,count,counts,page});
+  return agentReply({items,count,counts,page,...(topics?{topics}:{})});
 }
 
 function agentEvidence(body,ctx){

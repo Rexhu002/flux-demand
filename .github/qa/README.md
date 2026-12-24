@@ -4,6 +4,8 @@
 
 ## 在源码目录复跑
 
+`project-memory.cjs` 会在独立浏览器上下文继续执行 `project-attention.cjs`。后者覆盖共享与私密提醒、问答、跟进复核、延迟补齐、桌面和手机布局。SQLite 走查仅替换外部概览的 GET 结果，用于重现分段变化、刷新失败、真实零值与合并读取。
+
 使用 Node.js 24 和带中文字体的 Chrome 或 Chromium。脚本只使用临时数据库及模拟 Hive 数据。请在未配置生产连接的测试环境执行。页面脚本依赖锁定的 playwright-core，通过系统 Chrome 运行，必要时以 CHROME_BIN 指定路径。此目录不进入公司部署包。
 
 ```sh

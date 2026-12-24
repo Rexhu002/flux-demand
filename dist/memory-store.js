@@ -2,14 +2,15 @@
 globalThis.FlowMemoryStore=(()=>{
   function seed(row){
     if(row.id!==1001||row.visibility==='private')return [];
+    const loadedAt=row.logs?.[0]?.at||row.created;
     const entries=[
       ['decision','先保留基线和两组策略，核对完整日覆盖后再讨论放量。','sample-plan'],
       ['hypothesis','怀疑策略 C 的深转化变化与素材组合有关，等数据齐全后复核。','sample-review']
     ];
     return entries.map(([kind,text,id],i)=>({
       seq:i+1,mine:true,op:'add',version:1,kind,id:'sample-note-'+i,text,state:'open',result:'',
-      author:'林可（模拟）',by:'林可（模拟）',at:i?row.updated:row.created,created:i?row.updated:row.created,
-      segment:i?(row.segmentHistory||[]).length+1:1,personal:false,doc:{id,version:1},demandVersion:'demo'
+      author:'林可（模拟）',by:'林可（模拟）',at:i?loadedAt:row.created,created:i?loadedAt:row.created,
+      segment:i?2:1,personal:false,doc:{id,version:1},demandVersion:'demo'
     }));
   }
   function open(row){
@@ -99,5 +100,20 @@ globalThis.FlowMemoryStore=(()=>{
     if(!response.ok)throw Error('暂时无法读取项目提醒');
     return (await response.json()).items;
   }
-  return {open,signals};
+  async function attention(list,signal){
+    if(!list.length||workspaceState.access?.restricted)return [];
+    if(demoMode)return list.map(row=>{
+      try{
+        const raw=localStorage.getItem(open(row).storageKey);
+        const events=raw==null?seed(row):JSON.parse(raw);
+        return {demand:row.id,version:'demo',...ProjectFocus.projectNotes(FlowMemory.latest(events))};
+      }catch{return {demand:row.id,error:true};}
+    });
+    const url=new URL('/api/project-memory',location.origin);
+    url.search=new URLSearchParams({view:'attention',ids:list.map(r=>r.id).join(','),company:companyId});
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});
+    if(!response.ok)throw Error('暂时无法读取项目提醒');
+    return (await response.json()).projects;
+  }
+  return {open,signals,attention};
 })();

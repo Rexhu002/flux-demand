@@ -269,6 +269,10 @@
 !dist/memory-store.js
 !dist/memory-context.js
 !dist/memory-panel.js
+!dist/project-focus.js
+!dist/project-attention.js
+!dist/project-attention.css
+!tests/project-focus.test.mjs
 !dist/project-memory.css
 !drizzle/0030_project_memory.sql
 !server/project-memory.mjs

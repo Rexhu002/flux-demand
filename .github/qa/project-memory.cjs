@@ -27,10 +27,14 @@ async function main(){
       created:'2026-12-01',updated:'2026-12-01',logs:[],rank:1,planStart:'2026-12-21',planEnd:'2026-12-23'}}]});
     const executablePath=[process.env.CHROME_BIN,'/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&existsSync(p));
     browser=await chromium.launch({executablePath,headless:true});
-    page=await browser.newPage({httpCredentials:{username:'owner',password},viewport:{width:1360,height:840},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
+    const fresh=async()=>{
+      const next=await browser.newPage({httpCredentials:{username:'owner',password},viewport:{width:1360,height:840},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
+      await next.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
+      return next;
+    };
+    page=await fresh();
     const errors=[];page.on('pageerror',error=>console.error(error.stack)||errors.push(error.message));
     page.setDefaultTimeout(6000);
-    await page.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
     const q=selector=>page.locator(selector);
     const shot=async name=>page.screenshot({path:join(out,name+'.png')});
     const target='/#projects/1001';
@@ -192,6 +196,11 @@ async function main(){
     await verifyNoError();
     console.log('PASS explicit status preview and opt-in mocked company model with document provenance');
     console.log('PASS SQLite round-trip, readout, no demand mutation, XSS-safe rendering, search and export');
+    const attention=require('./project-attention.cjs');
+    await page.close();page=await fresh();
+    await attention(page,url+projects,out);
+    await page.close();page=await fresh();
+    await attention.database(page,url,query,out);
 
   }catch(e){
     if(page){

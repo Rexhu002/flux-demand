@@ -32,14 +32,22 @@ globalThis.ProjectInbox=(()=>{
     if(!response.ok||data.error)throw Error(data.error||'请求失败，请重试');
     return data;
   }
-  let poll=0;
+  let poll=0,topics={},topicKey='',topicVersion='';
+  function publishTopics(key,value){
+    const next=JSON.stringify(value);
+    if(key===topicKey&&next===topicVersion)return;
+    topicKey=key;topics=value;topicVersion=next;
+    document.dispatchEvent(new CustomEvent('project-topics-changed'));
+  }
   async function badges(){
     if(unavailable()||document.hidden||!workspaceState||workspaceState.access?.restricted&&!workspaceState.access.canEditDelivery)return;
     const check=++poll;
+    const key=typeof projectEdition!=='undefined'&&projectEdition&&!workspaceState.access.restricted&&globalThis.ProjectSpace?.userKey();
     try{
-      const data=await api('suggestions?view=counts');
-      if(check!==poll||!data.counts)return;
+      const data=await api('suggestions?view=counts'+(key?'&topics=1':''));
+      if(check!==poll||!data.counts||key&&key!==ProjectSpace.userKey())return;
       counts=data.counts;total=data.count;
+      if(key)publishTopics(key,data.topics||{});
       const pending=modal?.querySelector('[data-tab=pending]');
       if(pending)pending.innerHTML='待确认'+marker(total);
       for(const button of document.querySelectorAll('[data-inbox]')){
@@ -48,7 +56,9 @@ globalThis.ProjectInbox=(()=>{
         button.innerHTML=id?(n?labelForProject()+marker(n):'项目建议'):icon('check')+'<span>待确认</span>'+marker(n);
         if(!id)button.setAttribute('aria-label','我的待确认 · '+total+' 项');
       }
-    }catch{/* The inbox itself reports errors. Never block workspace startup. */}
+    }catch{
+      if(check===poll&&key&&key===ProjectSpace.userKey())publishTopics(key,null);
+    }
   }
   function start(){
     if(unavailable()||workspaceState?.access?.restricted&&!workspaceState.access.canEditDelivery)return;
@@ -382,6 +392,9 @@ globalThis.ProjectInbox=(()=>{
     if(button)open(button.dataset.inbox,button.hasAttribute('data-inbox-settings'));
   });
   return {start,launch,evidence,canTalk:row=>canChat()&&eligible(row),
+    topic:row=>eligible(row)&&!unavailable()&&topicKey===ProjectSpace.userKey()?topics?.[row.id]:null,
+    topicsUnavailable:()=>!unavailable()&&topicKey===ProjectSpace.userKey()&&topics===null,
+    refreshCounts:badges,
     async suggest(row,text,eventId){
       if(!canChat()||!eligible(row)||busy||!rows.includes(row))throw Error('当前项目暂时无法提出建议。');
       const key=ProjectSpace.userKey();

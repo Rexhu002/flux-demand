@@ -23,6 +23,7 @@ globalThis.ProjectContext=(()=>{
   }
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
+    if(FlowMemory.attentionQuestion(question))return ProjectAttention.reply(row);
     if(evidence.historyQuestion(question)){
       if(!store.current()||row.visibility==='private'||workspaceState.access?.restricted)return {
         title:'类似项目',lines:[],notice:'仅在可共享的项目内查找同空间历史项目。'};

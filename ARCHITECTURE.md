@@ -2,6 +2,10 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+### V2 项目提醒
+
+`dist/project-focus.js` 负责纯规则，`dist/project-attention.js` 统一组装目录、概览和本地问答。复用 `project-progress.js` 的到期和跟进、`project-inbox.js` 的待确认计数、`project-writer.js` 的分段快照与 `project-docs.js` 的文档依据。展示键只用来识别本地忽略项，不能作为授权凭据。服务端的紧凑投影与演练共用同一组筛选规则。改动请跑 `tests/project-focus.test.mjs`、`tests/project-memory.test.mjs`、`tests/project-agent.test.mjs` 和项目记忆浏览器走查。
+
 ## 项目空间 V2
 
 [项目路由与页面](dist/project-space.js)使用 `#projects/<需求编号>/<栏目>`，文档可追加文档 ID。复用[项目进展](dist/project-progress.js)、[实验摘要](dist/experiment-summary.js)、原有实验报告、会议反馈与需求编辑器。维持同一组需求及权限边界。

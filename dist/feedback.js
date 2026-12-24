@@ -133,7 +133,7 @@ document.addEventListener('submit',async e=>{
       if(entry[field]!==old[field])changes.push(label+'：'+(old[field]||'未设置')+' → '+(entry[field]||'未设置'));
     }
     if(entry.text!==old.text||entry.meeting!==old.meeting||entry.meetingDate!==old.meetingDate)changes.push('更新了会议记录');
-    if(!note&&!changes.length){dialog.close();if(form.dataset.back)details(Number(form.dataset.back));return;}
+    if(!note&&!changes.length){dialog.close();if(form.dataset.back&&!projectFeedback())details(Number(form.dataset.back));return;}
     entry.updates=[...entry.updates,{at:now,status,note:[note,...changes].filter(Boolean).join('\n')}];
   }
   const another=!old&&e.submitter?.hasAttribute('data-feedback-continue');
@@ -153,7 +153,7 @@ document.addEventListener('submit',async e=>{
       toast('已保存，下一条沿用会议日期和关联需求');
       return;
     }
-    dialog.close();render();if(back)details(back);
+    dialog.close();render();if(back&&!projectFeedback())details(back);
   }
   toast(old||projectFeedback()?'已保存跟进':'已记录反馈');
 });

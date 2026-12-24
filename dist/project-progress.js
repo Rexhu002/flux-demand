@@ -40,7 +40,8 @@ const projectProgress=(()=>{
     // Due dates come before future notes. On the same day favor the recorded
     // action over an inferred schedule check. Keep the other items accessible.
     const lead=!next||plan?.date&&earliest(plan,next)<0?plan:next;
-    return {row,refs,recorded,plan,lead,due:Boolean(lead?.date&&lead.date<=today)};
+    const completed=privateRow(row)?[]:notes.filter(f=>f.demandId===row.id&&f.sourceMemory&&f.status==='已处理');
+    return {row,refs,recorded,plan,lead,completed,due:Boolean(lead?.date&&lead.date<=today)};
   }
   function list(records,feedback,today){
     const current=records.filter(active);

@@ -1,4 +1,5 @@
 import '../dist/memory-model.js';
+import '../dist/project-focus.js';
 import {visibilityPrincipal} from './visibility.mjs';
 
 // Project records are an independent revision stream. A note cannot stale an IM
@@ -11,7 +12,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const conflict=()=>fail(409,'项目或记录已更新，请刷新后再核对。未覆盖原记录。');
   if(!actor.managementRole||!principal)fail(403,'当前账号无权查看项目记忆');
   const qs=new URL(request.url).searchParams,rawId=qs.get('id'),id=Number(rawId);
-  const signals=qs.get('view')==='signals',ids=(qs.get('ids')||'').split(',');
+  const attention=qs.get('view')==='attention',signals=attention||qs.get('view')==='signals',ids=(qs.get('ids')||'').split(',');
   const valid=k=>Number.isSafeInteger(Number(k))&&Number(k)>0&&String(Number(k))===k;
   if(signals?request.method!=='GET'||ids.length>50||!ids.every(valid):!valid(rawId))invalid();
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
@@ -38,6 +39,28 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const args=[company,...(scoped?[company]:[]),signals?JSON.stringify(ids):rawId,principal,...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[])];
   const query=async(sql,params)=>(await db.prepare(sql).bind(...params).all()).results;
   const current=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+  if(attention){
+    // This is a bounded read of the projects the caller can still see. Keep
+    // revisions, visibility and ownership in the same database snapshot.
+    const results=await query(`WITH visible AS (
+      SELECT CAST(d.record_id AS INTEGER) id,d.record_version version ${guard}
+        AND COALESCE(json_extract(d.payload,'$.archived'),0)=0
+    ), ranked AS (
+      SELECT m.demand,m.seq,m.actor=? mine,row_number() OVER(PARTITION BY m.demand,m.kind ORDER BY m.seq DESC) pos
+      FROM project_memory m JOIN visible v ON m.demand=v.id
+      WHERE m.company=? AND m.detached=0 AND m.state='open'
+        AND (m.private_to='' OR m.private_to=?) AND (m.kind='blocker' OR m.actor=?) AND ${current}
+    ) SELECT v.id,v.version,r.seq,r.mine,m.payload FROM visible v
+      LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=9
+      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,principal,company,principal,principal]);
+    const groups=new Map();
+    for(const r of results){
+      if(!groups.has(r.id))groups.set(r.id,{demand:r.id,version:r.version,notes:[]});
+      if(r.payload)groups.get(r.id).notes.push({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq});
+    }
+    return reply({projects:[...groups.values()].map(({demand,version,notes})=>({demand,version,
+      ...globalThis.ProjectFocus.projectNotes(notes)}))});
+  }
   if(signals){
     // One batched read per visible slice of the directory. No author IDs,
     // document bodies or experiment payloads are sent to the list.

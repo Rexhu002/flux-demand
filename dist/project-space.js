@@ -2,7 +2,8 @@
 // One route per project and section, using the original demand and its authorized data.
 globalThis.ProjectSpace=(()=>{
   const sections={overview:'概览',memory:'项目记忆',docs:'项目文档',experiments:'实验与分析',follow:'跟进与结论',history:'变更记录'};
-  const route=hash=>/^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+))?)?)?$/.exec(hash||'');
+  const route=hash=>hash==='#projects/attention'?[hash,null,'attention']:
+    /^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+))?)?)?$/.exec(hash||'');
   const path=(r,page='',doc='')=>'#projects/'+r.id+(page?'/'+page:'')+(doc?'/'+doc:'');
   const link=(href,text,cls='v-link')=>'<a class="'+cls+'" href="'+esc(href)+'">'+text+'</a>';
   const btn=(key,text,cls='outline')=>'<button type="button" class="'+cls+'" data-v2="'+key+'">'+text+'</button>';
@@ -46,7 +47,7 @@ globalThis.ProjectSpace=(()=>{
     }).join('');
     const filters=['进行中','待处理','已结束','已归档','全部'];
     const header='<div class="v-line v-lead"><div><h1>项目空间 <small>V2</small></h1><p>在办 '+current.length+' 项 · 今天及逾期待处理 '+current.filter(c=>c.due).length+' 项</p></div>'+
-      '<div class="v-tools">'+btn('pool',icon('calendar')+' 需求池与排期')+(!workspaceState.access?.publicReadOnly&&(!personnelReadOnly()||workspaceState.access.selfAssignSubject)?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
+      '<div class="v-tools">'+ProjectAttention.link()+btn('pool',icon('calendar')+' 需求池与排期')+(!workspaceState.access?.publicReadOnly&&(!personnelReadOnly()||workspaceState.access.selfAssignSubject)?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
     return header+(cards?'<section>'+heading('最近打开')+'<div class="v-recent-grid">'+cards+'</div></section>':'')+
       '<section class="v-card v-list"><div class="v-line"><div class="v-scopes">'+filters.map(s=>'<button type="button" data-v-scope="'+s+'" aria-pressed="'+(scope===s)+'">'+s+'</button>').join('')+
       '</div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';
@@ -88,7 +89,8 @@ globalThis.ProjectSpace=(()=>{
     const write=analysis&&linked&&!readOnly(row)?btn('analysis',icon('pencil')+' 写实验分析'):'';
     return '<section class="v-card v-data" data-v-result-for="'+row.id+'">'+heading('实验表现','<div class="v-tools">'+report+write+'</div>')+
       (linked?'<div class="v-meta"><span>第 '+stage.number+' 段</span>'+(stage.start?'<span>SID 切换 '+esc(stage.start)+'</span>':'')+'<span>主指标 '+esc(demandProfile(row).metricLabel)+'</span><span>'+esc(demandPlacementLabel(row))+'</span></div>'+
-        poolExperimentResult(row,currentExperimentReadouts(row),companyId,true):empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
+        poolExperimentResult(row,currentExperimentReadouts(row),companyId,true)+(demoMode?demoRefillButton(row,stage):''):
+        empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
   }
   function overview(row,info){
     const copy=projectProgress.canCopy(row)?'<button class="v-link" data-copy-project="'+row.id+'">复制项目摘要</button>':'';
@@ -99,7 +101,7 @@ globalThis.ProjectSpace=(()=>{
       '<div class="vm-next"><b>下一步</b>'+next(info.lead,true)+'</div>'+
       (info.recorded.length>1?link(path(row,'follow'),'查看全部 '+info.recorded.length+' 项跟进'):'')+
       '<div data-memory-brief></div></section>';
-    return '<div class="v-columns"><div class="v-stack">'+upcoming+
+    return ProjectAttention.slot(row)+'<div class="v-columns"><div class="v-stack">'+upcoming+
       experiment(row)+'<section class="v-card">'+heading('结论与引用',link(path(row,'follow'),'查看记录'))+latest(row,info.refs)+'</section></div>'+
       '<div class="v-stack vm-side">'+MemoryPanel.compose(row)+
       '<section class="v-card">'+heading('项目概述')+
@@ -131,12 +133,16 @@ globalThis.ProjectSpace=(()=>{
     const [,id,page='overview',docId]=match;
     active=id?rows.find(r=>r.id===+id):null;
     MemoryPanel.unmount();
+    if(page==='attention')return ProjectAttention.board(root);
     if(active)recent(active,page,docId);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId);
     if(!id)results();
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
-    else if(active&&['overview','memory'].includes(page))MemoryPanel.mount(root,active,page,docId);
+    else if(active&&['overview','memory'].includes(page)){
+      if(page==='overview')ProjectAttention.mount(root,active);
+      MemoryPanel.mount(root,active,page,docId);
+    }
   }
   document.addEventListener('click',e=>{
     const b=e.target.closest?.('#project-space button');
@@ -147,6 +153,13 @@ globalThis.ProjectSpace=(()=>{
       results();
     }
     if(b.dataset.v2==='pool')window.location.hash='#demands';
+    if(b.dataset.v2==='refill'&&active&&demoMode&&toggleDemoRefill(active,activeSegment(active))){
+      const card=b.closest('[data-v-result-for]'),parent=card.parentElement;
+      card.outerHTML=experiment(active,!!card.querySelector('[data-v2="analysis"]'));
+      parent.dispatchEvent(new CustomEvent('project-summary-read',{bubbles:true}));
+      parent.querySelector('[data-v2="refill"]')?.focus({preventScroll:true});
+      toast(demoRefill?'已模拟外部数据补齐，已保存的分析不变':'已还原外部数据演练');
+    }
     if(b.dataset.v2==='analysis'&&active&&!readOnly(active)){
       try{ProjectWriter.analyze(active);}catch(error){toast(error.message);}
     }
@@ -154,7 +167,7 @@ globalThis.ProjectSpace=(()=>{
     if(b.dataset.v2==='edit'&&active&&!readOnly(active))form(active);
   });
   document.addEventListener('input',e=>{
-    if(e.target.matches?.('#project-space .v-search input[type=search]')){q=e.target.value;results();}
+    if(e.target.matches?.('#project-space .v-list .v-search input[type=search]')){q=e.target.value;results();}
   });
   document.addEventListener('change',e=>{
     if(e.target.matches?.('[data-v-switch]')){

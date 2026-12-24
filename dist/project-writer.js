@@ -20,7 +20,7 @@ globalThis.ProjectWriter=(()=>{
     if(row.id!==1001)return [];
     return [{id:'sample-plan',kind:'方案',title:'推荐卡排序策略方案',version:1,updated:row.created,
       body:'## 背景与目标\n在周边推荐卡中评估不同排序策略对广告消耗的影响。\n## 实验设计\n- 基线沿用线上排序\n- 策略 B 调整竞价权重\n- 策略 C 优先选择素材\n## 验证方式\n按实验分段观察完整自然日，结合 CTR、深转化和 CPA 复核。'},
-      {id:'sample-review',kind:'会议纪要',title:'排序策略分组复核',version:1,updated:row.updated,
+      {id:'sample-review',kind:'会议纪要',title:'排序策略分组复核',version:1,updated:row.logs?.[0]?.at||row.created,
         body:'## 待核对\n- 确认切换日前后的 SID 和分流计划\n- 检查各版位数据产出是否齐全\n- 在实验报告中保留本次比较的引用\n\n> 模拟会议记录。'}];
   }
   // Keep unfinished documents independently. The first draft retains the old /new URL.
@@ -68,7 +68,10 @@ globalThis.ProjectWriter=(()=>{
     window.location.hash=route(row,slot);
   }
   function article(d){
-    return '<article class="vw-article">'+(d.assistant&&!d.body.startsWith(d.assistant==='company'?'> 公司 AI 生成 ·':'> 助理整理 ·')?'<small class="vm-provenance">'+(d.assistant==='company'?'含公司 AI 生成内容':'含助理整理内容')+' · 请核对原始依据</small>':'')+'<h1>'+esc(d.title)+'</h1>'+ProjectDocs.markdown(d.body)+'</article>';
+    const b=d.basis;
+    const origin=b?'<small class="vm-provenance">'+esc(['第 '+b.segment+' 段',b.scope==='overview'?'全部版位概览':'报告选定范围',
+      b.source==='external'?'外部取数':'工作区数据',b.method==='did'?'DID':'普通实验',b.last&&'最近配对日 '+b.last].filter(Boolean).join(' · '))+'</small>':'';
+    return '<article class="vw-article">'+origin+(d.assistant&&!d.body.startsWith(d.assistant==='company'?'> 公司 AI 生成 ·':'> 助理整理 ·')?'<small class="vm-provenance">'+(d.assistant==='company'?'含公司 AI 生成内容':'含助理整理内容')+' · 请核对原始依据</small>':'')+'<h1>'+esc(d.title)+'</h1>'+ProjectDocs.markdown(d.body)+'</article>';
   }
   function reader(row,d,locked){
     return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+'</span><div>'+
@@ -143,7 +146,7 @@ globalThis.ProjectWriter=(()=>{
     const meta=[live?'分析快照':'已引用快照',ref.time?activityTime(ref.time):ref.date,
       '第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',ref.method==='did'?'DID':'普通实验',
       ref.places?.join('、')].filter(Boolean).join(' · ');
-    const lines=[meta,ref.period&&referencePeriodText(ref.period),...ref.lines,
+    const lines=[meta,ref.period&&referencePeriodText(ref.period),...ref.lines,...(ref.coverage||[]),
       ref.versions?.length?'配置版本 '+ref.versions.join('、'):''];
     if(!live)lines.push('[核对报告]('+reportShareLink(referenceLink(row,ref))+')');
     return lines.filter(Boolean).join('\n');
@@ -151,8 +154,11 @@ globalThis.ProjectWriter=(()=>{
   function cardSnapshot(row,stage){
     if(!projectProgress.canCopy(row))return;
     const card=document.querySelector('#project-space [data-v-result-for="'+row.id+'"] .pool-experiment-result');
-    const badge=card?.querySelector('[data-compact-ready] .v-comparisons')||card?.querySelector('.compact-fallback .v-comparisons');
+    const shown=card?.querySelector('[data-compact-ready]')||card?.querySelector('.compact-fallback');
+    const badge=shown?.querySelector('.v-comparisons');
     if(!badge||card.querySelector('.summary-read-warning'))return;
+    const remote=card.querySelector('experiment-availability');
+    if(remote&&(!remote.projectSettled||remote.projectUnavailable))return;
     const {summarySource:source,summaryMethod:method}=badge.dataset;
     const run=source==='workspace'?workspaceSegmentOverview(row):
       demoMode?demoExperimentSummary(row,method):badge.closest('experiment-availability')?.lastSummary;
@@ -166,11 +172,40 @@ globalThis.ProjectWriter=(()=>{
     const ref={segment:stage.number,analysisMetric:experimentMetricSpec(run).key,windowSpec:run.did,
       source,method,places:trackPlacements(stage),period:{start:b.start,through:b.through,range:'overview'},
       date:reportToday(),time:new Date().toISOString(),versions:run.configVersion?[run.configVersion]:[]};
+    const groups=method==='did'?externalDidCandidates(run):externalOrdinaryCandidates(run);
+    if(!groups.length)return;
     ref.lines=method==='did'?didOverviewLines(run,ref):overviewQuoteLines(run,ref.analysisMetric,'',true);
     if(!ref.lines.length)return;
-    const groups=method==='did'?externalDidCandidates(run):externalOrdinaryCandidates(run);
     const days=projectCoverage(run,scope,method,groups);
-    return {...ref,coverage:groups.map((g,i)=>g.group+' · '+days[i])};
+    const available=method==='did'?run.overview.didPairs:run.overview.pairs;
+    const eligible=reportDates.inspect(b,b.start,b.through,[]);
+    const pairedThrough=groups.map(g=>g.date).filter(Boolean).sort().at(-1)||'';
+    const expected=run.arms.filter(a=>a.role==='control').length*run.arms.filter(a=>a.role==='treatment').length;
+    const incomplete=!!eligible.error||groups.length<available.length||!!run.overview.omittedDays?.length||
+      available.every(pair=>pair.split)&&expected>available.length||available.some(pair=>{
+      const v=pair.metricDays?.[ref.analysisMetric]||pair;
+      return method==='did'?v.pre!==eligible.pre||v.post!==eligible.post:v.n!==(run.eligible??eligible.post);
+    });
+    // The signature follows received observations, not a clock tick or a
+    // fresh GET. A day with no results cannot reopen a handled reminder.
+    const overviewKey=ProjectDocs.mark(stableReferenceJson([stage.number,method,source,ref.analysisMetric,
+      [...ref.places].sort(),ref.versions,b.start,b.cut,b.preEnd,run.aggregation,
+      knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),available.map(stableReferenceJson).sort()]));
+    const readings=groups.map(g=>({group:g.group,...projectMetricChange(g,ref.analysisMetric)}));
+    return {...ref,overviewKey,pairedThrough,incomplete,readings,metricLabel:experimentMetricSpec(run).label,
+      failed:!!run.placements?.some(p=>p.failed),
+      coverage:groups.map((g,i)=>g.group+' · '+days[i])};
+  }
+  function fromRun(row,run){
+    if(!projectProgress.canCopy(row)||!hasLinkedExperiment(row)||row.archived)return;
+    const stage=activeSegment(row),w=summaryDidWindow(row),method=w?'did':'ordinary';
+    if(run){
+      if(Number(run.segment)!==stage.number)return;
+      const key=x=>x&&[x.start,x.intervention,x.end,x.baselineEnd].filter(Boolean).join('/');
+      if(w&&key(w)!==key(run.did))return;
+      return overviewRef(row,stage,{...run,analysisMetric:row.analysisMetric},method,'external');
+    }
+    return overviewRef(row,stage,workspaceSegmentOverview(row),method,'workspace');
   }
   // For recall outside the overview tab, read the same paired summaries. This
   // only reads the last persisted data, and never refreshes an upstream source.
@@ -181,12 +216,7 @@ globalThis.ProjectWriter=(()=>{
     const w=summaryDidWindow(row),method=w?'did':'ordinary';
     const run=demoMode?demoExperimentSummary(row,method):
       (await externalRequest(companyId,{view:'summaries',overview:'1',ids:String(row.id)})).runs?.find(r=>String(r.demand)===String(row.id));
-    if(run&&Number(run.segment)===stage.number){
-      const key=x=>x&&[x.start,x.intervention,x.end,x.baselineEnd].filter(Boolean).join('/');
-      if(w&&key(w)!==key(run.did))return;
-      return overviewRef(row,stage,{...run,analysisMetric:row.analysisMetric},method,'external');
-    }
-    return overviewRef(row,stage,workspaceSegmentOverview(row),method,'workspace');
+    return fromRun(row,run);
   }
   function analyze(row,sample=null){
     const stage=sample?allSegments(row).find(s=>s.number===sample.segment):activeSegment(row);
@@ -199,19 +229,20 @@ globalThis.ProjectWriter=(()=>{
       stage.start&&'SID 切换 '+stage.start].filter(Boolean).join(' · ');
     const groups=knownArms(stage).map(a=>'- '+[a.role==='control'?'对照':'实验',a.name,a.sid&&'SID '+a.sid,
       a.share!=null?'计划流量 '+a.share+'%':''].filter(Boolean).join(' · ')).join('\n');
+    const block=ref?snapshotText(row,ref):'';
     const body=templates['实验分析'].replace('## 对比范围',()=> '## 对比范围\n'+scope+'\n'+groups)
-      .replace('## 实验数据',()=>ref?'## 实验数据\n'+snapshotText(row,ref):'## 实验数据');
+      .replace('## 实验数据',()=>ref?'## 实验数据\n'+block:'## 实验数据');
     if(body.length>30000){toast('数据快照超出文档长度，请缩小分析范围后再试');return;}
-    const key=ref?JSON.stringify([ref.segment,ref.method,ref.source,ref.period,ref.places,ref.versions,ref.comparison,ref.lines]):null;
+    const key=ref?.overviewKey||(ref?JSON.stringify([ref.segment,ref.method,ref.source,ref.period,ref.places,ref.versions,ref.comparison,ref.lines]):null);
     const existing=unfinished(row).find(item=>{
       const draft=getDraft(row,item.id);
       return draft.kind==='实验分析'&&draft.analysisKey===key&&draft.segment===stage.number&&
-        (!sample||draft.body===body);
+        (!sample||draft.body===body||ref.overviewKey);
     });
     if(existing){window.location.hash=route(row,existing.id);return;}
     const id=blankId(row);
     const draft={title:(row.title+' · 第 '+stage.number+' 段实验分析'+(ref?.comparison?' · '+ref.comparison:'')).slice(0,100),kind:'实验分析',body,
-      version:0,analysisKey:key,segment:stage.number};
+      version:0,analysisKey:key,segment:stage.number,basis:ProjectDocs.basis(ref,block)};
     try{sessionStorage.setItem(draftKey(row,id),JSON.stringify(draft));}
     catch{toast('无法暂存分析草稿，请在项目文档中新建。');return;}
     window.location.hash=route(row,id);
@@ -264,21 +295,27 @@ globalThis.ProjectWriter=(()=>{
     const host=root.querySelector('[data-paper]'),d=selected(row,id),locked=row.archived||workspaceState.access?.publicReadOnly;
     if(!host)return;
     const slot=d?.id||id,key=draftKey(row,slot);
-    let base=d?.version||0;
+    let base=d?.version||0,basis;
     function fields(form){
-      return {title:form.elements.title.value,kind:form.elements.kind.value,body:form.elements.body.value,version:base,assistant:d?.assistant||getDraft(row,slot)?.assistant};
+      return {title:form.elements.title.value,kind:form.elements.kind.value,body:form.elements.body.value,version:base,basis,assistant:d?.assistant||getDraft(row,slot)?.assistant};
     }
     function remember(form){
       const hint=form.querySelector('[data-draft]');
-      try{sessionStorage.setItem(key,JSON.stringify({...getDraft(row,slot),...fields(form)}));hint.textContent='草稿已暂存至当前标签页 · Ctrl / ⌘ S 保存';}
+      try{
+        const current=fields(form);
+        sessionStorage.setItem(key,JSON.stringify({...getDraft(row,slot),...current}));
+        hint.textContent=basis&&(current.kind!=='实验分析'||!ProjectDocs.retained(basis,current.body))?
+          '快照或类型已修改，保存后将解除数据关联。':'草稿已暂存至当前标签页 · Ctrl / ⌘ S 保存';
+      }
       catch{hint.textContent='无法暂存草稿，请先保存文档再离开。';}
     }
     function leave(){
       if(!d&&isNew(id))window.location.hash=route(row);
       else ProjectSpace.render();
     }
-    function bind(form){
+    function bind(form,restore){
       const draft=getDraft(row,slot);base=draft?.version??d?.version??0;
+      basis=(restore||draft||d)?.basis;
       const input=form.elements.body;
       form.oninput=()=>remember(form);
       form.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();form.requestSubmit();}};
@@ -364,12 +401,12 @@ globalThis.ProjectWriter=(()=>{
         const draft=getDraft(row,d.id);
         if(a==='restore'&&draft&&!confirm('使用上一版替换本标签页未保存的草稿？'))return;
         host.innerHTML=editor(row,d,a==='restore'?d.previous:draft);
-        const form=host.querySelector('form');bind(form);
+        const form=host.querySelector('form');bind(form,a==='restore'?d.previous:null);
         if(a==='restore'){base=d.version;remember(form);}
         form.elements.body.focus();
       }
     };
     const form=host.querySelector('form');if(form)bind(form);
   }
-  return {recent,render,mount,analyze,capture,recall,docs,assistantDraft,cardSnapshot,readSnapshot};
+  return {recent,render,mount,analyze,capture,recall,docs,assistantDraft,cardSnapshot,readSnapshot,fromRun};
 })();

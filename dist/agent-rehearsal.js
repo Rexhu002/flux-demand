@@ -51,6 +51,18 @@ globalThis.FlowRehearsal=function({rows,save,today,now=()=>new Date().toISOStrin
       const items=entries.map(view).filter(s=>s&&(!filter||s.demandId===filter)&&['pending','stale'].includes(s.status)===pending);
       const offset=((+params.get('page')||1)-1)*20;
       for(const s of items)counts[s.demandId]=(counts[s.demandId]||0)+1;
+      if(params.get('view')==='counts'&&params.get('topics')==='1'){
+        const topics={};
+        for(const s of items){
+          const item=topics[s.demandId]??={status:0,groups:0,schedule:0,stale:0,newest:'',updates:0};
+          const k=s.action==='experiment.groups'?'groups':s.action==='demand.status'?'status':'schedule';
+          item[k]++;item.stale+=Number(s.status==='stale');item.updates+=s.version;
+          // Initial simulated items refer to the same rehearsal after reload.
+          const at=s.source?.kind==='message'?today:s.createdAt;
+          if(at>item.newest)item.newest=at;
+        }
+        return {items:[],topics,counts,count:items.length};
+      }
       return {items:items.slice(offset,offset+20),count:items.length,counts};
     }
     if(path==='suggestions')return create(body);

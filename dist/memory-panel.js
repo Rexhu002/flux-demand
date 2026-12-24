@@ -1,7 +1,7 @@
 'use strict';
 globalThis.MemoryPanel=(()=>{
   const model=FlowMemory,clip=FlowEvidence.clip;
-  const prompts=['现在卡在哪里？','上次为什么换组？','还有哪些待验证？','这段效果怎么样？'];
+  const prompts=['现在卡在哪里？','上次为什么换组？','还有哪些待验证？','这段效果怎么样？','今天要关注什么？','有哪些待确认？'];
   const groups={note:'人工记录',doc:'项目文档',experiment:'实验分段',follow:'跟进与引用',message:'消息建议',log:'需求变更'};
   const pending=new Map();
   const path=(row,id)=>ProjectSpace.path(row,'memory',id);
@@ -44,7 +44,7 @@ globalThis.MemoryPanel=(()=>{
       '<div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
         opt('','自动识别')+opt('ask','提问')+kinds()+'</select>')+
         '<button class="primary" type="submit" disabled>'+(locked?'提问':'记下')+'</button></div></form>'+
-      '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[1],prompts[2]]).map((p,i)=>
+      '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1]]).map(p=>
         '<button type="button" data-memory="question" data-question="'+esc(p)+'">'+esc(p.slice(0,-1))+'</button>').join('')+'</div>'+
       '<div class="vm-output" aria-live="polite"></div></section>';
   }
@@ -64,7 +64,7 @@ globalThis.MemoryPanel=(()=>{
       const n=heads.find(h=>h.kind===k);
       if(!n)return [];
       return ['<a class="vm-line" href="'+esc(path(row,n.id))+'"><b>'+model.kinds[k]+
-        (n.count>1&&['blocker','hypothesis'].includes(k)?' '+n.count:'')+'</b><span>'+(n.segment&&hasLinkedExperiment(row)&&n.segment!==activeSegment(row).number?'<small>第 '+Number(n.segment)+' 段</small>':'')+esc(clip(n.text,100))+'</span>'+(model.statusHint(n,row.state)?'<small>状态待核对</small>':'')+icon('right')+'</a>'];
+        (n.count>1&&['blocker','hypothesis'].includes(k)?' '+n.count:'')+'</b><span>'+(n.segment&&hasLinkedExperiment(row)&&n.segment!==activeSegment(row).number?'<small>第 '+Number(n.segment)+' 段</small>':'')+esc(clip(n.text,100))+'</span>'+icon('right')+'</a>'];
     }).slice(0,3).join('');
   }
   function citation(row,item,label){
@@ -79,7 +79,7 @@ globalThis.MemoryPanel=(()=>{
     return '<section class="vm-answer"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+button('dismiss','收起')+'</div>'+
       answer.lines.map(r=>'<div><div class="vm-ref">'+esc(r.title)+(r.at?' · '+esc(date(r.at)):'')+
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p></div>').join('')+
-      (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+
+      (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+(answer.focus?button('attention','查看本项目提醒 →'):'')+
       (answer.lines.length?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
   }
   function sourceCard(row,item,mini=false){
@@ -93,7 +93,7 @@ globalThis.MemoryPanel=(()=>{
     const editable=n.mine&&same&&!history&&!readonly(row)&&n.state!=='withdrawn';
     const open=n.state==='open',actionable=open&&['blocker','hypothesis'].includes(n.kind);
     const feedback=!history&&feedbackRecords().find(f=>f.demandId===row.id&&f.sourceMemory?.id===n.id);
-    const status=editable&&ProjectInbox.canTalk(row)&&model.statusHint(n,row.state);
+    const status=editable&&ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
     const follow=feedback?link(ProjectSpace.path(row,'follow'),'跟进 · '+feedback.status):
       open&&!readonly(row)&&!n.personal&&same&&row.state!=='已结束'?button('follow','转为跟进'):'';
     const actions=editable?((actionable?button('verify',n.kind==='blocker'?'标记解决':'复核假设'):
@@ -106,10 +106,12 @@ globalThis.MemoryPanel=(()=>{
       (flags.length?'<small class="vm-review">'+esc(flags.join(' · '))+'，引用前请复核</small>':'')+
       '<p>'+esc(n.text)+'</p>'+(rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+button('propose','核对状态 → '+status)+'</div>':'')+
+      (!history&&n.mine&&open&&n.kind==='hypothesis'&&n.segment&&ProjectFocus.waits(n.text)?
+        '<small class="vm-review">第 '+n.segment+' 段截至当前的完整日均有主指标配对数据时，才提醒复核。仍可手动复核。</small>':'')+
       (n.result||checkDoc?'<div class="vm-result">'+(n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+'</div>':'')+
       (history?'':'<footer><div>'+actions+follow+'</div>'+button('versions','版本记录 · '+n.version)+'</footer>')+'</article>';
   }
-  let cleanup,summary;
+  let cleanup,summary,pendingReview;
   function sharedSummary(row){
     if(summary?.row!==row||!summary.store.current()||row.visibility==='private')return '';
     return summary.heads.filter(n=>!n.personal).map(n=>{
@@ -118,7 +120,12 @@ globalThis.MemoryPanel=(()=>{
         clip(n.text,300),...reasons].filter(Boolean).join(' · ');
     }).join('\n');
   }
-  function unmount(){cleanup?.();cleanup=null;summary=null;}
+  function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectAttention?.stop();}
+  function review(row,n,doc,done){
+    pendingReview={key:ProjectSpace.userKey(),row:row.id,id:n.id,version:n.version,doc:doc&&{id:doc.id,version:doc.version},
+      done:done&&{id:done.id,updatedAt:done.updatedAt}};
+    window.location.hash=path(row,n.id);
+  }
   function directory(root,selected){
     unmount();
     if(!selected.length)return;
@@ -189,6 +196,8 @@ globalThis.MemoryPanel=(()=>{
       hint.hidden=!t;
       hint.textContent=kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
         (row.visibility==='private'?'仅自己可见':demoMode?'仅保存在当前浏览器':'项目管理员可见')+' · 只记原文，不改需求';
+      if(kind==='hypothesis'&&row.state==='实验中'&&row.visibility!=='private'&&ProjectFocus.waits(t))
+        hint.textContent+=' · 等本段完整日配对齐全后再提醒复核';
       return kind;
     }
     input.value=rowDoc().text||'';
@@ -219,7 +228,7 @@ globalThis.MemoryPanel=(()=>{
         }else{
           const n=await store.save({op:'add',text,kind});
           if(!active())return;
-          const proposed=ProjectInbox.canTalk(row)&&model.statusHint(n,row.state);
+          const proposed=ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
           output.innerHTML='<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
             '</strong>'+button('correct','更正')+'</div><p>'+esc(clip(n.text))+'</p><div class="v-tools">'+link(path(row,n.id),'查看原文')+
             (!n.personal&&row.state!=='已结束'?button('follow','转为跟进'):'')+'</div>'+
@@ -273,7 +282,7 @@ globalThis.MemoryPanel=(()=>{
     async function refresh(more=false){
       if(!active())return;
       if(tab==='sources'){renderSources();return;}
-      const generation=++loading,params={limit:panel?30:4};
+      const generation=++loading,params={limit:panel?30:40};
       if(panel){
         if(focus)params.history=focus;
         else{
@@ -293,6 +302,7 @@ globalThis.MemoryPanel=(()=>{
         if(briefHost){
           summary=restricted?null:{row,store,heads:data.heads};
           briefHost.innerHTML=warn+brief(row,data.heads);
+          ProjectAttention.receive(row,restricted?null:data);
         }
         if(!panel)return;
         records=focus?data.items.slice(0,1):more?FlowMemory.latest([...records,...data.items]):data.items;
@@ -301,10 +311,23 @@ globalThis.MemoryPanel=(()=>{
           (demoMode?'模拟项目 · 仅保存在当前浏览器':data.personal?'仅自己可见':'项目管理员可见')+' · 按最近更新排列');
         list.innerHTML=records.map(n=>noteCard(row,n)).join('')||empty(focus?'这条记录已不可见。':
           filter.value||search.value?'没有符合条件的记录。':'写下第一条想法、决定或阻塞，随后可以提问、复核或转为跟进。');
+        const intent=pendingReview;
+        pendingReview=null;
+        if(intent?.key===store.key&&intent.row===row.id&&intent.id===focus){
+          const n=records[0];
+          const done=intent.done&&feedbackRecords().find(f=>f.id===intent.done.id&&f.updatedAt===intent.done.updatedAt&&
+            f.demandId===row.id&&f.status==='已处理'&&f.sourceMemory?.id===n?.id&&f.sourceMemory?.version===n?.version);
+          const check=n?.kind==='hypothesis'&&!intent.done||n?.kind==='blocker'&&done&&!n.personal;
+          if(!restricted&&check&&n.version===intent.version&&n.state==='open'&&n.mine&&
+             n.personal===(row.visibility==='private')&&!readonly(row))revise(n,'verify',intent.doc,done);
+          else toast('这条记录已更新，请核对后再复核。');
+        }
         root.querySelector('.vm-tail').innerHTML=next?button('more','加载更早记录'):'';
       }catch(error){
         if(generation!==loading||!active())return;
         restricted=true;summary=null;identify();
+        if(briefHost)ProjectAttention.receive(row,null);
+        if(panel)pendingReview=null;
         const target=panel?list:briefHost;
         if(target)target.innerHTML='<div class="vm-retry">项目记忆暂不可用 '+button('refresh','重新读取')+'</div>';
       }finally{if(panel&&active()&&generation===loading)list.removeAttribute('aria-busy');}
@@ -323,19 +346,22 @@ globalThis.MemoryPanel=(()=>{
       d.addEventListener('close',()=>{d.remove();if(modal===d)modal=null;},{once:true});
       d.showModal();return d;
     }
-    function revise(n,op){
+    function revise(n,op,suggestedDoc,done){
       const names={correct:'更正记录',withdraw:'撤回记录',reopen:'重新打开',verify:n.kind==='blocker'?'解决阻塞':'复核假设'};
       const prompt=op==='withdraw'?'撤回后不再用于项目简报与回答。可在「已撤回」和版本记录中查看原文。':
         op==='reopen'?'这条记录将重新出现在待处理事项中，原复核结果保留在版本记录里。':'';
-      const context='<p class="vm-original">'+esc(n.text)+'</p>';
+      const context='<p class="vm-original">'+esc(n.text)+'</p>'+(done?
+        '<p>关联跟进已处理 · '+esc(date(done.updatedAt))+'</p><p class="vm-original">'+
+        esc(clip(done.updates?.at(-1)?.note||done.text,400))+'</p><small>请核对原阻塞是否已解决。关闭窗口可保留当前状态。</small>':'');
       const body=op==='correct'?'<label>记录类型<select name="kind">'+kinds(n.kind)+'</select></label>'+
         '<label>原文<textarea name="text" rows="5" maxlength="2000" required>'+esc(n.text)+'</textarea></label>'+
         docOptions(row,n.doc)+'<small>更正会生成新版本，原文和复核结果仍可回查。更正后的假设需重新复核。</small>':
         op==='verify'?context+(n.kind==='hypothesis'?'<label>复核结果<select name="state" required>'+
           '<option value="">请选择</option>'+opt('supported','有证据支持')+opt('refuted','未获支持')+'</select></label>':'')+
           '<label>补充说明（选填）<textarea rows="3" maxlength="2000" name="result" placeholder="可以写下依据或处理方式"></textarea></label>'+
-          docOptions(row):context+'<p>'+esc(prompt)+'</p>';
-      const d=dialog(names[op],body,op==='withdraw'?'确认撤回':op==='correct'?'保存更正':'确认');
+          (suggestedDoc?'<small>已带入待核对的文档。可更换或选择不关联，复核结果由你决定。</small>':'')+
+          docOptions(row,suggestedDoc):context+'<p>'+esc(prompt)+'</p>';
+      const d=dialog(names[op],body,op==='withdraw'?'确认撤回':op==='correct'?'保存更正':done?'确认已解决':'确认');
       const editor=d.querySelector('form'),fields=editor.elements;
       editor.onsubmit=async e=>{
         e.preventDefault();if(editor.inert||!active())return;
@@ -393,6 +419,7 @@ globalThis.MemoryPanel=(()=>{
       if(!op||!active())return;
       if(op==='question')return send(b.dataset.question);
       if(op==='summary')return send('整理项目简报');
+      if(op==='attention')return ProjectAttention.goTo(row);
       if(op==='related'){capture.scrollIntoView({block:'nearest'});return send('以前有哪些类似项目？');}
       if(op==='dismiss'){answer=null;output.innerHTML='';return;}
       if(op==='draft'&&answer)return ProjectContext.draft(row,answer);
@@ -407,7 +434,7 @@ globalThis.MemoryPanel=(()=>{
       const n=records.find(n=>n.id===id)||(await store.load({history:id,limit:1})).items[0];
       if(!n||!active()||n.state==='withdrawn'||readonly(row))return;
       if(op==='propose'&&ProjectInbox.canTalk(row)){
-        const status=model.statusHint(n,row.state);
+        const status=ProjectFocus.statusChange(row,n,activeSegment(row));
         if(status)ProjectInbox.compose(row,'状态改为'+status);
         return;
       }
@@ -445,5 +472,5 @@ globalThis.MemoryPanel=(()=>{
     }else refresh();
     cleanup=()=>{abort.abort();modal?.close();clearTimeout(delay);};
   }
-  return {compose,page,mount,unmount,sharedSummary,directory};
+  return {compose,page,mount,unmount,sharedSummary,directory,review};
 })();
