@@ -176,9 +176,11 @@ globalThis.FlowEvidence=(()=>{
       const title={open:'仍待验证的想法',supported:'有证据支持的假设',refuted:'未获支持的假设',reviewed:'已复核的假设'}[state];
       const picked=find(({item:n})=>n?.kind==='hypothesis'&&(state==='reviewed'?['supported','refuted'].includes(n.state):n.state===state)&&
         (!segment||(n.segment||n.verificationRef?.segment)===segment));
-      return result(join([segment&&'第 '+segment+' 段',title]),picked,
+      const reply=result(join([segment&&'第 '+segment+' 段',title]),picked,
         state==='open'?'还没有匹配的待验证想法。':'没有匹配的人工复核记录。',
         picked.length>4?'本页匹配 '+picked.length+' 条，先列最近 4 条。':'');
+      if(picked.length>4)reply.browse={kind:'hypothesis',state,segment};
+      return reply;
     }
     const block=blockers(q);
     if(block){
@@ -191,14 +193,19 @@ globalThis.FlowEvidence=(()=>{
       const picked=topic?all.filter(r=>(r.item.text+' '+r.item.result).replace(/\s+/g,'').toLowerCase().includes(topic)):all;
       const missing=state==='open'&&!topic&&!segment?'已读取的手记中，没有人记录未解决的阻塞。实际进展请与负责人核对。':
         '已读取的手记中没有匹配的'+title+'。';
-      return result(join([segment&&'第 '+segment+' 段',topic&&'「'+topic+'」',title]),picked,
+      const reply=result(join([segment&&'第 '+segment+' 段',topic&&'「'+topic+'」',title]),picked,
         missing,picked.length?'仅反映手记标记的状态。'+
-        (picked.length>4?'共匹配 '+picked.length+' 条，先列最近 4 条。':''):'');
+        (picked.length>4?'本页匹配 '+picked.length+' 条，先列最近 4 条。':''):'');
+      if(picked.length>4&&!topic)reply.browse={kind:'blocker',state,segment};
+      return reply;
     }
     if(/决定|决策|放量|拍板|达成一致/.test(q)){
       const reason=/为什么|原因|为何/.test(q),decisions=[...open('decision'),...find(r=>r.decision)].sort(dateOrder);
       const pick=/放量/.test(q)?decisions.filter(r=>/放量/.test(r.text)):reason?matches(q,decisions):decisions;
-      return result('已记录的决定',pick,'没有找到对应的决定记录。',reason&&pick.length?'仅引用记录原文，未补推原因。':'');
+      const reply=result('已记录的决定',pick,'没有找到对应的决定记录。',join([
+        reason&&pick.length&&'仅引用记录原文，未补推原因。',pick.length>4&&'本页匹配 '+pick.length+' 条，先列 4 条。']));
+      if(!reason&&!/放量/.test(q)&&pick.slice(4).some(r=>r.item))reply.browse={kind:'decision'};
+      return reply;
     }
     if(/下一步|待办|接下来|要做|待跟进/.test(q))return result('下一步',find(r=>r.group==='next'),'还没有排期提醒或未完成跟进。');
     if(/文档|方案|资料|会议纪要|PRD/i.test(q)){

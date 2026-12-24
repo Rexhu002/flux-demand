@@ -5,12 +5,22 @@ globalThis.ProjectSpace=(()=>{
   const compact={overview:'概览',memory:'记忆',docs:'文档',experiments:'实验',follow:'跟进',history:'脉络'};
   function route(hash){
     if(hash==='#projects/attention')return [hash,null,'attention'];
+    // A scoped list is a navigation target, distinct from a pinned ID/version.
+    // Keywords and question text never go into a URL or recent-project entry.
+    const list=/^#projects\/([1-9]\d*)\/memory\/list\/(all|decision|progress|blocker(?:-open|-resolved)?|hypothesis(?:-open|-reviewed|-supported|-refuted)?)(?:\/s([1-9]\d{0,15}))?$/.exec(hash||'');
+    if(list){
+      if(!Number.isSafeInteger(+list[1])||list[3]&&!Number.isSafeInteger(+list[3]))return null;
+      const [kind,state]=list[2].split('-');
+      return [hash,list[1],'memory',null,null,{kind:kind==='all'?'':kind,state,segment:list[3]?+list[3]:null}];
+    }
     const match=/^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+)(?:\/v([1-9]\d{0,15}))?)?)?)?$/.exec(hash||'');
     if(match?.[4]&&(!['docs','memory'].includes(match[2])||!Number.isSafeInteger(+match[4])))return null;
     return match;
   }
   const path=(r,page='',doc='',version)=>'#projects/'+r.id+(page?'/'+page:'')+(doc?'/'+doc:'')+
     (doc&&['docs','memory'].includes(page)&&Number.isSafeInteger(version)&&version>0?'/v'+version:'');
+  const listPath=(row,{kind,state,segment})=>path(row,'memory')+(!kind&&!segment?'':
+    '/list/'+(kind||'all')+(state?'-'+state:'')+(segment?'/s'+segment:''));
   const link=(href,text,cls='v-link')=>'<a class="'+cls+'" href="'+esc(href)+'">'+text+'</a>';
   const btn=(key,text,cls='outline')=>'<button type="button" class="'+cls+'" data-v2="'+key+'">'+text+'</button>';
   const stamp=iso=>iso?new Date(iso).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'}):'';
@@ -138,7 +148,7 @@ globalThis.ProjectSpace=(()=>{
   function renderPage(){
     const match=route(window.location.hash||'#projects'),root=$('#project-space');
     if(!match||!root||workspaceState?.access?.restricted)return;
-    const [,id,page='overview',docId,version]=match;
+    const [,id,page='overview',docId,version,selection]=match;
     active=id?rows.find(r=>r.id===+id):null;
     MemoryPanel.unmount();ProjectSync.connect();
     if(page==='attention')return ProjectAttention.board(root);
@@ -151,7 +161,7 @@ globalThis.ProjectSpace=(()=>{
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){
       if(page==='overview')ProjectAttention.mount(root,active);
-      MemoryPanel.mount(root,active,page,docId,Number(version)||null);
+      MemoryPanel.mount(root,active,page,docId,Number(version)||null,selection);
     }
   }
   document.addEventListener('click',e=>{
@@ -185,5 +195,5 @@ globalThis.ProjectSpace=(()=>{
       window.location.hash=path({id:e.target.value},page||'overview');
     }
   });
-  return {route,render:renderPage,path,userKey,read,recent};
+  return {route,render:renderPage,path,listPath,userKey,read,recent};
 })();

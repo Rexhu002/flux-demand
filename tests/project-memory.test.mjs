@@ -400,7 +400,9 @@ test('scoped review search selects current outcomes and segment before the page 
   await ok(call(filter+'2',null,member),403);
   for(const s of ['','0','-1','1.5','01','1&segment=2','2&view=story','2&withdrawn=1','2&history=base',
     '9007199254740992'])await ok(call(filter+s),400);
-  for(const s of ['&kind=blocker&state=reviewed','&segment=1','&kind=decision&segment=1'])await ok(call(entry+s),400);
+  assert.deepEqual((await ok(call(entry+'&segment=2'))).items.map(n=>n.id),[next.id]);
+  assert.equal((await ok(call(entry+'&kind=decision&segment=1'))).items.length,0);
+  for(const s of ['&kind=blocker&state=reviewed','&kind=bogus&segment=1','&kind=&segment=1'])await ok(call(entry+s),400);
   await ok(call(entry+'&kind=blocker&segment=1',add('invalid')),400);
 });
 

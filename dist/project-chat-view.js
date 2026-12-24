@@ -78,7 +78,7 @@ globalThis.ProjectChatView=(()=>{
     return '<div class="pc-assistant pc-records"><div class="pc-article-head"><strong>'+esc(answer.title)+'</strong>'+
       (m.label?'<small>'+esc(m.label)+'</small>':'')+'</div>'+answer.lines.map(line).join('')+
       (answer.notice?'<small class="pc-explain">'+esc(answer.notice)+'</small>':'')+
-      '<div class="pc-answer-actions">'+(answer.story?links({...answer,lines:[]}):'')+actions+'</div></div>';
+      '<div class="pc-answer-actions">'+(answer.story||answer.browse?links({...answer,lines:[]}):'')+actions+'</div></div>';
   }
   return {shortcuts,bind,reply,prefill};
 })();

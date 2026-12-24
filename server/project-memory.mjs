@@ -68,7 +68,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(story&&(post||qs.getAll('view').length!==1||['q','history','revision','kind','withdrawn','state'].some(k=>qs.has(k))))invalid();
   const state=qs.get('state'),type=qs.get('kind'),segment=qs.get('segment');
   if(segment!==null&&(!valid(segment)||post||qs.has('view')||qs.has('history')||qs.has('withdrawn')||
-    qs.getAll('kind').length!==1||!['blocker','hypothesis'].includes(type)||qs.getAll('segment').length!==1))invalid();
+    qs.getAll('kind').length>1||type!==null&&!Object.hasOwn(model.kinds,type)||qs.getAll('segment').length!==1))invalid();
   if(state!==null&&(post||qs.has('view')||qs.has('history')||qs.has('withdrawn')||qs.getAll('state').length!==1||
     qs.getAll('kind').length!==1||!(type==='blocker'&&['open','resolved'].includes(state)||
       type==='hypothesis'&&['open','supported','refuted','reviewed'].includes(state))))invalid();
@@ -245,7 +245,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     const rows=exporting?result.filter(r=>r.seq!=null):result;
     const items=rows.slice(0,limit).map(r=>r.replacedBy?{...decode(r),replacedBy:r.replacedBy}:decode(r));
     // Always include the latest open questions and decisions, even if older than the first page.
-    const heads=exporting||story||history||before||q||kind||qs.get('withdrawn')==='1'?[]:
+    const heads=exporting||story||history||before||q||kind||segment||qs.get('withdrawn')==='1'?[]:
       await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count
         FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
         SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);

@@ -37,6 +37,15 @@
 .vm-tab{padding:6px 0 10px;margin-bottom:-1px;border:0;background:none;border-bottom:2px solid transparent;color:var(--muted);font-weight:500;font-size:.91rem}
 .vm-tab[aria-pressed=true]{border-color:var(--forest);color:var(--forest);font-weight:650}
 .vm-filter{margin:15px 0 8px;flex-wrap:nowrap}
+.vm-library{scroll-margin-top:72px}
+.vm-narrow-context{display:none}
+#project-space .vm-filter select[hidden]{display:none}
+#project-space .vm-subline button{font-size:inherit;margin-left:4px}
+@container (max-width:450px){
+  .vm-filter:has(select[data-memory-segment]:not([hidden])){flex-wrap:wrap}
+  .vm-filter:has(select[data-memory-segment]:not([hidden])) label{flex-basis:100%}
+  #project-space .vm-filter:has(select[data-memory-segment]:not([hidden])) select{flex:1;min-width:0;max-width:none}
+}
 .vm-filter label{display:flex;align-items:center;flex:1;min-width:0;border:1px solid var(--vline);border-radius:8px;padding:0 10px;color:var(--muted)}
 .vm-filter label:focus-within{border-color:var(--forest)}
 #project-space .vm-filter input{width:100%;min-width:0;border:0;outline:0;box-shadow:none;padding:8px;background:transparent;color:var(--ink);height:36px;font-size:.89rem}
@@ -86,6 +95,10 @@
 }
 @media(max-width:1050px){
   .vm-layout>.vm-side{grid-row:1}
+  .vm-library{scroll-margin-top:12px}
+  .vm-narrow-context{display:flex;align-items:center;gap:12px;justify-content:space-between;font-size:.84rem;color:var(--muted);margin-bottom:12px}
+  .vm-narrow-context span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #project-space .vm-narrow-context button{font-size:inherit;white-space:nowrap}
   .vm-evidence{display:none}
   .v-columns:has(>.vm-side):not(.vm-layout){display:flex;flex-direction:column;align-items:stretch}
   .v-columns:not(.vm-layout)>.v-stack:has(.v-priority),.v-columns:not(.vm-layout)>.vm-side{display:contents}

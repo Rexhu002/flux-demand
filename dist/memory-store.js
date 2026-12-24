@@ -88,7 +88,7 @@ globalThis.FlowMemoryStore=(()=>{
         list=list.concat(old.map(n=>({...n,replacedBy:n.version+1}))).sort((a,b)=>b.seq-a.seq);
       }
       if(before)list=list.filter(e=>e.seq<before);
-      const heads=exporting||view==='story'||history||before||q||kind||withdrawn==='1'?[]:Object.keys(FlowMemory.kinds).flatMap(k=>{
+      const heads=exporting||view==='story'||history||before||q||kind||segment||withdrawn==='1'?[]:Object.keys(FlowMemory.kinds).flatMap(k=>{
         const items=latest.filter(e=>e.kind===k&&e.state==='open');
         return items.length?[{...items[0],count:items.length}]:[];
       });

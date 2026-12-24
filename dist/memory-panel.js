@@ -71,11 +71,14 @@ globalThis.MemoryPanel=(()=>{
       '<div class="vm-output" aria-live="polite"></div></section>';
   }
   function page(row){
-    return '<div class="v-columns vm-layout"><div class="v-card vm-library"><div class="v-line"><h2>项目记忆</h2>'+
+    return '<div class="v-columns vm-layout"><div class="v-card vm-library">'+
+      '<div class="vm-narrow-context"><span>'+esc(row.title)+'</span>'+button('compose','回到随手记 ↑')+'</div>'+
+      '<div class="v-line"><h2>项目记忆</h2>'+
       '<div class="v-tools">'+ProjectIntake.button(row)+button('refresh','刷新')+button('export','导出记录')+'</div></div>'+
       '<div class="vm-tabs" role="group" aria-label="记录来源">'+button('notes','手记','vm-tab')+button('sources','关联依据','vm-tab')+'</div>'+
       '<div class="vm-filter"><label>'+icon('search')+'<input type="search" maxlength="100" placeholder="搜索记录与复核内容" aria-label="搜索项目记忆"></label>'+
-      '<select aria-label="筛选项目记忆" data-memory-filter></select></div><div class="vm-subline"></div>'+
+      '<select aria-label="筛选项目记忆" data-memory-filter></select>'+
+      '<select aria-label="筛选实验分段" data-memory-segment hidden></select></div><div class="vm-subline"></div>'+
       '<div class="vm-list" aria-live="polite"></div><div class="vm-tail"></div></div>'+
       '<div class="v-stack vm-side">'+compose(row,true)+
       '<section class="v-card vm-evidence"><div class="v-line"><h2>相关依据</h2>'+button('sources','查看全部')+'</div>'+
@@ -98,14 +101,16 @@ globalThis.MemoryPanel=(()=>{
     const name={docs:'打开文档',experiments:'查看实验',history:'查看变更',follow:'查看跟进',overview:'概览'}[s.type];
     return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:s.type==='history'?'changes':'',s.type==='docs'?s.version:undefined),label||name);
   }
-  function response(row,answer){
+  function response(row,answer,panel){
     if(answer.lessons)return '<section class="vm-answer vm-lessons"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+
       button('dismiss','收起')+'</div>'+FlowLessons.display(answer,(s,name)=>link(FlowLessons.path(s),name+' →'))+
       '<small>'+esc(answer.notice)+'</small></section>';
+    const label=answer.browse?.kind==='decision'?'查看决定手记':'查看全部匹配';
+    const browse=answer.browse?(panel?button('browse',label):link(ProjectSpace.listPath(row,answer.browse),label)):'';
     return '<section class="vm-answer"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+button('dismiss','收起')+'</div>'+
       answer.lines.map(r=>'<div><div class="vm-ref">'+esc(r.title)+(r.at?' · '+esc(r.local?.slice(0,16)||date(r.at)):'')+
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p>'+ProjectProof.measurement(r)+'</div>').join('')+
-      (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+ProjectRecall.controls(answer)+(answer.focus?button('attention','查看本项目提醒 →'):'')+
+      (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+browse+ProjectRecall.controls(answer)+(answer.focus?button('attention','查看本项目提醒 →'):'')+
       (answer.story?link(ProjectStory.path(row,answer.filter),'查看项目脉络 →'):'')+
       (answer.lines.length?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
   }
@@ -226,7 +231,7 @@ globalThis.MemoryPanel=(()=>{
     cleanup=()=>{done=true;clearTimeout(timer);observer?.disconnect();document.removeEventListener('visibilitychange',resume);
       document.removeEventListener('project-memory-changed',updated);};
   }
-  function mount(root,row,section,focus,revision){
+  function mount(root,row,section,focus,revision,initial){
     const capture=root.querySelector('.vm-capture');
     if(!capture)return;
     const store=FlowMemoryStore.open(row),form=capture.querySelector('form'),input=form.querySelector('textarea');
@@ -234,6 +239,8 @@ globalThis.MemoryPanel=(()=>{
     const list=root.querySelector('.vm-list'),hint=capture.querySelector('.vm-hint'),briefHost=root.querySelector('[data-memory-brief]');
     const panel=section==='memory',search=panel&&root.querySelector('.vm-filter input'),filter=panel&&root.querySelector('[data-memory-filter]');
     const downloadButton=panel&&root.querySelector('[data-memory=export]');
+    const segment=panel&&root.querySelector('[data-memory-segment]');
+    const stages=panel&&hasLinkedExperiment(row)?allSegments(row).map(s=>s.number):[];
     const scope=store.storageKey,abort=new AbortController(),options={signal:abort.signal};
     const active=()=>!abort.signal.aborted&&capture.isConnected&&store.current();
     const reading=root.querySelector('[data-v-reading]');
@@ -243,6 +250,7 @@ globalThis.MemoryPanel=(()=>{
     let retrySuggestion,lastQuestion='',lastRecall,findMatch;
     const matchSegment=hasLinkedExperiment(row)?activeSegment(row).number:null;
     let tab='notes',records=[],messages=[],next=null,loading=0,sending=false,answer,delay,modal,restricted=false,sourceWarning='',ticket=0;
+    let locate=!!(initial||focus);
     const showError=(host,error)=>{if(active())host.innerHTML='<p role="alert" class="vm-error">'+
       esc(error.status?error.message:error instanceof TypeError?'读取失败，请检查网络后重试。':error.message)+'</p>';};
     const rowDoc=()=>pending.get(scope)||{};
@@ -303,7 +311,7 @@ globalThis.MemoryPanel=(()=>{
           if(!active())return;
           if(outdated(result,row.id)){invalidateAnswer();return;}
           answer=result;
-          output.innerHTML=response(row,result);
+          output.innerHTML=response(row,result,panel);
           requestAnimationFrame(()=>{
             if(!active()||answer!==result||input.value&&input.value!==original)return;
             const r=output.getBoundingClientRect();
@@ -369,15 +377,26 @@ globalThis.MemoryPanel=(()=>{
       history.replaceState(history.state,'',path(row,id));
       ProjectSpace.recent(row,'memory',id);
     }
-    function choose(name){
-      clearTimeout(delay);
+    function applyScope(){
       unpin();
+      const notes=tab==='notes'&&filter.value!=='withdrawn';
+      if(!notes)segment.value='';
+      segment.hidden=!notes||(!stages.length&&!segment.value);
+      const url=notes?ProjectSpace.listPath(row,listScope()):path(row);
+      if(location.hash!==url)history.replaceState(history.state,'',url);
+      refresh();
+    }
+    function choose(name,selection){
+      clearTimeout(delay);
       tab=name;search.value='';loading++;
       for(const b of root.querySelectorAll('.vm-tab'))b.setAttribute('aria-pressed',String(name===b.dataset.memory));
       filter.innerHTML=name==='notes'?noteOptions():
         opt('','全部来源')+Object.entries(groups).filter(([k])=>k!=='note').map(([k,label])=>opt(k,label)).join('');
+      if(selection)filter.value=[selection.kind,selection.state].filter(Boolean).join('/');
+      const choices=selection?.segment&&!stages.includes(selection.segment)?[...stages,selection.segment]:stages;
+      segment.innerHTML=opt('','全部分段')+choices.map(i=>opt(String(i),'第 '+i+' 段',i===selection?.segment)).join('');
       search.placeholder=name==='notes'?'搜索记录与复核内容':'搜索文档、分段、建议…';
-      refresh();
+      applyScope();
     }
     function listScope(){
       const params={};
@@ -387,12 +406,13 @@ globalThis.MemoryPanel=(()=>{
         params.kind=type;if(state)params.state=state;
       }
       if(search.value.trim())params.q=search.value.trim();
+      if(segment.value&&filter.value!=='withdrawn')params.segment=Number(segment.value);
       return params;
     }
     function resetDownload(){
       downloadButton.hidden=tab!=='notes'||!!focus||filter.value==='withdrawn';
       downloadButton.disabled=true;
-      downloadButton.textContent=filter.value||search.value.trim()?'导出筛选结果':'导出记录';
+      downloadButton.textContent=filter.value||segment.value||search.value.trim()?'导出筛选结果':'导出记录';
       root.querySelector('.vm-tail').innerHTML='';
     }
     async function refresh(more=false){
@@ -439,10 +459,12 @@ globalThis.MemoryPanel=(()=>{
           link(path(row,focus),'查看最新版本 v'+Number(data.edition.latest)+' →')+'</div>';
         next=focus?null:data.next;
         downloadButton.disabled=restricted||!records.length||!!downloadButton.dataset.pending;
+        const filtered=filter.value||search.value.trim()||segment.value;
         root.querySelector('.vm-subline').innerHTML=warn+(focus?button('notes','← 返回全部记忆'):
-          (demoMode?'模拟项目 · 仅保存在当前浏览器':data.personal?'仅自己可见':'项目管理员可见')+' · 按最近更新排列');
+          (demoMode?'模拟项目 · 仅保存在当前浏览器':data.personal?'仅自己可见':'项目管理员可见')+
+          (filtered?' · '+(next?'已显示 ':'共 ')+records.length+' 条 '+button('notes','清空筛选'):' · 按最近更新排列'));
         list.innerHTML=pinned+records.map(n=>noteCard(row,n,!!prior)).join('')||empty(revision?'引用的手记版本 v'+revision+' 不可用。':focus?'这条记录已不可见。':
-          filter.value||search.value?'没有符合条件的记录。':'写下第一条想法、决定或阻塞，随后可以提问、复核或转为跟进。');
+          filtered?'没有符合条件的记录。':'写下第一条想法、决定或阻塞，随后可以提问、复核或转为跟进。');
         const intent=pendingReview;
         pendingReview=null;
         if(intent?.key===store.key&&intent.row===row.id&&intent.id===focus){
@@ -455,6 +477,16 @@ globalThis.MemoryPanel=(()=>{
           else toast('这条记录已更新，请核对后再复核。');
         }
         root.querySelector('.vm-tail').innerHTML=next?button('more','加载更早记录'):'';
+        // Wait for the first result page. The initial, short shell cannot
+        // scroll far enough when the mobile composer precedes the results.
+        if(locate){
+          locate=false;
+          requestAnimationFrame(()=>{
+            const library=list.closest('.vm-library');
+            if(active()&&library&&window.scrollY<80&&!capture.contains(document.activeElement)&&
+               library.getBoundingClientRect().top>innerHeight*.45)library.scrollIntoView({block:'start',behavior:'instant'});
+          });
+        }
       }catch(error){
         if(generation!==loading||!active())return;
         restricted=true;summary=null;findMatch=null;decision.receive([]);identify();
@@ -546,7 +578,7 @@ globalThis.MemoryPanel=(()=>{
     async function download(){
       if(!panel||focus||restricted||tab!=='notes'||downloadButton.hidden||filter.value==='withdrawn')return;
       const selected=listScope();
-      const label=[filter.selectedOptions[0].textContent,selected.q&&'已按关键词筛选'].filter(Boolean).join(' · ');
+      const label=[filter.selectedOptions[0].textContent,selected.segment&&'第 '+selected.segment+' 段',selected.q&&'已按关键词筛选'].filter(Boolean).join(' · ');
       const buffer=[];
       let before,cutoff;
       do{
@@ -569,7 +601,7 @@ globalThis.MemoryPanel=(()=>{
         activityTime(new Date())+' 北京时间 · 仅当前可见的有效手记，不含已撤回、临时提问和草稿。');
       const a=document.createElement('a');
       a.href=URL.createObjectURL(new Blob([buffer.join('\n\n')],{type:'text/plain;charset=utf-8'}));
-      a.download='AD-'+row.id+'-项目记忆-'+(selected.kind||selected.q?'筛选-':'')+reportToday()+'.txt';a.click();
+      a.download='AD-'+row.id+'-项目记忆-'+(selected.kind||selected.q||selected.segment?'筛选-':'')+reportToday()+'.txt';a.click();
       setTimeout(()=>URL.revokeObjectURL(a.href),5000);
     }
     async function click(b){
@@ -587,6 +619,17 @@ globalThis.MemoryPanel=(()=>{
         input.focus({preventScroll:true});return;
       }
       if(op==='draft'&&answer)return ProjectContext.draft(row,answer);
+      if(op==='compose'){
+        input.focus({preventScroll:true});
+        capture.scrollIntoView({block:'start',behavior:'instant'});
+        return;
+      }
+      if(op==='browse'&&answer?.browse&&panel){
+        choose('notes',answer.browse);
+        filter.focus({preventScroll:true});
+        filter.closest('.vm-library').scrollIntoView({block:'start',behavior:'instant'});
+        return;
+      }
       if(op==='refresh'){refresh();return reloadSources();}
       if(op==='notes'||op==='sources'){choose(op);return;}
       if(op==='more')return refresh(true);
@@ -638,16 +681,18 @@ globalThis.MemoryPanel=(()=>{
     });
     document.addEventListener('project-suggestions-closed',()=>{if(active())reloadSources();},options);
     if(panel){
-      filter.onchange=()=>{unpin();refresh();};
+      filter.onchange=segment.onchange=applyScope;
       search.oninput=()=>{
         clearTimeout(delay);unpin();loading++;resetDownload();list.setAttribute('aria-busy','true');
         delay=setTimeout(()=>refresh(),150);
       };
       if(focus){
         filter.innerHTML=noteOptions();
+        segment.innerHTML=opt('','全部分段')+stages.map(i=>opt(String(i),'第 '+i+' 段')).join('');
+        segment.hidden=!stages.length;
         for(const b of root.querySelectorAll('.vm-tab'))b.setAttribute('aria-pressed',String(b.dataset.memory==='notes'));
         refresh();
-      }else choose('notes');
+      }else choose('notes',initial);
       renderSources();reloadSources();
     }else refresh();
     cleanup=()=>{abort.abort();resolver.reset();modal?.close();clearTimeout(delay);};

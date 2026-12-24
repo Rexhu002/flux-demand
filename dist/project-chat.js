@@ -125,6 +125,7 @@ globalThis.FlowProjectChat=(()=>{
         if(answer.focus)add(row?'查看本项目提醒':'查看项目提醒','attention');
         const projectRow=project(row);
         if(projectRow&&answer.story)add('查看项目脉络',ProjectStory.path(projectRow,answer.filter));
+        if(projectRow&&answer.browse)add(answer.browse.kind==='decision'?'查看决定手记':'查看全部匹配',ProjectSpace.listPath(projectRow,answer.browse));
         for(const [pos,{source:s,phase,item}] of answer.lines.entries()){
           if(s.type==='project'&&rows.some(r=>r.id===s.id&&r.visibility!=='private'))
             add('AD-'+s.id+(s.memory?' · 手记 v'+s.version:s.segment?' · 第 '+s.segment+' 段':''),FlowLessons.path(s));
@@ -246,6 +247,7 @@ globalThis.FlowProjectChat=(()=>{
         const destination=destinations[Number(b.dataset.pcSource)];
         root.closest('dialog')?.close();
         if(destination==='attention')return ProjectAttention.goTo(project(row));
+        if(destination&&destination===location.hash&&ProjectSpace.route(destination)?.[5])return ProjectSpace.render();
         if(destination)location.hash=destination;
       };
       for(const b of root.querySelectorAll('[data-pc-write]'))b.onclick=async()=>{
