@@ -110,6 +110,28 @@ test('linked feedback replaces an unresolved blocker, due items do not repeat wi
   assert.deepEqual(cues.map(r=>r.kind),['due']);
   assert.deepEqual(detectWith({notes:[{...blocker,state:'resolved'}]}),[]);
 });
+test('look for status evidence before the ordinary per-kind cap, stop at a clear recovery, and keep the scope narrow',()=>{
+  const progress={...note,kind:'progress',text:'项目已暂停'};
+  const rows=[progress,...Array.from({length:110},(_,i)=>({...progress,id:'p'+i,seq:i+2,text:'每日对账 '+i}))];
+  const check=(...more)=>projectNotes([...rows,...more.map((n,i)=>({...progress,id:'other'+i,seq:120+i,...n}))],{segment:2,personal:false});
+  const targets=(...extra)=>check(...extra).items.map(n=>n.hint).filter(Boolean);
+  assert.deepEqual(targets(),['暂停']);assert.equal(check().limited,false);
+  for(const text of ['项目已恢复','项目取消暂停','实验已重启','需求已经恢复了。']){
+    assert.deepEqual(targets({text}),[],text);
+  }
+  for(const text of ['是否恢复？','下周可能恢复','素材回传已恢复','上周项目已恢复','项目已恢复了吗？','项目未恢复','实验数据已恢复']){
+    assert.deepEqual(targets({text}),['暂停'],text);
+  }
+  const resume={text:'项目已恢复'};
+  for(const overrides of [{mine:false},{segment:1},{personal:true},{state:'withdrawn'},{origin:{kind:'message'}},{kind:'hypothesis'}]){
+    assert.deepEqual(targets({...resume,...overrides}),['暂停']);
+  }
+  assert.deepEqual(targets({kind:'decision',text:'今天开始实验'}),['实验中']);
+  const terms=['项目已暂停','项目已进入实验阶段','已经开始实验','研发开工','研发开始开发','项目已进入开发阶段','项目已结束'];
+  for(const text of terms)assert.deepEqual(targets({text}),[FlowMemory.statusHint({...progress,text},'')],text);
+  const limited=check(...Array.from({length:ProjectFocus.statusLimit},()=>({text:'计划下周取消暂停'})));
+  assert.equal(limited.limited,true);assert.deepEqual(limited.items,[]);
+});
 test('a closed follow-up only invites its author to verify the exact blocker revision',()=>{
   const blocker={...note,kind:'blocker'};
   const done={id:'finished',status:'已处理',sourceMemory:{id:note.id,version:note.version},updatedAt:at,demandId:row.id};

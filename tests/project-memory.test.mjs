@@ -266,6 +266,27 @@ test('attention batches honor visibility and owner, omit irrelevant text, retain
   await edit(privateData.revision,row);
   assert.doesNotMatch(JSON.stringify(await ok(call(path,null,admin))),/私人阻塞/);
 });
+test('status attention spans ordinary progress without returning that history, follows explicit recovery, and rechecks the latest revision',async t=>{
+  const {call,grant,add,update}=await setup(t);
+  const path='/api/project-memory?view=attention&ids=1';
+  const read=async who=>(await ok(call(path,null,who))).projects[0];
+  await grant(0,admin,'system:admin');
+  const pause=(await ok(call(entry,add('hold',{kind:'progress',text:'项目已暂停'})))).item;
+  for(let i=0;i<45;i++)await ok(call(entry,add('daily'+i,{kind:'progress',text:'不要回传的日常会议 '+i})));
+  const before=await read();
+  assert.equal(before.limited,false);
+  assert.deepEqual(before.items.map(n=>n.hint),['暂停']);
+  assert.doesNotMatch(JSON.stringify(before),/不要回传/);
+  assert.deepEqual((await read(admin)).items,[]);
+  const recovery=(await ok(call(entry,add('back',{kind:'decision',text:'项目已恢复'})))).item;
+  assert.deepEqual((await read()).items,[]);
+  await ok(call(entry,update(recovery,'correct',{kind:'progress',text:'素材回传已恢复'})));
+  assert.deepEqual((await read()).items.map(n=>n.hint),['暂停']);
+  await ok(call(entry,update(pause,'withdraw')));
+  assert.deepEqual((await read()).items,[]);
+  await ok(call(entry,add('start',{kind:'progress',text:'研发已开工'})));
+  assert.deepEqual((await read()).items.map(n=>n.hint),['开发中']);
+});
 
 const comparePath='/api/project-memory?id=2&view=lessons&ids=1';
 const anchor={...row,id:2,title:'当前项目'};

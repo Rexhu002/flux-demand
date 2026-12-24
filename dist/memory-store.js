@@ -186,7 +186,8 @@ globalThis.FlowMemoryStore=(()=>{
       try{
         const raw=localStorage.getItem(open(row).storageKey);
         const events=raw==null?seed(row):JSON.parse(raw);
-        return {demand:row.id,version:'demo',...ProjectFocus.projectNotes(FlowMemory.latest(events))};
+        return {demand:row.id,version:'demo',...ProjectFocus.projectNotes(FlowMemory.latest(events),{
+          segment:activeSegment(row).number,personal:row.visibility==='private'})};
       }catch{return {demand:row.id,error:true};}
     });
     const url=new URL('/api/project-memory',location.origin);

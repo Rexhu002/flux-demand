@@ -3,6 +3,7 @@
 // are persisted. Opening or dismissing an alert never updates business data.
 globalThis.ProjectAttention=(()=>{
   const engine=ProjectFocus,limit=40,suffix='/attention/v1';
+  const coverage='状态核对最多检查最近 '+engine.statusLimit+' 条相关表述，每类最多返回 8 条提醒依据。可在项目记忆中回看原记录。';
   const allowed=()=>!workspaceState.access?.restricted&&!workspaceState.access?.publicReadOnly&&
     (demoMode||!!workspaceState.access?.managementRole);
   const eligible=row=>allowed()&&projectProgress.active(row);
@@ -77,7 +78,14 @@ globalThis.ProjectAttention=(()=>{
       const match=items.filter(t=>!filter||t.kind===filter);
       const open=match.filter(t=>!muted.has(t.id)),later=match.filter(t=>muted.has(t.id));
       if(!full){
-        if(!match.length){host.hidden=true;host.replaceChildren();return;}
+        if(!match.length){
+          host.hidden=!warning;host._view='';host.replaceChildren();
+          if(warning){
+            const p=document.createElement('p');p.className='va-warning';p.setAttribute('role','status');
+            p.textContent=warning;host.append(p);
+          }
+          return;
+        }
         if(!open.length&&!later.length)return;
         if(!expanded)view=open.length?'active':'later';
       }
@@ -177,17 +185,39 @@ globalThis.ProjectAttention=(()=>{
   function mount(root,row){
     const host=root.querySelector('[data-va-inline]');if(!host)return;
     const ctx=current=scope(root,host,row);
-    let data;
+    let data,ticket=0;
     function update(){
       if(!ctx.active()||!data)return;
       let snapshot;
       try{snapshot=ProjectWriter.cardSnapshot(row,activeSegment(row));}catch{/* Fall back to non-data reminders. */}
-      const compact=engine.projectNotes(FlowMemory.latest([...data.items,...data.heads]));
-      const items=signals(row,projectProgress.one(row),compact.items,snapshot,reportToday());
+      const items=signals(row,projectProgress.one(row),data.items,snapshot,reportToday());
       // The due item is already the first line of this project's brief.
-      ctx.update(items.filter(t=>!['due','proposal'].includes(t.kind)));
+      ctx.update(items.filter(t=>!['due','proposal'].includes(t.kind)),data.warning||(data.limited?coverage:''));
     }
-    ctx.receive=page=>{data=page;if(data)update();else ctx.update([]);};
+    ctx.receive=async page=>{
+      const turn=++ticket;
+      data=null;
+      if(!page)return ctx.update([]);
+      const visible=FlowMemory.latest([...page.items,...page.heads]);
+      const local=engine.projectNotes(visible,{segment:activeSegment(row).number,personal:row.visibility==='private'});
+      // A complete overview page needs no extra read. If older open notes
+      // exist, request the same narrow projection used by the review queue.
+      const more=page.next&&page.heads.some(h=>h.count>visible.filter(n=>n.kind===h.kind&&n.state==='open').length);
+      if(!more){data=local;return update();}
+      ctx.update([]);
+      const valid=()=>turn===ticket&&ctx.active()&&rows.includes(row);
+      try{
+        const [batch]=await FlowMemoryStore.attention([row],ctx.signal);
+        if(!valid())return;
+        if(!batch||batch.error||batch.demand!==row.id||batch.version!==page.version||!Array.isArray(batch.items))
+          return ctx.update([],'项目记录有变化，请刷新后核对提醒。');
+        data=batch;
+      }catch{
+        if(!valid())return;
+        data={...local,warning:'较早的记录未能核对，暂时只显示本页提醒。'};
+      }
+      update();
+    };
     root.addEventListener('project-summary-read',update,ctx.options);
     document.addEventListener('project-topics-changed',update,ctx.options);
   }
@@ -217,7 +247,7 @@ globalThis.ProjectAttention=(()=>{
         if(notes.status==='fulfilled')warnings.add('有项目记录不可用，请刷新工作台');
         continue;
       }
-      if(data.limited)warnings.add('每类最多检查最近 8 条未完成记录，全部内容可在项目记忆中查看');
+      if(data.limited)warnings.add(coverage);
       try{
         let result;
         if(tracked.includes(r)&&results.status==='fulfilled'){

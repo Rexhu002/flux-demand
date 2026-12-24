@@ -10,6 +10,14 @@ globalThis.ProjectFocus=(()=>{
   const clip=(s,max=86)=>String(s||'').length>max?String(s).slice(0,max)+'…':String(s||'');
   const current=(item,stage)=>!item.segment||item.segment===stage?.number;
   const parts=list=>list.filter(Boolean).join(' · ');
+  // A cheap, deliberately broad prefilter shared with SQLite. The phrase
+  // check below only chooses candidates. FlowMemory.statusHint is authoritative.
+  const statusTerms=['暂停','开始实验','进入实验阶段','开始开发','进入开发阶段','开工','结束','恢复','重启'];
+  const statusLimit=32;
+  function cleared(text){
+    return /^(?:今天|目前|确认|决定)?(?:需求|项目|实验)(?:已经|已|正式)?(?:恢复(?:了|推进|运行|开发)?|重启(?:了)?|取消暂停|不再暂停)(?:$|[。，,； ])/u.test(text.trim())&&
+      !/[?？]|计划|可能|假设|如果|待确认|听说|预计/.test(text);
+  }
   const latest=list=>list.slice().sort((a,b)=>time(b.updated)-time(a.updated))[0];
   const waits=text=>!/(?:不用|无需|不必|不要)等/.test(text)&&
     /(?:等|等到|待|等候|等待)(?:当前段|本段|实验|完整日|配对|分天|各版位|所有版位|这批|当天的|的)*数据(?:都|全部|完全|都已)?(?:齐全|补齐|出齐|到齐|完整|齐了)/.test(text);
@@ -24,18 +32,26 @@ globalThis.ProjectFocus=(()=>{
       ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{}),
       text:clip(n.text,120),hint:FlowMemory.statusHint(n,''),wait:waits(n.text)};
   }
-  function projectNotes(notes){
-    const filtered=notes.filter(n=>n.state==='open'&&(n.kind==='blocker'||n.mine))
-      .slice().sort((a,b)=>b.seq-a.seq);
+  function projectNotes(notes,{segment,personal}={}){
+    const filtered=notes.filter(n=>n.state==='open'&&(n.kind==='blocker'||n.mine)&&
+      (personal===undefined||!!n.personal===personal)).sort((a,b)=>b.seq-a.seq);
     const items=[];
     let limited=false;
+    // A recent unrelated progress entry must not evict a status check.
+    // A clear recovery cancels older hints without guessing the new state.
+    const candidates=filtered.filter(n=>(n.kind==='progress'||n.kind==='decision')&&!n.origin&&
+      (!n.segment||segment===undefined||n.segment===segment)&&statusTerms.some(w=>n.text.includes(w)));
+    for(const n of candidates.slice(0,statusLimit)){
+      if(cleared(n.text))break;
+      const status=FlowMemory.statusHint(n,'');
+      if(status){items.push(compact(n));break;}
+    }
+    if(candidates.length>statusLimit)limited=true;
     for(const kind of ['progress','decision','hypothesis','blocker']){
-      const group=filtered.filter(n=>n.kind===kind);
-      if(group.length>8)limited=true;
-      for(const n of group.slice(0,8)){
-        const item=compact(n);
-        if(item.hint||item.extract||kind==='blocker'||kind==='hypothesis')items.push(item);
-      }
+      const group=filtered.filter(n=>n.kind===kind&&(kind==='blocker'||kind==='hypothesis'||n.origin?.kind==='document'));
+      const room=8-Number(items[0]?.kind===kind);
+      if(group.length>room)limited=true;
+      for(const n of group.slice(0,room))items.push(compact(n));
     }
     return {items,limited};
   }
@@ -177,5 +193,5 @@ globalThis.ProjectFocus=(()=>{
       hidden&&hidden+' 条已收起',limited,warning,'仅供核对，不会改动项目']);
     return {title:single?'本项目需要关注':'共享项目需要关注',lines,notice,privateOnly:true,focus:true};
   }
-  return {label,detect,compare,projectNotes,statusChange,dispositions,waits,reply};
+  return {label,detect,compare,projectNotes,statusChange,statusTerms,statusLimit,dispositions,waits,reply};
 })();

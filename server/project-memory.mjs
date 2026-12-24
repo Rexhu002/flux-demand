@@ -164,20 +164,31 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(attention){
     // This is a bounded read of the projects the caller can still see. Keep
     // revisions, visibility and ownership in the same database snapshot.
+    const {statusLimit,statusTerms,projectNotes}=globalThis.ProjectFocus;
+    const match=statusTerms.map(()=>"instr(json_extract(m.payload,'$.text'),?)>0").join(' OR ');
     const results=await query(`WITH visible AS (
-      SELECT CAST(d.record_id AS INTEGER) id,d.record_version version ${guard}
+      SELECT CAST(d.record_id AS INTEGER) id,d.record_version version,
+        CASE WHEN a.is_private=1 THEN a.principal ELSE '' END audience,
+        COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)+1 stage ${guard}
         AND COALESCE(json_extract(d.payload,'$.archived'),0)=0
-    ), ranked AS (
-      SELECT m.demand,m.seq,m.actor=? mine,row_number() OVER(PARTITION BY m.demand,m.kind ORDER BY m.seq DESC) pos
+    ), candidates AS (
+      SELECT m.demand,m.seq,m.actor=? mine,
+        CASE WHEN m.kind IN ('progress','decision') AND json_extract(m.payload,'$.origin') IS NULL
+          THEN 'status' ELSE m.kind END bucket
       FROM project_memory m JOIN visible v ON m.demand=v.id
-      WHERE m.company=? AND m.detached=0 AND m.state='open'
-        AND (m.private_to='' OR m.private_to=?) AND (m.kind='blocker' OR m.actor=?) AND ${current}
+      WHERE m.company=? AND m.detached=0 AND m.state='open' AND m.private_to=v.audience
+        AND (m.kind='blocker' OR m.actor=?) AND ${current}
+        AND (m.kind IN ('blocker','hypothesis') OR json_extract(m.payload,'$.origin.kind')='document'
+          OR (json_extract(m.payload,'$.origin') IS NULL AND COALESCE(json_extract(m.payload,'$.segment'),v.stage)=v.stage
+            AND (${match})))
+    ), ranked AS (
+      SELECT *,row_number() OVER(PARTITION BY demand,bucket ORDER BY seq DESC) pos FROM candidates
     ) SELECT v.id,v.version,r.seq,r.mine,m.payload FROM visible v
-      LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=9
-      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,principal,company,principal,principal]);
+      LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=CASE WHEN r.bucket='status' THEN ? ELSE 9 END
+      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,principal,company,principal,...statusTerms,statusLimit+1]);
     const groups=projectGroups(results);
     return reply({projects:[...groups.values()].map(({demand,version,notes})=>({demand,version,
-      ...globalThis.ProjectFocus.projectNotes(notes)}))});
+      ...projectNotes(notes)}))});
   }
   if(signals){
     // One batched read per visible slice of the directory. No author IDs,
