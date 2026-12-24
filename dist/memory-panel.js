@@ -61,7 +61,8 @@ globalThis.MemoryPanel=(()=>{
       (full?button('summary','整理简报'):'<div class="v-tools">'+ProjectIntake.button(row)+link(path(row),'全部记忆 →')+'</div>')+'</div>'+
       '<form class="vm-form"><textarea rows="3" aria-label="记录项目想法或提问" maxlength="2000" placeholder="'+
       (locked?'问问已有决定或历史进展…':'记下讨论，或问「为什么先不放量？」')+'"></textarea>'+
-      '<div data-vm-match role="status" hidden></div><div data-resolution hidden></div><div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
+      '<div data-vm-match role="status" hidden></div><div data-resolution hidden></div><div data-decision hidden></div>'+
+      '<div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
         opt('','自动识别')+opt('ask','提问')+kinds()+'</select>')+
         '<button class="primary" type="submit" disabled>'+(locked?'提问':'记下')+'</button></div></form>'+
       '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1],
@@ -245,9 +246,10 @@ globalThis.MemoryPanel=(()=>{
       esc(error.status?error.message:error instanceof TypeError?'读取失败，请检查网络后重试。':error.message)+'</p>';};
     const rowDoc=()=>pending.get(scope)||{};
     const resolver=ProjectResolution.chooser({row,store,form,active,changed:identify});
+    const decision=ProjectDecision.chooser(form,row,()=>{identify();remember();},rowDoc().decision);
     function remember(){
       if(!input.value.trim())pending.delete(scope);
-      else pending.set(scope,{text:input.value,mode:mode?.value||''});
+      else pending.set(scope,{text:input.value,mode:mode?.value||'',decision:decision.selected()});
     }
     function identify(){
       const t=input.value.trim();
@@ -257,27 +259,30 @@ globalThis.MemoryPanel=(()=>{
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
       if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
       resolver.update(t,kind);
-      const same=showMatch(form,row,!restricted&&!resolver.selected()&&findMatch?.(kind,t,matchSegment));
-      submit.disabled=sending||!t||restricted&&kind!=='ask';
-      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='intent'?'生成建议':resolver.selected()?'确认解决':same?'另记一条':'记下';
+      decision.update(kind,t);
+      const changing=!!decision.selected();
+      const same=showMatch(form,row,!restricted&&!resolver.selected()&&!changing&&findMatch?.(kind,t,matchSegment));
+      submit.disabled=sending||!t||decision.missing()||restricted&&kind!=='ask';
+      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='intent'?'生成建议':resolver.selected()?'确认解决':
+        changing?'确认更新决定':same?'另记一条':'记下';
       hint.hidden=!t;
       hint.textContent=kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
         (row.visibility==='private'?'仅自己可见':demoMode?'仅保存在当前浏览器':'项目管理员可见')+
-        (resolver.selected()?' · 仅更新所选手记':' · 只记原文，不改需求');
+        (resolver.selected()||changing?' · 仅更新所选手记':' · 只记原文，不改需求');
       if(kind==='hypothesis'&&row.state==='实验中'&&row.visibility!=='private'&&ProjectFocus.waits(t))
         hint.textContent+=' · 等本段完整日配对齐全后再提醒复核';
       return kind;
     }
     input.value=rowDoc().text||'';
     if(mode)mode.value=rowDoc().mode||'';
-    input.oninput=()=>{remember();identify();};
+    input.oninput=()=>{identify();remember();};
     input.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing){e.preventDefault();form.requestSubmit();}};
     if(mode)mode.onchange=input.oninput;
     identify();
     async function send(prompt,retry=false){
       if(sending)return;
       const text=prompt||input.value.trim(),kind=prompt?'ask':identify();
-      if(!text)return;
+      if(!text||kind!=='ask'&&(decision.missing()||restricted))return;
       if(kind==='intent'&&text.length>1000){showError(output,Error('变更说明最多 1000 字，请精简后再试。'));return;}
       const prior=answer;
       const follow=kind==='ask'&&(retry?lastRecall:ProjectRecall.plan(row,text,prior));
@@ -305,12 +310,15 @@ globalThis.MemoryPanel=(()=>{
               output.scrollIntoView({block:'start',behavior:'instant'});
           });
         }else{
-          const resolution=resolver.selected();
-          const n=await store.save(resolution?ProjectResolution.command(resolution,text):{op:'add',text,kind});
+          const resolution=resolver.selected(),previous=decision.selected();
+          const n=await store.save(resolution?ProjectResolution.command(resolution,text):
+            previous?decision.save(text):{op:'add',text,kind});
           if(!active())return;
+          if(previous)decision.reset();
           const proposed=ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
-          output.innerHTML=resolution?'<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>阻塞已解决</strong>'+
-            link(path(row,n.id,n.version),'查看记录 · v'+n.version)+'</div><p>'+esc(clip(n.result))+'</p></div>':
+          output.innerHTML=resolution||previous?'<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>'+
+            (previous?'决定已更新':'阻塞已解决')+'</strong>'+
+            link(path(row,n.id,n.version),'查看记录 · v'+n.version)+'</div><p>'+esc(clip(previous?n.text:n.result))+'</p></div>':
             '<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
             '</strong>'+button('correct','更正')+'</div><p>'+esc(clip(n.text))+'</p><div class="v-tools">'+link(path(row,n.id,n.version),'查看原文')+
             (!n.personal&&row.state!=='已结束'?button('follow','转为跟进'):'')+'</div>'+
@@ -398,6 +406,7 @@ globalThis.MemoryPanel=(()=>{
         const visible=more?[...records,...data.items]:data.items;
         findMatch=restricted||revision||params.withdrawn?null:
           FlowMatches.index([...visible,...data.heads],row.visibility==='private');
+        decision.receive(restricted||revision||params.withdrawn?[]:[...visible,...data.heads]);
         identify();
         const warn=restricted?'<span class="vm-stale">项目已更新，请刷新页面后再记。</span>':'';
         if(briefHost){
@@ -434,7 +443,7 @@ globalThis.MemoryPanel=(()=>{
         root.querySelector('.vm-tail').innerHTML=next?button('more','加载更早记录'):'';
       }catch(error){
         if(generation!==loading||!active())return;
-        restricted=true;summary=null;findMatch=null;identify();
+        restricted=true;summary=null;findMatch=null;decision.receive([]);identify();
         if(briefHost)ProjectAttention.receive(row,null);
         if(panel)pendingReview=null;
         const target=panel?list:briefHost;

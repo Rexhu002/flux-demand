@@ -261,6 +261,8 @@
 !dist/project-chat-view.js
 !dist/project-chat.js
 !dist/memory-recovery.js
+!dist/project-decision.js
+!tests/project-decision.test.mjs
 !dist/project-resolution.js
 !dist/project-journal.js
 !tests/project-resolution.test.mjs

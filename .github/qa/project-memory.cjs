@@ -264,6 +264,11 @@ async function main(){
     await recall(page,url+projects,out);
     await page.close();page=await fresh();
     await recall(page,url+'/?edition=v2#projects',out,query);
+    const change=require('./project-change.cjs');
+    await page.close();page=await fresh();
+    await change(page,url+projects,out);
+    await page.close();page=await fresh();
+    await change(page,url+'/?edition=v2#projects',out,query);
     await page.close();page=await fresh(true);
     await require('./project-boundary.cjs')(page,url+'/?edition=v2#projects',out,query);
 

@@ -9,6 +9,8 @@ test('production scripts preserve evaluation order, independent cache keys, indi
   const assets={},parts={},versions=prepareWebAssets(assets,parts);
   const tags=html=>[...html.matchAll(/<script defer src="([\w.-]+)(?:\?v=\w+)?"/g)].map(m=>'/'+m[1]);
   const originals=tags(source('index.html'));
+  assert.ok(originals.includes('/project-decision.js')&&
+    originals.indexOf('/project-decision.js')<originals.indexOf('/project-journal.js'));
   assert.ok(originals.includes('/project-model-turn.js')&&
     originals.indexOf('/project-model-turn.js')<originals.indexOf('/project-chat.js'));
   assert.ok(originals.includes('/project-chat-view.js')&&

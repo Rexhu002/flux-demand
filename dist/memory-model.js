@@ -19,7 +19,7 @@ globalThis.FlowMemory=(()=>{
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify',replace=op==='supersede';
     only(input,['eventId','op','demandVersion',...(op!=='add'?['id','baseVersion']:[]),
-      ...(edit?['kind','text']:[]),...(replace?['text']:[]),...(replace||op==='correct'?['reason']:[]),
+      ...(edit?['kind','text']:[]),...(replace?['text','via']:[]),...(replace||op==='correct'?['reason']:[]),
       ...(verify?['state','result','reference','via']:[]),...(edit||verify||replace?['doc']:[]),...(op==='add'?['extractLine','via']:[])]);
     const {eventId,demandVersion,id,baseVersion,kind,state,doc,extractLine,reference,via}=input;
     if(via!==undefined&&(via!=='chat'||doc!==undefined||extractLine!==undefined))fail('请检查手记的记录方式');
@@ -66,7 +66,7 @@ globalThis.FlowMemory=(()=>{
       return {id:next.id,version:next.version,op:c.op,created:next.created,by:next.by,author,at,
         personal:!!personal,segment,recordedSegment:segment,demandVersion:c.demandVersion,
         kind:'decision',text:c.text,doc:c.doc||null,state:'open',result:'',verificationDoc:null,
-        decisionAt:at,reason:c.reason||'',previousDecision:{version:before.version,segment:before.segment||null}};
+        decisionAt:at,reason:c.reason||'',...(c.via==='chat'?{via:'chat'}:{}),previousDecision:{version:before.version,segment:before.segment||null}};
     }
     if(c.reason!==undefined&&!before?.previousDecision)fail('只有更新后的决定可以更正调整原因。');
     delete next.verificationRef;

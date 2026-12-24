@@ -142,7 +142,7 @@ globalThis.FlowProjectChat=(()=>{
         if(m.stale)return '<div class="pc-assistant">'+(m.modelTurn?staleModel:stale)+'</div>';
         if(m.journal&&canSave){
           const n=m.journal;
-          return '<div class="pc-assistant pj-receipt"><strong>'+(n.resolved?'阻塞已解决':'已记下 · '+esc(FlowMemory.kinds[n.kind]))+'</strong><small>'+
+          return '<div class="pc-assistant pj-receipt"><strong>'+(n.resolved?'阻塞已解决':n.replaced?'决定已更新':'已记下 · '+esc(FlowMemory.kinds[n.kind]))+'</strong><small>'+
             esc([n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'手记 v'+n.version].filter(Boolean).join(' · '))+'</small>'+
             '<div class="pc-links">'+destination('查看手记',ProjectSpace.path(row,'memory',n.id,n.version))+
             (n.hint?'<button class="scene-link" type="button" data-pj-status="'+i+'">核对状态 → '+esc(n.hint)+'</button>':'')+'</div></div>';
@@ -340,7 +340,7 @@ globalThis.FlowProjectChat=(()=>{
             turn('user',resolved?n.result:n.text,'');
             const hint=ProjectFocus.statusChange(target,n,activeSegment(target));
             turn('assistant','手记已保存');
-            memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,segment:n.segment,hint,resolved};
+            memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,segment:n.segment,hint,resolved,replaced:n.op==='supersede'};
             restore();
           }});
         }

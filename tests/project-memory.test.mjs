@@ -396,7 +396,7 @@ test('superseding a decision moves its scope without inheriting the prior source
   await ok(call(entry,{...replace,text:prior.text+'。'}),422);
   await ok(call(entry,{...replace,demandVersion:prior.demandVersion}),409);
   await ok(call(entry,{...replace,doc:{id:'plan',version:9}}),409);
-  for(const extra of [{kind:'progress'},{via:'chat'},{previousDecision:prior},{segment:1},{text:' '},{reason:42}])
+  for(const extra of [{kind:'progress'},{via:'message'},{via:'chat',doc:{id:'doc1',version:1}},{previousDecision:prior},{segment:1},{text:' '},{reason:42}])
     await ok(call(entry,{...replace,...extra}),400);
   const [one,two]=await Promise.all([ok(call(entry,replace)),ok(call(entry,replace))]);
   assert.notEqual(one.replayed,two.replayed);
@@ -426,8 +426,8 @@ test('superseding a decision moves its scope without inheriting the prior source
   await ok(call(entry,badType),422);
   const corrected=(await ok(call(entry,{...badType,kind:'decision',text:'保持对照组，继续观察三天'}))).item;
   assert.equal(corrected.decisionAt,next.decisionAt);assert.equal(corrected.reason,reason);
-  const newest=(await ok(call(entry,update(corrected,'supersede',{demandVersion,text:'继续观察五天'})))).item;
-  assert.equal(newest.reason,'');
+  const newest=(await ok(call(entry,update(corrected,'supersede',{demandVersion,text:'继续观察五天',via:'chat'})))).item;
+  assert.equal(newest.reason,'');assert.equal(newest.via,'chat');
   assert.deepEqual((await ok(call(story))).items.map(n=>[n.version,n.replacedBy]),[[4,undefined],[3,4],[1,2]]);
   assert.deepEqual((await ok(call())).items.map(n=>n.version),[4]);
   await ok(call(entry,update(newest,'withdraw',{demandVersion})));
