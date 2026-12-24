@@ -2,6 +2,8 @@
 // V2 documents travel with their demand through authorization, revision checks and backups.
 globalThis.ProjectDocs=(()=>{
   const kinds=['方案','会议纪要','实验分析','笔记'];
+  const maxBody=30000;
+  const lengthWarning=body=>body.length>maxBody?'已保留 '+body.length+' 个字符，超过文档上限 3 万。请拆分或精简后再保存。':'';
   const validKey=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(id);
   // Local change detector, never an authorization key or a proof of authorship.
   // Avoid storing a second copy of the source results, notes, SID or selection.
@@ -50,7 +52,7 @@ globalThis.ProjectDocs=(()=>{
     function check(v,root){
       const allowed=['title','body','kind','updated','version','assistant','basis',...(root?['id','previous','archived']:[])];
       if(!v||v.assistant!==undefined&&!['local','company'].includes(v.assistant)||Object.keys(v).some(k=>!allowed.includes(k))||
-         typeof v.title!=='string'||!v.title.trim()||v.title.length>100||typeof v.body!=='string'||v.body.length>30000||
+         typeof v.title!=='string'||!v.title.trim()||v.title.length>100||typeof v.body!=='string'||v.body.length>maxBody||
          !kinds.includes(v.kind)||typeof v.updated!=='string'||!Number.isFinite(Date.parse(v.updated))||
          !Number.isSafeInteger(v.version)||v.version<1)throw Error('请检查文档格式，标题最多 100 字，正文最多 3 万字');
       if(v.basis!==undefined&&(v.kind!=='实验分析'||!retained(v.basis,v.body)))throw Error('实验分析与原快照不一致，请核对文档。');
@@ -127,5 +129,5 @@ globalThis.ProjectDocs=(()=>{
     }
     return html+(list?'</'+list+'>':'');
   }
-  return {kinds,validate,put,markdown,mark,basis,retained,localLinks,citesNotes,generated};
+  return {kinds,maxBody,lengthWarning,validate,put,markdown,mark,basis,retained,localLinks,citesNotes,generated};
 })();

@@ -19,14 +19,19 @@ globalThis.FlowProjectChat=(()=>{
     if(placements?.length)lines.push('版位 '+placements.join('、'));
     return lines.join('\n');
   }
-  function resolve(text,rows,selected,today,shortcut=false){
-    text=text.trim();rows=visible(rows);
+  function address(text,rows,selected,shortcut=false){
     const ids=[...text.matchAll(/\bAD-(\d+)/ig)].map(m=>m[1]);
     const matches=shortcut?[]:rows.filter(r=>[r.title,r.title.split(' · ')[0]].some(t=>t.length>=2&&text.includes(t)));
     const explicit=ids[0]||String(matches[0]?.id||'');
     const row=rows.find(r=>String(r.id)===(explicit||selected));
     if(new Set([...ids,...matches.map(r=>String(r.id))]).size>1||explicit&&!row)
-      return {reply:'请一次指定一条可见的共享需求。可以用上方的需求选择器。'};
+      return {ambiguous:true};
+    return {row,explicit};
+  }
+  function resolve(text,rows,selected,today,shortcut=false){
+    text=text.trim();rows=visible(rows);
+    const {row,explicit,ambiguous}=address(text,rows,selected,shortcut);
+    if(ambiguous)return {reply:'请一次指定一条可见的共享需求。可以用上方的需求选择器。'};
     let command=text.replace(/^(?:请|帮我|麻烦|把|将|给|\s)+/,'').replace(/^AD-\d+\s*/i,'');
     if(row)for(const name of [row.title,row.title.split(' · ')[0]])if(command.startsWith(name))command=command.slice(name.length).trim();
     command=command.replace(/^(?:的|把|将|需求的|这个需求的|当前需求的|\s)+/,'');
@@ -190,7 +195,7 @@ globalThis.FlowProjectChat=(()=>{
         (companyModel&&project(row)?'<details class="pc-context"><summary>本次附上项目记录（可选，最多 3 条）</summary><div></div></details>':'')+
         '<div class="pc-log" role="log" aria-label="对话记录">'+(memory.length?memory.map(chatTurn).join(''):prompt)+'</div>'+
         '<div class="pc-short">'+short+'</div>'+
-        '<form class="pc-compose"><textarea maxlength="1000" aria-label="给项目助理发消息" rows="2" placeholder="'+(row?'问进度，或输入「状态改为暂停」':'输入问题，或指定 AD 编号')+'">'+esc(draft)+'</textarea>'+
+        '<form class="pc-compose"><textarea '+(inProjects()?'':'maxlength="1000" ')+'aria-label="给项目助理发消息" rows="2" placeholder="'+(row?'问进度，或输入「状态改为暂停」':'输入问题，或指定 AD 编号')+'">\n'+esc(draft)+'</textarea>'+
         (canSave?'<button type="button" class="scene-link pj-save" title="先预览手记，确认后保存到当前项目">记一笔</button>':'')+
         '<button type="submit" class="primary">发送</button></form><small class="pc-note">'+(demoMode?inProjects()?'模拟对话。确认的手记留在本浏览器。':'仅操作本页模拟数据，刷新页面可重新体验。':'对话仅在本页保留。变更需要在待确认中核对。')+'</small></div>';
       const input=root.querySelector('textarea'),log=root.querySelector('.pc-log'),form=root.querySelector('form');
@@ -320,19 +325,21 @@ globalThis.FlowProjectChat=(()=>{
       const last=log.lastElementChild;
       if(last?.classList.contains('pc-assistant')&&last.offsetHeight>log.clientHeight)
         log.scrollTop+=last.getBoundingClientRect().top-log.getBoundingClientRect().top-4;
-      function minutes(){
-        if(!inProjects())return false;
-        return FlowExtract.minutes(input.value).length>0;
+      function transfer(){
+        if(!inProjects())return null;
+        return FlowExtract.capture(input.value,{chat:true,write:!workspaceState.access.publicReadOnly});
       }
       const footer=root.querySelector('.pc-note'),originalHint=footer.textContent;
       function actionLabel(){
         if(!inProjects())return;
-        const meeting=minutes();
-        form.toggleAttribute('data-minutes',meeting);
-        send.textContent=meeting?'整理纪要':'发送';
-        footer.textContent=meeting?'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。':originalHint;
+        const plan=transfer();
+        form.toggleAttribute('data-minutes',!!plan);
+        send.disabled=!!form.dataset.sending||plan?.kind==='limit';
+        if(journal)journal.disabled=!!form.dataset.sending||input.value.length>2000;
+        send.textContent=!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
+        footer.textContent=!plan?originalHint:plan.hint||'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。';
       }
-      input.oninput=()=>{draft=input.value;actionLabel();};
+      input.oninput=event=>{draft=input.value;actionLabel();if(inProjects())ProjectExtract.keepEnd(input,event);};
       actionLabel();
       input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit();}};
       root.querySelector('[data-talk-scope]').onchange=e=>{
@@ -347,19 +354,21 @@ globalThis.FlowProjectChat=(()=>{
         if(!text&&!manual||form.dataset.sending||form.inert)return;
         if(inProjects()&&scope!==ProjectSpace.userKey()){show('');return;}
         notice('');
-        const res=resolve(text,targets(),selected,reportToday(),shortcut);
-        if(!manual&&!shortcut&&minutes()){
-          const target=project(res.row);
+        const plan=shortcut?null:transfer();
+        if(plan?.kind==='limit'||manual&&input.value.length>2000)return;
+        if(!manual&&plan){
+          const target=project(address(text,visible(targets()),selected).row);
           if(!target||!selected||String(target.id)!==selected||!canSave){
-            notice('请先选择与纪要内容一致的一条共享需求。',true);
+            notice('请先选择与'+(plan.kind==='minutes'?'纪要':'文档')+'内容一致的一条共享需求。',true);
             return;
           }
           try{
-            ProjectWriter.minutesDraft(target,input.value);
+            ProjectWriter.inputDraft(target,input.value,plan.kind);
             draft='';request++;root.closest('dialog')?.close();
           }catch(error){notice(error.message,true);}
           return;
         }
+        const res=resolve(text,targets(),selected,reportToday(),shortcut);
         const prior=memory.at(-1);
         const planned=!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
           ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);

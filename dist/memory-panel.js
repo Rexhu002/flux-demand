@@ -59,13 +59,13 @@ globalThis.MemoryPanel=(()=>{
     const locked=readonly(row);
     return '<section class="v-card vm-capture"><div class="v-line"><h2>'+(locked?'问项目':'随手记 / 问项目')+'</h2>'+
       (full?button('summary','整理简报'):'<div class="v-tools">'+ProjectIntake.button(row)+link(path(row),'全部记忆 →')+'</div>')+'</div>'+
-      '<form class="vm-form"><textarea rows="3" aria-label="记录项目想法或提问" maxlength="2000" placeholder="'+
+      '<form class="vm-form"><textarea rows="3" aria-label="记录项目想法或提问" placeholder="'+
       (locked?'问问已有决定或历史进展…':'记下讨论，或问「为什么先不放量？」')+'"></textarea>'+
       '<div data-vm-match role="status" hidden></div><div data-resolution hidden></div><div data-decision hidden></div>'+
       '<div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
         opt('','自动识别')+opt('ask','提问')+kinds()+opt('minutes','会议纪要')+'</select>')+
         '<button class="primary" type="submit" disabled>'+(locked?'提问':'记下')+'</button></div></form>'+
-      '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1],
+      '<div class="vm-hint" role="status" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1],
         ...(row.visibility==='private'?[]:['类似项目怎么做的？'])]).map(p=>
         '<button type="button" data-memory="question" data-question="'+esc(p)+'">'+esc(p.slice(0,-1))+'</button>').join('')+'</div>'+
       '<div class="vm-output" aria-live="polite"></div></section>';
@@ -272,23 +272,32 @@ globalThis.MemoryPanel=(()=>{
     }
     function identify(){
       const t=input.value.trim();
-      const clips=mode&&!mode.value&&!restricted?FlowExtract.minutes(input.value):[];
-      let kind=!mode?'ask':mode.value||(clips.length?'minutes':model.classify(t));
-      form.toggleAttribute('data-minutes',kind==='minutes');
-      if(!mode?.value&&kind!=='minutes'&&ProjectRecall.parse(t))kind='ask';
-      if(t&&mode&&!mode.value&&kind!=='ask'&&kind!=='minutes'&&ProjectInbox.canTalk(row)&&
+      const transfer=FlowExtract.capture(input.value,{mode:mode?.value,write:!!mode&&!restricted});
+      form.toggleAttribute('data-minutes',!!transfer);
+      if(transfer){
+        const {kind,clips,hint:info}=transfer;
+        resolver.update('',kind);decision.update(kind,'');showMatch(form,row,null);
+        if(mode)mode.options[0].textContent=mode.value||kind==='limit'?'自动识别':'自动 · '+(kind==='minutes'?'会议纪要':'项目笔记');
+        submit.disabled=sending||!t||kind==='limit';
+        submit.textContent=kind==='minutes'?'整理纪要':kind==='document'?'转为文档':'请精简';
+        hint.hidden=false;
+        hint.textContent=info||(clips.length?ProjectExtract.caption(clips)+'。':'')+'先带入纪要草稿，保存后逐条确认。';
+        return kind;
+      }
+      let kind=!mode?'ask':mode.value||model.classify(t);
+      if(!mode?.value&&ProjectRecall.parse(t))kind='ask';
+      if(t&&mode&&!mode.value&&kind!=='ask'&&ProjectInbox.canTalk(row)&&
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
-      if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':kind==='minutes'?'会议纪要':'变更建议')):'自动识别';
+      if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
       resolver.update(t,kind);
       decision.update(kind,t);
       const changing=!!decision.selected();
       const same=showMatch(form,row,!restricted&&!resolver.selected()&&!changing&&findMatch?.(kind,t,matchSegment));
       submit.disabled=sending||!t||decision.missing()||restricted&&kind!=='ask';
-      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='minutes'?'整理纪要':kind==='intent'?'生成建议':resolver.selected()?'确认解决':
+      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='intent'?'生成建议':resolver.selected()?'确认解决':
         changing?'确认更新决定':same?'另记一条':'记下';
       hint.hidden=!t;
-      hint.textContent=kind==='minutes'?(clips.length?ProjectExtract.caption(clips)+'。':'')+'先带入纪要草稿，保存后逐条确认。':
-        kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
+      hint.textContent=kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
         (row.visibility==='private'?'仅自己可见':demoMode?'仅保存在当前浏览器':'项目管理员可见')+
         (resolver.selected()||changing?' · 仅更新所选手记':' · 只记原文，不改需求');
       if(kind==='hypothesis'&&row.state==='实验中'&&row.visibility!=='private'&&ProjectFocus.waits(t))
@@ -297,18 +306,18 @@ globalThis.MemoryPanel=(()=>{
     }
     input.value=rowDoc().text||'';
     if(mode)mode.value=rowDoc().mode||'';
-    input.oninput=()=>{identify();remember();};
+    input.oninput=event=>{identify();remember();ProjectExtract.keepEnd(input,event);};
     input.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing){e.preventDefault();form.requestSubmit();}};
     if(mode)mode.onchange=input.oninput;
     identify();
     async function send(prompt,retry=false){
       if(sending)return;
       const text=prompt||input.value.trim(),kind=prompt?'ask':identify();
-      if(!text||kind!=='ask'&&(decision.missing()||restricted))return;
-      if(kind==='minutes'){
+      if(!text||kind==='limit'||kind!=='ask'&&(decision.missing()||restricted))return;
+      if(kind==='minutes'||kind==='document'){
         try{
           if(!active())return;
-          ProjectWriter.minutesDraft(row,input.value);
+          ProjectWriter.inputDraft(row,input.value,kind);
           pending.delete(scope);input.value='';mode.value='';identify();
         }catch(error){showError(output,error);}
         return;

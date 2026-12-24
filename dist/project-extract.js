@@ -11,6 +11,16 @@ globalThis.ProjectExtract=(()=>{
   function reviewAfterSave(row,id){
     review=key(row,{id,version:1});
   }
+  function keepEnd(field,event){
+    // A large paste can trigger a layout change in the same input event.
+    // Keep the last line visible without jumping during a middle edit.
+    if(!event||event.isComposing||field.selectionStart!==field.value.length||
+       event.inputType!=='insertFromPaste'&&!(event.data?.length>1))return;
+    requestAnimationFrame(()=>{
+      if(field.isConnected&&document.activeElement===field&&field.selectionStart===field.value.length)
+        field.scrollTop=field.scrollHeight;
+    });
+  }
   function caption(items){
     const counts=new Map();
     for(const item of items)counts.set(item.intent,(counts.get(item.intent)||0)+1);
@@ -167,5 +177,5 @@ globalThis.ProjectExtract=(()=>{
     }
     feedbackForm(null,row.id,row.id,{text:item?.text||'',sourceDoc,...(item?{sourceDocMark:taskKey(d,item.text)}:{})});
   }
-  return {panel,mount,follow,caption,preview,reviewAfterSave};
+  return {panel,mount,follow,caption,preview,keepEnd,reviewAfterSave};
 })();

@@ -32,6 +32,20 @@ module.exports=async function minutes(page,projects,out,query){
     return JSON.stringify([row.state,row.experimentArms,row.sid,row.placements,row.owners,row.engineers]);
   },id);
   const original=await guard();
+  const long='决定：保留分组\n'+'核对分区。'.repeat(500)+'\n待办：最后一行';
+  const oversized='原文'.repeat(15000)+'终';
+  const paste=async (area,value)=>{
+    await area.fill('');await area.focus();await page.keyboard.insertText(value);
+    assert.equal(await area.inputValue(),value);
+  };
+  await paste(input,long);await seen(q('.vm-hint'),/待办 1/);
+  assert.equal(await commit.innerText(),'整理纪要');
+  await select.selectOption('progress');assert.ok(await commit.isDisabled());
+  await input.press('Control+Enter');assert.equal(await input.inputValue(),long);
+  await select.selectOption('');
+  await paste(input,'记录'.repeat(1001));assert.equal(await commit.innerText(),'转为文档');
+  await paste(input,oversized);assert.ok(await commit.isDisabled());
+  await seen(q('.vm-hint'),/30001.*拆分/);
   await input.fill(body);
   assert.equal(await commit.innerText(),'整理纪要');
   await seen(q('.vm-hint'),labels);
@@ -43,6 +57,9 @@ module.exports=async function minutes(page,projects,out,query){
   assert.equal(await editor.locator('[name=kind]').inputValue(),'会议纪要');
   assert.match(await editor.locator('[name=title]').inputValue(),/会议纪要 · /);
   await seen(editor.locator('[data-vw-minutes]'),labels);
+  await paste(text,oversized);await seen(q('[data-vw-length]'),/30001/);
+  assert.ok(await editor.locator('[type=submit]').isDisabled());
+  await text.press('Control+s');assert.equal(await text.inputValue(),oversized);
   await text.fill('待办：只保留这一行');
   await seen(editor.locator('[data-vw-minutes]'),/^待办 1。/);
   await text.fill(body);
@@ -82,6 +99,16 @@ module.exports=async function minutes(page,projects,out,query){
   await q('.v-heading [data-agent-chat]').click();
   const chat=q('#project-inbox[open]'),bar=chat.locator('.pc-compose'),send=bar.locator('[type=submit]');
   const speech='本周决定先不加量\n目前卡在权限\n我猜和素材有关\n下一步找研发核对';
+  await paste(bar.locator('textarea'),oversized);
+  assert.ok(await send.isDisabled());assert.ok(await bar.locator('.pj-save').isDisabled());
+  await bar.locator('textarea').press('Enter');
+  assert.equal(await bar.locator('textarea').inputValue(),oversized);
+  await paste(bar.locator('textarea'),long);
+  await seen(send,/整理纪要/);
+  await page.waitForFunction(()=>{
+    const input=document.querySelector('.pc-compose textarea');
+    return input.scrollHeight-input.clientHeight-input.scrollTop<=2;
+  });
   const foreign='AD-998877\n'+speech;
   await bar.locator('textarea').fill(foreign);
   await send.click();
@@ -99,9 +126,10 @@ module.exports=async function minutes(page,projects,out,query){
   assert.equal(await text.inputValue(),speech);
   await q('[data-vw=cancel]').click();await q('.vw-index').waitFor();
   await page.goto(base);
-  await input.fill('\n  会后补充\n决定：先验收\n待办：再约产品讨论');
+  await input.fill('\n  会后补充\n'+long);
   await commit.click();await editor.waitFor();
-  assert.equal(await text.inputValue(),'\n  会后补充\n决定：先验收\n待办：再约产品讨论');
+  assert.equal(await text.inputValue(),'\n  会后补充\n'+long);
+  await seen(editor.locator('[data-vw-minutes]'),/决定 1.*待办 1/);
   assert.equal(await q('.vw-index .vw-item').filter({hasText:/继续草稿/}).count(),2,'a later draft must not overwrite unsent notes');
   assert.equal(await guard(),original);
   assert.ok(!posts.some(p=>/assistant|agent/.test(p)));

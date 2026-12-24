@@ -109,6 +109,22 @@ test('spoken excerpts must still match the persisted line and intent on the serv
   assert.equal((await call(index)).items.length,1);
   assert.equal(query("SELECT COUNT(*) n FROM experiment_seed")[0].n,0);
 });
+test('capture limits route long notes locally and protect each original command budget',()=>{
+  const {capture}=FlowExtract,meeting='决定：保留分组\n'+'核对分区。'.repeat(600)+'\n待办：最后一行';
+  for(const chat of [true,false]){
+    const limit=chat?1000:2000;
+    assert.equal(capture('x'.repeat(limit),{chat}),null);
+    assert.equal(capture('x'.repeat(limit+1),{chat}).kind,'document');
+    assert.equal(capture('x'.repeat(limit+1),{chat,write:false}).kind,'limit');
+    assert.equal(capture('x'.repeat(30000),{chat}).kind,'document');
+    assert.equal(capture('x'.repeat(30001),{chat}).kind,'limit');
+    assert.equal(capture(meeting,{chat}).clips.at(-1).text,'最后一行');
+    assert.equal(capture(meeting,{chat,mode:'ask'}).kind,'limit');
+    assert.equal(capture(meeting,{chat,mode:'decision'}).kind,'limit');
+    assert.equal(capture('待办：小会',{chat,mode:'minutes'}).kind,'minutes');
+    assert.equal(capture('待办：核对策略\n待办：核对版位',{mode:'progress',chat}),null);
+  }
+});
 test('concurrent reviewers, moved lines, newer text, corrections, and withdrawal preserve one active source',async t=>{
   const {call,set,query,record,extract,version}=await setup(t);
   const both=await Promise.all([call(endpoint,extract(1),null),call(endpoint,extract(1),null,admin)]);

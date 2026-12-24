@@ -60,16 +60,17 @@ globalThis.ProjectWriter=(()=>{
   function openDraft(row,draft){
     if(!rows.includes(row)||row.archived||workspaceState.access?.restricted||workspaceState.access?.publicReadOnly)
       throw Error('当前项目无法创建文档。');
-    if(draft.body.length>30000)throw Error('内容超出文档长度，请缩小范围。');
+    if(draft.body.length>ProjectDocs.maxBody)throw Error('内容超出文档长度，请缩小范围。');
     const slot=blankId(row);
     try{sessionStorage.setItem(draftKey(row,slot),JSON.stringify({...draft,title:draft.title.slice(0,100),version:0}));}
     catch{throw Error('浏览器无法暂存草稿，请检查存储空间。');}
     window.location.hash=route(row,slot);
   }
-  function minutesDraft(row,body){
+  function inputDraft(row,body,mode){
     if(!body.trim())throw Error('请先写下讨论内容。');
-    const title=reportToday().slice(5)+' 会议纪要 · '+row.title;
-    openDraft(row,{title,body,kind:'会议纪要'});
+    const kind=mode==='minutes'?'会议纪要':'笔记';
+    const title=reportToday().slice(5)+' '+kind+' · '+row.title;
+    openDraft(row,{title,body,kind});
   }
   function assistantDraft(row,title,text,assistant='local'){
     const origin=assistant==='company'?'公司 AI 生成':'助理整理';
@@ -100,7 +101,8 @@ globalThis.ProjectWriter=(()=>{
       '<div class="vw-insert">'+act('template','插入模板')+(projectProgress.canCopy(row)?act('summary','插入项目摘要'):'')+
       (ref?act('quote','插入最近实验引用'):'')+'</div>'+
       '<small data-vw-minutes role="status" hidden></small>'+
-      '<textarea name="body" aria-label="文档正文" maxlength="30000" placeholder="用 Markdown 记录方案、会议内容或实验结论…">\n'+esc(value.body)+'</textarea>'+
+      '<small data-vw-length role="alert" hidden></small>'+
+      '<textarea name="body" aria-label="文档正文" placeholder="用 Markdown 记录方案、会议内容或实验结论…">\n'+esc(value.body)+'</textarea>'+
       '<article class="vw-article" hidden></article><div class="vw-tools"><small data-draft role="status">'+
       (draft?'已恢复当前标签页的草稿':'支持标题、列表、引用、加粗、行内代码和链接')+'</small>'+act('discard','丢弃草稿','v-link')+'</div></form>';
   }
@@ -337,11 +339,20 @@ globalThis.ProjectWriter=(()=>{
       const draft=getDraft(row,slot);base=draft?.version??d?.version??0;
       basis=(restore||draft||d)?.basis;
       const input=form.elements.body;
-      const tips=()=>ProjectExtract.preview(form,(restore||draft||d)?.assistant);
+      function tips(){
+        const message=ProjectDocs.lengthWarning(input.value);
+        const alert=form.querySelector('[data-vw-length]');
+        alert.hidden=!message;alert.textContent=message;
+        form.querySelector('[type=submit]').disabled=!!message;
+        form.querySelector('[data-vw=preview]').disabled=!!message;
+        if(message)form.querySelector('[data-vw-minutes]').hidden=true;
+        else ProjectExtract.preview(form,(restore||draft||d)?.assistant);
+      }
       form.oninput=()=>{tips();remember(form);};tips();
       form.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();form.requestSubmit();}};
       form.onsubmit=async e=>{
         e.preventDefault();if(saving)return;
+        if(ProjectDocs.lengthWarning(input.value)){tips();input.focus();return;}
         const values=fields(form),docId=d?.id||activityUuid(),where=window.location.hash;
         if(!values.title.trim()){form.elements.title.focus();toast('请填写文档标题');return;}
         const button=form.querySelector('[type=submit]');
@@ -433,5 +444,5 @@ globalThis.ProjectWriter=(()=>{
     };
     const form=host.querySelector('form');if(form)bind(form);
   }
-  return {recent,render,mount,analyze,capture,recall,docs,assistantDraft,minutesDraft,cardSnapshot,readSnapshot,fromRun};
+  return {recent,render,mount,analyze,capture,recall,docs,assistantDraft,inputDraft,cardSnapshot,readSnapshot,fromRun};
 })();

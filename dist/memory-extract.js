@@ -68,9 +68,22 @@ globalThis.FlowExtract=(()=>{
     return clips;
   }
   function minutes(text){
-    if(typeof text!=='string'||!text.includes('\n')||text.length>30000)return [];
+    if(typeof text!=='string'||!text.includes('\n')||text.length>ProjectDocs.maxBody)return [];
     const result=items({kind:'会议纪要',version:1,body:text});
     return result.length>=2?result:[];
+  }
+  // Preserve pasted text before deciding its destination. Choosing a longer
+  // document is local. It must never relax note, command or model limits.
+  function capture(text,{mode='',chat=false,write=true}={}){
+    const warning=ProjectDocs.lengthWarning(text);
+    if(warning)return {kind:'limit',hint:warning};
+    const limit=chat?1000:2000;
+    if(!write||mode&&mode!=='minutes')return text.length>limit?
+      {kind:'limit',hint:'已保留 '+text.length+' 个字符。单条内容最多 '+limit+' 字，请精简'+(write?'或切换为会议纪要。':'。')}:null;
+    const clips=minutes(text);
+    if(mode==='minutes'||clips.length)return {kind:'minutes',clips};
+    if(text.length>limit)return {kind:'document',hint:'共 '+text.length+' 个字符，可转为项目笔记草稿。不会发送给模型。'};
+    return null;
   }
   const same=(a,b)=>a?.kind==='document'&&b?.kind==='document'&&a.docId===b.docId&&a.intent===b.intent&&a.quote===b.quote;
   function origin(doc,command){
@@ -125,5 +138,5 @@ globalThis.FlowExtract=(()=>{
       (doc.basis?.segment||null)!==(n.segment||null)?'原文档关联的实验段已有变化':'';
     return {doc,reason,line:exact?.line};
   }
-  return {items,minutes,origin,same,summary,generated,change,ref};
+  return {items,minutes,capture,origin,same,summary,generated,change,ref};
 })();

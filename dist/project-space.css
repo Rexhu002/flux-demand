@@ -125,6 +125,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 .vw-editor>input,.vw-editor>textarea{display:block;width:100%;color:var(--ink);background:transparent;border:0;padding:20px 24px;outline-offset:-3px}
 .vw-editor>input{font-size:1.35rem;font-weight:650}
 .vw-editor [data-vw-minutes]{display:block;margin:0 24px;padding:8px 11px;color:var(--forest);background:var(--canvas);border-radius:6px;line-height:1.6}
+#project-space .vw-editor [data-vw-length]{display:block;padding:8px 14px;color:var(--ink);background:var(--canvas)}
 .vw-editor>textarea{resize:vertical;font:1rem/1.85 ui-monospace,monospace;min-height:350px}
 .vw-insert{padding:0 24px 8px;gap:6px}
 @media(max-width:1050px){
