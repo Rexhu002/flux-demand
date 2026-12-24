@@ -62,6 +62,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
   const story=view==='story';
+  const exporting=qs.has('export');
+  if(exporting&&(post||qs.get('export')!=='1'||qs.getAll('export').length!==1||
+    ['history','revision','withdrawn','view'].some(k=>qs.has(k))||['kind','q','before','limit'].some(k=>qs.getAll(k).length>1)))invalid();
   if(story&&(post||qs.getAll('view').length!==1||['q','history','revision','kind','withdrawn','state'].some(k=>qs.has(k))))invalid();
   const state=qs.get('state'),type=qs.get('kind'),segment=qs.get('segment');
   if(segment!==null&&(!valid(segment)||post||qs.has('view')||qs.has('history')||qs.has('withdrawn')||
@@ -230,14 +233,24 @@ export async function projectMemoryApi(request,db,company,actor,author){
     }
     if(before){conditions.push('m.seq<?');params.push(Number(before));}
     const extra=story?`,CASE WHEN ${current} THEN NULL ELSE m.revision+1 END AS replacedBy`:'';
-    const rows=await query(`SELECT ${fields}${extra} FROM project_memory m WHERE ${conditions.join(' AND ')} ORDER BY m.seq DESC LIMIT ?`,[...params,limit+1]);
+    const batch='SELECT '+fields+extra+' FROM project_memory m WHERE '+conditions.join(' AND ')+' ORDER BY m.seq DESC LIMIT ?';
+    // Project notes have an independent, append-only revision history. A
+    // demand version alone cannot detect an edit during a multi-page export.
+    // Read the latest visible sequence and page in the same SQLite statement,
+    // including when a withdrawal leaves the last page empty.
+    const result=exporting?await query('WITH batch AS ('+batch+') SELECT h.cutoff,b.* FROM '+
+      '(SELECT COALESCE(max(m.seq),0) AS cutoff FROM project_memory m WHERE '+scope+') h '+
+      'LEFT JOIN batch b ON 1 ORDER BY b.seq DESC',[...params,limit+1,...keys]):
+      await query(batch,[...params,limit+1]);
+    const rows=exporting?result.filter(r=>r.seq!=null):result;
     const items=rows.slice(0,limit).map(r=>r.replacedBy?{...decode(r),replacedBy:r.replacedBy}:decode(r));
     // Always include the latest open questions and decisions, even if older than the first page.
-    const heads=story||history||before||q||kind||qs.get('withdrawn')==='1'?[]:
+    const heads=exporting||story||history||before||q||kind||qs.get('withdrawn')==='1'?[]:
       await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count
         FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
         SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);
     return reply({items,next:rows.length>limit?items.at(-1).seq:null,heads:heads.map(r=>({...decode(r),count:r.count})),
+      ...(exporting?{cutoff:result[0].cutoff}:{}),
       version:target.version,personal:!!target.personal,archived:!!target.archived,segment:target.segment});
   }
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(command)));

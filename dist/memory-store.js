@@ -57,7 +57,7 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId}){
+    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting}){
       const events=localEvents(),latest=FlowMemory.latest(events);
       if(revision){
         const head=latest.find(e=>e.id===history);
@@ -88,11 +88,12 @@ globalThis.FlowMemoryStore=(()=>{
         list=list.concat(old.map(n=>({...n,replacedBy:n.version+1}))).sort((a,b)=>b.seq-a.seq);
       }
       if(before)list=list.filter(e=>e.seq<before);
-      const heads=view==='story'||history||before||q||kind||withdrawn==='1'?[]:Object.keys(FlowMemory.kinds).flatMap(k=>{
+      const heads=exporting||view==='story'||history||before||q||kind||withdrawn==='1'?[]:Object.keys(FlowMemory.kinds).flatMap(k=>{
         const items=latest.filter(e=>e.kind===k&&e.state==='open');
         return items.length?[{...items[0],count:items.length}]:[];
       });
       return {items:list.slice(0,limit),next:list.length>limit?list[limit-1].seq:null,heads,
+        ...(exporting?{cutoff:latest[0]?.seq||0}:{}),
         version:'demo',archived:!!row.archived,personal:row.visibility==='private'};
     }
     const load=async(params={})=>{

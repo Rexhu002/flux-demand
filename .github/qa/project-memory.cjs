@@ -171,6 +171,7 @@ async function main(){
     const saved=await Promise.all([page.waitForEvent('download'),q('[data-memory=export]').click()]);
     const body=require('node:fs').readFileSync(await saved[0].path(),'utf8');
     assert.match(body,/今天决定/);
+    assert.doesNotMatch(body,/排期核对|alert\(1\)/);
     await verifyNoError();
     await section('overview');
     await enter('项目已暂停','记下');

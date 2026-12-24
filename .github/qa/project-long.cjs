@@ -70,6 +70,49 @@ module.exports=async function long(page,projects,out,query){
     assert.ok(reads.every(c=>c.method==='GET'&&!c.search.includes('before=')));
     assert.equal((await query()).revision,before.revision);
   }
+  const button=q('[data-memory=export]'),filter=q('[data-memory-filter]'),search=q('.vm-filter input');
+  async function download(){
+    const [file]=await Promise.all([page.waitForEvent('download'),button.click()]);
+    return require('node:fs').readFileSync(await file.path(),'utf8');
+  }
+  await seen(button,/导出筛选结果/);
+  const reviewed=await download();
+  assert.match(reviewed,/已复核 · 共 2 条/);
+  assert.match(reviewed,/早期假设乙/);assert.match(reviewed,/早期假设甲/);
+  assert.doesNotMatch(reviewed,/日常记录|早期想法丙|早期决定/);
+  await search.fill('没有配对覆盖');
+  await q('.vm-list').filter({hasNotText:/早期假设乙/}).waitFor();
+  const matching=await download();
+  assert.match(matching,/已按关键词筛选 · 共 1 条/);
+  assert.match(matching,/早期假设甲/);assert.doesNotMatch(matching,/早期假设乙|日常记录/);
+  await search.fill('');await filter.selectOption('progress');
+  await seen(q('.vm-list'),/日常记录 102/);
+  const progress=await download();
+  assert.match(progress,/进展 · 共 103 条/);assert.equal(progress.match(/记录编号 /g).length,103);
+  assert.match(progress,/日常记录 0\n/);assert.doesNotMatch(progress,/早期假设/);
+  if(query){
+    // Another independent editor writes after the first export page. Do not
+    // mix pages from two snapshots, even if the project version is unchanged.
+    const second=/\/api\/project-memory\?.*export=1.*before=/;
+    let edits=0,unexpected=0;
+    const count=()=>unexpected++;
+    page.on('download',count);
+    await page.route(second,async route=>{
+      edits++;
+      const u=new URL(route.request().url());
+      const next=new URL(u.pathname,u.origin);
+      next.searchParams.set('id',id);next.searchParams.set('company',u.searchParams.get('company'));
+      const data=await (await page.request.get(next.href)).json();
+      const write=await page.request.post(next.href,{data:{op:'add',eventId:'another-edit',demandVersion:data.version,
+        kind:'progress',text:'测试另一位记录人同时操作'}});
+      assert.equal(write.status(),200);
+      await route.continue();
+    },{times:1});
+    await button.click();await seen(q('#toast'),/手记已更新/);
+    assert.equal(edits,1);assert.equal(unexpected,0);page.off('download',count);
+  }
+  await filter.selectOption('withdrawn');await button.waitFor({state:'hidden'});
+  await q('.vm-tab[data-memory=sources]').click();assert.equal(await button.isVisible(),false);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+mode+' early decisions, paired review outcomes and open ideas after 103 progress entries, one scoped page per question');
+  console.log('PASS '+mode+' early decisions and reviews after 103 entries, one scoped page per question, filtered and paginated export');
 };

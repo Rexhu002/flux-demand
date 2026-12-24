@@ -404,6 +404,36 @@ test('scoped review search selects current outcomes and segment before the page 
   await ok(call(entry+'&kind=blocker&segment=1',add('invalid')),400);
 });
 
+test('filtered exports have one visible project watermark even on the final empty page, and never include withdrawals or other companies',async t=>{
+  const {call,add,update,version}=await setup(t);
+  const exportUrl=entry+'&export=1&kind=hypothesis&state=reviewed&limit=1';
+  assert.equal((await ok(call(exportUrl))).cutoff,0);
+  const review=async (id,state)=>{
+    const n=(await ok(call(entry,add(id)))).item;
+    return (await ok(call(entry,update(n,'verify',{state,result:id+' 已核对'})))).item;
+  };
+  const old=await review('older','refuted'),last=await review('newer','supported');
+  const first=await ok(call(exportUrl));
+  assert.deepEqual(first.items.map(n=>n.id),[last.id]);assert.equal(first.cutoff,last.seq);
+  assert.deepEqual(first.heads,[]);
+  const cursor=exportUrl+'&before='+first.next;
+  const other=await ok(call(entry,undefined,root,'west'));
+  await ok(call(entry,add('elsewhere',{demandVersion:other.version}),root,'west'));
+  const second=await ok(call(cursor));
+  assert.equal(second.cutoff,first.cutoff);
+  assert.deepEqual(second.items.map(n=>n.id),[old.id]);
+  assert.deepEqual((await ok(call(exportUrl+'&q=older'))).items.map(n=>n.id),[old.id]);
+  const gone=(await ok(call(entry,update(old,'withdraw')))).item;
+  const empty=await ok(call(cursor));
+  assert.equal(empty.version,version);assert.equal(empty.cutoff,gone.seq);
+  assert.deepEqual(empty.items,[]);assert.equal(empty.next,null);
+  assert.doesNotMatch(JSON.stringify(empty),/older|elsewhere/);
+  assert.equal((await ok(call(entry))).cutoff,undefined);
+  for(const tail of ['0','1&view=story','1&withdrawn=1','1&history=newer','1&export=1','1&q=A&q=B',
+    '1&kind=blocker&kind=hypothesis'])await ok(call(entry+'&export='+tail),400);
+  await ok(call(entry+'&export=1',add('invalid')),400);await ok(call(exportUrl,null,member),403);
+});
+
 test('superseding a decision moves its scope without inheriting the prior source, only the history projection returns superseded editions',async t=>{
   const {call,grant,edit,update,sql}=await setup(t);
   await grant(0,admin,'system:admin');await grant(1,member,'system:member');
