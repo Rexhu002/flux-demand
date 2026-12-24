@@ -83,6 +83,7 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
     (readonly||item||inProject?'':'<button type="submit" class="outline" data-feedback-continue title="保存后沿用会议日期和关联需求">保存并继续</button>')+'</div></form>');
   if(memory&&project)dialog.querySelector('#feedback-form').sourceMemory={id:memory.id,version:memory.version};
   if(doc)dialog.querySelector('#feedback-form').sourceDoc={id:doc.id,version:origin.version};
+  if(doc&&draft?.sourceDocMark)dialog.querySelector('#feedback-form').sourceDocMark=draft.sourceDocMark;
   if(!readonly)dialog.querySelector(item?'[name="note"]':'[name="text"]').focus();
 }
 document.addEventListener('click',e=>{
@@ -122,6 +123,7 @@ document.addEventListener('submit',async e=>{
   if(memory&&entry.demandId===(old?.demandId??Number(form.dataset.back)))entry.sourceMemory=memory;
   const origin=old?.sourceDoc||form.sourceDoc;
   if(origin&&entry.demandId===(old?.demandId??Number(form.dataset.back)))entry.sourceDoc=origin;
+  if(entry.sourceDoc&&(old?.sourceDocMark||form.sourceDocMark))entry.sourceDocMark=old?.sourceDocMark||form.sourceDocMark;
   const validDay=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
   if(!validDay(entry.meetingDate)||entry.dueDate&&!validDay(entry.dueDate)){error.textContent='请检查会议日期和下次跟进日期。';return;}
   if(entry.demandId&&entry.demandId!==old?.demandId&&!rows.some(r=>r.id===entry.demandId)){

@@ -2,8 +2,8 @@
 // Pure, read-only signals. Derive them again from the visible revision instead
 // of maintaining a shadow project status or sending any data to a model.
 globalThis.ProjectFocus=(()=>{
-  const label={state:'状态核对',blocker:'阻塞',proposal:'变更建议',intake:'待收录',due:'到期跟进',review:'假设复核',analysis:'实验分析'};
-  const order=['state','blocker','proposal','intake','due','review','analysis'];
+  const label={state:'状态核对',blocker:'阻塞',proposal:'变更建议',intake:'待收录',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
+  const order=['state','blocker','proposal','intake','due','source','review','analysis'];
   const stamp=value=>ProjectDocs.mark(value);
   const time=v=>Date.parse(v)||0;
   const date=v=>time(v)?new Date(time(v)+8*3600000).toISOString().slice(0,10):'';
@@ -21,6 +21,7 @@ globalThis.ProjectFocus=(()=>{
   function compact(n){
     return {id:n.id,kind:n.kind,version:n.version,seq:n.seq,state:n.state,segment:n.segment||null,at:n.at,
       mine:!!n.mine,personal:!!n.personal,doc:n.doc||null,source:FlowMemory.sourceName(n),
+      ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{}),
       text:clip(n.text,120),hint:FlowMemory.statusHint(n,''),wait:waits(n.text)};
   }
   function projectNotes(notes){
@@ -33,7 +34,7 @@ globalThis.ProjectFocus=(()=>{
       if(group.length>8)limited=true;
       for(const n of group.slice(0,8)){
         const item=compact(n);
-        if(item.hint||kind==='blocker'||kind==='hypothesis')items.push(item);
+        if(item.hint||item.extract||kind==='blocker'||kind==='hypothesis')items.push(item);
       }
     }
     return {items,limited};
@@ -94,11 +95,22 @@ globalThis.ProjectFocus=(()=>{
         reason:parts([item.label,item.date,item.date===today?'今天到期':'已逾期'])});
     }
     const segment=stage?.number;
+    const changed=new Set();
+    for(const note of open.filter(n=>n.mine&&n.kind!=='blocker'&&n.extract)){
+      const source=FlowExtract.change(note,docs);
+      if(!source?.reason)continue;
+      changed.add(note.id);
+      push('source',[note.id,note.version,note.doc.id,source.doc?'changed':'unavailable'],{
+        note,doc:source.doc,title:clip(note.text,64),action:'核对原文',
+        reason:parts(['摘录自 v'+note.doc.version,source.doc&&'「'+clip(source.doc.title,48)+'」',source.reason,
+          '已保存内容不会自动修改。'])});
+    }
     const analyses=docs.filter(d=>!d.archived&&d.kind==='实验分析'&&d.basis?.segment===segment);
     const observing=!!(row.state==='实验中'&&row.visibility!=='private'&&snapshot?.overviewKey&&
       snapshot.segment===segment&&snapshot.pairedThrough&&snapshot.lines?.length&&!snapshot.failed);
     const matching=observing&&latest(analyses.filter(d=>d.basis.scope==='overview'&&d.basis.key===snapshot.overviewKey));
     for(const note of open.filter(n=>n.kind==='hypothesis'&&n.mine)){
+      if(changed.has(note.id))continue;
       if(note.wait??waits(note.text)){
         if(!observing||note.segment!==segment||snapshot.incomplete!==false)continue;
         push('review',[note.id,note.version,snapshot.overviewKey],{note,doc:matching||undefined,snapshot,
@@ -106,7 +118,7 @@ globalThis.ProjectFocus=(()=>{
           reason:'第 '+segment+' 段已到的完整自然日均有主指标配对数据。请核对实验，不代表假设已获支持。'});
         continue;
       }
-      const linked=note.doc&&docs.find(d=>d.id===note.doc.id&&!d.archived&&d.version>note.doc.version);
+      const linked=!note.extract&&note.doc&&docs.find(d=>d.id===note.doc.id&&!d.archived&&d.version>note.doc.version);
       const related=note.segment&&note.segment===segment&&matching&&time(matching.updated)>time(note.at)&&
         matching.id!==note.doc?.id&&matching;
       const doc=linked||related;

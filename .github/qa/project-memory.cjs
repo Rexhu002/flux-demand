@@ -203,6 +203,11 @@ async function main(){
     await attention.database(page,url,query,out);
     await page.close();page=await fresh();
     await require('./project-story.cjs')(page,url+projects,out);
+    const extracts=require('./project-extract.cjs');
+    await page.close();page=await fresh();
+    await extracts(page,url+projects,out);
+    await page.close();page=await fresh();
+    await extracts(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

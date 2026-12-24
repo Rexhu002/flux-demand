@@ -231,6 +231,8 @@ function identity(collection,row){
       if(!row.demandId||!doc||!text(doc.id,64)||!/^[a-zA-Z0-9_-]+$/.test(doc.id)||
         !Number.isSafeInteger(doc.version)||doc.version<1||Object.keys(doc).length!==2)invalid('请核对跟进关联的项目文档');
     }
+    if(row.sourceDocMark!==undefined&&(!row.sourceDoc||!text(row.sourceDocMark,24)||
+       !/^[a-z0-9]{1,7}-[a-z0-9]{1,7}-[a-z0-9]{1,7}$/.test(row.sourceDocMark)))invalid('请核对跟进关联的文档条目');
     if(!text(row.id,80)||!/^[a-zA-Z0-9-]+$/.test(row.id)||!text(row.text,2000)||!row.text.trim()||
       !day(row.meetingDate)||!text(row.meeting,120)||!text(row.owner,256)||(row.dueDate!==''&&!day(row.dueDate))||
       (row.demandId!==null&&(!Number.isSafeInteger(row.demandId)||row.demandId<1))||!statuses.includes(row.status)||

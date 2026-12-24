@@ -45,7 +45,7 @@ globalThis.ProjectStory=(()=>{
     const {type,id}=e.source;
     if(type==='inbox')return '<button type="button" class="v-link" data-vs="history">处理记录</button>';
     const sub=type==='memory'||type==='docs'?id:type==='history'?'changes':'';
-    return label[type]?'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,sub))+'">'+label[type]+icon('right')+'</a>':'';
+    return label[type]?'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,sub,type==='docs'?e.source.version:undefined))+'">'+label[type]+icon('right')+'</a>':'';
   }
   function card(row,e){
     const flags=[e.segment&&!e.title.includes('第 '+e.segment+' 段')?'第 '+e.segment+' 段':'',e.detail];

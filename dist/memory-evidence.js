@@ -26,7 +26,7 @@ globalThis.FlowEvidence=(()=>{
     const records=notes.filter(n=>n.state!=='withdrawn').map(n=>{
       const entry=note(n),review=FlowMemory.review(n,docs,stages.at(-1)?.number);
       if(n.segment)entry.title+=' · 第 '+n.segment+' 段';
-      if(review.length)entry.title+=' · '+review.join(' · ')+'，请复核';
+      if(review.length){entry.warning=review.join(' · ')+'，请复核';entry.title+=' · '+entry.warning;}
       return entry;
     });
     for(const d of docs){

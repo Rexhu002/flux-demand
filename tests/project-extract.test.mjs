@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openDatabase} from '../server/sqlite.mjs';
+import {workbenchApi} from '../server/member-access.mjs';
+import '../dist/project-docs.js';
+import '../dist/memory-extract.js';
+const {items}=globalThis.FlowExtract;
+const owner={issuer:'test',owner:true,subject:'qa-owner'};
+const admin={issuer:'test',subject:'qa-manager'};
+const doc={id:'meeting',kind:'会议纪要',version:1,updated:'2026-12-01T14:00:00Z',title:'周会结论',
+  body:'## 决定\n- 保持两组原方案\n## 待验证\n1. 新用户可能更敏感\n## 待跟进\n- 检查分区\n- 复核版位'};
+const base={id:1,title:'素材排序',owner:'',state:'实验中',cat:'广告体验',priority:'P1 高',sidStart:'2026-12-05',
+  created:'2026-12-01',updated:'2026-12-02',logs:[],projectDocs:[doc]};
+const endpoint='/api/project-memory?id=1',index=endpoint+'&view=extracts&document=meeting';
+async function setup(t,first=doc){
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const record={...base,projectDocs:[first]};
+  const query=(sql,...params)=>db.prepare(sql).bind(...params).all().results;
+  async function call(path,body,status=200,actor=owner){
+    const url=new URL(path,'https://test.example');
+    url.searchParams.set('company','default');
+    const req=new Request(url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+    const res=await workbenchApi(req,db,{},'',actor);
+    const data=await res.json();
+    if(status===null)return res.status;
+    assert.equal(res.status,status,JSON.stringify(data).slice(0,300));return data;
+  }
+  const set=(revision,v)=>call('/api/workspace',{revision,changes:[{c:'demands',k:'1',v}]});
+  await set(0,record);
+  await call('/api/team-access',{revision:0,operation:{type:'saveMember',id:admin.subject,subject:admin.subject,
+    displayName:'负责人乙',roleId:'system:admin',demandIds:[],revenueScopes:[],expiresAt:null}});
+  const {version}=await call(endpoint);
+  const extract=(i=0,change={})=>{
+    const c=items(first)[i];
+    return {op:'add',eventId:crypto.randomUUID(),text:c.text,kind:c.intent,doc:{id:first.id,version:first.version},
+      demandVersion:version,extractLine:c.line,...change};
+  };
+  return {call,set,query,extract,version,record};
+}
+test('extract only explicit headings and signposted single lines, ignoring prose, placeholders, quotes, completed items and code',()=>{
+  const body=[
+    '待办：核对 SID','[ ] 核对分流','## 下一步','- [x] 无须再做',' - [ ] 确认版位',
+    '- 确认版位','- 已取消 项目','> 待办：这是引用','~~~md','## 决定','- 这是示例','~~~',
+    '    阻塞：缩进代码','## 已确认事项','1. 保持原策略','- 是否需要换组？','- 待补充','## 实验数据',
+    '- 消耗 +7.0%','- 已结束','## 待验证','- 暂无','## 进展','已上线','## 阻塞','等待补齐',
+    '## 其他','* **决定**：重新对账','阻塞：'+'测'.repeat(501),'参与方说今天卡在沟通','__proto__：原型'].join('\n');
+  assert.deepEqual(items({...doc,body}).map(c=>[c.intent,c.line,c.text]),[
+    ['follow',1,'核对 SID'],['follow',2,'核对分流'],['follow',5,'确认版位'],
+    ['decision',15,'保持原策略'],['hypothesis',16,'是否需要换组？'],
+    ['progress',24,'已上线'],['blocker',26,'等待补齐'],['decision',28,'重新对账']]);
+  assert.deepEqual(items({...doc,archived:true}),[]);
+  assert.deepEqual(items({...doc,version:0}),[]);
+  assert.equal(items(doc).length,4);
+  for(const assistant of ['company','local'])assert.ok(items({...doc,assistant}).every(c=>c.intent==='hypothesis'));
+});
+test('document excerpt is authenticated against saved text, source line, type and revision, never writing a demand',async t=>{
+  const {call,query,extract,version}=await setup(t);
+  const before=await call('/api/workspace');
+  assert.deepEqual(await call(index),{version,docVersion:1,items:[]});
+  for(const info of [{text:'别的内容'},{kind:'progress'},{extractLine:3},{doc:{id:'foreign',version:1}},{doc:{id:doc.id,version:2}}])
+    await call(endpoint,extract(0,info),409);
+  for(const info of [{doc:undefined},{extractLine:0},{extractLine:'2'},{origin:{kind:'document'}}])
+    await call(endpoint,extract(0,info),400);
+  await call(endpoint,extract(2,{kind:'progress'}),409);
+  const action=extract();
+  const {item:n}=await call(endpoint,action);
+  assert.equal((await call(endpoint,action)).replayed,true);
+  assert.equal(n.segment,null);
+  assert.equal(n.recordedSegment,1);
+  assert.deepEqual(n.origin,{kind:'document',via:'',docId:'meeting',label:doc.title,intent:'decision',line:2,quote:n.text,at:doc.updated});
+  assert.equal(n.origin.quote,action.text);
+  assert.equal(FlowMemory.statusHint(n,'开发中'),'');
+  const linked=await call(index);
+  assert.deepEqual(linked.items,[{line:2,docVersion:1,version:1,id:n.id,state:'open',kind:'decision'}]);
+  assert.doesNotMatch(JSON.stringify(linked),/保持两组|检查分区|负责人乙|周会结论/);
+  assert.deepEqual((await call('/api/workspace')).records,before.records);
+  assert.doesNotMatch(JSON.stringify(query("SELECT * FROM audit_events WHERE action='project.memory'")),/保持两组|周会结论|meeting/);
+  await call(index,null,403,{issuer:'test',subject:'unknown'});
+  await call(endpoint+'&view=extracts&document=unknown',null,404);
+});
+test('concurrent reviewers, moved lines, newer text, corrections, and withdrawal preserve one active source',async t=>{
+  const {call,set,query,record,extract,version}=await setup(t);
+  const both=await Promise.all([call(endpoint,extract(1),null),call(endpoint,extract(1),null,admin)]);
+  assert.deepEqual(both.slice().sort(),[200,409]);
+  const author=both[0]===200?owner:admin;
+  assert.equal(query('SELECT * FROM project_memory').length,1);
+  const linked=(await call(index,null,200,admin)).items[0];
+  const moved=ProjectDocs.put([doc],{...doc,body:'新版本\n'+doc.body},'2026-12-05T10:00:00Z');
+  await set(1,{...record,projectDocs:moved});
+  const after=await call(index);
+  assert.notEqual(version,after.version);
+  assert.equal(after.items[0].line,5);assert.equal(after.items[0].docVersion,1);
+  const latest=()=>extract(1,{demandVersion:after.version,doc:{id:doc.id,version:2},extractLine:5});
+  await call(endpoint,extract(),409);
+  await call(endpoint,latest(),409);
+  const {item:corrected}=await call(endpoint,{op:'correct',eventId:'correct1',kind:'hypothesis',text:'补充后重新对账',
+    id:linked.id,baseVersion:1,demandVersion:after.version},200,author);
+  assert.equal(corrected.doc.version,1);assert.equal(corrected.origin.quote,'新用户可能更敏感');
+  await call(endpoint,latest(),409);
+  await call(endpoint,{op:'withdraw',eventId:'withdraw1',id:linked.id,baseVersion:2,demandVersion:after.version},200,author);
+  assert.deepEqual((await call(index)).items,[]);
+  await call(endpoint,latest(),200,admin);
+  assert.equal((await call(index)).items[0].docVersion,2);
+  const revised=ProjectDocs.put(moved,{...moved[0],body:moved[0].body.replace('新用户','老用户')},'2026-12-06T10:00:00Z');
+  await set(2,{...record,projectDocs:revised});
+  assert.deepEqual((await call(index)).items,[]);
+  const fresh=await call(endpoint,extract(1,{demandVersion:(await call(index)).version,
+    text:'老用户可能更敏感',doc:{id:doc.id,version:3},extractLine:5}));
+  assert.equal(fresh.item.origin.line,5);
+});
+test('model wording does not turn into a verified decision, an action or a state suggestion',async t=>{
+  const {call,extract,version}=await setup(t,{...doc,assistant:'company',body:'## 已确认事项\n项目已暂停\n## 下一步\n调整流量'});
+  await call(endpoint,extract(0,{kind:'decision'}),409);
+  const n=(await call(endpoint,extract())).item;
+  assert.equal(n.kind,'hypothesis');
+  assert.equal(FlowMemory.generated(n),true);
+  assert.equal(FlowMemory.statusHint(n,'实验中'),'');
+  const edit={id:n.id,demandVersion:version,baseVersion:1,op:'correct',eventId:'amendment',text:'先继续观察'};
+  await call(endpoint,{...edit,kind:'decision'},422);
+  const revised=(await call(endpoint,{...edit,kind:'hypothesis'})).item;
+  assert.deepEqual(revised.doc,n.doc);
+  assert.equal(revised.origin.quote,n.text);
+  const checked=(await call(endpoint,{id:n.id,demandVersion:version,op:'verify',baseVersion:2,eventId:'verify',
+    state:'refuted',result:'已核对项目，仍在实验中'})).item;
+  assert.equal(checked.state,'refuted');
+  assert.match(FlowMemory.sourceName(checked),/公司 AI/);
+});
+test('an excerpt collected privately does not block or expose a new public review',async t=>{
+  const {record,call,set,extract}=await setup(t);
+  await set(1,{...record,visibility:'private'});
+  const mine=await call(endpoint,extract(0,{demandVersion:(await call(index)).version}));
+  assert.equal(mine.item.personal,true);
+  await call(index,null,404,admin);
+  await set(2,{...record,visibility:'workspace'});
+  const view=await call(index,null,200,admin);
+  assert.deepEqual(view.items,[]);
+  const publicNote=(await call(endpoint,extract(0,{demandVersion:view.version}),200,admin)).item;
+  const links=(await call(index,null,200,admin)).items;
+  assert.equal(links.length,1);assert.equal(links[0].id,publicNote.id);
+  assert.equal((await call(endpoint,null,200,admin)).items.length,1);
+});
+
+test('a relocated line needs no review, unlike a changed statement, category or segment',async t=>{
+  const {record,call,set,extract}=await setup(t);
+  const note=(await call(endpoint,extract(1))).item;
+  const moved=ProjectDocs.put([doc],{...doc,body:'补充背景\n'+doc.body},'2026-12-12T12:00:00Z');
+  await set(1,{...record,projectDocs:moved});
+  const read=async()=> (await call('/api/project-memory?view=attention&ids=1')).projects[0].items;
+  const focus=async docs=>ProjectFocus.detect({row:record,docs,notes:await read(),stage:{number:1},today:'2026-12-12'});
+  assert.deepEqual(FlowMemory.review(note,moved,1),[]);
+  assert.deepEqual(await focus(moved),[]);
+  const summary=(await read())[0];
+  assert.ok(summary.extract);
+  assert.equal(summary.origin,undefined);
+  assert.match(FlowExtract.change(note,[{...moved[0],basis:{segment:2}}]).reason,/实验段/);
+  const updated=ProjectDocs.put(moved,{...moved[0],body:doc.body.replace('## 待验证','## 阻塞')},'2026-12-13T12:00:00Z');
+  await set(2,{...record,projectDocs:updated});
+  assert.match(FlowMemory.review(note,updated,1).join(' '),/v3 未找到原摘录/);
+  const alerts=await focus(updated);
+  assert.deepEqual(alerts.map(x=>x.kind),['source']);
+  assert.equal(alerts[0].note.id,note.id);
+  assert.match((await focus([]))[0].reason,/原文档不可用/);
+  assert.deepEqual((await call(endpoint)).items.map(n=>n.origin.quote),[note.text]);
+});
+
+test('versioned local links stay internal and text limits match follow-ups and notes',()=>{
+  const link='#projects/12/docs/meeting_5/v13';
+  assert.match(ProjectDocs.markdown('[来源]('+link+')'),/href="#projects\/12\/docs\/meeting_5\/v13"/);
+  for(const suffix of ['/v0','/v1/x','/v3?x','/v1"onclick="test','/v-1']){
+    assert.doesNotMatch(ProjectDocs.markdown('[来源](#projects/12/docs/meeting_5'+suffix+')'),/<a /);
+  }
+  for(const length of [500,501,2000,2001]){
+    const sample={...doc,body:'待办：'+'示'.repeat(length)};
+    assert.equal(items(sample).length,+(length<=2000));
+    assert.equal(items({...sample,assistant:'local'}).length,+(length<=500));
+  }
+});

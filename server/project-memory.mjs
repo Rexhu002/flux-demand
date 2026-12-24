@@ -1,3 +1,5 @@
+import '../dist/project-docs.js';
+import '../dist/memory-extract.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -17,6 +19,8 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(signals?request.method!=='GET'||ids.length>50||!ids.every(valid):!valid(rawId))invalid();
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
+  const extracts=qs.get('view')==='extracts',docId=qs.get('document');
+  if(extracts&&(post||!model.validId(docId)))invalid();
   let command;
   if(post){
     if(request.headers.get('sec-fetch-site')==='cross-site')fail(403,'请在工作台内提交记录');
@@ -81,13 +85,26 @@ export async function projectMemoryApi(request,db,company,actor,author){
       OR json_array_length(d.payload,'$.segmentHistory')>0
     THEN 1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0) END segment
     ${post?",COALESCE(json_array_length(d.payload,'$.logs'),0) AS legacy":''}
-    ${command?.doc?",json_extract(d.payload,'$.projectDocs') AS docs":''}${guard}`,args);
+    ${command?.doc||extracts?",json_extract(d.payload,'$.projectDocs') AS docs":''}${guard}`,args);
   if(!target)fail(404,'未找到可查看的项目');
   const scope=`m.company=? AND m.demand=? AND m.detached=0 AND (m.private_to='' OR m.private_to=?)
       AND EXISTS(SELECT 1 ${guard} AND d.record_version=?)`;
   const keys=[company,id,principal,...args,target.version];
   const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine';
   const decode=r=>({...JSON.parse(r.payload),seq:r.seq,mine:!!r.mine});
+  if(extracts){
+    const doc=JSON.parse(target.docs||'[]').find(d=>d.id===docId&&!d.archived);
+    if(!doc)fail(404,'文档不存在或已归档。');
+    const clips=globalThis.FlowExtract.items(doc);
+    // The browser needs links for excerpts it can already see. Never send
+    // old document lines, personal notes or a second copy of the document.
+    const rows=clips.length?await query(`SELECT m.payload FROM project_memory m WHERE ${scope} AND ${current}
+      AND m.private_to=? AND m.state<>'withdrawn' AND json_extract(m.payload,'$.origin.docId')=?
+      AND json_extract(m.payload,'$.origin.quote') IN (SELECT value FROM json_each(?))`,
+      [...keys,target.personal?principal:'',docId,JSON.stringify(clips.map(c=>c.text))]):[];
+    const items=globalThis.FlowExtract.summary(doc,rows.map(r=>JSON.parse(r.payload)));
+    return reply({items,version:target.version,docVersion:doc.version});
+  }
   if(!post){
     const history=qs.get('history'),kind=qs.get('kind'),q=qs.get('q')?.trim(),before=qs.get('before');
     const limit=Number(qs.get('limit')||40);
@@ -139,9 +156,16 @@ export async function projectMemoryApi(request,db,company,actor,author){
   }
   const at=new Date().toISOString(),nonce=crypto.randomUUID();
   const next=model.evolve(prior,command,{at,author,segment:target.segment,docs:JSON.parse(target.docs||'[]'),personal:!!target.personal});
+  // Reordering a list or saving a new version with the same excerpt should
+  // not create another task. Check the latest state in the insertion itself.
+  const unique=command.extractLine?` AND NOT EXISTS(SELECT 1 FROM project_memory m
+    WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to=? AND ${current}
+      AND m.state<>'withdrawn' AND json_extract(m.payload,'$.origin.docId')=?
+      AND json_extract(m.payload,'$.origin.intent')=? AND json_extract(m.payload,'$.origin.quote')=?)`:'';
   const [written]=await db.batch(memoryStatements(db,{company,id,next,actor,principal,author,hash,nonce,eventId:command.eventId,
-    legacy:target.legacy,condition:`SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?`,
-    bindings:[...args,target.version,target.personal]}));
+    legacy:target.legacy,condition:`SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?${unique}`,
+    bindings:[...args,target.version,target.personal,...(command.extractLine?
+      [company,id,target.personal?principal:'',next.origin.docId,next.origin.intent,next.origin.quote]:[])]}));
   const item=await replay();
   if(!item)conflict();
   return reply({item,replayed:!written.meta.changes});

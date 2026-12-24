@@ -19,8 +19,8 @@ globalThis.FlowMemory=(()=>{
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify';
     only(input,['eventId','op','demandVersion',...(op!=='add'?['id','baseVersion']:[]),
-      ...(edit?['kind','text']:[]),...(verify?['state','result']:[]),...(edit||verify?['doc']:[])]);
-    const {eventId,demandVersion,id,baseVersion,kind,state,doc}=input;
+      ...(edit?['kind','text']:[]),...(verify?['state','result']:[]),...(edit||verify?['doc']:[]),...(op==='add'?['extractLine']:[])]);
+    const {eventId,demandVersion,id,baseVersion,kind,state,doc,extractLine}=input;
     if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100)fail('记录编号或项目版本无效');
     if(op!=='add'&&(!validId(id)||!Number.isSafeInteger(baseVersion)||baseVersion<1))fail('请选择要更新的记录');
     if(edit&&(typeof kind!=='string'||!Object.hasOwn(kinds,kind)))fail('请选择记录类型');
@@ -29,9 +29,11 @@ globalThis.FlowMemory=(()=>{
       only(doc,['id','version']);
       if(!validId(doc.id)||!Number.isSafeInteger(doc.version)||doc.version<1)fail('关联文档无效');
     }
+    if(extractLine!==undefined&&(!doc||!Number.isSafeInteger(extractLine)||extractLine<1||extractLine>30001))
+      fail('请核对摘录所在的文档和行号');
     return {op,eventId,demandVersion,...(op==='add'?{}:{id,baseVersion}),...(edit?{kind,text:body(input.text)}:{}),
       ...(verify?{state,result:input.result==null||input.result===''?'':body(input.result)}:{}),
-      ...(doc?{doc:{id:doc.id,version:doc.version}}:{})};
+      ...(doc?{doc:{id:doc.id,version:doc.version}}:{}),...(extractLine?{extractLine}:{})};
   }
   function evolve(before,c,{at,author,segment,docs,personal}){
     if(c.op!=='add'){
@@ -52,9 +54,18 @@ globalThis.FlowMemory=(()=>{
     }
     if(c.op==='reopen'&&before.state==='open')fail('记录仍在跟进中。',409);
     if(c.op==='correct'||c.op==='add'){
-      if(before?.origin?.kind==='agent'&&c.kind!=='hypothesis')
+      if(generated(before)&&c.kind!=='hypothesis')
         fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
+      if(before?.origin?.kind==='document'){
+        if(c.doc&&(c.doc.id!==before.doc.id||c.doc.version!==before.doc.version))fail('文档摘录须保留原始来源。',409);
+        next.doc=before.doc;
+      }
+      if(c.extractLine){
+        const doc=docs.find(d=>d.id===c.doc.id);
+        next.origin=FlowExtract.origin(doc,c);
+        next.segment=doc.basis?.segment||null;
+      }
     }
     return {...next,state:'open',result:'',verificationDoc:null};
   }
@@ -63,8 +74,11 @@ globalThis.FlowMemory=(()=>{
     for(const event of events)if((byId.get(event.id)?.version||0)<event.version)byId.set(event.id,event);
     return [...byId.values()].sort((a,b)=>b.seq-a.seq);
   }
-  const origins={message:'群消息',agent:'AI 推断',system:'系统摘要'};
-  const sourceName=item=>Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:'';
+  const origins={message:'群消息',agent:'AI 推断',system:'系统摘要',document:'文档摘录'};
+  const generated=item=>item?.origin?.kind==='agent'||item?.origin?.kind==='document'&&!!item.origin.via;
+  const sourceName=item=>item.origin?.kind==='document'&&item.origin.via?
+    (item.origin.via==='company'?'公司 AI 文档':'助理文档')+' · 摘录':
+    Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:'';
   const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
   // Explicit questions only. A statement such as “今天要关注点击率” stays a note.
   function attentionQuestion(text){
@@ -90,6 +104,11 @@ globalThis.FlowMemory=(()=>{
     if(item.segment&&segment&&item.segment!==segment)flags.push('已切至第 '+segment+' 段');
     for(const ref of [item.doc,item.verificationDoc]){
       if(!ref)continue;
+      if(ref===item.doc&&item.origin?.kind==='document'){
+        const check=FlowExtract.change(item,docs);
+        if(check?.reason)flags.push(check.reason);
+        continue;
+      }
       const doc=docs.find(d=>d.id===ref.id);
       if(!doc||doc.archived)flags.push('原文档不可用');
       else if(doc.version!==ref.version)flags.push('文档 v'+ref.version+' 已更新至 v'+doc.version);
@@ -109,5 +128,5 @@ globalThis.FlowMemory=(()=>{
     const found=choices.filter(([,pattern])=>pattern.test(text));
     return found.length===1&&found[0][0]!==current?found[0][0]:'';
   }
-  return {review,statusHint,kinds,states,operations,stateName,sourceName,validId,command,evolve,latest,classify,attentionQuestion};
+  return {review,statusHint,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion};
 })();

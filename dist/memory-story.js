@@ -4,7 +4,7 @@
 globalThis.FlowStory=(()=>{
   const labels={decision:'决定与结论',experiment:'实验分段',doc:'项目文档',note:'项目手记',
     follow:'跟进与引用',change:'项目变更'};
-  const origins={message:'群消息',agent:'AI 推断',system:'系统摘要'};
+  const origins={message:'群消息',agent:'AI 推断',system:'系统摘要',document:'文档摘录'};
   const join=parts=>parts.filter(Boolean).join(' · ');
   const validSegment=n=>Number.isSafeInteger(n)&&n>0?n:null;
   function time(at){
@@ -20,6 +20,7 @@ globalThis.FlowStory=(()=>{
     if(/群里|群聊|群消息|如流/.test(q))return 'message';
     if(/(?:AI|Agent|模型)\s*(?:的)?(?:线索|推断|猜测|假设|待验证|推测|收录)/i.test(q))return 'agent';
     if(/系统摘要/.test(q))return 'system';
+    if(/文档摘录|摘自文档|从文档.{0,5}(?:收录|记下|摘录)/.test(q))return 'document';
     return '';
   }
   function question(q){
@@ -45,11 +46,12 @@ globalThis.FlowStory=(()=>{
       tag=FlowMemory.stateName(note);
       segment=validSegment(note.segment);
       const origin=note.origin;
-      at=origin?.at||note.created||note.at;
+      at=origin?.kind==='document'?note.created:origin?.at||note.created||note.at;
       title=join([FlowMemory.sourceName(note),origin?.label,tag]);
-      detail=join([note.author&&note.author+(origin?' 收录':' 记录'),origin&&time(note.created)&&'收录于 '+time(note.created).slice(0,16),
+      detail=join([note.author&&note.author+(origin?' 收录':' 记录'),
+        origin?.kind==='document'?'文档 v'+note.doc.version+' 第 '+origin.line+' 行':origin&&time(note.created)&&'收录于 '+time(note.created).slice(0,16),
         origin?.edited&&'收录时有调整',note.version>1&&FlowMemory.operations[note.op]+'于 '+time(note.at).slice(0,16),
-        'v'+note.version,note.personal&&'仅自己可见']);
+        'v'+note.version,note.personal&&'仅自己可见',r.warning]);
     }else if(r.group==='experiment'){
       type=r.decision||r.conclusion?'decision':'experiment';
       tag=r.decision?'实验决策':r.conclusion?'人工结论':'切换分段';
@@ -87,7 +89,7 @@ globalThis.FlowStory=(()=>{
   function select(events,{kind='',segment=null,query='',around=null,origin=''}={}){
     if(around&&!events.some(e=>e.change&&e.segment===around))return [];
     const term=query.trim().toLowerCase();
-    return events.filter(e=>(!origin||e.item?.origin?.kind===origin)&&(!kind||kind===e.type)&&(!segment||(segment==='none'?!e.segment:e.segment===Number(segment)))&&
+    return events.filter(e=>(!origin||e.item?.origin?.kind===origin||origin==='agent'&&FlowMemory.generated(e.item))&&(!kind||kind===e.type)&&(!segment||(segment==='none'?!e.segment:e.segment===Number(segment)))&&
       (!around||(around>1&&[around-1,around].includes(e.segment)))&&
       (!term||[e.title,e.text,e.tag,e.detail,e.day].join(' ').toLowerCase().includes(term)));
   }

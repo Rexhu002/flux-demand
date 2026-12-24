@@ -92,7 +92,7 @@ globalThis.ProjectContext=(()=>{
     const parts=reply.lines.map(r=>{
       const {type,id,version}=r.source;
       const page=type==='inbox'?'memory':type;
-      const href=ProjectSpace.path(row,page,['memory','docs'].includes(type)?id:type==='history'?'changes':'');
+      const href=ProjectSpace.path(row,page,['memory','docs'].includes(type)?id:type==='history'?'changes':'',type==='docs'?version:undefined);
       const info=['['+label(r)+(version?' v'+version:'')+']('+href+')',r.local?.slice(0,16)||r.at&&activityTime(r.at)];
       if(type==='inbox'&&r.pending)info.push('生成时仍待确认');
       return '## '+quote(r.title).replace(/[\r\n]+/g,' ')+'\n'+quote(r.text)+'\n\n> 依据 · '+info.filter(Boolean).join(' · ');

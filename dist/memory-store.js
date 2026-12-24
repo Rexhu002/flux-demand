@@ -40,8 +40,14 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,kind,q,withdrawn}){
+    function localPage({before,limit=40,history,kind,q,withdrawn,view,document:docId}){
       const events=localEvents(),latest=FlowMemory.latest(events);
+      if(view==='extracts'){
+        const doc=ProjectWriter.docs(row).find(d=>d.id===docId&&!d.archived);
+        if(!doc)throw Error('文档不存在或已归档。');
+        const personal=row.visibility==='private';
+        return {items:FlowExtract.summary(doc,latest.filter(n=>!!n.personal===personal)),version:'demo',docVersion:doc.version};
+      }
       let list=history?events.filter(e=>e.id===history).reverse():latest.filter(e=>
         (e.state==='withdrawn')===(withdrawn==='1')&&(!kind||kind===e.kind)&&
         (!q||(e.text+'\n'+e.result).toLowerCase().includes(q.toLowerCase())));
@@ -66,6 +72,8 @@ globalThis.FlowMemoryStore=(()=>{
         docs:ProjectWriter.docs(row),segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'});
       Object.assign(item,{mine:true,eventId:c.eventId,seq:(events.at(-1)?.seq||0)+1});
       if(origin){item.origin=origin;item.segment=sourceSegment??null;}
+      if(c.extractLine&&FlowMemory.latest(events).some(n=>n.state!=='withdrawn'&&!!n.personal===item.personal&&
+        FlowExtract.same(n.origin,item.origin)))throw Error('这条原文已被收录，请查看现有手记。');
       try{localStorage.setItem(storageKey,JSON.stringify([...events,item]));}
       catch{throw Error('浏览器未能保存记录，输入已保留。请检查本机存储空间。');}
       return {item};

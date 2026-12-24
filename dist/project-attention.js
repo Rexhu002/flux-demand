@@ -39,14 +39,15 @@ globalThis.ProjectAttention=(()=>{
       numbers(snapshot,true)+(snapshot?'<p>'+esc([...snapshot.coverage,'统计范围 '+referencePeriodText(snapshot.period)].join('\n'))+'</p>':'')+
       '<div class="v-tools">'+(note?go(row,'memory',note.id,'查看手记 · v'+note.version):'')+
       (doc?go(row,'docs',doc.id,(item.kind==='analysis'?'上次分析':'查看文档')+' · v'+doc.version):'')+
-      (item.kind==='due'||done?go(row,item.work?.label==='排期'?'history':'follow','',item.work?.label==='排期'?'查看时间线':'跟进记录'):'')+
+      (item.kind==='due'||done?go(row,item.work?.label==='排期'?'history':'follow',item.work?.label==='排期'?'changes':'',item.work?.label==='排期'?'查看时间线':'跟进记录'):'')+
       (snapshot?go(row,'experiments','','核对实验'):'')+
-      (item.kind==='state'?go(row,'history','','查看变更'):'')+'</div></div>';
+      (item.kind==='state'?go(row,'history','changes','查看变更'):'')+'</div></div>';
   }
   function action(item){
     const {row,kind}=item;
     if(kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
     if(kind==='due'||item.done&&(item.stale||!item.note.mine))return go(row,'follow','',item.work?.label==='排期'?'查看安排':'查看跟进');
+    if(kind==='source')return go(row,'memory',item.note.id,'核对原文');
     if(kind==='blocker'&&item.note.personal)return go(row,'memory',item.note.id,'查看手记');
     return btn('act',esc(item.action),'va-act');
   }

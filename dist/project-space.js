@@ -3,9 +3,14 @@
 globalThis.ProjectSpace=(()=>{
   const sections={overview:'概览',memory:'项目记忆',docs:'项目文档',experiments:'实验与分析',follow:'跟进与结论',history:'项目脉络'};
   const compact={overview:'概览',memory:'记忆',docs:'文档',experiments:'实验',follow:'跟进',history:'脉络'};
-  const route=hash=>hash==='#projects/attention'?[hash,null,'attention']:
-    /^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+))?)?)?$/.exec(hash||'');
-  const path=(r,page='',doc='')=>'#projects/'+r.id+(page?'/'+page:'')+(doc?'/'+doc:'');
+  function route(hash){
+    if(hash==='#projects/attention')return [hash,null,'attention'];
+    const match=/^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+)(?:\/v([1-9]\d{0,15}))?)?)?)?$/.exec(hash||'');
+    if(match?.[4]&&(match[2]!=='docs'||!Number.isSafeInteger(+match[4])))return null;
+    return match;
+  }
+  const path=(r,page='',doc='',version)=>'#projects/'+r.id+(page?'/'+page:'')+(doc?'/'+doc:'')+
+    (doc&&page==='docs'&&Number.isSafeInteger(version)&&version>0?'/v'+version:'');
   const link=(href,text,cls='v-link')=>'<a class="'+cls+'" href="'+esc(href)+'">'+text+'</a>';
   const btn=(key,text,cls='outline')=>'<button type="button" class="'+cls+'" data-v2="'+key+'">'+text+'</button>';
   const stamp=iso=>iso?new Date(iso).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'}):'';
@@ -34,7 +39,7 @@ globalThis.ProjectSpace=(()=>{
     return '<span class="v-next">'+(when?'<time class="'+(item.date<=today?'v-due':'')+'">'+esc(item.date<today?'逾期 · '+when:when)+'</time>':'')+
       '<span>'+esc([assignmentDisplay(item.owner)||item.owner,text].filter(Boolean).join(' · '))+
       (memory?'<br>'+link(path(active,'memory',memory.id),'项目记忆 · v'+Number(memory.version)):'')+
-      (doc?'<br>'+link(path(active,'docs',doc.id),esc(doc.title)+' · v'+Number(origin.version)+(doc.version!==origin.version?'（已更新）':'')):'')+'</span></span>'+(full?projectProgress.follow(item,active):'');
+      (doc?'<br>'+link(path(active,'docs',doc.id,doc.version===origin.version?undefined:origin.version),esc(doc.title)+' · v'+Number(origin.version)+(doc.version!==origin.version?'（已更新）':'')):'')+'</span></span>'+(full?projectProgress.follow(item,active):'');
   }
   function directory(){
     const current=projectProgress.list(rows,feedbackRecords(),reportToday());
@@ -113,9 +118,9 @@ globalThis.ProjectSpace=(()=>{
       '<section class="v-card">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+ProjectWriter.recent(row)+'</section>'+
       '<section class="v-card">'+heading('最近动态',link(path(row,'history'),'项目脉络'))+(row.logs||[]).slice(-3).reverse().map(l=>'<p class="v-change"><time>'+stamp(l.at)+'</time>'+esc(l.text)+'</p>').join('')+'</section></div></div>';
   }
-  function body(row,page,id){
+  function body(row,page,id,version){
     if(page==='memory')return MemoryPanel.page(row);
-    if(page==='docs')return ProjectWriter.render(row,id,readOnly(row));
+    if(page==='docs')return ProjectWriter.render(row,id,readOnly(row),version);
     if(page==='history')return ProjectStory.view(row,id);
     const info=itemsOf(row);
     if(page==='follow')return '<div class="v-stack"><section class="v-card">'+heading('跟进与安排')+
@@ -132,13 +137,13 @@ globalThis.ProjectSpace=(()=>{
   function renderPage(){
     const match=route(window.location.hash||'#projects'),root=$('#project-space');
     if(!match||!root||workspaceState?.access?.restricted)return;
-    const [,id,page='overview',docId]=match;
+    const [,id,page='overview',docId,version]=match;
     active=id?rows.find(r=>r.id===+id):null;
     MemoryPanel.unmount();
     if(page==='attention')return ProjectAttention.board(root);
     if(active)recent(active,page,docId);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
-      projectHeader(active,page)+body(active,page,docId);
+      projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(!id)results();
     else if(active&&page==='history')ProjectStory.mount(root,active,docId);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);

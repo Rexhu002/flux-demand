@@ -79,7 +79,7 @@ globalThis.ProjectWriter=(()=>{
       (!locked&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'?
         act('follow',icon('flag')+' 记录跟进','outline'):'')+
       (!locked?act('archive',d.archived?'恢复文档':'归档','v-link')+(!d.archived?act('edit','编辑','primary'):''):'')+
-      '</div></div>'+article(d);
+      '</div></div>'+ProjectExtract.panel(row,d,locked)+article(d);
   }
   function editor(row,d,draft){
     const value=draft||d||{kind:'方案',title:'',body:''};
@@ -253,7 +253,14 @@ globalThis.ProjectWriter=(()=>{
     const row=rows.find(r=>r.id===Number(ProjectSpace.route(a.hash)?.[1]));
     if(row)a.href=route(row,blankId(row));
   });
-  function render(row,id,locked){
+  function referenced(row,d,version){
+    const prior=d.previous?.version===version?d.previous:null;
+    return '<div class="vw-tools"><span>引用版本 · v'+version+' · 只读</span>'+
+      '<a class="v-link" href="'+esc(route(row,d.id))+'">查看当前版本 v'+d.version+icon('right')+'</a></div>'+
+      (prior?article(prior):'<div class="v-empty"><strong>没有保留 v'+version+' 的完整正文</strong>'+
+        '<p>文档保留当前和上一版。已摘录的句子仍可回到项目手记查看。</p></div>');
+  }
+  function render(row,id,locked,version=null){
     const list=docs(row),live=list.filter(d=>!d.archived),archive=list.filter(d=>d.archived);
     const current=selected(row,id),draft=getDraft(row,id||current?.id);
     const aside='<aside class="v-card vw-index"><div class="v-line"><h2>文档</h2>'+(!locked?newLink(row):'')+'</div>'+
@@ -261,7 +268,8 @@ globalThis.ProjectWriter=(()=>{
       live.map(d=>item(row,d,d.id===current?.id)).join('')+
       (archive.length?'<details '+(current?.archived?'open':'')+'><summary>已归档 · '+archive.length+'</summary>'+archive.map(d=>item(row,d,d.id===current?.id)).join('')+'</details>':'')+
       '<small>'+(demoMode?'模拟文档保存在当前浏览器。':'文档与需求共享可见范围。')+'</small></aside>';
-    const page=isNew(id)&&!current&&!locked?editor(row,null,draft):current?
+    const page=version&&current&&version!==current.version?referenced(row,current,version):
+      !version&&isNew(id)&&!current&&!locked?editor(row,null,draft):current?
       ((!locked&&draft&&!current.archived?'<div class="vw-resume">有未保存的草稿 '+act('edit','继续编辑','v-link')+'</div>':'')+reader(row,current,locked)):
       '<div class="v-empty"><strong>'+(id?'找不到这篇文档':'还没有项目文档')+'</strong><p>可以从方案、会议纪要或实验分析开始。</p>'+(!locked?newLink(row):'')+'</div>';
     return '<div class="vw-grid">'+aside+'<section class="v-card vw-paper" data-paper>'+page+'</section></div>';
@@ -294,6 +302,7 @@ globalThis.ProjectWriter=(()=>{
   function mount(root,row,id){
     const host=root.querySelector('[data-paper]'),d=selected(row,id),locked=row.archived||workspaceState.access?.publicReadOnly;
     if(!host)return;
+    ProjectExtract.mount(host,row,d);
     const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0,basis;
     function fields(form){
@@ -387,8 +396,7 @@ globalThis.ProjectWriter=(()=>{
       if(a==='back')ProjectSpace.render();
       if(locked)return;
       if(a==='follow'&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'){
-        const next=d.body.match(/^## 下一步[ \t]*\n+([^#\n][^\n]*)/m)?.[1]?.replace(/^[-*]\s+/,'').trim();
-        feedbackForm(null,row.id,row.id,{text:next?.length<=2000?next:'',sourceDoc:{id:d.id,version:d.version}});
+        ProjectExtract.follow(host,row,d);
         return;
       }
       if(a==='archive'){

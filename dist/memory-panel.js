@@ -32,7 +32,7 @@ globalThis.MemoryPanel=(()=>{
     if(!citation)return '';
     const d=ProjectWriter.docs(row).find(d=>d.id===citation.id);
     if(!d)return '<span>原文档 v'+Number(citation.version)+' 已不可用</span>';
-    return link(ProjectSpace.path(row,'docs',d.id),d.title+' · v'+citation.version+
+    return link(ProjectSpace.path(row,'docs',d.id,d.version===citation.version?undefined:citation.version),d.title+' · v'+citation.version+
       (d.version===citation.version?'':'（当前 v'+d.version+'）')+(d.archived?' · 已归档':''));
   }
   function compose(row,full=false){
@@ -74,7 +74,7 @@ globalThis.MemoryPanel=(()=>{
     if(s.type==='memory')return link(path(row,s.id),label||'查看原文');
     if(s.type==='intake')return ProjectIntake.button(row);
     const name={docs:'打开文档',experiments:'查看实验',history:'查看变更',follow:'查看跟进',overview:'概览'}[s.type];
-    return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:s.type==='history'?'changes':''),label||name);
+    return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:s.type==='history'?'changes':'',s.type==='docs'?s.version:undefined),label||name);
   }
   function response(row,answer){
     return '<section class="vm-answer"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+button('dismiss','收起')+'</div>'+
@@ -92,6 +92,8 @@ globalThis.MemoryPanel=(()=>{
   }
   function originText(n){
     if(!n.origin)return '';
+    if(n.origin.kind==='document')return [model.sourceName(n),n.origin.label,'v'+n.doc.version+' 第 '+n.origin.line+' 行',
+      '文档更新于 '+activityTime(n.origin.at)].join(' · ');
     return [model.sourceName(n),n.origin.label,activityTime(n.origin.at),n.origin.edited?'收录时有调整':'人工收录',
       n.version===1&&n.recordedSegment&&n.recordedSegment!==n.segment?'第 '+n.recordedSegment+' 段收录':''].filter(Boolean).join(' · ');
   }
@@ -112,6 +114,7 @@ globalThis.MemoryPanel=(()=>{
       '<span>'+esc(meta)+'</span>'+(history?'<small>'+esc(model.operations[n.op])+' · v'+n.version+'</small>':'')+'</div>'+
       (flags.length?'<small class="vm-review">'+esc(flags.join(' · '))+'，引用前请复核</small>':'')+
       '<p>'+esc(n.text)+'</p>'+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
+      (n.origin?.kind==='document'&&n.text!==n.origin.quote?'<details class="ve-original"><summary>收录时的原文</summary><p>'+esc(n.origin.quote)+'</p></details>':'')+
       (rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+button('propose','核对状态 → '+status)+'</div>':'')+
       (!history&&n.mine&&open&&n.kind==='hypothesis'&&n.segment&&ProjectFocus.waits(n.text)?
@@ -362,11 +365,11 @@ globalThis.MemoryPanel=(()=>{
       const context=source+'<p class="vm-original">'+esc(n.text)+'</p>'+(done?
         '<p>关联跟进已处理 · '+esc(date(done.updatedAt))+'</p><p class="vm-original">'+
         esc(clip(done.updates?.at(-1)?.note||done.text,400))+'</p><small>请核对原阻塞是否已解决。关闭窗口可保留当前状态。</small>':'');
-      const body=op==='correct'?source+(n.origin?.kind==='agent'?
+      const body=op==='correct'?source+(model.generated(n)?
         '<input type="hidden" name="kind" value="hypothesis"><small>AI 推断保留为待验证，已有决定请另记一条。</small>':
         '<label>记录类型<select name="kind">'+kinds(n.kind)+'</select></label>')+
         '<label>原文<textarea name="text" rows="5" maxlength="2000" required>'+esc(n.text)+'</textarea></label>'+
-        docOptions(row,n.doc)+'<small>更正会生成新版本，原文和复核结果仍可回查。更正后的假设需重新复核。</small>':
+        (n.origin?.kind==='document'?'':docOptions(row,n.doc))+'<small>更正会生成新版本，原文和复核结果仍可回查。更正后的假设需重新复核。</small>':
         op==='verify'?context+(n.kind==='hypothesis'?'<label>复核结果<select name="state" required>'+
           '<option value="">请选择</option>'+opt('supported','有证据支持')+opt('refuted','未获支持')+'</select></label>':'')+
           '<label>补充说明（选填）<textarea rows="3" maxlength="2000" name="result" placeholder="可以写下依据或处理方式"></textarea></label>'+
