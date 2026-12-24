@@ -68,6 +68,8 @@ test('document excerpt is authenticated against saved text, source line, type an
   assert.equal(n.segment,null);
   assert.equal(n.recordedSegment,1);
   assert.deepEqual(n.origin,{kind:'document',via:'',docId:'meeting',label:doc.title,intent:'decision',line:2,quote:n.text,at:doc.updated});
+  assert.deepEqual((await call(endpoint+'&view=story&origin=document')).items.map(r=>r.id),[n.id]);
+  assert.deepEqual((await call(endpoint+'&view=story&origin=agent')).items,[]);
   assert.equal(n.origin.quote,action.text);
   assert.equal(FlowMemory.statusHint(n,'开发中'),'');
   const linked=await call(index);
@@ -112,6 +114,8 @@ test('model wording does not turn into a verified decision, an action or a state
   const {call,extract,version}=await setup(t,{...doc,assistant:'company',body:'## 已确认事项\n项目已暂停\n## 下一步\n调整流量'});
   await call(endpoint,extract(0,{kind:'decision'}),409);
   const n=(await call(endpoint,extract())).item;
+  for(const origin of ['agent','document'])
+    assert.deepEqual((await call(endpoint+'&view=story&origin='+origin)).items.map(r=>r.id),[n.id]);
   assert.equal(n.kind,'hypothesis');
   assert.equal(FlowMemory.generated(n),true);
   assert.equal(FlowMemory.statusHint(n,'实验中'),'');

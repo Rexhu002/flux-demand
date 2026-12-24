@@ -74,7 +74,7 @@ globalThis.ProjectStory=(()=>{
     const abort=new AbortController(),options={signal:abort.signal},key=ProjectSpace.userKey();
     const active=()=>!abort.signal.aborted&&host.isConnected&&rows.includes(row)&&key===ProjectSpace.userKey()&&!root.hidden;
     const limit=35;
-    let seq=0,data,start=null,loading=false,timer,cache,undo,since=initial.since;
+    let seq=0,data,start=null,loading=false,timer,cache,undo,since=initial.since,requested='';
     segment.value=initial.around?'around'+initial.around:initial.segment?'s'+initial.segment:'';
     if(segment.selectedIndex<0){
       const v=initial.around?'around'+initial.around:'s'+initial.segment;
@@ -90,19 +90,22 @@ globalThis.ProjectStory=(()=>{
       const label=point?'上次看到 '+story.time(point.at).slice(5,16):'只在本机保存已加载记录的版本，用于下次查看变化';
       const canMark=!narrowed(filter)&&!data.failed&&data.events.length;
       const mark=canMark&&(!point||diff.count||diff.missing);
+      // Only the unfiltered projection can count changes against a bookmark.
+      const badge=Object.keys(data.lookup).length?'':' <b>'+diff.count+'</b>';
       reading.innerHTML=(point?'<button class="vs-since" type="button" aria-pressed="'+since+'" data-vs="since" title="'+
-        esc(label)+'">上次阅读后 <b>'+diff.count+'</b></button>':'')+
+        esc(label)+'">上次阅读后'+badge+'</button>':'')+
         (mark?'<button type="button" class="v-link" title="'+esc(label)+'" data-vs="mark">看到这里</button>':'')+
         (undo?'<button type="button" class="v-link" data-vs="undo">撤销标记</button>':
           point?'<button type="button" class="v-link" data-vs="forget" title="只移除此项目在当前浏览器的阅读位置">清除标记</button>':'');
     }
     function paint(){
-      if(!active()||!data)return;
+      if(!active()||!data||loading)return;
       const filter=params(),diff=ProjectReading.compare(data,data.point);
       const filtered=story.select(since?diff.events:data.events,filter);
       const dirty=narrowed(filter)||since;
       readBar(filter,diff);
-      origin.hidden=!filter.origin&&!data.events.some(e=>e.item?.origin||e.item?.via||e.item?.verificationVia||e.item?.verificationOrigin);
+      origin.hidden=!filter.origin&&!data.next&&!Object.keys(data.lookup).length&&
+        !data.events.some(e=>e.item?.origin||e.item?.via||e.item?.verificationVia||e.item?.verificationOrigin);
       clear.hidden=!dirty;
       if(start===null)start=Math.max(0,filtered.length-limit);
       start=Math.max(0,Math.min(start,Math.max(0,filtered.length-1)));
@@ -135,12 +138,18 @@ globalThis.ProjectStory=(()=>{
           dirty?'没有符合条件的记录。可以清空筛选，或核对「未关联分段」。':'暂无可查看的记录。')+'</div>';
       more.innerHTML=data.next?'<button type="button" data-vs="more" class="v-link">加载更早的手记</button>':'';
     }
-    async function load(older=false){
+    async function load(older=false,lookup=older?data.lookup:story.lookup(params())){
       const n=++seq;loading=true;
+      requested=JSON.stringify(lookup);
+      if(!older){
+        data=cache=null;
+        list.replaceChildren();pager.replaceChildren();more.replaceChildren();reading.replaceChildren();
+        info.textContent='正在读取项目记录…';
+      }
       if(draft)draft.disabled=true;
       list.setAttribute('aria-busy','true');
       try{
-        const result=await ProjectContext.story(row,older?data:null);
+        const result=await ProjectContext.story(row,older?data:null,lookup);
         if(!active()||seq!==n)return;
         data=result;loading=false;
         if(older)start=0;
@@ -159,6 +168,13 @@ globalThis.ProjectStory=(()=>{
       if(location.hash!==url){
         history.replaceState(history.state,'',url);
         ProjectSpace.recent(row,'history',url.split('/')[3]);
+      }
+      if(needsReload)return;
+      const lookup=story.lookup(params()),key=JSON.stringify(lookup);
+      // A complete, broad read already includes all candidates. Otherwise a
+      // source, topic or segment change must move the filter ahead of LIMIT.
+      if(key!==requested&&(loading||!data||data.next||Object.keys(data.lookup).length)){
+        start=null;void load(false,lookup);return;
       }
       paint();
     }

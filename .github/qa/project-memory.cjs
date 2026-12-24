@@ -281,6 +281,11 @@ async function main(){
     await long(page,url+projects,out);
     await page.close();page=await fresh();
     await long(page,url+'/?edition=v2#projects',out,query);
+    const trail=require('./project-trail.cjs');
+    await page.close();page=await fresh();
+    await trail(page,url+projects,out);
+    await page.close();page=await fresh();
+    await trail(page,url+'/?edition=v2#projects',out,query);
     const browse=require('./project-browse.cjs');
     await page.close();page=await fresh();
     await browse(page,url+projects,out);

@@ -490,9 +490,25 @@ test('superseding a decision moves its scope without inheriting the prior source
   const newest=(await ok(call(entry,update(corrected,'supersede',{demandVersion,text:'继续观察五天',via:'chat'})))).item;
   assert.equal(newest.reason,'');assert.equal(newest.via,'chat');
   assert.deepEqual((await ok(call(story))).items.map(n=>[n.version,n.replacedBy]),[[4,undefined],[3,4],[1,2]]);
+  const source=story+'&topic=decision&origin=chat&stage=around2&limit=1';
+  const recent=await ok(call(source));
+  assert.equal(recent.items[0].version,4);
+  const early=await ok(call(source+'&before='+recent.next));
+  assert.equal(early.next,null);
+  assert.deepEqual(early.items.map(n=>[n.version,n.replacedBy,n.headVersion]),[[1,2,4]]);
+  assert.deepEqual((await ok(call(story+'&topic=decision&stage=1'))).items.map(n=>n.version),[1]);
+  assert.deepEqual((await ok(call(story+'&topic=decision&stage=2'))).items.map(n=>n.version),[4,3]);
+  assert.deepEqual((await ok(call(source,null,root,'west'))).items,[]);
+  for(const tail of ['topic=note','origin=agent','origin=document','stage=none','origin=message','stage=3'])
+    assert.deepEqual((await ok(call(story+'&'+tail))).items,[]);
+  for(const tail of ['topic=','topic=decision&topic=note','topic=progress','origin=raw','origin=chat&origin=message',
+    'stage=around1','stage=1&stage=3','stage=','stage=01','stage=invalid','stage=-1','stage=1234567','origin=__proto__'])
+    await ok(call(story+'&'+tail),400);
+  for(const tail of ['topic=decision','origin=chat','stage=1'])await ok(call(entry+'&'+tail),400);
   assert.deepEqual((await ok(call())).items.map(n=>n.version),[4]);
   await ok(call(entry,update(newest,'withdraw',{demandVersion})));
   assert.deepEqual((await ok(call(story))).items,[]);
+  assert.deepEqual((await ok(call(source))).items,[]);
   assert.deepEqual((await ok(call())).heads,[]);
   assert.deepEqual((await ok(call(comparePath))).projects[0].items,[]);
   assert.equal((await ok(call(entry+'&history=plan-first&revision=2'))).items[0].text,text);

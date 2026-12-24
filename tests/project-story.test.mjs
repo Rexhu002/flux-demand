@@ -80,6 +80,23 @@ test('questions distinguish earlier segments from current and from records with 
   assert.ok(!scoped.lines.some(r=>r.group==='log'));
   assert.ok(story.answer(events,{kind:'decision'}).lines.every(r=>r.decision||r.conclusion));
 });
+test('scoped history pages match earlier editions, resolutions and recorded assistant document excerpts',()=>{
+  for(const question of ['我们的决定怎么变的？','决定是怎么改的？','第 2 段最初的决定是什么？']){
+    assert.equal(story.question(question),true);
+    assert.equal(story.lookup(story.filters(question,stages)).topic,'decision');
+  }
+  assert.deepEqual(story.lookup({kind:'decision',origin:'chat',around:3,query:'不进 URL'}),{topic:'decision',origin:'chat',stage:'around3'});
+  assert.deepEqual(story.lookup({kind:'decision',origin:'message',since:true}),{});
+  const revised={kind:'decision',via:'chat',segment:1,replacedBy:2};
+  assert.equal(story.candidate(revised,{topic:'decision',stage:'around2',origin:'chat'}),true);
+  assert.equal(story.candidate(revised,{topic:'note'}),false);
+  assert.equal(story.candidate(revised,{stage:'around3'}),false);
+  const document={origin:{kind:'document',via:'assistant'}};
+  for(const origin of ['document','agent'])assert.equal(story.candidate(document,{origin,stage:'none'}),true);
+  assert.equal(story.candidate({verificationVia:'chat'},{origin:'chat'}),true);
+  assert.equal(story.candidate({verificationOrigin:{kind:'message'}},{origin:'message'}),true);
+  assert.equal(story.candidate({origin:{kind:'document'}},{origin:'agent'}),false);
+});
 test('group and AI recall stay scoped to approved excerpts and never reclassify plain updates as questions',()=>{
   const notes=[note,{...note,kind:'hypothesis',origin:{kind:'agent',at:when},text:'模型的看法'},
     {...note,kind:'decision',text:'群内认可的内容'},{...note,kind:'decision',origin:null,text:'我的决定'}];

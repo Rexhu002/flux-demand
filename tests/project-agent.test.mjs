@@ -509,6 +509,8 @@ test('company agent summaries retain their source and corrections never create s
   await ok(call('observations/'+id+'/decision',acceptItem(item)));
   const n=(await ok(call(memoryUrl))).items[0];
   assert.equal(n.origin.kind,'agent');
+  assert.deepEqual((await ok(call(memoryUrl+'&view=story&origin=agent&topic=note'))).items.map(r=>r.id),[n.id]);
+  assert.deepEqual((await ok(call(memoryUrl+'&view=story&origin=message'))).items,[]);
   const correction={op:'correct',id:n.id,eventId:'fix',baseVersion:1,demandVersion:n.demandVersion,text:'项目已暂停'};
   for(const kind of ['progress','decision','blocker'])await ok(call(memoryUrl,{...correction,kind}),422);
   const changed=(await ok(call(memoryUrl,{...correction,kind:'hypothesis'}))).item;
@@ -712,6 +714,8 @@ test('a confirmed later IM decision supersedes exactly one owned edition, preser
   assert.equal(n.decisionAt,n.at);assert.equal(n.verificationOrigin,undefined);
   const story=await ok(call(memoryUrl+'&view=story'));
   assert.equal(story.items.length,2);assert.equal(story.items[1].replacedBy,2);
+  assert.deepEqual((await ok(call(memoryUrl+'&view=story&origin=message&topic=decision&stage=none'))).items,story.items);
+  assert.deepEqual((await ok(call(memoryUrl+'&view=story&origin=message&topic=note'))).items,[]);
   assert.equal(story.items[1].origin.id,first.item.id);assert.equal(story.items[1].text,first.item.text);
   assert.equal((await ok(call(intake))).count,0);
   assert.deepEqual(await ok(call('/api/workspace')),before);

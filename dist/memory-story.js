@@ -31,7 +31,7 @@ globalThis.FlowStory=(()=>{
     if(!/(?:[?？]|吗|么|呢|哪些|多少|几次|几条|怎么|什么|如何|啥|^请|^帮我|^有没有|^看一?下|^查一?下|^回顾|^复盘|^梳理|^整理|^生成|到现在$|到今天$|前后$|回顾$|时间线$|脉络$|历程$)/.test(t))return false;
     if(incoming(t))return true;
     if(/第\d+段/.test(t)&&/决定|决策|结论/.test(t))return true;
-    if(/(?:决定|决策).{0,12}(?:调整|更新|变化|改过|改了|变过|变了|演变|替代|变更)|(?:改了|调整了|改变|更新了|替代).{0,7}(?:决定|决策)|(?:过去|旧的?|原来|历史|之前|以前|最初)的?(?:决定|决策)/.test(t))return true;
+    if(/(?:决定|决策).{0,12}(?:调整|更新|变化|改过|改了|变过|变了|演变|替代|变更|怎么[改变]的)|(?:改了|调整了|改变|更新了|替代).{0,7}(?:决定|决策)|(?:过去|旧的?|原来|历史|之前|以前|最初)的?(?:决定|决策)/.test(t))return true;
     return /(?:项目脉络|项目历程|项目时间线|怎么走到今天|从(?:最开始|开始|立项|上线|第一天).{0,7}(?:现在|今天|到哪)|一路.{0,4}经历了什么|[换切]组前后|切换(?:分段|组|SID)前后|按时间.{0,6}(?:整理|回顾|复盘|发生)|第\d+段.{0,4}(?:回顾|发生了什么|做了什么)|(?:整理|生成|梳理|回顾|复盘)(?:一下|这个|本|整个|这次)*项目(?:回顾|历程|过程|经过|时间线)|(?:都|曾经|已经|之前|过去|项目|我们).{0,5}(?:做过|有过|作出过|做了).{0,4}(?:哪些|什么)(?:决定|决策))/i.test(t);
   }
   function filters(q,stages){
@@ -126,6 +126,23 @@ globalThis.FlowStory=(()=>{
     if(e.phase!=='issue'&&(n.verificationOrigin?.kind===origin||origin==='chat'&&n.verificationVia==='chat'))return true;
     return n.origin?.kind===origin||origin==='agent'&&FlowMemory.generated(n)||origin==='chat'&&n.via==='chat';
   }
+  // Restrict the note candidates before the page boundary. The rendered
+  // events are still filtered separately (e.g. a blocker and its resolution
+  // can have different sources). Reading markers always use a full page.
+  function lookup({kind,origin,segment,around,since}={}){
+    if(since)return {};
+    const stage=around>1?'around'+around:segment;
+    return {...(['decision','note'].includes(kind)?{topic:kind}:{}),
+      ...(Object.hasOwn(origins,origin)?{origin}:{}),...(stage?{stage:String(stage)}:{})};
+  }
+  function candidate(n,{topic,origin,stage}){
+    if(topic&&(n.kind==='decision')!==(topic==='decision'))return false;
+    if(stage?.startsWith('around')){
+      const number=Number(stage.slice(6));
+      if(![number-1,number].includes(n.segment))return false;
+    }else if(stage&&(stage==='none'?!!n.segment:n.segment!==Number(stage)))return false;
+    return fromOrigin({item:n},origin);
+  }
   function select(events,{kind='',segment=null,query='',around=null,origin=''}={}){
     if(around&&!events.some(e=>e.change&&e.segment===around))return [];
     const term=query.trim().toLowerCase();
@@ -152,5 +169,5 @@ globalThis.FlowStory=(()=>{
       filter.origin==='message'?'仅查人工收录的摘要，未读取群聊全文。':'按发生时间排列，使用当前可见版本。待验证内容不能作为结论。']);
     return {title,lines,notice,story:true,filter,privateOnly:lines.some(r=>r.item?.personal)};
   }
-  return {time,question,incoming,origins,labels,build,select,answer,scope,filters};
+  return {time,question,incoming,origins,labels,build,select,answer,scope,filters,lookup,candidate};
 })();

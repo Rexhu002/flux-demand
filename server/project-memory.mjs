@@ -69,6 +69,11 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(exporting&&(post||qs.get('export')!=='1'||qs.getAll('export').length!==1||
     ['history','revision','withdrawn','view'].some(k=>qs.has(k))||['kind','q','before','limit'].some(k=>qs.getAll(k).length>1)))invalid();
   if(story&&(post||qs.getAll('view').length!==1||['q','history','revision','kind','withdrawn','state'].some(k=>qs.has(k))))invalid();
+  const topic=qs.get('topic'),origin=qs.get('origin'),stage=qs.get('stage');
+  if(['topic','origin','stage'].some(key=>qs.has(key)&&(!story||qs.getAll(key).length!==1))||
+    topic!==null&&!['decision','note'].includes(topic)||
+    origin!==null&&!['message','agent','system','document','chat'].includes(origin)||
+    stage!==null&&stage!=='none'&&!/^(?:around)?[1-9]\d{0,5}$/.test(stage)||stage==='around1')invalid();
   const state=qs.get('state'),type=qs.get('kind'),segment=qs.get('segment');
   if(segment!==null&&(!valid(segment)||post||qs.has('view')||qs.has('history')||qs.has('withdrawn')||
     qs.getAll('kind').length>1||type!==null&&!Object.hasOwn(model.kinds,type)||qs.getAll('segment').length!==1))invalid();
@@ -246,6 +251,24 @@ export async function projectMemoryApi(request,db,company,actor,author){
       else if(state){conditions.push('m.state=?');params.push(state);}
       else conditions.push(qs.get('withdrawn')==='1'?"m.state='withdrawn'":"m.state<>'withdrawn'");
       if(kind){conditions.push('m.kind=?');params.push(kind);}
+      // Same candidates as FlowStory.candidate. Apply to each visible
+      // edition, never the thread's latest source or the original segment.
+      if(topic)conditions.push(topic==='decision'?"m.kind='decision'":"m.kind<>'decision'");
+      if(origin==='chat'){
+        conditions.push("(json_extract(m.payload,'$.via')='chat' OR json_extract(m.payload,'$.verificationVia')='chat')");
+      }else if(origin){
+        const generated=origin==='agent'?" OR (json_extract(m.payload,'$.origin.kind')='document' AND length(json_extract(m.payload,'$.origin.via'))>0)":'';
+        conditions.push("(json_extract(m.payload,'$.origin.kind')=? OR json_extract(m.payload,'$.verificationOrigin.kind')=?"+generated+")");
+        params.push(origin,origin);
+      }
+      if(stage){
+        const col="json_extract(m.payload,'$.segment')";
+        if(stage==='none')conditions.push(col+' IS NULL');
+        else if(stage.startsWith('around')){
+          const number=Number(stage.slice(6));
+          conditions.push(col+' IN (?,?)');params.push(number-1,number);
+        }else{conditions.push(col+'=?');params.push(Number(stage));}
+      }
       if(segment){
         conditions.push("COALESCE(json_extract(m.payload,'$.segment'),json_extract(m.payload,'$.verificationRef.segment'))=?");
         params.push(Number(segment));

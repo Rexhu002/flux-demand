@@ -23,14 +23,15 @@ globalThis.ProjectContext=(()=>{
   }
   // Read at most one page per gesture. A history lookup never asks the
   // experiment adapter for new numbers or includes unreviewed observations.
-  async function story(row,older){
+  async function story(row,older,lookup={}){
     const store=FlowMemoryStore.open(row);
+    const scoped=!!(lookup.topic||lookup.origin);
     const [page,inbox]=await Promise.all([
-      store.load({view:'story',limit:100,...(older?.next?{before:older.next}:{})}).catch(error=>{
+      store.load({view:'story',limit:100,...lookup,...(older?.next?{before:older.next}:{})}).catch(error=>{
         if(older||[401,403,404].includes(error.status))throw error;
         return {items:[],failed:true};
       }),
-      older?.inbox||ProjectInbox.evidence(row,{historyOnly:true}).catch(()=>({messages:[],failed:true}))
+      older?.inbox||(scoped?{messages:[]}:ProjectInbox.evidence(row,{historyOnly:true}).catch(()=>({messages:[],failed:true})))
     ]);
     if(!store.current())throw Error('项目已切换，请重新查看。');
     if(page.version&&store.expected&&store.expected!==page.version)throw Error('项目已更新，请刷新工作台后再回顾。');
@@ -39,7 +40,7 @@ globalThis.ProjectContext=(()=>{
     context.previous=items.filter(n=>n.replacedBy);
     const notice=[page.failed?'手记暂未读取':page.next?'部分手记尚未加载':null,
       inbox.failed?'已处理建议暂未读取':inbox.limited?'已处理建议仅查最近一页':null].filter(Boolean).join(' · ');
-    return {events:FlowStory.build(context),next:page.next,items,inbox,notice,stages:context.stages,
+    return {events:FlowStory.build(context),next:page.next,items,inbox,notice,stages:context.stages,lookup,
       failed:!!(page.failed||inbox.failed),point:ProjectReading.read(row)};
   }
   function recap(data,filter,limit,diff){
@@ -74,8 +75,8 @@ globalThis.ProjectContext=(()=>{
       return reply;
     }
     if(FlowStory.question(question)||FlowStory.incoming(question)){
-      const data=await story(row);
-      const filter=FlowStory.filters(question,data.stages);
+      const filter=FlowStory.filters(question,hasLinkedExperiment(row)?allSegments(row):[]);
+      const data=await story(row,null,FlowStory.lookup(filter));
       const answer=recap(data,filter);
       // A shortcut, never another line of evidence or part of a shared draft.
       if(filter.origin)answer.review=ProjectIntake.related(row,filter);

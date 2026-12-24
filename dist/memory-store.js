@@ -57,7 +57,7 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback}){
+    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage}){
       const events=localEvents(),latest=FlowMemory.latest(events);
       if(view==='versions'){
         const ids=new Set(threads?.split(',')),tasks=new Set(feedback?.split(','));
@@ -94,6 +94,7 @@ globalThis.FlowMemoryStore=(()=>{
         const old=events.filter(n=>n.kind==='decision'&&n.state==='open'&&former.has(n.id+'/'+n.version));
         const heads=new Map(list.map(n=>[n.id,n.version]));
         list=list.concat(old.map(n=>({...n,replacedBy:n.version+1,headVersion:heads.get(n.id)}))).sort((a,b)=>b.seq-a.seq);
+        if(topic||origin||stage)list=list.filter(n=>FlowStory.candidate(n,{topic,origin,stage}));
       }
       if(before)list=list.filter(e=>e.seq<before);
       const heads=exporting||view==='story'||history||before||q||kind||segment||withdrawn==='1'?[]:Object.keys(FlowMemory.kinds).flatMap(k=>{
