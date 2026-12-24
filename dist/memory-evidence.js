@@ -127,7 +127,32 @@ globalThis.FlowEvidence=(()=>{
       (subject?.length>=2&&!/^(?:这些|那些|所有|全部|卡点|阻塞|问题|故障|项目|风险|需求|我们|哪里|哪些|怎么|什么|所有的|现在的)$/.test(subject)?subject:'');
     return {state,segment,topic:topic.toLowerCase()};
   }
-  const looksRelevant=q=>historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||!!blockers(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
+  // Keep a single interpretation for the read filter and the answer. A
+  // refuted hypothesis is a human review, distinct from an unreviewed one.
+  function hypotheses(text){
+    const q=String(text||'').replace(/\s+/g,'');
+    if(!/假设|怀疑|待验证|验证过|已验证|复核过|已复核|复核结果|复核依据|复核引用|未获支持|证伪|待复核|验证的想法|(?:未|没|没有)(?:被)?(?:复核|验证)/.test(q))return;
+    const segment=Number(q.match(/第(\d+)段/)?.[1])||null;
+    const unanswered=/(?:待|仍待|有待|暂未|尚未|还未|未|还没|没有|没)(?:被)?(?:验证|复核)/.test(q);
+    // A yes/no prompt alone does not specify a particular outcome.
+    const mixed=/(?:是否|有没有|有无)(?:被|得到|获得|有证据|获)?支持|(?:未|没有|没)(?:被)?(?:证伪|证实)|(?:被|得到|获得|获)?支持(?:了)?[吗么嘛]/.test(q);
+    const negative=/(?:没有|没|尚未|未|不)(?:被|得到|获得|有证据|获)?支持|证伪/g;
+    const rest=q.replace(negative,'');
+    const against=rest!==q;
+    const favor=/有证据支持|得到支持|获得支持|获支持|被支持|哪些支持|证实/.test(rest);
+    const reviewed=mixed||against||favor||/验证过|已验证|复核过|已复核|复核结果|复核依据|复核引用|支持/.test(q);
+    const state=unanswered||!reviewed?'open':mixed||against===favor?'reviewed':against?'refuted':'supported';
+    return {state,segment};
+  }
+  function noteFilter(question){
+    if(/如流|群里|群聊|消息|待确认|建议/.test(question))return;
+    const review=hypotheses(question),block=!review&&blockers(question);
+    const scope=review||block;
+    if(scope)return {kind:review?'hypothesis':'blocker',...(scope.state?{state:scope.state}:{}),
+      ...(scope.segment?{segment:scope.segment}:{})};
+    if(/决定|决策|放量|拍板|达成一致/.test(question))return {kind:'decision'};
+  }
+  const looksRelevant=q=>historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||!!blockers(q)||!!hypotheses(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
   function answer(q,{row,records,stages=[],partial=false,inboxFailed=false}){
     const find=fn=>records.filter(fn),current=stages.at(-1),open=kind=>find(r=>r.item?.kind===kind&&r.item.state==='open');
     const docs=find(r=>r.group==='doc'),snapshot=find(r=>r.group==='snapshot');
@@ -136,7 +161,6 @@ globalThis.FlowEvidence=(()=>{
       const warning=join([partial&&'只检索了已加载的项目记录',inboxFailed&&'消息建议暂未读取']);
       return {title,lines:selected,notice:join([!selected.length&&empty,note,warning])};
     };
-    const kind=(name,label,empty)=>result(label,open(name),empty);
     if(/(切换|换|调整|更换|改动|改).{0,7}(分组|SID|流量组|段|组|流量)|分段.{0,8}(原因|变化)|(?:SID|分组|流量).{0,12}(变化|切换|调整|原因|变更|换|改)/i.test(q)){
       const number=Number(q.match(/第\s*(\d+)\s*段/)?.[1]);
       const entries=find(r=>r.change&&(!number||r.source.segment===number)).sort((a,b)=>b.source.segment-a.source.segment);
@@ -146,15 +170,15 @@ globalThis.FlowEvidence=(()=>{
       return result('项目建议',find(r=>r.group==='message'&&(!/待确认/.test(q)||r.pending)),
         '没有匹配的建议。','仅含工作台已收到的建议。待确认内容还未生效。');
     }
-    if(/待验证|没验证|假设|怀疑|验证过|已验证|复核过|已复核|复核结果|复核依据|复核引用|未获支持|证伪/.test(q)){
-      if(/验证过|已验证|复核过|已复核|复核结果|复核依据|复核引用|支持|证伪/.test(q)){
-        const state=/未获支持|不支持|未被支持|证伪/.test(q)?'refuted':/有证据支持|得到支持/.test(q)?'supported':'';
-        const segment=Number(q.match(/第\s*(\d+)\s*段/)?.[1]);
-        const reviewed=find(r=>r.item?.kind==='hypothesis'&&['supported','refuted'].includes(r.item.state)&&
-          (!state||r.item.state===state)&&(!segment||r.item.segment===segment));
-        return result('已复核的假设',reviewed,'没有匹配的人工复核记录。');
-      }
-      return kind('hypothesis','仍待验证的想法','还没有待验证的想法。');
+    const review=hypotheses(q);
+    if(review){
+      const {state,segment}=review;
+      const title={open:'仍待验证的想法',supported:'有证据支持的假设',refuted:'未获支持的假设',reviewed:'已复核的假设'}[state];
+      const picked=find(({item:n})=>n?.kind==='hypothesis'&&(state==='reviewed'?['supported','refuted'].includes(n.state):n.state===state)&&
+        (!segment||(n.segment||n.verificationRef?.segment)===segment));
+      return result(join([segment&&'第 '+segment+' 段',title]),picked,
+        state==='open'?'还没有匹配的待验证想法。':'没有匹配的人工复核记录。',
+        picked.length>4?'本页匹配 '+picked.length+' 条，先列最近 4 条。':'');
     }
     const block=blockers(q);
     if(block){
@@ -201,5 +225,5 @@ globalThis.FlowEvidence=(()=>{
   function text(answer){
     return [answer.title,...answer.lines.map(r=>join([r.title,day(r.at)])+'\n'+r.text),answer.notice].filter(Boolean).join('\n\n');
   }
-  return {historyQuestion,blockers,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
+  return {historyQuestion,blockers,noteFilter,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
 })();

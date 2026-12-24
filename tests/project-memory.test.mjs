@@ -364,6 +364,8 @@ test('the open or resolved memory state is selected before pagination and never 
   assert.deepEqual((await get('resolved')).items.map(n=>n.id),[fixed.id]);
   assert.equal((await get('resolved')).items[0].verificationVia,'chat');
   assert.deepEqual((await get('refuted','hypothesis')).items.map(n=>n.id),[claim.id]);
+  assert.deepEqual((await get('reviewed','hypothesis')).items.map(n=>n.id),[claim.id]);
+  assert.equal((await get('reviewed&segment=1','hypothesis')).items.length,0);
   assert.equal((await get('open','hypothesis')).items.length,0);
   await ok(call(entry,update(fixed,'withdraw')));
   assert.equal((await get('resolved')).items.length,0);
@@ -373,6 +375,33 @@ test('the open or resolved memory state is selected before pagination and never 
   await ok(call(entry+'&kind=blocker&state=open',add('invalid')),400);
   await ok(call(entry+'&kind=blocker&state=open',undefined,member),403);
   assert.equal((await ok(call(entry+'&kind=blocker&state=open',undefined,root,'west'))).items.length,0);
+});
+
+test('scoped review search selects current outcomes and segment before the page limit',async t=>{
+  const {call,add,update,edit}=await setup(t);
+  const a={...row,sid:'example-a',sidStart:'2026-12-01'};
+  await edit(1,a);
+  const submit=async body=>(await ok(call(entry,{...body,demandVersion:(await ok(call())).version}))).item;
+  async function verify(id,state){
+    const n=await submit(add(id));
+    return submit(update(n,'verify',{state,result:'已核对'}));
+  }
+  const first=await verify('base','refuted'),second=await verify('later','supported');
+  await edit(2,{...a,sid:'example-b',sidStart:'2026-12-09',segmentHistory:[{number:1,start:'2026-12-01',closed:'2026-12-09',sid:'example-a'}]});
+  const next=await verify('other','supported');
+  const filter=entry+'&kind=hypothesis&state=reviewed&segment=';
+  const page=await ok(call(filter+'1&limit=1'));
+  assert.deepEqual(page.items.map(n=>n.id),[second.id]);
+  assert.deepEqual((await ok(call(filter+'1&limit=1&before='+page.next))).items.map(n=>n.id),[first.id]);
+  assert.deepEqual((await ok(call(filter+'2'))).items.map(n=>n.id),[next.id]);
+  await submit(update(first,'reopen'));await submit(update(second,'withdraw'));
+  assert.equal((await ok(call(filter+'1'))).items.length,0);
+  assert.equal((await ok(call(filter+'2',null,root,'west'))).items.length,0);
+  await ok(call(filter+'2',null,member),403);
+  for(const s of ['','0','-1','1.5','01','1&segment=2','2&view=story','2&withdrawn=1','2&history=base',
+    '9007199254740992'])await ok(call(filter+s),400);
+  for(const s of ['&kind=blocker&state=reviewed','&segment=1','&kind=decision&segment=1'])await ok(call(entry+s),400);
+  await ok(call(entry+'&kind=blocker&segment=1',add('invalid')),400);
 });
 
 test('superseding a decision moves its scope without inheriting the prior source, only the history projection returns superseded editions',async t=>{

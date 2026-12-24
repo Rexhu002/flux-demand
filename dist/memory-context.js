@@ -67,12 +67,12 @@ globalThis.ProjectContext=(()=>{
       const data=await story(row);
       return recap(data,FlowStory.filters(question,data.stages));
     }
-    const block=evidence.blockers(question);
-    const summary=!block&&/进展|简报|近况|进度|最近|汇总|复盘|回顾|怎么样|项目摘要/.test(question);
-    const useData=summary||!block&&/效果|数据|表现|涨幅|指标|消耗|转化|点击|CTR|CPA|CVR|结果|覆盖/i.test(question);
+    const filter=evidence.noteFilter(question);
+    const summary=!filter&&/进展|简报|近况|进度|最近|汇总|复盘|回顾|怎么样|项目摘要/.test(question);
+    const useData=summary||!filter&&/效果|数据|表现|涨幅|指标|消耗|转化|点击|CTR|CPA|CVR|结果|覆盖/i.test(question);
     const useInbox=summary||/消息|如流|群里|群聊|待确认|建议/.test(question);
     const [page,inbox,snapshot]=await Promise.all([
-      store.load({limit:100,...(block?{kind:'blocker'}:{}),...(block?.state?{state:block.state}:{})}).catch(error=>{
+      store.load({limit:100,...filter}).catch(error=>{
         if([401,403,404].includes(error.status))throw error;
         return {items:[],heads:[],failed:true};
       }),
@@ -81,9 +81,12 @@ globalThis.ProjectContext=(()=>{
     ]);
     if(!store.current())throw Error('项目已切换，请重新提问。');
     if(page.version&&store.expected&&store.expected!==page.version)throw Error('需求有新版本，请刷新工作台后再提问。');
-    if(block&&page.failed)return {title:'阻塞记录暂不可用',lines:[],notice:'这次未能读取手记，无法判断阻塞状态。请稍后重试。'};
     const ctx=from(row,page.heads,page.items,inbox?.messages||[],snapshot?.failed?null:snapshot);
     const result=evidence.answer(question,{...ctx,inboxFailed:inbox?.failed});
+    if(filter&&page.failed&&!result.lines.length){
+      const title={blocker:'阻塞记录',decision:'决定记录',hypothesis:'假设记录'}[filter.kind];
+      return {title:title+'暂不可用',lines:[],notice:'这次未能读取手记，无法判断'+(filter.kind==='blocker'?'阻塞状态':'记录内容')+'。请稍后重试。'};
+    }
     result.notice=[result.notice,page.failed?'个人和团队记录读取失败。':scope(page),
       inbox?.limited?'消息仅取最近一页。':'',snapshot?.failed?'未能读取最新实验概览。':''].filter(Boolean).join(' ');
     if(result.lines.some(r=>r.item?.personal)&&row.visibility!=='private')result.privateOnly=true;

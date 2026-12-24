@@ -85,11 +85,17 @@ test('private projects cannot attach a shared reference, even with a fabricated 
   await save({...verify,reference:undefined});
 });
 test('unsegmented notes can cite a specific segment without changing their own timeline',async t=>{
-  const {note,verify,save}=await setup(t,{...active,sidStart:'',state:'待排期'});
+  const {note,verify,save,request,url}=await setup(t,{...active,sidStart:'',state:'待排期'});
   assert.equal(note.segment,null);
   assert.deepEqual(FlowProof.available([second],note),[second]);
   const {item}=await save({...verify,reference:FlowProof.choice(second)});
   assert.equal(item.segment,null);assert.equal(item.verificationRef.segment,2);
+  const lookup=url+'&kind=hypothesis&state=reviewed&segment=';
+  assert.deepEqual((await request(lookup+2)).items.map(n=>n.id),[note.id]);
+  assert.equal((await request(lookup+1)).items.length,0);
+  await save({op:'reopen',id:note.id,baseVersion:2});
+  assert.equal((await request(lookup+2)).items.length,0);
+  assert.equal((await request(url+'&kind=hypothesis&segment=2')).items.length,0);
 });
 
 test('a single-placement DID reference resolves its own baseline instead of the present-day window',()=>{

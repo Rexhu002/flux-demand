@@ -10,7 +10,7 @@ globalThis.MemoryPanel=(()=>{
   const kinds=selected=>Object.entries(model.kinds).map(([k,name])=>opt(k,name,k===selected)).join('');
   const noteOptions=()=>opt('','全部类型')+opt('progress','进展')+opt('decision','决定')+
     '<optgroup label="阻塞">'+opt('blocker','全部阻塞')+opt('blocker/open','未解决的阻塞')+opt('blocker/resolved','已解决的阻塞')+'</optgroup>'+
-    '<optgroup label="假设">'+opt('hypothesis','全部假设')+opt('hypothesis/open','待验证')+opt('hypothesis/supported','有证据支持')+
+    '<optgroup label="假设">'+opt('hypothesis','全部假设')+opt('hypothesis/open','待验证')+opt('hypothesis/reviewed','已复核')+opt('hypothesis/supported','有证据支持')+
     opt('hypothesis/refuted','未获支持')+'</optgroup>'+opt('withdrawn','已撤回');
   const button=(action,label,cls='v-link')=>'<button type="button" class="'+cls+'" data-memory="'+action+'">'+esc(label)+'</button>';
   const link=(href,text)=>'<a class="v-link" href="'+esc(href)+'">'+esc(text)+'</a>';

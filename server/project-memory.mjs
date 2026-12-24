@@ -63,10 +63,12 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const post=request.method==='POST';
   const story=view==='story';
   if(story&&(post||qs.getAll('view').length!==1||['q','history','revision','kind','withdrawn','state'].some(k=>qs.has(k))))invalid();
-  const state=qs.get('state'),type=qs.get('kind');
+  const state=qs.get('state'),type=qs.get('kind'),segment=qs.get('segment');
+  if(segment!==null&&(!valid(segment)||post||qs.has('view')||qs.has('history')||qs.has('withdrawn')||
+    qs.getAll('kind').length!==1||!['blocker','hypothesis'].includes(type)||qs.getAll('segment').length!==1))invalid();
   if(state!==null&&(post||qs.has('view')||qs.has('history')||qs.has('withdrawn')||qs.getAll('state').length!==1||
     qs.getAll('kind').length!==1||!(type==='blocker'&&['open','resolved'].includes(state)||
-      type==='hypothesis'&&['open','supported','refuted'].includes(state))))invalid();
+      type==='hypothesis'&&['open','supported','refuted','reviewed'].includes(state))))invalid();
   const revision=qs.get('revision');
   if(revision!==null&&(post||!valid(revision)||qs.getAll('revision').length!==1||
      qs.getAll('history').length!==1||!model.validId(qs.get('history'))||
@@ -213,9 +215,14 @@ export async function projectMemoryApi(request,db,company,actor,author){
           AND s.revision=m.revision+1 AND s.private_to=m.private_to AND s.detached=0 AND json_extract(s.payload,'$.op')='supersede')
         AND NOT EXISTS(SELECT 1 FROM project_memory w WHERE w.company=m.company AND w.demand=m.demand
           AND w.thread=m.thread AND w.revision>m.revision AND w.state='withdrawn')))`:current);
-      if(state){conditions.push('m.state=?');params.push(state);}
+      if(state==='reviewed')conditions.push("m.state IN ('supported','refuted')");
+      else if(state){conditions.push('m.state=?');params.push(state);}
       else conditions.push(qs.get('withdrawn')==='1'?"m.state='withdrawn'":"m.state<>'withdrawn'");
       if(kind){conditions.push('m.kind=?');params.push(kind);}
+      if(segment){
+        conditions.push("COALESCE(json_extract(m.payload,'$.segment'),json_extract(m.payload,'$.verificationRef.segment'))=?");
+        params.push(Number(segment));
+      }
       if(q){
         conditions.push("instr(lower(json_extract(m.payload,'$.text') || char(10) || json_extract(m.payload,'$.result') || char(10) || COALESCE(json_extract(m.payload,'$.reason'),'')),lower(?))>0");
         params.push(q);

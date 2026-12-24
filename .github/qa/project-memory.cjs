@@ -269,6 +269,11 @@ async function main(){
     await change(page,url+projects,out);
     await page.close();page=await fresh();
     await change(page,url+'/?edition=v2#projects',out,query);
+    const long=require('./project-long.cjs');
+    await page.close();page=await fresh();
+    await long(page,url+projects,out);
+    await page.close();page=await fresh();
+    await long(page,url+'/?edition=v2#projects',out,query);
     await page.close();page=await fresh(true);
     await require('./project-boundary.cjs')(page,url+'/?edition=v2#projects',out,query);
 

@@ -12,6 +12,27 @@ const b={id:'note-1',mine:true,segment:2,personal:false,state:'open',kind:'block
   text:'卡在点击回传延迟',at:'2026-12-21T06:00:00.000Z',seq:1};
 const solution='点击回传延迟已解决，数据已补齐';
 
+test('the question, database filters and local answer agree on open, negative, positive and mixed reviews',()=>{
+  const notes=['open','refuted','supported'].map((state,i)=>({...b,id:String(i),kind:'hypothesis',state,text:'方案 '+i}));
+  const records=FlowEvidence.gather({row:project,notes});
+  for(const [state,questions] of Object.entries({
+    open:['还有哪些没验证？','哪些假设还没复核过？','待验证的想法','哪些假设未被验证？'],
+    refuted:['哪些假设没有得到支持？','哪些假设未获支持？','哪些假设没被支持？','哪些假设被证伪？'],
+    supported:['哪些假设获支持？','哪些假设有证据支持？','哪些假设得到支持？'],
+    reviewed:['复核过哪些假设？','有哪些假设已复核？','这些假设有没有得到支持？','已复核假设中哪些支持、哪些未获支持？']
+  })){
+    for(const words of questions){
+      const q='第 2 段'+words;
+      assert.deepEqual(FlowEvidence.noteFilter(q),{kind:'hypothesis',state,segment:2},words);
+      const answer=FlowEvidence.answer(q,{row:project,records});
+      assert.deepEqual(answer.lines.map(n=>n.item.state).sort(),state==='reviewed'?['refuted','supported']:[state],words);
+    }
+  }
+  assert.equal(FlowEvidence.noteFilter('如流中有哪些待确认的建议？'),undefined);
+  assert.deepEqual(FlowEvidence.noteFilter('第 2 段还有哪些阻塞？'),{kind:'blocker',state:'open',segment:2});
+  assert.deepEqual(FlowEvidence.noteFilter('现在的决定是什么？'),{kind:'decision'});
+});
+
 test('unresolved, resolved and a question about a specific topic consult the appropriate review records',()=>{
   const records=[b,{...b,id:'later',state:'resolved',result:'权限已开通',text:'签名权限延迟',segment:3},
     {...b,id:'hidden',state:'withdrawn',text:'签名权限延迟'}].map(item=>({item,text:item.text,title:'阻塞'}));
