@@ -349,3 +349,28 @@ test('memory citations pin a single revision and carry only the later dispositio
   const rendered=globalThis.ProjectDocs.markdown('[手记](#projects/1/memory/check/v2) [错误](#projects/1/memory/check/v0) [多余](#projects/1/memory/check/v2?x)');
   assert.match(rendered,/href="#projects\/1\/memory\/check\/v2"/);assert.equal(rendered.split('<a ').length,2);
 });
+
+test('the open or resolved memory state is selected before pagination and never exposes superseded or withdrawn versions',async t=>{
+  const {call,add,update}=await setup(t);
+  const put=async (id,kind='blocker')=>(await ok(call(entry,add(id,{kind,text:id})))).item;
+  const earliest=await put('first'),second=await put('other'),claim=await put('guess','hypothesis');
+  await ok(call(entry,update(claim,'verify',{state:'refuted',result:'暂不支持'})));
+  const fixed=(await ok(call(entry,update(second,'verify',{state:'resolved',result:'已经修复',via:'chat'})))).item;
+  const latest=await put('late');
+  const get=async (tail,kind='blocker')=>ok(call(entry+'&kind='+kind+'&state='+tail));
+  const page=await get('open&limit=1');
+  assert.equal(page.items[0].id,latest.id);assert.equal(page.next,latest.seq);
+  assert.deepEqual((await get('open&limit=1&before='+page.next)).items.map(n=>n.id),[earliest.id]);
+  assert.deepEqual((await get('resolved')).items.map(n=>n.id),[fixed.id]);
+  assert.equal((await get('resolved')).items[0].verificationVia,'chat');
+  assert.deepEqual((await get('refuted','hypothesis')).items.map(n=>n.id),[claim.id]);
+  assert.equal((await get('open','hypothesis')).items.length,0);
+  await ok(call(entry,update(fixed,'withdraw')));
+  assert.equal((await get('resolved')).items.length,0);
+  for(const s of ['&state=open','&kind=blocker&state=refuted','&kind=hypothesis&state=resolved','&kind=blocker&state=withdrawn',
+    '&kind=blocker&state=open&state=resolved','&kind=blocker&state=open&withdrawn=1','&kind=blocker&state=open&history=first',
+    '&kind=blocker&state=open&view=attention&ids=1'])await ok(call(entry+s),400);
+  await ok(call(entry+'&kind=blocker&state=open',add('invalid')),400);
+  await ok(call(entry+'&kind=blocker&state=open',undefined,member),403);
+  assert.equal((await ok(call(entry+'&kind=blocker&state=open',undefined,root,'west'))).items.length,0);
+});

@@ -57,7 +57,7 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,revision,kind,q,withdrawn,view,document:docId}){
+    function localPage({before,limit=40,history,revision,kind,state,q,withdrawn,view,document:docId}){
       const events=localEvents(),latest=FlowMemory.latest(events);
       if(revision){
         const head=latest.find(e=>e.id===history);
@@ -73,7 +73,7 @@ globalThis.FlowMemoryStore=(()=>{
         return {items:FlowExtract.summary(doc,latest.filter(n=>!!n.personal===personal)),version:'demo',docVersion:doc.version};
       }
       let list=history?events.filter(e=>e.id===history).reverse():latest.filter(e=>
-        (e.state==='withdrawn')===(withdrawn==='1')&&(!kind||kind===e.kind)&&
+        (e.state==='withdrawn')===(withdrawn==='1')&&(!kind||kind===e.kind)&&(!state||state===e.state)&&
         (!q||(e.text+'\n'+e.result).toLowerCase().includes(q.toLowerCase())));
       if(before)list=list.filter(e=>e.seq<before);
       const heads=Object.keys(FlowMemory.kinds).flatMap(k=>{

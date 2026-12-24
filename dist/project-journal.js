@@ -3,7 +3,7 @@
 // It never submits an assistant answer or an operational change.
 globalThis.ProjectJournal=(()=>{
   const categories={进展:'progress',进度:'progress',决定:'decision',决策:'decision',想法:'hypothesis',假设:'hypothesis',阻塞:'blocker'};
-  function candidate(raw,row,manual=false){
+  function candidate(raw,row,manual=false,operational=false){
     const subject=s=>{
       let text=s.trim().replace(/^AD-\d+[\s,，:：]*/i,'');
       if(row)for(const t of [row.title,row.title.split(' · ')[0]]){
@@ -15,7 +15,7 @@ globalThis.ProjectJournal=(()=>{
     const prefix=/^(?:(?:请|麻烦|帮我|给我)\s*)*(?:记(?:录)?(?:一下|一笔|下|入手记|进手记|到项目记忆|进项目记忆)|记(?:录)?(进展|进度|决定|决策|想法|假设|阻塞)|记录(?=[\s:：])|记(?=[\s:：]))[\s,，:：]*/.exec(value);
     const text=prefix?subject(value.slice(prefix[0].length)):manual?raw.trim():value;
     const kind=FlowMemory.classify(text);
-    if(!prefix&&!manual){
+    if(!prefix&&!manual&&!(kind==='progress'&&!operational&&globalThis.ProjectResolution?.recovery(text))){
       // Only unambiguous first-person updates are offered automatically.
       // Questions and direct change/analysis requests stay in normal chat.
       if(kind==='ask'||/[?？]|帮我|请你|麻烦|是不是|能否|可否|该不该|要不要|会不会|如何|怎么|什么|哪些|是否|能不能|(?:吗|么|呢)[。！!]*$/.test(text))return null;
@@ -31,7 +31,7 @@ globalThis.ProjectJournal=(()=>{
     const label='AD-'+row.id+' · '+row.title+(stage?' · 第 '+stage+' 段':'');
     form.innerHTML='<div class="pj-heading"><strong>记入项目记忆</strong><span>'+esc(label)+'</span></div>'+
       '<textarea aria-label="手记内容" name="text" maxlength="2000" rows="3" placeholder="写下要保留的进展、决定或疑问">'+esc(note.text)+'</textarea>'+
-      '<small>'+(demoMode?'模拟手记仅保存在此浏览器。':'项目管理员可见。')+'仅记录手记，不修改需求状态、SID 和流量。</small>'+
+      '<div data-resolution hidden></div><small>'+(demoMode?'模拟手记仅保存在此浏览器。':'项目管理员可见。')+'仅记录手记，不修改需求状态、SID 和流量。</small>'+
       '<div class="pj-row"><select name="kind" aria-label="手记类型">'+
       Object.entries(FlowMemory.kinds).map(([k,name])=>'<option value="'+k+'" '+(k===note.kind?'selected':'')+'>'+name+'</option>').join('')+
       '</select><button type="button" class="scene-link" data-pj-cancel>取消</button>'+
@@ -43,14 +43,19 @@ globalThis.ProjectJournal=(()=>{
     controls.forEach(el=>{el.inert=true;});
     shell.append(form);
     const message=form.querySelector('[role=alert]'),save=form.querySelector('[type=submit]');
+    const live=()=>active()&&form.isConnected;
+    const updateLabel=()=>{if(!sending)save.textContent=resolver.selected()?'确认解决':'确认记下';};
+    const resolver=ProjectResolution.chooser({row,store,form,active:live,changed:updateLabel});
     function set(){
       save.disabled=!textarea.value.trim();
       edit(textarea.value);
+      resolver.update(textarea.value,form.elements.kind.value);
+      updateLabel();
     }
-    const live=()=>active()&&form.isConnected;
     let sending=false;
-    textarea.oninput=set;
+    textarea.oninput=form.elements.kind.onchange=set;
     save.disabled=!note.text;
+    resolver.update(textarea.value,form.elements.kind.value);
     form.querySelector('[data-pj-cancel]').onclick=()=>{if(!sending&&live())cancel();};
     form.onsubmit=async e=>{
       e.preventDefault();
@@ -59,13 +64,15 @@ globalThis.ProjectJournal=(()=>{
       try{
         if(!store.current()||!store.expected||row.visibility==='private'||row.archived||workspaceState.access?.publicReadOnly)
           throw Error('项目或权限已变化，请重新选择项目。');
-        const saved=await store.save({op:'add',via:'chat',text:textarea.value.trim(),kind:form.elements.kind.value});
+        const resolution=resolver.selected(),text=textarea.value.trim();
+        const saved=await store.save(resolution?ProjectResolution.command(resolution,text,true):
+          {op:'add',via:'chat',text,kind:form.elements.kind.value});
         if(live())finish(saved);
       }catch(error){
         if(!live())return;
         message.hidden=false;
         message.textContent=error instanceof TypeError?'未收到保存回执。可重试同一条内容，系统会去重。':error.message;
-        save.textContent='确认记下';form.inert=false;sending=false;
+        form.inert=false;sending=false;updateLabel();
       }
     };
     textarea.focus({preventScroll:true});textarea.setSelectionRange(textarea.value.length,textarea.value.length);

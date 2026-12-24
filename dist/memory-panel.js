@@ -8,6 +8,10 @@ globalThis.MemoryPanel=(()=>{
   const date=stamp=>stamp?activityTime(stamp).slice(5):'';
   const opt=(key,name,selected)=>'<option value="'+esc(key)+'" '+(selected?'selected':'')+'>'+esc(name)+'</option>';
   const kinds=selected=>Object.entries(model.kinds).map(([k,name])=>opt(k,name,k===selected)).join('');
+  const noteOptions=()=>opt('','全部类型')+opt('progress','进展')+opt('decision','决定')+
+    '<optgroup label="阻塞">'+opt('blocker','全部阻塞')+opt('blocker/open','未解决的阻塞')+opt('blocker/resolved','已解决的阻塞')+'</optgroup>'+
+    '<optgroup label="假设">'+opt('hypothesis','全部假设')+opt('hypothesis/open','待验证')+opt('hypothesis/supported','有证据支持')+
+    opt('hypothesis/refuted','未获支持')+'</optgroup>'+opt('withdrawn','已撤回');
   const button=(action,label,cls='v-link')=>'<button type="button" class="'+cls+'" data-memory="'+action+'">'+esc(label)+'</button>';
   const link=(href,text)=>'<a class="v-link" href="'+esc(href)+'">'+esc(text)+'</a>';
   const readonly=row=>!!row.archived||!!workspaceState.access?.publicReadOnly;
@@ -41,7 +45,7 @@ globalThis.MemoryPanel=(()=>{
       (full?button('summary','整理简报'):'<div class="v-tools">'+ProjectIntake.button(row)+link(path(row),'全部记忆 →')+'</div>')+'</div>'+
       '<form class="vm-form"><textarea rows="3" aria-label="记录项目想法或提问" maxlength="2000" placeholder="'+
       (locked?'问问已有决定或历史进展…':'记下讨论，或问「为什么先不放量？」')+'"></textarea>'+
-      '<div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
+      '<div data-resolution hidden></div><div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
         opt('','自动识别')+opt('ask','提问')+kinds()+'</select>')+
         '<button class="primary" type="submit" disabled>'+(locked?'提问':'记下')+'</button></div></form>'+
       '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1],
@@ -123,7 +127,8 @@ globalThis.MemoryPanel=(()=>{
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+button('propose','核对状态 → '+status)+'</div>':'')+
       (!history&&n.mine&&open&&n.kind==='hypothesis'&&n.segment&&ProjectFocus.waits(n.text)?
         '<small class="vm-review">第 '+n.segment+' 段截至当前的完整日均有主指标配对数据时，才提醒复核。仍可手动复核。</small>':'')+
-      (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+ProjectProof.saved(row,n,history)+'</div>':'')+
+      (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(n.verificationVia==='chat'?'<small>在对话中确认解决</small>':'')+
+        (n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+ProjectProof.saved(row,n,history)+'</div>':'')+
       (history?'':'<footer><div>'+actions+follow+'</div>'+button('versions','版本记录 · '+n.version)+'</footer>')+'</article>';
   }
   let cleanup,summary,pendingReview;
@@ -213,6 +218,7 @@ globalThis.MemoryPanel=(()=>{
     const showError=(host,error)=>{if(active())host.innerHTML='<p role="alert" class="vm-error">'+
       esc(error.status?error.message:error instanceof TypeError?'读取失败，请检查网络后重试。':error.message)+'</p>';};
     const rowDoc=()=>pending.get(scope)||{};
+    const resolver=ProjectResolution.chooser({row,store,form,active,changed:identify});
     function remember(){
       if(!input.value.trim())pending.delete(scope);
       else pending.set(scope,{text:input.value,mode:mode?.value||''});
@@ -223,11 +229,13 @@ globalThis.MemoryPanel=(()=>{
       if(t&&mode&&!mode.value&&kind!=='ask'&&ProjectInbox.canTalk(row)&&
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
       if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
+      resolver.update(t,kind);
       submit.disabled=sending||!t||restricted&&kind!=='ask';
-      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='intent'?'生成建议':'记下';
+      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='intent'?'生成建议':resolver.selected()?'确认解决':'记下';
       hint.hidden=!t;
       hint.textContent=kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
-        (row.visibility==='private'?'仅自己可见':demoMode?'仅保存在当前浏览器':'项目管理员可见')+' · 只记原文，不改需求';
+        (row.visibility==='private'?'仅自己可见':demoMode?'仅保存在当前浏览器':'项目管理员可见')+
+        (resolver.selected()?' · 仅更新所选手记':' · 只记原文，不改需求');
       if(kind==='hypothesis'&&row.state==='实验中'&&row.visibility!=='private'&&ProjectFocus.waits(t))
         hint.textContent+=' · 等本段完整日配对齐全后再提醒复核';
       return kind;
@@ -267,10 +275,13 @@ globalThis.MemoryPanel=(()=>{
               output.scrollIntoView({block:'start',behavior:'instant'});
           });
         }else{
-          const n=await store.save({op:'add',text,kind});
+          const resolution=resolver.selected();
+          const n=await store.save(resolution?ProjectResolution.command(resolution,text):{op:'add',text,kind});
           if(!active())return;
           const proposed=ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
-          output.innerHTML='<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
+          output.innerHTML=resolution?'<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>阻塞已解决</strong>'+
+            link(path(row,n.id,n.version),'查看记录 · v'+n.version)+'</div><p>'+esc(clip(n.result))+'</p></div>':
+            '<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
             '</strong>'+button('correct','更正')+'</div><p>'+esc(clip(n.text))+'</p><div class="v-tools">'+link(path(row,n.id,n.version),'查看原文')+
             (!n.personal&&row.state!=='已结束'?button('follow','转为跟进'):'')+'</div>'+
             (proposed?'<div class="vm-suggest">当前仍为「'+esc(row.state)+'」 '+button('propose','核对状态 → '+proposed)+'</div>':'')+'</div>';
@@ -323,7 +334,7 @@ globalThis.MemoryPanel=(()=>{
       unpin();
       tab=name;search.value='';loading++;
       for(const b of root.querySelectorAll('.vm-tab'))b.setAttribute('aria-pressed',String(name===b.dataset.memory));
-      filter.innerHTML=name==='notes'?opt('','全部类型')+kinds()+opt('withdrawn','已撤回'):
+      filter.innerHTML=name==='notes'?noteOptions():
         opt('','全部来源')+Object.entries(groups).filter(([k])=>k!=='note').map(([k,label])=>opt(k,label)).join('');
       search.placeholder=name==='notes'?'搜索记录与复核内容':'搜索文档、分段、建议…';
       refresh();
@@ -340,7 +351,10 @@ globalThis.MemoryPanel=(()=>{
         }
         else{
           if(filter.value==='withdrawn')params.withdrawn='1';
-          else if(filter.value)params.kind=filter.value;
+          else if(filter.value){
+            const [type,state]=filter.value.split('/');
+            params.kind=type;if(state)params.state=state;
+          }
           if(search.value.trim())params.q=search.value.trim();
         }
         if(more&&next)params.before=next;
@@ -472,7 +486,8 @@ globalThis.MemoryPanel=(()=>{
         if(version&&version!==data.version)throw Error('导出期间项目已更新，请重试。');
         version=data.version;before=data.next;
         for(const n of data.items)buffer.push(['',model.stateName(n)+' · '+n.author+' · '+activityTime(n.at)+' · v'+n.version+
-          (n.segment?' · 第 '+n.segment+' 段':'')+(n.personal?' · 仅自己可见':''),originText(n),n.text,n.result&&'复核 · '+n.result,ProjectProof.text(row,n),
+          (n.segment?' · 第 '+n.segment+' 段':'')+(n.personal?' · 仅自己可见':''),originText(n),n.text,
+          n.result&&(n.verificationVia==='chat'?'对话确认解决':'复核')+' · '+n.result,ProjectProof.text(row,n),
           ...[n.doc,n.verificationDoc].filter(Boolean).map(d=>'关联文档 · '+d.id+' · v'+d.version),'记录编号 '+n.id].filter(Boolean).join('\n'));
       }while(before);
       if(buffer.length===2){toast('还没有可导出的记录');return;}
@@ -533,6 +548,7 @@ globalThis.MemoryPanel=(()=>{
       if(answer&&active()&&store.key===e.detail?.key&&ProjectSync.relevant(answer,row.id,e.detail.id))invalidateAnswer();
     },options);
     ProjectSync.watch(capture,row,reason=>{
+      resolver.invalidate();
       if(reason==='resume'){if(active()){refresh();reloadSources();}}
       else changed();
     });
@@ -541,13 +557,13 @@ globalThis.MemoryPanel=(()=>{
       filter.onchange=()=>{unpin();refresh();};
       search.oninput=()=>{clearTimeout(delay);unpin();delay=setTimeout(()=>refresh(),150);};
       if(focus){
-        filter.innerHTML=opt('','全部类型')+kinds()+opt('withdrawn','已撤回');
+        filter.innerHTML=noteOptions();
         for(const b of root.querySelectorAll('.vm-tab'))b.setAttribute('aria-pressed',String(b.dataset.memory==='notes'));
         refresh();
       }else choose('notes');
       renderSources();reloadSources();
     }else refresh();
-    cleanup=()=>{abort.abort();modal?.close();clearTimeout(delay);};
+    cleanup=()=>{abort.abort();resolver.reset();modal?.close();clearTimeout(delay);};
   }
   return {compose,page,mount,unmount,sharedSummary,directory,review};
 })();

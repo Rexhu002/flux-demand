@@ -19,9 +19,10 @@ globalThis.FlowMemory=(()=>{
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify';
     only(input,['eventId','op','demandVersion',...(op!=='add'?['id','baseVersion']:[]),
-      ...(edit?['kind','text']:[]),...(verify?['state','result','reference']:[]),...(edit||verify?['doc']:[]),...(op==='add'?['extractLine','via']:[])]);
+      ...(edit?['kind','text']:[]),...(verify?['state','result','reference','via']:[]),...(edit||verify?['doc']:[]),...(op==='add'?['extractLine','via']:[])]);
     const {eventId,demandVersion,id,baseVersion,kind,state,doc,extractLine,reference,via}=input;
     if(via!==undefined&&(via!=='chat'||doc!==undefined||extractLine!==undefined))fail('请检查手记的记录方式');
+    if(via&&verify&&(state!=='resolved'||!input.result))fail('请检查原阻塞和解决记录');
     if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100)fail('记录编号或项目版本无效');
     if(op!=='add'&&(!validId(id)||!Number.isSafeInteger(baseVersion)||baseVersion<1))fail('请选择要更新的记录');
     if(edit&&(typeof kind!=='string'||!Object.hasOwn(kinds,kind)))fail('请选择记录类型');
@@ -54,10 +55,12 @@ globalThis.FlowMemory=(()=>{
       segment:before?before.segment:segment,recordedSegment:segment,demandVersion:c.demandVersion};
     if(c.op==='withdraw')return {...next,state:'withdrawn'};
     delete next.verificationRef;
+    delete next.verificationVia;
     if(c.op==='verify'){
       if(before.state!=='open'||!(before.kind==='hypothesis'&&['supported','refuted'].includes(c.state)||
          before.kind==='blocker'&&c.state==='resolved'))fail('这条记录当前不能这样复核。',409);
       if(c.reference)next.verificationRef=FlowProof.attach(refs,before,c.reference);
+      if(c.via==='chat')next.verificationVia='chat';
       return {...next,state:c.state,result:c.result,verificationDoc:c.doc||null};
     }
     if(c.op==='reopen'&&before.state==='open')fail('记录仍在跟进中。',409);
@@ -119,10 +122,11 @@ globalThis.FlowMemory=(()=>{
   function classify(text){
     const t=String(text||'').trim();
     if(attentionQuestion(t)||globalThis.FlowEvidence?.historyQuestion(t)||globalThis.FlowStory?.question(t))return 'ask';
+    if(/(?:如何|怎么)(?:被)?(?:解决|处理|解除)的|解决了什么|有没有(?:被)?(?:解决|处理|恢复)|(?:解决|恢复|解除|处理)了?(?:吗|么|嘛|呢|没|没有)[。!！]*$/.test(t)&&globalThis.FlowEvidence?.blockers?.(t))return 'ask';
     if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
       return 'ask';
     if(/(?:猜测|假设|怀疑|待验证|需要验证|可能|不确定|或许|我觉得|我认为|我在想|猜想|疑似)/.test(t))return 'hypothesis';
-    if(/(?:已解除|已解决|已恢复|不再阻塞|没有阻塞|不卡了|解除阻塞|已排除|已打通|已修复)/.test(t))return 'progress';
+    if(/(?:已(?:经)?(?:解除|解决|恢复|排除|打通|修复)|不再阻塞|没有阻塞|不卡了|解除阻塞)/.test(t)||globalThis.ProjectResolution?.recovery(t))return 'progress';
     if(/(?:阻塞|被卡|卡在|卡住|受阻|缺少权限|无法继续|被阻|阻碍)/.test(t))return 'blocker';
     if(!/(拟定|尚未|还没|没[有做]|未决定|未确认|预计|打算|准备|计划|建议|等确认|待确认|考虑|如果|是否|暂未)/.test(t)&&
       /(?:决定|已确定|达成一致|敲定|确定先|已确认|拍板|暂不放量|先不放量)/.test(t))return 'decision';

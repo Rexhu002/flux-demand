@@ -53,7 +53,8 @@ globalThis.FlowStory=(()=>{
       title=join([FlowMemory.sourceName(note),origin?.label,tag]);
       detail=join([note.author&&note.author+(origin?' 收录':' 记录'),
         origin?.kind==='document'?'文档 v'+note.doc.version+' 第 '+origin.line+' 行':origin&&time(note.created)&&'收录于 '+time(note.created).slice(0,16),
-        origin?.edited&&'收录时有调整',note.version>1&&FlowMemory.operations[note.op]+'于 '+time(note.at).slice(0,16),
+        origin?.edited&&'收录时有调整',note.verificationVia==='chat'&&'在对话中确认解决',
+        note.version>1&&FlowMemory.operations[note.op]+'于 '+time(note.at).slice(0,16),
         'v'+note.version,note.personal&&'仅自己可见',r.warning]);
     }else if(r.group==='experiment'){
       type=r.decision||r.conclusion?'decision':'experiment';
@@ -93,7 +94,7 @@ globalThis.FlowStory=(()=>{
     if(around&&!events.some(e=>e.change&&e.segment===around))return [];
     const term=query.trim().toLowerCase();
     return events.filter(e=>(!origin||e.item?.origin?.kind===origin||origin==='agent'&&FlowMemory.generated(e.item)||
-      origin==='chat'&&e.item?.via==='chat')&&(!kind||kind===e.type)&&(!segment||(segment==='none'?!e.segment:e.segment===Number(segment)))&&
+      origin==='chat'&&(e.item?.via==='chat'||e.item?.verificationVia==='chat'))&&(!kind||kind===e.type)&&(!segment||(segment==='none'?!e.segment:e.segment===Number(segment)))&&
       (!around||(around>1&&[around-1,around].includes(e.segment)))&&
       (!term||[e.title,e.text,e.tag,e.detail,e.day].join(' ').toLowerCase().includes(term)));
   }

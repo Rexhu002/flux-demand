@@ -11,7 +11,7 @@ globalThis.FlowEvidence=(()=>{
   function note(item){
     const tag=FlowMemory.stateName(item);
     return {group:'note',title:join([tag,FlowMemory.sourceName(item),item.author,'v'+item.version]),text:item.text+
-      (item.result?'\n复核记录 · '+item.result:'')+
+      (item.result?'\n'+(item.verificationVia==='chat'?'对话确认解决':'复核记录')+' · '+item.result:'')+
       (item.verificationRef?'\n复核引用 · '+FlowProof.label(item.verificationRef):''),
       at:item.at,source:source('memory',{id:item.id,version:item.version}),item};
   }
@@ -109,7 +109,24 @@ globalThis.FlowEvidence=(()=>{
         source:source('project',{id:other.id,segment:s?.number}),weight:4*!!s+2*!!common.length+Number(!!sameTopic)+Number(!!sameMetric)}];
     }).sort((a,b)=>b.weight-a.weight||dateOrder(a,b)).slice(0,limit);
   }
-  const looksRelevant=q=>historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
+  // Keep negative phrases intact. “未解决” contains “解决”, while
+  // “解决了吗” can only be answered after consulting both states.
+  function blockers(input){
+    const q=String(input||'').replace(/\s+/g,'');
+    const named=q.match(/^(?:请问|帮我看看|查一下|之前的?|上次的?|关于|第\d+段的?)*([^?？。]{2,40}?)(?:的|这个|的这个)?(?:阻塞|卡点|问题|故障)?(?:是否|有没有)?(?:已(?:经)?)?(?:解决|解除|处理|恢复)(?:好|完)?了?(?:吗|没|么|嘛|呢|没有|了没)[?？。]*$/);
+    if(!(named||/阻塞|被卡|卡在|卡点|卡住|卡哪|卡了|风险|阻碍/.test(q))||
+       /如流|群聊|群里|待确认|项目脉络|建议|文档|假设|待验证|收录|上次阅读/.test(q))return;
+    const segment=Number(q.match(/第(\d+)段/)?.[1])||null;
+    const negative=/(?:尚未|还未|未|还没|没有|没|待|需要|怎么|如何|要)(?:被)?(?:解决|解除|处理|恢复)|仍有|还存在|还剩/;
+    const mixed=/(?:解决|解除|处理|恢复)(?:好|完)?了?(?:吗|没|么|嘛)|是否|有没有(?:被)?(?:解决|解除|处理)|哪些已解决.*哪些|已解决和未解决|未解决和已解决|所有阻塞|全部阻塞|阻塞历史/;
+    const past=/(?:如何|怎么)(?:被)?(?:解决|处理|解除)的/;
+    const state=mixed.test(q)?'':past.test(q)?'resolved':negative.test(q)?'open':/解决|解除|已处理|已恢复/.test(q)?'resolved':'open';
+    const subject=named?.[1]?.replace(/^(?:这个项目|项目|这个需求|这个|本|之前|那个|刚才|上次|当前|现在|目前|最早|当时|今天|昨天|第\d+段)的?/,'');
+    const topic=q.match(/[「“"]([^」”"]{1,80})[」”"]/)?.[1]||
+      (subject?.length>=2&&!/^(?:这些|那些|所有|全部|卡点|阻塞|问题|故障|项目|风险|需求|我们|哪里|哪些|怎么|什么|所有的|现在的)$/.test(subject)?subject:'');
+    return {state,segment,topic:topic.toLowerCase()};
+  }
+  const looksRelevant=q=>historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||!!blockers(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
   function answer(q,{row,records,stages=[],partial=false,inboxFailed=false}){
     const find=fn=>records.filter(fn),current=stages.at(-1),open=kind=>find(r=>r.item?.kind===kind&&r.item.state==='open');
     const docs=find(r=>r.group==='doc'),snapshot=find(r=>r.group==='snapshot');
@@ -138,9 +155,20 @@ globalThis.FlowEvidence=(()=>{
       }
       return kind('hypothesis','仍待验证的想法','还没有待验证的想法。');
     }
-    if(/阻塞|被卡|卡在|卡点|卡住|卡哪|卡了|风险|阻碍/.test(q)){
-      if(/解决|解除/.test(q))return result('已解决的阻塞',find(r=>r.item?.state==='resolved'),'没有已解决的阻塞记录。');
-      return kind('blocker','尚未解决的阻塞','没有人记录未解决的阻塞。实际进展请与负责人核对。');
+    const block=blockers(q);
+    if(block){
+      const {state,segment,topic}=block;
+      const title=state==='open'?'尚未解决的阻塞':state==='resolved'?'已解决的阻塞':'阻塞处理记录';
+      const all=find(r=>r.item?.kind==='blocker'&&['open','resolved'].includes(r.item.state)&&
+        (!state||r.item.state===state)&&(!segment||r.item.segment===segment));
+      // Explicitly quoted subjects are strict. Do not answer a query about
+      // one issue with another one just because both are marked resolved.
+      const picked=topic?all.filter(r=>(r.item.text+' '+r.item.result).replace(/\s+/g,'').toLowerCase().includes(topic)):all;
+      const missing=state==='open'&&!topic&&!segment?'已读取的手记中，没有人记录未解决的阻塞。实际进展请与负责人核对。':
+        '已读取的手记中没有匹配的'+title+'。';
+      return result(join([segment&&'第 '+segment+' 段',topic&&'「'+topic+'」',title]),picked,
+        missing,picked.length?'仅反映手记标记的状态。'+
+        (picked.length>4?'共匹配 '+picked.length+' 条，先列最近 4 条。':''):'');
     }
     if(/决定|决策|放量|拍板|达成一致/.test(q)){
       const reason=/为什么|原因|为何/.test(q),decisions=[...open('decision'),...find(r=>r.decision)].sort(dateOrder);
@@ -172,5 +200,5 @@ globalThis.FlowEvidence=(()=>{
   function text(answer){
     return [answer.title,...answer.lines.map(r=>join([r.title,day(r.at)])+'\n'+r.text),answer.notice].filter(Boolean).join('\n\n');
   }
-  return {historyQuestion,analogous,gather,answer,text,looksRelevant,clip,fragments,matches};
+  return {historyQuestion,blockers,analogous,gather,answer,text,looksRelevant,clip,fragments,matches};
 })();

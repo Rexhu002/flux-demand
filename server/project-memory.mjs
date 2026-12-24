@@ -25,6 +25,10 @@ export async function projectMemoryApi(request,db,company,actor,author){
   }
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
+  const state=qs.get('state'),type=qs.get('kind');
+  if(state!==null&&(post||qs.has('view')||qs.has('history')||qs.has('withdrawn')||qs.getAll('state').length!==1||
+    qs.getAll('kind').length!==1||!(type==='blocker'&&['open','resolved'].includes(state)||
+      type==='hypothesis'&&['open','supported','refuted'].includes(state))))invalid();
   const revision=qs.get('revision');
   if(revision!==null&&(post||!valid(revision)||qs.getAll('revision').length!==1||
      qs.getAll('history').length!==1||!model.validId(qs.get('history'))||
@@ -164,7 +168,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
     }
     if(history){conditions.push('m.thread=?');params.push(history);}
     else{
-      conditions.push(current,qs.get('withdrawn')==='1'?"m.state='withdrawn'":"m.state<>'withdrawn'");
+      conditions.push(current);
+      if(state){conditions.push('m.state=?');params.push(state);}
+      else conditions.push(qs.get('withdrawn')==='1'?"m.state='withdrawn'":"m.state<>'withdrawn'");
       if(kind){conditions.push('m.kind=?');params.push(kind);}
       if(q){
         conditions.push("instr(lower(json_extract(m.payload,'$.text') || char(10) || json_extract(m.payload,'$.result')),lower(?))>0");

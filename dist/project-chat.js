@@ -131,7 +131,7 @@ globalThis.FlowProjectChat=(()=>{
         if(m.stale)return '<div class="pc-assistant">'+stale+'</div>';
         if(m.journal&&canSave){
           const n=m.journal;
-          return '<div class="pc-assistant pj-receipt"><strong>已记下 · '+esc(FlowMemory.kinds[n.kind])+'</strong><small>'+
+          return '<div class="pc-assistant pj-receipt"><strong>'+(n.resolved?'阻塞已解决':'已记下 · '+esc(FlowMemory.kinds[n.kind]))+'</strong><small>'+
             esc([n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'手记 v'+n.version].filter(Boolean).join(' · '))+'</small>'+
             '<div class="pc-links">'+destination('查看手记',ProjectSpace.path(row,'memory',n.id,n.version))+
             (n.hint?'<button class="scene-link" type="button" data-pj-status="'+i+'">核对状态 → '+esc(n.hint)+'</button>':'')+'</div></div>';
@@ -257,7 +257,7 @@ globalThis.FlowProjectChat=(()=>{
         if(inProjects()&&scope!==ProjectSpace.userKey()){show('');return;}
         notice('');
         const res=resolve(text,targets(),selected,reportToday());
-        const note=inProjects()&&ProjectJournal.candidate(text,res.row,manual);
+        const note=inProjects()&&ProjectJournal.candidate(text,res.row,manual,!!res.intent);
         if(note){
           const target=project(res.row);
           if(!target||workspaceState.access?.publicReadOnly||selected&&String(target.id)!==selected){
@@ -272,10 +272,11 @@ globalThis.FlowProjectChat=(()=>{
           const restore=()=>{if(active()){show();root.querySelector('.pc-compose textarea')?.focus();}};
           return ProjectJournal.preview({host:root,row:target,note,active,edit:t=>{draft=t;},cancel:restore,finish:n=>{
             draft='';
-            turn('user',n.text,'');
+            const resolved=n.state==='resolved';
+            turn('user',resolved?n.result:n.text,'');
             const hint=ProjectFocus.statusChange(target,n,activeSegment(target));
             turn('assistant','手记已保存');
-            memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,segment:n.segment,hint};
+            memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,segment:n.segment,hint,resolved};
             restore();
           }});
         }
@@ -285,7 +286,8 @@ globalThis.FlowProjectChat=(()=>{
         if(res.row)choose(String(res.row.id));
         if(res.inbox&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
-        const localHistory=project(res.row)&&(FlowEvidence.historyQuestion(text)||ProjectReading.question(text));
+        const localHistory=project(res.row)&&(FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||
+          !attached.length&&FlowEvidence.blockers(text)&&/(?:[?？]|哪些|有无|有没有|还有|查一下|查看)/.test(text));
         const model=companyModel&&res.row&&!res.intent&&!localHistory&&!/还没有生成建议/.test(res.reply);
         turn('user',text,model?'发给公司 AI':'');draft='';
         const ticket=++request;

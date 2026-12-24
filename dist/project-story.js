@@ -99,7 +99,7 @@ globalThis.ProjectStory=(()=>{
       const filtered=story.select(since?diff.events:data.events,filter);
       const dirty=narrowed(filter)||since;
       readBar(filter,diff);
-      origin.hidden=!filter.origin&&!data.events.some(e=>e.item?.origin||e.item?.via);
+      origin.hidden=!filter.origin&&!data.events.some(e=>e.item?.origin||e.item?.via||e.item?.verificationVia);
       clear.hidden=!dirty;
       if(start===null)start=Math.max(0,filtered.length-limit);
       start=Math.max(0,Math.min(start,Math.max(0,filtered.length-1)));

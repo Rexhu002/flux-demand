@@ -40,7 +40,11 @@ async function main(){
     const shot=async name=>page.screenshot({path:join(out,name+'.png')});
     const target='/#projects/1001';
     const projects='/?edition=v2&demo=hive#projects';
-    const section=name=>q('.v-tabs a[href$="/'+name+'"]').click();
+    const section=async name=>{
+      const tab='.v-tabs a[href$="/'+name+'"]';
+      await q(tab).click();
+      await q(tab+'[aria-current=page]').waitFor();
+    };
     const box=q('.vm-form textarea'),submit=q('.vm-form button'),output=q('.vm-output'),latest=q('.vm-list .vm-note').first();
     const contains=(target,pattern)=>target.getByText(pattern).first().waitFor();
     const enter=async (text,action)=>{
@@ -116,7 +120,10 @@ async function main(){
     await contains(q('.vm-list'),/如流/);await shot('sources');
     await q('.vm-list [data-memory=pending]').first().click();
     await q('#project-inbox .pi-diff').first().waitFor();await q('[data-dismiss]').last().click();
+    await box.fill('状态改为暂停');
     await section('overview');
+    assert.equal(await box.inputValue(),'状态改为暂停');
+    assert.equal(await submit.innerText(),'生成建议');
     await enter('状态改为暂停','生成建议');
     await q('#project-inbox .pi-diff').waitFor();
     await contains(q('#project-inbox .pi-diff'),/暂停/);
@@ -234,6 +241,11 @@ async function main(){
     await reading(page,url+projects,out);
     await page.close();page=await fresh();
     await reading(page,url+'/?edition=v2#projects',out,query);
+    const resolution=require('./project-resolution.cjs');
+    await page.close();page=await fresh();
+    await resolution(page,url+projects,out);
+    await page.close();page=await fresh();
+    await resolution(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

@@ -1,0 +1,150 @@
+const assert=require('node:assert/strict');
+const {join}=require('node:path');
+module.exports=async function resolution(page,projects,out,query){
+  const mode=query?'sqlite':'demo',q=s=>page.locator(s),errors=[],calls=[],model=[];
+  const seen=(scope,re)=>scope.filter({hasText:re}).first().waitFor();
+  const shot=async name=>{
+    await page.evaluate(async()=>{
+      await document.fonts.ready;
+      await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished));
+    });
+    await q('#toast').waitFor({state:'hidden'});
+    const overflow=await page.evaluate(()=>[...document.querySelectorAll('#project-inbox[open],.pc-shell,.pc-journal,.pc-compose,.pc-tools')].filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>e.className));
+    assert.deepEqual(overflow,[]);
+    await page.screenshot({path:join(out,'resolution-'+mode+'-'+name+'.png')});
+  };
+  const id=query?5071:1001,project=projects+'/'+id,agent=q('#project-inbox[open]'),compose=agent.locator('.pc-compose'),preview=agent.locator('.pc-journal');
+  const input=compose.locator('textarea'),note=preview.locator('textarea'),save=preview.locator('[type=submit]');
+  const ask=async text=>{await input.fill(text);await compose.locator('[type=submit]').click();};
+  const open=async()=>{await q('.v-heading [data-agent-chat]').click();await input.waitFor();};
+  const receipts=agent.locator('.pj-receipt');
+  const posts=()=>calls.filter(c=>c.path==='/api/project-memory'&&c.method==='POST');
+  let start;
+  if(query){
+    const row={id,title:'推荐卡排序恢复',cat:'广告体验',state:'实验中',owner:'',priority:'P1 高',created:'2026-12-01',
+      updated:'2026-12-05',sidStart:'2026-12-03',placements:['feed'],sid:'sample',logs:[]};
+    await query({revision:(await query()).revision,changes:[{c:'demands',k:String(id),v:row}]});start=await query();
+    await page.route('**/api/assistant/models**',r=>r.fulfill({json:{configured:true,models:['test']}}));
+    await page.route('**/api/assistant/chat**',r=>{
+      model.push(r.request().postDataJSON());return r.fulfill({json:{model:'test',answer:'测试模型给出的答复'}});
+    });
+  }
+  page.on('pageerror',x=>{console.error(x.stack);errors.push(x.message);});
+  page.on('request',req=>{
+    const path=new URL(req.url()).pathname;
+    if(path.startsWith('/api/'))calls.push({path,method:req.method(),body:req.method()==='POST'?req.postDataJSON():null});
+  });
+  await page.goto(project);
+  const editor=q('.vm-form textarea'),btn=q('.vm-form [type=submit]'),outcome=q('.vm-saved');
+  const box=q('.vm-form [data-resolution]'),check=box.locator('input');
+  const inside=preview.locator('[data-resolution]'),picked=inside.locator('input');
+  const section=async part=>{
+    const tab='.v-tabs [href$="/'+part+'"]';
+    await q(tab).click();await q(tab+'[aria-current=page]').waitFor();
+  };
+  const block='目前卡在点击回传延迟',ok='点击回传延迟已解决，数据已补齐';
+  const log=async t=>{
+    await editor.fill(t);await btn.click();await seen(outcome,t);
+    return outcome.getAttribute('data-record');
+  };
+  const read=async history=>page.evaluate(async({id,history})=>{
+    const store=FlowMemoryStore.open(rows.find(r=>r.id===id));
+    return (await store.load(history?{history}:{})).items;
+  },{id,history});
+  const key=await log(block);
+  const second=await log('目前卡在签名权限申请');
+  await editor.fill('点击回传延迟可能已解决');
+  assert.ok(await box.isHidden());
+  await editor.fill('点击回传延迟已解决吗');
+  await seen(btn,/提问/);
+  assert.ok(await box.isHidden());
+  await editor.fill(ok);
+  await check.waitFor();
+  assert.equal(await check.isChecked(),false);
+  assert.match(await box.innerText(),/点击回传延迟/);
+  assert.doesNotMatch(await box.innerText(),/签名权限/);
+  await check.check();
+  await seen(btn,/确认解决/);
+  await editor.fill(ok+'。');
+  assert.equal(await check.isChecked(),false);
+  await seen(btn,/记下/);
+  await btn.click();
+  await seen(outcome,/已记录.*进展/);
+  assert.equal((await read(key))[0].state,'open');
+  await editor.fill(ok);
+  await check.check();
+  await box.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));await shot('resolve');
+  await page.setViewportSize({width:390,height:844});
+  await box.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));await shot('mobile');
+  await page.setViewportSize({width:1360,height:840});
+  await btn.evaluate(e=>{e.click();e.click();});
+  await seen(outcome,/阻塞已解决/);
+  assert.equal(await outcome.getAttribute('data-record'),key);
+  const changed=await read(key);
+  assert.equal(changed.length,2);
+  assert.equal(changed[0].state,'resolved');assert.equal(changed[0].result,ok);
+  assert.equal(changed[1].text,block);assert.equal(changed[1].state,'open');
+  assert.equal((await read(second))[0].state,'open');
+  await page.reload();
+  await seen(q('[data-memory-brief]'),/签名权限/);
+  assert.doesNotMatch(await q('[data-memory-brief]').innerText(),/目前卡在点击回传延迟/);
+  const askPanel=async (t,result,absent)=>{
+    await editor.fill(t);await seen(btn,/提问/);await btn.click();
+    const answer=q('.vm-output .vm-answer');
+    await seen(answer,result);
+    assert.doesNotMatch(await answer.innerText(),absent);
+  };
+  await askPanel('未解决的阻塞有哪些？',/签名权限申请/,/点击回传延迟/);
+  await askPanel('点击回传解决了吗？',/点击回传延迟已解决/,/签名权限/);
+  await open();
+  if(query)await agent.locator('[data-talk-mode]').selectOption('ai');
+  await ask('已解决的阻塞有哪些？');await seen(agent.locator('.pc-assistant').last(),/点击回传延迟已解决/);
+  assert.doesNotMatch(await agent.locator('.pc-assistant').last().innerText(),/签名权限/);
+  const reply='签名权限已开通，联调通过';
+  await ask(reply);await picked.waitFor();
+  await picked.check();await seen(save,/确认解决/);
+  await preview.locator('[data-pj-cancel]').click();
+  assert.equal((await read(second))[0].state,'open');
+  await ask(reply);await picked.check();
+  await shot('chat');
+  await page.evaluate(async({id,second})=>{
+    const store=FlowMemoryStore.open(rows.find(r=>r.id===id));
+    await store.save({op:'correct',kind:'blocker',text:'目前卡在签名权限二次复核',id:second,baseVersion:1});
+  },{id,second});
+  await save.click();
+  await seen(preview.locator('[role=alert]'),/变化|更新/);
+  assert.equal(await note.inputValue(),reply);
+  assert.equal((await read(second))[0].state,'open');
+  await preview.locator('[data-pj-cancel]').click();
+  await ask(reply);await picked.check();
+  await seen(inside,/签名权限二次复核/);
+  await save.click();
+  await seen(receipts,/阻塞已解决/);
+  await receipts.last().locator('[data-pc-source]').click();
+  await page.waitForURL(new RegExp('memory/'+second+'/v3$'));
+  await seen(q('.vm-note'),/签名权限二次复核.*在对话中确认解决.*签名权限已开通/);
+  const filter=q('[data-memory-filter]');
+  await filter.selectOption('blocker/open');
+  await seen(q('.vm-list'),/暂无|没有符合/);
+  await filter.selectOption('blocker/resolved');
+  await seen(q('.vm-note'),/点击回传延迟已解决/);
+  assert.equal(await q('.vm-note').count(),2);
+  await shot('list');
+  await section('history');
+  await q('[data-vs-origin]').selectOption('chat');
+  await seen(q('.vs-entry'),/签名权限已开通/);
+  await shot('history');
+  await section('overview');
+  await seen(q('[data-memory-brief]'),query?/进展/:/决定/);
+  assert.doesNotMatch(await q('[data-memory-brief]').innerText(),/阻塞/);
+  const heads=await read();
+  assert.deepEqual(heads.filter(n=>[key,second].includes(n.id)).map(n=>n.state),['resolved','resolved']);
+  if(query){
+    assert.equal(posts().length,7);
+    assert.deepEqual(posts().map(r=>r.body.op),['add','add','add','verify','correct','verify','verify']);
+    assert.equal(posts().at(-1).body.via,'chat');
+    assert.equal((await query()).revision,start.revision);
+  }else assert.deepEqual(posts(),[]);
+  assert.deepEqual(errors,[]);assert.deepEqual(model,[]);
+  console.log('PASS '+mode+' explicit resolution, optional progress, two open issues, cancellation, stale version guard, chat provenance, no model or workspace change, mobile');
+};
