@@ -258,6 +258,7 @@
 !dist/agent-rehearsal.js
 !dist/project-chat.js
 !dist/project-journal.js
+!tests/project-journal.test.mjs
 !tests/agent-chat.test.mjs
 !dist/project-space.css
 !dist/project-docs.js
