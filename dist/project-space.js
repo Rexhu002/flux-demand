@@ -126,7 +126,8 @@ globalThis.ProjectSpace=(()=>{
       '<section class="v-card">'+heading('项目概述')+
       '<p class="v-copy">'+esc(row.demandSummary||row.desc||'暂无需求概述')+'</p><dl class="v-facts">'+
       [['目标',row.metric||'未填写'],['研发排期',[row.planStart,row.planEnd].filter(Boolean).join(' 至 ')||'待排期'],['更新于',stamp(row.updated)]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></section>'+
-      '<section class="v-card">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+ProjectWriter.recent(row)+'</section>'+
+      '<section class="v-card" data-vw-project="'+row.id+'">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+
+      ProjectWriter.recent(row)+'<div data-vw-review></div></section>'+
       '<section class="v-card">'+heading('最近动态',link(path(row,'history'),'项目脉络'))+(row.logs||[]).slice(-3).reverse().map(l=>'<p class="v-change"><time>'+stamp(l.at)+'</time>'+esc(l.text)+'</p>').join('')+'</section></div></div>';
   }
   function body(row,page,id,version){
@@ -204,7 +205,10 @@ globalThis.ProjectSpace=(()=>{
     else if(active&&page==='history')ProjectStory.mount(root,active,docId,retry?.search);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){
-      if(page==='overview')ProjectAttention.mount(root,active);
+      if(page==='overview'){
+        ProjectAttention.mount(root,active);
+        ProjectDocReview.mount(root.querySelector('[data-vw-project]'),active);
+      }
       MemoryPanel.mount(root,active,page,docId,Number(version)||null,selection,retry);
     }
   }

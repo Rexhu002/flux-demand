@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import '../dist/memory-model.js';
 import '../dist/project-docs.js';
 import '../dist/project-citations.js';
+import '../dist/project-doc-review.js';
 
 const {reference,batch,describe}=globalThis.ProjectCitations;
 const link=(type,id,version='1',project='1001')=>reference(1001,['',project,type,id,version]);
@@ -65,4 +66,33 @@ test('reverse links count each retained document once, distinguish versions and 
   assert.match(label(all[0]),/v2、v1/);
   assert.match(label(all[1]),/已归档/);
   assert.doesNotMatch(JSON.stringify(all),/正文|body|previous|手工提及/);
+});
+
+test('a document review prompt must ask about outdated references, not create a document or find note uses',()=>{
+  const {question}=ProjectDocReview;
+  for(const v of ['哪些文档需要更新？','检查文档引用','文档依据有变化吗','看看本项目还有哪些简报需要复核？'])
+    assert.ok(question(v),v);
+  for(const v of ['今天更新了文档','帮我写文档','哪些文档引用了这条记录？','更新决定','文档里有什么？','哪些文档需要更新？提交变更'])
+    assert.ok(!question(v),v);
+});
+
+test('catalog checks only live citations, groups issues per document and acknowledges incomplete coverage',t=>{
+  const previous=globalThis.ProjectSpace;
+  t.after(()=>{globalThis.ProjectSpace=previous;});
+  globalThis.ProjectSpace={route:href=>/^#projects\/(\d+)\/(memory|docs)\/([a-z0-9_-]+)\/v(\d+)$/.exec(href)};
+  const row={id:1001},cite=(id,n=1)=>'[记录](#projects/1001/memory/'+id+'/v'+n+')';
+  const doc=(id,...refs)=>({id,updated:'2026-12-18',version:1,title:id,body:refs.join('\n')});
+  const docs=[doc('对照留档',cite('a'),cite('a',2)),doc('已存交接',cite('a'),cite('a')),
+    doc('观察期',cite('b'),cite('a'),cite('future',5),cite('unseen')),doc('未查',cite('skipped')),
+    {...doc('历史资料',cite('b'),cite('archive')),archived:true}];
+  const {entries,changes,coverage,reasons}=ProjectDocReview;
+  const list=entries(row,docs),heads=[{id:'a',version:2,state:'open'},{id:'b',version:3,state:'withdrawn'},
+    {id:'future',version:1,state:'open'}];
+  const {keys}=batch(list.slice(0,4)),result=changes(list,heads,keys);
+  assert.equal(result.total,5);assert.equal(result.checked,4);
+  assert.match(coverage(result),/4\/5/);
+  assert.deepEqual(result.docs.map(d=>d.id),['观察期','已存交接']);
+  assert.match(reasons(result.docs[0]),/1 条手记已撤回.*1 条手记有新版.*2 条引用暂不可核对/);
+  assert.equal(reasons(result.docs[1]),'1 条手记有新版');
+  assert.doesNotMatch(JSON.stringify(result),/body|#projects|对照留档|skipped|历史资料/);
 });

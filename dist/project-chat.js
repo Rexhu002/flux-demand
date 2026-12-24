@@ -386,7 +386,7 @@ globalThis.FlowProjectChat=(()=>{
         const queue=project(res.row)&&FlowEvidence.queueQuestion(text);
         if(res.inbox&&!queue&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=inProjects()?null:memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
-        const localHistory=project(res.row)&&(FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||
+        const localHistory=project(res.row)&&(ProjectDocReview.question(text)||FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||
           !attached.length&&['actions','handoff'].includes(FlowEvidence.briefQuestion(text))||
           FlowStory.incoming(text)&&FlowStory.question(text)&&!/代写|起草|写一|草拟|拟一|撰写|润色|改写/.test(text)||
           !attached.length&&FlowEvidence.blockers(text)&&/(?:[?？]|哪些|有无|有没有|还有|查一下|查看)/.test(text));

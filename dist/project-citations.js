@@ -77,9 +77,10 @@ globalThis.ProjectCitations=(()=>{
   }
   function mount(host,row){
     let turn=0;
+    const directory=host.closest('.vw-grid')?.querySelector('.vw-index');
     const article=()=>host.querySelector('.vw-article:not([hidden])');
     const clear=()=>host.querySelectorAll('[data-vw-citation]').forEach(el=>el.remove());
-    const active=node=>node&&node===article()&&host.isConnected&&!host.closest('[hidden]')&&!document.hidden;
+    const active=node=>node===article()&&host.isConnected&&!host.closest('[hidden]')&&!document.hidden;
     function banner(node,text,button,action){
       const bar=document.createElement('div'),info=document.createElement('span');
       bar.className='vw-check';bar.dataset.vwCitation='';bar.setAttribute('role','status');
@@ -91,19 +92,25 @@ globalThis.ProjectCitations=(()=>{
       }
       node.before(bar);
     }
-    async function read(){
+    async function read(closing=false){
       const sequence=++turn,node=article();
-      if(!active(node)){clear();return;}
+      if(closing===true||!active(node)){clear();return;}
       const links=[];
-      for(const anchor of node.querySelectorAll('a.vw-local-ref')){
+      for(const anchor of node?.querySelectorAll('a.vw-local-ref')||[]){
         const link=reference(row.id,ProjectSpace.route(anchor.getAttribute('href')));
         if(link)links.push({...link,anchor});
       }
-      if(!links.length){clear();return;}
+      const docs=ProjectWriter.docs(row);
+      const list=directory?ProjectDocReview.entries(row,docs):[];
+      if(!links.length)clear();
+      if(!links.length&&!list.length){ProjectDocReview.paint(directory,null);return;}
       const store=FlowMemoryStore.open(row);
       const valid=()=>turn===sequence&&active(node)&&store.current();
       if(!valid())return;
-      const {keys,params,skipped}=batch(links);
+      // Give the visible document priority. Reuse one bounded metadata read
+      // across this edition, the sidebar and explicit preview.
+      const {keys,params}=batch([...links,...list]);
+      const skipped=links.some(n=>n.type!=='docs'&&!keys.has(n.type+'/'+n.id));
       let data;
       try{
         data=await store.load(params);
@@ -112,11 +119,14 @@ globalThis.ProjectCitations=(()=>{
       }catch{
         if(!valid())return;
         clear();
-        banner(node,'暂时无法核对引用，文档保留原内容。','重试',read);
+        ProjectDocReview.paint(directory,null,links.length?'':'暂时无法核对引用。');
+        if(links.length)banner(node,'暂时无法核对引用，文档保留原内容。','重试',read);
         return;
       }
       clear();
-      if(!store.expected||store.expected!==data.version||data.personal!==(row.visibility==='private')||data.archived!==!!row.archived){
+      if(!ProjectDocReview.valid(store,row,data)){
+        ProjectDocReview.paint(directory,null,links.length?'':'项目版本已变化，请刷新后核对。');
+        if(!links.length)return;
         const editor=!!host.querySelector('form');
         banner(node,editor?'项目已变化，请先保留草稿，刷新后再核对引用。':'项目版本已变化，刷新后再核对引用。','刷新项目',
           editor?null:async e=>{
@@ -127,7 +137,9 @@ globalThis.ProjectCitations=(()=>{
           });
         return;
       }
-      const docs=ProjectWriter.docs(row),marks=[];
+      ProjectDocReview.paint(directory,ProjectDocReview.changes(list,data.items,keys));
+      if(!links.length)return;
+      const marks=[],included=new Set(links.map(n=>n.type+'/'+n.id+'/'+n.version));
       let updated=0;
       for(const link of links){
         const {type,id,anchor}=link;
@@ -135,15 +147,16 @@ globalThis.ProjectCitations=(()=>{
         const pool=type==='docs'?docs:type==='follow'?data.feedback:data.items;
         const state=describe(link,pool.find(n=>n.id===id));
         if(!state)continue;
-        const label=document.createElement(state.latest?'a':'span');
-        label.dataset.vwCitation='';label.className=state.live?'vw-ref-live':'vw-ref-check';
-        label.textContent=state.text;
-        if(state.latest){
+        const both=state.latest&&!state.issue&&included.has(type+'/'+id+'/'+state.latest);
+        const label=document.createElement(state.latest&&!both?'a':'span');
+        label.dataset.vwCitation='';label.className=state.live||both?'vw-ref-live':'vw-ref-check';
+        label.textContent=both?'文内也引用了 v'+state.latest:state.text;
+        if(state.latest&&!both){
           label.href=ProjectSpace.path(row,type,id,state.latest);
           label.setAttribute('aria-label',(type==='docs'?'文档':'手记')+' · '+state.text);
           if(!state.issue)updated++;
         }
-        if(!state.live)marks.push(anchor);
+        if(!state.live&&!both)marks.push(anchor);
         anchor.after(label);
       }
       if(marks.length||skipped){

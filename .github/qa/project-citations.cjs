@@ -57,6 +57,27 @@ module.exports=async function citations(page,projects,out,query){
     assert.deepEqual(new Set(calls[0].searchParams.get('threads').split(',')),new Set(entries));
     assert.doesNotMatch(calls[0].href,/unrelated|example[.]invalid|987654/);
   }else assert.deepEqual(calls,[]);
+  const reason=/1 条手记已撤回.*2 条手记有新版/;
+  await seen(q('.vw-index .vw-ref-flag:not([hidden])'),reason);
+  calls.length=0;
+  await page.goto(base);
+  await seen(q('[data-vw-project] .vw-ref-flag'),reason);
+  assert.equal(calls.filter(u=>u.searchParams.get('view')==='versions').length,query?1:0);
+  await q('[data-vw-project]').scrollIntoViewIfNeeded();
+  await page.screenshot({path:join(out,'citations-'+mode+'-overview.png')});
+  await q('.v-heading [data-agent-chat]').click();
+  const chat=q('#project-inbox[open]'),bar=chat.locator('.pc-compose'),last=chat.locator('.pc-assistant').last();
+  await bar.locator('textarea').fill('哪些文档需要更新？');
+  await bar.locator('[type=submit]').click();
+  await seen(last,/文档引用需核对 · 1 篇/);
+  assert.match(await last.innerText(),reason);
+  assert.doesNotMatch(await last.innerText(),/素材字段待补齐|继续观察到周末|先观察三天/);
+  assert.equal(await last.locator('[data-pc-write]').count(),0);
+  await page.screenshot({path:join(out,'citations-'+mode+'-catalog.png')});
+  await last.getByText('项目文档',{exact:true}).click();
+  await seen(banner,/2 处引用已有新版/);assert.ok(page.url().endsWith('/v1'));
+  await page.goto(url);
+  await seen(banner,/2 处引用已有新版/);
   await banner.locator('button').click();
   assert.ok(await direct.first().evaluate(el=>el===document.activeElement));
   await page.screenshot({path:join(out,'citations-'+mode+'-versions.png')});
@@ -89,6 +110,9 @@ module.exports=async function citations(page,projects,out,query){
   await seen(q('.vm-answer'),/引用这条手记的文档 · 1 篇.*阶段交接.*引用手记 v1/s);
   assert.equal(await q('.vm-answer [data-memory=draft]').count(),0);
   await page.screenshot({path:join(out,'citations-'+mode+'-used.png')});
+  await ask('检查文档引用');
+  await seen(q('.vm-answer'),/文档引用需核对 · 1 篇.*阶段交接/s);
+  assert.equal(await q('.vm-answer [data-memory=draft]').count(),0);
   await ask('文档里提到素材字段了吗？');await seen(q('.vm-answer'),/仅列出处/);
   assert.doesNotMatch(await q('.vm-answer').innerText(),/素材字段待补齐|先观察三天/);
   await q('.vm-tabs [data-memory=sources]').click();
@@ -130,6 +154,14 @@ module.exports=async function citations(page,projects,out,query){
   await q('[data-vw=preview]').click();
   assert.equal(await banner.count(),0);
   assert.equal(await text.inputValue(),body+'\n\n个人补充仍在编辑');
+  calls.length=0;
+  const pin='#projects/'+id+'/memory/'+entries[0]+'/v';
+  await text.fill('[当时]('+pin+'1) [最新]('+pin+'2)');
+  await q('[data-vw=preview]').click();await seen(q('.vw-ref-live'),/文内也引用了 v2/);
+  assert.equal(await banner.count(),0,'a retrospective with both editions is not outdated');
+  await q('[data-vw=preview]').click();
+  await text.fill(body+'\n\n个人补充仍在编辑');
+  assert.equal(calls.filter(u=>u.searchParams.get('view')==='versions').length,query?1:0);
   assert.equal(await original(),body);
   if(query){
     const snapshot=await query();
@@ -150,5 +182,5 @@ module.exports=async function citations(page,projects,out,query){
   }
   assert.ok(!calls.some(u=>u.hostname==='example.invalid'||u.href.includes('unrelated')));
   assert.deepEqual(errors,[]);
-  console.log('PASS '+mode+' document and preview track updated, refuted and withdrawn sources, exact links, unchanged download and no foreign reads');
+  console.log('PASS '+mode+' overview, local chat and preview check shared references, intentional version comparisons, exact links, unchanged download and no foreign reads');
 };

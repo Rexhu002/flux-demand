@@ -45,7 +45,8 @@ globalThis.ProjectWriter=(()=>{
   }
   function item(row,d,current){
     return '<a class="vw-item" href="'+route(row,d.id)+'" '+(current?'aria-current="page"':'')+'>'+icon('docs')+'<span>'+esc(d.title)+
-      '<small>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+(d.archived?' · 已归档':'')+(getDraft(row,d.id)?' · 有草稿':'')+'</small></span></a>';
+      '<small>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+(d.archived?' · 已归档':'')+(getDraft(row,d.id)?' · 有草稿':'')+'</small>'+
+      (!d.archived?'<small class="vw-ref-flag" data-vw-doc="'+esc(d.id)+'" hidden></small>':'')+'</span></a>';
   }
   function recent(row){
     return prd(row)+docs(row).filter(d=>!d.archived).slice(0,3).map(d=>item(row,d)).join('')+
@@ -263,11 +264,11 @@ globalThis.ProjectWriter=(()=>{
   function render(row,id,locked,version=null){
     const list=docs(row),live=list.filter(d=>!d.archived),archive=list.filter(d=>d.archived);
     const current=selected(row,id),draft=getDraft(row,id||current?.id);
-    const aside='<aside class="v-card vw-index"><div class="v-line"><h2>文档</h2>'+(!locked?newLink(row):'')+'</div>'+
+    const aside='<aside class="v-card vw-index" data-vw-project="'+row.id+'"><div class="v-line"><h2>文档</h2>'+(!locked?newLink(row):'')+'</div>'+
       prd(row)+(!locked?unfinished(row).map(item=>'<a class="vw-item" href="'+route(row,item.id)+'" '+(item.id===id?'aria-current="page"':'')+'><span>'+esc(item.title)+'<small>继续草稿</small></span></a>').join(''):'')+
       live.map(d=>item(row,d,d.id===current?.id)).join('')+
       (archive.length?'<details '+(current?.archived?'open':'')+'><summary>已归档 · '+archive.length+'</summary>'+archive.map(d=>item(row,d,d.id===current?.id)).join('')+'</details>':'')+
-      '<small>'+(demoMode?'模拟文档保存在当前浏览器。':'文档与需求共享可见范围。')+'</small></aside>';
+      '<div data-vw-review></div><small>'+(demoMode?'模拟文档保存在当前浏览器。':'文档与需求共享可见范围。')+'</small></aside>';
     const page=version&&current&&version!==current.version?referenced(row,current,version):
       !version&&isNew(id)&&!current&&!locked?editor(row,null,draft):current?
       ((!locked&&draft&&!current.archived?'<div class="vw-resume">有未保存的草稿 '+act('edit','继续编辑','v-link')+'</div>':'')+reader(row,current,locked)):
@@ -367,8 +368,8 @@ globalThis.ProjectWriter=(()=>{
           const preview=form.querySelector('article');
           preview.hidden=!preview.hidden;input.hidden=!preview.hidden;form.querySelector('.vw-insert').hidden=!preview.hidden;
           btn.textContent=preview.hidden?'预览':'继续编辑';
-          preview.innerHTML=ProjectDocs.markdown(input.value)||'<p>暂无正文</p>';
-          void citations();
+          preview.innerHTML=preview.hidden?'':ProjectDocs.markdown(input.value)||'<p>暂无正文</p>';
+          void citations(preview.hidden);
         }
         if(a==='template'){
           const kind=form.elements.kind.value;

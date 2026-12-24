@@ -120,6 +120,9 @@ module.exports=async function boundary(page,projects,out,query){
     await turn('这条被哪些文档引用了？');
     await seen(last,/还没有对应到一条手记/);
     assert.equal(model.length,10,'reverse citation lookup stays local when the previous turn has no eligible note');
+    await turn('哪些文档需要更新？');
+    await seen(last,/当前项目没有可核对的手记引用/);
+    assert.equal(model.length,10,'project document review must not contact the model');
     assert.equal((await query()).revision,start);
     assert.deepEqual(errors,[]);
   }finally{

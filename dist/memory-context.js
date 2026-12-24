@@ -52,6 +52,7 @@ globalThis.ProjectContext=(()=>{
   }
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
+    if(globalThis.ProjectDocReview?.question(question))return ProjectDocReview.answer(row);
     const queue=evidence.queueQuestion(question);
     if(queue){
       if(!store.current()||row.visibility==='private'||row.archived||workspaceState.access?.restricted)

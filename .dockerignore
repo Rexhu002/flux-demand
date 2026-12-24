@@ -272,6 +272,7 @@
 !dist/project-docs.js
 !dist/project-space.js
 !dist/project-citations.js
+!dist/project-doc-review.js
 !dist/project-writer.js
 !dist/project-extract.js
 !dist/project-proof.js
