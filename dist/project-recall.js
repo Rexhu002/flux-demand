@@ -132,14 +132,14 @@ globalThis.ProjectRecall=(()=>{
     const old=n.version!==target.head;
     if(action==='proof'){
       const sample=ProjectProof.recall(row,n);
-      const line={group:'note',item:n,at:n.at,historical:old,
+      const line={group:'note',item:n,at:n.at,historical:old,headVersion:target.head,
         title:join([old&&'历史手记',FlowMemory.stateName(n),stage(n),'v'+n.version]),
         text:[FlowEvidence.clip(n.text,480),n.result&&'人工复核 · '+FlowEvidence.clip(n.result,480),sample.caption].filter(Boolean).join('\n'),
         source:{type:'memory',id:n.id,version:n.version},measurement:sample.lines};
       return {title:'复核时的实验数据',lines:[line],followed:action,privateOnly:!!n.personal&&row.visibility!=='private',
         notice:[old&&'原手记已到 v'+target.head+'。',sample.notice].filter(Boolean).join(' ')};
     }
-    const line={...explain(n,action,old),group:'note',item:n,historical:old,at:n.decisionAt||n.at,
+    const line={...explain(n,action,old),group:'note',item:n,historical:old,headVersion:target.head,at:n.decisionAt||n.at,
       source:{type:'memory',id:n.id,version:n.version}};
     const lines=[line];
     if(action==='source'&&n.doc&&ProjectWriter.docs(row).some(doc=>doc.id===n.doc.id)){

@@ -165,7 +165,31 @@ globalThis.ProjectSpace=(()=>{
       target.scrollIntoView({block:'center',behavior:'instant'});
     });
   }
-  function renderPage(){
+  // Only used after an explicit "refresh and recheck" on a stale answer.
+  // Keep the original project open. Don't swap data under a different page,
+  // an editor, an in-flight save or a different account.
+  async function reload(row,active,retry){
+    const start=workspaceState,revision=start.revision,key=userKey(),hash=location.hash;
+    const project=route(hash);
+    const editing=()=>!!document.querySelector('.vw-editor,.vm-dialog[open],#detail[open]');
+    if(!project||editing())throw Error('请先保存编辑，再从项目空间重新查阅。');
+    if(!active()||!rows.includes(row))return false;
+    const fresh=demoMode?null:await workspaceRequest('GET',undefined,start.projection==='reporting'?'reporting':'work');
+    if(!active()||hash!==location.hash||key!==userKey())return false;
+    if(start!==workspaceState||revision!==start.revision||databaseBusy||editing())
+      throw Error('工作台刚有修改，请稍后重试。');
+    if(fresh){
+      if(fresh.access?.restricted||fresh.access?.preferenceOwner!==start.access?.preferenceOwner||
+          fresh.access?.managementRole!==start.access?.managementRole)
+        throw Error('登录身份或权限有变化，请刷新工作台。');
+      workspaceState=fresh;
+      if(browserReportStorage())restoreBrowserReportSnapshots();
+      updateRowsFromDatabase();
+    }
+    renderPage(String(row.id)===project[1]?retry:null);
+    return true;
+  }
+  function renderPage(retry){
     const match=route(window.location.hash||'#projects'),root=$('#project-space');
     if(!match||!root||workspaceState?.access?.restricted)return;
     const [,id,page='overview',docId,version,selection]=match;
@@ -177,11 +201,11 @@ globalThis.ProjectSpace=(()=>{
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(!id)results();
     else if(active&&page==='follow'){void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
-    else if(active&&page==='history')ProjectStory.mount(root,active,docId);
+    else if(active&&page==='history')ProjectStory.mount(root,active,docId,retry?.search);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){
       if(page==='overview')ProjectAttention.mount(root,active);
-      MemoryPanel.mount(root,active,page,docId,Number(version)||null,selection);
+      MemoryPanel.mount(root,active,page,docId,Number(version)||null,selection,retry);
     }
   }
   document.addEventListener('click',e=>{
@@ -215,5 +239,5 @@ globalThis.ProjectSpace=(()=>{
       window.location.hash=path({id:e.target.value},page||'overview');
     }
   });
-  return {route,render:renderPage,path,listPath,userKey,read,recent};
+  return {route,render:renderPage,reload,path,listPath,userKey,read,recent};
 })();

@@ -42,11 +42,10 @@ globalThis.ProjectStory=(()=>{
       '<div class="vs-list"></div><div class="vs-more"></div></section>';
   }
   function cite(row,e){
-    const {type,id}=e.source;
+    const {type}=e.source;
     if(type==='inbox')return '<button type="button" class="v-link" data-vs="history">处理记录</button>';
-    const sub=type==='memory'||type==='docs'?id:type==='history'?'changes':'';
     const action=e.phase==='issue'?'查看原阻塞':e.phase==='resolution'?'查看解决记录':e.phase==='former'?'查看旧决定':label[type];
-    return action?'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,sub,['memory','docs'].includes(type)?e.source.version:undefined))+'">'+action+icon('right')+'</a>':'';
+    return action?'<a class="v-link" href="'+esc(FlowEvidence.href(row,e.source))+'">'+action+icon('right')+'</a>':'';
   }
   function card(row,e){
     const flags=[e.segment&&!e.title.includes('第 '+e.segment+' 段')?'第 '+e.segment+' 段':'',e.detail];
@@ -61,7 +60,7 @@ globalThis.ProjectStory=(()=>{
   }
   let cleanup;
   const stop=()=>{cleanup?.();cleanup=null;};
-  function mount(root,row,mode){
+  function mount(root,row,mode,searchTerm){
     stop();
     const host=root.querySelector('.vs-card');
     if(!host)return;
@@ -70,6 +69,8 @@ globalThis.ProjectStory=(()=>{
     const info=query('.vs-info small'),pager=query('.vs-page'),list=query('.vs-list'),more=query('.vs-more');
     const draft=query('[data-vs=draft]'),clear=query('[data-vs=clear]'),initial=parameters(mode);
     const reading=query('.vs-reading');
+    if(searchTerm)search.value=searchTerm;
+    let needsReload=false;
     const abort=new AbortController(),options={signal:abort.signal},key=ProjectSpace.userKey();
     const active=()=>!abort.signal.aborted&&host.isConnected&&rows.includes(row)&&key===ProjectSpace.userKey()&&!root.hidden;
     const limit=35;
@@ -163,7 +164,7 @@ globalThis.ProjectStory=(()=>{
     }
     search.oninput=()=>{clearTimeout(timer);timer=setTimeout(filter,120);};
     kind.onchange=segment.onchange=origin.onchange=filter;
-    host.onclick=event=>{
+    host.onclick=async event=>{
       const b=event.target.closest('button[data-vs]');
       if(!b||b.disabled||!active())return;
       const op=b.dataset.vs;
@@ -187,17 +188,32 @@ globalThis.ProjectStory=(()=>{
           toast(op==='undo'?'已撤销阅读标记':value?'已在本机标记 '+value.items.length+' 条记录，下次可查看变化':'已清除本机阅读标记');
         }catch(error){toast(error.message);}
       }else if(op==='history')ProjectInbox.show(row,true);
-      else if(op==='reload'||op==='more'){if(!loading)void load(op==='more');}
+      else if(op==='reload'&&needsReload){
+        b.disabled=true;
+        try{await ProjectSpace.reload(row,active,{search:search.value});}
+        catch(error){if(active())toast(error.message);}
+        finally{if(b.isConnected)b.disabled=false;}
+      }else if(op==='reload'||op==='more'){if(!loading)void load(op==='more');}
       else if(op==='draft'&&cache&&!loading){
         clearTimeout(timer);paint();
         if(cache.privateOnly||!cache.lines.length)return;
-        try{ProjectContext.draft(row,cache);}catch(error){toast(error.message);}
+        const displayed=cache,term=search.value,valid=()=>active()&&cache===displayed&&!loading&&search.value===term;
+        draft.disabled=true;
+        try{await ProjectContext.draft(row,displayed,valid);}
+        catch(error){
+          if(!valid())return;
+          toast(error.message);
+          if(error.staleWorkspace){
+            needsReload=true;data=cache=null;list.replaceChildren();pager.replaceChildren();more.replaceChildren();reading.replaceChildren();
+            info.textContent=error.message;query('[data-vs=reload]').textContent='刷新项目';
+          }else if(error.staleEvidence)void load();
+        }finally{if(valid())draft.disabled=false;}
       }else if(op==='prev'||op==='next'){
         start+=op==='prev'?-limit:limit;
         paint();
       }
     };
-    const changed=()=>{if(!document.hidden&&active())void load();};
+    const changed=()=>{if(!document.hidden&&active()&&!needsReload)void load();};
     document.addEventListener('project-suggestions-closed',changed,options);
     window.addEventListener('storage',event=>{
       if(active()&&data&&event.key===ProjectReading.key(row)){

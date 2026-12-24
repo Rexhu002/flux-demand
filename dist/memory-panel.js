@@ -231,7 +231,7 @@ globalThis.MemoryPanel=(()=>{
     cleanup=()=>{done=true;clearTimeout(timer);observer?.disconnect();document.removeEventListener('visibilitychange',resume);
       document.removeEventListener('project-memory-changed',updated);};
   }
-  function mount(root,row,section,focus,revision,initial){
+  function mount(root,row,section,focus,revision,initial,retry){
     const capture=root.querySelector('.vm-capture');
     if(!capture)return;
     const store=FlowMemoryStore.open(row),form=capture.querySelector('form'),input=form.querySelector('textarea');
@@ -613,6 +613,8 @@ globalThis.MemoryPanel=(()=>{
       if(!active())return;
       if(op==='question')return send(b.dataset.question);
       if(op==='recheck'&&lastQuestion)return send(lastQuestion,true);
+      if(op==='reread'&&lastQuestion)return ProjectSpace.reload(row,()=>active()&&b.isConnected&&!sending,
+        {question:lastQuestion,recall:lastRecall});
       if(b.hasAttribute('data-vm-continue')&&answer)return send(b.dataset.vmContinue);
       if(op==='summary')return send('整理项目简报');
       if(op==='attention')return ProjectAttention.goTo(row);
@@ -622,7 +624,16 @@ globalThis.MemoryPanel=(()=>{
         if(capture.getBoundingClientRect().top<0)capture.scrollIntoView({block:'start'});
         input.focus({preventScroll:true});return;
       }
-      if(op==='draft'&&answer)return ProjectContext.draft(row,answer);
+      if(op==='draft'&&answer){
+        const current=answer,valid=()=>active()&&current===answer&&b.isConnected;
+        try{await ProjectContext.draft(row,current,valid);}
+        catch(error){
+          if(!valid())return;
+          if(error.staleEvidence){invalidateAnswer(error.message,error.staleWorkspace);refresh();}
+          else throw error;
+        }
+        return;
+      }
       if(op==='compose'){
         input.focus({preventScroll:true});
         capture.scrollIntoView({block:'start',behavior:'instant'});
@@ -666,11 +677,11 @@ globalThis.MemoryPanel=(()=>{
         b.disabled=b===downloadButton&&(restricted||!records.length||list.hasAttribute('aria-busy'));
       });
     },options);
-    function invalidateAnswer(){
+    function invalidateAnswer(message,workspace){
       const queue=answer?.queue;
       answer=null;
-      output.innerHTML='<div class="vm-retry">'+(queue?'待核对事项有变化 ':'项目手记有更新 ')+
-        button('recheck',queue?'重新核对':'按原问题重查')+button('dismiss','收起')+'</div>';
+      output.innerHTML='<div class="vm-retry">'+(message?esc(message):queue?'待核对事项有变化 ':'项目手记有更新 ')+
+        (workspace?button('reread','刷新项目并重查'):button('recheck',queue?'重新核对':'按原问题重查'))+button('dismiss','收起')+'</div>';
     }
     function changed(){
       if(!active())return;
@@ -706,6 +717,7 @@ globalThis.MemoryPanel=(()=>{
       }else choose('notes',initial);
     }else refresh();
     cleanup=()=>{abort.abort();resolver.reset();modal?.close();clearTimeout(delay);};
+    if(retry?.question){lastRecall=retry.recall;void send(retry.question,true);}
   }
   return {compose,page,mount,unmount,sharedSummary,directory,review,match,showMatch};
 })();

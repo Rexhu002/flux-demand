@@ -42,6 +42,8 @@
 
 [项目记忆](dist/memory-panel.js)管理概览输入、来源、版本与复核。[共享命令](dist/memory-model.js)校验操作和版本。[读取层](dist/memory-store.js)在演练时使用浏览器本机副本，正式环境经 [workbenchApi](server/member-access.mjs) 校验当前公司管理权限，交给 [projectMemoryApi](server/project-memory.mjs) 读写独立日志。目录可见行合并读取，不逐项目加载正文。
 
+[问答和草稿](dist/memory-context.js)从原始记录、任务、当前分段实验和文档整理项目简报。使用同一套 [来源链接](dist/memory-evidence.js) 定位手记、已保存文档和跟进。转文档前，`view=versions` 在一个 SQLite 读取快照中核对可见项目、被引用的手记和跟进。窗口通知用于及时提示，其他设备的变更以服务端复核为准。
+
 [项目上下文](dist/memory-context.js)按需组织当前用户可读的项目文档、实验概览、建议、跟进和手记。[本地查阅](dist/memory-evidence.js)处理关键词、明确的来源匹配与窗口说明。不会把回答回写为人工手记。新领域差异优先维护在现有取数适配器和 IM 连接器中。
 
 ## 项目助理

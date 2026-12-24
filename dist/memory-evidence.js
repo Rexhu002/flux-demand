@@ -51,7 +51,7 @@ globalThis.FlowEvidence=(()=>{
     for(const f of feedback)if(f.demandId===row.id){
       records.push({group:'follow',title:join(['跟进',f.status,f.dueDate&&'截止 '+f.dueDate]),
         text:[f.text,f.updates?.at(-1)?.note&&'最新跟进 · '+f.updates.at(-1).note].filter(Boolean).join('\n'),
-        at:f.updatedAt||f.createdAt,source:source('follow',{id:f.id,task:'feedback'})});
+        at:f.updatedAt||f.createdAt,source:source('follow',{id:f.id,task:'feedback',updatedAt:f.updatedAt,status:f.status})});
     }
     for(const r of refs)if(r.lines?.length)records.push({group:'follow',title:join(['第 '+r.segment+' 段',r.method==='did'?'DID':'普通实验','引用快照']),
       text:join([r.date,r.lines.join('\n')]),at:r.at,source:source('follow',{id:r.id,segment:r.segment,task:'review'}),reference:true});
@@ -74,7 +74,8 @@ globalThis.FlowEvidence=(()=>{
     // reminder is not a manually assigned task, even when both are due today.
     for(const item of tasks||(lead?[lead]:[])){
       const plan=item.label==='排期',feedback=item.feedback,ref=item.ref;
-      const target=feedback?{task:'feedback',id:feedback.id}:ref?{task:'review',id:ref.id,segment:ref.segment}:plan?{task:'plan'}:{};
+      const target=feedback?{task:'feedback',id:feedback.id,updatedAt:feedback.updatedAt,status:feedback.status}:
+        ref?{task:'review',id:ref.id,segment:ref.segment}:plan?{task:'plan'}:{};
       records.push({group:'next',plan,title:plan?'排期提醒':join(['待跟进',ref&&'第 '+ref.segment+' 段复查',
         feedback?.status==='跟进中'&&'跟进中']),text:join([item.date||(!plan&&'日期未定'),item.owner,item.text]),
         source:source('follow',target)});

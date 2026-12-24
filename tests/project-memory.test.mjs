@@ -510,3 +510,51 @@ test('a non-decision cannot be superseded, nor can an editor fabricate a reason 
     await ok(call(entry,update(n,'correct',{kind,text:'补充说明',reason:'伪造调整'})),400);
   }
 });
+
+test('a draft can recheck 30 visible versions in one read without a copy of notes or follow-up prose',async t=>{
+  const {call,add,update,edit,grant,version}=await setup(t);
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  const initial=(await ok(call(entry,add('original',{text:'手记内容不会在版本接口出现'})))).item;
+  const prior=(await ok(call(entry,add('replacement',{text:'先复核数据',kind:'decision'})))).item;
+  const v2=(await ok(call(entry,update(prior,'supersede',{text:'完成回收'})))).item;
+  await ok(call(entry,update(v2,'correct',{kind:'decision',text:'先完成回收'})));
+  const archived=(await ok(call(entry+'&view=story'))).items.find(n=>n.replacedBy);
+  assert.equal(archived.version,1);assert.equal(archived.headVersion,3);
+  const feedback={id:'qa-one',demandId:1,text:'内部跟进事项',owner:'',dueDate:'',meetingDate:'2026-12-04',
+    meeting:'',status:'待跟进',createdAt:date,updatedAt:date,updates:[]};
+  const save=(revision,v,company)=>ok(call('/api/workspace',{revision,changes:[{c:'feedback',k:v.id,v}]},root,company));
+  await save(1,feedback);
+  await save(1,{...feedback,status:'已处理'},'west');
+  const path=entry+'&view=versions',request=path+'&threads=original,replacement,missing&feedback=qa-one,unknown';
+  const before=await ok(call(request,null,admin));
+  assert.equal(before.version,version);
+  assert.deepEqual(before.items.sort((a,b)=>a.id.localeCompare(b.id)),
+    [{id:'original',state:'open',version:1},{id:'replacement',state:'open',version:3}]);
+  assert.deepEqual(before.feedback,[{id:'qa-one',status:'待跟进',updatedAt:date}]);
+  assert.doesNotMatch(JSON.stringify(before),/内容|复核数据|内部跟进|成员|author|payload|origin":/);
+  const other=await ok(call(request,null,root,'west'));
+  assert.deepEqual(other.items,[]);
+  assert.deepEqual(other.feedback,[{id:'qa-one',status:'已处理',updatedAt:date}]);
+  const snapshot=await ok(call(path));
+  assert.deepEqual(snapshot,{version,personal:false,archived:false,items:[],feedback:[]});
+  await ok(call(request,null,member),403);
+  await ok(call(request,null,{...root,kind:'service'}),403);
+  await ok(call(request,add('forged')),400);
+  const ids=Array.from({length:30},(_,i)=>'key'+i).join(',');
+  await ok(call(path+'&threads='+ids));
+  for(const args of ['&threads=','&threads=a,,b','&threads=a,a','&threads=a&threads=b','&feedback=../a','&feedback=x,x',
+    '&view=story','&q=literal','&before=1','&kind=progress','&threads='+ids+'&feedback=x'])await ok(call(path+args),400);
+  await ok(call(entry,update(initial,'withdraw')));
+  const next=await ok(call(request));
+  assert.equal(next.items.find(r=>r.id==='original').state,'withdrawn');
+  await save(2,{...feedback,demandId:null});
+  assert.deepEqual((await ok(call(request))).feedback,[]);
+  await edit(3,{...row,visibility:'private'});
+  await ok(call(request,null,admin),404);
+  const personal=await ok(call(path));
+  assert.equal(personal.personal,true);
+  const privateNote=(await ok(call(entry,add('secret',{demandVersion:personal.version})))).item;
+  assert.equal(privateNote.personal,true);
+  await edit(4,{...row,visibility:'workspace'});
+  assert.deepEqual((await ok(call(path+'&threads=secret',null,admin))).items,[]);
+});

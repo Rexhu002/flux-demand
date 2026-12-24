@@ -62,6 +62,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
   const story=view==='story';
+  const versions=view==='versions';
+  if((versions||qs.has('threads')||qs.has('feedback'))&&(!versions||post||
+     [...qs.keys()].some(k=>!['id','company','view','threads','feedback'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const exporting=qs.has('export');
   if(exporting&&(post||qs.get('export')!=='1'||qs.getAll('export').length!==1||
     ['history','revision','withdrawn','view'].some(k=>qs.has(k))||['kind','q','before','limit'].some(k=>qs.getAll(k).length>1)))invalid();
@@ -108,6 +111,27 @@ export async function projectMemoryApi(request,db,company,actor,author){
     return groups;
   }
   const current=memoryCurrent;
+  if(versions){
+    // A read-only check just before turning a local answer into a document.
+    // Scope all citations and the authorized project to one SQLite snapshot.
+    const idsFor=k=>qs.has(k)?qs.get(k).split(','):[];
+    const threads=idsFor('threads'),feedback=idsFor('feedback');
+    if(threads.length+feedback.length>30||[threads,feedback].some(a=>new Set(a).size!==a.length||!a.every(model.validId)))invalid();
+    const [v]=await query(`SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
+      COALESCE(json_extract(d.payload,'$.archived'),0) archived,
+      (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state))
+        FROM project_memory m WHERE m.company=? AND m.demand=? AND m.detached=0 AND
+        (m.private_to='' OR m.private_to=?) AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) AS notes,
+      CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(json_object('id',f.record_id,
+        'updatedAt',json_extract(f.payload,'$.updatedAt'),'status',json_extract(f.payload,'$.status')))
+        FROM ${scoped?'company_records':'workspace_records'} f
+        WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' AND f.record_id IN (SELECT value FROM json_each(?))
+        AND json_extract(f.payload,'$.demandId')=?) END AS tasks ${guard}`,
+      [company,id,principal,JSON.stringify(threads),...(scoped?[company]:[]),JSON.stringify(feedback),id,...args]);
+    if(!v)fail(404,'未找到可查看的项目');
+    return reply({version:v.version,personal:!!v.personal,archived:!!v.archived,
+      items:JSON.parse(v.notes),feedback:JSON.parse(v.tasks)});
+  }
   if(lessons){
     // Both the target and every source must still be shared. Checking the
     // latest revision before ranking prevents a withdrawal or reopening from
@@ -232,7 +256,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
       }
     }
     if(before){conditions.push('m.seq<?');params.push(Number(before));}
-    const extra=story?`,CASE WHEN ${current} THEN NULL ELSE m.revision+1 END AS replacedBy`:'';
+    const extra=story?`,CASE WHEN ${current} THEN NULL ELSE m.revision+1 END AS replacedBy,
+      (SELECT max(s.revision) FROM project_memory s WHERE s.company=m.company AND s.demand=m.demand
+        AND s.thread=m.thread AND s.detached=0 AND s.private_to=m.private_to) AS latest`:'';
     const batch='SELECT '+fields+extra+' FROM project_memory m WHERE '+conditions.join(' AND ')+' ORDER BY m.seq DESC LIMIT ?';
     // Project notes have an independent, append-only revision history. A
     // demand version alone cannot detect an edit during a multi-page export.
@@ -243,7 +269,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
       'LEFT JOIN batch b ON 1 ORDER BY b.seq DESC',[...params,limit+1,...keys]):
       await query(batch,[...params,limit+1]);
     const rows=exporting?result.filter(r=>r.seq!=null):result;
-    const items=rows.slice(0,limit).map(r=>r.replacedBy?{...decode(r),replacedBy:r.replacedBy}:decode(r));
+    const items=rows.slice(0,limit).map(r=>r.replacedBy?{...decode(r),replacedBy:r.replacedBy,headVersion:r.latest}:decode(r));
     // Always include the latest open questions and decisions, even if older than the first page.
     const heads=exporting||story||history||before||q||kind||segment||qs.get('withdrawn')==='1'?[]:
       await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count

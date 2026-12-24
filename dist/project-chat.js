@@ -77,7 +77,8 @@ globalThis.FlowProjectChat=(()=>{
     const stale='<small>项目手记有更新，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>按原问题重查</button>';
     const staleModel='<small>项目或手记已更新，原模型回答已收起。请重新选择要附上的记录后提问。</small>';
     const staleQueue='<small>待核对事项有变化，已收起之前的数量。</small><button type="button" class="scene-link" data-pc-check>重新核对</button>';
-    const expired=m=>m.modelTurn?staleModel:m.queue?staleQueue:stale;
+    const staleWorkspace='<small>项目或跟进有更新，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>刷新项目并重查</button>';
+    const expired=m=>m.modelTurn?staleModel:m.reload?staleWorkspace:m.queue?staleQueue:stale;
     function expire(m){
       m.queue=m.answer?.queue||m.queue;
       m.stale=true;m.content='';m.answer=null;
@@ -207,16 +208,23 @@ globalThis.FlowProjectChat=(()=>{
         if(!b||form.dataset.sending||form.inert||scope!==ProjectSpace.userKey())return;
         const m=memory.find(t=>t.stale&&rendered.get(t)===b.parentElement);
         if(!m||m.project!==selected)return;
-        const target=project(row);
+        let target=project(row);
         if(!target&&selected)return notice('项目已不可见，请重新选择。',true);
-        const ticket=++request,outdated=ProjectSync.reading();
+        const ticket=++request;
         reading(true);notice('正在重新查阅…');
         try{
+          if(m.reload){
+            const active=()=>ticket===request&&root.contains(form);
+            if(!await ProjectSpace.reload(target,active)||!active())throw Error('项目已变化，请重新打开项目。');
+            target=project(row);
+            if(!target)throw Error('当前项目已不可见，请重新选择。');
+          }
+          const outdated=ProjectSync.reading();
           const answer=target?(m.recall?await ProjectRecall.read(target,m.recall):
             await ProjectContext.ask(target,m.question)):await ProjectAttention.reply(null);
           if(ticket!==request||!root.contains(form))return;
           if(outdated(answer,m.project))throw Error('查阅时手记再次变化，请重试。');
-          m.answer=answer;m.stale=false;m.content=FlowEvidence.text(answer);notice('');
+          m.answer=answer;m.stale=false;m.reload=false;m.content=FlowEvidence.text(answer);notice('');
         }catch(err){if(ticket===request)notice(err.message,true);}
         if(ticket===request&&root.contains(form)){
           show();
@@ -276,8 +284,18 @@ globalThis.FlowProjectChat=(()=>{
             finally{b.disabled=false;}
             if(!b.isConnected||m.stale||!root.contains(b)||!ProjectModelTurn.prior(m.modelTurn,project(row)))return;
           }
-          if(m.answer)ProjectContext.draft(target,m.answer);
-          else ProjectWriter.assistantDraft(target,target.title+' · 助理讨论',
+          if(m.answer){
+            if(b.disabled||m.stale)return;
+            const reply=m.answer,valid=()=>root.contains(b)&&b.isConnected&&scope===ProjectSpace.userKey()&&
+              m.answer===reply&&!m.stale&&project(row)===target;
+            b.disabled=true;
+            try{if(!await ProjectContext.draft(target,reply,valid))return;}
+            catch(error){
+              if(!valid())return;
+              if(error.staleEvidence){m.reload=error.staleWorkspace;expire(m);}
+              throw error;
+            }finally{b.disabled=false;}
+          }else ProjectWriter.assistantDraft(target,target.title+' · 助理讨论',
             m.modelTurn?ProjectModelTurn.draftText(target,m.content,m.modelTurn):m.content,'company');
           root.closest('dialog')?.close();
         }catch(error){notice(error.message,true);}

@@ -132,10 +132,47 @@ globalThis.ProjectContext=(()=>{
     });
     return [...parts,reply.notice].filter(Boolean).join('\n\n');
   }
-  function draft(row,reply){
+  const stale=(message,workspace=false)=>Object.assign(Error(message),{staleEvidence:true,staleWorkspace:workspace});
+  // Local answers may remain open while another device withdraws or edits a
+  // note. Recheck the latest visible revisions before creating a new draft.
+  // Historical excerpts are pinned to their old version, but are allowed
+  // only while the head observed at lookup time is still current.
+  async function verify(row,reply,active){
+    const store=FlowMemoryStore.open(row),outdated=ProjectSync.reading();
+    const notes=reply.lines.filter(r=>r.source.type==='memory');
+    const tasks=reply.lines.filter(r=>r.source.type==='follow'&&r.source.task==='feedback');
+    const ids=lines=>[...new Set(lines.map(r=>r.source.id))].join(',');
+    let data;
+    try{
+      data=await store.load({view:'versions',...(notes.length?{threads:ids(notes)}:{}),
+        ...(tasks.length?{feedback:ids(tasks)}:{})});
+    }catch(error){
+      if([401,403,404].includes(error.status))throw stale('已无法读取原项目，请刷新工作台核对权限。',true);
+      throw Error('暂时无法核对依据，未创建草稿。请稍后重试。');
+    }
+    if(!active())return false;
+    if(!store.current()||!store.expected||data.version!==store.expected||data.archived||
+       data.personal!==(row.visibility==='private'))throw stale('项目或权限有变化，未创建草稿。',true);
+    if(!Array.isArray(data.items)||!Array.isArray(data.feedback))
+      throw Error('服务尚未提供依据版本，未创建草稿。请核对工作台版本。');
+    if(outdated(reply,row.id)||notes.some(r=>{
+      const head=data.items.find(n=>n.id===r.source.id);
+      const expected=r.headVersion||r.item?.headVersion||r.item?.version||r.source.version;
+      return !head||head.state==='withdrawn'||head.version!==expected;
+    }))throw stale('手记已更正、撤回或不再可见，请重新查阅。');
+    if(tasks.some(({source:s})=>!data.feedback.some(f=>f.id===s.id&&f.updatedAt===s.updatedAt&&f.status===s.status)))
+      throw stale('跟进已更新，未创建草稿。',true);
+    return true;
+  }
+  function draft(row,reply,active=()=>true){
     if(reply.lessons)throw Error('历史项目仅供回查，请在原项目核对来源。');
     if(reply.privateOnly)throw Error('回答含仅自己可见的记录，不能写入共享文档。');
-    ProjectWriter.assistantDraft(row,row.title+' · '+reply.title.replace(row.title+' · ',''),draftText(reply,row));
+    if(reviewRequired(reply))throw Error('请先核对待处理事项，已收录的手记可用于文档。');
+    return verify(row,reply,active).then(ok=>{
+      if(!ok||!active())return false;
+      ProjectWriter.assistantDraft(row,row.title+' · '+reply.title.replace(row.title+' · ',''),draftText(reply,row));
+      return true;
+    });
   }
   return {from,ask,draft,draftText,story,recap,reviewRequired};
 })();
