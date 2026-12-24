@@ -181,3 +181,16 @@ test('a pending change never becomes a status assertion and does not prompt a du
   assert.notEqual(pending[0].id,detectWith({topic:{...topic,updates:3}})[0].id);
   assert.equal(row.state,'实验中');
 });
+
+test('present-state questions stay read-only, separating facts, plans and exact status wording',()=>{
+  for(const q of ['项目状态','项目目前是什么状态？','当前需求是什么状态','项目状态如何','现在到哪一步了','目前到了哪个阶段？',
+    'AD-55 是不是还在实验中？','现在暂停了吗','研发开工了吗','有没有开始实验','该项目已结束？','现在恢复了没']){
+    assert.equal(FlowMemory.statusQuestion(q),true,q);
+    assert.equal(FlowMemory.classify(q),'ask',q);
+    assert.equal(FlowMemory.statusHint({...note,text:q,kind:'progress'},''),'',q);
+  }
+  for(const q of ['状态改为暂停','项目已暂停','项目已恢复','决定先暂停','上次为什么暂停？','现在是什么状态需要讨论',
+    '项目目前卡住了','下周计划开始实验','实验数据是什么状态','文档现在到哪一步了','分组调整到哪一步了','待确认有几个状态变更？',
+    '我们考虑后面要不要暂停？','怎么修改状态','项目状态改为实验中','要不要放量实验？'])
+    assert.equal(FlowMemory.statusQuestion(q),false,q);
+});

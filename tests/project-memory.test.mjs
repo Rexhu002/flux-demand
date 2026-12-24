@@ -721,3 +721,27 @@ test('a page of linked statuses uses one bounded evidence read, with distinct pr
     assert.doesNotMatch(JSON.stringify(result),/私有说明|newer.actor|checkpoint/);
   }
 });
+
+test('current status reports respect an earlier change, later recovery, pending work and partial reads',()=>{
+  const original={id:'start',seq:1,version:1,kind:'progress',text:'项目已暂停',at:date,mine:true,state:'open',personal:false,segment:1};
+  const show=(notes,logs=[],topic={})=>FlowEvidence.statusReply({...row,logs},{
+    stage:1,owner:'模拟成员',projection:notes&&ProjectFocus.projectNotes(notes,{segment:1,personal:false}),queue:true,topic});
+  const changed=show([original],[],{status:2,observations:{count:4,text:'不要带出'}});
+  assert.deepEqual(changed.lines.map(r=>r.source.type),['overview','memory','inbox']);
+  assert.deepEqual(changed.lines[1].source,{type:'memory',id:'start',version:1});
+  assert.match(FlowEvidence.text(changed),/待排期.*模拟成员.*第 1 段/);
+  assert.match(FlowEvidence.text(changed),/与登记不同/);
+  assert.match(FlowEvidence.text(changed),/状态建议 2 条/);
+  assert.doesNotMatch(JSON.stringify(changed),/不要带出/);
+  const later={...original,id:'resume',seq:2,text:'项目已恢复',at:'2026-12-05T10:00:00Z'};
+  const back=show([later,original]);
+  assert.equal(back.lines[1].source.id,'resume');
+  assert.match(back.notice,/未指定恢复到哪个阶段/);
+  assert.doesNotMatch(FlowEvidence.text(back),/项目已暂停/);
+  const changedLater=show([original],[{text:'确认需求状态（工作台） 暂停 → 待排期',at:'2026-12-10T12:00:00Z'}]);
+  assert.equal(changedLater.lines.length,1);
+  assert.equal(changedLater.lines[0].source.type,'history');
+  const gap=show(null,[],null);
+  assert.match(gap.lines[0].text,/待排期/);
+  assert.match(gap.notice,/手记暂时无法读取.*状态建议暂时无法读取/);
+});

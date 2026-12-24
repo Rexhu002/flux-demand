@@ -53,6 +53,24 @@ globalThis.ProjectContext=(()=>{
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
     if(globalThis.ProjectDocReview?.question(question))return ProjectDocReview.answer(row);
+    if(FlowMemory.statusQuestion(question)){
+      if(!store.current())throw Error('项目已切换，请重新提问。');
+      const queue=!!(!row.archived&&row.visibility!=='private'&&(demoMode||workspaceState.access?.managementRole));
+      const [[projection],topic]=await Promise.all([
+        row.archived?[]:FlowMemoryStore.attention([row]).catch(error=>{
+          if([401,403,404].includes(error.status))throw error;
+          return [{error:true}];
+        }),
+        queue?ProjectIntake.queue(row).catch(()=>null):null
+      ]);
+      if(!store.current())throw Error('项目已切换，请重新提问。');
+      if(!row.archived&&!projection?.error&&(!projection||projection.demand!==row.id||!store.expected||projection.version!==store.expected))
+        throw Error('项目或可见权限已变化，请刷新工作台后再提问。');
+      const result=evidence.statusReply(row,{owner:demandOwnerText(row),stage:hasLinkedExperiment(row)?activeSegment(row).number:null,
+        projection,queue,topic});
+      if(queue)result.queueMark=topic?ProjectIntake.queueMark(topic):null;
+      return result;
+    }
     const queue=evidence.queueQuestion(question);
     if(queue){
       if(!store.current()||row.visibility==='private'||row.archived||workspaceState.access?.restricted)
@@ -115,7 +133,7 @@ globalThis.ProjectContext=(()=>{
     if(result.lines.some(r=>r.item?.personal)&&row.visibility!=='private')result.privateOnly=true;
     return result;
   }
-  const reviewRequired=reply=>!!reply.queue||reply.lines.some(r=>r.pending||r.group==='message'&&!r.approved||r.source.type==='intake');
+  const reviewRequired=reply=>!!reply.queue||!!reply.statusCheck||reply.lines.some(r=>r.pending||r.group==='message'&&!r.approved||r.source.type==='intake');
   function draftText(reply,row){
     if(reviewRequired(reply))throw Error('请先核对待处理事项，已收录的手记可用于文档。');
     // A captured excerpt is quoted text. Only the link to the authorized

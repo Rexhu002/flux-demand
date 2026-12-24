@@ -472,7 +472,7 @@ globalThis.FlowProjectChat=(()=>{
         if(attached.length>3){notice('一次最多附上 3 条项目记录。',true);return;}
         if(attached.length&&res.row?.id!==row.id){notice('项目已变化，请取消勾选后重新选择。',true);return;}
         if(res.row)choose(String(res.row.id));
-        const queue=project(res.row)&&FlowEvidence.queueQuestion(text);
+        const queue=project(res.row)&&(FlowEvidence.queueQuestion(text)||FlowMemory.statusQuestion(text));
         if(res.inbox&&!queue&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=inProjects()?null:memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
         const localHistory=project(res.row)&&(ProjectDocReview.question(text)||FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||

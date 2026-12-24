@@ -151,10 +151,22 @@ globalThis.FlowMemory=(()=>{
     return !/为什么|为何|如何|怎么|上次|以前|已经|决定/.test(q)&&
       /(?:(?:关注|注意|留意|先做|先看|要做|要看|处理|复核)(?:什么|啥|哪些)(?:项目|需求|事情|事|内容|问题|提醒|变化|数据)?|(?:哪些|什么|啥|有没有|还有)(?:项目|事|事情|需求|变化|问题|内容)?(?:要|需要|值得|该|应该)?(?:我)?(?:先)?(?:关注|留意|处理|复核)的?|(?:有哪些|有没有|还有|有什么|哪些|什么|查看|看看)(?:项目|新的?|待处理的?)?提醒|(?:需要|要|值得)(?:我)?(?:关注|处理|留意)的(?:项目|需求|事|变化)?有哪些|今天的?提醒)(?:吗|么|呢|呀|啊)?$/.test(q);
   }
-  // Never treat a question, tentative plan or assistant guess as a confirmed change.
+  // Keep a bare lookup such as 项目状态 out of the permanent journal.
+  const statusTarget='(?:暂停|恢复|结束|开工|上线|开发中?|开发阶段|开始开发|开始实验|做实验|跑实验|实验中?|实验阶段|排期|待排期|方案设计)';
+  const statusIntent=new RegExp('(?:是不是|是否|有没有|还在不在)(?:已经|已|还在|在|进入|开始|变成)?'+statusTarget+'了?$|'+statusTarget+'了?(?:吗|么|嘛|没|没有|呢)$');
+  const statusEnd=new RegExp(statusTarget+'了?$');
+  function statusQuestion(text){
+    const raw=String(text||'').trim();
+    if(!raw||raw.length>180||/[\r\n]|为什么|为何|几次|上次|以前|曾经|历史|何时|什么时候|哪天|怎么|计划|要不要|能否|是否要|待确认|建议|文档|数据|审批|取数|分组|流量|故障|放量|帮我改|请改/.test(raw))return false;
+    const q=raw.replace(/\s+/g,'').replace(/[?？!！。]+$/,'');
+    if(/^(?:请问|查看|看看|看下|查下|看一下|查一下|帮我看下|帮我查下|核对一下|这个|这条|当前|现在|目前|项目|需求|实验|的|AD-\d+)*(?:状态|阶段|现状)(?:呢|如何)?$/i.test(q))return true;
+    if(/(?:(?:什么|啥|哪一?[个种])(?:状态|阶段|环节)|(?:到|在)(?:哪一?步|哪了|哪儿了|哪一?阶段))(?:了|啦|呀|啊|呢)?$/.test(q))
+      return !/改为|改成|变成|切换|调整/.test(q);
+    return statusIntent.test(q)||/[?？]$/.test(raw)&&statusEnd.test(q);
+  }
   function classify(text){
     const t=String(text||'').trim();
-    if(globalThis.ProjectDocReview?.question(t)||attentionQuestion(t)||globalThis.FlowEvidence?.historyQuestion(t)||globalThis.FlowEvidence?.queueQuestion?.(t)||
+    if(globalThis.ProjectDocReview?.question(t)||attentionQuestion(t)||statusQuestion(t)||globalThis.FlowEvidence?.historyQuestion(t)||globalThis.FlowEvidence?.queueQuestion?.(t)||
       globalThis.FlowEvidence?.briefQuestion?.(t)||globalThis.FlowStory?.question(t))return 'ask';
     if(/(?:如何|怎么)(?:被)?(?:解决|处理|解除)的|解决了什么|有没有(?:被)?(?:解决|处理|恢复)|(?:解决|恢复|解除|处理)了?(?:吗|么|嘛|呢|没|没有)[。!！]*$/.test(t)&&globalThis.FlowEvidence?.blockers?.(t))return 'ask';
     if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
@@ -187,7 +199,7 @@ globalThis.FlowMemory=(()=>{
   function statusHint(item,current){
     if(!item||item.origin||item.state!=='open'||!['progress','decision'].includes(item.kind))return '';
     const text=item.text.trim();
-    if(/[?？]|是否|如果|考虑|不|未|计划|准备|可能|下周|预计|明天|打算|建议|之后|等到|假设|暂缓|取消|没有|恢复|重启|以为|听说|上周|去年|上次|曾经|历史|此前|过去|后来|已经重新|吗|呢/.test(text))return '';
+    if(statusQuestion(text)||/[?？]|是否|如果|考虑|不|未|计划|准备|可能|下周|预计|明天|打算|建议|之后|等到|假设|暂缓|取消|没有|恢复|重启|以为|听说|上周|去年|上次|曾经|历史|此前|过去|后来|已经重新|吗|呢/.test(text))return '';
     const choices=[['暂停',/(?:项目|需求|实验|决定|确认)(?:已|已经|先|暂时|要)?暂停(?:项目|需求|实验|了|推进|$|[，,。； ])/],
       ['实验中',/(?:已经|已|正式|今天)开始实验(?:了|$|[，,。； ])|(?:项目|需求)(?:已|已经)进入实验阶段/],
       ['开发中',/(?:研发|项目|需求)(?:已经|已)?(?:开始开发|进入开发阶段|开工)/],
@@ -195,6 +207,6 @@ globalThis.FlowMemory=(()=>{
     const found=choices.filter(([,pattern])=>pattern.test(text));
     return found.length===1&&found[0][0]!==current?found[0][0]:'';
   }
-  return {review,statusHint,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
+  return {review,statusHint,statusQuestion,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
     replacementAllowed,replacementCommand};
 })();

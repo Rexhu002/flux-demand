@@ -36,13 +36,13 @@ globalThis.ProjectFocus=(()=>{
     const filtered=notes.filter(n=>n.state==='open'&&(n.kind==='blocker'||n.mine)&&
       (personal===undefined||!!n.personal===personal)).sort((a,b)=>b.seq-a.seq);
     const items=[];
-    let limited=false;
+    let limited=false,recovery;
     // A recent unrelated progress entry must not evict a status check.
     // A clear recovery cancels older hints without guessing the new state.
     const candidates=filtered.filter(n=>(n.kind==='progress'||n.kind==='decision')&&!n.origin&&
       (!n.segment||segment===undefined||n.segment===segment)&&statusTerms.some(w=>n.text.includes(w)));
     for(const n of candidates.slice(0,statusLimit)){
-      if(cleared(n.text))break;
+      if(cleared(n.text)){recovery=compact(n);break;}
       const status=FlowMemory.statusHint(n,'');
       if(status){items.push(compact(n));break;}
     }
@@ -53,15 +53,18 @@ globalThis.ProjectFocus=(()=>{
       if(group.length>room)limited=true;
       for(const n of group.slice(0,room))items.push(compact(n));
     }
-    return {items,limited};
+    return {items,limited,...(recovery?{recovery}:{})};
+  }
+  function statusLog(row){
+    return (row.logs||[]).reduce((last,l)=>/(?:^|；)状态由「|^确认需求状态/.test(l.text)&&
+      time(l.at)>time(last?.at)?l:last,null);
   }
   function statusChange(row,item,stage){
     if(!item||!current(item,stage)||!item.mine||item.personal!==(row.visibility==='private')||
       item.state!=='open'||!['progress','decision'].includes(item.kind))return '';
     const hint=item.hint??FlowMemory.statusHint(item,'');
     if(!hint||hint===row.state||!time(item.at))return '';
-    const newer=(row.logs||[]).some(l=>time(l.at)>=time(item.at)&&/(?:^|；)状态由「|^确认需求状态/.test(l.text));
-    return newer?'':hint;
+    return time(statusLog(row)?.at)>=time(item.at)?'':hint;
   }
   function statusMatches(row,stage,items,reference){
     const latest=items.find(n=>n.hint);
@@ -198,5 +201,5 @@ globalThis.ProjectFocus=(()=>{
       hidden&&hidden+' 条已收起',limited,warning,'仅供核对，不会改动项目']);
     return {title:single?'本项目需要关注':'共享项目需要关注',lines,notice,privateOnly:true,focus:true};
   }
-  return {label,detect,compare,projectNotes,statusChange,statusMatches,statusTerms,statusLimit,dispositions,waits,reply};
+  return {label,detect,compare,projectNotes,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,reply};
 })();

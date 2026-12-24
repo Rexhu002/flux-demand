@@ -193,7 +193,7 @@ globalThis.FlowMemoryStore=(()=>{
     const url=new URL('/api/project-memory',location.origin);
     url.search=new URLSearchParams({view:'attention',ids:list.map(r=>r.id).join(','),company:companyId});
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});
-    if(!response.ok)throw Error('暂时无法读取项目提醒');
+    if(!response.ok)throw Object.assign(Error('暂时无法读取项目提醒'),{status:response.status});
     return (await response.json()).projects;
   }
   async function lessons(row,list){

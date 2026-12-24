@@ -228,7 +228,30 @@ globalThis.FlowEvidence=(()=>{
     if(/^(?:项目|需求)?(?:所有|全部|还有哪些|还有什么|有哪些|哪些|剩下的|未完成的?)?(?:待办(?:事项)?|待跟进(?:事项)?|跟进清单|行动项|下一步|接下来)(?:有哪些|是什么|还有什么|该做什么|要做什么|做什么|有什么|有几条|有多少|呢)?$/.test(q))
       return 'actions';
   }
-  const looksRelevant=q=>!!briefQuestion(q)||historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||!!blockers(q)||!!hypotheses(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
+  const looksRelevant=q=>globalThis.FlowMemory?.statusQuestion?.(q)||!!briefQuestion(q)||historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||!!blockers(q)||!!hypotheses(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
+  // Answer a question about the present without promoting a person's words,
+  // an unreviewed message or a planned change into a project fact.
+  function statusReply(row,{owner,stage,projection,topic,queue=false}={}){
+    const log=ProjectFocus.statusLog(row),statements=projection?.items;
+    const lines=[{group:'status',title:row.archived?'已归档 · 工作台记录':statements?'工作台登记':'当前页面记录',
+      text:join([row.state,owner&&'负责人 '+owner,stage&&'第 '+stage+' 段']),at:log?.at,
+      source:source(log?'history':'overview')}];
+    const notices=[];
+    const note=projection?.recovery||statements?.find(n=>n.hint);
+    if(note&&Date.parse(note.at)>(Date.parse(log?.at)||0)){
+      const recovery=!!projection.recovery,disagrees=!recovery&&note.hint!==row.state;
+      lines.push({group:'note',title:'你的手记 · '+(recovery?'提到恢复':disagrees?'与登记不同':'与登记一致'),
+        at:note.at,text:note.text,source:source('memory',{id:note.id,version:note.version})});
+      if(recovery)notices.push('手记未指定恢复到哪个阶段。');
+      else if(disagrees&&!topic?.status)notices.push('手记不会自动修改状态。');
+    }else if(!row.archived&&!statements)notices.push('手记暂时无法读取，未核对最新项目版本。');
+    else if(!note&&projection?.limited)notices.push('未在近期记录中找到明确状态。');
+    if(topic?.status)lines.push({group:'queue',pending:true,title:'待确认 · 状态建议 '+topic.status+' 条',
+      text:'尚未生效，请在项目建议中核对。',source:source('inbox',{status:'pending'})});
+    else if(queue&&!topic)notices.push('状态建议暂时无法读取。');
+    notices.push('仅核对工作台，未查询投放平台。');
+    return {title:'项目状态核对',lines,notice:notices.join(''),statusCheck:true,queue};
+  }
   function answer(q,{row,records,stages=[],partial=false,inboxFailed=false,owner}){
     const find=fn=>records.filter(fn),current=stages.at(-1),open=kind=>find(r=>r.item?.kind===kind&&r.item.state==='open');
     const docs=find(r=>r.group==='doc'),snapshot=find(r=>r.group==='snapshot');
@@ -331,5 +354,5 @@ globalThis.FlowEvidence=(()=>{
   function text(answer){
     return [answer.title,...answer.lines.map(r=>join([r.title,day(r.at)])+'\n'+r.text),answer.notice].filter(Boolean).join('\n\n');
   }
-  return {historyQuestion,blockers,noteFilter,queueQuestion,queueReply,briefQuestion,href,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
+  return {historyQuestion,blockers,noteFilter,queueQuestion,queueReply,statusReply,briefQuestion,href,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
 })();

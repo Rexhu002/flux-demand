@@ -306,6 +306,11 @@ async function main(){
     await recency(page,url+projects,out);
     await page.close();page=await fresh();
     await recency(page,url+'/?edition=v2#projects',out,query);
+    const present=require('./project-present.cjs');
+    await page.close();page=await fresh();
+    await present(page,url+projects,out);
+    await page.close();page=await fresh();
+    await present(page,url+'/?edition=v2#projects',out,query);
     const minutes=require('./project-minutes.cjs');
     await page.close();page=await fresh();
     await minutes(page,url+projects,out);
