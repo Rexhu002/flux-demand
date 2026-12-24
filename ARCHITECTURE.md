@@ -4,6 +4,8 @@
 
 ### V2 项目提醒
 
+[短追问](dist/project-recall.js) 只针对紧邻的本项目手记回答。通过现有 `history + revision` 按权限重读，查上一决定需复核当前版与前版的头版本一致。草稿、文字和选择不写入业务存储。入口在 `memory-panel.js` 和 `project-chat.js`，模拟站点复用同一只读路径。
+
 `POST /api/project-memory` 的 `op=supersede` 在同一手记上追加新决定，沿用原作者、项目版本、手记版本、可见范围、幂等和审计校验。传 `id`、`baseVersion`、`demandVersion`、`eventId` 和 `text`，可选 `reason`、`doc`。`GET /api/project-memory?id=…&view=story` 从版本记录中按页读取当前可见手记与每次更换决定前的版本。旧版有 `replacedBy`，只供回顾，不进入默认查阅。文档摘录依据首版关联。数据库无需额外迁移。
 
 [相同表述](dist/memory-matches.js) 按类型和原文建立当前可见版本索引。`memoryAssociations` 在记录读取的项目和权限范围内匹配已保存的候选，不接受查询者传入的文本。`view=extracts` 可选返回 `matches[{line,related}]`，人工核对群消息的列表可包含 `related`。仅提供记录定位和展示字段。原文档行的已收录关系优先。

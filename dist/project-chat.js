@@ -67,8 +67,9 @@ globalThis.FlowProjectChat=(()=>{
       return FlowMemory.latest([...data.items,...data.heads]).filter(n=>!n.personal&&n.state==='open').slice(0,8);
     }
     const selectedRow=()=>targets().find(r=>String(r.id)===selected);
-    function turn(role,content,label='',answer){
+    function turn(role,content,label='',answer,recall){
       const m={role,content,label,answer};
+      if(recall)m.recall=recall;
       if(answer){m.question=memory.at(-1)?.content;m.project=selected;}
       memory.push(m);if(memory.length>30)memory.shift();
       return m;
@@ -151,7 +152,8 @@ globalThis.FlowProjectChat=(()=>{
               '<p>'+esc(line.text)+'</p></section>').join('')+'<small>'+esc(a.notice)+'</small></div>';
         }
         const save=canSave&&m.role==='assistant'&&(m.label==='公司 AI'||m.answer?.lines.length&&!m.answer.privateOnly);
-        return '<div class="pc-'+m.role+'">'+(m.label?'<small>'+esc(m.label)+'</small>':'')+esc(m.content)+links(m.answer)+
+        const next=inProjects()&&!companyModel&&m===memory.at(-1)&&m.answer?ProjectRecall.controls(m.answer):'';
+        return '<div class="pc-'+m.role+'">'+(m.label?'<small>'+esc(m.label)+'</small>':'')+esc(m.content)+links(m.answer)+next+
           (save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'')+'</div>';
       }
       root.innerHTML='<div class="pc-shell"><div class="pc-tools"><select aria-label="对话中的需求" data-talk-scope><option value="">全部共享需求</option>'+
@@ -185,7 +187,8 @@ globalThis.FlowProjectChat=(()=>{
         const ticket=++request,outdated=ProjectSync.reading();
         reading();notice('正在重新查阅…');
         try{
-          const answer=target?await ProjectContext.ask(target,m.question):await ProjectAttention.reply(null);
+          const answer=target?(m.recall?await ProjectRecall.read(target,m.recall):
+            await ProjectContext.ask(target,m.question)):await ProjectAttention.reply(null);
           if(ticket!==request||!root.contains(form))return;
           if(outdated(answer,m.project))throw Error('查阅时手记再次变化，请重试。');
           m.answer=answer;m.stale=false;m.content=FlowEvidence.text(answer);notice('');
@@ -254,11 +257,32 @@ globalThis.FlowProjectChat=(()=>{
       };
       const mode=root.querySelector('[data-talk-mode]');
       if(mode)mode.onchange=()=>{useModel=mode.value==='ai';memory=[];request++;notice('');show();};
-      const ask=async (text,manual=false)=>{
+      const ask=async (text,manual=false,shortcut=false)=>{
         if(!text&&!manual||form.dataset.sending||form.inert)return;
         if(inProjects()&&scope!==ProjectSpace.userKey()){show('');return;}
         notice('');
         const res=resolve(text,targets(),selected,reportToday());
+        const prior=memory.at(-1);
+        const follow=!companyModel&&!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
+          ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);
+        if(follow){
+          const ticket=++request,outdated=ProjectSync.reading();
+          if(!shortcut)draft='';
+          reading();
+          if(shortcut)input.value=draft;
+          try{
+            const answer=await ProjectRecall.read(project(res.row),follow,prior?.answer);
+            if(request!==ticket||!root.contains(form))return;
+            turn('user',text);
+            const t=turn('assistant',FlowEvidence.text(answer),'本项目 · 本地追问',answer,follow);
+            if(outdated(answer,selected))expire(t);
+          }catch(error){
+            if(request!==ticket||!root.contains(form))return;
+            if(!draft&&!shortcut)draft=text;
+            notice(error.message,true);
+          }
+          show();root.querySelector('.pc-compose textarea')?.focus();return;
+        }
         const note=inProjects()&&ProjectJournal.candidate(text,res.row,manual,!!res.intent);
         if(note){
           const target=project(res.row);
@@ -343,6 +367,8 @@ globalThis.FlowProjectChat=(()=>{
       };
       form.onsubmit=e=>{e.preventDefault();void ask(input.value.trim());};
       if(journal)journal.onclick=()=>void ask(input.value.trim(),true);
+      for(const b of root.querySelectorAll('button[data-vm-continue]'))
+        b.onclick=()=>void ask(b.dataset.vmContinue,false,true);
       const prompts={focus:'今天要关注什么？',decisions:'最近做了哪些决定？',projects:'正在推进哪些需求？',experiments:'哪些需求在实验中？',progress:'最近有什么进展？',groups:'目前的分组和流量？',pending:'有哪些待确认？'};
       for(const b of root.querySelectorAll('[data-talk]'))b.onclick=()=>{
         const key=b.dataset.talk;

@@ -258,6 +258,11 @@ async function main(){
     await decisions(page,url+projects,out);
     await page.close();page=await fresh();
     await decisions(page,url+'/?edition=v2#projects',out,query);
+    const recall=require('./project-recall.cjs');
+    await page.close();page=await fresh();
+    await recall(page,url+projects,out);
+    await page.close();page=await fresh();
+    await recall(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

@@ -104,7 +104,7 @@ globalThis.MemoryPanel=(()=>{
     return '<section class="vm-answer"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+button('dismiss','收起')+'</div>'+
       answer.lines.map(r=>'<div><div class="vm-ref">'+esc(r.title)+(r.at?' · '+esc(r.local?.slice(0,16)||date(r.at)):'')+
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p></div>').join('')+
-      (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+(answer.focus?button('attention','查看本项目提醒 →'):'')+
+      (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+ProjectRecall.controls(answer)+(answer.focus?button('attention','查看本项目提醒 →'):'')+
       (answer.story?link(ProjectStory.path(row,answer.filter),'查看项目脉络 →'):'')+
       (answer.lines.length?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
   }
@@ -238,7 +238,7 @@ globalThis.MemoryPanel=(()=>{
     if(reading)window.addEventListener('storage',e=>{
       if(active()&&e.key===ProjectReading.key(row))reading.hidden=!ProjectReading.read(row);
     },options);
-    let retrySuggestion,lastQuestion='',findMatch;
+    let retrySuggestion,lastQuestion='',lastRecall,findMatch;
     const matchSegment=hasLinkedExperiment(row)?activeSegment(row).number:null;
     let tab='notes',records=[],messages=[],next=null,loading=0,sending=false,answer,delay,modal,restricted=false,sourceWarning='',ticket=0;
     const showError=(host,error)=>{if(active())host.innerHTML='<p role="alert" class="vm-error">'+
@@ -252,6 +252,7 @@ globalThis.MemoryPanel=(()=>{
     function identify(){
       const t=input.value.trim();
       let kind=!mode?'ask':mode.value||model.classify(t);
+      if(!mode?.value&&ProjectRecall.parse(t))kind='ask';
       if(t&&mode&&!mode.value&&kind!=='ask'&&ProjectInbox.canTalk(row)&&
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
       if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
@@ -273,11 +274,13 @@ globalThis.MemoryPanel=(()=>{
     input.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing){e.preventDefault();form.requestSubmit();}};
     if(mode)mode.onchange=input.oninput;
     identify();
-    async function send(prompt){
+    async function send(prompt,retry=false){
       if(sending)return;
       const text=prompt||input.value.trim(),kind=prompt?'ask':identify();
       if(!text)return;
       if(kind==='intent'&&text.length>1000){showError(output,Error('变更说明最多 1000 字，请精简后再试。'));return;}
+      const prior=answer;
+      const follow=kind==='ask'&&(retry?lastRecall:ProjectRecall.plan(row,text,prior));
       sending=true;identify();answer=null;
       output.textContent=kind==='ask'?'正在查阅项目依据…':'正在保存…';
       const original=input.value,selected=mode?.value;
@@ -288,9 +291,9 @@ globalThis.MemoryPanel=(()=>{
           if(!active())return;
           retrySuggestion=null;output.textContent='';
         }else if(kind==='ask'){
-          lastQuestion=text;
+          lastQuestion=text;lastRecall=follow;
           const outdated=ProjectSync.reading();
-          const result=await ProjectContext.ask(row,text);
+          const result=follow?await ProjectRecall.read(row,follow,prior):await ProjectContext.ask(row,text);
           if(!active())return;
           if(outdated(result,row.id)){invalidateAnswer();return;}
           answer=result;
@@ -538,9 +541,10 @@ globalThis.MemoryPanel=(()=>{
     }
     async function click(b){
       const op=b.dataset.memory;
-      if(!op||!active())return;
+      if(!active())return;
       if(op==='question')return send(b.dataset.question);
-      if(op==='recheck'&&lastQuestion)return send(lastQuestion);
+      if(op==='recheck'&&lastQuestion)return send(lastQuestion,true);
+      if(b.hasAttribute('data-vm-continue')&&answer)return send(b.dataset.vmContinue);
       if(op==='summary')return send('整理项目简报');
       if(op==='attention')return ProjectAttention.goTo(row);
       if(op==='related'){capture.scrollIntoView({block:'nearest'});return send('以前有哪些类似项目？');}
@@ -572,7 +576,7 @@ globalThis.MemoryPanel=(()=>{
       if(n.mine&&['verify','correct','reopen','withdraw','supersede'].includes(op))revise(n,op);
     }
     root.addEventListener('click',e=>{
-      const b=e.target.closest('button[data-memory]');
+      const b=e.target.closest('button[data-memory],button[data-vm-continue]');
       if(!b||b.disabled)return;
       b.disabled=true;
       click(b).catch(error=>{if(active())toast(error.message);}).finally(()=>{b.disabled=false;});
