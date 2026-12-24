@@ -18,6 +18,8 @@
 #project-inbox article{border:1px solid var(--edge);padding:16px;border-radius:12px;margin:12px 0}
 #project-inbox .pi-tag{background:var(--leaf);color:var(--forest);border-radius:5px;padding:3px 8px;font-size:12px}
 #project-inbox .pi-tag[data-state=stale]{background:var(--canvas);color:var(--accent-ink)}
+#project-inbox .pi-reference{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+#project-inbox .pi-reference button{min-height:32px;font-size:.875rem}
 #project-inbox .pi-empty{text-align:center;padding:40px 12px}
 #project-inbox :is(small,p,summary){color:var(--muted);font-size:13px;line-height:1.65;margin:4px 0}
 #project-inbox summary{cursor:pointer}

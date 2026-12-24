@@ -486,7 +486,7 @@ globalThis.FlowProjectChat=(()=>{
         try{
           if(res.intent){
             reading(true);input.readOnly=true;
-            const result=await propose(res.intent);
+            const result=await propose(reference?{...res.intent,memory:{id:reference.id,version:reference.version}}:res.intent);
             if(ticket!==request)return;
             prepared=null;
             turn('assistant','已为 '+title(res.row)+' 生成建议。请在「待确认」核对，处理结果见「处理记录」。');

@@ -1,6 +1,6 @@
 'use strict';
 // Per-page rehearsal. No connector, workspace request or application token.
-globalThis.FlowRehearsal=function({rows,save,today,now=()=>new Date().toISOString()}){
+globalThis.FlowRehearsal=function({rows,save,today,readStatus,now=()=>new Date().toISOString()}){
   const entries=[],snapshots=new Map();
   const actor={subject:'Rex（演示）'};
   const {agentCurrent,agentValues,agentApply}=FlowAgentActions(arms=>{
@@ -31,8 +31,17 @@ globalThis.FlowRehearsal=function({rows,save,today,now=()=>new Date().toISOStrin
       label:author?'如流 · 策略项目群（模拟）':'工作台演练',status:'pending',createdAt:at,
       expiresAt:new Date(Date.parse(at)+86400000).toISOString(),history:[],
       source:author?{kind:'message',authorRef:author,occurredAt:at,messageRef:id,quote}:{kind:'workspace',authorRef:actor.subject}};
+    if(!author&&input.memory)item.source.memory={id:input.memory.id,version:input.memory.version};
     entries.unshift(item);
     return view(item);
+  }
+  const conflict=()=>{throw Object.assign(Error('状态依据已变化，请核对最新手记。未修改需求。'),{status:409});};
+  async function checked(item){
+    if(item.source.memory&&['pending','stale'].includes(item.status)){
+      const reference={...item.source.memory,status:(item.history[0]?.values||item.values).state};
+      item.memoryStatus=await readStatus?.(item.demandId,reference)?'current':'changed';
+    }
+    return item;
   }
   const messages=[
     ['陈昊','AD-1002 第1段 '+today+' 线上对照 流量改为70%；分层底价 流量改为30% 原因 缩小验证范围'],
@@ -63,11 +72,25 @@ globalThis.FlowRehearsal=function({rows,save,today,now=()=>new Date().toISOStrin
         }
         return {items:[],topics,counts,count:items.length};
       }
-      return {items:items.slice(offset,offset+20),count:items.length,counts};
+      const page=items.slice(offset,offset+20);
+      if(params.get('view')!=='counts')await Promise.all(page.map(checked));
+      return {items:page,count:items.length,counts};
     }
-    if(path==='suggestions')return create(body);
+    if(path==='suggestions'){
+      if(!body.memory)return create(body);
+      const {target:{demandId},memory}=body;
+      if(body.action!=='demand.status'||!await readStatus?.(demandId,{...memory,status:body.values.state}))conflict();
+      if(entries.some(s=>s.demandId===demandId&&s.source.memory?.id===memory.id&&s.source.memory.version===memory.version&&
+          s.status==='pending'&&s.expiresAt>now()))
+        throw Object.assign(Error('这条手记已有建议，请先核对。'),{status:409});
+      return {...create(body),memoryStatus:'current'};
+    }
     const [,id,op]=path.split('/'),s=entries.find(s=>s.id===id),item=s&&view(s);
     if(!item||s.version!==body.version||!['pending','stale'].includes(item.status))throw Error('建议已处理或失效，请刷新列表');
+    if(s.source.memory&&(op==='revise'||body.decision==='approve')){
+      if((await checked(item)).memoryStatus!=='current')conflict();
+      if(s.version!==body.version||s.status!=='pending'||view(s)?.currentVersion!==item.currentVersion)conflict();
+    }
     const at=now(),row=rowFor(s.demandId);
     if(op==='revise'&&item.currentVersion===body.demandVersion){
       const values=agentValues(body.values,s.action);
@@ -82,6 +105,6 @@ globalThis.FlowRehearsal=function({rows,save,today,now=()=>new Date().toISOStrin
       s.resultVersion=version(next);s.status='approved';
     }else throw Error('需求已变更，请重新核对');
     if(op==='decision')Object.assign(s,{decidedAt:at,decidedBy:actor.subject});
-    return view(s);
+    return checked(view(s));
   };
 };

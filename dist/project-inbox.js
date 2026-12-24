@@ -20,7 +20,12 @@ globalThis.ProjectInbox=(()=>{
   async function api(route,body){
     if(unavailable())throw Error('当前空间不可用');
     if(demoMode){
-      rehearsal??=FlowRehearsal({rows:targets,save:demands=>writeCollections({demands:
+      rehearsal??=FlowRehearsal({rows:targets,readStatus:async(id,reference)=>{
+        const row=rows.find(r=>String(r.id)===id);
+        if(!eligible(row)||!canChat()||!globalThis.FlowMemoryStore)return false;
+        const [batch]=await FlowMemoryStore.attention([row]);
+        return !!batch?.items&&ProjectFocus.statusMatches(row,activeSegment(row),batch.items,reference);
+      },save:demands=>writeCollections({demands:
         workspaceState.records.demands.map(r=>demands.find(x=>x.id===r.id)||r)}),today:reportToday()});
       return rehearsal(route,body);
     }
@@ -29,7 +34,7 @@ globalThis.ProjectInbox=(()=>{
     const response=await fetch(url,{cache:'no-store',credentials:'same-origin',method:body?'POST':'GET',
       ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
     const data=await response.json().catch(()=>({error:'请检查登录状态后重试'}));
-    if(!response.ok||data.error)throw Error(data.error||'请求失败，请重试');
+    if(!response.ok||data.error)throw Object.assign(Error(data.error||'请求失败，请重试'),{status:response.status});
     return data;
   }
   let poll=0,topics={},topicKey='',topicVersion='';
@@ -122,21 +127,27 @@ globalThis.ProjectInbox=(()=>{
     const author=source.kind==='workspace'?source.authorRef:'来源标识 '+source.authorRef.slice(0,8);
     const group=kind==='experiment.groups',schedule=kind==='schedule.update';
     const moved=group&&before.segment!==values.segment;
-    const blocked=moved||pending&&stale&&group&&values.changes.some(c=>!before.arms.some(a=>a.name===c.name));
+    const changed=item.memoryStatus==='changed',memory=source.memory;
+    const original=history[0]?.values?.state;
+    const linked=memory&&typeof projectEdition!=='undefined'&&projectEdition;
+    const blocked=changed||moved||pending&&stale&&group&&values.changes.some(c=>!before.arms.some(a=>a.name===c.name));
     const missing=group&&!values.reason?'补充原因':values.state==='已结束'&&before.linked&&!values.externalEnd?'补充取数截止日':'';
     const editLabel=missing||(stale?'核对变更':schedule?'调整日期':'调整建议');
     const confirmLabel=schedule?'确认更新排期':group?'确认切换分段':'确认更新状态';
     return '<article data-suggestion="'+id+'"><header><div><small>AD-'+demandId+' · '+esc(label)+' · '+time(source.occurredAt||item.createdAt)+'</small>'+
-      '<h3>'+esc(title)+'</h3></div><span class="pi-tag" data-state="'+status+'">'+names[status]+'</span></header>'+
+      '<h3>'+esc(title)+'</h3></div><span class="pi-tag" data-state="'+(changed?'stale':status)+'">'+(changed?'依据已变化':names[status])+'</span></header>'+
       (demoMode&&source.quote?'<blockquote><b>'+esc(source.authorRef)+'</b>'+esc(source.quote)+'</blockquote>':'')+
-      (stale?'<p class="pi-warning">'+(blocked?'当前分段或组名已变化，请忽略旧建议并重新提出。':'需求已修改，请核对最新值后生成新预览。')+'</p>':'')+
+      (memory?'<p class="pi-reference">'+(linked?action('source','查看手记 v'+esc(memory.version),'scene-link'):'项目手记 v'+esc(memory.version))+
+        (original&&original!==values.state?'原建议「'+esc(original)+'」，目标已由人工调整。':pending&&!changed?'确认时将再次核对依据。':'')+'</p>':'')+
+      (changed?'<p class="pi-warning">这条建议已不能确认。忽略后，可按最新手记重新提出。</p>':
+        stale?'<p class="pi-warning">'+(blocked?'当前分段或组名已变化，请忽略旧建议并重新提出。':'需求已修改，请核对最新值后生成新预览。')+'</p>':'')+
       diffTable(item,blocked?item.before:before,pending&&!blocked)+
       '<details><summary>'+esc(pending?'有效至 '+time(item.expiresAt):item.decidedBy?item.decidedBy+' · '+time(item.decidedAt):names[status])+
       ' · 记录'+(history.length?' · 调整 '+history.length+' 次':'')+'</summary><p>'+esc(author)+' · 预览 v'+item.version+' · 需求 '+esc(item.demandVersion)+
       (item.resultVersion?' → '+esc(item.resultVersion):'')+'</p><p>建议编号 '+esc(id)+'</p>'+
       (source.messageRef?'<p>消息引用 '+esc(source.messageRef)+'</p>':'')+
       history.map(h=>'<p>v'+h.version+' · '+esc(describe(kind,h.values))+' · '+esc(h.by)+' 于 '+time(h.at)+' 调整</p>').join('')+'</details>'+
-      '<footer>'+(!workspaceState.access?.restricted?action('detail','查看需求','scene-link'):'')+
+      '<footer>'+(!workspaceState.access?.restricted?action('detail',linked?'打开项目':'查看需求','scene-link'):'')+
       (pending?action('reject','忽略','scene-link')+(blocked?'':action('revise',editLabel,stale||missing?'primary':'outline')+
         (stale||missing?'':action('approve',confirmLabel,'primary'))):'')+'</footer></article>';
   }
@@ -287,7 +298,7 @@ globalThis.ProjectInbox=(()=>{
         const values=read(kind);
         const next=JSON.stringify([kind,values,demandId]);
         if(signature!==next){key=activityUuid();signature=next;}
-        const result=item?await api('suggestions/'+item.id+'/revise',{version:item.version,demandVersion:item.currentVersion,values}):
+        const result=item?await updateSuggestion(item,'revise',{version:item.version,demandVersion:item.currentVersion,values}):
           await api('suggestions',{schemaVersion:1,eventId:key,action:kind,evidenceType:kind==='schedule.update'?'plan':'statement',target:{demandId},values});
         filter=demandId;page=1;void badges();
         items=[result];body().innerHTML='<p>请核对变更范围。确认前不会修改需求。</p>'+card(result)+action('cancel','返回列表','scene-link');
@@ -313,6 +324,15 @@ globalThis.ProjectInbox=(()=>{
     catch(error){message(error.message,true);}
     finally{busy=false;modal.removeAttribute('aria-busy');}
   }
+  async function updateSuggestion(item,operation,payload){
+    try{return await api('suggestions/'+item.id+'/'+operation,payload);}
+    catch(error){
+      // The author may have withdrawn their note on another device since
+      // this preview opened. Remove stale controls without a second click.
+      if(item.source?.memory&&error.status===409)await load();
+      throw error;
+    }
+  }
   async function click(button){
     const action=button.dataset.pi,app=apps[+button.dataset.app];
     if(app&&tab==='settings'){
@@ -330,14 +350,28 @@ globalThis.ProjectInbox=(()=>{
     }
     const item=items.find(i=>i.id===button.closest('[data-suggestion]')?.dataset.suggestion);
     if(!item)return;
+    if(action==='source'&&item.source.memory&&typeof projectEdition!=='undefined'&&projectEdition){
+      const row=rows.find(r=>String(r.id)===item.demandId);
+      if(!eligible(row)||workspaceState.access.restricted)throw Error('请重新选择当前项目。');
+      const {id,version}=item.source.memory;
+      const path=ProjectSpace.path(row,'memory',id,version);
+      modal.close();
+      if(location.hash===path)ProjectSpace.render();else location.hash=path;
+      return;
+    }
     if(action==='revise')return edit(item);
     if(action==='detail'){
       await loadFullWorkspace();
+      if(item.source.memory&&typeof projectEdition!=='undefined'&&projectEdition&&!workspaceState.access.restricted){
+        const row=rows.find(r=>String(r.id)===item.demandId);
+        if(!eligible(row))throw Error('请重新选择当前项目。');
+        modal.close();location.hash=ProjectSpace.path(row);return;
+      }
       if(!workspaceState.access.restricted){modal.close();details(Number(item.demandId));}
     }
     if(action==='approve'||action==='reject'){
       if(databaseBusy||pendingWorkspaceMutation)throw Error('工作区尚有未保存的修改，请先处理。');
-      await api('suggestions/'+item.id+'/decision',{version:item.version,decision:action});
+      await updateSuggestion(item,'decision',{version:item.version,decision:action});
       let note='已忽略建议，需求未修改。';
       if(action==='approve'){
         note='AD-'+item.demandId+' '+(item.action==='schedule.update'?'排期':kinds[item.action])+'已更新，记录已保存。';
@@ -355,7 +389,7 @@ globalThis.ProjectInbox=(()=>{
     const lists=await Promise.all((historyOnly?['history']:['pending','history']).map(view=>api('suggestions?view='+view+'&demandId='+row.id)));
     if(key!==ProjectSpace.userKey()||!eligible(row))return {messages:[]};
     return {messages:lists.flatMap(data=>data.items.filter(m=>String(m.demandId)===String(row.id)).map(m=>({
-      id:m.id,demandId:m.demandId,status:m.status,statusText:names[m.status],label:m.label,
+      id:m.id,demandId:m.demandId,status:m.status,statusText:m.memoryStatus==='changed'?'依据已变化，仅可忽略':names[m.status],label:m.label,
       at:m.decidedAt||m.createdAt,text:describe(m.action,m.values)
     }))),limited:lists.some(d=>d.count>d.items.length)};
   }
