@@ -89,6 +89,18 @@ module.exports=async function citations(page,projects,out,query){
   await seen(q('.vm-answer'),/引用这条手记的文档 · 1 篇.*阶段交接.*引用手记 v1/s);
   assert.equal(await q('.vm-answer [data-memory=draft]').count(),0);
   await page.screenshot({path:join(out,'citations-'+mode+'-used.png')});
+  await ask('文档里提到素材字段了吗？');await seen(q('.vm-answer'),/仅列出处/);
+  assert.doesNotMatch(await q('.vm-answer').innerText(),/素材字段待补齐|先观察三天/);
+  await q('.vm-tabs [data-memory=sources]').click();
+  await q('.vm-filter input').fill('素材字段待补齐');
+  await seen(q('.vm-list .vm-source'),/阶段交接.*打开保存的文档/s);
+  assert.doesNotMatch(await q('.vm-list').innerText(),/素材字段待补齐/);
+  await page.goto(base+'/history/doc');
+  await seen(q('.vs-list'),/阶段交接/);
+  assert.doesNotMatch(await q('.vs-list').innerText(),/素材字段待补齐|先观察三天/);
+  await q('[data-vs=draft]').click();
+  const recap=await text.inputValue();
+  assert.match(recap,/阶段交接/);assert.doesNotMatch(recap,/素材字段待补齐|先观察三天/);
   await page.goto(url);await seen(banner,/已有新版/);
   const [file]=await Promise.all([page.waitForEvent('download'),q('[data-vw=download]').click()]);
   const markdown=readFileSync(await file.path(),'utf8');

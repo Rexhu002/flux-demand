@@ -117,6 +117,9 @@ module.exports=async function boundary(page,projects,out,query){
     await turn('最近如流群里说了什么？');
     await seen(last,/仅查人工收录的摘要/);
     assert.equal(model.length,10,'explicit history lookup must consult the local reviewed excerpts');
+    await turn('这条被哪些文档引用了？');
+    await seen(last,/还没有对应到一条手记/);
+    assert.equal(model.length,10,'reverse citation lookup stays local when the previous turn has no eligible note');
     assert.equal((await query()).revision,start);
     assert.deepEqual(errors,[]);
   }finally{

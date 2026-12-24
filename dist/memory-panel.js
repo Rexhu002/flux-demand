@@ -362,7 +362,11 @@ globalThis.MemoryPanel=(()=>{
         empty('已有的文档、分段与项目建议会在这里出现。'))+(sourceWarning?'<small>'+esc(sourceWarning)+'</small>':'');
       if(tab!=='sources')return;
       const query=search.value.trim().toLowerCase();
-      const visible=all.filter(r=>(!filter.value||r.group===filter.value)&&(r.text+' '+r.title).toLowerCase().includes(query));
+      // Explicit source search can locate a saved document by its body. The
+      // matching historical text stays in its reader, outside recall context.
+      const indexed=new Map(query?ProjectWriter.docs(row).filter(d=>!d.archived).map(d=>[d.id,d.body]):[]);
+      const visible=all.filter(r=>(!filter.value||r.group===filter.value)&&
+        ((r.pointer?indexed.get(r.source.id)||'':r.text)+' '+r.title).toLowerCase().includes(query));
       root.querySelector('.vm-subline').textContent='按更新时间排列 · 文档仅查已保存的内容'+
         (row.prdUrl?' · 外链 PRD 未读取':'')+(sourceWarning?' · '+sourceWarning:'');
       root.querySelector('.vm-tail').innerHTML='';

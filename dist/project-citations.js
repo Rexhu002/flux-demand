@@ -48,13 +48,13 @@ globalThis.ProjectCitations=(()=>{
     for(const doc of docs){
       if(!doc.body?.includes(prefix))continue;
       const entries=new Map();
-      ProjectDocs.markdown(doc.body,href=>{
-        if(!href.startsWith(prefix))return;
+      for(const href of ProjectDocs.localLinks(doc.body)){
+        if(!href.startsWith(prefix))continue;
         const ref=reference(row.id,ProjectSpace.route(href));
-        if(!ref||ref.type!=='memory')return;
+        if(!ref||ref.type!=='memory')continue;
         if(!entries.has(ref.id))entries.set(ref.id,new Set());
         entries.get(ref.id).add(ref.version);
-      });
+      }
       for(const [id,versions] of entries){
         if(!uses.has(id))uses.set(id,[]);
         uses.get(id).push({id:doc.id,title:doc.title,version:doc.version,archived:!!doc.archived,at:doc.updated,

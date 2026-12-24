@@ -82,16 +82,27 @@ globalThis.ProjectDocs=(()=>{
     return list;
   }
   // A deliberately small Markdown subset. Raw HTML and unsupported links remain plain text.
-  function markdown(src,visit){
+  const tokens=s=>s.matchAll(/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,2048}|#projects\/[1-9]\d{0,15}\/(?:(?:docs\/[a-z0-9_-]{1,64}|memory\/[a-z0-9_-]{1,80})\/v[1-9]\d{0,15}|(?:overview|history|experiments|follow|docs|memory)(?:\/[a-z0-9_-]{1,80})?))\)/gi);
+  function* localLinks(src){
+    if(!src.includes('#projects/'))return;
+    for(const line of src.split(/\r?\n/)){
+      for(const m of tokens(line))if(m[4]?.startsWith('#projects/'))yield m[4];
+    }
+  }
+  function citesNotes(src){
+    for(const href of localLinks(src))if(/^#projects\/\d+\/memory\/[^/]+\/v\d+$/.test(href))return true;
+    return false;
+  }
+  const generated=d=>d.assistant||(/^>\s*公司 AI 生成/m.test(d.body)?'company':/^>\s*助理整理/m.test(d.body)?'local':'');
+  function markdown(src){
     const escape=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     function inline(s){
       let html='',pos=0;
-      for(const m of s.matchAll(/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,2048}|#projects\/[1-9]\d{0,15}\/(?:(?:docs\/[a-z0-9_-]{1,64}|memory\/[a-z0-9_-]{1,80})\/v[1-9]\d{0,15}|(?:overview|history|experiments|follow|docs|memory)(?:\/[a-z0-9_-]{1,80})?))\)/gi)){
+      for(const m of tokens(s)){
         html+=escape(s.slice(pos,m.index));pos=m.index+m[0].length;
         if(m[1])html+='<strong>'+escape(m[1])+'</strong>';
         else if(m[2])html+='<code>'+escape(m[2])+'</code>';
         else if(m[4].startsWith('#projects/')){
-          if(typeof visit==='function')visit(m[4]);
           html+='<a class="vw-local-ref" href="'+escape(m[4])+'">'+escape(m[3])+'</a>';
         }
         else{
@@ -116,5 +127,5 @@ globalThis.ProjectDocs=(()=>{
     }
     return html+(list?'</'+list+'>':'');
   }
-  return {kinds,validate,put,markdown,mark,basis,retained};
+  return {kinds,validate,put,markdown,mark,basis,retained,localLinks,citesNotes,generated};
 })();

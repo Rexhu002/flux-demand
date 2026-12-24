@@ -10,7 +10,7 @@ globalThis.FlowExtract=(()=>{
     progress:['进展','项目进展','已完成事项','本次进展']
   };
   const intents=Object.fromEntries(Object.entries(headings).flatMap(([k,names])=>names.map(x=>[x,k])));
-  const generated=d=>d.assistant||(/^>\s*公司 AI 生成/m.test(d.body)?'company':/^>\s*助理整理/m.test(d.body)?'local':'');
+  const generated=d=>ProjectDocs.generated(d);
   function items(d){
     const clips=[],via=d&&!d.archived&&generated(d),seen=new Set();
     if(!d?.version||d.archived||!d.body)return clips;

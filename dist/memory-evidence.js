@@ -44,8 +44,12 @@ globalThis.FlowEvidence=(()=>{
     });
     for(const d of docs){
       if(d.archived)continue;
-      const generated=!!d.assistant||/^> (?:助理整理|公司 AI 生成)/m.test(d.body);
-      records.push({group:'doc',title:join([d.title,'v'+d.version,generated?'含助理整理内容':d.kind]),text:plain(d.body),
+      // A saved answer may still quote an earlier decision or a withdrawn
+      // note. Keep the document discoverable without feeding the quotation
+      // back into another answer, timeline or assistant draft as new evidence.
+      const generated=!!ProjectDocs.generated(d),pointer=generated||ProjectDocs.citesNotes(d.body);
+      records.push({group:'doc',title:join([d.title,'v'+d.version,generated?'含助理整理内容':d.kind]),
+        text:pointer?'打开保存的文档核对当时的依据。':plain(d.body),pointer,
         at:d.updated,generated,source:source('docs',{id:d.id,version:d.version,...(d.basis?{segment:d.basis.segment}:{})})});
     }
     for(const f of feedback)if(f.demandId===row.id){
@@ -287,10 +291,12 @@ globalThis.FlowEvidence=(()=>{
         '还没有排期提醒或未完成跟进。',taskNotice(12),13);
     }
     if(!requested&&/文档|方案|资料|会议纪要|PRD/i.test(q)){
-      const selected=/方案|文档|PRD/i.test(q)&&/(具体|什么|内容|怎么|要点)/.test(q)&&!matches(q,docs).length?
-        docs.filter(d=>!d.generated).slice(0,3):matches(q,docs);
-      return result(selected.length?'项目文档摘录':'可查阅的项目文档',selected.length?selected:docs.map(d=>({...d,text:'打开查看已保存的正文'})),
-        '项目内没有可查阅的文档。',row.prdUrl?'外链 PRD 仅保存了链接，未读取正文。':'');
+      const found=matches(q,docs.map(d=>d.pointer?{...d,text:''}:d));
+      const selected=/方案|文档|PRD/i.test(q)&&/(具体|什么|内容|怎么|要点)/.test(q)&&!found.length?
+        docs.filter(d=>!d.pointer).slice(0,3):found;
+      const listed=(selected.length?selected:docs).map(d=>d.pointer||!selected.length?{...d,text:'打开查看已保存的正文'}:d);
+      return result(selected.some(d=>!d.pointer)?'项目文档摘录':'可查阅的项目文档',listed,'项目内没有可查阅的文档。',
+        join([docs.some(d=>d.pointer)&&'助理稿和含手记引用的文档仅列出处，不复述旧内容。',row.prdUrl&&'外链 PRD 仅保存了链接，未读取正文。']));
     }
     if(/结论|总结了什么/.test(q))return result('已记录的实验结论',find(r=>r.conclusion||r.decision),'没有人工填写的实验结论或决策。');
     if(/效果|数据|表现|指标|涨幅|消耗|转化|点击|CTR|CPA|CVR|结果|覆盖/i.test(q)){
@@ -319,7 +325,7 @@ globalThis.FlowEvidence=(()=>{
       if(!handoff)answer.handoffShortcut=true;
       return answer;
     }
-    const relevant=matches(q,records.filter(r=>!r.pending&&!r.generated&&r.group!=='message'));
+    const relevant=matches(q,records.filter(r=>!r.pending&&!r.pointer&&!r.generated&&r.group!=='message'));
     return result('项目内检索',relevant,'在可查看的记录、文档与项目变更中没有找到依据。',relevant.length?'按关键词匹配，请核对原文。':'');
   }
   function text(answer){

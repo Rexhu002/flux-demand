@@ -62,6 +62,24 @@ test('history includes only the current visible facts and labels hypotheses, exc
   assert.ok(!story.select(events,{kind:'decision'}).some(v=>['note','doc'].includes(v.group)));
   assert.ok(!story.select(events,{query:'草稿',segment:1}).length);
 });
+test('saved assistant replies and quoted memory cannot re-enter evidence after a withdrawal',()=>{
+  const withdrawn={...note,state:'withdrawn',text:'撤回后的观察安排'};
+  const doc={id:'A',title:'早期简报',body:withdrawn.text,version:1,updated:when};
+  const docs=[{...doc,assistant:'local'},{...doc,id:'B',assistant:'company'},
+    {...doc,id:'C',body:'> 助理整理 · 早期版本\n'+doc.body},
+    {...doc,id:'D',body:doc.body+'\n> 依据 · [手记](#projects/51/memory/a/v1)'},
+    {...doc,id:'E',title:'素材方案',body:'素材去重由产品和研发核对。'}];
+  const records=FlowEvidence.gather({row,docs,notes:[withdrawn]});
+  assert.doesNotMatch(JSON.stringify(records),/撤回后的观察安排/);
+  const raw=FlowEvidence.answer('素材方案里说了什么？',{row,records});
+  assert.match(FlowEvidence.text(raw),/素材去重由产品和研发核对/);
+  const context=FlowEvidence.answer('早期简报文档里提到的观察安排？',{row,records});
+  assert.match(FlowEvidence.text(context),/早期简报.*仅列出处/s);
+  const replay=story.answer(story.build({row,records}),{kind:'doc'});
+  assert.doesNotMatch(JSON.stringify(replay),/撤回后的观察安排/);
+  assert.equal(replay.lines.filter(n=>n.pointer).length,4);
+  assert.equal(docs[0].body,withdrawn.text);
+});
 test('questions distinguish earlier segments from current and from records with no explicit segment',()=>{
   for(const q of ['这个项目怎么走到今天的','上次换组前后发生了什么','从立项到现在','项目脉络','我们做过哪些决定？','第 2 段做了什么']){
     assert.equal(story.question(q),true,q);
