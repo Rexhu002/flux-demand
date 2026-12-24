@@ -82,7 +82,7 @@ globalThis.ProjectDocs=(()=>{
     return list;
   }
   // A deliberately small Markdown subset. Raw HTML and unsupported links remain plain text.
-  function markdown(src){
+  function markdown(src,visit){
     const escape=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     function inline(s){
       let html='',pos=0;
@@ -90,7 +90,10 @@ globalThis.ProjectDocs=(()=>{
         html+=escape(s.slice(pos,m.index));pos=m.index+m[0].length;
         if(m[1])html+='<strong>'+escape(m[1])+'</strong>';
         else if(m[2])html+='<code>'+escape(m[2])+'</code>';
-        else if(m[4].startsWith('#projects/'))html+='<a class="vw-local-ref" href="'+escape(m[4])+'">'+escape(m[3])+'</a>';
+        else if(m[4].startsWith('#projects/')){
+          if(typeof visit==='function')visit(m[4]);
+          html+='<a class="vw-local-ref" href="'+escape(m[4])+'">'+escape(m[3])+'</a>';
+        }
         else{
           let safe;
           try{const url=new URL(m[4]);if(!url.username&&!url.password)safe=url.href;}catch{}

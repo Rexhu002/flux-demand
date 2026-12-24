@@ -127,7 +127,16 @@ globalThis.MemoryPanel=(()=>{
     return [model.sourceName(n),n.origin.label,activityTime(n.origin.at),n.origin.edited?'收录时有调整':'人工收录',
       n.version===1&&n.recordedSegment&&n.recordedSegment!==n.segment?'第 '+n.recordedSegment+' 段收录':''].filter(Boolean).join(' · ');
   }
-  function noteCard(row,n,history=false){
+  function usedBy(row,n,uses,history){
+    const docs=ProjectCitations.referring(uses,n,history);
+    if(!docs.length)return '';
+    const older=history?0:docs.filter(d=>d.versions[0]<n.version).length;
+    return '<details class="vm-used"><summary>'+docs.length+' 篇文档引用'+(history?'了此版':'了这条手记')+
+      (older?' · '+older+' 篇仅引用旧版':'')+'</summary>'+
+      docs.map(d=>'<div class="vm-ref">'+link(ProjectSpace.path(row,'docs',d.id,d.version),d.title+' · v'+d.version)+
+        '<span>'+esc(ProjectCitations.label(d))+'</span></div>').join('')+'</details>';
+  }
+  function noteCard(row,n,history=false,uses){
     const same=n.personal===(row.visibility==='private');
     const editable=n.mine&&same&&!history&&!readonly(row)&&n.state!=='withdrawn';
     const open=n.state==='open',actionable=open&&['blocker','hypothesis'].includes(n.kind);
@@ -160,6 +169,7 @@ globalThis.MemoryPanel=(()=>{
         '<small class="vm-review">第 '+n.segment+' 段截至当前的完整日均有主指标配对数据时，才提醒复核。仍可手动复核。</small>':'')+
       (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(resolution?'<small>'+esc(resolution)+'</small>':'')+
         (n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+ProjectProof.saved(row,n,history)+'</div>':'')+
+      usedBy(row,n,uses,history)+
       (history?'':'<footer><div>'+actions+follow+'</div>'+button('versions','版本记录 · '+n.version)+'</footer>')+'</article>';
   }
   let cleanup,summary,pendingReview;
@@ -467,7 +477,8 @@ globalThis.MemoryPanel=(()=>{
         root.querySelector('.vm-subline').innerHTML=warn+(focus?button('notes','← 返回全部记忆'):
           (demoMode?'模拟项目 · 仅保存在当前浏览器':data.personal?'仅自己可见':'项目管理员可见')+
           (filtered?' · '+(next?'已显示 ':'共 ')+records.length+' 条 '+button('notes','清空筛选'):' · 按最近更新排列'));
-        list.innerHTML=pinned+records.map(n=>noteCard(row,n,!!prior)).join('')||empty(revision?'引用的手记版本 v'+revision+' 不可用。':focus?'这条记录已不可见。':
+        const uses=!restricted&&records.length?ProjectCitations.index(row,ProjectWriter.docs(row)):null;
+        list.innerHTML=pinned+records.map(n=>noteCard(row,n,!!prior,uses)).join('')||empty(revision?'引用的手记版本 v'+revision+' 不可用。':focus?'这条记录已不可见。':
           filtered?'没有符合条件的记录。':'写下第一条想法、决定或阻塞，随后可以提问、复核或转为跟进。');
         const intent=pendingReview;
         pendingReview=null;
@@ -541,7 +552,10 @@ globalThis.MemoryPanel=(()=>{
           '<label>补充说明（选填）<textarea rows="3" maxlength="2000" name="result" placeholder="可以写下依据或处理方式"></textarea></label>'+
           (suggestedDoc?'<small>已带入待核对的文档。可更换或选择不关联，复核结果由你决定。</small>':'')+
           docOptions(row,suggestedDoc):context+'<p>'+esc(prompt)+'</p>';
-      const d=dialog(names[op],body,op==='withdraw'?'确认撤回':op==='correct'?'保存更正':op==='supersede'?'确认更新决定':done?'确认已解决':'确认');
+      const docs=ProjectCitations.referring(ProjectCitations.index(row,ProjectWriter.docs(row)),n);
+      const impact=docs.length?'<small class="vm-impact">'+docs.length+' 篇文档引用了这条手记，含「'+esc(clip(docs[0].title,36))+'」。'+
+        (op==='withdraw'?'撤回不会删除已写进文档的内容。':'保存后文档仍保留引用时的内容。')+'</small>':'';
+      const d=dialog(names[op],impact+body,op==='withdraw'?'确认撤回':op==='correct'?'保存更正':op==='supersede'?'确认更新决定':done?'确认已解决':'确认');
       const editor=d.querySelector('form'),fields=editor.elements;
       const proof=ProjectProof.attach(editor,row,n,reference);
       editor.onsubmit=async e=>{
@@ -570,7 +584,8 @@ globalThis.MemoryPanel=(()=>{
           if(!active()||!d.open)return;
           if(!before)box.textContent='';
           box.querySelector('[data-memory="older"]')?.remove();
-          box.insertAdjacentHTML('afterbegin',data.items.reverse().map(n=>noteCard(row,n,true)).join(''));
+          const uses=data.version===store.expected?ProjectCitations.index(row,ProjectWriter.docs(row)):null;
+          box.insertAdjacentHTML('afterbegin',data.items.reverse().map(n=>noteCard(row,n,true,uses)).join(''));
           if(data.next){
             box.insertAdjacentHTML('afterbegin',button('older','更早的版本'));
             box.firstElementChild.onclick=()=>load(data.next);

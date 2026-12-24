@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../dist/memory-model.js';
+import '../dist/project-docs.js';
 import '../dist/project-citations.js';
 
 const {reference,batch,describe}=globalThis.ProjectCitations;
@@ -41,4 +42,27 @@ test('version badges are factual, a withdrawn thread never suggests opening its 
   assert.match(describe(doc,{version:1,archived:true}).text,/归档/);
   assert.deepEqual(describe(task,{status:'已处理'}),{text:'当前 · 已处理',live:true});
   assert.doesNotMatch(describe(task,{status:'untrusted'}).text,/untrusted/);
+});
+
+test('reverse links count each retained document once, distinguish versions and only use real same-project Markdown links',t=>{
+  const previous=globalThis.ProjectSpace;
+  t.after(()=>{globalThis.ProjectSpace=previous;});
+  globalThis.ProjectSpace={route:href=>/^#projects\/(\d+)\/(memory|docs)\/([a-z0-9_-]+)\/v(\d+)$/.exec(href)};
+  const current={id:'n',version:2},cite='[手记](#projects/1001/memory/n/v1)',second=cite.replace('v1','v2');
+  const docs=[
+    {id:'a',title:'更新后的方案',version:3,body:'无此引用',previous:{version:2,body:cite}},
+    {id:'b',title:'原交接',version:1,body:'> '+cite,archived:true},
+    {id:'c',title:'新记录',version:2,body:[cite,second,second,cite.replace('v1','v50')].join('\n')},
+    {id:'d',title:'手工提及',version:2,body:['手记 v1','#projects/1001/memory/n/v1',cite.replace('1001','1002'),
+      cite.replace('memory','docs'),cite.replace('#projects','https://example.invalid/#projects'),'**'+cite+'**',String.fromCharCode(96)+cite+String.fromCharCode(96)].join('\n')}
+  ];
+  const {index,referring,label}=ProjectCitations;
+  const list=index({id:1001},docs);
+  const all=referring(list,current);
+  assert.deepEqual(all.map(v=>[v.id,v.versions]),[['c',[2,1]],['b',[1]]]);
+  assert.deepEqual(referring(list,current,true).map(v=>[v.id,v.versions]),[['c',[2]]]);
+  assert.equal(referring(list,{id:'unknown',version:1}).length,0);
+  assert.match(label(all[0]),/v2、v1/);
+  assert.match(label(all[1]),/已归档/);
+  assert.doesNotMatch(JSON.stringify(all),/正文|body|previous|手工提及/);
 });

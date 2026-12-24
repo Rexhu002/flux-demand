@@ -32,6 +32,7 @@ function mock(t,opts={}){
 }
 test('short follow-up intent is exact, no changes or implicit company prompts',()=>{
   for(const [input,action,order] of [
+    ['这条手记被哪些文档引用了？','uses'],['哪些文档引用了这个决定？','uses'],['第二条的引用去向','uses',2],
     ['为什么？','why'],['那为什么呢','why'],['这条的依据是什么','why'],['第二条怎么解决的？','why',2],
     ['上个决定呢？','before'],['第一条的来源呢','source',1],['上一版呢','revision'],['第 2 条',undefined,2],
     ['看复核数据','proof'],['这条复核用了哪份数据？','proof'],['第二条当时看的实验报告呢','proof',2],

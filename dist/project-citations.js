@@ -40,6 +40,41 @@ globalThis.ProjectCitations=(()=>{
     return {text:[lost&&'旧版未保留',archived&&'已归档',review,'查看新版 v'+head.version].filter(Boolean).join(' · '),
       latest:head.version,issue:!!(lost||archived)};
   }
+  // Reverse links are derived once per rendered list, within the currently
+  // visible project. Use the same Markdown tokenizer as the document reader.
+  // Do not index the body, previous editions, unsaved text or external URLs.
+  function index(row,docs){
+    const uses=new Map(),prefix='#projects/'+row.id+'/memory/';
+    for(const doc of docs){
+      if(!doc.body?.includes(prefix))continue;
+      const entries=new Map();
+      ProjectDocs.markdown(doc.body,href=>{
+        if(!href.startsWith(prefix))return;
+        const ref=reference(row.id,ProjectSpace.route(href));
+        if(!ref||ref.type!=='memory')return;
+        if(!entries.has(ref.id))entries.set(ref.id,new Set());
+        entries.get(ref.id).add(ref.version);
+      });
+      for(const [id,versions] of entries){
+        if(!uses.has(id))uses.set(id,[]);
+        uses.get(id).push({id:doc.id,title:doc.title,version:doc.version,archived:!!doc.archived,at:doc.updated,
+          versions:[...versions].sort((a,b)=>b-a)});
+      }
+    }
+    return uses;
+  }
+  function referring(uses,n,exact=false){
+    const refs=uses?.get(n.id)||[];
+    return refs.flatMap(ref=>{
+      const versions=ref.versions.filter(v=>exact?v===n.version:v<=n.version);
+      return versions.length?[{...ref,versions}]:[];
+    }).sort((a,b)=>Number(a.archived)-Number(b.archived)||Date.parse(b.at)-Date.parse(a.at));
+  }
+  function label(ref){
+    const versions=ref.versions;
+    return '引用手记 '+versions.slice(0,3).map(v=>'v'+v).join('、')+
+      (versions.length>3?' 等 '+versions.length+' 版':'')+(ref.archived?' · 文档已归档':'');
+  }
   function mount(host,row){
     let turn=0;
     const article=()=>host.querySelector('.vw-article:not([hidden])');
@@ -128,5 +163,5 @@ globalThis.ProjectCitations=(()=>{
     queueMicrotask(read);
     return read;
   }
-  return {reference,batch,describe,mount};
+  return {reference,batch,describe,index,referring,label,mount};
 })();

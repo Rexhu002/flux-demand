@@ -336,8 +336,9 @@ globalThis.FlowProjectChat=(()=>{
         notice('');
         const res=resolve(text,targets(),selected,reportToday(),shortcut);
         const prior=memory.at(-1);
-        const follow=!companyModel&&!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
+        const planned=!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
           ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);
+        const follow=!companyModel||planned?.action==='uses'?planned:null;
         if(follow){
           const ticket=++request,outdated=ProjectSync.reading();
           if(!shortcut)draft='';

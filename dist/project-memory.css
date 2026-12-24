@@ -243,6 +243,11 @@
 :is(#project-space,#project-inbox,.vi-dialog) [data-vm-match][hidden]{display:none}
 
 .vm-turn{border-inline-start:2px solid var(--vline);padding-inline-start:10px;margin:6px 0}
+.vm-used{margin-block:8px;font-size:.84rem;line-height:1.6;overflow-wrap:anywhere}
+.vm-used summary{cursor:pointer;color:var(--forest);font-weight:550;padding-block:3px}
+.vm-used[open]{background:var(--canvas);border-radius:7px;padding:6px 12px 10px}
+.vm-used .vm-ref{margin-top:5px}
+.vm-dialog small.vm-impact{display:block;color:var(--ink);background:color-mix(in srgb,var(--accent) 10%,var(--surface));border-radius:6px;padding:8px 10px;overflow-wrap:anywhere}
 .vm-note .vm-turn p{font-size:.88rem;line-height:1.55;color:var(--muted);white-space:pre-line}
 .vm-note .vm-turn b{font-weight:580;color:var(--ink);margin-inline-end:4px}
 :is(#project-space,#project-inbox) .vm-follow-on{display:flex;flex-wrap:wrap;gap:5px 8px;margin:8px 0 0}

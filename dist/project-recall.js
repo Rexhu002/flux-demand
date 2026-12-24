@@ -15,6 +15,7 @@ globalThis.ProjectRecall=(()=>{
     const proof=/^(?:当时)?(?:复核时?)?(?:看(?:看|的|的是)?|查(?:看)?|用(?:的|了|的是)?|引用(?:的|了|的是)?)?(?:哪(?:一)?份|哪些|什么|的)?(?:数据|实验数据|实验报告|报告|复核数据|原引用|引用数据|数据口径|实验引用|报告引用|复核引用|数据依据|口径)$/.test(t)&&
       /当时|复核|引用|哪份|哪一份|数据依据|数据口径/.test(t);
     const action=proof?'proof':
+      /^(?:被(?:哪(?:一|几)?篇|哪些|什么)(?:项目)?(?:文档|资料)(?:引用|用到)(?:过|了)?|(?:哪(?:一|几)?篇|哪些)(?:项目)?(?:文档|资料)(?:引用|用到)(?:了|过)?(?:这(?:条|个)(?:手记|决定|记录|阻塞|假设)?|它)?|在哪些文档里(?:用到|用过|引用)(?:了|过)?|引用去向|被引用在哪(?:里|些文档)?)$/.test(t)?'uses':
       /^(?:为什么|为啥|怎么回事|原因|(?:调整|改动|变化|改变|变更|复核|判断)?(?:原因|依据|理由)(?:是(?:什么|啥)|有哪些)?|为什么(?:这么|这样)(?:改|决定|调整|判断)|为什么(?:要)?改(?:了)?|怎么(?:验证|复核|解决|处理)的|有什么依据|凭什么)$/.test(t)?'why':
       /^(?:上(?:一个|个|一条)(?:的)?(?:决定|决策)(?:是什么|是啥)?|原(?:来|本)的决定|之前(?:的决定)?|更早的决定|原来|改之前|之前怎么定的|之前是怎么决定的)$/.test(t)?'before':
       /^(?:上(?:一|个)版(?:本)?|更正前|前一版|上一版写了什么)$/.test(t)?'revision':
@@ -40,7 +41,7 @@ globalThis.ProjectRecall=(()=>{
       const ref=pool.find(n=>n.order===order);
       return ref?{...base,ref}:{...base,missing:true};
     }
-    if(!pool.length)return answer||action==='proof'||/^(?:那|所以)?(?:为什么|为啥|来源|上个决定|上一版|出处|之前)(?:呢)?$/.test(clean(text))?{...base,missing:true}:undefined;
+    if(!pool.length)return answer||action==='proof'||action==='uses'||/^(?:那|所以)?(?:为什么|为啥|来源|上个决定|上一版|出处|之前)(?:呢)?$/.test(clean(text))?{...base,missing:true}:undefined;
     if(pool.length===1&&(answer?.lines.length===1||answer?.followed))return {...base,ref:pool[0]};
     return {...base,refs:pool.slice(0,10)};
   }
@@ -130,6 +131,16 @@ globalThis.ProjectRecall=(()=>{
       n=found.item;
     }
     const old=n.version!==target.head;
+    if(action==='uses'){
+      const uses=ProjectCitations.index(row,ProjectWriter.docs(row));
+      const docs=ProjectCitations.referring(uses,n,old);
+      const lines=docs.slice(0,8).map(d=>({title:d.title+' · 文档 v'+d.version,at:d.at,
+        text:ProjectCitations.label(d),source:{type:'docs',id:d.id,version:d.version}}));
+      if(docs.length>8)lines.push({title:'查看全部 '+docs.length+' 篇',text:'在原手记下展开文档引用。',source:{type:'memory',id:n.id,version:n.version}});
+      return {title:docs.length?'引用'+(old?'手记 v'+n.version:'这条手记')+'的文档 · '+docs.length+' 篇':'未找到文档引用',
+        lines,privateOnly:true,followed:action,
+        notice:'只查本项目已保存文档的当前正文和明确版本链接。'+(old?'只列该历史版本。':'不含草稿和外链。')};
+    }
     if(action==='proof'){
       const sample=ProjectProof.recall(row,n);
       const line={group:'note',item:n,at:n.at,historical:old,headVersion:target.head,
