@@ -24,6 +24,23 @@ globalThis.ProjectAttention=(()=>{
     return engine.detect({row,stage:activeSegment(row),work,notes,docs:ProjectWriter.docs(row),snapshot,today,
       canSuggest:ProjectInbox.canTalk(row),topic:ProjectIntake.topic(row)});
   }
+  // An unchanged note can be superseded by a separate thread. Read the
+  // latest authorized status evidence, not just the version we displayed.
+  async function verifyStatus(row,expected,desired,signal){
+    const store=FlowMemoryStore.open(row),stale=ProjectSync.reading();
+    const allowedNow=()=>store.current()&&allowed()&&ProjectInbox.canTalk(row);
+    if(!allowedNow()||!store.expected||!desired)throw Error('请重新选择可核对的项目。');
+    const [batch]=await FlowMemoryStore.attention([row],signal);
+    if(!allowedNow()||batch?.demand!==row.id||batch.version!==store.expected||!Array.isArray(batch.items))
+      throw Error('项目有变化，请刷新后核对。');
+    const latest=batch.items.find(n=>n.hint);
+    const pending=ProjectIntake.topic(row)?.status;
+    if(pending||stale(null,row.id)||!latest||latest.id!==expected.id||latest.version!==expected.version||
+       engine.statusChange(row,latest,activeSegment(row))!==desired){
+      if(!pending)ProjectSync.invalidate(store.key,row.id);
+      throw Object.assign(Error(pending?'已有待确认的状态建议，请先核对。':'状态依据已变化，未带入旧建议。'),{staleStatus:true});
+    }
+  }
   const statusText=until=>until==='skip'?'已忽略本次':'明天再看';
   function numbers(ref,all=false){
     if(!ref?.readings?.length)return '';
@@ -143,14 +160,17 @@ globalThis.ProjectAttention=(()=>{
         ProjectWriter.analyze(r,snapshot);return;
       }
       if(!note)return;
+      if(kind==='state'){
+        await verifyStatus(r,note,item.desired,ctrl.signal);
+        if(active()&&items.some(n=>n.id===item.id))ProjectInbox.compose(r,'状态改为'+item.desired);
+        return;
+      }
       const store=FlowMemoryStore.open(r),page=await store.load({history:note.id,limit:1});
       if(!active())return;
       const latest=page.items[0];
       if(page.version!==store.expected||!latest||latest.version!==note.version||latest.state!=='open'||
           latest.personal!==(r.visibility==='private'))throw Error('记录已变更，请刷新后核对。');
-      if(kind==='state'&&ProjectInbox.canTalk(r)&&engine.statusChange(r,latest,activeSegment(r))===item.desired){
-        ProjectInbox.compose(r,'状态改为'+item.desired);
-      }else if(kind==='blocker'&&item.done&&latest.mine&&!item.stale&&!latest.personal){
+      if(kind==='blocker'&&item.done&&latest.mine&&!item.stale&&!latest.personal){
         MemoryPanel.review(r,latest,null,item.done);
       }else if(kind==='blocker'&&!item.done&&!latest.personal){
         feedbackForm(null,r.id,r.id,{text:latest.text,sourceMemory:{id:latest.id,version:latest.version}});
@@ -373,5 +393,5 @@ globalThis.ProjectAttention=(()=>{
     const stop=ctx.stop;
     ctx.stop=()=>{stop();clearTimeout(timer);watcher.close();};
   }
-  return {board,link,slot,mount,receive,stop,reply,goTo};
+  return {board,link,slot,mount,receive,stop,reply,goTo,verifyStatus};
 })();

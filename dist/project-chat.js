@@ -307,18 +307,19 @@ globalThis.FlowProjectChat=(()=>{
       };
       for(const b of root.querySelectorAll('[data-pj-status]'))b.onclick=async()=>{
         const n=memory[Number(b.dataset.pjStatus)]?.journal;
+        if(b.disabled)return;
+        b.disabled=true;
         try{
           const target=project(row);
           if(!n||scope!==ProjectSpace.userKey()||!target)throw Error('请重新选择项目。');
-          const store=FlowMemoryStore.open(target);
-          const data=await store.load({history:n.id,limit:1});
-          if(!root.contains(b))return;
-          const head=data.items[0];
-          if(head?.version!==n.version||data.version!==store.expected||
-            ProjectFocus.statusChange(target,head,activeSegment(target))!==n.hint)
-            throw Error('手记或项目已变化，请先核对当前记录。');
+          await ProjectAttention.verifyStatus(target,n,n.hint);
+          if(!root.contains(b)||!b.isConnected||project(row)!==target||scope!==ProjectSpace.userKey())return;
           ProjectChatView.prefill(root,input,()=>show(selected,'状态改为'+n.hint));
-        }catch(error){notice(error.message,true);}
+        }catch(error){
+          if(!root.contains(b)||!b.isConnected)return;
+          if(error.staleStatus){n.hint='';b.remove();}
+          notice(error.message,true);
+        }finally{b.disabled=false;}
       };
       if(initial)input.focus();
       log.scrollTop=log.scrollHeight;

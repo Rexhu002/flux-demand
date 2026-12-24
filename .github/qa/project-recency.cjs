@@ -7,9 +7,22 @@ module.exports=async function recency(page,projects,out,query){
       created:'2026-12-14',updated:'2026-12-15',logs:[]};
     await query({revision:(await query()).revision,changes:[{c:'demands',k:String(id),v:row}]});
   }
-  const messages=[],errors=[];
+  const messages=[],errors=[],operations=[];
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('request',r=>{if(r.url().includes('/api/project-memory'))messages.push(new URL(r.url()).searchParams.get('view'));});
+  page.on('request',r=>{
+    if(r.url().includes('/api/project-memory'))messages.push(new URL(r.url()).searchParams.get('view'));
+    if(r.method()==='POST'&&/\/api\/(?:workspace|assistant|agent)/.test(r.url()))operations.push(r.url());
+  });
+  const silentRecovery=()=>page.evaluate(async id=>{
+    const broadcast=ProjectSync.announce;
+    ProjectSync.announce=()=>{};
+    try{
+      await FlowMemoryStore.open(rows.find(n=>n.id===id)).save({op:'add',kind:'progress',text:'项目已恢复'});
+    }finally{ProjectSync.announce=broadcast;}
+  },id);
+  const agent=q('#project-inbox[open]'),retained='还没发出的讨论内容';
+  const gone=/状态依据已变化，未带入旧建议/;
+  const seen=(el,re)=>el.filter({hasText:re}).first().waitFor();
   await page.goto(base+'/docs');
   await q('.vw-index').waitFor();
   const write=async (first,n)=>page.evaluate(async ({id,first,n})=>{
@@ -34,13 +47,40 @@ module.exports=async function recency(page,projects,out,query){
     assert.equal(inline,expect,'overview after '+size);
     if(expect)assert.deepEqual(check.hints,['暂停']);
     if(expect&&query)assert.equal(messages.filter(v=>v==='attention').length,Number(size>40),'review only if earlier open notes are outside this page');
-    if(size===45){await page.screenshot({path:join(out,'recency-'+mode+'-long.png')});}
+    if(size===45){
+      await page.screenshot({path:join(out,'recency-'+mode+'-long.png')});
+      await silentRecovery();
+      await q('[data-va-inline] [data-kind=state] [data-va=act]').click();
+      await seen(q('#toast'),gone);
+      assert.equal(await agent.count(),0);
+      await q('[data-va-inline] [data-kind=state]').waitFor({state:'hidden'});
+    }
     await page.goto(base+'/docs');await q('.vw-index').waitFor();
   };
   await write('项目已暂停',0);await review(0);
   await write('',9);await review(9);
   await write('',36);await review(45);
   await write(query?'研发已开工':'今天开始实验',0);await review('superseded');
+  await write('项目已暂停',0);
+  await page.goto(base+'/memory');
+  const propose=q('.vm-note [data-memory=propose]');
+  await propose.waitFor();assert.equal(await propose.count(),1);
+  await q('.vm-form textarea').fill(retained);
+  await silentRecovery();await propose.click();
+  await seen(q('#toast'),gone);
+  await propose.waitFor({state:'hidden'});
+  assert.equal(await agent.count(),0);
+  assert.equal(await q('.vm-form textarea').inputValue(),retained);
+  await q('.v-heading [data-agent-chat]').click();
+  const bar=agent.locator('.pc-compose'),input=bar.locator('textarea');
+  await input.fill('项目已暂停');await bar.locator('[type=submit]').click();
+  await agent.locator('.pc-journal [type=submit]').click();
+  const button=agent.locator('[data-pj-status]');
+  await button.waitFor();await input.fill(retained);await silentRecovery();
+  await button.click();
+  await seen(agent,gone);assert.equal(await input.inputValue(),retained);
+  assert.equal(await button.count(),0);
+  assert.deepEqual(operations,[]);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+mode+' project status evidence remains visible after 45 unrelated progress updates and yields to a newer state');
+  console.log('PASS '+mode+' state survives 45 unrelated updates, all three shortcuts recheck a new independent thread even without a broadcast');
 };

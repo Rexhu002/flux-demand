@@ -81,5 +81,7 @@ globalThis.ProjectSync=(()=>{
     window.addEventListener('pagehide',disconnect);
     window.addEventListener('pageshow',e=>{if(e.persisted&&globalThis.ProjectSpace&&typeof projectEdition!=='undefined'&&projectEdition)connect();});
   }
-  return {announce,connect,watch,stop,relevant,reading};
+  // A guarded read can discover an update from another device without a
+  // broadcast. Invalidate this document only. Never echo a read to peers.
+  return {announce,invalidate:(key,id)=>notify(key,id,true),connect,watch,stop,relevant,reading};
 })();

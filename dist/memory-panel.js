@@ -13,6 +13,8 @@ globalThis.MemoryPanel=(()=>{
     '<optgroup label="假设">'+opt('hypothesis','全部假设')+opt('hypothesis/open','待验证')+opt('hypothesis/reviewed','已复核')+opt('hypothesis/supported','有证据支持')+
     opt('hypothesis/refuted','未获支持')+'</optgroup>'+opt('withdrawn','已撤回');
   const button=(action,label,cls='v-link')=>'<button type="button" class="'+cls+'" data-memory="'+action+'">'+esc(label)+'</button>';
+  const propose=(n,status)=>'<button type="button" class="v-link" data-memory="propose" data-status="'+esc(status)+
+    '" data-version="'+Number(n.version)+'">核对状态 → '+esc(status)+'</button>';
   const link=(href,text)=>'<a class="v-link" href="'+esc(href)+'">'+esc(text)+'</a>';
   function match(row,n){
     if(!n||!model.validId(n.id)||!Number.isSafeInteger(n.version))return '';
@@ -136,13 +138,14 @@ globalThis.MemoryPanel=(()=>{
       docs.map(d=>'<div class="vm-ref">'+link(ProjectSpace.path(row,'docs',d.id,d.version),d.title+' · v'+d.version)+
         '<span>'+esc(ProjectCitations.label(d))+'</span></div>').join('')+'</details>';
   }
-  function noteCard(row,n,history=false,uses){
+  function noteCard(row,n,history=false,uses,suggested){
     const same=n.personal===(row.visibility==='private');
     const editable=n.mine&&same&&!history&&!readonly(row)&&n.state!=='withdrawn';
     const open=n.state==='open',actionable=open&&['blocker','hypothesis'].includes(n.kind);
     const feedback=!history&&feedbackRecords().find(f=>f.demandId===row.id&&f.sourceMemory?.id===n.id&&
       (!n.previousDecision||f.sourceMemory.version>n.previousDecision.version));
-    const status=editable&&ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
+    const status=editable&&suggested?.id===n.id&&suggested.version===n.version&&
+      ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
     const follow=feedback?link(ProjectSpace.path(row,'follow'),'跟进 · '+feedback.status):
       open&&!readonly(row)&&!n.personal&&same&&row.state!=='已结束'?button('follow','转为跟进'):'';
     const actions=editable?((actionable?button('verify',n.kind==='blocker'?'标记解决':'复核假设'):
@@ -164,7 +167,7 @@ globalThis.MemoryPanel=(()=>{
       '<p>'+esc(n.text)+'</p>'+prior+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
       (n.origin?.kind==='document'&&n.text!==n.origin.quote?'<details class="ve-original"><summary>收录时的原文</summary><p>'+esc(n.origin.quote)+'</p></details>':'')+
       (rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
-      (status?'<div class="vm-suggest">记录与项目状态不一致 '+button('propose','核对状态 → '+status)+'</div>':'')+
+      (status?'<div class="vm-suggest">记录与项目状态不一致 '+propose(n,status)+'</div>':'')+
       (!history&&n.mine&&open&&n.kind==='hypothesis'&&n.segment&&ProjectFocus.waits(n.text)?
         '<small class="vm-review">第 '+n.segment+' 段截至当前的完整日均有主指标配对数据时，才提醒复核。仍可手动复核。</small>':'')+
       (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(resolution?'<small>'+esc(resolution)+'</small>':'')+
@@ -354,14 +357,14 @@ globalThis.MemoryPanel=(()=>{
             previous?decision.save(text):{op:'add',text,kind});
           if(!active())return;
           if(previous)decision.reset();
-          const proposed=ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
+          const proposed=ProjectInbox.canTalk(row)&&!ProjectIntake.topic(row)?.status&&ProjectFocus.statusChange(row,n,activeSegment(row));
           output.innerHTML=resolution||previous?'<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>'+
             (previous?'决定已更新':'阻塞已解决')+'</strong>'+
             link(path(row,n.id,n.version),'查看记录 · v'+n.version)+'</div><p>'+esc(clip(previous?n.text:n.result))+'</p></div>':
             '<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
             '</strong>'+button('correct','更正')+'</div><p>'+esc(clip(n.text))+'</p><div class="v-tools">'+link(path(row,n.id,n.version),'查看原文')+
             (!n.personal&&row.state!=='已结束'?button('follow','转为跟进'):'')+'</div>'+
-            (proposed?'<div class="vm-suggest">当前仍为「'+esc(row.state)+'」 '+button('propose','核对状态 → '+proposed)+'</div>':'')+'</div>';
+            (proposed?'<div class="vm-suggest">当前仍为「'+esc(row.state)+'」 '+propose(n,proposed)+'</div>':'')+'</div>';
           if(panel)choose('notes');
         }
         if(!prompt&&input.value===original&&mode?.value===selected){
@@ -502,7 +505,11 @@ globalThis.MemoryPanel=(()=>{
           (demoMode?'模拟项目 · 仅保存在当前浏览器':data.personal?'仅自己可见':'项目管理员可见')+
           (filtered?' · '+(next?'已显示 ':'共 ')+records.length+' 条 '+button('notes','清空筛选'):' · 按最近更新排列'));
         const uses=!restricted&&records.length?ProjectCitations.index(row,ProjectWriter.docs(row)):null;
-        list.innerHTML=pinned+records.map(n=>noteCard(row,n,!!prior,uses)).join('')||empty(revision?'引用的手记版本 v'+revision+' 不可用。':focus?'这条记录已不可见。':
+        // A filtered or pinned historical result cannot establish the most
+        // recent status. Only the current full list can offer a shortcut.
+        const suggested=!focus&&!filtered&&!restricted&&ProjectInbox.canTalk(row)&&!ProjectIntake.topic(row)?.status&&
+          ProjectFocus.projectNotes(records,{segment:matchSegment,personal:false}).items.find(n=>n.hint);
+        list.innerHTML=pinned+records.map(n=>noteCard(row,n,!!prior,uses,suggested)).join('')||empty(revision?'引用的手记版本 v'+revision+' 不可用。':focus?'这条记录已不可见。':
           filtered?'没有符合条件的记录。':'写下第一条想法、决定或阻塞，随后可以提问、复核或转为跟进。');
         const intent=pendingReview;
         pendingReview=null;
@@ -693,14 +700,19 @@ globalThis.MemoryPanel=(()=>{
       const id=b.closest('[data-record]')?.dataset.record;
       if(!id)return;
       if(op==='versions')return versions(id);
+      if(op==='propose'){
+        const {status,version}=b.dataset;
+        try{await ProjectAttention.verifyStatus(row,{id,version:Number(version)},status,abort.signal);}
+        catch(error){
+          if(error.staleStatus)b.closest('.vm-suggest')?.remove();
+          throw error;
+        }
+        if(active()&&b.isConnected)ProjectInbox.compose(row,'状态改为'+status);
+        return;
+      }
       const n=records.find(n=>n.id===id)||(await store.load({history:id,limit:1})).items[0];
       if(!n||!active()||n.state==='withdrawn'||readonly(row))return;
       if(op==='reply')return ProjectIntake.reply(row,n);
-      if(op==='propose'&&ProjectInbox.canTalk(row)){
-        const status=ProjectFocus.statusChange(row,n,activeSegment(row));
-        if(status)ProjectInbox.compose(row,'状态改为'+status);
-        return;
-      }
       if(op==='follow'&&!n.personal&&row.visibility!=='private'){
         return feedbackForm(null,row.id,row.id,{text:n.text,sourceMemory:{id:n.id,version:n.version}});
       }
