@@ -19,10 +19,10 @@ globalThis.FlowProjectChat=(()=>{
     if(placements?.length)lines.push('版位 '+placements.join('、'));
     return lines.join('\n');
   }
-  function resolve(text,rows,selected,today){
+  function resolve(text,rows,selected,today,shortcut=false){
     text=text.trim();rows=visible(rows);
     const ids=[...text.matchAll(/\bAD-(\d+)/ig)].map(m=>m[1]);
-    const matches=rows.filter(r=>[r.title,r.title.split(' · ')[0]].some(t=>t.length>=2&&text.includes(t)));
+    const matches=shortcut?[]:rows.filter(r=>[r.title,r.title.split(' · ')[0]].some(t=>t.length>=2&&text.includes(t)));
     const explicit=ids[0]||String(matches[0]?.id||'');
     const row=rows.find(r=>String(r.id)===(explicit||selected));
     if(new Set([...ids,...matches.map(r=>String(r.id))]).size>1||explicit&&!row)
@@ -59,7 +59,7 @@ globalThis.FlowProjectChat=(()=>{
   }
   function session({host,targets,pending,propose,notice}){
     let selected='',memory=[],draft='',useModel=false,request=0,scope='';
-    let rendered=new WeakMap();
+    let rendered=new WeakMap(),detachView;
     const inProjects=()=>typeof projectEdition!=='undefined'&&projectEdition&&!!globalThis.ProjectContext;
     const project=r=>inProjects()&&r?rows.find(x=>x.id===r.id&&!x.archived&&x.visibility!=='private'):null;
     const quoted=n=>[FlowMemory.stateName(n),FlowMemory.sourceName(n),activityTime(n.at),'v'+n.version,FlowEvidence.clip(n.text,220)].filter(Boolean).join(' · ');
@@ -90,6 +90,7 @@ globalThis.FlowProjectChat=(()=>{
       if(selected!==id){selected=id;memory=[];draft='';request++;}
     }
     function show(id,initial=''){
+      detachView?.();detachView=null;
       const key=inProjects()?ProjectSpace.userKey():companyId;
       if(inProjects())ProjectSync.connect();
       if(key!==scope){scope=key;choose('');memory=[];draft='';useModel=false;}
@@ -123,8 +124,8 @@ globalThis.FlowProjectChat=(()=>{
             add('AD-'+s.id+(s.memory?' · 手记 v'+s.version:s.segment?' · 第 '+s.segment+' 段':''),FlowLessons.path(s));
           if(!projectRow)continue;
           const name={memory:'项目手记',experiments:'实验与分析',overview:'项目概览',docs:'项目文档',history:'变更记录',follow:'跟进记录'}[s.type];
-          const caption=s.type==='memory'&&answer.lines.length>1?
-            (phase==='former'?'旧决定':item?.previousDecision?'新决定':'手记 '+(pos+1))+' · v'+s.version:name;
+          const caption=s.type==='memory'&&(answer.lines.length>1||answer.inline)?
+            (phase==='former'?'旧决定':item?.previousDecision?'新决定':answer.inline?'手记':'手记 '+(pos+1))+' · v'+s.version:name;
           if(name)add(caption,ProjectSpace.path(projectRow,s.type,['docs','memory'].includes(s.type)?s.id:s.type==='history'?'changes':'',['memory','docs'].includes(s.type)?s.version:undefined));
           if(sources.length===5)break;
         }
@@ -153,29 +154,33 @@ globalThis.FlowProjectChat=(()=>{
         }
         const save=canSave&&m.role==='assistant'&&(m.label==='公司 AI'||m.answer?.lines.length&&!m.answer.privateOnly);
         const next=inProjects()&&!companyModel&&m===memory.at(-1)&&m.answer?ProjectRecall.controls(m.answer):'';
-        return '<div class="pc-'+m.role+'">'+(m.label?'<small>'+esc(m.label)+'</small>':'')+esc(m.content)+links(m.answer)+next+
-          (save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'')+'</div>';
+        const actions=next+(save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'');
+        if(inProjects()&&m.answer)return ProjectChatView.reply(m,links,actions);
+        return '<div class="pc-'+m.role+'">'+(m.label?'<small>'+esc(m.label)+'</small>':'')+esc(m.content)+links(m.answer)+actions+'</div>';
       }
-      root.innerHTML='<div class="pc-shell"><div class="pc-tools"><select aria-label="对话中的需求" data-talk-scope><option value="">全部共享需求</option>'+
+      const short=inProjects()?ProjectChatView.shortcuts(row,companyModel,!!arms(row||{}).length,btn):
+        (row?btn('progress','最近进展')+btn('groups','分组和流量')+btn('status','改状态')+
+          (arms(row).length?btn('sid','换 SID')+btn('split','调流量'):''):btn('projects','在推进哪些需求')+btn('experiments','实验中的需求'))+btn('pending','查看待确认');
+      root.innerHTML='<div class="pc-shell'+(inProjects()?' pc-project':'')+'"><div class="pc-tools"><select aria-label="对话中的需求" data-talk-scope><option value="">全部共享需求</option>'+
         targets().map(r=>'<option value="'+r.id+'" '+(row===r?'selected':'')+'>'+esc(title(r))+'</option>').join('')+'</select>'+
         (demoMode?'<small>模拟 · 本地规则</small>':'<select aria-label="回答方式" data-talk-mode><option value="local">本地规则</option><option value="ai" '+(companyModel?'selected':'')+'>公司 AI</option></select>')+
         (memory.length?btn('clear','清空对话'):'')+'</div>'+
         (companyModel?'<div class="pc-ai">'+WorkAssistantAI.controls()+'<small>发送问题时附带当前项目的状态、排期、分组及最近 3 轮模型对话。修改指令'+(inProjects()?'、手记预览和类似项目回查':'')+'在本地处理。</small></div>':'')+
         (companyModel&&project(row)?'<details class="pc-context"><summary>本次附上项目记录（可选，最多 3 条）</summary><div></div></details>':'')+
         '<div class="pc-log" role="log" aria-label="对话记录">'+(memory.length?memory.map(chatTurn).join(''):prompt)+'</div>'+
-        '<div class="pc-short">'+(inProjects()&&!companyModel?btn('focus','今天要关注什么'):'')+(row?btn('progress','最近进展')+(inProjects()&&!companyModel?btn('decisions','最近决定'):'')+btn('groups','分组和流量')+btn('status','改状态')+
-          (arms(row).length?btn('sid','换 SID')+btn('split','调流量'):''):btn('projects','在推进哪些需求')+btn('experiments','实验中的需求'))+btn('pending','查看待确认')+'</div>'+
+        '<div class="pc-short">'+short+'</div>'+
         '<form class="pc-compose"><textarea maxlength="1000" aria-label="给项目助理发消息" rows="2" placeholder="'+(row?'问进度，或输入「状态改为暂停」':'输入问题，或指定 AD 编号')+'">'+esc(draft)+'</textarea>'+
         (canSave?'<button type="button" class="scene-link pj-save" title="先预览手记，确认后保存到当前项目">记一笔</button>':'')+
         '<button type="submit" class="primary">发送</button></form><small class="pc-note">'+(demoMode?inProjects()?'模拟对话。确认的手记留在本浏览器。':'仅操作本页模拟数据，刷新页面可重新体验。':'对话仅在本页保留。变更需要在待确认中核对。')+'</small></div>';
       const input=root.querySelector('textarea'),log=root.querySelector('.pc-log'),form=root.querySelector('form');
+      if(inProjects())detachView=ProjectChatView.bind(root);
       const send=form.querySelector('[type=submit]'),journal=form.querySelector('.pj-save');
       rendered=new WeakMap();
       memory.forEach((m,i)=>{if(m.answer||m.stale)rendered.set(m,log.children[i]);});
-      function reading(){
+      function reading(keep=false){
         form.dataset.sending='true';send.disabled=true;
         if(journal)journal.disabled=true;
-        input.value='';
+        if(!keep)input.value='';
       }
       log.addEventListener('click',async e=>{
         const b=e.target.closest('[data-pc-check]');
@@ -185,7 +190,7 @@ globalThis.FlowProjectChat=(()=>{
         const target=project(row);
         if(!target&&selected)return notice('项目已不可见，请重新选择。',true);
         const ticket=++request,outdated=ProjectSync.reading();
-        reading();notice('正在重新查阅…');
+        reading(true);notice('正在重新查阅…');
         try{
           const answer=target?(m.recall?await ProjectRecall.read(target,m.recall):
             await ProjectContext.ask(target,m.question)):await ProjectAttention.reply(null);
@@ -239,7 +244,7 @@ globalThis.FlowProjectChat=(()=>{
           if(head?.version!==n.version||data.version!==store.expected||
             ProjectFocus.statusChange(target,head,activeSegment(target))!==n.hint)
             throw Error('手记或项目已变化，请先核对当前记录。');
-          show(selected,'状态改为'+n.hint);
+          ProjectChatView.prefill(root,input,()=>show(selected,'状态改为'+n.hint));
         }catch(error){notice(error.message,true);}
       };
       if(initial)input.focus();
@@ -261,15 +266,14 @@ globalThis.FlowProjectChat=(()=>{
         if(!text&&!manual||form.dataset.sending||form.inert)return;
         if(inProjects()&&scope!==ProjectSpace.userKey()){show('');return;}
         notice('');
-        const res=resolve(text,targets(),selected,reportToday());
+        const res=resolve(text,targets(),selected,reportToday(),shortcut);
         const prior=memory.at(-1);
         const follow=!companyModel&&!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
           ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);
         if(follow){
           const ticket=++request,outdated=ProjectSync.reading();
           if(!shortcut)draft='';
-          reading();
-          if(shortcut)input.value=draft;
+          reading(shortcut);
           try{
             const answer=await ProjectRecall.read(project(res.row),follow,prior?.answer);
             if(request!==ticket||!root.contains(form))return;
@@ -315,7 +319,8 @@ globalThis.FlowProjectChat=(()=>{
         const localHistory=project(res.row)&&(FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||
           !attached.length&&FlowEvidence.blockers(text)&&/(?:[?？]|哪些|有无|有没有|还有|查一下|查看)/.test(text));
         const model=companyModel&&res.row&&!res.intent&&!localHistory&&!/还没有生成建议/.test(res.reply);
-        turn('user',text,model?'发给公司 AI':'');draft='';
+        turn('user',text,model?'发给公司 AI':'');
+        if(!shortcut)draft='';
         const ticket=++request;
         try{
           if(res.intent){
@@ -326,7 +331,7 @@ globalThis.FlowProjectChat=(()=>{
           }
           if(model){
             if(!WorkAssistantAI.ready())throw Error('没有可用的公司模型，可切回本地规则继续。');
-            reading();
+            reading(shortcut);
             const bubble=document.createElement('div');bubble.className='pc-user';bubble.textContent=text;log.append(bubble);log.scrollTop=log.scrollHeight;
             notice('公司模型正在回答…');
             let contextText=facts(res.row);
@@ -345,14 +350,14 @@ globalThis.FlowProjectChat=(()=>{
             turn('assistant',result.answer,'公司 AI');notice('');
           }else if(inProjects()&&!companyModel&&FlowMemory.attentionQuestion(text)&&
               (project(res.row)||!row&&!res.row&&!/请一次指定|请先在上方/.test(res.reply))){
-            reading();
+            reading(shortcut);
             const outdated=ProjectSync.reading();
             const answer=await ProjectAttention.reply(project(res.row));
             if(request!==ticket||!root.contains(form))return;
             const t=turn('assistant',FlowEvidence.text(answer),'本地核对 · 未写入项目',answer);
             if(outdated(answer,t.project))expire(t);
           }else if(project(res.row)&&FlowEvidence.looksRelevant(text)&&!/还没有生成建议/.test(res.reply)){
-            reading();
+            reading(shortcut);
             const outdated=ProjectSync.reading();
             const answer=await ProjectContext.ask(project(res.row),text);
             if(request!==ticket||!root.contains(form))return;
@@ -361,7 +366,8 @@ globalThis.FlowProjectChat=(()=>{
           }else turn('assistant',res.reply+(companyModel&&!res.row?'\n选择具体需求后可向公司 AI 提问。':''),'工作台 · 本地规则');
         }catch(err){
           if(request!==ticket||!root.contains(form))return;
-          draft=text;turn('assistant',err.message,'未完成');notice('');
+          if(!draft&&!shortcut)draft=text;
+          turn('assistant',err.message,'未完成');notice('');
         }
         show();root.querySelector('textarea').focus();
       };
@@ -372,17 +378,21 @@ globalThis.FlowProjectChat=(()=>{
       const prompts={focus:'今天要关注什么？',decisions:'最近做了哪些决定？',projects:'正在推进哪些需求？',experiments:'哪些需求在实验中？',progress:'最近有什么进展？',groups:'目前的分组和流量？',pending:'有哪些待确认？'};
       for(const b of root.querySelectorAll('[data-talk]'))b.onclick=()=>{
         const key=b.dataset.talk;
-        if(key==='clear'){memory=[];draft='';request++;notice('');return show();}
-        if(prompts[key])return void ask(prompts[key]);
-        const prefix='第'+segment(row)+'段 '+reportToday()+' ';
-        input.value=draft=key==='status'?'状态改为':key==='sid'?prefix+(arms(row).find(a=>a.role==='treatment')||arms(row)[0]).name+' SID改为':
-          prefix+arms(row).map(a=>a.name+' 流量改为'+(a.share==null?'':Number(a.share.toFixed(4)))+'%').join('；');
-        input.focus();
-        if(key==='split'){const i=input.value.indexOf('流量改为')+4;input.setSelectionRange(i,input.value.indexOf('%',i));}
-        notice(key==='status'?'填写目标状态后发送。':'核对分段和日期，填入新值。可在末尾加「 原因 调整说明」。');
+        if(key==='clear'){memory=[];if(!inProjects())draft='';request++;notice('');return show();}
+        if(prompts[key])return void ask(prompts[key],false,inProjects());
+        if(form.dataset.sending||form.inert)return;
+        const fill=()=>{
+          const prefix='第'+segment(row)+'段 '+reportToday()+' ';
+          input.value=draft=key==='status'?'状态改为':key==='sid'?prefix+(arms(row).find(a=>a.role==='treatment')||arms(row)[0]).name+' SID改为':
+            prefix+arms(row).map(a=>a.name+' 流量改为'+(a.share==null?'':Number(a.share.toFixed(4)))+'%').join('；');
+          input.focus();
+          if(key==='split'){const i=input.value.indexOf('流量改为')+4;input.setSelectionRange(i,input.value.indexOf('%',i));}
+          notice(key==='status'?'填写目标状态后发送。':'核对分段和日期，填入新值。可在末尾加「 原因 调整说明」。');
+        };
+        if(inProjects())ProjectChatView.prefill(root,input,fill);else fill();
       };
     }
-    return {show,cancel(){request++;}};
+    return {show,cancel(){request++;detachView?.();detachView=null;}};
   }
   return {resolve,session,facts};
 })();

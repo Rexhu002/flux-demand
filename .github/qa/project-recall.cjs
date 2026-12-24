@@ -73,7 +73,34 @@ module.exports=async function recall(page,projects,out,query){
   await capture('choose-mobile');
   await ask('第二条');
   await show(last,/调整原因 · 覆盖日期对齐后/);
+  const frame=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
+  const log=chat.locator('.pc-log');
+  await frame();
+  await log.evaluate(e=>e.scrollTop=0);await frame();
+  await page.setViewportSize({width:320,height:744});await frame();
+  assert.ok(await log.evaluate(e=>e.scrollHeight>e.clientHeight+120&&e.scrollTop<30));
+  assert.ok(await chat.locator('.pc-short').evaluate(e=>e.scrollWidth<=e.clientWidth+2&&e.clientHeight<55));
+  await draft.fill(pending);await chat.locator('[data-talk=decisions]').click();
+  await show(last,/已记录的决定/);
+  assert.equal(await draft.inputValue(),pending);
+  const menu=chat.locator('.pc-change'),toggle=menu.locator('summary'),guard=chat.locator('.pc-template-guard');
+  await toggle.click();await capture('menu');
+  await page.keyboard.press('Escape');await menu.locator('div').waitFor({state:'hidden'});
+  const template=async key=>{await toggle.click();await menu.locator('[data-talk='+key+']').click();};
+  await template('status');await guard.waitFor();
+  assert.equal(await draft.inputValue(),pending);
+  await guard.locator('button').first().click();await guard.waitFor({state:'hidden'});
+  assert.equal(await draft.inputValue(),pending);
+  await template('status');await guard.locator('button').last().click();
+  assert.equal(await draft.inputValue(),'状态改为');
+  if(!query){
+    await draft.fill('');await template('sid');assert.match(await draft.inputValue(),/^第2段 .+ SID改为$/);
+    await draft.fill('');await template('split');assert.match(await draft.inputValue(),/^第2段 .+流量改为.+%$/);
+  }
+  await page.setViewportSize({width:390,height:844});
+  await draft.fill(pending);
   await chat.locator('[data-talk=clear]').click();
+  assert.equal(await draft.inputValue(),pending);
   await ask('为什么？');
   await show(last,/还没有对应到一条手记/);
   assert.doesNotMatch(await chat.innerText(),/覆盖日期对齐后/);
@@ -87,5 +114,5 @@ module.exports=async function recall(page,projects,out,query){
   assert.doesNotMatch(JSON.stringify(requests),/还在写的复核意见/);
   if(query)assert.ok(requests.some(r=>r.method==='GET'&&r.url.includes('history=')&&r.url.includes('revision=1')));
   assert.deepEqual(errors,[]);
-  console.log('PASS '+mode+' scoped why, preceding decision and source, preserving unsent draft, mobile choice, clear and switch, GET only');
+  console.log('PASS '+mode+' scoped why, preceding decision and source, preserving unsent draft, mobile choice, scroll anchor, template guard, clear and switch, GET only');
 };
