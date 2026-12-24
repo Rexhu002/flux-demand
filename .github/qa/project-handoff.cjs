@@ -90,6 +90,8 @@ module.exports=async function handoff(page,projects,out,query){
   const saved=q('.vw-article a[href*="/follow/f-"]');
   await saved.nth(2).waitFor();
   assert.deepEqual(await saved.evaluateAll(a=>a.map(b=>b.getAttribute('href'))),hrefs);
+  await seen(q('.vw-ref-live'),/当前 · 待跟进/);
+  const savedDocument=page.url();
   await saved.first().click();
   await seen(q('.v-matched'),/补齐切换日/);
   await q('.v-matched [data-feedback-id]').click();
@@ -98,6 +100,8 @@ module.exports=async function handoff(page,projects,out,query){
   await q('#feedback-form').waitFor({state:'hidden'});
   await page.reload();
   await seen(q('.feedback-linked .v-matched'),/补齐切换日.*已处理/s);
+  await page.goto(savedDocument);await seen(q('.vw-ref-live'),/当前 · 已处理/);
+  assert.equal(await q('.vw-ref-live').count(),3);
   await q('.v-tabs [href$="/memory"]').click();
   assert.doesNotMatch(await ask('还有哪些待跟进？',/下一步 · 2 项待跟进/),/补齐切换日/);
   if(query){

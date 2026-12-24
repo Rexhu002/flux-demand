@@ -303,6 +303,7 @@ globalThis.ProjectWriter=(()=>{
     const host=root.querySelector('[data-paper]'),d=selected(row,id),locked=row.archived||workspaceState.access?.publicReadOnly;
     if(!host)return;
     ProjectExtract.mount(host,row,d);
+    const citations=ProjectCitations.mount(host,row);
     const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0,basis;
     function fields(form){
@@ -367,6 +368,7 @@ globalThis.ProjectWriter=(()=>{
           preview.hidden=!preview.hidden;input.hidden=!preview.hidden;form.querySelector('.vw-insert').hidden=!preview.hidden;
           btn.textContent=preview.hidden?'预览':'继续编辑';
           preview.innerHTML=ProjectDocs.markdown(input.value)||'<p>暂无正文</p>';
+          void citations();
         }
         if(a==='template'){
           const kind=form.elements.kind.value;
@@ -392,7 +394,10 @@ globalThis.ProjectWriter=(()=>{
         const url=URL.createObjectURL(new Blob(['# '+d.title+'\n\n'+d.body],{type:'text/markdown;charset=utf-8'}));
         const link=document.createElement('a');link.href=url;link.download=d.title.replace(/[\\/:*?"<>|]/g,'-')+'.md';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
       }
-      if(a==='previous'&&d.previous)host.innerHTML='<div class="vw-tools">上一版 · v'+d.previous.version+'<div>'+act('back','当前版本')+(!locked&&!d.archived?act('restore','用此版编辑'):'')+'</div></div>'+article(d.previous);
+      if(a==='previous'&&d.previous){
+        host.innerHTML='<div class="vw-tools">上一版 · v'+d.previous.version+'<div>'+act('back','当前版本')+(!locked&&!d.archived?act('restore','用此版编辑'):'')+'</div></div>'+article(d.previous);
+        void citations();
+      }
       if(a==='back')ProjectSpace.render();
       if(locked)return;
       if(a==='follow'&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'){

@@ -112,6 +112,12 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 .vw-article blockquote{border-left:3px solid var(--accent);padding-left:14px;margin-inline:0;color:var(--subtle)}
 .vw-article code{padding:2px 4px;background:var(--canvas);border-radius:4px}
 #project-space .vw-article a{color:var(--forest);text-decoration:underline}
+.vw-check{display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;padding:8px 18px;font-size:.875rem;background:color-mix(in srgb,var(--accent) 10%,var(--surface));border-bottom:1px solid var(--vline)}
+.vw-check .v-link{flex-shrink:0}
+.vw-article :is(.vw-ref-check,.vw-ref-live){display:inline-block;margin-inline-start:8px;max-width:100%;font-size:.84rem;line-height:1.6}
+.vw-article .vw-ref-check{border-radius:5px;padding:1px 7px;color:var(--ink);background:color-mix(in srgb,var(--accent) 13%,var(--surface))}
+.vw-article .vw-ref-live{color:var(--subtle)}
+.vw-article a.vw-local-ref:focus{outline:2px solid var(--forest);outline-offset:3px;border-radius:2px}
 .vw-editor>input,.vw-editor>textarea{display:block;width:100%;color:var(--ink);background:transparent;border:0;padding:20px 24px;outline-offset:-3px}
 .vw-editor>input{font-size:1.35rem;font-weight:650}
 .vw-editor>textarea{resize:vertical;font:1rem/1.85 ui-monospace,monospace;min-height:350px}

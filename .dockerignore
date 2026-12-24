@@ -271,6 +271,7 @@
 !dist/project-space.css
 !dist/project-docs.js
 !dist/project-space.js
+!dist/project-citations.js
 !dist/project-writer.js
 !dist/project-extract.js
 !dist/project-proof.js
@@ -308,3 +309,4 @@
 !server/agent-memory.mjs
 !server/project-memory.mjs
 !tests/project-memory.test.mjs
+!tests/project-citations.test.mjs

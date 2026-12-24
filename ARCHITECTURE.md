@@ -36,6 +36,8 @@
 
 [项目路由与页面](dist/project-space.js)使用 `#projects/<需求编号>/<栏目>`，文档可追加文档 ID。复用[项目进展](dist/project-progress.js)、[实验摘要](dist/experiment-summary.js)、原有实验报告、会议反馈与需求编辑器。维持同一组需求及权限边界。
 
+[文档引用](dist/project-citations.js)只核对当前项目内的版本链接和反馈跟进。复用项目记忆的 `view=versions` 查询，不读外链、其他需求或手记内容。显示状态依赖当前可见版本，未写进 Markdown。测试见[引用规则](tests/project-citations.test.mjs)与[文档核对](.github/qa/project-citations.cjs)。
+
 [编辑器](dist/project-writer.js)将可选的 `projectDocs` 写入需求，并通过原工作区版本检查持久化。[文档结构校验](dist/project-docs.js)在浏览器、Node 和 Worker 共用。首页精简投影省略正文，受限成员接口沿用原字段白名单。测试见[接口](tests/project-space.test.mjs)与[浏览器走查](.github/qa/project-space.cjs)。
 
 「用当前结果写分析」复用 `referenceSummary` 并写入项目文档草稿，项目卡使用同一概览的对比数据。选组与上次查看的快照仅保留在当前页面内存，按公司、用户、需求、分段及配置核对。保存的 Markdown 记录取数口径及当时结果，不随数据刷新。草稿使用当前标签页的 sessionStorage，正式文档沿用需求保存。跟进复用 feedback 的可选 `sourceDoc: {id,version}` 关联文档，沿用同一项目可见范围，文档更新后在入口标注版本变化。
