@@ -95,10 +95,10 @@ module.exports=async function story(page,projects,out){
   await page.setViewportSize({width:1360,height:840});
   await q('.v-heading [data-agent-chat]').click();
   await q('#project-inbox .pc-compose textarea').fill('如流群里说了什么？');
-  await q('#project-inbox .pc-compose button').click();
+  await q('#project-inbox .pc-compose [type=submit]').click();
   await text(q('#project-inbox .pc-assistant'),/未读取群聊全文/);
   await q('#project-inbox .pc-compose textarea').fill('上次换组前后发生了什么？');
-  await q('#project-inbox .pc-compose button').click();
+  await q('#project-inbox .pc-compose [type=submit]').click();
   await text(q('#project-inbox .pc-assistant'),/第 1 → 2 段/);
   await screen('chat');
   await q('#project-inbox [data-pc-source]').filter({hasText:'查看项目脉络'}).last().click();

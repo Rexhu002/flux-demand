@@ -93,7 +93,7 @@ module.exports=async function lessons(page,projects,out,query){
   await q('.v-heading [data-agent-chat]').click();
   const chat=q('#project-inbox .pc-compose');
   await chat.locator('textarea').fill('其他项目「素材分层」怎么处理？');
-  await chat.locator('button').click();
+  await chat.locator('[type=submit]').click();
   const message=q('#project-inbox .pc-assistant').last();
   await seen(message,/处理记录/);
   assert.doesNotMatch(await message.innerText(),/未获支持/);

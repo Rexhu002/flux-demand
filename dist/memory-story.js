@@ -4,7 +4,7 @@
 globalThis.FlowStory=(()=>{
   const labels={decision:'决定与结论',experiment:'实验分段',doc:'项目文档',note:'项目手记',
     follow:'跟进与引用',change:'项目变更'};
-  const origins={message:'群消息',agent:'AI 推断',system:'系统摘要',document:'文档摘录'};
+  const origins={message:'群消息',agent:'AI 推断',system:'系统摘要',document:'文档摘录',chat:'对话手记'};
   const join=parts=>parts.filter(Boolean).join(' · ');
   const validSegment=n=>Number.isSafeInteger(n)&&n>0?n:null;
   function time(at){
@@ -20,6 +20,7 @@ globalThis.FlowStory=(()=>{
     if(/群里|群聊|群消息|如流/.test(q))return 'message';
     if(/(?:AI|Agent|模型)\s*(?:的)?(?:线索|推断|猜测|假设|待验证|推测|收录)/i.test(q))return 'agent';
     if(/系统摘要/.test(q))return 'system';
+    if(/对话手记|对话(?:中|里).{0,6}(?:记了|记录|记下|收录)/.test(q))return 'chat';
     if(/文档摘录|摘自文档|从文档.{0,5}(?:收录|记下|摘录)/.test(q))return 'document';
     return '';
   }
@@ -89,7 +90,8 @@ globalThis.FlowStory=(()=>{
   function select(events,{kind='',segment=null,query='',around=null,origin=''}={}){
     if(around&&!events.some(e=>e.change&&e.segment===around))return [];
     const term=query.trim().toLowerCase();
-    return events.filter(e=>(!origin||e.item?.origin?.kind===origin||origin==='agent'&&FlowMemory.generated(e.item))&&(!kind||kind===e.type)&&(!segment||(segment==='none'?!e.segment:e.segment===Number(segment)))&&
+    return events.filter(e=>(!origin||e.item?.origin?.kind===origin||origin==='agent'&&FlowMemory.generated(e.item)||
+      origin==='chat'&&e.item?.via==='chat')&&(!kind||kind===e.type)&&(!segment||(segment==='none'?!e.segment:e.segment===Number(segment)))&&
       (!around||(around>1&&[around-1,around].includes(e.segment)))&&
       (!term||[e.title,e.text,e.tag,e.detail,e.day].join(' ').toLowerCase().includes(term)));
   }

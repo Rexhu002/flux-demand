@@ -200,3 +200,23 @@
 .vp-slot a,.vp-slot button{justify-self:start;text-align:left;white-space:normal;line-height:1.4}
 #project-space .vp-slot a,#project-space .vp-options button:not(:first-child){display:block}
 .vp-options{color:var(--muted);font-size:.85rem;border-top:1px solid var(--vline);padding:9px 0}
+
+/* The local preview replaces the composer, leaving the conversation in view. */
+#project-inbox .pc-capturing :is(.pc-compose,.pc-short,.pc-note,.pc-context,.pc-ai,.pc-hello){display:none}
+#project-inbox .pc-capturing .pc-log:has(.pc-hello){display:none}
+#project-inbox .pc-compose .pj-save{font-size:.9rem;white-space:nowrap;color:var(--forest);padding:9px 4px}
+#project-inbox .pc-journal{margin:auto 0;display:grid;gap:12px;border:1px solid var(--edge);border-radius:14px;padding:16px;background:var(--surface);min-width:0}
+#project-inbox .pc-journal textarea{min-height:80px;padding:10px 12px;border-radius:8px;background:var(--canvas);border:1px solid var(--edge);width:100%;box-sizing:border-box}
+#project-inbox .pc-journal textarea:focus{border-color:var(--forest)}
+#project-inbox .pj-heading,#project-inbox .pj-row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#project-inbox .pj-heading span{color:var(--muted);font-size:.88rem;overflow-wrap:anywhere;min-width:0}
+#project-inbox .pj-row select{margin-inline-end:auto;width:auto;max-width:100%}
+#project-inbox .pc-journal [role=alert]{color:var(--red,#ad3120);margin:0}
+#project-inbox .pj-receipt .pc-links{margin-top:4px}
+@media(max-width:540px){
+ #project-inbox .pc-compose{padding:8px;gap:5px}
+ #project-inbox .pc-compose :is(button.primary,.pj-save){font-size:.85rem}
+ #project-inbox .pc-journal{padding:12px;gap:9px}
+ #project-inbox .pj-row{gap:5px}
+ #project-inbox .pj-row :is(button,select){font-size:.9rem;padding-inline:9px}
+}

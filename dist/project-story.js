@@ -82,7 +82,7 @@ globalThis.ProjectStory=(()=>{
       if(!active()||!data)return;
       const filter=params(),filtered=story.select(data.events,filter);
       const dirty=!!(filter.segment||filter.around||filter.kind||filter.origin||filter.query);
-      origin.hidden=!filter.origin&&!data.events.some(e=>e.item?.origin);
+      origin.hidden=!filter.origin&&!data.events.some(e=>e.item?.origin||e.item?.via);
       clear.hidden=!dirty;
       if(start===null)start=Math.max(0,filtered.length-limit);
       start=Math.max(0,Math.min(start,Math.max(0,filtered.length-1)));
@@ -93,7 +93,7 @@ globalThis.ProjectStory=(()=>{
         draft.title=cache.privateOnly?'回顾含个人记录，不写入共享文档':filtered.length>30?'整理当前范围内最近 30 条':'整理当前筛选内的记录，手动确认后保存';
       }
       info.textContent=join([filtered.length+' 条'+(dirty?' / 已加载 '+data.events.length+' 条':''),'由早到晚 · 北京时间',
-        filter.origin?'只列人工收录的摘要':filter.segment||filter.around?'只列明确关联的分段':'按发生时间和当前可见版本',data.notice,
+        filter.origin==='chat'?'只列在对话中确认记下的内容':filter.origin?'只列人工收录的摘要':filter.segment||filter.around?'只列明确关联的分段':'按发生时间和当前可见版本',data.notice,
         cache.privateOnly?'含仅自己可见的手记，不能转为共享文档':filtered.length>30?'草稿节选最近 30 条':'']);
       pager.innerHTML=filtered.length>limit?'<button type="button" class="v-link" data-vs="prev"'+(!start?' disabled':'')+
         '>更早</button><span>'+(start+1)+'–'+end+'</span><button type="button" class="v-link" data-vs="next"'+

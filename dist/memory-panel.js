@@ -111,7 +111,7 @@ globalThis.MemoryPanel=(()=>{
       open&&!readonly(row)&&!n.personal&&same&&row.state!=='已结束'?button('follow','转为跟进'):'';
     const actions=editable?((actionable?button('verify',n.kind==='blocker'?'标记解决':'复核假设'):
       !open?button('reopen','重新打开'):'')+button('correct','更正')+button('withdraw','撤回')):'';
-    const meta=[n.author,activityTime(n.at),n.segment&&'第 '+n.segment+' 段',n.personal&&'仅自己可见'].filter(Boolean).join(' · ');
+    const meta=[n.author,n.via==='chat'&&model.sourceName(n),activityTime(n.at),n.segment&&'第 '+n.segment+' 段',n.personal&&'仅自己可见'].filter(Boolean).join(' · ');
     const rootDoc=docLink(row,n.doc),checkDoc=docLink(row,n.verificationDoc);
     const flags=history?[]:model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
     return '<article class="vm-note" data-record="'+esc(n.id)+'"><div class="vm-meta">'+badge(n)+

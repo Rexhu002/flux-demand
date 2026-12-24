@@ -19,8 +19,9 @@ globalThis.FlowMemory=(()=>{
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify';
     only(input,['eventId','op','demandVersion',...(op!=='add'?['id','baseVersion']:[]),
-      ...(edit?['kind','text']:[]),...(verify?['state','result','reference']:[]),...(edit||verify?['doc']:[]),...(op==='add'?['extractLine']:[])]);
-    const {eventId,demandVersion,id,baseVersion,kind,state,doc,extractLine,reference}=input;
+      ...(edit?['kind','text']:[]),...(verify?['state','result','reference']:[]),...(edit||verify?['doc']:[]),...(op==='add'?['extractLine','via']:[])]);
+    const {eventId,demandVersion,id,baseVersion,kind,state,doc,extractLine,reference,via}=input;
+    if(via!==undefined&&(via!=='chat'||doc!==undefined||extractLine!==undefined))fail('请检查手记的记录方式');
     if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100)fail('记录编号或项目版本无效');
     if(op!=='add'&&(!validId(id)||!Number.isSafeInteger(baseVersion)||baseVersion<1))fail('请选择要更新的记录');
     if(edit&&(typeof kind!=='string'||!Object.hasOwn(kinds,kind)))fail('请选择记录类型');
@@ -38,7 +39,7 @@ globalThis.FlowMemory=(()=>{
     return {op,eventId,demandVersion,...(op==='add'?{}:{id,baseVersion}),...(edit?{kind,text:body(input.text)}:{}),
       ...(verify?{state,result:input.result==null||input.result===''?'':body(input.result)}:{}),
       ...(doc?{doc:{id:doc.id,version:doc.version}}:{}),...(extractLine?{extractLine}:{}),
-      ...(reference?{reference:FlowProof.choice(reference)}:{})};
+      ...(via?{via}:{}),...(reference?{reference:FlowProof.choice(reference)}:{})};
   }
   function evolve(before,c,{at,author,segment,docs,personal,refs=[]}){
     if(c.op!=='add'){
@@ -64,6 +65,7 @@ globalThis.FlowMemory=(()=>{
       if(generated(before)&&c.kind!=='hypothesis')
         fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
+      if(c.op==='add'&&c.via==='chat')next.via='chat';
       if(before?.origin?.kind==='document'){
         if(c.doc&&(c.doc.id!==before.doc.id||c.doc.version!==before.doc.version))fail('文档摘录须保留原始来源。',409);
         next.doc=before.doc;
@@ -85,7 +87,7 @@ globalThis.FlowMemory=(()=>{
   const generated=item=>item?.origin?.kind==='agent'||item?.origin?.kind==='document'&&!!item.origin.via;
   const sourceName=item=>item.origin?.kind==='document'&&item.origin.via?
     (item.origin.via==='company'?'公司 AI 文档':'助理文档')+' · 摘录':
-    Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:'';
+    Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:item.via==='chat'?'对话手记':'';
   const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
   // A cross-project lookup only needs shared decisions and explicitly reviewed
   // outcomes. Retain positive and negative reviews separately. Do not let the

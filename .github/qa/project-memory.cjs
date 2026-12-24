@@ -218,6 +218,11 @@ async function main(){
     await proofs(page,url+projects,out);
     await page.close();page=await fresh();
     await proofs(page,url+'/?edition=v2#projects',out,query);
+    const journal=require('./project-journal.cjs');
+    await page.close();page=await fresh();
+    await journal(page,url+projects,out);
+    await page.close();page=await fresh();
+    await journal(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){
