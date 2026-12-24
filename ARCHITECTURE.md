@@ -8,6 +8,8 @@
 
 ## 项目空间 V2
 
+[脉络规则](dist/memory-story.js)把项目可读记录按北京时间的发生日期投影到[项目脉络](dist/project-story.js)。`ProjectContext.story` 从现有工作区和手记分页取数，回顾只查已处理建议中的生效项。提问与草稿复用同一套筛选，来源链接由工作台生成。原变更与排期保留在 `#projects/<编号>/history/changes`。回归见 `tests/project-story.test.mjs` 和 `.github/qa/project-story.cjs`。
+
 [如流桥接](adapters/infoflow/bridge.mjs)仅解析授权的显式命令。其他集成复用[服务端线索协议](server/agent-memory.mjs)。[核对弹窗](dist/project-intake.js)读取待处理摘要，[项目接入](dist/project-inbox.js)复用授权和按项目的计数。线索和变更建议分开处理。确认收录时，手记、审计与回执在同一数据库事务提交。`0031_project_inbox.sql` 负责待收录数据及撤权、私密、删除触发器。升级时验证 `tests/project-agent.test.mjs`、`.github/qa/project-inbox.cjs` 与 `.github/qa/project-memory.cjs`。
 
 [项目路由与页面](dist/project-space.js)使用 `#projects/<需求编号>/<栏目>`，文档可追加文档 ID。复用[项目进展](dist/project-progress.js)、[实验摘要](dist/experiment-summary.js)、原有实验报告、会议反馈与需求编辑器。维持同一组需求及权限边界。

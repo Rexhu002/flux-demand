@@ -201,6 +201,8 @@ async function main(){
     await attention(page,url+projects,out);
     await page.close();page=await fresh();
     await attention.database(page,url,query,out);
+    await page.close();page=await fresh();
+    await require('./project-story.cjs')(page,url+projects,out);
 
   }catch(e){
     if(page){

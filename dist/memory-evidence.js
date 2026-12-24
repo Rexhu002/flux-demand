@@ -3,7 +3,7 @@
 // proposal is only a proposal, and a generated document never verifies itself.
 globalThis.FlowEvidence=(()=>{
   const join=xs=>xs.filter(Boolean).join(' · ');
-  const day=s=>String(s||'').slice(0,10);
+  const day=s=>globalThis.FlowStory?.time(s).slice(0,10)||String(s||'').slice(0,10);
   const clip=(text,size=220)=>String(text||'').length>size?text.slice(0,size)+'…':String(text||'');
   const plain=s=>String(s||'').replace(/(^|\n)\s*(?:#+|[-*>])\s*/g,'$1').replace(/\s+/g,' ').trim();
   const source=(type,extra={})=>({type,...extra});
@@ -19,7 +19,7 @@ globalThis.FlowEvidence=(()=>{
       const reason=old.switchReason||stage.sidChangeReason;
       return {group:'experiment',title:'第 '+old.number+' 段 → 第 '+stage.number+' 段',
         text:join([date,reason?'切换原因 · '+reason:'分段记录中没有填写切换原因']),at:old.closedAt||date,
-        source:source('experiments',{segment:stage.number}),change:true};
+        source:source('experiments',{segment:stage.number}),effective:date,change:true};
     });
   }
   function gather({row,notes=[],docs=[],feedback=[],refs=[],stages=[],messages=[],snapshot,lead}){
@@ -33,7 +33,7 @@ globalThis.FlowEvidence=(()=>{
       if(d.archived)continue;
       const generated=!!d.assistant||/^> (?:助理整理|公司 AI 生成)/m.test(d.body);
       records.push({group:'doc',title:join([d.title,'v'+d.version,generated?'含助理整理内容':d.kind]),text:plain(d.body),
-        at:d.updated,generated,source:source('docs',{id:d.id,version:d.version})});
+        at:d.updated,generated,source:source('docs',{id:d.id,version:d.version,...(d.basis?{segment:d.basis.segment}:{})})});
     }
     for(const f of feedback)if(f.demandId===row.id){
       records.push({group:'follow',title:join(['跟进',f.status,f.dueDate&&'截止 '+f.dueDate]),
@@ -41,7 +41,7 @@ globalThis.FlowEvidence=(()=>{
         at:f.updatedAt||f.createdAt,source:source('follow')});
     }
     for(const r of refs)if(r.lines?.length)records.push({group:'follow',title:join(['第 '+r.segment+' 段',r.method==='did'?'DID':'普通实验','引用快照']),
-      text:join([r.date,r.lines.join('\n')]),at:r.at,source:source('follow',{id:r.id}),reference:true});
+      text:join([r.date,r.lines.join('\n')]),at:r.at,source:source('follow',{id:r.id,segment:r.segment}),reference:true});
     for(const s of stages){
       for(const decision of s.experimentDecisions||[])if(decision.outcome){
         records.push({group:'experiment',title:'第 '+s.number+' 段 · 实验决策',text:join([decision.outcome,decision.reason]),
@@ -98,7 +98,7 @@ globalThis.FlowEvidence=(()=>{
         source:source('project',{id:other.id,segment:s?.number}),weight:4*!!s+2*!!common.length+Number(!!sameTopic)+Number(!!sameMetric)}];
     }).sort((a,b)=>b.weight-a.weight||dateOrder(a,b)).slice(0,4);
   }
-  const looksRelevant=q=>historyQuestion(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
+  const looksRelevant=q=>historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
   function answer(q,{row,records,stages=[],partial=false,inboxFailed=false}){
     const find=fn=>records.filter(fn),current=stages.at(-1),open=kind=>find(r=>r.item?.kind===kind&&r.item.state==='open');
     const docs=find(r=>r.group==='doc'),snapshot=find(r=>r.group==='snapshot');

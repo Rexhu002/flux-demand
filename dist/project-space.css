@@ -220,3 +220,11 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 
 #feedback-form select.v-fixed-demand{appearance:none;background-image:none;cursor:default}
 .v-doc-origin{margin-bottom:12px}
+/* Fit all six project destinations without relying on scroll restoration. */
+.v-tabs a .v-compact{display:none}
+@media(max-width:600px){
+  #project-space .v-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;overflow:visible}
+  .v-tabs a{text-align:center;padding:12px 0}
+  .v-tabs a span:first-child{display:none}
+  .v-tabs a .v-compact{display:inline}
+}

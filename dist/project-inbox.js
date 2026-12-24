@@ -349,10 +349,10 @@ globalThis.ProjectInbox=(()=>{
       void badges();await load(note);
     }
   }
-  async function evidence(row){
+  async function evidence(row,{historyOnly=false}={}){
     if(!eligible(row)||unavailable()||workspaceState.access.restricted)return {messages:[]};
     const key=ProjectSpace.userKey();
-    const lists=await Promise.all(['pending','history'].map(view=>api('suggestions?view='+view+'&demandId='+row.id)));
+    const lists=await Promise.all((historyOnly?['history']:['pending','history']).map(view=>api('suggestions?view='+view+'&demandId='+row.id)));
     if(key!==ProjectSpace.userKey()||!eligible(row))return {messages:[]};
     return {messages:lists.flatMap(data=>data.items.filter(m=>String(m.demandId)===String(row.id)).map(m=>({
       id:m.id,demandId:m.demandId,status:m.status,statusText:names[m.status],label:m.label,

@@ -21,9 +21,37 @@ globalThis.ProjectContext=(()=>{
       ref.method==='did'?'DID 相对净变化':'普通实验',ref.places?.join('、')].filter(Boolean).join(' · '),
       text:[referencePeriodText(ref.period),...ref.lines,...ref.coverage,ref.versions.length?'配置版本 '+ref.versions.join('、'):''].filter(Boolean).join('\n')};
   }
+  // Read at most one page per gesture. A history lookup never asks the
+  // experiment adapter for new numbers or includes unreviewed observations.
+  async function story(row,older){
+    const store=FlowMemoryStore.open(row);
+    const [page,inbox]=await Promise.all([
+      store.load({limit:100,...(older?.next?{before:older.next}:{})}).catch(error=>{
+        if(older||[401,403,404].includes(error.status))throw error;
+        return {items:[],failed:true};
+      }),
+      older?.inbox||ProjectInbox.evidence(row,{historyOnly:true}).catch(()=>({messages:[],failed:true}))
+    ]);
+    if(!store.current())throw Error('项目已切换，请重新查看。');
+    if(page.version&&store.expected&&store.expected!==page.version)throw Error('项目已更新，请刷新工作台后再回顾。');
+    const items=FlowMemory.latest([...(older?.items||[]),...page.items]);
+    const context=from(row,[],items,inbox.messages);
+    const notice=[page.failed?'手记暂未读取':page.next?'部分手记尚未加载':null,
+      inbox.failed?'已处理建议暂未读取':inbox.limited?'已处理建议仅查最近一页':null].filter(Boolean).join(' · ');
+    return {events:FlowStory.build(context),next:page.next,items,inbox,notice,stages:context.stages};
+  }
+  function recap(data,filter,limit){
+    const result=FlowStory.answer(data.events,filter,limit);
+    result.notice=[data.notice,result.notice].filter(Boolean).join(' · ');
+    return result;
+  }
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
     if(FlowMemory.attentionQuestion(question))return ProjectAttention.reply(row);
+    if(FlowStory.question(question)||FlowStory.incoming(question)){
+      const data=await story(row);
+      return recap(data,FlowStory.filters(question,data.stages));
+    }
     if(evidence.historyQuestion(question)){
       if(!store.current()||row.visibility==='private'||workspaceState.access?.restricted)return {
         title:'类似项目',lines:[],notice:'仅在可共享的项目内查找同空间历史项目。'};
@@ -55,15 +83,19 @@ globalThis.ProjectContext=(()=>{
     return result;
   }
   function draftText(reply,row){
+    // A captured excerpt is quoted text. Only the link to the authorized
+    // source below should become a clickable Markdown citation.
+    const quote=s=>String(s||'').replace(/\[([^\]\n]+)\]\(/g,'［$1］(')
+      .replace(/(^|\n)\s*([#>*-]+|\d+\.)\s+/g,'$1· ');
     const label=r=>({memory:'项目记忆',experiments:'实验与分析',follow:'跟进与结论',history:'变更记录',
       inbox:'项目建议',docs:'项目文档',overview:'概览'})[r.source.type];
     const parts=reply.lines.map(r=>{
       const {type,id,version}=r.source;
       const page=type==='inbox'?'memory':type;
-      const href=ProjectSpace.path(row,page,['memory','docs'].includes(type)?id:'');
-      const info=['['+label(r)+(version?' v'+version:'')+']('+href+')',r.at&&activityTime(r.at)];
+      const href=ProjectSpace.path(row,page,['memory','docs'].includes(type)?id:type==='history'?'changes':'');
+      const info=['['+label(r)+(version?' v'+version:'')+']('+href+')',r.local?.slice(0,16)||r.at&&activityTime(r.at)];
       if(type==='inbox'&&r.pending)info.push('生成时仍待确认');
-      return '## '+r.title+'\n'+r.text+'\n\n> 依据 · '+info.filter(Boolean).join(' · ');
+      return '## '+quote(r.title).replace(/[\r\n]+/g,' ')+'\n'+quote(r.text)+'\n\n> 依据 · '+info.filter(Boolean).join(' · ');
     });
     return [...parts,reply.notice].filter(Boolean).join('\n\n');
   }
@@ -71,5 +103,5 @@ globalThis.ProjectContext=(()=>{
     if(reply.privateOnly)throw Error('回答含仅自己可见的记录，不能写入共享文档。');
     ProjectWriter.assistantDraft(row,row.title+' · '+reply.title.replace(row.title+' · ',''),draftText(reply,row));
   }
-  return {from,ask,draft,draftText};
+  return {from,ask,draft,draftText,story,recap};
 })();

@@ -1,7 +1,8 @@
 'use strict';
 // One route per project and section, using the original demand and its authorized data.
 globalThis.ProjectSpace=(()=>{
-  const sections={overview:'概览',memory:'项目记忆',docs:'项目文档',experiments:'实验与分析',follow:'跟进与结论',history:'变更记录'};
+  const sections={overview:'概览',memory:'项目记忆',docs:'项目文档',experiments:'实验与分析',follow:'跟进与结论',history:'项目脉络'};
+  const compact={overview:'概览',memory:'记忆',docs:'文档',experiments:'实验',follow:'跟进',history:'脉络'};
   const route=hash=>hash==='#projects/attention'?[hash,null,'attention']:
     /^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+))?)?)?$/.exec(hash||'');
   const path=(r,page='',doc='')=>'#projects/'+r.id+(page?'/'+page:'')+(doc?'/'+doc:'');
@@ -72,7 +73,9 @@ globalThis.ProjectSpace=(()=>{
       '<div class="v-tools">'+tools+(!readOnly(row)?btn('edit',icon('pencil')+' 编辑需求'):'')+'</div></div>'+
       '<div class="v-meta"><span>'+esc(row.priority)+'</span><span>'+esc(row.cat)+'</span><span>负责人 '+esc(demandOwnerText(row))+'</span><span>研发 '+esc((row.engineers||[]).map(assignmentDisplay).join('、')||'待分配')+'</span>'+
       (row.visibility==='private'?'<span>仅自己可见</span>':'')+'</div></div>'+
-      '<nav class="v-tabs" aria-label="项目导航">'+Object.entries(sections).map(([key,name])=>'<a href="'+path(row,key)+'" '+(key===page?'aria-current="page"':'')+'>'+name+'</a>').join('')+'</nav>';
+      '<nav class="v-tabs" aria-label="项目导航">'+Object.entries(sections).map(([key,name])=>
+        '<a href="'+path(row,key)+'" aria-label="'+name+'" '+(key===page?'aria-current="page"':'')+'><span>'+name+'</span>'+
+        '<span class="v-compact">'+compact[key]+'</span></a>').join('')+'</nav>';
   }
   function latest(row,refs){
     const stage=activeSegment(row),ref=refs.filter(r=>r.lines?.length).sort((a,b)=>b.at.localeCompare(a.at))[0];
@@ -108,13 +111,12 @@ globalThis.ProjectSpace=(()=>{
       '<p class="v-copy">'+esc(row.demandSummary||row.desc||'暂无需求概述')+'</p><dl class="v-facts">'+
       [['目标',row.metric||'未填写'],['研发排期',[row.planStart,row.planEnd].filter(Boolean).join(' 至 ')||'待排期'],['更新于',stamp(row.updated)]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></section>'+
       '<section class="v-card">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+ProjectWriter.recent(row)+'</section>'+
-      '<section class="v-card">'+heading('最近动态',link(path(row,'history'),'时间线'))+(row.logs||[]).slice(-3).reverse().map(l=>'<p class="v-change"><time>'+stamp(l.at)+'</time>'+esc(l.text)+'</p>').join('')+'</section></div></div>';
+      '<section class="v-card">'+heading('最近动态',link(path(row,'history'),'项目脉络'))+(row.logs||[]).slice(-3).reverse().map(l=>'<p class="v-change"><time>'+stamp(l.at)+'</time>'+esc(l.text)+'</p>').join('')+'</section></div></div>';
   }
   function body(row,page,id){
     if(page==='memory')return MemoryPanel.page(row);
     if(page==='docs')return ProjectWriter.render(row,id,readOnly(row));
-    if(page==='history')return '<div class="v-stack v-history">'+DemandTimeline.render(DemandTimeline.events(row),row.state)+
-      '<section class="v-card">'+heading('进展记录')+(row.logs||[]).map(l=>'<p class="v-change"><time>'+esc(l.at.slice(0,10))+'</time>'+esc(l.text)+'</p>').join('')+demandActivityTimeline(row)+'</section></div>';
+    if(page==='history')return ProjectStory.view(row,id);
     const info=itemsOf(row);
     if(page==='follow')return '<div class="v-stack"><section class="v-card">'+heading('跟进与安排')+
       ([...info.recorded,info.plan].filter(Boolean).map(t=>'<div class="v-task">'+next(t,true)+'</div>').join('')||empty('暂无待跟进事项'))+
@@ -138,6 +140,7 @@ globalThis.ProjectSpace=(()=>{
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId);
     if(!id)results();
+    else if(active&&page==='history')ProjectStory.mount(root,active,docId);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){
       if(page==='overview')ProjectAttention.mount(root,active);

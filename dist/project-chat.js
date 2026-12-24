@@ -89,12 +89,13 @@ globalThis.FlowProjectChat=(()=>{
         };
         if(answer.focus)add(row?'查看本项目提醒':'查看项目提醒','attention');
         const projectRow=project(row);
+        if(projectRow&&answer.story)add('查看项目脉络',ProjectStory.path(projectRow,answer.filter));
         for(const {source:s} of answer.lines){
           if(s.type==='project'&&rows.some(r=>r.id===s.id&&!r.archived&&r.visibility!=='private'))
             add('AD-'+s.id,ProjectSpace.path({id:s.id},s.segment?'experiments':''));
           if(!projectRow)continue;
           const name={memory:'项目手记',experiments:'实验与分析',overview:'项目概览',docs:'项目文档',history:'变更记录',follow:'跟进记录'}[s.type];
-          if(name)add(name,ProjectSpace.path(projectRow,s.type,['docs','memory'].includes(s.type)?s.id:''));
+          if(name)add(name,ProjectSpace.path(projectRow,s.type,['docs','memory'].includes(s.type)?s.id:s.type==='history'?'changes':''));
           if(sources.length===5)break;
         }
         return sources.length?'<div class="pc-links">'+sources.join('')+'</div>':'';
@@ -171,7 +172,7 @@ globalThis.FlowProjectChat=(()=>{
         if(attached.length>3){notice('一次最多附上 3 条项目记录。',true);return;}
         if(attached.length&&res.row?.id!==row.id){notice('项目已变化，请取消勾选后重新选择。',true);return;}
         if(res.row)choose(String(res.row.id));
-        if(res.inbox){draft='';return pending(selected);}
+        if(res.inbox&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
         const model=companyModel&&res.row&&!res.intent&&!/还没有生成建议/.test(res.reply);
         turn('user',text,model?'发给公司 AI':'');draft='';

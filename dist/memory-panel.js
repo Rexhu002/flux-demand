@@ -74,13 +74,14 @@ globalThis.MemoryPanel=(()=>{
     if(s.type==='memory')return link(path(row,s.id),label||'查看原文');
     if(s.type==='intake')return ProjectIntake.button(row);
     const name={docs:'打开文档',experiments:'查看实验',history:'查看变更',follow:'查看跟进',overview:'概览'}[s.type];
-    return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:''),label||name);
+    return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:s.type==='history'?'changes':''),label||name);
   }
   function response(row,answer){
     return '<section class="vm-answer"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+button('dismiss','收起')+'</div>'+
-      answer.lines.map(r=>'<div><div class="vm-ref">'+esc(r.title)+(r.at?' · '+esc(date(r.at)):'')+
+      answer.lines.map(r=>'<div><div class="vm-ref">'+esc(r.title)+(r.at?' · '+esc(r.local?.slice(0,16)||date(r.at)):'')+
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p></div>').join('')+
       (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+(answer.focus?button('attention','查看本项目提醒 →'):'')+
+      (answer.story?link(ProjectStory.path(row,answer.filter),'查看项目脉络 →'):'')+
       (answer.lines.length?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
   }
   function sourceCard(row,item,mini=false){
@@ -127,7 +128,7 @@ globalThis.MemoryPanel=(()=>{
         clip(n.text,300),...reasons].filter(Boolean).join(' · ');
     }).join('\n');
   }
-  function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectAttention?.stop();}
+  function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectAttention?.stop();globalThis.ProjectStory?.stop();}
   function review(row,n,doc,done){
     pendingReview={key:ProjectSpace.userKey(),row:row.id,id:n.id,version:n.version,doc:doc&&{id:doc.id,version:doc.version},
       done:done&&{id:done.id,updatedAt:done.updatedAt}};
