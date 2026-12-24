@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import '../dist/memory-model.js';
 import '../dist/memory-evidence.js';
 import '../dist/memory-story.js';
+import '../dist/project-docs.js';
+import '../dist/memory-proof.js';
+import '../dist/project-proof.js';
 import '../dist/project-recall.js';
 
 const {read,parse,plan,prompt}=ProjectRecall;
@@ -30,11 +33,14 @@ function mock(t,opts={}){
 test('short follow-up intent is exact, no changes or implicit company prompts',()=>{
   for(const [input,action,order] of [
     ['为什么？','why'],['那为什么呢','why'],['这条的依据是什么','why'],['第二条怎么解决的？','why',2],
-    ['上个决定呢？','before'],['第一条的来源呢','source',1],['上一版呢','revision'],['第 2 条',undefined,2]]){
+    ['上个决定呢？','before'],['第一条的来源呢','source',1],['上一版呢','revision'],['第 2 条',undefined,2],
+    ['看复核数据','proof'],['这条复核用了哪份数据？','proof'],['第二条当时看的实验报告呢','proof',2],
+    ['当时的口径呢','proof'],['看看原引用','proof']]){
     const p=parse(input);
     assert.equal(p?.action,action,input);assert.equal(p?.order,order,input);
   }
-  for(const s of ['AD-2 来源呢？','决定改成放量','把状态改为暂停','第一条原文发给群里','按这个执行','为什么要调整流量','今天更新了决定'])
+  for(const s of ['AD-2 来源呢？','决定改成放量','把状态改为暂停','第一条原文发给群里','按这个执行','为什么要调整流量','今天更新了决定',
+    '调整复核数据','刷新实验数据','引用到报告','今天的实验数据','现在的实验报告呢'])
     assert.equal(parse(s),undefined,s);
   assert.deepEqual(prompt(answer),['上个决定呢？','为什么？']);
   assert.equal(plan(row,'第一条',answer),undefined);
@@ -90,4 +96,36 @@ test('review reasons and personal restrictions are preserved. An unverified AI i
   const result=await read(row,plan(row,'依据呢？',{lines:[FlowEvidence.note(note)]}));
   assert.equal(result.privateOnly,true);assert.match(result.lines[0].text,/尚未复核/);
   assert.match(ProjectRecall.explain({...note,state:'refuted',result:'换组前后的样本不同'},'why').text,/复核记录 · 换组/);
+});
+
+test('a proof follow-up reads the precise edition, excludes current data and degrades when that version is gone',async t=>{
+  const source={id:'proof',at:time,date:'2026-12-23',segment:2,places:['推荐卡'],method:'ordinary',
+    source:'workspace',lines:['根据原版回查','原值变化 +2%']};
+  const next={...source,at:'2026-12-24T06:00:00Z',lines:['新版未采用的数据'],previous:[source]};
+  const pending={...current,kind:'hypothesis',text:'素材有影响',segment:2};
+  const reviewed={...pending,state:'refuted',result:'原判断未获支持',verificationRef:FlowProof.attach([source],pending,source)};
+  const original=globalThis.demandReferences;
+  const refs=[next];globalThis.demandReferences=()=>refs;
+  t.after(()=>{globalThis.demandReferences=original;});
+  const calls=mock(t,{notes:[reviewed]});
+  const answer={lines:[FlowEvidence.note(reviewed)]};
+  assert.equal(prompt(answer)[0],'看复核数据');
+  const request=plan(row,'当时看的数据呢？',answer);
+  const originalAnswer=await read(row,request);
+  assert.deepEqual(calls,[{history:'r',revision:3}]);
+  assert.match(originalAnswer.lines[0].text,/未获支持.*\n.*历史版本.*第 2 段.*工作区数据.*推荐卡/s);
+  assert.deepEqual(originalAnswer.lines[0].measurement,source.lines);
+  assert.doesNotMatch(JSON.stringify(originalAnswer),/新版未采用/);
+  next.previous=[{...source,lines:['内容被就地替换']}];
+  const changed=await read(row,request);
+  assert.equal(changed.lines[0].measurement,undefined);
+  assert.match(changed.notice,/原引用版本不可用/);
+  next.previous=[];
+  const missing=await read(row,request);
+  assert.doesNotMatch(JSON.stringify(missing),/新版未采用|内容被就地替换/);
+  assert.match(missing.notice,/原引用版本不可用/);
+  assert.deepEqual(originalAnswer.lines[0].measurement,source.lines);
+  assert.match(ProjectProof.recall(row,pending).notice,/尚未复核/);
+  assert.match(ProjectProof.recall(row,{...reviewed,personal:true}).notice,/未关联/);
+  assert.equal(ProjectProof.recall({...row,visibility:'private'},reviewed).lines,undefined);
 });

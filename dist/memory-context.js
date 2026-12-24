@@ -102,7 +102,9 @@ globalThis.ProjectContext=(()=>{
       const href=ProjectSpace.path(row,page,['memory','docs'].includes(type)?id:type==='history'?'changes':'',['memory','docs'].includes(type)?version:undefined);
       const info=['['+label(r)+(version?' v'+version:'')+']('+href+')',r.local?.slice(0,16)||r.at&&activityTime(r.at)];
       if(type==='inbox'&&r.pending)info.push('生成时仍待确认');
-      return '## '+quote(r.title).replace(/[\r\n]+/g,' ')+'\n'+quote(r.text)+'\n\n> 依据 · '+info.filter(Boolean).join(' · ');
+      const lines=r.measurement?.map(quote).join('\n');
+      const sample=lines?'\n\n'+(lines.length<=18000?lines:'原引用明细较长，请从下方手记版本查看完整数据。'):'';
+      return '## '+quote(r.title).replace(/[\r\n]+/g,' ')+'\n'+quote(r.text)+sample+'\n\n> 依据 · '+info.filter(Boolean).join(' · ');
     });
     return [...parts,reply.notice].filter(Boolean).join('\n\n');
   }

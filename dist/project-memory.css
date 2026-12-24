@@ -257,3 +257,8 @@
   line-height:1.5;font-size:.91rem;margin:0;color:var(--ink)}
 :is(#project-space,#project-inbox) .vd-previous small{margin:0;color:var(--muted)}
 :is(#project-space,#project-inbox) .vd-previous input{width:100%;min-width:0;min-height:36px;font-size:.89rem;box-sizing:border-box}
+
+:is(#project-space,#project-inbox) .vp-recall{margin-top:6px;padding:9px 12px;border-radius:9px;background:var(--surface);
+  border:1px solid var(--edge);white-space:pre-wrap;font-size:.91rem;line-height:1.58}
+:is(#project-space,#project-inbox) .vp-recall .reference-outcome{background:var(--surface)}
+:is(#project-space,#project-inbox) .vp-recall summary{cursor:pointer;color:var(--forest);font-size:.85rem}

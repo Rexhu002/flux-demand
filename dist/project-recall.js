@@ -12,13 +12,16 @@ globalThis.ProjectRecall=(()=>{
     t=t.replace(/^(?:这(?:条|项|个)(?:记录|决定|决策|手记|假设|阻塞)?|它|刚才那条|上面那条)(?:的)?/,'')
       .replace(/(?:呢|呀|啊|吗)$/,'');
     if(!t&&order)return {order};
-    const action=/^(?:为什么|为啥|怎么回事|原因|(?:调整|改动|变化|改变|变更|复核|判断)?(?:原因|依据|理由)(?:是(?:什么|啥)|有哪些)?|为什么(?:这么|这样)(?:改|决定|调整|判断)|为什么(?:要)?改(?:了)?|怎么(?:验证|复核|解决|处理)的|有什么依据|凭什么)$/.test(t)?'why':
+    const proof=/^(?:当时)?(?:复核时?)?(?:看(?:看|的|的是)?|查(?:看)?|用(?:的|了|的是)?|引用(?:的|了|的是)?)?(?:哪(?:一)?份|哪些|什么|的)?(?:数据|实验数据|实验报告|报告|复核数据|原引用|引用数据|数据口径|实验引用|报告引用|复核引用|数据依据|口径)$/.test(t)&&
+      /当时|复核|引用|哪份|哪一份|数据依据|数据口径/.test(t);
+    const action=proof?'proof':
+      /^(?:为什么|为啥|怎么回事|原因|(?:调整|改动|变化|改变|变更|复核|判断)?(?:原因|依据|理由)(?:是(?:什么|啥)|有哪些)?|为什么(?:这么|这样)(?:改|决定|调整|判断)|为什么(?:要)?改(?:了)?|怎么(?:验证|复核|解决|处理)的|有什么依据|凭什么)$/.test(t)?'why':
       /^(?:上(?:一个|个|一条)(?:的)?(?:决定|决策)(?:是什么|是啥)?|原(?:来|本)的决定|之前(?:的决定)?|更早的决定|原来|改之前|之前怎么定的|之前是怎么决定的)$/.test(t)?'before':
       /^(?:上(?:一|个)版(?:本)?|更正前|前一版|上一版写了什么)$/.test(t)?'revision':
       /^(?:来源|出处|原文|是谁记的|谁记的|谁记录的|哪来的|哪里来的|从哪里来(?:的)?|出自哪里|谁说的|什么时候记的|哪份文档|是哪份文档|(?:来源|出处)(?:是)?(?:什么|啥|在哪|哪里)|看看原文|看原文|原文是什么)$/.test(t)?'source':'';
     if(action)return {action,...(order?{order}:{})};
   }
-  const labels={why:'为什么？',before:'上个决定呢？',revision:'上一版呢？',source:'来源呢？'};
+  const labels={why:'为什么？',before:'上个决定呢？',revision:'上一版呢？',source:'来源呢？',proof:'看复核数据'};
   function refs(answer){
     if(!answer?.lines||answer.lessons||answer.focus)return [];
     return answer.lines.flatMap(({source:s,item,phase,historical},i)=>{
@@ -37,15 +40,17 @@ globalThis.ProjectRecall=(()=>{
       const ref=pool.find(n=>n.order===order);
       return ref?{...base,ref}:{...base,missing:true};
     }
-    if(!pool.length)return answer||/^(?:那|所以)?(?:为什么|为啥|来源|上个决定|上一版|出处|之前)(?:呢)?$/.test(clean(text))?{...base,missing:true}:undefined;
+    if(!pool.length)return answer||action==='proof'||/^(?:那|所以)?(?:为什么|为啥|来源|上个决定|上一版|出处|之前)(?:呢)?$/.test(clean(text))?{...base,missing:true}:undefined;
     if(pool.length===1&&(answer?.lines.length===1||answer?.followed))return {...base,ref:pool[0]};
     return {...base,refs:pool.slice(0,10)};
   }
   function prompt(answer){
-    if(!answer||answer.picking||answer.lines?.length!==1||!refs(answer).length)return [];
+    if(!answer||answer.picking||!refs(answer).length)return [];
+    if(answer.lines.length!==1)return answer.lines.some(r=>r.item?.verificationRef)?[labels.proof]:[];
     const item=answer.lines[0].item;
     if(!item)return [];
     const list=[];
+    if(item.verificationRef)list.push('proof');
     if(item.previousDecision)list.push('before');
     if(item.reason||item.result||item.verificationRef)list.push('why');
     if(item.origin||item.via||item.doc||item.verificationOrigin)list.push('source');
@@ -123,6 +128,15 @@ globalThis.ProjectRecall=(()=>{
       n=found.item;
     }
     const old=n.version!==target.head;
+    if(action==='proof'){
+      const sample=ProjectProof.recall(row,n);
+      const line={group:'note',item:n,at:n.at,historical:old,
+        title:join([old&&'历史手记',FlowMemory.stateName(n),stage(n),'v'+n.version]),
+        text:[FlowEvidence.clip(n.text,480),n.result&&'人工复核 · '+FlowEvidence.clip(n.result,480),sample.caption].filter(Boolean).join('\n'),
+        source:{type:'memory',id:n.id,version:n.version},measurement:sample.lines};
+      return {title:'复核时的实验数据',lines:[line],followed:action,privateOnly:!!n.personal&&row.visibility!=='private',
+        notice:[old&&'原手记已到 v'+target.head+'。',sample.notice].filter(Boolean).join(' ')};
+    }
     const line={...explain(n,action,old),group:'note',item:n,historical:old,at:n.decisionAt||n.at,
       source:{type:'memory',id:n.id,version:n.version}};
     const lines=[line];

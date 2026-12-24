@@ -104,7 +104,7 @@ globalThis.MemoryPanel=(()=>{
       '<small>'+esc(answer.notice)+'</small></section>';
     return '<section class="vm-answer"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+button('dismiss','收起')+'</div>'+
       answer.lines.map(r=>'<div><div class="vm-ref">'+esc(r.title)+(r.at?' · '+esc(r.local?.slice(0,16)||date(r.at)):'')+
-        ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p></div>').join('')+
+        ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p>'+ProjectProof.measurement(r)+'</div>').join('')+
       (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+ProjectRecall.controls(answer)+(answer.focus?button('attention','查看本项目提醒 →'):'')+
       (answer.story?link(ProjectStory.path(row,answer.filter),'查看项目脉络 →'):'')+
       (answer.lines.length?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';

@@ -76,6 +76,21 @@ globalThis.ProjectProof=(()=>{
     const {snapshot,notice}=rule.find(refsFor(row),proof);
     return join(['复核引用',stamp(proof),snapshot?scope(snapshot):rule.label(proof),notice]);
   }
+  // Only use the edition attached to this exact review. Never live-read
+  // the current experiment or silently select the nearest available date.
+  function recall(row,n){
+    const proof=n.verificationRef;
+    if(!proof||n.kind!=='hypothesis'||!['supported','refuted'].includes(n.state)||n.personal||row.visibility==='private')
+      return {notice:n.kind==='hypothesis'&&n.state==='open'?'这条假设尚未复核。':'这条记录未关联可查阅的实验引用。'};
+    const {snapshot,previous,notice}=rule.find(refsFor(row),proof);
+    const label=join(['复核引用',stamp(proof),previous&&'历史版本']);
+    if(!snapshot)return {caption:join([label,rule.label(proof)]),notice};
+    return {caption:join([label,scope(snapshot)]),lines:snapshot.lines.slice(),
+      notice:'仅展示复核时保存的数据。'+(proof.exploratory?'调整过观察范围，属于探索性分析。':'')};
+  }
+  function measurement(line){
+    return line.measurement?.length?'<div class="vp-data vp-recall">'+referencePreview(line.measurement)+'</div>':'';
+  }
   function slot(ref){
     return '<div class="vp-slot" data-vp-id="'+esc(ref.id)+'" data-vp-at="'+esc(ref.at)+'" hidden></div>';
   }
@@ -136,5 +151,5 @@ globalThis.ProjectProof=(()=>{
       render(open.length>0&&!!host.querySelector('.vp-options'));
     }
   }
-  return {picker,attach,saved,text,slot,mount};
+  return {picker,attach,saved,text,slot,mount,recall,measurement};
 })();
