@@ -56,9 +56,10 @@ globalThis.ProjectRecall=(()=>{
     if(item.origin||item.via||item.doc||item.verificationOrigin)list.push('source');
     return list.filter(action=>action!==answer.followed).map(key=>labels[key]).slice(0,2);
   }
-  function controls(answer){
-    const buttons=answer?.choices?.map(c=>({key:'第'+c.order+'条',label:'第 '+c.order+' 条 · '+c.title}))||
+  function controls(answer,reviewOnly=false){
+    const buttons=reviewOnly?[]:answer?.choices?.map(c=>({key:'第'+c.order+'条',label:'第 '+c.order+' 条 · '+c.title}))||
       prompt(answer).map(label=>({key:label,label}));
+    if(answer?.review)buttons.push(answer.review);
     return !buttons.length?'':'<div class="vm-follow-on'+(answer.choices?' vm-picks':'')+'" role="group" aria-label="继续查阅原手记">'+
       buttons.map(b=>'<button class="scene-link" type="button" data-vm-continue="'+esc(b.key)+'">'+esc(b.label)+'</button>').join('')+'</div>';
   }

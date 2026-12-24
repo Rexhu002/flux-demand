@@ -162,7 +162,7 @@ globalThis.ProjectInbox=(()=>{
       await loadFullWorkspace();
       if(ticket!==sequence)return;
       chat??=FlowProjectChat.session({host:body,targets,notice:message,
-        pending:id=>run(async()=>{filter=id;tab='pending';page=1;await load();}),
+        pending:(id,history=false)=>run(async()=>{filter=id;tab=history?'history':'pending';page=1;await load();}),
         propose:async input=>{
           if(busy)throw Error('正在处理，请稍后重试');
           busy=true;
@@ -395,9 +395,19 @@ globalThis.ProjectInbox=(()=>{
     topic:row=>eligible(row)&&!unavailable()&&topicKey===ProjectSpace.userKey()?topics?.[row.id]:null,
     topicsUnavailable:()=>!unavailable()&&topicKey===ProjectSpace.userKey()&&topics===null,
     refreshCounts:badges,
-    observations(row,id,body){
+    async queue(row){
+      if(!eligible(row)||unavailable()||workspaceState.access.restricted||!rows.includes(row))
+        throw Error('当前项目无法读取待处理事项。');
+      const key=ProjectSpace.userKey();
+      const result=await api('suggestions?view=counts&topics=1&origins=1&demandId='+row.id);
+      if(key!==ProjectSpace.userKey()||!rows.includes(row)||!result?.topics)
+        throw Error('请刷新后重新核对待处理事项。');
+      return result.topics[row.id]||{};
+    },
+    observations(row,id,body,origin){
       if(demoMode||!eligible(row)||!workspaceState.access?.managementRole||!rows.includes(row))throw Error('无法读取项目线索。');
-      return id?api('observations/'+encodeURIComponent(id)+'/decision',body):api('observations?demandId='+row.id);
+      return id?api('observations/'+encodeURIComponent(id)+'/decision',body):
+        api('observations?demandId='+row.id+(origin?'&origin='+encodeURIComponent(origin):''));
     },
     async suggest(row,text,eventId){
       if(!canChat()||!eligible(row)||busy||!rows.includes(row))throw Error('当前项目暂时无法提出建议。');

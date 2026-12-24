@@ -154,7 +154,7 @@ globalThis.FlowMemory=(()=>{
   // Never treat a question, tentative plan or assistant guess as a confirmed change.
   function classify(text){
     const t=String(text||'').trim();
-    if(attentionQuestion(t)||globalThis.FlowEvidence?.historyQuestion(t)||globalThis.FlowStory?.question(t))return 'ask';
+    if(attentionQuestion(t)||globalThis.FlowEvidence?.historyQuestion(t)||globalThis.FlowEvidence?.queueQuestion?.(t)||globalThis.FlowStory?.question(t))return 'ask';
     if(/(?:如何|怎么)(?:被)?(?:解决|处理|解除)的|解决了什么|有没有(?:被)?(?:解决|处理|恢复)|(?:解决|恢复|解除|处理)了?(?:吗|么|嘛|呢|没|没有)[。!！]*$/.test(t)&&globalThis.FlowEvidence?.blockers?.(t))return 'ask';
     if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
       return 'ask';

@@ -110,3 +110,33 @@ test('chronological excerpts retain source and privacy, state their limit and ne
     assert.match(markdown,/class="vw-local-ref"/);
   }finally{delete globalThis.ProjectSpace;delete globalThis.activityTime;}
 });
+
+test('asking about things awaiting review separates status/SID proposals and unconfirmed excerpts from recorded history',()=>{
+  const data={status:1,schedule:1,groups:1,stale:1,observations:{count:4,changed:2,origins:{
+    message:{count:2,changed:1},agent:{count:1,changed:0},system:{count:1,changed:1}}}};
+  const ask=(question,source=data)=>{
+    const scope=FlowEvidence.queueQuestion(question);
+    assert.ok(scope,question);assert.equal(FlowMemory.classify(question),'ask');
+    return FlowEvidence.queueReply(scope,source);
+  };
+  const both=ask('有哪些待确认？');
+  assert.deepEqual(ask('还有什么等我确认？'),both);
+  assert.deepEqual(ask('哪些待我确认？'),both);
+  assert.doesNotMatch(ask('如流待确认建议有哪些？').notice||'',/群聊/);
+  assert.deepEqual(both.lines.map(n=>n.source.type),['intake','inbox']);
+  assert.match(FlowEvidence.text(both),/4 条待收录.*群消息 2.*AI 待验证 1.*系统摘要 1.*3 条待确认.*状态 1.*SID 与流量 1.*排期 1/s);
+  assert.throws(()=>ProjectContext.draft(row,both));
+  const message=ask('还有哪些如流消息没收录？');
+  assert.deepEqual(message.lines.map(n=>n.source.origin),['message']);
+  assert.match(FlowEvidence.text(message),/群消息 · 2 条待收录.*1 条对应的项目已有变化/s);
+  assert.doesNotMatch(FlowEvidence.text(message),/AI 待验证|状态 1|系统摘要/);
+  assert.deepEqual(ask('AI 的待收录线索有哪些？').lines.map(n=>n.source.origin),['agent']);
+  assert.deepEqual(ask('哪些系统摘要待收录？').lines.map(n=>n.source.origin),['system']);
+  assert.deepEqual(ask('如流待确认建议有哪些？').lines.map(n=>n.source.type),['inbox']);
+  assert.match(ask('有哪些待确认？',null).notice,/没有读到/);
+  assert.match(ask('有哪些群消息没收录？',{observations:{count:2}}).notice,/未提供来源分类/);
+  assert.match(ask('有哪些待确认？',{}).notice,/没有待收录.*没有待确认/);
+  for(const input of ['群里做了哪些决定？','最近群里说了什么？','先记一下排期待确认。','还有哪些待验证的假设？',
+    '已收录的群消息有哪些？','还有哪些未处理的阻塞？','请记录一条进展，排期待确认','我打算等确认之后再继续'])
+    assert.equal(FlowEvidence.queueQuestion(input),undefined,input);
+});

@@ -152,6 +152,49 @@ globalThis.FlowEvidence=(()=>{
       ...(scope.segment?{segment:scope.segment}:{})};
     if(/决定|决策|放量|拍板|达成一致/.test(question))return {kind:'decision'};
   }
+  // Separate a review queue from an account of what has already happened.
+  // A statement such as “排期待确认” is still a note, not a queue request.
+  function queueQuestion(input){
+    const q=String(input||'').trim().replace(/\s+/g,'');
+    if(!/(?:[?？]|哪些|多少|几条|还有没|有没有|有无|什么|哪里|哪儿|吗|呢|^(?:打开|查看|看一?下|查一?下|请列|列出|待收录$|待确认$))/.test(q))return;
+    if(/如何|怎么|为什么|为何|已忽略|处理记录|已收录的|我记过/.test(q))return;
+    const unreviewed=/(?:待|等待?|还?没(?:有)?|尚?未|还?需|需要)(?:我|人工)?(?:核对|处理|确认|收录|采纳)/.test(q);
+    const material=/消息|线索|摘要|群里|如流|群聊|AI|Agent|模型|机器人|收录/i.test(q);
+    const proposals=/建议|变更|改动|审批|申请|状态|排期|SID|流量|分组/i.test(q);
+    if(!unreviewed||!material&&!proposals&&!/待我?确认|未确认|需要我确认|等我确认/.test(q))return;
+    if(!/待收录|未收录|没收录|消息|线索|摘要|建议|变更/.test(q)&&/假设|决定|阻塞|验证|跟进|文档|实验数据/.test(q))return;
+    const origin=/AI|Agent|模型/i.test(q)?'agent':/群消息|群里|如流|群聊/.test(q)?'message':/系统/.test(q)?'system':null;
+    const intake=/待收录|没收录|未收录|线索|摘要|收录/.test(q);
+    return {intake:intake||!proposals,proposals:!intake&&(proposals||!material),origin};
+  }
+  function queueReply(scope,topic){
+    const lines=[],notices=[],group=topic?.observations;
+    const missing=(msg)=>({queue:true,title:'待核对事项',lines:[],notice:msg});
+    if(!topic)return missing('暂时没有读到待处理数量。请稍后重新核对。');
+    if(scope.intake){
+      const names={message:'群消息',agent:'AI 待验证',system:'系统摘要'};
+      const src=scope.origin,kinds=group?.origins;
+      if(group?.count&&!kinds&&src)return missing('当前服务未提供来源分类，请在「待收录」中逐条核对。');
+      const subset=src?kinds?.[src]:group;
+      const title=src?names[src]:'项目线索';
+      const counts=kinds&&!src?Object.entries(names).map(([k,n])=>kinds[k]?.count&&n+' '+kinds[k].count).filter(Boolean):[];
+      if(subset?.count)lines.push({group:'queue',title:title+' · '+subset.count+' 条待收录',pending:true,
+        text:join([...counts,subset.changed&&subset.changed+' 条对应的项目已有变化'])||'核对后才会记入项目。',
+        source:{type:'intake',origin:src||'all'}});
+      else notices.push('没有待收录的'+title+'。');
+    }
+    if(scope.proposals){
+      const {status=0,groups=0,schedule=0,stale=0}=topic;
+      const count=status+groups+schedule;
+      if(count)lines.push({group:'queue',title:'变更建议 · '+count+' 条待确认',pending:true,
+        text:join([status&&'状态 '+status,groups&&'SID 与流量 '+groups,schedule&&'排期 '+schedule,stale&&stale+' 条需要重新核对']),
+        source:{type:'inbox'}});
+      else notices.push('没有待确认的变更建议。');
+    }
+    if(lines.length)notices.push('只统计本项目收到的内容。待处理项尚未生效。');
+    if(scope.intake&&scope.origin==='message')notices.push('含各接入渠道的消息摘要，未读取群聊全文。');
+    return {queue:true,title:'待核对事项',lines,notice:notices.join('')};
+  }
   const looksRelevant=q=>historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||!!blockers(q)||!!hypotheses(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
   function answer(q,{row,records,stages=[],partial=false,inboxFailed=false}){
     const find=fn=>records.filter(fn),current=stages.at(-1),open=kind=>find(r=>r.item?.kind===kind&&r.item.state==='open');
@@ -232,5 +275,5 @@ globalThis.FlowEvidence=(()=>{
   function text(answer){
     return [answer.title,...answer.lines.map(r=>join([r.title,day(r.at)])+'\n'+r.text),answer.notice].filter(Boolean).join('\n\n');
   }
-  return {historyQuestion,blockers,noteFilter,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
+  return {historyQuestion,blockers,noteFilter,queueQuestion,queueReply,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
 })();

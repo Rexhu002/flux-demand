@@ -34,20 +34,29 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       AND EXISTS(SELECT 1 FROM json_each(?) a WHERE a.value=json_array(p.connector,p.generation))`,
       args:[...scope.args,ctx.company,JSON.stringify(apps.map(a=>[a.id,a.generation]))]};
   }
-  async function counts(ctx,topics,id){
+  async function counts(ctx,topics,id,byOrigin=false){
     if(!ctx.actor?.managementRole||!ctx.apps.some(enabled))return;
     const base=pending(ctx,id);
-    const rows=await query(ctx.db,`SELECT p.demand_id,count(*) n,max(p.received_at) latest,
-      sum(p.demand_version<>t.record_version) changed ${base.sql} GROUP BY p.demand_id`,base.args);
+    // Optional breakdown for a single project. No message IDs, source labels
+    // or pending text enter a local answer or the company model.
+    const grouped=byOrigin?',p.source_kind':'';
+    const rows=await query(ctx.db,`SELECT p.demand_id${grouped},count(*) n,max(p.received_at) latest,
+      sum(p.demand_version<>t.record_version) changed ${base.sql} GROUP BY p.demand_id${grouped}`,base.args);
     for(const r of rows){
       const entry=topics[r.demand_id]??={status:0,groups:0,schedule:0,stale:0,newest:'',updates:0};
-      entry.observations={count:r.n,latest:r.latest,changed:r.changed};
+      const counts=entry.observations??={count:0,latest:'',changed:0,...(byOrigin?{origins:{}}:{})};
+      counts.count+=r.n;
+      counts.changed+=r.changed;
+      if(r.latest>counts.latest)counts.latest=r.latest;
+      if(byOrigin)counts.origins[r.source_kind]={count:r.n,changed:r.changed};
     }
   }
   async function list(ctx,params){
-    const id=params.get('demandId');
-    if(!agentId(id))invalid();
+    const id=params.get('demandId'),origin=params.get('origin');
+    if(!agentId(id)||params.getAll('demandId').length!==1||origin!==null&&
+      (params.getAll('origin').length!==1||!['message','agent','system'].includes(origin)))invalid();
     const base=pending(ctx,id);
+    if(origin){base.sql+=' AND p.source_kind=?';base.args.push(origin);}
     const items=await query(ctx.db,`SELECT p.id,p.label,p.kind,p.excerpt text,p.segment,p.source_kind origin,
         p.occurred_at occurredAt,p.expires_at expiresAt,t.record_version demandVersion,
         p.demand_version<>t.record_version changed,count(*) OVER() total ${base.sql}

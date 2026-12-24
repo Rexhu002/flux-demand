@@ -110,8 +110,34 @@ async function main(){
     const cue=page.locator('[data-va-inline] [data-kind=intake]');
     await cue.waitFor();
     assert.doesNotMatch(await page.locator('#project-space').innerText(),/广告回传还在核对/);
-    await cue.locator('[data-va=act]').click();
     const intake=page.locator('.vi-dialog[open]');
+    const reads=[];
+    const capture=r=>{
+      const u=new URL(r.url());
+      if(u.pathname==='/api/agent/v1/observations'||u.pathname.includes('/assistant/chat')||
+        u.searchParams.has('origins'))reads.push(u);
+    };
+    page.on('request',capture);
+    await page.locator('.v-tabs [href$="/memory"]').click();
+    await page.locator('.vm-form textarea').fill('有哪些群消息待收录？');
+    await page.locator('.vm-form [type=submit]').click();
+    const panel=page.locator('.vm-answer');
+    await panel.getByText(/群消息 · 1 条待收录/).waitFor();
+    assert.doesNotMatch(await page.locator('#project-space').innerText(),/广告回传还在核对/);
+    assert.deepEqual(reads.map(u=>[u.pathname,u.searchParams.get('demandId'),u.searchParams.get('origins')]),
+      [['/api/agent/v1/suggestions','1001','1']]);
+    await panel.locator('[data-memory=review-message]').click();
+    assert.match(await intake.locator('textarea').inputValue(),/广告回传/);
+    assert.equal(await intake.locator('h2').textContent(),'核对群消息');
+    assert.equal(reads.length,2);
+    assert.equal(reads[1].searchParams.get('origin'),'message');
+    assert.equal(reads[1].searchParams.get('demandId'),'1001');
+    await intake.locator('[data-vi=close]').first().click();
+    await intake.waitFor({state:'hidden'});
+    page.off('request',capture);
+    assert.equal((await query()).revision,prior);
+    await page.goto(url+'/?edition=v2#projects/1001');
+    await cue.locator('[data-va=act]').click();
     assert.match(await intake.locator('textarea').inputValue(),/广告回传/);
     assert.equal(await intake.locator('[name=kind]').inputValue(),'blocker');
     await page.screenshot({path:join(out,'memory-receive.png')});

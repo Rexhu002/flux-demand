@@ -252,6 +252,8 @@ async function main(){
     await require('./project-reply.cjs')(page,url+projects,out);
     await page.close();page=await fresh();
     await require('./project-replacement.cjs')(page,url+projects,out);
+    await page.close();page=await fresh();
+    await require('./project-queue.cjs')(page,url+projects,out);
     const matches=require('./project-matches.cjs');
     await page.close();page=await fresh();
     await matches(page,url+projects,out);

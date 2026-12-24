@@ -97,7 +97,7 @@ globalThis.MemoryPanel=(()=>{
     if(s.type==='project')return link(FlowLessons.path(s),s.memory?'回查手记 · v'+s.version:s.segment?'回查分段':'打开原项目');
     if(s.type==='inbox')return button(item.pending?'pending':'handled',label||'查看建议');
     if(s.type==='memory')return link(path(row,s.id,s.version),label||'查看原文');
-    if(s.type==='intake')return ProjectIntake.button(row);
+    if(s.type==='intake')return button('review-'+(s.origin||'all'),'核对线索');
     const name={docs:'打开文档',experiments:'查看实验',history:'查看变更',follow:'查看跟进',overview:'概览'}[s.type];
     return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:s.type==='history'?'changes':'',s.type==='docs'?s.version:undefined),label||name);
   }
@@ -112,7 +112,7 @@ globalThis.MemoryPanel=(()=>{
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p>'+ProjectProof.measurement(r)+'</div>').join('')+
       (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+browse+ProjectRecall.controls(answer)+(answer.focus?button('attention','查看本项目提醒 →'):'')+
       (answer.story?link(ProjectStory.path(row,answer.filter),'查看项目脉络 →'):'')+
-      (answer.lines.length?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
+      (answer.lines.length&&!answer.queue?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
   }
   function sourceCard(row,item,mini=false){
     const title=esc(clip(item.title,88));
@@ -635,6 +635,7 @@ globalThis.MemoryPanel=(()=>{
       if(op==='more')return refresh(true);
       if(op==='export')return download();
       if(op==='pending'||op==='handled')return ProjectInbox.show(row,op==='handled');
+      if(op?.startsWith('review-'))return ProjectIntake.open(row,op.slice(7));
       const id=b.closest('[data-record]')?.dataset.record;
       if(!id)return;
       if(op==='versions')return versions(id);
@@ -662,8 +663,10 @@ globalThis.MemoryPanel=(()=>{
       });
     },options);
     function invalidateAnswer(){
+      const queue=answer?.queue;
       answer=null;
-      output.innerHTML='<div class="vm-retry">项目手记有更新 '+button('recheck','按原问题重查')+button('dismiss','收起')+'</div>';
+      output.innerHTML='<div class="vm-retry">'+(queue?'待核对事项有变化 ':'项目手记有更新 ')+
+        button('recheck',queue?'重新核对':'按原问题重查')+button('dismiss','收起')+'</div>';
     }
     function changed(){
       if(!active())return;
@@ -673,6 +676,9 @@ globalThis.MemoryPanel=(()=>{
     }
     document.addEventListener('project-memory-changed',e=>{
       if(answer&&active()&&store.key===e.detail?.key&&ProjectSync.relevant(answer,row.id,e.detail.id))invalidateAnswer();
+    },options);
+    document.addEventListener('project-topics-changed',()=>{
+      if(active()&&answer?.queue&&ProjectIntake.outdated(row,answer))invalidateAnswer();
     },options);
     ProjectSync.watch(capture,row,reason=>{
       resolver.invalidate();

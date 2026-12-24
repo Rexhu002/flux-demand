@@ -1,0 +1,83 @@
+const {join}=require('node:path');
+const assert=require('node:assert/strict');
+// Run in a fresh, simulated project. No candidate prose is read on the queue query.
+module.exports=async function queue(page,projects,out){
+  const q=s=>page.locator(s),show=(e,re)=>e.filter({hasText:re}).first().waitFor(),requests=[],errors=[];
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(r.method()!=='GET'||path.startsWith('/api/')&&!['/api/demo/hive','/api/account'].includes(path))requests.push(path);
+  });
+  await page.goto(projects+'/1001/memory');
+  const dial=q('.vi-dialog[open]'),panel=q('.vm-answer'),input=q('.vm-form textarea');
+  const review=q('.vm-library [data-intake]'),chat=q('#project-inbox[open]'),bar=chat.locator('.pc-compose');
+  const last=chat.locator('.pc-assistant').last();
+  const sample=async()=>{
+    await page.evaluate(async()=>{
+      await document.fonts.ready;
+      await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished));
+    });
+    assert.deepEqual(await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('.pc-log,.pc-assistant,.vm-answer,.vi-dialog')].
+      filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>e.className)),[]);
+  };
+  const ask=async question=>{
+    await input.fill(question);await q('.vm-form [type=submit]').click();
+    await show(panel,/待核对事项/);
+    assert.equal(await panel.locator('[data-memory=draft]').count(),0);
+    return panel.innerText();
+  };
+  await review.click();await dial.locator('[data-vi=close]').first().click();await dial.waitFor({state:'hidden'});
+  await show(review,/待收录 2/);
+  const result=await ask('有哪些待确认？');
+  assert.match(result,/2 条待收录.*群消息 1.*AI 待验证 1.*1 条待确认.*SID 与流量 1/s);
+  assert.doesNotMatch(result,/核对分区|素材分层明细|确认切换|B3|素材类型/);
+  await panel.scrollIntoViewIfNeeded();await sample();
+  await page.screenshot({path:join(out,'queue-demo-both.png')});
+  await input.fill('最近群里说了什么？');
+  await q('.vm-form [type=submit]').click();
+  await show(panel,/仅查人工收录的摘要/);
+  assert.doesNotMatch(await panel.innerText(),/素材分层明细/);
+  await panel.getByText('查待收录的群消息').click();
+  await show(panel,/待核对事项/);
+  const specific=await panel.innerText();
+  assert.match(specific,/群消息 · 1 条待收录/);assert.doesNotMatch(specific,/变更建议|AI 待验证/);
+  await input.fill('保留正在编辑的笔记');
+  await panel.getByText('核对线索').click();
+  await show(dial,/1 条待收录/);
+  assert.equal(await dial.locator('h2').textContent(),'核对群消息');
+  assert.equal(await dial.locator('[name=choice]').count(),0);
+  assert.match(await dial.locator('textarea').inputValue(),/素材分层明细/);
+  await dial.locator('[data-vi=skip]').click();await dial.locator('[data-vi=ignore]').click();
+  await dial.waitFor({state:'hidden'});
+  await q('[data-memory=recheck]').click();
+  await show(panel,/没有待收录的群消息/);
+  assert.equal(await input.inputValue(),'保留正在编辑的笔记');
+  await show(review,/待收录 1/);
+  await q('.v-heading [data-agent-chat]').click();
+  const say=async text=>{await bar.locator('textarea').fill(text);await bar.locator('[type=submit]').click();};
+  await say('还有哪些如流消息待收录？');
+  await show(last,/没有待收录的群消息/);
+  await say('有哪些待确认？');
+  await show(last,/1 条待收录.*AI 待验证 1.*1 条待确认/s);
+  assert.doesNotMatch(await last.innerText(),/B3|素材类型|转为文档草稿/);
+  await sample();await page.screenshot({path:join(out,'queue-demo-chat.png')});
+  await bar.locator('textarea').fill('请保留草稿');
+  await last.getByText('核对线索').click();
+  await show(dial,/AI 推断/);
+  await dial.locator('[type=submit]').click();await dial.waitFor({state:'hidden'});
+  await last.locator('[data-pc-check]').click();
+  await show(last,/没有待收录的项目线索/);
+  assert.equal(await bar.locator('textarea').inputValue(),'请保留草稿');
+  await show(review,/模拟群消息/);
+  await page.setViewportSize({width:390,height:844});await sample();
+  await page.screenshot({path:join(out,'queue-demo-mobile.png')});
+  await last.getByText('核对变更').click();
+  await chat.locator('[data-suggestion]').first().waitFor();
+  assert.equal(await chat.locator('[data-suggestion]').count(),1);
+  assert.match(await chat.innerText(),/SID 与计划流量/);
+  await chat.locator('[data-dismiss]').click();
+  await show(q('.vm-list'),/AI 推断/);
+  assert.doesNotMatch(await q('.vm-list').innerText(),/素材分层明细还缺/);
+  assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
+  console.log('PASS demo pending cues, source-specific review, recheck after disposition, retained notes, local-only chat and suggestion scope');
+};

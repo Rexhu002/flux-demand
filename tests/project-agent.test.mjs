@@ -771,3 +771,41 @@ test('current group decision may explicitly replace an earlier segment, but a de
   assert.equal(n.origin.id,current.item.id);assert.equal(n.reason,'');
   assert.equal((await ok(call('/api/workspace'))).revision,3);
 });
+
+test('a project queue count separates message, system and agent without snippets, filters before pagination and observes revocation',async t=>{
+  const {call,west,toggle}=await inboxSetup(t);
+  const route='suggestions?view=counts&topics=1&origins=1&demandId=1001';
+  const extra=inbound();
+  extra.values={kind:'decision',text:'另一个空间不同的群决定'};
+  const foreign=await ok(west.call('observations',extra,other),201);
+  for(let i=0;i<21;i++)await ok(call('observations',{...inbound(),values:{kind:'progress',text:'请核对覆盖 '+i}},token),201);
+  const model=inbound();
+  model.values={kind:'hypothesis',text:'绝不能出现在统计中的推测'};model.source.kind='agent';
+  const {id}=await ok(call('observations',model,token),201);
+  const system=inbound();
+  system.values={kind:'progress',text:'测试系统信号'};system.source.kind='system';
+  await ok(call('observations',system,token),201);
+  const stats=await ok(call(route)),counts=stats.topics[1001].observations;
+  assert.equal(counts.count,23);assert.equal(counts.changed,0);
+  assert.deepEqual(counts.origins,{message:{count:21,changed:0},agent:{count:1,changed:0},system:{count:1,changed:0}});
+  assert.deepEqual(stats.items,[]);
+  assert.doesNotMatch(JSON.stringify(stats),/绝不能|核对覆盖|测试系统|群决定|conversationRef|sender|sourceKey|token|label/);
+  assert.ok(!JSON.stringify(stats).includes(id));
+  assert.equal((await ok(call(route.replace('&origins=1','')))).topics[1001].observations.origins,undefined);
+  assert.equal((await ok(call(route.replace('&demandId=1001','')))).topics[1001].observations.origins,undefined);
+  const single=await ok(call(intake+'&origin=agent'));
+  assert.deepEqual(single.items.map(n=>n.id),[id]);assert.equal(single.count,1);
+  const first=await ok(call(intake+'&origin=message'));
+  assert.equal(first.items.length,20);assert.equal(first.count,21);
+  assert.ok(first.items.every(n=>n.origin==='message'&&n.id!==foreign.id));
+  assert.equal((await ok(west.call(route))).topics[1001].observations.count,1);
+  for(const v of ['','all','random','message&origin=system'])await ok(call(intake+'&origin='+v),422);
+  for(const target of [route,intake+'&origin=agent']){
+    await ok(call(target,undefined,token),403);await ok(call(target,undefined,dev),403);
+  }
+  await ok(call('/api/workspace',{revision:1,changes:[change(1001,{title:'已更新项目'})]}));
+  assert.equal((await ok(call(route))).topics[1001].observations.origins.agent.changed,1);
+  await toggle(false);
+  assert.deepEqual((await ok(call(route))).topics,{});
+  assert.equal((await ok(call(intake+'&origin=message'))).count,0);
+});

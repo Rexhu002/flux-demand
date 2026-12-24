@@ -31,6 +31,25 @@ globalThis.ProjectIntake=(()=>{
     document.dispatchEvent(new CustomEvent('project-topics-changed'));
   }
   const count=row=>topic(row)?.observations?.count||0;
+  async function queue(row){
+    const summary=await ProjectInbox.queue(row);
+    if(!demoMode||!canRead(row))return summary;
+    const origins={},items=pending(row);
+    let changed=0;
+    for(const item of items){
+      const value=origins[item.origin]??={count:0,changed:0};
+      value.count++;
+      if(item.version!==stamp(row)){value.changed++;changed++;}
+    }
+    return {...summary,observations:{count:items.length,origins,changed,latest:items.at(-1)?.occurredAt}};
+  }
+  function queueMark(data){
+    const t=data||{},o=t.observations||{};
+    return [t.status,t.groups,t.schedule,t.stale,t.updates,t.newest,o.count,o.changed,o.latest].map(v=>v||'').join('|');
+  }
+  function outdated(row,answer){
+    return !!answer?.queue&&(!row||ProjectInbox.topicsUnavailable()||answer.queueMark!==queueMark(topic(row)));
+  }
   const canReply=(row,n)=>sample(row)&&canRead(row)&&n.mine&&!n.personal&&n.state==='open'&&(
     n.kind==='decision'&&n.id==='sample-note-0'&&!n.previousDecision||
     n.kind==='blocker'&&n.origin?.kind==='message'&&n.segment===activeSegment(row).number&&/素材分层|对账|分区/.test(n.text));
@@ -71,8 +90,10 @@ globalThis.ProjectIntake=(()=>{
   const kindName=kind=>FlowMemory.kinds[kind];
   const opt=(id,text,selected)=>'<option value="'+esc(id)+'"'+(selected?' selected':'')+'>'+esc(text)+'</option>';
   let dialog;
-  async function open(row){
+  async function open(row,scope){
     if(dialog?.open||!canRead(row))return;
+    const origin=scope&&scope!=='all'?scope:null;
+    if(origin&&!['message','agent','system'].includes(origin))return;
     const store=FlowMemoryStore.open(row),id=row.id;
     const d=dialog=document.createElement('dialog');
     const active=()=>d.open&&store.current()&&canRead(row);
@@ -81,7 +102,8 @@ globalThis.ProjectIntake=(()=>{
     const isDecision=item=>item.origin==='message'&&item.kind==='decision';
     const drafts=new Map();
     d.className='vm-dialog vi-dialog';d.setAttribute('aria-labelledby','vi-title');
-    d.innerHTML='<form><header><h2 id="vi-title">收录项目线索</h2>'+
+    const heading=origin?{message:'核对群消息',agent:'核对 AI 线索',system:'核对系统摘要'}[origin]:'收录项目线索';
+    d.innerHTML='<form><header><h2 id="vi-title">'+heading+'</h2>'+
       '<button type="button" class="iconbtn" data-vi="close" aria-label="关闭待收录线索">'+icon('close')+'</button></header>'+
       '<div class="vm-scroll" data-vi-body>读取中…</div><div role="alert" class="vm-issue"></div><footer hidden></footer></form>';
     document.body.append(d);d.showModal();
@@ -181,8 +203,11 @@ globalThis.ProjectIntake=(()=>{
     async function load(){
       const seq=++loadKey;
       try{
-        const response=demoMode?{items:pending(row).map(i=>({...i,changed:i.version!==stamp(row)})),count:pending(row).length}:
-          await ProjectInbox.observations(row);
+        const local=demoMode&&pending(row).filter(i=>!origin||origin===i.origin);
+        const response=demoMode?{items:local.map(i=>({...i,changed:i.version!==stamp(row)})),count:local.length}:
+          await ProjectInbox.observations(row,null,null,origin);
+        if(origin&&response.items.some(i=>i.origin!==origin))
+          throw Error('当前服务未按来源筛选，请回到「待收录」核对全部线索。');
         if(demoMode){
           const find=FlowMatches.index((await store.load({limit:100})).items);
           for(const i of response.items)i.related=find(i.kind,i.text,i.segment);
@@ -265,8 +290,14 @@ globalThis.ProjectIntake=(()=>{
       if(act==='retry'){capture();void load();}
       if(act==='ignore')void submit(false);
     };
-    if(demoMode)simulate(row);
+    // Following an existing queue link never seeds another rehearsal.
+    if(demoMode&&!scope)simulate(row);
     await load();
   }
-  return {topic,button,open,canReply,reply};
+  function related(row,{origin,segment,around,since,kind}){
+    if(!canRead(row)||segment||around||since||kind||!count(row))return;
+    const what={message:'群消息',agent:'AI 线索',system:'系统摘要'}[origin];
+    if(what)return {key:'还有哪些'+what+'待收录？',label:'查待收录的'+what};
+  }
+  return {topic,button,open,queue,queueMark,outdated,related,canReply,reply};
 })();

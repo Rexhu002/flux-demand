@@ -51,6 +51,16 @@ globalThis.ProjectContext=(()=>{
   }
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
+    const queue=evidence.queueQuestion(question);
+    if(queue){
+      if(!store.current()||row.visibility==='private'||row.archived||workspaceState.access?.restricted)
+        return {queue:true,title:'待核对事项',lines:[],notice:'仅共享且未归档的项目可以查阅待核对事项。'};
+      if(!demoMode&&!workspaceState.access?.managementRole)
+        return {queue:true,title:'待核对事项',lines:[],notice:'仅公司管理员和超级管理员可查阅待核对事项汇总。'};
+      const summary=await ProjectIntake.queue(row).catch(()=>null);
+      if(!store.current())throw Error('项目已切换，请重新提问。');
+      return {...evidence.queueReply(queue,summary),queueMark:summary?ProjectIntake.queueMark(summary):null};
+    }
     if(FlowMemory.attentionQuestion(question))return ProjectAttention.reply(row);
     if(evidence.historyQuestion(question)){
       if(!store.current()||row.visibility==='private'||workspaceState.access?.restricted)return {
@@ -65,7 +75,11 @@ globalThis.ProjectContext=(()=>{
     }
     if(FlowStory.question(question)||FlowStory.incoming(question)){
       const data=await story(row);
-      return recap(data,FlowStory.filters(question,data.stages));
+      const filter=FlowStory.filters(question,data.stages);
+      const answer=recap(data,filter);
+      // A shortcut, never another line of evidence or part of a shared draft.
+      if(filter.origin)answer.review=ProjectIntake.related(row,filter);
+      return answer;
     }
     const filter=evidence.noteFilter(question);
     const summary=!filter&&/进展|简报|近况|进度|最近|汇总|复盘|回顾|怎么样|项目摘要/.test(question);
@@ -98,10 +112,10 @@ globalThis.ProjectContext=(()=>{
     const quote=s=>String(s||'').replace(/\[([^\]\n]+)\]\(/g,'［$1］(')
       .replace(/(^|\n)\s*([#>*-]+|\d+\.)\s+/g,'$1· ');
     const label=r=>({memory:'项目记忆',experiments:'实验与分析',follow:'跟进与结论',history:'变更记录',
-      inbox:'项目建议',docs:'项目文档',overview:'概览'})[r.source.type];
+      inbox:'项目建议',intake:'待收录线索',docs:'项目文档',overview:'概览'})[r.source.type];
     const parts=reply.lines.map(r=>{
       const {type,id,version}=r.source;
-      const page=type==='inbox'?'memory':type;
+      const page=['inbox','intake'].includes(type)?'memory':type;
       const href=ProjectSpace.path(row,page,['memory','docs'].includes(type)?id:type==='history'?'changes':'',['memory','docs'].includes(type)?version:undefined);
       const info=['['+label(r)+(version?' v'+version:'')+']('+href+')',r.local?.slice(0,16)||r.at&&activityTime(r.at)];
       if(type==='inbox'&&r.pending)info.push('生成时仍待确认');
@@ -112,6 +126,7 @@ globalThis.ProjectContext=(()=>{
     return [...parts,reply.notice].filter(Boolean).join('\n\n');
   }
   function draft(row,reply){
+    if(reply.queue)throw Error('请先核对待处理事项，已收录的手记可用于文档。');
     if(reply.lessons)throw Error('历史项目仅供回查，请在原项目核对来源。');
     if(reply.privateOnly)throw Error('回答含仅自己可见的记录，不能写入共享文档。');
     ProjectWriter.assistantDraft(row,row.title+' · '+reply.title.replace(row.title+' · ',''),draftText(reply,row));

@@ -110,6 +110,13 @@ module.exports=async function boundary(page,projects,out,query){
     await seen(last,/所选记录已变化/);
     assert.doesNotMatch(await chat.innerText(),/模型模拟回复 10|保留两组/);
     assert.equal(model.length,10);
+    await turn('还有哪些群消息没收录？');
+    await seen(last,/没有待收录的群消息/);
+    assert.equal(model.length,10,'counts stay local even when a model is selected');
+    assert.equal(await last.locator('[data-pc-write]').count(),0);
+    await turn('最近如流群里说了什么？');
+    await seen(last,/仅查人工收录的摘要/);
+    assert.equal(model.length,10,'explicit history lookup must consult the local reviewed excerpts');
     assert.equal((await query()).revision,start);
     assert.deepEqual(errors,[]);
   }finally{

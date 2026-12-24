@@ -185,7 +185,7 @@ async function agentList(ctx,params){
       if(agentAllowed(ctx,row))items.push(agentView(ctx,s,{row,version:s.record_version,current}));
     }
   }
-  if(topics)await agentMemory.counts(ctx,topics,filter);
+  if(topics)await agentMemory.counts(ctx,topics,filter,!!filter&&params.get('origins')==='1');
   return agentReply({items,count,counts,page,...(topics?{topics}:{})});
 }
 
