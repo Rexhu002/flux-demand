@@ -271,6 +271,7 @@
 !dist/project-proof.js
 !tests/project-space.test.mjs
 
+!dist/memory-matches.js
 !dist/memory-model.js
 !dist/memory-extract.js
 !dist/memory-proof.js

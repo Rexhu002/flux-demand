@@ -1,9 +1,35 @@
 import '../dist/project-docs.js';
 import '../dist/memory-extract.js';
 import '../dist/memory-proof.js';
+import '../dist/memory-matches.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
 import {visibilityPrincipal} from './visibility.mjs';
+
+const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+
+// Only match text the reviewer already sees, inside one visible project and
+// privacy boundary. Keep one result per segment, but never hide an exact
+// document citation even if the user has since corrected the note.
+export async function memoryAssociations(db,scope,keys,privateTo,candidates,docId){
+  if(!candidates.length)return [];
+  const {text,key}=globalThis.FlowMatches;
+  const texts=candidates.filter(c=>key(c.intent||c.kind,c.text)).map(c=>text(c.text));
+  if(!docId&&!texts.length)return [];
+  const values=[...keys,privateTo,JSON.stringify([...new Set(texts)])];
+  const origin=docId?` OR (json_extract(m.payload,'$.origin.docId')=?
+    AND json_extract(m.payload,'$.origin.quote') IN (SELECT value FROM json_each(?)))`:'';
+  if(docId)values.push(docId,JSON.stringify(candidates.map(c=>c.text)));
+  const sql=`WITH found AS (
+    SELECT m.seq,m.kind,rtrim(json_extract(m.payload,'$.text'),' 。') body,
+      json_extract(m.payload,'$.segment') stage
+      ${docId?",json_extract(m.payload,'$.origin.docId') doc,json_extract(m.payload,'$.origin.quote') quote,json_extract(m.payload,'$.origin.intent') intent":''}
+    FROM project_memory m WHERE ${scope} AND m.private_to=? AND m.detached=0 AND m.state<>'withdrawn' AND ${memoryCurrent}
+      AND (rtrim(json_extract(m.payload,'$.text'),' 。') IN (SELECT value FROM json_each(?))${origin})
+    ) SELECT seq,payload FROM project_memory WHERE seq IN
+      (SELECT max(seq) FROM found GROUP BY kind,body,stage${docId?',doc,quote,intent':''}) ORDER BY seq DESC`;
+  return (await db.prepare(sql).bind(...values).all()).results.map(r=>({...JSON.parse(r.payload),seq:r.seq}));
+}
 
 // Project records are an independent revision stream. A note cannot stale an IM
 // suggestion, fire a data-source trigger or overwrite another demand field.
@@ -64,7 +90,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     }
     return groups;
   }
-  const current=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+  const current=memoryCurrent;
   if(lessons){
     // Both the target and every source must still be shared. Checking the
     // latest revision before ranking prevents a withdrawal or reopening from
@@ -141,12 +167,11 @@ export async function projectMemoryApi(request,db,company,actor,author){
     const clips=globalThis.FlowExtract.items(doc);
     // The browser needs links for excerpts it can already see. Never send
     // old document lines, personal notes or a second copy of the document.
-    const rows=clips.length?await query(`SELECT m.payload FROM project_memory m WHERE ${scope} AND ${current}
-      AND m.private_to=? AND m.state<>'withdrawn' AND json_extract(m.payload,'$.origin.docId')=?
-      AND json_extract(m.payload,'$.origin.quote') IN (SELECT value FROM json_each(?))`,
-      [...keys,target.personal?principal:'',docId,JSON.stringify(clips.map(c=>c.text))]):[];
-    const items=globalThis.FlowExtract.summary(doc,rows.map(r=>JSON.parse(r.payload)));
-    return reply({items,version:target.version,docVersion:doc.version});
+    const notes=await memoryAssociations(db,scope,keys,target.personal?principal:'',clips,docId);
+    const items=globalThis.FlowExtract.summary(doc,notes);
+    const find=globalThis.FlowMatches.index(notes,!!target.personal);
+    return reply({items,version:target.version,docVersion:doc.version,
+      ...globalThis.FlowMatches.documentLinks(clips,doc.basis?.segment,find,items)});
   }
   if(!post){
     const history=qs.get('history'),kind=qs.get('kind'),q=qs.get('q')?.trim(),before=qs.get('before');

@@ -1,5 +1,5 @@
 import {visibilityPrincipal} from './visibility.mjs';
-import {memoryStatements} from './project-memory.mjs';
+import {memoryAssociations,memoryStatements} from './project-memory.mjs';
 import '../dist/memory-recovery.js';
 
 // A connector supplies a candidate excerpt. It never impersonates an author,
@@ -52,7 +52,15 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
         p.occurred_at occurredAt,p.expires_at expiresAt,t.record_version demandVersion,
         p.demand_version<>t.record_version changed,count(*) OVER() total ${base.sql}
       ORDER BY p.received_at,p.id LIMIT 20`,base.args);
-    return agentReply({items:items.map(({total,changed,...item})=>({...item,changed:!!changed})),count:items[0]?.total||0});
+    // Human review only. Never include note metadata in connector receipts.
+    const scope=readable(ctx,id);
+    const notes=await memoryAssociations(ctx.db,`m.company=? AND m.demand=? AND EXISTS(SELECT 1 ${scope.sql} AND d.record_version=?)`,
+      [ctx.company,Number(id),...scope.args,items[0]?.demandVersion],'',items);
+    const find=globalThis.FlowMatches.index(notes);
+    return agentReply({items:items.map(({total,changed,...item})=>{
+      const related=find(item.kind,item.text,item.segment);
+      return {...item,changed:!!changed,...(related?{related}:{})};
+    }),count:items[0]?.total||0});
   }
   function segmentAt(row,at){
     if(!row.sidStart&&!row.sid&&!row.experimentId&&!row.experimentArms?.length&&!row.segmentHistory?.length)return null;

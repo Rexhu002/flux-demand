@@ -654,3 +654,26 @@ test('a message in a closed segment cannot resolve an earlier issue even after c
   assert.equal((await ok(call(memoryUrl))).items[0].state,'open');
   assert.equal((await ok(call(intake))).count,2);
 });
+
+test('only reviewers see a matching visible edition, not connectors, other companies, or unrelated kinds',async t=>{
+  const {call,west,sql}=await inboxSetup(t);
+  const text='试验阶段保留基线和当前素材分层';
+  const a=await messageFor(call,'decision',text,8000);
+  const first=await ok(call(a.path,acceptItem(a.item)));
+  const b=await messageFor(call,'decision',text+'。',5000);
+  assert.equal(b.item.related.id,first.memoryId);
+  assert.equal(b.item.related.source,'群消息');
+  assert.equal(b.item.related.version,1);
+  assert.doesNotMatch(JSON.stringify(b.item.related),/素材|author|actor|label|subject|eventId|quote|text/);
+  assert.equal((await messageFor(call,'progress',text,5000)).item.related,undefined);
+  await ok(west.call('observations',{...inbound(),values:{kind:'decision',text}},other),201);
+  assert.equal((await ok(west.call(intake))).items[0].related,undefined);
+  await ok(call(intake,null,token),403);
+  const receipt=await ok(call('observations',b.body,token));
+  assert.equal(receipt.status,'pending');
+  assert.doesNotMatch(JSON.stringify(receipt),/related|memoryId|群消息|素材/);
+  await ok(call(memoryUrl,{op:'withdraw',demandVersion:b.item.demandVersion,id:first.memoryId,eventId:'hidden-now',baseVersion:1}));
+  const listed=await ok(call(intake));
+  assert.equal(listed.items.find(n=>n.id===b.item.id).related,undefined);
+  assert.equal(sql('SELECT * FROM project_memory').length,2);
+});

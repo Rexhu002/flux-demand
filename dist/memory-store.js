@@ -70,7 +70,9 @@ globalThis.FlowMemoryStore=(()=>{
         const doc=ProjectWriter.docs(row).find(d=>d.id===docId&&!d.archived);
         if(!doc)throw Error('文档不存在或已归档。');
         const personal=row.visibility==='private';
-        return {items:FlowExtract.summary(doc,latest.filter(n=>!!n.personal===personal)),version:'demo',docVersion:doc.version};
+        const items=FlowExtract.summary(doc,latest.filter(n=>!!n.personal===personal));
+        return {items,version:'demo',docVersion:doc.version,
+          ...FlowMatches.documentLinks(FlowExtract.items(doc),doc.basis?.segment,FlowMatches.index(latest,personal),items)};
       }
       let list=history?events.filter(e=>e.id===history).reverse():latest.filter(e=>
         (e.state==='withdrawn')===(withdrawn==='1')&&(!kind||kind===e.kind)&&(!state||state===e.state)&&

@@ -40,7 +40,7 @@ globalThis.ProjectExtract=(()=>{
       }
       return c=>refs.get(taskKey(d,c.text))||texts.get(c.text);
     }
-    let seq=0,view=[],loading=true,issue='',confirmLine=0,writing=false,shown=6,started=false,dirty=false;
+    let seq=0,view=[],matches=new Map(),loading=true,issue='',confirmLine=0,writing=false,shown=6,started=false,dirty=false;
     function render(){
       if(!active())return;
       notice.textContent=issue||(!plain&&loading?'正在核对已收录的内容…':advice);
@@ -50,25 +50,26 @@ globalThis.ProjectExtract=(()=>{
       const task=tasks(),saved=new Map(view.map(n=>[n.line,n]));
       list.innerHTML=items.slice(0,shown).map(c=>{
         const note=saved.get(c.line),todo=c.intent==='follow',follow=todo&&task(c);
+        const related=!note&&!todo&&matches.get(c.line);
         const label=todo?'待办':FlowMemory.kinds[c.intent];
         const writingHere=writing===c.line;
         const op=writingHere?'保存中…':follow?link(ProjectSpace.path(row,'follow'),follow.status+' · 查看'):
           todo?(canFollow?action('follow','记录跟进'):'<small>仅供查阅</small>'):
           note?link(ProjectSpace.path(row,'memory',note.id,note.version),'已收录 · '+FlowMemory.stateName(note)):
           issue?action('retry','重新核对'):confirmLine===c.line?
-            '<span>确认为项目决定？</span>'+action('back','取消')+action('save','确认收录'):
-            action(c.intent==='decision'?'check':'save','记为'+label,loading||!!writing);
+            '<span>'+(related?'另记一条'+label+'？':'确认为项目决定？')+'</span>'+action('back','取消')+action('save','确认收录',loading):
+            action(related||c.intent==='decision'?'check':'save',related?'另记一条':'记为'+label,loading||!!writing);
         return '<li data-ve-line="'+c.line+'"><div><small>'+joining([label,'第 '+c.line+' 行',
           note?.docVersion&&d.version!==note.docVersion?'已摘自 v'+note.docVersion:'',
           follow&&follow.sourceDoc.version!==d.version?'已关联 v'+follow.sourceDoc.version:''])+
-          '</small><p>'+esc(c.text)+'</p></div><div class="ve-actions">'+op+'</div></li>';
+          '</small><p>'+esc(c.text)+'</p>'+MemoryPanel.match(row,related)+'</div><div class="ve-actions">'+op+'</div></li>';
       }).join('');
       more.innerHTML=(items.length>shown?action('more','再看 '+Math.min(6,items.length-shown)+' 条'):'')+
         (!plain&&issue?action('retry','重新读取关联'):'');
     }
     async function read(){
       if(!active()||!box.open||document.hidden)return;
-      const n=++seq;started=true;issue='';loading=!plain;
+      const n=++seq;started=true;issue='';loading=!plain;confirmLine=0;
       render();
       if(plain)return;
       try{
@@ -76,9 +77,10 @@ globalThis.ProjectExtract=(()=>{
         if(n!==seq||!active())return;
         if(data.version!==store.expected||data.docVersion!==d.version)throw Error('项目或文档已更新，请刷新工作台。');
         view=data.items;
+        matches=new Map((data.matches||[]).map(m=>[m.line,m.related]));
       }catch(error){
         if(n!==seq||!active())return;
-        view=[];issue=error instanceof TypeError?'无法读取手记关联，请重试。':error.message;
+        view=[];matches.clear();issue=error instanceof TypeError?'无法读取手记关联，请重试。':error.message;
       }finally{if(n===seq){loading=false;render();}}
     }
     box.ontoggle=()=>{
@@ -107,7 +109,7 @@ globalThis.ProjectExtract=(()=>{
         feedbackForm(null,row.id,row.id,{text:item.text,sourceDoc:doc,sourceDocMark:taskKey(d,item.text)});
         return;
       }
-      if(loading||op!=='save'||item.intent==='follow'||(item.intent==='decision'&&confirmLine!==item.line))return;
+      if(loading||op!=='save'||item.intent==='follow'||((item.intent==='decision'||matches.has(item.line))&&confirmLine!==item.line))return;
       writing=item.line;list.inert=true;render();
       try{
         const saved=await store.save({op:'add',kind:item.intent,text:item.text,doc,extractLine:item.line});

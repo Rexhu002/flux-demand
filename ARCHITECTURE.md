@@ -4,6 +4,8 @@
 
 ### V2 项目提醒
 
+[相同表述](dist/memory-matches.js) 按类型和原文建立当前可见版本索引。`memoryAssociations` 在记录读取的项目和权限范围内匹配已保存的候选，不接受查询者传入的文本。`view=extracts` 可选返回 `matches[{line,related}]`，人工核对群消息的列表可包含 `related`。仅提供记录定位和展示字段。原文档行的已收录关系优先。
+
 [恢复判断](dist/memory-recovery.js)在浏览器、服务端和 Worker 共用。[线索确认](server/agent-memory.mjs)只在显式关联时追加原线程的核对版本，使用原手记版本检查、审核人的当前权限和来源授权。回执与插入通过本次事件的随机标识关联。未关联时保留原有幂等键。Web 入口先加载判断规则再加载选择控件。
 
 [阻塞关联](dist/project-resolution.js) 由随手记、对话共用。GET `/api/project-memory?id=…&kind=blocker&state=open` 也支持 `resolved`，`kind=hypothesis` 支持 `open`、`supported` 和 `refuted`。按最新版本筛选后分页。写入沿用 `verify` 和 `baseVersion`，仅有明确解决说明的对话确认可加 `via=chat`，作为解决方式保留，不覆盖原始出处。

@@ -134,6 +134,7 @@ test('an excerpt collected privately does not block or expose a new public revie
   await set(2,{...record,visibility:'workspace'});
   const view=await call(index,null,200,admin);
   assert.deepEqual(view.items,[]);
+  assert.equal(view.matches,undefined);assert.equal((await call(index)).matches,undefined);
   const publicNote=(await call(endpoint,extract(0,{demandVersion:view.version}),200,admin)).item;
   const links=(await call(index,null,200,admin)).items;
   assert.equal(links.length,1);assert.equal(links[0].id,publicNote.id);
@@ -174,4 +175,41 @@ test('versioned local links stay internal and text limits match follow-ups and n
     assert.equal(items(sample).length,+(length<=2000));
     assert.equal(items({...sample,assistant:'local'}).length,+(length<=500));
   }
+});
+
+test('exact wording is a hint, keeps stage, case and meaningful numbers, never treats corrections or withdrawn text as current',()=>{
+  const n={id:'entry1',version:1,kind:'progress',state:'open',seq:1,text:'SID-A  消耗 +2.0%。',segment:1};
+  const other={...n,id:'other',seq:2,segment:2,origin:{kind:'message'}};
+  const find=FlowMatches.index([n,other,{...n,id:'private',personal:true,seq:4}]);
+  assert.equal(find(n.kind,' SID-A  消耗 +2.0% ',1).id,n.id);
+  assert.equal(find(n.kind,n.text,2).source,'群消息');
+  assert.equal(find(n.kind,n.text,3).segment,2);
+  for(const text of ['SID-A  消耗 -2.0%','SID-a  消耗 +2.0%','SID-A 消耗 +2.0%','SID-A  消耗 +20%','SID-A  消耗 +2.0','SID-A  消耗 +2.0%?'])
+    assert.equal(find(n.kind,text,1),null,text);
+  assert.equal(find('hypothesis',n.text,1),null);
+  assert.equal(FlowMatches.index([n,{...n,version:2,seq:3,text:'更新了结论'}])(n.kind,n.text,1),null);
+  assert.equal(FlowMatches.index([n,{...n,version:2,seq:3,state:'withdrawn'}])(n.kind,n.text,1),null);
+  assert.equal(FlowMatches.index([n],true)(n.kind,n.text,1),null);
+});
+test('document hints link a visible current edition, do not include other note bodies, do not block a deliberate second source',async t=>{
+  const {call,extract,version}=await setup(t);
+  const add={op:'add',eventId:'same-note',demandVersion:version,kind:'decision',text:items(doc)[0].text+'。',via:'chat'};
+  const a=(await call(endpoint,add)).item;
+  await call(endpoint,{...add,eventId:'different-kind',kind:'hypothesis'});
+  const result=await call(index,null,200,admin);
+  assert.deepEqual(result.items,[]);
+  assert.deepEqual(result.matches,[{line:2,related:{id:a.id,version:1,at:a.at,state:'open',kind:a.kind,segment:1,source:'对话手记'}}]);
+  assert.doesNotMatch(JSON.stringify(result),/保持两组|qa-owner|eventId|actor|payload/);
+  const change={id:a.id,baseVersion:1,demandVersion:version};
+  await call(endpoint,{...change,eventId:'fix-note',op:'correct',text:'调整讨论时间',kind:add.kind});
+  assert.equal((await call(index)).matches,undefined);
+  await call(endpoint,{...change,baseVersion:2,eventId:'restore-note',op:'correct',text:add.text,kind:add.kind});
+  assert.equal((await call(index)).matches[0].related.version,3);
+  const saved=(await call(endpoint,extract(),200,admin)).item;
+  const linked=await call(index);
+  assert.equal(linked.matches,undefined);assert.equal(linked.items[0].id,saved.id);
+  await call(endpoint,{...change,id:saved.id,eventId:'withdraw-excerpt',op:'withdraw'},200,admin);
+  assert.equal((await call(index)).matches[0].related.id,a.id);
+  await call(endpoint,{...change,eventId:'withdraw-note',op:'withdraw',baseVersion:3});
+  assert.equal((await call(index)).matches,undefined);
 });

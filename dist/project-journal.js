@@ -31,7 +31,7 @@ globalThis.ProjectJournal=(()=>{
     const label='AD-'+row.id+' · '+row.title+(stage?' · 第 '+stage+' 段':'');
     form.innerHTML='<div class="pj-heading"><strong>记入项目记忆</strong><span>'+esc(label)+'</span></div>'+
       '<textarea aria-label="手记内容" name="text" maxlength="2000" rows="3" placeholder="写下要保留的进展、决定或疑问">'+esc(note.text)+'</textarea>'+
-      '<div data-resolution hidden></div><small>'+(demoMode?'模拟手记仅保存在此浏览器。':'项目管理员可见。')+'仅记录手记，不修改需求状态、SID 和流量。</small>'+
+      '<div data-vm-match role="status" hidden></div><div data-resolution hidden></div><small>'+(demoMode?'模拟手记仅保存在此浏览器。':'项目管理员可见。')+'仅记录手记，不修改需求状态、SID 和流量。</small>'+
       '<div class="pj-row"><select name="kind" aria-label="手记类型">'+
       Object.entries(FlowMemory.kinds).map(([k,name])=>'<option value="'+k+'" '+(k===note.kind?'selected':'')+'>'+name+'</option>').join('')+
       '</select><button type="button" class="scene-link" data-pj-cancel>取消</button>'+
@@ -44,7 +44,12 @@ globalThis.ProjectJournal=(()=>{
     shell.append(form);
     const message=form.querySelector('[role=alert]'),save=form.querySelector('[type=submit]');
     const live=()=>active()&&form.isConnected;
-    const updateLabel=()=>{if(!sending)save.textContent=resolver.selected()?'确认解决':'确认记下';};
+    let find;
+    function updateLabel(){
+      if(sending||!live())return;
+      const same=MemoryPanel.showMatch(form,row,!resolver.selected()&&find?.(form.elements.kind.value,textarea.value,stage));
+      save.textContent=resolver.selected()?'确认解决':same?'另记一条':'确认记下';
+    }
     const resolver=ProjectResolution.chooser({row,store,form,active:live,changed:updateLabel});
     function set(){
       save.disabled=!textarea.value.trim();
@@ -53,6 +58,14 @@ globalThis.ProjectJournal=(()=>{
       updateLabel();
     }
     let sending=false;
+    // Review only after an explicit handoff to this project. Don't send
+    // draft text or block capture on the optional recent-note check.
+    if(!document.hidden&&!row.archived&&row.visibility!=='private'&&store.expected)
+      store.load({limit:30}).then(data=>{
+        if(!live()||data.version!==store.expected||data.archived||data.personal)return;
+        find=FlowMatches.index([...data.items,...data.heads]);
+        updateLabel();
+      }).catch(()=>{});
     textarea.oninput=form.elements.kind.onchange=set;
     save.disabled=!note.text;
     resolver.update(textarea.value,form.elements.kind.value);

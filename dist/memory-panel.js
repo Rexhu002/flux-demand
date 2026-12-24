@@ -14,6 +14,22 @@ globalThis.MemoryPanel=(()=>{
     opt('hypothesis/refuted','未获支持')+'</optgroup>'+opt('withdrawn','已撤回');
   const button=(action,label,cls='v-link')=>'<button type="button" class="'+cls+'" data-memory="'+action+'">'+esc(label)+'</button>';
   const link=(href,text)=>'<a class="v-link" href="'+esc(href)+'">'+esc(text)+'</a>';
+  function match(row,n){
+    if(!n||!model.validId(n.id)||!Number.isSafeInteger(n.version))return '';
+    const label=['有相同表述',n.source,n.state!=='open'&&model.stateName(n),n.segment?'第 '+n.segment+' 段':'未关联实验段',
+      n.at&&activityTime(n.at).slice(0,10)].filter(Boolean).join(' · ');
+    return '<div class="vm-match"><span>'+esc(label)+'</span>'+
+      '<a class="v-link" href="'+esc(path(row,n.id,n.version))+'" target="_blank" rel="noopener noreferrer" '+
+      'aria-label="新标签页查看相同表述的原记录 v'+n.version+'">查看 v'+n.version+' ↗</a></div>';
+  }
+  const matched=new WeakMap();
+  function showMatch(form,row,n){
+    const host=form.querySelector('[data-vm-match]');
+    if((matched.get(host)||null)===(n||null))return !host.hidden;
+    const html=match(row,n);
+    host.hidden=!html;host.innerHTML=html;matched.set(host,n);
+    return !!html;
+  }
   const readonly=row=>!!row.archived||!!workspaceState.access?.publicReadOnly;
   const empty=text=>'<div class="vm-empty">'+esc(text)+'</div>';
   const badge=n=>'<span class="vm-badge" data-kind="'+esc(n.state==='open'?n.kind:n.state)+'">'+esc(model.stateName(n))+'</span>';
@@ -45,7 +61,7 @@ globalThis.MemoryPanel=(()=>{
       (full?button('summary','整理简报'):'<div class="v-tools">'+ProjectIntake.button(row)+link(path(row),'全部记忆 →')+'</div>')+'</div>'+
       '<form class="vm-form"><textarea rows="3" aria-label="记录项目想法或提问" maxlength="2000" placeholder="'+
       (locked?'问问已有决定或历史进展…':'记下讨论，或问「为什么先不放量？」')+'"></textarea>'+
-      '<div data-resolution hidden></div><div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
+      '<div data-vm-match role="status" hidden></div><div data-resolution hidden></div><div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
         opt('','自动识别')+opt('ask','提问')+kinds()+'</select>')+
         '<button class="primary" type="submit" disabled>'+(locked?'提问':'记下')+'</button></div></form>'+
       '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1],
@@ -215,7 +231,8 @@ globalThis.MemoryPanel=(()=>{
     if(reading)window.addEventListener('storage',e=>{
       if(active()&&e.key===ProjectReading.key(row))reading.hidden=!ProjectReading.read(row);
     },options);
-    let retrySuggestion,lastQuestion='';
+    let retrySuggestion,lastQuestion='',findMatch;
+    const matchSegment=hasLinkedExperiment(row)?activeSegment(row).number:null;
     let tab='notes',records=[],messages=[],next=null,loading=0,sending=false,answer,delay,modal,restricted=false,sourceWarning='',ticket=0;
     const showError=(host,error)=>{if(active())host.innerHTML='<p role="alert" class="vm-error">'+
       esc(error.status?error.message:error instanceof TypeError?'读取失败，请检查网络后重试。':error.message)+'</p>';};
@@ -232,8 +249,9 @@ globalThis.MemoryPanel=(()=>{
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
       if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
       resolver.update(t,kind);
+      const same=showMatch(form,row,!restricted&&!resolver.selected()&&findMatch?.(kind,t,matchSegment));
       submit.disabled=sending||!t||restricted&&kind!=='ask';
-      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='intent'?'生成建议':resolver.selected()?'确认解决':'记下';
+      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='intent'?'生成建议':resolver.selected()?'确认解决':same?'另记一条':'记下';
       hint.hidden=!t;
       hint.textContent=kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
         (row.visibility==='private'?'仅自己可见':demoMode?'仅保存在当前浏览器':'项目管理员可见')+
@@ -366,6 +384,10 @@ globalThis.MemoryPanel=(()=>{
         const data=await store.load(params);
         if(!active()||generation!==loading)return;
         restricted=!demoMode&&(!store.expected||data.version!==store.expected);
+        // Reuse the current read. No request or logging as the user types.
+        const visible=more?[...records,...data.items]:data.items;
+        findMatch=restricted||revision||params.withdrawn?null:
+          FlowMatches.index([...visible,...data.heads],row.visibility==='private');
         identify();
         const warn=restricted?'<span class="vm-stale">项目已更新，请刷新页面后再记。</span>':'';
         if(briefHost){
@@ -402,7 +424,7 @@ globalThis.MemoryPanel=(()=>{
         root.querySelector('.vm-tail').innerHTML=next?button('more','加载更早记录'):'';
       }catch(error){
         if(generation!==loading||!active())return;
-        restricted=true;summary=null;identify();
+        restricted=true;summary=null;findMatch=null;identify();
         if(briefHost)ProjectAttention.receive(row,null);
         if(panel)pendingReview=null;
         const target=panel?list:briefHost;
@@ -545,6 +567,8 @@ globalThis.MemoryPanel=(()=>{
     }
     function changed(){
       if(!active())return;
+      findMatch=null;
+      identify();
       refresh();
     }
     document.addEventListener('project-memory-changed',e=>{
@@ -568,5 +592,5 @@ globalThis.MemoryPanel=(()=>{
     }else refresh();
     cleanup=()=>{abort.abort();resolver.reset();modal?.close();clearTimeout(delay);};
   }
-  return {compose,page,mount,unmount,sharedSummary,directory,review};
+  return {compose,page,mount,unmount,sharedSummary,directory,review,match,showMatch};
 })();
