@@ -58,6 +58,7 @@
 #project-inbox .pc-log small{display:block;margin:0 0 4px;color:var(--subtle)}
 #project-inbox .pc-user{align-self:flex-end;background:var(--leaf);color:var(--ink)}
 #project-inbox .pc-log .pc-hello{margin:auto;text-align:center;white-space:normal;max-width:340px}
+#project-inbox .pc-compare+.pc-hello{display:none}
 #project-inbox .pc-hello strong{font-size:1.2rem}
 #project-inbox .pc-hello p{font-size:.94rem;line-height:1.8;color:var(--subtle)}
 #project-inbox .pc-short{flex-wrap:wrap;gap:6px}
@@ -97,6 +98,10 @@
 #project-inbox .pc-template-guard{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:7px 10px;border-radius:8px;background:var(--canvas)}
 #project-inbox .pc-template-guard small{flex:1 1 135px;color:var(--ink);line-height:1.5}
 #project-inbox .pc-template-guard button{font-size:.875rem;min-height:32px}
+#project-inbox .pc-prepared{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+#project-inbox .pc-prepared small{flex:1 1 132px;color:var(--subtle);line-height:1.5}
+#project-inbox .pc-prepared button{font-size:.875rem;min-height:32px}
+#project-inbox .pc-prepared [data-pc-discard]{color:var(--subtle)}
 #project-inbox .pc-project .pc-log{gap:10px}
 #project-inbox .pc-project .pc-ai .assistant-model-controls{flex-wrap:nowrap}
 #project-inbox .pc-project .pc-ai .assistant-model-controls label{display:flex;gap:6px;align-items:center;flex:1 1 100px;min-width:0;white-space:nowrap}

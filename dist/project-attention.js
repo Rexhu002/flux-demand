@@ -40,6 +40,7 @@ globalThis.ProjectAttention=(()=>{
       if(!pending)ProjectSync.invalidate(store.key,row.id);
       throw Object.assign(Error(pending?'已有待确认的状态建议，请先核对。':'状态依据已变化，未带入旧建议。'),{staleStatus:true});
     }
+    return {demandId:String(row.id),id:latest.id,version:latest.version,status:desired};
   }
   const statusText=until=>until==='skip'?'已忽略本次':'明天再看';
   function numbers(ref,all=false){
@@ -161,8 +162,8 @@ globalThis.ProjectAttention=(()=>{
       }
       if(!note)return;
       if(kind==='state'){
-        await verifyStatus(r,note,item.desired,ctrl.signal);
-        if(active()&&items.some(n=>n.id===item.id))ProjectInbox.compose(r,'状态改为'+item.desired);
+        const evidence=await verifyStatus(r,note,item.desired,ctrl.signal);
+        if(active()&&items.some(n=>n.id===item.id))ProjectInbox.compose(r,evidence);
         return;
       }
       const store=FlowMemoryStore.open(r),page=await store.load({history:note.id,limit:1});

@@ -702,12 +702,13 @@ globalThis.MemoryPanel=(()=>{
       if(op==='versions')return versions(id);
       if(op==='propose'){
         const {status,version}=b.dataset;
-        try{await ProjectAttention.verifyStatus(row,{id,version:Number(version)},status,abort.signal);}
+        let evidence;
+        try{evidence=await ProjectAttention.verifyStatus(row,{id,version:Number(version)},status,abort.signal);}
         catch(error){
           if(error.staleStatus)b.closest('.vm-suggest')?.remove();
           throw error;
         }
-        if(active()&&b.isConnected)ProjectInbox.compose(row,'状态改为'+status);
+        if(active()&&b.isConnected)ProjectInbox.compose(row,evidence);
         return;
       }
       const n=records.find(n=>n.id===id)||(await store.load({history:id,limit:1})).items[0];

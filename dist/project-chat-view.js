@@ -11,7 +11,7 @@ globalThis.ProjectChatView=(()=>{
       (hasArms?btn('sid','换 SID')+btn('split','调流量'):'')+
       '<small>仅填入模板，发送后还需确认。</small></div></details>';
   }
-  function prefill(root,input,apply){
+  function prefill(root,input,apply,status=''){
     const menu=root.querySelector('.pc-change');
     if(menu)menu.open=false;
     root.querySelector('.pc-template-guard')?.remove();
@@ -21,8 +21,8 @@ globalThis.ProjectChatView=(()=>{
     guard.className='pc-template-guard';
     guard.setAttribute('role','group');
     guard.setAttribute('aria-label','替换未发送的输入');
-    guard.innerHTML='<small>模板会替换未发送的内容</small><button type="button">保留输入</button>'+
-      '<button type="button" class="scene-link">使用模板</button>';
+    guard.innerHTML='<small>'+(status?'带入「'+esc(status)+'」会替换未发送的内容':'模板会替换未发送的内容')+'</small>'+
+      '<button type="button">保留输入</button><button type="button" class="scene-link">'+(status?'带入状态':'使用模板')+'</button>';
     input.closest('form').before(guard);
     const [cancel,confirm]=guard.querySelectorAll('button');
     cancel.onclick=()=>{guard.remove();input.focus();};

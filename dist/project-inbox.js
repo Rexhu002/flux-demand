@@ -421,7 +421,7 @@ globalThis.ProjectInbox=(()=>{
         ProjectSpace.route(location.hash)?.[1]!==String(row.id))return;
       open(String(row.id),false,false,'',false,preview);
     },
-    compose:(row,text)=>open(String(row.id),false,true,text),
+    compose:(row,evidence)=>open(String(row.id),false,true,evidence),
     show:(row,history=false)=>open(String(row.id),false,false,'',history)};
 
 })();
