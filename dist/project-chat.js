@@ -144,7 +144,7 @@ globalThis.FlowProjectChat=(()=>{
           const name={memory:'项目手记',experiments:'实验与分析',overview:'项目概览',docs:'项目文档',history:'变更记录',follow:'跟进记录'}[s.type];
           const caption=s.type==='memory'&&(answer.lines.length>1||answer.inline)?
             (phase==='former'?'旧决定':item?.previousDecision?'新决定':answer.inline?'手记':'手记 '+(pos+1))+' · v'+s.version:name;
-          if(name)add(caption,ProjectSpace.path(projectRow,s.type,['docs','memory'].includes(s.type)?s.id:s.type==='history'?'changes':'',['memory','docs'].includes(s.type)?s.version:undefined));
+          if(name)add(caption,FlowEvidence.href(projectRow,s));
           if(sources.length===5)break;
         }
         return sources.length?'<div class="pc-links">'+sources.join('')+'</div>':'';
@@ -171,7 +171,7 @@ globalThis.FlowProjectChat=(()=>{
             a.lines.map(line=>'<section><div><strong>'+esc(line.title)+'</strong>'+links({lines:[line]})+'</div>'+
               '<p>'+esc(line.text)+'</p></section>').join('')+'<small>'+esc(a.notice)+'</small></div>';
         }
-        const save=canSave&&m.role==='assistant'&&(m.label==='公司 AI'||m.answer?.lines.length&&!m.answer.privateOnly&&!m.answer.queue);
+        const save=canSave&&m.role==='assistant'&&(m.label==='公司 AI'||m.answer?.lines.length&&!m.answer.privateOnly&&!ProjectContext.reviewRequired(m.answer));
         const next=inProjects()&&m===memory.at(-1)&&m.answer?ProjectRecall.controls(m.answer,companyModel):'';
         const actions=next+(save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'');
         if(m.modelTurn)return ProjectModelTurn.markup(m,actions,(name,r)=>destination(name,ProjectSpace.path(row,'memory',r.id,r.version)));
@@ -368,6 +368,7 @@ globalThis.FlowProjectChat=(()=>{
         if(res.inbox&&!queue&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=inProjects()?null:memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
         const localHistory=project(res.row)&&(FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||
+          !attached.length&&['actions','handoff'].includes(FlowEvidence.briefQuestion(text))||
           FlowStory.incoming(text)&&FlowStory.question(text)&&!/代写|起草|写一|草拟|拟一|撰写|润色|改写/.test(text)||
           !attached.length&&FlowEvidence.blockers(text)&&/(?:[?？]|哪些|有无|有没有|还有|查一下|查看)/.test(text));
         const model=companyModel&&res.row&&!res.intent&&!localHistory&&!queue&&!/还没有生成建议/.test(res.reply);

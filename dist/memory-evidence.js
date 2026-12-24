@@ -7,6 +7,16 @@ globalThis.FlowEvidence=(()=>{
   const clip=(text,size=220)=>String(text||'').length>size?text.slice(0,size)+'…':String(text||'');
   const plain=s=>String(s||'').replace(/(^|\n)\s*(?:#+|[-*>])\s*/g,'$1').replace(/\s+/g,' ').trim();
   const source=(type,extra={})=>({type,...extra});
+  // Project links in the panel, chat and a saved Markdown draft must agree.
+  // Task IDs (never their text, owner or a mutable list position) fit the
+  // bounded internal-link grammar accepted by the project document reader.
+  function href(row,s){
+    const page=['intake','inbox'].includes(s.type)?'memory':s.type;
+    const pinned=s.type==='memory'||s.type==='docs';
+    const task=s.type==='follow'&&typeof s.id==='string'&&/^[a-zA-Z0-9_-]{1,78}$/.test(s.id)&&
+      (s.task==='feedback'?'f-'+s.id:s.task==='review'?'r-'+s.id:'');
+    return ProjectSpace.path(row,page,pinned?s.id:page==='history'?'changes':task||'',pinned?s.version:undefined);
+  }
   const dateOrder=(a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0);
   function note(item){
     const tag=FlowMemory.stateName(item);
@@ -25,7 +35,7 @@ globalThis.FlowEvidence=(()=>{
         source:source('experiments',{segment:stage.number}),effective:date,change:true};
     });
   }
-  function gather({row,notes=[],docs=[],feedback=[],refs=[],stages=[],messages=[],snapshot,lead}){
+  function gather({row,notes=[],docs=[],feedback=[],refs=[],stages=[],messages=[],snapshot,lead,tasks}){
     const records=notes.filter(n=>n.state!=='withdrawn').map(n=>{
       const entry=note(n),review=FlowMemory.review(n,docs,stages.at(-1)?.number);
       if(n.segment)entry.title+=' · 第 '+n.segment+' 段';
@@ -41,10 +51,10 @@ globalThis.FlowEvidence=(()=>{
     for(const f of feedback)if(f.demandId===row.id){
       records.push({group:'follow',title:join(['跟进',f.status,f.dueDate&&'截止 '+f.dueDate]),
         text:[f.text,f.updates?.at(-1)?.note&&'最新跟进 · '+f.updates.at(-1).note].filter(Boolean).join('\n'),
-        at:f.updatedAt||f.createdAt,source:source('follow',{id:f.id})});
+        at:f.updatedAt||f.createdAt,source:source('follow',{id:f.id,task:'feedback'})});
     }
     for(const r of refs)if(r.lines?.length)records.push({group:'follow',title:join(['第 '+r.segment+' 段',r.method==='did'?'DID':'普通实验','引用快照']),
-      text:join([r.date,r.lines.join('\n')]),at:r.at,source:source('follow',{id:r.id,segment:r.segment}),reference:true});
+      text:join([r.date,r.lines.join('\n')]),at:r.at,source:source('follow',{id:r.id,segment:r.segment,task:'review'}),reference:true});
     for(const s of stages){
       for(const decision of s.experimentDecisions||[])if(decision.outcome){
         records.push({group:'experiment',title:'第 '+s.number+' 段 · 实验决策',text:join([decision.outcome,decision.reason]),
@@ -60,8 +70,15 @@ globalThis.FlowEvidence=(()=>{
       source:source('inbox',{id:m.id,status:m.status})});
     for(const l of row.logs||[])if(l.text)records.push({group:'log',title:'变更记录',text:l.text,at:l.at,source:source('history')});
     if(snapshot)records.push({group:'snapshot',...snapshot,source:source('experiments',{segment:snapshot.segment})});
-    if(lead)records.push({group:'next',title:lead.label==='排期'?'排期提醒':'待跟进',
-      text:join([lead.date,lead.owner,lead.text]),source:source('follow')});
+    // Keep the order of the same dated tasks shown under Follow. A schedule
+    // reminder is not a manually assigned task, even when both are due today.
+    for(const item of tasks||(lead?[lead]:[])){
+      const plan=item.label==='排期',feedback=item.feedback,ref=item.ref;
+      const target=feedback?{task:'feedback',id:feedback.id}:ref?{task:'review',id:ref.id,segment:ref.segment}:plan?{task:'plan'}:{};
+      records.push({group:'next',plan,title:plan?'排期提醒':join(['待跟进',ref&&'第 '+ref.segment+' 段复查',
+        feedback?.status==='跟进中'&&'跟进中']),text:join([item.date||(!plan&&'日期未定'),item.owner,item.text]),
+        source:source('follow',target)});
+    }
     return records.sort(dateOrder);
   }
   function fragments(q){
@@ -195,10 +212,24 @@ globalThis.FlowEvidence=(()=>{
     if(scope.intake&&scope.origin==='message')notices.push('含各接入渠道的消息摘要，未读取群聊全文。');
     return {queue:true,title:'待核对事项',lines,notice:notices.join('')};
   }
-  const looksRelevant=q=>historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||!!blockers(q)||!!hypotheses(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
-  function answer(q,{row,records,stages=[],partial=false,inboxFailed=false}){
+  // Short commands in the same composer as handwritten notes. Anchor the
+  // whole request so “已整理项目交接” and “下一步核对流量” stay writable.
+  function briefQuestion(input){
+    const q=String(input||'').replace(/\s+/g,'').replace(/[?？。!！]+$/,'')
+      .replace(/^(?:请)?(?:帮我|给我|麻烦)?(?:整理|生成|起草|汇总|看看|查看|查找|列出|列一下|看一下|查一下|做|写)?(?:一下|一份|一版|个)?/,'')
+      .replace(/^(?:当前|这个|本|该)(?:项目|需求)的?/,'');
+    if(/^(?:项目|需求)?交接(?:清单|说明|文档|材料|摘要|简报|情况|要点)?$/.test(q))return 'handoff';
+    if(/^(?:项目|需求)?(?:简报|摘要|进度|近况|进展|概况)$/.test(q))return 'brief';
+    if(/^(?:项目|需求)?(?:所有|全部|还有哪些|还有什么|有哪些|哪些|剩下的|未完成的?)?(?:待办(?:事项)?|待跟进(?:事项)?|跟进清单|行动项|下一步|接下来)(?:有哪些|是什么|还有什么|该做什么|要做什么|做什么|有什么|有几条|有多少|呢)?$/.test(q))
+      return 'actions';
+  }
+  const looksRelevant=q=>!!briefQuestion(q)||historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||!!blockers(q)||!!hypotheses(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
+  function answer(q,{row,records,stages=[],partial=false,inboxFailed=false,owner}){
     const find=fn=>records.filter(fn),current=stages.at(-1),open=kind=>find(r=>r.item?.kind===kind&&r.item.state==='open');
     const docs=find(r=>r.group==='doc'),snapshot=find(r=>r.group==='snapshot');
+    const requested=briefQuestion(q);
+    const tasks=find(r=>r.group==='next'&&!r.plan),plan=find(r=>r.group==='next'&&r.plan)[0];
+    const taskNotice=limit=>tasks.length>limit?'共 '+tasks.length+' 项跟进，列出前 '+limit+' 项。其余在「跟进与结论」查看。':'';
     const result=(title,lines,empty='',note='',max=4)=>{
       const selected=lines.slice(0,max).map(r=>({...r,text:clip(r.text,r.group==='snapshot'?1000:240)}));
       const warning=join([partial&&'只检索了已加载的项目记录',inboxFailed&&'消息建议暂未读取']);
@@ -250,8 +281,11 @@ globalThis.FlowEvidence=(()=>{
       if(!reason&&!/放量/.test(q)&&pick.slice(4).some(r=>r.item))reply.browse={kind:'decision'};
       return reply;
     }
-    if(/下一步|待办|接下来|要做|待跟进/.test(q))return result('下一步',find(r=>r.group==='next'),'还没有排期提醒或未完成跟进。');
-    if(/文档|方案|资料|会议纪要|PRD/i.test(q)){
+    if(requested==='actions'||/下一步|待办|接下来|要做|待跟进/.test(q)){
+      return result(join(['下一步',tasks.length&&tasks.length+' 项待跟进']),[...tasks.slice(0,12),plan].filter(Boolean),
+        '还没有排期提醒或未完成跟进。',taskNotice(12),13);
+    }
+    if(!requested&&/文档|方案|资料|会议纪要|PRD/i.test(q)){
       const selected=/方案|文档|PRD/i.test(q)&&/(具体|什么|内容|怎么|要点)/.test(q)&&!matches(q,docs).length?
         docs.filter(d=>!d.generated).slice(0,3):matches(q,docs);
       return result(selected.length?'项目文档摘录':'可查阅的项目文档',selected.length?selected:docs.map(d=>({...d,text:'打开查看已保存的正文'})),
@@ -263,11 +297,26 @@ globalThis.FlowEvidence=(()=>{
       return snapshot.length?result('当前实验概览',snapshot):
         result('当前段的实验依据',fallback,'还没有可读取的当前段结果。',fallback.length?'仅找到历史引用，最新数据请看实验报告。':'可到实验与分析核对数据源和完整日。',1);
     }
-    if(/进展|近况|简报|进度|跟进|复盘|汇总|回顾|最近|什么情况|怎么样|项目摘要/.test(q)){
-      const status={group:'status',title:'需求状态',text:join([row.state,current&&'第 '+current.number+' 段',row.planEnd&&'计划研发至 '+row.planEnd]),source:source('overview')};
-      const items=[status,...find(r=>r.group==='next'),open('blocker')[0],find(r=>r.decision||r.item?.kind==='decision'&&r.item.state==='open')[0],
-        open('progress')[0]||find(r=>r.group==='log')[0],open('hypothesis')[0],snapshot[0],find(r=>r.pending)[0]].filter(Boolean);
-      return result(row.title+' · 项目简报',items,'','',8);
+    if(requested||/进展|近况|简报|进度|跟进|复盘|汇总|回顾|最近|什么情况|怎么样|项目摘要/.test(q)){
+      const handoff=requested==='handoff',limit=handoff?12:3;
+      const status={group:'status',title:'需求状态',text:join([row.state,owner&&'负责人 '+owner,
+        current&&'第 '+current.number+' 段',row.planEnd&&'计划研发至 '+row.planEnd,
+        tasks.length&&tasks.length+' 项待跟进']),source:source('overview')};
+      const background=handoff&&row.demandSummary&&{group:'status',title:'需求概述',text:row.demandSummary,source:source('overview')};
+      const decision=find(r=>r.decision||r.item?.kind==='decision'&&r.item.state==='open');
+      const relevant=r=>!current||(r.item?.segment||r.source.segment)===current.number;
+      const choose=list=>list.find(relevant)||list[0];
+      const progress=choose(open('progress'))||find(r=>r.group==='log'&&!/^加载模拟分区/.test(r.text))[0];
+      const linked=handoff?docs.slice(0,3).map(d=>({...d,text:'按保存版本打开文档'})):[];
+      const blockers=open('blocker'),count=handoff?4:1;
+      const items=[status,background,...blockers.slice(0,count),...tasks.slice(0,limit),plan,choose(decision),
+        progress,choose(open('hypothesis')),find(r=>r.conclusion&&relevant(r))[0],snapshot[0],...linked].filter(Boolean);
+      const notice=join([taskNotice(limit),blockers.length>count&&'另有 '+(blockers.length-count)+' 条阻塞，可在项目记忆核对。',
+        handoff&&docs.length>3&&'文档只列最近 3 份。',handoff&&row.prdUrl&&'外链 PRD 仅保存链接，未读取正文。',
+        current&&!snapshot.length&&'本段没有读到最新实验概览，请在实验与分析核对。']);
+      const answer=result(row.title+(handoff?' · 项目交接':' · 项目简报'),items,'',notice,items.length);
+      if(!handoff)answer.handoffShortcut=true;
+      return answer;
     }
     const relevant=matches(q,records.filter(r=>!r.pending&&!r.generated&&r.group!=='message'));
     return result('项目内检索',relevant,'在可查看的记录、文档与项目变更中没有找到依据。',relevant.length?'按关键词匹配，请核对原文。':'');
@@ -275,5 +324,5 @@ globalThis.FlowEvidence=(()=>{
   function text(answer){
     return [answer.title,...answer.lines.map(r=>join([r.title,day(r.at)])+'\n'+r.text),answer.notice].filter(Boolean).join('\n\n');
   }
-  return {historyQuestion,blockers,noteFilter,queueQuestion,queueReply,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
+  return {historyQuestion,blockers,noteFilter,queueQuestion,queueReply,briefQuestion,href,analogous,gather,note,answer,text,looksRelevant,clip,fragments,matches};
 })();

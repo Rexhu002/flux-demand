@@ -73,6 +73,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .v-priority .v-link:focus-visible{outline-color:currentColor}
 .v-change,.v-stage,.v-task{display:flex;gap:14px;padding:12px 0;border-bottom:1px solid var(--vline)}
 .v-change:last-child,.v-stage:last-child,.v-task:last-child{border-bottom:0;padding-bottom:0}
+#project-space .v-matched{padding:12px;border-radius:9px;background:color-mix(in srgb,var(--forest) 7%,transparent);outline:2px solid var(--forest);outline-offset:1px;scroll-margin-block:6rem}
 #project-space .v-change{font-size:.89rem}
 #project-space .v-facts{display:grid;gap:10px;margin-top:14px}
 .v-facts>div{display:grid;grid-template-columns:76px 1fr;font-size:.875rem}

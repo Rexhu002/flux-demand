@@ -140,3 +140,35 @@ test('asking about things awaiting review separates status/SID proposals and unc
     '已收录的群消息有哪些？','还有哪些未处理的阻塞？','请记录一条进展，排期待确认','我打算等确认之后再继续'])
     assert.equal(FlowEvidence.queueQuestion(input),undefined,input);
 });
+
+test('handoff and task requests never become unintentional journal entries, but descriptions of work remain notes',()=>{
+  for(const q of ['帮我整理项目交接','起草一份项目交接文档','整理一下这个项目的交接清单','请列出所有待办','项目摘要','下一步','有哪些待跟进事项','本项目的待办']){
+    assert.ok(FlowEvidence.briefQuestion(q),q);
+    assert.equal(FlowMemory.classify(q),'ask',q);
+  }
+  for(const q of ['已整理项目交接','所有待办今天已经分配完毕','下一步核对流量','项目交接完成','进展顺利','项目摘要写好后再发群里']){
+    assert.equal(FlowEvidence.briefQuestion(q),undefined,q);
+    assert.equal(FlowMemory.classify(q),'progress',q);
+  }
+});
+test('briefs isolate pending proposals, label old notes and cover active tasks independently of schedule',()=>{
+  const tasks=Array.from({length:14},(_,i)=>({label:'会议反馈',text:'分区核对 '+(i+1),owner:'候选人'+i,feedback:{id:'f'+i}}));
+  tasks.push({label:'排期',text:'观察结束',date:'2026-12-11'});
+  const records=FlowEvidence.gather({row,stages,tasks,notes:[note],
+    messages:[{id:'other',demandId:'51',text:'未确认的分流方案',status:'stale'}]});
+  const ask=q=>FlowEvidence.answer(q,{row,records,stages});
+  const brief=ask('整理项目简报'),full=ask('起草项目交接文档');
+  assert.match(FlowEvidence.text(brief),/分区核对 3.*观察结束.*共 14 项跟进.*前 3 项/s);
+  assert.doesNotMatch(FlowEvidence.text(brief),/分区核对 4|未确认的分流方案/);
+  assert.match(FlowEvidence.text(full),/项目交接.*第 1 段.*请复核.*分区核对 12.*第 2 段.*先检查样本/s);
+  assert.doesNotMatch(FlowEvidence.text(full),/分区核对 13|未确认的分流方案/);
+  assert.equal(ask('所有待办').lines.length,13);
+  const unconfirmed=ask('看看建议');
+  assert.equal(ProjectContext.reviewRequired(unconfirmed),true);
+  assert.throws(()=>ProjectContext.draftText(unconfirmed,row),/核对/);
+  assert.equal(ProjectContext.reviewRequired(full),false);
+  const live=FlowEvidence.gather({row,stages,notes:[{...note,kind:'decision',text:'已封存段决定',at:'2026-12-20'}]});
+  const next=FlowEvidence.answer('项目交接',{row,stages,records:live});
+  assert.match(FlowEvidence.text(next),/先检查样本/);
+  assert.doesNotMatch(FlowEvidence.text(next),/已封存段决定/);
+});

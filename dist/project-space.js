@@ -135,7 +135,10 @@ globalThis.ProjectSpace=(()=>{
     if(page==='history')return ProjectStory.view(row,id);
     const info=itemsOf(row);
     if(page==='follow')return '<div class="v-stack"><section class="v-card">'+heading('跟进与安排')+
-      ([...info.recorded,info.plan].filter(Boolean).map(t=>'<div class="v-task">'+next(t,true)+'</div>').join('')||empty('暂无待跟进事项'))+
+      ([...info.recorded,info.plan].filter(Boolean).map(t=>{
+        const key=t.feedback?'f-'+t.feedback.id:t.ref?'r-'+t.ref.id:'';
+        return '<div class="v-task" data-v-task="'+esc(key)+'">'+next(t,true)+'</div>';
+      }).join('')||empty('暂无待跟进事项'))+
       '</section><section class="v-card">'+heading('实验结论与引用')+(projectProgress.evidence(row,info.refs,ProjectProof.slot).replace('<details ','<details open ')||latest(row,info.refs))+
       '</section><section class="v-card">'+feedbackLinked(row)+'</section></div>';
     if(page==='experiments')return '<div class="v-stack">'+experiment(row,true)+'<div class="request-detail">'+demandExperimentSummary(row,true)+'</div>'+
@@ -144,6 +147,23 @@ globalThis.ProjectSpace=(()=>{
         '<small>'+esc((stage.experimentArms||[]).map(a=>a.name+' · '+a.sid).join(' / '))+'</small></div>'+
         (row.archived||!stage.closed?'':'<button class="outline" data-experiment-link="'+row.id+'" data-run="'+stage.number+'">分析本段</button>')+'</div>').join('')+'</section>':'')+'</div>';
     return overview(row,info);
+  }
+  function locateTask(root,key){
+    if(!/^[fr]-[a-zA-Z0-9_-]{1,78}$/.test(key))return;
+    const id=key.slice(2);
+    // Restrict fallback lookup to records already rendered for this project.
+    // A completed task can still be opened from the original brief.
+    const target=root.querySelector('[data-v-task="'+key+'"]')||(key[0]==='f'?
+      root.querySelector('.feedback-linked [data-feedback-id="'+id+'"]'):
+      root.querySelector('.pp-evidence [data-v-review="'+id+'"]'));
+    if(!target){toast('这条跟进已移除或当前不可见。');return;}
+    target.classList.add('v-matched');
+    if(!target.matches('button'))target.tabIndex=-1;
+    requestAnimationFrame(()=>{
+      if(!target.isConnected)return;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:'center',behavior:'instant'});
+    });
   }
   function renderPage(){
     const match=route(window.location.hash||'#projects'),root=$('#project-space');
@@ -156,7 +176,7 @@ globalThis.ProjectSpace=(()=>{
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(!id)results();
-    else if(active&&page==='follow')void ProjectProof.mount(root,active);
+    else if(active&&page==='follow'){void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
     else if(active&&page==='history')ProjectStory.mount(root,active,docId);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){

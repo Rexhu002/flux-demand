@@ -144,13 +144,15 @@ const projectProgress=(()=>{
       (s.conclusion?'<p>'+esc(s.conclusion)+'</p>':'')+'</section>').join('');
     const citations=refs.filter(ref=>ref.lines?.length);
     const quotes=[...refs].sort((a,b)=>b.at.localeCompare(a.at)).map(ref=>{
+      const anchor=extra?' data-v-review="'+esc(ref.id)+'"':'';
       if(!ref.lines?.length){
-        return '<section><strong>'+esc(join([ref.date,'第 '+ref.segment+' 段','独立跟进']))+'</strong>'+
+        return '<section'+anchor+'><strong>'+esc(join([ref.date,'第 '+ref.segment+' 段','独立跟进']))+'</strong>'+
           '<p>'+esc(join([referenceStatusNames[referenceState(ref)],ref.action,ref.result]))+'</p></section>';
       }
       const links='<a class="scene-link" data-open-reference href="'+esc(referenceLink(row,ref))+'">核对第 '+ref.segment+' 段</a>'+
         (active(row)&&canRecordExperiment(row)?'<button type="button" class="scene-link" data-edit-reference="'+esc(ref.id)+'" data-row="'+row.id+'" data-intent="follow">'+(ref.action?'更新跟进':'补充跟进')+'</button>':'');
-      return referenceBrief(ref,links)+(extra?extra(ref):'');
+      const brief=referenceBrief(ref,links);
+      return extra?'<div'+anchor+'>'+brief+extra(ref)+'</div>':brief;
     }).join('');
     const caption=citations.length?'结论与引用 · '+citations.length+' 条引用':'结论与跟进记录';
     return '<details class="pp-evidence"><summary>'+caption+'</summary>'+decisions+

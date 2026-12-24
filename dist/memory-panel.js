@@ -99,7 +99,7 @@ globalThis.MemoryPanel=(()=>{
     if(s.type==='memory')return link(path(row,s.id,s.version),label||'查看原文');
     if(s.type==='intake')return button('review-'+(s.origin||'all'),'核对线索');
     const name={docs:'打开文档',experiments:'查看实验',history:'查看变更',follow:'查看跟进',overview:'概览'}[s.type];
-    return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:s.type==='history'?'changes':'',s.type==='docs'?s.version:undefined),label||name);
+    return link(FlowEvidence.href(row,s),label||name);
   }
   function response(row,answer,panel){
     if(answer.lessons)return '<section class="vm-answer vm-lessons"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+
@@ -112,7 +112,7 @@ globalThis.MemoryPanel=(()=>{
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p>'+ProjectProof.measurement(r)+'</div>').join('')+
       (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+browse+ProjectRecall.controls(answer)+(answer.focus?button('attention','查看本项目提醒 →'):'')+
       (answer.story?link(ProjectStory.path(row,answer.filter),'查看项目脉络 →'):'')+
-      (answer.lines.length&&!answer.queue?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
+      (answer.lines.length&&!ProjectContext.reviewRequired(answer)?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
   }
   function sourceCard(row,item,mini=false){
     const title=esc(clip(item.title,88));
@@ -345,7 +345,8 @@ globalThis.MemoryPanel=(()=>{
     const related=()=>ProjectContext.from(row,[],[],messages).records.filter(r=>!['next','note'].includes(r.group));
     function renderSources(){
       const all=related();
-      const mini=[all.find(r=>r.pending),all.find(r=>r.change),all.find(r=>r.group==='doc'),all.find(r=>r.reference)]
+      const pending=FlowEvidence.queueReply({proposals:true},ProjectInbox.topic(row)).lines[0];
+      const mini=[pending,all.find(r=>r.change),all.find(r=>r.group==='doc'),all.find(r=>r.reference)]
         .filter(Boolean).slice(0,3);
       root.querySelector('[data-memory-evidence]').innerHTML=(mini.map(r=>sourceCard(row,r,true)).join('')||
         empty('已有的文档、分段与项目建议会在这里出现。'))+(sourceWarning?'<small>'+esc(sourceWarning)+'</small>':'');
@@ -358,7 +359,7 @@ globalThis.MemoryPanel=(()=>{
       list.innerHTML=visible.map(r=>sourceCard(row,r)).join('')||empty('暂无匹配依据');
     }
     async function reloadSources(){
-      if(!panel)return;
+      if(!panel||tab!=='sources')return;
       const n=++ticket;
       try{
         const data=await ProjectInbox.evidence(row);
@@ -388,7 +389,8 @@ globalThis.MemoryPanel=(()=>{
     }
     function choose(name,selection){
       clearTimeout(delay);
-      tab=name;search.value='';loading++;
+      tab=name;search.value='';loading++;ticket++;
+      messages=[];sourceWarning=tab==='sources'?'正在读取项目建议':'';
       for(const b of root.querySelectorAll('.vm-tab'))b.setAttribute('aria-pressed',String(name===b.dataset.memory));
       filter.innerHTML=name==='notes'?noteOptions():
         opt('','全部来源')+Object.entries(groups).filter(([k])=>k!=='note').map(([k,label])=>opt(k,label)).join('');
@@ -397,6 +399,8 @@ globalThis.MemoryPanel=(()=>{
       segment.innerHTML=opt('','全部分段')+choices.map(i=>opt(String(i),'第 '+i+' 段',i===selection?.segment)).join('');
       search.placeholder=name==='notes'?'搜索记录与复核内容':'搜索文档、分段、建议…';
       applyScope();
+      if(tab==='sources')void reloadSources();
+      else renderSources();
     }
     function listScope(){
       const params={};
@@ -679,6 +683,7 @@ globalThis.MemoryPanel=(()=>{
     },options);
     document.addEventListener('project-topics-changed',()=>{
       if(active()&&answer?.queue&&ProjectIntake.outdated(row,answer))invalidateAnswer();
+      if(active()&&panel&&tab==='notes')renderSources();
     },options);
     ProjectSync.watch(capture,row,reason=>{
       resolver.invalidate();
@@ -697,9 +702,8 @@ globalThis.MemoryPanel=(()=>{
         segment.innerHTML=opt('','全部分段')+stages.map(i=>opt(String(i),'第 '+i+' 段')).join('');
         segment.hidden=!stages.length;
         for(const b of root.querySelectorAll('.vm-tab'))b.setAttribute('aria-pressed',String(b.dataset.memory==='notes'));
-        refresh();
+        refresh();renderSources();
       }else choose('notes',initial);
-      renderSources();reloadSources();
     }else refresh();
     cleanup=()=>{abort.abort();resolver.reset();modal?.close();clearTimeout(delay);};
   }

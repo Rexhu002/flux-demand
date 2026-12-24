@@ -75,7 +75,9 @@ async function main(){
     await verifyNoError();await shot('metrics');
     await section('memory');await latest.waitFor();
     assert.equal(await q('.vm-note').count(),2);
-    await contains(q('.vm-evidence'),/如流/);await shot('memory');
+    await contains(q('.vm-evidence'),/变更建议 · 1 条待确认/);
+    assert.doesNotMatch(await q('.vm-evidence').innerText(),/策略 B B3/);
+    await shot('memory');
     await enter('我怀疑点击波动与流量来源有关','记下');
     await contains(output,/已记录 · 待验证/);await contains(latest,/流量来源/);
     await latest.locator('[data-memory=verify]').click();
@@ -284,6 +286,11 @@ async function main(){
     await browse(page,url+projects,out);
     await page.close();page=await fresh();
     await browse(page,url+'/?edition=v2#projects',out,query);
+    const handoff=require('./project-handoff.cjs');
+    await page.close();page=await fresh();
+    await handoff(page,url+projects,out);
+    await page.close();page=await fresh();
+    await handoff(page,url+'/?edition=v2#projects',out,query);
     await page.close();page=await fresh(true);
     await require('./project-boundary.cjs')(page,url+'/?edition=v2#projects',out,query);
 

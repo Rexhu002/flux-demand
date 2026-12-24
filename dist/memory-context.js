@@ -6,13 +6,13 @@ globalThis.ProjectContext=(()=>{
   const scope=page=>page.next?'只读取最近一页，可在项目记忆中搜索更早的记录。':'';
   function from(row,heads=[],items=[],messages=[],snapshot=null){
     const stages=hasLinkedExperiment(row)?allSegments(row):[];
-    const info=projectProgress.one(row),lead=info.lead;
+    const info=projectProgress.one(row);
     const recorded=FlowMemory.latest([...heads,...items]);
     const refs=info.refs||[];
     const records=evidence.gather({row,stages,docs:ProjectWriter.docs(row),notes:recorded,messages,snapshot,refs,
       feedback:row.visibility==='private'?[]:feedbackRecords(),
-      lead:lead&&{...lead,owner:assignmentDisplay(lead.owner)||lead.owner}});
-    return {row,records,stages};
+      tasks:[...info.recorded.map(item=>({...item,owner:item.ref?item.owner:assignmentDisplay(item.owner)})),info.plan].filter(Boolean)});
+    return {row,records,stages,owner:demandOwnerText(row)};
   }
   async function numbers(row){
     const ref=await ProjectWriter.readSnapshot(row);
@@ -81,10 +81,17 @@ globalThis.ProjectContext=(()=>{
       if(filter.origin)answer.review=ProjectIntake.related(row,filter);
       return answer;
     }
+    const request=evidence.briefQuestion(question);
+    // A task lookup is already answered by the authorized follow-up list.
+    // Don't fetch messages, journal content or experiment data for it.
+    if(request==='actions'){
+      if(!store.current())throw Error('项目已切换，请重新提问。');
+      return evidence.answer(question,from(row));
+    }
     const filter=evidence.noteFilter(question);
-    const summary=!filter&&/进展|简报|近况|进度|最近|汇总|复盘|回顾|怎么样|项目摘要/.test(question);
+    const summary=!filter&&(request||/进展|简报|近况|进度|最近|汇总|复盘|回顾|怎么样|项目摘要/.test(question));
     const useData=summary||!filter&&/效果|数据|表现|涨幅|指标|消耗|转化|点击|CTR|CPA|CVR|结果|覆盖/i.test(question);
-    const useInbox=summary||/消息|如流|群里|群聊|待确认|建议/.test(question);
+    const useInbox=/消息|如流|群里|群聊|待确认|建议/.test(question);
     const [page,inbox,snapshot]=await Promise.all([
       store.load({limit:100,...filter}).catch(error=>{
         if([401,403,404].includes(error.status))throw error;
@@ -106,7 +113,9 @@ globalThis.ProjectContext=(()=>{
     if(result.lines.some(r=>r.item?.personal)&&row.visibility!=='private')result.privateOnly=true;
     return result;
   }
+  const reviewRequired=reply=>!!reply.queue||reply.lines.some(r=>r.pending||r.group==='message'&&!r.approved||r.source.type==='intake');
   function draftText(reply,row){
+    if(reviewRequired(reply))throw Error('请先核对待处理事项，已收录的手记可用于文档。');
     // A captured excerpt is quoted text. Only the link to the authorized
     // source below should become a clickable Markdown citation.
     const quote=s=>String(s||'').replace(/\[([^\]\n]+)\]\(/g,'［$1］(')
@@ -114,11 +123,9 @@ globalThis.ProjectContext=(()=>{
     const label=r=>({memory:'项目记忆',experiments:'实验与分析',follow:'跟进与结论',history:'变更记录',
       inbox:'项目建议',intake:'待收录线索',docs:'项目文档',overview:'概览'})[r.source.type];
     const parts=reply.lines.map(r=>{
-      const {type,id,version}=r.source;
-      const page=['inbox','intake'].includes(type)?'memory':type;
-      const href=ProjectSpace.path(row,page,['memory','docs'].includes(type)?id:type==='history'?'changes':'',['memory','docs'].includes(type)?version:undefined);
+      const {version}=r.source;
+      const href=evidence.href(row,r.source);
       const info=['['+label(r)+(version?' v'+version:'')+']('+href+')',r.local?.slice(0,16)||r.at&&activityTime(r.at)];
-      if(type==='inbox'&&r.pending)info.push('生成时仍待确认');
       const lines=r.measurement?.map(quote).join('\n');
       const sample=lines?'\n\n'+(lines.length<=18000?lines:'原引用明细较长，请从下方手记版本查看完整数据。'):'';
       return '## '+quote(r.title).replace(/[\r\n]+/g,' ')+'\n'+quote(r.text)+sample+'\n\n> 依据 · '+info.filter(Boolean).join(' · ');
@@ -126,10 +133,9 @@ globalThis.ProjectContext=(()=>{
     return [...parts,reply.notice].filter(Boolean).join('\n\n');
   }
   function draft(row,reply){
-    if(reply.queue)throw Error('请先核对待处理事项，已收录的手记可用于文档。');
     if(reply.lessons)throw Error('历史项目仅供回查，请在原项目核对来源。');
     if(reply.privateOnly)throw Error('回答含仅自己可见的记录，不能写入共享文档。');
     ProjectWriter.assistantDraft(row,row.title+' · '+reply.title.replace(row.title+' · ',''),draftText(reply,row));
   }
-  return {from,ask,draft,draftText,story,recap};
+  return {from,ask,draft,draftText,story,recap,reviewRequired};
 })();
