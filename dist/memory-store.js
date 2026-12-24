@@ -1,0 +1,103 @@
+'use strict';
+globalThis.FlowMemoryStore=(()=>{
+  function seed(row){
+    if(row.id!==1001||row.visibility==='private')return [];
+    const entries=[
+      ['decision','先保留基线和两组策略，核对完整日覆盖后再讨论放量。','sample-plan'],
+      ['hypothesis','怀疑策略 C 的深转化变化与素材组合有关，等数据齐全后复核。','sample-review']
+    ];
+    return entries.map(([kind,text,id],i)=>({
+      seq:i+1,mine:true,op:'add',version:1,kind,id:'sample-note-'+i,text,state:'open',result:'',
+      author:'林可（模拟）',by:'林可（模拟）',at:i?row.updated:row.created,created:i?row.updated:row.created,
+      segment:i?(row.segmentHistory||[]).length+1:1,personal:false,doc:{id,version:1},demandVersion:'demo'
+    }));
+  }
+  function open(row){
+    const key=ProjectSpace.userKey(),storageKey=key+'/memory/'+row.id;
+    const current=()=>key===ProjectSpace.userKey()&&!workspaceState.access?.restricted&&rows.includes(row);
+    const expected=demoMode?'demo':workspaceState.access?.demandVersions?.[row.id];
+    const check=()=>{
+      if(!current())throw Error('当前项目或账号已变化，请重新进入项目。');
+    };
+    async function network(params,body){
+      check();
+      const url=new URL('/api/project-memory',location.origin);
+      url.search=new URLSearchParams({...params,id:row.id,company:companyId});
+      const response=await fetch(url,{credentials:'same-origin',cache:'no-store',...(body?{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+      const result=await response.json().catch(()=>null);
+      check();
+      if(!response.ok||!result)throw Object.assign(Error(result?.error||'项目记忆暂时不可用，请重试。'),{status:response.status});
+      return result;
+    }
+    function localEvents(){
+      const raw=localStorage.getItem(storageKey);
+      if(raw===null)return seed(row);
+      const events=JSON.parse(raw);
+      if(!Array.isArray(events)||events.some(n=>!n||!FlowMemory.validId(n.id)||!Object.hasOwn(FlowMemory.kinds,n.kind)||
+          !Object.hasOwn(FlowMemory.states,n.state)||!Number.isSafeInteger(n.version)||!Number.isSafeInteger(n.seq)||
+          !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
+      return events;
+    }
+    function localPage({before,limit=40,history,kind,q,withdrawn}){
+      const events=localEvents(),latest=FlowMemory.latest(events);
+      let list=history?events.filter(e=>e.id===history).reverse():latest.filter(e=>
+        (e.state==='withdrawn')===(withdrawn==='1')&&(!kind||kind===e.kind)&&
+        (!q||(e.text+'\n'+e.result).toLowerCase().includes(q.toLowerCase())));
+      if(before)list=list.filter(e=>e.seq<before);
+      const heads=Object.keys(FlowMemory.kinds).flatMap(k=>{
+        const items=latest.filter(e=>e.kind===k&&e.state==='open');
+        return items.length?[{...items[0],count:items.length}]:[];
+      });
+      return {items:list.slice(0,limit),next:list.length>limit?list[limit-1].seq:null,heads,
+        version:'demo',archived:!!row.archived,personal:row.visibility==='private'};
+    }
+    const load=async(params={})=>{
+      check();return demoMode?localPage(params):network(params);
+    };
+    function commit(c){
+      check();
+      const events=localEvents(),prior=FlowMemory.latest(events).find(e=>e.id===c.id);
+      const dup=events.find(e=>e.eventId===c.eventId);
+      if(dup)return {item:dup,replayed:true};
+      if(row.archived)throw Error('已归档项目不能更新记录。');
+      const item=FlowMemory.evolve(prior,c,{author:workspaceState.access?.viewer?.name||'演示访客',at:new Date().toISOString(),
+        docs:ProjectWriter.docs(row),segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'});
+      Object.assign(item,{mine:true,eventId:c.eventId,seq:(events.at(-1)?.seq||0)+1});
+      try{localStorage.setItem(storageKey,JSON.stringify([...events,item]));}
+      catch{throw Error('浏览器未能保存记录，输入已保留。请检查本机存储空间。');}
+      return {item};
+    }
+    const retry=new Map();
+    async function save(values){
+      check();
+      if(workspaceState.access?.publicReadOnly||row.archived)throw Error('项目只读');
+      if(!expected)throw Error('请刷新页面，重新读取当前项目版本。');
+      const body=JSON.stringify(values);
+      const c=FlowMemory.command({...values,demandVersion:expected,eventId:retry.get(body)||activityUuid()});
+      retry.set(body,c.eventId);
+      const res=demoMode?await (navigator.locks?navigator.locks.request(storageKey,()=>commit(c)):commit(c)):await network({},c);
+      retry.delete(body);
+      document.dispatchEvent(new CustomEvent('project-memory-changed',{detail:{key,id:row.id}}));
+      return res.item;
+    }
+    return {load,save,key,current,storageKey,expected};
+  }
+  async function signals(list){
+    if(!list.length||workspaceState.access?.restricted)return [];
+    if(demoMode){
+      const pages=await Promise.all(list.map(async row=>{
+        const {heads}=await open(row).load({limit:1});
+        return heads.filter(n=>['blocker','hypothesis'].includes(n.kind)).map(n=>({
+          demand:row.id,kind:n.kind,count:n.count,sample:n.kind==='blocker'?n.text.slice(0,100):null}));
+      }));
+      return pages.flat();
+    }
+    const url=new URL('/api/project-memory',location.origin);
+    url.search=new URLSearchParams({view:'signals',ids:list.map(r=>r.id).join(','),company:companyId});
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store'});
+    if(!response.ok)throw Error('暂时无法读取项目提醒');
+    return (await response.json()).items;
+  }
+  return {open,signals};
+})();

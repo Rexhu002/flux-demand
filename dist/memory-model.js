@@ -1,0 +1,102 @@
+'use strict';
+// Shared command rules for authenticated writes and the isolated public rehearsal.
+// Only explicit user records are stored here. Assistant text and IM proposals are separate sources.
+globalThis.FlowMemory=(()=>{
+  const kinds={progress:'进展',decision:'决定',hypothesis:'待验证',blocker:'阻塞'};
+  const states={open:'',supported:'有证据支持',refuted:'未获支持',resolved:'已解决',withdrawn:'已撤回'};
+  const operations={add:'记录',correct:'更正',verify:'复核',reopen:'重新打开',withdraw:'撤回'};
+  const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(id);
+  function fail(message,status=400){throw Object.assign(Error(message),{status});}
+  function only(value,keys){
+    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k)))fail('项目记录含有未知字段');
+  }
+  function body(value){
+    if(typeof value!=='string'||!value.trim()||value.length>2000||value.includes('\u0000'))fail('请填写 1 至 2000 字的记录');
+    return value.trim();
+  }
+  function command(input){
+    const op=input?.op;
+    if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
+    const edit=op==='add'||op==='correct',verify=op==='verify';
+    only(input,['eventId','op','demandVersion',...(op!=='add'?['id','baseVersion']:[]),
+      ...(edit?['kind','text']:[]),...(verify?['state','result']:[]),...(edit||verify?['doc']:[])]);
+    const {eventId,demandVersion,id,baseVersion,kind,state,doc}=input;
+    if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100)fail('记录编号或项目版本无效');
+    if(op!=='add'&&(!validId(id)||!Number.isSafeInteger(baseVersion)||baseVersion<1))fail('请选择要更新的记录');
+    if(edit&&(typeof kind!=='string'||!Object.hasOwn(kinds,kind)))fail('请选择记录类型');
+    if(verify&&!['supported','refuted','resolved'].includes(state))fail('请选择复核结果');
+    if(doc!==undefined){
+      only(doc,['id','version']);
+      if(!validId(doc.id)||!Number.isSafeInteger(doc.version)||doc.version<1)fail('关联文档无效');
+    }
+    return {op,eventId,demandVersion,...(op==='add'?{}:{id,baseVersion}),...(edit?{kind,text:body(input.text)}:{}),
+      ...(verify?{state,result:input.result==null||input.result===''?'':body(input.result)}:{}),
+      ...(doc?{doc:{id:doc.id,version:doc.version}}:{})};
+  }
+  function evolve(before,c,{at,author,segment,docs,personal}){
+    if(c.op!=='add'){
+      if(!before||before.id!==c.id||before.version!==c.baseVersion||before.state==='withdrawn')
+        fail('记录已变化，请查看最新版本后再操作。',409);
+      if(!!before.personal!==!!personal)fail('项目可见范围已变化，请在原可见范围内更新记录。',409);
+    }
+    if(c.doc&&!docs?.some(d=>d.id===c.doc.id&&d.version===c.doc.version&&!d.archived))
+      fail('关联文档已更新或归档，请重新核对版本。',409);
+    const next={...before,id:before?.id||c.eventId,version:(before?.version||0)+1,op:c.op,
+      created:before?.created||at,by:before?.by||author,at,author,personal:!!personal,
+      segment:before?before.segment:segment,recordedSegment:segment,demandVersion:c.demandVersion};
+    if(c.op==='withdraw')return {...next,state:'withdrawn'};
+    if(c.op==='verify'){
+      if(before.state!=='open'||!(before.kind==='hypothesis'&&['supported','refuted'].includes(c.state)||
+         before.kind==='blocker'&&c.state==='resolved'))fail('这条记录当前不能这样复核。',409);
+      return {...next,state:c.state,result:c.result,verificationDoc:c.doc||null};
+    }
+    if(c.op==='reopen'&&before.state==='open')fail('记录仍在跟进中。',409);
+    if(c.op==='correct'||c.op==='add'){
+      next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
+    }
+    return {...next,state:'open',result:'',verificationDoc:null};
+  }
+  function latest(events){
+    const byId=new Map();
+    for(const event of events)if((byId.get(event.id)?.version||0)<event.version)byId.set(event.id,event);
+    return [...byId.values()].sort((a,b)=>b.seq-a.seq);
+  }
+  const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
+  // Never treat a question, tentative plan or assistant guess as a confirmed change.
+  function classify(text){
+    const t=String(text||'').trim();
+    if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|类似项目|历史上|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
+      return 'ask';
+    if(/(?:猜测|假设|怀疑|待验证|需要验证|可能|不确定|或许|我觉得|我认为|我在想|猜想|疑似)/.test(t))return 'hypothesis';
+    if(/(?:已解除|已解决|已恢复|不再阻塞|没有阻塞|不卡了|解除阻塞|已排除|已打通|已修复)/.test(t))return 'progress';
+    if(/(?:阻塞|被卡|卡在|卡住|受阻|缺少权限|无法继续|被阻|阻碍)/.test(t))return 'blocker';
+    if(!/(拟定|尚未|还没|没[有做]|未决定|未确认|预计|打算|准备|计划|建议|等确认|待确认|考虑|如果|是否|暂未)/.test(t)&&
+      /(?:决定|已确定|达成一致|敲定|确定先|已确认|拍板|暂不放量|先不放量)/.test(t))return 'decision';
+    return 'progress';
+  }
+  function review(item,docs,segment){
+    const flags=[];
+    if(item.segment&&segment&&item.segment!==segment)flags.push('已切至第 '+segment+' 段');
+    for(const ref of [item.doc,item.verificationDoc]){
+      if(!ref)continue;
+      const doc=docs.find(d=>d.id===ref.id);
+      if(!doc||doc.archived)flags.push('原文档不可用');
+      else if(doc.version!==ref.version)flags.push('文档 v'+ref.version+' 已更新至 v'+doc.version);
+    }
+    return [...new Set(flags)];
+  }
+  // These phrases only offer a preview. They do not infer delivery, an end
+  // date, a traffic share or a SID from a discussion about a possible change.
+  function statusHint(item,current){
+    if(!item||item.state!=='open'||!['progress','decision'].includes(item.kind))return '';
+    const text=item.text.trim();
+    if(/[?？]|是否|如果|考虑|不|未|计划|准备|可能|下周|预计|明天|打算|建议|之后|等到|假设|暂缓|取消|没有|恢复|重启|以为|听说|上周|去年|上次|曾经|历史|此前|过去|后来|已经重新|吗|呢/.test(text))return '';
+    const choices=[['暂停',/(?:项目|需求|实验|决定|确认)(?:已|已经|先|暂时|要)?暂停(?:项目|需求|实验|了|推进|$|[，,。； ])/],
+      ['实验中',/(?:已经|已|正式|今天)开始实验(?:了|$|[，,。； ])|(?:项目|需求)(?:已|已经)进入实验阶段/],
+      ['开发中',/(?:研发|项目|需求)(?:已经|已)?(?:开始开发|进入开发阶段|开工)/],
+      ['已结束',/(?:项目|需求)(?:已经|已)结束/]];
+    const found=choices.filter(([,pattern])=>pattern.test(text));
+    return found.length===1&&found[0][0]!==current?found[0][0]:'';
+  }
+  return {review,statusHint,kinds,states,operations,stateName,validId,command,evolve,latest,classify};
+})();

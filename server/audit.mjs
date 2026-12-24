@@ -2,6 +2,7 @@ import {hydrateSidDaily} from './sid-storage.mjs';
 import {usageDemandEditStatement} from './usage.mjs';
 
 const auditLabels={
+  'project.memory':'更新项目记忆',
   'identity.bind':'绑定公司账号','demand.create':'创建需求','demand.remove':'删除需求','demand.archive':'更新归档状态',
   'demand.status':'更新需求状态','demand.schedule':'调整研发排期','demand.priority':'调整优先级',
   'demand.edit':'更新需求','demand.restore':'从备份导入需求','experiment.group':'调整实验分组',

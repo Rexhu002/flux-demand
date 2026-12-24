@@ -1,3 +1,4 @@
+import {projectMemoryApi} from './project-memory.mjs';
 import {agentApi} from './agent.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {experimentSourceApi} from './experiment-sources.mjs';
@@ -202,6 +203,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
     const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
     const manager={...verified,managementRole,workAssistant,entitlement};
+    if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name);
     if(url.pathname==='/api/experiment-data'){
       const grant=companyGrants.find(e=>e.roleId===team.memberRole);
       if(!managementRole&&!grant)refuse();

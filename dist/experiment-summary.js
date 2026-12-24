@@ -206,11 +206,22 @@ function compactExperimentResult(candidates,method,source,reason='',row){
     (others?'<small class="compact-changes">'+others+'</small>':!best?'<small>'+esc(reason||(did?'等待干预前后完整数据':'等待完整日数据'))+'</small>':'')+'</span>';
 }
 // Project cards must attribute each secondary metric to the same comparison.
-function projectComparisons(run,stage,method,candidates){
+function projectCoverage(run,stage,method,candidates){
   const did=method==='did',metric=experimentMetricSpec(run);
   const bounds=reportDates.limits(stage,method);
   const eligible=bounds&&reportDates.inspect(bounds,bounds.start,bounds.through,[]);
   const pairs=did?run.overview.didPairs:run.overview.pairs;
+  return candidates.map(item=>{
+    const pair=pairs.find(p=>JSON.stringify([!!p.split,p.control,p.treatment])===item.pairKey);
+    const days=pair?.metricDays?.[metric.key]||pair;
+    const count=(n,total)=>n+(total>=n&&n>0?'/'+total:'')+' 天';
+    const coverage=did?'干预前 '+count(days.pre,eligible?.pre)+' · 干预后 '+count(days.post,eligible?.post):'有效 '+count(days.n,run.eligible??eligible?.post);
+    return coverage;
+  });
+}
+function projectComparisons(run,stage,method,candidates){
+  const did=method==='did',coverage=projectCoverage(run,stage,method,candidates);
+  const metric=experimentMetricSpec(run);
   const source=run.aggregation==='workspace'?'工作区数据':'外部取数';
   const metricCell=(item,key)=>{
     const change=item.changes?.[key],net=item.net?.[key];
@@ -219,13 +230,9 @@ function projectComparisons(run,stage,method,candidates){
       groupNumber(value,({cost:' 元',cpa:' 元',ctr:' 个百分点',cvr:' 个百分点'})[key]||' 次',true):'—';
     return '<span>'+esc(poolCountLabels[key]||poolMetricNames[key])+' <b class="exp-delta-'+(value>0?'up':value<0?'down':'flat')+'">'+esc(formatted)+'</b></span>';
   };
-  const entries=candidates.map(item=>{
-    const pair=pairs.find(p=>JSON.stringify([!!p.split,p.control,p.treatment])===item.pairKey);
-    const days=pair?.metricDays?.[metric.key]||pair;
-    const count=(n,total)=>n+(total>=n&&n>0?'/'+total:'')+' 天';
-    const coverage=did?'干预前 '+count(days.pre,eligible?.pre)+' · 干预后 '+count(days.post,eligible?.post):'有效 '+count(days.n,run.eligible??eligible?.post);
+  const entries=candidates.map((item,i)=>{
     const keys=[...new Set([metric.key,'cost','click','deep','ctr','cvr','cpa'])];
-    return '<span class="v-comparison"><span class="v-compare-label"><strong>'+esc(item.group)+'</strong><small>'+esc(coverage)+'</small></span>'+
+    return '<span class="v-comparison"><span class="v-compare-label"><strong>'+esc(item.group)+'</strong><small>'+esc(coverage[i])+'</small></span>'+
       '<span class="v-values">'+keys.map(k=>metricCell(item,k)).join('')+'</span></span>';
   });
   return '<span class="v-comparisons" data-summary-source="'+(run.aggregation==='workspace'?'workspace':'external')+'" data-summary-method="'+method+'">'+

@@ -6,6 +6,7 @@ globalThis.ProjectWriter=(()=>{
     '实验分析':'## 对比范围\n\n## 实验数据\n\n## 观察与局限\n\n## 下一步',
     '笔记':''
   };
+  const savedDay=ts=>new Date(Date.parse(ts)+8*3600000).toISOString().slice(0,10);
   const suffix=row=>'/documents/'+row.id;
   const route=(row,id)=>ProjectSpace.path(row,'docs',id);
   const draftKey=(row,id)=>ProjectSpace.userKey()+suffix(row)+'/draft/'+(id||'new');
@@ -44,7 +45,7 @@ globalThis.ProjectWriter=(()=>{
   }
   function item(row,d,current){
     return '<a class="vw-item" href="'+route(row,d.id)+'" '+(current?'aria-current="page"':'')+'>'+icon('docs')+'<span>'+esc(d.title)+
-      '<small>'+d.kind+' · v'+d.version+' · '+esc(d.updated.slice(0,10))+(d.archived?' · 已归档':'')+(getDraft(row,d.id)?' · 有草稿':'')+'</small></span></a>';
+      '<small>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+(d.archived?' · 已归档':'')+(getDraft(row,d.id)?' · 有草稿':'')+'</small></span></a>';
   }
   function recent(row){
     return prd(row)+docs(row).filter(d=>!d.archived).slice(0,3).map(d=>item(row,d)).join('')+
@@ -55,11 +56,22 @@ globalThis.ProjectWriter=(()=>{
     return id?list.find(d=>d.id===id):list.find(d=>!d.archived);
   }
   const act=(key,text,style='outline')=>'<button class="'+style+'" type="button" data-vw="'+key+'">'+text+'</button>';
+  function assistantDraft(row,title,text,assistant='local'){
+    if(!rows.includes(row)||row.archived||workspaceState.access?.restricted||workspaceState.access?.publicReadOnly)
+      throw Error('当前项目无法创建文档。');
+    const slot=blankId(row);
+    const origin=assistant==='company'?'公司 AI 生成':'助理整理';
+    const body='> '+origin+' · '+reportToday()+' · AD-'+row.id+' · 请核对依据后再使用\n\n'+text;
+    if(body.length>30000)throw Error('内容超出文档长度，请缩小范围。');
+    try{sessionStorage.setItem(draftKey(row,slot),JSON.stringify({title:title.slice(0,100),body,version:0,kind:'笔记',assistant}));}
+    catch{throw Error('浏览器无法暂存草稿，请检查存储空间。');}
+    window.location.hash=route(row,slot);
+  }
   function article(d){
-    return '<article class="vw-article"><h1>'+esc(d.title)+'</h1>'+ProjectDocs.markdown(d.body)+'</article>';
+    return '<article class="vw-article">'+(d.assistant&&!d.body.startsWith(d.assistant==='company'?'> 公司 AI 生成 ·':'> 助理整理 ·')?'<small class="vm-provenance">'+(d.assistant==='company'?'含公司 AI 生成内容':'含助理整理内容')+' · 请核对原始依据</small>':'')+'<h1>'+esc(d.title)+'</h1>'+ProjectDocs.markdown(d.body)+'</article>';
   }
   function reader(row,d,locked){
-    return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(d.updated.slice(0,10))+'</span><div>'+
+    return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+'</span><div>'+
       (d.previous?act('previous','上一版','v-link'):'')+act('download','下载 MD','v-link')+
       (!locked&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'?
         act('follow',icon('flag')+' 记录跟进','outline'):'')+
@@ -138,21 +150,43 @@ globalThis.ProjectWriter=(()=>{
   }
   function cardSnapshot(row,stage){
     if(!projectProgress.canCopy(row))return;
-    const card=document.querySelector('#project-space .v-data .pool-experiment-result');
+    const card=document.querySelector('#project-space [data-v-result-for="'+row.id+'"] .pool-experiment-result');
     const badge=card?.querySelector('[data-compact-ready] .v-comparisons')||card?.querySelector('.compact-fallback .v-comparisons');
     if(!badge||card.querySelector('.summary-read-warning'))return;
     const {summarySource:source,summaryMethod:method}=badge.dataset;
     const run=source==='workspace'?workspaceSegmentOverview(row):
       demoMode?demoExperimentSummary(row,method):badge.closest('experiment-availability')?.lastSummary;
+    return overviewRef(row,stage,run,method,source);
+  }
+  function overviewRef(row,stage,run,method,source){
     if(!run?.overview||Number(run.segment)!==stage.number)return;
-    const b=reportDates.limits(overviewStage(row,stage),method);
+    const scope=overviewStage(row,stage);
+    const b=reportDates.limits(scope,method);
     if(!b)return;
     const ref={segment:stage.number,analysisMetric:experimentMetricSpec(run).key,windowSpec:run.did,
       source,method,places:trackPlacements(stage),period:{start:b.start,through:b.through,range:'overview'},
       date:reportToday(),time:new Date().toISOString(),versions:run.configVersion?[run.configVersion]:[]};
     ref.lines=method==='did'?didOverviewLines(run,ref):overviewQuoteLines(run,ref.analysisMetric,'',true);
     if(!ref.lines.length)return;
-    return ref;
+    const groups=method==='did'?externalDidCandidates(run):externalOrdinaryCandidates(run);
+    const days=projectCoverage(run,scope,method,groups);
+    return {...ref,coverage:groups.map((g,i)=>g.group+' · '+days[i])};
+  }
+  // For recall outside the overview tab, read the same paired summaries. This
+  // only reads the last persisted data, and never refreshes an upstream source.
+  async function readSnapshot(row){
+    if(!projectProgress.canCopy(row)||!hasLinkedExperiment(row)||row.archived)return;
+    const stage=activeSegment(row),visible=cardSnapshot(row,stage);
+    if(visible)return visible;
+    const w=summaryDidWindow(row),method=w?'did':'ordinary';
+    const run=demoMode?demoExperimentSummary(row,method):
+      (await externalRequest(companyId,{view:'summaries',overview:'1',ids:String(row.id)})).runs?.find(r=>String(r.demand)===String(row.id));
+    if(run&&Number(run.segment)===stage.number){
+      const key=x=>x&&[x.start,x.intervention,x.end,x.baselineEnd].filter(Boolean).join('/');
+      if(w&&key(w)!==key(run.did))return;
+      return overviewRef(row,stage,{...run,analysisMetric:row.analysisMetric},method,'external');
+    }
+    return overviewRef(row,stage,workspaceSegmentOverview(row),method,'workspace');
   }
   function analyze(row,sample=null){
     const stage=sample?allSegments(row).find(s=>s.number===sample.segment):activeSegment(row);
@@ -232,7 +266,7 @@ globalThis.ProjectWriter=(()=>{
     const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0;
     function fields(form){
-      return {title:form.elements.title.value,kind:form.elements.kind.value,body:form.elements.body.value,version:base};
+      return {title:form.elements.title.value,kind:form.elements.kind.value,body:form.elements.body.value,version:base,assistant:d?.assistant||getDraft(row,slot)?.assistant};
     }
     function remember(form){
       const hint=form.querySelector('[data-draft]');
@@ -337,5 +371,5 @@ globalThis.ProjectWriter=(()=>{
     };
     const form=host.querySelector('form');if(form)bind(form);
   }
-  return {recent,render,mount,analyze,capture,recall,docs};
+  return {recent,render,mount,analyze,capture,recall,docs,assistantDraft,cardSnapshot,readSnapshot};
 })();

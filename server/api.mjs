@@ -221,6 +221,11 @@ function identity(collection,row){
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     const instant=s=>text(s,32)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;
     const statuses=['待跟进','跟进中','已处理'];
+    if(row.sourceMemory!==undefined){
+      const record=row.sourceMemory;
+      if(!row.demandId||!record||!text(record.id,80)||!/^[a-zA-Z0-9_-]+$/.test(record.id)||
+        !Number.isSafeInteger(record.version)||record.version<1||Object.keys(record).length!==2)invalid('请核对关联的项目记忆');
+    }
     if(row.sourceDoc!==undefined){
       const doc=row.sourceDoc;
       if(!row.demandId||!doc||!text(doc.id,64)||!/^[a-zA-Z0-9_-]+$/.test(doc.id)||

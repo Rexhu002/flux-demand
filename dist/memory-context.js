@@ -1,0 +1,74 @@
+'use strict';
+// Assemble evidence at read time under the current account. No indexed copies
+// of the IM inbox, PRD targets, drafts, or mutable experiment results.
+globalThis.ProjectContext=(()=>{
+  const evidence=FlowEvidence;
+  const scope=page=>page.next?'只读取最近一页，可在项目记忆中搜索更早的记录。':'';
+  function from(row,heads=[],items=[],messages=[],snapshot=null){
+    const stages=hasLinkedExperiment(row)?allSegments(row):[];
+    const info=projectProgress.one(row),lead=info.lead;
+    const recorded=FlowMemory.latest([...heads,...items]);
+    const refs=info.refs||[];
+    const records=evidence.gather({row,stages,docs:ProjectWriter.docs(row),notes:recorded,messages,snapshot,refs,
+      feedback:row.visibility==='private'?[]:feedbackRecords(),
+      lead:lead&&{...lead,owner:assignmentDisplay(lead.owner)||lead.owner}});
+    return {row,records,stages};
+  }
+  async function numbers(row){
+    const ref=await ProjectWriter.readSnapshot(row);
+    if(!ref)return;
+    return {segment:ref.segment,at:ref.time,title:['第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',
+      ref.method==='did'?'DID 相对净变化':'普通实验',ref.places?.join('、')].filter(Boolean).join(' · '),
+      text:[referencePeriodText(ref.period),...ref.lines,...ref.coverage,ref.versions.length?'配置版本 '+ref.versions.join('、'):''].filter(Boolean).join('\n')};
+  }
+  async function ask(row,question){
+    const store=FlowMemoryStore.open(row);
+    if(evidence.historyQuestion(question)){
+      if(!store.current()||row.visibility==='private'||workspaceState.access?.restricted)return {
+        title:'类似项目',lines:[],notice:'仅在可共享的项目内查找同空间历史项目。'};
+      const projects=rows.filter(r=>r.id!==row.id&&r.visibility!=='private'&&
+        (r.archived||r.state==='已结束'||r.segmentHistory?.length||r.conclusion)).map(r=>({row:r,stages:allSegments(r)}));
+      const lines=evidence.analogous(row,projects);
+      return {title:'同空间的类似项目',lines,privateOnly:true,notice:lines.length?
+        '按版位、类别和主指标匹配。历史结论仅供回查，不能代替当前实验结果。':
+        '没有找到同版位或同类同指标的可见历史项目。'};
+    }
+    const summary=/进展|简报|近况|进度|最近|汇总|复盘|回顾|怎么样|项目摘要/.test(question);
+    const useData=summary||/效果|数据|表现|涨幅|指标|消耗|转化|点击|CTR|CPA|CVR|结果|覆盖/i.test(question);
+    const useInbox=summary||/消息|如流|群里|群聊|待确认|建议/.test(question);
+    const [page,inbox,snapshot]=await Promise.all([
+      store.load({limit:100}).catch(error=>{
+        if([401,403,404].includes(error.status))throw error;
+        return {items:[],heads:[],failed:true};
+      }),
+      useInbox?ProjectInbox.evidence(row).catch(()=>({messages:[],failed:true})):null,
+      useData?numbers(row).catch(()=>({failed:true})):null
+    ]);
+    if(!store.current())throw Error('项目已切换，请重新提问。');
+    if(page.version&&store.expected&&store.expected!==page.version)throw Error('需求有新版本，请刷新工作台后再提问。');
+    const ctx=from(row,page.heads,page.items,inbox?.messages||[],snapshot?.failed?null:snapshot);
+    const result=evidence.answer(question,{...ctx,inboxFailed:inbox?.failed});
+    result.notice=[result.notice,page.failed?'个人和团队记录读取失败。':scope(page),
+      inbox?.limited?'消息仅取最近一页。':'',snapshot?.failed?'未能读取最新实验概览。':''].filter(Boolean).join(' ');
+    if(result.lines.some(r=>r.item?.personal)&&row.visibility!=='private')result.privateOnly=true;
+    return result;
+  }
+  function draftText(reply,row){
+    const label=r=>({memory:'项目记忆',experiments:'实验与分析',follow:'跟进与结论',history:'变更记录',
+      inbox:'项目建议',docs:'项目文档',overview:'概览'})[r.source.type];
+    const parts=reply.lines.map(r=>{
+      const {type,id,version}=r.source;
+      const page=type==='inbox'?'memory':type;
+      const href=ProjectSpace.path(row,page,['memory','docs'].includes(type)?id:'');
+      const info=['['+label(r)+(version?' v'+version:'')+']('+href+')',r.at&&activityTime(r.at)];
+      if(type==='inbox'&&r.pending)info.push('生成时仍待确认');
+      return '## '+r.title+'\n'+r.text+'\n\n> 依据 · '+info.filter(Boolean).join(' · ');
+    });
+    return [...parts,reply.notice].filter(Boolean).join('\n\n');
+  }
+  function draft(row,reply){
+    if(reply.privateOnly)throw Error('回答含仅自己可见的记录，不能写入共享文档。');
+    ProjectWriter.assistantDraft(row,row.title+' · '+reply.title.replace(row.title+' · ',''),draftText(reply,row));
+  }
+  return {from,ask,draft,draftText};
+})();

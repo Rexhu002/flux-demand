@@ -60,9 +60,10 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
   const inProject=projectFeedback()&&!!link;
   const project=inProject&&rows.find(r=>r.id===link);
   const owners=project&&!item?demandOwners(project):[];
+  const memory=item?.sourceMemory||draft?.sourceMemory;
   const origin=item?.sourceDoc||draft?.sourceDoc;
   const doc=origin&&project&&ProjectWriter.docs(project).find(d=>d.id===origin.id);
-  const context=doc?'<p class="v-doc-origin">'+icon('docs')+esc(doc.title)+' · v'+Number(origin.version)+
+  const context=memory?'<p class="v-doc-origin">'+icon('docs')+'项目记忆 · v'+Number(memory.version)+' · 已带入原文，可改为行动项</p>':doc?'<p class="v-doc-origin">'+icon('docs')+esc(doc.title)+' · v'+Number(origin.version)+
     (doc.version===origin.version?'':' · 文档已更新')+'</p>':'';
   const linkedRows=rows.filter(r=>!r.archived||r.id===link);
   const history=item?.updates.length?'<section class="feedback-history"><h3>跟进记录</h3><ol>'+[...item.updates].reverse().map(u=>'<li><small>'+esc(activityTime(u.at))+' · '+esc(u.status)+'</small><p>'+esc(u.note)+'</p></li>').join('')+'</ol></section>':'';
@@ -80,6 +81,7 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>关闭</button>'+
     (readonly?'':'<button class="primary" type="submit">'+(item||inProject?'保存跟进':'保存反馈')+'</button>')+
     (readonly||item||inProject?'':'<button type="submit" class="outline" data-feedback-continue title="保存后沿用会议日期和关联需求">保存并继续</button>')+'</div></form>');
+  if(memory&&project)dialog.querySelector('#feedback-form').sourceMemory={id:memory.id,version:memory.version};
   if(doc)dialog.querySelector('#feedback-form').sourceDoc={id:doc.id,version:origin.version};
   if(!readonly)dialog.querySelector(item?'[name="note"]':'[name="text"]').focus();
 }
@@ -116,6 +118,8 @@ document.addEventListener('submit',async e=>{
   const now=new Date().toISOString(),status=old?field('status'):'待跟进',note=field('note');
   const entry={id,text:field('text'),meetingDate:field('meetingDate'),meeting:field('meeting'),owner:field('owner'),dueDate:field('dueDate'),
     demandId:Number(field('demandId'))||null,status,createdAt:old?.createdAt||now,updatedAt:now,updates:old?.updates||[]};
+  const memory=old?.sourceMemory||form.sourceMemory;
+  if(memory&&entry.demandId===(old?.demandId??Number(form.dataset.back)))entry.sourceMemory=memory;
   const origin=old?.sourceDoc||form.sourceDoc;
   if(origin&&entry.demandId===(old?.demandId??Number(form.dataset.back)))entry.sourceDoc=origin;
   const validDay=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;

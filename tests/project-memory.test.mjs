@@ -1,0 +1,229 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openDatabase} from '../server/sqlite.mjs';
+import {workbenchApi} from '../server/member-access.mjs';
+import '../dist/memory-evidence.js';
+const root={owner:true,issuer:'sites',subject:'rex'},admin={issuer:'sites',subject:'team-admin'},member={issuer:'sites',subject:'viewer'};
+const date='2026-12-03T01:00:00.000Z',entry='/api/project-memory?id=1';
+const doc={id:'plan',title:'方案',body:'策略 B 关注素材，策略 C 关注转化。',kind:'方案',version:1,updated:date};
+const row={id:1,owner:'',title:'推荐卡排序',priority:'P1 高',cat:'广告体验',state:'待排期',created:'2026-12-01',updated:'2026-12-01',logs:[],projectDocs:[doc]};
+const change=v=>({c:'demands',k:'1',v});
+async function ok(result,status=200){
+  const response=await result,data=await response.json();
+  assert.equal(response.status,status,JSON.stringify(data).slice(0,200));return data;
+}
+async function setup(t){
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  db.batch([db.prepare("INSERT INTO company_profiles(id,name,markdown,version) VALUES('west','模拟空间','-',1)")]);
+  const sql=(query,...params)=>db.prepare(query).bind(...params).all().results;
+  function call(path=entry,body,who=root,company='default',headers={}){
+    const url=new URL(path,'https://local.example');url.searchParams.set('company',company);
+    const request=new Request(url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...headers},
+      ...(body?{body:JSON.stringify(body)}:{})});
+    return workbenchApi(request,db,{},'',who);
+  }
+  const edit=(revision,v,company)=>ok(call('/api/workspace',{revision,changes:[change(v)]},root,company));
+  await edit(0,row);await edit(0,row,'west');
+  const {version}=await ok(call());
+  const add=(eventId,extra={})=>({eventId,op:'add',text:'怀疑本次样本偏小',kind:'hypothesis',demandVersion:version,...extra});
+  const update=(prior,op,extra={})=>({eventId:crypto.randomUUID(),id:prior.id,baseVersion:prior.version,op,demandVersion:version,...extra});
+  const grant=(revision,who,roleId)=>ok(call('/api/team-access',{revision,operation:{type:'saveMember',id:who.subject,
+    subject:who.subject,displayName:'成员'+revision,roleId,demandIds:[],revenueScopes:[],expiresAt:null}}));
+  return {db,sql,call,add,update,edit,version,grant};
+}
+test('project memory records do not change a demand revision or invalidate a pending agent suggestion',async t=>{
+  const {call,version,add,sql}=await setup(t);
+  const suggestion=await ok(call('/api/agent/v1/suggestions',{schemaVersion:1,target:{demandId:'1'},action:'schedule.update',
+    evidenceType:'plan',eventId:'mock',values:{planStart:'2026-12-22',planEnd:'2026-12-24'}}),201);
+  const before=await ok(call('/api/workspace'));
+  const body=add('one',{doc:{id:'plan',version:1}});
+  const saved=await ok(call(entry,body));
+  assert.equal(saved.item.author,'rex');assert.equal(saved.item.mine,true);assert.equal(saved.item.demandVersion,version);
+  assert.equal(saved.item.segment,null);assert.equal(saved.replayed,false);
+  assert.equal((await ok(call(entry,body))).replayed,true);
+  await ok(call(entry,{...body,text:'与上次不同'}),409);
+  const audit=sql("SELECT * FROM audit_events WHERE action='project.memory'");
+  assert.equal(audit.length,1);assert.doesNotMatch(JSON.stringify(audit),/样本偏小|策略 B|plan/);
+  const after=await ok(call('/api/workspace'));
+  assert.equal(before.revision,after.revision);assert.deepEqual(before.records,after.records);
+  assert.equal(after.access.demandVersions['1'],version);
+  assert.equal((await ok(call('/api/agent/v1/suggestions?view=pending&demandId=1'))).items[0].status,'pending');
+  await ok(call('/api/agent/v1/suggestions/'+suggestion.id+'/decision',{version:1,decision:'approve'}));
+  assert.equal((await ok(call())).items[0].text,body.text);
+  await ok(call(entry,add('stale')),409);
+});
+test('verified hypothesis can be reopened and corrected, conflicting revisions and stale document links are rejected',async t=>{
+  const {call,add,update}=await setup(t);
+  const n=(await ok(call(entry,add('idea')))).item;
+  const verify=update(n,'verify',{state:'refuted',result:'按版位核对后未获支持',doc:{id:'plan',version:1}});
+  await ok(call(entry,{...verify,doc:{id:'plan',version:2}}),409);
+  const v2=(await ok(call(entry,verify))).item;
+  assert.equal(v2.state,'refuted');assert.equal(v2.verificationDoc.id,'plan');
+  assert.equal((await ok(call())).heads.length,0);
+  await ok(call(entry,update(n,'withdraw')),409);
+  const v3=(await ok(call(entry,update(v2,'reopen')))).item;
+  assert.equal(v3.result,'');assert.equal(v3.verificationDoc,null);
+  const patch=update(v3,'correct',{text:'卡在数据核对',kind:'blocker'});
+  const responses=await Promise.all([call(entry,patch),call(entry,{...patch,eventId:'alternative'})]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+  const current=(await ok(call())).items[0];assert.equal(current.version,4);
+  await ok(call(entry,update(current,'verify',{state:'supported'})),409);
+  const resolved=(await ok(call(entry,update(current,'verify',{state:'resolved'})))).item;
+  await ok(call(entry,update(resolved,'withdraw')));
+  assert.deepEqual((await ok(call())).items,[]);
+  assert.equal((await ok(call(entry+'&withdrawn=1'))).items[0].state,'withdrawn');
+  const history=await ok(call(entry+'&history=idea'));
+  assert.deepEqual(history.items.map(r=>r.version),[6,5,4,3,2,1]);
+  assert.equal(history.items.at(-1).text,n.text);assert.equal(history.items[4].result,verify.result);
+  await ok(call(entry,update(history.items[0],'reopen')),409);
+});
+test('same project id across companies, member, service, archive, private-to-shared and deleted id reuse are isolated',async t=>{
+  const {call,edit,version,add,update,grant}=await setup(t);
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  await ok(call(entry,null,admin,'west'),403);await ok(call(entry,null,member),403);
+  await ok(call(entry,add('unauthorized'),member),403);await ok(call(entry,null,{...root,kind:'service'}),403);
+  const shared=(await ok(call(entry,add('shared')))).item;
+  assert.equal((await ok(call(entry,null,admin))).items[0].mine,false);
+  await ok(call(entry,update(shared,'withdraw'),admin),403);
+  assert.deepEqual((await ok(call(entry,null,root,'west'))).items,[]);
+  const west=await ok(call(entry,null,root,'west'));
+  await ok(call(entry,add('shared',{demandVersion:west.version,text:'西区记录'}),root,'west'));
+  await edit(1,{...row,visibility:'private'});
+  await ok(call(entry,null,admin),404);await ok(call(entry,add('other'),admin),404);
+  const privateVersion=(await ok(call())).version;
+  assert.notEqual(version,privateVersion);
+  await ok(call(entry,add('personal',{demandVersion:privateVersion,text:'仅私人内容'})));
+  await edit(2,{...row,visibility:'workspace'});
+  const visible=await ok(call(entry,null,admin));
+  assert.equal(visible.items.length,1);assert.doesNotMatch(JSON.stringify(visible),/仅私人内容/);
+  assert.deepEqual((await ok(call(entry+'&history=personal',null,admin))).items,[]);
+  assert.equal((await ok(call())).items.length,2);
+  await edit(3,{...row,archived:true});
+  const archived=await ok(call());
+  assert.equal(archived.archived,true);
+  await ok(call(entry,add('blocked',{demandVersion:archived.version})),403);
+  await edit(4,null);
+  await ok(call(),404);
+  await edit(5,row);
+  assert.deepEqual((await ok(call())).items,[]);
+  assert.equal((await ok(call(entry,null,root,'west'))).items[0].text,'西区记录');
+});
+test('server checks profile authorization again at the transaction and keeps audit atomic',async t=>{
+  const {db,sql,call,grant,add}=await setup(t);
+  await grant(0,admin,'system:admin');
+  const batch=db.batch.bind(db);let revoke=true;
+  db.batch=statements=>{
+    if(revoke&&statements.some(s=>s.sql.includes('INSERT INTO project_memory'))){
+      revoke=false;batch([db.prepare("UPDATE company_access_configs SET revision=revision+1 WHERE company_id='default'")]);
+    }
+    return batch(statements);
+  };
+  await ok(call(entry,add('race'),admin),409);
+  assert.equal(sql('SELECT * FROM project_memory').length,0);
+  assert.equal(sql("SELECT * FROM audit_events WHERE action='project.memory'").length,0);
+  batch([db.prepare("CREATE TRIGGER fail_test BEFORE INSERT ON audit_events WHEN NEW.action='project.memory' BEGIN SELECT RAISE(ABORT,'failed'); END;")]);
+  await ok(call(entry,add('rollback')),503);
+  assert.equal(sql('SELECT * FROM project_memory').length,0);
+});
+test('server rejects forged metadata, unexpected actions and invalid cursors, returns the latest open issue outside pagination',async t=>{
+  const {call,add}=await setup(t);
+  for(const bad of [{text:' '},{kind:'assistant'},{text:'x'.repeat(2001)},{op:'approve'},{source:'message'},
+    {author:'someone'},{at:date},{verified:true},{segment:3},{eventId:'bad/path'},{doc:{id:'not-a-doc',version:1,body:'spoof'}}]){
+    await ok(call(entry,add('bad',bad)),400);
+  }
+  for(const path of ['&kind=constructor','&limit=101','&before=-1','&history=abc!'])await ok(call(entry+path),400);
+  await ok(call(entry,add('bad'),root,'default',{'sec-fetch-site':'cross-site'}),403);
+  await ok(call(entry,add('bad'),root,'default',{'content-type':'text/plain'}),415);
+  await ok(call(entry,add('first',{text:'先解决权限',kind:'blocker'})));
+  for(let i=0;i<3;i++)await ok(call(entry,add('idea-'+i)));
+  const page=await ok(call(entry+'&limit=2'));
+  assert.equal(page.items.length,2);assert.equal(page.heads.find(h=>h.kind==='blocker').id,'first');
+  assert.equal(page.heads.find(h=>h.kind==='hypothesis').count,3);
+  const older=await ok(call(entry+'&before='+page.next));
+  assert.deepEqual(older.items.map(n=>n.id),['idea-0','first']);
+  assert.equal((await ok(call(entry+'&q='+encodeURIComponent('权限')))).items.length,1);
+});
+test('local interpretation keeps uncertainty, questions and historical evidence distinct',()=>{
+  for(const [text,kind] of [
+    ['怀疑是素材组合影响','hypothesis'],['目前卡在数据权限','blocker'],['已解决阻塞','progress'],['决定暂不放量','decision'],
+    ['计划明天决定是否放量','progress'],['上次为什么换 SID','ask'],['还有哪些待验证？','ask'],['发生了什么？','ask']
+  ])assert.equal(FlowMemory.classify(text),kind,text);
+  const n={kind:'hypothesis',text:'可能是计划流量影响',state:'open',id:'1',version:1,author:'PM'};
+  const stages=[{number:1,start:'2026-11-01',closed:'2026-12-02',switchReason:'仅换对照组'},
+    {number:2,start:'2026-12-02',conclusion:'继续验证'}];
+  const ctx={row:{...row,prdUrl:'https://example.invalid'},stages};
+  ctx.records=FlowEvidence.gather({...ctx,notes:[n,{...n,id:'2',state:'withdrawn',text:'撤回内容'}],
+    messages:[{id:'m',label:'如流',status:'pending',demandId:'1',text:'新提议 B3'},{id:'x',demandId:'2',text:'越界'}],docs:[doc]});
+  const ask=q=>FlowEvidence.text(FlowEvidence.answer(q,ctx));
+  assert.match(ask('上次为什么换组？'),/仅换对照组/);assert.doesNotMatch(ask('上次为什么换组？'),/B3/);
+  assert.match(ask('有什么待验证？'),/可能是计划流量/);assert.doesNotMatch(ask('项目进度'),/撤回内容|越界/);
+  assert.match(ask('如流有哪些待确认建议'),/B3/);
+  assert.match(ask('方案里说了什么？'),/未读取正文/);
+  assert.doesNotMatch(ask('为什么不放量？'),/继续验证|流量影响/);
+  assert.match(ask('实验结论'),/继续验证/);
+});
+test('assistant drafts retain provenance through edits and cannot forge custom metadata',()=>{
+  const saved=ProjectDocs.put([],{...doc,version:0,assistant:'company'},date);
+  const next=ProjectDocs.put(saved,{...doc,title:'已复核'},date);
+  assert.equal(next[0].assistant,'company');assert.equal(next[0].previous.assistant,'company');
+  assert.throws(()=>ProjectDocs.validate([{...doc,assistant:'approved'}]));
+});
+
+test('status cues are contextual suggestions only and never infer completion from a tentative message',()=>{
+  const tip=(text,current='实验中')=>FlowMemory.statusHint({text,kind:'progress',state:'open'},current);
+  assert.equal(tip('项目已暂停'),'暂停');
+  assert.equal(tip('项目已暂停','暂停'),'');
+  assert.equal(tip('需求已经结束'),'已结束');
+  assert.equal(tip('研发已开始开发','待排期'),'开发中');
+  assert.equal(tip('今天开始实验','开发中'),'实验中');
+  for(const text of ['建议项目暂停','是否项目已暂停？','可能项目已暂停','如果项目暂停','项目暂停了又恢复','项目已暂停，需求已结束','项目已暂停吗'])assert.equal(tip(text),'',text);
+  assert.equal(FlowMemory.statusHint({text:'项目已暂停',kind:'hypothesis',state:'open'},'开发中'),'');
+});
+test('project context warns on segment or document drift and cites only historical projects with shared attributes',()=>{
+  const n={segment:1,doc:{id:'plan',version:1}};
+  assert.deepEqual(FlowMemory.review(n,[doc],1),[]);
+  assert.deepEqual(FlowMemory.review(n,[{...doc,version:2}],2),['已切至第 2 段','文档 v1 已更新至 v2']);
+  assert.deepEqual(FlowMemory.review(n,[],1),['原文档不可用']);
+  const active={...row,placements:['推荐'],metric:'消耗'};
+  const other=(id,overrides={})=>({row:{...active,state:'已结束',id,...overrides},stages:[{number:1,conclusion:'结论'+id}]});
+  const list=[other(1),other(2,{visibility:'private'}),other(3,{placements:['其他'],metric:'CTR'}),other(4)];
+  const result=FlowEvidence.analogous(active,list);
+  assert.equal(result.length,1);assert.equal(result[0].source.id,4);
+  assert.match(result[0].text,/相同版位 推荐.*\n第 1 段.*结论4/);
+  assert.equal(FlowEvidence.analogous({...active,visibility:'private'},list).length,0);
+});
+
+test('batch directory summaries show open blockers only, scope by workspace, filter private data and avoid full notes',async t=>{
+  const {call,grant,add,edit,update}=await setup(t);
+  await grant(0,admin,'system:admin');
+  const path='/api/project-memory?view=signals&ids=1,2';
+  const blocked=(await ok(call(entry,add('b',{kind:'blocker',text:'卡在权限'})))).item;
+  await ok(call(entry,add('a',{kind:'hypothesis',text:'只允许显示计数'})));
+  await ok(call(entry,add('d',{kind:'decision',text:'不应返回额外决定'})));
+  const result=await ok(call(path,null,admin));
+  assert.deepEqual(result.items.find(i=>i.kind==='blocker'),{demand:1,kind:'blocker',count:1,sample:'卡在权限'});
+  assert.doesNotMatch(JSON.stringify(result),/只允许|额外决定|rex/);
+  assert.deepEqual((await ok(call(path,null,root,'west'))).items,[]);
+  await ok(call(path,null,member),403);
+  await ok(call(path+',-1'),400);
+  await ok(call(path+',1'.repeat(49)),400);
+  await ok(call(entry,update(blocked,'verify',{state:'resolved'})));
+  assert.equal((await ok(call(path))).items.length,1);
+  await edit(1,{...row,visibility:'private'});
+  assert.deepEqual((await ok(call(path,null,admin))).items,[]);
+  assert.equal((await ok(call(path))).items.length,1);
+});
+
+test('a generated project brief links back to scoped application routes only',()=>{
+  assert.match(ProjectDocs.markdown('[手记 v2](#projects/1001/memory/id-1)'),/href="#projects\/1001\/memory\/id-1"/);
+  for(const url of ['javascript:1','//host.invalid','/#projects/1/overview','#projects/1/memory/xx?company=other','#projects/1/settings']){
+    assert.doesNotMatch(ProjectDocs.markdown('[引用]('+url+')'),/<a /);
+  }
+});
+test('an existing experiment decision keeps its own rationale even without any hand-written notes',()=>{
+  const stages=[{number:1,experimentDecisions:[{outcome:'暂不放量',reason:'需要核对分组覆盖',at:date}]}];
+  const records=FlowEvidence.gather({row,stages});
+  const answer=FlowEvidence.answer('为什么暂不放量？',{row,records,stages});
+  assert.match(FlowEvidence.text(answer),/需要核对分组覆盖/);
+  assert.equal(answer.lines[0].source.segment,1);
+});

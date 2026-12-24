@@ -1,0 +1,134 @@
+import '../dist/memory-model.js';
+import {visibilityPrincipal} from './visibility.mjs';
+
+// Project records are an independent revision stream. A note cannot stale an IM
+// suggestion, fire a data-source trigger or overwrite another demand field.
+export async function projectMemoryApi(request,db,company,actor,author){
+  const model=globalThis.FlowMemory,principal=visibilityPrincipal(actor);
+  const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+  function fail(status,message){throw Object.assign(Error(message),{status});}
+  const invalid=()=>fail(400,'请检查项目编号、筛选条件和分页位置');
+  const conflict=()=>fail(409,'项目或记录已更新，请刷新后再核对。未覆盖原记录。');
+  if(!actor.managementRole||!principal)fail(403,'当前账号无权查看项目记忆');
+  const qs=new URL(request.url).searchParams,rawId=qs.get('id'),id=Number(rawId);
+  const signals=qs.get('view')==='signals',ids=(qs.get('ids')||'').split(',');
+  const valid=k=>Number.isSafeInteger(Number(k))&&Number(k)>0&&String(Number(k))===k;
+  if(signals?request.method!=='GET'||ids.length>50||!ids.every(valid):!valid(rawId))invalid();
+  if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
+  const post=request.method==='POST';
+  let command;
+  if(post){
+    if(request.headers.get('sec-fetch-site')==='cross-site')fail(403,'请在工作台内提交记录');
+    if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')fail(415,'请使用 JSON');
+    if(Number(request.headers.get('content-length'))>24576)fail(413,'请求过大');
+    const bytes=await request.arrayBuffer();
+    if(bytes.byteLength>24576)fail(413,'请求过大');
+    let input;
+    try{input=JSON.parse(new TextDecoder().decode(bytes));}catch{fail(400,'请检查记录内容');}
+    command=model.command(input);
+  }
+  const scoped=company!=='default',grant=actor.entitlement;
+  const guard=` FROM ${scoped?'company_records':'workspace_records'} d
+    LEFT JOIN demand_visibility a ON a.company_id=? AND a.demand_id=CAST(d.record_id AS INTEGER)
+    WHERE ${scoped?'d.company_id=? AND ':''}d.collection='demands' AND d.record_id ${signals?'IN (SELECT value FROM json_each(?))':'=?'}
+    AND ((COALESCE(a.is_private,0)=0 AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private')
+      OR (a.is_private=1 AND a.principal=?))${grant?`
+    AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
+    AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:''}`;
+  const args=[company,...(scoped?[company]:[]),signals?JSON.stringify(ids):rawId,principal,...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[])];
+  const query=async(sql,params)=>(await db.prepare(sql).bind(...params).all()).results;
+  const current=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+  if(signals){
+    // One batched read per visible slice of the directory. No author IDs,
+    // document bodies or experiment payloads are sent to the list.
+    const rows=await query(`WITH visible AS (SELECT CAST(d.record_id AS INTEGER) id ${guard}),
+      active AS (SELECT m.demand,m.kind,count(*) count,max(m.seq) head FROM project_memory m
+        JOIN visible v ON m.demand=v.id WHERE m.company=? AND m.detached=0
+        AND (m.private_to='' OR m.private_to=?) AND m.kind IN ('blocker','hypothesis') AND m.state='open' AND ${current}
+        GROUP BY m.demand,m.kind)
+      SELECT a.demand,a.kind,a.count,CASE WHEN a.kind='blocker'
+        THEN substr(json_extract(m.payload,'$.text'),1,100) END sample FROM active a JOIN project_memory m ON m.seq=a.head`,
+      [...args,company,principal]);
+    return reply({items:rows});
+  }
+  const [target]=await query(`SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
+    COALESCE(json_extract(d.payload,'$.archived'),0) archived,
+    CASE WHEN json_extract(d.payload,'$.sidStart') OR length(json_extract(d.payload,'$.sid'))>0
+      OR length(json_extract(d.payload,'$.experimentId'))>0 OR json_array_length(d.payload,'$.experimentArms')>0
+      OR json_array_length(d.payload,'$.segmentHistory')>0
+    THEN 1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0) END segment
+    ${post?",COALESCE(json_array_length(d.payload,'$.logs'),0) AS legacy":''}
+    ${command?.doc?",json_extract(d.payload,'$.projectDocs') AS docs":''}${guard}`,args);
+  if(!target)fail(404,'未找到可查看的项目');
+  const scope=`m.company=? AND m.demand=? AND m.detached=0 AND (m.private_to='' OR m.private_to=?)
+      AND EXISTS(SELECT 1 ${guard} AND d.record_version=?)`;
+  const keys=[company,id,principal,...args,target.version];
+  const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine';
+  const decode=r=>({...JSON.parse(r.payload),seq:r.seq,mine:!!r.mine});
+  if(!post){
+    const history=qs.get('history'),kind=qs.get('kind'),q=qs.get('q')?.trim(),before=qs.get('before');
+    const limit=Number(qs.get('limit')||40);
+    if(!Number.isSafeInteger(limit)||limit<1||limit>100||q?.length>100||
+       kind&&!Object.hasOwn(model.kinds,kind)||history&&!model.validId(history)||
+       before&&(!Number.isSafeInteger(Number(before))||Number(before)<1))invalid();
+    const params=[principal,...keys],conditions=[scope];
+    if(history){conditions.push('m.thread=?');params.push(history);}
+    else{
+      conditions.push(current,qs.get('withdrawn')==='1'?"m.state='withdrawn'":"m.state<>'withdrawn'");
+      if(kind){conditions.push('m.kind=?');params.push(kind);}
+      if(q){
+        conditions.push("instr(lower(json_extract(m.payload,'$.text') || char(10) || json_extract(m.payload,'$.result')),lower(?))>0");
+        params.push(q);
+      }
+    }
+    if(before){conditions.push('m.seq<?');params.push(Number(before));}
+    const rows=await query(`SELECT ${fields} FROM project_memory m WHERE ${conditions.join(' AND ')} ORDER BY m.seq DESC LIMIT ?`,[...params,limit+1]);
+    const items=rows.slice(0,limit).map(decode);
+    // Always include the latest open questions and decisions, even if older than the first page.
+    const heads=history||before||q||kind||qs.get('withdrawn')==='1'?[]:
+      await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count
+        FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
+        SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);
+    return reply({items,next:rows.length>limit?items.at(-1).seq:null,heads:heads.map(r=>({...decode(r),count:r.count})),
+      version:target.version,personal:!!target.personal,archived:!!target.archived,segment:target.segment});
+  }
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(command)));
+  const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+  async function replay(){
+    const [saved]=await query(`SELECT ${fields},m.command_hash,m.actor FROM project_memory m WHERE ${scope} AND m.event_id=?`,
+      [principal,...keys,command.eventId]);
+    if(!saved)return null;
+    if(saved.actor!==principal||saved.command_hash!==hash)conflict();
+    return decode(saved);
+  }
+  const previous=await replay();
+  if(previous)return reply({item:previous,replayed:true});
+  if(target.archived)fail(403,'项目已归档，只可查看记录');
+  if(command.demandVersion!==target.version)conflict();
+  let prior;
+  if(command.op!=='add'){
+    const [row]=await query(`SELECT ${fields} FROM project_memory m WHERE ${scope} AND m.thread=? ORDER BY m.revision DESC LIMIT 1`,
+      [principal,...keys,command.id]);
+    if(!row)conflict();
+    if(!row.mine)fail(403,'仅原记录人可以更新这条记录');
+    prior=decode(row);
+    delete prior.mine;delete prior.seq;
+  }
+  const at=new Date().toISOString(),nonce=crypto.randomUUID();
+  const next=model.evolve(prior,command,{at,author,segment:target.segment,docs:JSON.parse(target.docs||'[]'),personal:!!target.personal});
+  const insert=db.prepare(`INSERT INTO project_memory(company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?)
+    AND COALESCE((SELECT max(revision) FROM project_memory WHERE company=? AND demand=? AND thread=? AND detached=0),0)=?
+    ON CONFLICT DO NOTHING`).bind(company,id,next.id,next.version,command.eventId,principal,target.personal?principal:'',
+      next.kind,next.state,at,JSON.stringify(next),hash,nonce,...args,target.version,target.personal,company,id,next.id,next.version-1);
+  // The shared audit trail intentionally excludes prose, document IDs, and channel content.
+  const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:model.operations[next.op]+' · v'+next.version}],segment:target.segment};
+  const log=db.prepare(`INSERT INTO audit_events(company_id,demand_id,action,at,actor_kind,actor_id,actor_label,delegated_by,request_id,legacy_count,detail)
+    SELECT ?,?,'project.memory',?,'user',?,?,?,?,?,? WHERE EXISTS(
+      SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=? AND nonce=?)`)
+    .bind(company,id,at,principal,author,actor.delegatedBy||null,command.eventId,target.legacy,JSON.stringify(detail),company,id,command.eventId,nonce);
+  const [written]=await db.batch([insert,log]);
+  const item=await replay();
+  if(!item)conflict();
+  return reply({item,replayed:!written.meta.changes});
+}

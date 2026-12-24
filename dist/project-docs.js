@@ -8,8 +8,8 @@ globalThis.ProjectDocs=(()=>{
     if(!Array.isArray(docs)||docs.length>30)throw Error('每个项目最多保存 30 篇文档');
     const ids=new Set();
     function check(v,root){
-      const allowed=['title','body','kind','updated','version',...(root?['id','previous','archived']:[])];
-      if(!v||Object.keys(v).some(k=>!allowed.includes(k))||
+      const allowed=['title','body','kind','updated','version','assistant',...(root?['id','previous','archived']:[])];
+      if(!v||v.assistant!==undefined&&!['local','company'].includes(v.assistant)||Object.keys(v).some(k=>!allowed.includes(k))||
          typeof v.title!=='string'||!v.title.trim()||v.title.length>100||typeof v.body!=='string'||v.body.length>30000||
          !kinds.includes(v.kind)||typeof v.updated!=='string'||!Number.isFinite(Date.parse(v.updated))||
          !Number.isSafeInteger(v.version)||v.version<1)throw Error('请检查文档格式，标题最多 100 字，正文最多 3 万字');
@@ -29,9 +29,10 @@ globalThis.ProjectDocs=(()=>{
     const old=docs.find(d=>d.id===input.id);
     if((old?.version||0)!==input.version)throw Error('文档已有新版本。请保留草稿并核对，不会覆盖已保存的正文。');
     const next={id:input.id,title:input.title.trim(),body:input.body,kind:input.kind,updated:at,version:input.version+1};
+    if(old?.assistant||input.assistant)next.assistant=old?.assistant||input.assistant;
     if(old){
       const {title,body,kind,updated,version}=old;
-      next.previous={title,body,kind,updated,version};
+      next.previous={title,body,kind,updated,version,...(old.assistant?{assistant:old.assistant}:{})};
     }
     const list=[next,...docs.filter(d=>d!==old)];
     validate(list);
@@ -42,10 +43,11 @@ globalThis.ProjectDocs=(()=>{
     const escape=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     function inline(s){
       let html='',pos=0;
-      for(const m of s.matchAll(/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,2048})\)/gi)){
+      for(const m of s.matchAll(/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,2048}|#projects\/[1-9]\d{0,15}\/(?:overview|history|experiments|follow|docs|memory)(?:\/[a-z0-9_-]{1,80})?)\)/gi)){
         html+=escape(s.slice(pos,m.index));pos=m.index+m[0].length;
         if(m[1])html+='<strong>'+escape(m[1])+'</strong>';
         else if(m[2])html+='<code>'+escape(m[2])+'</code>';
+        else if(m[4].startsWith('#projects/'))html+='<a class="vw-local-ref" href="'+escape(m[4])+'">'+escape(m[3])+'</a>';
         else{
           let safe;
           try{const url=new URL(m[4]);if(!url.username&&!url.password)safe=url.href;}catch{}

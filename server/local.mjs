@@ -58,11 +58,11 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
     const assistantRoute=path.startsWith('/api/assistant/');
-    if(agentRoute||path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
+    if(agentRoute||path==='/api/project-memory'||path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
-        if(bytes>(agentRoute||assistantRoute?24*1024:8*1024*1024)){res.writeHead(413);res.end('请求过大');return;}
+        if(bytes>(agentRoute||assistantRoute||path==='/api/project-memory'?24*1024:8*1024*1024)){res.writeHead(413);res.end('请求过大');return;}
         chunks.push(chunk);
       }
       const request=new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,

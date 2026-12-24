@@ -1,8 +1,8 @@
 'use strict';
 // One route per project and section, using the original demand and its authorized data.
 globalThis.ProjectSpace=(()=>{
-  const sections={overview:'概览',docs:'项目文档',experiments:'实验与分析',follow:'跟进与结论',history:'变更记录'};
-  const route=hash=>/^#projects(?:\/([1-9]\d*)(?:\/(overview|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+))?)?)?$/.exec(hash||'');
+  const sections={overview:'概览',memory:'项目记忆',docs:'项目文档',experiments:'实验与分析',follow:'跟进与结论',history:'变更记录'};
+  const route=hash=>/^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+))?)?)?$/.exec(hash||'');
   const path=(r,page='',doc='')=>'#projects/'+r.id+(page?'/'+page:'')+(doc?'/'+doc:'');
   const link=(href,text,cls='v-link')=>'<a class="'+cls+'" href="'+esc(href)+'">'+text+'</a>';
   const btn=(key,text,cls='outline')=>'<button type="button" class="'+cls+'" data-v2="'+key+'">'+text+'</button>';
@@ -26,10 +26,12 @@ globalThis.ProjectSpace=(()=>{
   function next(item,full=false){
     if(!item)return '<span class="v-dim">暂无后续安排</span>';
     const today=reportToday(),when=item.date===today?'今天':item.date;
+    const memory=full&&item.feedback?.sourceMemory;
     const origin=item.feedback?.sourceDoc,doc=full&&origin&&ProjectWriter.docs(active).find(d=>d.id===origin.id);
     const raw=item.text||item.label||'',text=item.label==='排期'&&when==='今天'?raw.replace(/^今日/,''):raw;
     return '<span class="v-next">'+(when?'<time class="'+(item.date<=today?'v-due':'')+'">'+esc(item.date<today?'逾期 · '+when:when)+'</time>':'')+
       '<span>'+esc([assignmentDisplay(item.owner)||item.owner,text].filter(Boolean).join(' · '))+
+      (memory?'<br>'+link(path(active,'memory',memory.id),'项目记忆 · v'+Number(memory.version)):'')+
       (doc?'<br>'+link(path(active,'docs',doc.id),esc(doc.title)+' · v'+Number(origin.version)+(doc.version!==origin.version?'（已更新）':'')):'')+'</span></span>'+(full?projectProgress.follow(item,active):'');
   }
   function directory(){
@@ -57,8 +59,9 @@ globalThis.ProjectSpace=(()=>{
     const selected=data.filter(r=>['AD-'+r.id,r.title,demandOwnerText(r)].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
     target.innerHTML=selected.length?'<div class="v-table-head"><span>项目 / 优先级</span><span>状态</span><span>负责人</span><span>下一步</span><span>最近更新</span></div>'+
       selected.map(r=>link(path(r),'<div><strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+esc(r.priority)+' · '+esc(r.cat)+'</small></div><div>'+status(r)+'</div><span class="v-owner">'+
-        esc(demandOwnerText(r))+'</span><div class="v-step">'+next(map.get(r.id)?.lead)+'</div><time>'+stamp(r.updated)+'</time>','v-table-row')).join(''):
+        esc(demandOwnerText(r))+'</span><div class="v-step">'+next(map.get(r.id)?.lead)+'<span data-memory-row="'+r.id+'"></span></div><time>'+stamp(r.updated)+'</time>','v-table-row')).join(''):
       empty('当前没有匹配的项目',q?'换个关键词试试。':scope==='待处理'?'今天没有到期的跟进或排期。':'可以切换范围查看其他项目。');
+    MemoryPanel.directory(target,selected);
   }
   function projectHeader(row,page){
     const tools=globalThis.ProjectInbox?.launch(row)||'';
@@ -83,7 +86,7 @@ globalThis.ProjectSpace=(()=>{
     const linked=hasLinkedExperiment(row),stage=activeSegment(row);
     const report=linked&&!row.archived?'<button class="v-link" data-experiment-link="'+row.id+'" data-run="'+stage.number+'">查看完整报告</button>':'';
     const write=analysis&&linked&&!readOnly(row)?btn('analysis',icon('pencil')+' 写实验分析'):'';
-    return '<section class="v-card v-data">'+heading('实验表现','<div class="v-tools">'+report+write+'</div>')+
+    return '<section class="v-card v-data" data-v-result-for="'+row.id+'">'+heading('实验表现','<div class="v-tools">'+report+write+'</div>')+
       (linked?'<div class="v-meta"><span>第 '+stage.number+' 段</span>'+(stage.start?'<span>SID 切换 '+esc(stage.start)+'</span>':'')+'<span>主指标 '+esc(demandProfile(row).metricLabel)+'</span><span>'+esc(demandPlacementLabel(row))+'</span></div>'+
         poolExperimentResult(row,currentExperimentReadouts(row),companyId,true):empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
   }
@@ -92,18 +95,21 @@ globalThis.ProjectSpace=(()=>{
     const feedback=!readOnly(row)&&row.visibility!=='private'&&row.state!=='已结束'?
       '<button class="v-link" data-feedback-new="'+row.id+'">记录跟进</button>':'';
     const actions='<div class="v-tools">'+feedback+copy+'</div>';
-    const upcoming=info.lead?'<section class="v-card v-priority">'+heading(icon('flag')+' 下一步',actions)+next(info.lead,true)+
-      (info.recorded.length>1?link(path(row,'follow'),'查看全部 '+info.recorded.length+' 项跟进'):'')+'</section>':
-      (copy||feedback)?'<div class="v-line v-idle"><span class="v-dim">'+(projectProgress.active(row)?'暂无待跟进事项':'项目已结束')+'</span>'+actions+'</div>':'';
+    const upcoming='<section class="v-card v-priority">'+heading(icon('flag')+' 项目简报',actions)+
+      '<div class="vm-next"><b>下一步</b>'+next(info.lead,true)+'</div>'+
+      (info.recorded.length>1?link(path(row,'follow'),'查看全部 '+info.recorded.length+' 项跟进'):'')+
+      '<div data-memory-brief></div></section>';
     return '<div class="v-columns"><div class="v-stack">'+upcoming+
       experiment(row)+'<section class="v-card">'+heading('结论与引用',link(path(row,'follow'),'查看记录'))+latest(row,info.refs)+'</section></div>'+
-      '<div class="v-stack"><section class="v-card">'+heading('项目概述')+
+      '<div class="v-stack vm-side">'+MemoryPanel.compose(row)+
+      '<section class="v-card">'+heading('项目概述')+
       '<p class="v-copy">'+esc(row.demandSummary||row.desc||'暂无需求概述')+'</p><dl class="v-facts">'+
       [['目标',row.metric||'未填写'],['研发排期',[row.planStart,row.planEnd].filter(Boolean).join(' 至 ')||'待排期'],['更新于',stamp(row.updated)]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></section>'+
       '<section class="v-card">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+ProjectWriter.recent(row)+'</section>'+
       '<section class="v-card">'+heading('最近动态',link(path(row,'history'),'时间线'))+(row.logs||[]).slice(-3).reverse().map(l=>'<p class="v-change"><time>'+stamp(l.at)+'</time>'+esc(l.text)+'</p>').join('')+'</section></div></div>';
   }
   function body(row,page,id){
+    if(page==='memory')return MemoryPanel.page(row);
     if(page==='docs')return ProjectWriter.render(row,id,readOnly(row));
     if(page==='history')return '<div class="v-stack v-history">'+DemandTimeline.render(DemandTimeline.events(row),row.state)+
       '<section class="v-card">'+heading('进展记录')+(row.logs||[]).map(l=>'<p class="v-change"><time>'+esc(l.at.slice(0,10))+'</time>'+esc(l.text)+'</p>').join('')+demandActivityTimeline(row)+'</section></div>';
@@ -124,11 +130,13 @@ globalThis.ProjectSpace=(()=>{
     if(!match||!root||workspaceState?.access?.restricted)return;
     const [,id,page='overview',docId]=match;
     active=id?rows.find(r=>r.id===+id):null;
+    MemoryPanel.unmount();
     if(active)recent(active,page,docId);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId);
     if(!id)results();
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
+    else if(active&&['overview','memory'].includes(page))MemoryPanel.mount(root,active,page,docId);
   }
   document.addEventListener('click',e=>{
     const b=e.target.closest?.('#project-space button');
@@ -146,7 +154,7 @@ globalThis.ProjectSpace=(()=>{
     if(b.dataset.v2==='edit'&&active&&!readOnly(active))form(active);
   });
   document.addEventListener('input',e=>{
-    if(e.target.matches?.('#project-space input[type=search]')){q=e.target.value;results();}
+    if(e.target.matches?.('#project-space .v-search input[type=search]')){q=e.target.value;results();}
   });
   document.addEventListener('change',e=>{
     if(e.target.matches?.('[data-v-switch]')){

@@ -199,7 +199,7 @@ $('#create').hidden=boardOpen||experimentsOpen||revenueOpen||reportsOpen||toolbo
 const projectRoot=$('#project-space');
 if(projectRoot){
   projectRoot.hidden=!inProjects;
-  if(!inProjects&&projectRoot.firstElementChild)projectRoot.replaceChildren();
+  if(!inProjects&&projectRoot.firstElementChild){globalThis.MemoryPanel?.unmount();projectRoot.replaceChildren();}
   const heading=document.querySelector('main .intro');
   if(heading)heading.hidden=inProjects;
 }

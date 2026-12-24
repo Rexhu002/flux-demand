@@ -1,7 +1,7 @@
 'use strict';
 globalThis.ProjectInbox=(()=>{
   let modal,counts={},total=0,filter='',tab='',page=1,items=[],apps=[],busy=false,sequence=0,started=false;
-  let rehearsal,chat;
+  let rehearsal,chat,prefill='';
   const unavailable=()=>globalThis.FlowPublicDemo&&!demoMode||demoMode&&(!canUseWorkAssistant()||workspaceState?.access?.restricted);
   const canChat=()=>!unavailable()&&canUseWorkAssistant()&&!workspaceState.access.restricted;
   const names={pending:'待确认',stale:'需要复核',approved:'已更新',rejected:'已忽略',revoked:'来源已停用',expired:'已过期'};
@@ -136,6 +136,15 @@ globalThis.ProjectInbox=(()=>{
     modal.classList.toggle('pi-chat',tab==='chat');
     modal.querySelector('[data-pi="create"]').hidden=tab!=='pending'||!targets().length;
   }
+  async function propose(input,eventId){
+    const result=await api('suggestions',{schemaVersion:1,eventId,...input});
+    void badges();
+    return ()=>{
+      filter=result.demandId;page=1;tab='pending';tabs();items=[result];
+      message('已生成预览，核对后才会更新。');
+      body().innerHTML=card(result)+action('all','查看全部待确认','scene-link');
+    };
+  }
   async function load(note=''){
     const ticket=++sequence;
     tabs();message(note);body().innerHTML='<p>正在读取…</p>';
@@ -147,17 +156,9 @@ globalThis.ProjectInbox=(()=>{
         propose:async input=>{
           if(busy)throw Error('正在处理，请稍后重试');
           busy=true;
-          try{
-            const result=await api('suggestions',{schemaVersion:1,eventId:activityUuid(),...input});
-            void badges();
-            return ()=>{
-              filter=result.demandId;page=1;tab='pending';tabs();items=[result];
-              message('已生成预览，核对后才会更新。');
-              body().innerHTML=card(result)+action('all','查看全部待确认','scene-link');
-            };
-          }finally{busy=false;}
+          try{return await propose(input,activityUuid());}finally{busy=false;}
         }});
-      chat.show(filter||undefined);
+      chat.show(filter||undefined,prefill);prefill='';
       return;
     }
     chat?.cancel();
@@ -338,7 +339,17 @@ globalThis.ProjectInbox=(()=>{
       void badges();await load(note);
     }
   }
-  function open(id,settings,talk=false){
+  async function evidence(row){
+    if(!eligible(row)||unavailable()||workspaceState.access.restricted)return {messages:[]};
+    const key=ProjectSpace.userKey();
+    const lists=await Promise.all(['pending','history'].map(view=>api('suggestions?view='+view+'&demandId='+row.id)));
+    if(key!==ProjectSpace.userKey()||!eligible(row))return {messages:[]};
+    return {messages:lists.flatMap(data=>data.items.filter(m=>String(m.demandId)===String(row.id)).map(m=>({
+      id:m.id,demandId:m.demandId,status:m.status,statusText:names[m.status],label:m.label,
+      at:m.decidedAt||m.createdAt,text:describe(m.action,m.values)
+    }))),limited:lists.some(d=>d.count>d.items.length)};
+  }
+  function open(id,settings,talk=false,initial='',history=false,preview=null){
     if(unavailable()||busy)return;
     if(settings&&demoMode)return;
     if(!modal){
@@ -352,14 +363,17 @@ globalThis.ProjectInbox=(()=>{
         void run(()=>click(button));
       };
     }
-    filter=id||'';tab=settings?'settings':talk&&canChat()?'chat':'pending';page=1;
+    prefill=initial;filter=id||'';tab=history?'history':settings?'settings':talk&&canChat()?'chat':'pending';page=1;
     modal.innerHTML='<header><h2 id="pi-title">项目助理</h2><button type="button" class="iconbtn" data-dismiss aria-label="关闭项目建议">'+icon('close')+'</button></header>'+
       '<nav>'+(canChat()?'<button type="button" data-tab="chat">对话</button>':'')+
       '<button type="button" data-tab="pending">待确认'+marker(total)+'</button><button type="button" data-tab="history">处理记录</button>'+
       (!demoMode&&canUseWorkAssistant()?'<button type="button" data-tab="settings">接入管理</button>':'')+
       action('refresh','刷新','scene-link')+action('create','提建议','outline')+'</nav>'+
       '<div role="status"></div><div class="pi-body"></div>';
-    modal.showModal();void run(()=>load());
+    modal.onclose=()=>{chat?.cancel();prefill='';document.dispatchEvent(new CustomEvent('project-suggestions-closed'));};
+    modal.showModal();
+    if(preview){preview();return;}
+    void run(()=>load());
   }
   document.addEventListener('click',e=>{
     const ask=e.target.closest?.('[data-agent-chat]');
@@ -367,5 +381,20 @@ globalThis.ProjectInbox=(()=>{
     const button=e.target.closest?.('[data-inbox],[data-inbox-settings]');
     if(button)open(button.dataset.inbox,button.hasAttribute('data-inbox-settings'));
   });
-  return {start,launch};
+  return {start,launch,evidence,canTalk:row=>canChat()&&eligible(row),
+    async suggest(row,text,eventId){
+      if(!canChat()||!eligible(row)||busy||!rows.includes(row))throw Error('当前项目暂时无法提出建议。');
+      const key=ProjectSpace.userKey();
+      const {intent}=FlowProjectChat.resolve(text,[row],String(row.id),reportToday());
+      if(!intent||intent.target.demandId!==String(row.id))throw Error('请先核对项目与变更内容。');
+      busy=true;
+      let preview;
+      try{preview=await propose(intent,eventId);}finally{busy=false;}
+      if(key!==ProjectSpace.userKey()||!rows.includes(row)||!canChat()||modal?.open||
+        ProjectSpace.route(location.hash)?.[1]!==String(row.id))return;
+      open(String(row.id),false,false,'',false,preview);
+    },
+    compose:(row,text)=>open(String(row.id),false,true,text),
+    show:(row,history=false)=>open(String(row.id),false,false,'',history)};
+
 })();

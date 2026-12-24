@@ -1,0 +1,159 @@
+'use strict';
+// Deterministic project recall. A saved note is a person's statement, an IM
+// proposal is only a proposal, and a generated document never verifies itself.
+globalThis.FlowEvidence=(()=>{
+  const join=xs=>xs.filter(Boolean).join(' · ');
+  const day=s=>String(s||'').slice(0,10);
+  const clip=(text,size=220)=>String(text||'').length>size?text.slice(0,size)+'…':String(text||'');
+  const plain=s=>String(s||'').replace(/(^|\n)\s*(?:#+|[-*>])\s*/g,'$1').replace(/\s+/g,' ').trim();
+  const source=(type,extra={})=>({type,...extra});
+  const dateOrder=(a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0);
+  function note(item){
+    const tag=FlowMemory.stateName(item);
+    return {group:'note',title:join([tag,item.author,'v'+item.version]),text:item.text+
+      (item.result?'\n复核记录 · '+item.result:''),at:item.at,source:source('memory',{id:item.id,version:item.version}),item};
+  }
+  function changes(stages){
+    return stages.slice(1).map((stage,index)=>{
+      const old=stages[index],date=stage.start||old.closed;
+      const reason=old.switchReason||stage.sidChangeReason;
+      return {group:'experiment',title:'第 '+old.number+' 段 → 第 '+stage.number+' 段',
+        text:join([date,reason?'切换原因 · '+reason:'分段记录中没有填写切换原因']),at:old.closedAt||date,
+        source:source('experiments',{segment:stage.number}),change:true};
+    });
+  }
+  function gather({row,notes=[],docs=[],feedback=[],refs=[],stages=[],messages=[],snapshot,lead}){
+    const records=notes.filter(n=>n.state!=='withdrawn').map(n=>{
+      const entry=note(n),review=FlowMemory.review(n,docs,stages.at(-1)?.number);
+      if(n.segment)entry.title+=' · 第 '+n.segment+' 段';
+      if(review.length)entry.title+=' · '+review.join(' · ')+'，请复核';
+      return entry;
+    });
+    for(const d of docs){
+      if(d.archived)continue;
+      const generated=!!d.assistant||/^> (?:助理整理|公司 AI 生成)/m.test(d.body);
+      records.push({group:'doc',title:join([d.title,'v'+d.version,generated?'含助理整理内容':d.kind]),text:plain(d.body),
+        at:d.updated,generated,source:source('docs',{id:d.id,version:d.version})});
+    }
+    for(const f of feedback)if(f.demandId===row.id){
+      records.push({group:'follow',title:join(['跟进',f.status,f.dueDate&&'截止 '+f.dueDate]),
+        text:[f.text,f.updates?.at(-1)?.note&&'最新跟进 · '+f.updates.at(-1).note].filter(Boolean).join('\n'),
+        at:f.updatedAt||f.createdAt,source:source('follow')});
+    }
+    for(const r of refs)if(r.lines?.length)records.push({group:'follow',title:join(['第 '+r.segment+' 段',r.method==='did'?'DID':'普通实验','引用快照']),
+      text:join([r.date,r.lines.join('\n')]),at:r.at,source:source('follow',{id:r.id}),reference:true});
+    for(const s of stages){
+      for(const decision of s.experimentDecisions||[])if(decision.outcome){
+        records.push({group:'experiment',title:'第 '+s.number+' 段 · 实验决策',text:join([decision.outcome,decision.reason]),
+          at:decision.at,source:source('experiments',{segment:s.number}),decision:true});
+      }
+      if(s.conclusion)records.push({group:'experiment',title:'第 '+s.number+' 段 · 人工结论',text:s.conclusion,
+        at:s.conclusionChangeAt||s.collected||s.closedAt,source:source('experiments',{segment:s.number}),conclusion:true});
+    }
+    records.push(...changes(stages));
+    for(const m of messages)if(String(m.demandId)===String(row.id))records.push({
+      group:'message',title:join([m.label,m.statusText]),text:m.text,at:m.at,
+      pending:m.status==='pending'||m.status==='stale',approved:m.status==='approved',
+      source:source('inbox',{id:m.id,status:m.status})});
+    for(const l of row.logs||[])if(l.text)records.push({group:'log',title:'变更记录',text:l.text,at:l.at,source:source('history')});
+    if(snapshot)records.push({group:'snapshot',...snapshot,source:source('experiments',{segment:snapshot.segment})});
+    if(lead)records.push({group:'next',title:lead.label==='排期'?'排期提醒':'待跟进',
+      text:join([lead.date,lead.owner,lead.text]),source:source('follow')});
+    return records.sort(dateOrder);
+  }
+  function fragments(q){
+    const terms=String(q).toLowerCase().replace(/(?:为什么|请问|这个项目|能不能|能否|帮我|查看|查一下|根据|当时|哪些|是什么|有无|什么|目前|多少|哪里|怎么|文档|方案里|提到|说了|关于|情况|记录|具体|之前|最近|上次|如何|有没有|的|是|了|吗|呢|在|和|有|还|里|说过|查找|一下)/g,' ');
+    return [...new Set((terms.match(/[a-z0-9][a-z0-9_.-]*|[\u3400-\u9fff]{2,}/g)||[])
+      .flatMap(t=>/^[a-z0-9]/.test(t)||t.length<=2?[t]:[t,...Array.from({length:t.length-1},(_,i)=>t.slice(i,i+2))]))].slice(0,32);
+  }
+  // Only return matching excerpts. Never invent the intent behind an observation.
+  function matches(q,records){
+    const terms=fragments(q);
+    return records.map(item=>{
+      const body=(item.title+' '+item.text).toLowerCase();
+      const hits=terms.filter(t=>body.includes(t));
+      const pos=hits.length?item.text.toLowerCase().indexOf(hits[0]):-1;
+      return {item:pos>55?{...item,text:'…'+item.text.slice(pos-40)}:item,
+        score:hits.reduce((s,t)=>s+Math.min(t.length,10),0)};
+    }).filter(x=>x.score).sort((a,b)=>b.score-a.score).map(x=>x.item);
+  }
+  const historyQuestion=q=>/类似项目|相似项目|相似需求|类似需求|同类项目|以前.*(?:做过|试过)|历史(?:上|需求|项目)|过去.*做过/.test(q);
+  // Only compare known attributes of visible projects. The cited conclusion
+  // remains attached to its original segment; no numerical results are pooled.
+  function analogous(row,candidates){
+    if(row.visibility==='private')return [];
+    const slots=new Set((row.placements||[]).filter(Boolean));
+    const topic=String(row.cat||'').trim(),metric=String(row.analysisMetric||row.metric||'').trim();
+    return candidates.flatMap(({row:other,stages})=>{
+      if(other.visibility==='private'||other.id===row.id)return [];
+      const common=[...new Set((other.placements||[]).filter(p=>slots.has(p)))];
+      const sameTopic=topic&&topic===String(other.cat||'').trim();
+      const sameMetric=metric&&metric===String(other.analysisMetric||other.metric||'').trim();
+      if(!common.length&&!(sameTopic&&sameMetric))return [];
+      const s=stages.findLast(stage=>String(stage.conclusion||'').trim());
+      if(!s&&other.state!=='已结束'&&!other.archived&&!stages.some(stage=>stage.closed))return [];
+      const why=join([common.length&&'相同版位 '+common.join('、'),sameTopic&&'同类 '+topic,sameMetric&&'主指标相同']);
+      return [{group:'history',title:'AD-'+other.id+' · '+other.title,at:s?.conclusionChangeAt||other.updated,
+        text:why+'\n'+(s?'第 '+s.number+' 段 · 原结论「'+clip(s.conclusion,180)+'」':'暂无已填实验结论'),
+        source:source('project',{id:other.id,segment:s?.number}),weight:4*!!s+2*!!common.length+Number(!!sameTopic)+Number(!!sameMetric)}];
+    }).sort((a,b)=>b.weight-a.weight||dateOrder(a,b)).slice(0,4);
+  }
+  const looksRelevant=q=>historyQuestion(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
+  function answer(q,{row,records,stages=[],partial=false,inboxFailed=false}){
+    const find=fn=>records.filter(fn),current=stages.at(-1),open=kind=>find(r=>r.item?.kind===kind&&r.item.state==='open');
+    const docs=find(r=>r.group==='doc'),snapshot=find(r=>r.group==='snapshot');
+    const result=(title,lines,empty='',note='',max=4)=>{
+      const selected=lines.slice(0,max).map(r=>({...r,text:clip(r.text,r.group==='snapshot'?1000:240)}));
+      const warning=join([partial&&'只检索了已加载的项目记录',inboxFailed&&'消息建议暂未读取']);
+      return {title,lines:selected,notice:join([!selected.length&&empty,note,warning])};
+    };
+    const kind=(name,label,empty)=>result(label,open(name),empty);
+    if(/(切换|换|调整|更换|改动|改).{0,7}(分组|SID|流量组|段|组|流量)|分段.{0,8}(原因|变化)|(?:SID|分组|流量).{0,12}(变化|切换|调整|原因|变更|换|改)/i.test(q)){
+      const number=Number(q.match(/第\s*(\d+)\s*段/)?.[1]);
+      const entries=find(r=>r.change&&(!number||r.source.segment===number)).sort((a,b)=>b.source.segment-a.source.segment);
+      return result('已发生的分段切换',entries,'当前分段没有可核对的切换记录。','待确认建议不计入切换记录。',/上次|最近一次/.test(q)?1:4);
+    }
+    if(/如流|群里|群聊|消息|待确认|建议/.test(q)){
+      return result('项目建议',find(r=>r.group==='message'&&(!/待确认/.test(q)||r.pending)),
+        '没有匹配的建议。','仅含工作台已收到的建议。待确认内容还未生效。');
+    }
+    if(/待验证|没验证|假设|怀疑|验证过|已验证|复核结果/.test(q)){
+      if(/验证过|已验证|复核结果|支持|证伪/.test(q))return result('已复核的假设',find(r=>r.item?.kind==='hypothesis'&&r.item.state!=='open'),'还没有人工复核记录。');
+      return kind('hypothesis','仍待验证的想法','还没有待验证的想法。');
+    }
+    if(/阻塞|被卡|卡在|卡点|卡住|卡哪|卡了|风险|阻碍/.test(q)){
+      if(/解决|解除/.test(q))return result('已解决的阻塞',find(r=>r.item?.state==='resolved'),'没有已解决的阻塞记录。');
+      return kind('blocker','尚未解决的阻塞','没有人记录未解决的阻塞。实际进展请与负责人核对。');
+    }
+    if(/决定|决策|放量|拍板|达成一致/.test(q)){
+      const reason=/为什么|原因|为何/.test(q),decisions=[...open('decision'),...find(r=>r.decision)].sort(dateOrder);
+      const pick=/放量/.test(q)?decisions.filter(r=>/放量/.test(r.text)):reason?matches(q,decisions):decisions;
+      return result('已记录的决定',pick,'没有找到对应的决定记录。',reason&&pick.length?'仅引用记录原文，未补推原因。':'');
+    }
+    if(/下一步|待办|接下来|要做|待跟进/.test(q))return result('下一步',find(r=>r.group==='next'),'还没有排期提醒或未完成跟进。');
+    if(/文档|方案|资料|会议纪要|PRD/i.test(q)){
+      const selected=/方案|文档|PRD/i.test(q)&&/(具体|什么|内容|怎么|要点)/.test(q)&&!matches(q,docs).length?
+        docs.filter(d=>!d.generated).slice(0,3):matches(q,docs);
+      return result(selected.length?'项目文档摘录':'可查阅的项目文档',selected.length?selected:docs.map(d=>({...d,text:'打开查看已保存的正文'})),
+        '项目内没有可查阅的文档。',row.prdUrl?'外链 PRD 仅保存了链接，未读取正文。':'');
+    }
+    if(/结论|总结了什么/.test(q))return result('已记录的实验结论',find(r=>r.conclusion||r.decision),'没有人工填写的实验结论或决策。');
+    if(/效果|数据|表现|指标|涨幅|消耗|转化|点击|CTR|CPA|CVR|结果|覆盖/i.test(q)){
+      const fallback=find(r=>r.reference&&r.source.type==='follow'&&r.title.startsWith('第 '+current?.number+' 段'));
+      return snapshot.length?result('当前实验概览',snapshot):
+        result('当前段的实验依据',fallback,'还没有可读取的当前段结果。',fallback.length?'仅找到历史引用，最新数据请看实验报告。':'可到实验与分析核对数据源和完整日。',1);
+    }
+    if(/进展|近况|简报|进度|跟进|复盘|汇总|回顾|最近|什么情况|怎么样|项目摘要/.test(q)){
+      const status={group:'status',title:'需求状态',text:join([row.state,current&&'第 '+current.number+' 段',row.planEnd&&'计划研发至 '+row.planEnd]),source:source('overview')};
+      const items=[status,...find(r=>r.group==='next'),open('blocker')[0],find(r=>r.decision||r.item?.kind==='decision'&&r.item.state==='open')[0],
+        open('progress')[0]||find(r=>r.group==='log')[0],open('hypothesis')[0],snapshot[0],find(r=>r.pending)[0]].filter(Boolean);
+      return result(row.title+' · 项目简报',items,'','',8);
+    }
+    const relevant=matches(q,records.filter(r=>!r.pending&&!r.generated&&r.group!=='message'));
+    return result('项目内检索',relevant,'在可查看的记录、文档与项目变更中没有找到依据。',relevant.length?'按关键词匹配，请核对原文。':'');
+  }
+  function text(answer){
+    return [answer.title,...answer.lines.map(r=>join([r.title,day(r.at)])+'\n'+r.text),answer.notice].filter(Boolean).join('\n\n');
+  }
+  return {historyQuestion,analogous,gather,answer,text,looksRelevant,clip,fragments,matches};
+})();

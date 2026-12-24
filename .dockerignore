@@ -263,3 +263,13 @@
 !dist/project-space.js
 !dist/project-writer.js
 !tests/project-space.test.mjs
+
+!dist/memory-model.js
+!dist/memory-evidence.js
+!dist/memory-store.js
+!dist/memory-context.js
+!dist/memory-panel.js
+!dist/project-memory.css
+!drizzle/0030_project_memory.sql
+!server/project-memory.mjs
+!tests/project-memory.test.mjs
