@@ -74,7 +74,8 @@ globalThis.FlowLessons=(()=>{
         const body=[n.text,check||blocked?(n.result?(check?'复核记录 · ':'处理记录 · ')+n.result:'未补充'+(check?'复核依据':'处理办法')):''].filter(Boolean).join('\n');
         const flags=FlowMemory.review(n,docs||=docsOf(row));
         add({label,category:n.state==='open'?'decision':n.state,at:n.at,segment:n.segment,note:n,body,
-          relevance:(check?4:blocked?3:2)-(flags.length?3:0),detail:flags.length?'请回查出处 · '+join(flags):''});
+          relevance:(check?4:blocked?3:2)-(flags.length?3:0),
+          detail:join([n.basis&&'引用时 · '+n.basis,flags.length?'请回查出处 · '+join(flags):''])});
       }
       if(!candidates.length&&!term&&!want&&(row.state==='已结束'||row.archived||stages.some(s=>s.closed&&!s.deleted)))
         empty.push({...hit,head:row.title,body:'暂无符合条件的结论、决定或复核记录',text:hit.why+'\n暂无符合条件的结论、决定或复核记录'});

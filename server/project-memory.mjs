@@ -1,5 +1,6 @@
 import '../dist/project-docs.js';
 import '../dist/memory-extract.js';
+import '../dist/memory-proof.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -118,7 +119,8 @@ export async function projectMemoryApi(request,db,company,actor,author){
       OR json_array_length(d.payload,'$.segmentHistory')>0
     THEN 1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0) END segment
     ${post?",COALESCE(json_array_length(d.payload,'$.logs'),0) AS legacy":''}
-    ${command?.doc||extracts?",json_extract(d.payload,'$.projectDocs') AS docs":''}${guard}`,args);
+    ${command?.doc||extracts?",json_extract(d.payload,'$.projectDocs') AS docs":''}
+    ${command?.reference?",json_extract(d.payload,'$.reportReferences') AS refs":''}${guard}`,args);
   if(!target)fail(404,'未找到可查看的项目');
   const scope=`m.company=? AND m.demand=? AND m.detached=0 AND (m.private_to='' OR m.private_to=?)
       AND EXISTS(SELECT 1 ${guard} AND d.record_version=?)`;
@@ -188,7 +190,8 @@ export async function projectMemoryApi(request,db,company,actor,author){
     delete prior.mine;delete prior.seq;
   }
   const at=new Date().toISOString(),nonce=crypto.randomUUID();
-  const next=model.evolve(prior,command,{at,author,segment:target.segment,docs:JSON.parse(target.docs||'[]'),personal:!!target.personal});
+  const next=model.evolve(prior,command,{at,author,segment:target.segment,docs:JSON.parse(target.docs||'[]'),
+    refs:JSON.parse(target.refs||'[]'),personal:!!target.personal});
   // Reordering a list or saving a new version with the same excerpt should
   // not create another task. Check the latest state in the insertion itself.
   const unique=command.extractLine?` AND NOT EXISTS(SELECT 1 FROM project_memory m

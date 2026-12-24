@@ -213,6 +213,11 @@ async function main(){
     await lessons(page,url+projects,out);
     await page.close();page=await fresh();
     await lessons(page,url+'/?edition=v2#projects',out,query);
+    const proofs=require('./project-proof.cjs');
+    await page.close();page=await fresh();
+    await proofs(page,url+projects,out);
+    await page.close();page=await fresh();
+    await proofs(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

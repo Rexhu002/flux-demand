@@ -263,10 +263,13 @@
 !dist/project-space.js
 !dist/project-writer.js
 !dist/project-extract.js
+!dist/project-proof.js
 !tests/project-space.test.mjs
 
 !dist/memory-model.js
 !dist/memory-extract.js
+!dist/memory-proof.js
+!tests/project-proof.test.mjs
 !tests/project-extract.test.mjs
 !dist/memory-evidence.js
 !dist/memory-lessons.js

@@ -11,7 +11,9 @@ globalThis.FlowEvidence=(()=>{
   function note(item){
     const tag=FlowMemory.stateName(item);
     return {group:'note',title:join([tag,FlowMemory.sourceName(item),item.author,'v'+item.version]),text:item.text+
-      (item.result?'\n复核记录 · '+item.result:''),at:item.at,source:source('memory',{id:item.id,version:item.version}),item};
+      (item.result?'\n复核记录 · '+item.result:'')+
+      (item.verificationRef?'\n复核引用 · '+FlowProof.label(item.verificationRef):''),
+      at:item.at,source:source('memory',{id:item.id,version:item.version}),item};
   }
   function changes(stages){
     return stages.slice(1).map((stage,index)=>{
@@ -126,8 +128,14 @@ globalThis.FlowEvidence=(()=>{
       return result('项目建议',find(r=>r.group==='message'&&(!/待确认/.test(q)||r.pending)),
         '没有匹配的建议。','仅含工作台已收到的建议。待确认内容还未生效。');
     }
-    if(/待验证|没验证|假设|怀疑|验证过|已验证|复核结果/.test(q)){
-      if(/验证过|已验证|复核结果|支持|证伪/.test(q))return result('已复核的假设',find(r=>r.item?.kind==='hypothesis'&&r.item.state!=='open'),'还没有人工复核记录。');
+    if(/待验证|没验证|假设|怀疑|验证过|已验证|复核过|已复核|复核结果|复核依据|复核引用|未获支持|证伪/.test(q)){
+      if(/验证过|已验证|复核过|已复核|复核结果|复核依据|复核引用|支持|证伪/.test(q)){
+        const state=/未获支持|不支持|未被支持|证伪/.test(q)?'refuted':/有证据支持|得到支持/.test(q)?'supported':'';
+        const segment=Number(q.match(/第\s*(\d+)\s*段/)?.[1]);
+        const reviewed=find(r=>r.item?.kind==='hypothesis'&&['supported','refuted'].includes(r.item.state)&&
+          (!state||r.item.state===state)&&(!segment||r.item.segment===segment));
+        return result('已复核的假设',reviewed,'没有匹配的人工复核记录。');
+      }
       return kind('hypothesis','仍待验证的想法','还没有待验证的想法。');
     }
     if(/阻塞|被卡|卡在|卡点|卡住|卡哪|卡了|风险|阻碍/.test(q)){

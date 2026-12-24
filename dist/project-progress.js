@@ -136,7 +136,7 @@ const projectProgress=(()=>{
     if(item.feedback)return '<button class="scene-link" type="button" data-feedback-id="'+esc(item.feedback.id)+'" data-feedback-return="'+row.id+'">'+(typeof view!=='undefined'&&view.nav==='项目空间'?'更新跟进':'查看反馈')+'</button>';
     return '';
   }
-  function evidence(row,refs){
+  function evidence(row,refs,extra){
     const history=allSegments(row).filter(s=>s.conclusion||s.experimentDecisions?.length);
     if(!history.length&&!refs.length)return '';
     const decisions=history.map(s=>'<section><strong>第 '+s.number+' 段 · 人工记录</strong>'+
@@ -150,7 +150,7 @@ const projectProgress=(()=>{
       }
       const links='<a class="scene-link" data-open-reference href="'+esc(referenceLink(row,ref))+'">核对第 '+ref.segment+' 段</a>'+
         (active(row)&&canRecordExperiment(row)?'<button type="button" class="scene-link" data-edit-reference="'+esc(ref.id)+'" data-row="'+row.id+'" data-intent="follow">'+(ref.action?'更新跟进':'补充跟进')+'</button>':'');
-      return referenceBrief(ref,links);
+      return referenceBrief(ref,links)+(extra?extra(ref):'');
     }).join('');
     const caption=citations.length?'结论与引用 · '+citations.length+' 条引用':'结论与跟进记录';
     return '<details class="pp-evidence"><summary>'+caption+'</summary>'+decisions+

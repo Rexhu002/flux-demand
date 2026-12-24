@@ -19,12 +19,16 @@ globalThis.FlowMemory=(()=>{
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify';
     only(input,['eventId','op','demandVersion',...(op!=='add'?['id','baseVersion']:[]),
-      ...(edit?['kind','text']:[]),...(verify?['state','result']:[]),...(edit||verify?['doc']:[]),...(op==='add'?['extractLine']:[])]);
-    const {eventId,demandVersion,id,baseVersion,kind,state,doc,extractLine}=input;
+      ...(edit?['kind','text']:[]),...(verify?['state','result','reference']:[]),...(edit||verify?['doc']:[]),...(op==='add'?['extractLine']:[])]);
+    const {eventId,demandVersion,id,baseVersion,kind,state,doc,extractLine,reference}=input;
     if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100)fail('记录编号或项目版本无效');
     if(op!=='add'&&(!validId(id)||!Number.isSafeInteger(baseVersion)||baseVersion<1))fail('请选择要更新的记录');
     if(edit&&(typeof kind!=='string'||!Object.hasOwn(kinds,kind)))fail('请选择记录类型');
     if(verify&&!['supported','refuted','resolved'].includes(state))fail('请选择复核结果');
+    if(reference!==undefined){
+      only(reference,['id','at']);
+      if(state==='resolved'||!FlowProof.valid(reference))fail('请核对实验引用和版本');
+    }
     if(doc!==undefined){
       only(doc,['id','version']);
       if(!validId(doc.id)||!Number.isSafeInteger(doc.version)||doc.version<1)fail('关联文档无效');
@@ -33,9 +37,10 @@ globalThis.FlowMemory=(()=>{
       fail('请核对摘录所在的文档和行号');
     return {op,eventId,demandVersion,...(op==='add'?{}:{id,baseVersion}),...(edit?{kind,text:body(input.text)}:{}),
       ...(verify?{state,result:input.result==null||input.result===''?'':body(input.result)}:{}),
-      ...(doc?{doc:{id:doc.id,version:doc.version}}:{}),...(extractLine?{extractLine}:{})};
+      ...(doc?{doc:{id:doc.id,version:doc.version}}:{}),...(extractLine?{extractLine}:{}),
+      ...(reference?{reference:FlowProof.choice(reference)}:{})};
   }
-  function evolve(before,c,{at,author,segment,docs,personal}){
+  function evolve(before,c,{at,author,segment,docs,personal,refs=[]}){
     if(c.op!=='add'){
       if(!before||before.id!==c.id||before.version!==c.baseVersion||before.state==='withdrawn')
         fail('记录已变化，请查看最新版本后再操作。',409);
@@ -47,9 +52,11 @@ globalThis.FlowMemory=(()=>{
       created:before?.created||at,by:before?.by||author,at,author,personal:!!personal,
       segment:before?before.segment:segment,recordedSegment:segment,demandVersion:c.demandVersion};
     if(c.op==='withdraw')return {...next,state:'withdrawn'};
+    delete next.verificationRef;
     if(c.op==='verify'){
       if(before.state!=='open'||!(before.kind==='hypothesis'&&['supported','refuted'].includes(c.state)||
          before.kind==='blocker'&&c.state==='resolved'))fail('这条记录当前不能这样复核。',409);
+      if(c.reference)next.verificationRef=FlowProof.attach(refs,before,c.reference);
       return {...next,state:c.state,result:c.result,verificationDoc:c.doc||null};
     }
     if(c.op==='reopen'&&before.state==='open')fail('记录仍在跟进中。',409);
@@ -95,6 +102,7 @@ globalThis.FlowMemory=(()=>{
       const clip=s=>!s?'':s.length>180?s.slice(0,180)+'…':s;
       items.push({id:n.id,version:n.version,kind:n.kind,state:n.state,text:clip(n.text),result:clip(n.result),
         segment:n.segment||null,at:n.at,source:sourceName(n),doc:n.doc||null,verificationDoc:n.verificationDoc||null,
+        ...(n.verificationRef?{basis:FlowProof.label(n.verificationRef)}:{}),
         ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{})});
     }
     return {items,limited};

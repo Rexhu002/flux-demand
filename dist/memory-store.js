@@ -87,7 +87,8 @@ globalThis.FlowMemoryStore=(()=>{
       if(dup)return {item:dup,replayed:true};
       if(row.archived)throw Error('已归档项目不能更新记录。');
       const item=FlowMemory.evolve(prior,c,{author:workspaceState.access?.viewer?.name||'演示访客',at:new Date().toISOString(),
-        docs:ProjectWriter.docs(row),segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'});
+        docs:ProjectWriter.docs(row),refs:c.reference?demandReferences(row):[],
+        segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'});
       Object.assign(item,{mine:true,eventId:c.eventId,seq:(events.at(-1)?.seq||0)+1});
       if(origin){item.origin=origin;item.segment=sourceSegment??null;}
       if(c.extractLine&&FlowMemory.latest(events).some(n=>n.state!=='withdrawn'&&!!n.personal===item.personal&&

@@ -123,7 +123,7 @@ globalThis.MemoryPanel=(()=>{
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+button('propose','核对状态 → '+status)+'</div>':'')+
       (!history&&n.mine&&open&&n.kind==='hypothesis'&&n.segment&&ProjectFocus.waits(n.text)?
         '<small class="vm-review">第 '+n.segment+' 段截至当前的完整日均有主指标配对数据时，才提醒复核。仍可手动复核。</small>':'')+
-      (n.result||checkDoc?'<div class="vm-result">'+(n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+'</div>':'')+
+      (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+ProjectProof.saved(row,n,history)+'</div>':'')+
       (history?'':'<footer><div>'+actions+follow+'</div>'+button('versions','版本记录 · '+n.version)+'</footer>')+'</article>';
   }
   let cleanup,summary,pendingReview;
@@ -136,8 +136,8 @@ globalThis.MemoryPanel=(()=>{
     }).join('\n');
   }
   function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectAttention?.stop();globalThis.ProjectStory?.stop();}
-  function review(row,n,doc,done){
-    pendingReview={key:ProjectSpace.userKey(),row:row.id,id:n.id,version:n.version,doc:doc&&{id:doc.id,version:doc.version},
+  function review(row,n,doc,done,reference){
+    pendingReview={key:ProjectSpace.userKey(),row:row.id,id:n.id,version:n.version,reference,doc:doc&&{id:doc.id,version:doc.version},
       done:done&&{id:done.id,updatedAt:done.updatedAt}};
     window.location.hash=path(row,n.id);
   }
@@ -340,7 +340,7 @@ globalThis.MemoryPanel=(()=>{
             f.demandId===row.id&&f.status==='已处理'&&f.sourceMemory?.id===n?.id&&f.sourceMemory?.version===n?.version);
           const check=n?.kind==='hypothesis'&&!intent.done||n?.kind==='blocker'&&done&&!n.personal;
           if(!restricted&&check&&n.version===intent.version&&n.state==='open'&&n.mine&&
-             n.personal===(row.visibility==='private')&&!readonly(row))revise(n,'verify',intent.doc,done);
+             n.personal===(row.visibility==='private')&&!readonly(row))revise(n,'verify',intent.doc,done,intent.reference);
           else toast('这条记录已更新，请核对后再复核。');
         }
         root.querySelector('.vm-tail').innerHTML=next?button('more','加载更早记录'):'';
@@ -367,7 +367,7 @@ globalThis.MemoryPanel=(()=>{
       d.addEventListener('close',()=>{d.remove();if(modal===d)modal=null;},{once:true});
       d.showModal();return d;
     }
-    function revise(n,op,suggestedDoc,done){
+    function revise(n,op,suggestedDoc,done,reference){
       const names={correct:'更正记录',withdraw:'撤回记录',reopen:'重新打开',verify:n.kind==='blocker'?'解决阻塞':'复核假设'};
       const prompt=op==='withdraw'?'撤回后不再用于项目简报与回答。可在「已撤回」和版本记录中查看原文。':
         op==='reopen'?'这条记录将重新出现在待处理事项中，原复核结果保留在版本记录里。':'';
@@ -380,19 +380,21 @@ globalThis.MemoryPanel=(()=>{
         '<label>记录类型<select name="kind">'+kinds(n.kind)+'</select></label>')+
         '<label>原文<textarea name="text" rows="5" maxlength="2000" required>'+esc(n.text)+'</textarea></label>'+
         (n.origin?.kind==='document'?'':docOptions(row,n.doc))+'<small>更正会生成新版本，原文和复核结果仍可回查。更正后的假设需重新复核。</small>':
-        op==='verify'?context+(n.kind==='hypothesis'?'<label>复核结果<select name="state" required>'+
-          '<option value="">请选择</option>'+opt('supported','有证据支持')+opt('refuted','未获支持')+'</select></label>':'')+
+        op==='verify'?context+ProjectProof.picker(row,n,reference)+(n.kind==='hypothesis'?'<label>复核结果<select name="state" required>'+
+          '<option value="">请选择</option>'+opt('supported','有证据支持')+opt('refuted','未获支持')+'</select>'+
+          '<small>还无法判断时，可取消并保留待验证。</small></label>':'')+
           '<label>补充说明（选填）<textarea rows="3" maxlength="2000" name="result" placeholder="可以写下依据或处理方式"></textarea></label>'+
           (suggestedDoc?'<small>已带入待核对的文档。可更换或选择不关联，复核结果由你决定。</small>':'')+
           docOptions(row,suggestedDoc):context+'<p>'+esc(prompt)+'</p>';
       const d=dialog(names[op],body,op==='withdraw'?'确认撤回':op==='correct'?'保存更正':done?'确认已解决':'确认');
       const editor=d.querySelector('form'),fields=editor.elements;
+      const proof=ProjectProof.attach(editor,row,n,reference);
       editor.onsubmit=async e=>{
         e.preventDefault();if(editor.inert||!active())return;
         editor.inert=true;
         try{
           const changes=op==='correct'?{kind:fields.kind.value,text:fields.text.value,...getDoc(row,editor)}:
-            op==='verify'?{state:fields.state?.value||'resolved',result:fields.result.value.trim(),...getDoc(row,editor)}:{};
+            op==='verify'?{state:fields.state?.value||'resolved',result:fields.result.value.trim(),...getDoc(row,editor),...proof()}:{};
           await store.save({op,id:n.id,baseVersion:n.version,...changes});
           d.close();if(!active())return;
           output.innerHTML='';answer=null;
@@ -429,7 +431,7 @@ globalThis.MemoryPanel=(()=>{
         if(version&&version!==data.version)throw Error('导出期间项目已更新，请重试。');
         version=data.version;before=data.next;
         for(const n of data.items)buffer.push(['',model.stateName(n)+' · '+n.author+' · '+activityTime(n.at)+' · v'+n.version+
-          (n.segment?' · 第 '+n.segment+' 段':'')+(n.personal?' · 仅自己可见':''),originText(n),n.text,n.result&&'复核 · '+n.result,
+          (n.segment?' · 第 '+n.segment+' 段':'')+(n.personal?' · 仅自己可见':''),originText(n),n.text,n.result&&'复核 · '+n.result,ProjectProof.text(row,n),
           ...[n.doc,n.verificationDoc].filter(Boolean).map(d=>'关联文档 · '+d.id+' · v'+d.version),'记录编号 '+n.id].filter(Boolean).join('\n'));
       }while(before);
       if(buffer.length===2){toast('还没有可导出的记录');return;}

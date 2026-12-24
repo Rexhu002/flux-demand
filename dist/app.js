@@ -395,7 +395,18 @@ function toast(msg,action){
     button.onclick=async()=>{button.disabled=true;try{await action.run();}finally{button.disabled=false;}};
     notice.append(button);
   }
-  const hide=()=>{notice.classList.remove('show');notice.querySelector?.('button')?.remove();};
+  let dismiss;
+  const hide=()=>{
+    clearTimeout(toastTimer);
+    notice.onfocusin=notice.onpointerenter=notice.onfocusout=notice.onpointerleave=null;
+    notice.classList.remove('show');notice.querySelector?.('button')?.remove();dismiss?.remove();
+  };
+  if(action&&typeof projectEdition!=='undefined'&&projectEdition){
+    dismiss=document.createElement('button');dismiss.type='button';
+    dismiss.className='v-toast-close';dismiss.textContent='×';
+    dismiss.setAttribute('aria-label','收起操作提示');dismiss.onclick=hide;
+    notice.append(dismiss);
+  }
   const pause=()=>clearTimeout(toastTimer),resume=()=>{
     pause();toastTimer=setTimeout(hide,action?10000:2500);
   };

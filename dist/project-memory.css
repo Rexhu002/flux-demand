@@ -183,3 +183,18 @@
 .vl-groups .vl-when{margin-top:3px;font-variant-numeric:tabular-nums}
 #project-space .vl-type .v-link,#project-inbox .vl-type .scene-link{font-size:.83rem;min-height:24px;padding:1px 0}
 #project-inbox .vl-entry p,#project-space .vl-entry p{margin:2px 0 0;font-size:.92rem;white-space:pre-wrap;line-height:1.55}
+
+/* Reuse the saved observation and its original filters during human review. */
+#toast .v-toast-close{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;border-radius:6px;min-width:30px;min-height:30px;padding:0;font-size:1.25rem;vertical-align:middle}
+#toast .v-toast-close:hover{background:#ffffff1c}
+.vp-pick,.vp-preview,.vp-saved,.vp-slot,.vp-data{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+.vp-pick label,.vp-pick select{min-width:0;max-width:100%}
+.vp-saved,.vp-preview:not(:empty){padding:9px 12px;border:1px solid var(--vline);border-radius:8px;background:var(--surface,#fff)}
+.vp-saved b,.vp-pick summary,.vp-slot summary,.vp-saved summary{font-size:.86rem;font-weight:580}
+.vp-pick summary,.vp-saved summary,.vp-slot summary{color:var(--forest);cursor:pointer;padding:3px 0}
+.vp-preview:empty{display:none}
+.vp-data{padding:7px 0}
+.vp-slot:not(:empty){margin:-5px 0 10px}
+.vp-slot a,.vp-slot button{justify-self:start;text-align:left;white-space:normal;line-height:1.4}
+#project-space .vp-slot a,#project-space .vp-options button:not(:first-child){display:block}
+.vp-options{color:var(--muted);font-size:.85rem;border-top:1px solid var(--vline);padding:9px 0}

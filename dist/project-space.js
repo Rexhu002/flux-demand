@@ -125,7 +125,7 @@ globalThis.ProjectSpace=(()=>{
     const info=itemsOf(row);
     if(page==='follow')return '<div class="v-stack"><section class="v-card">'+heading('跟进与安排')+
       ([...info.recorded,info.plan].filter(Boolean).map(t=>'<div class="v-task">'+next(t,true)+'</div>').join('')||empty('暂无待跟进事项'))+
-      '</section><section class="v-card">'+heading('实验结论与引用')+(projectProgress.evidence(row,info.refs).replace('<details ','<details open ')||latest(row,info.refs))+
+      '</section><section class="v-card">'+heading('实验结论与引用')+(projectProgress.evidence(row,info.refs,ProjectProof.slot).replace('<details ','<details open ')||latest(row,info.refs))+
       '</section><section class="v-card">'+feedbackLinked(row)+'</section></div>';
     if(page==='experiments')return '<div class="v-stack">'+experiment(row,true)+'<div class="request-detail">'+demandExperimentSummary(row,true)+'</div>'+
       (hasLinkedExperiment(row)?'<section class="v-card">'+heading('分段记录')+allSegments(row).map(stage=>'<div class="v-stage"><div><strong>第 '+stage.number+' 段 · '+(stage.closed?'已封存':'当前')+'</strong>'+
@@ -145,6 +145,7 @@ globalThis.ProjectSpace=(()=>{
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(!id)results();
+    else if(active&&page==='follow')void ProjectProof.mount(root,active);
     else if(active&&page==='history')ProjectStory.mount(root,active,docId);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){
