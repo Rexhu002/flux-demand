@@ -14,9 +14,14 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const conflict=()=>fail(409,'项目或记录已更新，请刷新后再核对。未覆盖原记录。');
   if(!actor.managementRole||!principal)fail(403,'当前账号无权查看项目记忆');
   const qs=new URL(request.url).searchParams,rawId=qs.get('id'),id=Number(rawId);
-  const attention=qs.get('view')==='attention',signals=attention||qs.get('view')==='signals',ids=(qs.get('ids')||'').split(',');
+  const view=qs.get('view'),lessons=view==='lessons',attention=view==='attention';
+  const signals=lessons||attention||view==='signals',ids=(qs.get('ids')||'').split(',');
   const valid=k=>Number.isSafeInteger(Number(k))&&Number(k)>0&&String(Number(k))===k;
   if(signals?request.method!=='GET'||ids.length>50||!ids.every(valid):!valid(rawId))invalid();
+  if(lessons){
+    if(!valid(rawId)||ids.length>16||new Set(ids).size!==ids.length||ids.includes(rawId))invalid();
+    ids.push(rawId);
+  }
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
   const extracts=qs.get('view')==='extracts',docId=qs.get('document');
@@ -42,7 +47,39 @@ export async function projectMemoryApi(request,db,company,actor,author){
     AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:''}`;
   const args=[company,...(scoped?[company]:[]),signals?JSON.stringify(ids):rawId,principal,...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[])];
   const query=async(sql,params)=>(await db.prepare(sql).bind(...params).all()).results;
+  function projectGroups(results){
+    const groups=new Map();
+    for(const r of results){
+      if(!groups.has(r.id))groups.set(r.id,{demand:r.id,version:r.version,notes:[]});
+      if(r.payload)groups.get(r.id).notes.push({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq});
+    }
+    return groups;
+  }
   const current=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+  if(lessons){
+    // Both the target and every source must still be shared. Checking the
+    // latest revision before ranking prevents a withdrawal or reopening from
+    // resurfacing earlier text. The target itself contributes no excerpts.
+    const results=await query(`WITH shared AS (
+      SELECT CAST(d.record_id AS INTEGER) id,d.record_version version ${guard}
+        AND COALESCE(a.is_private,0)=0 AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
+    ), visible AS (
+      SELECT * FROM shared WHERE EXISTS(SELECT 1 FROM shared WHERE id=?)
+    ), ranked AS (
+      SELECT m.demand,m.seq,row_number() OVER(PARTITION BY m.demand,m.state ORDER BY m.seq DESC) pos
+      FROM project_memory m JOIN visible v ON m.demand=v.id
+      WHERE m.company=? AND m.demand<>? AND m.detached=0 AND m.private_to=''
+        AND ((m.kind='decision' AND m.state='open') OR (m.kind='blocker' AND m.state='resolved')
+          OR (m.kind='hypothesis' AND m.state IN ('supported','refuted'))) AND ${current}
+    ) SELECT v.id,v.version,r.seq,m.payload FROM visible v
+      LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=3
+      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,id,company,id]);
+    const groups=projectGroups(results);
+    if(!groups.has(id))fail(404,'未找到可查阅历史的共享项目');
+    const {version}=groups.get(id);
+    groups.delete(id);
+    return reply({version,projects:[...groups.values()].map(({demand,version,notes})=>({demand,version,...model.lessons(notes)}))});
+  }
   if(attention){
     // This is a bounded read of the projects the caller can still see. Keep
     // revisions, visibility and ownership in the same database snapshot.
@@ -57,11 +94,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     ) SELECT v.id,v.version,r.seq,r.mine,m.payload FROM visible v
       LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=9
       LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,principal,company,principal,principal]);
-    const groups=new Map();
-    for(const r of results){
-      if(!groups.has(r.id))groups.set(r.id,{demand:r.id,version:r.version,notes:[]});
-      if(r.payload)groups.get(r.id).notes.push({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq});
-    }
+    const groups=projectGroups(results);
     return reply({projects:[...groups.values()].map(({demand,version,notes})=>({demand,version,
       ...globalThis.ProjectFocus.projectNotes(notes)}))});
   }

@@ -1,7 +1,24 @@
 'use strict';
 globalThis.FlowMemoryStore=(()=>{
   function seed(row){
-    if(row.id!==1001||row.visibility==='private')return [];
+    if(row.visibility==='private')return [];
+    if(row.id===1005||row.id===1008){
+      const at=row.updated||row.created;
+      const samples=row.id===1005?[
+        ['decision','open','先按素材分层核对覆盖，等分区补齐再讨论扩量。',''],
+        ['blocker','resolved','素材分层回传延迟，部分版位缺日期。','按版位核对分区水位，补齐后再比较共同完整日。'],
+        ['hypothesis','refuted','素材分层差异能完全解释组间变化。','在相同覆盖范围复查，组间差异仍在，原因待查。']
+      ]:[
+        ['hypothesis','supported','分组覆盖不同会影响观察到的方向。','只取两组覆盖一致的完整日后，原来的方向发生变化。']
+      ];
+      return samples.flatMap(([kind,state,text,result],i)=>{
+        const n={id:'sample-'+row.id+'-'+i,kind,version:1,op:'add',text,result:'',state:'open',at:row.created,
+          seq:i*2+1,personal:false,mine:true,segment:1,recordedSegment:1,created:row.created,
+          author:row.owner+'（模拟）',by:row.owner+'（模拟）',demandVersion:'demo'};
+        return state==='open'?[n]:[n,{...n,at,op:'verify',version:2,seq:n.seq+1,state,result}];
+      });
+    }
+    if(row.id!==1001)return [];
     const loadedAt=row.logs?.[0]?.at||row.created;
     const entries=[
       ['decision','先保留基线和两组策略，核对完整日覆盖后再讨论放量。','sample-plan'],
@@ -42,6 +59,7 @@ globalThis.FlowMemoryStore=(()=>{
     }
     function localPage({before,limit=40,history,kind,q,withdrawn,view,document:docId}){
       const events=localEvents(),latest=FlowMemory.latest(events);
+      if(view==='lessons')return {demand:row.id,version:'demo',...FlowMemory.lessons(latest)};
       if(view==='extracts'){
         const doc=ProjectWriter.docs(row).find(d=>d.id===docId&&!d.archived);
         if(!doc)throw Error('文档不存在或已归档。');
@@ -134,5 +152,20 @@ globalThis.FlowMemoryStore=(()=>{
     if(!response.ok)throw Error('暂时无法读取项目提醒');
     return (await response.json()).projects;
   }
-  return {open,signals,attention};
+  async function lessons(row,list){
+    const current=open(row);
+    if(row.visibility==='private'||!current.current()||list.length>16)throw Error('请从可见的共享项目回查。');
+    const shared=list.filter(r=>r!==row&&r.visibility!=='private'&&rows.includes(r));
+    if(!shared.length)return [];
+    const handles=new Map(shared.map(r=>[r.id,open(r)]));
+    const data=demoMode?{version:'demo',projects:await Promise.all([...handles.values()].map(h=>h.load({view:'lessons'})))}:
+      await current.load({view:'lessons',ids:[...handles.keys()].join(',')});
+    if(!current.current()||!current.expected||data.version!==current.expected)
+      throw Error('当前项目已更新，请刷新工作台后再次查找。');
+    return data.projects.filter(p=>{
+      const h=handles.get(p.demand);
+      return h?.current()&&h.expected&&h.expected===p.version;
+    });
+  }
+  return {open,signals,attention,lessons};
 })();

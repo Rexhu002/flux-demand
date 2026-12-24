@@ -48,19 +48,20 @@ globalThis.ProjectContext=(()=>{
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
     if(FlowMemory.attentionQuestion(question))return ProjectAttention.reply(row);
-    if(FlowStory.question(question)||FlowStory.incoming(question)){
-      const data=await story(row);
-      return recap(data,FlowStory.filters(question,data.stages));
-    }
     if(evidence.historyQuestion(question)){
       if(!store.current()||row.visibility==='private'||workspaceState.access?.restricted)return {
         title:'类似项目',lines:[],notice:'仅在可共享的项目内查找同空间历史项目。'};
-      const projects=rows.filter(r=>r.id!==row.id&&r.visibility!=='private'&&
-        (r.archived||r.state==='已结束'||r.segmentHistory?.length||r.conclusion)).map(r=>({row:r,stages:allSegments(r)}));
-      const lines=evidence.analogous(row,projects);
-      return {title:'同空间的类似项目',lines,privateOnly:true,notice:lines.length?
-        '按版位、类别和主指标匹配。历史结论仅供回查，不能代替当前实验结果。':
-        '没有找到同版位或同类同指标的可见历史项目。'};
+      const projects=rows.filter(r=>r.id!==row.id&&r.visibility!=='private').map(r=>({row:r,stages:allSegments(r)}));
+      const selected=FlowLessons.select(row,projects,question);
+      const verified=await FlowMemoryStore.lessons(row,selected.list.map(c=>c.row));
+      if(!store.current())throw Error('项目已切换，请重新提问。');
+      const reply=FlowLessons.recall(selected,verified,ProjectWriter.docs);
+      if(demoMode&&reply.lines.length)reply.notice='模拟材料 · '+reply.notice;
+      return reply;
+    }
+    if(FlowStory.question(question)||FlowStory.incoming(question)){
+      const data=await story(row);
+      return recap(data,FlowStory.filters(question,data.stages));
     }
     const summary=/进展|简报|近况|进度|最近|汇总|复盘|回顾|怎么样|项目摘要/.test(question);
     const useData=summary||/效果|数据|表现|涨幅|指标|消耗|转化|点击|CTR|CPA|CVR|结果|覆盖/i.test(question);
@@ -100,6 +101,7 @@ globalThis.ProjectContext=(()=>{
     return [...parts,reply.notice].filter(Boolean).join('\n\n');
   }
   function draft(row,reply){
+    if(reply.lessons)throw Error('历史项目仅供回查，请在原项目核对来源。');
     if(reply.privateOnly)throw Error('回答含仅自己可见的记录，不能写入共享文档。');
     ProjectWriter.assistantDraft(row,row.title+' · '+reply.title.replace(row.title+' · ',''),draftText(reply,row));
   }

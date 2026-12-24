@@ -80,6 +80,25 @@ globalThis.FlowMemory=(()=>{
     (item.origin.via==='company'?'公司 AI 文档':'助理文档')+' · 摘录':
     Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:'';
   const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
+  // A cross-project lookup only needs shared decisions and explicitly reviewed
+  // outcomes. Retain positive and negative reviews separately. Do not let the
+  // most recent one hide all contradictory evidence.
+  function lessons(notes){
+    const items=[],counts=new Map();
+    let limited=false;
+    for(const n of notes.slice().sort((a,b)=>b.seq-a.seq)){
+      if(n.personal||!(n.kind==='decision'&&n.state==='open'&&!generated(n)||
+        n.kind==='blocker'&&n.state==='resolved'||n.kind==='hypothesis'&&['supported','refuted'].includes(n.state)))continue;
+      const count=counts.get(n.state)||0;
+      if(count>=2){limited=true;continue;}
+      counts.set(n.state,count+1);
+      const clip=s=>!s?'':s.length>180?s.slice(0,180)+'…':s;
+      items.push({id:n.id,version:n.version,kind:n.kind,state:n.state,text:clip(n.text),result:clip(n.result),
+        segment:n.segment||null,at:n.at,source:sourceName(n),doc:n.doc||null,verificationDoc:n.verificationDoc||null,
+        ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{})});
+    }
+    return {items,limited};
+  }
   // Explicit questions only. A statement such as “今天要关注点击率” stays a note.
   function attentionQuestion(text){
     const q=String(text||'').trim().replace(/[?？。！!]+$/,'').replace(/\s+/g,'');
@@ -89,8 +108,8 @@ globalThis.FlowMemory=(()=>{
   // Never treat a question, tentative plan or assistant guess as a confirmed change.
   function classify(text){
     const t=String(text||'').trim();
-    if(attentionQuestion(t)||globalThis.FlowStory?.question(t))return 'ask';
-    if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|类似项目|历史上|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
+    if(attentionQuestion(t)||globalThis.FlowEvidence?.historyQuestion(t)||globalThis.FlowStory?.question(t))return 'ask';
+    if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
       return 'ask';
     if(/(?:猜测|假设|怀疑|待验证|需要验证|可能|不确定|或许|我觉得|我认为|我在想|猜想|疑似)/.test(t))return 'hypothesis';
     if(/(?:已解除|已解决|已恢复|不再阻塞|没有阻塞|不卡了|解除阻塞|已排除|已打通|已修复)/.test(t))return 'progress';
@@ -104,7 +123,7 @@ globalThis.FlowMemory=(()=>{
     if(item.segment&&segment&&item.segment!==segment)flags.push('已切至第 '+segment+' 段');
     for(const ref of [item.doc,item.verificationDoc]){
       if(!ref)continue;
-      if(ref===item.doc&&item.origin?.kind==='document'){
+      if(ref===item.doc&&(item.origin?.kind==='document'||item.extract)){
         const check=FlowExtract.change(item,docs);
         if(check?.reason)flags.push(check.reason);
         continue;
@@ -128,5 +147,5 @@ globalThis.FlowMemory=(()=>{
     const found=choices.filter(([,pattern])=>pattern.test(text));
     return found.length===1&&found[0][0]!==current?found[0][0]:'';
   }
-  return {review,statusHint,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion};
+  return {review,statusHint,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons};
 })();

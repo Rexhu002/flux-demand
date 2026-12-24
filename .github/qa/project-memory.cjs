@@ -208,6 +208,11 @@ async function main(){
     await extracts(page,url+projects,out);
     await page.close();page=await fresh();
     await extracts(page,url+'/?edition=v2#projects',out,query);
+    const lessons=require('./project-lessons.cjs');
+    await page.close();page=await fresh();
+    await lessons(page,url+projects,out);
+    await page.close();page=await fresh();
+    await lessons(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

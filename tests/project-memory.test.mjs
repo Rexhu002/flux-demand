@@ -263,3 +263,60 @@ test('attention batches honor visibility and owner, omit irrelevant text, retain
   await edit(privateData.revision,row);
   assert.doesNotMatch(JSON.stringify(await ok(call(path,null,admin))),/私人阻塞/);
 });
+
+const comparePath='/api/project-memory?id=2&view=lessons&ids=1';
+const anchor={...row,id:2,title:'当前项目'};
+const addAnchor=call=>ok(call('/api/workspace',{revision:1,changes:[{...change(anchor),k:'2'}]}));
+test('cross-project evidence includes both review directions and keeps the question, answer and source separate',async t=>{
+  const {call,add,version,grant,update}=await setup(t);
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  await addAnchor(call);
+  const before=await ok(call('/api/workspace'));
+  const put=async (event,kind,text)=>(await ok(call(entry,add(event,{kind,text})))).item;
+  await put('a','hypothesis','未验证的想法');
+  await put('b','blocker','未解决的阻塞');
+  await put('c','progress','随手写的进展');
+  const note=await put('d','decision','不再采用的决定');
+  await ok(call(entry,update(note,'withdraw')));
+  const reopen=await put('e','blocker','刚刚重开的阻塞');
+  const resolved=(await ok(call(entry,update(reopen,'verify',{state:'resolved'})))).item;
+  await ok(call(entry,update(resolved,'reopen')));
+  for(const id of ['refuted','supported','resolved']){
+    const n=await put(id,id==='resolved'?'blocker':'hypothesis','之前的问题 '+id);
+    await ok(call(entry,update(n,'verify',{state:id,result:'已经核对 '+id})));
+  }
+  for(let i=0;i<4;i++)await put('decision'+i,'decision','人工决定 '+i+'。'+'样本'.repeat(150));
+  const data=await ok(call(comparePath,null,admin)),project=data.projects[0];
+  assert.equal(data.version,(await ok(call('/api/project-memory?id=2'))).version);
+  assert.equal(project.version,version);assert.equal(project.demand,1);
+  assert.equal(project.limited,true);
+  assert.deepEqual(project.items.map(c=>c.state),['open','open','resolved','supported','refuted']);
+  assert.equal(project.items.at(-1).result,'已经核对 refuted');
+  assert.match(project.items[0].text,/人工决定 3.*…$/);
+  assert.doesNotMatch(JSON.stringify(data),/作者|rex|人工决定 [01]|随手写的|未解决的|未验证的|不再采用|刚刚重开|command_hash|eventId|projectDocs/);
+  await ok(call(comparePath,null,member),403);
+  for(const suffix of [',1',',2',',0','-1',Array.from({length:16},(_,i)=>','+(i+3)).join('')])
+    await ok(call(comparePath+suffix),400);
+  await ok(call(comparePath,add('bad')),400);
+  await ok(call(comparePath.replace('id=2&','')),400);
+  assert.deepEqual(await ok(call('/api/workspace')),before);
+});
+test('lessons check both projects, both visibility transitions and the company on every read',async t=>{
+  const {call,grant,add,edit}=await setup(t);
+  await grant(0,admin,'system:admin');
+  await addAnchor(call);
+  await ok(call('/api/workspace',{revision:1,changes:[{...change(anchor),k:'2'}]},root,'west'));
+  await ok(call(entry,add('shared',{kind:'decision',text:'原来的共享决定'})));
+  assert.deepEqual((await ok(call(comparePath,null,root,'west'))).projects[0].items,[]);
+  await edit(2,{...row,visibility:'private'});
+  for(const viewer of [root,admin])assert.deepEqual((await ok(call(comparePath,null,viewer))).projects,[]);
+  const {version}=await ok(call());
+  await ok(call(entry,add('hidden',{kind:'decision',text:'仅自己可见的想法',demandVersion:version})));
+  await edit(3,{...row,visibility:'workspace'});
+  for(const viewer of [root,admin]){
+    const r=await ok(call(comparePath,null,viewer));
+    assert.deepEqual(r.projects[0].items.map(x=>x.text),['原来的共享决定']);
+  }
+  await ok(call('/api/workspace',{revision:4,changes:[{...change({...anchor,visibility:'private'}),k:'2'}]}));
+  for(const viewer of [root,admin])await ok(call(comparePath,null,viewer),404);
+});

@@ -44,7 +44,8 @@ globalThis.MemoryPanel=(()=>{
       '<div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
         opt('','自动识别')+opt('ask','提问')+kinds()+'</select>')+
         '<button class="primary" type="submit" disabled>'+(locked?'提问':'记下')+'</button></div></form>'+
-      '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1]]).map(p=>
+      '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1],
+        ...(row.visibility==='private'?[]:['类似项目怎么做的？'])]).map(p=>
         '<button type="button" data-memory="question" data-question="'+esc(p)+'">'+esc(p.slice(0,-1))+'</button>').join('')+'</div>'+
       '<div class="vm-output" aria-live="polite"></div></section>';
   }
@@ -69,7 +70,7 @@ globalThis.MemoryPanel=(()=>{
   }
   function citation(row,item,label){
     const s=item.source;
-    if(s.type==='project')return link(ProjectSpace.path({id:s.id},s.segment?'experiments':''),'打开原项目');
+    if(s.type==='project')return link(FlowLessons.path(s),s.memory?'回查手记 · v'+s.version:s.segment?'回查分段':'打开原项目');
     if(s.type==='inbox')return button(item.pending?'pending':'handled',label||'查看建议');
     if(s.type==='memory')return link(path(row,s.id),label||'查看原文');
     if(s.type==='intake')return ProjectIntake.button(row);
@@ -77,6 +78,9 @@ globalThis.MemoryPanel=(()=>{
     return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:s.type==='history'?'changes':'',s.type==='docs'?s.version:undefined),label||name);
   }
   function response(row,answer){
+    if(answer.lessons)return '<section class="vm-answer vm-lessons"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+
+      button('dismiss','收起')+'</div>'+FlowLessons.display(answer,(s,name)=>link(FlowLessons.path(s),name+' →'))+
+      '<small>'+esc(answer.notice)+'</small></section>';
     return '<section class="vm-answer"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+button('dismiss','收起')+'</div>'+
       answer.lines.map(r=>'<div><div class="vm-ref">'+esc(r.title)+(r.at?' · '+esc(r.local?.slice(0,16)||date(r.at)):'')+
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p></div>').join('')+
@@ -236,6 +240,12 @@ globalThis.MemoryPanel=(()=>{
           if(!active())return;
           answer=result;
           output.innerHTML=response(row,result);
+          requestAnimationFrame(()=>{
+            if(!active()||answer!==result||input.value&&input.value!==original)return;
+            const r=output.getBoundingClientRect();
+            if(r.top<0||r.top+Math.min(r.height,220)>innerHeight)
+              output.scrollIntoView({block:'start',behavior:'instant'});
+          });
         }else{
           const n=await store.save({op:'add',text,kind});
           if(!active())return;
@@ -435,7 +445,11 @@ globalThis.MemoryPanel=(()=>{
       if(op==='summary')return send('整理项目简报');
       if(op==='attention')return ProjectAttention.goTo(row);
       if(op==='related'){capture.scrollIntoView({block:'nearest'});return send('以前有哪些类似项目？');}
-      if(op==='dismiss'){answer=null;output.innerHTML='';return;}
+      if(op==='dismiss'){
+        answer=null;output.innerHTML='';
+        if(capture.getBoundingClientRect().top<0)capture.scrollIntoView({block:'start'});
+        input.focus({preventScroll:true});return;
+      }
       if(op==='draft'&&answer)return ProjectContext.draft(row,answer);
       if(op==='refresh'){refresh();return reloadSources();}
       if(op==='notes'||op==='sources'){choose(op);return;}

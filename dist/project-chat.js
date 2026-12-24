@@ -78,21 +78,24 @@ globalThis.FlowProjectChat=(()=>{
         '<p>'+(row?'可以追问进度、查分组，或输入新的状态。':'从共享需求里选一个项目，或直接输入 AD 编号。')+'修改前会先给你看差异。</p></div>';
       const canSave=project(row)&&!workspaceState.access.publicReadOnly;
       const destinations=[];
+      function destination(name,route){
+        const index=destinations.push(route)-1;
+        return '<button type="button" class="scene-link" data-pc-source="'+index+'">'+esc(name)+'</button>';
+      }
       function links(answer){
         if(!answer||!inProjects())return '';
         const sources=[],seen=new Set();
         const add=(name,route)=>{
           if(!name||seen.has(route))return;
           seen.add(route);
-          const index=destinations.push(route)-1;
-          sources.push('<button type="button" class="scene-link" data-pc-source="'+index+'">'+esc(name)+'</button>');
+          sources.push(destination(name,route));
         };
         if(answer.focus)add(row?'查看本项目提醒':'查看项目提醒','attention');
         const projectRow=project(row);
         if(projectRow&&answer.story)add('查看项目脉络',ProjectStory.path(projectRow,answer.filter));
         for(const {source:s} of answer.lines){
-          if(s.type==='project'&&rows.some(r=>r.id===s.id&&!r.archived&&r.visibility!=='private'))
-            add('AD-'+s.id,ProjectSpace.path({id:s.id},s.segment?'experiments':''));
+          if(s.type==='project'&&rows.some(r=>r.id===s.id&&r.visibility!=='private'))
+            add('AD-'+s.id+(s.memory?' · 手记 v'+s.version:s.segment?' · 第 '+s.segment+' 段':''),FlowLessons.path(s));
           if(!projectRow)continue;
           const name={memory:'项目手记',experiments:'实验与分析',overview:'项目概览',docs:'项目文档',history:'变更记录',follow:'跟进记录'}[s.type];
           if(name)add(name,ProjectSpace.path(projectRow,s.type,['docs','memory'].includes(s.type)?s.id:s.type==='history'?'changes':'',s.type==='docs'?s.version:undefined));
@@ -101,6 +104,11 @@ globalThis.FlowProjectChat=(()=>{
         return sources.length?'<div class="pc-links">'+sources.join('')+'</div>':'';
       }
       function chatTurn(m,i){
+        if(m.answer?.lessons){
+          return '<div class="pc-assistant pc-lessons"><strong>'+esc(m.answer.title)+'</strong>'+
+            FlowLessons.display(m.answer,(s,label)=>destination(label+' →',FlowLessons.path(s)))+
+            '<small>'+esc(m.answer.notice)+'</small></div>';
+        }
         if(m.answer?.focus){
           const a=m.answer;
           return '<div class="pc-assistant pc-focus"><div class="pc-focus-head"><strong>'+esc(a.title)+'</strong>'+
@@ -116,7 +124,7 @@ globalThis.FlowProjectChat=(()=>{
         targets().map(r=>'<option value="'+r.id+'" '+(row===r?'selected':'')+'>'+esc(title(r))+'</option>').join('')+'</select>'+
         (demoMode?'<small>模拟 · 本地规则</small>':'<select aria-label="回答方式" data-talk-mode><option value="local">本地规则</option><option value="ai" '+(companyModel?'selected':'')+'>公司 AI</option></select>')+
         (memory.length?btn('clear','清空对话'):'')+'</div>'+
-        (companyModel?'<div class="pc-ai">'+WorkAssistantAI.controls()+'<small>发送问题时附带当前项目的状态、排期、分组及最近 3 轮模型对话。明确修改指令在本地识别。</small></div>':'')+
+        (companyModel?'<div class="pc-ai">'+WorkAssistantAI.controls()+'<small>发送问题时附带当前项目的状态、排期、分组及最近 3 轮模型对话。修改指令和类似项目回查在本地处理。</small></div>':'')+
         (companyModel&&project(row)?'<details class="pc-context"><summary>本次附上项目记录（可选，最多 3 条）</summary><div></div></details>':'')+
         '<div class="pc-log" role="log" aria-label="对话记录">'+(memory.length?memory.map(chatTurn).join(''):prompt)+'</div>'+
         '<div class="pc-short">'+(inProjects()&&!companyModel?btn('focus','今天要关注什么'):'')+(row?btn('progress','最近进展')+(inProjects()&&!companyModel?btn('decisions','最近决定'):'')+btn('groups','分组和流量')+btn('status','改状态')+
@@ -174,7 +182,8 @@ globalThis.FlowProjectChat=(()=>{
         if(res.row)choose(String(res.row.id));
         if(res.inbox&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
-        const model=companyModel&&res.row&&!res.intent&&!/还没有生成建议/.test(res.reply);
+        const localHistory=project(res.row)&&FlowEvidence.historyQuestion(text);
+        const model=companyModel&&res.row&&!res.intent&&!localHistory&&!/还没有生成建议/.test(res.reply);
         turn('user',text,model?'发给公司 AI':'');draft='';
         const ticket=++request;
         try{
@@ -213,7 +222,7 @@ globalThis.FlowProjectChat=(()=>{
             form.dataset.sending='true';form.querySelector('button').disabled=true;input.value='';
             const answer=await ProjectContext.ask(project(res.row),text);
             if(request!==ticket||!root.contains(form))return;
-            turn('assistant',FlowEvidence.text(answer),'本项目 · 本地查阅',answer);
+            turn('assistant',FlowEvidence.text(answer),answer.lessons?'类似项目 · 本地查阅':'本项目 · 本地查阅',answer);
           }else turn('assistant',res.reply+(companyModel&&!res.row?'\n选择具体需求后可向公司 AI 提问。':''),'工作台 · 本地规则');
         }catch(err){
           if(request!==ticket||!root.contains(form))return;

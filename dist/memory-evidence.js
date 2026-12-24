@@ -77,26 +77,35 @@ globalThis.FlowEvidence=(()=>{
         score:hits.reduce((s,t)=>s+Math.min(t.length,10),0)};
     }).filter(x=>x.score).sort((a,b)=>b.score-a.score).map(x=>x.item);
   }
-  const historyQuestion=q=>/类似项目|相似项目|相似需求|类似需求|同类项目|以前.*(?:做过|试过)|历史(?:上|需求|项目)|过去.*做过/.test(q);
+  function historyQuestion(input){
+    const q=String(input||'').replace(/\s+/g,'');
+    if(!/(?:相似|类似|同类|别的|其他|以往|历史|之前的|过去的)(?:的)?(?:项目|需求|实验)|(?:以前|过去|历史上|之前).{0,32}(?:做过|试过|遇到过|复核过|踩过|有过|验证过|解决过|如何处理|怎么处理)|历史经验/.test(q))return false;
+    return /[？?]|^(?:请|帮我|找|搜|查|比较|对照|看看|看一下|回顾|有没有|有无)|(?:什么|哪些|哪里|哪个|吗|如何|为什么|怎么|谁|有没有|有无|哪次|了吗|怎样|还有没|有过没)|^(?:类似|同类|相似|历史)(?:项目|实验|需求|经验)$/.test(q);
+  }
   // Only compare known attributes of visible projects. The cited conclusion
   // remains attached to its original segment; no numerical results are pooled.
-  function analogous(row,candidates){
+  const metricKey=row=>{
+    const name=String(row.analysisMetric||row.primaryMetric||row.metric||'').trim().toLowerCase();
+    const mapping={消耗:'cost',展现:'imp',展现量:'imp',点击:'click',点击数:'click',深转化:'deep',深转化数:'deep',点击率:'ctr',转化率:'cvr'};
+    return Object.hasOwn(mapping,name)?mapping[name]:name;
+  };
+  function analogous(row,candidates,{includeActive=false,limit=4}={}){
     if(row.visibility==='private')return [];
     const slots=new Set((row.placements||[]).filter(Boolean));
-    const topic=String(row.cat||'').trim(),metric=String(row.analysisMetric||row.metric||'').trim();
+    const topic=String(row.cat||'').trim(),metric=metricKey(row);
     return candidates.flatMap(({row:other,stages})=>{
       if(other.visibility==='private'||other.id===row.id)return [];
       const common=[...new Set((other.placements||[]).filter(p=>slots.has(p)))];
       const sameTopic=topic&&topic===String(other.cat||'').trim();
-      const sameMetric=metric&&metric===String(other.analysisMetric||other.metric||'').trim();
+      const sameMetric=metric&&metric===metricKey(other);
       if(!common.length&&!(sameTopic&&sameMetric))return [];
-      const s=stages.findLast(stage=>String(stage.conclusion||'').trim());
-      if(!s&&other.state!=='已结束'&&!other.archived&&!stages.some(stage=>stage.closed))return [];
+      const s=stages.findLast(stage=>!stage.deleted&&String(stage.conclusion||'').trim());
+      if(!includeActive&&!s&&other.state!=='已结束'&&!other.archived&&!stages.some(stage=>stage.closed))return [];
       const why=join([common.length&&'相同版位 '+common.join('、'),sameTopic&&'同类 '+topic,sameMetric&&'主指标相同']);
-      return [{group:'history',title:'AD-'+other.id+' · '+other.title,at:s?.conclusionChangeAt||other.updated,
+      return [{group:'history',why,title:'AD-'+other.id+' · '+other.title,at:s?.conclusionChangeAt||other.updated,
         text:why+'\n'+(s?'第 '+s.number+' 段 · 原结论「'+clip(s.conclusion,180)+'」':'暂无已填实验结论'),
         source:source('project',{id:other.id,segment:s?.number}),weight:4*!!s+2*!!common.length+Number(!!sameTopic)+Number(!!sameMetric)}];
-    }).sort((a,b)=>b.weight-a.weight||dateOrder(a,b)).slice(0,4);
+    }).sort((a,b)=>b.weight-a.weight||dateOrder(a,b)).slice(0,limit);
   }
   const looksRelevant=q=>historyQuestion(q)||globalThis.FlowStory?.question(q)||!!globalThis.FlowStory?.incoming(q)||/变化|决定|决策|放量|阻塞|卡在|卡点|卡住|风险|假设|待验证|验证|为什么|原因|资料|纪要|文档|方案|结论|回顾|简报|进展|进度|跟进|下一步|上次|换组|切换|结果|效果|数据|表现|消耗|涨幅|待办|近况|复盘|记忆|记了|记录|如流|群里|建议/.test(q);
   function answer(q,{row,records,stages=[],partial=false,inboxFailed=false}){

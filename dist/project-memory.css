@@ -168,3 +168,18 @@
  .ve-actions{max-width:none;justify-content:start;margin-top:4px}
  .ve-doc summary>span:first-child>span{flex-basis:100%;font-size:.84rem}
 }
+
+/* The same source block appears in project questions and dialog answers. */
+.vm-output,.vm-capture{scroll-margin-top:5rem}
+#project-inbox .pc-log .pc-lessons{white-space:normal;width:100%;max-width:100%}
+#project-space .vm-lessons .vl-groups,.pc-lessons .vl-groups{display:grid;gap:14px;min-width:0}
+#project-inbox .pc-lessons .vl-groups{margin:8px 0}
+.vl-groups .vl-project{min-width:0;overflow-wrap:anywhere;border-top:1px solid var(--edge);padding-top:10px}
+.vl-groups .vl-project header,.vl-groups .vl-type{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 8px}
+.vl-groups header b{font-size:.94rem;font-weight:650}
+.vl-groups .vl-type b{font-size:.84rem;font-weight:600;color:var(--forest)}
+.vl-groups header span,.vl-groups .vl-why,.vl-groups .vl-when,.vl-groups .vl-detail{font-size:.8rem;line-height:1.5;color:var(--muted)}
+.vl-groups .vl-entry{padding:0 0 0 10px;border-left:2px solid color-mix(in srgb,var(--forest) 26%,transparent);margin-top:10px}
+.vl-groups .vl-when{margin-top:3px;font-variant-numeric:tabular-nums}
+#project-space .vl-type .v-link,#project-inbox .vl-type .scene-link{font-size:.83rem;min-height:24px;padding:1px 0}
+#project-inbox .vl-entry p,#project-space .vl-entry p{margin:2px 0 0;font-size:.92rem;white-space:pre-wrap;line-height:1.55}
