@@ -38,7 +38,7 @@ globalThis.MemoryPanel=(()=>{
   function compose(row,full=false){
     const locked=readonly(row);
     return '<section class="v-card vm-capture"><div class="v-line"><h2>'+(locked?'问项目':'随手记 / 问项目')+'</h2>'+
-      (full?button('summary','整理简报'):link(path(row),'全部记忆 →'))+'</div>'+
+      (full?button('summary','整理简报'):'<div class="v-tools">'+ProjectIntake.button(row)+link(path(row),'全部记忆 →')+'</div>')+'</div>'+
       '<form class="vm-form"><textarea rows="3" aria-label="记录项目想法或提问" maxlength="2000" placeholder="'+
       (locked?'问问已有决定或历史进展…':'记下讨论，或问「为什么先不放量？」')+'"></textarea>'+
       '<div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
@@ -50,7 +50,7 @@ globalThis.MemoryPanel=(()=>{
   }
   function page(row){
     return '<div class="v-columns vm-layout"><div class="v-card vm-library"><div class="v-line"><h2>项目记忆</h2>'+
-      '<div class="v-tools">'+button('refresh','刷新')+button('export','导出记录')+'</div></div>'+
+      '<div class="v-tools">'+ProjectIntake.button(row)+button('refresh','刷新')+button('export','导出记录')+'</div></div>'+
       '<div class="vm-tabs" role="group" aria-label="记录来源">'+button('notes','手记','vm-tab')+button('sources','关联依据','vm-tab')+'</div>'+
       '<div class="vm-filter"><label>'+icon('search')+'<input type="search" maxlength="100" placeholder="搜索记录与复核内容" aria-label="搜索项目记忆"></label>'+
       '<select aria-label="筛选项目记忆" data-memory-filter></select></div><div class="vm-subline"></div>'+
@@ -64,7 +64,7 @@ globalThis.MemoryPanel=(()=>{
       const n=heads.find(h=>h.kind===k);
       if(!n)return [];
       return ['<a class="vm-line" href="'+esc(path(row,n.id))+'"><b>'+model.kinds[k]+
-        (n.count>1&&['blocker','hypothesis'].includes(k)?' '+n.count:'')+'</b><span>'+(n.segment&&hasLinkedExperiment(row)&&n.segment!==activeSegment(row).number?'<small>第 '+Number(n.segment)+' 段</small>':'')+esc(clip(n.text,100))+'</span>'+icon('right')+'</a>'];
+        (n.count>1&&['blocker','hypothesis'].includes(k)?' '+n.count:'')+'</b><span>'+(n.segment&&hasLinkedExperiment(row)&&n.segment!==activeSegment(row).number?'<small>第 '+Number(n.segment)+' 段</small>':'')+ (n.origin?'<small>'+esc(model.sourceName(n))+'</small>':'')+esc(clip(n.text,100))+'</span>'+icon('right')+'</a>'];
     }).slice(0,3).join('');
   }
   function citation(row,item,label){
@@ -72,6 +72,7 @@ globalThis.MemoryPanel=(()=>{
     if(s.type==='project')return link(ProjectSpace.path({id:s.id},s.segment?'experiments':''),'打开原项目');
     if(s.type==='inbox')return button(item.pending?'pending':'handled',label||'查看建议');
     if(s.type==='memory')return link(path(row,s.id),label||'查看原文');
+    if(s.type==='intake')return ProjectIntake.button(row);
     const name={docs:'打开文档',experiments:'查看实验',history:'查看变更',follow:'查看跟进',overview:'概览'}[s.type];
     return link(ProjectSpace.path(row,s.type,s.type==='docs'?s.id:''),label||name);
   }
@@ -87,6 +88,11 @@ globalThis.MemoryPanel=(()=>{
     return '<article class="vm-source" data-source="'+item.group+'"><div class="v-line"><strong>'+title+
       '</strong>'+citation(row,item)+'</div><p>'+esc(clip(item.text,mini?84:320))+'</p>'+
       (mini?'':'<small>'+esc([groups[item.group],date(item.at)].filter(Boolean).join(' · '))+'</small>')+'</article>';
+  }
+  function originText(n){
+    if(!n.origin)return '';
+    return [model.sourceName(n),n.origin.label,activityTime(n.origin.at),n.origin.edited?'收录时有调整':'人工收录',
+      n.version===1&&n.recordedSegment&&n.recordedSegment!==n.segment?'第 '+n.recordedSegment+' 段收录':''].filter(Boolean).join(' · ');
   }
   function noteCard(row,n,history=false){
     const same=n.personal===(row.visibility==='private');
@@ -104,7 +110,8 @@ globalThis.MemoryPanel=(()=>{
     return '<article class="vm-note" data-record="'+esc(n.id)+'"><div class="vm-meta">'+badge(n)+
       '<span>'+esc(meta)+'</span>'+(history?'<small>'+esc(model.operations[n.op])+' · v'+n.version+'</small>':'')+'</div>'+
       (flags.length?'<small class="vm-review">'+esc(flags.join(' · '))+'，引用前请复核</small>':'')+
-      '<p>'+esc(n.text)+'</p>'+(rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
+      '<p>'+esc(n.text)+'</p>'+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
+      (rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+button('propose','核对状态 → '+status)+'</div>':'')+
       (!history&&n.mine&&open&&n.kind==='hypothesis'&&n.segment&&ProjectFocus.waits(n.text)?
         '<small class="vm-review">第 '+n.segment+' 段截至当前的完整日均有主指标配对数据时，才提醒复核。仍可手动复核。</small>':'')+
@@ -116,7 +123,7 @@ globalThis.MemoryPanel=(()=>{
     if(summary?.row!==row||!summary.store.current()||row.visibility==='private')return '';
     return summary.heads.filter(n=>!n.personal).map(n=>{
       const reasons=model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
-      return [model.kinds[n.kind],n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version,
+      return [model.kinds[n.kind],model.sourceName(n),n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version,
         clip(n.text,300),...reasons].filter(Boolean).join(' · ');
     }).join('\n');
   }
@@ -350,10 +357,13 @@ globalThis.MemoryPanel=(()=>{
       const names={correct:'更正记录',withdraw:'撤回记录',reopen:'重新打开',verify:n.kind==='blocker'?'解决阻塞':'复核假设'};
       const prompt=op==='withdraw'?'撤回后不再用于项目简报与回答。可在「已撤回」和版本记录中查看原文。':
         op==='reopen'?'这条记录将重新出现在待处理事项中，原复核结果保留在版本记录里。':'';
-      const context='<p class="vm-original">'+esc(n.text)+'</p>'+(done?
+      const source=n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'';
+      const context=source+'<p class="vm-original">'+esc(n.text)+'</p>'+(done?
         '<p>关联跟进已处理 · '+esc(date(done.updatedAt))+'</p><p class="vm-original">'+
         esc(clip(done.updates?.at(-1)?.note||done.text,400))+'</p><small>请核对原阻塞是否已解决。关闭窗口可保留当前状态。</small>':'');
-      const body=op==='correct'?'<label>记录类型<select name="kind">'+kinds(n.kind)+'</select></label>'+
+      const body=op==='correct'?source+(n.origin?.kind==='agent'?
+        '<input type="hidden" name="kind" value="hypothesis"><small>AI 推断保留为待验证，已有决定请另记一条。</small>':
+        '<label>记录类型<select name="kind">'+kinds(n.kind)+'</select></label>')+
         '<label>原文<textarea name="text" rows="5" maxlength="2000" required>'+esc(n.text)+'</textarea></label>'+
         docOptions(row,n.doc)+'<small>更正会生成新版本，原文和复核结果仍可回查。更正后的假设需重新复核。</small>':
         op==='verify'?context+(n.kind==='hypothesis'?'<label>复核结果<select name="state" required>'+
@@ -405,7 +415,7 @@ globalThis.MemoryPanel=(()=>{
         if(version&&version!==data.version)throw Error('导出期间项目已更新，请重试。');
         version=data.version;before=data.next;
         for(const n of data.items)buffer.push(['',model.stateName(n)+' · '+n.author+' · '+activityTime(n.at)+' · v'+n.version+
-          (n.segment?' · 第 '+n.segment+' 段':'')+(n.personal?' · 仅自己可见':''),n.text,n.result&&'复核 · '+n.result,
+          (n.segment?' · 第 '+n.segment+' 段':'')+(n.personal?' · 仅自己可见':''),originText(n),n.text,n.result&&'复核 · '+n.result,
           ...[n.doc,n.verificationDoc].filter(Boolean).map(d=>'关联文档 · '+d.id+' · v'+d.version),'记录编号 '+n.id].filter(Boolean).join('\n'));
       }while(before);
       if(buffer.length===2){toast('还没有可导出的记录');return;}

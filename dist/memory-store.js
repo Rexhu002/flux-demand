@@ -56,7 +56,7 @@ globalThis.FlowMemoryStore=(()=>{
     const load=async(params={})=>{
       check();return demoMode?localPage(params):network(params);
     };
-    function commit(c){
+    function commit(c,origin,sourceSegment){
       check();
       const events=localEvents(),prior=FlowMemory.latest(events).find(e=>e.id===c.id);
       const dup=events.find(e=>e.eventId===c.eventId);
@@ -65,6 +65,7 @@ globalThis.FlowMemoryStore=(()=>{
       const item=FlowMemory.evolve(prior,c,{author:workspaceState.access?.viewer?.name||'演示访客',at:new Date().toISOString(),
         docs:ProjectWriter.docs(row),segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'});
       Object.assign(item,{mine:true,eventId:c.eventId,seq:(events.at(-1)?.seq||0)+1});
+      if(origin){item.origin=origin;item.segment=sourceSegment??null;}
       try{localStorage.setItem(storageKey,JSON.stringify([...events,item]));}
       catch{throw Error('浏览器未能保存记录，输入已保留。请检查本机存储空间。');}
       return {item};
@@ -82,7 +83,17 @@ globalThis.FlowMemoryStore=(()=>{
       document.dispatchEvent(new CustomEvent('project-memory-changed',{detail:{key,id:row.id}}));
       return res.item;
     }
-    return {load,save,key,current,storageKey,expected};
+    async function simulate(item,decision){
+      check();
+      if(!demoMode||workspaceState.access?.publicReadOnly||row.visibility==='private')throw Error('当前项目不支持演练。');
+      const c=FlowMemory.command({op:'add',eventId:item.id,demandVersion:expected,kind:decision.kind,text:decision.text});
+      const origin={id:item.id,kind:item.origin,label:item.label,at:item.occurredAt,
+        edited:decision.text!==item.text||decision.kind!==item.kind};
+      const write=()=>commit(c,origin,item.segment);
+      const res=await (navigator.locks?navigator.locks.request(storageKey,write):write());
+      return {memoryId:res.item.id,replayed:!!res.replayed};
+    }
+    return {load,save,key,current,storageKey,expected,simulate};
   }
   async function signals(list){
     if(!list.length||workspaceState.access?.restricted)return [];

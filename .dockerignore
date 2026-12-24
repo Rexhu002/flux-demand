@@ -271,9 +271,12 @@
 !dist/memory-panel.js
 !dist/project-focus.js
 !dist/project-attention.js
+!dist/project-intake.js
 !dist/project-attention.css
 !tests/project-focus.test.mjs
 !dist/project-memory.css
 !drizzle/0030_project_memory.sql
+!drizzle/0031_project_inbox.sql
+!server/agent-memory.mjs
 !server/project-memory.mjs
 !tests/project-memory.test.mjs

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {openDatabase} from '../server/sqlite.mjs';
 import {workbenchApi} from '../server/member-access.mjs';
 import {agentApi} from '../server/agent.mjs';
+import {pruneProjectInbox} from '../server/agent-memory.mjs';
 import {infoflowIntent,listenInfoflow,validateBridge,verifiedInfoflowReceiver} from '../adapters/infoflow/bridge.mjs';
 
 const root={issuer:'sites',subject:'test-admin',owner:true},dev={issuer:'sites',subject:'test-dev'};
@@ -336,4 +337,216 @@ test('old schedule-only connectors and delivery users cannot propose, read or ap
     assert.equal((await call('suggestions/'+id+'/decision',decision,dev)).status,404);
   }
   assert.equal((await ok(call('suggestions?view=counts',null,dev))).count,0);
+});
+
+const observationGroup={...settings,groups:[{...settings.groups[0],observations:true}]};
+const observation=infoflowIntent(groupEvent('AD-1001 记阻塞：仍缺少分区，等数据团队补齐。'),observationGroup);
+const memoryUrl='/api/project-memory?id=1001',intake='observations?demandId=1001';
+async function inboxSetup(t){
+  const env=await setup(t),apps=JSON.parse(env.env.FLOWDESK_AGENT_CONNECTORS);
+  for(const app of apps)app.actions=['memory.propose'];
+  env.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(apps);
+  await env.toggle();await env.west.toggle();
+  return env;
+}
+const acceptItem=(item,extra={})=>({decision:'accept',demandVersion:item.demandVersion,kind:item.kind,text:item.text,...extra});
+test('InfoFlow only sends an explicit excerpt in an opted-in group, never an ambient transcript',async()=>{
+  assert.equal(observation.action,'memory.propose');
+  assert.deepEqual(observation.values,{kind:'blocker',text:'仍缺少分区，等数据团队补齐。'});
+  const content='AD-1001 记进展 项目已暂停';
+  assert.equal(infoflowIntent(groupEvent(content),settings),null);
+  assert.throws(()=>validateBridge({...settings,groups:[{...settings.groups[0],observations:'true'}]}));
+  for(const s of ['AD-1001 今天有点卡住了','记进展 数据好了','AD-1001 记决定 AD-1002 一起看',
+      'AD-1001 记进展 复核\n再带入一段','AD-1001 记阻塞 '+'甲'.repeat(501)]){
+    assert.equal(infoflowIntent(groupEvent(s),observationGroup),null,s);
+  }
+  const raw=groupEvent(content).data.raw,unmentioned=structuredClone(raw);
+  unmentioned.message.body.shift();
+  assert.equal(infoflowIntent({data:{chatType:'group',msgType:'text',raw:unmentioned}},observationGroup),null);
+  assert.equal(infoflowIntent(groupEvent(content),{...settings,groups:[{...observationGroup.groups[0],demandId:'1002'}]}),null);
+  const log=[],received=[];
+  const receiver=verifiedInfoflowReceiver(observationGroup,async(url,req)=>{
+    received.push([url.pathname,JSON.parse(req.body)]);return Response.json({id:'test'},{status:201});
+  },s=>log.push(s));
+  await receiver(raw);assert.deepEqual(log,['proposed']);
+  assert.equal(received[0][0],'/api/agent/v1/observations');
+  assert.equal(received[0][1].values.kind,'progress');
+  assert.doesNotMatch(JSON.stringify(received),/记进展|9007199254740993|groupid/);
+});
+test('an explicit inbound grant is required and grants neither action nor reading privileges',async t=>{
+  const {call,toggle}=await setup(t);
+  await toggle();
+  await ok(call('observations',observation,token),403);
+  const host=await inboxSetup(t);
+  await ok(host.call('suggestions',event,token),403);
+  await ok(host.call('observations',observation),403);
+  await ok(host.call(intake,null,dev),403);
+  await ok(host.call(intake,null,token),403);
+  for(const id of ['1002','1003','1004','1005','9500'])
+    await ok(host.call('observations',{...observation,target:{demandId:id}},token),404);
+  for(const patch of [{values:{...observation.values,raw:'AD-1001'}},{values:{kind:'progress',text:''}},
+    {values:{kind:'progress',text:'x'.repeat(501)}},{source:{...observation.source,kind:'agent'}},{chat:'full'}])
+    await ok(host.call('observations',{...observation,...patch},token),422);
+});
+test('confirmed observation creates one traceable note, no workspace write, no extra copies or raw identifiers',async t=>{
+  const {call,west,sql}=await inboxSetup(t);
+  const original=await ok(call('/api/workspace'));
+  const payload={...observation,source:{...observation.source,authorRef:'person-source',messageRef:'test-message'}};
+  const receipt=await ok(call('observations',payload,token),201);
+  assert.equal(receipt.status,'pending');
+  const itemPath='observations/'+receipt.id;
+  const decisionPath=itemPath+'/decision';
+  assert.deepEqual(await ok(call('observations',{...payload,eventId:'another-delivery'},token)),receipt);
+  await ok(call('observations',{...payload,values:{...payload.values,text:'不同内容'}},token),409);
+  await ok(west.call(itemPath,null,other),404);
+  assert.equal((await ok(west.call(intake))).count,0);
+  assert.equal((await ok(call(memoryUrl))).items.length,0);
+  assert.deepEqual((await ok(call('suggestions?view=counts'))).counts,{});
+  const {topics}=await ok(call('suggestions?view=counts&topics=1'));
+  assert.equal(topics[1001].observations.count,1);
+  assert.doesNotMatch(JSON.stringify([topics,receipt]),/分区|person-source|test-message|test-admin/);
+  const {items:[entry]}=await ok(call(intake));
+  assert.equal(entry.text,observation.values.text);assert.equal(entry.changed,false);
+  await ok(call(decisionPath,acceptItem(entry),token),403);
+  const action=acceptItem(entry,{text:'卡在分区补齐。'});
+  const decisions=await Promise.all([call(decisionPath,action),call(decisionPath,action)]);
+  const a=await ok(decisions[0]);assert.deepEqual(await ok(decisions[1]),a);
+  await ok(call(decisionPath,acceptItem(entry)),409);
+  const {items}=await ok(call(memoryUrl));
+  assert.equal(items.length,1);
+  const n=items[0];assert.equal(n.mine,true);assert.equal(n.id,a.memoryId);
+  assert.equal(n.origin.kind,'message');assert.equal(n.origin.edited,true);assert.equal(n.origin.id,receipt.id);
+  assert.equal(n.kind,'blocker');assert.equal(n.text,action.text);assert.equal(n.segment,null);
+  assert.equal((await ok(call('/api/workspace'))).revision,original.revision);
+  const receipts=await ok(call(itemPath,null,token));assert.equal(receipts.status,'accepted');
+  assert.doesNotMatch(JSON.stringify(receipts),/memoryId|test-admin|分区/);
+  const logs=sql("SELECT * FROM audit_events WHERE action='project.memory'");
+  assert.equal(logs.length,1);
+  assert.doesNotMatch(JSON.stringify([logs,sql('SELECT * FROM project_inbox')]),/分区|person-source|test-message/);
+  assert.equal((await ok(call(intake))).count,0);
+  await ok(call(memoryUrl,{op:'add',demandVersion:n.demandVersion,text:'伪造来源',eventId:'fake',kind:'progress',origin:n.origin}),400);
+});
+
+function inbound(key=crypto.randomUUID()){
+  return {...observation,eventId:key,source:{...observation.source,messageRef:key}};
+}
+test('when the demand changes, accepting requires the new version, explicit review, and preserves the original segment',async t=>{
+  const {call,sql}=await inboxSetup(t);
+  await ok(call('/api/workspace',{revision:1,changes:[change(1001,{sidStart:'2020-01-01',sid:'group-a'})]}));
+  const item=inbound();
+  const {id}=await ok(call('observations',item,token),201);
+  const path='observations/'+id+'/decision';
+  const before=(await ok(call(intake))).items[0];
+  assert.equal(before.segment,1);
+  await ok(call('/api/workspace',{revision:2,changes:[change(1001,{sidStart:'2020-02-01',sid:'group-b',
+    segmentHistory:[{number:1,start:'2020-01-01',sid:'group-a',closed:'2020-02-01'}]})]}));
+  const after=(await ok(call(intake))).items[0];
+  assert.equal(after.changed,true);assert.equal(after.segment,1);
+  await ok(call(path,acceptItem(before,{confirmChanged:true})),409);
+  await ok(call(path,acceptItem(after)),409);
+  assert.equal(sql('SELECT * FROM project_memory').length,0);
+  await ok(call(path,acceptItem(after,{confirmChanged:true})));
+  const n=(await ok(call(memoryUrl))).items[0];
+  assert.equal(n.segment,1);assert.equal(n.recordedSegment,2);
+  assert.equal(FlowMemory.statusHint(n,'实验中'),'');
+  assert.equal(n.demandVersion,after.demandVersion);assert.equal(n.origin.edited,false);
+});
+test('ignored, expired, revoked and private excerpts disappear and never become confirmed context',async t=>{
+  const {call,db,toggle,sql}=await inboxSetup(t);
+  const post=async()=>{await ok(call('observations',inbound(),token),201);return (await ok(call(intake))).items[0];};
+  const clear=async()=>{
+    assert.equal((await ok(call(intake))).count,0);
+    assert.equal(sql('SELECT * FROM project_memory').length,0);
+    assert.equal(sql("SELECT * FROM project_inbox WHERE excerpt<>''").length,0);
+  };
+  const path=i=>'observations/'+i.id+'/decision';
+  const ignored=await post(),no={decision:'ignore',demandVersion:ignored.demandVersion};
+  await ok(call(path(ignored),no));await ok(call(path(ignored),no));await ok(call(path(ignored),acceptItem(ignored)),409);await clear();
+  const expired=await post();
+  db.batch([db.prepare("UPDATE project_inbox SET expires_at='2020-01-01T00:00:00.000Z' WHERE id=?").bind(expired.id)]);
+  assert.equal((await ok(call(intake))).count,0);
+  await ok(call(path(expired),acceptItem(expired)),410);
+  await pruneProjectInbox(db);await clear();
+  const revoked=await post();await toggle(false);await toggle();await clear();
+  await ok(call(path(revoked),acceptItem(revoked)),404);
+  const privateItem=await post();
+  await ok(call('/api/workspace',{revision:1,changes:[change(1001,{visibility:'private'})]}));
+  await clear();await ok(call(path(privateItem),acceptItem(privateItem)),404);
+  await ok(call('/api/workspace',{revision:2,changes:[change(1001,{visibility:'workspace'})]}));await clear();
+  const dropped=await post();
+  await ok(call('/api/workspace',{revision:3,changes:[{c:'demands',k:'1001',v:null}]}));
+  await ok(call('/api/workspace',{revision:4,changes:[change(1001)]}));await clear();
+  await ok(call(path(dropped),acceptItem(dropped)),404);
+});
+test('connector revocation between display and commit cannot create a memory entry or audit',async t=>{
+  const {call,db,sql}=await inboxSetup(t);
+  const {id}=await ok(call('observations',inbound(),token),201);
+  const seen=(await ok(call(intake))).items[0];
+  const batch=db.batch.bind(db);
+  let race=true;
+  db.batch=statements=>{
+    if(race&&statements.some(s=>s.sql.includes('INSERT INTO project_memory'))){
+      race=false;batch([db.prepare("UPDATE agent_connectors SET enabled=0 WHERE company='default'")]);
+    }
+    return batch(statements);
+  };
+  const result=await call('observations/'+id+'/decision',acceptItem(seen));
+  assert.ok([409,404].includes(result.status));
+  assert.equal(race,false);assert.equal(sql('SELECT * FROM project_memory').length,0);
+  assert.equal(sql("SELECT * FROM audit_events WHERE action='project.memory'").length,0);
+});
+test('company agent summaries retain their source and corrections never create status reminders',async t=>{
+  const {west:{call},sql}=await inboxSetup(t);
+  const body=inbound();
+  body.source.kind='agent';body.values={kind:'hypothesis',text:'我怀疑实验已经暂停'};
+  const {id}=await ok(call('observations',body,other),201);
+  const item=(await ok(call(intake))).items[0];
+  assert.equal(item.origin,'agent');assert.equal(item.kind,'hypothesis');
+  await ok(call('observations/'+id+'/decision',acceptItem(item)));
+  const n=(await ok(call(memoryUrl))).items[0];
+  assert.equal(n.origin.kind,'agent');
+  const correction={op:'correct',id:n.id,eventId:'fix',baseVersion:1,demandVersion:n.demandVersion,text:'项目已暂停'};
+  for(const kind of ['progress','decision','blocker'])await ok(call(memoryUrl,{...correction,kind}),422);
+  const changed=(await ok(call(memoryUrl,{...correction,kind:'hypothesis'}))).item;
+  assert.deepEqual(changed.origin,n.origin);
+  assert.equal(changed.state,'open');
+  assert.equal(FlowMemory.statusHint(changed,'实验中'),'');
+  const review=(await ok(call(memoryUrl,{op:'verify',id:n.id,eventId:'review',baseVersion:2,
+    demandVersion:n.demandVersion,state:'refuted'}))).item;
+  assert.deepEqual(review.origin,n.origin);
+  assert.equal(review.state,'refuted');
+  assert.equal(sql("SELECT * FROM project_memory WHERE company='default'").length,0);
+});
+test('a role change at review prevents accepting or ignoring, and two managers cannot override one another',async t=>{
+  const {db,call,sql}=await inboxSetup(t);
+  await ok(call('/api/team-access',{revision:0,operation:{type:'saveMember',id:dev.subject,
+    subject:dev.subject,displayName:'项目负责人',roleId:'system:admin',demandIds:[],revenueScopes:[],expiresAt:null}}));
+  const {id}=await ok(call('observations',inbound(),token),201);
+  const path='observations/'+id+'/decision';
+  const item=(await ok(call(intake,null,dev))).items[0];
+  const batch=db.batch.bind(db);
+  let races=0;
+  db.batch=statements=>{
+    if(races<2&&statements.some(s=>s.sql.includes('UPDATE project_inbox SET state=?'))){
+      races++;
+      batch([db.prepare("UPDATE company_access_configs SET revision=revision+1 WHERE company_id='default'")]);
+    }
+    return batch(statements);
+  };
+  const ignore={decision:'ignore',demandVersion:item.demandVersion};
+  for(const payload of [acceptItem(item),ignore]){
+    const res=await call(path,payload,dev);
+    assert.ok([409,404].includes(res.status),String(res.status));
+    assert.equal((await ok(call(intake))).count,1);
+    assert.equal(sql('SELECT * FROM project_memory').length,0);
+  }
+  assert.equal(races,2);
+  const results=await Promise.all([call(path,acceptItem(item),dev),call(path,ignore)]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  const [p]=sql('SELECT state,excerpt FROM project_inbox WHERE id=?',id);
+  const accepted=p.state==='accepted'?1:0;
+  assert.equal(p.excerpt,'');
+  assert.equal(sql('SELECT * FROM project_memory').length,accepted);
+  assert.equal(sql("SELECT * FROM audit_events WHERE action='project.memory'").length,accepted);
+  assert.equal((await ok(call(intake))).count,0);
 });

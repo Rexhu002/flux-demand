@@ -52,6 +52,8 @@ globalThis.FlowMemory=(()=>{
     }
     if(c.op==='reopen'&&before.state==='open')fail('记录仍在跟进中。',409);
     if(c.op==='correct'||c.op==='add'){
+      if(before?.origin?.kind==='agent'&&c.kind!=='hypothesis')
+        fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
     }
     return {...next,state:'open',result:'',verificationDoc:null};
@@ -61,6 +63,8 @@ globalThis.FlowMemory=(()=>{
     for(const event of events)if((byId.get(event.id)?.version||0)<event.version)byId.set(event.id,event);
     return [...byId.values()].sort((a,b)=>b.seq-a.seq);
   }
+  const origins={message:'群消息',agent:'AI 推断',system:'系统摘要'};
+  const sourceName=item=>Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:'';
   const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
   // Explicit questions only. A statement such as “今天要关注点击率” stays a note.
   function attentionQuestion(text){
@@ -95,7 +99,7 @@ globalThis.FlowMemory=(()=>{
   // These phrases only offer a preview. They do not infer delivery, an end
   // date, a traffic share or a SID from a discussion about a possible change.
   function statusHint(item,current){
-    if(!item||item.state!=='open'||!['progress','decision'].includes(item.kind))return '';
+    if(!item||item.origin||item.state!=='open'||!['progress','decision'].includes(item.kind))return '';
     const text=item.text.trim();
     if(/[?？]|是否|如果|考虑|不|未|计划|准备|可能|下周|预计|明天|打算|建议|之后|等到|假设|暂缓|取消|没有|恢复|重启|以为|听说|上周|去年|上次|曾经|历史|此前|过去|后来|已经重新|吗|呢/.test(text))return '';
     const choices=[['暂停',/(?:项目|需求|实验|决定|确认)(?:已|已经|先|暂时|要)?暂停(?:项目|需求|实验|了|推进|$|[，,。； ])/],
@@ -105,5 +109,5 @@ globalThis.FlowMemory=(()=>{
     const found=choices.filter(([,pattern])=>pattern.test(text));
     return found.length===1&&found[0][0]!==current?found[0][0]:'';
   }
-  return {review,statusHint,kinds,states,operations,stateName,validId,command,evolve,latest,classify,attentionQuestion};
+  return {review,statusHint,kinds,states,operations,stateName,sourceName,validId,command,evolve,latest,classify,attentionQuestion};
 })();

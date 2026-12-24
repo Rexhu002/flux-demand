@@ -258,7 +258,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       return await assistantAiApi(request,env);
     }
     if(url.pathname.startsWith('/api/agent/v1/'))
-      return await agentApi(request,db,env,{actor:manager,entries:companyGrants});
+      return await agentApi(request,db,env,{actor:manager,author:viewer.name,entries:companyGrants});
     if(managementRole){
       if(isActivityRoute(url.pathname)){
         if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();

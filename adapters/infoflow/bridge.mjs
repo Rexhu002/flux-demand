@@ -15,6 +15,7 @@ export function validateBridge(config,requireSocket=true){
   if(!safe||target.username||target.password||target.search||target.hash||target.pathname!=='/'||
      !strings([company,botId,token])||requireSocket&&!strings([appId,appSecret])||!/^[\w.-]{32,200}$/.test(token)||
      !Array.isArray(groups)||!groups.every(g=>strings([g.id])&&strings(g.senders)&&
+      (g.observations===undefined||typeof g.observations==='boolean')&&
       (g.demandId===undefined||typeof g.demandId==='string'&&/^[1-9]\d*$/.test(g.demandId)))||
      new Set(groups.map(g=>g.id)).size!==groups.length||
      (privateSenders!==undefined&&!strings(privateSenders))||!groups.length&&!privateSenders)throw Error('invalid bridge settings');
@@ -25,10 +26,19 @@ function stamp(value){
   if(!/^\d{10}(\d{3})?(\d{3})?$/.test(String(value)))return 0;
   return Number(String(value).padEnd(13,'0').slice(0,13));
 }
+function explicitObservation(text,demandId){
+  if(typeof text!=='string'||text.length>540)return;
+  const marker=/^AD-([1-9]\d{0,15})\s+记(进展|阻塞|想法|决定)(?:[：:]\s*|\s+)(.+)$/iu.exec(text.trim());
+  if(!marker||!Number.isSafeInteger(+marker[1])||demandId&&marker[1]!==demandId)return;
+  const excerpt=marker[3].trim();
+  if(!excerpt||excerpt.length>500||/AD-\d+|[\x00-\x1f\x7f]/i.test(excerpt))return;
+  const kind={'进展':'progress','阻塞':'blocker','想法':'hypothesis','决定':'decision'}[marker[2]];
+  return {action:'memory.propose',target:{demandId:marker[1]},values:{kind,text:excerpt}};
+}
 export function infoflowIntent(event,config,now=Date.now()){
   const {chatType,msgType,raw}=event?.data||{};
   if(!raw||!['text','mixed','mix',''].includes(String(msgType).toLowerCase()))return null;
-  let chat,author,message,text,time,demandId;
+  let chat,author,message,text,time,demandId,observations=false;
   if(chatType==='group'){
     const group=config.groups.find(g=>g.id===ref(raw.groupid??raw.groupId));
     if(!group)return null;
@@ -44,6 +54,7 @@ export function infoflowIntent(event,config,now=Date.now()){
     time=stamp(h.servertime??raw.time??raw.eventTime);
     message=ref(h.messageid)||ref(h.msgseqid)||ref(raw.eventId);
     demandId=group.demandId;
+    observations=group.observations===true;
     chat='group:'+group.id;
   }else if(chatType==='private'){
     author=ref(raw.FromUserId??raw.fromUserId);
@@ -55,7 +66,7 @@ export function infoflowIntent(event,config,now=Date.now()){
   }else return null;
   if(!message||author===config.botId||!time||now-time>=86400000||time>now+300000)return null;
   const occurredAt=new Date(time).toISOString(),timezone=config.timezone||'Asia/Shanghai';
-  const intent=globalThis.FlowProjectIntent(text,{occurredAt,timezone,demandId});
+  const intent=(observations&&explicitObservation(text,demandId))||globalThis.FlowProjectIntent(text,{occurredAt,timezone,demandId});
   if(!intent)return null;
   const opaque=(...parts)=>createHmac('sha256',config.token).update(JSON.stringify(parts)).digest('hex');
   const eventId=opaque('message',chat,message);
@@ -75,6 +86,7 @@ export function verifiedInfoflowReceiver(config,send=fetch,log=console.info){
 function createSender(config,send,log){
   const url=new URL('/api/agent/v1/suggestions',config.url);
   url.searchParams.set('company',config.company);
+  const memory=new URL(url);memory.pathname='/api/agent/v1/observations';
   const inFlight=new Set(),limits=new Map();
   function overLimit(key,limit){
     const minute=Math.floor(Date.now()/60000);
@@ -93,7 +105,7 @@ function createSender(config,send,log){
       for(let i=0;i<3;i++){
         if(i)await wait(500*i);
         try{
-          const result=await send(url,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+config.token},
+          const result=await send(intent.action==='memory.propose'?memory:url,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+config.token},
             body:JSON.stringify(intent),redirect:'error',signal:AbortSignal.timeout(4500)});
           if(result.ok){
             const receipt=await result.json();

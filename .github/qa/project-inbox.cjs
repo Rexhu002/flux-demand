@@ -12,7 +12,7 @@ async function main(){
   const dir=mkdtempSync(join(tmpdir(),'agent-')),token=randomUUID(),password=randomUUID();
   const out=resolve(process.argv[2]||'outputs/qa/inbox');mkdirSync(out,{recursive:true});
   const app=spawn(process.execPath,['server/local.mjs'],{cwd:resolve(__dirname,'../..'),env:{DATA_DIR:dir,PORT:'0',
-    FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([{company:'default',id:'chat',label:'如流 · 测试群',token,demandIds:['1001'],actions:['schedule.update','demand.status','experiment.groups']}])}});
+    FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([{company:'default',id:'chat',label:'如流 · 测试群',token,demandIds:['1001'],actions:['schedule.update','demand.status','experiment.groups','memory.propose']}])}});
   let browser,page;
   try{
     const [ready]=await once(app.stdout,'data',{signal:AbortSignal.timeout(10000)});
@@ -39,7 +39,7 @@ async function main(){
     await inbox.locator('[data-dismiss]').click();
     const log=[];
     const emit=listenInfoflow({on(){}},{company:'default',url,appId:'offline',appSecret:'unused',token,
-      botId:'90',groups:[{id:'101',senders:['author']}]},fetch,s=>log.push(s));
+      botId:'90',groups:[{id:'101',senders:['author'],observations:true}]},fetch,s=>log.push(s));
     const message={data:{chatType:'group',msgType:'mixed',raw:{groupid:101,message:{
       header:{fromuserid:'author',messageid:'event-1',servertime:Date.now()},body:[
         {type:'AT',robotid:90},{type:'TEXT',content:'AD-1001 研发改到 2026年12月22日至24日，预计25日上线'}]}}}};
@@ -102,6 +102,32 @@ async function main(){
     assert.equal(saved.sid,'b1,b2');
     assert.equal(saved.experimentArms[1].share,35);
     assert.equal(saved.expStart,'2020-11-23');
+    const prior=(await query()).revision;
+    message.data.raw.message.header.messageid='event-3';
+    message.data.raw.message.body[1].content='AD-1001 记阻塞：广告回传还在核对，等端上确认';
+    await emit(message);await emit(message);assert.deepEqual(log.slice(-2),['proposed','replayed']);
+    await page.goto(url+'/?edition=v2#projects/1001');
+    const cue=page.locator('[data-va-inline] [data-kind=intake]');
+    await cue.waitFor();
+    assert.doesNotMatch(await page.locator('#project-space').innerText(),/广告回传还在核对/);
+    await cue.locator('[data-va=act]').click();
+    const intake=page.locator('.vi-dialog[open]');
+    assert.match(await intake.locator('textarea').inputValue(),/广告回传/);
+    assert.equal(await intake.locator('[name=kind]').inputValue(),'blocker');
+    await page.screenshot({path:join(out,'memory-receive.png')});
+    await intake.locator('textarea').fill('广告回传卡在端上确认');
+    await intake.locator('details summary').click();
+    await intake.locator('details').getByText(/等端上确认/).waitFor();
+    await intake.locator('[type=submit]').click();
+    await page.locator('.v-priority').getByText(/卡在端上确认/).waitFor();
+    await page.locator('.v-tabs [href$="/memory"]').click();
+    const approved=page.locator('.vm-note').filter({hasText:'广告回传卡在端上确认'});
+    await approved.getByText(/群消息.*如流.*收录时有调整/).waitFor();
+    await page.reload();await approved.waitFor();
+    assert.equal(await page.locator('[data-intake]:visible').count(),0);
+    assert.equal((await query()).revision,prior);
+    await page.screenshot({path:join(out,'memory-saved.png')});
+    console.log('PASS opt-in InfoFlow event → private review → edited memory via real localhost API, no workspace write');
     // Rehearsal uses the normal DOM and production confirmation flow but never calls a writable API.
     const network=[];
     page.on('request',r=>{if(r.method()!=='GET'||r.url().includes('/api/agent/v1/'))network.push([r.method(),new URL(r.url()).pathname]);});

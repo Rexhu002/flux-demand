@@ -1,3 +1,4 @@
+import {pruneProjectInbox} from './agent-memory.mjs';
 import {agentApi} from './agent.mjs';
 import {tickExperimentSources} from './experiment-sources.mjs';
 import {upstreamBaseline} from '../scripts/baseline.mjs';
@@ -105,7 +106,7 @@ let maintenanceRunning=false;
 async function maintainUsage(){
   if(maintenanceRunning)return;
   maintenanceRunning=true;
-  try{while((await pruneUsage(db)).more)await new Promise(resolve=>setImmediate(resolve));}
+  try{while((await pruneUsage(db)).more)await new Promise(resolve=>setImmediate(resolve));await pruneProjectInbox(db);}
   catch(error){console.error('Usage retention maintenance failed',error.name);}
   finally{maintenanceRunning=false;}
 }

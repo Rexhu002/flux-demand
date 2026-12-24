@@ -2,8 +2,8 @@
 // Pure, read-only signals. Derive them again from the visible revision instead
 // of maintaining a shadow project status or sending any data to a model.
 globalThis.ProjectFocus=(()=>{
-  const label={state:'状态核对',blocker:'阻塞',proposal:'变更建议',due:'到期跟进',review:'假设复核',analysis:'实验分析'};
-  const order=['state','blocker','proposal','due','review','analysis'];
+  const label={state:'状态核对',blocker:'阻塞',proposal:'变更建议',intake:'待收录',due:'到期跟进',review:'假设复核',analysis:'实验分析'};
+  const order=['state','blocker','proposal','intake','due','review','analysis'];
   const stamp=value=>ProjectDocs.mark(value);
   const time=v=>Date.parse(v)||0;
   const date=v=>time(v)?new Date(time(v)+8*3600000).toISOString().slice(0,10):'';
@@ -20,7 +20,8 @@ globalThis.ProjectFocus=(()=>{
   // compact projection. Send only brief excerpts, not author IDs or histories.
   function compact(n){
     return {id:n.id,kind:n.kind,version:n.version,seq:n.seq,state:n.state,segment:n.segment||null,at:n.at,
-      mine:!!n.mine,personal:!!n.personal,doc:n.doc||null,text:clip(n.text,120),hint:FlowMemory.statusHint(n,''),wait:waits(n.text)};
+      mine:!!n.mine,personal:!!n.personal,doc:n.doc||null,source:FlowMemory.sourceName(n),
+      text:clip(n.text,120),hint:FlowMemory.statusHint(n,''),wait:waits(n.text)};
   }
   function projectNotes(notes){
     const filtered=notes.filter(n=>n.state==='open'&&(n.kind==='blocker'||n.mine))
@@ -50,7 +51,7 @@ globalThis.ProjectFocus=(()=>{
     const list=[];
     const push=(kind,revision,props)=>{
       const id=stamp([row.id,row.created,kind,revision]);
-      list.push({id,kind,row,label:label[kind],...props});
+      list.push({id,kind,row,label:parts([label[kind],props.note?.source]),...props});
     };
     const open=notes.filter(n=>n.state==='open'&&n.personal===(row.visibility==='private')).sort((a,b)=>b.seq-a.seq);
     const newest=open.find(n=>['progress','decision'].includes(n.kind)&&current(n,stage)&&n.hint);
@@ -59,6 +60,10 @@ globalThis.ProjectFocus=(()=>{
       title:'手记提到「'+desired+'」，项目仍为「'+row.state+'」',
       reason:'你的记录「'+clip(newest.text)+'」。确认建议后才更新工作台。',action:'核对状态'});
     if(topic&&row.visibility!=='private'){
+      const incoming=topic.observations;
+      if(incoming?.count)push('intake',[incoming.latest,incoming.count,incoming.changed],{
+        title:incoming.count+' 条项目线索待核对',action:'核对线索',
+        reason:parts([incoming.changed&&incoming.changed+' 条收到后项目有变更','尚未收录，不参与项目简报与结论。'])});
       const labels=[topic.status&&'需求状态',topic.groups&&'实验分组或流量',topic.schedule&&'研发排期'].filter(Boolean);
       const count=topic.status+topic.groups+topic.schedule;
       if(count)push('proposal',[topic.newest,topic.updates,topic.stale,topic.status,topic.groups,topic.schedule],{
@@ -145,7 +150,7 @@ globalThis.ProjectFocus=(()=>{
       unique.add(t.row.id);
       if(lines.length>=4)continue;
       const kind=t.kind;
-      const source=!single?{type:'project',id:t.row.id}:t.note?{type:'memory',id:t.note.id,version:t.note.version}:
+      const source=!single?{type:'project',id:t.row.id}:t.note?{type:'memory',id:t.note.id,version:t.note.version}:kind==='intake'?{type:'intake'}:
         {type:kind==='proposal'?'inbox':kind==='analysis'?'experiments':'follow'};
       const title=single?t.label:'AD-'+t.row.id+' · '+clip(t.row.title,32)+' · '+t.label;
       const values=single&&!seenMetrics.has(t.snapshot?.overviewKey)&&t.snapshot?.readings?.slice(0,3).map(v=>v.group+' '+v.formatted);

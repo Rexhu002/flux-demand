@@ -21,7 +21,7 @@ globalThis.ProjectAttention=(()=>{
   };
   function signals(row,work,notes,snapshot,today){
     return engine.detect({row,stage:activeSegment(row),work,notes,docs:ProjectWriter.docs(row),snapshot,today,
-      canSuggest:ProjectInbox.canTalk(row),topic:ProjectInbox.topic(row)});
+      canSuggest:ProjectInbox.canTalk(row),topic:ProjectIntake.topic(row)});
   }
   const statusText=until=>until==='skip'?'已忽略本次':'明天再看';
   function numbers(ref,all=false){
@@ -126,6 +126,7 @@ globalThis.ProjectAttention=(()=>{
       const {row:r,kind,note,doc,snapshot}=item;
       if(!rows.includes(r)||!eligible(r))throw Error('项目已变更，请刷新后再试。');
       if(kind==='proposal'){ProjectInbox.show(r);return;}
+      if(kind==='intake'){await ProjectIntake.open(r);return;}
       if(kind==='analysis'){
         if(!full&&ProjectWriter.cardSnapshot(r,activeSegment(r))?.overviewKey!==snapshot.overviewKey){
           throw Error('实验结果已变化，请核对最新概览。');

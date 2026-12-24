@@ -10,7 +10,7 @@ globalThis.FlowEvidence=(()=>{
   const dateOrder=(a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0);
   function note(item){
     const tag=FlowMemory.stateName(item);
-    return {group:'note',title:join([tag,item.author,'v'+item.version]),text:item.text+
+    return {group:'note',title:join([tag,FlowMemory.sourceName(item),item.author,'v'+item.version]),text:item.text+
       (item.result?'\n复核记录 · '+item.result:''),at:item.at,source:source('memory',{id:item.id,version:item.version}),item};
   }
   function changes(stages){

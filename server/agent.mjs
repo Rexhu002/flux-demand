@@ -4,6 +4,7 @@ import '../dist/agent-intent.js';
 import {validateArms,workspaceApi} from './api.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
+import {agentMemoryChannel} from './agent-memory.mjs';
 
 // V1 is an intent boundary. No channel gets a workspace patch, login or implicit delegation.
 const agentRoot='/api/agent/v1/',agentManual='workspace';
@@ -29,7 +30,7 @@ async function agentRegistry(env){
     const key=JSON.stringify([company,id]);
     if(!agentRef(id)||id===agentManual||!agentRef(company)||typeof label!=='string'||!label.trim()||label.length>50||
       typeof token!=='string'||!/^[\w.-]{32,200}$/.test(token)||tokens.has(token)||keys.has(key)||
-      !Array.isArray(actions)||!actions.length||!actions.every(action=>agentKinds.includes(action))||new Set(actions).size!==actions.length||
+      !Array.isArray(actions)||!actions.length||!actions.every(action=>agentKinds.includes(action)||action==='memory.propose')||new Set(actions).size!==actions.length||
       !Array.isArray(demandIds)||!demandIds.length||!demandIds.every(agentId)||new Set(demandIds).size!==demandIds.length)throw Error();
     keys.add(key);tokens.add(token);
     const digest=await agentDigest(token);
@@ -67,7 +68,9 @@ async function agentSettings(db,company,actor,apps,body){
     if(!result.meta.changes)agentConflict();
     return agentReply({ok:true});
   }
-  const {results}=await db.prepare('SELECT connector,max(created_at) last FROM agent_suggestions WHERE company=? GROUP BY connector').bind(company).all();
+  const {results}=await db.prepare(`SELECT connector,max(created_at) last FROM (
+    SELECT connector,created_at FROM agent_suggestions WHERE company=?
+    UNION ALL SELECT connector,received_at FROM project_inbox WHERE company=?) GROUP BY connector`).bind(company,company).all();
   return agentReply({connectors:apps.map(({id,label,enabled,generation,demandIds,actions})=>({id,label,enabled,generation,demandIds,actions,
     lastReceived:results.find(r=>r.connector===id)?.last||null}))});
 }
@@ -81,6 +84,8 @@ function agentSourceGuard(company,app){
     args:[company,app.id,app.generation,app.fingerprint]}:{sql:'',args:[]};
 }
 const agentKinds=['schedule.update','demand.status','experiment.groups'];
+const agentMemory=agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConflict,agentReply,agentAuthGuard,
+  agentSourceGuard,agentEvidence,agentScope,agentDigest,agentRef,agentId,agentNow});
 function agentScope(company){
   return company==='default'?{table:'workspace_records',where:'',args:[]}:
     {table:'company_records',where:'d.company_id=? AND ',args:[company]};
@@ -180,6 +185,7 @@ async function agentList(ctx,params){
       if(agentAllowed(ctx,row))items.push(agentView(ctx,s,{row,version:s.record_version,current}));
     }
   }
+  if(topics)await agentMemory.counts(ctx,topics,filter);
   return agentReply({items,count,counts,page,...(topics?{topics}:{})});
 }
 
@@ -315,6 +321,8 @@ export async function agentApi(request,db,env,account=null){
       if(!body)agentFail(400,'缺少请求内容');
     }
     if(!post&&route==='capabilities')return agentReply({schemaVersion:1,actions:agentPermissions(ctx),confirmVia:['workspace'],canDecide:!!account});
+    if(route==='observations'||route.startsWith('observations/'))
+      return await agentMemory.handle(ctx,route,body,url.searchParams);
     if(post&&route==='suggestions')return await agentCreate(ctx,body);
     const match=/^suggestions\/([a-f0-9-]{36})(?:\/(decision|revise))?$/.exec(route);
     if(!post&&match&&!match[2])return agentReply((await agentGet(ctx,match[1])).view);

@@ -8,6 +8,8 @@
 
 ## 项目空间 V2
 
+[如流桥接](adapters/infoflow/bridge.mjs)仅解析授权的显式命令。其他集成复用[服务端线索协议](server/agent-memory.mjs)。[核对弹窗](dist/project-intake.js)读取待处理摘要，[项目接入](dist/project-inbox.js)复用授权和按项目的计数。线索和变更建议分开处理。确认收录时，手记、审计与回执在同一数据库事务提交。`0031_project_inbox.sql` 负责待收录数据及撤权、私密、删除触发器。升级时验证 `tests/project-agent.test.mjs`、`.github/qa/project-inbox.cjs` 与 `.github/qa/project-memory.cjs`。
+
 [项目路由与页面](dist/project-space.js)使用 `#projects/<需求编号>/<栏目>`，文档可追加文档 ID。复用[项目进展](dist/project-progress.js)、[实验摘要](dist/experiment-summary.js)、原有实验报告、会议反馈与需求编辑器。维持同一组需求及权限边界。
 
 [编辑器](dist/project-writer.js)将可选的 `projectDocs` 写入需求，并通过原工作区版本检查持久化。[文档结构校验](dist/project-docs.js)在浏览器、Node 和 Worker 共用。首页精简投影省略正文，受限成员接口沿用原字段白名单。测试见[接口](tests/project-space.test.mjs)与[浏览器走查](.github/qa/project-space.cjs)。

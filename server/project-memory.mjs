@@ -139,19 +139,28 @@ export async function projectMemoryApi(request,db,company,actor,author){
   }
   const at=new Date().toISOString(),nonce=crypto.randomUUID();
   const next=model.evolve(prior,command,{at,author,segment:target.segment,docs:JSON.parse(target.docs||'[]'),personal:!!target.personal});
-  const insert=db.prepare(`INSERT INTO project_memory(company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
-    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?)
-    AND COALESCE((SELECT max(revision) FROM project_memory WHERE company=? AND demand=? AND thread=? AND detached=0),0)=?
-    ON CONFLICT DO NOTHING`).bind(company,id,next.id,next.version,command.eventId,principal,target.personal?principal:'',
-      next.kind,next.state,at,JSON.stringify(next),hash,nonce,...args,target.version,target.personal,company,id,next.id,next.version-1);
-  // The shared audit trail intentionally excludes prose, document IDs, and channel content.
-  const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:model.operations[next.op]+' · v'+next.version}],segment:target.segment};
-  const log=db.prepare(`INSERT INTO audit_events(company_id,demand_id,action,at,actor_kind,actor_id,actor_label,delegated_by,request_id,legacy_count,detail)
-    SELECT ?,?,'project.memory',?,'user',?,?,?,?,?,? WHERE EXISTS(
-      SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=? AND nonce=?)`)
-    .bind(company,id,at,principal,author,actor.delegatedBy||null,command.eventId,target.legacy,JSON.stringify(detail),company,id,command.eventId,nonce);
-  const [written]=await db.batch([insert,log]);
+  const [written]=await db.batch(memoryStatements(db,{company,id,next,actor,principal,author,hash,nonce,eventId:command.eventId,
+    legacy:target.legacy,condition:`SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?`,
+    bindings:[...args,target.version,target.personal]}));
   const item=await replay();
   if(!item)conflict();
   return reply({item,replayed:!written.meta.changes});
+}
+
+// The caller supplies a trusted SQL predicate for its own authorization and
+// version checks. No user or adapter value is interpolated into that SQL.
+export function memoryStatements(db,{company,id,next,actor,principal,author,hash,nonce,eventId,legacy,condition,bindings}){
+  const at=next.at;
+  const insert=db.prepare(`INSERT INTO project_memory(company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(${condition})
+    AND COALESCE((SELECT max(revision) FROM project_memory WHERE company=? AND demand=? AND thread=? AND detached=0),0)=?
+    ON CONFLICT DO NOTHING`).bind(company,id,next.id,next.version,eventId,principal,next.personal?principal:'',
+      next.kind,next.state,at,JSON.stringify(next),hash,nonce,...bindings,company,id,next.id,next.version-1);
+  // The shared audit trail intentionally excludes prose, document IDs, and channel content.
+  const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:(next.origin&&next.op==='add'?'收录':globalThis.FlowMemory.operations[next.op])+' · v'+next.version}],segment:next.recordedSegment};
+  const log=db.prepare(`INSERT INTO audit_events(company_id,demand_id,action,at,actor_kind,actor_id,actor_label,delegated_by,request_id,legacy_count,detail)
+    SELECT ?,?,'project.memory',?,'user',?,?,?,?,?,? WHERE EXISTS(
+      SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=? AND nonce=?)`)
+    .bind(company,id,at,principal,author,actor.delegatedBy||null,eventId,legacy,JSON.stringify(detail),company,id,eventId,nonce);
+  return [insert,log];
 }

@@ -176,9 +176,9 @@ globalThis.ProjectInbox=(()=>{
       const data=await api('connectors');
       if(ticket!==sequence)return;
       apps=data.connectors;
-      body().innerHTML='<p>应用只能提建议，需登录工作台确认。停用后，原有未处理建议立即失效，重新启用也不会恢复。</p>'+
+      body().innerHTML='<p>应用按授权提交变更建议或项目线索，需登录工作台确认。停用后，未处理的建议和线索立即失效，重新启用也不会恢复。</p>'+
         (apps.map((app,i)=>'<article><header><h3>'+esc(app.label)+'</h3><span class="pi-tag">'+(app.enabled?'已启用':'未启用')+'</span></header>'+
-          '<p>可提建议 '+app.actions.map(a=>kinds[a]).join('、')+'</p><p>授权需求 '+esc(app.demandIds.map(id=>'AD-'+id).join('、'))+'</p><p>最近收到建议 '+(app.lastReceived?time(app.lastReceived):'暂无记录')+'</p>'+
+          '<p>允许提交 '+app.actions.map(a=>a==='memory.propose'?'待收录线索':kinds[a]).join('、')+'</p><p>授权需求 '+esc(app.demandIds.map(id=>'AD-'+id).join('、'))+'</p><p>最近收到 '+(app.lastReceived?time(app.lastReceived):'暂无记录')+'</p>'+
           '<footer><button type="button" class="outline" data-app="'+i+'">'+(app.enabled?'停用接入':'启用接入')+'</button></footer></article>').join('')||
           '<article><h3>尚未登记应用</h3><p>部署方可通过 FLOWDESK_AGENT_CONNECTORS 登记如流机器人或公司 Agent，限定公司与需求。密钥仅在部署侧保存。</p></article>');
       return;
@@ -395,6 +395,10 @@ globalThis.ProjectInbox=(()=>{
     topic:row=>eligible(row)&&!unavailable()&&topicKey===ProjectSpace.userKey()?topics?.[row.id]:null,
     topicsUnavailable:()=>!unavailable()&&topicKey===ProjectSpace.userKey()&&topics===null,
     refreshCounts:badges,
+    observations(row,id,body){
+      if(demoMode||!eligible(row)||!workspaceState.access?.managementRole||!rows.includes(row))throw Error('无法读取项目线索。');
+      return id?api('observations/'+encodeURIComponent(id)+'/decision',body):api('observations?demandId='+row.id);
+    },
     async suggest(row,text,eventId){
       if(!canChat()||!eligible(row)||busy||!rows.includes(row))throw Error('当前项目暂时无法提出建议。');
       const key=ProjectSpace.userKey();
