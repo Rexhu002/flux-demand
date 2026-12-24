@@ -256,6 +256,8 @@
 !dist/segment-model.js
 !dist/agent-actions.js
 !dist/agent-rehearsal.js
+!dist/project-model-turn.js
+!tests/project-model-turn.test.mjs
 !dist/project-chat-view.js
 !dist/project-chat.js
 !dist/memory-recovery.js

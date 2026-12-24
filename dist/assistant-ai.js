@@ -80,5 +80,5 @@ window.WorkAssistantAI=(()=>{
     if(!response.ok||!result.answer)throw Error(result.error||'公司模型暂时不可用。');
     return result;
   }
-  return Object.freeze({controls,ready,summarize,rollout,chat});
+  return Object.freeze({controls,ready,model:()=>ready()?selected:'',summarize,rollout,chat});
 })();

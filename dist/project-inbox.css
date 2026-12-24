@@ -98,6 +98,12 @@
 #project-inbox .pc-template-guard small{flex:1 1 135px;color:var(--ink);line-height:1.5}
 #project-inbox .pc-template-guard button{font-size:.875rem;min-height:32px}
 #project-inbox .pc-project .pc-log{gap:10px}
+#project-inbox .pc-project .pc-ai .assistant-model-controls{flex-wrap:nowrap}
+#project-inbox .pc-project .pc-ai .assistant-model-controls label{display:flex;gap:6px;align-items:center;flex:1 1 100px;min-width:0;white-space:nowrap}
+#project-inbox .pc-project .pc-ai .assistant-model-controls select{min-width:50px;flex:1;max-width:28em}
+#project-inbox .pc-project .pc-ai small{margin:3px 0 0}
+#project-inbox .pc-project .pc-ai [data-assistant-model-refresh]{flex:none}
+#project-inbox .pc-model .pc-links{margin:7px 0 0}
 #project-inbox .pc-log .pc-records{white-space:normal;width:100%;max-width:100%;padding:12px 15px;line-height:1.55}
 #project-inbox .pc-records :is(.pc-article-head,.pc-caption,.pc-answer-actions){display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px}
 #project-inbox .pc-records :is(.pc-article-head,.pc-caption){justify-content:space-between}

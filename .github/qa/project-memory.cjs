@@ -200,6 +200,7 @@ async function main(){
     await shot('ai');
     await q('[data-pc-write]').last().click();await draft.waitFor();
     assert.match(await draft.inputValue(),/公司 AI 生成[\s\S]*这是测试回答/);
+    assert.match(await draft.inputValue(),/本次输入.*\[手记 1 v1\]\(#projects\/1001\/memory\/[\w-]+\/v1\)/);
     await q('.vw-editor [type=submit]').click();await contains(q('.vw-article'),/公司 AI 生成/);
     await verifyNoError();
     console.log('PASS explicit status preview and opt-in mocked company model with document provenance');
@@ -263,6 +264,8 @@ async function main(){
     await recall(page,url+projects,out);
     await page.close();page=await fresh();
     await recall(page,url+'/?edition=v2#projects',out,query);
+    await page.close();page=await fresh(true);
+    await require('./project-boundary.cjs')(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){
