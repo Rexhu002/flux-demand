@@ -163,7 +163,7 @@ globalThis.ProjectIntake=(()=>{
           void ProjectInbox.refreshCounts();
         }
         if(!active())return close();
-        if(accept)document.dispatchEvent(new CustomEvent('project-memory-changed',{detail:{key:store.key,id}}));
+        if(accept)ProjectSync.announce(store.key,id);
         toast(!accept?'已忽略，未记入项目':result.replayed?'此模拟消息已收录过，未重复写入':'已收录，可在项目记忆中查看');
         drafts.delete(item.id);
         if(total>1)await load();

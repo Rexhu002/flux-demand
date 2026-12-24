@@ -79,14 +79,26 @@ globalThis.ProjectProof=(()=>{
   function slot(ref){
     return '<div class="vp-slot" data-vp-id="'+esc(ref.id)+'" data-vp-at="'+esc(ref.at)+'" hidden></div>';
   }
-  async function mount(root,row){
+  function mount(root,row){
     const hosts=[...root.querySelectorAll('[data-vp-id]')];
     if(!hosts.length||row.visibility==='private'||workspaceState.access?.restricted)return;
     const store=FlowMemoryStore.open(row);
-    let batch;
-    try{batch=await store.load({kind:'hypothesis',limit:100});}
-    catch{return;}
-    if(!store.current()||store.expected!==batch.version||!hosts[0].isConnected)return;
+    let seq=0;
+    async function read(){
+      if(document.hidden||!hosts[0].isConnected||!store.current())return;
+      const request=++seq;
+      const batch=await store.load({kind:'hypothesis',limit:100}).catch(()=>null);
+      if(seq!==request||!hosts[0].isConnected||!store.current())return;
+      if(!batch||store.expected!==batch.version){
+        for(const host of hosts){host.replaceChildren();host.hidden=true;host.onclick=null;}
+        return;
+      }
+      paint(hosts,row,store,batch);
+    }
+    ProjectSync.watch(root,row,read);
+    return read();
+  }
+  function paint(hosts,row,store,batch){
     const shared=batch.items.filter(n=>!n.personal&&n.state!=='withdrawn');
     const refs=refsFor(row);
     for(const host of hosts){
@@ -97,10 +109,11 @@ globalThis.ProjectProof=(()=>{
         shared.filter(n=>n.mine&&rule.available([ref],n).length);
       function render(choose=false){
         if(!host.isConnected||!store.current())return;
+        const expanded=host.querySelector('details')?.open;
         const action=(i,s)=>'<button type="button" class="v-link" data-vp-choice="'+i+'">'+esc(s)+'</button>';
         const links=linked.map(n=>'<a class="v-link" href="'+esc(ProjectSpace.path(row,'memory',n.id,n.version))+'">'+
           esc(join([FlowMemory.stateName(n),n.verificationRef.at!==ref.at?'引用旧版':'',clip(n.text)]))+' →</a>').join('');
-        host.innerHTML=(links?'<details><summary>关联复核 · '+linked.length+'</summary>'+links+'</details>':'')+
+        host.innerHTML=(links?'<details'+(expanded?' open':'')+'><summary>关联复核 · '+linked.length+'</summary>'+links+'</details>':'')+
           (choose?'<div class="vp-options">选择要复核的想法 '+action(-2,'收起')+
             open.map((n,i)=>action(i,join([n.segment?'第 '+n.segment+' 段':'未标记分段',clip(n.text)]))).join('')+'</div>':
             open.length?action(open.length===1?0:-1,'用此引用复核假设'):'');
@@ -120,7 +133,7 @@ globalThis.ProjectProof=(()=>{
         }
         if(open[i])MemoryPanel.review(row,open[i],null,null,rule.choice(ref));
       };
-      render();
+      render(open.length>0&&!!host.querySelector('.vp-options'));
     }
   }
   return {picker,attach,saved,text,slot,mount};

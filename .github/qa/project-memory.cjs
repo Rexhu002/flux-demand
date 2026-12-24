@@ -27,8 +27,9 @@ async function main(){
       created:'2026-12-01',updated:'2026-12-01',logs:[],rank:1,planStart:'2026-12-21',planEnd:'2026-12-23'}}]});
     const executablePath=[process.env.CHROME_BIN,'/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&existsSync(p));
     browser=await chromium.launch({executablePath,headless:true});
-    const fresh=async()=>{
-      const next=await browser.newPage({httpCredentials:{username:'owner',password},viewport:{width:1360,height:840},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
+    const fresh=async(shared=false)=>{
+      const options={httpCredentials:{username:'owner',password},viewport:{width:1360,height:840},locale:'zh-CN',timezoneId:'Asia/Shanghai'};
+      const next=shared?await (await browser.newContext(options)).newPage():await browser.newPage(options);
       await next.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
       return next;
     };
@@ -223,6 +224,11 @@ async function main(){
     await journal(page,url+projects,out);
     await page.close();page=await fresh();
     await journal(page,url+'/?edition=v2#projects',out,query);
+    const sync=require('./project-sync.cjs');
+    await page.close();page=await fresh(true);
+    await sync(page,url+projects,out);
+    await page.context().close();page=await fresh(true);
+    await sync(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

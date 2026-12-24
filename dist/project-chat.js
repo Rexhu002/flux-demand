@@ -59,6 +59,7 @@ globalThis.FlowProjectChat=(()=>{
   }
   function session({host,targets,pending,propose,notice}){
     let selected='',memory=[],draft='',useModel=false,request=0,scope='';
+    let rendered=new WeakMap();
     const inProjects=()=>typeof projectEdition!=='undefined'&&projectEdition&&!!globalThis.ProjectContext;
     const project=r=>inProjects()&&r?rows.find(x=>x.id===r.id&&!x.archived&&x.visibility!=='private'):null;
     const quoted=n=>[FlowMemory.stateName(n),FlowMemory.sourceName(n),activityTime(n.at),'v'+n.version,FlowEvidence.clip(n.text,220)].filter(Boolean).join(' · ');
@@ -67,13 +68,29 @@ globalThis.FlowProjectChat=(()=>{
     }
     const selectedRow=()=>targets().find(r=>String(r.id)===selected);
     function turn(role,content,label='',answer){
-      memory.push({role,content,label,answer});if(memory.length>30)memory.shift();
+      const m={role,content,label,answer};
+      if(answer){m.question=memory.at(-1)?.content;m.project=selected;}
+      memory.push(m);if(memory.length>30)memory.shift();
+      return m;
     }
+    const stale='<small>项目手记有更新，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>按原问题重查</button>';
+    function expire(m){
+      m.stale=true;m.content='';m.answer=null;
+      const node=rendered.get(m);
+      if(node?.isConnected){node.className='pc-assistant';node.innerHTML=stale;}
+    }
+    // One listener for the lifetime of the project inbox session. Never replay
+    // a prompt to a company model or turn a question into a change on refresh.
+    document.addEventListener('project-memory-changed',e=>{
+      if(!inProjects()||scope!==e.detail?.key||scope!==ProjectSpace.userKey())return;
+      for(const m of memory)if(m.answer&&ProjectSync.relevant(m.answer,m.project,e.detail.id))expire(m);
+    });
     function choose(id){
       if(selected!==id){selected=id;memory=[];draft='';request++;}
     }
     function show(id,initial=''){
       const key=inProjects()?ProjectSpace.userKey():companyId;
+      if(inProjects())ProjectSync.connect();
       if(key!==scope){scope=key;choose('');memory=[];draft='';useModel=false;}
       if(id!==undefined)choose(id);
       if(!selectedRow())choose('');
@@ -111,6 +128,7 @@ globalThis.FlowProjectChat=(()=>{
         return sources.length?'<div class="pc-links">'+sources.join('')+'</div>':'';
       }
       function chatTurn(m,i){
+        if(m.stale)return '<div class="pc-assistant">'+stale+'</div>';
         if(m.journal&&canSave){
           const n=m.journal;
           return '<div class="pc-assistant pj-receipt"><strong>已记下 · '+esc(FlowMemory.kinds[n.kind])+'</strong><small>'+
@@ -148,11 +166,33 @@ globalThis.FlowProjectChat=(()=>{
         '<button type="submit" class="primary">发送</button></form><small class="pc-note">'+(demoMode?inProjects()?'模拟对话。确认的手记留在本浏览器。':'仅操作本页模拟数据，刷新页面可重新体验。':'对话仅在本页保留。变更需要在待确认中核对。')+'</small></div>';
       const input=root.querySelector('textarea'),log=root.querySelector('.pc-log'),form=root.querySelector('form');
       const send=form.querySelector('[type=submit]'),journal=form.querySelector('.pj-save');
+      rendered=new WeakMap();
+      memory.forEach((m,i)=>{if(m.answer||m.stale)rendered.set(m,log.children[i]);});
       function reading(){
         form.dataset.sending='true';send.disabled=true;
         if(journal)journal.disabled=true;
         input.value='';
       }
+      log.addEventListener('click',async e=>{
+        const b=e.target.closest('[data-pc-check]');
+        if(!b||form.dataset.sending||form.inert||scope!==ProjectSpace.userKey())return;
+        const m=memory.find(t=>t.stale&&rendered.get(t)===b.parentElement);
+        if(!m||m.project!==selected)return;
+        const target=project(row);
+        if(!target&&selected)return notice('项目已不可见，请重新选择。',true);
+        const ticket=++request,outdated=ProjectSync.reading();
+        reading();notice('正在重新查阅…');
+        try{
+          const answer=target?await ProjectContext.ask(target,m.question):await ProjectAttention.reply(null);
+          if(ticket!==request||!root.contains(form))return;
+          if(outdated(answer,m.project))throw Error('查阅时手记再次变化，请重试。');
+          m.answer=answer;m.stale=false;m.content=FlowEvidence.text(answer);notice('');
+        }catch(err){if(ticket===request)notice(err.message,true);}
+        if(ticket===request&&root.contains(form)){
+          show();
+          rendered.get(m)?.scrollIntoView({block:'nearest'});
+        }
+      });
       const context=root.querySelector('.pc-context');
       let choices=[];
       if(context)context.ontoggle=async()=>{
@@ -278,14 +318,18 @@ globalThis.FlowProjectChat=(()=>{
           }else if(inProjects()&&!companyModel&&FlowMemory.attentionQuestion(text)&&
               (project(res.row)||!row&&!res.row&&!/请一次指定|请先在上方/.test(res.reply))){
             reading();
+            const outdated=ProjectSync.reading();
             const answer=await ProjectAttention.reply(project(res.row));
             if(request!==ticket||!root.contains(form))return;
-            turn('assistant',FlowEvidence.text(answer),'本地核对 · 未写入项目',answer);
+            const t=turn('assistant',FlowEvidence.text(answer),'本地核对 · 未写入项目',answer);
+            if(outdated(answer,t.project))expire(t);
           }else if(project(res.row)&&FlowEvidence.looksRelevant(text)&&!/还没有生成建议/.test(res.reply)){
             reading();
+            const outdated=ProjectSync.reading();
             const answer=await ProjectContext.ask(project(res.row),text);
             if(request!==ticket||!root.contains(form))return;
-            turn('assistant',FlowEvidence.text(answer),answer.lessons?'类似项目 · 本地查阅':'本项目 · 本地查阅',answer);
+            const t=turn('assistant',FlowEvidence.text(answer),answer.lessons?'类似项目 · 本地查阅':'本项目 · 本地查阅',answer);
+            if(outdated(answer,t.project))expire(t);
           }else turn('assistant',res.reply+(companyModel&&!res.row?'\n选择具体需求后可向公司 AI 提问。':''),'工作台 · 本地规则');
         }catch(err){
           if(request!==ticket||!root.contains(form))return;

@@ -40,7 +40,7 @@ globalThis.ProjectExtract=(()=>{
       }
       return c=>refs.get(taskKey(d,c.text))||texts.get(c.text);
     }
-    let seq=0,view=[],loading=true,issue='',confirmLine=0,writing=false,shown=6,started=false;
+    let seq=0,view=[],loading=true,issue='',confirmLine=0,writing=false,shown=6,started=false,dirty=false;
     function render(){
       if(!active())return;
       notice.textContent=issue||(!plain&&loading?'正在核对已收录的内容…':advice);
@@ -54,7 +54,7 @@ globalThis.ProjectExtract=(()=>{
         const writingHere=writing===c.line;
         const op=writingHere?'保存中…':follow?link(ProjectSpace.path(row,'follow'),follow.status+' · 查看'):
           todo?(canFollow?action('follow','记录跟进'):'<small>仅供查阅</small>'):
-          note?link(ProjectSpace.path(row,'memory',note.id),'已收录 · '+FlowMemory.stateName(note)):
+          note?link(ProjectSpace.path(row,'memory',note.id,note.version),'已收录 · '+FlowMemory.stateName(note)):
           issue?action('retry','重新核对'):confirmLine===c.line?
             '<span>确认为项目决定？</span>'+action('back','取消')+action('save','确认收录'):
             action(c.intent==='decision'?'check':'save','记为'+label,loading||!!writing);
@@ -67,7 +67,7 @@ globalThis.ProjectExtract=(()=>{
         (!plain&&issue?action('retry','重新读取关联'):'');
     }
     async function read(){
-      if(!active()||!box.open)return;
+      if(!active()||!box.open||document.hidden)return;
       const n=++seq;started=true;issue='';loading=!plain;
       render();
       if(plain)return;
@@ -118,8 +118,18 @@ globalThis.ProjectExtract=(()=>{
       }catch(error){
         if(!active())return;
         issue=error instanceof TypeError?'保存未确认，请重新读取关联。':error.message;
-      }finally{writing=false;list.inert=false;render();}
+      }finally{
+        writing=false;list.inert=false;render();
+        if(dirty){dirty=false;started=false;void read();}
+      }
     };
+    if(!plain)ProjectSync.watch(box,row,reason=>{
+      if(!active())return;
+      // Successful local extraction already appends its own verified link.
+      if(writing){if(reason!=='local')dirty=true;return;}
+      started=false;confirmLine=0;
+      if(box.open)void read();
+    });
     if(box.open)void read();
   }
   function follow(host,row,d){

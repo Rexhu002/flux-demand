@@ -135,7 +135,7 @@ globalThis.MemoryPanel=(()=>{
         clip(n.text,300),...reasons].filter(Boolean).join(' · ');
     }).join('\n');
   }
-  function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectAttention?.stop();globalThis.ProjectStory?.stop();}
+  function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectSync?.stop();globalThis.ProjectAttention?.stop();globalThis.ProjectStory?.stop();}
   function review(row,n,doc,done,reference){
     pendingReview={key:ProjectSpace.userKey(),row:row.id,id:n.id,version:n.version,reference,doc:doc&&{id:doc.id,version:doc.version},
       done:done&&{id:done.id,updatedAt:done.updatedAt}};
@@ -145,7 +145,7 @@ globalThis.MemoryPanel=(()=>{
     unmount();
     if(!selected.length)return;
     const key=ProjectSpace.userKey(),byId=new Map(selected.map(r=>[String(r.id),r]));
-    const queue=new Set(),selector='[data-memory-row]';
+    const queue=new Set(),selector='[data-memory-row]',visible=new Set();
     let timer,busy=false,done=false;
     const current=()=>!done&&root.isConnected&&!workspaceState.access?.restricted&&key===ProjectSpace.userKey();
     const show=(node,records)=>{
@@ -164,23 +164,36 @@ globalThis.MemoryPanel=(()=>{
           batch.forEach(n=>queue.delete(n));
           const items=await FlowMemoryStore.signals(batch.map(n=>byId.get(n.dataset.memoryRow)));
           if(!current())return;
-          for(const n of batch)show(n,items.filter(r=>String(r.demand)===n.dataset.memoryRow));
+          for(const n of batch)if(!queue.has(n)&&visible.has(n))show(n,items.filter(r=>String(r.demand)===n.dataset.memoryRow));
         }
       }catch{/* Project navigation and work items remain available without supplemental badges. */}
       finally{busy=false;}
     };
     const enqueue=n=>{queue.add(n);if(!timer&&!busy)timer=setTimeout(flush,65);};
     const observer=typeof IntersectionObserver==='function'&&new IntersectionObserver(changes=>{
-      for(const entry of changes)if(entry.isIntersecting)enqueue(entry.target);else queue.delete(entry.target);
+      for(const {isIntersecting,target} of changes){
+        if(isIntersecting){visible.add(target);enqueue(target);}
+        else{visible.delete(target);queue.delete(target);}
+      }
     },{rootMargin:'120px'});
     const nodes=[...root.querySelectorAll(selector)];
-    nodes.forEach(n=>observer?observer.observe(n):enqueue(n));
+    const badges=new Map(nodes.map(n=>[Number(n.dataset.memoryRow),n]));
+    for(const n of nodes)if(observer)observer.observe(n);else{visible.add(n);enqueue(n);}
+    const updated=e=>{
+      if(!current()||e.detail?.key!==key)return;
+      const n=badges.get(e.detail.id);
+      if(!n)return;
+      show(n,[]);
+      if(visible.has(n)&&!document.hidden)enqueue(n);
+    };
     const resume=()=>{
       if(!current()||document.hidden)return;
       for(const n of nodes){const y=n.getBoundingClientRect();if(y.bottom>=0&&y.top<innerHeight)enqueue(n);}
     };
     document.addEventListener('visibilitychange',resume);
-    cleanup=()=>{done=true;clearTimeout(timer);observer?.disconnect();document.removeEventListener('visibilitychange',resume);};
+    document.addEventListener('project-memory-changed',updated);
+    cleanup=()=>{done=true;clearTimeout(timer);observer?.disconnect();document.removeEventListener('visibilitychange',resume);
+      document.removeEventListener('project-memory-changed',updated);};
   }
   function mount(root,row,section,focus,revision){
     const capture=root.querySelector('.vm-capture');
@@ -191,7 +204,7 @@ globalThis.MemoryPanel=(()=>{
     const panel=section==='memory',search=panel&&root.querySelector('.vm-filter input'),filter=panel&&root.querySelector('[data-memory-filter]');
     const scope=store.storageKey,abort=new AbortController(),options={signal:abort.signal};
     const active=()=>!abort.signal.aborted&&capture.isConnected&&store.current();
-    let retrySuggestion;
+    let retrySuggestion,lastQuestion='';
     let tab='notes',records=[],messages=[],next=null,loading=0,sending=false,answer,delay,modal,restricted=false,sourceWarning='',ticket=0;
     const showError=(host,error)=>{if(active())host.innerHTML='<p role="alert" class="vm-error">'+
       esc(error.status?error.message:error instanceof TypeError?'读取失败，请检查网络后重试。':error.message)+'</p>';};
@@ -236,8 +249,11 @@ globalThis.MemoryPanel=(()=>{
           if(!active())return;
           retrySuggestion=null;output.textContent='';
         }else if(kind==='ask'){
+          lastQuestion=text;
+          const outdated=ProjectSync.reading();
           const result=await ProjectContext.ask(row,text);
           if(!active())return;
+          if(outdated(result,row.id)){invalidateAnswer();return;}
           answer=result;
           output.innerHTML=response(row,result);
           requestAnimationFrame(()=>{
@@ -465,6 +481,7 @@ globalThis.MemoryPanel=(()=>{
       const op=b.dataset.memory;
       if(!op||!active())return;
       if(op==='question')return send(b.dataset.question);
+      if(op==='recheck'&&lastQuestion)return send(lastQuestion);
       if(op==='summary')return send('整理项目简报');
       if(op==='attention')return ProjectAttention.goTo(row);
       if(op==='related'){capture.scrollIntoView({block:'nearest'});return send('以前有哪些类似项目？');}
@@ -500,16 +517,21 @@ globalThis.MemoryPanel=(()=>{
       b.disabled=true;
       click(b).catch(error=>{if(active())toast(error.message);}).finally(()=>{b.disabled=false;});
     },options);
+    function invalidateAnswer(){
+      answer=null;
+      output.innerHTML='<div class="vm-retry">项目手记有更新 '+button('recheck','按原问题重查')+button('dismiss','收起')+'</div>';
+    }
     function changed(){
       if(!active())return;
-      if(answer){output.innerHTML='';answer=null;}
       refresh();
     }
     document.addEventListener('project-memory-changed',e=>{
-      if(e.detail?.key===store.key&&e.detail.id===row.id)changed();
+      if(answer&&active()&&store.key===e.detail?.key&&ProjectSync.relevant(answer,row.id,e.detail.id))invalidateAnswer();
     },options);
-    window.addEventListener('storage',e=>{if(e.key===store.storageKey)changed();},options);
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&active()){refresh();reloadSources();}},options);
+    ProjectSync.watch(capture,row,reason=>{
+      if(reason==='resume'){if(active()){refresh();reloadSources();}}
+      else changed();
+    });
     document.addEventListener('project-suggestions-closed',()=>{if(active())reloadSources();},options);
     if(panel){
       filter.onchange=()=>{unpin();refresh();};

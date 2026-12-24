@@ -113,7 +113,7 @@ globalThis.FlowMemoryStore=(()=>{
       retry.set(body,c.eventId);
       const res=demoMode?await (navigator.locks?navigator.locks.request(storageKey,()=>commit(c)):commit(c)):await network({},c);
       retry.delete(body);
-      document.dispatchEvent(new CustomEvent('project-memory-changed',{detail:{key,id:row.id}}));
+      ProjectSync.announce(key,row.id);
       return res.item;
     }
     async function simulate(item,decision){

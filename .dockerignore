@@ -277,6 +277,7 @@
 !dist/memory-lessons.js
 !tests/project-lessons.test.mjs
 !dist/memory-store.js
+!dist/project-sync.js
 !dist/memory-context.js
 !dist/memory-panel.js
 !dist/project-focus.js

@@ -333,7 +333,7 @@ globalThis.ProjectAttention=(()=>{
     next.onclick=()=>{set.page++;reset();};
     root.querySelector('[data-va=refresh]').onclick=()=>{void ProjectInbox.refreshCounts();schedule(0);};
     const memoryChanged=e=>{if(e.detail?.key===key&&visibleIds.has(String(e.detail.id)))schedule();};
-    const localChanged=e=>{if(demoMode&&e.key?.startsWith(key+'/')&&/\/(memory|documents)\/\d+$/.test(e.key))schedule();};
+    const localChanged=e=>{if(demoMode&&e.key?.startsWith(key+'/documents/')&&visibleIds.has(e.key.split('/').at(-1)))schedule();};
     document.addEventListener('project-memory-changed',memoryChanged,ctx.options);
     document.addEventListener('project-topics-changed',()=>{if(ctx.active())repaint?.();},ctx.options);
     window.addEventListener('storage',localChanged,ctx.options);

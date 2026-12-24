@@ -155,10 +155,8 @@ globalThis.ProjectStory=(()=>{
       }
     };
     const changed=()=>{if(!document.hidden&&active())void load();};
-    document.addEventListener('visibilitychange',changed,options);
     document.addEventListener('project-suggestions-closed',changed,options);
-    document.addEventListener('project-memory-changed',e=>{if(e.detail?.key===key&&e.detail?.id===row.id)changed();},options);
-    window.addEventListener('storage',e=>{if(e.key===key+'/memory/'+row.id)changed();},options);
+    ProjectSync.watch(host,row,changed);
     cleanup=()=>{abort.abort();clearTimeout(timer);};
     void load();
   }

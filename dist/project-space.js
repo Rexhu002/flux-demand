@@ -139,7 +139,7 @@ globalThis.ProjectSpace=(()=>{
     if(!match||!root||workspaceState?.access?.restricted)return;
     const [,id,page='overview',docId,version]=match;
     active=id?rows.find(r=>r.id===+id):null;
-    MemoryPanel.unmount();
+    MemoryPanel.unmount();ProjectSync.connect();
     if(page==='attention')return ProjectAttention.board(root);
     if(active)recent(active,page,docId,Number(version)||null);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
