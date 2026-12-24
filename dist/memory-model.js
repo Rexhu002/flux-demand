@@ -56,6 +56,7 @@ globalThis.FlowMemory=(()=>{
     if(c.op==='withdraw')return {...next,state:'withdrawn'};
     delete next.verificationRef;
     delete next.verificationVia;
+    delete next.verificationOrigin;
     if(c.op==='verify'){
       if(before.state!=='open'||!(before.kind==='hypothesis'&&['supported','refuted'].includes(c.state)||
          before.kind==='blocker'&&c.state==='resolved'))fail('这条记录当前不能这样复核。',409);
@@ -126,7 +127,7 @@ globalThis.FlowMemory=(()=>{
     if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
       return 'ask';
     if(/(?:猜测|假设|怀疑|待验证|需要验证|可能|不确定|或许|我觉得|我认为|我在想|猜想|疑似)/.test(t))return 'hypothesis';
-    if(/(?:已(?:经)?(?:解除|解决|恢复|排除|打通|修复)|不再阻塞|没有阻塞|不卡了|解除阻塞)/.test(t)||globalThis.ProjectResolution?.recovery(t))return 'progress';
+    if(/(?:已(?:经)?(?:解除|解决|恢复|排除|打通|修复)|不再阻塞|没有阻塞|不卡了|解除阻塞)/.test(t)||globalThis.FlowRecovery?.recovery(t))return 'progress';
     if(/(?:阻塞|被卡|卡在|卡住|受阻|缺少权限|无法继续|被阻|阻碍)/.test(t))return 'blocker';
     if(!/(拟定|尚未|还没|没[有做]|未决定|未确认|预计|打算|准备|计划|建议|等确认|待确认|考虑|如果|是否|暂未)/.test(t)&&
       /(?:决定|已确定|达成一致|敲定|确定先|已确认|拍板|暂不放量|先不放量)/.test(t))return 'decision';

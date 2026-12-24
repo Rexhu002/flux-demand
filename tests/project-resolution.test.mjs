@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../dist/memory-model.js';
+import '../dist/memory-recovery.js';
 import '../dist/memory-evidence.js';
 import '../dist/memory-story.js';
 import '../dist/project-journal.js';

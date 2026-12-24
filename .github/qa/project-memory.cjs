@@ -246,6 +246,8 @@ async function main(){
     await resolution(page,url+projects,out);
     await page.close();page=await fresh();
     await resolution(page,url+'/?edition=v2#projects',out,query);
+    await page.close();page=await fresh();
+    await require('./project-reply.cjs')(page,url+projects,out);
 
   }catch(e){
     if(page){

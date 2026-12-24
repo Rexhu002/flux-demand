@@ -31,6 +31,19 @@ globalThis.ProjectIntake=(()=>{
     document.dispatchEvent(new CustomEvent('project-topics-changed'));
   }
   const count=row=>topic(row)?.observations?.count||0;
+  const canReply=(row,n)=>sample(row)&&canRead(row)&&n.mine&&n.kind==='blocker'&&n.state==='open'&&
+    n.origin?.kind==='message'&&n.segment===activeSegment(row).number&&/素材分层|对账|分区/.test(n.text);
+  function reply(row,n){
+    if(!canReply(row,n)||dialog?.open)return;
+    const id='demo-reply-'+ProjectDocs.mark([row.id,n.id,n.version]);
+    const existing=pending(row).find(m=>m.id===id);
+    const next=existing||{id,origin:'message',kind:'progress',label:'如流 · 推荐卡项目群（模拟）',
+      occurredAt:new Date().toISOString(),text:'素材分层明细已补齐，分区对账已完成。',segment:n.segment,
+      version:stamp(row),demandVersion:'demo'};
+    simulated.set(key(row),[next,...pending(row).filter(m=>m.id!==id)]);
+    document.dispatchEvent(new CustomEvent('project-topics-changed'));
+    void open(row);
+  }
   const name=(row,n)=>n?'待收录 '+n:sample(row)?'模拟群消息':'待收录';
   function button(row){
     if(!canRead(row))return '';
@@ -61,7 +74,7 @@ globalThis.ProjectIntake=(()=>{
     const d=dialog=document.createElement('dialog');
     const active=()=>d.open&&store.current()&&canRead(row);
     const control=new AbortController();
-    let pendingWrite=false,items,total,selected=0,loadKey=0;
+    let pendingWrite=false,items,total,selected=0,loadKey=0,resolver;
     const drafts=new Map();
     d.className='vm-dialog vi-dialog';d.setAttribute('aria-labelledby','vi-title');
     d.innerHTML='<form><header><h2 id="vi-title">收录项目线索</h2>'+
@@ -73,7 +86,7 @@ globalThis.ProjectIntake=(()=>{
     window.addEventListener('hashchange',close,{signal:control.signal});
     document.addEventListener('project-topics-changed',()=>{if(!active())close();},{signal:control.signal});
     d.oncancel=e=>{e.preventDefault();if(!pendingWrite)leave();};
-    d.onclose=()=>{control.abort();d.remove();if(dialog===d)dialog=null;};
+    d.onclose=()=>{control.abort();resolver?.reset();d.remove();if(dialog===d)dialog=null;};
     function capture(){
       const current=items?.[selected],f=form.elements;
       if(!current||!f.text)return;
@@ -95,10 +108,12 @@ globalThis.ProjectIntake=(()=>{
       foot.innerHTML=confirm?'<span>忽略后将清除这条摘要</span><button type="button" class="outline" data-vi="back">返回</button>'+
         '<button type="button" class="primary" data-vi="ignore">确认忽略</button>':
         '<button type="button" class="v-link" data-vi="skip">忽略</button><button type="button" class="outline" data-vi="close">稍后核对</button>'+
-        '<button type="submit" class="primary"'+(items[selected].demandVersion!==store.expected?' disabled':'')+'>收为手记</button>';
+        '<button type="submit" class="primary"'+(items[selected].demandVersion!==store.expected?' disabled':'')+'>'+
+          (resolver?.selected()?'确认解决':'收为手记')+'</button>';
     }
     function show(){
       const item=items[selected];
+      resolver?.reset();resolver=null;
       note.textContent='';
       const draft=drafts.get(item.id)||item;
       const choose=items.length>1?'<select name="choice" aria-label="选择待收录线索">'+
@@ -116,13 +131,22 @@ globalThis.ProjectIntake=(()=>{
         '<label>收录内容<textarea name="text" rows="4" required maxlength="500">'+esc(draft.text)+'</textarea></label>'+
         '<details class="vi-before"'+(draft.text===item.text?' hidden':'')+'><summary>核对原摘要</summary><p>'+esc(item.text)+'</p></details>'+
         '<label class="vi-type">收录为'+type+'</label>'+
+        '<div data-resolution hidden></div>'+
         '<small>'+(agent?'AI 推断会保留来源，需另行复核。':'内容可修改，来源与时间会保留。')+
         '收录后项目管理员可见，不会改变状态、SID 或流量。</small>'+
         (demoMode?'<small>仅演练 · 线索在本页模拟，已收录的手记保存在此浏览器。</small>':'');
       footer();scroll.scrollTop=0;
       const f=form.elements;
       if(f.choice)f.choice.onchange=()=>{capture();selected=+f.choice.value;show();};
-      f.text.oninput=()=>{scroll.querySelector('.vi-before').hidden=f.text.value.trim()===item.text;};
+      if(!lock&&FlowRecovery.acceptsMessage(item)){
+        resolver=ProjectResolution.chooser({form,row,store,active,message:item,changed:chosen=>{
+          const action=foot.querySelector('[type=submit]');
+          if(action)action.textContent=chosen?'确认解决':'收为手记';
+        }});
+      }
+      const update=()=>resolver?.update(f.text.value,f.kind.value);
+      f.text.oninput=()=>{scroll.querySelector('.vi-before').hidden=f.text.value.trim()===item.text;update();};
+      f.kind.onchange=update;update();
     }
     async function load(){
       const seq=++loadKey;
@@ -150,6 +174,8 @@ globalThis.ProjectIntake=(()=>{
         const text=f.text.value.trim();
         if(!text){note.textContent='请保留要记下的内容。';f.text.focus();return;}
         Object.assign(payload,{text,kind:f.kind.value,...(item.changed?{confirmChanged:true}:{})});
+        const linked=resolver?.selected();
+        if(linked)payload.resolution={id:linked.id,version:linked.version};
       }
       pendingWrite=true;form.inert=true;
       try{
@@ -164,7 +190,8 @@ globalThis.ProjectIntake=(()=>{
         }
         if(!active())return close();
         if(accept)ProjectSync.announce(store.key,id);
-        toast(!accept?'已忽略，未记入项目':result.replayed?'此模拟消息已收录过，未重复写入':'已收录，可在项目记忆中查看');
+        toast(!accept?'已忽略，未记入项目':result.replayed?'此模拟消息已收录过，未重复写入':
+          payload.resolution?'原阻塞已解决，群消息来源已保留':'已收录，可在项目记忆中查看');
         drafts.delete(item.id);
         if(total>1)await load();
         else close();
@@ -187,5 +214,5 @@ globalThis.ProjectIntake=(()=>{
     if(demoMode)simulate(row);
     await load();
   }
-  return {topic,button,open};
+  return {topic,button,open,canReply,reply};
 })();

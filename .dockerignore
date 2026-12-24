@@ -257,6 +257,7 @@
 !dist/agent-actions.js
 !dist/agent-rehearsal.js
 !dist/project-chat.js
+!dist/memory-recovery.js
 !dist/project-resolution.js
 !dist/project-journal.js
 !tests/project-resolution.test.mjs

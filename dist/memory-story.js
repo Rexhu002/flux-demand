@@ -78,7 +78,28 @@ globalThis.FlowStory=(()=>{
     return {...r,at,local,day:local.slice(0,10),type,tag,title,detail,segment};
   }
   function build({row,records,stages=[]}){
-    const events=records.map(entry).filter(Boolean);
+    const events=[];
+    for(const record of records){
+      const e=entry(record);
+      if(!e)continue;
+      const n=e.item;
+      if(e.group!=='note'||n?.op!=='verify'||n.kind!=='blocker'||n.state!=='resolved'||n.version<2){
+        events.push(e);continue;
+      }
+      // A verification cannot edit the issue text. The preceding revision
+      // is the precise open issue, even when it had already been corrected.
+      const v=n.version-1,origin=n.verificationOrigin,at=origin?.at||n.at,local=time(at);
+      const old={...e,phase:'issue',tag:'阻塞',title:join([FlowMemory.sourceName(n),n.origin?.label,'原阻塞（后续已解决）']),
+        source:{...e.source,version:v},text:n.text,
+        detail:join([n.author&&n.author+(n.origin?' 收录':' 记录'),n.origin?.edited&&'收录时有调整',
+          n.origin&&time(n.created)&&'收录于 '+time(n.created).slice(0,16),'解决前 v'+v,n.personal&&'仅自己可见',e.warning])};
+      const closing={...e,phase:'resolution',at,local,day:local.slice(0,10),tag:'已解决',
+        title:join([origin?.kind==='message'?'群消息':n.verificationVia==='chat'?'对话手记':'',origin?.label,'已解决阻塞']),
+        text:n.result||'已确认解决，未补充说明。',detail:join(['对应「'+FlowEvidence.clip(n.text,56)+'」',
+          n.author&&n.author+' 确认',origin?.edited&&'收录时有调整',origin&&'确认于 '+time(n.at).slice(0,16),
+          'v'+n.version,n.personal&&'仅自己可见',e.warning])};
+      events.push(old,closing);
+    }
     if(row.created&&time(row.created))events.push({title:'创建项目',tag:'创建',text:row.title,source:{type:'overview'},
       group:'created',type:'change',segment:null,at:row.created,local:time(row.created),day:time(row.created).slice(0,10)});
     if(stages.length&&time(stages[0].start)){
@@ -90,11 +111,18 @@ globalThis.FlowStory=(()=>{
       Number(b.group==='created')-Number(a.group==='created')||a.local.localeCompare(b.local)||
       Number(a.item?.seq||0)-Number(b.item?.seq||0));
   }
+  function fromOrigin(e,origin){
+    const n=e.item;
+    if(!origin)return true;
+    if(!n)return false;
+    if(e.phase==='resolution')return n.verificationOrigin?.kind===origin||origin==='chat'&&n.verificationVia==='chat';
+    if(e.phase!=='issue'&&(n.verificationOrigin?.kind===origin||origin==='chat'&&n.verificationVia==='chat'))return true;
+    return n.origin?.kind===origin||origin==='agent'&&FlowMemory.generated(n)||origin==='chat'&&n.via==='chat';
+  }
   function select(events,{kind='',segment=null,query='',around=null,origin=''}={}){
     if(around&&!events.some(e=>e.change&&e.segment===around))return [];
     const term=query.trim().toLowerCase();
-    return events.filter(e=>(!origin||e.item?.origin?.kind===origin||origin==='agent'&&FlowMemory.generated(e.item)||
-      origin==='chat'&&(e.item?.via==='chat'||e.item?.verificationVia==='chat'))&&(!kind||kind===e.type)&&(!segment||(segment==='none'?!e.segment:e.segment===Number(segment)))&&
+    return events.filter(e=>fromOrigin(e,origin)&&(!kind||kind===e.type)&&(!segment||(segment==='none'?!e.segment:e.segment===Number(segment)))&&
       (!around||(around>1&&[around-1,around].includes(e.segment)))&&
       (!term||[e.title,e.text,e.tag,e.detail,e.day].join(' ').toLowerCase().includes(term)));
   }

@@ -4,6 +4,8 @@
 
 ### V2 项目提醒
 
+[恢复判断](dist/memory-recovery.js)在浏览器、服务端和 Worker 共用。[线索确认](server/agent-memory.mjs)只在显式关联时追加原线程的核对版本，使用原手记版本检查、审核人的当前权限和来源授权。回执与插入通过本次事件的随机标识关联。未关联时保留原有幂等键。Web 入口先加载判断规则再加载选择控件。
+
 [阻塞关联](dist/project-resolution.js) 由随手记、对话共用。GET `/api/project-memory?id=…&kind=blocker&state=open` 也支持 `resolved`，`kind=hypothesis` 支持 `open`、`supported` 和 `refuted`。按最新版本筛选后分页。写入沿用 `verify` 和 `baseVersion`，仅有明确解决说明的对话确认可加 `via=chat`，作为解决方式保留，不覆盖原始出处。
 
 [个人阅读位置](dist/project-reading.js) 按当前工作区、账号与项目隔离。只在浏览器保存时间与最多 1024 对记录、版本摘要值。对照时先匹配未变版本再匹配更新，避免相同时间戳覆盖。项目脉络与本地对话共用当前权限下的记录投影，不从标记还原正文。

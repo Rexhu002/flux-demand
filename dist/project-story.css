@@ -25,7 +25,7 @@
 .vs-entry:first-child::before{top:23px}
 .vs-entry:last-child::before{bottom:calc(100% - 23px)}
 .vs-entry::after{content:'';position:absolute;left:0;top:19px;width:9px;height:9px;border-radius:50%;background:var(--dot);box-shadow:0 0 0 4px var(--surface,#fff)}
-.vs-entry:is([data-vs-type=decision],[data-vs-type=experiment],[data-vs-type=follow]){--dot:var(--forest)}
+.vs-entry:is([data-vs-type=decision],[data-vs-type=experiment],[data-vs-type=follow],[data-vs-type=resolved]){--dot:var(--forest)}
 .vs-entry:is([data-vs-type=pending],[data-vs-type=blocker]){--dot:var(--accent)}
 .vs-entry-top{align-items:baseline;flex-wrap:nowrap}
 .vs-entry-top strong{font-size:.95rem;font-weight:625}

@@ -1,5 +1,6 @@
 import {visibilityPrincipal} from './visibility.mjs';
 import {memoryStatements} from './project-memory.mjs';
+import '../dist/memory-recovery.js';
 
 // A connector supplies a candidate excerpt. It never impersonates an author,
 // writes a project note, mutates a demand or receives the reviewer's text.
@@ -124,9 +125,17 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
     const {company,actor,db,author}=ctx,who=principal(ctx);
     const accept=body.decision==='accept';
     if(!who||!accept&&body.decision!=='ignore')invalid();
-    agentOnly(body,accept?['decision','demandVersion','confirmChanged','kind','text']:['decision','demandVersion']);
+    agentOnly(body,accept?['decision','demandVersion','confirmChanged','kind','text','resolution']:['decision','demandVersion']);
     if(accept&&(!valid(body.kind,body.text)||body.confirmChanged!==undefined&&typeof body.confirmChanged!=='boolean'))invalid();
-    const hash=await agentDigest([body.decision,body.demandVersion,body.kind,body.text?.trim(),body.confirmChanged]);
+    const link=body.resolution;
+    if(link!==undefined){
+      agentOnly(link,['id','version']);
+      if(!accept||body.kind!=='progress'||!globalThis.FlowMemory.validId(link.id)||
+         !Number.isSafeInteger(link.version)||link.version<1)invalid();
+    }
+    // Keep the existing acceptance hash byte-for-byte identical when not linked.
+    const hash=await agentDigest([body.decision,body.demandVersion,body.kind,body.text?.trim(),body.confirmChanged,
+      ...(link?[link.id,link.version]:[])]);
     const replay=p=>p.decided_by===who&&p.decision_hash===hash;
     const success=p=>agentReply({id,status:p.state,...(p.thread?{memoryId:p.thread}:{})});
     const {p,app,row}=await get(ctx,id);
@@ -142,16 +151,37 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       WHERE company=? AND id=? AND state='pending'`;
     if(accept){
       const nonce=crypto.randomUUID(),eventId=crypto.randomUUID(),model=globalThis.FlowMemory;
-      const command=model.command({op:'add',text:body.text,kind:body.kind,demandVersion:row.version,eventId});
-      const next=model.evolve(null,command,{at,author,segment:p.segment,personal:false});
-      next.recordedSegment=segmentAt(row,Date.now());
-      next.origin={kind:p.source_kind,label:p.label,at:p.occurred_at,id:p.id,edited:body.text.trim()!==p.excerpt||body.kind!==p.kind};
+      const original={origin:p.source_kind,kind:p.kind,id:p.id,label:p.label,text:p.excerpt,occurredAt:p.occurred_at,segment:p.segment};
+      const input={text:body.text.trim(),kind:body.kind},recovery=globalThis.FlowRecovery;
+      const current=segmentAt(row,Date.now());
+      let prior;
+      if(link){
+        if(!recovery.acceptsMessage(original)||!recovery.recovery(input.text))
+          agentFail(422,'请用明确说明问题已恢复的群进展核对原阻塞。');
+        // No private records, foreign authors, obsolete versions or earlier
+        // segments. memoryStatements also checks the head inside the write.
+        const [record]=await query(db,`SELECT m.payload FROM project_memory m
+          WHERE m.company=? AND m.demand=? AND m.thread=? AND m.revision=?
+          AND m.detached=0 AND m.private_to='' AND m.kind='blocker' AND m.state='open'
+          AND EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand
+            AND root.thread=m.thread AND root.detached=0 AND root.private_to='' AND root.revision=1 AND root.actor=?)`,
+          [company,Number(p.demand_id),link.id,link.version,who]);
+        if(!record)agentConflict();
+        prior=JSON.parse(record.payload);
+        const item={...prior,mine:true};
+        if(!recovery.eligible(original,item,current)||!recovery.eligible({...original,text:input.text},item,current))agentConflict();
+      }
+      const command=model.command({...(prior?recovery.command(prior,input.text):{op:'add',...input}),
+        demandVersion:row.version,eventId});
+      const next=model.evolve(prior,command,{at,author,segment:p.segment,personal:false});
+      next.recordedSegment=current;
+      next[prior?'verificationOrigin':'origin']=recovery.source(original,input);
       const writes=memoryStatements(db,{company,id:Number(p.demand_id),next,actor,principal:who,author,
         hash,eventId,nonce,legacy:row.legacy,condition,bindings});
       // The receipt follows the exact nonce of this successful insert, even
       // at midnight. One transaction, no extra workspace revision or re-fetch.
       const done=db.prepare(`${finish} AND EXISTS (SELECT 1 FROM project_memory
-        WHERE company=? AND demand=? AND event_id=? AND nonce=?)`).bind('accepted',at,who,hash,eventId,
+        WHERE company=? AND demand=? AND event_id=? AND nonce=?)`).bind('accepted',at,who,hash,next.id,
         company,id,company,Number(p.demand_id),eventId,nonce);
       await db.batch([...writes,done]);
     }else{

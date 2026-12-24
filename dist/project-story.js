@@ -45,12 +45,14 @@ globalThis.ProjectStory=(()=>{
     const {type,id}=e.source;
     if(type==='inbox')return '<button type="button" class="v-link" data-vs="history">处理记录</button>';
     const sub=type==='memory'||type==='docs'?id:type==='history'?'changes':'';
-    return label[type]?'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,sub,['memory','docs'].includes(type)?e.source.version:undefined))+'">'+label[type]+icon('right')+'</a>':'';
+    const action=e.phase==='issue'?'查看原阻塞':e.phase==='resolution'?'查看解决记录':label[type];
+    return action?'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,sub,['memory','docs'].includes(type)?e.source.version:undefined))+'">'+action+icon('right')+'</a>':'';
   }
   function card(row,e){
     const flags=[e.segment&&!e.title.includes('第 '+e.segment+' 段')?'第 '+e.segment+' 段':'',e.detail];
     const context=join(flags);
-    const tone=e.item?.kind==='blocker'&&e.item.state==='open'?'blocker':e.item?.kind==='hypothesis'&&e.item.state==='open'?'pending':e.type;
+    const tone=e.phase==='resolution'?'resolved':e.item?.kind==='blocker'&&e.item.state==='open'?'blocker':
+      e.item?.kind==='hypothesis'&&e.item.state==='open'?'pending':e.type;
     const name=e.group==='log'?'需求变更':e.title;
     return '<li class="vs-entry" data-vs-type="'+tone+'">'+
       '<time>'+esc(e.local.slice(11,16)||'')+'</time><div><div class="vs-entry-top"><strong>'+
@@ -99,7 +101,7 @@ globalThis.ProjectStory=(()=>{
       const filtered=story.select(since?diff.events:data.events,filter);
       const dirty=narrowed(filter)||since;
       readBar(filter,diff);
-      origin.hidden=!filter.origin&&!data.events.some(e=>e.item?.origin||e.item?.via||e.item?.verificationVia);
+      origin.hidden=!filter.origin&&!data.events.some(e=>e.item?.origin||e.item?.via||e.item?.verificationVia||e.item?.verificationOrigin);
       clear.hidden=!dirty;
       if(start===null)start=Math.max(0,filtered.length-limit);
       start=Math.max(0,Math.min(start,Math.max(0,filtered.length-1)));

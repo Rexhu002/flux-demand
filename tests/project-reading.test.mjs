@@ -90,3 +90,26 @@ test('no successful baseline on partial failures, bounded storage and clear qual
   assert.equal(limited.items.length,1024);assert.ok(limited.partial);
   assert.equal(E.compare(big,limited).count,0);assert.ok(JSON.stringify(limited).length<=60000);
 });
+
+test('opening and resolving an issue follow the two actual dates and versions, a reading delta counts one update',()=>{
+  const old={...makeNote('problem'),kind:'blocker',version:2,via:'chat',text:'审批卡住',created:'2026-12-05T03:15:00.000Z'};
+  const opening=context({notes:[old]});
+  const resolution={...old,op:'verify',state:'resolved',version:3,result:'审批已打通',at:'2026-12-09T17:30:00.000Z',
+    verificationOrigin:{at:'2026-12-08T17:00:00.000Z',kind:'message',label:'原群',id:'m2',edited:false}};
+  const total=context({notes:[resolution]});
+  const all=total.events.filter(e=>e.group==='note');
+  assert.deepEqual(all.map(e=>[e.day,e.phase,e.source.version]),[['2026-12-05','issue',2],['2026-12-09','resolution',3]]);
+  assert.equal(all[0].text,old.text);assert.doesNotMatch(all[0].text,/已打通/);
+  assert.equal(all[1].text,resolution.result);
+  assert.match(all[1].detail,/审批卡住.*确认于 2026-12-10 01:30/);
+  assert.deepEqual(FlowStory.select(all,{origin:'message'}),[all[1]]);
+  assert.deepEqual(FlowStory.select(all,{origin:'chat'}),[all[0]]);
+  const delta=E.compare(total,E.create(row,opening,when));
+  assert.equal(delta.count,1);assert.equal(delta.missing,0);
+  assert.equal(delta.events[0].phase,'resolution');assert.equal(delta.events[0].delta,'有更新');
+  const next=E.create(row,total,when);
+  assert.equal(E.compare(total,next).count,0);
+  const reopened=context({notes:[{...old,op:'reopen',version:4}]});
+  assert.equal(E.compare(reopened,next).count,1);
+  assert.equal(FlowStory.select(reopened.events,{origin:'message'}).length,0);
+});

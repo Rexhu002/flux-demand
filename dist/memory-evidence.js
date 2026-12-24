@@ -11,7 +11,7 @@ globalThis.FlowEvidence=(()=>{
   function note(item){
     const tag=FlowMemory.stateName(item);
     return {group:'note',title:join([tag,FlowMemory.sourceName(item),item.author,'v'+item.version]),text:item.text+
-      (item.result?'\n'+(item.verificationVia==='chat'?'对话确认解决':'复核记录')+' · '+item.result:'')+
+      (item.result?'\n'+(globalThis.FlowRecovery?.label(item)||'复核记录')+' · '+item.result:'')+
       (item.verificationRef?'\n复核引用 · '+FlowProof.label(item.verificationRef):''),
       at:item.at,source:source('memory',{id:item.id,version:item.version}),item};
   }

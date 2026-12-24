@@ -33,16 +33,19 @@ globalThis.ProjectReading=(()=>{
   function scope(data){
     let result=memo.get(data.events);
     if(!result){
-      let events=data.events;
-      if(events.length>maxItems){
+      // The timeline may show both the issue and its eventual resolution.
+      // One changed thread should surface once here, at the resolution.
+      let events=data.events.filter(e=>e.phase!=='issue');
+      const clipped=events.length>maxItems;
+      if(clipped){
         const time=e=>String(e.item?.at||e.at||'');
         const newest=new Set([...events].sort((a,b)=>time(b).localeCompare(time(a))).slice(0,maxItems));
         events=events.filter(e=>newest.has(e));
       }
-      result={events,items:events.map(pair)};
+      result={events,items:events.map(pair),clipped};
       memo.set(data.events,result);
     }
-    return {...result,partial:!!data.notice||data.events.length>maxItems};
+    return {...result,partial:!!data.notice||result.clipped};
   }
   function create(row,data,at=new Date().toISOString()){
     if(data.failed)throw Error('部分记录未读取成功，请刷新后再标记。');

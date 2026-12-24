@@ -114,7 +114,9 @@ globalThis.MemoryPanel=(()=>{
     const follow=feedback?link(ProjectSpace.path(row,'follow'),'跟进 · '+feedback.status):
       open&&!readonly(row)&&!n.personal&&same&&row.state!=='已结束'?button('follow','转为跟进'):'';
     const actions=editable?((actionable?button('verify',n.kind==='blocker'?'标记解决':'复核假设'):
-      !open?button('reopen','重新打开'):'')+button('correct','更正')+button('withdraw','撤回')):'';
+      !open?button('reopen','重新打开'):'')+(ProjectIntake.canReply(row,n)?button('reply','模拟群回复'):'')+
+      button('correct','更正')+button('withdraw','撤回')):'';
+    const resolution=FlowRecovery.label(n);
     const meta=[n.author,n.via==='chat'&&model.sourceName(n),activityTime(n.at),n.segment&&'第 '+n.segment+' 段',n.personal&&'仅自己可见'].filter(Boolean).join(' · ');
     const rootDoc=docLink(row,n.doc),checkDoc=docLink(row,n.verificationDoc);
     const flags=history?[]:model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
@@ -127,7 +129,7 @@ globalThis.MemoryPanel=(()=>{
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+button('propose','核对状态 → '+status)+'</div>':'')+
       (!history&&n.mine&&open&&n.kind==='hypothesis'&&n.segment&&ProjectFocus.waits(n.text)?
         '<small class="vm-review">第 '+n.segment+' 段截至当前的完整日均有主指标配对数据时，才提醒复核。仍可手动复核。</small>':'')+
-      (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(n.verificationVia==='chat'?'<small>在对话中确认解决</small>':'')+
+      (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(resolution?'<small>'+esc(resolution)+'</small>':'')+
         (n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+ProjectProof.saved(row,n,history)+'</div>':'')+
       (history?'':'<footer><div>'+actions+follow+'</div>'+button('versions','版本记录 · '+n.version)+'</footer>')+'</article>';
   }
@@ -487,7 +489,7 @@ globalThis.MemoryPanel=(()=>{
         version=data.version;before=data.next;
         for(const n of data.items)buffer.push(['',model.stateName(n)+' · '+n.author+' · '+activityTime(n.at)+' · v'+n.version+
           (n.segment?' · 第 '+n.segment+' 段':'')+(n.personal?' · 仅自己可见':''),originText(n),n.text,
-          n.result&&(n.verificationVia==='chat'?'对话确认解决':'复核')+' · '+n.result,ProjectProof.text(row,n),
+          n.result&&(FlowRecovery.label(n)||'复核')+' · '+n.result,ProjectProof.text(row,n),
           ...[n.doc,n.verificationDoc].filter(Boolean).map(d=>'关联文档 · '+d.id+' · v'+d.version),'记录编号 '+n.id].filter(Boolean).join('\n'));
       }while(before);
       if(buffer.length===2){toast('还没有可导出的记录');return;}
@@ -520,6 +522,7 @@ globalThis.MemoryPanel=(()=>{
       if(op==='versions')return versions(id);
       const n=records.find(n=>n.id===id)||(await store.load({history:id,limit:1})).items[0];
       if(!n||!active()||n.state==='withdrawn'||readonly(row))return;
+      if(op==='reply')return ProjectIntake.reply(row,n);
       if(op==='propose'&&ProjectInbox.canTalk(row)){
         const status=ProjectFocus.statusChange(row,n,activeSegment(row));
         if(status)ProjectInbox.compose(row,'状态改为'+status);

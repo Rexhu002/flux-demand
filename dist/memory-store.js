@@ -86,17 +86,23 @@ globalThis.FlowMemoryStore=(()=>{
     const load=async(params={})=>{
       check();return demoMode?localPage(params):network(params);
     };
-    function commit(c,origin,sourceSegment){
+    function commit(c,origin,sourceSegment,source){
       check();
       const events=localEvents(),prior=FlowMemory.latest(events).find(e=>e.id===c.id);
       const dup=events.find(e=>e.eventId===c.eventId);
       if(dup)return {item:dup,replayed:true};
       if(row.archived)throw Error('已归档项目不能更新记录。');
+      if(origin&&c.op==='verify'){
+        const current=hasLinkedExperiment(row)?activeSegment(row).number:null;
+        if(!FlowRecovery.eligible(source,prior,current)||!FlowRecovery.eligible({...source,text:c.result},prior,current))
+          throw Error('来源或原阻塞已变化，请重新核对。');
+      }
       const item=FlowMemory.evolve(prior,c,{author:workspaceState.access?.viewer?.name||'演示访客',at:new Date().toISOString(),
         docs:ProjectWriter.docs(row),refs:c.reference?demandReferences(row):[],
         segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'});
       Object.assign(item,{mine:true,eventId:c.eventId,seq:(events.at(-1)?.seq||0)+1});
-      if(origin){item.origin=origin;item.segment=sourceSegment??null;}
+      if(origin&&c.op==='verify')item.verificationOrigin=origin;
+      else if(origin){item.origin=origin;item.segment=sourceSegment??null;}
       if(c.extractLine&&FlowMemory.latest(events).some(n=>n.state!=='withdrawn'&&!!n.personal===item.personal&&
         FlowExtract.same(n.origin,item.origin)))throw Error('这条原文已被收录，请查看现有手记。');
       try{localStorage.setItem(storageKey,JSON.stringify([...events,item]));}
@@ -119,10 +125,11 @@ globalThis.FlowMemoryStore=(()=>{
     async function simulate(item,decision){
       check();
       if(!demoMode||workspaceState.access?.publicReadOnly||row.visibility==='private')throw Error('当前项目不支持演练。');
-      const c=FlowMemory.command({op:'add',eventId:item.id,demandVersion:expected,kind:decision.kind,text:decision.text});
-      const origin={id:item.id,kind:item.origin,label:item.label,at:item.occurredAt,
-        edited:decision.text!==item.text||decision.kind!==item.kind};
-      const write=()=>commit(c,origin,item.segment);
+      const action=decision.resolution?FlowRecovery.command(decision.resolution,decision.text):
+        {op:'add',kind:decision.kind,text:decision.text};
+      const c=FlowMemory.command({...action,eventId:item.id,demandVersion:expected});
+      const origin=FlowRecovery.source(item,decision);
+      const write=()=>commit(c,origin,item.segment,item);
       const res=await (navigator.locks?navigator.locks.request(storageKey,write):write());
       return {memoryId:res.item.id,replayed:!!res.replayed};
     }

@@ -554,3 +554,103 @@ test('a role change at review prevents accepting or ignoring, and two managers c
   assert.equal(sql("SELECT * FROM audit_events WHERE action='project.memory'").length,accepted);
   assert.equal((await ok(call(intake))).count,0);
 });
+
+async function messageFor(call,kind,text,ago=0,source='message'){
+  const body=inbound();
+  body.values={kind,text};body.source.kind=source;
+  body.source.occurredAt=new Date(Date.now()-ago).toISOString();
+  const {id}=await ok(call('observations',body,token),201);
+  const item=(await ok(call(intake))).items.find(s=>s.id===id);
+  assert.ok(item);
+  return {item,path:'observations/'+id+'/decision',body};
+}
+test('a reviewed group recovery can resolve the prior issue exactly once without another note or exposing the linked thread',async t=>{
+  const {call,sql}=await inboxSetup(t);
+  const first=await messageFor(call,'blocker','目前卡在点击回传核对',7000);
+  const second=await messageFor(call,'progress','点击回传已经恢复',5000);
+  const opened=await ok(call(first.path,acceptItem(first.item)));
+  const resolution={id:opened.memoryId,version:1};
+  const body=acceptItem(second.item,{text:'点击回传已经恢复，核对完成',resolution});
+  await ok(call(second.path,body,token),403);
+  await ok(call(second.path,body,dev),403);
+  await ok(call(second.path,body,{...root,subject:'different-reviewer'}),409);
+  await ok(call(second.path,{...body,resolution:{...resolution,source:'fake'}}),422);
+  await ok(call(second.path,{...body,resolution:null}),422);
+  const [a,b]=await Promise.all([ok(call(second.path,body)),ok(call(second.path,body))]);
+  assert.equal(a.memoryId,opened.memoryId);assert.deepEqual(a,b);
+  await ok(call(second.path,acceptItem(second.item)),409);
+  await ok(call(second.path,{...body,resolution:{...resolution,version:2}}),409);
+  const repeated=await ok(call('observations',second.body,token));
+  assert.equal(repeated.status,'accepted');
+  assert.doesNotMatch(JSON.stringify(repeated),/memoryId|点击|恢复|test-admin/);
+  const {items}=await ok(call(memoryUrl));
+  assert.equal(items.length,1);
+  const n=items[0];
+  assert.equal(n.id,resolution.id);assert.equal(n.version,2);assert.equal(n.op,'verify');assert.equal(n.state,'resolved');
+  assert.equal(n.text,first.item.text);assert.equal(n.origin.id,first.item.id);
+  assert.equal(n.result,body.text);assert.equal(n.verificationOrigin.kind,'message');
+  assert.equal(n.verificationOrigin.id,second.item.id);assert.ok(n.verificationOrigin.edited);
+  assert.equal(n.verificationOrigin.at,second.item.occurredAt);assert.equal(n.mine,true);
+  const history=await ok(call(memoryUrl+'&history='+n.id));
+  assert.equal(history.items[1].state,'open');assert.equal(history.items[1].verificationOrigin,undefined);
+  assert.equal((await ok(call('/api/workspace'))).revision,1);
+  assert.equal((await ok(call(intake))).count,0);
+  assert.equal(sql("SELECT * FROM audit_events WHERE action='project.memory'").length,2);
+  assert.doesNotMatch(JSON.stringify([sql('SELECT * FROM audit_events'),sql('SELECT * FROM project_inbox')]),/回传|核对完成/);
+  await ok(call(memoryUrl,{op:'reopen',eventId:'reopen',demandVersion:n.demandVersion,id:n.id,baseVersion:2}));
+  assert.equal((await ok(call(memoryUrl))).items[0].verificationOrigin,undefined);
+  await ok(call(second.path,body));
+  assert.equal((await ok(call(memoryUrl))).items[0].version,3);
+});
+test('old, tentative, foreign, edited-away and non-message resolutions leave both records untouched',async t=>{
+  const {call,west}=await inboxSetup(t);
+  const save=async call=>{
+    const version=(await ok(call(memoryUrl))).version;
+    return (await ok(call(memoryUrl,{op:'add',kind:'blocker',eventId:crypto.randomUUID(),demandVersion:version,text:'目前卡在点击回传延迟'}))).item;
+  };
+  const primary=await save(call),other=await save(west.call),resolution={id:primary.id,version:1};
+  for(const [kind,text,ago,source,status] of [
+    ['progress','点击回传已经恢复',60000,'message',409],
+    ['progress','点击回传没有恢复',0,'message',422],
+    ['progress','点击回传可能已恢复',0,'message',422],
+    ['progress','签名权限已恢复',0,'message',409],
+    ['progress','点击回传已恢复',0,'system',422],
+    ['hypothesis','点击回传已恢复',0,'agent',422],
+    ['decision','点击回传已恢复',0,'message',422]
+  ]){
+    const {path,item}=await messageFor(call,kind,text,ago,source);
+    await ok(call(path,acceptItem(item,{kind:'progress',text:'点击回传已恢复',resolution})),status);
+  }
+  const {path,item}=await messageFor(call,'progress','点击回传已恢复');
+  await ok(call(path,acceptItem(item,{text:'签名权限已恢复',resolution})),409);
+  await ok(call(path,acceptItem(item,{text:'还没有恢复',resolution})),422);
+  await ok(call(path,acceptItem(item,{resolution:{...resolution,id:other.id}})),409);
+  await ok(call(path,acceptItem(item,{resolution:{...resolution,version:0}})),422);
+  await ok(call(path,acceptItem(item,{resolution,kind:'decision'})),422);
+  await ok(call(path,{decision:'ignore',demandVersion:item.demandVersion,resolution}),422);
+  assert.equal((await ok(call(intake))).count,8);
+  assert.deepEqual((await ok(call(memoryUrl))).items,[primary]);
+  await ok(call(memoryUrl,{op:'correct',eventId:'edit',id:primary.id,baseVersion:1,kind:'blocker',
+    text:'重新核对点击回传分区',demandVersion:primary.demandVersion}));
+  await ok(call(path,acceptItem(item,{resolution})),409);
+  assert.equal((await ok(call(memoryUrl))).items[0].state,'open');
+  assert.equal((await ok(call(intake))).count,8);
+  await ok(call(path,acceptItem(item)));
+  assert.equal((await ok(call(memoryUrl))).items.length,2);
+});
+test('a message in a closed segment cannot resolve an earlier issue even after confirming the configuration change',async t=>{
+  const {call}=await inboxSetup(t);
+  await ok(call('/api/workspace',{revision:1,changes:[change(1001,{sidStart:'2020-01-01',sid:'group-a'})]}));
+  const a=await messageFor(call,'blocker','卡在分区补齐',7000);
+  const b=await messageFor(call,'progress','分区已补齐',5000);
+  const {memoryId}=await ok(call(a.path,acceptItem(a.item)));
+  await ok(call('/api/workspace',{revision:2,changes:[change(1001,{sidStart:'2020-02-01',sid:'group-b',
+    segmentHistory:[{number:1,start:'2020-01-01',sid:'group-a',closed:'2020-02-01'}]})]}));
+  const msg=(await ok(call(intake))).items[0];
+  const resolution={id:memoryId,version:1};
+  await ok(call(b.path,acceptItem(msg,{confirmChanged:true,resolution})),409);
+  const c=await messageFor(call,'progress','分区已补齐');
+  await ok(call(c.path,acceptItem(c.item,{resolution})),409);
+  assert.equal((await ok(call(memoryUrl))).items[0].state,'open');
+  assert.equal((await ok(call(intake))).count,2);
+});
