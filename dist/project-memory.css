@@ -15,6 +15,7 @@
 .vm-form-bar,.vm-note footer,.vm-answer footer,.vm-prompts,.vm-dialog header,.vm-dialog footer,.vm-filter,.vm-meta,.vm-ref,.vm-doc-pick,.vm-note footer>div,.vm-saved>.v-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .vm-form-bar,.vm-note footer,.vm-answer footer,.vm-dialog header{justify-content:space-between}
 .vm-form-bar{margin-top:8px}
+#project-space .vm-form[data-minutes] textarea{height:auto;min-height:8.4em;field-sizing:content}
 #project-space .vm-form select{background-color:var(--leaf);color:var(--forest);font-size:.82rem;font-weight:550;max-width:155px;min-width:0;width:auto;padding:4px 24px 4px 9px;border:0;border-radius:7px;min-height:30px;height:auto}
 #project-space .vm-form button{min-width:70px;justify-content:center}
 .vm-hint,.vm-subline,.vm-ref,.vm-meta,.vm-answer footer,.vm-capture small,.vm-evidence small,.vm-source small,.vm-provenance,.vm-dialog small,.vm-dialog .v-link,.vm-list small,.vm-form-bar small{color:var(--muted);font-size:.81rem;line-height:1.55}
@@ -220,6 +221,11 @@
 #project-inbox .pc-capturing :is(.pc-compose,.pc-short,.pc-note,.pc-context,.pc-ai,.pc-hello){display:none}
 #project-inbox .pc-capturing .pc-log:has(.pc-hello){display:none}
 #project-inbox .pc-compose .pj-save{font-size:.9rem;white-space:nowrap;color:var(--forest);padding:9px 4px}
+#project-inbox .pc-compose[data-minutes] textarea{field-sizing:content;min-height:min(7em,22dvh);max-height:min(10em,25dvh)}
+@media(max-width:540px) and (min-height:620px){
+ #project-inbox .pc-compose[data-minutes]{flex-wrap:wrap;justify-content:flex-end}
+ #project-inbox .pc-compose[data-minutes] textarea{flex:1 1 100%}
+}
 #project-inbox .pc-journal{margin:auto 0;display:grid;gap:12px;border:1px solid var(--edge);border-radius:14px;padding:16px;background:var(--surface);min-width:0}
 #project-inbox .pc-journal textarea{min-height:80px;padding:10px 12px;border-radius:8px;background:var(--canvas);border:1px solid var(--edge);width:100%;box-sizing:border-box}
 #project-inbox .pc-journal textarea:focus{border-color:var(--forest)}

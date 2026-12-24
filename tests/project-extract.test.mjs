@@ -80,6 +80,35 @@ test('document excerpt is authenticated against saved text, source line, type an
   await call(index,null,403,{issuer:'test',subject:'unknown'});
   await call(endpoint+'&view=extracts&document=unknown',null,404);
 });
+
+test('multi-line meeting drafts match the saved line parser without interpreting questions, quoted material or operational commands',()=>{
+  const lines=['本周决定先不加量','目前卡在权限','我猜和素材有关','下一步找研发核对','状态改为暂停',
+    '目前卡在哪里？','我们决定是否放量','卡在权限的问题已解决','决定性因素是分流','下一步怎么做？',
+    '有人说目前卡在数据','> 下一步找研发核对','~~~','待办：并非任务','~~~','假设：样本不够','待办：补齐数据'];
+  const body=lines.join('\n');
+  const drafts=FlowExtract.minutes(body);
+  assert.deepEqual(drafts,items({...doc,body}));
+  assert.deepEqual(drafts.map(e=>[e.intent,e.line,e.text]),[
+    ['decision',1,lines[0]],['blocker',2,lines[1]],['hypothesis',3,lines[2]],['follow',4,lines[3]],
+    ['hypothesis',16,'样本不够'],['follow',17,'补齐数据']]);
+  for(const content of ['决定：不加量','决定：不加量\n决定：不加量','只有说明\n等待补充','状态改为暂停\n待办：核对进展',
+    '待办：测试\n'+'a'.repeat(30001),'我猜链接过期\n> 今天决定暂缓'])
+    assert.deepEqual(FlowExtract.minutes(content),[]);
+  assert.equal(items({...doc,body,kind:'笔记'}).length,2,'unlabelled lines stay confined to minutes');
+  for(const tag of ['> 公司 AI 生成 · 本地演练','> 助理整理 · 请核对'])
+    assert.ok(FlowExtract.minutes(tag+'\n'+body).every(n=>n.via&&n.intent==='hypothesis'));
+});
+test('spoken excerpts must still match the persisted line and intent on the server',async t=>{
+  const first={...doc,body:'目前卡在素材审核\n本周决定先不加量\n我猜和素材有关\n下一步找研发核对'};
+  const {call,extract,query}=await setup(t,first);
+  await call(endpoint,extract(0,{kind:'decision'}),409);
+  const res=await call(endpoint,extract(0));
+  assert.equal(res.item.kind,'blocker');
+  assert.equal(res.item.origin.quote,'目前卡在素材审核');
+  assert.equal(res.item.origin.line,1);
+  assert.equal((await call(index)).items.length,1);
+  assert.equal(query("SELECT COUNT(*) n FROM experiment_seed")[0].n,0);
+});
 test('concurrent reviewers, moved lines, newer text, corrections, and withdrawal preserve one active source',async t=>{
   const {call,set,query,record,extract,version}=await setup(t);
   const both=await Promise.all([call(endpoint,extract(1),null),call(endpoint,extract(1),null,admin)]);

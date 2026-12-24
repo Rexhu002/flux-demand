@@ -11,6 +11,19 @@ globalThis.FlowExtract=(()=>{
   };
   const intents=Object.fromEntries(Object.entries(headings).flatMap(([k,names])=>names.map(x=>[x,k])));
   const generated=d=>ProjectDocs.generated(d);
+  // Only first-person or explicitly signposted lines in human minutes can
+  // supply an unlabelled candidate. Keep the entire line for source checks.
+  // Never infer a task owner or carry this classification into a command.
+  function spoken(text){
+    if(/[?？]|是否|能否|该不该|是不是|要不要|为什么|怎么办|怎么做|在哪里|在哪儿|什么|如何|(?:吗|么|呢)[。！!]*$/.test(text))return '';
+    if(/^(?:本周|今天|今日|刚才|会上|最后|我们|团队)?(?:决定(?!性|权|书|因素|了什么)|拍板|敲定).{2,}/.test(text))
+      return /尚未|未确定|还没|待定|再定|建议|计划|可能|预计|考虑|假如|如果|假设|似乎/.test(text)?'hypothesis':'decision';
+    if(/^(?:仍然|还|目前|当前|现在|项目|研发|实验|我们)?(?:卡在|卡住了|被卡在|受阻于).{2,}/.test(text)&&
+        !/恢复|解决|解除|打通|可能|假设|如果/.test(text))return 'blocker';
+    if(/^(?:我猜(?:测)?|我怀疑|初步怀疑|我的猜测是|我在想|猜想是).{2,}/.test(text))return 'hypothesis';
+    if(/^(?:下一步|接下来)(?:先|找|等|需要|请|由|安排|核对|补齐|确认|跟进|检查|对齐|继续|复查|复核).+/.test(text))return 'follow';
+    return '';
+  }
   function items(d){
     const clips=[],via=d&&!d.archived&&generated(d),seen=new Set();
     if(!d?.version||d.archived||!d.body)return clips;
@@ -40,6 +53,7 @@ globalThis.FlowExtract=(()=>{
         action=intents[pair[1]];
         text=pair[2].trim();
       }
+      if(!action&&!via&&d.kind==='会议纪要')action=spoken(text);
       if(!action||!text||text.length>(action==='follow'&&!via?2000:500)||/^(?:[-./—…_\s]+|暂无(?:内容|记录|待办|进展|阻塞)?|待补充|无|无待办|略|待填写|TBD|TODO)[。.！]?$/i.test(text)||
         /^[>|#]|[\x00-\x08\x0b-\x1f\x7f]/.test(text))continue;
       if(action==='follow'&&/^(?:已完成|已处理|已取消|无需跟进|不用跟进|取消跟进)/.test(text))continue;
@@ -52,6 +66,11 @@ globalThis.FlowExtract=(()=>{
       clips.push({intent,text,line:i+1,via:via||''});
     }
     return clips;
+  }
+  function minutes(text){
+    if(typeof text!=='string'||!text.includes('\n')||text.length>30000)return [];
+    const result=items({kind:'会议纪要',version:1,body:text});
+    return result.length>=2?result:[];
   }
   const same=(a,b)=>a?.kind==='document'&&b?.kind==='document'&&a.docId===b.docId&&a.intent===b.intent&&a.quote===b.quote;
   function origin(doc,command){
@@ -84,9 +103,9 @@ globalThis.FlowExtract=(()=>{
   const indexes=new WeakMap();
   function find(doc,n){
     let entry=indexes.get(doc);
-    if(!entry||entry.body!==doc.body||entry.version!==doc.version||entry.assistant!==doc.assistant){
+    if(!entry||entry.body!==doc.body||entry.version!==doc.version||entry.assistant!==doc.assistant||entry.kind!==doc.kind){
       const excerpts=items(doc);
-      entry={body:doc.body,version:doc.version,assistant:doc.assistant,excerpts};
+      entry={body:doc.body,version:doc.version,assistant:doc.assistant,kind:doc.kind,excerpts};
       indexes.set(doc,entry);
     }
     if(!n.extract)return entry.excerpts.find(c=>c.intent===n.origin.intent&&c.text===n.origin.quote&&c.via===n.origin.via);
@@ -106,5 +125,5 @@ globalThis.FlowExtract=(()=>{
       (doc.basis?.segment||null)!==(n.segment||null)?'原文档关联的实验段已有变化':'';
     return {doc,reason,line:exact?.line};
   }
-  return {items,origin,same,summary,generated,change,ref};
+  return {items,minutes,origin,same,summary,generated,change,ref};
 })();

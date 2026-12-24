@@ -124,6 +124,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 .vw-article a.vw-local-ref:focus{outline:2px solid var(--forest);outline-offset:3px;border-radius:2px}
 .vw-editor>input,.vw-editor>textarea{display:block;width:100%;color:var(--ink);background:transparent;border:0;padding:20px 24px;outline-offset:-3px}
 .vw-editor>input{font-size:1.35rem;font-weight:650}
+.vw-editor [data-vw-minutes]{display:block;margin:0 24px;padding:8px 11px;color:var(--forest);background:var(--canvas);border-radius:6px;line-height:1.6}
 .vw-editor>textarea{resize:vertical;font:1rem/1.85 ui-monospace,monospace;min-height:350px}
 .vw-insert{padding:0 24px 8px;gap:6px}
 @media(max-width:1050px){
@@ -156,7 +157,9 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   .vw-index{display:flex;flex-wrap:wrap;gap:4px}
   .vw-index>.v-line{width:100%;margin-bottom:4px!important}
   .vw-index>.vw-item{padding:5px 8px;font-size:.875rem;border:1px solid var(--vline)}
-  .vw-index>.vw-item small,.vw-index>small{display:none}
+  .vw-index>.vw-item small:not(.vw-ref-flag),.vw-index>small{display:none}
+  .vw-index>.vw-item{max-width:100%;overflow-wrap:anywhere}
+  .vw-editor [data-vw-minutes]{margin-inline:14px}
   .vw-tools{padding:12px}
   .vw-insert,.vw-editor>input,.vw-editor>textarea{padding-inline:14px}
 }
@@ -172,7 +175,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 .v-values>span{white-space:nowrap}
 .v-values b{font-weight:600}
 .v-values>span:first-child{font-weight:650;color:var(--ink)}
-#project-space .vw-editor .vw-tools select{width:auto;flex:0 1 auto;padding-right:30px}
+#project-space .vw-editor .vw-tools select{width:auto;min-width:7em;flex:0 1 auto;padding-inline:8px}
 #project-space .vw-editor .vw-tools{padding-block:8px}
 #project-space .vw-editor>input{padding-block:12px;min-height:48px}
 #project-space .vw-editor .vw-insert{padding-bottom:10px;border-bottom:1px solid var(--vline)}

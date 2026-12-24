@@ -57,16 +57,24 @@ globalThis.ProjectWriter=(()=>{
     return id?list.find(d=>d.id===id):list.find(d=>!d.archived);
   }
   const act=(key,text,style='outline')=>'<button class="'+style+'" type="button" data-vw="'+key+'">'+text+'</button>';
-  function assistantDraft(row,title,text,assistant='local'){
+  function openDraft(row,draft){
     if(!rows.includes(row)||row.archived||workspaceState.access?.restricted||workspaceState.access?.publicReadOnly)
       throw Error('当前项目无法创建文档。');
+    if(draft.body.length>30000)throw Error('内容超出文档长度，请缩小范围。');
     const slot=blankId(row);
-    const origin=assistant==='company'?'公司 AI 生成':'助理整理';
-    const body='> '+origin+' · '+reportToday()+' · AD-'+row.id+' · 请核对依据后再使用\n\n'+text;
-    if(body.length>30000)throw Error('内容超出文档长度，请缩小范围。');
-    try{sessionStorage.setItem(draftKey(row,slot),JSON.stringify({title:title.slice(0,100),body,version:0,kind:'笔记',assistant}));}
+    try{sessionStorage.setItem(draftKey(row,slot),JSON.stringify({...draft,title:draft.title.slice(0,100),version:0}));}
     catch{throw Error('浏览器无法暂存草稿，请检查存储空间。');}
     window.location.hash=route(row,slot);
+  }
+  function minutesDraft(row,body){
+    if(!body.trim())throw Error('请先写下讨论内容。');
+    const title=reportToday().slice(5)+' 会议纪要 · '+row.title;
+    openDraft(row,{title,body,kind:'会议纪要'});
+  }
+  function assistantDraft(row,title,text,assistant='local'){
+    const origin=assistant==='company'?'公司 AI 生成':'助理整理';
+    const body='> '+origin+' · '+reportToday()+' · AD-'+row.id+' · 请核对依据后再使用\n\n'+text;
+    openDraft(row,{title,body,kind:'笔记',assistant});
   }
   function article(d){
     const b=d.basis;
@@ -91,7 +99,8 @@ globalThis.ProjectWriter=(()=>{
       '<input name="title" maxlength="100" placeholder="文档标题" aria-label="文档标题" value="'+esc(value.title)+'">'+
       '<div class="vw-insert">'+act('template','插入模板')+(projectProgress.canCopy(row)?act('summary','插入项目摘要'):'')+
       (ref?act('quote','插入最近实验引用'):'')+'</div>'+
-      '<textarea name="body" aria-label="文档正文" maxlength="30000" placeholder="用 Markdown 记录方案、会议内容或实验结论…">'+esc(value.body)+'</textarea>'+
+      '<small data-vw-minutes role="status" hidden></small>'+
+      '<textarea name="body" aria-label="文档正文" maxlength="30000" placeholder="用 Markdown 记录方案、会议内容或实验结论…">\n'+esc(value.body)+'</textarea>'+
       '<article class="vw-article" hidden></article><div class="vw-tools"><small data-draft role="status">'+
       (draft?'已恢复当前标签页的草稿':'支持标题、列表、引用、加粗、行内代码和链接')+'</small>'+act('discard','丢弃草稿','v-link')+'</div></form>';
   }
@@ -328,7 +337,8 @@ globalThis.ProjectWriter=(()=>{
       const draft=getDraft(row,slot);base=draft?.version??d?.version??0;
       basis=(restore||draft||d)?.basis;
       const input=form.elements.body;
-      form.oninput=()=>remember(form);
+      const tips=()=>ProjectExtract.preview(form,(restore||draft||d)?.assistant);
+      form.oninput=()=>{tips();remember(form);};tips();
       form.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();form.requestSubmit();}};
       form.onsubmit=async e=>{
         e.preventDefault();if(saving)return;
@@ -340,6 +350,7 @@ globalThis.ProjectWriter=(()=>{
           await persist(row,docId,base,(list,at)=>ProjectDocs.put(list,{...values,id:docId},at),(d?'更新':'新建')+'项目文档「'+values.title.trim()+'」');
           try{sessionStorage.removeItem(key);}catch{}
           if(where===window.location.hash){
+            if(!d&&values.kind==='会议纪要')ProjectExtract.reviewAfterSave(row,docId);
             if(where===route(row,docId))ProjectSpace.render();
             else window.location.hash=route(row,docId);
           }
@@ -358,7 +369,7 @@ globalThis.ProjectWriter=(()=>{
         const space=part=>part?'\n'.repeat(Math.max(0,2-(part.match(/\n*$/)?.[0].length||0))):'';
         const block=space(left)+text+(right?'\n'.repeat(Math.max(0,2-right.match(/^\n*/)[0].length)):'');
         if(s.length+block.length>30000){toast('文档过长，请先精简内容');return;}
-        input.setRangeText(block,target,target,'end');input.focus();positioned=false;remember(form);
+        input.setRangeText(block,target,target,'end');input.focus();positioned=false;tips();remember(form);
       }
       input.addEventListener('click',()=>{positioned=true;});
       input.addEventListener('keydown',()=>{positioned=true;});
@@ -422,5 +433,5 @@ globalThis.ProjectWriter=(()=>{
     };
     const form=host.querySelector('form');if(form)bind(form);
   }
-  return {recent,render,mount,analyze,capture,recall,docs,assistantDraft,cardSnapshot,readSnapshot,fromRun};
+  return {recent,render,mount,analyze,capture,recall,docs,assistantDraft,minutesDraft,cardSnapshot,readSnapshot,fromRun};
 })();

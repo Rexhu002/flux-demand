@@ -320,7 +320,20 @@ globalThis.FlowProjectChat=(()=>{
       const last=log.lastElementChild;
       if(last?.classList.contains('pc-assistant')&&last.offsetHeight>log.clientHeight)
         log.scrollTop+=last.getBoundingClientRect().top-log.getBoundingClientRect().top-4;
-      input.oninput=()=>{draft=input.value;};
+      function minutes(){
+        if(!inProjects())return false;
+        return FlowExtract.minutes(input.value).length>0;
+      }
+      const footer=root.querySelector('.pc-note'),originalHint=footer.textContent;
+      function actionLabel(){
+        if(!inProjects())return;
+        const meeting=minutes();
+        form.toggleAttribute('data-minutes',meeting);
+        send.textContent=meeting?'整理纪要':'发送';
+        footer.textContent=meeting?'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。':originalHint;
+      }
+      input.oninput=()=>{draft=input.value;actionLabel();};
+      actionLabel();
       input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit();}};
       root.querySelector('[data-talk-scope]').onchange=e=>{
         const carry=!selected?draft:'';
@@ -335,6 +348,18 @@ globalThis.FlowProjectChat=(()=>{
         if(inProjects()&&scope!==ProjectSpace.userKey()){show('');return;}
         notice('');
         const res=resolve(text,targets(),selected,reportToday(),shortcut);
+        if(!manual&&!shortcut&&minutes()){
+          const target=project(res.row);
+          if(!target||!selected||String(target.id)!==selected||!canSave){
+            notice('请先选择与纪要内容一致的一条共享需求。',true);
+            return;
+          }
+          try{
+            ProjectWriter.minutesDraft(target,input.value);
+            draft='';request++;root.closest('dialog')?.close();
+          }catch(error){notice(error.message,true);}
+          return;
+        }
         const prior=memory.at(-1);
         const planned=!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
           ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);
@@ -451,7 +476,7 @@ globalThis.FlowProjectChat=(()=>{
           const prefix='第'+segment(row)+'段 '+reportToday()+' ';
           input.value=draft=key==='status'?'状态改为':key==='sid'?prefix+(arms(row).find(a=>a.role==='treatment')||arms(row)[0]).name+' SID改为':
             prefix+arms(row).map(a=>a.name+' 流量改为'+(a.share==null?'':Number(a.share.toFixed(4)))+'%').join('；');
-          input.focus();
+          actionLabel();input.focus();
           if(key==='split'){const i=input.value.indexOf('流量改为')+4;input.setSelectionRange(i,input.value.indexOf('%',i));}
           notice(key==='status'?'填写目标状态后发送。':'核对分段和日期，填入新值。可在末尾加「 原因 调整说明」。');
         };

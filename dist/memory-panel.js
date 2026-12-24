@@ -63,7 +63,7 @@ globalThis.MemoryPanel=(()=>{
       (locked?'问问已有决定或历史进展…':'记下讨论，或问「为什么先不放量？」')+'"></textarea>'+
       '<div data-vm-match role="status" hidden></div><div data-resolution hidden></div><div data-decision hidden></div>'+
       '<div class="vm-form-bar">'+(locked?'<small>项目只读</small>':'<select name="mode" aria-label="选择输入用途">'+
-        opt('','自动识别')+opt('ask','提问')+kinds()+'</select>')+
+        opt('','自动识别')+opt('ask','提问')+kinds()+opt('minutes','会议纪要')+'</select>')+
         '<button class="primary" type="submit" disabled>'+(locked?'提问':'记下')+'</button></div></form>'+
       '<div class="vm-hint" hidden></div><div class="vm-prompts">'+(full?prompts:[prompts[4],prompts[1],
         ...(row.visibility==='private'?[]:['类似项目怎么做的？'])]).map(p=>
@@ -272,20 +272,23 @@ globalThis.MemoryPanel=(()=>{
     }
     function identify(){
       const t=input.value.trim();
-      let kind=!mode?'ask':mode.value||model.classify(t);
-      if(!mode?.value&&ProjectRecall.parse(t))kind='ask';
-      if(t&&mode&&!mode.value&&kind!=='ask'&&ProjectInbox.canTalk(row)&&
+      const clips=mode&&!mode.value&&!restricted?FlowExtract.minutes(input.value):[];
+      let kind=!mode?'ask':mode.value||(clips.length?'minutes':model.classify(t));
+      form.toggleAttribute('data-minutes',kind==='minutes');
+      if(!mode?.value&&kind!=='minutes'&&ProjectRecall.parse(t))kind='ask';
+      if(t&&mode&&!mode.value&&kind!=='ask'&&kind!=='minutes'&&ProjectInbox.canTalk(row)&&
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
-      if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
+      if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':kind==='minutes'?'会议纪要':'变更建议')):'自动识别';
       resolver.update(t,kind);
       decision.update(kind,t);
       const changing=!!decision.selected();
       const same=showMatch(form,row,!restricted&&!resolver.selected()&&!changing&&findMatch?.(kind,t,matchSegment));
       submit.disabled=sending||!t||decision.missing()||restricted&&kind!=='ask';
-      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='intent'?'生成建议':resolver.selected()?'确认解决':
+      submit.textContent=sending?'处理中…':kind==='ask'?'提问':kind==='minutes'?'整理纪要':kind==='intent'?'生成建议':resolver.selected()?'确认解决':
         changing?'确认更新决定':same?'另记一条':'记下';
       hint.hidden=!t;
-      hint.textContent=kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
+      hint.textContent=kind==='minutes'?(clips.length?ProjectExtract.caption(clips)+'。':'')+'先带入纪要草稿，保存后逐条确认。':
+        kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
         (row.visibility==='private'?'仅自己可见':demoMode?'仅保存在当前浏览器':'项目管理员可见')+
         (resolver.selected()||changing?' · 仅更新所选手记':' · 只记原文，不改需求');
       if(kind==='hypothesis'&&row.state==='实验中'&&row.visibility!=='private'&&ProjectFocus.waits(t))
@@ -302,6 +305,14 @@ globalThis.MemoryPanel=(()=>{
       if(sending)return;
       const text=prompt||input.value.trim(),kind=prompt?'ask':identify();
       if(!text||kind!=='ask'&&(decision.missing()||restricted))return;
+      if(kind==='minutes'){
+        try{
+          if(!active())return;
+          ProjectWriter.minutesDraft(row,input.value);
+          pending.delete(scope);input.value='';mode.value='';identify();
+        }catch(error){showError(output,error);}
+        return;
+      }
       if(kind==='intent'&&text.length>1000){showError(output,Error('变更说明最多 1000 字，请精简后再试。'));return;}
       const prior=answer;
       const follow=kind==='ask'&&(retry?lastRecall:ProjectRecall.plan(row,text,prior));

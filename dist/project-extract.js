@@ -6,17 +6,33 @@ globalThis.ProjectExtract=(()=>{
   const key=(r,d)=>[ProjectSpace.userKey(),r.id,d.id,d.version].join('/');
   const taskKey=(doc,text)=>ProjectDocs.mark([doc.id,text]);
   const link=(href,label)=>'<a class="v-link" href="'+esc(href)+'">'+esc(label)+icon('right')+'</a>';
-  let expanded='';
+  let expanded='',review='';
   window.addEventListener('hashchange',()=>{expanded='';});
+  function reviewAfterSave(row,id){
+    review=key(row,{id,version:1});
+  }
+  function caption(items){
+    const counts=new Map();
+    for(const item of items)counts.set(item.intent,(counts.get(item.intent)||0)+1);
+    return joining([...counts].map(([type,n])=>(type==='follow'?'待办':FlowMemory.kinds[type])+' '+n));
+  }
+  function preview(form,assistant){
+    const status=form.querySelector('[data-vw-minutes]');
+    const kind=form.elements.kind.value;
+    status.hidden=kind!=='会议纪要';
+    if(status.hidden)return;
+    const body=form.elements.body.value;
+    const items=FlowExtract.items({kind,body,assistant,version:1});
+    const message=items.length?caption(items)+'。保存后逐条确认，未确认的内容只留在纪要里。':
+      '可分行写下「决定」「阻塞」「待办」或「假设」并加上冒号，保存后再整理。';
+    if(status.textContent!==message)status.textContent=message;
+  }
   function panel(row,doc,locked){
     if(!doc||doc.archived||locked||workspaceState.access?.restricted)return '';
     const items=FlowExtract.items(doc);
     if(!items.length)return '';
-    const counts=new Map();
-    for(const item of items)counts.set(item.intent,(counts.get(item.intent)||0)+1);
-    const caption=joining([...counts].map(([type,n])=>(type==='follow'?'待办':FlowMemory.kinds[type])+' '+n));
-    return '<details class="ve-doc"'+(expanded===key(row,doc)?' open':'')+'>'+
-      '<summary><span>'+icon('docs')+'<strong>从文档整理</strong><span>'+esc(caption)+'</span></span>'+
+    return '<details class="ve-doc"'+([expanded,review].includes(key(row,doc))?' open':'')+'>'+
+      '<summary><span>'+icon('docs')+'<strong>从文档整理</strong><span>'+esc(caption(items))+'</span></span>'+
       '<span class="ve-toggle">'+icon('right')+'</span></summary>'+
       '<div class="ve-content"><small data-ve-note role="status"></small><ol></ol><div class="ve-tail"></div></div></details>';
   }
@@ -24,6 +40,7 @@ globalThis.ProjectExtract=(()=>{
     const box=root.querySelector('.ve-doc');
     if(!box||!d)return;
     const store=FlowMemoryStore.open(row),id=key(row,d);
+    if(review===id){review='';expanded=id;}
     const list=box.querySelector('ol'),notice=box.querySelector('[data-ve-note]'),more=box.querySelector('.ve-tail');
     const items=FlowExtract.items(d);
     const canFollow=row.visibility!=='private'&&row.state!=='已结束';
@@ -150,5 +167,5 @@ globalThis.ProjectExtract=(()=>{
     }
     feedbackForm(null,row.id,row.id,{text:item?.text||'',sourceDoc,...(item?{sourceDocMark:taskKey(d,item.text)}:{})});
   }
-  return {panel,mount,follow};
+  return {panel,mount,follow,caption,preview,reviewAfterSave};
 })();

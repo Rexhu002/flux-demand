@@ -123,6 +123,11 @@ module.exports=async function boundary(page,projects,out,query){
     await turn('哪些文档需要更新？');
     await seen(last,/当前项目没有可核对的手记引用/);
     assert.equal(model.length,10,'project document review must not contact the model');
+    const meeting='决定：本周保持现有策略\n阻塞：等待对账\n下一步：核对覆盖';
+    await turn(meeting);
+    await seen(q('.vw-editor [data-vw-minutes]'),/阻塞 1/);
+    assert.equal(await q('.vw-editor textarea').inputValue(),meeting);
+    assert.equal(model.length,10,'meeting drafts are local even when a model is selected');
     assert.equal((await query()).revision,start);
     assert.deepEqual(errors,[]);
   }finally{

@@ -301,6 +301,11 @@ async function main(){
     await citations(page,url+projects,out);
     await page.close();page=await fresh();
     await citations(page,url+'/?edition=v2#projects',out,query);
+    const minutes=require('./project-minutes.cjs');
+    await page.close();page=await fresh();
+    await minutes(page,url+projects,out);
+    await page.close();page=await fresh();
+    await minutes(page,url+'/?edition=v2#projects',out,query);
     await page.close();page=await fresh(true);
     await require('./project-boundary.cjs')(page,url+'/?edition=v2#projects',out,query);
     await page.close();page=await fresh(true);
