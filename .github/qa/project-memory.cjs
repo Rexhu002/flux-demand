@@ -250,6 +250,8 @@ async function main(){
     await resolution(page,url+'/?edition=v2#projects',out,query);
     await page.close();page=await fresh();
     await require('./project-reply.cjs')(page,url+projects,out);
+    await page.close();page=await fresh();
+    await require('./project-replacement.cjs')(page,url+projects,out);
     const matches=require('./project-matches.cjs');
     await page.close();page=await fresh();
     await matches(page,url+projects,out);

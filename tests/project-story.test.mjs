@@ -36,6 +36,16 @@ test('Beijing day order preserves event time, capture time, audit time, and neve
   assert.equal(events.filter(v=>v.group==='log').length,1);
   assert.equal(row.logs.length,2);
 });
+test('an approved replacement keeps IM send time, review time and later correction separate from the original decision',()=>{
+  const sent='2026-12-07T04:30:00.000Z',decided='2026-12-08T06:01:00.000Z',edited='2026-12-09T07:02:00.000Z';
+  const item={...note,kind:'decision',version:3,segment:2,op:'correct',previousDecision:{version:1,segment:1},
+    origin:{...note.origin,at:sent},decisionAt:decided,at:edited,text:'改成观察两个完整日'};
+  const record=timeline({notes:[item]}).find(e=>e.item?.id===item.id);
+  assert.equal(record.at,sent);
+  assert.match(record.detail,/收录于 2026-12-08 14:01.*更正于 2026-12-09 15:02/);
+  assert.doesNotMatch(record.detail,/12-06/);
+  assert.match(record.title,/群消息.*更新决定/);
+});
 test('history includes only the current visible facts and labels hypotheses, excerpts and generated documents',()=>{
   const messages=['pending','stale','ignored','rejected','expired','approved'].map(status=>({
     status,statusText:status,label:'来源',text:'候选-'+status,demandId:51,at:when}));

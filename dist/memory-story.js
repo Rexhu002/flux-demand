@@ -51,10 +51,10 @@ globalThis.FlowStory=(()=>{
       tag=FlowMemory.stateName(note);
       segment=validSegment(note.segment);
       const origin=note.origin;
-      at=note.decisionAt||(origin?.kind==='document'?note.created:origin?.at||note.created||note.at);
+      at=origin?.kind==='message'?origin.at:note.decisionAt||(origin?.kind==='document'?note.created:origin?.at||note.created||note.at);
       title=join([FlowMemory.sourceName(note),origin?.label,note.previousDecision?'更新决定':tag]);
       detail=join([note.author&&note.author+(origin?' 收录':' 记录'),
-        origin?.kind==='document'?'文档 v'+note.doc.version+' 第 '+origin.line+' 行':origin&&time(note.created)&&'收录于 '+time(note.created).slice(0,16),
+        origin?.kind==='document'?'文档 v'+note.doc.version+' 第 '+origin.line+' 行':origin&&time(note.decisionAt||note.created)&&'收录于 '+time(note.decisionAt||note.created).slice(0,16),
         origin?.edited&&'收录时有调整',note.verificationVia==='chat'&&'在对话中确认解决',
         note.version>1&&note.op!=='supersede'&&FlowMemory.operations[note.op]+'于 '+time(note.at).slice(0,16),
         'v'+note.version,note.personal&&'仅自己可见',r.warning]);

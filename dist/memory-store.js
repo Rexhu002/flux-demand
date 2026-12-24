@@ -105,6 +105,8 @@ globalThis.FlowMemoryStore=(()=>{
       const dup=events.find(e=>e.eventId===c.eventId);
       if(dup)return {item:dup,replayed:true};
       if(row.archived)throw Error('已归档项目不能更新记录。');
+      if(origin&&c.op==='supersede'&&!FlowMemory.replacementAllowed(source,prior,hasLinkedExperiment(row)?activeSegment(row).number:null))
+        throw Error('来源或原决定已变化，请重新核对。');
       if(origin&&c.op==='verify'){
         const current=hasLinkedExperiment(row)?activeSegment(row).number:null;
         if(!FlowRecovery.eligible(source,prior,current)||!FlowRecovery.eligible({...source,text:c.result},prior,current))
@@ -141,7 +143,9 @@ globalThis.FlowMemoryStore=(()=>{
     async function simulate(item,decision){
       check();
       if(!demoMode||workspaceState.access?.publicReadOnly||row.visibility==='private')throw Error('当前项目不支持演练。');
-      const action=decision.resolution?FlowRecovery.command(decision.resolution,decision.text):
+      if(decision.replacement&&(decision.kind!=='decision'||decision.resolution))throw Error('请选择一条有效的原决定。');
+      const action=decision.replacement?FlowMemory.replacementCommand(decision.replacement,decision.text):
+        decision.resolution?FlowRecovery.command(decision.resolution,decision.text):
         {op:'add',kind:decision.kind,text:decision.text};
       const c=FlowMemory.command({...action,eventId:item.id,demandVersion:expected});
       const origin=FlowRecovery.source(item,decision);

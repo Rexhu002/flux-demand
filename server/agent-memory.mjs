@@ -133,17 +133,19 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
     const {company,actor,db,author}=ctx,who=principal(ctx);
     const accept=body.decision==='accept';
     if(!who||!accept&&body.decision!=='ignore')invalid();
-    agentOnly(body,accept?['decision','demandVersion','confirmChanged','kind','text','resolution']:['decision','demandVersion']);
+    agentOnly(body,accept?['decision','demandVersion','confirmChanged','kind','text','resolution','replacement']:['decision','demandVersion']);
     if(accept&&(!valid(body.kind,body.text)||body.confirmChanged!==undefined&&typeof body.confirmChanged!=='boolean'))invalid();
-    const link=body.resolution;
+    const replacing=body.replacement!==undefined,link=replacing?body.replacement:body.resolution;
     if(link!==undefined){
-      agentOnly(link,['id','version']);
-      if(!accept||body.kind!=='progress'||!globalThis.FlowMemory.validId(link.id)||
+      agentOnly(link,replacing?['id','version','reason']:['id','version']);
+      if(replacing&&(body.resolution!==undefined||link.reason!==undefined&&
+        (typeof link.reason!=='string'||link.reason.length>2000||/[\x00-\x08\x0b-\x1f\x7f]/.test(link.reason))))invalid();
+      if(!accept||body.kind!==(replacing?'decision':'progress')||!globalThis.FlowMemory.validId(link.id)||
          !Number.isSafeInteger(link.version)||link.version<1)invalid();
     }
     // Keep the existing acceptance hash byte-for-byte identical when not linked.
     const hash=await agentDigest([body.decision,body.demandVersion,body.kind,body.text?.trim(),body.confirmChanged,
-      ...(link?[link.id,link.version]:[])]);
+      ...(link?[link.id,link.version]:[]),...(replacing?['supersede',link.reason?.trim()||'']:[])]);
     const replay=p=>p.decided_by===who&&p.decision_hash===hash;
     const success=p=>agentReply({id,status:p.state,...(p.thread?{memoryId:p.thread}:{})});
     const {p,app,row}=await get(ctx,id);
@@ -164,26 +166,32 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       const current=segmentAt(row,Date.now());
       let prior;
       if(link){
-        if(!recovery.acceptsMessage(original)||!recovery.recovery(input.text))
+        if(replacing&&(original.origin!=='message'||original.kind!=='decision'))
+          agentFail(422,'只有原始类型为决定的群消息可用于更新决定。');
+        if(!replacing&&(!recovery.acceptsMessage(original)||!recovery.recovery(input.text)))
           agentFail(422,'请用明确说明问题已恢复的群进展核对原阻塞。');
-        // No private records, foreign authors, obsolete versions or earlier
-        // segments. memoryStatements also checks the head inside the write.
+        // No private records, foreign authors or obsolete versions.
+        // memoryStatements also checks the head inside the write.
         const [record]=await query(db,`SELECT m.payload FROM project_memory m
           WHERE m.company=? AND m.demand=? AND m.thread=? AND m.revision=?
-          AND m.detached=0 AND m.private_to='' AND m.kind='blocker' AND m.state='open'
+          AND m.detached=0 AND m.private_to='' AND m.kind=? AND m.state='open'
           AND EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand
             AND root.thread=m.thread AND root.detached=0 AND root.private_to='' AND root.revision=1 AND root.actor=?)`,
-          [company,Number(p.demand_id),link.id,link.version,who]);
+          [company,Number(p.demand_id),link.id,link.version,replacing?'decision':'blocker',who]);
         if(!record)agentConflict();
         prior=JSON.parse(record.payload);
         const item={...prior,mine:true};
-        if(!recovery.eligible(original,item,current)||!recovery.eligible({...original,text:input.text},item,current))agentConflict();
+        if(replacing){
+          if(!model.replacementAllowed(original,item,current))agentConflict();
+          if(globalThis.FlowMatches.text(prior.text)===globalThis.FlowMatches.text(input.text))
+            agentFail(422,'新旧决定相同。只改错字请从原手记点「更正」。');
+        }else if(!recovery.eligible(original,item,current)||!recovery.eligible({...original,text:input.text},item,current))agentConflict();
       }
-      const command=model.command({...(prior?recovery.command(prior,input.text):{op:'add',...input}),
+      const command=model.command({...(replacing?model.replacementCommand(link,input.text):prior?recovery.command(prior,input.text):{op:'add',...input}),
         demandVersion:row.version,eventId});
       const next=model.evolve(prior,command,{at,author,segment:p.segment,personal:false});
       next.recordedSegment=current;
-      next[prior?'verificationOrigin':'origin']=recovery.source(original,input);
+      next[body.resolution?'verificationOrigin':'origin']=recovery.source(original,input);
       const writes=memoryStatements(db,{company,id:Number(p.demand_id),next,actor,principal:who,author,
         hash,eventId,nonce,legacy:row.legacy,condition,bindings});
       // The receipt follows the exact nonce of this successful insert, even

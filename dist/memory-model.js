@@ -112,6 +112,18 @@ globalThis.FlowMemory=(()=>{
     (item.origin.via==='company'?'公司 AI 文档':'助理文档')+' · 摘录':
     Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:item.via==='chat'?'对话手记':'';
   const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
+  // An addressed IM decision is only a proposal. The reviewer must pick
+  // one of their own current shared decisions and the exact edition. Do not
+  // treat the order of delivery or the time of approval as the event order.
+  function replacementAllowed(message,n,current){
+    if(message?.origin!=='message'||message.kind!=='decision'||n?.kind!=='decision'||!n.mine||
+      n.personal||n.state!=='open'||n.replacedBy||generated(n)||(message.segment??null)!==(current??null)||
+      n.segment&&(!current||n.segment>current))return false;
+    const prior=n.origin?.kind==='message'&&!n.origin.edited&&['add','supersede'].includes(n.op)?n.origin.at:n.at;
+    return Date.parse(message.occurredAt)>Date.parse(prior)&&FlowMatches.text(message.text)!==FlowMatches.text(n.text);
+  }
+  const replacementCommand=(target,text)=>({op:'supersede',id:target.id,baseVersion:target.version,
+    text,...(target.reason?.trim()?{reason:target.reason.trim()}:{})});
   // A cross-project lookup only needs shared decisions and explicitly reviewed
   // outcomes. Retain positive and negative reviews separately. Do not let the
   // most recent one hide all contradictory evidence.
@@ -182,5 +194,6 @@ globalThis.FlowMemory=(()=>{
     const found=choices.filter(([,pattern])=>pattern.test(text));
     return found.length===1&&found[0][0]!==current?found[0][0]:'';
   }
-  return {review,statusHint,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons};
+  return {review,statusHint,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
+    replacementAllowed,replacementCommand};
 })();

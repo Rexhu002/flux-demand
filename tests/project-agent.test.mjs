@@ -677,3 +677,97 @@ test('only reviewers see a matching visible edition, not connectors, other compa
   assert.equal(listed.items.find(n=>n.id===b.item.id).related,undefined);
   assert.equal(sql('SELECT * FROM project_memory').length,2);
 });
+
+test('a confirmed later IM decision supersedes exactly one owned edition, preserving the receipt, reason, and distinct source clocks',async t=>{
+  const {call,sql}=await inboxSetup(t);
+  const first=await messageFor(call,'decision','优先验证素材，延后分层方案',60000);
+  const second=await messageFor(call,'decision','本轮优先分层，再核对素材',30000);
+  const original=await ok(call(first.path,acceptItem(first.item)));
+  const replacement={id:original.memoryId,version:1,reason:'完整日的分层数据已经到齐'};
+  const action=acceptItem(second.item,{replacement,text:'本轮先核对分层，再核对素材'});
+  const before=await ok(call('/api/workspace'));
+  await ok(call(second.path,action,token),403);
+  await ok(call(second.path,action,dev),403);
+  await ok(call(second.path,action,{...root,subject:'different-reviewer'}),409);
+  for(const extra of [{resolution:replacement},{kind:'progress'},{replacement:null},{replacement:{...replacement,version:0}},
+    {replacement:{...replacement,reason:7}},{replacement:{...replacement,reason:'x'.repeat(2001)}},
+    {replacement:{...replacement,origin:'agent'}},{replacement:{...replacement,id:'bad id'}}])
+    await ok(call(second.path,{...action,...extra}),422);
+  await ok(call(second.path,acceptItem(second.item,{text:first.item.text,replacement})),422);
+  const [a,b]=await Promise.all([ok(call(second.path,action)),ok(call(second.path,action))]);
+  assert.deepEqual(a,b);assert.equal(a.memoryId,original.memoryId);
+  await ok(call(second.path,acceptItem(second.item)),409);
+  await ok(call(second.path,{...action,replacement:{...replacement,reason:'替换理由'}}),409);
+  const receipt=await ok(call('observations',second.body,token));
+  assert.equal(receipt.status,'accepted');
+  assert.doesNotMatch(JSON.stringify(receipt),/memoryId|分层|素材|替换|test-admin|reason|version/);
+  const {items,heads}=await ok(call(memoryUrl));
+  assert.equal(items.length,1);assert.equal(heads.length,1);
+  const n=items[0];
+  assert.equal(n.op,'supersede');assert.equal(n.kind,'decision');assert.equal(n.id,replacement.id);
+  assert.deepEqual(n.previousDecision,{version:1,segment:null});assert.equal(n.version,2);
+  assert.equal(n.text,action.text);assert.equal(n.reason,replacement.reason);
+  assert.equal(n.origin.kind,'message');assert.equal(n.origin.id,second.item.id);
+  assert.equal(n.origin.at,second.item.occurredAt);assert.equal(n.origin.edited,true);
+  assert.equal(n.decisionAt,n.at);assert.equal(n.verificationOrigin,undefined);
+  const story=await ok(call(memoryUrl+'&view=story'));
+  assert.equal(story.items.length,2);assert.equal(story.items[1].replacedBy,2);
+  assert.equal(story.items[1].origin.id,first.item.id);assert.equal(story.items[1].text,first.item.text);
+  assert.equal((await ok(call(intake))).count,0);
+  assert.deepEqual(await ok(call('/api/workspace')),before);
+  const audit=sql("SELECT * FROM audit_events WHERE action='project.memory'");
+  assert.equal(audit.length,2);
+  assert.doesNotMatch(JSON.stringify([audit,sql('SELECT * FROM project_inbox')]),/核对素材|优先验证|分层数据/);
+  const correct={op:'correct',baseVersion:2,id:n.id,kind:'decision',eventId:'fix2',text:'下一轮核对素材',demandVersion:n.demandVersion};
+  await ok(call(memoryUrl,correct));
+  await ok(call(second.path,action));
+  const edited=(await ok(call(memoryUrl))).items[0];
+  assert.equal(edited.version,3);assert.equal(edited.decisionAt,n.decisionAt);assert.deepEqual(edited.origin,n.origin);
+});
+test('unconfirmed IM updates reject stale decisions, earlier events, mislabelled channels and concurrent replacements without falling back to a new note',async t=>{
+  const {call,west}=await inboxSetup(t);
+  const save=async client=>{
+    const demandVersion=(await ok(client(memoryUrl))).version;
+    return (await ok(client(memoryUrl,{op:'add',kind:'decision',eventId:crypto.randomUUID(),demandVersion,text:'保留策略 A'}))).item;
+  };
+  const note=await save(call),foreign=await save(west.call),replacement={id:note.id,version:1};
+  const old=await messageFor(call,'decision','改为策略 B',61000);
+  await ok(call(old.path,acceptItem(old.item,{replacement})),409);
+  for(const [kind,source] of [['progress','message'],['decision','system'],['hypothesis','agent']]){
+    const extra=await messageFor(call,kind,'改为策略 C',0,source);
+    await ok(call(extra.path,acceptItem(extra.item,{replacement,kind:'decision'})),422);
+  }
+  const one=await messageFor(call,'decision','本轮改成只看完整日');
+  const two=await messageFor(call,'decision','本轮优先核对转化');
+  await ok(call(one.path,acceptItem(one.item,{replacement:{id:foreign.id,version:1}})),409);
+  await ok(call(one.path,acceptItem(one.item,{replacement:{...replacement,version:2}})),409);
+  await ok(call(one.path,{decision:'ignore',demandVersion:one.item.demandVersion,replacement}),422);
+  const results=await Promise.all([one,two].map(m=>call(m.path,acceptItem(m.item,{replacement}))));
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  const list=await ok(call(memoryUrl));
+  assert.equal(list.items.length,1);assert.equal(list.items[0].version,2);
+  assert.equal((await ok(call(intake))).count,5);
+  const stale=await messageFor(call,'decision','调整后先核对点击');
+  await ok(call(memoryUrl,{op:'withdraw',eventId:'gone',id:note.id,baseVersion:2,demandVersion:note.demandVersion}));
+  await ok(call(stale.path,acceptItem(stale.item,{replacement:{id:note.id,version:2}})),409);
+  assert.deepEqual((await ok(call(memoryUrl))).items,[]);
+});
+test('current group decision may explicitly replace an earlier segment, but a delayed message from that segment may not',async t=>{
+  const {call}=await inboxSetup(t);
+  await ok(call('/api/workspace',{revision:1,changes:[change(1001,{sidStart:'2020-01-01',sid:'group-a'})]}));
+  const a=await messageFor(call,'decision','下周复核分组',60000);
+  const late=await messageFor(call,'decision','第一段只看测试版位',40000);
+  const {memoryId}=await ok(call(a.path,acceptItem(a.item)));
+  const replacement={id:memoryId,version:1};
+  await ok(call('/api/workspace',{revision:2,changes:[change(1001,{sidStart:'2020-02-01',sid:'group-b',
+    segmentHistory:[{number:1,start:'2020-01-01',sid:'group-a',closed:'2020-02-01'}]})]}));
+  const saved=(await ok(call(intake))).items[0];
+  assert.equal(saved.changed,true);
+  await ok(call(late.path,acceptItem(saved,{replacement,confirmChanged:true})),409);
+  const current=await messageFor(call,'decision','已切段，改为核对全量版位');
+  await ok(call(current.path,acceptItem(current.item,{replacement})));
+  const n=(await ok(call(memoryUrl))).items[0];
+  assert.equal(n.id,memoryId);assert.equal(n.segment,2);assert.equal(n.previousDecision.segment,1);
+  assert.equal(n.origin.id,current.item.id);assert.equal(n.reason,'');
+  assert.equal((await ok(call('/api/workspace'))).revision,3);
+});

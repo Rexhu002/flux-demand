@@ -137,7 +137,7 @@ globalThis.MemoryPanel=(()=>{
     const follow=feedback?link(ProjectSpace.path(row,'follow'),'跟进 · '+feedback.status):
       open&&!readonly(row)&&!n.personal&&same&&row.state!=='已结束'?button('follow','转为跟进'):'';
     const actions=editable?((actionable?button('verify',n.kind==='blocker'?'标记解决':'复核假设'):
-      !open?button('reopen','重新打开'):'')+(ProjectIntake.canReply(row,n)?button('reply','模拟群回复'):'')+
+      !open?button('reopen','重新打开'):'')+(ProjectIntake.canReply(row,n)?button('reply',n.kind==='decision'?'模拟群决定':'模拟群回复'):'')+
       (open&&n.kind==='decision'&&!model.generated(n)?button('supersede','更新决定'):'')+
       button('correct','更正')+button('withdraw','撤回')):'';
     const resolution=FlowRecovery.label(n);
