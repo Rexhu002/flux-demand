@@ -101,10 +101,11 @@ globalThis.ProjectSpace=(()=>{
         empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
   }
   function overview(row,info){
-    const copy=projectProgress.canCopy(row)?'<button class="v-link" data-copy-project="'+row.id+'">复制项目摘要</button>':'';
+    const copy=projectProgress.canCopy(row)?'<button class="v-link" aria-label="复制项目摘要" data-copy-project="'+row.id+'">复制<span>项目</span>摘要</button>':'';
     const feedback=!readOnly(row)&&row.visibility!=='private'&&row.state!=='已结束'?
       '<button class="v-link" data-feedback-new="'+row.id+'">记录跟进</button>':'';
-    const actions='<div class="v-tools">'+feedback+copy+'</div>';
+    const actions='<div class="v-tools"><a class="v-link" data-v-reading href="'+path(row,'history','since')+'"'+
+      (ProjectReading.read(row)?'':' hidden')+'>上次阅读后</a>'+feedback+copy+'</div>';
     const upcoming='<section class="v-card v-priority">'+heading(icon('flag')+' 项目简报',actions)+
       '<div class="vm-next"><b>下一步</b>'+next(info.lead,true)+'</div>'+
       (info.recorded.length>1?link(path(row,'follow'),'查看全部 '+info.recorded.length+' 项跟进'):'')+

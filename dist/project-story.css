@@ -50,3 +50,19 @@
   .vs-tabs a{font-size:.86rem;padding:7px 10px}
   .vs-card>.v-line>.v-tools{width:100%;justify-content:space-between}
 }
+
+#project-space [data-v-reading][hidden],.vs-reading:empty{display:none}
+.vs-reading{display:flex;align-items:center;gap:5px 13px;flex-wrap:wrap}
+.vs-info>small{min-width:0;flex:1 1 270px;line-height:1.6}
+#project-space .vs-reading button{font-size:.85rem}
+#project-space .vs-reading [data-vs=forget]{color:var(--muted)}
+.vs-since{border-radius:7px;display:inline-flex;align-items:center;gap:6px;padding:6px 9px;background:var(--canvas);color:var(--ink);font-weight:560}
+.vs-since b,.vs-delta{color:var(--forest);font-size:.8rem;font-weight:650}
+.vs-since[aria-pressed=true],.vs-delta{background:var(--leaf)}
+.vs-delta{display:inline-block;border-radius:5px;margin-right:7px;padding:1px 6px;vertical-align:1px}
+#project-space .vs-reading button:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+@media(max-width:540px){
+ .vs-reading{width:100%}
+ .vs-reading [data-vs=mark]{margin-inline-start:auto}
+ .vs-info>small{font-size:.81rem}
+}

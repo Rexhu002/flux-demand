@@ -68,6 +68,9 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .v-priority .v-next{font-size:1rem;flex-wrap:wrap}
 #project-space .v-priority .v-dim{color:inherit}
 #project-space .v-priority .scene-link{padding:8px 0 0}
+#project-space .v-priority .v-tools{gap:4px 16px}
+#project-space .v-priority [data-copy-project]{gap:0}
+#project-space .v-priority .v-link:focus-visible{outline-color:currentColor}
 .v-change,.v-stage,.v-task{display:flex;gap:14px;padding:12px 0;border-bottom:1px solid var(--vline)}
 .v-change:last-child,.v-stage:last-child,.v-task:last-child{border-bottom:0;padding-bottom:0}
 #project-space .v-change{font-size:.89rem}
@@ -130,6 +133,9 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   .v-scopes{gap:0}
   .v-scopes button{padding:6px 8px}
   .v-tools,.v-task{gap:6px}
+  #project-space .v-priority [data-copy-project] span{display:none}
+  #project-space .v-priority .v-tools{gap:4px 14px}
+  #project-space .v-priority .v-tools .v-link{font-size:.84rem;min-height:32px}
   .v-tabs{gap:16px}
   .v-tabs a{font-size:.875rem}
   .v-card:not(.v-list,.vw-paper){padding:14px}

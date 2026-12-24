@@ -26,6 +26,7 @@ globalThis.FlowStory=(()=>{
   }
   function question(q){
     const t=String(q||'').replace(/\s+/g,'');
+    if(globalThis.ProjectReading?.question(t))return true;
     // Keep an ordinary statement such as “从立项到现在出现三次延迟” writable.
     if(!/(?:[?？]|吗|么|呢|哪些|多少|几次|几条|怎么|什么|如何|啥|^请|^帮我|^有没有|^看一?下|^查一?下|^回顾|^复盘|^梳理|^整理|^生成|到现在$|到今天$|前后$|回顾$|时间线$|脉络$|历程$)/.test(t))return false;
     if(incoming(t))return true;
@@ -33,7 +34,8 @@ globalThis.FlowStory=(()=>{
   }
   function filters(q,stages){
     const number=Number(q.match(/第\s*(\d+)\s*段/)?.[1]);
-    const options={...(incoming(q)?{origin:incoming(q)}:{}),...(/决定|决策|结论/.test(q)?{kind:'decision'}:{})};
+    const options={...(incoming(q)?{origin:incoming(q)}:{}),...(/决定|决策|结论/.test(q)?{kind:'decision'}:{}),
+      ...(globalThis.ProjectReading?.question(q)?{since:true}:{})};
     if(/(?:换组|切换(?:分段|组|SID))前后/i.test(q))return {...options,around:number||stages.at(-1)?.number||1};
     return {...options,segment:number||null};
   }
@@ -95,8 +97,8 @@ globalThis.FlowStory=(()=>{
       (!around||(around>1&&[around-1,around].includes(e.segment)))&&
       (!term||[e.title,e.text,e.tag,e.detail,e.day].join(' ').toLowerCase().includes(term)));
   }
-  function scope({kind,segment,query,around,origin}={}){
-    return join([around?(around>1?'第 '+(around-1)+' → '+around+' 段':'切换前后'):
+  function scope({kind,segment,query,around,origin,since}={}){
+    return join([since&&'上次阅读后',around?(around>1?'第 '+(around-1)+' → '+around+' 段':'切换前后'):
       segment==='none'?'未关联分段':segment?'第 '+segment+' 段':'',origins[origin],labels[kind],query&&'包含「'+query.trim()+'」']);
   }
   // A short response is an excerpt. Use the same scope and ordering in the
@@ -106,7 +108,7 @@ globalThis.FlowStory=(()=>{
     const selected=filtered.slice(-limit);
     const lines=selected.map(r=>{
       const stage=r.segment&&!r.title.includes('第 '+r.segment+' 段')?'第 '+r.segment+' 段':'';
-      return {...r,title:join([r.title,stage]),text:join([FlowEvidence.clip(r.text,290),r.detail])};
+      return {...r,title:join([r.delta,r.title,stage]),text:join([FlowEvidence.clip(r.text,290),r.detail])};
     });
     const title=join(['项目回顾',scope(filter)]);
     const notice=join([!lines.length&&(filter.around?'未找到对应的分段切换与前后记录。':'此范围没有可供回顾的记录。'),

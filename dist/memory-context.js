@@ -38,11 +38,14 @@ globalThis.ProjectContext=(()=>{
     const context=from(row,[],items,inbox.messages);
     const notice=[page.failed?'手记暂未读取':page.next?'部分手记尚未加载':null,
       inbox.failed?'已处理建议暂未读取':inbox.limited?'已处理建议仅查最近一页':null].filter(Boolean).join(' · ');
-    return {events:FlowStory.build(context),next:page.next,items,inbox,notice,stages:context.stages};
+    return {events:FlowStory.build(context),next:page.next,items,inbox,notice,stages:context.stages,
+      failed:!!(page.failed||inbox.failed),point:ProjectReading.read(row)};
   }
-  function recap(data,filter,limit){
-    const result=FlowStory.answer(data.events,filter,limit);
-    result.notice=[data.notice,result.notice].filter(Boolean).join(' · ');
+  function recap(data,filter,limit,diff){
+    if(filter.since)diff??=ProjectReading.compare(data,data.point);
+    const result=FlowStory.answer(filter.since?diff.events:data.events,filter,limit);
+    const context=filter.since&&ProjectReading.describe(data.point,diff);
+    result.notice=[data.notice,context,(!filter.since||data.point)&&result.notice].filter(Boolean).join(' · ');
     return result;
   }
   async function ask(row,question){

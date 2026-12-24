@@ -204,6 +204,10 @@ globalThis.MemoryPanel=(()=>{
     const panel=section==='memory',search=panel&&root.querySelector('.vm-filter input'),filter=panel&&root.querySelector('[data-memory-filter]');
     const scope=store.storageKey,abort=new AbortController(),options={signal:abort.signal};
     const active=()=>!abort.signal.aborted&&capture.isConnected&&store.current();
+    const reading=root.querySelector('[data-v-reading]');
+    if(reading)window.addEventListener('storage',e=>{
+      if(active()&&e.key===ProjectReading.key(row))reading.hidden=!ProjectReading.read(row);
+    },options);
     let retrySuggestion,lastQuestion='';
     let tab='notes',records=[],messages=[],next=null,loading=0,sending=false,answer,delay,modal,restricted=false,sourceWarning='',ticket=0;
     const showError=(host,error)=>{if(active())host.innerHTML='<p role="alert" class="vm-error">'+

@@ -8,13 +8,13 @@ globalThis.ProjectStory=(()=>{
   const option=(value,name)=>'<option value="'+esc(value)+'">'+esc(name)+'</option>';
   function path(row,filter={}){
     const segment=filter.around?'around'+filter.around:filter.segment?'s'+filter.segment:'';
-    return ProjectSpace.path(row,'history',[segment,filter.kind,filter.origin].filter(Boolean).join('-'));
+    return ProjectSpace.path(row,'history',[segment,filter.kind,filter.origin,filter.since&&'since'].filter(Boolean).join('-'));
   }
   function parameters(mode){
     const parts=(mode||'').split('-');
     const [,around,segment]=/^(?:around([1-9]\d{0,5})|s([1-9]\d{0,5}|none))$/.exec(parts[0])||[];
     return {kind:parts.find(v=>Object.hasOwn(story.labels,v))||'',origin:parts.find(v=>Object.hasOwn(story.origins,v))||'',
-      around:Number(around)||null,segment:segment||null};
+      around:Number(around)||null,segment:segment||null,since:parts.includes('since')};
   }
   function tabs(row,raw){
     const tab=(mode,title,on)=>'<a href="'+ProjectSpace.path(row,'history',mode)+'"'+(on?' aria-current="page"':'')+'>'+title+'</a>';
@@ -38,7 +38,7 @@ globalThis.ProjectStory=(()=>{
       '<select aria-label="筛选脉络类型" data-vs-kind>'+option('','全部类型')+Object.entries(story.labels).map(pair=>option(...pair)).join('')+'</select>'+
       '<select aria-label="筛选收录来源" data-vs-origin hidden>'+option('','全部来源')+Object.entries(story.origins).map(pair=>option(...pair)).join('')+'</select>'+
       '<button type="button" class="v-link" data-vs="clear" hidden>清空</button></div>'+
-      '<div class="vs-info"><small role="status">正在读取项目记录…</small><div class="vs-page"></div></div>'+
+      '<div class="vs-info"><small role="status">正在读取项目记录…</small><div class="vs-reading"></div><div class="vs-page"></div></div>'+
       '<div class="vs-list"></div><div class="vs-more"></div></section>';
   }
   function cite(row,e){
@@ -53,7 +53,8 @@ globalThis.ProjectStory=(()=>{
     const tone=e.item?.kind==='blocker'&&e.item.state==='open'?'blocker':e.item?.kind==='hypothesis'&&e.item.state==='open'?'pending':e.type;
     const name=e.group==='log'?'需求变更':e.title;
     return '<li class="vs-entry" data-vs-type="'+tone+'">'+
-      '<time>'+esc(e.local.slice(11,16)||'')+'</time><div><div class="vs-entry-top"><strong>'+esc(name)+'</strong>'+cite(row,e)+'</div>'+
+      '<time>'+esc(e.local.slice(11,16)||'')+'</time><div><div class="vs-entry-top"><strong>'+
+      (e.delta?'<span class="vs-delta">'+esc(e.delta)+'</span>':'')+esc(name)+'</strong>'+cite(row,e)+'</div>'+
       (e.text?'<p>'+esc(FlowEvidence.clip(e.text,230))+'</p>':'')+(context?'<small>'+esc(context)+'</small>':'')+'</div></li>';
   }
   let cleanup;
@@ -66,10 +67,11 @@ globalThis.ProjectStory=(()=>{
     const segment=query('[data-vs-segment]'),kind=query('[data-vs-kind]'),origin=query('[data-vs-origin]'),search=query('input[type=search]');
     const info=query('.vs-info small'),pager=query('.vs-page'),list=query('.vs-list'),more=query('.vs-more');
     const draft=query('[data-vs=draft]'),clear=query('[data-vs=clear]'),initial=parameters(mode);
+    const reading=query('.vs-reading');
     const abort=new AbortController(),options={signal:abort.signal},key=ProjectSpace.userKey();
     const active=()=>!abort.signal.aborted&&host.isConnected&&rows.includes(row)&&key===ProjectSpace.userKey()&&!root.hidden;
     const limit=35;
-    let seq=0,data,start=null,loading=false,timer,cache;
+    let seq=0,data,start=null,loading=false,timer,cache,undo,since=initial.since;
     segment.value=initial.around?'around'+initial.around:initial.segment?'s'+initial.segment:'';
     if(segment.selectedIndex<0){
       const v=initial.around?'around'+initial.around:'s'+initial.segment;
@@ -77,23 +79,40 @@ globalThis.ProjectStory=(()=>{
       segment.add(new Option(story.scope(initial),v,false,true));
     }
     kind.value=initial.kind;origin.value=initial.origin;
-    const params=()=>({...parameters([segment.value,kind.value,origin.value].filter(Boolean).join('-')),query:search.value.trim()});
+    const params=()=>({...parameters([segment.value,kind.value,origin.value].filter(Boolean).join('-')),query:search.value.trim(),since});
+    const narrowed=filter=>!!(filter.segment||filter.around||filter.kind||filter.origin||filter.query);
+    function readBar(filter,diff){
+      const point=data.point;
+      if(!ProjectReading.available()){reading.replaceChildren();return;}
+      const label=point?'上次看到 '+story.time(point.at).slice(5,16):'只在本机保存已加载记录的版本，用于下次查看变化';
+      const canMark=!narrowed(filter)&&!data.failed&&data.events.length;
+      const mark=canMark&&(!point||diff.count||diff.missing);
+      reading.innerHTML=(point?'<button class="vs-since" type="button" aria-pressed="'+since+'" data-vs="since" title="'+
+        esc(label)+'">上次阅读后 <b>'+diff.count+'</b></button>':'')+
+        (mark?'<button type="button" class="v-link" title="'+esc(label)+'" data-vs="mark">看到这里</button>':'')+
+        (undo?'<button type="button" class="v-link" data-vs="undo">撤销标记</button>':
+          point?'<button type="button" class="v-link" data-vs="forget" title="只移除此项目在当前浏览器的阅读位置">清除标记</button>':'');
+    }
     function paint(){
       if(!active()||!data)return;
-      const filter=params(),filtered=story.select(data.events,filter);
-      const dirty=!!(filter.segment||filter.around||filter.kind||filter.origin||filter.query);
+      const filter=params(),diff=ProjectReading.compare(data,data.point);
+      const filtered=story.select(since?diff.events:data.events,filter);
+      const dirty=narrowed(filter)||since;
+      readBar(filter,diff);
       origin.hidden=!filter.origin&&!data.events.some(e=>e.item?.origin||e.item?.via);
       clear.hidden=!dirty;
       if(start===null)start=Math.max(0,filtered.length-limit);
       start=Math.max(0,Math.min(start,Math.max(0,filtered.length-1)));
       const visible=filtered.slice(start,start+limit),end=start+visible.length;
-      cache=ProjectContext.recap(data,filter,30);
+      cache=ProjectContext.recap(data,filter,30,diff);
       if(draft){
         draft.disabled=loading||!cache.lines.length||!!cache.privateOnly;
         draft.title=cache.privateOnly?'回顾含个人记录，不写入共享文档':filtered.length>30?'整理当前范围内最近 30 条':'整理当前筛选内的记录，手动确认后保存';
       }
-      info.textContent=join([filtered.length+' 条'+(dirty?' / 已加载 '+data.events.length+' 条':''),'由早到晚 · 北京时间',
-        filter.origin==='chat'?'只列在对话中确认记下的内容':filter.origin?'只列人工收录的摘要':filter.segment||filter.around?'只列明确关联的分段':'按发生时间和当前可见版本',data.notice,
+      info.title=since?ProjectReading.describe(data.point,diff):'按发生时间由早到晚排列，展示当前可见版本';
+      info.textContent=join([filtered.length+' 条'+(dirty?' / 已加载 '+data.events.length+' 条':''),
+        since&&ProjectReading.describe(data.point,diff,true),since?'北京时间':'由早到晚 · 北京时间',
+        !since&&(filter.origin==='chat'?'只列在对话中确认记下的内容':filter.origin?'只列人工收录的摘要':filter.segment||filter.around?'只列明确关联的分段':''),data.notice,
         cache.privateOnly?'含仅自己可见的手记，不能转为共享文档':filtered.length>30?'草稿节选最近 30 条':'']);
       pager.innerHTML=filtered.length>limit?'<button type="button" class="v-link" data-vs="prev"'+(!start?' disabled':'')+
         '>更早</button><span>'+(start+1)+'–'+end+'</span><button type="button" class="v-link" data-vs="next"'+
@@ -108,7 +127,9 @@ globalThis.ProjectStory=(()=>{
         html+=card(row,item);
       }
       list.innerHTML=html?html+'</ol></section>':'<div class="v-empty">'+
-        (dirty?'没有符合条件的记录。可以清空筛选，或核对「未关联分段」。':'暂无可查看的记录。')+'</div>';
+        (since&&!data.point?'在全部记录里标记一次，下次回来可直接看变化。':
+          since&&!diff.count?'已加载范围内暂无新增或更新的记录。':
+          dirty?'没有符合条件的记录。可以清空筛选，或核对「未关联分段」。':'暂无可查看的记录。')+'</div>';
       more.innerHTML=data.next?'<button type="button" data-vs="more" class="v-link">加载更早的手记</button>':'';
     }
     async function load(older=false){
@@ -123,7 +144,7 @@ globalThis.ProjectStory=(()=>{
         paint();
       }catch(err){
         if(!active()||seq!==n)return;
-        data=cache=null;list.replaceChildren();pager.replaceChildren();more.replaceChildren();
+        data=cache=null;list.replaceChildren();pager.replaceChildren();more.replaceChildren();reading.replaceChildren();
         info.textContent=err instanceof TypeError?'网络异常，请重试。':err.message;
       }finally{
         if(active()&&seq===n){loading=false;list.removeAttribute('aria-busy');}
@@ -132,7 +153,10 @@ globalThis.ProjectStory=(()=>{
     function filter(){
       start=null;
       const url=path(row,params());
-      if(location.hash!==url)history.replaceState(history.state,'',url);
+      if(location.hash!==url){
+        history.replaceState(history.state,'',url);
+        ProjectSpace.recent(row,'history',url.split('/')[3]);
+      }
       paint();
     }
     search.oninput=()=>{clearTimeout(timer);timer=setTimeout(filter,120);};
@@ -142,7 +166,24 @@ globalThis.ProjectStory=(()=>{
       if(!b||b.disabled||!active())return;
       const op=b.dataset.vs;
       if(op==='clear'){
-        kind.value=search.value=origin.value=segment.value='';filter();search.focus();
+        kind.value=search.value=origin.value=segment.value='';since=false;filter();search.focus();
+      }else if(op==='since'){
+        since=!since;filter();
+        query('[data-vs=since]')?.focus({preventScroll:true});
+      }else if(['mark','forget','undo'].includes(op)&&data&&!loading){
+        try{
+          const old=data.point;
+          if(op==='mark'&&narrowed(params()))return;
+          if(op==='undo'&&(!undo||JSON.stringify(old)!==JSON.stringify(undo.after)))throw Error('阅读位置已变化，请先刷新。');
+          const value=op==='undo'?undo.before:op==='mark'?ProjectReading.create(row,data):null;
+          ProjectReading.replace(row,old,value);
+          const was=since;
+          since=op==='undo'?undo.was:false;
+          data.point=value;
+          undo=op==='undo'?null:{before:old,after:value,was};
+          filter();
+          toast(op==='undo'?'已撤销阅读标记':value?'已在本机标记 '+value.items.length+' 条记录，下次可查看变化':'已清除本机阅读标记');
+        }catch(error){toast(error.message);}
       }else if(op==='history')ProjectInbox.show(row,true);
       else if(op==='reload'||op==='more'){if(!loading)void load(op==='more');}
       else if(op==='draft'&&cache&&!loading){
@@ -156,6 +197,11 @@ globalThis.ProjectStory=(()=>{
     };
     const changed=()=>{if(!document.hidden&&active())void load();};
     document.addEventListener('project-suggestions-closed',changed,options);
+    window.addEventListener('storage',event=>{
+      if(active()&&data&&event.key===ProjectReading.key(row)){
+        undo=null;data.point=ProjectReading.read(row);start=null;paint();
+      }
+    },options);
     ProjectSync.watch(host,row,changed);
     cleanup=()=>{abort.abort();clearTimeout(timer);};
     void load();

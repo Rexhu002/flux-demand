@@ -229,6 +229,11 @@ async function main(){
     await sync(page,url+projects,out);
     await page.context().close();page=await fresh(true);
     await sync(page,url+'/?edition=v2#projects',out,query);
+    const reading=require('./project-reading.cjs');
+    await page.context().close();page=await fresh();
+    await reading(page,url+projects,out);
+    await page.close();page=await fresh();
+    await reading(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

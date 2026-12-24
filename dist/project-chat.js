@@ -285,7 +285,7 @@ globalThis.FlowProjectChat=(()=>{
         if(res.row)choose(String(res.row.id));
         if(res.inbox&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
-        const localHistory=project(res.row)&&FlowEvidence.historyQuestion(text);
+        const localHistory=project(res.row)&&(FlowEvidence.historyQuestion(text)||ProjectReading.question(text));
         const model=companyModel&&res.row&&!res.intent&&!localHistory&&!/还没有生成建议/.test(res.reply);
         turn('user',text,model?'发给公司 AI':'');draft='';
         const ticket=++request;

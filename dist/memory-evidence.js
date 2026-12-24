@@ -40,7 +40,7 @@ globalThis.FlowEvidence=(()=>{
     for(const f of feedback)if(f.demandId===row.id){
       records.push({group:'follow',title:join(['跟进',f.status,f.dueDate&&'截止 '+f.dueDate]),
         text:[f.text,f.updates?.at(-1)?.note&&'最新跟进 · '+f.updates.at(-1).note].filter(Boolean).join('\n'),
-        at:f.updatedAt||f.createdAt,source:source('follow')});
+        at:f.updatedAt||f.createdAt,source:source('follow',{id:f.id})});
     }
     for(const r of refs)if(r.lines?.length)records.push({group:'follow',title:join(['第 '+r.segment+' 段',r.method==='did'?'DID':'普通实验','引用快照']),
       text:join([r.date,r.lines.join('\n')]),at:r.at,source:source('follow',{id:r.id,segment:r.segment}),reference:true});

@@ -4,6 +4,8 @@
 
 ### V2 项目提醒
 
+[个人阅读位置](dist/project-reading.js) 按当前工作区、账号与项目隔离。只在浏览器保存时间与最多 1024 对记录、版本摘要值。对照时先匹配未变版本再匹配更新，避免相同时间戳覆盖。项目脉络与本地对话共用当前权限下的记录投影，不从标记还原正文。
+
 `dist/project-focus.js` 负责纯规则，`dist/project-attention.js` 统一组装目录、概览和本地问答。复用 `project-progress.js` 的到期和跟进、`project-inbox.js` 的待确认计数、`project-writer.js` 的分段快照与 `project-docs.js` 的文档依据。展示键只用来识别本地忽略项，不能作为授权凭据。服务端的紧凑投影与演练共用同一组筛选规则。改动请跑 `tests/project-focus.test.mjs`、`tests/project-memory.test.mjs`、`tests/project-agent.test.mjs` 和项目记忆浏览器走查。
 
 ## 项目空间 V2
