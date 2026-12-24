@@ -278,7 +278,11 @@ test('Ruliu group change seals a hydrated stage, validates all shares and SIDs, 
   for(const effectiveDate of ['2999-01-01','2020-11-20','2020-02-30'])assert.equal((await post({effectiveDate})).status,422);
   assert.equal((await post({segment:2})).status,409);
   const receipt=await ok(post({}),201),path='suggestions/'+receipt.id;
-  assert.doesNotMatch(JSON.stringify(receipt),/b1|实验组|sid/);
+  // A random UUID can legitimately contain the bytes "b1". Validate every
+  // field of the public receipt, including the absence of any extra payload.
+  assert.match(receipt.id,/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/);
+  assert.deepEqual(receipt,{id:receipt.id,status:'pending',version:1,
+    expiresAt:new Date(receipt.expiresAt).toISOString(),decidedAt:null,resultVersion:null});
   const stale=await ok(call('suggestions',fromChat(groupUpdate,'other'),token),201);
   assert.deepEqual(await read(),initial);
   const preview=await ok(call(path));assert.equal(preview.before.arms[1].share,50);
