@@ -288,6 +288,7 @@
 !dist/memory-lessons.js
 !tests/project-lessons.test.mjs
 !dist/memory-store.js
+!dist/project-memory-follow.js
 !dist/project-sync.js
 !dist/project-recall.js
 !tests/project-recall.test.mjs

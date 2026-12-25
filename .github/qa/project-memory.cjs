@@ -316,6 +316,11 @@ async function main(){
     await switching(page,url+projects,out);
     await page.close();page=await fresh();
     await switching(page,url+'/?edition=v2#projects',out,query);
+    const convert=require('./project-convert.cjs');
+    await page.close();page=await fresh();
+    await convert(page,url+projects,out);
+    await page.close();page=await fresh();
+    await convert(page,url+'/?edition=v2#projects',out,query);
     const minutes=require('./project-minutes.cjs');
     await page.close();page=await fresh();
     await minutes(page,url+projects,out);

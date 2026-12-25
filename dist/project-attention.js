@@ -173,7 +173,7 @@ globalThis.ProjectAttention=(()=>{
       if(kind==='blocker'&&item.done&&latest.mine&&!item.stale&&!latest.personal){
         MemoryPanel.review(r,latest,null,item.done);
       }else if(kind==='blocker'&&!item.done&&!latest.personal){
-        feedbackForm(null,r.id,r.id,{text:latest.text,sourceMemory:{id:latest.id,version:latest.version}});
+        ProjectMemoryFollow.draft(r,latest);
       }else if(kind==='review'&&latest.mine&&(!doc||ProjectWriter.docs(r).some(d=>d.id===doc.id&&!d.archived&&d.version===doc.version))){
         MemoryPanel.review(r,latest,doc);
       }else throw Error('依据或权限已变化，请刷新后核对。');

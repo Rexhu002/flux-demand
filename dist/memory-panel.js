@@ -148,12 +148,11 @@ globalThis.MemoryPanel=(()=>{
     const same=n.personal===(row.visibility==='private');
     const editable=n.mine&&same&&!history&&!readonly(row)&&n.state!=='withdrawn';
     const open=n.state==='open',actionable=open&&['blocker','hypothesis'].includes(n.kind);
-    const feedback=!history&&feedbackRecords().find(f=>f.demandId===row.id&&f.sourceMemory?.id===n.id&&
-      (!n.previousDecision||f.sourceMemory.version>n.previousDecision.version));
+    const feedback=!history&&ProjectMemoryFollow.linked(row,n);
     const status=editable&&suggested?.id===n.id&&suggested.version===n.version&&
       ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
-    const follow=feedback?link(ProjectSpace.path(row,'follow'),'跟进 · '+feedback.status):
-      open&&!readonly(row)&&!n.personal&&same&&row.state!=='已结束'?button('follow','转为跟进'):'';
+    const follow=feedback?link(ProjectMemoryFollow.path(row,feedback),'跟进 · '+feedback.status):
+      open&&same&&ProjectMemoryFollow.eligible(row)?button('follow',ProjectMemoryFollow.label(n)):'';
     const actions=editable?((actionable?button('verify',n.kind==='blocker'?'标记解决':'复核假设'):
       !open?button('reopen','重新打开'):'')+(ProjectIntake.canReply(row,n)?button('reply',n.kind==='decision'?'模拟群决定':'模拟群回复'):'')+
       (open&&n.kind==='decision'&&!model.generated(n)?button('supersede','更新决定'):'')+
@@ -167,7 +166,7 @@ globalThis.MemoryPanel=(()=>{
       '<div class="vm-ref">'+link(path(row,n.id,old.version),'上个决定 v'+old.version+(old.segment?' · 第 '+old.segment+' 段':''))+
       (n.op==='correct'?' · 决定更新于 '+esc(activityTime(n.decisionAt)):'')+'</div></div>':'';
     const flags=history?[]:model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
-    return '<article class="vm-note" data-record="'+esc(n.id)+'"><div class="vm-meta">'+badge(n)+
+    return '<article class="vm-note" data-record="'+esc(n.id)+'" data-memory-version="'+Number(n.version)+'"><div class="vm-meta">'+badge(n)+
       '<span>'+esc(meta)+'</span>'+(history?'<small>'+esc(model.operations[n.op])+' · v'+n.version+'</small>':'')+'</div>'+
       (flags.length?'<small class="vm-review">'+esc(flags.join(' · '))+'，引用前请复核</small>':'')+
       '<p>'+esc(n.text)+'</p>'+prior+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
@@ -367,9 +366,9 @@ globalThis.MemoryPanel=(()=>{
           output.innerHTML=resolution||previous?'<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>'+
             (previous?'决定已更新':'阻塞已解决')+'</strong>'+
             link(path(row,n.id,n.version),'查看记录 · v'+n.version)+'</div><p>'+esc(clip(previous?n.text:n.result))+'</p></div>':
-            '<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
+            '<div class="vm-saved" data-record="'+esc(n.id)+'" data-memory-version="'+Number(n.version)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
             '</strong>'+button('correct','更正')+'</div><p>'+esc(clip(n.text))+'</p><div class="v-tools">'+link(path(row,n.id,n.version),'查看原文')+
-            (!n.personal&&row.state!=='已结束'?button('follow','转为跟进'):'')+'</div>'+
+            (!n.personal&&ProjectMemoryFollow.eligible(row)?button('follow',ProjectMemoryFollow.label(n)):'')+'</div>'+
             (proposed?'<div class="vm-suggest">当前仍为「'+esc(row.state)+'」 '+propose(n,proposed)+'</div>':'')+'</div>';
           if(panel)choose('notes');
         }
@@ -721,12 +720,15 @@ globalThis.MemoryPanel=(()=>{
         if(active()&&b.isConnected)ProjectInbox.compose(row,evidence);
         return;
       }
+      if(op==='follow'){
+        const version=Number(b.closest('[data-record]').dataset.memoryVersion);
+        const latest=await ProjectMemoryFollow.verify(row,{id,version});
+        if(active()&&b.isConnected)ProjectMemoryFollow.draft(row,latest);
+        return;
+      }
       const n=records.find(n=>n.id===id)||(await store.load({history:id,limit:1})).items[0];
       if(!n||!active()||n.state==='withdrawn'||readonly(row))return;
       if(op==='reply')return ProjectIntake.reply(row,n);
-      if(op==='follow'&&!n.personal&&row.visibility!=='private'){
-        return feedbackForm(null,row.id,row.id,{text:n.text,sourceMemory:{id:n.id,version:n.version}});
-      }
       if(n.mine&&['verify','correct','reopen','withdraw','supersede'].includes(op))revise(n,op);
     }
     root.addEventListener('click',e=>{

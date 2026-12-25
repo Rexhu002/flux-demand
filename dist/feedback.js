@@ -63,7 +63,8 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
   const memory=item?.sourceMemory||draft?.sourceMemory;
   const origin=item?.sourceDoc||draft?.sourceDoc;
   const doc=origin&&project&&ProjectWriter.docs(project).find(d=>d.id===origin.id);
-  const context=memory?'<p class="v-doc-origin">'+icon('docs')+'项目记忆 · v'+Number(memory.version)+' · 已带入原文，可改为行动项</p>':doc?'<p class="v-doc-origin">'+icon('docs')+esc(doc.title)+' · v'+Number(origin.version)+
+  const memoryHint=item?'创建时关联的手记版本':draft?.memoryKind==='hypothesis'?'待验证 · 保存跟进不会确认假设':'已带入原文，可改为行动项';
+  const context=memory&&project?'<p class="v-doc-origin">'+icon('docs')+'项目记忆 · v'+Number(memory.version)+' · '+memoryHint+'</p>':doc?'<p class="v-doc-origin">'+icon('docs')+esc(doc.title)+' · v'+Number(origin.version)+
     (doc.version===origin.version?'':' · 文档已更新')+'</p>':'';
   const linkedRows=rows.filter(r=>!r.archived||r.id===link);
   const history=item?.updates.length?'<section class="feedback-history"><h3>跟进记录</h3><ol>'+[...item.updates].reverse().map(u=>'<li><small>'+esc(activityTime(u.at))+' · '+esc(u.status)+'</small><p>'+esc(u.note)+'</p></li>').join('')+'</ol></section>':'';
@@ -141,6 +142,10 @@ document.addEventListener('submit',async e=>{
   const another=!old&&e.submitter?.hasAttribute('data-feedback-continue');
   submit.disabled=true;form.inert=true;form.dataset.editorSaving='';
   try{
+    if(!old&&demoMode&&entry.sourceMemory&&projectFeedback()){
+      await ProjectMemoryFollow.verify(rows.find(r=>r.id===entry.demandId),entry.sourceMemory);
+      if(!form.isConnected)return;
+    }
     await writeCollections({feedback:old?items.map(f=>f.id===id?entry:f):[...items,entry]});
   }catch(ex){error.textContent=ex.message;submit.disabled=false;return;}
   finally{form.inert=false;delete form.dataset.editorSaving;}

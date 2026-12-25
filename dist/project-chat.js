@@ -212,9 +212,12 @@ globalThis.FlowProjectChat=(()=>{
         if(m.stale)return '<div class="pc-assistant">'+expired(m)+'</div>';
         if(m.journal&&canSave){
           const n=m.journal;
+          const source=project(row),existing=ProjectMemoryFollow.linked(source,n);
+          const follow=existing?destination('跟进 · '+existing.status,ProjectMemoryFollow.path(row,existing)):
+            !n.resolved&&ProjectMemoryFollow.eligible(source)?'<button type="button" class="scene-link" data-pj-follow="'+i+'">'+ProjectMemoryFollow.label(n)+'</button>':'';
           return '<div class="pc-assistant pj-receipt"><strong>'+(n.resolved?'阻塞已解决':n.replaced?'决定已更新':'已记下 · '+esc(FlowMemory.kinds[n.kind]))+'</strong><small>'+
             esc([n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'手记 v'+n.version].filter(Boolean).join(' · '))+'</small>'+
-            '<div class="pc-links">'+destination('查看手记',ProjectSpace.path(row,'memory',n.id,n.version))+
+            '<div class="pc-links">'+destination('查看手记',ProjectSpace.path(row,'memory',n.id,n.version))+follow+
             (n.hint?'<button class="scene-link" type="button" data-pj-status="'+i+'">核对状态 → '+esc(n.hint)+'</button>':'')+'</div></div>';
         }
         if(m.answer?.lessons){
@@ -385,6 +388,20 @@ globalThis.FlowProjectChat=(()=>{
           root.closest('dialog')?.close();
         }catch(error){notice(error.message,true);}
       };
+      for(const b of root.querySelectorAll('[data-pj-follow]'))b.onclick=async()=>{
+        const target=project(row),n=memory[Number(b.dataset.pjFollow)]?.journal;
+        const current=()=>b.isConnected&&root.contains(b)&&project(row)===target&&scope===ProjectSpace.userKey();
+        if(b.disabled||!current())return;
+        b.disabled=true;
+        try{
+          const latest=await ProjectMemoryFollow.verify(target,n);
+          if(!current())return;
+          root.closest('dialog')?.close();
+          ProjectMemoryFollow.draft(target,latest);
+        }catch(error){
+          if(current())notice(error.message,true);
+        }finally{b.disabled=false;}
+      };
       for(const b of root.querySelectorAll('[data-pj-status]'))b.onclick=async()=>{
         const item=memory[Number(b.dataset.pjStatus)],n=item?.journal||item?.answer?.suggestion;
         if(b.disabled)return;
@@ -532,7 +549,8 @@ globalThis.FlowProjectChat=(()=>{
             turn('user',resolved?n.result:n.text,'');
             const hint=ProjectFocus.statusChange(target,n,activeSegment(target));
             turn('assistant','手记已保存');
-            memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,segment:n.segment,hint,resolved,replaced:n.op==='supersede'};
+            memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,segment:n.segment,hint,resolved,replaced:n.op==='supersede',
+              previousDecision:n.previousDecision?{version:n.previousDecision.version}:undefined};
             restore();
           }});
         }
