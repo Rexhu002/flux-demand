@@ -111,6 +111,9 @@ globalThis.ProjectAttention=(()=>{
   function line(item,full,until,details){
     const {row,id,kind}=item;
     const side=full?'<div class="va-project">'+go(row,'','',row.title)+'<small>AD-'+row.id+' · '+esc(demandOwnerText(row))+'</small></div>':'';
+    if(item.reload)return '<article data-va-id="'+id+'" data-kind="reviewReady">'+side+
+      '<div class="va-body"><div class="va-main"><span class="va-label">实验复核</span><strong>'+esc(item.title)+'</strong></div></div>'+
+      '<div class="va-ops"><button class="v-link" type="button" data-v-recheck="'+row.id+'">重新读取项目</button></div></article>';
     const toggle='<button type="button" class="v-link va-expand" data-va="evidence" aria-expanded="'+details+'">'+
       (details?'收起依据':'看依据')+icon('down')+'</button>';
     return '<article data-va-id="'+id+'" data-kind="'+kind+'">'+side+
@@ -392,10 +395,11 @@ globalThis.ProjectAttention=(()=>{
     if(!allowed()||row&&(!rows.includes(row)||!eligible(row)))return {
       title:'需要关注',lines:[],notice:'仅能核对当前可见的在办项目。'};
     const work=row?[projectProgress.one(row)]:projectProgress.list(rows,feedbackRecords(),reportToday()).filter(w=>w.row.visibility!=='private');
-    const progress=FlowMemory.reviewQuestion(question);
+    const key=ProjectSpace.userKey(),progress=FlowMemory.reviewQuestion(question);
     if(progress&&!row)return {title:'复核进度',lines:[],notice:'选择一个项目，核对当时约定的复核条件。',focus:true,privateOnly:true};
     const [inspect,feed]=await Promise.all([read(work.slice(0,limit),null,!!row,progress),
       progress?null:reviews.list(row).catch(()=>({enabled:true,items:[],error:true}))]);
+    if(key!==ProjectSpace.userKey()||!allowed()||row&&!rows.includes(row))throw Error('当前空间已变更，请重新核对。');
     const {items,warning,waiting}=inspect();
     if(progress)return {title:'本段复核进度',focus:true,privateOnly:true,
       lines:waiting.slice(0,4).map(({note,message})=>({title:message,text:note.text,

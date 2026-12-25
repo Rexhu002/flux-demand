@@ -83,6 +83,7 @@
 .va-receipt{padding:10px 14px;background:color-mix(in srgb,var(--leaf) 42%,var(--surface));border-radius:9px}
 #project-space .va-receipt p{display:grid;grid-template-columns:5em minmax(0,1fr);color:var(--ink);margin:0;overflow-wrap:anywhere}
 #project-space .va-receipt p+p{margin-top:6px}
+.va-receipt time{white-space:nowrap}
 .va-receipt p strong{color:var(--muted);font-weight:500}
 .va-receipt .va-risk{padding-top:6px;border-top:1px solid var(--vline)}
 .va-receipt+small{display:block;margin-top:8px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

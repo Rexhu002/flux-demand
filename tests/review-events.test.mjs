@@ -343,3 +343,45 @@ test('a definition change before commit wins even after three valid days were re
   await check(h);
   assert.equal(count(h),0);
 });
+
+test('external DID waits for all baseline placements, then notifies once for two comparisons from the original decision',async t=>{
+  const h=reviewHost(t,{env:{FLOWDESK_EXPERIMENT_SOURCES:JSON.stringify({default:[{id:'mock',label:'样例',
+    url:'http://127.0.0.1:8091/v1/experiment-data/query'}]})}});
+  // Inline measurements are complete. A missing external baseline must not
+  // make the review fall back to those workspace measurements.
+  await h.save(experiment({arms:3,places:['first','second']}));
+  await json(h.call('/api/experiment-data?view=settings',{source:'mock'}));
+  const [decision]=await h.capture();
+  let corrected=false,requests=0;
+  const adapter=async(url,options)=>{
+    const q=JSON.parse(options.body);
+    requests++;
+    const result=mockExperimentResult(q,day(7),'groups');
+    // The synthetic source normally outputs no_data on the first of the
+    // month. Return an explicit zero on that day once it is corrected.
+    for(const entry of result.days)if(entry.date===day(1)){
+      const groups=Object.fromEntries(q.arms.map(a=>[a.id,{impressions:100,clicks:0,spend:0,deep:0}]));
+      entry.placements.first={status:'ready',groups};
+      if(corrected){entry.status='ready';entry.placements.second={status:'ready',groups};}
+    }
+    return Response.json(result);
+  };
+  await tickExperimentSources(h.db,h.env,adapter);
+  const pending=await h.review();
+  assert.equal(pending.coverage.method,'did');
+  assert.equal(pending.coverage.baselineDays,2);
+  assert.equal(pending.coverage.pairedDays,3);
+  assert.ok(pending.coverage.gaps.some(g=>g.code==='BASELINE_GAP'));
+  await check(h);
+  h.db.batch([h.db.prepare('UPDATE experiment_runs SET last_attempt=0')]);
+  await json(h.call('/api/experiment-data?id=1&segment=1',{configVersion:pending.coverage.versions[0]}),202);
+  corrected=true;
+  await tickExperimentSources(h.db,h.env,adapter);
+  h.restart();await check(h,1);await check(h);
+  const [event]=(await events(h)).items;
+  assert.equal(event.evidence.decision.id,decision.id);
+  assert.equal(event.evidence.coverage.source,'external');
+  assert.deepEqual(event.evidence.coverage.comparisons.map(c=>[c.pre,c.post]),[[3,3],[3,3]]);
+  assert.deepEqual(event.evidence.coverage,(await h.review()).coverage);
+  assert.equal(requests,2);
+});

@@ -59,10 +59,15 @@ globalThis.ProjectReviews=(()=>{
     const seen=new Set(),ready=[];
     for(const receipt of feed.items){
       const row=projects.get(receipt.demand);
-      if(!row||activeSegment(row).number!==receipt.evidence.coverage.segment||
-        workspaceState.access.demandVersions?.[row.id]!==receipt.demandVersion)continue;
+      if(!row)continue;
       seen.add(row.id+'/'+receipt.note.id);
-      ready.push(fromEvent(row,receipt));
+      if(activeSegment(row).number!==receipt.evidence.coverage.segment||
+          workspaceState.access.demandVersions?.[row.id]!==receipt.demandVersion){
+        // The API has checked this event against a newer workspace. Show
+        // only the existence of a receipt, never combine different versions.
+        ready.push({id:'receipt-'+receipt.eventId,row,kind:'reviewReady',label:'实验复核',reload:true,
+          receipt,title:'项目版本已更新',brief:'重新读取后可查看复核依据',reason:'请先重新读取项目，再核对实验。'});
+      }else ready.push(fromEvent(row,receipt));
     }
     const other=local.filter(t=>{
       if(!t.note||!t.snapshot||!['action','review'].includes(t.kind))return true;
@@ -77,15 +82,16 @@ globalThis.ProjectReviews=(()=>{
     const {coverage:c,decision,demandVersion}=event.evidence;
     const date=new Date(Date.parse(event.created)+28800000).toISOString().slice(0,16).replace('T',' ');
     const p=c.period;
-    const range=c.method==='did'?'基线 '+p.start+' 至 '+p.baselineEnd+' · 干预 '+p.intervention+' · 截至 '+p.through:
-      p.start+' 至 '+p.through;
+    const day=value=>'<time>'+esc(value)+'</time>';
+    const range=c.method==='did'?'基线 '+day(p.start)+' 至 '+day(p.baselineEnd)+' · 干预 '+day(p.intervention)+' · 截至 '+day(p.through):
+      day(p.start)+' 至 '+day(p.through);
     const source=c.source==='external'?'外部取数':'工作区';
     const basis=[source,c.method==='did'?'DID':'普通实验',experimentMetricSpec(c).label,...c.places].join(' · ');
     const changes=c.versions.length?' · 数据版本 '+c.versions[0]:'';
     return '<div class="va-receipt">'+
       (decision?'<p><strong>同次决定</strong>'+esc(decision.text)+'</p>':'')+
       '<p><strong>复核约定</strong>'+esc(event.note.text)+'</p>'+
-      '<p><strong>到期依据</strong><span>'+esc(basis)+'<br>'+esc(range)+'<br>'+esc(pairText(c)+' · '+c.required+' 项比较')+'</span></p>'+
+      '<p><strong>到期依据</strong><span>'+esc(basis)+'<br>'+range+'<br>'+esc(pairText(c)+' · '+c.required+' 项比较')+'</span></p>'+
       '<p class="va-risk"><strong>人工判断</strong>'+esc(c.risk)+'</p></div>'+
       '<small>'+esc('触发于 '+date+' 北京时间 · 项目版本 '+demandVersion+changes)+'</small>'+
       (event.demandVersion!==demandVersion?'<small>项目已有更新。上方保留触发时的依据，请核对最新实验。</small>':'');

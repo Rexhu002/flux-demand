@@ -40,8 +40,8 @@ async function verify(){
     await page.goto(base+'/?edition=v2#projects'+(hash?'/'+hash:''));
   }
   const auth='Basic '+Buffer.from('owner:'+password).toString('base64');
-  async function save(last,revision){
-    const row={...experiment({last,places:['详情页','推荐卡']}),title:'推荐卡排序'};
+  async function save(last,revision,title='推荐卡排序'){
+    const row={...experiment({last,places:['详情页','推荐卡']}),title};
     const response=await fetch(base+'/api/workspace',{method:'POST',headers:{authorization:auth,'content-type':'application/json'},
       body:JSON.stringify({revision,changes:[{c:'demands',k:'1',v:row}]})});
     assert.equal(response.status,200,await response.text());
@@ -93,6 +93,17 @@ async function verify(){
     for(const match of [/先不放量/,/基线 3\/3 天/,/干预后 3\/3 天/,/暂不能判断分流/,/详情页/,/推荐卡/])
       await visible('.va-receipt',match);
     await shot('03-evidence');
+    // A different device changes this project while the inbox is visible.
+    // A receipt must not silently disappear or expose stale details.
+    await save(7,2,'推荐卡排序 · 更新后');
+    await q('[data-va=refresh]').click();
+    await visible(card+' [data-v-recheck]',/重新读取项目/);
+    assert.equal(await q('.va-receipt').count(),0);
+    await q(card+' [data-v-recheck]').click();
+    await visible(card,/推荐卡排序 · 更新后/);
+    await q(card+' [data-va=evidence]').click();
+    await visible(card,/项目已有更新/);
+    assert.equal(count(),1);
     await q(card+' [data-va=snooze]').click();
     await visible('[data-va=later]',/已收起 1/);
     await browser.close();browser=null;
