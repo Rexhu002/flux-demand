@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 function workspace(){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},URL,Intl});
-  for(const file of ['china-calendar','workflow','did','segment-model','segments','experiments','revenue','reports','group-report','demand-daily','workspace-profile','home','assistant']){
+  for(const file of ['experiment-core','china-calendar','workflow','did','segment-model','segments','experiments','revenue','reports','group-report','demand-daily','workspace-profile','home','assistant']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
   }
   vm.runInContext("companyProfile={primary_metric:'cost',metricLabel:'消耗',threshold:10};reportToday=()=> '2026-12-10';",ctx);

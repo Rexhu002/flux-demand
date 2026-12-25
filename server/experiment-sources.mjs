@@ -1,3 +1,4 @@
+import '../dist/project-docs.js';
 // Version 1 is a read-only adapter contract. Everything sent over the wire is built here.
 const expDayMs=86400000, expRetry=30*60000, expCooldown=60000;
 const expMetrics=['impressions','clicks','spend','deep'];
@@ -519,7 +520,15 @@ async function computeSegmentOverviews(db,specs){
     const result=overviews.get(r.version),key=JSON.stringify([r.version,r.control,r.treatment]);
     const values=side=>Object.fromEntries(expMetrics.map(k=>[k,r[side+'_'+k]]));
     const pair={control:r.control,treatment:r.treatment,split:r.control!=='control',n:r.n,first:r.first,last:r.last};
-    if(r.phase==='ab')result.pairs.push({...pair,a:values('a'),b:values('b')});
+    if(r.phase==='ab'){
+      // A valid period ratio can hide an unusable day. Count only dates on
+      // which the primary ratio was defined for both sides, without changing totals.
+      for(const k of Object.keys(ratios)){
+        const n=r['count_'+k];
+        if(n!==r.n)(pair.metricDays??={})[k]={n,first:r['min_'+k],last:r['max_'+k]};
+      }
+      result.pairs.push({...pair,a:values('a'),b:values('b')});
+    }
     else if(r.phase==='pre')pre.set(key,r);
   }
   for(const post of results.filter(r=>r.phase==='post')){
@@ -558,6 +567,19 @@ function overviewSpec(company,version,config,arms,did,last,places=config.placeme
   return {company,version,places,arms:arms.map(a=>a.id),controls,treatments,controlId:controls[0],treatmentId:treatments[0],
     from:expMin(config.first,didStart),first:config.first,last,cut:allowed?did.intervention:null,preEnd:allowed?did.baselineEnd||expShift(did.intervention,-1):null,
     didStart,sidStart:config.sidStart||'',windowConfigured:!!did,didEnd:allowed?expMin(last,did.end):null,launch:config.launch||''};
+}
+
+// A configured but pending source must not silently fall back to a different
+// set of observations. Keep credentials, adapter addresses and SID lists local.
+export function reviewSourceKey(source,row){
+  return source&&(!row||experimentSpec(row))?'external-'+globalThis.ProjectDocs.mark(source):'workspace';
+}
+export async function storedReviewRun(db,env,company,id,source){
+  try{
+    if(!registeredSources(env,company).some(s=>s.id===source))return {error:'SOURCE_UNAVAILABLE'};
+  }catch{return {error:'SOURCE_UNAVAILABLE'};}
+  const [run]=await experimentSummaries(db,company,[id],source,null,false,true,false);
+  return run;
 }
 
 // Read only the latest paired, ordinary-analysis day for each placement of the current segment.
@@ -649,7 +671,23 @@ async function experimentSummaries(db,company,ids,source,scope,compact,overview,
   }
   if(specs.length){
     const totals=await segmentOverviews(db,specs);
-    for(const run of runs.values())run.overview=totals.get(run.configVersion);
+    for(const run of runs.values()){
+      run.overview=totals.get(run.configVersion);
+      run.watchSource=reviewSourceKey(source);
+    }
+    // A failed refresh can retain valid old values on an earlier page.
+    // Mark just those placements, even when yesterday's read succeeded.
+    const multi=specs.filter(s=>s.places.length>1);
+    if(multi.length){
+      const {results}=await db.prepare(`SELECT DISTINCT d.version,p.key place
+        FROM json_each(?) s JOIN experiment_days d ON d.version=s.value->>'$.version'
+        JOIN json_each(d.payload,'$.placements') p
+        WHERE d.day BETWEEN s.value->>'$.from' AND s.value->>'$.last'
+          AND d.payload->>'$.retry'=1 AND p.value->>'$.refreshError' IS NOT NULL`).bind(JSON.stringify(multi)).all();
+      const failed=new Set(results.map(r=>JSON.stringify([r.version,r.place])));
+      for(const run of runs.values())for(const place of run.placements)
+        if(failed.has(JSON.stringify([run.configVersion,place.placement])))place.failed=true;
+    }
   }
   if(windows.length)await appendDidSummaries(db,visible,args,windows,runs);
   return [...runs.values()];

@@ -12,9 +12,14 @@ import {verifiedInfoflowReceiver} from '../infoflow/bridge.mjs';
 
 export async function rehearseProject(visit){
   const dir=await mkdtemp(join(tmpdir(),'flowdesk-bridge-')),password=randomUUID(),token=randomUUID(),im=randomUUID();
+  const reader=randomUUID(),proposer=randomUUID(),evidenceReader=randomUUID();
   const company='default',demandIds=['1001'],apps=[
     {id:'local',company,label:'本地分析助手',demandIds,token,actions:['project.context.read','project.sid.read','analysis.submit','memory.propose']},
-    {id:'group',company,label:'项目群机器人',demandIds,token:im,actions:['memory.propose']}];
+    {id:'group',company,label:'项目群机器人',demandIds,token:im,actions:['memory.propose']},
+    {id:'reader',company,label:'证据阅读',demandIds,token:reader,actions:['project.context.read','project.analysis.read','project.review.read']},
+    {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,
+      actions:['project.context.read','project.memory.read','project.analysis.read','project.review.read','project.memory.lookup']},
+    {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
   const app=spawn(process.execPath,['server/local.mjs'],{cwd:new URL('../../',import.meta.url),env:{
     DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps)}});
   try{
@@ -39,7 +44,7 @@ export async function rehearseProject(visit){
     const enable=(connector,enabled=true,generation='')=>owner('/api/agent/v1/connectors',{connector,enabled,generation});
     const client=projectClient({url,company,token});
     await assert.rejects(client.capabilities(),{status:401});
-    await enable('local');await enable('group');
+    for(const app of apps)await enable(app.id);
     assert.deepEqual((await client.capabilities()).actions,apps[0].actions);
     const list=await Array.fromAsync(client.projects());
     assert.deepEqual(list.map(i=>i.demandId),['1001']);
@@ -49,7 +54,7 @@ export async function rehearseProject(visit){
     console.log('PASS authorized project and current segment with a standalone client');
     const values=(a,b)=>({[control.id]:a,[treatment.id]:b});
     const result={schemaVersion:1,analysisId:'mock-1',demandId:snapshot.project.demandId,segment:exp.segment,configVersion:exp.configVersion,
-      generatedAt:new Date(now).toISOString(),skill:{id:'lead-quality',version:'1.2'},scope:{...exp.ordinary,placements:exp.placements,
+      generatedAt:new Date(now).toISOString(),skill:{id:'lead-quality',version:'1.2'},question:{id:'quality',label:'线索有效率'},scope:{...exp.ordinary,placements:exp.placements,
         armIds:exp.arms.map(a=>a.id),aggregation:'sid_macro_mean'},
       provenance:{provider:'demo',jobRef:'sample-job',coverage:'complete',dataThrough:day(-1)},
       facts:[{key:'valid',label:'线索有效率',unit:'%',values:values(26.2,28.4)},
@@ -75,7 +80,14 @@ export async function rehearseProject(visit){
     assert.equal((await owner('/api/agent/v1/observations?demandId=1001')).count,2);
     assert.equal((await owner('/api/workspace')).revision,1);
     console.log('PASS two separate pending inputs, no workspace write or actual IM');
-    await visit?.({url,password,owner,client,snapshot,result});
+    const inspector=projectClient({url,company,token:reader});
+    const {items:[card]}=await inspector.questions('1001');
+    assert.equal(card.status,'needs_review');assert.equal(card.attemptCount,2);
+    assert.equal(card.latestValidResult,null);
+    assert.equal((await inspector.evidence('1001',card.latestAttempt.id)).analysisId,result.analysisId);
+    await assert.rejects(client.questions('1001'),{status:403});
+    console.log('PASS independent analysis reader, scoped evidence and opt-in authorization');
+    await visit?.({url,password,owner,client,snapshot,result,apps:{token,reader,proposer,evidenceReader}});
   }finally{
     if(app.exitCode===null&&app.signalCode===null){const exit=once(app,'close');app.kill();await exit;}
     await rm(dir,{recursive:true,force:true});

@@ -79,6 +79,7 @@ test('metric availability distinguishes real zero from missing days and omits em
 
 test('group focus switches every subheading and metric cell, leaving the shared baseline intact',()=>{
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}}});
+  vm.runInContext(readFileSync(new URL('../dist/experiment-core.js',import.meta.url),'utf8'),ctx);
   vm.runInContext(readFileSync(new URL('../dist/group-report.js',import.meta.url),'utf8'),ctx);
   const cell=()=>{const item={};item.classList={toggle:(key,on)=>item[key]=on};return item;};
   for(const shared of [false,true]){

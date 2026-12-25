@@ -217,7 +217,10 @@ test('archived experiment links export with company, segment and placement on th
   assert.ok(fragment.startsWith('#experiments/8/2?'));assert.ok(fragment.includes('method=did'));
   assert.equal(new URL(url).searchParams.has('login'),false);
   assert.deepEqual(new URLSearchParams(fragment.split('?')[1]).getAll('placement'),ref.places);
+  const memory='#projects/1001/memory/marked/v2',marker='[核对决定 · v2]('+memory+')';
+  assert.equal(c.reportShareMarkdown(marker),'[核对决定 · v2](https://workspace.test/internal/?company=east&edition=v2'+memory+')');
   c.window.location.href='https://demo.test/?demo=hive';c.demoMode=true;c.companyId='default';
+  assert.equal(c.reportShareMarkdown(marker),'[核对决定 · v2](https://demo.test/?demo=hive&edition=v2'+memory+')');
   assert.equal(c.reportShareMarkdown(archive),'[核对实验引用](https://demo.test/?demo=hive'+fragment+')');
 });
 
@@ -351,4 +354,35 @@ test('copy one week card includes pending text and never commits skip, pin or ju
   assert.equal(page.evaluate('weekScratchMemory.size'),1);
   assert.equal(page.evaluate('rows.find(r=>r.id===1).weeklyNotes'),undefined);
   assert.equal(page.evaluate('workReportView.drafts.get(currentWorkPeriod().key).weeklyItems.length'),1);
+});
+
+test('weekly note sources stay versioned through cutoffs, copying, rebasing and cross-deployment export',async t=>{
+  const db=await newDb(t),page=await openReports(db),run=page.evaluate;
+  const a={id:'first',version:1,kind:'decision'},b={id:'later',version:2,kind:'decision'},c={id:'next',version:1,kind:'action'};
+  const prior={judgment:'先不放量',nextStep:'',analysisLinks:[a],updatedAt:'2025-04-14T08:00:00Z'};
+  const note={...prior,analysisLinks:[a,b,c],previous:[prior],updatedAt:'2025-04-16T16:01:00Z'};
+  const item={id:1,title:'模拟实验',note,lines:['状态　实验中','本周判断与下一步　先不放量','上次判断　无'],
+    refs:[],details:[],progressLines:[]};
+  const arg=JSON.stringify(item);
+  const output=run('weeklyBriefText('+arg+')');
+  assert.match(output,/\[核对决定 1 · v1\]\(#projects\/1\/memory\/first\/v1\)/);
+  assert.match(output,/\[核对决定 2 · v2\]\(#projects\/1\/memory\/later\/v2\)/);
+  const copy=run('weeklyBriefText(weeklyCopyItem('+arg+','+JSON.stringify(prior)+'))');
+  assert.match(copy,/\[核对决定 · v1\]/);assert.doesNotMatch(copy,/\/later\/|\/next\//);
+  const saved=run('weeklyBriefText({...'+arg+',note:weekNoteAt('+arg+'.note,"2025-04-16")})');
+  assert.equal(saved,copy);
+  const fragment='#projects/1/memory/later/v2',url='http://local/?edition=v2'+fragment;
+  const html=run('snapshotBody('+JSON.stringify(output)+')');
+  assert.ok(html.includes('href="'+fragment+'"'));
+  assert.ok(run('snapshotBody('+JSON.stringify(output)+',true)').includes('href="'+url+'"'));
+  assert.ok(run('reportShareMarkdown('+JSON.stringify(output)+')').includes('('+url+')'));
+  const rendered=run('weekSourceChoices('+arg+'.note,{analysisLinks:[]},'+JSON.stringify(JSON.stringify(prior))+')');
+  assert.equal((rendered.match(/ checked/g)||[]).length,2,'new links checked but an explicit removal survives rebase');
+  assert.ok(rendered.indexOf(' checked')>rendered.indexOf('决定 1'));
+  for(const invalid of ['[核对决定 · v3]('+fragment+')','[核对决定 · v2]('+fragment+'?secret)',
+    '[核对决定 · v2](https://example.test/path)','[核对下一步 · v1](#projects/1/memory/../v1)']){
+    assert.doesNotMatch(run('snapshotBody('+JSON.stringify(invalid)+')'),/<a /);
+    assert.equal(run('reportShareMarkdown('+JSON.stringify(invalid)+')'),invalid);
+  }
+  assert.equal(run('reportReferenceCount(['+arg+'])'),' · 实验引用 0 条 · 关联手记 3 条');
 });

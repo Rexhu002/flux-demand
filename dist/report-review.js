@@ -7,10 +7,6 @@ const reportReview=(()=>{
   const states={unknown:'分流暂不能判断',suspect:'疑似分流异常',clear:'本次未见明显偏离'};
   const name=flow=>flow.actual?'按入组量':'计划估算';
   const format=(v,unit='')=>groupNumber(v[0],unit)+' / '+groupNumber(v[1],unit);
-  function workspace(days){
-    const first=days[0].group;
-    return groupTraffic(first,days.map(d=>d.day));
-  }
   function assess(run,pair){
     const unavailable=why=>({scale:null,basis:'仅看原值',review:{state:'unknown',why}});
     if(!pair.split)return unavailable('合并组缺少独立的分流依据');
@@ -181,6 +177,6 @@ const reportReview=(()=>{
     document.body.append(dialog);dialog.showModal();
   }
 
-  return {workspace,assess,change,detail,cell,panel,highlight,quote,name,dailySignals,showDaily,
+  return {assess,change,detail,cell,panel,highlight,quote,name,dailySignals,showDaily,
     stateLabel:flow=>states[flow.review?.state]||states.unknown};
 })();

@@ -1,5 +1,6 @@
+import {reviewEventsApi} from './review-events.mjs';
 import {projectMemoryApi,projectTurnCurrent} from './project-memory.mjs';
-import {agentApi} from './agent.mjs';
+import {agentApi,agentSources} from './agent.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {experimentSourceApi} from './experiment-sources.mjs';
 import {sitesDisplayName} from './identity.mjs';
@@ -9,7 +10,7 @@ import '../dist/demand-timeline.js';
 import {visibilityPrincipal} from './visibility.mjs';
 import {usageApi} from './usage.mjs';
 import {auditResponse,isActivityRoute} from './activity-access.mjs';
-import {accountGrants,assignmentDirectory,teamAccessApi} from './team-access.mjs';
+import {companyManager,accountGrants,assignmentDirectory,teamAccessApi} from './team-access.mjs';
 import {workspaceApi} from './api.mjs';
 import {assistantImApi} from './assistant-im.mjs';
 import {assistantAiApi} from './assistant-ai.mjs';
@@ -187,8 +188,8 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     verified={...verified,demandPolicy:env.companyPolicies?.get(companyId)};
     const team=globalThis.FlowTeam;
     const entries=verified.owner?[]:await accountGrants(db,env,verified);
-    const roleFor=id=>verified.owner?team.superRole:[team.superRole,team.adminRole].find(role=>entries.some(e=>e.companyId===id&&e.roleId===role));
-    const managementRole=roleFor(companyId),workAssistant=managementRole===team.superRole;
+    const {manager,roleFor}=companyManager(verified,entries,companyId);
+    const {managementRole,workAssistant,entitlement}=manager;
     const companyGrants=entries.filter(e=>e.companyId===companyId);
     const viewer={
       name:companyGrants.find(e=>e.displayName?.trim())?.displayName.trim()||
@@ -200,10 +201,9 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const person=directory.people.find(p=>p.id===verified.subject);
       if(person&&person.label!==person.id)viewer.name=person.label;
     }
-    const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
-    const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
-    const manager={...verified,managementRole,workAssistant,entitlement};
-    if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name);
+    if(url.pathname==='/api/project-memory'&&url.searchParams.get('view')==='reviews')
+      return await reviewEventsApi(request,db,env,companyId,manager);
+    if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name,()=>agentSources(db,env,companyId));
     if(url.pathname==='/api/experiment-data'){
       const grant=companyGrants.find(e=>e.roleId===team.memberRole);
       if(!managementRole&&!grant)refuse();

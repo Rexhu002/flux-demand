@@ -200,6 +200,9 @@
 !dist/experiment-refresh.js
 !dist/experiment-report.js
 !server/experiment-sources.mjs
+!server/experiment-review.mjs
+!tests/experiment-review.test.mjs
+!tests/review-fixture.mjs
 !scripts/mock-experiment-source.mjs
 !scripts/实验数据源.md
 !tests/experiment-sources.test.mjs
@@ -254,6 +257,7 @@
 !scripts/项目助理.md
 !drizzle/0029_agent_actions.sql
 !dist/segment-model.js
+!dist/experiment-core.js
 !dist/agent-actions.js
 !dist/agent-rehearsal.js
 !dist/project-model-turn.js
@@ -315,6 +319,7 @@
 !dist/project-capture.js
 !dist/project-focus.js
 !dist/project-attention.js
+!dist/project-reviews.js
 !dist/project-intake.js
 !dist/project-story.js
 !dist/project-transitions.js
@@ -334,11 +339,19 @@
 !tests/project-memory.test.mjs
 !tests/project-citations.test.mjs
 !drizzle/0032_project_analysis.sql
+!drizzle/0033_project_reviews.sql
+!server/review-events.mjs
+!tests/review-events.test.mjs
 !server/agent-projects.mjs
+!server/analysis-questions.mjs
 !adapters/project/contract.mjs
 !adapters/project/client.mjs
+!adapters/project/cli.mjs
+!skills/flowdesk/SKILL.md
+!tests/project-cli.test.mjs
 !tests/project-bridge.test.mjs
 !dist/project-brief.js
+!dist/project-analysis-notes.js
 !dist/project-brief.css
 !adapters/project/check.mjs
 !adapters/project/analysis-v1.schema.json

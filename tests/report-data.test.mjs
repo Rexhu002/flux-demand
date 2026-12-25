@@ -7,7 +7,7 @@ import vm from 'node:vm';
 function session(){
   const ctx=vm.createContext({Blob,TextEncoder,URLSearchParams,demoMode:false,workspaceState:{access:{}},
     document:{addEventListener(){}},window:{addEventListener(){}},companyId:'alpha',esc:String,icon:()=>'',reportToday:()=> '2026-12-12'});
-  for(const name of ['revenue','did','segment-model','segments','group-report','experiments','report-dates','manual-tracking','report-review','experiment-summary','segment-overview','sheet-export',
+  for(const name of ['experiment-core','revenue','did','segment-model','segments','group-report','experiments','report-dates','manual-tracking','report-review','experiment-summary','segment-overview','sheet-export',
     'report-data','board-dates','board-analysis','data-board','report-reference','standup']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx,{filename:name});
   }
