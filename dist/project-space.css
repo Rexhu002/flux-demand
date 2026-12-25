@@ -137,6 +137,22 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .v-history{grid-template-columns:minmax(0,1fr)}
 .vw-grid{grid-template-columns:minmax(224px,26%) minmax(0,1fr)}
 .vw-index{padding:16px}
+.vw-find{display:flex;gap:8px;align-items:center;width:100%;min-width:0;margin:2px 0 8px}
+.vw-find .v-search{min-width:0;width:auto;flex:1;padding:8px 10px}
+.vw-find button{flex-shrink:0}
+.vw-find input::-webkit-search-cancel-button{display:none}
+.vw-index[data-vw-searching]>:is(.vw-item,details,small,[data-vw-review]){display:none!important}
+.vw-found{min-width:0;width:100%;overflow-wrap:anywhere}
+.vw-found>small{display:block;padding:5px 2px;line-height:1.55}
+.vw-found>div{max-height:min(48vh,500px);overflow-y:auto;overscroll-behavior:contain}
+.vw-found .vw-hit{display:block;color:var(--ink);line-height:1.5;padding:9px;border-radius:8px;margin:3px 0;text-decoration:none;font-size:.9rem}
+.vw-hit:hover,.vw-hit[aria-current]{background:var(--v-hover)}
+.vw-hit span{font-weight:600}
+.vw-hit small{display:block;margin-top:5px}
+.vw-hit mark{background:var(--leaf);color:var(--forest);box-decoration-break:clone;font-weight:650;padding-inline:1px}
+.vw-hit:focus-visible{outline:2px solid var(--forest);outline-offset:-2px}
+.vw-article h1:focus{outline:2px solid var(--forest);outline-offset:4px}
+@media (max-width:760px){.vw-found>div{max-height:31vh}.vw-find{margin-bottom:2px}}
 .vw-index>small{display:block;margin-top:12px;border-top:1px solid var(--vline);padding-top:12px}
 .vw-item{align-items:flex-start;border-radius:9px;color:var(--ink);padding:10px;margin:2px 0;line-height:1.55;font-size:.94rem}
 .vw-item svg{margin-top:3px;color:var(--forest)}

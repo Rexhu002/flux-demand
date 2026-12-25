@@ -394,6 +394,11 @@ async function main(){
     await library(page,url+projects,out);
     await page.close();page=await fresh();
     await library(page,url+'/?edition=v2#projects',out,query);
+    const directory=require('./project-directory.cjs');
+    await page.close();page=await fresh();
+    await directory(page,url+projects,out);
+    await page.close();page=await fresh();
+    await directory(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

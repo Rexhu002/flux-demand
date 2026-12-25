@@ -280,6 +280,7 @@ globalThis.ProjectWriter=(()=>{
     const list=docs(row),live=list.filter(d=>!d.archived),archive=list.filter(d=>d.archived);
     const current=selected(row,id),draft=getDraft(row,id||current?.id);
     const aside='<aside class="v-card vw-index" data-vw-project="'+row.id+'"><div class="v-line"><h2>文档</h2>'+(!locked?newLink(row):'')+'</div>'+
+      (live.length?ProjectLibrary.control():'')+
       prd(row)+(!locked?unfinished(row).map(item=>'<a class="vw-item" href="'+route(row,item.id)+'" '+(item.id===id?'aria-current="page"':'')+'><span>'+esc(item.title)+'<small>继续草稿</small></span></a>').join(''):'')+
       live.map(d=>item(row,d,d.id===current?.id)).join('')+
       (archive.length?'<details '+(current?.archived?'open':'')+'><summary>已归档 · '+archive.length+'</summary>'+archive.map(d=>item(row,d,d.id===current?.id)).join('')+'</details>':'')+
@@ -320,6 +321,7 @@ globalThis.ProjectWriter=(()=>{
     const host=root.querySelector('[data-paper]'),d=selected(row,id),locked=row.archived||workspaceState.access?.publicReadOnly;
     if(!host)return;
     ProjectExtract.mount(host,row,d);
+    ProjectLibrary.directory(root,row);
     ProjectLibrary.arrive(row,d);
     const citations=ProjectCitations.mount(host,row);
     const slot=d?.id||id,key=draftKey(row,slot);

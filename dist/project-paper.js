@@ -19,8 +19,11 @@ globalThis.ProjectPaper=(()=>{
     return '';
   }
   const eligible=row=>!!row&&row.visibility!=='private'&&!row.archived&&!workspaceState.access?.restricted;
-  function visible(row){
-    if(!eligible(row))return;
+  const visible=row=>eligible(row)?reading(row):undefined;
+  // Navigation within the reader is also available on personal documents.
+  // Project questions and model context continue to require a shared project.
+  function reading(row){
+    if(!row||workspaceState.access?.restricted)return;
     const route=ProjectSpace.route(location.hash);
     if(route?.[1]!==String(row.id)||route[2]!=='docs')return;
     const target=document.querySelector('[data-paper] > [data-vw-reading]')?.dataset;
@@ -239,9 +242,10 @@ globalThis.ProjectPaper=(()=>{
     return page(result,filter,index);
   }
   function focus(row,source){
-    const d=visible(row);
-    if(!d||d.id!==source.id||source.version!==d.version||source.mark&&source.mark!==mark(d)||!Number.isSafeInteger(source.line))return false;
-    const target=document.querySelector('[data-vw-reading] [data-vw-line="'+source.line+'"]');
+    const d=reading(row);
+    if(!d||d.id!==source.id||source.version!==d.version||source.mark&&source.mark!==mark(d))return false;
+    const where=Number.isSafeInteger(source.line)?'[data-vw-line="'+source.line+'"]':source.heading?'h1':'';
+    const target=where&&document.querySelector('[data-vw-reading] '+where);
     if(!target)return false;
     target.tabIndex=-1;
     target.focus({preventScroll:true});

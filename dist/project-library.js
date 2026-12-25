@@ -51,7 +51,7 @@ globalThis.ProjectLibrary=(()=>{
     }
     return {title};
   }
-  function search(docs,{term,kind},offset=0){
+  function matches(docs,{term,kind}){
     const hits=[],key=normalized(term);
     let pointers=0,checked=0;
     if(key)for(const d of docs){
@@ -65,6 +65,10 @@ globalThis.ProjectLibrary=(()=>{
         source:{type:'docs',id:d.id,version:d.version,...(part.line?{line:part.line}:{}),mark:ProjectPaper.mark(d)}});
     }
     hits.sort((a,b)=>Number(!a.source.line)-Number(!b.source.line)||b.at.localeCompare(a.at)||a.source.id.localeCompare(b.source.id));
+    return {hits,pointers,checked};
+  }
+  function search(docs,{term,kind},offset=0){
+    const {hits,pointers,checked}=matches(docs,{term,kind});
     const start=offset>0&&offset<hits.length?offset:0;
     const summary=hits.length?'找到 '+hits.length+' 份'+(kind||'文档'):'未找到「'+term+'」';
     const lines=hits.slice(start,start+limit);
@@ -105,7 +109,7 @@ globalThis.ProjectLibrary=(()=>{
   let target;
   function go(row,source){
     const href=FlowEvidence.href(row,source);
-    if(!source.line){location.hash=href;return;}
+    if(!source.line&&!source.heading){location.hash=href;return;}
     if(ProjectPaper.focus(row,source))return;
     target={key:ProjectSpace.userKey(),href,source};
     if(location.hash===href)ProjectSpace.render();
@@ -120,5 +124,96 @@ globalThis.ProjectLibrary=(()=>{
       if(location.hash===hint.href&&hint.key===ProjectSpace.userKey())ProjectPaper.focus(row,hint.source);
     });
   }
-  return {parse,search,read,move,current,go,arrive};
+  function control(){
+    return '<div class="vw-find"><label class="v-search">'+icon('search')+
+      '<input type="search" aria-label="搜索项目文档标题或正文" placeholder="搜索标题或正文" maxlength="120" autocomplete="off" spellcheck="false"></label>'+
+      '<button type="button" class="v-link" aria-label="清空文档搜索" hidden>清空</button></div>'+
+      '<div class="vw-found" hidden><small role="status"></small><div></div><small data-vw-scope></small></div>';
+  }
+  function highlight(value,key){
+    const at=normalized(value).indexOf(key),s=clean(value);
+    if(at<0)return esc(s);
+    return esc(s.slice(0,at))+'<mark>'+esc(s.slice(at,at+key.length))+'</mark>'+esc(s.slice(at+key.length));
+  }
+  // A single search survives navigation between documents only. It is not
+  // part of the project record, the draft, the visit history or the URL.
+  let recent;
+  function directory(root,row){
+    const index=root.querySelector('.vw-index'),input=index?.querySelector('.vw-find input');
+    if(!input){recent=null;return;}
+    const who=ProjectSpace.userKey(),key=who+'/'+row.id,box=index.querySelector('.vw-found');
+    const clear=index.querySelector('.vw-find button'),list=box.querySelector('div'),status=box.querySelector('[role=status]');
+    const scope=box.querySelector('[data-vw-scope]');
+    const active=()=>index.isConnected&&who===ProjectSpace.userKey()&&index.dataset.vwProject===String(row.id);
+    let timer,items=[],composing=false;
+    function change(){
+      clearTimeout(timer);
+      if(!active())return;
+      const term=input.value.trim(),show=!!term;
+      index.toggleAttribute('data-vw-searching',show);
+      box.hidden=!show;
+      clear.hidden=!input.value;
+      recent=input.value?{key,value:input.value}:null;
+      if(!show){items=[];list.replaceChildren();return;}
+      const {hits,checked,pointers}=matches(ProjectWriter.docs(row),{term});
+      items=hits;
+      status.textContent=hits.length?'匹配 '+hits.length+' / '+checked+' 份 · 仅列首处':'已查 '+checked+' 份，未找到匹配。';
+      const word=normalized(term);
+      const selected=index.parentElement.querySelector('[data-vw-reading]')?.dataset.vwReading;
+      list.innerHTML=hits.map(({source:s,title,text},i)=>'<a class="vw-hit" data-vw-result="'+i+'" href="'+esc(FlowEvidence.href(row,s))+'" '+
+        (s.id===selected?'aria-current="page"':'')+'>'+
+        '<span>'+highlight(title,word)+'</span>'+(s.line?'<small>'+highlight(text,word)+'</small>':'')+'</a>').join('');
+      scope.textContent=(pointers?pointers+' 份助理稿或含项目引用的文档只查标题。':'')+
+        '只查当前保存版本。草稿、归档、引用段落、代码块和外链正文不参与。';
+    }
+    function reset(){input.value='';change();input.focus();}
+    clear.addEventListener('click',reset);
+    input.addEventListener('compositionstart',()=>{clearTimeout(timer);composing=true;});
+    input.addEventListener('compositionend',()=>{composing=false;change();});
+    input.addEventListener('input',()=>{
+      if(composing)return;
+      clearTimeout(timer);
+      if(!input.value)change();
+      else timer=setTimeout(change,100);
+    });
+    input.addEventListener('keydown',event=>{
+      if(composing||event.isComposing)return;
+      if(event.key==='Escape'&&input.value){event.preventDefault();event.stopPropagation();reset();}
+      if(event.key==='Enter'||event.key==='ArrowDown'){
+        event.preventDefault();change();
+        const hit=list.querySelector('a');
+        if(event.key==='Enter')hit?.click();
+        else hit?.focus();
+      }
+    });
+    list.addEventListener('keydown',event=>{
+      const a=event.target.closest('a[data-vw-result]');
+      if(!a||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
+      if(event.key==='Escape'){event.preventDefault();reset();return;}
+      if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+      event.preventDefault();
+      (event.key==='ArrowDown'?a.nextElementSibling||a:a.previousElementSibling||input).focus();
+    });
+    list.addEventListener('click',event=>{
+      const a=event.target.closest('a[data-vw-result]');
+      if(!a||event.defaultPrevented||event.button||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey)return;
+      event.preventDefault();
+      if(!active())return;
+      const source=items[+a.dataset.vwResult]?.source;
+      const doc=source&&ProjectWriter.docs(row).find(d=>d.id===source.id&&!d.archived);
+      if(!doc||ProjectPaper.mark(doc)!==source.mark||input.value!==recent?.value){
+        change();toast('搜索结果有变化，请重新选择');return;
+      }
+      go(row,source.line?source:{...source,heading:true});
+    });
+    if(recent?.key===key){input.value=recent.value;change();}
+    else recent=null;
+  }
+  if(typeof window!=='undefined')window.addEventListener('hashchange',()=>{
+    if(!recent&&!target)return;
+    const path=ProjectSpace.route(location.hash);
+    if(path?.[2]!=='docs'||recent?.key!==ProjectSpace.userKey()+'/'+path?.[1])recent=null;
+    if(target?.href!==location.hash)target=null;
+  });
+  return {parse,search,matches,read,move,current,go,arrive,control,directory};
 })();
