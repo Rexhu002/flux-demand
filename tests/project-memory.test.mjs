@@ -601,6 +601,38 @@ const reference=({id,version})=>({id,version});
 const linkedStatus=(note,eventId='trail',state='暂停')=>({schemaVersion:1,eventId,target:{demandId:'1'},
   action:'demand.status',evidenceType:'statement',values:{state},memory:reference(note)});
 const statusApproval={version:1,decision:'approve'};
+test('an old approval remains findable under 23 later dispositions, scoped by project and exact confirmation time',async t=>{
+  const h=await setup(t),{call,grant}=h;
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  const original=await recordStatus(h);
+  const item=await ok(call(statusRoute,linkedStatus(original)),201);
+  const approval=await ok(call(statusRoute+'/'+item.id+'/decision',statusApproval,admin));
+  const extra={...linkedStatus(original,'later','待排期'),memory:undefined};
+  for(let i=0;i<23;i++){
+    const next=await ok(call(statusRoute,{...extra,eventId:'noise-'+i}),201);
+    await ok(call(statusRoute+'/'+next.id+'/decision',{version:1,decision:'reject'}));
+  }
+  const regular=statusRoute+'?view=history&demandId=1';
+  const recent=await ok(call(regular));
+  assert.equal(recent.count,24);
+  assert.ok(recent.items.every(m=>m.id!==item.id));
+  const stamp=approval.decidedAt,path=regular+'&statusAt='+stamp;
+  const matching=await ok(call(path,null,admin));
+  assert.equal(matching.count,1);
+  assert.deepEqual(matching.items.map(m=>m.id),[item.id]);
+  assert.deepEqual(matching.items[0].source.memory,reference(original));
+  assert.doesNotMatch(JSON.stringify(matching),/素材回查|checkpoint|private_to/);
+  assert.equal((await ok(call(path+',2026-12-02T00:00:00.000Z'))).count,1);
+  assert.equal((await ok(call(path,null,root,'west'))).count,0);
+  assert.equal((await ok(call(path.replace('demandId=1','demandId=2')))).count,0);
+  await ok(call(path,null,member),403);
+  for(const value of ['',stamp+','+stamp,'2026-02-30T01:00:00.000Z','2026-01-01',stamp+'&statusAt='+stamp,stamp+'&demandId=1',
+    Array.from({length:21},(_,i)=>new Date(1780000000000+i).toISOString()).join(',')])
+    await ok(call(regular+'&statusAt='+value),400);
+  await ok(call(statusRoute+'?view=counts&demandId=1&statusAt='+stamp),400);
+  await ok(call(statusRoute+'?view=history&statusAt='+stamp),400);
+  assert.equal((await ok(call(regular))).count,24);
+});
 const recordStatus=async(h,text='项目已暂停，先处理素材回查',actor=root)=>(await ok(h.call(entry,
   h.add(crypto.randomUUID(),{text,kind:'progress'}),actor))).item;
 

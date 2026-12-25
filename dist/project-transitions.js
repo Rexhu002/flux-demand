@@ -80,14 +80,24 @@ globalThis.ProjectTransitions=(()=>{
       text:withdrawn?'原手记已撤回，请按需回查历史版本。':changed?'此后已有 v'+edition.latest+'，请核对当时与最新说法。':
         safe?FlowEvidence.clip(n.text,320):'仅保留原版本入口，请回到手记核对。'};
   }
-  function result(row,query,inbox,registration){
-    const {logs}=collect(row,inbox?.messages);
+  function select(row,query,messages){
+    const {logs}=collect(row,messages);
     const changes=[...logs.values()].filter(t=>(!query.to||query.to===t.to)&&(!query.from||query.from===t.from))
       .sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
-    const pick=changes.slice(query.list?-8:-1);
+    return {changes,pick:changes.slice(query.list?-8:-1)};
+  }
+  // At most one additional page for the story. A direct question selects
+  // its own time range first, even if the matching audit event is very old.
+  function times(row,query,messages){
+    const {changes,pick}=select(row,query||{},messages);
+    return [...new Set((query?pick:changes).filter(t=>t.label&&!t.receipt&&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(t.at)).map(t=>t.at))].slice(-20);
+  }
+  function result(row,query,inbox,registration){
+    const {changes,pick}=select(row,query,inbox?.messages);
     const title=query.list?(query.to?'进入「'+query.to+'」':query.from?'离开「'+query.from+'」':'状态变更记录')+' · '+changes.length+' 次':'最近一次状态变更';
     const lines=pick.map(t=>({group:'change',title:describe(t),at:t.at,local:FlowStory.time(t.at),
-      text:attribution(t)||'记录中没有操作人',source:t.receipt?{type:'inbox',id:t.receipt,status:'approved'}:{type:'history'}}));
+      text:attribution(t)||'记录中没有操作人',source:t.receipt?{type:'inbox',id:t.receipt,status:'approved',receipt:true}:{type:'history'}}));
     const missing=(!lines.length?'没有找到'+(query.from?'从「'+query.from+'」':'')+(query.to?'进入「'+query.to+'」':'')+'的状态变更记录。':'');
     const notices=[missing,changes.length>pick.length&&query.list?'展示最近 '+pick.length+' 次。':'',
       inbox?.failed?'未读取到处理记录，只展示操作记录。':inbox?.limited?'建议来源仅核对了最近一页。':''];
@@ -99,10 +109,10 @@ globalThis.ProjectTransitions=(()=>{
     // message or the project has no recorded status change.
     const current=()=>{if(!store.current())throw invalid();};
     current();
-    const withHistory=!row.archived&&row.visibility!=='private'&&ProjectInbox.canTalk(row);
+    const stamps=!row.archived&&row.visibility!=='private'&&ProjectInbox.canTalk(row)?times(row,query):[];
     const [[version],inbox]=await Promise.all([
       row.archived?store.load({limit:1}).then(page=>[page]):FlowMemoryStore.attention([row]),
-      withHistory?ProjectInbox.evidence(row,{historyOnly:true}).catch(error=>{
+      stamps.length?ProjectInbox.evidence(row,{historyOnly:true,statusAt:stamps}).catch(error=>{
         if([401,403,404].includes(error.status))throw invalid();
         return {messages:[],failed:true};
       }):null
@@ -122,10 +132,11 @@ globalThis.ProjectTransitions=(()=>{
       if(linked)reply.lines.push(linked);
       else notices.push('对应版本暂时无法读取。');
     }
-    if(selected)notices.push(selected.memory?'手记记录的是当时的说法，不能推断未写明的原因。':'没有关联的原因记录。');
+    if(selected)notices.push(selected.memory?'手记记录的是当时的说法，不能推断未写明的原因。':
+      selected.label&&!selected.receipt?'没有核对到这次变更的唯一确认记录。':'没有关联的原因记录。');
     notices.push('仅统计工作台的状态变更。');
     reply.notice=notices.filter(Boolean).join('');
     return reply;
   }
-  return {receipt,collect,describe,attribution,question,citation,result,read};
+  return {receipt,collect,describe,attribution,question,citation,times,result,read};
 })();

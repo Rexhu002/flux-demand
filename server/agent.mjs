@@ -153,6 +153,16 @@ async function agentList(ctx,params){
   const filter=params.get('demandId');
   if(filter&&!agentId(filter))agentMissing();
   const {table,where,args}=agentScope(ctx.company),history=params.get('view')==='history';
+  // Locate the receipt for a logged transition without scanning pages in the
+  // browser. This can only narrow an already-authorized history request.
+  const times=params.has('statusAt')?params.get('statusAt').split(','):null;
+  if(times){
+    if(!ctx.actor.managementRole)agentFail(403,'仅管理员可读取状态确认记录');
+    if(!history||!filter||['view','statusAt','demandId'].some(k=>params.getAll(k).length!==1)||
+      times.length>20||new Set(times).size!==times.length||times.some(t=>
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(t)||!Number.isFinite(Date.parse(t))||new Date(t).toISOString()!==t))
+      agentFail(400,'请提供单个需求和至多 20 个不同的确认时间');
+  }
   const page=Number(params.get('page')||1);
   if(!Number.isSafeInteger(page)||page<1||page>100000)agentFail(400,'页码无效');
   // Authorize each candidate project once. Count badges without loading proposal
@@ -162,11 +172,12 @@ async function agentList(ctx,params){
       WHERE a.value=json_array(s.connector,s.generation)))`;
   const clause=`FROM agent_suggestions s JOIN ${table} d ON ${where} d.collection='demands' AND d.record_id=s.demand_id
     WHERE s.company=? ${ctx.actor.managementRole?'':"AND s.action='schedule.update'"} ${filter?'AND s.demand_id=?':''} AND ${history?'NOT':''} (${pending})
+    ${times?"AND s.action='demand.status' AND s.state='approved' AND s.decided_at IN (SELECT value FROM json_each(?))":''}
     AND NOT coalesce(json_extract(d.payload,'$.archived'),0)
     AND coalesce(json_extract(d.payload,'$.visibility'),'')<>'private'
     AND NOT EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=s.company AND demand_id=CAST(s.demand_id AS INTEGER) AND is_private=1)`;
   const active=JSON.stringify(ctx.apps.filter(a=>a.enabled).map(a=>[a.id,a.generation]));
-  const bind=[...args,ctx.company,...(filter?[filter]:[]),active];
+  const bind=[...args,ctx.company,...(filter?[filter]:[]),active,...(times?[JSON.stringify(times)]:[])];
   // Use the same authorized rows as the inbox. No values, message content,
   // source IDs or mutable project payloads are exposed in the topic counts.
   const topics=params.get('view')==='counts'&&params.get('topics')==='1'&&ctx.actor.managementRole?{}:null;

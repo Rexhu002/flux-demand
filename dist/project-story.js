@@ -45,7 +45,7 @@ globalThis.ProjectStory=(()=>{
     const {type}=e.source;
     const t=e.transition;
     if(t?.memory)return '<a class="v-link" href="'+esc(FlowEvidence.href(row,t.memory))+'">依据手记 v'+t.memory.version+icon('right')+'</a>';
-    if(t?.receipt)return '<button type="button" class="v-link" data-vs="history">处理记录</button>';
+    if(t?.receipt)return '<button type="button" class="v-link" data-vs="history" data-receipt="'+esc(t.receipt)+'">处理记录</button>';
     if(type==='inbox')return '<button type="button" class="v-link" data-vs="history">处理记录</button>';
     const action=e.phase==='issue'?'查看原阻塞':e.phase==='resolution'?'查看解决记录':e.phase==='former'?'查看旧决定':label[type];
     return action?'<a class="v-link" href="'+esc(FlowEvidence.href(row,e.source))+'">'+action+icon('right')+'</a>':'';
@@ -206,7 +206,7 @@ globalThis.ProjectStory=(()=>{
           filter();
           toast(op==='undo'?'已撤销阅读标记':value?'已在本机标记 '+value.items.length+' 条记录，下次可查看变化':'已清除本机阅读标记');
         }catch(error){toast(error.message);}
-      }else if(op==='history')ProjectInbox.show(row,true);
+      }else if(op==='history')ProjectInbox.show(row,true,b.dataset.receipt);
       else if(op==='reload'&&needsReload){
         b.disabled=true;
         try{await ProjectSpace.reload(row,active,{search:search.value});}

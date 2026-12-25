@@ -97,6 +97,7 @@ globalThis.MemoryPanel=(()=>{
   function citation(row,item,label){
     const s=item.source;
     if(s.type==='project')return link(FlowLessons.path(s),s.memory?'回查手记 · v'+s.version:s.segment?'回查分段':'打开原项目');
+    if(s.type==='inbox'&&s.receipt&&model.validId(s.id))return button('receipt-'+s.id,'处理记录');
     if(s.type==='inbox')return button(item.pending?'pending':'handled',label||'查看建议');
     if(s.type==='memory')return link(path(row,s.id,s.version),label||'查看原文');
     if(s.type==='intake')return button('review-'+(s.origin||'all'),'核对线索');
@@ -704,6 +705,7 @@ globalThis.MemoryPanel=(()=>{
       if(op==='more')return refresh(true);
       if(op==='export')return download();
       if(op==='pending'||op==='handled')return ProjectInbox.show(row,op==='handled');
+      if(op?.startsWith('receipt-'))return ProjectInbox.show(row,true,op.slice(8));
       if(op?.startsWith('review-'))return ProjectIntake.open(row,op.slice(7));
       const id=b.closest('[data-record]')?.dataset.record;
       if(!id)return;

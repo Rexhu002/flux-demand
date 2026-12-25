@@ -192,7 +192,8 @@ globalThis.FlowProjectChat=(()=>{
         if(projectRow&&answer.browse)add(answer.browse.kind==='decision'?'查看决定手记':'查看全部匹配',ProjectSpace.listPath(projectRow,answer.browse));
         for(const [pos,{source:s,phase,item}] of answer.lines.entries()){
           if(projectRow&&s.type==='intake')add('核对线索','intake/'+(s.origin||'all'));
-          if(projectRow&&s.type==='inbox')add(!s.status||['pending','stale'].includes(s.status)?'核对变更':'处理记录',
+          if(projectRow&&s.type==='inbox'&&s.receipt)add('处理记录','handled/'+s.id);
+          else if(projectRow&&s.type==='inbox')add(!s.status||['pending','stale'].includes(s.status)?'核对变更':'处理记录',
             !s.status||['pending','stale'].includes(s.status)?'inbox':'handled');
           if(s.type==='project'&&rows.some(r=>r.id===s.id&&r.visibility!=='private'))
             add('AD-'+s.id+(s.memory?' · 手记 v'+s.version:s.segment?' · 第 '+s.segment+' 段':''),FlowLessons.path(s));
@@ -349,6 +350,7 @@ globalThis.FlowProjectChat=(()=>{
         const destination=destinations[Number(b.dataset.pcSource)];
         if(destination==='inbox')return pending(String(row.id));
         if(destination==='handled')return pending(String(row.id),true);
+        if(destination?.startsWith('handled/'))return pending(String(row.id),true,destination.slice(8));
         if(destination?.startsWith('intake/'))return ProjectIntake.open(project(row),destination.slice(7));
         root.closest('dialog')?.close();
         if(destination==='attention')return ProjectAttention.goTo(project(row));

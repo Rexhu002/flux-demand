@@ -183,6 +183,28 @@ module.exports=async function recency(page,projects,out,query){
   assert.notEqual(page.url(),former);
   await seen(q('.vm-note'),/等待复核/);
   const actual=page.url();
+  const historyCalls=[];
+  page.on('request',r=>{
+    const u=new URL(r.url());
+    if(r.method()==='GET'&&u.pathname==='/api/agent/v1/suggestions'&&u.searchParams.get('view')==='history')
+      historyCalls.push(u.searchParams);
+  });
+  if(query){
+    // All calls go to the disposable SQLite host. Put the real approval
+    // behind more than one page of unrelated rejected status suggestions.
+    await page.evaluate(async id=>{
+      const post=async (path,body)=>{
+        const r=await fetch('/api/agent/v1/suggestions'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        if(!r.ok)throw Error('receipt setup '+r.status);
+        return r.json();
+      };
+      for(let i=0;i<23;i++){
+        const s=await post('',{schemaVersion:1,eventId:'later-'+i,target:{demandId:String(id)},
+          action:'demand.status',evidenceType:'statement',values:{state:'待排期'}});
+        await post('/'+s.id+'/decision',{decision:'reject',version:1});
+      }
+    },id);
+  }
   const askHistory=async()=>{
     await page.goto(base);
     const form=q('.vm-form'),output=q('.vm-output');
@@ -196,6 +218,17 @@ module.exports=async function recency(page,projects,out,query){
   const oldCount=operations.length;
   const result=await askHistory();
   await seen(result,/等待复核/);
+  if(query)assert.equal(historyCalls.filter(p=>p.has('statusAt')).length,1);
+  const processed=agent.locator('[data-suggestion]');
+  await result.locator('[data-memory^=receipt-]').click();
+  await seen(processed,/已更新/);assert.equal(await processed.count(),1);
+  await agent.locator('[data-pi=history]').click();
+  await seen(processed,/已忽略/);
+  if(query){
+    assert.equal(await processed.count(),20);
+    assert.equal(await processed.filter({hasText:'已更新'}).count(),0);
+  }
+  await agent.locator('[data-dismiss]').click();
   await q('.vm-form textarea').fill('现在是什么状态？');
   await q('.vm-form [type=submit]').click();
   await seen(result,/项目状态核对/);
@@ -219,13 +252,19 @@ module.exports=async function recency(page,projects,out,query){
   await seen(answer,query?/owner 确认/:/Rex（演示） 确认/);
   assert.equal(await answer.locator('[data-pc-write],[data-pj-status]').count(),0);
   await page.screenshot({path:join(out,'recency-'+mode+'-reason.png')});
-  await answer.locator('[data-pc-source]').filter({hasText:/手记/}).click();
+  await answer.locator('[data-pc-source]').filter({hasText:'处理记录'}).click();
+  await seen(processed,/已更新/);assert.equal(await processed.count(),1);
+  await processed.locator('[data-pi=source]').click();
   await page.waitForURL(actual);
   assert.equal(operations.length,oldCount);
   await page.goto(base+'/history/change');
   const line=q('.vs-entry').filter({hasText:'→ 暂停'});
   const source=line.locator('a').filter({hasText:'依据手记 v1'});
   await source.waitFor();
+  if(query){
+    assert.ok(historyCalls.at(-1).has('statusAt'));
+    assert.ok(historyCalls.every(p=>!p.has('page')||p.get('page')==='1'));
+  }
   assert.equal(await line.count(),1);
   await seen(line,/确认/);
   assert.equal(await q('.vs-entry').filter({hasText:/已忽略|已更新/}).count(),0);

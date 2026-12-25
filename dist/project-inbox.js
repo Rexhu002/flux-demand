@@ -1,7 +1,7 @@
 'use strict';
 globalThis.ProjectInbox=(()=>{
   let modal,counts={},total=0,filter='',tab='',page=1,items=[],apps=[],busy=false,sequence=0,started=false;
-  let rehearsal,chat,prefill='';
+  let rehearsal,chat,prefill='',receipt='';
   const unavailable=()=>globalThis.FlowPublicDemo&&!demoMode||demoMode&&(!canUseWorkAssistant()||workspaceState?.access?.restricted);
   const canChat=()=>!unavailable()&&canUseWorkAssistant()&&!workspaceState.access.restricted;
   const names={pending:'待确认',stale:'需要复核',approved:'已更新',rejected:'已忽略',revoked:'来源已停用',expired:'已过期'};
@@ -76,7 +76,7 @@ globalThis.ProjectInbox=(()=>{
     started=true;
     if(demoMode){
       const entry=new URLSearchParams(window.location?.search||'').get('inbox');
-      if(entry==='ruliu'||entry==='chat')open('',false,entry==='chat');
+      if(entry==='ruliu'||entry==='chat')open('',{talk:entry==='chat'});
       return;
     }
     document.addEventListener('visibilitychange',badges);
@@ -173,7 +173,9 @@ globalThis.ProjectInbox=(()=>{
       await loadFullWorkspace();
       if(ticket!==sequence)return;
       chat??=FlowProjectChat.session({host:body,targets,notice:message,
-        pending:(id,history=false)=>run(async()=>{filter=id;tab=history?'history':'pending';page=1;await load();}),
+        pending:(id,history=false,focus='')=>run(async()=>{
+          filter=id;tab=history?'history':'pending';receipt=history?focus:'';page=1;await load();
+        }),
         propose:async input=>{
           if(busy)throw Error('正在处理，请稍后重试');
           busy=true;
@@ -192,6 +194,18 @@ globalThis.ProjectInbox=(()=>{
           '<p>允许提交 '+app.actions.map(a=>a==='memory.propose'?'待收录线索':kinds[a]).join('、')+'</p><p>授权需求 '+esc(app.demandIds.map(id=>'AD-'+id).join('、'))+'</p><p>最近收到 '+(app.lastReceived?time(app.lastReceived):'暂无记录')+'</p>'+
           '<footer><button type="button" class="outline" data-app="'+i+'">'+(app.enabled?'停用接入':'启用接入')+'</button></footer></article>').join('')||
           '<article><h3>尚未登记应用</h3><p>部署方可通过 FLOWDESK_AGENT_CONNECTORS 登记如流机器人或公司 Agent，限定公司与需求。密钥仅在部署侧保存。</p></article>');
+      return;
+    }
+    if(tab==='history'&&receipt&&filter){
+      const back=action('history','查看本项目全部处理记录','scene-link'),key=ProjectSpace.userKey();
+      items=[];
+      const item=await api('suggestions/'+encodeURIComponent(receipt)).catch(()=>null);
+      if(ticket!==sequence||key!==ProjectSpace.userKey()||!modal.open)return;
+      if(!item||item.id!==receipt||String(item.demandId)!==filter||item.action!=='demand.status'||item.status!=='approved'||
+         !targets().some(r=>String(r.id)===filter)){
+        body().innerHTML='<p>这次确认已不可见，请重新核对。</p>'+back;return;
+      }
+      items=[item];body().innerHTML=card(item)+back;
       return;
     }
     const data=await api('suggestions?view='+tab+'&page='+page+(filter?'&demandId='+filter:''));
@@ -340,7 +354,8 @@ globalThis.ProjectInbox=(()=>{
       await api('connectors',{connector:app.id,generation:app.generation,enabled:!app.enabled});
       void badges();return load('接入状态已更新。');
     }
-    if(button.dataset.tab){if(tab==='chat')filter='';tab=button.dataset.tab;page=1;return load();}
+    if(button.dataset.tab){if(tab==='chat')filter='';tab=button.dataset.tab;page=1;receipt='';return load();}
+    if(action==='history'){receipt='';page=1;return load();}
     if(action==='create'){await loadFullWorkspace();return edit();}
     if(['prev','next','cancel','all','refresh'].includes(action)){
       if(action==='all'){filter='';page=1;}
@@ -383,17 +398,34 @@ globalThis.ProjectInbox=(()=>{
       void badges();await load(note);
     }
   }
-  async function evidence(row,{historyOnly=false}={}){
+  async function evidence(row,{historyOnly=false,statusAt}={}){
     if(!eligible(row)||unavailable()||workspaceState.access.restricted)return {messages:[]};
     const key=ProjectSpace.userKey();
-    const lists=await Promise.all((historyOnly?['history']:['pending','history']).map(view=>api('suggestions?view='+view+'&demandId='+row.id)));
-    if(key!==ProjectSpace.userKey()||!eligible(row))return {messages:[]};
-    return {messages:lists.flatMap(data=>data.items.filter(m=>String(m.demandId)===String(row.id)).map(m=>({
+    const current=()=>key===ProjectSpace.userKey()&&eligible(row);
+    const list=(view,times)=>api('suggestions?view='+view+'&demandId='+row.id+(times?'&statusAt='+encodeURIComponent(times.join(',')):''));
+    const project=(data,times)=>data.items.filter(m=>String(m.demandId)===String(row.id)&&
+      (!times||m.status==='approved'&&m.action==='demand.status'&&times.includes(m.decidedAt))).map(m=>({
       id:m.id,demandId:m.demandId,status:m.status,statusText:m.memoryStatus==='changed'?'依据已变化，仅可忽略':names[m.status],label:m.label,
       at:m.decidedAt||m.createdAt,text:describe(m.action,m.values),transition:ProjectTransitions.receipt(m)
-    }))),limited:lists.some(d=>d.count>d.items.length)};
+    }));
+    const lists=await Promise.all((historyOnly?['history']:['pending','history']).map(view=>list(view,statusAt)));
+    if(!current())return {messages:[]};
+    const messages=lists.flatMap(data=>project(data,statusAt)),limited=lists.some(d=>d.count>d.items.length);
+    if(limited&&historyOnly&&!statusAt&&canChat()){
+      const stamps=ProjectTransitions.times(row,null,messages);
+      if(stamps.length){
+        const extra=await list('history',stamps).catch(error=>{
+          if([401,403,404].includes(error.status))throw error;
+          return null;
+        });
+        if(!current())return {messages:[]};
+        const ids=new Set(messages.map(m=>m.id));
+        if(extra&&extra.count<=extra.items.length)messages.push(...project(extra,stamps).filter(m=>!ids.has(m.id)));
+      }
+    }
+    return {messages:statusAt&&limited?[]:messages,limited};
   }
-  function open(id,settings,talk=false,initial='',history=false,preview=null){
+  function open(id,{settings=false,talk=false,initial='',history=false,preview=null,focus=''}={}){
     if(unavailable()||busy)return;
     if(settings&&demoMode)return;
     if(!modal){
@@ -407,7 +439,7 @@ globalThis.ProjectInbox=(()=>{
         void run(()=>click(button));
       };
     }
-    prefill=initial;filter=id||'';tab=history?'history':settings?'settings':talk&&canChat()?'chat':'pending';page=1;
+    prefill=initial;receipt=history?focus:'';filter=id||'';tab=history?'history':settings?'settings':talk&&canChat()?'chat':'pending';page=1;
     modal.innerHTML='<header><h2 id="pi-title">项目助理</h2><button type="button" class="iconbtn" data-dismiss aria-label="关闭项目建议">'+icon('close')+'</button></header>'+
       '<nav>'+(canChat()?'<button type="button" data-tab="chat">对话</button>':'')+
       '<button type="button" data-tab="pending">待确认'+marker(total)+'</button><button type="button" data-tab="history">处理记录</button>'+
@@ -421,9 +453,9 @@ globalThis.ProjectInbox=(()=>{
   }
   document.addEventListener('click',e=>{
     const ask=e.target.closest?.('[data-agent-chat]');
-    if(ask)return open(ask.dataset.agentChat,false,true);
+    if(ask)return open(ask.dataset.agentChat,{talk:true});
     const button=e.target.closest?.('[data-inbox],[data-inbox-settings]');
-    if(button)open(button.dataset.inbox,button.hasAttribute('data-inbox-settings'));
+    if(button)open(button.dataset.inbox,{settings:button.hasAttribute('data-inbox-settings')});
   });
   return {start,launch,evidence,canTalk:row=>canChat()&&eligible(row),
     topic:row=>eligible(row)&&!unavailable()&&topicKey===ProjectSpace.userKey()?topics?.[row.id]:null,
@@ -453,9 +485,9 @@ globalThis.ProjectInbox=(()=>{
       try{preview=await propose(intent,eventId);}finally{busy=false;}
       if(key!==ProjectSpace.userKey()||!rows.includes(row)||!canChat()||modal?.open||
         ProjectSpace.route(location.hash)?.[1]!==String(row.id))return;
-      open(String(row.id),false,false,'',false,preview);
+      open(String(row.id),{preview});
     },
-    compose:(row,evidence)=>open(String(row.id),false,true,evidence),
-    show:(row,history=false)=>open(String(row.id),false,false,'',history)};
+    compose:(row,evidence)=>open(String(row.id),{talk:true,initial:evidence}),
+    show:(row,history=false,focus='')=>open(String(row.id),{history,focus})};
 
 })();

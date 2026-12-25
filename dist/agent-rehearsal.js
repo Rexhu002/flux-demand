@@ -56,8 +56,15 @@ globalThis.FlowRehearsal=function({rows,save,today,readStatus,now=()=>new Date()
   return async function request(route,body){
     const [path,query]=route.split('?'),params=new URLSearchParams(query);
     if(!body){
+      if(path.startsWith('suggestions/')){
+        const entry=entries.find(n=>path==='suggestions/'+n.id);
+        if(!entry||!rowFor(entry.demandId))throw Error('建议已不可见');
+        return checked(view(entry));
+      }
       const pending=params.get('view')!=='history',counts={},filter=params.get('demandId');
-      const items=entries.map(view).filter(s=>s&&(!filter||s.demandId===filter)&&['pending','stale'].includes(s.status)===pending);
+      const times=params.has('statusAt')?new Set(params.get('statusAt').split(',')):null;
+      const items=entries.map(view).filter(s=>s&&(!filter||s.demandId===filter)&&['pending','stale'].includes(s.status)===pending&&
+        (!times||s.status==='approved'&&s.action==='demand.status'&&times.has(s.decidedAt)));
       const offset=((+params.get('page')||1)-1)*20;
       for(const s of items)counts[s.demandId]=(counts[s.demandId]||0)+1;
       if(params.get('view')==='counts'&&params.get('topics')==='1'){
