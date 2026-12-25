@@ -957,3 +957,65 @@ test('linked attention returns only review metadata for unfinished tasks, in the
   assert.deepEqual((await read('default',admin)).projects,[]);
   assert.deepEqual((await read()).projects[0].items,[]);
 });
+test('a reviewed follow-up can only finish its own task against the exact current resolution',async t=>{
+  const {call,add,update}=await setup(t);
+  const workspace='/api/workspace',item=(await ok(call(entry,add('project-check',{kind:'blocker',text:'等待数据'})))).item;
+  const task=followItem('task-check',item),completed={...task,status:'已处理'};
+  const edit=(revision,record=completed,extra={})=>call(workspace,{revision,changes:[followWrite(record)],...extra});
+  const feedbackReview={version:2,state:'resolved'},confirm={feedbackReview};
+  await ok(edit(1,undefined,confirm),409);
+  await ok(edit(1,task));
+  await ok(edit(2,undefined,confirm),409);
+  const result=(await ok(call(entry,update(item,'verify',{state:'resolved',result:'已核实'})))).item;
+  for(const ref of [null,{},'bad',{version:1,state:'resolved'},{version:2,state:'open'},{...feedbackReview,raw:'bad'}])
+    await ok(edit(2,completed,{feedbackReview:ref}),400);
+  await ok(edit(2,completed,{...confirm,origin:'backup'}),400);
+  await ok(edit(2,task,confirm),400);
+  await ok(edit(2,{...completed,sourceMemory:undefined},confirm),400);
+  await ok(edit(2,{...completed,sourceMemory:{...task.sourceMemory,id:'unrelated'}},confirm),409);
+  await ok(edit(2,{...completed,demandId:2},confirm),409);
+  await ok(edit(2,{...completed,id:'other'},confirm),409);
+  await ok(edit(2,completed,{feedbackReview:{version:2,state:'supported'}}),409);
+  assert.equal((await ok(call(workspace))).revision,2);
+  await ok(edit(2,completed,confirm));
+  const saved=(await ok(call(workspace))).records.feedback;
+  assert.deepEqual(saved,[completed]);
+  await ok(edit(3,completed,confirm),409);
+  await ok(call(entry,update(result,'reopen')));
+  await ok(edit(3,task));
+  assert.equal((await ok(edit(4,completed,confirm),409)).code,'MEMORY_SOURCE_CHANGED');
+  await ok(edit(4,completed));
+});
+test('company task review checks include a withdrawal inside the commit, without modifying the task or the journal',async t=>{
+  const {call,db,add,update}=await setup(t);
+  const route=(path,body)=>call(path,body,root,'west');
+  const workspace='/api/workspace';
+  const note=(await ok(route(entry,add('idea-check')))).item;
+  const task=followItem('idea-task',note);
+  await ok(route(workspace,{revision:1,changes:[followWrite(task)]}));
+  const result=(await ok(route(entry,update(note,'verify',{state:'refuted',result:'核对后不成立'})))).item;
+  const body={revision:2,changes:[followWrite({...task,status:'已处理'})],feedbackReview:{version:result.version,state:result.state}};
+  const batch=db.batch.bind(db);
+  let intercept=true;
+  db.batch=statements=>{
+    if(intercept&&statements.some(s=>/UPDATE company_profiles SET revision/.test(s.sql))){
+      intercept=false;
+      batch([db.prepare(`INSERT INTO project_memory
+        (company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
+        SELECT company,demand,thread,revision+1,'remove-at-submit',actor,private_to,kind,'withdrawn',at,
+        json_set(payload,'$.state','withdrawn','$.version',revision+1),command_hash,nonce FROM project_memory
+        WHERE company='west' AND thread=? AND revision=2`).bind(note.id)]);
+    }
+    return batch(statements);
+  };
+  const error=await ok(route(workspace,body),409);
+  assert.equal(intercept,false);assert.equal(error.code,'MEMORY_SOURCE_CHANGED');
+  const after=await ok(route(workspace));
+  assert.equal(after.revision,2);assert.deepEqual(after.records.feedback,[task]);
+  const another=(await ok(route(entry,add('idea-again')))).item;
+  const next=followItem('other',another);
+  await ok(route(workspace,{revision:2,changes:[followWrite(next)]}));
+  await ok(route(entry,update(another,'verify',{state:'refuted'})));
+  await ok(route(workspace,{...body,revision:3,changes:[followWrite({...next,status:'已处理'})]}));
+  assert.equal((await ok(route(workspace))).records.feedback.find(f=>f.id===next.id).status,'已处理');
+});

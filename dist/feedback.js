@@ -61,9 +61,12 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
   const project=inProject&&rows.find(r=>r.id===link);
   const owners=project&&!item?demandOwners(project):[];
   const memory=item?.sourceMemory||draft?.sourceMemory;
+  const check=item&&memory&&item.status!=='已处理'&&project&&ProjectMemoryFollow.eligible(project);
   const origin=item?.sourceDoc||draft?.sourceDoc;
   const doc=origin&&project&&ProjectWriter.docs(project).find(d=>d.id===origin.id);
-  const context=memory&&project?(item?'<p class="v-doc-origin">'+icon('docs')+'项目记忆 · v'+Number(memory.version)+' · 创建时关联的手记版本</p>':
+  const context=memory&&project?(item?'<div class="v-doc-origin">'+icon('docs')+'项目记忆 · v'+Number(memory.version)+
+    (check?' · 创建时关联<button type="button" class="v-link" data-check-review>核对手记</button></div>'+
+      '<div data-recheck-source role="status" hidden></div>':' · 创建时关联的手记版本</div>'):
     '<div class="v-doc-origin">'+icon('docs')+'<span data-source-title></span><button type="button" class="v-link" data-source-read>核对手记</button></div>'+
     '<div data-recheck-source role="status" hidden></div>'):doc?'<p class="v-doc-origin">'+icon('docs')+esc(doc.title)+' · v'+Number(origin.version)+
     (doc.version===origin.version?'':' · 文档已更新')+'</p>':'';
@@ -86,7 +89,8 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
   if(memory&&project&&!item)ProjectMemoryFollow.attach(dialog.querySelector('#feedback-form'),project,memory,draft?.memoryKind);
   if(doc)dialog.querySelector('#feedback-form').sourceDoc={id:doc.id,version:origin.version};
   if(doc&&draft?.sourceDocMark)dialog.querySelector('#feedback-form').sourceDocMark=draft.sourceDocMark;
-  if(!readonly)dialog.querySelector(item?'[name="note"]':'[name="text"]').focus();
+  if(check)ProjectMemoryFollow.review(dialog.querySelector('#feedback-form'),project,item,draft?.review);
+  if(!readonly&&!(check&&draft?.review))dialog.querySelector(item?'[name="note"]':'[name="text"]').focus();
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-feedback-new],[data-feedback-id],[data-feedback-demand],[data-feedback-days]');
@@ -105,7 +109,7 @@ document.addEventListener('click',e=>{
     return feedbackForm(null,demand,demand);
   }
   const item=feedbackRecords().find(f=>f.id===b.dataset.feedbackId);
-  if(item)feedbackForm(item,null,Number(b.dataset.feedbackReturn)||null);
+  if(item)feedbackForm(item,null,Number(b.dataset.feedbackReturn)||null,b.hasAttribute('data-feedback-check')?{review:true}:null);
 });
 document.addEventListener('submit',async e=>{
   const form=e.target;
@@ -126,6 +130,10 @@ document.addEventListener('submit',async e=>{
     error.textContent='当前项目或账号已变化，请重新进入项目。';return;
   }
   if(memory&&entry.demandId===(old?.demandId??Number(form.dataset.back)))entry.sourceMemory=memory;
+  const feedbackReview=status==='已处理'?form.feedbackReview:undefined;
+  if(feedbackReview&&(!entry.sourceMemory||!form.memoryActive?.())){
+    error.textContent='当前项目或账号已变化，请重新核对。';return;
+  }
   const origin=old?.sourceDoc||form.sourceDoc;
   if(origin&&entry.demandId===(old?.demandId??Number(form.dataset.back)))entry.sourceDoc=origin;
   if(entry.sourceDoc&&(old?.sourceDocMark||form.sourceDocMark))entry.sourceDocMark=old?.sourceDocMark||form.sourceDocMark;
@@ -136,6 +144,7 @@ document.addEventListener('submit',async e=>{
   }
   if(old){
     const changes=[];
+    if(feedbackReview)changes.push('已核对项目记忆 v'+feedbackReview.version+' · '+FlowMemory.states[feedbackReview.state]);
     for(const [field,label] of [['status','状态'],['owner','跟进人'],['dueDate','下次跟进日期'],['demandId','关联需求']]){
       if(entry[field]!==old[field])changes.push(label+'：'+(old[field]||'未设置')+' → '+(entry[field]||'未设置'));
     }
@@ -150,10 +159,11 @@ document.addEventListener('submit',async e=>{
       await ProjectMemoryFollow.verify(rows.find(r=>r.id===entry.demandId),entry.sourceMemory);
       if(!form.memoryActive())return;
     }
-    await writeCollections({feedback:old?items.map(f=>f.id===id?entry:f):[...items,entry]});
+    if(feedbackReview&&demoMode)await form.checkReview();
+    await writeCollections({feedback:old?items.map(f=>f.id===id?entry:f):[...items,entry]},{feedbackReview});
   }catch(ex){
     error.textContent=ex.message;submit.disabled=false;
-    if(!old&&ex.code==='MEMORY_SOURCE_CHANGED')void form.inspectMemory?.(true);
+    if((!old||feedbackReview)&&ex.code==='MEMORY_SOURCE_CHANGED')void form.inspectMemory?.(true);
     return;
   }
   finally{form.inert=false;delete form.dataset.editorSaving;}

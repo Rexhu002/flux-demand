@@ -321,6 +321,11 @@ async function main(){
     await convert(page,url+projects,out);
     await page.close();page=await fresh();
     await convert(page,url+'/?edition=v2#projects',out,query);
+    const reconcile=require('./project-reconcile.cjs');
+    await page.close();page=await fresh();
+    await reconcile(page,url+projects,out);
+    await page.close();page=await fresh();
+    await reconcile(page,url+'/?edition=v2#projects',out,query);
     const minutes=require('./project-minutes.cjs');
     await page.close();page=await fresh();
     await minutes(page,url+projects,out);

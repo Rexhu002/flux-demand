@@ -13,7 +13,7 @@ const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m
 // source. Existing links must remain editable after withdrawal or a restore.
 // The journal can change without advancing the workspace revision, so this
 // check belongs on the committing UPDATE, not only in an earlier read.
-export function memoryFollowGuard(company,changes){
+export function memoryFollowGuard(company,changes,review){
   const linked=changes.filter(x=>x.c==='feedback'&&x.v?.sourceMemory);
   if(!linked.length)return;
   const blocked=new Set(changes.filter(x=>x.c==='demands'&&(!x.v||x.v.archived||
@@ -21,6 +21,23 @@ export function memoryFollowGuard(company,changes){
   const links=linked.map(({k,v})=>[k,v.demandId,v.sourceMemory.id,v.sourceMemory.version,Number(blocked.has(v.demandId))]);
   const table=company?'company_records':'workspace_records',scope=company||'default';
   const guard=company?'company_id=? AND ':'',args=company?[company]:[];
+  if(review){
+    // Optional precondition on one explicit "checked" completion. Do not
+    // turn a note into a task or move its original pointer to the review.
+    const {k,v}=linked[0];
+    return {sql:` AND EXISTS(
+      SELECT 1 FROM ${table} f JOIN ${table} d ON ${company?'d.company_id=f.company_id AND ':''}
+        d.collection='demands' AND d.record_id=?
+      JOIN project_memory m ON m.company=? AND m.demand=? AND m.thread=? AND m.revision=? AND m.state=?
+      WHERE ${company?'f.company_id=? AND ':''} f.collection='feedback' AND f.record_id=?
+        AND json_extract(f.payload,'$.demandId')=m.demand AND json_extract(f.payload,'$.sourceMemory.id')=m.thread
+        AND json_extract(f.payload,'$.sourceMemory.version')=? AND json_extract(f.payload,'$.status') IN ('待跟进','跟进中')
+        AND NOT COALESCE(json_extract(d.payload,'$.archived'),0) AND json_extract(d.payload,'$.state')<>'已结束'
+        AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
+        AND NOT EXISTS(SELECT 1 FROM demand_visibility a WHERE a.company_id=m.company AND a.demand_id=m.demand AND a.is_private=1)
+        AND m.detached=0 AND m.private_to='' AND ${memoryCurrent})`,
+      args:[String(v.demandId),scope,v.demandId,v.sourceMemory.id,review.version,review.state,...args,k,v.sourceMemory.version]};
+  }
   return {sql:` AND NOT EXISTS (
     SELECT 1 FROM json_each(?) l
     WHERE NOT EXISTS(SELECT 1 FROM ${table} f WHERE ${guard} f.collection='feedback'

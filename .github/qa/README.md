@@ -1,5 +1,7 @@
 # 自动化走查
 
+`project-reconcile.cjs` 在公开模拟和临时 SQLite 中检查已解决阻塞、假设复核和独立跟进的关系。检查按版本核对、撤销选择、手记重新打开、保留跟进草稿和手机布局。通过 `project-memory.cjs` 运行。
+
 材料选择的回归还会逐字比对「预览材料」和本地模型桩收到的快照，检查精简时的 SID、对话隔离及文案改写。超长分组和版位由 `tests/project-model-turn.test.mjs` 覆盖。
 
 `project-materials.cjs` 使用临时 SQLite 和本地模拟模型。覆盖两段实验、35 条更新后的早期决定、跨页勾选与原文预览、切换模型、仅本轮携带、手机宽度和固定操作区。随 `project-memory.cjs` 运行。

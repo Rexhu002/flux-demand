@@ -219,7 +219,7 @@ async function restoreBackupChanges(revision,changes){
     throw Error('尚未收到导入结果。请刷新核对后重选同一文件，已导入的相同记录会保留。'+error.message);
   }
 }
-async function writeCollections(updates,{restore=false}={}){
+async function writeCollections(updates,{restore=false,feedbackReview}={}){
   if(!canUseWorkAssistant()&&Object.hasOwn(updates,'assistantItems'))throw Error('仅超级管理员可操作工作助理');
   if(updates.reportHistory){
     const next=new Map(updates.reportHistory.map(r=>[r.id,r]));
@@ -278,7 +278,7 @@ async function writeCollections(updates,{restore=false}={}){
     const before=change&&databaseRecords('demands').find(r=>String(r.id)===change.k);
     const version=!restore&&change?.v&&before&&versionMap?.[change.k]&&before.rank===change.v.rank&&!!before.archived===!!change.v.archived?versionMap[change.k]:null;
     const assignmentRevision=peopleChanged?workspaceState.access?.assignmentRevision:undefined;
-    const submit=demandVersion=>workspaceRequest('POST',{revision:workspaceState.revision,changes,assignmentRevision,...(demandVersion?{demandVersion}:{})});
+    const submit=demandVersion=>workspaceRequest('POST',{revision:workspaceState.revision,changes,assignmentRevision,feedbackReview,...(demandVersion?{demandVersion}:{})});
     let result;
     try{
       result=restore&&!browserReportStorage()?await restoreBackupChanges(workspaceState.revision,changes):await submit(version);

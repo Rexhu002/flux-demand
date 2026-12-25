@@ -662,6 +662,14 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   if(!patch||!Number.isSafeInteger(patch.revision)||patch.revision<0||!Array.isArray(patch.changes)||!patch.changes.length)invalid('缺少版本或变更记录');
   const version=patch.demandVersion;
   const scoped=version!==undefined,change=patch.changes[0];
+  if(patch.feedbackReview!==undefined){
+    const review=patch.feedbackReview;
+    if(!actor?.managementRole)invalid('当前账号不能核对手记',403);
+    if(patch.origin||patch.changes.length!==1||change?.c!=='feedback'||!change.v?.sourceMemory||
+      change.v.status!=='已处理'||!review||Object.keys(review).length!==2||
+      !Number.isSafeInteger(review.version)||review.version<=change.v.sourceMemory.version||
+      !['resolved','supported','refuted'].includes(review.state))invalid('请单独核对跟进与手记版本');
+  }
   if(scoped&&(typeof version!=='string'||version.length>80||patch.changes.length!==1||change?.c!=='demands'||!change.v||patch.origin))invalid('单需求保存需要有效的需求版本');
   const requestId=request.headers.get('Idempotency-Key')??patch.requestId;
   const replay=await auditRequestKey(db,company,actor,requestId,raw);
@@ -786,7 +794,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   const privacyEdits=await privateAccessPlan(db,company,patch.changes,actor);
   // Both sizes of backup import preserve historical pointers. A workspace
   // snapshot does not include the separately authorized memory journal.
-  const linked=patch.origin==='backup'?null:memoryFollowGuard(company,patch.changes);
+  const linked=patch.origin==='backup'?null:memoryFollowGuard(company,patch.changes,patch.feedbackReview);
   if(linked){
     accessClause+=linked.sql;
     accessArgs.push(...linked.args);

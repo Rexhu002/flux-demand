@@ -248,6 +248,8 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #feedback-form [data-recheck-source] p{max-height:7em;overflow:auto;white-space:pre-wrap;margin:6px 0}
 #feedback-form [data-recheck-source] div{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap}
 #feedback-form [data-recheck-source] button{font-size:.9rem}
+#feedback-form .v-recheck-warning{margin-bottom:8px;font-weight:600;color:var(--ink)}
+#feedback-form [data-check-review]{margin-left:auto;flex:none}
 /* Fit all six project destinations without relying on scroll restoration. */
 .v-tabs a .v-compact{display:none}
 @media(max-width:600px){

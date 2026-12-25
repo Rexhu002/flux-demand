@@ -113,5 +113,81 @@ globalThis.ProjectMemoryFollow=(()=>{
     };
     form.querySelector('[data-source-read]').onclick=()=>void inspect();
   }
-  return {eligible,linked,path,label,verify,draft,attach};
+  // Reconcile the action separately from the original note. A result can
+  // inform the reviewer, but its text never silently enters task history.
+  function review(form,row,task,immediate){
+    const read=form.querySelector('[data-check-review]'),host=form.querySelector('[data-recheck-source]');
+    const account=ProjectSpace.userKey(),status=form.elements.namedItem('status');
+    const alert=form.querySelector('[role=alert]');
+    let ticket=0,before=task.status;
+    const live=form.memoryActive=()=>form.isConnected&&form.closest('dialog')?.open&&projectFeedback()&&
+      eligible(row)&&account===ProjectSpace.userKey()&&form.elements.demandId.value===String(row.id)&&
+      feedbackRecords().some(f=>f.id===task.id&&f.demandId===row.id&&f.updatedAt===task.updatedAt);
+    const reset=()=>{
+      if(!form.feedbackReview)return;
+      delete form.feedbackReview;
+      read.disabled=false;
+      if(status.value==='已处理')status.value=before;
+    };
+    form.checkReview=async()=>{
+      const expected=form.feedbackReview,n=await head(row,task.sourceMemory);
+      if(!live()||!expected||n.version!==expected.version||n.state!==expected.state||
+          !ProjectFocus.awaiting(n,task))throw changed();
+    };
+    const inspect=form.inspectMemory=async conflict=>{
+      const turn=++ticket;
+      reset();host.hidden=false;read.textContent='重新读取';
+      const hint=conflict?'<div class="v-recheck-warning">保存前手记有变化，跟进尚未保存。已保留你的文字。</div>':'';
+      host.innerHTML=hint+'正在核对手记…';
+      if(conflict)host.scrollIntoView({block:'nearest'});
+      try{
+        const n=await head(row,task.sourceMemory);
+        if(turn!==ticket)return;
+        if(!live()){host.textContent='项目已变化，请重新进入项目。';return;}
+        if(n.state==='withdrawn'){
+          host.innerHTML=hint+'原手记已撤回。跟进记录保留，可独立更新。';return;
+        }
+        const ready=ProjectFocus.awaiting(n,task);
+        const mismatch=n.version>task.sourceMemory.version+1;
+        const caption=n.state==='resolved'?'阻塞已解决':n.state==='supported'?'假设有证据支持':
+          n.state==='refuted'?'假设未获支持':FlowMemory.stateName(n);
+        const evidence='<b>'+esc('最新 v'+n.version+' · '+caption+' · '+activityTime(n.at))+'</b>'+
+          '<p>'+esc(n.text+(n.result?'\n复核说明：'+n.result:''))+'</p>';
+        function paint(){
+          const chosen=!!form.feedbackReview;
+          const message=chosen?'已选为「已处理」，保存后记录核对版本。':
+            !ready?(n.state==='open'?'手记仍在跟进。':'跟进已有后续更新。'):(mismatch?'中间有其他版本。':'')+
+            '手记有了结果，请核对跟进是否完成。';
+          read.disabled=chosen;
+          host.innerHTML=(chosen?'':hint)+evidence+'<div><span>'+message+'</span>'+
+            (ready&&(chosen||status.value!=='已处理')?'<button class="outline" type="button" data-use-review>'+
+              (chosen?'撤销选择':'选为已处理')+'</button>':'')+'</div>';
+          const use=host.querySelector('[data-use-review]');
+          if(use)use.onclick=()=>{
+            if(!live()||turn!==ticket||form.inert||!use.isConnected)return;
+            if(chosen)reset();
+            else{
+              before=status.value;
+              form.feedbackReview={version:n.version,state:n.state};
+              status.value='已处理';
+            }
+            status.dispatchEvent(new Event('input',{bubbles:true}));
+            alert.textContent='';
+            paint();
+            host.querySelector('button')?.focus({preventScroll:true});
+          };
+        }
+        status.onchange=()=>{
+          if(turn!==ticket||!live())return;
+          reset();paint();
+        };
+        paint();
+      }catch{
+        if(turn===ticket)host.innerHTML=hint+'手记暂不可用，可重试或单独填写进展。';
+      }
+    };
+    read.onclick=()=>void inspect(false);
+    if(immediate){read.focus({preventScroll:true});void inspect(false);}
+  }
+  return {eligible,linked,path,label,verify,draft,attach,review};
 })();
