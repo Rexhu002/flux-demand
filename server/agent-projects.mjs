@@ -1,9 +1,11 @@
+import {reviewMetric,readReview} from './experiment-review.mjs';
+import {visibilityPrincipal} from './visibility.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
 import {validateProjectAnalysis} from '../adapters/project/contract.mjs';
 import '../dist/team-policy.js';
 
 // These grants are opt-in. In particular an existing IM source never gains read access.
-export const agentProjectActions=['project.context.read','project.sid.read','project.materials.read','project.memory.read','analysis.submit'];
+export const agentProjectActions=['project.context.read','project.review.read','project.sid.read','project.materials.read','project.memory.read','analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){
   const query=async(ctx,sql,args)=>(await ctx.db.prepare(sql).bind(...args).all()).results;
   const bad=()=>agentFail(422,'请核对项目编号、状态与分页参数');
@@ -50,8 +52,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       (SELECT markdown FROM company_profiles WHERE id=?) profile ${base.sql}`,[company,...base.args]);
     if(!record)agentMissing();
     const row=JSON.parse(record.payload),exp=agentExperimentWindow(row);
-    const header=/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(record.profile||'')?.[1]||'';
-    const metric=globalThis.FlowTeam.memberMetric(row.analysisMetric,/^primary_metric:[ \t]*(\S+)[ \t]*$/m.exec(header)?.[1]);
+    const metric=reviewMetric(row,record.profile);
     const project={demandId:id,title:row.title,state:row.state,primaryMetric:metric};
     const result={schemaVersion:1,company,timezone:'Asia/Shanghai',project,experiment:exp,
       analysisEligibility:row.state!=='实验中'?'inactive':exp?'eligible':'incomplete_config'};
@@ -149,6 +150,16 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
   }
   async function handle(ctx,route,body,params){
     if(route==='analysis-results'&&!body)return results(ctx,params);
+    const review=/^projects\/(\d+)\/review$/.exec(route);
+    if(!body&&review){
+      options(params,[]);
+      const id=review[1],principal=visibilityPrincipal(ctx.actor);
+      if(ctx.service?!ctx.service.actions.includes('project.review.read'):!ctx.actor?.managementRole||!principal)denied();
+      const read=await readReview(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),principal,
+        shared:!!ctx.service?.actions.includes('project.memory.read'),env:ctx.env});
+      if(!read)agentMissing();
+      return agentReply(read.result);
+    }
     if(!ctx.service?.actions.includes('project.context.read'))denied();
     if(body&&route==='analysis-results'){
       options(params,[]);

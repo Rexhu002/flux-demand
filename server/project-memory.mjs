@@ -6,22 +6,35 @@ import '../dist/memory-matches.js';
 import '../dist/project-sense.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
+import {reviewMetric} from './experiment-review.mjs';
+import {reviewSourceKey} from './experiment-sources.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 
 // Read only the experiment configuration needed to bind an explicit watch.
 // All field names are constants. No user-provided SQL paths or copied results.
-export function memoryWatchProjection(command){
-  if(!command||!(command.parts||[command]).some(p=>['action','hypothesis'].includes(p.kind)&&
-    globalThis.ProjectFocus.waitRule(p.text)?.days))return '';
+export function memoryWatchProjection(command,company){
+  const automatic=p=>{
+    const rule=globalThis.ProjectFocus.waitRule(p.text);
+    return ['action','hypothesis'].includes(p.kind)&&rule&&!rule.manual;
+  };
+  if(!command||!(command.parts||[command]).some(automatic))return '';
+  return memoryWatchFields(company);
+}
+export function memoryWatchFields(company){
   const paths=globalThis.ProjectFocus.watchFields.map(k=>"'$."+k+"'").join(',');
-  return ',json_extract(d.payload,'+paths+') AS watch';
+  const key=company==='default'?"'default'":'d.company_id';
+  return `,json_extract(d.payload,${paths}) AS watch,
+    (SELECT markdown FROM company_profiles WHERE id=${key}) AS profile,
+    (SELECT source FROM experiment_sources WHERE company=${key}) AS source`;
 }
-export function memoryWatchKey(target){
-  if(!target.watch)return;
+export function memoryWatch(target){
+  if(!target.watch)return {};
   const data=JSON.parse(target.watch);
-  return globalThis.ProjectFocus.watchKey(Object.fromEntries(globalThis.ProjectFocus.watchFields.map((k,i)=>[k,data[i]])));
+  const row=Object.fromEntries(globalThis.ProjectFocus.watchFields.map((k,i)=>[k,data[i]]));
+  return {watchKey:globalThis.ProjectFocus.watchKey(row),watchMetric:reviewMetric(row,target.profile),
+    watchSource:reviewSourceKey(target.source,row)};
 }
-const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+export const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
 
 // A follow-up is independent once created. Protect only a new or changed
 // source. Existing links must remain editable after withdrawal or a restore.
@@ -411,7 +424,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
       OR json_array_length(d.payload,'$.segmentHistory')>0
     THEN 1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0) END segment
     ${post?",COALESCE(json_array_length(d.payload,'$.logs'),0) AS legacy":''}
-    ${memoryWatchProjection(command)}
+    ${memoryWatchProjection(command,company)}
     ${command?.doc||extracts?",json_extract(d.payload,'$.projectDocs') AS docs":''}
     ${command?.reference?",json_extract(d.payload,'$.reportReferences') AS refs":''}${guard}`,args);
   if(!target)fail(404,'未找到可查看的项目');
@@ -580,7 +593,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     // Version/visibility changes or a replay affect the whole set. The shared
     // audit records only the count and segment, never the user's prose.
     const at=new Date().toISOString(),nonce=crypto.randomUUID();
-    const items=model.capture(command,{at,author,watchKey:memoryWatchKey(target),segment:target.segment,personal:!!target.personal},()=>crypto.randomUUID());
+    const items=model.capture(command,{at,author,...memoryWatch(target),segment:target.segment,personal:!!target.personal},()=>crypto.randomUUID());
     const insert=db.prepare(`INSERT INTO project_memory
       (company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
       SELECT ?,?,json_extract(j.value,'$.id'),1,json_extract(j.value,'$.id'),?,?,
@@ -605,7 +618,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     delete prior.mine;delete prior.seq;
   }
   const at=new Date().toISOString(),nonce=crypto.randomUUID();
-  const next=model.evolve(prior,command,{at,author,watchKey:memoryWatchKey(target),segment:target.segment,docs:JSON.parse(target.docs||'[]'),
+  const next=model.evolve(prior,command,{at,author,...memoryWatch(target),segment:target.segment,docs:JSON.parse(target.docs||'[]'),
     refs:JSON.parse(target.refs||'[]'),personal:!!target.personal});
   // Reordering a list or saving a new version with the same excerpt should
   // not create another task. Check the latest state in the insertion itself.

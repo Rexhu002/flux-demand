@@ -268,7 +268,7 @@ globalThis.ProjectSpace=(()=>{
     if(active)recent(active,page,docId,Number(version)||null);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
-    if(!id)results();
+    if(!id){results();ProjectAttention.directory(root);}
     else if(active&&page==='follow'){void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
     else if(active&&page==='experiments')globalThis.ProjectBrief?.mount(root,active);
     else if(active&&page==='history')ProjectStory.mount(root,active,docId,retry?.search);

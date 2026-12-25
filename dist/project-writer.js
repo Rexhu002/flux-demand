@@ -191,23 +191,16 @@ globalThis.ProjectWriter=(()=>{
     if(!ref.lines.length)return;
     const days=projectCoverage(run,scope,method,groups);
     const available=method==='did'?run.overview.didPairs:run.overview.pairs;
-    const eligible=reportDates.inspect(b,b.start,b.through,[]);
-    const pairedThrough=groups.map(g=>g.date).filter(Boolean).sort().at(-1)||'';
-    const expected=run.arms.filter(a=>a.role==='control').length*run.arms.filter(a=>a.role==='treatment').length;
-    const incomplete=!!eligible.error||groups.length<available.length||!!run.overview.omittedDays?.length||
-      available.every(pair=>pair.split)&&expected>available.length||available.some(pair=>{
-      const v=pair.metricDays?.[ref.analysisMetric]||pair;
-      return method==='did'?v.pre!==eligible.pre||v.post!==eligible.post:v.n!==(run.eligible??eligible.post);
-    });
+    const check=ProjectFocus.reviewSnapshot({row,stage:scope,run,method,source,metric:ref.analysisMetric});
+    // Keep existing document fingerprints across the addition of ratio coverage.
+    const signature=method==='did'?available:available.map(({metricDays,...pair})=>pair);
     // The signature follows received observations, not a clock tick or a
     // fresh GET. A day with no results cannot reopen a handled reminder.
     const overviewKey=ProjectDocs.mark(stableReferenceJson([stage.number,method,source,ref.analysisMetric,
       [...ref.places].sort(),ref.versions,b.start,b.cut,b.preEnd,run.aggregation,
-      knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),available.map(stableReferenceJson).sort()]));
+      knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),signature.map(stableReferenceJson).sort()]));
     const readings=groups.map(g=>({group:g.group,...projectMetricChange(g,ref.analysisMetric)}));
-    const pairedDays=ProjectFocus.pairedDays(available,ref.analysisMetric,method);
-    const snapshot={...ref,overviewKey,pairedThrough,incomplete,pairedDays,watchKey:ProjectFocus.watchKey(row),readings,metricLabel:experimentMetricSpec(run).label,
-      failed:!!run.placements?.some(p=>p.failed),
+    const snapshot={...check,...ref,overviewKey,readings,metricLabel:experimentMetricSpec(run).label,
       coverage:groups.map((g,i)=>g.group+' · '+days[i])};
     return forUpdate?ProjectUpdate.measurement({snapshot,stage,run,groups,days,bounds:b}):snapshot;
   }

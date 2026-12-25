@@ -10,10 +10,15 @@
 
 ### V2 项目提醒
 
+- [后台核对](server/review-events.mjs) 从 [0033](drizzle/0033_project_reviews.sql) 的游标分批读取当前约定，按公司、项目、原作者合并，使用 [同一只读复核](server/experiment-review.mjs)。Node 启动时和周期运行，Worker 复用 `scheduled`。不创建取数任务。写入前同条 SQL 复核授权、手记头版本、项目、跟进、数据版本和来源，唯一键为手记版本的 `seq`。删除项目使手记脱离时删除相关提醒。
+- [提醒列表](dist/project-attention.js)和[个人提醒读取](dist/project-reviews.js)按账号与公司合并服务端事件和其他本地提示。项目目录仅读数量，单项目没有开放约定时复用已有概览。用 `GET /api/project-memory?view=reviews` 取回历史依据和仍可见的原文，个人处理通过事件版本比较后更新。见 [后台复核接口](scripts/项目分析接入.md#后台复核与站内提醒)、[并发测试](tests/review-events.test.mjs)和[关闭浏览器演练](.github/qa/project-review.cjs)。
+
 - [输入与范围](dist/project-sense.js)识别可分开的短句、待办草稿和需复核的放量决定。[核对框](dist/project-capture.js)由手记和对话复用，确认后通过 [store](dist/memory-store.js) 调用 [同一命令模型](dist/memory-model.js)。服务端 [project-memory](server/project-memory.mjs) 用一次带版本与权限校验的批量插入和同事务审计。使用原表和幂等键，无新增迁移。公开演练一次写入本地存储。
 - `POST /api/project-memory?id=…` 的 `op=capture` 接受 `demandVersion`、`eventId`、可选 `via=chat`、1 至 6 个 `parts`。每项仅含 `kind` 与 `text`，每项最多 500 字，合计最多 2,000 字。回执 `items` 按确认顺序，各有独立版本。新增本地手记类型 `action`，公司 IM 的 `memory.propose` 仍使用原类型集合。
 - `GET /api/project-memory?id=…&view=capture&thread=…&version=…` 核对当前项目可见范围与指定手记最新版本。按需读取同次仍有效的记录。分页首屏在决定可能缺失时可附加一对 `decisionPair`，补查最多 32 条本段相关放量决定。分页游标、筛选导出和历史版本不混入补查内容。
-- [实验快照](dist/project-writer.js)用已有概览的数字字段计算配对天数。[关注条件](dist/project-focus.js)在截短手记前识别等待条件，以项目实验配置的变化标记核对，标记不用于鉴权。数值比较、分段和轮询沿用原逻辑。[材料选择](dist/project-attachments.js)只在用户展开后按问题和当前已读记录排序，不改变模型请求和授权边界。
+- [实验计算](dist/experiment-core.js)提供工作区 SID、日观测与指标组聚合、分流检查、配对和日期窗口。[外部概览](server/experiment-sources.mjs)沿用数据库聚合，普通比率同时统计每日分母有效天数。
+- [复核规则](dist/project-focus.js)从以上两种概览组装相同的复核证据。网页的[文档读取](dist/project-writer.js)只添加图文、引用和历史签名。[服务端只读操作](server/experiment-review.mjs)读取当前分段、有效手记、同次决定与已有跟进，使用调用方的授权查询范围，返回前重查项目、记忆、数据和授权版本。无需浏览器和模型。
+- [本地客户端](adapters/project/client.mjs)的 `readReview(demandId)` 对应 `GET /api/agent/v1/projects/{id}/review`。使用单独的 `project.review.read`，详见[复核接入](scripts/项目分析接入.md#读取实验复核)。原始分天与授权回归在 [experiment-review.test.mjs](tests/experiment-review.test.mjs)。
 
 [短追问](dist/project-recall.js) 只针对紧邻的本项目手记回答。通过现有 `history + revision` 按权限重读，查上一决定需复核当前版与前版的头版本一致。草稿、文字和选择不写入业务存储。入口在 `memory-panel.js` 和 `project-chat.js`，模拟站点复用同一只读路径。
 

@@ -1,9 +1,6 @@
 'use strict';
 
 const baseColumns=['曝光','点击','消耗','深转化'];
-const groupMetrics=[
-  ['消耗','cost'],['曝光','imp'],['点击','click'],['CTR','ctr','%'],['深转化','deep'],['CVR','cvr','%'],['CPA','cpa']
-];
 // A demand can override the display/decision metric. It never changes the identity of a stored time series.
 function demandProfile(row,profile=companyProfile){
   const selected=row?.analysisMetric&&groupMetrics.find(([,key])=>key===row.analysisMetric);
@@ -37,53 +34,6 @@ function parseGroupDays(text,custom,now){
   }
   return [...result.values()].sort((a,b)=>a.date.localeCompare(b.date));
 }
-function groupDays(stage,group,period){
-  const cal=experimentCalendar(stage,undefined,undefined,[group.controlSid,group.sid]);
-  cal.placement=group.placement;
-  return (group.days||[]).filter(s=>!ordinaryExclusionReason(cal,s) &&
-    (!period||(s.date>=period.start&&s.date<=period.through))).sort((a,b)=>a.date.localeCompare(b.date));
-}
-function scopedMetricGroups(stage,arms=knownArms(stage)){
-  const controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
-  const places=trackPlacements(stage);
-  const paired=controls.length&&treatments.length;
-  const groups=(stage.metricGroups||[]).filter(group=>(!places.length||places.includes(group.placement))&&
-    (!paired||controls.some(arm=>arm.sid===group.controlSid)&&treatments.some(arm=>arm.sid===group.sid)));
-  const bySid=new Map(arms.map(arm=>[arm.sid,arm]));
-  const planned=g=>groupPlan(stage,g,bySid);
-  if(!paired||!stage.sidDaily?.length)return groups.map(planned);
-  const resolved=[...groups];
-  for(const control of controls){
-    for(const treatment of treatments){
-      const controlSids=partitionSidMembers(control.sid),treatmentSids=partitionSidMembers(treatment.sid);
-      if(!controlSids.length||!treatmentSids.length)continue;
-      const members=new Set([...controlSids,...treatmentSids]);
-      const rawDates=new Map();
-      for(const day of stage.sidDaily){
-        const place=day.placement||'';
-        if(!members.has(day.sid)||(places.length&&!places.includes(place))||savedBeforeDayEnd(day))continue;
-        if(!rawDates.has(place))rawDates.set(place,new Set());
-        rawDates.get(place).add(day.date);
-      }
-      if(!rawDates.size)continue;
-      for(const source of manualSidSources(stage,{controlSids,treatmentSids})){
-        const place=source.group.placement;
-        if(source.group.custom||!rawDates.has(place))continue;
-        const days=source.days.filter(day=>rawDates.get(place).has(day.date));
-        if(!days.length)continue;
-        const index=resolved.findIndex(g=>!g.custom&&(g.placement||'')===place&&g.controlSid===control.sid&&g.sid===treatment.sid);
-        const base=resolved[index]||{...source.group,name:treatment.name,controlSid:control.sid,sid:treatment.sid,controlStrategy:control.strategy,change:treatment.strategy,
-          controlShare:control.share??source.group.controlShare,share:treatment.share??source.group.share};
-        const byDate=new Map((base.days||[]).map(day=>[day.date,day]));
-        for(const day of days)byDate.set(day.date,day);
-        const group={...base,days:[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date))};
-        if(index<0)resolved.push(group);else resolved[index]=group;
-      }
-    }
-  }
-  return resolved.map(planned);
-}
-
 function groupNoteChanges(prior,note,at){
   const changes=prior?.noteChanges||[];
   return (prior?.note||'')===note?changes:[...changes,{at,note}];
@@ -149,94 +99,11 @@ function spendReadingLine(r){
 function sidSpendLines(result){
   return result?[...result.readings.map(spendReadingLine),result.pending].filter(Boolean):[];
 }
-function groupTotals(days,side,custom){
-  const sum=n=>days.reduce((total,day)=>total+day.values[n*2+side],0);
-  const ratio=(a,b,factor=1)=>b?a/b*factor:null;
-  const n=days.length,imp=sum(0),click=sum(1),cost=sum(2),deep=sum(3);
-  return {imp:ratio(imp,n),click:ratio(click,n),cost:ratio(cost,n),deep:ratio(deep,n),
-    ctr:ratio(click,imp,100),cvr:ratio(custom?sum(4):deep,custom?sum(5):click,100),cpa:ratio(cost,deep)};
-}
 function relativeLift(a,b){return a==null||b==null||a===0?null:(b-a)/a*100;}
-function experimentMetricLabel(metric){
-  return metric==='点击率'||/^ctr$/i.test(metric)?'CTR':metric;
-}
 function groupNumber(n,suffix='',signed=false,metric=''){
   if(n==null||!Number.isFinite(n))return '—';
   const rounded=Number(n.toFixed(2));
   return (signed&&rounded>0?'+':'')+(rounded||0).toLocaleString('zh-CN',{minimumFractionDigits:experimentMetricLabel(metric)==='CTR'?2:0,maximumFractionDigits:2})+suffix;
-}
-function hasGroupTraffic(day){
-  return Array.isArray(day.traffic)&&day.traffic.length===2&&day.traffic.every(v=>Number.isSafeInteger(v)&&v>=0);
-}
-// The denominator is an assignment count, never an ad outcome. An allocation
-// claim applies to one stable SID pair and placement. Keep the original metrics.
-function groupPlan(stage,group,bySid){
-  const control=bySid.get(group.controlSid)?.share,treatment=bySid.get(group.sid)?.share;
-  const conflicts=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x-y)>1e-6;
-  const conflict=conflicts(group.controlShare,control)||conflicts(group.share,treatment);
-  const switched=stage.expStartMode==='inherit'&&(stage.sidStart||stage.start);
-  if(!conflict&&!switched&&(group.controlShare!=null||control==null)&&(group.share!=null||treatment==null))return group;
-  return {...group,controlShare:group.controlShare??control,share:group.share??treatment,
-    ...(switched?{planSwitch:switched}:{}),...(conflict?{planConflict:true}:{})};
-}
-function validAssignmentPlan(plan){
-  return plan.every(v=>Number.isFinite(v)&&v>0)&&plan[0]+plan[1]<=100.000001;
-}
-// Conditional on the pair total, mutually exclusive, independent first
-// assignments are binomial with q = planControl / (planControl + planTreatment).
-// P(|deviation| at least this large) is assessed by two one-sided KL bounds.
-// Keep the test conservative at small n. A flag is a review prompt only.
-function assignmentSignal(counts,plan,tests=1){
-  if(!validAssignmentPlan(plan)||!counts?.every(n=>Number.isSafeInteger(n)&&n>=0))return null;
-  const n=counts[0]+counts[1],q=plan[0]/(plan[0]+plan[1]);
-  if(!Number.isSafeInteger(n)||n<100||n*Math.min(q,1-q)<10)return null;
-  const p=counts[0]/n;
-  const term=(x,y)=>x>0?x*Math.log(x/y):0;
-  const divergence=term(p,q)+term(1-p,1-q);
-  const bound=Math.min(1,2*tests*Math.exp(-n*divergence));
-  return {flag:bound<0.01,bound,n,p,q};
-}
-function assignmentReview(group,days,traffic){
-  const plan=[group.controlShare,group.share];
-  const valid=validAssignmentPlan(plan),units=new Set(days.map(d=>d.assignmentUnit));
-  const unit=units.size===1&&['user','device','request'].includes(days[0]?.assignmentUnit)?days[0].assignmentUnit:'';
-  const labels={user:'用户',device:'设备',request:'请求'};
-  const unknown=(why,block=false)=>({state:'unknown',why,block,plan,unit});
-  if(group.planSwitch&&days.some(d=>d.date<=group.planSwitch))return unknown('含 '+group.planSwitch+' 切换前的数据，按生效时间拆开核对',true);
-  if(group.planConflict)return unknown('报告与分段的计划比例不一致',true);
-  if(group.mergedPlacements)return unknown('跨版位入组可能重叠，请选择单个版位');
-  if(units.size>1||units.has('mixed'))return unknown('入组单位不一致或部分缺失',true);
-  if(!valid)return unknown('缺少两组有效计划比例');
-  if(!traffic){
-    const n=days.filter(hasGroupTraffic).length;
-    return unknown(n||days.some(d=>d.partialTraffic)?'实际入组不完整，成对 '+n+'/'+days.length+' 天':'缺少实际入组量');
-  }
-  if(!unit)return unknown('未确认独立随机单位及跨日去重');
-  const total=assignmentSignal(traffic,plan);
-  if(!total)return unknown('样本不足，需合计至少 100 且各组期望至少 10');
-  const flags=days.length===1?[]:days.filter(d=>assignmentSignal(d.traffic,plan,days.length)?.flag).map(d=>d.date);
-  const flagged=total.flag||flags.length>0;
-  return {state:flagged?'suspect':'clear',plan,unit,flags,total,block:flagged,
-    why:'按独立'+labels[unit]+'首次入组核对'+(flags.length?'，'+flags.slice(0,4).join('、')+(flags.length>4?' 等 '+flags.length+' 天':'')+'需复核':'')};
-}
-
-function groupTraffic(group,days){
-  if(group.externalBasis)return {actual:false,traffic:[null,null],scale:1,basis:group.externalBasis+' · 原值对比'};
-  const actual=days.length>0&&days.every(hasGroupTraffic);
-  if(group.mergedPlacements&&!actual&&days.some(d=>d.traffic||d.partialTraffic)){
-    return {actual:false,traffic:[null,null],scale:null,basis:'实际入组量仅覆盖部分版位或日期，暂无法折算'};
-  }
-  const traffic=actual?[0,1].map(side=>days.reduce((n,d)=>n+d.traffic[side],0)):[group.controlShare,group.share];
-  const review=assignmentReview(group,days,actual?traffic:null);
-  const usable=actual?traffic.every(v=>Number.isSafeInteger(v)&&v>0):validAssignmentPlan(traffic);
-  const scale=usable&&!review.block?traffic[0]/traffic[1]:null;
-  let basis=actual?'按实际入组量折算':'按计划流量估算';
-  if(group.mergedPlacements){
-    if(actual)basis=scale==null?'合计实际入组量为零，暂无法折算':'按各版位实际入组量之和折算';
-    else basis=scale==null?'缺少各版位一致且有效的计划分流比例，暂无法折算':'按各版位一致的计划分流比例估算';
-  }
-  if(review.block)basis=(review.state==='suspect'?'疑似分流异常，':'')+review.why+'，暂停折算';
-  return {actual,traffic,scale,basis,review};
 }
 function periodMetrics(group,days){
   const a=groupTotals(days,0,group.custom),b=groupTotals(days,1,group.custom);
@@ -600,24 +467,6 @@ function strategyComparisonTables(comparisons,dayBasis='各组共同出数的完
     return '<div class="core-readout"><p><strong>'+esc([first.place,first.control].filter(Boolean).join(' · '))+'</strong> · '+
       esc(common?first.range:pairs.map(p=>p.name+' '+p.range).join('；'))+'</p><p class="strategy-description">'+esc(description)+'</p>'+strategyMetricTable(pairs,common,normalized,orderedMetrics(groupMetrics,order))+'<small>'+esc(notes)+'</small>'+dates+'</div>';
   }).join('');
-}
-function workspaceComparisonScopes(stage,groups,readDays=groupDays){
-  const arms=knownArms(stage);
-  // Partition by placement and metric definition before intersecting calendar days.
-  const scopes=new Map();
-  for(const group of groups){
-    const key=JSON.stringify([group.mergedPlacements||group.placement||'',!!group.custom]);
-    if(!scopes.has(key))scopes.set(key,[]);
-    scopes.get(key).push({group,days:readDays(stage,group)});
-  }
-  return [...scopes.values()].map(entries=>{
-    const dates=entries.map(({days})=>new Set(days.map(d=>d.date)));
-    const members=role=>new Set(entries.flatMap(({group})=>partitionSidMembers(role==='control'?group.controlSid:group.sid)));
-    const controls=members('control'),treatments=members('treatment');
-    const covered=arms.every(arm=>partitionSidMembers(arm.sid).every(sid=>(arm.role==='control'?controls:treatments).has(sid)));
-    const shared=new Set(covered?[...dates[0]].filter(date=>dates.every(set=>set.has(date))):[]);
-    return {entries,shared};
-  });
 }
 function workspaceComparisonTables(stage,groups){
   const arms=knownArms(stage);

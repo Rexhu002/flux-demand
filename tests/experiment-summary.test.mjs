@@ -17,7 +17,7 @@ test('external-only experiments surface in the catalog, demand table, board and 
     demoExternalSnapshot:()=>snapshot,activeSegment:r=>r,runNumber:r=>r.segmentHistory.length+1,
     states:['实验中'],stateColors:[],pill:()=>'',companyProfile:{primary_metric:'cost'},sidSpendReadings:()=>null,completeDaily:()=>[],completeSpendDays:()=>[],
     dailyPeriodReading:()=>null,experimentKeys:['sid'],groupNumber:(n,unit)=>n+unit,relativeLift:(a,b)=>100*(b-a)/a});
-  for(const name of ['group-report','segment-overview','experiment-summary','experiments','pool','member'])vm.runInContext(read(name),c);
+  for(const name of ['experiment-core','group-report','segment-overview','experiment-summary','experiments','pool','member'])vm.runInContext(read(name),c);
   Object.assign(c,{reportToday:()=>'2026-12-09',experimentCalendar:()=>({first:'',last:'2026-12-08',excluded:new Map()}),
     knownArms:r=>r.experimentArms||[],trackPlacements:()=>[],scopedMetricGroups:()=>[]});
   // Use the actual entry templates with an empty workspace measurement series.
@@ -73,7 +73,7 @@ test('visible rows share one request, refresh in place and discard earlier resul
 
 test('direction shows the largest favorable relative lift, its arm and placement, or the largest loss',()=>{
   const c=vm.createContext({esc,document:{addEventListener:noop},companyProfile:{primary_metric:'cost'}});
-  for(const name of ['group-report','experiment-summary'])vm.runInContext(read(name),c);
+  for(const name of ['experiment-core','group-report','experiment-summary'])vm.runInContext(read(name),c);
   const metric=(spend,deep=2)=>({spend,deep,impressions:100,clicks:20});
   const arms=[{id:'a',role:'control',name:'原策略'},...['b','c','d'].map(id=>({id,role:'treatment',name:'策略 '+id}))];
   const place=(placement,...costs)=>({placement,latest:{date:'2026-12-01',groups:Object.fromEntries(costs.map((n,i)=>[arms[i].id,metric(n)]))}});
@@ -102,7 +102,7 @@ test('direction shows the largest favorable relative lift, its arm and placement
 
 test('workspace lift preserves traffic adjustment and computes a relative change for raw readings',()=>{
   const c=vm.createContext({esc,document:{addEventListener:noop},companyProfile:{primary_metric:'cost'}});
-  for(const name of ['group-report','experiment-summary'])vm.runInContext(read(name),c);
+  for(const name of ['experiment-core','group-report','experiment-summary'])vm.runInContext(read(name),c);
   const row={experimentArms:['b','c','d'].map(sid=>({sid,role:'treatment'}))};
   const w=(sid,change)=>({metric:'消耗',sid,controlSid:'a',change,comparison:'等流量变化',control:10,treatment:20});
   const badge=(...readings)=>c.workspaceDirectionBadge(row,readings);
@@ -128,7 +128,7 @@ test('DID net lift uses the control trend and keeps secondary metrics on the win
 
 test('demand summaries put click and deep conversion changes directly after spend',()=>{
   const c=vm.createContext({esc,document:{addEventListener:noop},companyProfile:{primary_metric:'cost'}});
-  for(const name of ['group-report','experiment-summary'])vm.runInContext(read(name),c);
+  for(const name of ['experiment-core','group-report','experiment-summary'])vm.runInContext(read(name),c);
   const comparison={control:{spend:100,clicks:40,deep:10,impressions:1000},treatment:{spend:108,clicks:44,deep:8,impressions:1200}};
   const ordinary=c.compactExternalResult({...run,placements:[{latest:comparison}]},'ordinary');
   const did={start:'2026-11-20',end:'2026-11-27',comparisons:[{placement:'推荐',control:'a',treatment:'b',split:true,
@@ -149,7 +149,7 @@ test('demand summaries put click and deep conversion changes directly after spen
 test('home table and cards use external results even when there are no workspace observations',()=>{
   const c=vm.createContext({esc,document:{addEventListener:noop},companyProfile:{primary_metric:'cost',metricLabel:'消耗'},
     window:{addEventListener:noop},defaultExperimentScope:'实验中',externalDidMetricSupported:()=>true});
-  for(const name of ['group-report','experiment-summary','pool'])vm.runInContext(read(name),c);
+  for(const name of ['experiment-core','group-report','experiment-summary','pool'])vm.runInContext(read(name),c);
   const latest={date:day.date,control:{spend:100,clicks:20,deep:10},treatment:{spend:125,clicks:24,deep:8}};
   const src={...run,placements:[{placement:'推荐',latest}]};
   const [r]=c.homeExternalReadings(src,null);
@@ -165,7 +165,7 @@ test('home table and cards use external results even when there are no workspace
 
 test('segment overview follows the detail metric rows and keeps strategies in columns for AB and DID',()=>{
   const c=vm.createContext({esc,document:{addEventListener:noop}});
-  for(const name of ['group-report','did','segment-overview'])vm.runInContext(read(name),c);
+  for(const name of ['experiment-core','group-report','did','segment-overview'])vm.runInContext(read(name),c);
   const amounts=spend=>({spend,impressions:1000,clicks:15,deep:3});
   const pairs=['b','c'].map((treatment,i)=>({control:'a',treatment,first:'2026-12-01',last:'2026-12-05',n:5,a:amounts(100),b:amounts(110+i)}));
   const didPairs=pairs.map((p,i)=>({...p,pre:2,post:3,values:{cost:{reference:100,effect:i?-10:10},ctr:{reference:0,effect:0.25}}}));
@@ -192,7 +192,7 @@ test('segment overview follows the detail metric rows and keeps strategies in co
 test('DID overview keeps confirmed pre-switch samples separate from ordinary totals and explains a missing placement',()=>{
   const c=vm.createContext({esc,document:{addEventListener(){}},revDay:(date,n)=>new Date(Date.parse(date)+n*864e5).toISOString().slice(0,10),
     knownArms:s=>s.experimentArms,experimentCalendar:()=>({first:'2026-12-09',last:'2026-12-10',excluded:new Map([['2026-12-08','SID 切换日']])})});
-  for(const name of ['group-report','did','segment-overview'])vm.runInContext(read(name),c);
+  for(const name of ['experiment-core','group-report','did','segment-overview'])vm.runInContext(read(name),c);
   const arms=[{role:'control',sid:'c'},{role:'treatment',sid:'t'}],places=['feed','search'];
   const stage={number:1,sidStart:'2026-12-08',expStart:'2026-12-09',experimentArms:arms};
   const w={start:'2026-12-01',intervention:stage.sidStart,end:'2026-12-10',baselineScope:'same-sids'};
