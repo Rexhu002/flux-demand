@@ -56,7 +56,12 @@ module.exports=async function recent(page,projects,out,query){
   await here();await see(link,/项目决定/);
   assert.equal(await link.getAttribute('href'),'#projects/'+id+'/memory/'+key+'/v1');
   assert.doesNotMatch(await q('.v-table-row').innerText(),/双端核对/);
-  await input.clear();await ready();await shot('desktop');
+  // In the full rehearsal other projects have earlier due dates. Off-screen
+  // rows deliberately do not fetch badges until they enter the viewport.
+  await input.clear();
+  if(query)await record.scrollIntoViewIfNeeded();
+  await ready();await shot('desktop');
+  await input.scrollIntoViewIfNeeded();
   await search();await ready();
   for(const w of [1024,768,390,320]){
     await page.setViewportSize({width:w,height:780});
