@@ -69,7 +69,7 @@ module.exports=async function feed(page,projects,out,query){
   const source=await first.getAttribute('href');
   await first.click();await q('.vm-list .vm-note').first().waitFor();
   if(query)assert.ok(source.endsWith('/'+key+'/v1'));
-  await q('.v-crumb a').click();await q('.v-search input').fill('AD-'+id);
+  await q('.v-crumb a').click();await q('.v-list [aria-label="搜索项目"]').fill('AD-'+id);
   const recent=q('[data-v-record="'+id+'"] a');await recent.waitFor();
   assert.equal(await recent.getAttribute('href'),source);
   if(query){

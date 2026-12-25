@@ -9,7 +9,15 @@ module.exports=async function recent(page,projects,out,query){
   const see=(node,re)=>node.filter({hasText:re}).first().waitFor({timeout:4600});
   const ready=()=>link.waitFor({timeout:4600});
   const here=()=>page.locator('.v-crumb a').click();
-  const search=()=>q('.v-search input').fill('AD-'+id);
+  // Returning from a saved document can leave its own search field on
+  // screen for one frame. Wait for the directory, then verify the filter
+  // before following the record (the same badge was in the unfiltered list).
+  const input=q('.v-list [aria-label="搜索项目"]');
+  const search=async()=>{
+    await input.fill('AD-'+id);
+    assert.equal(await q('.v-table-row').count(),1);
+    assert.equal(await record.count(),1);
+  };
   const entry=async text=>{
     await q('.vm-form textarea').fill(text);
     await q('.vm-form [type=submit]').click();
@@ -35,7 +43,6 @@ module.exports=async function recent(page,projects,out,query){
     await query({revision:(await query()).revision,changes});
   }
   await page.goto(projects);
-  const input=q('.v-search input');
   await input.waitFor();
   if(query){
     await input.fill('目录回归');

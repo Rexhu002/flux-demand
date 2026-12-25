@@ -27,7 +27,7 @@ module.exports=async function visit(page,projects,out,query){
   };
   const saved=()=>page.evaluate(()=>localStorage.getItem(ProjectSpace.userKey()+'/visits/v1'));
   const explicit=()=>page.evaluate(id=>localStorage.getItem(ProjectReading.key(rows.find(r=>r.id===id))),id);
-  const leave=async()=>{await q('.v-crumb a').click();await q('.v-search input').waitFor();};
+  const leave=async()=>{await q('.v-crumb a').click();await q('.v-list [aria-label="搜索项目"]').waitFor();};
   const open=async()=>{await page.goto(project);await ready();};
   await open();
   assert.ok(await saved());const first=await saved();

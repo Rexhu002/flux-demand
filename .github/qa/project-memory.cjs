@@ -46,7 +46,7 @@ async function basics(page,url,query,out){
   const outside=[];
   page.on('request',r=>{if(/\/api\/(?:project-memory|assistant\/chat|agent\/v1)/.test(r.url()))outside.push(r.url());});
   await page.goto(url+projects);
-  await q('.v-search input').fill('推荐卡排序');
+  await q('.v-list [aria-label="搜索项目"]').fill('推荐卡排序');
   await contains(q('[data-memory-row="1001"]'),/待验证 1/);
   await q('.v-table-row').click();
   await contains(q('.v-priority'),/等数据齐全/);

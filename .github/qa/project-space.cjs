@@ -38,7 +38,7 @@ async function main(){
     await page.goto(url+projects);
     await q('.v-table-row').first().waitFor();
     await shot('projects');
-    await q('.v-search input').fill('推荐卡排序');
+    await q('.v-list [aria-label="搜索项目"]').fill('推荐卡排序');
     await q('.v-table-row').click();
     await q('.v-priority').waitFor();
     await shot('overview');

@@ -40,7 +40,7 @@ module.exports=async function sync(page,projects,out,query){
       };
     });
     await page.goto(projects);
-    await page.locator('.v-search input').fill('AD-'+id);
+    await page.locator('.v-list [aria-label="搜索项目"]').fill('AD-'+id);
     const badge=page.locator('[data-memory-row="'+id+'"]');
     await badge.waitFor({state:'attached'});
     await peer.goto(uri+'/memory');
