@@ -596,6 +596,45 @@ test('a draft can recheck 30 visible versions in one read without a copy of note
   assert.deepEqual((await ok(call(path+'&threads=secret',null,admin))).items,[]);
 });
 
+test('one model turn can verify at most three exact open shared excerpts independently of recency',async t=>{
+  const {call,add,update,edit,grant,version}=await setup(t);
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  const first=(await ok(call(entry,add('early',{text:'先核对回传再评估'.repeat(35)+'未展示的长尾',kind:'decision',via:'chat'})))).item;
+  const second=(await ok(call(entry,add('second',{kind:'blocker',text:'端上版本还在核对'})))).item;
+  const third=(await ok(call(entry,add('third',{kind:'hypothesis',text:'可能与素材有关'})))).item;
+  await ok(call(entry,add('other',{kind:'decision',text:'不是这次选的决定'})));
+  for(let i=0;i<17;i++)await ok(call(entry,add('later'+i,{kind:'progress',text:'日常动态'+i})));
+  const path=entry+'&view=attachments',request=path+'&threads=second,early,third';
+  const read=await ok(call(request,null,admin));
+  assert.equal(read.version,version);
+  assert.deepEqual(read.items.map(r=>[r.id,r.version,r.kind]),[['second',1,'blocker'],['early',1,'decision'],['third',1,'hypothesis']]);
+  assert.equal(read.items[1].via,'chat');
+  assert.equal(read.items[1].text,first.text.slice(0,220)+'…');
+  assert.doesNotMatch(JSON.stringify(read),/未展示的长尾|不是这次选的|日常动态|author|originId|payload|eventId|actor|reason/);
+  assert.deepEqual((await ok(call(request,null,root,'west'))).items,[]);
+  await ok(call(request,null,member),403);
+  await ok(call(request,null,{...root,kind:'service'}),403);
+  await ok(call(request,add('unknown')),400);
+  for(const suffix of ['','&threads=','&threads=early,early','&threads=early,second,third,other',
+      '&threads=early&threads=other','&threads=early&view=versions','&threads=early&feedback=bad',
+      '&threads=early&q=x','&threads=early&export=1','&threads=bad/id','&threads=early&history=early']){
+    await ok(call(path+suffix),400);
+  }
+  await ok(call(entry,update(first,'supersede',{text:'只看最新确认',reason:'不要附带内部原因'})));
+  await ok(call(entry,update(second,'withdraw')));
+  await ok(call(entry,update(third,'verify',{state:'refuted',result:'已有核对结果'})));
+  const changed=await ok(call(request));
+  assert.deepEqual(changed.items.map(n=>[n.id,n.version,n.text]),[['early',2,'只看最新确认']]);
+  assert.doesNotMatch(JSON.stringify(changed),/内部原因|端上版本|核对结果/);
+  await edit(1,{...row,visibility:'private'});
+  await ok(call(request),404);await ok(call(request,null,admin),404);
+  const personal=await ok(call());
+  await ok(call(entry,add('private',{demandVersion:personal.version})));
+  await edit(2,{...row,visibility:'workspace'});
+  assert.deepEqual((await ok(call(path+'&threads=private'))).items,[]);
+  await edit(3,{...row,archived:true});await ok(call(request),404);
+});
+
 const statusRoute='/api/agent/v1/suggestions';
 const followItem=(id,n,override={})=>({id,demandId:1,text:'核对分区',owner:'',dueDate:'',meetingDate:'2026-12-04',
   meeting:'',status:'待跟进',createdAt:date,updatedAt:date,updates:[],sourceMemory:{id:n.id,version:n.version},...override});

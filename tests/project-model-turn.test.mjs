@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import '../dist/project-model-turn.js';
+import '../dist/memory-model.js';
 const {capture,same,history,current}=ProjectModelTurn;
 const ref={id:'entry',version:3,text:'只在本轮发送此段',state:'open',personal:false};
 const base=capture('actor/tenant',3,'revision','model-a');
 const linked=capture('actor/tenant',3,'revision','model-a',[ref]);
+test('the preview and a model snapshot use the same excerpt without hidden origins or broken unicode',()=>{
+  const base={...ref,author:'hidden',origin:{kind:'document',via:'company',id:'hidden',label:'hidden'},
+    previousDecision:{text:'hidden'},text:'例'.repeat(219)+'😊原文其余部分'};
+  const one=FlowMemory.excerpt(base);
+  assert.equal(one.text,'例'.repeat(219)+'…');
+  assert.equal(FlowMemory.sourceName(one),'公司 AI 文档 · 摘录');
+  assert.deepEqual(FlowMemory.excerpt(one),one);
+  assert.doesNotMatch(JSON.stringify(one),/hidden|部分|author|previousDecision/);
+});
 const pair=(turn=base,text='答复')=>[
   {role:'user',label:'发给公司 AI',content:'整理一下'},
   {role:'assistant',label:'公司 AI',content:text,modelTurn:turn}

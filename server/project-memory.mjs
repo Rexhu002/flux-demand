@@ -135,8 +135,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
   const story=view==='story';
-  const versions=view==='versions';
-  if((versions||qs.has('threads')||qs.has('feedback'))&&(!versions||post||
+  const versions=view==='versions',attachments=view==='attachments';
+  if((versions||attachments||qs.has('threads')||qs.has('feedback'))&&(!versions&&!attachments||post||
+     attachments&&qs.has('feedback')||
      [...qs.keys()].some(k=>!['id','company','view','threads','feedback'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const exporting=qs.has('export');
   if(exporting&&(post||qs.get('export')!=='1'||qs.getAll('export').length!==1||
@@ -189,6 +190,21 @@ export async function projectMemoryApi(request,db,company,actor,author){
     return groups;
   }
   const current=memoryCurrent;
+  if(attachments){
+    // Check the selected threads and the project in the same read. A newer
+    // note elsewhere in the journal does not invalidate these exact editions.
+    const ids=(qs.get('threads')||'').split(',');
+    if(ids.length>3||new Set(ids).size!==ids.length||!ids.every(model.validId))invalid();
+    const [v]=await query(`SELECT d.record_version AS version,
+      (SELECT json_group_array(m.payload) FROM project_memory m
+       WHERE m.company=? AND m.demand=? AND m.private_to='' AND m.detached=0 AND m.state='open'
+       AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) notes ${guard}
+      AND COALESCE(a.is_private,0)=0 AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)`,
+      [company,id,JSON.stringify(ids),...args]);
+    if(!v)fail(404,'项目不存在或不可用');
+    const byId=new Map(JSON.parse(v.notes).map(raw=>{const n=JSON.parse(raw);return [n.id,n];}));
+    return reply({version:v.version,items:ids.map(id=>byId.get(id)).filter(n=>n&&!n.personal).map(model.excerpt)});
+  }
   if(versions){
     // A read-only check just before turning a local answer into a document.
     // Scope all citations and the authorized project to one SQLite snapshot.

@@ -93,7 +93,8 @@ globalThis.FlowProjectChat=(()=>{
     let rendered=new WeakMap(),detachView,resetChoices,prepared;
     const inProjects=()=>typeof projectEdition!=='undefined'&&projectEdition&&!!globalThis.ProjectContext;
     const project=r=>inProjects()&&r?rows.find(x=>x.id===r.id&&!x.archived&&x.visibility!=='private'):null;
-    const quoted=n=>[FlowMemory.stateName(n),FlowMemory.sourceName(n),activityTime(n.at),'v'+n.version,FlowEvidence.clip(n.text,220)].filter(Boolean).join(' · ');
+    const quoted=n=>[FlowMemory.stateName(n),FlowMemory.sourceName(n)||'人工手记',n.segment&&'第 '+n.segment+' 段',
+      activityTime(n.at),'v'+n.version,FlowMemory.excerpt(n).text].filter(Boolean).join(' · ');
     function available(data){
       return FlowMemory.latest([...data.items,...data.heads]).filter(n=>!n.personal&&n.state==='open').slice(0,8);
     }

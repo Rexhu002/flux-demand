@@ -40,12 +40,22 @@ globalThis.ProjectModelTurn=(()=>{
   // Read the same editions again before a send and before a user promotes
   // an attached reply into a project document. A browser signal is a hint,
   // not sufficient proof that these editions are still current.
-  async function check(row,context){
+  async function check(row,context,withExcerpts=false){
     if(!prior(context,row))throw Error('项目已变化，请重新打开项目核对。');
     if(!context.references.length)return [];
-    const store=FlowMemoryStore.open(row),data=await store.load({limit:12});
-    const notes=FlowMemory.latest([...data.items,...data.heads]);
-    if(data.version!==store.expected||!store.current()||context.version!==store.expected||!current(context,notes))
+    const store=FlowMemoryStore.open(row);
+    const threads=context.references.map(r=>r.id).join(',');
+    // Only the pre-send check needs the text. Rechecking for a returned
+    // answer or a draft only requires the immutable edition identifiers.
+    let data;
+    try{data=await store.load({view:withExcerpts?'attachments':'versions',threads});}
+    catch(error){
+      if([401,403,404].includes(error.status))error.staleNotes=true;
+      throw error;
+    }
+    const notes=data.items;
+    if(data.personal||data.archived||!Array.isArray(notes)||notes.length!==context.references.length||data.version!==store.expected||!store.current()||
+        context.version!==store.expected||!current(context,notes))
       throw Object.assign(Error('所选记录已变化，请重新核对。'),{staleNotes:true});
     return context.references.map(r=>notes.find(n=>n.id===r.id));
   }
@@ -55,7 +65,7 @@ globalThis.ProjectModelTurn=(()=>{
     context.references=notes.map(({id,version})=>({id,version}));
     const outdated=ProjectSync.reading();
     const valid=()=>active()&&same(context,live(row))&&(!notes.length||!outdated(null,row.id));
-    const before=await check(row,context);
+    const before=await check(row,context,true);
     if(!valid()||notes.some((n,i)=>format(n)!==format(before[i])))
       throw Error('模型、项目或所选记录已变化，未发送。请重新核对。');
     let message=snapshot;

@@ -112,6 +112,16 @@ globalThis.FlowMemory=(()=>{
     (item.origin.via==='company'?'公司 AI 文档':'助理文档')+' · 摘录':
     Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:item.via==='chat'?'对话手记':'';
   const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
+  // Browser preview and the permissioned re-read must describe the same input.
+  // No raw message, document body, previous version or editing reason is part
+  // of a model attachment. Avoid splitting a surrogate pair at the boundary.
+  function excerpt(n){
+    const text=n.text.length>220?n.text.slice(0,220).replace(/[\uD800-\uDBFF]$/,'')+'…':n.text;
+    const {id,version,kind,at,segment,state}=n;
+    const origin=n.origin&&Object.hasOwn(origins,n.origin.kind)?{kind:n.origin.kind,
+      ...(n.origin.kind==='document'&&n.origin.via?{via:n.origin.via==='company'?'company':'assistant'}:{})}:null;
+    return {id,version,kind,state,at,segment:segment||null,text,...(origin?{origin}:{}),...(n.via==='chat'?{via:'chat'}:{})};
+  }
   // An addressed IM decision is only a proposal. The reviewer must pick
   // one of their own current shared decisions and the exact edition. Do not
   // treat the order of delivery or the time of approval as the event order.
@@ -223,6 +233,6 @@ globalThis.FlowMemory=(()=>{
       declared?clause:first.replace(/^研发(?:已经|已|正式)?/,'')))state='开发中';
     return state!==current?state:'';
   }
-  return {review,statusHint,statusQuestion,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
+  return {review,statusHint,statusQuestion,kinds,states,operations,stateName,sourceName,excerpt,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
     replacementAllowed,replacementCommand};
 })();
