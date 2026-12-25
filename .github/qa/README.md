@@ -1,5 +1,7 @@
 # 自动化走查
 
+`project-memory.cjs` 在两个临时服务、两个独立浏览器与数据库中分别运行模拟版和 SQLite 走查，截图输出到各自的 `demo/` 和 `sqlite/` 子目录。保留同一浏览器从模拟版切换到登录版的场景。任何一组失败都会让整个命令失败。内存受限时在命令末加 `--serial`，单核环境自动串行执行。新增场景先加入 `scenarios`，仅适合单种环境时再加入 `demoOnly` 或 `sqliteOnly`。
+
 群回复和聊天回执的「核对跟进」分别通过 `project-reply.cjs`、`project-inbox.cjs`、`project-reconcile.cjs` 走查。如流桥接演练用两个模拟群成员分别提排期和报进展，沿用现有频率限制。
 
 `project-reconcile.cjs` 在公开模拟和临时 SQLite 中检查已解决阻塞、假设复核和独立跟进的关系。检查按版本核对、撤销选择、手记重新打开、保留跟进草稿和手机布局。通过 `project-memory.cjs` 运行。
