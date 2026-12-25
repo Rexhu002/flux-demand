@@ -57,11 +57,13 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared}){
+    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared,from,through}){
       if(shared&&row.visibility==='private')throw Error('仅可查阅共享项目。');
       const events=localEvents(),all=FlowMemory.latest(shared?events.filter(n=>!n.personal):events);
       const latest=['signals','overview'].includes(view)?all.filter(n=>!!n.personal===(row.visibility==='private')):all;
       const marker=exporting||shared||view==='overview'?{cutoff:latest[0]?.seq||0}:{};
+      const ranged=from!==undefined||through!==undefined;
+      if(ranged&&(view!=='overview'||!FlowMemory.savedRange(from,through)))throw Error('请核对保存日期。');
       if(view==='versions'){
         const ids=new Set(threads?.split(',')),tasks=new Set(feedback?.split(','));
         const personal=row.visibility==='private';
@@ -99,13 +101,17 @@ globalThis.FlowMemoryStore=(()=>{
         list=list.concat(old.map(n=>({...n,replacedBy:n.version+1,headVersion:heads.get(n.id)}))).sort((a,b)=>b.seq-a.seq);
         if(topic||origin||stage)list=list.filter(n=>FlowStory.candidate(n,{topic,origin,stage}));
       }
+      if(ranged)list=list.filter(e=>{
+        const date=FlowStory.time(e.at).slice(0,10);
+        return date>=from&&date<=through;
+      });
       if(before)list=list.filter(e=>e.seq<before);
-      const heads=exporting||view==='story'||history||before||q||kind||segment||withdrawn==='1'?[]:Object.keys(FlowMemory.kinds).flatMap(k=>{
+      const heads=ranged||exporting||view==='story'||history||before||q||kind||segment||withdrawn==='1'?[]:Object.keys(FlowMemory.kinds).flatMap(k=>{
         const items=latest.filter(e=>e.kind===k&&e.state==='open');
         return items.length?[{...items[0],count:items.length}]:[];
       });
       return {items:list.slice(0,limit),next:list.length>limit?list[limit-1].seq:null,heads,
-        ...marker,
+        ...marker,...(ranged?{from,through}:{}),
         version:'demo',archived:!!row.archived,personal:row.visibility==='private'};
     }
     const load=async(params={})=>{

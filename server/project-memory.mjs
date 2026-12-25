@@ -157,7 +157,10 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const story=view==='story',overview=view==='overview';
   // The overview, unlike the owner's full journal, uses the same audience
   // as the directory. Filter before ranking and pagination, including counts.
-  if(overview&&(post||[...qs.keys()].some(k=>!['company','view','id','limit'].includes(k)||qs.getAll(k).length!==1)))invalid();
+  if(overview&&(post||[...qs.keys()].some(k=>!['company','view','id','limit','from','through'].includes(k)||qs.getAll(k).length!==1)))invalid();
+  const saved=qs.has('from')||qs.has('through');
+  const span=saved&&model.savedRange(qs.get('from'),qs.get('through'));
+  if(saved&&(!overview||!span))invalid();
   const versions=view==='versions',attachments=view==='attachments';
   // A short team update uses only shared material and is sensitive to new
   // threads, not just changes to the selected excerpts. Scope its read marker
@@ -386,6 +389,11 @@ export async function projectMemoryApi(request,db,company,actor,author){
        kind&&!Object.hasOwn(model.kinds,kind)||history&&!model.validId(history)||
        before&&(!Number.isSafeInteger(Number(before))||Number(before)<1))invalid();
     const params=[principal,...keys],conditions=[scope];
+    if(span){
+      // Keep the "latest edition" test global. A correction or withdrawal
+      // after the date range must not resurrect the former edition.
+      conditions.push('m.at>=? AND m.at<?');params.push(span.start,span.until);
+    }
     if(revision!==null){
       // A citation pins one revision, even when the note has since been
       // corrected or withdrawn. Read the head in the same visibility snapshot.
@@ -455,12 +463,12 @@ export async function projectMemoryApi(request,db,company,actor,author){
     const rows=tracked?result.filter(r=>r.seq!=null):result;
     const items=rows.slice(0,limit).map(r=>r.replacedBy?{...decode(r),replacedBy:r.replacedBy,headVersion:r.latest}:decode(r));
     // Always include the latest open questions and decisions, even if older than the first page.
-    const heads=exporting||story||history||before||q||kind||segment||qs.get('withdrawn')==='1'?[]:
+    const heads=span||exporting||story||history||before||q||kind||segment||qs.get('withdrawn')==='1'?[]:
       await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count
         FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
         SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);
     return reply({items,next:rows.length>limit?items.at(-1).seq:null,heads:heads.map(r=>({...decode(r),count:r.count})),
-      ...(tracked?{cutoff:result[0].cutoff}:{}),
+      ...(tracked?{cutoff:result[0].cutoff}:{}),...(span?{from:span.from,through:span.through}:{}),
       version:target.version,personal:!!target.personal,archived:!!target.archived,segment:target.segment});
   }
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(command)));

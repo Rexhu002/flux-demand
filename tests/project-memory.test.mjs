@@ -290,6 +290,38 @@ test('overview selects activity and counts for the current audience before pagin
   await ok(call(path,add('not-written')),400);
 });
 
+test('overview date windows apply before paging, never reviving superseded or withdrawn entries',async t=>{
+  const {call,sql,add,update}=await setup(t);
+  const put=async(key,at)=>{
+    const note=(await ok(call(entry,add(key,{kind:'decision',text:'保存日期 '+key})))).item;
+    sql("UPDATE project_memory SET at=?,payload=json_set(payload,'$.at',?) WHERE company='default' AND thread=?",at,at,key);
+    return note;
+  };
+  await put('earlier','2024-02-28T15:59:59.999Z');
+  await put('start','2024-02-28T16:00:00.000Z');
+  const edited=await put('edited','2024-02-29T01:00:00.000Z');
+  const gone=await put('gone','2024-02-29T02:00:00.000Z');
+  await put('end','2024-02-29T15:59:59.999Z');
+  await put('later','2024-02-29T16:00:00.000Z');
+  await ok(call(entry,update(edited,'correct',{kind:'progress',text:'其他日期更新'})));
+  await ok(call(entry,update(gone,'withdraw')));
+  for(let i=0;i<101;i++)await ok(call(entry,add('newer-'+i)));
+  const path=entry+'&view=overview',day='2024-02-29',valid=path+'&from='+day+'&through='+day;
+  const result=await ok(call(valid+'&limit=100'));
+  assert.deepEqual(result.items.map(n=>n.id),['end','start']);
+  assert.equal(result.from,day);assert.equal(result.through,day);
+  assert.equal(result.next,null);assert.deepEqual(result.heads,[]);
+  assert.equal(result.cutoff,(await ok(call(path))).cutoff);
+  const partial=await ok(call(valid+'&limit=1'));
+  assert.deepEqual(partial.items.map(n=>n.id),['end']);assert.ok(partial.next);
+  assert.deepEqual((await ok(call(valid,null,root,'west'))).items,[]);
+  for(const bad of [valid+'&from='+day,valid+'&before=3',entry+'&from='+day+'&through='+day,path+'&from='+day,
+    path+'&through='+day,path+'&from=2024-02-31&through=2024-03-05',path+'&from=2024-02-29&through=2024-02-28',
+    path+'&from=2024-12-01&through=2025-01-01',valid+'&withdrawn=1',valid+'&shared=1'])
+    await ok(call(bad),400);
+  assert.equal(FlowMemory.savedRange('2024-12-01','2024-12-31').until,'2024-12-31T16:00:00.000Z');
+});
+
 test('a generated project brief links back to scoped application routes only',()=>{
   assert.match(ProjectDocs.markdown('[手记 v2](#projects/1001/memory/id-1)'),/href="#projects\/1001\/memory\/id-1"/);
   for(const url of ['javascript:1','//host.invalid','/#projects/1/overview','#projects/1/memory/xx?company=other','#projects/1/settings']){

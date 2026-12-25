@@ -6,6 +6,15 @@ globalThis.FlowMemory=(()=>{
   const states={open:'',supported:'有证据支持',refuted:'未获支持',resolved:'已解决',withdrawn:'已撤回'};
   const operations={add:'记录',correct:'更正',verify:'复核',reopen:'重新打开',withdraw:'撤回',supersede:'更新决定'};
   const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(id);
+  // The journal stores canonical UTC instants. Date questions refer to when
+  // an edition was saved, independently of a message or experiment's dates.
+  function savedRange(from,through){
+    const day=s=>typeof s==='string'&&/^[1-9]\d{3}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&
+      new Date(s).toISOString().slice(0,10)===s;
+    if(!day(from)||!day(through)||from>through||Date.parse(through)-Date.parse(from)>30*86400000)return null;
+    return {from,through,start:new Date(from+'T00:00:00+08:00').toISOString(),
+      until:new Date(Date.parse(through+'T00:00:00+08:00')+86400000).toISOString()};
+  }
   function fail(message,status=400){throw Object.assign(Error(message),{status});}
   function only(value,keys){
     if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k)))fail('项目记录含有未知字段');
@@ -245,5 +254,5 @@ globalThis.FlowMemory=(()=>{
     return state!==current?state:'';
   }
   return {review,statusHint,statusQuestion,kinds,states,operations,stateName,sourceName,excerpt,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
-    pointer,replacementAllowed,replacementCommand};
+    pointer,savedRange,replacementAllowed,replacementCommand};
 })();
