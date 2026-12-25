@@ -1,5 +1,7 @@
 # 自动化走查
 
+群回复和聊天回执的「核对跟进」分别通过 `project-reply.cjs`、`project-inbox.cjs`、`project-reconcile.cjs` 走查。如流桥接演练用两个模拟群成员分别提排期和报进展，沿用现有频率限制。
+
 `project-reconcile.cjs` 在公开模拟和临时 SQLite 中检查已解决阻塞、假设复核和独立跟进的关系。检查按版本核对、撤销选择、手记重新打开、保留跟进草稿和手机布局。通过 `project-memory.cjs` 运行。
 
 材料选择的回归还会逐字比对「预览材料」和本地模型桩收到的快照，检查精简时的 SID、对话隔离及文案改写。超长分组和版位由 `tests/project-model-turn.test.mjs` 覆盖。

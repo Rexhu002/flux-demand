@@ -16,6 +16,23 @@ globalThis.ProjectMemoryFollow=(()=>{
     return best;
   }
   const path=(row,task)=>ProjectSpace.path(row,'follow','f-'+task.id);
+  // A receipt can outlive the task it points at. Check the original thread
+  // again before opening an editor; the editor reads the latest review.
+  const key=(row,id)=>row.id+'/'+id;
+  function reviewButton(row,n,task=linked(row,n),cls='v-link'){
+    if(!eligible(row)||!ProjectFocus.awaiting(n,task))return '';
+    return '<button type="button" class="'+cls+'" data-feedback-id="'+esc(task.id)+'" data-feedback-check="'+
+      esc(key(row,n.id))+'">核对跟进</button>';
+  }
+  function openReview(id,expected,close){
+    const task=feedbackRecords().find(f=>f.id===id);
+    const row=task&&rows.find(r=>r.id===task.demandId);
+    if(!eligible(row)||!projectFeedback()||!task.sourceMemory||key(row,task.sourceMemory.id)!==expected||
+        task.status==='已处理')return false;
+    close?.();
+    feedbackForm(task,null,null,{review:true});
+    return true;
+  }
   const label=n=>n.kind==='hypothesis'?'安排复核':'转为跟进';
   const changed=()=>Object.assign(Error('关联手记已变化或不可用。请先核对最新手记。'),{code:'MEMORY_SOURCE_CHANGED'});
   async function head(row,ref){
@@ -189,5 +206,5 @@ globalThis.ProjectMemoryFollow=(()=>{
     read.onclick=()=>void inspect(false);
     if(immediate){read.focus({preventScroll:true});void inspect(false);}
   }
-  return {eligible,linked,path,label,verify,draft,attach,review};
+  return {eligible,linked,path,label,verify,draft,attach,review,reviewButton,openReview,key};
 })();

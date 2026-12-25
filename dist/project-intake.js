@@ -108,6 +108,17 @@ globalThis.ProjectIntake=(()=>{
       '<div class="vm-scroll" data-vi-body>读取中…</div><div role="alert" class="vm-issue"></div><footer hidden></footer></form>';
     document.body.append(d);d.showModal();
     const form=d.querySelector('form'),scroll=d.querySelector('[data-vi-body]'),note=d.querySelector('.vm-issue'),foot=d.querySelector('footer');
+    function revealTask(){
+      const label=form.elements.checkTask?.closest('label');
+      if(!d.open||!label||label.hidden)return;
+      // Keep the newly offered choice above the fixed actions. Move just the
+      // inner scroller, and never move focus away from the original checkbox.
+      const shift=label.getBoundingClientRect().bottom-scroll.getBoundingClientRect().bottom+12;
+      if(shift>0)scroll.scrollTop+=Math.ceil(shift);
+    }
+    window.addEventListener('resize',()=>{
+      if(document.activeElement?.matches('[data-resolution] input,[name=checkTask]'))revealTask();
+    },{signal:control.signal});
     const close=()=>{if(d.open)d.close();};
     window.addEventListener('hashchange',close,{signal:control.signal});
     document.addEventListener('project-topics-changed',()=>{if(!active())close();},{signal:control.signal});
@@ -166,7 +177,9 @@ globalThis.ProjectIntake=(()=>{
         '<label class="vi-type">收录为'+type+'</label>'+
         '<div data-vm-match role="status" hidden></div><div data-resolution hidden></div><div data-decision hidden></div>'+
         (lock?'':'<label class="vi-next"><input type="checkbox" name="follow"'+(draft.follow?' checked':'')+'>'+
-          '<span>收录后起草跟进</span><small>需另行保存</small></label>')+
+          '<span>收录后起草跟进</span><small>需另行保存</small></label>'+
+          '<label class="vi-next" hidden><input type="checkbox" name="checkTask">'+
+            '<span>解决后核对原跟进</span><small>需另行保存</small><span class="vi-task"></span></label>')+
         (!lock&&isDecision(item)&&missingDecisions?'<div class="vi-warning">暂时无法核对原决定。可以单独记录或 <button type="button" data-vi="retry" class="v-link">重新读取</button></div>':'')+
         '<small>'+(agent?'AI 推断会保留来源，需另行复核。':'内容可修改，来源与时间会保留。')+
         '收录后项目管理员可见，不会改变状态、SID 或流量。</small>'+
@@ -177,10 +190,18 @@ globalThis.ProjectIntake=(()=>{
       function sync(){
         if(!foot.querySelector('[data-vi=retry]'))note.textContent='';
         if(f.follow){
-          const skip=!f.kind.value||!!resolver?.selected();
+          const original=resolver?.selected(),skip=!f.kind.value||!!original;
           f.follow.closest('label').hidden=skip;
           if(skip)f.follow.checked=false;
           f.follow.nextElementSibling.textContent=f.kind.value==='hypothesis'?'收录后起草复核事项':'收录后起草跟进';
+          const task=original&&ProjectMemoryFollow.eligible(row)&&ProjectMemoryFollow.linked(row,original);
+          const key=task&&task.status!=='已处理'?task.id:'';
+          const reviewLabel=f.checkTask.closest('label'),show=key&&reviewLabel.hidden;
+          reviewLabel.hidden=!key;
+          reviewLabel.querySelector('.vi-task').textContent=key?FlowEvidence.clip(task.text,72):'';
+          if(show)requestAnimationFrame(revealTask);
+          if(!key||f.checkTask.value!==key)f.checkTask.checked=false;
+          f.checkTask.value=key;
         }
         const same=!lock&&!resolver?.selected()&&!decision?.selected()&&(f.kind.value||item.kind)===item.kind&&
           FlowMatches.text(f.text.value)===FlowMatches.text(item.text);
@@ -266,6 +287,7 @@ globalThis.ProjectIntake=(()=>{
       // The draft is a separate local action. This setting is never sent to
       // the connector, reused on another item, or applied when ignoring one.
       const follow=accept&&!payload.resolution&&!!f.follow?.checked;
+      const task=accept&&payload.resolution&&f.checkTask?.checked&&f.checkTask.value;
       pendingWrite=true;form.inert=true;
       try{
         let result;
@@ -283,7 +305,13 @@ globalThis.ProjectIntake=(()=>{
           payload.resolution?'原阻塞已解决，群消息来源已保留':
           payload.replacement?'已更新决定，原版本和两次来源均可回查':'已收录，可在项目记忆中查看';
         drafts.delete(item.id);
-        if(follow){
+        if(task){
+          const expected=ProjectMemoryFollow.key(row,payload.resolution.id);
+          hint='已收录，跟进有变化。可在项目记忆核对原记录。';
+          try{
+            if(result.memoryId===payload.resolution.id&&ProjectMemoryFollow.openReview(task,expected))hint='';
+          }catch{hint='已收录，暂时无法打开跟进。请在项目记忆中核对。';}
+        }else if(follow){
           // Only offer the exact text that was reviewed. Failure to re-read a
           // receipt must not look like a failed acceptance or invite a retry.
           try{

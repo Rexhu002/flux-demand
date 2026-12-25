@@ -29,6 +29,10 @@ module.exports=async function groupReply(page,projects,out){
   await wait(dial.locator('.vi-source'),/AI 推断/);
   await dial.locator('[data-vi=close]').first().click();
   await memory.waitFor();
+  await memory.locator('[data-memory=follow]').click();
+  const task=q('#feedback-form');
+  await task.locator('[name=text]').fill('明天核对分层对账');
+  await task.locator('[type=submit]').first().click();await task.waitFor({state:'hidden'});
   await memory.locator('[data-memory=reply]').click();
   await check.waitFor();
   assert.equal(await check.isChecked(),false);
@@ -36,7 +40,11 @@ module.exports=async function groupReply(page,projects,out){
   assert.match(message,/素材分层明细已补齐/);
   assert.equal(await selector.locator('option').count(),2);
   await check.check();await wait(send,/确认解决/);
+  const review=dial.locator('[name=checkTask]');
+  await review.check();
   await selector.selectOption('1');assert.equal(await check.isChecked(),false);
+  assert.equal(await review.isChecked(),false);
+  assert.equal(await review.isVisible(),false);
   await wait(box.locator('.vr-original'),/卡在分区核实/);
   await check.check();await wait(send,/确认解决/);
   await field.fill('签名权限已经开通');
@@ -56,10 +64,24 @@ module.exports=async function groupReply(page,projects,out){
   await field.fill(message+' 已核实。');
   await check.check();
   await wait(box.locator('.vr-original'),/素材分层明细还缺/);
+  assert.ok(!await review.isChecked());
+  await review.check();
   await shot('link');
-  await page.setViewportSize({width:390,height:844});await shot('mobile');
+  await page.setViewportSize({width:390,height:844});
+  await review.uncheck();await check.uncheck();await check.check();
+  const visible=()=>review.evaluate(e=>{
+    const area=e.closest('.vm-scroll').getBoundingClientRect(),label=e.closest('label').getBoundingClientRect();
+    return area.top<=label.top&&area.bottom>=label.bottom;
+  });
+  await review.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  assert.equal(await visible(),true);
+  await review.check();await shot('mobile');
   await page.setViewportSize({width:1360,height:840});
   await send.evaluate(b=>{b.click();b.click();});
+  await task.locator('[data-use-review]').waitFor();
+  assert.equal(await task.locator('[name=status]').inputValue(),'待跟进');
+  assert.equal(await task.locator('[name=text]').inputValue(),'明天核对分层对账');
+  await task.locator('[data-close]').click();await task.waitFor({state:'hidden'});
   await wait(dial.locator('.vi-source'),/AI 推断/);
   await dial.locator('[data-vi=close]').first().click();
   await wait(memory,/已解决/);await wait(memory,/根据群消息确认解决.*收录时有调整/);
@@ -67,6 +89,7 @@ module.exports=async function groupReply(page,projects,out){
   assert.equal(await memory.count(),1);await wait(other,/阻塞/);
   assert.equal(await memory.locator('[data-memory=reply]').count(),0);
   await memory.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));await shot('resolved');
+  assert.equal(await memory.locator('[data-feedback-check]').count(),1);
   await memory.locator('[data-memory=versions]').click();
   await wait(q('.vm-dialog[open] .vm-note'),/已解决/);
   assert.equal(await q('.vm-dialog[open] .vm-note').count(),2);

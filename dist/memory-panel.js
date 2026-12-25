@@ -151,7 +151,7 @@ globalThis.MemoryPanel=(()=>{
     const feedback=!history&&ProjectMemoryFollow.linked(row,n);
     const status=editable&&suggested?.id===n.id&&suggested.version===n.version&&
       ProjectInbox.canTalk(row)&&ProjectFocus.statusChange(row,n,activeSegment(row));
-    const follow=feedback?link(ProjectMemoryFollow.path(row,feedback),'跟进 · '+feedback.status):
+    const follow=feedback?ProjectMemoryFollow.reviewButton(row,n,feedback)||link(ProjectMemoryFollow.path(row,feedback),'跟进 · '+feedback.status):
       open&&same&&ProjectMemoryFollow.eligible(row)?button('follow',ProjectMemoryFollow.label(n)):'';
     const actions=editable?((actionable?button('verify',n.kind==='blocker'?'标记解决':'复核假设'):
       !open?button('reopen','重新打开'):'')+(ProjectIntake.canReply(row,n)?button('reply',n.kind==='decision'?'模拟群决定':'模拟群回复'):'')+
@@ -365,7 +365,8 @@ globalThis.MemoryPanel=(()=>{
           const proposed=ProjectInbox.canTalk(row)&&!ProjectIntake.topic(row)?.status&&ProjectFocus.statusChange(row,n,activeSegment(row));
           output.innerHTML=resolution||previous?'<div class="vm-saved" data-record="'+esc(n.id)+'"><div class="v-line"><strong>'+
             (previous?'决定已更新':'阻塞已解决')+'</strong>'+
-            link(path(row,n.id,n.version),'查看记录 · v'+n.version)+'</div><p>'+esc(clip(previous?n.text:n.result))+'</p></div>':
+            '<div class="v-tools">'+link(path(row,n.id,n.version),'查看记录 · v'+n.version)+
+            (resolution?ProjectMemoryFollow.reviewButton(row,n):'')+'</div></div><p>'+esc(clip(previous?n.text:n.result))+'</p></div>':
             '<div class="vm-saved" data-record="'+esc(n.id)+'" data-memory-version="'+Number(n.version)+'"><div class="v-line"><strong>已记录 · '+model.kinds[n.kind]+
             '</strong>'+button('correct','更正')+'</div><p>'+esc(clip(n.text))+'</p><div class="v-tools">'+link(path(row,n.id,n.version),'查看原文')+
             (!n.personal&&ProjectMemoryFollow.eligible(row)?button('follow',ProjectMemoryFollow.label(n)):'')+'</div>'+

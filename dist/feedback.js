@@ -108,8 +108,13 @@ document.addEventListener('click',e=>{
     const demand=Number(b.dataset.feedbackNew)||null;
     return feedbackForm(null,demand,demand);
   }
+  if(b.hasAttribute('data-feedback-check')){
+    if(!ProjectMemoryFollow.openReview(b.dataset.feedbackId,b.dataset.feedbackCheck,()=>b.closest('#project-inbox')?.close()))
+      toast('跟进已处理或关联已变化，请在项目中重新核对。');
+    return;
+  }
   const item=feedbackRecords().find(f=>f.id===b.dataset.feedbackId);
-  if(item)feedbackForm(item,null,Number(b.dataset.feedbackReturn)||null,b.hasAttribute('data-feedback-check')?{review:true}:null);
+  if(item)feedbackForm(item,null,Number(b.dataset.feedbackReturn)||null);
 });
 document.addEventListener('submit',async e=>{
   const form=e.target;

@@ -39,7 +39,7 @@ async function main(){
     await inbox.locator('[data-dismiss]').click();
     const log=[];
     const emit=listenInfoflow({on(){}},{company:'default',url,appId:'offline',appSecret:'unused',token,
-      botId:'90',groups:[{id:'101',senders:['author'],observations:true}]},fetch,s=>log.push(s));
+      botId:'90',groups:[{id:'101',senders:['author','reviewer'],observations:true}]},fetch,s=>log.push(s));
     const message={data:{chatType:'group',msgType:'mixed',raw:{groupid:101,message:{
       header:{fromuserid:'author',messageid:'event-1',servertime:Date.now()},body:[
         {type:'AT',robotid:90},{type:'TEXT',content:'AD-1001 研发改到 2026年12月22日至24日，预计25日上线'}]}}}};
@@ -103,6 +103,8 @@ async function main(){
     assert.equal(saved.experimentArms[1].share,35);
     assert.equal(saved.expStart,'2020-11-23');
     const prior=(await query()).revision;
+    // Rehearse a group with a scheduler and a separate member reporting progress.
+    message.data.raw.message.header.fromuserid='reviewer';
     message.data.raw.message.header.messageid='event-3';
     message.data.raw.message.body[1].content='AD-1001 记阻塞：广告回传还在核对，等端上确认';
     await emit(message);await emit(message);assert.deepEqual(log.slice(-2),['proposed','replayed']);
@@ -253,6 +255,30 @@ async function main(){
     const linked=page.locator('.vm-note[data-record="'+source.id+'"] a[href*="/follow/f-"]');
     await linked.click();await page.locator('.v-matched[data-v-task="f-'+task.id+'"]').waitFor();
     console.log('PASS approved group message → reviewed task, no implicit assignment change, no duplicate after replay');
+    await page.locator('.v-tabs [href$="/memory"]').click();
+    message.data.raw.message.header.messageid='event-8';
+    message.data.raw.message.header.servertime=Date.now();
+    message.data.raw.message.body[1].content='AD-1001 记进展：素材对账分区已补齐，问题已解决。';
+    await emit(message);assert.equal(log.at(-1),'proposed');
+    await page.reload();await page.locator('.vm-library [data-intake]').click();
+    const reviewTask=intake.locator('[name=checkTask]');
+    await choice.check();assert.ok(await reviewTask.isVisible());assert.ok(!await reviewTask.isChecked());
+    await reviewTask.check();await choice.uncheck();await choice.check();
+    assert.equal(await reviewTask.isChecked(),false);
+    await reviewTask.check();await confirm.click();
+    await suggestion.locator('[data-use-review]').waitFor();
+    assert.equal(await suggestion.locator('[name=text]').inputValue(),task.text);
+    assert.equal(await suggestion.locator('[name=status]').inputValue(),'待跟进');
+    assert.match(await suggestion.locator('[data-recheck-source]').innerText(),/素材对账分区已补齐/);
+    await suggestion.locator('[data-close]').click();
+    assert.equal((await query()).revision,after.revision);
+    const reopened=page.locator('.vm-note[data-record="'+source.id+'"] [data-feedback-check]');
+    await reopened.click();await suggestion.locator('[data-use-review]').waitFor();
+    assert.equal(await suggestion.getAttribute('data-feedback-key'),task.id);
+    await suggestion.locator('[data-close]').click();
+    await emit(message);assert.equal(log.at(-1),'replayed');
+    assert.deepEqual((await query()).records.feedback,after.records.feedback);
+    console.log('PASS approved InfoFlow resolution opens only the linked task for review, never completes on its own');
     // Rehearsal uses the normal DOM and production confirmation flow but never calls a writable API.
     const network=[];
     page.on('request',r=>{if(r.method()!=='GET'||r.url().includes('/api/agent/v1/'))network.push([r.method(),new URL(r.url()).pathname]);});

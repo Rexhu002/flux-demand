@@ -65,8 +65,8 @@ globalThis.ProjectAttention=(()=>{
   }
   function action(item){
     const {row,kind}=item;
-    if(kind==='reconcile'||kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+
-      esc(item.work.feedback.id)+'"'+(kind==='reconcile'?' data-feedback-check':'')+'>'+esc(item.action)+'</button>';
+    if(kind==='reconcile')return ProjectMemoryFollow.reviewButton(row,item.note,item.work.feedback,'va-act');
+    if(kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
     if(kind==='due'||item.done&&(item.stale||!item.note.mine))return go(row,'follow','',item.work?.label==='排期'?'查看安排':'查看跟进');
     if(kind==='source')return go(row,'memory',item.note.id,'核对原文');
     if(kind==='blocker'&&item.note.personal)return go(row,'memory',item.note.id,'查看手记');

@@ -216,7 +216,8 @@ globalThis.FlowProjectChat=(()=>{
         if(m.journal&&canSave){
           const n=m.journal;
           const source=project(row),existing=ProjectMemoryFollow.linked(source,n);
-          const follow=existing?destination('跟进 · '+existing.status,ProjectMemoryFollow.path(row,existing)):
+          const follow=existing?ProjectMemoryFollow.reviewButton(source,n,existing,'scene-link')||
+            destination('跟进 · '+existing.status,ProjectMemoryFollow.path(row,existing)):
             !n.resolved&&ProjectMemoryFollow.eligible(source)?'<button type="button" class="scene-link" data-pj-follow="'+i+'">'+ProjectMemoryFollow.label(n)+'</button>':'';
           return '<div class="pc-assistant pj-receipt"><strong>'+(n.resolved?'阻塞已解决':n.replaced?'决定已更新':'已记下 · '+esc(FlowMemory.kinds[n.kind]))+'</strong><small>'+
             esc([n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'手记 v'+n.version].filter(Boolean).join(' · '))+'</small>'+
@@ -543,7 +544,7 @@ globalThis.FlowProjectChat=(()=>{
             turn('user',resolved?n.result:n.text,'');
             const hint=ProjectFocus.statusChange(target,n,activeSegment(target));
             turn('assistant','手记已保存');
-            memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,segment:n.segment,hint,resolved,replaced:n.op==='supersede',
+            memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,state:n.state,segment:n.segment,hint,resolved,replaced:n.op==='supersede',
               previousDecision:n.previousDecision?{version:n.previousDecision.version}:undefined};
             restore();
           }});
