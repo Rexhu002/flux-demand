@@ -689,6 +689,22 @@ test('a draft can recheck 30 visible versions in one read without a copy of note
   assert.deepEqual(other.feedback,[{id:'qa-one',status:'已处理',updatedAt:date}]);
   const snapshot=await ok(call(path));
   assert.deepEqual(snapshot,{version,personal:false,archived:false,items:[],feedback:[]});
+  const projectCheck=path+'&shared=1&work=1';
+  const work=await ok(call(projectCheck));
+  assert.equal(work.workMark,FlowMemory.workMark([feedback]));
+  assert.deepEqual(work.feedback,[]);assert.deepEqual(work.items,[]);
+  assert.doesNotMatch(JSON.stringify(work),/qa-one|待跟进|内部跟进事项|反馈|原文/);
+  assert.notEqual(work.workMark,FlowMemory.workMark([{...feedback,text:'改正文，时间相同'}]));
+  const cited=await ok(call(projectCheck+'&feedback=qa-one&threads=original'));
+  assert.deepEqual(cited.feedback,before.feedback);
+  assert.equal(cited.workMark,work.workMark);
+  assert.doesNotMatch(JSON.stringify(cited),/内部跟进事项|成员|owner|dueDate|payload|原文/);
+  const otherWork=await ok(call(projectCheck,null,root,'west'));
+  assert.equal(otherWork.workMark,FlowMemory.workMark([{...feedback,status:'已处理'}]));
+  assert.notEqual(work.workMark,otherWork.workMark);
+  for(const bad of [path+'&work=1',projectCheck+'&work=1',path+'&shared=1&work=0',entry+'&work=1'])
+    await ok(call(bad),400);
+  await ok(call(projectCheck,null,member),403);
   await ok(call(request,null,member),403);
   await ok(call(request,null,{...root,kind:'service'}),403);
   await ok(call(request,add('forged')),400);
@@ -701,7 +717,9 @@ test('a draft can recheck 30 visible versions in one read without a copy of note
   assert.equal(next.items.find(r=>r.id==='original').state,'withdrawn');
   await save(2,{...feedback,demandId:null});
   assert.deepEqual((await ok(call(request))).feedback,[]);
+  assert.equal((await ok(call(projectCheck))).workMark,FlowMemory.workMark([]));
   await edit(3,{...row,visibility:'private'});
+  await ok(call(projectCheck),404);
   await ok(call(request,null,admin),404);
   const personal=await ok(call(path));
   assert.equal(personal.personal,true);

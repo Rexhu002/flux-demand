@@ -57,7 +57,7 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared,from,through,skip=0}){
+    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared,work,from,through,skip=0}){
       if(shared&&row.visibility==='private')throw Error('仅可查阅共享项目。');
       const events=localEvents(),all=FlowMemory.latest(shared?events.filter(n=>!n.personal):events);
       const latest=['signals','overview'].includes(view)?all.filter(n=>!!n.personal===(row.visibility==='private')):all;
@@ -69,8 +69,10 @@ globalThis.FlowMemoryStore=(()=>{
         const ids=new Set(threads?.split(',')),tasks=new Set(feedback?.split(','));
         const personal=row.visibility==='private';
         const items=latest.filter(n=>ids.has(n.id)).map(({id,version,state})=>({id,version,state}));
-        return {version:'demo',personal,archived:!!row.archived,...marker,items,feedback:personal||!tasks.size?[]:
-          feedbackRecords().filter(f=>f.demandId===row.id&&tasks.has(f.id)).map(({id,status,updatedAt})=>({id,status,updatedAt}))};
+        const all=personal||!tasks.size&&!work?[]:feedbackRecords().filter(f=>f.demandId===row.id);
+        return {version:'demo',personal,archived:!!row.archived,...marker,items,
+          ...(work&&shared?{workMark:FlowMemory.workMark(all)}:{}),
+          feedback:all.filter(f=>tasks.has(f.id)).map(({id,status,updatedAt})=>({id,status,updatedAt}))};
       }
       if(revision){
         const head=latest.find(e=>e.id===history);

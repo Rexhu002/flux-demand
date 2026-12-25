@@ -6,6 +6,12 @@ globalThis.FlowMemory=(()=>{
   const states={open:'',supported:'有证据支持',refuted:'未获支持',resolved:'已解决',withdrawn:'已撤回'};
   const operations={add:'记录',correct:'更正',verify:'复核',reopen:'重新打开',withdraw:'撤回',supersede:'更新决定'};
   const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(id);
+  // Includes a task added since a draft was opened, even when none of its
+  // originally quoted IDs changed. Compare only fields used in the recap.
+  function workMark(items){
+    const facts=items.map(f=>[f.id,f.status,f.updatedAt,f.owner,f.dueDate,f.text]);
+    return ProjectDocs.mark(facts.sort(([a],[b])=>a<b?-1:a>b?1:0));
+  }
   // The journal stores canonical UTC instants. Date questions refer to when
   // an edition was saved, independently of a message or experiment's dates.
   function savedRange(from,through){
@@ -254,5 +260,5 @@ globalThis.FlowMemory=(()=>{
     return state!==current?state:'';
   }
   return {review,statusHint,statusQuestion,kinds,states,operations,stateName,sourceName,excerpt,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
-    pointer,savedRange,replacementAllowed,replacementCommand};
+    pointer,savedRange,workMark,replacementAllowed,replacementCommand};
 })();

@@ -168,11 +168,13 @@ export async function projectMemoryApi(request,db,company,actor,author){
   // threads, not just changes to the selected excerpts. Scope its read marker
   // to this one project. Regular loads, exports and model turns stay as-is.
   const shared=qs.get('shared')==='1';
+  const work=qs.get('work')==='1';
+  if(qs.has('work')&&(!shared||!versions||!work))invalid();
   if(qs.has('shared')&&(!shared||post||(!versions&&view!==null)||qs.getAll('shared').length!==1||
       !versions&&[...qs.keys()].some(k=>!['id','company','shared','limit'].includes(k)||qs.getAll(k).length!==1)))invalid();
   if((versions||attachments||qs.has('threads')||qs.has('feedback'))&&(!versions&&!attachments||post||
      attachments&&qs.has('feedback')||
-     [...qs.keys()].some(k=>!['id','company','view','threads','feedback','shared'].includes(k)||qs.getAll(k).length!==1)))invalid();
+     [...qs.keys()].some(k=>!['id','company','view','threads','feedback','shared','work'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const exporting=qs.has('export');
   if(exporting&&(post||qs.get('export')!=='1'||qs.getAll('export').length!==1||
     ['history','revision','withdrawn','view'].some(k=>qs.has(k))||['kind','q','before','limit'].some(k=>qs.getAll(k).length>1)))invalid();
@@ -254,14 +256,20 @@ export async function projectMemoryApi(request,db,company,actor,author){
         FROM project_memory m WHERE m.company=? AND m.demand=? AND m.detached=0 AND
         (m.private_to='' OR m.private_to=?) AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) AS notes,
       CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(json_object('id',f.record_id,
-        'updatedAt',json_extract(f.payload,'$.updatedAt'),'status',json_extract(f.payload,'$.status')))
+        'updatedAt',json_extract(f.payload,'$.updatedAt'),'status',json_extract(f.payload,'$.status')
+        ${work?`,'owner',json_extract(f.payload,'$.owner'),'dueDate',json_extract(f.payload,'$.dueDate'),'text',json_extract(f.payload,'$.text')`:''}))
         FROM ${scoped?'company_records':'workspace_records'} f
-        WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' AND f.record_id IN (SELECT value FROM json_each(?))
+        WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' ${work?'':'AND f.record_id IN (SELECT value FROM json_each(?))'}
         AND json_extract(f.payload,'$.demandId')=?) END AS tasks ${guard}`,
-      [...(shared?[company,id]:[]),company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),JSON.stringify(feedback),id,...args]);
+      [...(shared?[company,id]:[]),company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),
+        ...(work?[]:[JSON.stringify(feedback)]),id,...args]);
     if(!v)fail(404,'未找到可查看的项目');
+    // Only the opaque comparison value and the explicitly cited task
+    // pointers leave this request. Never expose the internal task projection.
+    const all=JSON.parse(v.tasks);
     return reply({version:v.version,personal:!!v.personal,archived:!!v.archived,...(shared?{cutoff:v.cutoff}:{}),
-      items:JSON.parse(v.notes),feedback:JSON.parse(v.tasks)});
+      ...(work?{workMark:model.workMark(all)}:{}),items:JSON.parse(v.notes),
+      feedback:all.filter(f=>feedback.includes(f.id)).map(({id,status,updatedAt})=>({id,status,updatedAt}))});
   }
   if(lessons){
     // Both the target and every source must still be shared. Checking the
