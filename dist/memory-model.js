@@ -87,7 +87,7 @@ globalThis.FlowMemory=(()=>{
       capture:{id:c.eventId,part:i+1,count:c.parts.length}
     }));
   }
-  function evolve(before,c,{at,author,segment,docs,personal,watchKey,refs=[]}){
+  function evolve(before,c,{at,author,segment,docs,personal,watchKey,watchMetric,watchSource,refs=[]}){
     if(c.op!=='add'){
       if(!before||before.id!==c.id||before.version!==c.baseVersion||before.state==='withdrawn')
         fail('记录已变化，请查看最新版本后再操作。',409);
@@ -131,8 +131,15 @@ globalThis.FlowMemory=(()=>{
         fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
       delete next.watchKey;
+      delete next.watchMetric;
+      delete next.watchSource;
+      const rule=globalThis.ProjectFocus?.waitRule(c.text);
       if(segment&&next.segment===segment&&watchKey&&['action','hypothesis'].includes(c.kind)&&
-        globalThis.ProjectFocus?.waitRule(c.text)?.days)next.watchKey=watchKey;
+        rule&&!rule.manual){
+        next.watchKey=watchKey;
+        if(watchMetric)next.watchMetric=watchMetric;
+        if(watchSource)next.watchSource=watchSource;
+      }
       if(c.op==='add'&&c.via==='chat')next.via='chat';
       if(before?.origin?.kind==='document'){
         if(c.doc&&(c.doc.id!==before.doc.id||c.doc.version!==before.doc.version))fail('文档摘录须保留原始来源。',409);

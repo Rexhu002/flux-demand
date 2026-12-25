@@ -13,7 +13,7 @@ function browser(files,env={}){
 }
 
 test('workspace overview, detail, citations and freshness agree when an arm misses a day, including a true zero',()=>{
-  const c=browser(['group-report','experiments','did','segment-overview','report-reference','experiment-summary'],{
+  const c=browser(['experiment-core','group-report','experiments','did','segment-overview','report-reference','experiment-summary'],{
     knownArms:r=>r.experimentArms,trackPlacements:()=>['feed'],reportToday:()=>'2026-12-12',
     revDay:(date,n)=>new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10)
   });

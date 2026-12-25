@@ -1,50 +1,6 @@
 'use strict';
 
-function didSeriesMatches(a,b) {
-  return a.experimentId===b.experimentId && experimentMetricLabel(a.metric)===experimentMetricLabel(b.metric) && (a.unit||'')===(b.unit||'');
-}
-function didSeries(row) {
-  return {experimentId:row.experimentId||'',metric:row.primaryMetric||'消耗',unit:row.unit||(row.primaryMetric?'':'元')};
-}
-function storedDidWindow(row){
-  return row.didWindows?.find(w=>didSeriesMatches(w,didSeries(row)));
-}
-function resolveDidWindow(row,w,through){
-  if(w?.endMode!=='segment')return w;
-  const {endMode,...fixed}=w;
-  const limit=[row.expEnd,row.closed&&revDay(row.closed,-1)].filter(Boolean).sort()[0];
-  // The reporting calendar clips planned dates to the last completed day.
-  const end=limit||[through||revDay(reportToday(),-1),w.intervention].sort().at(-1);
-  return {...fixed,end};
-}
-function currentDidWindow(row){return resolveDidWindow(row,storedDidWindow(row));}
-// Locate the stored window by its original daily series first. The report's
-// display metric is independent of that series and must not rename it on disk.
-function didAnalysisWindow(row,w){
-  if(!w)return w;
-  const key=row.analysisMetric||(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric);
-  const metric=key&&didMetricList(w).find(m=>m.key===key);
-  return metric?{...w,metric:metric.label,unit:metric.unit}:w;
-}
 const didDates=[['start','空转开始日'],['baselineEnd','空转结束日'],['end','本次分析截至']];
-function firstDidSegment(row){return (row.number||runNumber(row))===1;}
-function canReadEarlierBaseline(row,w){
-  return w?.baselineScope==='same-sids'&&w.intervention>=(row.sidStart||row.start||'')&&firstDidSegment(row)&&['control','treatment'].every(role=>
-    knownArms(row).some(a=>a.role===role&&a.sid?.trim()));
-}
-function didCalendar(row,w,sids){
-  const calendar=experimentCalendar(row,undefined,undefined,sids);
-  if(row.expStartMode==='inherit')calendar.first=revDay(row.sidStart||row.start,1);
-  if(canReadEarlierBaseline(row,w)&&calendar.first&&w.start<calendar.first)calendar.first=w.start;
-  const cutoff=(row.archived||row.state==='已结束')&&(row.externalEnd||row.demandEnd||row.collected||row.expEnd||String(row.updated||'').slice(0,10));
-  calendar.last=[calendar.last,row.expEnd,cutoff].filter(Boolean).sort()[0];
-  if(row.reportDateFilter)calendar.first=[calendar.first,row.reportDateFilter.start].filter(Boolean).sort().at(-1);
-  calendar.excluded.set(w.intervention,'策略生效日');
-  return calendar;
-}
-function didBaselineEnd(w){
-  return w.baselineEnd||(w.intervention?revDay(w.intervention,-1):'');
-}
 function baselineOverride(field){
   return field?.dataset?.auto==='1'?'':field?.value||'';
 }
@@ -129,111 +85,6 @@ function applyDidDates(row,form,now,datesChanged=false){
   if(error)throw Error(error);
   return edited||prior?.intervention!==config.intervention?replaceDidWindow(row,prior,config,now):row;
 }
-function validDidWindow(w) {
-  return [w.start,w.intervention,w.end].every(date=>typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date) &&
-    w.start<w.intervention && w.intervention<=w.end && (!w.baselineEnd||(w.start<=w.baselineEnd&&w.baselineEnd<w.intervention));
-}
-const didGroupCache=new WeakMap();
-function didSidGroups(row){
-  // Workspace rows are replaced on edits and refresh. Reuse SID pairing across metrics and comparison arms.
-  if(!didGroupCache.has(row))didGroupCache.set(row,scopedMetricGroups(row));
-  return didGroupCache.get(row);
-}
-function didSources(row,w){
-  const metric=groupMetrics.find(([label])=>label===experimentMetricLabel(w.metric));
-  const units={cost:['元'],imp:['','次'],click:['','次'],deep:['','次','个'],ctr:['%','％'],cvr:['%','％'],cpa:['元','元/次']};
-  const list=[];
-  const arms=knownArms(row);
-  if(metric&&units[metric[1]].includes(w.unit||'')){
-    const stored=(row.reportOriginal||row).metricGroups||[];
-    const groups=row.sidDaily?.length?didSidGroups(row):row.metricGroups||[];
-    groups.forEach(g=>{
-      if(!g.sid||!g.controlSid||!arms.some(a=>a.role==='control'&&a.sid===g.controlSid)||!arms.some(a=>a.role==='treatment'&&a.sid===g.sid))return;
-      const original=stored.indexOf(g);
-      const index=original>=0?original:stored.findIndex(v=>v.sid===g.sid&&v.controlSid===g.controlSid&&v.placement===g.placement&&!!v.custom===!!g.custom);
-      list.push({key:JSON.stringify([index>=0?index:g.placement||'',g.controlSid,g.sid]),group:g,metric:metric[1],
-        label:[g.name,g.placement].filter(Boolean).join(' · ')+'（'+g.controlSid+' / '+g.sid+'）'});
-    });
-  }
-  return list;
-}
-function uniqueDidGroup(row,options){
-  const arms=knownArms(row);
-  return options.length===1&&arms.filter(a=>a.role==='control').length===1&&arms.filter(a=>a.role==='treatment').length===1;
-}
-// The summary and the individual DID table must use the same eligible days.
-function didSharedDays(row,w,groups){
-  return workspaceComparisonScopes(row,groups,(stage,g)=>{
-    const cal=didCalendar(stage,w,[g.controlSid,g.sid]);
-    return g.days.filter(day=>!exclusionReason(cal,day));
-  });
-}
-function didObservations(row,w,cache){
-  const options=didSources(row,w);
-  const single=uniqueDidGroup(row,options);
-  const selected=w.observationSource?options.find(o=>o.key===w.observationSource):single?options[0]:null;
-  const aggregate=!selected&&(!w.observationSource||w.observationSource==='daily');
-  const group=selected?.group, calendar=didCalendar(row,w,group?[group.controlSid,group.sid]:undefined);
-  const samples=new Map();
-  if(aggregate||selected&&single){
-    const places=w.placements?.length?w.placements:group?.placement?[group.placement]:[];
-    for(const d of dailyRollups(row,(row.dailyMeasurements||[]).filter(s=>didSeriesMatches(s,w)),places)){
-      if(d.date>=(row.sidStart||row.start||'')&&!d.rollupReason&&!exclusionReason(calendar,d))samples.set(d.date,d);
-    }
-  }
-  const places=w.placements||[];
-  let groupDaysForWindow=group?.days||[];
-  if(group&&places.length){
-    const sources=manualSidSources(row,{controlSids:partitionSidMembers(group.controlSid),treatmentSids:partitionSidMembers(group.sid)})
-      .filter(source=>places.includes(source.group.placement)&&!!source.group.custom===!!group.custom);
-    groupDaysForWindow=places.length===1?(sources[0]?.days||[]):(mergePlacementSources(sources,places)[0]?.days||[]);
-  }
-  for(const d of groupDaysForWindow){
-    if(exclusionReason(calendar,d))continue;
-    const control=groupTotals([d],0,group.custom)[selected.metric],treatment=groupTotals([d],1,group.custom)[selected.metric];
-    samples.set(d.date,{date:d.date,control,treatment});
-  }
-  let label=aggregate?'整段实验日报':'原分组已不可用';
-  if(selected)label=selected.label+(single?' · 缺日时使用同一对分组的实验日报':'');
-  if(selected&&row.experimentArms?.length>2){
-    const selectedPlaces=places.length?places:[group.placement||''];
-    const scopeKey=JSON.stringify([selectedPlaces,!!group.custom]);
-    let scopes=cache?.get(scopeKey);
-    if(!scopes){
-      const peers=scopedMetricGroups(row).filter(g=>selectedPlaces.includes(g.placement||'')&&!!g.custom===!!group.custom);
-      scopes=didSharedDays(row,w,peers);
-      cache?.set(scopeKey,scopes);
-    }
-    for(const date of samples.keys())if(scopes.length!==selectedPlaces.length||!scopes.every(s=>s.shared.has(date)))samples.delete(date);
-    label+=' · 各组共同完整日';
-  }
-  if(places.length)label+=' · '+(places.length>1?'合并流量版位 ':'流量版位 ')+places.join('、');
-  return {samples,calendar,label};
-}
-function didEstimate(row,w,through) {
-  return estimateDidSamples(w,through,didObservations(row,w));
-}
-function estimateDidSamples(w,through,{samples,calendar,label}){
-  const pre={count:0,control:0,treatment:0,dates:[]},post={count:0,control:0,treatment:0,dates:[]};
-  const baseEnd=didBaselineEnd(w);
-  through=through<calendar.last?through:calendar.last;
-  for(const s of [...samples.values()].sort((a,b)=>a.date.localeCompare(b.date))) {
-    if((s.date>baseEnd&&s.date<=w.intervention)||calendar.excluded.has(s.date)||s.date<calendar.first||s.date<w.start || s.date>w.end || s.date>through || !Number.isFinite(s.control)||!Number.isFinite(s.treatment))continue;
-    const phase=s.date<w.intervention?pre:post;
-    phase.dates.push(s.date);
-    phase.count++;phase.control+=s.control;phase.treatment+=s.treatment;
-  }
-  for(const [phase,start,end] of [[pre,w.start,baseEnd],[post,w.intervention,w.end]]) {
-    const cutoff=end>through?through:end;
-    const first=start<calendar.first?calendar.first:start;
-    const skipped=[...calendar.excluded.keys()].filter(date=>date>=first && date<=cutoff).length;
-    phase.expected=Math.max(0,1+(Date.parse(cutoff)-Date.parse(first))/86400000-skipped);
-    for(const group of ['control','treatment'])phase[group]=phase.count?phase[group]/phase.count:null;
-  }
-  const effect=pre.count&&post.count?(post.treatment-pre.treatment)-(post.control-pre.control):null;
-  return {pre,post,effect,label,through:through<w.end?through:w.end};
-}
 function didFormat(value,unit='',signed=false,metric) {
   if(value===null)return '—';
   const suffix=signed&&['%','％'].includes(unit)?'个百分点':unit;
@@ -261,14 +112,6 @@ function didReportLine(row,w,through,estimate) {
 function didIncludedDates(d){
   const dates=phase=>phase.dates?.join('、')||'无';
   return '干预前纳入 '+dates(d.pre)+'；干预后纳入 '+dates(d.post)+'。';
-}
-function didMetricList(w){
-  const metrics=groupMetrics.map(([label,key,unit])=>({label,key,unit:unit||({cost:'元',cpa:'元'})[key]||'次'}));
-  const name=experimentMetricLabel(w.metric);
-  const primary=metrics.find(m=>m.label===name);
-  if(primary)primary.unit=w.unit||'';
-  else metrics.unshift({label:name,key:'custom',unit:w.unit||''});
-  return metrics;
 }
 function didComparison(w,label,key,read){
   const metrics=didMetricList(w);

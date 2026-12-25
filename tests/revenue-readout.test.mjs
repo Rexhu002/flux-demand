@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 function readouts(){
   const app=vm.createContext({document:{addEventListener(){}},esc:String,reportToday:()=> '2026-12-02'});
-  for(const file of ['experiments','revenue','group-report','monitor-diagnostics','data-board','reports','home']){
+  for(const file of ['experiment-core','experiments','revenue','group-report','monitor-diagnostics','data-board','reports','home']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),app,{filename:file+'.js'});
   }
   return app;

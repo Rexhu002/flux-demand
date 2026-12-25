@@ -2,7 +2,7 @@
 
 // Report-only preferences. Never write these to an experiment or a shared template.
 const reportDates=(()=>{
-  const choices=new Map(),stamps=new Map(),previous=new Map(),maxExcluded=366;
+  const choices=new Map(),stamps=new Map(),previous=new Map(),maxExcluded=FlowExperimentCore.maxExcluded;
   // Keep an ephemeral pointer to the scope before an exploratory date change.
   // No extra SID rows are serialized into the report or browser history.
   const origins=new WeakMap();
@@ -107,39 +107,7 @@ const reportDates=(()=>{
     previous.delete(id);
     choices.delete(id);
   }
-  const latest=(...dates)=>dates.filter(Boolean).sort().at(-1);
-  const earliest=(...dates)=>dates.filter(Boolean).sort()[0];
-  const count=(a,b)=>a&&b&&a<=b?1+(Date.parse(b)-Date.parse(a))/86400000:0;
-  const dayIn=(date,range)=>date>=range.start&&date<=range.through;
-  function limits(stage,method){
-    const did=method==='did',w=did&&currentDidWindow(stage);
-    if(did&&(!w||!validDidWindow(w)))return null;
-    const cal=did?didCalendar(stage,w):experimentCalendar(stage);
-    const end=(stage.archived||stage.state==='已结束')&&(stage.externalEnd||stage.demandEnd||stage.collected||stage.expEnd||String(stage.updated||'').slice(0,10));
-    const through=earliest(cal.last,stage.expEnd,end,w?.end);
-    let start=did?latest(w.start,cal.first):latest(cal.first,stage.expStart,cal.launch&&revDay(cal.launch,1));
-    if(!start){
-      for(const list of [stage.dailyMeasurements,stage.sidDaily,...(stage.metricGroups||[]).map(g=>g.days)])
-        for(const d of Array.isArray(list)?list:[])if(d.date&&(!start||d.date<start))start=d.date;
-    }
-    if(!start||start>through)return null;
-    const blocked=[...cal.excluded.keys()].filter(d=>d>=start&&d<=through);
-    return {start,through,blocked,...(did?{preEnd:didBaselineEnd(w),cut:w.intervention}:{})};
-  }
-  const usable=(date,b)=>dayIn(date,b)&&!b.blocked.includes(date)&&(!b.cut||date<=b.preEnd||date>b.cut);
-  function inspect(b,from,to,omit){
-    if(!from||!to||![from,to].every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&revDay(d,0)===d))return {error:'请填全有效的开始和结束日期。'};
-    if(from>to)return {error:'开始日期不能晚于结束日期。'};
-    if(from<b.start||to>b.through)return {error:'日期应在本段可分析范围内。'};
-    const excluded=[...new Set(omit)].filter(d=>d>=from&&d<=to&&usable(d,b)).sort();
-    if(excluded.length>maxExcluded)return {error:'最多排除 366 天，请缩小日期范围。'};
-    const skipped=new Set([...b.blocked,...excluded]);
-    const days=(a,z)=>count(a,z)-[...skipped].filter(d=>d>=a&&d<=z).length;
-    const pre=b.cut?days(from,earliest(to,b.preEnd)):0,post=b.cut?days(latest(from,revDay(b.cut,1)),to):days(from,to);
-    if(b.cut&&(!pre||!post))return {error:'DID 需要空转期和干预后各保留至少一天。'};
-    if(!post)return {error:'没有可分析日期，请至少保留一天。'};
-    return {period:{start:from,through:to,excluded,range:'filter'},pre,post};
-  }
+  const {latest,earliest,count,dayIn,limits,usable,inspect}=FlowExperimentCore;
   function project(stage,period,method){
     if(period?.range!=='filter'&&!(method==='did'&&period?.range==='overview'))return stage;
     const skip=new Set(period.excluded);
