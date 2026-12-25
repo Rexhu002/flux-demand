@@ -50,6 +50,7 @@ globalThis.ProjectUpdate=(()=>{
       const n=r.item;
       if(!n||n.personal||n.state==='withdrawn'||n.replacedBy||notes.has(n.id))continue;
       notes.set(n.id,n);
+      if(FlowMemory.question(n.text)||/[?？]$/.test(n.text)){reasons.add('未把提问写成进展');continue;}
       if(n.kind==='hypothesis'||FlowMemory.generated(n)||n.origin?.kind==='system'){
         reasons.add('未引用假设、AI 推断或系统摘要');continue;
       }
@@ -79,7 +80,9 @@ globalThis.ProjectUpdate=(()=>{
       include({...r,lineLabel:label,lineOrigin:origin,lineDate:stamp},join([label,origin,stamp]),value);
     };
     latest(candidates.filter(r=>r.item.kind==='progress'||r.item.state==='resolved'),'进展');
-    latest([...candidates.filter(r=>r.item.kind==='decision'),
+    const conflict=globalThis.ProjectSense?.conflicts(candidates.map(r=>r.item),segment)?.length;
+    if(conflict)reasons.add('本段放量决定有分歧，已暂时省略决定，请先核对');
+    else latest([...candidates.filter(r=>r.item.kind==='decision'),
       ...records.filter(r=>r.decision&&r.group==='experiment'&&scope(r))]
       .sort(newest),'决定');
     const blockers=candidates.filter(r=>r.item.kind==='blocker'&&r.item.state==='open');

@@ -55,7 +55,17 @@ module.exports=async function materials(page,projects,out,query){
   await q('.v-heading [data-agent-chat]').click();
   await chat.locator('[data-talk-mode]').selectOption('ai');
   await chat.locator('[data-assistant-model]').waitFor();
-  await input.fill('请整理成评审提纲');await summary.click();
+  await input.fill('目前的决定是什么？');await summary.click();
+  await find(decision).waitFor();
+  assert.match(await rowsIn.first().innerText(),/问题相关.*决定/s);
+  assert.ok((await rowsIn.first().innerText()).includes(decision));
+  assert.equal(await picker.locator('input:checked').count(),0);
+  assert.equal(model.length,0);
+  await capture('suggested');
+  const reads=requests.length;
+  await done.click();await input.fill('请整理成评审提纲');await summary.click();
+  await picker.locator('[data-pa-match]').first().waitFor({state:'hidden'});
+  assert.equal(requests.length,reads);
   await find(blocked).waitFor();assert.equal(await picker.locator('input:checked').count(),0);
   assert.match(await rowsIn.first().innerText(),/点击差异/);
   assert.equal(await find(early).count(),0);

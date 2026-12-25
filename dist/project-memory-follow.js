@@ -62,7 +62,8 @@ globalThis.ProjectMemoryFollow=(()=>{
       if(location.hash===dest)ProjectSpace.render();else location.hash=dest;
       return;
     }
-    feedbackForm(null,row.id,row.id,{text:wording(n),
+    const defaults=n.kind==='action'?ProjectSense.followDefaults(n,assignmentPeople(),reportToday()):{};
+    feedbackForm(null,row.id,row.id,{text:wording(n),...defaults,
       sourceMemory:{id:n.id,version:n.version},memoryKind:n.kind});
   }
   // A correction is not consent to change a draft. Preview the latest shared
@@ -80,7 +81,8 @@ globalThis.ProjectMemoryFollow=(()=>{
       form.sourceMemory={id:source.id,version:source.version};
       title.textContent='项目记忆 · v'+source.version+' · '+(source.kind==='hypothesis'?'待验证，保存跟进不会确认假设':hint);
     }
-    show({...ref,kind},'已带入原文，可改为行动项');
+    show({...ref,kind},kind==='action'?'请核对人名和日期，未确认项已留空':'已带入原文，可改为行动项');
+    const initial={owner:form.elements.owner?.value,dueDate:form.elements.dueDate?.value};
     const inspect=form.inspectMemory=async(conflict=false)=>{
       const ticket=++turn,current=()=>ticket===turn&&form.memoryActive();
       if(!current())return;
@@ -114,6 +116,12 @@ globalThis.ProjectMemoryFollow=(()=>{
             if(b.dataset.sourceUse==='replace'){
               if(before!==text.value){alert.textContent='跟进文字刚有编辑，已保留。请再确认一次。';return;}
               text.value=wording(checked);
+              if(kind==='action'||checked.kind==='action'){
+                const defaults=ProjectSense.followDefaults(checked,assignmentPeople(),reportToday());
+                for(const k of ['owner','dueDate'])if(form.elements[k]?.value===initial[k]){
+                  form.elements[k].value=defaults[k];initial[k]=defaults[k];
+                }
+              }
             }
             show(checked,b.dataset.sourceUse==='replace'?'已带入最新原文':'已保留跟进文字，请核对后保存');
             submit.disabled=false;alert.textContent='';host.hidden=true;host.replaceChildren();

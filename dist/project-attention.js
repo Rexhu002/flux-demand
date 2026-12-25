@@ -57,6 +57,7 @@ globalThis.ProjectAttention=(()=>{
       (done?'<p>'+esc(done.updates?.at(-1)?.note||done.text)+'</p>':'')+
       numbers(snapshot,true)+(snapshot?'<p>'+esc([...snapshot.coverage,'统计范围 '+referencePeriodText(snapshot.period)].join('\n'))+'</p>':'')+
       '<div class="v-tools">'+(note?go(row,'memory',note.id,'查看手记 · v'+note.version,note.version):'')+
+      (item.other?go(row,'memory',item.other.id,'对照另一条决定',item.other.version):'')+
       (doc?go(row,'docs',doc.id,(item.kind==='analysis'?'上次分析':'查看文档')+' · v'+doc.version,doc.version):'')+
       (item.kind==='reconcile'?go(row,'follow','f-'+item.work.feedback.id,'查看原跟进'):'')+
       (item.kind==='due'||done?go(row,item.work?.label==='排期'?'history':'follow',item.work?.label==='排期'?'changes':'',item.work?.label==='排期'?'查看时间线':'跟进记录'):'')+
@@ -68,6 +69,9 @@ globalThis.ProjectAttention=(()=>{
     if(kind==='reconcile')return ProjectMemoryFollow.reviewButton(row,item.note,item.work.feedback,'va-act');
     if(kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
     if(kind==='due'||item.done&&(item.stale||!item.note.mine))return go(row,'follow','',item.work?.label==='排期'?'查看安排':'查看跟进');
+    if(kind==='conflict')return '<a class="v-link" href="'+esc(ProjectSpace.listPath(row,{kind:'decision'}))+'">核对决定</a>';
+    if(kind==='action'&&item.note.rule?.days)return go(row,'experiments','','核对实验');
+    if(kind==='action'&&item.note.personal)return go(row,'memory',item.note.id,'查看记录');
     if(kind==='source')return go(row,'memory',item.note.id,'核对原文');
     if(kind==='blocker'&&item.note.personal)return go(row,'memory',item.note.id,'查看手记');
     return btn('act',esc(item.action),'va-act');
@@ -175,7 +179,7 @@ globalThis.ProjectAttention=(()=>{
           latest.personal!==(r.visibility==='private'))throw Error('记录已变更，请刷新后核对。');
       if(kind==='blocker'&&item.done&&latest.mine&&!item.stale&&!latest.personal){
         MemoryPanel.review(r,latest,null,item.done);
-      }else if(kind==='blocker'&&!item.done&&!latest.personal){
+      }else if((kind==='blocker'||kind==='action')&&!item.done&&!latest.personal){
         ProjectMemoryFollow.draft(r,latest);
       }else if(kind==='review'&&latest.mine&&(!doc||ProjectWriter.docs(r).some(d=>d.id===doc.id&&!d.archived&&d.version===doc.version))){
         MemoryPanel.review(r,latest,doc);
@@ -208,22 +212,31 @@ globalThis.ProjectAttention=(()=>{
   function mount(root,row){
     const host=root.querySelector('[data-va-inline]');if(!host)return;
     const ctx=current=scope(root,host,row);
+    function showChecks(checks){
+      const waiting=root.querySelector('[data-va-waiting]');
+      if(!waiting)return;
+      waiting.hidden=!checks.length;
+      waiting.innerHTML=checks.slice(0,2).map(c=>'<div class="va-watch"><span>等待复核</span>'+
+        '<span>'+esc(c.message)+'</span>'+go(row,'memory',c.note.id,'看原文')+'</div>').join('')+
+        (checks.length>2?go(row,'memory','','另有 '+(checks.length-2)+' 条等待复核'):'');
+    }
     let data,ticket=0;
     function update(){
       if(!ctx.active()||!data)return;
       let snapshot;
       try{snapshot=ProjectWriter.cardSnapshot(row,activeSegment(row));}catch{/* Fall back to non-data reminders. */}
-      const items=signals(row,projectProgress.one(row),data.items,snapshot,reportToday());
+      const work=projectProgress.one(row),items=signals(row,work,data.items,snapshot,reportToday());
+      showChecks(engine.pendingChecks(row,activeSegment(row).number,data.items,snapshot,work));
       // The due item is already the first line of this project's brief.
       ctx.update(items.filter(t=>!['due','proposal'].includes(t.kind)),data.warning||(data.limited?coverage:''));
     }
     ctx.receive=async page=>{
       const turn=++ticket;
-      data=null;
+      data=null;showChecks([]);
       if(!page)return ctx.update([]);
-      const visible=FlowMemory.latest([...page.items,...page.heads]);
+      const visible=ProjectSense.currentNotes(page);
       const pending=linked(projectProgress.one(row));
-      const local=engine.projectNotes(visible,{segment:activeSegment(row).number,personal:row.visibility==='private',pending});
+      const local=engine.projectNotes(visible,{segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private',pending});
       // A complete overview page needs no extra read. An older linked
       // thread might be reviewed even when all open heads are visible.
       const more=page.next&&(page.heads.some(h=>h.count>visible.filter(n=>n.kind===h.kind&&n.state==='open').length)||
@@ -248,7 +261,7 @@ globalThis.ProjectAttention=(()=>{
   }
   // The question and the queue both read one authorized batch. Only the
   // summary already on screen can be reused for a single-project question.
-  async function read(work,signal,reuse=false){
+  async function read(work,signal,reuse=false,allChecks=false){
     const key=ProjectSpace.userKey(),records=work.map(w=>w.row);
     const tracked=records.filter(r=>r.state==='实验中'&&r.visibility!=='private'&&hasLinkedExperiment(r));
     const visible=reuse&&tracked.length===1&&ProjectWriter.cardSnapshot(tracked[0],activeSegment(tracked[0]));
@@ -260,7 +273,7 @@ globalThis.ProjectAttention=(()=>{
     if(signal?.aborted||key!==ProjectSpace.userKey()||!allowed())throw Error('当前空间已变更，请重新核对。');
     const briefs=new Map((notes.value||[]).map(p=>[String(p.demand),p]));
     const runs=new Map((results.value||[]).map(r=>[String(r.demand),r]));
-    const warnings=new Set(),checks=[],today=reportToday();
+    const warnings=new Set(),checks=[],waiting=[],today=reportToday();
     if(notes.status==='rejected')warnings.add('项目记录读取失败');
     if(results.status==='rejected')warnings.add('实验概览读取失败，暂不判断实验变化');
     for(const w of work){
@@ -281,23 +294,33 @@ globalThis.ProjectAttention=(()=>{
           if(run&&Number(run.segment)!==activeSegment(r).number)warnings.add('部分实验已换段，请刷新工作台');
           if(result?.failed||run?.placements?.some(p=>p.failed))warnings.add('有版位刷新失败，已暂停对应的实验提醒');
         }
+        if(reuse)waiting.push(...engine.pendingChecks(r,activeSegment(r).number,data.items,result,w,allChecks));
         checks.push(()=>signals(r,w,data.items,result,today));
       }catch{warnings.add('部分项目暂时无法核对');}
     }
     return ()=>{
       const issues=[...warnings];
       if(ProjectInbox.topicsUnavailable())issues.push('待确认建议读取失败');
-      return {items:checks.flatMap(check=>check()).sort(engine.compare),warning:issues.join('。')};
+      return {waiting,items:checks.flatMap(check=>check()).sort(engine.compare),warning:issues.join('。')};
     };
   }
-  async function reply(row){
+  async function reply(row,question=''){
     if(!allowed()||row&&(!rows.includes(row)||!eligible(row)))return {
       title:'需要关注',lines:[],notice:'仅能核对当前可见的在办项目。'};
     const work=row?[projectProgress.one(row)]:projectProgress.list(rows,feedbackRecords(),reportToday()).filter(w=>w.row.visibility!=='private');
-    const inspect=await read(work.slice(0,limit),null,!!row);
-    const {items,warning}=inspect();
+    const progress=FlowMemory.reviewQuestion(question);
+    if(progress&&!row)return {title:'复核进度',lines:[],notice:'选择一个项目，核对当时约定的复核条件。',focus:true,privateOnly:true};
+    const inspect=await read(work.slice(0,limit),null,!!row,progress);
+    const {items,warning,waiting}=inspect();
+    if(progress)return {title:'本段复核进度',focus:true,privateOnly:true,
+      lines:waiting.slice(0,4).map(({note,message})=>({title:message,text:note.text,
+        source:{type:'memory',id:note.id,version:note.version}})),
+      notice:[!waiting.length&&!warning&&'本段没有可核对的个人复核约定。',waiting.length>4&&'先列最近 4 项。',warning,
+        '按当前段主指标配对日核对。DID 只计干预后，满足条件仍需人工复核。'].filter(Boolean).join(' ')};
     const limited=work.length>limit?'仅核对前 '+limit+' 个在办项目，可到提醒列表翻页。':'';
-    return engine.reply(items,{single:!!row,muted:settings(),warning,limited});
+    const answer=engine.reply(items,{single:!!row,muted:settings(),warning,limited});
+    if(waiting.length)answer.notice='等待复核 · '+waiting[0].message+'。'+answer.notice;
+    return answer;
   }
   function goTo(row){
     if(!allowed())return;

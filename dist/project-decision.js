@@ -66,6 +66,15 @@ globalThis.ProjectDecision=(()=>{
       // one. Saving stale revisions is rejected, never redirected or added.
       if(!records.length&&!selected){if(visible)reset();return;}
       if(!visible||dirty)render();
+      const message=area.querySelector('[data-vd-difference]')||document.createElement('small');
+      const pos=globalThis.ProjectSense?.position(text);
+      const current=pos&&(hasLinkedExperiment(row)?activeSegment(row).number:null);
+      const conflict=pos&&!selected&&records.find(n=>(n.segment||null)===current&&ProjectSense.opposite(pos,ProjectSense.position(n.text)));
+      if(!conflict){message.remove();return;}
+      message.dataset.vdDifference='';
+      message.className='vm-review';
+      message.textContent='与「'+FlowEvidence.clip(conflict.text,52)+'」方向相反。替代旧决定时，请在上方选择需要更新的记录。';
+      area.append(message);
     }
     function receive(entries){
       const next=candidates(entries,row.visibility==='private');

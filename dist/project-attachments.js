@@ -2,9 +2,35 @@
 // The picker lives for one question in one project and model. It never
 // preselects, persists or forwards a search term to the company model.
 globalThis.ProjectAttachments=(()=>{
-  const order=['blocker','decision','progress','hypothesis'];
+  const order=['blocker','decision','progress','hypothesis','action'];
+  // Rank only material already loaded by opening this picker. Use excerpts,
+  // not hidden text beyond the preview. A recommendation is never consent.
+  function recommend(page,question,stage,docs=[]){
+    const q=String(question||'').trim().slice(0,300);
+    if(!q||!page||/历史|上段|上一段|上次|以前|过去|第\s*\d+\s*段/.test(q))return new Map();
+    const notes=ProjectSense.currentNotes(page).filter(n=>n.state==='open'&&!n.personal&&
+      (n.segment||0)===stage&&!n.replacedBy&&!FlowMemory.generated(n)&&n.origin?.kind!=='system'&&
+      !FlowMemory.review(n,docs,stage).length&&['progress','blocker','decision'].includes(n.kind));
+    const decision=/决定|决策|放量|拍板/.test(q),blocker=/卡[在哪点住]|阻塞|瓶颈|受阻|没放量/.test(q);
+    const terms=FlowEvidence.fragments(q).filter(t=>t.length>=2&&!/^(?:项目|需求|一下|帮忙|整理|汇报|今天|分析|实验|相关|请问|为啥)$/.test(t));
+    const conflict=decision?ProjectSense.conflicts(notes,stage)[0]:null;
+    const scored=notes.map(n=>{
+      const body=FlowMemory.excerpt(n).text.toLowerCase();
+      const relevant=decision&&n.kind==='decision'||blocker&&n.kind==='blocker'||/进度|进展/.test(q)&&n.kind==='progress';
+      const disputed=conflict?.includes(n);
+      const score=(disputed?1000:0)+(relevant?8:0)+terms.filter(t=>body.includes(t)).reduce((s,t)=>s+Math.min(t.length,10),0);
+      return {n,score,reason:disputed?'方向待核对':relevant?'问题相关':'关键词匹配'};
+    }).filter(c=>c.score).sort((a,b)=>b.score-a.score||b.n.seq-a.n.seq);
+    const seen=new Set(),result=new Map();
+    for(const {n,reason} of scored){
+      if(seen.has(n.kind)&&!conflict?.includes(n))continue;
+      seen.add(n.kind);result.set(n.id,reason);
+      if(result.size===3)break;
+    }
+    return result;
+  }
   function candidates(page,priority){
-    const valid=FlowMemory.latest([...(page.items||[]),...(page.heads||[])])
+    const valid=FlowMemory.latest([...(page.items||[]),...(page.heads||[]),...(page.decisionPair||[])])
       .filter(n=>n.state==='open'&&!n.personal);
     const first=priority?order.map(kind=>valid.find(n=>n.kind===kind)).filter(Boolean):[];
     return [...first,...valid.filter(n=>!first.includes(n))].map(FlowMemory.excerpt);
@@ -16,6 +42,7 @@ globalThis.ProjectAttachments=(()=>{
     const store=FlowMemoryStore.open(row),summary=box.querySelector('summary'),idle=summary.textContent;
     const area=box.querySelector('div'),picked=new Map(),pool=new Map();
     const stage=hasLinkedExperiment(row)?activeSegment(row).number:0;
+    let recommendPage,reorder,ranked=new Map();
     let model='',only=false,loaded=false,serial=0,next=null,filter={},loading=false,updateCounts,passage;
     const label=()=>paper&&!passage&&ProjectPassage.eligible(paper)?'附手记 · 本文无可选原句':idle;
     const hasPicks=()=>picked.size>0||!!passage?.count();
@@ -25,6 +52,7 @@ globalThis.ProjectAttachments=(()=>{
       serial++;
       const touched=hasPicks();passage=null;onPassage?.(false);
       box.open=false;loading=loaded=only=false;next=null;
+      recommendPage=null;ranked.clear();reorder=null;
       picked.clear();pool.clear();area.replaceChildren();model='';updateCounts=null;
       summary.textContent=touched?reason+'，已取消勾选。重新选择':idle;
     }
@@ -37,7 +65,7 @@ globalThis.ProjectAttachments=(()=>{
     }
     function setup(){
       area.innerHTML='<section class="pa-tools"><select data-pa-kind aria-label="手记类型"><option value="">全部类型</option>'+
-        order.map(k=>'<option value="'+k+'">'+({blocker:'未解决阻塞',decision:'决定',progress:'进展',hypothesis:'待验证'})[k]+'</option>').join('')+
+        order.map(k=>'<option value="'+k+'">'+({blocker:'未解决阻塞',decision:'决定',progress:'进展',hypothesis:'待验证',action:'待办线索'})[k]+'</option>').join('')+
         '</select>'+(stage>1?'<button type="button" class="outline" data-pa-stage aria-pressed="false">仅第 '+stage+' 段</button>':'')+
         '<span><input type="search" maxlength="100" autocomplete="off" placeholder="搜手记" aria-label="搜索手记关键词">'+
         '<button type="button" data-pa-go>查找</button></span></section>'+
@@ -60,7 +88,8 @@ globalThis.ProjectAttachments=(()=>{
         reset.hidden=!kind.value&&!enabled()&&!search.value&&!Object.keys(filter).length;
         hint.textContent=!WorkAssistantAI.ready()?'公司模型未就绪，请先选择可用模型。':
           only?'下方为本轮勾选的手记摘录':picked.size===3?'已选满 3 条，取消一条后可更换':
-          Object.keys(filter).length?'只保留有效手记，切换筛选保留勾选':'每类最新一条排在前面，其余按记录时间排列';
+          Object.keys(filter).length?'只保留有效手记，切换筛选保留勾选':ranked.size?
+            '本地按问题优先列出相关手记，手动勾选后才会附上':'每类最新一条排在前面，其余按记录时间排列';
         for(const c of list.querySelectorAll('input')){
           c.checked=picked.has(c.value);
           c.disabled=!c.checked&&(picked.size>=3||!WorkAssistantAI.ready());
@@ -68,19 +97,26 @@ globalThis.ProjectAttachments=(()=>{
       }
       updateCounts=counts;
       function paint(message=''){
-        const notes=only?[...picked.values()]:[...pool.values()];
+        const ids=only?[]:[...ranked.keys()];
+        const notes=only?[...picked.values()]:[...ids.map(id=>pool.get(id)).filter(Boolean),...[...pool.values()].filter(n=>!ranked.has(n.id))];
         list.innerHTML=notes.map(n=>'<label><input type="checkbox" value="'+esc(n.id)+'">'+
-          '<span><small>'+esc(info(n))+'</small>'+esc(n.text)+'</span></label>').join('')+
+          '<span><small>'+(!only&&ranked.has(n.id)?'<b data-pa-match>'+esc(ranked.get(n.id))+'</b> · ':'')+
+            esc(info(n))+'</small>'+esc(n.text)+'</span></label>').join('')+
           (message?'<p role="status">'+esc(message)+'</p>':!notes.length?'<p>暂无匹配的有效手记。</p>':'')+
           (!only&&!loading&&(next||message)?'<button type="button" class="scene-link" data-pa-more>'+
             (message?'重新读取':'查看更多')+'</button>':'');
         counts();
       }
+      reorder=()=>{
+        if(!recommendPage||only||loading||!current())return;
+        ranked=recommend(recommendPage,composer.value,stage,ProjectWriter.docs(row));
+        paint();
+      };
       async function read(more=false){
         const ticket=++serial;
         const cursor=more?next:null;
         if(!more){
-          only=false;next=null;pool.clear();list.scrollTop=0;
+          only=false;next=null;recommendPage=null;ranked.clear();pool.clear();list.scrollTop=0;
           const k=kind.value,q=search.value.trim();
           filter={...(k?{kind:k}:{}),...(['blocker','hypothesis'].includes(k)?{state:'open'}:{}),
             ...(enabled()?{segment:stage}:{}),...(q?{q}:{})};
@@ -94,7 +130,9 @@ globalThis.ProjectAttachments=(()=>{
             if(picked.has(n.id)&&picked.get(n.id).version!==n.version)return clear();
             pool.set(n.id,n);
           }
-          next=data.next;loading=false;paint();
+          next=data.next;loading=false;
+          if(!cursor&&!Object.keys(filter).length){recommendPage=data;reorder();}
+          else paint();
         }catch{
           if(ticket===serial&&current()){loading=false;paint('暂时无法核对手记。');}
         }
@@ -132,7 +170,8 @@ globalThis.ProjectAttachments=(()=>{
       apply();
     }
     box.ontoggle=()=>{
-      if(!box.open||loaded||!current())return;
+      if(!box.open||!current())return;
+      if(loaded)return reorder?.();
       loaded=true;summary.textContent=idle;setup();
     };
     // Loading/refreshing the model menu can replace the selected model even
@@ -145,5 +184,5 @@ globalThis.ProjectAttachments=(()=>{
     if(observer)observer.observe(controls,{childList:true});
     return {clear,selection,document:()=>passage?.selection()||null,dispose(){observer?.disconnect();clear();}};
   }
-  return {bind,candidates,quote};
+  return {bind,candidates,recommend,quote};
 })();

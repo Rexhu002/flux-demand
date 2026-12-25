@@ -36,8 +36,10 @@ globalThis.FlowEvidence=(()=>{
     });
   }
   function gather({row,notes=[],docs=[],feedback=[],refs=[],stages=[],messages=[],snapshot,lead,tasks}){
+    const linkedActions=new Set(feedback.filter(f=>f.demandId===row.id&&f.sourceMemory).map(f=>f.sourceMemory.id));
     const records=notes.filter(n=>n.state!=='withdrawn').map(n=>{
       const entry=note(n),review=FlowMemory.review(n,docs,stages.at(-1)?.number);
+      if(n.kind==='action')entry.linkedAction=linkedActions.has(n.id);
       if(n.segment)entry.title+=' · 第 '+n.segment+' 段';
       if(review.length){entry.warning=review.join(' · ')+'，请复核';entry.title+=' · '+entry.warning;}
       return entry;
@@ -230,6 +232,8 @@ globalThis.FlowEvidence=(()=>{
       .replace(/^(?:当前|这个|本|该)(?:项目|需求)的?/,'');
     if(/^(?:项目|需求)?交接(?:清单|说明|文档|材料|摘要|简报|情况|要点)?$/.test(q))return 'handoff';
     if(/^(?:项目|需求)?(?:简报|摘要|进度|近况|进展|概况)$/.test(q))return 'brief';
+    if(/^(?:项目|需求|这个项目|这个需求|现在)?(?:是|由)?(?:谁(?:在)?负责(?:这个项目|这个需求)?|负责人(?:是|有)?谁)(?:呢|啊)?$/.test(q))return 'owner';
+    if(/^(?:接下来|下一步|这件事|现在|这个项目|项目)?(?:由)?谁(?:来|在|负责)?(?:跟进?|处理|复核|负责)(?:这个|这件事|呢|啊)?$/.test(q))return 'actions';
     if(/^(?:项目|需求)?(?:所有|全部|还有哪些|还有什么|有哪些|哪些|剩下的|未完成的?)?(?:待办(?:事项)?|待跟进(?:事项)?|跟进清单|行动项|下一步|接下来)(?:有哪些|是什么|还有什么|该做什么|要做什么|做什么|有什么|有几条|有多少|呢)?$/.test(q))
       return 'actions';
   }
@@ -262,6 +266,11 @@ globalThis.FlowEvidence=(()=>{
     const docs=find(r=>r.group==='doc'),snapshot=find(r=>r.group==='snapshot');
     const requested=briefQuestion(q);
     const tasks=find(r=>r.group==='next'&&!r.plan),plan=find(r=>r.group==='next'&&r.plan)[0];
+    const suggestions=open('action').filter(r=>!r.linkedAction&&!!r.item.personal===(row.visibility==='private')&&
+      (!r.item.segment||r.item.segment===current?.number));
+    const suggestionNotice=suggestions.length?'待办线索来自手记，尚未指派，请核对人名和日期后转为跟进。':'';
+    const tensions=globalThis.ProjectSense?.conflicts(open('decision').filter(r=>!r.warning).map(r=>r.item),current?.number,row.visibility==='private')||[];
+    const caution=tensions.length?ProjectSense.conflictLabel:'';
     const taskNotice=limit=>tasks.length>limit?'共 '+tasks.length+' 项跟进，列出前 '+limit+' 项。其余在「跟进与结论」查看。':'';
     const result=(title,lines,empty='',note='',max=4)=>{
       const selected=lines.slice(0,max).map(r=>({...r,text:clip(r.text,r.group==='snapshot'?1000:240)}));
@@ -307,16 +316,21 @@ globalThis.FlowEvidence=(()=>{
       return reply;
     }
     if(/决定|决策|放量|拍板|达成一致/.test(q)){
-      const reason=/为什么|原因|为何/.test(q),decisions=[...open('decision'),...find(r=>r.decision)].sort(dateOrder);
+      const reason=/为啥|为什么|原因|为何/.test(q),decisions=[...open('decision'),...find(r=>r.decision)].sort(dateOrder);
       const pick=/放量/.test(q)?decisions.filter(r=>/放量/.test(r.text)):reason?matches(q,decisions):decisions;
-      const reply=result('已记录的决定',pick,'没有找到对应的决定记录。',join([
+      const conflict=tensions[0]?.map(n=>pick.find(r=>r.item===n)).filter(Boolean)||[];
+      const ordered=conflict.length===2?[...conflict,...pick.filter(r=>!conflict.includes(r))]:pick;
+      const reply=result(caution?'放量决定有分歧 · 待核对':'已记录的决定',ordered,'没有找到对应的决定记录。',join([
+        caution,
         reason&&pick.length&&'仅引用记录原文，未补推原因。',pick.length>4&&'本页匹配 '+pick.length+' 条，先列 4 条。']));
+      if(reason&&!caution&&/放量/.test(q)&&pick[0]?.item?.capture&&!pick[0].warning&&
+        (pick[0].item.segment||null)===(current?.number||null))reply.contextNote=pick[0].item.id;
       if(!reason&&!/放量/.test(q)&&pick.slice(4).some(r=>r.item))reply.browse={kind:'decision'};
       return reply;
     }
     if(requested==='actions'||/下一步|待办|接下来|要做|待跟进/.test(q)){
-      return result(join(['下一步',tasks.length&&tasks.length+' 项待跟进']),[...tasks.slice(0,12),plan].filter(Boolean),
-        '还没有排期提醒或未完成跟进。',taskNotice(12),13);
+      return result(join(['下一步',tasks.length&&tasks.length+' 项待跟进']),[...tasks.slice(0,12),...suggestions.slice(0,4),plan].filter(Boolean),
+        '还没有排期提醒或未完成跟进。',join([taskNotice(12),suggestionNotice,suggestions.length>4&&'待办线索仅列最近 4 条。']),17);
     }
     if(!requested&&/文档|方案|资料|会议纪要|PRD/i.test(q)){
       const found=matches(q,docs.map(d=>d.pointer?{...d,text:''}:d));
@@ -332,7 +346,7 @@ globalThis.FlowEvidence=(()=>{
       return snapshot.length?result('当前实验概览',snapshot):
         result('当前段的实验依据',fallback,'还没有可读取的当前段结果。',fallback.length?'仅找到历史引用，最新数据请看实验报告。':'可到实验与分析核对数据源和完整日。',1);
     }
-    if(requested||/进展|近况|简报|进度|跟进|复盘|汇总|回顾|最近|什么情况|怎么样|项目摘要/.test(q)){
+    if(requested||/进展|近况|简报|进度|跟进|复盘|汇总|回顾|最近|什么情况|啥情况|咋样|怎么样|项目摘要/.test(q)){
       const handoff=requested==='handoff',limit=handoff?12:3;
       const status={group:'status',title:'需求状态',text:join([row.state,owner&&'负责人 '+owner,
         current&&'第 '+current.number+' 段',row.planEnd&&'计划研发至 '+row.planEnd,
@@ -344,9 +358,9 @@ globalThis.FlowEvidence=(()=>{
       const progress=choose(open('progress'))||find(r=>r.group==='log'&&!/^加载模拟分区/.test(r.text))[0];
       const linked=handoff?docs.slice(0,3).map(d=>({...d,text:'按保存版本打开文档'})):[];
       const blockers=open('blocker'),count=handoff?4:1;
-      const items=[status,background,...blockers.slice(0,count),...tasks.slice(0,limit),plan,choose(decision),
+      const items=[status,background,...blockers.slice(0,count),...tasks.slice(0,limit),...suggestions.slice(0,count),plan,!caution&&choose(decision),
         progress,choose(open('hypothesis')),find(r=>r.conclusion&&relevant(r))[0],snapshot[0],...linked].filter(Boolean);
-      const notice=join([taskNotice(limit),blockers.length>count&&'另有 '+(blockers.length-count)+' 条阻塞，可在项目记忆核对。',
+      const notice=join([taskNotice(limit),suggestionNotice,caution,blockers.length>count&&'另有 '+(blockers.length-count)+' 条阻塞，可在项目记忆核对。',
         handoff&&docs.length>3&&'文档只列最近 3 份。',handoff&&row.prdUrl&&'外链 PRD 仅保存链接，未读取正文。',
         current&&!snapshot.length&&'本段没有读到最新实验概览，请在实验与分析核对。']);
       const answer=result(row.title+(handoff?' · 项目交接':' · 项目简报'),items,'',notice,items.length);

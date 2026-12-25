@@ -699,15 +699,26 @@ globalThis.FlowProjectChat=(()=>{
           const ticket=++request;
           const active=()=>ticket===request&&scope===ProjectSpace.userKey();
           const restore=()=>{if(active()){show();root.querySelector('.pc-compose textarea')?.focus();}};
-          return ProjectJournal.preview({host:root,row:target,note,active,edit:t=>{draft=t;},cancel:restore,finish:n=>{
-            draft='';
+          const receipt=n=>{
             const resolved=n.state==='resolved';
             turn('user',resolved?n.result:n.text,'');
             const hint=ProjectFocus.statusChange(target,n,activeSegment(target));
             turn('assistant','手记已保存');
             memory.at(-1).journal={id:n.id,version:n.version,at:n.at,kind:n.kind,state:n.state,segment:n.segment,hint,resolved,replaced:n.op==='supersede',
               previousDecision:n.previousDecision?{version:n.previousDecision.version}:undefined};
-            restore();
+          };
+          if(note.parts){
+            const items=await ProjectCapture.review({row:target,store:FlowMemoryStore.open(target),parts:note.parts,
+              active:()=>active()&&root.isConnected&&!!root.closest('dialog[open]'),chat:true});
+            if(!active())return;
+            if(items){
+              draft='';
+              for(const n of items)receipt(n);
+            }
+            return restore();
+          }
+          return ProjectJournal.preview({host:root,row:target,note,active,edit:t=>{draft=t;},cancel:restore,finish:n=>{
+            draft='';receipt(n);restore();
           }});
         }
         const update=project(res.row)&&FlowEvidence.briefQuestion(text)==='update';
@@ -758,7 +769,7 @@ globalThis.FlowProjectChat=(()=>{
               (project(res.row)||!row&&!res.row&&!/请一次指定|请先在上方/.test(res.reply))){
             reading(shortcut);
             const outdated=ProjectSync.reading();
-            const answer=await ProjectAttention.reply(project(res.row));
+            const answer=await ProjectAttention.reply(project(res.row),text);
             if(request!==ticket||!root.contains(form))return;
             const t=turn('assistant',FlowEvidence.text(answer),'本地核对 · 未写入项目',answer);
             if(outdated(answer,t.project))expire(t);

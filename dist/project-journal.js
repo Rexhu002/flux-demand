@@ -15,8 +15,10 @@ globalThis.ProjectJournal=(()=>{
     const prefix=/^(?:(?:请|麻烦|帮我|给我)\s*)*(?:记(?:录)?(?:一下|一笔|下|入手记|进手记|到项目记忆|进项目记忆)|记(?:录)?(进展|进度|决定|决策|想法|假设|阻塞)|记录(?=[\s:：])|记(?=[\s:：]))[\s,，:：]*/.exec(value);
     const text=prefix?subject(value.slice(prefix[0].length)):manual?raw.trim():value;
     const kind=FlowMemory.classify(text);
+    const parts=!operational&&!prefix&&kind!=='ask'&&globalThis.ProjectSense?.split(text);
+    if(parts?.length)return {parts,text};
     const statement=!operational&&FlowMemory.statusHint({kind,text,state:'open'});
-    if(!prefix&&!manual&&!statement&&!(kind==='progress'&&!operational&&globalThis.ProjectResolution?.recovery(text))){
+    if(!prefix&&!manual&&!(kind==='action'&&!operational)&&!statement&&!(kind==='progress'&&!operational&&globalThis.ProjectResolution?.recovery(text))){
       // Only unambiguous first-person updates are offered automatically.
       // Questions and direct change/analysis requests stay in normal chat.
       if(kind==='ask'||/[?？]|帮我|请你|麻烦|是不是|能否|可否|该不该|要不要|会不会|如何|怎么|什么|哪些|是否|能不能|(?:吗|么|呢)[。！!]*$/.test(text))return null;

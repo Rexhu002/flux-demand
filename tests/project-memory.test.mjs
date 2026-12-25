@@ -1237,3 +1237,101 @@ test('team update marker detects new statements, late withdrawals and empty page
   assert.equal(meta.cutoff,empty.cutoff);assert.equal(meta.items.some(n=>n.id==='private'),false);
   assert.equal((await ok(call(entry))).items[0].id,'private');
 });
+
+test('reviewed clauses commit together once, keep editable threads and never mutate the workspace',async t=>{
+  const {call,sql,version,update,edit}=await setup(t);
+  const initial=await ok(call('/api/workspace'));
+  const parts=ProjectSense.split('安卓回传已恢复，iOS 还卡在归因，先不放量，周五小王复核 CPA');
+  const batch={eventId:'clauses-1',op:'capture',demandVersion:version,parts,via:'chat'};
+  for(const values of [{parts:[]},{parts:[parts[0],parts[0]]},{parts:[...parts,{kind:'invalid',text:'x'}]},
+    {parts:[{kind:'decision',text:'x',origin:{kind:'message'}}]},{text:'未选中内容'},{parts:Array(8).fill(parts[1])}]){
+    await ok(call(entry,{...batch,...values}),400);
+  }
+  await ok(call(entry,{...batch,demandVersion:'stale'}),409);
+  assert.equal(sql('SELECT count(*) n FROM project_memory')[0].n,0);
+  const saved=await ok(call(entry,batch));
+  assert.equal(saved.replayed,false);
+  assert.deepEqual(saved.items.map(x=>x.kind),['progress','blocker','decision','action']);
+  assert.ok(saved.items.every((n,i)=>n.text===parts[i].text&&n.capture.part===i+1&&n.capture.count===4&&n.via==='chat'&&n.mine));
+  assert.equal(new Set(saved.items.map(n=>n.id)).size,4);
+  assert.equal(new Set(saved.items.map(n=>n.at)).size,1);
+  const retry=await ok(call(entry,batch));
+  assert.equal(retry.replayed,true);assert.deepEqual(retry.items,saved.items);
+  await ok(call(entry,{...batch,parts:parts.slice(0,2)}),409);
+  assert.equal((await ok(call(entry,undefined,root,'west'))).items.length,0);
+  assert.equal((await ok(call())).items.length,4);
+  const same=entry+'&view=capture&thread='+saved.items[2].id+'&version=1';
+  assert.deepEqual((await ok(call(same))).items.map(n=>n.text),parts.map(p=>p.text));
+  await ok(call(same+'&q=search'),400);
+  await ok(call(same+'&version=2'),400);
+  await ok(call(same,undefined,root,'west'),409);
+  const audit=sql("SELECT * FROM audit_events WHERE action='project.memory'");
+  assert.equal(audit.length,1);
+  assert.match(audit[0].detail,/分项记录 · 4 条/);
+  assert.doesNotMatch(JSON.stringify(audit),/小王|放量|归因/);
+  assert.deepEqual(await ok(call('/api/workspace')),initial);
+  await ok(call(entry,update(saved.items[1],'verify',{state:'resolved',result:'已复核'})));
+  assert.equal((await ok(call(entry,batch))).items.length,4);
+  assert.deepEqual((await ok(call())).items.map(x=>x.state),['resolved','open','open','open']);
+  assert.equal((await ok(call(same))).items[1].state,'resolved');
+  await ok(call(entry,update(saved.items[0],'withdraw')));
+  const left=(await ok(call(same))).items;
+  assert.deepEqual(left.map(n=>n.capture.part),[2,3,4]);
+  assert.doesNotMatch(JSON.stringify(left),/安卓回传/);
+  await edit(1,{...row,visibility:'private'});
+  await ok(call(same),409);
+  await ok(call(entry,{...batch,eventId:'stale-2'}),409);
+  const personal=await ok(call(entry,{...batch,demandVersion:(await ok(call())).version,eventId:'private-1'}));
+  assert.ok(personal.items.every(x=>x.personal));
+  assert.equal(sql("SELECT count(*) n FROM project_memory WHERE private_to<>''")[0].n,4);
+  await edit(2,{...row,visibility:'workspace'});
+  const overview=await ok(call(entry+'&view=overview'));
+  assert.equal(overview.items.length,3);assert.ok(overview.items.every(x=>!x.personal));
+});
+
+test('waiting for three days binds the configured measure on the server without copying the SID into a note',async t=>{
+  const {call,edit}=await setup(t);
+  const withExperiment={...row,state:'实验中',sidStart:'2026-12-10',sid:'test-observation',placements:['feed']};
+  await edit(1,withExperiment);
+  const next=await ok(call());
+  const parts=ProjectSense.split('先不放量，等够三天再看');
+  const body={op:'capture',eventId:'watch-planned',demandVersion:next.version,parts};
+  const saved=await ok(call(entry,body));
+  assert.equal(saved.items[1].watchKey,ProjectFocus.watchKey(withExperiment));
+  assert.equal(saved.items[0].watchKey,undefined);
+  assert.equal(saved.items[1].segment,1);
+  assert.doesNotMatch(JSON.stringify(saved),/test-observation/);
+  const waiting=await ok(call(entry,{op:'add',eventId:'watch-manual',demandVersion:next.version,kind:'hypothesis',
+    text:'我怀疑素材有影响，等数据齐全且干预后满三个完整日再复核'}));
+  assert.equal(waiting.item.watchKey,saved.items[1].watchKey);
+  const results=await ok(call('/api/project-memory?view=attention&ids=1'));
+  const cues=results.projects[0].items.filter(n=>n.rule?.days);
+  assert.equal(cues.length,2);
+  assert.ok(cues.every(n=>n.rule.days===3&&n.watchKey===waiting.item.watchKey));
+});
+
+test('a later page of unrelated progress cannot hide a current disagreement or leak one to history, export or another audience',async t=>{
+  const {call,add,edit,update}=await setup(t);
+  const save=async(id,kind,text)=>(await ok(call(entry,add(id,{kind,text})))).item;
+  const first=await save('one','decision','决定周五放量');
+  const opposite=await save('two','decision','周五先不放量');
+  for(let i=0;i<5;i++)await save('day'+i,'decision','决定核对准备事项 '+i);
+  const last=await save('busy','progress','另有新进展');
+  const shared=entry+'&limit=1&shared=1',question=entry+'&limit=1&kind=decision';
+  for(const path of [entry+'&limit=1&view=overview',shared,question]){
+    const page=await ok(call(path));
+    assert.equal(page.items.length,1);
+    assert.deepEqual(page.decisionPair.map(n=>n.id),[opposite.id,first.id]);
+    assert.equal(page.next,page.items[0].seq);
+  }
+  const note=(await ok(call(shared))).heads.find(n=>n.kind==='decision');
+  assert.equal(note.id,'day4');assert.equal(note.count,7);
+  for(const suffix of ['&export=1','&history='+last.id,'&kind=progress','&view=story','&before='+last.seq,'&q=决定'])
+    assert.equal((await ok(call(entry+'&limit=1'+suffix))).decisionPair,undefined,suffix);
+  assert.equal((await ok(call(shared,undefined,root,'west'))).decisionPair,undefined);
+  await edit(1,{...row,visibility:'private'});
+  assert.equal((await ok(call(entry+'&view=overview&limit=1'))).decisionPair,undefined);
+  await edit(2,{...row,visibility:'workspace'});
+  await ok(call(entry,update(opposite,'withdraw',{demandVersion:(await ok(call())).version})));
+  assert.equal((await ok(call(shared))).decisionPair,undefined);
+});

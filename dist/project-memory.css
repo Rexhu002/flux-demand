@@ -375,3 +375,29 @@
 .vm-share .vs-changes>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 12px;line-height:1.8}
 .vm-share .vs-changes>div span:first-child{overflow-wrap:anywhere}
 .vm-share .vs-changes>div span+span{font-variant-numeric:tabular-nums}
+
+/* A single review with a pinned title and actions even for long clauses. */
+.vm-dialog.vc-review{width:min(680px,calc(100vw - 28px))}
+.vc-review .vm-scroll{gap:12px}
+.vc-review .vc-part{display:grid;grid-template-columns:20px 124px minmax(0,1fr);align-items:start;gap:10px}
+.vc-review .vc-part input{margin:10px 0;height:17px;width:17px;accent-color:var(--forest)}
+.vc-review .vc-part :is(select,textarea){min-height:37px;resize:none;padding:7px 9px}
+.vc-review .vc-part small{grid-column:2/-1}
+.vc-review .vc-part.vc-off :is(select,textarea){opacity:.53}
+.vc-review footer [role=alert]{flex-basis:100%;color:var(--down,#a74627)}
+.vc-review header .v-link{display:grid;place-items:center;width:34px;height:34px}
+.vc-review header svg{height:18px;width:18px}
+@media(max-width:620px){
+  .vc-review .vc-part{grid-template-columns:20px minmax(0,1fr);gap:5px 10px}
+  .vc-review .vc-part textarea{grid-column:2}
+  .vc-review .vc-part select{width:max-content;max-width:100%}
+}
+
+.vc-saved-item{display:flex;gap:9px;align-items:baseline;min-width:0;padding:5px 0}
+.vc-saved-item>span{font-size:.84rem;color:var(--muted);flex:none}
+.vc-saved-item>a{min-width:0;overflow-wrap:anywhere;text-align:left;white-space:normal}
+.vc-saved-item>button{flex:none;margin-left:auto}
+.vc-peers{display:grid;min-width:0;gap:6px;padding:9px 12px;border-left:3px solid var(--vline)}
+.vc-peers>div{display:flex;align-items:baseline;gap:9px;font-size:.9rem}
+.vc-peers>div span{flex:none;color:var(--muted)}
+#project-space .vc-peers a{overflow-wrap:anywhere;text-align:left;white-space:normal}

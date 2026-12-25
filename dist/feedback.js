@@ -79,7 +79,7 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
     (inProject?'</details>':'')+
     '<label class="field">关联需求<select name="demandId"'+(inProject?' aria-readonly="true" class="v-fixed-demand"':'')+'>'+(inProject?feedbackOption(link,feedbackDemandName(link),link):feedbackOption('','暂不关联',link)+
     (link&&!linkedRows.some(r=>r.id===link)?feedbackOption(link,feedbackDemandName(link),link):'')+linkedRows.map(r=>feedbackOption(r.id,feedbackDemandName(r.id),link)).join(''))+'</select></label>'+
-    '<div class="formgrid"><label class="field">跟进人'+assignmentSelect(item?.owner||(owners.length===1?owners[0]:''),true)+'</label><div><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate??draft?.dueDate??(inProject?revDay(today,1):''))+'"></label>'+
+    '<div class="formgrid"><label class="field">跟进人'+assignmentSelect(item?.owner??(draft?.memoryKind==='action'?draft.owner||'':owners.length===1?owners[0]:''),true)+'</label><div><label class="field">下次跟进日期<input type="date" name="dueDate" value="'+esc(item?.dueDate??draft?.dueDate??(inProject?revDay(today,1):''))+'"></label>'+
     (readonly?'':'<div class="followup-dates" role="group" aria-label="填入下次跟进日期"><button type="button" data-feedback-days="1">明天</button>'+workday+'<button type="button" data-feedback-days="7">一周后</button></div>')+'</div></div>'+
     (item?'<label class="field">处理状态<select name="status">'+feedbackStates.map(s=>feedbackOption(s,s,item.status)).join('')+'</select></label>':'')+
     (item&&!readonly?'<label class="field">本次跟进<textarea rows="2" name="note" maxlength="1500" placeholder="补充进展、下一步或处理结论"></textarea></label>':'')+'</fieldset>'+history+

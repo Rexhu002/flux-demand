@@ -66,7 +66,7 @@ globalThis.ProjectContext=(()=>{
         throw Object.assign(Error('项目或权限已变化，请重新进入项目。'),{staleWorkspace:true});
       if(!Number.isSafeInteger(page.cutoff))throw Error('当前服务无法核对同步稿，请先升级工作台。');
       globalThis.MemoryPanel?.observe?.(row,page);
-      const update=ProjectUpdate.build({...from(row,page.heads,page.items),feedback:feedbackRecords(),docs:ProjectWriter.docs(row),
+      const update=ProjectUpdate.build({...from(row,page.heads,[...page.items,...(page.decisionPair||[])]),feedback:feedbackRecords(),docs:ProjectWriter.docs(row),
         sample:demoMode,partial:!!page.next});
       return {...update,demandVersion:page.version,workMark:workMark(row),cutoff:page.cutoff,day:reportToday()};
     }
@@ -110,7 +110,7 @@ globalThis.ProjectContext=(()=>{
       if(!store.current())throw Error('项目已切换，请重新提问。');
       return {...evidence.queueReply(queue,summary),queueMark:summary?ProjectIntake.queueMark(summary):null};
     }
-    if(FlowMemory.attentionQuestion(question))return ProjectAttention.reply(row);
+    if(FlowMemory.attentionQuestion(question))return ProjectAttention.reply(row,question);
     if(evidence.historyQuestion(question)){
       if(!store.current()||row.visibility==='private'||workspaceState.access?.restricted)return {
         title:'类似项目',lines:[],notice:'仅在可共享的项目内查找同空间历史项目。'};
@@ -131,16 +131,14 @@ globalThis.ProjectContext=(()=>{
       return answer;
     }
     const request=evidence.briefQuestion(question);
-    // A task lookup is already answered by the authorized follow-up list.
-    // Don't fetch messages, journal content or experiment data for it.
-    if(request==='actions'){
-      if(!store.current())throw Error('项目已切换，请重新提问。');
-      return evidence.answer(question,from(row));
-    }
-    const filter=evidence.noteFilter(question);
+    if(request==='owner')return {title:'项目负责人',lines:[{group:'status',title:'工作台登记',text:demandOwnerText(row),
+      source:{type:'overview'}}],notice:'跟进事项可另行指派。'};
+    // Never mix a mentioned action with an assigned task. Only request the
+    // specific note kind, no experiment, inbox or model traffic for this lookup.
+    const filter=request==='actions'?{kind:'action'}:evidence.noteFilter(question);
     const summary=!filter&&(request||/进展|简报|近况|进度|最近|汇总|复盘|回顾|怎么样|项目摘要/.test(question));
     const useData=summary||!filter&&/效果|数据|表现|涨幅|指标|消耗|转化|点击|CTR|CPA|CVR|结果|覆盖/i.test(question);
-    const useInbox=/消息|如流|群里|群聊|待确认|建议/.test(question);
+    const useInbox=request!=='actions'&&/消息|如流|群里|群聊|待确认|建议/.test(question);
     const [page,inbox,snapshot]=await Promise.all([
       store.load({limit:100,...filter}).catch(error=>{
         if([401,403,404].includes(error.status))throw error;
@@ -151,11 +149,32 @@ globalThis.ProjectContext=(()=>{
     ]);
     if(!store.current())throw Error('项目已切换，请重新提问。');
     if(page.version&&store.expected&&store.expected!==page.version)throw Error('需求有新版本，请刷新工作台后再提问。');
-    const ctx=from(row,page.heads,page.items,inbox?.messages||[],snapshot?.failed?null:snapshot);
+    const ctx=from(row,page.heads,[...page.items,...(page.decisionPair||[])],inbox?.messages||[],snapshot?.failed?null:snapshot);
     const result=evidence.answer(question,{...ctx,inboxFailed:inbox?.failed});
-    if(filter&&page.failed&&!result.lines.length){
+    if(filter&&filter.kind!=='action'&&page.failed&&!result.lines.length){
       const title={blocker:'阻塞记录',decision:'决定记录',hypothesis:'假设记录'}[filter.kind];
       return {title:title+'暂不可用',lines:[],notice:'这次未能读取手记，无法判断'+(filter.kind==='blocker'?'阻塞状态':'记录内容')+'。请稍后重试。'};
+    }
+    if(result.contextNote){
+      const decision=result.lines[0]?.item;
+      delete result.contextNote;
+      try{
+        const related=await store.companions(decision.id,decision.version);
+        const evidenceLines=related.filter(n=>['blocker','progress'].includes(n.kind)&&!FlowMemory.generated(n))
+          .sort((a,b)=>Number(b.kind==='blocker')-Number(a.kind==='blocker')).slice(0,2).map(n=>{
+            const line=evidence.note(n);
+            return {...line,title:'同次记录 · '+line.title,text:evidence.clip(line.text,240)};
+          });
+        if(evidenceLines.length){
+          result.title='放量决定与同次记录';
+          result.lines.splice(1,0,...evidenceLines);
+          result.lines=result.lines.slice(0,4);
+          result.notice='同次记录可供回看，具体原因待核对。';
+        }
+      }catch(error){
+        if(!store.current()||[401,403,404,409].includes(error.status))throw error;
+        result.notice+=' 同次记录未能核对。';
+      }
     }
     result.notice=[result.notice,page.failed?'个人和团队记录读取失败。':scope(page),
       inbox?.limited?'消息仅取最近一页。':'',snapshot?.failed?'未能读取最新实验概览。':''].filter(Boolean).join(' ');

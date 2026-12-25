@@ -8,7 +8,7 @@ globalThis.MemoryPanel=(()=>{
   const date=stamp=>stamp?activityTime(stamp).slice(5):'';
   const opt=(key,name,selected)=>'<option value="'+esc(key)+'" '+(selected?'selected':'')+'>'+esc(name)+'</option>';
   const kinds=selected=>Object.entries(model.kinds).map(([k,name])=>opt(k,name,k===selected)).join('');
-  const noteOptions=()=>opt('','全部类型')+opt('progress','进展')+opt('decision','决定')+
+  const noteOptions=()=>opt('','全部类型')+opt('progress','进展')+opt('decision','决定')+opt('action','待办线索')+
     '<optgroup label="阻塞">'+opt('blocker','全部阻塞')+opt('blocker/open','未解决的阻塞')+opt('blocker/resolved','已解决的阻塞')+'</optgroup>'+
     '<optgroup label="假设">'+opt('hypothesis','全部假设')+opt('hypothesis/open','待验证')+opt('hypothesis/reviewed','已复核')+opt('hypothesis/supported','有证据支持')+
     opt('hypothesis/refuted','未获支持')+'</optgroup>'+opt('withdrawn','已撤回');
@@ -87,10 +87,11 @@ globalThis.MemoryPanel=(()=>{
       '<section class="v-card vm-evidence"><div class="v-line"><h2>相关依据</h2>'+button('sources','查看全部')+'</div>'+
       '<div data-memory-evidence></div>'+(row.visibility==='private'?'':button('related','查找类似历史项目 →'))+'</section></div></div>';
   }
-  function brief(row,heads){
-    return ['blocker','decision','hypothesis','progress'].flatMap(k=>{
+  function brief(row,heads,disputed){
+    return ['blocker','decision','action','hypothesis','progress'].flatMap(k=>{
       const n=heads.find(h=>h.kind===k);
-      if(!n)return [];
+      if(k==='decision'&&disputed)return ['<a class="vm-line" href="'+esc(ProjectSpace.listPath(row,{kind:'decision'}))+'"><b>决定</b><span>放量决定有分歧，待核对</span>'+icon('right')+'</a>'];
+      if(!n||k==='action'&&(ProjectMemoryFollow.linked(row,n)||n.segment&&n.segment!==activeSegment(row).number))return [];
       return ['<a class="vm-line" href="'+esc(path(row,n.id))+'"><b>'+model.kinds[k]+
         (n.count>1&&['blocker','hypothesis'].includes(k)?' '+n.count:'')+'</b><span>'+(n.segment&&hasLinkedExperiment(row)&&n.segment!==activeSegment(row).number?'<small>第 '+Number(n.segment)+' 段</small>':'')+ (n.origin?'<small>'+esc(model.sourceName(n))+'</small>':'')+esc(clip(n.text,100))+'</span>'+icon('right')+'</a>'];
     }).slice(0,3).join('');
@@ -161,7 +162,7 @@ globalThis.MemoryPanel=(()=>{
       (open&&n.kind==='decision'&&!model.generated(n)?button('supersede','更新决定'):'')+
       button('correct','更正')+button('withdraw','撤回')):'';
     const resolution=FlowRecovery.label(n);
-    const meta=[n.author,n.via==='chat'&&model.sourceName(n),activityTime(n.at),n.segment&&'第 '+n.segment+' 段',n.personal&&'仅自己可见'].filter(Boolean).join(' · ');
+    const meta=[n.author,n.capture&&'分项 '+n.capture.part+'/'+n.capture.count,n.via==='chat'&&model.sourceName(n),activityTime(n.at),n.segment&&'第 '+n.segment+' 段',n.personal&&'仅自己可见'].filter(Boolean).join(' · ');
     const rootDoc=docLink(row,n.doc),checkDoc=docLink(row,n.verificationDoc);
     const old=n.previousDecision;
     const prior=old?'<div class="vm-turn">'+
@@ -170,14 +171,15 @@ globalThis.MemoryPanel=(()=>{
       (n.op==='correct'?' · 决定更新于 '+esc(activityTime(n.decisionAt)):'')+'</div></div>':'';
     const flags=history?[]:model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
     return '<article class="vm-note" data-record="'+esc(n.id)+'" data-memory-version="'+Number(n.version)+'"><div class="vm-meta">'+badge(n)+
-      '<span>'+esc(meta)+'</span>'+(history?'<small>'+esc(model.operations[n.op])+' · v'+n.version+'</small>':'')+'</div>'+
+      '<span>'+esc(meta)+'</span>'+(!history&&same&&n.state!=='withdrawn'&&n.capture?.count>1?
+        '<button type="button" data-memory="peers" class="v-link" aria-expanded="false">同次记录</button>':'')+(history?'<small>'+esc(model.operations[n.op])+' · v'+n.version+'</small>':'')+'</div>'+
       (flags.length?'<small class="vm-review">'+esc(flags.join(' · '))+'，引用前请复核</small>':'')+
       '<p>'+esc(n.text)+'</p>'+prior+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
       (n.origin?.kind==='document'&&n.text!==n.origin.quote?'<details class="ve-original"><summary>收录时的原文</summary><p>'+esc(n.origin.quote)+'</p></details>':'')+
       (rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+propose(n,status)+'</div>':'')+
-      (!history&&n.mine&&open&&n.kind==='hypothesis'&&n.segment&&ProjectFocus.waits(n.text)?
-        '<small class="vm-review">第 '+n.segment+' 段截至当前的完整日均有主指标配对数据时，才提醒复核。仍可手动复核。</small>':'')+
+      (!history&&n.mine&&open&&['hypothesis','action'].includes(n.kind)&&n.segment&&row.visibility!=='private'&&ProjectFocus.waits(n.text)?
+        '<small class="vm-review">第 '+n.segment+' 段 · '+esc(ProjectFocus.waitHint(ProjectFocus.waitRule(n.text)))+'。</small>':'')+
       (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(resolution?'<small>'+esc(resolution)+'</small>':'')+
         (n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+ProjectProof.saved(row,n,history)+'</div>':'')+
       usedBy(row,n,uses,history)+
@@ -196,7 +198,8 @@ globalThis.MemoryPanel=(()=>{
     void record.refresh();
   }
   function sharedSummary(row,record){
-    return record.heads.filter(n=>!n.personal).map(n=>{
+    return record.heads.filter(n=>!n.personal&&!(n.kind==='action'&&ProjectMemoryFollow.linked(row,n))).map(n=>{
+      if(n.kind==='decision'&&record.disputed)return '决定 · 放量决定有分歧，待核对';
       const reasons=model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
       return [model.kinds[n.kind],model.sourceName(n)||'人工手记',n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version,
         clip(n.text,300),n.reason&&'调整原因 '+clip(n.reason,160),...reasons].filter(Boolean).join(' · ');
@@ -370,6 +373,16 @@ globalThis.MemoryPanel=(()=>{
         (answer?.statusCheck||answer?.period||answer?.library)&&['transition','period','library'].includes(ProjectRecall.plan(row,t,answer)?.action)))kind='ask';
       if(t&&mode&&!mode.value&&kind!=='ask'&&ProjectInbox.canTalk(row)&&
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
+      if(mode&&!mode.value&&!restricted&&kind!=='ask'&&kind!=='intent'){
+        const parts=ProjectSense.split(t);
+        if(parts.length){
+          resolver.update('','capture');decision.update('capture','');showMatch(form,row,null);
+          mode.options[0].textContent='自动 · '+parts.length+' 项';
+          submit.disabled=sending;submit.textContent=sending?'核对中…':'分项记下';
+          hint.hidden=false;hint.textContent='识别到'+[...new Set(parts.map(p=>model.kinds[p.kind]))].join('、')+'。先核对再保存，也可改选单一类型。';
+          return 'capture';
+        }
+      }
       if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
       resolver.update(t,kind);
       decision.update(kind,t);
@@ -382,8 +395,8 @@ globalThis.MemoryPanel=(()=>{
       hint.textContent=kind==='ask'?'查阅已有依据，不保存问题。':kind==='intent'?'只生成待确认建议。确认后更新工作台，不改实际投放。':
         (row.visibility==='private'?'仅自己可见':demoMode?'仅保存在当前浏览器':'项目管理员可见')+
         (resolver.selected()||changing?' · 仅更新所选手记':' · 只记原文，不改需求');
-      if(kind==='hypothesis'&&row.state==='实验中'&&row.visibility!=='private'&&ProjectFocus.waits(t))
-        hint.textContent+=' · 等本段完整日配对齐全后再提醒复核';
+      if(['hypothesis','action'].includes(kind)&&row.state==='实验中'&&matchSegment&&row.visibility!=='private'&&ProjectFocus.waits(t))
+        hint.textContent+=' · '+ProjectFocus.waitHint(ProjectFocus.waitRule(t));
       return kind;
     }
     input.value=rowDoc().text||'';
@@ -408,10 +421,19 @@ globalThis.MemoryPanel=(()=>{
       const prior=answer;
       const follow=kind==='ask'&&(retry?lastRecall:ProjectRecall.plan(row,text,prior));
       sending=true;identify();answer=null;
-      output.textContent=kind==='ask'?'正在查阅项目依据…':'正在保存…';
+      if(kind!=='capture')output.textContent=kind==='ask'?'正在查阅项目依据…':'正在保存…';
       const original=input.value,selected=mode?.value;
       try{
-        if(kind==='intent'){
+        if(kind==='capture'){
+          const items=await ProjectCapture.review({row,store,parts:ProjectSense.split(text),active,signal:abort.signal});
+          if(!active())return;
+          if(!items){answer=prior;input.focus();return;}
+          output.innerHTML='<section class="vm-saved vc-saved"><div class="v-line"><strong>已记录 '+items.length+' 项</strong>'+
+            button('dismiss','收起')+'</div>'+items.map(n=>'<div class="vc-saved-item" data-record="'+esc(n.id)+'" data-memory-version="'+n.version+'">'+
+              '<span>'+esc(model.kinds[n.kind])+'</span>'+link(path(row,n.id,n.version),clip(n.text,46))+
+              (n.kind==='action'&&ProjectMemoryFollow.eligible(row)?button('follow','转为跟进'):'')+'</div>').join('')+'</section>';
+          if(panel)choose('notes');
+        }else if(kind==='intent'){
           if(retrySuggestion?.text!==text)retrySuggestion={text,id:activityUuid()};
           await ProjectInbox.suggest(row,text,retrySuggestion.id);
           if(!active())return;
@@ -570,13 +592,14 @@ globalThis.MemoryPanel=(()=>{
         const visible=more?[...records,...data.items]:data.items;
         findMatch=restricted||revision||params.withdrawn?null:
           FlowMatches.index([...visible,...data.heads],row.visibility==='private');
-        decision.receive(restricted||revision||params.withdrawn?[]:[...visible,...data.heads]);
+        decision.receive(restricted||revision||params.withdrawn?[]:[...visible,...data.heads,...(data.decisionPair||[])]);
         identify();
         const warn=restricted?'<span class="vm-stale">项目有更新，请核对后再记。 '+
           '<button type="button" data-v-recheck="'+row.id+'" class="v-link">刷新项目</button></span>':'';
         if(briefHost){
-          summary=restricted?null:{row,store,heads:data.heads,cutoff:data.cutoff,refresh};
-          briefHost.innerHTML=warn||brief(row,data.heads);
+          const disputed=ProjectSense.conflicts(ProjectSense.currentNotes(data),matchSegment,row.visibility==='private',ProjectWriter.docs(row)).length>0;
+          summary=restricted?null:{row,store,heads:data.heads,cutoff:data.cutoff,refresh,disputed};
+          briefHost.innerHTML=warn||brief(row,data.heads,disputed);
           recentNotes(data,restricted?'项目已更新，请刷新后再查看。':'');
           ProjectAttention.receive(row,restricted?null:data);
         }
@@ -797,6 +820,19 @@ globalThis.MemoryPanel=(()=>{
       if(op?.startsWith('review-'))return ProjectIntake.open(row,op.slice(7));
       const id=b.closest('[data-record]')?.dataset.record;
       if(!id)return;
+      if(op==='peers'){
+        const card=b.closest('[data-record]'),box=card.querySelector('.vc-peers');
+        if(box){box.remove();b.setAttribute('aria-expanded','false');b.textContent='同次记录';return;}
+        const items=await store.companions(id,Number(card.dataset.memoryVersion));
+        if(!active()||!b.isConnected)return;
+        const list=items.filter(n=>n.id!==id);
+        const part=document.createElement('div');part.className='vc-peers';
+        part.innerHTML='<small>同次确认的其他记录 · 仅显示当前仍可查看的版本</small>'+
+          (list.map(n=>'<div><span>'+esc(model.stateName(n))+' · v'+n.version+'</span>'+
+            link(path(row,n.id,n.version),clip(n.text,120))+'</div>').join('')||'<div>其他记录已撤回或被替代。</div>');
+        card.querySelector('p').after(part);
+        b.setAttribute('aria-expanded','true');b.textContent='收起同次记录';return;
+      }
       if(op==='versions')return versions(id);
       if(op==='propose'){
         const {status,version}=b.dataset;

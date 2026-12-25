@@ -311,6 +311,8 @@
 !tests/project-measurement.test.mjs
 !dist/project-share.js
 !dist/memory-panel.js
+!dist/project-sense.js
+!dist/project-capture.js
 !dist/project-focus.js
 !dist/project-attention.js
 !dist/project-intake.js
@@ -323,6 +325,7 @@
 !tests/project-story.test.mjs
 !dist/project-attention.css
 !tests/project-focus.test.mjs
+!tests/project-sense.test.mjs
 !dist/project-memory.css
 !drizzle/0030_project_memory.sql
 !drizzle/0031_project_inbox.sql

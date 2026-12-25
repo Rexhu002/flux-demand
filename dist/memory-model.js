@@ -2,7 +2,8 @@
 // Shared command rules for authenticated writes and the isolated public rehearsal.
 // Only explicit user records are stored here. Assistant text and IM proposals are separate sources.
 globalThis.FlowMemory=(()=>{
-  const kinds={progress:'进展',decision:'决定',hypothesis:'待验证',blocker:'阻塞'};
+  const intakeKinds={progress:'进展',decision:'决定',hypothesis:'待验证',blocker:'阻塞'};
+  const kinds={...intakeKinds,action:'待办线索'};
   const states={open:'',supported:'有证据支持',refuted:'未获支持',resolved:'已解决',withdrawn:'已撤回'};
   const operations={add:'记录',correct:'更正',verify:'复核',reopen:'重新打开',withdraw:'撤回',supersede:'更新决定'};
   const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(id);
@@ -32,6 +33,23 @@ globalThis.FlowMemory=(()=>{
   }
   function command(input){
     const op=input?.op;
+    if(op==='capture'){
+      only(input,['op','eventId','demandVersion','via','parts']);
+      const {eventId,demandVersion,parts,via}=input;
+      if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100||
+        via!==undefined&&via!=='chat'||!Array.isArray(parts)||!parts.length||parts.length>6)
+        fail('请核对项目版本并选择 1 至 6 条记录。');
+      const entries=parts.map(part=>{
+        only(part,['kind','text']);
+        const text=body(part.text),kind=part.kind;
+        if(typeof kind!=='string'||!Object.hasOwn(kinds,kind)||text.length>500)
+          fail('请选择记录类型，每项最多 500 字。');
+        return {kind,text};
+      });
+      if(new Set(entries.map(p=>JSON.stringify(p))).size!==entries.length)fail('有重复的分项，请只选择一次。');
+      if(entries.reduce((n,p)=>n+p.text.length,0)>2000)fail('分项合计不能超过 2000 字。');
+      return {op,eventId,demandVersion,parts:entries,...(via?{via}:{})};
+    }
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify',replace=op==='supersede';
     only(input,['eventId','op','demandVersion',...(op!=='add'?['id','baseVersion']:[]),
@@ -61,7 +79,15 @@ globalThis.FlowMemory=(()=>{
       ...(doc?{doc:{id:doc.id,version:doc.version}}:{}),...(extractLine?{extractLine}:{}),
       ...(via?{via}:{}),...(reference?{reference:FlowProof.choice(reference)}:{})};
   }
-  function evolve(before,c,{at,author,segment,docs,personal,refs=[]}){
+  // Independent threads retain a common source and ordering. Never persist
+  // an unchecked clause, an earlier draft, or a copy of its neighbours.
+  function capture(c,context,makeId){
+    return c.parts.map(({kind,text},i)=>({
+      ...evolve(null,{op:'add',kind,text,via:c.via,demandVersion:c.demandVersion,eventId:i?makeId():c.eventId},context),
+      capture:{id:c.eventId,part:i+1,count:c.parts.length}
+    }));
+  }
+  function evolve(before,c,{at,author,segment,docs,personal,watchKey,refs=[]}){
     if(c.op!=='add'){
       if(!before||before.id!==c.id||before.version!==c.baseVersion||before.state==='withdrawn')
         fail('记录已变化，请查看最新版本后再操作。',409);
@@ -104,6 +130,9 @@ globalThis.FlowMemory=(()=>{
       if(generated(before)&&c.kind!=='hypothesis')
         fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
+      delete next.watchKey;
+      if(segment&&next.segment===segment&&watchKey&&['action','hypothesis'].includes(c.kind)&&
+        globalThis.ProjectFocus?.waitRule(c.text)?.days)next.watchKey=watchKey;
       if(c.op==='add'&&c.via==='chat')next.via='chat';
       if(before?.origin?.kind==='document'){
         if(c.doc&&(c.doc.id!==before.doc.id||c.doc.version!==before.doc.version))fail('文档摘录须保留原始来源。',409);
@@ -183,7 +212,12 @@ globalThis.FlowMemory=(()=>{
     return {items,limited};
   }
   // Explicit questions only. A statement such as “今天要关注点击率” stays a note.
+  function reviewQuestion(text){
+    return /^(?:请问|现在|这个项目|本段|实验|离|距离|的)*(?:复核(?:条件|进度)?(?:还差几天|到了吗|满足了吗|怎么样|如何)|还差几天(?:才)?(?:可以|能)?复核|还要等几天(?:才)?(?:可以|能)?复核|什么时候(?:可以|能)复核|复核条件|复核进度)(?:呢|啊)?$/.test(
+      String(text||'').replace(/\s/g,'').replace(/[?？。！!]+$/,''));
+  }
   function attentionQuestion(text){
+    if(reviewQuestion(text))return true;
     const q=String(text||'').trim().replace(/[?？。！!]+$/,'').replace(/\s+/g,'');
     return !/为什么|为何|如何|怎么|上次|以前|已经|决定/.test(q)&&
       /(?:(?:关注|注意|留意|先做|先看|要做|要看|处理|复核)(?:什么|啥|哪些)(?:项目|需求|事情|事|内容|问题|提醒|变化|数据)?|(?:哪些|什么|啥|有没有|还有)(?:项目|事|事情|需求|变化|问题|内容)?(?:要|需要|值得|该|应该)?(?:我)?(?:先)?(?:关注|留意|处理|复核)的?|(?:有哪些|有没有|还有|有什么|哪些|什么|查看|看看)(?:项目|新的?|待处理的?)?提醒|(?:需要|要|值得)(?:我)?(?:关注|处理|留意)的(?:项目|需求|事|变化)?有哪些|今天的?提醒)(?:吗|么|呢|呀|啊)?$/.test(q);
@@ -201,9 +235,18 @@ globalThis.FlowMemory=(()=>{
       return !/改为|改成|变成|切换|调整/.test(q);
     return statusIntent.test(q)||/[?？]$/.test(raw)&&statusEnd.test(q);
   }
+  // Common conversational lookups also arrive without punctuation. Prefer a
+  // read over a journal entry but keep explicitly labelled statements writable.
+  function question(text){
+    const q=String(text||'').trim().replace(/\s/g,'');
+    if(/^(?:进展|决定|阻塞|待办|假设|记下|记一下)[：:]/.test(q))return false;
+    return /^(?:(?:请问|现在|目前|这次|上次|今天|明天|我们|这边|这个|这个项目|这个需求|这项目|项目|需求|接下来|然后|到底|还|那|咋回事|所以)[，,]?){0,5}(?:为啥|咋(?:样|办|回事|了|还|没|看|处理)|啥(?:情况|时候|进度|原因|状态|问题)|怎么|什么时候|谁来|谁在|谁跟|谁负责|能否|能不能|可不可以|该不该|要不要|还要等多久|还差几天)/.test(q)||
+      /(?:为啥(?:还没|没|不|要|要先|还要|无法|一直)|啥情况|咋样了|还要等多久|差几天|谁来跟(?:进)?|哪天能放量|有没有卡点|卡在哪儿?|进展咋样|什么时候可以放量)[^。；\n]{0,25}[。！!]*$/.test(q)&&
+        !/确认|决定|讨论|等|安排|记录|解决|复核/.test(q);
+  }
   function classify(text){
     const t=String(text||'').trim();
-    if(globalThis.ProjectLibrary?.parse(t)||globalThis.ProjectDocReview?.question(t)||attentionQuestion(t)||statusQuestion(t)||globalThis.ProjectTransitions?.question(t)||globalThis.FlowEvidence?.historyQuestion(t)||globalThis.FlowEvidence?.queueQuestion?.(t)||
+    if(question(t)||globalThis.ProjectLibrary?.parse(t)||globalThis.ProjectDocReview?.question(t)||attentionQuestion(t)||statusQuestion(t)||globalThis.ProjectTransitions?.question(t)||globalThis.FlowEvidence?.historyQuestion(t)||globalThis.FlowEvidence?.queueQuestion?.(t)||
       globalThis.FlowEvidence?.briefQuestion?.(t)||globalThis.FlowStory?.question(t))return 'ask';
     if(/(?:如何|怎么)(?:被)?(?:解决|处理|解除)的|解决了什么|有没有(?:被)?(?:解决|处理|恢复)|(?:解决|恢复|解除|处理)了?(?:吗|么|嘛|呢|没|没有)[。!！]*$/.test(t)&&globalThis.FlowEvidence?.blockers?.(t))return 'ask';
     if(/[?？]$|^(?:请问|帮我查|整理简报|整理项目简报|生成简报|有什么|还有哪些|还有什么|有类似|以前有|查一下|查下|看一下|看看|回顾一下|有哪些|有没有|有无|哪些|什么|谁|怎么|为什么|为何|给我总结|总结一下|最近.{0,8}(?:情况|进展|决定)|上次.{0,8}(?:决定|原因|为什么|为何|怎么|哪些|谁|什么)|(?:目前|现在|项目|我们|这个项目|这次).{0,8}(?:卡在哪里|有何|有什么|进展如何|有哪些|为何|为什么))|(?:什么时候|是啥|为什么|怎么样|多少|如何|哪些|了吗|了没|哪天|几天|什么原因|是什么|怎么办|是谁|是谁的|吗|呢|待办有哪些|还有什么|的原因|卡在哪里|在哪|怎么样了|怎么了|怎么说|进展如何|下一步做什么)$/.test(t))
@@ -213,6 +256,7 @@ globalThis.FlowMemory=(()=>{
     if(/(?:阻塞|被卡|卡在|卡住|受阻|缺少权限|无法继续|被阻|阻碍)/.test(t))return 'blocker';
     if(!/(拟定|尚未|还没|没[有做]|未决定|未确认|预计|打算|准备|计划|建议|等确认|待确认|考虑|如果|是否|暂未)/.test(t)&&
       /(?:决定|已确定|达成一致|敲定|确定先|已确认|拍板|暂不放量|先不放量)/.test(t))return 'decision';
+    if(globalThis.ProjectSense?.nextStep(t))return 'action';
     return 'progress';
   }
   function review(item,docs,segment){
@@ -260,6 +304,6 @@ globalThis.FlowMemory=(()=>{
       declared?clause:first.replace(/^研发(?:已经|已|正式)?/,'')))state='开发中';
     return state!==current?state:'';
   }
-  return {review,statusHint,statusQuestion,kinds,states,operations,stateName,sourceName,excerpt,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
+  return {review,reviewQuestion,statusHint,statusQuestion,question,capture,intakeKinds,kinds,states,operations,stateName,sourceName,excerpt,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
     pointer,savedRange,workMark,replacementAllowed,replacementCommand};
 })();

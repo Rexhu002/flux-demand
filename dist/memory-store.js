@@ -57,7 +57,7 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared,work,from,through,skip=0}){
+    function localPage({before,limit=40,history,revision,thread,version,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared,work,from,through,skip=0}){
       if(shared&&row.visibility==='private')throw Error('仅可查阅共享项目。');
       const events=localEvents(),all=FlowMemory.latest(shared?events.filter(n=>!n.personal):events);
       const latest=['signals','overview'].includes(view)?all.filter(n=>!!n.personal===(row.visibility==='private')):all;
@@ -65,6 +65,14 @@ globalThis.FlowMemoryStore=(()=>{
       const ranged=from!==undefined||through!==undefined;
       if(ranged&&(view!=='overview'||!FlowMemory.savedRange(from,through)||!Number.isInteger(skip)||skip<0||skip>999999))
         throw Error('请核对保存日期。');
+      if(view==='capture'){
+        const personal=row.visibility==='private';
+        const anchor=latest.find(n=>n.id===thread&&n.version===version&&n.state!=='withdrawn'&&!!n.personal===personal);
+        if(!anchor?.capture)throw Error('记录已变化，请重新核对。');
+        const items=latest.filter(n=>n.capture?.id===anchor.capture.id&&!!n.personal===personal&&n.state!=='withdrawn')
+          .sort((a,b)=>a.capture.part-b.capture.part);
+        return {items,personal,version:'demo'};
+      }
       if(view==='versions'){
         const ids=new Set(threads?.split(',')),tasks=new Set(feedback?.split(','));
         const personal=row.visibility==='private';
@@ -113,7 +121,10 @@ globalThis.FlowMemoryStore=(()=>{
         const items=latest.filter(e=>e.kind===k&&e.state==='open');
         return items.length?[{...items[0],count:items.length}]:[];
       });
-      return {items:list.slice(0,limit),next:list.length>limit?(ranged?skip+limit:list[limit-1].seq):null,heads,
+      const includePair=list.length>limit&&!ranged&&!exporting&&view!=='story'&&!history&&!before&&!q&&!segment&&withdrawn!=='1'&&
+        (!kind||kind==='decision'&&(!state||state==='open'));
+      return {...(includePair?ProjectSense.supplement(latest,hasLinkedExperiment(row)?activeSegment(row).number:null,row.visibility==='private'):{}),
+        items:list.slice(0,limit),next:list.length>limit?(ranged?skip+limit:list[limit-1].seq):null,heads,
         ...marker,...(ranged?{from,through,skip}:{}),
         version:'demo',archived:!!row.archived,personal:row.visibility==='private'};
     }
@@ -124,8 +135,23 @@ globalThis.FlowMemoryStore=(()=>{
       check();
       const events=localEvents(),prior=FlowMemory.latest(events).find(e=>e.id===c.id);
       const dup=events.find(e=>e.eventId===c.eventId);
-      if(dup)return {item:dup,replayed:true};
+      if(dup){
+        if(c.op!=='capture')return {item:dup,replayed:true};
+        const items=events.filter(n=>n.version===1&&n.capture?.id===c.eventId);
+        if(items.length!==c.parts.length||items.some((n,i)=>n.text!==c.parts[i].text||n.kind!==c.parts[i].kind||n.via!==c.via))
+          throw Error('记录已变化，请重新查看。');
+        return {items,replayed:true};
+      }
       if(row.archived)throw Error('已归档项目不能更新记录。');
+      if(c.op==='capture'){
+        // Use the same per-project lock as ordinary saves and a single write.
+        const added=FlowMemory.capture(c,{watchKey:ProjectFocus.watchKey(row),author:workspaceState.access?.viewer?.name||'演示访客',at:new Date().toISOString(),
+          segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'},activityUuid);
+        const items=added.map((n,i)=>({...n,mine:true,eventId:n.id,seq:(events.at(-1)?.seq||0)+i+1}));
+        try{localStorage.setItem(storageKey,JSON.stringify([...events,...items]));}
+        catch{throw Error('未能保存分项，输入已保留。请检查本机存储空间。');}
+        return {items};
+      }
       if(origin&&c.op==='supersede'&&!FlowMemory.replacementAllowed(source,prior,hasLinkedExperiment(row)?activeSegment(row).number:null))
         throw Error('来源或原决定已变化，请重新核对。');
       if(origin&&c.op==='verify'){
@@ -134,7 +160,7 @@ globalThis.FlowMemoryStore=(()=>{
           throw Error('来源或原阻塞已变化，请重新核对。');
       }
       const item=FlowMemory.evolve(prior,c,{author:workspaceState.access?.viewer?.name||'演示访客',at:new Date().toISOString(),
-        docs:ProjectWriter.docs(row),refs:c.reference?demandReferences(row):[],
+        watchKey:ProjectFocus.watchKey(row),docs:ProjectWriter.docs(row),refs:c.reference?demandReferences(row):[],
         segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'});
       Object.assign(item,{mine:true,eventId:c.eventId,seq:(events.at(-1)?.seq||0)+1});
       if(origin&&c.op==='verify')item.verificationOrigin=origin;
@@ -159,7 +185,7 @@ globalThis.FlowMemoryStore=(()=>{
       const res=demoMode?await (navigator.locks?navigator.locks.request(storageKey,()=>commit(c)):commit(c)):await network({},c);
       retry.delete(body);
       ProjectSync.announce(key,row.id);
-      return res.item;
+      return c.op==='capture'?res.items:res.item;
     }
     async function simulate(item,decision){
       check();
@@ -174,7 +200,16 @@ globalThis.FlowMemoryStore=(()=>{
       const res=await (navigator.locks?navigator.locks.request(storageKey,write):write());
       return {memoryId:res.item.id,replayed:!!res.replayed};
     }
-    return {load,save,key,current,storageKey,expected,simulate};
+    async function companions(thread,version){
+      const data=await load({view:'capture',thread,version});
+      const anchor=data.items?.find(n=>n.id===thread&&n.version===version);
+      if(!current()||!expected||data.version!==expected||data.personal!==(row.visibility==='private')||
+        !anchor?.capture||data.items.length>6||data.items.some(n=>n.capture?.id!==anchor.capture.id||
+          n.state==='withdrawn'||n.replacedBy||!!n.personal!==data.personal||n.segment!==anchor.segment))
+        throw Error('同次记录已变化，请刷新后核对。');
+      return data.items;
+    }
+    return {load,save,companions,key,current,storageKey,expected,simulate};
   }
   async function signals(list,signal){
     if(!list.length||workspaceState.access?.restricted)return {items:[],activity:[]};
@@ -202,7 +237,7 @@ globalThis.FlowMemoryStore=(()=>{
         const raw=localStorage.getItem(open(row).storageKey);
         const events=raw==null?seed(row):JSON.parse(raw);
         return {demand:row.id,version:'demo',...ProjectFocus.projectNotes(FlowMemory.latest(events),{
-          segment:activeSegment(row).number,personal:row.visibility==='private',
+          segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private',
           pending:pending.filter(f=>f.demandId===row.id)})};
       }catch{return {demand:row.id,error:true};}
     });

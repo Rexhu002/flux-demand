@@ -1,5 +1,5 @@
 import {visibilityPrincipal} from './visibility.mjs';
-import {memoryAssociations,memoryStatements} from './project-memory.mjs';
+import {memoryAssociations,memoryStatements,memoryWatchProjection,memoryWatchKey} from './project-memory.mjs';
 import '../dist/memory-recovery.js';
 
 // A connector supplies a candidate excerpt. It never impersonates an author,
@@ -9,7 +9,7 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
   const enabled=app=>app?.enabled&&app.actions.includes('memory.propose');
   const query=async(db,sql,args)=>(await db.prepare(sql).bind(...args).all()).results;
   const invalid=()=>agentFail(422,'请核对项目、来源、记录类型及 1 至 500 字摘要');
-  const valid=(kind,text)=>typeof kind==='string'&&Object.hasOwn(globalThis.FlowMemory.kinds,kind)&&
+  const valid=(kind,text)=>typeof kind==='string'&&Object.hasOwn(globalThis.FlowMemory.intakeKinds,kind)&&
     typeof text==='string'&&!!text.trim()&&text.length<=500&&!/[\x00-\x08\x0b-\x1f\x7f]/.test(text);
   const principal=ctx=>visibilityPrincipal(ctx.actor);
   function readable(ctx,id){
@@ -80,7 +80,7 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
     }
     return history.length+1;
   }
-  async function target(ctx,id){
+  async function target(ctx,id,review){
     if(!agentId(id)||ctx.service&&!ctx.service.demandIds.includes(id))agentMissing();
     const scope=readable(ctx,id);
     const [r]=await query(ctx.db,`SELECT d.record_version version,json_extract(d.payload,'$.sidStart') sidStart,
@@ -88,19 +88,20 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       json_array_length(d.payload,'$.experimentArms') arms,json_array_length(d.payload,'$.logs') legacy,
       (SELECT json_group_array(json_object('start',json_extract(s.value,'$.start'),'closed',json_extract(s.value,'$.closed'),
         'number',json_extract(s.value,'$.number'))) FROM json_each(d.payload,'$.segmentHistory') s) history
+      ${memoryWatchProjection(review)}
       ${scope.sql}`,scope.args);
     if(!r)agentMissing();
-    return {version:r.version,legacy:r.legacy||0,segmentHistory:JSON.parse(r.history||'[]'),
+    return {version:r.version,watchKey:memoryWatchKey(r),legacy:r.legacy||0,segmentHistory:JSON.parse(r.history||'[]'),
       sidStart:r.sidStart,sid:r.sid,experimentId:r.experimentId,experimentArms:{length:r.arms||0}};
   }
   const status=p=>p.state==='pending'&&Date.parse(p.expires_at)<=Date.now()?'expired':p.state;
   const receipt=(p,code=200)=>agentReply({id:p.id,status:status(p),expiresAt:p.expires_at,decidedAt:p.decided_at||null},code);
-  async function get(ctx,id){
+  async function get(ctx,id,review){
     const [p]=await query(ctx.db,'SELECT * FROM project_inbox WHERE company=? AND id=?',[ctx.company,id]);
     if(!p||p.state==='detached'||ctx.service&&p.connector!==ctx.service.id)agentMissing();
     const app=ctx.apps.find(a=>enabled(a)&&a.id===p.connector&&a.generation===p.generation&&a.demandIds.includes(p.demand_id));
     if(!app)agentMissing();
-    return {p,app,row:await target(ctx,p.demand_id)};
+    return {p,app,row:await target(ctx,p.demand_id,review)};
   }
   async function create(ctx,body){
     agentOnly(body,['schemaVersion','action','target','source','eventId','values']);
@@ -157,7 +158,7 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       ...(link?[link.id,link.version]:[]),...(replacing?['supersede',link.reason?.trim()||'']:[])]);
     const replay=p=>p.decided_by===who&&p.decision_hash===hash;
     const success=p=>agentReply({id,status:p.state,...(p.thread?{memoryId:p.thread}:{})});
-    const {p,app,row}=await get(ctx,id);
+    const {p,app,row}=await get(ctx,id,accept?body:null);
     if(replay(p))return success(p);
     if(status(p)==='expired')agentFail(410,'线索已过期，请重新核对来源');
     if(p.state!=='pending'||row.version!==body.demandVersion||accept&&row.version!==p.demand_version&&body.confirmChanged!==true)agentConflict();
@@ -198,7 +199,7 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       }
       const command=model.command({...(replacing?model.replacementCommand(link,input.text):prior?recovery.command(prior,input.text):{op:'add',...input}),
         demandVersion:row.version,eventId});
-      const next=model.evolve(prior,command,{at,author,segment:p.segment,personal:false});
+      const next=model.evolve(prior,command,{at,author,watchKey:row.watchKey,segment:p.segment,personal:false});
       next.recordedSegment=current;
       next[body.resolution?'verificationOrigin':'origin']=recovery.source(original,input);
       const writes=memoryStatements(db,{company,id:Number(p.demand_id),next,actor,principal:who,author,

@@ -4,6 +4,11 @@
 
 ### V2 项目提醒
 
+- [输入与范围](dist/project-sense.js)识别可分开的短句、待办草稿和需复核的放量决定。[核对框](dist/project-capture.js)由手记和对话复用，确认后通过 [store](dist/memory-store.js) 调用 [同一命令模型](dist/memory-model.js)。服务端 [project-memory](server/project-memory.mjs) 用一次带版本与权限校验的批量插入和同事务审计。使用原表和幂等键，无新增迁移。公开演练一次写入本地存储。
+- `POST /api/project-memory?id=…` 的 `op=capture` 接受 `demandVersion`、`eventId`、可选 `via=chat`、1 至 6 个 `parts`。每项仅含 `kind` 与 `text`，每项最多 500 字，合计最多 2,000 字。回执 `items` 按确认顺序，各有独立版本。新增本地手记类型 `action`，公司 IM 的 `memory.propose` 仍使用原类型集合。
+- `GET /api/project-memory?id=…&view=capture&thread=…&version=…` 核对当前项目可见范围与指定手记最新版本。按需读取同次仍有效的记录。分页首屏在决定可能缺失时可附加一对 `decisionPair`，补查最多 32 条本段相关放量决定。分页游标、筛选导出和历史版本不混入补查内容。
+- [实验快照](dist/project-writer.js)用已有概览的数字字段计算配对天数。[关注条件](dist/project-focus.js)在截短手记前识别等待条件，以项目实验配置的变化标记核对，标记不用于鉴权。数值比较、分段和轮询沿用原逻辑。[材料选择](dist/project-attachments.js)只在用户展开后按问题和当前已读记录排序，不改变模型请求和授权边界。
+
 [短追问](dist/project-recall.js) 只针对紧邻的本项目手记回答。通过现有 `history + revision` 按权限重读，查上一决定需复核当前版与前版的头版本一致。草稿、文字和选择不写入业务存储。入口在 `memory-panel.js` 和 `project-chat.js`，模拟站点复用同一只读路径。
 
 `POST /api/project-memory` 的 `op=supersede` 在同一手记上追加新决定，沿用原作者、项目版本、手记版本、可见范围、幂等和审计校验。传 `id`、`baseVersion`、`demandVersion`、`eventId` 和 `text`，可选 `reason`、`doc`。来自对话可传 `via: "chat"`，与 `doc` 互斥。`dist/project-decision.js` 复用已取回的可见手记，提交时仍校验所选版本。`GET /api/project-memory?id=…&view=story` 从版本记录中按页读取当前可见手记与每次更换决定前的版本。旧版有 `replacedBy`，只供回顾，不进入默认查阅。文档摘录依据首版关联。数据库无需额外迁移。

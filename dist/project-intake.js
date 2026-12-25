@@ -166,7 +166,7 @@ globalThis.ProjectIntake=(()=>{
       const lock=item.demandVersion!==store.expected;
       const type=agent?'<input type="hidden" name="kind" value="hypothesis"><b class="vi-kind">待验证</b>':
         '<select name="kind" required>'+(item.kind==='decision'?opt('','请核对是否已决定',!drafts.has(item.id)):'')+
-          Object.keys(FlowMemory.kinds).map(k=>opt(k,kindName(k),draft.kind===k&&(k!=='decision'||drafts.has(item.id)))).join('')+'</select>';
+          Object.keys(FlowMemory.intakeKinds).map(k=>opt(k,kindName(k),draft.kind===k&&(k!=='decision'||drafts.has(item.id)))).join('')+'</select>';
       scroll.innerHTML='<div class="vi-project"><strong>AD-'+id+' · '+esc(row.title)+'</strong><small>'+total+' 条待收录</small></div>'+choose+
         '<div class="vi-source"><div><b>'+group(item)+'</b> '+esc(item.label)+'</div><small>'+esc(activityTime(item.occurredAt))+' 北京时间'+
         (item.segment?' · 第 '+item.segment+' 段':' · 未关联实验段')+'</small></div>'+

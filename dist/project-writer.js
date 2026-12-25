@@ -205,7 +205,8 @@ globalThis.ProjectWriter=(()=>{
       [...ref.places].sort(),ref.versions,b.start,b.cut,b.preEnd,run.aggregation,
       knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),available.map(stableReferenceJson).sort()]));
     const readings=groups.map(g=>({group:g.group,...projectMetricChange(g,ref.analysisMetric)}));
-    const snapshot={...ref,overviewKey,pairedThrough,incomplete,readings,metricLabel:experimentMetricSpec(run).label,
+    const pairedDays=ProjectFocus.pairedDays(available,ref.analysisMetric,method);
+    const snapshot={...ref,overviewKey,pairedThrough,incomplete,pairedDays,watchKey:ProjectFocus.watchKey(row),readings,metricLabel:experimentMetricSpec(run).label,
       failed:!!run.placements?.some(p=>p.failed),
       coverage:groups.map((g,i)=>g.group+' · '+days[i])};
     return forUpdate?ProjectUpdate.measurement({snapshot,stage,run,groups,days,bounds:b}):snapshot;

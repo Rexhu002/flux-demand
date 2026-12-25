@@ -166,7 +166,7 @@ globalThis.ProjectSpace=(()=>{
     const write=analysis&&linked&&!readOnly(row)?btn('analysis',icon('pencil')+' 写实验分析'):'';
     return '<section class="v-card v-data" data-v-result-for="'+row.id+'">'+heading('实验表现','<div class="v-tools">'+report+write+'</div>')+
       (linked?'<div class="v-meta"><span>第 '+stage.number+' 段</span>'+(stage.start?'<span>SID 切换 '+esc(stage.start)+'</span>':'')+'<span>主指标 '+esc(demandProfile(row).metricLabel)+'</span><span>'+esc(demandPlacementLabel(row))+'</span></div>'+
-        poolExperimentResult(row,currentExperimentReadouts(row),companyId,true)+(demoMode?demoRefillButton(row,stage):''):
+        poolExperimentResult(row,currentExperimentReadouts(row),companyId,true)+(!analysis?'<div data-va-waiting hidden></div>':'')+(demoMode?demoRefillButton(row,stage):''):
         empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
   }
   function overview(row,info){

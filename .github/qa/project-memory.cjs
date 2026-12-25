@@ -17,7 +17,7 @@ const scenarios=[
   'recency','present','switching','convert','reconcile','sharing','measurement',
   'minutes','boundary','versions','materials','recent','feed','period',
   'snapshot','visit','model-fresh','paper','paper-follow','paper-pages','library',
-  'directory','passage'
+  'directory','passage','sense'
 ];
 const demoOnly=new Set(['story','reply','replacement','queue']);
 const sqliteOnly=new Set(['boundary','versions','materials','model-fresh','passage']);
