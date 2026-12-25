@@ -81,6 +81,23 @@ function experimentSpec(stage){
   }
   return {config,arms,did,stage};
 }
+// Local analysis agents reuse the read-only source's segment, arm IDs and full-day fences.
+// This is a projection only. No experiment source registration or scheduled task is required.
+export function agentExperimentWindow(row,now=Date.now()){
+  const segment=1+(row.segmentHistory?.length||0);
+  const spec=experimentSpec({...row,number:segment});
+  if(!spec)return null;
+  const {config,arms,did}=spec,placements=config.placements||[config.placement];
+  const endDate=expMin(expYesterday(now),config.end),excludedDates=config.excludedDays||[];
+  const planned=new Map(row.experimentArms.flatMap(a=>a.sid.split(/[,，、]/).map(s=>[s.trim(),a.share??null])));
+  const allowed=did?.placements?.length?placements.filter(p=>did.placements.includes(p)):placements;
+  const window=overviewSpec('','',config,arms,did,endDate,allowed);
+  return {segment,placements,arms:arms.map(a=>({...a,plannedPercent:planned.get(a.sids[0])})),
+    sidStart:config.sidStart||null,launchDate:config.launch||null,configuredEnd:config.end||null,
+    ordinary:{startDate:config.first,endDate,excludedDates},
+    did:did?{startDate:window.didStart,baselineEnd:window.preEnd,intervention:window.cut,
+      endDate:window.didEnd,placements:allowed,excludedDates:[...new Set([window.cut,config.sidStart,config.launch].filter(Boolean))].sort()}:null};
+}
 function segmentSpec(row,number){
   if(!row||row.visibility==='private')return null;
   const history=row.segmentHistory||[];

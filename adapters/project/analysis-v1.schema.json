@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Flowdesk agent analysis v1",
+  "description": "POST /api/agent/v1/analysis-results. Also validate the segment, full-day window, IDs, coverage and current grants against live context.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion","analysisId","demandId","segment","configVersion","generatedAt","skill","scope","provenance","facts","qualityChecks","inferences","limitations","recommendations"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "analysisId": {"$ref": "#/$defs/ref"},
+    "demandId": {"type": "string","pattern": "^[1-9][0-9]{0,15}$"},
+    "segment": {"type": "integer","minimum": 1},
+    "configVersion": {"$ref": "#/$defs/ref"},
+    "generatedAt": {"type": "string","format": "date-time","pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})$"},
+    "skill": {
+      "type": "object","additionalProperties": false,"required": ["id","version"],
+      "properties": {"id":{"$ref":"#/$defs/ref"},"version":{"$ref":"#/$defs/ref"}}
+    },
+    "scope": {
+      "type": "object","additionalProperties": false,
+      "required": ["startDate","endDate","excludedDates","placements","armIds","aggregation"],
+      "properties": {
+        "startDate": {"$ref":"#/$defs/day"},
+        "endDate": {"$ref":"#/$defs/day"},
+        "excludedDates": {"$ref":"#/$defs/days"},
+        "coveredDates": {"$ref":"#/$defs/days","minItems":1},
+        "placements": {"type":"array","minItems":1,"maxItems":64,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":120}},
+        "armIds": {"type":"array","minItems":2,"maxItems":64,"uniqueItems":true,"items":{"type":"string","pattern":"^arm-[1-9][0-9]*$"}},
+        "aggregation": {"$ref":"#/$defs/method"}
+      }
+    },
+    "provenance": {
+      "type":"object","additionalProperties":false,"required":["provider","jobRef","coverage","dataThrough"],
+      "properties":{
+        "provider":{"$ref":"#/$defs/ref"},"jobRef":{"$ref":"#/$defs/ref"},
+        "coverage":{"enum":["complete","partial","pending","no_data","rendered_scope_only"]},
+        "dataThrough":{"anyOf":[{"$ref":"#/$defs/day"},{"type":"null"}]}
+      }
+    },
+    "facts": {
+      "type":"array","maxItems":12,"items":{
+        "type":"object","additionalProperties":false,"required":["key","label","unit","values"],
+        "properties":{
+          "key":{"$ref":"#/$defs/ref"},"label":{"$ref":"#/$defs/label"},"unit":{"$ref":"#/$defs/unit"},
+          "aggregation":{"$ref":"#/$defs/method"},
+          "values":{"type":"object","minProperties":2,"maxProperties":64,"additionalProperties":false,
+            "patternProperties":{"^arm-[1-9][0-9]*$":{"$ref":"#/$defs/number"}}}
+        }
+      }
+    },
+    "qualityChecks": {
+      "type":"array","maxItems":12,"items":{
+        "type":"object","additionalProperties":false,"required":["key","label","value","unit","status"],
+        "properties":{
+          "key":{"$ref":"#/$defs/ref"},"label":{"$ref":"#/$defs/label"},"unit":{"$ref":"#/$defs/unit"},
+          "value":{"$ref":"#/$defs/number"},"status":{"enum":["ok","review","unknown"]}
+        }
+      }
+    },
+    "inferences":{"$ref":"#/$defs/notes"},
+    "limitations":{"$ref":"#/$defs/notes"},
+    "recommendations":{"$ref":"#/$defs/notes"}
+  },
+  "allOf":[
+    {"if":{"properties":{"provenance":{"properties":{"coverage":{"enum":["pending","no_data"]}}}}},
+     "then":{"properties":{"facts":{"maxItems":0},"inferences":{"maxItems":0},"limitations":{"minItems":1}}},
+     "else":{"properties":{"facts":{"minItems":1}}}},
+    {"if":{"properties":{"provenance":{"properties":{"coverage":{"enum":["partial","rendered_scope_only"]}}}}},
+     "then":{"properties":{"scope":{"required":["coveredDates"]},"limitations":{"minItems":1}}},
+     "else":{"properties":{"scope":{"not":{"required":["coveredDates"]}}}}}
+  ],
+  "$defs":{
+    "ref":{"type":"string","pattern":"^[A-Za-z0-9_.:-]{1,100}$"},
+    "day":{"type":"string","format":"date","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "days":{"type":"array","uniqueItems":true,"maxItems":366,"items":{"$ref":"#/$defs/day"}},
+    "method":{"enum":["sid_macro_mean","pooled_weighted","group_sum","group_mean"]},
+    "number":{"type":["number","null"],"minimum":-9007199254740991,"maximum":9007199254740991},
+    "unit":{"$ref":"#/$defs/line","maxLength":16},
+    "label":{"$ref":"#/$defs/line","maxLength":48},
+    "line":{"type":"string","minLength":1,"maxLength":300,"allOf":[{"pattern":"\\S"},{"pattern":"^[^\\u0000-\\u001f\\u007f]*$"}]},
+    "notes":{"type":"array","uniqueItems":true,"maxItems":6,"items":{"$ref":"#/$defs/line"}}
+  }
+}

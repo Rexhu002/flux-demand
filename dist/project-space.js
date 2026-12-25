@@ -1,0 +1,324 @@
+'use strict';
+// One route per project and section, using the original demand and its authorized data.
+globalThis.ProjectSpace=(()=>{
+  const sections={overview:'概览',memory:'项目记忆',docs:'项目文档',experiments:'实验与分析',follow:'跟进与结论',history:'项目脉络'};
+  const compact={overview:'概览',memory:'记忆',docs:'文档',experiments:'实验',follow:'跟进',history:'脉络'};
+  function route(hash){
+    if(hash==='#projects/morning')return [hash,null,'morning'];
+    if(hash==='#projects/attention')return [hash,null,'attention'];
+    // A scoped list is a navigation target, distinct from a pinned ID/version.
+    // Keywords and question text never go into a URL or recent-project entry.
+    const list=/^#projects\/([1-9]\d*)\/memory\/list\/(all|decision|progress|blocker(?:-open|-resolved)?|hypothesis(?:-open|-reviewed|-supported|-refuted)?)(?:\/s([1-9]\d{0,15}))?$/.exec(hash||'');
+    if(list){
+      if(!Number.isSafeInteger(+list[1])||list[3]&&!Number.isSafeInteger(+list[3]))return null;
+      const [kind,state]=list[2].split('-');
+      return [hash,list[1],'memory',null,null,{kind:kind==='all'?'':kind,state,segment:list[3]?+list[3]:null}];
+    }
+    const match=/^#projects(?:\/([1-9]\d*)(?:\/(overview|memory|docs|experiments|follow|history)(?:\/([a-zA-Z0-9_-]+)(?:\/v([1-9]\d{0,15}))?)?)?)?$/.exec(hash||'');
+    if(match?.[4]&&(!['docs','memory'].includes(match[2])||!Number.isSafeInteger(+match[4])))return null;
+    return match;
+  }
+  const path=(r,page='',doc='',version)=>'#projects/'+r.id+(page?'/'+page:'')+(doc?'/'+doc:'')+
+    (doc&&['docs','memory'].includes(page)&&Number.isSafeInteger(version)&&version>0?'/v'+version:'');
+  const listPath=(row,{kind,state,segment})=>path(row,'memory')+(!kind&&!segment?'':
+    '/list/'+(kind||'all')+(state?'-'+state:'')+(segment?'/s'+segment:''));
+  const link=(href,text,cls='v-link')=>'<a class="'+cls+'" href="'+esc(href)+'">'+text+'</a>';
+  const btn=(key,text,cls='outline')=>'<button type="button" class="'+cls+'" data-v2="'+key+'">'+text+'</button>';
+  const stamp=iso=>iso?new Date(iso).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'}):'';
+  const status=r=>r.archived?'<span class="v-badge">已归档</span>':pill(r.state,states,stateColors);
+  const readOnly=r=>r.archived||workspaceState.access?.publicReadOnly;
+  const empty=(title,note='')=>'<div class="v-empty"><strong>'+esc(title)+'</strong>'+(note?'<p>'+esc(note)+'</p>':'')+'</div>';
+  const heading=(title,more='')=>'<div class="v-line"><h2>'+title+'</h2>'+more+'</div>';
+  const userKey=()=>['flowdesk/v2',demoMode?'demo':'db',companyId,workspaceState.access?.preferenceOwner||''].map(encodeURIComponent).join('/');
+  function read(key,fallback){try{return JSON.parse(localStorage.getItem(userKey()+key))??fallback;}catch{return fallback;}}
+  function recent(row,page,doc,version){
+    if(!ProjectReading.available())return [];
+    const saved=read('/recent',[]);
+    const list=Array.isArray(saved)?saved.filter(r=>r&&Number.isSafeInteger(r.id)&&
+      Object.hasOwn(sections,r.page)&&(!r.doc||/^[a-zA-Z0-9_-]+$/.test(r.doc))):[];
+    if(!row)return list;
+    const updated=[{id:row.id,page,doc,version},...list.filter(r=>r.id!==row.id)].slice(0,12);
+    try{localStorage.setItem(userKey()+'/recent',JSON.stringify(updated));}catch{}
+  }
+  function shortcuts(max){
+    const byId=new Map(rows.map(r=>[r.id,r]));
+    return recent().filter(entry=>byId.has(entry.id)).slice(0,max).map(({id,page,doc,version})=>{
+      const r=byId.get(id);
+      return link(path(r,page,doc,version),'<span><strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+sections[page]+
+        (doc&&version&&['docs','memory'].includes(page)?' · v'+Number(version):'')+'</small></span><span aria-hidden="true">›</span>','v-recent');
+    }).join('');
+  }
+  function openRecent(button){
+    const key=userKey(),d=document.createElement('dialog');
+    d.className='vm-dialog v-recent-dialog';d.setAttribute('aria-labelledby','v-recent-title');
+    d.innerHTML='<form method="dialog"><header><h2 id="v-recent-title">最近打开</h2>'+
+      '<button type="submit" class="icon-btn" aria-label="关闭">'+icon('close')+'</button></header>'+
+      '<div class="vm-scroll"><small>回到上次查看的页面。本机最多保留 12 个项目。</small>'+
+      shortcuts(12)+'</div><footer><button type="button" class="scene-link" data-clear>清除本机访问记录</button>'+
+      '<div data-confirm hidden><p>清除当前账号在这个空间的最近打开记录和概览对照？手记、文档和阅读标记都会保留。</p>'+
+      '<button type="button" class="outline" data-back>取消</button>'+
+      '<button type="button" class="primary" data-forget>确认清除</button></div><small role="alert"></small></footer></form>';
+    button.closest('.v-resume').append(d);
+    const confirm=d.querySelector('[data-confirm]'),clear=d.querySelector('[data-clear]');
+    d.addEventListener('close',()=>d.remove(),{once:true});
+    d.addEventListener('click',e=>{
+      if(!button.isConnected||key!==userKey()||!ProjectReading.available()){
+        e.preventDefault();d.close();return;
+      }
+      if(e.target.closest('a')){d.close();return;}
+      if(e.target.closest('[data-forget]')){
+        try{ProjectVisit.clear();localStorage.removeItem(key+'/recent');}
+        catch{d.querySelector('[role=alert]').textContent='浏览器未能清除访问记录，请重试。';return;}
+        d.close();button.closest('.v-resume')?.remove();$('.v-search input')?.focus({preventScroll:true});
+        toast('已清除本机访问记录');return;
+      }
+      if(e.target===clear||e.target.closest('[data-back]')){
+        clear.hidden=!clear.hidden;confirm.hidden=!clear.hidden;
+        (confirm.hidden?clear:d.querySelector('[data-back]')).focus();
+      }
+    });
+    d.showModal();
+  }
+  let scope='进行中',q='',active=null,directoryKey;
+  const itemsOf=r=>projectProgress.one(r);
+  function next(item,full=false){
+    if(!item)return '<span class="v-dim">暂无后续安排</span>';
+    const today=reportToday(),when=item.date===today?'今天':item.date;
+    const memory=full&&item.feedback?.sourceMemory;
+    const origin=item.feedback?.sourceDoc,doc=full&&origin&&ProjectWriter.docs(active).find(d=>d.id===origin.id);
+    const raw=item.text||item.label||'',text=item.label==='排期'&&when==='今天'?raw.replace(/^今日/,''):raw;
+    return '<span class="v-next">'+(when?'<time class="'+(item.date<=today?'v-due':'')+'">'+esc(item.date<today?'逾期 · '+when:when)+'</time>':'')+
+      '<span>'+esc([assignmentDisplay(item.owner)||item.owner,text].filter(Boolean).join(' · '))+
+      (memory?'<br>'+link(path(active,'memory',memory.id,memory.version),'项目记忆 · v'+Number(memory.version)):'')+
+      (doc?'<br>'+link(path(active,'docs',doc.id,origin.version),esc(doc.title)+' · v'+Number(origin.version)+(doc.version!==origin.version?'（已更新）':'')):'')+'</span></span>'+(full?projectProgress.follow(item,active):'');
+  }
+  function directory(){
+    if(directoryKey!==userKey()){directoryKey=userKey();scope='进行中';q='';}
+    const current=projectProgress.list(rows,feedbackRecords(),reportToday());
+
+    const cards=shortcuts(3);
+    const filters=['进行中','待处理','已结束','已归档','全部'];
+    const header='<div class="v-line v-lead"><div><h1>项目空间 <small>V2</small></h1><p>在办 '+current.length+' 项 · 今天及逾期待处理 '+current.filter(c=>c.due).length+' 项</p></div>'+
+      '<div class="v-tools">'+(globalThis.ProjectBrief?.link()||'')+ProjectAttention.link()+btn('pool',icon('calendar')+' 需求池与排期')+(!workspaceState.access?.publicReadOnly&&(!personnelReadOnly()||workspaceState.access.selfAssignSubject)?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
+    return header+(cards?'<nav class="v-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
+      icon('down')+'</button><div class="v-recent-grid">'+cards+'</div></nav>':'')+
+      '<section class="v-card v-list"><div class="v-line"><div class="v-scopes">'+filters.map(s=>'<button type="button" data-v-scope="'+s+'" aria-pressed="'+(scope===s)+'">'+s+'</button>').join('')+
+      '</div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';
+  }
+  function recordCell(row,note,issue,feedback){
+    if(issue)return '<button class="v-link" '+(issue==='changed'?'data-v-recheck':'data-v-retry')+'="'+row.id+'" type="button">'+
+      (issue==='changed'?'重新核对':'读取失败 · 重试')+'</button>';
+    const record=ProjectRecent.latest(row,{note,feedback,docs:ProjectWriter.docs(row),refs:demandReferences(row)});
+    if(!record)return '<small>暂无记录</small>';
+    const {label,stamp,source}=record,version=source.version?' · v'+source.version:'';
+    const title=['查看'+label+version,stamp.slice(0,16)+(stamp.length>10?' 北京时间':''),'AD-'+row.id].join(' · ');
+    return '<a class="v-record-link" href="'+esc(FlowEvidence.href(row,source))+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+
+      '<span>'+esc(label)+' <span aria-hidden="true">›</span></span><time>'+esc(ProjectRecent.display(stamp,reportToday()))+'</time></a>';
+  }
+  function results(){
+    const target=$('#project-space [data-v-results]');if(!target)return;
+    const feedback=feedbackRecords(),byRow=new Map();
+    for(const f of feedback){
+      if(!byRow.has(f.demandId))byRow.set(f.demandId,[]);
+      byRow.get(f.demandId).push(f);
+    }
+    const current=projectProgress.list(rows,feedback,reportToday()),map=new Map(current.map(c=>[c.row.id,c]));
+    const data=scope==='待处理'?current.filter(c=>c.due).map(c=>c.row):scope==='进行中'?current.map(c=>c.row):
+      rows.filter(r=>scope==='全部'||(scope==='已归档'?r.archived:!r.archived&&r.state==='已结束'));
+    const selected=data.filter(r=>['AD-'+r.id,r.title,demandOwnerText(r)].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
+    target.innerHTML=selected.length?'<div class="v-table-head"><span>项目 / 优先级</span><span>状态</span><span>负责人</span><span>下一步</span><span title="按保存或收录时间，点击查看原记录">最近记录</span></div>'+
+      selected.map(r=>'<div class="v-table-row">'+link(path(r),'<strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+esc(r.priority)+' · '+esc(r.cat)+'</small>','v-name')+
+        '<div>'+status(r)+'</div><span class="v-owner">'+esc(demandOwnerText(r))+'</span><div class="v-step">'+next(map.get(r.id)?.lead)+
+        '<span data-memory-row="'+r.id+'"></span></div><div class="v-record" data-v-record="'+r.id+'" aria-busy="true"></div></div>').join(''):
+      empty('当前没有匹配的项目',q?'换个关键词试试。':scope==='待处理'?'今天没有到期的跟进或排期。':'可以切换范围查看其他项目。');
+    const rendered=new WeakMap();
+    MemoryPanel.directory(target,selected,(node,row,note,issue)=>{
+      const cell=node.closest('.v-table-row').querySelector('.v-record');
+      const pending=note===undefined&&!issue;
+      const html=pending?'':recordCell(row,note,issue,byRow.get(row.id));
+      if(rendered.get(cell)!==html){cell.innerHTML=html;rendered.set(cell,html);}
+      cell.setAttribute('aria-busy',String(pending));
+    });
+  }
+  function projectHeader(row,page){
+    const tools=globalThis.ProjectInbox?.launch(row)||'';
+    const crumb='<div class="v-crumb">'+link('#projects',icon('left')+' 项目空间')+'<span>/</span><label>AD-'+row.id+icon('down')+
+      '<select data-v-switch aria-label="切换项目">'+rows.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>'+esc('AD-'+r.id+' · '+r.title)+'</option>').join('')+'</select></label></div>';
+    return '<div class="v-heading">'+crumb+'<div class="v-line"><div class="v-title"><h1>'+esc(row.title)+'</h1>'+status(row)+'</div>'+
+      '<div class="v-tools">'+tools+(!readOnly(row)?btn('edit',icon('pencil')+' 编辑需求'):'')+'</div></div>'+
+      '<div class="v-meta"><span>'+esc(row.priority)+'</span><span>'+esc(row.cat)+'</span><span>负责人 '+esc(demandOwnerText(row))+'</span><span>研发 '+esc((row.engineers||[]).map(assignmentDisplay).join('、')||'待分配')+'</span>'+
+      (row.visibility==='private'?'<span>仅自己可见</span>':'')+'</div></div>'+
+      '<nav class="v-tabs" aria-label="项目导航">'+Object.entries(sections).map(([key,name])=>
+        '<a href="'+path(row,key)+'" aria-label="'+name+'" '+(key===page?'aria-current="page"':'')+'><span>'+name+'</span>'+
+        '<span class="v-compact">'+compact[key]+'</span></a>').join('')+'</nav>';
+  }
+  function latest(row,refs){
+    const stage=activeSegment(row),ref=refs.filter(r=>r.lines?.length).sort((a,b)=>b.at.localeCompare(a.at))[0];
+    const decision=stage.experimentDecisions?.at(-1);
+    const text=stage.conclusion||decision?.outcome;
+    if(text)return '<p>'+esc(text)+'</p><small>第 '+stage.number+' 段 · 人工记录</small>';
+    if(ref)return '<small>已引用快照 · 第 '+ref.segment+' 段 · '+esc(ref.date)+'</small><p class="v-trim">'+esc(referenceText(ref))+'</p>'+
+      '<a class="v-link" data-open-reference href="'+esc(referenceLink(row,ref))+'">核对原始口径</a>';
+    return '<p class="v-dim">还没有人工结论或报告引用。</p>';
+  }
+  function experiment(row,analysis=false){
+    const linked=hasLinkedExperiment(row),stage=activeSegment(row);
+    const report=linked&&!row.archived?'<button class="v-link" data-experiment-link="'+row.id+'" data-run="'+stage.number+'">查看完整报告</button>':'';
+    const write=analysis&&linked&&!readOnly(row)?btn('analysis',icon('pencil')+' 写实验分析'):'';
+    return '<section class="v-card v-data" data-v-result-for="'+row.id+'">'+heading('实验表现','<div class="v-tools">'+report+write+'</div>')+
+      (linked?'<div class="v-meta"><span>第 '+stage.number+' 段</span>'+(stage.start?'<span>SID 切换 '+esc(stage.start)+'</span>':'')+'<span>主指标 '+esc(demandProfile(row).metricLabel)+'</span><span>'+esc(demandPlacementLabel(row))+'</span></div>'+
+        poolExperimentResult(row,currentExperimentReadouts(row),companyId,true)+(!analysis?'<div data-va-waiting hidden></div>':'')+(demoMode?demoRefillButton(row,stage):''):
+        empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
+  }
+  function overview(row,info){
+    const copy=projectProgress.canCopy(row)?'<button class="v-link" aria-label="复制项目摘要" data-copy-project="'+row.id+'">复制<span>项目</span>摘要</button>':'';
+    const feedback=!readOnly(row)&&row.visibility!=='private'&&row.state!=='已结束'?
+      '<button class="v-link" data-feedback-new="'+row.id+'">记录跟进</button>':'';
+    const actions='<div class="v-tools"><a class="v-link" data-v-reading href="'+path(row,'history','since')+'"'+
+      (ProjectReading.read(row)?'':' hidden')+'>上次阅读后</a>'+feedback+copy+'</div>';
+    const upcoming='<section class="v-card v-priority">'+heading(icon('flag')+' 项目简报',actions)+
+      (copy?'<div data-v-copy-status hidden role="status"></div>':'')+
+      '<div class="vm-next"><b>下一步</b>'+next(info.lead,true)+'</div>'+
+      (info.recorded.length>1?link(path(row,'follow'),'查看全部 '+info.recorded.length+' 项跟进'):'')+
+      '<div data-memory-brief></div>'+
+      '<button hidden class="v-visit" data-v-visit data-memory="question" data-question="上次打开后有哪些变化？">'+
+        '<b>上次打开后</b><span></span>'+icon('right')+'</button></section>';
+    return ProjectAttention.slot(row)+'<div class="v-columns"><div class="v-stack">'+upcoming+
+      experiment(row)+'<section class="v-card">'+heading('结论与引用',link(path(row,'follow'),'查看记录'))+latest(row,info.refs)+'</section>'+
+      '<section class="v-card v-saves">'+heading('最近记录 <small>按保存时间</small>',
+        '<div class="v-tools"><button class="v-link" data-memory="question" data-question="本周有哪些进展？">本周回顾</button>'+
+        link(path(row,'history'),'项目脉络')+'</div>')+
+      '<div data-v-feed aria-busy="true"><small>正在核对最近记录…</small></div></section></div>'+
+      '<div class="v-stack vm-side">'+MemoryPanel.compose(row)+
+      '<section class="v-card">'+heading('项目概述')+
+      '<p class="v-copy">'+esc(row.demandSummary||row.desc||'暂无需求概述')+'</p><dl class="v-facts">'+
+      [['目标',row.metric||'未填写'],['研发排期',[row.planStart,row.planEnd].filter(Boolean).join(' 至 ')||'待排期'],['更新于',stamp(row.updated)]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></section>'+
+      '<section class="v-card" data-vw-project="'+row.id+'">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+
+      ProjectWriter.recent(row)+'<div data-vw-review></div></section></div></div>';
+  }
+  function body(row,page,id,version){
+    if(page==='memory')return MemoryPanel.page(row);
+    if(page==='docs')return ProjectWriter.render(row,id,readOnly(row),version);
+    if(page==='history')return ProjectStory.view(row,id);
+    const info=itemsOf(row);
+    if(page==='follow')return '<div class="v-stack"><section class="v-card">'+heading('跟进与安排')+
+      ([...info.recorded,info.plan].filter(Boolean).map(t=>{
+        const key=t.feedback?'f-'+t.feedback.id:t.ref?'r-'+t.ref.id:'';
+        return '<div class="v-task" data-v-task="'+esc(key)+'">'+next(t,true)+'</div>';
+      }).join('')||empty('暂无待跟进事项'))+
+      '</section><section class="v-card">'+heading('实验结论与引用')+(projectProgress.evidence(row,info.refs,ProjectProof.slot).replace('<details ','<details open ')||latest(row,info.refs))+
+      '</section><section class="v-card">'+feedbackLinked(row)+'</section></div>';
+    if(page==='experiments')return '<div class="v-stack">'+experiment(row,true)+(globalThis.ProjectBrief?.slot(row)||'')+'<div class="request-detail">'+demandExperimentSummary(row,true)+'</div>'+
+      (hasLinkedExperiment(row)?'<section class="v-card">'+heading('分段记录')+allSegments(row).map(stage=>'<div class="v-stage"><div><strong>第 '+stage.number+' 段 · '+(stage.closed?'已封存':'当前')+'</strong>'+
+        '<p>'+esc([stage.start&&'切换日 '+stage.start,stage.closed&&'封存日 '+stage.closed,stage.switchReason||stage.sidChangeReason].filter(Boolean).join(' · '))+'</p>'+
+        '<small>'+esc((stage.experimentArms||[]).map(a=>a.name+' · '+a.sid).join(' / '))+'</small></div>'+
+        (row.archived||!stage.closed?'':'<button class="outline" data-experiment-link="'+row.id+'" data-run="'+stage.number+'">分析本段</button>')+'</div>').join('')+'</section>':'')+'</div>';
+    return overview(row,info);
+  }
+  function locateTask(root,key){
+    if(!/^[fr]-[a-zA-Z0-9_-]{1,78}$/.test(key))return;
+    const id=key.slice(2);
+    // Restrict fallback lookup to records already rendered for this project.
+    // A completed task can still be opened from the original brief.
+    const target=root.querySelector('[data-v-task="'+key+'"]')||(key[0]==='f'?
+      root.querySelector('.feedback-linked [data-feedback-id="'+id+'"]'):
+      root.querySelector('.pp-evidence [data-v-review="'+id+'"]'));
+    if(!target){toast('这条跟进已移除或当前不可见。');return;}
+    target.classList.add('v-matched');
+    if(!target.matches('button'))target.tabIndex=-1;
+    requestAnimationFrame(()=>{
+      if(!target.isConnected)return;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:'center',behavior:'instant'});
+    });
+  }
+  // Only used after an explicit "refresh and recheck" on a stale answer.
+  // Keep the original project open. Don't swap data under a different page,
+  // an editor, an in-flight save or a different account.
+  async function reload(row,active,retry){
+    const start=workspaceState,revision=start.revision,key=userKey(),hash=location.hash;
+    const project=route(hash||'#projects');
+    const editing=()=>!!document.querySelector('.vw-editor,.vm-dialog[open],#detail[open]');
+    if(!project||editing())throw Error('请先保存编辑，再从项目空间重新查阅。');
+    if(!active()||!rows.includes(row))return false;
+    const fresh=demoMode?null:await workspaceRequest('GET',undefined,start.projection==='reporting'?'reporting':'work');
+    if(!active()||hash!==location.hash||key!==userKey())return false;
+    if(start!==workspaceState||revision!==start.revision||databaseBusy||editing())
+      throw Error('工作台刚有修改，请稍后重试。');
+    if(fresh){
+      if(fresh.access?.restricted||fresh.access?.preferenceOwner!==start.access?.preferenceOwner||
+          fresh.access?.managementRole!==start.access?.managementRole)
+        throw Error('登录身份或权限有变化，请刷新工作台。');
+      workspaceState=fresh;
+      if(browserReportStorage())restoreBrowserReportSnapshots();
+      updateRowsFromDatabase();
+    }
+    renderPage(String(row.id)===project[1]?retry:null);
+    return true;
+  }
+  function renderPage(retry){
+    const match=route(window.location.hash||'#projects'),root=$('#project-space');
+    if(!match||!root||workspaceState?.access?.restricted)return;
+    const [,id,page='overview',docId,version,selection]=match;
+    active=id?rows.find(r=>r.id===+id):null;
+    MemoryPanel.unmount();ProjectSync.connect();
+    ProjectVisit.enter(active);
+    if(page==='morning')return ProjectBrief.board(root);
+    if(page==='attention')return ProjectAttention.board(root);
+    if(active)recent(active,page,docId,Number(version)||null);
+    root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
+      projectHeader(active,page)+body(active,page,docId,Number(version)||null);
+    if(!id)results();
+    else if(active&&page==='follow'){void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
+    else if(active&&page==='experiments')globalThis.ProjectBrief?.mount(root,active);
+    else if(active&&page==='history')ProjectStory.mount(root,active,docId,retry?.search);
+    else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
+    else if(active&&['overview','memory'].includes(page)){
+      if(page==='overview'){
+        ProjectAttention.mount(root,active);
+        ProjectDocReview.mount(root.querySelector('[data-vw-project]'),active);
+      }
+      MemoryPanel.mount(root,active,page,docId,Number(version)||null,selection,retry);
+    }
+  }
+  document.addEventListener('click',e=>{
+    const b=e.target.closest?.('#project-space button');
+    if(!b)return;
+    if(b.dataset.vRecheck){
+      const row=rows.find(r=>r.id===Number(b.dataset.vRecheck));
+      if(!row)return;
+      b.disabled=true;
+      void reload(row,()=>b.isConnected).catch(error=>toast(error.message)).finally(()=>{b.disabled=false;});
+      return;
+    }
+    if(b.dataset.vScope){
+      scope=b.dataset.vScope;
+      for(const button of $('#project-space').querySelectorAll('[data-v-scope]'))button.setAttribute('aria-pressed',String(button===b));
+      results();
+    }
+    if(b.dataset.v2==='recent')return openRecent(b);
+    if(b.dataset.v2==='pool')window.location.hash='#demands';
+    if(b.dataset.v2==='refill'&&active&&demoMode&&toggleDemoRefill(active,activeSegment(active))){
+      const card=b.closest('[data-v-result-for]'),parent=card.parentElement;
+      card.outerHTML=experiment(active,!!card.querySelector('[data-v2="analysis"]'));
+      parent.dispatchEvent(new CustomEvent('project-summary-read',{bubbles:true}));
+      parent.querySelector('[data-v2="refill"]')?.focus({preventScroll:true});
+      toast(demoRefill?'已模拟外部数据补齐，已保存的分析不变':'已还原外部数据演练');
+    }
+    if(b.dataset.v2==='analysis'&&active&&!readOnly(active)){
+      try{ProjectWriter.analyze(active);}catch(error){toast(error.message);}
+    }
+    if(b.dataset.v2==='create'&&!workspaceState.access.publicReadOnly)form();
+    if(b.dataset.v2==='edit'&&active&&!readOnly(active))form(active);
+  });
+  document.addEventListener('input',e=>{
+    if(e.target.matches?.('#project-space .v-list .v-search input[type=search]')){q=e.target.value;results();}
+  });
+  document.addEventListener('change',e=>{
+    if(e.target.matches?.('[data-v-switch]')){
+      const [,,page]=route(window.location.hash);
+      window.location.hash=path({id:e.target.value},page||'overview');
+    }
+  });
+  return {route,render:renderPage,reload,path,listPath,userKey,read,recent};
+})();

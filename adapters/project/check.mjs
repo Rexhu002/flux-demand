@@ -1,0 +1,85 @@
+// Local rehearsal only. No inherited settings, remote services, credentials or installed dependencies.
+import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+import {projectClient} from './client.mjs';
+import {verifiedInfoflowReceiver} from '../infoflow/bridge.mjs';
+
+export async function rehearseProject(visit){
+  const dir=await mkdtemp(join(tmpdir(),'flowdesk-bridge-')),password=randomUUID(),token=randomUUID(),im=randomUUID();
+  const company='default',demandIds=['1001'],apps=[
+    {id:'local',company,label:'本地分析助手',demandIds,token,actions:['project.context.read','project.sid.read','analysis.submit','memory.propose']},
+    {id:'group',company,label:'项目群机器人',demandIds,token:im,actions:['memory.propose']}];
+  const app=spawn(process.execPath,['server/local.mjs'],{cwd:new URL('../../',import.meta.url),env:{
+    DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps)}});
+  try{
+    const [ready]=await once(app.stdout,'data',{signal:AbortSignal.timeout(15000)});
+    const url='http://'+String(ready).match(/127\.0\.0\.1:\d+/)[0];
+    async function owner(path,body){
+      const result=await fetch(url+path,{method:body?'POST':'GET',headers:{
+        authorization:'Basic '+Buffer.from('owner:'+password).toString('base64'),'content-type':'application/json'},
+        body:body?JSON.stringify(body):undefined,redirect:'error'});
+      assert.equal(result.status,200,'登录用户请求失败 '+path);return result.json();
+    }
+    const now=Date.now(),day=d=>new Date(now+28800000+d*86400000).toISOString().slice(0,10);
+    const row={id:1001,title:'推荐卡排序',owner:'',cat:'广告体验',priority:'P1 高',state:'实验中',analysisMetric:'deep',
+      sidStart:day(-4),expStart:day(-3),sid:'B1,B2',placements:['推荐卡'],created:day(-7),updated:day(-4),logs:[],
+      experimentArms:[{role:'control',name:'基线',sid:'A1,A2',share:60,strategy:'默认排序'},
+        {role:'treatment',name:'策略 B',sid:'B1,B2',share:40,strategy:'调整排序'}]};
+    const others=[{...row,id:1002,title:'搜索页卡片频控',state:'开发中',sid:'',sidStart:'',expStart:'',
+      experimentArms:undefined,planEnd:day(1),projectDocs:[{id:'plan',kind:'方案',title:'频控策略评审',body:'测试项目',version:1,updated:new Date(now).toISOString()}]},
+      {...row,id:1003,title:'预算分配策略',state:'待排期',sid:'',sidStart:'',expStart:'',experimentArms:undefined},
+      {...row,id:1004,title:'私密样本',visibility:'private'}];
+    await owner('/api/workspace',{revision:0,changes:[row,...others].map(v=>({c:'demands',k:String(v.id),v}))});
+    const enable=(connector,enabled=true,generation='')=>owner('/api/agent/v1/connectors',{connector,enabled,generation});
+    const client=projectClient({url,company,token});
+    await assert.rejects(client.capabilities(),{status:401});
+    await enable('local');await enable('group');
+    assert.deepEqual((await client.capabilities()).actions,apps[0].actions);
+    const list=await Array.fromAsync(client.projects());
+    assert.deepEqual(list.map(i=>i.demandId),['1001']);
+    const snapshot=await client.context(list[0].demandId),exp=snapshot.experiment;
+    const [control,treatment]=exp.arms;
+    assert.deepEqual(control.sids,['A1','A2']);assert.deepEqual(treatment.sids,['B1','B2']);
+    console.log('PASS authorized project and current segment with a standalone client');
+    const values=(a,b)=>({[control.id]:a,[treatment.id]:b});
+    const result={schemaVersion:1,analysisId:'mock-1',demandId:snapshot.project.demandId,segment:exp.segment,configVersion:exp.configVersion,
+      generatedAt:new Date(now).toISOString(),skill:{id:'lead-quality',version:'1.2'},scope:{...exp.ordinary,placements:exp.placements,
+        armIds:exp.arms.map(a=>a.id),aggregation:'sid_macro_mean'},
+      provenance:{provider:'demo',jobRef:'sample-job',coverage:'complete',dataThrough:day(-1)},
+      facts:[{key:'valid',label:'线索有效率',unit:'%',values:values(26.2,28.4)},
+        {key:'valid',label:'线索有效率',aggregation:'pooled_weighted',unit:'%',values:values(26,28.1)}],
+      qualityChecks:[{key:'missing',label:'未关联',value:3,unit:'条',status:'review'},
+        {key:'conflict',label:'跨组冲突',value:0,unit:'条',status:'ok'}],
+      inferences:['组间差异可能受线索来源结构影响。'],limitations:['3 条未关联线索未纳入有效率。'],
+      recommendations:['先复查未关联记录，再对比两组来源结构。']};
+    const wait={...result,analysisId:'mock-pending',facts:[],qualityChecks:[],inferences:[],limitations:['仅发现分区，还未确认写入。'],
+      recommendations:['请等待数据补齐。'],provenance:{...result.provenance,coverage:'pending',dataThrough:null}};
+    await client.analysis(snapshot,wait);
+    const receipt=await client.analysis(snapshot,result);
+    assert.equal((await client.analysis(snapshot,result)).id,receipt.id);
+    const path='/api/agent/v1/analysis-results?ids=1001';
+    assert.equal((await owner(path)).items[0].id,receipt.id);
+    console.log('PASS received analysis, pending history and idempotent replay');
+    const proposal=await client.observation({demandId:'1001',type:'comment',sourceId:'example-comment',version:'1',
+      occurredAt:new Date(now).toISOString(),summary:'批注提到核实关联缺口，需负责人确认。'});
+    assert.equal(proposal.status,'pending');
+    const receive=verifiedInfoflowReceiver({url,company,token:im,botId:'77',groups:[{id:'90',senders:['31'],observations:true}]},fetch,()=>{});
+    await receive({groupid:'90',message:{header:{fromuserid:'31',servertime:now,msgtype:'MIXED',messageid:'9007199254740993'},
+      body:[{type:'AT',robotid:77},{type:'TEXT',content:'AD-1001 记阻塞 归因数据仍在复核'}]}});
+    assert.equal((await owner('/api/agent/v1/observations?demandId=1001')).count,2);
+    assert.equal((await owner('/api/workspace')).revision,1);
+    console.log('PASS two separate pending inputs, no workspace write or actual IM');
+    await visit?.({url,password,owner,client,snapshot,result});
+  }finally{
+    if(app.exitCode===null&&app.signalCode===null){const exit=once(app,'close');app.kill();await exit;}
+    await rm(dir,{recursive:true,force:true});
+  }
+}
+
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))await rehearseProject();

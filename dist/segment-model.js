@@ -17,11 +17,17 @@ function activeSegment(row){
 function sidNextDay(date){
   return date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date))?revDay(date,1):'';
 }
+// The configured A/B lower bound is not a statement that data has arrived.
+// DID has separate pre/post windows. Inherited starts still skip switch days.
+function ordinaryFirst(stage){
+  return [stage.expStart,stage.expStartMode!=='inherit'&&sidNextDay(stage.sidStart||stage.start),
+    sidNextDay(stage.launchDate)].filter(Boolean).sort().at(-1)||'';
+}
 // Only the ordinary A/B window can cross a segment boundary. Never copy measurements.
 function previousStatistics(previous,switchDay){
   if(!previous||previous.deleted||!hasExistingSegment(previous)||!sidNextDay(switchDay))return null;
   const inherited=previous.expStartMode==='inherit',sid=previous.sidStart||previous.start;
-  const first=[previous.expStart,!inherited&&sidNextDay(sid),sidNextDay(previous.launchDate)].filter(Boolean).sort().at(-1);
+  const first=ordinaryFirst(previous);
   const through=[revDay(switchDay,-1),previous.expEnd].filter(Boolean).sort()[0];
   if(!sidNextDay(first)||first>through||(sid&&sid>switchDay))return null;
   const priorSwitchDays=inherited?[...new Set([...(previous.priorSwitchDays||[]),sid].filter(Boolean))]:[];
@@ -70,5 +76,5 @@ function withDemandPlacements(row,placements){
   if(placements.length<2)delete next.mergeTrackingPlacements;
   return next;
 }
-return {segmentLabel,activeSegment,sidNextDay,previousStatistics,carryExplanation,switchSegment,hasExistingSegment,withDemandPlacements};
+return {segmentLabel,activeSegment,sidNextDay,ordinaryFirst,previousStatistics,carryExplanation,switchSegment,hasExistingSegment,withDemandPlacements};
 })();

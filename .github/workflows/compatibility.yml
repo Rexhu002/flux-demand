@@ -77,7 +77,10 @@ jobs:
           npm ci --prefix .github/qa --ignore-scripts --no-audit --no-fund
           node scripts/build-worker.mjs
           node .github/qa/screens.cjs outputs/qa/ui
+          node .github/qa/project-bridge.cjs outputs/qa/bridge
           node .github/qa/project-inbox.cjs outputs/qa/inbox
+          node .github/qa/project-space.cjs outputs/qa/project-space
+          node .github/qa/project-memory.cjs outputs/qa/project-memory
       - name: Read previous successful main measurements when available
         if: github.event_name == 'push'
         continue-on-error: true

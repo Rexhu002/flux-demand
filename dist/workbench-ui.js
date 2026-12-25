@@ -6,7 +6,7 @@ const findInput = document.getElementById('find-query');
 const findResults = document.getElementById('find-results');
 function drawFinder(){
   const term=findInput.value.trim().toLocaleLowerCase();
-  const pages=Object.values(workspaceRoutes).filter(name=>(name!=='工作助理'||canUseWorkAssistant())&&(name!=='数据管理'||canViewSchedules())&&name.toLocaleLowerCase().includes(term));
+  const pages=Object.values(workspaceRoutes).filter(name=>(name!=='工作助理'||canUseWorkAssistant())&&(name!=='数据管理'||canViewSchedules())&&(name+navName(name)).toLocaleLowerCase().includes(term));
   const matches=new Map();
   const demands=rows.filter(r=>{
     if(r.archived)return false;
@@ -29,7 +29,7 @@ function drawFinder(){
       '" aria-label="查看'+title+'第 '+esc(segment)+' 段实验">第 '+esc(segment)+' 段实验</button></div>';
   };
   const group=(label,items)=>items.length?'<section><h3>'+label+'</h3>'+items.join('')+'</section>':'';
-  findResults.innerHTML=group('页面',pages.map(n=>'<button type="button" data-find-page="'+esc(n)+'"><span>'+esc(n)+'</span>'+icon('right')+'</button>'))+
+  findResults.innerHTML=group('页面',pages.map(n=>'<button type="button" data-find-page="'+esc(n)+'"><span>'+esc(navName(n))+'</span>'+icon('right')+'</button>'))+
     group(term?'需求':'优先需求',demands.slice(0,limit).map(entry))||
     '<p role="status">没有匹配的页面或需求。</p>';
 }
@@ -72,7 +72,8 @@ finder.addEventListener('click',event=>{
   if(item.dataset.findPage){
     document.querySelector('#mainnav [data-nav="'+CSS.escape(item.dataset.findPage)+'"]').click();
     document.getElementById('pagetitle').focus();
-  }else details(Number(item.dataset.findRow));
+  }else if(projectEdition)window.location.hash=ProjectSpace.path({id:Number(item.dataset.findRow)});
+  else details(Number(item.dataset.findRow));
 });
 document.getElementById('find-launch').addEventListener('click',openFinder);
 const railToggle=document.getElementById('rail-toggle');

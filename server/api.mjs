@@ -1,9 +1,11 @@
 import {splitSidChange,hydrateSidDaily,sidPageStatements} from './sid-storage.mjs';
 import '../dist/followup.js';
 import '../dist/home-series.js';
+import '../dist/project-docs.js';
 import {experimentConfigWrites} from './experiment-sources.mjs';
 import {privateAccessPlan,privacyStatements,projectVisibleRecords,visibilityPrincipal} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
+import {memoryFollowGuard} from './project-memory.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
 const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems','feedback'];
@@ -220,6 +222,18 @@ function identity(collection,row){
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     const instant=s=>text(s,32)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;
     const statuses=['待跟进','跟进中','已处理'];
+    if(row.sourceMemory!==undefined){
+      const record=row.sourceMemory;
+      if(!row.demandId||!record||!text(record.id,80)||!/^[a-zA-Z0-9_-]+$/.test(record.id)||
+        !Number.isSafeInteger(record.version)||record.version<1||Object.keys(record).length!==2)invalid('请核对关联的项目记忆');
+    }
+    if(row.sourceDoc!==undefined){
+      const doc=row.sourceDoc;
+      if(!row.demandId||!doc||!text(doc.id,64)||!/^[a-zA-Z0-9_-]+$/.test(doc.id)||
+        !Number.isSafeInteger(doc.version)||doc.version<1||Object.keys(doc).length!==2)invalid('请核对跟进关联的项目文档');
+    }
+    if(row.sourceDocMark!==undefined&&(!row.sourceDoc||!text(row.sourceDocMark,24)||
+       !/^[a-z0-9]{1,7}-[a-z0-9]{1,7}-[a-z0-9]{1,7}$/.test(row.sourceDocMark)))invalid('请核对跟进关联的文档条目');
     if(!text(row.id,80)||!/^[a-zA-Z0-9-]+$/.test(row.id)||!text(row.text,2000)||!row.text.trim()||
       !day(row.meetingDate)||!text(row.meeting,120)||!text(row.owner,256)||(row.dueDate!==''&&!day(row.dueDate))||
       (row.demandId!==null&&(!Number.isSafeInteger(row.demandId)||row.demandId<1))||!statuses.includes(row.status)||
@@ -307,6 +321,9 @@ function identity(collection,row){
        new Set(row.owners).size!==row.owners.length||row.owners.length>0&&row.owner!==row.owners.join('、')))invalid('需求负责人名单无效');
     if(row.visibility!==undefined&&!['workspace','private'].includes(row.visibility))invalid('无效的可见范围');
     if(row.analysisMetric!=null&&!['','cost','imp','click','deep','ctr','cvr','cpa'].includes(row.analysisMetric))invalid('请选择有效的实验主指标');
+    if(row.projectDocs!==undefined){
+      try{globalThis.ProjectDocs.validate(row.projectDocs);}catch(error){invalid(error.message);}
+    }
     if(row.demandSummary!=null&&(typeof row.demandSummary!=='string'||row.demandSummary.length>4000))invalid('需求概述最多 4000 字');
     if(row.prdUrl!=null && row.prdUrl!==''){
       if(typeof row.prdUrl!=='string'||row.prdUrl.length>2048)invalid('PRD 文档链接无效');
@@ -476,6 +493,7 @@ function homeDemand(row,compactFacts=false){
   }
   const summary=compact(row);
   delete summary.weeklyNotes;
+  delete summary.projectDocs;
   if(row.reportReferences)summary.reportReferences=row.reportReferences.filter(r=>r.action).map(({id,owner,segment,review,action,result,state})=>({id,owner,segment,review,action,result,state}));
   if(!row.archived && row.sidDaily?.length && (row.experimentArms?.length || row.metricGroups?.length)){
     const packed=compactFacts&&FlowHomeSeries.pack(row.sidDaily);
@@ -644,6 +662,14 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   if(!patch||!Number.isSafeInteger(patch.revision)||patch.revision<0||!Array.isArray(patch.changes)||!patch.changes.length)invalid('缺少版本或变更记录');
   const version=patch.demandVersion;
   const scoped=version!==undefined,change=patch.changes[0];
+  if(patch.feedbackReview!==undefined){
+    const review=patch.feedbackReview;
+    if(!actor?.managementRole)invalid('当前账号不能核对手记',403);
+    if(patch.origin||patch.changes.length!==1||change?.c!=='feedback'||!change.v?.sourceMemory||
+      change.v.status!=='已处理'||!review||Object.keys(review).length!==2||
+      !Number.isSafeInteger(review.version)||review.version<=change.v.sourceMemory.version||
+      !['resolved','supported','refuted'].includes(review.state))invalid('请单独核对跟进与手记版本');
+  }
   if(scoped&&(typeof version!=='string'||version.length>80||patch.changes.length!==1||change?.c!=='demands'||!change.v||patch.origin))invalid('单需求保存需要有效的需求版本');
   const requestId=request.headers.get('Idempotency-Key')??patch.requestId;
   const replay=await auditRequestKey(db,company,actor,requestId,raw);
@@ -675,10 +701,6 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
     if((current.rank??null)!==(change.v.rank??null)||Boolean(current.archived)!==Boolean(change.v.archived))invalid('排序或归档需按工作区版本保存',409);
     expectedRevision=current.revision;
   }
-  const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?'+accessClause)
-    .bind(token,company,expectedRevision,...accessArgs)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
-    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?'+accessClause).bind(token,expectedRevision,...accessArgs)];
-  const casIndex=batch.length-1;
   const writeVersion='r'+(expectedRevision+1);
   // Group small rows into bounded JSON parameters to stay within D1 limits.
   let chunk=[],bytes=0;
@@ -770,6 +792,17 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   }
   const guard=auditWriteGuard(company,token);
   const privacyEdits=await privateAccessPlan(db,company,patch.changes,actor);
+  // Both sizes of backup import preserve historical pointers. A workspace
+  // snapshot does not include the separately authorized memory journal.
+  const linked=patch.origin==='backup'?null:memoryFollowGuard(company,patch.changes,patch.feedbackReview);
+  if(linked){
+    accessClause+=linked.sql;
+    accessArgs.push(...linked.args);
+  }
+  const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?'+accessClause)
+    .bind(token,company,expectedRevision,...accessArgs)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
+    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?'+accessClause).bind(token,expectedRevision,...accessArgs)];
+  const casIndex=batch.length-1;
   await validateObservationDates(db,company,patch.changes);
   await keepAssistantHistory(db,company,patch.changes);
   batch.push(...privacyStatements(db,company,privacyEdits,guard));
@@ -810,6 +843,10 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   }
   if(result[casIndex].meta.changes!==1){
     const concurrencyReplay=await replay?.lookup();
+    if(linked&&concurrencyReplay==null){
+      const {results}=await db.prepare('SELECT 1 WHERE 1'+linked.sql).bind(...linked.args).all();
+      if(!results.length)return reply({error:'关联手记已变化或不可用。请先核对当前项目的最新手记。',code:'MEMORY_SOURCE_CHANGED'},409);
+    }
     if(scoped&&concurrencyReplay==null&&attempt<2){
       return commitWorkspace(new Request(request.url,{method:'POST',headers:request.headers,body:raw}),db,company,actor,attempt+1);
     }

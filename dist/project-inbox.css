@@ -18,6 +18,8 @@
 #project-inbox article{border:1px solid var(--edge);padding:16px;border-radius:12px;margin:12px 0}
 #project-inbox .pi-tag{background:var(--leaf);color:var(--forest);border-radius:5px;padding:3px 8px;font-size:12px}
 #project-inbox .pi-tag[data-state=stale]{background:var(--canvas);color:var(--accent-ink)}
+#project-inbox .pi-reference{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+#project-inbox .pi-reference button{min-height:32px;font-size:.875rem}
 #project-inbox .pi-empty{text-align:center;padding:40px 12px}
 #project-inbox :is(small,p,summary){color:var(--muted);font-size:13px;line-height:1.65;margin:4px 0}
 #project-inbox summary{cursor:pointer}
@@ -39,3 +41,118 @@
   #project-inbox .pi-diff div{grid-template-columns:1fr 1.45fr .25fr 1.45fr}
   #project-inbox footer button{font-size:12px;padding-inline:7px}
 }
+
+.top [data-agent-chat]:not([hidden]){display:inline-flex;align-items:center;gap:6px;color:var(--forest);background:var(--leaf);border-radius:9px;padding:7px 10px;font-size:.875rem;white-space:nowrap}
+.top [data-agent-chat][hidden]{display:none!important}
+#project-inbox [data-tab] b{background:var(--leaf);color:var(--forest);border-radius:999px;padding:2px 6px}
+#project-inbox blockquote{margin:10px 0 0;border-left:3px solid var(--forest);padding:4px 10px;color:var(--subtle);line-height:1.6;font-size:.875rem}
+#project-inbox blockquote b{margin-right:10px;color:var(--ink)}
+#project-inbox.pi-chat{height:min(690px,88dvh)}
+#project-inbox.pi-chat .pi-body{display:flex;flex:1;min-height:0;padding-block:12px}
+#project-inbox .pc-shell{display:flex;flex-direction:column;width:100%;min-width:0;gap:10px}
+#project-inbox .pc-tools,#project-inbox .pc-short,#project-inbox .pc-compose{display:flex;gap:8px;align-items:center}
+#project-inbox .pc-tools select{flex:1;font-size:.875rem}
+#project-inbox .pc-tools [data-talk-mode]{flex:0 0 105px}
+#project-inbox .pc-tools button{font-size:.875rem;color:var(--subtle);white-space:nowrap}
+#project-inbox .pc-log{flex:1;overflow:auto;min-height:80px;overscroll-behavior:contain;display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:6px 4px 10px 0}
+#project-inbox .pc-log>div{border-radius:12px;padding:10px 14px;line-height:1.65;font-size:1rem;max-width:94%;white-space:pre-wrap;overflow-wrap:anywhere;flex:none}
+#project-inbox .pc-assistant{background:var(--canvas)}
+#project-inbox .pc-log small{display:block;margin:0 0 4px;color:var(--subtle)}
+#project-inbox .pc-user{align-self:flex-end;background:var(--leaf);color:var(--ink)}
+#project-inbox .pc-log .pc-hello{margin:auto;text-align:center;white-space:normal;max-width:340px}
+#project-inbox .pc-compare+.pc-hello{display:none}
+#project-inbox .pc-hello strong{font-size:1.2rem}
+#project-inbox .pc-hello p{font-size:.94rem;line-height:1.8;color:var(--subtle)}
+#project-inbox .pc-short{flex-wrap:wrap;gap:6px}
+#project-inbox .pc-short button{font-size:.875rem;color:var(--ink);border:1px solid var(--edge);padding:6px 9px;border-radius:9px}
+#project-inbox :is(.pc-short button,.pc-tools button):hover,.top [data-agent-chat]:hover{background:var(--canvas)}
+#project-inbox .pc-compose{padding:10px 12px;border:1px solid var(--edge);border-radius:12px;align-items:flex-end}
+#project-inbox .pc-compose:focus-within{border-color:var(--forest)}
+#project-inbox textarea{resize:none;outline:none;border:none;min-width:0;background:transparent;color:var(--ink);flex:1;font:inherit;font-size:1rem;line-height:1.6}
+#project-inbox .pc-note{margin:0;text-align:center}
+#project-inbox .pc-ai small{display:block}
+@media(max-width:1000px){.top [data-agent-chat] span{display:none}}
+@media(max-width:540px){
+  #project-inbox.pi-chat{height:94dvh;max-height:94dvh}
+  #project-inbox .pc-tools{gap:5px}
+  #project-inbox .pc-tools small{font-size:.75rem}
+  #project-inbox .pc-tools [data-talk-mode]{flex-basis:88px}
+  #project-inbox .pc-short{gap:5px}
+  #project-inbox .pc-short button{padding:5px 7px}
+  #project-inbox .pc-note{font-size:.75rem}
+}
+
+/* The V2 chat keeps read shortcuts on one line. Change templates open on
+   demand, outside the log. Each answer links to its own cited edition. */
+#project-inbox.pi-chat:has(.pc-project){width:708px;max-width:calc(100vw - 22px);height:min(786px,92dvh);max-height:94dvh}
+#project-inbox .pc-project .pc-short{flex-wrap:nowrap;gap:6px;justify-content:flex-start}
+#project-inbox .pc-change{position:relative;margin-inline-start:auto}
+#project-inbox .pc-change summary{display:flex;align-items:center;gap:7px;list-style:none;font-size:.88rem;font-weight:580;cursor:pointer;
+  border-radius:8px;padding:6px 8px;color:var(--forest);white-space:nowrap}
+#project-inbox .pc-change summary::-webkit-details-marker{display:none}
+#project-inbox .pc-change summary::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:translateY(2px) rotate(-45deg)}
+#project-inbox .pc-change[open] summary::after{transform:translateY(-2px) rotate(135deg)}
+#project-inbox .pc-change[open] summary,#project-inbox .pc-change summary:hover{background:var(--leaf)}
+#project-inbox .pc-change>div{position:absolute;bottom:calc(100% + 5px);right:0;z-index:3;width:207px;padding:6px;
+  background:var(--surface);border:1px solid var(--edge);border-radius:11px;box-shadow:0 8px 24px #132a2017}
+#project-inbox .pc-change button{width:100%;border:0;text-align:left;padding:8px 10px;border-radius:6px}
+#project-inbox .pc-change small{display:block;line-height:1.5;padding:6px 10px;color:var(--muted)}
+#project-inbox .pc-template-guard{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:7px 10px;border-radius:8px;background:var(--canvas)}
+#project-inbox .pc-template-guard small{flex:1 1 135px;color:var(--ink);line-height:1.5}
+#project-inbox .pc-template-guard button{font-size:.875rem;min-height:32px}
+#project-inbox .pc-prepared{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+#project-inbox .pc-prepared small{flex:1 1 132px;color:var(--subtle);line-height:1.5}
+#project-inbox .pc-prepared button{font-size:.875rem;min-height:32px}
+#project-inbox .pc-prepared [data-pc-discard]{color:var(--subtle)}
+#project-inbox .pc-project .pc-log{gap:10px}
+#project-inbox .pc-project .pc-ai .assistant-model-controls{flex-wrap:nowrap}
+#project-inbox .pc-project .pc-ai .assistant-model-controls label{display:flex;gap:6px;align-items:center;flex:1 1 100px;min-width:0;white-space:nowrap}
+#project-inbox .pc-project .pc-ai .assistant-model-controls select{min-width:50px;flex:1;max-width:28em}
+#project-inbox .pc-project .pc-ai small{margin:3px 0 0}
+#project-inbox .pc-project .pc-ai [data-assistant-model-refresh]{flex:none}
+#project-inbox .pc-model .pc-links{margin:7px 0 0}
+#project-inbox .pc-log .pc-records{white-space:normal;width:100%;max-width:100%;padding:12px 15px;line-height:1.55}
+#project-inbox .pc-records :is(.pc-article-head,.pc-caption,.pc-answer-actions){display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px}
+#project-inbox .pc-records :is(.pc-article-head,.pc-caption){justify-content:space-between}
+#project-inbox .pc-records small{font-size:.83rem;line-height:1.5;margin:0;color:var(--muted)}
+#project-inbox .pc-records .pc-caption small{flex:1 1 170px}
+#project-inbox .pc-records strong{font-weight:620}
+#project-inbox .pc-records section{padding-top:6px}
+#project-inbox .pc-records section+section{border-top:1px solid var(--edge);margin-top:10px}
+#project-inbox .pc-records p{font-size:.94rem;line-height:1.65;white-space:pre-wrap;margin:3px 0 0}
+#project-inbox .pc-records .pc-links{margin:0}
+#project-inbox .pc-records .vm-draft{margin-inline-start:auto}
+#project-inbox .pc-records .vm-picks{width:100%}
+#project-inbox .pc-records .pc-explain{margin-top:6px}
+#project-inbox .pc-records .pc-answer-actions:not(:empty){margin-top:4px}
+@media(max-width:540px){
+  #project-inbox.pi-chat:has(.pc-project){height:94dvh}
+  #project-inbox .pc-project .pc-short{gap:4px}
+  #project-inbox .pc-project .pc-short>button{padding:6px 7px}
+  #project-inbox .pc-project .pc-change summary{padding-inline:5px}
+  #project-inbox .pc-log .pc-records{padding:10px 12px}
+}
+@media(max-width:370px){
+  #project-inbox .pc-project .pc-short>button{padding:6px 5px;font-size:.81rem}
+  #project-inbox .pc-project .pc-change summary{font-size:.81rem;padding-inline:3px}
+}
+
+#project-inbox .pc-paper{display:flex;align-items:center;gap:8px;background:var(--canvas);border-radius:8px;padding:5px 10px;min-width:0;font-size:.875rem}
+#project-inbox .pc-paper span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#project-inbox .pc-paper small{flex:none;white-space:nowrap;color:var(--subtle);margin-right:auto}
+#project-inbox .pc-paper button{padding:5px 3px;white-space:nowrap;font-size:inherit}
+@media(max-width:520px){
+  #project-inbox .pc-paper{gap:5px;padding:3px 6px;font-size:.8125rem}
+  #project-inbox .pc-paper button{padding:6px 2px}
+}
+
+#project-inbox .pc-paper-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0;padding-block:3px;background:var(--canvas)}
+@media(min-height:660px){
+  #project-inbox .pc-paper-nav{position:sticky;top:-2px;z-index:1}
+  #project-inbox .pc-log:has(.pc-paper-nav){scroll-padding-block-start:48px}
+}
+#project-inbox .pc-paper-nav select{width:auto;min-width:0;font-size:.84rem;padding:4px 24px 4px 8px;min-height:32px;height:auto}
+#project-inbox .pc-paper-nav span{display:flex;align-items:center;gap:6px;margin-left:auto}
+#project-inbox .pc-paper-nav button{width:32px;height:32px;padding:0;font-size:1.25rem;border:1px solid var(--edge);border-radius:8px;color:var(--ink);line-height:1}
+#project-inbox .pc-paper-nav button:disabled{opacity:.4}
+#project-inbox .pc-paper-nav button:enabled:hover{background:var(--canvas)}

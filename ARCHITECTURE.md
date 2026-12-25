@@ -2,6 +2,65 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+### V2 本地分析与早间简报
+
+[服务入口](server/agent.mjs)绑定公司、启用批次和项目范围。[项目通道](server/agent-projects.mjs)对应用只开放授权项目快照和分析回执，对管理用户提供本段汇总与历史。[日期窗口](server/experiment-sources.mjs)和原外部取数共用分组及完整日规则。写入[独立分析表](drizzle/0032_project_analysis.sql)前重查权限和版本。分析与[早间简报](dist/project-brief.js)不改变项目或实验结论。
+
+[接入说明](scripts/项目分析接入.md) · [本地客户端与校验](adapters/project/client.mjs) · [隔离演练](adapters/project/check.mjs) · [接口测试](tests/project-bridge.test.mjs) · [浏览器验证](.github/qa/project-bridge.cjs)
+
+### V2 项目提醒
+
+- [输入与范围](dist/project-sense.js)识别可分开的短句、待办草稿和需复核的放量决定。[核对框](dist/project-capture.js)由手记和对话复用，确认后通过 [store](dist/memory-store.js) 调用 [同一命令模型](dist/memory-model.js)。服务端 [project-memory](server/project-memory.mjs) 用一次带版本与权限校验的批量插入和同事务审计。使用原表和幂等键，无新增迁移。公开演练一次写入本地存储。
+- `POST /api/project-memory?id=…` 的 `op=capture` 接受 `demandVersion`、`eventId`、可选 `via=chat`、1 至 6 个 `parts`。每项仅含 `kind` 与 `text`，每项最多 500 字，合计最多 2,000 字。回执 `items` 按确认顺序，各有独立版本。新增本地手记类型 `action`，公司 IM 的 `memory.propose` 仍使用原类型集合。
+- `GET /api/project-memory?id=…&view=capture&thread=…&version=…` 核对当前项目可见范围与指定手记最新版本。按需读取同次仍有效的记录。分页首屏在决定可能缺失时可附加一对 `decisionPair`，补查最多 32 条本段相关放量决定。分页游标、筛选导出和历史版本不混入补查内容。
+- [实验快照](dist/project-writer.js)用已有概览的数字字段计算配对天数。[关注条件](dist/project-focus.js)在截短手记前识别等待条件，以项目实验配置的变化标记核对，标记不用于鉴权。数值比较、分段和轮询沿用原逻辑。[材料选择](dist/project-attachments.js)只在用户展开后按问题和当前已读记录排序，不改变模型请求和授权边界。
+
+[短追问](dist/project-recall.js) 只针对紧邻的本项目手记回答。通过现有 `history + revision` 按权限重读，查上一决定需复核当前版与前版的头版本一致。草稿、文字和选择不写入业务存储。入口在 `memory-panel.js` 和 `project-chat.js`，模拟站点复用同一只读路径。
+
+`POST /api/project-memory` 的 `op=supersede` 在同一手记上追加新决定，沿用原作者、项目版本、手记版本、可见范围、幂等和审计校验。传 `id`、`baseVersion`、`demandVersion`、`eventId` 和 `text`，可选 `reason`、`doc`。来自对话可传 `via: "chat"`，与 `doc` 互斥。`dist/project-decision.js` 复用已取回的可见手记，提交时仍校验所选版本。`GET /api/project-memory?id=…&view=story` 从版本记录中按页读取当前可见手记与每次更换决定前的版本。旧版有 `replacedBy`，只供回顾，不进入默认查阅。文档摘录依据首版关联。数据库无需额外迁移。
+
+[相同表述](dist/memory-matches.js) 按类型和原文建立当前可见版本索引。`memoryAssociations` 在记录读取的项目和权限范围内匹配已保存的候选，不接受查询者传入的文本。`view=extracts` 可选返回 `matches[{line,related}]`，人工核对群消息的列表可包含 `related`。仅提供记录定位和展示字段。原文档行的已收录关系优先。
+
+[恢复判断](dist/memory-recovery.js)在浏览器、服务端和 Worker 共用。[线索确认](server/agent-memory.mjs)只在显式关联时追加原线程的核对版本，使用原手记版本检查、审核人的当前权限和来源授权。回执与插入通过本次事件的随机标识关联。未关联时保留原有幂等键。Web 入口先加载判断规则再加载选择控件。
+
+[阻塞关联](dist/project-resolution.js) 由随手记、对话共用。GET `/api/project-memory?id=…&kind=blocker&state=open` 也支持 `resolved`，`kind=hypothesis` 支持 `open`、`supported` 和 `refuted`。按最新版本筛选后分页。写入沿用 `verify` 和 `baseVersion`，仅有明确解决说明的对话确认可加 `via=chat`，作为解决方式保留，不覆盖原始出处。
+
+[个人阅读位置](dist/project-reading.js) 按当前工作区、账号与项目隔离。只在浏览器保存时间与最多 1024 对记录、版本摘要值。对照时先匹配未变版本再匹配更新，避免相同时间戳覆盖。项目脉络与本地对话共用当前权限下的记录投影，不从标记还原正文。
+
+`dist/project-focus.js` 负责纯规则，`dist/project-attention.js` 统一组装目录、概览和本地问答。复用 `project-progress.js` 的到期和跟进、`project-inbox.js` 的待确认计数、`project-writer.js` 的分段快照与 `project-docs.js` 的文档依据。展示键只用来识别本地忽略项，不能作为授权凭据。服务端的紧凑投影与演练共用同一组筛选规则。改动请跑 `tests/project-focus.test.mjs`、`tests/project-memory.test.mjs`、`tests/project-agent.test.mjs` 和项目记忆浏览器走查。
+
+## 项目空间 V2
+
+[手记更新](dist/project-sync.js)在同一浏览器、账号与公司之间转发项目编号。自托管用 BroadcastChannel，演练复用浏览器已有的存储变化。只发送失效通知。目录、脉络、手记、摘录和引用仍由接收端各自授权读取。切页释放订阅，重查只走本地问答分支。
+
+[对话手记](dist/project-journal.js)只识别用户输入并提供本地预览。[项目对话](dist/project-chat.js)在模型分流前处理预览，用户确认后复用 `FlowMemoryStore` 与手记的版本检查。变更指令、IM 线索与助理答复各有独立路径。手记预览不提交建议，也不把确认的文字混进模型历史。
+
+[复核引用规则](dist/memory-proof.js)对服务端工作区已有的 `reportReferences` 校验项目内版本及分段。[复核界面](dist/project-proof.js)复用原报告的明细渲染和链接。复核时的 `verificationRef` 指向引用 ID 和当时时间，保留必要范围及内容变化标记，不保存第二份原始实验数据。有效性由需求版本和服务端对原引用的校验保障，短标记只用于展示变化。
+
+[类似项目回查](dist/memory-lessons.js)按已知版位、业务类别、主指标和提问中的主题选择候选，复用[记忆读取层](dist/memory-store.js)在同一个数据库快照校验目标和来源的共享权限。正文及查询词留在当前工作台，批量请求只发送项目编号。按需求版本匹配后在本地合并人工结论、实验决策和手记的限长摘录，结果只读。
+
+[文档摘录规则](dist/memory-extract.js)供前端、SQLite 和 Worker 共用。[文档整理区](dist/project-extract.js)按需读取当前版本已关联的手记，复用跟进表单和手记命令。[服务端](server/project-memory.mjs)在需求版本、文档版本、行号、类型和原文均吻合时才允许摘录。写入时在同一可见范围内去重，按手记最新状态检测，不以浏览器的短标记作为写入凭据。文档链接可带版本号，用于从手记、跟进和助理草稿复查出处。
+
+[状态记录](dist/project-transitions.js)复用需求时间线的两种状态日志格式。仅在当前项目内，操作人、精确时刻、来源、状态前后值和取数截止日唯一匹配时，将已确认建议与操作记录合成一条脉络，保留原始日志、处理记录和手记版本入口。缺页、无权限或匹配不唯一时不推断关联。
+
+[脉络规则](dist/memory-story.js)把项目可读记录按北京时间的发生日期投影到[项目脉络](dist/project-story.js)。`ProjectContext.story` 从现有工作区和手记分页取数，回顾只查已处理建议中的生效项。提问与草稿复用同一套筛选，来源链接由工作台生成。原变更与排期保留在 `#projects/<编号>/history/changes`。回归见 `tests/project-story.test.mjs` 和 `.github/qa/project-story.cjs`。
+
+[如流桥接](adapters/infoflow/bridge.mjs)仅解析授权的显式命令。其他集成复用[服务端线索协议](server/agent-memory.mjs)。[核对弹窗](dist/project-intake.js)读取待处理摘要，[项目接入](dist/project-inbox.js)复用授权和按项目的计数。线索和变更建议分开处理。确认收录时，手记、审计与回执在同一数据库事务提交。`0031_project_inbox.sql` 负责待收录数据及撤权、私密、删除触发器。升级时验证 `tests/project-agent.test.mjs`、`.github/qa/project-inbox.cjs` 与 `.github/qa/project-memory.cjs`。
+
+[项目路由与页面](dist/project-space.js)使用 `#projects/<需求编号>/<栏目>`，文档可追加文档 ID。复用[项目进展](dist/project-progress.js)、[实验摘要](dist/experiment-summary.js)、原有实验报告、会议反馈与需求编辑器。维持同一组需求及权限边界。
+
+[文档引用](dist/project-citations.js)只核对当前项目内的版本链接和反馈跟进。复用项目记忆的 `view=versions` 查询，不读外链、其他需求或手记内容。显示状态依赖当前可见版本，未写进 Markdown。测试见[引用规则](tests/project-citations.test.mjs)与[文档核对](.github/qa/project-citations.cjs)。
+
+[编辑器](dist/project-writer.js)将可选的 `projectDocs` 写入需求，并通过原工作区版本检查持久化。[文档结构校验](dist/project-docs.js)在浏览器、Node 和 Worker 共用。首页精简投影省略正文，受限成员接口沿用原字段白名单。测试见[接口](tests/project-space.test.mjs)与[浏览器走查](.github/qa/project-space.cjs)。
+
+「用当前结果写分析」复用 `referenceSummary` 并写入项目文档草稿，项目卡使用同一概览的对比数据。选组与上次查看的快照仅保留在当前页面内存，按公司、用户、需求、分段及配置核对。保存的 Markdown 记录取数口径及当时结果，不随数据刷新。草稿使用当前标签页的 sessionStorage，正式文档沿用需求保存。跟进复用 feedback 的可选 `sourceDoc: {id,version}` 关联文档，沿用同一项目可见范围，文档更新后在入口标注版本变化。
+
+[项目记忆](dist/memory-panel.js)管理概览输入、来源、版本与复核。[共享命令](dist/memory-model.js)校验操作和版本。[读取层](dist/memory-store.js)在演练时使用浏览器本机副本，正式环境经 [workbenchApi](server/member-access.mjs) 校验当前公司管理权限，交给 [projectMemoryApi](server/project-memory.mjs) 读写独立日志。目录可见行合并读取，不逐项目加载正文。
+
+[问答和草稿](dist/memory-context.js)从原始记录、任务、当前分段实验和文档整理项目简报。使用同一套 [来源链接](dist/memory-evidence.js) 定位手记、已保存文档和跟进。转文档前，`view=versions` 在一个 SQLite 读取快照中核对可见项目、被引用的手记和跟进。窗口通知用于及时提示，其他设备的变更以服务端复核为准。
+
+[项目上下文](dist/memory-context.js)按需组织当前用户可读的项目文档、实验概览、建议、跟进和手记。[本地查阅](dist/memory-evidence.js)处理关键词、明确的来源匹配与窗口说明。不会把回答回写为人工手记。新领域差异优先维护在现有取数适配器和 IM 连接器中。
+
 ## 项目助理
 
 [收件箱](dist/project-inbox.js)和[变更识别](dist/agent-intent.js)共用[建议协议](server/agent.mjs)。[如流桥接](adapters/infoflow/bridge.mjs)是可选的公司侧进程，核心服务不导入 SDK。应用只在自托管端通过受限服务路由提交建议。用户确认经 member-access 和 workspaceApi，版本校验与回执和业务修改同事务提交。服务端和实验配置表单共用[分段模型](dist/segment-model.js)。参考[接入说明](scripts/项目助理.md)、[跨公司回归](tests/project-agent.test.mjs)和[浏览器验收](.github/qa/project-inbox.cjs)。

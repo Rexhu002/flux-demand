@@ -1,8 +1,12 @@
+import '../dist/agent-actions.js';
 import '../dist/segment-model.js';
 import '../dist/agent-intent.js';
 import {validateArms,workspaceApi} from './api.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
+import {agentProjectChannel,agentProjectActions} from './agent-projects.mjs';
+import {agentMemoryChannel} from './agent-memory.mjs';
+import {memoryStatusGuards} from './project-memory.mjs';
 
 // V1 is an intent boundary. No channel gets a workspace patch, login or implicit delegation.
 const agentRoot='/api/agent/v1/',agentManual='workspace';
@@ -13,10 +17,7 @@ function agentConflict(){agentFail(409,'需求、授权或建议已变化，请�
 function agentReply(data,status=200){
   return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
-function agentOnly(value,fields){
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!fields.includes(key)))
-    agentFail(422,'请仅提交约定的字段');
-}
+const {agentOnly,agentCurrent,agentValues,agentApply}=globalThis.FlowAgentActions(validateArms);
 const agentRef=v=>typeof v==='string'&&/^[a-zA-Z0-9_.:@-]{1,128}$/.test(v);
 const agentId=v=>typeof v==='string'&&/^[1-9]\d{0,15}$/.test(v)&&Number.isSafeInteger(Number(v));
 async function agentDigest(value){
@@ -31,7 +32,8 @@ async function agentRegistry(env){
     const key=JSON.stringify([company,id]);
     if(!agentRef(id)||id===agentManual||!agentRef(company)||typeof label!=='string'||!label.trim()||label.length>50||
       typeof token!=='string'||!/^[\w.-]{32,200}$/.test(token)||tokens.has(token)||keys.has(key)||
-      !Array.isArray(actions)||!actions.length||!actions.every(action=>agentKinds.includes(action))||new Set(actions).size!==actions.length||
+      !Array.isArray(actions)||!actions.length||!actions.every(action=>agentKinds.includes(action)||action==='memory.propose'||agentProjectActions.includes(action))||new Set(actions).size!==actions.length||
+      actions.some(a=>agentProjectActions.includes(a))&&!actions.includes('project.context.read')||
       !Array.isArray(demandIds)||!demandIds.length||!demandIds.every(agentId)||new Set(demandIds).size!==demandIds.length)throw Error();
     keys.add(key);tokens.add(token);
     const digest=await agentDigest(token);
@@ -69,7 +71,10 @@ async function agentSettings(db,company,actor,apps,body){
     if(!result.meta.changes)agentConflict();
     return agentReply({ok:true});
   }
-  const {results}=await db.prepare('SELECT connector,max(created_at) last FROM agent_suggestions WHERE company=? GROUP BY connector').bind(company).all();
+  const {results}=await db.prepare(`SELECT connector,max(created_at) last FROM (
+    SELECT connector,created_at FROM agent_suggestions WHERE company=?
+    UNION ALL SELECT connector,received_at FROM project_inbox WHERE company=?
+    UNION ALL SELECT connector,received_at FROM project_analysis WHERE company=?) GROUP BY connector`).bind(company,company,company).all();
   return agentReply({connectors:apps.map(({id,label,enabled,generation,demandIds,actions})=>({id,label,enabled,generation,demandIds,actions,
     lastReceived:results.find(r=>r.connector===id)?.last||null}))});
 }
@@ -83,89 +88,21 @@ function agentSourceGuard(company,app){
     args:[company,app.id,app.generation,app.fingerprint]}:{sql:'',args:[]};
 }
 const agentKinds=['schedule.update','demand.status','experiment.groups'];
-const agentDay=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-function agentCurrent(row,action){
-  if(action==='demand.status'){
-    const linked=row.state==='实验中'||row.trackedExperiment||row.experimentArms?.length||row.segmentHistory?.length||
-      ['experimentId','launchDate','expStart','expStartMode','sidStart','armDraftStart','expEnd','primaryMetric','unit','control','treatment','guardrail','collected','source','conclusion','sid'].some(k=>row[k]!=null&&row[k]!=='')||
-      row.dailyMeasurements?.length||row.metricGroups?.length;
-    return {state:row.state,linked:!!linked,externalEnd:row.externalEnd||'',expEnd:row.expEnd||''};
-  }
-  if(action==='experiment.groups')return {segment:(row.segmentHistory?.length||0)+1,effectiveDate:row.sidStart||'',
-    arms:(row.experimentArms||[]).map(({name,sid,share,role})=>({name,sid,share:share??null,role}))};
-  return {planStart:row.planStart||'',planEnd:row.planEnd||''};
+function agentReadable(ctx,id){
+  const {table,where,args}=agentScope(ctx.company);
+  const guard=agentAuthGuard(ctx.company,ctx.actor?.entitlement);
+  return {sql:`FROM ${table} d WHERE ${where} d.collection='demands' ${id?'AND d.record_id=?':''}
+    AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)
+    AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
+    AND COALESCE(json_extract(d.payload,'$.state'),'') NOT IN ('已结束','已完成','已回收')
+    AND NOT EXISTS(SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND
+      v.demand_id=CAST(d.record_id AS INTEGER) AND v.is_private=1)${guard.sql}`,
+    args:[...args,...(id?[id]:[]),ctx.company,...guard.args]};
 }
-function agentValues(values,action){
-  if(action==='demand.status'){
-    agentOnly(values,['state','externalEnd']);
-    if(!globalThis.FlowProjectStates.includes(values.state)||values.externalEnd!==undefined&&
-      (values.state!=='已结束'||!agentDay(values.externalEnd)))agentFail(422,'请检查需求状态和外部取数截止日');
-    return {state:values.state,...(values.externalEnd?{externalEnd:values.externalEnd}:{})};
-  }
-  if(action==='experiment.groups'){
-    agentOnly(values,['segment','effectiveDate','changes','reason']);
-    const {segment,effectiveDate,changes,reason=''}=values;
-    if(!Number.isSafeInteger(segment)||segment<1||!agentDay(effectiveDate)||!Array.isArray(changes)||!changes.length||
-      changes.length>50||typeof reason!=='string'||reason.length>200)agentFail(422,'请检查段号、生效日、调整分组和原因');
-    const seen=new Set();
-    return {segment,effectiveDate,changes:changes.map(change=>{
-      agentOnly(change,['name','sid','share']);
-      const {name,sid,share}=change;
-      if(typeof name!=='string'||!name.trim()||seen.has(name)||name.length>80||
-        sid===undefined&&share===undefined||sid!==undefined&&(typeof sid!=='string'||sid.length>240||sid.split(/[,，、]/).some(x=>!x.trim()||/\s/.test(x.trim())))||
-        share!==undefined&&(!Number.isFinite(share)||share<0||share>100))agentFail(422,'请核对组名、SID 和计划流量百分比，不能重复填写同一组');
-      seen.add(name);
-      return {name,...(sid===undefined?{}:{sid:sid.split(/[,，、]/).map(x=>x.trim()).join(',')}),...(share===undefined?{}:{share})};
-    }),reason:reason.trim()};
-  }
-  agentOnly(values,['planStart','planEnd']);
-  const {planStart,planEnd}=values;
-  if(![planStart,planEnd].every(agentDay)||planStart>planEnd)agentFail(422,'请检查研发起止日，结束日不能早于开始日');
-  return {planStart,planEnd};
-}
-// Preview and confirmation use the identical transition on the server's own snapshot.
-function agentApply(row,action,values,at,actor=null,label=''){
-  const before=agentCurrent(row,action),who=actor?.subject;
-  let update=values,text;
-  if(action==='experiment.groups'){
-    if(values.segment!==before.segment)agentFail(409,'实验段已变化，请按当前段重新提出建议');
-    if(!before.arms.length)agentFail(422,'请先在实验配置中设置对照组和实验组');
-    if(actor&&!values.reason)agentFail(422,'请先补充本次调整原因');
-    const arms=row.experimentArms.map(a=>({...a}));
-    const effects=[];
-    for(const change of values.changes){
-      const matches=arms.filter(a=>a.name===change.name);
-      if(matches.length!==1)agentFail(422,'未匹配到唯一的实验分组，请核对组名');
-      const arm=matches[0];
-      const key=sid=>JSON.stringify(sid.split(/[,，、]/).map(x=>x.trim()).sort());
-      if(change.sid&&key(arm.sid)!==key(change.sid)){arm.sid=change.sid;effects.push('SID');}
-      if(change.share!==undefined&&change.share!==arm.share){arm.share=change.share;effects.push('计划流量');}
-    }
-    if(!effects.length)agentFail(422,'SID 与计划流量没有变化');
-    try{
-      validateArms(arms);
-      const today=new Date(Date.parse(at)+8*3600000).toISOString().slice(0,10);
-      const next=globalThis.FlowSegmentModel.switchSegment(row,{arms,sid:arms.find(a=>a.role==='treatment').sid,original:row.sid||'',
-        start:values.effectiveDate,reason:values.reason||'待补充'},at,today);
-      const log=next.logs.at(-1);
-      log.actor=who;log.text='确认'+[...new Set(effects)].join('与')+'调整（'+label+'） '+log.text;
-      return next;
-    }catch(error){agentFail(422,error.message);}
-  }
-  if(action==='demand.status'){
-    if(before.state===values.state)agentFail(422,'需求状态没有变化');
-    if(values.state==='已结束'&&before.linked){
-      if(actor&&!values.externalEnd)agentFail(422,'请确认外部取数截止日');
-      if(values.externalEnd&&before.expEnd&&values.externalEnd>before.expEnd)agentFail(422,'外部取数截止日不能晚于观察结束日');
-    }else if(values.externalEnd)agentFail(422,'该状态不需要设置外部取数截止日');
-    if(before.state==='已结束')update={...values,externalEnd:undefined};
-    text='确认需求状态（'+label+'） '+before.state+' → '+values.state+(values.externalEnd?'，外部取数截至 '+values.externalEnd:'');
-  }else{
-    if(JSON.stringify(before)===JSON.stringify(values))agentFail(422,'与当前研发排期相同，无需调整');
-    text='确认研发排期建议（'+label+'） '+values.planStart+' 至 '+values.planEnd;
-  }
-  return {...row,...update,updated:at,logs:[...row.logs,{at,actor:who,text}]};
-}
+const agentProjects=agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,
+  readable:agentReadable,agentDigest,agentId});
+const agentMemory=agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConflict,agentReply,readable:agentReadable,
+  agentSourceGuard,agentEvidence,agentDigest,agentRef,agentId,agentNow});
 function agentScope(company){
   return company==='default'?{table:'workspace_records',where:'',args:[]}:
     {table:'company_records',where:'d.company_id=? AND ',args:[company]};
@@ -210,16 +147,38 @@ function agentView(ctx,s,target){
     before:JSON.parse(s.original),values:JSON.parse(s.proposed),current:target.current,history:JSON.parse(s.history),
     decidedBy:s.decided_by?JSON.parse(s.decided_by)[1]:null};
 }
+const agentNoEvidence={sql:'',args:[]};
+function agentNoteConflict(){agentFail(409,'状态依据已变化，请核对最新手记。未修改需求。');}
+async function agentCheckNotes(ctx,entries){
+  const pending=entries.filter(({view})=>view.source?.memory&&['pending','stale'].includes(view.status));
+  const refs=pending.map(({row,stage,view})=>({row,stage:stage??(row.segmentHistory?.length||0)+1,
+    reference:{...view.source.memory,status:(view.history[0]?.values||view.values).state}}));
+  const guards=await memoryStatusGuards(ctx.db,ctx.company,refs);
+  pending.forEach(({view},i)=>{view.memoryStatus=guards[i]?'current':'changed';});
+  return guards[0]||agentNoEvidence;
+}
 async function agentGet(ctx,id){
   const {results:[s]}=await ctx.db.prepare('SELECT * FROM agent_suggestions WHERE company=? AND id=?').bind(ctx.company,id).all();
   if(!s||ctx.service&&(s.connector!==ctx.service.id||s.generation!==ctx.service.generation))agentMissing();
   const target=await agentTarget(ctx,s.demand_id,s.action);
-  return {s,target,view:agentView(ctx,s,target)};
+  const view=agentView(ctx,s,target);
+  const note=await agentCheckNotes(ctx,[{row:target.row,view}]);
+  return {s,target,view,note};
 }
 async function agentList(ctx,params){
   const filter=params.get('demandId');
   if(filter&&!agentId(filter))agentMissing();
   const {table,where,args}=agentScope(ctx.company),history=params.get('view')==='history';
+  // Locate the receipt for a logged transition without scanning pages in the
+  // browser. This can only narrow an already-authorized history request.
+  const times=params.has('statusAt')?params.get('statusAt').split(','):null;
+  if(times){
+    if(!ctx.actor.managementRole)agentFail(403,'仅管理员可读取状态确认记录');
+    if(!history||!filter||['view','statusAt','demandId'].some(k=>params.getAll(k).length!==1)||
+      times.length>20||new Set(times).size!==times.length||times.some(t=>
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(t)||!Number.isFinite(Date.parse(t))||new Date(t).toISOString()!==t))
+      agentFail(400,'请提供单个需求和至多 20 个不同的确认时间');
+  }
   const page=Number(params.get('page')||1);
   if(!Number.isSafeInteger(page)||page<1||page>100000)agentFail(400,'页码无效');
   // Authorize each candidate project once. Count badges without loading proposal
@@ -229,42 +188,67 @@ async function agentList(ctx,params){
       WHERE a.value=json_array(s.connector,s.generation)))`;
   const clause=`FROM agent_suggestions s JOIN ${table} d ON ${where} d.collection='demands' AND d.record_id=s.demand_id
     WHERE s.company=? ${ctx.actor.managementRole?'':"AND s.action='schedule.update'"} ${filter?'AND s.demand_id=?':''} AND ${history?'NOT':''} (${pending})
+    ${times?"AND s.action='demand.status' AND s.state='approved' AND s.decided_at IN (SELECT value FROM json_each(?))":''}
     AND NOT coalesce(json_extract(d.payload,'$.archived'),0)
     AND coalesce(json_extract(d.payload,'$.visibility'),'')<>'private'
     AND NOT EXISTS(SELECT 1 FROM demand_visibility WHERE company_id=s.company AND demand_id=CAST(s.demand_id AS INTEGER) AND is_private=1)`;
   const active=JSON.stringify(ctx.apps.filter(a=>a.enabled).map(a=>[a.id,a.generation]));
-  const bind=[...args,ctx.company,...(filter?[filter]:[]),active];
+  const bind=[...args,ctx.company,...(filter?[filter]:[]),active,...(times?[JSON.stringify(times)]:[])];
+  // Use the same authorized rows as the inbox. No values, message content,
+  // source IDs or mutable project payloads are exposed in the topic counts.
+  const topics=params.get('view')==='counts'&&params.get('topics')==='1'&&ctx.actor.managementRole?{}:null;
+  const categories=topics?",sum(s.action='demand.status') status_count,sum(s.action='experiment.groups') grouping_count,"+
+    " sum(s.demand_version<>d.record_version) changed,max(s.created_at) newest,sum(s.version) updates":'';
   const {results}=await ctx.db.prepare(`SELECT s.demand_id,json_extract(d.payload,'$.state') state,
-    json_extract(d.payload,'$.workstreamId') workstreamId,json_extract(d.payload,'$.cat') cat,count(*) n
+    json_extract(d.payload,'$.workstreamId') workstreamId,json_extract(d.payload,'$.cat') cat,count(*) n${categories}
     ${clause} GROUP BY s.demand_id`).bind(...bind).all();
   const items=[],counts={};let count=0;
   for(const r of results){
     if(!agentAllowed(ctx,{...r,id:Number(r.demand_id)}))continue;
     counts[r.demand_id]=r.n;count+=r.n;
+    if(topics)topics[r.demand_id]={status:r.status_count,groups:r.grouping_count,
+      schedule:r.n-r.status_count-r.grouping_count,stale:r.changed,newest:r.newest,updates:r.updates};
   }
   if(params.get('view')!=='counts'&&count>(page-1)*20){
+    const sources=[];
     const {results:visible}=await ctx.db.prepare(`SELECT s.*,d.record_version,
       json_extract(d.payload,'$.title') title,json_extract(d.payload,'$.state') state_now,
       json_extract(d.payload,'$.workstreamId') workstream,json_extract(d.payload,'$.cat') cat,
       json_extract(d.payload,'$.planStart') start,json_extract(d.payload,'$.planEnd') end,
+      CASE WHEN json_extract(s.source,'$.memory.id') IS NOT NULL THEN COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)+1 END stage,
       CASE WHEN s.action<>'schedule.update' AND d.record_version<>s.demand_version THEN d.payload END changed
       ${clause} AND s.demand_id IN (SELECT value FROM json_each(?))
       ORDER BY s.created_at DESC,s.id LIMIT 20 OFFSET ?`)
       .bind(...bind,JSON.stringify(Object.keys(counts)),(page-1)*20).all();
     for(const s of visible){
       const row={id:Number(s.demand_id),state:s.state_now,workstreamId:s.workstream,cat:s.cat,title:s.title};
+      const changed=s.changed&&JSON.parse(s.changed);
       const current=s.action==='schedule.update'?{planStart:s.start||'',planEnd:s.end||''}:
-        s.changed?agentCurrent(JSON.parse(s.changed),s.action):JSON.parse(s.original);
-      if(agentAllowed(ctx,row))items.push(agentView(ctx,s,{row,version:s.record_version,current}));
+        changed?agentCurrent(changed,s.action):JSON.parse(s.original);
+      if(agentAllowed(ctx,row)){
+        const view=agentView(ctx,s,{row,version:s.record_version,current});
+        items.push(view);
+        if(view.source.memory)sources.push({row:changed||row,stage:s.stage,view});
+      }
     }
+    await agentCheckNotes(ctx,sources);
   }
-  return agentReply({items,count,counts,page});
+  if(topics)await agentMemory.counts(ctx,topics,filter,!!filter&&params.get('origins')==='1');
+  return agentReply({items,count,counts,page,...(topics?{topics}:{})});
 }
 
 function agentEvidence(body,ctx){
   if(!ctx.service){
     if(body.source!==undefined)agentFail(422,'工作台来源由登录身份生成');
-    return {kind:'workspace',authorRef:ctx.actor.subject};
+    const source={kind:'workspace',authorRef:ctx.actor.subject};
+    if(body.memory!==undefined){
+      agentOnly(body.memory,['id','version']);
+      const {id,version}=body.memory;
+      if(body.action!=='demand.status'||!ctx.actor.managementRole||!globalThis.FlowMemory.validId(id)||
+         !Number.isSafeInteger(version)||version<1)agentFail(422,'状态手记引用无效');
+      source.memory={id,version};
+    }
+    return source;
   }
   const source=body.source;
   agentOnly(source,['kind','conversationRef','messageRef','authorRef','occurredAt','timezone']);
@@ -276,7 +260,7 @@ function agentEvidence(body,ctx){
   return Object.fromEntries(Object.entries(source).sort());
 }
 async function agentCreate(ctx,body){
-  agentOnly(body,['schemaVersion','target','eventId','source','evidenceType','action','values']);
+  agentOnly(body,['schemaVersion','target','eventId','source','evidenceType','action','values',...(ctx.service?[]:['memory'])]);
   agentOnly(body.target,['demandId']);
   const action=body.action;
   if(body.schemaVersion!==1||!agentKinds.includes(action)||!agentRef(body.eventId)||
@@ -296,6 +280,18 @@ async function agentCreate(ctx,body){
   };
   const prior=await existing();
   if(prior)return prior;
+  let evidence=agentNoEvidence;
+  if(source.memory){
+    const owner=visibilityPrincipal(actor);
+    if(!owner)agentMissing();
+    const [note]=await memoryStatusGuards(db,company,[{row:target.row,stage:(target.row.segmentHistory?.length||0)+1,
+      reference:{...source.memory,status:values.state}}],owner);
+    if(!note)agentNoteConflict();
+    evidence={sql:note.sql+` AND NOT EXISTS(SELECT 1 FROM agent_suggestions p WHERE p.company=?
+        AND p.demand_id=? AND p.connector='workspace' AND p.action='demand.status' AND p.state='pending'
+        AND p.expires_at>${agentNow} AND json_extract(p.source,'$.memory.id')=? AND json_extract(p.source,'$.memory.version')=?)`,
+      args:[...note.args,company,id,source.memory.id,source.memory.version]};
+  }
   const now=Date.now(),occurred=service?Date.parse(source.occurredAt):now;
   if(occurred>now+300000||occurred<=now-86400000)agentFail(410,'来源消息已过期或时间异常');
   agentApply(target.row,action,values,new Date(now).toISOString());
@@ -304,26 +300,28 @@ async function agentCreate(ctx,body){
   const [result]=await db.batch([db.prepare(`INSERT INTO agent_suggestions
     (company,id,connector,generation,label,event_key,input_hash,source,demand_id,demand_version,original,proposed,created_at,expires_at,action)
     SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM ${table} d WHERE ${where} d.collection='demands' AND d.record_id=? AND d.record_version=?
-    ${guard.sql}${auth.sql} ON CONFLICT(company,connector,event_key) DO NOTHING`)
+    ${guard.sql}${auth.sql}${evidence.sql} ON CONFLICT(company,connector,event_key) DO NOTHING`)
     .bind(company,suggestion,connector,service?.generation||'',service?.label||'工作台',key,hash,JSON.stringify(source),id,
       target.version,JSON.stringify(target.current),JSON.stringify(values),new Date(now).toISOString(),
-      new Date(Math.min(now,occurred)+86400000).toISOString(),action,...args,id,target.version,...guard.args,...auth.args)]);
+      new Date(Math.min(now,occurred)+86400000).toISOString(),action,...args,id,target.version,...guard.args,...auth.args,...evidence.args)]);
   if(result.meta.changes)return agentReply((await agentGet(ctx,suggestion)).view,201);
   return await existing()||agentConflict();
 }
 async function agentDecision(ctx,id,body,revise){
   agentOnly(body,revise?['version','values','demandVersion']:['version','decision']);
   if(!Number.isSafeInteger(body.version)||(!revise&&!['approve','reject'].includes(body.decision)))agentFail(422,'请核对建议版本和操作');
-  const {company,db,actor}=ctx,{s,target,view}=await agentGet(ctx,id);
+  const {company,db,actor}=ctx,{s,target,view,note}=await agentGet(ctx,id);
   const who=visibilityPrincipal(actor),at=new Date().toISOString();
   if(view.version!==body.version)agentConflict();
   const replay=v=>!revise&&v.s.decided_by===who&&v.s.state===(body.decision==='approve'?'approved':'rejected')&&v.s.version===body.version;
   if(replay({s}))return agentReply(view);
   if(view.status==='expired')agentFail(410,'建议已过期，请重新提出');
   if(!['pending','stale'].includes(view.status))agentConflict();
+  if(view.memoryStatus==='changed'&&body.decision!=='reject')agentNoteConflict();
   const app=agentSourceGuard(company,agentAppFor(ctx,s)),auth=agentAuthGuard(company,actor.entitlement);
-  const guard=`company=? AND id=? AND state='pending' AND version=? AND expires_at>${agentNow}${app.sql}`;
-  const params=[company,id,body.version,...app.args];
+  const evidence=body.decision==='reject'?agentNoEvidence:note;
+  const guard=`company=? AND id=? AND state='pending' AND version=? AND expires_at>${agentNow}${app.sql}${evidence.sql}`;
+  const params=[company,id,body.version,...app.args,...evidence.args];
   let changed;
   if(revise||body.decision==='reject'){
     const {table,where,args}=agentScope(company);
@@ -393,10 +391,14 @@ export async function agentApi(request,db,env,account=null){
       if(!body)agentFail(400,'缺少请求内容');
     }
     if(!post&&route==='capabilities')return agentReply({schemaVersion:1,actions:agentPermissions(ctx),confirmVia:['workspace'],canDecide:!!account});
+    if(route==='projects'||route.startsWith('projects/')||route==='analysis-results')
+      return await agentProjects.handle(ctx,route,body,url.searchParams);
+    if(route==='observations'||route.startsWith('observations/'))
+      return await agentMemory.handle(ctx,route,body,url.searchParams);
     if(post&&route==='suggestions')return await agentCreate(ctx,body);
     const match=/^suggestions\/([a-f0-9-]{36})(?:\/(decision|revise))?$/.exec(route);
     if(!post&&match&&!match[2])return agentReply((await agentGet(ctx,match[1])).view);
-    if(!account)agentFail(403,'应用仅可提交建议和查询本应用回执');
+    if(!account)agentFail(403,'应用未获准执行此操作');
     if(route==='connectors')return await agentSettings(db,company,ctx.actor,apps,body);
     if(!post&&route==='suggestions')return await agentList(ctx,url.searchParams);
     if(post&&match?.[2])return await agentDecision(ctx,match[1],body,match[2]==='revise');

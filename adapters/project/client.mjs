@@ -1,0 +1,59 @@
+// Optional Node 24 client for an in-domain agent. No SDK, external fetch, scheduler, outbound IM or code execution.
+import {createHmac} from 'node:crypto';
+import {validateProjectAnalysis} from './contract.mjs';
+
+export function projectClient({url,company,token},send=fetch){
+  const base=new URL(url);
+  if(base.username||base.password||base.pathname!=='/'||base.search||base.hash||
+    !(base.protocol==='https:'||base.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(base.hostname))||
+    typeof company!=='string'||!/^[\w.:@-]{1,128}$/.test(company)||typeof token!=='string'||!/^[\w.-]{32,200}$/.test(token))
+    throw Error('请核对流策实例、公司与应用凭据');
+  const requireId=id=>{
+    if(typeof id!=='string'||!/^[1-9]\d{0,15}$/.test(id)||!Number.isSafeInteger(Number(id)))throw Error('项目编号须为十进制字符串');
+    return id;
+  };
+  async function api(route,params={},body){
+    const target=new URL('/api/agent/v1/'+route,base);
+    target.search=new URLSearchParams({company,...params});
+    const data=body&&JSON.stringify(body);
+    if(data&&(data.length>16384||Buffer.byteLength(data)>24*1024))throw Error('请精简摘要，勿发送原文或查询结果集');
+    let response;
+    try{
+      response=await send(target,{method:body?'POST':'GET',headers:{authorization:'Bearer '+token,
+        ...(body?{'content-type':'application/json'}:{})},signal:AbortSignal.timeout(12000),redirect:'error',body:data});
+    }catch{throw Error('流策连接失败，请核对内网连接后重试相同请求');}
+    if(!response.ok)throw Object.assign(Error('流策请求未完成 ('+response.status+')'),{status:response.status});
+    const result=await response.json();
+    if(result.company!==undefined&&result.company!==company)throw Error('流策空间不匹配');
+    return result;
+  }
+  async function* projects(state='实验中'){
+    for(let page=1;page;){
+      const {items,next}=await api('projects',{page,...(state?{state}:{})});
+      for(const item of items)yield item;
+      if(next!==null&&next!==page+1)throw Error('项目分页无效');
+      page=next;
+    }
+  }
+  const context=async id=>api('projects/'+requireId(id)+'/context');
+  async function analysis(snapshot,body){
+    if(snapshot?.company!==company)throw Error('项目所属公司不一致');
+    validateProjectAnalysis(body,snapshot);
+    return api('analysis-results',{},body);
+  }
+  // Explicitly linked, selected summaries only. Local document, meeting and comment IDs never leave this process.
+  async function observation({demandId,type,sourceId,version,occurredAt,summary,generated=true}){
+    const labels={document:'文档',comment:'批注',meeting:'会议',weekly:'周报'};
+    if(!Object.hasOwn(labels,type)||typeof generated!=='boolean'||
+      ![sourceId,version].every(s=>typeof s==='string'&&s.trim()&&s.length<=512)||
+      typeof summary!=='string'||!summary.trim()||summary.length>460||/[\u0000-\u001f\u007f]/.test(summary)||
+      typeof occurredAt!=='string'||!/(Z|[+-]\d\d:\d\d)$/.test(occurredAt)||!Number.isFinite(Date.parse(occurredAt)))
+      throw Error('请指定材料类型、来源版本、带时区的变更时间和简短摘录');
+    const digest=parts=>createHmac('sha256',token).update(JSON.stringify(parts)).digest('hex');
+    const ref=digest([company,requireId(demandId),type,sourceId,version]);
+    return api('observations',{},{schemaVersion:1,eventId:'material-'+ref,action:'memory.propose',target:{demandId},
+      source:{kind:generated?'agent':'system',authorRef:'material-'+type,occurredAt:new Date(occurredAt).toISOString()},
+      values:{kind:generated?'hypothesis':'progress',text:'['+labels[type]+' · '+ref.slice(0,10)+'] '+summary.trim()}});
+  }
+  return {capabilities:()=>api('capabilities'),projects,context,analysis,observation};
+}

@@ -46,6 +46,18 @@
     return fields.length?{title:'修改实验配置 · '+fields.join('、')}:null;
   }
 
+  // The editor and the reviewed change command have distinct audit formats.
+  // A proposal, a free-form progress note or a planned end is not a change.
+  function statusChange(log){
+    if(typeof log?.text!=='string'||!businessDay(log.at))return null;
+    const reviewed=/^确认需求状态（([^\r\n]+)） ([^ →]+) → ([^ ，]+)(?:，外部取数截至 (\d{4}-\d\d-\d\d))?$/.exec(log.text);
+    const plain=!reviewed&&/(?:^|；)状态由「([^」]+)」调整为「([^」]+)」(?:；|$)/.exec(log.text);
+    if(!plain&&!reviewed)return null;
+    const [from,to]=reviewed?reviewed.slice(2,4):plain.slice(1,3);
+    if(!statuses.has(from)||!statuses.has(to)||from===to)return null;
+    return {from,to,at:log.at,actor:typeof log.actor==='string'?log.actor:'',
+      label:reviewed?.[1]||'',externalEnd:reviewed?.[4]||''};
+  }
   function events(row){
     const result=[];
     function add(value,title,kind,stage=0){
@@ -81,8 +93,8 @@
       if(typeof log?.text!=='string')continue;
       const config=configurationChange(log.text);
       if(config)add(log.at,config.title,'记录',config.stage||0);
-      const change=log.text.match(/(?:^|；)状态由「([^」]+)」调整为「([^」]+)」(?:；|$)/);
-      if(change&&statuses.has(change[1])&&statuses.has(change[2]))add(log.at,change[1]+' → '+change[2],'状态');
+      const change=statusChange(log);
+      if(change)add(change.at,change.from+' → '+change.to,'状态');
     }
     return result.sort((a,b)=>a.time-b.time).map(item=>item.event);
   }
@@ -139,5 +151,5 @@
     return '<section class="demand-timeline" aria-label="需求时间线"><header>'+heading+controls+'</header>'+
       '<div class="timeline-history">'+records+'</div><div class="timeline-plan">'+planned+'</div></section>';
   }
-  globalThis.DemandTimeline=Object.freeze({events,render});
+  globalThis.DemandTimeline=Object.freeze({events,render,statusChange});
 })();

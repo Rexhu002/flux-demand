@@ -43,7 +43,7 @@ function demoPortfolioPartitions(portfolio,dt,asOf){
 }
 function demoSnapshot(asOf){
   const portfolio=demoPortfolio(asOf);
-  const operating=[],experiment=[],switchDate=demoDate(asOf,-4);
+  const operating=[],experiment=[],supplement=[],switchDate=demoDate(asOf,-4);
   for(let i=0;i<65;i++){
     const dt=demoDate(asOf,i-64);
     for(const [scene,adType,base] of [['周边推荐卡','详情页',1200],['大家还在看','详情页',900],['视频结束页','激励视频',1600]]){
@@ -52,13 +52,15 @@ function demoSnapshot(asOf){
     }
     if(i<54)continue;
     for(const [sid,n] of [['A',800], [dt<switchDate?'B1':'B2',850], ['C',400]]){
-      if(dt===asOf&&sid==='C')continue;
       const cost=dt===asOf&&sid==='B2'?0:n+i;
-      experiment.push({dt,sid,placement:'周边推荐卡',impressions:n*10,clicks:n/2,spend_yuan:cost,deep:Math.round(n/15),assigned:n*15});
+      // Keep the late partition separate from the base snapshot. Only the
+      // optional V2 rehearsal can reveal it; actual zeros stay in experiment.
+      const facts=dt===asOf&&sid==='C'?supplement:experiment;
+      facts.push({dt,sid,placement:'周边推荐卡',impressions:n*10,clicks:n/2,spend_yuan:cost,deep:Math.round(n/15),assigned:n*15});
     }
     experiment.push(...demoPortfolioPartitions(portfolio,dt,asOf));
   }
-  return {asOf,switchDate,portfolio,batch:'demo-'+asOf,operating,experiment,delayed:[{dt:asOf,sid:'C'},{dt:asOf,sid:'V1',placement:'视频暂停页'}]};
+  return {asOf,switchDate,portfolio,batch:'demo-'+asOf,operating,experiment,supplement,delayed:[{dt:asOf,sid:'C'},{dt:asOf,sid:'V1',placement:'视频暂停页'}]};
 }
 export function demoApi(url,method){
   if(method!=='GET')return Response.json({error:'仅支持读取模拟数据'}, {status:405});

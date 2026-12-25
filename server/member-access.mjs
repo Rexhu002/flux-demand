@@ -1,3 +1,4 @@
+import {projectMemoryApi,projectTurnCurrent} from './project-memory.mjs';
 import {agentApi} from './agent.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {experimentSourceApi} from './experiment-sources.mjs';
@@ -202,6 +203,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
     const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
     const manager={...verified,managementRole,workAssistant,entitlement};
+    if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name);
     if(url.pathname==='/api/experiment-data'){
       const grant=companyGrants.find(e=>e.roleId===team.memberRole);
       if(!managementRole&&!grant)refuse();
@@ -253,10 +255,10 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(url.pathname.startsWith('/api/assistant/')){
       if(!workAssistant)refuse();
       if(url.pathname==='/api/assistant/im')return await assistantImApi(request,env,companyId,manager,fetch,db);
-      return await assistantAiApi(request,env);
+      return await assistantAiApi(request,env,fetch,project=>projectTurnCurrent(request,db,companyId,manager,project));
     }
     if(url.pathname.startsWith('/api/agent/v1/'))
-      return await agentApi(request,db,env,{actor:manager,entries:companyGrants});
+      return await agentApi(request,db,env,{actor:manager,author:viewer.name,entries:companyGrants});
     if(managementRole){
       if(isActivityRoute(url.pathname)){
         if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();

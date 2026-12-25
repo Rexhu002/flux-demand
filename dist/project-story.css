@@ -1,0 +1,68 @@
+/* V2 project chronology. Keep raw demand changes and scheduling one click away. */
+#project-space .vs-card [hidden]{display:none!important}
+.vs-tabs,.vs-filters,.vs-info,.vs-page,.vs-entry-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vs-tabs{gap:3px;width:max-content;max-width:100%;background:var(--canvas);border-radius:10px;padding:4px}
+.vs-tabs a{font-size:.895rem;color:var(--subtle);font-weight:530;border-radius:7px;padding:7px 13px;line-height:1.45}
+.vs-tabs a[aria-current]{background:var(--surface,#fff);color:var(--ink);box-shadow:0 1px 4px #112f2316;font-weight:650}
+.vs-tabs a:hover{color:var(--forest)}
+.vs-filters{padding:2px 0 10px}
+.vs-filters .v-search{flex:1 1 200px;max-width:420px;min-height:38px}
+.vs-filters select{min-width:128px;max-width:100%;height:38px;padding:0 10px;border:1px solid var(--vline);border-radius:9px;background:var(--surface,#fff);color:var(--ink);font-size:.88rem}
+.vs-filters select:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+.vs-info,.vs-entry-top{justify-content:space-between}
+.vs-info{gap:8px;margin:0 0 8px}
+.vs-page{font-size:.85rem;font-variant-numeric:tabular-nums;color:var(--subtle)}
+.vs-page:empty{display:none}
+.vs-card button:disabled{cursor:default;opacity:.55}
+.vs-list[aria-busy=true]{opacity:.62}
+.vs-day{display:grid;gap:18px;grid-template-columns:108px minmax(0,1fr);border-top:1px solid var(--vline);padding:6px 0}
+#project-space .vs-day h3{font-size:.9rem;font-weight:600;line-height:1.6;margin:12px 0 0;font-variant-numeric:tabular-nums}
+.vs-day ol{list-style:none;padding:0;margin:0;min-width:0}
+.vs-entry{--dot:var(--muted);position:relative;display:grid;grid-template-columns:57px minmax(0,1fr);padding:11px 0 11px 20px;line-height:1.6;min-width:0}
+.vs-entry>div,.vs-entry-top strong{min-width:0;overflow-wrap:anywhere}
+.vs-entry time{font-size:.83rem;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:2px}
+.vs-entry::before{content:'';position:absolute;top:0;bottom:0;left:4px;width:1px;background:var(--vline)}
+.vs-entry:first-child::before{top:23px}
+.vs-entry:last-child::before{bottom:calc(100% - 23px)}
+.vs-entry::after{content:'';position:absolute;left:0;top:19px;width:9px;height:9px;border-radius:50%;background:var(--dot);box-shadow:0 0 0 4px var(--surface,#fff)}
+.vs-entry:is([data-vs-type=decision],[data-vs-type=experiment],[data-vs-type=follow],[data-vs-type=resolved]){--dot:var(--forest)}
+.vs-entry:is([data-vs-type=pending],[data-vs-type=blocker]){--dot:var(--accent)}
+.vs-entry-top{align-items:baseline;flex-wrap:nowrap}
+.vs-entry-top strong{font-size:.95rem;font-weight:625}
+#project-space .vs-entry p{font-size:.9rem;color:var(--subtle);line-height:1.68;white-space:pre-line;max-width:79ch;overflow-wrap:anywhere;margin:2px 0}
+#project-space .vs-entry small{display:block;margin-top:4px}
+#project-space .vs-entry .v-link{font-size:.84rem;gap:4px;flex:none}
+.vs-entry .v-link svg{width:14px;height:14px}
+.vs-more{padding:10px 0;text-align:center}
+.vs-more:empty{display:none}
+@media(max-width:840px){
+  .vs-day{grid-template-columns:1fr;gap:2px}
+  .vs-entry{grid-template-columns:48px minmax(0,1fr);padding-left:17px}
+  .vs-filters .v-search{flex-basis:100%;max-width:none}
+  .vs-filters select{flex:1 1 110px;min-width:0}
+}
+@media(max-width:510px){
+  .vs-entry{display:block}
+  .vs-entry time{display:block;margin:0}
+  .vs-entry time:empty{display:none}
+  .vs-entry-top{align-items:start}
+  .vs-entry .v-link svg{display:none}
+  .vs-tabs a{font-size:.86rem;padding:7px 10px}
+  .vs-card>.v-line>.v-tools{width:100%;justify-content:space-between}
+}
+
+#project-space [data-v-reading][hidden],.vs-reading:empty{display:none}
+.vs-reading{display:flex;align-items:center;gap:5px 13px;flex-wrap:wrap}
+.vs-info>small{min-width:0;flex:1 1 270px;line-height:1.6}
+#project-space .vs-reading button{font-size:.85rem}
+#project-space .vs-reading [data-vs=forget]{color:var(--muted)}
+.vs-since{border-radius:7px;display:inline-flex;align-items:center;gap:6px;padding:6px 9px;background:var(--canvas);color:var(--ink);font-weight:560}
+.vs-since b,.vs-delta{color:var(--forest);font-size:.8rem;font-weight:650}
+.vs-since[aria-pressed=true],.vs-delta{background:var(--leaf)}
+.vs-delta{display:inline-block;border-radius:5px;margin-right:7px;padding:1px 6px;vertical-align:1px}
+#project-space .vs-reading button:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+@media(max-width:540px){
+ .vs-reading{width:100%}
+ .vs-reading [data-vs=mark]{margin-inline-start:auto}
+ .vs-info>small{font-size:.81rem}
+}

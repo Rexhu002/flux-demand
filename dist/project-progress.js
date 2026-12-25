@@ -40,7 +40,8 @@ const projectProgress=(()=>{
     // Due dates come before future notes. On the same day favor the recorded
     // action over an inferred schedule check. Keep the other items accessible.
     const lead=!next||plan?.date&&earliest(plan,next)<0?plan:next;
-    return {row,refs,recorded,plan,lead,due:Boolean(lead?.date&&lead.date<=today)};
+    const completed=privateRow(row)?[]:notes.filter(f=>f.demandId===row.id&&f.sourceMemory&&f.status==='已处理');
+    return {row,refs,recorded,plan,lead,completed,due:Boolean(lead?.date&&lead.date<=today)};
   }
   function list(records,feedback,today){
     const current=records.filter(active);
@@ -132,10 +133,10 @@ const projectProgress=(()=>{
   }
   function follow(item,row){
     if(item.ref&&canRecordExperiment(row))return '<button class="scene-link" type="button" data-edit-reference="'+esc(item.ref.id)+'" data-row="'+row.id+'" data-intent="follow">更新跟进</button>';
-    if(item.feedback)return '<button class="scene-link" type="button" data-feedback-id="'+esc(item.feedback.id)+'" data-feedback-return="'+row.id+'">查看反馈</button>';
+    if(item.feedback)return '<button class="scene-link" type="button" data-feedback-id="'+esc(item.feedback.id)+'" data-feedback-return="'+row.id+'">'+(typeof view!=='undefined'&&view.nav==='项目空间'?'更新跟进':'查看反馈')+'</button>';
     return '';
   }
-  function evidence(row,refs){
+  function evidence(row,refs,extra){
     const history=allSegments(row).filter(s=>s.conclusion||s.experimentDecisions?.length);
     if(!history.length&&!refs.length)return '';
     const decisions=history.map(s=>'<section><strong>第 '+s.number+' 段 · 人工记录</strong>'+
@@ -143,13 +144,15 @@ const projectProgress=(()=>{
       (s.conclusion?'<p>'+esc(s.conclusion)+'</p>':'')+'</section>').join('');
     const citations=refs.filter(ref=>ref.lines?.length);
     const quotes=[...refs].sort((a,b)=>b.at.localeCompare(a.at)).map(ref=>{
+      const anchor=extra?' data-v-review="'+esc(ref.id)+'"':'';
       if(!ref.lines?.length){
-        return '<section><strong>'+esc(join([ref.date,'第 '+ref.segment+' 段','独立跟进']))+'</strong>'+
+        return '<section'+anchor+'><strong>'+esc(join([ref.date,'第 '+ref.segment+' 段','独立跟进']))+'</strong>'+
           '<p>'+esc(join([referenceStatusNames[referenceState(ref)],ref.action,ref.result]))+'</p></section>';
       }
       const links='<a class="scene-link" data-open-reference href="'+esc(referenceLink(row,ref))+'">核对第 '+ref.segment+' 段</a>'+
         (active(row)&&canRecordExperiment(row)?'<button type="button" class="scene-link" data-edit-reference="'+esc(ref.id)+'" data-row="'+row.id+'" data-intent="follow">'+(ref.action?'更新跟进':'补充跟进')+'</button>':'');
-      return referenceBrief(ref,links);
+      const brief=referenceBrief(ref,links);
+      return extra?'<div'+anchor+'>'+brief+extra(ref)+'</div>':brief;
     }).join('');
     const caption=citations.length?'结论与引用 · '+citations.length+' 条引用':'结论与跟进记录';
     return '<details class="pp-evidence"><summary>'+caption+'</summary>'+decisions+
@@ -194,7 +197,8 @@ const projectProgress=(()=>{
     if(!button.hasAttribute('data-copy-project'))return show(button.hasAttribute('data-project-return'));
     const row=rows.find(r=>r.id===Number(button.dataset.copyProject));
     if(!row||!canCopy(row))return;
+    if(button.closest('#project-space'))return MemoryPanel.copySummary(row,button);
     if(await copyReportText(copyText(row)))toast('已复制项目摘要');
   });
-  return {active,list,detail,copyText};
+  return {active,list,detail,copyText,one,canCopy,evidence,follow};
 })();

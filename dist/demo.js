@@ -2,6 +2,24 @@
 
 const demoMode=new URLSearchParams(window.location?.search||'').get('demo')==='hive';
 let hiveFixture=null;
+// Tab-local illustration of a late external read. Never edit sidDaily, the
+// working copy, saved documents or archived segments to simulate a refill.
+let demoRefill=false;
+function demoCanRefill(row,stage){
+  return demoMode&&hiveFixture?.supplement?.length&&row.id===1001&&!row.archived&&row.visibility!=='private'&&
+    row.state==='实验中'&&stage.number===2&&!stage.closed&&row.sidStart===hiveFixture.switchDate&&
+    trackPlacements(stage).includes('周边推荐卡')&&knownArms(stage).map(a=>a.sid).sort().join(',')==='A,B2,C';
+}
+function demoRefillButton(row,stage){
+  if(!demoCanRefill(row,stage))return '';
+  return '<div class="v-refill"><small>模拟外部数据 · '+esc(hiveFixture.asOf)+' 策略 C '+(demoRefill?'已补齐，刷新页面复原':'待产出')+
+    '</small><button class="v-link" type="button" data-v2="refill">'+(demoRefill?'还原演练':'模拟补齐')+'</button></div>';
+}
+function toggleDemoRefill(row,stage){
+  if(!demoCanRefill(row,stage))return false;
+  demoRefill=!demoRefill;
+  return true;
+}
 function demoExternalReportControls(row,stage,company,canDownload=true,method=experimentAnalysisMethod){
   const data=demoExternalSnapshot(row,stage,canDownload,method==='did');
   return data?externalReportControls(row.id,stage.number,company,data,overviewStage(row,stage),canDownload&&!row.archived&&!stage.closed,method):'';
@@ -11,13 +29,14 @@ function demoExternalSnapshot(row,stage,canDownload=true,did=false){
   const places=trackPlacements(stage);
   const candidates=places.length?places:observedPlacements(stage);
   if(!candidates.length)return '';
-  const snapshots=candidates.map(placement=>demoPlacementSnapshot(stage,placement,canDownload,did,candidates.length>1));
+  const refill=demoRefill&&demoCanRefill(row,stage);
+  const snapshots=candidates.map(placement=>demoPlacementSnapshot(stage,placement,canDownload,did,candidates.length>1,refill));
   if(snapshots.some(v=>!v))return '';
   if(snapshots.length===1)return snapshots[0];
   const byPlacement=Object.fromEntries(snapshots.map(v=>[v.placement,{...v,placements:candidates}]));
   return {...byPlacement[candidates[0]],byPlacement};
 }
-function demoPlacementSnapshot(stage,placement,canDownload,did,multi){
+function demoPlacementSnapshot(stage,placement,canDownload,did,multi,refill=false){
   const configured=knownArms(stage);
   if(!placement||!['control','treatment'].every(role=>configured.some(a=>a.role===role)))return '';
   const arms=configured.map((a,i)=>({id:'arm-'+(i+1),name:a.name,role:a.role,sids:partitionSidMembers(a.sid),share:a.share}));
@@ -30,6 +49,11 @@ function demoPlacementSnapshot(stage,placement,canDownload,did,multi){
   const end=[hiveFixture.asOf,calendar.last,stage.expEnd].filter(Boolean).sort()[0];
   const values=new Map(facts.map(f=>[JSON.stringify([f.dt,f.sid]),f]));
   const delayed=new Set(hiveFixture.delayed.filter(f=>ids.includes(f.sid)&&(!f.placement||f.placement===placement)).map(f=>f.dt));
+  if(refill)for(const fact of hiveFixture.supplement){
+    if(fact.placement!==placement||!ids.includes(fact.sid))continue;
+    values.set(JSON.stringify([fact.dt,fact.sid]),fact);
+    delayed.delete(fact.dt);
+  }
   const days=[];
   for(let date=start;date<=end;date=revDay(date,1)){
     if(stage.expStartMode==='inherit'&&calendar.excluded.has(date)&&!w)continue;
@@ -115,7 +139,7 @@ async function loadHiveDemo(){
   const today=revDay(hive.asOf,1);
   const development={id:1009,title:'广告素材审核进度回传',owner:'周宁',rank:9,priority:'P1 高',cat:'数据度量',state:'开发中',created:firstDay+'T08:00:00+08:00',
     updated:updatedAt,archived:false,planStart:today,planEnd:revDay(today,4),engineers:['杨帆'],desc:'接入素材审核事件，补齐每日回传状态。',logs:[]};
-  hiveFixture=hive;
+  hiveFixture=hive;demoRefill=false;
   window.FlowdeskDiagnostics.registerFollowup(async({date,workspace,evidence,task,rollout})=>{
     if(task==='rollout'){
       const hit=rollout.check.pairs[0];
@@ -133,6 +157,11 @@ async function loadHiveDemo(){
     const res=await fetch('/api/demo/agent?'+params,{signal,cache:'no-store'});
     if(!res.ok)throw Error('模拟诊断失败');return res.json();
   });
+  if(new URLSearchParams(window.location?.search||'').get('edition')==='v2'){
+    row.demandSummary='比较周边推荐卡的竞价权重和素材优先策略，观察消耗与深转化变化，复核 CPA。';
+    row.expEnd=revDay(hive.asOf,3);
+    row.title='推荐卡排序';
+  }
   const demands=[row,...portfolio,development];
   restoreDemoObservations(demands);
   return {revision:0,records:{revenue,demands,tools:[]}};

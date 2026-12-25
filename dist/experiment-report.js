@@ -535,6 +535,7 @@ class ExternalExperiment extends HTMLElement{
       '<a class="outline" href="'+esc(dataLink('schedules',{demandId:this.dataset.experimentRow,segment:this.dataset.segment,placement:d.placement||this.placement||''}))+'">查看取数任务</a><a class="outline" href="#data/datasets?id=external-experiment-v1">数据集详情</a>':'';
     if(this.did){
       const output=externalDidReport(d,this.did,this.didPair,false,order);
+      this.didCoverage=output.estimate;
       if(this.stack?.querySelectorAll('external-experiment').length===1){
         this.stack.dataset.focusPair=output.pairKey||this.didPair||'';
         markReportPair(this.stack);
@@ -556,6 +557,26 @@ class ExternalExperiment extends HTMLElement{
         this.draw(this.lastNotice);
       };
       if(this.stack?.querySelectorAll('external-experiment').length===1){
+        const overview=this.stack.querySelector('.segment-overview');
+        if(overview&&this.closest('.v-report')){
+          const d=output.estimate;
+          let coverage=overview.querySelector('[data-v-coverage]');
+          if(d&&Number.isInteger(d.post.expected)){
+            if(!coverage){
+              coverage=document.createElement('p');coverage.dataset.vCoverage='';
+              overview.querySelector('header')?.after(coverage);
+            }
+            coverage.textContent=output.pairLabel+' · 干预前 '+d.pre.count+'/'+d.pre.expected+' 天 · 干预后 '+d.post.count+'/'+d.post.expected+' 天';
+            coverage.classList.toggle('v-missing',d.pre.count<d.pre.expected||d.post.count<d.post.expected);
+          }else coverage?.remove();
+          const core=this.querySelector('.experiment-core');
+          if(core&&overview.querySelector('.strategy-matrix')){
+            const details=document.createElement('details');
+            details.className='v-more-metrics';
+            details.innerHTML='<summary>核对本版位各组 DID 明细</summary>';
+            core.replaceWith(details);details.append(core);
+          }
+        }
         const prior=this.stack.querySelector('.report-group-choice');
         if(select){
           const label=select.closest('label');

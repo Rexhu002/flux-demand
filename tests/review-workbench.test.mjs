@@ -9,6 +9,16 @@ test('production scripts preserve evaluation order, independent cache keys, indi
   const assets={},parts={},versions=prepareWebAssets(assets,parts);
   const tags=html=>[...html.matchAll(/<script defer src="([\w.-]+)(?:\?v=\w+)?"/g)].map(m=>'/'+m[1]);
   const originals=tags(source('index.html'));
+  assert.ok(originals.includes('/project-decision.js')&&
+    originals.indexOf('/project-decision.js')<originals.indexOf('/project-journal.js'));
+  assert.ok(originals.includes('/project-model-turn.js')&&
+    originals.indexOf('/project-model-turn.js')<originals.indexOf('/project-chat.js'));
+  assert.ok(originals.includes('/project-chat-view.js')&&
+    originals.indexOf('/project-chat-view.js')<originals.indexOf('/project-chat.js'));
+  assert.ok(originals.includes('/memory-matches.js')&&
+    originals.indexOf('/memory-matches.js')<originals.indexOf('/memory-model.js'));
+  assert.ok(originals.includes('/memory-recovery.js')&&
+    originals.indexOf('/memory-recovery.js')<originals.indexOf('/project-resolution.js'));
   const first=tags(assets['/index.html']);
   const lazy=parts['/board-module.js'];
   assert.ok(first.length<20);
