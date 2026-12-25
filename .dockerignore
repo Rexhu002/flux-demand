@@ -260,6 +260,7 @@
 !tests/project-model-turn.test.mjs
 !dist/project-chat-view.js
 !dist/project-chat.js
+!dist/project-attachments.js
 !dist/memory-recovery.js
 !dist/project-decision.js
 !tests/project-decision.test.mjs

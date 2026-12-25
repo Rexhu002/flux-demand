@@ -151,9 +151,29 @@
 }
 #project-inbox .pc-context{font-size:.85rem;color:var(--muted)}
 #project-inbox .pc-context summary{cursor:pointer}
-#project-inbox .pc-context div{max-height:19vh;overflow:auto}
-#project-inbox .pc-context label{display:flex;align-items:flex-start;gap:8px;padding:7px 2px;line-height:1.45;overflow-wrap:anywhere}
-#project-inbox .pc-context input{flex:none;width:16px;height:16px}
+#project-inbox .pc-context[open]{position:relative;flex:1;min-height:205px;overflow:auto}
+#project-inbox .pc-context[open]~:is(.pc-log,.pc-short){display:none}
+#project-inbox .pc-context[open]>div{display:flex;flex-direction:column;position:absolute;inset:26px 0 0;gap:6px;padding-top:4px;box-sizing:border-box}
+#project-inbox .pa-tools select{width:auto;min-width:0}
+#project-inbox .pc-context label{display:flex;align-items:flex-start;gap:9px;padding:9px 7px;line-height:1.45;overflow-wrap:anywhere;border-radius:8px;font-size:.94rem;cursor:pointer;color:var(--ink)}
+#project-inbox .pc-context label small{display:block;margin-bottom:3px;font-size:.82rem;color:var(--muted)}
+#project-inbox .pc-context label:has(input:checked),#project-inbox .pa-tools [aria-pressed=true]{background:var(--leaf);color:var(--forest)}
+#project-inbox .pc-context label:has(input:disabled){opacity:.62;cursor:default}
+#project-inbox .pc-context input[type=checkbox]{flex:none;width:16px;height:16px;accent-color:var(--forest);margin:2px 0}
+#project-inbox .pa-results{min-height:56px;flex:1;overflow:auto;overscroll-behavior:contain;border-block:1px solid var(--edge)}
+#project-inbox :is(.pa-tools,.pa-end,.pa-tools span){display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#project-inbox .pa-tools span{flex:1 1 160px;min-width:0;flex-wrap:nowrap}
+#project-inbox .pa-tools input[type=search]{flex:1;width:0;min-width:0}
+#project-inbox .pc-context :is(button,input[type=search],select){min-height:34px;padding:4px 8px;font-size:.86rem}
+#project-inbox .pc-context [hidden]{display:none}
+#project-inbox .pa-end [data-pa-done]{margin-left:auto}
+#project-inbox .pc-context [data-pa-hint]{font-size:.8rem;line-height:1.5}
+@media(max-width:480px){
+  #project-inbox .pa-tools span{flex-basis:126px}
+  #project-inbox .pc-context :is(button,input[type=search],select){padding-inline:5px}
+  #project-inbox .pa-tools:has([data-pa-stage]) span{flex-basis:120px}
+  #project-inbox .pa-tools select{flex:1;min-width:100px}
+}
 
 #project-space .vm-line small{display:inline-block;margin-right:6px;padding:0 5px;color:inherit;background:#ffffff18;border-radius:4px;line-height:1.5;font-size:.75rem}
 #project-space .vm-review{color:#885317;background:#fff4df;border-radius:6px;padding:4px 7px;width:fit-content}

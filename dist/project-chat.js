@@ -93,11 +93,6 @@ globalThis.FlowProjectChat=(()=>{
     let rendered=new WeakMap(),detachView,resetChoices,prepared;
     const inProjects=()=>typeof projectEdition!=='undefined'&&projectEdition&&!!globalThis.ProjectContext;
     const project=r=>inProjects()&&r?rows.find(x=>x.id===r.id&&!x.archived&&x.visibility!=='private'):null;
-    const quoted=n=>[FlowMemory.stateName(n),FlowMemory.sourceName(n)||'人工手记',n.segment&&'第 '+n.segment+' 段',
-      activityTime(n.at),'v'+n.version,FlowMemory.excerpt(n).text].filter(Boolean).join(' · ');
-    function available(data){
-      return FlowMemory.latest([...data.items,...data.heads]).filter(n=>!n.personal&&n.state==='open').slice(0,8);
-    }
     const selectedRow=()=>targets().find(r=>String(r.id)===selected);
     function turn(role,content,label='',answer,recall){
       const m={role,content,label,answer};
@@ -320,34 +315,14 @@ globalThis.FlowProjectChat=(()=>{
         }
       });
       const context=root.querySelector('.pc-context');
-      let choices=[];
-      if(context){
-        const area=context.querySelector('div'),summary=context.querySelector('summary'),empty=summary.textContent;
-        let attempt=0;
-        resetChoices=()=>{
-          ++attempt;
-          const touched=!!area.querySelector('input:checked');
-          context.open=false;area.textContent='';choices=[];
-          summary.textContent=touched?'手记已变化，已取消勾选。重新选择':empty;
-        };
-        context.onchange=()=>{
-          const count=area.querySelectorAll('input:checked').length;
-          summary.textContent=count?'仅本轮附上 '+count+' 条手记（最多 3 条）':empty;
-        };
-        context.ontoggle=async()=>{
-          if(!context.open||choices.length)return;
-          const ticket=++attempt;
-          summary.textContent=empty;
-          area.textContent='正在读取…';
-          try{
-            const handle=FlowMemoryStore.open(project(row));
-            const data=await handle.load({limit:12});
-            if(ticket!==attempt)return;
-            if(!handle.current()||!root.contains(context)||handle.expected!==data.version)throw Error();
-            choices=available(data);
-            area.innerHTML=choices.map((n,i)=>'<label><input type="checkbox" value="'+i+'">'+esc(quoted(n))+'</label>').join('')||'暂无可附上的共享记录。';
-          }catch{if(ticket===attempt)area.textContent='本次无法附上项目记录。';}
-        };
+      const picker=context&&ProjectAttachments.bind(context,project(row),input);
+      if(picker){
+        resetChoices=picker.clear;
+        const releaseView=detachView;
+        detachView=()=>{picker.dispose();releaseView?.();};
+        root.querySelector('.pc-ai')?.addEventListener('change',e=>{
+          if(e.target.matches('[data-assistant-model]'))picker.clear('模型已切换');
+        });
       }
       for(const b of root.querySelectorAll('[data-pc-source]'))b.onclick=()=>{
         if(scope!==ProjectSpace.userKey()||row&&!project(row))return notice('请重新选择当前项目。',true);
@@ -465,6 +440,7 @@ globalThis.FlowProjectChat=(()=>{
       const ask=async (text,manual=false,shortcut=false)=>{
         if(!text&&!manual||form.dataset.sending||form.inert)return;
         if(inProjects()&&scope!==ProjectSpace.userKey()){show('');return;}
+        if(context)context.open=false;
         notice('');
         const plan=shortcut?null:transfer();
         if(plan?.kind==='limit'||manual&&input.value.length>2000)return;
@@ -555,7 +531,9 @@ globalThis.FlowProjectChat=(()=>{
             restore();
           }});
         }
-        const attached=context?[...context.querySelectorAll('input:checked')].map(c=>choices[Number(c.value)]):[];
+        let attached;
+        try{attached=picker?picker.selection():[];}
+        catch(err){notice(err.message,true);return;}
         if(attached.length>3){notice('一次最多附上 3 条项目记录。',true);return;}
         if(attached.length&&res.row?.id!==row.id){notice('项目已变化，请取消勾选后重新选择。',true);return;}
         if(res.row&&String(res.row.id)!==selected){
@@ -588,7 +566,7 @@ globalThis.FlowProjectChat=(()=>{
             const bubble=document.createElement('div');bubble.className='pc-user';bubble.textContent=text;log.append(bubble);log.scrollTop=log.scrollHeight;
             notice('公司模型正在回答…');
             const result=inProjects()?await ProjectModelTurn.request({row:project(res.row),notes:attached,turns:memory,
-              question:text,snapshot:facts(res.row),format:quoted,active:()=>request===ticket&&root.contains(form)&&scope===ProjectSpace.userKey()}):
+              question:text,snapshot:facts(res.row),format:ProjectAttachments.quote,active:()=>request===ticket&&root.contains(form)&&scope===ProjectSpace.userKey()}):
               await WorkAssistantAI.chat(text,facts(res.row).slice(0,2200),previous);
             if(request!==ticket||!root.contains(form))return;
             const m=turn('assistant',result.answer,'公司 AI');
