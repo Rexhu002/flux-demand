@@ -18,7 +18,7 @@
 
 本机可用 `/?edition=v2&demo=hive#projects/1001/experiments` 演练。浏览器只保存模拟手记和周报。模拟分析按天生成，换日后旧回执不会指向新一天的示例。
 
-[Flowdesk Skill](skills/flowdesk/SKILL.md) 可以配合 `node adapters/project/cli.mjs --help` 接入自托管实例。使用独立应用令牌，读各应用的分析需要明确授予 `project.analysis.read`。授权、命令和回退见[按问题读分析](scripts/项目分析接入.md#按问题读分析)。
+[Flowdesk Skill](skills/flowdesk/SKILL.md) 可以配合 `node adapters/project/cli.mjs --help` 接入自托管实例。使用独立应用令牌，读各应用的分析需要明确授予 `project.analysis.read`。决定超出最近 5 条后，可单独授权[按手记编号和版本回查](scripts/项目分析接入.md#从手记核对当时的分析)。授权、命令和回退见[按问题读分析](scripts/项目分析接入.md#按问题读分析)。
 
 公司可用本地 Agent 读取授权项目、[只读实验复核进度](scripts/项目分析接入.md#读取实验复核)、回传独立分析、提交待收录短句。用 `node adapters/project/check.mjs` 进行隔离自检。登记、授权、JSON Schema 与如流分工见[项目分析接入](scripts/项目分析接入.md)。既有应用无需改动，未授权的来源无法读项目。
 

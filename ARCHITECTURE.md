@@ -10,6 +10,8 @@
 
 [决定与引用](dist/project-analysis-notes.js)将人工确认的文字交给[手记模型](dist/memory-model.js)和[项目记忆](server/project-memory.mjs)。`analysisReceipt` 只定位一份回传。保存时与问题列表使用同样的排序和授权，读原文或切换最新时分别校验。原有复核、跟进和[周报](dist/reports.js)沿手记编号与版本回查，周报只保存人工文字和指针。[浏览器回归](.github/qa/project-analysis-notes.cjs)覆盖提交冲突、原版回读、周报草稿、导出与撤权。
 
+项目通道的 `sharedMemory` 同时处理最近 5 条和指定版本的单条查询。后者独立授权，使用复核或周报中的 `id` 和 `version`。两者在最后一条查询中核对项目版本、可见性及读取应用的授权。关联分析另行核对来源。
+
 [接入说明](scripts/项目分析接入.md) · [本地客户端与校验](adapters/project/client.mjs) · [隔离演练](adapters/project/check.mjs) · [接口测试](tests/project-bridge.test.mjs) · [浏览器验证](.github/qa/project-bridge.cjs)
 
 ### V2 项目提醒

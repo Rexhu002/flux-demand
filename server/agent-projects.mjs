@@ -4,9 +4,11 @@ import {visibilityPrincipal} from './visibility.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
 import {validateProjectAnalysis} from '../adapters/project/contract.mjs';
 import '../dist/team-policy.js';
+import '../dist/memory-model.js';
 
 // These grants are opt-in. In particular an existing IM source never gains read access.
-export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read','project.materials.read','project.memory.read','analysis.submit'];
+export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read',
+  'project.materials.read','project.memory.read','project.memory.lookup','analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){
   const query=async(ctx,sql,args)=>(await ctx.db.prepare(sql).bind(...args).all()).results;
   const bad=()=>agentFail(422,'请核对项目编号、状态与分页参数');
@@ -47,12 +49,42 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     return {prdUrl,linked:!!row.prdUrl,contentRead:false,documents:(row.projectDocs||[]).filter(d=>!d.archived)
       .map(({id,kind,title,version,updated,assistant})=>({id,kind,title,version,updated,generated:!!assistant}))};
   }
-  async function context(ctx,id,forWrite=false){
-    const {service:app,company}=ctx,base=scoped(ctx,id);
+  async function projectRecord(ctx,id){
+    const base=scoped(ctx,id);
     const [record]=await query(ctx,`SELECT d.record_version version,d.payload,
-      (SELECT markdown FROM company_profiles WHERE id=?) profile ${base.sql}`,[company,...base.args]);
+      (SELECT markdown FROM company_profiles WHERE id=?) profile ${base.sql}`,[ctx.company,...base.args]);
     if(!record)agentMissing();
     const row=JSON.parse(record.payload),exp=agentExperimentWindow(row);
+    return {base,record,row,exp};
+  }
+  // Same projection and access check for the preview and a known pointer.
+  // An exact read must never substitute a new edition or reopen an old one.
+  async function sharedMemory(ctx,id,{base,record,exp},ref){
+    const receipt=analysisMemoryProjection(ctx,id);
+    const notes=await query(ctx,`SELECT m.thread id,m.revision version,m.kind,m.at,json_extract(m.payload,'$.text') text,
+      json_extract(m.payload,'$.segment') segment,json_extract(m.payload,'$.origin.kind') origin${receipt.sql} FROM project_memory m
+      WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to='' AND m.state='open'
+      ${ref?'AND m.thread=? AND m.revision=?':''}
+      AND (json_extract(m.payload,'$.segment') IS NULL OR json_extract(m.payload,'$.segment')=?)
+      AND NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand
+        AND n.thread=m.thread AND n.revision>m.revision)
+      AND EXISTS(SELECT 1 ${base.sql} AND d.record_version=?) ORDER BY m.seq DESC LIMIT ${ref?1:5}`,
+      [...receipt.args,ctx.company,Number(id),...(ref?[ref.id,ref.version]:[]),exp?.segment??null,...base.args,record.version]);
+    for(const n of notes)if(n.analysisReceipt==null)delete n.analysisReceipt;
+    return notes;
+  }
+  async function lookup(ctx,id,params){
+    const {actions}=ctx.service;
+    if(!actions.includes('project.memory.read')||!actions.includes('project.memory.lookup'))denied();
+    options(params,['thread','version']);
+    const thread=params.get('thread'),version=params.get('version');
+    if(!globalThis.FlowMemory.validId(thread)||!agentId(version))agentFail(422,'请指定手记编号和版本');
+    const [note]=await sharedMemory(ctx,id,await projectRecord(ctx,id),{id:thread,version:Number(version)});
+    if(!note)agentFail(404,'指定的手记版本不可用');
+    return agentReply({schemaVersion:1,company:ctx.company,demandId:id,note});
+  }
+  async function context(ctx,id,forWrite=false){
+    const {service:app,company}=ctx,target=await projectRecord(ctx,id),{record,row,exp}=target;
     const metric=reviewMetric(row,record.profile);
     const project={demandId:id,title:row.title,state:row.state,primaryMetric:metric};
     const result={schemaVersion:1,company,timezone:'Asia/Shanghai',project,experiment:exp,
@@ -67,19 +99,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     }
     if(forWrite)return {result,version:record.version};
     if(app.actions.includes('project.materials.read'))result.materials=materials(row);
-    if(app.actions.includes('project.memory.read')){
-      // Only current, explicitly recorded shared notes. No personal notes, pending excerpts, previous editions or quoted bodies.
-      const receipt=analysisMemoryProjection(ctx,id);
-      result.memory=await query(ctx,`SELECT m.thread id,m.revision version,m.kind,m.at,json_extract(m.payload,'$.text') text,
-        json_extract(m.payload,'$.segment') segment,json_extract(m.payload,'$.origin.kind') origin${receipt.sql} FROM project_memory m
-        WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to='' AND m.state='open'
-        AND (json_extract(m.payload,'$.segment') IS NULL OR json_extract(m.payload,'$.segment')=?)
-        AND NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand
-          AND n.thread=m.thread AND n.revision>m.revision)
-        AND EXISTS(SELECT 1 ${base.sql} AND d.record_version=?) ORDER BY m.seq DESC LIMIT 5`,
-        [...receipt.args,company,Number(id),exp?.segment??null,...base.args,record.version]);
-      for(const n of result.memory)if(n.analysisReceipt==null)delete n.analysisReceipt;
-    }
+    if(app.actions.includes('project.memory.read'))result.memory=await sharedMemory(ctx,id,target);
     return result;
   }
 
@@ -146,6 +166,8 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       return submit(ctx,body);
     }
     if(!body&&route==='projects')return list(ctx,params);
+    const ref=/^projects\/(\d+)\/memory$/.exec(route);
+    if(!body&&ref)return lookup(ctx,ref[1],params);
     const match=/^projects\/(\d+)\/context$/.exec(route);
     if(!body&&match){options(params,[]);return agentReply(await context(ctx,match[1]));}
     agentMissing();

@@ -17,7 +17,8 @@ export async function rehearseProject(visit){
     {id:'local',company,label:'本地分析助手',demandIds,token,actions:['project.context.read','project.sid.read','analysis.submit','memory.propose']},
     {id:'group',company,label:'项目群机器人',demandIds,token:im,actions:['memory.propose']},
     {id:'reader',company,label:'证据阅读',demandIds,token:reader,actions:['project.context.read','project.analysis.read','project.review.read']},
-    {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,actions:['project.context.read','project.memory.read','project.analysis.read']},
+    {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,
+      actions:['project.context.read','project.memory.read','project.analysis.read','project.review.read','project.memory.lookup']},
     {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
   const app=spawn(process.execPath,['server/local.mjs'],{cwd:new URL('../../',import.meta.url),env:{
     DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps)}});

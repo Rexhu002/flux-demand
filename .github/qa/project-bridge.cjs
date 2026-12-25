@@ -216,6 +216,9 @@ async function verifyWorker(){
     await json(call('workspace',{revision:1,changes:[{c:'demands',k:'1',v:{...experiment({did:false}),weeklyNotes:{'2025-01-06':note}}}]}));
     assert.deepEqual((await json(call('workspace'))).records.demands[0].weeklyNotes['2025-01-06'],note);
     assert.equal((await call(path+'questions&ids=1',null,{authorization:'Bearer '+token})).status,401);
+    const byId='agent/v1/projects/1/memory?thread=worker-decision&version=1';
+    assert.equal((await call(byId,null,{authorization:'Bearer '+token})).status,401);
+    assert.equal((await call(byId)).status,403);
     assert.equal((await json(call(path+'questions&ids=1'))).items[0].attemptCount,2);
     env.FLOWDESK_OWNER_SUBJECT='other';
     assert.equal((await call(path+'questions&ids=1')).status,403);

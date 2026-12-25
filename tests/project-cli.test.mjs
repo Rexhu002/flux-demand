@@ -34,7 +34,8 @@ test('Flowdesk CLI rejects credentials in URLs, unknown routes and oversized or 
   for(const url of ['https://sensitive:secret@site.example','http://site.example','https://site.example/?secret=1'])
     await run('projects',{...env,LOCAL_FLOWDESK_URL:url},null,'CONFIG_REQUIRED');
   for(const command of ['approve 1001','context 0','review 1001/decision','context 1001 --all','history 1001 0',
-    'questions 1001 -1','evidence 1001 ../secret','projects --all 1','submit 1001 --url']){
+    'questions 1001 -1','evidence 1001 ../secret','projects --all 1','submit 1001 --url',
+    'note 1001 ../secret 1','note 1001 thread','note 1001 thread 0','note 1001 thread 9007199254740992','note 1001 thread 1 --all']){
     await run(command,env,null,'INVALID_ARGUMENT');
   }
   await run('submit 1001',env,'{"sensitive":','INVALID_INPUT');
@@ -97,6 +98,13 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     assert.deepEqual(revised.items.map(a=>[a.status,a.currentAttempt]),[['pending',true],['ready',false]]);
     const pinned=await both('evidence 1001 '+note.analysisReceipt);
     assert.equal(pinned.currentAttempt,false);assert.deepEqual(pinned.facts,result.facts);
+    for(let i=0;i<6;i++)await owner('/api/project-memory?id=1001',{op:'add',eventId:'later-'+i,demandVersion:evidence.demandVersion,
+      kind:'progress',text:'项目同步 '+i});
+    assert.ok((await both('context 1001 --memory')).memory.every(n=>n.kind==='progress'));
+    const lookup='note 1001 '+note.id+' ';
+    assert.deepEqual((await both(lookup+note.version)).note,note);
+    await both(lookup+2,null,'HTTP_404');
+    await get(lookup+note.version,null,'HTTP_403');
     const demandId='1001',occurredAt=new Date().toISOString();
     const candidate=await write('observe 1001',{demandId,type:'meeting',sourceId:'local-source',version:'3',occurredAt,summary:'继续核对完整日'});
     assert.equal(candidate.status,'pending');

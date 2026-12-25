@@ -5,7 +5,7 @@ import {validateProjectAnalysis} from './contract.mjs';
 const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
-    'review id','questions id [page]','history id [page] [focusReceipt]','evidence id receipt'],
+    'review id','note id thread version','questions id [page]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
 };
@@ -65,6 +65,10 @@ async function execute([cmd,id,...rest]){
     return info;
   }
   if(cmd==='review'){args(!rest.length);return client.readReview(id);}
+  if(cmd==='note'){
+    args(rest.length===2&&/^[\w-]{1,80}$/.test(rest[0])&&project(rest[1]));
+    return client.note(id,rest[0],Number(rest[1]));
+  }
   if(cmd==='questions'){
     args(rest.length<=1);
     const result=await client.questions(id,page(rest[0]));
@@ -96,7 +100,7 @@ try{
   process.stdout.write(JSON.stringify(await execute(process.argv.slice(2)))+'\n');
 }catch(error){
   const status=error.status||error.agentStatus;
-  const hint={401:'核对应用令牌和启用状态。',403:'缺少此操作的授权。',404:'项目或回执不存在，或当前授权不可见。',
+  const hint={401:'核对应用令牌和启用状态。',403:'缺少此操作的授权。',404:'项目、手记版本或回执不存在，或当前授权不可见。',
     409:'先核对版本及幂等键，不要直接替换版本。',410:'来源已过期。',422:'请核对协议和业务范围。',429:'请稍后按原请求重试。'};
   // Never print the request, adapter URL, raw server error or stack trace.
   const code=error.cliCode||(status?'HTTP_'+status:'REQUEST_FAILED');

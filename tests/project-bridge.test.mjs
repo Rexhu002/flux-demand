@@ -552,6 +552,105 @@ async function marked(h){
   const {items}=await read(h.call(journal,captureFrom(attempt)));
   return {items,attempt,links:items.map(pointer)};
 }
+const lookup={...noteReader,id:'note-lookup',token:'u'.repeat(48),
+  actions:[...noteReader.actions,'project.memory.lookup','project.review.read']};
+const notePath='projects/1001/memory?thread=confirmed&version=1';
+test('a review reference outlives the five-note preview, with explicit grants and exactly the same projection',async t=>{
+  const words={...lookup,id:'words',token:'j'.repeat(48),actions:lookup.actions.filter(a=>a!=='project.analysis.read')};
+  const noMemory={...lookup,id:'no-memory',token:'b'.repeat(48),actions:lookup.actions.filter(a=>a!=='project.memory.read')};
+  const h=await host(t,[lookup,noteReader,words,noMemory]),r=projectClient({...lookup,url},h.send);
+  const {attempt,links}=await marked(h);
+  const original=(await r.context('1001')).memory;
+  for(let i=0;i<6;i++)await read(h.call(journal,{op:'add',demandVersion:'r1',eventId:'later-'+i,kind:'progress',text:'日常同步 '+i}));
+  const recent=(await r.context('1001')).memory;
+  assert.equal(recent.length,5);assert.ok(recent.every(n=>n.kind==='progress'));
+  const {checks:[check]}=await r.readReview('1001');
+  assert.deepEqual(check.decision,{id:links[0].id,version:1});
+  for(const ref of [check.note,check.decision]){
+    const saved=await r.note('1001',ref.id,ref.version);
+    assert.deepEqual(saved,{schemaVersion:1,company:'default',demandId:'1001',note:original.find(n=>n.id===ref.id)});
+    assert.equal(saved.note.analysisReceipt,attempt.id);
+    assert.doesNotMatch(JSON.stringify(saved),/jobRef|sample-a|example-901|工作台正文|facts|watchKey|author|actor|capture/);
+  }
+  const endpoint=await h.call(notePath,null,words.token);
+  assert.equal(endpoint.headers.get('cache-control'),'no-store');
+  const unlinked=(await read(endpoint)).note;
+  assert.equal(unlinked.text,'先不放量');assert.ok(!('analysisReceipt' in unlinked));
+  for(const who of [noteReader.token,tokens[0],noMemory.token,root])await read(h.call(notePath,null,who),403);
+  await read(h.call(notePath,{},lookup.token),404);
+  for(const q of ['','?thread=confirmed','?version=1','?thread=../bad&version=1','?thread=confirmed&version=0',
+    '?thread=confirmed&version=1.0','?thread=confirmed&version=9007199254740992','?thread=confirmed&version=1&version=2',
+    '?thread=confirmed&version=1&page=1'])await read(h.call('projects/1001/memory'+q,null,lookup.token),422);
+  await h.toggle('app-0',false);
+  assert.deepEqual((await r.note('1001','confirmed',1)).note,unlinked);
+  assert.equal((await read(h.call('/api/workspace'))).revision,1);
+});
+
+test('the standalone note reader requires a project, thread and exact revision in both directions',async()=>{
+  let reads=0;
+  const r=projectClient({...lookup,url},async target=>{
+    reads++;
+    assert.equal(target.pathname,'/api/agent/v1/projects/1001/memory');
+    assert.deepEqual(Object.fromEntries(target.searchParams),{company:'default',thread:'ref-1',version:'1'});
+    return Response.json({schemaVersion:1,company:'default',demandId:'1001',note:{id:'ref-1',version:2}});
+  });
+  for(const args of [[1001,'ref-1',1],['1001','../secret',1],['1001','ref-1','1'],['1001','ref-1',0]])
+    await assert.rejects(r.note(...args));
+  assert.equal(reads,0);
+  await assert.rejects(r.note('1001','ref-1',1),/版本与引用不一致/);
+  assert.equal(reads,1);
+});
+
+test('exact note reads never substitute another edition, company, project or segment',async t=>{
+  const other={...lookup,company:'west',token:'w'.repeat(45)};
+  const h=await host(t,[lookup,other]),r=projectClient({...lookup,url},h.send);
+  const {items}=await marked(h);
+  await read(h.west.call(journal,{op:'add',kind:'decision',eventId:'confirmed',demandVersion:'r1',text:'仅西区的决定'}));
+  assert.equal((await projectClient({...other,url},h.send).note('1001','confirmed',1)).note.text,'仅西区的决定');
+  assert.equal((await r.note('1001','confirmed',1)).note.text,'先不放量');
+  for(const project of ['1002','1003','1004','1006'])await assert.rejects(r.note(project,'confirmed',1),{status:404});
+  const edit={id:'confirmed',demandVersion:'r1',baseVersion:1,op:'correct',kind:'decision',eventId:'corrected',text:'决定已更正'};
+  await read(h.call(journal,edit));
+  await assert.rejects(r.note('1001','confirmed',1),{status:404});
+  assert.equal((await r.note('1001','confirmed',2)).note.text,edit.text);
+  await read(h.call(journal,{op:'withdraw',id:'confirmed',demandVersion:'r1',baseVersion:2,eventId:'withdrawn'}));
+  for(const v of [1,2,3])await assert.rejects(r.note('1001','confirmed',v),{status:404});
+  assert.equal((await r.note('1001',items[1].id,1)).note.kind,'action');
+  await h.write(1,change({...row,sidStart:'2020-11-23',expStart:'2020-11-24',
+    segmentHistory:[{number:1,start:row.sidStart,closed:'2020-11-23',sid:'sample-b1'}]}));
+  await assert.rejects(r.note('1001',items[1].id,1),{status:404});
+});
+
+test('a note reference cannot bypass revocation between project and journal reads',async t=>{
+  const h=await host(t,[lookup]),r=projectClient({...lookup,url},h.send);
+  await marked(h);
+  const prepare=h.db.prepare.bind(h.db);
+  let raced=false;
+  t.mock.method(h.db,'prepare',sql=>{
+    if(!raced&&sql.includes('SELECT m.thread id,m.revision version')){
+      raced=true;
+      h.db.batch([prepare("UPDATE agent_connectors SET enabled=0 WHERE company='default' AND connector='note-lookup'")]);
+    }
+    return prepare(sql);
+  });
+  await assert.rejects(r.note('1001','confirmed',1),{status:404});
+  assert.ok(raced);
+  await assert.rejects(r.note('1001','confirmed',1),{status:401});
+});
+
+test('a known ID does not authorize a private, detached or no longer active project',async t=>{
+  for(const hidden of [{visibility:'private'},{archived:true},{state:'已结束'},null]){
+    const h=await host(t,[lookup]),r=projectClient({...lookup,url},h.send);
+    await marked(h);
+    assert.equal((await r.note('1001','confirmed',1)).note.kind,'decision');
+    await h.write(1,change(hidden?{...row,...hidden}:null,row.id));
+    await assert.rejects(r.note('1001','confirmed',1),{status:404});
+    if(hidden===null){
+      await h.write(2,change(row));
+      await assert.rejects(r.note('1001','confirmed',1),{status:404});
+    }
+  }
+});
 test('only confirmed project records can be newly linked in a week, without copying private analysis to the workspace',async t=>{
   const h=await host(t),{items,attempt,links}=await marked(h);
   const shared={...row,weeklyNotes:{[week]:weekly(links)}};
