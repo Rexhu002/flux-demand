@@ -179,6 +179,13 @@
 #project-inbox .pa-tools input[type=search]{flex:1;width:0;min-width:0}
 #project-inbox .pc-context :is(button,input[type=search],select){min-height:34px;padding:4px 8px;font-size:.86rem}
 #project-inbox .pc-context [hidden]{display:none}
+#project-inbox .pc-context :is(.pa-notes,.pa-passage):not([hidden]){display:contents}
+#project-inbox .pa-tabs{display:flex;align-items:center;gap:8px;min-width:0}
+#project-inbox .pa-tabs button{border-radius:7px;flex:1;padding-block:5px;color:var(--muted)}
+#project-inbox .pa-tabs [aria-pressed=true],#project-inbox [data-pa-picked][aria-pressed=true]{background:var(--leaf);color:var(--forest);font-weight:650}
+#project-inbox .pa-passage [data-pa-help]{font-size:.8rem;line-height:1.5}
+#project-inbox .pa-passage .pa-end [data-pa-ready]{margin-left:auto}
+#project-inbox .pc-context[open]~.pc-paper,#project-inbox .pc-payload:not([hidden])~.pc-paper{display:none}
 #project-inbox .pa-end [data-pa-done]{margin-left:auto}
 #project-inbox .pc-context [data-pa-hint]{font-size:.8rem;line-height:1.5}
 @media(max-width:480px){

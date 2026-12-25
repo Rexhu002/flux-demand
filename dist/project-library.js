@@ -33,21 +33,12 @@ globalThis.ProjectLibrary=(()=>{
     const title=normalized(doc.title).includes(term);
     const pointer=!!ProjectDocs.generated(doc)||!ProjectDocs.localLinks(doc.body).next().done;
     if(pointer)return {title,pointer};
-    const lines=doc.body.split(/\r?\n/);
-    let fence='';
-    for(const [i,raw] of lines.entries()){
-      const s=raw.trim(),delimiter=/^(\x60{3,}|~{3,})/.exec(s)?.[1];
-      if(delimiter){
-        if(!fence)fence=delimiter;
-        else if(s.startsWith(fence)&&!s.slice(delimiter.length).trim())fence='';
-        continue;
-      }
-      if(fence||!s||s.startsWith('>')||/^(?: {4}|\t)/.test(raw))continue;
+    for(const {line,raw:s} of ProjectDocs.prose(doc)){
       const plain=clean(s.replace(/^\s*(?:#{1,6}|[-*+]|\d+\.)\s+/,'')
         .replace(/\[([^\]\n]{1,200})\]\(https?:\/\/[^\s)]{1,2048}\)/gi,'$1')
         .replace(/https?:\/\/\S+/gi,' ').replace(/\*\*|[\x60]/g,''));
       const pos=normalized(plain).indexOf(term);
-      if(pos>=0)return {title,line:i+1,text:clip(plain,pos,term.length)};
+      if(pos>=0)return {title,line,text:clip(plain,pos,term.length)};
     }
     return {title};
   }

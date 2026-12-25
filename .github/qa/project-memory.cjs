@@ -17,10 +17,10 @@ const scenarios=[
   'recency','present','switching','convert','reconcile','sharing','measurement',
   'minutes','boundary','versions','materials','recent','feed','period',
   'snapshot','visit','model-fresh','paper','paper-follow','paper-pages','library',
-  'directory'
+  'directory','passage'
 ];
 const demoOnly=new Set(['story','reply','replacement','queue']);
-const sqliteOnly=new Set(['boundary','versions','materials','model-fresh']);
+const sqliteOnly=new Set(['boundary','versions','materials','model-fresh','passage']);
 const multiTab=new Set(['sync','boundary','versions']);
 async function basics(page,url,query,out){
   const errors=[];page.on('pageerror',error=>console.error(error.stack)||errors.push(error.message));

@@ -12,24 +12,26 @@ globalThis.ProjectAttachments=(()=>{
   const info=n=>[FlowMemory.stateName(n),FlowMemory.sourceName(n)||'人工手记',
     n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version].filter(Boolean).join(' · ');
   const quote=n=>info(n)+' · '+FlowMemory.excerpt(n).text;
-  function bind(box,row,composer,onClear){
+  function bind(box,row,composer,onClear,paper,onPassage){
     const store=FlowMemoryStore.open(row),summary=box.querySelector('summary'),idle=summary.textContent;
     const area=box.querySelector('div'),picked=new Map(),pool=new Map();
     const stage=hasLinkedExperiment(row)?activeSegment(row).number:0;
-    let model='',only=false,loaded=false,serial=0,next=null,filter={},loading=false,updateCounts;
+    let model='',only=false,loaded=false,serial=0,next=null,filter={},loading=false,updateCounts,passage;
+    const label=()=>paper&&!passage&&ProjectPassage.eligible(paper)?'附手记 · 本文无可选原句':idle;
+    const hasPicks=()=>picked.size>0||!!passage?.count();
     const current=()=>box.isConnected&&store.current();
     function clear(reason='手记已变化'){
       onClear?.();
       serial++;
-      const touched=picked.size>0;
+      const touched=hasPicks();passage=null;onPassage?.(false);
       box.open=false;loading=loaded=only=false;next=null;
       picked.clear();pool.clear();area.replaceChildren();model='';updateCounts=null;
       summary.textContent=touched?reason+'，已取消勾选。重新选择':idle;
     }
     function selection(){
-      if(picked.size&&(!current()||!model||model!==WorkAssistantAI.model())){
+      if(hasPicks()&&(!current()||!model||model!==WorkAssistantAI.model())){
         clear('模型或项目已变化');
-        throw Error('模型或项目已变化，请重新选择本轮手记。');
+        throw Error('模型或项目已变化，请重新选择本轮材料。');
       }
       return [...picked.values()];
     }
@@ -47,7 +49,11 @@ globalThis.ProjectAttachments=(()=>{
       const hint=get('[data-pa-hint]'),reset=get('[data-pa-reset]');
       const enabled=()=>stageButton?.getAttribute('aria-pressed')==='true';
       function counts(){
-        summary.textContent=picked.size?'仅本轮附上 '+picked.size+' 条手记（最多 3 条）':idle;
+        const lines=passage?.count();
+        summary.textContent=lines?'仅本轮附上 '+(picked.size?picked.size+' 条手记、':'')+lines+' 行本文':
+          picked.size?'仅本轮附上 '+picked.size+' 条手记（最多 3 条）':label();
+        onPassage?.(!!lines);
+        passage?.update(picked.size);
         chosen.disabled=!picked.size&&!only;
         chosen.textContent=(only?'全部候选':'只看已选')+' · '+picked.size+'/3';
         chosen.setAttribute('aria-pressed',String(only));
@@ -109,12 +115,20 @@ globalThis.ProjectAttachments=(()=>{
         if(!c.checked)picked.delete(c.value);
         else if(n&&picked.size<3&&WorkAssistantAI.ready()){
           const selected=WorkAssistantAI.model();
-          if(picked.size&&model!==selected)return clear('模型已变化');
+          if(hasPicks()&&model!==selected)return clear('模型已变化');
           model=selected;picked.set(n.id,n);
         }
         if(only){if(!picked.size)only=false;paint();}
         else counts();
       };
+      if(ProjectPassage.eligible(paper)){
+        passage=ProjectPassage.mount(area,paper,()=>{
+          if(!current()||!WorkAssistantAI.ready()||hasPicks()&&model!==WorkAssistantAI.model()){
+            clear('模型或项目已变化');return false;
+          }
+          model=WorkAssistantAI.model();return true;
+        },counts,()=>{box.open=false;composer.focus();});
+      }
       apply();
     }
     box.ontoggle=()=>{
@@ -125,11 +139,11 @@ globalThis.ProjectAttachments=(()=>{
     // without a select change event. Do not carry consent across that change.
     const controls=box.closest('.pc-shell').querySelector('[data-assistant-model-controls]');
     const observer=controls&&new MutationObserver(()=>{
-      if(picked.size&&model!==WorkAssistantAI.model())clear('模型已变化');
+      if(hasPicks()&&model!==WorkAssistantAI.model())clear('模型已变化');
       else updateCounts?.();
     });
     if(observer)observer.observe(controls,{childList:true});
-    return {clear,selection,dispose(){observer?.disconnect();clear();}};
+    return {clear,selection,document:()=>passage?.selection()||null,dispose(){observer?.disconnect();clear();}};
   }
   return {bind,candidates,quote};
 })();

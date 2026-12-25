@@ -1,0 +1,100 @@
+// No company model. Both endpoints are intercepted within the disposable browser.
+const assert=require('node:assert/strict');
+const {join}=require('node:path');
+module.exports=async function passage(page,projects,out,query){
+  const id=8101,project=projects+'/'+id,q=s=>page.locator(s),errors=[],sent=[],writes=[];
+  const first='在 WiFi 场景核对首屏返回',last='次日复核小流量样本',unpicked='未选的回传口径';
+  const body=['## 评审问题','- '+first,unpicked,'> 未核对的外部说法','https://example.invalid/test',
+    '## 下次行动','- '+last,'- 再次查阅点击延迟','回看时区','密码：模拟内容'].join('\n');
+  const doc={id:'demo-paper',title:'内部评审原文',kind:'方案',version:1,updated:'2026-12-20',body};
+  const row={id,title:'推荐卡样式',cat:'广告体验',state:'实验中',owner:'',priority:'P1 高',created:'2026-11-01',
+    updated:'2026-12-20',sidStart:'2026-12-03',placements:['feed'],sid:'local-demo',logs:[],projectDocs:[doc]};
+  const set=async v=>query({revision:(await query()).revision,changes:[{c:'demands',k:String(id),v}]});
+  await set(row);
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
+  page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname!=='/api/assistant/chat')writes.push(new URL(r.url()).pathname);});
+  await page.route('**/api/assistant/models**',r=>r.fulfill({json:{configured:true,models:['mock-a','mock-b']}}));
+  await page.route('**/api/assistant/chat**',r=>{
+    const payload=r.request().postDataJSON();sent.push(payload);
+    return r.fulfill({json:{model:payload.model,answer:'模拟评审建议 '+sent.length+(sent.length===2?' · 仅本轮讨论 '+first:'')}});
+  });
+  const shot=async label=>{
+    await q('#toast').waitFor({state:'hidden'});
+    assert.deepEqual(await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('.pc-shell,.pc-model,.pc-payload,.pa-results,.pa-end,.pc-context')].
+      filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>e.className)),[],label);
+    await page.screenshot({path:join(out,'passage-'+label+'.png')});
+  };
+  const chat=q('#project-inbox[open]'),input=chat.locator('.pc-compose textarea');
+  const send=chat.locator('.pc-compose [type=submit]'),picker=chat.locator('.pc-context'),summary=picker.locator('summary');
+  const lastAnswer=chat.locator('.pc-assistant').last(),preview=chat.locator('[data-pc-preview]');
+  const model=chat.locator('select[data-assistant-model]');
+  const open=async()=>{
+    await page.goto(project+'/docs/'+doc.id);
+    await q('.vw-article').waitFor();
+    await q('.v-heading [data-agent-chat]').click();
+    await chat.locator('[data-talk-mode]').selectOption('ai');
+    await model.waitFor();
+  };
+  const choose=async()=>{
+    await summary.click();await picker.locator('[data-pa-tab=paper]').click();
+  };
+  const lines=picker.locator('.pa-passage'),check=text=>lines.locator('label').filter({hasText:text}).locator('input');
+  const question='请把选中的原句整理成评审提纲';
+  const draft=q('.vw-editor textarea');
+  await open();
+  await input.fill('请给一个简短的评审标题');await send.click();
+  await lastAnswer.getByText(/模拟评审建议 1/).waitFor();
+  assert.doesNotMatch(sent[0].context,/首屏|回传口径|内部评审/);
+  await input.fill(question);await choose();
+  assert.doesNotMatch(await lines.innerText(),/未核对的外部说法|example\.invalid|密码/);
+  await check(first).check();
+  await model.selectOption('mock-b');
+  assert.doesNotMatch(await summary.innerText(),/1 行/);
+  await choose();assert.equal(await check(first).isChecked(),false);
+  await check(last).check();await check(first).check();await check('再次查阅').check();
+  assert.equal(await check('时区').isDisabled(),true);
+  await check('再次查阅').uncheck();
+  await lines.locator('[type=search]').fill('时区');
+  assert.equal(await lines.locator('label').count(),1);
+  await lines.locator('[data-pa-picked]').click();
+  assert.equal(await lines.locator('label').count(),2);
+  await page.setViewportSize({width:375,height:806});
+  await shot('selected');
+  await lines.locator('[data-pa-ready]').click();
+  assert.equal(await input.inputValue(),question);
+  assert.match(await chat.locator('[data-pc-cover]').innerText(),/不带前文/);
+  await preview.click();
+  const payload=await chat.locator('[data-pc-snapshot]').textContent();
+  assert.equal(sent.length,1);
+  assert.match(payload,/第 2 行.*首屏[\s\S]*第 7 行.*次日复核/);
+  assert.doesNotMatch(payload,/未选的回传|内部评审原文|未核对的外部说法|demo-paper|模拟内容/);
+  await shot('preview');
+  await send.click();await lastAnswer.getByText(/模拟评审建议 2/).waitFor();
+  assert.deepEqual(sent[1].history,[]);assert.equal(sent[1].context,payload);
+  assert.deepEqual(Object.keys(sent[1].project).sort(),['id','notes','version']);
+  assert.match(await lastAnswer.innerText(),/附 2 行本文 · 仅本轮/);
+  assert.doesNotMatch(await summary.innerText(),/2 行/);
+  assert.match(await chat.locator('[data-pc-cover]').innerText(),/最多 3 轮前文/);
+  await shot('received');
+  await input.fill('请帮我写一份新的计划');await send.click();
+  await lastAnswer.getByText(/模拟评审建议 3/).waitFor();
+  assert.doesNotMatch(JSON.stringify(sent[2]),/首屏|次日复核|选中的原句|整理成评审提纲/);
+  assert.deepEqual(sent[2].history,[]);
+  const answer=chat.locator('.pc-assistant').filter({hasText:'模拟评审建议 2'});
+  await answer.locator('[data-pc-write]').click();
+  await draft.waitFor();
+  assert.match(await draft.inputValue(),/\[文档 v1 · 第 2、7 行\]\(#projects\/8101\/docs\/demo-paper\/v1\)/);
+  assert.doesNotMatch(await draft.inputValue(),/未选的回传|次日复核/);
+  await page.setViewportSize({width:1280,height:850});await shot('draft');
+  await page.reload();
+  await open();
+  await input.fill(question);
+  await choose();await check(first).check();await lines.locator('[data-pa-ready]').click();
+  await set({...row,projectDocs:[{...doc,body:'正文已变化',version:2,previous:{title:doc.title,kind:doc.kind,version:1,body,updated:doc.updated}}]});
+  await send.click();await chat.locator('[data-pc-refresh]').last().waitFor();
+  assert.equal(await input.inputValue(),question);
+  assert.equal(sent.length,3);
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(errors,[]);
+  console.log('PASS model document lines, preview parity, model switch, one-turn boundary, draft links, changed version guard, no external model');
+};

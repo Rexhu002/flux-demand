@@ -85,6 +85,21 @@ globalThis.ProjectDocs=(()=>{
   }
   // A deliberately small Markdown subset. Raw HTML and unsupported links remain plain text.
   const tokens=s=>s.matchAll(/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,2048}|#projects\/[1-9]\d{0,15}\/(?:(?:docs\/[a-z0-9_-]{1,64}|memory\/[a-z0-9_-]{1,80})\/v[1-9]\d{0,15}|(?:overview|history|experiments|follow|docs|memory)(?:\/[a-z0-9_-]{1,80})?))\)/gi);
+  // Shared line numbers for the reader, phrase lookup and optional model excerpts.
+  function* prose(doc){
+    const lines=doc.body.split(/\r?\n/);
+    let fence='';
+    for(const [i,raw] of lines.entries()){
+      const s=raw.trim(),delimiter=/^(\x60{3,}|~{3,})/.exec(s)?.[1];
+      if(delimiter){
+        if(!fence)fence=delimiter;
+        else if(s.startsWith(fence)&&!s.slice(delimiter.length).trim())fence='';
+        continue;
+      }
+      if(fence||!s||s.startsWith('>')||/^(?: {4}|\t)/.test(raw))continue;
+      yield {line:i+1,raw:s};
+    }
+  }
   function* localLinks(src){
     if(!src.includes('#projects/'))return;
     for(const line of src.split(/\r?\n/)){
@@ -130,5 +145,5 @@ globalThis.ProjectDocs=(()=>{
     }
     return html+(list?'</'+list+'>':'');
   }
-  return {kinds,maxBody,lengthWarning,validate,put,markdown,mark,basis,retained,localLinks,citesNotes,generated};
+  return {kinds,maxBody,lengthWarning,validate,put,markdown,mark,basis,retained,localLinks,citesNotes,generated,prose};
 })();
