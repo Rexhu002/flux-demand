@@ -18,6 +18,9 @@ export function memoryWatchProjection(command,company){
     return ['action','hypothesis'].includes(p.kind)&&rule&&!rule.manual;
   };
   if(!command||!(command.parts||[command]).some(automatic))return '';
+  return memoryWatchFields(company);
+}
+export function memoryWatchFields(company){
   const paths=globalThis.ProjectFocus.watchFields.map(k=>"'$."+k+"'").join(',');
   const key=company==='default'?"'default'":'d.company_id';
   return `,json_extract(d.payload,${paths}) AS watch,
@@ -31,7 +34,7 @@ export function memoryWatch(target){
   return {watchKey:globalThis.ProjectFocus.watchKey(row),watchMetric:reviewMetric(row,target.profile),
     watchSource:reviewSourceKey(target.source,row)};
 }
-const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+export const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
 
 // A follow-up is independent once created. Protect only a new or changed
 // source. Existing links must remain editable after withdrawal or a restore.

@@ -14,7 +14,7 @@ export function reviewMetric(row,profile){
 
 // Re-check these in the final SELECT or in the event INSERT. A note or a
 // refresh can change without advancing the demand's record_version.
-function reviewFence(company){
+export function reviewFence(company){
   const companyKey=company==='default'?"'default'":'d.company_id';
   const segment="1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)";
   const stamp=`json_array(d.record_version,
@@ -36,17 +36,25 @@ export function reviewUnassigned(company,demand,thread){
     args:[...(scoped?[company]:[]),Number(demand),thread]};
 }
 
-async function reviewNotes(db,{company,id,principal,thread},guard){
+async function reviewNotes(db,{company,id,principal,thread,sequences},guard){
   const scoped=company!=='default';
   // Join only the decision from the same confirmed capture. An unrelated,
   // more recent decision is never inferred to be the reason for a reminder.
-  const {results}=await db.prepare(`WITH notes AS MATERIALIZED (
+  // Background batches need only the selected revisions and decisions
+  // with their capture IDs. The public read still considers all open heads.
+  const selected=sequences?`selected AS MATERIALIZED (
+    SELECT seq, payload->>'$.capture.id' capture_id FROM project_memory
+    WHERE seq IN (SELECT value FROM json_each(?))
+  ),`:'';
+  const {results}=await db.prepare(`WITH ${selected} notes AS MATERIALIZED (
       SELECT m.seq,m.thread,m.kind,m.revision,m.payload,root.actor,
         m.payload->>'$.capture.id' capture_id,m.payload->>'$.segment' segment
       FROM project_memory m JOIN project_memory root ON root.company=m.company AND root.demand=m.demand
         AND root.thread=m.thread AND root.revision=1 AND root.detached=0 AND root.private_to=''
       WHERE m.company=? AND m.demand=? AND m.state='open' AND m.detached=0 AND m.private_to=''
         AND m.kind IN ('hypothesis','action','decision')
+        ${sequences?`AND (m.seq IN (SELECT seq FROM selected) OR
+          (m.kind='decision' AND m.payload->>'$.capture.id' IN (SELECT capture_id FROM selected)))`:''}
         ${principal?'AND root.actor=?':''}
         ${thread?"AND (m.thread=? OR m.kind='decision')":''}
         AND NOT EXISTS(SELECT 1 FROM project_memory newer WHERE newer.company=m.company
@@ -60,7 +68,7 @@ async function reviewNotes(db,{company,id,principal,thread},guard){
         AND NOT EXISTS(SELECT 1 FROM ${scoped?'company_records':'workspace_records'} f
           WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' AND f.payload->>'$.demandId'=?
           AND f.payload->>'$.sourceMemory.id'=n.thread)
-      ORDER BY n.seq DESC`).bind(company,Number(id),...(principal?[principal]:[]),...(thread?[thread]:[]),
+      ORDER BY n.seq DESC`).bind(...(sequences?[JSON.stringify(sequences)]:[]),company,Number(id),...(principal?[principal]:[]),...(thread?[thread]:[]),
         ...guard.args,...(scoped?[company]:[]),Number(id)).all();
   return results;
 }
@@ -82,7 +90,7 @@ function evaluateReview(record,snapshot,active){
     message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
 }
 
-export async function readReview(db,{company,id,scope,principal,shared=false,thread,env={},now=Date.now()}){
+export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,env={},now=Date.now()}){
   const {stamp,segment}=reviewFence(company);
   const {results:[record]}=await db.prepare(`SELECT ${stamp} stamp,${segment} segment,d.record_version version,
       json_remove(d.payload,'$.segmentHistory','$.projectDocs','$.reportReferences','$.logs') payload,
@@ -103,7 +111,7 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
   const snapshot=focus.reviewSnapshot({row,stage,run,method,metric,source});
   snapshot.watchSource=watchSource;
   const active=row.state==='实验中';
-  const notes=shared||principal?await reviewNotes(db,{company,id,principal,thread},guard):null;
+  const notes=shared||principal?await reviewNotes(db,{company,id,principal,thread,sequences},guard):null;
   const checks=notes?.map(r=>evaluateReview(r,snapshot,active)).filter(Boolean);
   if(!(await db.prepare('SELECT 1 '+guard.sql).bind(...guard.args).all()).results.length)return;
   // Never serialize SQL, identities, raw text or configuration fingerprints.

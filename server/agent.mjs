@@ -88,7 +88,7 @@ function agentSourceGuard(company,app){
     args:[company,app.id,app.generation,app.fingerprint]}:{sql:'',args:[]};
 }
 const agentKinds=['schedule.update','demand.status','experiment.groups'];
-function agentReadable(ctx,id){
+export function agentReadable(ctx,id){
   const {table,where,args}=agentScope(ctx.company);
   const guard=agentAuthGuard(ctx.company,ctx.actor?.entitlement);
   return {sql:`FROM ${table} d WHERE ${where} d.collection='demands' ${id?'AND d.record_id=?':''}

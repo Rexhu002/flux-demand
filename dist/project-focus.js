@@ -2,7 +2,7 @@
 // Pure, read-only signals. Derive them again from the visible revision instead
 // of maintaining a shadow project status or sending any data to a model.
 globalThis.ProjectFocus=(()=>{
-  const label={state:'状态核对',conflict:'决定核对',blocker:'阻塞',action:'待办线索',proposal:'变更建议',intake:'待收录',reconcile:'跟进核对',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
+  const label={reviewReady:'实验复核',state:'状态核对',conflict:'决定核对',blocker:'阻塞',action:'待办线索',proposal:'变更建议',intake:'待收录',reconcile:'跟进核对',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
   const order=Object.keys(label);
   const stamp=value=>ProjectDocs.mark(value);
   const time=v=>Date.parse(v)||0;
@@ -162,7 +162,12 @@ globalThis.ProjectFocus=(()=>{
     if(!current&&snapshot?.gaps?.length)return {message:snapshot.gaps[0].text};
     if(!Number.isSafeInteger(paired)||paired<0)return {message:unit+'需满 '+rule.days+' 天，暂无法核对主指标配对天数'};
     const progress=unit+'已配对 '+paired+(paired<=rule.days?'/'+rule.days+' 天':' 天（约定 '+rule.days+' 天）');
-    if(!full)return {message:progress+'，'+(snapshot?.gaps?.[0]?.text||'仍需等本段主指标配对齐全')};
+    if(!full){
+      const gap=snapshot?.gaps?.find(g=>g.code!=='PAIR_GAP');
+      if(!gap&&paired<rule.days&&snapshot?.gaps?.length)
+        return {message:progress+'，还差 '+(rule.days-paired)+' 天，已有完整日仍缺配对数据'};
+      return {message:progress+'，'+(gap?.text||snapshot?.gaps?.[0]?.text||'仍需等本段主指标配对齐全')};
+    }
     if(paired<rule.days)return {message:progress+'，还差 '+(rule.days-paired)+' 天'};
     return {met:true,days:rule.days,message:unit+'已配对 '+paired+' 天，达到 '+rule.days+' 天的复核条件'};
   }

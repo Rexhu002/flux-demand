@@ -77,3 +77,18 @@
 #project-space .va-watch{display:flex;gap:5px 10px;align-items:baseline;flex-wrap:wrap;margin-top:9px;padding-top:9px;border-top:1px solid var(--vline);font-size:.89rem}
 #project-space .va-watch>span:first-child{color:var(--muted)}
 #project-space .va-watch>a{margin-left:auto;flex-shrink:0}
+
+#project-space [data-va-pending]:not([hidden]){padding:1px 6px;color:var(--ink);background:var(--leaf);border-radius:6px;font-size:.78rem;font-weight:600}
+/* Fixed, time-stamped evidence from a completed background check. */
+.va-receipt{padding:10px 14px;background:color-mix(in srgb,var(--leaf) 42%,var(--surface));border-radius:9px}
+#project-space .va-receipt p{display:grid;grid-template-columns:5em minmax(0,1fr);color:var(--ink);margin:0;overflow-wrap:anywhere}
+#project-space .va-receipt p+p{margin-top:6px}
+.va-receipt p strong{color:var(--muted);font-weight:500}
+.va-receipt .va-risk{padding-top:6px;border-top:1px solid var(--vline)}
+.va-receipt+small{display:block;margin-top:8px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#project-space [data-kind=reviewReady] .va-proof>.v-tools{gap:6px 16px;flex-wrap:wrap}
+@media(max-width:640px){
+  .va-receipt{padding:10px}
+  #project-space .va-receipt p{display:block}
+  .va-receipt p strong{display:block}
+}

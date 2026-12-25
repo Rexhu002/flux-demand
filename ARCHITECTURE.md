@@ -10,6 +10,9 @@
 
 ### V2 项目提醒
 
+- [后台核对](server/review-events.mjs) 从 [0033](drizzle/0033_project_reviews.sql) 的游标分批读取当前约定，按公司、项目、原作者合并，使用 [同一只读复核](server/experiment-review.mjs)。Node 启动时和周期运行，Worker 复用 `scheduled`。不创建取数任务。写入前同条 SQL 复核授权、手记头版本、项目、跟进、数据版本和来源，唯一键为手记版本的 `seq`。删除项目使手记脱离时删除相关提醒。
+- [提醒列表](dist/project-attention.js)和[个人提醒读取](dist/project-reviews.js)按账号与公司合并服务端事件和其他本地提示。项目目录仅读数量，单项目没有开放约定时复用已有概览。用 `GET /api/project-memory?view=reviews` 取回历史依据和仍可见的原文，个人处理通过事件版本比较后更新。见 [后台复核接口](scripts/项目分析接入.md#后台复核与站内提醒)、[并发测试](tests/review-events.test.mjs)和[关闭浏览器演练](.github/qa/project-review.cjs)。
+
 - [输入与范围](dist/project-sense.js)识别可分开的短句、待办草稿和需复核的放量决定。[核对框](dist/project-capture.js)由手记和对话复用，确认后通过 [store](dist/memory-store.js) 调用 [同一命令模型](dist/memory-model.js)。服务端 [project-memory](server/project-memory.mjs) 用一次带版本与权限校验的批量插入和同事务审计。使用原表和幂等键，无新增迁移。公开演练一次写入本地存储。
 - `POST /api/project-memory?id=…` 的 `op=capture` 接受 `demandVersion`、`eventId`、可选 `via=chat`、1 至 6 个 `parts`。每项仅含 `kind` 与 `text`，每项最多 500 字，合计最多 2,000 字。回执 `items` 按确认顺序，各有独立版本。新增本地手记类型 `action`，公司 IM 的 `memory.propose` 仍使用原类型集合。
 - `GET /api/project-memory?id=…&view=capture&thread=…&version=…` 核对当前项目可见范围与指定手记最新版本。按需读取同次仍有效的记录。分页首屏在决定可能缺失时可附加一对 `decisionPair`，补查最多 32 条本段相关放量决定。分页游标、筛选导出和历史版本不混入补查内容。
