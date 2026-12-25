@@ -3,9 +3,9 @@
 // proposals. Presentation only. No commands are submitted from this module.
 globalThis.ProjectChatView=(()=>{
   function shortcuts(row,model,hasArms,btn){
-    const first=model?'':btn('focus','今日关注');
+    const first=model?'':btn('focus',row?'关注':'今日关注');
     if(!row)return first+btn('projects','进行中')+btn('experiments','实验中');
-    const quick=first+btn('progress','进展')+(model?'':btn('decisions','决定'))+btn('groups','分组');
+    const quick=first+btn('current','状态')+btn('progress','进展')+(model?'':btn('decisions','决定'))+btn('groups','分组');
     return quick+'<details class="pc-change"><summary aria-label="展开修改建议模板">修改</summary>'+
       '<div role="group" aria-label="修改建议模板">'+btn('status','改状态')+
       (hasArms?btn('sid','换 SID')+btn('split','调流量'):'')+
@@ -47,7 +47,6 @@ globalThis.ProjectChatView=(()=>{
         if(!sheet.open)return cancel.click();
         sheet.open=false;sheet.querySelector('summary').focus();
       },options);
-      root.querySelector('textarea').addEventListener('input',()=>root.querySelector('.pc-template-guard')?.remove(),options);
     }
     // On viewport changes keep the latest answer in view only when the
     // reader was already there. Scrolling up to an older message wins.

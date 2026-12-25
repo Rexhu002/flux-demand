@@ -65,10 +65,19 @@ globalThis.ProjectContext=(()=>{
       ]);
       if(!store.current())throw Error('项目已切换，请重新提问。');
       if(!row.archived&&!projection?.error&&(!projection||projection.demand!==row.id||!store.expected||projection.version!==store.expected))
-        throw Error('项目或可见权限已变化，请刷新工作台后再提问。');
-      const result=evidence.statusReply(row,{owner:demandOwnerText(row),stage:hasLinkedExperiment(row)?activeSegment(row).number:null,
+        throw Object.assign(Error('项目或可见权限已变化。'),{staleWorkspace:true});
+      const timing=/实验|上线/.test(question)&&hasLinkedExperiment(row);
+      const result=evidence.statusReply(row,{owner:demandOwnerText(row),stage:!timing&&hasLinkedExperiment(row)?activeSegment(row).number:null,
         projection,queue,topic});
+      if(timing)result.lines.splice(1,0,{group:'experiment',title:'本段实验配置',
+        text:FlowProjectChat.experimentWindow(row),source:{type:'experiments'}});
       if(queue)result.queueMark=topic?ProjectIntake.queueMark(topic):null;
+      result.registration=statusStamp(row);
+      if(queue&&topic&&!topic.status&&ProjectInbox.canTalk(row)&&!workspaceState.access?.publicReadOnly){
+        const note=projection?.items?.find(n=>n.hint);
+        const hint=ProjectFocus.statusChange(row,note,activeSegment(row));
+        if(hint)result.suggestion={id:note.id,version:note.version,hint};
+      }
       return result;
     }
     const queue=evidence.queueQuestion(question);
@@ -133,6 +142,8 @@ globalThis.ProjectContext=(()=>{
     if(result.lines.some(r=>r.item?.personal)&&row.visibility!=='private')result.privateOnly=true;
     return result;
   }
+  const statusStamp=row=>row&&ProjectDocs.mark([row.id,row.state,demandOwnerText(row),activeSegment(row).number,
+    FlowMemoryStore.open(row).expected,ProjectFocus.statusLog(row)?.at]);
   const reviewRequired=reply=>!!reply.queue||!!reply.statusCheck||reply.lines.some(r=>r.pending||r.group==='message'&&!r.approved||r.source.type==='intake');
   function draftText(reply,row){
     if(reviewRequired(reply))throw Error('请先核对待处理事项，已收录的手记可用于文档。');
@@ -194,5 +205,5 @@ globalThis.ProjectContext=(()=>{
       return true;
     });
   }
-  return {from,ask,draft,draftText,story,recap,reviewRequired};
+  return {from,ask,draft,draftText,story,recap,reviewRequired,statusStamp};
 })();

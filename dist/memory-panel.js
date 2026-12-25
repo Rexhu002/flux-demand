@@ -108,11 +108,15 @@ globalThis.MemoryPanel=(()=>{
       button('dismiss','收起')+'</div>'+FlowLessons.display(answer,(s,name)=>link(FlowLessons.path(s),name+' →'))+
       '<small>'+esc(answer.notice)+'</small></section>';
     const label=answer.browse?.kind==='decision'?'查看决定手记':'查看全部匹配';
+    const suggested=answer.suggestion;
     const browse=answer.browse?(panel?button('browse',label):link(ProjectSpace.listPath(row,answer.browse),label)):'';
     return '<section class="vm-answer"><div class="v-line"><strong>'+esc(answer.title)+'</strong>'+button('dismiss','收起')+'</div>'+
       answer.lines.map(r=>'<div><div class="vm-ref">'+esc(r.title)+(r.at?' · '+esc(r.local?.slice(0,16)||date(r.at)):'')+
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p>'+ProjectProof.measurement(r)+'</div>').join('')+
-      (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+browse+ProjectRecall.controls(answer)+(answer.focus?button('attention','查看本项目提醒 →'):'')+
+      (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+browse+
+      (answer.statusCheck?'<footer>'+button('recheck','重新核对')+
+        (suggested?'<span class="vm-suggest" data-record="'+esc(suggested.id)+'">'+propose(suggested,suggested.hint)+'</span>':'')+
+        '</footer>':ProjectRecall.controls(answer))+(answer.focus?button('attention','查看本项目提醒 →'):'')+
       (answer.story?link(ProjectStory.path(row,answer.filter),'查看项目脉络 →'):'')+
       (answer.lines.length&&!ProjectContext.reviewRequired(answer)?'<footer>本地查阅 · 未保存'+(!readonly(row)&&!answer.privateOnly?button('draft','转为文档草稿'):'')+'</footer>':'')+'</section>';
   }
@@ -370,8 +374,11 @@ globalThis.MemoryPanel=(()=>{
         if(!prompt&&input.value===original&&mode?.value===selected){
           input.value='';if(mode)mode.value='';remember();
         }
-      }catch(error){showError(output,error);}
-      finally{sending=false;if(active())identify();}
+      }catch(error){
+        if(!active())return;
+        if(kind==='ask'&&error.staleWorkspace)invalidateAnswer(error.message,true);
+        else showError(output,error);
+      }finally{sending=false;if(active())identify();}
     }
     form.onsubmit=e=>{e.preventDefault();void send();};
 

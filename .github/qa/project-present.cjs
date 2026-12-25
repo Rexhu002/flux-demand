@@ -54,9 +54,19 @@ module.exports=async function present(page,projects,out,query){
     assert.equal(network.filter(n=>n[2]==='counts').length,1);
     assert.equal(network.filter(n=>n[1]==='/api/experiment-data').length,0);
   }
-  await q('.v-heading [data-agent-chat]').click();
+  await output.locator('[data-memory=propose]').click();
+  await seen(agent.locator('.pc-prepared'),/手记 v1/);
+  assert.equal(await input.inputValue(),'状态改为暂停');
+  await agent.locator('[data-pc-discard]').click();
   if(query)await agent.locator('[data-talk-mode]').selectOption('ai');
   await talk('项目目前是什么状态？');await check(answer);await screenshot('agent');
+  await input.fill('还没写完的讨论');await answer.locator('[data-pj-status]').click();
+  await agent.locator('.pc-template-guard button').first().click();
+  assert.equal(await input.inputValue(),'还没写完的讨论');
+  await input.fill('');
+  await answer.locator('[data-pj-status]').click();
+  await seen(agent.locator('.pc-prepared'),/手记 v1/);
+  await agent.locator('[data-pc-discard]').click();
   assert.deepEqual(network.filter(([method])=>method==='POST'),[]);
   await answer.locator('[data-pc-source]').filter({hasText:'手记'}).click();
   await page.waitForURL(/\/memory\/[^/]+\/v1$/);
@@ -70,6 +80,7 @@ module.exports=async function present(page,projects,out,query){
   network.length=0;
   await ask('现在到哪一步了');
   await seen(output,/状态建议 1 条/);await check(output);
+  assert.equal(await output.locator('[data-memory=propose]').count(),0);
   await output.locator('[data-memory=pending]').click();
   await seen(agent.locator('[data-suggestion]'),/查看手记/);
   await agent.locator('[data-suggestion]').filter({hasText:'查看手记'}).locator('[data-pi=reject]').click();
@@ -81,11 +92,18 @@ module.exports=async function present(page,projects,out,query){
   await write('项目已恢复');
   await page.setViewportSize({width:390,height:844});
   await q('.v-heading [data-agent-chat]').click();
-  await talk('有没有开始实验');
+  await input.fill('暂不发送的文字');
+  await agent.locator('[data-talk=current]').click();
   await seen(answer,/恢复到哪个阶段/);
+  assert.equal(await input.inputValue(),'暂不发送的文字');
+  assert.equal(await answer.locator('[data-pj-status]').count(),0);
   assert.doesNotMatch(await answer.innerText(),/已暂停|等待素材补齐/);
   await screenshot('resume');
-  assert.equal(await agent.evaluate(el=>el.clientWidth>=el.scrollWidth-1),true);
+  for(const width of [390,320]){
+    await page.setViewportSize({width,height:844});
+    assert.equal(await agent.evaluate(el=>el.clientWidth>=el.scrollWidth-1),true);
+    assert.equal(await agent.locator('.pc-short').evaluate(el=>el.clientWidth>=el.scrollWidth-1),true);
+  }
   await agent.locator('[data-dismiss]').click();
   if(query){
     const attention=url=>url.pathname==='/api/project-memory'&&url.searchParams.get('view')==='attention';
@@ -105,6 +123,19 @@ module.exports=async function present(page,projects,out,query){
       assert.doesNotMatch(await output.innerText(),/开发中|项目已暂停/);
     }
     assert.equal((await query()).records.demands.find(r=>r.id===id).state,state);
+    await form.locator('textarea').fill('另一条未写完的手记');
+    await output.locator('[data-memory=reread]').click();
+    await seen(output,/恢复到哪个阶段/);
+    assert.equal(await form.locator('textarea').inputValue(),'另一条未写完的手记');
+    const snapshot=await query(),before=snapshot.records.demands.find(r=>r.id===id);
+    await query({revision:snapshot.revision,changes:[{c:'demands',k:String(id),v:{...before,state:'待排期'}}]});
+    await q('.v-heading [data-agent-chat]').click();
+    await agent.locator('[data-talk=current]').click();
+    await seen(answer,/刷新项目并重查/);
+    await answer.locator('[data-pc-check]').click();await seen(answer,/待排期/);
+    assert.doesNotMatch(await answer.innerText(),/开发中/);
+    assert.equal(await input.inputValue(),'暂不发送的文字');
+    assert.equal((await query()).revision,snapshot.revision+1);
   }
   assert.deepEqual(network.filter(([method,path])=>method==='POST'&&!path.includes('decision')&&path!=='/api/project-memory'),[]);
   assert.deepEqual(errors,[]);

@@ -157,6 +157,7 @@
 [data-memory=related]{margin-top:10px}
 .vm-suggest{font-size:.85rem;border-top:1px solid var(--vline);padding-top:6px}
 .vm-suggest .v-link{margin-left:4px}
+.vm-answer footer .vm-suggest{border:0;padding:0}
 .vm-output p[role=alert]{word-break:break-word}
 
 #project-space [data-memory-row]:not(:empty){display:block;color:var(--muted);margin-top:4px;font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

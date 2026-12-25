@@ -4,16 +4,19 @@ globalThis.FlowProjectChat=(()=>{
   const arms=row=>row.experimentArms||[];
   const segment=row=>(row.segmentHistory?.length||0)+1;
   const title=row=>'AD-'+row.id+' · '+row.title;
+  function experimentWindow(row){
+    const first=FlowSegmentModel.ordinaryFirst(row);
+    const lines=[['第 '+segment(row)+' 段',row.sidStart&&row.sidStart+' 切换',row.launchDate&&row.launchDate+' 上线',
+      first&&'普通实验统计起点 '+first,row.expEnd&&'计划观察至 '+row.expEnd].filter(Boolean).join(' · ')];
+    if(row.expStartMode==='inherit'&&first)lines.push('沿用上一段起点，按本段 SID 重新统计，切换日除外。');
+    return lines.join('\n');
+  }
   function facts(row){
     const groups=arms(row).map(a=>a.name+' · SID '+a.sid+' · '+(a.share==null?'计划流量未填':Number(a.share.toFixed(2))+'%'));
     const lines=[title(row)+' · '+row.state];
     if(row.planStart||row.planEnd)lines.push('研发排期 '+(row.planStart||'未定')+' 至 '+(row.planEnd||'未定'));
     if(groups.length||row.sidStart||row.expStart){
-      const first=FlowSegmentModel.ordinaryFirst(row);
-      lines.push(['第 '+segment(row)+' 段',row.sidStart&&row.sidStart+' 切换',row.launchDate&&row.launchDate+' 上线',
-        first&&'普通实验统计起点 '+first,row.expEnd&&'计划观察至 '+row.expEnd].filter(Boolean).join(' · '));
-      if(row.expStartMode==='inherit'&&first)lines.push('沿用上一段起点，按本段 SID 重新统计，切换日除外。');
-      lines.push(...groups);
+      lines.push(experimentWindow(row),...groups);
     }
     const placements=row.trackingPlacements??row.placements;
     if(placements?.length)lines.push('版位 '+placements.join('、'));
@@ -83,9 +86,11 @@ globalThis.FlowProjectChat=(()=>{
     const staleModel='<small>项目或手记已更新，原模型回答已收起。请重新选择要附上的记录后提问。</small>';
     const staleQueue='<small>待核对事项有变化，已收起之前的数量。</small><button type="button" class="scene-link" data-pc-check>重新核对</button>';
     const staleWorkspace='<small>项目或跟进有更新，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>刷新项目并重查</button>';
-    const expired=m=>m.modelTurn?staleModel:m.reload?staleWorkspace:m.queue?staleQueue:stale;
+    const staleStatus='<small>状态依据有变化，请重新核对。</small><button type="button" class="scene-link" data-pc-check>重新核对</button>';
+    const expired=m=>m.modelTurn?staleModel:m.reload?staleWorkspace:m.statusCheck?staleStatus:m.queue?staleQueue:stale;
     function expire(m){
       m.queue=m.answer?.queue||m.queue;
+      m.statusCheck=m.answer?.statusCheck||m.statusCheck;
       m.stale=true;m.content='';m.answer=null;
       const node=rendered.get(m);
       if(node?.isConnected){node.className='pc-assistant';node.innerHTML=expired(m);}
@@ -161,6 +166,7 @@ globalThis.FlowProjectChat=(()=>{
       }
       function chatTurn(m,i){
         if(m.modelTurn&&!ProjectModelTurn.prior(m.modelTurn,project(row)))expire(m);
+        if(m.answer?.statusCheck&&m.answer.registration!==ProjectContext.statusStamp(project(row)))expire(m);
         if(m.stale)return '<div class="pc-assistant">'+expired(m)+'</div>';
         if(m.journal&&canSave){
           const n=m.journal;
@@ -182,7 +188,11 @@ globalThis.FlowProjectChat=(()=>{
               '<p>'+esc(line.text)+'</p></section>').join('')+'<small>'+esc(a.notice)+'</small></div>';
         }
         const save=canSave&&m.role==='assistant'&&(m.label==='公司 AI'||m.answer?.lines.length&&!m.answer.privateOnly&&!ProjectContext.reviewRequired(m.answer));
-        const next=inProjects()&&m===memory.at(-1)&&m.answer?ProjectRecall.controls(m.answer,companyModel):'';
+        const last=inProjects()&&m===memory.at(-1)&&m.answer;
+        const suggestion=last?.suggestion;
+        const next=last?.statusCheck?'<button type="button" class="scene-link" data-pc-check>重新核对</button>'+
+          (suggestion&&!prepared?'<button type="button" class="scene-link" data-pj-status="'+i+'">核对状态 → '+esc(suggestion.hint)+'</button>':''):
+          last?ProjectRecall.controls(m.answer,companyModel):'';
         const actions=next+(save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'');
         if(m.modelTurn)return ProjectModelTurn.markup(m,actions,(name,r)=>destination(name,ProjectSpace.path(row,'memory',r.id,r.version)));
         if(inProjects()&&m.answer)return ProjectChatView.reply(m,links,actions);
@@ -232,7 +242,7 @@ globalThis.FlowProjectChat=(()=>{
       log.addEventListener('click',async e=>{
         const b=e.target.closest('[data-pc-check]');
         if(!b||form.dataset.sending||form.inert||scope!==ProjectSpace.userKey())return;
-        const m=memory.find(t=>t.stale&&rendered.get(t)===b.parentElement);
+        const m=memory.find(t=>(t.stale||t.answer?.statusCheck)&&rendered.get(t)===b.closest('.pc-assistant'));
         if(!m||m.project!==selected)return;
         let target=project(row);
         if(!target&&selected)return notice('项目已不可见，请重新选择。',true);
@@ -251,7 +261,12 @@ globalThis.FlowProjectChat=(()=>{
           if(ticket!==request||!root.contains(form))return;
           if(outdated(answer,m.project))throw Error('查阅时手记再次变化，请重试。');
           m.answer=answer;m.stale=false;m.reload=false;m.content=FlowEvidence.text(answer);notice('');
-        }catch(err){if(ticket===request)notice(err.message,true);}
+        }catch(err){
+          if(ticket===request){
+            if(err.staleWorkspace){m.reload=true;expire(m);}
+            notice(err.message,true);
+          }
+        }
         if(ticket===request&&root.contains(form)){
           show();
           rendered.get(m)?.scrollIntoView({block:'nearest'});
@@ -327,7 +342,7 @@ globalThis.FlowProjectChat=(()=>{
         }catch(error){notice(error.message,true);}
       };
       for(const b of root.querySelectorAll('[data-pj-status]'))b.onclick=async()=>{
-        const n=memory[Number(b.dataset.pjStatus)]?.journal;
+        const item=memory[Number(b.dataset.pjStatus)],n=item?.journal||item?.answer?.suggestion;
         if(b.disabled)return;
         b.disabled=true;
         try{
@@ -338,7 +353,7 @@ globalThis.FlowProjectChat=(()=>{
           ProjectChatView.prefill(root,input,()=>{draft='';show(selected,evidence);},n.hint);
         }catch(error){
           if(!root.contains(b)||!b.isConnected)return;
-          if(error.staleStatus){n.hint='';b.remove();}
+          if(error.staleStatus){if(item?.answer)expire(item);else{n.hint='';b.remove();}}
           notice(error.message,true);
         }finally{b.disabled=false;}
       };
@@ -523,8 +538,14 @@ globalThis.FlowProjectChat=(()=>{
         }catch(err){
           if(request!==ticket||!root.contains(form))return;
           if(err.staleNotes&&res.row)expireAttached(res.row.id);
-          if(!draft&&!shortcut)draft=text;
-          turn('assistant',err.message,'未完成');notice('');
+          if(err.staleWorkspace){
+            const t=turn('assistant','','本项目 · 本地查阅',{statusCheck:true});
+            t.reload=true;expire(t);
+          }else{
+            if(!draft&&!shortcut)draft=text;
+            turn('assistant',err.message,'未完成');
+          }
+          notice('');
         }
         show();root.querySelector('textarea').focus();
       };
@@ -532,7 +553,7 @@ globalThis.FlowProjectChat=(()=>{
       if(journal)journal.onclick=()=>void ask(input.value.trim(),true);
       for(const b of root.querySelectorAll('button[data-vm-continue]'))
         b.onclick=()=>void ask(b.dataset.vmContinue,false,true);
-      const prompts={focus:'今天要关注什么？',decisions:'最近做了哪些决定？',projects:'正在推进哪些需求？',experiments:'哪些需求在实验中？',progress:'最近有什么进展？',groups:'目前的分组和流量？',pending:'有哪些待确认？'};
+      const prompts={focus:'今天要关注什么？',current:'项目现在是什么状态？',decisions:'最近做了哪些决定？',projects:'正在推进哪些需求？',experiments:'哪些需求在实验中？',progress:'最近有什么进展？',groups:'目前的分组和流量？',pending:'有哪些待确认？'};
       for(const b of root.querySelectorAll('[data-talk]'))b.onclick=()=>{
         const key=b.dataset.talk;
         if(key==='clear'){memory=[];if(!inProjects())draft='';request++;notice('');return show();}
@@ -552,5 +573,5 @@ globalThis.FlowProjectChat=(()=>{
     }
     return {show,cancel(){request++;detachView?.();detachView=null;resetChoices=null;}};
   }
-  return {resolve,session,facts};
+  return {resolve,session,facts,experimentWindow};
 })();
