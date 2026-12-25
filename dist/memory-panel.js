@@ -115,6 +115,7 @@ globalThis.MemoryPanel=(()=>{
         ' '+citation(row,r)+'</div><p>'+esc(r.text)+'</p>'+ProjectProof.measurement(r)+'</div>').join('')+
       (answer.notice?'<small>'+esc(answer.notice)+'</small>':'')+browse+
       (answer.statusCheck?'<footer>'+button('recheck','重新核对')+
+        (answer.hasTransition?'<button type="button" class="scene-link" data-vm-continue="上次状态变更">查上次变更</button>':'')+
         (suggested?'<span class="vm-suggest" data-record="'+esc(suggested.id)+'">'+propose(suggested,suggested.hint)+'</span>':'')+
         '</footer>':ProjectRecall.controls(answer))+(answer.focus?button('attention','查看本项目提醒 →'):'')+
       (answer.story?link(ProjectStory.path(row,answer.filter),'查看项目脉络 →'):'')+
@@ -292,7 +293,7 @@ globalThis.MemoryPanel=(()=>{
         return kind;
       }
       let kind=!mode?'ask':mode.value||model.classify(t);
-      if(!mode?.value&&ProjectRecall.parse(t))kind='ask';
+      if(!mode?.value&&(ProjectRecall.parse(t)||answer?.statusCheck&&ProjectRecall.plan(row,t,answer)?.action==='transition'))kind='ask';
       if(t&&mode&&!mode.value&&kind!=='ask'&&ProjectInbox.canTalk(row)&&
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
       if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';

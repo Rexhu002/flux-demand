@@ -31,6 +31,9 @@ globalThis.ProjectRecall=(()=>{
     });
   }
   function plan(row,text,answer){
+    if(row&&answer?.statusCheck&&!answer.transition&&
+      /^(?:那|所以)?(?:上次|之前|当时)?(?:是)?(?:谁(?:改|调|调整|确认|更新)|(?:什么时候|哪天|几点)(?:改|调|确认|变|更新))(?:了|的)?(?:呢|呀)?$/.test(clean(text)))
+      return {demand:row.id,action:'transition'};
     const parsed=parse(text);
     if(!row||!parsed)return;
     const {order}=parsed,action=parsed.action||answer?.picking?.action;
@@ -99,6 +102,7 @@ globalThis.ProjectRecall=(()=>{
   const missing=()=>unavailable('这句话还没有对应到一条手记。请先查本项目的决定、阻塞或假设，再追问。');
   async function read(row,request,prior){
     if(!request||request.demand!==row.id||request.missing)return missing();
+    if(request.action==='transition')return ProjectContext.ask(row,'上次状态变更');
     if(request.refs){
       const choices=request.refs.map(ref=>{
         const line=prior?.lines?.[ref.order-1];

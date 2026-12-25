@@ -183,6 +183,45 @@ module.exports=async function recency(page,projects,out,query){
   assert.notEqual(page.url(),former);
   await seen(q('.vm-note'),/等待复核/);
   const actual=page.url();
+  const askHistory=async()=>{
+    await page.goto(base);
+    const form=q('.vm-form'),output=q('.vm-output');
+    await form.locator('textarea').fill('上次为什么暂停？');
+    assert.equal(await form.locator('[type=submit]').innerText(),'提问');
+    await form.locator('[type=submit]').click();
+    await seen(output,/最近一次状态变更/);
+    assert.equal(await output.locator('[data-memory=draft],[data-memory=propose]').count(),0);
+    return output;
+  };
+  const oldCount=operations.length;
+  const result=await askHistory();
+  await seen(result,/等待复核/);
+  await q('.vm-form textarea').fill('现在是什么状态？');
+  await q('.vm-form [type=submit]').click();
+  await seen(result,/项目状态核对/);
+  await result.locator('[data-vm-continue="上次状态变更"]').click();
+  await seen(result,/最近一次状态变更/);
+  await seen(result,/等待复核/);
+  if(query){
+    await page.route('**/api/assistant/models**',r=>r.fulfill({json:{configured:true,models:['stub']}}));
+    await page.route('**/api/assistant/chat**',r=>r.fulfill({json:{model:'stub',answer:'不应请求模型'}}));
+  }
+  await q('.v-heading [data-agent-chat]').click();
+  if(query)await agent.locator('[data-talk-mode]').selectOption('ai');
+  const answer=agent.locator('.pc-assistant').last();
+  const askAgent=async text=>{await agent.locator('.pc-compose textarea').fill(text);await send.click();};
+  await agent.locator('[data-talk=current]').click();await seen(answer,/项目状态核对/);
+  await askAgent('谁改的？');
+  await seen(answer,/最近一次状态变更/);await seen(answer,/等待复核/);
+  await askAgent('暂停了几次？');await seen(answer,/进入「暂停」 · 1 次/);
+  await askAgent('上次是谁把项目改成暂停的？');
+  await seen(answer,/最近一次状态变更/);await seen(answer,/等待复核/);
+  await seen(answer,query?/owner 确认/:/Rex（演示） 确认/);
+  assert.equal(await answer.locator('[data-pc-write],[data-pj-status]').count(),0);
+  await page.screenshot({path:join(out,'recency-'+mode+'-reason.png')});
+  await answer.locator('[data-pc-source]').filter({hasText:/手记/}).click();
+  await page.waitForURL(actual);
+  assert.equal(operations.length,oldCount);
   await page.goto(base+'/history/change');
   const line=q('.vs-entry').filter({hasText:'→ 暂停'});
   const source=line.locator('a').filter({hasText:'依据手记 v1'});
@@ -207,6 +246,18 @@ module.exports=async function recency(page,projects,out,query){
   await page.goto(base+'/history/change');
   await source.click();await page.waitForURL(actual);
   await seen(q('.vm-edition'),/引用版本 v1.*已撤回/);
+  const withdrawn=await askHistory();
+  await seen(withdrawn,/原手记已撤回/);
+  assert.doesNotMatch(await withdrawn.innerText(),/等待复核/);
+  if(query){
+    const confirm=url=>url.pathname==='/api/project-memory'&&url.searchParams.has('revision');
+    await page.route(confirm,rt=>rt.fulfill({status:503,json:{error:'unavailable'}}),{times:1});
+    await withdrawn.locator('[data-memory=recheck]').click();await seen(withdrawn,/对应版本暂时无法读取/);
+    assert.doesNotMatch(await withdrawn.innerText(),/等待复核|原手记已撤回/);
+    await page.route(confirm,rt=>rt.fulfill({status:403,json:{error:'denied'}}),{times:1});
+    await withdrawn.locator('[data-memory=recheck]').click();await seen(withdrawn,/可见权限已变化/);
+    assert.doesNotMatch(await withdrawn.innerText(),/等待复核|owner 确认/);
+  }
   assert.equal(operations.length,approvals);
   assert.equal(await page.evaluate(id=>rows.find(r=>r.id===id).state,id),'暂停');
   assert.deepEqual(errors,[]);

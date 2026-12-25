@@ -253,7 +253,7 @@ globalThis.FlowEvidence=(()=>{
       text:'尚未生效，请在项目建议中核对。',source:source('inbox',{status:'pending'})});
     else if(queue&&!topic)notices.push('状态建议暂时无法读取。');
     notices.push('仅核对工作台，未查询投放平台。');
-    return {title:'项目状态核对',lines,notice:notices.join(''),statusCheck:true,queue};
+    return {title:'项目状态核对',lines,notice:notices.join(''),statusCheck:true,queue,hasTransition:!!log};
   }
   function answer(q,{row,records,stages=[],partial=false,inboxFailed=false,owner}){
     const find=fn=>records.filter(fn),current=stages.at(-1),open=kind=>find(r=>r.item?.kind===kind&&r.item.state==='open');

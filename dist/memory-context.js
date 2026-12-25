@@ -53,6 +53,8 @@ globalThis.ProjectContext=(()=>{
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
     if(globalThis.ProjectDocReview?.question(question))return ProjectDocReview.answer(row);
+    const transition=globalThis.ProjectTransitions?.question(question);
+    if(transition)return ProjectTransitions.read(row,transition,store,statusStamp(row));
     if(FlowMemory.statusQuestion(question)){
       if(!store.current())throw Error('项目已切换，请重新提问。');
       const queue=!!(!row.archived&&row.visibility!=='private'&&(demoMode||workspaceState.access?.managementRole));

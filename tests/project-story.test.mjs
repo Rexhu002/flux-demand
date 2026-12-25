@@ -11,6 +11,56 @@ const story=globalThis.FlowStory;
 const row={id:51,title:'排序',created:'2026-12-01T16:00:00.000Z',logs:[
   {text:'新建项目文档「讨论」',at:'2026-12-02'},{text:'项目暂停',at:'2026-12-06'}]};
 const when='2026-12-06T12:00:00+08:00';
+test('project status history is scoped to actual changes, not questions about jobs, advice or another demand',()=>{
+  for(const text of ['上次为什么暂停？','是谁把项目改成暂停了？','暂停的原因是什么','项目暂停了几次','上次是谁把需求从开发中改成暂停的？']){
+    assert.equal(ProjectTransitions.question(text)?.to,'暂停',text);
+    assert.equal(FlowMemory.classify(text),'ask',text);
+  }
+  assert.equal(ProjectTransitions.question('从开发中改成暂停的是谁？').from,'开发中');
+  assert.equal(ProjectTransitions.question('是什么时候恢复的？').from,'暂停');
+  assert.equal(ProjectTransitions.question('什么时候进入实验中？').to,'实验中');
+  assert.equal(ProjectTransitions.question('上次状态变更').list,false);
+  assert.equal(ProjectTransitions.question('状态变更记录').list,true);
+  for(const text of ['项目暂停了吗','项目为什么没有暂停','谁说的暂停','为什么暂停了查数','谁改了实验的状态',
+    '是谁暂停开发子任务的','谁把状态改成暂停的建议忽略了','历史需求为什么暂停','上一个项目为什么暂停','谁说要暂停投放',
+    '上次为什么暂停这个任务','上次为什么换组','项目已暂停','暂停的样本是几次','为什么项目还在暂停',
+    '研发已开工单','为什么曝光下降了','状态改成暂停','暂停的实验组有几条','谁有权限修改状态','项目状态为什么没改'])
+    assert.equal(ProjectTransitions.question(text),undefined,text);
+});
+test('readback counts all logged moves even when displaying only recent examples and does not make up an actor',()=>{
+  const logs=Array.from({length:12},(_,index)=>({at:'2026-12-'+String(index+1).padStart(2,'0'),text:index%2?
+    '状态由「开发中」调整为「暂停」':'状态由「暂停」调整为「开发中」'}));
+  const view=text=>ProjectTransitions.result({...row,logs:[...logs].reverse()},ProjectTransitions.question(text),null,'auth');
+  const list=view('状态变更记录');
+  assert.equal(list.reply.lines.length,8);
+  assert.match(list.reply.title,/12 次/);
+  assert.deepEqual(list.reply.lines.map(t=>t.at),logs.slice(4).map(t=>t.at));
+  assert.deepEqual(view('上次状态变更').selected.to,'暂停');
+  assert.equal(view('上次为什么暂停').selected.at,'2026-12-12');
+  assert.equal(view('什么时候恢复').selected.at,'2026-12-11');
+  assert.match(view('暂停了几次').reply.title,/6 次/);
+  assert.match(list.reply.lines[0].text,/没有操作人/);
+  assert.equal(view('什么时候进入实验中？').reply.lines.length,0);
+  assert.match(view('什么时候进入实验中？').notices.join(''),/没有找到进入「实验中」/);
+  assert.ok(ProjectContext.reviewRequired(list.reply));
+});
+test('a status reason may quote only the exact still-active non-personal assertion, including a revised target',()=>{
+  const t={to:'暂停',memory:{id:'original',version:1,type:'memory'}};
+  const sample={id:'original',state:'open',kind:'progress',version:1,text:'项目已暂停，等待复核',at:when};
+  const cite=(note={},version={},transition=t)=>ProjectTransitions.citation(transition,{
+    items:[{...sample,...note}],edition:{latest:1,revision:1,state:'open',...version}});
+  assert.equal(cite().text,sample.text);
+  for(const wrong of [{personal:true},{origin:{kind:'message'}},{version:2},{id:'wrong'}])
+    assert.equal(cite(wrong),undefined);
+  const other={...t,to:'已结束',original:'暂停'};
+  assert.equal(cite({}, {},other).text,sample.text);
+  assert.doesNotMatch(cite({text:'项目已结束，等待复核'}).text,/等待复核/);
+  for(const meta of [{latest:2,state:'withdrawn'},{latest:2,state:'open'}]){
+    const link=cite({},meta);
+    assert.doesNotMatch(JSON.stringify(link),/等待复核/);
+    assert.ok(link.historical);
+  }
+});
 const note={id:'a',author:'记录人',at:when,created:when,state:'open',kind:'blocker',version:1,seq:4,
   segment:1,text:'需要对账',origin:{label:'如流',kind:'message',at:'2026-12-02T23:00:45Z',edited:true}};
 const stages=[

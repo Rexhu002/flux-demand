@@ -232,6 +232,7 @@ globalThis.FlowProjectChat=(()=>{
         const last=inProjects()&&m===memory.at(-1)&&m.answer;
         const suggestion=last?.suggestion;
         const next=last?.statusCheck?'<button type="button" class="scene-link" data-pc-check>重新核对</button>'+
+          (last.hasTransition?'<button type="button" class="scene-link" data-vm-continue="上次状态变更">查上次变更</button>':'')+
           (suggestion&&!prepared?'<button type="button" class="scene-link" data-pj-status="'+i+'">核对状态 → '+esc(suggestion.hint)+'</button>':''):
           last?ProjectRecall.controls(m.answer,companyModel):'';
         const actions=next+(save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'');
@@ -491,7 +492,7 @@ globalThis.FlowProjectChat=(()=>{
         const prior=memory.at(-1);
         const planned=!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
           ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);
-        const follow=!companyModel||planned?.action==='uses'?planned:null;
+        const follow=!companyModel||['uses','transition'].includes(planned?.action)?planned:null;
         if(follow){
           const ticket=++request,outdated=ProjectSync.reading();
           if(!shortcut)draft='';
@@ -540,7 +541,7 @@ globalThis.FlowProjectChat=(()=>{
           if(!shortcut)draft='';
           choose(String(res.row.id));
         }
-        const queue=project(res.row)&&(FlowEvidence.queueQuestion(text)||FlowMemory.statusQuestion(text));
+        const queue=project(res.row)&&(FlowEvidence.queueQuestion(text)||FlowMemory.statusQuestion(text)||ProjectTransitions.question(text));
         if(res.inbox&&!queue&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=inProjects()?null:memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
         const localHistory=project(res.row)&&(ProjectDocReview.question(text)||FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||
