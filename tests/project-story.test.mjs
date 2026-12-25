@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../dist/memory-model.js';
+import '../dist/demand-timeline.js';
+import '../dist/project-transitions.js';
 import '../dist/memory-evidence.js';
 import '../dist/memory-story.js';
 import '../dist/memory-context.js';
@@ -18,6 +20,40 @@ function timeline(extra={}){
   const records=FlowEvidence.gather({row,stages,notes:[note],...extra});
   return story.build({row,stages,records});
 }
+test('state history pairs one reviewed command with one exact transition and cites only the selected revision',()=>{
+  const model={id:'cmd',demandId:'51',action:'demand.status',status:'approved',label:'工作台',
+    before:{state:'开发中'},values:{state:'暂停'},decidedAt:when,decidedBy:'owner',
+    history:[{values:{state:'已结束'}}],source:{kind:'workspace',memory:{id:'evidence',version:5},quote:'不写入'}};
+  const message={id:model.id,demandId:model.demandId,status:model.status,label:model.label,at:when,text:'暂停',
+    statusText:'已更新',transition:ProjectTransitions.receipt(model)};
+  const log={at:when,text:'确认需求状态（工作台） 开发中 → 暂停',actor:'owner'};
+  const project={...row,logs:[log]};
+  const collect=(messages,logs=[log])=>FlowStory.build({row:project,
+    records:FlowEvidence.gather({row:{...project,logs},messages})}).filter(e=>e.group!=='created');
+  const linked=collect([message]);
+  assert.equal(linked.length,1);
+  assert.equal(linked[0].text,'开发中 → 暂停');
+  assert.match(linked[0].detail,/owner 确认.*原建议为「已结束」/);
+  assert.deepEqual(linked[0].transition.memory,{type:'memory',id:'evidence',version:5});
+  assert.doesNotMatch(JSON.stringify(linked),/不写入/);
+  for(const change of [{actor:'other'},{label:'外部'},{at:when.replace('12:00:00','12:00:01')},
+    {from:'实验中'},{to:'待排期'},{externalEnd:'2026-12-05'}]){
+    const result=collect([{...message,transition:{...message.transition,...change}}]);
+    assert.equal(result.length,2);
+    assert.ok(!result.some(e=>e.transition?.memory));
+  }
+  assert.equal(collect([message,{...message,id:'other'}]).length,3);
+  assert.equal(collect([message],[log,{...log}]).length,3);
+  for(const m of [{...message,demandId:'52'},{...message,status:'rejected'},{...message,status:'pending'}]){
+    const result=collect([m]);
+    assert.equal(result.length,1);assert.equal(result[0].transition.memory,undefined);
+  }
+  assert.equal(ProjectTransitions.receipt({...model,source:{...model.source,kind:'message'}}).memory,undefined);
+  assert.equal(ProjectTransitions.receipt({...model,source:{kind:'workspace',memory:{id:'../link',version:5}}}).memory,undefined);
+  assert.equal(ProjectTransitions.receipt({...model,action:'experiment.groups'}),undefined);
+  assert.equal(ProjectTransitions.receipt({...model,status:'rejected'}),undefined);
+  assert.equal(log.text,'确认需求状态（工作台） 开发中 → 暂停');
+});
 test('Beijing day order preserves event time, capture time, audit time, and never invents a date',()=>{
   assert.equal(story.time('2026-12-02T16:00:00Z'),'2026-12-03 00:00:00');
   assert.equal(story.time('2026-12-02'),'2026-12-02');

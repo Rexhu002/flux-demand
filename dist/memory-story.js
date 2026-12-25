@@ -42,7 +42,7 @@ globalThis.FlowStory=(()=>{
     return {...options,segment:number||null};
   }
   function entry(r){
-    if(r.pending||['snapshot','next'].includes(r.group)||r.group==='message'&&!r.approved)return;
+    if(r.pending||['snapshot','next'].includes(r.group)||r.group==='message'&&(!r.approved||r.linked))return;
     let type='',tag='',at=r.at,segment=validSegment(r.source.segment),detail='',title=r.title;
     const note=r.item;
     if(r.group==='note'){
@@ -75,6 +75,15 @@ globalThis.FlowStory=(()=>{
       // Individual document saves have their own versioned cards. Keep all raw
       // log entries on the original changes page, including archive/restore.
       if(/^(?:保存|新建|更新|编辑)项目文档「/.test(r.text))return;
+      if(r.transition){
+        const t=r.transition;
+        detail=ProjectTransitions.attribution(t);
+        if(t.label){
+          title='需求状态';
+          tag=t.receipt?'已确认建议':'状态变更';
+          r={...r,text:ProjectTransitions.describe(t)};
+        }
+      }
     }else return;
     const local=time(at);
     return {...r,at,local,day:local.slice(0,10),type,tag,title,detail,segment};

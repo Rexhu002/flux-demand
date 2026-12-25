@@ -2,6 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../dist/demand-timeline.js';
 
+test('confirmed status change and manual edit use the same state timeline without leaking actors or labels',()=>{
+  const at='2026-12-05T16:01:37.981Z';
+  const model={at,actor:'confirming-admin',text:'确认需求状态（工作台（本地）） 实验中 → 暂停'};
+  const logs=[model,{at,text:'确认需求状态（其他接入） 暂停 → 已结束，外部取数截至 2026-12-05'},
+    {at,text:'确认需求状态（模拟） 暂停 → 其他状态'},{at,text:'项目暂停'},
+    {at,text:'状态由「开发中」调整为「实验中」；更新标题'},{at,text:'待确认需求状态（待审批） 已结束 → 暂停'},
+    {...model,at:'bad'}];
+  assert.deepEqual(DemandTimeline.statusChange(model),{
+    at,actor:model.actor,from:'实验中',to:'暂停',label:'工作台（本地）',externalEnd:''});
+  const result=DemandTimeline.events({logs});
+  assert.deepEqual(result.map(r=>r.title),['实验中 → 暂停','暂停 → 已结束','开发中 → 实验中']);
+  assert.ok(result.every(r=>r.day==='2026-12-06'&&r.kind==='状态'));
+  assert.doesNotMatch(JSON.stringify(result),/confirming-admin|工作台|更新标题|其他接入/);
+});
+
 test('时间线按北京时间归日，区分排期与实际状态并保留历史实验段',()=>{
   const items=DemandTimeline.events({
     created:'2026-11-01T18:00:00Z',planEnd:'2026-11-31',demandEnd:'2026-11-25',

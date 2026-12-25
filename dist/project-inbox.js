@@ -390,7 +390,7 @@ globalThis.ProjectInbox=(()=>{
     if(key!==ProjectSpace.userKey()||!eligible(row))return {messages:[]};
     return {messages:lists.flatMap(data=>data.items.filter(m=>String(m.demandId)===String(row.id)).map(m=>({
       id:m.id,demandId:m.demandId,status:m.status,statusText:m.memoryStatus==='changed'?'依据已变化，仅可忽略':names[m.status],label:m.label,
-      at:m.decidedAt||m.createdAt,text:describe(m.action,m.values)
+      at:m.decidedAt||m.createdAt,text:describe(m.action,m.values),transition:ProjectTransitions.receipt(m)
     }))),limited:lists.some(d=>d.count>d.items.length)};
   }
   function open(id,settings,talk=false,initial='',history=false,preview=null){

@@ -30,6 +30,8 @@
 
 [文档摘录规则](dist/memory-extract.js)供前端、SQLite 和 Worker 共用。[文档整理区](dist/project-extract.js)按需读取当前版本已关联的手记，复用跟进表单和手记命令。[服务端](server/project-memory.mjs)在需求版本、文档版本、行号、类型和原文均吻合时才允许摘录。写入时在同一可见范围内去重，按手记最新状态检测，不以浏览器的短标记作为写入凭据。文档链接可带版本号，用于从手记、跟进和助理草稿复查出处。
 
+[状态记录](dist/project-transitions.js)复用需求时间线的两种状态日志格式。仅在当前项目内，操作人、精确时刻、来源、状态前后值和取数截止日唯一匹配时，将已确认建议与操作记录合成一条脉络，保留原始日志、处理记录和手记版本入口。缺页、无权限或匹配不唯一时不推断关联。
+
 [脉络规则](dist/memory-story.js)把项目可读记录按北京时间的发生日期投影到[项目脉络](dist/project-story.js)。`ProjectContext.story` 从现有工作区和手记分页取数，回顾只查已处理建议中的生效项。提问与草稿复用同一套筛选，来源链接由工作台生成。原变更与排期保留在 `#projects/<编号>/history/changes`。回归见 `tests/project-story.test.mjs` 和 `.github/qa/project-story.cjs`。
 
 [如流桥接](adapters/infoflow/bridge.mjs)仅解析授权的显式命令。其他集成复用[服务端线索协议](server/agent-memory.mjs)。[核对弹窗](dist/project-intake.js)读取待处理摘要，[项目接入](dist/project-inbox.js)复用授权和按项目的计数。线索和变更建议分开处理。确认收录时，手记、审计与回执在同一数据库事务提交。`0031_project_inbox.sql` 负责待收录数据及撤权、私密、删除触发器。升级时验证 `tests/project-agent.test.mjs`、`.github/qa/project-inbox.cjs` 与 `.github/qa/project-memory.cjs`。

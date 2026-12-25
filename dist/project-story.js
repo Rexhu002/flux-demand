@@ -43,6 +43,9 @@ globalThis.ProjectStory=(()=>{
   }
   function cite(row,e){
     const {type}=e.source;
+    const t=e.transition;
+    if(t?.memory)return '<a class="v-link" href="'+esc(FlowEvidence.href(row,t.memory))+'">依据手记 v'+t.memory.version+icon('right')+'</a>';
+    if(t?.receipt)return '<button type="button" class="v-link" data-vs="history">处理记录</button>';
     if(type==='inbox')return '<button type="button" class="v-link" data-vs="history">处理记录</button>';
     const action=e.phase==='issue'?'查看原阻塞':e.phase==='resolution'?'查看解决记录':e.phase==='former'?'查看旧决定':label[type];
     return action?'<a class="v-link" href="'+esc(FlowEvidence.href(row,e.source))+'">'+action+icon('right')+'</a>':'';
@@ -52,7 +55,7 @@ globalThis.ProjectStory=(()=>{
     const context=join(flags);
     const tone=e.phase==='resolution'?'resolved':e.item?.kind==='blocker'&&e.item.state==='open'?'blocker':
       e.item?.kind==='hypothesis'&&e.item.state==='open'?'pending':e.type;
-    const name=e.group==='log'?'需求变更':e.title;
+    const name=e.group==='log'&&!e.transition?.label?'需求变更':e.title;
     return '<li class="vs-entry" data-vs-type="'+tone+'">'+
       '<time>'+esc(e.local.slice(11,16)||'')+'</time><div><div class="vs-entry-top"><strong>'+
       (e.delta?'<span class="vs-delta">'+esc(e.delta)+'</span>':'')+esc(name)+'</strong>'+cite(row,e)+'</div>'+

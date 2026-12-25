@@ -68,11 +68,14 @@ globalThis.FlowEvidence=(()=>{
         at:s.conclusionChangeAt||s.collected||s.closedAt,source:source('experiments',{segment:s.number}),conclusion:true});
     }
     records.push(...changes(stages));
+    const transitions=globalThis.ProjectTransitions?.collect(row,messages);
     for(const m of messages)if(String(m.demandId)===String(row.id))records.push({
       group:'message',title:join([m.label,m.statusText]),text:m.text,at:m.at,
+      linked:transitions?.linked.has(m),
       pending:m.status==='pending'||m.status==='stale',approved:m.status==='approved',
       source:source('inbox',{id:m.id,status:m.status})});
-    for(const l of row.logs||[])if(l.text)records.push({group:'log',title:'变更记录',text:l.text,at:l.at,source:source('history')});
+    for(const l of row.logs||[])if(l.text)records.push({group:'log',title:'变更记录',text:l.text,at:l.at,
+      transition:transitions?.logs.get(l),source:source('history')});
     if(snapshot)records.push({group:'snapshot',...snapshot,source:source('experiments',{segment:snapshot.segment})});
     // Keep the order of the same dated tasks shown under Follow. A schedule
     // reminder is not a manually assigned task, even when both are due today.

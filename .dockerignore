@@ -297,6 +297,7 @@
 !dist/project-attention.js
 !dist/project-intake.js
 !dist/project-story.js
+!dist/project-transitions.js
 !dist/project-reading.js
 !tests/project-reading.test.mjs
 !dist/memory-story.js
