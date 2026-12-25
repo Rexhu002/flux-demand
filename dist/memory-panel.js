@@ -185,7 +185,7 @@ globalThis.MemoryPanel=(()=>{
     if(summary?.row!==row||!summary.store.current()||row.visibility==='private')return '';
     return summary.heads.filter(n=>!n.personal).map(n=>{
       const reasons=model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
-      return [model.kinds[n.kind],model.sourceName(n),n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version,
+      return [model.kinds[n.kind],model.sourceName(n)||'人工手记',n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version,
         clip(n.text,300),n.reason&&'调整原因 '+clip(n.reason,160),...reasons].filter(Boolean).join(' · ');
     }).join('\n');
   }

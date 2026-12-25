@@ -198,7 +198,7 @@ const projectProgress=(()=>{
     const row=rows.find(r=>r.id===Number(button.dataset.copyProject));
     if(!row||!canCopy(row))return;
     const notes=button.closest('#project-space')&&globalThis.MemoryPanel?.sharedSummary(row);
-    if(await copyReportText(copyText(row)+(notes?'\n\n最新项目记录（人工填写）\n'+notes:'')))toast('已复制项目摘要');
+    if(await copyReportText(copyText(row)+(notes?'\n\n近期项目手记（按记录来源和版本列出）\n'+notes:'')))toast('已复制项目摘要');
   });
   return {active,list,detail,copyText,one,canCopy,evidence,follow};
 })();

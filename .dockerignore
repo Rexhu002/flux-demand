@@ -294,6 +294,8 @@
 !dist/project-recall.js
 !tests/project-recall.test.mjs
 !dist/memory-context.js
+!dist/project-update.js
+!tests/project-update.test.mjs
 !dist/memory-panel.js
 !dist/project-focus.js
 !dist/project-attention.js

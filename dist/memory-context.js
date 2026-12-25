@@ -52,6 +52,15 @@ globalThis.ProjectContext=(()=>{
   }
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
+    if(evidence.briefQuestion(question)==='update'){
+      if(!projectProgress.canCopy(row)||!store.current()||row.archived||!demoMode&&!workspaceState.access?.managementRole)
+        return {title:'暂不提供同步稿',lines:[],privateOnly:true,notice:'仅支持有管理权限的共享项目。'};
+      const page=await store.load({limit:100});
+      if(!store.current()||!store.expected||page.version!==store.expected||page.archived||page.personal)
+        throw Object.assign(Error('项目或权限已变化，请重新进入项目。'),{staleWorkspace:true});
+      return ProjectUpdate.build({...from(row,page.heads,page.items),feedback:feedbackRecords(),docs:ProjectWriter.docs(row),
+        sample:demoMode,partial:!!page.next});
+    }
     if(globalThis.ProjectDocReview?.question(question))return ProjectDocReview.answer(row);
     const transition=globalThis.ProjectTransitions?.question(question);
     if(transition)return ProjectTransitions.read(row,transition,store,statusStamp(row));
@@ -173,6 +182,7 @@ globalThis.ProjectContext=(()=>{
   async function verify(row,reply,active){
     const store=FlowMemoryStore.open(row),outdated=ProjectSync.reading();
     const notes=reply.lines.filter(r=>r.source.type==='memory');
+    if(reply.update)for(const r of reply.lines)if(r.basis)notes.push({source:r.basis});
     const tasks=reply.lines.filter(r=>r.source.type==='follow'&&r.source.task==='feedback');
     const ids=lines=>[...new Set(lines.map(r=>r.source.id))].join(',');
     let data;
