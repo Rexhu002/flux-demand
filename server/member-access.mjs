@@ -1,4 +1,4 @@
-import {projectMemoryApi} from './project-memory.mjs';
+import {projectMemoryApi,projectTurnCurrent} from './project-memory.mjs';
 import {agentApi} from './agent.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {experimentSourceApi} from './experiment-sources.mjs';
@@ -255,7 +255,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(url.pathname.startsWith('/api/assistant/')){
       if(!workAssistant)refuse();
       if(url.pathname==='/api/assistant/im')return await assistantImApi(request,env,companyId,manager,fetch,db);
-      return await assistantAiApi(request,env);
+      return await assistantAiApi(request,env,fetch,project=>projectTurnCurrent(request,db,companyId,manager,project));
     }
     if(url.pathname.startsWith('/api/agent/v1/'))
       return await agentApi(request,db,env,{actor:manager,author:viewer.name,entries:companyGrants});

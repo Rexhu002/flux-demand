@@ -42,21 +42,27 @@ globalThis.ProjectModelTurn=(()=>{
   // an attached reply into a project document. A browser signal is a hint,
   // not sufficient proof that these editions are still current.
   async function check(row,context,withExcerpts=false){
-    if(!prior(context,row))throw Error('项目已变化，请重新打开项目核对。');
-    if(!context.references.length)return [];
+    const changed=()=>Object.assign(Error('项目版本或可见范围已变化，请刷新项目。'),{staleNotes:true,staleProject:true});
+    if(!prior(context,row))throw changed();
     const store=FlowMemoryStore.open(row);
     const threads=context.references.map(r=>r.id).join(',');
     // Only the pre-send check needs the text. Rechecking for a returned
     // answer or a draft only requires the immutable edition identifiers.
     let data;
-    try{data=await store.load({view:withExcerpts?'attachments':'versions',threads});}
+    const excerpts=!!(withExcerpts&&threads);
+    try{data=await store.load(excerpts?{view:'attachments',threads}:
+      {view:'versions',shared:1,...(threads?{threads}:{})});}
     catch(error){
-      if([401,403,404].includes(error.status))error.staleNotes=true;
-      throw error;
+      if([401,403,404].includes(error.status))throw changed();
+      throw Error('暂时无法核对项目版本，请稍后再试。');
     }
     const notes=data.items;
-    if(data.personal||data.archived||!Array.isArray(notes)||notes.length!==context.references.length||data.version!==store.expected||!store.current()||
-        context.version!==store.expected||!current(context,notes))
+    // Older attachments endpoints reject private and archived projects with
+    // 404, but did not return the explicit flags on success.
+    if((excerpts?data.personal||data.archived:data.personal!==false||data.archived!==false)||
+        data.version!==store.expected||!store.current()||
+        context.version!==store.expected)throw changed();
+    if(!Array.isArray(notes)||notes.length!==context.references.length||!current(context,notes))
       throw Object.assign(Error('所选记录已变化，请重新核对。'),{staleNotes:true});
     return context.references.map(r=>notes.find(n=>n.id===r.id));
   }
@@ -81,22 +87,32 @@ globalThis.ProjectModelTurn=(()=>{
   }
   async function request({row,notes,active,question,turns,brief=false}){
     const context=live(row);
-    if(!context?.version)throw Error('请先重新读取当前项目，再选择公司模型。');
+    if(!context?.version)throw Object.assign(Error('请先重新读取当前项目，再选择公司模型。'),{notSent:true});
     context.references=notes.map(({id,version})=>({id,version}));
     context.brief=brief;
     const outdated=ProjectSync.reading();
     const valid=()=>active()&&same(context,live(row))&&(!notes.length||!outdated(null,row.id));
-    const before=await check(row,context,true);
-    if(!valid()||notes.some((n,i)=>ProjectAttachments.quote(n)!==ProjectAttachments.quote(before[i])))
-      throw Error('模型、项目或所选记录已变化，未发送。请重新核对。');
-    const {message,previous,omitted}=plan(row,before,turns,context,brief);
-    context.omitted=omitted;
-    const result=await WorkAssistantAI.chat(question,message,previous);
+    let payload;
+    try{
+      const before=await check(row,context,true);
+      if(!valid()||notes.some((n,i)=>ProjectAttachments.quote(n)!==ProjectAttachments.quote(before[i])))
+        throw Error('模型、项目或所选记录已变化，未发送。请重新核对。');
+      payload=plan(row,before,turns,context,brief);
+    }catch(error){error.notSent=true;throw error;}
+    context.omitted=payload.omitted;
+    const scope={id:context.project,version:context.version,notes:context.references};
+    const result=await WorkAssistantAI.chat(question,payload.message,payload.previous,scope);
     // An edit on another device will not send our tab a local change event.
-    if(valid()&&notes.length)await check(row,context);
+    if(valid()){
+      try{await check(row,context);}
+      catch(error){
+        error.message='问题已发送，回答已收起。'+error.message;
+        throw error;
+      }
+    }
     if(!valid()||result.model!==context.model)
       throw Error('回答期间模型、项目或所选记录发生变化，本次回答已收起。请核对后重新提问。');
-    context.at=new Date().toISOString();context.rounds=previous.length/2;
+    context.at=new Date().toISOString();context.rounds=payload.previous.length/2;
     context.segment=hasLinkedExperiment(row)?activeSegment(row).number:null;
     return {answer:result.answer,context};
   }

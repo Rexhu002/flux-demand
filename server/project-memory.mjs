@@ -131,6 +131,22 @@ export async function memoryAssociations(db,scope,keys,privateTo,candidates,docI
   });
 }
 
+// Reuse the authenticated, single-snapshot shared version lookup, including
+// the entitlement revision. The Request stays inside the application.
+export async function projectTurnCurrent(request,db,company,actor,project){
+  const url=new URL('/api/project-memory',request.url);
+  url.search=new URLSearchParams({id:project.id,view:'versions',shared:1});
+  if(project.notes.length)url.searchParams.set('threads',project.notes.map(n=>n.id).join(','));
+  try{
+    const data=await (await projectMemoryApi(new Request(url),db,company,actor)).json();
+    return data.version===project.version&&!data.personal&&!data.archived&&data.items.length===project.notes.length&&
+      project.notes.every(n=>data.items.some(m=>n.id===m.id&&n.version===m.version&&m.state==='open'));
+  }catch(error){
+    if([401,403,404].includes(error.status))return false;
+    throw error;
+  }
+}
+
 // Project records are an independent revision stream. A note cannot stale an IM
 // suggestion, fire a data-source trigger or overwrite another demand field.
 export async function projectMemoryApi(request,db,company,actor,author){
@@ -240,7 +256,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
       [company,id,JSON.stringify(ids),...args]);
     if(!v)fail(404,'项目不存在或不可用');
     const byId=new Map(JSON.parse(v.notes).map(raw=>{const n=JSON.parse(raw);return [n.id,n];}));
-    return reply({version:v.version,items:ids.map(id=>byId.get(id)).filter(n=>n&&!n.personal).map(model.excerpt)});
+    return reply({version:v.version,personal:false,archived:false,items:ids.map(id=>byId.get(id)).filter(n=>n&&!n.personal).map(model.excerpt)});
   }
   if(versions){
     // A read-only check just before turning a local answer into a document.

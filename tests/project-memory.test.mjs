@@ -31,6 +31,49 @@ async function setup(t){
     subject:who.subject,displayName:'成员'+revision,roleId,demandIds:[],revenueScopes:[],expiresAt:null}}));
   return {db,sql,call,add,update,edit,version,grant};
 }
+test('a scoped model turn rechecks the project and the selected current notes at dispatch and response boundaries',async t=>{
+  const {db,call,add,update,edit,version}=await setup(t);
+  const notes=[],guard={id:1,version,notes};
+  const env={ONE_API_BASE_URL:'https://mock.example/v1',ONE_API_KEY:'example',
+    ONE_API_COMPANIES:JSON.stringify({west:{baseUrl:'https://other.example/v1',key:'example'}})};
+  const received=[];
+  let revise;
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    if(url.endsWith('/models'))return Response.json({data:[{id:'mock'}]});
+    received.push(JSON.parse(options.body));
+    if(revise)await revise();
+    return Response.json({choices:[{message:{content:'模型回答占位'}}]});
+  });
+  const send=(project=guard,company='default',who=root)=>workbenchApi(new Request('https://local.example/api/assistant/chat?company='+company,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:'mock',question:'准备复核',context:'授权范围内的材料',project})
+  }),db,env,'',who);
+  await ok(send(guard,'default',member),403);
+  for(const bad of [null,{...guard,extra:1},{...guard,id:'1'},{...guard,version:''},{...guard,notes:[{id:'a',version:0}]},
+    {...guard,notes:[{id:'a',version:1},{id:'a',version:2}]},{...guard,notes:[{id:'a',version:1,text:'禁止'}]}])
+    await ok(send(bad),400);
+  const stale=await ok(send({...guard,version:'old'}),409);
+  assert.equal(stale.notSent,true);assert.equal(received.length,0);
+  assert.equal((await ok(send())).answer,'模型回答占位');
+  const record=(await ok(call(entry,add('only-this-company')))).item;
+  notes.push({id:record.id,version:1});
+  const other=(await ok(call(entry,null,root,'west'))).version;
+  await ok(send({...guard,version:other},'west'),409);
+  assert.equal(received.length,1);
+  await ok(send());
+  assert.doesNotMatch(JSON.stringify(received),/only-this-company|notes|record_version|subject/);
+  assert.ok(!JSON.stringify(received).includes(version));
+  revise=()=>ok(call(entry,update(record,'withdraw')));
+  const outdated=await ok(send(),409);
+  assert.equal(outdated.notSent,false);assert.doesNotMatch(JSON.stringify(outdated),/模型回答占位/);
+  assert.equal((await ok(send(),409)).notSent,true);
+  assert.equal(received.length,3);
+  revise=()=>edit(1,{...row,visibility:'private'});
+  notes.pop();
+  assert.equal((await ok(send(),409)).notSent,false);
+  assert.equal((await ok(send({...guard,version:(await ok(call())).version}),409)).notSent,true);
+  assert.equal(received.length,4);
+});
 test('project memory records do not change a demand revision or invalidate a pending agent suggestion',async t=>{
   const {call,version,add,sql}=await setup(t);
   const suggestion=await ok(call('/api/agent/v1/suggestions',{schemaVersion:1,target:{demandId:'1'},action:'schedule.update',
@@ -739,7 +782,7 @@ test('one model turn can verify at most three exact open shared excerpts indepen
   for(let i=0;i<17;i++)await ok(call(entry,add('later'+i,{kind:'progress',text:'日常动态'+i})));
   const path=entry+'&view=attachments',request=path+'&threads=second,early,third';
   const read=await ok(call(request,null,admin));
-  assert.equal(read.version,version);
+  assert.equal(read.version,version);assert.equal(read.personal,false);assert.equal(read.archived,false);
   assert.deepEqual(read.items.map(r=>[r.id,r.version,r.kind]),[['second',1,'blocker'],['early',1,'decision'],['third',1,'hypothesis']]);
   assert.equal(read.items[1].via,'chat');
   assert.equal(read.items[1].text,first.text.slice(0,220)+'…');

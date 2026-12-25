@@ -109,11 +109,13 @@ globalThis.FlowProjectChat=(()=>{
       return m;
     }
     const stale='<small>项目手记有更新，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>按原问题重查</button>';
-    const staleModel='<small>项目或手记已更新，原模型回答已收起。请重新选择要附上的记录后提问。</small>';
+    const staleModel='<small>项目或手记已更新，原模型回答已收起。请核对最新材料后再提问。</small>';
     const staleQueue='<small>待核对事项有变化，已收起之前的数量。</small><button type="button" class="scene-link" data-pc-check>重新核对</button>';
     const staleWorkspace='<small>项目或跟进有更新，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>刷新项目并重查</button>';
     const staleStatus='<small>状态依据有变化，请重新核对。</small><button type="button" class="scene-link" data-pc-check>重新核对</button>';
-    const expired=m=>m.modelTurn?staleModel:m.reload?staleWorkspace:m.statusCheck?staleStatus:m.queue?staleQueue:stale;
+    const recheckProject='<button type="button" class="scene-link" data-pc-refresh>刷新项目</button>';
+    const expired=m=>m.refreshProject===selected?'<small>'+esc(m.content||'项目已变化，原模型回答已收起。')+'</small>'+recheckProject:
+      m.modelTurn?staleModel:m.reload?staleWorkspace:m.statusCheck?staleStatus:m.queue?staleQueue:stale;
     function expire(m){
       m.queue=m.answer?.queue||m.queue;
       m.statusCheck=m.answer?.statusCheck||m.statusCheck;
@@ -123,9 +125,9 @@ globalThis.FlowProjectChat=(()=>{
     }
     // One listener for the lifetime of the project inbox session. Never replay
     // a prompt to a company model or turn a question into a change on refresh.
-    function expireAttached(id){
+    function expireAttached(id,all=false){
       if(String(id)===selected)resetChoices?.();
-      for(const m of memory)if(m.modelTurn?.references.length&&m.modelTurn.project===id)expire(m);
+      for(const m of memory)if(m.modelTurn?.project===id&&(all||m.modelTurn.references.length))expire(m);
     }
     document.addEventListener('project-memory-changed',e=>{
       if(!inProjects()||scope!==e.detail?.key||scope!==ProjectSpace.userKey())return;
@@ -293,6 +295,23 @@ globalThis.FlowProjectChat=(()=>{
         if(!keep)input.value='';
       }
       log.addEventListener('click',async e=>{
+        if(e.target.closest('[data-pc-refresh]')){
+          if(form.dataset.sending||form.inert||scope!==ProjectSpace.userKey())return;
+          const target=project(row);
+          if(!target||String(target.id)!==selected)return;
+          const ticket=++request,active=()=>ticket===request&&root.contains(form)&&scope===ProjectSpace.userKey();
+          reading(true);
+          try{
+            if(!await ProjectSpace.reload(target,active)||!active())throw Error('项目已变化，请重新打开项目。');
+            for(const m of memory)if(m.refreshProject===selected){
+              delete m.refreshProject;
+              if(!m.modelTurn){m.stale=false;m.content='项目已刷新，问题未自动重发。';}
+            }
+            notice(project(row)?'项目已刷新，请核对材料后自行发送。':'项目已不可见。');
+          }catch(error){if(active())notice(error.message,true);}
+          if(active())show();
+          return;
+        }
         const b=e.target.closest('[data-pc-check]');
         if(!b||form.dataset.sending||form.inert||scope!==ProjectSpace.userKey())return;
         const m=memory.find(t=>(t.stale||t.answer?.statusCheck)&&rendered.get(t)===b.closest('.pc-assistant'));
@@ -363,7 +382,13 @@ globalThis.FlowProjectChat=(()=>{
             if(b.disabled||m.stale)return;
             b.disabled=true;
             try{await ProjectModelTurn.check(target,m.modelTurn);}
-            catch(error){if(error.staleNotes&&scope===m.modelTurn.account)expireAttached(target.id);throw error;}
+            catch(error){
+              if(error.staleNotes&&scope===m.modelTurn.account){
+                if(error.staleProject)m.refreshProject=String(target.id);
+                expireAttached(target.id,error.staleProject);
+              }
+              throw error;
+            }
             finally{b.disabled=false;}
             if(!b.isConnected||m.stale||!root.contains(b)||!ProjectModelTurn.prior(m.modelTurn,project(row)))return;
           }
@@ -584,7 +609,7 @@ globalThis.FlowProjectChat=(()=>{
           FlowStory.incoming(text)&&FlowStory.question(text)&&!/代写|起草|写一|草拟|拟一|撰写|润色|改写/.test(text)||
           !attached.length&&FlowEvidence.blockers(text)&&/(?:[?？]|哪些|有无|有没有|还有|查一下|查看)/.test(text));
         const model=companyModel&&res.row&&!res.intent&&!localHistory&&!queue&&!res.unresolved;
-        turn('user',text,model?'发给公司 AI':'');
+        const questionTurn=turn('user',text,model?'发给公司 AI':'');
         if(!shortcut)draft='';
         const ticket=++request;
         try{
@@ -626,13 +651,17 @@ globalThis.FlowProjectChat=(()=>{
           }else turn('assistant',res.reply+(companyModel&&!res.row?'\n选择具体需求后可向公司 AI 提问。':''),'工作台 · 本地规则');
         }catch(err){
           if(request!==ticket||!root.contains(form))return;
-          if(err.staleNotes&&res.row)expireAttached(res.row.id);
+          if(model&&err.notSent)questionTurn.label='未发送给公司 AI';
+          if(err.staleNotes&&res.row)expireAttached(res.row.id,err.staleProject);
           if(err.staleWorkspace){
             const t=turn('assistant','','本项目 · 本地查阅',{statusCheck:true});
             t.reload=true;expire(t);
           }else{
             if(!draft&&!shortcut)draft=text;
-            turn('assistant',err.message,'未完成');
+            const failure=turn('assistant',err.message,'未完成');
+            if(err.staleProject&&model&&res.row){
+              failure.refreshProject=String(res.row.id);failure.stale=true;
+            }
           }
           notice('');
         }

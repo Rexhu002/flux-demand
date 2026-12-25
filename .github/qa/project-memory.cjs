@@ -372,6 +372,8 @@ async function main(){
     await visit(page,url+projects,out);
     await page.close();page=await fresh();
     await visit(page,url+'/?edition=v2#projects',out,query);
+    await page.close();page=await fresh();
+    await require('./project-model-fresh.cjs')(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

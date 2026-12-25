@@ -236,7 +236,7 @@ globalThis.ProjectSpace=(()=>{
   // an editor, an in-flight save or a different account.
   async function reload(row,active,retry){
     const start=workspaceState,revision=start.revision,key=userKey(),hash=location.hash;
-    const project=route(hash);
+    const project=route(hash||'#projects');
     const editing=()=>!!document.querySelector('.vw-editor,.vm-dialog[open],#detail[open]');
     if(!project||editing())throw Error('请先保存编辑，再从项目空间重新查阅。');
     if(!active()||!rows.includes(row))return false;
