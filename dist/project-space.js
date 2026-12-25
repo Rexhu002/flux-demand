@@ -38,7 +38,7 @@ globalThis.ProjectSpace=(()=>{
     const updated=[{id:row.id,page,doc,version},...list.filter(r=>r.id!==row.id)].slice(0,12);
     try{localStorage.setItem(userKey()+'/recent',JSON.stringify(updated));}catch{}
   }
-  let scope='进行中',q='',active=null;
+  let scope='进行中',q='',active=null,directoryKey;
   const itemsOf=r=>projectProgress.one(r);
   function next(item,full=false){
     if(!item)return '<span class="v-dim">暂无后续安排</span>';
@@ -52,6 +52,7 @@ globalThis.ProjectSpace=(()=>{
       (doc?'<br>'+link(path(active,'docs',doc.id,origin.version),esc(doc.title)+' · v'+Number(origin.version)+(doc.version!==origin.version?'（已更新）':'')):'')+'</span></span>'+(full?projectProgress.follow(item,active):'');
   }
   function directory(){
+    if(directoryKey!==userKey()){directoryKey=userKey();scope='进行中';q='';}
     const current=projectProgress.list(rows,feedbackRecords(),reportToday());
 
     const byId=new Map(rows.map(r=>[r.id,r]));
@@ -68,17 +69,40 @@ globalThis.ProjectSpace=(()=>{
       '<section class="v-card v-list"><div class="v-line"><div class="v-scopes">'+filters.map(s=>'<button type="button" data-v-scope="'+s+'" aria-pressed="'+(scope===s)+'">'+s+'</button>').join('')+
       '</div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';
   }
+  function recordCell(row,note,issue,feedback){
+    if(issue)return '<button class="v-link" data-v-recheck="'+row.id+'" type="button">'+
+      (issue==='changed'?'重新核对':'读取失败 · 重试')+'</button>';
+    const record=ProjectRecent.latest(row,{note,feedback,docs:ProjectWriter.docs(row),refs:demandReferences(row)});
+    if(!record)return '<small>暂无记录</small>';
+    const {label,stamp,source}=record,version=source.version?' · v'+source.version:'';
+    const title=['查看'+label+version,stamp.slice(0,16)+(stamp.length>10?' 北京时间':''),'AD-'+row.id].join(' · ');
+    return '<a class="v-record-link" href="'+esc(FlowEvidence.href(row,source))+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+
+      '<span>'+esc(label)+' <span aria-hidden="true">›</span></span><time>'+esc(ProjectRecent.display(stamp,reportToday()))+'</time></a>';
+  }
   function results(){
     const target=$('#project-space [data-v-results]');if(!target)return;
-    const current=projectProgress.list(rows,feedbackRecords(),reportToday()),map=new Map(current.map(c=>[c.row.id,c]));
+    const feedback=feedbackRecords(),byRow=new Map();
+    for(const f of feedback){
+      if(!byRow.has(f.demandId))byRow.set(f.demandId,[]);
+      byRow.get(f.demandId).push(f);
+    }
+    const current=projectProgress.list(rows,feedback,reportToday()),map=new Map(current.map(c=>[c.row.id,c]));
     const data=scope==='待处理'?current.filter(c=>c.due).map(c=>c.row):scope==='进行中'?current.map(c=>c.row):
       rows.filter(r=>scope==='全部'||(scope==='已归档'?r.archived:!r.archived&&r.state==='已结束'));
     const selected=data.filter(r=>['AD-'+r.id,r.title,demandOwnerText(r)].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
-    target.innerHTML=selected.length?'<div class="v-table-head"><span>项目 / 优先级</span><span>状态</span><span>负责人</span><span>下一步</span><span>最近更新</span></div>'+
-      selected.map(r=>link(path(r),'<div><strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+esc(r.priority)+' · '+esc(r.cat)+'</small></div><div>'+status(r)+'</div><span class="v-owner">'+
-        esc(demandOwnerText(r))+'</span><div class="v-step">'+next(map.get(r.id)?.lead)+'<span data-memory-row="'+r.id+'"></span></div><time>'+stamp(r.updated)+'</time>','v-table-row')).join(''):
+    target.innerHTML=selected.length?'<div class="v-table-head"><span>项目 / 优先级</span><span>状态</span><span>负责人</span><span>下一步</span><span title="按保存或收录时间，点击查看原记录">最近记录</span></div>'+
+      selected.map(r=>'<div class="v-table-row">'+link(path(r),'<strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+esc(r.priority)+' · '+esc(r.cat)+'</small>','v-name')+
+        '<div>'+status(r)+'</div><span class="v-owner">'+esc(demandOwnerText(r))+'</span><div class="v-step">'+next(map.get(r.id)?.lead)+
+        '<span data-memory-row="'+r.id+'"></span></div><div class="v-record" data-v-record="'+r.id+'" aria-busy="true"></div></div>').join(''):
       empty('当前没有匹配的项目',q?'换个关键词试试。':scope==='待处理'?'今天没有到期的跟进或排期。':'可以切换范围查看其他项目。');
-    MemoryPanel.directory(target,selected);
+    const rendered=new WeakMap();
+    MemoryPanel.directory(target,selected,(node,row,note,issue)=>{
+      const cell=node.closest('.v-table-row').querySelector('.v-record');
+      const pending=note===undefined&&!issue;
+      const html=pending?'':recordCell(row,note,issue,byRow.get(row.id));
+      if(rendered.get(cell)!==html){cell.innerHTML=html;rendered.set(cell,html);}
+      cell.setAttribute('aria-busy',String(pending));
+    });
   }
   function projectHeader(row,page){
     const tools=globalThis.ProjectInbox?.launch(row)||'';
@@ -215,6 +239,13 @@ globalThis.ProjectSpace=(()=>{
   document.addEventListener('click',e=>{
     const b=e.target.closest?.('#project-space button');
     if(!b)return;
+    if(b.dataset.vRecheck){
+      const row=rows.find(r=>r.id===Number(b.dataset.vRecheck));
+      if(!row)return;
+      b.disabled=true;
+      void reload(row,()=>b.isConnected).catch(error=>toast(error.message)).finally(()=>{b.disabled=false;});
+      return;
+    }
     if(b.dataset.vScope){
       scope=b.dataset.vScope;
       for(const button of $('#project-space').querySelectorAll('[data-v-scope]'))button.setAttribute('aria-pressed',String(button===b));

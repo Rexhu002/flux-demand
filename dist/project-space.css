@@ -13,7 +13,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .v-link:hover{text-decoration:underline;text-underline-offset:4px}
 #project-space :is(.outline,.primary){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;white-space:nowrap;padding:6px 12px;font-size:.875rem}
 #project-space :is(p,.v-next){font-size:.94rem;line-height:1.7}
-#project-space small,.v-dim,.v-change time,.v-sub,.v-meta,.v-lead p,.v-owner,.v-table-row>time,.v-facts dt,.vw-tools,.v-crumb{color:var(--muted)}
+#project-space small,.v-dim,.v-change time,.v-sub,.v-meta,.v-lead p,.v-owner,.v-record time,.v-facts dt,.vw-tools,.v-crumb{color:var(--muted)}
 #project-space small{font-size:.8125rem;line-height:1.6}
 .v-line,.v-tools,.v-title,.v-sub,.v-meta,.v-crumb,.v-tabs,.v-scopes,.v-search,.v-next,.v-stage,.v-task,.vw-tools,.vw-tools>div,.vw-insert,.vw-item{display:flex;gap:10px;align-items:center;min-width:0}
 .v-line,.v-stage,.v-task,.vw-tools{justify-content:space-between}
@@ -39,12 +39,22 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 .v-search{border:1px solid var(--vline);border-radius:9px;padding:7px 11px;color:var(--muted);width:248px;max-width:100%}
 .v-search input{border:none;outline:none;min-width:0;width:100%;color:var(--ink);font-size:.875rem;background:none}
 .v-search:focus-within{border-color:var(--forest)}
-.v-table-row,.v-table-head{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(96px,.54fr) minmax(75px,.5fr) minmax(0,1.45fr) 75px;gap:14px;align-items:center;padding:14px 22px;color:var(--ink);border-top:1px solid var(--vline);font-size:.875rem}
+.v-table-row,.v-table-head{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(96px,.54fr) minmax(75px,.5fr) minmax(0,1.45fr) 110px;gap:14px;align-items:center;padding:14px 22px;color:var(--ink);border-top:1px solid var(--vline);font-size:.875rem}
 .v-table-row>*{min-width:0}
 .v-table-head{background:var(--canvas);color:var(--subtle);padding-block:9px;font-size:.825rem}
 .v-table-row strong{font-size:.965rem;font-weight:610}
 .v-table-row:hover,.v-scopes button:hover,.vw-item:hover{background:var(--v-hover)}
-.v-table-row>time,.v-table-head span:last-child{text-align:right}
+.v-table-row{position:relative}
+.v-table-row .v-name{color:var(--ink)}
+.v-table-row .v-name::after{content:"";position:absolute;inset:0}
+.v-record,.v-table-head span:last-child{text-align:right}
+.v-record{min-height:42px;display:flex;justify-content:end;align-items:center}
+.v-record :is(a,button){position:relative}
+.v-record-link{display:inline-grid;align-content:center;justify-items:end;min-height:42px;line-height:1.5;gap:2px;color:var(--forest);font-weight:550}
+.v-record-link>span{white-space:nowrap}
+.v-record-link time{font-size:.79rem;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}
+.v-record-link:hover>span{text-decoration:underline;text-underline-offset:4px}
+.v-record[aria-busy=true]::before{content:"";height:7px;width:58px;background:var(--vline);border-radius:6px}
 .v-table-row .v-next{font-size:.875rem!important}
 .v-next time,.v-stage>button,.v-change time{white-space:nowrap;flex:none}
 .v-due{color:var(--accent-ink);font-weight:600}
@@ -132,8 +142,8 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   .v-columns{grid-template-columns:minmax(0,1fr)}
   .v-recent-grid{gap:10px}
   .v-recent{padding:14px}
-  .v-table-row,.v-table-head{grid-template-columns:minmax(0,1fr) 100px 80px minmax(0,1fr)}
-  .v-table-row>time,.v-table-head span:last-child{display:none}
+  .v-table-row,.v-table-head{grid-template-columns:minmax(0,1fr) 96px minmax(0,1fr) 107px;gap:10px;padding-inline:15px}
+  .v-table-row .v-owner,.v-table-head span:nth-child(3){display:none}
 }
 @media(max-width:760px){
   .v-recent-grid{display:flex;overflow-x:auto;padding-bottom:6px;scroll-snap-type:x proximity}
@@ -141,7 +151,10 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   .v-table-head{display:none}
   .v-table-row{grid-template-columns:minmax(0,1fr) auto;padding:14px;gap:8px}
   .v-table-row .v-step{grid-column:1/-1;grid-row:2}
-  .v-table-row .v-owner{display:none}
+  .v-table-row .v-name strong{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .v-table-row .v-owner{display:block;grid-column:1/-1;grid-row:3;font-size:.8125rem;max-width:calc(100% - 174px)}
+  .v-record{grid-column:1/-1;grid-row:3;justify-self:end;min-height:32px}
+  .v-record-link{display:flex;flex-direction:row-reverse;align-items:center;gap:10px;min-height:32px;font-size:.82rem}
   .v-search{width:100%}
   .v-scopes{gap:0}
   .v-scopes button{padding:6px 8px}
