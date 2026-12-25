@@ -10,7 +10,7 @@ globalThis.ProjectPaper=(()=>{
     if(!/^(?:请问|请|帮我)?(?:找出|看看|查看|梳理|列出|总结|查一下|核对|整理)?(?:这[篇份个张条]|本篇|当前(?:这[篇份个])?|正在[读看]的?)(?:文档|方案|会议纪要|纪要|笔记|报告|分析稿)|^(?:请|帮我)?(?:看看|核对|查看|提取)?(?:本文|这份材料|本次纪要)/.test(q))return '';
     if(q.length>76||/修改|状态改|调流量|改为|切换到|换成|另存|归档|转为|发给|写一|起草/.test(q))return '';
     if(/引用|依据|来源|过期|更新了|原文在哪/.test(q))return 'sources';
-    if(/待办|下一步|行动项|跟进|后续|要做|要处理/.test(q))return 'follow';
+    if(/待办|下一步|行动项|跟进|后续|要做|未处理|已处理|没处理|要处理/.test(q))return 'follow';
     if(/决定|决议|拍板/.test(q))return 'decision';
     if(/待验证|假设|猜想/.test(q))return 'hypothesis';
     if(/卡点|阻塞|卡在/.test(q))return 'blocker';
@@ -84,6 +84,51 @@ globalThis.ProjectPaper=(()=>{
     }
     return result;
   }
+  const filters={all:'全部待办',open:'尚未处理',missing:'未关联跟进',done:'已处理'};
+  const size=6;
+  function filterFor(text){
+    if(/未关联|没(?:有)?关联|还没建|未建档|未登记|漏掉|没有登记/.test(text))return 'missing';
+    if(/未处理|没(?:有)?处理|没(?:有)?完成|未完成|还没做/.test(text))return 'open';
+    return /已处理|已经处理|已完成|已经完成/.test(text)?'done':'all';
+  }
+  function move(text,paper){
+    if(!paper)return;
+    const q=text.trim().replace(/\s+/g,'').replace(/[？?。！!]+$/,'');
+    if(paper.mode==='follow'&&paper.counts&&/^(?:只看|看看|查一下|切到)(?:全部待办|全部|未关联跟进|没关联的|未登记的|尚未处理|已处理|未处理|没处理)(?:的|事项|待办)?$/.test(q))
+      return {filter:filterFor(q),index:0};
+    if(/^(?:还有呢|下一页|再看几条|更多待办|接着看|往后翻)$/.test(q)&&paper.total>size*(paper.index+1))
+      return {filter:paper.filter,index:paper.index+1};
+    if(/^(?:上一页|返回上页)$/.test(q)&&paper.index>0)return {filter:paper.filter,index:paper.index-1};
+  }
+  function page(result,filter='all',index=0){
+    const p=result.paper;
+    const full=result.lines;
+    const note=[];
+    if(p.mode==='follow'&&p.workMark&&full.length){
+      const counts={all:full.length,open:0,missing:0,done:0};
+      for(const r of full){
+        if(r.done)counts.done++;else counts.open++;
+        if(!r.task)counts.missing++;
+      }
+      p.counts=counts;
+      if(!Object.hasOwn(filters,filter))filter='all';
+      if(filter!=='all'){
+        result.lines=full.filter(r=>filter==='open'?!r.done:filter==='missing'?!r.task:r.done);
+        note.push(filters[filter]+' '+result.lines.length+' 条。'+(filter==='open'?'含未关联跟进的事项。':''));
+      }
+    }else filter='all';
+    p.total=result.lines.length;
+    p.filter=filter;
+    p.index=Number.isSafeInteger(index)&&index>0&&index*size<p.total?index:0;
+    p.pages=Math.ceil(p.total/size);
+    if(p.total>size){
+      const start=p.index*size,end=Math.min(start+size,p.total);
+      note.push('共 '+p.total+' 条，本页第 '+(start+1)+(end>start+1?'–'+end:'')+' 条。');
+      result.lines=result.lines.slice(start,end);
+    }
+    result.notice=note.join('')+result.notice;
+    return result;
+  }
   function read(row,d,mode,docs,linked,data,batch,candidates){
     const list=linked.list;
     const generated=ProjectDocs.generated(d),cited=linked.other||list.length>0;
@@ -101,16 +146,15 @@ globalThis.ProjectPaper=(()=>{
       if(!list.length&&!linked.other)notes.push('没有带版本的项目内引用。');
       if(linked.other||batch.skipped)notes.push('部分链接未核对，请查看原文。');
       if(!records.length)records.push({title:d.kind,text:'查看已保存的原文',source:citation(d)});
-      result.lines=records.slice(0,6);
-      if(records.length>6)notes.push('先列 6 条，需回看的引用排在前面。');
+      result.lines=records;
+      if(records.length>6&&issues)notes.push('需回看的引用排在前面。');
       notes.push('未读取外链正文。');
     }else{
       const items=(candidates||FlowExtract.items(d)).filter(r=>mode==='summary'||r.intent===mode);
       let lines=items.map(i=>({group:'document',title:names[i.intent]+' · 第 '+i.line+' 行',text:clip(i.text),source:citation(d,i.line)}));
       if(!lines.length&&mode==='summary')lines=outline(d);
       if(!lines.length)notes.push(mode==='summary'?'未找到明确标注的要点或标题，请查看原文。':'这版文档未找到明确的'+names[mode]+'。');
-      if(lines.length>6)notes.push('共 '+lines.length+' 条，先列前 6 条。');
-      result.lines=lines.slice(0,6);
+      result.lines=lines;
       notes.push('按保存原文摘录。项目状态和跟进以工作台登记为准。');
     }
     result.notice=notes.join(' ');
@@ -138,6 +182,7 @@ globalThis.ProjectPaper=(()=>{
         if(create)line.source.offer=true;
         continue;
       }
+      line.done=tasks.every(t=>t.status==='已处理');
       if(tasks.length===1){
         const t=tasks[0];
         line.title+=' · '+t.status;
@@ -165,12 +210,13 @@ globalThis.ProjectPaper=(()=>{
        !reply.lines.some(r=>r.source.line===line&&r.source.offer))throw changed();
     return {d,item};
   }
-  async function answer(row,mode,prior){
+  async function answer(row,mode,prior,{filter='all',index=0,continuing=false}={}){
     const d=visible(row);
     if(!d&&prior)throw changed();
     if(!d||prior&&(prior.id!==d.id||prior.project!==row.id))
       return {title:'请先打开要查看的文档',lines:[],notice:'在项目文档里打开已保存的当前版本，再问本文的要点、待办或依据。草稿和归档文档不参与查阅。'};
     const store=FlowMemoryStore.open(row),paper=ref(row,d);
+    if(continuing&&(!prior||!current(row,prior)))throw changed();
     if(!store.current()||!store.expected)throw changed();
     const linked=links(row,d),batch=ProjectCitations.batch(linked.list);
     const candidates=mode==='sources'||linked.list.length||linked.other||ProjectDocs.generated(d)?[]:FlowExtract.items(d);
@@ -185,7 +231,12 @@ globalThis.ProjectPaper=(()=>{
     if(!store.current()||data.version!==store.expected||data.personal!==false||data.archived!==false||
        !Array.isArray(data.items)||!Array.isArray(data.feedback)||!now||paper.mark!==mark(now))throw changed();
     const result=read(row,d,mode,ProjectWriter.docs(row),linked,data,batch,candidates);
-    return work?attachWork(result,row,d,workOf(row),data.workMark,writable(row),candidates):result;
+    if(work)attachWork(result,row,d,workOf(row),data.workMark,writable(row),candidates);
+    // Recreate the projection on each page. Keep only the current six
+    // items and a fingerprint, never cache an unbounded answer in chat.
+    result.paper.listMark=ProjectDocs.mark([result.paper.mark,result.paper.workMark,result.lines]);
+    if(continuing&&prior.listMark!==result.paper.listMark)throw changed();
+    return page(result,filter,index);
   }
   function focus(row,source){
     const d=visible(row);
@@ -197,5 +248,5 @@ globalThis.ProjectPaper=(()=>{
     target.scrollIntoView({block:'center'});
     return true;
   }
-  return {question,mark,visible,current,ref,links,read,answer,focus,attachWork,prepare};
+  return {question,mark,visible,current,ref,links,read,answer,focus,attachWork,prepare,filters,filterFor,move,page};
 })();

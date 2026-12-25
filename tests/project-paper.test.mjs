@@ -9,7 +9,7 @@ import '../dist/project-paper.js';
 const {question,read}=ProjectPaper;
 const row={id:1001},doc={id:'minutes',title:'回收会议',version:2,kind:'会议纪要',
   body:'## 已确认事项\r\n- 复核有效日\r\n\r\n## 待跟进\r\n- 核对分区\r\n- [x] 已完成\r\n> 待办：演示\r\n## 待验证\r\n- 差异可能来自覆盖'};
-const parse=(d,mode='summary',list=[],items=[])=>read(row,d,mode,[d],{list,other:false},{items,feedback:[]},ProjectCitations.batch(list));
+const parse=(d,mode='summary',list=[],items=[])=>ProjectPaper.page(read(row,d,mode,[d],{list,other:false},{items,feedback:[]},ProjectCitations.batch(list)));
 test('reader questions refer specifically to the open document, never generic project tasks or change requests',()=>{
   for(const [q,mode] of [
     ['这篇文档还有哪些待办？','follow'],['本次纪要的决定是什么','decision'],['请帮我修改这份文档',''],
@@ -72,4 +72,19 @@ test('edited task text keeps its document-specific source, other records do not 
   assert.equal(inspect(others,'').source.offer,undefined);
   assert.notEqual(FlowMemory.workMark([work]),FlowMemory.workMark([{...work,sourceDocMark:'different'}]));
   assert.throws(()=>inspect([work],FlowMemory.workMark([])),e=>e.staleWorkspace);
+});
+
+test('long minutes filter before pagination, including mixed tasks and retaining a single final item',()=>{
+  const all=Array.from({length:13},(_,i)=>({text:String(i+1),...(i===1?{done:true,task:{id:'t'}}:i===5?{task:{id:'f'}}:{})}));
+  const page=(filter,index)=>ProjectPaper.page({lines:all,paper:{mode:'follow',workMark:'v'},notice:''},filter,index);
+  assert.deepEqual(page('all',2).lines.map(r=>r.text),['13']);
+  assert.match(page('all',2).notice,/第 13 条/);
+  assert.deepEqual(page('missing',1).lines.map(r=>r.text),['9','10','11','12','13']);
+  assert.deepEqual(page('done',3).lines.map(r=>r.text),['2']);
+  assert.deepEqual(page('open',0).lines.map(r=>r.text),['1','3','4','5','6','7']);
+  assert.deepEqual(ProjectPaper.move('还有呢',page('open',0).paper),{filter:'open',index:1});
+  assert.equal(ProjectPaper.move('还有呢',page('open',1).paper),undefined);
+  assert.equal(ProjectPaper.filterFor('本文有哪些未登记的待办'), 'missing');
+  assert.equal(ProjectPaper.filterFor('只看尚未处理'), 'open');
+  assert.equal(ProjectPaper.filterFor('已处理'), 'done');
 });

@@ -305,7 +305,46 @@ globalThis.FlowProjectChat=(()=>{
         if(journal)journal.disabled=true;
         if(!keep)input.value='';
       }
+      async function turnPaper(control){
+        if(form.dataset.sending||form.inert||control.disabled||scope!==ProjectSpace.userKey())return;
+        const target=project(row),m=memory.find(t=>t.answer?.paper&&rendered.get(t)===control.closest('.pc-assistant'));
+        if(!target||!m||m.stale||m.project!==selected)return;
+        const p=m.answer.paper;
+        const filtering=control.hasAttribute('data-pc-paper-filter');
+        const view=filtering?{index:0,filter:control.value}:{index:Number(control.dataset.pcPaperPage),filter:p.filter};
+        const ticket=++request,outdated=ProjectSync.reading();
+        const active=()=>ticket===request&&root.contains(form)&&scope===ProjectSpace.userKey();
+        reading(true);control.closest('.pc-paper-nav').inert=true;
+        try{
+          const answer=await ProjectPaper.answer(target,p.mode,p,{...view,continuing:true});
+          if(!active())return;
+          if(m.stale||outdated(answer,selected)||!answer.paper)expire(m);
+          else{
+            m.answer=answer;m.content=FlowEvidence.text(answer);m.paper=answer.paper;
+            notice('');
+          }
+        }catch(error){
+          if(!active())return;
+          if(error.staleWorkspace)expire(m);
+          else notice(error.message,true);
+        }
+        if(!active())return;
+        show();
+        const node=rendered.get(m);
+        if(!node)return;
+        const focus=filtering?node.querySelector('[data-pc-paper-filter]'):
+          node.querySelector('[aria-label="'+(view.index>p.index?'下一页':'上一页')+'"]:not(:disabled)')||
+          node.querySelector('[data-pc-paper-page]:not(:disabled)');
+        focus?.focus({preventScroll:true});
+        const area=root.querySelector('.pc-log');
+        area.scrollTop+=node.getBoundingClientRect().top-area.getBoundingClientRect().top-4;
+      }
+      log.addEventListener('change',e=>{
+        if(e.target.matches('[data-pc-paper-filter]'))void turnPaper(e.target);
+      });
       log.addEventListener('click',async e=>{
+        const page=e.target.closest('[data-pc-paper-page]');
+        if(page)return turnPaper(page);
         if(e.target.closest('[data-pc-refresh]')){
           if(form.dataset.sending||form.inert||scope!==ProjectSpace.userKey())return;
           const target=project(row);
@@ -339,7 +378,7 @@ globalThis.FlowProjectChat=(()=>{
             if(!target)throw Error('当前项目已不可见，请重新选择。');
           }
           const outdated=ProjectSync.reading();
-          const answer=target?(m.paper?await ProjectPaper.answer(target,m.paper.mode,m.paper):m.recall?await ProjectRecall.read(target,m.recall):
+          const answer=target?(m.paper?await ProjectPaper.answer(target,m.paper.mode,m.paper,{filter:m.paper.filter}):m.recall?await ProjectRecall.read(target,m.recall):
             await ProjectContext.ask(target,m.question)):await ProjectAttention.reply(null);
           if(ticket!==request||!root.contains(form))return;
           if(outdated(answer,m.project))throw Error('查阅时手记再次变化，请重试。');
@@ -494,7 +533,7 @@ globalThis.FlowProjectChat=(()=>{
         const prior=memory.at(-1);
         const period=lookup&&(ProjectPeriod.forProject(input.value,row)||prior?.project===selected&&
           prior?.answer?.period&&ProjectPeriod.move(input.value,prior.answer));
-        const paperQuery=lookup&&ProjectPaper.question(input.value);
+        const paperQuery=lookup&&(ProjectPaper.question(input.value)||ProjectPaper.move(input.value,prior?.answer?.paper));
         const local=update||period||paperQuery;
         form.toggleAttribute('data-minutes',!!plan);
         if(context){
@@ -583,7 +622,10 @@ globalThis.FlowProjectChat=(()=>{
             if(active())actionLabel();
           }
         }
-        const inquiry=!manual&&!res.intent&&inProjects()&&ProjectPaper.question(text);
+        const prior=memory.at(-1);
+        const lastPaper=inProjects()&&prior?.project===selected&&prior.answer?.paper;
+        const move=!manual&&!res.intent&&lastPaper&&ProjectPaper.move(text,lastPaper);
+        const inquiry=!manual&&!res.intent&&inProjects()&&(move?lastPaper.mode:ProjectPaper.question(text));
         if(inquiry){
           if(!res.row||!project(row)||String(res.row.id)!==selected||!paper){
             notice('请先在当前项目打开已保存的文档。草稿、旧版本和归档文档不参与查阅。',true);
@@ -593,7 +635,8 @@ globalThis.FlowProjectChat=(()=>{
           if(!shortcut)draft='';
           reading(shortcut);
           try{
-            const answer=await ProjectPaper.answer(target,inquiry,ProjectPaper.ref(target,paper));
+            const answer=await ProjectPaper.answer(target,inquiry,move?lastPaper:ProjectPaper.ref(target,paper),
+              move?{...move,continuing:true}:{filter:ProjectPaper.filterFor(text)});
             if(ticket!==request||!root.contains(form)||scope!==ProjectSpace.userKey())return;
             turn('user',text);
             const t=turn('assistant',FlowEvidence.text(answer),'本地查阅 · '+(answer.paper?.reviewOnly?'引用核对':'文档原文'),answer);
@@ -603,14 +646,13 @@ globalThis.FlowProjectChat=(()=>{
             if(!draft&&!shortcut)draft=text;
             if(error.staleWorkspace){
               turn('user',text);
-              const t=turn('assistant','','本地查阅 · 当前文档',{paper:{...ProjectPaper.ref(target,paper),mode:inquiry}});
+              const t=turn('assistant','','本地查阅 · 当前文档',{paper:{...(move?lastPaper:ProjectPaper.ref(target,paper)),mode:inquiry,filter:move?.filter||ProjectPaper.filterFor(text)}});
               expire(t);
             }else notice(error.message,true);
           }
           show();root.querySelector('textarea').focus();
           return;
         }
-        const prior=memory.at(-1);
         const planned=!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
           ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);
         const follow=!companyModel||['uses','transition','period'].includes(planned?.action)?planned:null;

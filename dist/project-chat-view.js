@@ -75,6 +75,16 @@ globalThis.ProjectChatView=(()=>{
     if(resize)resize.observe(log);
     return ()=>{abort.abort();if(resize)resize.disconnect();};
   }
+  function paperNavigation(p){
+    if(!p||!p.counts&&!(p.pages>1))return '';
+    const select=p.counts?'<select data-pc-paper-filter aria-label="文档待办范围">'+
+      Object.entries(ProjectPaper.filters).map(([key,label])=>'<option value="'+key+'"'+
+        (p.filter===key?' selected':'')+'>'+label+' '+p.counts[key]+'</option>').join('')+'</select>':'';
+    const arrow=(index,label,glyph)=>'<button type="button" data-pc-paper-page="'+index+'" aria-label="'+label+
+      '" title="'+label+'"'+(index<0||index>=p.pages?' disabled':'')+'>'+glyph+'</button>';
+    return '<div class="pc-paper-nav">'+select+(p.pages>1?'<span>'+arrow(p.index-1,'上一页','‹')+'<small>'+(p.index+1)+
+      ' / '+p.pages+'</small>'+arrow(p.index+1,'下一页','›')+'</span>':'')+'</div>';
+  }
   function reply(m,links,actions){
     const answer=m.answer;
     const line=r=>{
@@ -84,7 +94,7 @@ globalThis.ProjectChatView=(()=>{
         '</div><p>'+esc(r.text)+'</p>'+ProjectProof.measurement(r)+'</section>';
     };
     return '<div class="pc-assistant pc-records"><div class="pc-article-head"><strong>'+esc(answer.title)+'</strong>'+
-      (m.label?'<small>'+esc(m.label)+'</small>':'')+'</div>'+answer.lines.map(line).join('')+
+      (m.label?'<small>'+esc(m.label)+'</small>':'')+'</div>'+paperNavigation(answer.paper)+answer.lines.map(line).join('')+
       (answer.notice?'<small class="pc-explain">'+esc(answer.notice)+'</small>':'')+
       '<div class="pc-answer-actions">'+(answer.story||answer.browse?links({...answer,lines:[]}):'')+actions+'</div></div>';
   }
