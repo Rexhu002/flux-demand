@@ -12,6 +12,27 @@ const project={id:1001,title:'推荐卡排序 · 实验二',state:'实验中'};
 const capture=(text,manual)=>ProjectJournal.candidate(text,project,manual);
 const day='2026-12-03T03:12:00.000Z';
 
+test('only parked, visible drafts survive a project change in this account and tab',()=>{
+  const buffer=FlowProjectChat.draftBuffer(),projects=[{id:9,created:'2026-11-10'}];
+  const park=()=>buffer.save('9',projects[0].created,'状态改为暂停',{
+    id:'origin',version:1,demandId:'9',status:'暂停',quote:'handwritten',answers:['company']});
+  buffer.sync('a',projects);park();
+  assert.deepEqual(buffer.take('9').prepared,{id:'origin',version:1,demandId:'9',status:'暂停',stale:false});
+  assert.equal(buffer.take('9'),undefined);
+  for(const change of [{visibility:'private'},{archived:true},{id:10},{created:'2026-12-10'}]){
+    park();buffer.sync('a',[{...projects[0],...change}]);assert.equal(buffer.has('9'),false);
+  }
+  park();buffer.save('',null,'temporary');buffer.sync('b',projects);
+  assert.equal(buffer.has('9')||buffer.has(''),false);
+  buffer.save('10',null,'other',{id:'origin',version:1,demandId:'9',status:'暂停'});
+  assert.equal(buffer.take('10').prepared,null);
+  for(let i=0;i<20;i++)buffer.save(String(i+1),null,'memo');
+  assert.equal(buffer.has('8'),false);
+  assert.equal(buffer.has('9'),true);
+  buffer.save('9',null,'  ');
+  assert.equal(buffer.has('9'),false);
+});
+
 test('local answers and company model snapshots distinguish switching, observation settings and the A/B start',()=>{
   const data={...project,sidStart:'2026-12-08',expStart:'2026-12-08',placements:['a','b'],trackingPlacements:['b']};
   const current=FlowProjectChat.facts(data);

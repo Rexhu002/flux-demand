@@ -222,6 +222,7 @@
 #project-inbox .pc-capturing :is(.pc-compose,.pc-short,.pc-note,.pc-context,.pc-ai,.pc-hello){display:none}
 #project-inbox .pc-capturing .pc-log:has(.pc-hello){display:none}
 #project-inbox .pc-compose .pj-save{font-size:.9rem;white-space:nowrap;color:var(--forest);padding:9px 4px}
+#project-inbox .pc-project .pc-compose:where(:not([data-minutes])) textarea{field-sizing:content;min-height:3.2em;max-height:min(8em,18dvh)}
 #project-inbox .pc-compose[data-minutes] textarea{field-sizing:content;min-height:min(7em,22dvh);max-height:min(10em,25dvh)}
 @media(max-width:540px) and (min-height:620px){
  #project-inbox .pc-compose[data-minutes]{flex-wrap:wrap;justify-content:flex-end}
