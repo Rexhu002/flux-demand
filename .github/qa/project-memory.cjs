@@ -357,6 +357,11 @@ async function main(){
     await feed(page,url+projects,out);
     await page.close();page=await fresh();
     await feed(page,url+'/?edition=v2#projects',out,query);
+    const period=require('./project-period.cjs');
+    await page.close();page=await fresh();
+    await period(page,url+projects,out);
+    await page.close();page=await fresh();
+    await period(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

@@ -426,21 +426,26 @@ globalThis.FlowProjectChat=(()=>{
       const footer=root.querySelector('.pc-note'),originalHint=footer.textContent;
       function actionLabel(){
         if(!inProjects())return;
-        const plan=transfer(),update=!prepared&&!plan&&project(row)&&FlowEvidence.briefQuestion(input.value)==='update';
+        const plan=transfer(),lookup=!prepared&&!plan&&project(row);
+        const update=lookup&&FlowEvidence.briefQuestion(input.value)==='update';
+        const prior=memory.at(-1);
+        const period=lookup&&(ProjectPeriod.forProject(input.value,row)||prior?.project===selected&&
+          prior?.answer?.period&&ProjectPeriod.request(input.value,true));
+        const local=update||period;
         form.toggleAttribute('data-minutes',!!plan);
         if(context){
-          if(update){context.open=false;preview?.close();}
-          context.hidden=!!update;
-          root.querySelector('.pc-ai').hidden=!!update;
+          if(local){context.open=false;preview?.close();}
+          context.hidden=!!local;
+          root.querySelector('.pc-ai').hidden=!!local;
         }
         send.disabled=!!form.dataset.sending||!!prepared?.stale||plan?.kind==='limit';
         if(journal){
           journal.hidden=!!prepared;
           journal.disabled=!!form.dataset.sending||input.value.length>2000;
         }
-        send.textContent=prepared?'生成建议':update?'写同步稿':!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
+        send.textContent=prepared?'生成建议':update?'写同步稿':period?'查记录':!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
         footer.hidden=!!prepared;
-        footer.textContent=update?'只在本项目整理，未发给模型或群聊。':!plan?originalHint:plan.hint||'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。';
+        footer.textContent=local?'只在本项目整理，未发给模型或群聊。':!plan?originalHint:plan.hint||'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。';
       }
       const matches=intent=>intent?.action==='demand.status'&&intent.target.demandId===prepared.demandId&&intent.values.state===prepared.status;
       input.oninput=event=>{
@@ -517,7 +522,7 @@ globalThis.FlowProjectChat=(()=>{
         const prior=memory.at(-1);
         const planned=!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
           ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);
-        const follow=!companyModel||['uses','transition'].includes(planned?.action)?planned:null;
+        const follow=!companyModel||['uses','transition','period'].includes(planned?.action)?planned:null;
         if(follow){
           const ticket=++request,outdated=ProjectSync.reading();
           if(!shortcut)draft='';
@@ -561,8 +566,9 @@ globalThis.FlowProjectChat=(()=>{
           }});
         }
         const update=project(res.row)&&FlowEvidence.briefQuestion(text)==='update';
+        const period=project(res.row)&&ProjectPeriod.forProject(text,res.row);
         let attached;
-        try{attached=picker&&!update?picker.selection():[];}
+        try{attached=picker&&!update&&!period?picker.selection():[];}
         catch(err){notice(err.message,true);return;}
         if(attached.length>3){notice('一次最多附上 3 条项目记录。',true);return;}
         if(attached.length&&res.row?.id!==row.id){notice('项目已变化，请取消勾选后重新选择。',true);return;}
@@ -573,7 +579,7 @@ globalThis.FlowProjectChat=(()=>{
         const queue=project(res.row)&&(FlowEvidence.queueQuestion(text)||FlowMemory.statusQuestion(text)||ProjectTransitions.question(text));
         if(res.inbox&&!queue&&!update&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=inProjects()?null:memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
-        const localHistory=project(res.row)&&(update||ProjectDocReview.question(text)||FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||
+        const localHistory=project(res.row)&&(update||period||ProjectDocReview.question(text)||FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||
           !attached.length&&['actions','handoff'].includes(FlowEvidence.briefQuestion(text))||
           FlowStory.incoming(text)&&FlowStory.question(text)&&!/代写|起草|写一|草拟|拟一|撰写|润色|改写/.test(text)||
           !attached.length&&FlowEvidence.blockers(text)&&/(?:[?？]|哪些|有无|有没有|还有|查一下|查看)/.test(text));
@@ -610,7 +616,7 @@ globalThis.FlowProjectChat=(()=>{
             if(request!==ticket||!root.contains(form))return;
             const t=turn('assistant',FlowEvidence.text(answer),'本地核对 · 未写入项目',answer);
             if(outdated(answer,t.project))expire(t);
-          }else if(queue||project(res.row)&&FlowEvidence.looksRelevant(text)&&!res.unresolved){
+          }else if(queue||period||project(res.row)&&FlowEvidence.looksRelevant(text)&&!res.unresolved){
             reading(shortcut);
             const outdated=ProjectSync.reading();
             const answer=await ProjectContext.ask(project(res.row),text);

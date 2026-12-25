@@ -224,6 +224,7 @@ globalThis.FlowEvidence=(()=>{
   // whole request so “已整理项目交接” and “下一步核对流量” stay writable.
   function briefQuestion(input){
     if(globalThis.ProjectUpdate?.request(input))return 'update';
+    if(globalThis.ProjectPeriod?.request(input))return 'period';
     const q=String(input||'').replace(/\s+/g,'').replace(/[?？。!！]+$/,'')
       .replace(/^(?:请)?(?:帮我|给我|麻烦)?(?:整理|生成|起草|汇总|看看|查看|查找|列出|列一下|看一下|查一下|做|写)?(?:一下|一份|一版|个)?/,'')
       .replace(/^(?:当前|这个|本|该)(?:项目|需求)的?/,'');

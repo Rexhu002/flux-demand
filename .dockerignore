@@ -273,6 +273,7 @@
 !dist/project-docs.js
 !dist/project-space.js
 !dist/project-recent.js
+!dist/project-period.js
 !dist/project-citations.js
 !dist/project-doc-review.js
 !dist/project-writer.js
@@ -280,6 +281,7 @@
 !dist/project-proof.js
 !tests/project-space.test.mjs
 !tests/project-recent.test.mjs
+!tests/project-period.test.mjs
 
 !dist/memory-matches.js
 !dist/memory-model.js

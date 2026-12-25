@@ -146,7 +146,9 @@ globalThis.ProjectSpace=(()=>{
       '<div data-memory-brief></div></section>';
     return ProjectAttention.slot(row)+'<div class="v-columns"><div class="v-stack">'+upcoming+
       experiment(row)+'<section class="v-card">'+heading('结论与引用',link(path(row,'follow'),'查看记录'))+latest(row,info.refs)+'</section>'+
-      '<section class="v-card v-saves">'+heading('最近记录 <small>按保存时间</small>',link(path(row,'history'),'项目脉络'))+
+      '<section class="v-card v-saves">'+heading('最近记录 <small>按保存时间</small>',
+        '<div class="v-tools"><button class="v-link" data-memory="question" data-question="本周有哪些进展？">本周回顾</button>'+
+        link(path(row,'history'),'项目脉络')+'</div>')+
       '<div data-v-feed aria-busy="true"><small>正在核对最近记录…</small></div></section></div>'+
       '<div class="v-stack vm-side">'+MemoryPanel.compose(row)+
       '<section class="v-card">'+heading('项目概述')+

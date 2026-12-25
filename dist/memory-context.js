@@ -53,6 +53,8 @@ globalThis.ProjectContext=(()=>{
   const canUpdate=row=>!!row&&projectProgress.canCopy(row)&&!row.archived&&(demoMode||!!workspaceState.access?.managementRole);
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
+    const period=globalThis.ProjectPeriod?.forProject(question,row);
+    if(period)return ProjectPeriod.read(row,period,store);
     if(evidence.briefQuestion(question)==='update'){
       if(!canUpdate(row)||!store.current())
         return {title:'暂不提供同步稿',lines:[],privateOnly:true,notice:'仅支持有管理权限的共享项目。'};
@@ -191,7 +193,7 @@ globalThis.ProjectContext=(()=>{
     const ids=lines=>[...new Set(lines.map(r=>r.source.id))].join(',');
     let data;
     try{
-      data=await store.load({view:'versions',...(reply.update?{shared:1}:{}),...(notes.length?{threads:ids(notes)}:{}),
+      data=await store.load({view:'versions',...(reply.update||reply.period?{shared:1}:{}),...(notes.length?{threads:ids(notes)}:{}),
         ...(tasks.length?{feedback:ids(tasks)}:{})});
     }catch(error){
       if([401,403,404].includes(error.status))throw stale('已无法读取原项目，请刷新工作台核对权限。',true);
@@ -202,7 +204,7 @@ globalThis.ProjectContext=(()=>{
        data.personal!==(row.visibility==='private')||reply.update&&!canUpdate(row))throw stale('项目或权限有变化，'+action+'。',true);
     if(!Array.isArray(data.items)||!Array.isArray(data.feedback))
       throw Error('服务尚未提供依据版本，'+action+'。请核对工作台版本。');
-    if(reply.update&&(!Number.isSafeInteger(data.cutoff)||data.cutoff!==reply.cutoff||reply.day!==reportToday()))
+    if((reply.update||reply.period)&&(!Number.isSafeInteger(data.cutoff)||data.cutoff!==reply.cutoff||reply.day!==reportToday()))
       throw stale('项目手记或日期有变化，请重新整理。');
     if(outdated(reply,row.id)||notes.some(r=>{
       const head=data.items.find(n=>n.id===r.source.id);

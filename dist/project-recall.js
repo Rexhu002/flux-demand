@@ -31,6 +31,8 @@ globalThis.ProjectRecall=(()=>{
     });
   }
   function plan(row,text,answer){
+    const period=row&&answer?.period&&globalThis.ProjectPeriod?.request(text,true);
+    if(period)return {demand:row.id,action:'period',period};
     if(row&&answer?.statusCheck&&!answer.transition&&
       /^(?:那|所以)?(?:上次|之前|当时)?(?:是)?(?:谁(?:改|调|调整|确认|更新)|(?:什么时候|哪天|几点)(?:改|调|确认|变|更新))(?:了|的)?(?:呢|呀)?$/.test(clean(text)))
       return {demand:row.id,action:'transition'};
@@ -64,6 +66,10 @@ globalThis.ProjectRecall=(()=>{
     const buttons=reviewOnly?[]:answer?.choices?.map(c=>({key:'第'+c.order+'条',label:'第 '+c.order+' 条 · '+c.title}))||
       prompt(answer).map(label=>({key:label,label}));
     if(answer?.review)buttons.push(answer.review);
+    if(answer?.period){
+      const other=({今天:'昨天',昨天:'今天',前天:'昨天',本周:'上周',上周:'本周',本月:'上月',上月:'本月'})[answer.period]||'本周';
+      buttons.push({key:other+'有什么进展？',label:'看'+other});
+    }
     if(answer?.handoffShortcut)buttons.push({key:'整理项目交接',label:'展开交接清单'});
     return !buttons.length?'':'<div class="vm-follow-on'+(answer.choices?' vm-picks':'')+'" role="group" aria-label="继续查阅原手记">'+
       buttons.map(b=>'<button class="scene-link" type="button" data-vm-continue="'+esc(b.key)+'">'+esc(b.label)+'</button>').join('')+'</div>';
@@ -102,6 +108,7 @@ globalThis.ProjectRecall=(()=>{
   const missing=()=>unavailable('这句话还没有对应到一条手记。请先查本项目的决定、阻塞或假设，再追问。');
   async function read(row,request,prior){
     if(!request||request.demand!==row.id||request.missing)return missing();
+    if(request.action==='period')return ProjectContext.ask(row,request.period+'有什么进展？');
     if(request.action==='transition')return ProjectContext.ask(row,'上次状态变更');
     if(request.refs){
       const choices=request.refs.map(ref=>{

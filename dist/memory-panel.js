@@ -321,7 +321,8 @@ globalThis.MemoryPanel=(()=>{
         return kind;
       }
       let kind=!mode?'ask':mode.value||model.classify(t);
-      if(!mode?.value&&(ProjectRecall.parse(t)||answer?.statusCheck&&ProjectRecall.plan(row,t,answer)?.action==='transition'))kind='ask';
+      if(!mode?.value&&(ProjectRecall.parse(t)||globalThis.ProjectPeriod?.forProject(t,row)||
+        (answer?.statusCheck||answer?.period)&&['transition','period'].includes(ProjectRecall.plan(row,t,answer)?.action)))kind='ask';
       if(t&&mode&&!mode.value&&kind!=='ask'&&ProjectInbox.canTalk(row)&&
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
       if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
