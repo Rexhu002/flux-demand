@@ -57,20 +57,31 @@ globalThis.ProjectUpdate=(()=>{
       if(n.state!=='open'&&n.state!=='resolved')continue;
       const mentioned=FlowMemory.statusHint({...n,origin:undefined},'');
       if(mentioned&&mentioned!==row.state){reasons.add('手记提到的状态与登记不同，已留待核对');continue;}
-      candidates.push(r);
+      // A late import or correction of an older statement must not move it
+      // ahead of a newer one. Resolving or reopening is a new event.
+      const at=n.state==='resolved'?n.verificationOrigin?.at||n.at:
+        n.op==='reopen'?n.at:FlowStory.noteDate(n)||n.at;
+      candidates.push({...r,at});
     }
+    const newest=(a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0);
+    candidates.sort(newest);
     const latest=(list,caption)=>{
       const r=list[0];
       if(!r)return;
       const n=r.item;
-      const origin=n?.origin?.kind==='message'?'已收录群消息':n?.origin?.kind==='document'?'文档摘录':n?'手记':'实验登记';
       const resolved=n?.state==='resolved';
-      include(r,join([resolved?'已解决':caption,origin,day(r.at)]),resolved?n.result||n.text:n?.text||r.text);
+      const from=resolved?n.verificationOrigin:n?.origin;
+      const adjusted=from?.edited||n?.op==='correct';
+      const origin=from?.kind==='message'?(adjusted?'群消息整理':resolved?'已收录群回复':'已收录群消息'):
+        from?.kind==='document'?(adjusted?'文档整理':'文档摘录'):n?'手记':'实验登记';
+      const label=resolved?'已解决':caption,stamp=day(r.at);
+      const value=resolved?n.result||'原阻塞「'+n.text+'」已标为解决，未补充说明。':n?.text||r.text;
+      include({...r,lineLabel:label,lineOrigin:origin,lineDate:stamp},join([label,origin,stamp]),value);
     };
     latest(candidates.filter(r=>r.item.kind==='progress'||r.item.state==='resolved'),'进展');
     latest([...candidates.filter(r=>r.item.kind==='decision'),
       ...records.filter(r=>r.decision&&r.group==='experiment'&&scope(r))]
-      .sort((a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0)),'决定');
+      .sort(newest),'决定');
     const blockers=candidates.filter(r=>r.item.kind==='blocker'&&r.item.state==='open');
     latest(blockers,'阻塞');
     if(blockers.length>1)reasons.add('阻塞只列最近一条');
@@ -102,6 +113,17 @@ globalThis.ProjectUpdate=(()=>{
     return {title:'项目进展同步稿',update:true,lines,
       notice:[...reasons,'可编辑后复制，未发送到群聊。'].join('。')};
   }
-  const text=answer=>answer.lines.map(r=>r.group==='status'?r.text:r.title+'　'+r.text).join('\n');
+  function text({lines}){
+    const parts=[];
+    const same=(r,t)=>r.lineDate&&r.lineDate===t?.lineDate&&r.lineOrigin===t.lineOrigin;
+    lines.forEach((r,i)=>{
+      if(r.group==='status')return parts.push(r.text);
+      if(same(r,lines[i-1])||same(r,lines[i+1])){
+        if(!same(r,lines[i-1]))parts.push(r.lineDate+' '+r.lineOrigin);
+        parts.push(r.lineLabel+'　'+r.text);
+      }else parts.push(r.title+'　'+r.text);
+    });
+    return parts.join('\n');
+  }
   return {request,build,text};
 })();

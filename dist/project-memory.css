@@ -151,6 +151,7 @@
   .vi-dialog footer span{flex-basis:100%}
 }
 #project-inbox .pc-context{font-size:.85rem;color:var(--muted)}
+#project-inbox :is(.pc-context,.pc-ai)[hidden]{display:none}
 #project-inbox .pc-context summary{cursor:pointer}
 #project-inbox .pc-disclosure,#project-inbox .pc-disclosure label{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 #project-inbox .pc-disclosure{font-size:.86rem;color:var(--muted);margin-top:4px}
@@ -325,3 +326,25 @@
   border:1px solid var(--edge);white-space:pre-wrap;font-size:.91rem;line-height:1.58}
 :is(#project-space,#project-inbox) .vp-recall .reference-outcome{background:var(--surface)}
 :is(#project-space,#project-inbox) .vp-recall summary{cursor:pointer;color:var(--forest);font-size:.85rem}
+
+/* A short, editable handoff. The proof list stays outside the message. */
+.vm-dialog.vm-share{width:580px}
+.vm-share [hidden]{display:none!important}
+.vm-share .vm-scroll{gap:10px}
+.vm-share .vs-top{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;font-size:.9rem;color:var(--muted)}
+.vm-share .v-link{padding:3px 0;background:transparent;color:var(--forest);border:none;min-height:26px;font-weight:550}
+.vm-share .v-link:disabled{opacity:.57;cursor:default}
+.vm-share textarea{font-size:1rem;line-height:1.75;padding:10px 12px;background:var(--surface);field-sizing:content;max-height:50dvh;min-height:124px}
+.vm-share details{font-size:.88rem}
+.vm-share summary{width:fit-content;cursor:pointer;color:var(--forest);font-weight:550;line-height:1.9}
+.vm-share nav{display:flex;flex-wrap:wrap;gap:2px 18px;margin:6px 0}
+.vm-share nav a{overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--vline);text-underline-offset:4px}
+.vm-share .vs-info:not(:empty){padding:10px 20px;color:var(--forest);background:var(--leaf);font-size:.89rem;line-height:1.55;overflow-wrap:anywhere}
+.vm-share .vs-info.vs-warn{color:var(--ink);background:color-mix(in srgb,#dc9636 12%,var(--surface))}
+.vm-share footer small{margin-inline-end:auto}
+@media(max-width:510px){
+  .vm-share footer,.vm-share header{padding:12px 14px}
+  .vm-share .vs-info:not(:empty){padding:8px 14px}
+  .vm-share textarea{min-height:114px;font-size:16px}
+  .vm-share .vs-top{font-size:.8rem}
+}

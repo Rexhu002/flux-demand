@@ -243,7 +243,8 @@ globalThis.FlowProjectChat=(()=>{
           (last.hasTransition?'<button type="button" class="scene-link" data-vm-continue="上次状态变更">查上次变更</button>':'')+
           (suggestion&&!prepared?'<button type="button" class="scene-link" data-pj-status="'+i+'">核对状态 → '+esc(suggestion.hint)+'</button>':''):
           last?ProjectRecall.controls(m.answer,companyModel):'';
-        const actions=next+(save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'');
+        const actions=next+(save&&m.answer?.update?'<button type="button" class="scene-link" data-pc-share="'+i+'">编辑并复制</button>':'')+
+          (save?'<button type="button" class="scene-link vm-draft" data-pc-write="'+i+'">转为文档草稿</button>':'');
         if(m.modelTurn)return ProjectModelTurn.markup(m,actions,(name,r)=>destination(name,ProjectSpace.path(row,'memory',r.id,r.version)));
         if(inProjects()&&m.answer)return ProjectChatView.reply(m,links,actions);
         return '<div class="pc-'+m.role+'">'+(m.label?'<small>'+esc(m.label)+'</small>':'')+esc(m.content)+links(m.answer)+actions+'</div>';
@@ -349,6 +350,11 @@ globalThis.FlowProjectChat=(()=>{
         if(destination&&destination===location.hash&&ProjectSpace.route(destination)?.[5])return ProjectSpace.render();
         if(destination)location.hash=destination;
       };
+      for(const b of root.querySelectorAll('[data-pc-share]'))b.onclick=()=>{
+        const m=memory[Number(b.dataset.pcShare)],target=project(row);
+        if(target&&scope===ProjectSpace.userKey()&&m?.project===String(target.id)&&!m.stale&&m.answer?.update)
+          ProjectShare.open(target,m.answer);
+      };
       for(const b of root.querySelectorAll('[data-pc-write]'))b.onclick=async()=>{
         try{
           const m=memory[Number(b.dataset.pcWrite)],target=project(row);
@@ -420,16 +426,21 @@ globalThis.FlowProjectChat=(()=>{
       const footer=root.querySelector('.pc-note'),originalHint=footer.textContent;
       function actionLabel(){
         if(!inProjects())return;
-        const plan=transfer();
+        const plan=transfer(),update=!prepared&&!plan&&project(row)&&FlowEvidence.briefQuestion(input.value)==='update';
         form.toggleAttribute('data-minutes',!!plan);
+        if(context){
+          if(update){context.open=false;preview?.close();}
+          context.hidden=!!update;
+          root.querySelector('.pc-ai').hidden=!!update;
+        }
         send.disabled=!!form.dataset.sending||!!prepared?.stale||plan?.kind==='limit';
         if(journal){
           journal.hidden=!!prepared;
           journal.disabled=!!form.dataset.sending||input.value.length>2000;
         }
-        send.textContent=prepared?'生成建议':!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
+        send.textContent=prepared?'生成建议':update?'写同步稿':!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
         footer.hidden=!!prepared;
-        footer.textContent=!plan?originalHint:plan.hint||'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。';
+        footer.textContent=update?'只在本项目整理，未发给模型或群聊。':!plan?originalHint:plan.hint||'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。';
       }
       const matches=intent=>intent?.action==='demand.status'&&intent.target.demandId===prepared.demandId&&intent.values.state===prepared.status;
       input.oninput=event=>{
@@ -549,8 +560,9 @@ globalThis.FlowProjectChat=(()=>{
             restore();
           }});
         }
+        const update=project(res.row)&&FlowEvidence.briefQuestion(text)==='update';
         let attached;
-        try{attached=picker?picker.selection():[];}
+        try{attached=picker&&!update?picker.selection():[];}
         catch(err){notice(err.message,true);return;}
         if(attached.length>3){notice('一次最多附上 3 条项目记录。',true);return;}
         if(attached.length&&res.row?.id!==row.id){notice('项目已变化，请取消勾选后重新选择。',true);return;}
@@ -559,7 +571,6 @@ globalThis.FlowProjectChat=(()=>{
           choose(String(res.row.id));
         }
         const queue=project(res.row)&&(FlowEvidence.queueQuestion(text)||FlowMemory.statusQuestion(text)||ProjectTransitions.question(text));
-        const update=project(res.row)&&FlowEvidence.briefQuestion(text)==='update';
         if(res.inbox&&!queue&&!update&&!(project(res.row)&&FlowStory.incoming(text))){draft='';return pending(selected);}
         const previous=inProjects()?null:memory.filter(t=>t.label==='公司 AI'||t.label==='发给公司 AI').slice(-6).map(({role,content})=>({role,content:content.slice(0,600)}));
         const localHistory=project(res.row)&&(update||ProjectDocReview.question(text)||FlowEvidence.historyQuestion(text)||ProjectReading.question(text)||

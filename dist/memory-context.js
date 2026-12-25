@@ -50,16 +50,18 @@ globalThis.ProjectContext=(()=>{
     result.notice=[data.notice,context,(!filter.since||data.point)&&result.notice].filter(Boolean).join(' · ');
     return result;
   }
+  const canUpdate=row=>!!row&&projectProgress.canCopy(row)&&!row.archived&&(demoMode||!!workspaceState.access?.managementRole);
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
     if(evidence.briefQuestion(question)==='update'){
-      if(!projectProgress.canCopy(row)||!store.current()||row.archived||!demoMode&&!workspaceState.access?.managementRole)
+      if(!canUpdate(row)||!store.current())
         return {title:'暂不提供同步稿',lines:[],privateOnly:true,notice:'仅支持有管理权限的共享项目。'};
       const page=await store.load({limit:100});
       if(!store.current()||!store.expected||page.version!==store.expected||page.archived||page.personal)
         throw Object.assign(Error('项目或权限已变化，请重新进入项目。'),{staleWorkspace:true});
-      return ProjectUpdate.build({...from(row,page.heads,page.items),feedback:feedbackRecords(),docs:ProjectWriter.docs(row),
+      const update=ProjectUpdate.build({...from(row,page.heads,page.items),feedback:feedbackRecords(),docs:ProjectWriter.docs(row),
         sample:demoMode,partial:!!page.next});
+      return {...update,demandVersion:page.version};
     }
     if(globalThis.ProjectDocReview?.question(question))return ProjectDocReview.answer(row);
     const transition=globalThis.ProjectTransitions?.question(question);
@@ -179,8 +181,9 @@ globalThis.ProjectContext=(()=>{
   // note. Recheck the latest visible revisions before creating a new draft.
   // Historical excerpts are pinned to their old version, but are allowed
   // only while the head observed at lookup time is still current.
-  async function verify(row,reply,active){
+  async function verify(row,reply,active,action='未创建草稿'){
     const store=FlowMemoryStore.open(row),outdated=ProjectSync.reading();
+    if(reply.update&&(!canUpdate(row)||store.expected!==reply.demandVersion))throw stale('项目或权限有变化，'+action+'。',true);
     const notes=reply.lines.filter(r=>r.source.type==='memory');
     if(reply.update)for(const r of reply.lines)if(r.basis)notes.push({source:r.basis});
     const tasks=reply.lines.filter(r=>r.source.type==='follow'&&r.source.task==='feedback');
@@ -191,21 +194,25 @@ globalThis.ProjectContext=(()=>{
         ...(tasks.length?{feedback:ids(tasks)}:{})});
     }catch(error){
       if([401,403,404].includes(error.status))throw stale('已无法读取原项目，请刷新工作台核对权限。',true);
-      throw Error('暂时无法核对依据，未创建草稿。请稍后重试。');
+      throw Error('暂时无法核对依据，'+action+'。请稍后重试。');
     }
     if(!active())return false;
     if(!store.current()||!store.expected||data.version!==store.expected||data.archived||
-       data.personal!==(row.visibility==='private'))throw stale('项目或权限有变化，未创建草稿。',true);
+       data.personal!==(row.visibility==='private')||reply.update&&!canUpdate(row))throw stale('项目或权限有变化，'+action+'。',true);
     if(!Array.isArray(data.items)||!Array.isArray(data.feedback))
-      throw Error('服务尚未提供依据版本，未创建草稿。请核对工作台版本。');
+      throw Error('服务尚未提供依据版本，'+action+'。请核对工作台版本。');
     if(outdated(reply,row.id)||notes.some(r=>{
       const head=data.items.find(n=>n.id===r.source.id);
       const expected=r.headVersion||r.item?.headVersion||r.item?.version||r.source.version;
       return !head||head.state==='withdrawn'||head.version!==expected;
     }))throw stale('手记已更正、撤回或不再可见，请重新查阅。');
     if(tasks.some(({source:s})=>!data.feedback.some(f=>f.id===s.id&&f.updatedAt===s.updatedAt&&f.status===s.status)))
-      throw stale('跟进已更新，未创建草稿。',true);
+      throw stale('跟进已更新，'+action+'。',true);
     return true;
+  }
+  function verifyUpdate(row,reply,active){
+    if(!reply?.update||reply.privateOnly||reviewRequired(reply))throw stale('此内容不适合整理为同步稿。');
+    return verify(row,reply,active,'未复制');
   }
   function draft(row,reply,active=()=>true){
     if(reply.lessons)throw Error('历史项目仅供回查，请在原项目核对来源。');
@@ -217,5 +224,5 @@ globalThis.ProjectContext=(()=>{
       return true;
     });
   }
-  return {from,ask,draft,draftText,story,recap,reviewRequired,statusStamp};
+  return {from,ask,draft,draftText,story,recap,reviewRequired,statusStamp,canUpdate,verifyUpdate};
 })();

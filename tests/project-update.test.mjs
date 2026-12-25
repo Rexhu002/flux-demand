@@ -37,7 +37,7 @@ test('a short update uses the registered stage, reviewed sources and current hum
   const text=ProjectUpdate.text(answer);
   assert.match(text,/【模拟】推荐卡排序｜实验中 · 第 2 段 · 林可/);
   assert.match(text,/已收录群消息 · 2026-12-21　报表延迟/);
-  assert.match(text,/决定 · 手记 · 2026-12-21　今天先看分层/);
+  assert.match(text,/2026-12-21 手记\n决定　今天先看分层\n阻塞　当前仍缺分区/);
   assert.match(text,/当前仍缺分区/);
   assert.doesNotMatch(text,/旧决定|私密|撤回|分配量|内部群原始群名|https|暂停|机器整理|原文档|一定会涨|旧的变更/);
   assert.match(answer.notice,/状态与登记不同/);
@@ -70,4 +70,20 @@ test('reviewed resolutions, follow-up links, missing sources and limitations sta
   assert.doesNotMatch(text,/早期版本|私有文档|另一个项目|结束事项|多余待办|明天|SID/);
   assert.match(answer.notice,/最近一页/);
   assert.match(answer.notice,/过长或含链接/);
+});
+
+test('late imports and typo fixes cannot become the latest decision, and a resolution has its own source and day',()=>{
+  const notes=[
+    note('old','decision','初稿决定',{origin:{kind:'message',at:'2026-12-01T00:00:00Z'}}),
+    note('fix','decision','更正后的原决定',{created:'2026-12-01',op:'correct',version:2}),
+    note('current','decision','按分层复核',{at:'2026-12-07'}),
+    note('later','progress','完成观测',{at:'2026-12-16'}),
+    note('reply','blocker','缺少分区',{origin:{kind:'message',at:'2026-12-05'},state:'resolved',result:'分区恢复',
+      verificationOrigin:{kind:'message',at:'2026-12-17T17:00:00Z'}})];
+  const text=ProjectUpdate.text(build({notes}));
+  assert.match(text,/决定 · 手记 · 2026-12-07　按分层复核/);
+  assert.match(text,/已解决 · 已收录群回复 · 2026-12-18　分区恢复/);
+  assert.doesNotMatch(text,/初稿|原决定|完成观测/);
+  const manual=ProjectUpdate.text(build({notes:[{...notes.at(-1),verificationOrigin:null,result:''}]}));
+  assert.match(manual,/已解决 · 手记 .*原阻塞「缺少分区」已标为解决/);
 });

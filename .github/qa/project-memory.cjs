@@ -326,6 +326,11 @@ async function main(){
     await reconcile(page,url+projects,out);
     await page.close();page=await fresh();
     await reconcile(page,url+'/?edition=v2#projects',out,query);
+    const sharing=require('./project-sharing.cjs');
+    await page.close();page=await fresh();
+    await sharing(page,url+projects,out);
+    await page.close();page=await fresh();
+    await sharing(page,url+'/?edition=v2#projects',out,query);
     const minutes=require('./project-minutes.cjs');
     await page.close();page=await fresh();
     await minutes(page,url+projects,out);

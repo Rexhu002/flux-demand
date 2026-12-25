@@ -41,6 +41,10 @@ globalThis.FlowStory=(()=>{
     if(/(?:换组|切换(?:分段|组|SID))前后/i.test(q))return {...options,around:number||stages.at(-1)?.number||1};
     return {...options,segment:number||null};
   }
+  function noteDate(note){
+    const origin=note.origin;
+    return origin?.kind==='message'?origin.at:note.decisionAt||(origin?.kind==='document'?note.created:origin?.at||note.created||note.at);
+  }
   function entry(r){
     if(r.pending||['snapshot','next'].includes(r.group)||r.group==='message'&&(!r.approved||r.linked))return;
     let type='',tag='',at=r.at,segment=validSegment(r.source.segment),detail='',title=r.title;
@@ -51,7 +55,7 @@ globalThis.FlowStory=(()=>{
       tag=FlowMemory.stateName(note);
       segment=validSegment(note.segment);
       const origin=note.origin;
-      at=origin?.kind==='message'?origin.at:note.decisionAt||(origin?.kind==='document'?note.created:origin?.at||note.created||note.at);
+      at=noteDate(note);
       title=join([FlowMemory.sourceName(note),origin?.label,note.previousDecision?'更新决定':tag]);
       detail=join([note.author&&note.author+(origin?' 收录':' 记录'),
         origin?.kind==='document'?'文档 v'+note.doc.version+' 第 '+origin.line+' 行':origin&&time(note.decisionAt||note.created)&&'收录于 '+time(note.decisionAt||note.created).slice(0,16),
@@ -178,5 +182,5 @@ globalThis.FlowStory=(()=>{
       filter.origin==='message'?'仅查人工收录的摘要，未读取群聊全文。':'按发生时间排列，使用当前可见版本。待验证内容不能作为结论。']);
     return {title,lines,notice,story:true,filter,privateOnly:lines.some(r=>r.item?.personal)};
   }
-  return {time,question,incoming,origins,labels,build,select,answer,scope,filters,lookup,candidate};
+  return {time,noteDate,question,incoming,origins,labels,build,select,answer,scope,filters,lookup,candidate};
 })();

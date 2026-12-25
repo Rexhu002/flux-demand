@@ -69,7 +69,7 @@ globalThis.ProjectChatView=(()=>{
   function reply(m,links,actions){
     const answer=m.answer;
     const line=r=>{
-      const stamp=r.local||r.at&&FlowStory.time(r.at);
+      const stamp=!answer.update&&(r.local||r.at&&FlowStory.time(r.at));
       const intro=[r.title,stamp&&stamp.slice(0,16)].filter(Boolean).join(' · ');
       return '<section><div class="pc-caption"><small>'+esc(intro)+'</small>'+links({lines:[r],inline:true})+
         '</div><p>'+esc(r.text)+'</p>'+ProjectProof.measurement(r)+'</section>';
