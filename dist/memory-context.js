@@ -56,12 +56,13 @@ globalThis.ProjectContext=(()=>{
     if(evidence.briefQuestion(question)==='update'){
       if(!canUpdate(row)||!store.current())
         return {title:'暂不提供同步稿',lines:[],privateOnly:true,notice:'仅支持有管理权限的共享项目。'};
-      const page=await store.load({limit:100});
+      const page=await store.load({limit:100,shared:1});
       if(!store.current()||!store.expected||page.version!==store.expected||page.archived||page.personal)
         throw Object.assign(Error('项目或权限已变化，请重新进入项目。'),{staleWorkspace:true});
+      if(!Number.isSafeInteger(page.cutoff))throw Error('当前服务无法核对同步稿，请先升级工作台。');
       const update=ProjectUpdate.build({...from(row,page.heads,page.items),feedback:feedbackRecords(),docs:ProjectWriter.docs(row),
         sample:demoMode,partial:!!page.next});
-      return {...update,demandVersion:page.version};
+      return {...update,demandVersion:page.version,cutoff:page.cutoff,day:reportToday()};
     }
     if(globalThis.ProjectDocReview?.question(question))return ProjectDocReview.answer(row);
     const transition=globalThis.ProjectTransitions?.question(question);
@@ -190,7 +191,7 @@ globalThis.ProjectContext=(()=>{
     const ids=lines=>[...new Set(lines.map(r=>r.source.id))].join(',');
     let data;
     try{
-      data=await store.load({view:'versions',...(notes.length?{threads:ids(notes)}:{}),
+      data=await store.load({view:'versions',...(reply.update?{shared:1}:{}),...(notes.length?{threads:ids(notes)}:{}),
         ...(tasks.length?{feedback:ids(tasks)}:{})});
     }catch(error){
       if([401,403,404].includes(error.status))throw stale('已无法读取原项目，请刷新工作台核对权限。',true);
@@ -201,6 +202,8 @@ globalThis.ProjectContext=(()=>{
        data.personal!==(row.visibility==='private')||reply.update&&!canUpdate(row))throw stale('项目或权限有变化，'+action+'。',true);
     if(!Array.isArray(data.items)||!Array.isArray(data.feedback))
       throw Error('服务尚未提供依据版本，'+action+'。请核对工作台版本。');
+    if(reply.update&&(!Number.isSafeInteger(data.cutoff)||data.cutoff!==reply.cutoff||reply.day!==reportToday()))
+      throw stale('项目手记或日期有变化，请重新整理。');
     if(outdated(reply,row.id)||notes.some(r=>{
       const head=data.items.find(n=>n.id===r.source.id);
       const expected=r.headVersion||r.item?.headVersion||r.item?.version||r.source.version;

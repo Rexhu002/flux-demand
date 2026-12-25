@@ -153,9 +153,15 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const post=request.method==='POST';
   const story=view==='story';
   const versions=view==='versions',attachments=view==='attachments';
+  // A short team update uses only shared material and is sensitive to new
+  // threads, not just changes to the selected excerpts. Scope its read marker
+  // to this one project. Regular loads, exports and model turns stay as-is.
+  const shared=qs.get('shared')==='1';
+  if(qs.has('shared')&&(!shared||post||(!versions&&view!==null)||qs.getAll('shared').length!==1||
+      !versions&&[...qs.keys()].some(k=>!['id','company','shared','limit'].includes(k)||qs.getAll(k).length!==1)))invalid();
   if((versions||attachments||qs.has('threads')||qs.has('feedback'))&&(!versions&&!attachments||post||
      attachments&&qs.has('feedback')||
-     [...qs.keys()].some(k=>!['id','company','view','threads','feedback'].includes(k)||qs.getAll(k).length!==1)))invalid();
+     [...qs.keys()].some(k=>!['id','company','view','threads','feedback','shared'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const exporting=qs.has('export');
   if(exporting&&(post||qs.get('export')!=='1'||qs.getAll('export').length!==1||
     ['history','revision','withdrawn','view'].some(k=>qs.has(k))||['kind','q','before','limit'].some(k=>qs.getAll(k).length>1)))invalid();
@@ -192,6 +198,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const guard=` FROM ${scoped?'company_records':'workspace_records'} d
     LEFT JOIN demand_visibility a ON a.company_id=? AND a.demand_id=CAST(d.record_id AS INTEGER)
     WHERE ${scoped?'d.company_id=? AND ':''}d.collection='demands' AND d.record_id ${signals?'IN (SELECT value FROM json_each(?))':'=?'}
+    ${shared?'AND COALESCE(a.is_private,0)=0':''}
     AND ((COALESCE(a.is_private,0)=0 AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private')
       OR (a.is_private=1 AND a.principal=?))${grant?`
     AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
@@ -230,6 +237,8 @@ export async function projectMemoryApi(request,db,company,actor,author){
     if(threads.length+feedback.length>30||[threads,feedback].some(a=>new Set(a).size!==a.length||!a.every(model.validId)))invalid();
     const [v]=await query(`SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
       COALESCE(json_extract(d.payload,'$.archived'),0) archived,
+      ${shared?`(SELECT COALESCE(max(m.seq),0) FROM project_memory m
+        WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to='') AS cutoff,`:''}
       (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state))
         FROM project_memory m WHERE m.company=? AND m.demand=? AND m.detached=0 AND
         (m.private_to='' OR m.private_to=?) AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) AS notes,
@@ -238,9 +247,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
         FROM ${scoped?'company_records':'workspace_records'} f
         WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' AND f.record_id IN (SELECT value FROM json_each(?))
         AND json_extract(f.payload,'$.demandId')=?) END AS tasks ${guard}`,
-      [company,id,principal,JSON.stringify(threads),...(scoped?[company]:[]),JSON.stringify(feedback),id,...args]);
+      [...(shared?[company,id]:[]),company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),JSON.stringify(feedback),id,...args]);
     if(!v)fail(404,'未找到可查看的项目');
-    return reply({version:v.version,personal:!!v.personal,archived:!!v.archived,
+    return reply({version:v.version,personal:!!v.personal,archived:!!v.archived,...(shared?{cutoff:v.cutoff}:{}),
       items:JSON.parse(v.notes),feedback:JSON.parse(v.tasks)});
   }
   if(lessons){
@@ -334,7 +343,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(!target)fail(404,'未找到可查看的项目');
   const scope=`m.company=? AND m.demand=? AND m.detached=0 AND (m.private_to='' OR m.private_to=?)
       AND EXISTS(SELECT 1 ${guard} AND d.record_version=?)`;
-  const keys=[company,id,principal,...args,target.version];
+  const keys=[company,id,shared?'':principal,...args,target.version];
   const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine';
   const decode=r=>({...JSON.parse(r.payload),seq:r.seq,mine:!!r.mine});
   if(extracts){
@@ -417,11 +426,12 @@ export async function projectMemoryApi(request,db,company,actor,author){
     // demand version alone cannot detect an edit during a multi-page export.
     // Read the latest visible sequence and page in the same SQLite statement,
     // including when a withdrawal leaves the last page empty.
-    const result=exporting?await query('WITH batch AS ('+batch+') SELECT h.cutoff,b.* FROM '+
+    const tracked=exporting||shared;
+    const result=tracked?await query('WITH batch AS ('+batch+') SELECT h.cutoff,b.* FROM '+
       '(SELECT COALESCE(max(m.seq),0) AS cutoff FROM project_memory m WHERE '+scope+') h '+
       'LEFT JOIN batch b ON 1 ORDER BY b.seq DESC',[...params,limit+1,...keys]):
       await query(batch,[...params,limit+1]);
-    const rows=exporting?result.filter(r=>r.seq!=null):result;
+    const rows=tracked?result.filter(r=>r.seq!=null):result;
     const items=rows.slice(0,limit).map(r=>r.replacedBy?{...decode(r),replacedBy:r.replacedBy,headVersion:r.latest}:decode(r));
     // Always include the latest open questions and decisions, even if older than the first page.
     const heads=exporting||story||history||before||q||kind||segment||qs.get('withdrawn')==='1'?[]:
@@ -429,7 +439,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
         FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
         SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);
     return reply({items,next:rows.length>limit?items.at(-1).seq:null,heads:heads.map(r=>({...decode(r),count:r.count})),
-      ...(exporting?{cutoff:result[0].cutoff}:{}),
+      ...(tracked?{cutoff:result[0].cutoff}:{}),
       version:target.version,personal:!!target.personal,archived:!!target.archived,segment:target.segment});
   }
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(command)));

@@ -57,13 +57,15 @@ globalThis.FlowMemoryStore=(()=>{
           !Object.hasOwn(FlowMemory.operations,n.op)||typeof n.text!=='string'))throw Error('本机记录读取失败，未覆盖原数据。');
       return events;
     }
-    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage}){
-      const events=localEvents(),latest=FlowMemory.latest(events);
+    function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared}){
+      if(shared&&row.visibility==='private')throw Error('仅可查阅共享项目。');
+      const events=localEvents(),latest=FlowMemory.latest(shared?events.filter(n=>!n.personal):events);
+      const marker=exporting||shared?{cutoff:latest[0]?.seq||0}:{};
       if(view==='versions'){
         const ids=new Set(threads?.split(',')),tasks=new Set(feedback?.split(','));
         const personal=row.visibility==='private';
         const items=latest.filter(n=>ids.has(n.id)).map(({id,version,state})=>({id,version,state}));
-        return {version:'demo',personal,archived:!!row.archived,items,feedback:personal||!tasks.size?[]:
+        return {version:'demo',personal,archived:!!row.archived,...marker,items,feedback:personal||!tasks.size?[]:
           feedbackRecords().filter(f=>f.demandId===row.id&&tasks.has(f.id)).map(({id,status,updatedAt})=>({id,status,updatedAt}))};
       }
       if(revision){
@@ -102,7 +104,7 @@ globalThis.FlowMemoryStore=(()=>{
         return items.length?[{...items[0],count:items.length}]:[];
       });
       return {items:list.slice(0,limit),next:list.length>limit?list[limit-1].seq:null,heads,
-        ...(exporting?{cutoff:latest[0]?.seq||0}:{}),
+        ...marker,
         version:'demo',archived:!!row.archived,personal:row.visibility==='private'};
     }
     const load=async(params={})=>{

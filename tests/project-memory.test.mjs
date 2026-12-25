@@ -1019,3 +1019,45 @@ test('company task review checks include a withdrawal inside the commit, without
   await ok(route(workspace,{...body,revision:3,changes:[followWrite({...next,status:'已处理'})]}));
   assert.equal((await ok(route(workspace))).records.feedback.find(f=>f.id===next.id).status,'已处理');
 });
+
+test('team update marker detects new statements, late withdrawals and empty pages without exposing private history',async t=>{
+  const {call,add,update,edit,grant}=await setup(t);
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  const page=entry+'&shared=1',status=entry+'&view=versions&shared=1',read=status+'&threads=first,private';
+  const initial=await ok(call(page));
+  assert.equal(initial.cutoff,0);assert.equal((await ok(call(read))).cutoff,0);
+  assert.equal((await ok(call(entry))).cutoff,undefined);
+  await ok(call(status,null,member),403);
+  await ok(call(page,null,{...root,kind:'service'}),403);
+  await ok(call(page,add('invalid')),400);
+  for(const args of ['&shared=0','&shared=1&shared=1','&shared=1&limit=1&limit=2','&shared=1&view=story',
+    '&shared=1&q=test','&shared=1&export=1','&shared=1&view=attachments&threads=A','&shared=1&kind=decision',
+    '&view=versions&shared=1&shared=1','&view=versions&shared=1&limit=1'])await ok(call(entry+args),400);
+  const one=(await ok(call(entry,add('first',{kind:'progress',text:'回传恢复'})))).item;
+  const same=await ok(call(read,null,admin));
+  assert.equal(same.cutoff,(await ok(call(page+'&limit=1',null,admin))).cutoff);
+  assert.ok(same.cutoff>0);
+  assert.equal((await ok(call(page,null,root,'west'))).cutoff,0);
+  const two=(await ok(call(entry,add('urgent',{kind:'blocker',text:'可能需要重新回传'})))).item;
+  const next=await ok(call(read));
+  assert.deepEqual(next.items,same.items);
+  assert.ok(next.cutoff>same.cutoff);
+  assert.doesNotMatch(JSON.stringify(next),/回传|urgent/);
+  await ok(call(entry,update(two,'withdraw')));
+  await ok(call(entry,update(one,'withdraw')));
+  const empty=await ok(call(page));
+  assert.deepEqual(empty.items,[]);assert.deepEqual(empty.heads,[]);
+  assert.ok(empty.cutoff>next.cutoff);assert.equal((await ok(call(read))).cutoff,empty.cutoff);
+  await edit(1,{...row,visibility:'private'});
+  const personal=await ok(call(entry));
+  const secret=(await ok(call(entry,add('private',{demandVersion:personal.version,kind:'decision',text:'个人备忘'})))).item;
+  assert.equal(secret.personal,true);
+  await ok(call(page),404);await ok(call(read),404);
+  await edit(2,{...row,visibility:'workspace'});
+  const restored=await ok(call(page));
+  assert.deepEqual(restored.items,[]);assert.deepEqual(restored.heads,[]);
+  assert.equal(restored.cutoff,empty.cutoff);
+  const meta=await ok(call(read));
+  assert.equal(meta.cutoff,empty.cutoff);assert.equal(meta.items.some(n=>n.id==='private'),false);
+  assert.equal((await ok(call(entry))).items[0].id,'private');
+});

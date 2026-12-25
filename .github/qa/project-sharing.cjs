@@ -77,7 +77,31 @@ module.exports=async function sharing(page,projects,out,query){
   await act('retry').click();await act('confirm').click();
   await page.waitForFunction(()=>document.querySelector('.vm-share textarea')?.value.includes('重新核对完成'));
   assert.doesNotMatch(await body.inputValue(),/已和研发核对/);
+  // Another device may add a decision without changing any cited thread.
+  await page.evaluate(async id=>{
+    const notify=ProjectSync.announce;
+    ProjectSync.announce=()=>{};
+    try{await FlowMemoryStore.open(rows.find(r=>r.id===id)).save({op:'add',kind:'decision',text:'本轮改为周一再复核覆盖'});}
+    finally{ProjectSync.announce=notify;}
+  },id);
+  await act('copy').click();await act('retry').waitFor();
+  assert.equal(await body.isVisible(),false);assert.deepEqual(await copies(),[edited]);
+  await act('retry').click();await body.waitFor();
+  assert.match(await body.inputValue(),/周一再复核/);
+  assert.doesNotMatch(await body.inputValue(),/继续观察完整日/);
+  // Closing the window before a delayed read completes cannot copy later.
+  await page.evaluate(()=>{
+    const check=ProjectContext.verifyUpdate;
+    ProjectContext.verifyUpdate=async(...args)=>{
+      ProjectContext.verifyUpdate=check;
+      const allowed=await check(...args);
+      return new Promise(resolve=>{window.finishCheck=()=>resolve(allowed);});
+    };
+  });
+  await act('copy').click();await page.waitForFunction(()=>!!window.finishCheck);
   await act('close').click();await dialog.waitFor({state:'hidden'});
+  await page.evaluate(()=>window.finishCheck());
+  assert.deepEqual(await copies(),[edited]);
   await page.setViewportSize({width:375,height:720});
   await q('.v-heading [data-agent-chat]').click();
   const chat=q('#project-inbox[open]'),compose=chat.locator('.pc-compose textarea');
@@ -106,5 +130,5 @@ module.exports=async function sharing(page,projects,out,query){
   assert.deepEqual(await copies(),[edited]);
   if(query)assert.ok(checks.filter(value=>value?.includes(store)).length>=4);
   assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
-  console.log('PASS '+mode+' short team message, three entry points, no silent sending, exact version check, correction, clipboard refusal and mobile');
+  console.log('PASS '+mode+' short team message, three entry points, no silent sending, correction, new decision, slow copy cancellation, clipboard refusal and mobile');
 };
