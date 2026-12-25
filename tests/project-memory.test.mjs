@@ -314,6 +314,16 @@ test('overview date windows apply before paging, never reviving superseded or wi
   assert.equal(result.cutoff,(await ok(call(path))).cutoff);
   const partial=await ok(call(valid+'&limit=1'));
   assert.deepEqual(partial.items.map(n=>n.id),['end']);assert.ok(partial.next);
+  const rest=await ok(call(valid+'&limit=1&skip='+partial.next));
+  assert.deepEqual(rest.items.map(n=>n.id),['start']);assert.equal(rest.next,null);
+  assert.equal(rest.skip,1);assert.equal(rest.cutoff,result.cutoff);
+  await put('late-input','2024-02-28T16:00:00.000Z');
+  const later=await ok(call(valid+'&limit=1&skip=1'));
+  assert.deepEqual(later.items.map(n=>n.id),['late-input']);
+  assert.ok(later.cutoff>result.cutoff);assert.equal(later.next,2);
+  assert.deepEqual((await ok(call(valid+'&skip=2'))).items.map(n=>n.id),['start']);
+  for(const bad of [valid+'&skip=-1',valid+'&skip=1&skip=1',valid+'&skip=1.2',valid+'&skip=1000000',path+'&skip=2'])
+    await ok(call(bad),400);
   assert.deepEqual((await ok(call(valid,null,root,'west'))).items,[]);
   for(const bad of [valid+'&from='+day,valid+'&before=3',entry+'&from='+day+'&through='+day,path+'&from='+day,
     path+'&through='+day,path+'&from=2024-02-31&through=2024-03-05',path+'&from=2024-02-29&through=2024-02-28',

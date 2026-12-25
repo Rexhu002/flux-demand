@@ -157,10 +157,12 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const story=view==='story',overview=view==='overview';
   // The overview, unlike the owner's full journal, uses the same audience
   // as the directory. Filter before ranking and pagination, including counts.
-  if(overview&&(post||[...qs.keys()].some(k=>!['company','view','id','limit','from','through'].includes(k)||qs.getAll(k).length!==1)))invalid();
+  if(overview&&(post||[...qs.keys()].some(k=>!['company','view','id','limit','from','through','skip'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const saved=qs.has('from')||qs.has('through');
   const span=saved&&model.savedRange(qs.get('from'),qs.get('through'));
   if(saved&&(!overview||!span))invalid();
+  if(qs.has('skip')&&(!span||!/^\d{1,6}$/.test(qs.get('skip'))))invalid();
+  const skip=Number(qs.get('skip')||0);
   const versions=view==='versions',attachments=view==='attachments';
   // A short team update uses only shared material and is sensitive to new
   // threads, not just changes to the selected excerpts. Scope its read marker
@@ -450,7 +452,11 @@ export async function projectMemoryApi(request,db,company,actor,author){
     const extra=story?`,CASE WHEN ${current} THEN NULL ELSE m.revision+1 END AS replacedBy,
       (SELECT max(s.revision) FROM project_memory s WHERE s.company=m.company AND s.demand=m.demand
         AND s.thread=m.thread AND s.detached=0 AND s.private_to=m.private_to) AS latest`:'';
-    const batch='SELECT '+fields+extra+' FROM project_memory m WHERE '+conditions.join(' AND ')+' ORDER BY m.seq DESC LIMIT ?';
+    // A recap merges saved project changes with notes by save time. A page
+    // may consume just some of its notes, so resume after that exact count.
+    // Sort ties by sequence and keep all other readers' cursors unchanged.
+    const batch='SELECT '+fields+extra+(span?',m.at':'')+' FROM project_memory m WHERE '+conditions.join(' AND ')+
+      (span?' ORDER BY m.at DESC,m.seq DESC LIMIT ? OFFSET ?':' ORDER BY m.seq DESC LIMIT ?');
     // Project notes have an independent, append-only revision history. A
     // demand version alone cannot detect an edit during a multi-page export.
     // Read the latest visible sequence and page in the same SQLite statement,
@@ -458,7 +464,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     const tracked=exporting||shared||overview;
     const result=tracked?await query('WITH batch AS ('+batch+') SELECT h.cutoff,b.* FROM '+
       '(SELECT COALESCE(max(m.seq),0) AS cutoff FROM project_memory m WHERE '+scope+') h '+
-      'LEFT JOIN batch b ON 1 ORDER BY b.seq DESC',[...params,limit+1,...keys]):
+      'LEFT JOIN batch b ON 1 ORDER BY '+(span?'b.at DESC,':'')+'b.seq DESC',[...params,limit+1,...(span?[skip]:[]),...keys]):
       await query(batch,[...params,limit+1]);
     const rows=tracked?result.filter(r=>r.seq!=null):result;
     const items=rows.slice(0,limit).map(r=>r.replacedBy?{...decode(r),replacedBy:r.replacedBy,headVersion:r.latest}:decode(r));
@@ -467,8 +473,8 @@ export async function projectMemoryApi(request,db,company,actor,author){
       await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count
         FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
         SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);
-    return reply({items,next:rows.length>limit?items.at(-1).seq:null,heads:heads.map(r=>({...decode(r),count:r.count})),
-      ...(tracked?{cutoff:result[0].cutoff}:{}),...(span?{from:span.from,through:span.through}:{}),
+    return reply({items,next:rows.length>limit?(span?skip+limit:items.at(-1).seq):null,heads:heads.map(r=>({...decode(r),count:r.count})),
+      ...(tracked?{cutoff:result[0].cutoff}:{}),...(span?{from:span.from,through:span.through,skip}:{}),
       version:target.version,personal:!!target.personal,archived:!!target.archived,segment:target.segment});
   }
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(command)));
