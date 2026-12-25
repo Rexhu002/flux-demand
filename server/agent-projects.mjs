@@ -1,3 +1,4 @@
+import {projectAnalysisReader} from './analysis-questions.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
@@ -5,7 +6,7 @@ import {validateProjectAnalysis} from '../adapters/project/contract.mjs';
 import '../dist/team-policy.js';
 
 // These grants are opt-in. In particular an existing IM source never gains read access.
-export const agentProjectActions=['project.context.read','project.review.read','project.sid.read','project.materials.read','project.memory.read','analysis.submit'];
+export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read','project.materials.read','project.memory.read','analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){
   const query=async(ctx,sql,args)=>(await ctx.db.prepare(sql).bind(...args).all()).results;
   const bad=()=>agentFail(422,'请核对项目编号、状态与分页参数');
@@ -124,30 +125,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     agentConflict();
   }
 
-  // Browser only. Batch summaries pick the newest generation time, not the last delivery time.
-  async function results(ctx,params){
-    if(!ctx.actor?.managementRole)denied();
-    const batch=params.has('ids'),page=options(params,batch?['ids']:['demandId','page']);
-    const ids=batch?params.get('ids').split(','):[params.get('demandId')];
-    if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
-    const apps=ctx.apps.filter(a=>a.enabled&&a.actions.includes('analysis.submit'));
-    const active=apps.filter(a=>ids.some(id=>a.demandIds.includes(id)));
-    const out={schemaVersion:1,enabled:!!apps.length,items:[],next:null};
-    if(!active.length)return agentReply(out);
-    const base=readable(ctx);
-    const rows=await query(ctx,`WITH visible AS (SELECT d.record_id,d.record_version ${base.sql} AND d.record_id IN (SELECT value FROM json_each(?))), ranked AS (
-        SELECT p.seq,p.superseded,v.record_version,row_number() OVER(PARTITION BY p.demand ORDER BY p.superseded,p.generated_at DESC,p.seq DESC) pos
-        FROM project_analysis p JOIN visible v ON p.demand=v.record_id JOIN agent_connectors c ON c.company=p.company AND c.connector=p.connector
-          AND c.fingerprint=p.fingerprint AND c.enabled=1 AND (p.superseded=1 OR p.generation=c.generation)
-        WHERE p.company=? AND p.payload IS NOT NULL ${batch?'AND p.superseded=0':''}
-          AND EXISTS(SELECT 1 FROM json_each(?) a WHERE a.value=json_array(c.connector,c.generation))
-      ) SELECT p.receipt,p.payload,r.superseded,r.record_version FROM ranked r JOIN project_analysis p ON p.seq=r.seq
-        ${batch?'WHERE r.pos=1 ORDER BY p.generated_at DESC':'ORDER BY r.pos LIMIT 11 OFFSET ?'}`,
-      [...base.args,JSON.stringify(ids),ctx.company,JSON.stringify(active.map(a=>[a.id,a.generation])),...(batch?[]:[10*(page-1)])]);
-    if(!batch&&rows.length>10){rows.pop();out.next=page+1;}
-    out.items=rows.map(r=>({...JSON.parse(r.payload),id:r.receipt,demandVersion:r.record_version,historical:!!r.superseded}));
-    return agentReply(out);
-  }
+  const results=projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied});
   async function handle(ctx,route,body,params){
     if(route==='analysis-results'&&!body)return results(ctx,params);
     const review=/^projects\/(\d+)\/review$/.exec(route);

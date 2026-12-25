@@ -270,7 +270,7 @@ globalThis.ProjectSpace=(()=>{
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(!id){results();ProjectAttention.directory(root);}
     else if(active&&page==='follow'){void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
-    else if(active&&page==='experiments')globalThis.ProjectBrief?.mount(root,active);
+    else if(active&&page==='experiments')globalThis.ProjectBrief?.mount(root,active,docId);
     else if(active&&page==='history')ProjectStory.mount(root,active,docId,retry?.search);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){

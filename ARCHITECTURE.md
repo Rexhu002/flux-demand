@@ -4,7 +4,9 @@
 
 ### V2 本地分析与早间简报
 
-[服务入口](server/agent.mjs)绑定公司、启用批次和项目范围。[项目通道](server/agent-projects.mjs)对应用只开放授权项目快照和分析回执，对管理用户提供本段汇总与历史。[日期窗口](server/experiment-sources.mjs)和原外部取数共用分组及完整日规则。写入[独立分析表](drizzle/0032_project_analysis.sql)前重查权限和版本。分析与[早间简报](dist/project-brief.js)不改变项目或实验结论。
+[服务入口](server/agent.mjs)绑定公司、启用批次和项目范围。[项目通道](server/agent-projects.mjs)按应用授权开放项目快照、复核和分析回执，对管理用户提供本段汇总与历史。[日期窗口](server/experiment-sources.mjs)和原外部取数共用分组及完整日规则。写入[独立分析表](drizzle/0032_project_analysis.sql)前重查权限和版本。分析与[早间简报](dist/project-brief.js)不改变项目或实验结论。
+
+[按问题读取](server/analysis-questions.mjs)复用不可变回执、项目版本和有效来源授权。按生成时间和入库序号选择每个问题的最新回传。简报只取当前页的必要字段。单项目读取还可定位上次同口径的完整回执。Agent 和网页通过相同的查询核对依据。未指定问题的旧回传按 Skill 分组，不改写数据库。[命令行](adapters/project/cli.mjs)与 [Skill](skills/flowdesk/SKILL.md)使用现有项目客户端，[命令行测试](tests/project-cli.test.mjs)在独立子进程中执行。
 
 [接入说明](scripts/项目分析接入.md) · [本地客户端与校验](adapters/project/client.mjs) · [隔离演练](adapters/project/check.mjs) · [接口测试](tests/project-bridge.test.mjs) · [浏览器验证](.github/qa/project-bridge.cjs)
 

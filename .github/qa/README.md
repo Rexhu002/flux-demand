@@ -2,7 +2,7 @@
 
 运行 `node scripts/build-worker.mjs` 后执行 `node .github/qa/project-review.cjs outputs/qa/reviews`。临时服务从两天 SID 观测出发，在 Chromium 分项确认决定和待办，完全退出浏览器后通过 HTTP 补齐第三天。只读连接先确认事件已落库，再重启服务，新会话核对目录计数、DID 基线、风险、暂缓、忽略和恢复。另在本地 SQLite 上调用构建后的 Worker 两次 `scheduled`，核对唯一事件和撤权。未连接托管 D1。
 
-`node .github/qa/project-bridge.cjs outputs/qa/bridge` 在回环地址演练本地分析与如流接入。检查授权项目、重放、独立分析、早间简报、待收录隔离、复制前更新、切换记录、390 像素布局及演示环境无连接器请求。仅跑接口可执行 `node adapters/project/check.mjs`。
+先执行 `node scripts/build-worker.mjs`。`node .github/qa/project-bridge.cjs outputs/qa/bridge` 用本地 SQLite 验证生成的 Worker 读取问题和历史并拒绝应用令牌，再在回环地址演练本地分析与如流接入。检查授权项目、重放、独立分析、早间简报、待收录隔离、复制前回执变化、同项目多问题切换、同口径与其他口径历史、1360、390 和 320 像素布局、长问题名和撤权及演示环境无连接器请求。仅跑接口可执行 `node adapters/project/check.mjs`。
 
 `project-sense.cjs` 随项目记忆演练运行。用同一句话核对桌面和 375px 手机的分项、取消、回执、同次记录、相反决定、无问号查询、线索转跟进与同步稿。在模拟 DID 里验证 2/2 天不满足三天约定。`project-materials.cjs` 同时检查按问题排序不会勾选材料或请求模型。
 

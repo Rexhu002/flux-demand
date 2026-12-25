@@ -343,8 +343,12 @@
 !server/review-events.mjs
 !tests/review-events.test.mjs
 !server/agent-projects.mjs
+!server/analysis-questions.mjs
 !adapters/project/contract.mjs
 !adapters/project/client.mjs
+!adapters/project/cli.mjs
+!skills/flowdesk/SKILL.md
+!tests/project-cli.test.mjs
 !tests/project-bridge.test.mjs
 !dist/project-brief.js
 !dist/project-brief.css
