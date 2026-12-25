@@ -199,7 +199,7 @@ globalThis.FlowProjectChat=(()=>{
         const projectRow=project(row);
         if(projectRow&&answer.story)add('查看项目脉络',ProjectStory.path(projectRow,answer.filter));
         if(projectRow&&answer.browse)add(answer.browse.kind==='decision'?'查看决定手记':'查看全部匹配',ProjectSpace.listPath(projectRow,answer.browse));
-        for(const [pos,{source:s,phase,item}] of answer.lines.entries()){
+        for(const [pos,{source:s,phase,item,task}] of answer.lines.entries()){
           if(projectRow&&s.type==='intake')add('核对线索','intake/'+(s.origin||'all'));
           if(projectRow&&s.type==='inbox'&&s.receipt)add('处理记录','handled/'+s.id);
           else if(projectRow&&s.type==='inbox')add(!s.status||['pending','stale'].includes(s.status)?'核对变更':'处理记录',
@@ -210,7 +210,11 @@ globalThis.FlowProjectChat=(()=>{
           const name={memory:'项目手记',experiments:'实验与分析',overview:'项目概览',docs:'项目文档',history:'变更记录',follow:'跟进记录'}[s.type];
           const caption=s.type==='memory'&&(answer.lines.length>1||answer.inline)?
             (phase==='former'?'旧决定':item?.previousDecision?'新决定':answer.inline?'手记':'手记 '+(pos+1))+' · v'+s.version:name;
-          if(s.type==='docs'&&s.line)add('定位原文',{line:s,href:FlowEvidence.href(projectRow,s)});
+          if(s.type==='docs'&&s.line){
+            add('定位原文',{line:s,href:FlowEvidence.href(projectRow,s)});
+            if(task?.type==='follow')add('查看跟进',FlowEvidence.href(projectRow,task));
+            else if(s.offer&&canSave)add('记录跟进',{offer:s.line});
+          }
           else if(name)add(caption,FlowEvidence.href(projectRow,s));
           if(sources.length===5)break;
         }
@@ -365,11 +369,32 @@ globalThis.FlowProjectChat=(()=>{
           if(e.target.matches('[data-assistant-model]'))picker.clear('模型已切换');
         });
       }
-      for(const b of root.querySelectorAll('[data-pc-source]'))b.onclick=()=>{
+      for(const b of root.querySelectorAll('[data-pc-source]'))b.onclick=async()=>{
         if(scope!==ProjectSpace.userKey()||row&&!project(row))return notice('请重新选择当前项目。',true);
         const destination=destinations[Number(b.dataset.pcSource)];
         if(destination==='inbox')return pending(String(row.id));
         if(destination==='handled')return pending(String(row.id),true);
+        if(destination?.offer){
+          if(form.dataset.sending||form.inert||b.disabled||!canSave)return;
+          const m=memory.find(t=>t.answer?.paper&&rendered.get(t)===b.closest('.pc-assistant'));
+          if(!m||m.stale||m.project!==selected)return;
+          const ticket=++request,target=project(row);
+          const active=()=>ticket===request&&root.contains(form)&&scope===ProjectSpace.userKey();
+          reading(true);b.disabled=true;
+          try{
+            const ready=await ProjectPaper.prepare(target,m.answer,destination.offer,active);
+            if(!active()||!ready||m.stale||!b.isConnected||target!==project(row))return;
+            root.closest('dialog')?.close();
+            ProjectExtract.openTask(target,ready.d,ready.item);
+          }catch(error){
+            if(!active())return;
+            if(error.staleWorkspace||error.staleEvidence)expire(m);
+            notice(error.message,true);
+          }finally{
+            if(active()){b.disabled=false;delete form.dataset.sending;actionLabel();}
+          }
+          return;
+        }
         if(destination?.line){
           root.closest('dialog')?.close();
           if(!ProjectPaper.focus(project(row),destination.line))location.hash=destination.href;

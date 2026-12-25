@@ -4,7 +4,7 @@
 globalThis.ProjectExtract=(()=>{
   const joining=xs=>xs.filter(Boolean).join(' · ');
   const key=(r,d)=>[ProjectSpace.userKey(),r.id,d.id,d.version].join('/');
-  const taskKey=(doc,text)=>ProjectDocs.mark([doc.id,text]);
+  const taskKey=(doc,text)=>FlowExtract.taskKey(doc,text);
   const link=(href,label)=>'<a class="v-link" href="'+esc(href)+'">'+esc(label)+icon('right')+'</a>';
   let expanded='',review='';
   window.addEventListener('hashchange',()=>{expanded='';});
@@ -58,15 +58,7 @@ globalThis.ProjectExtract=(()=>{
     const advice=items[0]?.via?'含助理生成内容，只能摘为待验证假设。':
       (canFollow?'每条单独确认，跟进可以改写。':'此项目不新增共享跟进。')+'摘录会保留原文和文档版本。';
     const active=()=>box.isConnected&&store.current()&&!row.archived&&!workspaceState.access?.publicReadOnly;
-    function tasks(){
-      const refs=new Map(),texts=new Map();
-      if(canFollow)for(const f of feedbackRecords()){
-        if(f.demandId!==row.id||f.sourceDoc?.id!==d.id)continue;
-        if(f.sourceDocMark)refs.set(f.sourceDocMark,f);
-        texts.set(f.text.trim(),f);
-      }
-      return c=>refs.get(taskKey(d,c.text))||texts.get(c.text);
-    }
+    const tasks=()=>FlowExtract.taskIndex(row,d,feedbackRecords());
     let seq=0,view=[],matches=new Map(),loading=true,issue='',confirmLine=0,writing=false,shown=6,started=false,dirty=false;
     function render(){
       if(!active())return;
@@ -76,11 +68,12 @@ globalThis.ProjectExtract=(()=>{
         (disabled?' disabled':'')+'>'+label+'</button>';
       const task=tasks(),saved=new Map(view.map(n=>[n.line,n]));
       list.innerHTML=items.slice(0,shown).map(c=>{
-        const note=saved.get(c.line),todo=c.intent==='follow',follow=todo&&task(c);
+        const note=saved.get(c.line),todo=c.intent==='follow',matchesTask=todo&&task(c),follow=matchesTask?.[0];
         const related=!note&&!todo&&matches.get(c.line);
         const label=todo?'待办':FlowMemory.kinds[c.intent];
         const writingHere=writing===c.line;
-        const op=writingHere?'保存中…':follow?link(ProjectSpace.path(row,'follow'),follow.status+' · 查看'):
+        const op=writingHere?'保存中…':follow?link(matchesTask.length===1?FlowEvidence.href(row,{type:'follow',task:'feedback',id:follow.id}):
+          ProjectSpace.path(row,'follow'),matchesTask.length===1?follow.status+' · 查看':matchesTask.length+' 条关联 · 查看'):
           todo?(canFollow?action('follow','记录跟进'):'<small>仅供查阅</small>'):
           note?link(ProjectSpace.path(row,'memory',note.id,note.version),
             note.replacedBy?'已被替代 · 查看原摘录':'已收录 · '+FlowMemory.stateName(note)):
@@ -133,8 +126,8 @@ globalThis.ProjectExtract=(()=>{
         return;
       }
       const doc={id:d.id,version:d.version};
-      if(op==='follow'&&canFollow&&item.intent==='follow'&&!tasks()(item)){
-        feedbackForm(null,row.id,row.id,{text:item.text,sourceDoc:doc,sourceDocMark:taskKey(d,item.text)});
+      if(op==='follow'&&canFollow&&item.intent==='follow'&&!tasks()(item).length){
+        openTask(row,d,item);
         return;
       }
       if(loading||op!=='save'||item.intent==='follow'||((item.intent==='decision'||matches.has(item.line))&&confirmLine!==item.line))return;
@@ -162,11 +155,13 @@ globalThis.ProjectExtract=(()=>{
     });
     if(box.open)void read();
   }
+  function openTask(row,d,item){
+    feedbackForm(null,row.id,row.id,{text:item.text,sourceDoc:{id:d.id,version:d.version},sourceDocMark:taskKey(d,item.text)});
+  }
   function follow(host,row,d){
     const tasks=FlowExtract.items(d).filter(c=>c.intent==='follow');
     const item=tasks[0],sourceDoc={id:d.id,version:d.version};
-    if(item&&(tasks.length>1||feedbackRecords().some(f=>f.demandId===row.id&&f.sourceDoc?.id===d.id&&
-        (f.sourceDocMark===taskKey(d,item.text)||f.text.trim()===item.text)))){
+    if(item&&(tasks.length>1||FlowExtract.taskIndex(row,d,feedbackRecords())(item).length)){
       const box=host.querySelector('.ve-doc');
       if(box){
         box.open=true;
@@ -177,5 +172,5 @@ globalThis.ProjectExtract=(()=>{
     }
     feedbackForm(null,row.id,row.id,{text:item?.text||'',sourceDoc,...(item?{sourceDocMark:taskKey(d,item.text)}:{})});
   }
-  return {panel,mount,follow,caption,preview,keepEnd,reviewAfterSave};
+  return {panel,mount,follow,caption,preview,keepEnd,reviewAfterSave,openTask};
 })();

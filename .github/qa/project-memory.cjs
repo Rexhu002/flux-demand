@@ -379,6 +379,11 @@ async function main(){
     await paper(page,url+projects,out);
     await page.close();page=await fresh();
     await paper(page,url+'/?edition=v2#projects',out,query);
+    const workFromPaper=require('./project-paper-follow.cjs');
+    await page.close();page=await fresh();
+    await workFromPaper(page,url+projects,out);
+    await page.close();page=await fresh();
+    await workFromPaper(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

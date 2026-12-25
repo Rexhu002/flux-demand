@@ -9,7 +9,8 @@ globalThis.FlowMemory=(()=>{
   // Includes a task added since a draft was opened, even when none of its
   // originally quoted IDs changed. Compare only fields used in the recap.
   function workMark(items){
-    const facts=items.map(f=>[f.id,f.status,f.updatedAt,f.owner,f.dueDate,f.text]);
+    const facts=items.map(f=>[f.id,f.status,f.updatedAt,f.owner,f.dueDate,f.text,
+      ...(f.sourceDoc?[f.sourceDoc.id,f.sourceDoc.version,f.sourceDocMark]:[])]);
     return ProjectDocs.mark(facts.sort(([a],[b])=>a<b?-1:a>b?1:0));
   }
   // The journal stores canonical UTC instants. Date questions refer to when

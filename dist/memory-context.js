@@ -175,6 +175,7 @@ globalThis.ProjectContext=(()=>{
       const {version}=r.source;
       const href=evidence.href(row,r.source);
       const info=['['+label(r)+(version?' v'+version:'')+']('+href+')',r.local?.slice(0,16)||r.at&&activityTime(r.at)];
+      if(r.task?.type==='follow')info.push('[关联跟进]('+evidence.href(row,r.task)+')');
       const lines=r.measurement?.map(quote).join('\n');
       const sample=lines?'\n\n'+(lines.length<=18000?lines:'原引用明细较长，请从下方手记版本查看完整数据。'):'';
       return '## '+quote(r.title).replace(/[\r\n]+/g,' ')+'\n'+quote(r.text)+sample+'\n\n> 依据 · '+info.filter(Boolean).join(' · ');
@@ -189,6 +190,7 @@ globalThis.ProjectContext=(()=>{
   async function verify(row,reply,active,action='未创建草稿'){
     const store=FlowMemoryStore.open(row),outdated=ProjectSync.reading();
     const overview=reply.update||reply.period||reply.summary;
+    const checkWork=overview||reply.paper?.workMark;
     if(reply.update&&!canUpdate(row)||overview&&store.expected!==reply.demandVersion)
       throw stale('项目或权限有变化，'+action+'。',true);
     if(reply.paper&&!ProjectPaper.current(row,reply.paper))throw stale('原文已变化，'+action+'。',true);
@@ -198,7 +200,7 @@ globalThis.ProjectContext=(()=>{
     const ids=lines=>[...new Set(lines.map(r=>r.source.id))].join(',');
     let data;
     try{
-      data=await store.load({view:'versions',...(overview?{shared:1,work:1}:{}),...(notes.length?{threads:ids(notes)}:{}),
+      data=await store.load({view:'versions',...(checkWork?{shared:1,work:1}:{}),...(notes.length?{threads:ids(notes)}:{}),
         ...(tasks.length?{feedback:ids(tasks)}:{})});
     }catch(error){
       if([401,403,404].includes(error.status))throw stale('已无法读取原项目，请刷新工作台核对权限。',true);
@@ -209,8 +211,8 @@ globalThis.ProjectContext=(()=>{
        data.personal!==(row.visibility==='private')||reply.update&&!canUpdate(row))throw stale('项目或权限有变化，'+action+'。',true);
     if(!Array.isArray(data.items)||!Array.isArray(data.feedback))
       throw Error('服务尚未提供依据版本，'+action+'。请核对工作台版本。');
-    if(overview&&typeof data.workMark!=='string')throw Error('服务尚不能核对项目跟进，'+action+'。请核对工作台版本。');
-    if(overview&&(data.workMark!==reply.workMark||workMark(row)!==reply.workMark))
+    if(checkWork&&typeof data.workMark!=='string')throw Error('服务尚不能核对项目跟进，'+action+'。请核对工作台版本。');
+    if(checkWork&&(data.workMark!==(reply.paper?.workMark||reply.workMark)||workMark(row)!==data.workMark))
       throw stale('跟进已更新，'+action+'。',true);
     if(overview&&(!Number.isSafeInteger(data.cutoff)||data.cutoff!==reply.cutoff||reply.day!==reportToday()))
       throw stale('项目手记或日期有变化，请重新整理。');
@@ -223,6 +225,9 @@ globalThis.ProjectContext=(()=>{
     if(tasks.some(({source:s})=>!data.feedback.some(f=>f.id===s.id&&f.updatedAt===s.updatedAt&&f.status===s.status)))
       throw stale('跟进已更新，'+action+'。',true);
     return true;
+  }
+  function verifyPaper(row,reply,active){
+    return verify(row,reply,active,'未打开跟进');
   }
   function verifyUpdate(row,reply,active){
     if(!reply?.update||reply.privateOnly||reviewRequired(reply))throw stale('此内容不适合整理为同步稿。');
@@ -244,5 +249,5 @@ globalThis.ProjectContext=(()=>{
       return true;
     });
   }
-  return {from,ask,draft,draftText,story,recap,reviewRequired,statusStamp,canUpdate,verifyUpdate,verifySummary};
+  return {from,ask,draft,draftText,story,recap,reviewRequired,statusStamp,canUpdate,verifyUpdate,verifySummary,verifyPaper};
 })();

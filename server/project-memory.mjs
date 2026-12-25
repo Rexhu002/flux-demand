@@ -273,7 +273,8 @@ export async function projectMemoryApi(request,db,company,actor,author){
         (m.private_to='' OR m.private_to=?) AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) AS notes,
       CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(json_object('id',f.record_id,
         'updatedAt',json_extract(f.payload,'$.updatedAt'),'status',json_extract(f.payload,'$.status')
-        ${work?`,'owner',json_extract(f.payload,'$.owner'),'dueDate',json_extract(f.payload,'$.dueDate'),'text',json_extract(f.payload,'$.text')`:''}))
+        ${work?`,'owner',json_extract(f.payload,'$.owner'),'dueDate',json_extract(f.payload,'$.dueDate'),'text',json_extract(f.payload,'$.text'),
+        'sourceDoc',json_extract(f.payload,'$.sourceDoc'),'sourceDocMark',json_extract(f.payload,'$.sourceDocMark')`:''}))
         FROM ${scoped?'company_records':'workspace_records'} f
         WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' ${work?'':'AND f.record_id IN (SELECT value FROM json_each(?))'}
         AND json_extract(f.payload,'$.demandId')=?) END AS tasks ${guard}`,

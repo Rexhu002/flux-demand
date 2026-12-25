@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../dist/project-docs.js';
+import '../dist/memory-model.js';
 import '../dist/project-citations.js';
 import '../dist/memory-extract.js';
 import '../dist/project-paper.js';
@@ -45,4 +46,30 @@ test('derived drafts and stale links expose citation status only, never turn wit
   assert.match(JSON.stringify(stale.lines),/已撤回.*新版 v3.*来源不可见/);
   assert.doesNotMatch(JSON.stringify(stale),/复核有效日|差异可能来自覆盖/);
   assert.equal(parse(doc,'sources').paper.reviewOnly,true);
+});
+
+test('edited task text keeps its document-specific source, other records do not match and duplicates are not guessed',()=>{
+  const work={demandId:row.id,id:'taskA',text:'核对修改后的事项',status:'已处理',sourceDoc:{id:doc.id,version:1},
+    sourceDocMark:FlowExtract.taskKey(doc,'核对分区')};
+  const candidate={text:'核对分区'};
+  const legacy={...work,id:'legacy',text:candidate.text,sourceDocMark:undefined};
+  const others=[{...work,demandId:7},{...work,sourceDoc:{id:'other',version:1}},
+    {...work,sourceDoc:{id:doc.id,version:3}},{...work,text:candidate.text,sourceDocMark:FlowExtract.taskKey(doc,'另一行')}];
+  const inspect=(tasks,mark=FlowMemory.workMark(tasks),create=true)=>
+    ProjectPaper.attachWork(parse(doc,'follow'),row,doc,tasks,mark,create).lines[0];
+  const line=inspect([work,...others]);
+  assert.match(line.title,/已处理.*源自 v1/);
+  assert.equal(line.text,candidate.text);
+  assert.equal(line.source.offer,undefined);
+  assert.equal(line.task.id,'taskA');
+  assert.equal(inspect([legacy]).task.id,legacy.id);
+  const conflict=inspect([work,{...legacy,status:'跟进中'}]);
+  assert.match(conflict.title,/已处理 1\/2/);
+  assert.equal(conflict.task.id,undefined);
+  assert.equal(conflict.source.offer,undefined);
+  assert.equal(inspect(others).source.offer,true);
+  assert.equal(inspect(others,FlowMemory.workMark(others),false).source.offer,undefined);
+  assert.equal(inspect(others,'').source.offer,undefined);
+  assert.notEqual(FlowMemory.workMark([work]),FlowMemory.workMark([{...work,sourceDocMark:'different'}]));
+  assert.throws(()=>inspect([work],FlowMemory.workMark([])),e=>e.staleWorkspace);
 });

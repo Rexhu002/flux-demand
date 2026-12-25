@@ -28,8 +28,12 @@ globalThis.ProjectPaper=(()=>{
     const d=ProjectWriter.docs(row).find(doc=>doc.id===target.vwReading&&!doc.archived);
     if(d&&mark(d)===target.vwMark&&(!route[4]||+route[4]===d.version))return d;
   }
+  function workOf(row){
+    return feedbackRecords().filter(f=>f.demandId===row.id);
+  }
   function current(row,ref){
     if(!eligible(row)||!ref)return false;
+    if(ref.workMark&&FlowMemory.workMark(workOf(row))!==ref.workMark)return false;
     const d=ProjectWriter.docs(row).find(doc=>doc.id===ref.id&&!doc.archived);
     return !!d&&row.id===ref.project&&ref.version===d.version&&ref.mark===mark(d);
   }
@@ -80,7 +84,7 @@ globalThis.ProjectPaper=(()=>{
     }
     return result;
   }
-  function read(row,d,mode,docs,linked,data,batch){
+  function read(row,d,mode,docs,linked,data,batch,candidates){
     const list=linked.list;
     const generated=ProjectDocs.generated(d),cited=linked.other||list.length>0;
     // Derivative prose could restate a withdrawn decision. In these documents
@@ -101,7 +105,7 @@ globalThis.ProjectPaper=(()=>{
       if(records.length>6)notes.push('先列 6 条，需回看的引用排在前面。');
       notes.push('未读取外链正文。');
     }else{
-      const items=FlowExtract.items(d).filter(r=>mode==='summary'||r.intent===mode);
+      const items=(candidates||FlowExtract.items(d)).filter(r=>mode==='summary'||r.intent===mode);
       let lines=items.map(i=>({group:'document',title:names[i.intent]+' · 第 '+i.line+' 行',text:clip(i.text),source:citation(d,i.line)}));
       if(!lines.length&&mode==='summary')lines=outline(d);
       if(!lines.length)notes.push(mode==='summary'?'未找到明确标注的要点或标题，请查看原文。':'这版文档未找到明确的'+names[mode]+'。');
@@ -112,7 +116,55 @@ globalThis.ProjectPaper=(()=>{
     result.notice=notes.join(' ');
     return result;
   }
-  const changed=()=>Object.assign(Error('文档或可见范围有变化，请重新打开原文。'),{staleWorkspace:true});
+  function attachWork(result,row,d,work,version,create,candidates){
+    if(result.paper.reviewOnly)return result;
+    const clips=(candidates||FlowExtract.items(d)).filter(c=>c.intent==='follow');
+    if(!clips.length)return result;
+    const lookup=FlowExtract.taskIndex(row,d,work);
+    const pending=new Map(clips.map(c=>[c.line,c]));
+    const checks=result.lines.filter(line=>pending.has(line.source.line));
+    if(!checks.length)return result;
+    if(!version){
+      result.notice+=' 暂时无法核对已关联的跟进。';
+      return result;
+    }
+    if(FlowMemory.workMark(work)!==version)throw changed();
+    result.paper.workMark=version;
+    for(const line of checks){
+      const clip=pending.get(line.source.line);
+      const tasks=lookup(clip);
+      if(!tasks.length){
+        line.title+=' · 未关联跟进';
+        if(create)line.source.offer=true;
+        continue;
+      }
+      if(tasks.length===1){
+        const t=tasks[0];
+        line.title+=' · '+t.status;
+        line.task={type:'follow',task:'feedback',id:t.id,status:t.status};
+        if(t.sourceDoc.version!==d.version)line.title+='（源自 v'+t.sourceDoc.version+'）';
+      }else{
+        const done=tasks.filter(t=>t.status==='已处理').length;
+        line.title+=' · 已处理 '+done+'/'+tasks.length;
+        line.task={type:'follow'};
+      }
+    }
+    return result;
+  }
+  const changed=()=>Object.assign(Error('文档、跟进或可见范围有变化，请重新打开原文。'),{staleWorkspace:true});
+  function writable(row){
+    return eligible(row)&&row.state!=='已结束'&&!workspaceState.access?.publicReadOnly;
+  }
+  async function prepare(row,reply,line,active){
+    const paper=reply?.paper;
+    if(!writable(row)||paper?.reviewOnly||!paper?.workMark||!current(row,paper))throw changed();
+    if(!await ProjectContext.verifyPaper(row,reply,active)||!active())return;
+    const d=ProjectWriter.docs(row).find(doc=>doc.id===paper.id);
+    const item=d&&FlowExtract.items(d).find(i=>i.intent==='follow'&&i.line===line);
+    if(!writable(row)||!current(row,paper)||!item||FlowExtract.taskIndex(row,d,workOf(row))(item).length||
+       !reply.lines.some(r=>r.source.line===line&&r.source.offer))throw changed();
+    return {d,item};
+  }
   async function answer(row,mode,prior){
     const d=visible(row);
     if(!d&&prior)throw changed();
@@ -121,8 +173,10 @@ globalThis.ProjectPaper=(()=>{
     const store=FlowMemoryStore.open(row),paper=ref(row,d);
     if(!store.current()||!store.expected)throw changed();
     const linked=links(row,d),batch=ProjectCitations.batch(linked.list);
+    const candidates=mode==='sources'||linked.list.length||linked.other||ProjectDocs.generated(d)?[]:FlowExtract.items(d);
+    const work=(mode==='follow'||mode==='summary')&&candidates.some(c=>c.intent==='follow');
     let data;
-    try{data=await store.load({...batch.params,shared:1});}
+    try{data=await store.load({...batch.params,shared:1,...(work?{work:1}:{})});}
     catch(error){
       if([401,403,404].includes(error.status))throw changed();
       throw Error('暂时无法核对文档版本，请稍后重试。');
@@ -130,7 +184,8 @@ globalThis.ProjectPaper=(()=>{
     const now=visible(row);
     if(!store.current()||data.version!==store.expected||data.personal!==false||data.archived!==false||
        !Array.isArray(data.items)||!Array.isArray(data.feedback)||!now||paper.mark!==mark(now))throw changed();
-    return read(row,d,mode,ProjectWriter.docs(row),linked,data,batch);
+    const result=read(row,d,mode,ProjectWriter.docs(row),linked,data,batch,candidates);
+    return work?attachWork(result,row,d,workOf(row),data.workMark,writable(row),candidates):result;
   }
   function focus(row,source){
     const d=visible(row);
@@ -142,5 +197,5 @@ globalThis.ProjectPaper=(()=>{
     target.scrollIntoView({block:'center'});
     return true;
   }
-  return {question,mark,visible,current,ref,links,read,answer,focus};
+  return {question,mark,visible,current,ref,links,read,answer,focus,attachWork,prepare};
 })();

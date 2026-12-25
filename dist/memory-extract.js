@@ -138,5 +138,19 @@ globalThis.FlowExtract=(()=>{
       (doc.basis?.segment||null)!==(n.segment||null)?'原文档关联的实验段已有变化':'';
     return {doc,reason,line:exact?.line};
   }
-  return {items,minutes,capture,origin,same,summary,generated,change,ref};
+  const taskKey=(doc,text)=>ProjectDocs.mark([doc.id,text]);
+  // An edited follow-up keeps its original sentence fingerprint. Only
+  // older, unmarked records use matching text in this same document.
+  function taskIndex(row,d,feedback){
+    const linked=new Map();
+    for(const task of feedback){
+      if(task.demandId!==row.id||task.sourceDoc?.id!==d.id||!Number.isSafeInteger(task.sourceDoc.version)||
+        task.sourceDoc.version<1||task.sourceDoc.version>d.version)continue;
+      const key=task.sourceDocMark||taskKey(d,task.text.trim());
+      if(!linked.has(key))linked.set(key,[]);
+      linked.get(key).push(task);
+    }
+    return c=>linked.get(taskKey(d,c.text))||[];
+  }
+  return {items,minutes,capture,origin,same,summary,generated,change,ref,taskKey,taskIndex};
 })();
