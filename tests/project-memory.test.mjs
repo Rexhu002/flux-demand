@@ -217,6 +217,53 @@ test('batch directory summaries show open blockers only, scope by workspace, fil
   assert.equal((await ok(call(path))).items.length,1);
 });
 
+test('opt-in activity links to the latest retained edition, without any decision text, quotes or author identifiers',async t=>{
+  const {call,version,grant,add,update}=await setup(t);
+  const path='/api/project-memory?view=signals&ids=1,2',url=path+'&activity=1';
+  await grant(0,admin,'system:admin');
+  const note=(await ok(call(entry,add('first',{kind:'decision',text:'决定先核实'})))).item;
+  const later=(await ok(call(entry,add('second',{kind:'progress',text:'第一批结果'})))).item;
+  const edited=(await ok(call(entry,update(note,'correct',{kind:'decision',text:'更正先核实两批'})))).item;
+  assert.deepEqual(await ok(call(path)),{items:[]});
+  const result=await ok(call(url,null,admin));
+  assert.deepEqual(result,{items:[],activity:[{demand:1,version,personal:false,
+    note:{id:'first',version:2,at:edited.at,kind:'decision',op:'correct',state:'open'}}]});
+  assert.doesNotMatch(JSON.stringify(result),/核实|第一批|rex|plan|seq/);
+  await ok(call(entry,update(edited,'withdraw')));
+  assert.deepEqual((await ok(call(url))).activity[0].note,FlowMemory.pointer(later));
+  assert.equal((await ok(call(url,null,root,'west'))).activity[0].note,null);
+  await ok(call(url,null,member),403);
+  for(const suffix of ['&q=xx','&activity=1','&version=1','&view=signals','&ids=1'])await ok(call(url+suffix),400);
+  for(const invalid of [entry+'&activity=1',url.replace('ids=1,2','ids=1,1'),url.replace('activity=1','activity=0'),
+    url.replace('signals','attention'),url.replace('1,2',Array.from({length:51},(_,i)=>i+1).join(','))])await ok(call(invalid),400);
+  await ok(call(entry,update(later,'withdraw')));
+  assert.deepEqual((await ok(call(url))).activity,[{demand:1,version,personal:false,note:null}]);
+});
+
+test('activity batch never revives a different audience or a deleted and re-created project',async t=>{
+  const {call,version,add,edit,grant}=await setup(t);
+  const path='/api/project-memory?view=signals&activity=1&ids=1,2';
+  await grant(0,admin,'system:admin');
+  const shared=(await ok(call(entry,add('common',{kind:'blocker',text:'等待排期'})))).item;
+  await edit(1,{...row,visibility:'private'});
+  assert.deepEqual(await ok(call(path,null,admin)),{items:[],activity:[]});
+  const mine=(await ok(call())).version;
+  assert.notEqual(mine,version);
+  assert.deepEqual(await ok(call(path)),{items:[],activity:[{demand:1,version:mine,personal:true,note:null}]});
+  await ok(call(entry,add('secret',{kind:'blocker',text:'私有阻塞',demandVersion:mine})));
+  await ok(call(entry,add('other',{kind:'hypothesis',text:'推断正文不发',demandVersion:mine})));
+  const privateList=await ok(call(path));
+  assert.equal(privateList.items.length,2);assert.equal(privateList.activity.length,1);
+  assert.equal(privateList.activity[0].note.id,'other');
+  assert.doesNotMatch(JSON.stringify(privateList),/推断正文|等待排期|rex/);
+  await edit(2,{...row,visibility:'workspace'});
+  const visible=await ok(call(path));
+  assert.deepEqual(visible.items,[{demand:1,kind:'blocker',count:1,sample:'等待排期'}]);
+  assert.deepEqual(visible.activity[0].note,FlowMemory.pointer(shared));
+  assert.deepEqual(await ok(call(path,null,admin)),visible);
+  await edit(3,null);await edit(4,row);
+  assert.equal((await ok(call(path))).activity[0].note,null);
+});
 test('a generated project brief links back to scoped application routes only',()=>{
   assert.match(ProjectDocs.markdown('[手记 v2](#projects/1001/memory/id-1)'),/href="#projects\/1001\/memory\/id-1"/);
   for(const url of ['javascript:1','//host.invalid','/#projects/1/overview','#projects/1/memory/xx?company=other','#projects/1/settings']){

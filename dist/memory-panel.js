@@ -197,18 +197,19 @@ globalThis.MemoryPanel=(()=>{
       done:done&&{id:done.id,updatedAt:done.updatedAt}};
     window.location.hash=path(row,n.id);
   }
-  function directory(root,selected){
+  function directory(root,selected,onRecord){
     unmount();
     if(!selected.length)return;
     const key=ProjectSpace.userKey(),byId=new Map(selected.map(r=>[String(r.id),r]));
     const queue=new Set(),selector='[data-memory-row]',visible=new Set();
-    let timer,busy=false,done=false;
+    let timer,busy=false,done=false,request;
     const current=()=>!done&&root.isConnected&&!workspaceState.access?.restricted&&key===ProjectSpace.userKey();
-    const show=(node,records)=>{
+    const show=(node,records,note,issue)=>{
       const block=records.find(r=>r.kind==='blocker'),ideas=records.find(r=>r.kind==='hypothesis');
       node.textContent=[block&&'阻塞 '+block.count+' · '+block.sample,ideas&&'待验证 '+ideas.count].filter(Boolean).join('　');
       node.title=node.textContent;
       node.classList.toggle('vm-blocked',!!block);
+      onRecord?.(node,byId.get(node.dataset.memoryRow),note,issue);
     };
     const flush=async()=>{
       timer=null;
@@ -218,12 +219,23 @@ globalThis.MemoryPanel=(()=>{
         while(queue.size&&current()&&!document.hidden){
           const batch=[...queue].slice(0,50);
           batch.forEach(n=>queue.delete(n));
-          const items=await FlowMemoryStore.signals(batch.map(n=>byId.get(n.dataset.memoryRow)));
+          request=new AbortController();
+          const {signal}=request;
+          let data;
+          try{data=await FlowMemoryStore.signals(batch.map(n=>byId.get(n.dataset.memoryRow)),signal);}
+          catch{/* Keep saved project links, clear stale supplemental badges. */}
           if(!current())return;
-          for(const n of batch)if(!queue.has(n)&&visible.has(n))show(n,items.filter(r=>String(r.demand)===n.dataset.memoryRow));
+          if(signal.aborted||document.hidden)continue;
+          const activity=new Map((data?.activity||[]).map(v=>[v.demand,v]));
+          for(const n of batch)if(!queue.has(n)&&visible.has(n)){
+            const row=byId.get(n.dataset.memoryRow),v=activity.get(row.id);
+            const issue=!data?.activity?'offline':!v||v.personal!==(row.visibility==='private')||
+              v.version!==(demoMode?'demo':workspaceState.access?.demandVersions?.[row.id])?'changed':'';
+            if(issue)show(n,[],null,issue);
+            else show(n,data.items.filter(r=>r.demand===row.id),v.note);
+          }
         }
-      }catch{/* Project navigation and work items remain available without supplemental badges. */}
-      finally{busy=false;}
+      }finally{busy=false;request=null;}
     };
     const enqueue=n=>{queue.add(n);if(!timer&&!busy)timer=setTimeout(flush,65);};
     const observer=typeof IntersectionObserver==='function'&&new IntersectionObserver(changes=>{
@@ -243,12 +255,13 @@ globalThis.MemoryPanel=(()=>{
       if(visible.has(n)&&!document.hidden)enqueue(n);
     };
     const resume=()=>{
-      if(!current()||document.hidden)return;
-      for(const n of nodes){const y=n.getBoundingClientRect();if(y.bottom>=0&&y.top<innerHeight)enqueue(n);}
+      if(!current())return;
+      if(document.hidden){request?.abort();queue.clear();return;}
+      for(const n of visible)enqueue(n);
     };
     document.addEventListener('visibilitychange',resume);
     document.addEventListener('project-memory-changed',updated);
-    cleanup=()=>{done=true;clearTimeout(timer);observer?.disconnect();document.removeEventListener('visibilitychange',resume);
+    cleanup=()=>{done=true;clearTimeout(timer);request?.abort();observer?.disconnect();document.removeEventListener('visibilitychange',resume);
       document.removeEventListener('project-memory-changed',updated);};
   }
   function mount(root,row,section,focus,revision,initial,retry){

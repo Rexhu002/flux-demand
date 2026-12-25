@@ -143,6 +143,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const qs=new URL(request.url).searchParams,rawId=qs.get('id'),id=Number(rawId);
   const view=qs.get('view'),lessons=view==='lessons',attention=view==='attention';
   const signals=lessons||attention||view==='signals',ids=(qs.get('ids')||'').split(',');
+  const activity=qs.has('activity');
+  if(activity&&(view!=='signals'||qs.get('activity')!=='1'||new Set(ids).size!==ids.length||
+    [...qs.keys()].some(k=>!['company','view','ids','activity'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const valid=k=>Number.isSafeInteger(Number(k))&&Number(k)>0&&String(Number(k))===k;
   if(signals?request.method!=='GET'||ids.length>50||!ids.every(valid):!valid(rawId))invalid();
   if(lessons){
@@ -321,15 +324,30 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(signals){
     // One batched read per visible slice of the directory. No author IDs,
     // document bodies or experiment payloads are sent to the list.
-    const rows=await query(`WITH visible AS (SELECT CAST(d.record_id AS INTEGER) id ${guard}),
+    // Scope both counts and pointers to today's audience. A switch back
+    // to shared must not expose a private blocker, even to the same author.
+    const rows=await query(`WITH visible AS (SELECT CAST(d.record_id AS INTEGER) id,d.record_version version,
+        CASE WHEN a.is_private=1 THEN a.principal ELSE '' END audience ${guard}),
       active AS (SELECT m.demand,m.kind,count(*) count,max(m.seq) head FROM project_memory m
         JOIN visible v ON m.demand=v.id WHERE m.company=? AND m.detached=0
-        AND (m.private_to='' OR m.private_to=?) AND m.kind IN ('blocker','hypothesis') AND m.state='open' AND ${current}
+        AND ${activity?'m.private_to=v.audience':"(m.private_to='' OR m.private_to=?)"}
+        AND m.kind IN ('blocker','hypothesis') AND m.state='open' AND ${current}
         GROUP BY m.demand,m.kind)
-      SELECT a.demand,a.kind,a.count,CASE WHEN a.kind='blocker'
-        THEN substr(json_extract(m.payload,'$.text'),1,100) END sample FROM active a JOIN project_memory m ON m.seq=a.head`,
-      [...args,company,principal]);
-    return reply({items:rows});
+      SELECT v.id demand,a.kind,a.count,CASE WHEN a.kind='blocker'
+        THEN substr(json_extract(b.payload,'$.text'),1,100) END sample
+        ${activity?",v.version,v.audience<>'' personal,p.payload":''}
+        FROM visible v LEFT JOIN active a ON a.demand=v.id LEFT JOIN project_memory b ON b.seq=a.head
+        ${activity?`LEFT JOIN project_memory p ON p.seq=(SELECT m.seq FROM project_memory m
+          WHERE m.company=? AND m.demand=v.id AND m.detached=0 AND m.private_to=v.audience
+          AND m.state<>'withdrawn' AND ${current} ORDER BY m.seq DESC LIMIT 1)`:''}`,
+      [...args,company,activity?company:principal]);
+    const items=[],links=new Map();
+    for(const {demand,kind,count,sample,version,personal,payload} of rows){
+      if(kind)items.push({demand,kind,count,sample});
+      if(activity&&!links.has(demand))links.set(demand,{demand,version,personal:!!personal,
+        note:payload?model.pointer(JSON.parse(payload)):null});
+    }
+    return reply({items,...(activity?{activity:[...links.values()]}:{})});
   }
   const [target]=await query(`SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
     COALESCE(json_extract(d.payload,'$.archived'),0) archived,

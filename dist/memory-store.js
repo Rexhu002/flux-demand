@@ -59,7 +59,8 @@ globalThis.FlowMemoryStore=(()=>{
     }
     function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared}){
       if(shared&&row.visibility==='private')throw Error('仅可查阅共享项目。');
-      const events=localEvents(),latest=FlowMemory.latest(shared?events.filter(n=>!n.personal):events);
+      const events=localEvents(),all=FlowMemory.latest(shared?events.filter(n=>!n.personal):events);
+      const latest=view==='signals'?all.filter(n=>!!n.personal===(row.visibility==='private')):all;
       const marker=exporting||shared?{cutoff:latest[0]?.seq||0}:{};
       if(view==='versions'){
         const ids=new Set(threads?.split(',')),tasks=new Set(feedback?.split(','));
@@ -166,21 +167,24 @@ globalThis.FlowMemoryStore=(()=>{
     }
     return {load,save,key,current,storageKey,expected,simulate};
   }
-  async function signals(list){
-    if(!list.length||workspaceState.access?.restricted)return [];
+  async function signals(list,signal){
+    if(!list.length||workspaceState.access?.restricted)return {items:[],activity:[]};
     if(demoMode){
       const pages=await Promise.all(list.map(async row=>{
-        const {heads}=await open(row).load({limit:1});
-        return heads.filter(n=>['blocker','hypothesis'].includes(n.kind)).map(n=>({
-          demand:row.id,kind:n.kind,count:n.count,sample:n.kind==='blocker'?n.text.slice(0,100):null}));
+        try{
+          const {heads,items,personal,version}=await open(row).load({view:'signals',limit:1});
+          return {activity:{demand:row.id,personal,version,note:FlowMemory.pointer(items[0])},
+            items:heads.filter(n=>['blocker','hypothesis'].includes(n.kind)).map(n=>({
+              demand:row.id,kind:n.kind,count:n.count,sample:n.kind==='blocker'?n.text.slice(0,100):null}))};
+        }catch{return null;}
       }));
-      return pages.flat();
+      return {items:pages.flatMap(p=>p?.items||[]),activity:pages.filter(Boolean).map(p=>p.activity)};
     }
     const url=new URL('/api/project-memory',location.origin);
-    url.search=new URLSearchParams({view:'signals',ids:list.map(r=>r.id).join(','),company:companyId});
-    const response=await fetch(url,{credentials:'same-origin',cache:'no-store'});
+    url.search=new URLSearchParams({view:'signals',activity:'1',ids:list.map(r=>r.id).join(','),company:companyId});
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});
     if(!response.ok)throw Error('暂时无法读取项目提醒');
-    return (await response.json()).items;
+    return response.json();
   }
   async function attention(list,signal,pending=[]){
     if(!list.length||workspaceState.access?.restricted)return [];

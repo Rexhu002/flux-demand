@@ -112,6 +112,17 @@ globalThis.FlowMemory=(()=>{
     (item.origin.via==='company'?'公司 AI 文档':'助理文档')+' · 摘录':
     Object.hasOwn(origins,item.origin?.kind)?origins[item.origin.kind]:item.via==='chat'?'对话手记':'';
   const stateName=item=>item.state!=='open'?states[item.state]:kinds[item.kind];
+  // The directory points to an edition. It does not need the author's name,
+  // quoted message, document, text, or the database-wide event sequence.
+  function pointer(note){
+    if(!note||note.state==='withdrawn'||!validId(note.id)||!Number.isSafeInteger(note.version)||note.version<1||
+      !Object.hasOwn(kinds,note.kind)||!Object.hasOwn(states,note.state)||!Object.hasOwn(operations,note.op)||
+      typeof note.at!=='string'||!/^\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:\d\d))?$/.test(note.at))return null;
+    const {id,version,at,op,kind,state}=note;
+    const source=op==='verify'?note.verificationOrigin?.kind:op==='add'||op==='supersede'?
+      (generated(note)?'agent':note.origin?.kind):null;
+    return {id,version,at,op,kind,state,...(Object.hasOwn(origins,source)?{source}:{})};
+  }
   // Browser preview and the permissioned re-read must describe the same input.
   // No raw message, document body, previous version or editing reason is part
   // of a model attachment. Avoid splitting a surrogate pair at the boundary.
@@ -234,5 +245,5 @@ globalThis.FlowMemory=(()=>{
     return state!==current?state:'';
   }
   return {review,statusHint,statusQuestion,kinds,states,operations,stateName,sourceName,excerpt,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
-    replacementAllowed,replacementCommand};
+    pointer,replacementAllowed,replacementCommand};
 })();
