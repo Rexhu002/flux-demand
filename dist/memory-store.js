@@ -60,8 +60,8 @@ globalThis.FlowMemoryStore=(()=>{
     function localPage({before,limit=40,history,revision,kind,state,segment,q,withdrawn,view,document:docId,export:exporting,threads,feedback,topic,origin,stage,shared}){
       if(shared&&row.visibility==='private')throw Error('仅可查阅共享项目。');
       const events=localEvents(),all=FlowMemory.latest(shared?events.filter(n=>!n.personal):events);
-      const latest=view==='signals'?all.filter(n=>!!n.personal===(row.visibility==='private')):all;
-      const marker=exporting||shared?{cutoff:latest[0]?.seq||0}:{};
+      const latest=['signals','overview'].includes(view)?all.filter(n=>!!n.personal===(row.visibility==='private')):all;
+      const marker=exporting||shared||view==='overview'?{cutoff:latest[0]?.seq||0}:{};
       if(view==='versions'){
         const ids=new Set(threads?.split(',')),tasks=new Set(feedback?.split(','));
         const personal=row.visibility==='private';

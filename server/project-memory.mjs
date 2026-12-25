@@ -154,7 +154,10 @@ export async function projectMemoryApi(request,db,company,actor,author){
   }
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
-  const story=view==='story';
+  const story=view==='story',overview=view==='overview';
+  // The overview, unlike the owner's full journal, uses the same audience
+  // as the directory. Filter before ranking and pagination, including counts.
+  if(overview&&(post||[...qs.keys()].some(k=>!['company','view','id','limit'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const versions=view==='versions',attachments=view==='attachments';
   // A short team update uses only shared material and is sensitive to new
   // threads, not just changes to the selected excerpts. Scope its read marker
@@ -359,9 +362,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
     ${command?.doc||extracts?",json_extract(d.payload,'$.projectDocs') AS docs":''}
     ${command?.reference?",json_extract(d.payload,'$.reportReferences') AS refs":''}${guard}`,args);
   if(!target)fail(404,'未找到可查看的项目');
-  const scope=`m.company=? AND m.demand=? AND m.detached=0 AND (m.private_to='' OR m.private_to=?)
+  const scope=`m.company=? AND m.demand=? AND m.detached=0 AND ${overview?'m.private_to=?':"(m.private_to='' OR m.private_to=?)"}
       AND EXISTS(SELECT 1 ${guard} AND d.record_version=?)`;
-  const keys=[company,id,shared?'':principal,...args,target.version];
+  const keys=[company,id,shared||overview&&!target.personal?'':principal,...args,target.version];
   const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine';
   const decode=r=>({...JSON.parse(r.payload),seq:r.seq,mine:!!r.mine});
   if(extracts){
@@ -444,7 +447,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     // demand version alone cannot detect an edit during a multi-page export.
     // Read the latest visible sequence and page in the same SQLite statement,
     // including when a withdrawal leaves the last page empty.
-    const tracked=exporting||shared;
+    const tracked=exporting||shared||overview;
     const result=tracked?await query('WITH batch AS ('+batch+') SELECT h.cutoff,b.* FROM '+
       '(SELECT COALESCE(max(m.seq),0) AS cutoff FROM project_memory m WHERE '+scope+') h '+
       'LEFT JOIN batch b ON 1 ORDER BY b.seq DESC',[...params,limit+1,...keys]):

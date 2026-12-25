@@ -492,7 +492,7 @@ globalThis.MemoryPanel=(()=>{
       clearTimeout(delay);
       if(panel)resetDownload();
       if(tab==='sources'){list.removeAttribute('aria-busy');renderSources();return;}
-      const generation=++loading,params={limit:panel?30:40};
+      const generation=++loading,params=panel?{limit:30}:{limit:40,view:'overview'};
       if(panel){
         if(focus){
           params.history=focus;
@@ -507,6 +507,13 @@ globalThis.MemoryPanel=(()=>{
         const data=await store.load(params);
         if(!active()||generation!==loading)return;
         restricted=!demoMode&&(!store.expected||data.version!==store.expected);
+        if(briefHost){
+          const personal=row.visibility==='private';
+          restricted||=data.personal!==personal;
+          // Ignore the other audience even during a front/back rolling update.
+          data.items=data.items.filter(n=>!!n.personal===personal);
+          data.heads=data.heads.filter(n=>!!n.personal===personal);
+        }
         // Reuse the current read. No request or logging as the user types.
         const visible=more?[...records,...data.items]:data.items;
         findMatch=restricted||revision||params.withdrawn?null:
@@ -515,8 +522,8 @@ globalThis.MemoryPanel=(()=>{
         identify();
         const warn=restricted?'<span class="vm-stale">项目已更新，请刷新页面后再记。</span>':'';
         if(briefHost){
-          summary=restricted?null:{row,store,heads:data.heads};
-          briefHost.innerHTML=warn+brief(row,data.heads);
+          summary=restricted?null:{row,store,heads:data.heads,cutoff:data.cutoff};
+          briefHost.innerHTML=warn||brief(row,data.heads);
           ProjectAttention.receive(row,restricted?null:data);
         }
         if(!panel)return;

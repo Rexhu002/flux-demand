@@ -264,6 +264,32 @@ test('activity batch never revives a different audience or a deleted and re-crea
   await edit(3,null);await edit(4,row);
   assert.equal((await ok(call(path))).activity[0].note,null);
 });
+test('overview selects activity and counts for the current audience before paging while history remains accessible',async t=>{
+  const {call,grant,edit,add,update}=await setup(t);
+  await grant(0,admin,'system:admin');
+  const path=entry+'&view=overview&limit=1';
+  await ok(call(entry,add('shared',{kind:'decision',text:'一起查验口径'})));
+  await edit(1,{...row,visibility:'private'});
+  const empty=await ok(call(path));assert.equal(empty.cutoff,0);
+  assert.deepEqual(empty.heads,[]);assert.deepEqual(empty.items,[]);
+  await ok(call(path,null,admin),404);
+  const personal=(await ok(call(entry,add('mine',{kind:'decision',text:'私人决定',demandVersion:empty.version})))).item;
+  const privatePage=await ok(call(path));
+  assert.equal(privatePage.items[0].id,'mine');assert.equal(privatePage.heads[0].count,1);
+  assert.doesNotMatch(JSON.stringify(privatePage),/一起查验/);
+  await edit(2,{...row,visibility:'workspace'});
+  const again=await ok(call(path));
+  assert.equal(again.items[0].id,'shared');assert.equal(again.heads[0].count,1);
+  assert.equal(again.next,null);assert.ok(again.cutoff<personal.seq);
+  assert.doesNotMatch(JSON.stringify(again),/私人决定/);
+  assert.equal((await ok(call())).items[0].id,'mine');
+  await ok(call(entry,update(again.items[0],'withdraw',{demandVersion:again.version})));
+  const after=await ok(call(path));assert.deepEqual(after.items,[]);assert.ok(after.cutoff>again.cutoff);
+  for(const extra of ['&q=test','&before=8','&history=shared','&shared=1','&view=overview','&withdrawn=1','&limit=3',
+    '&view=signals','&export=1'])await ok(call(path+extra),400);
+  await ok(call(path,add('not-written')),400);
+});
+
 test('a generated project brief links back to scoped application routes only',()=>{
   assert.match(ProjectDocs.markdown('[手记 v2](#projects/1001/memory/id-1)'),/href="#projects\/1001\/memory\/id-1"/);
   for(const url of ['javascript:1','//host.invalid','/#projects/1/overview','#projects/1/memory/xx?company=other','#projects/1/settings']){
