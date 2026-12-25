@@ -12,13 +12,14 @@ globalThis.ProjectAttachments=(()=>{
   const info=n=>[FlowMemory.stateName(n),FlowMemory.sourceName(n)||'人工手记',
     n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version].filter(Boolean).join(' · ');
   const quote=n=>info(n)+' · '+FlowMemory.excerpt(n).text;
-  function bind(box,row,composer){
+  function bind(box,row,composer,onClear){
     const store=FlowMemoryStore.open(row),summary=box.querySelector('summary'),idle=summary.textContent;
     const area=box.querySelector('div'),picked=new Map(),pool=new Map();
     const stage=hasLinkedExperiment(row)?activeSegment(row).number:0;
     let model='',only=false,loaded=false,serial=0,next=null,filter={},loading=false,updateCounts;
     const current=()=>box.isConnected&&store.current();
     function clear(reason='手记已变化'){
+      onClear?.();
       serial++;
       const touched=picked.size>0;
       box.open=false;loading=loaded=only=false;next=null;

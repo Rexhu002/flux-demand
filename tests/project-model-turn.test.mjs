@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import '../dist/project-model-turn.js';
 import '../dist/memory-model.js';
+import '../dist/segment-model.js';
+import '../dist/project-chat.js';
+import '../dist/project-attachments.js';
 const {capture,same,history,current}=ProjectModelTurn;
 const ref={id:'entry',version:3,text:'只在本轮发送此段',state:'open',personal:false};
 const base=capture('actor/tenant',3,'revision','model-a');
@@ -27,6 +30,31 @@ test('an attachment is single-turn even if the assistant repeated it',()=>{
   assert.deepEqual(history(prior,base),[]);
   assert.deepEqual(history([...prior,...pair()],base),history(pair(),base));
   assert.deepEqual(history([...prior,...pair()],linked),history(pair(),base));
+});
+test('company input uses whole SID fields and keeps all selected evidence in a long project',t=>{
+  const old=globalThis.activityTime;
+  globalThis.activityTime=()=> '2026-12-25';
+  t.after(()=>{globalThis.activityTime=old;});
+  const row={id:1,title:'排序',state:'实验中',placements:['首页'],
+    experimentArms:Array.from({length:12},(_,i)=>({role:i?'treatment':'control',name:'分组'+i,share:i?5:45,sid:'private-sid-'+i+'-'+('z'.repeat(190))}))};
+  const selected=[1,2,3].map(i=>({...ref,id:'n'+i,kind:'decision',text:'选择'+i+'组'+'甲'.repeat(220)}));
+  const normal=ProjectModelTurn.plan(row,selected,pair(),base);
+  assert.match(normal.message,/分组11 · 计划流量 5%/);
+  assert.match(normal.omitted,/分组 SID/);
+  assert.equal(normal.previous.length,2);
+  assert.doesNotMatch(normal.message,/private-sid|zzz/);
+  assert.ok(normal.message.length<=2200);
+  const wide=ProjectModelTurn.plan({...row,placements:Array.from({length:20},(_,i)=>('x'.repeat(110))+i)},selected,pair(),base);
+  assert.match(wide.omitted,/12 组分组明细、20 个版位名称/);
+  for(const note of selected)assert.ok(wide.message.includes(FlowMemory.excerpt(note).text));
+  assert.ok(wide.message.length<=2200);
+  assert.doesNotMatch(wide.message,/xxx|分组11|private-sid/);
+  const short={...row,experimentArms:row.experimentArms.slice(0,2)};
+  assert.match(ProjectModelTurn.plan(short,[],[],base).message,/private-sid-/);
+  const compact=ProjectModelTurn.plan(short,selected,pair(),base,true);
+  assert.deepEqual(compact.previous,[]);
+  assert.doesNotMatch(compact.message,/private-sid-/);
+  assert.deepEqual(history(pair({...base,brief:true}),base),[]);
 });
 test('switches, revisions, staleness and incomplete pairs cut off older company chat',()=>{
   for(const change of [{account:'tenant2'},{project:7},{model:'model-b'},{version:'new'},{version:''},{model:''}]){

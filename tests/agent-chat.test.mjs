@@ -67,6 +67,13 @@ test('project conversation carries scope, accepts only explicit changes and neve
   assert.equal(ask('推荐卡排序现在什么进度？').row.id,1001);
   assert.match(ask('分组和流量','1001').reply,/SID B2/);
   assert.equal(ask('把状态改成暂停','1009').intent.values.state,'暂停');
+  for(const text of ['请根据登记内容改成一句话','把上段改为摘要','把文案改成周报']){
+    const writing=ask(text,'1001');
+    assert.equal(writing.unresolved,undefined);
+    assert.equal(writing.intent,undefined);
+  }
+  for(const text of ['状态改成一句话','状态改为暂停，改成周报','SID=示例，改成一句话','改为未知状态'])
+    assert.equal(ask(text,'1001').unresolved,true);
   assert.equal(ask('今天 策略 B SID改为B4 原因 换组','1001').intent.values.segment,2);
   for(const question of ['状态改为暂停？','AD-1009 AD-1001 状态改为暂停','不改状态','AD-7777 状态改为暂停'])
     assert.equal(ask(question,'1001').intent,undefined);

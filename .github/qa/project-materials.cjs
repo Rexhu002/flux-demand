@@ -21,7 +21,10 @@ module.exports=async function materials(page,projects,out,query){
     const h=FlowMemoryStore.open(rows.find(r=>r.id===id));
     return h.save({op:'add',kind:'decision',text:early});
   },{id,early});
-  await seed({...row,sid:'sample-2',sidStart:'2026-12-11',segmentHistory:[{number:1,start:row.sidStart,closed:'2026-12-11',sid:'sample'}]});
+  await seed({...row,sid:'sample-2',controlSid:'sample-c',sidStart:'2026-12-11',analysisMetric:'ctr',
+    experimentArms:[{role:'control',name:'基线',sid:'sample-c',share:50,strategy:'保持原样'},
+      {role:'treatment',name:'策略 B',sid:'sample-2',share:50,strategy:'排序试验'}],
+    segmentHistory:[{number:1,start:row.sidStart,closed:'2026-12-11',sid:'sample'}]});
   const revision=(await query()).revision;
   await page.reload();await q('.v-heading').waitFor();
   const active=await page.evaluate(async({id,decision,blocked})=>{
@@ -83,9 +86,16 @@ module.exports=async function materials(page,projects,out,query){
   await picker.locator('[data-pa-reset]').click();await find(blocked).waitFor();
   await search.fill('回传核对');await search.press('Enter');await find(early).check();
   await done.click();assert.equal(await input.inputValue(),'请整理成评审提纲');
+  const preview=chat.locator('[data-pc-preview]'),snapshot=chat.locator('[data-pc-snapshot]'),brief=chat.locator('[data-pc-brief]');
+  await preview.click();
+  const first=await snapshot.textContent();
+  assert.match(first,/主指标 CTR/);assert.match(first,/SID sample-c/);
+  assert.equal(model.length,0);
+  await page.screenshot({path:join(out,'materials-snapshot.png')});
   await chat.locator('.pc-compose [type=submit]').click();
   await chat.getByText(/仅本地模拟回答 1/).waitFor();
   assert.equal(model.length,1);
+  assert.equal(model[0].context,first);
   assert.ok([blocked,decision,early].every(t=>model[0].context.includes(t)));
   assert.match(model[0].context,/第 1 段.*回传核对/);
   assert.doesNotMatch(model[0].context,/已撤回|进度 |可能与素材/);
@@ -99,7 +109,28 @@ module.exports=async function materials(page,projects,out,query){
   assert.equal(await picker.locator('input:checked').count(),0);
   assert.equal(model.length,1);
   assert.equal(await input.inputValue(),'别把这段发给另一个模型');
+  await input.fill('帮我列一份排查清单');
+  await chat.locator('.pc-compose [type=submit]').click();
+  await chat.getByText(/仅本地模拟回答 2/).waitFor();
+  assert.deepEqual(model[1].history,[]);
+  await preview.click();
+  await chat.locator('.pc-payload summary').click();
+  assert.match(await chat.locator('.pc-payload').innerText(),/帮我列一份排查清单/);
+  await brief.check();
+  const minimal=await snapshot.textContent();
+  assert.match(minimal,/主指标 CTR/);
+  assert.doesNotMatch(minimal,/sample-c|sample-2/);
+  assert.equal(await chat.locator('.pc-payload summary').count(),0);
+  assert.equal(model.length,2);
+  await page.screenshot({path:join(out,'materials-brief.png')});
+  await input.fill('请根据登记内容改成一句话');
+  await chat.locator('.pc-compose [type=submit]').click();
+  await chat.getByText(/仅本地模拟回答 3/).waitFor();
+  assert.equal(model[2].context,minimal);assert.deepEqual(model[2].history,[]);
+  assert.ok(await brief.isChecked());
+  await brief.uncheck();await preview.click();
+  assert.equal(await chat.locator('.pc-payload summary').count(),0,'no compact answers in normal history');
   assert.equal((await query()).revision,revision);
   assert.deepEqual(errors,[]);
-  console.log('PASS explicit context from two stages, priority after 35 updates, retained across search/types/pages, one exact read, selected excerpts only, model switch, mobile');
+  console.log('PASS two stages, explicit context after 35 updates, filters, model isolation, exact and compact previews match mock requests, mobile');
 };

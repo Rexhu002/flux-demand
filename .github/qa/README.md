@@ -1,5 +1,7 @@
 # 自动化走查
 
+材料选择的回归还会逐字比对「预览材料」和本地模型桩收到的快照，检查精简时的 SID、对话隔离及文案改写。超长分组和版位由 `tests/project-model-turn.test.mjs` 覆盖。
+
 `project-materials.cjs` 使用临时 SQLite 和本地模拟模型。覆盖两段实验、35 条更新后的早期决定、跨页勾选与原文预览、切换模型、仅本轮携带、手机宽度和固定操作区。随 `project-memory.cjs` 运行。
 
 群消息起草跟进的验证分两条路径。`project-inbox.cjs` 在临时 SQLite 中演练如流收录、修改摘要、按决定版本起草、解决时取消起草和确认后只写入一条跟进。`project-convert.cjs` 在模拟队列中切换消息和 AI 线索，检查草稿保留、选择隔离、关闭与忽略。
