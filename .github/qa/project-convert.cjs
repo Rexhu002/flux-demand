@@ -23,10 +23,10 @@ module.exports=async function convert(page,projects,out,query){
     await type.waitFor();
     return (await notes()).find(n=>n.text===text);
   };
-  const change=async(n,withdraw)=>page.evaluate(async([id,ref,withdraw])=>{
+  const change=async(n,withdraw,value='已核实回传，新的问题是对照组缺少一天。')=>page.evaluate(async([id,ref,withdraw,value])=>{
     await FlowMemoryStore.open(rows.find(r=>r.id===id)).save({id:ref.id,baseVersion:ref.version,
-      ...(withdraw?{op:'withdraw'}:{op:'correct',kind:ref.kind,text:'已核实回传，新的问题是对照组缺少一天。'})});
-  },[id,n,withdraw]);
+      ...(withdraw?{op:'withdraw'}:{op:'correct',kind:ref.kind,text:value})});
+  },[id,n,withdraw,value]);
   const initial='回传延迟，明天复查两个版位的消耗。',edit='核对两个版位回传与报表的差额',unsent='再确认一遍基线';
   if(query){
     const row={id,title:'推荐卡排序跟进',cat:'广告体验',state:'实验中',owner:'',priority:'P1 高',created:'2026-12-01',updated:'2026-12-05',
@@ -79,7 +79,7 @@ module.exports=async function convert(page,projects,out,query){
   await field.fill('先核实新用户的分配方式');await change(second,true);
   await save.click();
   const error=dialog.locator('[role=alert]');
-  await error.filter({hasText:/手记已变化|已撤回/}).waitFor();
+  await error.filter({hasText:/已撤回/}).waitFor();assert.ok(await save.isDisabled());
   assert.equal(await count(),base+1);
   assert.equal(await field.inputValue(),'先核实新用户的分配方式');
   await shot('withdrawn');
@@ -94,10 +94,10 @@ module.exports=async function convert(page,projects,out,query){
   await talk.getByText(/手记已变化|请先核对最新手记/).first().waitFor();
   assert.equal(await dialog.isVisible(),false);
   assert.equal(await count(),base+1);
+  await talk.locator('[data-dismiss]').click();
   if(!query){
     // Two incoming items. Retain edits across choices but do not carry the
     // request for a follow-up from the message into the model suggestion.
-    await talk.locator('[data-dismiss]').click();
     await page.goto(p+'/memory');
     const open=q('.vm-library [data-intake]'),review=q('.vi-dialog[open]');
     const option=review.locator('[name=follow]'),text=review.locator('textarea'),choice=review.locator('[name=choice]');
@@ -136,6 +136,45 @@ module.exports=async function convert(page,projects,out,query){
     assert.equal(await count(),base+2);
     assert.equal(await dialog.isVisible(),false);
   }
+  await page.goto(p+'/overview');
+  await project.click();
+  const before=await count(),fourth=await journal('分区核对仅剩曝光');
+  await make.click();await field.waitFor();
+  const check=dialog.locator('[data-source-read]'),review=dialog.locator('[data-recheck-source]');
+  const keep=dialog.locator('[data-source-use=keep]'),replace=dialog.locator('[data-source-use=replace]');
+  await check.click();await review.filter({hasText:/最新 v1.*分区核对仅剩曝光/}).waitFor();
+  assert.equal(await keep.count(),0);
+  const custom='确认明天完成哪两个版位的核对',revised='新的差异在消耗 <b>核实</b>';
+  await field.fill(custom);
+  await dialog.locator('[data-feedback-days="7"]').click();
+  const due=await dialog.locator('[name=dueDate]').inputValue();
+  await change(fourth,false);await save.click();
+  await keep.waitFor();assert.equal(await count(),before);
+  assert.ok(await save.isDisabled());assert.equal(await field.inputValue(),custom);
+  assert.match(await review.innerText(),/最新 v2/);
+  // A correction arrived during the version comparison. Do not accept v2.
+  await change({...fourth,version:2},false,revised);await keep.click();
+  await review.filter({hasText:/最新 v3/}).waitFor();
+  assert.equal(await review.locator('p b').count(),0);
+  assert.equal(await field.inputValue(),custom);
+  assert.equal((await dialog.evaluate(f=>f.sourceMemory)).version,1);
+  await shot('recheck');
+  await keep.click();await review.waitFor({state:'hidden'});
+  assert.equal(await field.inputValue(),custom);
+  assert.equal(await dialog.locator('[name=dueDate]').inputValue(),due);
+  assert.equal((await dialog.evaluate(f=>f.sourceMemory)).version,3);
+  assert.equal(await count(),before);
+  await save.click();await dialog.waitFor({state:'hidden'});
+  const saved=await page.evaluate(t=>feedbackRecords().find(f=>f.text===t),custom);
+  assert.deepEqual(saved.sourceMemory,{id:fourth.id,version:3});
+  assert.equal(saved.dueDate,due);
+  await project.click();
+  const fifth=await journal('要复核素材来源','hypothesis');
+  await make.click();await field.waitFor();await change(fifth,false,'也许是日期错位');
+  await check.click();await replace.click();await review.waitFor({state:'hidden'});
+  assert.equal(await field.inputValue(),'核对假设：也许是日期错位');
+  await save.click();await dialog.waitFor({state:'hidden'});
+  assert.equal(await count(),before+2);
   assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
   console.log('PASS '+mode+' journal to reviewed follow-up, exact task, edited wording and unsent text, hypothesis, withdrawal and correction, mobile');
 };

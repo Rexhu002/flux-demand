@@ -31,7 +31,7 @@ async function workspaceRequest(method='GET',body,projection='',reportId=''){
     headers,body:payload});
   const data=await response.json().catch(()=>({error:'未能连接工作台数据库，请检查登录状态或服务器地址。'}));
   if(response.status===403&&pendingWorkspaceMutation===mutation)pendingWorkspaceMutation=null;
-  if(!response.ok||data.error)throw Object.assign(Error(data.error||'数据库连接失败'),{status:response.status});
+  if(!response.ok||data.error)throw Object.assign(Error(data.error||'数据库连接失败'),{status:response.status,code:data.code});
   if(data.seriesFormat===1)FlowHomeSeries.expandWorkspace(data.records.demands);
   if(mutation&&pendingWorkspaceMutation===mutation)pendingWorkspaceMutation=null;
   return data;

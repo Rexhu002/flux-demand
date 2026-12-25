@@ -63,8 +63,9 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
   const memory=item?.sourceMemory||draft?.sourceMemory;
   const origin=item?.sourceDoc||draft?.sourceDoc;
   const doc=origin&&project&&ProjectWriter.docs(project).find(d=>d.id===origin.id);
-  const memoryHint=item?'创建时关联的手记版本':draft?.memoryKind==='hypothesis'?'待验证 · 保存跟进不会确认假设':'已带入原文，可改为行动项';
-  const context=memory&&project?'<p class="v-doc-origin">'+icon('docs')+'项目记忆 · v'+Number(memory.version)+' · '+memoryHint+'</p>':doc?'<p class="v-doc-origin">'+icon('docs')+esc(doc.title)+' · v'+Number(origin.version)+
+  const context=memory&&project?(item?'<p class="v-doc-origin">'+icon('docs')+'项目记忆 · v'+Number(memory.version)+' · 创建时关联的手记版本</p>':
+    '<div class="v-doc-origin">'+icon('docs')+'<span data-source-title></span><button type="button" class="v-link" data-source-read>核对手记</button></div>'+
+    '<div data-recheck-source role="status" hidden></div>'):doc?'<p class="v-doc-origin">'+icon('docs')+esc(doc.title)+' · v'+Number(origin.version)+
     (doc.version===origin.version?'':' · 文档已更新')+'</p>':'';
   const linkedRows=rows.filter(r=>!r.archived||r.id===link);
   const history=item?.updates.length?'<section class="feedback-history"><h3>跟进记录</h3><ol>'+[...item.updates].reverse().map(u=>'<li><small>'+esc(activityTime(u.at))+' · '+esc(u.status)+'</small><p>'+esc(u.note)+'</p></li>').join('')+'</ol></section>':'';
@@ -82,7 +83,7 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>关闭</button>'+
     (readonly?'':'<button class="primary" type="submit">'+(item||inProject?'保存跟进':'保存反馈')+'</button>')+
     (readonly||item||inProject?'':'<button type="submit" class="outline" data-feedback-continue title="保存后沿用会议日期和关联需求">保存并继续</button>')+'</div></form>');
-  if(memory&&project)dialog.querySelector('#feedback-form').sourceMemory={id:memory.id,version:memory.version};
+  if(memory&&project&&!item)ProjectMemoryFollow.attach(dialog.querySelector('#feedback-form'),project,memory,draft?.memoryKind);
   if(doc)dialog.querySelector('#feedback-form').sourceDoc={id:doc.id,version:origin.version};
   if(doc&&draft?.sourceDocMark)dialog.querySelector('#feedback-form').sourceDocMark=draft.sourceDocMark;
   if(!readonly)dialog.querySelector(item?'[name="note"]':'[name="text"]').focus();
@@ -121,6 +122,9 @@ document.addEventListener('submit',async e=>{
   const entry={id,text:field('text'),meetingDate:field('meetingDate'),meeting:field('meeting'),owner:field('owner'),dueDate:field('dueDate'),
     demandId:Number(field('demandId'))||null,status,createdAt:old?.createdAt||now,updatedAt:now,updates:old?.updates||[]};
   const memory=old?.sourceMemory||form.sourceMemory;
+  if(!old&&memory&&!form.memoryActive?.()){
+    error.textContent='当前项目或账号已变化，请重新进入项目。';return;
+  }
   if(memory&&entry.demandId===(old?.demandId??Number(form.dataset.back)))entry.sourceMemory=memory;
   const origin=old?.sourceDoc||form.sourceDoc;
   if(origin&&entry.demandId===(old?.demandId??Number(form.dataset.back)))entry.sourceDoc=origin;
@@ -144,10 +148,14 @@ document.addEventListener('submit',async e=>{
   try{
     if(!old&&demoMode&&entry.sourceMemory&&projectFeedback()){
       await ProjectMemoryFollow.verify(rows.find(r=>r.id===entry.demandId),entry.sourceMemory);
-      if(!form.isConnected)return;
+      if(!form.memoryActive())return;
     }
     await writeCollections({feedback:old?items.map(f=>f.id===id?entry:f):[...items,entry]});
-  }catch(ex){error.textContent=ex.message;submit.disabled=false;return;}
+  }catch(ex){
+    error.textContent=ex.message;submit.disabled=false;
+    if(!old&&ex.code==='MEMORY_SOURCE_CHANGED')void form.inspectMemory?.(true);
+    return;
+  }
   finally{form.inert=false;delete form.dataset.editorSaving;}
   savedFeedbackId=entry.id;
   const back=Number(form.dataset.back);

@@ -18,15 +18,24 @@ globalThis.ProjectMemoryFollow=(()=>{
   const path=(row,task)=>ProjectSpace.path(row,'follow','f-'+task.id);
   const label=n=>n.kind==='hypothesis'?'安排复核':'转为跟进';
   const changed=()=>Object.assign(Error('关联手记已变化或不可用。请先核对最新手记。'),{code:'MEMORY_SOURCE_CHANGED'});
-  async function verify(row,ref){
+  async function head(row,ref){
     if(!eligible(row)||!ref||!FlowMemory.validId(ref.id)||!Number.isSafeInteger(ref.version))throw changed();
     const store=FlowMemoryStore.open(row);
     // Fetch only the current record. Do not copy an obsolete edition, including
     // when the original was withdrawn while the receipt remained on screen.
     const page=await store.load({history:ref.id,limit:1}),note=page.items[0];
     if(!store.current()||!eligible(row)||!store.expected||page.version!==store.expected||page.archived||page.personal||
-      !note||note.id!==ref.id||note.version!==ref.version||note.state!=='open'||note.personal)throw changed();
+      !note||note.id!==ref.id||note.personal||!Number.isSafeInteger(note.version)||note.version<ref.version)throw changed();
     return note;
+  }
+  async function verify(row,ref){
+    const note=await head(row,ref);
+    if(note.version!==ref.version||note.state!=='open')throw changed();
+    return note;
+  }
+  function wording(n){
+    const prefix=n.kind==='hypothesis'?'核对假设：':'';
+    return prefix.length+n.text.length<=2000?prefix+n.text:n.text;
   }
   function draft(row,n){
     if(!eligible(row)||!n||n.state!=='open'||n.personal||!projectFeedback())throw changed();
@@ -36,9 +45,73 @@ globalThis.ProjectMemoryFollow=(()=>{
       if(location.hash===dest)ProjectSpace.render();else location.hash=dest;
       return;
     }
-    const prefix=n.kind==='hypothesis'?'核对假设：':'';
-    feedbackForm(null,row.id,row.id,{text:prefix.length+n.text.length<=2000?prefix+n.text:n.text,
+    feedbackForm(null,row.id,row.id,{text:wording(n),
       sourceMemory:{id:n.id,version:n.version},memoryKind:n.kind});
   }
-  return {eligible,linked,path,label,verify,draft};
+  // A correction is not consent to change a draft. Preview the latest shared
+  // version and let the reviewer explicitly change the reference. Never
+  // re-link a task that has already been saved.
+  function attach(form,row,ref,kind){
+    const host=form.querySelector('[data-recheck-source]'),alert=form.querySelector('[role=alert]');
+    const title=form.querySelector('[data-source-title]'),text=form.elements.namedItem('text');
+    const submit=form.querySelector('[type=submit]');
+    const account=ProjectSpace.userKey();
+    let turn=0;
+    form.memoryActive=()=>form.isConnected&&form.closest('dialog')?.open&&projectFeedback()&&
+      eligible(row)&&ProjectSpace.userKey()===account&&form.elements.demandId.value===String(row.id);
+    function show(source,hint){
+      form.sourceMemory={id:source.id,version:source.version};
+      title.textContent='项目记忆 · v'+source.version+' · '+(source.kind==='hypothesis'?'待验证，保存跟进不会确认假设':hint);
+    }
+    show({...ref,kind},'已带入原文，可改为行动项');
+    const inspect=form.inspectMemory=async(conflict=false)=>{
+      const ticket=++turn,current=()=>ticket===turn&&form.memoryActive();
+      if(!current())return;
+      host.hidden=false;
+      host.textContent='正在核对手记…';
+      if(conflict)host.scrollIntoView({block:'nearest'});
+      try{
+        const n=await head(row,form.sourceMemory);
+        if(!current())return;
+        if(n.state!=='open'){
+          submit.disabled=true;host.hidden=true;host.replaceChildren();
+          alert.textContent=(n.state==='withdrawn'?'手记已撤回':n.state==='resolved'?'阻塞已解决':'假设已复核')+'，无法再从这条手记创建跟进。已保留填写的内容。';
+          alert.scrollIntoView({block:'nearest'});
+          return;
+        }
+        const newer=n.version!==form.sourceMemory.version;
+        submit.disabled=newer;
+        if(newer)alert.textContent='';
+        host.innerHTML='<b>'+esc((newer?'手记有更新，请先核对。':'')+'最新 v'+n.version+' · '+FlowMemory.kinds[n.kind]+' · '+activityTime(n.at))+'</b>'+
+          '<p>'+esc(n.text)+'</p>'+(newer?'<div><button type="button" class="outline" data-source-use="keep">保留我的文字，关联 v'+n.version+'</button>'+
+            '<button type="button" class="v-link" data-source-use="replace">用 v'+n.version+' 原文重填</button></div>':'');
+        for(const b of host.querySelectorAll('button'))b.onclick=async()=>{
+          if(!current()||form.inert||b.disabled)return;
+          const before=text.value;
+          const controls=host.querySelectorAll('button');
+          for(const action of controls)action.disabled=true;
+          try{
+            // A second correction can arrive during comparison.
+            const checked=await verify(row,n);
+            if(!current()||form.inert)return;
+            if(b.dataset.sourceUse==='replace'){
+              if(before!==text.value){alert.textContent='跟进文字刚有编辑，已保留。请再确认一次。';return;}
+              text.value=wording(checked);
+            }
+            show(checked,b.dataset.sourceUse==='replace'?'已带入最新原文':'已保留跟进文字，请核对后保存');
+            submit.disabled=false;alert.textContent='';host.hidden=true;host.replaceChildren();
+            text.focus({preventScroll:true});turn++;
+          }catch(e){
+            if(!current())return;
+            alert.textContent=e.message;
+            if(e.code==='MEMORY_SOURCE_CHANGED')void inspect(true);
+          }finally{for(const action of controls)action.disabled=false;}
+        };
+      }catch{
+        if(current())host.textContent='暂时无法核对。已保留本次编辑，可重新读取手记。';
+      }
+    };
+    form.querySelector('[data-source-read]').onclick=()=>void inspect();
+  }
+  return {eligible,linked,path,label,verify,draft,attach};
 })();
