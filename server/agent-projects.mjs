@@ -1,4 +1,4 @@
-import {projectAnalysisReader} from './analysis-questions.mjs';
+import {projectAnalysisReader,analysisMemoryProjection} from './analysis-questions.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
@@ -69,14 +69,16 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     if(app.actions.includes('project.materials.read'))result.materials=materials(row);
     if(app.actions.includes('project.memory.read')){
       // Only current, explicitly recorded shared notes. No personal notes, pending excerpts, previous editions or quoted bodies.
+      const receipt=analysisMemoryProjection(ctx,id);
       result.memory=await query(ctx,`SELECT m.thread id,m.revision version,m.kind,m.at,json_extract(m.payload,'$.text') text,
-        json_extract(m.payload,'$.segment') segment,json_extract(m.payload,'$.origin.kind') origin FROM project_memory m
+        json_extract(m.payload,'$.segment') segment,json_extract(m.payload,'$.origin.kind') origin${receipt.sql} FROM project_memory m
         WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to='' AND m.state='open'
         AND (json_extract(m.payload,'$.segment') IS NULL OR json_extract(m.payload,'$.segment')=?)
         AND NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand
           AND n.thread=m.thread AND n.revision>m.revision)
         AND EXISTS(SELECT 1 ${base.sql} AND d.record_version=?) ORDER BY m.seq DESC LIMIT 5`,
-        [company,Number(id),exp?.segment??null,...base.args,record.version]);
+        [...receipt.args,company,Number(id),exp?.segment??null,...base.args,record.version]);
+      for(const n of result.memory)if(n.analysisReceipt==null)delete n.analysisReceipt;
     }
     return result;
   }

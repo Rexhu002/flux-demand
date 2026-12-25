@@ -70,7 +70,8 @@ async function checkAnalysisUpgrade(){
     try{await fn(h.api,client);}finally{h.close();}
   };
   const endpoint='/api/agent/v1/analysis-results?';
-  let original,record;
+  const journal='/api/project-memory?id=7',week='2020-01-06';
+  let original,record,note;
   await openVersion(oldDir,async(api,client)=>{
     const row={id:7,title:'历史分析',state:'实验中',owner:'',cat:'广告体验',priority:'P1 高',created:'2020-01-01',
       updated:'2020-01-01',sidStart:'2020-01-01',expStart:'2020-01-02',expEnd:'2020-01-03',placements:['卡片'],logs:[],
@@ -92,6 +93,12 @@ async function checkAnalysisUpgrade(){
     assert.deepEqual((await api(endpoint+'ids=7')).items,[record]);
     const ctx=await client.context('7');
     assert.equal((await client.analysis(ctx,original)).replayed,true);
+    // Attach the original v1 result before a later incomplete run arrives.
+    const capture=await api(journal,{op:'capture',eventId:'manual-upgrade',demandVersion:record.demandVersion,
+      analysisReceipt:record.id,parts:[{kind:'decision',text:'先不放量'}]});
+    const {id,version,kind,text,analysisReceipt}=capture.items[0];
+    assert.equal(analysisReceipt,record.id);
+    note={judgment:text,nextStep:'',hidden:false,pinned:false,analysisLinks:[{id,version,kind}]};
     await client.analysis(ctx,{...original,analysisId:'second',facts:[],limitations:['等待产出'],
       provenance:{...original.provenance,coverage:'pending',dataThrough:null}});
     await client.analysis(ctx,{...original,analysisId:'another',question:{id:'other',label:'另一个问题'}});
@@ -100,14 +107,25 @@ async function checkAnalysisUpgrade(){
     const {items}=await api(endpoint+'view=questions&demandId=7');
     assert.deepEqual(items.map(q=>q.status),['ready','pending']);
     assert.equal(items[1].latestValidResult.id,record.id);
-    assert.deepEqual((await api(endpoint+'view=history&demandId=7&receipt='+record.id)).items,[{...record,status:'ready'}]);
+    assert.deepEqual((await api(endpoint+'view=history&demandId=7&receipt='+record.id)).items,[{...record,status:'ready',currentAttempt:false}]);
   });
   await openVersion(oldDir,async api=>{
     const {items}=await api(endpoint+'demandId=7');
     assert.equal(items.length,3);assert.deepEqual(items.at(-1),record);
     assert.equal(items[0].question.id,'other');
+    assert.equal((await api(journal)).items[0].text,note.judgment);
+  });
+  await openVersion(newDir,async api=>{
+    const {revision,records}=await api('/api/workspace');
+    const v={...records.demands[0],weeklyNotes:{[week]:note}};
+    await api('/api/workspace',{revision,changes:[{c:'demands',k:'7',v}]});
+  });
+  for(const dir of [oldDir,newDir])await openVersion(dir,async api=>{
+    assert.deepEqual((await api('/api/workspace')).records.demands[0].weeklyNotes[week],note);
+    assert.equal((await api(journal)).items[0].analysisReceipt,record.id);
   });
   console.log('PASS v1 analysis receipt, question upgrade, restart and previous-binary readback');
+  console.log('PASS linked decision and weekly note survive restart, downgrade read and re-upgrade');
 }
 try{
   mkdirSync(oldDir);mkdirSync(newDir);

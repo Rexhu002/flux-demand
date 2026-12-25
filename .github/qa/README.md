@@ -4,6 +4,8 @@
 
 先执行 `node scripts/build-worker.mjs`。`node .github/qa/project-bridge.cjs outputs/qa/bridge` 用本地 SQLite 验证生成的 Worker 读取问题和历史并拒绝应用令牌，再在回环地址演练本地分析与如流接入。检查授权项目、重放、独立分析、早间简报、待收录隔离、复制前回执变化、同项目多问题切换、同口径与其他口径历史、1360、390 和 320 像素布局、长问题名和撤权及演示环境无连接器请求。仅跑接口可执行 `node adapters/project/check.mjs`。
 
+上面的 `project-bridge.cjs` 还会另起临时实例执行 `project-analysis-notes.cjs`。可单独运行 `node .github/qa/project-analysis-notes.cjs outputs/qa/bridge`。覆盖 1360px 登录用户从分析到手记、跟进、周报和回查，390px 与 320px 仅本机演练。检查零值、新回传冲突、待产出、手记更正、已有草稿、历史版本、复制、下载、撤权和取消。所有数据均为模拟。
+
 `project-sense.cjs` 随项目记忆演练运行。用同一句话核对桌面和 375px 手机的分项、取消、回执、同次记录、相反决定、无问号查询、线索转跟进与同步稿。在模拟 DID 里验证 2/2 天不满足三天约定。`project-materials.cjs` 同时检查按问题排序不会勾选材料或请求模型。
 
 `project-memory.cjs` 在两个临时服务、两个独立浏览器与数据库中分别运行模拟版和 SQLite 走查，截图输出到各自的 `demo/` 和 `sqlite/` 子目录。保留同一浏览器从模拟版切换到登录版的场景。任何一组失败都会让整个命令失败。内存受限时在命令末加 `--serial`，单核环境自动串行执行。新增场景先加入 `scenarios`，仅适合单种环境时再加入 `demoOnly` 或 `sqliteOnly`。

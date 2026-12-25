@@ -5,7 +5,7 @@ import '../dist/project-docs.js';
 import {experimentConfigWrites} from './experiment-sources.mjs';
 import {privateAccessPlan,privacyStatements,projectVisibleRecords,visibilityPrincipal} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
-import {memoryFollowGuard} from './project-memory.mjs';
+import {memoryFollowGuard,memoryWeekGuard} from './project-memory.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
 const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems','feedback'];
@@ -373,7 +373,10 @@ function identity(collection,row){
     if(row.externalEnd!=null&&row.externalEnd!==''&&(!/^\d{4}-\d{2}-\d{2}$/.test(row.externalEnd)||!Number.isFinite(Date.parse(row.externalEnd))||new Date(row.externalEnd).toISOString().slice(0,10)!==row.externalEnd))invalid('外部取数截止日无效');
     if(row.weeklyNotes!==undefined){
       if(!row.weeklyNotes||typeof row.weeklyNotes!=='object'||Array.isArray(row.weeklyNotes))invalid('需求周报格式无效');
-      const validNote=n=>n&&['judgment','nextStep'].every(k=>typeof n[k]==='string'&&n[k].length<=2000)&&
+      const validLinks=links=>links===undefined||Array.isArray(links)&&links.length<=12&&
+        links.every(p=>p&&Object.keys(p).length===3&&globalThis.FlowMemory.validId(p.id)&&Number.isSafeInteger(p.version)&&
+          p.version>0&&['decision','action'].includes(p.kind))&&new Set(links.map(p=>p.id+'/'+p.version)).size===links.length;
+      const validNote=n=>n&&validLinks(n.analysisLinks)&&['judgment','nextStep'].every(k=>typeof n[k]==='string'&&n[k].length<=2000)&&
         typeof n.pinned==='boolean'&&typeof n.hidden==='boolean'&&(!Object.hasOwn(n,'updatedAt')||typeof n.updatedAt==='string'&&Number.isFinite(Date.parse(n.updatedAt)));
       for(const [week,n] of Object.entries(row.weeklyNotes)){
         if(!/^\d{4}-\d{2}-\d{2}$/.test(week)||!Number.isFinite(Date.parse(week))||new Date(week).toISOString().slice(0,10)!==week||
@@ -794,7 +797,9 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   const privacyEdits=await privateAccessPlan(db,company,patch.changes,actor);
   // Both sizes of backup import preserve historical pointers. A workspace
   // snapshot does not include the separately authorized memory journal.
-  const linked=patch.origin==='backup'?null:memoryFollowGuard(company,patch.changes,patch.feedbackReview);
+  const checks=patch.origin==='backup'?[]:[memoryFollowGuard(company,patch.changes,patch.feedbackReview),
+    memoryWeekGuard(company,patch.changes)].filter(Boolean);
+  const linked=checks.length&&{sql:checks.map(c=>c.sql).join(''),args:checks.flatMap(c=>c.args)};
   if(linked){
     accessClause+=linked.sql;
     accessArgs.push(...linked.args);

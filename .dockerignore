@@ -351,6 +351,7 @@
 !tests/project-cli.test.mjs
 !tests/project-bridge.test.mjs
 !dist/project-brief.js
+!dist/project-analysis-notes.js
 !dist/project-brief.css
 !adapters/project/check.mjs
 !adapters/project/analysis-v1.schema.json

@@ -6,6 +6,7 @@ import '../dist/memory-matches.js';
 import '../dist/project-sense.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
+import {analysisCaptureGuard} from './analysis-questions.mjs';
 import {reviewMetric} from './experiment-review.mjs';
 import {reviewSourceKey} from './experiment-sources.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -81,6 +82,51 @@ export function memoryFollowGuard(company,changes,review){
       AND m.detached=0 AND m.private_to='' AND m.state='open' AND ${memoryCurrent})))`,
     args:[JSON.stringify(links),...args,...args,scope,scope]};
 }
+// Only the explicitly published words and exact journal pointers enter a
+// weekly note. A previous publication remains readable after a correction.
+// A new link must still be a current shared decision/action at commit time.
+export function memoryWeekGuard(company,changes){
+  const links=[];
+  for(const {c,k,v} of changes){
+    if(c!=='demands'||!v?.weeklyNotes)continue;
+    const current=!v.archived&&v.visibility!=='private'&&v.state==='实验中'?1+(v.segmentHistory?.length||0):0;
+    for(const [week,note] of Object.entries(v.weeklyNotes)){
+      for(const ref of note.analysisLinks||[])links.push([k,week,ref.id,ref.version,ref.kind,current]);
+      // A historic edition may only retain references previously published
+      // to this week. Do not introduce a fresh link through a past cutoff.
+      const seen=new Set();
+      for(const edition of note.previous||[])for(const ref of edition.analysisLinks||[]){
+        const key=ref.id+'/'+ref.version+'/'+ref.kind;
+        if(!seen.has(key))links.push([k,week,ref.id,ref.version,ref.kind,-1]);
+        seen.add(key);
+      }
+    }
+  }
+  if(!links.length)return;
+  const table=company?'company_records':'workspace_records';
+  const same=`json_extract(e.value,'$.id')=json_extract(l.value,'$[2]') AND json_extract(e.value,'$.version')=json_extract(l.value,'$[3]')
+    AND json_extract(e.value,'$.kind')=json_extract(l.value,'$[4]')`;
+  return {sql:` AND NOT EXISTS(
+    SELECT 1 FROM json_each(?) l WHERE NOT EXISTS(
+      SELECT 1 FROM ${table} d WHERE ${company?'d.company_id=? AND ':''}d.collection='demands'
+        AND d.record_id=json_extract(l.value,'$[0]') AND (
+        EXISTS(SELECT 1 FROM json_each(d.payload,'$.weeklyNotes."'||json_extract(l.value,'$[1]')||'".analysisLinks') e WHERE ${same})
+        OR (json_extract(l.value,'$[5]')=-1 AND EXISTS(
+          SELECT 1 FROM json_each(d.payload,'$.weeklyNotes."'||json_extract(l.value,'$[1]')||'".previous') old,
+            json_each(old.value,'$.analysisLinks') e WHERE ${same}))
+        OR (json_extract(l.value,'$[5]')=1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)
+          AND json_extract(d.payload,'$.state')='实验中'
+          AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)
+          AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
+          AND EXISTS(SELECT 1 FROM project_memory m WHERE m.company=? AND m.demand=CAST(d.record_id AS INTEGER)
+            AND m.thread=json_extract(l.value,'$[2]') AND m.revision=json_extract(l.value,'$[3]') AND m.kind=json_extract(l.value,'$[4]')
+            AND m.state='open' AND m.private_to='' AND m.detached=0 AND ${memoryCurrent}
+            AND json_extract(m.payload,'$.segment')=json_extract(l.value,'$[5]')
+            AND json_extract(m.payload,'$.analysisReceipt') IS NOT NULL
+            AND NOT EXISTS(SELECT 1 FROM demand_visibility a WHERE a.company_id=m.company AND a.demand_id=m.demand AND a.is_private=1)))
+      )))`,args:[JSON.stringify(links),...(company?[company]:[]),company||'default']};
+}
+
 // An excerpt belongs to the first edition. Later decisions may replace its
 // meaning without inheriting its source or making that line a new candidate.
 const memoryRoot=`JOIN project_memory root ON root.company=m.company AND root.demand=m.demand
@@ -176,7 +222,7 @@ export async function projectTurnCurrent(request,db,company,actor,project){
 
 // Project records are an independent revision stream. A note cannot stale an IM
 // suggestion, fire a data-source trigger or overwrite another demand field.
-export async function projectMemoryApi(request,db,company,actor,author){
+export async function projectMemoryApi(request,db,company,actor,author,sources){
   const model=globalThis.FlowMemory,principal=visibilityPrincipal(actor);
   const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   function fail(status,message){throw Object.assign(Error(message),{status});}
@@ -593,20 +639,25 @@ export async function projectMemoryApi(request,db,company,actor,author){
     // Version/visibility changes or a replay affect the whole set. The shared
     // audit records only the count and segment, never the user's prose.
     const at=new Date().toISOString(),nonce=crypto.randomUUID();
+    const receipt=command.analysisReceipt;
+    if(receipt&&(!sources||receipt.startsWith('demo-')||target.personal||!target.segment))conflict();
+    const link=receipt?analysisCaptureGuard(await sources(),company,id,target.segment,receipt):null;
     const items=model.capture(command,{at,author,...memoryWatch(target),segment:target.segment,personal:!!target.personal},()=>crypto.randomUUID());
     const insert=db.prepare(`INSERT INTO project_memory
       (company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
       SELECT ?,?,json_extract(j.value,'$.id'),1,json_extract(j.value,'$.id'),?,?,
         json_extract(j.value,'$.kind'),'open',?,j.value,?,? FROM json_each(?) j
       WHERE EXISTS(SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?
-        AND NOT COALESCE(json_extract(d.payload,'$.archived'),0))
+        AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)${link?.sql||''})
       AND NOT EXISTS(SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=?)
       ORDER BY j.key`).bind(company,id,principal,target.personal?principal:'',at,hash,nonce,JSON.stringify(items),
-        ...args,target.version,target.personal,company,id,command.eventId);
-    const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:'分项记录 · '+items.length+' 条'}],segment:target.segment};
+        ...args,target.version,target.personal,...(link?.args||[]),company,id,command.eventId);
+    const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:(link?'关联分析 · ':'分项记录 · ')+items.length+' 条'}],segment:target.segment};
     const audit=memoryAudit(db,{company,id,at,principal,author,actor,eventId:command.eventId,legacy:target.legacy,nonce,detail});
     const [written]=await db.batch([insert,audit]);
-    return captureReceipt(await replay(),!written.meta.changes);
+    const saved=await replay();
+    if(!saved&&link)fail(409,'本题已有新结果，或来源、项目权限已变化。请重新核对分析后再记录。');
+    return captureReceipt(saved,!written.meta.changes);
   }
   let prior;
   if(command.op!=='add'){

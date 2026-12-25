@@ -453,3 +453,164 @@ test('two producers using the same question and three arms do not share a refere
   await h.toggle('additional',false);
   assert.deepEqual((await r.questions('1001')).items,[a]);
 });
+
+const noteReader={...readingApp,id:'linked-reader',token:'m'.repeat(48),
+  actions:[...readingApp.actions,'project.memory.read']};
+const journal='/api/project-memory?id=1001';
+const captureFrom=(a,eventId='confirmed',demandVersion='r1')=>({op:'capture',eventId,demandVersion,analysisReceipt:a.id,
+  parts:[{kind:'decision',text:'先不放量'},{kind:'action',text:'等够三个完整日再看'}]});
+
+test('a single confirmation pins its own attempt, keeps human authorship, and needs both grants for a programmable link',async t=>{
+  const h=await host(t,[readingApp,noteReader]),r=projectClient({...noteReader,url},h.send);
+  const info=await h.client.context('1001'),b=ready(info,'one',question('growth','消耗变化'));
+  const first=await h.client.analysis(info,b);
+  const body=captureFrom(first);
+  await h.client.analysis(info,{...b,question:question('other'),analysisId:'other'});
+  const {items}=await read(h.call(journal,body));
+  assert.deepEqual(items.map(n=>[n.kind,n.text]),body.parts.map(p=>[p.kind,p.text]));
+  assert.ok(items.every(n=>n.analysisReceipt===first.id&&n.mine&&n.segment===1&&n.capture.id===body.eventId&&!n.origin));
+  assert.ok(items[1].watchKey);
+  assert.doesNotMatch(JSON.stringify(items),/example-901|sample-b|lead-quality|23\.1|结果可能|三条未关联|增长/);
+  assert.ok((await read(h.call(journal,body))).replayed);
+  assert.equal(h.sql("SELECT count(*) n FROM audit_events WHERE action='project.memory'")[0].n,1);
+  assert.equal((await read(h.call('/api/workspace'))).revision,1);
+  assert.equal((await read(h.call('/api/workspace'))).records.feedback.length,0);
+  assert.equal((await reader(h).context('1001')).memory,undefined);
+  assert.doesNotMatch(JSON.stringify((await h.client.context('1001')).memory),/analysisReceipt/);
+  const ctx=await r.context('1001');
+  assert.deepEqual(ctx.memory.map(n=>n.analysisReceipt),[first.id,first.id]);
+  assert.equal((await r.evidence('1001',first.id)).currentAttempt,true);
+  const last=await h.client.analysis(info,waiting({...b,analysisId:'wait'}));
+  const older=await r.evidence('1001',first.id);
+  assert.equal(older.currentAttempt,false);assert.equal(older.historical,false);
+  assert.equal(older.facts[0].values['arm-1'],0);
+  assert.equal((await r.evidence('1001',last.id)).currentAttempt,true);
+  assert.equal((await r.context('1001')).memory[0].analysisReceipt,first.id);
+  assert.ok((await read(h.call(journal,body))).replayed);
+  await read(h.call(journal,{...body,eventId:'later'}),409);
+  await read(h.call(journal,{...body,analysisReceipt:last.id}),409);
+  const pending=await read(h.call(journal,{...captureFrom(last,'pending'),parts:[body.parts[1]]}));
+  assert.equal(pending.items[0].analysisReceipt,last.id);
+  await h.toggle('app-0',false);
+  assert.doesNotMatch(JSON.stringify((await r.context('1001')).memory),/analysisReceipt/);
+  await assert.rejects(r.evidence('1001',first.id),{status:404});
+  await h.toggle('app-0');
+  assert.doesNotMatch(JSON.stringify((await r.context('1001')).memory),/analysisReceipt/);
+  const orig={id:items[0].id,demandVersion:'r1',kind:'decision',baseVersion:1};
+  const edit=await read(h.call(journal,{...orig,eventId:'corrected',op:'correct',text:'暂不放量，等核对'}));
+  assert.equal(edit.item.analysisReceipt,first.id);
+  const replacement=await read(h.call(journal,{op:'supersede',eventId:'new-decision',id:items[0].id,demandVersion:'r1',baseVersion:2,text:'再观察一周'}));
+  assert.equal(replacement.item.analysisReceipt,undefined);
+});
+
+test('evidence capture rejects invalid, cross-project, cross-company, retired, private or forged sources',async t=>{
+  const h=await host(t),info=await h.client.context('1001'),first=await h.client.analysis(info,analysis(info));
+  const body=captureFrom(first);
+  for(const p of [{via:'chat'},{analysisReceipt:null},{analysisReceipt:{id:first.id}},{analysisReceipt:'invalid'},
+    {parts:[{kind:'progress',text:'已放量'}]},{parts:[body.parts[0],{...body.parts[0],text:'再试'}]},
+    {parts:[{...body.parts[1],facts:[]}]},{op:'add',kind:'decision',text:'确认'}])
+    await read(h.call(journal,{...body,...p}),400);
+  await read(h.call(journal,body,member),403);
+  await read(h.call(journal,{...body,analysisReceipt:'demo-2020-01-01-spend'}),409);
+  await read(h.west.call(journal,body),409);
+  for(const id of [1002,1006])await read(h.call('/api/project-memory?id='+id,body),409);
+  await h.write(1,change({...row,analysisMetric:'cost'}));
+  await read(h.call(journal,{...body,demandVersion:'r2'}),409);
+  assert.equal(h.sql('SELECT count(*) n FROM project_memory')[0].n,0);
+  const w=await h.west.client.context('1001');
+  const saved=await read(h.west.call(journal,captureFrom(await h.west.client.analysis(w,analysis(w)))));
+  assert.equal(saved.items.length,2);
+});
+
+test('atomic capture refuses another result of the same question or revocation during commit',async t=>{
+  for(const race of ['revoke','newer']){
+    const h=await host(t),info=await h.client.context('1001'),a=await h.client.analysis(info,analysis(info)),batch=h.db.batch.bind(h.db);
+    let raced=false;
+    t.mock.method(h.db,'batch',statements=>{
+      if(!raced&&statements.some(s=>s.sql.includes('INSERT INTO project_memory'))){
+        raced=true;
+        const sql=race==='revoke'?"UPDATE agent_connectors SET enabled=0 WHERE company='default' AND connector='app-0'":
+          "INSERT INTO project_analysis(company,connector,generation,fingerprint,event_key,input_hash,demand,segment,receipt,generated_at,received_at,payload) "+
+          "SELECT company,connector,generation,fingerprint,'tie',input_hash,demand,segment,'newer',generated_at,received_at,payload FROM project_analysis";
+        batch([h.db.prepare(sql)]);
+      }
+      return batch(statements);
+    });
+    await read(h.call(journal,captureFrom(a)),409);assert.ok(raced);
+    assert.equal(h.sql('SELECT count(*) n FROM project_memory')[0].n,0);
+    assert.equal(h.sql("SELECT count(*) n FROM audit_events WHERE action='project.memory'")[0].n,0);
+  }
+});
+
+const week='2026-12-21',followingWeek='2026-12-28';
+const pointer=({id,version,kind})=>({id,version,kind});
+const weekly=(links,extras={})=>({judgment:'先不放量',nextStep:'等够三个完整日再看',hidden:false,pinned:true,
+  analysisLinks:links,...extras});
+async function marked(h){
+  const ctx=await h.client.context('1001');
+  const attempt=await h.client.analysis(ctx,analysis(ctx));
+  const {items}=await read(h.call(journal,captureFrom(attempt)));
+  return {items,attempt,links:items.map(pointer)};
+}
+test('only confirmed project records can be newly linked in a week, without copying private analysis to the workspace',async t=>{
+  const h=await host(t),{items,attempt,links}=await marked(h);
+  const shared={...row,weeklyNotes:{[week]:weekly(links)}};
+  const post=(tenant,v,status=409)=>read(tenant.call('/api/workspace',{revision:1,changes:[change(v)]}),status);
+  const testLinks=(analysisLinks,status)=>post(h,{...row,weeklyNotes:{[week]:weekly(analysisLinks)}},status);
+  const first=links[0];
+  for(const edit of [{version:0},{id:'../other'},{kind:'progress'},{analysisReceipt:attempt.id}])
+    await testLinks([{...first,...edit}],400);
+  await testLinks([first,first],400);
+  await testLinks({},400);
+  await testLinks(Array.from({length:13},(_,i)=>({...first,id:'t'+i})),400);
+  for(const edit of [{kind:'action'},{version:2},{id:'not-found'}])
+    assert.equal((await testLinks([{...first,...edit}])).code,'MEMORY_SOURCE_CHANGED');
+  await post(h,{...row,weeklyNotes:{[week]:weekly([],{previous:[weekly(links)]})}});
+  await post(h.west,shared);
+  await post(h,{...shared,id:1006});
+  await post(h,{...shared,state:'已结束'});
+  await post(h,{...shared,visibility:'private'});
+  const note=(await read(h.call(journal,{op:'add',demandVersion:'r1',eventId:'other-decision',kind:'decision',text:'普通手记'}))).item;
+  await testLinks([pointer(note)]);
+  const other=await marked(h.west);
+  assert.equal(other.links[0].id,items[0].id);  // same client event id, different tenant
+  await post(h.west,shared);                     // second thread still belongs to the first tenant
+  await post(h.west,{...shared,title:'西区实验',weeklyNotes:{[week]:weekly(other.links)}},200);
+  await post(h,shared,200);
+  const {records,revision}=await read(h.call('/api/workspace'));
+  assert.equal(revision,2);
+  const report=records.demands.find(r=>r.id===1001).weeklyNotes;
+  assert.deepEqual(report,shared.weeklyNotes);
+  assert.doesNotMatch(JSON.stringify(report),/analysisReceipt|sample-job|example-901|23\.1|可能受|sample-b/);
+  await read(h.call(journal,{eventId:'drop',op:'withdraw',demandVersion:'r2',baseVersion:1,id:first.id}));
+  // Published editions survive correction or withdrawal, including ordinary edits.
+  await h.write(2,change({...shared,title:'名称更新'}));
+  const res=await read(h.call('/api/workspace',{revision:3,changes:[change({...shared,weeklyNotes:{
+    ...shared.weeklyNotes,[followingWeek]:weekly(links)}})]}),409);
+  assert.equal(res.code,'MEMORY_SOURCE_CHANGED');
+  const kept={...shared,weeklyNotes:{[week]:weekly([links[1]],{previous:[weekly(links)]})}};
+  await h.write(3,change(kept));
+  await h.write(4,change({...kept,title:'已撤回的历史手记不影响后续编辑'}));
+  assert.equal((await read(h.call('/api/workspace'))).revision,5);
+});
+
+test('an intervening withdrawal aborts weekly publication and all other changes in the batch',async t=>{
+  const h=await host(t),{links}=await marked(h),batch=h.db.batch.bind(h.db);
+  let raced=false;
+  t.mock.method(h.db,'batch',statements=>{
+    if(!raced&&statements.some(s=>s.sql.includes('UPDATE workspace_head SET revision=revision+1'))){
+      raced=true;
+      batch([h.db.prepare('INSERT INTO project_memory(company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce) '+
+        "SELECT company,demand,thread,revision+1,'dropped',actor,private_to,kind,'withdrawn',at,payload,command_hash,nonce FROM project_memory WHERE thread=?")
+        .bind(links[0].id)]);
+    }
+    return batch(statements);
+  });
+  const error=await read(h.call('/api/workspace',{revision:1,changes:[
+    change({...row,weeklyNotes:{[week]:weekly(links)}}),change({...row,id:1006,title:'不应写入'})]}),409);
+  assert.ok(raced);assert.equal(error.code,'MEMORY_SOURCE_CHANGED');
+  const {revision,records}=await read(h.call('/api/workspace'));
+  assert.equal(revision,1);
+  assert.equal(records.demands.find(r=>r.id===1001).weeklyNotes,undefined);
+  assert.equal(records.demands.find(r=>r.id===1006).title,row.title);
+});

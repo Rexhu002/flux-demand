@@ -43,7 +43,7 @@ async function agentRegistry(env){
   }
   return registry;
 }
-async function agentSources(db,env,company){
+export async function agentSources(db,env,company){
   const apps=(await agentRegistry(env)).filter(a=>a.company===company);
   if(!apps.length)return [];
   const {results}=await db.prepare('SELECT * FROM agent_connectors WHERE company=?').bind(company).all();

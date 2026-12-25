@@ -78,6 +78,25 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     const evidence=await get('evidence 1001 '+focus);
     assert.equal(evidence.id,receipt.id);assert.deepEqual(evidence.facts,result.facts);
     assert.equal(evidence.historical,false);
+    assert.equal(log.items[0].currentAttempt,true);assert.equal(evidence.currentAttempt,true);
+    // One human captures a decision. A different, read-only identity can
+    // follow the exact reference only with explicit journal and analysis grants.
+    const both=as(apps.evidenceReader);
+    await owner('/api/project-memory?id=1001',{op:'capture',demandVersion:evidence.demandVersion,
+      eventId:'hold-for-review',analysisReceipt:focus,parts:[{kind:'decision',text:'暂不调整'}]});
+    await get('context 1001 --memory',null,'MISSING_GRANT');
+    assert.equal((await both('context 1001')).memory,undefined);
+    const withNotes=await both('context 1001 --memory'),note=withNotes.memory[0];
+    assert.equal(note.analysisReceipt,focus);assert.equal(note.text,'暂不调整');
+    assert.doesNotMatch(JSON.stringify(withNotes),/jobRef|facts|inferences|recommendations|A1|B2/);
+    assert.equal((await both('evidence 1001 '+note.analysisReceipt)).currentAttempt,true);
+    await write('submit 1001',{...b,analysisId:'later-gap',generatedAt:new Date().toISOString(),facts:[],
+      qualityChecks:[],inferences:[],recommendations:[],limitations:['待补齐'],
+      provenance:{...b.provenance,coverage:'pending',dataThrough:null}});
+    const revised=await both('history 1001 1 '+focus);
+    assert.deepEqual(revised.items.map(a=>[a.status,a.currentAttempt]),[['pending',true],['ready',false]]);
+    const pinned=await both('evidence 1001 '+note.analysisReceipt);
+    assert.equal(pinned.currentAttempt,false);assert.deepEqual(pinned.facts,result.facts);
     const demandId='1001',occurredAt=new Date().toISOString();
     const candidate=await write('observe 1001',{demandId,type:'meeting',sourceId:'local-source',version:'3',occurredAt,summary:'继续核对完整日'});
     assert.equal(candidate.status,'pending');

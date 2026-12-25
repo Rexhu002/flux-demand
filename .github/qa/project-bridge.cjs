@@ -196,6 +196,11 @@ async function verifyWorker(){
       facts:[{key:'cost',label:'消耗',unit:'元',values:{'arm-1':0,'arm-2':15}}],
       qualityChecks:[],limitations:[],recommendations:[],inferences:[]};
     const first=await client.analysis(snapshot,b);
+    const memory='project-memory?id=1',cmd={op:'capture',eventId:'worker-decision',demandVersion:'r1',analysisReceipt:first.id,
+      parts:[{kind:'decision',text:'不调整流量'},{kind:'action',text:'满三个完整日再看'}]};
+    const marked=await json(call(memory,cmd));
+    assert.deepEqual(marked.items.map(n=>n.analysisReceipt),[first.id,first.id]);
+    assert.ok(marked.items[1].watchKey);
     await client.analysis(snapshot,{...b,analysisId:'worker-two',facts:[],limitations:['尚未产出'],
       provenance:{...b.provenance,coverage:'pending',dataThrough:null}});
     const path='agent/v1/analysis-results?view=';
@@ -203,11 +208,23 @@ async function verifyWorker(){
     assert.equal(card.status,'pending');assert.equal(card.latestValidResult.id,first.id);
     const past=await json(call(path+'history&demandId=1&receipt='+first.id));
     assert.equal(past.items[0].facts[0].values['arm-1'],0);
+    assert.equal(past.items[0].currentAttempt,false);
+    assert.equal((await call(memory,{...cmd,eventId:'stale'})).status,409);
+    assert.equal((await json(call(memory))).items.length,2);
+    const note={judgment:'不调整流量',nextStep:'',hidden:false,pinned:false,
+      analysisLinks:[{id:cmd.eventId,version:1,kind:'decision'}]};
+    await json(call('workspace',{revision:1,changes:[{c:'demands',k:'1',v:{...experiment({did:false}),weeklyNotes:{'2025-01-06':note}}}]}));
+    assert.deepEqual((await json(call('workspace'))).records.demands[0].weeklyNotes['2025-01-06'],note);
     assert.equal((await call(path+'questions&ids=1',null,{authorization:'Bearer '+token})).status,401);
     assert.equal((await json(call(path+'questions&ids=1'))).items[0].attemptCount,2);
     env.FLOWDESK_OWNER_SUBJECT='other';
     assert.equal((await call(path+'questions&ids=1')).status,403);
+    assert.equal((await call(memory,cmd)).status,403);
+    console.log('PASS Worker captures confirmed note links, rejects stale evidence and checks the signed-in account');
     console.log('PASS bundled Worker reads scoped questions and previous evidence without accepting service tokens');
   }finally{db.close();}
 }
-verifyWorker().then(()=>import('../../adapters/project/check.mjs')).then(m=>m.rehearseProject(verify)).catch(e=>{console.error(e);process.exitCode=1;});
+verifyWorker().then(()=>import('../../adapters/project/check.mjs')).then(async m=>{
+  await m.rehearseProject(verify);
+  await m.rehearseProject(require('./project-analysis-notes.cjs'));
+}).catch(e=>{console.error(e);process.exitCode=1;});

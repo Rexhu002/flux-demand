@@ -1,8 +1,45 @@
+// A question is scoped to one grant, segment, method and explicit question
+// (or Skill only for old v1 records). All aliases below are internal constants.
+const analysisTopic=p=>`json_array(${p}.connector,${p}.generation,${p}.segment,
+  json_extract(${p}.payload,'$.skill.id'),json_extract(${p}.payload,'$.question.id'))`;
+const analysisIsLatest=`p.superseded=0 AND NOT EXISTS(
+  SELECT 1 FROM project_analysis newer WHERE newer.company=p.company AND newer.demand=p.demand
+    AND newer.superseded=0 AND newer.payload IS NOT NULL
+    AND (newer.generated_at,newer.seq)>(p.generated_at,p.seq)
+    AND newer.connector=p.connector AND newer.fingerprint=p.fingerprint
+    AND ${analysisTopic('newer')}=${analysisTopic('p')})`;
+const activeAnalysisApp=a=>a.enabled&&a.actions.includes('analysis.submit');
+function analysisGrants(apps,ids){
+  return apps.filter(activeAnalysisApp).flatMap(a=>
+    ids.filter(id=>a.demandIds.includes(id)).map(id=>[a.id,a.generation,id,a.fingerprint]));
+}
+// The caller supplies project scope and user authorization in the same SQL
+// statement. Neither a receipt nor a journal entry confers access to analysis.
+const analysisSource=`EXISTS(SELECT 1 FROM json_each(?) g JOIN agent_connectors c
+  ON c.company=p.company AND c.connector=p.connector AND c.generation=p.generation AND c.fingerprint=p.fingerprint AND c.enabled=1
+  WHERE p.connector=json_extract(g.value,'$[0]') AND p.generation=json_extract(g.value,'$[1]')
+    AND p.demand=json_extract(g.value,'$[2]') AND p.fingerprint=json_extract(g.value,'$[3]'))`;
+export function analysisCaptureGuard(apps,company,id,segment,receipt){
+  return {sql:` AND json_extract(d.payload,'$.state')='实验中'
+    AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
+    AND EXISTS(SELECT 1 FROM project_analysis p WHERE p.company=? AND p.demand=d.record_id
+      AND p.segment=? AND p.receipt=? AND p.payload IS NOT NULL AND ${analysisIsLatest} AND ${analysisSource})`,
+    args:[company,segment,receipt,JSON.stringify(analysisGrants(apps,[String(id)]))]};
+}
+// A service with both grants gets only a join key for an exact receipt. Never
+// include the analysis itself in general project context or model excerpts.
+export function analysisMemoryProjection(ctx,id){
+  if(!ctx.service.actions.includes('project.analysis.read'))return {sql:'',args:[]};
+  return {sql:`,(SELECT p.receipt FROM project_analysis p WHERE json_extract(m.payload,'$.analysisReceipt') IS NOT NULL
+    AND p.company=m.company AND p.demand=CAST(m.demand AS TEXT) AND p.receipt=json_extract(m.payload,'$.analysisReceipt')
+    AND p.payload IS NOT NULL AND ${analysisSource} LIMIT 1) analysisReceipt`,
+    args:[JSON.stringify(analysisGrants(ctx.apps,[id]))]};
+}
+
 // The immutable analysis receipts are the source of truth. Rank within a question
 // before paginating. A later attempt with a gap must never inherit older numbers.
 export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied}){
-  const topic=`json_array(p.connector,p.generation,p.segment,
-    json_extract(p.payload,'$.skill.id'),json_extract(p.payload,'$.question.id'))`;
+  const topic=analysisTopic('p');
   // Order within these sets is immaterial. Covered days, job and delivery time are
   // properties of the attempt, not of the requested scope. An unrelated title
   // edit changes the write fence but does not retire an already received result.
@@ -112,9 +149,8 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
     const focus=params.get('focus'),receipt=params.get('receipt');
     if(focus&&receipt||receipt&&page!==1||[focus,receipt].some(id=>id!==null&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)))bad();
     const base=scoped(ctx,batch?undefined:ids[0]);
-    const apps=ctx.apps.filter(a=>a.enabled&&a.actions.includes('analysis.submit'));
-    const grants=apps.flatMap(a=>ids.filter(id=>a.demandIds.includes(id)).map(id=>[a.id,a.generation,id,a.fingerprint]));
-    const out={schemaVersion:1,enabled:view?!!grants.length:!!apps.length,items:[],next:null};
+    const grants=analysisGrants(ctx.apps,ids);
+    const out={schemaVersion:1,enabled:view?!!grants.length:ctx.apps.some(activeAnalysisApp),items:[],next:null};
     if(view)Object.assign(out,{company,page,view});
     const size=byQuestion?(batch?4:8):10,offset=(page-1)*size;
     const limits=batch&&!byQuestion?[]:[offset,offset+size+(byQuestion?0:1)];
@@ -134,7 +170,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
         AND p.fingerprint=g.fingerprint AND (${service?'':'p.superseded=1 OR '}p.generation=g.generation)
       WHERE p.payload IS NOT NULL ${byQuestion||batch?'AND p.superseded=0':''}
     ), ${byQuestion?questions(batch):records(batch,focus,receipt)}
-    SELECT l.*,v.record_version,p.payload${history?','+status+' status':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
+    SELECT l.*,v.record_version,p.payload${history?','+status+' status,('+analysisIsLatest+') current_attempt':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
       LEFT JOIN project_analysis p ON p.seq=l.seq
       ORDER BY ${batch?'l.generated_at DESC,l.seq DESC':'l.place'}`,
     [...base.args,JSON.stringify(ids),JSON.stringify(grants),company,...((focus||receipt)?[focus||receipt]:[]),...limits]);
@@ -147,7 +183,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
       if(!batch&&items[0]?.total>offset+size)out.next=page+1;
     }else{
       if(!batch&&items.length>size){items.pop();out.next=page+1;}
-      out.items=items.map(r=>history?{...record(r),status:r.status}:record(r));
+      out.items=items.map(r=>history?{...record(r),status:r.status,currentAttempt:!!r.current_attempt}:record(r));
     }
     return agentReply(out);
   };

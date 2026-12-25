@@ -4,6 +4,8 @@ import {once} from 'node:events';
 import {spawn} from 'node:child_process';
 import {reviewHost,experiment,day,json,sentence} from './review-fixture.mjs';
 import {tickProjectReviews} from '../server/review-events.mjs';
+import {agentApi} from '../server/agent.mjs';
+import {projectClient} from '../adapters/project/client.mjs';
 import {tickExperimentSources} from '../server/experiment-sources.mjs';
 import {mockExperimentResult} from '../scripts/mock-experiment-source.mjs';
 
@@ -384,4 +386,44 @@ test('external DID waits for all baseline placements, then notifies once for two
   assert.deepEqual(event.evidence.coverage.comparisons.map(c=>[c.pre,c.post]),[[3,3],[3,3]]);
   assert.deepEqual(event.evidence.coverage,(await h.review()).coverage);
   assert.equal(requests,2);
+});
+
+test('a linked decision uses paired observations for its reminder, never the independent Skill coverage or weekly publication',async t=>{
+  const app={id:'trial',token:crypto.randomUUID(),company:'default',label:'模拟分析',demandIds:['1'],
+    actions:['project.context.read','analysis.submit']};
+  const h=reviewHost(t,{env:{FLOWDESK_AGENT_CONNECTORS:JSON.stringify([app])}});
+  const initial=experiment({did:false,last:6});
+  await h.save(initial);
+  await json(h.call('/api/agent/v1/connectors',{connector:app.id,generation:'',enabled:true}));
+  const client=projectClient({...app,url:'https://flowdesk.example'},(u,o)=>agentApi(new Request(u,o),h.db,h.env));
+  const context=await client.context('1'),e=context.experiment;
+  const receipt=await client.analysis(context,{schemaVersion:1,analysisId:'independent',demandId:'1',
+    configVersion:e.configVersion,segment:e.segment,generatedAt:new Date().toISOString(),
+    skill:{id:'quality',version:'1'},question:{id:'quality',label:'线索有效率'},
+    scope:{...e.ordinary,placements:e.placements,armIds:e.arms.map(a=>a.id),aggregation:'sid_macro_mean'},
+    provenance:{provider:'test',jobRef:'opaque',coverage:'complete',dataThrough:day(7)},
+    facts:[{key:'valid',label:'有效率',unit:'%',values:{'arm-1':0,'arm-2':31.5}}],
+    qualityChecks:[],limitations:[],inferences:[],recommendations:[]});
+  const parts=globalThis.ProjectSense.split('先不放量，等够三个完整日再看');
+  assert.deepEqual(parts.map(p=>p.kind),['decision','action']);
+  const cmd={eventId:'manual-confirm',op:'capture',analysisReceipt:receipt.id,parts};
+  const {items:[decision,action]}=await h.command(cmd);
+  assert.ok(action.watchKey);
+  await check(h);
+  const before=await h.review();
+  assert.equal(before.coverage.pairedDays,2);
+  assert.equal(before.checks[0].status,'waiting');
+  const weeklyNotes={'2025-01-06':{judgment:decision.text,nextStep:action.text,pinned:false,hidden:false,
+    analysisLinks:[decision,action].map(({id,version,kind})=>({id,version,kind}))}};
+  await h.save({...initial,weeklyNotes});
+  await check(h);h.restart();
+  await h.save({...experiment({did:false,last:7}),weeklyNotes});
+  await check(h,1);h.restart();await check(h);
+  const {items:[event]}=await events(h);
+  assert.equal(count(h),1);
+  assert.equal(event.evidence.decision.id,decision.id);
+  assert.equal(event.note.id,action.id);
+  assert.equal(event.evidence.coverage.pairedDays,3);
+  assert.doesNotMatch(JSON.stringify(event),/31\.5|质量核对|opaque|有效率|analysisReceipt/);
+  assert.equal((await json(h.call('/api/workspace'))).records.demands[0].state,'实验中');
 });

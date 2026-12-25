@@ -34,7 +34,7 @@ globalThis.FlowMemory=(()=>{
   function command(input){
     const op=input?.op;
     if(op==='capture'){
-      only(input,['op','eventId','demandVersion','via','parts']);
+      only(input,['op','eventId','demandVersion','via','parts','analysisReceipt']);
       const {eventId,demandVersion,parts,via}=input;
       if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100||
         via!==undefined&&via!=='chat'||!Array.isArray(parts)||!parts.length||parts.length>6)
@@ -48,7 +48,12 @@ globalThis.FlowMemory=(()=>{
       });
       if(new Set(entries.map(p=>JSON.stringify(p))).size!==entries.length)fail('有重复的分项，请只选择一次。');
       if(entries.reduce((n,p)=>n+p.text.length,0)>2000)fail('分项合计不能超过 2000 字。');
-      return {op,eventId,demandVersion,parts:entries,...(via?{via}:{})};
+      const {analysisReceipt}=input;
+      if(analysisReceipt!==undefined&&(via||typeof analysisReceipt!=='string'||
+        !/^(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|demo-\d{4}-\d\d-\d\d-(?:quality|spend|clicks))$/.test(analysisReceipt)||
+        entries.some(e=>!['decision','action'].includes(e.kind))||new Set(entries.map(e=>e.kind)).size!==entries.length))
+        fail('分析只可关联一条决定和一条下一步，请核对来源。');
+      return {op,eventId,demandVersion,parts:entries,...(via?{via}:{}),...(analysisReceipt?{analysisReceipt}:{})};
     }
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify',replace=op==='supersede';
@@ -84,6 +89,7 @@ globalThis.FlowMemory=(()=>{
   function capture(c,context,makeId){
     return c.parts.map(({kind,text},i)=>({
       ...evolve(null,{op:'add',kind,text,via:c.via,demandVersion:c.demandVersion,eventId:i?makeId():c.eventId},context),
+      ...(c.analysisReceipt?{analysisReceipt:c.analysisReceipt}:{}),
       capture:{id:c.eventId,part:i+1,count:c.parts.length}
     }));
   }
@@ -129,6 +135,9 @@ globalThis.FlowMemory=(()=>{
       }
       if(generated(before)&&c.kind!=='hypothesis')
         fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
+      // Edits to wording retain the original evidence. Changing the nature
+      // of the statement or making a new decision does not inherit it.
+      if(c.kind!==before?.kind)delete next.analysisReceipt;
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
       delete next.watchKey;
       delete next.watchMetric;

@@ -1,6 +1,6 @@
 import {reviewEventsApi} from './review-events.mjs';
 import {projectMemoryApi,projectTurnCurrent} from './project-memory.mjs';
-import {agentApi} from './agent.mjs';
+import {agentApi,agentSources} from './agent.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {experimentSourceApi} from './experiment-sources.mjs';
 import {sitesDisplayName} from './identity.mjs';
@@ -203,7 +203,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     }
     if(url.pathname==='/api/project-memory'&&url.searchParams.get('view')==='reviews')
       return await reviewEventsApi(request,db,env,companyId,manager);
-    if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name);
+    if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name,()=>agentSources(db,env,companyId));
     if(url.pathname==='/api/experiment-data'){
       const grant=companyGrants.find(e=>e.roleId===team.memberRole);
       if(!managementRole&&!grant)refuse();

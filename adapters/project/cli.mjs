@@ -32,10 +32,10 @@ async function input(id){
 }
 // Keep lists small. Fetch the full immutable receipt with evidence when needed.
 function index({id,demandId,demandVersion,segment,question,generatedAt,skill,sourceLabel,provenance,
-                scope,eligibleDays,coveredDays,status,historical}){
+                scope,eligibleDays,coveredDays,status,historical,currentAttempt}){
   return {id,demandId,demandVersion,segment,question,generatedAt,skill,sourceLabel,
     provider:provenance.provider,coverage:provenance.coverage,dataThrough:provenance.dataThrough,
-    scope,eligibleDays,coveredDays,status,historical};
+    scope,eligibleDays,coveredDays,status,historical,currentAttempt};
 }
 async function execute([cmd,id,...rest]){
   if(!cmd||cmd==='--help')return help;

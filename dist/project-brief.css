@@ -68,3 +68,39 @@
 .vb-analysis .vb-empty{font-size:.92rem;line-height:1.6;color:var(--muted)}
 .vb-analysis>.v-meta{margin-top:4px}
 .vb-analysis h2{overflow-wrap:anywhere}
+
+/* A decision can cite a receipt without copying analysis into shared text. */
+.vb-commit,.va-source{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+.vb-commit{justify-content:flex-end;margin-top:12px;padding-top:12px;border-top:1px solid var(--vline)}
+.vb-commit small,.va-source,.va-note small{color:var(--muted);font-size:.85rem;line-height:1.55}
+.va-source{margin-block:8px}
+.va-source .v-link,.va-note .v-link{font-weight:560;color:var(--forest);background:none;padding:3px 0;border:0;cursor:pointer}
+.va-source .v-link:hover,.va-note .v-link:hover{text-decoration:underline}
+.vm-dialog.va-note{width:min(640px,calc(100vw - 28px));--v-hover:var(--leaf)}
+.va-note .vm-scroll{gap:12px;overflow-wrap:anywhere}
+.va-note :is(.va-context,.va-entry){background:var(--leaf);padding:12px 14px;border-radius:9px}
+.va-note .va-context small{display:block;margin-block:5px}
+.va-note .va-entry p,.va-note .va-pick p{white-space:pre-wrap;color:var(--ink);font-weight:400}
+.va-note details>summary{cursor:pointer;font-size:.86rem;color:var(--forest)}
+.va-note details[open]>summary{margin-bottom:12px}
+.va-note .vb-analysis .v-line,.va-note .vb-analysis .v-meta{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+.va-note .vb-analysis .v-meta{font-size:.83rem;color:var(--muted);margin-top:6px}
+.vm-dialog.va-note .va-pick{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid var(--vline);border-radius:9px;cursor:pointer}
+.vm-dialog.va-note .va-pick input[type="checkbox"]{margin-top:3px;flex:none;width:16px;height:16px;min-height:0;padding:0;accent-color:var(--forest)}
+.va-note .va-pick>span{min-width:0;flex:1}
+.va-note .va-pick:has(:checked){background:color-mix(in srgb,var(--leaf) 37%,var(--surface));border-color:var(--forest)}
+.va-note .va-pick:focus-within{outline:2px solid var(--orange);outline-offset:2px}
+.va-note .va-number{display:block;line-height:1.5;margin:6px 0;font-weight:550;color:var(--ink)}
+.va-note .va-context:has(details[open]) :is(.va-number,.va-scope,small.vb-check){display:none}
+.reader-item[open]:has(.va-source)>summary small{display:none}
+.va-note .va-context .vb-check{line-height:1.5;margin-bottom:6px}
+.va-note .vm-issue:not(:empty){color:var(--red,#a34622);font-size:.87rem}
+.va-note h3{margin:0 0 10px}
+.va-note footer{flex-wrap:wrap}
+.va-note :is(.vb-tag,.vb-caption){max-width:100%}
+@media (max-width:550px){
+  .vb-commit{justify-content:space-between}
+  .vm-dialog.va-note :is(header,footer,.vm-scroll){padding:12px}
+  .va-note footer button{padding-inline:10px;font-size:.88rem}
+  .va-note .va-entry,.va-note .va-context{padding:10px}
+}

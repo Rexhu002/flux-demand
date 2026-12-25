@@ -8,6 +8,8 @@
 
 [按问题读取](server/analysis-questions.mjs)复用不可变回执、项目版本和有效来源授权。按生成时间和入库序号选择每个问题的最新回传。简报只取当前页的必要字段。单项目读取还可定位上次同口径的完整回执。Agent 和网页通过相同的查询核对依据。未指定问题的旧回传按 Skill 分组，不改写数据库。[命令行](adapters/project/cli.mjs)与 [Skill](skills/flowdesk/SKILL.md)使用现有项目客户端，[命令行测试](tests/project-cli.test.mjs)在独立子进程中执行。
 
+[决定与引用](dist/project-analysis-notes.js)将人工确认的文字交给[手记模型](dist/memory-model.js)和[项目记忆](server/project-memory.mjs)。`analysisReceipt` 只定位一份回传。保存时与问题列表使用同样的排序和授权，读原文或切换最新时分别校验。原有复核、跟进和[周报](dist/reports.js)沿手记编号与版本回查，周报只保存人工文字和指针。[浏览器回归](.github/qa/project-analysis-notes.cjs)覆盖提交冲突、原版回读、周报草稿、导出与撤权。
+
 [接入说明](scripts/项目分析接入.md) · [本地客户端与校验](adapters/project/client.mjs) · [隔离演练](adapters/project/check.mjs) · [接口测试](tests/project-bridge.test.mjs) · [浏览器验证](.github/qa/project-bridge.cjs)
 
 ### V2 项目提醒

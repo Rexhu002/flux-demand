@@ -1,5 +1,5 @@
 'use strict';
-// Read-only surfaces. A brief is a local draft, never an instruction to a bot or an experiment.
+// Analysis is read-only. Saving a personal decision is a separate, explicit journal action.
 globalThis.ProjectBrief=(()=>{
   const methods={sid_macro_mean:'SID 宏平均',pooled_weighted:'合并加权',group_sum:'组总量',group_mean:'组均值'};
   const coverage={complete:'完整',partial:'部分覆盖',pending:'待产出',no_data:'已产出无数据',rendered_scope_only:'仅页面可见范围'};
@@ -57,9 +57,12 @@ globalThis.ProjectBrief=(()=>{
     const wait={...base,id:'clicks',coveredDays:0,facts:[],provenance:{...base.provenance,coverage:'pending',dataThrough:null},
       limitations:['正在核对点击分区，暂不引用上次结果。']};
     return [[quality,'线索有效率','needs_review'],[spend,'消耗变化','ready'],[wait,'点击变化','pending',earlier]].map(([a,name,status,old])=>{
-      const question={id:a.id,label:name};
-      return {key:a.id,demandId:a.demandId,question,status,attemptCount:old?2:1,latestAttempt:{...a,question},
-        latestValidResult:old|| (status==='ready'?a:null),previous:old&&{...old,question}};
+      // Never resolve a previous day's demo receipt against today's numbers.
+      const question={id:a.id,label:name},prefix='demo-'+end+'-';
+      const latestAttempt={...a,id:prefix+a.id,question,status,currentAttempt:true};
+      const previous=old&&{...old,id:prefix+old.id,question,status:'ready',currentAttempt:false};
+      return {key:a.id,demandId:a.demandId,question,status,attemptCount:old?2:1,latestAttempt,
+        latestValidResult:previous||(status==='ready'?latestAttempt:null),previous};
     });
   }
   async function read(list,params,signal){
@@ -81,6 +84,14 @@ globalThis.ProjectBrief=(()=>{
     return result;
   }
 
+  async function linked(row,receipt,topic=false){
+    if(!eligible(row))throw Error('当前项目无法查看关联分析。');
+    const data=await read([row],{view:'history',demandId:String(row.id),[topic?'focus':'receipt']:receipt});
+    const a=data.items[0];
+    if(!a||!current(a,row)||(topic?!a.currentAttempt:a.id!==receipt))throw Error('分析已变化，请刷新项目后核对。');
+    return a;
+  }
+  const demoCurrent=(row,receipt)=>demoMode&&eligible(row)&&sample(row).some(q=>q.latestAttempt.id===receipt);
   function table(a){
     if(!a.facts.length)return '<p class="vb-empty">'+(a.provenance.coverage==='pending'?'等待上游产出，暂时没有可展示的指标。':'数据已产出，所选范围内没有可用指标。')+'</p>';
     return '<div class="vb-scroll" tabindex="0" role="region" aria-label="各组指标，可左右滚动"><table>'+
@@ -150,7 +161,9 @@ globalThis.ProjectBrief=(()=>{
         (notice?'<p class="vb-check" role="status">'+esc(notice)+'</p>':'')+selector+history+
         (a?details(a,past?a.status:q.status,!selector):'<p class="v-dim">'+(past?'暂无分析记录。':'本段尚未收到分析。以前的回传可在“全部历史”中查看。')+'</p>')+
         (!past&&ref?'<div class="vb-reference"><small>'+esc(prior+' · '+time(ref.generatedAt)+' 北京时间')+
-          '</small>'+btn('reference',q.otherScopeResult?'查看其他口径':'查看上次结果')+'</div>':'');
+          '</small>'+btn('reference',q.otherScopeResult?'查看其他口径':'查看上次结果')+'</div>':'')+
+        (a&&!past&&row.state==='实验中'?'<div class="vb-commit"><small>可从项目手记回查本次分析</small>'+
+          '<button type="button" class="outline" data-vb="record" aria-haspopup="dialog">记决定与下一步</button></div>':'');
     }
     async function load(action='read'){
       if(!safe())return;
@@ -177,12 +190,16 @@ globalThis.ProjectBrief=(()=>{
           if(active&&!chosen())notice='刚才的问题已不在本页，请核对问题列表或查看全部历史。';
           active=chosen()?.key||cards[0]?.key||'';
         }
-        paint();
+        node.hidden=false;paint();
         if(action==='open'&&target&&chosen())node.scrollIntoView({block:'nearest'});
+        if(!history)return chosen();
       }catch{
         if(live()&&id===ticket)node.innerHTML='<p role="status">未能核对本段分析，请重新读取或刷新工作台。</p>'+btn('read','重试');
       }finally{if(id===ticket)node.removeAttribute('aria-busy');}
     }
+    // The open decision form and the underlying list share one foreground read.
+    let foreground;
+    const refresh=()=>foreground??=load().finally(()=>{foreground=null;});
     node.addEventListener('click',e=>{
       const choice=e.target.closest('[data-vb-question]');
       if(choice&&safe()){
@@ -192,6 +209,10 @@ globalThis.ProjectBrief=(()=>{
       }
       const key=e.target.closest('[data-vb]')?.dataset.vb;
       if(!key||!safe())return;
+      if(key==='record'){
+        if(mode==='current'&&chosen())ProjectAnalysisNotes.capture(row,chosen(),signal,refresh);
+        return;
+      }
       if(key==='prev'||key==='next'){
         if(mode==='current'){page=key==='next'?next:page-1;active='';}
         else historyPage=key==='next'?more:historyPage-1;
@@ -201,7 +222,7 @@ globalThis.ProjectBrief=(()=>{
     node.addEventListener('change',e=>{
       if(safe()&&e.target.matches('select')){selected=e.target.value;paint();node.querySelector('select')?.focus();}
     },{signal});
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void load();},{signal});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();},{signal});
     queueMicrotask(()=>void load('open'));
   }
 
@@ -216,7 +237,7 @@ globalThis.ProjectBrief=(()=>{
       '生成于 '+time(a.generatedAt)].join(' · ');
     const lines=[caption,a.scope.excludedDates.length&&'排除日　'+a.scope.excludedDates.join('、'),
       measurement,limits&&note+'　'+limits].filter(Boolean);
-    return {a,card,measurement,limits,note,lines};
+    return {a,card,measurement,checks,limits,note,lines};
   }
   function digest(work,memo,data,today){
     const {row,lead}=work,segment=activeSegment(row).number;
@@ -326,5 +347,5 @@ globalThis.ProjectBrief=(()=>{
     // The workspace removes its loading mask at the end of the initial render.
     queueMicrotask(()=>void refresh());
   }
-  return {link,slot,board,mount,stop};
+  return {link,slot,board,mount,stop,eligible,linked,demoCurrent,details,resultLine,tag,header,summary,label};
 })();
