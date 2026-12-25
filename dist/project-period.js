@@ -94,7 +94,8 @@ globalThis.ProjectPeriod=(()=>{
     const count=!lines.length?'这段时间没有可见的新记录。':offset||more?
       '本页'+part+(page.next?'，还有更早的记录。':'，共 '+(offset+events.length)+' 条。'):'';
     const title=key+'项目记录 · '+date;
-    return {title,period:key,paging:{past,mark,more,used},day,lines,cutoff:page.cutoff,demandVersion:page.version,privateOnly:!!page.personal,
+    return {title,period:key,paging:{past,mark,more,used},day,lines,cutoff:page.cutoff,workMark:FlowMemory.workMark([...tasks.values()]),
+      demandVersion:page.version,privateOnly:!!page.personal,
       notice:count+'按北京时间保存或收录，仅看当前保留的版本。未确认消息和实时指标不计入。'};
   }
   async function read(row,key,store,cursor){

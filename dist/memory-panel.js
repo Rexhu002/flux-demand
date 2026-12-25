@@ -194,13 +194,44 @@ globalThis.MemoryPanel=(()=>{
     record.observed=page.cutoff;
     void record.refresh();
   }
-  function sharedSummary(row){
-    if(summary?.row!==row||!summary.store.current()||row.visibility==='private')return '';
-    return summary.heads.filter(n=>!n.personal).map(n=>{
+  function sharedSummary(row,record){
+    return record.heads.filter(n=>!n.personal).map(n=>{
       const reasons=model.review(n,ProjectWriter.docs(row),hasLinkedExperiment(row)?activeSegment(row).number:null);
       return [model.kinds[n.kind],model.sourceName(n)||'人工手记',n.segment&&'第 '+n.segment+' 段',activityTime(n.at),'v'+n.version,
         clip(n.text,300),n.reason&&'调整原因 '+clip(n.reason,160),...reasons].filter(Boolean).join(' · ');
     }).join('\n');
+  }
+  // Verify the brief the user actually saw. Never substitute newly fetched
+  // text into a clipboard operation initiated on a different version.
+  async function copySummary(row,button){
+    const record=summary,status=button.closest('.v-priority')?.querySelector('[data-v-copy-status]');
+    if(!status||button.disabled||!projectProgress.canCopy(row))return;
+    const active=()=>button.isConnected&&status.isConnected&&record?.store.current()&&projectProgress.canCopy(row);
+    function notice(text,reload=false){
+      status.hidden=false;
+      status.toggleAttribute('data-refresh',reload);
+      status.innerHTML=esc(text)+(reload?' <button type="button" class="v-link" data-v-recheck="'+row.id+'">刷新项目</button>':'');
+    }
+    if(!record||record.row!==row||!active())return notice('简报尚未就绪，请在记录加载后再复制。');
+    button.disabled=true;button.setAttribute('aria-busy','true');status.hidden=true;
+    try{
+      const text=projectProgress.copyText(row),notes=sharedSummary(row,record);
+      if(!await ProjectContext.verifySummary(row,record,active)||!active())return;
+      if(!text||text!==projectProgress.copyText(row))return notice('项目刚有变化，未复制。请重新核对。',true);
+      if(!summary||summary.row!==row||summary.cutoff!==record.cutoff||record.observed)
+        return notice('手记有更新，未复制。请核对简报后再试。');
+      const value=text+(notes?'\n\n近期项目手记（各类最近一条，按记录来源和版本列出）\n'+notes:'');
+      const current=()=>active()&&summary?.cutoff===record.cutoff&&!record.observed;
+      if(await copyReportText(value,current)&&current())toast('已复制项目摘要');
+    }catch(error){
+      if(!active())return;
+      if(error.staleWorkspace)return notice(error.message,true);
+      if(!error.staleEvidence)return notice(error.message||'暂时无法核对简报，未复制。请稍后重试。');
+      notice('手记有更新，未复制。请核对简报后再试。');
+      await record.refresh();
+    }finally{
+      button.disabled=status.hasAttribute('data-refresh');button.removeAttribute('aria-busy');
+    }
   }
   function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectSync?.stop();globalThis.ProjectAttention?.stop();globalThis.ProjectStory?.stop();}
   function review(row,n,doc,done,reference){
@@ -837,5 +868,5 @@ globalThis.MemoryPanel=(()=>{
     cleanup=()=>{abort.abort();resolver.reset();modal?.close();clearTimeout(delay);};
     if(retry?.question){lastRecall=retry.recall;void send(retry.question,true);}
   }
-  return {compose,page,mount,unmount,sharedSummary,observe,directory,review,match,showMatch};
+  return {compose,page,mount,unmount,copySummary,observe,directory,review,match,showMatch};
 })();

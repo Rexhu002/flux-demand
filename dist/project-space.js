@@ -141,6 +141,7 @@ globalThis.ProjectSpace=(()=>{
     const actions='<div class="v-tools"><a class="v-link" data-v-reading href="'+path(row,'history','since')+'"'+
       (ProjectReading.read(row)?'':' hidden')+'>上次阅读后</a>'+feedback+copy+'</div>';
     const upcoming='<section class="v-card v-priority">'+heading(icon('flag')+' 项目简报',actions)+
+      (copy?'<div data-v-copy-status hidden role="status"></div>':'')+
       '<div class="vm-next"><b>下一步</b>'+next(info.lead,true)+'</div>'+
       (info.recorded.length>1?link(path(row,'follow'),'查看全部 '+info.recorded.length+' 项跟进'):'')+
       '<div data-memory-brief></div></section>';

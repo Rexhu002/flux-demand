@@ -51,6 +51,7 @@ globalThis.ProjectContext=(()=>{
     return result;
   }
   const canUpdate=row=>!!row&&projectProgress.canCopy(row)&&!row.archived&&(demoMode||!!workspaceState.access?.managementRole);
+  const workMark=row=>FlowMemory.workMark(feedbackRecords().filter(f=>f.demandId===row.id));
   async function ask(row,question){
     const store=FlowMemoryStore.open(row);
     const period=globalThis.ProjectPeriod?.forProject(question,row);
@@ -65,7 +66,7 @@ globalThis.ProjectContext=(()=>{
       globalThis.MemoryPanel?.observe?.(row,page);
       const update=ProjectUpdate.build({...from(row,page.heads,page.items),feedback:feedbackRecords(),docs:ProjectWriter.docs(row),
         sample:demoMode,partial:!!page.next});
-      return {...update,demandVersion:page.version,cutoff:page.cutoff,day:reportToday()};
+      return {...update,demandVersion:page.version,workMark:workMark(row),cutoff:page.cutoff,day:reportToday()};
     }
     if(globalThis.ProjectDocReview?.question(question))return ProjectDocReview.answer(row);
     const transition=globalThis.ProjectTransitions?.question(question);
@@ -187,25 +188,30 @@ globalThis.ProjectContext=(()=>{
   // only while the head observed at lookup time is still current.
   async function verify(row,reply,active,action='未创建草稿'){
     const store=FlowMemoryStore.open(row),outdated=ProjectSync.reading();
-    if(reply.update&&(!canUpdate(row)||store.expected!==reply.demandVersion))throw stale('项目或权限有变化，'+action+'。',true);
+    const overview=reply.update||reply.period||reply.summary;
+    if(reply.update&&!canUpdate(row)||overview&&store.expected!==reply.demandVersion)
+      throw stale('项目或权限有变化，'+action+'。',true);
     const notes=reply.lines.filter(r=>r.source.type==='memory');
     if(reply.update)for(const r of reply.lines)if(r.basis)notes.push({source:r.basis});
     const tasks=reply.lines.filter(r=>r.source.type==='follow'&&r.source.task==='feedback');
     const ids=lines=>[...new Set(lines.map(r=>r.source.id))].join(',');
     let data;
     try{
-      data=await store.load({view:'versions',...(reply.update||reply.period?{shared:1}:{}),...(notes.length?{threads:ids(notes)}:{}),
+      data=await store.load({view:'versions',...(overview?{shared:1,work:1}:{}),...(notes.length?{threads:ids(notes)}:{}),
         ...(tasks.length?{feedback:ids(tasks)}:{})});
     }catch(error){
       if([401,403,404].includes(error.status))throw stale('已无法读取原项目，请刷新工作台核对权限。',true);
       throw Error('暂时无法核对依据，'+action+'。请稍后重试。');
     }
     if(!active())return false;
-    if(!store.current()||!store.expected||data.version!==store.expected||data.archived||
+    if(!store.current()||!store.expected||data.version!==store.expected||(reply.summary?data.archived!==!!row.archived:data.archived)||
        data.personal!==(row.visibility==='private')||reply.update&&!canUpdate(row))throw stale('项目或权限有变化，'+action+'。',true);
     if(!Array.isArray(data.items)||!Array.isArray(data.feedback))
       throw Error('服务尚未提供依据版本，'+action+'。请核对工作台版本。');
-    if((reply.update||reply.period)&&(!Number.isSafeInteger(data.cutoff)||data.cutoff!==reply.cutoff||reply.day!==reportToday()))
+    if(overview&&typeof data.workMark!=='string')throw Error('服务尚不能核对项目跟进，'+action+'。请核对工作台版本。');
+    if(overview&&(data.workMark!==reply.workMark||workMark(row)!==reply.workMark))
+      throw stale('跟进已更新，'+action+'。',true);
+    if(overview&&(!Number.isSafeInteger(data.cutoff)||data.cutoff!==reply.cutoff||reply.day!==reportToday()))
       throw stale('项目手记或日期有变化，请重新整理。');
     if(outdated(reply,row.id)||notes.some(r=>{
       const head=data.items.find(n=>n.id===r.source.id);
@@ -220,6 +226,12 @@ globalThis.ProjectContext=(()=>{
     if(!reply?.update||reply.privateOnly||reviewRequired(reply))throw stale('此内容不适合整理为同步稿。');
     return verify(row,reply,active,'未复制');
   }
+  function verifySummary(row,record,active){
+    if(!projectProgress.canCopy(row)||record.row!==row||!record.store.current())throw stale('当前项目已变化，未复制。',true);
+    const lines=record.heads.map(n=>({source:{type:'memory',id:n.id,version:n.version}}));
+    return verify(row,{summary:true,lines,cutoff:record.cutoff,day:reportToday(),
+      demandVersion:record.store.expected,workMark:workMark(row)},active,'未复制');
+  }
   function draft(row,reply,active=()=>true){
     if(reply.lessons)throw Error('历史项目仅供回查，请在原项目核对来源。');
     if(reply.privateOnly)throw Error('回答含仅自己可见的记录，不能写入共享文档。');
@@ -230,5 +242,5 @@ globalThis.ProjectContext=(()=>{
       return true;
     });
   }
-  return {from,ask,draft,draftText,story,recap,reviewRequired,statusStamp,canUpdate,verifyUpdate};
+  return {from,ask,draft,draftText,story,recap,reviewRequired,statusStamp,canUpdate,verifyUpdate,verifySummary};
 })();

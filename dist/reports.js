@@ -903,9 +903,10 @@ async function copyReportRich(markdown){
   }
   return copyReportText(portable);
 }
-async function copyReportText(markdown){
+async function copyReportText(markdown,active=()=>true){
   try{await navigator.clipboard.writeText(markdown);return true;}
   catch{
+    if(!active())return false;
     openDialog(dhead('复制报告')+'<div class="dbody"><p>使用系统复制命令复制下方内容。</p><textarea id="report-copy-text" readonly aria-label="报告正文">'+esc(markdown)+'</textarea></div>');
     const input=$('#report-copy-text');input.focus();input.select();return false;
   }
