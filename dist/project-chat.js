@@ -430,7 +430,7 @@ globalThis.FlowProjectChat=(()=>{
         const update=lookup&&FlowEvidence.briefQuestion(input.value)==='update';
         const prior=memory.at(-1);
         const period=lookup&&(ProjectPeriod.forProject(input.value,row)||prior?.project===selected&&
-          prior?.answer?.period&&ProjectPeriod.request(input.value,true));
+          prior?.answer?.period&&ProjectPeriod.move(input.value,prior.answer));
         const local=update||period;
         form.toggleAttribute('data-minutes',!!plan);
         if(context){

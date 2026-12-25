@@ -71,7 +71,10 @@ globalThis.ProjectRecent=(()=>{
       if(e.source.type==='docs')saves.add(e.ms+'「'+e.preview+'」');
       if(e.label==='项目更新'&&(!e.preview&&stamps.has(e.ms)||
           /^(新建|更新)项目文档「/.test(e.preview)&&saves.has(e.ms+e.preview.slice(6))))return false;
-      stamps.add(e.ms);return true;
+      // Handwritten notes have an independent save transaction. They must
+      // not hide a same-millisecond project change as notes are paged.
+      if(e.source.type!=='memory')stamps.add(e.ms);
+      return true;
     });
   }
   function display(stamp,today){

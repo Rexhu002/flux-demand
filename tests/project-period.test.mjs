@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../dist/memory-model.js';
+import '../dist/project-docs.js';
 import '../dist/memory-story.js';
 import '../dist/memory-evidence.js';
 import '../dist/memory-context.js';
@@ -65,4 +66,44 @@ test('save date governs a dated recap across sources, never an old message clock
     {docs:[],feedback:[],refs:[]});
   assert.equal(more.lines.length,6);assert.match(more.notice,/15 条/);
   assert.equal(more.lines[0].source.id,'id-14');
+});
+
+test('mixed pages resume after exactly the notes consumed, survive ties, go back and never skip the 101st record',()=>{
+  const local={...row,logs:[]};
+  const material={docs:[],feedback:[],refs:[]};
+  const at=i=>new Date(Date.parse('2024-03-04T06:00:00Z')-Math.floor(i/4)*1000).toISOString();
+  const notes=[];
+  for(let i=0;i<136;i++){
+    if(i<8||i%6===1)material.docs.push({id:'recap'+i,title:'会记 '+i,version:1,updated:at(i)});
+    else notes.push({...progress,at:at(i),id:'message'+i,text:'本周进展 '+i,seq:1000-i});
+  }
+  const expected=ProjectRecent.feed(local,{...material,notes}).filter(r=>r.stamp.startsWith(today)).map(e=>e.source.id);
+  const key='今天';
+  const pageAt=cursor=>{
+    const skip=cursor?.past.reduce((a,b)=>a+b,0)||0;
+    const fields={...page,personal:false,cutoff:1001,items:notes.slice(skip,skip+6),next:notes.length>skip+6?skip+6:null};
+    return build(local,key,today,fields,material,cursor);
+  };
+  let answer=pageAt(),round=0;
+  const ids=a=>a.lines.map(l=>l.source.id),found=[];
+  while(true){
+    assert.ok(round++<=24);
+    found.push(...ids(answer));
+    if(!answer.paging.more)break;
+    const plan=ProjectRecall.plan(local,'还有呢？',answer);
+    assert.doesNotMatch(JSON.stringify(plan),/群消息|本周进展|message|会记/);
+    const next=pageAt(plan.cursor);
+    assert.deepEqual(ids(pageAt(ProjectPeriod.move('上一页',next).cursor)),ids(answer));
+    answer=next;
+  }
+  assert.deepEqual(found,expected);assert.equal(new Set(found).size,136);
+  assert.match(answer.notice,/共 136 条/);
+  assert.ok(notes.length>101);
+  const cursor=ProjectPeriod.move('看更早的记录',pageAt()).cursor;
+  material.docs[0].version++;
+  const mismatch=pageAt(cursor);
+  assert.deepEqual(mismatch.lines,[]);assert.match(mismatch.notice,/变化/);
+  assert.equal(mismatch.review.label,'从最新记录开始');
+  assert.equal(ProjectPeriod.move('下周一页展示限制调整',answer),undefined);
+  assert.equal(ProjectPeriod.move('下一页',{}),undefined);
 });
