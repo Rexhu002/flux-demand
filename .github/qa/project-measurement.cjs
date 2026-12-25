@@ -89,7 +89,7 @@ module.exports=async function measurement(page,projects,out,query){
     await sample.filter({hasText:'可单独复制文字'}).waitFor();
     assert.equal(await toggle.isChecked(),false);
     assert.equal(await body.count(),0);assert.equal(await entry.inputValue(),edited);
-    status=200;segment=2;await toggle.check();
+    status=200;segment=2;await toggle.click();
     await sample.filter({hasText:'暂无可比较'}).waitFor();
     assert.equal(await toggle.isChecked(),false);
     segment=1;await toggle.check();await body.waitFor();
@@ -101,6 +101,39 @@ module.exports=async function measurement(page,projects,out,query){
   assert.equal(await manual.inputValue(),exact);assert.equal(await manual.evaluate(e=>e.value.length===e.selectionEnd-e.selectionStart),true);
   await dialog.locator('[data-share=back]').click();await entry.waitFor();
   await toggle.scrollIntoViewIfNeeded();await capture('mobile');
+  // The data can also change during the last permission check. Simulate a
+  // burst from another tab at this precise point, without waiting on a poll.
+  await page.evaluate(id=>{
+    window.counters={team:0};
+    const read=ProjectWriter.readSnapshot;
+    ProjectWriter.readSnapshot=(r,opts)=>{
+      if(opts?.forUpdate)window.counters.team++;
+      return read(r,opts);
+    };
+    const check=ProjectContext.verifyUpdate;
+    ProjectContext.verifyUpdate=async(...args)=>{
+      ProjectContext.verifyUpdate=check;
+      const valid=await check(...args);
+      return new Promise(resolve=>{window.resumeCopy=()=>resolve(valid);});
+    };
+    const r=rows.find(r=>r.id===id),segment=activeSegment(r).number;
+    window.dataEvent=(override={})=>document.dispatchEvent(new CustomEvent('experiment-data-refresh',{
+      detail:{reason:'auto',company:companyId,demandId:String(id),segment,...override}}));
+    window.dataEvent({company:'different'});window.dataEvent({demandId:'90876'});window.dataEvent({segment:segment+1});
+    window.deny=false;
+  },id);
+  await copy.click();await page.waitForFunction(()=>!!window.resumeCopy);
+  if(query)spend=85;
+  await page.evaluate(id=>{
+    if(demoMode){const r=rows.find(r=>r.id===id);toggleDemoRefill(r,activeSegment(r));}
+    for(let i=0;i<12;i++)window.dataEvent();
+    window.resumeCopy();
+  },id);
+  await use.waitFor();
+  assert.deepEqual(await messages(),[exact]);
+  assert.equal(await page.evaluate(()=>window.counters.team),2);
+  assert.equal(await entry.inputValue(),edited);
+  assert.match(await body.textContent(),query?/-15%/:/覆盖未齐/);
   await toggle.uncheck();await page.evaluate(()=>{window.deny=false;});
   await copy.click();await notice.filter({hasText:'已复制'}).waitFor();
   assert.deepEqual(await messages(),[exact,edited]);
@@ -113,5 +146,5 @@ module.exports=async function measurement(page,projects,out,query){
     assert.equal(reads.includes(String(id+1)),false);
   }
   assert.deepEqual(writes,[]);assert.deepEqual(issues,[]);
-  console.log('PASS '+mode+' opt-in observations, late paired coverage, explicit latest review, clipboard parity and editable text without results');
+  console.log('PASS '+mode+' opt-in observations, late paired coverage, explicit latest review, clipboard parity and coalesced event during a pending copy');
 };

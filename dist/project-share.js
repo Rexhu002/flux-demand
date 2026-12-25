@@ -12,14 +12,14 @@ globalThis.ProjectShare=(()=>{
   }
   // The measurement is a read-only attachment, separate from the editable
   // message. A newer result needs a deliberate choice, even after a retry.
-  function experiment(row,host,active,notify){
+  function experiment(row,host,active,notify,signal){
     if(!hasLinkedExperiment(row)){host.hidden=true;return;}
     host.innerHTML='<label><input type="checkbox"><span>附上本段实验主指标</span></label>'+
       '<div class="vs-sample" aria-live="polite"></div>';
     const toggle=host.querySelector('input'),area=host.querySelector('.vs-sample');
-    let shown,proposal,loading=false,sequence=0,issue='';
+    let shown,proposal,loading=false,sequence=0,issue='',epoch=0,deferred=false;
     function reset(){
-      sequence++;shown=proposal=null;loading=toggle.checked=false;issue='';
+      sequence++;shown=proposal=null;loading=toggle.checked=deferred=false;issue='';
       area.replaceChildren();
     }
     const ready=()=>!toggle.checked||!!shown&&!loading&&!issue&&!proposal;
@@ -52,14 +52,15 @@ globalThis.ProjectShare=(()=>{
         shown?display(shown)+'<small>读取于 '+esc(activityTime(shown.at))+' · 复制前再次核对</small>':'';
       notify();
     }
-    async function read(check=false,valid=active){
+    async function read(check=false,valid=active,background=false){
       const id=++sequence;
-      if(!check){loading=true;render();}
+      if(!check&&!background){loading=true;render();}
       let next,error;
       try{next=await ProjectWriter.readSnapshot(row,{forUpdate:true});}
       catch(e){error=e;}
       if(!valid()||sequence!==id||!toggle.checked)return false;
       loading=false;
+      if(background&&next&&!issue&&next.stamp===(proposal||shown)?.stamp)return true;
       if(!next){
         if([401,403,404].includes(error?.status))shown=proposal=null;
         if(!shown)toggle.checked=false;
@@ -83,7 +84,25 @@ globalThis.ProjectShare=(()=>{
       if(e.target.closest('[data-vs-skip]')){reset();notify();}
       if(e.target.closest('[data-vs-retry]')){toggle.checked=true;void read();}
     };
-    return {reset,ready,attachment,lock(value){toggle.disabled=value;},
+    // A cross-tab change can arrive between the experiment and journal
+    // reads. Invalidate immediately, coalesce the re-read, keep edits intact.
+    const watcher=watchExperimentReads(host,{company:companyId,demandId:row.id,segment:activeSegment(row).number,
+      anchor:host.closest('dialog'),
+      accept:()=>{
+        if(!toggle.checked||!active())return false;
+        epoch++;return true;
+      },
+      read:async reason=>{
+        if(reason==='mount'||!toggle.checked||!active())return;
+        if(toggle.disabled||loading){deferred=true;return;}
+        await read(false,active,true);
+      }});
+    signal.addEventListener('abort',()=>watcher.close(),{once:true});
+    function lock(value){
+      toggle.disabled=value;
+      if(deferred&&!loading&&!value){deferred=false;watcher.invalidate('event');}
+    }
+    return {reset,ready,attachment,lock,epoch:()=>epoch,
       check:valid=>!toggle.checked||ready()&&read(true,valid)};
   }
   function open(row,prior){
@@ -121,7 +140,10 @@ globalThis.ProjectShare=(()=>{
       return true;
     };
     const manual=get('.vs-manual'),combined=get('.vs-manual textarea'),proof=get('.vs-sources');
-    const data=experiment(row,get('.vs-experiment'),active,()=>{notice();buttons();});
+    const data=experiment(row,get('.vs-experiment'),active,()=>{
+      if(!manual.hidden)edit();
+      notice();buttons();
+    },abort.signal);
     const text=()=>editor.value+(data?.attachment()||'');
     const dirty=()=>editor.value!==original&&text()!==copied;
     function edit(){
@@ -201,7 +223,7 @@ globalThis.ProjectShare=(()=>{
       e.preventDefault();
       if(!active()||busy||blocked||choice||!answer||copy.disabled)return;
       edit();
-      const value=text(),n=++ticket,valid=()=>active()&&n===ticket;
+      const value=text(),version=data?.epoch(),n=++ticket,valid=()=>active()&&n===ticket;
       busy=true;buttons();notice('正在核对原稿依据…');
       try{
         if(data&&!await data.check(valid)){
@@ -212,6 +234,7 @@ globalThis.ProjectShare=(()=>{
           return;
         }
         if(!await ProjectContext.verifyUpdate(row,answer,valid)||!valid()||value!==text())return;
+        if(version!==data?.epoch())return notice('核对期间收到了实验更新，未复制。请查看结果后重试。',true);
         try{
           await navigator.clipboard.writeText(value);
           if(!valid())return;
