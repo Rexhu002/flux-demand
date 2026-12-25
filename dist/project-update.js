@@ -125,5 +125,65 @@ globalThis.ProjectUpdate=(()=>{
     });
     return parts.join('\n');
   }
-  return {request,build,text};
+  // Only approved labels and the measured values leave this formatter.
+  // In particular, workspace group descriptions and raw reference quotes
+  // can contain SID lists. Never copy those fields into a team message.
+  function pairLabel(run,pair,ids){
+    const name=role=>{
+      const arms=run.arms.filter(a=>a.role===role);
+      const label=role==='control'?'对照组':'实验组';
+      if(!pair.split&&arms.length>1)return label+'合并（'+arms.length+' 组）';
+      const i=pair.split?arms.findIndex(a=>a.id===pair[role]):0;
+      const raw=clean(arms[i]?.name);
+      if(!omit(raw)&&raw.length<=38&&arms.filter(a=>clean(a.name)===raw).length===1&&
+         !ids.some(s=>s===raw||s.length>=4&&raw.includes(s)))return raw;
+      return label+(arms.length>1&&i>=0?' '+(i+1):'');
+    };
+    return name('treatment')+' 对比 '+name('control');
+  }
+  function ordinaryChange(run,pair,key,reading){
+    const flow=reportReview.assess(run,pair);
+    const a=overviewValue(pair.a,key),b=overviewValue(pair.b,key);
+    const scale=reportReview.change(flow,key,a,b);
+    const unit=({cost:' 元',cpa:' 元',ctr:'%',cvr:'%'})[key]||' 次';
+    const raw=a===0?'对照为零，实验 '+groupNumber(b,unit,false,key)+'，不计算涨幅':reading.formatted;
+    const adjusted=scale!==null&&flow.scale!==1&&!flow.review?.block?reportReview.name(flow)+' '+summaryPercent(scale):'';
+    return join([raw,adjusted,reportReview.stateLabel(flow)]);
+  }
+  function measurement({snapshot:s,stage,run,groups,days,bounds:b}){
+    if(!groups.length||s.segment!==stage.number||!b.start||!b.through||b.start>b.through)return;
+    const did=s.method==='did',key=s.analysisMetric;
+    const ids=knownArms(stage).flatMap(a=>(a.sid||'').split(/[,，、]/).map(t=>t.trim()).filter(Boolean));
+    const pairs=did?run.overview.didPairs:run.overview.pairs;
+    const basis=run.aggregation==='source_group_mean'?'源端组均值':run.aggregation==='source_group_sum'?'源端组总量':'';
+    const scope=run.overview.places>1?'全部 '+run.overview.places+' 个版位':'全部版位';
+    const range=(start,end)=>start===end?start:start+' 至 '+end;
+    const dates=did?join(['空转 '+range(b.start,b.preEnd),'生效 '+b.cut,'观察至 '+b.through]):'观察 '+range(b.start,b.through);
+    const absolute=s.readings.some(r=>r.absolute);
+    const method=did?absolute?'DID 净变化（标 % 为相对值）':'DID 相对净变化':'普通实验 · 原值变化';
+    const sample=typeof demoMode!=='undefined'&&demoMode?'【模拟】':'';
+    const lines=[sample+join(['第 '+s.segment+' 段',s.source==='external'?'外部取数':'工作区数据',basis,scope]),
+      dates,join([s.metricLabel,method])];
+    const common=new Set(days).size===1;
+    const sameEnd=common&&new Set(groups.map(g=>g.date)).size===1;
+    const through=g=>g.date&&g.date<b.through?'配对至 '+g.date:'';
+    if(common)lines.push(join([days[0],sameEnd&&through(groups[0])]));
+    if(s.failed)lines.push('部分版位刷新失败，含上次结果。');
+    if(s.incomplete)lines.push('配对覆盖未齐，仅供复核。');
+    if(!did&&stage.expStartMode==='inherit'&&b.start<(stage.start||stage.sidStart))
+      lines.push('含沿用区间，按本段分组重算，不与上段相加。');
+    for(const [i,g] of groups.entries()){
+      const pair=pairs.find(p=>JSON.stringify([!!p.split,p.control,p.treatment])===g.pairKey);
+      const reading=s.readings[i];
+      if(!pair||!reading||!days[i])return;
+      const value=did?reading.formatted+(reading.absolute?'（推算值非正，不计算涨幅）':''):
+        ordinaryChange(run,pair,key,reading);
+      lines.push(pairLabel(run,pair,ids)+'　'+join([value,!common&&days[i],!sameEnd&&through(g)]));
+    }
+    const body=lines.join('\n');
+    // Exclude fetch time and new request IDs: re-reading the same committed
+    // evidence is allowed. Changes in configuration or coverage need review.
+    return {body,at:s.time,stamp:JSON.stringify([s.overviewKey,s.versions,body])};
+  }
+  return {request,build,text,measurement};
 })();

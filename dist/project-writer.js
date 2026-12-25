@@ -176,7 +176,7 @@ globalThis.ProjectWriter=(()=>{
       demoMode?demoExperimentSummary(row,method):badge.closest('experiment-availability')?.lastSummary;
     return overviewRef(row,stage,run,method,source);
   }
-  function overviewRef(row,stage,run,method,source){
+  function overviewRef(row,stage,run,method,source,forUpdate=false){
     if(!run?.overview||Number(run.segment)!==stage.number)return;
     const scope=overviewStage(row,stage);
     const b=reportDates.limits(scope,method);
@@ -204,31 +204,34 @@ globalThis.ProjectWriter=(()=>{
       [...ref.places].sort(),ref.versions,b.start,b.cut,b.preEnd,run.aggregation,
       knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),available.map(stableReferenceJson).sort()]));
     const readings=groups.map(g=>({group:g.group,...projectMetricChange(g,ref.analysisMetric)}));
-    return {...ref,overviewKey,pairedThrough,incomplete,readings,metricLabel:experimentMetricSpec(run).label,
+    const snapshot={...ref,overviewKey,pairedThrough,incomplete,readings,metricLabel:experimentMetricSpec(run).label,
       failed:!!run.placements?.some(p=>p.failed),
       coverage:groups.map((g,i)=>g.group+' · '+days[i])};
+    return forUpdate?ProjectUpdate.measurement({snapshot,stage,run,groups,days,bounds:b}):snapshot;
   }
-  function fromRun(row,run){
+  function fromRun(row,run,forUpdate=false){
     if(!projectProgress.canCopy(row)||!hasLinkedExperiment(row)||row.archived)return;
     const stage=activeSegment(row),w=summaryDidWindow(row),method=w?'did':'ordinary';
     if(run){
       if(Number(run.segment)!==stage.number)return;
       const key=x=>x&&[x.start,x.intervention,x.end,x.baselineEnd].filter(Boolean).join('/');
       if(w&&key(w)!==key(run.did))return;
-      return overviewRef(row,stage,{...run,analysisMetric:row.analysisMetric},method,'external');
+      return overviewRef(row,stage,{...run,analysisMetric:row.analysisMetric},method,'external',forUpdate);
     }
-    return overviewRef(row,stage,workspaceSegmentOverview(row),method,'workspace');
+    return overviewRef(row,stage,workspaceSegmentOverview(row),method,'workspace',forUpdate);
   }
   // For recall outside the overview tab, read the same paired summaries. This
   // only reads the last persisted data, and never refreshes an upstream source.
-  async function readSnapshot(row){
+  async function readSnapshot(row,{forUpdate=false}={}){
     if(!projectProgress.canCopy(row)||!hasLinkedExperiment(row)||row.archived)return;
-    const stage=activeSegment(row),visible=cardSnapshot(row,stage);
+    // The report view may still be showing an earlier poll. Explicit team
+    // previews and clipboard checks always read the persisted summary.
+    const stage=activeSegment(row),visible=!forUpdate&&cardSnapshot(row,stage);
     if(visible)return visible;
     const w=summaryDidWindow(row),method=w?'did':'ordinary';
     const run=demoMode?demoExperimentSummary(row,method):
       (await externalRequest(companyId,{view:'summaries',overview:'1',ids:String(row.id)})).runs?.find(r=>String(r.demand)===String(row.id));
-    return fromRun(row,run);
+    return fromRun(row,run,forUpdate);
   }
   function analyze(row,sample=null){
     const stage=sample?allSegments(row).find(s=>s.number===sample.segment):activeSegment(row);

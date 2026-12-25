@@ -296,6 +296,7 @@
 !dist/memory-context.js
 !dist/project-update.js
 !tests/project-update.test.mjs
+!tests/project-measurement.test.mjs
 !dist/project-share.js
 !dist/memory-panel.js
 !dist/project-focus.js

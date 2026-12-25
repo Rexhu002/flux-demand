@@ -181,5 +181,6 @@ const reportReview=(()=>{
     document.body.append(dialog);dialog.showModal();
   }
 
-  return {workspace,assess,change,detail,cell,panel,highlight,quote,name,dailySignals,showDaily};
+  return {workspace,assess,change,detail,cell,panel,highlight,quote,name,dailySignals,showDaily,
+    stateLabel:flow=>states[flow.review?.state]||states.unknown};
 })();
