@@ -156,6 +156,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .vw-article :is(h2,h3,h4){display:block;margin:22px 0 8px;font-weight:670}
 #project-space .vw-article h2{font-size:1.215rem}
 #project-space .vw-article p,.vw-article :is(li,blockquote){font-size:1rem;line-height:1.85;margin-block:5px;white-space:pre-wrap}
+.vw-article [data-vw-line]:focus{background:color-mix(in srgb,var(--accent) 14%,var(--surface));outline:2px solid var(--accent);outline-offset:3px;border-radius:3px}
 .vw-article :is(ul,ol){padding-left:24px;margin:8px 0}
 .vw-article blockquote{border-left:3px solid var(--accent);padding-left:14px;margin-inline:0;color:var(--subtle)}
 .vw-article code{padding:2px 4px;background:var(--canvas);border-radius:4px}

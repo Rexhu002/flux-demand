@@ -162,7 +162,7 @@ globalThis.ProjectContext=(()=>{
   }
   const statusStamp=row=>row&&ProjectDocs.mark([row.id,row.state,demandOwnerText(row),activeSegment(row).number,
     FlowMemoryStore.open(row).expected,ProjectFocus.statusLog(row)?.at]);
-  const reviewRequired=reply=>!!reply.queue||!!reply.statusCheck||reply.lines.some(r=>r.pending||r.group==='message'&&!r.approved||r.source.type==='intake');
+  const reviewRequired=reply=>!!reply.paper?.reviewOnly||!!reply.queue||!!reply.statusCheck||reply.lines.some(r=>r.pending||r.group==='message'&&!r.approved||r.source.type==='intake');
   function draftText(reply,row){
     if(reviewRequired(reply))throw Error('请先核对待处理事项，已收录的手记可用于文档。');
     // A captured excerpt is quoted text. Only the link to the authorized
@@ -191,6 +191,7 @@ globalThis.ProjectContext=(()=>{
     const overview=reply.update||reply.period||reply.summary;
     if(reply.update&&!canUpdate(row)||overview&&store.expected!==reply.demandVersion)
       throw stale('项目或权限有变化，'+action+'。',true);
+    if(reply.paper&&!ProjectPaper.current(row,reply.paper))throw stale('原文已变化，'+action+'。',true);
     const notes=reply.lines.filter(r=>r.source.type==='memory');
     if(reply.update)for(const r of reply.lines)if(r.basis)notes.push({source:r.basis});
     const tasks=reply.lines.filter(r=>r.source.type==='follow'&&r.source.task==='feedback');
@@ -213,6 +214,7 @@ globalThis.ProjectContext=(()=>{
       throw stale('跟进已更新，'+action+'。',true);
     if(overview&&(!Number.isSafeInteger(data.cutoff)||data.cutoff!==reply.cutoff||reply.day!==reportToday()))
       throw stale('项目手记或日期有变化，请重新整理。');
+    if(reply.paper&&!ProjectPaper.current(row,reply.paper))throw stale('原文已变化，'+action+'。',true);
     if(outdated(reply,row.id)||notes.some(r=>{
       const head=data.items.find(n=>n.id===r.source.id);
       const expected=r.headVersion||r.item?.headVersion||r.item?.version||r.source.version;

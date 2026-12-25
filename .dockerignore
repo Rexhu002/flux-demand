@@ -277,6 +277,8 @@
 !dist/project-visit.js
 !dist/project-citations.js
 !dist/project-doc-review.js
+!dist/project-paper.js
+!tests/project-paper.test.mjs
 !dist/project-writer.js
 !dist/project-extract.js
 !dist/project-proof.js

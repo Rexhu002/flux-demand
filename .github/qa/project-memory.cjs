@@ -374,6 +374,11 @@ async function main(){
     await visit(page,url+'/?edition=v2#projects',out,query);
     await page.close();page=await fresh();
     await require('./project-model-fresh.cjs')(page,url+'/?edition=v2#projects',out,query);
+    const paper=require('./project-paper.cjs');
+    await page.close();page=await fresh();
+    await paper(page,url+projects,out);
+    await page.close();page=await fresh();
+    await paper(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

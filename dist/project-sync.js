@@ -40,9 +40,10 @@ globalThis.ProjectSync=(()=>{
     if(demoMode){
       // The rehearsal already persists its events in this browser. Do not
       // send a second signal or carry the stored value over the event bus.
-      const prefix=key+'/memory/';
+      const prefix=key+'/memory/',documents=key+'/documents/';
       window.addEventListener('storage',e=>{
         if(e.key?.startsWith(prefix))incoming(Number(e.key.slice(prefix.length)));
+        if(e.key?.startsWith(documents))incoming(Number(e.key.slice(documents.length)));
       },{signal:controller.signal});
     }else if(workspaceState.access?.preferenceOwner&&typeof BroadcastChannel==='function'){
       try{

@@ -136,3 +136,12 @@
   #project-inbox .pc-project .pc-short>button{padding:6px 5px;font-size:.81rem}
   #project-inbox .pc-project .pc-change summary{font-size:.81rem;padding-inline:3px}
 }
+
+#project-inbox .pc-paper{display:flex;align-items:center;gap:8px;background:var(--canvas);border-radius:8px;padding:5px 10px;min-width:0;font-size:.875rem}
+#project-inbox .pc-paper span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#project-inbox .pc-paper small{flex:none;white-space:nowrap;color:var(--subtle);margin-right:auto}
+#project-inbox .pc-paper button{padding:5px 3px;white-space:nowrap;font-size:inherit}
+@media(max-width:520px){
+  #project-inbox .pc-paper{gap:5px;padding:3px 6px;font-size:.8125rem}
+  #project-inbox .pc-paper button{padding:6px 2px}
+}

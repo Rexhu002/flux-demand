@@ -109,14 +109,17 @@ globalThis.FlowProjectChat=(()=>{
       return m;
     }
     const stale='<small>项目手记有更新，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>按原问题重查</button>';
+    const stalePaper='<small>文档或相关记录已变化，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>刷新并重查本文</button>';
     const staleModel='<small>项目或手记已更新，原模型回答已收起。请核对最新材料后再提问。</small>';
     const staleQueue='<small>待核对事项有变化，已收起之前的数量。</small><button type="button" class="scene-link" data-pc-check>重新核对</button>';
     const staleWorkspace='<small>项目或跟进有更新，原答复已收起。</small><button type="button" class="scene-link" data-pc-check>刷新项目并重查</button>';
     const staleStatus='<small>状态依据有变化，请重新核对。</small><button type="button" class="scene-link" data-pc-check>重新核对</button>';
     const recheckProject='<button type="button" class="scene-link" data-pc-refresh>刷新项目</button>';
     const expired=m=>m.refreshProject===selected?'<small>'+esc(m.content||'项目已变化，原模型回答已收起。')+'</small>'+recheckProject:
-      m.modelTurn?staleModel:m.reload?staleWorkspace:m.statusCheck?staleStatus:m.queue?staleQueue:stale;
+      m.paper?stalePaper:m.modelTurn?staleModel:m.reload?staleWorkspace:m.statusCheck?staleStatus:m.queue?staleQueue:stale;
     function expire(m){
+      m.paper=m.answer?.paper||m.paper;
+      if(m.paper)m.reload=true;
       m.queue=m.answer?.queue||m.queue;
       m.statusCheck=m.answer?.statusCheck||m.statusCheck;
       m.stale=true;m.content='';m.answer=null;
@@ -178,6 +181,7 @@ globalThis.FlowProjectChat=(()=>{
       const prompt='<div class="pc-hello"><strong>'+(row?'想了解这条需求的哪一部分？':'想先看看哪些项目？')+'</strong>'+
         '<p>'+(canSave?'问一句「上次为什么换组？」或写下「今天决定再观察两天」。记录前会请你确认。':
           row?'可以追问进度、查分组，或输入新的状态。修改前会先给你看差异。':'从共享需求里选一个项目，或直接输入 AD 编号。')+'</p></div>';
+      const paper=inProjects()&&project(row)&&!prepared?ProjectPaper.visible(project(row)):null;
       const destinations=[];
       function destination(name,route){
         const index=destinations.push(route)-1;
@@ -206,13 +210,15 @@ globalThis.FlowProjectChat=(()=>{
           const name={memory:'项目手记',experiments:'实验与分析',overview:'项目概览',docs:'项目文档',history:'变更记录',follow:'跟进记录'}[s.type];
           const caption=s.type==='memory'&&(answer.lines.length>1||answer.inline)?
             (phase==='former'?'旧决定':item?.previousDecision?'新决定':answer.inline?'手记':'手记 '+(pos+1))+' · v'+s.version:name;
-          if(name)add(caption,FlowEvidence.href(projectRow,s));
+          if(s.type==='docs'&&s.line)add('定位原文',{line:s,href:FlowEvidence.href(projectRow,s)});
+          else if(name)add(caption,FlowEvidence.href(projectRow,s));
           if(sources.length===5)break;
         }
         return sources.length?'<div class="pc-links">'+sources.join('')+'</div>':'';
       }
       function chatTurn(m,i){
         if(m.modelTurn&&!ProjectModelTurn.prior(m.modelTurn,project(row)))expire(m);
+        if(m.answer?.paper&&!ProjectPaper.current(project(row),m.answer.paper)){m.reload=true;expire(m);}
         if(m.answer?.statusCheck&&m.answer.registration!==ProjectContext.statusStamp(project(row)))expire(m);
         if(m.stale)return '<div class="pc-assistant">'+expired(m)+'</div>';
         if(m.journal&&canSave){
@@ -262,6 +268,7 @@ globalThis.FlowProjectChat=(()=>{
           (inProjects()&&project(row)?ProjectModelTurn.tools(brief):'<small>发送问题时附带当前项目的状态、排期、分组及最近 3 轮模型对话。修改指令在本地处理。</small>')+'</div>':'')+
         (companyModel&&project(row)?'<details class="pc-context"><summary>本次附上项目记录（可选，最多 3 条）</summary><div></div></details>':'')+
         (companyModel&&project(row)?'<section class="pc-payload" aria-label="发送给模型的材料" hidden></section>':'')+
+        (paper?ProjectChatView.paper(paper):'')+
         '<div class="pc-log" role="log" aria-label="对话记录">'+(memory.length?memory.map(chatTurn).join(''):
           (prepared?'<div class="pc-hello pc-compare"><strong>'+esc(row.state)+' → '+esc(prepared.status)+'</strong>'+
             '<p>'+(prepared.stale?'这条手记已不能代表最新进展。请先查看记录。':'这是手记提到的变化。生成建议后，你还可以核对或忽略。')+'</p></div>':'')+prompt)+'</div>'+
@@ -328,10 +335,11 @@ globalThis.FlowProjectChat=(()=>{
             if(!target)throw Error('当前项目已不可见，请重新选择。');
           }
           const outdated=ProjectSync.reading();
-          const answer=target?(m.recall?await ProjectRecall.read(target,m.recall):
+          const answer=target?(m.paper?await ProjectPaper.answer(target,m.paper.mode,m.paper):m.recall?await ProjectRecall.read(target,m.recall):
             await ProjectContext.ask(target,m.question)):await ProjectAttention.reply(null);
           if(ticket!==request||!root.contains(form))return;
           if(outdated(answer,m.project))throw Error('查阅时手记再次变化，请重试。');
+          if(m.paper&&!answer.paper)throw Error('请重新打开原文档再查阅。');
           m.answer=answer;m.stale=false;m.reload=false;m.content=FlowEvidence.text(answer);notice('');
         }catch(err){
           if(ticket===request){
@@ -362,6 +370,11 @@ globalThis.FlowProjectChat=(()=>{
         const destination=destinations[Number(b.dataset.pcSource)];
         if(destination==='inbox')return pending(String(row.id));
         if(destination==='handled')return pending(String(row.id),true);
+        if(destination?.line){
+          root.closest('dialog')?.close();
+          if(!ProjectPaper.focus(project(row),destination.line))location.hash=destination.href;
+          return;
+        }
         if(destination?.startsWith('handled/'))return pending(String(row.id),true,destination.slice(8));
         if(destination?.startsWith('intake/'))return ProjectIntake.open(project(row),destination.slice(7));
         root.closest('dialog')?.close();
@@ -456,7 +469,8 @@ globalThis.FlowProjectChat=(()=>{
         const prior=memory.at(-1);
         const period=lookup&&(ProjectPeriod.forProject(input.value,row)||prior?.project===selected&&
           prior?.answer?.period&&ProjectPeriod.move(input.value,prior.answer));
-        const local=update||period;
+        const paperQuery=lookup&&ProjectPaper.question(input.value);
+        const local=update||period||paperQuery;
         form.toggleAttribute('data-minutes',!!plan);
         if(context){
           if(local){context.open=false;preview?.close();}
@@ -468,7 +482,7 @@ globalThis.FlowProjectChat=(()=>{
           journal.hidden=!!prepared;
           journal.disabled=!!form.dataset.sending||input.value.length>2000;
         }
-        send.textContent=prepared?'生成建议':update?'写同步稿':period?'查记录':!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
+        send.textContent=prepared?'生成建议':paperQuery?'查本文':update?'写同步稿':period?'查记录':!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
         footer.hidden=!!prepared;
         footer.textContent=local?'只在本项目整理，未发给模型或群聊。':!plan?originalHint:plan.hint||'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。';
       }
@@ -543,6 +557,33 @@ globalThis.FlowProjectChat=(()=>{
             delete form.dataset.sending;input.readOnly=false;
             if(active())actionLabel();
           }
+        }
+        const inquiry=!manual&&!res.intent&&inProjects()&&ProjectPaper.question(text);
+        if(inquiry){
+          if(!res.row||!project(row)||String(res.row.id)!==selected||!paper){
+            notice('请先在当前项目打开已保存的文档。草稿、旧版本和归档文档不参与查阅。',true);
+            return;
+          }
+          const ticket=++request,outdated=ProjectSync.reading(),target=project(row);
+          if(!shortcut)draft='';
+          reading(shortcut);
+          try{
+            const answer=await ProjectPaper.answer(target,inquiry,ProjectPaper.ref(target,paper));
+            if(ticket!==request||!root.contains(form)||scope!==ProjectSpace.userKey())return;
+            turn('user',text);
+            const t=turn('assistant',FlowEvidence.text(answer),'本地查阅 · '+(answer.paper?.reviewOnly?'引用核对':'文档原文'),answer);
+            if(outdated(answer,selected))expire(t);
+          }catch(error){
+            if(ticket!==request||!root.contains(form))return;
+            if(!draft&&!shortcut)draft=text;
+            if(error.staleWorkspace){
+              turn('user',text);
+              const t=turn('assistant','','本地查阅 · 当前文档',{paper:{...ProjectPaper.ref(target,paper),mode:inquiry}});
+              expire(t);
+            }else notice(error.message,true);
+          }
+          show();root.querySelector('textarea').focus();
+          return;
         }
         const prior=memory.at(-1);
         const planned=!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&

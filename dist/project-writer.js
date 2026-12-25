@@ -77,11 +77,12 @@ globalThis.ProjectWriter=(()=>{
     const body='> '+origin+' · '+reportToday()+' · AD-'+row.id+' · 请核对依据后再使用\n\n'+text;
     openDraft(row,{title,body,kind:'笔记',assistant});
   }
-  function article(d){
+  function article(d,row){
+    const edition=row&&!d.archived?' data-vw-project="'+row.id+'" data-vw-reading="'+esc(d.id)+'" data-vw-mark="'+ProjectPaper.mark(d)+'"':'';
     const b=d.basis;
     const origin=b?'<small class="vm-provenance">'+esc(['第 '+b.segment+' 段',b.scope==='overview'?'全部版位概览':'报告选定范围',
       b.source==='external'?'外部取数':'工作区数据',b.method==='did'?'DID':'普通实验',b.last&&'最近配对日 '+b.last].filter(Boolean).join(' · '))+'</small>':'';
-    return '<article class="vw-article">'+origin+(d.assistant&&!d.body.startsWith(d.assistant==='company'?'> 公司 AI 生成 ·':'> 助理整理 ·')?'<small class="vm-provenance">'+(d.assistant==='company'?'含公司 AI 生成内容':'含助理整理内容')+' · 请核对原始依据</small>':'')+'<h1>'+esc(d.title)+'</h1>'+ProjectDocs.markdown(d.body)+'</article>';
+    return '<article class="vw-article"'+edition+'>'+origin+(d.assistant&&!d.body.startsWith(d.assistant==='company'?'> 公司 AI 生成 ·':'> 助理整理 ·')?'<small class="vm-provenance">'+(d.assistant==='company'?'含公司 AI 生成内容':'含助理整理内容')+' · 请核对原始依据</small>':'')+'<h1>'+esc(d.title)+'</h1>'+ProjectDocs.markdown(d.body,!!edition)+'</article>';
   }
   function reader(row,d,locked){
     return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+'</span><div>'+
@@ -89,7 +90,7 @@ globalThis.ProjectWriter=(()=>{
       (!locked&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'?
         act('follow',icon('flag')+' 记录跟进','outline'):'')+
       (!locked?act('archive',d.archived?'恢复文档':'归档','v-link')+(!d.archived?act('edit','编辑','primary'):''):'')+
-      '</div></div>'+ProjectExtract.panel(row,d,locked)+article(d);
+      '</div></div>'+ProjectExtract.panel(row,d,locked)+article(d,row);
   }
   function editor(row,d,draft){
     const value=draft||d||{kind:'方案',title:'',body:''};
@@ -302,7 +303,7 @@ globalThis.ProjectWriter=(()=>{
     saving=true;
     try{
       // Demo demand edits live in memory. Persist the documents separately for reload.
-      const demoKey=demoMode?ProjectSpace.userKey()+suffix(row):'';
+      const account=ProjectSpace.userKey(),demoKey=demoMode?account+suffix(row):'';
       const snapshot=demoKey?localStorage.getItem(demoKey):null;
       if(demoKey)localStorage.setItem(demoKey,JSON.stringify(next));
       const updated={...row,projectDocs:next,updated:at,logs:[...row.logs,{at,text:note}]};
@@ -312,6 +313,7 @@ globalThis.ProjectWriter=(()=>{
         }
         throw Error('未保存，请核对需求和网络后重试。');
       }
+      if(row.visibility!=='private')ProjectSync.announce(account,row.id);
     }finally{saving=false;}
   }
   function mount(root,row,id){

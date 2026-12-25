@@ -1,0 +1,146 @@
+'use strict';
+// A local question about the open reader is different from a question about
+// project status. Pin it to the saved edition on screen, never to the first
+// item we happen to find in the project's document list.
+globalThis.ProjectPaper=(()=>{
+  const names={decision:'决定',hypothesis:'待验证',blocker:'阻塞',follow:'待办',progress:'进展'};
+  const mark=d=>ProjectDocs.mark([d.id,d.version,d.title,d.body,d.kind,d.assistant]);
+  function question(text){
+    const q=String(text||'').replace(/\s+/g,'').replace(/[？?。！!]+$/,'');
+    if(!/^(?:请问|请|帮我)?(?:找出|看看|查看|梳理|列出|总结|查一下|核对|整理)?(?:这[篇份个张条]|本篇|当前(?:这[篇份个])?|正在[读看]的?)(?:文档|方案|会议纪要|纪要|笔记|报告|分析稿)|^(?:请|帮我)?(?:看看|核对|查看|提取)?(?:本文|这份材料|本次纪要)/.test(q))return '';
+    if(q.length>76||/修改|状态改|调流量|改为|切换到|换成|另存|归档|转为|发给|写一|起草/.test(q))return '';
+    if(/引用|依据|来源|过期|更新了|原文在哪/.test(q))return 'sources';
+    if(/待办|下一步|行动项|跟进|后续|要做|要处理/.test(q))return 'follow';
+    if(/决定|决议|拍板/.test(q))return 'decision';
+    if(/待验证|假设|猜想/.test(q))return 'hypothesis';
+    if(/卡点|阻塞|卡在/.test(q))return 'blocker';
+    if(/进展|进度/.test(q))return 'progress';
+    if(/要点|重点|主要|总结|概括|讲了什么|写了什么|说了什么|内容|大纲|提纲|摘要/.test(q))return 'summary';
+    return '';
+  }
+  const eligible=row=>!!row&&row.visibility!=='private'&&!row.archived&&!workspaceState.access?.restricted;
+  function visible(row){
+    if(!eligible(row))return;
+    const route=ProjectSpace.route(location.hash);
+    if(route?.[1]!==String(row.id)||route[2]!=='docs')return;
+    const target=document.querySelector('[data-paper] > [data-vw-reading]')?.dataset;
+    if(!target||target.vwProject!==String(row.id)||route[3]&&route[3]!==target.vwReading)return;
+    const d=ProjectWriter.docs(row).find(doc=>doc.id===target.vwReading&&!doc.archived);
+    if(d&&mark(d)===target.vwMark&&(!route[4]||+route[4]===d.version))return d;
+  }
+  function current(row,ref){
+    if(!eligible(row)||!ref)return false;
+    const d=ProjectWriter.docs(row).find(doc=>doc.id===ref.id&&!doc.archived);
+    return !!d&&row.id===ref.project&&ref.version===d.version&&ref.mark===mark(d);
+  }
+  const ref=(row,d)=>({project:row.id,id:d.id,version:d.version,mark:mark(d)});
+  const citation=(d,line)=>({type:'docs',id:d.id,version:d.version,...(line?{line}:{})});
+  function links(row,d){
+    const found=new Map();
+    let other=false;
+    for(const [i,raw] of d.body.split(/\r?\n/).entries()){
+      for(const path of ProjectDocs.localLinks(raw)){
+        const link=ProjectCitations.reference(row.id,ProjectSpace.route(path));
+        if(!link){other=true;continue;}
+        const label=JSON.stringify([link.type,link.id,link.version]);
+        if(!found.has(label))found.set(label,{...link,line:i+1});
+      }
+    }
+    return {list:[...found.values()],other};
+  }
+  function references(d,docs,entries,data,keys){
+    const records=[];
+    let issues=0;
+    for(const link of entries){
+      if(link.type!=='docs'&&!keys.has(link.type+'/'+link.id))continue;
+      const type={memory:'手记',docs:'项目文档',follow:'跟进'}[link.type];
+      const list={memory:data.items,docs,follow:data.feedback}[link.type];
+      const head=list.find(i=>i.id===link.id);
+      const note=ProjectCitations.describe(link,head);
+      if(note&&!note.live)issues++;
+      records.push({group:'document',title:type+(link.version?' v'+link.version:'')+(link.line?' · 第 '+link.line+' 行':''),
+        text:note?.text||'与当前版本一致',source:citation(d,link.line),changed:!!note&&!note.live});
+    }
+    records.sort((a,b)=>Number(b.changed)-Number(a.changed));
+    return {records,issues};
+  }
+  const clip=t=>t.length>180?t.slice(0,179)+'…':t;
+  function outline(d){
+    const result=[];
+    let fence='';
+    for(const [i,raw] of d.body.split(/\r?\n/).entries()){
+      const s=raw.trim(),delimiter=/^(\x60{3,}|~{3,})/.exec(s)?.[1];
+      if(delimiter){
+        if(!fence)fence=delimiter;
+        else if(s.startsWith(fence)&&!s.slice(delimiter.length).trim())fence='';
+        continue;
+      }
+      const title=!fence&&!/^(?: {4}|\t)/.test(raw)&&/^#{1,6}\s+(.+)$/.exec(s);
+      if(title)result.push({group:'document',title:'标题 · 第 '+(i+1)+' 行',text:clip(title[1]),source:citation(d,i+1)});
+    }
+    return result;
+  }
+  function read(row,d,mode,docs,linked,data,batch){
+    const list=linked.list;
+    const generated=ProjectDocs.generated(d),cited=linked.other||list.length>0;
+    // Derivative prose could restate a withdrawn decision. In these documents
+    // show provenance and changed links, never regenerate the statement.
+    const reviewOnly=mode==='sources'||!!generated||cited;
+    const paper={...ref(row,d),reviewOnly,mode};
+    const result={paper,title:d.title+' · v'+d.version,lines:[]};
+    const notes=[];
+    if(reviewOnly){
+      if(generated)notes.push(generated==='company'?'公司 AI 生成，内容尚需核实。':'助理整理，请核对原始依据。');
+      if(cited&&mode!=='sources')notes.push('本文引用了其他记录，仅核对出处，避免复述已变化的内容。');
+      const {records,issues}=references(d,docs,list,data,batch.keys);
+      if(records.length)notes.push('核对 '+records.length+' 条引用，'+issues+' 条需回看。');
+      if(!list.length&&!linked.other)notes.push('没有带版本的项目内引用。');
+      if(linked.other||batch.skipped)notes.push('部分链接未核对，请查看原文。');
+      if(!records.length)records.push({title:d.kind,text:'查看已保存的原文',source:citation(d)});
+      result.lines=records.slice(0,6);
+      if(records.length>6)notes.push('先列 6 条，需回看的引用排在前面。');
+      notes.push('未读取外链正文。');
+    }else{
+      const items=FlowExtract.items(d).filter(r=>mode==='summary'||r.intent===mode);
+      let lines=items.map(i=>({group:'document',title:names[i.intent]+' · 第 '+i.line+' 行',text:clip(i.text),source:citation(d,i.line)}));
+      if(!lines.length&&mode==='summary')lines=outline(d);
+      if(!lines.length)notes.push(mode==='summary'?'未找到明确标注的要点或标题，请查看原文。':'这版文档未找到明确的'+names[mode]+'。');
+      if(lines.length>6)notes.push('共 '+lines.length+' 条，先列前 6 条。');
+      result.lines=lines.slice(0,6);
+      notes.push('按保存原文摘录。项目状态和跟进以工作台登记为准。');
+    }
+    result.notice=notes.join(' ');
+    return result;
+  }
+  const changed=()=>Object.assign(Error('文档或可见范围有变化，请重新打开原文。'),{staleWorkspace:true});
+  async function answer(row,mode,prior){
+    const d=visible(row);
+    if(!d&&prior)throw changed();
+    if(!d||prior&&(prior.id!==d.id||prior.project!==row.id))
+      return {title:'请先打开要查看的文档',lines:[],notice:'在项目文档里打开已保存的当前版本，再问本文的要点、待办或依据。草稿和归档文档不参与查阅。'};
+    const store=FlowMemoryStore.open(row),paper=ref(row,d);
+    if(!store.current()||!store.expected)throw changed();
+    const linked=links(row,d),batch=ProjectCitations.batch(linked.list);
+    let data;
+    try{data=await store.load({...batch.params,shared:1});}
+    catch(error){
+      if([401,403,404].includes(error.status))throw changed();
+      throw Error('暂时无法核对文档版本，请稍后重试。');
+    }
+    const now=visible(row);
+    if(!store.current()||data.version!==store.expected||data.personal!==false||data.archived!==false||
+       !Array.isArray(data.items)||!Array.isArray(data.feedback)||!now||paper.mark!==mark(now))throw changed();
+    return read(row,d,mode,ProjectWriter.docs(row),linked,data,batch);
+  }
+  function focus(row,source){
+    const d=visible(row);
+    if(!d||d.id!==source.id||source.version!==d.version||!Number.isSafeInteger(source.line))return false;
+    const target=document.querySelector('[data-vw-reading] [data-vw-line="'+source.line+'"]');
+    if(!target)return false;
+    target.tabIndex=-1;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'center'});
+    return true;
+  }
+  return {question,mark,visible,current,ref,links,read,answer,focus};
+})();

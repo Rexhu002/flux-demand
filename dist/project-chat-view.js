@@ -11,6 +11,15 @@ globalThis.ProjectChatView=(()=>{
       (hasArms?btn('sid','换 SID')+btn('split','调流量'):'')+
       '<small>仅填入模板，发送后还需确认。</small></div></details>';
   }
+  function paper(d){
+    if(!d)return '';
+    const derived=ProjectDocs.generated(d)||!ProjectDocs.localLinks(d.body).next().done;
+    const shortcut=(ask,text)=>'<button type="button" class="scene-link" data-vm-continue="'+ask+'">'+text+'</button>';
+    return '<div class="pc-paper" role="group" aria-label="在本地查阅当前文档"><span title="'+esc(d.title)+'">'+
+      '本文 · '+esc(d.title)+'</span><small>v'+d.version+'</small>'+
+      (derived?'':shortcut('这篇文档有哪些要点？','看要点')+shortcut('这篇文档还有哪些待办？','查待办'))+
+      shortcut('这篇文档的引用有变化吗？','核对引用')+'</div>';
+  }
   function prefill(root,input,apply,status=''){
     const menu=root.querySelector('.pc-change');
     if(menu)menu.open=false;
@@ -79,5 +88,5 @@ globalThis.ProjectChatView=(()=>{
       (answer.notice?'<small class="pc-explain">'+esc(answer.notice)+'</small>':'')+
       '<div class="pc-answer-actions">'+(answer.story||answer.browse?links({...answer,lines:[]}):'')+actions+'</div></div>';
   }
-  return {shortcuts,bind,reply,prefill};
+  return {shortcuts,bind,reply,prefill,paper};
 })();

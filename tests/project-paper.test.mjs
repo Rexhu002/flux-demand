@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../dist/project-docs.js';
+import '../dist/project-citations.js';
+import '../dist/memory-extract.js';
+import '../dist/project-paper.js';
+
+const {question,read}=ProjectPaper;
+const row={id:1001},doc={id:'minutes',title:'回收会议',version:2,kind:'会议纪要',
+  body:'## 已确认事项\r\n- 复核有效日\r\n\r\n## 待跟进\r\n- 核对分区\r\n- [x] 已完成\r\n> 待办：演示\r\n## 待验证\r\n- 差异可能来自覆盖'};
+const parse=(d,mode='summary',list=[],items=[])=>read(row,d,mode,[d],{list,other:false},{items,feedback:[]},ProjectCitations.batch(list));
+test('reader questions refer specifically to the open document, never generic project tasks or change requests',()=>{
+  for(const [q,mode] of [
+    ['这篇文档还有哪些待办？','follow'],['本次纪要的决定是什么','decision'],['请帮我修改这份文档',''],
+    ['本文有哪些假设？','hypothesis'],['这份材料有哪些要点','summary'],['核对本文的依据','sources'],
+    ['当前文档的进展','progress'],['这份方案的卡点','blocker'],['这周做了什么？',''],
+    ['项目有哪些待办',''],['文档引用有变化吗',''],['状态改为暂停',''],['这篇文档的决定改为取消','']
+  ])assert.equal(question(q),mode,q);
+});
+test('local document answers use original line numbers and the same candidate definitions as the document reader',()=>{
+  const result=parse(doc);
+  assert.deepEqual(result.lines.map(r=>[r.source.line,r.source.id,r.source.version,r.text]),
+    [[2,'minutes',2,'复核有效日'],[5,'minutes',2,'核对分区'],[9,'minutes',2,'差异可能来自覆盖']]);
+  assert.deepEqual(parse(doc,'follow').lines.map(r=>r.source.line),[5]);
+  assert.equal(result.paper.reviewOnly,false);
+  assert.match(parse(doc,'blocker').notice,/未找到明确的阻塞/);
+  const html=ProjectDocs.markdown(doc.body,true);
+  assert.match(html,/<li data-vw-line="5">核对分区<\/li>/);
+  assert.doesNotMatch(ProjectDocs.markdown(doc.body),/data-vw-line/);
+  const outline=parse({...doc,body:'~~~\n## 示例\n~~~\n## 业务背景\n普通文字\n## 结果'});
+  assert.deepEqual(outline.lines.map(r=>r.source.line),[4,6]);
+  const many=parse({...doc,body:Array.from({length:9},(_,i)=>'待办：核对素材 '+i).join('\n')});
+  assert.equal(many.lines.length,6);assert.match(many.notice,/共 9 条/);
+});
+test('derived drafts and stale links expose citation status only, never turn withdrawn words into active claims',()=>{
+  for(const assistant of ['local','company']){
+    const reply=parse({...doc,assistant},'decision');
+    assert.ok(reply.paper.reviewOnly);
+    assert.doesNotMatch(JSON.stringify(reply),/复核有效日|差异可能来自覆盖/);
+  }
+  const stale=parse(doc,'summary',[
+    {type:'memory',id:'r',version:1},{type:'memory',id:'s',version:1},{type:'docs',id:'other',version:1}
+  ],[{id:'r',state:'withdrawn',version:2},{id:'s',state:'open',version:3}]);
+  assert.match(stale.notice,/3 条需回看/);
+  assert.match(JSON.stringify(stale.lines),/已撤回.*新版 v3.*来源不可见/);
+  assert.doesNotMatch(JSON.stringify(stale),/复核有效日|差异可能来自覆盖/);
+  assert.equal(parse(doc,'sources').paper.reviewOnly,true);
+});

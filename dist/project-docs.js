@@ -96,7 +96,7 @@ globalThis.ProjectDocs=(()=>{
     return false;
   }
   const generated=d=>d.assistant||(/^>\s*公司 AI 生成/m.test(d.body)?'company':/^>\s*助理整理/m.test(d.body)?'local':'');
-  function markdown(src){
+  function markdown(src,locate=false){
     const escape=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     function inline(s){
       let html='',pos=0;
@@ -115,8 +115,9 @@ globalThis.ProjectDocs=(()=>{
       }
       return html+escape(s.slice(pos));
     }
-    let html='',list='';
+    let html='',list='',number=0;
     for(const line of src.split(/\r?\n/)){
+      number++;
       const match=/^(#{1,3}|[-*]|\d+\.|>)\s+(.+)$/.exec(line);
       const tag=match?(match[1].startsWith('#')?'h'+(match[1].length+1):match[1]==='>'?'blockquote':'li'):'p';
       const group=tag==='li'?(/\d/.test(match[1])?'ol':'ul'):'';
@@ -125,7 +126,7 @@ globalThis.ProjectDocs=(()=>{
         if(group)html+='<'+group+'>';
         list=group;
       }
-      if(line.trim())html+='<'+tag+'>'+inline(match?.[2]||line)+'</'+tag+'>';
+      if(line.trim())html+='<'+tag+(locate?' data-vw-line="'+number+'"':'')+'>'+inline(match?.[2]||line)+'</'+tag+'>';
     }
     return html+(list?'</'+list+'>':'');
   }
