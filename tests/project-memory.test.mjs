@@ -745,3 +745,31 @@ test('current status reports respect an earlier change, later recovery, pending 
   assert.match(gap.lines[0].text,/待排期/);
   assert.match(gap.notice,/手记暂时无法读取.*状态建议暂时无法读取/);
 });
+
+test('status evidence requires the current project itself to change, not a subtask, quote or other project',async t=>{
+  const h=await setup(t);
+  const hint=text=>FlowMemory.statusHint({kind:'progress',text,state:'open'});
+  for(const [text,state] of [['研发已经开始开发','开发中'],['进展：今天开始实验','实验中'],
+    ['刚才，项目已暂停','暂停'],['项目已进入待排期','待排期'],['项目已结束调研',''],
+    ['“项目已经暂停了”，是上周的结论',''],['项目已暂停。随后项目进入开发阶段','']])
+    assert.equal(hint(text),state,text);
+  for(const text of ['研发已开工单','研发已开始开发者测试','项目已结束第一阶段','今天项目已结束调研','项目已结束前的安排',
+    '项目已暂停排期','决定暂停实验组 C','之前项目已暂停，现在在开发','如果需求已结束，再整理文档','等项目已结束后再看',
+    '下个月项目已结束','参照上次的记录：项目已结束','旧项目已暂停，当前需求继续','群里有人说项目已暂停',
+    '文档写着“项目已结束”','如流里说研发已开工。','产品说项目已暂停','项目已暂停，只是举例','项目已暂停是旧记录',
+    '素材实验已暂停','我估计项目已结束','项目已暂停，需求已结束','项目状态是否为暂停','需求已暂停了么',
+    '可能今天开始实验','项目要暂停','项目状态改为暂停','当前状态：实验中？','产品设计已完成','研发已排期'])
+    assert.equal(hint(text),'',text);
+  const current=await recordStatus(h);
+  for(const text of ['研发已开工单','文档写着项目已结束','其他项目已进入开发阶段'])await recordStatus(h,text);
+  const read=async()=>(await ok(h.call(entry+'&view=attention&ids=1'))).projects[0].items.filter(n=>n.hint);
+  assert.equal((await read())[0].id,current.id);
+  for(const [state,text] of [['待排期','这个需求目前待排期'],['产品方案设计','项目已进入产品方案设计'],
+    ['技术/设计方案产出','当前项目状态是技术/设计方案产出'],['开发中','项目已进入开发中'],['实验中','本项目现在处于实验中'],
+    ['暂停','需求状态是暂停'],['已结束','该需求已结束。']]){
+    assert.equal(hint(text),state,text);
+    const n=await recordStatus(h,text);
+    const [candidate]=await read();
+    assert.deepEqual([candidate.id,candidate.hint],[n.id,state],text);
+  }
+});

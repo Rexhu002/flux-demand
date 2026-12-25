@@ -1,4 +1,5 @@
 import '../dist/project-docs.js';
+import '../dist/agent-intent.js';
 import '../dist/memory-extract.js';
 import '../dist/memory-proof.js';
 import '../dist/memory-matches.js';

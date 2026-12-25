@@ -199,13 +199,29 @@ globalThis.FlowMemory=(()=>{
   function statusHint(item,current){
     if(!item||item.origin||item.state!=='open'||!['progress','decision'].includes(item.kind))return '';
     const text=item.text.trim();
-    if(statusQuestion(text)||/[?？]|是否|如果|考虑|不|未|计划|准备|可能|下周|预计|明天|打算|建议|之后|等到|假设|暂缓|取消|没有|恢复|重启|以为|听说|上周|去年|上次|曾经|历史|此前|过去|后来|已经重新|吗|呢/.test(text))return '';
-    const choices=[['暂停',/(?:项目|需求|实验|决定|确认)(?:已|已经|先|暂时|要)?暂停(?:项目|需求|实验|了|推进|$|[，,。； ])/],
-      ['实验中',/(?:已经|已|正式|今天)开始实验(?:了|$|[，,。； ])|(?:项目|需求)(?:已|已经)进入实验阶段/],
-      ['开发中',/(?:研发|项目|需求)(?:已经|已)?(?:开始开发|进入开发阶段|开工)/],
-      ['已结束',/(?:项目|需求)(?:已经|已)结束/]];
-    const found=choices.filter(([,pattern])=>pattern.test(text));
-    return found.length===1&&found[0][0]!==current?found[0][0]:'';
+    if(statusQuestion(text)||/[?？]|是否|如果|考虑|不|未|计划|准备|可能|下周|预计|明天|打算|建议|之后|等到|假设|暂缓|取消|没有|恢复|重启|以为|听说|上周|去年|上次|曾经|历史|此前|过去|后来|已经重新|吗|呢|举例|示例|误报|误写|误传|说错|写错|旧记录|待核实|待确认|转述|模拟/.test(text))return '';
+    // Match a complete, leading assertion about this project. A quote, the
+    // end of a subtask or "研发已开工单" is not a project state transition.
+    const lead=text.replace(/^(?:进展|确认|状态更新)\s*[：:]\s*/,'');
+    const parts=lead.replace(/^(?:目前|现在|当前|今日|今天|刚刚|刚才)[，,\s]*/,'').split(/[，,。；;！!\n]/);
+    const first=parts.shift().trim();
+    const other=parts.join('');
+    if(/暂停|开工|开发中|开始开发|进入开发|结束|开始实验|启动实验|实验中|进入实验|待排期|产品方案设计|技术\/设计方案产出/.test(other))return '';
+    const subject=/^(?:本|该|这个|这条)?(?:项目|需求)/;
+    const declared=subject.test(first);
+    const clause=first.replace(subject,'').replace(/^(?:目前|当前|现在|现已|已经|已|正式|仍然|依然|仍)/,'');
+    const literal=clause.replace(/^(?:状态\s*(?:是|为|[：:])\s*|进入|处于|转入)/,'');
+    let state='';
+    if((declared||/^状态/.test(first))&&globalThis.FlowProjectStates?.includes(literal))state=literal;
+    else if(declared&&/^结束了?$/.test(clause))state='已结束';
+    else if(declared&&/^(?:暂时|先)?暂停(?:了|推进)?$/.test(clause)||
+      /^(?:实验(?:已|已经|先|暂时)?|(?:我|我们|大家|团队)?(?:已|已经)?(?:决定|确认)(?:暂时|先)?)暂停(?:实验|项目|需求|了|推进)?$/.test(first))state='暂停';
+    else if(declared&&/^(?:进入实验阶段|开始实验|启动实验)了?$/.test(clause)||
+      /^(?:已|已经|正式)(?:开始|启动)实验了?$/.test(first)||
+      /^(?:今天|今日|刚刚|刚才)/.test(lead)&&/^(?:开始|启动)实验了?$/.test(first))state='实验中';
+    else if((declared||/^研发/.test(first))&&/^(?:开始开发|进入开发阶段|开工)了?$/.test(
+      declared?clause:first.replace(/^研发(?:已经|已|正式)?/,'')))state='开发中';
+    return state!==current?state:'';
   }
   return {review,statusHint,statusQuestion,kinds,states,operations,stateName,sourceName,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
     replacementAllowed,replacementCommand};

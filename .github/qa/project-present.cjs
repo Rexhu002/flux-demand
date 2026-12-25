@@ -138,6 +138,20 @@ module.exports=async function present(page,projects,out,query){
     assert.equal((await query()).revision,snapshot.revision+1);
   }
   assert.deepEqual(network.filter(([method,path])=>method==='POST'&&!path.includes('decision')&&path!=='/api/project-memory'),[]);
+  await page.setViewportSize({width:1280,height:800});
+  if(!await agent.isVisible())await q('.v-heading [data-agent-chat]').click();
+  await input.fill('当前项目状态是技术/设计方案产出');
+  await agent.locator('.pc-compose [type=submit]').click();
+  await agent.locator('.pc-journal [type=submit]').click();
+  const receipt=agent.locator('.pj-receipt').last();
+  await seen(receipt,/核对状态 → 技术\/设计方案产出/);
+  await receipt.locator('[data-pj-status]').click();
+  await seen(agent.locator('.pc-prepared'),/手记 v1/);
+  assert.equal(await input.inputValue(),'状态改为技术/设计方案产出');
+  await agent.locator('.pc-compose [type=submit]').click();
+  await seen(agent,/已生成预览/);
+  await seen(agent.locator('[data-suggestion]').filter({has:page.locator('[data-pi=source]')}),/技术\/设计方案产出/);
+  if(query)assert.equal((await query()).records.demands.find(r=>r.id===id).state,'待排期');
   assert.deepEqual(errors,[]);
   console.log('PASS '+mode+' two status surfaces, local-only read, versioned evidence, pending counts, rejection, recovery and gaps');
 };

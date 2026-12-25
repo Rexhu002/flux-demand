@@ -12,7 +12,8 @@ globalThis.ProjectFocus=(()=>{
   const parts=list=>list.filter(Boolean).join(' · ');
   // A cheap, deliberately broad prefilter shared with SQLite. The phrase
   // check below only chooses candidates. FlowMemory.statusHint is authoritative.
-  const statusTerms=['暂停','开始实验','进入实验阶段','开始开发','进入开发阶段','开工','结束','恢复','重启'];
+  const statusTerms=[...new Set(['暂停','开始实验','启动实验','进入实验阶段','开始开发','进入开发阶段',
+    '开工','结束','恢复','重启',...(globalThis.FlowProjectStates||[])])];
   const statusLimit=32;
   function cleared(text){
     return /^(?:今天|目前|确认|决定)?(?:需求|项目|实验)(?:已经|已|正式)?(?:恢复(?:了|推进|运行|开发)?|重启(?:了)?|取消暂停|不再暂停)(?:$|[。，,； ])/u.test(text.trim())&&

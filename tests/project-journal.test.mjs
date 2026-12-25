@@ -68,3 +68,15 @@ test('a chat handnote is an attributed user statement and cannot claim to be an 
   const source=[{item:edit},{item:{...edit,via:null}},{item:{origin:{kind:'message'}}}];
   assert.deepEqual(FlowStory.select(source,{origin:'chat'}),[source[0]]);
 });
+
+test('literal status statements for every project stage offer a journal preview without an immediate change',()=>{
+  for(const state of FlowProjectStates){
+    const text='当前项目状态是'+state;
+    assert.equal(FlowProjectChat.resolve(text,[project],'1001','2026-12-01').intent,undefined);
+    assert.deepEqual(capture(text),{kind:'progress',text},text);
+    assert.equal(FlowMemory.statusHint({text,state:'open',kind:'progress'},''),state,text);
+    assert.equal(FlowMemory.statusHint({text,state:'open',kind:'progress'},state),'');
+  }
+  assert.equal(FlowProjectChat.resolve('状态改为暂停',[project],'1001','2026-12-01').intent.values.state,'暂停');
+  assert.equal(ProjectJournal.candidate('状态改为暂停',project,false,true),null);
+});
