@@ -222,6 +222,7 @@ globalThis.FlowProjectChat=(()=>{
       }
       function chatTurn(m,i){
         if(m.modelTurn&&!ProjectModelTurn.prior(m.modelTurn,project(row)))expire(m);
+        if(m.answer?.library&&!ProjectLibrary.current(project(row),m.answer)){m.reload=true;expire(m);}
         if(m.answer?.paper&&!ProjectPaper.current(project(row),m.answer.paper)){m.reload=true;expire(m);}
         if(m.answer?.statusCheck&&m.answer.registration!==ProjectContext.statusStamp(project(row)))expire(m);
         if(m.stale)return '<div class="pc-assistant">'+expired(m)+'</div>';
@@ -436,7 +437,7 @@ globalThis.FlowProjectChat=(()=>{
         }
         if(destination?.line){
           root.closest('dialog')?.close();
-          if(!ProjectPaper.focus(project(row),destination.line))location.hash=destination.href;
+          ProjectLibrary.go(project(row),destination.line);
           return;
         }
         if(destination?.startsWith('handled/'))return pending(String(row.id),true,destination.slice(8));
@@ -534,7 +535,8 @@ globalThis.FlowProjectChat=(()=>{
         const period=lookup&&(ProjectPeriod.forProject(input.value,row)||prior?.project===selected&&
           prior?.answer?.period&&ProjectPeriod.move(input.value,prior.answer));
         const paperQuery=lookup&&(ProjectPaper.question(input.value)||ProjectPaper.move(input.value,prior?.answer?.paper));
-        const local=update||period||paperQuery;
+        const lookupDoc=lookup&&(ProjectLibrary.parse(input.value)||ProjectLibrary.move(input.value,prior?.answer?.library));
+        const local=update||period||paperQuery||lookupDoc;
         form.toggleAttribute('data-minutes',!!plan);
         if(context){
           if(local){context.open=false;preview?.close();}
@@ -546,7 +548,7 @@ globalThis.FlowProjectChat=(()=>{
           journal.hidden=!!prepared;
           journal.disabled=!!form.dataset.sending||input.value.length>2000;
         }
-        send.textContent=prepared?'生成建议':paperQuery?'查本文':update?'写同步稿':period?'查记录':!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
+        send.textContent=prepared?'生成建议':lookupDoc?'找文档':paperQuery?'查本文':update?'写同步稿':period?'查记录':!plan?'发送':plan.kind==='minutes'?'整理纪要':plan.kind==='limit'?'请精简':'转为文档';
         footer.hidden=!!prepared;
         footer.textContent=local?'只在本项目整理，未发给模型或群聊。':!plan?originalHint:plan.hint||'仅将你的文字带入本项目的草稿，保存后逐条确认。不会发送给模型。';
       }
@@ -589,7 +591,9 @@ globalThis.FlowProjectChat=(()=>{
           }catch(error){notice(error.message,true);}
           return;
         }
-        const res=resolve(text,targets(),selected,reportToday(),shortcut);
+        const lookupDoc=!manual&&inProjects()&&ProjectLibrary.parse(text);
+        if(lookupDoc&&!project(row))return notice('请先选择一个项目，再查找文档。',true);
+        const res=lookupDoc?{row}:resolve(text,targets(),selected,reportToday(),shortcut);
         if(companyModel&&inProjects()&&selected&&res.row&&String(res.row.id)!==selected&&!res.intent&&!manual){
           notice('这次提问指向 AD-'+res.row.id+'。请先从上方切换项目并核对发送材料。',true);
           return;
@@ -625,7 +629,7 @@ globalThis.FlowProjectChat=(()=>{
         const prior=memory.at(-1);
         const lastPaper=inProjects()&&prior?.project===selected&&prior.answer?.paper;
         const move=!manual&&!res.intent&&lastPaper&&ProjectPaper.move(text,lastPaper);
-        const inquiry=!manual&&!res.intent&&inProjects()&&(move?lastPaper.mode:ProjectPaper.question(text));
+        const inquiry=!lookupDoc&&!manual&&!res.intent&&inProjects()&&(move?lastPaper.mode:ProjectPaper.question(text));
         if(inquiry){
           if(!res.row||!project(row)||String(res.row.id)!==selected||!paper){
             notice('请先在当前项目打开已保存的文档。草稿、旧版本和归档文档不参与查阅。',true);
@@ -655,7 +659,7 @@ globalThis.FlowProjectChat=(()=>{
         }
         const planned=!manual&&!res.intent&&project(res.row)&&String(res.row.id)===selected&&
           ProjectRecall.plan(res.row,text,prior?.role==='assistant'&&prior.project===selected?prior.answer:null);
-        const follow=!companyModel||['uses','transition','period'].includes(planned?.action)?planned:null;
+        const follow=!companyModel||['uses','transition','period','library'].includes(planned?.action)?planned:null;
         if(follow){
           const ticket=++request,outdated=ProjectSync.reading();
           if(!shortcut)draft='';
@@ -664,12 +668,18 @@ globalThis.FlowProjectChat=(()=>{
             const answer=await ProjectRecall.read(project(res.row),follow,prior?.answer);
             if(request!==ticket||!root.contains(form))return;
             turn('user',text);
-            const t=turn('assistant',FlowEvidence.text(answer),'本项目 · 本地追问',answer,follow);
+            const t=turn('assistant',FlowEvidence.text(answer),answer.library?'本地查阅 · 项目文档':'本项目 · 本地追问',answer,follow);
             if(outdated(answer,selected))expire(t);
           }catch(error){
             if(request!==ticket||!root.contains(form))return;
-            if(!draft&&!shortcut)draft=text;
-            notice(error.message,true);
+            if(follow.action==='library'&&error.staleWorkspace){
+              turn('user',text);
+              const t=turn('assistant','','本地查阅 · 项目文档',{},follow);
+              t.reload=true;expire(t);
+            }else{
+              if(!draft&&!shortcut)draft=text;
+              notice(error.message,true);
+            }
           }
           show();root.querySelector('.pc-compose textarea')?.focus();return;
         }

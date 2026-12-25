@@ -320,6 +320,7 @@ globalThis.ProjectWriter=(()=>{
     const host=root.querySelector('[data-paper]'),d=selected(row,id),locked=row.archived||workspaceState.access?.publicReadOnly;
     if(!host)return;
     ProjectExtract.mount(host,row,d);
+    ProjectLibrary.arrive(row,d);
     const citations=ProjectCitations.mount(host,row);
     const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0,basis;

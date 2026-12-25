@@ -278,6 +278,8 @@
 !dist/project-citations.js
 !dist/project-doc-review.js
 !dist/project-paper.js
+!dist/project-library.js
+!tests/project-library.test.mjs
 !tests/project-paper.test.mjs
 !dist/project-writer.js
 !dist/project-extract.js

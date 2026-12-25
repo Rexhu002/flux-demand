@@ -31,6 +31,8 @@ globalThis.ProjectRecall=(()=>{
     });
   }
   function plan(row,text,answer){
+    const lookup=row&&(globalThis.ProjectLibrary?.parse(text)||globalThis.ProjectLibrary?.move(text,answer?.library));
+    if(lookup)return {demand:row.id,action:'library',lookup};
     const period=row&&answer?.period&&globalThis.ProjectPeriod?.move(text,answer);
     if(period)return {demand:row.id,action:'period',...period};
     if(row&&answer?.statusCheck&&!answer.transition&&
@@ -66,6 +68,10 @@ globalThis.ProjectRecall=(()=>{
     const buttons=reviewOnly?[]:answer?.choices?.map(c=>({key:'第'+c.order+'条',label:'第 '+c.order+' 条 · '+c.title}))||
       prompt(answer).map(label=>({key:label,label}));
     if(answer?.review)buttons.push(answer.review);
+    if(answer?.library){
+      if(answer.library.offset)buttons.push({key:'上页文档',label:'上页文档'});
+      if(answer.library.more)buttons.push({key:'更多文档',label:'更多文档'});
+    }
     if(answer?.period){
       if(answer.paging?.past.length)buttons.push({key:'上一页',label:'较新记录'});
       if(answer.paging?.more)buttons.push({key:'下一页',label:'更早记录'});
@@ -73,7 +79,7 @@ globalThis.ProjectRecall=(()=>{
       buttons.push({key:other+'有什么进展？',label:'看'+other});
     }
     if(answer?.handoffShortcut)buttons.push({key:'整理项目交接',label:'展开交接清单'});
-    return !buttons.length?'':'<div class="vm-follow-on'+(answer.choices?' vm-picks':'')+'" role="group" aria-label="继续查阅原手记">'+
+    return !buttons.length?'':'<div class="vm-follow-on'+(answer.choices?' vm-picks':'')+'" role="group" aria-label="'+(answer.library?'继续查找项目文档':'继续查阅原手记')+'">'+
       buttons.map(b=>'<button class="scene-link" type="button" data-vm-continue="'+esc(b.key)+'">'+esc(b.label)+'</button>').join('')+'</div>';
   }
   const join=xs=>xs.filter(Boolean).join(' · ');
@@ -110,6 +116,7 @@ globalThis.ProjectRecall=(()=>{
   const missing=()=>unavailable('这句话还没有对应到一条手记。请先查本项目的决定、阻塞或假设，再追问。');
   async function read(row,request,prior){
     if(!request||request.demand!==row.id||request.missing)return missing();
+    if(request.action==='library')return ProjectLibrary.read(row,request.lookup);
     if(request.action==='period')return ProjectPeriod.read(row,request.period,FlowMemoryStore.open(row),request.cursor);
     if(request.action==='transition')return ProjectContext.ask(row,'上次状态变更');
     if(request.refs){

@@ -240,7 +240,7 @@ globalThis.ProjectPaper=(()=>{
   }
   function focus(row,source){
     const d=visible(row);
-    if(!d||d.id!==source.id||source.version!==d.version||!Number.isSafeInteger(source.line))return false;
+    if(!d||d.id!==source.id||source.version!==d.version||source.mark&&source.mark!==mark(d)||!Number.isSafeInteger(source.line))return false;
     const target=document.querySelector('[data-vw-reading] [data-vw-line="'+source.line+'"]');
     if(!target)return false;
     target.tabIndex=-1;

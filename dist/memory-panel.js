@@ -97,6 +97,7 @@ globalThis.MemoryPanel=(()=>{
   }
   function citation(row,item,label){
     const s=item.source;
+    if(s.type==='docs'&&s.line)return '<a class="v-link" href="'+esc(FlowEvidence.href(row,s))+'" data-vm-doc-line="'+s.line+'">定位原文</a>';
     if(s.type==='project')return link(FlowLessons.path(s),s.memory?'回查手记 · v'+s.version:s.segment?'回查分段':'打开原项目');
     if(s.type==='inbox'&&s.receipt&&model.validId(s.id))return button('receipt-'+s.id,'处理记录');
     if(s.type==='inbox')return button(item.pending?'pending':'handled',label||'查看建议');
@@ -366,7 +367,7 @@ globalThis.MemoryPanel=(()=>{
       }
       let kind=!mode?'ask':mode.value||model.classify(t);
       if(!mode?.value&&(ProjectRecall.parse(t)||globalThis.ProjectPeriod?.forProject(t,row)||
-        (answer?.statusCheck||answer?.period)&&['transition','period'].includes(ProjectRecall.plan(row,t,answer)?.action)))kind='ask';
+        (answer?.statusCheck||answer?.period||answer?.library)&&['transition','period','library'].includes(ProjectRecall.plan(row,t,answer)?.action)))kind='ask';
       if(t&&mode&&!mode.value&&kind!=='ask'&&ProjectInbox.canTalk(row)&&
         FlowProjectChat.resolve(t,[row],String(row.id),reportToday()).intent)kind='intent';
       if(mode)mode.options[0].textContent=t&&!mode.value?'自动 · '+(model.kinds[kind]|| (kind==='ask'?'提问':'变更建议')):'自动识别';
@@ -820,6 +821,13 @@ globalThis.MemoryPanel=(()=>{
       if(n.mine&&['verify','correct','reopen','withdraw','supersede'].includes(op))revise(n,op);
     }
     root.addEventListener('click',e=>{
+      const ref=e.target.closest('[data-vm-doc-line]');
+      if(ref&&!e.defaultPrevented&&e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){
+        const r=answer?.lines.find(({source:s})=>s.type==='docs'&&s.line===+ref.dataset.vmDocLine&&
+          FlowEvidence.href(row,s)===ref.getAttribute('href'));
+        if(r&&active()){e.preventDefault();ProjectLibrary.go(row,r.source);}
+        return;
+      }
       const b=e.target.closest('button[data-memory],button[data-vm-continue]');
       if(!b||b.disabled)return;
       b.disabled=true;

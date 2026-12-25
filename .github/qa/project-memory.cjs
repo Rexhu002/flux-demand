@@ -389,6 +389,11 @@ async function main(){
     await paperPages(page,url+projects,out);
     await page.close();page=await fresh();
     await paperPages(page,url+'/?edition=v2#projects',out,query);
+    const library=require('./project-library.cjs');
+    await page.close();page=await fresh();
+    await library(page,url+projects,out);
+    await page.close();page=await fresh();
+    await library(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){
