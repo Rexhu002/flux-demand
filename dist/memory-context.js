@@ -62,6 +62,7 @@ globalThis.ProjectContext=(()=>{
       if(!store.current()||!store.expected||page.version!==store.expected||page.archived||page.personal)
         throw Object.assign(Error('项目或权限已变化，请重新进入项目。'),{staleWorkspace:true});
       if(!Number.isSafeInteger(page.cutoff))throw Error('当前服务无法核对同步稿，请先升级工作台。');
+      globalThis.MemoryPanel?.observe?.(row,page);
       const update=ProjectUpdate.build({...from(row,page.heads,page.items),feedback:feedbackRecords(),docs:ProjectWriter.docs(row),
         sample:demoMode,partial:!!page.next});
       return {...update,demandVersion:page.version,cutoff:page.cutoff,day:reportToday()};

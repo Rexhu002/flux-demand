@@ -183,6 +183,17 @@ globalThis.MemoryPanel=(()=>{
       (history?'':'<footer><div>'+actions+follow+'</div>'+button('versions','版本记录 · '+n.version)+'</footer>')+'</article>';
   }
   let cleanup,summary,pendingReview;
+  // A dated search can see a change from a different device before a local
+  // notification arrives. Re-read only this overview. Replaying a change
+  // notification here would also discard the answer that just saw it.
+  function observe(row,page){
+    const record=summary;
+    if(record?.row!==row||!record.store.current()||document.hidden||
+       page.version!==record.store.expected||page.personal!==(row.visibility==='private')||
+       !Number.isSafeInteger(page.cutoff)||!(page.cutoff>(record.observed??record.cutoff)))return;
+    record.observed=page.cutoff;
+    void record.refresh();
+  }
   function sharedSummary(row){
     if(summary?.row!==row||!summary.store.current()||row.visibility==='private')return '';
     return summary.heads.filter(n=>!n.personal).map(n=>{
@@ -529,7 +540,7 @@ globalThis.MemoryPanel=(()=>{
         identify();
         const warn=restricted?'<span class="vm-stale">项目已更新，请刷新页面后再记。</span>':'';
         if(briefHost){
-          summary=restricted?null:{row,store,heads:data.heads,cutoff:data.cutoff};
+          summary=restricted?null:{row,store,heads:data.heads,cutoff:data.cutoff,refresh};
           briefHost.innerHTML=warn||brief(row,data.heads);
           recentNotes([...data.items,...data.heads],restricted?'项目已更新，请刷新后再查看。':'');
           ProjectAttention.receive(row,restricted?null:data);
@@ -826,5 +837,5 @@ globalThis.MemoryPanel=(()=>{
     cleanup=()=>{abort.abort();resolver.reset();modal?.close();clearTimeout(delay);};
     if(retry?.question){lastRecall=retry.recall;void send(retry.question,true);}
   }
-  return {compose,page,mount,unmount,sharedSummary,directory,review,match,showMatch};
+  return {compose,page,mount,unmount,sharedSummary,observe,directory,review,match,showMatch};
 })();

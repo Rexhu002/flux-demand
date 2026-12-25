@@ -4,6 +4,7 @@ const {join}=require('node:path');
 module.exports=async function period(page,projects,out,query){
   const id=query?6420:1001,mode=query?'sqlite':'demo',q=s=>page.locator(s);
   const errors=[],writes=[],reads=[],models=[],target=projects+'/'+id;
+  let overviews=0;
   const shot=n=>page.screenshot({path:join(out,'period-'+mode+'-'+n+'.png')});
   const seen=(node,pattern)=>node.filter({hasText:pattern}).last().waitFor({timeout:5200});
   const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
@@ -19,6 +20,7 @@ module.exports=async function period(page,projects,out,query){
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{
     const url=new URL(r.url());
+    if(url.pathname==='/api/project-memory'&&url.searchParams.get('view')==='overview'&&!url.searchParams.has('from'))overviews++;
     if(r.method()==='POST')writes.push(url.pathname);
     if(url.pathname==='/api/assistant/chat')models.push(url.href);
     if(url.pathname==='/api/project-memory'&&url.searchParams.has('from'))reads.push([
@@ -35,10 +37,11 @@ module.exports=async function period(page,projects,out,query){
     finally{ProjectSync.announce=prev;}
   },{id,text});
   const source=await save('已与研发核对实验分组，继续观察两天。');
-  const before=writes.length;
+  const before=writes.length,initial=overviews;
   await input.fill('今天有什么进展');
   assert.equal(await submit.innerText(),'提问');
   await submit.click();await seen(answer,/今天项目记录.*已与研发核对/s);
+  await seen(q('[data-v-feed]'),/已与研发核对/);
   assert.equal(writes.length,before);
   assert.ok((await answer.innerText()).includes(today));
   if(query)assert.deepEqual(reads.at(-1),[today,today,String(id)]);
@@ -59,6 +62,7 @@ module.exports=async function period(page,projects,out,query){
   await submit.click();await seen(answer,/本周项目记录.*已与研发核对/s);
   assert.equal(writes.length,before);
   // New entry from another device without a local invalidation.
+  assert.equal(overviews-initial,query?1:0,'only a changed edition re-reads the overview');
   await save('刚才补录了一次回传说明');
   await answer.locator('[data-memory=draft]').click();
   await seen(output,/重新|更新|变化/);

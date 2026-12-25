@@ -4,16 +4,23 @@
 globalThis.ProjectPeriod=(()=>{
   const normalize=text=>String(text||'').trim().replace(/[ \t，,]/g,'').replace(/[。！!？?]+$/,'');
   const names={今日:'今天',昨日:'昨天',这周:'本周',这星期:'本周',上星期:'上周',本星期:'本周',这个月:'本月',上个月:'上月',这月:'本月'};
+  function asksRecap(rest){
+    const what=rest.replace(/^(?:我们)?(?:都|又|一共)?/,'');
+    return /^(?:做|干|记录|记|更新|推进|改|完成|处理)了?(?:什么|些什么|哪些|啥|哪几件)(?:内容|事情|事|工作|记录)?$/.test(what)||
+      /^(?:发生|有)了?(?:什么|些什么|哪些|啥|哪几项|多少|什么样的)(?:新|重要|新的|实际)?(?:更新|变化|进展|改动|变动|记录|进度|动态|事|事情)$/.test(what)||
+      /^发生了?(?:什么|些什么|啥)$/.test(what)||
+      /^(?:工作)?(?:记录|进展|进度|动态|回顾|更新|变化|变动)(?:如何|怎么样|有哪些|汇总|回顾|摘要)?$/.test(rest);
+  }
   function request(text,short=false){
     if(!text||text.length>86||/[\n\r]/.test(text))return '';
     let q=normalize(text);
     if(short)q=q.replace(/^(?:那么|那|再看看)/,'');
-    else q=q.replace(/^(?:请问|请|麻烦)?(?:帮我|给我)?(?:看一下|查一下|看下|查下|看看|查看|整理|汇总|总结|回顾|列出|列一下)?(?:一下|一份)?/,'');
+    else q=q.replace(/^(?:请问|请|麻烦)?(?:帮我|给我)?(?:看看|查看|看|查|整理|汇总|总结|回顾|列出|列)?(?:一下|下|一份)?/,'');
     const project=/^(?:这个|该|本|这条|当前)?(?:项目|需求)的?/;
     const match=/^(今天|今日|昨天|昨日|前天|本周|这周|上周|这星期|本星期|上星期|上月|本月|这个月|上个月|这月|上季度|本季度|今年|去年|(?:最近|近)(?:\d{1,3}|七|三|两|一)天)/.exec(q.replace(project,''));
     if(!match)return '';
     const rest=match.input.slice(match[0].length).replace(/^的/,'').replace(project,'').replace(/(?:呢|呀|啊|吗)$/,'');
-    if(short?rest:!/^(?:(?:我们|都|又|一共)?(?:做|干|记录|记|更新|推进|改|完成|处理)了?(?:什么|哪些|啥|哪几件)(?:内容|事情|事|工作|记录)?|(?:发生|有)了?(?:什么|哪些|啥|哪几项|多少|什么样的)(?:新|重要|新的|实际)?(?:更新|变化|进展|改动|记录|进度|动态|事|事情)|(?:工作)?(?:记录|进展|进度|动态|回顾|更新|变化)(?:如何|怎么样|有哪些|汇总|回顾|摘要)?)$/.test(rest))return '';
+    if(short?rest:!asksRecap(rest))return '';
     const key=match[1].replace(/^最近/,'近').replace(/[七三两一]/,v=>({七:'7',三:'3',两:'2',一:'1'})[v]);
     return names[key]||key;
   }
@@ -75,6 +82,7 @@ globalThis.ProjectPeriod=(()=>{
       throw Object.assign(Error('项目或权限已变化，请刷新后重新核对。'),{staleWorkspace:true});
     if(day!==reportToday()||page.from!==dates.from||page.through!==dates.through||!Number.isSafeInteger(page.cutoff))
       throw Error('未能核对保存日期，请确认工作台版本后重新查阅。');
+    globalThis.MemoryPanel?.observe?.(row,page);
     return build(row,key,day,page,{docs:ProjectWriter.docs(row),feedback:feedbackRecords(),refs:demandReferences(row)});
   }
   return {request,forProject,range,build,read};

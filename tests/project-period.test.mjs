@@ -18,6 +18,7 @@ test('date questions never become progress notes; statements, duties, product ch
   for(const [text,key] of [['这周做了什么','本周'],['今天有什么进展','今天'],['今天的项目进展','今天'],
     ['昨天项目有什么变化？','昨天'],['上周项目进展呢？','上周'],['本周有哪些新进展？','本周'],
     ['近 7 天有哪些更新','近7天'],['总结一下本月记录','本月'],['请帮我看看这个项目上星期完成了哪些事','上周'],
+    ['今天我们都做了些什么','今天'],['这周发生了什么？','本周'],['给我整理下这周的进展','本周'],['这周又发生了什么变动','本周'],
     ['今年我们做了哪些事','今年'],['前天有什么动态','前天'],['上个月的进度','上月']]){
     assert.equal(request(text),key,text);
     assert.equal(FlowMemory.classify(text),'ask',text);
