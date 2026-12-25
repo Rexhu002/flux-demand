@@ -352,6 +352,11 @@ async function main(){
     await recent(page,url+projects,out);
     await page.close();page=await fresh();
     await recent(page,url+'/?edition=v2#projects',out,query);
+    const feed=require('./project-feed.cjs');
+    await page.close();page=await fresh();
+    await feed(page,url+projects,out);
+    await page.close();page=await fresh();
+    await feed(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

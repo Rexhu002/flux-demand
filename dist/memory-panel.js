@@ -277,6 +277,12 @@ globalThis.MemoryPanel=(()=>{
     const store=FlowMemoryStore.open(row),form=capture.querySelector('form'),input=form.querySelector('textarea');
     const mode=form.elements.mode,submit=form.querySelector('[type=submit]'),output=capture.querySelector('.vm-output');
     const list=root.querySelector('.vm-list'),hint=capture.querySelector('.vm-hint'),briefHost=root.querySelector('[data-memory-brief]');
+    const feed=root.querySelector('[data-v-feed]');
+    function recentNotes(notes,warning){
+      if(!feed)return;
+      feed.innerHTML=warning?'<small>'+esc(warning)+'</small>':ProjectRecent.recentList(row,notes,reportToday());
+      feed.removeAttribute('aria-busy');
+    }
     const panel=section==='memory',search=panel&&root.querySelector('.vm-filter input'),filter=panel&&root.querySelector('[data-memory-filter]');
     const downloadButton=panel&&root.querySelector('[data-memory=export]');
     const segment=panel&&root.querySelector('[data-memory-segment]');
@@ -524,6 +530,7 @@ globalThis.MemoryPanel=(()=>{
         if(briefHost){
           summary=restricted?null:{row,store,heads:data.heads,cutoff:data.cutoff};
           briefHost.innerHTML=warn||brief(row,data.heads);
+          recentNotes([...data.items,...data.heads],restricted?'项目已更新，请刷新后再查看。':'');
           ProjectAttention.receive(row,restricted?null:data);
         }
         if(!panel)return;
@@ -575,7 +582,10 @@ globalThis.MemoryPanel=(()=>{
         if(generation!==loading||!active())return;
         restricted=true;summary=null;findMatch=null;decision.receive([]);identify();
         if(panel)downloadButton.hidden=true;
-        if(briefHost)ProjectAttention.receive(row,null);
+        if(briefHost){
+          recentNotes([],'记录暂不可用，请在项目简报重新读取。');
+          ProjectAttention.receive(row,null);
+        }
         if(panel)pendingReview=null;
         const target=panel?list:briefHost;
         if(target)target.innerHTML='<div class="vm-retry">项目记忆暂不可用 '+button('refresh','重新读取')+'</div>';

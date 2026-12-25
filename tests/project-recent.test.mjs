@@ -50,3 +50,34 @@ test('use saved follow-up and decision timestamps, ignore due dates, unsaved con
   assert.equal(latest({...project,conclusionChangeAt:later},{feedback}).label,'实验结论');
   assert.equal(latest({updated:'not a date'}),undefined);
 });
+
+test('the overview and directory agree on the latest retained note, not the latest posting date',()=>{
+  const approved={...note,id:'approved',seq:4,origin:{kind:'message',at:'2026-11-01T11:32:44Z',quote:'省略原消息'},segment:2};
+  const other={...note,id:'older',seq:2,text:'同时记录'};
+  const mine={...note,id:'private',seq:5,at:later,personal:true,text:'私有内容'};
+  const removed={...note,id:'x',seq:6,at:later,version:2,state:'withdrawn'};
+  const notes=[approved,other,mine,{...note,id:'x',seq:3},removed];
+  const events=ProjectRecent.feed(row,{notes});
+  const top=latest(row,{note:FlowMemory.pointer(approved)});
+  assert.deepEqual(events[0].source,top.source);
+  assert.deepEqual(events.slice(0,2).map(x=>x.source.id),['approved','older']);
+  assert.equal(events[0].label,'群消息收录');
+  assert.equal(events[0].origin,'第 2 段 · 原消息 2026-11-01 19:32');
+  assert.doesNotMatch(JSON.stringify(events),/私有内容|Rex|省略原消息/);
+  const privateFeed=ProjectRecent.feed({...row,visibility:'private'},{notes});
+  assert.equal(privateFeed[0].source.id,'private');assert.equal(privateFeed.filter(e=>e.source.type==='memory').length,1);
+});
+
+test('a document and its exact update appear once, without eating unrelated simultaneous log entries',()=>{
+  const docs=[{id:'one',title:'素材计划',updated:at,version:3,body:'原始文案'}];
+  const logs=[{at,text:'更新项目文档「素材计划」'},{at,text:'更新项目文档「产品校验」'},{at,text:'状态由「开发中」调整为「实验中」'}];
+  const entries=ProjectRecent.feed({...row,logs,updated:at},{docs});
+  assert.equal(entries[0].source.id,'one');
+  assert.deepEqual(entries.map(e=>e.preview),['素材计划','开发中 → 实验中','更新项目文档「产品校验」','']);
+  assert.doesNotMatch(JSON.stringify(entries),/原始文案/);
+  const latest={...note,id:'block',version:2,kind:'blocker',state:'resolved',op:'verify',result:'回传已恢复',
+    verificationOrigin:{kind:'message',at:'2026-12-01T08:18:00Z'},seq:2};
+  const solved=ProjectRecent.feed(row,{notes:[latest]})[0];
+  assert.equal(solved.label,'阻塞已解决');assert.equal(solved.preview,latest.result);
+  assert.equal(solved.origin,'原消息 2026-12-01 16:18');
+});

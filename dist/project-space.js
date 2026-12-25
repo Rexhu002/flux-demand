@@ -145,14 +145,15 @@ globalThis.ProjectSpace=(()=>{
       (info.recorded.length>1?link(path(row,'follow'),'查看全部 '+info.recorded.length+' 项跟进'):'')+
       '<div data-memory-brief></div></section>';
     return ProjectAttention.slot(row)+'<div class="v-columns"><div class="v-stack">'+upcoming+
-      experiment(row)+'<section class="v-card">'+heading('结论与引用',link(path(row,'follow'),'查看记录'))+latest(row,info.refs)+'</section></div>'+
+      experiment(row)+'<section class="v-card">'+heading('结论与引用',link(path(row,'follow'),'查看记录'))+latest(row,info.refs)+'</section>'+
+      '<section class="v-card v-saves">'+heading('最近记录 <small>按保存时间</small>',link(path(row,'history'),'项目脉络'))+
+      '<div data-v-feed aria-busy="true"><small>正在核对最近记录…</small></div></section></div>'+
       '<div class="v-stack vm-side">'+MemoryPanel.compose(row)+
       '<section class="v-card">'+heading('项目概述')+
       '<p class="v-copy">'+esc(row.demandSummary||row.desc||'暂无需求概述')+'</p><dl class="v-facts">'+
       [['目标',row.metric||'未填写'],['研发排期',[row.planStart,row.planEnd].filter(Boolean).join(' 至 ')||'待排期'],['更新于',stamp(row.updated)]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></section>'+
       '<section class="v-card" data-vw-project="'+row.id+'">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+
-      ProjectWriter.recent(row)+'<div data-vw-review></div></section>'+
-      '<section class="v-card">'+heading('最近动态',link(path(row,'history'),'项目脉络'))+(row.logs||[]).slice(-3).reverse().map(l=>'<p class="v-change"><time>'+stamp(l.at)+'</time>'+esc(l.text)+'</p>').join('')+'</section></div></div>';
+      ProjectWriter.recent(row)+'<div data-vw-review></div></section></div></div>';
   }
   function body(row,page,id,version){
     if(page==='memory')return MemoryPanel.page(row);
