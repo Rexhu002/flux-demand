@@ -10,7 +10,7 @@ export function validateProjectAnalysis(body,context,now=Date.now()){
   const day=t=>new Date(t+8*3600000).toISOString().slice(0,10);
   const unique=(a,n,fn)=>Array.isArray(a)&&a.length<=n&&new Set(a).size===a.length&&a.every(fn);
   const numeric=v=>Number.isFinite(v)&&Math.abs(v)<=Number.MAX_SAFE_INTEGER;
-  fields(body,['schemaVersion','analysisId','demandId','segment','configVersion','generatedAt','skill','scope','provenance',
+  fields(body,['schemaVersion','analysisId','demandId','segment','configVersion','generatedAt','skill','question','scope','provenance',
     'facts','qualityChecks','inferences','limitations','recommendations']);
   const {schemaVersion,analysisId,demandId,segment,configVersion,generatedAt,skill,scope,provenance,facts,qualityChecks}=body;
   if(schemaVersion!==1||!ref(analysisId)||!Number.isSafeInteger(segment)||segment<1||!ref(configVersion)||
@@ -23,6 +23,10 @@ export function validateProjectAnalysis(body,context,now=Date.now()){
     !/T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(generatedAt)||!Number.isFinite(generated))
     fail('分析生成时间须包含时区');
   if(generated>now+300000||generated<now-7*86400000)fail('分析生成时间异常或已超过七天',410);
+  if(body.question!==undefined){
+    fields(body.question,['id','label']);
+    if(!ref(body.question.id)||!text(body.question.label,80))fail('分析问题需提供稳定编号和 80 字以内的问题名称');
+  }
   fields(skill,['id','version']);
   fields(provenance,['provider','jobRef','coverage','dataThrough']);
   const {coverage,dataThrough}=provenance;

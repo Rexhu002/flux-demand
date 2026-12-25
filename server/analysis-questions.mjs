@@ -1,0 +1,154 @@
+// The immutable analysis receipts are the source of truth. Rank within a question
+// before paginating. A later attempt with a gap must never inherit older numbers.
+export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied}){
+  const topic=`json_array(p.connector,p.generation,p.segment,
+    json_extract(p.payload,'$.skill.id'),json_extract(p.payload,'$.question.id'))`;
+  // Order within these sets is immaterial. Covered days, job and delivery time are
+  // properties of the attempt, not of the requested scope. An unrelated title
+  // edit changes the write fence but does not retire an already received result.
+  const sorted=key=>`(SELECT json_group_array(value) FROM
+    (SELECT value FROM json_each(p.payload,'$.scope.${key}') ORDER BY value))`;
+  const dimensions={
+    primaryMetric:"json_extract(p.payload,'$.primaryMetric')",
+    skillVersion:"json_extract(p.payload,'$.skill.version')",
+    provider:"json_extract(p.payload,'$.provenance.provider')",
+    startDate:"json_extract(p.payload,'$.scope.startDate')",
+    endDate:"json_extract(p.payload,'$.scope.endDate')",
+    aggregation:"json_extract(p.payload,'$.scope.aggregation')",
+    excludedDates:sorted('excludedDates'),placements:sorted('placements'),armIds:sorted('armIds')
+  };
+  const scope=`json_array(${Object.values(dimensions).join(',')})`;
+  // Pending and no_data have no metric definitions. Do not match a previous
+  // number to a different reported key or unit when both attempts have facts.
+  const measures=`(SELECT nullif(json_group_array(metric),'[]') FROM (
+    SELECT json_extract(f.value,'$.key','$.unit') metric FROM json_each(p.payload,'$.facts') f
+    WHERE json_extract(f.value,'$.aggregation') IS NULL
+      OR json_extract(f.value,'$.aggregation')=json_extract(p.payload,'$.scope.aggregation')
+    ORDER BY metric))`;
+  const comparable='signature=expected AND (requested IS NULL OR metrics=requested)';
+
+  // "ready" means usable as a numeric reference, never approval or causality.
+  const status=`CASE WHEN json_extract(p.payload,'$.provenance.coverage')<>'complete'
+      THEN json_extract(p.payload,'$.provenance.coverage')
+    WHEN EXISTS(SELECT 1 FROM json_each(p.payload,'$.qualityChecks') q WHERE json_extract(q.value,'$.status')<>'ok')
+      OR EXISTS(SELECT 1 FROM json_each(p.payload,'$.facts') f,json_each(f.value,'$.values') v WHERE v.type='null')
+      THEN 'needs_review' ELSE 'ready' END`;
+  const record=r=>({...JSON.parse(r.payload),id:r.receipt,demandVersion:r.record_version,historical:!!r.superseded});
+
+  function questions(brief){
+    // First page by question. Parse quality checks and normalized scopes only
+    // for visible heads that need an older reference, never for the whole brief.
+    const heads=`ranked AS MATERIALIZED (
+      SELECT *,row_number() OVER timeline pos,count(*) OVER timeline attemptCount
+      FROM allowed WINDOW timeline AS (PARTITION BY demand,topic ORDER BY generated_at DESC,seq DESC
+        ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+    ), heads AS (
+      SELECT *,row_number() OVER (PARTITION BY demand ORDER BY generated_at DESC,seq DESC) place,
+        count(*) OVER (PARTITION BY demand) total FROM ranked WHERE pos=1
+    ), page AS MATERIALIZED (
+      SELECT h.*,${status} status FROM heads h JOIN project_analysis p ON p.seq=h.seq
+      WHERE h.place>? AND h.place<=?
+    )`;
+    if(brief)return heads+', listing AS (SELECT * FROM page)';
+    return heads+`, missing AS MATERIALIZED (
+      SELECT h.demand,h.topic,h.seq,${scope} expected,${measures} requested FROM page h JOIN project_analysis p ON p.seq=h.seq
+      WHERE h.status<>'ready' AND h.attemptCount>1
+    ), earlier AS MATERIALIZED (
+      SELECT m.seq head,r.seq,r.receipt,r.generated_at,m.expected,m.requested,
+        ${scope} signature,${measures} metrics FROM missing m
+      JOIN ranked r ON r.demand=m.demand AND r.topic=m.topic AND r.pos>1
+      CROSS JOIN project_analysis p ON p.seq=r.seq WHERE (${status})='ready'
+    ), refs AS (
+      SELECT *,row_number() OVER (PARTITION BY head ORDER BY (${comparable}) DESC,generated_at DESC,seq DESC) choice FROM earlier
+    ), listing AS (
+      SELECT h.*,ref.signature,ref.expected,ref.metrics,ref.requested,ref.receipt referenceId,ref.generated_at referenceTime
+      FROM page h LEFT JOIN refs ref ON ref.head=h.seq AND ref.choice=1
+    )`;
+  }
+
+  function records(batch,focus,receipt){
+    const filter=focus?`AND a.superseded=0 AND ${topic}=(SELECT ${topic} FROM allowed k JOIN project_analysis p ON p.seq=k.seq
+        WHERE k.receipt=? AND k.superseded=0)`:receipt?'AND a.receipt=?':'';
+    return `ordered AS (
+      SELECT a.*,row_number() OVER (PARTITION BY a.demand ORDER BY a.superseded,a.generated_at DESC,a.seq DESC) place
+      FROM allowed a ${focus?'JOIN project_analysis p ON p.seq=a.seq':''} WHERE 1 ${filter}
+    ), listing AS (SELECT * FROM ordered WHERE ${batch?'place=1':'place>? AND place<=?'})`;
+  }
+
+  async function card(company,r,brief){
+    const latestAttempt=record(r),q=latestAttempt.question;
+    const question=q?{...q,origin:'explicit'}:{id:latestAttempt.skill.id,label:latestAttempt.skill.id,origin:'skill'};
+    const item={key:await agentDigest(['analysis-question-v1',company,r.demand,r.topic]),
+      demandId:r.demand,question,status:r.status,attemptCount:r.attemptCount};
+    if(brief){
+      const {id,demandId,demandVersion,segment,generatedAt,skill,sourceLabel,scope,provenance,
+        eligibleDays,coveredDays,arms,facts,qualityChecks,limitations}=latestAttempt;
+      return {...item,latestAttempt:{id,demandId,demandVersion,segment,generatedAt,skill,sourceLabel,scope,
+        provenance:{provider:provenance.provider,coverage:provenance.coverage,dataThrough:provenance.dataThrough},
+        eligibleDays,coveredDays,arms,qualityChecks,limitations,
+        facts:facts.filter(f=>!f.aggregation||f.aggregation===scope.aggregation).slice(0,1)}};
+    }
+    const result={...item,latestAttempt,latestValidResult:null,otherScopeResult:null};
+    if(r.status==='ready')result.latestValidResult={id:r.receipt,generatedAt:r.generated_at};
+    else if(r.referenceId){
+      const found=JSON.parse(r.signature),wanted=JSON.parse(r.expected);
+      const differences=Object.keys(dimensions).filter((_,i)=>JSON.stringify(found[i])!==JSON.stringify(wanted[i]));
+      if(r.requested!==null&&r.requested!==r.metrics)differences.push('metrics');
+      const ref={id:r.referenceId,generatedAt:r.referenceTime};
+      if(differences.length)result.otherScopeResult={...ref,differences};
+      else result.latestValidResult=ref;
+    }
+    return result;
+  }
+
+  return async function results(ctx,params){
+    const view=params.get('view'),batch=params.has('ids'),byQuestion=view==='questions',history=view==='history';
+    const {service,company}=ctx;
+    if(service?(!service.actions.includes('project.analysis.read')||batch||(!byQuestion&&!history)):!ctx.actor?.managementRole)denied();
+    if(view!==null&&!byQuestion&&!history||batch&&history)bad();
+    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),...(history?['focus','receipt']:[])]);
+    const ids=batch?params.get('ids').split(','):[params.get('demandId')];
+    if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
+    const focus=params.get('focus'),receipt=params.get('receipt');
+    if(focus&&receipt||receipt&&page!==1||[focus,receipt].some(id=>id!==null&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)))bad();
+    const base=scoped(ctx,batch?undefined:ids[0]);
+    const apps=ctx.apps.filter(a=>a.enabled&&a.actions.includes('analysis.submit'));
+    const grants=apps.flatMap(a=>ids.filter(id=>a.demandIds.includes(id)).map(id=>[a.id,a.generation,id,a.fingerprint]));
+    const out={schemaVersion:1,enabled:view?!!grants.length:!!apps.length,items:[],next:null};
+    if(view)Object.assign(out,{company,page,view});
+    const size=byQuestion?(batch?4:8):10,offset=(page-1)*size;
+    const limits=batch&&!byQuestion?[]:[offset,offset+size+(byQuestion?0:1)];
+    // Both the reader's grant and each producer's current grant are checked in
+    // the statement that reads payloads. A service never reads a past grant.
+    const rows=await query(ctx,`WITH visible AS MATERIALIZED (
+      SELECT d.record_id,d.record_version ${base.sql} AND d.record_id IN (SELECT value FROM json_each(?))
+    ), grants AS MATERIALIZED (
+      SELECT c.company,c.connector,c.generation,c.fingerprint,v.record_id
+      FROM json_each(?) j JOIN visible v ON v.record_id=json_extract(j.value,'$[2]')
+      JOIN agent_connectors c ON c.company=? AND c.connector=json_extract(j.value,'$[0]')
+        AND c.generation=json_extract(j.value,'$[1]') AND c.fingerprint=json_extract(j.value,'$[3]') AND c.enabled=1
+    ), allowed AS (
+      SELECT p.seq,p.demand,p.receipt,p.superseded,p.generated_at${byQuestion?','+topic+' topic':''}
+      FROM grants g JOIN project_analysis p INDEXED BY project_analysis_recent
+        ON p.company=g.company AND p.demand=g.record_id AND p.connector=g.connector
+        AND p.fingerprint=g.fingerprint AND (${service?'':'p.superseded=1 OR '}p.generation=g.generation)
+      WHERE p.payload IS NOT NULL ${byQuestion||batch?'AND p.superseded=0':''}
+    ), ${byQuestion?questions(batch):records(batch,focus,receipt)}
+    SELECT l.*,v.record_version,p.payload${history?','+status+' status':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
+      LEFT JOIN project_analysis p ON p.seq=l.seq
+      ORDER BY ${batch?'l.generated_at DESC,l.seq DESC':'l.place'}`,
+    [...base.args,JSON.stringify(ids),JSON.stringify(grants),company,...((focus||receipt)?[focus||receipt]:[]),...limits]);
+    const items=rows.filter(r=>r.seq!=null);
+    if(service&&!rows.length||(focus||receipt)&&!items.length)agentMissing();
+    if(byQuestion){
+      out.projection=batch?'brief':'questions';
+      out.totals=Object.fromEntries(items.map(r=>[r.demand,r.total]));
+      out.items=await Promise.all(items.map(r=>card(company,r,batch)));
+      if(!batch&&items[0]?.total>offset+size)out.next=page+1;
+    }else{
+      if(!batch&&items.length>size){items.pop();out.next=page+1;}
+      out.items=items.map(r=>history?{...record(r),status:r.status}:record(r));
+    }
+    return agentReply(out);
+  };
+}

@@ -1,5 +1,5 @@
 import {visibilityPrincipal} from './visibility.mjs';
-import {memoryAssociations,memoryStatements,memoryWatchProjection,memoryWatchKey} from './project-memory.mjs';
+import {memoryAssociations,memoryStatements,memoryWatchProjection,memoryWatch} from './project-memory.mjs';
 import '../dist/memory-recovery.js';
 
 // A connector supplies a candidate excerpt. It never impersonates an author,
@@ -77,10 +77,10 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       json_array_length(d.payload,'$.experimentArms') arms,json_array_length(d.payload,'$.logs') legacy,
       (SELECT json_group_array(json_object('start',json_extract(s.value,'$.start'),'closed',json_extract(s.value,'$.closed'),
         'number',json_extract(s.value,'$.number'))) FROM json_each(d.payload,'$.segmentHistory') s) history
-      ${memoryWatchProjection(review)}
+      ${memoryWatchProjection(review,ctx.company)}
       ${scope.sql}`,scope.args);
     if(!r)agentMissing();
-    return {version:r.version,watchKey:memoryWatchKey(r),legacy:r.legacy||0,segmentHistory:JSON.parse(r.history||'[]'),
+    return {version:r.version,watch:memoryWatch(r),legacy:r.legacy||0,segmentHistory:JSON.parse(r.history||'[]'),
       sidStart:r.sidStart,sid:r.sid,experimentId:r.experimentId,experimentArms:{length:r.arms||0}};
   }
   const status=p=>p.state==='pending'&&Date.parse(p.expires_at)<=Date.now()?'expired':p.state;
@@ -188,7 +188,7 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       }
       const command=model.command({...(replacing?model.replacementCommand(link,input.text):prior?recovery.command(prior,input.text):{op:'add',...input}),
         demandVersion:row.version,eventId});
-      const next=model.evolve(prior,command,{at,author,watchKey:row.watchKey,segment:p.segment,personal:false});
+      const next=model.evolve(prior,command,{at,author,...row.watch,segment:p.segment,personal:false});
       next.recordedSegment=current;
       next[body.resolution?'verificationOrigin':'origin']=recovery.source(original,input);
       const writes=memoryStatements(db,{company,id:Number(p.demand_id),next,actor,principal:who,author,

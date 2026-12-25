@@ -1,9 +1,12 @@
+import {projectAnalysisReader} from './analysis-questions.mjs';
+import {reviewMetric,readReview} from './experiment-review.mjs';
+import {visibilityPrincipal} from './visibility.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
 import {validateProjectAnalysis} from '../adapters/project/contract.mjs';
 import '../dist/team-policy.js';
 
 // These grants are opt-in. In particular an existing IM source never gains read access.
-export const agentProjectActions=['project.context.read','project.sid.read','project.materials.read','project.memory.read','analysis.submit'];
+export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read','project.materials.read','project.memory.read','analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){
   const query=async(ctx,sql,args)=>(await ctx.db.prepare(sql).bind(...args).all()).results;
   const bad=()=>agentFail(422,'请核对项目编号、状态与分页参数');
@@ -50,8 +53,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       (SELECT markdown FROM company_profiles WHERE id=?) profile ${base.sql}`,[company,...base.args]);
     if(!record)agentMissing();
     const row=JSON.parse(record.payload),exp=agentExperimentWindow(row);
-    const header=/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(record.profile||'')?.[1]||'';
-    const metric=globalThis.FlowTeam.memberMetric(row.analysisMetric,/^primary_metric:[ \t]*(\S+)[ \t]*$/m.exec(header)?.[1]);
+    const metric=reviewMetric(row,record.profile);
     const project={demandId:id,title:row.title,state:row.state,primaryMetric:metric};
     const result={schemaVersion:1,company,timezone:'Asia/Shanghai',project,experiment:exp,
       analysisEligibility:row.state!=='实验中'?'inactive':exp?'eligible':'incomplete_config'};
@@ -123,32 +125,19 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     agentConflict();
   }
 
-  // Browser only. Batch summaries pick the newest generation time, not the last delivery time.
-  async function results(ctx,params){
-    if(!ctx.actor?.managementRole)denied();
-    const batch=params.has('ids'),page=options(params,batch?['ids']:['demandId','page']);
-    const ids=batch?params.get('ids').split(','):[params.get('demandId')];
-    if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
-    const apps=ctx.apps.filter(a=>a.enabled&&a.actions.includes('analysis.submit'));
-    const active=apps.filter(a=>ids.some(id=>a.demandIds.includes(id)));
-    const out={schemaVersion:1,enabled:!!apps.length,items:[],next:null};
-    if(!active.length)return agentReply(out);
-    const base=readable(ctx);
-    const rows=await query(ctx,`WITH visible AS (SELECT d.record_id,d.record_version ${base.sql} AND d.record_id IN (SELECT value FROM json_each(?))), ranked AS (
-        SELECT p.seq,p.superseded,v.record_version,row_number() OVER(PARTITION BY p.demand ORDER BY p.superseded,p.generated_at DESC,p.seq DESC) pos
-        FROM project_analysis p JOIN visible v ON p.demand=v.record_id JOIN agent_connectors c ON c.company=p.company AND c.connector=p.connector
-          AND c.fingerprint=p.fingerprint AND c.enabled=1 AND (p.superseded=1 OR p.generation=c.generation)
-        WHERE p.company=? AND p.payload IS NOT NULL ${batch?'AND p.superseded=0':''}
-          AND EXISTS(SELECT 1 FROM json_each(?) a WHERE a.value=json_array(c.connector,c.generation))
-      ) SELECT p.receipt,p.payload,r.superseded,r.record_version FROM ranked r JOIN project_analysis p ON p.seq=r.seq
-        ${batch?'WHERE r.pos=1 ORDER BY p.generated_at DESC':'ORDER BY r.pos LIMIT 11 OFFSET ?'}`,
-      [...base.args,JSON.stringify(ids),ctx.company,JSON.stringify(active.map(a=>[a.id,a.generation])),...(batch?[]:[10*(page-1)])]);
-    if(!batch&&rows.length>10){rows.pop();out.next=page+1;}
-    out.items=rows.map(r=>({...JSON.parse(r.payload),id:r.receipt,demandVersion:r.record_version,historical:!!r.superseded}));
-    return agentReply(out);
-  }
+  const results=projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied});
   async function handle(ctx,route,body,params){
     if(route==='analysis-results'&&!body)return results(ctx,params);
+    const review=/^projects\/(\d+)\/review$/.exec(route);
+    if(!body&&review){
+      options(params,[]);
+      const id=review[1],principal=visibilityPrincipal(ctx.actor);
+      if(ctx.service?!ctx.service.actions.includes('project.review.read'):!ctx.actor?.managementRole||!principal)denied();
+      const read=await readReview(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),principal,
+        shared:!!ctx.service?.actions.includes('project.memory.read'),env:ctx.env});
+      if(!read)agentMissing();
+      return agentReply(read.result);
+    }
     if(!ctx.service?.actions.includes('project.context.read'))denied();
     if(body&&route==='analysis-results'){
       options(params,[]);

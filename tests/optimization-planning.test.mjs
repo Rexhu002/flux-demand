@@ -18,7 +18,7 @@ function overview(items,arms){
     s==='segment-overview'&&arms?{result:{arms}}:null};
 }
 test('ordinary source changes match both SID sets in either direction and never guess from a duplicate, name or index',()=>{
-  const ctx=load(['experiments','experiment-report','segment-overview']);
+  const ctx=load(['experiment-core','experiments','experiment-report','segment-overview']);
   const arms=[{id:'a',role:'control',sids:['C']},{id:'b',role:'treatment',sids:['B']},{id:'d',role:'treatment',sids:['D2','D1']}];
   const selected=key('a','d'),local=key('C','D1、D2');
   const stack=overview([[selected,'相似品牌',-47],[key('a','b'),'相似商品',4]],arms);
@@ -44,7 +44,7 @@ test('ordinary source changes match both SID sets in either direction and never 
   }
 });
 test('directory opens the displayed DID comparison and a workspace click explicitly chooses its own method',()=>{
-  const ctx=load(['experiments','experiment-summary']);
+  const ctx=load(['experiment-core','experiments','experiment-summary']);
   const run={did:{},arms:[{id:'a',name:'对照'},{id:'b',name:'实验'}],overview:{didPairs:[
     {split:true,control:'a',treatment:'b',values:{cost:{effect:4,reference:100}}}]}};
   const html=ctx.externalDirectionBadge(run);
@@ -55,7 +55,7 @@ test('directory opens the displayed DID comparison and a workspace click explici
   assert.equal(ctx.directorySummary(entry,{closest:()=>true}),workspace);
 });
 test('a CPA trend preset identifies the separate primary metric for overview and citation',()=>{
-  const ctx=load(['revenue','did','segment-model','segments','group-report','experiments','analysis-templates']);
+  const ctx=load(['experiment-core','revenue','did','segment-model','segments','group-report','experiments','analysis-templates']);
   const api=runInContext('analysisTemplates',ctx);
   const stage={number:1,placements:['feed'],expStart:'2026-12-01',analysisMetric:'cost'};
   const scope=ctx.reportPlacementScope('one',17,stage);

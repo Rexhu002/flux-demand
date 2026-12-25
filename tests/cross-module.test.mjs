@@ -12,7 +12,7 @@ function app(files,options={}){
   return ctx;
 }
 test('an ordinary quote keeps common days and raw change, and a link pins the saved window despite new data',()=>{
-  const c=app('revenue did segments group-report experiments analysis-templates experiment-summary segment-overview standup report-reference');
+  const c=app('revenue did experiment-core segments group-report experiments analysis-templates experiment-summary segment-overview standup report-reference');
   const group=(sid,traffic,amounts)=>({sid,name:sid,controlSid:'A',placement:'feed',days:amounts.map((v,i)=>({
     date:'2026-12-'+(8+i+'').padStart(2,'0'),traffic:[100,traffic],values:[100,100,10,10,100,v,1,1],updatedAt:'2026-12-12T01:00:00Z'}))});
   const stage={number:2,start:'2026-12-07',placements:['feed'],experimentArms:['A','B','C'].map((sid,i)=>({

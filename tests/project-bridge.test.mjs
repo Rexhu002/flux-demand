@@ -22,11 +22,12 @@ const change=(v,id=v.id)=>({c:'demands',k:String(id),v});
 async function read(p,status=200){
   const r=await p,b=await r.json();assert.equal(r.status,status,JSON.stringify(b).slice(0,230));return b;
 }
-async function host(t){
+async function host(t,extra=[]){
   const db=openDatabase(':memory:');t.after(()=>db.close());
   db.batch([db.prepare("INSERT INTO company_profiles(id,name,markdown,version) VALUES('west','模拟空间','-',1)")]);
   const apps=tokens.map((token,i)=>({company:i===1?'west':'default',id:'app-'+i,label:'模拟分析 '+i,token,
     demandIds:['1001','1002','1003','1004','1005'],actions:i===2?['memory.propose']:i===3?['project.context.read']:actions}));
+  apps.push(...extra);
   const env={FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps)};
   const sql=(q,...args)=>db.prepare(q).bind(...args).all().results;
   const send=(u,init)=>agentApi(new Request(u,init),db,env);
@@ -265,4 +266,190 @@ test('the final write fences a simultaneous revocation, and the client refuses r
   });
   await assert.rejects(safe.context('1001'),{status:302});
   await assert.rejects(safe.observation({type:'meeting',demandId:'1001',sourceId:9007199254740992,version:'1',occurredAt:now(),summary:'测试'}));
+});
+
+const readingApp={company:'default',id:'analysis-reader',label:'跨应用只读',token:'r'.repeat(48),
+  demandIds:['1001','1002','1003','1004'],actions:['project.context.read','project.analysis.read']};
+const reader=h=>projectClient({...readingApp,url},h.send);
+const questions='analysis-results?view=questions&demandId=1001';
+const question=(id,label=id)=>({id,label});
+const ready=(info,id,q)=>({...analysis(info,id),...(q?{question:q}:{}),qualityChecks:[],limitations:[]});
+const waiting=b=>({...b,facts:[],qualityChecks:[],inferences:[],limitations:['等待数据分区'],
+  provenance:{...b.provenance,coverage:'pending',dataThrough:null}});
+test('independent analysis questions coexist, preserve old v1 input, and never copy previous figures into a waiting attempt',async t=>{
+  const h=await host(t,[readingApp]),r=reader(h),info=await h.client.context('1001');
+  const submit=b=>h.client.analysis(info,b);
+  const first=ready(info,'a1',question('growth','收入是否增长'));
+  const generatedAt=first.generatedAt;
+  const a=await submit(first);
+  const q=await r.questions('1001');
+  assert.equal(q.items[0].status,'ready');assert.equal(q.items[0].latestValidResult.id,a.id);
+  assert.equal(q.items[0].latestAttempt.facts[0].values['arm-1'],0);
+  const b=await submit({...waiting(first),analysisId:'a2',question:question('growth','收入变化'),scope:{
+    ...first.scope,placements:first.scope.placements.toReversed(),armIds:first.scope.armIds.toReversed()}});
+  await submit({...first,analysisId:'b1',question:question('validity','有效率能否复现')});
+  await submit({...analysis(info,'c1'),generatedAt,question:question('quality','关联是否正常')});
+  await submit({...first,analysisId:'a0',generatedAt:new Date(Date.parse(generatedAt)-5000).toISOString()});
+  const latest=(await r.questions('1001')).items;
+  assert.deepEqual(latest.map(x=>[x.question.id,x.status]),[['quality','needs_review'],['validity','ready'],['growth','pending']]);
+  assert.equal(latest[0].latestValidResult,null);
+  const card=latest[2];assert.equal(card.key,q.items[0].key);assert.equal(card.attemptCount,3);
+  assert.equal(card.latestAttempt.id,b.id);assert.deepEqual(card.latestAttempt.facts,[]);
+  assert.deepEqual(card.latestValidResult,{id:a.id,generatedAt});assert.equal(card.otherScopeResult,null);
+  assert.equal(card.question.label,'收入变化');
+  assert.deepEqual((await r.history('1001',{focus:b.id})).items.map(x=>x.analysisId),['a2','a1','a0']);
+  assert.equal((await r.evidence('1001',a.id)).facts[0].values['arm-1'],0);
+  const legacy=await submit({...ready(info,'v1'),generatedAt});
+  const explicit=await submit({...first,analysisId:'v2',question:question('lead-quality')});
+  const rows=await r.questions('1001');
+  assert.equal(rows.items.length,5);assert.deepEqual(rows.items.slice(0,2).map(x=>x.question.origin),['explicit','skill']);
+  assert.deepEqual(rows.items.slice(0,2).map(x=>x.latestAttempt.id),[explicit.id,legacy.id]);
+  const briefs=await read(h.call('analysis-results?view=questions&ids=1001,1002,1003'));
+  assert.deepEqual(briefs.totals,{'1001':5});assert.equal(briefs.items.length,4);
+  assert.equal(briefs.projection,'brief');assert.equal(briefs.items[0].latestAttempt.facts.length,1);
+  assert.doesNotMatch(JSON.stringify(briefs),/jobRef|inferences|recommendations|configVersion|pooled_weighted/);
+  assert.equal((await read(h.call(list))).items[0].id,explicit.id);
+  assert.deepEqual((await read(h.call(questions))).items,rows.items);
+  assert.doesNotMatch(JSON.stringify(rows),/sample-b|sample-a|内部策略|仅限工作台正文|docs\.example|fingerprint|token/);
+  assert.equal((await read(h.call('/api/workspace'))).revision,1);
+});
+
+test('a failed, partial, missing or uncertain attempt never replaces a complete numeric reference; scope differences are explicit',async t=>{
+  const h=await host(t,[readingApp]),r=reader(h);
+  let info=await h.client.context('1001');
+  const initial=ready(info,'base',question('coverage','覆盖是否足够'));
+  const saved=await h.client.analysis(info,initial);
+  const consult=async body=>{
+    await h.client.analysis(info,body);
+    const {items}=await r.questions('1001');
+    assert.equal(items.length,1);return items[0];
+  };
+  await h.write(1,change({...row,title:'更新项目名称'}));
+  info=await h.client.context('1001');
+  const fresh={...initial,configVersion:info.experiment.configVersion,limitations:['尚有缺口']};
+  const status=(coverage,extra={})=>({...fresh,analysisId:coverage,provenance:{...initial.provenance,coverage},...extra});
+  for(const [body,expected] of [
+    [status('partial',{scope:{...initial.scope,coveredDates:[initial.scope.startDate]}}),'partial'],
+    [status('rendered_scope_only',{scope:{...initial.scope,coveredDates:[initial.scope.endDate]}}),'rendered_scope_only'],
+    [status('no_data',{facts:[],inferences:[]}),'no_data'],
+    [{...fresh,analysisId:'unknown',qualityChecks:[{key:'key',label:'质量',unit:'条',status:'unknown',value:null}]},'needs_review'],
+    [{...fresh,analysisId:'missing',facts:[{...fresh.facts[0],values:{'arm-1':null,'arm-2':0}}]},'needs_review']
+  ]){
+    const c=await consult(body);
+    assert.equal(c.status,expected);assert.equal(c.latestValidResult.id,saved.id);
+  }
+  const pending=waiting(fresh);
+  for(const [i,override] of [
+    {scope:{...fresh.scope,placements:['推荐卡']}},{scope:{...fresh.scope,excludedDates:['2020-11-21']}},
+    {scope:{...fresh.scope,endDate:'2020-11-21'}},{scope:{...fresh.scope,startDate:'2020-11-21'}},
+    {scope:{...fresh.scope,aggregation:'group_sum'}},{skill:{...fresh.skill,version:'2.0'}},
+    {provenance:{...pending.provenance,provider:'some-other-provider'}}
+  ].entries()){
+    const c=await consult({...pending,...override,analysisId:'scope-'+i});
+    assert.equal(c.latestValidResult,null);assert.equal(c.otherScopeResult.id,saved.id);
+    assert.deepEqual(c.otherScopeResult.differences,[['placements','excludedDates','endDate','startDate','aggregation','skillVersion','provider'][i]]);
+  }
+  const newComplete=await consult({...fresh,analysisId:'other-scope',scope:{...fresh.scope,placements:['推荐卡']}});
+  assert.equal(newComplete.latestValidResult.id,newComplete.latestAttempt.id);
+  const c=await consult({...pending,analysisId:'most-recent'});
+  assert.equal(c.latestValidResult.id,saved.id);assert.equal(c.otherScopeResult,null);
+  assert.equal(c.attemptCount,15);
+  assert.equal((await r.history('1001',{focus:c.latestAttempt.id})).next,2);
+  assert.equal((await r.history('1001',{focus:c.latestAttempt.id,page:2})).items.at(-1).id,saved.id);
+  for(const [index,change] of [{key:'another-metric'},{unit:'元'}].entries()){
+    const incompatible=await consult({...fresh,analysisId:'metric-'+index,qualityChecks:analysis(info).qualityChecks,
+      facts:[{...fresh.facts[0],...change}]});
+    assert.equal(incompatible.latestValidResult,null);
+    assert.deepEqual(incompatible.otherScopeResult.differences,['placements','metrics']);
+  }
+  const comparable=await consult({...fresh,analysisId:'renamed',qualityChecks:analysis(info).qualityChecks,
+    facts:[{...fresh.facts[0],label:'有效线索率'}]});
+  assert.equal(comparable.latestValidResult.id,saved.id);
+});
+
+test('analysis read is a separate grant with per-demand, per-tenant, revocation and configuration fences',async t=>{
+  const h=await host(t,[readingApp]),r=reader(h),info=await h.client.context('1001');
+  const b=ready(info,'grant',question('lead-quality')),a=await h.client.analysis(info,b);
+  await assert.rejects(h.client.questions('1001'),{status:403});
+  await assert.rejects(h.client.history('1001'),{status:403});
+  const own=await r.context('1001');
+  await assert.rejects(r.analysis(own,ready(own,'not-a-writer')),{status:403});
+  await read(h.call(questions,null,member),403);await read(h.call(questions,null,tokens[3]),403);
+  await read(h.call('analysis-results?view=questions&ids=1001',null,readingApp.token),403);
+  await read(h.west.call(questions,null,readingApp.token),401);
+  assert.deepEqual((await read(h.west.call(questions))).items,[]);
+  await read(h.west.call('analysis-results?view=history&demandId=1001&receipt='+a.id),404);
+  for(const id of ['1002','1003','1004','1005','1006']){
+    await assert.rejects(r.questions(id),{status:404});await assert.rejects(r.evidence(id,a.id),{status:404});
+  }
+  const changed={...row,analysisMetric:'cost'};
+  await h.write(1,change(changed));await h.write(2,change(row));
+  assert.deepEqual((await r.questions('1001')).items,[]);
+  assert.equal((await r.evidence('1001',a.id)).historical,true);
+  await assert.rejects(r.history('1001',{focus:a.id}),{status:404});
+  await h.toggle('app-0',false);assert.deepEqual((await r.history('1001')).items,[]);
+  await h.toggle('app-0');await assert.rejects(r.evidence('1001',a.id),{status:404});
+  assert.equal((await read(h.call(history))).items[0].historical,true);
+  const next=await h.client.context('1001');
+  await h.client.analysis(next,ready(next,'current'));
+  await h.write(3,change({...row,visibility:'private'}));await assert.rejects(r.questions('1001'),{status:404});
+  await h.write(4,change({...row,visibility:'workspace'}));assert.deepEqual((await r.history('1001')).items,[]);
+  await h.toggle(readingApp.id,false);await assert.rejects(r.questions('1001'),{status:401});
+});
+
+test('questions are paged after grouping, unknown parameters and ambiguous identities are rejected',async t=>{
+  const h=await host(t,[readingApp]),r=reader(h),info=await h.client.context('1001');
+  const b=ready(info,'invalid');
+  for(const q of [null,[],{},question('x',' '),question('x','x'.repeat(81)),question('x','a\nb'),question('x y'),{...question('a'),url:'no'}]){
+    await read(h.call('analysis-results',{...b,question:q},tokens[0]),422);
+  }
+  for(const suffix of ['&view=history','&page=0','&ids=1002','&focus=x','&page=2&page=1']){
+    await read(h.call(questions+suffix),422);
+  }
+  await read(h.call('analysis-results?view=history&ids=1001'),422);
+  for(let i=0;i<10;i++)await h.client.analysis(info,{...b,analysisId:'p'+i,question:question('q'+i)});
+  const first=await r.questions('1001'),last=await r.questions('1001',first.next);
+  assert.equal(first.items.length,8);assert.equal(first.next,2);assert.equal(last.next,null);
+  assert.deepEqual(first.items.concat(last.items).map(x=>x.question.id),['q9','q8','q7','q6','q5','q4','q3','q2','q1','q0']);
+});
+
+test('revoking a read connector between authorization and the SQL read closes the final query',async t=>{
+  const h=await host(t,[readingApp]),r=reader(h),info=await h.client.context('1001');
+  await h.client.analysis(info,ready(info,'once'));
+  const prepare=h.db.prepare.bind(h.db);
+  let raced=false;
+  t.mock.method(h.db,'prepare',sql=>{
+    if(!raced&&sql.includes('WITH visible AS MATERIALIZED')){
+      raced=true;
+      h.db.batch([prepare("UPDATE agent_connectors SET enabled=0 WHERE company='default' AND connector='analysis-reader'")]);
+    }
+    return prepare(sql);
+  });
+  await assert.rejects(r.questions('1001'),{status:404});
+  assert.ok(raced);
+  assert.equal((await read(h.call(questions))).items.length,1);
+});
+
+test('two producers using the same question and three arms do not share a reference across grants or arm subsets',async t=>{
+  const writer={...readingApp,id:'additional',token:'z'.repeat(40),actions:['project.context.read','analysis.submit']};
+  const h=await host(t,[readingApp,writer]),r=reader(h);
+  const split={...row,experimentArms:[row.experimentArms[0],{...row.experimentArms[1],share:50},
+    {role:'treatment',name:'另一组',sid:'sample-c1',share:20,strategy:'备选方案'}]};
+  await h.write(1,change(split));
+  const one=await h.client.context('1001'),client=projectClient({...writer,url},h.send);
+  const other=await client.context('1001');
+  const b=ready(one,'multi',question('cost','消耗变化'));
+  const facts=b.facts.map(f=>({...f,values:{...f.values,'arm-3':31}}));
+  const first=await h.client.analysis(one,{...b,facts});
+  await client.analysis(other,{...waiting(b),configVersion:other.experiment.configVersion});
+  const subset=await h.client.analysis(one,{...waiting(b),analysisId:'two',scope:{...b.scope,armIds:['arm-1','arm-2']}});
+  const list=(await r.questions('1001')).items;
+  assert.equal(list.length,2);assert.notEqual(list[0].key,list[1].key);
+  const a=list.find(q=>q.latestAttempt.id===subset.id);
+  assert.equal(a.latestValidResult,null);assert.equal(a.otherScopeResult.id,first.id);
+  assert.deepEqual(a.otherScopeResult.differences,['armIds']);
+  assert.equal(list.find(q=>q!==a).otherScopeResult,null);
+  assert.equal((await r.history('1001',{focus:subset.id})).items.length,2);
+  await h.toggle('additional',false);
+  assert.deepEqual((await r.questions('1001')).items,[a]);
 });

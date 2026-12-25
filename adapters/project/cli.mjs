@@ -1,0 +1,106 @@
+// Node 24. Fixed routes only. Credentials never occur in arguments, output or diagnostics.
+import {projectClient} from './client.mjs';
+import {validateProjectAnalysis} from './contract.mjs';
+
+const help={
+  schemaVersion:1,command:'node adapters/project/cli.mjs',
+  read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
+    'review id','questions id [page]','history id [page] [focusReceipt]','evidence id receipt'],
+  jsonStdin:['validate id','submit id','observe id','propose id'],
+  environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
+};
+function fail(code,message){throw Object.assign(new Error(message),{cliCode:code});}
+function args(ok){if(!ok)fail('INVALID_ARGUMENT','请按 --help 使用固定命令和项目编号。');}
+const project=id=>/^[1-9]\d{0,15}$/.test(id)&&Number.isSafeInteger(Number(id));
+const receipt=id=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+function page(value='1'){
+  args(/^[1-9]\d{0,5}$/.test(value));return Number(value);
+}
+async function input(id){
+  if(process.stdin.isTTY)fail('INPUT_REQUIRED','请从标准输入提供一条 JSON。');
+  const chunks=[];
+  let bytes=0,data;
+  for await(const chunk of process.stdin){
+    bytes+=chunk.length;
+    if(bytes>24*1024)fail('TOO_LARGE','仅接受 24 KiB 以内的 JSON 摘要。');
+    chunks.push(chunk);
+  }
+  try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
+  if(!data||typeof data!=='object'||Array.isArray(data)||data.demandId!==id)
+    fail('INVALID_INPUT','须为 JSON 对象，demandId 字符串必须与命令中的项目一致。');
+  return data;
+}
+// Keep lists small. Fetch the full immutable receipt with evidence when needed.
+function index({id,demandId,demandVersion,segment,question,generatedAt,skill,sourceLabel,provenance,
+                scope,eligibleDays,coveredDays,status,historical}){
+  return {id,demandId,demandVersion,segment,question,generatedAt,skill,sourceLabel,
+    provider:provenance.provider,coverage:provenance.coverage,dataThrough:provenance.dataThrough,
+    scope,eligibleDays,coveredDays,status,historical};
+}
+async function execute([cmd,id,...rest]){
+  if(!cmd||cmd==='--help')return help;
+  let client;
+  try{
+    client=projectClient({url:process.env.LOCAL_FLOWDESK_URL,company:process.env.LOCAL_FLOWDESK_COMPANY,
+      token:process.env.LOCAL_FLOWDESK_TOKEN});
+  }catch{fail('CONFIG_REQUIRED','请配置自托管流策地址、公司和独立应用令牌。');}
+  if(cmd==='capabilities'){args(!id);return client.capabilities();}
+  if(cmd==='projects'){
+    const all=id==='--all'||rest[0]==='--all';
+    args(!rest.length||id!=='--all'&&rest.length===1&&rest[0]==='--all');
+    return client.projectPage(page(id==='--all'?undefined:id),all?null:'实验中');
+  }
+  args(project(id));
+  if(cmd==='context'){
+    args(rest.every(x=>['--memory','--materials','--sids'].includes(x))&&new Set(rest).size===rest.length);
+    const info=await client.context(id);
+    for(const key of ['memory','materials']){
+      if(!rest.includes('--'+key))delete info[key];
+      else if(!Object.hasOwn(info,key))fail('MISSING_GRANT','当前应用没有请求的项目读取权限。');
+    }
+    for(const a of info.experiment?.arms||[]){
+      if(!rest.includes('--sids'))delete a.sids;
+      else if(!a.sids)fail('MISSING_GRANT','当前应用没有 SID 读取权限。');
+    }
+    return info;
+  }
+  if(cmd==='review'){args(!rest.length);return client.readReview(id);}
+  if(cmd==='questions'){
+    args(rest.length<=1);
+    const result=await client.questions(id,page(rest[0]));
+    return {...result,items:result.items.map(q=>({...q,latestAttempt:index(q.latestAttempt)}))};
+  }
+  if(cmd==='history'){
+    args(rest.length<=2&&(rest.length<2||receipt(rest[1])));
+    const result=await client.history(id,{page:page(rest[0]),focus:rest[1]});
+    return {...result,items:result.items.map(index)};
+  }
+  if(cmd==='evidence'){args(rest.length===1&&receipt(rest[0]));return client.evidence(id,rest[0]);}
+  args(!rest.length&&help.jsonStdin.includes(cmd+' id'));
+  const body=await input(id);
+  if(cmd==='observe'){
+    args(Object.keys(body).every(k=>['demandId','type','sourceId','version','occurredAt','summary'].includes(k)));
+    return client.observation({...body,generated:true});
+  }
+  if(cmd==='propose'){
+    args(Object.keys(body).every(k=>['demandId','eventId','action','values','occurredAt'].includes(k))&&
+      ['demand.status','experiment.groups','schedule.update'].includes(body.action));
+    return client.propose(body);
+  }
+  const snapshot=await client.context(id);
+  if(cmd==='validate')return {valid:true,...validateProjectAnalysis(body,snapshot)};
+  return client.analysis(snapshot,body);
+}
+
+try{
+  process.stdout.write(JSON.stringify(await execute(process.argv.slice(2)))+'\n');
+}catch(error){
+  const status=error.status||error.agentStatus;
+  const hint={401:'核对应用令牌和启用状态。',403:'缺少此操作的授权。',404:'项目或回执不存在，或当前授权不可见。',
+    409:'先核对版本及幂等键，不要直接替换版本。',410:'来源已过期。',422:'请核对协议和业务范围。',429:'请稍后按原请求重试。'};
+  // Never print the request, adapter URL, raw server error or stack trace.
+  const code=error.cliCode||(status?'HTTP_'+status:'REQUEST_FAILED');
+  const message=error.cliCode||error.agentStatus?error.message:hint[status]||'请求未完成，请核对本地输入、连接和授权。';
+  process.stderr.write(JSON.stringify({code,status,message})+'\n');
+  process.exitCode=1;
+}

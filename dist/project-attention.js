@@ -1,14 +1,38 @@
 'use strict';
-// An in-app review queue for V2. Only the user's local hide/snooze choices
-// are persisted. Opening or dismissing an alert never updates business data.
+// The attention page combines local cues and durable review receipts. Only
+// the originating account can change a receipt. No project or rollout write.
 globalThis.ProjectAttention=(()=>{
-  const engine=ProjectFocus,limit=40,suffix='/attention/v1';
+  const reviews=ProjectReviews,engine=ProjectFocus,limit=40,suffix='/attention/v1';
   const coverage='状态核对最多检查最近 '+engine.statusLimit+' 条相关表述，每类最多返回 8 条提醒依据。可在项目记忆中回看原记录。';
   const allowed=()=>!workspaceState.access?.restricted&&!workspaceState.access?.publicReadOnly&&
     (demoMode||!!workspaceState.access?.managementRole);
   const eligible=row=>allowed()&&projectProgress.active(row);
   const linked=work=>work.recorded.map(item=>item.feedback).filter(f=>f?.sourceMemory);
-  const link=()=>allowed()?'<a class="outline" href="#projects/attention">'+icon('bell')+' 需要关注</a>':'';
+  const link=()=>allowed()?'<a class="outline" href="#projects/attention">'+icon('bell')+' 需要关注<span data-va-pending hidden></span></a>':'';
+  // The directory asks for a count only, regardless of its viewport or
+  // project filters. A company or user switch invalidates the whole read.
+  function directory(root){
+    const badge=root.querySelector('[data-va-pending]');
+    if(!badge||!allowed()||!reviews.available()||!rows.some(reviews.available))return;
+    const ctrl=new AbortController(),key=ProjectSpace.userKey();
+    const active=()=>!ctrl.signal.aborted&&badge.isConnected&&key===ProjectSpace.userKey()&&allowed();
+    let busy=false;
+    async function update(){
+      if(!active()||busy||document.hidden)return;
+      busy=true;
+      try{
+        const {pending}=await reviews.list(null,ctrl.signal,true);
+        if(!active())return;
+        badge.hidden=!pending;
+        badge.textContent=pending?pending+' 条复核':'';
+      }catch{badge.hidden=true;}
+      finally{busy=false;}
+    }
+    const timer=setInterval(update,30000);
+    current={stop(){clearInterval(timer);ctrl.abort();}};
+    document.addEventListener('visibilitychange',update,{signal:ctrl.signal});
+    void update();
+  }
   const slot=row=>eligible(row)?'<div data-va-inline hidden></div>':'';
   const btn=(key,text,cls='v-link')=>'<button type="button" class="'+cls+'" data-va="'+key+'">'+text+'</button>';
   const go=(row,type,doc,text,version)=>'<a class="v-link" href="'+esc(ProjectSpace.path(row,type,doc,version))+'">'+esc(text)+'</a>';
@@ -53,6 +77,13 @@ globalThis.ProjectAttention=(()=>{
   }
   function why(item){
     const {row,note,doc,snapshot,done}=item;
+    if(item.receipt){
+      const decision=item.receipt.evidence.decision;
+      return '<div class="va-proof">'+reviews.proof(item.receipt)+'<div class="v-tools">'+
+        go(row,'memory',note.id,'查看约定 · v'+note.version,note.version)+
+        (decision?go(row,'memory',decision.id,'查看决定 · v'+decision.version,decision.version):'')+
+        (note.kind==='hypothesis'?go(row,'experiments','','核对实验'):'')+'</div></div>';
+    }
     return '<div class="va-proof"><p>'+esc(item.reason)+'</p>'+
       (done?'<p>'+esc(done.updates?.at(-1)?.note||done.text)+'</p>':'')+
       numbers(snapshot,true)+(snapshot?'<p>'+esc([...snapshot.coverage,'统计范围 '+referencePeriodText(snapshot.period)].join('\n'))+'</p>':'')+
@@ -70,6 +101,7 @@ globalThis.ProjectAttention=(()=>{
     if(kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
     if(kind==='due'||item.done&&(item.stale||!item.note.mine))return go(row,'follow','',item.work?.label==='排期'?'查看安排':'查看跟进');
     if(kind==='conflict')return '<a class="v-link" href="'+esc(ProjectSpace.listPath(row,{kind:'decision'}))+'">核对决定</a>';
+    if(item.receipt&&item.note.kind==='action')return go(row,'experiments','',item.action);
     if(kind==='action'&&item.snapshot)return go(row,'experiments','',item.action);
     if(kind==='action'&&item.note.personal)return go(row,'memory',item.note.id,'查看记录');
     if(kind==='source')return go(row,'memory',item.note.id,'核对原文');
@@ -79,6 +111,9 @@ globalThis.ProjectAttention=(()=>{
   function line(item,full,until,details){
     const {row,id,kind}=item;
     const side=full?'<div class="va-project">'+go(row,'','',row.title)+'<small>AD-'+row.id+' · '+esc(demandOwnerText(row))+'</small></div>':'';
+    if(item.reload)return '<article data-va-id="'+id+'" data-kind="reviewReady">'+side+
+      '<div class="va-body"><div class="va-main"><span class="va-label">实验复核</span><strong>'+esc(item.title)+'</strong></div></div>'+
+      '<div class="va-ops"><button class="v-link" type="button" data-v-recheck="'+row.id+'">重新读取项目</button></div></article>';
     const toggle='<button type="button" class="v-link va-expand" data-va="evidence" aria-expanded="'+details+'">'+
       (details?'收起依据':'看依据')+icon('down')+'</button>';
     return '<article data-va-id="'+id+'" data-kind="'+kind+'">'+side+
@@ -96,17 +131,57 @@ globalThis.ProjectAttention=(()=>{
     const active=()=>!ctrl.signal.aborted&&host.isConnected&&key===ProjectSpace.userKey()&&allowed();
     let items=[],view='active',details=new Set(),gathered=false,filter='',expanded=false,warning='';
     const full=!row;
+    let cues=[],feed=reviews.available(row)?{enabled:true,items:[]}:null,feedError='';
+    let matches=r=>!row||row===r,reading=false,again=false,revision=0,watching=full;
+    const personal=()=>reviews.muted(items,settings());
+    async function refresh(){
+      if(!watching||!active()||!reviews.available(row)||document.hidden)return;
+      if(reading){again=true;return;}
+      reading=true;
+      const ticket=revision;
+      try{
+        const batch=await reviews.list(row,ctrl.signal);
+        if(!active()||ticket!==revision)return;
+        feed=batch;feedError='';
+      }catch{
+        if(!active()||ticket!==revision)return;
+        feed={enabled:true,items:[]};feedError='后台复核暂时无法读取，请稍后重新核对。';
+      }finally{
+        reading=false;
+        if(active()&&ticket===revision)paint();
+        if(again){again=false;void refresh();}
+      }
+    }
+    if(reviews.available(row)){
+      const timer=setInterval(refresh,30000);
+      ctrl.signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
+      document.addEventListener('visibilitychange',refresh,options);
+      document.addEventListener('project-memory-changed',e=>{
+        if(full&&e.detail?.key===key)void refresh();
+      },options);
+      void refresh();
+    }
+    // A project with no open watch keeps its single overview request.
+    // Unseen older notes must still be considered when the overview is paged.
+    function watch(value){
+      if(!reviews.available(row))return;
+      watching=value;
+      revision++;
+      if(value)void refresh();
+      else{feed={enabled:true,items:[]};feedError='';}
+    }
     function paint(){
       if(!active())return;
-      const muted=settings();
+      items=reviews.merge(cues,feed,matches);
+      const muted=personal(),notice=[warning,feedError].filter(Boolean).join('。');
       const match=items.filter(t=>!filter||t.kind===filter);
       const open=match.filter(t=>!muted.has(t.id)),later=match.filter(t=>muted.has(t.id));
       if(!full){
         if(!match.length){
-          host.hidden=!warning;host._view='';host.replaceChildren();
-          if(warning){
+          host.hidden=!notice;host._view='';host.replaceChildren();
+          if(notice){
             const p=document.createElement('p');p.className='va-warning';p.setAttribute('role','status');
-            p.textContent=warning;host.append(p);
+            p.textContent=notice;host.append(p);
           }
           return;
         }
@@ -122,10 +197,10 @@ globalThis.ProjectAttention=(()=>{
         btn('active','待处理 '+open.length,view==='active'?'va-on':'')+btn('later','已收起 '+later.length,view==='later'?'va-on':'')+
         '<a href="#projects/attention" class="v-link">所有项目 →</a></div>':'';
       const empty=full||expanded?'<div class="v-empty">'+(view==='later'?'没有收起的提醒':!gathered?'正在核对项目…':
-        warning?'暂未找到其他提醒，请核对下方提示。':'当前范围没有待处理提醒。')+'</div>':'';
+        notice?'暂未找到其他提醒，请核对下方提示。':'当前范围没有待处理提醒。')+'</div>':'';
       const body=selected.map(t=>line(t,full,muted.get(t.id),details.has(t.id))).join('')||empty;
-      const hint=warning?'<p class="va-warning" role="status">'+esc(warning)+'</p>':'';
-      const explanation=(full||expanded||details.size)?'<small class="va-foot">明天按北京时间计算。忽略只对本次依据生效，仅保存在当前浏览器。</small>':'';
+      const hint=notice?'<p class="va-warning" role="status">'+esc(notice)+'</p>':'';
+      const explanation=(full||expanded||details.size)?'<small class="va-foot">明天按北京时间计算。'+(feed?.enabled?'实验复核的处理状态随账号保存，其他提醒仅保存在当前浏览器。':'忽略只对本次依据生效，仅保存在当前浏览器。')+'</small>':'';
       const html='<div class="va-bar">'+count+options+'</div><div class="va-lines">'+body+'</div>'+hint+explanation;
       if(host._view===html&&!host.hidden)return;
       const focused=host.contains(document.activeElement)?document.activeElement:null;
@@ -140,16 +215,26 @@ globalThis.ProjectAttention=(()=>{
     }
     function update(next,message=''){
       if(!active())return;
-      items=next.sort(engine.compare);gathered=true;warning=message;
+      cues=next.sort(engine.compare);gathered=true;warning=message;
+      items=reviews.merge(cues,feed,matches);
       details=new Set([...details].filter(id=>items.some(i=>i.id===id)));
       paint();
     }
-    function pause(id,act){
+    async function pause(item,act){
+      const {id}=item;
       const until=act==='snooze'?revDay(reportToday(),1):act==='skip'?'skip':null;
-      saveSetting(id,until);
+      if(item.receipt){
+        revision++;
+        const updated=await reviews.update(item.receipt,act,ctrl.signal);
+        if(!active())return;
+        revision++;
+        const current=feed.items.find(r=>r.eventId===updated.eventId);
+        if(!current||current.version>updated.version)return;
+        Object.assign(current,updated);
+      }else saveSetting(id,until);
       details.delete(id);
       if(until){
-        const muted=settings();
+        const muted=personal();
         if(!full&&!items.some(t=>!muted.has(t.id))){view='later';expanded=true;}
         toast(act==='skip'?'已忽略本次提醒，可在「已收起」恢复':'明天再提醒，可在「已收起」恢复');
       }else view='active';
@@ -181,7 +266,7 @@ globalThis.ProjectAttention=(()=>{
         MemoryPanel.review(r,latest,null,item.done);
       }else if((kind==='blocker'||kind==='action')&&!item.done&&!latest.personal){
         ProjectMemoryFollow.draft(r,latest);
-      }else if(kind==='review'&&latest.mine&&(!doc||ProjectWriter.docs(r).some(d=>d.id===doc.id&&!d.archived&&d.version===doc.version))){
+      }else if((kind==='review'||kind==='reviewReady')&&latest.mine&&(!doc||ProjectWriter.docs(r).some(d=>d.id===doc.id&&!d.archived&&d.version===doc.version))){
         MemoryPanel.review(r,latest,doc);
       }else throw Error('依据或权限已变化，请刷新后核对。');
     }
@@ -199,14 +284,14 @@ globalThis.ProjectAttention=(()=>{
       }
       b.disabled=true;
       try{
-        if(['skip','snooze','restore'].includes(op))pause(id,op);
+        if(['skip','snooze','restore'].includes(op))await pause(item,op);
         else if(op==='act')await act(item);
-      }catch(error){if(active())toast(error.message);}
+      }catch(error){if(active()){toast(error.message);if(item.receipt)void refresh();}}
       finally{b.disabled=false;}
     },options);
     window.addEventListener('storage',e=>{if(e.key===key+suffix)paint();},options);
-    return {row,active,update,options,key,signal:ctrl.signal,stop:()=>ctrl.abort(),
-      reset(){items=[];details.clear();warning='';gathered=false;view='active';paint();},
+    return {row,active,watch,update,options,key,signal:ctrl.signal,stop:()=>ctrl.abort(),refresh,
+      reset(accept){if(accept)matches=accept;cues=[];items=[];details.clear();warning='';gathered=false;view='active';paint();},
       filter(value){filter=value;view='active';paint();}};
   }
   function mount(root,row){
@@ -233,7 +318,7 @@ globalThis.ProjectAttention=(()=>{
     ctx.receive=async page=>{
       const turn=++ticket;
       data=null;showChecks([]);
-      if(!page)return ctx.update([]);
+      if(!page){ctx.watch(false);return ctx.update([]);}
       const visible=ProjectSense.currentNotes(page);
       const pending=linked(projectProgress.one(row));
       const local=engine.projectNotes(visible,{segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private',pending});
@@ -241,6 +326,8 @@ globalThis.ProjectAttention=(()=>{
       // thread might be reviewed even when all open heads are visible.
       const more=page.next&&(page.heads.some(h=>h.count>visible.filter(n=>n.kind===h.kind&&n.state==='open').length)||
         pending.some(f=>!visible.some(n=>n.id===f.sourceMemory.id)));
+      ctx.watch(visible.some(n=>n.mine&&n.state==='open'&&n.watchKey)||
+        !!page.next&&page.heads.some(h=>h.count&&['action','hypothesis'].includes(h.kind)));
       if(!more){data=local;return update();}
       ctx.update([]);
       const valid=()=>turn===ticket&&ctx.active()&&rows.includes(row);
@@ -308,9 +395,11 @@ globalThis.ProjectAttention=(()=>{
     if(!allowed()||row&&(!rows.includes(row)||!eligible(row)))return {
       title:'需要关注',lines:[],notice:'仅能核对当前可见的在办项目。'};
     const work=row?[projectProgress.one(row)]:projectProgress.list(rows,feedbackRecords(),reportToday()).filter(w=>w.row.visibility!=='private');
-    const progress=FlowMemory.reviewQuestion(question);
+    const key=ProjectSpace.userKey(),progress=FlowMemory.reviewQuestion(question);
     if(progress&&!row)return {title:'复核进度',lines:[],notice:'选择一个项目，核对当时约定的复核条件。',focus:true,privateOnly:true};
-    const inspect=await read(work.slice(0,limit),null,!!row,progress);
+    const [inspect,feed]=await Promise.all([read(work.slice(0,limit),null,!!row,progress),
+      progress?null:reviews.list(row).catch(()=>({enabled:true,items:[],error:true}))]);
+    if(key!==ProjectSpace.userKey()||!allowed()||row&&!rows.includes(row))throw Error('当前空间已变更，请重新核对。');
     const {items,warning,waiting}=inspect();
     if(progress)return {title:'本段复核进度',focus:true,privateOnly:true,
       lines:waiting.slice(0,4).map(({note,message})=>({title:message,text:note.text,
@@ -318,7 +407,9 @@ globalThis.ProjectAttention=(()=>{
       notice:[!waiting.length&&!warning&&'本段没有可核对的个人复核约定。',waiting.length>4&&'先列最近 4 项。',warning,
         '按当前段主指标配对日核对。DID 只计干预后，满足条件仍需人工复核。'].filter(Boolean).join(' ')};
     const limited=work.length>limit?'仅核对前 '+limit+' 个在办项目，可到提醒列表翻页。':'';
-    const answer=engine.reply(items,{single:!!row,muted:settings(),warning,limited});
+    const combined=reviews.merge(items,feed,r=>!row||r===row);
+    const answer=engine.reply(combined,{single:!!row,muted:reviews.muted(combined,settings()),
+      warning:feed?.error?'后台复核暂时无法读取':warning,limited});
     if(waiting.length)answer.notice='等待复核 · '+waiting[0].message+'。'+answer.notice;
     return answer;
   }
@@ -371,7 +462,8 @@ globalThis.ProjectAttention=(()=>{
       prev.hidden=next.hidden=pages<=1;
       prev.disabled=set.page===0;next.disabled=set.page+1>=pages;
       repaint=null;
-      ctx.reset();
+      const matchIds=new Set(matched.map(w=>w.row.id));
+      ctx.reset(r=>matchIds.has(r.id));
     }
     async function load(){
       if(!ctx.active()||document.hidden)return;
@@ -409,7 +501,7 @@ globalThis.ProjectAttention=(()=>{
     select.onchange=()=>{set.kind=select.value;ctx.filter(set.kind);};
     prev.onclick=()=>{set.page--;reset();};
     next.onclick=()=>{set.page++;reset();};
-    root.querySelector('[data-va=refresh]').onclick=()=>{void ProjectInbox.refreshCounts();schedule(0);};
+    root.querySelector('[data-va=refresh]').onclick=()=>{void ProjectInbox.refreshCounts();void ctx.refresh();schedule(0);};
     const memoryChanged=e=>{if(e.detail?.key===key&&visibleIds.has(String(e.detail.id)))schedule();};
     const localChanged=e=>{if(demoMode&&e.key?.startsWith(key+'/documents/')&&visibleIds.has(e.key.split('/').at(-1)))schedule();};
     document.addEventListener('project-memory-changed',memoryChanged,ctx.options);
@@ -421,5 +513,5 @@ globalThis.ProjectAttention=(()=>{
     const stop=ctx.stop;
     ctx.stop=()=>{stop();clearTimeout(timer);watcher.close();};
   }
-  return {board,link,slot,mount,receive,stop,reply,goTo,verifyStatus};
+  return {board,link,directory,slot,mount,receive,stop,reply,goTo,verifyStatus};
 })();
