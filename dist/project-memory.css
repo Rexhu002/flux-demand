@@ -348,3 +348,23 @@
   .vm-share textarea{min-height:114px;font-size:16px}
   .vm-share .vs-top{font-size:.8rem}
 }
+
+.vm-share .vs-experiment{background:color-mix(in srgb,var(--leaf) 54%,var(--surface));border-radius:9px;padding:9px 12px}
+.vm-share .vs-experiment>label{display:flex;align-items:center;gap:8px;color:var(--ink);cursor:pointer;min-height:27px}
+.vm-share .vs-experiment input{width:16px;height:16px;accent-color:var(--forest);margin:0}
+.vm-share .vs-sample:not(:empty){padding-top:8px}
+.vm-share .vs-sample p{white-space:pre-line;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;line-height:1.75;margin-block:2px 6px}
+.vm-share .vs-sample strong{display:block;font-size:.91rem;line-height:1.5;margin-bottom:6px;color:var(--ink)}
+.vm-share .vs-compare{display:flex;flex-wrap:wrap;gap:8px 16px}
+.vm-share .vs-compare .v-link{min-height:32px}
+.vm-share .vs-compare .v-link:first-child{text-decoration:underline;text-underline-offset:4px}
+.vm-share .vs-manual textarea{max-height:55dvh}
+.vm-share .vs-sample small{overflow-wrap:anywhere}
+@media(max-height:640px){.vm-share textarea{max-height:30dvh;min-height:86px}}
+
+.vm-share .vs-sample .exp-delta-down{color:#197453}
+.vm-share .vs-sample .exp-delta-up{color:#ac3130}
+.vm-share .vs-changes{background:var(--surface);padding:9px 12px;border-radius:7px;margin-bottom:9px;font-size:.92rem}
+.vm-share .vs-changes>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 12px;line-height:1.8}
+.vm-share .vs-changes>div span:first-child{overflow-wrap:anywhere}
+.vm-share .vs-changes>div span+span{font-variant-numeric:tabular-nums}

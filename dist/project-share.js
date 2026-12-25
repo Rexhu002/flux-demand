@@ -10,6 +10,82 @@ globalThis.ProjectShare=(()=>{
         esc(r.title+version)+' <span aria-hidden="true">↗</span></a>';
     }).join('');
   }
+  // The measurement is a read-only attachment, separate from the editable
+  // message. A newer result needs a deliberate choice, even after a retry.
+  function experiment(row,host,active,notify){
+    if(!hasLinkedExperiment(row)){host.hidden=true;return;}
+    host.innerHTML='<label><input type="checkbox"><span>附上本段实验主指标</span></label>'+
+      '<div class="vs-sample" aria-live="polite"></div>';
+    const toggle=host.querySelector('input'),area=host.querySelector('.vs-sample');
+    let shown,proposal,loading=false,sequence=0,issue='';
+    function reset(){
+      sequence++;shown=proposal=null;loading=toggle.checked=false;issue='';
+      area.replaceChildren();
+    }
+    const ready=()=>!toggle.checked||!!shown&&!loading&&!issue&&!proposal;
+    const attachment=()=>toggle.checked&&shown?'\n\n'+shown.body:'';
+    const retry='<button type="button" class="v-link" data-vs-retry>重新读取</button>';
+    function amount(r){
+      return '<b class="exp-delta-'+(r.tone==='up'?'up':r.tone==='down'?'down':'flat')+'">'+esc(r.amount)+'</b>';
+    }
+    function display(t){
+      const count=t.comparisons.length;
+      const header=t.body.split('\n').slice(0,-count).map(esc);
+      return '<p>'+[...header,...t.comparisons.map(r=>{
+        const start=r.name+'　';
+        return r.amount!=='—'&&r.line.startsWith(start+r.amount)?
+          esc(start)+amount(r)+esc(r.line.slice(start.length+r.amount.length)):esc(r.line);
+      })].join('\n')+'</p>';
+    }
+    function changes(){
+      const {label,rows}=ProjectUpdate.differences(shown,proposal);
+      return '<div class="vs-changes"><strong>'+esc(label)+'</strong>'+
+        rows.map(r=>'<div><span>'+esc(r.name)+'</span> <span>'+esc(r.before)+' → '+amount(r)+'</span></div>').join('')+'</div>';
+    }
+    function render(){
+      area.innerHTML=loading?'<small>正在读取本段已保存的概览…</small>':
+        issue?'<small>'+esc(issue)+'</small> '+retry:
+        proposal?changes()+display(proposal)+
+          '<div class="vs-compare"><button type="button" class="v-link" data-vs-use>使用新结果</button>'+
+          '<button type="button" class="v-link" data-vs-skip>不附实验数据</button></div>'+
+          (shown?'<details><summary>对比原结果</summary>'+display(shown)+'</details>':''):
+        shown?display(shown)+'<small>读取于 '+esc(activityTime(shown.at))+' · 复制前再次核对</small>':'';
+      notify();
+    }
+    async function read(check=false,valid=active){
+      const id=++sequence;
+      if(!check){loading=true;render();}
+      let next,error;
+      try{next=await ProjectWriter.readSnapshot(row,{forUpdate:true});}
+      catch(e){error=e;}
+      if(!valid()||sequence!==id||!toggle.checked)return false;
+      loading=false;
+      if(!next){
+        if([401,403,404].includes(error?.status))shown=proposal=null;
+        if(!shown)toggle.checked=false;
+        issue=(error?'暂时无法核对本段实验。':'暂无可比较的本段主指标。')+
+          (shown?'已暂停复制，可取消勾选或重试。':'未附数据，可单独复制文字。');
+        render();return false;
+      }
+      issue='';
+      if(shown&&next.stamp!==shown.stamp){proposal=next;render();return false;}
+      shown=next;proposal=null;
+      if(!check)render();
+      return true;
+    }
+    toggle.onchange=()=>{
+      if(toggle.checked)void read();
+      else{reset();notify();}
+    };
+    area.onclick=e=>{
+      if(!active()||toggle.disabled)return;
+      if(e.target.closest('[data-vs-use]')&&proposal){shown=proposal;proposal=null;render();}
+      if(e.target.closest('[data-vs-skip]')){reset();notify();}
+      if(e.target.closest('[data-vs-retry]')){toggle.checked=true;void read();}
+    };
+    return {reset,ready,attachment,lock(value){toggle.disabled=value;},
+      check:valid=>!toggle.checked||ready()&&read(true,valid)};
+  }
   function open(row,prior){
     if(document.querySelector('.vm-share[open]')||!ProjectContext.canUpdate(row))return;
     const store=FlowMemoryStore.open(row);
@@ -22,7 +98,10 @@ globalThis.ProjectShare=(()=>{
       '<div class="vm-scroll" hidden><div class="vs-top"><span>仅在此编辑，复制后自行发送</span>'+
       '<button type="button" class="v-link" data-share="reset">恢复原稿</button></div>'+
       '<textarea aria-label="同步稿正文" rows="7" spellcheck="false"></textarea>'+
-      '<details><summary>查看依据</summary><nav aria-label="同步稿原始依据"></nav><small></small></details></div>'+
+      '<div class="vs-experiment"></div>'+
+      '<details class="vs-sources"><summary>查看依据</summary><nav aria-label="同步稿原始依据"></nav><small></small></details></div>'+
+      '<div class="vm-scroll vs-manual" hidden><textarea rows="7" aria-label="已核对的完整同步稿" readonly></textarea>'+
+      '<button type="button" class="v-link" data-share="back">返回编辑</button></div>'+
       '<div role="status" aria-live="polite" class="vs-info"></div>'+
       '<footer><small data-length></small><button type="button" class="outline" data-share="cancel">取消</button>'+
       '<button type="button" class="outline" data-share="confirm" hidden>放弃修改</button>'+
@@ -41,21 +120,29 @@ globalThis.ProjectShare=(()=>{
       if(!store.current()||!ProjectContext.canUpdate(row)){done();return false;}
       return true;
     };
-    const dirty=()=>editor.value!==original&&editor.value!==copied;
+    const manual=get('.vs-manual'),combined=get('.vs-manual textarea'),proof=get('.vs-sources');
+    const data=experiment(row,get('.vs-experiment'),active,()=>{notice();buttons();});
+    const text=()=>editor.value+(data?.attachment()||'');
+    const dirty=()=>editor.value!==original&&text()!==copied;
+    function edit(){
+      manual.hidden=true;combined.value='';
+      get('.vm-scroll').hidden=false;
+    }
     function notice(text='',warn=false){
       issue.textContent=text;issue.classList.toggle('vs-warn',warn);
     }
     function buttons(){
       const stale=!!blocked;
       editor.readOnly=busy;
+      data?.lock(busy||!!choice||stale);
       reset.disabled=busy||stale||editor.value===original;
-      copy.disabled=busy||!editor.value.trim();
+      copy.disabled=busy||!editor.value.trim()||!!data&&!data.ready();
       copy.hidden=stale||!!choice;
       retry.hidden=!stale||!!choice||blocked==='workspace';
       retry.disabled=busy;
       confirm.hidden=!choice;
-      cancel.textContent=choice?'继续编辑':copied&&editor.value===copied||stale?'关闭':'取消';
-      get('[data-length]').textContent=answer?[...editor.value].length+' 字':'';
+      cancel.textContent=choice?'继续编辑':copied&&text()===copied||stale?'关闭':'取消';
+      get('[data-length]').textContent=answer?[...text()].length+' 字':'';
     }
     function guard(todo,label){
       if(!dirty())return todo();
@@ -70,11 +157,14 @@ globalThis.ProjectShare=(()=>{
     }
     function stale(message,workspace=false){
       ticket++;choice=null;busy=false;blocked=workspace?'workspace':'memory';
-      get('details').hidden=true;
+      proof.hidden=true;
       if(!dirty()){
         get('.vm-scroll').hidden=true;
         editor.value=original=copied='';answer=null;
       }
+      manual.hidden=true;combined.value='';
+      data?.reset();
+      if(answer)get('.vm-scroll').hidden=false;
       notice(message+(workspace?' 请关闭后刷新工作台。':' 可以重新整理。'),true);buttons();
     }
     function fail(error,loading){
@@ -99,29 +189,39 @@ globalThis.ProjectShare=(()=>{
         if(outdated(result,row.id))return stale('项目手记有更新。');
         answer=result;blocked='';copied='';
         editor.value=original=ProjectUpdate.text(answer);
-        const detail=get('details');detail.open=false;detail.hidden=false;
-        get('summary').textContent='原稿依据 · '+answer.lines.length+' 条';
-        get('nav').innerHTML=sources(row,answer);get('details small').textContent=answer.notice;
-        get('.vm-scroll').hidden=false;
+        proof.open=false;proof.hidden=false;
+        proof.querySelector('summary').textContent='原稿依据 · '+answer.lines.length+' 条';
+        get('nav').innerHTML=sources(row,answer);get('.vs-sources small').textContent=answer.notice;
+        edit();
         notice();
       }catch(error){if(valid())fail(error,true);}
       finally{if(valid()){busy=false;buttons();}}
     }
     get('form').onsubmit=async e=>{
       e.preventDefault();
-      if(!active()||busy||blocked||choice||!answer||!editor.value.trim())return;
-      const value=editor.value,n=++ticket,valid=()=>active()&&n===ticket&&editor.value===value;
+      if(!active()||busy||blocked||choice||!answer||copy.disabled)return;
+      edit();
+      const value=text(),n=++ticket,valid=()=>active()&&n===ticket;
       busy=true;buttons();notice('正在核对原稿依据…');
       try{
-        if(!await ProjectContext.verifyUpdate(row,answer,valid)||!valid())return;
+        if(data&&!await data.check(valid)){
+          if(valid()){
+            notice('实验主指标需要核对，未复制。',true);
+            get('.vs-experiment').scrollIntoView({block:'nearest'});
+          }
+          return;
+        }
+        if(!await ProjectContext.verifyUpdate(row,answer,valid)||!valid()||value!==text())return;
         try{
           await navigator.clipboard.writeText(value);
           if(!valid())return;
           copied=value;notice('已复制，请在发送前核对接收人和内容。');
         }catch{
           if(!valid())return;
-          editor.focus();editor.select();
-          notice('浏览器未允许复制，已选中正文，请手动复制。',true);
+          const target=data?.attachment()?combined:editor;
+          if(target===combined){combined.value=value;manual.hidden=false;get('.vm-scroll').hidden=true;}
+          target.focus();target.select();
+          notice('浏览器未允许复制，已选中完整内容，请手动复制。',true);
         }
       }catch(error){if(valid())fail(error,false);}
       finally{if(valid()){busy=false;buttons();}}
@@ -133,6 +233,7 @@ globalThis.ProjectShare=(()=>{
       else if(warned)notice('依据有变化，原稿已暂停复制。',true);
       buttons();
     };
+    action('back').onclick=()=>{edit();notice();buttons();editor.focus();};
     reset.onclick=()=>guard(()=>{editor.value=original;notice();buttons();},'恢复并放弃修改');
     retry.onclick=()=>guard(()=>load(),'替换为最新稿');
     cancel.onclick=()=>{

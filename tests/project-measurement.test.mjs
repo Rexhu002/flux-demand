@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 
 const context=vm.createContext({document:{addEventListener(){}},knownArms:s=>s.experimentArms});
-for(const file of ['group-report','segment-overview','experiment-summary','report-review','project-update']){
+for(const file of ['group-report','segment-overview','experiment-summary','report-review','project-docs','project-update']){
   new vm.Script(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),{filename:file+'.js'}).runInContext(context);
 }
 const first='2026-12-03',last='2026-12-08';
@@ -69,4 +69,18 @@ test('DID statement keeps all available arms, distinct coverage and nonpositive 
   assert.match(s.body,/策略 C 对比 基线　\+4 元（推算值非正，不计算涨幅）/);
   assert.match(s.body,/覆盖未齐/);assert.match(s.body,/刷新失败/);
   assert.doesNotMatch(s.body,/按入组量|计划估算/);
+});
+
+test('compare the same measured pair only, without crossing configuration, method or source boundaries',()=>{
+  const a=sample();
+  const adjust=extra=>sample({pairs:[{...pair,b:{...pair.b,spend:90}}],days:['有效 6/6 天'],...extra});
+  const diff=context.ProjectUpdate.differences(a,adjust());
+  assert.match(diff.label,/配对覆盖/);
+  assert.equal(diff.rows.length,1);
+  assert.equal(diff.rows[0].before,'+50%');assert.equal(diff.rows[0].amount,'-10%');
+  for(const value of [adjust({extra:{versions:['new']}}),adjust({aggregation:'workspace'}),adjust({key:'ctr',label:'CTR'})]){
+    const d=context.ProjectUpdate.differences(a,value);
+    assert.match(d.label,/口径已变化/);assert.equal(d.rows.length,0);
+  }
+  assert.doesNotMatch(JSON.stringify(a),/demo-control|demo-test|cfg-1/);
 });

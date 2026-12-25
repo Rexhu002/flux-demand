@@ -331,6 +331,11 @@ async function main(){
     await sharing(page,url+projects,out);
     await page.close();page=await fresh();
     await sharing(page,url+'/?edition=v2#projects',out,query);
+    const measurement=require('./project-measurement.cjs');
+    await page.close();page=await fresh();
+    await measurement(page,url+projects,out);
+    await page.close();page=await fresh();
+    await measurement(page,url+'/?edition=v2#projects',out,query);
     const minutes=require('./project-minutes.cjs');
     await page.close();page=await fresh();
     await minutes(page,url+projects,out);

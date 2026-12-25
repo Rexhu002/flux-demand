@@ -29,7 +29,7 @@ module.exports=async function sharing(page,projects,out,query){
     assert.deepEqual(wide,[]);
     await page.screenshot({path:join(out,'sharing-'+mode+'-'+name+'.png')});
   };
-  const dialog=q('.vm-share[open]'),body=dialog.locator('textarea'),act=name=>dialog.locator('[data-share='+name+']'),
+  const dialog=q('.vm-share[open]'),body=dialog.getByLabel('同步稿正文'),act=name=>dialog.locator('[data-share='+name+']'),
     result=dialog.locator('.vs-info'),copies=()=>page.evaluate(()=>window.copies);
   const prompt=q('[data-memory=sync]'),input=q('.vm-form textarea');
   await prompt.waitFor();

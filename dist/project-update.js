@@ -172,18 +172,38 @@ globalThis.ProjectUpdate=(()=>{
     if(s.incomplete)lines.push('配对覆盖未齐，仅供复核。');
     if(!did&&stage.expStartMode==='inherit'&&b.start<(stage.start||stage.sidStart))
       lines.push('含沿用区间，按本段分组重算，不与上段相加。');
+    const comparisons=[];
     for(const [i,g] of groups.entries()){
       const pair=pairs.find(p=>JSON.stringify([!!p.split,p.control,p.treatment])===g.pairKey);
       const reading=s.readings[i];
       if(!pair||!reading||!days[i])return;
       const value=did?reading.formatted+(reading.absolute?'（推算值非正，不计算涨幅）':''):
         ordinaryChange(run,pair,key,reading);
-      lines.push(pairLabel(run,pair,ids)+'　'+join([value,!common&&days[i],!sameEnd&&through(g)]));
+      const name=pairLabel(run,pair,ids);
+      const line=name+'　'+join([value,!common&&days[i],!sameEnd&&through(g)]);
+      comparisons.push({name,line,amount:reading.formatted,tone:reading.direction,absolute:reading.absolute,
+        coverage:days[i],key:ProjectDocs.mark(g.pairKey)});
+      lines.push(line);
     }
     const body=lines.join('\n');
     // Exclude fetch time and new request IDs: re-reading the same committed
     // evidence is allowed. Changes in configuration or coverage need review.
-    return {body,at:s.time,stamp:JSON.stringify([s.overviewKey,s.versions,body])};
+    const scopeKey=ProjectDocs.mark([s.segment,s.source,s.versions,key,s.method,b.start,b.preEnd,b.cut,
+      run.aggregation,[...(s.places||[])].sort(),knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort()]);
+    return {body,at:s.time,scopeKey,comparisons,stamp:JSON.stringify([scopeKey,s.overviewKey,body])};
   }
-  return {request,build,text,measurement};
+  function differences(previous,next){
+    if(!previous||previous.scopeKey!==next.scopeKey)return {label:'配置或比较口径已变化，请单独核对新结果。',rows:[]};
+    const rows=[];
+    let coverage=false,changed=previous.comparisons.length!==next.comparisons.length;
+    for(const row of next.comparisons){
+      const old=previous.comparisons.find(r=>r.key===row.key&&r.name===row.name);
+      if(!old||row.absolute!==old.absolute||[row.amount,old.amount].includes('—')){changed=true;continue;}
+      if(old.coverage!==row.coverage)coverage=true;
+      if(old.amount!==row.amount)rows.push({...row,before:old.amount});
+    }
+    const label=join([coverage&&'配对覆盖有变化',changed&&'部分组不可直接对比']);
+    return {rows,label:label||(rows.length?'主指标有变化':'概览已更新，请核对取数状态与口径')};
+  }
+  return {request,build,text,measurement,differences};
 })();
