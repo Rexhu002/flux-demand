@@ -19,9 +19,13 @@ module.exports=async function recent(page,projects,out,query){
     assert.equal(await record.count(),1);
   };
   const entry=async text=>{
-    await q('.vm-form textarea').fill(text);
-    await q('.vm-form [type=submit]').click();
-    await see(q('.vm-output'),/已记录/);
+    // The overview has its own composer. A hash navigation can leave it visible
+    // until the next frame. Target the memory page before typing or submitting.
+    const editor=q('.vm-layout .vm-form'),input=editor.locator('textarea');
+    await input.fill(text);
+    assert.equal(await input.inputValue(),text);
+    await editor.locator('[type=submit]').click();
+    await see(q('.vm-layout .vm-output'),/已记录/);
     const card=q('.vm-list .vm-note').first();
     await see(card,new RegExp(text));
     return card.getAttribute('data-record');
