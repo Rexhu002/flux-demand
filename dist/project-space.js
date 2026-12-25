@@ -59,18 +59,18 @@ globalThis.ProjectSpace=(()=>{
     const top=recent().filter(entry=>byId.has(entry.id)).slice(0,3);
     const cards=top.map(({id,page,doc,version})=>{
       const r=byId.get(id);
-      return link(path(r,page,doc,version),'<div class="v-line"><span class="v-sub">'+icon('layers')+' AD-'+r.id+'</span>'+status(r)+'</div><h3>'+esc(r.title)+'</h3>'+
-        '<div class="v-line"><span>'+esc(demandOwnerText(r))+'</span><span>继续查看'+sections[page]+' →</span></div>','v-card v-recent');
+      return link(path(r,page,doc,version),'<span><strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+sections[page]+
+        (doc&&version&&['docs','memory'].includes(page)?' · v'+Number(version):'')+'</small></span><span aria-hidden="true">›</span>','v-recent');
     }).join('');
     const filters=['进行中','待处理','已结束','已归档','全部'];
     const header='<div class="v-line v-lead"><div><h1>项目空间 <small>V2</small></h1><p>在办 '+current.length+' 项 · 今天及逾期待处理 '+current.filter(c=>c.due).length+' 项</p></div>'+
       '<div class="v-tools">'+ProjectAttention.link()+btn('pool',icon('calendar')+' 需求池与排期')+(!workspaceState.access?.publicReadOnly&&(!personnelReadOnly()||workspaceState.access.selfAssignSubject)?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
-    return header+(cards?'<section>'+heading('最近打开')+'<div class="v-recent-grid">'+cards+'</div></section>':'')+
+    return header+(cards?'<nav class="v-resume" aria-label="最近打开"><span>最近打开</span><div class="v-recent-grid">'+cards+'</div></nav>':'')+
       '<section class="v-card v-list"><div class="v-line"><div class="v-scopes">'+filters.map(s=>'<button type="button" data-v-scope="'+s+'" aria-pressed="'+(scope===s)+'">'+s+'</button>').join('')+
       '</div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';
   }
   function recordCell(row,note,issue,feedback){
-    if(issue)return '<button class="v-link" data-v-recheck="'+row.id+'" type="button">'+
+    if(issue)return '<button class="v-link" '+(issue==='changed'?'data-v-recheck':'data-v-retry')+'="'+row.id+'" type="button">'+
       (issue==='changed'?'重新核对':'读取失败 · 重试')+'</button>';
     const record=ProjectRecent.latest(row,{note,feedback,docs:ProjectWriter.docs(row),refs:demandReferences(row)});
     if(!record)return '<small>暂无记录</small>';

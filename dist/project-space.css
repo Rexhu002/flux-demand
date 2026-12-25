@@ -23,14 +23,17 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .v-card>.v-line:first-child{margin-bottom:14px}
 .v-lead{margin:3px 0 24px}
 #project-space .v-lead p{margin-top:5px;font-size:.875rem}
-.v-recent-grid,.v-columns,.v-stack,.vw-grid{display:grid;gap:16px;align-items:start;min-width:0}
-.v-recent-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0 24px}
-.v-recent{color:var(--ink);padding:16px 18px;transition:border-color .16s,background-color .16s}
-#project-space .v-recent h3,.v-owner,.v-table-row strong,.v-table-row small,.v-step .v-next span,.v-step time{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#project-space .v-recent h3{margin:14px 0 10px;font-size:1.08rem}
-.v-recent .v-line{flex-wrap:nowrap;color:var(--muted);font-size:.8125rem}
-.v-recent .v-sub svg{color:var(--forest)}
-.v-recent:hover{border-color:var(--forest)}
+.v-columns,.v-stack,.vw-grid{display:grid;gap:16px;align-items:start;min-width:0}
+.v-resume,.v-recent-grid,.v-recent{display:flex;align-items:center;gap:12px;min-width:0}
+.v-resume{margin:-6px 0 16px;color:var(--muted);font-size:.875rem}
+.v-resume>span{flex:none}
+.v-recent-grid{flex:1}
+.v-recent{border:1px solid var(--vline);border-radius:10px;flex:0 1 310px;justify-content:space-between;color:var(--ink);background:var(--surface);padding:8px 14px}
+.v-recent>span{min-width:0}
+.v-recent>span+span{color:var(--forest);font-size:1.05rem}
+.v-recent strong,.v-recent small,.v-owner,.v-table-row strong,.v-table-row small,.v-step .v-next span,.v-step time{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v-recent strong{font-weight:600;line-height:1.5}
+.v-recent:hover{border-color:var(--forest);background:var(--v-hover)}
 .v-list{padding:0;overflow:hidden}
 #project-space .v-list>.v-line:first-child{padding:14px 18px;margin-bottom:0}
 .v-scopes{gap:2px;flex-wrap:wrap}
@@ -140,14 +143,15 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 .vw-insert{padding:0 24px 8px;gap:6px}
 @media(max-width:1050px){
   .v-columns{grid-template-columns:minmax(0,1fr)}
-  .v-recent-grid{gap:10px}
-  .v-recent{padding:14px}
+  .v-resume,.v-recent-grid{gap:8px}
+  .v-recent{padding-inline:10px}
   .v-table-row,.v-table-head{grid-template-columns:minmax(0,1fr) 96px minmax(0,1fr) 107px;gap:10px;padding-inline:15px}
   .v-table-row .v-owner,.v-table-head span:nth-child(3){display:none}
 }
 @media(max-width:760px){
-  .v-recent-grid{display:flex;overflow-x:auto;padding-bottom:6px;scroll-snap-type:x proximity}
-  .v-recent{flex:0 0 min(85%,300px);scroll-snap-align:start}
+  .v-recent-grid{overflow-x:auto;padding:4px 3px;scroll-snap-type:x proximity;scroll-padding-inline:3px}
+  .v-recent{flex:0 0 min(87%,245px);scroll-snap-align:start}
+  .v-recent:only-child{flex-basis:100%}
   .v-table-head{display:none}
   .v-table-row{grid-template-columns:minmax(0,1fr) auto;padding:14px;gap:8px}
   .v-table-row .v-step{grid-column:1/-1;grid-row:2}

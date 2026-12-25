@@ -347,6 +347,11 @@ async function main(){
     await require('./project-versions.cjs')(page,url+'/?edition=v2#projects',out,query);
     await page.close();page=await fresh();
     await require('./project-materials.cjs')(page,url+'/?edition=v2#projects',out,query);
+    const recent=require('./project-recent.cjs');
+    await page.close();page=await fresh();
+    await recent(page,url+projects,out);
+    await page.close();page=await fresh();
+    await recent(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){

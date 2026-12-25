@@ -46,10 +46,13 @@ module.exports=async function sync(page,projects,out,query){
     await peer.goto(uri+'/memory');
     await capture(peer,'目前卡在分区建表');
     await seen(badge,/阻塞 1.*分区建表/);
+    const link=page.locator('[data-v-record="'+id+'"] a');
+    await seen(link,/阻塞记录/);
     await shot('directory');
     const writer=peer.locator('.vm-list .vm-note').first();
     await seen(writer,/分区建表/);
     const ref=uri+'/memory/'+await writer.getAttribute('data-record')+'/v1';
+    assert.equal(await link.evaluate(a=>a.href),ref);
     await page.goto(ref);
     const current=page.locator('.vm-list .vm-note').first(),draft=page.locator('.vm-form textarea');
     await seen(current,/分区建表/);

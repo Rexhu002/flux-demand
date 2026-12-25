@@ -259,9 +259,16 @@ globalThis.MemoryPanel=(()=>{
       if(document.hidden){request?.abort();queue.clear();return;}
       for(const n of visible)enqueue(n);
     };
+    const retry=e=>{
+      const button=e.target.closest('[data-v-retry]'),n=button&&badges.get(Number(button.dataset.vRetry));
+      if(!n||!current()||document.hidden)return;
+      button.disabled=true;
+      show(n,[]);enqueue(n);
+    };
+    root.addEventListener('click',retry);
     document.addEventListener('visibilitychange',resume);
     document.addEventListener('project-memory-changed',updated);
-    cleanup=()=>{done=true;clearTimeout(timer);request?.abort();observer?.disconnect();document.removeEventListener('visibilitychange',resume);
+    cleanup=()=>{done=true;clearTimeout(timer);request?.abort();observer?.disconnect();root.removeEventListener('click',retry);document.removeEventListener('visibilitychange',resume);
       document.removeEventListener('project-memory-changed',updated);};
   }
   function mount(root,row,section,focus,revision,initial,retry){
