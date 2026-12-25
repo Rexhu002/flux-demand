@@ -103,6 +103,8 @@ globalThis.ProjectFocus=(()=>{
     if(paired<rule.days)return {message:progress+'，还差 '+(rule.days-paired)+' 天'};
     return {met:true,days:rule.days,message:unit+'已配对 '+paired+' 天，达到 '+rule.days+' 天的复核条件'};
   }
+  const reviewReason=(segment,check)=>'第 '+segment+' 段'+
+    (check.message?.replace(/^本段/,'')||'已到的完整自然日均有主指标配对数据');
   function pendingChecks(row,segment,notes,snapshot,work,all=false){
     if(row.state!=='实验中'||row.archived||row.visibility==='private')return [];
     const pending=[];
@@ -234,8 +236,12 @@ globalThis.ProjectFocus=(()=>{
       if(hasFollowup(note,work))continue;
       const check=condition(note,stage?.number,snapshot);
       if(check&&(!check.met||row.state!=='实验中'||!note.mine||note.personal))continue;
+      if(check?.days){
+        push('action',[note.id,note.version],{note,snapshot,title:'可复核 · '+clip(note.text,52),
+          action:'核对实验',brief:check.message,reason:reviewReason(stage.number,check)+'。请核对实验表现，后续决定由你确认。'});
+        continue;
+      }
       push('action',[note.id,note.version],{note,title:clip(note.text,64),action:note.personal?'查看记录':'转为跟进',
-        ...(check?.message?{brief:check.message}:{}),
         reason:note.personal?'仅自己可见，未指派。':'来自项目手记，尚未指派。请核对人名和日期。'});
     }
     for(const note of open.filter(n=>n.kind==='blocker')){
@@ -300,7 +306,7 @@ globalThis.ProjectFocus=(()=>{
         const revision=check.days?[segment,snapshot.method,snapshot.source,snapshot.analysisMetric,snapshot.versions,check.days]:snapshot.overviewKey;
         push('review',[note.id,note.version,revision],{note,doc:matching||undefined,snapshot,
           title:clip(note.text,64),action:'复核假设',...(check.message?{brief:check.message}:{}),
-          reason:'第 '+segment+' 段'+(check.message||'已到的完整自然日均有主指标配对数据')+'。请核对实验，不代表假设已获支持。'});
+          reason:reviewReason(segment,check)+'。请核对实验，不代表假设已获支持。'});
         continue;
       }
       const linked=!note.extract&&note.doc&&docs.find(d=>d.id===note.doc.id&&!d.archived&&d.version>note.doc.version);

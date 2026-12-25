@@ -61,7 +61,7 @@ globalThis.ProjectAttention=(()=>{
       (doc?go(row,'docs',doc.id,(item.kind==='analysis'?'上次分析':'查看文档')+' · v'+doc.version,doc.version):'')+
       (item.kind==='reconcile'?go(row,'follow','f-'+item.work.feedback.id,'查看原跟进'):'')+
       (item.kind==='due'||done?go(row,item.work?.label==='排期'?'history':'follow',item.work?.label==='排期'?'changes':'',item.work?.label==='排期'?'查看时间线':'跟进记录'):'')+
-      (snapshot?go(row,'experiments','','核对实验'):'')+
+      (snapshot&&item.kind!=='action'?go(row,'experiments','','核对实验'):'')+
       (item.kind==='state'?go(row,'history','changes','查看变更'):'')+'</div></div>';
   }
   function action(item){
@@ -70,7 +70,7 @@ globalThis.ProjectAttention=(()=>{
     if(kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
     if(kind==='due'||item.done&&(item.stale||!item.note.mine))return go(row,'follow','',item.work?.label==='排期'?'查看安排':'查看跟进');
     if(kind==='conflict')return '<a class="v-link" href="'+esc(ProjectSpace.listPath(row,{kind:'decision'}))+'">核对决定</a>';
-    if(kind==='action'&&item.note.rule?.days)return go(row,'experiments','','核对实验');
+    if(kind==='action'&&item.snapshot)return go(row,'experiments','',item.action);
     if(kind==='action'&&item.note.personal)return go(row,'memory',item.note.id,'查看记录');
     if(kind==='source')return go(row,'memory',item.note.id,'核对原文');
     if(kind==='blocker'&&item.note.personal)return go(row,'memory',item.note.id,'查看手记');

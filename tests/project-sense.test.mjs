@@ -98,7 +98,17 @@ test('DID checks use the lowest actual metric post coverage, never pre days or a
     assert.deepEqual(query({pairedDays:3,watchKey:'after'},edit),[]);
   const cue={...waiting,kind:'action',text:'等够三天再看'};
   assert.ok(!signals([cue],{snapshot:snap}).some(t=>t.kind==='action'));
-  assert.ok(signals([cue],{snapshot:{...snap,pairedDays:3}}).some(t=>t.kind==='action'));
+  const ready=days=>signals([cue],{snapshot:{...snap,pairedDays:days,overviewKey:'day'+days}}).find(t=>t.kind==='action');
+  const due=ready(3);
+  assert.equal(due.action,'核对实验');
+  assert.match(due.reason,/第 2 段干预后已配对 3 天，达到 3 天/);
+  assert.doesNotMatch(due.reason,/人名|指派/);
+  assert.equal(due.snapshot.pairedDays,3);
+  const ordinary=signals([cue],{snapshot:{...snap,method:'ordinary',pairedDays:3}}).find(t=>t.kind==='action');
+  assert.match(ordinary.reason,/第 2 段已配对 3 天/);
+  assert.equal(ready(4).id,due.id);
+  const answer=ProjectFocus.reply([due],{single:true,muted:new Map()});
+  assert.match(answer.lines[0].text,/干预后已配对 3 天/);
 });
 test('changed field definitions suspend the watch. New observations or reordered arms do not',()=>{
   const config={sidStart:'2026-12-01',analysisMetric:'cost',placements:['feed','note'],experimentArms:[

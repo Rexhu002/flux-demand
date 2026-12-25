@@ -114,7 +114,7 @@ module.exports=async function sense(page,projects,out,query){
   assert.equal(matches.length,1);assert.equal(matches[0].text,todo);
   await ask('接下来谁来跟？',/复核延迟分区/);
   assert.equal((await answer.innerText()).split(todo).length,2,'one task after conversion');
-  await q('[data-memory=sync]').click();await share.waitFor();
+  await q('[data-memory=sync]').click();await share.getByLabel('同步稿正文').waitFor();
   assert.match(await share.getByLabel('同步稿正文').inputValue(),/复核延迟分区/);
   await page.keyboard.press('Escape');await share.waitFor({state:'hidden'});
   await input.fill('先不放量，等够三天再看');await seen(send,/分项记下/);await send.click();
@@ -124,6 +124,19 @@ module.exports=async function sense(page,projects,out,query){
   await page.keyboard.press('Escape');await review.waitFor({state:'hidden'});
   assert.equal(await input.inputValue(),'先不放量，等够三天再看');
   await input.fill('');
+  if(!query){
+    // The two paired days in this fixture clear the shorter wait only.
+    await input.fill('等够两天再看');await send.click();
+    const notices=q('[data-va-inline]');
+    await notices.locator('[data-va=expand]').click();
+    const due=notices.locator('[data-kind=action]').filter({hasText:'等够两天再看'});
+    await due.locator('[data-va=evidence]').click();
+    await seen(due.locator('.va-proof'),/干预后已配对 2 天，达到 2 天/);
+    assert.match(await due.innerText(),/统计范围/);
+    assert.doesNotMatch(await due.innerText(),/人名|指派/);
+    assert.equal(await due.getByRole('link',{name:'核对实验'}).count(),1);
+    await shot('ready');
+  }
   await page.goto(project+'/memory');
   const item=q('.vm-note').filter({hasText:'周五小王复核 CPA'}).first();
   await item.locator('[data-memory=peers]').click();
