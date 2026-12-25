@@ -2,6 +2,12 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+### V2 本地分析与早间简报
+
+[服务入口](server/agent.mjs)绑定公司、启用批次和项目范围。[项目通道](server/agent-projects.mjs)对应用只开放授权项目快照和分析回执，对管理用户提供本段汇总与历史。[日期窗口](server/experiment-sources.mjs)和原外部取数共用分组及完整日规则。写入[独立分析表](drizzle/0032_project_analysis.sql)前重查权限和版本。分析与[早间简报](dist/project-brief.js)不改变项目或实验结论。
+
+[接入说明](scripts/项目分析接入.md) · [本地客户端与校验](adapters/project/client.mjs) · [隔离演练](adapters/project/check.mjs) · [接口测试](tests/project-bridge.test.mjs) · [浏览器验证](.github/qa/project-bridge.cjs)
+
 ### V2 项目提醒
 
 - [输入与范围](dist/project-sense.js)识别可分开的短句、待办草稿和需复核的放量决定。[核对框](dist/project-capture.js)由手记和对话复用，确认后通过 [store](dist/memory-store.js) 调用 [同一命令模型](dist/memory-model.js)。服务端 [project-memory](server/project-memory.mjs) 用一次带版本与权限校验的批量插入和同事务审计。使用原表和幂等键，无新增迁移。公开演练一次写入本地存储。

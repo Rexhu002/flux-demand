@@ -4,6 +4,7 @@ import '../dist/agent-intent.js';
 import {validateArms,workspaceApi} from './api.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
+import {agentProjectChannel,agentProjectActions} from './agent-projects.mjs';
 import {agentMemoryChannel} from './agent-memory.mjs';
 import {memoryStatusGuards} from './project-memory.mjs';
 
@@ -31,7 +32,8 @@ async function agentRegistry(env){
     const key=JSON.stringify([company,id]);
     if(!agentRef(id)||id===agentManual||!agentRef(company)||typeof label!=='string'||!label.trim()||label.length>50||
       typeof token!=='string'||!/^[\w.-]{32,200}$/.test(token)||tokens.has(token)||keys.has(key)||
-      !Array.isArray(actions)||!actions.length||!actions.every(action=>agentKinds.includes(action)||action==='memory.propose')||new Set(actions).size!==actions.length||
+      !Array.isArray(actions)||!actions.length||!actions.every(action=>agentKinds.includes(action)||action==='memory.propose'||agentProjectActions.includes(action))||new Set(actions).size!==actions.length||
+      actions.some(a=>agentProjectActions.includes(a))&&!actions.includes('project.context.read')||
       !Array.isArray(demandIds)||!demandIds.length||!demandIds.every(agentId)||new Set(demandIds).size!==demandIds.length)throw Error();
     keys.add(key);tokens.add(token);
     const digest=await agentDigest(token);
@@ -71,7 +73,8 @@ async function agentSettings(db,company,actor,apps,body){
   }
   const {results}=await db.prepare(`SELECT connector,max(created_at) last FROM (
     SELECT connector,created_at FROM agent_suggestions WHERE company=?
-    UNION ALL SELECT connector,received_at FROM project_inbox WHERE company=?) GROUP BY connector`).bind(company,company).all();
+    UNION ALL SELECT connector,received_at FROM project_inbox WHERE company=?
+    UNION ALL SELECT connector,received_at FROM project_analysis WHERE company=?) GROUP BY connector`).bind(company,company,company).all();
   return agentReply({connectors:apps.map(({id,label,enabled,generation,demandIds,actions})=>({id,label,enabled,generation,demandIds,actions,
     lastReceived:results.find(r=>r.connector===id)?.last||null}))});
 }
@@ -85,8 +88,21 @@ function agentSourceGuard(company,app){
     args:[company,app.id,app.generation,app.fingerprint]}:{sql:'',args:[]};
 }
 const agentKinds=['schedule.update','demand.status','experiment.groups'];
-const agentMemory=agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConflict,agentReply,agentAuthGuard,
-  agentSourceGuard,agentEvidence,agentScope,agentDigest,agentRef,agentId,agentNow});
+function agentReadable(ctx,id){
+  const {table,where,args}=agentScope(ctx.company);
+  const guard=agentAuthGuard(ctx.company,ctx.actor?.entitlement);
+  return {sql:`FROM ${table} d WHERE ${where} d.collection='demands' ${id?'AND d.record_id=?':''}
+    AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)
+    AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
+    AND COALESCE(json_extract(d.payload,'$.state'),'') NOT IN ('已结束','已完成','已回收')
+    AND NOT EXISTS(SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND
+      v.demand_id=CAST(d.record_id AS INTEGER) AND v.is_private=1)${guard.sql}`,
+    args:[...args,...(id?[id]:[]),ctx.company,...guard.args]};
+}
+const agentProjects=agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,
+  readable:agentReadable,agentDigest,agentId});
+const agentMemory=agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConflict,agentReply,readable:agentReadable,
+  agentSourceGuard,agentEvidence,agentDigest,agentRef,agentId,agentNow});
 function agentScope(company){
   return company==='default'?{table:'workspace_records',where:'',args:[]}:
     {table:'company_records',where:'d.company_id=? AND ',args:[company]};
@@ -375,12 +391,14 @@ export async function agentApi(request,db,env,account=null){
       if(!body)agentFail(400,'缺少请求内容');
     }
     if(!post&&route==='capabilities')return agentReply({schemaVersion:1,actions:agentPermissions(ctx),confirmVia:['workspace'],canDecide:!!account});
+    if(route==='projects'||route.startsWith('projects/')||route==='analysis-results')
+      return await agentProjects.handle(ctx,route,body,url.searchParams);
     if(route==='observations'||route.startsWith('observations/'))
       return await agentMemory.handle(ctx,route,body,url.searchParams);
     if(post&&route==='suggestions')return await agentCreate(ctx,body);
     const match=/^suggestions\/([a-f0-9-]{36})(?:\/(decision|revise))?$/.exec(route);
     if(!post&&match&&!match[2])return agentReply((await agentGet(ctx,match[1])).view);
-    if(!account)agentFail(403,'应用仅可提交建议和查询本应用回执');
+    if(!account)agentFail(403,'应用未获准执行此操作');
     if(route==='connectors')return await agentSettings(db,company,ctx.actor,apps,body);
     if(!post&&route==='suggestions')return await agentList(ctx,url.searchParams);
     if(post&&match?.[2])return await agentDecision(ctx,match[1],body,match[2]==='revise');

@@ -4,6 +4,7 @@ globalThis.ProjectSpace=(()=>{
   const sections={overview:'概览',memory:'项目记忆',docs:'项目文档',experiments:'实验与分析',follow:'跟进与结论',history:'项目脉络'};
   const compact={overview:'概览',memory:'记忆',docs:'文档',experiments:'实验',follow:'跟进',history:'脉络'};
   function route(hash){
+    if(hash==='#projects/morning')return [hash,null,'morning'];
     if(hash==='#projects/attention')return [hash,null,'attention'];
     // A scoped list is a navigation target, distinct from a pinned ID/version.
     // Keywords and question text never go into a URL or recent-project entry.
@@ -98,7 +99,7 @@ globalThis.ProjectSpace=(()=>{
     const cards=shortcuts(3);
     const filters=['进行中','待处理','已结束','已归档','全部'];
     const header='<div class="v-line v-lead"><div><h1>项目空间 <small>V2</small></h1><p>在办 '+current.length+' 项 · 今天及逾期待处理 '+current.filter(c=>c.due).length+' 项</p></div>'+
-      '<div class="v-tools">'+ProjectAttention.link()+btn('pool',icon('calendar')+' 需求池与排期')+(!workspaceState.access?.publicReadOnly&&(!personnelReadOnly()||workspaceState.access.selfAssignSubject)?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
+      '<div class="v-tools">'+(globalThis.ProjectBrief?.link()||'')+ProjectAttention.link()+btn('pool',icon('calendar')+' 需求池与排期')+(!workspaceState.access?.publicReadOnly&&(!personnelReadOnly()||workspaceState.access.selfAssignSubject)?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
     return header+(cards?'<nav class="v-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
       icon('down')+'</button><div class="v-recent-grid">'+cards+'</div></nav>':'')+
       '<section class="v-card v-list"><div class="v-line"><div class="v-scopes">'+filters.map(s=>'<button type="button" data-v-scope="'+s+'" aria-pressed="'+(scope===s)+'">'+s+'</button>').join('')+
@@ -207,7 +208,7 @@ globalThis.ProjectSpace=(()=>{
       }).join('')||empty('暂无待跟进事项'))+
       '</section><section class="v-card">'+heading('实验结论与引用')+(projectProgress.evidence(row,info.refs,ProjectProof.slot).replace('<details ','<details open ')||latest(row,info.refs))+
       '</section><section class="v-card">'+feedbackLinked(row)+'</section></div>';
-    if(page==='experiments')return '<div class="v-stack">'+experiment(row,true)+'<div class="request-detail">'+demandExperimentSummary(row,true)+'</div>'+
+    if(page==='experiments')return '<div class="v-stack">'+experiment(row,true)+(globalThis.ProjectBrief?.slot(row)||'')+'<div class="request-detail">'+demandExperimentSummary(row,true)+'</div>'+
       (hasLinkedExperiment(row)?'<section class="v-card">'+heading('分段记录')+allSegments(row).map(stage=>'<div class="v-stage"><div><strong>第 '+stage.number+' 段 · '+(stage.closed?'已封存':'当前')+'</strong>'+
         '<p>'+esc([stage.start&&'切换日 '+stage.start,stage.closed&&'封存日 '+stage.closed,stage.switchReason||stage.sidChangeReason].filter(Boolean).join(' · '))+'</p>'+
         '<small>'+esc((stage.experimentArms||[]).map(a=>a.name+' · '+a.sid).join(' / '))+'</small></div>'+
@@ -262,12 +263,14 @@ globalThis.ProjectSpace=(()=>{
     active=id?rows.find(r=>r.id===+id):null;
     MemoryPanel.unmount();ProjectSync.connect();
     ProjectVisit.enter(active);
+    if(page==='morning')return ProjectBrief.board(root);
     if(page==='attention')return ProjectAttention.board(root);
     if(active)recent(active,page,docId,Number(version)||null);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(!id)results();
     else if(active&&page==='follow'){void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
+    else if(active&&page==='experiments')globalThis.ProjectBrief?.mount(root,active);
     else if(active&&page==='history')ProjectStory.mount(root,active,docId,retry?.search);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);
     else if(active&&['overview','memory'].includes(page)){

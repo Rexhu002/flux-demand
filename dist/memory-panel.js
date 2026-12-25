@@ -237,7 +237,7 @@ globalThis.MemoryPanel=(()=>{
       button.disabled=status.hasAttribute('data-refresh');button.removeAttribute('aria-busy');
     }
   }
-  function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectSync?.stop();globalThis.ProjectAttention?.stop();globalThis.ProjectStory?.stop();}
+  function unmount(){cleanup?.();cleanup=null;summary=null;globalThis.ProjectSync?.stop();globalThis.ProjectAttention?.stop();globalThis.ProjectBrief?.stop();globalThis.ProjectStory?.stop();}
   function review(row,n,doc,done,reference){
     pendingReview={key:ProjectSpace.userKey(),row:row.id,id:n.id,version:n.version,reference,doc:doc&&{id:doc.id,version:doc.version},
       done:done&&{id:done.id,updatedAt:done.updatedAt}};

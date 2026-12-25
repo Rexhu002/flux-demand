@@ -1,5 +1,7 @@
 # 自动化走查
 
+`node .github/qa/project-bridge.cjs outputs/qa/bridge` 在回环地址演练本地分析与如流接入。检查授权项目、重放、独立分析、早间简报、待收录隔离、复制前更新、切换记录、390 像素布局及演示环境无连接器请求。仅跑接口可执行 `node adapters/project/check.mjs`。
+
 `project-sense.cjs` 随项目记忆演练运行。用同一句话核对桌面和 375px 手机的分项、取消、回执、同次记录、相反决定、无问号查询、线索转跟进与同步稿。在模拟 DID 里验证 2/2 天不满足三天约定。`project-materials.cjs` 同时检查按问题排序不会勾选材料或请求模型。
 
 `project-memory.cjs` 在两个临时服务、两个独立浏览器与数据库中分别运行模拟版和 SQLite 走查，截图输出到各自的 `demo/` 和 `sqlite/` 子目录。保留同一浏览器从模拟版切换到登录版的场景。任何一组失败都会让整个命令失败。内存受限时在命令末加 `--serial`，单核环境自动串行执行。新增场景先加入 `scenarios`，仅适合单种环境时再加入 `demoOnly` 或 `sqliteOnly`。

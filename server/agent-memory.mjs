@@ -4,25 +4,14 @@ import '../dist/memory-recovery.js';
 
 // A connector supplies a candidate excerpt. It never impersonates an author,
 // writes a project note, mutates a demand or receives the reviewer's text.
-export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConflict,agentReply,agentAuthGuard,
-  agentSourceGuard,agentEvidence,agentScope,agentDigest,agentRef,agentId,agentNow}){
+export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConflict,agentReply,readable,
+  agentSourceGuard,agentEvidence,agentDigest,agentRef,agentId,agentNow}){
   const enabled=app=>app?.enabled&&app.actions.includes('memory.propose');
   const query=async(db,sql,args)=>(await db.prepare(sql).bind(...args).all()).results;
   const invalid=()=>agentFail(422,'请核对项目、来源、记录类型及 1 至 500 字摘要');
   const valid=(kind,text)=>typeof kind==='string'&&Object.hasOwn(globalThis.FlowMemory.intakeKinds,kind)&&
     typeof text==='string'&&!!text.trim()&&text.length<=500&&!/[\x00-\x08\x0b-\x1f\x7f]/.test(text);
   const principal=ctx=>visibilityPrincipal(ctx.actor);
-  function readable(ctx,id){
-    const {table,where,args}=agentScope(ctx.company);
-    const guard=agentAuthGuard(ctx.company,ctx.actor?.entitlement);
-    return {sql:`FROM ${table} d WHERE ${where} d.collection='demands' ${id?'AND d.record_id=?':''}
-      AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)
-      AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
-      AND COALESCE(json_extract(d.payload,'$.state'),'') NOT IN ('已结束','已完成','已回收')
-      AND NOT EXISTS(SELECT 1 FROM demand_visibility v WHERE v.company_id=? AND
-        v.demand_id=CAST(d.record_id AS INTEGER) AND v.is_private=1)${guard.sql}`,
-      args:[...args,...(id?[id]:[]),ctx.company,...guard.args]};
-  }
   function pending(ctx,id){
     const apps=ctx.apps.filter(enabled);
     const scope=readable(ctx,id);

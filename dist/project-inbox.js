@@ -189,9 +189,9 @@ globalThis.ProjectInbox=(()=>{
       const data=await api('connectors');
       if(ticket!==sequence)return;
       apps=data.connectors;
-      body().innerHTML='<p>应用按授权提交变更建议或项目线索，需登录工作台确认。停用后，未处理的建议和线索立即失效，重新启用也不会恢复。</p>'+
+      body().innerHTML='<p>按需授权到具体需求。线索和变更需人工确认，回传分析只供查看。停用后，未处理的建议和线索将失效，分析会隐藏。</p>'+
         (apps.map((app,i)=>'<article><header><h3>'+esc(app.label)+'</h3><span class="pi-tag">'+(app.enabled?'已启用':'未启用')+'</span></header>'+
-          '<p>允许提交 '+app.actions.map(a=>a==='memory.propose'?'待收录线索':kinds[a]).join('、')+'</p><p>授权需求 '+esc(app.demandIds.map(id=>'AD-'+id).join('、'))+'</p><p>最近收到 '+(app.lastReceived?time(app.lastReceived):'暂无记录')+'</p>'+
+          '<p>权限 '+app.actions.map(a=>esc(({'memory.propose':'提交线索','project.context.read':'读取项目与分组','project.sid.read':'读取 SID','project.materials.read':'读取 PRD 链接与文档目录','project.memory.read':'读取近期共享手记','analysis.submit':'回传分析'})[a]||kinds[a]||a)).join('、')+'</p><p>授权需求 '+esc(app.demandIds.map(id=>'AD-'+id).join('、'))+'</p><p>最近收到 '+(app.lastReceived?time(app.lastReceived):'暂无记录')+'</p>'+
           '<footer><button type="button" class="outline" data-app="'+i+'">'+(app.enabled?'停用接入':'启用接入')+'</button></footer></article>').join('')||
           '<article><h3>尚未登记应用</h3><p>部署方可通过 FLOWDESK_AGENT_CONNECTORS 登记如流机器人或公司 Agent，限定公司与需求。密钥仅在部署侧保存。</p></article>');
       return;
@@ -350,7 +350,7 @@ globalThis.ProjectInbox=(()=>{
   async function click(button){
     const action=button.dataset.pi,app=apps[+button.dataset.app];
     if(app&&tab==='settings'){
-      if(app.enabled&&!confirm('停用后，该来源待确认的建议将全部失效。继续停用？'))return;
+      if(app.enabled&&!confirm('停用后，该来源待处理的建议和线索将失效。'+(app.actions.includes('analysis.submit')?'已回传的分析会隐藏。用原授权重新启用后，可在历史中回看。':'')+'继续停用？'))return;
       await api('connectors',{connector:app.id,generation:app.generation,enabled:!app.enabled});
       void badges();return load('接入状态已更新。');
     }
