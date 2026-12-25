@@ -24,6 +24,16 @@ globalThis.ProjectVisit=(()=>{
     if(!key){session=null;return;}
     if(session?.key!==key)session={key,prior:previous(row),saved:false};
   }
+  function clear(){
+    localStorage.removeItem(ProjectSpace.userKey()+suffix);
+    session=null;
+  }
+  globalThis.addEventListener?.('storage',e=>{
+    if(!session||e.newValue!==null||e.key!==null&&e.key!==ProjectSpace.userKey()+suffix)return;
+    session.prior=null;session.saved=true;
+    const button=document.querySelector('#project-space [data-v-visit]');
+    if(button)button.hidden=true;
+  });
   // Keep one reference across the project's tabs and data re-renders. Only
   // the next visit from elsewhere should advance the comparison.
   globalThis.addEventListener?.('hashchange',()=>{
@@ -107,5 +117,5 @@ globalThis.ProjectVisit=(()=>{
     globalThis.MemoryPanel?.observe?.(row,page);
     return build(row,page,data(row,page),point,reportToday(),cursor);
   }
-  return {question,enter,receive,scope,describe,build,read};
+  return {question,enter,receive,scope,describe,build,read,clear};
 })();

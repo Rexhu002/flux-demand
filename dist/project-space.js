@@ -31,12 +31,52 @@ globalThis.ProjectSpace=(()=>{
   const userKey=()=>['flowdesk/v2',demoMode?'demo':'db',companyId,workspaceState.access?.preferenceOwner||''].map(encodeURIComponent).join('/');
   function read(key,fallback){try{return JSON.parse(localStorage.getItem(userKey()+key))??fallback;}catch{return fallback;}}
   function recent(row,page,doc,version){
+    if(!ProjectReading.available())return [];
     const saved=read('/recent',[]);
     const list=Array.isArray(saved)?saved.filter(r=>r&&Number.isSafeInteger(r.id)&&
       Object.hasOwn(sections,r.page)&&(!r.doc||/^[a-zA-Z0-9_-]+$/.test(r.doc))):[];
     if(!row)return list;
     const updated=[{id:row.id,page,doc,version},...list.filter(r=>r.id!==row.id)].slice(0,12);
     try{localStorage.setItem(userKey()+'/recent',JSON.stringify(updated));}catch{}
+  }
+  function shortcuts(max){
+    const byId=new Map(rows.map(r=>[r.id,r]));
+    return recent().filter(entry=>byId.has(entry.id)).slice(0,max).map(({id,page,doc,version})=>{
+      const r=byId.get(id);
+      return link(path(r,page,doc,version),'<span><strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+sections[page]+
+        (doc&&version&&['docs','memory'].includes(page)?' · v'+Number(version):'')+'</small></span><span aria-hidden="true">›</span>','v-recent');
+    }).join('');
+  }
+  function openRecent(button){
+    const key=userKey(),d=document.createElement('dialog');
+    d.className='vm-dialog v-recent-dialog';d.setAttribute('aria-labelledby','v-recent-title');
+    d.innerHTML='<form method="dialog"><header><h2 id="v-recent-title">最近打开</h2>'+
+      '<button type="submit" class="icon-btn" aria-label="关闭">'+icon('close')+'</button></header>'+
+      '<div class="vm-scroll"><small>回到上次查看的页面。本机最多保留 12 个项目。</small>'+
+      shortcuts(12)+'</div><footer><button type="button" class="scene-link" data-clear>清除本机访问记录</button>'+
+      '<div data-confirm hidden><p>清除当前账号在这个空间的最近打开记录和概览对照？手记、文档和阅读标记都会保留。</p>'+
+      '<button type="button" class="outline" data-back>取消</button>'+
+      '<button type="button" class="primary" data-forget>确认清除</button></div><small role="alert"></small></footer></form>';
+    button.closest('.v-resume').append(d);
+    const confirm=d.querySelector('[data-confirm]'),clear=d.querySelector('[data-clear]');
+    d.addEventListener('close',()=>d.remove(),{once:true});
+    d.addEventListener('click',e=>{
+      if(!button.isConnected||key!==userKey()||!ProjectReading.available()){
+        e.preventDefault();d.close();return;
+      }
+      if(e.target.closest('a')){d.close();return;}
+      if(e.target.closest('[data-forget]')){
+        try{ProjectVisit.clear();localStorage.removeItem(key+'/recent');}
+        catch{d.querySelector('[role=alert]').textContent='浏览器未能清除访问记录，请重试。';return;}
+        d.close();button.closest('.v-resume')?.remove();$('.v-search input')?.focus({preventScroll:true});
+        toast('已清除本机访问记录');return;
+      }
+      if(e.target===clear||e.target.closest('[data-back]')){
+        clear.hidden=!clear.hidden;confirm.hidden=!clear.hidden;
+        (confirm.hidden?clear:d.querySelector('[data-back]')).focus();
+      }
+    });
+    d.showModal();
   }
   let scope='进行中',q='',active=null,directoryKey;
   const itemsOf=r=>projectProgress.one(r);
@@ -55,17 +95,12 @@ globalThis.ProjectSpace=(()=>{
     if(directoryKey!==userKey()){directoryKey=userKey();scope='进行中';q='';}
     const current=projectProgress.list(rows,feedbackRecords(),reportToday());
 
-    const byId=new Map(rows.map(r=>[r.id,r]));
-    const top=recent().filter(entry=>byId.has(entry.id)).slice(0,3);
-    const cards=top.map(({id,page,doc,version})=>{
-      const r=byId.get(id);
-      return link(path(r,page,doc,version),'<span><strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+sections[page]+
-        (doc&&version&&['docs','memory'].includes(page)?' · v'+Number(version):'')+'</small></span><span aria-hidden="true">›</span>','v-recent');
-    }).join('');
+    const cards=shortcuts(3);
     const filters=['进行中','待处理','已结束','已归档','全部'];
     const header='<div class="v-line v-lead"><div><h1>项目空间 <small>V2</small></h1><p>在办 '+current.length+' 项 · 今天及逾期待处理 '+current.filter(c=>c.due).length+' 项</p></div>'+
       '<div class="v-tools">'+ProjectAttention.link()+btn('pool',icon('calendar')+' 需求池与排期')+(!workspaceState.access?.publicReadOnly&&(!personnelReadOnly()||workspaceState.access.selfAssignSubject)?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
-    return header+(cards?'<nav class="v-resume" aria-label="最近打开"><span>最近打开</span><div class="v-recent-grid">'+cards+'</div></nav>':'')+
+    return header+(cards?'<nav class="v-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
+      icon('down')+'</button><div class="v-recent-grid">'+cards+'</div></nav>':'')+
       '<section class="v-card v-list"><div class="v-line"><div class="v-scopes">'+filters.map(s=>'<button type="button" data-v-scope="'+s+'" aria-pressed="'+(scope===s)+'">'+s+'</button>').join('')+
       '</div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';
   }
@@ -258,6 +293,7 @@ globalThis.ProjectSpace=(()=>{
       for(const button of $('#project-space').querySelectorAll('[data-v-scope]'))button.setAttribute('aria-pressed',String(button===b));
       results();
     }
+    if(b.dataset.v2==='recent')return openRecent(b);
     if(b.dataset.v2==='pool')window.location.hash='#demands';
     if(b.dataset.v2==='refill'&&active&&demoMode&&toggleDemoRefill(active,activeSegment(active))){
       const card=b.closest('[data-v-result-for]'),parent=card.parentElement;

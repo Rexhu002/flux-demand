@@ -41,10 +41,17 @@ module.exports=async function visit(page,projects,out,query){
   await leave();
   if(query){
     await save({...row,state:'实验中',planEnd:'2026-12-07',sidStart:'2026-12-09',placements:['feed'],sid:'example'});
-    await page.reload();await q('.v-search input').waitFor();
+    await page.goto(project);
+    await q('.vm-stale [data-v-recheck]').waitFor();
+    assert.equal(await saved(),first,'never advance an outdated overview');
+    await input.fill('核对时正在写的一句话');
   }
   const count=writes.length,prior=loads.length;
-  await open();await see(visit,/条记录有变化/);
+  if(query){
+    await q('.vm-stale [data-v-recheck]').click();
+    await ready();assert.equal(await input.inputValue(),'核对时正在写的一句话');
+  }else await open();
+  await see(visit,/条记录有变化/);
   assert.equal(loads.length-prior,query?1:0);
   assert.doesNotMatch(await saved(),/已完成|推荐卡排序|实验中|example|等下一批|开发中/);
   assert.ok(!(await saved()).includes(edition));
@@ -78,6 +85,37 @@ module.exports=async function visit(page,projects,out,query){
   await visit.click();await see(answer,/条现在不可见/);
   assert.doesNotMatch(await answer.innerText(),/已完成排序分组核对/);
   assert.equal(await answer.locator('[data-memory=draft]').count(),0);
+  await q('.v-tabs [href$="/history"]').click();
+  await q('[data-vs=mark]').click();await q('[data-vs=since]').waitFor();
+  const book=await explicit();assert.ok(book);
+  await leave();
+  if(!query){
+    const others=await page.evaluate(id=>rows.filter(r=>!r.archived&&r.id!==id).slice(0,4).map(r=>r.id),id);
+    assert.equal(others.length,4);
+    for(const other of others){
+      await page.goto(projects+'/'+other);
+      await ready();await leave();
+    }
+  }
+  const more=q('[data-v2=recent]'),box=q('.v-recent-dialog[open]'),cards=box.locator('a');
+  const list=async()=>{await more.click();await box.waitFor();};
+  await list();
+  if(!query){
+    assert.equal(await q('.v-recent-grid a').count(),3);assert.equal(await cards.count(),5);
+    await shot('recent');
+  }
+  await box.locator('a[href$="/'+id+'/history"]').click();
+  await q('[data-vs=since]').waitFor();
+  await leave();await list();
+  const old=await saved();
+  await box.locator('[data-clear]').click();
+  await box.locator('[data-back]').click();
+  assert.equal(await saved(),old);assert.equal(await explicit(),book);
+  await box.locator('[data-clear]').click();await box.locator('[data-forget]').click();
+  assert.equal(await saved(),null);assert.equal(await explicit(),book);
+  assert.equal(await more.count(),0);
+  await open();assert.equal(await visit.isVisible(),false);
+  assert.equal(await explicit(),book);assert.deepEqual(models,[]);
   assert.deepEqual(errors,[]);
   console.log('PASS '+mode+' automatic overview comparison, separate bookmark, one overview request, no model, no stored prose, live withdrawal, mobile');
 };

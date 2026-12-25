@@ -571,7 +571,8 @@ globalThis.MemoryPanel=(()=>{
           FlowMatches.index([...visible,...data.heads],row.visibility==='private');
         decision.receive(restricted||revision||params.withdrawn?[]:[...visible,...data.heads]);
         identify();
-        const warn=restricted?'<span class="vm-stale">项目已更新，请刷新页面后再记。</span>':'';
+        const warn=restricted?'<span class="vm-stale">项目有更新，请核对后再记。 '+
+          '<button type="button" data-v-recheck="'+row.id+'" class="v-link">刷新项目</button></span>':'';
         if(briefHost){
           summary=restricted?null:{row,store,heads:data.heads,cutoff:data.cutoff,refresh};
           briefHost.innerHTML=warn||brief(row,data.heads);
