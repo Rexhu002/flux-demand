@@ -146,7 +146,7 @@ document.addEventListener('submit',async e=>{
   const another=!old&&e.submitter?.hasAttribute('data-feedback-continue');
   submit.disabled=true;form.inert=true;form.dataset.editorSaving='';
   try{
-    if(!old&&demoMode&&entry.sourceMemory&&projectFeedback()){
+    if(!old&&entry.sourceMemory&&projectFeedback()&&demoMode){
       await ProjectMemoryFollow.verify(rows.find(r=>r.id===entry.demandId),entry.sourceMemory);
       if(!form.memoryActive())return;
     }
