@@ -319,10 +319,12 @@ globalThis.MemoryPanel=(()=>{
     const store=FlowMemoryStore.open(row),form=capture.querySelector('form'),input=form.querySelector('textarea');
     const mode=form.elements.mode,submit=form.querySelector('[type=submit]'),output=capture.querySelector('.vm-output');
     const list=root.querySelector('.vm-list'),hint=capture.querySelector('.vm-hint'),briefHost=root.querySelector('[data-memory-brief]');
-    const feed=root.querySelector('[data-v-feed]');
-    function recentNotes(notes,warning){
+    const feed=root.querySelector('[data-v-feed]'),visit=root.querySelector('[data-v-visit]');
+    function recentNotes(data,warning){
       if(!feed)return;
-      feed.innerHTML=warning?'<small>'+esc(warning)+'</small>':ProjectRecent.recentList(row,notes,reportToday());
+      if(visit)visit.hidden=true;
+      feed.innerHTML=warning?'<small>'+esc(warning)+'</small>':
+        ProjectRecent.recentList(row,ProjectVisit.receive(row,data,visit),reportToday());
       feed.removeAttribute('aria-busy');
     }
     const panel=section==='memory',search=panel&&root.querySelector('.vm-filter input'),filter=panel&&root.querySelector('[data-memory-filter]');
@@ -573,7 +575,7 @@ globalThis.MemoryPanel=(()=>{
         if(briefHost){
           summary=restricted?null:{row,store,heads:data.heads,cutoff:data.cutoff,refresh};
           briefHost.innerHTML=warn||brief(row,data.heads);
-          recentNotes([...data.items,...data.heads],restricted?'项目已更新，请刷新后再查看。':'');
+          recentNotes(data,restricted?'项目已更新，请刷新后再查看。':'');
           ProjectAttention.receive(row,restricted?null:data);
         }
         if(!panel)return;

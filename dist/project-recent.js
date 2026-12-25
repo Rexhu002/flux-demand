@@ -82,8 +82,7 @@ globalThis.ProjectRecent=(()=>{
     if(day===today)return stamp.length===10?'今天':'今天 '+stamp.slice(11,16);
     return sameYear?day.slice(5).replace('-','/'):day.replaceAll('-','/');
   }
-  function recentList(row,notes,today){
-    const events=feed(row,{notes,docs:ProjectWriter.docs(row),feedback:feedbackRecords(),refs:demandReferences(row)});
+  function recentList(row,events,today){
     return events.slice(0,3).map(e=>{
       const {label,stamp,source,origin}=e;
       const version=source.version?' · v'+source.version:'';

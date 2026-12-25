@@ -144,7 +144,9 @@ globalThis.ProjectSpace=(()=>{
       (copy?'<div data-v-copy-status hidden role="status"></div>':'')+
       '<div class="vm-next"><b>下一步</b>'+next(info.lead,true)+'</div>'+
       (info.recorded.length>1?link(path(row,'follow'),'查看全部 '+info.recorded.length+' 项跟进'):'')+
-      '<div data-memory-brief></div></section>';
+      '<div data-memory-brief></div>'+
+      '<button hidden class="v-visit" data-v-visit data-memory="question" data-question="上次打开后有哪些变化？">'+
+        '<b>上次打开后</b><span></span>'+icon('right')+'</button></section>';
     return ProjectAttention.slot(row)+'<div class="v-columns"><div class="v-stack">'+upcoming+
       experiment(row)+'<section class="v-card">'+heading('结论与引用',link(path(row,'follow'),'查看记录'))+latest(row,info.refs)+'</section>'+
       '<section class="v-card v-saves">'+heading('最近记录 <small>按保存时间</small>',
@@ -224,6 +226,7 @@ globalThis.ProjectSpace=(()=>{
     const [,id,page='overview',docId,version,selection]=match;
     active=id?rows.find(r=>r.id===+id):null;
     MemoryPanel.unmount();ProjectSync.connect();
+    ProjectVisit.enter(active);
     if(page==='attention')return ProjectAttention.board(root);
     if(active)recent(active,page,docId,Number(version)||null);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):

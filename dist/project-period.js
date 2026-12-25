@@ -13,6 +13,7 @@ globalThis.ProjectPeriod=(()=>{
   }
   function request(text,short=false){
     if(!text||text.length>86||/[\n\r]/.test(text))return '';
+    if(globalThis.ProjectVisit?.question(text))return '上次打开';
     let q=normalize(text);
     if(short)q=q.replace(/^(?:那么|那|再看看)/,'');
     else q=q.replace(/^(?:请问|请|麻烦)?(?:帮我|给我)?(?:看看|查看|看|查|整理|汇总|总结|回顾|列出|列)?(?:一下|下|一份)?/,'');
@@ -65,9 +66,20 @@ globalThis.ProjectPeriod=(()=>{
     return {period:answer.period,cursor:{past,mark:p.mark}};
   }
   const noteCount=past=>past.reduce((total,n)=>total+n,0);
+  function linesFor(events,notes,tasks){
+    const byId=new Map(notes.map(n=>[n.id,n]));
+    return events.map(({label,stamp,source,preview,origin,ms})=>{
+      const item=source.type==='memory'&&byId.get(source.id);
+      const task=source.task==='feedback'&&tasks.get(source.id);
+      return {group:groups[source.type],title:[label,origin].filter(Boolean).join(' · '),
+        source:task?{...source,updatedAt:task.updatedAt,status:task.status}:source,
+        local:stamp,at:new Date(ms).toISOString(),...(item?{item}:{}),
+        text:FlowEvidence.clip(preview||'可在排期和操作记录中核对。',240)};
+    });
+  }
   function build(row,key,day,page,{docs,feedback,refs},cursor){
     const {from,through}=page;
-    const notes=FlowMemory.latest(page.items),byId=new Map(notes.map(n=>[n.id,n]));
+    const notes=FlowMemory.latest(page.items);
     const tasks=new Map(feedback.filter(f=>f.demandId===row.id).map(f=>[f.id,f]));
     const ordered=ProjectRecent.feed(row,{notes,docs,feedback,refs}).filter(r=>{
       const date=r.stamp.slice(0,10);
@@ -80,14 +92,7 @@ globalThis.ProjectPeriod=(()=>{
       notice:'项目记录或日期有变化，请重新查看'+key+'的记录。',review:{key:key+'有什么进展？',label:'从最新记录开始'}};
     let skipOther=offset-noteCount(past);
     const events=ordered.filter(e=>e.source.type==='memory'||skipOther--<=0);
-    const lines=events.slice(0,size).map(({label,stamp,source,preview,origin,ms})=>{
-      const item=source.type==='memory'&&byId.get(source.id);
-      const task=source.task==='feedback'&&tasks.get(source.id);
-      return {group:groups[source.type],title:[label,origin].filter(Boolean).join(' · '),
-        source:task?{...source,updatedAt:task.updatedAt,status:task.status}:source,
-        local:stamp,at:new Date(ms).toISOString(),...(item?{item}:{}),
-        text:FlowEvidence.clip(preview||'可在排期和操作记录中核对。',240)};
-    });
+    const lines=linesFor(events.slice(0,size),notes,tasks);
     const date=from===through?from:from+' 至 '+through;
     const more=!!page.next||events.length>size,used=lines.filter(l=>l.group==='note').length;
     const part='第 '+(offset+1)+(lines.length>1?'–'+(offset+lines.length):'')+' 条';
@@ -99,6 +104,7 @@ globalThis.ProjectPeriod=(()=>{
       notice:count+'按北京时间保存或收录，仅看当前保留的版本。未确认消息和实时指标不计入。'};
   }
   async function read(row,key,store,cursor){
+    if(key==='上次打开')return ProjectVisit.read(row,store,cursor);
     const day=reportToday(),dates=range(key,day);
     if(!dates)return {title:'请调整回顾范围',lines:[],notice:'可按日、周、月查看，也能查看最近 1 至 31 个自然日。'};
     const skip=cursor?noteCount(cursor.past):0;
@@ -110,5 +116,5 @@ globalThis.ProjectPeriod=(()=>{
     globalThis.MemoryPanel?.observe?.(row,page);
     return build(row,key,day,page,{docs:ProjectWriter.docs(row),feedback:feedbackRecords(),refs:demandReferences(row)},cursor);
   }
-  return {request,forProject,range,build,read,move};
+  return {request,forProject,range,build,read,move,linesFor,size};
 })();

@@ -104,5 +104,5 @@ globalThis.ProjectReading=(()=>{
     return /(?:上次|上回)(?:我)?(?:打开|查看|标记|读过|看到这里|看过|阅读|离开|看完|看到哪|看后|看了|之后)/.test(t)&&
       /[?？]|什么|哪些|多少|哪了|哪里|哪儿|看到哪|啥|怎么|有没有|如何|哪几|有变化吗|(?:之后|后)(?:的)?(?:更新|变化)$/.test(t);
   }
-  return {available,key,valid,read,create,replace,compare,describe,question};
+  return {available,key,valid,read,create,replace,compare,describe,question,identity};
 })();

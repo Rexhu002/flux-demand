@@ -88,6 +88,12 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space [data-v-copy-status] button{font-weight:650;margin-left:6px}
 #project-space .v-priority [data-v-copy-status][data-refresh]~*{display:none}
 #project-space .v-priority [data-copy-project]:disabled:not([aria-busy]){opacity:.6;cursor:default}
+#project-space .v-visit:not([hidden]){display:flex;align-items:center;gap:10px;width:100%;margin-top:10px;
+  padding:10px 0 0;border:0;border-top:1px solid #ffffff38;background:transparent;color:inherit;text-align:left;font-size:.88rem}
+#project-space .v-visit b{flex:none;font-weight:600;color:var(--spark-hot,#ffae85)}
+#project-space .v-visit span{flex:1;min-width:0;white-space:normal;line-height:1.55}
+#project-space .v-visit:is(:hover,:focus-visible) span{text-decoration:underline;text-underline-offset:3px}
+#project-space .v-visit:focus-visible{outline-color:currentColor}
 #project-space .v-priority .v-link:focus-visible{outline-color:currentColor}
 .v-change,.v-stage,.v-task{display:flex;gap:14px;padding:12px 0;border-bottom:1px solid var(--vline)}
 .v-change:last-child,.v-stage:last-child,.v-task:last-child{border-bottom:0;padding-bottom:0}

@@ -367,6 +367,11 @@ async function main(){
     await snapshot(page,url+projects,out);
     await page.close();page=await fresh();
     await snapshot(page,url+'/?edition=v2#projects',out,query);
+    const visit=require('./project-visit.cjs');
+    await page.close();page=await fresh();
+    await visit(page,url+projects,out);
+    await page.close();page=await fresh();
+    await visit(page,url+'/?edition=v2#projects',out,query);
 
   }catch(e){
     if(page){
