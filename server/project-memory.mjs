@@ -8,6 +8,35 @@ import '../dist/project-focus.js';
 import {visibilityPrincipal} from './visibility.mjs';
 
 const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+
+// A follow-up is independent once created. Protect only a new or changed
+// source. Existing links must remain editable after withdrawal or a restore.
+// The journal can change without advancing the workspace revision, so this
+// check belongs on the committing UPDATE, not only in an earlier read.
+export function memoryFollowGuard(company,changes){
+  const linked=changes.filter(x=>x.c==='feedback'&&x.v?.sourceMemory);
+  if(!linked.length)return;
+  const blocked=new Set(changes.filter(x=>x.c==='demands'&&(!x.v||x.v.archived||
+    x.v.state==='已结束'||x.v.visibility==='private')).map(x=>Number(x.k)));
+  const links=linked.map(({k,v})=>[k,v.demandId,v.sourceMemory.id,v.sourceMemory.version,Number(blocked.has(v.demandId))]);
+  const table=company?'company_records':'workspace_records',scope=company||'default';
+  const guard=company?'company_id=? AND ':'',args=company?[company]:[];
+  return {sql:` AND NOT EXISTS (
+    SELECT 1 FROM json_each(?) l
+    WHERE NOT EXISTS(SELECT 1 FROM ${table} f WHERE ${guard} f.collection='feedback'
+      AND f.record_id=json_extract(l.value,'$[0]') AND json_extract(f.payload,'$.demandId')=json_extract(l.value,'$[1]')
+      AND json_extract(f.payload,'$.sourceMemory.id')=json_extract(l.value,'$[2]')
+      AND json_extract(f.payload,'$.sourceMemory.version')=json_extract(l.value,'$[3]'))
+    AND (json_extract(l.value,'$[4]') OR NOT EXISTS(
+      SELECT 1 FROM ${table} d WHERE ${guard} d.collection='demands' AND d.record_id=CAST(json_extract(l.value,'$[1]') AS TEXT)
+        AND NOT COALESCE(json_extract(d.payload,'$.archived'),0) AND json_extract(d.payload,'$.state')<>'已结束'
+        AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
+        AND NOT EXISTS(SELECT 1 FROM demand_visibility a WHERE a.company_id=? AND a.demand_id=json_extract(l.value,'$[1]') AND a.is_private=1))
+    OR NOT EXISTS(SELECT 1 FROM project_memory m WHERE m.company=? AND m.demand=json_extract(l.value,'$[1]')
+      AND m.thread=json_extract(l.value,'$[2]') AND m.revision=json_extract(l.value,'$[3]')
+      AND m.detached=0 AND m.private_to='' AND m.state='open' AND ${memoryCurrent})))`,
+    args:[JSON.stringify(links),...args,...args,scope,scope]};
+}
 // An excerpt belongs to the first edition. Later decisions may replace its
 // meaning without inheriting its source or making that line a new candidate.
 const memoryRoot=`JOIN project_memory root ON root.company=m.company AND root.demand=m.demand

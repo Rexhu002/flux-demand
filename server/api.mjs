@@ -5,6 +5,7 @@ import '../dist/project-docs.js';
 import {experimentConfigWrites} from './experiment-sources.mjs';
 import {privateAccessPlan,privacyStatements,projectVisibleRecords,visibilityPrincipal} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
+import {memoryFollowGuard} from './project-memory.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
 const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems','feedback'];
@@ -692,10 +693,6 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
     if((current.rank??null)!==(change.v.rank??null)||Boolean(current.archived)!==Boolean(change.v.archived))invalid('排序或归档需按工作区版本保存',409);
     expectedRevision=current.revision;
   }
-  const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?'+accessClause)
-    .bind(token,company,expectedRevision,...accessArgs)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
-    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?'+accessClause).bind(token,expectedRevision,...accessArgs)];
-  const casIndex=batch.length-1;
   const writeVersion='r'+(expectedRevision+1);
   // Group small rows into bounded JSON parameters to stay within D1 limits.
   let chunk=[],bytes=0;
@@ -787,6 +784,17 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   }
   const guard=auditWriteGuard(company,token);
   const privacyEdits=await privateAccessPlan(db,company,patch.changes,actor);
+  // Both sizes of backup import preserve historical pointers. A workspace
+  // snapshot does not include the separately authorized memory journal.
+  const linked=patch.origin==='backup'?null:memoryFollowGuard(company,patch.changes);
+  if(linked){
+    accessClause+=linked.sql;
+    accessArgs.push(...linked.args);
+  }
+  const batch=company?[db.prepare('UPDATE company_profiles SET revision=revision+1,token=? WHERE id=? AND revision=?'+accessClause)
+    .bind(token,company,expectedRevision,...accessArgs)]:[db.prepare("INSERT OR IGNORE INTO workspace_head(id,revision,token) VALUES(1,0,'')"),
+    db.prepare('UPDATE workspace_head SET revision=revision+1,token=? WHERE id=1 AND revision=?'+accessClause).bind(token,expectedRevision,...accessArgs)];
+  const casIndex=batch.length-1;
   await validateObservationDates(db,company,patch.changes);
   await keepAssistantHistory(db,company,patch.changes);
   batch.push(...privacyStatements(db,company,privacyEdits,guard));
@@ -827,6 +835,10 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   }
   if(result[casIndex].meta.changes!==1){
     const concurrencyReplay=await replay?.lookup();
+    if(linked&&concurrencyReplay==null){
+      const {results}=await db.prepare('SELECT 1 WHERE 1'+linked.sql).bind(...linked.args).all();
+      if(!results.length)return reply({error:'关联手记已变化或不可用。请先核对当前项目的最新手记。',code:'MEMORY_SOURCE_CHANGED'},409);
+    }
     if(scoped&&concurrencyReplay==null&&attempt<2){
       return commitWorkspace(new Request(request.url,{method:'POST',headers:request.headers,body:raw}),db,company,actor,attempt+1);
     }

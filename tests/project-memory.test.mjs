@@ -597,6 +597,46 @@ test('a draft can recheck 30 visible versions in one read without a copy of note
 });
 
 const statusRoute='/api/agent/v1/suggestions';
+const followItem=(id,n,override={})=>({id,demandId:1,text:'核对分区',owner:'',dueDate:'',meetingDate:'2026-12-04',
+  meeting:'',status:'待跟进',createdAt:date,updatedAt:date,updates:[],sourceMemory:{id:n.id,version:n.version},...override});
+const followWrite=v=>({c:'feedback',k:v.id,v});
+test('new follow-up links check the live project and the exact shared revision, while old tasks remain editable',async t=>{
+  const {call,add,update,sql}=await setup(t);
+  const n=(await ok(call(entry,add('origin',{kind:'blocker',text:'等待核对分区'})))).item;
+  const task=followItem('first-task',n);
+  const save=(revision,v,company='default',more=[])=>call('/api/workspace',{revision,changes:[...more,followWrite(v)]},root,company);
+  await ok(save(1,task,'west'),409);
+  await ok(save(1,task),200);
+  await ok(call(entry,update(n,'withdraw')));
+  const invalid=await ok(save(2,{...task,id:'new-task'},'default',[change({...row,title:'不应一起写入'})]),409);
+  assert.match(invalid.error,/手记/);
+  const snapshot=await ok(call('/api/workspace'));
+  assert.equal(snapshot.revision,2);
+  assert.equal(snapshot.records.demands[0].title,row.title);
+  assert.deepEqual(snapshot.records.feedback,[task]);
+  await ok(save(2,{...task,text:'按已保存的任务完成复核',status:'已处理'}));
+  await ok(save(3,{...task,sourceMemory:{id:'other',version:1}}),409);
+  await ok(save(3,{...task,demandId:2}),409);
+  assert.equal(sql("SELECT count(*) n FROM workspace_records WHERE collection='feedback'")[0].n,1);
+});
+test('follow-up registration rejects stale, private, resolved and detached evidence including mixed updates',async t=>{
+  const {call,add,update,edit,version}=await setup(t);
+  const write=(revision,n,more=[])=>call('/api/workspace',{revision,changes:[followWrite(followItem('task',n)),...more]});
+  const n=(await ok(call(entry,add('start',{text:'分区缺失',kind:'blocker'})))).item;
+  const done=(await ok(call(entry,update(n,'verify',{state:'resolved',result:'已经补齐'})))).item;
+  await ok(write(1,n),409);
+  await ok(write(1,done),409);
+  const current=(await ok(call(entry,add('active')))).item;
+  for(const next of [null,{...row,archived:true},{...row,visibility:'private'}])await ok(write(1,current,[change(next)]),409);
+  await edit(1,{...row,visibility:'private'});
+  const own=await ok(call(entry));
+  const personal=(await ok(call(entry,add('personal',{demandVersion:own.version})))).item;
+  assert.notEqual(own.version,version);
+  await ok(write(2,current),409);
+  await edit(2,{...row,visibility:'workspace'});
+  await ok(write(3,personal),409);
+  await ok(write(3,current));
+});
 const reference=({id,version})=>({id,version});
 const linkedStatus=(note,eventId='trail',state='暂停')=>({schemaVersion:1,eventId,target:{demandId:'1'},
   action:'demand.status',evidenceType:'statement',values:{state},memory:reference(note)});
@@ -700,7 +740,7 @@ test('a newer thread or withdrawal blocks only the linked status, even across ed
   assert.equal((await ok(call(statusRoute+'/'+manual.id+'/decision',statusApproval))).status,'approved');
 });
 
-test('linked status checks include withdrawals committed during preview creation and final workspace writes',async t=>{
+test('linked status and follow-up checks include withdrawals committed during preview creation and final writes',async t=>{
   const h=await setup(t),{call,sql,db,version}=h;
   const batch=db.batch.bind(db);
   function withdrawDuring(thread,pattern){
@@ -726,6 +766,43 @@ test('linked status checks include withdrawals committed during preview creation
   assert.equal((await ok(call())).version,version);
   assert.equal(sql('SELECT state FROM agent_suggestions')[0].state,'pending');
   assert.equal((await ok(call('/api/workspace'))).records.demands[0].state,row.state);
+  const live=await recordStatus(h,'项目已暂停，等待分区更新');
+  const lost=withdrawDuring(live.id,/UPDATE workspace_head/);
+  const attempted={revision:1,changes:[followWrite(followItem('race-task',live))]};
+  const failure=await ok(call('/api/workspace',attempted),409);lost();
+  assert.equal(failure.code,'MEMORY_SOURCE_CHANGED');
+  assert.equal(sql("SELECT count(*) n FROM workspace_records WHERE collection='feedback'")[0].n,0);
+  assert.equal((await ok(call('/api/workspace'))).revision,1);
+});
+
+test('small historical workspace imports retain linked tasks without recreating or granting access to absent notes',async t=>{
+  const {call,sql}=await setup(t);
+  const task=followItem('from-backup',{id:'external-note',version:3});
+  await ok(call('/api/workspace',{revision:1,origin:'backup',changes:[followWrite(task)]}));
+  assert.deepEqual((await ok(call('/api/workspace'))).records.feedback,[task]);
+  assert.equal(sql('SELECT count(*) n FROM project_memory')[0].n,0);
+  assert.deepEqual((await ok(call(entry+'&history=external-note&revision=3'))).items,[]);
+  await ok(call('/api/workspace',{revision:2,changes:[followWrite({...task,status:'已处理'})]}));
+  await ok(call('/api/workspace',{revision:3,changes:[followWrite({...task,id:'new-copy'})]}),409);
+});
+
+test('follow-up guard works in a named company and validates the whole batch without invalidating an unchanged source',async t=>{
+  const {call,add,update}=await setup(t);
+  const journal=body=>ok(call(entry,body,root,'west'));
+  const source=(await journal(add('source-in-west'))).item;
+  const task=followItem('linked',source);
+  const write=(revision,items)=>call('/api/workspace',{revision,changes:items.map(followWrite)},root,'west');
+  await ok(write(1,[task,{...task,id:'different',sourceMemory:{id:'unrelated',version:1}}]),409);
+  const before=await ok(call('/api/workspace',null,root,'west'));
+  assert.equal(before.revision,1);
+  assert.deepEqual(before.records.feedback,[]);
+  await ok(write(1,[task]));
+  const corrected=(await journal(update(source,'correct',{kind:'hypothesis',text:'对账后需核对实验覆盖'}))).item;
+  await ok(write(2,[{...task,id:'stale'}]),409);
+  const newTask=followItem('current',corrected);
+  await ok(write(2,[{...task,status:'已处理'},newTask]));
+  assert.equal((await ok(call('/api/workspace',null,root,'west'))).records.feedback.length,2);
+  assert.deepEqual((await ok(call('/api/workspace'))).records.feedback,[]);
 });
 
 test('a page of linked statuses uses one bounded evidence read, with distinct projects and no contact details',async t=>{
