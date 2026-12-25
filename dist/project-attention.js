@@ -7,6 +7,7 @@ globalThis.ProjectAttention=(()=>{
   const allowed=()=>!workspaceState.access?.restricted&&!workspaceState.access?.publicReadOnly&&
     (demoMode||!!workspaceState.access?.managementRole);
   const eligible=row=>allowed()&&projectProgress.active(row);
+  const linked=work=>work.recorded.map(item=>item.feedback).filter(f=>f?.sourceMemory);
   const link=()=>allowed()?'<a class="outline" href="#projects/attention">'+icon('bell')+' 需要关注</a>':'';
   const slot=row=>eligible(row)?'<div data-va-inline hidden></div>':'';
   const btn=(key,text,cls='v-link')=>'<button type="button" class="'+cls+'" data-va="'+key+'">'+text+'</button>';
@@ -57,13 +58,14 @@ globalThis.ProjectAttention=(()=>{
       numbers(snapshot,true)+(snapshot?'<p>'+esc([...snapshot.coverage,'统计范围 '+referencePeriodText(snapshot.period)].join('\n'))+'</p>':'')+
       '<div class="v-tools">'+(note?go(row,'memory',note.id,'查看手记 · v'+note.version,note.version):'')+
       (doc?go(row,'docs',doc.id,(item.kind==='analysis'?'上次分析':'查看文档')+' · v'+doc.version,doc.version):'')+
+      (item.kind==='reconcile'?go(row,'follow','f-'+item.work.feedback.id,'查看原跟进'):'')+
       (item.kind==='due'||done?go(row,item.work?.label==='排期'?'history':'follow',item.work?.label==='排期'?'changes':'',item.work?.label==='排期'?'查看时间线':'跟进记录'):'')+
       (snapshot?go(row,'experiments','','核对实验'):'')+
       (item.kind==='state'?go(row,'history','changes','查看变更'):'')+'</div></div>';
   }
   function action(item){
     const {row,kind}=item;
-    if(kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
+    if(kind==='reconcile'||kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
     if(kind==='due'||item.done&&(item.stale||!item.note.mine))return go(row,'follow','',item.work?.label==='排期'?'查看安排':'查看跟进');
     if(kind==='source')return go(row,'memory',item.note.id,'核对原文');
     if(kind==='blocker'&&item.note.personal)return go(row,'memory',item.note.id,'查看手记');
@@ -219,15 +221,17 @@ globalThis.ProjectAttention=(()=>{
       data=null;
       if(!page)return ctx.update([]);
       const visible=FlowMemory.latest([...page.items,...page.heads]);
-      const local=engine.projectNotes(visible,{segment:activeSegment(row).number,personal:row.visibility==='private'});
-      // A complete overview page needs no extra read. If older open notes
-      // exist, request the same narrow projection used by the review queue.
-      const more=page.next&&page.heads.some(h=>h.count>visible.filter(n=>n.kind===h.kind&&n.state==='open').length);
+      const pending=linked(projectProgress.one(row));
+      const local=engine.projectNotes(visible,{segment:activeSegment(row).number,personal:row.visibility==='private',pending});
+      // A complete overview page needs no extra read. An older linked
+      // thread might be reviewed even when all open heads are visible.
+      const more=page.next&&(page.heads.some(h=>h.count>visible.filter(n=>n.kind===h.kind&&n.state==='open').length)||
+        pending.some(f=>!visible.some(n=>n.id===f.sourceMemory.id)));
       if(!more){data=local;return update();}
       ctx.update([]);
       const valid=()=>turn===ticket&&ctx.active()&&rows.includes(row);
       try{
-        const [batch]=await FlowMemoryStore.attention([row],ctx.signal);
+        const [batch]=await FlowMemoryStore.attention([row],ctx.signal,pending);
         if(!valid())return;
         if(!batch||batch.error||batch.demand!==row.id||batch.version!==page.version||!Array.isArray(batch.items))
           return ctx.update([],'项目记录有变化，请刷新后核对提醒。');
@@ -248,7 +252,7 @@ globalThis.ProjectAttention=(()=>{
     const tracked=records.filter(r=>r.state==='实验中'&&r.visibility!=='private'&&hasLinkedExperiment(r));
     const visible=reuse&&tracked.length===1&&ProjectWriter.cardSnapshot(tracked[0],activeSegment(tracked[0]));
     const [notes,results]=await Promise.allSettled([
-      FlowMemoryStore.attention(records,signal),
+      FlowMemoryStore.attention(records,signal,work.flatMap(linked)),
       visible||demoMode||!tracked.length?[]:
         externalRequest(companyId,{view:'summaries',overview:'1',ids:tracked.map(r=>r.id).join(',')}).then(body=>body.runs||[])
     ]);

@@ -180,18 +180,20 @@ globalThis.FlowMemoryStore=(()=>{
     if(!response.ok)throw Error('暂时无法读取项目提醒');
     return (await response.json()).items;
   }
-  async function attention(list,signal){
+  async function attention(list,signal,pending=[]){
     if(!list.length||workspaceState.access?.restricted)return [];
     if(demoMode)return list.map(row=>{
       try{
         const raw=localStorage.getItem(open(row).storageKey);
         const events=raw==null?seed(row):JSON.parse(raw);
         return {demand:row.id,version:'demo',...ProjectFocus.projectNotes(FlowMemory.latest(events),{
-          segment:activeSegment(row).number,personal:row.visibility==='private'})};
+          segment:activeSegment(row).number,personal:row.visibility==='private',
+          pending:pending.filter(f=>f.demandId===row.id)})};
       }catch{return {demand:row.id,error:true};}
     });
     const url=new URL('/api/project-memory',location.origin);
     url.search=new URLSearchParams({view:'attention',ids:list.map(r=>r.id).join(','),company:companyId});
+    if(pending.length)url.searchParams.set('linked','1');
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});
     if(!response.ok)throw Object.assign(Error('暂时无法读取项目提醒'),{status:response.status});
     return (await response.json()).projects;

@@ -194,3 +194,37 @@ test('present-state questions stay read-only, separating facts, plans and exact 
     '我们考虑后面要不要暂停？','怎么修改状态','项目状态改为实验中','要不要放量实验？'])
     assert.equal(FlowMemory.statusQuestion(q),false,q);
 });
+test('reviewed sources flag only an earlier linked task, never infer completion or duplicate its due item',()=>{
+  const prior={id:'f1',demandId:7,status:'跟进中',sourceMemory:{id:'n1',version:1},
+    updatedAt:'2026-12-02T00:00:00Z',dueDate:today,text:'把结果贴回群里'};
+  const next=(f=prior)=>({text:f.text,date:today,feedback:f});
+  const inspect=(n,f=prior)=>detectWith({notes:[n],work:{recorded:[next(f)],lead:next(f)}});
+  for(const [kind,states] of [['blocker',['resolved']],['hypothesis',['supported','refuted']]]){
+    for(const state of states){
+      const closed={...note,version:2,kind,state,mine:false,result:'不附带原始结论'};
+      const local=projectNotes([closed],{pending:[prior]});
+      assert.deepEqual(local,projectNotes([closed],{linkedOnly:true}));
+      assert.doesNotMatch(JSON.stringify(local),/原始结论|怀疑|作者|mine|document/);
+      assert.deepEqual(projectNotes([closed]).items,[]);
+      const list=inspect(local.items[0]);
+      assert.equal(list.length,1);
+      assert.equal(list[0].kind,'reconcile');
+      assert.equal(list[0].work.feedback.id,'f1');
+      assert.match(list[0].brief,kind==='blocker'?/阻塞已解决/:/假设已复核/);
+      assert.equal(list[0].stale,false);
+      assert.equal(inspect({...closed,version:4})[0].stale,true);
+      assert.equal(prior.status,'跟进中');
+      for(const change of [{personal:true},{state:'withdrawn'},{state:'open'},{version:1},{id:'n2'}])
+        assert.ok(!inspect({...closed,...change}).some(item=>item.kind==='reconcile'));
+      for(const edit of [{demandId:42},{sourceMemory:null},{sourceMemory:{id:'other',version:1}},{status:'已处理'},
+        {updatedAt:'2026-12-04T00:00:00.000Z'}])assert.ok(!inspect(closed,{...prior,...edit}).some(item=>item.kind==='reconcile'));
+    }
+  }
+  const closed={...note,state:'resolved',kind:'blocker',version:2};
+  const other=next({...prior,id:'f2',sourceMemory:undefined});
+  const work={recorded:[next(),next(),other],lead:other};
+  assert.deepEqual(detectWith({notes:[closed],work}).map(x=>x.kind),['reconcile','due']);
+  for(const edit of [{visibility:'private'},{archived:true},{state:'已结束'}]){
+    assert.ok(!detectWith({notes:[closed],row:{...row,...edit},work}).some(item=>item.kind==='reconcile'));
+  }
+});

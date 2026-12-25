@@ -2,8 +2,8 @@
 // Pure, read-only signals. Derive them again from the visible revision instead
 // of maintaining a shadow project status or sending any data to a model.
 globalThis.ProjectFocus=(()=>{
-  const label={state:'状态核对',blocker:'阻塞',proposal:'变更建议',intake:'待收录',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
-  const order=['state','blocker','proposal','intake','due','source','review','analysis'];
+  const label={state:'状态核对',blocker:'阻塞',proposal:'变更建议',intake:'待收录',reconcile:'跟进核对',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
+  const order=Object.keys(label);
   const stamp=value=>ProjectDocs.mark(value);
   const time=v=>Date.parse(v)||0;
   const date=v=>time(v)?new Date(time(v)+8*3600000).toISOString().slice(0,10):'';
@@ -33,7 +33,13 @@ globalThis.ProjectFocus=(()=>{
       ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{}),
       text:clip(n.text,120),hint:FlowMemory.statusHint(n,''),wait:waits(n.text)};
   }
-  function projectNotes(notes,{segment,personal}={}){
+  // A resolved note and an open task are two separate facts. Never match
+  // them by similar wording, or nag again once someone updated the task.
+  const reviewed=n=>!!n&&!n.personal&&(n.kind==='blocker'&&n.state==='resolved'||
+    n.kind==='hypothesis'&&['supported','refuted'].includes(n.state));
+  const awaiting=(n,f)=>!!f&&reviewed(n)&&f.sourceMemory?.id===n.id&&f.sourceMemory.version<n.version&&
+    ['待跟进','跟进中'].includes(f.status)&&!!time(f.updatedAt)&&time(f.updatedAt)<=time(n.at);
+  function projectNotes(notes,{segment,personal,pending=[],linkedOnly=false}={}){
     const filtered=notes.filter(n=>n.state==='open'&&(n.kind==='blocker'||n.mine)&&
       (personal===undefined||!!n.personal===personal)).sort((a,b)=>b.seq-a.seq);
     const items=[];
@@ -53,6 +59,13 @@ globalThis.ProjectFocus=(()=>{
       const room=8-Number(items[0]?.kind===kind);
       if(group.length>room)limited=true;
       for(const n of group.slice(0,room))items.push(compact(n));
+    }
+    // For a task already in the workspace only the thread and review state
+    // are needed here. Do not redistribute the resolution or hypothesis.
+    if(!personal&&(linkedOnly||pending.length)){
+      const closed=notes.filter(n=>reviewed(n)&&(linkedOnly||pending.some(f=>awaiting(n,f)))).sort((a,b)=>b.seq-a.seq);
+      if(closed.length>8)limited=true;
+      for(const {id,kind,state,version,at} of closed.slice(0,8))items.push({id,kind,state,version,at,personal:false});
     }
     return {items,limited,...(recovery?{recovery}:{})};
   }
@@ -113,7 +126,23 @@ globalThis.ProjectFocus=(()=>{
       push('blocker',[note.id,note.version],{note,title:clip(note.text,64),action:follow?'记录跟进':'查看记录',
         reason:parts([note.segment&&'第 '+note.segment+' 段',current(note,stage)?'':'记录时的分段已结束',date(note.at),'尚未标记解决'])});
     }
-    if(work?.lead?.date&&work.lead.date<=today){
+    const checks=new Set();
+    if(row.visibility!=='private'){
+      const closed=new Map(notes.filter(reviewed).map(n=>[n.id,n]));
+      for(const item of followUps){
+        const task=item.feedback,note=closed.get(task?.sourceMemory?.id);
+        if(!note||task?.demandId!==row.id||checks.has(task.id)||!awaiting(note,task))continue;
+        checks.add(task.id);
+        const caption=note.kind==='blocker'?'阻塞已解决':'假设已复核';
+        const stale=task.sourceMemory.version+1!==note.version;
+        push('reconcile',[task.id,task.updatedAt,note.id,note.version],{note,work:item,stale,date:item.date,
+          title:clip(task.text,60),brief:caption+'，跟进仍为「'+task.status+'」',action:'核对跟进',
+          reason:parts([date(note.at),caption,task.dueDate&&'跟进日期 '+task.dueDate,
+            stale?'跟进关联了早期版本，请先核对手记变化':'请核对这项工作是否也已完成'])});
+        if(checks.size===8)break;
+      }
+    }
+    if(work?.lead?.date&&work.lead.date<=today&&!checks.has(work.lead.feedback?.id)){
       const item=work.lead,record=item.feedback||item.ref;
       push('due',[item.label,item.date,item.text,record?.id,record?.updatedAt||record?.at],{work:item,date:item.date,
         title:clip(item.text||item.label,64),action:record?'更新跟进':'查看安排',
@@ -202,5 +231,5 @@ globalThis.ProjectFocus=(()=>{
       hidden&&hidden+' 条已收起',limited,warning,'仅供核对，不会改动项目']);
     return {title:single?'本项目需要关注':'共享项目需要关注',lines,notice,privateOnly:true,focus:true};
   }
-  return {label,detect,compare,projectNotes,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,reply};
+  return {label,detect,compare,projectNotes,awaiting,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,reply};
 })();

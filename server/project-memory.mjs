@@ -254,6 +254,19 @@ export async function projectMemoryApi(request,db,company,actor,author){
     // This is a bounded read of the projects the caller can still see. Keep
     // revisions, visibility and ownership in the same database snapshot.
     const {statusLimit,statusTerms,projectNotes}=globalThis.ProjectFocus;
+    const linked=qs.get('linked')==='1';
+    // Only the reminder surfaces ask for this projection, and only if the
+    // workspace already contains a linked, unfinished task. Select by company,
+    // project and original thread. A withdrawal or reopening supersedes it.
+    const reviews=linked?`UNION ALL
+      SELECT DISTINCT m.demand,m.seq,0,'reviewed'
+      FROM ${scoped?'company_records':'workspace_records'} f
+      JOIN visible v ON v.id=json_extract(f.payload,'$.demandId') AND v.audience=''
+      JOIN project_memory m ON m.company=? AND m.demand=v.id AND m.thread=json_extract(f.payload,'$.sourceMemory.id')
+      WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' AND json_extract(f.payload,'$.status') IN ('待跟进','跟进中')
+        AND m.detached=0 AND m.private_to='' AND m.state IN ('resolved','supported','refuted')
+        AND m.revision>json_extract(f.payload,'$.sourceMemory.version')
+        AND julianday(m.at)>=julianday(json_extract(f.payload,'$.updatedAt')) AND ${current}`:'';
     const results=await query(`WITH visible AS (
       SELECT CAST(d.record_id AS INTEGER) id,d.record_version version,
         CASE WHEN a.is_private=1 THEN a.principal ELSE '' END audience,
@@ -268,14 +281,16 @@ export async function projectMemoryApi(request,db,company,actor,author){
         AND (m.kind='blocker' OR m.actor=?) AND ${current}
         AND (m.kind IN ('blocker','hypothesis') OR json_extract(m.payload,'$.origin.kind')='document'
           OR (${memoryStatusClause()}))
+      ${reviews}
     ), ranked AS (
       SELECT *,row_number() OVER(PARTITION BY demand,bucket ORDER BY seq DESC) pos FROM candidates
     ) SELECT v.id,v.version,r.seq,r.mine,m.payload FROM visible v
       LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=CASE WHEN r.bucket='status' THEN ? ELSE 9 END
-      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,principal,company,principal,...statusTerms,statusLimit+1]);
+      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,principal,company,principal,...statusTerms,
+        ...(linked?[company,...(scoped?[company]:[])]:[]),statusLimit+1]);
     const groups=projectGroups(results);
     return reply({projects:[...groups.values()].map(({demand,version,notes})=>({demand,version,
-      ...projectNotes(notes)}))});
+      ...projectNotes(notes,{linkedOnly:linked})}))});
   }
   if(signals){
     // One batched read per visible slice of the directory. No author IDs,
