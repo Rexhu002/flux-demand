@@ -132,6 +132,9 @@
 .vi-source{padding:12px 14px;background:var(--leaf);border-radius:10px;line-height:1.7;overflow-wrap:anywhere}
 .vi-source b,.vi-kind{font-weight:630;color:var(--forest);margin-right:6px}
 .vi-type select[name=kind]{width:auto;min-width:140px}
+.vi-dialog .vi-next{display:flex;align-items:center;gap:8px;min-height:30px;color:var(--ink);cursor:pointer;flex-wrap:wrap}
+.vi-dialog .vi-next input{flex:none;width:16px;height:16px;accent-color:var(--forest);margin:0}
+.vi-dialog .vi-next small{margin-left:auto;font-weight:400}
 .vi-dialog .vi-before{font-size:.85rem;color:var(--subtle)}
 .vi-dialog .vi-before p{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .vi-dialog .vi-warning{display:flex;align-items:baseline;gap:8px;line-height:1.65;padding:10px 12px;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--ink);border-radius:8px}

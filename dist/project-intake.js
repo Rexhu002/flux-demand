@@ -117,8 +117,8 @@ globalThis.ProjectIntake=(()=>{
       const current=items?.[selected],f=form.elements;
       if(!current||!f.text)return;
       const kind=f.kind.value;
-      if(f.text.value.trim()!==current.text||kind&&kind!==current.kind||current.kind==='decision'&&kind)
-        drafts.set(current.id,{kind,text:f.text.value,replacement:decision?.selected()});
+      if(f.text.value.trim()!==current.text||kind&&kind!==current.kind||current.kind==='decision'&&kind||f.follow?.checked)
+        drafts.set(current.id,{kind,text:f.text.value,replacement:decision?.selected(),follow:!!f.follow?.checked});
       else drafts.delete(current.id);
     }
     function leave(){
@@ -165,6 +165,8 @@ globalThis.ProjectIntake=(()=>{
         '<details class="vi-before"'+(draft.text===item.text?' hidden':'')+'><summary>核对原摘要</summary><p>'+esc(item.text)+'</p></details>'+
         '<label class="vi-type">收录为'+type+'</label>'+
         '<div data-vm-match role="status" hidden></div><div data-resolution hidden></div><div data-decision hidden></div>'+
+        (lock?'':'<label class="vi-next"><input type="checkbox" name="follow"'+(draft.follow?' checked':'')+'>'+
+          '<span>收录后起草跟进</span><small>需另行保存</small></label>')+
         (!lock&&isDecision(item)&&missingDecisions?'<div class="vi-warning">暂时无法核对原决定。可以单独记录或 <button type="button" data-vi="retry" class="v-link">重新读取</button></div>':'')+
         '<small>'+(agent?'AI 推断会保留来源，需另行复核。':'内容可修改，来源与时间会保留。')+
         '收录后项目管理员可见，不会改变状态、SID 或流量。</small>'+
@@ -174,6 +176,12 @@ globalThis.ProjectIntake=(()=>{
       if(f.choice)f.choice.onchange=()=>{capture();selected=+f.choice.value;show();};
       function sync(){
         if(!foot.querySelector('[data-vi=retry]'))note.textContent='';
+        if(f.follow){
+          const skip=!f.kind.value||!!resolver?.selected();
+          f.follow.closest('label').hidden=skip;
+          if(skip)f.follow.checked=false;
+          f.follow.nextElementSibling.textContent=f.kind.value==='hypothesis'?'收录后起草复核事项':'收录后起草跟进';
+        }
         const same=!lock&&!resolver?.selected()&&!decision?.selected()&&(f.kind.value||item.kind)===item.kind&&
           FlowMatches.text(f.text.value)===FlowMatches.text(item.text);
         MemoryPanel.showMatch(form,row,same&&item.related);
@@ -255,6 +263,9 @@ globalThis.ProjectIntake=(()=>{
           }catch(error){note.textContent=error.message;return;}
         }
       }
+      // The draft is a separate local action. This setting is never sent to
+      // the connector, reused on another item, or applied when ignoring one.
+      const follow=accept&&!payload.resolution&&!!f.follow?.checked;
       pendingWrite=true;form.inert=true;
       try{
         let result;
@@ -268,10 +279,27 @@ globalThis.ProjectIntake=(()=>{
         }
         if(!active())return close();
         if(accept)ProjectSync.announce(store.key,id);
-        toast(!accept?'已忽略，未记入项目':result.replayed?'此模拟消息已收录过，未重复写入':
+        let hint=!accept?'已忽略，未记入项目':result.replayed?'此模拟消息已收录过，未重复写入':
           payload.resolution?'原阻塞已解决，群消息来源已保留':
-          payload.replacement?'已更新决定，原版本和两次来源均可回查':'已收录，可在项目记忆中查看');
+          payload.replacement?'已更新决定，原版本和两次来源均可回查':'已收录，可在项目记忆中查看';
         drafts.delete(item.id);
+        if(follow){
+          // Only offer the exact text that was reviewed. Failure to re-read a
+          // receipt must not look like a failed acceptance or invite a retry.
+          try{
+            const ref={id:result.memoryId,version:(payload.replacement?.version||0)+1};
+            const n=await ProjectMemoryFollow.verify(row,ref);
+            if(!active())return close();
+            if(n.kind!==payload.kind||n.text!==payload.text)throw Error();
+            // A duplicate receipt must not navigate away from edits to
+            // another queued candidate. Keep the current review dialog open.
+            if(total>1&&ProjectMemoryFollow.linked(row,n))hint='这条手记已有跟进，可在项目记忆中查看。';
+            else{ProjectMemoryFollow.draft(row,n);hint='';}
+          }catch{
+            hint='手记已收录，暂未起草跟进。请在项目记忆中核对最新版本。';
+          }
+        }
+        if(hint)toast(hint);
         if(total>1)await load();
         else close();
       }catch(e){

@@ -94,6 +94,48 @@ module.exports=async function convert(page,projects,out,query){
   await talk.getByText(/手记已变化|请先核对最新手记/).first().waitFor();
   assert.equal(await dialog.isVisible(),false);
   assert.equal(await count(),base+1);
+  if(!query){
+    // Two incoming items. Retain edits across choices but do not carry the
+    // request for a follow-up from the message into the model suggestion.
+    await talk.locator('[data-dismiss]').click();
+    await page.goto(p+'/memory');
+    const open=q('.vm-library [data-intake]'),review=q('.vi-dialog[open]');
+    const option=review.locator('[name=follow]'),text=review.locator('textarea'),choice=review.locator('[name=choice]');
+    const add=review.locator('[type=submit]'),hypothesis='可能与素材样式相关，要核对分层。';
+    await open.click();await choice.selectOption('1');
+    await text.fill(hypothesis);await choice.selectOption('0');
+    assert.equal(await option.isChecked(),false);
+    const edited='两个版位的对账结果请分别核对';
+    await text.fill(edited);await option.check();await choice.selectOption('1');
+    assert.equal(await option.isChecked(),false);
+    assert.equal(await text.inputValue(),hypothesis);
+    await choice.selectOption('0');assert.equal(await option.isChecked(),true);
+    await shot('intake');
+    await add.evaluate(b=>{b.click();b.click();});await field.waitFor();
+    assert.equal(await field.inputValue(),edited);
+    assert.equal(await count(),base+1);
+    const m=(await notes()).find(n=>n.text===edited);
+    assert.equal(m.origin.kind,'message');
+    await field.fill('下次核对两个版位差异');await save.click();await dialog.waitFor({state:'hidden'});
+    assert.equal(await count(),base+2);
+    assert.deepEqual(await page.evaluate(()=>feedbackRecords().find(f=>f.text==='下次核对两个版位差异').sourceMemory),
+      {id:m.id,version:1});
+    await review.locator('.vi-kind').waitFor();
+    assert.equal(await text.inputValue(),hypothesis);assert.equal(await option.isChecked(),false);
+    await page.setViewportSize({width:390,height:844});
+    await option.check();await shot('review');await add.click();await field.waitFor();
+    assert.equal(await field.inputValue(),'核对假设：'+hypothesis);
+    await dialog.locator('[data-close]').click();await dialog.waitFor({state:'hidden'});
+    assert.equal((await notes()).find(n=>n.text===hypothesis).state,'open');
+    await open.click();
+    await option.check();await review.locator('[data-vi=skip]').click();
+    await review.locator('[data-vi=ignore]').click();await review.locator('.vi-kind').waitFor();
+    assert.equal(await dialog.isVisible(),false);
+    assert.equal(await option.isChecked(),false);
+    await add.click();await review.waitFor({state:'hidden'});
+    assert.equal(await count(),base+2);
+    assert.equal(await dialog.isVisible(),false);
+  }
   assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
   console.log('PASS '+mode+' journal to reviewed follow-up, exact task, edited wording and unsent text, hypothesis, withdrawal and correction, mobile');
 };
