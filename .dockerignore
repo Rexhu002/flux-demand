@@ -200,6 +200,9 @@
 !dist/experiment-refresh.js
 !dist/experiment-report.js
 !server/experiment-sources.mjs
+!server/experiment-review.mjs
+!tests/experiment-review.test.mjs
+!tests/review-fixture.mjs
 !scripts/mock-experiment-source.mjs
 !scripts/实验数据源.md
 !tests/experiment-sources.test.mjs
@@ -254,6 +257,7 @@
 !scripts/项目助理.md
 !drizzle/0029_agent_actions.sql
 !dist/segment-model.js
+!dist/experiment-core.js
 !dist/agent-actions.js
 !dist/agent-rehearsal.js
 !dist/project-model-turn.js

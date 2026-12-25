@@ -35,6 +35,7 @@ export function projectClient({url,company,token},send=fetch){
       page=next;
     }
   }
+  const readReview=id=>api('projects/'+requireId(id)+'/review');
   const context=async id=>api('projects/'+requireId(id)+'/context');
   async function analysis(snapshot,body){
     if(snapshot?.company!==company)throw Error('项目所属公司不一致');
@@ -55,5 +56,5 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:generated?'agent':'system',authorRef:'material-'+type,occurredAt:new Date(occurredAt).toISOString()},
       values:{kind:generated?'hypothesis':'progress',text:'['+labels[type]+' · '+ref.slice(0,10)+'] '+summary.trim()}});
   }
-  return {capabilities:()=>api('capabilities'),projects,context,analysis,observation};
+  return {capabilities:()=>api('capabilities'),projects,context,readReview,analysis,observation};
 }

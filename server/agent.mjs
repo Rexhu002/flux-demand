@@ -375,7 +375,7 @@ export async function agentApi(request,db,env,account=null){
       if(!account||route==='connectors')agentFail(503,'应用登记不可用，请检查部署配置');
       apps=[]; // Disable external suggestions, keep the manual path.
     }
-    const ctx={db,company,apps,...account};
+    const ctx={db,company,apps,env,...account};
     if(!account){
       const token=/^Bearer ([\w.-]{32,200})$/i.exec(request.headers.get('authorization')||'')?.[1];
       const digest=token&&await agentDigest(token);

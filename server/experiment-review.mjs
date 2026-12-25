@@ -1,0 +1,114 @@
+// Read-only projection. All callers supply a server-built, project-specific
+// access predicate. No HTTP, model, scheduler, app credentials or write here.
+import '../dist/team-policy.js';
+import '../dist/project-docs.js';
+import '../dist/experiment-core.js';
+import '../dist/project-focus.js';
+import {hydrateSidDaily} from './sid-storage.mjs';
+import {reviewSourceKey,storedReviewRun} from './experiment-sources.mjs';
+
+export function reviewMetric(row,profile){
+  const header=/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(profile||'')?.[1]||'';
+  return globalThis.FlowTeam.memberMetric(row.analysisMetric,/^primary_metric:[ \t]*(\S+)[ \t]*$/m.exec(header)?.[1]);
+}
+
+// Re-check these in the final SELECT or in the event INSERT. A note or a
+// refresh can change without advancing the demand's record_version.
+function reviewFence(company){
+  const companyKey=company==='default'?"'default'":'d.company_id';
+  const segment="1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)";
+  const stamp=`json_array(d.record_version,
+    (SELECT version FROM company_profiles WHERE id=${companyKey}),
+    (SELECT source FROM experiment_sources WHERE company=${companyKey}),
+    EXISTS(SELECT 1 FROM experiment_seed WHERE company=${companyKey} AND demand=d.record_id),
+    (SELECT json_array(version,source,success,error,aggregation,watermark) FROM experiment_runs
+      WHERE company=${companyKey} AND demand=d.record_id AND segment=${segment}),
+    (SELECT max(seq) FROM project_memory WHERE company=${companyKey}
+      AND demand=CAST(d.record_id AS INTEGER) AND detached=0 AND private_to=''))`;
+  return {stamp,segment};
+}
+
+export function reviewUnassigned(company,demand,thread){
+  const scoped=company!=='default';
+  return {sql:`NOT EXISTS(SELECT 1 FROM ${scoped?'company_records':'workspace_records'} f
+    WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback'
+      AND f.payload->>'$.demandId'=? AND f.payload->>'$.sourceMemory.id'=?)`,
+    args:[...(scoped?[company]:[]),Number(demand),thread]};
+}
+
+async function reviewNotes(db,{company,id,principal,thread},guard){
+  const scoped=company!=='default';
+  // Join only the decision from the same confirmed capture. An unrelated,
+  // more recent decision is never inferred to be the reason for a reminder.
+  const {results}=await db.prepare(`WITH notes AS MATERIALIZED (
+      SELECT m.seq,m.thread,m.kind,m.revision,m.payload,root.actor,
+        m.payload->>'$.capture.id' capture_id,m.payload->>'$.segment' segment
+      FROM project_memory m JOIN project_memory root ON root.company=m.company AND root.demand=m.demand
+        AND root.thread=m.thread AND root.revision=1 AND root.detached=0 AND root.private_to=''
+      WHERE m.company=? AND m.demand=? AND m.state='open' AND m.detached=0 AND m.private_to=''
+        AND m.kind IN ('hypothesis','action','decision')
+        ${principal?'AND root.actor=?':''}
+        ${thread?"AND (m.thread=? OR m.kind='decision')":''}
+        AND NOT EXISTS(SELECT 1 FROM project_memory newer WHERE newer.company=m.company
+          AND newer.demand=m.demand AND newer.thread=m.thread AND newer.revision>m.revision)
+        AND EXISTS(SELECT 1 ${guard.sql})
+    )
+    SELECT n.payload,n.seq,(SELECT json_object('id',x.thread,'version',x.revision)
+        FROM notes x WHERE x.kind='decision' AND x.actor=n.actor AND x.capture_id=n.capture_id
+          AND x.segment=n.segment ORDER BY x.seq DESC LIMIT 1) decision
+      FROM notes n WHERE n.kind IN ('action','hypothesis')
+        AND NOT EXISTS(SELECT 1 FROM ${scoped?'company_records':'workspace_records'} f
+          WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' AND f.payload->>'$.demandId'=?
+          AND f.payload->>'$.sourceMemory.id'=n.thread)
+      ORDER BY n.seq DESC`).bind(company,Number(id),...(principal?[principal]:[]),...(thread?[thread]:[]),
+        ...guard.args,...(scoped?[company]:[]),Number(id)).all();
+  return results;
+}
+
+function evaluateReview(record,snapshot,active){
+  const note=JSON.parse(record.payload),focus=globalThis.ProjectFocus;
+  const rule=focus.waitRule(note.text);
+  if(!rule||note.personal)return;
+  const base={note:{id:note.id,version:note.version,kind:note.kind,segment:note.segment,at:note.at},
+    decision:record.decision?JSON.parse(record.decision):null,rule};
+  const paused=message=>({...base,status:'paused',message});
+  if(!active)return paused('项目不在实验中');
+  if(note.segment!==snapshot.segment)return paused('已切换分段，原复核约定已停止');
+  if(rule.manual||!note.watchKey||note.origin?.kind==='agent'||note.origin?.kind==='document')
+    return {...base,status:'manual',message:'需人工核对复核约定及实验口径'};
+  const check=focus.condition(note,snapshot.segment,snapshot);
+  if(focus.definitionChanged(note,snapshot))return paused(check.message);
+  return {...base,status:check?.met?'ready':'waiting',
+    message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
+}
+
+export async function readReview(db,{company,id,scope,principal,shared=false,thread,env={},now=Date.now()}){
+  const {stamp,segment}=reviewFence(company);
+  const {results:[record]}=await db.prepare(`SELECT ${stamp} stamp,${segment} segment,d.record_version version,
+      json_remove(d.payload,'$.segmentHistory','$.projectDocs','$.reportReferences','$.logs') payload,
+      (SELECT markdown FROM company_profiles WHERE id=?) profile,
+      (SELECT source FROM experiment_sources WHERE company=?) source ${scope.sql} AND d.record_id=?`)
+    .bind(company,company,...scope.args,String(id)).all();
+  if(!record)return;
+  const guard={sql:scope.sql+` AND d.record_id=? AND ${stamp}=?`,args:[...scope.args,String(id),record.stamp]};
+  const row=JSON.parse(record.payload),core=globalThis.FlowExperimentCore,focus=globalThis.ProjectFocus;
+  // The segment index is necessary to verify page hashes. Never load sealed SID pages.
+  row.segmentHistory=Array(record.segment-1);
+  const metric=reviewMetric(row,record.profile),today=new Date(now+28800000).toISOString().slice(0,10);
+  const watchSource=reviewSourceKey(record.source,row);
+  const source=watchSource==='workspace'?'workspace':'external';
+  if(source==='workspace')await hydrateSidDaily(db,company,[row]);
+  const stage=core.stage(row,metric,today),method=core.window(stage)?'did':'ordinary';
+  const run=source==='external'?await storedReviewRun(db,env,company,String(id),record.source):core.workspace(stage);
+  const snapshot=focus.reviewSnapshot({row,stage,run,method,metric,source});
+  snapshot.watchSource=watchSource;
+  const active=row.state==='实验中';
+  const notes=shared||principal?await reviewNotes(db,{company,id,principal,thread},guard):null;
+  const checks=notes?.map(r=>evaluateReview(r,snapshot,active)).filter(Boolean);
+  if(!(await db.prepare('SELECT 1 '+guard.sql).bind(...guard.args).all()).results.length)return;
+  // Never serialize SQL, identities, raw text or configuration fingerprints.
+  const {watchKey,watchSource:binding,...coverage}=snapshot;
+  const result={schemaVersion:1,company,demandId:String(id),demandVersion:record.version,timezone:'Asia/Shanghai',
+    asOf:today,active,coverage,...(checks?{checks}:{})};
+  return {result,guard};
+}
