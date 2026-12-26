@@ -33,15 +33,38 @@ export function validateProjectAnalysis(body,context,now=Date.now()){
   if(!ref(skill.id)||!ref(skill.version)||!ref(provenance.provider)||!ref(provenance.jobRef)||
     !['complete','partial','pending','no_data','rendered_scope_only'].includes(coverage)||
     dataThrough!==null&&(!date(dataThrough)||dataThrough>=day(Math.min(now,generated))))fail('请核对方法版本、来源、作业引用与完整日水位');
-  fields(scope,['startDate','endDate','excludedDates','placements','armIds','aggregation','coveredDates']);
+  fields(scope,['startDate','endDate','excludedDates','placements','armIds','aggregation','coveredDates','did']);
   const {startDate,endDate,excludedDates,placements,armIds,aggregation,coveredDates}=scope;
-  const ordinary=exp.ordinary;
+  const ordinary=exp.ordinary,isDid=scope.did!==undefined;
   if(!date(startDate)||!date(endDate)||startDate>endDate||startDate<ordinary.startDate||endDate>ordinary.endDate||
     endDate>=day(generated))fail('本期分析范围须在当前分段的普通实验完整日内');
   const span=1+(Date.parse(endDate)-Date.parse(startDate))/86400000;
   const within=d=>date(d)&&d>=startDate&&d<=endDate;
   if(span>366||!unique(excludedDates,366,within)||excludedDates.length===span||
     ordinary.excludedDates.some(d=>within(d)&&!excludedDates.includes(d)))fail('请核对排除日，保留所有切换日的排除规则，跨度最多 366 天');
+  // A DID receipt provides two windows. Common scope is the post period.
+  // Require explicit *paired* coverage in both windows, never manufacture a
+  // baseline from ordinary records or use a wider window than this segment.
+  let baseline;
+  if(isDid){
+    const d=scope.did,w=exp.did;
+    fields(d,['startDate','baselineEnd','intervention','excludedDates','coveredDates']);
+    if(!w||![w.startDate,w.baselineEnd,w.intervention,w.endDate,d.startDate,d.baselineEnd,d.intervention].every(date)||
+      d.intervention!==w.intervention||d.startDate<w.startDate||d.startDate>d.baselineEnd||
+      d.baselineEnd>w.baselineEnd||d.baselineEnd>=d.intervention||startDate<=d.intervention||endDate>w.endDate||
+      !unique(placements,64,p=>w.placements.includes(p)))fail('DID 空转期、干预后日期和版位须在当前分段已配置的窗口内');
+    const pre=x=>date(x)&&x>=d.startDate&&x<=d.baselineEnd;
+    const length=1+(Date.parse(d.baselineEnd)-Date.parse(d.startDate))/86400000;
+    if(length>366||!unique(d.excludedDates,366,pre)||d.excludedDates.length===length||
+      [...w.excludedDates,...ordinary.excludedDates].some(x=>pre(x)&&!d.excludedDates.includes(x)||within(x)&&!excludedDates.includes(x)))
+      fail('DID 须保留上线、切换及干预日排除，并保留可分析的空转日');
+    const eligible=length-d.excludedDates.length,paired=d.coveredDates;
+    const noResult=coverage==='pending'||coverage==='no_data';
+    if(noResult?paired!==undefined:!unique(paired,366,x=>pre(x)&&!d.excludedDates.includes(x)&&(!dataThrough||x<=dataThrough))||
+      !paired.length||coverage==='complete'&&paired.length!==eligible)
+      fail('DID 须提供空转期的实际配对日，完整结果须覆盖全部可用日期');
+    baseline={eligibleDays:eligible,coveredDays:noResult?0:paired.length};
+  }
   if(!unique(placements,64,p=>exp.placements.includes(p))||!placements.length||
     !unique(armIds,64,id=>exp.arms.some(a=>a.id===id))||
     !['control','treatment'].every(role=>exp.arms.some(a=>a.role===role&&armIds.includes(a.id)))||
@@ -52,7 +75,7 @@ export function validateProjectAnalysis(body,context,now=Date.now()){
   if((coverage==='complete'||coverage==='no_data')&&(!dataThrough||dataThrough<endDate)||
     coverage==='pending'&&dataThrough&&dataThrough>=endDate)fail('水位与产出状态冲突，不能把未确认产出写成完整数据');
   if(incomplete?(!unique(coveredDates,366,d=>within(d)&&!excludedDates.includes(d)&&(!dataThrough||d<=dataThrough))||
-    !coveredDates.length||coverage==='partial'&&coveredDates.length===span-excludedDates.length):coveredDates!==undefined)
+    !coveredDates.length||coverage==='partial'&&coveredDates.length===span-excludedDates.length&&(!baseline||baseline.eligibleDays===baseline.coveredDays)):coveredDates!==undefined)
     fail('请按实际覆盖日标注部分结果或页面可见范围');
   for(const key of ['inferences','limitations','recommendations']){
     if(!unique(body[key],6,s=>text(s,300)))fail('推断、局限和建议须分开提交，每类最多 6 条短句');
@@ -63,7 +86,13 @@ export function validateProjectAnalysis(body,context,now=Date.now()){
     fail('未产出或无数据时不能回传指标或推断，有数据时须有主口径指标');
   const metrics=new Set();
   for(const f of facts){
-    fields(f,['key','label','unit','values','aggregation']);
+    fields(f,['key','label','unit','values','aggregation',...(isDid?['before','basis']:[])]);
+    if(isDid){
+      fields(f.before,armIds);
+      if(!['daily_mean','period_ratio'].includes(f.basis)||!armIds.every(id=>Object.hasOwn(f.before,id)&&
+        (numeric(f.before[id])||f.before[id]===null&&body.limitations.length))||armIds.every(id=>f.before[id]===null))
+        fail('DID 需逐臂提供同口径空转值，注明日均值或周期比率，缺失用 null 并说明');
+    }
     const method=f.aggregation??aggregation,key=method+'/'+f.key;
     if(!ref(f.key)||metrics.has(key)||!text(f.label,48)||!text(f.unit,16)||
        f.aggregation!==undefined&&f.aggregation!==aggregation&&!(aggregation==='sid_macro_mean'&&f.aggregation==='pooled_weighted'))
@@ -84,6 +113,7 @@ export function validateProjectAnalysis(body,context,now=Date.now()){
     checks.add(c.key);
   }
   const counts={eligibleDays:span-excludedDates.length,coveredDays:empty?0:incomplete?coveredDates.length:span-excludedDates.length};
+  if(baseline)counts.baseline=baseline;
   if(body.leadDays!==undefined){
     const days=body.leadDays;
     if(scope.did||!['group_sum','pooled_weighted'].includes(aggregation)||!['complete','partial'].includes(coverage)||

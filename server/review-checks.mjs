@@ -36,7 +36,7 @@ export async function readReviewCheck(db,{app,company,id,row,snapshot,guard,now}
   const grants=JSON.stringify(analysisGrants([app],[id]));
   const {results:[r]}=await db.prepare("SELECT p.seq,p.payload,p.receipt,p.generated_at FROM project_analysis p "+
     "WHERE p.company=? AND p.demand=? AND p.segment=? AND p.connector=? AND p.payload IS NOT NULL AND p.superseded=0 "+
-    "AND p.payload->>'$.skill.id'=? AND p.payload->>'$.question.id'=? AND "+analysisSource+
+    "AND json_type(p.payload,'$.scope.did') IS NULL AND p.payload->>'$.skill.id'=? AND p.payload->>'$.question.id'=? AND "+analysisSource+
     ' AND EXISTS(SELECT 1 '+guard.sql+') ORDER BY p.generated_at DESC,p.seq DESC LIMIT 1')
     .bind(company,id,segment,app.id,d.skill,d.question,grants,...guard.args).all();
   const base={type:d.type,source:app.label};

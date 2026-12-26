@@ -320,6 +320,12 @@
 !dist/project-focus.js
 !dist/project-attention.js
 !dist/project-today.js
+!server/agent-evidence.mjs
+!tests/agent-evidence.test.mjs
+!server/lead-review.mjs
+!tests/lead-review.test.mjs
+!tests/analysis-did.test.mjs
+!adapters/project/lead-review.md
 !tests/project-today.test.mjs
 !dist/project-reviews.js
 !dist/project-intake.js

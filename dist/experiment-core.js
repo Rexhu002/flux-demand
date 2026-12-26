@@ -613,8 +613,14 @@ function estimateDidSamples(w,through,{samples,calendar,label}){
     phase.expected=Math.max(0,1+(Date.parse(cutoff)-Date.parse(first))/86400000-skipped);
     for(const group of ['control','treatment'])phase[group]=phase.count?phase[group]/phase.count:null;
   }
-  const effect=pre.count&&post.count?(post.treatment-pre.treatment)-(post.control-pre.control):null;
+  const effect=pre.count&&post.count?didContrast(pre.control,pre.treatment,post.control,post.treatment)?.effect??null:null;
   return {pre,post,effect,label,through:through<w.end?through:w.end};
+}
+
+// Both workspace observations and authorized analysis receipts supply
+// comparable means or rates, never raw period totals with different lengths.
+function didContrast(a,b,c,d){
+  return [a,b,c,d].every(Number.isFinite)?{reference:b+c-a,effect:(d-b)-(c-a)}:null;
 }
 
 function didMetricList(w){
@@ -763,7 +769,7 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
           metricDays[k]={pre:before.length,post:after.length,first:before[0]?.date,last:after.at(-1)?.date};
         const mean=list=>list.length?['a','b'].map(side=>list.reduce((n,v)=>n+v[side],0)/list.length):[];
         const [a,b]=mean(before),[c,d]=mean(after);
-        if([a,b,c,d].every(Number.isFinite))values[k]={reference:b+c-a,effect:(d-b)-(c-a)};
+        const contrast=didContrast(a,b,c,d);if(contrast)values[k]=contrast;
       }
       const pair={control,treatment,split,...(custom?{custom}:{}),placement:'全部版位',first:pre[0].date,last:post.at(-1).date,pre:pre.length,post:post.length,values,
         ...(Object.keys(metricDays).length?{metricDays}:{})};
@@ -903,6 +909,6 @@ globalThis.FlowExperimentCore=(()=>{
   function stage(row,metric,today){
     return {...row,number:1+(row.segmentHistory?.length||0),analysisMetric:metric,[experimentAsOf]:today};
   }
-  return {stage,placements:trackPlacements,workspace:calculateWorkspaceOverview,window:summaryDidWindow,metric:overviewValue,
+  return {stage,didContrast,placements:trackPlacements,workspace:calculateWorkspaceOverview,window:summaryDidWindow,metric:overviewValue,
     knownArms,placementRiskLabel,latest,earliest,count,dayIn,limits,usable,inspect,maxExcluded,ratioChangeAtLeast};
 })();

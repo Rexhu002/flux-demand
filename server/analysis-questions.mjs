@@ -3,7 +3,8 @@ import {leadPlanSQL,leadReview} from './lead-review.mjs';
 // A question is scoped to one grant, segment, method and explicit question
 // (or Skill only for old v1 records). All aliases below are internal constants.
 export const analysisTopic=p=>`json_array(${p}.connector,${p}.generation,${p}.segment,
-  json_extract(${p}.payload,'$.skill.id'),json_extract(${p}.payload,'$.question.id'))`;
+  json_extract(${p}.payload,'$.skill.id'),CASE WHEN json_type(${p}.payload,'$.scope.did')='object'
+    THEN 'did/'||coalesce(json_extract(${p}.payload,'$.question.id'),'') ELSE json_extract(${p}.payload,'$.question.id') END)`;
 export const analysisIsLatest=`p.superseded=0 AND NOT EXISTS(
   SELECT 1 FROM project_analysis newer WHERE newer.company=p.company AND newer.demand=p.demand
     AND newer.superseded=0 AND newer.payload IS NOT NULL
@@ -36,7 +37,7 @@ export function analysisCaptureGuard(apps,company,id,segment,receipt){
   return {sql:` AND json_extract(d.payload,'$.state')='实验中'
     AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
     AND EXISTS(SELECT 1 FROM project_analysis p WHERE p.company=? AND p.demand=d.record_id
-      AND p.segment=? AND p.receipt=? AND p.payload IS NOT NULL AND ${analysisIsLatest} AND ${analysisSource})`,
+      AND p.segment=? AND p.receipt=? AND p.payload IS NOT NULL AND json_type(p.payload,'$.scope.did') IS NULL AND ${analysisIsLatest} AND ${analysisSource})`,
     args:[company,segment,receipt,JSON.stringify(analysisGrants(apps,[String(id)]))]};
 }
 // A service with both grants gets only a join key for an exact receipt. Never
@@ -64,13 +65,15 @@ export function analysisShape(alias){
     startDate:`json_extract(${alias}.payload,'$.scope.startDate')`,
     endDate:`json_extract(${alias}.payload,'$.scope.endDate')`,
     aggregation:`json_extract(${alias}.payload,'$.scope.aggregation')`,
-    excludedDates:sorted('excludedDates'),placements:sorted('placements'),armIds:sorted('armIds')
+    excludedDates:sorted('excludedDates'),placements:sorted('placements'),armIds:sorted('armIds'),
+    baseline:`json_extract(${alias}.payload,'$.scope.did.startDate','$.scope.did.baselineEnd','$.scope.did.intervention')`,
+    baselineExcluded:sorted('did.excludedDates')
   };
   const scope=`json_array(${Object.values(dimensions).join(',')})`;
   // Pending and no_data have no metric definitions. Do not match a previous
   // number to a different reported key or unit when both attempts have facts.
   const measures=`(SELECT nullif(json_group_array(metric),'[]') FROM (
-    SELECT json_extract(f.value,'$.key','$.unit') metric FROM json_each(${alias}.payload,'$.facts') f
+    SELECT json_extract(f.value,'$.key','$.unit','$.basis') metric FROM json_each(${alias}.payload,'$.facts') f
     WHERE json_extract(f.value,'$.aggregation') IS NULL
       OR json_extract(f.value,'$.aggregation')=json_extract(${alias}.payload,'$.scope.aggregation')
     ORDER BY metric))`;
@@ -82,6 +85,7 @@ export function analysisShape(alias){
       OR EXISTS(SELECT 1 FROM json_each(${alias}.payload,'$.leadDays') d
         WHERE d.value->>'$.unlinked' IS NOT 0 OR d.value->>'$.duplicates' IS NOT 0 OR d.value->>'$.conflicts' IS NOT 0)
       OR EXISTS(SELECT 1 FROM json_each(${alias}.payload,'$.facts') f,json_each(f.value,'$.values') v WHERE v.type='null')
+      OR EXISTS(SELECT 1 FROM json_each(${alias}.payload,'$.facts') f,json_each(f.value,'$.before') v WHERE v.type='null')
       THEN 'needs_review' ELSE 'ready' END`;
   return {dimensions,scope,measures,status};
 }
@@ -96,6 +100,24 @@ export function analysisDifferences(found,wanted,metrics,requested){
 
 // The immutable analysis receipts are the source of truth. Rank within a question
 // before paginating. A later attempt with a gap must never inherit older numbers.
+// Window means come from the authorized source. Only deterministic, paired
+// differences are derived here. Cap the Cartesian product, not the input rows.
+function didProjection(a,facts){
+  if(!a.scope.did)return {};
+  const {arms,provenance}=a,pairs=[];
+  const controls=arms.filter(x=>x.role==='control'),tests=arms.filter(x=>x.role==='treatment');
+  const total=controls.length*tests.length*facts.length;
+  if(provenance.coverage==='complete'){
+    outer:for(const f of facts)for(const t of tests)for(const c of controls){
+      if(pairs.length>=32)break outer;
+      const contrast=globalThis.FlowExperimentCore.didContrast(f.before[c.id],f.before[t.id],f.values[c.id],f.values[t.id]);
+      pairs.push({key:f.key,aggregation:f.aggregation||a.scope.aggregation,control:c.id,treatment:t.id,
+        reference:contrast?.reference??null,effect:contrast?.effect??null,
+        relativePct:contrast?.reference>0&&Number.isFinite(100*contrast.effect/contrast.reference)?100*contrast.effect/contrast.reference:null});
+    }
+  }
+  return {didComparison:{pairs,total,complete:provenance.coverage==='complete'}};
+}
 export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied}){
   const topic=analysisTopic('p');
   const {scope,measures,status}=analysisShape('p');
@@ -108,6 +130,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
       const review=leadReview(a,{guard,current,brief});
       if(review)a.leadReview=review;
     }
+    if(!brief&&a.scope.did)Object.assign(a,didProjection(a,a.facts));
     return a;
   }
 
@@ -165,6 +188,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
       return {...item,latestAttempt:{id,demandId,demandVersion,segment,generatedAt,receivedAt,skill,sourceLabel,scope,
         provenance:{provider:provenance.provider,coverage:provenance.coverage,dataThrough:provenance.dataThrough},
         eligibleDays,coveredDays,arms,qualityChecks,limitations,
+        ...(latestAttempt.baseline?{baseline:latestAttempt.baseline,...didProjection(latestAttempt,lead?[lead]:[])}:{}),
         ...(latestAttempt.leadReview?{leadReview:latestAttempt.leadReview}:{}),
         ...(validCpa?{validCpa}:{}),facts:lead?[lead]:[]}};
     }
