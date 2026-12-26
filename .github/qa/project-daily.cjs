@@ -129,8 +129,22 @@ module.exports=async function daily({page,base,shot}){
   const file=readFileSync(await xlsx.path());
   for(const term of ['入口一','入口二','实验 2','2025-01-06','探索性筛选'])assert.ok(file.includes(term),term);
   assert.ok(!file.includes('实验 1'));await xlsx.delete();
+  const checkHTML=async expected=>{
+    const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-group-export]').click()]);
+    const html=readFileSync(await download.path(),'utf8');await download.delete();
+    for(const term of ['入口一','入口二','实验 2','2025-01-06','探索性筛选',expected])assert.ok(html.includes(term),term);
+    assert.doesNotMatch(html,/实验 1|fixture-sid-1/);
+  };
+  await checkHTML('+40 元');
   await report.locator('.rd-reset').click();
   assert.deepEqual((await getRow(5)).reportReferences,[combined]);
   assert.deepEqual((await getRow(5)).sidDaily,did.sidDaily);
   console.log('PASS workspace DID preserves the selected arm across date filtering, combined weekly citation, XLSX and reset');
+  await report.locator('[data-analysis-method="ordinary"]').click();
+  await report.locator('[data-workspace-report] [data-report-focus]').selectOption({label:'实验 2 对比 对照'});
+  await report.locator('.rd-open').click();
+  await q('.rd-modal[open] [data-rd-date="2025-01-06"]').click();
+  await q('.rd-modal[open] [data-rd-apply]').click();
+  await checkHTML('+200%');
+  console.log('PASS static HTML carries the same filtered, focused comparison for ordinary and DID reports');
 };

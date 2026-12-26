@@ -337,10 +337,34 @@ function staticExperimentReport(title,content){
     '.experiment-takeaway strong,.experiment-takeaway small{display:block}.experiment-quality span{margin-right:1em}svg{width:100%;max-width:760px;display:block}'+
     '.external-key span{margin-right:1em}.tablewrap,.strategy-matrix{overflow:auto}.strategy-matrix th,.strategy-matrix td{white-space:nowrap}.exp-delta-up{color:#ae3235}.exp-delta-down{color:#187149}.exp-delta-flat{color:#5d665f}a{overflow-wrap:anywhere}</style><h1>'+esc(title)+'</h1>'+body.innerHTML+'</html>';
 }
-function downloadExperimentDocument(title,content){
+function downloadExperimentDocument(title,content,filename=title+'.html'){
   const html=staticExperimentReport(title,content);
   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');
-  a.href=url;a.download=title+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+// Select after the overview has paired dates across all configured arms and placements,
+// just as Excel does. Narrowing the experiment definition first changes those dates.
+function focusedWorkspaceDocument(source,stage,method,pair,places){
+  const did=method==='did',run=reportData.selectedRun(workspaceSegmentOverview(stage),{did,pair});
+  const ids=pair&&JSON.parse(pair);
+  const arms=knownArms(stage).filter(a=>!ids||!ids[0]||a.sid===ids[1]||a.sid===ids[2]);
+  const header='<p>工作区数据 · 第 '+stage.number+' 段 · '+esc(places.join('、')||'全部版位')+'</p>'+
+    armOverview(stage,arms)+segmentStartNotice(stage,method)+overviewPanel(run,stage.number,method,places,stage.reportOrder,pair);
+  if(did){
+    const panels=[...source.querySelectorAll('[data-did-result]')].filter(el=>!pair||el.dataset.pair===pair);
+    const keys=new Set(panels.map(el=>el.dataset.observation)),w=didAnalysisWindow(stage,currentDidWindow(stage));
+    const details=w&&workspaceDidComparisons(stage,w).filter(item=>keys.has(item.key));
+    const current=panels.find(el=>!el.hidden);
+    return header+(places.length>1&&details?.length?didMatrix(details,w,stage.reportOrder):'')+
+      (current?'<h3>'+esc(source.querySelector('[data-did-detail] option:checked').textContent)+'</h3>'+current.innerHTML:'');
+  }
+  const groups=scopedMetricGroups(stage).filter(g=>JSON.stringify([true,g.controlSid,g.sid])===pair);
+  const option=source.querySelector('[data-core-trend] option:checked');
+  const trend=option?.parentElement.dataset.trendPair===pair&&option.closest('.core-trend').cloneNode(true);
+  if(trend)trend.querySelector('select').replaceWith(option.parentElement.label+' · '+option.textContent);
+  return header+(trend?trend.outerHTML:'')+groups.map(g=>'<h3>'+esc([g.placement,g.name].filter(Boolean).join(' · '))+
+    ' · 单独统计</h3>'+groupTable(stage,g)).join('');
 }
 
 function reportTakeawayCard(title,delta,period,quality,basis,evidence=''){
@@ -655,9 +679,20 @@ document.addEventListener('click',e=>{
     if(!stage.closed)groupEditor(row,b.hasAttribute('data-group-add')?-1:Number(b.dataset.groupEdit));
     return;
   }
-  const filtered=reportAnalysisStage(overviewStage(row,stage),reportPlacementScope(companyId,row.id,stage),b.dataset.reportMethod);
+  const scope=reportPlacementScope(companyId,row.id,stage),method=b.dataset.reportMethod;
+  const filtered=reportAnalysisStage(overviewStage(row,stage),scope,method);
   const dateNote=filtered.reportDateFilter?reportDates.note(filtered.reportDateFilter):'';
-  if(b.dataset.reportMethod==='did'){
+  const source=b.closest('[data-workspace-report]'),pair=source?.dataset.focusPair;
+  if(pair&&!validatedReportPair(pair)){toast('请先选择比较分组');return;}
+  if(method==='did'&&scope.selected.length>1||pair&&knownArms(filtered).length>2){
+    const title=method==='did'?'AD-'+row.id+' 第 '+stage.number+' 段 · 工作区 DID 报告':row.title+' · 实验报告';
+    try{
+      const html=focusedWorkspaceDocument(source,filtered,method,pair,scope.selected);
+      downloadExperimentDocument(title,dateNote+html,method==='did'?undefined:'实验报告-AD-'+row.id+'-第'+stage.number+'段.html');
+    }catch{toast('当前比较组不可用，请核对后重新下载。');}
+    return;
+  }
+  if(method==='did'){
     const title='AD-'+row.id+' 第 '+stage.number+' 段 · 工作区 DID 报告';
     const report=document.querySelector('#exp-content [data-workspace-report] #experiment-analysis');
     const picker=report?.closest('[data-workspace-report]')?.querySelector('.report-group-choice');
@@ -670,7 +705,6 @@ document.addEventListener('click',e=>{
   }
   const linked=sidSpendReadings(filtered),groups=linked?.groups||scopedMetricGroups(filtered);
   const report=workspaceOrdinaryReport(row,filtered,{...row,...filtered},linked,groups,true);
-  const source=document.querySelector('#exp-content [data-workspace-report]');
   const currentPlot=source?.querySelector('[data-core-trend]');
   const snapshot=document.createElement('div');snapshot.innerHTML=report;
   if(currentPlot){
