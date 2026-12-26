@@ -356,6 +356,7 @@
 !server/review-events.mjs
 !server/review-draft.mjs
 !tests/review-events.test.mjs
+!tests/review-priority.test.mjs
 !tests/review-draft.test.mjs
 !server/agent-projects.mjs
 !server/analysis-questions.mjs
@@ -387,6 +388,7 @@
 !tests/project-materials.test.mjs
 !tests/review-conditions.test.mjs
 !drizzle/0037_project_continuity.sql
+!drizzle/0038_project_review_signals.sql
 !server/project-lineage.mjs
 !server/project-handover.mjs
 !server/project-impact.mjs

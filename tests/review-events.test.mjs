@@ -251,7 +251,10 @@ test('external refresh does not run twice, and a failure in one placement withho
   };
   await tickExperimentSources(h.db,h.env,fetcher);await check(h);
   assert.deepEqual((await h.review()).coverage.failedPlaces,['second']);
-  await tickExperimentSources(h.db,h.env,fetcher,Date.now()+3600000);await check(h,1);
+  await tickExperimentSources(h.db,h.env,fetcher,Date.now()+3600000);
+  assert.equal(h.sql('SELECT * FROM project_review_signals').length,1);
+  await check(h,1);
+  assert.deepEqual(h.sql('SELECT * FROM project_review_signals'),[]);
   await check(h);
   assert.equal(calls,2);
   const [item]=(await events(h)).items;

@@ -48,16 +48,33 @@ export async function tickProjectReviews(db,env,now=Date.now()){
   const limit=env.DB===db?4:16;
   const {results:[{after_seq:cursor}]}=await db.prepare('SELECT after_seq FROM project_review_cursor WHERE id=1').all();
   const active=new Map();
-  const candidates=where=>`SELECT m.seq,m.company,m.demand,m.actor,m.thread,m.revision,m.kind,m.payload->>'$.segment' segment,m.payload->>'$.watchCheck' verification
-    FROM project_memory m WHERE m.seq>? AND ${where} AND ${memoryCurrent}
-      AND NOT EXISTS(SELECT 1 FROM project_review_events e WHERE e.memory_seq=m.seq)
-      AND COALESCE(m.payload->>'$.origin.kind','') NOT IN ('document','agent')`;
+  const fields=`m.seq,m.company,m.demand,m.actor,m.thread,m.revision,m.kind,m.payload->>'$.segment' segment,m.payload->>'$.watchCheck' verification`;
+  const current=`${memoryCurrent} AND NOT EXISTS(SELECT 1 FROM project_review_events e WHERE e.memory_seq=m.seq)
+    AND COALESCE(m.payload->>'$.origin.kind','') NOT IN ('document','agent')`;
   const linked=!!env.FLOWDESK_AGENT_CONNECTORS;
+  // Spend at most half the pass on fresh observations. Read a bounded head
+  // including retired hints; an old or ineligible hint gets no review slot.
+  const {results:signals}=await db.prepare(`WITH head AS (
+      SELECT signal,memory_seq,generation FROM project_review_signals ORDER BY signal LIMIT ?
+    ) SELECT h.signal,h.generation,${fields} FROM head h
+    LEFT JOIN project_memory m ON m.seq=h.memory_seq AND ${current}
+      AND ((${reviewOpen})${linked?' OR ('+decisionCandidate+')':''}) ORDER BY h.signal`).bind(limit/2).all();
+  const selected=new Map();
+  for(const row of signals)if(row.seq!=null)selected.set(row.seq,row);
+  const candidates=where=>`SELECT ${fields} FROM project_memory m WHERE m.seq>? AND ${where} AND ${current}`;
   const {results}=await db.prepare(`${candidates(reviewOpen)}
     ${linked?'UNION ALL '+candidates(decisionCandidate):''}
     ORDER BY seq LIMIT ?`).bind(cursor,...(linked?[cursor]:[]),limit+1).all();
+  // Only advance the sweep past actually examined rows. A watch present
+  // in both lanes must not be evaluated twice or cost two slots.
+  let consumed=0;
+  for(const row of results){
+    if(selected.size===limit&&!selected.has(row.seq))break;
+    selected.set(row.seq,row);
+    consumed++;
+  }
   const groups=new Map();
-  for(const candidate of results.slice(0,limit)){
+  for(const candidate of selected.values()){
     const key=JSON.stringify([candidate.company,candidate.demand,candidate.actor]);
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(candidate);
@@ -119,8 +136,13 @@ export async function tickProjectReviews(db,env,now=Date.now()){
       stats.errors++;
     }
   }
-  const next=results.length>limit?results[limit-1].seq:0;
-  if(cursor!==next)await db.batch([db.prepare('UPDATE project_review_cursor SET after_seq=? WHERE id=1 AND after_seq=?').bind(next,cursor)]);
+  // A crash before this batch leaves the hints for the next worker. Even a
+  // failed check rejoins the ordinary sweep instead of pinning the queue.
+  const next=consumed<results.length?results[consumed-1].seq:0,progress=[];
+  if(cursor!==next)progress.push(db.prepare('UPDATE project_review_cursor SET after_seq=? WHERE id=1 AND after_seq=?').bind(next,cursor));
+  if(signals.length)progress.push(db.prepare(`DELETE FROM project_review_signals WHERE (signal,generation)
+    IN (SELECT value->>0,value->>1 FROM json_each(?))`).bind(JSON.stringify(signals.map(s=>[s.signal,s.generation]))));
+  if(progress.length)await db.batch(progress);
   return stats;
 }
 

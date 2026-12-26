@@ -396,7 +396,9 @@ test('disabled background scans leave linked facts readable without advertising 
 test('two Node processes may observe the same decision and evidence, but persist a single event',{timeout:25000},async t=>{
   const h=await setup(t),[n]=await h.capture(await h.submit());
   const head=await h.submit(approval);
+  assert.equal(h.sql('SELECT * FROM project_review_signals').length,1);
   await concurrentReviewPasses(t,h);
+  assert.deepEqual(h.sql('SELECT * FROM project_review_signals'),[]);
   h.restart();await h.tick();
   const {items}=await events(h);
   assert.equal(items.length,1);
