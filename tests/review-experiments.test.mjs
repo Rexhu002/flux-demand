@@ -75,7 +75,7 @@ test('a combined workspace DID reference keeps its arm or all arms without guess
     const row=open(ctx,{source:'workspace',basis:'overview',observation:original,checks:[]});
     const restored=ctx.reportChoiceFor('acme',42,1,'workspace');
     const html=ctx.didPanel(row,false,restored.pair,restored.observation,restored.allPairs);
-    assert.match(html,/选择版位查看明细/);
+    assert.match(html,original?/C 对比 A · 选择版位查看明细/:/全部分组 · 选择版位查看明细/);
     assert.equal(html.match(/data-did-result="\d+"[^>]* hidden>/g)?.length,4);
     ctx.syncDidFocus(section,html.match(/data-overview-pair="([^"]*)"/)?.[1].replaceAll('&quot;','"'));
     assert.equal(workspace.dataset.focusPair,original);

@@ -192,7 +192,9 @@ function didPanel(row,readOnly=false,pair="",observation="",allPairs=false){
   // A combined quote can identify the arm pair without choosing any one placement's detail.
   const combined=all||selected<0&&matches.length>1&&new Set(matches.map(o=>o.group.placement)).size===matches.length;
   const initial=combined?' data-overview-pair="'+esc(pair)+'"':'';
-  const prompt=combined?'选择版位查看明细':'请确认版位和分组';
+  const group=matches[0]?.group;
+  const subject=group&&!all?group.name+' 对比 '+(knownArms(row).find(a=>a.role==='control'&&a.sid===group.controlSid)?.name||group.controlSid):'全部分组';
+  const prompt=combined?esc(subject)+' · 选择版位查看明细':'请确认版位和分组';
   const picker=comparisons.length?'<label class="report-group-choice" '+(comparisons.length===1&&selected>=0?'hidden':'')+'>比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>'+prompt+'</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
   return '<section class="did-comparisons"><did-focus hidden'+initial+'></did-focus>'+picker+head+didMatrix(comparisons,w,row.reportOrder)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-placement="'+esc(place(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }
