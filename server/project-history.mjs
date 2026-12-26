@@ -1,4 +1,5 @@
 import {visibilityPrincipal} from './visibility.mjs';
+import {materialView} from './project-materials.mjs';
 import {editionView} from './project-editions.mjs';
 
 // History is project material, never a grant. Keep a single positive list of
@@ -15,7 +16,7 @@ export function projectHistoryPolicy(env,company){
   // documents require an explicit decision by the deployment owner.
   return {documents:true,links:true,materials:false,corrections:false,...settings};
 }
-const historyHandlers={editions:editionView};
+const historyHandlers={editions:editionView,materials:materialView};
 export const isProjectHistoryView=name=>Object.hasOwn(historyHandlers,name);
 export async function projectHistoryApi(request,db,company,actor,author,sources){
   const principal=visibilityPrincipal(actor),policy=actor.historyPolicy;

@@ -1,4 +1,6 @@
 import {projectAnalysisReader,analysisMemoryProjection} from './analysis-questions.mjs';
+import {agentMaterialContext,submitMaterial} from './project-materials.mjs';
+import {projectHistoryPolicy} from './project-history.mjs';
 import {readDecisionChanges} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -9,7 +11,7 @@ import '../dist/memory-model.js';
 
 // These grants are opt-in. In particular an existing IM source never gains read access.
 export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read',
-  'project.materials.read','project.memory.read','project.memory.lookup','analysis.submit'];
+  'project.materials.read','project.materials.record','project.materials.summary','project.memory.read','project.memory.lookup','analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){
   const query=async(ctx,sql,args)=>(await ctx.db.prepare(sql).bind(...args).all()).results;
   const bad=()=>agentFail(422,'请核对项目编号、状态与分页参数');
@@ -99,7 +101,11 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       if(!app.actions.includes('project.sid.read'))for(const arm of exp.arms)delete arm.sids;
     }
     if(forWrite)return {result,version:record.version};
-    if(app.actions.includes('project.materials.read'))result.materials=materials(row);
+    if(app.actions.includes('project.materials.read')){
+      result.materials=materials(row);
+      if(result.materials.prdUrl&&projectHistoryPolicy(ctx.env,company).materials)
+        Object.assign(result.materials,await agentMaterialContext(ctx,id,record,target.base,agentDigest));
+    }
     if(app.actions.includes('project.memory.read'))result.memory=await sharedMemory(ctx,id,target);
     return result;
   }
@@ -174,6 +180,12 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       return agentReply(read.result);
     }
     if(!ctx.service?.actions.includes('project.context.read'))denied();
+    const doc=/^projects\/(\d+)\/material-receipts$/.exec(route);
+    if(body&&doc){
+      options(params,[]);
+      return submitMaterial(ctx,doc[1],body,{agentFail,agentConflict,agentReply,agentDigest,scoped,projectRecord,materials,
+        policy:projectHistoryPolicy(ctx.env,ctx.company)});
+    }
     if(body&&route==='analysis-results'){
       options(params,[]);
       return submit(ctx,body);

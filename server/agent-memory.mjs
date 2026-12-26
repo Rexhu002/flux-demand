@@ -226,5 +226,7 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
 // No expired text is readable. Reclaim it during existing daily maintenance.
 export async function pruneProjectInbox(db){
   await db.batch([db.prepare(`UPDATE project_inbox SET state='expired',excerpt=''
-    WHERE state='pending' AND expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')`)]);
+    WHERE state='pending' AND expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
+    db.prepare(`UPDATE project_materials SET outline=NULL WHERE outline IS NOT NULL
+      AND expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')`)]);
 }

@@ -366,3 +366,6 @@
 !tests/project-editions.test.mjs
 !dist/project-history.js
 !dist/project-history.css
+!server/project-materials.mjs
+!drizzle/0036_project_materials.sql
+!tests/project-materials.test.mjs

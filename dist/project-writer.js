@@ -41,7 +41,7 @@ globalThis.ProjectWriter=(()=>{
   const newLink=r=>'<a class="outline" data-vw-new href="'+route(r,blankId(r))+'">'+icon('plus')+' 新建文档</a>';
   function prd(row){
     const url=safeHttpUrl(row.prdUrl);
-    return url?'<a class="vw-item" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+icon('docs')+'<span>打开外部 PRD<small>外部链接 · 未读取正文</small></span></a>':'';
+    return url?'<a class="vw-item" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+icon('docs')+'<span>打开外部 PRD<small>外部链接 · 未读取全文</small></span></a><div class="vh-materials" data-material-receipts hidden></div>':'';
   }
   function item(row,d,current){
     return '<a class="vw-item" href="'+route(row,d.id)+'" '+(current?'aria-current="page"':'')+'>'+icon('docs')+'<span>'+esc(d.title)+

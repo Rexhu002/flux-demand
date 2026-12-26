@@ -4,3 +4,8 @@
 .vh-editions>small{display:block;margin:6px 0 10px}
 .vh-editions[aria-busy]{opacity:.72;pointer-events:none}
 @media(max-width:600px){.vh-editions{padding:12px}}
+.vh-materials{margin:0 10px 10px;padding-left:12px;border-left:2px solid var(--forest);overflow-wrap:anywhere;font-size:.84rem;line-height:1.6}
+.vh-materials :is(summary,button){color:var(--forest);cursor:pointer;font-weight:550}
+.vh-materials small{display:block}
+#project-space .vh-materials p{margin:6px 0;white-space:pre-line}
+.vw-index[data-vw-searching]>.vh-materials{display:none}

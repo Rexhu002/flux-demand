@@ -86,5 +86,6 @@ export function projectClient({url,company,token},send=fetch){
     return api('suggestions',{},{schemaVersion:1,eventId,target:{demandId:requireId(demandId)},action,values,
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
-  return {capabilities:()=>api('capabilities'),projectPage,projects,context,note,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
+  const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
+  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
 }

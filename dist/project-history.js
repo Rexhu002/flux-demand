@@ -141,3 +141,72 @@ globalThis.ProjectEditions=(()=>{
   }
   return {mount,localReferences,simulate,retained,download};
 })();
+
+// A PRD hyperlink and a short, version-bound read receipt are distinct. No
+// browser or model request is made to a document provider on this screen.
+globalThis.ProjectMaterials=(()=>{
+  let dispose;
+  function label(n){
+    if(n.status==='summary')return '已读摘要 · '+n.readVersion;
+    if(n.status==='expired')return '摘要授权已过期';
+    if(n.status==='stale')return '摘要已过期 · 曾读 '+n.readVersion+'，来源已到 '+n.sourceVersion;
+    if(n.status==='unavailable')return '来源暂不可访问';
+    return '仅核对版本 · '+n.sourceVersion;
+  }
+  function metadata(items){
+    return items.map(n=>({source:n.source,status:n.status,revision:n.revision,observedAt:n.observedAt,sourceVersion:n.sourceVersion,
+      readVersion:n.readVersion,scope:n.scope,generated:n.generated,expiresAt:n.expiresAt}));
+  }
+  function mount(root,row){
+    dispose?.();
+    const host=root.querySelector('[data-material-receipts]');
+    if(!host||demoMode||!ProjectHistory.shared(row))return;
+    const api=ProjectHistory.open(row);
+    let timer,turn=0,shown='';
+    function clear(){
+      clearTimeout(timer);turn++;shown='';host.replaceChildren();host.hidden=true;
+    }
+    function active(){return host.isConnected&&api.current()&&!document.hidden;}
+    async function read(download=false){
+      if(!active()){clear();return;}
+      const id=++turn;
+      clearTimeout(timer);
+      try{
+        const data=await api.request('materials');
+        if(!active()||turn!==id)return;
+        if(!data.items?.length){clear();return;}
+        const items=data.items,result=JSON.stringify(metadata(items));
+        if(download&&shown!==result)toast('阅读回执已变化，核对后再下载。');
+        if(download&&shown===result){
+          const body=JSON.stringify({schemaVersion:1,project:row.id,exportedAt:new Date().toISOString(),
+            contentRead:false,includesSummary:false,receipts:metadata(items)},null,2);
+          const blob=URL.createObjectURL(new Blob([body],{type:'application/json'}));
+          const link=document.createElement('a');link.href=blob;link.download='AD-'+row.id+'-prd-sources.json';link.click();
+          setTimeout(()=>URL.revokeObjectURL(blob),1000);
+        }
+        if(shown!==result){
+          shown=result;host.hidden=false;
+          host.innerHTML=items.map(n=>'<details><summary>'+esc(label(n))+'</summary>'+
+            '<small>'+esc(n.source)+' · '+esc(ProjectHistory.pretty(n.observedAt))+' 北京时间</small>'+
+            (n.status==='summary'?'<p>'+esc(n.summary)+'</p><small>'+esc(n.scope)+' · '+(n.generated?'AI 摘要，待核对':'来源摘录')+
+              ' · 授权至 '+esc(ProjectHistory.pretty(n.expiresAt))+'</small>':'<small>未使用旧版内容，请核对来源。</small>')+
+            '</details>').join('')+'<button type="button" class="v-link">下载阅读回执（不含正文）</button>';
+          host.querySelector('button').onclick=()=>void read(true);
+        }
+        const next=Math.min(60000,...items.filter(n=>n.status==='summary').map(n=>Math.max(1000,Date.parse(n.expiresAt)-Date.now())));
+        timer=setTimeout(()=>{if(active())void read();else clear();},next);
+      }catch{
+        if(id!==turn)return;
+        clear();
+        if(!active())return;
+        host.hidden=false;host.innerHTML='<button class="v-link" type="button">阅读状态暂不可查，重试</button>';
+        host.querySelector('button').onclick=()=>void read();
+      }
+    }
+    const visible=()=>{clear();if(active())void read();};
+    document.addEventListener('visibilitychange',visible);
+    dispose=()=>{clear();document.removeEventListener('visibilitychange',visible);dispose=null;};
+    void read();
+  }
+  return {mount,unmount:()=>dispose?.(),label,metadata};
+})();

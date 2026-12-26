@@ -261,6 +261,7 @@ globalThis.ProjectSpace=(()=>{
     if(!match||!root||workspaceState?.access?.restricted)return;
     const [,id,page='overview',docId,version,selection]=match;
     active=id?rows.find(r=>r.id===+id):null;
+    globalThis.ProjectMaterials?.unmount();
     MemoryPanel.unmount();ProjectSync.connect();
     ProjectVisit.enter(active);
     if(page==='morning')return ProjectBrief.board(root);
@@ -268,6 +269,7 @@ globalThis.ProjectSpace=(()=>{
     if(active)recent(active,page,docId,Number(version)||null);
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
+    if(active&&['docs','overview'].includes(page))globalThis.ProjectMaterials?.mount(root,active);
     if(!id){results();ProjectAttention.directory(root);}
     else if(active&&page==='follow'){void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
     else if(active&&page==='experiments')globalThis.ProjectBrief?.mount(root,active,docId);
