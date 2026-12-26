@@ -63,6 +63,18 @@
 
 `dist/project-focus.js` 负责纯规则，`dist/project-attention.js` 统一组装目录、概览和本地问答。复用 `project-progress.js` 的到期和跟进、`project-inbox.js` 的待确认计数、`project-writer.js` 的分段快照与 `project-docs.js` 的文档依据。展示键只用来识别本地忽略项，不能作为授权凭据。服务端的紧凑投影与演练共用同一组筛选规则。改动请跑 `tests/project-focus.test.mjs`、`tests/project-memory.test.mjs`、`tests/project-agent.test.mjs` 和项目记忆浏览器走查。
 
+## 项目空间 V2.2
+
+| 可操作的入口 | 事实与计算 | 边界 |
+| --- | --- | --- |
+| 复核草稿 | [实验复核](server/experiment-review.mjs) → [确定性草稿](server/review-draft.mjs) → [个人事件](server/review-events.mjs) | 只在已有复核通过时保留主指标数字、比较序号和风险。事件和快照一起写入，不新增后台轮询或模型。读取时重验原作者、来源和当前约定 |
+| 带入编辑 | [预览](dist/project-reviews.js) → [文档编辑](dist/project-writer.js) → [同一快照标识](dist/project-docs.js) | 触发时和重算版分开。仅当前可比版能带入。暂存按标签页、公司、用户和项目隔离，显式保存后走已有项目文档流程 |
+| 上期经验 | [显式承接](server/project-lineage.mjs) → [分组排序](server/project-handover.mjs) → [建项和写方案](dist/project-handover.js) | 一次查询按类别交错分页，终态跟进不作为待办。历史分析适用范围优先真实引用，配置仅作补充。私密、脱离和撤权记录不能作为跨期桥梁 |
+| 引用影响 | [方向与确切版本](server/project-lineage.mjs) → [查去向](server/project-impact.mjs) → [统一面板](dist/project-impact.js) | 项目关系、文档引用、正文的本期版本链接是三种不同依据。跨期只沿未关闭的明确引用继续。原件和处理结果分别展示 |
+| 独立应用 | [只读路由](server/agent-projects.mjs) → [授权裁剪](server/agent-evidence.mjs) → [客户端](adapters/project/client.mjs) | 与人共用业务查询，新增权限单独申请。对应用只给获批范围，不开放个人草稿、跟进正文或已存周报 |
+
+模块进入 Node 与 Worker 构建，沿用 `0037` 数据库。检验新入口用 [主指标草稿](tests/review-draft.test.mjs)、[引用影响](tests/project-impact.test.mjs)、[长链和分页](tests/project-history-scale.test.mjs)、[独立应用](tests/agent-evidence.test.mjs)。部署与演练见[从复核到下一期](scripts/项目承接与复核.md)。
+
 ## 项目空间 V2
 
 [手记更新](dist/project-sync.js)在同一浏览器、账号与公司之间转发项目编号。自托管用 BroadcastChannel，演练复用浏览器已有的存储变化。只发送失效通知。目录、脉络、手记、摘录和引用仍由接收端各自授权读取。切页释放订阅，重查只走本地问答分支。

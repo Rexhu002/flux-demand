@@ -121,9 +121,12 @@ node .github/qa/project-portability.cjs outputs/qa/preferences
 FLOWDESK_HISTORY_SCALE=320 node --test tests/project-history-scale.test.mjs
 node .github/qa/project-upgrade.mjs
 node .github/qa/project-upgrade.mjs 799efa1
+node .github/qa/project-upgrade.mjs 8a3e866
 ```
 
-`project-review` 包含关页补数、跟进和工作报告。`project-bridge` 验证按题分析、分页、决定与回执。`project-upgrade` 使用已提交的 HEAD 和本地 Git 历史，默认从 `f6a57ac` 演练。第二条路径需要本地有含 `799efa1` 的 V2 草稿历史。新旧版本分别启动，停用新增能力后核对旧数据及回退。不要把未提交的工作树改动计入该测试。
+V2.2 走查使用 Node 24 和临时数据库。`project-review` 在 1440 和 375 像素下检查关页补数、草稿、跟进和工作报告。编辑途中订正原始观测，核对旧数字只读、上次补充可找回、保存后能从原约定跳回分析。`project-lineage-refresh` 验证在途撤权和切回前台。`project-corrections` 核对三期版本链、订正、撤回与历史报告不被改写。加入 `8a3e866` 基线可验证不替旧提醒补造快照。
+
+`project-bridge` 验证按题分析、分页、决定与回执。`project-upgrade` 使用已提交的 HEAD 和本地 Git 历史，默认从 `f6a57ac` 演练。第二条路径需要本地有含 `799efa1` 的 V2 草稿历史。新旧版本分别启动，停用新增能力后核对旧数据及回退。不要把未提交的工作树改动计入该测试。
 
 ## 怎么看结果
 
