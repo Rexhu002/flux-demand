@@ -20,24 +20,15 @@ function assistantSetOwner(owner){
 }
 function assistantPairs(row){
   if(!row)return [];
-  const stage=activeSegment(row),arms=knownArms(stage);
-  const controls=arms.filter(a=>a.role==='control'),variants=arms.filter(a=>a.role==='treatment');
-  const pairs=[];
-  for(const arm of variants){
-    const reports=(stage.metricGroups||[]).filter(g=>g.sid===arm.sid&&controls.some(c=>c.sid===g.controlSid));
-    const available=reports.length?reports:controls.map(c=>({sid:arm.sid,controlSid:c.sid}));
-    for(const pair of available){
-      const key=JSON.stringify([pair.controlSid,pair.sid,pair.placement||'']);
-      if(!pairs.some(p=>p.key===key))pairs.push({key,sid:pair.sid,controlSid:pair.controlSid,placement:pair.placement||'',
-        label:arm.name+' · '+pair.controlSid+' / '+pair.sid+(pair.placement?' · '+pair.placement:'')});
-    }
-  }
-  return pairs;
+  return configuredComparisons(activeSegment(row)).map(({control,treatment,placement})=>({
+    key:JSON.stringify([control.sid,treatment.sid,placement]),sid:treatment.sid,controlSid:control.sid,placement,
+    label:treatment.name+' · '+control.sid+' / '+treatment.sid+(placement?' · '+placement:'')
+  }));
 }
 function assistantDayProgress(item,row){
   const stage=row&&allSegments(row).find(s=>s.number===item.segment);
   if(!stage)return {count:0,closed:true};
-  const groups=(stage.metricGroups||[]).filter(g=>g.sid===item.sid&&g.controlSid===item.controlSid&&(!item.placement||g.placement===item.placement));
+  const groups=scopedMetricGroups(stage).filter(g=>g.sid===item.sid&&g.controlSid===item.controlSid&&(!item.placement||g.placement===item.placement));
   const days=new Set(groups.flatMap(g=>groupDays(stage,g).map(d=>d.date)));
   const arms=knownArms(stage),singlePair=arms.length===2&&arms.some(a=>a.sid===item.controlSid&&a.role==='control')&&arms.some(a=>a.sid===item.sid&&a.role==='treatment');
   if(singlePair&&!item.placement){
@@ -75,22 +66,32 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile,settings=defaultAs
   const rules=[];
   let current=null,lastChangeDay='',changeDays=0;
   for(const day of groupDays(stage,g,{start:stage.start||'',through:yesterday})){
-    const {metrics,traffic}=periodMetrics(g,[day]);
+    const period=periodMetrics(g,[day]),{metrics,traffic}=period;
     const observed=metrics[metric];
     if(!observed)continue;
     const {control,treatment,change,basis}=observed;
     const zero=metric==='cost'&&treatment===0&&control>0;
     if(!zero&&!Number.isFinite(change))continue;
     const cpaChange=metrics.cpa?.change;
-    const matchesChange=!zero&&conditionOn(settings,'metrics','change')&&(!settings.placement||settings.placement===g.placement)&&
-      (metric==='cpa'?change:-change)>=profile.threshold&&(settings.cpa==null||Number.isFinite(cpaChange)&&cpaChange>=settings.cpa);
+    const adversePrimary=!zero&&conditionOn(settings,'metrics','change')&&(!settings.placement||settings.placement===g.placement)&&
+      dailyChangeAtLeast(g,day,period,metric,metric==='cpa'?'up':'down',profile.threshold);
+    if(adversePrimary&&settings.cpa!=null&&!Number.isFinite(cpaChange))continue;
+    const matchesChange=adversePrimary&&(settings.cpa==null||dailyChangeAtLeast(g,day,period,'cpa','up',settings.cpa));
     changeDays=matchesChange?(lastChangeDay&&revDay(lastChangeDay,1)===day.date?changeDays+1:1):0;
     lastChangeDay=day.date;
-    const adverse=zero?conditionOn(settings,'metrics','zero'):changeDays>=(settings.streak||1);
+    // A gap resets the entry streak, but another adverse day cannot prove recovery.
+    const adverse=zero?conditionOn(settings,'metrics','zero'):matchesChange&&(current||changeDays>=(settings.streak||1));
     if(!adverse){
       if(current){
         const ep=current.episode;
-        ep.phase='recovered';ep.recoveredAt=day.date;ep.recoveryChange=change;
+        const next=revDay(ep.lastDate,1);
+        if(next===day.date){
+          ep.phase='recovered';ep.recoveredAt=day.date;ep.recoveryChange=change;
+        }else{
+          const until=revDay(day.date,-1);
+          ep.phase=closed?'ended':'gap';ep.checkedAt=day.date;
+          ep.gap=next===until?next:next+' 至 '+until;
+        }
         current=null;
       }
       continue;
@@ -122,14 +123,19 @@ function assistantGroupEpisodes(row,stage,g,yesterday,profile,settings=defaultAs
     rule.title=row.title+' · '+ep.state;
     const signal=ep.state==='零消耗'?'实验组消耗 0 元，对照组 '+groupNumber(ep.control,' 元'):
       profile.metricLabel+' '+groupNumber(ep.change,'%',true)+'（'+ep.basis+'），达到 '+groupNumber(profile.threshold,'%')+' 的不利变动阈值';
-    rule.evidenceDate=ep.recoveredAt||ep.lastDate;
+    rule.evidenceDate=ep.checkedAt||ep.recoveredAt||ep.lastDate;
     rule.reason=ep.lastDate+' · '+(g.name||g.sid)+' · '+signal+'。';
     if(ep.state==='指标异动'&&(settings.streak>1||settings.cpa!=null)){
       rule.reason+=' 连续 '+ep.changeDays+' 个完整日命中'+(settings.cpa!=null?'，最近一日 CPA '+groupNumber(ep.cpaChange,'%',true):'')+'。';
     }
     rule.when=ep.firstDate+' 首次触发 · 最近连续 '+(ep.state==='指标异动'?ep.changeDays:ep.consecutiveDays)+' 个完整日';
     rule.statusLabel='待处理';rule.nextStep=assistantEvidenceActions[ep.state];
-    if(ep.phase==='awaiting-data'){
+    if(ep.phase==='gap'){
+      rule.statusLabel='恢复待核对';
+      rule.reason+=ep.checkedAt+' 未越线，'+ep.gap+' 缺少可比数据，尚不能确认恢复。';
+      rule.when=ep.checkedAt+' 未越线 · 中间有缺数';
+      rule.nextStep='核对缺口日期的分区与指标分母，补齐后再判断。';
+    }else if(ep.phase==='awaiting-data'){
       rule.reason+=yesterday+' 尚无可比的完整日结果。';
       rule.nextStep='核对最新分区和入组量，数据到齐后再判断。';
     }else if(ep.phase==='recovered'||ep.phase==='ended'){
@@ -255,14 +261,13 @@ function assistantRuleItems(records,today,settings=defaultAssistantRules){
         rules.push(signal);activeByPair.set(pairKey(row.id,original.number,group),signal);
       }
     }
-    if(!row.metricGroups?.length&&!row.segmentHistory?.length)continue;
+    if(!row.metricGroups?.length&&!row.sidDaily?.length&&!row.segmentHistory?.length)continue;
     for(const stage of allSegments(row)){
-      if(!stage.metricGroups?.length)continue;
+      if(!stage.metricGroups?.length&&!stage.sidDaily?.length)continue;
       const arms=knownArms(stage);
       const controls=new Set(arms.filter(a=>a.role==='control').map(a=>a.sid));
       const treatments=new Set(arms.filter(a=>a.role==='treatment').map(a=>a.sid));
-      for(const group of stage.metricGroups){
-        if((stage.trackingPlacements??stage.placements)?.length&&!(stage.trackingPlacements??stage.placements).includes(group.placement))continue;
+      for(const group of scopedMetricGroups(stage,arms)){
         if(!controls.has(group.controlSid)||!treatments.has(group.sid))continue;
         const episodes=assistantGroupEpisodes(row,stage,group,yesterday,stage.analysisMetric?demandProfile(stage,profile):profile,settings);
         for(const rule of episodes){
@@ -272,7 +277,7 @@ function assistantRuleItems(records,today,settings=defaultAssistantRules){
       }
     }
   }
-  for(const item of yesterdayEvidence(records,yesterday,profile)){
+  for(const item of yesterdayEvidence(records,yesterday,profile,settings.cpa)){
     const row=byId.get(item.id);
     if(!row||row.archived||row.state!=='实验中'||item.segment!==runNumber(row)||['已核对','仅留档'].includes(item.state))continue;
     const isMetric=['指标异动','零消耗'].includes(item.state);
@@ -280,7 +285,7 @@ function assistantRuleItems(records,today,settings=defaultAssistantRules){
     if(!conditionOn(settings,isMetric?'metrics':'quality',key))continue;
     // A single yesterday observation cannot satisfy a multi-day rule.
     if(key==='change'&&(settings.streak>1||settings.placement&&settings.placement!==item.placement||
-      settings.cpa!=null&&!(Number.isFinite(item.metrics?.cpa?.change)&&item.metrics.cpa.change>=settings.cpa)))continue;
+      settings.cpa!=null&&!item.cpaMet))continue;
     const episode=activeByPair.get(pairKey(item.id,item.segment,item));
     if(episode){
       if(!episode.externalEvidence&&['待核对','待出数'].includes(item.state))episode.aliases.push(JSON.stringify([row.id,'evidence',item.date,item.segment,item.controlSid||'',item.sid||'',item.placement||'',item.state]));
@@ -436,7 +441,7 @@ function assistantIsFocus(item,today=reportToday()){
 function assistantEpisode(item){
   const e=item.episode;
   if(!e)return '';
-  const phase={active:'异常持续中','awaiting-data':'等待新完整日',recovered:'指标已恢复',ended:'观测已结束'}[e.phase]||'';
+  const phase={active:'异常持续中','awaiting-data':'等待新完整日',gap:'恢复待核对',recovered:'指标已恢复',ended:'观测已结束'}[e.phase]||'';
   const dates=e.firstDate===e.lastDate?e.firstDate:e.firstDate+' 至 '+e.lastDate;
   const duration=e.consecutiveDays?'连续 '+e.consecutiveDays+' 个完整日':'';
   const coverage=[duration,e.affectedDays?'累计异常 '+e.affectedDays+' 天':'',e.recoveredAt?'恢复于 '+e.recoveredAt:''].filter(Boolean);
@@ -456,8 +461,8 @@ function openAssistantEvidence(item){
   if(!canUseWorkAssistant()||!item.episode)return;
   const origin=rows.find(r=>r.id===item.demandId),row=item.externalEvidence?monitoredDemand(origin):origin;
   const stage=row&&allSegments(row).find(s=>s.number===item.segment);
-  const group=stage?.metricGroups?.find(g=>g.controlSid===item.controlSid&&g.sid===item.sid&&(g.placement||'')===(item.placement||''));
-  const e=item.episode,range={start:e.firstDate,through:e.recoveredAt||e.lastDate};
+  const group=stage&&scopedMetricGroups(stage).find(g=>g.controlSid===item.controlSid&&g.sid===item.sid&&(g.placement||'')===(item.placement||''));
+  const e=item.episode,range={start:e.firstDate,through:e.checkedAt||e.recoveredAt||e.lastDate};
   const days=group?groupDays(stage,group,range):[];
   const context=[item.externalEvidence?group?.externalBasis||'外部取数':'工作区',row?.title,'第 '+item.segment+' 段',item.placement,'对照 '+(item.controlSid||'—')+' / 实验 '+(item.sid||'—')].filter(Boolean).join(' · ');
   const measure=groupMetrics.find(([label])=>label===e.metric)||groupMetrics.find(([,key])=>key==='cost');
@@ -467,7 +472,8 @@ function openAssistantEvidence(item){
     const entry=periodReading(stage,group,key,[day]);
     return '<tr><td>'+esc(day.date)+(day.date===e.recoveredAt?' · 恢复':'')+'</td><td>'+esc(groupNumber(entry.control,entry.unit))+'</td><td>'+esc(groupNumber(entry.treatment,entry.unit))+'</td><td>'+esc(groupNumber(entry.change,'%',true))+'</td></tr>';
   }).join('')+'</tbody></table></div>':'<p>该区间暂无这组 SID 与版位的可比完整日数据。</p>';
-  openDialog(dhead('异常区间的完整日',item.title)+'<div class="dbody as-evidence"><p>'+esc(context)+'</p><h3>'+esc(range.start+' 至 '+range.through)+'</h3>'+body+'</div>');
+  const gap=e.gap?'<p>'+esc(e.gap)+' 缺少可比数据，尚不能确认恢复。</p>':'';
+  openDialog(dhead('异常区间的完整日',item.title)+'<div class="dbody as-evidence"><p>'+esc(context)+'</p><h3>'+esc(range.start+' 至 '+range.through)+'</h3>'+gap+body+'</div>');
 }
 function assistantCanFinish(item){
   return item.bucket==='today'&&!item.rollout&&item.status==='open'&&

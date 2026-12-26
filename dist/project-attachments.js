@@ -31,7 +31,7 @@ globalThis.ProjectAttachments=(()=>{
   }
   function candidates(page,priority){
     const valid=FlowMemory.latest([...(page.items||[]),...(page.heads||[]),...(page.decisionPair||[])])
-      .filter(n=>n.state==='open'&&!n.personal);
+      .filter(n=>n.state==='open'&&!n.personal&&!n.evidencePending);
     const first=priority?order.map(kind=>valid.find(n=>n.kind===kind)).filter(Boolean):[];
     return [...first,...valid.filter(n=>!first.includes(n))].map(FlowMemory.excerpt);
   }

@@ -7,14 +7,11 @@ const reportReview=(()=>{
   const states={unknown:'分流暂不能判断',suspect:'疑似分流异常',clear:'本次未见明显偏离'};
   const name=flow=>flow.actual?'按入组量':'计划估算';
   const format=(v,unit='')=>groupNumber(v[0],unit)+' / '+groupNumber(v[1],unit);
-  function workspace(days){
-    const first=days[0].group;
-    return groupTraffic(first,days.map(d=>d.day));
-  }
   function assess(run,pair){
     const unavailable=why=>({scale:null,basis:'仅看原值',review:{state:'unknown',why}});
     if(!pair.split)return unavailable('合并组缺少独立的分流依据');
     if(run.aggregation==='source_group_mean')return unavailable('源端为组均值，不重复折算');
+    if(run.aggregation==='workspace'&&pair.flow?.review?.places&&pair.flow.review.state==='suspect')return pair.flow;
     if(run.overview.places>1)return unavailable('不同版位入组可能重叠，请选择单个版位');
     if(pair.flow)return pair.flow;
     if(run.aggregation!=='source_group_sum')return unavailable('缺少可核对的入组与计划信息');
@@ -35,7 +32,7 @@ const reportReview=(()=>{
     const actual=flow.actual?'入组 '+format(flow.traffic):'';
     const percent=v=>Number((v*100).toFixed(2))+'%';
     const share=r.total?'两组合计 '+groupNumber(r.total.n)+'，对照占比预期 '+percent(r.total.q)+'、实际 '+percent(r.total.p):'';
-    const basis=key&&!volumes.has(key)?'比率不折算':flow.scale===1?'按原值比较':
+    const basis=r.postOnly?'DID 不折算':key&&!volumes.has(key)?'比率不折算':flow.scale===1?'按原值比较':
       Number.isFinite(flow.scale)?name(flow)+' ×'+Number(flow.scale.toPrecision(6)):r.block?'暂停折算':'仅看原值';
     return [plan,actual,share,basis,states[r.state]+'（'+r.why+'）'].filter(Boolean).join(' · ');
   }
@@ -57,7 +54,8 @@ const reportReview=(()=>{
     const gaps=pairs.filter(p=>Number.isInteger(eligible)&&p.totalDays<eligible);
     const gap=pairs.length===1&&Number.isInteger(eligible)?' · 配对 '+pairs[0].totalDays+'/'+eligible+' 天':
       gaps.length?' · '+gaps.length+' 组有缺口':'';
-    return states[status]+(status==='suspect'?' · 请先核对入组':' · '+[...basis].join(' / '))+gap;
+    const where=FlowExperimentCore.placementRiskLabel(pairs.flatMap(p=>p.flow.review.places||[]));
+    return states[status]+(where?' · '+where:'')+(status==='suspect'?' · 请先核对入组':' · '+[...basis].join(' / '))+gap;
   }
   function highlight(container,pair){
     const panel=container.querySelector('.review-split');
@@ -69,21 +67,25 @@ const reportReview=(()=>{
     const summary=panel.querySelector('summary');
     summary.textContent=current?current.dataset.verdict:summary.dataset.all;
   }
-  function panel(run,pairs){
+  function panel(run,pairs,did=false){
     const flows=pairs.map(p=>p.flow);
     const flags=flows.filter(f=>f.review.state==='suspect').length;
-    const summary='分流与覆盖　'+verdict(pairs,run.eligible);
+    const eligible=did?undefined:run.eligible,title=did?'干预后分流　':'分流与覆盖　';
+    const summary=title+verdict(pairs,eligible);
     const items=pairs.map(p=>{
-      const n=Number.isInteger(run.eligible)?' · 配对 '+p.totalDays+'/'+run.eligible+' 天':'';
+      const n=Number.isInteger(eligible)?' · 配对 '+p.totalDays+'/'+eligible+' 天':'';
       const others=flags-Number(p.flow.review.state==='suspect');
-      const single='分流与覆盖　'+verdict([p],run.eligible)+(others?' · 另有 '+others+' 组需复核':'');
+      const single=title+verdict([p],eligible)+(others?' · 另有 '+others+' 组需复核':'');
       return '<li data-review-pair="'+esc(p.pairKey)+'" data-verdict="'+esc(single)+'"><strong>'+esc(p.label+n)+'</strong><br>'+esc(detail(p.flow))+'</li>';
     }).join('');
     const known=flows.some(f=>f.review.total);
-    return '<details class="review-split'+(flags?' needs-check':'')+'"><summary data-all="'+esc(summary)+'">'+esc(summary)+'</summary>'+
-      '<ul>'+items+'</ul><p>顺序为对照 / 实验。规模指标保留原值，折算时只把实验值换算到对照规模。CTR、CVR、CPA 不折算。曝光、点击、消耗均为结果，不能代替入组量。</p>'+
+    const expanded=globalThis.FlowPreferences?.current()?.showCoverage?' open':'';
+    const note=did?'<p>仅按版位核对干预后的首次入组。入组风险不改变 DID 净变化。</p>':
+      '<p>顺序为对照 / 实验。规模指标保留原值，折算时只把实验值换算到对照规模。CTR、CVR、CPA 不折算。曝光、点击、消耗均为结果，不能代替入组量。</p>'+
       (known?'<p>在同一版位、同一分配规则下核对首次入组。两组合计至少 100，各组期望至少 10。整段及逐日分别筛查，逐日校正天数。反复筛选、比较多组时仅供复核。</p>':'')+
-      '<p>计划估算假设两组按计划分流。折算和分流检查都不能证明因果效果。</p></details>';
+      '<p>计划估算假设两组按计划分流。折算和分流检查都不能证明因果效果。</p>';
+    return '<details class="review-split'+(flags?' needs-check':'')+'"'+expanded+'><summary data-all="'+esc(summary)+'">'+esc(summary)+'</summary>'+
+      '<ul>'+items+'</ul>'+note+'</details>';
   }
   // Screen one raw series at a time. Never mix placements, arms, DID phases or
   // distribution changes. Median/MAD are descriptive review cues, not a test.
@@ -181,6 +183,6 @@ const reportReview=(()=>{
     document.body.append(dialog);dialog.showModal();
   }
 
-  return {workspace,assess,change,detail,cell,panel,highlight,quote,name,dailySignals,showDaily,
+  return {assess,change,detail,cell,panel,highlight,quote,name,dailySignals,showDaily,
     stateLabel:flow=>states[flow.review?.state]||states.unknown};
 })();

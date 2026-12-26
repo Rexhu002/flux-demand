@@ -85,12 +85,13 @@ function reportExperiments(records,period){
         const days=groupDays(r,g,period);
         if(!days.length)continue;
         const heading=active.title+' · '+segmentLabel(stage)+' · '+g.name;
-        const reading=periodReading(r,g,profile.primary_metric,days);
-        const {actual,traffic}=periodMetrics(g,days);
-        const weights=(actual?'实际入组量':'计划分流')+' '+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / ');
-        observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+reading.comparison+' '+groupNumber(reading.change,'%',true)+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(profile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
+        const periodData=periodMetrics(g,days),focus=workMetric(r,g,days,periodData);
+        const {reading}=focus,{actual,traffic}=periodData;
+        const split=actual||validAssignmentPlan(traffic)?(actual?'实际入组量':'计划分流')+' '+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / '):'计划流量待确认';
+        const weights=periodData.review?.block&&reading.basis!==periodData.basis?split+'，'+periodData.basis:split;
+        observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+focus.comparison+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(profile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
         const visible=reportGroupAt(g,period.through);
-        matrices.push({heading,demandId:active.id,summary:g.name+' · '+reading.comparison+' '+reading.metric+' '+groupNumber(reading.change,'%',true),readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,visible,period),markdown:groupMarkdown(r,visible,days)});
+        matrices.push({heading,demandId:active.id,summary:g.name+' · '+focus.headline,readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,visible,period),markdown:groupMarkdown(r,visible,days)});
       }
       for(const stored of r.didWindows||[]){
         const config=resolveDidWindow(r,stored,cutoff);
@@ -161,6 +162,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
   }
   const activity=new Map(demands.entries.map(item=>[item.id,item]));
   const tracking=new Set(included),weeklyItems=[],skipped=[],matrices=[];
+  const reportOrder=globalThis.FlowPreferences?.reportOrder();
   for(const row of records){
     const progress=(row.dailyProgress||[]).filter(n=>n.date<=period.through).sort((a,b)=>b.date.localeCompare(a.date));
     const current=progress.filter(n=>n.date>=period.start);
@@ -181,11 +183,15 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     lines.splice(1,0,'本周判断与下一步　'+(conclusion||'待负责人补充'));
     lines.splice(2,0,...refs.map(ref=>'引用记录　'+referenceText(ref)));
     // A deliberate quote owns the briefing. Keep other calculations available for inspection only.
+    // A project note points at independent analysis. A gap in the workspace
+    // observations does not mean that the cited Skill failed to return data.
+    if(!refs.length&&weekSources(note).length)for(const [i,line] of findings.entries())findings[i]='工作区观测 · '+line;
     lines.push(...logs,...(refs.length?[]:findings));
     const supplemental=refs.length&&(findings.length||details.length)?{findings,details}:null;
     const latest=refs.length?refs.reduce((a,b)=>a.at>b.at?a:b):null;
     const citation=latest?[latest.source==='external'?'外部取数':'工作区',referenceHeadline(latest)].join(' · '):'';
     const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,supplemental,details:refs.length?[]:details,progressLines:[...logs,...(refs.length?[]:findings)],summary:conclusion||citation||details[0]?.summary||logs.at(-1)||''};
+    if(reportOrder)item.reportOrder=reportOrder;
     if(note?.hidden)skipped.push(item);
     else{weeklyItems.push(item);matrices.push(...item.details);}
   }
@@ -284,17 +290,131 @@ async function prepareWeekOutput(p,draft,id){
     return null;
   }finally{exportingWeek=false;}
 }
+// Weekly editions store only a versioned path to the human record. The
+// receipt and its payload are resolved separately after authorization.
+function weekSources(note){
+  return (Array.isArray(note?.analysisLinks)?note.analysisLinks:[]).filter(n=>n&&
+    typeof n.id==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(n.id)&&Number.isSafeInteger(n.version)&&
+    n.version>0&&['decision','action'].includes(n.kind));
+}
+function weekSourceLabel(n,links){
+  const same=links.filter(x=>x.kind===n.kind);
+  const number=same.length>1?' '+(same.indexOf(n)+1):'';
+  return (n.kind==='decision'?'决定':'下一步')+number+' · v'+n.version;
+}
+function weekSourceLinks(item,markdown=false){
+  return weekSources(item.note).map((n,_,links)=>{
+    const href='#projects/'+item.id+'/memory/'+n.id+'/v'+n.version;
+    const name='核对'+weekSourceLabel(n,links);
+    return markdown?'['+name+']('+href+')':'<a class="v-link" href="'+esc(href)+'">'+esc(name)+'</a>';
+  });
+}
+// Only recheck decisions actually cited by this edition. The notice never
+// enters the report model, its saved Markdown, clipboard or download.
+let weekChecks;
+function watchWeekCorrections(ids){
+  const enabled=()=>workspaceState.access?.historyCorrections===true&&!demoMode&&!!workspaceState.access.managementRole;
+  if(!enabled()||!ids?.length)return;
+  const root=$('#work-reports'),projects=new Set(ids.map(String)),refs=new Map();
+  const eligible=()=>new Set(rows.filter(row=>row.state==='已结束'&&!row.archived&&ProjectHistory.shared(row)).map(r=>String(r.id)));
+  const closed=eligible();
+  for(const a of root.querySelectorAll('.snapshot-article a[href^="#projects/"], .va-source a[href^="#projects/"]')){
+    const ref=reportMemoryCitation('['+a.textContent+']('+a.getAttribute('href')+')');
+    if(!ref?.label.startsWith('核对决定'))continue;
+    const [,id,,thread,v]=ref.href.split('/'),version=Number(v.slice(1));
+    if(!projects.has(id)||!closed.has(id)||!Number.isSafeInteger(version))continue;
+    refs.set(ref.href,{link:{id,thread,version},label:ref.label.slice(2)});
+  }
+  if(!refs.size)return;
+  const watched=new Set(Array.from(refs.values(),r=>r.link.id));
+  const host=document.createElement('div'),key=ProjectSpace.userKey();
+  host.dataset.weekCorrections='';host.setAttribute('role','status');
+  root.querySelector('#reader-section h3, .snapshot-article .saved-meta + .saved-meta').after(host);
+  weekChecks=new AbortController();
+  const {signal}=weekChecks;
+  const current=()=>!signal.aborted&&host.isConnected&&view.nav==='工作报告'&&!document.hidden&&enabled()&&key===ProjectSpace.userKey();
+  const labels={pending:'结项依据已订正，待复核',reviewed:'订正后已维持原决定',withdrawn:'原决定已撤回',changed:'原决定已更新'};
+  let request,timer,rendered='';
+  const reset=()=>{host.replaceChildren();host.className='';rendered='';};
+  const clear=()=>{clearTimeout(timer);request?.abort();reset();};
+  const resume=()=>{clear();if(current())timer=setTimeout(read,85);};
+  async function read(){
+    if(!current()){clear();return;}
+    // Check grants again while the edition stays open, even if the change
+    // came from another account. Inactive reports never keep polling.
+    request?.abort();clearTimeout(timer);timer=setTimeout(read,60000);
+    const attempt=request=new AbortController();
+    const allowed=eligible(),links=Array.from(refs.values(),r=>r.link).filter(r=>allowed.has(r.id)),states=new Map();
+    try{
+      for(let i=0;i<links.length;i+=24){
+        const params=new URLSearchParams({company:companyId,view:'corrections',links:JSON.stringify(links.slice(i,i+24))});
+        const res=await fetch('/api/project-memory?'+params,{cache:'no-store',credentials:'same-origin',signal:attempt.signal});
+        if(attempt.signal.aborted)return;
+        if(!current()||[401,403,404].includes(res.status)){clear();return;}
+        if(!res.ok)throw Error();
+        const body=await res.json();
+        if(attempt.signal.aborted)return;
+        if(!current()||body.enabled!==true){clear();return;}
+        for(const r of body.items){
+          const href='#projects/'+r.id+'/memory/'+r.thread+'/v'+r.version;
+          if(refs.has(href)&&Object.hasOwn(labels,r.state))states.set(href,r.state);
+        }
+      }
+    }catch{
+      if(attempt.signal.aborted)return;
+      reset();
+      if(!current())return;
+      host.className='va-source';
+      host.innerHTML='暂时无法核对结项依据 <button type="button" class="v-link">重试</button>';
+      host.querySelector('button').onclick=read;
+      return;
+    }
+    const visible=eligible(),items=[];
+    for(const [href,{link,label}] of refs){
+      const state=states.get(href);
+      if(!state||!visible.has(link.id))continue;
+      const url=ProjectCorrections.route({...link,demandId:link.id});
+      items.push('<a class="v-link" href="'+esc(url)+'">'+esc('AD-'+link.id+' · '+label+' · '+labels[state])+'</a>');
+    }
+    if(!items.length){reset();return;}
+    host.className='va-source'+([...states.values()].some(s=>s!=='reviewed')?' review-warning':'');
+    const heading='最新核对（不写入周报）';
+    const html=items.length>3?'<details><summary>'+heading+' · '+items.length+' 条</summary><div class="va-source">'+items.join('')+'</div></details>':
+      '<strong>'+heading+'</strong>'+items.join('');
+    if(rendered!==html)host.innerHTML=rendered=html;
+  }
+  signal.addEventListener('abort',clear,{once:true});
+  document.addEventListener('visibilitychange',resume,{signal});
+  document.addEventListener('project-memory-changed',e=>{
+    if(e.detail?.key===key&&watched.has(String(e.detail.id)))resume();
+  },{signal});
+  window.addEventListener('pagehide',clear,{signal});
+  window.addEventListener('pageshow',e=>{if(e.persisted)read();},{signal});
+  resume();
+}
+// A draft written before another person published a source has never
+// opted out of that source. Preserve it when rebasing, unlike a known removal.
+function weekSourceChoices(note,fields,base){
+  const keep=weekSources(fields);
+  let prior;
+  try{prior=weekSources(JSON.parse(base));}catch{prior=[];}
+  const has=(list,n)=>list.some(k=>k.id===n.id&&k.version===n.version);
+  return weekSources(note).map((n,_,links)=>'<label><input type="checkbox" data-week-source="'+esc(JSON.stringify(n))+'" '+
+    (has(keep,n)||!has(prior,n)?'checked':'')+'>'+esc(weekSourceLabel(n,links))+'</label>').join('');
+}
 function weekEditor(item){
   const key=weekScratchKey(item.id,item.week),note=readWeekNote(rows.find(r=>r.id===item.id)||{},item.week);
   const draft=readWeekScratch(key);
   const fields=draft?.fields||note||{},base=draft?.base??JSON.stringify(note);
   const conflict=draft&&base!==JSON.stringify(note)&&!sameWeekFields(fields,note);
+  const sources=weekSourceChoices(note,fields,base);
   const latest=note?[note.judgment,note.nextStep&&'下一步：'+note.nextStep,note.pinned&&'置顶',note.hidden&&'本周略过'].filter(Boolean).join(' · '):'';
   return '<details class="week-editor" '+(draft?'open':'')+'><summary>编辑本周判断与下一步</summary>'+
     '<form data-week-note="'+item.id+'" data-week="'+esc(item.week)+'" data-base="'+esc(base)+'">'+
     (conflict?'<div data-week-conflict><p role="alert">已保存的周报有变化，请核对后调整下方草稿。最新记录为「'+esc(latest||'空')+'」。</p><button type="button" class="outline" data-week-rebase="'+esc(JSON.stringify(note))+'">已核对，继续编辑草稿</button></div>':'')+
     '<label>本周判断<textarea name="judgment" maxlength="2000" rows="2" placeholder="'+esc(item.suggested||'填写本周结论')+'">'+esc(fields.judgment||'')+'</textarea></label>'+
     '<label>下一步<textarea name="nextStep" maxlength="2000" rows="2" placeholder="写下动作、负责人或复核日期">'+esc(fields.nextStep||'')+'</textarea></label>'+
+    (sources?'<div class="week-controls">保留手记链接 '+sources+'</div>':'')+
     '<div class="week-controls"><label><input type="checkbox" name="pinned" '+(fields.pinned?'checked':'')+'>置顶</label>'+
     '<label><input type="checkbox" name="hiddenItem" '+(fields.hidden?'checked':'')+'>本周略过</label>'+
     '<button type="submit" class="primary">保存周报修改</button><button type="button" data-week-reset class="outline" '+(draft?'':'hidden')+'>撤销未保存修改</button>'+
@@ -302,7 +422,9 @@ function weekEditor(item){
 }
 function weekFormValue(form){
   const e=form.elements;
-  return {judgment:e.judgment.value.trim(),nextStep:e.nextStep.value.trim(),pinned:e.pinned.checked,hidden:e.hiddenItem.checked};
+  const links=Array.from(form.querySelectorAll?.('[data-week-source]:checked')||[],el=>JSON.parse(el.dataset.weekSource));
+  return {judgment:e.judgment.value.trim(),nextStep:e.nextStep.value.trim(),pinned:e.pinned.checked,hidden:e.hiddenItem.checked,
+    ...(links.length?{analysisLinks:links}:{})};
 }
 document.addEventListener('input',event=>{
   const form=event.target.form;
@@ -337,7 +459,8 @@ document.addEventListener('click',event=>{
   renderWorkReports();
 });
 function sameWeekFields(fields,note){
-  return note&&['judgment','nextStep','pinned','hidden'].every(k=>fields[k]===note[k]);
+  return note&&['judgment','nextStep','pinned','hidden'].every(k=>fields[k]===note[k])&&
+    JSON.stringify(weekSources(fields))===JSON.stringify(weekSources(note));
 }
 async function persistWeekNote(id,week,base,note){
   const demands=databaseRecords('demands'),row=demands.find(r=>r.id===id);
@@ -402,14 +525,15 @@ document.addEventListener('submit',async event=>{
 function weekConclusion(note,suggested){
   const clean=text=>(text||'').replace(/\s+/g,' ').trim();
   const next=clean(note?.nextStep);
-  return [clean(note?.judgment||suggested),next&&'下一步：'+next].filter(Boolean).join('；');
+  const judgment=clean(note?.judgment||suggested);
+  return [judgment,next&&'下一步：'+next].filter(Boolean).join(/[。！？；!?]$/.test(judgment)?' ':'；');
 }
 // Copying a card must not commit its hidden/pinned flags or discard its draft.
 function weeklyCopyItem(item,fields){
   if(!fields)return item;
   const lines=[...item.lines];
   lines[1]='本周判断与下一步　'+(weekConclusion(fields,item.suggested)||'待负责人补充');
-  return {...item,lines};
+  return {...item,lines,note:fields};
 }
 // Structured preview only. Markdown and immutable saved versions use item.lines.
 function weeklyPreview(item){
@@ -424,11 +548,23 @@ function weeklyPreview(item){
       return fact(date,parts.join('　'));
     }).join('');
   const trail=evidence.map(line=>'<li>'+esc(line.startsWith(item.title+' · ')?line.slice(item.title.length+3):line)+'</li>').join('');
-  return '<dl class="weekly-facts">'+facts+'</dl>'+refs.map(ref=>referenceBrief(ref,referenceCheckLink(item,ref))).join('')+
-    (trail?'<ul class="weekly-trail">'+trail+'</ul>':'');
+  const sources=weekSourceLinks(item);
+  // Title and status stay in the summary. Keep the item order captured at draft time.
+  const parts={plan:'<dl class="weekly-facts">'+facts+'</dl>',
+    evidence:(sources.length?'<div class="va-source">项目依据 '+sources.join('')+'</div>':'')+refs.map(ref=>referenceBrief(ref,referenceCheckLink(item,ref))).join(''),
+    experiment:trail?'<ul class="weekly-trail">'+trail+'</ul>':''};
+  return (item.reportOrder||['plan','evidence','experiment']).map(k=>parts[k]).join('');
 }
 function weeklyBriefText(item){
-  return ['### AD-'+item.id+' '+item.title,...item.lines,...(item.refs||[]).map(ref=>'[核对实验引用]('+referenceLink(item,ref)+')'),...item.details.flatMap(m=>['#### '+m.heading,m.markdown])].join('\n\n');
+  const title='### AD-'+item.id+' '+item.title,refs=item.refs||[];
+  const links=[...weekSourceLinks(item,true),...refs.map(ref=>'[核对实验引用]('+referenceLink(item,ref)+')')];
+  const detail=item.details.flatMap(m=>['#### '+m.heading,m.markdown]);
+  if(!item.reportOrder)return [title,...item.lines,...links,...detail].join('\n\n');
+  // Keep canonical line indexes intact for editing. Move whole blocks only at output.
+  const start=2+refs.length,end=item.lines.length-item.progressLines.length;
+  const parts={project:[title],status:[item.lines[0]],plan:[item.lines[1],...item.lines.slice(start,end)],
+    evidence:[...item.lines.slice(2,start),...links],experiment:[...item.progressLines,...detail]};
+  return item.reportOrder.flatMap(k=>parts[k]).join('\n\n');
 }
 function workMarkdown(report){
   const parts=['# '+report.title,report.note];
@@ -489,9 +625,9 @@ function generateWorkDraft(p){
   return draft;
 }
 const reportReader={period:'',section:'',demand:''};
-function showWeeklyReference(row,ref){
+function openWeekForDemand(row,date){
   viewingReportHistory=false;
-  Object.assign(workReportView,{mode:'week',date:ref.date,weekCutoff:'',weekThroughYesterday:false});
+  Object.assign(workReportView,{mode:'week',date,weekCutoff:'',weekThroughYesterday:false});
   const p=currentWorkPeriod();
   workReportView.drafts.delete(p.key);
   Object.assign(reportReader,{period:p.key,section:'weekly',demand:String(row.id)});
@@ -499,6 +635,10 @@ function showWeeklyReference(row,ref){
   view.nav='工作报告';
   if(window.location.hash!=='#reports')history.pushState(null,'',window.location.pathname+window.location.search+'#reports');
   render();
+  return p;
+}
+function showWeeklyReference(row,ref){
+  const p=openWeekForDemand(row,ref.date);
   const host=document.getElementById('reader-section');
   if(!host||focusDraftReference(host,row,ref))return;
   const skipped=host.querySelector('.reader-other');
@@ -537,10 +677,10 @@ function chapterBody(chapter){
       const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">'+(chapter.weeklyItems?'复制本条草稿':'复制本条图文')+'</button>';
       if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+weeklyPreview(item)+(item.supplemental?'<details class="report-alternative"><summary>查看其他口径 · 工作区分组观测</summary><p>仅供核对，按各组可用日统计。复制、下载和归档保留手动引用。</p>'+
         item.supplemental.findings.map(line=>'<p>'+esc(line)+'</p>').join('')+item.supplemental.details.map(m=>m.html).join('')+'</details>':'')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
-      const costs=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
-        .filter(group=>group.days.length&&group.costChange!=null)
-        .map(group=>group.group.name+' '+groupNumber(group.costChange,'%',true));
-      const headline=item.notes.decision||item.notes.progress||item.logs.at(-1)||item.signal||(costs.length?'等流量消耗 · '+costs.join(' / '):'等待实验更新');
+      const metrics=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
+        .filter(group=>group.mainText).map(group=>group.group.name+' '+group.mainText);
+      const headline=item.notes.decision||item.notes.progress||item.logs.at(-1)||[item.signal,...metrics].filter(Boolean).join(' · ')||
+        (item.stages.length?'等待实验更新':'暂无进展记录');
       return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(headline)+'</small></summary><div class="reader-item-body" id="daily-demand-'+item.id+'" tabindex="-1">'+dailyProgressContent(item)+'<button class="daily-link" data-id="'+item.id+'">查看需求 AD-'+item.id+'</button>'+copy+'</div></details>';
     };
     if(chapter.weeklyItems||reportReader.demand)return selector+visible.map(card).join('')+skipped;
@@ -595,7 +735,13 @@ function saveGeneratedReport(p,draft,retry=false){
   }).finally(()=>showReportSaveState(p,draft));
   return draft.savePromise;
 }
+function reportReferenceCount(items){
+  const refs=items.reduce((n,item)=>n+item.refs.length,0);
+  const notes=items.reduce((n,item)=>n+weekSources(item.note).length,0);
+  return ' · 实验引用 '+refs+' 条'+(notes?' · 关联手记 '+notes+' 条':'');
+}
 function renderWorkReports(){
+  weekChecks?.abort();
   if(workspaceState.projection==='work'){
     const host=$('#work-reports');
     host.innerHTML='<p role="status">正在读取报告目录…</p>';
@@ -628,7 +774,7 @@ function renderWorkReports(){
   const nav=chapters.map((c,i)=>(c.matrix&&!chapters[i-1]?.matrix?'<h4>实验分组明细</h4>':'')+entry(c,i)).join('');
   $('#work-reports').innerHTML=reportLibraryNav()+'<section class="pool report-settings"><div class="report-period-bar"><div class="seg">'+
     [['day','日报'],['week','周报']].map(([k,label])=>'<button data-report-mode="'+k+'" aria-pressed="'+(workReportView.mode===k)+'" class="'+(workReportView.mode===k?'active':'')+'">'+label+'</button>').join('')+
-    '</div><span>'+esc(reportDateRange(p.start,p.through)+' · 对比 '+reportDateRange(p.comparison.start,p.comparison.end)+' · 自动纳入实验：'+workReportView.scope+(p.weekly?' · 手动引用 '+(draft.weeklyItems||[]).reduce((n,r)=>n+r.refs.length,0)+' 条':''))+'</span><button type="button" class="outline" data-report-settings aria-expanded="'+reportSettingsOpen+'" aria-controls="report-period-controls">调整</button></div><div class="report-controls" id="report-period-controls" '+(reportSettingsOpen?'':'hidden')+'><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
+    '</div><span>'+esc(reportDateRange(p.start,p.through)+' · 对比 '+reportDateRange(p.comparison.start,p.comparison.end)+' · 自动纳入实验：'+workReportView.scope+(p.weekly?reportReferenceCount(draft.weeklyItems||[]):''))+'</span><button type="button" class="outline" data-report-settings aria-expanded="'+reportSettingsOpen+'" aria-controls="report-period-controls">调整</button></div><div class="report-controls" id="report-period-controls" '+(reportSettingsOpen?'':'hidden')+'><label class="rev-date">'+(p.weekly?'选择周内日期':'报告日期')+' <input type="date" id="report-date" max="'+reportToday()+'" value="'+workReportView.date+'"></label>'+
     (p.weekly?'<label class="rev-date">汇报截止日 <input type="date" id="week-cutoff" min="'+p.start+'" max="'+[p.end,reportToday()].sort()[0]+'" value="'+p.through+'"></label>':'')+
     '<button type="button" class="outline" data-report-yesterday>'+(p.weekly?'截至昨日':'最近完整日')+'</button>'+(p.weekly?'<button type="button" class="outline" data-report-full-week>上一个完整周</button>':'')+''+comparisonControls(p)+'<span class="report-scope-label">自动纳入的实验</span>'+experimentScopeButtons('data-report-scope',workReportView.scope)+
     '<button class="outline" id="report-generate">刷新预览</button></div></section>'+
@@ -641,6 +787,7 @@ function renderWorkReports(){
     '<section class="report-part" id="reader-section"><h3 tabindex="-1">'+esc(chapter.label)+'</h3>'+chapterBody(chapter)+'</section></section></div>';
   showWeekChanges();
   saveGeneratedReport(p,draft);
+  if(p.weekly&&chapter.weeklyItems)watchWeekCorrections(chapter.weeklyItems.map(item=>item.id));
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-report-settings]');
@@ -809,6 +956,8 @@ function snapshotBody(markdown,sharing=false){
     if(!line.trim())continue;
     const citation=/^\[核对实验引用\]\((#experiments\/\d+\/\d+\?[^\s()]+)\)$/.exec(line);
     if(citation){out.push('<p><a href="'+esc(sharing?reportShareLink(citation[1]):citation[1])+'">核对实验引用</a></p>');continue;}
+    const memory=reportMemoryCitation(line);
+    if(memory){out.push('<p><a href="'+esc(sharing?reportShareLink(memory.href):memory.href)+'">'+esc(memory.label)+'</a></p>');continue;}
     const head=/^(#{1,5}) (.*)$/.exec(line);
     if(head){const level=Math.min(6,head[1].length+1);out.push('<h'+level+'>'+esc(head[2])+'</h'+level+'>');continue;}
     if(line.startsWith('|')&&/^\|[ :|-]+\|$/.test(lines[i+1]||'')){
@@ -847,6 +996,7 @@ function reportHistoryGroups(list){
   return [...groups.values()];
 }
 function renderReportHistory(){
+  weekChecks?.abort();
   const groups=reportHistoryGroups(archivedReports(historyReader.mode));
   const activeGroup=groups.find(group=>group.some(r=>r.id===historyReader.id));
   const active=activeGroup?.find(r=>r.id===historyReader.id);
@@ -879,6 +1029,7 @@ function renderReportHistory(){
       return entry(list[0],group)+(list.length>1?'<details class="settings-notes"><summary>查看 '+esc(period(list[0]))+' 的其他 '+(list.length-1)+' 个版本</summary>'+list.slice(1).map(r=>entry(r,group)).join('')+'</details>':'');
     }).join(''):(historyReader.markedOnly?'<p>此类型尚无用于汇报的版本。</p>':'<p>尚无已归档的'+historyModeLabels[historyReader.mode]+'。保存后的报告可在这里按周期和版本查看。</p>'))+'</section>';
   $('#work-reports').innerHTML=reportLibraryNav()+content;
+  if(active?.mode==='week')watchWeekCorrections(active.demandIds);
 }
 function downloadReportText(markdown,filename){
   const url=URL.createObjectURL(new Blob([reportShareMarkdown(markdown)],{type:'text/markdown;charset=utf-8'}));
