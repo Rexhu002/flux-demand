@@ -203,6 +203,49 @@ async function verify({url,password,owner}){
     assert.deepEqual(actions.filter(a=>/^\/api\/(agent|assistant|experiment-data)/.test(a)),[]);
     await shot('06-private');
     console.log('PASS privatizing the intermediate project removes both the path and citation, without an experiment or assistant write');
+    await change(1003,{state:'已结束'});
+    await change(1001,{archived:true});
+    // Apply the same visible permission flags as a company policy. The
+    // actual matrix for workspace writes is covered by the contract suite.
+    let self=false;
+    await page.route('**/api/workspace*',async route=>{
+      if(route.request().method()!=='GET')return route.fallback();
+      const response=await route.fetch(),json=await response.json();
+      if(json.access){
+        json.access.canEditDemandPersonnel=false;
+        json.access.selfAssignSubject=self?'new-owner':null;
+      }
+      await route.fulfill({response,json});
+    });
+    const directory=base.slice(0,-1);
+    await page.goto(directory);await page.reload();
+    const search=q('.v-list .v-search input'),all=q('[data-v-scope="全部"]');
+    await search.waitFor();
+    assert.equal(await q('[data-v2=create]').count(),0);
+    await page.setViewportSize({width:360,height:812});
+    const writes=actions.length;
+    for(const key of ['AD-1001','预算分配策略']){
+      await q('[data-v-scope="进行中"]').click();
+      await search.fill(key);
+      assert.equal(await q('.v-list .v-table-row').count(),0);
+      const more=button(q('.v-list'),'查看全部匹配');
+      await more.waitFor();
+      assert.match(await q('[data-v-results]').innerText(),/其他范围有 1 项匹配/);
+      if(key==='AD-1001')await shot('07-other-scope');
+      await more.click();
+      assert.equal(await search.inputValue(),key);
+      assert.equal(await all.getAttribute('aria-pressed'),'true');
+      assert.equal(await q('.v-list .v-table-row').count(),1);
+      assert.equal(await q('.v-list .v-name:focus').count(),1);
+    }
+    await search.fill('未知项目不命中');
+    assert.equal(await button(q('.v-list'),'查看全部匹配').count(),0);
+    await follow(1003);await button(chain,'关联上期').waitFor();
+    assert.equal(await button(chain,'基于本期新建').count(),0);
+    self=true;await page.reload();await button(chain,'基于本期新建').waitFor();
+    await page.goto(directory);await q('[data-v2=create]').waitFor();
+    assert.equal(actions.length,writes);
+    console.log('PASS directory finds an ended or archived project in one move, same creation permissions for both entries, no writes');
   }catch(e){
     console.error(errors,actions,(await q('body').innerText()).slice(-940));
     await page.screenshot({path:join(out,'failure.png')});throw e;

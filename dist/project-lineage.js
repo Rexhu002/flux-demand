@@ -357,7 +357,7 @@ globalThis.ProjectLineage=(()=>{
         close();host.hidden=false;buttons.dataset.direction=direction;
         data=result;
         buttons.innerHTML=action('direction',direction==='parents'?'查看下期':'查看上期')+
-          (row.archived?'':action('link','关联上期'))+action('next','基于本期新建','outline');
+          (row.archived?'':action('link','关联上期'))+(ProjectSpace.canCreate()?action('next','基于本期新建','outline'):'');
         const upward=direction==='parents';
         list.innerHTML=data.items.length?'<small>已列出 '+data.items.length+' / '+data.total+' 个'+(upward?'上期':'后续')+
           '项目。历史经验只作参考，实验数据分开统计。'+(data.truncated?'最多回查 32 层，可进入早期项目继续查看。':'')+'</small>'+
@@ -379,7 +379,7 @@ globalThis.ProjectLineage=(()=>{
       if(op==='direction'){direction=direction==='parents'?'children':'parents';page=1;void load();return;}
       if(op==='retry'){void load();return;}
       if(op==='link'){choose();return;}
-      if(op==='next'){nextProject(row);return;}
+      if(op==='next'){if(ProjectSpace.canCreate())nextProject(row);return;}
       const item=data.items.find(n=>n.id===btn.closest('[data-lineage-project]')?.dataset.lineageProject);
       if(!item?.edge)return;
       if(op==='cite'){selectCitation(item);box.scrollIntoView({block:'nearest'});return;}
