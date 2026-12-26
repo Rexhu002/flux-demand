@@ -12,19 +12,22 @@ export async function agentProjectHistory(ctx,id,view,target,page,conflict,impac
   const base=cte+',focus AS (SELECT * FROM visible WHERE project=? AND version=?) ';
   const all=async(sql,args)=>(await db.prepare(base+sql).bind(...keys,id,target.version,...args).all()).results;
   const memory=service.actions.includes('project.memory.read');
+  // Legacy grants keep their previous projection, including direct source state.
+  const trace=['project.impact.read','project.memory.lookup','project.materials.read'].every(a=>service.actions.includes(a));
   const sources=()=>service.actions.includes('project.analysis.read')?ctx.apps:[];
-  const query={company,id,policy,target,sources,all,conflict,qs:new URLSearchParams({page}),
+  const query={company,id,policy,target,sources,trace,all,conflict,qs:new URLSearchParams({page}),
     only(){},positive:v=>v===String(page),invalid:conflict};
   if(view==='impact')return impactView({...query,service:true,missing:impact.missing,
     qs:impact.params,positive:v=>Number.isSafeInteger(+v)&&+v>0&&String(+v)===v});
-  if(view==='handover')return handoverView({...query,materials:service.actions.includes('project.materials.read'),references:service.actions.includes('project.references.read')});
+  if(view==='handover')return handoverView({...query,materials:trace,references:service.actions.includes('project.references.read')});
   const index=await (view==='citations'?citationView:lineageView)(query);
   if(!index.enabled)return {enabled:false,items:[],total:0,page,next:null};
   const items=index.items.map(item=>{
     if(view==='citations'){
       // Never forward a historic excerpt, even if a newer edition is visible.
       const {citation,parent,document,edition,documentTitle,thread,version,currentVersion,at,state}=item;
-      return {citation,parent,document,edition,documentTitle,thread,version,currentVersion,at,state,...(item.upstream?{upstream:item.upstream}:{})};
+      return {citation,parent,document,edition,documentTitle,thread,version,currentVersion,at,state,...(trace&&item.upstream?{upstream:item.upstream}:{}),
+        ...(trace&&item.upstreamTruncated?{upstreamTruncated:true}:{})};
     }
     const {id,title,version,state,depth,at,noteCount}=item;
     const project={id,title,version,state,depth,at};

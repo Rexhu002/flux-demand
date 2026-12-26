@@ -14,8 +14,9 @@ const read=['project.context.read','project.lineage.read','project.memory.read',
 async function host(t){
   const h=await historyFixture(t);
   const app=(id,actions=read,demandIds=['1','2','3'],company='default')=>({company,id,label:id,token:crypto.randomUUID(),demandIds,actions});
-  const apps=[app('reader'),app('trace',[...read,'project.memory.lookup']),app('gap',read,['1','3']),app('west',read,undefined,'west'),app('old',['project.context.read']),
-    app('index',['project.context.read','project.lineage.read']),app('references',['project.context.read','project.references.read'])];
+  const apps=[app('reader',[...read,'project.handover.read']),app('trace',[...read,'project.impact.read','project.memory.lookup']),app('gap',[...read,'project.handover.read'],['1','3']),app('west',read,undefined,'west'),app('old',['project.context.read']),
+    app('index',['project.context.read','project.lineage.read']),app('references',['project.context.read','project.references.read']),app('legacy',[...read,'project.memory.lookup']),
+    app('both',[...read,'project.memory.lookup','project.handover.read','project.impact.read'])];
   h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(apps);
   const clients={};
   const send=(u,o)=>agentApi(new Request(u,o),h.db,h.env);
@@ -174,7 +175,7 @@ test('CLI reads bounded indices from the real handlers over loopback and refuses
   server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
   const cli=(...args)=>promisify(execFile)(process.execPath,['adapters/project/cli.mjs',...args],{
     cwd:new URL('../',import.meta.url),env:{LOCAL_FLOWDESK_URL:'http://127.0.0.1:'+server.address().port,
-      LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_TOKEN:apps[1].token},timeout:15000});
+      LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_TOKEN:apps.find(v=>v.id==='both').token},timeout:15000});
   for(const view of ['lineage','handover','citations','references']){
     const output=JSON.parse((await cli(view,'2')).stdout);
     assert.equal(output.page,1);
@@ -194,4 +195,41 @@ test('CLI reads bounded indices from the real handlers over loopback and refuses
   assert.equal(result.items[0].id,'2');
   assert.doesNotMatch(JSON.stringify(result),/仅供内部阅读|按素材核对线索/);
   await assert.rejects(cli('lineage','2','--all'),e=>e.code===1&&JSON.parse(e.stderr).code==='INVALID_ARGUMENT');
+});
+
+test('new history grants are independent, trace a closed source by exact pointer and leave its ordinary context closed',async t=>{
+  const {save,note,link,version,call,reader,legacy,trace,both,apps,callAgent,toggle}=await host(t);
+  for(const n of [1,2,3])await save(project(n));
+  async function use(parent,n){
+    const child=parent+1,{edge}=await link(child,parent);
+    await call(child,'view=citations',{op:'cite',edge,parentVersion:await version(parent),demandVersion:await version(child),
+      thread:n.id,version:1,doc:'plan',edition:1});
+  }
+  const first=await note(1,'decision','旧的敏感材料');
+  await use(1,first);
+  const second=await note(2,'decision','仅在本期观察',{doc:{id:'plan',version:1}});
+  await use(2,second);
+  await call(1,'',{op:'withdraw',id:first.id,baseVersion:1,demandVersion:await version(1),eventId:crypto.randomUUID()});
+  await save(project(1,{state:'已结束'}));
+  await assert.rejects(legacy.handover('3'),{status:403});
+  await assert.rejects(legacy.impact('1',first.id,1),{status:403});
+  await assert.rejects(reader.impact('1',first.id,1),{status:403});
+  await assert.rejects(trace.handover('3'),{status:403});
+  for(const client of [legacy,reader])assert.equal((await client.citations('3')).items[0].upstream,undefined);
+  assert.equal((await reader.handover('3')).items[0].upstream,undefined);
+  assert.equal((await both.handover('3')).items[0].upstream.status,'withdrawn');
+  assert.equal((await trace.citations('3')).items[0].upstream.status,'withdrawn');
+  await assert.rejects(trace.context('1'),{status:404});
+  const result=await trace.impact('1',first.id,1);
+  assert.equal(result.source.status,'withdrawn');
+  assert.equal(result.counts.documents,2);
+  assert.doesNotMatch(JSON.stringify(result),/敏感材料|仅在本期观察|周报|sourceMemory/);
+  const app=apps.find(a=>a.id==='trace');
+  assert.equal((await callAgent('projects/1/impact?thread='+first.id+'&version=1&reports=1',app)).status,422);
+  await save(project(2,{visibility:'private'}));
+  assert.equal((await trace.impact('1',first.id,1)).total,0);
+  await save(project(1,{archived:true,state:'已结束'}));
+  await assert.rejects(trace.impact('1',first.id,1),{status:404});
+  await toggle(app,false);
+  await assert.rejects(trace.impact('1',first.id,1),{status:401});
 });

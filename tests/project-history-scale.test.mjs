@@ -152,7 +152,12 @@ test('forward evidence pages stop at 32 exact hops and an invisible gap stops bo
   const up=await call(35,'view=handover');
   assert.equal(up.truncated,true);
   assert.equal(up.items[0].upstream.id,'33');assert.equal(up.items[0].upstream.total,32);
-  t.diagnostic('34 explicit hops, 4 forward pages + 1 reverse page: '+Math.round(performance.now()-start)+' ms');
+  assert.equal(up.items[0].upstreamTruncated,true);
+  assert.equal(up.items[1].upstreamTruncated,undefined);
+  const ref=(await call(35,'view=citations')).items[0];
+  assert.equal(ref.upstreamTruncated,true);
+  assert.equal(ref.upstream.total,32);
+  t.diagnostic('34 explicit hops, 4 forward pages + 2 reverse checks: '+Math.round(performance.now()-start)+' ms');
   add(`UPDATE workspace_records SET payload=json_set(payload,'$.visibility','private') WHERE record_id='3' AND collection='demands'`);
   const down=await call(1,query);
   assert.equal(down.truncated,false);assert.equal(down.total,2);

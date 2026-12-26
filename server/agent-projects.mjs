@@ -15,7 +15,7 @@ import '../dist/memory-model.js';
 // These grants are opt-in. In particular an existing IM source never gains read access.
 export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read',
   'project.materials.read','project.materials.record','project.materials.summary','project.memory.read','project.memory.lookup',
-  'project.lineage.read','project.references.read',candidateAction,'analysis.submit'];
+  'project.lineage.read','project.handover.read','project.impact.read','project.references.read',candidateAction,'analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){
   const query=async(ctx,sql,args)=>(await ctx.db.prepare(sql).bind(...args).all()).results;
   const bad=()=>agentFail(422,'请核对项目编号、状态与分页参数');
@@ -203,14 +203,20 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     if(!body&&index){
       const [,id,view]=index,grants=ctx.service.actions;
       if(!grants.includes(view==='references'?'project.references.read':'project.lineage.read'))denied();
-      if(view==='handover'&&!grants.includes('project.memory.read'))denied();
+      if(view==='handover'&&!['project.memory.read','project.handover.read'].every(a=>grants.includes(a)))denied();
       if(view==='citations'&&!['project.memory.read','project.materials.read'].every(a=>grants.includes(a)))denied();
       const impact=view==='impact';
-      if(impact&&!['project.memory.read','project.memory.lookup','project.materials.read'].every(a=>grants.includes(a)))denied();
+      if(impact&&!['project.impact.read','project.memory.read','project.memory.lookup','project.materials.read'].every(a=>grants.includes(a)))denied();
       const page=options(params,impact?['page','thread','version']:['page']);
       if(page>100000||impact&&(!globalThis.FlowMemory.validId(params.get('thread'))||!agentId(params.get('version'))))bad();
-      const base=scoped(ctx,id),fields=view==='references'?',d.payload':'';
-      const [record]=await query(ctx,`SELECT d.record_version version${fields} ${base.sql}`,base.args);
+      // A known version may need tracing after project close. Only this
+      // pointer-only route can start from a finished, non-archived project.
+      // Context, drafts, report content and ordinary lookups stay closed.
+      if(!agentId(id)||!ctx.service.demandIds.includes(id))agentMissing();
+      const fields=view==='references'?',d.payload':'';
+      const base=impact?sharedProjects(ctx.company,{},ctx.service):scoped(ctx,id);
+      const [record]=impact?await query(ctx,base.cte+' SELECT version FROM visible WHERE project=?',[...base.keys,id]):
+        await query(ctx,`SELECT d.record_version version${fields} ${base.sql}`,base.args);
       if(!record)agentMissing();
       const result=view==='references'?agentReportReferences(JSON.parse(record.payload),page):
         await agentProjectHistory(ctx,id,view,record,page,agentConflict,{params,missing:agentMissing});

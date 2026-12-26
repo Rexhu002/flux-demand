@@ -84,7 +84,7 @@ globalThis.ProjectLineage=(()=>{
     go(c.child,'docs',c.documentTitle+' v'+c.edition,c.document,c.edition)+' ← '+
     go(c.parent,'memory',c.parentTitle+' · 手记 v'+c.version,c.thread,c.version)+'</span>'+
     '<b class="'+(c.state==='current'?'':'vh-changed')+'">'+esc(status[c.state]||'请回查来源')+'</b></div>'+
-    ProjectImpact.upstream(c.upstream)+(c.original?'<p>'+esc(c.original)+'</p>':'')+'</div>';
+    ProjectImpact.upstream(c)+(c.original?'<p>'+esc(c.original)+'</p>':'')+'</div>';
   function citationSlot(row,d,version){
     return d&&shared(row)?'<section data-project-citations data-doc="'+esc(d.id)+'" data-edition="'+(version||d.version)+'" class="vh-doc-refs" hidden></section>':'';
   }

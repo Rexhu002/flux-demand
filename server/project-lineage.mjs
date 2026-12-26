@@ -160,7 +160,7 @@ export function citationStatus(currentState,version,currentVersion,pending,revis
 export const pointsAtEdition=(m,d)=>`((${m}.payload->>'$.doc.id'=${d}.document AND ${m}.payload->>'$.doc.version'=${d}.edition)
   OR (${m}.payload->>'$.verificationDoc.id'=${d}.document AND ${m}.payload->>'$.verificationDoc.version'=${d}.edition))`;
 export function earlierEvidence(page,enabled=true){
-  if(!enabled)return 'warnings AS (SELECT NULL origin,NULL payload WHERE 0)';
+  if(!enabled)return 'warnings AS (SELECT NULL origin,NULL payload,0 partial WHERE 0)';
   return `prior_refs(origin,seq,depth) AS (
     SELECT DISTINCT seq,seq,0 FROM ${page}
     UNION SELECT q.origin,m.seq,q.depth+1
@@ -172,12 +172,12 @@ export function earlierEvidence(page,enabled=true){
       CROSS JOIN visible p ON p.project=l.parent
       CROSS JOIN project_memory m ON m.seq=c.source_seq AND m.company=l.company AND m.demand=CAST(l.parent AS INTEGER)
         AND m.detached=0 AND m.private_to=''
-      WHERE q.depth<32
+      WHERE q.depth<33
     ), prior_heads AS MATERIALIZED (
       SELECT q.origin,q.depth,p.project,p.version,p.data->>'$.title' title,m.thread,m.revision,h.state,h.revision head,
         ${decisionEvidenceState(true)} pending,EXISTS(SELECT 1 FROM project_corrections x
           WHERE x.company=m.company AND x.memory_seq=${correctionEdition}) revised
-      FROM (SELECT origin,seq,min(depth) depth FROM prior_refs WHERE depth>0 GROUP BY origin,seq) q
+      FROM (SELECT origin,seq,min(depth) depth FROM prior_refs WHERE depth BETWEEN 1 AND 32 GROUP BY origin,seq) q
       JOIN project_memory m ON m.seq=q.seq JOIN visible p ON p.project=CAST(m.demand AS TEXT)
       JOIN project_memory h ON h.company=m.company AND h.demand=m.demand AND h.thread=m.thread AND ${latestSharedMemory('h')}
     ), priority AS (
@@ -186,15 +186,18 @@ export function earlierEvidence(page,enabled=true){
         depth,project,thread,revision) choice
       FROM prior_heads WHERE state='withdrawn' OR revision<>head OR pending<>0 OR revised
     ), warnings AS (
-      SELECT origin,json_object('id',project,'version',version,'title',title,'thread',thread,'revision',revision,
-        'state',state,'head',head,'pending',pending,'revised',revised,'depth',depth,'total',total) payload
-      FROM priority WHERE choice=1
+      SELECT seen.origin,seen.partial,CASE WHEN choice=1 THEN json_object('id',project,'version',version,'title',title,
+        'thread',thread,'revision',revision,'state',state,'head',head,'pending',pending,'revised',revised,'depth',depth,
+        'total',total) END payload
+      FROM (SELECT origin,max(depth)>32 partial FROM prior_refs GROUP BY origin) seen
+        LEFT JOIN priority ON priority.origin=seen.origin AND choice=1
     )`;
 }
-export function upstreamWarning(value){
-  if(!value)return {};
+export function upstreamWarning(value,partial){
+  const scope=partial?{upstreamTruncated:true}:{};
+  if(!value)return scope;
   const {head,pending,revised,state,...origin}=JSON.parse(value);
-  return {upstream:{...origin,status:citationStatus(state,origin.revision,head,pending,revised)}};
+  return {...scope,upstream:{...origin,status:citationStatus(state,origin.revision,head,pending,revised)}};
 }
 
 
@@ -246,6 +249,7 @@ export async function citationView(ctx){
   if(!['in','out'].includes(direction)||!positive(page)||Number(page)>100000||
     doc!==null&&(uses||!globalThis.FlowMemory.validId(doc)||doc.length>64)||edition!==null&&(!doc||!positive(edition)))invalid();
   const proof=await decisionProofArgs(company,ctx.sources);
+  const trace=ctx.trace!==false;
   const records=await all(`, cited AS MATERIALIZED (SELECT m.seq,c.citation,c.document,c.edition,c.at,e.payload->>'$.title' documentTitle,
     p.project parent,p.data->>'$.title' parentTitle,f.project child,f.data->>'$.title' childTitle,
     m.thread,m.revision version,h.revision currentVersion,h.state currentState,
@@ -260,10 +264,10 @@ export async function citationView(ctx){
     JOIN project_memory h ON h.company=m.company AND h.demand=m.demand AND h.thread=m.thread AND h.detached=0 AND h.private_to=''
       AND h.revision=(SELECT max(revision) FROM project_memory head WHERE head.company=m.company AND head.demand=m.demand AND head.thread=m.thread)
     WHERE c.company=? AND c.closed_at IS NULL ${thread?'AND m.thread=? AND m.revision=?':''} ${doc?'AND c.document=?':''} ${edition?'AND c.edition=?':''}
-    ORDER BY c.at DESC,c.citation LIMIT ? OFFSET ?),${earlierEvidence('cited')}
-    SELECT c.*,w.payload upstream FROM cited c LEFT JOIN warnings w ON w.origin=c.seq ORDER BY c.at DESC,c.citation`,
-    [...proof,company,...(thread?[thread,Number(version)]:[]),...(doc?[doc]:[]),...(edition?[Number(edition)]:[]),lineageLimit,(Number(page)-1)*lineageLimit,...proof]);
-  const total=records[0]?.total||0,items=records.map(({seq,total,currentState,pending,revised,upstream,...n})=>({...n,...upstreamWarning(upstream),
+    ORDER BY c.at DESC,c.citation LIMIT ? OFFSET ?),${earlierEvidence('cited',trace)}
+    SELECT c.*,w.payload upstream,w.partial FROM cited c LEFT JOIN warnings w ON w.origin=c.seq ORDER BY c.at DESC,c.citation`,
+    [...proof,company,...(thread?[thread,Number(version)]:[]),...(doc?[doc]:[]),...(edition?[Number(edition)]:[]),lineageLimit,(Number(page)-1)*lineageLimit,...(trace?proof:[])]);
+  const total=records[0]?.total||0,items=records.map(({seq,total,currentState,pending,revised,upstream,partial,...n})=>({...n,...upstreamWarning(upstream,partial),
     state:citationStatus(currentState,n.version,n.currentVersion,pending,revised)}));
   return {enabled:true,items,total,page:Number(page),next:Number(page)*lineageLimit<total?Number(page)+1:null};
 }

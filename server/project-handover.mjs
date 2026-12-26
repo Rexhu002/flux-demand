@@ -51,7 +51,7 @@ export async function handoverView(ctx){
     )
     SELECT f.version currentVersion,(SELECT count(*) FROM heads) total,
       (SELECT count(*) FROM closest WHERE depth<=32) projects,EXISTS(SELECT 1 FROM closest WHERE depth>32) truncated,
-      w.payload upstream,x.project id,x.depth,x.version,x.title,x.category,x.kind,x.state,x.pending,x.segment,x.path,
+      w.payload upstream,w.partial,x.project id,x.depth,x.version,x.title,x.category,x.kind,x.state,x.pending,x.segment,x.path,
       m.thread,m.revision,m.at,m.payload->>'$.origin.kind' origin,
       CASE WHEN x.pending=0 THEN substr(m.payload->>'$.text',1,240) END text,
       CASE WHEN x.pending=0 THEN substr(m.payload->>'$.result',1,180) END result,
@@ -76,7 +76,7 @@ export async function handoverView(ctx){
   if(!rows.length||rows[0].currentVersion!==ctx.target.version)conflict();
   const {total,projects,truncated}=rows[0];
   const items=rows.filter(r=>r.id).map(({currentVersion,total,projects,truncated,places,metric,path,pending,reviewed,receipt,proof,
-    upstream,text,result,reason,clipped,...item})=>{
+    upstream,partial,text,result,reason,clipped,...item})=>{
     const placements=places?JSON.parse(places):[];
     // Prefer the actual cited scope. A current configuration is context,
     // never proof that the original experiment used the same settings.
@@ -86,7 +86,7 @@ export async function handoverView(ctx){
     const ref=proof&&JSON.parse(proof);
     if(ref)scope.atVerification={method:ref.method,from:ref.from||ref.window?.start||null,
       through:ref.through||ref.window?.end||null,excluded:ref.excluded||0,exploratory:!!ref.exploratory};
-    return {...item,...upstreamWarning(upstream),scope,evidence:pending===2?'unavailable':pending?'pending':reviewed?'reviewed':'current',
+    return {...item,...upstreamWarning(upstream,partial),scope,evidence:pending===2?'unavailable':pending?'pending':reviewed?'reviewed':'current',
       ...(!pending?{text,result:result||'',reason:reason||'',clipped:!!clipped}:{})};
   });
   return {enabled:true,items,total,projects,truncated:!!truncated,page:Number(page),next:total>Number(page)*size?Number(page)+1:null};

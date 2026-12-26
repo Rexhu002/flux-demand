@@ -3,15 +3,16 @@
 // The owner of the visible panel owns its refresh loop. No global cache.
 globalThis.ProjectImpact=(()=>{
   const label={withdrawn:'已撤回',changed:'已有新版本',pending:'依据待复核',unavailable:'来源待核对',reviewed:'已订正并维持'};
-  function upstream(n,link=true,blank=false){
-    if(!n)return '';
+  function upstream({upstream:n,upstreamTruncated},link=true,blank=false){
+    const limit=upstreamTruncated?'<small>只核对了前 32 期，较早的依据需回原项目查看。</small>':'';
+    if(!n)return limit;
     const name=esc(n.title)+' · 手记 v'+n.revision;
     const phrase={pending:'待复核',unavailable:'暂不可核验',reviewed:'已订正并维持'}[n.status]||label[n.status]||'有变化';
     const origin=link?'<a class="v-link" '+(blank?'target="_blank" rel="noopener noreferrer" ':'')+
       'href="'+esc(ProjectSpace.path(n,'memory',n.thread,n.revision))+'">'+name+' ↗</a>':name;
     return '<small class="vi-origin'+(n.status==='reviewed'?'':' vi-risk')+'"><strong>'+
       (n.total>1?'更早的依据有 '+n.total+' 处变动，其中':'更早的依据')+esc(phrase)+'</strong> · '+origin+
-      (n.status==='reviewed'?'':'，请复核适用范围。')+'</small>';
+      (n.status==='reviewed'?'':'，请复核适用范围。')+'</small>'+limit;
   }
   const mode={week:'周报',standup:'日会',day:'日报'};
   const action=(op,text)=>'<button type="button" class="v-link" data-impact="'+esc(op)+'">'+esc(text)+'</button>';

@@ -83,7 +83,7 @@ globalThis.ProjectWriter=(()=>{
     let at=0,comment='';
     for(const {id} of unfinished(row)){
       const old=getDraft(row,id),prev=old?.reviewProof;
-      if(old?.kind!=='实验分析'||prev?.id!==now.id||prev.stamp===now.stamp||!(prev.started>at&&prev.started<now.started)||
+      if(!prev||old?.kind!=='实验分析'||prev.id!==now.id||prev.stamp===now.stamp||!(prev.started>at&&prev.started<now.started)||
         !Number.isSafeInteger(prev.size)||prev.size<1||prev.size>=old.body.length||
         ProjectDocs.mark(old.body.slice(0,prev.size))!==prev.original)continue;
       const text=old.body.slice(prev.size).trim();
@@ -93,7 +93,7 @@ globalThis.ProjectWriter=(()=>{
   }
   function recovery(row,draft){
     const comment=previousComment(row,draft);
-    return comment?'<details data-vw-recovery><summary>上次另写了补充，展开核对</summary><p>'+esc(comment)+'</p>'+
+    return comment?'<details data-vw-recovery><summary>上次草稿有补充内容，展开核对</summary><p>'+esc(comment)+'</p>'+
       '<small>原草稿保留在本标签页。仅带入上次追加的文字，请按新数据核对。</small> '+
       act('recover','带入并标为待核对','v-link')+'</details>':'';
   }

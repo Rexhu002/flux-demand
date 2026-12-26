@@ -55,7 +55,7 @@ globalThis.ProjectHandover=(()=>{
       esc(ProjectSpace.path({id:n.id},'memory',n.thread,n.revision))+'">'+source+' ↗</a>':source;
     return '<div class="vh-point'+(warning?' vh-changed':'')+'"><b>'+esc(labels[n.category]||'原记录')+'</b><div>'+
       (text.length>84?'<details><summary>'+esc(title(text,56))+' 展开</summary>'+esc(text)+'</details>':'<span>'+esc(text)+'</span>')+
-      '<small>'+label+'</small>'+ProjectImpact.upstream(n.upstream,writing,true)+'</div></div>';
+      '<small>'+label+'</small>'+ProjectImpact.upstream(n,writing,true)+'</div></div>';
   }
   function checklist(items){
     const has=(...kinds)=>items.some(n=>kinds.includes(n.category));
@@ -93,7 +93,7 @@ globalThis.ProjectHandover=(()=>{
         const boundary=data.truncated?'<small>已上溯 32 期，较早的记录需在原项目查看。</small>':'';
         const body=first+more+pager(page,data.next)+boundary;
         const alerts=[...new Set(items.filter(n=>['review','counterexample','blocker'].includes(n.category)).map(n=>labels[n.category]))];
-        if(items.some(n=>n.upstream&&n.upstream.status!=='reviewed'))alerts.unshift('上游变更');
+        if(items.some(n=>n.upstream&&n.upstream.status!=='reviewed'))alerts.unshift('更早依据有变');
         const markup=writing?'<details data-plan-lessons><summary>上期经验 · '+tally+
           (alerts.length?' <strong>'+alerts.join(' / ')+'</strong>':'')+'</summary><div class="vh-lessons">'+body+
           '<div class="vh-line"><small>只参考原项目。复验清单仅插入本页对应的问题，不复制原文。</small>'+
