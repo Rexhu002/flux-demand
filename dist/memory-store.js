@@ -236,6 +236,29 @@ globalThis.FlowMemoryStore=(()=>{
     if(!response.ok)throw Error('暂时无法读取项目提醒');
     return response.json();
   }
+  async function brief(list,signal){
+    if(!list.length||workspaceState.access?.restricted)return [];
+    if(!demoMode){
+      const url=new URL('/api/project-memory',location.origin);
+      url.search=new URLSearchParams({view:'attention',brief:'1',ids:list.map(r=>r.id).join(','),company:companyId});
+      const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});
+      if(!response.ok)throw Object.assign(Error('暂时无法核对简报'),{status:response.status});
+      const data=await response.json();
+      if(data.company!==companyId||!Array.isArray(data.projects))throw Error('简报空间或视图不匹配');
+      return data.projects;
+    }
+    const feedback=feedbackRecords();
+    return list.filter(row=>!row.archived&&row.visibility!=='private').map(row=>{
+      try{
+        const raw=localStorage.getItem(open(row).storageKey);
+        const stage=activeSegment(row).number;
+        const shared=FlowMemory.latest(raw==null?seed(row):JSON.parse(raw)).filter(n=>!n.personal&&n.state!=='withdrawn');
+        const current=kind=>shared.find(n=>n.kind===kind&&n.state==='open'&&(!n.segment||n.segment===stage));
+        return FlowMemory.brief(row.id,'demo',{note:shared[0],decision:current('decision'),blocker:current('blocker')},
+          feedback.filter(f=>f.demandId===row.id));
+      }catch{return {demand:row.id,error:true};}
+    });
+  }
   async function attention(list,signal,pending=[]){
     if(!list.length||workspaceState.access?.restricted)return [];
     if(demoMode)return list.map(row=>{
@@ -269,5 +292,5 @@ globalThis.FlowMemoryStore=(()=>{
       return h?.current()&&h.expected&&h.expected===p.version;
     });
   }
-  return {open,signals,attention,lessons};
+  return {open,signals,attention,brief,lessons};
 })();

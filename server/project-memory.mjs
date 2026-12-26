@@ -238,7 +238,9 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
   const qs=new URL(request.url).searchParams,rawId=qs.get('id'),id=Number(rawId);
   const view=qs.get('view'),lessons=view==='lessons',attention=view==='attention';
   const signals=lessons||attention||view==='signals',ids=(qs.get('ids')||'').split(',');
-  const activity=qs.has('activity');
+  const activity=qs.has('activity'),brief=qs.has('brief');
+  if(brief&&(!attention||qs.get('brief')!=='1'||ids.length>12||new Set(ids).size!==ids.length||
+    [...qs.keys()].some(k=>!['company','view','ids','brief'].includes(k)||qs.getAll(k).length!==1)))invalid();
   if(activity&&(view!=='signals'||qs.get('activity')!=='1'||new Set(ids).size!==ids.length||
     [...qs.keys()].some(k=>!['company','view','ids','activity'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const valid=k=>Number.isSafeInteger(Number(k))&&Number(k)>0&&String(Number(k))===k;
@@ -351,6 +353,11 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     const byId=new Map(JSON.parse(v.notes).map(raw=>{const n=JSON.parse(raw);return [n.id,n];}));
     return reply({version:v.version,personal:false,archived:false,items:ids.map(id=>byId.get(id)).filter(n=>n&&!n.personal).map(model.excerpt)});
   }
+  // Do not aggregate task discussions and revisions into the read marker.
+  const taskView=`json_object('id',f.record_id,
+        'updatedAt',json_extract(f.payload,'$.updatedAt'),'status',json_extract(f.payload,'$.status')
+        ${work||brief?`,'owner',json_extract(f.payload,'$.owner'),'dueDate',json_extract(f.payload,'$.dueDate'),'text',json_extract(f.payload,'$.text'),
+        'sourceDoc',json_extract(f.payload,'$.sourceDoc'),'sourceDocMark',json_extract(f.payload,'$.sourceDocMark')`:''})`;
   if(versions){
     // A read-only check just before turning a local answer into a document.
     // Scope all citations and the authorized project to one SQLite snapshot.
@@ -371,10 +378,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
       (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state,'evidencePending',${decisionEvidenceState(checkSource)}))
         FROM project_memory m WHERE m.company=? AND m.demand=? AND m.detached=0 AND
         (m.private_to='' OR m.private_to=?) AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) AS notes,
-      CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(json_object('id',f.record_id,
-        'updatedAt',json_extract(f.payload,'$.updatedAt'),'status',json_extract(f.payload,'$.status')
-        ${work?`,'owner',json_extract(f.payload,'$.owner'),'dueDate',json_extract(f.payload,'$.dueDate'),'text',json_extract(f.payload,'$.text'),
-        'sourceDoc',json_extract(f.payload,'$.sourceDoc'),'sourceDocMark',json_extract(f.payload,'$.sourceDocMark')`:''}))
+      CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(${taskView})
         FROM ${scoped?'company_records':'workspace_records'} f
         WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' ${work?'':'AND f.record_id IN (SELECT value FROM json_each(?))'}
         AND json_extract(f.payload,'$.demandId')=?) END AS tasks ${guard}`,
@@ -413,6 +417,28 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     const {version}=groups.get(id);
     groups.delete(id);
     return reply({version,projects:[...groups.values()].map(({demand,version,notes})=>({demand,version,...model.lessons(notes)}))});
+  }
+  if(brief){
+    // One authorized snapshot per page. Follow-ups have their own revision
+    // stream, so the demand version alone cannot validate an old next step.
+    const head=kind=>`(SELECT m.payload FROM project_memory m
+      WHERE m.company=? AND m.demand=v.id AND m.detached=0 AND m.private_to='' AND ${current}
+        ${kind?`AND m.kind='${kind}' AND m.state='open' AND COALESCE(json_extract(m.payload,'$.segment'),v.stage)=v.stage`:
+          "AND m.state<>'withdrawn'"} ORDER BY m.seq DESC LIMIT 1)`;
+    const rows=await query(`WITH visible AS MATERIALIZED (
+      SELECT CAST(d.record_id AS INTEGER) id,d.record_version version,
+        COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)+1 stage ${guard}
+        AND COALESCE(a.is_private,0)=0 AND COALESCE(json_extract(d.payload,'$.archived'),0)=0
+        AND COALESCE(json_extract(d.payload,'$.state'),'') NOT IN ('已结束','已完成','已回收')
+    ), tasks AS (
+      SELECT v.id,json_group_array(${taskView}) records FROM ${scoped?'company_records':'workspace_records'} f
+      JOIN visible v ON v.id=json_extract(f.payload,'$.demandId')
+      WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' GROUP BY v.id
+    ) SELECT v.id,v.version,t.records,${head()} note,${head('decision')} decision,${head('blocker')} blocker
+      FROM visible v LEFT JOIN tasks t ON t.id=v.id`,[...args,...(scoped?[company]:[]),company,company,company]);
+    return reply({company,projects:rows.map(r=>model.brief(r.id,r.version,{
+      note:JSON.parse(r.note),decision:JSON.parse(r.decision),blocker:JSON.parse(r.blocker)
+    },JSON.parse(r.records||'[]')))});
   }
   if(attention){
     // This is a bounded read of the projects the caller can still see. Keep

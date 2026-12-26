@@ -122,3 +122,27 @@
   .va-note footer button{padding-inline:10px;font-size:.88rem}
   .va-note .va-entry,.va-note .va-context{padding:10px}
 }
+
+/* Page selection and drafts use the same row and skin as the morning brief. */
+.vb-board .vb-project{display:flex;align-items:flex-start;gap:7px}
+.vb-project>div{min-width:0}
+.vb-board .vb-choice{display:inline-flex;align-items:center;gap:7px;cursor:pointer;color:var(--ink);font-size:.875rem;line-height:1.55;min-height:28px}
+.vb-project .vb-choice{justify-content:center;min-width:24px;margin-top:-1px}
+#project-space .vb-board .vb-choice input[type=checkbox]{flex:none;width:16px;min-width:0;height:16px;min-height:0;margin:0;accent-color:var(--forest);cursor:pointer}
+.vb-row:has([data-vb-id]:checked) .vb-name{color:var(--forest)}
+.vb-options{margin:4px 0 12px;padding-top:10px;border-top:1px solid var(--vline)}
+.vb-options>.v-tools{gap:5px 20px}
+.vb-choice span{color:var(--muted);font-variant-numeric:tabular-nums}
+.vb-recap{display:grid;grid-template-columns:5em minmax(0,1fr);gap:8px;line-height:1.7;font-size:.875rem;align-items:baseline}
+.vb-recap a{display:block;color:var(--ink);width:fit-content}
+.vb-recap a:hover{color:var(--forest);text-decoration:underline!important}
+.vb-recap b{color:var(--forest);font-weight:600}
+.vb-now{margin:4px 0 0}
+.vb-review{margin-top:12px;padding:14px;background:var(--v-hover);border-radius:10px}
+.vb-review pre{margin:12px 0;white-space:pre-wrap;overflow:auto;max-height:42vh;padding:14px;font:inherit;font-size:.89rem;line-height:1.7;background:var(--surface);color:var(--ink);border:1px solid var(--vline);border-radius:7px}
+@media (max-width:720px){
+  .vb-board .v-scopes{width:100%}
+  .vb-board .v-scopes button{flex:1}
+  .vb-review{padding:10px}
+  .vb-review pre{padding:10px}
+}

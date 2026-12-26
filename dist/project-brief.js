@@ -158,7 +158,7 @@ globalThis.ProjectBrief=(()=>{
       '<small>'+esc(summary(a))+'</small></div><div class="v-meta"><span>'+esc(a.scope.placements.join('、'))+'</span><span>'+
       esc(source(a))+'</span><span>生成于 '+esc(time(a.generatedAt))+'</span></div>'+
       (a.historical?'<p class="vb-check">此记录对应此前的项目状态、实验配置或授权，只供回看。</p>':'')+
-      line('排除日期',a.scope.excludedDates.join('、'))+table(a)+
+      line('排除日期',a.scope.excludedDates.join('、'))+table(a)+(globalThis.FlowBriefMetrics?.leadPanel?.(a)||'')+
       (q?'<div class="vb-quality"><b>质量核查</b>'+q+'</div>':'')+
       line('局限',a.limitations.join('  '))+line('推断',a.inferences.join('  '))+line('建议',a.recommendations.join('  '))+
       '<details class="vb-provenance"><summary>查看分析依据</summary>'+
@@ -367,7 +367,7 @@ globalThis.ProjectBrief=(()=>{
     const order=globalThis.FlowPreferences?.briefOrder();
     if(order&&!demoMode){
       try{return await read(list,{...params,metricOrder:order.join(',')},signal);}
-      catch(e){if(e.status!==422||signal.aborted)throw e;} // Older service rejects the presentation option.
+      catch(e){if(e.status!==422||signal?.aborted)throw e;} // Older service rejects the presentation option.
     }
     return read(list,params,signal);
   }
@@ -375,7 +375,7 @@ globalThis.ProjectBrief=(()=>{
     const a=card.latestAttempt,{lead:f,notice}=analysisView(a,projected),measurement=f?literal(a,f,label(card)):'';
     const checks=a.qualityChecks.filter(c=>c.status!=='ok')
       .map(c=>c.label+' '+number(c.value,c.unit)+(c.status==='unknown'?'（暂不能判断）':''));
-    const limits=[...checks,...a.limitations,notice].filter(Boolean).join('。'),note=a.provenance.coverage==='pending'?'进度':'需核对';
+    const limits=[a.leadReview?.attention&&a.leadReview.summary,...checks,...a.limitations,notice].filter(Boolean).join('。'),note=a.provenance.coverage==='pending'?'进度':'需核对';
     const caption=[label(card),short(a,card.status),header(a),a.scope.placements.join('、'),summary(a),source(a),
       '生成于 '+time(a.generatedAt)].join(' · ');
     const lines=[caption,a.scope.excludedDates.length&&'排除日　'+a.scope.excludedDates.join('、'),
@@ -383,28 +383,72 @@ globalThis.ProjectBrief=(()=>{
     return {a,card,measurement,checks,limits,note,lines};
   }
   const briefingOrder=parts=>globalThis.FlowPreferences?.homeParts(parts)||[parts.decisions,parts.blockers,parts.upcoming];
-  function digest(work,memo,data,today){
-    const {row,lead}=work,segment=activeSegment(row).number;
-    const valid=memo&&!memo.error&&memo.version===(demoMode?'demo':workspaceState.access.demandVersions?.[row.id]);
-    const cards=data?.items.filter(c=>c.demandId===String(row.id))||[];
-    const total=data?.totals?.[row.id]??0;
-    if(!valid||!Number.isSafeInteger(total)||Math.min(4,total)!==cards.length||
-      cards.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical))
-      return {work,results:[],issue:'项目版本或权限有变化，请刷新工作台后核对。'};
-    const blocker=memo.items.find(n=>!n.personal&&n.kind==='blocker'&&n.state==='open'&&(!n.segment||n.segment===segment));
-    const doc=ProjectWriter.docs(row).filter(d=>!d.archived&&!d.assistant&&date(d.updated)>=revDay(today,-1)&&date(d.updated)<=today)
-      .sort((x,y)=>Date.parse(y.updated)-Date.parse(x.updated))[0];
-    const follow=lead?[lead.date,lead.text].filter(Boolean).join(' · '):'';
-    const results=cards.map(card=>resultLine(card,data.projection==='brief')),more=total-cards.length;
-    const extra=more>0?'已列 '+cards.length+'/'+(cards.length+more)+' 题，另有 '+more+' 个分析问题未列入简报。':'';
-    const sections=briefingOrder({decisions:[...results.flatMap(r=>r.lines),extra],
-      blockers:blocker&&'阻塞记录　'+blocker.text,upcoming:follow&&'下一步　'+follow});
-    const lines=[row.title+' · '+row.state,...sections.flat(),doc&&'近期文档　'+doc.title+' v'+doc.version].filter(Boolean);
-    return {work,results,extra,issue:data?'':'分析读取失败，请重试。',blocker,doc,follow,lines};
+  const formats={brief:'简报',day:'日会草稿',week:'周报草稿'},size=12;
+  const rangeFor=(format,today)=>ProjectPeriod.range(format==='week'?'本周':'近2天',today);
+  const rangeText=(format,today)=>{
+    const {from,through}=rangeFor(format,today);
+    return reportDateRange(from,through)+' · 北京时间';
+  };
+
+  // Read the same retained changes as project history, with a small, shareable
+  // projection. Never promote an upcoming task or measurement date to a change.
+  function highlights(work,memo,results,feedback,format,today){
+    const {row,refs}=work,{from,through}=rangeFor(format,today);
+    const events=ProjectRecent.feed(row,{docs:ProjectWriter.docs(row).filter(d=>!d.assistant),feedback,refs,
+      note:memo.updates[0],notes:memo.updates.slice(1)});
+    const changes=events.map(({source,stamp,label,preview,origin})=>{
+      const detail=source.type==='docs'||label==='状态变更'||label==='分段切换'?preview:origin;
+      const text=[label,detail,source.version&&'v'+source.version].filter(Boolean).join(' · ');
+      return {text,stamp,href:FlowEvidence.href(row,source)};
+    });
+    for(const {a,card} of results)changes.push({
+      stamp:FlowStory.time(a.receivedAt||a.generatedAt),text:(a.receivedAt?'分析回传':'分析生成')+' · '+label(card),
+      href:ProjectSpace.path(row,'experiments','q-'+card.key)
+    });
+    return changes.filter(c=>c.stamp.slice(0,10)>=from&&c.stamp.slice(0,10)<=through)
+      .sort((a,b)=>b.stamp.localeCompare(a.stamp));
   }
-  function briefItem(item){
-    const {work:{row,due,lead},results,issue,extra,blocker,doc,follow}=item;
-    const followPath=lead?.feedback?'follow/f-'+lead.feedback.id:lead?.ref?'follow/r-'+lead.ref.id:'follow';
+  const dated=c=>c.stamp.slice(5,10)+' '+c.text;
+  function digest(work,memo,data,format,today,feedback){
+    const {row,lead}=work,segment=activeSegment(row).number;
+    const bad=issue=>({work,issue,results:[],changes:[]});
+    const version=demoMode?'demo':workspaceState.access.demandVersions?.[row.id];
+    if(!version||!memo||memo.error||memo.version!==version||!Array.isArray(memo.updates))
+      return bad('项目版本或权限有变化，请刷新工作台后核对。');
+    if(memo.workMark!==FlowMemory.workMark(feedback))return bad('跟进已变化，请刷新工作台后核对。');
+    if(!Array.isArray(data?.items)||!data.totals)return bad('分析读取失败，请重试。');
+    const cards=data.items.filter(c=>c.demandId===String(row.id)),total=data.totals[row.id]??0;
+    if(!Number.isSafeInteger(total)||Math.min(4,total)!==cards.length||
+      cards.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical))
+      return bad('实验版本有变化，请刷新工作台后核对。');
+    const blocker=memo.items.find(n=>!n.personal&&n.kind==='blocker'&&n.state==='open'&&(!n.segment||n.segment===segment));
+    const doc=ProjectWriter.docs(row).filter(d=>!d.archived&&!d.assistant&&FlowStory.time(d.updated).slice(0,10)>=revDay(today,-1)&&FlowStory.time(d.updated).slice(0,10)<=today)
+      .sort((x,y)=>Date.parse(y.updated)-Date.parse(x.updated))[0];
+    // A projected schedule is still worth showing, but it may precede an
+    // overdue human follow-up. A stand-up needs both, even on a quiet day.
+    const tasks=[...(lead?[lead]:[]),...(format==='day'?work.recorded.filter(t=>t!==lead&&t.date&&t.date<=today):[])];
+    const steps=tasks.map(t=>({path:t.feedback?'follow/f-'+t.feedback.id:t.ref?'follow/r-'+t.ref.id:'follow',
+      text:[format==='day'&&t.date&&t.date<=today&&(t.date===today?'今天':'已逾期'),t.date,t.text].filter(Boolean).join(' · ')}));
+    const follow=steps.map(s=>s.text).join('；');
+    const results=cards.map(card=>resultLine(card,data.projection==='brief')),more=total-cards.length;
+    const extra=more>0?'已列 '+cards.length+'/'+total+' 题，另有 '+more+' 个分析问题未列入简报。':'';
+    const changes=highlights(work,memo,results,feedback,format,today);
+    const snapshot=briefingOrder({decisions:[...results.flatMap(r=>r.lines),extra],
+      blockers:blocker&&'阻塞记录　'+blocker.text,upcoming:follow&&'下一步　'+follow});
+    const recent=changes.slice(0,5),rest=changes.length-recent.length;
+    const updates=recent.length?recent.map(dated).join('；')+(rest?'（另有 '+rest+' 条）':''):'本期摘要未见变动';
+    const lines=format==='brief'?[row.title+' · '+row.state,...snapshot.flat(),doc&&'近期文档　'+doc.title+' v'+doc.version]:
+      [row.title,'本期动态　'+updates,'当前快照　'+row.state,...snapshot.flat()];
+    const mark=[row.id,version,memo.workMark,memo.updates,blocker?.id,blocker?.version,
+      ...results.map(r=>[r.a.id,r.a.configVersion])];
+    return {work,results,extra,blocker,doc,follow,steps,changes,recent,rest,lines:lines.filter(Boolean),mark,enabled:data.enabled};
+  }
+  function briefItem(item,visit){
+    const {work:{row,due},results,issue,extra,blocker,doc,follow,steps,recent,rest}=item;
+    const draft=visit.format!=='brief',checked=visit.selected.has(row.id);
+    if(issue)return '<article class="vb-row"><div class="vb-project">'+
+      (checked?'<label class="vb-choice"><input type="checkbox" data-vb-id="'+row.id+'" checked>未核对项目</label>':'未核对项目')+
+      '</div><div class="vb-check">'+esc(issue)+'</div></article>';
     const actions=ProjectIntake.button(row)+ProjectInbox.launch(row,true)+(row.state==='实验中'||results.length?
       anchor(row,'experiments','实验与分析'):anchor(row,'follow','查看跟进'));
     const panel=results.map(({a,card,measurement,limits,note})=>'<section class="vb-measurement"><div class="vb-caption">'+
@@ -412,107 +456,272 @@ globalThis.ProjectBrief=(()=>{
       (measurement?'<strong class="vb-result">'+esc(measurement)+'</strong>':'')+
       '<small>'+esc(summary(a)+' · '+a.scope.placements.join('、')+' · '+a.sourceLabel+' · '+time(a.generatedAt))+'</small>'+
       (a.scope.excludedDates.length?line('排除日',a.scope.excludedDates.join('、')):'')+line(note,limits)+'</section>').join('');
+    const current=draft?'<div class="vb-recap"><b>本期动态</b><div>'+
+      (recent.length?recent.map(c=>'<a href="'+esc(c.href)+'">'+esc(dated(c))+'</a>').join('')+
+      (rest?anchor(row,'history','另有 '+rest+' 条，查看脉络'):''):'<small>本期摘要未见变动</small>')+
+      '</div></div><small class="vb-now">当前快照 · '+esc(row.state)+'</small>':'';
     return '<article class="vb-row"><div class="vb-project">'+
+      '<label class="vb-choice"><input type="checkbox" data-vb-id="'+row.id+'" aria-label="选择项目 '+esc(row.title)+'"'+
+      (checked?' checked':'')+'></label><div>'+
       '<div class="v-title">'+anchor(row,'',row.title,'vb-name')+pill(row.state,states,stateColors)+'</div>'+
-      '<small>AD-'+row.id+' · '+esc(demandOwnerText(row))+'</small></div><div class="vb-content">'+
-      (issue?'<div class="vb-check">'+esc(issue)+'</div>':'')+
-      briefingOrder({decisions:(panel||(row.state==='实验中'&&!issue?'<small>本段暂无回传分析</small>':''))+
+      '<small>AD-'+row.id+' · '+esc(demandOwnerText(row))+'</small></div></div><div class="vb-content">'+
+      current+
+      briefingOrder({decisions:(panel||(row.state==='实验中'?'<small>本段暂无回传分析</small>':''))+
         (extra?anchor(row,'experiments/all',extra+'核对全部问题 →'):''),
         blockers:blocker?'<div class="vb-line"><b>阻塞记录</b>'+anchor(row,'memory/'+blocker.id+'/v'+blocker.version,blocker.text)+'</div>':'',
-        upcoming:follow?'<div class="vb-line"><b class="'+(due?'vb-check':'')+'">下一步</b>'+anchor(row,followPath,follow)+'</div>':''
+        upcoming:follow?'<div class="vb-line"><b class="'+(due?'vb-check':'')+'">下一步</b><div>'+
+          steps.map(s=>anchor(row,s.path,s.text)).join('')+'</div></div>':''
       }).join('')+
-      (doc?'<div class="vb-line"><b>近期文档</b>'+anchor(row,'docs/'+doc.id+'/v'+doc.version,doc.title+' v'+doc.version)+'</div>':'')+
-      (!results.length&&!issue&&!blocker&&!follow&&!doc&&row.state!=='实验中'?'<small>暂无新的跟进安排</small>':'')+
+      (!draft&&doc?'<div class="vb-line"><b>近期文档</b>'+anchor(row,'docs/'+doc.id+'/v'+doc.version,doc.title+' v'+doc.version)+'</div>':'')+
+      (!draft&&!results.length&&!blocker&&!follow&&!doc&&row.state!=='实验中'?'<small>暂无新的跟进安排</small>':'')+
       '</div><div class="v-tools vb-actions">'+actions+'</div></article>';
   }
 
+  const initialVisit=(format='brief',selected=new Set())=>({key:visitKey(),mode:selected.size?'picked':'all',
+    format,selected,page:0,changed:false});
+  function openSelection(ids,format='brief'){
+    if(!Array.isArray(ids)||!Object.hasOwn(formats,format)||!allowed())return false;
+    const visible=new Set(rows.filter(eligible).map(r=>String(r.id)));
+    if(!ids.length||!ids.every(id=>visible.has(String(id))))return false;
+    briefVisit=initialVisit(format,new Set(ids.map(Number)));
+    if(location.hash==='#projects/morning')ProjectSpace.render();
+    else location.hash='#projects/morning';
+    return true;
+  }
+  async function batch(subset,format,today,signal){
+    const list=subset.map(w=>w.row);
+    const timeout=globalThis.AbortSignal?.any&&AbortSignal.timeout?AbortSignal.any([signal,AbortSignal.timeout(15000)]):signal;
+    const [analyses,memory]=await Promise.allSettled([readBrief(list,timeout),FlowMemoryStore.brief(list,timeout)]);
+    const denied=[analyses,memory].some(r=>[401,403].includes(r.reason?.status));
+    if(denied)return null;
+    const feedback=feedbackRecords();
+    return subset.map(w=>{
+      try{
+        if(memory.value)return digest(w,memory.value.find(n=>n.demand===w.row.id),analyses.value,format,today,
+          feedback.filter(f=>f.demandId===w.row.id));
+      }catch{/* Treat an unrecognized or incomplete response as unverified. */}
+      return {work:w,issue:'项目记录暂不可用，请重新读取。',results:[],changes:[]};
+    });
+  }
+
+  function assemble(items,total,format,today,scope){
+    const good=items.filter(i=>!i.issue),skipped=total-good.length;
+    const header=[demoMode?'模拟':'',format==='brief'?'项目简报':formats[format],
+      format==='brief'?today:rangeText(format,today),scope,
+      skipped?'仅含已核对的 '+good.length+'/'+total+' 项，跳过 '+skipped+' 项':good.length+' 项'].filter(Boolean).join(' · ');
+    const note=format==='brief'?'':'动态按保存或回传日摘录，手记只列最近记录和决定的版本。当前快照按各自统计期展示。';
+    const text=[[header,note].filter(Boolean).join('\n'),...good.map(i=>i.lines.join('\n'))].join('\n\n');
+    return {text,count:good.length,skipped,signature:JSON.stringify([text,items.map(i=>i.mark||[i.work.row.id,i.issue])])};
+  }
   function board(root){
     root.innerHTML=back();
     if(!allowed())return;
-    const size=12,today=reportToday(),work=projectProgress.list(rows,feedbackRecords(),today).filter(w=>eligible(w.row))
+    const today=reportToday(),work=projectProgress.list(rows,feedbackRecords(),today).filter(w=>eligible(w.row))
       .sort((x,y)=>Number(y.due)-Number(x.due)||Number(y.row.state==='实验中')-Number(x.row.state==='实验中'));
+    if(briefVisit?.key!==visitKey())briefVisit=initialVisit();
+    const visit=briefVisit,{selected}=visit;
     root.insertAdjacentHTML('beforeend','<div class="v-line v-lead"><div><h1>早间简报'+(demoMode?' <small>模拟</small>':'')+'</h1>'+
-      '<p>'+esc(today)+' · 北京时间 · 仅共享项目，优先显示到期待办</p></div><div class="v-tools">'+
+      '<p>在办共享项目 · 到期跟进优先 · <span data-vb-date></span></p></div><div class="v-tools">'+
       btn('read','重新读取','outline')+btn('copy','复制本页简报','primary',true)+'</div></div>'+
-      '<section class="v-card vb-board"><div class="v-line"><div class="v-tools">'+
+      '<section class="v-card vb-board"><div class="v-line"><div class="v-scopes" role="group" aria-label="简报格式">'+
+      Object.entries(formats).map(([k,label])=>btn(k,label,'')).join('')+'</div><div class="v-tools">'+
       '<select aria-label="简报项目范围"><option value="all">全部在办</option><option value="running">实验中</option>'+
-      '<option value="due">今天及逾期</option></select><small data-vb-count></small></div><div class="v-tools" data-vb-pager></div></div>'+
-      '<div role="status" data-vb-status></div><div data-vb-content></div></section>');
-    const node=root.querySelector('.vb-board'),{signal,live}=session(node);
-    const copy=root.querySelector('[data-vb=copy]'),content=node.querySelector('[data-vb-content]'),info=node.querySelector('[data-vb-status]');
-    const key=visitKey();
-    if(briefVisit?.key!==key)briefVisit={key,mode:'all',page:0};
-    const visit=briefVisit,filter=node.querySelector('select');
-    let seq=0,draft='',page=visit.page,restore=visit.href;
-    filter.value=visit.mode;
-    async function refresh(copying=false){
-      if(!live()||document.hidden)return;
-      if(today!==reportToday())return ProjectSpace.render();
-      const ticket=++seq,mode=node.querySelector('select').value;
-      const chosen=work.filter(w=>mode==='running'?w.row.state==='实验中':mode==='due'?w.due:true);
-      page=Math.max(0,Math.min(page,Math.ceil(chosen.length/size)-1));
-      Object.assign(visit,{page,mode});
-      const subset=chosen.slice(page*size,(page+1)*size),list=subset.map(w=>w.row);
-      const safe=()=>live()&&ticket===seq&&!document.hidden&&list.every(r=>rows.includes(r)&&eligible(r));
-      copy.disabled=true;
-      node.querySelector('[data-vb-count]').textContent=chosen.length+' 个项目';
-      node.querySelector('[data-vb-pager]').innerHTML=chosen.length<=size?'':btn('prev','上一页','v-link',!page)+
-        '<small>'+(page+1)+' / '+Math.ceil(chosen.length/size)+'</small>'+btn('next','下一页','v-link',(page+1)*size>=chosen.length);
-      if(!list.length){content.innerHTML='';info.textContent='当前范围暂无在办的共享项目。';return;}
-      info.textContent=copying?'正在核对项目版本和最新结果…':'正在核对实验与项目记录…';
-      if(!copying)content.replaceChildren();
-      const [analyses,memory]=await Promise.allSettled([readBrief(list,signal),FlowMemoryStore.attention(list,signal)]);
-      if(!safe())return;
-      const data=analyses.value,notes=memory.value;
-      if(!notes){info.textContent='项目记录暂不可用，请重新读取。';content.replaceChildren();return;}
-      const items=subset.map(w=>digest(w,notes.find(n=>n.demand===w.row.id),data,today));
-      const count=items.filter(i=>i.results.length).length;
-      const receipts=items.flatMap(i=>i.results.map(r=>r.a.id));
-      const next=[(demoMode?'模拟 · ':'')+'项目简报 · '+today, ...items.map(i=>i.lines?.join('\n'))].join('\n\n');
-      content.innerHTML=items.map(briefItem).join('');
-      content.onclick=e=>{
-        const href=e.target.closest('a')?.getAttribute('href');
-        if(!href||!safe())return;
-        visit.href=href;
-        const linked=items.flatMap(i=>i.results).find(r=>href===ProjectSpace.path({id:r.a.demandId},'experiments','q-'+r.card.key));
-        visit.focus=linked&&{demand:linked.a.demandId,key:linked.card.key,id:linked.a.id};
-      };
+      '<option value="due">今天及逾期</option><option value="picked">只看已选</option></select>'+
+      '<small data-vb-count></small><div class="v-tools" data-vb-pager></div></div></div>'+
+      '<div class="v-line vb-options"><div class="v-tools">'+
+      '<label class="vb-choice"><input type="checkbox" data-vb-all disabled>全选本页</label>'+
+      '<label class="vb-choice"><input type="checkbox" data-vb-changes>仅看本页变化 <span data-vb-changed></span></label></div>'+
+      '<div class="v-tools"><small data-vb-summary></small>'+btn('clear','清空已选')+'</div></div>'+
+      '<div role="status" data-vb-status></div><section class="vb-review" hidden aria-label="草稿核对"></section>'+
+      '<div data-vb-content></div></section>');
+    const get=s=>root.querySelector(s),node=get('.vb-board'),{signal,live}=session(node);
+    const copy=get('[data-vb=copy]'),content=get('[data-vb-content]'),info=get('[data-vb-status]'),review=get('.vb-review');
+    const filter=get('[aria-label=简报项目范围]'),changed=get('[data-vb-changes]'),all=get('[data-vb-all]');
+    let seq=0,pending,reading=false,restore=visit.href,items=[],draft,preview;
+    filter.value=visit.mode;changed.checked=visit.changed;
+    const visible=()=>items.filter(i=>!visit.changed||i.changes.length||i.issue);
+    const ready=()=>visible().filter(i=>!i.issue);
+    function reset(){
+      pending?.abort();seq++;preview=null;review.hidden=true;review.replaceChildren();
+    }
+    function begin(){
+      reset();pending=new AbortController();
+      const ticket=seq;
+      const safe=()=>ticket===seq&&live()&&briefVisit===visit&&!document.hidden&&today===reportToday();
+      const request=globalThis.AbortSignal?.any?AbortSignal.any([signal,pending.signal]):signal;
+      copy.disabled=all.disabled=true;
+      return {safe,request};
+    }
+    function ended(){
+      reset();items=[];reading=false;content.replaceChildren();
+      info.textContent='登录或权限已变化，请刷新工作台。';
+      controls();copy.disabled=true;
+    }
+    async function reload(button){
+      const row=work.find(w=>rows.includes(w.row))?.row;
+      if(!row)return void refresh();
+      const {safe}=begin();
+      button.disabled=true;info.textContent='正在重新读取共享项目和跟进…';
+      try{await ProjectSpace.reload(row,safe);}
+      catch(e){if(safe()){info.textContent=e.message;controls();}}
+      finally{button.disabled=false;}
+    }
+    function controls(){
+      const page=visible(),ok=ready(),count=selected.size;
+      const here=page.filter(i=>selected.has(i.work.row.id)).length;
+      changed.disabled=get('[data-vb=clear]').disabled=reading;
+      all.checked=!!ok.length&&ok.every(i=>selected.has(i.work.row.id));
+      all.indeterminate=!all.checked&&here>0;all.disabled=!ok.length||reading;
+      get('[data-vb-summary]').textContent=count?'已选 '+count+' 项'+(count>here?'，含当前列表外 '+(count-here)+' 项':''):
+        '未勾选时使用本页，可跨页勾选';
+      get('[data-vb=clear]').hidden=!count;
+      filter.querySelector('[value=picked]').disabled=!count;
+      get('[data-vb-changed]').textContent=items.length?items.filter(i=>i.changes.length).length+'/'+items.length:'';
+      get('[data-vb-date]').textContent=rangeText(visit.format,today);
+      for(const b of node.querySelectorAll('.v-scopes [data-vb]'))b.setAttribute('aria-pressed',b.dataset.vb===visit.format);
+      copy.disabled=reading||(!count&&!ok.length);
+      copy.textContent=count?'预览已选 '+count+' 项':(page.length!==ok.length?'核对本页':visit.format==='brief'?'复制本页':'预览本页')+formats[visit.format];
+    }
+    function paint(){
+      const page=visible(),count=page.filter(i=>i.results.length).length;
+      const scope=visit.changed?'本页变化':'本页';
+      draft=assemble(page,page.length,visit.format,today,scope);
+      content.innerHTML=page.map(i=>briefItem(i,visit)).join('');
+      if(!page.length)info.textContent=items.length?'本页摘要未见变化。可取消筛选或翻页查看。':'当前范围暂无在办的共享项目。';
+      else if(draft.skipped)info.textContent=draft.skipped+' 项未核对。请重新读取。'+(draft.count?'也可在查看草稿后跳过未核对项。':'');
+      else info.textContent=(visit.format==='brief'?(page.some(i=>i.enabled)?scope+' '+count+' 个项目有本段分析。':'尚未启用分析应用。'):
+        '动态按保存或回传日摘录，快照保留原统计期。')+'每项最多列 4 个分析问题，各取一项主口径指标。复制不含推断和建议。';
+      controls();
       if(restore){
         const back=[...content.querySelectorAll('a')].find(a=>a.getAttribute('href')===restore);
         restore=null;back?.focus({preventScroll:true});back?.scrollIntoView({block:'nearest'});
       }
-      const invalid=items.some(i=>i.issue);
-      info.textContent=invalid?'部分记录未核对，暂不可复制。':(data.enabled?'本页 '+count+' 个项目有本段分析。':'尚未启用分析应用。')+
-        '每个项目最多列 4 个问题，最新回传的主口径指标按工作偏好优先展示一项。复制不含推断和建议。';
-      copy.disabled=invalid;
-      const signature=JSON.stringify([next,receipts]);
-      if(copying&&!invalid){
-        if(signature!==draft)info.textContent='内容有更新，请核对后再复制。';
-        else try{await navigator.clipboard.writeText(next);if(safe())info.textContent='本页简报已复制，未向群聊发送。';}
-        catch{if(safe()){
-          info.textContent='浏览器未允许复制，可选中下方简报手动复制。';
-          const field=document.createElement('textarea');field.readOnly=true;field.value=next;field.rows=6;
-          field.setAttribute('aria-label','简报文本');info.append(field);field.select();
-        }}
-      }
-      if(safe())draft=signature;
     }
+    async function write(result,safe){
+      try{
+        await navigator.clipboard.writeText(result.text);
+        if(safe())info.textContent=(selected.size?'已选项目':'本页')+formats[visit.format]+'已复制'+
+          (result.skipped?'，已跳过 '+result.skipped+' 项':'')+'，未向群聊发送。';
+      }catch{if(safe()){
+        info.textContent='浏览器未允许复制，可选中下方简报手动复制。';
+        const field=document.createElement('textarea');field.readOnly=true;field.value=result.text;field.rows=6;
+        field.setAttribute('aria-label','简报文本');info.append(field);field.select();
+      }}
+    }
+    async function refresh(copying=false){
+      if(!live()||document.hidden)return;
+      if(today!==reportToday())return ProjectSpace.render();
+      const {request,safe}=begin(),mode=filter.value,before=draft;
+      const chosen=work.filter(w=>mode==='running'?w.row.state==='实验中':mode==='due'?w.due:mode==='picked'?selected.has(w.row.id):true);
+      const page=Math.max(0,Math.min(visit.page,Math.ceil(chosen.length/size)-1));
+      Object.assign(visit,{page,mode});
+      const subset=chosen.slice(page*size,(page+1)*size);
+      get('[data-vb-count]').textContent=chosen.length+' 个项目';
+      get('[data-vb-pager]').innerHTML=chosen.length<=size?'':btn('prev','上一页','v-link',!page)+
+        '<small>'+(page+1)+' / '+Math.ceil(chosen.length/size)+'</small>'+btn('next','下一页','v-link',(page+1)*size>=chosen.length);
+      items=[];reading=true;controls();content.replaceChildren();
+      info.textContent=copying?'正在核对项目版本和最新结果…':'正在核对实验与项目记录…';
+      const pageItems=subset.length?await batch(subset,visit.format,today,request):[];
+      if(!safe())return;
+      if(!pageItems)return ended();
+      reading=false;
+      if(!subset.every(w=>rows.includes(w.row)&&eligible(w.row)))return ProjectSpace.render();
+      items=pageItems;paint();
+      if(!copying)return;
+      if(!draft.count||draft.skipped||before.signature!==draft.signature)info.textContent='内容有更新，请核对后再复制。';
+      else await write(draft,safe);
+    }
+    function display(result,message){
+      preview=result;
+      info.textContent=message||'请核对下方草稿，确认后复制。';
+      if(!result.count){info.textContent='本次没有可核对的项目，请重新读取。';return;}
+      review.innerHTML='<div class="v-line"><h2>'+formats[visit.format]+' · '+result.count+' 项</h2>'+btn('close','返回列表')+'</div>'+
+        '<pre tabindex="0"></pre><div class="v-line">'+(result.skipped?
+          '<label class="vb-choice vb-check"><input type="checkbox" data-vb-skip>确认跳过 '+result.skipped+' 个未核对项目</label>':
+          '<small>复制前会再次核对项目和分析版本。</small>')+btn('confirm','确认复制','primary',!!result.skipped)+'</div>';
+      review.querySelector('pre').textContent=result.text;
+      review.hidden=false;review.scrollIntoView({block:'nearest'});
+    }
+    async function check(confirm){
+      if(today!==reportToday())return ProjectSpace.render();
+      const before=preview;
+      if(confirm&&(!before||before.skipped&&!get('[data-vb-skip]')?.checked))return;
+      const {request,safe}=begin();
+      const subset=selected.size?work.filter(w=>selected.has(w.row.id)):items.map(i=>i.work);
+      const scope=selected.size?'已选项目':visit.changed?'本页变化':'本页';
+      const fresh=[];
+      for(let i=0;i<subset.length;i+=size){
+        if(!safe())return;
+        info.textContent='正在核对项目、跟进与分析版本… '+i+'/'+subset.length;
+        const chunk=await batch(subset.slice(i,i+size),visit.format,today,request);
+        if(!safe())return;
+        if(!chunk)return ended();
+        fresh.push(...chunk);
+      }
+      if(!safe())return;
+      if(!subset.every(w=>rows.includes(w.row)&&eligible(w.row)))return ProjectSpace.render();
+      const byId=new Map(fresh.map(i=>[i.work.row.id,i]));
+      items=items.map(i=>byId.get(i.work.row.id)||i);paint();
+      const report=selected.size?fresh:visible();
+      const result=assemble(report,selected.size||report.length,visit.format,today,scope);
+      if(confirm&&result.signature===before.signature&&result.count)await write(result,safe);
+      else display(result,confirm?'内容有更新，请重新核对后再复制。':'');
+    }
+    function selection(){
+      reset();
+      if(reading||visit.mode==='picked'){
+        if(!selected.size&&visit.mode==='picked')filter.value='all';
+        void refresh();
+      }else{
+        for(const el of content.querySelectorAll('[data-vb-id]'))el.checked=selected.has(Number(el.dataset.vbId));
+        controls();
+        info.textContent=selected.size?'预览将合并所有已勾选项目，不受当前页或筛选限制。':'将使用本页显示的项目。';
+      }
+    }
+    content.onclick=e=>{
+      const href=e.target.closest('a')?.getAttribute('href');
+      if(!href||!live())return;
+      visit.href=href;
+      const linked=items.flatMap(i=>i.results).find(r=>href===ProjectSpace.path({id:r.a.demandId},'experiments','q-'+r.card.key));
+      visit.focus=linked&&{demand:linked.a.demandId,key:linked.card.key,id:linked.a.id};
+    };
     root.addEventListener('click',e=>{
       const button=e.target.closest('[data-vb]');
-      if(!button||!live())return;
+      if(!button||!live()||document.hidden)return;
       const op=button.dataset.vb;
-      if(op==='prev')page--;if(op==='next')page++;
-      if(op==='read')void ProjectInbox.refreshCounts();
-      void refresh(op==='copy');
+      if(op==='copy')return void (selected.size||draft.skipped||visit.format!=='brief'?check(false):refresh(true));
+      if(op==='confirm')return void check(true);
+      if(op==='close'){reset();paint();copy.focus();return;}
+      if(op==='clear'){selected.clear();selection();return;}
+      if(Object.hasOwn(formats,op))visit.format=op;
+      if(op==='prev')visit.page--;if(op==='next')visit.page++;
+      if(op==='read'){
+        void ProjectInbox.refreshCounts();
+        if(preview?.skipped||items.some(i=>i.issue))return void reload(button);
+      }
+      void refresh();
     },{signal});
-    node.querySelector('select').addEventListener('change',()=>{page=0;void refresh();},{signal});
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();},{signal});
+    node.addEventListener('change',e=>{
+      if(!live())return;
+      const el=e.target;
+      if(el===filter){visit.page=0;return void refresh();}
+      if(el===changed){visit.changed=changed.checked;reset();paint();return;}
+      if(el.hasAttribute('data-vb-skip')){get('[data-vb=confirm]').disabled=!el.checked;return;}
+      if(el!==all&&!el.hasAttribute('data-vb-id'))return;
+      const ids=el===all?ready().map(i=>i.work.row.id):[Number(el.dataset.vbId)];
+      for(const id of ids)if(el.checked)selected.add(id);else selected.delete(id);
+      selection();
+      if(el!==all)get('[data-vb-id="'+ids[0]+'"]')?.focus({preventScroll:true});
+    },{signal});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden){reset();items=[];info.replaceChildren();content.replaceChildren();copy.disabled=true;}
+      else void refresh();
+    },{signal});
     document.addEventListener('project-memory-changed',e=>{
       if(e.detail?.key===ProjectSpace.userKey()&&work.some(w=>w.row.id===e.detail.id))void refresh();
     },{signal});
-    // The workspace removes its loading mask at the end of the initial render.
     queueMicrotask(()=>void refresh());
   }
-  return {readBrief,current,link,slot,board,mount,stop,eligible,linked,demoCurrent,details,resultLine,tag,header,summary,label,
-    compareDecision,number,methods,coverage,dimensionLabels};
+  return {link,slot,board,mount,stop,eligible,linked,demoCurrent,details,resultLine,tag,header,summary,label,
+    compareDecision,number,methods,coverage,dimensionLabels,readBrief,current,openSelection};
 })();

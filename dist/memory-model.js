@@ -205,6 +205,15 @@ globalThis.FlowMemory=(()=>{
       (generated(note)?'agent':note.origin?.kind):null;
     return {id,version,at,op,kind,state,...(Object.hasOwn(origins,source)?{source}:{})};
   }
+  // The multi-project draft links to confirmed editions. It cannot quote
+  // decisions, personal notes or message bodies by selecting the project.
+  function brief(demand,version,{note,decision,blocker},feedback){
+    const visible=n=>n&&!n.personal&&n.state!=='withdrawn';
+    const updates=[note,decision].filter((n,i)=>visible(n)&&(!i||n.id!==note?.id)).map(pointer).filter(Boolean);
+    const n=visible(blocker)&&blocker.kind==='blocker'&&blocker.state==='open'&&!generated(blocker)&&blocker;
+    const items=n?[{...pointer(n),segment:n.segment||null,text:n.text.length>120?n.text.slice(0,120)+'…':n.text}]:[];
+    return {demand,version,items,updates,workMark:workMark(feedback)};
+  }
   // Browser preview and the permissioned re-read must describe the same input.
   // No raw message, document body, previous version or editing reason is part
   // of a model attachment. Avoid splitting a surrogate pair at the boundary.
@@ -344,5 +353,5 @@ globalThis.FlowMemory=(()=>{
     return state!==current?state:'';
   }
   return {review,reviewQuestion,statusHint,statusQuestion,question,capture,intakeKinds,kinds,states,operations,stateName,sourceName,excerpt,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
-    pointer,savedRange,workMark,replacementAllowed,replacementCommand};
+    pointer,brief,savedRange,workMark,replacementAllowed,replacementCommand};
 })();

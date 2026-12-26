@@ -245,6 +245,11 @@ async function verifyWorker(){
     const marked=await json(call(memory,cmd));
     assert.deepEqual(marked.items.map(n=>n.analysisReceipt),[first.id,first.id]);
     assert.ok(marked.items[1].watchKey);
+    const batch='project-memory?view=attention&brief=1&ids=1';
+    const brief=await json(call(batch));
+    assert.equal(brief.company,company);
+    assert.deepEqual(brief.projects[0].updates.map(n=>n.id),[marked.items[1].id,marked.items[0].id]);
+    assert.doesNotMatch(JSON.stringify(brief),/不调整流量|完整日|analysisReceipt|reviewed|author/);
     await client.analysis(snapshot,{...b,analysisId:'worker-two',facts:[],limitations:['尚未产出'],
       provenance:{...b.provenance,coverage:'pending',dataThrough:null}});
     const path='agent/v1/analysis-results?view=';
@@ -288,6 +293,7 @@ async function verifyWorker(){
 }
 verifyWorker().then(()=>import('../../adapters/project/check.mjs')).then(async m=>{
   await m.rehearseProject(verify);
+  await m.rehearseProject(require('./project-brief-drafts.cjs'));
   await m.rehearseProject(require('./project-analysis-notes.cjs'));
   await m.rehearseProject(require('./project-decision-review.cjs'),{fastReview:true});
 }).catch(e=>{console.error(e);process.exitCode=1;});
