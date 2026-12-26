@@ -1,6 +1,7 @@
 // Deterministic first draft. No message content, user names, group names,
 // raw SIDs or connector details are retained in the personal event. Group
 // ordinals refer to the arms present when the comparison was measured.
+const leadCaveat='转化量不代表去重有效线索，请另核对线索质量和有效 CPA。';
 const metricLabels={cost:'消耗',click:'点击数',deep:'转化数',imp:'曝光',ctr:'CTR',cvr:'CVR',cpa:'CPA'};
 const units={cost:' 元',cpa:' 元',ctr:'%',cvr:'%'};
 const decimal=n=>Number.isFinite(n)?Number(n.toFixed(2)).toFixed(2):'—';
@@ -43,7 +44,7 @@ export function prepareReviewDraft(stage,run,coverage){
   if(did)caveats.push('DID 未核实平行趋势和同期干预，净变化不能单独证明因果。');
   if(!rate&&allocation!=='equal')caveats.push((allocation==='unequal'?'计划分流不等':'计划分流信息不足')+'，规模差异可能受流量影响，本稿未按流量折算。');
   if(stage.expStartMode==='inherit')caveats.push('沿用上段起点，重叠期按本段分组计算，不能与上段相加。');
-  if(metric==='cpa'||metric==='deep')caveats.push('转化量不代表去重有效线索，请另核对线索质量和有效 CPA。');
+  if(metric==='cpa'||metric==='deep')caveats.push(leadCaveat);
   return {schemaVersion:1,overviewKey:globalThis.ProjectDocs.overviewKey(stage,run,method,source,metric,bounds),
     comparisons,allocation,caveats,questions:[did?'空转期走势是否可比，干预后还有其他变化吗？':'各组流量结构和观察期是否可比？',
       '主指标和护栏是否同向，还需要哪些证据？']};
@@ -102,7 +103,7 @@ export function reviewDocument(event,coverage,draft,labels,updated=false,lead=nu
   const link=(name,n)=>'['+name+' v'+n.version+'](#projects/'+event.demand+'/memory/'+n.id+'/v'+n.version+')';
   const references=[link('复核约定',event.note)];
   if(event.evidence.decision)references.push(link('同次决定',event.evidence.decision));
-  const caveats=lead?.pairs?draft.caveats.filter(s=>!s.startsWith('转化量不代表去重有效线索')):draft.caveats;
+  const caveats=lead?.pairs?draft.caveats.filter(s=>s!==leadCaveat):draft.caveats;
   const body=['> 助理整理 · '+(updated?'按最新数据重算':'触发时快照')+' · 提醒于 '+time(event.created)+' 北京时间 · 待人工确认',
     references.join(' · '),'## 实验数据\n'+block,'## 判断边界\n'+caveats.map(x=>'- '+plain(x)).join('\n'),
     '## 待核对\n'+draft.questions.map(x=>'- '+x).join('\n'),'## 我的结论与下一步\n'].join('\n\n');
