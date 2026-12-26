@@ -26,7 +26,7 @@ globalThis.ProjectReviews=(()=>{
       if(page.next!==null&&(!Number.isSafeInteger(page.next)||page.next<=0||page.next>=before))throw Error('提醒分页已变化');
       before=page.next;
     }while(before);
-    return {enabled:true,items,pending};
+    return {enabled:true,items,pending,complete:!summary};
   }
   async function inspect(row,signal){
     if(!available(row))return;
@@ -194,10 +194,12 @@ globalThis.ProjectReviews=(()=>{
     }
     for(const t of local){
       if(!t.note?.wait||!t.snapshot||!['action','review'].includes(t.kind)){ready.push(t);continue;}
-      // Only an authorized server receipt can deliver a bound watch. An
-      // old unbound note can still point its author to a manual review.
-      if(t.note.watchKey||seen.has(t.row.id+'/'+t.note.id))continue;
-      const reason='原约定未绑定实验口径，请对照原文人工核对。';
+      // Legacy external previews lack a source identity. Offer a manual
+      // check only once all receipts (including ignored ones) are known.
+      if(seen.has(t.row.id+'/'+t.note.id))continue;
+      const preview=feed.enabled&&feed.complete&&t.snapshot.source==='external'&&!t.snapshot.watchSource;
+      if(t.note.watchKey&&!preview)continue;
+      const reason=t.note.watchKey?'概览缺少数据源标识，请对照原约定人工核对。':'原约定未绑定实验口径，请对照原文人工核对。';
       ready.push({...t,title:'人工核对 · '+t.note.text,brief:reason,reason});
     }
     return ready;

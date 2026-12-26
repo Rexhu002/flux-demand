@@ -232,6 +232,34 @@ test('turning off delivery never recreates ignored or qualified watches from bro
   assert.deepEqual(h.sql('SELECT * FROM project_review_events'),persisted);
 });
 
+test('legacy external previews allow a manual cue only after a full enabled read with no receipt',async t=>{
+  const h=reviewHost(t),row=experiment();
+  await h.save(row);
+  const {item:watch}=await h.command({op:'add',kind:'hypothesis',text:'我怀疑消耗变化来自新品。等数据齐全后再复核。'});
+  const ui=await attention(h,row),bound=(await ui.cues()).find(i=>i.note?.id===watch.id);
+  assert.ok(bound.note.watchKey);
+  const preview={...bound,snapshot:{...bound.snapshot,source:'external',watchSource:undefined}};
+  const merge=(feed,item=preview)=>ui.ProjectReviews.merge([item],feed,()=>true);
+  const enabled=await ui.ProjectReviews.list(row);
+  assert.equal(merge(enabled,bound).length,0);
+  const identified={...preview,snapshot:{...preview.snapshot,watchSource:'external:registered'}};
+  assert.equal(merge(enabled,identified).length,0,'identified sources still require a receipt');
+  assert.equal(merge({enabled:true,items:[]}).length,0,'pending read');
+  assert.equal(merge({enabled:true,items:[],error:true}).length,0,'failed read');
+  assert.equal(merge(await ui.ProjectReviews.list(row,undefined,true)).length,0,'summary only');
+  assert.equal(merge({enabled:false,items:[]}).length,0,'delivery disabled');
+  const cues=merge(enabled);
+  assert.equal(cues.length,1);
+  assert.match(cues[0].title,/人工核对.*新品/);
+  assert.doesNotMatch(cues[0].reason+cues[0].brief,/可复核|达到|已配对齐全/);
+  await tick(h,8,1);
+  const [event]=(await json(h.call(feed))).items;
+  await json(h.call(feed,{op:'ignore',eventId:event.eventId,version:event.version}));
+  const existing=merge(await ui.ProjectReviews.list(row));
+  assert.equal(existing.length,1);
+  assert.equal(existing[0].receipt.disposition,'ignored');
+});
+
 test('disabled delivery keeps old unbound manual cues, unrelated tasks and demo-only reminders',async t=>{
   const h=reviewHost(t,{env:{FLOWDESK_REVIEW_INTERVAL_MS:'0'}}),row=experiment();
   await h.save(row);
