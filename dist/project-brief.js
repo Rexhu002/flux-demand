@@ -19,10 +19,11 @@ globalThis.ProjectBrief=(()=>{
   const number=(v,unit)=>v===null?'缺失':v.toLocaleString('zh-CN',{maximumFractionDigits:6})+(unit==='%'?'':' ')+unit;
   const literal=(a,f,title)=>(title===f.label?'':f.label+'　')+a.arms.map(x=>x.name+' '+number(f.values[x.id],f.unit)).join(' / ');
   const header=a=>'第 '+a.segment+' 段 · '+period(a)+' · '+methods[a.scope.aggregation];
-  const first=a=>a.facts.find(f=>!f.aggregation||f.aggregation===a.scope.aggregation);
+  const analysisView=(a,projected)=>globalThis.FlowPreferences?.analysisView(a,projected)||
+    {rows:a.facts,lead:a.facts.find(f=>!f.aggregation||f.aggregation===a.scope.aggregation),notice:''};
   const current=(a,row)=>a&&a.demandId===String(row.id)&&a.demandVersion&&a.demandVersion===(demoMode?'demo':workspaceState.access.demandVersions?.[row.id])&&
     (a.historical||a.segment===activeSegment(row).number);
-  const label=q=>q.question.origin==='skill'?first(q.latestAttempt)?.label||q.question.label:q.question.label;
+  const label=q=>q.question.origin==='skill'?analysisView(q.latestAttempt).lead?.label||q.question.label:q.question.label;
   const short=(a,status)=>[a.historical?'历史配置':date(a.generatedAt)!==reportToday()?'此前回传':'',
     status==='needs_review'?'待复核':a.provenance.coverage==='complete'?'已出数':coverage[a.provenance.coverage]].filter(Boolean).join(' · ');
   function tag(a,status){
@@ -108,15 +109,14 @@ globalThis.ProjectBrief=(()=>{
   const demoCurrent=(row,receipt)=>demoMode&&eligible(row)&&sample(row).some(q=>q.latestAttempt.id===receipt);
   function table(a){
     if(!a.facts.length)return '<p class="vb-empty">'+(a.provenance.coverage==='pending'?'等待上游产出，暂时没有可展示的指标。':'数据已产出，所选范围内没有可用指标。')+'</p>';
-    const display=globalThis.FlowPreferences;
-    const missing=display?.current()?.metricOrder.includes('valid_cpa')&&!a.facts.some(f=>f.key==='valid_cpa');
+    const {rows,notice}=analysisView(a);
     return '<div class="vb-scroll" tabindex="0" role="region" aria-label="各组指标，可左右滚动"><table>'+
       '<thead><tr><th scope="col">指标与口径</th>'+a.arms.map(x=>'<th scope="col">'+esc(x.name)+'<small>'+
         (x.role==='control'?'对照':'实验')+'</small></th>').join('')+'</tr></thead><tbody>'+
-      (display?.factRows(a.facts)||a.facts).map(f=>'<tr><th scope="row">'+esc(f.label)+'<small>'+esc(f.aggregation&&f.aggregation!==a.scope.aggregation?
+      rows.map(f=>'<tr><th scope="row">'+esc(f.label)+'<small>'+esc(f.aggregation&&f.aggregation!==a.scope.aggregation?
         '审计 · '+methods[f.aggregation]:methods[a.scope.aggregation])+'</small></th>'+
         a.arms.map(x=>'<td>'+esc(number(f.values[x.id],f.unit))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
-        (missing?'<p class="vb-check">本条分析未提供有效 CPA。不能用普通 CPA 判断有效线索成本。</p>':'');
+        (notice?'<p class="vb-check">'+esc(notice)+'</p>':'');
   }
   function details(a,status,showStatus){
     const q=a.qualityChecks.map(c=>'<span class="'+(c.status==='ok'?'':'vb-check')+'">'+esc(c.label+' '+number(c.value,c.unit)+
@@ -327,11 +327,20 @@ globalThis.ProjectBrief=(()=>{
 
   // Keep the brief deliberately narrower than the private reading surface.
   // No unreviewed excerpts, model assumptions, raw SIDs, links or job references in the draft.
-  function resultLine(card){
-    const a=card.latestAttempt,f=first(a),measurement=f?literal(a,f,label(card)):'';
+  async function readBrief(list,signal){
+    const params={view:'questions',ids:list.map(r=>r.id).join(',')};
+    const order=globalThis.FlowPreferences?.briefOrder();
+    if(order&&!demoMode){
+      try{return await read(list,{...params,metricOrder:order.join(',')},signal);}
+      catch(e){if(e.status!==422||signal.aborted)throw e;} // Older service rejects the presentation option.
+    }
+    return read(list,params,signal);
+  }
+  function resultLine(card,projected){
+    const a=card.latestAttempt,{lead:f,notice}=analysisView(a,projected),measurement=f?literal(a,f,label(card)):'';
     const checks=a.qualityChecks.filter(c=>c.status!=='ok')
       .map(c=>c.label+' '+number(c.value,c.unit)+(c.status==='unknown'?'（暂不能判断）':''));
-    const limits=[...checks,...a.limitations].join('。'),note=a.provenance.coverage==='pending'?'进度':'需核对';
+    const limits=[...checks,...a.limitations,notice].filter(Boolean).join('。'),note=a.provenance.coverage==='pending'?'进度':'需核对';
     const caption=[label(card),short(a,card.status),header(a),a.scope.placements.join('、'),summary(a),source(a),
       '生成于 '+time(a.generatedAt)].join(' · ');
     const lines=[caption,a.scope.excludedDates.length&&'排除日　'+a.scope.excludedDates.join('、'),
@@ -351,7 +360,7 @@ globalThis.ProjectBrief=(()=>{
     const doc=ProjectWriter.docs(row).filter(d=>!d.archived&&!d.assistant&&date(d.updated)>=revDay(today,-1)&&date(d.updated)<=today)
       .sort((x,y)=>Date.parse(y.updated)-Date.parse(x.updated))[0];
     const follow=lead?[lead.date,lead.text].filter(Boolean).join(' · '):'';
-    const results=cards.map(resultLine),more=total-cards.length;
+    const results=cards.map(card=>resultLine(card,data.projection==='brief')),more=total-cards.length;
     const extra=more>0?'已列 '+cards.length+'/'+(cards.length+more)+' 题，另有 '+more+' 个分析问题未列入简报。':'';
     const sections=briefingOrder({decisions:[...results.flatMap(r=>r.lines),extra],
       blockers:blocker&&'阻塞记录　'+blocker.text,upcoming:follow&&'下一步　'+follow});
@@ -417,7 +426,7 @@ globalThis.ProjectBrief=(()=>{
       if(!list.length){content.innerHTML='';info.textContent='当前范围暂无在办的共享项目。';return;}
       info.textContent=copying?'正在核对项目版本和最新结果…':'正在核对实验与项目记录…';
       if(!copying)content.replaceChildren();
-      const [analyses,memory]=await Promise.allSettled([read(list,{view:'questions',ids:list.map(r=>r.id).join(',')},signal),FlowMemoryStore.attention(list,signal)]);
+      const [analyses,memory]=await Promise.allSettled([readBrief(list,signal),FlowMemoryStore.attention(list,signal)]);
       if(!safe())return;
       const data=analyses.value,notes=memory.value;
       if(!notes){info.textContent='项目记录暂不可用，请重新读取。';content.replaceChildren();return;}
@@ -439,7 +448,7 @@ globalThis.ProjectBrief=(()=>{
       }
       const invalid=items.some(i=>i.issue);
       info.textContent=invalid?'部分记录未核对，暂不可复制。':(data.enabled?'本页 '+count+' 个项目有本段分析。':'尚未启用分析应用。')+
-        '每个项目最多列 4 个问题，各取最新回传的第一项主口径指标。复制不含推断和建议。';
+        '每个项目最多列 4 个问题，最新回传的主口径指标按工作偏好优先展示一项。复制不含推断和建议。';
       copy.disabled=invalid;
       const signature=JSON.stringify([next,receipts]);
       if(copying&&!invalid){

@@ -10,7 +10,7 @@ globalThis.FlowPreferences=(()=>{
   };
   const names={homeOrder:'早间简报',metricOrder:'实验指标',reportOrder:'日会与周报'};
   const defaults={preferenceSchema:1,homeOrder:Object.keys(labels.homeOrder),
-    metricOrder:Object.keys(labels.metricOrder).filter(k=>k!=='valid_cpa'),
+    metricOrder:globalThis.FlowBriefMetrics.defaults,
     reportOrder:Object.keys(labels.reportOrder),showOriginalWithExploration:false,showCoverage:false};
   const fields=Object.keys(defaults),maxBytes=4096;
   function clean(input){
@@ -80,11 +80,27 @@ globalThis.FlowPreferences=(()=>{
     const order=current()?.reportOrder;
     return order?.some((k,i)=>k!==defaults.reportOrder[i])?order:undefined;
   }
-  function factRows(facts){
+  function briefOrder(){
     const order=current()?.metricOrder;
-    if(!order||!order.some((k,i)=>k!==defaults.metricOrder[i]))return facts;
-    const rank=f=>order.includes(f.key)?order.indexOf(f.key):order.length;
-    return [...facts].sort((a,b)=>rank(a)-rank(b));
+    return order?.some((k,i)=>k!==defaults.metricOrder[i])?order:undefined;
+  }
+  const factRows=facts=>globalThis.FlowBriefMetrics.ordered(facts,briefOrder());
+  function analysisView(a,projected=false){
+    const order=briefOrder(),{rows,lead,validCpa}=globalThis.FlowBriefMetrics.select(a,order);
+    let state=validCpa,notice='';
+    // A brief only contains one metric. Absence here does not prove absence
+    // on the receipt. Older servers do not send the availability status.
+    if(projected)state=order?.includes('valid_cpa')&&(a.validCpa||(rows.length?'unread':null));
+    if(state==='missing'||state==='audit')notice=(state==='audit'?'有效 CPA 仅有审计口径。':'本条分析未提供有效 CPA。')+
+      '不能用普通 CPA 判断有效线索成本或线索质量。';
+    if(state==='conflict')notice='主口径回传了多个有效 CPA 字段，请核对来源，简报暂不选用。';
+    if(state==='unread')notice='简报没有读取全部指标，请打开分析核对有效 CPA。';
+    if(state==='partial'){
+      const valid=rows.find(f=>globalThis.FlowBriefMetrics.effective(f)&&(!f.aggregation||f.aggregation===a.scope.aggregation));
+      const missing=valid?a.arms.filter(x=>!Number.isFinite(valid.values[x.id])).map(x=>x.name).join('、'):'';
+      notice='有效 CPA 缺少 '+(missing||'部分组')+' 的数据，不能做完整比较。';
+    }
+    return {rows,lead,notice};
   }
   function homeParts(parts){
     return (current()?.homeOrder||defaults.homeOrder).map(key=>parts[key]);
@@ -206,5 +222,5 @@ globalThis.FlowPreferences=(()=>{
       paint();
     }
   });
-  return Object.freeze({scope,current,save,parse,serialize,canExport,metricOrder,reportOrder,factRows,homeParts});
+  return Object.freeze({scope,current,save,parse,serialize,canExport,metricOrder,reportOrder,briefOrder,factRows,analysisView,homeParts});
 })();

@@ -1,3 +1,4 @@
+import '../dist/brief-metrics.js';
 // A question is scoped to one grant, segment, method and explicit question
 // (or Skill only for old v1 records). All aliases below are internal constants.
 export const analysisTopic=p=>`json_array(${p}.connector,${p}.generation,${p}.segment,
@@ -131,18 +132,21 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
     ), listing AS (SELECT * FROM ordered WHERE ${batch?'place=1':'place>? AND place<=?'})`;
   }
 
-  async function card(company,r,brief){
+  async function card(company,r,brief,order){
     const latestAttempt=record(r),q=latestAttempt.question;
     const question=q?{...q,origin:'explicit'}:{id:latestAttempt.skill.id,label:latestAttempt.skill.id,origin:'skill'};
     const item={key:await agentDigest(['analysis-question-v1',company,r.demand,r.topic]),
       demandId:r.demand,question,status:r.status,attemptCount:r.attemptCount};
     if(brief){
       const {id,demandId,demandVersion,segment,generatedAt,skill,sourceLabel,scope,provenance,
-        eligibleDays,coveredDays,arms,facts,qualityChecks,limitations}=latestAttempt;
+        eligibleDays,coveredDays,arms,qualityChecks,limitations}=latestAttempt;
+      // Rank only after the grant and current-receipt checks. Return at most
+      // one primary fact, even if the viewer requests every display slot.
+      const {lead,validCpa}=globalThis.FlowBriefMetrics.select(latestAttempt,order);
       return {...item,latestAttempt:{id,demandId,demandVersion,segment,generatedAt,skill,sourceLabel,scope,
         provenance:{provider:provenance.provider,coverage:provenance.coverage,dataThrough:provenance.dataThrough},
         eligibleDays,coveredDays,arms,qualityChecks,limitations,
-        facts:facts.filter(f=>!f.aggregation||f.aggregation===scope.aggregation).slice(0,1)}};
+        ...(validCpa?{validCpa}:{}),facts:lead?[lead]:[]}};
     }
     const result={...item,latestAttempt,latestValidResult:null,otherScopeResult:null};
     if(r.status==='ready')result.latestValidResult={id:r.receipt,generatedAt:r.generated_at};
@@ -160,7 +164,9 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
     const {service,company}=ctx;
     if(service?(!service.actions.includes('project.analysis.read')||batch||(!byQuestion&&!history)):!ctx.actor?.managementRole)denied();
     if(view!==null&&!byQuestion&&!history||batch&&history)bad();
-    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),...(history?['focus','receipt']:[])]);
+    const order=params.get('metricOrder')?.split(',');
+    if(order&&(!batch||!byQuestion||!globalThis.FlowBriefMetrics.valid(order)))bad();
+    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),...(order?['metricOrder']:[]),...(history?['focus','receipt']:[])]);
     const ids=batch?params.get('ids').split(','):[params.get('demandId')];
     if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
     const focus=params.get('focus'),receipt=params.get('receipt');
@@ -211,7 +217,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
         out.range={revision:await agentDigest(['analysis-pages-v1',company,ids[0],record_version,question_set]),
           first:items.length?offset+1:0,last:items.length?offset+items.length:0,total:question_total};
       }
-      out.items=await Promise.all(items.map(r=>card(company,r,batch)));
+      out.items=await Promise.all(items.map(r=>card(company,r,batch,order)));
       if(!batch&&items[0]?.total>offset+size)out.next=page+1;
     }else{
       if(!batch&&items.length>size){items.pop();out.next=page+1;}

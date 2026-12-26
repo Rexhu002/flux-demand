@@ -13,7 +13,7 @@ function page(){
     esc:String,reportToday:()=>'2026-12-07',defaultExperimentScope:'实验中',customElements:{define(k,v){registry[k]=v;}},HTMLElement:class{},
     workspaceState:{access:{preferenceOwner:'person-A'}},companyId:'sim-one',demoMode:false,
     localStorage:{getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)}});
-  for(const file of ['preferences','experiment-core','group-report','workspace-profile','standup','project-brief','report-review','reports'])
+  for(const file of ['brief-metrics','preferences','experiment-core','group-report','workspace-profile','standup','project-brief','report-review','reports'])
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx,{filename:file});
   vm.runInContext("companyProfile={company:'模拟公司',primary_metric:'cost'}",ctx);
   return {ctx,p:ctx.FlowPreferences,registry,values};
@@ -30,7 +30,7 @@ test('only versioned enumerations and booleans can cross spaces, no business tex
     null,[],{}, {...sample,preferenceSchema:2}, {...sample,role:'owner'}, {...sample,threshold:20},
     {...sample,company:'foo'}, {...sample,instanceId:'sim-one'}, {...sample,sid:['A']},
     {...sample,homeOrder:['blockers','free text','decisions']},{...sample,reportOrder:['project','https://example.invalid']},
-    {...sample,metricOrder:['ctr','ctr']},{...sample,metricOrder:[{metric:'ctr'}]},
+    {...sample,metricOrder:['ctr','ctr']},{...sample,metricOrder:['valid-cpa']},{...sample,metricOrder:[{metric:'ctr'}]},
     {...sample,metricOrder:[]},{...sample,showCoverage:'true'},{...sample,showOriginalWithExploration:1}
   ];
   for(const value of invalid){
@@ -101,6 +101,44 @@ test('metric order is presentational, respects explicit templates and never manu
   assert.match(panel,/class="review-split" open/);
   assert.match(panel,/分流暂不能判断/);
   assert.match(panel,/缺少实际入组量/);
+});
+
+test('effective CPA uses exact receipt keys, primary scope and all arms, without changing source evidence',()=>{
+  const {ctx,p}=page();
+  const ordinary={key:'cpa',label:'普通 CPA',unit:'元',values:{a:23,b:24}};
+  const valid={key:'valid-cpa',label:'获客成本（去重）',unit:'元',values:{a:34,b:0}};
+  const a={segment:1,scope:{startDate:'2026-12-06',endDate:'2026-12-06',placements:['卡片'],aggregation:'sid_macro_mean',excludedDates:[]},
+    qualityChecks:[],inferences:[],limitations:[],recommendations:[],coveredDays:1,eligibleDays:1,
+    provenance:{coverage:'complete',dataThrough:'2026-12-06',provider:'sim'},skill:{id:'sample',version:'1'},
+    receivedAt:'2026-12-07T12:01:00Z',generatedAt:'2026-12-07T12:00:00Z',arms:[{id:'a',role:'control',name:'A'},{id:'b',role:'treatment',name:'B'}],
+    facts:[ordinary,valid]};
+  const view=()=>ctx.ProjectBrief.details(a,'ready',true);
+  const before=JSON.stringify(a);
+  assert.ok(view().indexOf('普通 CPA')<view().indexOf('获客成本'));
+  p.save(p.scope(),sample);
+  const html=view();
+  assert.ok(html.indexOf('获客成本')<html.indexOf('普通 CPA'));
+  assert.doesNotMatch(html,/未提供有效 CPA|有效 CPA 缺少/);
+  assert.match(html,/>0 元</);
+  assert.equal(JSON.stringify(a),before);
+  a.facts=[ordinary,{...valid,aggregation:'pooled_weighted'}];
+  assert.match(view(),/仅有审计口径/);
+  assert.equal(p.analysisView(a).lead,ordinary);
+  a.facts=[ordinary,{...valid,values:{a:0,b:null}}];
+  assert.match(view(),/有效 CPA 缺少 B/);
+  assert.match(view(),/>缺失</);
+  a.facts=[ordinary,{...valid,key:'other',label:'有效 CPA'}];
+  assert.match(view(),/未提供有效 CPA/);
+  const brief={...a,facts:[ordinary]};
+  assert.match(p.analysisView(brief,true).notice,/没有读取全部指标/);
+  assert.equal(p.analysisView({...brief,validCpa:'present'},true).notice,'');
+  assert.match(p.analysisView({...brief,validCpa:'partial'},true).notice,/缺少 部分组/);
+  assert.match(p.analysisView({...brief,validCpa:'missing'},true).notice,/未提供有效 CPA/);
+  a.facts=[ordinary,valid,{...valid,key:'valid_cpa',values:{a:34,b:36}}];
+  assert.match(view(),/多个有效 CPA/);
+  assert.equal(p.analysisView(a).lead,ordinary);
+  p.save(p.scope(),null);
+  assert.doesNotMatch(view(),/多个有效 CPA/);
 });
 
 test('standup uses the same saved ordering for preview, copy and retained markdown even after resetting preferences',()=>{

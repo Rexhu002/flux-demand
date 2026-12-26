@@ -314,6 +314,40 @@ test('independent analysis questions coexist, preserve old v1 input, and never c
   assert.equal((await read(h.call('/api/workspace'))).revision,1);
 });
 
+test('optional brief order selects a single authorized primary fact and reports unavailable effective cost precisely',async t=>{
+  const h=await host(t,[readingApp]),info=await h.client.context('1001');
+  const path='analysis-results?view=questions&ids=1001',order='&metricOrder=valid_cpa,cpa';
+  const brief=async(suffix=order)=>(await read(h.call(path+suffix))).items[0].latestAttempt;
+  const ordinary={key:'cpa',label:'普通 CPA',unit:'元',values:{'arm-1':12,'arm-2':24}};
+  const valid={key:'valid-cpa',label:'有效 CPA',unit:'元',values:{'arm-1':0,'arm-2':39}};
+  const submit=async(id,...extra)=>h.client.analysis(info,{...ready(info,id),facts:[ordinary,...extra]});
+  const prior=await submit('first',valid);
+  assert.deepEqual((await brief('')).facts,[ordinary]);
+  assert.equal((await brief('')).validCpa,undefined);
+  const chosen=await brief();
+  assert.deepEqual(chosen.facts,[valid]);
+  assert.equal(chosen.validCpa,'present');
+  assert.doesNotMatch(JSON.stringify(chosen),/jobRef|inferences|recommendations|configVersion|sample-a|sample-b/);
+  assert.deepEqual((await brief('&metricOrder=cpa,valid_cpa')).facts,[ordinary]);
+  assert.deepEqual((await reader(h).evidence('1001',prior.id)).facts,[ordinary,valid]);
+  await submit('second',{...valid,aggregation:'pooled_weighted'});
+  assert.equal((await brief()).validCpa,'audit');
+  assert.deepEqual((await brief()).facts,[ordinary]);
+  await submit('third',{...valid,key:'other'});
+  assert.equal((await brief()).validCpa,'missing');
+  await submit('fourth',valid,{...valid,key:'valid_cpa'});
+  assert.equal((await brief()).validCpa,'conflict');
+  assert.deepEqual((await brief()).facts,[ordinary]);
+  await h.client.analysis(info,{...ready(info,'fifth'),facts:[ordinary,{...valid,values:{'arm-1':0,'arm-2':null}}],
+    limitations:['实验组暂缺有效线索']});
+  assert.equal((await brief()).validCpa,'partial');
+  assert.deepEqual((await brief()).facts[0].values,{'arm-1':0,'arm-2':null});
+  for(const value of ['','cpa,cpa','unknown','valid-cpa','cpa&metricOrder=cpa'])await read(h.call(path+'&metricOrder='+value),422);
+  await read(h.call(questions+order),422);
+  await read(h.call(path+order,null,readingApp.token),403);
+  assert.deepEqual((await read(h.west.call(path+order))).items,[]);
+});
+
 test('a failed, partial, missing or uncertain attempt never replaces a complete numeric reference; scope differences are explicit',async t=>{
   const h=await host(t,[readingApp]),r=reader(h);
   let info=await h.client.context('1001');
