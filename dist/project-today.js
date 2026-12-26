@@ -110,7 +110,7 @@ globalThis.ProjectToday=(()=>{
         AbortSignal.any([req,AbortSignal.timeout(15000)]):req;
       busy=true;render();
       const result=[];
-      let partial=0,miss=0,unavailable=0,failed=0;
+      let partial=0,miss=0,unavailable=0,failed=0,returned=0;
       for(let i=0;i<wanted.length;i+=batch){
         const chunk=wanted.slice(i,i+batch);
         try{
@@ -122,6 +122,7 @@ globalThis.ProjectToday=(()=>{
             const total=data.totals?.[row.id]??qs.length;
             if(!rows.includes(row)||!brief.eligible(row)||Math.min(4,total)!==qs.length||
               qs.some(c=>c.latestAttempt?.historical||!brief.current(c.latestAttempt,row))){miss++;continue;}
+            if(qs.length)returned++;
             if(total>qs.length)partial++;
             result.push(...qs);
           }
@@ -131,7 +132,7 @@ globalThis.ProjectToday=(()=>{
       busy=false;cards=result;
       snapshot={more:list.length-wanted.length,error:failed};
       coverage=list.length?[demoMode?'模拟分析':'实验回传',
-        '已查 '+(wanted.length-failed-miss-unavailable)+'/'+list.length+' 项',unavailable&&unavailable+' 项暂无可读取的分析应用',partial&&partial+' 项仅列最近 4 题',
+        '已查 '+(wanted.length-failed-miss-unavailable)+'/'+list.length+' 项',returned+' 项有回传',unavailable&&unavailable+' 项暂无可读取的分析应用',partial&&partial+' 项仅列最近 4 题',
         miss&&miss+' 项版本待核对',failed&&failed+' 项读取失败'].filter(Boolean).join(' · '):'暂无在跑的共享实验';
       render();
     }
