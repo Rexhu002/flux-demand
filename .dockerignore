@@ -394,6 +394,7 @@
 !server/project-lineage.mjs
 !server/project-handover.mjs
 !server/project-impact.mjs
+!server/reference-checks.mjs
 !tests/project-impact.test.mjs
 !tests/project-lineage.test.mjs
 !dist/project-lineage.js

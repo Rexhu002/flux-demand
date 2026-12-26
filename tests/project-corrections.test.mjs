@@ -55,7 +55,9 @@ test('manual corrections to a cited, closed experiment keep old evidence, change
   await json(h.call('/api/project-memory?id=3&view=citations',{op:'cite',edge,parentVersion,demandVersion,
     doc:'plan',edition:1,thread:later.id,version:1}));
   const warning=async()=>(await read('/api/project-memory?id=3&view=citations')).items[0].upstream;
+  const check=async()=>(await read('/api/project-memory?id=3&view=reference-checks')).items.find(i=>i.source.thread===note.id);
   assert.equal(await warning(),undefined);
+  assert.equal((await check()).status,'current');
   const before=await read('/api/workspace');
   assert.equal((await read()).item.revision,0);
   assert.equal((await read(inbox)).total,0);
@@ -70,6 +72,7 @@ test('manual corrections to a cited, closed experiment keep old evidence, change
   assert.equal((await claimed()).state,'pending');
   assert.equal((await handover())[0].category,'review');
   assert.equal((await warning()).status,'pending');
+  assert.equal((await check()).action,'await_author');
   assert.equal((await warning()).thread,note.id);
   const graph=await read('/api/project-memory?id=1&view=impact&thread='+note.id+'&version=1');
   assert.equal(graph.source.status,'pending');
@@ -98,12 +101,14 @@ test('manual corrections to a cited, closed experiment keep old evidence, change
   assert.equal((await claimed()).state,'reviewed');
   assert.equal((await handover())[0].evidence,'reviewed');
   assert.equal((await warning()).status,'reviewed');
+  assert.equal((await check()).action,'read_correction');
   await submit({...review,base:2},409);
   await submit({...revise,base:2,sourceVersion:'correction-v4',values:values(143,152)});
   await submit({...review,base:3,op:'withdraw'});
   assert.equal((await claimed()).state,'withdrawn');
   assert.deepEqual(await handover(),[]);
   assert.equal((await warning()).status,'withdrawn');
+  assert.equal((await check()).action,'stop_reuse');
   assert.equal((await read(inbox)).total,0);
   const after=await read();
   assert.equal(after.history.length,3);

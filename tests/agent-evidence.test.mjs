@@ -188,6 +188,12 @@ test('CLI reads bounded indices from the real handlers over loopback and refuses
   const {edge}=await link(2,1);
   await call(2,'view=citations',{op:'cite',edge,parentVersion:await version(1),demandVersion:await version(2),
     thread:n.id,version:1,doc:'plan',edition:1});
+  const checklist=JSON.parse((await cli('reference-checks','2')).stdout);
+  assert.equal(checklist.items[0].source.thread,n.id);
+  assert.equal(checklist.items[0].source.version,1);
+  assert.equal(checklist.items[0].document.edition,1);
+  assert.equal(checklist.items[0].relation,'direct');
+  assert.doesNotMatch(JSON.stringify(checklist),/仅供内部阅读|按素材核对线索/);
   const result=JSON.parse((await cli('impact','1',n.id,'1','1')).stdout);
   assert.equal(result.source.thread,n.id);
   assert.equal(result.source.revision,1);
@@ -218,6 +224,18 @@ test('new history grants are independent, trace a closed source by exact pointer
   for(const client of [legacy,reader])assert.equal((await client.citations('3')).items[0].upstream,undefined);
   assert.equal((await reader.handover('3')).items[0].upstream,undefined);
   assert.equal((await both.handover('3')).items[0].upstream.status,'withdrawn');
+  const checklist=await both.referenceChecks('3');
+  assert.equal(checklist.total,2);
+  assert.equal(checklist.items[0].status,'withdrawn');assert.equal(checklist.items[0].source.demandId,'1');
+  assert.equal(checklist.items[0].source.thread,first.id);assert.equal(checklist.items[0].source.currentVersion,2);
+  assert.equal(checklist.items[1].status,'current');
+  assert.doesNotMatch(JSON.stringify(checklist),/敏感材料|仅在本期观察|周报|sourceMemory/);
+  for(const denied of [legacy,reader,trace])await assert.rejects(denied.referenceChecks('3'),{status:403});
+  await assert.rejects(both.referenceChecks('1'),{status:404});
+  const access=apps.find(a=>a.id==='both');
+  for(const args of ['company=west','page=2','scope=all','revision=abc']){
+    assert.equal((await callAgent('projects/3/reference-checks?'+args,access)).status,args==='company=west'?401:422);
+  }
   assert.equal((await trace.citations('3')).items[0].upstream.status,'withdrawn');
   await assert.rejects(trace.context('1'),{status:404});
   const result=await trace.impact('1',first.id,1);
@@ -228,8 +246,44 @@ test('new history grants are independent, trace a closed source by exact pointer
   assert.equal((await callAgent('projects/1/impact?thread='+first.id+'&version=1&reports=1',app)).status,422);
   await save(project(2,{visibility:'private'}));
   assert.equal((await trace.impact('1',first.id,1)).total,0);
+  assert.equal((await both.referenceChecks('3')).total,0);
+  await assert.rejects(both.referenceChecks('3',{revision:checklist.revision}),{status:409});
+  await toggle(access,false);
+  await assert.rejects(both.referenceChecks('3'),{status:401});
   await save(project(1,{archived:true,state:'已结束'}));
   await assert.rejects(trace.impact('1',first.id,1),{status:404});
   await toggle(app,false);
   await assert.rejects(trace.impact('1',first.id,1),{status:401});
+});
+
+test('reference checklist pages pin the visible chain, including changes to a different page without a demand edit',async t=>{
+  const {save,note,link,version,call,both,env}=await host(t);
+  await save(project(1));await save(project(2));
+  const {edge}=await link(2,1);
+  const parentVersion=await version(1),demandVersion=await version(2);
+  for(let i=0;i<18;i++){
+    const n=await note(1,'decision','这是样例 '+i);
+    await call(2,'view=citations',{op:'cite',edge,parentVersion,demandVersion,thread:n.id,version:1,doc:'plan',edition:1});
+  }
+  const first=await both.referenceChecks('2');
+  assert.equal(first.next,2);assert.equal(first.total,18);assert.equal(first.items.length,16);
+  const second=await both.referenceChecks('2',{page:2,revision:first.revision});
+  assert.equal(second.next,null);assert.equal(second.items.length,2);
+  assert.equal(new Set([...first.items,...second.items].map(i=>i.source.thread)).size,18);
+  await assert.rejects(both.referenceChecks('2',{page:2}),/首次/);
+  const web=await call(2,'view=reference-checks');
+  assert.deepEqual(web.items,first.items);
+  assert.notEqual(web.revision,first.revision);
+  const {thread}=second.items[0].source;
+  await call(1,'',{op:'withdraw',id:thread,baseVersion:1,demandVersion:parentVersion,eventId:crypto.randomUUID()});
+  assert.equal(await version(2),demandVersion);
+  await assert.rejects(both.referenceChecks('2',{page:2,revision:first.revision}),{status:409});
+  const fresh=await both.referenceChecks('2');
+  assert.notEqual(fresh.revision,first.revision);
+  assert.equal(fresh.items[0].source.thread,thread);
+  assert.equal(fresh.items[0].status,'withdrawn');
+  assert.equal(fresh.changes,1);
+  env.FLOWDESK_HISTORY_POLICY={default:{documents:false}};
+  await assert.rejects(both.referenceChecks('2',{page:2,revision:fresh.revision}),{status:409});
+  assert.equal((await both.referenceChecks('2')).enabled,false);
 });

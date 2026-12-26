@@ -1,5 +1,6 @@
 import {agentSourceGuard} from './analysis-questions.mjs';
 import {correctionView} from './project-corrections.mjs';
+import {referenceChecks} from './reference-checks.mjs';
 import {impactView} from './project-impact.mjs';
 import {handoverView} from './project-handover.mjs';
 import {lineageView,citationView} from './project-lineage.mjs';
@@ -22,7 +23,7 @@ export function projectHistoryPolicy(env,company){
   // documents require an explicit decision by the deployment owner.
   return {documents:true,links:true,materials:false,corrections:false,...settings};
 }
-const historyHandlers={corrections:correctionView,lineage:lineageView,handover:handoverView,impact:impactView,citations:citationView,editions:editionView,materials:materialView};
+const historyHandlers={'reference-checks':referenceChecks,corrections:correctionView,lineage:lineageView,handover:handoverView,impact:impactView,citations:citationView,editions:editionView,materials:materialView};
 export const isProjectHistoryView=name=>Object.hasOwn(historyHandlers,name);
 // Reuse the same read fence for the tiny document citation hint included
 // with a local version check. No source IDs or labels leave that check.
