@@ -10,16 +10,21 @@ const {randomUUID}=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const assert=require('node:assert/strict');
 
-async function verify(){
-  const {experiment,sentence}=await import('../../tests/review-fixture.mjs');
+async function verify(quality=false){
+  const {experiment,sentence,day}=await import('../../tests/review-fixture.mjs');
   const dir=mkdtempSync(join(tmpdir(),'review-browser-')),password=randomUUID();
   const out=resolve(process.argv[2]||'outputs/qa/reviews');mkdirSync(out,{recursive:true});
   const executablePath=[process.env.CHROME_BIN,'/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&existsSync(p));
   const errors=[];
+  const source={id:'quality-app',token:randomUUID(),company:'default',label:'线索质量核查',demandIds:['1'],
+    actions:['project.context.read','analysis.submit']};
+  const policy={type:'lead_dedup',connector:source.id,skill:'quality',version:'1',question:'lead-quality',
+    provider:'fixture',aggregation:'group_sum',check:'duplicates_left',unit:'条',maxAgeMinutes:60,notBefore:'2025-01-01T00:00:00.000Z'};
   let app,browser,page,base,db;
   async function start(){
     app=spawn(process.execPath,['server/local.mjs'],{cwd:resolve(__dirname,'../..'),
-      env:{HOST:'127.0.0.1',DATA_DIR:dir,PORT:'0',FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_REVIEW_INTERVAL_MS:'1000'}});
+      env:{HOST:'127.0.0.1',DATA_DIR:dir,PORT:'0',FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_REVIEW_INTERVAL_MS:'1000',
+        ...(quality?{FLOWDESK_AGENT_CONNECTORS:JSON.stringify([source]),FLOWDESK_REVIEW_CHECKS:JSON.stringify({default:policy})}:{})}});
     app.stderr.on('data',b=>errors.push(b.toString()));
     const [ready]=await once(app.stdout,'data',{signal:AbortSignal.timeout(10000)});
     base='http://'+String(ready).match(/127\.0\.0\.1:\d+/)[0];
@@ -57,11 +62,60 @@ async function verify(){
     await page.screenshot({path:join(out,name+'.png')});
   }
   try{
-    await start();await save(6,0);
+    await start();await save(quality?7:6,0);
     db=new DatabaseSync(join(dir,'flowdesk.sqlite'),{readOnly:true});
     const count=()=>db.prepare('SELECT count(*) n FROM project_review_events').get().n;
-    await open('1');
     const compound='先不放量，等有效线索去重通过且干预后满三个完整日再提醒我复核';
+    if(quality){
+      // Two independent conditions. First prove that three paired days
+      // and a same-name failed check cannot create any review notification.
+      const {projectClient}=await import('../../adapters/project/client.mjs');
+      const enable=await fetch(base+'/api/agent/v1/connectors',{method:'POST',headers:{authorization:auth,'content-type':'application/json'},
+        body:JSON.stringify({connector:source.id,enabled:true,generation:''})});
+      assert.equal(enable.status,200);
+      const client=projectClient({url:base,company:source.company,token:source.token});
+      const snapshot=await client.context('1'),e=snapshot.experiment;
+      async function report(status,value){
+        return client.analysis(snapshot,{schemaVersion:1,analysisId:randomUUID(),demandId:'1',segment:e.segment,configVersion:e.configVersion,
+          generatedAt:new Date().toISOString(),skill:{id:policy.skill,version:policy.version},question:{id:policy.question,label:'有效线索核查'},
+          scope:{...e.ordinary,placements:e.placements,armIds:e.arms.map(a=>a.id),aggregation:policy.aggregation},
+          provenance:{provider:policy.provider,jobRef:'sample',coverage:'complete',dataThrough:day(7)},
+          facts:[{key:'valid',label:'有效线索数量',unit:'条',values:Object.fromEntries(e.arms.map((a,i)=>[a.id,25+i]))}],
+          qualityChecks:[{key:policy.check,label:'残留重复线索',value,unit:policy.unit,status}],
+          limitations:[],inferences:[],recommendations:[]});
+      }
+      await report('review',2);
+      await open('1');
+      await q('.vm-form textarea').fill(compound);
+      await q('.vm-form [type=submit]').click();
+      await visible('.vr-plan',/核查来源.*线索质量核查/);
+      await visible('.vr-plan',/通过条件为残留重复线索 0 条/);
+      assert.equal(await q('.vr-plan input').isChecked(),true);
+      await shot('07-combined');
+      await q('.vc-review[open] [type=submit]').click();
+      await visible('.vc-saved',/已记录 2 项/);
+      await visible('[data-va-waiting]',/已配对 3\/3 天.*核查未通过/);
+      assert.equal(await q(card).count(),0);
+      await shot('08-not-ready');
+      await browser.close();browser=null;
+      await new Promise(done=>setTimeout(done,1400));
+      assert.equal(count(),0);
+      await report('ok',0);
+      const end=Date.now()+12000;
+      while(!count()&&Date.now()<end)await new Promise(resolve=>setTimeout(resolve,100));
+      assert.equal(count(),1);
+      await stop();await start();
+      await open('attention');
+      await visible(card,/去重/);
+      await q(card+' [data-va=evidence]').click();
+      for(const match of [/先不放量/,/残留 0 条/,/线索质量核查/,/基线 3\/3 天/,/干预后 3\/3 天/])await visible('.va-receipt',match);
+      await shot('09-approved-check');
+      assert.equal(count(),1);
+      assert.deepEqual(errors,[]);
+      console.log('PASS compound condition confirmed from text, with 3 paired days no reminder on failed deduplication, one after a matching check with Chromium closed and restart');
+      return;
+    }
+    await open('1');
     await q('.vm-form textarea').fill(compound);
     await q('.vm-form [type=submit]').click();
     const preview=q('.vc-review[open]');
@@ -231,4 +285,4 @@ async function verifyWorker(){
     console.log('PASS generated Worker on local SQLite, numeric and text off switches, read-only route, scheduled twice, one event, no app bearer or revoked access');
   }finally{db.close();}
 }
-verifyWorker().then(verify).catch(e=>{console.error(e);process.exitCode=1;});
+verifyWorker().then(()=>verify(true)).then(()=>verify()).catch(e=>{console.error(e);process.exitCode=1;});

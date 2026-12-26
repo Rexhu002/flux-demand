@@ -47,7 +47,7 @@ globalThis.ProjectReviews=(()=>{
     host.classList.add('vr-plan');
     host.innerHTML='<strong></strong><small data-vr-scope></small><span data-vr-time></span>'+
       '<span class="vr-check" data-vr-check></span><small data-vr-hint></small>'+
-      '<label><input type="checkbox" checked><span>满足全部条件后提醒一次</span></label>';
+      '<label><input type="checkbox" checked><span>启用站内提醒</span></label>';
     const choice=host.querySelector('label'),toggle=host.querySelector('input');
     const text=(selector,value)=>{
       const el=host.querySelector(selector);
@@ -87,7 +87,7 @@ globalThis.ProjectReviews=(()=>{
         c.method==='did'&&'DID 基线 '+c.baselineDays+'/'+c.expected.pre+' 天',c.gaps?.[0]?.text]):'';
       text('[data-vr-time]',mismatch?'当前是普通实验，无法核对干预后的天数':waiting||c?.gaps?.[0]?.text);
       const check=offer?words(['核查来源 '+offer.source,'全部版位和实验臂',c?.method==='did'&&'仅核查干预后',
-        '重复线索残留为 0 条',offer.maxAgeMinutes+' 分钟内有效']):'';
+        '通过条件为残留重复线索 0 条',offer.maxAgeMinutes+' 分钟内有效']):'';
       text('[data-vr-check]',check);
       const hint=rules.map(r=>ProjectFocus.waitHint(r,!!offer)).join('。');
       text('[data-vr-hint]',declined||recording?'仅保留原话，不设提醒':qualified?'同次决定还有限定，请将复核前提写在同一条待办中。本次仅记录。':mismatch?'保留约定，需人工核对':
