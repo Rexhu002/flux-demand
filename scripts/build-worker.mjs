@@ -9,8 +9,22 @@ for(const file of releaseFiles().filter(file=>file.startsWith('dist/'))){
 }
 const artifact=readFileSync('outputs/flowdesk.tar.gz').toString('base64');
 const bundles={},assetVersions=prepareWebAssets(assets,bundles);
-const modules=['dist/followup.js','dist/home-series.js','dist/project-docs.js','dist/access-policy.js','server/sid-storage.mjs','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/experiment-sources.mjs','server/assistant-ai.mjs','server/im-settings.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','dist/segment-model.js','dist/experiment-core.js','dist/agent-intent.js','dist/agent-actions.js','server/agent-memory.mjs','adapters/project/contract.mjs','server/experiment-review.mjs','dist/brief-metrics.js','server/analysis-questions.mjs','server/review-checks.mjs','server/decision-review.mjs','server/agent-projects.mjs','server/agent.mjs','dist/memory-extract.js','dist/memory-proof.js','dist/memory-recovery.js','dist/memory-matches.js','dist/project-sense.js','dist/memory-model.js','dist/project-focus.js','server/project-memory.mjs','server/review-events.mjs','server/project-editions.mjs','server/project-materials.mjs','server/project-lineage.mjs','server/project-corrections.mjs','server/project-history.mjs','server/member-access.mjs'];
-const worker=modules.map(path=>readFileSync(path,'utf8').replace(/^import [^\n]+;$/gm,'')).join('\n')+'\nconst assetVersions='+JSON.stringify(assetVersions)+';\n'+workerAssets(assets,bundles)+'\nconst artifact='+JSON.stringify(artifact)+';\n'+`
+const modules=['dist/followup.js','dist/home-series.js','dist/project-docs.js','dist/access-policy.js','server/sid-storage.mjs','server/identity.mjs','dist/hive-fields.js','server/hive-board.mjs','server/experiment-sources.mjs','server/assistant-ai.mjs','server/im-settings.mjs','server/assistant-im.mjs','server/demo.mjs','server/visibility.mjs','server/usage.mjs','server/audit.mjs','server/activity-access.mjs','server/restore.mjs','server/api.mjs','dist/team-policy.js','server/team-access.mjs','server/deployment.mjs','dist/demand-timeline.js','dist/segment-model.js','dist/experiment-core.js','dist/agent-intent.js','dist/agent-actions.js','server/agent-memory.mjs','adapters/project/contract.mjs','server/experiment-review.mjs','dist/brief-metrics.js','server/lead-review.mjs','server/analysis-questions.mjs','server/correction-candidates.mjs','server/agent-evidence.mjs','server/review-checks.mjs','server/decision-review.mjs','server/agent-projects.mjs','server/agent.mjs','dist/memory-extract.js','dist/memory-proof.js','dist/memory-recovery.js','dist/memory-matches.js','dist/project-sense.js','dist/memory-model.js','dist/project-focus.js','server/project-memory.mjs','server/review-events.mjs','server/project-editions.mjs','server/project-materials.mjs','server/project-lineage.mjs','server/project-corrections.mjs','server/project-history.mjs','server/member-access.mjs'];
+// These ES modules have private helpers with common names. Keep those names
+// local when packaging for the single-file Worker. Only named exports cross.
+const isolated=new Set(['server/lead-review.mjs','server/correction-candidates.mjs','server/agent-evidence.mjs']);
+function workerModule(path){
+  const source=readFileSync(path,'utf8');
+  for(const match of source.matchAll(/^import .*?['"](\.[^'"]+)['"];$/gm)){
+    const dependency=new URL(match[1],new URL(path,'file:///')).pathname.slice(1);
+    if(!modules.includes(dependency))throw new Error('Worker dependency missing for '+path+': '+dependency);
+  }
+  const body=source.replace(/^import [^\n]+;$/gm,'');
+  if(!isolated.has(path))return body;
+  const names=[...body.matchAll(/^export (?:async )?(?:function|const) (\w+)/gm)].map(m=>m[1]).join(',');
+  return 'const {'+names+'}=(()=>{\n'+body.replace(/^export /gm,'')+'\nreturn {'+names+'};})();\n';
+}
+const worker=modules.map(workerModule).join('\n')+'\nconst assetVersions='+JSON.stringify(assetVersions)+';\n'+workerAssets(assets,bundles)+'\nconst artifact='+JSON.stringify(artifact)+';\n'+`
 export default {async scheduled(event,env){
   try{await tickExperimentSources(env.DB,env);}
   finally{
