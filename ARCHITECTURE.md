@@ -2,18 +2,52 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+### V2.1 从项目首屏到人工复核
+
+- [今日工作台](dist/project-today.js)复用项目进度、个人提醒和结项收件箱。`summary=projects` 与 `count=projects` 仅多给项目和计数。沿用原有已读、暂缓和撤权过滤，订正按最近 100 个项目显示，按需进收件箱。浏览器隐藏时清空，不另建任务库。
+- [简报](dist/project-brief.js)以项目版本、手记与跟进标记、回执和草稿内容核对选定项目。`view=attention&brief=1` 仅返回简报所需的授权投影，一批最多 12 项。复制动作复查，不发布消息。
+- [应用证据](server/agent-evidence.mjs)复用承接、引用权限，逐跳截断。[回执](server/analysis-questions.mjs)按问题和方法区分历史，沿用[实验算法](dist/experiment-core.js)和[普通实验有效线索核对](server/lead-review.mjs)。[上游订正](server/correction-candidates.mjs)独立授权，验签后仍走现有人工订正事务。
+- 集成验证包括[今日目录](.github/qa/project-space.cjs)、[多选草稿](.github/qa/project-brief-drafts.cjs)、[两期与线索](.github/qa/project-inspections.cjs)、[订正](.github/qa/project-corrections.cjs)及[三十日回放](tests/project-replay.test.mjs)。自托管和 Worker 复用同一业务代码，Worker 不接受外部服务 Bearer。
+
+### V2 项目承接与复核
+
+用户路径、接口示例、启停与升级见[接入与演练说明](scripts/项目承接与复核.md)。新增功能继续复用一个 Node 服务、Worker 入口和数据库。没有并行取数作业或额外的模型服务。
+
+| 要改的行为 | 核心与入口 | 关键验证 |
+| --- | --- | --- |
+| 约定拆分、配对日与核查前提 | [条件](dist/project-focus.js) / [拆句](dist/project-sense.js) / [批准的复核条件](server/review-checks.mjs) / [后台提醒](server/review-events.mjs) | [核查匹配](tests/review-verification.test.mjs)与[后台生命周期](tests/review-events.test.mjs) |
+| 固定文档与可见性 | [历史入口](server/project-history.mjs) / [版本保存](server/project-editions.mjs) / [版本与资料展示](dist/project-history.js) | [文档留存](tests/project-editions.test.mjs) |
+| PRD 阅读范围 | [资料回执](server/project-materials.mjs) / [授权应用客户端](adapters/project/client.mjs) | [材料版本与撤权](tests/project-materials.test.mjs) |
+| 项目关系与引用 | [承接](server/project-lineage.mjs) / [跨期展示](dist/project-lineage.js) / [本项目引用](dist/project-citations.js) | [多跳权限](tests/project-lineage.test.mjs)与[规模演练](tests/project-history-scale.test.mjs) |
+| 结项依据变化 | [订正及人工决定](server/project-corrections.mjs) / [预览与核对](dist/project-corrections.js) | [并发与历史](tests/project-corrections.test.mjs) |
+| 个人工作偏好 | [浏览器白名单与预览](dist/preferences.js) | [跨公司迁移](tests/portable-preferences.test.mjs) |
+
+`/api/project-memory` 的历史视图通过 `member-access` 核验管理身份，复用可见共享项目集合。浏览器用原手记版本、文档版及回执定位证据。文内普通链接只作本项目跳转。跨项目引用另需明确关系，文档已有本地核对请求时捎带一位可见性标记，有引用再取经授权的摘要。过期或撤权的证据不进入模型上下文。
+
 ### V2 本地分析与早间简报
 
-[服务入口](server/agent.mjs)绑定公司、启用批次和项目范围。[项目通道](server/agent-projects.mjs)对应用只开放授权项目快照和分析回执，对管理用户提供本段汇总与历史。[日期窗口](server/experiment-sources.mjs)和原外部取数共用分组及完整日规则。写入[独立分析表](drizzle/0032_project_analysis.sql)前重查权限和版本。分析与[早间简报](dist/project-brief.js)不改变项目或实验结论。
+[服务入口](server/agent.mjs)绑定公司、启用批次和项目范围。[项目通道](server/agent-projects.mjs)按应用授权开放项目快照、复核和分析回执，对管理用户提供本段汇总与历史。[日期窗口](server/experiment-sources.mjs)和原外部取数共用分组及完整日规则。写入[独立分析表](drizzle/0032_project_analysis.sql)前重查权限和版本。分析与[早间简报](dist/project-brief.js)不改变项目或实验结论。
+
+[按问题读取](server/analysis-questions.mjs)复用不可变回执、项目版本和有效来源授权。按生成时间和入库序号选择每个问题的最新回传。简报只取当前页的必要字段。单项目读取还可定位上次同口径的完整回执。Agent 和网页通过相同的查询核对依据。未指定问题的旧回传按 Skill 分组，不改写数据库。[命令行](adapters/project/cli.mjs)与 [Skill](skills/flowdesk/SKILL.md)使用现有项目客户端，[命令行测试](tests/project-cli.test.mjs)在独立子进程中执行。
+
+[决定与引用](dist/project-analysis-notes.js)将人工确认的文字交给[手记模型](dist/memory-model.js)和[项目记忆](server/project-memory.mjs)。`analysisReceipt` 只定位一份回传。保存时与问题列表使用同样的排序和授权，读原文或切换最新时分别校验。原有复核、跟进和[周报](dist/reports.js)沿手记编号与版本回查，周报只保存人工文字和指针。[浏览器回归](.github/qa/project-analysis-notes.cjs)覆盖提交冲突、原版回读、周报草稿、导出与撤权。
+
+项目通道的 `sharedMemory` 同时处理最近 5 条和指定版本的单条查询。后者独立授权，使用复核或周报中的 `id` 和 `version`。两者在最后一条查询中核对项目版本、可见性及读取应用的授权。关联分析另行核对来源。
 
 [接入说明](scripts/项目分析接入.md) · [本地客户端与校验](adapters/project/client.mjs) · [隔离演练](adapters/project/check.mjs) · [接口测试](tests/project-bridge.test.mjs) · [浏览器验证](.github/qa/project-bridge.cjs)
 
 ### V2 项目提醒
 
+- [决定复核](server/decision-review.mjs)与[分析问题列表](server/analysis-questions.mjs)共用授权、问题标识、最新回执与范围比较。只读 API 与后台共用同一判断。后台仅把原始和触发回执的内部编号写入事件，展示时重新查权并取回两个确切版本。个人核对另存核对时的回执，避免后续版本被标为已读。见[增量迁移](drizzle/0034_decision_reviews.sql)、[两进程与权限测试](tests/decision-review.test.mjs)和[闭页演练](.github/qa/project-decision-review.cjs)。
+- [后台核对](server/review-events.mjs) 从 [0033](drizzle/0033_project_reviews.sql) 的游标分批读取当前约定，按公司、项目、原作者合并，使用 [同一只读复核](server/experiment-review.mjs)。Node 启动时和周期运行，Worker 复用 `scheduled`。不创建取数任务。写入前同条 SQL 复核授权、手记头版本、项目、跟进、数据版本和来源，唯一键为手记版本的 `seq`。删除项目使手记脱离时删除相关提醒。
+- [提醒列表](dist/project-attention.js)和[个人提醒读取](dist/project-reviews.js)按账号与公司合并服务端事件和其他本地提示。项目目录仅读数量，单项目没有开放约定时复用已有概览。用 `GET /api/project-memory?view=reviews` 取回历史依据和仍可见的原文，个人处理通过事件版本比较后更新。见 [后台复核接口](scripts/项目分析接入.md#后台复核与站内提醒)、[并发测试](tests/review-events.test.mjs)和[关闭浏览器演练](.github/qa/project-review.cjs)。
+
 - [输入与范围](dist/project-sense.js)识别可分开的短句、待办草稿和需复核的放量决定。[核对框](dist/project-capture.js)由手记和对话复用，确认后通过 [store](dist/memory-store.js) 调用 [同一命令模型](dist/memory-model.js)。服务端 [project-memory](server/project-memory.mjs) 用一次带版本与权限校验的批量插入和同事务审计。使用原表和幂等键，无新增迁移。公开演练一次写入本地存储。
 - `POST /api/project-memory?id=…` 的 `op=capture` 接受 `demandVersion`、`eventId`、可选 `via=chat`、1 至 6 个 `parts`。每项仅含 `kind` 与 `text`，每项最多 500 字，合计最多 2,000 字。回执 `items` 按确认顺序，各有独立版本。新增本地手记类型 `action`，公司 IM 的 `memory.propose` 仍使用原类型集合。
 - `GET /api/project-memory?id=…&view=capture&thread=…&version=…` 核对当前项目可见范围与指定手记最新版本。按需读取同次仍有效的记录。分页首屏在决定可能缺失时可附加一对 `decisionPair`，补查最多 32 条本段相关放量决定。分页游标、筛选导出和历史版本不混入补查内容。
-- [实验快照](dist/project-writer.js)用已有概览的数字字段计算配对天数。[关注条件](dist/project-focus.js)在截短手记前识别等待条件，以项目实验配置的变化标记核对，标记不用于鉴权。数值比较、分段和轮询沿用原逻辑。[材料选择](dist/project-attachments.js)只在用户展开后按问题和当前已读记录排序，不改变模型请求和授权边界。
+- [实验计算](dist/experiment-core.js)提供工作区 SID、日观测与指标组聚合、分流检查、配对和日期窗口。[外部概览](server/experiment-sources.mjs)沿用数据库聚合，普通比率同时统计每日分母有效天数。
+- [复核规则](dist/project-focus.js)从以上两种概览组装相同的复核证据。网页的[文档读取](dist/project-writer.js)只添加图文、引用和历史签名。[服务端只读操作](server/experiment-review.mjs)读取当前分段、有效手记、同次决定与已有跟进，使用调用方的授权查询范围，返回前重查项目、记忆、数据和授权版本。无需浏览器和模型。
+- [本地客户端](adapters/project/client.mjs)的 `readReview(demandId)` 对应 `GET /api/agent/v1/projects/{id}/review`。使用单独的 `project.review.read`，详见[复核接入](scripts/项目分析接入.md#读取实验复核)。原始分天与授权回归在 [experiment-review.test.mjs](tests/experiment-review.test.mjs)。
 
 [短追问](dist/project-recall.js) 只针对紧邻的本项目手记回答。通过现有 `history + revision` 按权限重读，查上一决定需复核当前版与前版的头版本一致。草稿、文字和选择不写入业务存储。入口在 `memory-panel.js` 和 `project-chat.js`，模拟站点复用同一只读路径。
 
@@ -28,6 +62,18 @@
 [个人阅读位置](dist/project-reading.js) 按当前工作区、账号与项目隔离。只在浏览器保存时间与最多 1024 对记录、版本摘要值。对照时先匹配未变版本再匹配更新，避免相同时间戳覆盖。项目脉络与本地对话共用当前权限下的记录投影，不从标记还原正文。
 
 `dist/project-focus.js` 负责纯规则，`dist/project-attention.js` 统一组装目录、概览和本地问答。复用 `project-progress.js` 的到期和跟进、`project-inbox.js` 的待确认计数、`project-writer.js` 的分段快照与 `project-docs.js` 的文档依据。展示键只用来识别本地忽略项，不能作为授权凭据。服务端的紧凑投影与演练共用同一组筛选规则。改动请跑 `tests/project-focus.test.mjs`、`tests/project-memory.test.mjs`、`tests/project-agent.test.mjs` 和项目记忆浏览器走查。
+
+## 项目空间 V2.2
+
+| 可操作的入口 | 事实与计算 | 边界 |
+| --- | --- | --- |
+| 复核草稿 | [实验复核](server/experiment-review.mjs) → [确定性草稿](server/review-draft.mjs) → [个人事件](server/review-events.mjs) | 只在已有复核通过时保留主指标数字、比较序号和风险。事件和快照一起写入，不新增后台轮询或模型。读取时重验原作者、来源和当前约定 |
+| 带入编辑 | [预览](dist/project-reviews.js) → [文档编辑](dist/project-writer.js) → [同一快照标识](dist/project-docs.js) | 触发时和重算版分开。仅当前可比版能带入。暂存按标签页、公司、用户和项目隔离，显式保存后走已有项目文档流程 |
+| 上期经验 | [显式承接](server/project-lineage.mjs) → [分组排序](server/project-handover.mjs) → [建项和写方案](dist/project-handover.js) | 一次查询按类别交错分页，终态跟进不作为待办。历史分析适用范围优先真实引用，配置仅作补充。私密、脱离和撤权记录不能作为跨期桥梁 |
+| 引用影响 | [方向与确切版本](server/project-lineage.mjs) → [查去向](server/project-impact.mjs) → [统一面板](dist/project-impact.js) | 项目关系、文档引用、正文的本期版本链接是三种不同依据。跨期只沿未关闭的明确引用继续。原件和处理结果分别展示 |
+| 独立应用 | [只读路由](server/agent-projects.mjs) → [授权裁剪](server/agent-evidence.mjs) → [客户端](adapters/project/client.mjs) | 与人共用业务查询，新增权限单独申请。对应用只给获批范围，不开放个人草稿、跟进正文或已存周报 |
+
+模块进入 Node 与 Worker 构建，沿用 `0037` 数据库。检验新入口用 [主指标草稿](tests/review-draft.test.mjs)、[引用影响](tests/project-impact.test.mjs)、[长链和分页](tests/project-history-scale.test.mjs)、[独立应用](tests/agent-evidence.test.mjs)。部署与演练见[从复核到下一期](scripts/项目承接与复核.md)。
 
 ## 项目空间 V2
 

@@ -77,3 +77,64 @@
 #project-space .va-watch{display:flex;gap:5px 10px;align-items:baseline;flex-wrap:wrap;margin-top:9px;padding-top:9px;border-top:1px solid var(--vline);font-size:.89rem}
 #project-space .va-watch>span:first-child{color:var(--muted)}
 #project-space .va-watch>a{margin-left:auto;flex-shrink:0}
+
+#project-space [data-va-pending]:not([hidden]){padding:1px 6px;color:var(--ink);background:var(--leaf);border-radius:6px;font-size:.78rem;font-weight:600}
+/* Fixed, time-stamped evidence from a completed background check. */
+.va-receipt{padding:10px 14px;background:color-mix(in srgb,var(--leaf) 42%,var(--surface));border-radius:9px}
+#project-space .va-receipt p{display:grid;grid-template-columns:5em minmax(0,1fr);color:var(--ink);margin:0;overflow-wrap:anywhere}
+#project-space .va-receipt p+p{margin-top:6px}
+.va-receipt time{white-space:nowrap}
+.va-receipt p strong{color:var(--muted);font-weight:500}
+.va-receipt .va-risk{padding-top:6px;border-top:1px solid var(--vline)}
+.va-receipt+small{display:block;margin-top:8px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#project-space :is([data-kind=reviewReady],[data-kind=decisionReview]) .va-proof>.v-tools{gap:6px 16px;flex-wrap:wrap}
+.va-compare{font-size:.86rem;line-height:1.5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;color:var(--ink);margin-top:8px}
+.va-compare-row{display:grid;grid-template-columns:1fr 1.2fr 1.2fr;align-items:center;gap:10px;text-align:center;padding:7px 0;border-top:1px solid var(--vline)}
+.va-compare-row:first-child{color:var(--muted);font-size:.82rem}
+.va-compare-row strong{text-align:left;font-weight:550}
+.va-compare-row:not(:first-child)>span:last-child{font-weight:600}
+.va-compare>small{display:block;margin-top:6px}
+.vb-analysis .va-compare{margin:0 0 14px;background:color-mix(in srgb,var(--leaf) 42%,var(--surface));padding:10px 12px;border-radius:9px}
+.vb-analysis .va-compare-row:first-child{border:0;padding-top:0}
+.va-body:has(.va-compare),[data-kind=decisionReview] .va-main{overflow-wrap:anywhere}
+@media(max-width:550px){
+  .va-compare-row{gap:5px;font-size:.82rem;grid-template-columns:.85fr 1.2fr 1.2fr}
+  .va-check-status{display:block}
+  .va-check-status>span{display:none}
+}
+@media(max-width:640px){
+  .va-receipt{padding:10px}
+  #project-space .va-receipt p{display:block}
+  .va-receipt p strong{display:block}
+}
+/* The server holds the trigger snapshot. Only the paper area scrolls. */
+dialog.vr-draft{width:660px}
+.vr-draft :is(header,footer){flex-wrap:nowrap;gap:12px}
+.vr-draft header>div{flex:1;min-width:0}
+.vr-draft header small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.vr-draft footer small{flex:1;min-width:0}
+.vr-draft footer button{flex:none}
+.vr-draft .vw-article{padding:0;overflow-wrap:anywhere;font-size:.91rem;line-height:1.65}
+.vr-draft .vw-article h3{margin:17px 0 6px;font-size:1rem}
+.vr-draft .vw-article .vr-comparisons{padding:0;list-style:none;border-radius:10px;background:var(--leaf);margin:9px 0 14px}
+.vr-comparisons li{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 12px;font-variant-numeric:tabular-nums;padding:9px 12px}
+.vr-comparisons li+li{border-top:1px solid var(--vline)}
+.vr-comparisons li span{flex:1 1 260px;min-width:0}
+.vr-comparisons .exp-delta-down{color:#137450}
+.vr-comparisons .exp-delta-up{color:#ae3235}
+.vr-draft .vw-article blockquote{margin:0 0 8px;color:var(--muted);font-size:.83rem}
+.vr-draft .vw-article ul{margin:5px 0;padding-left:21px}
+.vr-draft .vw-article a{color:var(--forest)}
+.vr-versions{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:9px 20px;background:var(--leaf)}
+.vr-versions strong{flex:1;min-width:118px;font-size:.86rem;font-weight:600}
+.vr-versions button{font-size:.85rem;padding:5px 9px;border-radius:6px}
+.vr-versions button[aria-pressed=true]{background:var(--surface);color:var(--forest);font-weight:640}
+@media(max-width:480px){
+  .vr-draft :is(header,footer,.vm-scroll,.vr-versions){padding:12px 14px}
+  .vr-draft footer small{font-size:.78rem}
+}
+.vw-editor [data-vw-recovery]{margin:0 14px 6px;padding:9px 12px;background:var(--leaf);color:var(--ink);font-size:.89rem;line-height:1.6;border-radius:7px}
+.vw-editor [data-vw-recovery] summary{font-weight:560;cursor:pointer}
+.vw-editor [data-vw-recovery] p{margin:8px 0;max-height:9em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.vw-editor [data-vw-recovery] small{color:var(--muted)}
+.vw-editor:has(.vw-insert[hidden]) [data-vw-recovery]{display:none}

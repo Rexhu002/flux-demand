@@ -30,9 +30,9 @@ test('matches first literal prose line in current saved docs, excluding code, qu
     entry('d','> 公司 AI 生成\nA/B'),entry('e','[回查](#projects/1001/memory/abc/v3)\nA/B'),entry('f','提示',{title:'A/B 复核'}),
     entry('g','无',{previous:[{body:'A/B'}]}),entry('h','示例 AB',{kind:'笔记'})];
   const r=search(docs,{term:'a/b'});
-  assert.deepEqual(r.lines.map(i=>[i.source.id,i.source.line]),[['a',8],['f',undefined]]);
+  assert.deepEqual(r.lines.map(i=>[i.source.id,i.source.line]),[['a',8],['e',2],['f',undefined]]);
   assert.equal(r.lines[0].text,'对照 Ａ／Ｂ 口径');
-  assert.match(r.notice,/已查 7 份文档.*3 份助理稿/);
+  assert.match(r.notice,/已查 7 份文档.*2 份助理稿/);
   assert.equal(r.lines[0].source.mark,ProjectPaper.mark(docs[0]));
   assert.equal(search(docs,{term:'ab',kind:'会议纪要'}).lines.length,0);
   assert.equal(search(docs,{term:'example.test'}).lines.length,0);
@@ -73,4 +73,15 @@ test('only project versions go over the wire, a changed version or failed permis
   workspaceState.access.restricted=true;
   store.load=async()=>{throw Error('must not be called');};
   await assert.rejects(read(row,result.library),{staleWorkspace:true});
+});
+test('adding a project link never hides surrounding saved prose or promotes the quoted title to a fact',()=>{
+  const term='需要核对线索去重',link='[待核实依据](#projects/3/memory/n1/v1)';
+  for(const body of [term+'\n'+link,link+'\n'+term,term+' '+link,link+' '+term]){
+    const d=entry('doc',body);
+    const result=search([d],{term});
+    assert.equal(result.lines.length,1);
+    assert.equal(result.lines[0].text,term);
+    for(const term of ['待核实依据','n1','projects/3'])assert.equal(search([d],{term}).lines.length,0);
+    assert.equal(search([{...d,assistant:'company'}],{term}).lines.length,0);
+  }
 });

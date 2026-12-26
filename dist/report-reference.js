@@ -20,12 +20,18 @@ function reportShareLink(fragment){
   url.search='';url.username='';url.password='';
   if(typeof companyId!=='undefined'&&companyId!=='default')url.searchParams.set('company',companyId);
   if(typeof demoMode!=='undefined'&&demoMode)url.searchParams.set('demo','hive');
+  if(fragment.startsWith('#projects/'))url.searchParams.set('edition','v2');
   url.hash=fragment;
   return url.href;
 }
+function reportMemoryCitation(line){return ProjectDocs.reportMemoryCitation(line);}
 function reportShareMarkdown(markdown){
   return markdown.replace(/^(\[核对实验引用\]\()(#experiments\/\d+\/\d+\?[^\s()]+)(\))$/gm,
-    (_line,left,fragment,right)=>left+reportShareLink(fragment)+right);
+    (_line,left,fragment,right)=>left+reportShareLink(fragment)+right)
+    .replace(/^\[核对(?:决定|下一步).*$/gm,line=>{
+      const ref=reportMemoryCitation(line);
+      return ref?'['+ref.label+']('+reportShareLink(ref.href)+')':line;
+    });
 }
 function referenceExploration(period){
   return typeof reportDates!=='undefined'?reportDates.exploration(period):'';
@@ -40,18 +46,20 @@ function referenceSampleKey(ref){
   return JSON.stringify([ref.segment,ref.method,ref.source,ref.analysisMetric,ref.basis,ref.observation,
     ref.places,p&&[p.start,p.through,p.range,p.excluded||[],p.reason||''],ref.lines]);
 }
-function referenceBrief(ref,links,meeting=false){
+function referenceScopeLabel(ref){
   const kind=ref.method==='did'?'DID 分析':ref.basis==='overview'?'普通实验 · 概览':'普通实验';
+  return ['第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',kind,ref.places.join('、')].filter(Boolean).join(' · ');
+}
+function referenceBrief(ref,links,meeting=false){
   const date=ref.period?'<div class="brief-window">'+esc(ref.period.start+' 至 '+ref.period.through)+
     (ref.period.excluded?.length?'<span>已排除 '+esc(ref.period.excluded.join('、'))+'</span>':'')+
     (referenceExploration(ref.period)?'<span>'+esc(referenceExploration(ref.period))+'</span>':'')+'</div>':'';
-  const meta=['第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',kind,ref.places.join('、')].filter(Boolean);
   const state=referenceState(ref);
   const task=ref.action?'<div class="brief-follow"><strong>'+esc(referenceStatusNames[state]||'待处理')+'</strong> '+esc(ref.action)+
     '<small>'+esc([assignmentDisplay(ref.owner)||'未分配',ref.review&&ref.review+' 复查',ref.result&&'进展 '+ref.result].filter(Boolean).join(' · '))+'</small></div>':'';
   const flag=meeting&&ref.action?(state==='done'?'本次已完成':'仍需讨论'):'';
   return '<section class="brief-reference"><div class="brief-source">'+(flag?'<b>'+flag+'</b>':'')+
-    esc(meta.join(' · '))+'<small>'+esc(ref.date)+' 引用</small></div>'+date+
+    esc(referenceScopeLabel(ref))+'<small>'+esc(ref.date)+' 引用</small></div>'+date+
     '<div class="brief-reading">'+referencePreview(ref.lines.map(s=>s.replaceAll('（SID ）','（当时未记录 SID）')))+
     '</div>'+task+'<div class="brief-links">'+links+'</div></section>';
 }
@@ -100,16 +108,35 @@ function workspaceReferenceLines(stage,period,analysisMetric){
   if(!period){const evidence=standupEvidence(stage,reportToday());if(evidence)lines.push(evidence);}
   return lines.length?lines:['暂无完整日分组数据'];
 }
+// A risk belongs only to its verified workspace pair and the post period.
+// Do not attach aggregate assignment counts or apply a traffic correction to DID.
+function didQuoteWarning(run,pair){
+  const review=pair?.flow?.review;
+  return run?.aggregation==='workspace'&&review?.postOnly&&review.state==='suspect'&&typeof reportReview!=='undefined'?
+    reportReview.detail(pair.flow):'';
+}
 function workspaceDidQuote(stage,id,w,observation){
   const row={...stage,id},window=observation?{...w,observationSource:observation}:w;
   const today=reportToday(),d=didEstimate(row,window,today);
   const arms=knownArms(stage),lines=[];
   if(arms.length)lines.push(arms.map(a=>a.name+(a.sid?'（SID '+a.sid+'）':'（未记录 SID）')).join(' / '));
-  lines.push(didReportLine(row,window,today,d));
+  let warning='',riskPlaces=[];
+  if(window.observationSource!=='daily'&&typeof workspaceSegmentOverview==='function'&&typeof reportReview!=='undefined'){
+    const sources=didSources(stage,window);
+    const selected=window.observationSource?sources.find(s=>s.key===window.observationSource):
+      uniqueDidGroup(stage,sources)?sources[0]:null;
+    if(selected){
+      const g=selected.group,run=workspaceSegmentOverview(stage);
+      const pair=run.overview.didPairs.find(p=>p.split&&p.control===g.controlSid&&p.treatment===g.sid&&!!p.custom===!!g.custom);
+      warning=didQuoteWarning(run,pair);
+      if(warning)riskPlaces=[...pair.flow.review.places].sort();
+    }
+  }
+  lines.push([didReportLine(row,window,today,d),warning].filter(Boolean).join(' · '));
   // Only the observation facts participate in freshness, never translated labels.
   const facts=JSON.stringify([arms.map(a=>[a.role,a.sid]).sort(),window.metric,window.unit,window.start,
     didBaselineEnd(window),window.intervention,window.end,window.baselineScope,window.observationSource,
-    d.pre.dates,d.pre.control,d.pre.treatment,d.post.dates,d.post.control,d.post.treatment]);
+    d.pre.dates,d.pre.control,d.pre.treatment,d.post.dates,d.post.control,d.post.treatment,...(warning?[riskPlaces]:[])]);
   return {lines,facts,estimate:d};
 }
 function workspaceDidChanged(ref,stage,id){
@@ -157,11 +184,12 @@ function didOverviewLines(run,ref){
     const n=p.metricDays?.[key]||p,m=p.values?.[key];
     const name=overviewArm(run,p.treatment)+' 对比 '+overviewArm(run,p.control)+' · '+overviewMetrics[key];
     const dates='干预前 '+n.pre+' 天 / 后 '+n.post+' 天';
-    if(!m)return name+' · '+dates+' · 缺少有效的前后配对数据';
+    const risk=didQuoteWarning(run,p);
+    if(!m)return [name,dates,'缺少有效的前后配对数据',risk].filter(Boolean).join(' · ');
     const fmt=n=>groupNumber(n,unit,false,key);
     const diff=groupNumber(m.effect,unit==='%'?' 个百分点':unit,true,key);
     return [name,dates,'推算日均 '+fmt(m.reference),'实验日均 '+fmt(m.actual??m.reference+m.effect),'净变化 '+diff,
-      m.reference>0?'相对净变化 '+groupNumber(100*m.effect/m.reference,'%',true):'推算值非正，不计算涨幅'].join(' · ');
+      m.reference>0?'相对净变化 '+groupNumber(100*m.effect/m.reference,'%',true):'推算值非正，不计算涨幅',risk].filter(Boolean).join(' · ');
   });
   return [basis,...lines];
 }
@@ -260,6 +288,7 @@ function referenceSummary(row,stage,container,period=null,byGroup=false,focusedP
   }
   // Persist the metric for a like-for-like recheck even after the demand or company default changes.
   const analysisMetric=template?.analysisMetric||demandProfile(stage).primary_metric;
+  const metricOrder=template?.order||globalThis.FlowPreferences?.metricOrder();
   let observation='',windowSpec,groupKeys,didFacts;
   const lines=[],checks=[];
   const combinedDid=method==='did'&&scope.selected.length>1;
@@ -286,7 +315,7 @@ function referenceSummary(row,stage,container,period=null,byGroup=false,focusedP
       const ref={analysisMetric,segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,
         basis:'overview',period:frozen,observation:focusedPair,windowSpec,checks};
       const lines=didOverviewLines(run,ref);
-      return {...ref,lines,...(template?.order?{metricOrder:template.order}:{}),
+      return {...ref,lines,...(metricOrder?{metricOrder}:{}),
         ...(external?{overviewVersion:run.configVersion||''}:{groupKeys:referenceGroupKeys(scoped)})};
     }
     if(focusedPair||run?.overview?.pairs.length){
@@ -295,7 +324,7 @@ function referenceSummary(row,stage,container,period=null,byGroup=false,focusedP
       const frozen=period||{range:'overview',start:pairs.map(p=>p.first).sort()[0],through:pairs.map(p=>p.last).sort().at(-1)};
       return {analysisMetric,segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,
         basis:'overview',period:frozen,flowReview:1,lines:overviewQuoteLines(run,analysisMetric,focusedPair,true),checks,...(focusedPair?{observation:focusedPair}:{}),
-        ...(template?.order?{metricOrder:template.order}:{}),
+        ...(metricOrder?{metricOrder}:{}),
         ...(external?{overviewVersion:run.configVersion||''}:{groupKeys:referenceGroupKeys(scoped)})};
     }
   }
@@ -750,7 +779,9 @@ if(typeof customElements!=='undefined'){
       const stage=allSegments(row).find(s=>s.number===ref.segment);
       const list=lines=>lines.map(line=>'<p>'+esc(line)+'</p>').join('');
       const period=ref.period?referencePeriodText(ref.period):ref.method==='did'?'DID 观测窗口':'分段累计';
-      this.innerHTML='<section class="pool"><h3>核对实验引用 · '+esc(period)+'</h3><div class="citation-comparison"><div><h4>引用时 · '+esc(activityDayFormat.format(new Date(ref.at)))+'</h4>'+list(ref.lines)+'</div><div><h4>当前同口径数据</h4><div role="status">正在核对…</div></div></div></section>';
+      this.innerHTML='<section class="pool"><h3>按原引用范围核对 <span>'+esc(referenceScopeLabel(ref))+'</span></h3>'+
+        '<p class="exp-note">'+esc(period)+'</p><div class="citation-comparison"><div><h4>引用时 · '+esc(activityDayFormat.format(new Date(ref.at)))+
+        '</h4>'+list(ref.lines)+'</div><div><h4>按原范围重算</h4><div role="status">正在核对…</div></div></div></section>';
       const output=this.querySelector('[role=status]');
       try{
         const scope=reportPlacementScope(company,row.id,stage);

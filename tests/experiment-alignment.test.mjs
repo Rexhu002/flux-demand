@@ -6,7 +6,7 @@ import vm from 'node:vm';
 function app(method='did'){
   const c=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},demoMode:false,
     companyId:'demo',companyProfile:{primary_metric:'cost',metricLabel:'消耗'},esc:String,reportToday:()=> '2026-12-13'});
-  for(const file of ['revenue','segment-model','segments','did','group-report','experiments','manual-tracking','analysis-templates',
+  for(const file of ['experiment-core','revenue','segment-model','segments','did','group-report','experiments','manual-tracking','analysis-templates',
     'workflow','inspect','experiment-summary','experiment-report','segment-overview','standup','report-reference']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),c,{filename:file});
   }

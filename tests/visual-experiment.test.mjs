@@ -8,7 +8,7 @@ function app(){
   const c=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},
     customElements:{define:(key,type)=>registry.set(key,type)},companyProfile:{primary_metric:'cost'},
     esc:s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')});
-  for(const file of ['group-report','did','experiments','segment-overview','experiment-report']){
+  for(const file of ['experiment-core','group-report','did','experiments','segment-overview','experiment-report']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),c,{filename:file});
   }
   return {c,registry};

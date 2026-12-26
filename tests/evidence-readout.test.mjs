@@ -7,7 +7,7 @@ function workbench(){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},
     reportToday:()=> '2026-11-30',companyProfile:{primary_metric:'cost',metricLabel:'消耗'},
     esc:value=>String(value??'').replaceAll('<','&lt;'),URL});
-  for(const name of ['revenue','did','segment-model','segments','experiments','group-report','pool']){
+  for(const name of ['experiment-core','revenue','did','segment-model','segments','experiments','group-report','pool']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
   }
   return ctx;

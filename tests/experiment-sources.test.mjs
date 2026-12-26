@@ -329,7 +329,7 @@ test('external report uses an independent navigation key and one snapshot for su
   const elements=new Map();
   const context={HTMLElement:class{},customElements:{define:(key,ctor)=>elements.set(key,ctor)},esc:String,document:{activeElement:null}};
   context.document.addEventListener=()=>{};context.window={addEventListener(){}};
-  for(const name of ['group-report','monitor-diagnostics','inspect','external-experiment','experiment-report']){
+  for(const name of ['experiment-core','group-report','monitor-diagnostics','inspect','external-experiment','experiment-report']){
     runInNewContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),context);
   }
   const controls=context.externalReportControls(27,2,'company');
@@ -753,7 +753,7 @@ test('plan removal preserves the external version and a saved citation retains e
   assert.deepEqual(before.days.map(d=>d.date),['2020-11-20','2020-11-21','2020-11-22']);
   const elements=new Map();
   const ctx=vm.createContext({HTMLElement:class{},customElements:{define:(name,element)=>elements.set(name,element)},document:{addEventListener(){}}});
-  for(const name of ['group-report','experiment-report'])vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
+  for(const name of ['experiment-core','group-report','experiment-report'])vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
   const cite=elements.get('external-experiment').citationLines;
   const citation=cite({data:before,placement:'feed'},'ordinary');
   assert.ok(citation.some(s=>s.includes('对照（SID c1、c2）')&&s.includes('实验（SID t1、t2）')));
@@ -923,6 +923,7 @@ test('overview spans more than one report page and uses the confirmed baseline w
     reads.push(p);
     return h.json('/api/experiment-data?'+new URLSearchParams(p));
   }});
+  vm.runInContext(readFileSync(new URL('../dist/experiment-core.js',import.meta.url),'utf8'),ctx);
   vm.runInContext(readFileSync(new URL('../dist/segment-overview.js',import.meta.url),'utf8'),ctx);
   vm.runInContext(readFileSync(new URL('../dist/report-data.js',import.meta.url),'utf8'),ctx);
   const data=vm.runInContext('reportData',ctx);

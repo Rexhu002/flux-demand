@@ -1,5 +1,7 @@
+import {isProjectHistoryView,projectHistoryApi,projectHistoryPolicy} from './project-history.mjs';
+import {reviewEventsApi,reviewDeliveryEnabled} from './review-events.mjs';
 import {projectMemoryApi,projectTurnCurrent} from './project-memory.mjs';
-import {agentApi} from './agent.mjs';
+import {agentApi,agentSources} from './agent.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {experimentSourceApi} from './experiment-sources.mjs';
 import {sitesDisplayName} from './identity.mjs';
@@ -9,7 +11,7 @@ import '../dist/demand-timeline.js';
 import {visibilityPrincipal} from './visibility.mjs';
 import {usageApi} from './usage.mjs';
 import {auditResponse,isActivityRoute} from './activity-access.mjs';
-import {accountGrants,assignmentDirectory,teamAccessApi} from './team-access.mjs';
+import {companyManager,accountGrants,assignmentDirectory,teamAccessApi} from './team-access.mjs';
 import {workspaceApi} from './api.mjs';
 import {assistantImApi} from './assistant-im.mjs';
 import {assistantAiApi} from './assistant-ai.mjs';
@@ -184,11 +186,11 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(!verified?.subject||!verified.issuer)throw accessError(401,'请先使用授权账号登录');
     const url=new URL(request.url);
     const companyId=url.searchParams.get('company')||'default';
-    verified={...verified,demandPolicy:env.companyPolicies?.get(companyId)};
+    verified={...verified,historyPolicy:projectHistoryPolicy(env,companyId),demandPolicy:env.companyPolicies?.get(companyId)};
     const team=globalThis.FlowTeam;
     const entries=verified.owner?[]:await accountGrants(db,env,verified);
-    const roleFor=id=>verified.owner?team.superRole:[team.superRole,team.adminRole].find(role=>entries.some(e=>e.companyId===id&&e.roleId===role));
-    const managementRole=roleFor(companyId),workAssistant=managementRole===team.superRole;
+    const {manager,roleFor}=companyManager(verified,entries,companyId);
+    const {managementRole,workAssistant,entitlement}=manager;
     const companyGrants=entries.filter(e=>e.companyId===companyId);
     const viewer={
       name:companyGrants.find(e=>e.displayName?.trim())?.displayName.trim()||
@@ -200,10 +202,11 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const person=directory.people.find(p=>p.id===verified.subject);
       if(person&&person.label!==person.id)viewer.name=person.label;
     }
-    const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
-    const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
-    const manager={...verified,managementRole,workAssistant,entitlement};
-    if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name);
+    if(url.pathname==='/api/project-memory'&&isProjectHistoryView(url.searchParams.get('view')))
+      return await projectHistoryApi(request,db,companyId,manager,viewer.name,()=>agentSources(db,env,companyId));
+    if(url.pathname==='/api/project-memory'&&url.searchParams.get('view')==='reviews')
+      return await reviewEventsApi(request,db,env,companyId,manager);
+    if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name,()=>agentSources(db,env,companyId));
     if(url.pathname==='/api/experiment-data'){
       const grant=companyGrants.find(e=>e.roleId===team.memberRole);
       if(!managementRole&&!grant)refuse();
@@ -255,10 +258,11 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(url.pathname.startsWith('/api/assistant/')){
       if(!workAssistant)refuse();
       if(url.pathname==='/api/assistant/im')return await assistantImApi(request,env,companyId,manager,fetch,db);
-      return await assistantAiApi(request,env,fetch,project=>projectTurnCurrent(request,db,companyId,manager,project));
+      return await assistantAiApi(request,env,fetch,project=>projectTurnCurrent(request,db,companyId,manager,project,()=>agentSources(db,env,companyId)));
     }
     if(url.pathname.startsWith('/api/agent/v1/'))
-      return await agentApi(request,db,env,{actor:manager,author:viewer.name,entries:companyGrants});
+      return await agentApi(request,db,env,{actor:manager,author:viewer.name,entries:companyGrants,
+        reviewDelivery:()=>reviewDeliveryEnabled(db,env,companyId,manager)});
     if(managementRole){
       if(isActivityRoute(url.pathname)){
         if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();
@@ -271,7 +275,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
       manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};
       manager.assignmentRoster=new Set(roster.people.map(p=>p.id));
-      return await workspaceApi(request,db,template,manager,{viewer,preferenceOwner:visibilityPrincipal(verified),assignmentPeople:roster.people,assignmentRevision:roster.revision,...(manager.demandPolicy?{selfAssignSubject:manager.demandPolicy.selfAssignOnCreate&&manager.assignmentRoster.has(manager.subject)&&roster.people.find(p=>p.id===manager.subject)?.assignableAs?.includes('owners')?manager.subject:null,placementPresets:manager.demandPolicy.placementPresets,canEditDemandPersonnel:manager.demandPolicy.canEditPersonnel(manager)}:{}),manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
+      return await workspaceApi(request,db,template,manager,{viewer,...(manager.historyPolicy?.corrections?{historyCorrections:true}:{}),preferenceOwner:visibilityPrincipal(verified),assignmentPeople:roster.people,assignmentRevision:roster.revision,...(manager.demandPolicy?{selfAssignSubject:manager.demandPolicy.selfAssignOnCreate&&manager.assignmentRoster.has(manager.subject)&&roster.people.find(p=>p.id===manager.subject)?.assignableAs?.includes('owners')?manager.subject:null,placementPresets:manager.demandPolicy.placementPresets,canEditDemandPersonnel:manager.demandPolicy.canEditPersonnel(manager)}:{}),manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
     }
     if(!entries.length)refuse();
     const companies=await memberCompanies(db,entries);

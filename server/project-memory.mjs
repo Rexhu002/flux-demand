@@ -1,3 +1,6 @@
+import {sharedProjects} from './project-history.mjs';
+import {lineageCorrection,decisionEvidenceState,decisionProofArgs} from './project-lineage.mjs';
+import {referencedEditions} from './project-editions.mjs';
 import '../dist/project-docs.js';
 import '../dist/agent-intent.js';
 import '../dist/memory-extract.js';
@@ -6,22 +9,37 @@ import '../dist/memory-matches.js';
 import '../dist/project-sense.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
+import {reviewCheckFor} from './review-checks.mjs';
+import {agentSourceGuard,analysisCaptureGuard} from './analysis-questions.mjs';
+import {reviewMetric} from './experiment-review.mjs';
+import {reviewSourceKey} from './experiment-sources.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 
 // Read only the experiment configuration needed to bind an explicit watch.
 // All field names are constants. No user-provided SQL paths or copied results.
-export function memoryWatchProjection(command){
-  if(!command||!(command.parts||[command]).some(p=>['action','hypothesis'].includes(p.kind)&&
-    globalThis.ProjectFocus.waitRule(p.text)?.days))return '';
+export function memoryWatchProjection(command,company){
+  const bound=p=>{
+    const rule=globalThis.ProjectFocus.waitRule(p.text);
+    return ['action','hypothesis'].includes(p.kind)&&rule;
+  };
+  if(!command||!(command.parts||[command]).some(bound))return '';
+  return memoryWatchFields(company);
+}
+export function memoryWatchFields(company){
   const paths=globalThis.ProjectFocus.watchFields.map(k=>"'$."+k+"'").join(',');
-  return ',json_extract(d.payload,'+paths+') AS watch';
+  const key=company==='default'?"'default'":'d.company_id';
+  return `,json_extract(d.payload,${paths}) AS watch,
+    (SELECT markdown FROM company_profiles WHERE id=${key}) AS profile,
+    (SELECT source FROM experiment_sources WHERE company=${key}) AS source`;
 }
-export function memoryWatchKey(target){
-  if(!target.watch)return;
+export function memoryWatch(target){
+  if(!target.watch)return {};
   const data=JSON.parse(target.watch);
-  return globalThis.ProjectFocus.watchKey(Object.fromEntries(globalThis.ProjectFocus.watchFields.map((k,i)=>[k,data[i]])));
+  const row=Object.fromEntries(globalThis.ProjectFocus.watchFields.map((k,i)=>[k,data[i]]));
+  return {watchKey:globalThis.ProjectFocus.watchKey(row),watchMetric:reviewMetric(row,target.profile),
+    watchSource:reviewSourceKey(target.source,row)};
 }
-const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
+export const memoryCurrent=`NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand AND n.thread=m.thread AND n.revision>m.revision)`;
 
 // A follow-up is independent once created. Protect only a new or changed
 // source. Existing links must remain editable after withdrawal or a restore.
@@ -68,6 +86,51 @@ export function memoryFollowGuard(company,changes,review){
       AND m.detached=0 AND m.private_to='' AND m.state='open' AND ${memoryCurrent})))`,
     args:[JSON.stringify(links),...args,...args,scope,scope]};
 }
+// Only the explicitly published words and exact journal pointers enter a
+// weekly note. A previous publication remains readable after a correction.
+// A new link must still be a current shared decision/action at commit time.
+export function memoryWeekGuard(company,changes){
+  const links=[];
+  for(const {c,k,v} of changes){
+    if(c!=='demands'||!v?.weeklyNotes)continue;
+    const current=!v.archived&&v.visibility!=='private'&&v.state==='实验中'?1+(v.segmentHistory?.length||0):0;
+    for(const [week,note] of Object.entries(v.weeklyNotes)){
+      for(const ref of note.analysisLinks||[])links.push([k,week,ref.id,ref.version,ref.kind,current]);
+      // A historic edition may only retain references previously published
+      // to this week. Do not introduce a fresh link through a past cutoff.
+      const seen=new Set();
+      for(const edition of note.previous||[])for(const ref of edition.analysisLinks||[]){
+        const key=ref.id+'/'+ref.version+'/'+ref.kind;
+        if(!seen.has(key))links.push([k,week,ref.id,ref.version,ref.kind,-1]);
+        seen.add(key);
+      }
+    }
+  }
+  if(!links.length)return;
+  const table=company?'company_records':'workspace_records';
+  const same=`json_extract(e.value,'$.id')=json_extract(l.value,'$[2]') AND json_extract(e.value,'$.version')=json_extract(l.value,'$[3]')
+    AND json_extract(e.value,'$.kind')=json_extract(l.value,'$[4]')`;
+  return {sql:` AND NOT EXISTS(
+    SELECT 1 FROM json_each(?) l WHERE NOT EXISTS(
+      SELECT 1 FROM ${table} d WHERE ${company?'d.company_id=? AND ':''}d.collection='demands'
+        AND d.record_id=json_extract(l.value,'$[0]') AND (
+        EXISTS(SELECT 1 FROM json_each(d.payload,'$.weeklyNotes."'||json_extract(l.value,'$[1]')||'".analysisLinks') e WHERE ${same})
+        OR (json_extract(l.value,'$[5]')=-1 AND EXISTS(
+          SELECT 1 FROM json_each(d.payload,'$.weeklyNotes."'||json_extract(l.value,'$[1]')||'".previous') old,
+            json_each(old.value,'$.analysisLinks') e WHERE ${same}))
+        OR (json_extract(l.value,'$[5]')=1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)
+          AND json_extract(d.payload,'$.state')='实验中'
+          AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)
+          AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'
+          AND EXISTS(SELECT 1 FROM project_memory m WHERE m.company=? AND m.demand=CAST(d.record_id AS INTEGER)
+            AND m.thread=json_extract(l.value,'$[2]') AND m.revision=json_extract(l.value,'$[3]') AND m.kind=json_extract(l.value,'$[4]')
+            AND m.state='open' AND m.private_to='' AND m.detached=0 AND ${memoryCurrent}
+            AND json_extract(m.payload,'$.segment')=json_extract(l.value,'$[5]')
+            AND json_extract(m.payload,'$.analysisReceipt') IS NOT NULL
+            AND NOT EXISTS(SELECT 1 FROM demand_visibility a WHERE a.company_id=m.company AND a.demand_id=m.demand AND a.is_private=1)))
+      )))`,args:[JSON.stringify(links),...(company?[company]:[]),company||'default']};
+}
+
 // An excerpt belongs to the first edition. Later decisions may replace its
 // meaning without inheriting its source or making that line a new candidate.
 const memoryRoot=`JOIN project_memory root ON root.company=m.company AND root.demand=m.demand
@@ -145,16 +208,18 @@ export async function memoryAssociations(db,scope,keys,privateTo,candidates,docI
   });
 }
 
+const evidenceFlags=value=>value?{evidencePending:true,...(value===2?{evidenceUnavailable:true}:{})}:{};
+
 // Reuse the authenticated, single-snapshot shared version lookup, including
 // the entitlement revision. The Request stays inside the application.
-export async function projectTurnCurrent(request,db,company,actor,project){
+export async function projectTurnCurrent(request,db,company,actor,project,sources){
   const url=new URL('/api/project-memory',request.url);
   url.search=new URLSearchParams({id:project.id,view:'versions',shared:1});
   if(project.notes.length)url.searchParams.set('threads',project.notes.map(n=>n.id).join(','));
   try{
-    const data=await (await projectMemoryApi(new Request(url),db,company,actor)).json();
+    const data=await (await projectMemoryApi(new Request(url),db,company,actor,undefined,sources)).json();
     return data.version===project.version&&!data.personal&&!data.archived&&data.items.length===project.notes.length&&
-      project.notes.every(n=>data.items.some(m=>n.id===m.id&&n.version===m.version&&m.state==='open'));
+      project.notes.every(n=>data.items.some(m=>n.id===m.id&&n.version===m.version&&m.state==='open'&&!m.evidencePending));
   }catch(error){
     if([401,403,404].includes(error.status))return false;
     throw error;
@@ -163,7 +228,7 @@ export async function projectTurnCurrent(request,db,company,actor,project){
 
 // Project records are an independent revision stream. A note cannot stale an IM
 // suggestion, fire a data-source trigger or overwrite another demand field.
-export async function projectMemoryApi(request,db,company,actor,author){
+export async function projectMemoryApi(request,db,company,actor,author,sources){
   const model=globalThis.FlowMemory,principal=visibilityPrincipal(actor);
   const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   function fail(status,message){throw Object.assign(Error(message),{status});}
@@ -173,7 +238,9 @@ export async function projectMemoryApi(request,db,company,actor,author){
   const qs=new URL(request.url).searchParams,rawId=qs.get('id'),id=Number(rawId);
   const view=qs.get('view'),lessons=view==='lessons',attention=view==='attention';
   const signals=lessons||attention||view==='signals',ids=(qs.get('ids')||'').split(',');
-  const activity=qs.has('activity');
+  const activity=qs.has('activity'),brief=qs.has('brief');
+  if(brief&&(!attention||qs.get('brief')!=='1'||ids.length>12||new Set(ids).size!==ids.length||
+    [...qs.keys()].some(k=>!['company','view','ids','brief'].includes(k)||qs.getAll(k).length!==1)))invalid();
   if(activity&&(view!=='signals'||qs.get('activity')!=='1'||new Set(ids).size!==ids.length||
     [...qs.keys()].some(k=>!['company','view','ids','activity'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const valid=k=>Number.isSafeInteger(Number(k))&&Number(k)>0&&String(Number(k))===k;
@@ -184,6 +251,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
   }
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
+
   const story=view==='story',overview=view==='overview',capture=view==='capture';
   if(capture&&(post||!model.validId(qs.get('thread'))||!valid(qs.get('version'))||
     [...qs.keys()].some(k=>!['company','id','view','thread','version'].includes(k)||qs.getAll(k).length!==1)))invalid();
@@ -204,9 +272,12 @@ export async function projectMemoryApi(request,db,company,actor,author){
   if(qs.has('work')&&(!shared||!versions||!work))invalid();
   if(qs.has('shared')&&(!shared||post||(!versions&&view!==null)||qs.getAll('shared').length!==1||
       !versions&&[...qs.keys()].some(k=>!['id','company','shared','limit'].includes(k)||qs.getAll(k).length!==1)))invalid();
+  const citationHint=qs.has('citationDoc')||qs.has('citationRevision');
+  if(citationHint&&(!versions||shared||!model.validId(qs.get('citationDoc'))||qs.get('citationDoc').length>64||
+      !valid(qs.get('citationRevision'))))invalid();
   if((versions||attachments||qs.has('threads')||qs.has('feedback'))&&(!versions&&!attachments||post||
      attachments&&qs.has('feedback')||
-     [...qs.keys()].some(k=>!['id','company','view','threads','feedback','shared','work'].includes(k)||qs.getAll(k).length!==1)))invalid();
+     [...qs.keys()].some(k=>!['id','company','view','threads','feedback','shared','work','citationDoc','citationRevision'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const exporting=qs.has('export');
   if(exporting&&(post||qs.get('export')!=='1'||qs.getAll('export').length!==1||
     ['history','revision','withdrawn','view'].some(k=>qs.has(k))||['kind','q','before','limit'].some(k=>qs.getAll(k).length>1)))invalid();
@@ -254,11 +325,19 @@ export async function projectMemoryApi(request,db,company,actor,author){
     const groups=new Map();
     for(const r of results){
       if(!groups.has(r.id))groups.set(r.id,{demand:r.id,version:r.version,notes:[]});
-      if(r.payload)groups.get(r.id).notes.push({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq});
+      if(r.payload)groups.get(r.id).notes.push(decodeNote(r));
     }
     return groups;
   }
   const current=memoryCurrent;
+  // The policy controls access to amendment details, never whether a
+  // disputed decision can become verified on its own. Check a single set of
+  // current grants across each visible page, including predecessor projects.
+  // Keep these live flags out of the stored note and its later revisions.
+  const checkSource=!post&&sources&&(!signals||lessons)&&!extracts&&(!versions||qs.has('threads'));
+  const proofArgs=checkSource?await decisionProofArgs(company,sources,lessons?ids:[rawId]):[];
+  const warning=post?'':`,${decisionEvidenceState(checkSource)} evidencePending`;
+  const decodeNote=r=>({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq,...evidenceFlags(r.evidencePending)});
   if(attachments){
     // Check the selected threads and the project in the same read. A newer
     // note elsewhere in the journal does not invalidate these exact editions.
@@ -267,41 +346,52 @@ export async function projectMemoryApi(request,db,company,actor,author){
     const [v]=await query(`SELECT d.record_version AS version,
       (SELECT json_group_array(m.payload) FROM project_memory m
        WHERE m.company=? AND m.demand=? AND m.private_to='' AND m.detached=0 AND m.state='open'
-       AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) notes ${guard}
+       AND m.thread IN (SELECT value FROM json_each(?)) AND ${current} AND NOT (${decisionEvidenceState(checkSource)})) notes ${guard}
       AND COALESCE(a.is_private,0)=0 AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)`,
-      [company,id,JSON.stringify(ids),...args]);
+      [company,id,JSON.stringify(ids),...proofArgs,...args]);
     if(!v)fail(404,'项目不存在或不可用');
     const byId=new Map(JSON.parse(v.notes).map(raw=>{const n=JSON.parse(raw);return [n.id,n];}));
     return reply({version:v.version,personal:false,archived:false,items:ids.map(id=>byId.get(id)).filter(n=>n&&!n.personal).map(model.excerpt)});
   }
+  // Do not aggregate task discussions and revisions into the read marker.
+  const taskView=`json_object('id',f.record_id,
+        'updatedAt',json_extract(f.payload,'$.updatedAt'),'status',json_extract(f.payload,'$.status')
+        ${work||brief?`,'owner',json_extract(f.payload,'$.owner'),'dueDate',json_extract(f.payload,'$.dueDate'),'text',json_extract(f.payload,'$.text'),
+        'sourceDoc',json_extract(f.payload,'$.sourceDoc'),'sourceDocMark',json_extract(f.payload,'$.sourceDocMark')`:''})`;
   if(versions){
     // A read-only check just before turning a local answer into a document.
     // Scope all citations and the authorized project to one SQLite snapshot.
     const idsFor=k=>qs.has(k)?qs.get(k).split(','):[];
     const threads=idsFor('threads'),feedback=idsFor('feedback');
     if(threads.length+feedback.length>30||[threads,feedback].some(a=>new Set(a).size!==a.length||!a.every(model.validId)))invalid();
-    const [v]=await query(`SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
+    const hint=citationHint&&actor.historyPolicy?.links&&actor.historyPolicy.documents?sharedProjects(company,actor):null;
+    const [v]=await query(`${hint?.cte||''} SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
       COALESCE(json_extract(d.payload,'$.archived'),0) archived,
+      ${hint?`EXISTS(SELECT 1 FROM project_links l
+        JOIN visible p ON p.project=l.parent JOIN visible t ON t.project=l.child
+        JOIN project_citations c ON c.company=l.company AND c.edge=l.edge AND c.closed_at IS NULL
+        JOIN project_memory m ON m.seq=c.source_seq AND m.company=l.company AND m.demand=CAST(l.parent AS INTEGER)
+          AND m.detached=0 AND m.private_to=''
+        WHERE l.company=? AND l.child=d.record_id AND l.closed_at IS NULL AND c.document=? AND c.edition=?) hasCitations,`:''}
       ${shared?`(SELECT COALESCE(max(m.seq),0) FROM project_memory m
         WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to='') AS cutoff,`:''}
-      (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state))
+      (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state,'evidencePending',${decisionEvidenceState(checkSource)}))
         FROM project_memory m WHERE m.company=? AND m.demand=? AND m.detached=0 AND
         (m.private_to='' OR m.private_to=?) AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) AS notes,
-      CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(json_object('id',f.record_id,
-        'updatedAt',json_extract(f.payload,'$.updatedAt'),'status',json_extract(f.payload,'$.status')
-        ${work?`,'owner',json_extract(f.payload,'$.owner'),'dueDate',json_extract(f.payload,'$.dueDate'),'text',json_extract(f.payload,'$.text'),
-        'sourceDoc',json_extract(f.payload,'$.sourceDoc'),'sourceDocMark',json_extract(f.payload,'$.sourceDocMark')`:''}))
+      CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(${taskView})
         FROM ${scoped?'company_records':'workspace_records'} f
         WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' ${work?'':'AND f.record_id IN (SELECT value FROM json_each(?))'}
         AND json_extract(f.payload,'$.demandId')=?) END AS tasks ${guard}`,
-      [...(shared?[company,id]:[]),company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),
+      [...(hint?[...hint.keys,company,qs.get('citationDoc'),+qs.get('citationRevision')]:[]),
+        ...(shared?[company,id]:[]),...proofArgs,company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),
         ...(work?[]:[JSON.stringify(feedback)]),id,...args]);
     if(!v)fail(404,'未找到可查看的项目');
     // Only the opaque comparison value and the explicitly cited task
     // pointers leave this request. Never expose the internal task projection.
     const all=JSON.parse(v.tasks);
     return reply({version:v.version,personal:!!v.personal,archived:!!v.archived,...(shared?{cutoff:v.cutoff}:{}),
-      ...(work?{workMark:model.workMark(all)}:{}),items:JSON.parse(v.notes),
+      ...(citationHint?{hasCitations:!!v.hasCitations}:{}),
+      ...(work?{workMark:model.workMark(all)}:{}),items:JSON.parse(v.notes).map(({evidencePending,...n})=>({...n,...evidenceFlags(evidencePending)})),
       feedback:all.filter(f=>feedback.includes(f.id)).map(({id,status,updatedAt})=>({id,status,updatedAt}))});
   }
   if(lessons){
@@ -319,14 +409,36 @@ export async function projectMemoryApi(request,db,company,actor,author){
       WHERE m.company=? AND m.demand<>? AND m.detached=0 AND m.private_to=''
         AND ((m.kind='decision' AND m.state='open') OR (m.kind='blocker' AND m.state='resolved')
           OR (m.kind='hypothesis' AND m.state IN ('supported','refuted'))) AND ${current}
-    ) SELECT v.id,v.version,r.seq,m.payload FROM visible v
+    ) SELECT v.id,v.version,r.seq,m.payload${warning} FROM visible v
       LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=3
-      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,id,company,id]);
+      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,id,company,id,...proofArgs]);
     const groups=projectGroups(results);
     if(!groups.has(id))fail(404,'未找到可查阅历史的共享项目');
     const {version}=groups.get(id);
     groups.delete(id);
     return reply({version,projects:[...groups.values()].map(({demand,version,notes})=>({demand,version,...model.lessons(notes)}))});
+  }
+  if(brief){
+    // One authorized snapshot per page. Follow-ups have their own revision
+    // stream, so the demand version alone cannot validate an old next step.
+    const head=kind=>`(SELECT m.payload FROM project_memory m
+      WHERE m.company=? AND m.demand=v.id AND m.detached=0 AND m.private_to='' AND ${current}
+        ${kind?`AND m.kind='${kind}' AND m.state='open' AND COALESCE(json_extract(m.payload,'$.segment'),v.stage)=v.stage`:
+          "AND m.state<>'withdrawn'"} ORDER BY m.seq DESC LIMIT 1)`;
+    const rows=await query(`WITH visible AS MATERIALIZED (
+      SELECT CAST(d.record_id AS INTEGER) id,d.record_version version,
+        COALESCE(json_array_length(d.payload,'$.segmentHistory'),0)+1 stage ${guard}
+        AND COALESCE(a.is_private,0)=0 AND COALESCE(json_extract(d.payload,'$.archived'),0)=0
+        AND COALESCE(json_extract(d.payload,'$.state'),'') NOT IN ('已结束','已完成','已回收')
+    ), tasks AS (
+      SELECT v.id,json_group_array(${taskView}) records FROM ${scoped?'company_records':'workspace_records'} f
+      JOIN visible v ON v.id=json_extract(f.payload,'$.demandId')
+      WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' GROUP BY v.id
+    ) SELECT v.id,v.version,t.records,${head()} note,${head('decision')} decision,${head('blocker')} blocker
+      FROM visible v LEFT JOIN tasks t ON t.id=v.id`,[...args,...(scoped?[company]:[]),company,company,company]);
+    return reply({company,projects:rows.map(r=>model.brief(r.id,r.version,{
+      note:JSON.parse(r.note),decision:JSON.parse(r.decision),blocker:JSON.parse(r.blocker)
+    },JSON.parse(r.records||'[]')))});
   }
   if(attention){
     // This is a bounded read of the projects the caller can still see. Keep
@@ -411,15 +523,16 @@ export async function projectMemoryApi(request,db,company,actor,author){
       OR json_array_length(d.payload,'$.segmentHistory')>0
     THEN 1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0) END segment
     ${post?",COALESCE(json_array_length(d.payload,'$.logs'),0) AS legacy":''}
-    ${memoryWatchProjection(command)}
+    ${memoryWatchProjection(command,company)}
     ${command?.doc||extracts?",json_extract(d.payload,'$.projectDocs') AS docs":''}
     ${command?.reference?",json_extract(d.payload,'$.reportReferences') AS refs":''}${guard}`,args);
   if(!target)fail(404,'未找到可查看的项目');
   const scope=`m.company=? AND m.demand=? AND m.detached=0 AND ${overview||capture?'m.private_to=?':"(m.private_to='' OR m.private_to=?)"}
       AND EXISTS(SELECT 1 ${guard} AND d.record_version=?)`;
   const keys=[company,id,shared||(overview||capture)&&!target.personal?'':principal,...args,target.version];
-  const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine';
-  const decode=r=>({...JSON.parse(r.payload),seq:r.seq,mine:!!r.mine});
+  const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine'+warning;
+  const fieldArgs=[principal,...proofArgs];
+  const decode=decodeNote;
   if(capture){
     // Require a current anchor in the same audience. A correction replaces an
     // excerpt. A withdrawal, detachment or new decision removes it from the set.
@@ -429,7 +542,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
         SELECT json_extract(a.payload,'$.capture.id') FROM project_memory a
         WHERE a.company=? AND a.demand=? AND a.thread=? AND a.revision=? AND a.detached=0 AND a.private_to=?)
       AND ${current} ORDER BY json_extract(m.payload,'$.capture.part') LIMIT 6`,
-      [principal,...keys,company,id,thread,version,target.personal?principal:'']);
+      [...fieldArgs,...keys,company,id,thread,version,target.personal?principal:'']);
     const items=rows.map(decode);
     if(!items.some(n=>n.id===thread&&n.version===version))conflict();
     return reply({items,version:target.version,personal:!!target.personal});
@@ -452,7 +565,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     if(!Number.isSafeInteger(limit)||limit<1||limit>100||q?.length>100||
        kind&&!Object.hasOwn(model.kinds,kind)||history&&!model.validId(history)||
        before&&(!Number.isSafeInteger(Number(before))||Number(before)<1))invalid();
-    const params=[principal,...keys],conditions=[scope];
+    const params=[...fieldArgs,...keys],conditions=[scope];
     if(span){
       // Keep the "latest edition" test global. A correction or withdrawal
       // after the date range must not resurrect the former edition.
@@ -534,7 +647,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     const heads=span||exporting||story||history||before||q||kind||segment||qs.get('withdrawn')==='1'?[]:
       await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count
         FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
-        SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);
+        SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,...fieldArgs]);
     const firstPage=!span&&!exporting&&!story&&!history&&!before&&!q&&!segment&&qs.get('withdrawn')!=='1';
     const missing=kind==='decision'?!state||state==='open':!kind&&heads.some(h=>
       JSON.parse(h.payload).kind==='decision'&&h.count>items.filter(n=>n.kind==='decision'&&n.state==='open').length);
@@ -546,7 +659,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
         AND m.private_to=? AND m.kind='decision' AND m.state='open' AND ${current}
         AND json_extract(m.payload,'$.segment') IS ?
         AND instr(json_extract(m.payload,'$.text'),'放量')>0 ORDER BY m.seq DESC LIMIT ?`,
-        [principal,...keys,target.personal?principal:'',target.segment,globalThis.ProjectSense.rolloutLimit]);
+        [...fieldArgs,...keys,target.personal?principal:'',target.segment,globalThis.ProjectSense.rolloutLimit]);
       extraDecisions=globalThis.ProjectSense.supplement(recent.map(decode),target.segment,!!target.personal);
     }
     return reply({items,next:rows.length>limit?(span?skip+limit:items.at(-1).seq):null,heads:heads.map(r=>({...decode(r),count:r.count})),
@@ -580,20 +693,32 @@ export async function projectMemoryApi(request,db,company,actor,author){
     // Version/visibility changes or a replay affect the whole set. The shared
     // audit records only the count and segment, never the user's prose.
     const at=new Date().toISOString(),nonce=crypto.randomUUID();
-    const items=model.capture(command,{at,author,watchKey:memoryWatchKey(target),segment:target.segment,personal:!!target.personal},()=>crypto.randomUUID());
+    const receipt=command.analysisReceipt;
+    if(receipt&&(!sources||receipt.startsWith('demo-')||target.personal||!target.segment))conflict();
+    const requested=command.reviewPlan&&command.reviewPlan!=='note';
+    const apps=(requested||receipt)&&sources?await sources():[];
+    const app=requested&&reviewCheckFor(apps,id);
+    if(requested&&(target.personal||!target.segment||app?.reviewCheck.binding!==command.reviewPlan))
+      fail(409,'复核来源或定义已变化，请重新核对条件或仅保存原文。');
+    const grantGuard=agentSourceGuard(company,app);
+    const link=receipt?analysisCaptureGuard(apps,company,id,target.segment,receipt):null;
+    const items=model.capture(command,{at,author,...memoryWatch(target),segment:target.segment,personal:!!target.personal},()=>crypto.randomUUID());
     const insert=db.prepare(`INSERT INTO project_memory
       (company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
       SELECT ?,?,json_extract(j.value,'$.id'),1,json_extract(j.value,'$.id'),?,?,
         json_extract(j.value,'$.kind'),'open',?,j.value,?,? FROM json_each(?) j
       WHERE EXISTS(SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?
-        AND NOT COALESCE(json_extract(d.payload,'$.archived'),0))
+        AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)${grantGuard.sql}${link?.sql||''})
       AND NOT EXISTS(SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=?)
       ORDER BY j.key`).bind(company,id,principal,target.personal?principal:'',at,hash,nonce,JSON.stringify(items),
-        ...args,target.version,target.personal,company,id,command.eventId);
-    const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:'分项记录 · '+items.length+' 条'}],segment:target.segment};
+        ...args,target.version,target.personal,...grantGuard.args,...(link?.args||[]),company,id,command.eventId);
+    const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:(link?'关联分析 · ':'分项记录 · ')+items.length+' 条'}],segment:target.segment};
     const audit=memoryAudit(db,{company,id,at,principal,author,actor,eventId:command.eventId,legacy:target.legacy,nonce,detail});
     const [written]=await db.batch([insert,audit]);
-    return captureReceipt(await replay(),!written.meta.changes);
+    const saved=await replay();
+    if(!saved&&app)fail(409,'复核来源、项目版本或授权已变化，请重新核对后再记录。');
+    if(!saved&&link)fail(409,'本题已有新结果，或来源、项目权限已变化。请重新核对分析后再记录。');
+    return captureReceipt(saved,!written.meta.changes);
   }
   let prior;
   if(command.op!=='add'){
@@ -605,7 +730,7 @@ export async function projectMemoryApi(request,db,company,actor,author){
     delete prior.mine;delete prior.seq;
   }
   const at=new Date().toISOString(),nonce=crypto.randomUUID();
-  const next=model.evolve(prior,command,{at,author,watchKey:memoryWatchKey(target),segment:target.segment,docs:JSON.parse(target.docs||'[]'),
+  const next=model.evolve(prior,command,{at,author,...memoryWatch(target),segment:target.segment,docs:JSON.parse(target.docs||'[]'),
     refs:JSON.parse(target.refs||'[]'),personal:!!target.personal});
   // Reordering a list or saving a new version with the same excerpt should
   // not create another task. Check the latest state in the insertion itself.
@@ -613,11 +738,17 @@ export async function projectMemoryApi(request,db,company,actor,author){
     WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to=? AND ${current}
       AND m.state<>'withdrawn' AND json_extract(root.payload,'$.origin.docId')=?
       AND json_extract(root.payload,'$.origin.intent')=? AND json_extract(root.payload,'$.origin.quote')=?)`:'';
+  // A typo fix carries the original receipt forward. It may race with a
+  // correction. Only an explicit decision can settle or retire that evidence.
+  const wording=command.op==='correct'&&next.kind==='decision'&&next.analysisReceipt;
+  const checked=wording?` AND NOT EXISTS(SELECT 1 FROM project_memory m
+    WHERE m.company=? AND m.demand=? AND m.thread=? AND m.revision=? AND ${lineageCorrection})`:'';
   const [written]=await db.batch(memoryStatements(db,{company,id,next,actor,principal,author,hash,nonce,eventId:command.eventId,
-    legacy:target.legacy,condition:`SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?${unique}`,
-    bindings:[...args,target.version,target.personal,...(command.extractLine?
+    legacy:target.legacy,condition:`SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?${checked}${unique}`,
+    bindings:[...args,target.version,target.personal,...(wording?[company,id,command.id,command.baseVersion]:[]),...(command.extractLine?
       [company,id,target.personal?principal:'',next.origin.docId,next.origin.intent,next.origin.quote]:[])]}));
   const item=await replay();
+  if(!item&&wording)fail(409,'决定、依据或权限已变化，请刷新并先核对待处理的订正。未覆盖原记录。');
   if(!item)conflict();
   return reply({item,replayed:!written.meta.changes});
 }
@@ -633,7 +764,12 @@ export function memoryStatements(db,{company,id,next,actor,principal,author,hash
       next.kind,next.state,at,JSON.stringify(next),hash,nonce,...bindings,company,id,next.id,next.version-1);
   // The shared audit trail intentionally excludes prose, document IDs, and channel content.
   const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:(next.origin&&next.op==='add'?'收录':globalThis.FlowMemory.operations[next.op])+' · v'+next.version}],segment:next.recordedSegment};
-  return [insert,memoryAudit(db,{company,id,at,principal,author,actor,eventId,legacy,nonce,detail})];
+  const linkedDocs=[next.doc,next.verificationDoc].filter(Boolean).map(v=>[String(id),v.id,v.version]);
+  const editions=linkedDocs.length&&!next.personal?referencedEditions(db,company,actor,linkedDocs,{
+    guardSql:'SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=? AND nonce=?',
+    guardArgs:[company,id,eventId,nonce]
+  }):[];
+  return [insert,memoryAudit(db,{company,id,at,principal,author,actor,eventId,legacy,nonce,detail}),...editions];
 }
 function memoryAudit(db,{company,id,at,principal,author,actor,eventId,legacy,nonce,detail}){
   return db.prepare(`INSERT INTO audit_events(company_id,demand_id,action,at,actor_kind,actor_id,actor_label,delegated_by,request_id,legacy_count,detail)

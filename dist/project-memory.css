@@ -379,6 +379,13 @@
 /* A single review with a pinned title and actions even for long clauses. */
 .vm-dialog.vc-review{width:min(680px,calc(100vw - 28px))}
 .vc-review .vm-scroll{gap:12px}
+.vm-dialog .vr-plan:not([hidden]){display:grid;gap:5px;padding:11px 13px;border-radius:9px;background:color-mix(in srgb,var(--leaf) 54%,var(--surface));font-size:.88rem;line-height:1.55;overflow-wrap:anywhere}
+.vm-dialog .vr-plan.vr-manual [data-vr-hint]{color:var(--down,#a74627);font-weight:550}
+.vm-dialog .vr-plan strong{color:var(--forest);font-size:.9rem}
+.vm-dialog .vr-plan .vr-check{color:var(--muted);font-size:.81rem}
+.vm-dialog .vr-plan label:not([hidden]){display:flex;align-items:center;gap:7px;margin:3px 0 0;cursor:pointer;font-weight:500}
+.vm-dialog .vr-plan [hidden]{display:none}
+.vm-dialog .vr-plan input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--forest);flex:none}
 .vc-review .vc-part{display:grid;grid-template-columns:20px 124px minmax(0,1fr);align-items:start;gap:10px}
 .vc-review .vc-part input{margin:10px 0;height:17px;width:17px;accent-color:var(--forest)}
 .vc-review .vc-part :is(select,textarea){min-height:37px;resize:none;padding:7px 9px}

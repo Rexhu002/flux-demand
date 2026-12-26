@@ -6,6 +6,14 @@ import '../dist/project-docs.js';
 import '../dist/project-focus.js';
 import '../dist/memory-evidence.js';
 const input='安卓回传已恢复，iOS 还卡在归因，先不放量，周五小王复核 CPA';
+test('review drafts reuse the split and timing rules, preserve an entered next step and reject ambiguous or conditional intentions',()=>{
+  const raw='这个实验先不放量，等干预后满三个完整日再提醒我复核。';
+  assert.deepEqual(ProjectSense.reviewParts(raw,''),{decision:'这个实验先不放量',action:'等干预后满三个完整日再提醒我复核'});
+  assert.equal(ProjectSense.reviewParts(raw,'已有安排'),undefined);
+  for(const text of ['暂缓放量，等三个工作日再看','决定：别提醒我，等满三个完整日再看','等满三个完整日再看',
+    '暂缓放量，等满三个完整日再看？','暂缓放量，等未关联线索核实后再决定。','如果补齐就考虑放量，等满三个完整日再看'])
+    assert.equal(ProjectSense.reviewParts(text,''),undefined,text);
+});
 test('separate only independent observations and leave qualified changes intact',()=>{
   assert.deepEqual(ProjectSense.split(input),[
     {kind:'progress',text:'安卓回传已恢复'},{kind:'blocker',text:'iOS 还卡在归因'},

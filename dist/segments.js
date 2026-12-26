@@ -75,18 +75,6 @@ function checkSegmentEntry(row,entry,fail){
   }else if(row.sidStart && entry.date<row.sidStart)fail('统计日早于本段生效日期。');
 }
 function hasExistingSegment(row){return FlowSegmentModel.hasExistingSegment(row);}
-function knownArms(stage){
-  if(stage.experimentArms)return stage.experimentArms;
-  const arms=[];
-  for(const g of stage.metricGroups||[]){
-    for(const [role,sid,strategy] of [['control',g.controlSid,g.controlStrategy],['treatment',g.sid,g.change]]){
-      if(!sid||arms.some(a=>a.role===role&&a.sid===sid))continue;
-      const name=role==='control'?'对照组 '+(1+arms.filter(a=>a.role===role).length):g.name;
-      arms.push({role,name,sid,strategy:strategy||''});
-    }
-  }
-  return arms;
-}
 function armOverview(stage,arms=knownArms(stage)){
   if(!arms.length)return '';
   return '<div class="tablewrap arm-overview"><table><thead><tr><th>类型</th><th>组名</th><th>SID</th><th>计划流量</th><th>策略描述</th></tr></thead><tbody>'+arms.map(a=>
@@ -468,9 +456,6 @@ function demandPlacementLabel(r){
   return selected.join('、')||(observed.length?'未指定 · 已观测到'+observed.join('、'):'未指定');
 }
 function withDemandPlacements(row,placements){return FlowSegmentModel.withDemandPlacements(row,placements);}
-function trackPlacements(r){
-  return r.trackingPlacements??r.placements??[];
-}
 function placementChoice(name,value,checked){
   return '<label><input type="checkbox" name="'+name+'" value="'+esc(value)+'" '+(checked?'checked':'')+'>'+esc(value)+'</label>';
 }

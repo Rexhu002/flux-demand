@@ -26,7 +26,7 @@ globalThis.ProjectModelTurn=(()=>{
   }
   function current(context,menu){
     return context.references.every(r=>menu.some(n=>n.id===r.id&&n.version===r.version&&
-      !n.personal&&n.state==='open'));
+      !n.personal&&n.state==='open'&&!n.evidencePending));
   }
   function live(row){
     if(!row||row.archived||row.visibility==='private'||workspaceState.access?.restricted||

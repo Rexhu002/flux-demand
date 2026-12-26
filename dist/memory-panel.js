@@ -176,10 +176,12 @@ globalThis.MemoryPanel=(()=>{
       (flags.length?'<small class="vm-review">'+esc(flags.join(' · '))+'，引用前请复核</small>':'')+
       '<p>'+esc(n.text)+'</p>'+prior+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
       (n.origin?.kind==='document'&&n.text!==n.origin.quote?'<details class="ve-original"><summary>收录时的原文</summary><p>'+esc(n.origin.quote)+'</p></details>':'')+
+      (n.analysisReceipt&&same&&!n.personal?(globalThis.ProjectCorrections?.source(row,n)||
+        (n.state!=='withdrawn'?ProjectAnalysisNotes.tools(row,n,history):'')):'')+
       (rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+propose(n,status)+'</div>':'')+
       (!history&&n.mine&&open&&['hypothesis','action'].includes(n.kind)&&n.segment&&row.visibility!=='private'&&ProjectFocus.waits(n.text)?
-        '<small class="vm-review">第 '+n.segment+' 段 · '+esc(ProjectFocus.waitHint(ProjectFocus.waitRule(n.text)))+'。</small>':'')+
+        '<small class="vm-review">第 '+n.segment+' 段 · '+esc(n.watchSilent?'仅保留原话，不设提醒':ProjectFocus.waitHint(ProjectFocus.waitRule(n.text),n.watchCheck))+'。</small>':'')+
       (n.result||checkDoc||n.verificationRef?'<div class="vm-result">'+(resolution?'<small>'+esc(resolution)+'</small>':'')+
         (n.result?'<p>'+esc(n.result)+'</p>':'')+checkDoc+ProjectProof.saved(row,n,history)+'</div>':'')+
       usedBy(row,n,uses,history)+
@@ -243,8 +245,10 @@ globalThis.MemoryPanel=(()=>{
       done:done&&{id:done.id,updatedAt:done.updatedAt}};
     window.location.hash=path(row,n.id);
   }
-  function directory(root,selected,onRecord){
-    unmount();
+  function directory(root,selected,onRecord,pinMatch=false){
+    // The directory search and status controls replace rows only. Full page
+    // teardown belongs to renderPage, not to this local list refresh.
+    cleanup?.();cleanup=null;summary=null;
     if(!selected.length)return;
     const key=ProjectSpace.userKey(),byId=new Map(selected.map(r=>[String(r.id),r]));
     const queue=new Set(),selector='[data-memory-row]',visible=new Set();
@@ -292,7 +296,10 @@ globalThis.MemoryPanel=(()=>{
     },{rootMargin:'120px'});
     const nodes=[...root.querySelectorAll(selector)];
     const badges=new Map(nodes.map(n=>[Number(n.dataset.memoryRow),n]));
-    for(const n of nodes)if(observer)observer.observe(n);else{visible.add(n);enqueue(n);}
+    // An explicit single search result remains the user's target on return
+    // from an edit, even when today's queue pushes it below a phone viewport.
+    // Keep regular directories lazy and batch all other matches as before.
+    for(const n of nodes)if(observer&&!(pinMatch&&nodes.length===1))observer.observe(n);else{visible.add(n);enqueue(n);}
     const updated=e=>{
       if(!current()||e.detail?.key!==key)return;
       const n=badges.get(e.detail.id);
@@ -626,6 +633,7 @@ globalThis.MemoryPanel=(()=>{
           ProjectFocus.projectNotes(records,{segment:matchSegment,personal:false}).items.find(n=>n.hint);
         list.innerHTML=pinned+records.map(n=>noteCard(row,n,!!prior,uses,suggested)).join('')||empty(revision?'引用的手记版本 v'+revision+' 不可用。':focus?'这条记录已不可见。':
           filtered?'没有符合条件的记录。':'写下第一条想法、决定或阻塞，随后可以提问、复核或转为跟进。');
+        if(focus&&!restricted&&records.length===1)globalThis.ProjectLineage?.inspect?.(list,row,records[0]);
         const intent=pendingReview;
         pendingReview=null;
         if(intent?.key===store.key&&intent.row===row.id&&intent.id===focus){

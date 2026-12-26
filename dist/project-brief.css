@@ -42,5 +42,109 @@
   .vb-row{grid-template-columns:minmax(0,1fr);padding-block:16px;gap:10px}
   .vb-actions{grid-column:1;justify-content:space-between}
   .vb-analysis .vb-scroll :is(td,th){padding:8px;min-width:105px}
+  .vb-analysis .vb-did .vb-scroll :is(td,th){min-width:80px}
+  .vb-analysis .vb-scroll:has(thead th:nth-child(4))::after{content:"可左右滑动查看各组";display:block;position:sticky;left:0;color:var(--muted);font-size:.76rem;text-align:center;background:var(--v-hover);padding:4px}
   .vb-analysis .vb-scroll tr>:first-child{position:sticky;left:0;min-width:92px;max-width:122px;box-shadow:1px 0 var(--vline)}
+}
+.vb-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:8px;margin:10px 0 18px}
+.vb-choices button{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;text-align:left;gap:3px 8px;border:1px solid var(--vline);padding:10px 12px;border-radius:9px;background:var(--surface);color:var(--ink);cursor:pointer}
+.vb-choices button:hover{background:var(--v-hover)}
+.vb-choices button[aria-pressed=true]{border-color:var(--forest);background:var(--v-hover);box-shadow:inset 3px 0 var(--forest)}
+.vb-choices b{font-size:.93rem;line-height:1.5;font-weight:620;overflow-wrap:anywhere}
+.vb-choices button[aria-pressed=false] b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.vb-choices small{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vb-reference,.vb-past{background:var(--v-hover);padding:10px 14px;border-radius:8px}
+.vb-reference{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;margin-top:14px}
+.vb-progress{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-block:10px;padding:9px 12px;background:var(--v-hover);border-radius:8px;font-size:.88rem}
+.vb-progress small{display:block;margin-top:3px}
+.vb-progress .outline{padding:6px 10px}
+.vb-past{margin-bottom:16px}
+.vb-past .v-tools{max-width:100%}
+.vb-board .vb-measurement{display:grid;gap:4px;min-width:0}
+.vb-board .vb-measurement+.vb-measurement{margin-top:7px;padding-top:10px;border-top:1px dashed var(--vline)}
+#project-space .vb-caption .v-link{color:var(--forest);font-weight:620;font-size:.94rem;padding:0}
+.vb-measurement .vb-line{grid-template-columns:3.5em minmax(0,1fr)}
+@media(max-width:600px){
+  .vb-choices{gap:6px;margin-bottom:14px}
+  .vb-choices button{padding:7px 10px}
+  .vb-caption{gap:4px 9px}
+}
+.vb-tag.vb-wait{background:color-mix(in srgb,#5b87a2 14%,var(--surface));color:color-mix(in srgb,#32728a 62%,var(--ink))}
+.vb-analysis .v-title strong{text-wrap:balance}
+.vb-analysis .vb-empty{font-size:.92rem;line-height:1.6;color:var(--muted)}
+.vb-analysis>.v-meta{margin-top:4px}
+.vb-analysis h2{overflow-wrap:anywhere}
+
+/* A decision can cite a receipt without copying analysis into shared text. */
+.vb-commit,.va-source{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+.vb-commit{justify-content:flex-end;margin-top:12px;padding-top:12px;border-top:1px solid var(--vline)}
+.vb-commit small,.va-source,.va-note small{color:var(--muted);font-size:.85rem;line-height:1.55}
+.va-source{margin-block:8px}
+.va-source .v-link,.va-note .v-link{font-weight:560;color:var(--forest);background:none;padding:3px 0;border:0;cursor:pointer}
+.va-source .v-link:hover,.va-note .v-link:hover{text-decoration:underline}
+.vm-dialog.va-note{width:min(640px,calc(100vw - 28px));--v-hover:var(--leaf)}
+.va-note .vm-scroll{gap:12px;overflow-wrap:anywhere}
+.va-note :is(.va-context,.va-entry){background:var(--leaf);padding:12px 14px;border-radius:9px}
+.va-note .va-context small{display:block;margin-block:5px}
+.va-note .va-entry p,.va-note .va-pick p{white-space:pre-wrap;color:var(--ink);font-weight:400}
+.va-note details>summary{cursor:pointer;font-size:.86rem;color:var(--forest)}
+.va-note details[open]>summary{margin-bottom:12px}
+.va-note .vb-analysis .v-line,.va-note .vb-analysis .v-meta{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+.va-note .vb-analysis .v-meta{font-size:.83rem;color:var(--muted);margin-top:6px}
+.vm-dialog.va-note .va-pick{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid var(--vline);border-radius:9px;cursor:pointer}
+.vm-dialog.va-note .va-pick input[type="checkbox"]{margin-top:3px;flex:none;width:16px;height:16px;min-height:0;padding:0;accent-color:var(--forest)}
+.va-note .va-pick>span{min-width:0;flex:1}
+.va-note .va-pick:has(:checked){background:color-mix(in srgb,var(--leaf) 37%,var(--surface));border-color:var(--forest)}
+.va-note .va-pick:focus-within{outline:2px solid var(--orange);outline-offset:2px}
+.va-note .va-number{display:block;line-height:1.5;margin:6px 0;font-weight:550;color:var(--ink)}
+.va-note .va-context:has(details[open]) :is(.va-number,.va-scope,small.vb-check){display:none}
+.reader-item[open]:has(.va-source)>summary small{display:none}
+.va-note .va-context .vb-check{line-height:1.5;margin-bottom:6px}
+.va-note .vm-issue:not(:empty){color:var(--red,#a34622);font-size:.87rem}
+.va-note h3{margin:0 0 10px}
+.va-note .va-split:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;background:var(--leaf);padding:7px 10px;border-radius:8px}
+.va-split button{flex:none;margin-left:auto;font-weight:600}
+.vm-dialog.va-note .va-notify:not([hidden]){display:flex;align-items:flex-start;gap:9px;cursor:pointer}
+.vm-dialog.va-note .va-notify[hidden]{display:none}
+.vm-dialog.va-note .va-notify input[type=checkbox]{margin:2px 0 0;min-height:0;flex:none;width:16px;height:16px;accent-color:var(--forest)}
+.va-notify small{display:block;margin-top:3px;font-weight:400}
+.va-note footer{flex-wrap:wrap}
+.va-note footer small{margin-right:auto;font-size:.81rem;color:var(--muted)}
+.va-versions{display:flex;gap:4px;padding:3px;border:1px solid var(--vline);border-radius:9px;background:var(--surface)}
+.va-versions button{flex:1;padding:6px 3px;font-size:.86rem;color:var(--muted);border-radius:6px;white-space:normal;min-width:0}
+.va-versions button[aria-pressed=true]{background:var(--leaf);color:var(--forest);font-weight:610}
+.va-note .va-checked{font-weight:550;color:var(--forest);margin-bottom:12px}
+@media(max-width:420px){
+  .va-versions:has(button:nth-child(4)){display:grid;grid-template-columns:1fr 1fr}
+}
+.va-note :is(.vb-tag,.vb-caption){max-width:100%}
+@media (max-width:550px){
+  .vb-commit{justify-content:space-between}
+  .vm-dialog.va-note :is(header,footer,.vm-scroll){padding:12px}
+  .va-note footer button{padding-inline:10px;font-size:.88rem}
+  .va-note .va-entry,.va-note .va-context{padding:10px}
+}
+
+/* Page selection and drafts use the same row and skin as the morning brief. */
+.vb-board .vb-project{display:flex;align-items:flex-start;gap:7px}
+.vb-project>div{min-width:0}
+.vb-board .vb-choice{display:inline-flex;align-items:center;gap:7px;cursor:pointer;color:var(--ink);font-size:.875rem;line-height:1.55;min-height:28px}
+.vb-project .vb-choice{justify-content:center;min-width:24px;margin-top:-1px}
+#project-space .vb-board .vb-choice input[type=checkbox]{flex:none;width:16px;min-width:0;height:16px;min-height:0;margin:0;accent-color:var(--forest);cursor:pointer}
+.vb-row:has([data-vb-id]:checked) .vb-name{color:var(--forest)}
+.vb-options{margin:4px 0 12px;padding-top:10px;border-top:1px solid var(--vline)}
+.vb-options>.v-tools{gap:5px 20px}
+.vb-choice span{color:var(--muted);font-variant-numeric:tabular-nums}
+.vb-recap{display:grid;grid-template-columns:5em minmax(0,1fr);gap:8px;line-height:1.7;font-size:.875rem;align-items:baseline}
+.vb-recap a{display:block;color:var(--ink);width:fit-content}
+.vb-recap a:hover{color:var(--forest);text-decoration:underline!important}
+.vb-recap b{color:var(--forest);font-weight:600}
+.vb-now{margin:4px 0 0}
+.vb-review{margin-top:12px;padding:14px;background:var(--v-hover);border-radius:10px}
+.vb-review pre{margin:12px 0;white-space:pre-wrap;overflow:auto;max-height:42vh;padding:14px;font:inherit;font-size:.89rem;line-height:1.7;background:var(--surface);color:var(--ink);border:1px solid var(--vline);border-radius:7px}
+@media (max-width:720px){
+  .vb-board .v-scopes{width:100%}
+  .vb-board .v-scopes button{flex:1}
+  .vb-review{padding:10px}
+  .vb-review pre{padding:10px}
 }

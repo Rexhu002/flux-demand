@@ -152,9 +152,10 @@ const reportData=(()=>{
       const b=did?net?.actual??(net?net.reference+net.effect:null):overviewValue(p.b,key);
       const diff=did?net?.effect:Number.isFinite(a)&&Number.isFinite(b)?b-a:null;
       const lift=Number.isFinite(diff)&&a>0?diff/a:null;
-      const days=p.metricDays?.[key]||p;
+      // Ordinary ratios use cumulative totals, including paired days with a zero denominator.
+      const days=did?p.metricDays?.[key]||p:p;
       const control=overviewArm(run,p.control),treatment=overviewArm(run,p.treatment);
-      const flow=!did&&typeof reportReview!=='undefined'?reportReview.assess(run,p):null;
+      const flow=typeof reportReview!=='undefined'&&(!did||p.flow?.review?.state==='suspect')?reportReview.assess(run,p):null;
       return {id:JSON.stringify([p.control,p.treatment,!!p.split]),control,treatment,days,a,b,diff,lift,flow};
     });
   }
@@ -172,10 +173,11 @@ const reportData=(()=>{
       const adjusted=v.flow?reportReview.change(v.flow,k,a,b):null;
       const basis=v.flow?reportReview.detail(v.flow):'';
       const info=!Number.isFinite(diff)?'缺少有效配对数据':lift===null?(c.did?'推算值非正':'对照值为零')+'，无法计算相对变化':'';
+      const warning=v.flow?.review?.state==='suspect'&&(c.did||!scale(k))?basis:'';
       rows.push([control,treatment,overviewMetrics[k],days.first,days.last,...(c.did?[days.pre,days.post]:[n]),
         show(a,k),show(b,k),Number.isFinite(diff)?[diff,isRate(k)?'points':'number']:null,lift,
         ...(c.did?[]:[...(scale(k)&&n>0?[show(a/n,k),show(b/n,k)]:[null,null]),
-          adjusted==null?null:adjusted/100,scale(k)?basis:'组内比率，不折算']),info]);
+          adjusted==null?null:adjusted/100,scale(k)?basis:'组内比率，不折算']),[info,warning].filter(Boolean).join(' · ')]);
     }
     return {name:'实验概览',columns,rows,freeze:2};
   }
@@ -323,13 +325,12 @@ const reportData=(()=>{
     const label=tiny?(n>0?'↑':'↓')+' <0.01':n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'exceptZero'});
     return '<strong class="exp-delta-'+(n>0?'up':n<0?'down':'flat')+'" title="'+esc(exact)+'"><span aria-hidden="true">'+esc(label+unit)+'</span><span class="ri-sr">'+esc(exact)+'</span></strong>';
   }
-  function compare(c,before,after){
+  function compare(c,before,after,{full,all,narrowed}){
     const dialog=document.createElement('dialog');
     dialog.className='analysis-modal rd-impact';
     dialog.setAttribute('aria-labelledby','rd-impact-title');
-    const dates=c.period.excluded,all=reportDates.limits(workspacePlacementStage(c.target,c.scope),c.method);
-    const narrowed=all&&(all.start!==c.start||all.through!==c.through);
-    let full=!dates.length,whole=full?before:null;
+    const dates=c.period.excluded;
+    const baselines=new Map([[full,before]]);
     const title=dates.length?'对比排除前后':'对比整段';
     const options=names.map(k=>'<option value="'+k+'" '+(c.primary===k?'selected':'')+'>'+esc(overviewMetrics[k])+'</option>').join('');
     dialog.innerHTML='<div class="dhead"><h2 id="rd-impact-title">'+title+'</h2><button type="button" class="close" aria-label="关闭" data-dismiss>×</button></div>'+
@@ -344,7 +345,7 @@ const reportData=(()=>{
     const picker=dialog.querySelector('select');
     function render(){
       dialog.querySelector('[data-ri-baseline]').textContent=full&&all?'整段范围 '+all.start+' 至 '+all.through:'固定所选日期范围，仅对比手动排除的影响。';
-      const entries=impactRows(full?whole:before,after,c.did,picker.value);
+      const entries=impactRows(baselines.get(full),after,c.did,picker.value);
       const cell=v=>{
         if(!Number.isFinite(v?.lift))return '<span>—<small>'+(Number.isFinite(v?.diff)?(c.did?'推算值非正':'对照值为零'):'无可比数据')+'</small></span>';
         const eq=v.flow&&v.flow.scale!==1?reportReview.change(v.flow,picker.value,v.a,v.b):null;
@@ -357,13 +358,14 @@ const reportData=(()=>{
     }
     picker.onchange=render;render();
     const toggle=dialog.querySelector('[data-ri-whole]');
+    if(toggle)toggle.checked=full;
     if(toggle)toggle.onchange=async()=>{
       toggle.disabled=true;
       try{
-        if(!whole)whole=selectedRun(await baseline(c,after,true),c);
+        if(!baselines.has(toggle.checked))baselines.set(toggle.checked,selectedRun(await baseline(c,after,toggle.checked),c));
         full=toggle.checked;render();
       }catch{
-        toggle.checked=false;
+        toggle.checked=full;
         dialog.querySelector('[data-ri-baseline]').textContent='无法核对同一批数据。请关闭对话框并重新对比。';
       }finally{toggle.disabled=false;}
     };
@@ -394,8 +396,11 @@ const reportData=(()=>{
       if(exportData||review)await download(c,review);
       else if(c.period?.range==='filter'){
         const after=current(c);
-        const before=await baseline(c,after,!c.period.excluded.length);
-        c.check();compare(c,selectedRun(before,c),selectedRun(after,c));
+        const all=reportDates.limits(workspacePlacementStage(c.target,c.scope),c.method);
+        const narrowed=all&&(all.start!==c.start||all.through!==c.through);
+        const full=!c.period.excluded.length||Boolean(narrowed&&globalThis.FlowPreferences?.current()?.showOriginalWithExploration);
+        const before=await baseline(c,after,full);
+        c.check();compare(c,selectedRun(before,c),selectedRun(after,c),{full,all,narrowed});
       }else invalid(changed);
     }catch(e){
       const expected=[changed,pending,none,denied];

@@ -34,7 +34,7 @@ globalThis.FlowMemory=(()=>{
   function command(input){
     const op=input?.op;
     if(op==='capture'){
-      only(input,['op','eventId','demandVersion','via','parts']);
+      only(input,['op','eventId','demandVersion','via','parts','analysisReceipt','watchChanges','reviewPlan']);
       const {eventId,demandVersion,parts,via}=input;
       if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100||
         via!==undefined&&via!=='chat'||!Array.isArray(parts)||!parts.length||parts.length>6)
@@ -48,7 +48,22 @@ globalThis.FlowMemory=(()=>{
       });
       if(new Set(entries.map(p=>JSON.stringify(p))).size!==entries.length)fail('有重复的分项，请只选择一次。');
       if(entries.reduce((n,p)=>n+p.text.length,0)>2000)fail('分项合计不能超过 2000 字。');
-      return {op,eventId,demandVersion,parts:entries,...(via?{via}:{})};
+      const {analysisReceipt}=input;
+      if(analysisReceipt!==undefined&&(via||typeof analysisReceipt!=='string'||
+        !/^(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|demo-\d{4}-\d\d-\d\d-(?:quality|spend|clicks))$/.test(analysisReceipt)||
+        entries.some(e=>!['decision','action'].includes(e.kind))||new Set(entries.map(e=>e.kind)).size!==entries.length))
+        fail('分析只可关联一条决定和一条下一步，请核对来源。');
+      const {watchChanges,reviewPlan}=input;
+      if(reviewPlan!==undefined){
+        const review=entries.filter(p=>['action','hypothesis'].includes(p.kind)&&globalThis.ProjectFocus?.waits(p.text));
+        if(!review.length||reviewPlan!=='note'&&(typeof reviewPlan!=='string'||!/^[a-f0-9]{64}$/.test(reviewPlan)||
+          review.length!==1||!ProjectFocus.canVerify(ProjectFocus.waitRule(review[0].text))||
+          entries.some(p=>ProjectFocus.declines(p.text)||p.kind==='decision'&&ProjectFocus.needsContext(p.text))))fail('请核对约定的条件与提醒方式。');
+      }
+      if(watchChanges!==undefined&&(typeof watchChanges!=='boolean'||!analysisReceipt||!entries.some(e=>e.kind==='decision')))
+        fail('只有关联分析的决定可以选择依据变化提醒。');
+      return {op,eventId,demandVersion,parts:entries,...(via?{via}:{}),...(analysisReceipt?{analysisReceipt}:{}),
+        ...(watchChanges===undefined?{}:{watchChanges}),...(reviewPlan===undefined?{}:{reviewPlan})};
     }
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify',replace=op==='supersede';
@@ -82,12 +97,17 @@ globalThis.FlowMemory=(()=>{
   // Independent threads retain a common source and ordering. Never persist
   // an unchecked clause, an earlier draft, or a copy of its neighbours.
   function capture(c,context,makeId){
+    const silent=c.analysisReceipt&&(c.watchChanges===false||globalThis.ProjectFocus?.analysisWatch(c.parts)===false);
+    const reviewPlan=c.parts.some(p=>globalThis.ProjectFocus?.declines(p.text)||
+      p.kind==='decision'&&globalThis.ProjectFocus?.needsContext(p.text))?'note':c.reviewPlan;
     return c.parts.map(({kind,text},i)=>({
-      ...evolve(null,{op:'add',kind,text,via:c.via,demandVersion:c.demandVersion,eventId:i?makeId():c.eventId},context),
+      ...evolve(null,{op:'add',kind,text,via:c.via,reviewPlan,demandVersion:c.demandVersion,eventId:i?makeId():c.eventId},context),
+      ...(c.analysisReceipt?{analysisReceipt:c.analysisReceipt}:{}),
+      ...(silent&&kind==='decision'?{watchChanges:false}:{}),
       capture:{id:c.eventId,part:i+1,count:c.parts.length}
     }));
   }
-  function evolve(before,c,{at,author,segment,docs,personal,watchKey,refs=[]}){
+  function evolve(before,c,{at,author,segment,docs,personal,watchKey,watchMetric,watchSource,refs=[]}){
     if(c.op!=='add'){
       if(!before||before.id!==c.id||before.version!==c.baseVersion||before.state==='withdrawn')
         fail('记录已变化，请查看最新版本后再操作。',409);
@@ -129,10 +149,27 @@ globalThis.FlowMemory=(()=>{
       }
       if(generated(before)&&c.kind!=='hypothesis')
         fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
+      // Edits to wording retain the original evidence. Changing the nature
+      // of the statement or making a new decision does not inherit it.
+      if(c.kind!==before?.kind){delete next.analysisReceipt;delete next.watchChanges;}
+      if(next.analysisReceipt&&c.kind==='decision'&&globalThis.ProjectFocus?.analysisWatch([c])===false)next.watchChanges=false;
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
       delete next.watchKey;
+      delete next.watchMetric;
+      delete next.watchSource;
+      delete next.watchCheck;
+      // Explicitly keeping a note silent survives wording corrections.
+      const rule=globalThis.ProjectFocus?.waitRule(c.text);
       if(segment&&next.segment===segment&&watchKey&&['action','hypothesis'].includes(c.kind)&&
-        globalThis.ProjectFocus?.waitRule(c.text)?.days)next.watchKey=watchKey;
+        rule){
+        // Bind even a manual wait to its original scope. The prefix prevents
+        // an older, days-only server from firing it after a rollback.
+        if(c.reviewPlan==='note')next.watchSilent=true;
+        if(c.reviewPlan&&!next.watchSilent&&ProjectFocus.canVerify(rule))next.watchCheck=c.reviewPlan;
+        next.watchKey=rule.manual||next.watchSilent?'check:'+watchKey:watchKey;
+        if(watchMetric)next.watchMetric=watchMetric;
+        if(watchSource)next.watchSource=watchSource;
+      }
       if(c.op==='add'&&c.via==='chat')next.via='chat';
       if(before?.origin?.kind==='document'){
         if(c.doc&&(c.doc.id!==before.doc.id||c.doc.version!==before.doc.version))fail('文档摘录须保留原始来源。',409);
@@ -167,6 +204,15 @@ globalThis.FlowMemory=(()=>{
     const source=op==='verify'?note.verificationOrigin?.kind:op==='add'||op==='supersede'?
       (generated(note)?'agent':note.origin?.kind):null;
     return {id,version,at,op,kind,state,...(Object.hasOwn(origins,source)?{source}:{})};
+  }
+  // The multi-project draft links to confirmed editions. It cannot quote
+  // decisions, personal notes or message bodies by selecting the project.
+  function brief(demand,version,{note,decision,blocker},feedback){
+    const visible=n=>n&&!n.personal&&n.state!=='withdrawn';
+    const updates=[note,decision].filter((n,i)=>visible(n)&&(!i||n.id!==note?.id)).map(pointer).filter(Boolean);
+    const n=visible(blocker)&&blocker.kind==='blocker'&&blocker.state==='open'&&!generated(blocker)&&blocker;
+    const items=n?[{...pointer(n),segment:n.segment||null,text:n.text.length>120?n.text.slice(0,120)+'…':n.text}]:[];
+    return {demand,version,items,updates,workMark:workMark(feedback)};
   }
   // Browser preview and the permissioned re-read must describe the same input.
   // No raw message, document body, previous version or editing reason is part
@@ -204,7 +250,8 @@ globalThis.FlowMemory=(()=>{
       counts.set(n.state,count+1);
       const clip=s=>!s?'':s.length>180?s.slice(0,180)+'…':s;
       items.push({id:n.id,version:n.version,kind:n.kind,state:n.state,text:clip(n.text),result:clip(n.result),
-        ...(n.reason?{reason:clip(n.reason)}:{}),
+        ...(n.reason?{reason:clip(n.reason)}:{}),...(n.evidencePending?{evidencePending:true}:{}),
+        ...(n.evidenceUnavailable?{evidenceUnavailable:true}:{}),
         segment:n.segment||null,at:n.at,source:sourceName(n),doc:n.doc||null,verificationDoc:n.verificationDoc||null,
         ...(n.verificationRef?{basis:FlowProof.label(n.verificationRef)}:{}),
         ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{})});
@@ -261,6 +308,7 @@ globalThis.FlowMemory=(()=>{
   }
   function review(item,docs,segment){
     const flags=[];
+    if(item.evidencePending)flags.push(item.evidenceUnavailable?'原依据当前不可核验':'原依据已变');
     if(item.segment&&segment&&item.segment!==segment)flags.push('已切至第 '+segment+' 段');
     for(const ref of [item.doc,item.verificationDoc]){
       if(!ref)continue;
@@ -305,5 +353,5 @@ globalThis.FlowMemory=(()=>{
     return state!==current?state:'';
   }
   return {review,reviewQuestion,statusHint,statusQuestion,question,capture,intakeKinds,kinds,states,operations,stateName,sourceName,excerpt,generated,validId,command,evolve,latest,classify,attentionQuestion,lessons,
-    pointer,savedRange,workMark,replacementAllowed,replacementCommand};
+    pointer,brief,savedRange,workMark,replacementAllowed,replacementCommand};
 })();

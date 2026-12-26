@@ -8,7 +8,7 @@ test('external DID isolates split and merged comparisons and excludes interventi
   const context={document:{addEventListener(){}},window:{addEventListener(){}},relativeChange:()=>'',HTMLElement:class{},
     customElements:{define:(k,v)=>elements.set(k,v)},esc:String,
     revDay:(date,offset)=>new Date(Date.parse(date)+offset*86400000).toISOString().slice(0,10)};
-  for(const file of ['did','group-report','experiments','inspect','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),context);
+  for(const file of ['experiment-core','did','group-report','experiments','inspect','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),context);
   const Report=elements.get('external-experiment'),el=new Report();
   el.querySelector=()=>null;el.contains=()=>false;
   const date=n=>'2026-11-'+n;
@@ -34,7 +34,7 @@ test('external DID isolates split and merged comparisons and excludes interventi
 
 test('citing external results preserves SID, the last true zero and pending dates at different periods',()=>{
   const registry=new Map(),ctx={document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},customElements:{define:(key,ctor)=>registry.set(key,ctor)}};
-  for(const file of ['group-report','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
+  for(const file of ['experiment-core','group-report','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
   const Report=registry.get('external-experiment'),el=new Report(),metrics=spend=>({impressions:100,clicks:5,deep:1,spend});
   el.data={enabled:true,source:'外部测试',placement:'feed',aggregation:'source_group_sum',configVersion:'v1',arms:[
     {id:'a',role:'control',name:'对照',sids:['A']},{id:'b',role:'treatment',name:'策略',sids:['B']}],
@@ -48,7 +48,7 @@ test('external DID keeps the clicked arm in the preview, daily draft and saved q
   const registry=new Map(),ctx={document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},
     customElements:{define:(k,v)=>registry.set(k,v)},esc:String,companyProfile:{primary_metric:'cost'},
     revDay:(date,n)=>new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10)};
-  for(const file of ['did','group-report','experiments','experiment-summary','segment-overview','inspect','experiment-report','pool','report-reference']){
+  for(const file of ['experiment-core','did','group-report','experiments','experiment-summary','segment-overview','inspect','experiment-report','pool','report-reference']){
     runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
   }
   const Report=registry.get('external-experiment'),el=new Report();
@@ -76,7 +76,7 @@ test('external DID keeps the clicked arm in the preview, daily draft and saved q
 test('source switch maps placement and both SID sets in either direction without falling back to strategy B',()=>{
   const ctx={document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},
     customElements:{define(){}},Option:class{},esc:String};
-  for(const file of ['did','group-report','experiments','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
+  for(const file of ['experiment-core','did','group-report','experiments','experiment-report'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
   const pair=(c,t)=>JSON.stringify([true,c,t]);
   const panels=['B','C1、C2','C1、C2'].map((s,i)=>({hidden:i!==0,dataset:{placement:i===2?'其他':'推荐',pair:pair('A',s),didResult:String(i)}}));
   const select={querySelector(){},prepend(){},closest(){return {hidden:false}}};
@@ -103,7 +103,7 @@ test('source switch maps placement and both SID sets in either direction without
 
 test('ordinary references carry the selected metric through weekly quotes, last-day merged results and frozen rechecks',()=>{
   const registry=new Map(),ctx={document:{addEventListener(){}},window:{addEventListener(){}},HTMLElement:class{},customElements:{define:(key,ctor)=>registry.set(key,ctor)}};
-  for(const file of ['group-report','experiment-report','report-reference'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
+  for(const file of ['experiment-core','group-report','experiment-report','report-reference'])runInNewContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
   const Report=registry.get('external-experiment'),el=new Report();
   const metrics=(spend,deep)=>({impressions:2000,clicks:150,deep,spend});
   el.data={enabled:true,source:'模拟',aggregation:'source_group_sum',configVersion:'v1',placement:'feed',arms:[],

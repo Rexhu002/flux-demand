@@ -31,10 +31,14 @@ globalThis.ProjectLibrary=(()=>{
   }
   function excerpt(doc,term){
     const title=normalized(doc.title).includes(term);
-    const pointer=!!ProjectDocs.generated(doc)||!ProjectDocs.localLinks(doc.body).next().done;
+    const pointer=!!ProjectDocs.generated(doc);
     if(pointer)return {title,pointer};
     for(const {line,raw:s} of ProjectDocs.prose(doc)){
-      const plain=clean(s.replace(/^\s*(?:#{1,6}|[-*+]|\d+\.)\s+/,'')
+      // Search the author's own prose around an internal citation. Neither
+      // link labels nor destinations can match, even for an unreadable target.
+      const own=s.replace(/\[[^\]\n]*\]\(#projects\/[^)]*\)/gi,' ');
+      if(/#projects\//i.test(own))continue;
+      const plain=clean(own.replace(/^\s*(?:#{1,6}|[-*+]|\d+\.)\s+/,'')
         .replace(/\[([^\]\n]{1,200})\]\(https?:\/\/[^\s)]{1,2048}\)/gi,'$1')
         .replace(/https?:\/\/\S+/gi,' ').replace(/\*\*|[\x60]/g,''));
       const pos=normalized(plain).indexOf(term);
@@ -65,7 +69,7 @@ globalThis.ProjectLibrary=(()=>{
     const lines=hits.slice(start,start+limit);
     const scope='已查 '+checked+' 份'+(kind||'文档')+'的当前版本。'+(hits.length?'每份列出首处匹配。':'');
     const range=hits.length>limit?'本页第 '+(start+1)+(lines.length>1?'–'+(start+lines.length):'')+' 份。':'';
-    const notice=range+scope+(pointers?'其中 '+pointers+' 份助理稿或含项目引用的文档只查标题。':'')+'不查草稿、归档、引用段落、代码块和外链正文。';
+    const notice=range+scope+(pointers?'其中 '+pointers+' 份助理稿只查标题。':'')+'不查草稿、归档、引用段落、项目链接、代码块和外链正文。';
     return {title:summary,lines,notice,library:{term,kind,offset:start,more:start+limit<hits.length,stamp:stamp(docs)}};
   }
   function move(text,prior){
@@ -154,8 +158,8 @@ globalThis.ProjectLibrary=(()=>{
       list.innerHTML=hits.map(({source:s,title,text},i)=>'<a class="vw-hit" data-vw-result="'+i+'" href="'+esc(FlowEvidence.href(row,s))+'" '+
         (s.id===selected?'aria-current="page"':'')+'>'+
         '<span>'+highlight(title,word)+'</span>'+(s.line?'<small>'+highlight(text,word)+'</small>':'')+'</a>').join('');
-      scope.textContent=(pointers?pointers+' 份助理稿或含项目引用的文档只查标题。':'')+
-        '只查当前保存版本。草稿、归档、引用段落、代码块和外链正文不参与。';
+      scope.textContent=(pointers?pointers+' 份助理稿只查标题。':'')+
+        '只查当前保存版本。草稿、归档、引用段落、项目链接、代码块和外链正文不参与。';
     }
     function reset(){input.value='';change();input.focus();}
     clear.addEventListener('click',reset);

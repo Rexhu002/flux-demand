@@ -23,24 +23,28 @@ function standupStage(row) {
   return {...stage,metricGroups:groups,experimentArms:arms,sid};
 }
 
+function standupDays(stage,group,through){
+  // groupDays already enforces the active segment calendar, including an
+  // inherited start and every switch day. Only bound the date of the draft.
+  return groupDays(stage,group).filter(day=>day.date<=through);
+}
 function standupGroup(stage, group, through) {
-  const days = groupDays(stage, group, {start:stage.start || '0001-01-01', through});
+  const days=standupDays(stage,group,through);
   const result = periodMetrics(group, days);
   const share = Number.isFinite(group.share) ? '计划流量 '+groupNumber(group.share, '%') : '计划流量待补充';
   const range = days.length ? days[0].date+' 至 '+days.at(-1).date+'，'+days.length+' 个完整日' : '等待首个完整日数据';
   const name = [group.placement, group.name || '实验组'].filter(Boolean).join(' · ');
-  const cost = result.metrics.cost;
-  const focus=typeof demandProfile==='function'&&typeof companyProfile!=='undefined'?demandProfile(stage):null;
-  const main=focus&&result.metrics[focus.primary_metric];
-  const costSummary = main&&focus.primary_metric!=='cost'?focus.metricLabel+' '+(main.change==null?'暂无可比数据':groupNumber(main.change,'%',true)):cost.change != null ? '等流量消耗 '+groupNumber(cost.change, '%', true) : '日均消耗 对照 '+groupNumber(cost.control,' 元')+' / 实验 '+groupNumber(cost.treatment,' 元');
-  const rows = days.length ? groupMetrics.map(([label,key,unit]) => {
+  const focus=workMetric(stage,group,days,result);
+  const metrics=globalThis.FlowPreferences?.metricOrder()?orderedMetrics(groupMetrics):groupMetrics;
+  const rows = days.length ? metrics.map(([label,key,unit]) => {
     const metric = result.metrics[key];
     const suffix = unit || (['cost','cpa'].includes(key) ? ' 元' : '');
     return {label,control:groupNumber(metric.control,suffix,false,key), treatment:groupNumber(metric.treatment,suffix,false,key), change:metric.change};
   }) : [];
   return {name, pair:'对照 SID '+group.controlSid+' / 实验 SID '+group.sid, share, range, rows,
-    summary:name+'（'+share+'）'+(days.length ? '，'+days.length+' 个完整日，'+costSummary : '，'+range),
-    basis:days.length ? (result.scale == null ? '规模指标缺少有效分流量' : result.basis)+'。规模指标取日均值，变化按等流量计算。CTR、CVR 和 CPA 按期间合计计算，展示相对变化。' : '', note:groupNoteAt(group,through)};
+    summary:name+'（'+share+'）'+(focus ? '，'+days.length+' 个完整日，'+focus.headline : '，'+range),
+    basis:focus ? focus.scaleBasis+'。规模指标取日均值，'+(result.scale==null?'仅列原值，折算变化留空。':group.externalBasis?'展示原值变化。':'变化按等流量计算。')+
+      'CTR、CVR 和 CPA 按期间合计计算，展示相对变化。' : '', note:groupNoteAt(group,through)};
 }
 
 function standupDemand(row, context) {
@@ -48,7 +52,8 @@ function standupDemand(row, context) {
   const notes = (row.dailyProgress || []).filter(n => n.date <= context.date && !(stage.number>1 && n.date<=stage.start)).sort((a,b) => b.date.localeCompare(a.date));
   const recent = key => notes.find(n => n[key]?.trim())?.[key] || '';
   const arms = knownArms(stage);
-  const groups = standupCurrentGroups(stage).map(g => standupGroup(stage,g,context.date));
+  const sources=standupCurrentGroups(stage);
+  const groups = sources.map(g => standupGroup(stage,g,context.date));
   const status = [row.state === '待排期' && !row.planStart && !row.planEnd ? '待技术排期' : row.state, stage.launchDate && '实际上线 '+stage.launchDate,
     !stage.launchDate && row.planEnd && '计划研发结束 '+row.planEnd,
     !stage.launchDate && row.planStart && !row.planEnd && '计划研发开始 '+row.planStart];
@@ -57,6 +62,10 @@ function standupDemand(row, context) {
   const strategies = arms.filter(a=>a.role==='treatment'&&a.strategy).map(a=>a.name+'（SID '+a.sid+'） '+a.strategy).join('，');
   const plan = strategies || recent('plan') || recent('design') || (row.desc ? '需求说明 · '+row.desc : '待补充');
   const lines = groups.map(g => g.summary);
+  if(stage.expStartMode==='inherit')lines.push(carryExplanation(stage));
+  if(sources.length)for(const pair of configuredComparisons(stage,arms,sources)){
+    if(!pair.groups.length)lines.push([pair.placement,'对照 SID '+pair.control.sid+' / 实验 SID '+pair.treatment.sid+' 缺少配对数据'].filter(Boolean).join(' · '));
+  }
   let detail = groups.slice();
   // A stage-wide series can be reported on its own, but it cannot be attributed to a specific SID in a multi-arm test.
   if (!groups.some(g => g.rows.length)) {
@@ -92,7 +101,9 @@ function standupScope(context) {
 }
 
 function standupDraft(context) {
-  return {title:context.date+' 日会草稿',scope:standupScope(context),items:context.demands.map(r => standupDemand(r,context))};
+  const reportOrder=globalThis.FlowPreferences?.reportOrder();
+  return {title:context.date+' 日会草稿',scope:standupScope(context),items:context.demands.map(r => standupDemand(r,context)),
+    ...(reportOrder?{reportOrder}:{})};
 }
 
 // One selection for preview, HTML, text, Markdown and retained meeting snapshots.
@@ -104,21 +115,25 @@ function standupOutput(item){
   }
   return item;
 }
+function standupSummary(item,order=['status','plan','evidence','experiment']){
+  const sections={status:[['状态',item.status]],plan:[['方案',item.plan]],
+    evidence:(item.references||[]).map((line,i)=>['引用记录',line,item.referenceItems?.[i]]),
+    experiment:item.experiment===null?[]:[[item.references?.length?'工作区实验数据':'实验数据',item.experiment]]};
+  return [...order.flatMap(key=>sections[key]||[]),...(item.followups||[]).map(line=>['今天跟进',line])];
+}
 function standupText(draft, markdown = false) {
   const heading = (text,level) => markdown ? '#'.repeat(level)+' '+text : text;
   const cell = value => String(value).replaceAll('\\','\\\\').replaceAll('|','\\|').replace(/\r?\n/g,' ');
   const lines = [heading(draft.title,1),'',draft.scope];
   for (const item of draft.items.map(standupOutput)) {
-    lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan);
-    for(const [i,line] of (item.references||[]).entries()){
-      lines.push('引用记录　'+line);
-      if(item.referenceItems?.[i]){
-        const link=referenceLink(item,item.referenceItems[i]);
+    lines.push('',heading(item.title,2));
+    for(const [label,value,ref] of standupSummary(item,draft.reportOrder)){
+      lines.push(label+'　'+value);
+      if(ref){
+        const link=referenceLink(item,ref);
         lines.push(markdown?'[核对实验引用]('+link+')':'核对实验引用 '+reportShareLink(link));
       }
     }
-    if(item.experiment!==null)lines.push((item.references?.length?'工作区实验数据　':'实验数据　')+item.experiment);
-    for(const line of item.followups||[])lines.push('今天跟进　'+line);
     if (item.stage) lines.push('',item.stage);
     for (const group of item.groups) {
       lines.push('',heading(group.name,3),[group.pair,group.share,group.range].filter(Boolean).join(' · '));
@@ -161,10 +176,7 @@ function standupDetails(item, rich) {
 
 function standupBody(draft, rich = false) {
   return draft.items.map(standupOutput).map(item => {
-    const lines = [['状态',item.status],['方案',item.plan]];
-    for(const [i,line] of (item.references||[]).entries())lines.push(['引用记录',line,item.referenceItems?.[i]]);
-    if(item.experiment!==null)lines.push([item.references?.length?'工作区实验数据':'实验数据',item.experiment]);
-    for(const line of item.followups||[])lines.push(['今天跟进',line]);
+    const lines=standupSummary(item,draft.reportOrder);
     const links=ref=>!ref?'':rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':
       '<div>'+referenceCheckLink(item,ref)+(ref.week?weeklyReferenceLink(item,ref):'')+'</div>';
     const summary = rich ? lines.map(([k,v,ref]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>'+links(ref)).join('') :

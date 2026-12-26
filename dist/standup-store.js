@@ -23,7 +23,22 @@ function standupChanges(row, reminders, start, end, date) {
   }
   const stage = activeSegment(row);
   const groups = standupCurrentGroups(stage);
-  const observations = groups.flatMap(group => groupDays(stage, group, {start:stage.start || '0001-01-01', through:date}));
+  const observations=[];
+  const key=(place,sid,day)=>JSON.stringify([place||'',sid,day]);
+  const matched=new Set();
+  for(const group of groups){
+    const days=standupDays(stage,group,date);
+    observations.push(...days);
+    if(!stage.sidDaily?.length||group.custom)continue;
+    for(const sid of [group.controlSid,group.sid].flatMap(partitionSidMembers)){
+      for(const day of days)matched.add(key(group.placement,sid,day.date));
+    }
+  }
+  // A derived SID pair carries the natural-day cutoff. A corrected source
+  // can arrive later, and only matters if the pair is currently eligible.
+  for(const d of stage.sidDaily||[]){
+    if(matched.has(key(d.placement,d.sid,d.date))&&!savedBeforeDayEnd(d))observations.push(d);
+  }
   observations.push(...completeSpendDays(stage));
   const dates = new Set();
   for (const sample of observations) {

@@ -50,32 +50,6 @@ function observationScope(record){
   return groups.length?'对照 '+record.controlSids.join('+')+' / '+groups.map(g=>g.name+' '+g.sids.join('+')).join(' / '):'原分组及整段日报';
 }
 
-function mergePlacementSources(sources,placements){
-  const result=[];
-  if(placements.length<2)return result;
-  for(const custom of [false,true]){
-    const parts=placements.map(p=>sources.find(s=>s.group?.placement===p&&!!s.group.custom===custom));
-    if(parts.some(s=>!s))continue;
-    const byDate=parts.map(s=>new Map(s.days.map(d=>[d.date,d])));
-    const days=[];
-    for(const date of byDate[0].keys()){
-      const paired=byDate.map(m=>m.get(date));
-      if(paired.some(d=>!d||savedBeforeDayEnd(d)))continue;
-      const day={date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:paired[0].values.map((_,i)=>paired.reduce((n,d)=>n+d.values[i],0))};
-      if(paired.every(hasGroupTraffic)){
-        day.traffic=[0,1].map(side=>paired.reduce((sum,part)=>sum+part.traffic[side],0));
-      }else if(paired.some(part=>part.traffic||part.partialTraffic)){
-        day.partialTraffic=true;
-      }
-      days.push(day);
-    }
-    if(!days.length)continue;
-    const group={...parts[0].group,mergedPlacements:placements};
-    for(const key of ['controlShare','share'])if(!parts.every(s=>s.group[key]===group[key]))group[key]=null;
-    result.push({name:'版位合计 · '+placements.join('、')+(custom?' · 自定义 CVR':''),group,days});
-  }
-  return result;
-}
 function manualResults(stage,w=stage.manualWindow){
   const places=w.placements||[];
   const common='<p class="exp-context">'+esc('基准期 '+w.baseStart+' 至 '+w.baseEnd+' · A/B 期 '+w.abStart+' 至 '+w.abEnd)+'</p>'+
@@ -132,73 +106,6 @@ function manualTrackingButton(row,stage){
   }
   return '<button class="outline" type="button" data-manual-open="'+row.id+'" data-run="'+stage.number+'">自定义对照</button>';
 }
-function sidKey(ids){return JSON.stringify([...ids].sort());}
-function manualSidSources(stage,record){
-  // Keep placements and CVR definitions separate. A reported SID bucket is indivisible.
-  const scopes=new Map();
-  function add(placement,custom,ids,date,values,traffic,share,raw,unit){
-    const key=JSON.stringify([placement,custom]);
-    if(!scopes.has(key))scopes.set(key,{placement,custom,dates:new Map()});
-    const dates=scopes.get(key).dates;
-    if(!dates.has(date))dates.set(date,new Map());
-    const map=dates.get(date),bucket=sidKey(ids),old=map.get(bucket);
-    if(old&&old.raw&&!raw)return;
-    if(!old||raw&&!old.raw){map.set(bucket,{values,traffic,share:share??old?.share,raw,unit});return;}
-    // A shared control can occur in several pairs. Count identical readings once.
-    if(JSON.stringify(old.values)!==JSON.stringify(values)||traffic!=null&&old.traffic!=null&&old.traffic!==traffic)old.conflict=true;
-    old.traffic??=traffic;
-    if(old.unit!==unit)old.unit=null;
-    if(old.share!==share)old.share=null;
-  }
-  for(const g of stage.metricGroups||[]){
-    for(const d of g.days||[]){
-      if(savedBeforeDayEnd(d))continue;
-      for(const side of [0,1]){
-        const ids=partitionSidMembers(side?g.sid:g.controlSid);
-        if(ids.length)add(g.placement||'',!!g.custom,ids,d.date,d.values.filter((_,i)=>i%2===side),
-          d.traffic?.[side],side?g.share:g.controlShare,false);
-      }
-    }
-  }
-  for(const d of stage.sidDaily||[]){
-    if(savedBeforeDayEnd(d))continue;
-    add(d.placement||'',false,[d.sid],d.date,[d.impressions,d.clicks,d.spend,d.deep],d.assigned,null,true,d.assignmentUnit);
-  }
-  function total(map,ids,subgroups){
-    const singles=ids.map(id=>map.get(sidKey([id])));
-    let parts=singles.every(Boolean)?singles:[map.get(sidKey(ids))];
-    if(!parts[0]&&subgroups)parts=subgroups.map(group=>total(map,group));
-    if(parts.some(p=>!p||p.conflict))return null;
-    const sum=field=>parts.every(p=>Number.isFinite(p[field]))?parts.reduce((n,p)=>n+p[field],0):null;
-    const traffic=sum('traffic');
-    const units=new Set(parts.map(p=>p.unit));
-    return {values:parts[0].values.map((_,i)=>parts.reduce((n,p)=>n+p.values[i],0)),traffic,share:sum('share'),
-      unit:units.size===1?parts[0].unit:'mixed',
-      partialTraffic:traffic==null&&parts.some(p=>p.traffic!=null||p.partialTraffic)};
-  }
-  const sources=[];
-  for(const {placement,custom,dates} of scopes.values()){
-    const days=[],controlShares=new Set(),shares=new Set();
-    for(const [date,map] of dates){
-      const a=total(map,record.controlSids),b=total(map,record.treatmentSids,record.treatmentParts);
-      if(!a||!b)continue;
-      controlShares.add(a.share);shares.add(b.share);
-      const day={date,updatedAt:revDay(date,1)+'T00:00:00+08:00',values:a.values.flatMap((v,i)=>[v,b.values[i]])};
-      if(a.traffic!=null&&b.traffic!=null){
-        day.traffic=[a.traffic,b.traffic];
-        if(a.unit||b.unit)day.assignmentUnit=a.unit===b.unit?a.unit:'mixed';
-      }
-      else if(a.traffic!=null||b.traffic!=null||a.partialTraffic||b.partialTraffic)day.partialTraffic=true;
-      days.push(day);
-    }
-    if(!days.length)continue;
-    const group={name:placement||'当前版位',placement,custom,controlSid:record.controlSids.join(','),sid:record.treatmentSids.join(','),
-      controlShare:controlShares.size===1?[...controlShares][0]:null,share:shares.size===1?[...shares][0]:null};
-    sources.push({name:group.name+(custom?' · 自定义 CVR':''),group,days});
-  }
-  return sources;
-}
-
 function manualArmEditor(group,available){
   return '<fieldset class="manual-arm" data-manual-arm><legend>实验组</legend><div class="formgrid">'+
     '<label class="field">组名<input data-treatment-name maxlength="80" value="'+esc(group.name)+'"></label>'+

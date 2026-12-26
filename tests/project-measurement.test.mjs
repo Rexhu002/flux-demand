@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 
 const context=vm.createContext({document:{addEventListener(){}},knownArms:s=>s.experimentArms});
-for(const file of ['group-report','segment-overview','experiment-summary','report-review','project-docs','project-update']){
+for(const file of ['experiment-core','group-report','segment-overview','experiment-summary','report-review','project-docs','project-update']){
   new vm.Script(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),{filename:file+'.js'}).runInContext(context);
 }
 const first='2026-12-03',last='2026-12-08';

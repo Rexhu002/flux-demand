@@ -1,4 +1,7 @@
 import '../dist/agent-actions.js';
+import {agentSourceGuard,analysisSourceSet} from './analysis-questions.mjs';
+import {materialGrants} from './project-materials.mjs';
+import {registerReviewCheck} from './review-checks.mjs';
 import '../dist/segment-model.js';
 import '../dist/agent-intent.js';
 import {validateArms,workspaceApi} from './api.mjs';
@@ -43,7 +46,7 @@ async function agentRegistry(env){
   }
   return registry;
 }
-async function agentSources(db,env,company){
+export async function agentSources(db,env,company){
   const apps=(await agentRegistry(env)).filter(a=>a.company===company);
   if(!apps.length)return [];
   const {results}=await db.prepare('SELECT * FROM agent_connectors WHERE company=?').bind(company).all();
@@ -52,6 +55,7 @@ async function agentSources(db,env,company){
     app.enabled=!!row?.enabled&&app.fingerprint===row.fingerprint;
     app.generation=row?.generation||'';
   }
+  await registerReviewCheck(env,company,apps,agentDigest);
   return apps;
 }
 async function agentSettings(db,company,actor,apps,body){
@@ -71,10 +75,15 @@ async function agentSettings(db,company,actor,apps,body){
     if(!result.meta.changes)agentConflict();
     return agentReply({ok:true});
   }
+  // Material receipts use the same grant columns as analysis, with their
+  // own opt-in provider list. Only the time of receipt enters this view.
+  const grants=actor.historyPolicy?.materials?materialGrants(apps):[];
   const {results}=await db.prepare(`SELECT connector,max(created_at) last FROM (
     SELECT connector,created_at FROM agent_suggestions WHERE company=?
     UNION ALL SELECT connector,received_at FROM project_inbox WHERE company=?
-    UNION ALL SELECT connector,received_at FROM project_analysis WHERE company=?) GROUP BY connector`).bind(company,company,company).all();
+    UNION ALL SELECT connector,received_at FROM project_analysis WHERE company=?
+    UNION ALL SELECT p.connector,p.received_at FROM project_materials p WHERE p.company=? AND ${analysisSourceSet}
+    ) GROUP BY connector`).bind(company,company,company,company,JSON.stringify(grants),company).all();
   return agentReply({connectors:apps.map(({id,label,enabled,generation,demandIds,actions})=>({id,label,enabled,generation,demandIds,actions,
     lastReceived:results.find(r=>r.connector===id)?.last||null}))});
 }
@@ -83,12 +92,8 @@ function agentAuthGuard(company,entitlement){
     AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`,
     args:[company,entitlement.revision,entitlement.expiresAt,entitlement.expiresAt]}:{sql:'',args:[]};
 }
-function agentSourceGuard(company,app){
-  return app?{sql:' AND EXISTS(SELECT 1 FROM agent_connectors WHERE company=? AND connector=? AND generation=? AND enabled=1 AND fingerprint=?)',
-    args:[company,app.id,app.generation,app.fingerprint]}:{sql:'',args:[]};
-}
 const agentKinds=['schedule.update','demand.status','experiment.groups'];
-function agentReadable(ctx,id){
+export function agentReadable(ctx,id){
   const {table,where,args}=agentScope(ctx.company);
   const guard=agentAuthGuard(ctx.company,ctx.actor?.entitlement);
   return {sql:`FROM ${table} d WHERE ${where} d.collection='demands' ${id?'AND d.record_id=?':''}
@@ -375,7 +380,7 @@ export async function agentApi(request,db,env,account=null){
       if(!account||route==='connectors')agentFail(503,'应用登记不可用，请检查部署配置');
       apps=[]; // Disable external suggestions, keep the manual path.
     }
-    const ctx={db,company,apps,...account};
+    const ctx={db,company,apps,env,...account};
     if(!account){
       const token=/^Bearer ([\w.-]{32,200})$/i.exec(request.headers.get('authorization')||'')?.[1];
       const digest=token&&await agentDigest(token);

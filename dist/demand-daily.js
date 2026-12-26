@@ -12,10 +12,15 @@ function dailyStage(row,stage,date){
     if(!days.length && ((stage.launchDate||stage.expStart||'')>date || !(group.days||[]).some(d=>d.date<=date) && date!==reportToday()))continue;
     const place=group.placement||'未标注版位';
     if(!placements.has(place))placements.set(place,[]);
-    const {metrics}=periodMetrics(group,days);
-    const summary='全部完整日 · 规模按等流量折算 · '+groupMetrics.map(([metric,key])=>metric+' '+groupNumber(metrics[key].change,'%',true,key)).join('，');
+    const data=periodMetrics(group,days),focus=workMetric(stage,group,days,data);
+    const summary=focus?'全部完整日 · '+(data.scale==null?'':'规模指标')+focus.scaleBasis+'，比率按期间合计计算 · '+
+      groupMetrics.map(([metric,key])=>metric+' '+groupNumber(data.metrics[key].change,'%',true,key)).join('，'):'';
     const visible=reportGroupAt(group,date);
-    placements.get(place).push({group:visible,days,summary,costChange:metrics.cost.change,range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
+    const reached=focus&&periodChangeAtLeast(group,days,data,focus.key,'either',Number(companyProfile.threshold));
+    // Keep the original cost-specific value for existing daily readers,
+    // including when the chosen headline uses a different primary metric.
+    placements.get(place).push({group:visible,days,summary,costChange:data.metrics.cost.change,
+      mainText:focus?.headline,alert:reached?focus.reading.metric:'',range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
   }
   for(const sample of dailyRollups(stage,stage.dailyMeasurements||[])){
     if(linked&&sample.metric==='消耗')continue;
@@ -24,13 +29,14 @@ function dailyStage(row,stage,date){
     const key=JSON.stringify([sample.experimentId,sample.metric,sample.unit]);
     if(!observations.has(key)||observations.get(key).date<sample.date)observations.set(key,sample);
   }
-  const lines=[...observations.values()].map(s=>(linked&&!linked.uniquePair?'整段汇总 · ':'')+'最近完整日 '+s.date+' · '+s.experimentId+' · '+(s.metric==='消耗'?'主指标 · ':'辅助指标 · ')+s.metric+'：对照 '+s.control+(s.unit||'')+'，实验 '+s.treatment+(s.unit||'')+'，相对变化 '+relativeChange(s));
+  const profile=demandProfile(stage),main=groupMetrics.find(([,k])=>k===profile.primary_metric)?.[0];
+  const lines=[...observations.values()].map(s=>(linked&&!linked.uniquePair?'整段汇总 · ':'')+'最近完整日 '+s.date+' · '+s.experimentId+' · '+(experimentMetricLabel(s.metric)===main?'主指标 · ':'辅助指标 · ')+s.metric+'：对照 '+s.control+(s.unit||'')+'，实验 '+s.treatment+(s.unit||'')+'，相对变化 '+relativeChange(s));
   lines.unshift(...sidSpendLines(linked));
   if(stage.expStartMode==='inherit')lines.unshift(carryExplanation(stage));
   for(const w of stage.didWindows||[])if(w.start<=date)lines.push(didReportLine({...stage,id:row.id},w,date));
   if(stage.collected && stage.collected<=date)lines.push('数据回收 '+stage.collected+' · '+(stage.conclusion||'待补充结论'));
   if(!lines.length&&!placements.size&&!(stage.experimentId||stage.sid||stage.metricGroups?.length||row.state==='实验中'))return null;
-  return {stage,label,placements,lines,period};
+  return {stage,label,placements,lines,period,pending:linked?.pending||''};
 }
 
 function reportDemandStatus(row,date){
@@ -60,8 +66,9 @@ function dailyDemandRows(records,date,experimentRows){
     const readings=stages.map(s=>dailyStage(row,s,date)).filter(Boolean);
     const dataDay=date===reportToday()?revDay(date,-1):date;
     const latest=readings.flatMap(s=>[...s.placements.values()].flat()).filter(g=>g.days.at(-1)?.date===dataDay);
-    const signal=latest.some(g=>g.days.length===1)?'首个完整日已出数':
-      latest.some(g=>g.costChange!=null&&Math.abs(g.costChange)>=Number(companyProfile.threshold))?'累计消耗变化达到关注阈值':'';
+    const metric=latest.find(g=>g.alert)?.alert;
+    const signal=[latest.some(g=>g.days.length===1)&&'首个完整日已出数',
+      metric&&'累计'+(/[A-Z]/.test(metric)?' '+metric+' ':metric)+'变化达到关注阈值'].filter(Boolean).join(' · ');
     const focus=!!(signal)||!!(notes.date||logs.length||[row.created&&dayOf(row.created),row.planEnd,row.expEnd].includes(date)||stages.some(s=>[s.start,s.collected,s.launchDate].includes(date)));
     const strategy=notes.plan||notes.design||stages.flatMap(s=>(s.metricGroups||[]).map(g=>g.change)).filter(Boolean).join(' / ');
     items.push({id:row.id,title:row.title,state,archived:row.archived,notes,focus,signal,strategy,logs:logs.map(l=>l.text),
@@ -94,9 +101,10 @@ function dailyTable(items){
 }
 
 function dailyEvidenceLine(item){
-  const groups=item.stages.flatMap(stage=>[...stage.placements].flatMap(([place,entries])=>entries.map(({group,days,costChange})=>
-    [place,group.name,'流量 '+groupNumber(group.share,'%'),days.length+' 个完整日',days.length&&costChange!=null?'等流量消耗 '+groupNumber(costChange,'%',true):'等待可比数据'].join(' · '))));
-  return groups.join('；')||item.stages.flatMap(s=>s.lines)[0]||(item.stages.length?'等待完整日数据':'暂无实验记录');
+  const groups=item.stages.flatMap(stage=>[...stage.placements].flatMap(([place,entries])=>entries.map(({group,days,mainText})=>
+    [place,group.name,Number.isFinite(group.share)?'计划流量 '+groupNumber(group.share,'%'):'计划流量待确认',days.length+' 个完整日',mainText||'等待可比数据'].join(' · '))));
+  return (groups.length?[...groups,...item.stages.map(s=>s.pending).filter(Boolean)].join('；'):item.stages.flatMap(s=>s.lines)[0])||
+    (item.stages.length?'等待完整日数据':'暂无实验记录');
 }
 function dailyMarkdown(items){
   if(!items.length)return '所选日期没有需求进展或实验记录。';

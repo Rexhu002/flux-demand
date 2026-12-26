@@ -12,7 +12,7 @@ globalThis.ProjectRecent=(()=>{
     if(n.source==='agent')return 'AI 假设';
     if(n.source==='document')return '文档摘录';
     if(n.source==='system')return '系统摘要';
-    return {progress:'进展手记',blocker:'阻塞记录',decision:'项目决定',hypothesis:'待验证假设'}[n.kind];
+    return {progress:'进展手记',blocker:'阻塞记录',decision:'项目决定',hypothesis:'待验证假设',action:'待办线索'}[n.kind];
   }
   function collect(row,{docs=[],feedback=[],refs=[],note,notes=[]},emit){
     function consider(at,label,type,meta={},preview='',origin=''){

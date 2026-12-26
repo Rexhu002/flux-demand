@@ -36,7 +36,7 @@ function reportChoiceFor(company,id,segment,source,placement){
   if(lastReportSource?.scope!==scope||lastReportSource.source!==source)return {};
   const choice=source==='external'&&Array.isArray(lastReportSource.checks)?
     lastReportSource.checks.find(check=>check.place===placement):lastReportSource;
-  return {pair:choice?.pair==='unmatched'?'unmatched':validatedReportPair(choice?.pair),observation:choice?.observation,reference:choice?.reference};
+  return {pair:choice?.pair==='unmatched'?'unmatched':validatedReportPair(choice?.pair),observation:choice?.observation,reference:choice?.reference,allPairs:choice?.allPairs};
 }
 function validatedReportPair(pair){
   if(!pair)return '';
@@ -60,7 +60,9 @@ function didIdentity(placement,encoded,arms){
   return sets.every(Boolean)?JSON.stringify([placement,...sets]):'';
 }
 function rememberReportChoice(report,source,pair){
-  lastReportSource={scope:report.scope,source,pair};
+  // Keep the exact placement detail for a redraw, without adding it to a shared URL or an aggregate quote.
+  const observation=source==='workspace'&&report.did?report.stack?.nextElementSibling?.querySelector('[data-did-result]:not([hidden])')?.dataset.observation:'';
+  lastReportSource={scope:report.scope,source,pair,observation};
   if(typeof reportDates!=='undefined'&&typeof rows!=='undefined'&&report.closest?.('#exp-content'))
     reportDates.remember(rows.find(r=>String(r.id)===report.dataset.experimentRow),source);
   const state={...history.state,company:report.company,reportPair:pair};

@@ -8,7 +8,7 @@ const updatedAt='2026-11-29T09:00:00+08:00';
 function app(){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},URL,
     reportToday:()=> '2026-11-30',esc:String,companyProfile:{primary_metric:'cost'}});
-  for(const file of ['segment-model','segments','did','experiments','workflow','revenue','group-report','manual-tracking','demand-daily','reports']){
+  for(const file of ['experiment-core','segment-model','segments','did','experiments','workflow','revenue','group-report','manual-tracking','demand-daily','reports']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx,{filename:file+'.js'});
   }
   return ctx;
@@ -419,4 +419,38 @@ test('inherited A/B start follows the preceding effective window, not previous d
   assert.equal(fresh.priorSwitchDays,undefined);
   assert.equal(fresh.carryThrough,undefined);
   assert.equal(fresh.segmentHistory.at(-1).expStart,first);
+});
+
+test('daily highlights use demand or company primary metric and exact aggregate boundaries with or without a traffic plan',()=>{
+  const ctx=app(),[a,b,c]=dates;
+  vm.runInContext(readFileSync(new URL('../dist/china-calendar.js',import.meta.url),'utf8'),ctx);
+  ctx.companyProfile={primary_metric:'cost',metricLabel:'消耗',threshold:10};
+  const days=[b,c].map(date=>({date,updatedAt,values:[1000,1000,200,200,520,520,11,10]}));
+  const g={placement:'推荐',name:'实验',controlSid:'A',sid:'B',days};
+  const row={id:7,title:'成本',state:'实验中',sidStart:a,analysisMetric:'cpa',placements:['推荐'],metricGroups:[g],logs:[]};
+  const show=()=>ctx.dailyDemandRows([row],c)[0];
+  assert.match(show().signal,/CPA.*达到关注阈值/);
+  assert.match(ctx.dailyEvidenceLine(show()),/CPA \+10%/);
+  assert.doesNotMatch(ctx.dailyEvidenceLine(show()),/等流量消耗|流量 —/);
+  assert.doesNotMatch([...show().stages[0].placements.values()][0][0].summary,/按等流量折算/);
+  assert.match(ctx.dailyMarkdown([show()]),/实验数据.*CPA \+10%/);
+  row.guardrail='有效 CPA 上涨 12% 先暂停';
+  assert.match(ctx.dailyEvidenceLine(show()),/普通 CPA \+10%.*有效 CPA 需另行核对/);
+  assert.match(ctx.reportExperiments([row],{start:b,through:c,weekly:true}).observations.join(' '),/普通 CPA.*有效 CPA 需另行核对/);
+  delete row.guardrail;
+  delete row.analysisMetric;
+  ctx.companyProfile={primary_metric:'cpa',metricLabel:'CPA',threshold:10};
+  for(const d of days)d.values=[1000,1000,200,200,520,572,6,6];
+  assert.match(show().signal,/CPA.*达到关注阈值/);
+  days[0].values[5]=571.9999999999999;
+  assert.equal(show().signal,'');
+  for(const d of days)d.values[7]=0;
+  assert.match(ctx.dailyEvidenceLine(show()),/CPA.*缺少.*分母/);
+  assert.equal(show().signal,'');
+  const plain=ctx.dailyDemandRows([{id:9,title:'非实验项目',state:'开发中',logs:[]}],c)[0];
+  assert.equal(ctx.dailyEvidenceLine(plain),'暂无实验记录');
+  assert.equal(plain.signal,'');
+  row.experimentArms=[{role:'control',name:'基线',sid:'A'},{role:'control',name:'新增',sid:'C'},
+    {role:'treatment',name:'实验',sid:'B'}];
+  assert.match(ctx.dailyEvidenceLine(show()),/对照 C.*待出数/);
 });

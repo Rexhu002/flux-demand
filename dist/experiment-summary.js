@@ -156,10 +156,6 @@ function workspaceOrdinaryCandidates(row,readings){
 function workspaceDirectionBadge(row,readings){
   return directionBadge(workspaceOrdinaryCandidates(row,readings),'工作区当前段 · 完整日对照结果',experimentMetricSpec(row));
 }
-function summaryDidWindow(row){
-  const w=row.didWindows?.length&&currentDidWindow(row);
-  return w&&validDidWindow(w)?w:null;
-}
 function didSummaryValues(comparison){
   const values={};
   for(const {metric,result} of comparison.values){

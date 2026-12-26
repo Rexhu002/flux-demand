@@ -12,10 +12,24 @@ function feedbackDemandName(id){
 function feedbackOption(value,label,current){
   return '<option value="'+esc(value)+'"'+(String(value)===String(current)?' selected':'')+'>'+esc(label)+'</option>';
 }
-function feedbackLinked(row){
-  const items=feedbackRecords().filter(f=>f.demandId===row.id).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
-  return '<section class="feedback-linked"><div class="feedback-heading"><h3>'+(projectFeedback()?'跟进记录':'会议反馈')+' · '+items.length+'</h3>'+feedbackCreateButton(row.id)+'</div>'+
-    (items.length?items.map(f=>'<button class="feedback-link" type="button" data-feedback-id="'+esc(f.id)+'" data-feedback-return="'+row.id+'"><span>'+esc(f.text)+'</span><small>'+esc(f.status)+'</small></button>').join(''):'<p>这条需求还没有会议反馈。</p>')+'</section>';
+function feedbackLinked(row,listed){
+  // In the project view pending items already have their own controls above.
+  // Keep the demand detail intact and preserve links to completed work.
+  const shown=new Set(listed?.map(t=>t.feedback?.id).filter(Boolean));
+  const items=feedbackRecords().filter(f=>f.demandId===row.id&&!shown.has(f.id)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+  const active=listed&&projectProgress.active(row)&&row.visibility!=='private';
+  const title=active?'已处理跟进':projectFeedback()?'跟进记录':'会议反馈';
+  const empty=active?'暂无已处理的跟进。':'这条需求还没有会议反馈。';
+  const link=f=>{
+    const ref=f.sourceMemory||f.sourceDoc;
+    if(!listed||!ref||!Number.isSafeInteger(ref.version)||ref.version<1||!/^[a-zA-Z0-9_-]{1,80}$/.test(ref.id)||
+        row.visibility==='private'||workspaceState.access?.restricted)return '';
+    const page=f.sourceMemory?'memory':'docs';
+    return '<a class="v-link" href="'+esc(ProjectSpace.path(row,page,ref.id,ref.version))+'">'+
+      (f.sourceMemory?'创建时手记':'创建时文档')+' · v'+ref.version+'</a>';
+  };
+  return '<section class="feedback-linked"><div class="feedback-heading"><h3>'+title+' · '+items.length+'</h3>'+feedbackCreateButton(row.id)+'</div>'+
+    (items.length?items.map(f=>'<button class="feedback-link" type="button" data-feedback-id="'+esc(f.id)+'" data-feedback-return="'+row.id+'"><span>'+esc(f.text)+'</span><small>'+esc(f.status)+'</small></button>'+link(f)).join(''):'<p>'+empty+'</p>')+'</section>';
 }
 function feedbackCreateButton(id){
   if(workspaceState.access?.publicReadOnly)return '<a class="outline" href="?demo=hive#demands/feedback">在模拟空间记录</a>';
@@ -173,6 +187,12 @@ document.addEventListener('submit',async e=>{
   }
   finally{form.inert=false;delete form.dataset.editorSaving;}
   savedFeedbackId=entry.id;
+  let lostSource=false;
+  if(!old&&entry.sourceDoc&&demoMode&&globalThis.ProjectEditions?.simulate){
+    const r=rows.find(r=>r.id===entry.demandId);
+    try{if(r)await ProjectEditions.simulate(r,ProjectWriter.docs(r).find(d=>d.id===entry.sourceDoc.id),entry.sourceDoc.version);}
+    catch{lostSource=true;}
+  }
   const back=Number(form.dataset.back);
   if(document.querySelector('#feedback-form')===form){
     const linked=rows.find(r=>r.id===entry.demandId);
@@ -185,5 +205,5 @@ document.addEventListener('submit',async e=>{
     }
     dialog.close();render();if(back&&!projectFeedback())details(back);
   }
-  toast(old||projectFeedback()?'已保存跟进':'已记录反馈');
+  toast(lostSource?'跟进已保存，本机未能保留创建时的文档版本。':old||projectFeedback()?'已保存跟进':'已记录反馈');
 });

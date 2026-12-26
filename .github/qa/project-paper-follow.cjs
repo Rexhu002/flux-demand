@@ -28,9 +28,12 @@ module.exports=async function paperFollow(page,projects,out,query){
   await submit.click();await wait(second,/待跟进 · 查看/);
   await second.getByText('待跟进 · 查看').click();
   const task=q('.feedback-linked [data-feedback-id]').filter({hasText:'已经与数据同学做过分区核对'});
-  await task.click();
+  await wait(q('.v-task'),/已经与数据同学做过分区核对/);
+  assert.equal(await task.count(),0,'an active follow-up must only appear once');
+  await q('.v-task').filter({hasText:'已经与数据同学做过分区核对'}).locator('[data-feedback-id]').click();
   await editor2.locator('[name=status]').selectOption('已处理');
   await submit.click();await wait(task,/已处理/);
+  await q('.feedback-linked a[href="'+new URL(project).hash+'/v1"]').waitFor();
   await page.goto(project);await wait(current,title);
   const chat=q('#project-inbox[open]'),input=chat.locator('.pc-compose textarea'),last=chat.locator('.pc-assistant').last();
   const open=()=>q('.v-heading [data-agent-chat]').click();
