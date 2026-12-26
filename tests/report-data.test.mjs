@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {crc32} from 'node:zlib';
 import vm from 'node:vm';
+import {day,experiment} from './review-fixture.mjs';
 
 function session(){
   const ctx=vm.createContext({Blob,TextEncoder,URLSearchParams,demoMode:false,workspaceState:{access:{}},
     document:{addEventListener(){}},window:{addEventListener(){}},companyId:'alpha',esc:String,icon:()=>'',reportToday:()=> '2026-12-12'});
-  for(const name of ['revenue','did','segment-model','segments','group-report','experiments','report-dates','manual-tracking','report-review','experiment-summary','segment-overview','sheet-export',
+  for(const name of ['experiment-core','revenue','did','segment-model','segments','group-report','experiments','report-dates','manual-tracking','report-review','experiment-summary','segment-overview','sheet-export',
     'report-data','board-dates','board-analysis','data-board','report-reference','standup']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx,{filename:name});
   }
@@ -291,6 +292,21 @@ test('a filtered workspace keeps the full-segment warning and uses only paired d
   assert.equal(normal.review.state,'clear');assert.equal(normal.scale,2);
   assert.equal(run.eligible,2);
   assert.deepEqual(Array.from(pair.flow.traffic),[8000,4000]);
+  // The report copies an ended or archived stage to apply its historical cut-off.
+  for(const end of [{state:'已结束'},{archived:true}]){
+    const target=x.overviewStage(end,stage),filtered=x.reportDates.project(target,filter,'ordinary');
+    const copy=x.overviewStage(end,filtered);
+    const result=x.workspaceSegmentOverview(copy),selected=result.overview.pairs[0];
+    assert.equal(selected.flow.review.state,'suspect');
+    assert.equal(selected.flow.scale,null);
+    assert.match(x.overviewQuoteLines(result,'cost','',true)[0],/暂停折算/);
+    assert.equal(x.reportData.summary(result,scope).rows[0][12],null);
+    const [group]=x.scopedMetricGroups(copy);
+    const reading=x.periodReading(copy,group,'cost');
+    assert.equal(reading.change,null);assert.match(reading.basis,/暂停折算/);
+    assert.match(x.workspaceComparisonTables(copy,[group]),/暂停折算/);
+    assert.ok(!JSON.stringify(copy).includes('"assigned":2200'));
+  }
   assert.equal(x.reportReview.change(normal,'cost',200,120),20);
   assert.equal(x.reportReview.change(normal,'ctr',100,80),null);
   assert.equal(stage.sidDaily.length,9);
@@ -343,6 +359,55 @@ test('one chosen pair applies to both summary and detail, flags incomplete place
   assert.equal(reportData.selectedRun(run,{...c,did:true}).overview.didPairs.length,0);
   assert.throws(()=>reportData.selectedRun(run,{...c,pair:JSON.stringify([true,'c','gone'])}),/已更新/);
 });
+test('combined reports retain per-placement assignment warnings without pooling people or changing other arms',()=>{
+  const c=session(),stage=experiment({arms:3,places:['入口一','入口二']});
+  for(const d of stage.sidDaily){
+    d.assignmentUnit='user';
+    d.assigned=d.sid.endsWith('0')?4000:d.sid.endsWith('2')&&d.placement==='入口一'&&d.date===day(6)?15000:3000;
+  }
+  const original=structuredClone(stage);
+  const run=c.workspaceSegmentOverview(stage);
+  for(const did of [false,true]){
+    const method=did?'did':'ordinary',list=did?'didPairs':'pairs';
+    const filter={range:'filter',start:day(did?1:5),through:day(7),excluded:[day(6)]};
+    const filtered=c.workspaceSegmentOverview(c.reportDates.project(stage,filter,method));
+    for(const view of [run,filtered]){
+      const [clean,flag]=view.overview[list];
+      const flow=c.reportReview.assess(view,flag);
+      assert.equal(flow.review.state,'suspect');assert.equal(flow.scale,null);
+      assert.ok(!flow.actual&&!flow.traffic&&!flow.review.total);
+      assert.match(c.reportReview.detail(flow),/疑似分流异常.*入口一/);
+      assert.doesNotMatch(c.reportReview.detail(flow),/入口二|按入组量|计划估算/);
+      assert.equal(c.reportReview.assess(view,clean).review.state,'unknown');
+      const html=c.overviewPanel(view,1,method);
+      assert.match(html,/<summary[^>]*>[^<]*疑似分流异常[^<]*入口一/);
+      assert.doesNotMatch(html,/配对 undefined|按入组量 ×/);
+      const rows=c.reportData.summary(view,{...scope,did}).rows;
+      assert.match(JSON.stringify(rows[1]),/疑似分流异常.*入口一/);
+      assert.doesNotMatch(JSON.stringify(rows[0]),/疑似分流异常/);
+      if(!did){
+        assert.equal(rows[1][12],null);
+        assert.match(c.overviewQuoteLines(view,'cost','',true)[1],/疑似分流异常.*入口一/);
+      }
+    }
+    assert.equal(filtered.overview[list][1][did?'post':'n'],2);
+    const selected=c.workspacePlacementStage(stage,{options:stage.placements,selected:['入口二']});
+    const single=c.workspaceSegmentOverview(c.reportDates.project(selected,filter,method));
+    assert.doesNotMatch(c.overviewPanel(single,1,method),/疑似分流异常/);
+    if(!did)assert.equal(single.overview.pairs[1].flow.scale,4/3);
+    // Placement two is only assessable after filtering. Keep both warnings.
+    const mixed=structuredClone(stage);
+    for(const d of mixed.sidDaily.filter(d=>d.placement==='入口二'&&d.sid.endsWith('2'))){
+      if(d.date===day(5))d.assigned=15000;
+      if(d.date===day(6))delete d.assignmentUnit;
+    }
+    const union=c.workspaceSegmentOverview(c.reportDates.project(mixed,filter,method));
+    assert.deepEqual([...union.overview[list][1].flow.review.places],stage.placements);
+  }
+  const frozen=c.reportDates.project(stage,{range:'overview',start:day(1),through:day(5)},'did');
+  assert.doesNotMatch(c.overviewPanel(c.workspaceSegmentOverview(frozen),1,'did'),/疑似分流异常/);
+  assert.deepEqual(stage,original);
+});
 test('multi-placement DID references freeze the paired overview, dates and method. Changes to version or baseline cannot pass as current',async()=>{
   const x=session(),run=snapshot();
   const w={experimentId:'',metric:'消耗',unit:'元',start:'2026-12-01',intervention:'2026-12-05',end:'2026-12-10'};
@@ -361,4 +426,19 @@ test('multi-placement DID references freeze the paired overview, dates and metho
   await assert.rejects(x.externalOverviewRecheck('alpha',row,stage,{...ref,overviewVersion:'other'}),/配置已变更/);
   await assert.rejects(x.externalOverviewRecheck('alpha',row,stage,{...ref,windowSpec:{...w,intervention:'2026-12-06'}}),/窗口已变更/);
   assert.equal(requests.length,2);
+});
+
+test('ordinary cumulative CPA retains the full paired window in the overview, citation and Excel even on a zero-conversion day',()=>{
+  const c=session(),days=['2026-12-02','2026-12-03','2026-12-04'];
+  const stage={number:1,start:'2026-12-01',expStart:days[0],expEnd:days[2],placements:['推荐'],analysisMetric:'cpa',
+    experimentArms:[{role:'control',sid:'A',name:'对照'},{role:'treatment',sid:'B',name:'实验'}],
+    sidDaily:days.flatMap(date=>['A','B'].map(sid=>({date,sid,placement:'推荐',impressions:100,clicks:10,spend:sid==='A'?10:30,
+      deep:sid==='B'&&date===days[0]?0:2,updatedAt:'2026-12-06T00:00:00Z'})))};
+  const period={range:'filter',start:days[0],through:days[2],excluded:[days[1]]};
+  const run=c.workspaceSegmentOverview(c.reportDates.project(stage,period,'ordinary'));
+  assert.equal(run.overview.pairs[0].metricDays.cpa.n,1); // Only one day supports a daily CPA review.
+  assert.match(c.overviewPanel(run,1,'ordinary'),/2026-12-02 至 2026-12-04 · 2 个完整日/);
+  assert.match(c.overviewQuoteLines(run,'cpa')[0],/2026-12-02 至 2026-12-04（2 个完整日）.*CPA 5 元 \/ 30 元/);
+  const row=c.reportData.summary(run,scope).rows.find(r=>r[2]==='CPA');
+  assert.deepEqual([...row.slice(3,6),row[6][0],row[7][0]],[days[0],days[2],2,5,30]);
 });

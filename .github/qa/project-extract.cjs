@@ -100,8 +100,10 @@ module.exports=async function extracts(page,projects,out,query){
   await alerts.first().getByRole('link',{name:'核对原文'}).click();
   await show(memory,/v3 未找到原摘录/);
   await memory.locator('a[href$="/v1"]').first().click();
-  await show(q('.vw-paper'),/没有保留 v1 的完整正文/);
-  assert.equal(await q('.vw-paper .vw-article').count(),0,'never substitute the current text for a missing historical version');
+  await show(q('.vw-paper'),/留存于/);
+  assert.match(await q('.vw-paper .vw-article').innerText(),/变化可能来自素材覆盖/);
+  assert.doesNotMatch(await q('.vw-paper .vw-article').innerText(),/覆盖差异待复验/);
+  await snap('pinned-after-three-editions');
   if(!query)assert.deepEqual(dbCalls,[]);
   assert.deepEqual(errors,[]);
   console.log('PASS '+mode+' saved minutes → select second task → edit → retain linkage, verify, versioned excerpts and mobile');

@@ -137,115 +137,6 @@ function experimentScopeButtons(attr,scope,counts){
     '<button type="button" '+attr+'="'+v+'" aria-pressed="'+(v===scope)+'" class="'+(v===scope?'active':'')+'">'+v+
     (counts?' <span class="exp-filter-count">'+counts[v]+'</span>':'')+'</button>').join('')+'</div>';
 }
-function currentDaily(row) {
-  return (row.dailyMeasurements || []).filter(s=>s.experimentId===row.experimentId &&
-    experimentMetricLabel(s.metric)===experimentMetricLabel(row.primaryMetric) && s.unit===(row.unit||'')).sort((a,b)=>b.date.localeCompare(a.date));
-}
-function dailyPlacementOptions(row){
-  return [...new Set([...(row.placements||[]),...(row.trackingPlacements||[])])];
-}
-function dailyPlacement(sample,options=[]){
-  const place=typeof sample.placement==='string'?sample.placement.trim():'';
-  return place||(options.length===1?options[0]:'');
-}
-// A daily series has one observation per date. Volumes can be added across
-// placements. Rates require raw numerators and denominators from a group report.
-function dailyRollups(row,samples,selected=trackPlacements(row)){
-  const options=dailyPlacementOptions(row),series=new Map(),result=[];
-  for(const sample of samples){
-    const key=JSON.stringify([sample.experimentId,experimentMetricLabel(sample.metric),sample.unit]);
-    if(!series.has(key))series.set(key,{places:new Set(),dates:new Map()});
-    const part=series.get(key),place=dailyPlacement(sample,options);
-    if(place)part.places.add(place);
-    if(!part.dates.has(sample.date))part.dates.set(sample.date,new Map());
-    const byPlace=part.dates.get(sample.date);
-    // An explicitly attributed correction takes precedence over a legacy row.
-    if(!byPlace.has(place)||sample.placement)byPlace.set(place,sample);
-  }
-  for(const {places,dates} of series.values()){
-    const required=selected.length?selected:[...new Set([...options,...places])];
-    for(const byPlace of dates.values()){
-      const unplaced=byPlace.get('');
-      if(unplaced&&!selected.length&&!options.length){result.push(unplaced);continue;}
-      const parts=required.map(place=>byPlace.get(place));
-      const first=parts.find(Boolean)||unplaced||byPlace.values().next().value;
-      const missing=required.filter(place=>!byPlace.has(place));
-      let reason='';
-      if(missing.length){
-        reason=unplaced&&options.length>1?'历史日报未标注版位':'缺少版位日报：'+missing.join('、');
-      }else if(parts.length>1){
-        if(parts.some(savedBeforeDayEnd))reason='部分版位尚未确认完整日';
-        else if(!['消耗','曝光','点击','深转化'].includes(first.metric))reason='跨版位比率需要分子和分母';
-      }
-      if(reason){result.push({...first,rollupReason:reason});continue;}
-      if(parts.length<2){result.push({...first,placement:required[0]||''});continue;}
-      result.push({...first,rollupPlacements:required,
-        control:parts.reduce((sum,s)=>sum+s.control,0),treatment:parts.reduce((sum,s)=>sum+s.treatment,0),
-        source:[...new Set(parts.map(s=>s.source))].join('、')});
-    }
-  }
-  return result.sort((a,b)=>b.date.localeCompare(a.date));
-}
-function spendSeriesRow(row){
-  return {...row,primaryMetric:'消耗',unit:row.primaryMetric==='消耗'?(row.unit||'元'):'元'};
-}
-function partitionSidMembers(value){
-  return String(value||'').split(/[,，、]/).map(id=>id.trim()).filter(Boolean);
-}
-function matchingPartitionDelays(stage,sids){
-  const delays=stage.partitionDelays||[];
-  if(!delays.length)return [];
-  const members=new Set((sids||[stage.sid,...knownArms(stage).map(arm=>arm.sid)]).flatMap(partitionSidMembers));
-  return delays.flatMap(part=>{
-    const matched=partitionSidMembers(part.sid).filter(id=>!members.size||members.has(id));
-    return matched.length?[{date:part.dt,sids:matched}]:[];
-  });
-}
-function delayedPartitionDates(stage,sids){
-  return new Set(matchingPartitionDelays(stage,sids).map(part=>part.date));
-}
-function experimentCalendar(row,identity=didSeries(row),today=reportToday(),sids) {
-  const launch=row.launchDate||'';
-  const excluded=new Map();
-  for(const date of row.reportDateFilter?.excluded||[])excluded.set(date,'报告已排除');
-  if(launch)excluded.set(launch,'上线日');
-  const switchIn=row.sidStart||row.start, switchOut=row.closed;
-  if(row.expStartMode==='inherit')for(const date of row.priorSwitchDays||[])excluded.set(date,'SID 切换日');
-  if(switchIn)excluded.set(switchIn,'SID 切换日');
-  if(switchOut)excluded.set(switchOut,'SID 切换日');
-  return {launch,excluded,dailyOptions:dailyPlacementOptions(row),placements:row.trackingPlacements??row.placements??[],observationStart:row.expStart,end:row.expEnd,delayed:delayedPartitionDates(row,sids),first:row.expStartMode==='inherit'?row.expStart:switchIn?revDay(switchIn,1):'',last:[revDay(switchOut && switchOut<today?switchOut:today,-1),row.reportDateFilter?.through].filter(Boolean).sort()[0],today};
-}
-function savedBeforeDayEnd(sample) {
-  const time=Object.hasOwn(sample,'confirmedAt')?sample.confirmedAt:sample.updatedAt;
-  return !(Date.parse(time)>=Date.parse(sample.date+'T00:00:00+08:00')+86400000);
-}
-function exclusionReason(cal,sample) {
-  if(cal.excluded.has(sample.date))return cal.excluded.get(sample.date);
-  if(sample.date>=cal.today)return '自然日尚未结束';
-  if(sample.date<cal.first || sample.date>cal.last)return '段外日期';
-  if(cal.delayed.has(sample.date))return '分区延迟';
-  if(savedBeforeDayEnd(sample))return '待补录完整日报';
-  return '';
-}
-function observationDateReason(cal,date){
-  if(cal.launch&&date<=cal.launch)return '上线前';
-  if(cal.observationStart&&date<cal.observationStart)return '观察期开始前';
-  if(cal.end&&date>cal.end)return '观察期结束后';
-  return '';
-}
-function ordinaryExclusionReason(cal,sample){
-  if(sample.rollupReason)return sample.rollupReason;
-  const place=cal.placement??(sample.metric?dailyPlacement(sample,cal.dailyOptions||[]):sample.placement);
-  if(cal.placements?.length&&!sample.rollupPlacements&&!cal.placements.includes(place))return !place&&sample.metric?'历史日报未标注版位':'所选版位之外';
-  return exclusionReason(cal,sample)||observationDateReason(cal,sample.date);
-}
-function completeDaily(row){
-  const cal=experimentCalendar(row);
-  return dailyRollups(row,currentDaily(row)).filter(s=>!ordinaryExclusionReason(cal,s));
-}
-function completeSpendDays(stage){
-  return completeDaily(spendSeriesRow(stage));
-}
 function hasLinkedExperiment(r){
   return experimentKeys.some(k=>r[k]!=null && r[k]!=='') || r.state==='实验中' || !!(r.trackedExperiment || r.experimentArms?.length || r.segmentHistory?.length || r.dailyMeasurements?.length || r.metricGroups?.length || r.sid);
 }
@@ -507,7 +398,7 @@ function experimentDetail(active) {
     (typeof referenceReviewBanner==='function'?referenceReviewBanner(active,original):'')+experimentMethodControls(experimentAnalysisMethod,false,typeof referenceToolbar==='function'?referenceToolbar(active,original):'')+reportFilterBar(scope,target,experimentAnalysisMethod,typeof reportData==='undefined'?'':reportData.actions(active,original,scope,experimentAnalysisMethod))+segmentStartNotice(original,experimentAnalysisMethod)+external+'<div data-workspace-report data-focus-pair="'+esc(choice.pair||'')+'">'+
     overviewPanel(overview,original.number,experimentAnalysisMethod,scope.selected.length<scope.options.length?scope.selected:null,stage.reportOrder,choice.pair)+workspaceDownload(active,stage,reportGroups)+
     '<section id="experiment-analysis" aria-label="'+experimentMethods[experimentAnalysisMethod]+'">'+
-    (experimentAnalysisMethod==='did'?didPanel({...stage,id:active.id,sidStart:stage.start||stage.sidStart},!!stage.closed||active.archived,choice.pair,choice.observation):workspaceOrdinaryReport(active,stage,row,linked,reportGroups,false,!!overview.overview.pairs.length,choice.pair))+'</section>'+
+    (experimentAnalysisMethod==='did'?didPanel({...stage,id:active.id,sidStart:stage.start||stage.sidStart},!!stage.closed||active.archived,choice.pair,choice.observation,choice.allPairs):workspaceOrdinaryReport(active,stage,row,linked,reportGroups,false,!!overview.overview.pairs.length,choice.pair))+'</section>'+
     (stage.closed?'':'<div class="exp-actions"><button class="outline" data-daily-add="'+row.id+'">录入本实验数据</button></div>')+
     '<details class="observation-ledger"><summary>消耗录入与修订记录</summary>'+
     '<p class="exp-note">北京时间。上线日和 SID 切换日仅留档。当天录入的快照须在自然日结束后补录完整日报后才纳入统计。</p>'+
@@ -599,6 +490,7 @@ function restoreExperimentRoute(keepPreferences=false){
     const pair=quote?.basis==='overview'?validatedReportPair(quote.observation):
       !refId&&history.state?.company===companyId?history.state.reportPair:'';
     lastReportSource={scope:JSON.stringify([companyId,String(row.id),String(stage.number)]),source,pair,
+      allPairs:quote?.basis==='overview'&&method==='did'&&!quote.observation,
       frozen:!!quote,observation:quote?.method==='did'&&quote.basis!=='overview'?quote.observation:'',checks:quote?.basis==='overview'?undefined:quote?.checks};
     if(Object.hasOwn(experimentMethods,method)){
       reportMethodScope=reportPlacementScope(companyId,row.id,stage).key;
@@ -723,7 +615,7 @@ function renderExperiments(){
     '<p class="exp-data-coverage" role="status" title="工作区或外部取数昨日至少有一组完整日数据，同一需求只计一次">昨日已出数 <b data-directory-coverage="'+yesterday+'">'+reported.size+' / '+visible.length+'</b> 项</p>'+(visible.length?
       '<input type="search" data-directory-query data-company="'+esc(companyId)+'" value="'+esc(search)+'" placeholder="搜索需求、SID 或版位" aria-label="搜索实验目录，支持历史 SID" aria-controls="experiment-options">'+
       '<p data-directory-results class="exp-scope-hint" role="status" hidden></p>':'')+
-    (visible.length?'<p class="exp-scope-hint">当前段 · 全部版位 · 点击涨幅核对</p>':'')+'</div>'+
+    (visible.length?'<p class="exp-scope-hint" title="目录使用默认分析方法和完整范围，点击涨幅可核对。报告筛选只影响本次查看。">当前段 · 全部版位 · 全部完整日</p>':'')+'</div>'+
     (visible.length?'<nav class="exp-directory-list" id="experiment-options" aria-label="选择实验">'+entries+'</nav><select id="exp-picker" aria-label="选择实验" aria-controls="exp-content">'+options+'</select>':'')+
     '<div class="exp-directory-tools"><button class="primary" id="new-daily">'+icon('plus')+'选择实验录入</button><button class="outline" id="daily-integration">批量导入实验数据</button>'+(['material','ordering'].every(k=>rows.some(r=>r.sampleKey==='core-v1-'+k))?'':'<button class="outline" data-add-example-experiments>添加示例实验</button>')+'</div></aside>'+
     '<div id="exp-content">'+(unavailable||(selected?experimentDetail(selected):'<section class="pool exp-empty">当前范围暂无实验。可从「录入日报」关联已有需求。</section>'))+'</div></div>';

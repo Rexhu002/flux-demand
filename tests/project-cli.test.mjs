@@ -1,0 +1,132 @@
+import {execFile} from 'node:child_process';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {rehearseProject} from '../adapters/project/check.mjs';
+
+async function run(command,env={},body,error){
+  const input=typeof body==='string'?body:JSON.stringify(body);
+  // Keep the parent event loop free to retire loopback sockets during a
+  // sequence of CLI invocations; do not reuse a connection closed while blocked.
+  const {status,stdout,stderr}=await new Promise((resolve,reject)=>{
+    const child=execFile(process.execPath,['adapters/project/cli.mjs',...command.split(' ')],
+      {cwd:new URL('../',import.meta.url),env,encoding:'utf8',timeout:20000,maxBuffer:1024*1024},
+      (err,stdout,stderr)=>resolve({status:err?err.code:0,stdout,stderr}));
+    child.stdin.on('error',err=>{if(err.code!=='EPIPE')reject(err);});
+    child.stdin.end(input);
+  });
+  for(const key of ['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_TOKEN'])if(env[key])assert.ok(!(stdout+stderr).includes(env[key]));
+  assert.equal(status,error?1:0,stderr);
+  if(error){
+    assert.equal(stdout,'');
+    const data=JSON.parse(stderr);
+    assert.equal(data.code,error);
+    assert.doesNotMatch(stderr,/trace|sensitive|mock-1|secret|at .*mjs/i);
+    return;
+  }
+  assert.equal(stderr,'');
+  return JSON.parse(stdout);
+}
+
+test('Flowdesk CLI rejects credentials in URLs, unknown routes and oversized or inconsistent input without echoing sensitive material',async()=>{
+  assert.ok((await run('--help')).read.includes('capabilities'));
+  await run('context 1001',{},null,'CONFIG_REQUIRED');
+  const env={LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_URL:'http://127.0.0.1:1',LOCAL_FLOWDESK_TOKEN:'x'.repeat(48)};
+  for(const url of ['https://sensitive:secret@site.example','http://site.example','https://site.example/?secret=1'])
+    await run('projects',{...env,LOCAL_FLOWDESK_URL:url},null,'CONFIG_REQUIRED');
+  for(const command of ['approve 1001','context 0','review 1001/decision','context 1001 --all','history 1001 0',
+    'questions 1001 -1','evidence 1001 ../secret','projects --all 1','submit 1001 --url',
+    'note 1001 ../secret 1','note 1001 thread','note 1001 thread 0','note 1001 thread 9007199254740992','note 1001 thread 1 --all']){
+    await run(command,env,null,'INVALID_ARGUMENT');
+  }
+  await run('submit 1001',env,'{"sensitive":','INVALID_INPUT');
+  await run('submit 1001',env,{demandId:'1002',secret:'sensitive'},'INVALID_INPUT');
+  await run('submit 1001',env,{demandId:'1001',secret:'sensitive'.repeat(3500)},'TOO_LARGE');
+  await run('propose 1001',env,{demandId:'1001',action:'demand.status',approve:true},'INVALID_ARGUMENT');
+  await run('observe 1001',env,{demandId:'1001',generated:false},'INVALID_ARGUMENT');
+});
+
+test('real CLI reads a minimal project, receives independent evidence, and queues only human-reviewed proposals',async()=>{
+  await rehearseProject(async({url,apps,snapshot,result,owner})=>{
+    const as=token=>(command,body,error)=>run(command,{LOCAL_FLOWDESK_URL:url,LOCAL_FLOWDESK_COMPANY:'default',
+      LOCAL_FLOWDESK_TOKEN:token},body,error);
+    const get=as(apps.reader),write=as(apps.token),propose=as(apps.proposer);
+    assert.equal((await get('capabilities')).canDecide,false);
+    assert.deepEqual((await get('projects')).items.map(r=>r.demandId),['1001']);
+    assert.equal((await get('projects 2 --all')).items.length,0);
+    assert.doesNotMatch(JSON.stringify(await write('context 1001')),/sids|materials|memory|A1|B1/);
+    assert.deepEqual((await write('context 1001 --sids')).experiment.arms,snapshot.experiment.arms);
+    await get('context 1001 --sids',null,'MISSING_GRANT');await write('context 1001 --memory',null,'MISSING_GRANT');
+    await get('context 1002',null,'HTTP_404');await write('questions 1001',null,'HTTP_403');
+    const review=await get('review 1001');
+    assert.equal(review.active,true);assert.equal(review.coverage.pairedDays,0);
+    const b={...result,analysisId:'cli-evidence',generatedAt:new Date().toISOString(),qualityChecks:[],limitations:[],
+      question:{id:'evidence',label:'有效率有多少'}};
+    const rejected={...b,configVersion:'changed'};
+    await write('submit 1001',rejected,'HTTP_409');
+    await get('submit 1001',b,'HTTP_409'); // another connector's snapshot cannot be reused
+    await get('submit 1001',{...b,configVersion:(await get('context 1001')).experiment.configVersion},'HTTP_403');
+    assert.deepEqual(await write('validate 1001',b),{valid:true,coveredDays:3,eligibleDays:3});
+    assert.equal((await get('questions 1001')).items.length,1);
+    const receipt=await write('submit 1001',b);
+    assert.equal((await write('submit 1001',b)).replayed,true);
+    const all=await get('questions 1001');
+    assert.deepEqual(all.items.map(c=>c.status),['ready','needs_review']);
+    assert.doesNotMatch(JSON.stringify(all),/jobRef|facts|inferences|recommendations|A1|B2/);
+    const focus=all.items[0].latestAttempt.id;
+    assert.equal(focus,receipt.id);
+    const log=await get('history 1001 1 '+focus);
+    assert.equal(log.items.length,1);assert.equal(log.items[0].status,'ready');
+    const evidence=await get('evidence 1001 '+focus);
+    assert.equal(evidence.id,receipt.id);assert.deepEqual(evidence.facts,result.facts);
+    assert.equal(evidence.historical,false);
+    assert.equal(log.items[0].currentAttempt,true);assert.equal(evidence.currentAttempt,true);
+    // One human captures a decision. A different, read-only identity can
+    // follow the exact reference only with explicit journal and analysis grants.
+    const both=as(apps.evidenceReader);
+    await owner('/api/project-memory?id=1001',{op:'capture',demandVersion:evidence.demandVersion,
+      eventId:'hold-for-review',analysisReceipt:focus,parts:[{kind:'decision',text:'暂不调整'}]});
+    await get('context 1001 --memory',null,'MISSING_GRANT');
+    assert.equal((await both('context 1001')).memory,undefined);
+    const withNotes=await both('context 1001 --memory'),note=withNotes.memory[0];
+    assert.equal(note.analysisReceipt,focus);assert.equal(note.text,'暂不调整');
+    const changes='changes 1001 '+note.id+' '+note.version;
+    assert.equal((await both(changes)).comparison.state,'waiting');
+    assert.doesNotMatch(JSON.stringify(withNotes),/jobRef|facts|inferences|recommendations|A1|B2/);
+    assert.equal((await both('evidence 1001 '+note.analysisReceipt)).currentAttempt,true);
+    await write('submit 1001',{...b,analysisId:'later-gap',generatedAt:new Date().toISOString(),facts:[],
+      qualityChecks:[],inferences:[],recommendations:[],limitations:['待补齐'],
+      provenance:{...b.provenance,coverage:'pending',dataThrough:null}});
+    const revised=await both('history 1001 1 '+focus);
+    const comparison=await both(changes);
+    assert.equal(comparison.comparison.state,'incomplete');
+    assert.doesNotMatch(JSON.stringify(comparison),/jobRef|inferences|recommendations|A1|B2|disposition|暂不调整/);
+    assert.equal(comparison.comparison.original.id,focus);
+    assert.equal(comparison.comparison.latest.id,revised.items[0].id);
+    assert.deepEqual(revised.items.map(a=>[a.status,a.currentAttempt]),[['pending',true],['ready',false]]);
+    const pinned=await both('evidence 1001 '+note.analysisReceipt);
+    assert.equal(pinned.currentAttempt,false);assert.deepEqual(pinned.facts,result.facts);
+    for(let i=0;i<6;i++)await owner('/api/project-memory?id=1001',{op:'add',eventId:'later-'+i,demandVersion:evidence.demandVersion,
+      kind:'progress',text:'项目同步 '+i});
+    assert.ok((await both('context 1001 --memory')).memory.every(n=>n.kind==='progress'));
+    const lookup='note 1001 '+note.id+' ';
+    assert.deepEqual((await both(lookup+note.version)).note,note);
+    await both(lookup+2,null,'HTTP_404');
+    await get(lookup+note.version,null,'HTTP_403');
+    const demandId='1001',occurredAt=new Date().toISOString();
+    const candidate=await write('observe 1001',{demandId,type:'meeting',sourceId:'local-source',version:'3',occurredAt,summary:'继续核对完整日'});
+    assert.equal(candidate.status,'pending');
+    const inbox=await owner('/api/agent/v1/observations?demandId=1001');
+    assert.equal(inbox.items.find(i=>i.id===candidate.id).kind,'hypothesis');
+    const p={demandId,action:'demand.status',eventId:'cli-pause',occurredAt,values:{state:'暂停'}};
+    await get('propose 1001',p,'HTTP_403');
+    const first=await propose('propose 1001',p);
+    assert.equal(first.status,'pending');assert.equal((await propose('propose 1001',p)).id,first.id);
+    const groups=await propose('propose 1001',{...p,action:'experiment.groups',eventId:'cli-arms',values:{
+      segment:1,effectiveDate:b.scope.endDate,reason:'模拟建议',changes:[{name:'基线',share:55},{name:'策略 B',sid:'C',share:45}]}});
+    assert.equal(groups.status,'pending');
+    assert.equal((await propose('propose 1001',{...p,action:'schedule.update',eventId:'cli-plan',
+      values:{planStart:b.scope.startDate,planEnd:b.scope.endDate}})).status,'pending');
+    assert.equal((await owner('/api/workspace')).revision,1);
+    assert.deepEqual((await write('context 1001 --sids')).experiment,snapshot.experiment);
+  });
+});

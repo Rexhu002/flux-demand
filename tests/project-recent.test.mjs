@@ -15,6 +15,7 @@ test('the recorded time outranks the post time and date-only updates start at Be
   const r=latest(row,{note:accepted,feedback:[{id:'f',demandId:1,updatedAt:'2026-12-01',dueDate:'2030-05-01'}]});
   assert.deepEqual(r.source,{type:'memory',id:'one',version:1});
   assert.equal(r.label,'群消息收录');
+  assert.equal(latest(row,{note:FlowMemory.pointer({...note,kind:'action'})}).label,'待办线索');
   assert.equal(r.stamp,'2026-12-02 00:06:00');
   assert.equal(display(r.stamp,'2026-12-02'),'今天 00:06');
   assert.equal(display(r.stamp,'2026-12-03'),'12/02');

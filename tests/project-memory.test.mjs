@@ -1335,3 +1335,37 @@ test('a later page of unrelated progress cannot hide a current disagreement or l
   await ok(call(entry,update(opposite,'withdraw',{demandVersion:(await ok(call())).version})));
   assert.equal((await ok(call(shared))).decisionPair,undefined);
 });
+
+test('brief rechecks active shared projects, latest links and follow-up versions in the current company only',async t=>{
+  const {call,add,update,edit,grant,version}=await setup(t);
+  await grant(0,admin,'system:admin');await grant(1,member,'system:member');
+  const endpoint='/api/project-memory?view=attention&brief=1&ids=';
+  await ok(call(endpoint+'1',null,member),403);
+  for(const invalid of ['1,1','1&linked=1','1&brief=1','1&activity=1',Array.from({length:13},(_,i)=>i+1).join(',')])
+    await ok(call(endpoint+invalid),400);
+  await ok(call(endpoint.replace('attention','signals')+'1'),400);
+  const review=async(who=admin,company='default')=>ok(call(endpoint+'1,2',null,who,company));
+  const decision=(await ok(call(entry,add('decide',{kind:'decision',text:'决定不跑二期'})))).item;
+  const blocker=(await ok(call(entry,add('blocked',{kind:'blocker',text:'样本延迟'})))).item;
+  await ok(call(entry,add('newest',{kind:'progress',text:'暂时只写入项目的长篇文字'})));
+  const rowBefore=(await review()).projects[0];
+  assert.equal(rowBefore.version,version);assert.equal(rowBefore.workMark,FlowMemory.workMark([]));
+  assert.deepEqual(rowBefore.updates.map(p=>p.id),['newest',decision.id]);
+  assert.equal(rowBefore.items[0].text,'样本延迟');
+  assert.doesNotMatch(JSON.stringify(rowBefore),/决定不跑二期|长篇文字|author|actor|payload|owner/);
+  const task={id:'team-note',demandId:1,text:'线下跟进资料',owner:'',dueDate:'',meetingDate:'2026-12-04',
+    meeting:'',status:'待跟进',createdAt:date,updatedAt:date,updates:[]};
+  const save=(revision,v,company)=>ok(call('/api/workspace',{revision,changes:[{c:'feedback',k:v.id,v}]},root,company));
+  await save(1,task);await save(1,{...task,status:'已处理'},'west');
+  const changed=(await review()).projects[0],other=await review(root,'west');
+  assert.equal(changed.version,version);
+  assert.equal(changed.workMark,FlowMemory.workMark([task]));
+  assert.doesNotMatch(JSON.stringify(changed),/线下跟进资料|team-note/);
+  assert.equal(other.company,'west');assert.deepEqual(other.projects[0].items,[]);assert.deepEqual(other.projects[0].updates,[]);
+  assert.equal(other.projects[0].workMark,FlowMemory.workMark([{...task,status:'已处理'}]));
+  await ok(call(entry,update(decision,'withdraw')));await ok(call(entry,update(blocker,'withdraw')));
+  assert.doesNotMatch(JSON.stringify(await review()),/blocked|decide|样本延迟/);
+  await edit(2,{...row,state:'已结束'});assert.deepEqual((await review()).projects,[]);
+  await save(3,{...task,demandId:null});await edit(4,{...row,visibility:'private'});
+  assert.deepEqual((await review(root)).projects,[]);
+});

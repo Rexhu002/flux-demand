@@ -22,7 +22,7 @@ function workspace(at,row,minDays,alarms=[]){
     databaseRecords:key=>key==='assistantItems'?saved:[]
   });
   const reportClicks=[];
-  for(const file of ['china-calendar','workflow','did','segment-model','segments','experiments','revenue','group-report','demand-daily','reports','assistant']){
+  for(const file of ['experiment-core','china-calendar','workflow','did','segment-model','segments','experiments','revenue','group-report','demand-daily','reports','assistant']){
     app.document.addEventListener=(type,listener)=>{if(file==='reports'&&type==='click')reportClicks.push(listener);};
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),app,{filename:file+'.js'});
   }
@@ -75,7 +75,13 @@ test('leap-day midnight moves the daily report and timed reminder, but an early 
   app.rows=[experiment('2024-02-27',[days[0],sample('2024-02-29',midnight,200)],logs)];
   app.workspaceState.revision++;
   assert.deepEqual(dailyDays(daily()),['2024-02-28','2024-02-29']);
-  assert.equal(daily().stages[0].placements.get('推荐')[0].costChange,50);
+  const reading=daily().stages[0].placements.get('推荐')[0];
+  assert.equal(reading.costChange,50);
+  assert.match(reading.mainText,/消耗.*\+50(?:\.0+)?%/);
+  app.companyProfile.primary_metric='ctr';
+  const ctr=daily().stages[0].placements.get('推荐')[0];
+  assert.equal(ctr.costChange,50);
+  assert.match(ctr.mainText,/CTR.*0(?:\.0+)?%/);
   assert.equal(bucket('count'),'today');
 });
 

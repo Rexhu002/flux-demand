@@ -6,7 +6,7 @@ import vm from 'node:vm';
 function session(){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){},location:{}},history:{state:null},URLSearchParams,
     HTMLElement:class{},customElements:{define(key,ctor){if(key==='external-experiment')ctx.Report=ctor;}},companyId:'acme',experimentKeys:['experimentId'],demoMode:false,reportToday:()=> '2026-12-12',esc:String});
-  for(const name of ['revenue','did','segment-model','segments','group-report','experiments','manual-tracking','inspect','experiment-report','report-reference']){
+  for(const name of ['experiment-core','revenue','did','segment-model','segments','group-report','experiments','manual-tracking','inspect','experiment-report','report-reference']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx,{filename:name});
   }
   return ctx;
@@ -64,4 +64,22 @@ test('external report controls use the linked comparison in each placement',()=>
   open(ctx,{source:'external',method:'ordinary',checks:[{place:'search',reference:'A2'},{place:'feed',reference:'A1'}]});
   assert.equal(mount(ctx,'feed',false).reference,'A1');
   assert.equal(mount(ctx,'search',false).reference,'A2');
+});
+
+test('a combined workspace DID reference keeps its arm or all arms without guessing a placement',()=>{
+  const ctx=session(),workspace={dataset:{},querySelector:()=>null};
+  const section={querySelector:()=>null,closest:()=>workspace};
+  ctx.focusStrategyMatrix=ctx.markReportPair=()=>{};
+  ctx.esc=s=>String(s).replaceAll('"','&quot;');
+  for(const original of [pair('C'),'']){
+    const row=open(ctx,{source:'workspace',basis:'overview',observation:original,checks:[]});
+    const restored=ctx.reportChoiceFor('acme',42,1,'workspace');
+    const html=ctx.didPanel(row,false,restored.pair,restored.observation,restored.allPairs);
+    assert.match(html,original?/C 对比 A · 选择版位查看明细/:/全部分组 · 选择版位查看明细/);
+    assert.equal(html.match(/data-did-result="\d+"[^>]* hidden>/g)?.length,4);
+    ctx.syncDidFocus(section,html.match(/data-overview-pair="([^"]*)"/)?.[1].replaceAll('&quot;','"'));
+    assert.equal(workspace.dataset.focusPair,original);
+  }
+  ctx.syncDidFocus(section);
+  assert.equal(workspace.dataset.focusPair,'unmatched');
 });
