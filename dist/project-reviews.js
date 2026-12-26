@@ -90,6 +90,12 @@ globalThis.ProjectReviews=(()=>{
         note:receipt.note,action:'对比分析',reason:brief+'。当时的决定是「'+receipt.note.text+'」。请核对依据后再判断。'};
     }
     const {coverage:c,rule}=receipt.evidence;
+    if(receipt.recheckRequired){
+      const title='第 '+c.segment+' 段 · 需重核前提';
+      const brief='旧提醒仅核对了配对日，请按原约定人工核对';
+      return {id:'receipt-'+receipt.eventId,row,kind:'reviewReady',label:'历史提醒',title,brief,receipt,
+        note:receipt.note,action:'查看约定',reason:brief+'。原始记录仅供追溯。'};
+    }
     const metric=experimentMetricSpec(c).label;
     const title='第 '+c.segment+' 段 · '+(rule.days?(c.method==='did'?'干预后':'')+'已满 '+rule.days+' 个完整日':'主指标已配对齐全');
     const brief=[metric,pairText(c),c.required+' 项比较',c.allocation==='suspect'&&'疑似分流异常'].filter(Boolean).join(' · ');
@@ -140,7 +146,8 @@ globalThis.ProjectReviews=(()=>{
     return '<div class="va-receipt">'+
       (decision?'<p><strong>同次决定</strong>'+esc(decision.text)+'</p>':'')+
       '<p><strong>复核约定</strong>'+esc(event.note.text)+'</p>'+
-      '<p><strong>到期依据</strong><span>'+esc(basis)+'<br>'+range+'<br>'+esc(pairText(c)+' · '+c.required+' 项比较')+'</span></p>'+
+      (event.recheckRequired?'<p class="va-risk"><strong>需重核前提</strong>旧提醒仅核对了配对日，不能确认原约定已经满足。</p>':'')+
+      '<p><strong>'+(event.recheckRequired?'原始记录':'到期依据')+'</strong><span>'+esc(basis)+'<br>'+range+'<br>'+esc(pairText(c)+' · '+c.required+' 项比较')+'</span></p>'+
       '<p class="va-risk"><strong>人工判断</strong>'+esc(c.risk)+'</p></div>'+
       '<small>'+esc('触发于 '+date+' 北京时间 · 项目版本 '+demandVersion+changes)+'</small>'+
       (event.demandVersion!==demandVersion?'<small>项目已有更新。上方保留触发时的依据，请核对最新实验。</small>':'');

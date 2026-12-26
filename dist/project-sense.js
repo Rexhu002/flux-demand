@@ -8,7 +8,7 @@ globalThis.ProjectSense=(()=>{
   const uncertain=/如果|假如|若是?|一旦|除非|只要|否则|的话|可能|预计|计划|待确认|建议|考虑|尚未决定|还没决定|再决定|是否|据说|转述|听说|假设|怀疑|似乎|也许/;
   const action=/^(?:下一步|接下来|待办[：:]|行动项[：:]|(?:今天|明天|后天|本周|下周|这周|周[一二三四五六日天]|星期[一二三四五六日天]|\d{1,2}月\d{1,2}日|\d{4}-\d\d-\d\d)(?:上午|下午|晚上)?)[^，。；]{0,16}?(?:复核|再看|回看|排查|核对|检查|跟进|复查|对齐|确认|复盘|复测|验证|补齐|同步|评估|提醒)/;
   const nextStep=t=>!uncertain.test(t)&&!/已(?:经)?|过了|完成|[了过]$|[?？]/.test(t)&&
-    (action.test(t)&&!/[，。；,;].+/.test(t)||/^(?:等|待|本段|干预后|当前段|实验期|累计)/.test(t)&&!!globalThis.ProjectFocus?.waitRule(t)?.days);
+    (action.test(t)&&!/[，。；,;].+/.test(t)||globalThis.ProjectFocus?.reviewClause(t));
   function clause(s){
     const explicit=marked.exec(s);
     if(explicit)return {kind:tags[explicit[1]],text:explicit[2].trim()};
@@ -27,9 +27,18 @@ globalThis.ProjectSense=(()=>{
   function split(raw){
     const text=String(raw||'').trim();
     if(!text||text.length>2000||/[\r\n?？“”「」"‘’《》\x00-\x08]|https?:|AD-\d+|(?:SID|状态|流量|排期)\s*(?:改成|改为|调整|修改|切换|[=＝])|(?:怎么办|什么|为啥|为什么|怎么样|吗|呢)[。！!]*$/i.test(text)||
-      uncertain.test(text)||/^(?:请|帮我|给我|能不能|记一下|记录[：:])|要是|没问题|等到.+(?:再|就)|(?:上次|之前|此前)决定/.test(text))return [];
+      uncertain.test(text)||/^(?:请|帮我|给我|能不能|记一下|记录[：:])|要是|没问题|(?:上次|之前|此前)决定/.test(text))return [];
     const chunks=text.replace(/((?:先不|暂不|暂停)放量)(?=等(?:够|满|本段|干预后))/,'$1，').split(/[，；;。！!]|(?<!\d),|,(?!\d)/u).map(s=>s.trim()).filter(Boolean);
     if(chunks.length<2||chunks.length>6)return [];
+    // A comma inside a wait does not make the preceding requirement an
+    // independent decision. Keep every qualifier verbatim for confirmation.
+    const pair=/^([^，；;。！!,]+)[，；;。！!,]\s*(?:待办[：:]\s*)?(.+?)[。！!]*$/.exec(text);
+    if(pair&&pair[1].length<=500&&pair[2].length<=500&&globalThis.ProjectFocus?.reviewClause(pair[2])){
+      const first=clause(pair[1].trim());
+      if(first?.kind==='decision'&&!globalThis.ProjectFocus.declines(first.text))
+        return [first,{kind:'action',text:pair[2].trim()}];
+    }
+    if(/等到.+(?:再|就)/.test(text))return [];
     const out=[];
     for(const chunk of chunks){
       const hit=clause(chunk);

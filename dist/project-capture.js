@@ -35,7 +35,9 @@ globalThis.ProjectCapture=(()=>{
         const note=el.querySelector('small');
         const rule=check.checked&&stage&&row.visibility!=='private'&&row.state==='实验中'&&
           ['hypothesis','action'].includes(type.value)&&ProjectFocus.waitRule(body.value);
-        note.hidden=!rule;note.textContent=rule?ProjectFocus.waitHint(rule):'';
+        const declined=check.checked&&ProjectFocus.declines(body.value);
+        note.hidden=!rule&&!declined;
+        note.textContent=declined?'只记录原文，不设提醒':rule?ProjectFocus.waitHint(rule):'';
         body.style.height='auto';body.style.height=Math.min(body.scrollHeight+3,132)+'px';
       }
       const items=selection();

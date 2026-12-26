@@ -13,7 +13,8 @@ export function reviewInterval(env){
 
 const reviewDate=ms=>new Date(ms+28800000).toISOString().slice(0,10);
 const reviewOpen=`m.detached=0 AND m.private_to='' AND m.state='open' AND m.kind IN ('action','hypothesis')
-  AND json_extract(m.payload,'$.watchKey') IS NOT NULL`;
+  AND json_extract(m.payload,'$.watchKey') IS NOT NULL
+  AND m.payload->>'$.watchKey' NOT LIKE 'check:%'`;
 
 // A stored author is a lookup key, not a credential. Never trust a previous
 // role, a display name or the owner flag from a request that made the note.
@@ -208,11 +209,16 @@ export async function reviewEventsApi(request,db,env,company,actor){
       const {schemaVersion,type,segment,demandVersion}=evidence;
       evidence={schemaVersion,type,segment,demandVersion,comparison:decisionComparison(r),newer:!!r.newer};
     }
+    // Preserve old receipts and their dispositions, but never repeat a
+    // historical claim that only the day count was sufficient.
+    const rule=evidence.type==='analysis_change'?null:globalThis.ProjectFocus.waitRule(r.noteText);
+    const recheck=evidence.type!=='analysis_change'&&(!rule||rule.manual||rule.days!==evidence.rule?.days||
+      !!rule.postOnly!==!!evidence.rule?.postOnly);
     const decision=r.decision?{...evidence.decision,text:r.decision.slice(0,180)}:null;
     items.push({eventId:r.event_id,demand:r.demand,demandVersion:r.demandVersion,created:r.created,version:r.version,
-      disposition:state,until:state==='snoozed'?r.until_day:null,handledAt:r.handled_at,
+      ...(recheck?{recheckRequired:true}:{}),disposition:state,until:state==='snoozed'?r.until_day:null,handledAt:r.handled_at,
       ...(r.reviewed_receipt?{reviewedReceipt:r.reviewed_receipt}:{}),
-      note:{id:r.thread,version:r.revision,kind:r.kind,text:r.noteText.slice(0,180),mine:true,personal:false},
+      note:{id:r.thread,version:r.revision,kind:r.kind,text:recheck?r.noteText:r.noteText.slice(0,180),mine:true,personal:false},
       evidence:{...evidence,decision}});
   }
   if(post)return stale();

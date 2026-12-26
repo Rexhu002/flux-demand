@@ -73,7 +73,8 @@ globalThis.ProjectAnalysisNotes=(()=>{
       if(undo&&(decision.value!==undo.decision||action.value!==undo.action))undo=null;
       split.hidden=!undo&&(!q.reviewEnabled||!proposal());
       if(!split.hidden){
-        split.querySelector('small').textContent=undo?'已拆分，确认后生效。':'发现复核约定。移到「下一步」才会按天提醒。';
+        split.querySelector('small').textContent=undo?'已拆分，确认后生效。':
+          ProjectFocus.waitRule(proposal().action)?.manual?'发现多项条件。移到「下一步」可逐项核对，保留原句。':'发现复核约定。移到「下一步」才会按天提醒。';
         move.textContent=undo?'撤销拆分':'拆到下一步';
       }
       at('.va-notify').hidden=!q.reviewEnabled||!ProjectFocus.analysisWatch(entries);
@@ -143,7 +144,8 @@ globalThis.ProjectAnalysisNotes=(()=>{
         recorded=true;form.oninput=null;form.onsubmit=e=>e.preventDefault();
         ui.title.textContent='已记入项目记忆';
         const action=items.find(n=>n.kind==='action');
-        const followHint=action?.watchKey?'已关联复核条件。若另存为正式跟进，这条约定不再单独提醒。':
+        const rule=action&&ProjectFocus.waitRule(action.text);
+        const followHint=rule?.manual?esc(ProjectFocus.waitHint(rule)):action?.watchKey?'已关联复核条件。若另存为正式跟进，这条约定不再单独提醒。':
           '下一步已保存为线索。转为跟进后才会出现在任务列表。';
         body.innerHTML='<small>'+esc(row.title+' · '+question+' · '+brief.header(attempt))+'</small>'+
           items.map(n=>'<div class="va-entry">'+link(row,n)+'<p>'+esc(n.text)+'</p></div>').join('')+

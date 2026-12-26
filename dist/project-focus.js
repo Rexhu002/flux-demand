@@ -37,9 +37,9 @@ globalThis.ProjectFocus=(()=>{
       row.sidStart||'',row.launchDate||'',row.expStart||'',row.expEnd||'',row.expStartMode==='inherit',sorted(row.priorSwitchDays),
       arms.length?arms:row.sid||'',sorted(row.trackingPlacements??row.placements),!!row.mergeTrackingPlacements,did]);
   }
-  // This is a minimum paired-day check, never an alarm computed from the note's
-  // creation date. Unknown constraints keep the note available for manual review.
-  const complete=/(?:等到?|等待|待|等候)(?:当前段|本段|实验|完整日|配对|分天|各版位|所有版位|这批|当天的|的)*数据(?:都|全部|完全|都已)?(?:齐全|补齐|出齐|到齐|完整|齐了)/;
+  // Only a fully consumed sentence can start an automatic watch. Recognizing
+  // a number somewhere in a request is never permission to ignore the rest.
+  const complete=/(?:当前段|本段|实验|完整日|配对|分天|各版位|所有版位|这批|当天的|的)*数据(?:都|全部|完全|都已)?(?:齐全|补齐|出齐|到齐|完整|齐了)/;
   function countDays(s){
     if(/^[1-9]\d{0,2}$/.test(s))return Number(s);
     const digits='一二三四五六七八九';
@@ -48,36 +48,64 @@ globalThis.ProjectFocus=(()=>{
     const tens=/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(s);
     return tens?10*(tens[1]?digit(tens[1]):1)+(tens[2]?digit(tens[2]):0):0;
   }
-  const refusesReminder=/(?:别|无需|不用|不再|不必|不需要|不要|不)(?:再)?提醒/;
+  const normalized=text=>String(text||'').normalize('NFKC').replace(/\s/g,'');
+  const declines=text=>/(?:别|无需|不用|不再|不必|不需要|不需|不要|不想|取消|停止|关闭|不)(?:再|给我|自动|发|发送|设置)*(?:提醒|通知)|(?:不用|无需|不必|不要|不再|不用再|别|无需再)等/.test(normalized(text));
+  const duration=/[0-9零〇一二两三四五六七八九十百]+个?(?:完整|有效|配对|自然|工作|日历)*(?:日|天)/;
+  const fullClause=new RegExp('^'+complete.source+'(?:后)?$');
+  const dayClause=/^(?:当前段|本段|实验期|实验|主指标|配对|数据)*(干预后|生效后)?(?:累计)?(?:够|满|至少|达到|攒够|收齐)?([0-9一二两三四五六七八九十]+)个?(?:完整|有效|配对|自然)*(?:日|天)(?:的?数据)?(?:齐全|齐了|补齐|出齐|到齐|以上)?(?:之后|后|时)?$/;
+  const prerequisite={lead_dedup:'有效线索去重',developer:'研发确认',consecutive:'连续天数',alternative:'“或”条件',unknown:'其他前提'};
   function waitRule(text){
-    const t=String(text||'').replace(/\s/g,'');
-    if(/(?:不用|无需|不必|不要|不再|不用再|别|无需再)等/.test(t)||refusesReminder.test(t))return null;
+    let t=normalized(text);
+    if(declines(t))return null;
     const exact=complete.test(t);
-    const spans=[...t.matchAll(/([0-9零〇一二两三四五六七八九十百]+)个?(?:完整|有效|配对|自然|工作|日历)*(?:日|天)/g)];
-    const explicit=/(?:等|待)(?:干预后|生效后|本段|当前段|实验期)?(?:够|满|累计|达到)/.test(t);
-    const review=/(?:复核|回看|再看|复查|再查|检查|复盘|提醒|再评估|验证)/.test(t);
-    if(!exact&&!(spans.length&&(explicit||review&&/(?:等待?|待|累计|满|至少|达到)/.test(t))))return null;
-    const manual={manual:true};
-    if(!spans.length){
-      const tail=t.split(complete).at(-1);
-      return /(?:并且|而且|还要|达到|满|至少|连续|之后再等|再等|另等|再观察|明天|后天|达标|下降|上涨|稳定后|大于|低于|高于|超过|[<>≥≤%]|周[一二三四五六日天]|[且或和]|[0-9一二三四五六七八九十两]+个?(?:周|小时|月))/.test(tail)?manual:{};
+    if(!exact&&!(duration.test(t)&&(/(?:等|待|累计|满|至少|达到)/.test(t)&&
+      /(?:复核|回看|再看|复查|再查|检查|复盘|提醒|再评估|验证|通知)/.test(t)||
+      /(?:等|待)(?:干预后|生效后|本段|当前段|实验期)?(?:够|满|累计|达到)/.test(t))))return null;
+    // A separate hypothesis is background, never skip a qualifying clause.
+    const lead=/^((?:我?怀疑|假设)[^,。;!]+)[,。;!](?=等|待)/.exec(t);
+    if(lead&&!/等|待|必须|确认|通过|核实|去重|且|或|前|后|签字|审批|如果|达标|连续|[<>=%]/.test(lead[1]))
+      t=t.slice(lead[0].length);
+    const body=t.replace(/[。!]+$/,'').replace(/[,;]?(?:再|才|就)?(?:请)?(?:提醒我?|通知我?)?(?:再)?(?:复核|回看|看|复查|查|检查|复盘|评估|验证)?(?:一次)?$/,'')
+      .replace(/^(?:等到|等待|等候|等|待)/,'');
+    const blockers=new Set();
+    const pieces=body.split(/[,;]?(?:并且|而且|且|并|和|同时)|[,;]/);
+    let days,postOnly=false,allDays=false;
+    for(const piece of pieces){
+      if(fullClause.test(piece)){allDays=true;continue;}
+      if(/^有效线索去重(?:核查|检查|校验)?通过(?:后)?$/.test(piece)){blockers.add('lead_dedup');continue;}
+      if(/^研发(?:人员|团队)?确认(?:后)?$/.test(piece)){blockers.add('developer');continue;}
+      const match=dayClause.exec(piece);
+      const n=match&&countDays(match[2]);
+      if(n&&n<=365&&!days&&/(?:完整|配对|有效|本段|当前段|干预后|实验期|数据|生效后|等够|等满|攒够)/.test(t)){
+        days=n;postOnly=!!match[1];continue;
+      }
+      if(/连续/.test(piece))blockers.add('consecutive');
+      else if(/或/.test(piece))blockers.add('alternative');
+      else blockers.add('unknown');
     }
-    if(spans.length!==1||/工作日|达标|下降|上涨|稳定后|大于|低于|高于|不少于|介于|且要|从今|从明|从现在|从下|之后再|连续|未来|接下来|再等|再过|再观察|至少再|新增|额外|基线|干预前|空转|切换前|生效前|早于|不满|未满|小于|超过|多于|不超过|至多|[.~-]\d|[或到至]\d+天|[?？]|[<>≥≤%]|周[一二三四五六日天]/.test(t))return manual;
-    const [span]=spans,days=countDays(span[1]);
-    const before=t.slice(0,span.index),after=t.slice(span.index+span[0].length);
-    if(!days||days>365||!/(?:满|至少|累计|达到|等到?|等够|待|观察|采集|攒够|收齐)$/.test(before)||
-      !/(?:完整|配对|有效|本段|当前段|干预后|实验期|数据|生效后|等够|等满|攒够)/.test(t)||
-      after.replace(/(?:的)?(?:数据|齐全|齐了|补齐|出齐|到齐|以上|之后|后|时|了|再|才|请|就|提醒我?|复核|回看|再看|看|复查|再查|检查|复盘|评估|验证|一次|[，,。；;！!])/g,''))return manual;
-    return {days,postOnly:/干预后|生效后/.test(before)};
+    if(!days&&!allDays&&!blockers.size)blockers.add('unknown');
+    const rule=days?{days,postOnly}:{};
+    return blockers.size?{...rule,manual:true,conditions:[...blockers]}:rule;
+  }
+  // Preserve an explicit negative or a qualified wait when splitting a
+  // decision, even when the days are not suitable for an automatic watch.
+  function reviewClause(text){
+    const t=normalized(text);
+    if(!/^(?:等|待|本段|干预后|生效后|当前段|实验期|累计|满|至少|达到)/.test(t))return false;
+    const rule=waitRule(t);
+    return duration.test(t)?declines(t)||!!rule:!!rule?.manual;
   }
   const waits=text=>!!waitRule(text);
   // A person who specified a time condition gets that watch only. Never
   // reinterpret an ambiguous time constraint as permission to notify early.
-  const analysisWatch=parts=>parts.some(p=>p.kind==='decision')&&
-    !parts.some(p=>refusesReminder.test(p.text.replace(/\s/g,''))||waits(p.text));
+  const analysisWatch=parts=>parts.some(p=>p.kind==='decision')&&!parts.some(p=>declines(p.text)||waits(p.text));
   function waitHint(rule){
-    if(rule?.manual)return '等待条件需要人工核对，不自动提醒';
-    return rule?.days?'本段'+(rule.postOnly?'干预后':'')+'满 '+rule.days+' 个完整日且主指标配对齐全后再提醒':'等本段完整日配对齐全后再提醒复核';
+    const minimum=rule?.days?'本段'+(rule.postOnly?'干预后':'')+'满 '+rule.days+' 个完整日':'';
+    if(rule?.manual){
+      const pending=(rule.conditions||[]).map(k=>prerequisite[k]).filter(Boolean).join('、');
+      return parts([minimum,(pending?pending+'待核实':'等待条件')+'，需人工核对，不自动提醒']);
+    }
+    return minimum?minimum+'且主指标配对齐全后再提醒':'等本段完整日配对齐全后再提醒复核';
   }
   // Counts come from the same metric and the same comparisons as the overview.
   // Never sum across arms. In a DID, pre days cannot make up missing post days.
@@ -147,16 +175,27 @@ globalThis.ProjectFocus=(()=>{
       failed,failedPlaces,gaps,allocation,risk};
   }
   function definitionChanged(note,snapshot){
-    return !!(note.watchKey&&note.watchKey!==snapshot.watchKey||
+    return !!(note.watchKey&&note.watchKey.replace(/^check:/,'')!==snapshot.watchKey||
       note.watchMetric&&snapshot.analysisMetric&&note.watchMetric!==snapshot.analysisMetric||
       note.watchSource&&snapshot.watchSource&&note.watchSource!==snapshot.watchSource);
   }
   function condition(note,segment,snapshot){
     const rule=note.rule??(note.wait===false?null:waitRule(note.text)??(note.wait?{}:null));
     if(!rule||!segment||note.segment!==segment)return;
-    if(rule.manual)return {message:waitHint(rule)};
     if(snapshot&&definitionChanged(note,snapshot))
       return {message:'实验口径已变，原复核条件已暂停，请核对后重新记录'};
+    if(rule.manual){
+      // Day counts are context here. They never substitute for a missing
+      // prerequisite or prove consecutive calendar days.
+      const proof=snapshot?.segment===segment&&!snapshot.failed?snapshot:null;
+      const did=proof?.method==='did',count=proof?.pairedDays;
+      const amount=rule.days&&Number.isSafeInteger(count)&&(!rule.postOnly||did);
+      const progress=amount?(did?'干预后':'本段')+'已配对 '+count+'/'+rule.days+' 天':'';
+      const baseline=did&&proof.expected?.pre?'DID 基线 '+proof.baselineDays+'/'+proof.expected.pre+' 天':'';
+      const pending=waitHint(amount?{...rule,days:undefined}:rule);
+      const issue=rule.postOnly&&proof&&!did?'普通实验无法核对干预后天数':snapshot?.gaps?.[0]?.text;
+      return {message:parts([progress,baseline,issue,pending])};
+    }
     const current=snapshot?.segment===segment&&!snapshot.failed&&snapshot.pairedThrough&&
       (snapshot.comparable??(snapshot.overviewKey&&snapshot.lines?.length));
     const paired=current?snapshot.pairedDays:null;
@@ -201,7 +240,7 @@ globalThis.ProjectFocus=(()=>{
     return {id:n.id,kind:n.kind,version:n.version,seq:n.seq,state:n.state,segment:n.segment||null,at:n.at,
       mine:!!n.mine,personal:!!n.personal,doc:n.doc||null,source:FlowMemory.sourceName(n),
       ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{}),
-      text:clip(n.text,120),hint:FlowMemory.statusHint(n,''),wait:!!rule,...(rule?{rule,...(n.watchKey?{watchKey:n.watchKey,watchMetric:n.watchMetric,watchSource:n.watchSource}:{})}:{})};
+      text:clip(n.text,120),...(declines(n.text)?{declined:true}:{}),hint:FlowMemory.statusHint(n,''),wait:!!rule,...(rule?{rule,...(n.watchKey?{watchKey:n.watchKey,watchMetric:n.watchMetric,watchSource:n.watchSource}:{})}:{})};
   }
   // A resolved note and an open task are two separate facts. Never match
   // them by similar wording, or nag again once someone updated the task.
@@ -306,7 +345,7 @@ globalThis.ProjectFocus=(()=>{
         reason:'「'+clip(note.text,64)+'」与「'+clip(other.text,64)+'」。请核对适用范围，更正或撤回已失效的决定。'});
     }
     for(const note of open.filter(n=>n.kind==='action'&&current(n,stage))){
-      if(hasFollowup(note,work))continue;
+      if(hasFollowup(note,work)||note.declined||declines(note.text))continue;
       const check=condition(note,stage?.number,snapshot);
       if(check&&(!check.met||row.state!=='实验中'||!note.mine||note.personal))continue;
       if(check?.met){
@@ -371,7 +410,7 @@ globalThis.ProjectFocus=(()=>{
       snapshot.segment===segment&&snapshot.pairedThrough&&snapshot.lines?.length&&!snapshot.failed);
     const matching=observing&&latest(analyses.filter(d=>d.basis.scope==='overview'&&d.basis.key===snapshot.overviewKey));
     for(const note of open.filter(n=>n.kind==='hypothesis'&&n.mine)){
-      if(changed.has(note.id))continue;
+      if(changed.has(note.id)||note.declined||declines(note.text))continue;
       if(note.wait??waits(note.text)){
         const check=condition(note,segment,snapshot);
         if(!observing||!check?.met)continue;
@@ -441,5 +480,5 @@ globalThis.ProjectFocus=(()=>{
       hidden&&hidden+' 条已收起',limited,warning,'仅供核对，不会改动项目']);
     return {title:single?'本项目需要关注':'共享项目需要关注',lines,notice,privateOnly:true,focus:true};
   }
-  return {label,detect,compare,projectNotes,awaiting,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,waitRule,waitHint,analysisWatch,watchKey,watchFields,pairedDays,reviewSnapshot,definitionChanged,condition,pendingChecks,reply};
+  return {label,detect,compare,projectNotes,awaiting,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,waitRule,waitHint,declines,reviewClause,analysisWatch,watchKey,watchFields,pairedDays,reviewSnapshot,definitionChanged,condition,pendingChecks,reply};
 })();

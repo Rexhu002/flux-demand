@@ -101,6 +101,7 @@ globalThis.ProjectAttention=(()=>{
     if(kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
     if(kind==='due'||item.done&&(item.stale||!item.note.mine))return go(row,'follow','',item.work?.label==='排期'?'查看安排':'查看跟进');
     if(kind==='conflict')return '<a class="v-link" href="'+esc(ProjectSpace.listPath(row,{kind:'decision'}))+'">核对决定</a>';
+    if(item.receipt?.recheckRequired)return go(row,'memory',item.note.id,item.action,item.note.version);
     if(item.receipt&&item.note.kind==='action')return go(row,'experiments','',item.action);
     if(kind==='action'&&item.snapshot)return go(row,'experiments','',item.action);
     if(kind==='action'&&item.note.personal)return go(row,'memory',item.note.id,'查看记录');

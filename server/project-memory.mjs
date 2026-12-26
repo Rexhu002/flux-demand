@@ -15,11 +15,11 @@ import {visibilityPrincipal} from './visibility.mjs';
 // Read only the experiment configuration needed to bind an explicit watch.
 // All field names are constants. No user-provided SQL paths or copied results.
 export function memoryWatchProjection(command,company){
-  const automatic=p=>{
+  const bound=p=>{
     const rule=globalThis.ProjectFocus.waitRule(p.text);
-    return ['action','hypothesis'].includes(p.kind)&&rule&&!rule.manual;
+    return ['action','hypothesis'].includes(p.kind)&&rule;
   };
-  if(!command||!(command.parts||[command]).some(automatic))return '';
+  if(!command||!(command.parts||[command]).some(bound))return '';
   return memoryWatchFields(company);
 }
 export function memoryWatchFields(company){

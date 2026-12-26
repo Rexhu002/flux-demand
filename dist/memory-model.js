@@ -151,8 +151,10 @@ globalThis.FlowMemory=(()=>{
       delete next.watchSource;
       const rule=globalThis.ProjectFocus?.waitRule(c.text);
       if(segment&&next.segment===segment&&watchKey&&['action','hypothesis'].includes(c.kind)&&
-        rule&&!rule.manual){
-        next.watchKey=watchKey;
+        rule){
+        // Bind even a manual wait to its original scope. The prefix prevents
+        // an older, days-only server from firing it after a rollback.
+        next.watchKey=rule.manual?'check:'+watchKey:watchKey;
         if(watchMetric)next.watchMetric=watchMetric;
         if(watchSource)next.watchSource=watchSource;
       }

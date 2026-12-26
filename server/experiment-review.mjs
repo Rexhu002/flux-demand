@@ -82,10 +82,11 @@ function evaluateReview(record,snapshot,active){
   const paused=message=>({...base,status:'paused',message});
   if(!active)return paused('项目不在实验中');
   if(note.segment!==snapshot.segment)return paused('已切换分段，原复核约定已停止');
-  if(rule.manual||!note.watchKey||note.origin?.kind==='agent'||note.origin?.kind==='document')
+  if(!note.watchKey||note.origin?.kind==='agent'||note.origin?.kind==='document')
     return {...base,status:'manual',message:'需人工核对复核约定及实验口径'};
   const check=focus.condition(note,snapshot.segment,snapshot);
   if(focus.definitionChanged(note,snapshot))return paused(check.message);
+  if(rule.manual)return {...base,status:'manual',message:check.message};
   return {...base,status:check?.met?'ready':'waiting',
     message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
 }
