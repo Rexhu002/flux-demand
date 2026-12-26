@@ -135,7 +135,7 @@ globalThis.ProjectLineage=(()=>{
     if(!active())throw Error('项目或权限已变化，请刷新后重新核对。');
     return sourceCheck(row,active)(citations(row,params));
   }
-  function audience(host,row){
+  function audience(host,row,listening=()=>true){
     const views=[],account=ProjectSpace.userKey(),api=open(row),watched=new Set([row.id]);
     const controller=new AbortController(),opts={signal:controller.signal};
     let timer;
@@ -158,7 +158,7 @@ globalThis.ProjectLineage=(()=>{
     // ProjectSync events cover other tabs of this account. A periodic read
     // covers other users and revoked grants even if the tab stays in front.
     document.addEventListener('project-memory-changed',e=>{
-      if(e.detail?.key===account&&watched.has(e.detail.id))resume();
+      if(listening()&&e.detail?.key===account&&watched.has(e.detail.id))resume();
     },opts);
     document.addEventListener('visibilitychange',resume,opts);
     window.addEventListener('pagehide',invalidate,opts);
@@ -176,7 +176,10 @@ globalThis.ProjectLineage=(()=>{
   function mountReferences(host,row,group){
     const box=host?.querySelector('[data-project-citations]');
     if(!box||!shared(row))return;
-    const api=open(row),doc=box.dataset.doc,direction=box.dataset.direction||'in',scope=group||audience(host,row);
+    // An empty document has no cross-project excerpts to invalidate when
+    // somebody edits a local note. On resume or the next periodic refresh
+    // we still look for newly created links, even if the list was empty.
+    const api=open(row),doc=box.dataset.doc,direction=box.dataset.direction||'in',scope=group||audience(host,row,()=>!box.hidden);
     const active=()=>box.isConnected&&scope.active();
     let turn=0,currentPage=1,shown='';
     function clear(){turn++;shown='';box.hidden=true;box.replaceChildren();box.onclick=null;}
