@@ -105,6 +105,26 @@ node .github/qa/report.mjs outputs/qa
 
 打开 `outputs/qa/index.html`，按尺寸展开，点击截图查看原图。可在最后一条命令末尾传入上次的 `year.json` 路径。主分支会尝试下载上一次成功推送的同规模结果，历史缺失时照常执行。GitHub Actions 的 `flowdesk-verification` 保留结果和截图 14 天，`flowdesk-year` 保留测量数据 30 天。首次接入没有历史对照。性能数据受机器与负载影响，仅用于趋势判断。历史文件仅解析已知数值，不能改变测试成败。
 
+## 项目承接、复核与公司隔离
+
+先运行 `node scripts/build-worker.mjs`。沿用上文的 Chromium 环境，在独立目录运行。仅使用内置模拟身份、临时 SQLite 和回环服务。Worker 演练使用构建产物与本机 SQLite 模拟 D1。实际托管定时触发仍需部署方核对。
+
+```sh
+node .github/qa/project-review.cjs outputs/qa/reviews
+node .github/qa/project-bridge.cjs outputs/qa/bridge
+node .github/qa/project-editions.cjs outputs/qa/editions
+node .github/qa/project-lineage.cjs outputs/qa/lineage
+node .github/qa/project-lineage-refresh.cjs
+node .github/qa/project-corrections.cjs outputs/qa/corrections
+node .github/qa/project-materials-receipt.cjs outputs/qa/materials
+node .github/qa/project-portability.cjs outputs/qa/preferences
+FLOWDESK_HISTORY_SCALE=320 node --test tests/project-history-scale.test.mjs
+node .github/qa/project-upgrade.mjs
+node .github/qa/project-upgrade.mjs 799efa1
+```
+
+`project-review` 包含关页补数、跟进和工作报告。`project-bridge` 验证按题分析、分页、决定与回执。`project-upgrade` 使用已提交的 HEAD 和本地 Git 历史，默认从 `f6a57ac` 演练。第二条路径需要本地有含 `799efa1` 的 V2 草稿历史。新旧版本分别启动，停用新增能力后核对旧数据及回退。不要把未提交的工作树改动计入该测试。
+
 ## 怎么看结果
 
 - 年度数据包括 2,000 条需求、300 个切组实验、600 个分段、365 天经营、50 名成员、552 份报告和 100 个看板。1 个实验覆盖全年，另外 299 个各 28 天。业务数据通过实际 API 构造，审计记录用 SQL 补足到 10 万。读取、写入、权限、幂等、分页和重开后内容有断言。按接口分别报告新建连接和复用连接的耗时，保留所有测量样本。运行时如需约束资源，Linux 可在年度命令前加 taskset 并选择本机允许的两个逻辑核。

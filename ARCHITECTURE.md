@@ -2,6 +2,21 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+### V2 项目承接与复核
+
+用户路径、接口示例、启停与升级见[接入与演练说明](scripts/项目承接与复核.md)。新增功能继续复用一个 Node 服务、Worker 入口和数据库。没有并行取数作业或额外的模型服务。
+
+| 要改的行为 | 核心与入口 | 关键验证 |
+| --- | --- | --- |
+| 约定拆分、配对日与核查前提 | [条件](dist/project-focus.js) / [拆句](dist/project-sense.js) / [批准的复核条件](server/review-checks.mjs) / [后台提醒](server/review-events.mjs) | [核查匹配](tests/review-verification.test.mjs)与[后台生命周期](tests/review-events.test.mjs) |
+| 固定文档与可见性 | [历史入口](server/project-history.mjs) / [版本保存](server/project-editions.mjs) / [版本与资料展示](dist/project-history.js) | [文档留存](tests/project-editions.test.mjs) |
+| PRD 阅读范围 | [资料回执](server/project-materials.mjs) / [授权应用客户端](adapters/project/client.mjs) | [材料版本与撤权](tests/project-materials.test.mjs) |
+| 项目关系与引用 | [承接](server/project-lineage.mjs) / [跨期展示](dist/project-lineage.js) / [本项目引用](dist/project-citations.js) | [多跳权限](tests/project-lineage.test.mjs)与[规模演练](tests/project-history-scale.test.mjs) |
+| 结项依据变化 | [订正及人工决定](server/project-corrections.mjs) / [预览与核对](dist/project-corrections.js) | [并发与历史](tests/project-corrections.test.mjs) |
+| 个人工作偏好 | [浏览器白名单与预览](dist/preferences.js) | [跨公司迁移](tests/portable-preferences.test.mjs) |
+
+`/api/project-memory` 的历史视图通过 `member-access` 核验管理身份，复用可见共享项目集合。浏览器用原手记版本、文档版及回执定位证据。文内普通链接只作本项目跳转。跨项目引用另需明确关系，文档已有本地核对请求时捎带一位可见性标记，有引用再取经授权的摘要。过期或撤权的证据不进入模型上下文。
+
 ### V2 本地分析与早间简报
 
 [服务入口](server/agent.mjs)绑定公司、启用批次和项目范围。[项目通道](server/agent-projects.mjs)按应用授权开放项目快照、复核和分析回执，对管理用户提供本段汇总与历史。[日期窗口](server/experiment-sources.mjs)和原外部取数共用分组及完整日规则。写入[独立分析表](drizzle/0032_project_analysis.sql)前重查权限和版本。分析与[早间简报](dist/project-brief.js)不改变项目或实验结论。
