@@ -10,6 +10,22 @@ const correctionTopic=`m.detached=0 AND m.private_to='' AND m.kind='decision' AN
   AND p.payload IS NOT NULL AND coalesce(d.data->>'$.archived',0)=0 AND d.data->>'$.state'='已结束'`;
 const correctionHead=`coalesce((SELECT max(z.revision) FROM project_corrections z
   WHERE z.company=m.company AND z.memory_seq=m.seq),0)`;
+// A company-wide inbox only needs decisions with an actual correction.
+// Start with one latest revision per note, then look up its exact receipt.
+// Other views also need uncorrected decisions, so retain their project scope.
+const inboxFocus=`FROM (
+      SELECT company,memory_seq,max(revision) revision FROM project_corrections
+      WHERE company=? GROUP BY company,memory_seq
+    ) latest
+    CROSS JOIN project_memory m ON m.company=latest.company AND m.seq=latest.memory_seq
+    CROSS JOIN visible d ON d.project=CAST(m.demand AS TEXT)`;
+// The same four grant fields as analysisSource plus the tenant. Build the
+// membership set once per statement and re-check current connector grants
+// inside SQLite. No authorization is cached across requests.
+const inboxSource=`(p.company,p.connector,p.generation,p.demand,p.fingerprint) IN (
+      SELECT a.company,a.connector,a.generation,g.value->>2,a.fingerprint
+      FROM json_each(?) g JOIN agent_connectors a ON a.company=? AND a.enabled=1
+        AND a.connector=g.value->>0 AND a.generation=g.value->>1 AND a.fingerprint=g.value->>3)`;
 const correctionKey=v=>typeof v==='string'&&/^[\w.:-]{1,100}$/.test(v);
 const correctionReason=v=>v===undefined||typeof v==='string'&&v.length<=500&&!/[\u0000-\u0008\u000b-\u001f\u007f]/.test(v);
 function correctionRecord(receipt){
@@ -77,19 +93,20 @@ export async function correctionView(ctx){
   }
   // No archived, private, deleted or re-authorized source can be used.
   // Analysis supersession due to project closure is *not* an access grant.
-  const source=`FROM ${inbox?'visible':'focus'} d JOIN project_memory m
-      ON m.company=? AND m.demand=CAST(d.project AS INTEGER)
-    JOIN project_memory root ON root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1
-    JOIN project_analysis p ON p.company=m.company AND p.demand=d.project AND p.receipt=m.payload->>'$.analysisReceipt'
-    LEFT JOIN project_corrections c ON c.company=m.company AND c.memory_seq=m.seq AND c.revision=${correctionHead}
+  const focus=inbox?inboxFocus:'FROM focus d JOIN project_memory m ON m.company=? AND m.demand=CAST(d.project AS INTEGER)';
+  const join=inbox?'CROSS JOIN':'JOIN';
+  const source=`${focus}
+    ${join} project_memory root ON root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1
+    ${join} project_analysis p ON p.company=m.company AND p.demand=d.project AND p.receipt=m.payload->>'$.analysisReceipt'
+    LEFT JOIN project_corrections c ON c.company=m.company AND c.memory_seq=m.seq AND c.revision=${inbox?'latest.revision':correctionHead}
     LEFT JOIN correction_decisions r ON r.company=m.company AND r.memory_seq=m.seq AND r.revision=c.revision
     LEFT JOIN correction_dispositions u ON u.company=m.company AND u.memory_seq=m.seq AND u.revision=c.revision AND u.principal=?
-    WHERE ${correctionTopic} AND ${analysisSource}
+    WHERE ${correctionTopic} AND ${inbox?inboxSource:analysisSource}
       AND (${correctionOpen} ${!input&&!inbox?'OR c.revision IS NOT NULL':''})
       ${detail?'AND m.thread=? AND m.revision=?':''}
       ${inbox?`AND root.actor=? AND c.revision IS NOT NULL AND r.revision IS NULL
         AND (u.until_at IS NULL OR u.until_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now'))`:''}`;
-  const args=[company,principal,JSON.stringify(grants),...(detail?[thread,version]:[]),...(inbox?[principal]:[])];
+  const args=[company,principal,JSON.stringify(grants),...(detail?[thread,version]:[]),...(inbox?[company,principal]:[])];
   if(inbox&&qs.has('count')){
     if(qs.get('count')!=='1'||qs.has('page'))invalid();
     const [{total}]=await all('SELECT count(*) total '+source,args);

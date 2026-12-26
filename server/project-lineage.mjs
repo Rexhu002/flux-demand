@@ -31,8 +31,9 @@ export async function lineageView(ctx){
       // budget and presentation depth never limit cycle detection.
       const statement=sql(`, predecessors(project) AS (
         SELECT project FROM visible WHERE project=? AND version=?
-        UNION SELECT l.parent FROM predecessors r JOIN project_links l ON l.company=? AND l.child=r.project
-          AND l.closed_at IS NULL
+        UNION SELECT l.parent FROM predecessors r
+          CROSS JOIN project_links l INDEXED BY linked_project_parents
+            ON l.company=? AND l.child=r.project AND l.closed_at IS NULL
       ) INSERT INTO project_links(company,child,parent,edge,actor,at,nonce)
         SELECT ?,f.project,p.project,?,?,?,? FROM focus f JOIN visible p ON p.project=? AND p.version=?
         WHERE NOT EXISTS(SELECT 1 FROM predecessors WHERE project=f.project)
@@ -57,20 +58,24 @@ export async function lineageView(ctx){
   const direction=qs.get('direction')??'parents',page=qs.get('page')??'1';
   if(!['parents','children'].includes(direction)||!positive(page)||Number(page)>100000)invalid();
   const upward=direction==='parents',from=upward?'child':'parent',to=upward?'parent':'child';
+  const edgeIndex=upward?'linked_project_parents':'linked_project_children';
+  // Keep the current frontier first and probe just its open edges. Without
+  // this order SQLite can walk every company edge at each recursive step.
   // DISTINCT(project, depth) keeps diamonds bounded. A project is shown
   // once, with the shortest distance. Expose a boundary when depth is capped.
   const result=await all(`,reach(project,depth) AS (
     SELECT project,0 FROM focus
     UNION SELECT p.project,r.depth+1 FROM reach r
-      JOIN project_links e ON e.company=? AND e.${from}=r.project AND e.closed_at IS NULL
-      JOIN visible p ON p.project=e.${to} WHERE r.depth<33
+      CROSS JOIN project_links e INDEXED BY ${edgeIndex}
+        ON e.company=? AND e.${from}=r.project AND e.closed_at IS NULL
+      CROSS JOIN visible p ON p.project=e.${to} WHERE r.depth<33
   ), closest AS (
     SELECT project,min(depth) depth FROM reach WHERE depth>0 GROUP BY project
   ), page AS (
     SELECT project,depth FROM closest WHERE depth<=32 ORDER BY depth,CAST(project AS INTEGER) LIMIT ? OFFSET ?
   ), notes AS (
     SELECT m.demand,m.seq,m.kind,m.state,row_number() OVER(PARTITION BY m.demand,m.kind,m.state ORDER BY m.seq DESC) rank
-    FROM project_memory m JOIN page x ON m.demand=CAST(x.project AS INTEGER)
+    FROM page x CROSS JOIN project_memory m ON m.demand=CAST(x.project AS INTEGER)
     WHERE m.company=? AND ${lineageCurrent} AND (${lineageShareable} OR m.kind IN ('action','blocker') AND m.state='open')
   )
   SELECT f.version currentVersion,x.project,x.depth,p.version,p.data->>'$.title' title,p.data->>'$.state' state,
