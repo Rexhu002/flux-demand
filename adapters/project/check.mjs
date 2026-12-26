@@ -92,6 +92,14 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false}
     assert.equal((await inspector.evidence('1001',card.latestAttempt.id)).analysisId,result.analysisId);
     await assert.rejects(client.questions('1001'),{status:403});
     console.log('PASS independent analysis reader, scoped evidence and opt-in authorization');
+    const inspection=await inspector.inspect('1001');
+    assert.equal(inspection.attention.state,'scanned');
+    assert.equal(inspection.attention.review,1);
+    assert.equal(inspection.attention.items[0].receipt,card.latestAttempt.id);
+    assert.equal(inspection.leadEvidence.state,'unconfigured');
+    assert.equal(inspection.references.state,'missing_grant');
+    assert.equal(inspection.requiresHumanDecision,true);
+    console.log('PASS project inspection, scoped question, unconfigured lead source and missing history grant');
     await visit?.({url,password,owner,client,snapshot,result,apps:{token,reader,proposer,evidenceReader,...(candidate?{candidate}:{})}});
   }finally{
     if(app.exitCode===null&&app.signalCode===null){const exit=once(app,'close');app.kill();await exit;}
