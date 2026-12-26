@@ -30,3 +30,4 @@
 .vh-ref b{font-size:.82rem;color:var(--muted)}
 .vh-ref b.vh-changed,.vh-notes .vh-changed b{color:color-mix(in srgb,var(--ink) 48%,#e78e34)}
 @media(max-width:600px){.vh-chain .v-line{flex-wrap:wrap}.vh-new,.vh-chain [data-chain-edit],.vh-doc-refs{padding:12px}.vh-chain .v-tools{gap:12px}}
+#project-space .vw-index>a.vw-item[target="_blank"] small{display:block}
