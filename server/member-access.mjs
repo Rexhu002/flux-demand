@@ -258,7 +258,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(url.pathname.startsWith('/api/assistant/')){
       if(!workAssistant)refuse();
       if(url.pathname==='/api/assistant/im')return await assistantImApi(request,env,companyId,manager,fetch,db);
-      return await assistantAiApi(request,env,fetch,project=>projectTurnCurrent(request,db,companyId,manager,project));
+      return await assistantAiApi(request,env,fetch,project=>projectTurnCurrent(request,db,companyId,manager,project,()=>agentSources(db,env,companyId)));
     }
     if(url.pathname.startsWith('/api/agent/v1/'))
       return await agentApi(request,db,env,{actor:manager,author:viewer.name,entries:companyGrants,

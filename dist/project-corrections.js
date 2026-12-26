@@ -418,6 +418,7 @@ globalThis.ProjectCorrections=(()=>{
   }
   function source(row,n){
     if(!available(row)||!n.analysisReceipt||n.kind!=='decision'||n.personal)return '';
+    if(n.evidenceUnavailable)return '<small>原分析来源当前不可用</small>';
     const label=n.evidencePending?'核对订正':n.state==='withdrawn'?'查看订正记录':'查看结项依据';
     return link(route({demandId:row.id,thread:n.id,version:n.version}),label);
   }

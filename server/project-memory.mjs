@@ -9,7 +9,7 @@ import '../dist/project-sense.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
 import {reviewCheckFor} from './review-checks.mjs';
-import {agentSourceGuard,analysisCaptureGuard} from './analysis-questions.mjs';
+import {agentSourceGuard,analysisCaptureGuard,analysisSource,analysisGrants} from './analysis-questions.mjs';
 import {reviewMetric} from './experiment-review.mjs';
 import {reviewSourceKey} from './experiment-sources.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -207,14 +207,29 @@ export async function memoryAssociations(db,scope,keys,privateTo,candidates,docI
   });
 }
 
+// 0 clear, 1 waiting for the author, 2 cannot verify the original source.
+// Do not require superseded=0 here. Closing a project retires its *live*
+// data stream, while a cited historical receipt can remain authorized.
+function decisionEvidenceState(registered=false){
+  return `CASE WHEN m.kind='decision' AND m.payload->>'$.analysisReceipt' IS NOT NULL THEN
+    CASE WHEN NOT EXISTS(SELECT 1 FROM project_analysis p
+      WHERE p.company=m.company AND p.demand=CAST(m.demand AS TEXT)
+        AND p.receipt=m.payload->>'$.analysisReceipt' AND p.payload IS NOT NULL AND
+        ${registered?analysisSource:`EXISTS(SELECT 1 FROM agent_connectors app
+          WHERE app.company=p.company AND app.connector=p.connector AND app.enabled=1
+            AND app.generation=p.generation AND app.fingerprint=p.fingerprint)`})
+      THEN 2 WHEN ${lineageCorrection} THEN 1 ELSE 0 END ELSE 0 END`;
+}
+const evidenceFlags=value=>value?{evidencePending:true,...(value===2?{evidenceUnavailable:true}:{})}:{};
+
 // Reuse the authenticated, single-snapshot shared version lookup, including
 // the entitlement revision. The Request stays inside the application.
-export async function projectTurnCurrent(request,db,company,actor,project){
+export async function projectTurnCurrent(request,db,company,actor,project,sources){
   const url=new URL('/api/project-memory',request.url);
   url.search=new URLSearchParams({id:project.id,view:'versions',shared:1});
   if(project.notes.length)url.searchParams.set('threads',project.notes.map(n=>n.id).join(','));
   try{
-    const data=await (await projectMemoryApi(new Request(url),db,company,actor)).json();
+    const data=await (await projectMemoryApi(new Request(url),db,company,actor,undefined,sources)).json();
     return data.version===project.version&&!data.personal&&!data.archived&&data.items.length===project.notes.length&&
       project.notes.every(n=>data.items.some(m=>n.id===m.id&&n.version===m.version&&m.state==='open'&&!m.evidencePending));
   }catch(error){
@@ -248,10 +263,10 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
   const post=request.method==='POST';
   // This flag belongs to a live read. It must never be copied into the
   // immutable note, a model prompt, or a later version of the decision.
-  const evidence=!post&&actor.historyPolicy?.corrections;
-  const warning=evidence?`,CASE WHEN m.kind='decision' AND m.payload->>'$.analysisReceipt' IS NOT NULL
-    THEN ${lineageCorrection} ELSE 0 END evidencePending`:'';
-  const decodeNote=r=>({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq,...(r.evidencePending?{evidencePending:true}:{})});
+  // The policy controls access to amendment details, never whether a
+  // previously disputed decision can become verified on its own.
+  const warning=post?'':`,${decisionEvidenceState()} evidencePending`;
+  const decodeNote=r=>({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq,...evidenceFlags(r.evidencePending)});
   const story=view==='story',overview=view==='overview',capture=view==='capture';
   if(capture&&(post||!model.validId(qs.get('thread'))||!valid(qs.get('version'))||
     [...qs.keys()].some(k=>!['company','id','view','thread','version'].includes(k)||qs.getAll(k).length!==1)))invalid();
@@ -327,6 +342,15 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     return groups;
   }
   const current=memoryCurrent;
+  // For explicit attachments and their final checks, also re-evaluate
+  // deployment-level grant changes (including an app removed from config).
+  // A malformed registry cannot prevent reading unrelated human notes.
+  const checkSource=sources&&(attachments||versions&&qs.has('threads'));
+  let grants=[];
+  if(checkSource){
+    try{grants=analysisGrants(await sources(),[String(id)]);}catch{ /* no confirmed provider */ }
+  }
+  const proofArgs=checkSource?[JSON.stringify(grants)]:[];
   if(attachments){
     // Check the selected threads and the project in the same read. A newer
     // note elsewhere in the journal does not invalidate these exact editions.
@@ -335,9 +359,9 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     const [v]=await query(`SELECT d.record_version AS version,
       (SELECT json_group_array(m.payload) FROM project_memory m
        WHERE m.company=? AND m.demand=? AND m.private_to='' AND m.detached=0 AND m.state='open'
-       AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}${evidence?' AND NOT '+lineageCorrection:''}) notes ${guard}
+       AND m.thread IN (SELECT value FROM json_each(?)) AND ${current} AND NOT (${decisionEvidenceState(checkSource)})) notes ${guard}
       AND COALESCE(a.is_private,0)=0 AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)`,
-      [company,id,JSON.stringify(ids),...args]);
+      [company,id,JSON.stringify(ids),...proofArgs,...args]);
     if(!v)fail(404,'项目不存在或不可用');
     const byId=new Map(JSON.parse(v.notes).map(raw=>{const n=JSON.parse(raw);return [n.id,n];}));
     return reply({version:v.version,personal:false,archived:false,items:ids.map(id=>byId.get(id)).filter(n=>n&&!n.personal).map(model.excerpt)});
@@ -352,7 +376,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
       COALESCE(json_extract(d.payload,'$.archived'),0) archived,
       ${shared?`(SELECT COALESCE(max(m.seq),0) FROM project_memory m
         WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to='') AS cutoff,`:''}
-      (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state${evidence?`,'evidencePending',${lineageCorrection}`:''}))
+      (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state,'evidencePending',${decisionEvidenceState(checkSource)}))
         FROM project_memory m WHERE m.company=? AND m.demand=? AND m.detached=0 AND
         (m.private_to='' OR m.private_to=?) AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) AS notes,
       CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(json_object('id',f.record_id,
@@ -362,14 +386,14 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
         FROM ${scoped?'company_records':'workspace_records'} f
         WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' ${work?'':'AND f.record_id IN (SELECT value FROM json_each(?))'}
         AND json_extract(f.payload,'$.demandId')=?) END AS tasks ${guard}`,
-      [...(shared?[company,id]:[]),company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),
+      [...(shared?[company,id]:[]),...proofArgs,company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),
         ...(work?[]:[JSON.stringify(feedback)]),id,...args]);
     if(!v)fail(404,'未找到可查看的项目');
     // Only the opaque comparison value and the explicitly cited task
     // pointers leave this request. Never expose the internal task projection.
     const all=JSON.parse(v.tasks);
     return reply({version:v.version,personal:!!v.personal,archived:!!v.archived,...(shared?{cutoff:v.cutoff}:{}),
-      ...(work?{workMark:model.workMark(all)}:{}),items:JSON.parse(v.notes).map(({evidencePending,...n})=>evidencePending?{...n,evidencePending:true}:n),
+      ...(work?{workMark:model.workMark(all)}:{}),items:JSON.parse(v.notes).map(({evidencePending,...n})=>({...n,...evidenceFlags(evidencePending)})),
       feedback:all.filter(f=>feedback.includes(f.id)).map(({id,status,updatedAt})=>({id,status,updatedAt}))});
   }
   if(lessons){
@@ -693,11 +717,17 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to=? AND ${current}
       AND m.state<>'withdrawn' AND json_extract(root.payload,'$.origin.docId')=?
       AND json_extract(root.payload,'$.origin.intent')=? AND json_extract(root.payload,'$.origin.quote')=?)`:'';
+  // A typo fix carries the original receipt forward. It may race with a
+  // correction. Only an explicit decision can settle or retire that evidence.
+  const wording=command.op==='correct'&&next.kind==='decision'&&next.analysisReceipt;
+  const checked=wording?` AND NOT EXISTS(SELECT 1 FROM project_memory m
+    WHERE m.company=? AND m.demand=? AND m.thread=? AND m.revision=? AND ${lineageCorrection})`:'';
   const [written]=await db.batch(memoryStatements(db,{company,id,next,actor,principal,author,hash,nonce,eventId:command.eventId,
-    legacy:target.legacy,condition:`SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?${unique}`,
-    bindings:[...args,target.version,target.personal,...(command.extractLine?
+    legacy:target.legacy,condition:`SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?${checked}${unique}`,
+    bindings:[...args,target.version,target.personal,...(wording?[company,id,command.id,command.baseVersion]:[]),...(command.extractLine?
       [company,id,target.personal?principal:'',next.origin.docId,next.origin.intent,next.origin.quote]:[])]}));
   const item=await replay();
+  if(!item&&wording)fail(409,'决定、依据或权限已变化，请刷新并先核对待处理的订正。未覆盖原记录。');
   if(!item)conflict();
   return reply({item,replayed:!written.meta.changes});
 }

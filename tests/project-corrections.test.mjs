@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reviewHost,experiment,json,day,reviewRoster} from './review-fixture.mjs';
 import {project,doc} from './history-fixture.mjs';
-import {agentApi} from '../server/agent.mjs';
+import {agentApi,agentSources} from '../server/agent.mjs';
 import {projectClient} from '../adapters/project/client.mjs';
 
 const path='/api/project-memory?id=1&view=corrections',inbox='/api/project-memory?view=corrections&inbox=1';
@@ -182,4 +182,76 @@ test('a corrected decision is qualified in its project, exact document versions 
   await submit({...cmd,base:1,op:'maintain'});
   await check(false);
   assert.deepEqual((await read(entry)).items,original.items);
+});
+
+test('switching off corrections never promotes an unsettled decision into model input, even after the issuing grant is gone',async t=>{
+  const {h,note,cmd,read,submit,revise}=await linked(t);
+  const {projectTurnCurrent}=await import('../server/project-memory.mjs');
+  const {projectHistoryPolicy}=await import('../server/project-history.mjs');
+  const request=new Request('https://workspace.example/api/assistant');
+  const turn={id:'1',version:cmd.demandVersion,notes:[{id:note.id,version:1}]};
+  const valid=()=>projectTurnCurrent(request,h.db,'default',
+    {...h.actor,managementRole:'superadmin',historyPolicy:projectHistoryPolicy(h.env,'default')},
+    turn,()=>agentSources(h.db,h.env,'default'));
+  const check=async unavailable=>{
+    const list=await read('/api/project-memory?id=1');
+    assert.equal(list.items[0].text,note.text);
+    assert.equal(list.items[0].evidencePending,true);
+    assert.equal(!!list.items[0].evidenceUnavailable,unavailable);
+    assert.equal(await valid(),false);
+    assert.deepEqual((await read('/api/project-memory?id=1&view=attachments&threads='+note.id)).items,[]);
+    assert.doesNotMatch(JSON.stringify(list),/correction-v2|有效 CPA|dedup|arm-1/);
+  };
+  const registry=h.env.FLOWDESK_AGENT_CONNECTORS;
+  assert.equal(await valid(),true);
+  for(const config of ['[]','[invalid',JSON.stringify(JSON.parse(registry).map(app=>({...app,token:crypto.randomUUID()})))]){
+    h.env.FLOWDESK_AGENT_CONNECTORS=config;
+    assert.equal(await valid(),false);
+    assert.deepEqual((await read('/api/project-memory?id=1&view=attachments&threads='+note.id)).items,[]);
+  }
+  h.env.FLOWDESK_AGENT_CONNECTORS=registry;
+  assert.equal(await valid(),true);
+  await submit(revise);
+  await check(false);
+  const policy=h.env.FLOWDESK_HISTORY_POLICY;
+  h.env.FLOWDESK_HISTORY_POLICY='{}';
+  h.restart();
+  assert.equal((await read(path)).enabled,false);
+  await check(false);
+  h.env.FLOWDESK_HISTORY_POLICY=policy;
+  const toggle=async enabled=>{
+    const {connectors:[{generation}]}=await read(endpoint);
+    await json(h.call(endpoint,{connector:'provider',generation,enabled}));
+    await read(undefined,404);
+    assert.equal(h.sql('SELECT count(*) n FROM project_corrections')[0].n,0);
+    await check(true);
+  };
+  await toggle(false);await toggle(true);
+  const {item}=await h.command({op:'supersede',baseVersion:1,id:note.id,text:'重新核对后暂停原方案'});
+  assert.equal(item.analysisReceipt,undefined);
+  assert.equal((await read('/api/project-memory?id=1')).items[0].evidencePending,undefined);
+});
+
+test('a wording-only edit cannot silently resolve a correction submitted before or during the save',async t=>{
+  const {h,note,cmd,read,submit,revise}=await linked(t);
+  const patch={op:'correct',eventId:crypto.randomUUID(),demandVersion:cmd.demandVersion,kind:'decision',baseVersion:1,id:note.id,text:'维持原入口'};
+  const batch=h.db.batch;
+  let raced=false;
+  h.db.batch=async rows=>{
+    if(rows.some(s=>s.sql.includes('INSERT INTO project_memory'))){
+      h.db.batch=batch;raced=true;await submit(revise);
+    }
+    return batch(rows);
+  };
+  for(let i=0;i<2;i++){
+    const {error}=await json(h.call('/api/project-memory?id=1',patch),409);
+    assert.match(error,/依据|订正/);
+    assert.equal((await read(inbox)).total,1);
+    assert.equal((await read()).item.outcome,null);
+  }
+  assert.equal(raced,true);
+  assert.equal(h.sql('SELECT count(*) n FROM project_memory')[0].n,1);
+  assert.equal(h.sql('SELECT count(*) n FROM audit_events WHERE request_id=?',patch.eventId)[0].n,0);
+  await submit({...cmd,op:'maintain',base:1});
+  assert.equal((await json(h.call('/api/project-memory?id=1',patch))).item.version,2);
 });

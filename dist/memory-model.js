@@ -298,7 +298,7 @@ globalThis.FlowMemory=(()=>{
   }
   function review(item,docs,segment){
     const flags=[];
-    if(item.evidencePending)flags.push('原依据已变');
+    if(item.evidencePending)flags.push(item.evidenceUnavailable?'原依据当前不可核验':'原依据已变');
     if(item.segment&&segment&&item.segment!==segment)flags.push('已切至第 '+segment+' 段');
     for(const ref of [item.doc,item.verificationDoc]){
       if(!ref)continue;
