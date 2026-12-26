@@ -123,15 +123,20 @@ export function decisionComparison(r){
   // outstanding checks even if one explicitly changed from review to ok.
   const keyed=checks=>new Map(checks.map(c=>[c.key,c]));
   const before=keyed(old.qualityChecks),after=keyed(next.qualityChecks);
+  // The first change supplies the reminder title, and only four fit in
+  // evidence. A recovered check must never displace an explicit regression.
+  const recovered=[];
   for(const c of before.values()){
     const d=after.get(c.key);
     if(!d||c.unit!==d.unit){
       gaps.push({key:c.key,label:c.label,reason:d?'unit_changed':'missing'});
     }else if(c.status!==d.status&&d.status!=='unknown'){
-      record({type:'quality',key:c.key,label:c.label,unit:c.unit,before:c.value,after:d.value,
-        from:c.status,to:d.status});
+      const change={type:'quality',key:c.key,label:c.label,unit:c.unit,before:c.value,after:d.value,
+        from:c.status,to:d.status};
+      if(d.status==='review')record(change);else recovered.push(change);
     }
   }
+  recovered.forEach(record);
   for(const c of after.values()){
     if(c.status!=='ok')gaps.push({key:c.key,label:c.label,reason:c.status});
   }

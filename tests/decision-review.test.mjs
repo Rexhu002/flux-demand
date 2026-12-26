@@ -564,3 +564,24 @@ test('a late risk between already-read receipts invalidates a negative scan with
   assert.equal(event.evidence.comparison.latest.id,late.id);
   assert.equal(event.evidence.intermediate,true);
 });
+
+test('four improvements cannot hide a later failed check in either the inbox title or an intermediate revision',async t=>{
+  const h=await setup(t);
+  const batch=reverse=>({qualityChecks:Array.from({length:5},(_,i)=>{
+    const pass=i===4?!reverse:reverse;
+    return {...check(pass?'ok':'review',pass?0:1),key:'check-'+i,label:'核查 '+i};
+  })});
+  const prior=await h.submit(batch(false)),[note]=await h.capture(prior);
+  const risk=await h.submit(batch(true));
+  const {comparison}=await h.read(note);
+  assert.equal(comparison.changes[0].key,'check-4');assert.equal(comparison.changes[0].to,'review');
+  assert.equal(comparison.changes.length,4);assert.equal(comparison.moreChanges,1);
+  await h.submit(batch(false));
+  const live=await h.read(note);
+  assert.equal(live.comparison.state,'incomplete');
+  assert.equal(live.intermediate?.latest.id,risk.id);
+  await h.tick(1);h.restart();await h.tick();
+  const {items:[event]}=await events(h);
+  assert.equal(event.evidence.intermediate,true);
+  assert.deepEqual(event.evidence.comparison,comparison);
+});
