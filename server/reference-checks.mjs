@@ -76,8 +76,10 @@ export async function referenceChecks(ctx){
           'state',state,'citation',citation,'counterexample',counterexample,'pending',pending,
           'corrected',corrected IS NOT NULL,'depth',depth,
           'title',(SELECT data->>'$.title' FROM visible p WHERE p.project=r.project),
-          'live',(SELECT json_array(d.value->>'$.version',coalesce(d.value->>'$.archived',0))
-            FROM focus f,json_each(f.data,'$.projectDocs') d WHERE d.value->>'$.id'=r.document LIMIT 1)
+          -- SQLite 3.54 no longer preserves JSON subtypes through scalar
+          -- subqueries. Reassert the type so [version, archived] stays an array.
+          'live',json((SELECT json_array(d.value->>'$.version',coalesce(d.value->>'$.archived',0))
+            FROM focus f,json_each(f.data,'$.projectDocs') d WHERE d.value->>'$.id'=r.document LIMIT 1))
         )) FILTER (WHERE ordinal BETWEEN ? AND ?) members
       FROM (SELECT * FROM ranked ORDER BY ordinal) r GROUP BY 1
     ) SELECT f.version currentVersion,EXISTS(SELECT 1 FROM closest WHERE depth>32)

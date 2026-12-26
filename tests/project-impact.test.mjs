@@ -154,6 +154,7 @@ test('reference checks expose every relevant version upstream, separate countere
   assert.equal(list.items.find(i=>i.source.thread===refuted.id).relation,'context');
   assert.equal(list.items[0].action,'stop_reuse');
   assert.equal(list.items[0].document.edition,1);
+  assert.equal(list.items[0].document.currentVersion,1);
   assert.equal(list.items[0].document.state,'current');
   assert.equal(list.items[0].source.version,1);
   assert.equal(list.items[0].source.currentVersion,2);
@@ -175,6 +176,13 @@ test('reference checks expose every relevant version upstream, separate countere
   await request(3,q+'&page=2',null,400);
   await request(3,q+'&doc='+doc.id,null,400);
   await request(3,q,{demandVersion:revised.version},405);
+  await save(project(3,{projectDocs:[{...next,archived:true}]}));
+  const archived=await read();
+  assert.equal(archived.items[0].document.currentVersion,2);
+  assert.equal(archived.items[0].document.state,'archived');
+  assert.equal(archived.items[0].document.edition,1);
+  await save(project(3,{projectDocs:[{...next,archived:false}]}));
+  assert.equal((await read()).items[0].document.state,'changed');
   await save(project(2,{visibility:'private'}));
   const hidden=await read();
   assert.deepEqual(hidden.items,[]);assert.equal(hidden.reason,'no_visible_citations');
