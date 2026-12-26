@@ -6,7 +6,9 @@
 
 [Codex 接手](https://github.com/Rexhu002/flux-demand/blob/main/AGENTS.md) · [提交 PR](https://github.com/Rexhu002/flux-demand/blob/main/CONTRIBUTING.md) · [架构与测试](https://github.com/Rexhu002/flux-demand/blob/main/ARCHITECTURE.md) · [业务规则](https://github.com/Rexhu002/flux-demand/blob/main/BUSINESS_RULES.md) · [任务分工](https://github.com/Rexhu002/flux-demand/blob/main/ROADMAP.md) · [更新记录](https://github.com/Rexhu002/flux-demand/blob/main/CHANGELOG.md)
 
-开发者从 GitHub main 开独立分支，交付 PR。维护者统一集成和发布。公司部署使用经过校验的稳定版。上面的链接指向上游开发文档，内网部署不依赖访问 GitHub。
+**本地 Codex 和 Antigravity 接手**　请在 Git 源码根目录先看本次检出中的 [AGENTS.md](AGENTS.md) 和 [HANDOFF.md](HANDOFF.md)，或执行 `node tools/handoff.mjs`。开发分支与上方指向主干的文档可能不同。产品方向和历史取舍见[长期决策](docs/product-decisions.md)。
+
+开发任务从已核实的基线开独立分支，交付 PR。维护者统一集成和发布。公司部署使用经过校验的稳定版。开发交接文件与工具只在源码中提供，安装包不依赖它们或 GitHub。
 
 ## 项目空间 V2.2 开发预览
 
