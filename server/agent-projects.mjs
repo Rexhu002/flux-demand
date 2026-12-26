@@ -163,11 +163,14 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     if(route==='analysis-results'&&!body)return results(ctx,params);
     const review=/^projects\/(\d+)\/review$/.exec(route);
     if(!body&&review){
-      options(params,[]);
+      options(params,['view']);
+      const includeLead=params.get('view')==='lead';
+      if(params.has('view')&&!includeLead)bad();
+      if(includeLead&&ctx.service&&!ctx.service.actions.includes('project.analysis.read'))denied();
       const id=review[1],principal=visibilityPrincipal(ctx.actor);
       if(ctx.service?!ctx.service.actions.includes('project.review.read'):!ctx.actor?.managementRole||!principal)denied();
       const enabled=!ctx.service&&ctx.reviewDelivery?await ctx.reviewDelivery():undefined;
-      const read=await readReview(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),principal,
+      const read=await readReview(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),principal,includeLead,
         shared:!!ctx.service?.actions.includes('project.memory.read'),env:ctx.env,
         apps:!ctx.service||ctx.service.actions.includes('project.analysis.read')?ctx.apps:undefined});
       if(!read)agentMissing();

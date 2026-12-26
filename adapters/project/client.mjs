@@ -37,6 +37,12 @@ export function projectClient({url,company,token},send=fetch){
     }
   }
   const readReview=id=>api('projects/'+requireId(id)+'/review');
+  const reviewLeads=async id=>{
+    const result=await api('projects/'+requireId(id)+'/review',{view:'lead'});
+    if(result.schemaVersion!==1||result.company!==company||result.demandId!==id||!result.leadEvidence?.state)
+      throw Error('请核对流策版本与项目线索证据');
+    return result;
+  };
   const context=async id=>api('projects/'+requireId(id)+'/context');
   async function referenced(route,id,thread,version){
     if(typeof thread!=='string'||!/^[\w-]{1,80}$/.test(thread)||!Number.isSafeInteger(version)||version<1)
@@ -118,5 +124,5 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,readReview,decisionReview,questions,attention,history,evidence,analysis,observation,propose};
+  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,readReview,reviewLeads,decisionReview,questions,attention,history,evidence,analysis,observation,propose};
 }

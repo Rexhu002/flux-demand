@@ -59,6 +59,9 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     await get('context 1002',null,'HTTP_404');await write('questions 1001',null,'HTTP_403');
     const review=await get('review 1001');
     assert.equal(review.active,true);assert.equal(review.coverage.pairedDays,0);
+    assert.equal(review.leadEvidence,undefined);
+    assert.equal((await get('review 1001 --leads')).leadEvidence.state,'unconfigured');
+    await get('review 1001 --leads --leads',null,'INVALID_ARGUMENT');
     const b={...result,analysisId:'cli-evidence',generatedAt:new Date().toISOString(),qualityChecks:[],limitations:[],
       question:{id:'evidence',label:'有效率有多少'}};
     const rejected={...b,configVersion:'changed'};

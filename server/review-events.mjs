@@ -106,7 +106,7 @@ export async function tickProjectReviews(db,env,now=Date.now()){
         }catch{stats.errors++;}
       }
       if(!watches.length)continue;
-      if(watches.some(c=>c.verification)&&!active.has(company))active.set(company,agentSources(db,env,company));
+      if((env.FLOWDESK_REVIEW_CHECKS||watches.some(c=>c.verification))&&!active.has(company))active.set(company,agentSources(db,env,company));
       const apps=active.has(company)?await active.get(company).catch(()=>[]):[];
       const read=await readReview(db,{company,id,scope,principal,env,apps,now,sequences:watches.map(c=>c.seq)});
       if(!read?.result.active)continue;
@@ -275,10 +275,15 @@ export async function reviewEventsApi(request,db,env,company,actor){
       const ready=!!(check?.status==='ready'&&read.draft&&!recheck&&
         (!frozen.decision||decision)&&check.verification?.receipt===evidence.verification?.receipt);
       const same=ready&&read.draft.overviewKey===draft.overviewKey&&
+        globalThis.ProjectDocs.stable(read.draft.leadBasis)===globalThis.ProjectDocs.stable(draft.leadBasis)&&
         globalThis.ProjectDocs.stable(read.result.coverage)===globalThis.ProjectDocs.stable(evidence.coverage)&&
         globalThis.ProjectDocs.stable(draft.comparisons)===globalThis.ProjectDocs.stable(read.draft.comparisons);
-      const trigger=reviewDocument(event,evidence.coverage,draft,same?read.labels:null);
-      const updated=ready&&!same?reviewDocument(event,read.result.coverage,read.draft,read.labels,true):null;
+      // A current supplement can appear on the original only when both
+      // the frozen observation AND the receipt binding match. Never borrow
+      // today's lead quality for yesterday's experiment.
+      const lead=ready&&read.draft.leadBasis?read.leadEvidence:null;
+      const trigger=reviewDocument(event,evidence.coverage,draft,same?read.labels:null,false,same?lead:null);
+      const updated=ready&&!same?reviewDocument(event,read.result.coverage,read.draft,read.labels,true,lead):null;
       // The endpoint is personal. Re-evaluate event disposition, authority,
       // source grant, date bounds, current watch and project after the reload.
       const {guard,checkFence}=read;
@@ -287,7 +292,7 @@ export async function reviewEventsApi(request,db,env,company,actor){
       if(!final.results.length)return stale();
       const state=same?'current':ready?'updated':'historical';
       return send({schemaVersion:1,eventId:draftId,version:r.version,demandId:id,demandVersion:event.demandVersion,
-        state,trigger,updated,...(!ready?{reason:recheck?'复核前提或回执已变化，请重新核对。':
+        state,trigger,updated,...(ready?{leadEvidence:read.leadEvidence}:{}),...(!ready?{reason:recheck?'复核前提或回执已变化，请重新核对。':
           frozen.decision&&!decision?'同次决定已变化，请核对当前记录。':
           check?.message||'目前不能确认复核条件。'}:{})});
     }

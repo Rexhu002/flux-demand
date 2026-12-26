@@ -73,7 +73,9 @@ export async function readReviewCheck(db,{app,company,id,row,snapshot,guard,now}
   // A correction/revocation can arrive without a project version change.
   const fence={sql:" AND EXISTS(SELECT 1 FROM project_analysis p WHERE p.seq=? AND p.payload IS NOT NULL AND "+
     analysisIsLatest+' AND '+readyReceipt+' AND '+analysisSource+" AND strftime('%Y-%m-%dT%H:%M:%fZ','now')<?)",args:[r.seq,grants,expiresAt]};
-  return {...result('passed',{...origin,startDate,endDate,expiresAt}),fence};
+  // The raw receipt and SID mapping stay inside the service. Callers may
+  // expose verification or the authorized numeric projection only.
+  return {...result('passed',{...origin,startDate,endDate,expiresAt}),fence,analysis:a,experiment};
 }
 
 // Every read and disposition requires the original source to remain accessible.

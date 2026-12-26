@@ -50,7 +50,7 @@ function crossing(window,guard,control,treatment){
   })?'crossed':'not_crossed';
 }
 
-export function leadReview(a,{guard,now=Date.now(),current=true,brief=false}={}){
+export function leadReview(a,{guard,now=Date.now(),current=true,brief=false,limit=32}={}){
   if(a.scope.did)return;
   const measures=leadMeasures(a);
   if(!measures)return;
@@ -84,6 +84,6 @@ export function leadReview(a,{guard,now=Date.now(),current=true,brief=false}={})
   if(brief)return {attention,summary};
   const eligible=Array.isArray(window);
   const gap=eligible?(pairs.some(p=>p.status==='insufficient')?'部分组缺有效基数、消耗或深转化不足':''):window;
-  return {attention,summary,pairCount:pairs.length,pairs:pairs.sort((a,b)=>rank(a)-rank(b)).slice(0,32),gap,
+  return {attention,summary,pairCount:pairs.length,pairs:pairs.sort((a,b)=>rank(a)-rank(b)).slice(0,Math.min(64,limit)),gap,
     ...(eligible?{rule:{through,direction:guard.direction,threshold:guard.threshold,days:guard.days,minDeep:guard.minDeep||0}}:{})};
 }
