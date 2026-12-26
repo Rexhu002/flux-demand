@@ -198,3 +198,39 @@ test('a connector revoked in flight cannot bind a fresh check or disclose a prio
   assert.equal(interrupted,true);assert.equal(blocked.status,404);
   assert.doesNotMatch(await blocked.text(),/passed|模拟核对来源|receipt/);
 });
+
+test('neither another segment nor another project can lend a valid approval to this watch',async t=>{
+  const h=await fixture(t,{did:false}),row=h.data();
+  await h.attach();
+  await h.submit();
+  // Close the old segment before the periodic worker runs. The same date
+  // range and arm labels in the next segment do not confer approval.
+  const switched={...row,segmentHistory:[{...row,number:1,start:day(1),closed:day(4)}]};
+  await h.save(switched);
+  await h.attach();await h.tick();
+  let [current,old]=(await h.review()).checks;
+  assert.equal(current.status,'waiting');
+  assert.equal(current.verification.state,'missing');
+  assert.equal(old.status,'paused');
+  await h.save({...switched,id:2});
+  const second=await json(h.call('/api/agent/v1/projects/2/review'));
+  assert.equal(second.availableCheck,undefined);
+  const first=(await h.review()).availableCheck;
+  await json(h.call('/api/project-memory?id=2',{eventId:'cross-project',op:'capture',
+    demandVersion:second.demandVersion,parts:onHold(lead),reviewPlan:first.binding}),409);
+  await h.submit();
+  await h.save({...switched,title:'仅修改标题'});
+  await h.tick(1);
+  const [item]=await h.feed();
+  assert.equal(item.evidence.coverage.segment,2);
+  assert.equal(item.note.id,current.note.id);
+  await h.save({...switched,experimentArms:[...switched.experimentArms].reverse()});
+  await h.tick();
+  assert.notEqual((await h.review()).checks[0].status,'paused');
+  await h.submit();await h.tick();
+  assert.equal(h.sql('SELECT count(*) n FROM project_review_events')[0].n,1);
+  await h.save({...switched,experimentArms:row.experimentArms.map((a,i)=>({...a,share:i?25:50}))});
+  await h.submit();await h.tick();
+  assert.equal((await h.review()).checks[0].status,'paused');
+  assert.deepEqual(await h.feed(),[]);
+});
