@@ -7,7 +7,7 @@ import {projectClient} from '../adapters/project/client.mjs';
 
 const path='/api/project-memory?id=1&view=corrections',inbox='/api/project-memory?view=corrections&inbox=1';
 const endpoint='/api/agent/v1/connectors',person={issuer:'company-sso',subject:'colleague'};
-async function linked(t){
+async function linked(t,beforeClose){
   const source={id:'provider',company:'default',label:'模拟授权来源',demandIds:['1'],token:crypto.randomUUID(),
     actions:['project.context.read','analysis.submit']};
   const h=reviewHost(t,{env:{FLOWDESK_AGENT_CONNECTORS:JSON.stringify([source]),FLOWDESK_HISTORY_POLICY:'{"default":{"corrections":true}}'}});
@@ -32,6 +32,7 @@ async function linked(t){
   const citation='/api/project-memory?id=2&view=citations';
   await json(h.call(citation,{op:'cite',edge,parentVersion,demandVersion:child,doc:doc.id,edition:1,thread:note.id,version:1}));
   assert.equal((await json(h.call(path))).total,0);
+  if(beforeClose)await beforeClose(h,row,note);
   await h.save({...row,state:'已结束'});
   await assert.rejects(client.context('1'),{status:404});
   const demandVersion=await v(1);
@@ -405,4 +406,28 @@ test('successive typo fixes preserve paged corrections up to each edition and do
   assert.equal((await edition(2,2)).history.length,0);
   assert.equal((await read(inbox)).total,1);
   assert.equal(h.sql('SELECT count(*) n FROM project_corrections')[0].n,17);
+});
+
+test('impact separates exact current and historical week revisions, even after project close and correction',async t=>{
+  const week='2026-12-07';
+  const {h,row,read,submit,revise,note}=await linked(t,async(host,project,n)=>{
+    const link={id:n.id,version:1,kind:'decision'};
+    const prior={judgment:'原周报',nextStep:'',pinned:true,hidden:false,analysisLinks:[link],updatedAt:'2026-12-08T12:00:00Z'};
+    const recent={...prior,judgment:'复验中',previous:[prior],updatedAt:'2026-12-09T10:00:00Z'};
+    await host.save({...project,weeklyNotes:{[week]:prior}});
+    project.weeklyNotes={[week]:recent};
+    await host.save(project);
+  });
+  const recent=row.weeklyNotes[week],prior=recent.previous[0];
+  const save=weeklyNotes=>h.save({...row,state:'已结束',weeklyNotes});
+  await submit(revise);
+  const impact=()=>read('/api/project-memory?id=1&view=impact&thread='+note.id+'&version=1');
+  const result=await impact();
+  assert.equal(result.counts.weeks,2);
+  const weeks=result.items.filter(n=>n.type==='week');
+  assert.deepEqual(weeks.map(n=>[n.week,n.previous,n.slot,n.at]),
+    [[week,false,-1,recent.updatedAt],[week,true,0,prior.updatedAt]]);
+  assert.doesNotMatch(JSON.stringify(result),/原周报|复验中/);
+  await save({[week]:{...recent,analysisLinks:[]}});
+  assert.equal((await impact()).counts.weeks,1);
 });

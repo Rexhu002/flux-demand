@@ -170,7 +170,7 @@ async function verify({url,password,owner,client,snapshot,result,apps}){
     await expect(/新入口预算验证/);
     const effects=panel.locator('[data-vc-links]');
     assert.ok((await effects.innerText()).includes('下接 2 期'));
-    await effects.scrollIntoViewIfNeeded();await save('02-changed');
+    await effects.locator('.vi-trace').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));await save('02-changed');
     await click('查找已存报告');
     const originalReport=effects.locator('[data-impact="open-0"]');
     await originalReport.click();
@@ -179,7 +179,12 @@ async function verify({url,password,owner,client,snapshot,result,apps}){
     assert.ok((await stored.innerText()).includes(decision));
     assert.equal(await stored.locator('a[href="'+originalPath+'"]').count(),1);
     assert.deepEqual(snapshots,['day','week']);
-    await stored.scrollIntoViewIfNeeded();await save('02-archive');
+    await stored.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));await save('02-archive');
+    const checked=page.waitForResponse(r=>{const p=new URL(r.url()).searchParams;
+      return p.get('view')==='impact'&&p.has('reports');});
+    await effects.evaluate(el=>el.refreshImpact());await checked;
+    await expect(/新入口预算验证/);
+    assert.equal(await stored.locator('.snapshot-article').count(),1);
     await click('收起历史报告');
     console.log('PASS exact downstream PRD, related decision, third-phase PRD and original stored report, no new snapshot');
     await page.goto(base+'/1003/docs/verify');

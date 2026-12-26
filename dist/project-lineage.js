@@ -115,7 +115,9 @@ globalThis.ProjectLineage=(()=>{
             }
             else{ids.add(+n.child);ids.add(+n.parent);}
           }
-          if(ids.size===1)return;
+          // An impact page can point only to artifacts within this
+          // project. Check it too, even without a cross-project edge.
+          if(ids.size===1&&!responses.some(r=>r.value?.source||r.value?.items?.length))return;
           const projects=rows.filter(p=>ids.has(p.id)&&shared(p));
           if(projects.length!==ids.size)changed();
           const activity=[];
@@ -147,10 +149,10 @@ globalThis.ProjectLineage=(()=>{
     if(!active())throw Error('项目或权限已变化，请刷新后重新核对。');
     return sourceCheck(row,active)(citations(row,params));
   }
-  async function checkedImpact(row,params){
+  async function checkedImpact(row,params,check){
     const api=open(row),active=()=>api.current()&&!document.hidden;
     if(!active())throw Error('项目或权限已变化，请刷新后重新核对。');
-    return sourceCheck(row,active)(api.request('impact',params));
+    return (check||sourceCheck(row,active))(api.request('impact',params));
   }
   function audience(host,row,listening=()=>true){
     const views=[],account=ProjectSpace.userKey(),api=open(row),watched=new Set([row.id]);
@@ -218,7 +220,7 @@ globalThis.ProjectLineage=(()=>{
       guard.watch(()=>{
         const box=holder.lastElementChild;box.hidden=false;
         if(box.refreshImpact)void box.refreshImpact();
-        else ProjectImpact.mount(box,row,{thread:n.id,version:n.version});
+        else ProjectImpact.mount(box,row,{thread:n.id,version:n.version},guard.check);
       },clear);
     };
   }

@@ -72,7 +72,30 @@ globalThis.ProjectWriter=(()=>{
     const saved=docs(row).find(d=>!d.archived&&d.kind===kind&&d.basis&&d.basis.key===basis?.key&&
       d.basis.mark===basis.mark&&body.split('\n').filter(t=>t.startsWith('[复核约定')).some(t=>d.body.includes(t)));
     if(saved){window.location.hash=route(row,saved.id);toast('已打开同一份复核分析');return;}
-    openDraft(row,{kind,basis,assistant,body,title:'第 '+activeSegment(row).number+' 段复核 · '+row.title,reviewProof:proof});
+    openDraft(row,{kind,basis,assistant,body,title:'第 '+activeSegment(row).number+' 段复核 · '+row.title,reviewProof:{
+      ...proof,started:Date.now(),size:body.length,original:ProjectDocs.mark(body)}});
+  }
+  // Never merge a stale numerical block or infer what someone wrote.
+  // Only an untouched prefix followed by a personal addendum qualifies.
+  function previousComment(row,draft){
+    const now=draft?.reviewProof;
+    if(!now?.original||draft.body.length!==now.size||ProjectDocs.mark(draft.body)!==now.original)return '';
+    let at=0,comment='';
+    for(const {id} of unfinished(row)){
+      const old=getDraft(row,id),prev=old?.reviewProof;
+      if(old?.kind!=='实验分析'||prev?.id!==now.id||prev.stamp===now.stamp||!(prev.started>at&&prev.started<now.started)||
+        !Number.isSafeInteger(prev.size)||prev.size<1||prev.size>=old.body.length||
+        ProjectDocs.mark(old.body.slice(0,prev.size))!==prev.original)continue;
+      const text=old.body.slice(prev.size).trim();
+      if(text){at=prev.started;comment=text;}
+    }
+    return comment;
+  }
+  function recovery(row,draft){
+    const comment=previousComment(row,draft);
+    return comment?'<details data-vw-recovery><summary>上次另写了补充，展开核对</summary><p>'+esc(comment)+'</p>'+
+      '<small>原草稿保留在本标签页。仅带入上次追加的文字，请按新数据核对。</small> '+
+      act('recover','带入并标为待核对','v-link')+'</details>':'';
   }
   function inputDraft(row,body,mode){
     if(!body.trim())throw Error('请先写下讨论内容。');
@@ -111,7 +134,7 @@ globalThis.ProjectWriter=(()=>{
       '<input name="title" maxlength="100" placeholder="文档标题" aria-label="文档标题" value="'+esc(value.title)+'">'+
       '<div class="vw-insert">'+act('template','插入模板')+(projectProgress.canCopy(row)?act('summary','插入项目摘要'):'')+
       (ref?act('quote','插入最近实验引用'):'')+'</div>'+
-      '<aside data-handover class="vh-plan" aria-label="上期经验" hidden></aside>'+
+      '<aside data-handover class="vh-plan" aria-label="上期经验" hidden></aside>'+recovery(row,draft)+
       '<small data-vw-minutes role="status" hidden></small>'+
       '<small data-vw-length role="alert" hidden></small>'+
       '<textarea name="body" aria-label="文档正文" placeholder="用 Markdown 记录方案、会议内容或实验结论…">\n'+esc(value.body)+'</textarea>'+
@@ -372,7 +395,20 @@ globalThis.ProjectWriter=(()=>{
         button.disabled=true;form.setAttribute('inert','');
         try{
           if(draft?.reviewProof){
-            await ProjectReviews.verifyDraft(row,draft.reviewProof);
+            try{await ProjectReviews.verifyDraft(row,draft.reviewProof);}
+            catch(error){
+              const hint=form.querySelector('[data-draft]'),local=getDraft(row,slot);
+              hint.textContent=error.message+' ';
+              if(local?.body===values.body&&local.title===values.title&&local.kind===values.kind){
+                const link=document.createElement('a');
+                link.className='v-link';
+                link.href=ProjectSpace.path(row);
+                link.textContent='返回项目核对提醒';
+                hint.append(link);
+              }
+              toast('暂未保存，请核对复核依据。');
+              return;
+            }
             if(!form.isConnected||where!==window.location.hash)return;
           }
           await persist(row,docId,base,(list,at)=>ProjectDocs.put(list,{...values,id:docId},at),(d?'更新':'新建')+'项目文档「'+values.title.trim()+'」');
@@ -410,6 +446,17 @@ globalThis.ProjectWriter=(()=>{
           btn.textContent=preview.hidden?'预览':'继续编辑';
           preview.innerHTML=preview.hidden?'':ProjectDocs.markdown(input.value)||'<p>暂无正文</p>';
           void citations(preview.hidden);
+        }
+        if(a==='recover'){
+          const panel=btn.closest('[data-vw-recovery]');
+          const text=panel.querySelector('p').textContent;
+          const note='\n\n> 旧版补充，待按新数据核对\n> '+text.replace(/\r?\n/g,'\n> ');
+          if(input.value.length+note.length>ProjectDocs.maxBody)return toast('内容过长，请手动选取补充。');
+          input.value+=note;
+          panel.remove();tips();remember(form);
+          input.focus();input.setSelectionRange(input.value.length,input.value.length);
+          input.scrollTop=input.scrollHeight;
+          return;
         }
         if(a==='template'){
           const kind=form.elements.kind.value;

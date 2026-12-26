@@ -128,3 +128,33 @@ test('the correction inbox counts each authorized latest change once, reading on
   assert.equal(changed,true);
   assert.equal(select('SELECT count(*) n FROM project_corrections')[0].n,2*size);
 });
+
+test('forward evidence pages stop at 32 exact hops and an invisible gap stops both directions',async t=>{
+  const {call,add,plans}=await fixture(t);
+  add(`UPDATE project_memory SET payload=json_set(payload,'$.doc',json_object('id','plan','version',1)) WHERE demand>1`);
+  add(`INSERT INTO project_editions SELECT 'default',record_id,'plan',1,payload->'$.projectDocs[0]','reference',?,?,'fixture'
+    FROM workspace_records WHERE collection='demands'`,actor,at);
+  add(`INSERT INTO project_links SELECT 'default',demand,demand-1,'ln-'||demand,?,?,NULL,'fixture'
+    FROM project_memory WHERE demand BETWEEN 2 AND 35`,actor,at);
+  add(`INSERT INTO project_citations SELECT 'default','ln-'||(demand+1),'c-'||demand,seq,'plan',1,?,?,NULL,'fixture'
+    FROM project_memory WHERE demand BETWEEN 1 AND 34`,actor,at);
+  const query='view=impact&thread=note&version=1',start=performance.now(),seen=[];
+  for(let page=1;page;){
+    const data=await call(1,query+'&page='+page);
+    assert.equal(data.truncated,true);
+    assert.deepEqual(data.counts,{projects:32,documents:32,records:32,weeks:0,tasks:0});
+    assert.equal(data.total,64);assert.equal(data.items.length,16);
+    seen.push(...data.items.map(n=>[n.type,n.depth,n.id]));
+    page=data.next;
+  }
+  assert.deepEqual(seen,Array.from({length:32},(_,i)=>[['document',i+1,String(i+2)],['record',i+1,String(i+2)]]).flat());
+  assert.ok(plans[0].some(s=>s.includes('citing_memory')&&s.includes('source_seq=?')),plans[0].filter(s=>/citation|citing|links|SEARCH c /.test(s)).join('\n'));
+  const up=await call(35,'view=handover');
+  assert.equal(up.truncated,true);
+  assert.equal(up.items[0].upstream.id,'33');assert.equal(up.items[0].upstream.total,32);
+  t.diagnostic('34 explicit hops, 4 forward pages + 1 reverse page: '+Math.round(performance.now()-start)+' ms');
+  add(`UPDATE workspace_records SET payload=json_set(payload,'$.visibility','private') WHERE record_id='3' AND collection='demands'`);
+  const down=await call(1,query);
+  assert.equal(down.truncated,false);assert.equal(down.total,2);
+  assert.equal((await call(4,'view=handover')).total,0);
+});

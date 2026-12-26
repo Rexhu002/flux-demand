@@ -165,7 +165,7 @@ test('shared report scopes preserve frozen selections and history without parsin
   assert.equal(get('miss').scope.selection.mode,'unknown');
 });
 test('CLI reads bounded indices from the real handlers over loopback and refuses scope changes',async t=>{
-  const {save,apps,db,env}=await host(t);
+  const {save,apps,db,env,note,link,version,call}=await host(t);
   await save(row(Array.from({length:12},(_,n)=>ref({id:'item-'+n}))));
   const server=createServer(async(req,res)=>{
     const response=await agentApi(new Request(new URL(req.url,url),{headers:req.headers}),db,env);
@@ -174,7 +174,7 @@ test('CLI reads bounded indices from the real handlers over loopback and refuses
   server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
   const cli=(...args)=>promisify(execFile)(process.execPath,['adapters/project/cli.mjs',...args],{
     cwd:new URL('../',import.meta.url),env:{LOCAL_FLOWDESK_URL:'http://127.0.0.1:'+server.address().port,
-      LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_TOKEN:apps[0].token},timeout:15000});
+      LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_TOKEN:apps[1].token},timeout:15000});
   for(const view of ['lineage','handover','citations','references']){
     const output=JSON.parse((await cli(view,'2')).stdout);
     assert.equal(output.page,1);
@@ -182,5 +182,16 @@ test('CLI reads bounded indices from the real handlers over loopback and refuses
     else{assert.equal(output.next,2);assert.equal(output.items.length,10);}
   }
   assert.equal(JSON.parse((await cli('references','2','2')).stdout).items.length,2);
+  await save(project(1));
+  const n=await note(1,'decision','仅供内部阅读的原决定');
+  const {edge}=await link(2,1);
+  await call(2,'view=citations',{op:'cite',edge,parentVersion:await version(1),demandVersion:await version(2),
+    thread:n.id,version:1,doc:'plan',edition:1});
+  const result=JSON.parse((await cli('impact','1',n.id,'1','1')).stdout);
+  assert.equal(result.source.thread,n.id);
+  assert.equal(result.source.revision,1);
+  assert.deepEqual(result.counts,{projects:1,documents:1,records:0});
+  assert.equal(result.items[0].id,'2');
+  assert.doesNotMatch(JSON.stringify(result),/仅供内部阅读|按素材核对线索/);
   await assert.rejects(cli('lineage','2','--all'),e=>e.code===1&&JSON.parse(e.stderr).code==='INVALID_ARGUMENT');
 });

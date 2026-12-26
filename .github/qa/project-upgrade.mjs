@@ -1,7 +1,7 @@
 // Node 24, run from a full checkout. No external access, deployed secrets,
 // live database or inherited service settings. All restores use new paths.
 // Default: the last pre-review baseline. Pass 799efa1 to start with the V2
-// draft that could already create and handle background reminders.
+// draft with background reminders or 8a3e866 for the V2.1 project inbox.
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -17,8 +17,8 @@ import {experiment} from '../../tests/review-fixture.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const sha=ref=>execFileSync('git',['rev-parse','--verify',ref+'^{commit}'],{cwd:root,encoding:'utf8'}).trim();
 const prior=process.argv[2]||'f6a57ac';
-assert.ok(['f6a57ac','799efa1'].includes(prior),'usage: node .github/qa/project-upgrade.mjs [f6a57ac|799efa1]');
-const hadReviews=prior==='799efa1',baseline=sha(prior),candidate=sha('HEAD');
+assert.ok(['f6a57ac','799efa1','8a3e866'].includes(prior),'usage: node .github/qa/project-upgrade.mjs [f6a57ac|799efa1|8a3e866]');
+const hadReviews=prior!=='f6a57ac',baseline=sha(prior),candidate=sha('HEAD');
 const scratch=mkdtempSync(join(tmpdir(),'flowdesk-upgrade-'));
 const load=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const policy=join(scratch,'policy.json');
@@ -128,6 +128,9 @@ async function rehearse(old,current,run){
     assert.equal(items.length,1);
     const [event]=items;
     assert.equal(event.note.id,action.id);assert.equal(event.evidence.coverage.pairedDays,3);
+    // Old reminders have no frozen figures and cannot be backfilled
+    // from a later observation. Only an event created by this build does.
+    assert.equal(!!event.hasDraft,!hadReviews);
     if(!handled){
       assert.equal(event.disposition,'open');
       handled=await api(reviews,{op:'ignore',eventId:event.eventId,version:event.version});

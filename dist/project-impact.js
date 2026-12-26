@@ -72,13 +72,13 @@ globalThis.ProjectImpact=(()=>{
       items.push({id,type:'followup',task:f.id,status:f.status});
     return items.map(n=>'<div class="vi-row">'+entry(n)+'</div>').join('');
   }
-  function mount(host,row,ref){
+  function mount(host,row,ref,check){
     const owner=ProjectHistory.open(row);
     const active=()=>owner.current()&&!document.hidden&&host.isConnected&&!host.hidden;
-    let turn=0,page=1,reports=0,rendered='',saved='',list=[],message=0;
-    const query=opts=>ProjectLineage.checkedImpact(row,{thread:ref.thread,version:ref.version,...opts});
+    let turn=0,page=1,reports=0,rendered='',saved='',list=[],message=0,preview=0;
+    const query=opts=>ProjectLineage.checkedImpact(row,{thread:ref.thread,version:ref.version,...opts},check);
     const footer=()=>host.querySelector('[data-impact-archives]');
-    async function archives(next=1,force=false){
+    async function archives(next=1){
       const slot=footer();
       if(!active()||!slot)return;
       const ticket=++message;
@@ -91,7 +91,7 @@ globalThis.ProjectImpact=(()=>{
         if(!current())return;
         if(!data.enabled)throw Error();
         const key=JSON.stringify(data);
-        if(!force&&key===saved)return;
+        if(key===saved)return;
         list=data.items;saved=key;
         slot.innerHTML='<div class="vh-line"><strong>已存报告</strong>'+close+'</div>'+
           (list.length?list.map((n,i)=>'<div class="vi-row">'+action('open-'+i,mode[n.mode]+' · '+n.start+
@@ -108,8 +108,8 @@ globalThis.ProjectImpact=(()=>{
     async function show(index){
       const n=list[index],reader=footer()?.querySelector('[data-impact-reader]');
       if(!n||!reader||!active())return;
-      const ticket=++message;
-      const current=()=>ticket===message&&active()&&reader.isConnected&&list[index]===n;
+      const ticket=++preview;
+      const current=()=>ticket===preview&&active()&&reader.isConnected&&list[index]===n;
       reader.textContent='正在核对原版报告…';
       try{
         const {record}=await workspaceRequest('GET',undefined,'report',n.report);
@@ -142,7 +142,7 @@ globalThis.ProjectImpact=(()=>{
           host.innerHTML='<div class="vc-effect vi-trace">'+html+
             '<div data-impact-archives>'+action('reports-1','查找已存报告')+'</div></div>';
         }
-        if(reports)void archives(reports,true);
+        if(reports)void archives(reports);
       }catch{
         if(!current())return;
         rendered='';saved='';list=[];reports=0;
@@ -156,7 +156,7 @@ globalThis.ProjectImpact=(()=>{
       if(type==='page')void read(+n);
       else if(type==='reports')void archives(+n);
       else if(type==='open')void show(+n);
-      else if(op==='close-reader'){message++;footer().querySelector('[data-impact-reader]').replaceChildren();}
+      else if(op==='close-reader'){preview++;footer().querySelector('[data-impact-reader]').replaceChildren();}
       else if(op==='close'){
         message++;reports=0;saved='';list=[];
         footer().innerHTML=action('reports-1','查找已存报告');

@@ -10,7 +10,7 @@ const eligible=m=>`${m}.detached=0 AND ${m}.private_to='' AND ${m}.state<>'withd
 const links=`links AS NOT MATERIALIZED (
     SELECT c.source_seq,l.parent,l.child project,c.document,c.edition,c.company,e.payload->>'$.title' title,
       e.payload->>'$.kind' kind,c.at
-    FROM project_citations c
+    FROM project_citations c INDEXED BY citing_memory
       JOIN project_links l ON l.edge=c.edge AND l.company=c.company AND l.closed_at IS NULL
       JOIN project_editions e ON e.company=c.company AND e.demand=l.child AND e.document=c.document AND e.revision=c.edition
       JOIN visible child ON child.project=l.child
@@ -69,7 +69,7 @@ function artifacts(scoped){
     )`;
 }
 const humanItems=`
-    UNION ALL SELECT e.project,min(n.depth),2,e.week,e.slot,
+    UNION ALL SELECT e.project,min(n.depth),2,e.week,-e.slot,
       json_object('type','week','week',e.week,'previous',e.slot<>-1,'slot',e.slot,'at',e.entry->>'$.updatedAt')
     FROM editions e CROSS JOIN json_each(e.entry,'$.analysisLinks') l JOIN notes n
       ON n.project=e.project AND n.thread=l.value->>'$.id' AND n.revision=l.value->>'$.version' AND n.kind=l.value->>'$.kind'

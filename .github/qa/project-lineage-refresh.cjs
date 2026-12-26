@@ -98,6 +98,13 @@ async function verify({url,owner,password}){
     await visibility('workspace');await cite();
     await page.goto(url+'/?edition=v2#projects/1001/follow');await page.reload();
     await chain.locator('[data-used-list] [data-citation]').waitFor();
+    const impact=()=>page.evaluate(async thread=>{
+      try{
+        const data=await ProjectLineage.checkedImpact(rows.find(p=>p.id===1001),{thread,version:1});
+        return data.items.length;
+      }catch(e){return e.message;}
+    },note.id);
+    assert.equal(await impact(),1);
     const outgoing=()=>page.evaluate(async()=>{
       try{
         const data=await ProjectLineage.checkedCitations(rows.find(p=>p.id===1001),{direction:'out',page:1});
@@ -113,6 +120,15 @@ async function verify({url,owner,password}){
       await route.fulfill({response});
     });
     assert.match(await outgoing(),/权限已变化/);
+    assert.equal(await impact(),0);
+    await page.route('**/api/project-memory?*',async route=>{
+      if(new URL(route.request().url()).searchParams.get('view')!=='impact')return route.fallback();
+      const response=await route.fetch();
+      await visibility('private',1001);
+      await route.fulfill({response});
+    });
+    assert.match(await impact(),/权限已变化/);
+    console.log('PASS a local-only impact response is also discarded if access changed in flight');
     assert.deepEqual(errors,[]);
     console.log('PASS independent impact checks also reauthorize every downstream project before returning a citation');
   }finally{await browser.close();}

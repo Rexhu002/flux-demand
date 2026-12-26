@@ -45,8 +45,9 @@ async function verify(quality=false){
     await page.goto(base+'/?edition=v2#projects'+(hash?'/'+hash:''));
   }
   const auth='Basic '+Buffer.from('owner:'+password).toString('base64');
-  async function save(last,revision,title='推荐卡排序'){
+  async function save(last,revision,title='推荐卡排序',adjust=false){
     const row={...experiment({last,places:['详情页','推荐卡']}),title};
+    if(adjust)for(const n of row.sidDaily)if(n.date===day(7)&&n.sid.endsWith('1'))n.spend+=3;
     const response=await fetch(base+'/api/workspace',{method:'POST',headers:{authorization:auth,'content-type':'application/json'},
       body:JSON.stringify({revision,changes:[{c:'demands',k:'1',v:row}]})});
     assert.equal(response.status,200,await response.text());
@@ -225,9 +226,34 @@ async function verify(quality=false){
     assert.match(text,/平行趋势/);
     assert.doesNotMatch(text,/fixture-sid|先不放量/);
     assert.ok(!original().projectDocs?.length);
-    await editor.fill(text+'人工核对时再看本段分流');
+    const personal='人工核对时再看本段分流';
+    await editor.fill(text+personal);
+    const revision=(await (await fetch(base+'/api/workspace',{headers:{authorization:auth}})).json()).revision;
+    await save(7,revision,'推荐卡排序 · 更新后',true);
+    await q('.vw-editor [type=submit]').click();
+    await q('[data-draft] a').waitFor();
+    assert.equal(await editor.inputValue(),text+personal);
+    assert.ok(!original().projectDocs?.length);
+    await q('[data-draft] a').click();
+    await page.waitForURL(/#projects\/1$/);await page.reload();
+    await q('[data-va-inline] [data-va=draft]').first().click();
+    await paper.getByText('触发后数据有更新').waitFor();
+    await visible('dialog.vr-draft[open] .vw-article',/相对净变化 \+16\.67%/);
+    await paper.locator('[data-when=before]').click();
+    await visible('dialog.vr-draft[open] .vw-article',/相对净变化 0\.00%/);
+    assert.ok(!await paper.locator('[type=submit]').isVisible());
+    await paper.locator('[data-when=now]').click();
+    await shot('04-revision');
+    await paper.getByText('带入项目文档').click();
+    await q('[data-vw-recovery] summary').click();
+    assert.equal(await q('[data-vw-recovery] p').innerText(),personal);
+    assert.ok(!(await editor.inputValue()).includes(personal));
+    await shot('04-recovery');
+    await q('[data-vw=recover]').click();
+    assert.match(await editor.inputValue(),/旧版补充，待按新数据核对/);
     await q('.vw-editor [type=submit]').click();
     await visible('.vw-article',/人工核对时/);
+    console.log('PASS a revision during editing keeps the local draft, separates old and updated figures, and recovers only the requested addendum');
     const doc=original().projectDocs[0];
     assert.equal(doc.assistant,'local');
     assert.equal(doc.basis.method,'did');
@@ -260,6 +286,15 @@ async function verify(quality=false){
     await q('.feedback-linked a[href="'+link+'"]').waitFor();
     assert.equal(await q('[data-feedback-id="'+task.id+'"]').count(),1);
     await shot('05-finished');
+    await page.goto(base+'/?edition=v2'+link);
+    await q('.vm-impact button').first().click();
+    const trail=q('.vm-impact .vi-trace');
+    await trail.locator('a[href="#projects/1/docs/'+doc.id+'/v1"]').waitFor();
+    assert.match(await trail.innerText(),/1 篇本期文档/);
+    assert.match(await trail.innerText(),/已处理/);
+    assert.equal(await trail.evaluate(el=>el.scrollWidth<=el.clientWidth+2),true);
+    await trail.scrollIntoViewIfNeeded();await shot('05-references');
+    console.log('PASS the exact original watch finds both its saved analysis and completed task on a narrow screen');
     await page.goto(base+'/?edition=v2#projects/attention');
     await q('[data-va-board]:not([aria-busy]) .va-bar').waitFor();
     assert.equal(await q(card+' [data-va=follow]').count(),0);

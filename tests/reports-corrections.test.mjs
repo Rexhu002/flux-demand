@@ -27,7 +27,7 @@ function edition(){
       return ctx.reply(links);
     }
   });
-  for(const name of ['project-history','project-corrections','report-reference','reports'])
+  for(const name of ['project-history','project-corrections','project-docs','report-reference','reports'])
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
   const mount=()=>ctx.watchWeekCorrections([1,2,3,4]);
   const run=ms=>{

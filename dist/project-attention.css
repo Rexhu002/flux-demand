@@ -133,3 +133,8 @@ dialog.vr-draft{width:660px}
   .vr-draft :is(header,footer,.vm-scroll,.vr-versions){padding:12px 14px}
   .vr-draft footer small{font-size:.78rem}
 }
+.vw-editor [data-vw-recovery]{margin:0 14px 6px;padding:9px 12px;background:var(--leaf);color:var(--ink);font-size:.89rem;line-height:1.6;border-radius:7px}
+.vw-editor [data-vw-recovery] summary{font-weight:560;cursor:pointer}
+.vw-editor [data-vw-recovery] p{margin:8px 0;max-height:9em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.vw-editor [data-vw-recovery] small{color:var(--muted)}
+.vw-editor:has(.vw-insert[hidden]) [data-vw-recovery]{display:none}
