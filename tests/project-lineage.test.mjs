@@ -43,12 +43,22 @@ test('one exact note is cited, independently authorized on both sides, invalidat
   const {edge}=await link(2,1);
   const cite={op:'cite',edge,parentVersion:await version(1),demandVersion:await version(2),
     thread:signed.id,version:1,doc:'plan',edition:1};
+  const hint='view=versions&citationDoc=plan&citationRevision=1';
+  assert.equal((await call(2,hint)).hasCitations,false);
+  await call(2,hint+'&citationRevision=1',null,400);
+  await call(2,hint+'&shared=1',null,400);
+  await call(2,'view=versions&citationRevision=1',null,400);
   await call(2,refs,{...cite,edition:2},409);
   await call(2,refs,{...cite,version:2},409);
   await call(2,refs,cite,409,'west');
   await call(2,refs,cite,403,'default',member);
   assert.equal((await call(2,refs,cite)).replayed,false);
   assert.equal((await call(2,refs,cite)).replayed,true);
+  assert.equal((await call(2,hint)).hasCitations,true);
+  assert.equal((await call(2,hint.slice(0,-1)+'2')).hasCitations,false);
+  assert.equal((await call(2,hint,null,200,'west')).hasCitations,false);
+  assert.equal((await call(2,'view=versions')).hasCitations,undefined);
+  await call(2,hint,null,403,'default',member);
   assert.equal((await call(1,refs+'&direction=out')).items[0].documentTitle,doc.title);
   assert.equal((await call(2,refs+'&doc=plan')).items[0].original,signed.text);
   assert.equal((await call(2,refs,null,200,'west')).total,0);

@@ -20,6 +20,21 @@ export function projectHistoryPolicy(env,company){
 }
 const historyHandlers={corrections:correctionView,lineage:lineageView,citations:citationView,editions:editionView,materials:materialView};
 export const isProjectHistoryView=name=>Object.hasOwn(historyHandlers,name);
+// Reuse the same read fence for the tiny document citation hint included
+// with a local version check. No source IDs or labels leave that check.
+export function sharedProjects(company,actor){
+  const grant=actor.entitlement,scoped=company!=='default';
+  const cte=`WITH RECURSIVE visible AS NOT MATERIALIZED (
+    SELECT d.record_id project,d.record_version version,d.payload data
+    FROM ${scoped?'company_records':'workspace_records'} d
+    WHERE ${scoped?'d.company_id=? AND ':''} d.collection='demands' AND coalesce(d.payload->>'$.visibility','')<>'private'
+      AND NOT EXISTS(SELECT 1 FROM demand_visibility a WHERE a.company_id=? AND a.demand_id=CAST(d.record_id AS INTEGER) AND a.is_private=1)
+      ${grant?`AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
+        AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:''}
+    )`;
+  const keys=[...(scoped?[company]:[]),company,...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[])];
+  return {cte,keys};
+}
 export async function projectHistoryApi(request,db,company,actor,author,sources){
   const principal=visibilityPrincipal(actor),policy=actor.historyPolicy;
   const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
@@ -45,17 +60,11 @@ export async function projectHistoryApi(request,db,company,actor,author,sources)
     if([...qs.keys()].some(k=>!['id','company','view',...query].includes(k))||
         input&&Object.keys(input).some(k=>!['demandVersion',...fields].includes(k)))invalid();
   }
-  const grant=actor.entitlement,scoped=company!=='default';
-  const base=`WITH RECURSIVE visible AS NOT MATERIALIZED (
-    SELECT d.record_id project,d.record_version version,d.payload data
-    FROM ${scoped?'company_records':'workspace_records'} d
-    WHERE ${scoped?'d.company_id=? AND ':''} d.collection='demands' AND coalesce(d.payload->>'$.visibility','')<>'private'
-      AND NOT EXISTS(SELECT 1 FROM demand_visibility a WHERE a.company_id=? AND a.demand_id=CAST(d.record_id AS INTEGER) AND a.is_private=1)
-      ${grant?`AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
-        AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:''}
-    ), focus AS (SELECT * FROM visible WHERE project=? AND (? IS NULL OR version=?)
+  const scoped=company!=='default';
+  const visible=sharedProjects(company,actor);
+  const base=visible.cte+`, focus AS (SELECT * FROM visible WHERE project=? AND (? IS NULL OR version=?)
         ${post?"AND coalesce(data->>'$.archived',0)=0":''})`;
-  const keys=[...(scoped?[company]:[]),company,...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[]),id];
+  const keys=[...visible.keys,id];
   let fence=post?input.demandVersion:null;
   const sql=(query,args=[])=>db.prepare(base+' '+query).bind(...keys,fence,fence,...args);
   const all=async(...args)=>(await sql(...args).all()).results;

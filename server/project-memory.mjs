@@ -1,3 +1,4 @@
+import {sharedProjects} from './project-history.mjs';
 import {lineageCorrection,decisionEvidenceState,decisionProofArgs} from './project-lineage.mjs';
 import {referencedEditions} from './project-editions.mjs';
 import '../dist/project-docs.js';
@@ -269,9 +270,12 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
   if(qs.has('work')&&(!shared||!versions||!work))invalid();
   if(qs.has('shared')&&(!shared||post||(!versions&&view!==null)||qs.getAll('shared').length!==1||
       !versions&&[...qs.keys()].some(k=>!['id','company','shared','limit'].includes(k)||qs.getAll(k).length!==1)))invalid();
+  const citationHint=qs.has('citationDoc')||qs.has('citationRevision');
+  if(citationHint&&(!versions||shared||!model.validId(qs.get('citationDoc'))||qs.get('citationDoc').length>64||
+      !valid(qs.get('citationRevision'))))invalid();
   if((versions||attachments||qs.has('threads')||qs.has('feedback'))&&(!versions&&!attachments||post||
      attachments&&qs.has('feedback')||
-     [...qs.keys()].some(k=>!['id','company','view','threads','feedback','shared','work'].includes(k)||qs.getAll(k).length!==1)))invalid();
+     [...qs.keys()].some(k=>!['id','company','view','threads','feedback','shared','work','citationDoc','citationRevision'].includes(k)||qs.getAll(k).length!==1)))invalid();
   const exporting=qs.has('export');
   if(exporting&&(post||qs.get('export')!=='1'||qs.getAll('export').length!==1||
     ['history','revision','withdrawn','view'].some(k=>qs.has(k))||['kind','q','before','limit'].some(k=>qs.getAll(k).length>1)))invalid();
@@ -353,8 +357,15 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     const idsFor=k=>qs.has(k)?qs.get(k).split(','):[];
     const threads=idsFor('threads'),feedback=idsFor('feedback');
     if(threads.length+feedback.length>30||[threads,feedback].some(a=>new Set(a).size!==a.length||!a.every(model.validId)))invalid();
-    const [v]=await query(`SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
+    const hint=citationHint&&actor.historyPolicy?.links&&actor.historyPolicy.documents?sharedProjects(company,actor):null;
+    const [v]=await query(`${hint?.cte||''} SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
       COALESCE(json_extract(d.payload,'$.archived'),0) archived,
+      ${hint?`EXISTS(SELECT 1 FROM project_links l
+        JOIN visible p ON p.project=l.parent JOIN visible t ON t.project=l.child
+        JOIN project_citations c ON c.company=l.company AND c.edge=l.edge AND c.closed_at IS NULL
+        JOIN project_memory m ON m.seq=c.source_seq AND m.company=l.company AND m.demand=CAST(l.parent AS INTEGER)
+          AND m.detached=0 AND m.private_to=''
+        WHERE l.company=? AND l.child=d.record_id AND l.closed_at IS NULL AND c.document=? AND c.edition=?) hasCitations,`:''}
       ${shared?`(SELECT COALESCE(max(m.seq),0) FROM project_memory m
         WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to='') AS cutoff,`:''}
       (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state,'evidencePending',${decisionEvidenceState(checkSource)}))
@@ -367,13 +378,15 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
         FROM ${scoped?'company_records':'workspace_records'} f
         WHERE ${scoped?'f.company_id=? AND ':''}f.collection='feedback' ${work?'':'AND f.record_id IN (SELECT value FROM json_each(?))'}
         AND json_extract(f.payload,'$.demandId')=?) END AS tasks ${guard}`,
-      [...(shared?[company,id]:[]),...proofArgs,company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),
+      [...(hint?[...hint.keys,company,qs.get('citationDoc'),+qs.get('citationRevision')]:[]),
+        ...(shared?[company,id]:[]),...proofArgs,company,id,shared?'':principal,JSON.stringify(threads),...(scoped?[company]:[]),
         ...(work?[]:[JSON.stringify(feedback)]),id,...args]);
     if(!v)fail(404,'未找到可查看的项目');
     // Only the opaque comparison value and the explicitly cited task
     // pointers leave this request. Never expose the internal task projection.
     const all=JSON.parse(v.tasks);
     return reply({version:v.version,personal:!!v.personal,archived:!!v.archived,...(shared?{cutoff:v.cutoff}:{}),
+      ...(citationHint?{hasCitations:!!v.hasCitations}:{}),
       ...(work?{workMark:model.workMark(all)}:{}),items:JSON.parse(v.notes).map(({evidencePending,...n})=>({...n,...evidenceFlags(evidencePending)})),
       feedback:all.filter(f=>feedback.includes(f.id)).map(({id,status,updatedAt})=>({id,status,updatedAt}))});
   }

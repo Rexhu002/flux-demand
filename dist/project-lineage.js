@@ -173,7 +173,7 @@ globalThis.ProjectLineage=(()=>{
     }
     return {check,watch,active,stop};
   }
-  function mountReferences(host,row,group){
+  function mountReferences(host,row,group,initial){
     const box=host?.querySelector('[data-project-citations]');
     if(!box||!shared(row))return;
     // An empty document has no cross-project excerpts to invalidate when
@@ -187,6 +187,12 @@ globalThis.ProjectLineage=(()=>{
       if(!active())return;
       const request=++turn;
       try{
+        if(initial){
+          const hint=initial;initial=null;
+          // Missing/failed metadata falls back to the full authorized check.
+          // Never reuse a negative hint on resume or a later refresh.
+          if(await hint===false||!active()||request!==turn)return;
+        }
         const data=await scope.check(citations(row,{page,direction,...(doc?{doc,edition:Number(box.dataset.edition)}:{})}));
         if(!active()||request!==turn)return;
         if(!group&&data.enabled===false){scope.stop();return;}

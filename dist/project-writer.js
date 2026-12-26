@@ -326,7 +326,7 @@ globalThis.ProjectWriter=(()=>{
     ProjectLibrary.arrive(row,d);
     const citations=ProjectCitations.mount(host,row);
     globalThis.ProjectEditions?.mount(host,row,d,article,citations);
-    globalThis.ProjectLineage?.mountReferences(host,row);
+    globalThis.ProjectLineage?.mountReferences(host,row,null,citations.initial);
     const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0,basis;
     function fields(form){

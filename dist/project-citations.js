@@ -93,7 +93,7 @@ globalThis.ProjectCitations=(()=>{
       }
       node.before(bar);
     }
-    async function read(closing=false){
+    async function read(closing=false,initial=false){
       const sequence=++turn,node=article();
       if(closing===true||!active(node)){clear();return;}
       const links=[];
@@ -111,6 +111,10 @@ globalThis.ProjectCitations=(()=>{
       // Give the visible document priority. Reuse one bounded metadata read
       // across this edition, the sidebar and explicit preview.
       const {keys,params}=batch([...links,...list]);
+      // First render already checks this document's local sources. Ask for
+      // one presence bit here, never for a cross-project excerpt or URL.
+      const target=initial&&!demoMode&&host.querySelector('[data-project-citations][data-doc]');
+      if(target)Object.assign(params,{citationDoc:target.dataset.doc,citationRevision:target.dataset.edition});
       const skipped=links.some(n=>n.type!=='docs'&&!keys.has(n.type+'/'+n.id));
       let data;
       try{
@@ -139,7 +143,7 @@ globalThis.ProjectCitations=(()=>{
         return;
       }
       ProjectDocReview.paint(directory,ProjectDocReview.changes(list,data.items,keys));
-      if(!links.length)return;
+      if(!links.length)return data.hasCitations;
       const older=links.filter(n=>n.type==='docs'&&docs.some(d=>d.id===n.id&&d.version>n.version&&d.previous?.version!==n.version));
       let retained;
       if(older.length&&globalThis.ProjectEditions){
@@ -179,11 +183,12 @@ globalThis.ProjectCitations=(()=>{
           target.focus({preventScroll:true});target.scrollIntoView({block:'center'});
         }:null);
       }
+      return data.hasCitations;
     }
     ProjectSync.watch(host,row,read);
     // A direct link renders under #app[hidden]. Startup reveals the root at
     // the end of this same turn. A hidden tab will refresh on visibility.
-    queueMicrotask(read);
+    read.initial=Promise.resolve().then(()=>read(false,true));
     return read;
   }
   return {reference,batch,describe,index,referring,label,mount};
