@@ -207,7 +207,7 @@ globalThis.ProjectSpace=(()=>{
         return '<div class="v-task" data-v-task="'+esc(key)+'">'+next(t,true)+'</div>';
       }).join('')||empty('暂无待跟进事项'))+
       '</section><section class="v-card">'+heading('实验结论与引用')+(projectProgress.evidence(row,info.refs,ProjectProof.slot).replace('<details ','<details open ')||latest(row,info.refs))+
-      '</section><section class="v-card">'+feedbackLinked(row,info.recorded)+'</section></div>';
+      '</section>'+(globalThis.ProjectLineage?.slot(row)||'')+'<section class="v-card">'+feedbackLinked(row,info.recorded)+'</section></div>';
     if(page==='experiments')return '<div class="v-stack">'+experiment(row,true)+(globalThis.ProjectBrief?.slot(row)||'')+'<div class="request-detail">'+demandExperimentSummary(row,true)+'</div>'+
       (hasLinkedExperiment(row)?'<section class="v-card">'+heading('分段记录')+allSegments(row).map(stage=>'<div class="v-stage"><div><strong>第 '+stage.number+' 段 · '+(stage.closed?'已封存':'当前')+'</strong>'+
         '<p>'+esc([stage.start&&'切换日 '+stage.start,stage.closed&&'封存日 '+stage.closed,stage.switchReason||stage.sidChangeReason].filter(Boolean).join(' · '))+'</p>'+
@@ -271,7 +271,7 @@ globalThis.ProjectSpace=(()=>{
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(active&&['docs','overview'].includes(page))globalThis.ProjectMaterials?.mount(root,active);
     if(!id){results();ProjectAttention.directory(root);}
-    else if(active&&page==='follow'){void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
+    else if(active&&page==='follow'){globalThis.ProjectLineage?.mount(root,active);void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
     else if(active&&page==='experiments')globalThis.ProjectBrief?.mount(root,active,docId);
     else if(active&&page==='history')ProjectStory.mount(root,active,docId,retry?.search);
     else if(active&&page==='docs')ProjectWriter.mount(root,active,docId);

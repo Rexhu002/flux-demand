@@ -369,3 +369,8 @@
 !server/project-materials.mjs
 !drizzle/0036_project_materials.sql
 !tests/project-materials.test.mjs
+!tests/review-conditions.test.mjs
+!drizzle/0037_project_continuity.sql
+!server/project-lineage.mjs
+!tests/project-lineage.test.mjs
+!dist/project-lineage.js

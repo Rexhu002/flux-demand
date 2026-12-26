@@ -698,7 +698,8 @@ export function memoryStatements(db,{company,id,next,actor,principal,author,hash
       next.kind,next.state,at,JSON.stringify(next),hash,nonce,...bindings,company,id,next.id,next.version-1);
   // The shared audit trail intentionally excludes prose, document IDs, and channel content.
   const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:(next.origin&&next.op==='add'?'收录':globalThis.FlowMemory.operations[next.op])+' · v'+next.version}],segment:next.recordedSegment};
-  const editions=next.doc&&!next.personal?referencedEditions(db,company,actor,[[String(id),next.doc.id,next.doc.version]],{
+  const linkedDocs=[next.doc,next.verificationDoc].filter(Boolean).map(v=>[String(id),v.id,v.version]);
+  const editions=linkedDocs.length&&!next.personal?referencedEditions(db,company,actor,linkedDocs,{
     guardSql:'SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=? AND nonce=?',
     guardArgs:[company,id,eventId,nonce]
   }):[];

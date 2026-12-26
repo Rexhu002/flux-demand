@@ -23,18 +23,29 @@ globalThis.FlowLessons=(()=>{
     return '';
   }
   const matches=(term,...parts)=>!term||parts.some(p=>norm(p).includes(term));
-  function select(row,candidates,input){
+  function select(row,candidates,input,previous=[]){
     const term=topic(input);
     if(row.visibility==='private')return {list:[],term,total:0};
     const byId=new Map(candidates.map(c=>[c.row.id,c]));
-    const ranked=FlowEvidence.analogous(row,candidates,{limit:candidates.length,includeActive:true});
+    // Explicit predecessors remain candidates across category, primary
+    // metric and placement changes. Similarity never creates a relationship.
+    const linked=new Map();
+    for(const {id,depth} of previous){
+      const source=byId.get(Number(id))?.row;
+      if(!source||source.visibility==='private'||source.id===row.id)continue;
+      linked.set(source.id,{group:'history',source:{type:'project',id:source.id},title:'AD-'+source.id+' · '+source.title,
+        weight:100-Math.min(32,depth),why:depth===1?'直接承接':'上溯 '+depth+' 期',at:source.updated});
+    }
+    const explicit=/上期|上一期|历期|承接|前几期/.test(input);
+    const similar=explicit?[]:FlowEvidence.analogous(row,candidates,{limit:candidates.length,includeActive:true});
+    const ranked=[...linked.values(),...similar.filter(n=>!linked.has(n.source.id))];
     const list=ranked.map(hit=>{
       const c=byId.get(hit.source.id),other=c.row;
       const known=matches(term,other.title,other.demandSummary,other.desc,...c.stages.filter(s=>!s.deleted).map(s=>s.conclusion));
       const past=other.archived||other.state==='已结束'||c.stages.some(s=>!s.deleted&&(s.closed||s.experimentDecisions?.length));
       return {...c,hit,weight:hit.weight+Number(past)+Number(!!term&&known)*10};
     }).sort((a,b)=>b.weight-a.weight||stamp(b.row.updated)-stamp(a.row.updated)||a.row.id-b.row.id);
-    return {list:list.slice(0,limit),term,total:list.length,want:requested(input)};
+    return {list:list.slice(0,limit),term,total:list.length,want:requested(input),...(explicit?{explicit:true}:{})};
   }
   function recall(selected,received,docsOf=()=>[]){
     const {list,term,total,want}=selected;
@@ -100,11 +111,12 @@ globalThis.FlowLessons=(()=>{
     const range=checked?'已核对 '+checked+' 个共享项目':'';
     const criteria=join([term,want&&FlowMemory.states[want]]);
     const notice=[!lines.length?(total?(criteria?'已核对的摘录里没有找到「'+criteria+'」':'暂无符合条件的历史记录'):
-      '没有同版位或同类同主指标的共享项目'):'',
+      selected.explicit?'没有可查阅的上期项目':'没有同版位或同类同主指标的共享项目'):'',
       [range,total>limit?'仅查看最相关的 '+limit+' 个':'',list.length>checked?'部分项目有变动，已跳过，请刷新后重试':'',
         limited?'每类复核结果只取最近两条':'',found.length>lines.length?'仅列 '+lines.length+' 条':''].filter(Boolean).join(' · '),
       lines.length?'只回查历史记录，未合并实验数据':''].filter(Boolean).join('。')+'。';
-    return {title:criteria?'类似项目 · '+criteria:'类似项目的决定与复核',lines,privateOnly:true,lessons:true,notice};
+    const subject=selected.explicit?'上期项目':'类似项目';
+    return {title:criteria?subject+' · '+criteria:subject+'的决定与复核',lines,privateOnly:true,lessons:true,notice};
   }
   function path(s){
     if(s.memory)return ProjectSpace.path({id:s.id},'memory',s.memory,s.version);

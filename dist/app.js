@@ -714,10 +714,11 @@ document.addEventListener('submit', async event => {
   const records=[next,...rows.filter(x=>x.id!==next.id)];
   if (!await saveFromEditor(event.target,next.archived?records:rankPool(records,next.id,position))) return;
   if(view.nav==='项目空间'){
+    const inherited=previous?null:await globalThis.ProjectLineage?.created(event.target,next.id);
     dialog.close();
     if(previous)render();
-    else window.location.hash=ProjectSpace.path(next);
-    toast(previous?'项目已更新':'项目已创建');
+    else window.location.hash=ProjectSpace.path(next,inherited?'follow':'');
+    toast(inherited||(previous?'项目已更新':'项目已创建'));
     return;
   }
   if (!previous) {

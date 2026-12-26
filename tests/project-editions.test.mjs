@@ -65,3 +65,35 @@ test('only exact local references are retained, never inferred from document nam
   assert.deepEqual(editionReferences([{c:'demands',k:'3',v:row}]),[]);
   assert.deepEqual(editionReferences([{c:'feedback',v:{demandId:3,sourceDoc:{id:'plan',version:1}}}]),[['3','plan',1]]);
 });
+
+test('reviewing a hypothesis retains its verification document even when the original note has none',async t=>{
+  const {note,call,save,version}=await historyFixture(t);
+  const row=project();
+  await save(row);
+  const n=await note(1,'hypothesis','可回收更多有效线索');
+  await call(1,'',{op:'verify',id:n.id,baseVersion:1,state:'refuted',result:'未获支持',
+    demandVersion:await version(1),eventId:crypto.randomUUID(),doc:{id:'plan',version:1}});
+  revise(row,'第二版');await save(row);
+  revise(row,'第三版');await save(row);
+  assert.deepEqual((await call(1,view+'&revision=1')).edition,doc);
+});
+test('an edition read cannot cross a same-ID delete and recreation between the two SQL reads',async t=>{
+  const {save,version,call,db}=await historyFixture(t);
+  const row=project();
+  const pin=async()=>call(1,view,{revision:1,demandVersion:await version(1)});
+  await save(row);await pin();
+  const prepare=db.prepare;
+  let swapped=false;
+  db.prepare=sql=>{
+    if(swapped||!sql.includes('SELECT version,coalesce('))return prepare(sql);
+    swapped=true;
+    return {bind:(...args)=>({all:async()=>{
+      const target=prepare(sql).bind(...args).all();
+      await save(row,'default',200,true);
+      await save(project(1,{projectDocs:[{...doc,body:'重新创建的不同项目'}]}));await pin();
+      return target;
+    }})};
+  };
+  await call(1,view+'&revision=1',null,404);
+  assert.equal(swapped,true);
+});

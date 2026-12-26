@@ -1,3 +1,4 @@
+import {lineageView,citationView} from './project-lineage.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 import {materialView} from './project-materials.mjs';
 import {editionView} from './project-editions.mjs';
@@ -16,7 +17,7 @@ export function projectHistoryPolicy(env,company){
   // documents require an explicit decision by the deployment owner.
   return {documents:true,links:true,materials:false,corrections:false,...settings};
 }
-const historyHandlers={editions:editionView,materials:materialView};
+const historyHandlers={lineage:lineageView,citations:citationView,editions:editionView,materials:materialView};
 export const isProjectHistoryView=name=>Object.hasOwn(historyHandlers,name);
 export async function projectHistoryApi(request,db,company,actor,author,sources){
   const principal=visibilityPrincipal(actor),policy=actor.historyPolicy;
@@ -50,12 +51,15 @@ export async function projectHistoryApi(request,db,company,actor,author,sources)
       AND NOT EXISTS(SELECT 1 FROM demand_visibility a WHERE a.company_id=? AND a.demand_id=CAST(d.record_id AS INTEGER) AND a.is_private=1)
       ${grant?`AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
         AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:''}
-    ), focus AS (SELECT * FROM visible WHERE project=? ${post?"AND version=? AND coalesce(data->>'$.archived',0)=0":''})`;
-  const keys=[...(scoped?[company]:[]),company,...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[]),id,...(post?[input.demandVersion]:[])];
-  const sql=(query,args=[])=>db.prepare(base+' '+query).bind(...keys,...args);
+    ), focus AS (SELECT * FROM visible WHERE project=? AND (? IS NULL OR version=?)
+        ${post?"AND coalesce(data->>'$.archived',0)=0":''})`;
+  const keys=[...(scoped?[company]:[]),company,...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[]),id];
+  let fence=post?input.demandVersion:null;
+  const sql=(query,args=[])=>db.prepare(base+' '+query).bind(...keys,fence,fence,...args);
   const all=async(...args)=>(await sql(...args).all()).results;
   const [target]=await all("SELECT version,coalesce(data->>'$.archived',0) archived FROM focus");
   if(!target)post?conflict():missing();
+  fence=target.version;
   const nonce=crypto.randomUUID(),at=new Date().toISOString();
   // Audit records never carry titles, excerpts, linked IDs or measurement values.
   // 'proof' is supplied by the handler, and is tied to this transaction's nonce.
