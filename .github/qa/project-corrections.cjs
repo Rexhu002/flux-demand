@@ -6,7 +6,9 @@ const {join,resolve}=require('node:path');
 const {randomUUID}=require('node:crypto');
 const assert=require('node:assert/strict');
 
-async function verify({url,password,owner,client,snapshot,result}){
+async function verify({url,password,owner,client,snapshot,result,apps}){
+  const {projectClient}=await import('../../adapters/project/client.mjs');
+  const tool=projectClient({url,company:'default',token:apps.candidate});
   const out=resolve(process.argv[2]||'outputs/qa/project-corrections');mkdirSync(out,{recursive:true});
   const workspace=()=>owner('/api/workspace'),memory='/api/project-memory?id=1001';
   const api=memory+'&view=corrections',next='/api/project-memory?id=1002&view=';
@@ -37,6 +39,17 @@ async function verify({url,password,owner,client,snapshot,result}){
   const detail=api+'&thread='+n.id+'&version=1',projectVersion=(await owner(memory)).version;
   const later=async(base,sourceVersion,value)=>owner(api,{op:'revise',demandVersion:projectVersion,thread:n.id,version:1,
     base,receipt:receipt.id,sourceVersion,key:'valid-cpa',values:values(100000/692,value)});
+  async function candidate(sourceVersion,value){
+    const packet=await tool.correctionPreview('1001',{schemaVersion:1,demandId:'1001',segment:result.segment,
+      receipt:receipt.id,scope:{...result.scope,aggregation:'pooled_weighted'},provider:result.provenance.provider,
+      sourceVersion,generatedAt:new Date().toISOString(),coverage:'complete',dataThrough:result.provenance.dataThrough,
+      key:'valid-cpa',unit:'元',values:values(100000/692,value)});
+    assert.equal(packet.items.length,1);
+    assert.equal(packet.items[0].thread,n.id);
+    assert.equal(packet.items[0].status,'candidate');
+    assert.doesNotMatch(JSON.stringify(packet),/意向确认|sample-job|A1,A2|B1,B2/);
+    return packet;
+  }
   const executablePath=[process.env.CHROME_BIN,'/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&existsSync(p));
   const browser=await chromium.launch({headless:true,executablePath});
   const ctx=await browser.newContext({httpCredentials:{username:'owner',password},viewport:{width:1360,height:930},
@@ -97,6 +110,27 @@ async function verify({url,password,owner,client,snapshot,result}){
     await expect(/频控策略评审/);await expect(/1 版周报记录/);
     assert.match(await panel.innerText(),/-8\.92%/);
     const at=page.url();
+    // A legitimate packet and its altered copy have the same project, grant
+    // and version. Only the former may reach the read-only comparison.
+    const first=await candidate('draft-2',102000/659),tampered=structuredClone(first);
+    tampered.items[0].candidate.values['arm-2']=1;
+    await click('导入订正候选');
+    const packet=panel.locator('textarea[name=packet]');
+    await packet.fill(JSON.stringify(tampered));
+    await click('验签并预览');
+    await expect(/候选无法核验/);
+    assert.equal(await panel.locator('[data-vc-form="accept"]').count(),0);
+    assert.equal((await owner(detail)).item.revision,0);
+    await packet.fill(JSON.stringify(first));
+    await click('验签并预览');
+    await expect(/候选已验签/);await expect(/方向反转/);
+    const reviewed=panel.locator('[data-vc-form="accept"]');
+    assert.match(await reviewed.innerText(),/模拟订正工具/);
+    assert.match(await reviewed.innerText(),/\+7\.11%/);
+    assert.equal((await owner(detail)).item.revision,0);
+    assert.equal((await owner(next+'citations')).items[0].state,'current');
+    await save('00-candidate');
+    await click('取消');
     await click('补充订正');
     await panel.locator('[name=batch]').fill('source-2');
     await panel.locator('[name=v1]').fill(String(102000/659));
@@ -154,7 +188,23 @@ async function verify({url,password,owner,client,snapshot,result}){
     await click('确认维持原决定');await expect(/已维持原决定/);
     assert.equal((await owner(next+'citations')).items[0].state,'reviewed');
     await checkEdition(/订正后已维持原决定/,'week-reviewed');
-    await later(2,'source-4',102000/602);
+    await click('导入订正候选');
+    await packet.fill(JSON.stringify(await candidate('source-4',102000/602)));
+    await click('验签并预览');
+    await expect(/候选已验签/);
+    assert.equal((await owner(detail)).item.revision,2);
+    await q('#toast.show').waitFor({state:'detached'});
+    await save('04-mobile-candidate');
+    await click('确认补充订正');
+    await expect(/依据已变/);
+    const accepted=await owner(detail);
+    assert.equal(accepted.item.revision,3);
+    assert.equal(accepted.item.outcome,null);
+    assert.equal(accepted.history[0].change.candidate.application,'corrections');
+    assert.equal(accepted.history[0].sourceVersion,'source-4');
+    assert.equal(accepted.item.text,decision);
+    assert.equal((await owner(next+'citations')).items[0].state,'pending');
+    console.log('PASS upstream revision → signed proposal → tampering blocked → preview without write → manual confirmation → original decision still open');
     await page.goto(base+'/1002/docs/plan');
     await page.getByText(/依据已变，待复核/).first().waitFor();
     await page.goto(at);

@@ -20,6 +20,9 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false}
     {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,
       actions:['project.context.read','project.memory.read','project.analysis.read','project.review.read','project.memory.lookup']},
     {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
+  const candidate=corrections?randomUUID():null;
+  if(candidate)apps.push({id:'corrections',company,label:'模拟订正工具',demandIds,token:candidate,
+    actions:['project.context.read','project.corrections.preview']});
   const app=spawn(process.execPath,['server/local.mjs'],{cwd:new URL('../../',import.meta.url),env:{
     DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps),
     ...(corrections?{FLOWDESK_HISTORY_POLICY:JSON.stringify({default:{corrections:true}})}:{}),
@@ -89,7 +92,7 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false}
     assert.equal((await inspector.evidence('1001',card.latestAttempt.id)).analysisId,result.analysisId);
     await assert.rejects(client.questions('1001'),{status:403});
     console.log('PASS independent analysis reader, scoped evidence and opt-in authorization');
-    await visit?.({url,password,owner,client,snapshot,result,apps:{token,reader,proposer,evidenceReader}});
+    await visit?.({url,password,owner,client,snapshot,result,apps:{token,reader,proposer,evidenceReader,...(candidate?{candidate}:{})}});
   }finally{
     if(app.exitCode===null&&app.signalCode===null){const exit=once(app,'close');app.kill();await exit;}
     await rm(dir,{recursive:true,force:true});
