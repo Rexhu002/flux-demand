@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {projectClient} from './client.mjs';
 import {verifiedInfoflowReceiver} from '../infoflow/bridge.mjs';
 
-export async function rehearseProject(visit,{fastReview=false}={}){
+export async function rehearseProject(visit,{fastReview=false,corrections=false}={}){
   const dir=await mkdtemp(join(tmpdir(),'flowdesk-bridge-')),password=randomUUID(),token=randomUUID(),im=randomUUID();
   const reader=randomUUID(),proposer=randomUUID(),evidenceReader=randomUUID();
   const company='default',demandIds=['1001'],apps=[
@@ -22,6 +22,7 @@ export async function rehearseProject(visit,{fastReview=false}={}){
     {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
   const app=spawn(process.execPath,['server/local.mjs'],{cwd:new URL('../../',import.meta.url),env:{
     DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',FLOWDESK_OWNER_PASSWORD:password,FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps),
+    ...(corrections?{FLOWDESK_HISTORY_POLICY:JSON.stringify({default:{corrections:true}})}:{}),
     ...(fastReview?{FLOWDESK_REVIEW_INTERVAL_MS:'1000'}:{})}});
   try{
     const [ready]=await once(app.stdout,'data',{signal:AbortSignal.timeout(15000)});

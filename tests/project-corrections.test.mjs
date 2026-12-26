@@ -134,3 +134,28 @@ test('the opt-in human correction channel cannot cross grants, manufacture a met
   await json(h.call(endpoint,{connector:source.id,generation:revoked.generation,enabled:true}));
   await read(detail,404);
 });
+
+test('weekly lookup is exact, bounded and never shares the original correction or an inaccessible project',async t=>{
+  const {read,submit,revise,cmd,source,note,h,row}=await linked(t);
+  const pointer={id:'1',thread:note.id,version:1};
+  const links=entries=>'/api/project-memory?view=corrections&links='+encodeURIComponent(JSON.stringify(entries));
+  const list=[pointer,pointer,{...pointer,version:2},{...pointer,id:'2'}];
+  assert.deepEqual((await read(links(list))).items,[]);
+  for(const bad of [[],[{}],{id:1},[null],Array(51).fill(pointer),[{...pointer,company:'another'}]])await read(links(bad),400);
+  await read(links(list)+'&inbox=1',400);
+  await read(links(list)+'&id=1',400);
+  await submit(revise);
+  assert.deepEqual(await read(inbox+'&count=1'),{version:null,archived:false,enabled:true,total:1});
+  assert.deepEqual((await read(links(list))).items,[{...pointer,state:'pending'}]);
+  assert.deepEqual((await read(path+'&page=2')).items,[]);
+  await submit({...cmd,base:1,op:'maintain'});
+  assert.deepEqual((await read(links(list))).items,[{...pointer,state:'reviewed'}]);
+  await submit({...revise,base:1,sourceVersion:'batch3',values:{'arm-1':20,'arm-2':22}});
+  await submit({...cmd,base:2,op:'withdraw'});
+  assert.deepEqual((await read(links(list))).items,[{...pointer,state:'withdrawn'}]);
+  h.env.FLOWDESK_AGENT_CONNECTORS='[]';
+  assert.deepEqual((await read(links(list))).items,[]);
+  h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify([source]);
+  await h.save({...row,visibility:'private',state:'已结束'});
+  assert.deepEqual((await read(links(list))).items,[]);
+});

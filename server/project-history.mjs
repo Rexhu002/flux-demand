@@ -30,7 +30,7 @@ export async function projectHistoryApi(request,db,company,actor,author,sources)
   if(!actor.managementRole||!principal)fail(403,'当前账号无权查阅项目历史。');
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const qs=new URL(request.url).searchParams,id=qs.get('id'),view=qs.get('view'),post=request.method==='POST';
-  const inbox=!post&&view==='corrections'&&qs.get('inbox')==='1'&&id===null;
+  const inbox=!post&&view==='corrections'&&(qs.get('inbox')==='1'||qs.has('links'))&&id===null;
   if(!inbox&&!positive(id)||[...qs.keys()].some(k=>qs.getAll(k).length!==1))invalid();
   let input;
   if(post){

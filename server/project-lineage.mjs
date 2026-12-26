@@ -138,9 +138,10 @@ export async function citationView(ctx){
     if(!prior)conflict();
     return {citation:prior.citation,replayed:true};
   }
-  only(['doc','edition','direction','page']);
+  only(['doc','edition','direction','page','thread','version']);
   const doc=qs.get('doc'),edition=qs.get('edition'),direction=qs.get('direction')??'in',page=qs.get('page')??'1';
-  const uses=direction==='out';
+  const uses=direction==='out',thread=qs.get('thread'),version=qs.get('version');
+  if((thread!==null||version!==null)&&(!uses||!globalThis.FlowMemory.validId(thread)||!positive(version)))invalid();
   if(!['in','out'].includes(direction)||!positive(page)||Number(page)>100000||
     doc!==null&&(uses||!globalThis.FlowMemory.validId(doc)||doc.length>64)||edition!==null&&(!doc||!positive(edition)))invalid();
   const records=await all(`SELECT c.citation,c.document,c.edition,c.at,e.payload->>'$.title' documentTitle,
@@ -156,9 +157,9 @@ export async function citationView(ctx){
       AND m.detached=0 AND m.private_to=''
     JOIN project_memory h ON h.company=m.company AND h.demand=m.demand AND h.thread=m.thread AND h.detached=0 AND h.private_to=''
       AND h.revision=(SELECT max(revision) FROM project_memory head WHERE head.company=m.company AND head.demand=m.demand AND head.thread=m.thread)
-    WHERE c.company=? AND c.closed_at IS NULL ${doc?'AND c.document=?':''} ${edition?'AND c.edition=?':''}
+    WHERE c.company=? AND c.closed_at IS NULL ${thread?'AND m.thread=? AND m.revision=?':''} ${doc?'AND c.document=?':''} ${edition?'AND c.edition=?':''}
     ORDER BY c.at DESC,c.citation LIMIT ? OFFSET ?`,
-    [company,...(doc?[doc]:[]),...(edition?[Number(edition)]:[]),lineageLimit,(Number(page)-1)*lineageLimit]);
+    [company,...(thread?[thread,Number(version)]:[]),...(doc?[doc]:[]),...(edition?[Number(edition)]:[]),lineageLimit,(Number(page)-1)*lineageLimit]);
   const total=records[0]?.total||0,items=records.map(({total,currentState,pending,revised,...n})=>({...n,
     state:currentState==='withdrawn'?'withdrawn':n.version!==n.currentVersion?'changed':pending?'pending':revised?'reviewed':'current'}));
   return {enabled:true,items,total,page:Number(page),next:Number(page)*lineageLimit<total?Number(page)+1:null};

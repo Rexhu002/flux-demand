@@ -54,6 +54,11 @@ export async function correctionView(ctx){
     if(input)fail(403,'当前空间未开启结项证据补订。');
     return empty;
   }
+  if(qs.has('links')){
+    only(['links']);
+    if(input||id!==null)invalid();
+    return correctionLinks(ctx);
+  }
   const page=qs.get('page')??'1';
   if(!positive(page)||+page>99999)invalid();
   const thread=input?.thread??qs.get('thread'),version=input?.version??Number(qs.get('version'));
@@ -61,7 +66,7 @@ export async function correctionView(ctx){
   if(input){
     if(inbox||!detail)invalid();
   }else{
-    only(inbox?['inbox','page']:detail?['thread','version','page']:['page']);
+    only(inbox?['inbox','page','count']:detail?['thread','version','page']:['page']);
     if(inbox&&(id||qs.get('inbox')!=='1'))invalid();
   }
   if(detail&&(!globalThis.FlowMemory.validId(thread)||!Number.isSafeInteger(version)||version<1))invalid();
@@ -85,6 +90,11 @@ export async function correctionView(ctx){
       ${inbox?`AND root.actor=? AND c.revision IS NOT NULL AND r.revision IS NULL
         AND (u.until_at IS NULL OR u.until_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now'))`:''}`;
   const args=[company,principal,JSON.stringify(grants),...(detail?[thread,version]:[]),...(inbox?[principal]:[])];
+  if(inbox&&qs.has('count')){
+    if(qs.get('count')!=='1'||qs.has('page'))invalid();
+    const [{total}]=await all('SELECT count(*) total '+source,args);
+    return {enabled:true,total};
+  }
   const fields=`d.project demandId,d.data->>'$.title' title,m.thread,m.revision version,m.payload->>'$.text' text,m.at,
     root.actor=? mine,coalesce(c.revision,0) revision,c.source_version sourceVersion,r.outcome,r.at reviewedAt,
     u.until_at mutedUntil,${correctionOpen} active,p.receipt,p.segment,p.payload->>'$.sourceLabel' provider,c.at correctedAt`;
@@ -113,13 +123,19 @@ export async function correctionView(ctx){
   }
   // Read history under the same source / project / note / latest revision.
   // A caller can review an old revision, but cannot approve from an old page.
-  const history=await all(`SELECT v.revision,v.source_version sourceVersion,v.author,v.at,
+  // A granted empty page still yields one NULL sentinel. Losing the grant,
+  // changing the source or withdrawing a decision yields no row at all.
+  const pageRows=await all(`SELECT history.* FROM (SELECT 1 ${locked}
+      AND r.outcome IS ? AND u.until_at IS ? AND ${correctionOpen}=?) granted
+    LEFT JOIN (SELECT v.revision,v.source_version sourceVersion,v.author,v.at,
       v.payload->'$.change' change,ack.outcome,ack.at reviewedAt,ack.author reviewer,ack.reason
-    FROM project_corrections v LEFT JOIN correction_decisions ack ON ack.company=v.company
-      AND ack.memory_seq=v.memory_seq AND ack.revision=v.revision
-    WHERE v.company=? AND v.memory_seq=? AND EXISTS(SELECT 1 ${locked} AND r.outcome IS ?)
-    ORDER BY v.revision DESC LIMIT ? OFFSET ?`,[company,seq,...bindings,head.outcome,limit,(Number(page)-1)*limit]);
-  if(head.revision>0&&!history.length&&Number(page)===1)conflict();
+      FROM project_corrections v LEFT JOIN correction_decisions ack ON ack.company=v.company
+        AND ack.memory_seq=v.memory_seq AND ack.revision=v.revision
+      WHERE v.company=? AND v.memory_seq=? ORDER BY v.revision DESC LIMIT ? OFFSET ?
+    ) history ON 1 ORDER BY history.revision DESC`,
+    [...bindings,head.outcome,head.mutedUntil,head.active,company,seq,limit,(Number(page)-1)*limit]);
+  if(!pageRows.length)conflict();
+  const history=pageRows.filter(n=>n.revision!==null);
   return {enabled:true,item:{...head,mine:!!head.mine,active:!!head.active},basis,current,
     history:history.map(n=>({...n,change:JSON.parse(n.change)})),next:head.revision>Number(page)*limit?Number(page)+1:null};
 }
@@ -206,4 +222,32 @@ async function resolveCorrection(ctx,{seq,head,locked,bindings,note,currentSegme
   const label={maintain:'维持原决定',withdraw:'撤回原决定',supersede:'替代原决定'}[input.op];
   if(!await change(stmt,label+' · 核对第 '+revision+' 次订正',auditProof,proof,extra))conflict();
   return {revision,outcome:input.op,noteVersion:head.version+Number(input.op!=='maintain')};
+}
+
+// Weekly publications keep their own original text. Resolve a page of exact
+// pointers under today's grants, without returning any measurement or title.
+async function correctionLinks({company,qs,invalid,all,sources,positive}){
+  const text=qs.get('links');
+  if(text.length>9000)invalid();
+  let refs;
+  try{refs=JSON.parse(text);}catch{invalid();}
+  if(!Array.isArray(refs)||!refs.length||refs.length>50||refs.some(r=>!r||!positive(r.id)||
+    !globalThis.FlowMemory.validId(r.thread)||!Number.isSafeInteger(r.version)||r.version<1||
+    Object.keys(r).some(k=>!['id','thread','version'].includes(k))))invalid();
+  const grants=analysisGrants(await sources(),[...new Set(refs.map(r=>r.id))]);
+  if(!grants.length)return {enabled:true,items:[]};
+  const items=await all(`SELECT DISTINCT d.project id,m.thread,m.revision version,
+      CASE WHEN h.state='withdrawn' THEN 'withdrawn' WHEN h.revision<>m.revision THEN 'changed'
+        WHEN r.revision IS NULL THEN 'pending' ELSE 'reviewed' END state
+    FROM json_each(?) q JOIN visible d ON d.project=q.value->>'$.id'
+    JOIN project_memory m ON m.company=? AND m.demand=CAST(d.project AS INTEGER)
+      AND m.thread=q.value->>'$.thread' AND m.revision=q.value->>'$.version'
+    JOIN project_memory h ON h.company=m.company AND h.demand=m.demand AND h.thread=m.thread
+      AND h.private_to='' AND h.detached=0 AND h.revision=(SELECT max(revision) FROM project_memory
+        WHERE company=m.company AND demand=m.demand AND thread=m.thread)
+    JOIN project_analysis p ON p.company=m.company AND p.demand=d.project AND p.receipt=m.payload->>'$.analysisReceipt'
+    JOIN project_corrections c ON c.company=m.company AND c.memory_seq=m.seq AND c.revision=${correctionHead} AND c.receipt_seq=p.seq
+    LEFT JOIN correction_decisions r ON r.company=m.company AND r.memory_seq=m.seq AND r.revision=c.revision
+    WHERE ${correctionTopic} AND ${analysisSource}`,[text,company,JSON.stringify(grants)]);
+  return {enabled:true,items};
 }
