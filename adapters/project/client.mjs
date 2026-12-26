@@ -136,5 +136,11 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,decisionReview,questions,attention,history,evidence,analysis,observation,propose};
+  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,decisionReview,questions,attention,history,evidence,analysis,observation,propose};
+  // Existing two-file installations only need the optional module for inspect.
+  return {...client,async inspect(id){
+    requireId(id);
+    const {inspectProject}=await import('./inspect.mjs');
+    return inspectProject(client,company,id);
+  }};
 }

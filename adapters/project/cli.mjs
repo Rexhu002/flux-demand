@@ -6,7 +6,7 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
-    'review id [--leads]','note id thread version','changes id thread version','questions id [page]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
+    'inspect id','review id [--leads]','note id thread version','changes id thread version','questions id [page]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
 };
@@ -69,6 +69,7 @@ async function execute([cmd,id,...rest]){
     args(rest.length<=1&&page(rest[0])<=100000);
     return client[cmd](id,page(rest[0]));
   }
+  if(cmd==='inspect'){args(!rest.length);return client.inspect(id);}
   if(cmd==='review'){
     args(!rest.length||rest.length===1&&rest[0]==='--leads');
     return rest.length?client.reviewLeads(id):client.readReview(id);

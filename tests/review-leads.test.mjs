@@ -94,6 +94,14 @@ test('an approved current source reconciles daily values and adds the reversal t
   assert.doesNotMatch(JSON.stringify(doc),/fixture-sid|duplicates|不可公开|leadDays|not-exported|binding|threshold/);
   assert.doesNotMatch(JSON.stringify(await h.reader.readReview('1')),/leadEvidence|有效 CPA|ratePoints/);
   assert.doesNotMatch(JSON.stringify(await json(h.call(path))),/leadBasis|ratePoints|leadEvidence/);
+  const inspected=await h.reader.inspect('1');
+  assert.deepEqual(inspected.leadEvidence.pairs,live.leadEvidence.pairs);
+  assert.equal(inspected.leadEvidence.omitted,0);
+  assert.equal(inspected.attention.review,1);
+  const basic=await h.basic.inspect('1');
+  assert.equal(basic.coverage.pairedDays,live.coverage.pairedDays);
+  assert.equal(basic.leadEvidence.state,'missing_grant');
+  assert.equal(basic.attention.state,'missing_grant');
   await assert.rejects(h.basic.reviewLeads('1'),e=>e.status===403);
   await assert.rejects(h.writer.reviewLeads('1'),e=>e.status===403);
   await json(h.call('/api/agent/v1/projects/1/review?view=all'),422);

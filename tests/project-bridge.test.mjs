@@ -804,7 +804,7 @@ test('attention inspects the fifth and eighth questions without changing the fou
 });
 
 test('attention page stamps fence late arrivals, grant changes and project revisions even when a page has no alerts',async t=>{
-  const h=await host(t,[readingApp]),c=reader(h),ctx=await h.client.context('1001');
+  const h=await host(t,[{...readingApp,actions:[...readingApp.actions,'project.review.read']}]),c=reader(h),ctx=await h.client.context('1001');
   for(let n=1;n<=25;n++){
     const one=ready(ctx,'q-'+n,question('q-'+n));
     await h.client.analysis(ctx,n===1?waiting(one):one);
@@ -817,6 +817,11 @@ test('attention page stamps fence late arrivals, grant changes and project revis
   const tail=await more(first.revision);
   assert.equal(tail.next,null);
   assert.equal(tail.items[0].question.id,'q-1');
+  const scan=await c.inspect('1001');
+  assert.equal(scan.attention.state,'scanned');
+  assert.equal(scan.attention.total,25);assert.equal(scan.attention.checked,25);
+  assert.equal(scan.attention.wait,1);assert.equal(scan.attention.items[0].key,tail.items[0].key);
+  assert.equal(scan.attention.items[0].page,2);
   const interactive=await read(h.call('analysis-results?view=attention&demandId=1001'));
   assert.notEqual(interactive.revision,first.revision);
   await assert.rejects(more(interactive.revision),{status:409});
@@ -837,4 +842,46 @@ test('attention page stamps fence late arrivals, grant changes and project revis
   const last=await c.attention('1001');
   assert.equal(last.enabled,false);assert.equal(last.projects['1001'].checked,0);
   assert.equal((await read(h.call('/api/workspace'))).revision,2);
+});
+
+test('inspection reads granted sections only, bounds long scans and rejects edits or revoked access during collection',async t=>{
+  const app={...readingApp,actions:[...readingApp.actions,'project.review.read']};
+  const producers=['a','b'].map(k=>({...app,id:'test-'+k,token:k.repeat(40),actions:['project.context.read','analysis.submit']}));
+  const h=await host(t,[app,...producers]),info=await h.client.context('1001');
+  let onPage;
+  const calls=[];
+  const client=projectClient({...app,url},async(u,init)=>{
+    assert.equal(init.method,'GET');
+    const path=u.pathname.slice(prefix.length);
+    calls.push(path);
+    const response=await h.send(u,init);
+    if(onPage&&path==='analysis-results')await onPage();
+    return response;
+  });
+  await assert.rejects(client.inspect('1002'),{status:404});
+  assert.equal((await client.inspect('1001')).attention.state,'no_questions');
+  assert.ok(calls.every(p=>['capabilities','projects/1001/review','projects/1002/review','analysis-results'].includes(p)));
+  await h.client.analysis(info,ready(info,'first',question('first')));
+  // Two independent simulated providers, each within its 96 receipts/day limit.
+  for(const producer of producers){
+    const source=projectClient({...producer,url},h.send),ctx=await source.context('1001');
+    for(let i=1;i<=96;i++)await source.analysis(ctx,{...analysis(ctx,'bulk-'+i),question:question('bulk-'+i)});
+  }
+  calls.length=0;
+  const {attention}=await client.inspect('1001');
+  assert.equal(attention.state,'partial');
+  assert.deepEqual([attention.total,attention.checked,attention.review,attention.items.length,attention.omitted,attention.next],
+    [193,192,192,8,184,9]);
+  assert.equal(calls.filter(p=>p==='analysis-results').length,8);
+  const tail=await client.attention('1001',{page:attention.next,revision:attention.revision});
+  assert.equal(tail.projects['1001'].checked,1);assert.equal(tail.next,null);
+  onPage=async()=>{onPage=null;await h.write(1,change({...row,title:'改名后应重读'}));};
+  await assert.rejects(client.inspect('1001'),{status:409});
+  await h.toggle('app-0',false);
+  for(const {id} of producers)await h.toggle(id,false);
+  assert.equal((await client.inspect('1001')).attention.state,'no_source');
+  onPage=async()=>{onPage=null;await h.write(2,change({...row,title:'单页读取也要重读'}));};
+  await assert.rejects(client.inspect('1001'),{status:409});
+  onPage=()=>h.toggle(app.id,false);
+  await assert.rejects(client.inspect('1001'),{status:401});
 });

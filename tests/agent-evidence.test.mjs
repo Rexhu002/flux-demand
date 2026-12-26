@@ -16,7 +16,7 @@ async function host(t){
   const app=(id,actions=read,demandIds=['1','2','3'],company='default')=>({company,id,label:id,token:crypto.randomUUID(),demandIds,actions});
   const apps=[app('reader',[...read,'project.handover.read']),app('trace',[...read,'project.impact.read','project.memory.lookup']),app('gap',[...read,'project.handover.read'],['1','3']),app('west',read,undefined,'west'),app('old',['project.context.read']),
     app('index',['project.context.read','project.lineage.read']),app('references',['project.context.read','project.references.read']),app('legacy',[...read,'project.memory.lookup']),
-    app('both',[...read,'project.memory.lookup','project.handover.read','project.impact.read'])];
+    app('both',[...read,'project.review.read','project.memory.lookup','project.handover.read','project.impact.read'])];
   h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(apps);
   const clients={};
   const send=(u,o)=>agentApi(new Request(u,o),h.db,h.env);
@@ -226,6 +226,13 @@ test('new history grants are independent, trace a closed source by exact pointer
   assert.equal((await both.handover('3')).items[0].upstream.status,'withdrawn');
   const checklist=await both.referenceChecks('3');
   assert.equal(checklist.total,2);
+  const inspected=await both.inspect('3');
+  assert.equal(inspected.references.changes,1);
+  assert.equal(inspected.references.items[0].status,'withdrawn');
+  assert.equal(inspected.references.items[0].source.thread,first.id);
+  assert.equal(inspected.references.items[0].source.title,undefined);
+  assert.equal(inspected.checks.state,'visible');
+  assert.doesNotMatch(JSON.stringify(inspected),/敏感材料|仅在本期观察|周报|sourceMemory/);
   assert.equal(checklist.items[0].status,'withdrawn');assert.equal(checklist.items[0].source.demandId,'1');
   assert.equal(checklist.items[0].source.thread,first.id);assert.equal(checklist.items[0].source.currentVersion,2);
   assert.equal(checklist.items[1].status,'current');

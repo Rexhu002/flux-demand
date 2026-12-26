@@ -77,6 +77,18 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     const signals=await get('attention 1001');
     assert.equal(signals.projects['1001'].review,1);
     assert.equal(signals.items[0].key,all.items[1].key);
+    const daily=await get('inspect 1001');
+    assert.equal(daily.demandVersion,review.demandVersion);
+    assert.equal(daily.coverage.pairedDays,0);
+    assert.equal(daily.attention.total,2);
+    assert.equal(daily.attention.items[0].key,signals.items[0].key);
+    assert.equal(daily.leadEvidence.state,'unconfigured');
+    assert.equal(daily.checks.state,'missing_grant');assert.equal(daily.references.state,'missing_grant');
+    assert.equal(daily.requiresHumanDecision,true);
+    assert.doesNotMatch(JSON.stringify(daily),/jobRef|facts|inferences|recommendations|A1|B2|\.example/);
+    await write('inspect 1001',null,'MISSING_GRANT');
+    await get('inspect 1002',null,'HTTP_404');
+    await get('inspect 1001 --all',null,'INVALID_ARGUMENT');
     await get('attention 1001 2',null,'INVALID_ARGUMENT');
     await write('attention 1001',null,'HTTP_403');
     assert.doesNotMatch(JSON.stringify(all),/jobRef|facts|inferences|recommendations|A1|B2/);

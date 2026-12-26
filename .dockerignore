@@ -366,6 +366,7 @@
 !tests/decision-review.test.mjs
 !adapters/project/contract.mjs
 !adapters/project/client.mjs
+!adapters/project/inspect.mjs
 !adapters/project/cli.mjs
 !skills/flowdesk/SKILL.md
 !tests/project-cli.test.mjs

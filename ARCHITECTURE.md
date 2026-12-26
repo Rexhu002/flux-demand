@@ -6,6 +6,7 @@
 
 | 入口 | 数据边界与改动位置 | 模拟验收 |
 | --- | --- | --- |
+| 本地单项目核对 | `adapters/project/inspect.mjs` 组合既有授权 GET 接口。检查缺口、翻页和读取期间的变更，不接管业务判断 | `tests/project-cli.test.mjs`、`tests/project-bridge.test.mjs` |
 | 当前问题 `view=attention` | `server/analysis-questions.mjs` 同源识别问题与口径。按分段、授权和读取版本翻页，与最近四题简报分开 | `tests/project-bridge.test.mjs`、`tests/project-cli.test.mjs` |
 | 提前复查 | `drizzle/0038_project_review_signals.sql` 合并近期变动，`server/review-events.mjs` 在原扫描内复核、去重和确认消费 | `tests/review-priority.test.mjs`、`tests/review-events.test.mjs` |
 | 逐日线索核对 | `server/review-checks.mjs` 核对公司绑定。`server/review-leads.mjs` 校验区间与逐日基础量。`server/lead-review.mjs` 统一计算。`server/review-draft.mjs` 呈现证据 | `tests/review-leads.test.mjs`、`tests/lead-review.test.mjs` |
