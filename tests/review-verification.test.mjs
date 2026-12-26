@@ -236,3 +236,49 @@ test('neither another segment nor another project can lend a valid approval to t
   assert.equal((await h.review()).checks[0].status,'paused');
   assert.deepEqual(await h.feed(),[]);
 });
+
+function daily(problem){
+  return b=>{
+    b.facts[0]={key:'valid_leads',label:'有效线索数量',unit:'条',values:{'arm-1':3,'arm-2':3,'arm-3':3}};
+    b.leadDays=[5,6,7].map(i=>({date:day(i),unlinked:0,duplicates:0,conflicts:0,...(i===6?problem:{}),
+      groups:Object.fromEntries(b.scope.armIds.map(id=>[id,{spend:10,deep:3,valid:1}]))}));
+    if(Object.values(problem).includes(null))b.limitations=['关联质量待核对'];
+  };
+}
+
+test('an aggregate dedup pass cannot override a daily join issue, including a later correction',async t=>{
+  const h=await fixture(t);
+  await h.attach();
+  const verify=async()=>{
+    const [check]=(await h.review()).checks;
+    assert.equal(check.status,'waiting');
+    assert.equal(check.verification.state,'incomplete');
+    await h.tick();
+  };
+  for(const issue of [{duplicates:1},{unlinked:2},{conflicts:3},{duplicates:null}]){
+    await h.submit(daily(issue));
+    await verify();
+    assert.deepEqual(await h.feed(),[]);
+  }
+  await h.submit(daily({}));
+  await h.tick(1);
+  const [event]=await h.feed();
+  assert.equal(event.evidence.verification.state,'passed');
+  assert.equal(event.recheckRequired,undefined);
+  await h.submit(daily({conflicts:1}));
+  await verify();
+  assert.equal((await h.feed())[0].recheckRequired,true);
+});
+
+test('daily issue cannot be masked by a later DID receipt for the same question',async t=>{
+  const h=await fixture(t);
+  await h.attach();
+  await h.submit(daily({duplicates:1}));
+  await h.submit(b=>{
+    b.scope.did={startDate:day(1),baselineEnd:day(3),intervention:day(4),coveredDates:[day(1),day(2),day(3)],excludedDates:[]};
+    b.facts[0].basis='daily_mean';b.facts[0].before={...b.facts[0].values};
+  });
+  assert.equal((await h.review()).checks[0].verification.state,'incomplete');
+  await h.tick();
+  assert.deepEqual(await h.feed(),[]);
+});

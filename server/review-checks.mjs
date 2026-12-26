@@ -2,7 +2,7 @@
 // analysis receipt. Neither free text nor a connector's own label grants it.
 // v1 recognizes just one predicate: zero residual duplicate leads in the
 // ordinary (DID: post-intervention) window. Paired days are always independent.
-import {analysisGrants,analysisIsLatest,analysisSource} from './analysis-questions.mjs';
+import {analysisGrants,analysisIsLatest,analysisSource,analysisShape} from './analysis-questions.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
 
 const reviewKey=s=>typeof s==='string'&&/^[\w.:-]{1,100}$/.test(s);
@@ -29,12 +29,16 @@ export const reviewCheckFor=(apps,id)=>apps?.find(a=>a.reviewCheck&&a.demandIds.
 export const offerCheck=app=>app&&({type:app.reviewCheck.type,binding:app.reviewCheck.binding,source:app.label,
   maxAgeMinutes:app.reviewCheck.maxAgeMinutes});
 
+// Read the latest ordinary attempt first. Filtering out failed quality rows
+// in WHERE would revive an earlier pass. The event fence and historic display
+// must apply the same daily quality and missing-value rules as the questions.
+const readyReceipt=`json_type(p.payload,'$.scope.did') IS NULL AND (${analysisShape('p').status})='ready'`;
 const sameReviewSet=(a,b)=>Array.isArray(a)&&a.length===b.length&&b.every(v=>a.includes(v));
 const nextReviewDate=date=>new Date(Date.parse(date)+86400000).toISOString().slice(0,10);
 export async function readReviewCheck(db,{app,company,id,row,snapshot,guard,now}){
   const {segment,analysisMetric,period,expected,places}=snapshot,d=app.reviewCheck;
   const grants=JSON.stringify(analysisGrants([app],[id]));
-  const {results:[r]}=await db.prepare("SELECT p.seq,p.payload,p.receipt,p.generated_at FROM project_analysis p "+
+  const {results:[r]}=await db.prepare("SELECT p.seq,p.payload,p.receipt,p.generated_at,("+readyReceipt+") ready FROM project_analysis p "+
     "WHERE p.company=? AND p.demand=? AND p.segment=? AND p.connector=? AND p.payload IS NOT NULL AND p.superseded=0 "+
     "AND json_type(p.payload,'$.scope.did') IS NULL AND p.payload->>'$.skill.id'=? AND p.payload->>'$.question.id'=? AND "+analysisSource+
     ' AND EXISTS(SELECT 1 '+guard.sql+') ORDER BY p.generated_at DESC,p.seq DESC LIMIT 1')
@@ -62,13 +66,13 @@ export async function readReviewCheck(db,{app,company,id,row,snapshot,guard,now}
   if(c.unit!==d.unit)return result('different_scope',origin);
   if(c.status==='unknown'||!Number.isFinite(c.value))return result('unknown',origin);
   if(c.status!=='ok'||c.value!==0)return result('failed',origin);
-  if(a.limitations.length||a.qualityChecks.some(q=>q.status!=='ok')||
-    a.facts.some(f=>Object.values(f.values).some(v=>!Number.isFinite(v))))return result('incomplete',origin);
+  if(!r.ready||a.limitations.length||a.facts.some(f=>Object.values(f.values).some(v=>!Number.isFinite(v))))
+    return result('incomplete',origin);
   const expiresAt=new Date(expires).toISOString();
   // Re-test the latest receipt, its grant and its age inside the event INSERT.
   // A correction/revocation can arrive without a project version change.
   const fence={sql:" AND EXISTS(SELECT 1 FROM project_analysis p WHERE p.seq=? AND p.payload IS NOT NULL AND "+
-    analysisIsLatest+' AND '+analysisSource+" AND strftime('%Y-%m-%dT%H:%M:%fZ','now')<?)",args:[r.seq,grants,expiresAt]};
+    analysisIsLatest+' AND '+readyReceipt+' AND '+analysisSource+" AND strftime('%Y-%m-%dT%H:%M:%fZ','now')<?)",args:[r.seq,grants,expiresAt]};
   return {...result('passed',{...origin,startDate,endDate,expiresAt}),fence};
 }
 
@@ -86,6 +90,6 @@ export function reviewCheckEvents(apps){
     args:[app.reviewCheck.binding,JSON.stringify(analysisGrants([app]))],
     fields:",CASE WHEN m.payload->>'$.watchCheck' IS NOT NULL THEN "+
       "e.evidence->>'$.verification.expiresAt'>strftime('%Y-%m-%dT%H:%M:%fZ','now') AND "+
-      'EXISTS(SELECT 1 FROM project_analysis p WHERE '+receipt+' AND '+analysisIsLatest+') END currentVerification'
+      'EXISTS(SELECT 1 FROM project_analysis p WHERE '+receipt+' AND '+analysisIsLatest+' AND '+readyReceipt+') END currentVerification'
   };
 }
