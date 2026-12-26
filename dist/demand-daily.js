@@ -17,7 +17,9 @@ function dailyStage(row,stage,date){
       groupMetrics.map(([metric,key])=>metric+' '+groupNumber(data.metrics[key].change,'%',true,key)).join('，'):'';
     const visible=reportGroupAt(group,date);
     const reached=focus&&periodChangeAtLeast(group,days,data,focus.key,'either',Number(companyProfile.threshold));
-    placements.get(place).push({group:visible,days,summary,
+    // Keep the original cost-specific value for existing daily readers,
+    // including when the chosen headline uses a different primary metric.
+    placements.get(place).push({group:visible,days,summary,costChange:data.metrics.cost.change,
       mainText:focus?.headline,alert:reached?focus.reading.metric:'',range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'等待完整自然日数据'});
   }
   for(const sample of dailyRollups(stage,stage.dailyMeasurements||[])){
