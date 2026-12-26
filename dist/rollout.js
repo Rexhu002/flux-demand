@@ -1,7 +1,7 @@
 'use strict';
 
 const rolloutMetrics={cpa:'普通 CPA',valid_cpa:'有效 CPA',cvr:'CVR',ctr:'CTR',deep:'深转化',cost:'消耗'};
-const effectiveCpaGap='有效 CPA 待人工核对。缺少同范围逐日去重有效线索、关联质量与回流截止日，普通 CPA 不能替代。';
+const effectiveCpaGap='有效 CPA 待人工核对。本表缺少逐日去重有效线索，普通 CPA 不能替代。请在项目分析回执核对线索质量与连续日。';
 const rolloutOutcomes=['按计划放量','延后复查','调整方案'];
 function rolloutKey(row){return 'rollout-'+row.id+'-'+runNumber(row);}
 function openRolloutPlans(){

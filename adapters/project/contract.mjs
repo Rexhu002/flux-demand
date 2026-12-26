@@ -11,7 +11,7 @@ export function validateProjectAnalysis(body,context,now=Date.now()){
   const unique=(a,n,fn)=>Array.isArray(a)&&a.length<=n&&new Set(a).size===a.length&&a.every(fn);
   const numeric=v=>Number.isFinite(v)&&Math.abs(v)<=Number.MAX_SAFE_INTEGER;
   fields(body,['schemaVersion','analysisId','demandId','segment','configVersion','generatedAt','skill','question','scope','provenance',
-    'facts','qualityChecks','inferences','limitations','recommendations']);
+    'facts','qualityChecks','leadDays','inferences','limitations','recommendations']);
   const {schemaVersion,analysisId,demandId,segment,configVersion,generatedAt,skill,scope,provenance,facts,qualityChecks}=body;
   if(schemaVersion!==1||!ref(analysisId)||!Number.isSafeInteger(segment)||segment<1||!ref(configVersion)||
     typeof demandId!=='string'||!/^[1-9]\d{0,15}$/.test(demandId))fail('请核对分析 ID、项目及配置版本');
@@ -83,5 +83,84 @@ export function validateProjectAnalysis(body,context,now=Date.now()){
       fail('请核对质量核查项、数值及状态');
     checks.add(c.key);
   }
-  return {eligibleDays:span-excludedDates.length,coveredDays:empty?0:incomplete?coveredDates.length:span-excludedDates.length};
+  const counts={eligibleDays:span-excludedDates.length,coveredDays:empty?0:incomplete?coveredDates.length:span-excludedDates.length};
+  if(body.leadDays!==undefined){
+    const days=body.leadDays;
+    if(scope.did||!['group_sum','pooled_weighted'].includes(aggregation)||!['complete','partial'].includes(coverage)||
+      !dataThrough||!Array.isArray(days)||!days.length||days.length!==counts.coveredDays||days.length>31)
+      fail('逐日线索限普通实验，同一合并总量口径，须覆盖本次回执实际分析的全部日期，最多 31 天');
+    const count=n=>Number.isSafeInteger(n)&&n>=0,dates=new Set();
+    for(const row of days){
+      fields(row,['date','groups','unlinked','duplicates','conflicts']);
+      if(!within(row.date)||dates.has(row.date)||excludedDates.includes(row.date)||row.date>dataThrough||
+        coveredDates&&!coveredDates.includes(row.date))fail('逐日线索日期与分析覆盖、排除日或水位不符');
+      dates.add(row.date);
+      if(![row.unlinked,row.duplicates,row.conflicts].every(n=>count(n)||n===null&&body.limitations.length))
+        fail('请提供每日未关联、重复和跨组冲突数，未知用 null 并说明');
+      fields(row.groups,armIds);
+      for(const id of armIds){
+        const g=row.groups[id];
+        fields(g,['spend','deep','valid']);
+        if(!numeric(g.spend)||g.spend<0||!count(g.deep)||!count(g.valid)||g.valid>g.deep)
+          fail('每个实验臂须提供非负消耗、整数量的深转化及其中去重有效线索');
+      }
+    }
+    counts.allLeadArms=armIds.length===exp.arms.length;
+    const {values,ambiguous}=leadMeasures(body);
+    if(ambiguous)fail('逐日线索的主口径指标别名、单位或总量有冲突');
+    for(const f of facts){
+      const key=leadKey(f)||(['spend','deep','valid_leads'].includes(f.key)?f.key:null);
+      if(!key)continue;
+      for(const id of armIds){
+        const reported=f.values[id],actual=values[id][key];
+        if(actual===null?reported!==null:reported===null||reported<0||Math.abs(reported-actual)>0.005000001)
+          fail('逐日线索与主口径合计不符，请核对消耗、转化及比率');
+      }
+    }
+  }
+  return counts;
+}
+
+
+// Explicit bindings only. A pooled audit next to a SID macro average must never
+// complete a missing primary metric. No translations or label matching.
+function leadKey(f){
+  if(f.key==='cpa')return 'cpa';
+  if(['valid-cpa','valid_cpa'].includes(f.key))return 'validCpa';
+  if(['valid-rate','valid_rate'].includes(f.key)||f.key==='valid'&&f.unit==='%')return 'rate';
+}
+
+export function leadMeasures({scope,facts,leadDays}){
+  const main=facts.filter(f=>!f.aggregation||f.aggregation===scope.aggregation);
+  const keys=new Map();
+  let ambiguous=false;
+  for(const f of main){
+    const key=leadKey(f);
+    if(!key)continue;
+    if(keys.has(key)||f.unit!==(key==='rate'?'%':'元')){
+      ambiguous=true;
+      keys.set(key,null);
+    }else keys.set(key,f);
+  }
+  if(!leadDays&&!keys.has('validCpa')&&!keys.has('rate'))return null;
+  const values={};
+  for(const id of scope.armIds){
+    if(leadDays){
+      let spend=0,deep=0,valid=0;
+      for(const {groups} of leadDays){
+        spend+=groups[id].spend;
+        deep+=groups[id].deep;
+        valid+=groups[id].valid;
+      }
+      if(spend>Number.MAX_SAFE_INTEGER||!Number.isSafeInteger(deep)||!Number.isSafeInteger(valid))ambiguous=true;
+      values[id]={spend,deep,valid_leads:valid,cpa:deep?spend/deep:null,validCpa:valid?spend/valid:null,rate:deep?valid*100/deep:null};
+    }else{
+      const read=(key,max=Number.MAX_SAFE_INTEGER)=>{
+        const v=keys.get(key)?.values[id];
+        return Number.isFinite(v)&&v>=0&&v<=max?v:null;
+      };
+      values[id]={cpa:read('cpa'),validCpa:read('validCpa'),rate:read('rate',100)};
+    }
+  }
+  return {values,ambiguous};
 }

@@ -206,10 +206,17 @@ function periodChangeAtLeast(group,days,period,key,direction,threshold){
     a+=exact[i++];b+=exact[i++];
     if(den!=null){x+=exact[i++];y+=exact[i++];}
   }
+  return ratioThreshold(hundred,limit,a,b,x,y,direction);
+}
+function ratioThreshold(hundred,limit,a,b,x,y,direction){
   if(a<=0n||x<=0n||y<=0n)return false;
   const diff=b*x-a*y;
   const upward=direction==='either'?diff>=0n:direction==='up';
   return (upward?diff:-diff)*hundred>=a*y*limit;
+}
+function ratioChangeAtLeast(a,b,x,y,direction,threshold){
+  const inputs=[100,threshold,a,b,x,y];
+  return inputs.every(Number.isFinite)&&ratioThreshold(...decimalIntegers(inputs),direction);
 }
 function dailyChangeAtLeast(group,day,period,key,direction,threshold){
   return periodChangeAtLeast(group,[day],period,key,direction,threshold);
@@ -897,5 +904,5 @@ globalThis.FlowExperimentCore=(()=>{
     return {...row,number:1+(row.segmentHistory?.length||0),analysisMetric:metric,[experimentAsOf]:today};
   }
   return {stage,placements:trackPlacements,workspace:calculateWorkspaceOverview,window:summaryDidWindow,metric:overviewValue,
-    knownArms,placementRiskLabel,latest,earliest,count,dayIn,limits,usable,inspect,maxExcluded};
+    knownArms,placementRiskLabel,latest,earliest,count,dayIn,limits,usable,inspect,maxExcluded,ratioChangeAtLeast};
 })();

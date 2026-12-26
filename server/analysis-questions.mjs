@@ -1,4 +1,5 @@
 import '../dist/brief-metrics.js';
+import {leadPlanSQL,leadReview} from './lead-review.mjs';
 // A question is scoped to one grant, segment, method and explicit question
 // (or Skill only for old v1 records). All aliases below are internal constants.
 export const analysisTopic=p=>`json_array(${p}.connector,${p}.generation,${p}.segment,
@@ -78,6 +79,8 @@ export function analysisShape(alias){
   const status=`CASE WHEN json_extract(${alias}.payload,'$.provenance.coverage')<>'complete'
       THEN json_extract(${alias}.payload,'$.provenance.coverage')
     WHEN EXISTS(SELECT 1 FROM json_each(${alias}.payload,'$.qualityChecks') q WHERE json_extract(q.value,'$.status')<>'ok')
+      OR EXISTS(SELECT 1 FROM json_each(${alias}.payload,'$.leadDays') d
+        WHERE d.value->>'$.unlinked' IS NOT 0 OR d.value->>'$.duplicates' IS NOT 0 OR d.value->>'$.conflicts' IS NOT 0)
       OR EXISTS(SELECT 1 FROM json_each(${alias}.payload,'$.facts') f,json_each(f.value,'$.values') v WHERE v.type='null')
       THEN 'needs_review' ELSE 'ready' END`;
   return {dimensions,scope,measures,status};
@@ -97,7 +100,16 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
   const topic=analysisTopic('p');
   const {scope,measures,status}=analysisShape('p');
   const comparable='signature=expected AND (requested IS NULL OR metrics=requested)';
-  const record=r=>({...JSON.parse(r.payload),id:r.receipt,demandVersion:r.record_version,historical:!!r.superseded});
+  function record(r,brief=false){
+    const a={...JSON.parse(r.payload),id:r.receipt,demandVersion:r.record_version,historical:!!r.superseded};
+    if(r.topic||r.current_attempt!=null){
+      const current=!a.historical&&r.current_attempt!==0;
+      const guard=current&&r.lead_guard?JSON.parse(r.lead_guard):null;
+      const review=leadReview(a,{guard,current,brief});
+      if(review)a.leadReview=review;
+    }
+    return a;
+  }
 
   function questions(brief){
     // First page by question. Parse quality checks and normalized scopes only
@@ -140,19 +152,20 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
   }
 
   async function card(company,r,brief,order){
-    const latestAttempt=record(r),q=latestAttempt.question;
+    const latestAttempt=record(r,brief),q=latestAttempt.question;
     const question=q?{...q,origin:'explicit'}:{id:latestAttempt.skill.id,label:latestAttempt.skill.id,origin:'skill'};
     const item={key:await agentDigest(['analysis-question-v1',company,r.demand,r.topic]),
       demandId:r.demand,question,status:r.status,attemptCount:r.attemptCount};
     if(brief){
-      const {id,demandId,demandVersion,segment,generatedAt,skill,sourceLabel,scope,provenance,
+      const {id,demandId,demandVersion,segment,generatedAt,receivedAt,skill,sourceLabel,scope,provenance,
         eligibleDays,coveredDays,arms,qualityChecks,limitations}=latestAttempt;
       // Rank only after the grant and current-receipt checks. Return at most
       // one primary fact, even if the viewer requests every display slot.
       const {lead,validCpa}=globalThis.FlowBriefMetrics.select(latestAttempt,order);
-      return {...item,latestAttempt:{id,demandId,demandVersion,segment,generatedAt,skill,sourceLabel,scope,
+      return {...item,latestAttempt:{id,demandId,demandVersion,segment,generatedAt,receivedAt,skill,sourceLabel,scope,
         provenance:{provider:provenance.provider,coverage:provenance.coverage,dataThrough:provenance.dataThrough},
         eligibleDays,coveredDays,arms,qualityChecks,limitations,
+        ...(latestAttempt.leadReview?{leadReview:latestAttempt.leadReview}:{}),
         ...(validCpa?{validCpa}:{}),facts:lead?[lead]:[]}};
     }
     const result={...item,latestAttempt,latestValidResult:null,otherScopeResult:null};
@@ -209,7 +222,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
         AND p.fingerprint=g.fingerprint AND (${service?'':'p.superseded=1 OR '}p.generation=g.generation)
       WHERE p.payload IS NOT NULL ${byQuestion||batch?'AND p.superseded=0':''}
     ), ${byQuestion?questions(batch):records(batch,focus,receipt)}
-    SELECT l.*,v.record_version,p.payload${stamp}${history?','+status+' status,('+analysisIsLatest+') current_attempt':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
+    SELECT l.*,v.record_version,p.payload${stamp}${byQuestion||history?leadPlanSQL(ctx):''}${history?','+status+' status,('+analysisIsLatest+') current_attempt':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
       LEFT JOIN project_analysis p ON p.seq=l.seq
       ORDER BY ${batch?'l.generated_at DESC,l.seq DESC':'l.place'}`,
     [...base.args,JSON.stringify(ids),JSON.stringify(grants),company,...((focus||receipt)?[focus||receipt]:[]),...limits]);
