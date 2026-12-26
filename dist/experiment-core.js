@@ -670,6 +670,33 @@ function workspaceGapExamples(stage,overview,arms,places,strategies,did){
   const experiment=sample(did?core.latest(b.start,observationShift(b.cut,1)):b.start,b.through,did?'post':'n',post);
   if(baseline||experiment)overview.gapExamples={baseline,experiment,did};
 }
+function placementRiskLabel(places){
+  const names=[...new Set(places.filter(Boolean))];
+  return names.slice(0,3).join('、')+(names.length>3?' 等 '+names.length+' 个版位':'');
+}
+function placementWarning(places,postOnly,retained=false){
+  const where=placementRiskLabel(places);
+  const why=(where?where+' · ':'')+(postOnly?'干预后':'')+
+    (retained?'完整范围或当前筛选触发复核':'入组需复核')+'，仅按单个版位核对';
+  return {scale:null,basis:'疑似分流异常，暂停折算',review:{state:'suspect',block:true,why,places,postOnly}};
+}
+// A complete pair in one placement can identify a risk even when another
+// placement is missing that date. Never combine counts or infer a safe split.
+function checkPlacementRisks(pair,days,places,first,last,postOnly=false){
+  const flagged=places.filter(place=>{
+    const samples=[];
+    let group;
+    for(const [date,blocks] of days){
+      if(date<first||date>last||!blocks.has(place))continue;
+      const entry=blocks.get(place)?.allocation;
+      if(!entry||group&&group!==entry.group)return false;
+      group=entry.group;
+      samples.push(entry.day);
+    }
+    return group&&groupTraffic(group,samples).review?.state==='suspect';
+  });
+  if(flagged.length)pair.flow=placementWarning(flagged,postOnly);
+}
 function browserSegmentOverview(stage,arms,places,records,w,aggregation){
   const cal=experimentCalendar(stage),first=[cal.first,stage.expStart,cal.launch&&observationShift(cal.launch,1)].filter(Boolean).sort().at(-1)||'';
   const cutoff=(stage.archived||stage.state==='已结束')&&(stage.externalEnd||stage.demandEnd||stage.collected||stage.expEnd||String(stage.updated||'').slice(0,10));
@@ -689,7 +716,7 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
     blocks.set(r.place,blocks.has(r.place)?null:r);
   }
   for(const [key,days] of strategies){
-    const [control,treatment,split]=JSON.parse(key),ab=[],pre=[],post=[];
+    const [control,treatment,split,custom]=JSON.parse(key),ab=[],pre=[],post=[];
     for(const [date,blocks] of [...days].sort(([a],[b])=>a.localeCompare(b))){
       const phase=allowed&&date>=didFirst&&date>=w.start&&date<=w.end?(date<=didBaselineEnd(w)?'pre':date>w.intervention?'post':''):'';
       if(!places.every(p=>blocks.get(p))){
@@ -710,8 +737,9 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
     if(ab.length){
       const a={},b={};
       for(const day of ab){addOverviewValues(a,day.a);addOverviewValues(b,day.b);}
-      const pair={control,treatment,split,first:ab[0].date,last:ab.at(-1).date,n:ab.length,a,b};
+      const pair={control,treatment,split,...(custom?{custom}:{}),first:ab[0].date,last:ab.at(-1).date,n:ab.length,a,b};
       if(ab.every(d=>d.allocation))pair.flow=groupTraffic(ab[0].allocation.group,ab.map(d=>d.allocation.day));
+      else if(aggregation==='workspace'&&split&&places.length>1)checkPlacementRisks(pair,days,places,first,last);
       for(const metric of ['ctr','cvr','cpa']){
         const valid=ab.filter(d=>Number.isFinite(overviewValue(d.a,metric))&&Number.isFinite(overviewValue(d.b,metric)));
         if(valid.length!==ab.length)(pair.metricDays??={})[metric]={n:valid.length,first:valid[0]?.date??null,last:valid.at(-1)?.date??null};
@@ -730,8 +758,10 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
         const [a,b]=mean(before),[c,d]=mean(after);
         if([a,b,c,d].every(Number.isFinite))values[k]={reference:b+c-a,effect:(d-b)-(c-a)};
       }
-      overview.didPairs.push({control,treatment,split,placement:'全部版位',first:pre[0].date,last:post.at(-1).date,pre:pre.length,post:post.length,values,
-        ...(Object.keys(metricDays).length?{metricDays}:{})});
+      const pair={control,treatment,split,...(custom?{custom}:{}),placement:'全部版位',first:pre[0].date,last:post.at(-1).date,pre:pre.length,post:post.length,values,
+        ...(Object.keys(metricDays).length?{metricDays}:{})};
+      if(aggregation==='workspace'&&split)checkPlacementRisks(pair,days,places,observationShift(w.intervention,1),w.end,true);
+      overview.didPairs.push(pair);
     }
   }
   if(aggregation==='workspace')workspaceGapExamples(stage,overview,arms,places,strategies,!!w);
@@ -867,5 +897,5 @@ globalThis.FlowExperimentCore=(()=>{
     return {...row,number:1+(row.segmentHistory?.length||0),analysisMetric:metric,[experimentAsOf]:today};
   }
   return {stage,placements:trackPlacements,workspace:calculateWorkspaceOverview,window:summaryDidWindow,metric:overviewValue,
-    knownArms,latest,earliest,count,dayIn,limits,usable,inspect,maxExcluded};
+    knownArms,placementRiskLabel,latest,earliest,count,dayIn,limits,usable,inspect,maxExcluded};
 })();

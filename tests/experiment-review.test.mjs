@@ -204,6 +204,36 @@ test('a warning on verified units survives qualification and is never inferred f
   assert.doesNotMatch(JSON.stringify(review),/20000|放量通过/);
 });
 
+test('review reports verified placement risks for ordinary and post-intervention observations, never combined counts',async t=>{
+  const h=reviewHost(t),row=experiment({arms:3,places:['入口一','入口二']});
+  for(const d of row.sidDaily){
+    d.assignmentUnit='device';
+    d.assigned=d.sid.endsWith('0')?4000:d.sid.endsWith('2')&&d.placement==='入口一'&&d.date<=day(4)?15000:3000;
+  }
+  await h.save(row);
+  assert.equal((await h.review()).coverage.allocation,'unknown'); // Baseline and intervention do not count.
+  const outlier=row.sidDaily.find(d=>d.placement==='入口一'&&d.sid.endsWith('2')&&d.date===day(6));
+  outlier.assigned=15000;
+  for(const method of ['did','ordinary']){
+    if(method==='ordinary')delete row.didWindows;
+    await h.save(row);
+    const {coverage}=await h.review();
+    assert.equal(coverage.method,method);assert.equal(coverage.allocation,'suspect');
+    assert.match(coverage.risk,/疑似分流异常.*入口一/);assert.doesNotMatch(coverage.risk,/入口二/);
+    assert.doesNotMatch(JSON.stringify(coverage),/fixture-sid|15000/);
+    assert.equal(coverage.pairedDays,3);
+    // Missing results elsewhere remove that date from the combined metric,
+    // without erasing an independently observed assignment anomaly.
+    await h.save({...row,sidDaily:row.sidDaily.filter(d=>d.placement!=='入口二'||d.date!==day(6))});
+    const partial=(await h.review()).coverage;
+    assert.equal(partial.pairedDays,2);
+    assert.match(partial.risk,/疑似分流异常.*入口一/);
+  }
+  delete outlier.assignmentUnit;
+  await h.save(row);
+  assert.equal((await h.review()).coverage.allocation,'unknown');
+});
+
 test('daily coverage is tied to the Beijing day and excludes launch, switch, early submissions and delayed partitions',()=>{
   const row=experiment({did:false,last:9,end:9});
   row.launchDate=day(5);

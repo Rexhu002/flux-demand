@@ -8,12 +8,17 @@ function workspaceSegmentOverview(row,detail=null){
   const stage=row.experimentReadout||row;
   const run=FlowExperimentCore.workspace(stage,detail);
   const original=typeof reportDates!=='undefined'&&reportDates.original?.(stage);
-  if(original&&run.overview.pairs.some(p=>p.flow?.review?.unit)){
+  if(original&&stage.reportDateFilter?.range==='filter'&&
+    (original.sidDaily?.some(d=>d.assignmentUnit)||original.metricGroups?.some(g=>g.days?.some(d=>d.assignmentUnit)))){
     const full=workspaceSegmentOverview(original);
-    for(const p of run.overview.pairs){
-      if(!p.flow||p.flow.review?.state==='suspect')continue;
-      const match=full.overview.pairs.find(q=>q.control===p.control&&q.treatment===p.treatment);
-      p.flow=reportDates.retainWarning(p.flow,match?.flow);
+    const selected=trackPlacements(stage);
+    for(const list of ['pairs','didPairs'])for(const p of run.overview[list]){
+      const match=full.overview[list].find(q=>q.split===p.split&&q.control===p.control&&q.treatment===p.treatment&&!!q.custom===!!p.custom);
+      const prior=match?.flow?.review?.places?.filter(place=>!selected.length||selected.includes(place));
+      if(prior){
+        const current=p.flow?.review?.places||[];
+        if(prior.some(place=>!current.includes(place)))p.flow=placementWarning([...new Set([...prior,...current])],list==='didPairs',true);
+      }else if(p.flow)p.flow=reportDates.retainWarning(p.flow,match?.flow);
     }
   }
   workspaceOverviewCache.set(row,{today,companyMetric,run});return run;
@@ -119,6 +124,7 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
   if(!pairs.length)return '<section class="segment-overview">'+head+'<p class="exp-note">'+esc(omitted)+(did?didOverviewEmptyText(o?.didEmpty):'等待本段所选版位共同出数的完整日。')+'</p></section>';
   const metrics=orderedMetrics(groupMetrics,order).map(([label,key,unit])=>[label,key,unit||({cost:' 元',cpa:' 元'})[key]||'']);
   const primary=run.analysisMetric||(typeof companyProfile!=='undefined'&&companyProfile?.primary_metric)||'cost';
+  const reviewEnabled=typeof reportReview!=='undefined'&&(!did||pairs.some(p=>p.flow?.review?.state==='suspect'));
   const comparisons=pairs.map(p=>{
     const a={},b={};
     if(!did)for(const [,key] of metrics){
@@ -129,7 +135,7 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
     const range=(days.first&&days.last?days.first+' 至 '+days.last+' · ':'')+
       (did?overviewMetrics[primary]+' 有效日 · 干预前 '+days.pre+' 天 / 后 '+days.post+' 天':p.n+' 个完整日');
     const label=name+' 对比 '+control;
-    const flow=!did&&typeof reportReview!=='undefined'?reportReview.assess(run,p):null;
+    const flow=reviewEnabled?reportReview.assess(run,p):null;
     return {name,control,label,scope:p.control,range,a,b,flow,totalDays:did?undefined:p.n,values:p.values,pairKey:JSON.stringify([!!p.split,p.control,p.treatment])};
   });
   const ranges=[...new Set(comparisons.map(p=>p.range))];
@@ -149,7 +155,7 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
   const selector=hasOverviewChoice&&distinct&&comparisons.length>1?'<label class="report-pair-select">重点比较 <select data-report-focus>'+
     '<option value="">全部分组</option>'+comparisons.map(p=>'<option value="'+esc(p.pairKey)+'" '+(p.pairKey===focusPair?'selected':'')+'>'+esc(p.label)+'</option>').join('')+
     '</select><small>逐日核对、导出和引用跟随选择</small></label>':'';
-  const review=!did&&typeof reportReview!=='undefined'?reportReview.panel(run,comparisons):'';
+  const review=reviewEnabled?reportReview.panel(run,comparisons,did):'';
   return '<section class="segment-overview">'+head+period+selector+focus+review+(omitted?'<p class="exp-note">'+esc(omitted)+'</p>':'')+content+'<details class="overview-explain"><summary>计算口径</summary><p>'+note+'</p></details>'+'</section>';
 }
 if(typeof customElements!=='undefined')customElements.define('segment-overview',class extends HTMLElement{

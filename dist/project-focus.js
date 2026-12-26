@@ -173,7 +173,8 @@ globalThis.ProjectFocus=(()=>{
       missing('METRIC_GAP','存在缺失主指标或分母无效的日期');
     const states=pairs.map(p=>p.flow?.review?.state);
     const allocation=states.includes('suspect')?'suspect':states.length&&states.every(s=>s==='clear')?'clear':'unknown';
-    const risk=allocation==='suspect'?'疑似分流异常，请核对入组依据，不能据此放量':
+    const affected=core.placementRiskLabel(pairs.flatMap(p=>p.flow?.review?.places||[]));
+    const risk=allocation==='suspect'?'疑似分流异常'+(affected?'（'+affected+'）':'')+'，请核对入组依据，不能据此放量':
       allocation==='unknown'?'缺少完整的实际入组证据，暂不能判断分流是否正常':'分流检查未发现异常，仍需人工判断';
     // A legacy external preview may not carry a source marker. Only compare
     // known markers. The service always pins its registered source explicitly.

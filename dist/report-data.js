@@ -155,7 +155,7 @@ const reportData=(()=>{
       // Ordinary ratios use cumulative totals, including paired days with a zero denominator.
       const days=did?p.metricDays?.[key]||p:p;
       const control=overviewArm(run,p.control),treatment=overviewArm(run,p.treatment);
-      const flow=!did&&typeof reportReview!=='undefined'?reportReview.assess(run,p):null;
+      const flow=typeof reportReview!=='undefined'&&(!did||p.flow?.review?.state==='suspect')?reportReview.assess(run,p):null;
       return {id:JSON.stringify([p.control,p.treatment,!!p.split]),control,treatment,days,a,b,diff,lift,flow};
     });
   }
@@ -173,10 +173,11 @@ const reportData=(()=>{
       const adjusted=v.flow?reportReview.change(v.flow,k,a,b):null;
       const basis=v.flow?reportReview.detail(v.flow):'';
       const info=!Number.isFinite(diff)?'缺少有效配对数据':lift===null?(c.did?'推算值非正':'对照值为零')+'，无法计算相对变化':'';
+      const warning=v.flow?.review?.state==='suspect'&&(c.did||!scale(k))?basis:'';
       rows.push([control,treatment,overviewMetrics[k],days.first,days.last,...(c.did?[days.pre,days.post]:[n]),
         show(a,k),show(b,k),Number.isFinite(diff)?[diff,isRate(k)?'points':'number']:null,lift,
         ...(c.did?[]:[...(scale(k)&&n>0?[show(a/n,k),show(b/n,k)]:[null,null]),
-          adjusted==null?null:adjusted/100,scale(k)?basis:'组内比率，不折算']),info]);
+          adjusted==null?null:adjusted/100,scale(k)?basis:'组内比率，不折算']),[info,warning].filter(Boolean).join(' · ')]);
     }
     return {name:'实验概览',columns,rows,freeze:2};
   }
