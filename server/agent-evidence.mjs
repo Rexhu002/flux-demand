@@ -1,11 +1,12 @@
 import {sharedProjects,projectHistoryPolicy} from './project-history.mjs';
+import {impactView} from './project-impact.mjs';
 import {handoverView} from './project-handover.mjs';
 import {lineageView,citationView} from './project-lineage.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
 
 // Only the read paths are reachable. The caller validates the project,
 // grants and page. Neither an edge nor a citation confers project access.
-export async function agentProjectHistory(ctx,id,view,target,page,conflict){
+export async function agentProjectHistory(ctx,id,view,target,page,conflict,impact){
   const {company,service,db}=ctx,policy=projectHistoryPolicy(ctx.env,company);
   const {cte,keys}=sharedProjects(company,{},service);
   const base=cte+',focus AS (SELECT * FROM visible WHERE project=? AND version=?) ';
@@ -14,14 +15,16 @@ export async function agentProjectHistory(ctx,id,view,target,page,conflict){
   const sources=()=>service.actions.includes('project.analysis.read')?ctx.apps:[];
   const query={company,id,policy,target,sources,all,conflict,qs:new URLSearchParams({page}),
     only(){},positive:v=>v===String(page),invalid:conflict};
-  if(view==='handover')return handoverView({...query,references:service.actions.includes('project.references.read')});
+  if(view==='impact')return impactView({...query,service:true,missing:impact.missing,
+    qs:impact.params,positive:v=>Number.isSafeInteger(+v)&&+v>0&&String(+v)===v});
+  if(view==='handover')return handoverView({...query,materials:service.actions.includes('project.materials.read'),references:service.actions.includes('project.references.read')});
   const index=await (view==='citations'?citationView:lineageView)(query);
   if(!index.enabled)return {enabled:false,items:[],total:0,page,next:null};
   const items=index.items.map(item=>{
     if(view==='citations'){
       // Never forward a historic excerpt, even if a newer edition is visible.
       const {citation,parent,document,edition,documentTitle,thread,version,currentVersion,at,state}=item;
-      return {citation,parent,document,edition,documentTitle,thread,version,currentVersion,at,state};
+      return {citation,parent,document,edition,documentTitle,thread,version,currentVersion,at,state,...(item.upstream?{upstream:item.upstream}:{})};
     }
     const {id,title,version,state,depth,at,noteCount}=item;
     const project={id,title,version,state,depth,at};

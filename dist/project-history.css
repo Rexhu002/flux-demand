@@ -93,3 +93,29 @@
 }
 .vc-diff{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;font-size:.89rem;font-variant-numeric:tabular-nums}
 #project-space .vc-panel>.vh-line:first-child{margin-bottom:12px}
+
+.vi-trace{overflow-wrap:anywhere;min-width:0;font-size:.9rem;line-height:1.6}
+[data-impact-slot]:not([hidden]){margin:6px 0 12px;border-left:2px solid var(--vline);padding:5px 12px}
+.vi-trace .vi-phase{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:9px 0 3px;padding-top:6px;border-top:1px dashed var(--vline)}
+.vi-phase span{font-size:.79rem;color:var(--muted)}
+.vi-phase a{font-weight:600}
+.vi-row{display:flex;gap:4px 10px;flex-wrap:wrap;align-items:baseline;padding:2px 0}
+.vi-row :is(button,a){white-space:normal;overflow-wrap:anywhere;min-width:0;text-align:left}
+.vi-row details{width:100%}
+.vi-row summary{color:var(--forest);cursor:pointer}
+[data-handover] .vi-origin,.vh-ref .vi-origin{display:block;overflow-wrap:anywhere;margin-top:4px}
+.vi-origin a{display:inline;color:inherit;text-decoration:underline;text-underline-offset:3px}
+.vi-trace .vi-risk,.vi-origin.vi-risk{color:color-mix(in srgb,var(--ink) 42%,#ce662a)}
+.vi-trace>small{display:block;margin:5px 0}
+.vi-trace [data-impact-reader]:not(:empty){margin-top:6px;background:var(--surface);border:1px solid var(--vline);padding:10px;border-radius:8px}
+.vi-trace .snapshot-article{max-height:min(46vh,380px);overflow:auto;scrollbar-width:thin;padding:8px;font-size:.9rem}
+.vi-trace [data-impact-archives]{padding:4px 0}
+.vi-trace [data-impact-archives]>small{display:block}
+.vi-trace .v-link,.vi-trace summary{min-height:28px}
+[data-trace-button]{margin-right:12px}
+@media(max-width:600px){[data-impact-slot]:not([hidden]){padding-right:0}.vi-trace .v-link,.vi-trace summary{min-height:34px}}
+.vi-trace .snapshot-article a{color:var(--forest);text-decoration:underline;text-underline-offset:3px}
+.vm-impact{font-size:.9rem;margin-bottom:12px}
+.vm-impact .vi-trace{background:var(--v-hover);padding:12px;border-radius:8px}
+#project-space .vi-origin.vi-risk,.vh-new .vi-origin.vi-risk{margin-block:7px;padding:6px 10px;background:color-mix(in srgb,#eba839 13%,var(--surface));border-left:3px solid #ce8731;border-radius:4px;color:var(--ink);font-size:.83rem;line-height:1.6}
+#project-space .vi-origin.vi-risk strong,.vh-new .vi-origin.vi-risk strong{color:color-mix(in srgb,var(--ink) 65%,#ba5008);padding:0}

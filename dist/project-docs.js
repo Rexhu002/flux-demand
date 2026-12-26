@@ -113,6 +113,11 @@ globalThis.ProjectDocs=(()=>{
       yield {line:i+1,raw:s};
     }
   }
+  // Only recognized project paths with the displayed version are active.
+  function reportMemoryCitation(line){
+    const m=/^\[(核对(?:决定|下一步)(?: (?:[1-9]|1[0-2]))? · v([1-9]\d{0,15}))\]\((#projects\/[1-9]\d{0,15}\/memory\/[a-zA-Z0-9_-]{1,80}\/v\2)\)$/.exec(line);
+    if(m)return {label:m[1],href:m[3]};
+  }
   function* localLinks(src){
     if(!src.includes('#projects/'))return;
     for(const line of src.split(/\r?\n/)){
@@ -158,5 +163,5 @@ globalThis.ProjectDocs=(()=>{
     }
     return html+(list?'</'+list+'>':'');
   }
-  return {kinds,maxBody,lengthWarning,validate,put,markdown,mark,stable,overviewKey,basis,retained,localLinks,citesNotes,generated,prose};
+  return {kinds,maxBody,lengthWarning,validate,put,markdown,mark,stable,overviewKey,basis,retained,reportMemoryCitation,localLinks,citesNotes,generated,prose};
 })();

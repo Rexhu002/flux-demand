@@ -209,6 +209,7 @@ test('weekly writing survives refresh, copy, pin, omission, reload and the next 
 test('archived experiment links export with company, segment and placement on the sharing deployment',()=>{
   const c=vm.createContext({URL,URLSearchParams,companyId:'east',demoMode:false,document:{addEventListener(){}},
     window:{location:{href:'https://workspace.test/internal/?company=east&login=temporary#reports'}}});
+  vm.runInContext(read('project-docs.js'),c);
   vm.runInContext(read('report-reference.js'),c);
   const ref={id:'ref-1',source:'external',method:'did',segment:2,at:'2026-12-08T01:00:00Z',places:['信息流','详情页']};
   const fragment=c.referenceLink({id:8},ref);
@@ -240,6 +241,7 @@ test('report citations and follow-ups have independent controls and preserve eac
         elements[m[2]]={checked:/ checked/.test(m[0]),value:'',focus(){}};
       form={elements,querySelector:q=>q==='.primary'?submit:q.includes('alert')?error:preview};
     }});
+  vm.runInContext(read('project-docs.js'),c);
   vm.runInContext(read('report-reference.js'),c);
   const send=()=>form.onsubmit({preventDefault(){}});
   c.openReference(row,null,sample,null,'cite');

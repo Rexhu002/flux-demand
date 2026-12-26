@@ -14,7 +14,7 @@ const read=['project.context.read','project.lineage.read','project.memory.read',
 async function host(t){
   const h=await historyFixture(t);
   const app=(id,actions=read,demandIds=['1','2','3'],company='default')=>({company,id,label:id,token:crypto.randomUUID(),demandIds,actions});
-  const apps=[app('reader'),app('gap',read,['1','3']),app('west',read,undefined,'west'),app('old',['project.context.read']),
+  const apps=[app('reader'),app('trace',[...read,'project.memory.lookup']),app('gap',read,['1','3']),app('west',read,undefined,'west'),app('old',['project.context.read']),
     app('index',['project.context.read','project.lineage.read']),app('references',['project.context.read','project.references.read'])];
   h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(apps);
   const clients={};
@@ -82,18 +82,25 @@ test('lineage reads the same shared history as Web, fences every hop, titles, co
   for(const view of ['lineage','handover','citations','references'])await assert.rejects(reader[view]('3'),{status:401});
 });
 test('citation pointers report withdrawal without exposing obsolete text, document bodies or new versions',async t=>{
-  const {save,note,link,call,version,reader,env}=await host(t);
+  const {save,note,link,call,version,reader,trace,env}=await host(t);
   await save(project(1));await save(project(2));
   const decision=await note(1,'decision','原来的判断');
   const {edge}=await link(2,1);
   await call(2,'view=citations',{op:'cite',edge,parentVersion:await version(1),demandVersion:await version(2),
     thread:decision.id,version:1,doc:'plan',edition:1});
+  await assert.rejects(reader.impact('1',decision.id,1),{status:403});
+  await assert.rejects(trace.impact('1','unknown',1),{status:404});
+  const graph=await trace.impact('1',decision.id,1);
+  assert.equal(graph.items[0].type,'document');
+  assert.equal(graph.items[0].id,'2');
+  assert.doesNotMatch(JSON.stringify(graph),/原来的判断|按素材核对线索|original|body/);
   const snapshot=await reader.citations('2');
   assert.equal(snapshot.items[0].state,'current');
   assert.equal(snapshot.items[0].thread,decision.id);
   assert.doesNotMatch(JSON.stringify(snapshot),/原来的判断|按素材核对线索|original|body/);
   await call(1,'',{op:'withdraw',id:decision.id,baseVersion:1,demandVersion:await version(1),eventId:crypto.randomUUID()});
   const after=await reader.citations('2');
+  assert.equal((await trace.impact('1',decision.id,1)).source.status,'withdrawn');
   assert.equal(after.items[0].state,'withdrawn');
   assert.equal(after.items[0].version,1);
   assert.equal(after.items[0].currentVersion,2);

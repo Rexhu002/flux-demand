@@ -48,14 +48,21 @@ export function projectClient({url,company,token},send=fetch){
   }
   const note=(...args)=>referenced('memory',...args);
   const decisionReview=(...args)=>referenced('decision-review',...args);
-  const projectIndex=route=>async(id,page=1)=>{
+  const projectIndex=route=>async(id,page=1,ref)=>{
     if(!Number.isInteger(page)||page<1||page>100000)throw Error('请核对项目依据页码');
-    const result=await api('projects/'+requireId(id)+'/'+route,{page});
+    const result=await api('projects/'+requireId(id)+'/'+route,{page,...(route==='impact'?ref:{})});
     if(result.schemaVersion!==1||result.company!==company||result.demandId!==id||result.page!==page||
       !Array.isArray(result.items)||result.next!==null&&result.next!==page+1)throw Error('项目依据或页码不匹配');
     return result;
   };
   const lineage=projectIndex('lineage'),handover=projectIndex('handover'),citations=projectIndex('citations'),references=projectIndex('references');
+  async function impact(id,thread,version,page=1){
+    if(typeof thread!=='string'||!/^[\w-]{1,80}$/.test(thread)||!Number.isSafeInteger(version)||version<1)
+      throw Error('请指定手记编号和版本');
+    const result=await projectIndex('impact')(id,page,{thread,version});
+    if(result.enabled&&(result.source?.thread!==thread||result.source.revision!==version))throw Error('引用影响指向其他版本');
+    return result;
+  }
   async function correctionPreview(id,request,page=1){
     if(!Number.isInteger(page)||page<1||page>999999||request?.demandId!==requireId(id))throw Error('请核对项目编号和页码');
     const result=await api('projects/'+id+'/correction-preview',{page},request);
@@ -102,5 +109,5 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,references,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
+  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
 }

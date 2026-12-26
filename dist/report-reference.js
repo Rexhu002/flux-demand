@@ -24,11 +24,7 @@ function reportShareLink(fragment){
   url.hash=fragment;
   return url.href;
 }
-// Only recognized project paths with the displayed version are active.
-function reportMemoryCitation(line){
-  const m=/^\[(核对(?:决定|下一步)(?: (?:[1-9]|1[0-2]))? · v([1-9]\d{0,15}))\]\((#projects\/[1-9]\d{0,15}\/memory\/[a-zA-Z0-9_-]{1,80}\/v\2)\)$/.exec(line);
-  if(m)return {label:m[1],href:m[3]};
-}
+function reportMemoryCitation(line){return ProjectDocs.reportMemoryCitation(line);}
 function reportShareMarkdown(markdown){
   return markdown.replace(/^(\[核对实验引用\]\()(#experiments\/\d+\/\d+\?[^\s()]+)(\))$/gm,
     (_line,left,fragment,right)=>left+reportShareLink(fragment)+right)

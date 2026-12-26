@@ -84,13 +84,13 @@ globalThis.ProjectLineage=(()=>{
     go(c.child,'docs',c.documentTitle+' v'+c.edition,c.document,c.edition)+' ← '+
     go(c.parent,'memory',c.parentTitle+' · 手记 v'+c.version,c.thread,c.version)+'</span>'+
     '<b class="'+(c.state==='current'?'':'vh-changed')+'">'+esc(status[c.state]||'请回查来源')+'</b></div>'+
-    (c.original?'<p>'+esc(c.original)+'</p>':'')+'</div>';
+    ProjectImpact.upstream(c.upstream)+(c.original?'<p>'+esc(c.original)+'</p>':'')+'</div>';
   function citationSlot(row,d,version){
     return d&&shared(row)?'<section data-project-citations data-doc="'+esc(d.id)+'" data-edition="'+(version||d.version)+'" class="vh-doc-refs" hidden></section>':'';
   }
   // A workspace revision for this project cannot vouch for the other end
   // of an edge. Share a single visibility check across the graph and both
-  // citation lists before painting any excerpt (at most 3 x 16 + 1 IDs).
+  // citation lists before painting any excerpt. Include earlier dependencies.
   function sourceCheck(row,active,signal,watched){
     let frame;
     return function check(request){
@@ -105,6 +105,10 @@ globalThis.ProjectLineage=(()=>{
           if(!deadline||!active())changed();
           const ids=new Set([row.id]);
           for(const {value} of responses)for(const n of value?.items||[]){
+            if(n.upstream){
+              if(n.upstream.version!==workspaceState.access?.demandVersions?.[n.upstream.id])changed();
+              ids.add(+n.upstream.id);
+            }
             if(n.id){
               if(n.version!==workspaceState.access?.demandVersions?.[n.id])changed();
               ids.add(+n.id);
@@ -113,8 +117,12 @@ globalThis.ProjectLineage=(()=>{
           }
           if(ids.size===1)return;
           const projects=rows.filter(p=>ids.has(p.id)&&shared(p));
-          if(projects.length!==ids.size||projects.length>50)changed();
-          const {activity}=await FlowMemoryStore.signals(projects,signal);
+          if(projects.length!==ids.size)changed();
+          const activity=[];
+          for(let i=0;i<projects.length;i+=50){
+            if(!active())changed();
+            activity.push(...(await FlowMemoryStore.signals(projects.slice(i,i+50),signal)).activity);
+          }
           if(!active())changed();
           const visible=new Map(activity.map(v=>[v.demand,v]));
           for(const p of projects){
@@ -138,6 +146,11 @@ globalThis.ProjectLineage=(()=>{
     const api=open(row),active=()=>api.current()&&!document.hidden;
     if(!active())throw Error('项目或权限已变化，请刷新后重新核对。');
     return sourceCheck(row,active)(citations(row,params));
+  }
+  async function checkedImpact(row,params){
+    const api=open(row),active=()=>api.current()&&!document.hidden;
+    if(!active())throw Error('项目或权限已变化，请刷新后重新核对。');
+    return sourceCheck(row,active)(api.request('impact',params));
   }
   function audience(host,row,listening=()=>true){
     const views=[],account=ProjectSpace.userKey(),api=open(row),watched=new Set([row.id]);
@@ -174,12 +187,40 @@ globalThis.ProjectLineage=(()=>{
     observer.observe(modal||host.closest('#project-space'),{childList:true});
     const paper=host.closest('[data-paper]');
     if(paper)observer.observe(paper,{childList:true});
+    if(host.parentElement)observer.observe(host.parentElement,{childList:true});
     function watch(load,clear){
       views.push({load,clear});
       if(active())load();
       if(active()&&!demoMode&&!timer)timer=setTimeout(refresh,60000);
     }
     return {check,watch,active,stop};
+  }
+  function inspect(host,row,n){
+    if(!host||!shared(row)||demoMode||!n||n.personal||n.state==='withdrawn')return;
+    const holder=document.createElement('div');
+    holder.className='vm-impact';
+    holder.innerHTML='<button class="v-link" type="button" aria-expanded="false">核对跨期引用与存档</button><div hidden></div>';
+    host.append(holder);
+    const trigger=holder.firstElementChild;
+    let guard;
+    trigger.onclick=()=>{
+      if(guard){
+        guard.stop();guard=null;
+        trigger.textContent='核对跨期引用与存档';trigger.setAttribute('aria-expanded','false');
+        return;
+      }
+      guard=audience(holder,row);
+      trigger.textContent='收起引用影响';trigger.setAttribute('aria-expanded','true');
+      const clear=()=>{
+        const slot=document.createElement('div');slot.hidden=true;
+        holder.lastElementChild.replaceWith(slot);
+      };
+      guard.watch(()=>{
+        const box=holder.lastElementChild;box.hidden=false;
+        if(box.refreshImpact)void box.refreshImpact();
+        else ProjectImpact.mount(box,row,{thread:n.id,version:n.version});
+      },clear);
+    };
   }
   function mountReferences(host,row,group,initial){
     const box=host?.querySelector('[data-project-citations]');
@@ -207,18 +248,35 @@ globalThis.ProjectLineage=(()=>{
         if(!data.items?.length){clear();if(page>1)void load(1);return;}
         currentPage=page;
         const result=JSON.stringify(data);
-        if(shown===result)return;
+        if(shown===result){
+          for(const slot of box.querySelectorAll('[data-impact-slot]:not([hidden])'))void slot.refreshImpact?.();
+          return;
+        }
         shown=result;
         box.hidden=false;
         box.innerHTML='<div class="vh-line"><strong>'+(direction==='in'?'引用上期依据':'引用本期的项目')+' · '+data.total+'</strong>'+
           (doc?go(row.id,'follow','管理引用'):'<small>随时回看当时版本，独立核对后续变化</small>')+'</div>'+
           data.items.map(n=>'<div data-citation="'+esc(n.citation)+'">'+
             (direction==='out'?'<small>'+esc(n.childTitle)+'</small>':'')+renderCitation(n)+
-            (!doc&&!row.archived&&direction==='in'?action('remove-citation','取消引用'):'')+'</div>').join('')+
+            (!demoMode?'<button type="button" data-trace-button class="v-link" aria-expanded="false">查看引用影响</button>':'')+
+            (!doc&&!row.archived&&direction==='in'?action('remove-citation','取消引用'):'')+
+            '<div data-impact-slot hidden></div></div>').join('')+
           pager(page,data.next);
         box.onclick=async event=>{
           const next=event.target.closest('[data-history-page]');
           if(next){void load(+next.dataset.historyPage);return;}
+          const trace=event.target.closest('[data-trace-button]');
+          if(trace&&active()){
+            const block=trace.closest('[data-citation]'),slot=block.querySelector('[data-impact-slot]');
+            const n=data.items.find(v=>v.citation===block.dataset.citation),origin=locate(n?.parent);
+            if(!origin)return toast('请刷新后核对原项目');
+            slot.hidden=!slot.hidden;
+            trace.setAttribute('aria-expanded',String(!slot.hidden));
+            trace.textContent=slot.hidden?'查看引用影响':'收起引用影响';
+            if(slot.hidden)slot.replaceWith(slot.cloneNode(false));
+            else ProjectImpact.mount(slot,origin,n);
+            return;
+          }
           const button=event.target.closest('[data-lineage-action="remove-citation"]');
           if(!button||!active()||!confirm('取消这一条引用？文档和原手记都会保留。'))return;
           const citation=button.closest('[data-citation]').dataset.citation;
@@ -425,5 +483,5 @@ globalThis.ProjectLineage=(()=>{
     });
     scope.watch(()=>void load(),clear);
   }
-  return {slot,read,ancestors,created,handover,mount,mountReferences,citationSlot,checkedCitations};
+  return {slot,read,ancestors,created,handover,mount,mountReferences,citationSlot,checkedCitations,checkedImpact,inspect};
 })();

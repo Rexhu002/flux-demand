@@ -633,6 +633,7 @@ globalThis.MemoryPanel=(()=>{
           ProjectFocus.projectNotes(records,{segment:matchSegment,personal:false}).items.find(n=>n.hint);
         list.innerHTML=pinned+records.map(n=>noteCard(row,n,!!prior,uses,suggested)).join('')||empty(revision?'引用的手记版本 v'+revision+' 不可用。':focus?'这条记录已不可见。':
           filtered?'没有符合条件的记录。':'写下第一条想法、决定或阻塞，随后可以提问、复核或转为跟进。');
+        if(focus&&!restricted&&records.length===1)globalThis.ProjectLineage?.inspect?.(list,row,records[0]);
         const intent=pendingReview;
         pendingReview=null;
         if(intent?.key===store.key&&intent.row===row.id&&intent.id===focus){

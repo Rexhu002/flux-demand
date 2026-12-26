@@ -45,6 +45,16 @@ async function linked(t){
 }
 test('manual corrections to a cited, closed experiment keep old evidence, change no business data and recheck every acknowledgement',async t=>{
   const {h,row,read,submit,revise,cmd,values,claimed,note,receipt}=await linked(t);
+  await h.save(project(3));
+  const parentVersion=(await read('/api/project-memory?id=2&view=versions')).version;
+  const demandVersion=(await read('/api/project-memory?id=3&view=versions')).version;
+  const {item:later}=await json(h.call('/api/project-memory?id=2',{op:'add',eventId:crypto.randomUUID(),
+    demandVersion:parentVersion,kind:'decision',text:'不同入口独立复验',doc:{id:'plan',version:1}}));
+  const {edge}=await json(h.call('/api/project-memory?id=3&view=lineage',{op:'link',parent:'2',parentVersion,demandVersion}));
+  await json(h.call('/api/project-memory?id=3&view=citations',{op:'cite',edge,parentVersion,demandVersion,
+    doc:'plan',edition:1,thread:later.id,version:1}));
+  const warning=async()=>(await read('/api/project-memory?id=3&view=citations')).items[0].upstream;
+  assert.equal(await warning(),undefined);
   const before=await read('/api/workspace');
   assert.equal((await read()).item.revision,0);
   assert.equal((await read(inbox)).total,0);
@@ -58,6 +68,12 @@ test('manual corrections to a cited, closed experiment keep old evidence, change
   assert.equal((await read(inbox)).total,1);
   assert.equal((await claimed()).state,'pending');
   assert.equal((await handover())[0].category,'review');
+  assert.equal((await warning()).status,'pending');
+  assert.equal((await warning()).thread,note.id);
+  const graph=await read('/api/project-memory?id=1&view=impact&thread='+note.id+'&version=1');
+  assert.equal(graph.source.status,'pending');
+  assert.equal(graph.counts.documents,2);
+  assert.equal(graph.counts.records,1);
   assert.equal(Object.hasOwn((await handover())[0],'text'),false);
   const result=await read();
   const change=f=>Number(((f.values['arm-2']/f.values['arm-1']-1)*100).toFixed(2));
@@ -80,11 +96,13 @@ test('manual corrections to a cited, closed experiment keep old evidence, change
   assert.equal((await read(inbox)).total,0);
   assert.equal((await claimed()).state,'reviewed');
   assert.equal((await handover())[0].evidence,'reviewed');
+  assert.equal((await warning()).status,'reviewed');
   await submit({...review,base:2},409);
   await submit({...revise,base:2,sourceVersion:'correction-v4',values:values(143,152)});
   await submit({...review,base:3,op:'withdraw'});
   assert.equal((await claimed()).state,'withdrawn');
   assert.deepEqual(await handover(),[]);
+  assert.equal((await warning()).status,'withdrawn');
   assert.equal((await read(inbox)).total,0);
   const after=await read();
   assert.equal(after.history.length,3);

@@ -190,30 +190,6 @@ globalThis.ProjectCorrections=(()=>{
       '<div data-vc-editor></div><div data-vc-notice role="status"></div>';
   }
 
-  function impact(row,n,result,page){
-    const ref=r=>r?.id===n.thread&&r.version===n.version;
-    // Preview the recorded weekly wording in place. Generating a new
-    // report for that week would substitute today's evidence and may save it.
-    const weekly=Object.entries(row.weeklyNotes||{}).sort(([a],[b])=>b.localeCompare(a)).flatMap(([week,w])=>
-      [w,...(w.previous||[]).slice().reverse()].filter(v=>v?.analysisLinks?.some(ref)).map(v=>
-        '<li><details><summary>周报 · '+esc(week)+' · '+(v===w?'当周记录':'历史版本')+
-        (v.updatedAt?' · '+esc(pretty(v.updatedAt)):'')+'</summary>'+
-        (v.judgment?'<p><b>当时判断</b> '+esc(v.judgment)+'</p>':'')+
-        (v.nextStep?'<p><b>当时下一步</b> '+esc(v.nextStep)+'</p>':'')+
-        (!v.judgment&&!v.nextStep?'<small>该版仅保留了引用。</small>':'')+'</details></li>'));
-    const follow=feedbackRecords().filter(f=>String(f.demandId)===String(n.demandId)&&ref(f.sourceMemory))
-      .map(f=>'<li>'+link(ProjectSpace.path(row,'follow','f-'+f.id),'跟进 · '+f.text)+' · '+esc(f.status)+'</li>');
-    const docs=result?.items?.map(d=>'<li>'+link(ProjectSpace.path({id:d.child},'docs',d.document,d.edition),
-      d.childTitle+' / '+d.documentTitle+' · v'+d.edition)+'</li>')||[];
-    const rows=[...docs,...weekly,...follow];
-    return '<div class="vc-effect"><strong>直接引用</strong> '+(result?
-      '<small>'+result.total+' 份跨期文档 · '+weekly.length+' 版周报记录 · '+follow.length+' 条跟进</small>':
-      '<small>跨期引用暂未核对</small> '+action('links','重试'))+
-      (rows.length?'<ul>'+rows.join('')+'</ul>':'')+
-      (result?pager('back-links','more-links',page,result.next):'')+
-      '<small>只核对有权查看且明确关联了这一版决定的内容。保留当时的原文。</small></div>';
-  }
-
   function candidateForm(data,verified){
     const cancel=action('cancel','取消');
     if(!verified)return '<form class="vc-form" data-vc-form="candidate"><h3>核对上游订正</h3>'+
@@ -271,7 +247,7 @@ globalThis.ProjectCorrections=(()=>{
     const watcher=begin(host,row),api=ProjectHistory.open(row);
     const target=/^c-([a-zA-Z0-9_-]{1,80})-([1-9]\d*)$/.exec(docId);
     const params=target?{thread:target[1],version:Number(target[2])}:{};
-    let page=1,data,draft,turn=0,links=0,first=true,busy=false,blocked=false;
+    let page=1,data,draft,turn=0,first=true,busy=false,blocked=false;
     const alive=()=>watcher.visible()&&api.current();
     const editor=()=>host.querySelector('form[data-vc-form]');
     function capture(){
@@ -319,16 +295,11 @@ globalThis.ProjectCorrections=(()=>{
         el.querySelector('select,textarea')?.focus({preventScroll:true});
       }
     }
-    async function references(p=1){
+    function references(){
       const slot=host.querySelector('[data-vc-links]');
       if(!slot||!data||!alive())return;
-      const ticket=++links,detail=data;
-      const result=await ProjectLineage.checkedCitations(row,{direction:'out',...params,page:p}).catch(()=>null);
-      if(alive()&&data===detail&&ticket===links&&host.contains(slot)){
-        slot.dataset.page=p;
-        const html=impact(row,data.item,result?.enabled?result:null,p);
-        if(html!==slot.renderedImpact){slot.innerHTML=html;slot.renderedImpact=html;}
-      }
+      if(slot.refreshImpact)void slot.refreshImpact();
+      else ProjectImpact.mount(slot,row,params);
     }
     async function read(manual=false){
       if(!watcher.visible()||busy)return;
@@ -350,14 +321,10 @@ globalThis.ProjectCorrections=(()=>{
           n.outcome===older.outcome&&n.mutedUntil===older.mutedUntil&&n.mine===older.mine;
         if(!manual&&older&&editor()){
           if(!same)lock('这条依据已变更。已保留输入，请先核对新版本。');
-          else void references(Number(host.querySelector('[data-vc-links]')?.dataset.page)||1);
+          else references();
           return;
         }
-        if(same&&!manual&&!blocked){
-          const section=host.querySelector('[data-vc-links]');
-          void references(Number(section?.dataset.page)||1);
-          return;
-        }
+        if(same&&!manual&&!blocked){references();return;}
         blocked=false;
         data=result;
         host.innerHTML=detail(data);
@@ -381,7 +348,7 @@ globalThis.ProjectCorrections=(()=>{
       }
     }
     function hide(){
-      capture();turn++;links++;data=null;
+      capture();turn++;data=null;
       host.replaceChildren();host.hidden=true;
     }
     async function verify(el){
@@ -491,10 +458,6 @@ globalThis.ProjectCorrections=(()=>{
       }
       if(Object.hasOwn(names,op)){note('');return edit(op);}
       if(['snooze','ignore','restore'].includes(op))return save(op,{mutedUntil:data.item.mutedUntil});
-      if(op.endsWith('links')){
-        const p=Number(host.querySelector('[data-vc-links]').dataset.page);
-        return references(op==='links'?1:p+(op==='back-links'?-1:1));
-      }
       if(op==='older'&&data.next){
         const mark=++turn;
         button.disabled=true;

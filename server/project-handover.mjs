@@ -1,4 +1,4 @@
-import {lineageReach,lineageCurrent,decisionEvidenceState,decisionProofArgs,correctionEdition} from './project-lineage.mjs';
+import {earlierEvidence,upstreamWarning,lineageReach,lineageCurrent,decisionEvidenceState,decisionProofArgs,correctionEdition} from './project-lineage.mjs';
 
 // A live reading aid, never a copy of statements into a child. One row per
 // current thread, one ancestry walk, one read fence. Interleave categories so
@@ -12,7 +12,7 @@ export async function handoverView(ctx){
   if(origin!==null&&origin!=='1'||!positive(page)||Number(page)>100000)invalid();
   if(!policy.links)return {enabled:false,items:[],projects:0,total:0,page:Number(page),next:null};
   const scoped=company!=='default';
-  const proof=await decisionProofArgs(company,ctx.sources);
+  const proof=await decisionProofArgs(company,ctx.sources),trace=policy.documents&&ctx.materials!==false;
   const rows=await all(`, ${lineageReach(true,origin==='1')},
     tasks AS MATERIALIZED (
       SELECT payload->>'$.demandId' demand,payload->>'$.sourceMemory.id' thread,
@@ -42,7 +42,7 @@ export async function handoverView(ctx){
     ), selected AS (
       SELECT *,CASE WHEN segment>=1 THEN '$.segmentHistory['||(segment-1)||']' END oldPath
         FROM ranked ORDER BY choice,priority,depth,seq DESC LIMIT ? OFFSET ?
-    ), located AS (
+    ), ${earlierEvidence('selected',trace)}, located AS (
       SELECT r.*,p.version,p.data->>'$.title' title,
         CASE WHEN r.segment IS NULL OR r.segment=1+coalesce(json_array_length(p.data,'$.segmentHistory'),0) THEN '$'
           WHEN json_type(p.data,r.oldPath)='object' AND NOT coalesce(json_extract(p.data,r.oldPath||'.deleted'),0)
@@ -51,7 +51,7 @@ export async function handoverView(ctx){
     )
     SELECT f.version currentVersion,(SELECT count(*) FROM heads) total,
       (SELECT count(*) FROM closest WHERE depth<=32) projects,EXISTS(SELECT 1 FROM closest WHERE depth>32) truncated,
-      x.project id,x.depth,x.version,x.title,x.category,x.kind,x.state,x.pending,x.segment,x.path,
+      w.payload upstream,x.project id,x.depth,x.version,x.title,x.category,x.kind,x.state,x.pending,x.segment,x.path,
       m.thread,m.revision,m.at,m.payload->>'$.origin.kind' origin,
       CASE WHEN x.pending=0 THEN substr(m.payload->>'$.text',1,240) END text,
       CASE WHEN x.pending=0 THEN substr(m.payload->>'$.result',1,180) END result,
@@ -69,14 +69,14 @@ export async function handoverView(ctx){
       ${ctx.references!==false?"m.payload->'$.verificationRef'":"NULL"} proof,
       json_extract(p.data,x.path||'.analysisMetric') metric,
       coalesce(json_extract(p.data,x.path||'.trackingPlacements'),json_extract(p.data,x.path||'.placements')) places
-    FROM focus f LEFT JOIN located x LEFT JOIN project_memory m ON m.seq=x.seq
+    FROM focus f LEFT JOIN located x LEFT JOIN warnings w ON w.origin=x.seq LEFT JOIN project_memory m ON m.seq=x.seq
       LEFT JOIN visible p ON p.project=x.project
     ORDER BY x.choice,x.priority,x.depth,x.seq DESC`,
-    [company,...(scoped?[company]:[]),...proof,company,size,(Number(page)-1)*size]);
+    [company,...(scoped?[company]:[]),...proof,company,size,(Number(page)-1)*size,...(trace?proof:[])]);
   if(!rows.length||rows[0].currentVersion!==ctx.target.version)conflict();
   const {total,projects,truncated}=rows[0];
   const items=rows.filter(r=>r.id).map(({currentVersion,total,projects,truncated,places,metric,path,pending,reviewed,receipt,proof,
-    text,result,reason,clipped,...item})=>{
+    upstream,text,result,reason,clipped,...item})=>{
     const placements=places?JSON.parse(places):[];
     // Prefer the actual cited scope. A current configuration is context,
     // never proof that the original experiment used the same settings.
@@ -86,7 +86,7 @@ export async function handoverView(ctx){
     const ref=proof&&JSON.parse(proof);
     if(ref)scope.atVerification={method:ref.method,from:ref.from||ref.window?.start||null,
       through:ref.through||ref.window?.end||null,excluded:ref.excluded||0,exploratory:!!ref.exploratory};
-    return {...item,scope,evidence:pending===2?'unavailable':pending?'pending':reviewed?'reviewed':'current',
+    return {...item,...upstreamWarning(upstream),scope,evidence:pending===2?'unavailable':pending?'pending':reviewed?'reviewed':'current',
       ...(!pending?{text,result:result||'',reason:reason||'',clipped:!!clipped}:{})};
   });
   return {enabled:true,items,total,projects,truncated:!!truncated,page:Number(page),next:total>Number(page)*size?Number(page)+1:null};

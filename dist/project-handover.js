@@ -46,7 +46,7 @@ globalThis.ProjectHandover=(()=>{
     return '上溯 '+n.distance+' 期 · '+title(n.title,24)+' · '+where+' · 手记 v'+n.revision;
   }
   function point(n,writing){
-    const review=n.category==='review',warning=review||n.category==='counterexample'||n.category==='blocker';
+    const review=n.category==='review',warning=review||n.upstream&&n.upstream.status!=='reviewed'||n.category==='counterexample'||n.category==='blocker';
     const text=review?(n.evidence==='unavailable'?'原分析暂不可核验，请查阅原项目。':'依据已订正，等待原决定复核。'):
       (n.origin==='agent'?'AI 草稿 · ':'')+n.text+(n.result?' → '+n.result:'')+(n.reason?' · '+n.reason:'')+
         (n.clipped?'…':'')+(n.evidence==='reviewed'?' · 订正后已人工维持':'');
@@ -55,12 +55,12 @@ globalThis.ProjectHandover=(()=>{
       esc(ProjectSpace.path({id:n.id},'memory',n.thread,n.revision))+'">'+source+' ↗</a>':source;
     return '<div class="vh-point'+(warning?' vh-changed':'')+'"><b>'+esc(labels[n.category]||'原记录')+'</b><div>'+
       (text.length>84?'<details><summary>'+esc(title(text,56))+' 展开</summary>'+esc(text)+'</details>':'<span>'+esc(text)+'</span>')+
-      '<small>'+label+'</small></div></div>';
+      '<small>'+label+'</small>'+ProjectImpact.upstream(n.upstream,writing,true)+'</div></div>';
   }
   function checklist(items){
     const has=(...kinds)=>items.some(n=>kinds.includes(n.category));
     return ['## 上期经验复验','- 本期的版位、人群和主指标与上期有哪些差异？',
-      has('review')&&'- 有哪些依据已变化？确认新口径前，哪些判断需要暂缓？',
+      (has('review')||items.some(n=>n.upstream))&&'- 有哪些依据已变化？确认新口径前，哪些判断需要暂缓？',
       has('counterexample')&&'- 之前未获支持的假设，本期准备如何复验？',
       has('decision','supported')&&'- 原决定的适用前提是否仍然成立？什么证据会推翻它？',
       has('question','action','blocker','followup')&&'- 还有哪些问题需要核实？由谁在何时跟进？'
@@ -93,6 +93,7 @@ globalThis.ProjectHandover=(()=>{
         const boundary=data.truncated?'<small>已上溯 32 期，较早的记录需在原项目查看。</small>':'';
         const body=first+more+pager(page,data.next)+boundary;
         const alerts=[...new Set(items.filter(n=>['review','counterexample','blocker'].includes(n.category)).map(n=>labels[n.category]))];
+        if(items.some(n=>n.upstream&&n.upstream.status!=='reviewed'))alerts.unshift('上游变更');
         const markup=writing?'<details data-plan-lessons><summary>上期经验 · '+tally+
           (alerts.length?' <strong>'+alerts.join(' / ')+'</strong>':'')+'</summary><div class="vh-lessons">'+body+
           '<div class="vh-line"><small>只参考原项目。复验清单仅插入本页对应的问题，不复制原文。</small>'+
