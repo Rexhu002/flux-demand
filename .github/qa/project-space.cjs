@@ -617,6 +617,69 @@ async function main(){
     assert.deepEqual(errors,[]);
     console.log('PASS current page only, changed permissions, no stale results and a read-only directory');
 
+    // Use the disposable owner's normal eligibility gates. Hold the personal
+    // review response on the return visit, independently of the analysis.
+    await page.setViewportSize({width:1360,height:840});
+    await page.reload();await today.getByText(/无法关联/).waitFor();
+    const reviewFixture=await page.evaluate(async()=>{
+      const risk=rows.find(r=>r.id===1001),due=rows.find(r=>r.id===1004);
+      const card=(await ProjectBrief.readBrief([risk])).items.find(c=>c.status==='needs_review');
+      return {risk,due,card};
+    });
+    for(const scenario of ['review','subset','page']){
+      await page.goto(url+'/?edition=v2&check='+scenario+'#projects');
+      await q('#project-directory').waitFor();
+      const paged=scenario==='page';
+      assert.ok(await page.evaluate(({risk,due,card,paged})=>{
+        risk.expEnd=revDay(reportToday(),8);risk.collected='';
+        due.expEnd=revDay(reportToday(),-2);due.collected='';due.rank=101;
+        const list=[risk,due];
+        if(paged)for(let i=2;i<=4;i++)list.push({...structuredClone(due),id:2400+i,rank:100+i,
+          title:'待回收 '+i,expEnd:revDay(reportToday(),-i-2)});
+        rows.splice(0,rows.length,...list);workspaceState.records.demands=rows;
+        workspaceState.access.demandVersions=Object.fromEntries(rows.map(r=>[r.id,1]));
+        card.latestAttempt.demandVersion=1;
+        const request=window.fetch;
+        window.fetch=async(input,init)=>{
+          const u=new URL(input.url||input,location.origin),p=u.searchParams;
+          const reply=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
+          if(u.origin!==location.origin||(init?.method||'GET')!=='GET')return request(input,init);
+          if(u.pathname==='/api/project-memory'&&p.get('view')==='reviews'&&p.get('summary')==='projects'){
+            if(window.holdReview)await new Promise(resolve=>{window.finishReview=resolve;});
+            return reply({enabled:true,pending:1,next:null,projects:[{demandId:paged?'1001':'1004',experiments:1,decisions:0}]});
+          }
+          if(u.pathname==='/api/agent/v1/analysis-results'&&p.get('view')==='questions'){
+            const match=!paged&&p.get('ids').split(',').includes('1001');
+            return reply({company:companyId,view:'questions',enabled:true,items:match?[card]:[],totals:match?{1001:1}:{},next:null});
+          }
+          return request(input,init);
+        };
+        ProjectSpace.render();
+        return !demoMode&&ProjectReviews.available(paged?risk:due)&&ProjectBrief.current(card.latestAttempt,risk);
+      },{...reviewFixture,paged}));
+      await panel.getByText('个人复核',{exact:true}).first().waitFor();await todayReady();
+      if(paged)await q('[data-vt-act=next]').click();else await group('review').click();
+      if(scenario==='subset')await scopeButton.click();
+      const expected=paged?['1004']:['1001','1004'];
+      assert.deepEqual((await pageIds()).sort(),expected);
+      await day.click();await q('[data-vb-id]:checked').first().waitFor();
+      assert.deepEqual(await inDraft(),expected);
+      await page.mouse.move(1,1);
+      await page.evaluate(()=>{window.holdReview=true;});
+      await page.goBack();await page.waitForFunction(()=>typeof window.finishReview==='function');await todayReady();
+      await page.keyboard.press('Shift');
+      if(await day.isVisible()&&await day.isEnabled())await day.click();
+      assert.equal(await page.evaluate(()=>location.hash),'#projects',scenario);
+      await page.evaluate(()=>{window.holdReview=false;window.finishReview();});
+      await q('[data-vt-row="1004"]').waitFor();await todayReady();
+      assert.deepEqual((await pageIds()).sort(),expected);
+      if(scenario==='subset')assert.deepEqual(await choices(),expected);
+      await day.click();await q('[data-vb-id]:checked').first().waitFor();
+      assert.deepEqual(await inDraft(),expected);
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS late personal reviews cannot shrink a review group or expand a second-page draft');
+
   }catch(e){
     if(page){
       console.log((await page.locator('body').innerText()).slice(-460));

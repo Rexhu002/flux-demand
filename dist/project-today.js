@@ -147,14 +147,20 @@ globalThis.ProjectToday=(()=>{
     if(liveState&&liveState.key!==mountKey)liveState=null;
     const resume=savedReturn?.key===mountKey?savedReturn:liveState?.key===mountKey?liveState:null;
     let group=resume?.group||'all',page=resume?.page||0,limit=batch,ctrl,snapshot,markup='',busy=false;
-    let restore=resume?.focus||null,restoreDayIds=resume?.dayIds||null,shownPage=0,notice='';
+    let restore=savedReturn?.key===mountKey?savedReturn.focus:null,shownPage=0,notice='';
     let selecting=Boolean(resume?.selecting),selectionNotice='';
+    let returnScope=savedReturn?.key===mountKey&&savedReturn.dayIds?.length?
+      {group:savedReturn.group||'all',page:savedReturn.page||0,ids:[...savedReturn.dayIds],selecting:Boolean(savedReturn.selecting)}:null;
     const explicitIds=new Set(resume?.explicitIds||[]);
     let renderedDayIds=[],preSettleIds=[],lastViewKey='',lastPageEligibleIds=[],lastEffectiveIds=[];
     let dayHovered=false,dayScopeChangedGuard=false,lastAsyncChangeAt=0,remounting=false;
-    let review={},correction={},coverage='',cards=[];
+    let review={},reviewSettled=false,correction={},correctionSettled=false,coverage='',cards=[];
     const openedRows=new Set(resume?.opened);
     const alive=()=>!signal.aborted&&active()&&host.isConnected&&!document.hidden&&stateKey()===mountKey;
+    const canHavePersonalReview=row=>Boolean(row&&globalThis.ProjectReviews?.available?.()&&globalThis.ProjectReviews.available(row));
+    const reviewsFeedActive=()=>Boolean(globalThis.ProjectReviews?.available?.()&&rows.some(r=>globalThis.ProjectReviews.available(r)));
+    const correctionsFeedActive=()=>Boolean(globalThis.ProjectCorrections&&root.querySelector('[data-vc-count]')&&
+      !demoMode&&workspaceState.access?.historyCorrections===true&&workspaceState.access?.managementRole);
     const button=(cmd,title,extra='')=>'<button type="button" data-vt-act="'+esc(cmd)+'" '+extra+'>'+title+'</button>';
     const emitSelection=(isSelecting,count)=>{
       root.dispatchEvent(new CustomEvent('vt-selection-state',{detail:{selecting:Boolean(isSelecting),count:Number(count)||0}}));
@@ -171,42 +177,98 @@ globalThis.ProjectToday=(()=>{
       const pages=Math.max(1,Math.ceil(visible.length/size));
       const hasTracked=work.some(i=>i.row.state==='实验中'&&brief?.eligible(i.row));
       const awaitingExperiments=Boolean(brief?.readBrief&&!snapshot&&hasTracked&&group!=='due');
-      const waitingPage=Boolean(awaitingExperiments&&page>pages-1);
-      // Do not substitute page 0 when a higher requested page is still awaiting experiment receipts.
+      const returnInGroup=Boolean(returnScope&&group===returnScope.group);
+      const returnNeedsExp=Boolean(returnInGroup&&group!=='due'&&brief?.readBrief&&hasTracked);
+      const returnNeedsReviews=Boolean(returnInGroup&&(group==='all'||group==='review')&&reviewsFeedActive());
+      const returnNeedsCorrections=Boolean(returnInGroup&&(group==='all'||group==='review')&&correctionsFeedActive());
+      const waitingReturnFeed=Boolean((returnNeedsExp&&Boolean(snapshot?.error||snapshot?.more))||
+        (returnNeedsReviews&&(!reviewSettled||review.error))||
+        (returnNeedsCorrections&&(!correctionSettled||correction.error)));
+      const waitingPage=Boolean((awaitingExperiments||waitingReturnFeed)&&page>pages-1);
+      // Do not substitute page 0 when a higher requested page is still awaiting experiment, review or correction receipts.
       const currentPage=waitingPage?page:Math.min(page,pages-1);
       const slice=waitingPage?[]:visible.slice(currentPage*size,(currentPage+1)*size);
       const eligible=slice.filter(i=>brief?.eligible(i.row));
       const eligibleIds=eligible.map(i=>String(i.row.id));
-      return {today,items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage};
+      return {today,items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage,
+        returnNeedsExp,returnNeedsReviews,returnNeedsCorrections};
     }
     function pruneExplicit(items,awaitingExperiments){
       if(!explicitIds.size)return 0;
-      const validRows=new Set(rows.filter(r=>brief?.eligible(r)).map(r=>String(r.id)));
+      const byRowId=new Map(rows.map(r=>[String(r.id),r]));
       const allEligible=new Set(items.filter(i=>brief?.eligible(i.row)).map(i=>String(i.row.id)));
       let dropped=0;
       for(const id of [...explicitIds]){
-        if(!validRows.has(id)){explicitIds.delete(id);dropped++;continue;}
+        const row=byRowId.get(id);
+        if(!row||!brief?.eligible(row)){explicitIds.delete(id);dropped++;continue;}
         if(allEligible.has(id))continue;
         if(busy||awaitingExperiments)continue;
-        if(snapshot?.invalidIds?.has(id)){explicitIds.delete(id);dropped++;continue;}
-        const pending=Boolean(snapshot?.unreadIds?.has(id)||snapshot?.failedIds?.has(id)||
-          ((review.error||correction.error)&&lastEffectiveIds.includes(id)));
+        const reviewPossible=canHavePersonalReview(row);
+        if(reviewPossible&&!reviewSettled)continue;
+        const reviewFailed=Boolean(reviewPossible&&review.error);
+        if(snapshot?.invalidIds?.has(id)&&!reviewFailed){explicitIds.delete(id);dropped++;continue;}
+        const pending=Boolean(snapshot?.unreadIds?.has(id)||snapshot?.failedIds?.has(id)||reviewFailed||
+          (correction.error&&lastEffectiveIds.includes(id)));
         if(!pending&&snapshot){explicitIds.delete(id);dropped++;}
       }
       return dropped;
     }
-    function unverifiedExplicit(items,eligibleSet){
-      const empty={failed:[],unread:[],all:[]};
+    function unverifiedExplicit(items,visible,eligibleSet){
+      const empty={failed:[],unread:[],loading:[],reviewFailed:false,all:[]};
       if(!selecting||group==='due'||!explicitIds.size)return empty;
+      const byRowId=new Map(rows.map(r=>[String(r.id),r]));
       const allEligible=new Set(items.filter(i=>brief?.eligible(i.row)).map(i=>String(i.row.id)));
-      const failed=[],unread=[];
+      const groupEligible=new Set(visible.filter(i=>brief?.eligible(i.row)).map(i=>String(i.row.id)));
+      const failed=[],unread=[],loading=[];
+      let reviewFailed=false;
       for(const id of explicitIds){
-        if(eligibleSet.has(id)||allEligible.has(id)||snapshot?.invalidIds?.has(id))continue;
+        if(eligibleSet.has(id))continue;
+        const row=byRowId.get(id);
+        const reviewPossible=(group==='all'||group==='review')&&canHavePersonalReview(row);
+        if(group==='review'&&allEligible.has(id)&&!groupEligible.has(id)){
+          const expectedHere=!returnScope||returnScope.group!=='review'||returnScope.ids.includes(id);
+          if(reviewPossible&&expectedHere){
+            if(!reviewSettled){loading.push(id);continue;}
+            if(review.error){failed.push(id);reviewFailed=true;continue;}
+          }
+          continue;
+        }
+        if(allEligible.has(id))continue;
+        if(reviewPossible&&!reviewSettled){loading.push(id);continue;}
+        if(reviewPossible&&review.error){failed.push(id);reviewFailed=true;continue;}
+        if(snapshot?.invalidIds?.has(id))continue;
         if(snapshot?.unreadIds?.has(id))unread.push(id);
-        else if(snapshot?.failedIds?.has(id)||((review.error||correction.error)&&lastEffectiveIds.includes(id)))failed.push(id);
+        else if(snapshot?.failedIds?.has(id)||(correction.error&&lastEffectiveIds.includes(id)))failed.push(id);
       }
-      return {failed,unread,all:[...failed,...unread]};
+      return {failed,unread,loading,reviewFailed,all:[...loading,...failed,...unread]};
     }
+    function pendingReturnState(currentPage,waitingPage,returnNeedsExp,returnNeedsReviews,returnNeedsCorrections,submitIds){
+      if(!returnScope||(!returnNeedsExp&&!returnNeedsReviews&&!returnNeedsCorrections))
+        return {loading:false,failed:false,unread:false,source:''};
+      const matches=!waitingPage&&currentPage===returnScope.page&&sameIdList(submitIds,returnScope.ids);
+      if(matches)return {loading:false,failed:false,unread:false,source:''};
+      const expLoading=returnNeedsExp&&(busy||!snapshot);
+      const revLoading=returnNeedsReviews&&!reviewSettled;
+      const corrLoading=returnNeedsCorrections&&!correctionSettled;
+      if(expLoading||revLoading||corrLoading){
+        const source=expLoading&&!revLoading&&!corrLoading?'exp':
+          revLoading&&!expLoading&&!corrLoading?'review':
+          corrLoading&&!expLoading&&!revLoading?'correction':'both';
+        return {loading:true,failed:false,unread:false,source};
+      }
+      const expFailed=returnNeedsExp&&Boolean(snapshot?.error);
+      const revFailed=returnNeedsReviews&&Boolean(review.error);
+      const corrFailed=returnNeedsCorrections&&Boolean(correction.error);
+      if(expFailed||revFailed||corrFailed){
+        const source=expFailed&&!revFailed&&!corrFailed?'exp':
+          revFailed&&!expFailed&&!corrFailed?'review':
+          corrFailed&&!expFailed&&!revFailed?'correction':'both';
+        return {loading:false,failed:true,unread:false,source};
+      }
+      if(returnNeedsExp&&snapshot?.more)return {loading:false,failed:false,unread:true,source:'exp'};
+      return {loading:false,failed:false,unread:false,source:''};
+    }
+    const returnFeedLabel=source=>source==='exp'?'实验':source==='correction'?'依据订正':source==='review'?'个人复核':'实验与复核';
     function captureFocus(el=document.activeElement){
       if(!el||!host.contains(el))return null;
       if(el.dataset.vtAct)return {kind:'act',key:el.dataset.vtAct};
@@ -284,7 +346,7 @@ globalThis.ProjectToday=(()=>{
       if(more&&state?.kind!=='summary')more.open=true;
       target.focus({preventScroll:true});
       if(returning){
-        restore=null;restoreDayIds=null;
+        restore=null;
         // The hash router resets scroll after mounting the view.
         requestAnimationFrame(()=>{
           if(alive()&&document.activeElement===target)target.scrollIntoView({block:'nearest',behavior:'instant'});
@@ -295,7 +357,8 @@ globalThis.ProjectToday=(()=>{
       if(!alive())return;
       captureDisclosures();
       host.setAttribute('aria-busy',String(busy));
-      const {items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage}=computeView();
+      const {items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage,
+        returnNeedsExp,returnNeedsReviews,returnNeedsCorrections}=computeView();
       shownPage=currentPage;
       const viewKey=group+':'+shownPage;
       const eligibleSet=new Set(eligibleIds);
@@ -305,8 +368,12 @@ globalThis.ProjectToday=(()=>{
       else if(selecting)pruned=pruneExplicit(items,awaitingExperiments);
       const hasEligible=eligibleIds.length>0;
       const effectiveIds=selecting?eligibleIds.filter(id=>explicitIds.has(id)):eligibleIds;
-      const unverified=unverifiedExplicit(items,eligibleSet);
+      const unverified=unverifiedExplicit(items,visible,eligibleSet);
       const activeUnverified=unverified.all;
+      const submitIds=selecting?effectiveIds:eligibleIds;
+      const pendingReturn=pendingReturnState(shownPage,waitingPage,returnNeedsExp,returnNeedsReviews,returnNeedsCorrections,submitIds);
+      const returnBlocked=pendingReturn.loading||pendingReturn.failed||pendingReturn.unread;
+      const awaitingDefaultScope=Boolean(!selecting&&(awaitingExperiments||pendingReturn.loading));
       const focusState=captureFocus();
       const dayIsHovered=Boolean(dayHovered||host.querySelector('[data-vt-act="day"]:hover,.vt-day-actions:hover'));
       const dayIsFocused=Boolean(focusState?.kind==='act'&&focusState.key==='day');
@@ -317,10 +384,10 @@ globalThis.ProjectToday=(()=>{
         if(dayIsHovered||dayIsFocused)dayScopeChangedGuard=true;
       }
       if(source==='async'){
-        const settled=!busy&&!awaitingExperiments;
+        const settled=!busy&&!awaitingExperiments&&!pendingReturn.loading;
         if(selecting){
-          if(activeUnverified.length&&dayIsFocused)focusOverride='heading';
-          if(!pruned&&!activeUnverified.length&&settled&&!snapshot?.error&&lastViewKey===viewKey){
+          if((activeUnverified.length||returnBlocked)&&dayIsFocused)focusOverride='heading';
+          if(!pruned&&!activeUnverified.length&&!pendingReturn.failed&&!pendingReturn.unread&&settled&&!snapshot?.error&&lastViewKey===viewKey){
             const prevEligibleSet=new Set(lastPageEligibleIds);
             const added=lastPageEligibleIds.length?eligibleIds.filter(id=>!prevEligibleSet.has(id)):[];
             const moved=lastEffectiveIds.filter(id=>!eligibleSet.has(id)&&explicitIds.has(id));
@@ -347,19 +414,35 @@ globalThis.ProjectToday=(()=>{
       }
       let deferRestore=false;
       if(!focusState&&restore?.kind==='act'&&restore.key==='day'&&document.activeElement===document.body){
-        const submitIds=selecting?effectiveIds:eligibleIds;
-        const matched=!awaitingExperiments&&!activeUnverified.length&&shownPage===page&&(!restoreDayIds||sameIdList(submitIds,restoreDayIds));
+        const matched=!awaitingExperiments&&!returnBlocked&&!activeUnverified.length&&
+          !waitingPage&&shownPage===page&&(!returnScope||sameIdList(submitIds,returnScope.ids));
         if(!matched){
-          if(busy||awaitingExperiments)deferRestore=true;
+          if(busy||awaitingExperiments||unverified.loading.length||pendingReturn.loading)deferRestore=true;
           else{
-            notice=unverified.unread.length&&!unverified.failed.length?'尚有已选实验待查，请点「再查实验」后核对':'项目范围已变化，请重新核对';
-            restore=null;restoreDayIds=null;
+            if(!pendingReturn.failed&&!pendingReturn.unread&&!unverified.failed.length&&!unverified.unread.length){
+              notice='项目范围已变化，请重新核对';
+            }
+            restore=null;
             focusOverride='heading';
           }
         }
       }
+      const returnMatched=Boolean(returnScope&&group===returnScope.group&&!waitingPage&&shownPage===returnScope.page&&sameIdList(submitIds,returnScope.ids));
+      const expReady=!returnNeedsExp||(!busy&&Boolean(snapshot)&&!snapshot.error&&!snapshot.more);
+      const reviewsReady=!returnNeedsReviews||(reviewSettled&&!review.error);
+      const correctionsReady=!returnNeedsCorrections||(correctionSettled&&!correction.error);
+      if(returnScope&&!busy&&!awaitingExperiments&&!activeUnverified.length&&
+          (returnMatched||(expReady&&reviewsReady&&correctionsReady))){
+        const scopeMismatch=group===returnScope.group&&!returnMatched;
+        returnScope=null;
+        if(scopeMismatch){
+          if(!notice)notice='项目范围已变化，请重新核对';
+          if(dayIsHovered||dayIsFocused)dayScopeChangedGuard=true;
+          if(dayIsFocused)focusOverride='heading';
+        }
+      }
       const canDay=Boolean(hasEligible&&canBrief);
-      const activeSelect=Boolean(selecting&&canBrief&&(hasEligible||activeUnverified.length));
+      const activeSelect=Boolean(selecting&&canBrief&&(hasEligible||activeUnverified.length||returnBlocked));
       const partialEligible=canDay&&eligible.length<slice.length;
       const onlyRow=eligible.length===1?eligible[0].row:null;
       const dupTitles=similarTitleIds(slice);
@@ -369,21 +452,25 @@ globalThis.ProjectToday=(()=>{
       const tabs=Object.entries(labels).map(([k,label])=>button('tab-'+k,esc(label)+' <b>'+items.filter(i=>match(i,k)).length+'</b>',
         'aria-pressed="'+(group===k)+'"')).join('');
       const dayScopeText=awaitingExperiments?'正在核对实验…':
+        pendingReturn.loading?'正在核对'+returnFeedLabel(pendingReturn.source)+'…':
+        pendingReturn.failed?'暂不带入不完整范围':
+        pendingReturn.unread?'尚有实验待查，暂不带入':
         onlyRow?'本页仅带入「'+onlyRow.title+'」':
         partialEligible?'仅本页在办共享项目 · '+eligible.length+'/'+slice.length:'仅本页在办共享项目';
-      const dayScopeHtml=!awaitingExperiments&&onlyRow?'<span id="vt-day-scope" class="vt-scope-note vt-scope-single" title="'+esc(dayScopeText)+'">'+
+      const dayScopeHtml=!awaitingDefaultScope&&!pendingReturn.failed&&!pendingReturn.unread&&onlyRow?'<span id="vt-day-scope" class="vt-scope-note vt-scope-single" title="'+esc(dayScopeText)+'">'+
         '<span>本页仅带入「</span><span class="vt-scope-name">'+esc(onlyRow.title)+'</span><span>」</span></span>':
         '<span id="vt-day-scope" class="vt-scope-note">'+esc(dayScopeText)+'</span>';
       let dayControl='';
       if(canDay&&!selecting){
+        const defaultBlocked=awaitingDefaultScope||pendingReturn.failed||pendingReturn.unread;
         dayControl='<div class="vt-day-group"><div class="vt-scope-row">'+dayScopeHtml+
-          button('select-open','选范围','class="vt-select-toggle" aria-expanded="false"'+(awaitingExperiments?' disabled':''))+
+          button('select-open','选范围','class="vt-select-toggle" aria-expanded="false"'+(defaultBlocked?' disabled':''))+
           '</div><div class="vt-day-actions">'+
           button('day','带入日会 · '+eligible.length,'class="vt-day" aria-describedby="vt-day-scope"'+
-            (awaitingExperiments?' disabled':'')+' title="仅选入本页在办共享项目，进入草稿核对后再复制"')+
+            (defaultBlocked?' disabled':'')+' title="仅选入本页在办共享项目，进入草稿核对后再复制"')+
           '</div></div>';
       }else if(activeSelect){
-        const dayDisabled=!effectiveIds.length||awaitingExperiments||activeUnverified.length>0;
+        const dayDisabled=!effectiveIds.length||awaitingExperiments||activeUnverified.length>0||returnBlocked;
         dayControl='<div class="vt-day-group"><div class="vt-day-actions">'+
           button('select-cancel','取消<span class="vt-cancel-ext">自选</span>','class="vt-select-cancel" aria-label="取消自选"')+
           button('day','带入已选 · '+effectiveIds.length,'class="vt-day" aria-describedby="vt-select-status"'+
@@ -400,7 +487,7 @@ globalThis.ProjectToday=(()=>{
         const selectedRows=eligible.filter(i=>explicitIds.has(String(i.row.id)));
         const codes=selectedRows.map(i=>'AD-'+i.row.id);
         const fullSummary='已选 '+selectedRows.length+'/'+eligible.length+(codes.length?'：'+codes.join('、'):'')+
-          (activeUnverified.length?'（另 '+activeUnverified.length+' 项'+(unverified.failed.length?'待重试':'待查')+'）':'');
+          (activeUnverified.length?'（另 '+activeUnverified.length+' 项'+(unverified.loading.length?'核对中':unverified.failed.length?'待重试':'待查')+'）':'');
         let summaryHtml='<strong>已选 '+selectedRows.length+'/'+eligible.length+'</strong>';
         if(codes.length){
           const head=codes.slice(0,2).join('、'),tail=codes.slice(2);
@@ -410,21 +497,29 @@ globalThis.ProjectToday=(()=>{
         }
         const refreshErr=Boolean(snapshot?.error&&!snapshot?.denied);
         const liveMsg=awaitingExperiments?'正在核对实验…':
+          unverified.loading.length?'正在核对个人复核，'+unverified.loading.length+' 项已选待确认；已暂停带入':
+          pendingReturn.loading?'正在核对'+returnFeedLabel(pendingReturn.source)+'，原范围待确认；已暂停带入':
           unverified.failed.length&&unverified.unread.length?activeUnverified.length+' 项已选暂未核对，已暂停带入；可重试/再查或清空':
-          unverified.failed.length?'刷新失败，'+unverified.failed.length+' 项已选暂无法核对，已暂停带入；可重试读取或清空':
-          unverified.unread.length?'尚有 '+unverified.unread.length+' 项已选实验待查，已暂停带入；可点「再查」或清空':
+          unverified.failed.length?(unverified.reviewFailed&&!refreshErr?
+            unverified.failed.length+' 项已选暂无法核对，已暂停带入；将自动重试，也可点「清空」':
+            unverified.failed.length+' 项已选暂无法核对，已暂停带入；可点「重试读取」或「清空」'):
+          pendingReturn.failed?(pendingReturn.source==='review'||pendingReturn.source==='correction'?
+            '原范围暂无法核对，已暂停带入；将自动重试，也可点「清空」':
+            '原范围暂无法核对，已暂停带入；可点「重试读取」或「清空」'):
+          unverified.unread.length?'尚有 '+unverified.unread.length+' 项已选实验待查，已暂停带入；可点「再查」或「清空」':
+          pendingReturn.unread?'尚有实验待查，原范围暂未确认，已暂停带入；可点「再查」或「清空」':
           refreshErr?'部分实验刷新失败，当前已选不受影响':
           !selectedRows.length?(selectionNotice?selectionNotice+' · ':'')+'请至少勾选 1 项，或点「取消」带入本页合资格项':
           selectionNotice||'更新不自动增选';
-        const isWarn=Boolean(activeUnverified.length||refreshErr||!selectedRows.length||selectionNotice);
+        const isWarn=Boolean(unverified.failed.length||pendingReturn.failed||unverified.unread.length||pendingReturn.unread||refreshErr||!selectedRows.length||selectionNotice);
         selectBar='<div class="vt-select-bar" data-vt-select-bar><div class="vt-sel-info">'+
           '<span class="vt-sel-scope">仅本页在办共享项目</span>'+
           '<span class="vt-sel-summary" title="'+esc(fullSummary)+'">'+summaryHtml+'</span>'+
           '<span id="vt-select-status" class="vt-sel-msg'+(isWarn?' vt-sel-warn':'')+'" role="status" aria-live="polite">'+esc(liveMsg)+'</span>'+
           '</div><div class="vt-sel-ops">'+
           button('select-all','全选<span class="vt-sel-all-ext">合资格</span>','class="vt-sel-action" aria-label="全选合资格"'+
-            (!hasEligible||(selectedRows.length===eligible.length&&!activeUnverified.length)||awaitingExperiments?' disabled':''))+
-          button('select-clear','清空','class="vt-sel-action"'+((!selectedRows.length&&!activeUnverified.length)||awaitingExperiments?' disabled':''))+
+            (!hasEligible||(selectedRows.length===eligible.length&&!activeUnverified.length)||awaitingExperiments||unverified.loading.length||pendingReturn.loading?' disabled':''))+
+          button('select-clear','清空','class="vt-sel-action"'+((!selectedRows.length&&!activeUnverified.length&&!explicitIds.size)||awaitingExperiments?' disabled':''))+
           '</div></div>';
       }
       const links=slice.map(({row,signals})=>{
@@ -490,9 +585,15 @@ globalThis.ProjectToday=(()=>{
           '<div class="vt-act">'+actionLink(s,'vt-primary')+'</div></div>'+
           extra+'</article>';
       }).join('');
-      const pager=pages>1&&!waitingPage?button('prev','上一页',shownPage?'':'disabled')+'<span class="vt-page-num">'+(shownPage+1)+' / '+pages+'</span>'+button('next','下一页',shownPage+1<pages?'':'disabled'):'';
+      const pager=pages>1&&!waitingPage?button('prev','上一页',shownPage?'':'disabled')+'<span class="vt-page-num">'+(shownPage+1)+' / '+pages+'</span>'+button('next','下一页',shownPage+1<pages?'':'disabled'):
+        waitingPage&&(pendingReturn.failed||pendingReturn.unread)&&shownPage>0?button('first-page','查看第 1 页'):'';
       const range=[notice,(busy||awaitingExperiments)&&!snapshot&&links?'正在核对实验…':coverage,...issues].filter(Boolean).join(' · ');
       const emptyText=busy||awaitingExperiments?'正在核对实验…':
+        pendingReturn.loading?'正在核对'+returnFeedLabel(pendingReturn.source)+'…':
+        pendingReturn.failed?(pendingReturn.source==='review'||pendingReturn.source==='correction'?
+          '暂时无法核对第 '+(shownPage+1)+' 页范围，将自动重试，也可查看第 1 页或切换分组':
+          '暂时无法核对第 '+(shownPage+1)+' 页范围，可点「重试读取」、查看第 1 页或切换分组'):
+        pendingReturn.unread?'尚有实验待查，暂时无法核对第 '+(shownPage+1)+' 页范围，可点「再查」、查看第 1 页或切换分组':
         snapshot?.denied?'当前账号无权查看部分实验，无法确认全部事项':
         hasError?'部分来源读取失败，暂时无法确认当前范围事项':
         snapshot?.miss?'部分项目版本待核对，暂时无法确认全部事项':
@@ -508,14 +609,14 @@ globalThis.ProjectToday=(()=>{
         '<div class="vt-tabs" role="group" aria-label="按事项查看" title="按项目计数，同一项目可以有多类事项">'+tabs+'</div></div>'+
         dayControl+'</div>'+selectBar+
         (links?'<div class="vt-rows">'+links+'</div>':'<p class="vt-empty'+(hasError?' vt-empty-error':'')+'">'+esc(emptyText)+'</p>')+foot;
-      if(awaitingExperiments){
+      if(awaitingExperiments||returnBlocked){
         preSettleIds=[...eligibleIds];
         renderedDayIds=[];
       }else{
         preSettleIds=[];
         renderedDayIds=selecting?[...effectiveIds]:[...eligibleIds];
       }
-      if(!busy&&!awaitingExperiments&&!snapshot?.error&&!activeUnverified.length){
+      if(!busy&&!awaitingExperiments&&!returnBlocked&&!snapshot?.error&&!activeUnverified.length){
         lastViewKey=viewKey;lastPageEligibleIds=[...eligibleIds];lastEffectiveIds=[...effectiveIds];
       }
       syncLiveState();
@@ -531,8 +632,8 @@ globalThis.ProjectToday=(()=>{
     }
     function clear(){
       captureDisclosures();
-      ctrl?.abort();busy=false;review={};correction={};cards=[];renderedDayIds=[];preSettleIds=[];
-      lastViewKey='';lastPageEligibleIds=[];lastEffectiveIds=[];dayHovered=false;dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+      ctrl?.abort();busy=false;review={};reviewSettled=false;correction={};correctionSettled=false;cards=[];renderedDayIds=[];preSettleIds=[];
+      returnScope=null;lastViewKey='';lastPageEligibleIds=[];lastEffectiveIds=[];dayHovered=false;dayScopeChangedGuard=false;lastAsyncChangeAt=0;
       coverage='';snapshot=null;
       host.removeAttribute('aria-busy');
       host.removeAttribute('data-vt-selecting');
@@ -608,8 +709,9 @@ globalThis.ProjectToday=(()=>{
       if(brief?.readBrief)void refresh();else render('async');
     }
     // A slow response must not take focus away from the user's next action.
+    // Keep returnScope intact so pointer/keyboard input cannot submit a partial list.
     if(restore)for(const type of ['pointerdown','keydown','wheel','touchstart'])
-      document.addEventListener(type,()=>{restore=null;restoreDayIds=null;},{once:true,signal,capture:true,passive:true});
+      document.addEventListener(type,()=>{restore=null;},{once:true,signal,capture:true,passive:true});
     host.addEventListener('pointerover',e=>{
       if(e.target.closest?.('[data-vt-act="day"],.vt-day-actions'))dayHovered=true;
     },{signal,passive:true});
@@ -621,14 +723,14 @@ globalThis.ProjectToday=(()=>{
       const box=e.target.closest('input[data-vt-pick]');
       if(!box||!alive()||!selecting)return;
       const id=box.dataset.vtPick;
-      notice='';selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+      returnScope=null;notice='';selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
       if(box.checked)explicitIds.add(id);else explicitIds.delete(id);
       render('user');
     },{signal});
     host.addEventListener('keydown',e=>{
       if(e.key==='Escape'&&selecting&&alive()&&!document.querySelector('dialog[open]')){
         e.preventDefault();e.stopPropagation();
-        selecting=false;explicitIds.clear();selectionNotice='';notice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        returnScope=null;selecting=false;explicitIds.clear();selectionNotice='';notice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
         render('user',{fallbackFocus:'select-open'});
       }
     },{signal});
@@ -637,7 +739,7 @@ globalThis.ProjectToday=(()=>{
       if(codeBtn&&host.contains(codeBtn)&&alive()&&selecting){
         e.preventDefault();e.stopPropagation();
         const id=codeBtn.dataset.vtToggleCode;
-        notice='';selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        returnScope=null;notice='';selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
         if(explicitIds.has(id))explicitIds.delete(id);else explicitIds.add(id);
         render('user');
         return;
@@ -661,7 +763,9 @@ globalThis.ProjectToday=(()=>{
       }
       if(k==='select-open'){
         const live=computeView();
-        if(live.awaitingExperiments||!live.eligibleIds.length||!brief?.openSelection)return;
+        const liveReturn=pendingReturnState(live.currentPage,live.waitingPage,live.returnNeedsExp,live.returnNeedsReviews,live.returnNeedsCorrections,live.eligibleIds);
+        if(live.awaitingExperiments||liveReturn.loading||liveReturn.failed||liveReturn.unread||!live.eligibleIds.length||!brief?.openSelection)return;
+        returnScope=null;
         selecting=true;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
         explicitIds.clear();
         for(const id of live.eligibleIds)explicitIds.add(id);
@@ -669,13 +773,16 @@ globalThis.ProjectToday=(()=>{
         return;
       }
       if(k==='select-cancel'){
-        selecting=false;explicitIds.clear();selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        returnScope=null;selecting=false;explicitIds.clear();selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
         render('user',{fallbackFocus:'select-open'});
         return;
       }
       if(k==='select-all'){
         const live=computeView();
-        if(live.awaitingExperiments)return;
+        const liveEffective=live.eligibleIds.filter(id=>explicitIds.has(id));
+        const liveReturn=pendingReturnState(live.currentPage,live.waitingPage,live.returnNeedsExp,live.returnNeedsReviews,live.returnNeedsCorrections,liveEffective);
+        if(live.awaitingExperiments||liveReturn.loading)return;
+        returnScope=null;
         explicitIds.clear();
         for(const id of live.eligibleIds)explicitIds.add(id);
         selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
@@ -683,15 +790,21 @@ globalThis.ProjectToday=(()=>{
         return;
       }
       if(k==='select-clear'){
-        explicitIds.clear();selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        returnScope=null;explicitIds.clear();selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
         render('user');
         return;
       }
       if(k==='day'){
         const live=computeView();
-        if(live.awaitingExperiments){
-          notice='正在核对实验，请稍候';
+        const liveEligibleSet=new Set(live.eligibleIds);
+        const liveEffective=selecting?live.eligibleIds.filter(id=>explicitIds.has(id)):live.eligibleIds;
+        const liveReturn=pendingReturnState(live.currentPage,live.waitingPage,live.returnNeedsExp,live.returnNeedsReviews,live.returnNeedsCorrections,liveEffective);
+        if(live.awaitingExperiments||liveReturn.loading){
           render('user');
+          return;
+        }
+        if(liveReturn.failed||liveReturn.unread){
+          render('user',{fallbackFocus:'heading'});
           return;
         }
         if(dayScopeChangedGuard||(lastAsyncChangeAt&&Date.now()-lastAsyncChangeAt<800)){
@@ -700,14 +813,12 @@ globalThis.ProjectToday=(()=>{
           render('user',{fallbackFocus:'day'});
           return;
         }
-        const liveEligibleSet=new Set(live.eligibleIds);
         if(selecting){
-          const liveUnverified=unverifiedExplicit(live.items,liveEligibleSet).all;
+          const liveUnverified=unverifiedExplicit(live.items,live.visible,liveEligibleSet).all;
           if(liveUnverified.length){
             render('user',{fallbackFocus:'heading'});
             return;
           }
-          const liveEffective=live.eligibleIds.filter(id=>explicitIds.has(id));
           if(!sameIdList(liveEffective,renderedDayIds)){
             pruneExplicit(live.items,live.awaitingExperiments);
             if(!live.eligibleIds.length){
@@ -748,10 +859,11 @@ globalThis.ProjectToday=(()=>{
       if(k.startsWith('tab-')){
         const nextGroup=k.slice(4);
         dayScopeChangedGuard=false;lastAsyncChangeAt=0;
-        if(nextGroup!==group){group=nextGroup;page=0;selectionNotice='';}
+        if(nextGroup!==group){group=nextGroup;page=0;selectionNotice='';returnScope=null;}
       }
-      if(k==='next'){page=shownPage+1;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;}
-      if(k==='prev'){page=shownPage-1;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;}
+      if(k==='first-page'){page=0;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;returnScope=null;}
+      if(k==='next'){page=shownPage+1;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;returnScope=null;}
+      if(k==='prev'){page=shownPage-1;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;returnScope=null;}
       render('user');
     },{signal});
     const timer=setInterval(refresh,60000);
@@ -766,7 +878,7 @@ globalThis.ProjectToday=(()=>{
     window.addEventListener('pagehide',()=>{liveState=null;returnTo=null;clear();},{signal});
     window.addEventListener('pageshow',e=>{if(e.persisted)handleResume();},{signal});
     render('init');void refresh();
-    return {reviews:r=>{review=r;render('async');},corrections:c=>{correction=c;render('async');}};
+    return {reviews:r=>{review=r;reviewSettled=true;render('async');},corrections:c=>{correction=c;correctionSettled=true;render('async');}};
   }
   return {slot,rank,mount,reset};
 })();
