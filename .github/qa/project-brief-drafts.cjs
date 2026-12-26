@@ -109,6 +109,49 @@ module.exports=async function drafts({url,password,client,snapshot,result,owner}
     assert.ok(requests.filter(([,path,params])=>path==='/api/project-memory'&&params.has('brief'))
       .every(([,path,params])=>params.get('ids').split(',').length<=12));
     console.log('PASS dated day/week drafts, cross-page selection, rechecked receipt and follow-up, opt-in partial copy, 1360/390/320 px');
+
+    // The real connector only covers 1001. Expired observation windows put
+    // twelve other experiments ahead of its overdue follow-up. Moving those
+    // windows forward reverses the batches without changing any grants.
+    await page.unroute('**/api/project-memory?*');
+    await page.setViewportSize({width:1360,height:880});
+    const running=db.records.demands.find(v=>v.id===1001);
+    const batches=async(first,revision)=>{
+      const changes=extra.slice(0,12).map(({k,v})=>({c:'demands',k,v:{...running,id:v.id,title:v.title,
+        expEnd:first?day(3):day(-2),experimentArms:running.experimentArms.map((a,i)=>({...a,sid:'trial-'+k+'-'+i}))}}));
+      await owner('/api/workspace',{revision,changes});
+      await page.goto(url+'/?edition=v2&inspection='+(first?'first':'last')+'#projects');
+    };
+    const more=q('[data-vt-act=more]'),directory=q('[data-vt]'),entry=q('[data-vt-row="1001"]');
+    const inspect=entry.getByRole('link',{name:/核对数据/});
+    const load=async first=>{
+      const start=requests.length;
+      await more.waitFor();
+      if(first)await inspect.waitFor();
+      else assert.equal(await inspect.count(),0);
+      await more.click();
+      await more.waitFor({state:'hidden'});
+      await inspect.waitFor();
+      const calls=requests.slice(start).filter(([,path,p])=>path==='/api/agent/v1/analysis-results'&&p.has('ids'));
+      const last=calls.at(-1)[2].get('ids').split(',');
+      assert.equal(last.length,1);
+      assert.equal(last.includes('1001'),!first);
+      assert.doesNotMatch(await directory.innerText(),/分析回传未启用|读取失败/);
+      assert.match(await entry.innerText(),/线索有效率/);
+      assert.deepEqual(errors,[]);
+    };
+    await batches(false,db.revision+2);
+    await load(false);
+    await directory.screenshot({path:join(out,'today-late-grant.png'),animations:'disabled'});
+    await inspect.click();
+    await q('[data-vb-slot]').getByText(/依据已有修订/).waitFor();
+    await page.goBack();
+    await load(false);
+    await batches(true,db.revision+3);
+    await load(true);
+    await directory.screenshot({path:join(out,'today-early-grant.png'),animations:'disabled'});
+    assert.equal((await owner('/api/workspace')).revision,db.revision+4);
+    console.log('PASS 13 active projects, unauthorized first or last batch, authorized analysis remains reachable after returning');
   }catch(e){
     console.log(errors,await q('#project-space').innerText().catch(()=>''));
     await page.screenshot({path:join(out,'draft-failure.png')});throw e;
