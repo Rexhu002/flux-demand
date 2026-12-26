@@ -104,7 +104,8 @@ globalThis.ProjectSpace=(()=>{
     const briefLink=globalThis.ProjectBrief?.link()||'',attentionLink=ProjectAttention.link();
     const secondaryTools=briefLink+attentionLink+btn('pool',icon('calendar')+' 需求池与排期');
     const singleTool=!writable&&!briefLink&&!attentionLink;
-    const summary=workspaceState.access?.publicReadOnly?'':'<p>在办 '+current.length+' 项 · 今日及逾期 '+current.filter(c=>c.due).length+' 项</p>';
+    const summary=workspaceState.access?.publicReadOnly?'<span class="v-badge">只读</span>':
+      '<p>在办 '+current.length+' 项 · 今日及逾期 '+current.filter(c=>c.due).length+' 项</p>';
     const header='<div class="v-line v-lead vd-lead'+(singleTool?' vd-lead-compact':'')+'"><div class="vd-head-main"><h1>项目空间</h1>'+summary+'</div>'+
       '<div class="v-tools vd-tools"><div class="vd-nav-tools">'+secondaryTools+'</div>'+(writable?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
     return header+(globalThis.ProjectToday?.slot()||'')+(cards?'<nav class="v-resume vd-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+

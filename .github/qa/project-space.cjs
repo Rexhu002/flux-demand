@@ -350,6 +350,7 @@ async function main(){
     assert.equal(await today.count(),0);
     assert.equal(await q('[data-vt-act=retry]').count(),0);
     await page.evaluate(()=>{workspaceState.access.publicReadOnly=true;ProjectSpace.render();});
+    await q('.v-lead').getByText('只读',{exact:true}).waitFor();
     await search.fill('空结果与只读演练');
     await q('.v-empty').getByRole('button',{name:'清空搜索'}).waitFor();
     assert.equal(await q('[data-vt],[data-v2=create],.v-lead a[href="#projects/morning"]').count(),0);
