@@ -150,7 +150,8 @@ globalThis.ProjectToday=(()=>{
     let restore=savedReturn?.key===mountKey?savedReturn.focus:null,shownPage=0,notice='';
     let selecting=Boolean(resume?.selecting),selectionNotice='';
     let returnScope=savedReturn?.key===mountKey&&savedReturn.dayIds?.length?
-      {group:savedReturn.group||'all',page:savedReturn.page||0,ids:[...savedReturn.dayIds],selecting:Boolean(savedReturn.selecting)}:null;
+      {group:savedReturn.group||'all',page:savedReturn.page||0,ids:[...savedReturn.dayIds],selecting:Boolean(savedReturn.selecting)}:
+      resume?.returnScope?{...resume.returnScope,ids:[...resume.returnScope.ids]}:null;
     const explicitIds=new Set(resume?.explicitIds||[]);
     let renderedDayIds=[],preSettleIds=[],lastViewKey='',lastPageEligibleIds=[],lastEffectiveIds=[];
     let dayHovered=false,dayScopeChangedGuard=false,lastAsyncChangeAt=0,remounting=false;
@@ -167,7 +168,8 @@ globalThis.ProjectToday=(()=>{
     };
     function syncLiveState(){
       if(stateKey()!==mountKey){liveState=null;return;}
-      liveState={key:mountKey,group,page,opened:[...openedRows],selecting,explicitIds:selecting?[...explicitIds]:[]};
+      liveState={key:mountKey,group,page,opened:[...openedRows],selecting,explicitIds:selecting?[...explicitIds]:[],
+        returnScope:returnScope?{group:returnScope.group,page:returnScope.page,ids:[...returnScope.ids],selecting:returnScope.selecting}:null};
     }
     function computeView(){
       const today=reportToday(),work=projectProgress.list(rows,feedbackRecords(),today);
@@ -630,10 +632,12 @@ globalThis.ProjectToday=(()=>{
       else if(changed&&focusState)restoreFocus(focusState,false);
       else if(restore&&!deferRestore&&document.activeElement===document.body)restoreFocus(restore,true);
     }
-    function clear(){
+    function clear(keepReturnScope=false){
       captureDisclosures();
       ctrl?.abort();busy=false;review={};reviewSettled=false;correction={};correctionSettled=false;cards=[];renderedDayIds=[];preSettleIds=[];
-      returnScope=null;lastViewKey='';lastPageEligibleIds=[];lastEffectiveIds=[];dayHovered=false;dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+      if(!keepReturnScope)returnScope=null;
+      else restore=null;
+      lastViewKey='';lastPageEligibleIds=[];lastEffectiveIds=[];dayHovered=false;dayScopeChangedGuard=false;lastAsyncChangeAt=0;
       coverage='';snapshot=null;
       host.removeAttribute('aria-busy');
       host.removeAttribute('data-vt-selecting');
@@ -699,7 +703,7 @@ globalThis.ProjectToday=(()=>{
       if(stateKey()!==mountKey){
         if(remounting)return;
         remounting=true;
-        returnTo=null;liveState=null;
+        returnTo=null;liveState=null;returnScope=null;
         const currentRoute=ProjectSpace.route(location.hash||'#projects');
         if(currentRoute&&!currentRoute[1]&&!currentRoute[2]){
           queueMicrotask(()=>{if(!signal.aborted&&host.isConnected&&!document.hidden)ProjectSpace.render();});
@@ -874,7 +878,7 @@ globalThis.ProjectToday=(()=>{
       clear();
       root.dispatchEvent(new CustomEvent('vt-unmount'));
     },{once:true});
-    document.addEventListener('visibilitychange',()=>document.hidden?clear():handleResume(),{signal});
+    document.addEventListener('visibilitychange',()=>document.hidden?clear(true):handleResume(),{signal});
     window.addEventListener('pagehide',()=>{liveState=null;returnTo=null;clear();},{signal});
     window.addEventListener('pageshow',e=>{if(e.persisted)handleResume();},{signal});
     render('init');void refresh();
