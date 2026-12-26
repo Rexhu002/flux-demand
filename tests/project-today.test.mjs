@@ -23,3 +23,9 @@ test('today rejects unrelated, private, archived and past analyses; keeps risk e
   assert.deepEqual(result.map(i=>i.row.id),[5]);
   assert.match(result[0].signals[0].text,/有效成本反向/);
 });
+test('triage distinguishes the two DID windows when only baseline coverage is incomplete',()=>{
+  const c=card(1,'partial');
+  Object.assign(c.latestAttempt,{scope:{did:{}},baseline:{coveredDays:2,eligibleDays:3},coveredDays:3});
+  const result=rank([],records,'2026-10-06',{cards:[c]});
+  assert.match(result[0].signals[0].text,/DID .*空转 2\/3 天 · 干预后 3\/3 天/);
+});

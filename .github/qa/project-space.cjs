@@ -63,7 +63,10 @@ async function main(){
     await shot('today-narrow');
     await page.setViewportSize({width:1360,height:840});
     console.log('PASS today groups a project once, opens the pending question, carries the filtered project into an unsent daily draft, and fits at 320px');
+    await q('[data-v-scope="已结束"]').click();await today.waitFor();
+    await q('[data-v-scope="进行中"]').click();
     await q('.v-list [aria-label="搜索项目"]').fill('推荐卡排序');
+    await today.getByText(/无法关联/).waitFor();
     await q('.v-table-row').click();
     await q('.v-priority').waitFor();
     await shot('overview');

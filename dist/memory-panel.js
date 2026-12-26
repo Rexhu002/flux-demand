@@ -246,7 +246,9 @@ globalThis.MemoryPanel=(()=>{
     window.location.hash=path(row,n.id);
   }
   function directory(root,selected,onRecord){
-    unmount();
+    // The directory search and status controls replace rows only. Full page
+    // teardown belongs to renderPage, not to this local list refresh.
+    cleanup?.();cleanup=null;summary=null;
     if(!selected.length)return;
     const key=ProjectSpace.userKey(),byId=new Map(selected.map(r=>[String(r.id),r]));
     const queue=new Set(),selector='[data-memory-row]',visible=new Set();

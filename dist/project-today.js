@@ -40,7 +40,8 @@ globalThis.ProjectToday=(()=>{
       const risk=c.status==='needs_review'||issue||a.leadReview?.attention;
       if(!risk&&c.status==='ready')continue;
       const detail=a.leadReview?.attention?a.leadReview.summary:issue?[issue.label,issue.value==null?'':issue.value+(issue.unit||'')].join(' '):
-        a.provenance.coverage==='no_data'?'已产出无数据':a.coveredDays+'/'+a.eligibleDays+' 天可用';
+        a.provenance.coverage==='no_data'?'已产出无数据':
+        (a.baseline?'空转 '+a.baseline.coveredDays+'/'+a.baseline.eligibleDays+' 天 · 干预后 ':'')+a.coveredDays+'/'+a.eligibleDays+' 天可用';
       add(c.demandId,{type:risk?'review':'wait',priority:risk?2:5,tag:risk?'数据复核':'等数据',
         text:(a.scope?.did?'DID · ':'')+c.question.label+' · '+detail,action:risk?'核对数据':'看覆盖',path:'experiments/q-'+c.key});
     }
@@ -109,13 +110,13 @@ globalThis.ProjectToday=(()=>{
         AbortSignal.any([req,AbortSignal.timeout(15000)]):req;
       busy=true;render();
       const result=[];
-      let partial=0,miss=0,enabled=true,failed=0;
+      let partial=0,miss=0,unavailable=0,failed=0;
       for(let i=0;i<wanted.length;i+=batch){
         const chunk=wanted.slice(i,i+batch);
         try{
           const data=await brief.readBrief(chunk,readSignal);
           if(!alive()||req.aborted)return;
-          if(data.enabled===false){enabled=false;break;}
+          if(data.enabled===false){unavailable+=chunk.length;continue;}
           for(const row of chunk){
             const qs=data.items.filter(c=>c.demandId===String(row.id));
             const total=data.totals?.[row.id]??qs.length;
@@ -127,10 +128,10 @@ globalThis.ProjectToday=(()=>{
         }catch{if(req.aborted)return;failed+=chunk.length;}
       }
       if(!alive()||req.aborted)return;
-      busy=false;cards=enabled?result:[];
-      snapshot={more:enabled?list.length-wanted.length:0,error:failed};
-      coverage=!enabled?'分析回传未启用':list.length?[demoMode?'模拟分析':'实验回传',
-        '已查 '+(wanted.length-failed-miss)+'/'+list.length+' 项',partial&&partial+' 项仅列最近 4 题',
+      busy=false;cards=result;
+      snapshot={more:list.length-wanted.length,error:failed};
+      coverage=list.length?[demoMode?'模拟分析':'实验回传',
+        '已查 '+(wanted.length-failed-miss-unavailable)+'/'+list.length+' 项',unavailable&&unavailable+' 项暂无可读取的分析应用',partial&&partial+' 项仅列最近 4 题',
         miss&&miss+' 项版本待核对',failed&&failed+' 项读取失败'].filter(Boolean).join(' · '):'暂无在跑的共享实验';
       render();
     }

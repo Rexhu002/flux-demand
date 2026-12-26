@@ -43,11 +43,11 @@ globalThis.ProjectBrief=(()=>{
   const current=(a,row)=>a&&a.demandId===String(row.id)&&a.demandVersion&&a.demandVersion===(demoMode?'demo':workspaceState.access.demandVersions?.[row.id])&&
     (a.historical||a.segment===activeSegment(row).number);
   const label=q=>(q.latestAttempt.scope.did?'DID · ':'')+(q.question.origin==='skill'?analysisView(q.latestAttempt).lead?.label||q.question.label:q.question.label);
-  const short=(a,status)=>[a.historical?'历史配置':date(a.generatedAt)!==reportToday()?'此前回传':'',
+  const short=(a,status)=>[a.historical?'历史配置':date(a.receivedAt||a.generatedAt)!==reportToday()?(a.receivedAt?'此前回传':'此前生成'):'',
     status==='needs_review'?'待复核':a.provenance.coverage==='complete'?'已出数':coverage[a.provenance.coverage]].filter(Boolean).join(' · ');
   function tag(a,status){
     const tone=a.provenance.coverage==='pending'?' vb-wait':
-      a.historical||status==='needs_review'||a.provenance.coverage!=='complete'||date(a.generatedAt)!==reportToday()?' vb-warn':'';
+      a.historical||status==='needs_review'||a.provenance.coverage!=='complete'||date(a.receivedAt||a.generatedAt)!==reportToday()?' vb-warn':'';
     return '<span class="vb-tag'+tone+'">'+esc(short(a,status))+'</span>';
   }
   const dimensionLabels={primaryMetric:'主指标',skillVersion:'方法版本',provider:'数据来源',startDate:'开始日',
@@ -243,7 +243,7 @@ globalThis.ProjectBrief=(()=>{
         (q?.attemptCount>1?btn('topic','本题记录 · '+q.attemptCount):'')+btn('all','全部历史')+btn('read','重新读取'):
         btn('read','返回当前分析');
       const choices=records.map(x=>'<option value="'+esc(x.id)+'"'+(x===a?' selected':'')+'>'+esc('第 '+x.segment+' 段 · '+
-        time(x.generatedAt)+' · '+(x.question?.label||x.skill.id)+' · '+short(x,x.status))+'</option>').join('');
+        time(x.generatedAt)+(x.scope.did?' · DID · ':' · 普通实验 · ')+(x.question?.label||x.skill.id)+' · '+short(x,x.status))+'</option>').join('');
       const history=past?'<div class="vb-past"><div class="v-line"><strong>'+
         esc(mode==='brief'?'简报当时的分析':mode==='reference'?prior:mode==='topic'?label(q)+' · 历次记录':'全部分析记录')+'</strong><div class="v-tools">'+
         (records.length>1?'<select aria-label="查看历次分析">'+choices+'</select>':'')+(historyPage>1?btn('prev','上一页'):'')+
@@ -590,7 +590,7 @@ globalThis.ProjectBrief=(()=>{
       content.innerHTML=page.map(i=>briefItem(i,visit)).join('');
       if(!page.length)info.textContent=items.length?'本页摘要未见变化。可取消筛选或翻页查看。':'当前范围暂无在办的共享项目。';
       else if(draft.skipped)info.textContent=draft.skipped+' 项未核对。请重新读取。'+(draft.count?'也可在查看草稿后跳过未核对项。':'');
-      else info.textContent=(visit.format==='brief'?(page.some(i=>i.enabled)?scope+' '+count+' 个项目有本段分析。':'尚未启用分析应用。'):
+      else info.textContent=(visit.format==='brief'?(page.some(i=>i.enabled)?scope+' '+count+' 个项目有本段分析。':'本页项目暂无可读取的分析应用。'):
         '动态按保存或回传日摘录，快照保留原统计期。')+'每项最多列 4 个分析问题，各取一项主口径指标。复制不含推断和建议。';
       controls();
       if(restore){
