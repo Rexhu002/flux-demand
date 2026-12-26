@@ -1,3 +1,4 @@
+import {agentSourceGuard} from './analysis-questions.mjs';
 import {correctionView} from './project-corrections.mjs';
 import {lineageView,citationView} from './project-lineage.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -23,17 +24,23 @@ const historyHandlers={corrections:correctionView,lineage:lineageView,citations:
 export const isProjectHistoryView=name=>Object.hasOwn(historyHandlers,name);
 // Reuse the same read fence for the tiny document citation hint included
 // with a local version check. No source IDs or labels leave that check.
-export function sharedProjects(company,actor){
+// The service scope only narrows the Web graph. Each step must be explicitly
+// granted, including finished predecessors reached from an active project.
+export function sharedProjects(company,actor,service=null){
+  const guard=agentSourceGuard(company,service);
   const grant=actor.entitlement,scoped=company!=='default';
   const cte=`WITH RECURSIVE visible AS NOT MATERIALIZED (
     SELECT d.record_id project,d.record_version version,d.payload data
     FROM ${scoped?'company_records':'workspace_records'} d
     WHERE ${scoped?'d.company_id=? AND ':''} d.collection='demands' AND coalesce(d.payload->>'$.visibility','')<>'private'
       AND NOT EXISTS(SELECT 1 FROM demand_visibility a WHERE a.company_id=? AND a.demand_id=CAST(d.record_id AS INTEGER) AND a.is_private=1)
+      ${service?`AND d.record_id IN (SELECT value FROM json_each(?))
+        AND NOT coalesce(d.payload->>'$.archived',0)${guard.sql}`:''}
       ${grant?`AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
         AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:''}
     )`;
-  const keys=[...(scoped?[company]:[]),company,...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[])];
+  const keys=[...(scoped?[company]:[]),company,
+    ...(service?[JSON.stringify(service.demandIds),...guard.args]:[]),...(grant?[company,grant.revision,grant.expiresAt,grant.expiresAt]:[])];
   return {cte,keys};
 }
 export async function projectHistoryApi(request,db,company,actor,author,sources){

@@ -1,5 +1,6 @@
 import {projectAnalysisReader,analysisMemoryProjection} from './analysis-questions.mjs';
 import {agentMaterialContext,submitMaterial} from './project-materials.mjs';
+import {agentProjectHistory,agentReportReferences} from './agent-evidence.mjs';
 import {projectHistoryPolicy} from './project-history.mjs';
 import {readDecisionChanges} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
@@ -11,7 +12,8 @@ import '../dist/memory-model.js';
 
 // These grants are opt-in. In particular an existing IM source never gains read access.
 export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read',
-  'project.materials.read','project.materials.record','project.materials.summary','project.memory.read','project.memory.lookup','analysis.submit'];
+  'project.materials.read','project.materials.record','project.materials.summary','project.memory.read','project.memory.lookup',
+  'project.lineage.read','project.references.read','analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){
   const query=async(ctx,sql,args)=>(await ctx.db.prepare(sql).bind(...args).all()).results;
   const bad=()=>agentFail(422,'请核对项目编号、状态与分页参数');
@@ -186,6 +188,20 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       return agentReply(read.result);
     }
     if(!ctx.service?.actions.includes('project.context.read'))denied();
+    const index=/^projects\/(\d+)\/(lineage|citations|references)$/.exec(route);
+    if(!body&&index){
+      const [,id,view]=index,grants=ctx.service.actions;
+      if(!grants.includes(view==='references'?'project.references.read':'project.lineage.read'))denied();
+      if(view==='citations'&&!['project.memory.read','project.materials.read'].every(a=>grants.includes(a)))denied();
+      const page=options(params,['page']);
+      if(page>100000)bad();
+      const base=scoped(ctx,id),fields=view==='references'?',d.payload':'';
+      const [record]=await query(ctx,`SELECT d.record_version version${fields} ${base.sql}`,base.args);
+      if(!record)agentMissing();
+      const result=view==='references'?agentReportReferences(JSON.parse(record.payload),page):
+        await agentProjectHistory(ctx,id,view,record,page,agentConflict);
+      return agentReply({schemaVersion:1,company:ctx.company,demandId:id,demandVersion:record.version,...result});
+    }
     const doc=/^projects\/(\d+)\/material-receipts$/.exec(route);
     if(body&&doc){
       options(params,[]);

@@ -5,6 +5,7 @@ import {validateProjectAnalysis} from './contract.mjs';
 const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
+    'lineage id [page]','citations id [page]','references id [page]',
     'review id','note id thread version','changes id thread version','questions id [page]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
@@ -63,6 +64,10 @@ async function execute([cmd,id,...rest]){
       else if(!a.sids)fail('MISSING_GRANT','当前应用没有 SID 读取权限。');
     }
     return info;
+  }
+  if(['lineage','citations','references'].includes(cmd)){
+    args(rest.length<=1&&page(rest[0])<=100000);
+    return client[cmd](id,page(rest[0]));
   }
   if(cmd==='review'){args(!rest.length);return client.readReview(id);}
   if(cmd==='note'||cmd==='changes'){
