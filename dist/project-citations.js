@@ -34,6 +34,7 @@ globalThis.ProjectCitations=(()=>{
     if(link.type==='memory'&&head.state==='withdrawn')return {text:'手记已撤回'};
     if(!Number.isSafeInteger(head.version)||head.version<link.version)return {text:'未找到所引版本'};
     const doc=link.type==='docs',archived=doc&&head.archived;
+    if(!doc&&head.evidencePending&&head.version===link.version)return {text:'依据已变，待复核',issue:true};
     if(head.version===link.version)return archived?{text:'文档已归档'}:null;
     const lost=doc&&head.previous?.version!==link.version&&!retained;
     const review=!doc&&['refuted','supported','resolved'].includes(head.state)?FlowMemory.states[head.state]:'';

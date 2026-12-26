@@ -159,3 +159,27 @@ test('weekly lookup is exact, bounded and never shares the original correction o
   await h.save({...row,visibility:'private',state:'已结束'});
   assert.deepEqual((await read(links(list))).items,[]);
 });
+test('a corrected decision is qualified in its project, exact document versions and predecessor recall, never promoted into model context',async t=>{
+  const {h,read,submit,revise,cmd,note}=await linked(t);
+  const entry='/api/project-memory?id=1';
+  const versions=entry+'&view=versions&threads='+note.id;
+  const context=entry+'&view=attachments&threads='+note.id;
+  const prior='/api/project-memory?id=2&view=lessons&ids=1';
+  const original=await read(entry);
+  const check=async expected=>{
+    const {heads,items}=await read(entry);
+    const flags=[heads[0],items[0],(await read(versions)).items[0],(await read(prior)).projects[0].items[0]];
+    for(const n of flags)assert.equal(n.evidencePending,expected||undefined);
+    assert.equal((await read(context)).items.length,expected?0:1);
+  };
+  await check(false);
+  await submit(revise);
+  await check(true);
+  assert.equal((await read(entry+'&history='+note.id)).items[0].evidencePending,true);
+  assert.equal(JSON.parse(h.sql('SELECT payload FROM project_memory WHERE thread=?',note.id)[0].payload).evidencePending,undefined);
+  await submit({...cmd,base:1,op:'ignore',mutedUntil:null});
+  await check(true);
+  await submit({...cmd,base:1,op:'maintain'});
+  await check(false);
+  assert.deepEqual((await read(entry)).items,original.items);
+});

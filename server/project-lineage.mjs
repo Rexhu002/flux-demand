@@ -7,7 +7,7 @@ const lineageCurrent=`m.private_to='' AND m.detached=0 AND NOT EXISTS(SELECT 1 F
 const lineageShareable=`((m.kind='decision' AND m.state='open' AND coalesce(m.payload->>'$.origin.kind','')<>'agent')
     OR (m.kind='hypothesis' AND m.state IN ('refuted','supported'))
     OR (m.kind='blocker' AND m.state='resolved'))`;
-const lineageCorrection=`EXISTS(SELECT 1 FROM project_corrections r WHERE r.company=m.company AND r.memory_seq=m.seq
+export const lineageCorrection=`EXISTS(SELECT 1 FROM project_corrections r WHERE r.company=m.company AND r.memory_seq=m.seq
   AND NOT EXISTS(SELECT 1 FROM correction_decisions approved WHERE approved.company=r.company
     AND approved.memory_seq=r.memory_seq AND approved.revision=r.revision)
   AND r.revision=(SELECT max(revision) FROM project_corrections WHERE company=m.company AND memory_seq=m.seq))`;

@@ -1,3 +1,4 @@
+import {lineageCorrection} from './project-lineage.mjs';
 import {referencedEditions} from './project-editions.mjs';
 import '../dist/project-docs.js';
 import '../dist/agent-intent.js';
@@ -215,7 +216,7 @@ export async function projectTurnCurrent(request,db,company,actor,project){
   try{
     const data=await (await projectMemoryApi(new Request(url),db,company,actor)).json();
     return data.version===project.version&&!data.personal&&!data.archived&&data.items.length===project.notes.length&&
-      project.notes.every(n=>data.items.some(m=>n.id===m.id&&n.version===m.version&&m.state==='open'));
+      project.notes.every(n=>data.items.some(m=>n.id===m.id&&n.version===m.version&&m.state==='open'&&!m.evidencePending));
   }catch(error){
     if([401,403,404].includes(error.status))return false;
     throw error;
@@ -245,6 +246,12 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
   }
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
+  // This flag belongs to a live read. It must never be copied into the
+  // immutable note, a model prompt, or a later version of the decision.
+  const evidence=!post&&actor.historyPolicy?.corrections;
+  const warning=evidence?`,CASE WHEN m.kind='decision' AND m.payload->>'$.analysisReceipt' IS NOT NULL
+    THEN ${lineageCorrection} ELSE 0 END evidencePending`:'';
+  const decodeNote=r=>({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq,...(r.evidencePending?{evidencePending:true}:{})});
   const story=view==='story',overview=view==='overview',capture=view==='capture';
   if(capture&&(post||!model.validId(qs.get('thread'))||!valid(qs.get('version'))||
     [...qs.keys()].some(k=>!['company','id','view','thread','version'].includes(k)||qs.getAll(k).length!==1)))invalid();
@@ -315,7 +322,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     const groups=new Map();
     for(const r of results){
       if(!groups.has(r.id))groups.set(r.id,{demand:r.id,version:r.version,notes:[]});
-      if(r.payload)groups.get(r.id).notes.push({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq});
+      if(r.payload)groups.get(r.id).notes.push(decodeNote(r));
     }
     return groups;
   }
@@ -328,7 +335,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     const [v]=await query(`SELECT d.record_version AS version,
       (SELECT json_group_array(m.payload) FROM project_memory m
        WHERE m.company=? AND m.demand=? AND m.private_to='' AND m.detached=0 AND m.state='open'
-       AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) notes ${guard}
+       AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}${evidence?' AND NOT '+lineageCorrection:''}) notes ${guard}
       AND COALESCE(a.is_private,0)=0 AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)`,
       [company,id,JSON.stringify(ids),...args]);
     if(!v)fail(404,'项目不存在或不可用');
@@ -345,7 +352,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
       COALESCE(json_extract(d.payload,'$.archived'),0) archived,
       ${shared?`(SELECT COALESCE(max(m.seq),0) FROM project_memory m
         WHERE m.company=? AND m.demand=? AND m.detached=0 AND m.private_to='') AS cutoff,`:''}
-      (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state))
+      (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'state',m.state${evidence?`,'evidencePending',${lineageCorrection}`:''}))
         FROM project_memory m WHERE m.company=? AND m.demand=? AND m.detached=0 AND
         (m.private_to='' OR m.private_to=?) AND m.thread IN (SELECT value FROM json_each(?)) AND ${current}) AS notes,
       CASE WHEN a.is_private=1 THEN '[]' ELSE (SELECT json_group_array(json_object('id',f.record_id,
@@ -362,7 +369,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     // pointers leave this request. Never expose the internal task projection.
     const all=JSON.parse(v.tasks);
     return reply({version:v.version,personal:!!v.personal,archived:!!v.archived,...(shared?{cutoff:v.cutoff}:{}),
-      ...(work?{workMark:model.workMark(all)}:{}),items:JSON.parse(v.notes),
+      ...(work?{workMark:model.workMark(all)}:{}),items:JSON.parse(v.notes).map(({evidencePending,...n})=>evidencePending?{...n,evidencePending:true}:n),
       feedback:all.filter(f=>feedback.includes(f.id)).map(({id,status,updatedAt})=>({id,status,updatedAt}))});
   }
   if(lessons){
@@ -380,7 +387,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
       WHERE m.company=? AND m.demand<>? AND m.detached=0 AND m.private_to=''
         AND ((m.kind='decision' AND m.state='open') OR (m.kind='blocker' AND m.state='resolved')
           OR (m.kind='hypothesis' AND m.state IN ('supported','refuted'))) AND ${current}
-    ) SELECT v.id,v.version,r.seq,m.payload FROM visible v
+    ) SELECT v.id,v.version,r.seq,m.payload${warning} FROM visible v
       LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=3
       LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,id,company,id]);
     const groups=projectGroups(results);
@@ -479,8 +486,8 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
   const scope=`m.company=? AND m.demand=? AND m.detached=0 AND ${overview||capture?'m.private_to=?':"(m.private_to='' OR m.private_to=?)"}
       AND EXISTS(SELECT 1 ${guard} AND d.record_version=?)`;
   const keys=[company,id,shared||(overview||capture)&&!target.personal?'':principal,...args,target.version];
-  const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine';
-  const decode=r=>({...JSON.parse(r.payload),seq:r.seq,mine:!!r.mine});
+  const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine'+warning;
+  const decode=decodeNote;
   if(capture){
     // Require a current anchor in the same audience. A correction replaces an
     // excerpt. A withdrawal, detachment or new decision removes it from the set.
