@@ -389,6 +389,170 @@ async function main(){
     // projects or let a late response change another account's selection.
     await page.goto(url+projects);
     await today.getByText(/无法关联/).waitFor();
+    const panel=q('[data-vt]'),todayReady=()=>q('[data-vt][aria-busy=false]').waitFor();
+    const scopeButton=panel.getByRole('button',{name:/选范围/});
+    const standupChoice=id=>q('[data-vt-row="'+id+'"] input[type=checkbox]');
+    const choices=()=>q('[data-vt-row] input:checked').evaluateAll(els=>els.map(e=>e.closest('[data-vt-row]').dataset.vtRow).sort());
+    const inDraft=()=>q('[data-vb-id]:checked').evaluateAll(els=>els.map(e=>e.dataset.vbId).sort());
+    await scopeButton.press('Enter');
+    assert.deepEqual(await choices(),['1001','1003','1004','1009']);
+    await standupChoice(1004).press('Space');
+    await standupChoice(1009).press('Space');
+    assert.deepEqual(await choices(),['1001','1003']);
+    await captureHome('standup-selection');
+    await page.setViewportSize({width:390,height:844});
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await q('.v-lead [data-vd-jump="dir"]').press('Enter');
+    await search.and(q(':focus')).waitFor();
+    await search.fill('AD-1004');
+    await q('.v-list .v-name[href="#projects/1004"]').waitFor();
+    await q('.v-list [data-vd-jump="today"]').press('Enter');
+    await panel.getByRole('heading',{name:'今日工作台'}).and(q(':focus')).waitFor();
+    await page.emulateMedia({reducedMotion:null});
+    assert.deepEqual(await choices(),['1001','1003']);
+    await day.press('Enter');
+    await q('[data-vb-summary]').getByText(/已选 2 项/).waitFor();
+    assert.deepEqual(await inDraft(),['1001','1003']);
+    await q('[data-vb=copy]').click();
+    await q('.vb-review pre').waitFor();
+    const text=await q('.vb-review pre').innerText();
+    assert.match(text,/推荐卡排序/);
+    assert.match(text,/详情页商品图优先/);
+    assert.doesNotMatch(text,/信息流广告频控优化|广告素材审核进度回传/);
+    await backToProjects();await todayReady();
+    assert.deepEqual(await choices(),['1001','1003']);
+    assert.equal(await search.inputValue(),'AD-1004');
+    // An incomplete response must neither expose stale analysis nor let the
+    // remaining scheduled item become the entire draft without notice.
+    await page.evaluate(()=>{
+      const read=ProjectBrief.readBrief;
+      ProjectBrief.readBrief=async()=>{
+        ProjectBrief.readBrief=read;
+        throw new Error('simulated offline response');
+      };
+      ProjectSpace.render();
+    });
+    await todayReady();
+    assert.equal(await today.count(),0);
+    assert.deepEqual(await choices(),['1003']);
+    assert.ok(!await day.isVisible()||await day.isDisabled());
+    await panel.getByRole('button',{name:/重试读取/}).press('Enter');
+    await todayReady();
+    assert.deepEqual(await choices(),['1001','1003']);
+    console.log('PASS partial read guards the draft and retry restores the same two projects');
+    // A live directory repaint may also remove one project's eligibility.
+    // The other two unchecked projects must not silently re-enter the list.
+    await page.evaluate(()=>{
+      rows.find(row=>row.id===1003).visibility='private';
+      ProjectSpace.render();
+    });
+    await todayReady();
+    assert.deepEqual(await choices(),['1001']);
+    assert.equal(await standupChoice(1003).count(),0);
+    await panel.getByRole('button',{name:/清空/}).click();
+    assert.deepEqual(await choices(),[]);
+    assert.ok(await day.isDisabled());
+    await page.evaluate(()=>ProjectSpace.render());
+    await todayReady();
+    assert.deepEqual(await choices(),[]);
+    assert.ok(await day.isDisabled());
+    await standupChoice(1001).press('Escape');
+    await scopeButton.and(q(':focus')).waitFor();
+    console.log('PASS explicit subset, directory jump, preview, empty selection and keyboard exit');
+
+    // A -> B -> A is a new visit. Returning to the first profile must not
+    // resurrect a pending shortcut or preselect the old project's id.
+    await group('review').click();
+    await scopeButton.click();
+    assert.deepEqual(await choices(),['1001']);
+    await day.press('Enter');
+    await q('[data-vb-id="1001"]:checked').waitFor();
+    const initialOwner=await page.evaluate(()=>{
+      const key=workspaceState.access.preferenceOwner;
+      workspaceState.access.preferenceOwner='other-demo-profile';
+      return key;
+    });
+    await page.goBack();await todayReady();
+    assert.deepEqual(await choices(),[]);
+    await page.evaluate(key=>{workspaceState.access.preferenceOwner=key;ProjectSpace.render();},initialOwner);
+    await todayReady();
+    assert.deepEqual(await choices(),[]);
+    assert.equal(await group('all').getAttribute('aria-pressed'),'true');
+    assert.equal(await day.and(q(':focus')).count(),0);
+    console.log('PASS prior selections and return hints expire on profile changes');
+
+    // A pending second batch is not a revoked grant. The user still has
+    // to request the next batch, including after a visit to the draft.
+    await page.reload();await todayReady();
+    await page.evaluate(()=>{
+      const source=rows.find(r=>r.id===1001);
+      const extra=Array.from({length:12},(_,i)=>({...structuredClone(source),id:2201+i,
+        rank:500+i,title:'模拟实验 '+(i+1),collected:'',expEnd:revDay(reportToday(),-2),
+        experimentArms:source.experimentArms.map((a,j)=>({...a,sid:'qa-'+i+'-'+j}))}));
+      rows.splice(0,rows.length,source,...extra);
+      ProjectSpace.render();
+    });
+    await todayReady();
+    const moreExperiments=q('[data-vt-act=more]');
+    assert.equal(await today.count(),0);
+    await moreExperiments.click();await todayReady();
+    await group('review').click();await scopeButton.click();
+    assert.deepEqual(await choices(),['1001']);
+    await day.click();await q('[data-vb-id="1001"]:checked').waitFor();
+    await page.goBack();await todayReady();
+    assert.equal(await today.count(),0);
+    assert.ok(!await day.isVisible()||await day.isDisabled());
+    await moreExperiments.click();await todayReady();
+    assert.deepEqual(await choices(),['1001']);
+    await day.click();await q('[data-vb-id="1001"]:checked').waitFor();
+    assert.deepEqual(await inDraft(),['1001']);
+    await page.evaluate(()=>{workspaceState.access.restricted=true;});
+    await page.goBack();await page.evaluate(()=>ProjectSpace.render());
+    assert.equal(await q('#project-space [data-vb-id],#project-space [data-vt]').count(),0);
+    await page.evaluate(()=>{workspaceState.access.restricted=false;ProjectSpace.render();});
+    await todayReady();
+    assert.deepEqual(await choices(),[]);
+    assert.equal(await group('all').getAttribute('aria-pressed'),'true');
+    console.log('PASS manual batch read restores only current eligible choices, restricted mode clears the panel');
+
+    // The second page holds a single project. On a return with a pending
+    // analysis request, the temporary first page must never replace it.
+    await page.reload();
+    await today.getByText(/无法关联/).waitFor();
+    await page.evaluate(()=>{
+      const scheduled=rows.find(r=>r.id===1004);
+      rows.push({...structuredClone(scheduled),id:2010,rank:120,title:'补充排期'});
+      ProjectSpace.render();
+    });
+    await todayReady();
+    await q('[data-vt-act=next]').press('Enter');
+    await panel.locator(':focus').waitFor();
+    const pageIds=()=>q('[data-vt-row]').evaluateAll(els=>els.map(el=>el.dataset.vtRow));
+    assert.deepEqual(await pageIds(),['1009']);
+    await group('all').press('Enter');
+    assert.deepEqual(await pageIds(),['1009']);
+    await day.press('Enter');
+    await q('[data-vb-id]:checked').first().waitFor();
+    assert.deepEqual(await inDraft(),['1009']);
+    await page.evaluate(()=>{
+      const read=ProjectBrief.readBrief;
+      ProjectBrief.readBrief=(...args)=>new Promise(resolve=>{
+        window.finishAnalysis=()=>{ProjectBrief.readBrief=read;resolve(read(...args));};
+      });
+    });
+    await page.goBack();
+    await page.waitForFunction(()=>typeof window.finishAnalysis==='function');
+    await q('[data-vt][aria-busy=true]').waitFor();
+    if(await day.isVisible()&&await day.isEnabled())await day.click();
+    assert.equal(await page.evaluate(()=>location.hash),'#projects');
+    await page.evaluate(()=>window.finishAnalysis());
+    await todayReady();
+    assert.deepEqual(await pageIds(),['1009']);
+    await day.press('Enter');await q('[data-vb-id]:checked').first().waitFor();
+    assert.deepEqual(await inDraft(),['1009']);
+    console.log('PASS delayed analysis cannot replace the requested page with a larger list');
+    await page.setViewportSize({width:1360,height:840});
+    await page.goto(url+projects);await page.reload();await today.getByText(/无法关联/).waitFor();
     const latestUpdate=q('[data-v-record="1002"] .v-record-link');
     await q('[data-v-record="1002"]').scrollIntoViewIfNeeded();
     const previousHref=await latestUpdate.getAttribute('href');

@@ -81,9 +81,150 @@ globalThis.ProjectSpace=(()=>{
     });
     d.showModal();
   }
-  let scope='进行中',q='',active=null,directoryKey,directoryReturn;
+  let scope='进行中',q='',active=null,directoryKey,directoryReturn,directoryNavAbort=null,syncDirectorySticky=null;
   const visitKey=()=>[userKey(),reportToday(),workspaceState.access?.managementRole||'',
     Boolean(workspaceState.access?.publicReadOnly)].join('/');
+  const reducedMotion=()=>globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  function updateTopOffset(root){
+    const bar=document.querySelector('.work>.top');
+    const topOffset=bar?Math.max(0,Math.round(bar.getBoundingClientRect().bottom)):0;
+    root.style.setProperty('--vd-top-offset',topOffset+'px');
+    return topOffset;
+  }
+  function visibleBounds(root){
+    const topOffset=updateTopOffset(root);
+    const bar=root.querySelector('[data-vd-sticky-bar]');
+    let safeTop=topOffset+8;
+    if(bar&&!bar.hidden){
+      const br=bar.getBoundingClientRect();
+      if(br.height>0&&br.bottom>safeTop)safeTop=Math.ceil(br.bottom)+8;
+    }
+    const vh=Math.min(window.innerHeight,globalThis.visualViewport?.height||window.innerHeight);
+    return {topOffset,safeTop,safeBottom:Math.max(safeTop+40,Math.floor(vh)-8)};
+  }
+  function revealFocused(root,target){
+    if(!root||!(target instanceof Element)||!target.isConnected)return;
+    const rect=target.getBoundingClientRect();
+    if(rect.width<=0&&rect.height<=0)return;
+    const {safeTop,safeBottom}=visibleBounds(root);
+    if(rect.top<safeTop){
+      window.scrollBy({top:rect.top-safeTop,behavior:'instant'});
+    }else if(rect.bottom>safeBottom&&rect.height<=safeBottom-safeTop){
+      window.scrollBy({top:rect.bottom-safeBottom,behavior:'instant'});
+    }
+  }
+  function setupDirectoryJump(root){
+    directoryNavAbort?.abort();
+    const ctrl=new AbortController();
+    directoryNavAbort=ctrl;
+    const {signal}=ctrl;
+    const stickyBar=root.querySelector('[data-vd-sticky-bar]');
+    const todayBtn=stickyBar?.querySelector('[data-vd-jump="today"]');
+    const searchBtn=stickyBar?.querySelector('[data-vd-jump="search"]');
+    const dirTodayBtn=root.querySelector('.vd-dir-today');
+    const dir=root.querySelector('#project-directory');
+    let raf=0,keyboardNav=false;
+    const alive=()=>!signal.aborted&&root.isConnected&&!root.hidden&&(!dir||dir.isConnected)&&(!stickyBar||stickyBar.isConnected);
+    const stopIfGone=()=>{if(!alive()&&!signal.aborted)ctrl.abort();};
+    const observer=typeof MutationObserver==='function'?new MutationObserver(stopIfGone):null;
+    observer?.observe(root,{childList:true,attributes:true,attributeFilter:['hidden']});
+    function syncSelection(detail){
+      const selecting=Boolean(detail?.selecting),count=Number(detail?.count)||0;
+      for(const badge of root.querySelectorAll('[data-vd-sel-badge]')){
+        badge.hidden=!selecting;
+        badge.textContent=selecting?'已选 '+count:'';
+        const btn=badge.closest('[data-vd-jump="today"]');
+        if(btn)btn.setAttribute('aria-label',selecting?'回今日，已选 '+count+'，返回今日工作台':'回今日，返回今日工作台');
+      }
+    }
+    function syncSticky(){
+      raf=0;
+      if(!alive()){if(!signal.aborted)ctrl.abort();return;}
+      if(document.hidden)return;
+      const topOffset=updateTopOffset(root);
+      if(!stickyBar)return;
+      const todayEl=root.querySelector('#today-workbench');
+      const dirBar=root.querySelector('#project-directory .vd-dir-bar');
+      const searchEl=root.querySelector('#project-directory .v-search input[type=search]');
+      const todayOut=Boolean(todayEl&&!todayEl.hidden&&todayEl.getBoundingClientRect().bottom<=topOffset+4);
+      const dirRect=dirTodayBtn?.getBoundingClientRect();
+      const dirTodayVisible=Boolean(dirRect&&dirRect.width>0&&dirRect.height>0&&dirRect.top>=topOffset-2&&dirRect.bottom<=innerHeight);
+      const searchRect=searchEl?.getBoundingClientRect();
+      const searchOut=Boolean(searchRect&&searchRect.height>0&&searchRect.bottom<=topOffset+4);
+      const dirBarRect=dirBar?.getBoundingClientRect();
+      const stickyH=stickyBar.hidden?36:(stickyBar.getBoundingClientRect().height||36);
+      const overlapsDirBar=Boolean(dirBarRect&&dirBarRect.height>0&&dirBarRect.top<topOffset+stickyH+12&&dirBarRect.bottom>topOffset+2);
+      const showToday=Boolean(todayBtn&&todayOut&&!dirTodayVisible&&!overlapsDirBar);
+      const showSearch=Boolean(searchBtn&&searchOut&&!overlapsDirBar);
+      if(todayBtn)todayBtn.hidden=!showToday;
+      if(searchBtn)searchBtn.hidden=!showSearch;
+      const wasFocused=stickyBar.contains(document.activeElement);
+      stickyBar.hidden=!(showToday||showSearch);
+      if(stickyBar.hidden&&wasFocused){
+        (todayOut?searchEl:root.querySelector('#today-workbench-title')||root.querySelector('#project-directory'))?.focus({preventScroll:true});
+      }
+    }
+    syncDirectorySticky=syncSticky;
+    const schedule=()=>{
+      if(!alive()){if(!signal.aborted)ctrl.abort();return;}
+      if(!raf)raf=requestAnimationFrame(syncSticky);
+    };
+    const clearKeyNav=()=>{keyboardNav=false;};
+    window.addEventListener('keydown',e=>{
+      keyboardNav=e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey;
+    },{signal,capture:true});
+    for(const type of ['pointerdown','wheel','touchstart','touchmove','popstate','hashchange'])
+      window.addEventListener(type,clearKeyNav,{signal,capture:true,passive:true});
+    document.addEventListener('focusin',e=>{
+      if(!keyboardNav)return;
+      keyboardNav=false;
+      if(!alive()){if(!signal.aborted)ctrl.abort();return;}
+      const target=e.target;
+      if(!(target instanceof Element)||!root.contains(target)||stickyBar?.contains(target))return;
+      syncSticky();
+      revealFocused(root,target);
+      syncSticky();
+    },{signal});
+    root.addEventListener('vt-selection-state',e=>{
+      if(!alive()){if(!signal.aborted)ctrl.abort();return;}
+      syncSelection(e.detail);
+    },{signal});
+    root.addEventListener('vt-unmount',()=>{ctrl.abort();},{signal,once:true});
+    window.addEventListener('scroll',schedule,{signal,passive:true});
+    window.addEventListener('resize',schedule,{signal,passive:true});
+    globalThis.visualViewport?.addEventListener('resize',schedule,{signal,passive:true});
+    document.addEventListener('visibilitychange',()=>{
+      if(!alive()){if(!signal.aborted)ctrl.abort();return;}
+      if(!document.hidden)schedule();
+    },{signal});
+    signal.addEventListener('abort',()=>{
+      observer?.disconnect();
+      if(raf)cancelAnimationFrame(raf);
+      if(syncDirectorySticky===syncSticky)syncDirectorySticky=null;
+      if(directoryNavAbort===ctrl)directoryNavAbort=null;
+    },{once:true});
+    schedule();
+  }
+  function jumpDirectory(root,target){
+    if(!root)return;
+    updateTopOffset(root);
+    const behavior=reducedMotion()?'instant':'smooth';
+    if(target==='today'){
+      const todayEl=root.querySelector('#today-workbench');
+      if(!todayEl||todayEl.hidden)return;
+      todayEl.scrollIntoView({block:'start',behavior});
+      const heading=todayEl.querySelector('#today-workbench-title')||todayEl;
+      if(!heading.hasAttribute('tabindex'))heading.tabIndex=-1;
+      heading.focus({preventScroll:true});
+      return;
+    }
+    const dir=root.querySelector('#project-directory');
+    if(!dir)return;
+    dir.scrollIntoView({block:'start',behavior});
+    const input=dir.querySelector('.v-search input[type=search]');
+    if(input)input.focus({preventScroll:true});
+    else dir.focus({preventScroll:true});
+  }
   // A same-tab return carries a project and a position, never a saved row or
   // record. Recent projects and the live work list can both shift the table.
   function restoreDirectory(target){
@@ -99,6 +240,7 @@ globalThis.ProjectSpace=(()=>{
     const busy=node=>node?.getAttribute('aria-busy')==='true';
     const observer=new MutationObserver(()=>requestAnimationFrame(locate));
     const stop=new AbortController(),cancel=()=>{stop.abort();observer.disconnect();};
+    directoryNavAbort?.signal.addEventListener('abort',cancel,{once:true,signal:stop.signal});
     let restored;
     for(const type of ['pointerdown','keydown','wheel','touchstart','resize','pagehide','hashchange','visibilitychange'])
       window.addEventListener(type,cancel,{signal:stop.signal,capture:true,passive:true});
@@ -110,9 +252,20 @@ globalThis.ProjectSpace=(()=>{
       // original version, and fall back to the title if the record changed.
       const record=cell.querySelector('.v-record-link');
       const source=record&&record.hash===hint.record&&record.dataset.vStamp===hint.stamp?record:title;
+      const root=target.closest('#project-space');
       const box=(busy(cell)&&hint.record?cell:source).getBoundingClientRect();
-      const y=Math.max(60,Math.min(hint.top,innerHeight-box.height-8));
+      const vh=Math.min(innerHeight,globalThis.visualViewport?.height||innerHeight);
+      const y=Math.max(60,Math.min(hint.top,vh-box.height-8));
       window.scrollBy({top:box.top-y,behavior:'instant'});
+      syncDirectorySticky?.();
+      if(root){
+        const {safeTop}=visibleBounds(root);
+        const settled=(busy(cell)&&hint.record?cell:source).getBoundingClientRect();
+        if(settled.top<safeTop){
+          window.scrollBy({top:settled.top-safeTop,behavior:'instant'});
+          syncDirectorySticky?.();
+        }
+      }
       if(source!==restored)source.focus({preventScroll:true});
       restored=source;
       if(!busy(cell)&&!busy(panel))cancel();
@@ -140,16 +293,23 @@ globalThis.ProjectSpace=(()=>{
     const cards=shortcuts(3);
     const filters=['进行中','待处理','已结束','已归档','全部'];
     const writable=canCreate();
+    const hasToday=!workspaceState.access?.publicReadOnly&&!workspaceState.access?.restricted&&Boolean(globalThis.ProjectToday);
     const briefLink=globalThis.ProjectBrief?.link()||'',attentionLink=ProjectAttention.link();
     const secondaryTools=briefLink+attentionLink+btn('pool',icon('calendar')+' 需求池与排期');
     const singleTool=!writable&&!briefLink&&!attentionLink;
     const summary=workspaceState.access?.publicReadOnly?'<span class="v-badge">只读</span>':
-      '<p>在办 '+current.length+' 项 · 今日及逾期 '+current.filter(c=>c.due).length+' 项</p>';
+      '<div class="vd-sub-row"><p>在办 '+current.length+' 项 · 今日及逾期 '+current.filter(c=>c.due).length+' 项</p>'+
+      (hasToday?'<button type="button" class="vd-jump-dir" data-vd-jump="dir" aria-label="查目录，跳转到项目目录">查目录 <span aria-hidden="true">↓</span></button>':'')+'</div>';
     const header='<div class="v-line v-lead vd-lead'+(singleTool?' vd-lead-compact':'')+'"><div class="vd-head-main"><h1>项目空间</h1>'+summary+'</div>'+
       '<div class="v-tools vd-tools"><div class="vd-nav-tools">'+secondaryTools+'</div>'+(writable?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
-    return header+(globalThis.ProjectToday?.slot()||'')+(cards?'<nav class="v-resume vd-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
+    const sticky='<div class="vd-sticky-slot" data-vd-sticky-slot><div class="vd-sticky-bar" data-vd-sticky-bar role="region" aria-label="快速跳转" hidden>'+
+      (hasToday?'<button type="button" class="vd-jump-btn vd-jump-today" data-vd-jump="today" aria-label="回今日，返回今日工作台" hidden><span aria-hidden="true">↑</span> 回今日<span class="vd-jump-badge" data-vd-sel-badge hidden></span></button>':'')+
+      '<button type="button" class="vd-jump-btn vd-jump-search" data-vd-jump="search" aria-label="搜目录，跳转到目录搜索" hidden><span aria-hidden="true">↑</span> 搜目录</button></div></div>';
+    return header+(globalThis.ProjectToday?.slot()||'')+sticky+(cards?'<nav class="v-resume vd-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
       icon('down')+'</button><div class="v-recent-grid">'+cards+'</div></nav>':'')+
-      '<section class="v-card v-list vd-directory" aria-label="项目目录"><div class="v-line vd-dir-bar"><div class="vd-dir-left"><h2>项目目录</h2><div class="v-scopes" role="group" aria-label="项目状态范围">'+filters.map(s=>'<button type="button" data-v-scope="'+esc(s)+'" aria-pressed="'+(scope===s)+'">'+esc(s)+'</button>').join('')+
+      '<section id="project-directory" class="v-card v-list vd-directory" aria-label="项目目录" tabindex="-1"><div class="v-line vd-dir-bar"><div class="vd-dir-left"><div class="vd-dir-head"><h2>项目目录</h2>'+
+      (hasToday?'<button type="button" class="vd-jump-btn vd-dir-today" data-vd-jump="today" aria-label="回今日，返回今日工作台"><span aria-hidden="true">↑</span> 回今日<span class="vd-jump-badge" data-vd-sel-badge hidden></span></button>':'')+
+      '</div><div class="v-scopes" role="group" aria-label="项目状态范围">'+filters.map(s=>'<button type="button" data-v-scope="'+esc(s)+'" aria-pressed="'+(scope===s)+'">'+esc(s)+'</button>').join('')+
       '</div></div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';
   }
   function recordCell(row,note,issue,feedback){
@@ -180,7 +340,7 @@ globalThis.ProjectSpace=(()=>{
     // selected scope until the reader explicitly widens the search.
     const elsewhere=keyword&&!selected.length&&scope!=='全部'?rows.filter(matches).length:0;
     target.innerHTML=selected.length?'<div class="v-table-head"><span>项目 / 优先级</span><span>状态</span><span>负责人</span><span>下一步</span><span title="按保存或收录时间，点击查看原记录">最近记录</span></div>'+
-      selected.map(r=>'<div class="v-table-row">'+link(path(r),'<strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+esc(r.priority)+' · '+esc(r.cat)+'</small>','v-name')+
+      selected.map(r=>'<div class="v-table-row">'+link(path(r),'<strong>'+esc(r.title)+'</strong><small><span class="vd-code">AD-'+r.id+'</span> · '+esc(r.priority)+' · '+esc(r.cat)+'</small>','v-name')+
         '<div>'+status(r)+'</div><span class="v-owner">'+esc(demandOwnerText(r))+'</span><div class="v-step">'+next(map.get(r.id)?.lead)+
         '<span data-memory-row="'+r.id+'"></span></div><div class="v-record" data-v-record="'+r.id+'" aria-busy="true"></div></div>').join(''):
       elsewhere?'<div class="v-empty vd-empty"><span class="vd-empty-icon" aria-hidden="true">'+icon('search')+'</span><strong>「'+esc(scope)+'」中没有匹配的项目</strong><p role="status">其他范围有 '+elsewhere+' 项匹配</p><div class="vd-empty-actions">'+
@@ -316,7 +476,16 @@ globalThis.ProjectSpace=(()=>{
   }
   function renderPage(retry){
     const match=route(window.location.hash||'#projects'),root=$('#project-space');
-    if(!match||!root||workspaceState?.access?.restricted){directoryReturn=null;return;}
+    directoryNavAbort?.abort();directoryNavAbort=null;
+    if(workspaceState?.access?.restricted){
+      directoryReturn=null;active=null;
+      globalThis.ProjectMaterials?.unmount();globalThis.ProjectCorrections?.stop();
+      MemoryPanel.unmount();
+      globalThis.ProjectToday?.reset?.();
+      root?.replaceChildren();
+      return;
+    }
+    if(!match||!root){directoryReturn=null;return;}
     const [,id,page='overview',docId,version,selection]=match;
     if(directoryReturn&&(directoryReturn.key!==visitKey()||
         (id?id!==directoryReturn.id:!root.querySelector('.v-crumb'))))directoryReturn=null;
@@ -330,7 +499,7 @@ globalThis.ProjectSpace=(()=>{
     root.innerHTML=!id?directory():!active?empty('项目不存在或不可见')+link('#projects','返回项目空间'):
       projectHeader(active,page)+body(active,page,docId,Number(version)||null);
     if(active&&['docs','overview'].includes(page))globalThis.ProjectMaterials?.mount(root,active);
-    if(!id){results();ProjectAttention.directory(root);}
+    if(!id){setupDirectoryJump(root);results();ProjectAttention.directory(root);}
     else if(active&&page==='follow'){globalThis.ProjectLineage?.mount(root,active);globalThis.ProjectCorrections?.mount(root,active,docId);void ProjectProof.mount(root,active);if(docId)locateTask(root,docId);}
     else if(active&&page==='experiments')globalThis.ProjectBrief?.mount(root,active,docId);
     else if(active&&page==='history')ProjectStory.mount(root,active,docId,retry?.search);
@@ -353,6 +522,10 @@ globalThis.ProjectSpace=(()=>{
     }
     const b=e.target.closest?.('#project-space button');
     if(!b)return;
+    if(b.dataset.vdJump){
+      jumpDirectory($('#project-space'),b.dataset.vdJump);
+      return;
+    }
     if(b.dataset.vRecheck){
       const row=rows.find(r=>r.id===Number(b.dataset.vRecheck));
       if(!row)return;

@@ -6,11 +6,17 @@ globalThis.ProjectToday=(()=>{
   const labels={all:'全部',review:'待复核',due:'已到期',wait:'等数据'};
   // Only carry navigation hints across a same-tab visit. Each new directory
   // must read its own authorized items, including which ones can join a draft.
-  let returnTo;
+  let returnTo,liveState;
+  const stateKey=()=>[ProjectSpace.visitKey(),workspaceState.projection||'',
+    Boolean(workspaceState.access?.restricted),Boolean(globalThis.ProjectBrief?.openSelection)].join('/');
+  function reset(){returnTo=null;liveState=null;}
   function slot(){
     const access=workspaceState.access;
-    if(access?.publicReadOnly||access?.restricted){returnTo=null;return '';}
-    return '<section class="v-card vt-today" aria-label="今日工作台" data-vt hidden></section>';
+    const key=stateKey();
+    if(returnTo&&returnTo.key!==key)returnTo=null;
+    if(liveState&&liveState.key!==key)liveState=null;
+    if(access?.publicReadOnly||access?.restricted){returnTo=null;liveState=null;return '';}
+    return '<section id="today-workbench" class="v-card vt-today" aria-label="今日工作台" data-vt hidden></section>';
   }
   function formatIssue(issue){
     const label=String(issue.label||'');
@@ -118,21 +124,94 @@ globalThis.ProjectToday=(()=>{
     return {label:subject+' · '+shortState,
       html:'<span class="vt-quick-subject">'+esc(subject)+'</span><span class="vt-quick-state"> · '+esc(shortState)+'</span>'};
   }
+  const sameIdList=(a,b)=>a.length===b.length&&a.every((id,i)=>id===b[i]);
+  function similarTitleIds(slice){
+    const byPrefix=new Map();
+    for(const {row} of slice){
+      const key=String(row.title||'').trim().slice(0,4).toLowerCase();
+      if(!key)continue;
+      if(!byPrefix.has(key))byPrefix.set(key,[]);
+      byPrefix.get(key).push(String(row.id));
+    }
+    const dup=new Set();
+    for(const ids of byPrefix.values())if(ids.length>1)for(const id of ids)dup.add(id);
+    return dup;
+  }
   function mount(root,signal,active){
     const host=root.querySelector('[data-vt]');
     if(!host)return;
     const brief=globalThis.ProjectBrief;
-    const resume=returnTo?.key===ProjectSpace.visitKey()?returnTo:null;
+    const mountKey=stateKey();
+    const savedReturn=returnTo;
     returnTo=null;
-    let group=resume?.group||'all',page=resume?.page||0,limit=batch,ctrl,snapshot,selected=[],markup='',busy=false;
-    let restore=resume?.focus,shownPage=0,notice='';
+    if(liveState&&liveState.key!==mountKey)liveState=null;
+    const resume=savedReturn?.key===mountKey?savedReturn:liveState?.key===mountKey?liveState:null;
+    let group=resume?.group||'all',page=resume?.page||0,limit=batch,ctrl,snapshot,markup='',busy=false;
+    let restore=resume?.focus||null,restoreDayIds=resume?.dayIds||null,shownPage=0,notice='';
+    let selecting=Boolean(resume?.selecting),selectionNotice='';
+    const explicitIds=new Set(resume?.explicitIds||[]);
+    let renderedDayIds=[],preSettleIds=[],lastViewKey='',lastPageEligibleIds=[],lastEffectiveIds=[];
+    let dayHovered=false,dayScopeChangedGuard=false,lastAsyncChangeAt=0,remounting=false;
     let review={},correction={},coverage='',cards=[];
     const openedRows=new Set(resume?.opened);
-    const alive=()=>!signal.aborted&&active()&&host.isConnected&&!document.hidden;
+    const alive=()=>!signal.aborted&&active()&&host.isConnected&&!document.hidden&&stateKey()===mountKey;
     const button=(cmd,title,extra='')=>'<button type="button" data-vt-act="'+esc(cmd)+'" '+extra+'>'+title+'</button>';
+    const emitSelection=(isSelecting,count)=>{
+      root.dispatchEvent(new CustomEvent('vt-selection-state',{detail:{selecting:Boolean(isSelecting),count:Number(count)||0}}));
+    };
+    function syncLiveState(){
+      if(stateKey()!==mountKey){liveState=null;return;}
+      liveState={key:mountKey,group,page,opened:[...openedRows],selecting,explicitIds:selecting?[...explicitIds]:[]};
+    }
+    function computeView(){
+      const today=reportToday(),work=projectProgress.list(rows,feedbackRecords(),today);
+      const items=rank(work,rows,today,{reviews:review.projects,corrections:correction.projects,cards});
+      const match=(i,k)=>k==='all'||i.signals.some(s=>s.type===k);
+      const visible=items.filter(i=>match(i,group));
+      const pages=Math.max(1,Math.ceil(visible.length/size));
+      const hasTracked=work.some(i=>i.row.state==='实验中'&&brief?.eligible(i.row));
+      const awaitingExperiments=Boolean(brief?.readBrief&&!snapshot&&hasTracked&&group!=='due');
+      const waitingPage=Boolean(awaitingExperiments&&page>pages-1);
+      // Do not substitute page 0 when a higher requested page is still awaiting experiment receipts.
+      const currentPage=waitingPage?page:Math.min(page,pages-1);
+      const slice=waitingPage?[]:visible.slice(currentPage*size,(currentPage+1)*size);
+      const eligible=slice.filter(i=>brief?.eligible(i.row));
+      const eligibleIds=eligible.map(i=>String(i.row.id));
+      return {today,items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage};
+    }
+    function pruneExplicit(items,awaitingExperiments){
+      if(!explicitIds.size)return 0;
+      const validRows=new Set(rows.filter(r=>brief?.eligible(r)).map(r=>String(r.id)));
+      const allEligible=new Set(items.filter(i=>brief?.eligible(i.row)).map(i=>String(i.row.id)));
+      let dropped=0;
+      for(const id of [...explicitIds]){
+        if(!validRows.has(id)){explicitIds.delete(id);dropped++;continue;}
+        if(allEligible.has(id))continue;
+        if(busy||awaitingExperiments)continue;
+        if(snapshot?.invalidIds?.has(id)){explicitIds.delete(id);dropped++;continue;}
+        const pending=Boolean(snapshot?.unreadIds?.has(id)||snapshot?.failedIds?.has(id)||
+          ((review.error||correction.error)&&lastEffectiveIds.includes(id)));
+        if(!pending&&snapshot){explicitIds.delete(id);dropped++;}
+      }
+      return dropped;
+    }
+    function unverifiedExplicit(items,eligibleSet){
+      const empty={failed:[],unread:[],all:[]};
+      if(!selecting||group==='due'||!explicitIds.size)return empty;
+      const allEligible=new Set(items.filter(i=>brief?.eligible(i.row)).map(i=>String(i.row.id)));
+      const failed=[],unread=[];
+      for(const id of explicitIds){
+        if(eligibleSet.has(id)||allEligible.has(id)||snapshot?.invalidIds?.has(id))continue;
+        if(snapshot?.unreadIds?.has(id))unread.push(id);
+        else if(snapshot?.failedIds?.has(id)||((review.error||correction.error)&&lastEffectiveIds.includes(id)))failed.push(id);
+      }
+      return {failed,unread,all:[...failed,...unread]};
+    }
     function captureFocus(el=document.activeElement){
       if(!el||!host.contains(el))return null;
       if(el.dataset.vtAct)return {kind:'act',key:el.dataset.vtAct};
+      if(el.dataset.vtPick)return {kind:'pick',rowId:el.dataset.vtPick};
+      if(el.id==='today-workbench-title')return {kind:'heading'};
       const rowId=el.closest('article[data-vt-row]')?.dataset.vtRow;
       if(!rowId)return null;
       if(el.matches('summary'))return {kind:'summary',rowId};
@@ -148,71 +227,216 @@ globalThis.ProjectToday=(()=>{
         if(d.open)openedRows.add(id);else openedRows.delete(id);
       }
     }
-    function remember(el){
+    function remember(el,dayIds=null){
       captureDisclosures();
-      returnTo={key:ProjectSpace.visitKey(),group,page:shownPage,opened:[...openedRows],focus:captureFocus(el)};
+      syncLiveState();
+      returnTo={key:mountKey,group,page:shownPage,opened:[...openedRows],focus:captureFocus(el),
+        selecting,explicitIds:selecting?[...explicitIds]:null,dayIds};
     }
-    function restoreFocus(state,returning){
-      if(!state)return;
-      const scope=state.rowId?[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId):host;
-      if(!scope)return;
-      // A shortcut precedes its full action and is hidden when expanded.
-      // If a refresh changed the order, follow the question, not the column.
-      const target=state.kind==='summary'?scope.querySelector('details.vt-more > summary'):
-        [...scope.querySelectorAll('a[href],[data-vt-act]')].find(el=>
-          (!el.matches('.vt-quick')||!el.closest('.vt-more-wrap').querySelector('details').open)&&
-          (state.kind==='act'?el.dataset.vtAct===state.key:
-            el.getAttribute('href')===state.href&&el.matches('.vt-title')===state.title));
+    function resolveFallback(kind){
+      const heading=host.querySelector('#today-workbench-title');
+      const activeTab=host.querySelector('[data-vt-act^="tab-"][aria-pressed="true"]');
+      const firstPick=host.querySelector('[data-vt-pick]:not(:disabled)');
+      const enabled=k=>host.querySelector('[data-vt-act="'+k+'"]:not(:disabled)');
+      if(kind==='heading')return heading;
+      if(kind==='first-pick')return firstPick||enabled('select-cancel')||heading;
+      if(kind==='select-open')return enabled('select-open')||heading;
+      if(kind==='day')return enabled('day')||heading;
+      if(kind==='next')return enabled('prev')||activeTab||heading;
+      if(kind==='prev')return enabled('next')||activeTab||heading;
+      if(kind==='select-all')return enabled('select-clear')||enabled('day')||heading;
+      if(kind==='select-clear')return enabled('select-all')||firstPick||enabled('select-cancel')||heading;
+      if(kind==='select-cancel')return enabled('select-open')||heading;
+      return activeTab||heading;
+    }
+    function restoreFocus(state,returning,overrideTarget=null){
+      let target=null;
+      if(overrideTarget){
+        target=resolveFallback(overrideTarget);
+      }else if(state){
+        if(state.kind==='heading'){
+          target=host.querySelector('#today-workbench-title');
+        }else if(state.kind==='pick'){
+          target=[...host.querySelectorAll('[data-vt-pick]')].find(el=>el.dataset.vtPick===state.rowId&&!el.disabled)||null;
+          if(!target&&!returning){
+            const rowEl=[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId);
+            target=rowEl?.querySelector('.vt-title')||resolveFallback('first-pick');
+          }
+        }else{
+          const scope=state.rowId?[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId):host;
+          if(scope){
+            // A shortcut precedes its full action and is hidden when expanded.
+            // If a refresh changed the order, follow the question, not the column.
+            target=state.kind==='summary'?scope.querySelector('details.vt-more > summary'):
+              [...scope.querySelectorAll('a[href],[data-vt-act]')].find(el=>
+                (!el.matches('.vt-quick')||!el.closest('.vt-more-wrap').querySelector('details').open)&&
+                (state.kind==='act'?el.dataset.vtAct===state.key:
+                  el.getAttribute('href')===state.href&&el.matches('.vt-title')===state.title));
+          }
+          if((!target||target.disabled)&&!returning){
+            target=state.kind==='act'?resolveFallback(state.key):
+              scope?.querySelector('.vt-title')||host.querySelector('#today-workbench-title');
+          }
+        }
+      }
       if(!target||target.disabled)return;
       const more=target.closest('details');
-      if(more&&state.kind!=='summary')more.open=true;
+      if(more&&state?.kind!=='summary')more.open=true;
       target.focus({preventScroll:true});
       if(returning){
-        restore=null;
+        restore=null;restoreDayIds=null;
         // The hash router resets scroll after mounting the view.
         requestAnimationFrame(()=>{
           if(alive()&&document.activeElement===target)target.scrollIntoView({block:'nearest',behavior:'instant'});
         });
       }
     }
-    function render(){
+    function render(source='user',opts={}){
       if(!alive())return;
       captureDisclosures();
       host.setAttribute('aria-busy',String(busy));
-      const today=reportToday(),work=projectProgress.list(rows,feedbackRecords(),today);
-      const items=rank(work,rows,today,{reviews:review.projects,corrections:correction.projects,cards});
-      const match=(i,k)=>k==='all'||i.signals.some(s=>s.type===k);
-      const visible=items.filter(i=>match(i,group));
-      const pages=Math.max(1,Math.ceil(visible.length/size));
-      // The initial synchronous frame may only have dated tasks. Do not
-      // lose the requested page while reviews and experiments are arriving.
-      shownPage=Math.min(page,pages-1);
-      const slice=visible.slice(shownPage*size,(shownPage+1)*size);
-      const eligible=slice.filter(i=>brief?.eligible(i.row));
-      selected=eligible.map(i=>i.row.id);
-      const canDay=Boolean(selected.length&&brief?.openSelection);
-      const partialEligible=canDay&&selected.length<slice.length;
-      const onlyRow=selected.length===1?eligible[0].row:null;
+      const {items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage}=computeView();
+      shownPage=currentPage;
+      const viewKey=group+':'+shownPage;
+      const eligibleSet=new Set(eligibleIds);
+      const canBrief=Boolean(brief?.openSelection);
+      let pruned=0;
+      if(!canBrief){selecting=false;explicitIds.clear();}
+      else if(selecting)pruned=pruneExplicit(items,awaitingExperiments);
+      const hasEligible=eligibleIds.length>0;
+      const effectiveIds=selecting?eligibleIds.filter(id=>explicitIds.has(id)):eligibleIds;
+      const unverified=unverifiedExplicit(items,eligibleSet);
+      const activeUnverified=unverified.all;
+      const focusState=captureFocus();
+      const dayIsHovered=Boolean(dayHovered||host.querySelector('[data-vt-act="day"]:hover,.vt-day-actions:hover'));
+      const dayIsFocused=Boolean(focusState?.kind==='act'&&focusState.key==='day');
+      let focusOverride=opts.fallbackFocus||null;
+      if(pruned){
+        selectionNotice=pruned+' 项已不可带入，已移出已选';
+        if(dayIsFocused)focusOverride='heading';
+        if(dayIsHovered||dayIsFocused)dayScopeChangedGuard=true;
+      }
+      if(source==='async'){
+        const settled=!busy&&!awaitingExperiments;
+        if(selecting){
+          if(activeUnverified.length&&dayIsFocused)focusOverride='heading';
+          if(!pruned&&!activeUnverified.length&&settled&&!snapshot?.error&&lastViewKey===viewKey){
+            const prevEligibleSet=new Set(lastPageEligibleIds);
+            const added=lastPageEligibleIds.length?eligibleIds.filter(id=>!prevEligibleSet.has(id)):[];
+            const moved=lastEffectiveIds.filter(id=>!eligibleSet.has(id)&&explicitIds.has(id));
+            if(moved.length){
+              selectionNotice=moved.length+' 项已不在本页';
+              if(dayIsFocused)focusOverride='heading';
+              if(dayIsHovered||dayIsFocused)dayScopeChangedGuard=true;
+            }else if(added.length){
+              selectionNotice='事项有更新，新增项未自动勾选';
+            }
+          }
+        }else if(settled){
+          const prevIds=renderedDayIds.length?renderedDayIds:preSettleIds;
+          const idChanged=prevIds.length>0&&!sameIdList(eligibleIds,prevIds);
+          if(idChanged){
+            if(dayIsFocused||dayIsHovered){
+              notice='项目范围已变化，请重新核对';
+              dayScopeChangedGuard=true;
+              if(dayIsFocused)focusOverride='heading';
+            }
+            if(renderedDayIds.length)lastAsyncChangeAt=Date.now();
+          }
+        }
+      }
+      let deferRestore=false;
+      if(!focusState&&restore?.kind==='act'&&restore.key==='day'&&document.activeElement===document.body){
+        const submitIds=selecting?effectiveIds:eligibleIds;
+        const matched=!awaitingExperiments&&!activeUnverified.length&&shownPage===page&&(!restoreDayIds||sameIdList(submitIds,restoreDayIds));
+        if(!matched){
+          if(busy||awaitingExperiments)deferRestore=true;
+          else{
+            notice=unverified.unread.length&&!unverified.failed.length?'尚有已选实验待查，请点「再查实验」后核对':'项目范围已变化，请重新核对';
+            restore=null;restoreDayIds=null;
+            focusOverride='heading';
+          }
+        }
+      }
+      const canDay=Boolean(hasEligible&&canBrief);
+      const activeSelect=Boolean(selecting&&canBrief&&(hasEligible||activeUnverified.length));
+      const partialEligible=canDay&&eligible.length<slice.length;
+      const onlyRow=eligible.length===1?eligible[0].row:null;
+      const dupTitles=similarTitleIds(slice);
       const issues=[review.error&&'复核读取失败',correction.error&&'订正读取失败',
         correction.total>correction.projects?.reduce((n,c)=>n+c.count,0)&&'订正仅列最近 100 项'].filter(Boolean);
       const hasError=Boolean(review.error||correction.error||snapshot?.error||snapshot?.denied);
       const tabs=Object.entries(labels).map(([k,label])=>button('tab-'+k,esc(label)+' <b>'+items.filter(i=>match(i,k)).length+'</b>',
         'aria-pressed="'+(group===k)+'"')).join('');
-      const dayScopeText=onlyRow?'本页仅带入「'+onlyRow.title+'」':
-        partialEligible?'仅本页在办共享项目 · '+selected.length+'/'+slice.length:'仅本页在办共享项目';
-      const dayScopeHtml=onlyRow?'<span id="vt-day-scope" class="vt-scope-note vt-scope-single" title="'+esc(dayScopeText)+'">'+
+      const dayScopeText=awaitingExperiments?'正在核对实验…':
+        onlyRow?'本页仅带入「'+onlyRow.title+'」':
+        partialEligible?'仅本页在办共享项目 · '+eligible.length+'/'+slice.length:'仅本页在办共享项目';
+      const dayScopeHtml=!awaitingExperiments&&onlyRow?'<span id="vt-day-scope" class="vt-scope-note vt-scope-single" title="'+esc(dayScopeText)+'">'+
         '<span>本页仅带入「</span><span class="vt-scope-name">'+esc(onlyRow.title)+'</span><span>」</span></span>':
         '<span id="vt-day-scope" class="vt-scope-note">'+esc(dayScopeText)+'</span>';
-      const dayControl=canDay?'<div class="vt-day-group">'+dayScopeHtml+
-        button('day','带入日会 · '+selected.length,'class="vt-day" aria-describedby="vt-day-scope" title="仅选入本页在办共享项目，进入草稿核对后再复制"')+
-        '</div>':slice.length&&brief?.openSelection?
-          '<div class="vt-day-group"><span class="vt-scope-note">本页没有可带入日会的共享项目</span></div>':'';
+      let dayControl='';
+      if(canDay&&!selecting){
+        dayControl='<div class="vt-day-group"><div class="vt-scope-row">'+dayScopeHtml+
+          button('select-open','选范围','class="vt-select-toggle" aria-expanded="false"'+(awaitingExperiments?' disabled':''))+
+          '</div><div class="vt-day-actions">'+
+          button('day','带入日会 · '+eligible.length,'class="vt-day" aria-describedby="vt-day-scope"'+
+            (awaitingExperiments?' disabled':'')+' title="仅选入本页在办共享项目，进入草稿核对后再复制"')+
+          '</div></div>';
+      }else if(activeSelect){
+        const dayDisabled=!effectiveIds.length||awaitingExperiments||activeUnverified.length>0;
+        dayControl='<div class="vt-day-group"><div class="vt-day-actions">'+
+          button('select-cancel','取消<span class="vt-cancel-ext">自选</span>','class="vt-select-cancel" aria-label="取消自选"')+
+          button('day','带入已选 · '+effectiveIds.length,'class="vt-day" aria-describedby="vt-select-status"'+
+            (dayDisabled?' disabled':'')+' title="仅带入已勾选的合资格项目进入草稿预览"')+
+          '</div></div>';
+      }else if(canBrief&&(slice.length||selecting)){
+        dayControl='<div class="vt-day-group">'+
+          (slice.length?'<div class="vt-scope-row"><span class="vt-scope-note">本页没有可带入日会的共享项目</span></div>':'')+
+          (selecting?'<div class="vt-day-actions">'+button('select-cancel','取消<span class="vt-cancel-ext">自选</span>','class="vt-select-cancel" aria-label="取消自选"')+'</div>':'')+
+          '</div>';
+      }
+      let selectBar='';
+      if(activeSelect){
+        const selectedRows=eligible.filter(i=>explicitIds.has(String(i.row.id)));
+        const codes=selectedRows.map(i=>'AD-'+i.row.id);
+        const fullSummary='已选 '+selectedRows.length+'/'+eligible.length+(codes.length?'：'+codes.join('、'):'')+
+          (activeUnverified.length?'（另 '+activeUnverified.length+' 项'+(unverified.failed.length?'待重试':'待查')+'）':'');
+        let summaryHtml='<strong>已选 '+selectedRows.length+'/'+eligible.length+'</strong>';
+        if(codes.length){
+          const head=codes.slice(0,2).join('、'),tail=codes.slice(2);
+          summaryHtml+='：'+esc(head)+(tail.length?
+            '<span class="vt-sel-tail-full">、'+esc(tail.join('、'))+'</span>'+
+            '<span class="vt-sel-tail-short"> 等 '+codes.length+' 项</span>':'');
+        }
+        const refreshErr=Boolean(snapshot?.error&&!snapshot?.denied);
+        const liveMsg=awaitingExperiments?'正在核对实验…':
+          unverified.failed.length&&unverified.unread.length?activeUnverified.length+' 项已选暂未核对，已暂停带入；可重试/再查或清空':
+          unverified.failed.length?'刷新失败，'+unverified.failed.length+' 项已选暂无法核对，已暂停带入；可重试读取或清空':
+          unverified.unread.length?'尚有 '+unverified.unread.length+' 项已选实验待查，已暂停带入；可点「再查」或清空':
+          refreshErr?'部分实验刷新失败，当前已选不受影响':
+          !selectedRows.length?(selectionNotice?selectionNotice+' · ':'')+'请至少勾选 1 项，或点「取消」带入本页合资格项':
+          selectionNotice||'更新不自动增选';
+        const isWarn=Boolean(activeUnverified.length||refreshErr||!selectedRows.length||selectionNotice);
+        selectBar='<div class="vt-select-bar" data-vt-select-bar><div class="vt-sel-info">'+
+          '<span class="vt-sel-scope">仅本页在办共享项目</span>'+
+          '<span class="vt-sel-summary" title="'+esc(fullSummary)+'">'+summaryHtml+'</span>'+
+          '<span id="vt-select-status" class="vt-sel-msg'+(isWarn?' vt-sel-warn':'')+'" role="status" aria-live="polite">'+esc(liveMsg)+'</span>'+
+          '</div><div class="vt-sel-ops">'+
+          button('select-all','全选<span class="vt-sel-all-ext">合资格</span>','class="vt-sel-action" aria-label="全选合资格"'+
+            (!hasEligible||(selectedRows.length===eligible.length&&!activeUnverified.length)||awaitingExperiments?' disabled':''))+
+          button('select-clear','清空','class="vt-sel-action"'+((!selectedRows.length&&!activeUnverified.length)||awaitingExperiments?' disabled':''))+
+          '</div></div>';
+      }
       const links=slice.map(({row,signals})=>{
         const rowId=String(row.id);
         const s=signals.find(x=>group==='all'||x.type===group);
         const rest=signals.filter(x=>x!==s);
         const isOpen=rest.length>0&&openedRows.has(rowId);
-        const skipDay=partialEligible&&!selected.includes(row.id);
+        const rowEligible=eligibleSet.has(rowId);
+        const isChecked=activeSelect&&rowEligible&&explicitIds.has(rowId);
+        const skipDay=(partialEligible||activeSelect)&&!rowEligible;
+        const skipId='vt-skip-'+rowId;
+        const showCode=activeSelect||dupTitles.has(rowId);
         const action=(x,attrs,body)=>x.path===undefined?button('attention-'+rowId,body,attrs):
           '<a '+attrs+' href="'+esc(ProjectSpace.path(row,x.path))+'">'+body+'</a>';
         const actionLink=(x,cls)=>{
@@ -221,9 +445,16 @@ globalThis.ProjectToday=(()=>{
           const body=esc(x.action)+' <span aria-hidden="true">→</span>';
           return action(x,attrs,body);
         };
+        const checkHtml=!activeSelect?'':rowEligible?
+          '<label class="vt-check"><input type="checkbox" class="vt-checkbox" data-vt-pick="'+esc(rowId)+'" aria-label="'+
+            esc('选择 AD-'+rowId+' '+row.title)+'"'+(isChecked?' checked':'')+'></label>':
+          '<span class="vt-check vt-check-disabled" aria-disabled="true" aria-describedby="'+esc(skipId)+'" title="不带入日会"></span>';
+        const codeHtml=!showCode?'':activeSelect&&rowEligible?
+          '<button type="button" class="vt-code vt-code-btn" data-vt-toggle-code="'+esc(rowId)+'" tabindex="-1" title="点击切换勾选">AD-'+esc(rowId)+'</button>':
+          '<span class="vt-code">AD-'+esc(rowId)+'</span>';
         const mainDesc=esc(s.text).replace(' · ','<span class="vt-separator"> · </span>')+
           (s.priorNote?' <span class="vt-prior-note">'+esc(s.priorNote)+'</span>':'')+
-          (skipDay?' <span class="vt-day-skip">不带入日会</span>':'');
+          (skipDay?' <span id="'+esc(skipId)+'" class="vt-day-skip">不带入日会</span>':'');
         let extra='';
         if(rest.length){
           const first=rest[0];
@@ -251,35 +482,62 @@ globalThis.ProjectToday=(()=>{
             '<span class="vt-sum-pill"><span class="vt-expand">'+esc(closedLabel)+'</span><span class="vt-collapse">收起</span><span class="vt-caret" aria-hidden="true">▾</span></span>'+
             '</summary><div class="vt-subs">'+subrows+'</div></details></div>';
         }
-        return '<article class="vt-item'+(rest.length?' vt-has-more':'')+'" data-vt-row="'+esc(rowId)+'"><div class="vt-main">'+
+        return '<article class="vt-item'+(rest.length?' vt-has-more':'')+(isChecked?' vt-selected':'')+(activeSelect&&!rowEligible?' vt-ineligible':'')+
+          '" data-vt-row="'+esc(rowId)+'"><div class="vt-main">'+checkHtml+
           '<span class="vt-tag '+toneClass(s)+'">'+esc(s.tag)+'</span>'+
-          '<a class="vt-title" href="'+esc(ProjectSpace.path(row,''))+'">'+esc(row.title)+'</a>'+
+          '<div class="vt-title-box"><a class="vt-title" href="'+esc(ProjectSpace.path(row,''))+'">'+esc(row.title)+'</a>'+codeHtml+'</div>'+
           '<div class="vt-desc">'+mainDesc+'</div>'+
           '<div class="vt-act">'+actionLink(s,'vt-primary')+'</div></div>'+
           extra+'</article>';
       }).join('');
-      const pager=pages>1?button('prev','上一页',shownPage?'':'disabled')+'<span class="vt-page-num">'+(shownPage+1)+' / '+pages+'</span>'+button('next','下一页',shownPage+1<pages?'':'disabled'):'';
-      const range=[notice,busy&&!snapshot&&links?'正在核对实验…':coverage,...issues].filter(Boolean).join(' · ');
-      const emptyText=busy?'正在核对实验…':snapshot?.denied?'当前账号无权查看部分实验，无法确认全部事项':
-        hasError?'部分来源读取失败，暂时无法确认当前范围事项':'当前范围暂无匹配事项';
-      const foot=(range||pager||snapshot?.more||snapshot?.error)?'<footer class="vt-foot"><span role="status" class="vt-range'+(hasError||notice?' vt-foot-warn':'')+'">'+esc(range)+'</span>'+
-        '<div class="vt-foot-ops">'+(snapshot?.more?button('more','再查 '+Math.min(batch,snapshot.more)+' 项实验',busy?'disabled':''):'')+
+      const pager=pages>1&&!waitingPage?button('prev','上一页',shownPage?'':'disabled')+'<span class="vt-page-num">'+(shownPage+1)+' / '+pages+'</span>'+button('next','下一页',shownPage+1<pages?'':'disabled'):'';
+      const range=[notice,(busy||awaitingExperiments)&&!snapshot&&links?'正在核对实验…':coverage,...issues].filter(Boolean).join(' · ');
+      const emptyText=busy||awaitingExperiments?'正在核对实验…':
+        snapshot?.denied?'当前账号无权查看部分实验，无法确认全部事项':
+        hasError?'部分来源读取失败，暂时无法确认当前范围事项':
+        snapshot?.miss?'部分项目版本待核对，暂时无法确认全部事项':
+        snapshot?.more?'仅核对前 '+snapshot.checked+' 项实验，尚未查完全部事项':
+        snapshot?.unavailable?'部分实验暂无可读取的分析应用，无法确认全部事项':
+        snapshot?.partial?'部分项目仅核对最近 4 题，当前范围暂无匹配事项':
+        '当前范围暂无匹配事项';
+      const foot=(range||pager||snapshot?.more||snapshot?.error||activeSelect)?'<footer class="vt-foot"><span role="status" class="vt-range'+(hasError||notice?' vt-foot-warn':'')+'">'+esc(range)+'</span>'+
+        '<div class="vt-foot-ops">'+(activeSelect&&!pager&&!snapshot?.more&&!snapshot?.error?'<span class="vt-foot-hint">进入草稿后由人工确认预览</span>':'')+
+        (snapshot?.more?button('more','再查 '+Math.min(batch,snapshot.more)+' 项实验',busy?'disabled':''):'')+
         (snapshot?.error?button('retry','重试读取'):'')+pager+'</div></footer>':'';
-      const html='<div class="v-line vt-head"><div class="vt-head-left"><h2>今日工作台</h2>'+
+      const html='<div class="v-line vt-head"><div class="vt-head-left"><h2 id="today-workbench-title" tabindex="-1">今日工作台</h2>'+
         '<div class="vt-tabs" role="group" aria-label="按事项查看" title="按项目计数，同一项目可以有多类事项">'+tabs+'</div></div>'+
-        dayControl+'</div>'+
+        dayControl+'</div>'+selectBar+
         (links?'<div class="vt-rows">'+links+'</div>':'<p class="vt-empty'+(hasError?' vt-empty-error':'')+'">'+esc(emptyText)+'</p>')+foot;
-      if(markup===html)return;
-      const focusState=captureFocus();
-      host.innerHTML=markup=html;host.hidden=false;
-      if(focusState)restoreFocus(focusState,false);
-      else if(restore&&document.activeElement===document.body)restoreFocus(restore,true);
+      if(awaitingExperiments){
+        preSettleIds=[...eligibleIds];
+        renderedDayIds=[];
+      }else{
+        preSettleIds=[];
+        renderedDayIds=selecting?[...effectiveIds]:[...eligibleIds];
+      }
+      if(!busy&&!awaitingExperiments&&!snapshot?.error&&!activeUnverified.length){
+        lastViewKey=viewKey;lastPageEligibleIds=[...eligibleIds];lastEffectiveIds=[...effectiveIds];
+      }
+      syncLiveState();
+      const changed=markup!==html;
+      if(changed){
+        host.innerHTML=markup=html;host.hidden=false;
+        host.dataset.vtSelecting=String(activeSelect);
+      }
+      emitSelection(selecting&&canBrief,effectiveIds.length);
+      if(focusOverride)restoreFocus(null,false,focusOverride);
+      else if(changed&&focusState)restoreFocus(focusState,false);
+      else if(restore&&!deferRestore&&document.activeElement===document.body)restoreFocus(restore,true);
     }
     function clear(){
       captureDisclosures();
-      ctrl?.abort();busy=false;review={};correction={};cards=[];selected=[];coverage='';snapshot=null;
+      ctrl?.abort();busy=false;review={};correction={};cards=[];renderedDayIds=[];preSettleIds=[];
+      lastViewKey='';lastPageEligibleIds=[];lastEffectiveIds=[];dayHovered=false;dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+      coverage='';snapshot=null;
       host.removeAttribute('aria-busy');
+      host.removeAttribute('data-vt-selecting');
       host.replaceChildren();host.hidden=true;markup='';
+      emitSelection(false,0);
     }
     async function refresh(){
       if(!alive()||busy||!brief?.readBrief)return;
@@ -289,43 +547,101 @@ globalThis.ProjectToday=(()=>{
       const req=ctrl.signal;
       const readSignal=globalThis.AbortSignal?.any&&AbortSignal.timeout?
         AbortSignal.any([req,AbortSignal.timeout(15000)]):req;
-      busy=true;render();
-      const result=[];
+      busy=true;render('async');
+      const result=[],failedIds=new Set(),invalidIds=new Set();
       let partial=0,miss=0,unavailable=0,denied=0,failed=0,returned=0;
       for(let i=0;i<wanted.length;i+=batch){
         const chunk=wanted.slice(i,i+batch);
         try{
           const data=await brief.readBrief(chunk,readSignal);
           if(!alive()||req.aborted)return;
-          if(data.enabled===false){unavailable+=chunk.length;continue;}
+          if(data.enabled===false){
+            unavailable+=chunk.length;
+            for(const row of chunk)invalidIds.add(String(row.id));
+            continue;
+          }
           for(const row of chunk){
             const qs=data.items.filter(c=>c.demandId===String(row.id));
             const total=data.totals?.[row.id]??qs.length;
             if(!rows.includes(row)||!brief.eligible(row)||Math.min(4,total)!==qs.length||
-              qs.some(c=>c.latestAttempt?.historical||!brief.current(c.latestAttempt,row))){miss++;continue;}
+              qs.some(c=>c.latestAttempt?.historical||!brief.current(c.latestAttempt,row))){
+              miss++;invalidIds.add(String(row.id));continue;
+            }
             if(qs.length)returned++;
             if(total>qs.length)partial++;
             result.push(...qs);
           }
         }catch(error){
           if(req.aborted)return;
-          if(error?.status===401||error?.status===403)denied+=chunk.length;
-          else failed+=chunk.length;
+          if(error?.status===401||error?.status===403){
+            denied+=chunk.length;
+            for(const row of chunk)invalidIds.add(String(row.id));
+          }else{
+            failed+=chunk.length;
+            for(const row of chunk)failedIds.add(String(row.id));
+          }
         }
       }
       if(!alive()||req.aborted)return;
       busy=false;cards=result;
-      snapshot={more:list.length-wanted.length,error:failed,denied};
+      const unreadIds=new Set(list.slice(wanted.length).map(r=>String(r.id)));
+      snapshot={more:list.length-wanted.length,checked:wanted.length,error:failed,denied,miss,unavailable,partial,failedIds,invalidIds,unreadIds};
+      const checkedCount=wanted.length-failed-denied-miss-unavailable;
       coverage=list.length?[demoMode?'模拟分析':'实验回传',
-        '已查 '+(wanted.length-failed-denied-miss-unavailable)+'/'+list.length+' 项',returned+' 项有回传',
+        '已查 '+checkedCount+'/'+list.length+' 项',checkedCount?returned+' 项有回传':'',
         denied&&denied+' 项无权查看',unavailable&&unavailable+' 项暂无可读取的分析应用',partial&&partial+' 项仅列最近 4 题',
         miss&&miss+' 项版本待核对',failed&&failed+' 项读取失败'].filter(Boolean).join(' · '):'暂无在跑的共享实验';
-      render();
+      render('async');
+    }
+    function handleResume(){
+      if(signal.aborted||!host.isConnected||document.hidden)return;
+      if(stateKey()!==mountKey){
+        if(remounting)return;
+        remounting=true;
+        returnTo=null;liveState=null;
+        const currentRoute=ProjectSpace.route(location.hash||'#projects');
+        if(currentRoute&&!currentRoute[1]&&!currentRoute[2]){
+          queueMicrotask(()=>{if(!signal.aborted&&host.isConnected&&!document.hidden)ProjectSpace.render();});
+        }
+        return;
+      }
+      if(brief?.readBrief)void refresh();else render('async');
     }
     // A slow response must not take focus away from the user's next action.
     if(restore)for(const type of ['pointerdown','keydown','wheel','touchstart'])
-      document.addEventListener(type,()=>{restore=null;},{once:true,signal,capture:true,passive:true});
+      document.addEventListener(type,()=>{restore=null;restoreDayIds=null;},{once:true,signal,capture:true,passive:true});
+    host.addEventListener('pointerover',e=>{
+      if(e.target.closest?.('[data-vt-act="day"],.vt-day-actions'))dayHovered=true;
+    },{signal,passive:true});
+    host.addEventListener('pointerout',e=>{
+      const from=e.target.closest?.('[data-vt-act="day"],.vt-day-actions');
+      if(from&&!from.contains(e.relatedTarget))dayHovered=false;
+    },{signal,passive:true});
+    host.addEventListener('change',e=>{
+      const box=e.target.closest('input[data-vt-pick]');
+      if(!box||!alive()||!selecting)return;
+      const id=box.dataset.vtPick;
+      notice='';selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+      if(box.checked)explicitIds.add(id);else explicitIds.delete(id);
+      render('user');
+    },{signal});
+    host.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&selecting&&alive()&&!document.querySelector('dialog[open]')){
+        e.preventDefault();e.stopPropagation();
+        selecting=false;explicitIds.clear();selectionNotice='';notice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        render('user',{fallbackFocus:'select-open'});
+      }
+    },{signal});
     root.addEventListener('click',e=>{
+      const codeBtn=e.target.closest('[data-vt-toggle-code]');
+      if(codeBtn&&host.contains(codeBtn)&&alive()&&selecting){
+        e.preventDefault();e.stopPropagation();
+        const id=codeBtn.dataset.vtToggleCode;
+        notice='';selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        if(explicitIds.has(id))explicitIds.delete(id);else explicitIds.add(id);
+        render('user');
+        return;
+      }
       const el=e.target.closest('a[href],[data-vt-act]');
       if(!el||!alive()||e.defaultPrevented)return;
       if(el.matches('a')){
@@ -343,23 +659,114 @@ globalThis.ProjectToday=(()=>{
         if(row){remember(el);ProjectAttention.goTo(row);}
         return;
       }
+      if(k==='select-open'){
+        const live=computeView();
+        if(live.awaitingExperiments||!live.eligibleIds.length||!brief?.openSelection)return;
+        selecting=true;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        explicitIds.clear();
+        for(const id of live.eligibleIds)explicitIds.add(id);
+        render('user',{fallbackFocus:'first-pick'});
+        return;
+      }
+      if(k==='select-cancel'){
+        selecting=false;explicitIds.clear();selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        render('user',{fallbackFocus:'select-open'});
+        return;
+      }
+      if(k==='select-all'){
+        const live=computeView();
+        if(live.awaitingExperiments)return;
+        explicitIds.clear();
+        for(const id of live.eligibleIds)explicitIds.add(id);
+        selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        render('user');
+        return;
+      }
+      if(k==='select-clear'){
+        explicitIds.clear();selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        render('user');
+        return;
+      }
       if(k==='day'){
-        if(selected.length&&brief.openSelection(selected,'day'))remember(el);
-        else{notice='项目范围已变化，请重新核对';render();void refresh();}
+        const live=computeView();
+        if(live.awaitingExperiments){
+          notice='正在核对实验，请稍候';
+          render('user');
+          return;
+        }
+        if(dayScopeChangedGuard||(lastAsyncChangeAt&&Date.now()-lastAsyncChangeAt<800)){
+          dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+          notice='项目范围已变化，请重新核对';
+          render('user',{fallbackFocus:'day'});
+          return;
+        }
+        const liveEligibleSet=new Set(live.eligibleIds);
+        if(selecting){
+          const liveUnverified=unverifiedExplicit(live.items,liveEligibleSet).all;
+          if(liveUnverified.length){
+            render('user',{fallbackFocus:'heading'});
+            return;
+          }
+          const liveEffective=live.eligibleIds.filter(id=>explicitIds.has(id));
+          if(!sameIdList(liveEffective,renderedDayIds)){
+            pruneExplicit(live.items,live.awaitingExperiments);
+            if(!live.eligibleIds.length){
+              selectionNotice='';
+              notice='项目范围已变化，请重新核对';
+              render('user',{fallbackFocus:'heading'});void refresh();
+              return;
+            }
+            const dropped=renderedDayIds.filter(id=>!liveEligibleSet.has(id)).length;
+            selectionNotice=dropped?dropped+' 项已不可带入，已移出已选':'项目范围已变化，请重新核对';
+            notice='项目范围已变化，请重新核对';
+            render('user',{fallbackFocus:liveEffective.length?'day':'heading'});
+            void refresh();
+            return;
+          }
+          if(!liveEffective.length){
+            selectionNotice='请至少勾选 1 项，或点「取消」带入本页合资格项';
+            render('user');
+            return;
+          }
+          const submitNums=live.eligible.filter(i=>explicitIds.has(String(i.row.id))).map(i=>i.row.id);
+          if(submitNums.length&&brief.openSelection(submitNums,'day'))remember(el,liveEffective);
+          else{notice='项目范围已变化，请重新核对';render('user',{fallbackFocus:'heading'});void refresh();}
+          return;
+        }
+        if(!live.eligibleIds.length||!sameIdList(live.eligibleIds,renderedDayIds)){
+          notice='项目范围已变化，请重新核对';
+          render('user',{fallbackFocus:live.eligibleIds.length?'day':'heading'});
+          void refresh();
+          return;
+        }
+        const submitNums=live.eligible.map(i=>i.row.id);
+        if(submitNums.length&&brief.openSelection(submitNums,'day'))remember(el,live.eligibleIds);
+        else{notice='项目范围已变化，请重新核对';render('user',{fallbackFocus:'heading'});void refresh();}
         return;
       }
       if(k==='more'||k==='retry'){if(k==='more')limit+=batch;void refresh();return;}
-      if(k.startsWith('tab-')){group=k.slice(4);page=0;}
-      if(k==='next')page=shownPage+1;if(k==='prev')page=shownPage-1;
-      render();
+      if(k.startsWith('tab-')){
+        const nextGroup=k.slice(4);
+        dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        if(nextGroup!==group){group=nextGroup;page=0;selectionNotice='';}
+      }
+      if(k==='next'){page=shownPage+1;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;}
+      if(k==='prev'){page=shownPage-1;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;}
+      render('user');
     },{signal});
     const timer=setInterval(refresh,60000);
-    signal.addEventListener('abort',()=>{clearInterval(timer);clear();},{once:true});
-    document.addEventListener('visibilitychange',()=>document.hidden?clear():refresh(),{signal});
-    window.addEventListener('pagehide',clear,{signal});
-    window.addEventListener('pageshow',e=>{if(e.persisted)void refresh();},{signal});
-    render();void refresh();
-    return {reviews:r=>{review=r;render();},corrections:c=>{correction=c;render();}};
+    signal.addEventListener('abort',()=>{
+      clearInterval(timer);
+      captureDisclosures();
+      if(stateKey()===mountKey)syncLiveState();else{liveState=null;returnTo=null;}
+      clear();
+      root.dispatchEvent(new CustomEvent('vt-unmount'));
+    },{once:true});
+    document.addEventListener('visibilitychange',()=>document.hidden?clear():handleResume(),{signal});
+    window.addEventListener('pagehide',()=>{liveState=null;returnTo=null;clear();},{signal});
+    window.addEventListener('pageshow',e=>{if(e.persisted)handleResume();},{signal});
+    render('init');void refresh();
+    return {reviews:r=>{review=r;render('async');},corrections:c=>{correction=c;render('async');}};
   }
-  return {slot,rank,mount};
+  return {slot,rank,mount,reset};
 })();
