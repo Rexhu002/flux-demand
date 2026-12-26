@@ -248,12 +248,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
   }
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const post=request.method==='POST';
-  // This flag belongs to a live read. It must never be copied into the
-  // immutable note, a model prompt, or a later version of the decision.
-  // The policy controls access to amendment details, never whether a
-  // previously disputed decision can become verified on its own.
-  const warning=post?'':`,${decisionEvidenceState()} evidencePending`;
-  const decodeNote=r=>({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq,...evidenceFlags(r.evidencePending)});
+
   const story=view==='story',overview=view==='overview',capture=view==='capture';
   if(capture&&(post||!model.validId(qs.get('thread'))||!valid(qs.get('version'))||
     [...qs.keys()].some(k=>!['company','id','view','thread','version'].includes(k)||qs.getAll(k).length!==1)))invalid();
@@ -329,11 +324,14 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     return groups;
   }
   const current=memoryCurrent;
-  // For explicit attachments and their final checks, also re-evaluate
-  // deployment-level grant changes (including an app removed from config).
-  // A malformed registry cannot prevent reading unrelated human notes.
-  const checkSource=sources&&(attachments||versions&&qs.has('threads'));
-  const proofArgs=checkSource?await decisionProofArgs(sources,[String(id)]):[];
+  // The policy controls access to amendment details, never whether a
+  // disputed decision can become verified on its own. Check a single set of
+  // current grants across each visible page, including predecessor projects.
+  // Keep these live flags out of the stored note and its later revisions.
+  const checkSource=!post&&sources&&(!signals||lessons)&&!extracts&&(!versions||qs.has('threads'));
+  const proofArgs=checkSource?await decisionProofArgs(company,sources,lessons?ids:[rawId]):[];
+  const warning=post?'':`,${decisionEvidenceState(checkSource)} evidencePending`;
+  const decodeNote=r=>({...JSON.parse(r.payload),mine:!!r.mine,seq:r.seq,...evidenceFlags(r.evidencePending)});
   if(attachments){
     // Check the selected threads and the project in the same read. A newer
     // note elsewhere in the journal does not invalidate these exact editions.
@@ -396,7 +394,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
           OR (m.kind='hypothesis' AND m.state IN ('supported','refuted'))) AND ${current}
     ) SELECT v.id,v.version,r.seq,m.payload${warning} FROM visible v
       LEFT JOIN ranked r ON r.demand=v.id AND r.pos<=3
-      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,id,company,id]);
+      LEFT JOIN project_memory m ON m.seq=r.seq`,[...args,id,company,id,...proofArgs]);
     const groups=projectGroups(results);
     if(!groups.has(id))fail(404,'未找到可查阅历史的共享项目');
     const {version}=groups.get(id);
@@ -494,6 +492,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
       AND EXISTS(SELECT 1 ${guard} AND d.record_version=?)`;
   const keys=[company,id,shared||(overview||capture)&&!target.personal?'':principal,...args,target.version];
   const fields='m.seq,m.payload,EXISTS(SELECT 1 FROM project_memory root WHERE root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1 AND root.actor=?) AS mine'+warning;
+  const fieldArgs=[principal,...proofArgs];
   const decode=decodeNote;
   if(capture){
     // Require a current anchor in the same audience. A correction replaces an
@@ -504,7 +503,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
         SELECT json_extract(a.payload,'$.capture.id') FROM project_memory a
         WHERE a.company=? AND a.demand=? AND a.thread=? AND a.revision=? AND a.detached=0 AND a.private_to=?)
       AND ${current} ORDER BY json_extract(m.payload,'$.capture.part') LIMIT 6`,
-      [principal,...keys,company,id,thread,version,target.personal?principal:'']);
+      [...fieldArgs,...keys,company,id,thread,version,target.personal?principal:'']);
     const items=rows.map(decode);
     if(!items.some(n=>n.id===thread&&n.version===version))conflict();
     return reply({items,version:target.version,personal:!!target.personal});
@@ -527,7 +526,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     if(!Number.isSafeInteger(limit)||limit<1||limit>100||q?.length>100||
        kind&&!Object.hasOwn(model.kinds,kind)||history&&!model.validId(history)||
        before&&(!Number.isSafeInteger(Number(before))||Number(before)<1))invalid();
-    const params=[principal,...keys],conditions=[scope];
+    const params=[...fieldArgs,...keys],conditions=[scope];
     if(span){
       // Keep the "latest edition" test global. A correction or withdrawal
       // after the date range must not resurrect the former edition.
@@ -609,7 +608,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     const heads=span||exporting||story||history||before||q||kind||segment||qs.get('withdrawn')==='1'?[]:
       await query(`WITH heads AS (SELECT m.kind,max(m.seq) AS latest,count(*) AS count
         FROM project_memory m WHERE ${scope} AND ${current} AND m.state='open' GROUP BY m.kind)
-        SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,principal]);
+        SELECT ${fields},h.count FROM heads h JOIN project_memory m ON h.latest=m.seq`,[...keys,...fieldArgs]);
     const firstPage=!span&&!exporting&&!story&&!history&&!before&&!q&&!segment&&qs.get('withdrawn')!=='1';
     const missing=kind==='decision'?!state||state==='open':!kind&&heads.some(h=>
       JSON.parse(h.payload).kind==='decision'&&h.count>items.filter(n=>n.kind==='decision'&&n.state==='open').length);
@@ -621,7 +620,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
         AND m.private_to=? AND m.kind='decision' AND m.state='open' AND ${current}
         AND json_extract(m.payload,'$.segment') IS ?
         AND instr(json_extract(m.payload,'$.text'),'放量')>0 ORDER BY m.seq DESC LIMIT ?`,
-        [principal,...keys,target.personal?principal:'',target.segment,globalThis.ProjectSense.rolloutLimit]);
+        [...fieldArgs,...keys,target.personal?principal:'',target.segment,globalThis.ProjectSense.rolloutLimit]);
       extraDecisions=globalThis.ProjectSense.supplement(recent.map(decode),target.segment,!!target.personal);
     }
     return reply({items,next:rows.length>limit?(span?skip+limit:items.at(-1).seq):null,heads:heads.map(r=>({...decode(r),count:r.count})),

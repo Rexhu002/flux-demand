@@ -276,6 +276,14 @@ test('an upstream human note stays readable when the analysis provider disappear
     assert.equal(eligible,false);
     assert.equal(pending,true);
     assert.equal((await claimed()).state,'unavailable');
+    const journal=await read('/api/project-memory?id=1');
+    const recall=await read('/api/project-memory?id=2&view=lessons&ids=1');
+    const edition=await read('/api/project-memory?id=1&history='+note.id+'&revision=1');
+    for(const entry of [journal.heads[0],journal.items[0],recall.projects[0].items[0],edition.items[0]]){
+      assert.equal(entry.text,note.text);
+      assert.equal(entry.evidencePending,true);
+      assert.equal(entry.evidenceUnavailable,true);
+    }
     await create(409);
   }
   h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify([source]);

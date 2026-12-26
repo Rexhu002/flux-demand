@@ -1,4 +1,4 @@
-import {analysisGrants,analysisSource} from './analysis-questions.mjs';
+import {analysisGrants,analysisSourceSet} from './analysis-questions.mjs';
 import {referencedEditions} from './project-editions.mjs';
 
 // Every hop is resolved against the current audience. Never infer a relation
@@ -20,16 +20,16 @@ export function decisionEvidenceState(registered=false){
     CASE WHEN NOT EXISTS(SELECT 1 FROM project_analysis p
       WHERE p.company=m.company AND p.demand=CAST(m.demand AS TEXT)
         AND p.receipt=m.payload->>'$.analysisReceipt' AND p.payload IS NOT NULL AND
-        ${registered?analysisSource:`EXISTS(SELECT 1 FROM agent_connectors app
+        ${registered?analysisSourceSet:`EXISTS(SELECT 1 FROM agent_connectors app
           WHERE app.company=p.company AND app.connector=p.connector AND app.enabled=1
             AND app.generation=p.generation AND app.fingerprint=p.fingerprint)`})
       THEN 2 WHEN ${lineageCorrection} THEN 1 ELSE 0 END ELSE 0 END`;
 }
 
-export async function decisionProofArgs(sources,ids){
+export async function decisionProofArgs(company,sources,ids){
   // Invalid or absent provider settings must not expose an old result.
   // Reading unrelated human decisions and documents should still work.
-  try{return [JSON.stringify(analysisGrants(await sources(),ids))];}catch{return ['[]'];}
+  try{return [JSON.stringify(analysisGrants(await sources(),ids)),company];}catch{return ['[]',company];}
 }
 const lineageKey=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);
 const lineageVersion=v=>typeof v==='string'&&v.length&&v.length<=80;
@@ -83,7 +83,7 @@ export async function lineageView(ctx){
   // this order SQLite can walk every company edge at each recursive step.
   // DISTINCT(project, depth) keeps diamonds bounded. A project is shown
   // once, with the shortest distance. Expose a boundary when depth is capped.
-  const proof=await decisionProofArgs(ctx.sources);
+  const proof=await decisionProofArgs(company,ctx.sources);
   const result=await all(`,reach(project,depth) AS (
     SELECT project,0 FROM focus
     UNION SELECT p.project,r.depth+1 FROM reach r
@@ -150,7 +150,7 @@ export async function citationView(ctx){
       JOIN project_memory m ON m.company=l.company AND m.demand=CAST(p.project AS INTEGER) AND m.thread=? AND m.revision=?
       JOIN json_each(f.data,'$.projectDocs') d ON d.value->>'$.id'=? AND d.value->>'$.version'=? AND coalesce(d.value->>'$.archived',0)=0
       WHERE ${lineageCurrent} AND ${lineageShareable} AND NOT (${decisionEvidenceState(true)})`;
-    const keys=[company,edge,parentVersion,thread,version,doc,edition,...await decisionProofArgs(ctx.sources)];
+    const keys=[company,edge,parentVersion,thread,version,doc,edition,...await decisionProofArgs(company,ctx.sources)];
     const stmt=sql(`INSERT INTO project_citations(company,edge,citation,source_seq,document,edition,actor,at,nonce)
       SELECT l.company,l.edge,?,m.seq,?,?,?,?,? ${source} ON CONFLICT DO NOTHING`,
       [nonce,doc,edition,principal,at,nonce,...keys]);
@@ -185,7 +185,7 @@ export async function citationView(ctx){
       AND h.revision=(SELECT max(revision) FROM project_memory head WHERE head.company=m.company AND head.demand=m.demand AND head.thread=m.thread)
     WHERE c.company=? AND c.closed_at IS NULL ${thread?'AND m.thread=? AND m.revision=?':''} ${doc?'AND c.document=?':''} ${edition?'AND c.edition=?':''}
     ORDER BY c.at DESC,c.citation LIMIT ? OFFSET ?`,
-    [...await decisionProofArgs(ctx.sources,uses?[id]:undefined),company,...(thread?[thread,Number(version)]:[]),...(doc?[doc]:[]),...(edition?[Number(edition)]:[]),lineageLimit,(Number(page)-1)*lineageLimit]);
+    [...await decisionProofArgs(company,ctx.sources,uses?[id]:undefined),company,...(thread?[thread,Number(version)]:[]),...(doc?[doc]:[]),...(edition?[Number(edition)]:[]),lineageLimit,(Number(page)-1)*lineageLimit]);
   const total=records[0]?.total||0,items=records.map(({total,currentState,pending,revised,...n})=>({...n,
     state:currentState==='withdrawn'?'withdrawn':n.version!==n.currentVersion?'changed':pending===2?'unavailable':pending?'pending':revised?'reviewed':'current'}));
   return {enabled:true,items,total,page:Number(page),next:Number(page)*lineageLimit<total?Number(page)+1:null};

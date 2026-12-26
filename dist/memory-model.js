@@ -242,6 +242,7 @@ globalThis.FlowMemory=(()=>{
       const clip=s=>!s?'':s.length>180?s.slice(0,180)+'…':s;
       items.push({id:n.id,version:n.version,kind:n.kind,state:n.state,text:clip(n.text),result:clip(n.result),
         ...(n.reason?{reason:clip(n.reason)}:{}),...(n.evidencePending?{evidencePending:true}:{}),
+        ...(n.evidenceUnavailable?{evidenceUnavailable:true}:{}),
         segment:n.segment||null,at:n.at,source:sourceName(n),doc:n.doc||null,verificationDoc:n.verificationDoc||null,
         ...(n.verificationRef?{basis:FlowProof.label(n.verificationRef)}:{}),
         ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{})});

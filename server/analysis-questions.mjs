@@ -24,6 +24,13 @@ export const analysisSource=`EXISTS(SELECT 1 FROM json_each(?) g JOIN agent_conn
   ON c.company=p.company AND c.connector=p.connector AND c.generation=p.generation AND c.fingerprint=p.fingerprint AND c.enabled=1
   WHERE p.connector=json_extract(g.value,'$[0]') AND p.generation=json_extract(g.value,'$[1]')
     AND p.demand=json_extract(g.value,'$[2]') AND p.fingerprint=json_extract(g.value,'$[3]'))`;
+// The same four grant fields as analysisSource plus the tenant. Build the
+// membership set once per statement and re-check current connector grants
+// inside SQLite. No authorization is cached across requests.
+export const analysisSourceSet=`(p.company,p.connector,p.generation,p.demand,p.fingerprint) IN (
+      SELECT a.company,a.connector,a.generation,g.value->>2,a.fingerprint
+      FROM json_each(?) g JOIN agent_connectors a ON a.company=? AND a.enabled=1
+        AND a.connector=g.value->>0 AND a.generation=g.value->>1 AND a.fingerprint=g.value->>3)`;
 export function analysisCaptureGuard(apps,company,id,segment,receipt){
   return {sql:` AND json_extract(d.payload,'$.state')='实验中'
     AND COALESCE(json_extract(d.payload,'$.visibility'),'')<>'private'

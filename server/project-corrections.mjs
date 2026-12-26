@@ -1,4 +1,4 @@
-import {analysisGrants,analysisSource} from './analysis-questions.mjs';
+import {analysisGrants,analysisSource,analysisSourceSet} from './analysis-questions.mjs';
 
 // A human may correct an explicitly cited, still authorized result after
 // closure. Never make the project active again or edit the source receipt.
@@ -19,13 +19,6 @@ const inboxFocus=`FROM (
     ) latest
     CROSS JOIN project_memory m ON m.company=latest.company AND m.seq=latest.memory_seq
     CROSS JOIN visible d ON d.project=CAST(m.demand AS TEXT)`;
-// The same four grant fields as analysisSource plus the tenant. Build the
-// membership set once per statement and re-check current connector grants
-// inside SQLite. No authorization is cached across requests.
-const inboxSource=`(p.company,p.connector,p.generation,p.demand,p.fingerprint) IN (
-      SELECT a.company,a.connector,a.generation,g.value->>2,a.fingerprint
-      FROM json_each(?) g JOIN agent_connectors a ON a.company=? AND a.enabled=1
-        AND a.connector=g.value->>0 AND a.generation=g.value->>1 AND a.fingerprint=g.value->>3)`;
 const correctionKey=v=>typeof v==='string'&&/^[\w.:-]{1,100}$/.test(v);
 const correctionReason=v=>v===undefined||typeof v==='string'&&v.length<=500&&!/[\u0000-\u0008\u000b-\u001f\u007f]/.test(v);
 function correctionRecord(receipt){
@@ -101,7 +94,7 @@ export async function correctionView(ctx){
     LEFT JOIN project_corrections c ON c.company=m.company AND c.memory_seq=m.seq AND c.revision=${inbox?'latest.revision':correctionHead}
     LEFT JOIN correction_decisions r ON r.company=m.company AND r.memory_seq=m.seq AND r.revision=c.revision
     LEFT JOIN correction_dispositions u ON u.company=m.company AND u.memory_seq=m.seq AND u.revision=c.revision AND u.principal=?
-    WHERE ${correctionTopic} AND ${inbox?inboxSource:analysisSource}
+    WHERE ${correctionTopic} AND ${inbox?analysisSourceSet:analysisSource}
       AND (${correctionOpen} ${!input&&!inbox?'OR c.revision IS NOT NULL':''})
       ${detail?'AND m.thread=? AND m.revision=?':''}
       ${inbox?`AND root.actor=? AND c.revision IS NOT NULL AND r.revision IS NULL

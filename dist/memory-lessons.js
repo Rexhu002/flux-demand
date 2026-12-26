@@ -81,7 +81,7 @@ globalThis.FlowLessons=(()=>{
         if(n.personal||!(check&&['supported','refuted'].includes(n.state)||blocked&&n.state==='resolved'||
           n.kind==='decision'&&n.state==='open'))continue;
         const status=FlowMemory.stateName(n);
-        const label=join([n.evidencePending?'原依据已变，待复核':'',check?'假设 · '+status:blocked?'阻塞 · '+status:'人工决定',n.source]);
+        const label=join([n.evidenceUnavailable?'原分析来源当前不可核验':n.evidencePending?'原依据已变，待复核':'',check?'假设 · '+status:blocked?'阻塞 · '+status:'人工决定',n.source]);
         const body=[n.text,n.reason&&'调整原因 · '+n.reason,
           check||blocked?(n.result?(check?'复核记录 · ':'处理记录 · ')+n.result:'未补充'+(check?'复核依据':'处理办法')):''].filter(Boolean).join('\n');
         const flags=FlowMemory.review(n,docs||=docsOf(row));
