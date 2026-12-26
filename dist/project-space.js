@@ -81,7 +81,46 @@ globalThis.ProjectSpace=(()=>{
     });
     d.showModal();
   }
-  let scope='进行中',q='',active=null,directoryKey;
+  let scope='进行中',q='',active=null,directoryKey,directoryReturn;
+  const visitKey=()=>[userKey(),reportToday(),workspaceState.access?.managementRole||'',
+    Boolean(workspaceState.access?.publicReadOnly)].join('/');
+  // A same-tab return carries a project and a position, never a saved row or
+  // record. Recent projects and the live work list can both shift the table.
+  function restoreDirectory(target){
+    const hint=directoryReturn;
+    directoryReturn=null;
+    if(!hint||hint.key!==visitKey())return;
+    const cell=target.querySelector('[data-v-record="'+hint.id+'"]');
+    const title=cell?.closest('.v-table-row').querySelector('.v-name');
+    if(!title)return;
+    // The rows above this one and today's panel can finish in either order.
+    // Stop as soon as both settle or the reader takes control.
+    const panel=target.closest('#project-space').querySelector('[data-vt]');
+    const busy=node=>node?.getAttribute('aria-busy')==='true';
+    const observer=new MutationObserver(()=>requestAnimationFrame(locate));
+    const stop=new AbortController(),cancel=()=>{stop.abort();observer.disconnect();};
+    let restored;
+    for(const type of ['pointerdown','keydown','wheel','touchstart','resize','pagehide','hashchange','visibilitychange'])
+      window.addEventListener(type,cancel,{signal:stop.signal,capture:true,passive:true});
+    const locate=()=>{
+      if(stop.signal.aborted)return;
+      if(!title.isConnected||document.hidden||workspaceState.access?.restricted||hint.key!==visitKey()||
+          (document.activeElement!==document.body&&document.activeElement!==restored))return cancel();
+      // The cell is read lazily. Bring it into view before resolving the
+      // original version, and fall back to the title if the record changed.
+      const record=cell.querySelector('.v-record-link');
+      const source=record&&record.hash===hint.record&&record.dataset.vStamp===hint.stamp?record:title;
+      const box=(busy(cell)&&hint.record?cell:source).getBoundingClientRect();
+      const y=Math.max(60,Math.min(hint.top,innerHeight-box.height-8));
+      window.scrollBy({top:box.top-y,behavior:'instant'});
+      if(source!==restored)source.focus({preventScroll:true});
+      restored=source;
+      if(!busy(cell)&&!busy(panel))cancel();
+    };
+    // The hash router resets the viewport immediately after rendering.
+    requestAnimationFrame(locate);
+    for(const node of [cell,panel])if(node)observer.observe(node,{attributeFilter:['aria-busy']});
+  }
   const itemsOf=r=>projectProgress.one(r);
   function next(item,full=false){
     if(!item)return '<span class="v-dim">暂无后续安排</span>';
@@ -120,7 +159,8 @@ globalThis.ProjectSpace=(()=>{
     if(!record)return '<small>暂无记录</small>';
     const {label,stamp,source}=record,version=source.version?' · v'+source.version:'';
     const title=['查看'+label+version,stamp.slice(0,16)+(stamp.length>10?' 北京时间':''),'AD-'+row.id].join(' · ');
-    return '<a class="v-record-link" href="'+esc(FlowEvidence.href(row,source))+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+
+    // Several project updates can point to the same history route.
+    return '<a class="v-record-link" href="'+esc(FlowEvidence.href(row,source))+'" data-v-stamp="'+Number(record.ms)+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+
       '<span>'+esc(label)+' <span aria-hidden="true">›</span></span><time>'+esc(ProjectRecent.display(stamp,reportToday()))+'</time></a>';
   }
   function results(){
@@ -148,6 +188,7 @@ globalThis.ProjectSpace=(()=>{
       keyword?'<div class="v-empty vd-empty"><span class="vd-empty-icon" aria-hidden="true">'+icon('search')+'</span><strong>当前没有匹配的项目</strong><p role="status">换个关键词试试</p><div class="vd-empty-actions">'+
         btn('clear-search','清空搜索')+'</div></div>':
       empty('当前没有匹配的项目',scope==='待处理'?'今天没有到期的跟进或排期。':'可以切换范围查看其他项目。');
+    restoreDirectory(target);
     const rendered=new WeakMap();
     MemoryPanel.directory(target,selected,(node,row,note,issue)=>{
       const cell=node.closest('.v-table-row').querySelector('.v-record');
@@ -275,8 +316,10 @@ globalThis.ProjectSpace=(()=>{
   }
   function renderPage(retry){
     const match=route(window.location.hash||'#projects'),root=$('#project-space');
-    if(!match||!root||workspaceState?.access?.restricted)return;
+    if(!match||!root||workspaceState?.access?.restricted){directoryReturn=null;return;}
     const [,id,page='overview',docId,version,selection]=match;
+    if(directoryReturn&&(directoryReturn.key!==visitKey()||
+        (id?id!==directoryReturn.id:!root.querySelector('.v-crumb'))))directoryReturn=null;
     active=id?rows.find(r=>r.id===+id):null;
     globalThis.ProjectMaterials?.unmount();globalThis.ProjectCorrections?.stop();
     MemoryPanel.unmount();ProjectSync.connect();
@@ -301,6 +344,13 @@ globalThis.ProjectSpace=(()=>{
     }
   }
   document.addEventListener('click',e=>{
+    const source=e.target.closest?.('#project-space [data-v-results] a');
+    if(source&&!e.defaultPrevented&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){
+      const id=source.closest('.v-table-row')?.querySelector('[data-v-record]')?.dataset.vRecord;
+      if(id&&route(source.hash)?.[1]===id)directoryReturn={key:visitKey(),id,
+        record:source.matches('.v-record-link')?source.hash:null,stamp:source.dataset.vStamp,top:source.getBoundingClientRect().top};
+      return;
+    }
     const b=e.target.closest?.('#project-space button');
     if(!b)return;
     if(b.dataset.vRecheck){
@@ -348,5 +398,5 @@ globalThis.ProjectSpace=(()=>{
       window.location.hash=path({id:e.target.value},page||'overview');
     }
   });
-  return {route,render:renderPage,reload,path,listPath,userKey,read,recent,canCreate};
+  return {route,render:renderPage,reload,path,listPath,userKey,visitKey,read,recent,canCreate};
 })();

@@ -7,7 +7,6 @@ globalThis.ProjectToday=(()=>{
   // Only carry navigation hints across a same-tab visit. Each new directory
   // must read its own authorized items, including which ones can join a draft.
   let returnTo;
-  const key=()=>ProjectSpace.userKey()+'/'+reportToday();
   function slot(){
     const access=workspaceState.access;
     if(access?.publicReadOnly||access?.restricted){returnTo=null;return '';}
@@ -114,15 +113,16 @@ globalThis.ProjectToday=(()=>{
   const compare=(a,b)=>a.priority-b.priority||(a.date||'').localeCompare(b.date||'');
   const toneClass=s=>'vt-'+s.type+(s.priority===3?' vt-late':'');
   const actionTone=s=>s.type==='review'?'vt-btn-primary':s.type==='wait'?'vt-btn-wait':'vt-btn-due';
-  function summaryPreview(first){
-    return first.subject&&first.shortState&&first.subject!==first.shortState?
-      first.subject+' · '+first.shortState:first.text;
+  function summaryPreview({subject,shortState,text}){
+    if(!subject||!shortState||subject===shortState)return {label:text,html:esc(text)};
+    return {label:subject+' · '+shortState,
+      html:'<span class="vt-quick-subject">'+esc(subject)+'</span><span class="vt-quick-state"> · '+esc(shortState)+'</span>'};
   }
   function mount(root,signal,active){
     const host=root.querySelector('[data-vt]');
     if(!host)return;
     const brief=globalThis.ProjectBrief;
-    const resume=returnTo?.key===key()?returnTo:null;
+    const resume=returnTo?.key===ProjectSpace.visitKey()?returnTo:null;
     returnTo=null;
     let group=resume?.group||'all',page=resume?.page||0,limit=batch,ctrl,snapshot,selected=[],markup='',busy=false;
     let restore=resume?.focus,shownPage=0,notice='';
@@ -139,21 +139,30 @@ globalThis.ProjectToday=(()=>{
       if(el.matches('a[href]'))return {kind:'link',rowId,href:el.getAttribute('href'),title:el.matches('.vt-title')};
       return null;
     }
+    // Native toggle notifications can arrive after a quick Tab + Enter.
+    // Read current disclosures before leaving or replacing the rows. Retain
+    // the choices on other pages and in other filters.
+    function captureDisclosures(){
+      for(const d of host.querySelectorAll('details.vt-more')){
+        const id=d.closest('article[data-vt-row]').dataset.vtRow;
+        if(d.open)openedRows.add(id);else openedRows.delete(id);
+      }
+    }
     function remember(el){
-      returnTo={key:key(),group,page:shownPage,opened:[...openedRows],focus:captureFocus(el)};
+      captureDisclosures();
+      returnTo={key:ProjectSpace.visitKey(),group,page:shownPage,opened:[...openedRows],focus:captureFocus(el)};
     }
     function restoreFocus(state,returning){
       if(!state)return;
-      let target=null;
-      if(state.kind==='act')target=[...host.querySelectorAll('[data-vt-act]')].find(b=>b.dataset.vtAct===state.key);
-      else{
-        const row=[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId);
-        if(row){
-          if(state.kind==='summary')target=row.querySelector('details.vt-more > summary');
-          else if(state.kind==='link')target=[...row.querySelectorAll('a[href]')].find(a=>
-            a.getAttribute('href')===state.href&&a.matches('.vt-title')===state.title);
-        }
-      }
+      const scope=state.rowId?[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId):host;
+      if(!scope)return;
+      // A shortcut precedes its full action and is hidden when expanded.
+      // If a refresh changed the order, follow the question, not the column.
+      const target=state.kind==='summary'?scope.querySelector('details.vt-more > summary'):
+        [...scope.querySelectorAll('a[href],[data-vt-act]')].find(el=>
+          (!el.matches('.vt-quick')||!el.closest('.vt-more-wrap').querySelector('details').open)&&
+          (state.kind==='act'?el.dataset.vtAct===state.key:
+            el.getAttribute('href')===state.href&&el.matches('.vt-title')===state.title));
       if(!target||target.disabled)return;
       const more=target.closest('details');
       if(more&&state.kind!=='summary')more.open=true;
@@ -168,6 +177,8 @@ globalThis.ProjectToday=(()=>{
     }
     function render(){
       if(!alive())return;
+      captureDisclosures();
+      host.setAttribute('aria-busy',String(busy));
       const today=reportToday(),work=projectProgress.list(rows,feedbackRecords(),today);
       const items=rank(work,rows,today,{reviews:review.projects,corrections:correction.projects,cards});
       const match=(i,k)=>k==='all'||i.signals.some(s=>s.type===k);
@@ -177,34 +188,52 @@ globalThis.ProjectToday=(()=>{
       // lose the requested page while reviews and experiments are arriving.
       shownPage=Math.min(page,pages-1);
       const slice=visible.slice(shownPage*size,(shownPage+1)*size);
-      selected=slice.filter(i=>brief?.eligible(i.row)).map(i=>i.row.id);
+      const eligible=slice.filter(i=>brief?.eligible(i.row));
+      selected=eligible.map(i=>i.row.id);
+      const canDay=Boolean(selected.length&&brief?.openSelection);
+      const partialEligible=canDay&&selected.length<slice.length;
+      const onlyRow=selected.length===1?eligible[0].row:null;
       const issues=[review.error&&'复核读取失败',correction.error&&'订正读取失败',
         correction.total>correction.projects?.reduce((n,c)=>n+c.count,0)&&'订正仅列最近 100 项'].filter(Boolean);
       const hasError=Boolean(review.error||correction.error||snapshot?.error||snapshot?.denied);
       const tabs=Object.entries(labels).map(([k,label])=>button('tab-'+k,esc(label)+' <b>'+items.filter(i=>match(i,k)).length+'</b>',
         'aria-pressed="'+(group===k)+'"')).join('');
-      const dayControl=selected.length&&brief?.openSelection?'<div class="vt-day-group"><span id="vt-day-scope" class="vt-scope-note">仅本页在办共享项目</span>'+
+      const dayScopeText=onlyRow?'本页仅带入「'+onlyRow.title+'」':
+        partialEligible?'仅本页在办共享项目 · '+selected.length+'/'+slice.length:'仅本页在办共享项目';
+      const dayScopeHtml=onlyRow?'<span id="vt-day-scope" class="vt-scope-note vt-scope-single" title="'+esc(dayScopeText)+'">'+
+        '<span>本页仅带入「</span><span class="vt-scope-name">'+esc(onlyRow.title)+'</span><span>」</span></span>':
+        '<span id="vt-day-scope" class="vt-scope-note">'+esc(dayScopeText)+'</span>';
+      const dayControl=canDay?'<div class="vt-day-group">'+dayScopeHtml+
         button('day','带入日会 · '+selected.length,'class="vt-day" aria-describedby="vt-day-scope" title="仅选入本页在办共享项目，进入草稿核对后再复制"')+
-        '</div>':'';
+        '</div>':slice.length&&brief?.openSelection?
+          '<div class="vt-day-group"><span class="vt-scope-note">本页没有可带入日会的共享项目</span></div>':'';
       const links=slice.map(({row,signals})=>{
         const rowId=String(row.id);
         const s=signals.find(x=>group==='all'||x.type===group);
         const rest=signals.filter(x=>x!==s);
         const isOpen=rest.length>0&&openedRows.has(rowId);
+        const skipDay=partialEligible&&!selected.includes(row.id);
+        const action=(x,attrs,body)=>x.path===undefined?button('attention-'+rowId,body,attrs):
+          '<a '+attrs+' href="'+esc(ProjectSpace.path(row,x.path))+'">'+body+'</a>';
         const actionLink=(x,cls)=>{
           const label=esc([x.action,row.title,x.subject].filter(Boolean).join(' · '));
           const attrs='class="'+cls+' vt-btn '+actionTone(x)+'" aria-label="'+label+'"';
           const body=esc(x.action)+' <span aria-hidden="true">→</span>';
-          return x.path===undefined?button('attention-'+rowId,body,attrs):
-            '<a '+attrs+' href="'+esc(ProjectSpace.path(row,x.path))+'">'+body+'</a>';
+          return action(x,attrs,body);
         };
         const mainDesc=esc(s.text).replace(' · ','<span class="vt-separator"> · </span>')+
-          (s.priorNote?' <span class="vt-prior-note">'+esc(s.priorNote)+'</span>':'');
+          (s.priorNote?' <span class="vt-prior-note">'+esc(s.priorNote)+'</span>':'')+
+          (skipDay?' <span class="vt-day-skip">不带入日会</span>':'');
         let extra='';
         if(rest.length){
-          const previewText=summaryPreview(rest[0]);
+          const first=rest[0];
+          const preview=summaryPreview(first);
           const closedLabel=rest.length>1?'展开 '+rest.length+' 项':'展开';
-          const firstTone=toneClass(rest[0]);
+          const firstTone=toneClass(first);
+          const quickLabel=esc([first.action,row.title,preview.label].filter(Boolean).join(' · '));
+          const quickBody='<span class="vt-quick-text">'+preview.html+'</span><span class="vt-quick-arrow" aria-hidden="true">→</span>';
+          const quickAttrs='class="vt-quick '+firstTone+'" title="'+esc(preview.label)+'" aria-label="'+quickLabel+'"';
+          const quickEntry=action(first,quickAttrs,quickBody);
           const subrows=rest.map(x=>{
             const subName=x.subject||x.tag;
             const subDetail=x.detail||x.text;
@@ -215,12 +244,12 @@ globalThis.ProjectToday=(()=>{
               (x.priorNote?'<span class="vt-prior-note">'+esc(x.priorNote)+'</span>':'')+'</div>'+
               '<div class="vt-act">'+actionLink(x,'vt-sub')+'</div></div>';
           }).join('');
-          extra='<details class="vt-more"'+(isOpen?' open':'')+'>'+
-            '<summary class="vt-summary" aria-label="'+esc(previewText+' · 展开或收起'+row.title+'的其他 '+rest.length+' 项')+'">'+
-            '<span class="vt-dot '+firstTone+'" aria-hidden="true"></span>'+
-            '<span class="vt-sum-preview '+firstTone+'" data-preview="'+esc(previewText)+'">'+esc(isOpen?'':previewText)+'</span>'+
+          extra='<div class="vt-more-wrap"><div class="vt-peek">'+
+            '<span class="vt-dot '+firstTone+'" aria-hidden="true"></span>'+quickEntry+'</div>'+
+            '<details class="vt-more"'+(isOpen?' open':'')+'>'+
+            '<summary class="vt-summary" aria-label="'+esc('展开或收起'+row.title+'的其他 '+rest.length+' 项')+'">'+
             '<span class="vt-sum-pill"><span class="vt-expand">'+esc(closedLabel)+'</span><span class="vt-collapse">收起</span><span class="vt-caret" aria-hidden="true">▾</span></span>'+
-            '</summary><div class="vt-subs">'+subrows+'</div></details>';
+            '</summary><div class="vt-subs">'+subrows+'</div></details></div>';
         }
         return '<article class="vt-item'+(rest.length?' vt-has-more':'')+'" data-vt-row="'+esc(rowId)+'"><div class="vt-main">'+
           '<span class="vt-tag '+toneClass(s)+'">'+esc(s.tag)+'</span>'+
@@ -247,7 +276,9 @@ globalThis.ProjectToday=(()=>{
       else if(restore&&document.activeElement===document.body)restoreFocus(restore,true);
     }
     function clear(){
+      captureDisclosures();
       ctrl?.abort();busy=false;review={};correction={};cards=[];selected=[];coverage='';snapshot=null;
+      host.removeAttribute('aria-busy');
       host.replaceChildren();host.hidden=true;markup='';
     }
     async function refresh(){
@@ -291,23 +322,20 @@ globalThis.ProjectToday=(()=>{
         miss&&miss+' 项版本待核对',failed&&failed+' 项读取失败'].filter(Boolean).join(' · '):'暂无在跑的共享实验';
       render();
     }
-    host.addEventListener('toggle',e=>{
-      const d=e.target;
-      if(!d?.matches?.('details.vt-more'))return;
-      const preview=d.querySelector('[data-preview]');
-      preview.textContent=d.open?'':preview.dataset.preview;
-      const id=d.closest('article[data-vt-row]')?.dataset.vtRow;
-      if(id){if(d.open)openedRows.add(id);else openedRows.delete(id);}
-    },{signal,capture:true});
     // A slow response must not take focus away from the user's next action.
-    if(restore)for(const type of ['pointerdown','keydown'])document.addEventListener(type,()=>{restore=null;},{once:true,signal,capture:true});
-    host.addEventListener('click',e=>{
+    if(restore)for(const type of ['pointerdown','keydown','wheel','touchstart'])
+      document.addEventListener(type,()=>{restore=null;},{once:true,signal,capture:true,passive:true});
+    root.addEventListener('click',e=>{
       const el=e.target.closest('a[href],[data-vt-act]');
       if(!el||!alive()||e.defaultPrevented)return;
       if(el.matches('a')){
-        if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey)remember(el);
+        // Directory links retain the work list view but restore their own
+        // position. Only a link inside this panel supplies a focus target.
+        if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&
+            (host.contains(el)||el.closest('[data-v-results]')))remember(el);
         return;
       }
+      if(!host.contains(el))return;
       const k=el.dataset.vtAct;
       notice='';
       if(k.startsWith('attention-')){

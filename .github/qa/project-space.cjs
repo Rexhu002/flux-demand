@@ -39,18 +39,26 @@ async function main(){
     await q('.v-table-row').first().waitFor();
     const today=q('[data-vt-row="1001"]'),day=q('[data-vt-act=day]');
     const group=name=>q('[data-vt-act="tab-'+name+'"]'),backToProjects=()=>q('.v-crumb a[href="#projects"]').click();
-    const issue=key=>today.locator('a[href$="/q-'+key+'"]');
+    const issue=key=>today.locator('a[href$="/q-'+key+'"]:visible');
     const selected=key=>q('[data-vb-question="'+key+'"][aria-pressed=true]');
     const search=q('.v-list [aria-label="搜索项目"]');
     async function captureHome(name){
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
       await page.waitForFunction(()=>document.getAnimations().every(a=>a.playState!=='running'||a.effect.getTiming().iterations===Infinity));
-      await page.waitForFunction(()=>![...document.querySelectorAll('.v-record[aria-busy=true]')].some(el=>el.getBoundingClientRect().top<innerHeight));
+      await page.waitForFunction(()=>![...document.querySelectorAll('.v-record[aria-busy=true]')].some(el=>{
+        const rect=el.getBoundingClientRect();
+        return rect.top<innerHeight&&rect.bottom>0;
+      }));
       const fit=await page.evaluate(()=>({
-        width:innerWidth,content:document.documentElement.scrollWidth,rail:document.querySelector('#sidebar').getBoundingClientRect().right
+        width:innerWidth,content:document.documentElement.scrollWidth,rail:document.querySelector('#sidebar').getBoundingClientRect().right,
+        fitsBar:[...document.querySelectorAll('.work>.top>*')].every(el=>{
+          const b=el.getBoundingClientRect(),bar=el.parentElement.getBoundingClientRect();
+          return !b.width||b.top>=bar.top-1&&b.bottom<=bar.bottom+1;
+        })
       }));
       assert.equal(fit.width,page.viewportSize().width);
       assert.ok(fit.content<=fit.width,'page overflow in '+name);
+      assert.ok(fit.fitsBar,'top bar overflow in '+name);
       if(fit.width<=390)assert.ok(fit.rail<=1,'navigation covers '+name);
       await shot(name);
     }
@@ -60,7 +68,18 @@ async function main(){
     assert.match(await today.innerText(),/点击变化.*待产出/);
     assert.equal(await today.locator('details[open]').count(),0);
     await captureHome('projects');
-    // The disclosure names the secondary question even before expansion.
+    // The shortcut is a real link, independent from the disclosure. Returning
+    // from the same destination should not open a previously collapsed row.
+    assert.equal(await issue('clicks').count(),1);
+    assert.match(await issue('clicks').innerText(),/点击变化.*待产出/);
+    assert.equal(await today.locator('summary a,summary button').count(),0);
+    await issue('clicks').press('Enter');
+    await selected('clicks').waitFor();
+    await page.goBack();
+    await issue('clicks').and(q(':focus')).waitFor();
+    assert.equal(await today.locator('details[open]').count(),0);
+    assert.equal(await group('all').getAttribute('aria-pressed'),'true');
+    // Keyboard expansion still leads to the full secondary action.
     await today.locator('summary').press('Enter');
     await page.keyboard.press('Tab');
     await issue('clicks').and(q(':focus')).waitFor();
@@ -70,6 +89,11 @@ async function main(){
     await selected('clicks').waitFor();
     await page.goBack();
     await issue('clicks').and(q(':focus')).waitFor();
+    assert.equal(await today.locator('details[open]').count(),1);
+    await today.locator('summary').press('Space');
+    await page.keyboard.press('Shift+Tab');
+    await today.locator('.vt-quick:focus').waitFor();
+    assert.equal(await today.locator('details[open]').count(),0);
     await group('wait').click();
     await today.getByText('看覆盖').click();
     await selected('clicks').waitFor();
@@ -79,6 +103,18 @@ async function main(){
     await backToProjects();
     await issue('clicks').and(q(':focus')).waitFor();
     assert.equal(await group('wait').getAttribute('aria-pressed'),'true');
+    // The native toggle event is queued. Navigating in the same turn must
+    // use the actual disclosure state, including when the issues swap roles.
+    for(const open of [false,true]){
+      await today.evaluate((row,open)=>{
+        row.querySelector('details').open=open;
+        row.querySelector((open?'.vt-sub':'.vt-quick')+'[href$="/q-quality"]').click();
+      },open);
+      await selected('quality').waitFor();
+      await page.goBack();
+      await issue('quality').and(q(':focus')).waitFor();
+      assert.equal(await today.locator('details').evaluate(el=>el.open),open);
+    }
     await group('review').click();
     await issue('quality').click();
     await selected('quality').waitFor();
@@ -90,6 +126,8 @@ async function main(){
     assert.equal(await q('.v-table-row').count(),1);
     assert.match(await q('.v-table-row').innerText(),/信息流广告频控优化/);
     assert.match(await day.innerText(),/带入日会\s*·\s*1$/);
+    assert.match(await q('#vt-day-scope').innerText(),/推荐卡排序/);
+    assert.doesNotMatch(await q('#vt-day-scope').innerText(),/信息流广告频控优化/);
     await day.click();
     await q('[data-vb-summary]').getByText(/已选 1 项/).waitFor();
     assert.deepEqual(await q('[data-vb-id]:checked').evaluateAll(nodes=>nodes.map(el=>el.dataset.vbId)),['1001']);
@@ -119,6 +157,42 @@ async function main(){
       const rect=el.getBoundingClientRect();
       return rect.top>=0&&rect.bottom<=innerHeight&&rect.width>0&&rect.height>0;
     })));
+    // Dates and next steps must both be readable on a phone. A recent
+    // project may have been inserted above the directory on return.
+    const dueText=q('.v-table-row:has(.v-name[href="#projects/1004"]) .v-next span');
+    assert.ok(await dueText.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await group('review').click();
+    const directoryTitle=q('.v-list .v-name[href="#projects/1005"]');
+    const directoryRecord=q('[data-v-record="1001"] .v-record-link');
+    for(const source of [directoryTitle,directoryRecord]){
+      const target=source===directoryTitle?source:q('[data-v-record="1001"]');
+      await target.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+      await source.waitFor();
+      const previous=await source.getAttribute('href');
+      const top=await source.evaluate(el=>el.getBoundingClientRect().top);
+      await source.press('Enter');
+      await q('.v-crumb a[href="#projects"]').waitFor();
+      if(source===directoryTitle)await backToProjects();else await page.goBack();
+      await source.and(q(':focus')).waitFor();
+      await today.waitFor();
+      await target.locator('..').locator('.v-record[aria-busy="false"]').waitFor();
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      assert.equal(await source.getAttribute('href'),previous);
+      assert.equal(await group('review').getAttribute('aria-pressed'),'true');
+      assert.ok(await source.evaluate((el,top)=>{
+        const box=el.getBoundingClientRect();
+        return box.top>40&&box.bottom<=innerHeight&&Math.abs(box.top-top)<4;
+      },top),'return to the same directory entry in the viewport');
+    }
+    await captureHome('directory-return');
+    console.log('PASS collapsed shortcut, single-project scope, readable next steps and phone directory returns');
+    await group('all').click();
+    for(const width of [768,1024,1100]){
+      await page.setViewportSize({width,height:840});
+      await page.evaluate(()=>window.scrollTo(0,0));
+      await captureHome('today-'+width);
+      assert.ok(await dueText.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    }
     await page.setViewportSize({width:1360,height:840});
     console.log('PASS today groups by project, follows both issues, restores focus and filters, limits the unsent draft and fits 1360/390/320px');
     await q('[data-v-scope="已结束"]').click();await today.waitFor();
@@ -315,6 +389,17 @@ async function main(){
     // projects or let a late response change another account's selection.
     await page.goto(url+projects);
     await today.getByText(/无法关联/).waitFor();
+    const latestUpdate=q('[data-v-record="1002"] .v-record-link');
+    await q('[data-v-record="1002"]').scrollIntoViewIfNeeded();
+    const previousHref=await latestUpdate.getAttribute('href');
+    await latestUpdate.click();
+    await q('.v-crumb').waitFor();
+    await page.evaluate(()=>{rows.find(r=>r.id===1002).updated=new Date(Date.now()+2000).toISOString();});
+    await page.goBack();
+    await latestUpdate.waitFor();
+    // A newer update can have exactly the same history link.
+    assert.equal(await latestUpdate.getAttribute('href'),previousHref);
+    await q('.v-list .v-name[href="#projects/1002"]:focus').waitFor();
     await page.evaluate(()=>{
       const scheduled=rows.find(r=>r.id===1004);
       for(let i=1;i<=7;i++)rows.push({...structuredClone(scheduled),id:2000+i,title:'附加排期 '+i,rank:125+i});
@@ -330,6 +415,8 @@ async function main(){
     await q('[data-vt]').getByText(/项目范围已变化/).waitFor();
     assert.equal(await q('[data-vb-summary]').count(),0);
     assert.match(await day.innerText(),/3$/);
+    assert.match(await q('[data-vt-row="'+onPage[0]+'"]').innerText(),/不带入日会/);
+    assert.equal(await q('[data-vt-row]').getByText('不带入日会',{exact:true}).count(),1);
     await day.click();
     await q('[data-vb-summary]').getByText(/已选 3 项/).waitFor();
     const picked=await q('[data-vb-id]:checked').evaluateAll(nodes=>nodes.map(e=>e.dataset.vbId));
@@ -338,6 +425,13 @@ async function main(){
     await day.and(q(':focus')).waitFor();
     assert.deepEqual(await ids(),onPage);
     assert.equal(await group('due').getAttribute('aria-pressed'),'true');
+    await page.evaluate(ids=>{
+      for(const row of rows)if(ids.includes(String(row.id)))row.visibility='private';
+    },onPage);
+    await day.click();
+    await q('[data-vt]').getByText(/本页没有可带入日会/).waitFor();
+    assert.equal(await day.count(),0);
+    assert.equal(await q('[data-vb-summary]').count(),0);
     await page.evaluate(()=>{
       const read=ProjectBrief.readBrief;
       ProjectBrief.readBrief=async(...args)=>{
