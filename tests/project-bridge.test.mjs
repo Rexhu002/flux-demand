@@ -817,8 +817,16 @@ test('attention page stamps fence late arrivals, grant changes and project revis
   const tail=await more(first.revision);
   assert.equal(tail.next,null);
   assert.equal(tail.items[0].question.id,'q-1');
-  await h.client.analysis(ctx,{...ready(ctx,'late',question('q-5')),generatedAt:new Date(Date.now()-600000).toISOString()});
+  const interactive=await read(h.call('analysis-results?view=attention&demandId=1001'));
+  assert.notEqual(interactive.revision,first.revision);
+  await assert.rejects(more(interactive.revision),{status:409});
+  await h.toggle(readingApp.id,false);
+  await h.toggle(readingApp.id,true);
   await assert.rejects(more(first.revision),{status:409});
+  const restored=await c.attention('1001');
+  assert.equal((await more(restored.revision)).items[0].key,tail.items[0].key);
+  await h.client.analysis(ctx,{...ready(ctx,'late',question('q-5')),generatedAt:new Date(Date.now()-600000).toISOString()});
+  await assert.rejects(more(restored.revision),{status:409});
   const second=await c.attention('1001');
   await h.write(1,change({...row,title:'改名不撤销问题'}));
   await assert.rejects(more(second.revision),{status:409});

@@ -1,4 +1,5 @@
 import {sharedProjects,projectHistoryPolicy} from './project-history.mjs';
+import {revisionAudience} from './project-revisions.mjs';
 import {referenceChecks} from './reference-checks.mjs';
 import {impactView} from './project-impact.mjs';
 import {handoverView} from './project-handover.mjs';
@@ -19,7 +20,7 @@ export async function agentProjectHistory(ctx,id,view,target,page,conflict,impac
   const query={company,id,policy,target,sources,trace,all,conflict,qs:new URLSearchParams({page}),
     only(){},positive:v=>v===String(page),invalid:conflict};
   if(view==='reference-checks')return referenceChecks({...query,qs:impact.params,invalid:impact.invalid,
-    audience:[service.id,service.generation,service.fingerprint]});
+    audience:revisionAudience(ctx)});
   if(view==='impact')return impactView({...query,service:true,missing:impact.missing,
     qs:impact.params,positive:v=>Number.isSafeInteger(+v)&&+v>0&&String(+v)===v});
   if(view==='handover')return handoverView({...query,materials:trace,references:service.actions.includes('project.references.read')});

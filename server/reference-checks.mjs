@@ -1,4 +1,4 @@
-import {agentDigest} from './agent.mjs';
+import {agentDigest,revisionAudience} from './project-revisions.mjs';
 import {citationStatus,correctionEdition,decisionEvidenceState,decisionProofArgs,lineageCurrent,lineageReach,priorEvidencePaths} from './project-lineage.mjs';
 
 // One row per destination edition and exact source. A prior refutation not
@@ -85,7 +85,7 @@ export async function referenceChecks(ctx){
       FROM focus f LEFT JOIN packed s ORDER BY s.chunk`,[company,company,company,...proof,from,to]);
   if(!rows.length||rows[0].currentVersion!==ctx.target.version)conflict();
   const marks=rows.filter(r=>r.chunk!=null),truncated=!!rows[0].truncated;
-  const version=await agentDigest(['reference-checks-v1',company,id,ctx.target.version,ctx.audience||ctx.principal,truncated,marks.map(r=>r.stamp)]);
+  const version=await agentDigest(['reference-checks-v1',company,id,ctx.target.version,ctx.audience||revisionAudience(ctx),truncated,marks.map(r=>r.stamp)]);
   if(revision&&revision!==version)conflict();
   const sum=field=>marks.reduce((n,r)=>n+r[field],0);
   const total=sum('n'),citations=sum('cited');

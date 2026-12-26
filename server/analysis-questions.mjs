@@ -1,4 +1,5 @@
 import '../dist/brief-metrics.js';
+import {revisionAudience} from './project-revisions.mjs';
 import {leadPlanSQL,leadReview} from './lead-review.mjs';
 // A question is scoped to one grant, segment, method and explicit question
 // (or Skill only for old v1 records). All aliases below are internal constants.
@@ -231,7 +232,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     if(ctx.service&&!rows.length)agentMissing();
     const byProject=new Map(rows.map(r=>[r.demand,r]));
     const stamp=[...byProject.values()].map(r=>[r.demand,r.record_version,r.segment,r.producers,r.high,r.attempts,r.lead_guard]);
-    const revision=await agentDigest(['attention-v1',company,ids,stamp,Math.floor((now+28800000)/86400000)]);
+    const revision=await agentDigest(['attention-v1',company,ids,revisionAudience(ctx),stamp,Math.floor((now+28800000)/86400000)]);
     if(expected&&expected!==revision)agentConflict();
     const projects=Object.fromEntries([...byProject.values()].map(r=>[r.demand,{
       demandVersion:r.record_version,segment:r.segment,hasSource:r.sources>0,total:r.total,

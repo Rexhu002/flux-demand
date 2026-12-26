@@ -1,3 +1,4 @@
+import {agentDigest} from './project-revisions.mjs';
 import {sharedProjects} from './project-history.mjs';
 import {lineageCorrection,decisionEvidenceState,decisionProofArgs} from './project-lineage.mjs';
 import {referencedEditions} from './project-editions.mjs';
@@ -667,8 +668,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
       ...(tracked?{cutoff:result[0].cutoff}:{}),...(span?{from:span.from,through:span.through,skip}:{}),
       version:target.version,personal:!!target.personal,archived:!!target.archived,segment:target.segment});
   }
-  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(command)));
-  const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+  const hash=await agentDigest(command);
   async function replay(){
     const [saved]=await query(`SELECT ${fields},m.command_hash,m.actor FROM project_memory m WHERE ${scope} AND m.event_id=?`,
       [principal,...keys,command.eventId]);
