@@ -42,6 +42,8 @@
   .vb-row{grid-template-columns:minmax(0,1fr);padding-block:16px;gap:10px}
   .vb-actions{grid-column:1;justify-content:space-between}
   .vb-analysis .vb-scroll :is(td,th){padding:8px;min-width:105px}
+  .vb-analysis .vb-did .vb-scroll :is(td,th){min-width:80px}
+  .vb-analysis .vb-scroll:has(thead th:nth-child(4))::after{content:"可左右滑动查看各组";display:block;position:sticky;left:0;color:var(--muted);font-size:.76rem;text-align:center;background:var(--v-hover);padding:4px}
   .vb-analysis .vb-scroll tr>:first-child{position:sticky;left:0;min-width:92px;max-width:122px;box-shadow:1px 0 var(--vline)}
 }
 .vb-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:8px;margin:10px 0 18px}

@@ -132,11 +132,12 @@ globalThis.ProjectBrief=(()=>{
     if(a.scope.did){
       const net=a.didComparison;
       return '<section class="vb-did"><div class="vb-scroll" tabindex="0" role="region" aria-label="两期指标，可左右滚动"><table>'+
-        '<thead><tr><th scope="col">指标与口径</th><th scope="col">阶段</th>'+a.arms.map(x=>'<th scope="col">'+esc(x.name)+
+        '<thead><tr><th scope="col">指标与阶段</th>'+a.arms.map(x=>'<th scope="col">'+esc(x.name)+
         '<small>'+(x.role==='control'?'对照':'实验')+'</small></th>').join('')+'</tr></thead><tbody>'+
-        rows.map(f=>'<tr><th scope="rowgroup" rowspan="2">'+esc(f.label)+'<small>'+esc(basis(f)+' · '+methods[f.aggregation||a.scope.aggregation])+'</small></th>'+
-          ['before','values'].map(k=>'<th scope="row">'+(k==='before'?'空转期':'干预后')+'</th>'+a.arms.map(x=>'<td>'+esc(number(f[k][x.id],f.unit))+'</td>').join('')).join('</tr><tr>')+
-          '</tr>').join('')+'</tbody></table></div><h3>DID 净变化</h3>'+
+        rows.map(f=>['before','values'].map(k=>'<tr><th scope="row">'+esc(f.label)+'<small>'+
+          (k==='before'?'空转期':'干预后')+' · '+basis(f)+(f.aggregation&&f.aggregation!==a.scope.aggregation?' · 审计 '+esc(methods[f.aggregation]):'')+
+          '</small></th>'+a.arms.map(x=>'<td>'+esc(number(f[k][x.id],f.unit))+'</td>').join('')+'</tr>').join('')).join('')+
+        '</tbody></table></div><h3>DID 净变化</h3>'+
         (net?.complete?rows.map(f=>line(f.label+(f.aggregation&&f.aggregation!==a.scope.aggregation?' · 审计':''),netLines(a,f).join('；'))).join('')+
           (net.pairs.length<net.total?'<small>列出前 '+net.pairs.length+' / '+net.total+' 个比较。</small>':''):
           '<p class="vb-check">两期覆盖不完整，暂不计算净变化。</p>')+

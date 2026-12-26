@@ -83,7 +83,7 @@ globalThis.ProjectToday=(()=>{
       }).join('');
       const pager=pages>1?button('prev','上一页',page?'':'disabled')+'<span>'+(page+1)+' / '+pages+'</span>'+button('next','下一页',page+1<pages?'':'disabled'):'';
       const range=coverage+(issues.length?(coverage?' · ':'')+issues.join(' · '):'');
-      const html='<div class="v-line"><h2>今日工作台</h2><div class="vt-tabs" role="group" aria-label="按事项查看">'+tabs+'</div>'+
+      const html='<div class="v-line"><h2>今日工作台</h2><div class="vt-tabs" role="group" aria-label="按事项查看" title="按项目计数，同一项目可以有多类事项">'+tabs+'</div>'+
         (selected.length&&brief?.openSelection?button('day','带入日会 · '+selected.length,'class="outline" title="选入本页在办共享项目，核对后再复制"'):'')+'</div>'+
         (links||'<p class="vt-empty">'+(busy?'正在核对实验…':'当前范围暂无匹配事项')+'</p>')+
         '<footer><span>'+esc(range)+'</span>'+(snapshot?.more?button('more','再查 '+Math.min(batch,snapshot.more)+' 项实验',busy?'disabled':''):'')+
@@ -105,13 +105,15 @@ globalThis.ProjectToday=(()=>{
       const wanted=list.slice(0,limit);
       ctrl=new AbortController();
       const req=ctrl.signal;
+      const readSignal=globalThis.AbortSignal?.any&&AbortSignal.timeout?
+        AbortSignal.any([req,AbortSignal.timeout(15000)]):req;
       busy=true;render();
       const result=[];
       let partial=0,miss=0,enabled=true,failed=0;
       for(let i=0;i<wanted.length;i+=batch){
         const chunk=wanted.slice(i,i+batch);
         try{
-          const data=await brief.readBrief(chunk,req);
+          const data=await brief.readBrief(chunk,readSignal);
           if(!alive()||req.aborted)return;
           if(data.enabled===false){enabled=false;break;}
           for(const row of chunk){
