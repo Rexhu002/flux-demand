@@ -118,16 +118,16 @@ function didProjection(a,facts){
   }
   return {didComparison:{pairs,total,complete:provenance.coverage==='complete'}};
 }
-export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied}){
+export function projectAnalysisReader({agentReply,agentMissing,agentConflict,agentId,agentDigest,scoped,query,options,bad,denied}){
   const topic=analysisTopic('p');
   const {scope,measures,status}=analysisShape('p');
   const comparable='signature=expected AND (requested IS NULL OR metrics=requested)';
-  function record(r,brief=false){
+  function record(r,brief=false,now=Date.now()){
     const a={...JSON.parse(r.payload),id:r.receipt,demandVersion:r.record_version,historical:!!r.superseded};
     if(r.topic||r.current_attempt!=null){
       const current=!a.historical&&r.current_attempt!==0;
       const guard=current&&r.lead_guard?JSON.parse(r.lead_guard):null;
-      const review=leadReview(a,{guard,current,brief});
+      const review=leadReview(a,{guard,current,brief,now});
       if(review)a.leadReview=review;
     }
     if(!brief&&a.scope.did)Object.assign(a,didProjection(a,a.facts));
@@ -174,11 +174,15 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
     ), listing AS (SELECT * FROM ordered WHERE ${batch?'place=1':'place>? AND place<=?'})`;
   }
 
-  async function card(company,r,brief,order){
-    const latestAttempt=record(r,brief),q=latestAttempt.question;
+  async function identity(company,r,latestAttempt){
+    const q=latestAttempt.question;
     const question=q?{...q,origin:'explicit'}:{id:latestAttempt.skill.id,label:latestAttempt.skill.id,origin:'skill'};
-    const item={key:await agentDigest(['analysis-question-v1',company,r.demand,r.topic]),
+    return {key:await agentDigest(['analysis-question-v1',company,r.demand,r.topic]),
       demandId:r.demand,question,status:r.status,attemptCount:r.attemptCount};
+  }
+
+  async function card(company,r,brief,order){
+    const latestAttempt=record(r,brief),item=await identity(company,r,latestAttempt);
     if(brief){
       const {id,demandId,demandVersion,segment,generatedAt,receivedAt,skill,sourceLabel,scope,provenance,
         eligibleDays,coveredDays,arms,qualityChecks,limitations}=latestAttempt;
@@ -203,14 +207,66 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
     return result;
   }
 
+  // Inspect one latest receipt per authorized topic, *before* removing healthy
+  // questions. Counts describe the inspected slice. A client may only combine
+  // slices if the project, grants, guards, local day and receipts still match.
+  async function attentionPage(ctx,params,out,ids,access,args,offset,size){
+    const expected=params.get('revision'),now=Date.now(),{company,page}=out;
+    if(expected!==null&&!/^[0-9a-f]{64}$/.test(expected)||page>1&&!expected)bad();
+    const rows=await query(ctx,`${access}, ${questions(true)}, snapshot AS MATERIALIZED (
+      SELECT p.*${leadPlanSQL(ctx)},
+        (SELECT count(*) FROM grants WHERE record_id=p.demand) sources,
+        (SELECT count(*) FROM heads WHERE demand=p.demand) total,
+        (SELECT json_group_array(json_array(connector,generation)) FROM (
+          SELECT connector,generation FROM grants WHERE record_id=p.demand ORDER BY connector,generation
+        )) producers,
+        (SELECT max(seq) FROM allowed WHERE demand=p.demand) high,
+        (SELECT count(*) FROM allowed WHERE demand=p.demand) attempts
+      FROM (SELECT record_id demand,record_version,segment,? company FROM visible) p
+    )
+    SELECT s.*,l.seq,l.receipt,l.topic,l.status,l.attemptCount,p.payload
+      FROM snapshot s LEFT JOIN listing l ON l.demand=s.demand
+      LEFT JOIN project_analysis p ON p.seq=l.seq ORDER BY s.demand,l.place`,
+      [...args,offset,offset+size,company]);
+    if(ctx.service&&!rows.length)agentMissing();
+    const byProject=new Map(rows.map(r=>[r.demand,r]));
+    const stamp=[...byProject.values()].map(r=>[r.demand,r.record_version,r.segment,r.producers,r.high,r.attempts,r.lead_guard]);
+    const revision=await agentDigest(['attention-v1',company,ids,stamp,Math.floor((now+28800000)/86400000)]);
+    if(expected&&expected!==revision)agentConflict();
+    const projects=Object.fromEntries([...byProject.values()].map(r=>[r.demand,{
+      demandVersion:r.record_version,segment:r.segment,hasSource:r.sources>0,total:r.total,
+      checked:0,review:0,wait:0,more:r.total>offset+size
+    }]));
+    const signals=await Promise.all(rows.filter(r=>r.seq!=null).map(async r=>{
+      const project=projects[r.demand],a=record(r,true,now);
+      project.checked++;
+      const check=a.qualityChecks.find(q=>q.status!=='ok');
+      const risk=r.status==='needs_review'||check||a.leadReview?.attention;
+      if(!risk&&r.status==='ready')return;
+      const kind=risk?'review':'wait';
+      project[kind]++;
+      // Minimal pointers. No metrics, guard configuration, job ID, raw SID,
+      // document, recommendation or older result in this read surface.
+      return {...await identity(company,r,a),kind,receipt:a.id,method:a.scope.did?'did':'ordinary',
+        generatedAt:a.generatedAt,receivedAt:a.receivedAt,sourceLabel:a.sourceLabel,
+        eligibleDays:a.eligibleDays,coveredDays:a.coveredDays,dataThrough:a.provenance.dataThrough,
+        ...(a.baseline?{baseline:a.baseline}:{}),...(check?{check}:{}),
+        ...(a.leadReview?.attention?{summary:a.leadReview.summary}:{})};
+    }));
+    const more=Object.values(projects).some(v=>v.more);
+    return agentReply({...out,enabled:Object.values(projects).some(v=>v.hasSource),projection:'attention',
+      revision,projects,items:signals.filter(Boolean),next:more?page+1:null});
+  }
+
   return async function results(ctx,params){
-    const view=params.get('view'),batch=params.has('ids'),byQuestion=view==='questions',history=view==='history';
+    const view=params.get('view'),batch=params.has('ids'),attention=view==='attention',
+      byQuestion=view==='questions'||attention,history=view==='history';
     const {service,company}=ctx;
     if(service?(!service.actions.includes('project.analysis.read')||batch||(!byQuestion&&!history)):!ctx.actor?.managementRole)denied();
     if(view!==null&&!byQuestion&&!history||batch&&history)bad();
     const order=params.get('metricOrder')?.split(',');
-    if(order&&(!batch||!byQuestion||!globalThis.FlowBriefMetrics.valid(order)))bad();
-    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),...(order?['metricOrder']:[]),...(history?['focus','receipt']:[])]);
+    if(order&&(attention||!batch||!byQuestion||!globalThis.FlowBriefMetrics.valid(order)))bad();
+    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),...(attention?['page','revision']:[]),...(order?['metricOrder']:[]),...(history?['focus','receipt']:[])]);
     const ids=batch?params.get('ids').split(','):[params.get('demandId')];
     if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
     const focus=params.get('focus'),receipt=params.get('receipt');
@@ -219,12 +275,14 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
     const grants=analysisGrants(ctx.apps,ids);
     const out={schemaVersion:1,enabled:view?!!grants.length:ctx.apps.some(activeAnalysisApp),items:[],next:null};
     if(view)Object.assign(out,{company,page,view});
-    const size=byQuestion?(batch?4:8):10,offset=(page-1)*size;
+    // Bound the number of full payloads examined in one attention response.
+    // The legacy brief still returns the most recent four questions only.
+    const size=attention?Math.min(24,Math.floor(160/ids.length)):byQuestion?(batch?4:8):10,offset=(page-1)*size;
     const limits=batch&&!byQuestion?[]:[offset,offset+size+(byQuestion?0:1)];
     // Receipts are immutable and seq only grows. Fingerprint each visible
     // producer's active set in this same statement, including late arrivals.
     // Never expose a global sequence, grant list or receipt as a page token.
-    const paged=byQuestion&&!batch;
+    const paged=byQuestion&&!batch&&!attention;
     const stamp=paged?`,(SELECT count(*) FROM heads) question_total,
       (SELECT json_group_array(json_array(connector,generation,high,n)) FROM (
         SELECT connector,generation,max(seq) high,count(*) n FROM allowed
@@ -232,10 +290,11 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
       )) question_set`:'';
     // Both the reader's grant and each producer's current grant are checked in
     // the statement that reads payloads. A service never reads a past grant.
-    const rows=await query(ctx,`WITH visible AS MATERIALIZED (
-      SELECT d.record_id,d.record_version ${base.sql} AND d.record_id IN (SELECT value FROM json_each(?))
+    const access=`WITH visible AS MATERIALIZED (
+      SELECT d.record_id,d.record_version${attention?",1+coalesce(json_array_length(d.payload,'$.segmentHistory'),0) segment":''}
+      ${base.sql} AND d.record_id IN (SELECT value FROM json_each(?))${attention?" AND d.payload->>'$.state'='实验中'":''}
     ), grants AS MATERIALIZED (
-      SELECT c.company,c.connector,c.generation,c.fingerprint,v.record_id
+      SELECT c.company,c.connector,c.generation,c.fingerprint,v.record_id${attention?',v.segment':''}
       FROM json_each(?) j JOIN visible v ON v.record_id=json_extract(j.value,'$[2]')
       JOIN agent_connectors c ON c.company=? AND c.connector=json_extract(j.value,'$[0]')
         AND c.generation=json_extract(j.value,'$[1]') AND c.fingerprint=json_extract(j.value,'$[3]') AND c.enabled=1
@@ -244,12 +303,15 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
       FROM grants g JOIN project_analysis p INDEXED BY project_analysis_recent
         ON p.company=g.company AND p.demand=g.record_id AND p.connector=g.connector
         AND p.fingerprint=g.fingerprint AND (${service?'':'p.superseded=1 OR '}p.generation=g.generation)
-      WHERE p.payload IS NOT NULL ${byQuestion||batch?'AND p.superseded=0':''}
-    ), ${byQuestion?questions(batch):records(batch,focus,receipt)}
+      WHERE p.payload IS NOT NULL ${byQuestion||batch?'AND p.superseded=0':''}${attention?' AND p.segment=g.segment':''}
+    )`;
+    const accessArgs=[...base.args,JSON.stringify(ids),JSON.stringify(grants),company];
+    if(attention)return attentionPage(ctx,params,out,ids,access,accessArgs,offset,size);
+    const rows=await query(ctx,`${access}, ${byQuestion?questions(batch):records(batch,focus,receipt)}
     SELECT l.*,v.record_version,p.payload${stamp}${byQuestion||history?leadPlanSQL(ctx):''}${history?','+status+' status,('+analysisIsLatest+') current_attempt':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
       LEFT JOIN project_analysis p ON p.seq=l.seq
       ORDER BY ${batch?'l.generated_at DESC,l.seq DESC':'l.place'}`,
-    [...base.args,JSON.stringify(ids),JSON.stringify(grants),company,...((focus||receipt)?[focus||receipt]:[]),...limits]);
+    [...accessArgs,...((focus||receipt)?[focus||receipt]:[]),...limits]);
     const items=rows.filter(r=>r.seq!=null);
     if(service&&!rows.length||(focus||receipt)&&!items.length)agentMissing();
     if(byQuestion){

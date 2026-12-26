@@ -71,6 +71,11 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     assert.equal((await write('submit 1001',b)).replayed,true);
     const all=await get('questions 1001');
     assert.deepEqual(all.items.map(c=>c.status),['ready','needs_review']);
+    const signals=await get('attention 1001');
+    assert.equal(signals.projects['1001'].review,1);
+    assert.equal(signals.items[0].key,all.items[1].key);
+    await get('attention 1001 2',null,'INVALID_ARGUMENT');
+    await write('attention 1001',null,'HTTP_403');
     assert.doesNotMatch(JSON.stringify(all),/jobRef|facts|inferences|recommendations|A1|B2/);
     const focus=all.items[0].latestAttempt.id;
     assert.equal(focus,receipt.id);

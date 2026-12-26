@@ -55,6 +55,10 @@ test('DID and ordinary receipts coexist with identical Skill / question; histori
   const gap=(await client.questions('1')).items.find(c=>c.latestAttempt.scope.did);
   assert.equal(gap.latestValidResult.id,id);assert.equal(gap.latestAttempt.baseline.coveredDays,2);
   assert.equal(gap.status,'partial');assert.deepEqual(gap.latestAttempt.didComparison.pairs,[]);
+  const signals=await client.attention('1');
+  assert.equal(signals.projects['1'].total,2);
+  assert.deepEqual(signals.items.map(x=>[x.key,x.kind,x.method,x.baseline.coveredDays,x.coveredDays]),
+    [[gap.key,'wait','did',2,3]]);
   missing.analysisId='subset';missing.scope.did.excludedDates=[day(2)];
   missing.scope.did.coveredDates=[day(1)];
   await client.analysis(context,missing);

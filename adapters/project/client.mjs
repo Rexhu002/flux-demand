@@ -75,6 +75,15 @@ export function projectClient({url,company,token},send=fetch){
     return api('analysis-results',{view,demandId:requireId(id),page,...params});
   }
   const questions=(id,page=1)=>analysisRead(id,'questions',page);
+  async function attention(id,{page=1,revision}={}){
+    if((page>1||revision!==undefined)&&!(/^[a-f0-9]{64}$/.test(revision)&&typeof revision==='string'))throw Error('续查需带首次返回的范围版本');
+    const result=await analysisRead(id,'attention',page,revision?{revision}:{});
+    if(result.schemaVersion!==1||result.company!==company||result.page!==page||result.projection!=='attention'||
+      !/^[a-f0-9]{64}$/.test(result.revision)||revision&&result.revision!==revision||
+      !result.projects?.[id]||Object.keys(result.projects).length!==1||!Array.isArray(result.items)||
+      result.items.some(x=>x.demandId!==id)||result.next!==null&&result.next!==page+1)throw Error('问题范围或版本不匹配');
+    return result;
+  }
   const history=(id,{page=1,focus}={})=>analysisRead(id,'history',page,focus===undefined?{}:{focus});
   async function evidence(id,receipt){
     if(typeof receipt!=='string'||!receipt)throw Error('请指定分析回执');
@@ -109,5 +118,5 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
+  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,readReview,decisionReview,questions,attention,history,evidence,analysis,observation,propose};
 }

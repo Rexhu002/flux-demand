@@ -63,6 +63,11 @@ test('one authorized receipt drives daily evidence, compact brief and history wi
   assert.equal(brief.receivedAt,a.receivedAt);
   assert.deepEqual(brief.leadReview,{attention:true,summary:r.summary});
   assert.doesNotMatch(JSON.stringify(brief),/leadDays|job-ref|模拟解释|groups|ratePoints|lead_guard/);
+  const signal=await h.client.attention('1');
+  assert.equal(signal.items[0].kind,'review');
+  assert.match(signal.items[0].summary,/普通 CPA 与有效 CPA 方向相反/);
+  assert.doesNotMatch(JSON.stringify(signal),/leadDays|threshold|连续 2 日|lead_guard|rollout/);
+  assert.match((await json(h.call(base+'analysis-results?view=attention&ids=1'))).items[0].summary,/连续 2 日/);
   const app=await h.client.evidence('1',id);
   assert.equal(app.leadReview.rule,undefined);
   assert.match(app.leadReview.gap,/未应用/);

@@ -764,3 +764,69 @@ test('an intervening withdrawal aborts weekly publication and all other changes 
   assert.equal(records.demands.find(r=>r.id===1001).weeklyNotes,undefined);
   assert.equal(records.demands.find(r=>r.id===1006).title,row.title);
 });
+
+test('attention inspects the fifth and eighth questions without changing the four-item brief or copying measurements',async t=>{
+  const h=await host(t,[readingApp]),c=reader(h),ctx=await h.client.context('1001');
+  const path='analysis-results?view=attention&ids=1001,1002,1003,1004,1005,1006';
+  const before=await read(h.call(path));
+  assert.equal(before.projects['1001'].hasSource,true);
+  assert.equal(before.projects['1006'].hasSource,false);
+  assert.deepEqual(Object.keys(before.projects),['1001','1006']);
+  assert.equal(before.items.length,0);
+  const make=i=>ready(ctx,'signal-'+i,question('issue-'+i,'问题 '+i));
+  const review=await h.client.analysis(ctx,{...make(8),qualityChecks:analysis(ctx).qualityChecks});
+  for(let i=7;i>=1;i--)await h.client.analysis(ctx,i===5?waiting(make(i)):make(i));
+  const brief=await read(h.call('analysis-results?view=questions&ids=1001'));
+  assert.equal(brief.items.length,4);
+  assert.ok(brief.items.every(i=>i.status==='ready'));
+  const data=await read(h.call(path));
+  assert.equal(data.next,null);
+  const summary=data.projects['1001'];
+  assert.deepEqual([summary.total,summary.checked,summary.review,summary.wait,summary.more],[8,8,1,1,false]);
+  assert.deepEqual(data.items.map(x=>[x.question.id,x.kind]),[['issue-5','wait'],['issue-8','review']]);
+  const records=(await c.questions('1001')).items;
+  assert.deepEqual(data.items.map(i=>i.key),[records[4].key,records[7].key]);
+  assert.equal(data.items[1].receipt,review.id);
+  assert.equal(data.items[1].check.value,3);
+  assert.deepEqual((await c.attention('1001')).items,data.items);
+  assert.doesNotMatch(JSON.stringify(data),/recommendations|inferences|limitations|facts|jobRef|configVersion|sample-a|fingerprint|原始|scope/);
+  await h.client.analysis(ctx,{...make(8),analysisId:'resolved'});
+  assert.deepEqual((await c.attention('1001')).items.map(i=>i.kind),['wait']);
+  assert.equal((await read(h.west.call(path))).items.length,0);
+  await read(h.call(path,null,member),403);
+  await read(h.call(path,null,readingApp.token),403);
+  await read(h.call('analysis-results?view=attention&demandId=1001',null,tokens[3]),403);
+  await assert.rejects(c.attention('1002'),{status:404});
+  for(const suffix of ['&metricOrder=spend','&page=2','&revision=x','&page=0','&ids=1001','&demandId=1001'])
+    await read(h.call(path+suffix),422);
+  await h.write(1,change({...row,segmentHistory:[{...row,closed:'2020-11-24'}],sidStart:'2020-11-24',expStart:'2020-11-25'}));
+  assert.equal((await c.attention('1001')).projects['1001'].total,0);
+});
+
+test('attention page stamps fence late arrivals, grant changes and project revisions even when a page has no alerts',async t=>{
+  const h=await host(t,[readingApp]),c=reader(h),ctx=await h.client.context('1001');
+  for(let n=1;n<=25;n++){
+    const one=ready(ctx,'q-'+n,question('q-'+n));
+    await h.client.analysis(ctx,n===1?waiting(one):one);
+  }
+  const first=await c.attention('1001');
+  assert.equal(first.items.length,0);
+  assert.equal(first.next,2);
+  assert.equal(first.projects['1001'].checked,24);
+  const more=revision=>c.attention('1001',{revision,page:2});
+  const tail=await more(first.revision);
+  assert.equal(tail.next,null);
+  assert.equal(tail.items[0].question.id,'q-1');
+  await h.client.analysis(ctx,{...ready(ctx,'late',question('q-5')),generatedAt:new Date(Date.now()-600000).toISOString()});
+  await assert.rejects(more(first.revision),{status:409});
+  const second=await c.attention('1001');
+  await h.write(1,change({...row,title:'改名不撤销问题'}));
+  await assert.rejects(more(second.revision),{status:409});
+  const current=await c.attention('1001');
+  assert.equal(current.projects['1001'].total,25);
+  await h.toggle('app-0',false);
+  await assert.rejects(more(current.revision),{status:409});
+  const last=await c.attention('1001');
+  assert.equal(last.enabled,false);assert.equal(last.projects['1001'].checked,0);
+  assert.equal((await read(h.call('/api/workspace'))).revision,2);
+});
