@@ -384,3 +384,4 @@
 !tests/project-correction-boundary.test.mjs
 !tests/reports-corrections.test.mjs
 !dist/brief-metrics.js
+!tests/project-history-scale.test.mjs
