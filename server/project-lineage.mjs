@@ -91,15 +91,18 @@ export async function lineageView(ctx){
   }
   only(['direction','page']);
   const direction=qs.get('direction')??'parents',page=qs.get('page')??'1';
-  if(!['parents','children'].includes(direction)||!positive(page)||Number(page)>100000)invalid();
+  const origin=direction==='origin';
+  if(!['parents','children','origin'].includes(direction)||!positive(page)||Number(page)>100000||origin&&page!=='1')invalid();
   const upward=direction==='parents',from=upward?'child':'parent',to=upward?'parent':'child';
   const edgeIndex=upward?'linked_project_parents':'linked_project_children';
   // Keep the current frontier first and probe just its open edges. Without
   // this order SQLite can walk every company edge at each recursive step.
   // DISTINCT(project, depth) keeps diamonds bounded. A project is shown
   // once, with the shortest distance. Expose a boundary when depth is capped.
-  const proof=await decisionProofArgs(company,ctx.sources);
-  const result=await all(`,reach(project,depth) AS (
+  const proof=await decisionProofArgs(company,ctx.sources,origin?[id]:undefined);
+  // Creating a next phase previews the originating project's own records.
+  // Apply the same per-kind limits, status and visibility as a later visit.
+  const path=origin?'closest AS (SELECT project,0 depth FROM focus)':`reach(project,depth) AS (
     SELECT project,0 FROM focus
     UNION SELECT p.project,r.depth+1 FROM reach r
       CROSS JOIN project_links e INDEXED BY ${edgeIndex}
@@ -107,7 +110,8 @@ export async function lineageView(ctx){
       CROSS JOIN visible p ON p.project=e.${to} WHERE r.depth<33
   ), closest AS (
     SELECT project,min(depth) depth FROM reach WHERE depth>0 GROUP BY project
-  ), page AS (
+  )`;
+  const result=await all(`,${path}, page AS (
     SELECT project,depth FROM closest WHERE depth<=32 ORDER BY depth,CAST(project AS INTEGER) LIMIT ? OFFSET ?
   ), notes AS (
     SELECT m.demand,m.seq,m.kind,m.state,row_number() OVER(PARTITION BY m.demand,m.kind,m.state ORDER BY m.seq DESC) rank
@@ -126,7 +130,7 @@ export async function lineageView(ctx){
     FROM focus f LEFT JOIN page x LEFT JOIN visible p ON p.project=x.project
       LEFT JOIN project_links l ON l.company=? AND l.${from}=f.project AND l.${to}=x.project AND l.closed_at IS NULL
     ORDER BY x.depth,CAST(x.project AS INTEGER)`,
-    [company,lineageLimit,(Number(page)-1)*lineageLimit,company,...proof,company]);
+    [...(origin?[]:[company]),lineageLimit,(Number(page)-1)*lineageLimit,company,...proof,company]);
   if(!result.length||result[0].currentVersion!==ctx.target.version)conflict();
   const {total,truncated}=result[0];
   const items=result.filter(n=>n.project).map(({project,depth,version,title,state,archived,edge,at,noteCount,notes})=>({

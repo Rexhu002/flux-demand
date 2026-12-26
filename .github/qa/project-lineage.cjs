@@ -164,7 +164,30 @@ async function verify({url,password,owner}){
     await follow(1001);
     await button(chain,'基于本期新建').click();
     const form=q('#reqform');
-    assert.ok(await form.locator('[name=inheritProject]').isChecked());
+    const inherit=form.locator('[name=inheritProject]'),brief=form.locator('[data-handover]');
+    assert.ok(await inherit.isChecked());
+    await brief.getByText(result,{exact:false}).first().waitFor();
+    assert.equal(await form.locator('[name=title]').inputValue(),'');
+    assert.equal((await form.evaluate(f=>JSON.stringify([...new FormData(f)]))).includes(result),false);
+    await shot('05-handover');
+    await page.setViewportSize({width:375,height:812});
+    await shot('05-handover-mobile');
+    await page.setViewportSize({width:1360,height:860});
+    const privacy=form.locator('[name=privateDemand]');
+    if(await privacy.count()){
+      await privacy.check();
+      await brief.waitFor({state:'hidden'});
+      assert.equal(await brief.textContent(),'');
+      assert.ok(await inherit.isDisabled());
+      await privacy.uncheck();
+      await brief.getByText(result,{exact:false}).first().waitFor();
+    }
+    await inherit.uncheck();
+    await brief.waitFor({state:'hidden'});
+    assert.equal(await brief.textContent(),'');
+    await inherit.check();
+    await brief.getByText(result,{exact:false}).first().waitFor();
+    console.log('PASS authorized prior evidence visible before creating a new phase and removed when unselected, no inherited fields');
     await form.locator('[name=title]').fill('新一轮验证');
     await form.locator('#owner-options label').filter({hasText:'本期负责人'}).click();
     await form.locator('[type=submit]').click();

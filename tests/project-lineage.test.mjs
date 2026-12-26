@@ -35,6 +35,31 @@ test('explicit phases span opposite placements, diamonds are unique, cycle fence
   await save(project(2,{visibility:'workspace'}));
   assert.equal((await call(3,graph)).total,0);
 });
+test('the next phase preview describes just its shared origin, including an old counterexample without copying evidence',async t=>{
+  const {link,call,note,version,save}=await prepare(t);
+  await link(2,1);
+  await note(1,'decision','不属于本期');
+  const finding=await note(2,'hypothesis','当前入口能否复用');
+  await call(2,'',{op:'verify',id:finding.id,baseVersion:1,demandVersion:await version(2),eventId:crypto.randomUUID(),
+    result:'本期入口未复现收益',state:'refuted'});
+  for(let i=0;i<5;i++)await note(2,'action','核验队列 '+i);
+  const view=graph+'&direction=origin';
+  const result=await call(2,view);
+  assert.equal(result.total,1);
+  assert.equal(result.next,null);
+  const [origin]=result.items;
+  assert.equal(origin.depth,0);
+  assert.equal(origin.id,'2');
+  assert.equal(origin.noteCount,6);
+  assert.equal(origin.notes.length,3);
+  assert.ok(origin.notes.some(n=>n.id===finding.id&&n.state==='refuted'&&n.version===2));
+  assert.doesNotMatch(JSON.stringify(origin),/不属于本期/);
+  await call(2,view+'&page=2',null,400);
+  await call(2,view,null,403,'default',member);
+  await save(project(2,{visibility:'private'}));
+  await call(2,view,null,404);
+});
+
 test('one exact note is cited, independently authorized on both sides, invalidated on withdrawal and never rebound to a reused id',async t=>{
   const {link,note,call,version,save,select}=await prepare(t);
   const from=project(1),to=project(2);
