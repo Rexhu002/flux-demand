@@ -95,7 +95,10 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false}
     const inspection=await inspector.inspect('1001');
     assert.equal(inspection.attention.state,'scanned');
     assert.equal(inspection.attention.review,1);
-    assert.equal(inspection.attention.items[0].receipt,card.latestAttempt.id);
+    const pointer=inspection.attention.items[0];
+    assert.equal(pointer.receipt,card.latestAttempt.id);
+    const selected=await inspector.question('1001',pointer.receipt,pointer.key);
+    assert.deepEqual(selected.items,[card]);
     assert.equal(inspection.leadEvidence.state,'unconfigured');
     assert.equal(inspection.references.state,'missing_grant');
     assert.equal(inspection.requiresHumanDecision,true);

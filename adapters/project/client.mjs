@@ -81,6 +81,23 @@ export function projectClient({url,company,token},send=fetch){
     return api('analysis-results',{view,demandId:requireId(id),page,...params});
   }
   const questions=(id,page=1)=>analysisRead(id,'questions',page);
+  // Same card as a directory page, including its comparable reference.
+  // The receipt pins an exact attempt. An existing link can also pin its key.
+  async function question(id,receipt,key){
+    if(typeof receipt!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(receipt)||
+      key!==undefined&&(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key)))throw Error('请核对问题键与回执');
+    const result=await analysisRead(id,'questions',1,{receipt});
+    const card=result.items?.[0],attempt=card?.latestAttempt,s=result.selection;
+    if(result.schemaVersion!==1||result.company!==company||result.projection!=='selection'||result.view!=='questions'||
+      !Array.isArray(result.items)||result.items.length!==1||result.page!==1||result.next!==null||result.range!==undefined||
+      card?.demandId!==id||attempt?.id!==receipt||attempt.demandId!==id||attempt.historical!==false||
+      typeof card.key!=='string'||!/^[a-f0-9]{64}$/.test(card.key)||
+      typeof s?.demandVersion!=='string'||!s.demandVersion||s.demandVersion!==attempt.demandVersion||
+      !Number.isSafeInteger(s.position)||!Number.isSafeInteger(s.total)||s.position<1||s.position>s.total)
+      throw Error('当前问题与回执不一致，请核对服务端版本');
+    if(key!==undefined&&card.key!==key)throw Object.assign(Error('问题已变化，请重新读取'),{status:409});
+    return result;
+  }
   function checkRevision(page,revision){
     if((page>1||revision!==undefined)&&!(typeof revision==='string'&&/^[a-f0-9]{64}$/.test(revision)))throw Error('续查需带首次返回的范围版本');
   }
@@ -136,7 +153,7 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,decisionReview,questions,attention,history,evidence,analysis,observation,propose};
+  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,decisionReview,questions,question,attention,history,evidence,analysis,observation,propose};
   // Existing two-file installations only need the optional module for inspect.
   return {...client,async inspect(id){
     requireId(id);

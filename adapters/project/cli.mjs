@@ -6,7 +6,7 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
-    'inspect id','review id [--leads]','note id thread version','changes id thread version','questions id [page]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
+    'inspect id','review id [--leads]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
 };
@@ -88,9 +88,10 @@ async function execute([cmd,id,...rest]){
     args(cmd==='attention'||number<=100000);
     return (cmd==='attention'?client.attention:client.referenceChecks)(id,{page:number,revision:rest[1]});
   }
-  if(cmd==='questions'){
-    args(rest.length<=1);
-    const result=await client.questions(id,page(rest[0]));
+  if(cmd==='questions'||cmd==='question'){
+    const one=cmd==='question';
+    args(one?rest.length>=1&&rest.length<=2&&receipt(rest[0])&&(rest.length===1||/^[0-9a-f]{64}$/.test(rest[1])):rest.length<=1);
+    const result=one?await client.question(id,rest[0],rest[1]):await client.questions(id,page(rest[0]));
     return {...result,items:result.items.map(q=>({...q,latestAttempt:index(q.latestAttempt)}))};
   }
   if(cmd==='history'){
