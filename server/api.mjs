@@ -1,3 +1,4 @@
+import {editionReferences,referencedEditions} from './project-editions.mjs';
 import {splitSidChange,hydrateSidDaily,sidPageStatements} from './sid-storage.mjs';
 import '../dist/followup.js';
 import '../dist/home-series.js';
@@ -5,7 +6,7 @@ import '../dist/project-docs.js';
 import {experimentConfigWrites} from './experiment-sources.mjs';
 import {privateAccessPlan,privacyStatements,projectVisibleRecords,visibilityPrincipal} from './visibility.mjs';
 import {restoreBackup} from './restore.mjs';
-import {memoryFollowGuard} from './project-memory.mjs';
+import {memoryFollowGuard,memoryWeekGuard} from './project-memory.mjs';
 import {workspaceAuditStatements,auditWriteGuard,auditRequestKey} from './audit.mjs';
 // The same SQL and HTTP contract are used by D1 and local SQLite.
 const collections=['demands','revenue','tools','reportHistory','boardViews','assistantItems','feedback'];
@@ -184,16 +185,22 @@ function assistantIdentity(row){
   if(row.kind==='rollout'){
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     const g=row.guard;
-    const metrics=['cpa','ctr','cvr','deep','cost'];
+    const metrics=['cpa','valid_cpa','ctr','cvr','deep','cost'];
     const guard=v=>v&&metrics.includes(v.metric)&&['up','down'].includes(v.direction)&&Number.isFinite(v.threshold)&&v.threshold>0&&v.threshold<=10000&&Number.isInteger(v.days)&&v.days>=1&&v.days<=14&&(v.minDeep==null||Number.isInteger(v.minDeep)&&v.minDeep>=0&&v.minDeep<=1000000);
+    // No group-day field establishes deduplicated valid leads. A valid-CPA
+    // review can record intent and risk, never computed amounts or clearance.
+    const pending=v=>v.status==='证据不足'||v.status==='零消耗';
     const check=v=>v&&guard(v.guard)&&day(v.through)&&v.run===row.segment&&Array.isArray(v.missing)&&v.missing.every(s=>typeof s==='string')&&
+      (v.guard.metric!=='valid_cpa'||v.effectivePending===true&&pending(v))&&
       Array.isArray(v.pairs)&&v.pairs.every(p=>p&&Array.isArray(p.observations)&&p.observations.length===v.guard.days&&p.observations.every(o=>o&&day(o.date)&&
+        (v.guard.metric!=='valid_cpa'||pending(p)&&o.control===null&&o.treatment===null&&o.change===null)&&
         ['control','treatment','change','spend','deep'].every(k=>o[k]===null||Number.isFinite(o[k]))));
     if(!Number.isSafeInteger(row.demandId)||row.demandId<1||!Number.isSafeInteger(row.segment)||row.segment<1||
       row.id!=='rollout-'+row.demandId+'-'+row.segment||!validTime(row.createdAt)||!validTime(row.updatedAt)||!validTime(row.configuredAt)||
       row.date!==''&&!day(row.date)||row.target!==null&&!(Number.isFinite(row.target)&&row.target>0&&row.target<=100)||!guard(g)||
       !Array.isArray(row.history)||row.history.some(h=>!h||!validTime(h.at)||!['按计划放量','延后复查','调整方案'].includes(h.outcome)||
-        typeof h.note!=='string'||h.note.length>800||h.review!==''&&!day(h.review)||!Array.isArray(h.signals)||!check(h.check))||
+        typeof h.note!=='string'||h.note.length>800||h.review!==''&&!day(h.review)||!Array.isArray(h.signals)||!check(h.check)||
+        h.check.effectivePending===true&&h.outcome==='按计划放量'&&!h.note.trim()&&!h.review)||
       row.snapshots!==undefined&&(!Array.isArray(row.snapshots)||row.snapshots.some(s=>!s||!validTime(s.at)||!check(s.check))))invalid('放量计划、护栏或复查记录无效');
     return row.id;
   }
@@ -373,7 +380,10 @@ function identity(collection,row){
     if(row.externalEnd!=null&&row.externalEnd!==''&&(!/^\d{4}-\d{2}-\d{2}$/.test(row.externalEnd)||!Number.isFinite(Date.parse(row.externalEnd))||new Date(row.externalEnd).toISOString().slice(0,10)!==row.externalEnd))invalid('外部取数截止日无效');
     if(row.weeklyNotes!==undefined){
       if(!row.weeklyNotes||typeof row.weeklyNotes!=='object'||Array.isArray(row.weeklyNotes))invalid('需求周报格式无效');
-      const validNote=n=>n&&['judgment','nextStep'].every(k=>typeof n[k]==='string'&&n[k].length<=2000)&&
+      const validLinks=links=>links===undefined||Array.isArray(links)&&links.length<=12&&
+        links.every(p=>p&&Object.keys(p).length===3&&globalThis.FlowMemory.validId(p.id)&&Number.isSafeInteger(p.version)&&
+          p.version>0&&['decision','action'].includes(p.kind))&&new Set(links.map(p=>p.id+'/'+p.version)).size===links.length;
+      const validNote=n=>n&&validLinks(n.analysisLinks)&&['judgment','nextStep'].every(k=>typeof n[k]==='string'&&n[k].length<=2000)&&
         typeof n.pinned==='boolean'&&typeof n.hidden==='boolean'&&(!Object.hasOwn(n,'updatedAt')||typeof n.updatedAt==='string'&&Number.isFinite(Date.parse(n.updatedAt)));
       for(const [week,n] of Object.entries(row.weeklyNotes)){
         if(!/^\d{4}-\d{2}-\d{2}$/.test(week)||!Number.isFinite(Date.parse(week))||new Date(week).toISOString().slice(0,10)!==week||
@@ -794,7 +804,9 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   const privacyEdits=await privateAccessPlan(db,company,patch.changes,actor);
   // Both sizes of backup import preserve historical pointers. A workspace
   // snapshot does not include the separately authorized memory journal.
-  const linked=patch.origin==='backup'?null:memoryFollowGuard(company,patch.changes,patch.feedbackReview);
+  const checks=patch.origin==='backup'?[]:[memoryFollowGuard(company,patch.changes,patch.feedbackReview),
+    memoryWeekGuard(company,patch.changes)].filter(Boolean);
+  const linked=checks.length&&{sql:checks.map(c=>c.sql).join(''),args:checks.flatMap(c=>c.args)};
   if(linked){
     accessClause+=linked.sql;
     accessArgs.push(...linked.args);
@@ -822,6 +834,8 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   }
   flush();
   batch.push(...sidPageStatements(db,company,stored,pages,guard));
+  if(patch.origin!=='backup'&&actor?.historyPolicy?.documents!==false)
+    batch.push(...referencedEditions(db,company||'default',actor,editionReferences(patch.changes),guard));
   batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,decision?.id||requestId||token,guard,patch.origin==='backup'));
   const demandEvents=patch.changes.filter(c=>c.c==='demands').map(c=>({id:Number(c.k),action:c.v?'save':'delete'}));
   if(demandEvents.length)batch.push(db.prepare(`INSERT INTO demand_change_feed(company_id,revision,operation,items)
@@ -834,6 +848,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   let result;
   try{result=await db.batch(batch);}
   catch(error){
+    if(String(error?.message).includes('pinned edition conflict'))invalid('不能覆盖已固定的版本，请基于最新正文另存新版本。',409);
     if(String(error?.message).includes('revenue scope overlap'))invalid('同日同场景的汇总和拆分明细有重叠。请核对后用完整日期、场景分区替换。',409);
     if(String(error?.message).includes('UNIQUE constraint failed')&&patch.changes.some(change=>change.c==='reportHistory'))
       invalid('历史版本已存在，原始版本已保留',409);

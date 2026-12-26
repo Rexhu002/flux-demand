@@ -115,10 +115,24 @@ globalThis.ProjectContext=(()=>{
       if(!store.current()||row.visibility==='private'||workspaceState.access?.restricted)return {
         title:'类似项目',lines:[],notice:'仅在可共享的项目内查找同空间历史项目。'};
       const projects=rows.filter(r=>r.id!==row.id&&r.visibility!=='private').map(r=>({row:r,stages:allSegments(r)}));
-      const selected=FlowLessons.select(row,projects,question);
+      let predecessors,unavailable=false;
+      if(globalThis.ProjectLineage){
+        try{predecessors=await ProjectLineage.read(row);}catch{unavailable=true;}
+      }
+      const selected=FlowLessons.select(row,projects,question,predecessors?.items);
+      if(selected.explicit&&unavailable)throw Error('上期项目暂时无法核对，请重试。');
       const verified=await FlowMemoryStore.lessons(row,selected.list.map(c=>c.row));
       if(!store.current())throw Error('项目已切换，请重新提问。');
+      if(predecessors?.items?.length){
+        // Recheck every hop before returning a saved statement. Never use an
+        // old graph if an intermediate project became private during the read.
+        const now=await ProjectLineage.read(row);
+        const signature=graph=>JSON.stringify(graph.items.map(n=>[n.id,n.version,n.edge,n.depth,n.notes]));
+        if(!store.current()||signature(now)!==signature(predecessors))throw Error('上期依据已变化，请重新查阅。');
+      }
       const reply=FlowLessons.recall(selected,verified,ProjectWriter.docs);
+      if(unavailable)reply.notice+='承接关系暂未能核对。';
+      if(predecessors?.next||predecessors?.truncated)reply.notice+='上期只查了首批，跟进与结论可继续翻页。';
       if(demoMode&&reply.lines.length)reply.notice='模拟材料 · '+reply.notice;
       return reply;
     }

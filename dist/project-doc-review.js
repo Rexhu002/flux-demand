@@ -23,17 +23,18 @@ globalThis.ProjectDocReview=(()=>{
       for(const ref of refs){
         const version=ref.versions[0];
         const reason=!head||!Number.isSafeInteger(head.version)||head.version<version?'unavailable':
-          head.state==='withdrawn'?'withdrawn':head.version>version?'updated':'';
+          head.state==='withdrawn'?'withdrawn':head.version>version?'updated':head.evidencePending?'pending':'';
         if(!reason)continue;
         if(!affected.has(ref.id))affected.set(ref.id,{id:ref.id,version:ref.version,title:ref.title,at:ref.at,
           withdrawn:0,updated:0,unavailable:0});
-        affected.get(ref.id)[reason]++;
+        const doc=affected.get(ref.id);
+        doc[reason]=(doc[reason]||0)+1;
       }
     }
     const docs=[...affected.values()].sort((a,b)=>b.withdrawn-a.withdrawn||b.updated-a.updated||Date.parse(b.at)-Date.parse(a.at));
     return {docs,checked,total:list.length};
   }
-  const reasons=d=>[d.withdrawn&&d.withdrawn+' 条手记已撤回',d.updated&&d.updated+' 条手记有新版',
+  const reasons=d=>[d.pending&&d.pending+' 条手记的依据已变，待复核',d.withdrawn&&d.withdrawn+' 条手记已撤回',d.updated&&d.updated+' 条手记有新版',
     d.unavailable&&d.unavailable+' 条引用暂不可核对'].filter(Boolean).join(' · ');
   const coverage=({checked,total})=>checked<total?'已核对 '+checked+'/'+total+' 条手记，其他引用请打开文档检查。':'';
   const valid=(store,row,data)=>!!store.expected&&data.version===store.expected&&

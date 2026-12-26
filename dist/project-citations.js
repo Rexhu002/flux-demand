@@ -25,7 +25,7 @@ globalThis.ProjectCitations=(()=>{
     return {keys,skipped,params:{view:'versions',...(threads.size?{threads:[...threads].join(',')}:{}),
       ...(feedback.size?{feedback:[...feedback].join(',')}:{})}};
   }
-  function describe(link,head){
+  function describe(link,head,retained=false){
     if(!head)return {text:'来源不可见或已移除'};
     if(link.type==='follow'){
       // A follow-up is a live link, not an immutable task snapshot.
@@ -34,10 +34,11 @@ globalThis.ProjectCitations=(()=>{
     if(link.type==='memory'&&head.state==='withdrawn')return {text:'手记已撤回'};
     if(!Number.isSafeInteger(head.version)||head.version<link.version)return {text:'未找到所引版本'};
     const doc=link.type==='docs',archived=doc&&head.archived;
+    if(!doc&&head.evidencePending&&head.version===link.version)return {text:'依据已变，待复核',issue:true};
     if(head.version===link.version)return archived?{text:'文档已归档'}:null;
-    const lost=doc&&head.previous?.version!==link.version;
+    const lost=doc&&head.previous?.version!==link.version&&!retained;
     const review=!doc&&['refuted','supported','resolved'].includes(head.state)?FlowMemory.states[head.state]:'';
-    return {text:[lost&&'旧版未保留',archived&&'已归档',review,'查看新版 v'+head.version].filter(Boolean).join(' · '),
+    return {text:[retained&&'所引版本已留存',lost&&'旧版未保留',archived&&'已归档',review,'查看新版 v'+head.version].filter(Boolean).join(' · '),
       latest:head.version,issue:!!(lost||archived)};
   }
   // Reverse links are derived once per rendered list, within the currently
@@ -92,7 +93,7 @@ globalThis.ProjectCitations=(()=>{
       }
       node.before(bar);
     }
-    async function read(closing=false){
+    async function read(closing=false,initial=false){
       const sequence=++turn,node=article();
       if(closing===true||!active(node)){clear();return;}
       const links=[];
@@ -110,6 +111,10 @@ globalThis.ProjectCitations=(()=>{
       // Give the visible document priority. Reuse one bounded metadata read
       // across this edition, the sidebar and explicit preview.
       const {keys,params}=batch([...links,...list]);
+      // First render already checks this document's local sources. Ask for
+      // one presence bit here, never for a cross-project excerpt or URL.
+      const target=initial&&!demoMode&&host.querySelector('[data-project-citations][data-doc]');
+      if(target)Object.assign(params,{citationDoc:target.dataset.doc,citationRevision:target.dataset.edition});
       const skipped=links.some(n=>n.type!=='docs'&&!keys.has(n.type+'/'+n.id));
       let data;
       try{
@@ -138,14 +143,23 @@ globalThis.ProjectCitations=(()=>{
         return;
       }
       ProjectDocReview.paint(directory,ProjectDocReview.changes(list,data.items,keys));
-      if(!links.length)return;
+      if(!links.length)return data.hasCitations;
+      const older=links.filter(n=>n.type==='docs'&&docs.some(d=>d.id===n.id&&d.version>n.version&&d.previous?.version!==n.version));
+      let retained;
+      if(older.length&&globalThis.ProjectEditions){
+        try{retained=await ProjectEditions.retained(row,older);}catch{}
+        if(!valid())return;
+      }
+      const known=new Set(older.map(n=>n.id+'.'+n.version).slice(0,30));
       const marks=[],included=new Set(links.map(n=>n.type+'/'+n.id+'/'+n.version));
       let updated=0;
       for(const link of links){
         const {type,id,anchor}=link;
         if(type!=='docs'&&!keys.has(type+'/'+id))continue;
         const pool=type==='docs'?docs:type==='follow'?data.feedback:data.items;
-        const state=describe(link,pool.find(n=>n.id===id));
+        const key=id+'.'+link.version;
+        const state=describe(link,pool.find(n=>n.id===id),type==='docs'&&retained?.has(key));
+        if(older.includes(link)&&(!retained||!known.has(key)))state.text=state.text.replace('旧版未保留','留存情况待核对');
         if(!state)continue;
         const both=state.latest&&!state.issue&&included.has(type+'/'+id+'/'+state.latest);
         const label=document.createElement(state.latest&&!both?'a':'span');
@@ -169,11 +183,12 @@ globalThis.ProjectCitations=(()=>{
           target.focus({preventScroll:true});target.scrollIntoView({block:'center'});
         }:null);
       }
+      return data.hasCitations;
     }
     ProjectSync.watch(host,row,read);
     // A direct link renders under #app[hidden]. Startup reveals the root at
     // the end of this same turn. A hidden tab will refresh on visibility.
-    queueMicrotask(read);
+    read.initial=Promise.resolve().then(()=>read(false,true));
     return read;
   }
   return {reference,batch,describe,index,referring,label,mount};

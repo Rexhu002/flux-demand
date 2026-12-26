@@ -224,7 +224,9 @@ module.exports.database=async (page,url,query,out)=>{
   assert.equal(await attention.isVisible(),false);
   const n=requests.length;
   through='2020-11-21';spend=140;await notify();
-  await text(attention,/新品/);await act('expand').click();
+  await text(attention,/新品/);
+  await text(attention.locator('[data-kind=review]'),/人工核对.*新品/);
+  await act('expand').click();
   await text(attention,/新的配对日/);
   assert.equal(requests.length,n+1,'coalesced summary reads');
   await page.screenshot({path:join(out,'attention-updated.png')});

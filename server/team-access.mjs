@@ -58,6 +58,16 @@ export async function accountGrants(db,env,verified){
   }
   return entries;
 }
+// Both interactive reads and background reviews need the same management
+// role, company revision and expiration check. Identity verification is separate.
+export function companyManager(verified,entries,companyId){
+  const roleFor=id=>verified.owner?team.superRole:[team.superRole,team.adminRole].find(role=>entries.some(e=>e.companyId===id&&e.roleId===role));
+  const managementRole=roleFor(companyId),workAssistant=managementRole===team.superRole;
+  const matching=entries.filter(e=>e.companyId===companyId&&e.roleId===managementRole);
+  const entitlement=matching.length?{revision:matching[0].accessRevision,expiresAt:matching.some(e=>e.expiresAt==null)?null:Math.max(...matching.map(e=>Date.parse(e.expiresAt)))}:null;
+  const manager={...verified,managementRole,workAssistant,entitlement};
+  return {manager,roleFor};
+}
 export async function teamAccessApi(request,db,env,company,verified){
   const response=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
   if(!verified?.owner&&!team.isSystem(verified?.managementRole))return response({error:'仅管理员可管理成员与角色'},403);

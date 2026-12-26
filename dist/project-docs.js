@@ -18,6 +18,19 @@ globalThis.ProjectDocs=(()=>{
   }
   const date=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&
     new Date(s).toISOString().slice(0,10)===s;
+  // The browser editor and closed-page review must recognize the same
+  // observation. Preserve the original document key across upgrades.
+  function stable(value){
+    return JSON.stringify(value,(_key,v)=>v&&typeof v==='object'&&!Array.isArray(v)
+      ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+  }
+  function overviewKey(stage,run,method,source,metric,b){
+    const core=globalThis.FlowExperimentCore;
+    const pairs=method==='did'?run.overview.didPairs:run.overview.pairs.map(({metricDays,...pair})=>pair);
+    return mark(stable([stage.number,method,source,metric,
+      [...core.placements(stage)].sort(),run.configVersion?[run.configVersion]:[],b.start,b.cut,b.preEnd,run.aggregation,
+      core.knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),pairs.map(stable).sort()]));
+  }
   function validBasis(b){
     return b&&typeof b==='object'&&!Array.isArray(b)&&
       Object.keys(b).every(k=>['segment','source','scope','method','metric','start','through','last','key','size','mark'].includes(k))&&
@@ -100,6 +113,11 @@ globalThis.ProjectDocs=(()=>{
       yield {line:i+1,raw:s};
     }
   }
+  // Only recognized project paths with the displayed version are active.
+  function reportMemoryCitation(line){
+    const m=/^\[(核对(?:决定|下一步)(?: (?:[1-9]|1[0-2]))? · v([1-9]\d{0,15}))\]\((#projects\/[1-9]\d{0,15}\/memory\/[a-zA-Z0-9_-]{1,80}\/v\2)\)$/.exec(line);
+    if(m)return {label:m[1],href:m[3]};
+  }
   function* localLinks(src){
     if(!src.includes('#projects/'))return;
     for(const line of src.split(/\r?\n/)){
@@ -145,5 +163,5 @@ globalThis.ProjectDocs=(()=>{
     }
     return html+(list?'</'+list+'>':'');
   }
-  return {kinds,maxBody,lengthWarning,validate,put,markdown,mark,basis,retained,localLinks,citesNotes,generated,prose};
+  return {kinds,maxBody,lengthWarning,validate,put,markdown,mark,stable,overviewKey,basis,retained,reportMemoryCitation,localLinks,citesNotes,generated,prose};
 })();

@@ -1,5 +1,6 @@
 import {pruneProjectInbox} from './agent-memory.mjs';
 import {agentApi} from './agent.mjs';
+import {tickProjectReviews,reviewInterval} from './review-events.mjs';
 import {tickExperimentSources} from './experiment-sources.mjs';
 import {upstreamBaseline} from '../scripts/baseline.mjs';
 import {isActivityRoute} from './activity-access.mjs';
@@ -117,6 +118,23 @@ if(serverEnv.FLOWDESK_EXPERIMENT_SOURCES){
   let busy=false;
   const tick=async()=>{if(busy)return;busy=true;try{await tickExperimentSources(db,serverEnv);}catch{console.error('Experiment source maintenance failed');}finally{busy=false;}};
   setInterval(tick,2000).unref();void tick();
+}
+// Read existing results only. A local workspace without an adapter or an
+// active browser must also be able to satisfy a confirmed review.
+const reviewPeriod=reviewInterval(serverEnv);
+if(reviewPeriod){
+  let busy=false;
+  async function review(){
+    if(busy)return;
+    busy=true;
+    try{
+      const {errors}=await tickProjectReviews(db,serverEnv);
+      if(errors)console.warn('Review checks deferred:',errors);
+    }catch{console.error('Review maintenance failed');}
+    finally{busy=false;}
+  }
+  setInterval(review,reviewPeriod).unref();
+  void review();
 }
 server.listen(port,host,()=>console.log('Flowdesk listening on '+host+':'+server.address().port));
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>{db.close();process.exit(0);}));

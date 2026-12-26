@@ -7,7 +7,7 @@ import {workspaceApi} from '../server/api.mjs';
 import {assistantAiApi} from '../server/assistant-ai.mjs';
 function workspace(){
   const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},URL,Intl});
-  for(const file of ['china-calendar','workflow','did','segment-model','segments','experiments','revenue','reports','group-report','demand-daily','workspace-profile','manual-tracking','home','rollout','assistant']){
+  for(const file of ['experiment-core','china-calendar','workflow','did','segment-model','segments','experiments','revenue','reports','group-report','demand-daily','workspace-profile','manual-tracking','home','rollout','assistant']){
     vm.runInContext(readFileSync(new URL('../dist/'+file+'.js',import.meta.url),'utf8'),ctx);
   }
   vm.runInContext("companyProfile={primary_metric:'cost',metricLabel:'消耗',threshold:10};reportToday=()=> '2026-12-10';",ctx);
@@ -130,4 +130,154 @@ test('a risky rollout requires a reason or future review without changing normal
   const ok={status:'未触发护栏',pairs:[{status:'未触发护栏',observations:[{}]}],missing:[]};
   assert.equal(app.rolloutDecisionError(ok,'按计划放量','','',dt(8)),'');
   assert.match(app.rolloutDecisionError({...ok,missing:['策略 C']},'按计划放量','','',dt(8)),/依据/);
+});
+
+test('coverage enumerates configured control × treatment × placement and recovers only the missing pair',()=>{
+  const app=workspace(),{row,group,plan}=fixture();
+  for(const date of group.days)date.values[7]=50;
+  row.experimentArms.push({role:'control',sid:'C',name:'第二对照'});
+  const check=()=>app.rolloutCheck(row,plan.guard,dt(8));
+  const partial=check(),coverage=app.rolloutCoverage(partial);
+  assert.equal(partial.status,'证据不足');
+  assert.equal(partial.pairs.length,1);
+  assert.match(coverage,/1\/2.*推荐.*对照 SID C.*实验 SID B/);
+  assert.doesNotMatch(coverage,/证据完整/);
+  assert.equal(app.rolloutRecovered(partial,partial).length,0);
+  assert.match(app.sidSpendReadings(row,dt(7)).pending,/推荐.*C.*B/);
+  const missing=app.yesterdayEvidence([row],dt(7),{primary_metric:'cpa',threshold:10}).find(i=>i.controlSid==='C');
+  assert.equal(missing.state,'待匹配');
+  assert.equal(missing.sid,'B');
+  assert.equal(missing.placement,'推荐');
+  assert.ok(app.assistantPairs(row).some(p=>p.controlSid==='C'&&p.sid==='B'&&p.placement==='推荐'));
+  row.metricGroups.push({...group,controlSid:'C'});
+  assert.deepEqual(Array.from(app.rolloutRecovered(partial,check()),p=>p.control),['C']);
+  assert.match(app.rolloutCoverage(check()),/证据完整 2\/2/);
+  row.trackingPlacements.push('详情页');
+  row.experimentArms.push({role:'treatment',sid:'D',name:'新策略'});
+  assert.match(app.rolloutCoverage(check()),/2\/8/);
+  assert.match(app.rolloutCoverage(check()),/详情页.*对照 SID C.*实验 SID D/);
+  for(const date of group.days)date.values[7]=8;
+  assert.equal(check().status,'护栏越线','an observed breach must remain visible when another pair is missing');
+  assert.match(app.rolloutCoverage(check()),/2\/8/);
+});
+
+test('guard thresholds compare raw daily ratios inclusively without rounding a neighbour onto the line',()=>{
+  const app=workspace(),{row,group,plan}=fixture();
+  const status=(treatment,direction='up',threshold=10)=>{
+    for(const day of group.days)day.values=[1000,1000,200,200,520,treatment,6,6];
+    return app.rolloutCheck(row,{...plan.guard,threshold,direction},dt(8)).status;
+  };
+  const hit='护栏越线',clear='未触发护栏';
+  assert.deepEqual([571.99,572,572.01].map(t=>status(t)),[clear,hit,hit]);
+  assert.deepEqual([468.01,468,467.99].map(t=>status(t,'down')),[clear,hit,hit]);
+  assert.equal(status(571.9999999999999),clear);
+  assert.equal(status(572.052,'up',10.01),hit);
+  status(572);
+  const profile={primary_metric:'cpa',metricLabel:'CPA',threshold:10};
+  assert.equal(app.yesterdayEvidence([row],dt(7),profile)[0].state,'指标异动');
+  assert.equal(app.assistantGroupEpisodes(row,app.activeSegment(row),group,dt(7),profile)[0].episode.affectedDays,2);
+  // 10% lower normalized spend, CPA +10% exactly. Raw volume and ratio have different denominators.
+  for(const day of group.days)day.traffic=[90,110];
+  const settings={agenda:false,metrics:true,quality:true,threshold:10,cpa:10,streak:2};
+  assert.equal(app.assistantRuleItems([row],dt(8),settings).filter(i=>i.episode).length,1);
+  assert.equal(app.rolloutCheck(row,{...plan.guard,metric:'cost',direction:'down'},dt(8)).status,hit);
+  for(const day of group.days)day.values[7]=0;
+  assert.equal(app.rolloutCheck(row,plan.guard,dt(8)).status,'证据不足');
+});
+
+test('allocation evidence is symmetric at the minimum expected count, including decimal shares',()=>{
+  const app=workspace();
+  for(const plan of [[90,10],[10,90],[0.9,0.1],[0.1,0.9]]){
+    const counts=plan[0]>plan[1]?[90,10]:[10,90];
+    const signal=app.assignmentSignal(counts,plan);
+    assert.equal(signal?.flag,false);
+    const reverse=[...counts].reverse(),other=[...plan].reverse();
+    assert.equal(app.assignmentSignal(reverse,plan).bound,app.assignmentSignal(counts,other).bound);
+    assert.equal(app.assignmentSignal(reverse,plan).flag,true);
+  }
+  assert.equal(app.assignmentSignal([89,10],[90,10]),null);
+  assert.equal(app.assignmentSignal([90,10],[90.01,9.99]),null);
+  const group={controlShare:90,share:10};
+  assert.equal(app.assignmentReview(group,[{traffic:[90,10]}],[90,10]).state,'unknown');
+  assert.equal(app.assignmentReview(group,[{traffic:[90,10],assignmentUnit:'user'}],[90,10]).state,'clear');
+});
+
+test('overlapping reports cannot cover a different pair or silently resolve an ambiguous comparison',()=>{
+  const app=workspace(),{row,group,plan}=fixture();
+  for(const day of group.days)day.values[7]=50;
+  row.experimentArms.push({role:'control',sid:'C',name:'备选对照'});
+  row.metricGroups=[group,{...group}];
+  const partial=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.match(app.rolloutCoverage(partial),/0\/2.*重复/);
+  row.metricGroups.push({...group,controlSid:'C'});
+  const next=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.match(app.rolloutCoverage(next),/1\/2/);
+  assert.equal(next.status,'证据不足');
+  assert.deepEqual(Array.from(app.rolloutRecovered(partial,next),p=>p.control),['C']);
+});
+
+test('external totals and custom rate denominators are compared without any traffic rescaling',()=>{
+  const app=workspace(),{row,group,plan}=fixture();
+  row.monitorVersion='sample-v1';
+  Object.assign(group,{controlShare:90,share:10,externalBasis:'外部组总量',custom:true});
+  for(const day of group.days){
+    delete day.traffic;
+    day.values=[1000,1000,200,200,520,572,6,6,520,468,1000,1000];
+  }
+  const check=(metric,direction)=>app.rolloutCheck(row,{...plan.guard,metric,direction},dt(8));
+  assert.equal(check('cost','up').status,'护栏越线');
+  assert.equal(check('cost','down').status,'未触发护栏');
+  assert.equal(check('cvr','down').status,'护栏越线');
+  for(const day of group.days)day.values[9]=468.01;
+  assert.equal(check('cvr','down').status,'未触发护栏');
+  group.mean=true;
+  assert.equal(app.rolloutCheck(row,{...plan.guard,minDeep:5},dt(8)).status,'证据不足');
+});
+
+test('effective acquisition cost remains a separate manual check, including earlier ordinary CPA plans and saved snapshots',async t=>{
+  const app=workspace(),{row,group,plan}=fixture(),db=openDatabase(':memory:');t.after(()=>db.close());
+  app.esc=String;
+  for(const d of group.days)d.values=[1000,1000,100,100,100,110,10,11];
+  const before=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.equal(before.status,'未触发护栏');
+  for(const label of ['有效 CPA','有效CPA','有效线索成本','valid_cpa','valid-cpa']){
+    row.guardrail=label+' 上涨 12% 先暂停';
+    const guard=app.proposedGuard(row);
+    assert.equal(guard.metric,'valid_cpa');assert.equal(guard.threshold,12);
+  }
+  row.guardrail='有效 CPA 上涨 12% 先暂停';
+  const guard=app.proposedGuard(row),check=app.rolloutCheck(row,guard,dt(8));
+  assert.equal(check.status,'证据不足');
+  assert.match(app.rolloutCoverage(check),/有效 CPA.*有效线索/);
+  assert.doesNotMatch(app.rolloutCoverage(check),/证据完整/);
+  assert.ok(check.pairs[0].observations.every(o=>o.change===null&&o.control===null&&o.treatment===null));
+  assert.match(app.rolloutConfig(row,null),/value="valid_cpa" selected/);
+  assert.match(app.rolloutTable(check),/去重/);
+  assert.ok(app.rolloutDecisionError(check,'按计划放量','','',dt(8)));
+  assert.equal(app.rolloutDecisionError(check,'按计划放量','','线下核对过回执',dt(8)),'');
+  const old=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.equal(old.status,'证据不足');
+  assert.equal(old.pairs[0].observations[0].change,0);
+  assert.match(app.rolloutCoverage(old),/有效 CPA/);
+  assert.match(app.rolloutTable(old),/有效 CPA 待人工核对/);
+  for(const d of group.days)d.values[5]=220;
+  const warning=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.equal(warning.status,'护栏越线');
+  assert.match(app.rolloutCoverage(warning),/有效 CPA/);
+  const p=app.recordRolloutCheck({...plan,guard},check,at);
+  const post=v=>workspaceApi(new Request('https://test/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({revision:0,changes:[{c:'assistantItems',k:p.id,v}]})}),db,'',{workAssistant:true});
+  const forged=structuredClone(p);forged.snapshots[0].check.pairs[0].observations[0].change=14;
+  assert.equal((await post(forged)).status,400);
+  forged.snapshots[0].check.pairs[0].observations[0].change=null;
+  forged.snapshots[0].check.status='未触发护栏';
+  assert.equal((await post(forged)).status,400);
+  const history={at,check,signals:[],outcome:'按计划放量',note:' ',review:''};
+  assert.equal((await post({...p,history:[history]})).status,400);
+  assert.equal(app.proposedGuard({guardrail:'有效 CPA 待确认，CTR 下降 3%'}).threshold,10);
+  assert.equal((await post(p)).status,200);
+  const persisted=await (await workspaceApi(new Request('https://test/api/workspace'),db)).json();
+  assert.equal(persisted.records.assistantItems[0].snapshots[0].check.status,'证据不足');
+  assert.equal(app.proposedGuard({guardrail:'普通 CPA 上涨 8%'}).metric,'cpa');
+  assert.equal(app.proposedGuard({}).metric,'cpa');
 });
