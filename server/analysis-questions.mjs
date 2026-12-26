@@ -214,16 +214,18 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
   async function attentionPage(ctx,params,out,ids,access,args,offset,size){
     const expected=params.get('revision'),now=Date.now(),{company,page}=out;
     if(expected!==null&&!/^[0-9a-f]{64}$/.test(expected)||page>1&&!expected)bad();
-    const rows=await query(ctx,`${access}, ${questions(true)}, snapshot AS MATERIALIZED (
+    const rows=await query(ctx,`${access}, ${questions(true)}, totals AS (
+      SELECT demand,max(seq) high,count(*) attempts FROM ranked GROUP BY demand
+    ), snapshot AS MATERIALIZED (
       SELECT p.*${leadPlanSQL(ctx)},
         (SELECT count(*) FROM grants WHERE record_id=p.demand) sources,
         (SELECT count(*) FROM heads WHERE demand=p.demand) total,
         (SELECT json_group_array(json_array(connector,generation)) FROM (
           SELECT connector,generation FROM grants WHERE record_id=p.demand ORDER BY connector,generation
         )) producers,
-        (SELECT max(seq) FROM allowed WHERE demand=p.demand) high,
-        (SELECT count(*) FROM allowed WHERE demand=p.demand) attempts
+        t.high,coalesce(t.attempts,0) attempts
       FROM (SELECT record_id demand,record_version,segment,? company FROM visible) p
+      LEFT JOIN totals t ON t.demand=p.demand
     )
     SELECT s.*,l.seq,l.receipt,l.topic,l.status,l.attemptCount,p.payload
       FROM snapshot s LEFT JOIN listing l ON l.demand=s.demand
@@ -286,7 +288,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     const paged=byQuestion&&!batch&&!attention;
     const stamp=paged?`,(SELECT count(*) FROM heads) question_total,
       (SELECT json_group_array(json_array(connector,generation,high,n)) FROM (
-        SELECT connector,generation,max(seq) high,count(*) n FROM allowed
+        SELECT connector,generation,max(seq) high,count(*) n FROM ranked
         GROUP BY connector,generation ORDER BY connector,generation
       )) question_set`:'';
     // Both the reader's grant and each producer's current grant are checked in
@@ -301,8 +303,13 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
         AND c.generation=json_extract(j.value,'$[1]') AND c.fingerprint=json_extract(j.value,'$[3]') AND c.enabled=1
     ), allowed AS (
       SELECT p.seq,p.demand,p.receipt,p.superseded,p.generated_at${byQuestion?','+topic+' topic':''}${paged?',p.connector,p.generation':''}
-      FROM grants g JOIN project_analysis p INDEXED BY project_analysis_recent
-        ON p.company=g.company AND p.demand=g.record_id AND p.connector=g.connector
+      -- Start with distinct visible projects even when many providers have
+      -- grants. Keep SQLite from scanning all companies or re-reading a
+      -- project's receipt history once per provider.
+      FROM (SELECT DISTINCT company,record_id FROM grants) requested
+      CROSS JOIN project_analysis p INDEXED BY project_analysis_recent
+        ON p.company=requested.company AND p.demand=requested.record_id
+      CROSS JOIN grants g ON p.company=g.company AND p.demand=g.record_id AND p.connector=g.connector
         AND p.fingerprint=g.fingerprint AND (${service?'':'p.superseded=1 OR '}p.generation=g.generation)
       WHERE p.payload IS NOT NULL ${byQuestion||batch?'AND p.superseded=0':''}${attention?' AND p.segment=g.segment':''}
     )`;

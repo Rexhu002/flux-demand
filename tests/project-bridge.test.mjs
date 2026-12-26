@@ -885,3 +885,41 @@ test('inspection reads granted sections only, bounds long scans and rejects edit
   onPage=()=>h.toggle(app.id,false);
   await assert.rejects(client.inspect('1001'),{status:401});
 });
+
+test('twenty-project attention pages count each authorized source once, retaining same-named questions and short pages',async t=>{
+  const ids=Array.from({length:20},(_,i)=>String(2401+i));
+  const extra=['a','b'].map(k=>({id:'demo-'+k,label:'模拟'+k,company:'default',token:crypto.randomUUID(),
+    demandIds:k==='a'?ids:ids.slice(0,1),actions:['project.context.read','analysis.submit']}));
+  const h=await host(t,extra);
+  await h.write(1,...ids.map(id=>change({...row,id:Number(id)})));
+  const [a,b]=extra.map(app=>projectClient({...app,url},h.send));
+  const submit=async(c,id,key,fail=false)=>{
+    const info=await c.context(id),data=ready(info,id+'-'+key,question(key));
+    return c.analysis(info,{...data,demandId:id,...(fail?{qualityChecks:analysis(info).qualityChecks}:{})});
+  };
+  await submit(b,ids[0],'same',true);
+  await submit(a,ids[0],'same',true);
+  for(let n=1;n<=7;n++)await submit(a,ids[0],'ok-'+n);
+  await submit(a,ids[1],'same',true);
+  const batch='analysis-results?view=attention&ids='+ids.join(',');
+  const result=await read(h.call(batch));
+  assert.equal(result.next,2);
+  assert.equal(Object.keys(result.projects).length,20);
+  const [first,other]=ids.map(id=>result.projects[id]);
+  assert.deepEqual([first.checked,first.total,first.more],[8,9,true]);
+  assert.deepEqual([other.checked,other.total,other.more],[1,1,false]);
+  assert.deepEqual(result.items.map(i=>i.demandId),ids.slice(0,2));
+  const next=batch+'&page=2&revision='+result.revision;
+  const tail=await read(h.call(next));
+  assert.equal(tail.next,null);
+  assert.deepEqual(tail.items.map(i=>i.demandId),[ids[0]]);
+  assert.equal(tail.projects[ids[1]].checked,0);
+  assert.equal(tail.items[0].question.id,result.items[0].question.id);
+  assert.notEqual(tail.items[0].key,result.items[0].key);
+  await h.toggle('demo-b',false);
+  await read(h.call(next),409);
+  const current=await read(h.call(batch));
+  assert.equal(current.next,null);
+  assert.equal(current.projects[ids[0]].total,8);
+  assert.deepEqual(current.items.map(i=>i.key),result.items.map(i=>i.key));
+});
