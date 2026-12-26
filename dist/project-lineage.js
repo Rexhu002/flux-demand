@@ -62,6 +62,7 @@ globalThis.ProjectLineage=(()=>{
   async function demoCitations(row,params){
     const items=[],edges=demoLinks(),page=params.page||1;
     for(const c of simulation('citations',[])){
+      if(params.thread&&(c.thread!==params.thread||c.version!==Number(params.version)))continue;
       const ln=edges.find(e=>e.edge===c.edge&&e[params.direction==='out'?'parent':'child']===key(row));
       if(!ln||params.doc&&params.doc!==c.document||params.edition&&params.edition!==c.edition)continue;
       const parent=locate(ln.parent),child=locate(ln.child);
@@ -83,18 +84,114 @@ globalThis.ProjectLineage=(()=>{
   function citationSlot(row,d,version){
     return d&&shared(row)?'<section data-project-citations data-doc="'+esc(d.id)+'" data-edition="'+(version||d.version)+'" class="vh-doc-refs" hidden></section>':'';
   }
-  function mountReferences(host,row){
+  // A workspace revision for this project cannot vouch for the other end
+  // of an edge. Share a single visibility check across the graph and both
+  // citation lists before painting any excerpt (at most 3 x 16 + 1 IDs).
+  function sourceCheck(row,active,signal,watched){
+    let frame;
+    return function check(request){
+      if(demoMode)return request;
+      if(!frame){
+        const pending=[],stale=ProjectSync.reading();
+        let deadline;
+        const verified=Promise.resolve().then(async()=>{
+          frame=null;
+          const responses=await Promise.allSettled(pending);
+          const changed=()=>{throw Error('项目或权限已变化，请刷新后重新核对。');};
+          if(!deadline||!active())changed();
+          const ids=new Set([row.id]);
+          for(const {value} of responses)for(const n of value?.items||[]){
+            if(n.id){
+              if(n.version!==workspaceState.access?.demandVersions?.[n.id])changed();
+              ids.add(+n.id);
+            }
+            else{ids.add(+n.child);ids.add(+n.parent);}
+          }
+          if(ids.size===1)return;
+          const projects=rows.filter(p=>ids.has(p.id)&&shared(p));
+          if(projects.length!==ids.size||projects.length>50)changed();
+          const {activity}=await FlowMemoryStore.signals(projects,signal);
+          if(!active())changed();
+          const visible=new Map(activity.map(v=>[v.demand,v]));
+          for(const p of projects){
+            const now=visible.get(p.id);
+            if(!now||now.personal||now.version!==open(p).expected||stale(null,p.id))changed();
+            watched?.add(p.id);
+          }
+        });
+        const timeout=new Promise((_,reject)=>{
+          deadline=setTimeout(()=>reject(Error('授权核对超时，请重试。')),15000);
+        });
+        frame={pending,verified:Promise.race([verified,timeout]).finally(()=>{clearTimeout(deadline);deadline=null;})};
+      }
+      frame.pending.push(request);
+      return Promise.all([request,frame.verified]).then(([value])=>value);
+    };
+  }
+  // Independent callers (e.g. a single corrected decision) own the lifetime
+  // of their view. Reuse its grants without mounting a second refresh loop.
+  async function checkedCitations(row,params){
+    const api=open(row),active=()=>api.current()&&!document.hidden;
+    if(!active())throw Error('项目或权限已变化，请刷新后重新核对。');
+    return sourceCheck(row,active)(citations(row,params));
+  }
+  function audience(host,row){
+    const views=[],account=ProjectSpace.userKey(),api=open(row),watched=new Set([row.id]);
+    const controller=new AbortController(),opts={signal:controller.signal};
+    let timer;
+    const active=()=>!controller.signal.aborted&&host.isConnected&&api.current()&&!document.hidden;
+    const check=sourceCheck(row,active,controller.signal,watched);
+    function refresh(){
+      clearTimeout(timer);
+      if(!active()){invalidate();return;}
+      for(const view of views)view.load();
+      if(!demoMode)timer=setTimeout(refresh,60000);
+    }
+    function invalidate(){
+      clearTimeout(timer);
+      for(const view of views)view.clear();
+    }
+    function resume(){
+      invalidate();
+      if(active())timer=setTimeout(refresh,85);
+    }
+    // ProjectSync events cover other tabs of this account. A periodic read
+    // covers other users and revoked grants even if the tab stays in front.
+    document.addEventListener('project-memory-changed',e=>{
+      if(e.detail?.key===account&&watched.has(e.detail.id))resume();
+    },opts);
+    document.addEventListener('visibilitychange',resume,opts);
+    window.addEventListener('pagehide',invalidate,opts);
+    window.addEventListener('pageshow',e=>{if(e.persisted)resume();},opts);
+    function stop(){observer.disconnect();controller.abort();invalidate();}
+    const observer=new MutationObserver(()=>{if(!host.isConnected)stop();});
+    observer.observe(host.closest('#project-space'),{childList:true});
+    function watch(load,clear){
+      views.push({load,clear});
+      if(active())load();
+      if(active()&&!demoMode&&!timer)timer=setTimeout(refresh,60000);
+    }
+    return {check,watch,active,stop};
+  }
+  function mountReferences(host,row,group){
     const box=host?.querySelector('[data-project-citations]');
     if(!box||!shared(row))return;
-    const api=open(row),doc=box.dataset.doc,direction=box.dataset.direction||'in';
-    const active=()=>box.isConnected&&api.current();
-    let turn=0;
+    const api=open(row),doc=box.dataset.doc,direction=box.dataset.direction||'in',scope=group||audience(host,row);
+    const active=()=>box.isConnected&&scope.active();
+    let turn=0,currentPage=1,shown='';
+    function clear(){turn++;shown='';box.hidden=true;box.replaceChildren();box.onclick=null;}
     async function load(page=1){
+      if(!active())return;
       const request=++turn;
       try{
-        const data=await citations(row,{page,direction,...(doc?{doc,edition:Number(box.dataset.edition)}:{})});
+        const data=await scope.check(citations(row,{page,direction,...(doc?{doc,edition:Number(box.dataset.edition)}:{})}));
         if(!active()||request!==turn)return;
-        if(!data.items?.length){box.hidden=true;box.replaceChildren();return;}
+        if(!group&&data.enabled===false){scope.stop();return;}
+        if(!data.items?.length){clear();if(page>1)void load(1);return;}
+        currentPage=page;
+        const result=JSON.stringify(data);
+        if(shown===result)return;
+        shown=result;
         box.hidden=false;
         box.innerHTML='<div class="vh-line"><strong>'+(direction==='in'?'引用上期依据':'引用本期的项目')+' · '+data.total+'</strong>'+
           (doc?go(row.id,'follow','管理引用'):'<small>随时回看当时版本，独立核对后续变化</small>')+'</div>'+
@@ -117,10 +214,11 @@ globalThis.ProjectLineage=(()=>{
         };
       }catch{
         if(!active()||request!==turn)return;
+        shown='';
         box.hidden=false;box.innerHTML=action('retry-refs','引用暂时无法核对，重试');box.onclick=()=>void load(page);
       }
     }
-    void load();
+    scope.watch(()=>void load(currentPage),clear);
     return load;
   }
   function pager(page,next){
@@ -178,14 +276,15 @@ globalThis.ProjectLineage=(()=>{
   function mount(root,row){
     const host=root.querySelector('[data-lineage]');
     if(!host||!shared(row))return;
-    const api=open(row),active=()=>host.isConnected&&api.current(),list=host.querySelector('[data-chain-list]');
+    const scope=audience(host,row),active=scope.active,list=host.querySelector('[data-chain-list]');
     const box=host.querySelector('[data-chain-edit]'),buttons=host.querySelector('[data-chain-buttons]');
-    const refreshRefs=mountReferences(host.querySelector('[data-use-list]'),row);
-    mountReferences(host.querySelector('[data-used-list]'),row);
+    const refreshRefs=mountReferences(host.querySelector('[data-use-list]'),row,scope);
+    mountReferences(host.querySelector('[data-used-list]'),row,scope);
     let page=1,direction='parents',sequence=0,data,locked=false;
     function close(){
       box.replaceChildren();box.hidden=true;box.onclick=null;
     }
+    function clear(){sequence++;data=null;close();buttons.replaceChildren();list.replaceChildren();}
     function update(text,commit){
       box.hidden=false;
       box.innerHTML=text+'<p role="alert"></p>';
@@ -200,7 +299,7 @@ globalThis.ProjectLineage=(()=>{
           await commit();
           if(!active())return;
           close();void load();void refreshRefs?.();
-        }catch(error){if(active())box.querySelector('[role=alert]').textContent=error.message;}
+        }catch(error){if(active()&&!box.hidden)box.querySelector('[role=alert]').textContent=error.message;}
         finally{b.disabled=false;locked=false;}
       };
     }
@@ -244,11 +343,15 @@ globalThis.ProjectLineage=(()=>{
       choice.onchange();
     }
     async function load(){
+      if(!active())return;
       const turn=++sequence;
       try{
-        const result=await read(row,direction,page);
+        const result=await scope.check(read(row,direction,page));
         if(turn!==sequence||!active())return;
-        if(!result.enabled){host.hidden=true;return;}
+        if(!result.enabled){scope.stop();host.hidden=true;return;}
+        if(!result.items?.length&&page>1){page=1;void load();return;}
+        if(data&&JSON.stringify(result)===JSON.stringify(data)&&buttons.dataset.direction===direction)return;
+        close();host.hidden=false;buttons.dataset.direction=direction;
         data=result;
         buttons.innerHTML=action('direction',direction==='parents'?'查看下期':'查看上期')+
           (row.archived?'':action('link','关联上期'))+action('next','基于本期新建','outline');
@@ -259,6 +362,7 @@ globalThis.ProjectLineage=(()=>{
           '<small>'+(upward?'还没有关联上期。关联后可回查当时的决定、反例与未解决事项。':'当前没有后续项目。')+'</small>';
       }catch(e){
         if(turn!==sequence||!active())return;
+        clear();
         list.innerHTML='<small>'+esc(e.message)+'</small> '+action('retry','重试');
       }
     }
@@ -283,7 +387,7 @@ globalThis.ProjectLineage=(()=>{
         finally{btn.disabled=false;locked=false;}
       }
     });
-    void load();
+    scope.watch(()=>void load(),clear);
   }
-  return {slot,read,ancestors,created,mount,mountReferences,citationSlot};
+  return {slot,read,ancestors,created,mount,mountReferences,citationSlot,checkedCitations};
 })();
