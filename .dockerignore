@@ -374,9 +374,11 @@
 !server/project-lineage.mjs
 !tests/project-lineage.test.mjs
 !dist/project-lineage.js
+!dist/project-corrections.js
 !dist/preferences.js
 !tests/portable-preferences.test.mjs
 !server/review-checks.mjs
 !tests/review-verification.test.mjs
 !server/project-corrections.mjs
 !tests/project-corrections.test.mjs
+!tests/project-correction-boundary.test.mjs

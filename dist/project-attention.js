@@ -8,10 +8,11 @@ globalThis.ProjectAttention=(()=>{
     (demoMode||!!workspaceState.access?.managementRole);
   const eligible=row=>allowed()&&projectProgress.active(row);
   const linked=work=>work.recorded.map(item=>item.feedback).filter(f=>f?.sourceMemory);
-  const link=()=>allowed()?'<a class="outline" href="#projects/attention">'+icon('bell')+' 需要关注<span data-va-pending hidden></span></a>':'';
+  const link=()=>allowed()?'<a class="outline" href="#projects/attention">'+icon('bell')+' 需要关注<span data-va-pending hidden></span><span data-vc-count hidden></span></a>':'';
   // The directory asks for a count only, regardless of its viewport or
   // project filters. A company or user switch invalidates the whole read.
   function directory(root){
+    globalThis.ProjectCorrections?.inbox(root,true);
     const badge=root.querySelector('[data-va-pending]');
     if(!badge||!allowed()||!reviews.available()||!rows.some(reviews.available))return;
     const ctrl=new AbortController(),key=ProjectSpace.userKey();
@@ -467,6 +468,7 @@ globalThis.ProjectAttention=(()=>{
     root.innerHTML='<div class="v-crumb">'+back+'</div><div class="v-line v-lead"><div><h1>需要关注</h1>'+
       '<p>按在办项目核对已记录的变化。提醒不会改动项目或投放。</p></div>'+
       '<div class="v-tools">'+btn('refresh','重新核对','outline')+'</div></div>'+
+      (globalThis.ProjectCorrections?.slot()||'')+
       '<section class="v-card va-container"><div class="v-line va-filters"><div class="v-tools">'+
       '<select aria-label="提醒类型"><option value="">全部提醒类型</option>'+
       Object.entries(engine.label).map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+
@@ -475,6 +477,7 @@ globalThis.ProjectAttention=(()=>{
       (list.some(w=>w.row.visibility==='private')?'<label class="va-shared"><input type="checkbox" data-va-shared> 仅共享项目</label>':'')+'</div>'+
       '<div class="v-tools">'+btn('prev','上一批')+'<small data-va-page role="status"></small>'+btn('next','下一批')+
       '</div></div><div data-va-board aria-live="polite"></div></section>';
+    globalThis.ProjectCorrections?.inbox(root);
     const host=root.querySelector('[data-va-board]'),ctx=current=scope(root,host),query=root.querySelector('.v-search input');
     const select=root.querySelector('.va-filters select'),pager=root.querySelector('[data-va-page]');
     const prev=root.querySelector('[data-va=prev]'),next=root.querySelector('[data-va=next]');
@@ -538,7 +541,7 @@ globalThis.ProjectAttention=(()=>{
     select.onchange=()=>{set.kind=select.value;ctx.filter(set.kind);};
     prev.onclick=()=>{set.page--;reset();};
     next.onclick=()=>{set.page++;reset();};
-    root.querySelector('[data-va=refresh]').onclick=()=>{void ProjectInbox.refreshCounts();void ctx.refresh();schedule(0);};
+    root.querySelector('[data-va=refresh]').onclick=()=>{void ProjectInbox.refreshCounts();void ctx.refresh();globalThis.ProjectCorrections?.refresh();schedule(0);};
     const memoryChanged=e=>{if(e.detail?.key===key&&visibleIds.has(String(e.detail.id)))schedule();};
     const localChanged=e=>{if(demoMode&&e.key?.startsWith(key+'/documents/')&&visibleIds.has(e.key.split('/').at(-1)))schedule();};
     document.addEventListener('project-memory-changed',memoryChanged,ctx.options);
