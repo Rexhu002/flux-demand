@@ -24,7 +24,7 @@ async function verify({url,password,owner,client,snapshot,result}){
     await owner('/api/workspace',{revision,assignmentRevision:access.assignmentRevision,
       changes:[{c:'demands',k:'1001',v:{...row,...extra}}]});
   };
-  const week={judgment:decision,nextStep:'',hidden:false,pinned:false,analysisLinks:[{kind:'decision',id:n.id,version:1}]};
+  const week={judgment:decision,nextStep:'先核对获客质量',hidden:false,pinned:false,analysisLinks:[{kind:'decision',id:n.id,version:1}]};
   const monday=new Date(Date.now()+8*3600000);
   monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
   await change({weeklyNotes:{[monday.toISOString().slice(0,10)]:week}});
@@ -100,7 +100,23 @@ async function verify({url,password,owner,client,snapshot,result}){
     await click('补充订正');
     await panel.locator('[name=batch]').fill('source-2');
     await panel.locator('[name=v1]').fill(String(102000/659));
-    await panel.locator('[data-vc-preview]').getByText('+7.11%').waitFor();
+    const preview=panel.locator('[data-vc-preview]');
+    await preview.getByText('+7.11%').waitFor();
+    const numberEdited=await panel.locator('[name=v1]').inputValue();
+    await click('补充订正');
+    assert.equal(await panel.locator('[name=v1]').inputValue(),numberEdited);
+    assert.equal(await panel.locator('[name=batch]').inputValue(),'source-2');
+    const metric=panel.locator('select[name=metric]');
+    await metric.selectOption('cpa');
+    assert.equal(await metric.inputValue(),'valid-cpa','a metric change must not silently erase the edited number');
+    await expect(/已有未提交/);
+    assert.equal(await panel.locator('[name=v1]').inputValue(),numberEdited);
+    const published=panel.locator('[data-vc-links] details');
+    await published.locator('summary').click();
+    await published.getByText(/先核对获客质量/).waitFor();
+    assert.ok((await published.innerText()).includes(decision));
+    await published.locator('summary').click();
+    await preview.getByText('+7.11%').waitFor();
     await save('01-preview');
     await click('确认补充订正');
     await expect(/依据已变/);await expect(/频控策略评审/);
@@ -121,6 +137,12 @@ async function verify({url,password,owner,client,snapshot,result}){
     await panel.scrollIntoViewIfNeeded();await save('03-mobile');
     await click('维持原决定');
     await panel.locator('[name=reason]').fill('先核对本期入口');
+    await click('撤回原决定');
+    await click('忽略本次');
+    await expect(/已有未提交/);
+    assert.equal(await panel.locator('[name=reason]').inputValue(),'先核对本期入口');
+    assert.equal(await panel.locator('form').getAttribute('data-vc-form'),'maintain');
+    assert.equal((await owner('/api/project-memory?view=corrections&inbox=1')).total,1);
     await later(1,'source-3',102000/650);
     await click('确认维持原决定');
     await expect(/没有覆盖/);

@@ -187,9 +187,15 @@ globalThis.ProjectCorrections=(()=>{
 
   function impact(row,n,result,page){
     const ref=r=>r?.id===n.thread&&r.version===n.version;
-    const weekly=Object.entries(row.weeklyNotes||{}).flatMap(([week,w])=>
-      [w,...(w.previous||[])].filter(v=>v?.analysisLinks?.some(ref)).map(v=>
-        '<li>周报 · '+esc(week)+' · '+(v===w?'当周记录':'历史版本')+(v.at?' · '+pretty(v.at):'')+'</li>'));
+    // Preview the recorded weekly wording in place. Generating a new
+    // report for that week would substitute today's evidence and may save it.
+    const weekly=Object.entries(row.weeklyNotes||{}).sort(([a],[b])=>b.localeCompare(a)).flatMap(([week,w])=>
+      [w,...(w.previous||[]).slice().reverse()].filter(v=>v?.analysisLinks?.some(ref)).map(v=>
+        '<li><details><summary>周报 · '+esc(week)+' · '+(v===w?'当周记录':'历史版本')+
+        (v.updatedAt?' · '+esc(pretty(v.updatedAt)):'')+'</summary>'+
+        (v.judgment?'<p><b>当时判断</b> '+esc(v.judgment)+'</p>':'')+
+        (v.nextStep?'<p><b>当时下一步</b> '+esc(v.nextStep)+'</p>':'')+
+        (!v.judgment&&!v.nextStep?'<small>该版仅保留了引用。</small>':'')+'</details></li>'));
     const follow=feedbackRecords().filter(f=>String(f.demandId)===String(n.demandId)&&ref(f.sourceMemory))
       .map(f=>'<li>'+link(ProjectSpace.path(row,'follow','f-'+f.id),'跟进 · '+f.text)+' · '+esc(f.status)+'</li>');
     const docs=result?.items?.map(d=>'<li>'+link(ProjectSpace.path({id:d.child},'docs',d.document,d.edition),
@@ -260,13 +266,27 @@ globalThis.ProjectCorrections=(()=>{
       host.querySelectorAll('.vc-form [type="submit"],[data-vc]').forEach(b=>{b.disabled=b.dataset.vc!=='cancel';});
       note(message,true);
     }
+    function numericEdits(el){
+      const fact=data.current.find(f=>f.key===el.dataset.metric);
+      return fact&&data.basis.arms.some((a,i)=>el.elements['v'+i].valueAsNumber!==fact.values[a.id]);
+    }
     function edit(op,fields={},focus=true){
       const box=host.querySelector('[data-vc-editor]');
       box.innerHTML=form(data,op,fields);
       const el=editor();
       if(op==='revise'){
         selectMetric(el,data,fields);
-        el.elements.metric.onchange=()=>selectMetric(el,data);
+        const metric=el.elements.metric;
+        el.dataset.metric=metric.value;
+        metric.onchange=()=>{
+          if(numericEdits(el)){
+            metric.value=el.dataset.metric;
+            return note('已有未提交的数值。请先确认本项订正，或取消编辑再切换指标。');
+          }
+          note('');
+          el.dataset.metric=metric.value;
+          selectMetric(el,data);
+        };
         el.querySelector('[data-vc-values]').oninput=()=>preview(el,data);
       }
       if(focus){
@@ -281,7 +301,8 @@ globalThis.ProjectCorrections=(()=>{
       const result=await ProjectLineage.checkedCitations(row,{direction:'out',...params,page:p}).catch(()=>null);
       if(alive()&&data===detail&&ticket===links&&host.contains(slot)){
         slot.dataset.page=p;
-        slot.innerHTML=impact(row,data.item,result?.enabled?result:null,p);
+        const html=impact(row,data.item,result?.enabled?result:null,p);
+        if(html!==slot.renderedImpact){slot.innerHTML=html;slot.renderedImpact=html;}
       }
     }
     async function read(manual=false){
@@ -393,6 +414,19 @@ globalThis.ProjectCorrections=(()=>{
         return blocked?read(true):note('');
       }
       if(blocked)return;
+      const editing=editor();
+      if(editing&&(Object.hasOwn(names,op)||['snooze','ignore','restore'].includes(op))){
+        if(editing.dataset.vcForm===op){
+          editing.scrollIntoView({block:'nearest'});
+          return editing.querySelector('select,textarea')?.focus({preventScroll:true});
+        }
+        const fields=editing.elements;
+        if(fields.reason.value||fields.batch?.value||fields.decision?.value||numericEdits(editing)){
+          note('已有未提交的内容。请先确认当前操作，或取消编辑再切换。');
+          editing.scrollIntoView({block:'nearest'});
+          return;
+        }
+      }
       if(Object.hasOwn(names,op)){note('');return edit(op);}
       if(['snooze','ignore','restore'].includes(op))return save(op,{mutedUntil:data.item.mutedUntil});
       if(op.endsWith('links')){
