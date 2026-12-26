@@ -1,3 +1,4 @@
+import {analysisGrants,analysisSource} from './analysis-questions.mjs';
 import {referencedEditions} from './project-editions.mjs';
 
 // Every hop is resolved against the current audience. Never infer a relation
@@ -11,6 +12,25 @@ export const lineageCorrection=`EXISTS(SELECT 1 FROM project_corrections r WHERE
   AND NOT EXISTS(SELECT 1 FROM correction_decisions approved WHERE approved.company=r.company
     AND approved.memory_seq=r.memory_seq AND approved.revision=r.revision)
   AND r.revision=(SELECT max(revision) FROM project_corrections WHERE company=m.company AND memory_seq=m.seq))`;
+// 0 clear, 1 waiting for the author, 2 cannot verify the original source.
+// Do not require superseded=0 here. Closing a project retires its *live*
+// data stream, while a cited historical receipt can remain authorized.
+export function decisionEvidenceState(registered=false){
+  return `CASE WHEN m.kind='decision' AND m.payload->>'$.analysisReceipt' IS NOT NULL THEN
+    CASE WHEN NOT EXISTS(SELECT 1 FROM project_analysis p
+      WHERE p.company=m.company AND p.demand=CAST(m.demand AS TEXT)
+        AND p.receipt=m.payload->>'$.analysisReceipt' AND p.payload IS NOT NULL AND
+        ${registered?analysisSource:`EXISTS(SELECT 1 FROM agent_connectors app
+          WHERE app.company=p.company AND app.connector=p.connector AND app.enabled=1
+            AND app.generation=p.generation AND app.fingerprint=p.fingerprint)`})
+      THEN 2 WHEN ${lineageCorrection} THEN 1 ELSE 0 END ELSE 0 END`;
+}
+
+export async function decisionProofArgs(sources,ids){
+  // Invalid or absent provider settings must not expose an old result.
+  // Reading unrelated human decisions and documents should still work.
+  try{return [JSON.stringify(analysisGrants(await sources(),ids))];}catch{return ['[]'];}
+}
 const lineageKey=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);
 const lineageVersion=v=>typeof v==='string'&&v.length&&v.length<=80;
 const lineageLimit=16;
@@ -63,6 +83,7 @@ export async function lineageView(ctx){
   // this order SQLite can walk every company edge at each recursive step.
   // DISTINCT(project, depth) keeps diamonds bounded. A project is shown
   // once, with the shortest distance. Expose a boundary when depth is capped.
+  const proof=await decisionProofArgs(ctx.sources);
   const result=await all(`,reach(project,depth) AS (
     SELECT project,0 FROM focus
     UNION SELECT p.project,r.depth+1 FROM reach r
@@ -83,14 +104,14 @@ export async function lineageView(ctx){
     EXISTS(SELECT 1 FROM closest WHERE depth>32) truncated,
     (SELECT count(*) FROM notes n WHERE n.demand=CAST(x.project AS INTEGER)) noteCount,
     (SELECT json_group_array(json_object('id',m.thread,'version',m.revision,'kind',m.kind,'state',m.state,
-      'text',substr(m.payload->>'$.text',1,180),'result',substr(m.payload->>'$.result',1,180),'pending',${lineageCorrection},
+      'text',substr(m.payload->>'$.text',1,180),'result',substr(m.payload->>'$.result',1,180),'pending',${decisionEvidenceState(true)},
       'at',m.at,'eligible',${lineageShareable}))
       FROM notes n JOIN project_memory m ON m.seq=n.seq
       WHERE n.demand=CAST(x.project AS INTEGER) AND n.rank<=2) notes
     FROM focus f LEFT JOIN page x LEFT JOIN visible p ON p.project=x.project
       LEFT JOIN project_links l ON l.company=? AND l.${from}=f.project AND l.${to}=x.project AND l.closed_at IS NULL
     ORDER BY x.depth,CAST(x.project AS INTEGER)`,
-    [company,lineageLimit,(Number(page)-1)*lineageLimit,company,company]);
+    [company,lineageLimit,(Number(page)-1)*lineageLimit,company,...proof,company]);
   if(!result.length||result[0].currentVersion!==ctx.target.version)conflict();
   const {total,truncated}=result[0];
   const items=result.filter(n=>n.project).map(({project,depth,version,title,state,archived,edge,at,noteCount,notes})=>({
@@ -128,8 +149,8 @@ export async function citationView(ctx){
       JOIN visible p ON p.project=l.parent AND p.version=?
       JOIN project_memory m ON m.company=l.company AND m.demand=CAST(p.project AS INTEGER) AND m.thread=? AND m.revision=?
       JOIN json_each(f.data,'$.projectDocs') d ON d.value->>'$.id'=? AND d.value->>'$.version'=? AND coalesce(d.value->>'$.archived',0)=0
-      WHERE ${lineageCurrent} AND ${lineageShareable} AND NOT ${lineageCorrection}`;
-    const keys=[company,edge,parentVersion,thread,version,doc,edition];
+      WHERE ${lineageCurrent} AND ${lineageShareable} AND NOT (${decisionEvidenceState(true)})`;
+    const keys=[company,edge,parentVersion,thread,version,doc,edition,...await decisionProofArgs(ctx.sources)];
     const stmt=sql(`INSERT INTO project_citations(company,edge,citation,source_seq,document,edition,actor,at,nonce)
       SELECT l.company,l.edge,?,m.seq,?,?,?,?,? ${source} ON CONFLICT DO NOTHING`,
       [nonce,doc,edition,principal,at,nonce,...keys]);
@@ -153,7 +174,7 @@ export async function citationView(ctx){
     p.project parent,p.data->>'$.title' parentTitle,f.project child,f.data->>'$.title' childTitle,
     m.thread,m.revision version,h.revision currentVersion,h.state currentState,
     CASE WHEN h.state<>'withdrawn' THEN substr(m.payload->>'$.text',1,180) END original,
-    ${lineageCorrection} pending,EXISTS(SELECT 1 FROM project_corrections x WHERE x.company=c.company AND x.memory_seq=m.seq) revised,
+    ${decisionEvidenceState(true)} pending,EXISTS(SELECT 1 FROM project_corrections x WHERE x.company=c.company AND x.memory_seq=m.seq) revised,
     count(*) OVER() total
     FROM project_citations c JOIN project_links l ON l.company=c.company AND l.edge=c.edge AND l.closed_at IS NULL
     JOIN ${uses?'focus':'visible'} p ON p.project=l.parent JOIN ${uses?'visible':'focus'} f ON f.project=l.child
@@ -164,8 +185,8 @@ export async function citationView(ctx){
       AND h.revision=(SELECT max(revision) FROM project_memory head WHERE head.company=m.company AND head.demand=m.demand AND head.thread=m.thread)
     WHERE c.company=? AND c.closed_at IS NULL ${thread?'AND m.thread=? AND m.revision=?':''} ${doc?'AND c.document=?':''} ${edition?'AND c.edition=?':''}
     ORDER BY c.at DESC,c.citation LIMIT ? OFFSET ?`,
-    [company,...(thread?[thread,Number(version)]:[]),...(doc?[doc]:[]),...(edition?[Number(edition)]:[]),lineageLimit,(Number(page)-1)*lineageLimit]);
+    [...await decisionProofArgs(ctx.sources,uses?[id]:undefined),company,...(thread?[thread,Number(version)]:[]),...(doc?[doc]:[]),...(edition?[Number(edition)]:[]),lineageLimit,(Number(page)-1)*lineageLimit]);
   const total=records[0]?.total||0,items=records.map(({total,currentState,pending,revised,...n})=>({...n,
-    state:currentState==='withdrawn'?'withdrawn':n.version!==n.currentVersion?'changed':pending?'pending':revised?'reviewed':'current'}));
+    state:currentState==='withdrawn'?'withdrawn':n.version!==n.currentVersion?'changed':pending===2?'unavailable':pending?'pending':revised?'reviewed':'current'}));
   return {enabled:true,items,total,page:Number(page),next:Number(page)*lineageLimit<total?Number(page)+1:null};
 }

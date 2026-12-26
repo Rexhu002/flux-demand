@@ -1,4 +1,4 @@
-import {lineageCorrection} from './project-lineage.mjs';
+import {lineageCorrection,decisionEvidenceState,decisionProofArgs} from './project-lineage.mjs';
 import {referencedEditions} from './project-editions.mjs';
 import '../dist/project-docs.js';
 import '../dist/agent-intent.js';
@@ -9,7 +9,7 @@ import '../dist/project-sense.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
 import {reviewCheckFor} from './review-checks.mjs';
-import {agentSourceGuard,analysisCaptureGuard,analysisSource,analysisGrants} from './analysis-questions.mjs';
+import {agentSourceGuard,analysisCaptureGuard} from './analysis-questions.mjs';
 import {reviewMetric} from './experiment-review.mjs';
 import {reviewSourceKey} from './experiment-sources.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -207,19 +207,6 @@ export async function memoryAssociations(db,scope,keys,privateTo,candidates,docI
   });
 }
 
-// 0 clear, 1 waiting for the author, 2 cannot verify the original source.
-// Do not require superseded=0 here. Closing a project retires its *live*
-// data stream, while a cited historical receipt can remain authorized.
-function decisionEvidenceState(registered=false){
-  return `CASE WHEN m.kind='decision' AND m.payload->>'$.analysisReceipt' IS NOT NULL THEN
-    CASE WHEN NOT EXISTS(SELECT 1 FROM project_analysis p
-      WHERE p.company=m.company AND p.demand=CAST(m.demand AS TEXT)
-        AND p.receipt=m.payload->>'$.analysisReceipt' AND p.payload IS NOT NULL AND
-        ${registered?analysisSource:`EXISTS(SELECT 1 FROM agent_connectors app
-          WHERE app.company=p.company AND app.connector=p.connector AND app.enabled=1
-            AND app.generation=p.generation AND app.fingerprint=p.fingerprint)`})
-      THEN 2 WHEN ${lineageCorrection} THEN 1 ELSE 0 END ELSE 0 END`;
-}
 const evidenceFlags=value=>value?{evidencePending:true,...(value===2?{evidenceUnavailable:true}:{})}:{};
 
 // Reuse the authenticated, single-snapshot shared version lookup, including
@@ -346,11 +333,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
   // deployment-level grant changes (including an app removed from config).
   // A malformed registry cannot prevent reading unrelated human notes.
   const checkSource=sources&&(attachments||versions&&qs.has('threads'));
-  let grants=[];
-  if(checkSource){
-    try{grants=analysisGrants(await sources(),[String(id)]);}catch{ /* no confirmed provider */ }
-  }
-  const proofArgs=checkSource?[JSON.stringify(grants)]:[];
+  const proofArgs=checkSource?await decisionProofArgs(sources,[String(id)]):[];
   if(attachments){
     // Check the selected threads and the project in the same read. A newer
     // note elsewhere in the journal does not invalidate these exact editions.

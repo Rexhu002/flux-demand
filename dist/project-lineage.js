@@ -11,7 +11,7 @@ globalThis.ProjectLineage=(()=>{
   const kind=n=>n.pending?'依据待复核':n.state==='open'?labels[n.kind]:FlowMemory.states[n.state];
   const excerpt=n=>kind(n)+' · '+n.text+(n.result?' → '+n.result:'');
   const status={current:'当时引用',withdrawn:'原记录已撤回，请核对',changed:'原记录有更新，请核对',
-    pending:'依据已变，待复核',reviewed:'依据已订正，已人工维持'};
+    unavailable:'原分析来源当前不可核验',pending:'依据已变，待复核',reviewed:'依据已订正，已人工维持'};
   const validEdge=e=>locate(e.parent)?.created===e.parentCreated&&locate(e.child)?.created===e.childCreated;
   const demoLinks=()=>simulation('links',[]).filter(validEdge);
   function ancestors(list,id,incoming=true){

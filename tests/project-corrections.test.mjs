@@ -255,3 +255,34 @@ test('a wording-only edit cannot silently resolve a correction submitted before 
   await submit({...cmd,op:'maintain',base:1});
   assert.equal((await json(h.call('/api/project-memory?id=1',patch))).item.version,2);
 });
+
+test('an upstream human note stays readable when the analysis provider disappears but cannot be cited as verified',async t=>{
+  const {h,source,read,submit,revise,cmd,note,claimed}=await linked(t);
+  const up='/api/project-memory?id=2&view=lineage';
+  const parent=async()=>(await read(up)).items[0];
+  const create=async status=>{
+    const {edge,version:parentVersion}=await parent();
+    const demandVersion=(await read('/api/project-memory?id=2')).version;
+    return json(h.call('/api/project-memory?id=2&view=citations',
+      {op:'cite',edge,parentVersion,demandVersion,doc:doc.id,edition:1,thread:note.id,version:1}),status);
+  };
+  assert.equal((await parent()).notes[0].eligible,true);
+  await submit(revise);
+  assert.equal((await claimed()).state,'pending');
+  for(const registry of ['[]','[{',JSON.stringify([{...source,token:crypto.randomUUID()}])]){
+    h.env.FLOWDESK_AGENT_CONNECTORS=registry;
+    const [{text,eligible,pending}]=(await parent()).notes;
+    assert.equal(text,note.text);
+    assert.equal(eligible,false);
+    assert.equal(pending,true);
+    assert.equal((await claimed()).state,'unavailable');
+    await create(409);
+  }
+  h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify([source]);
+  await submit({...cmd,base:1,op:'maintain'});
+  assert.equal((await claimed()).state,'reviewed');
+  assert.equal((await create(200)).replayed,true);
+  h.env.FLOWDESK_AGENT_CONNECTORS='[]';
+  assert.equal((await claimed()).state,'unavailable');
+  await create(409);
+});
