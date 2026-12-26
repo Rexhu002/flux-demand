@@ -2,6 +2,13 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+### V2.1 从项目首屏到人工复核
+
+- [今日工作台](dist/project-today.js)复用项目进度、个人提醒和结项收件箱。`summary=projects` 与 `count=projects` 仅多给项目和计数。沿用原有已读、暂缓和撤权过滤，订正按最近 100 个项目显示，按需进收件箱。浏览器隐藏时清空，不另建任务库。
+- [简报](dist/project-brief.js)以项目版本、手记与跟进标记、回执和草稿内容核对选定项目。`view=attention&brief=1` 仅返回简报所需的授权投影，一批最多 12 项。复制动作复查，不发布消息。
+- [应用证据](server/agent-evidence.mjs)复用承接、引用权限，逐跳截断。[回执](server/analysis-questions.mjs)按问题和方法区分历史，沿用[实验算法](dist/experiment-core.js)和[普通实验有效线索核对](server/lead-review.mjs)。[上游订正](server/correction-candidates.mjs)独立授权，验签后仍走现有人工订正事务。
+- 集成验证包括[今日目录](.github/qa/project-space.cjs)、[多选草稿](.github/qa/project-brief-drafts.cjs)、[两期与线索](.github/qa/project-inspections.cjs)、[订正](.github/qa/project-corrections.cjs)及[三十日回放](tests/project-replay.test.mjs)。自托管和 Worker 复用同一业务代码，Worker 不接受外部服务 Bearer。
+
 ### V2 项目承接与复核
 
 用户路径、接口示例、启停与升级见[接入与演练说明](scripts/项目承接与复核.md)。新增功能继续复用一个 Node 服务、Worker 入口和数据库。没有并行取数作业或额外的模型服务。
