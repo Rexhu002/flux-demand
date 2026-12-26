@@ -8,6 +8,21 @@ const lineageCurrent=`m.private_to='' AND m.detached=0 AND NOT EXISTS(SELECT 1 F
 const lineageShareable=`((m.kind='decision' AND m.state='open' AND coalesce(m.payload->>'$.origin.kind','')<>'agent')
     OR (m.kind='hypothesis' AND m.state IN ('refuted','supported'))
     OR (m.kind='blocker' AND m.state='resolved'))`;
+// An author's typo fix is a new wording, not a fresh copy of the source
+// figures. Use the nearest maintained edition of this decision, bounded by
+// the cited version. A new correction always belongs to the actual edition.
+// Superseding a decision or changing kind drops the receipt in FlowMemory.
+export const correctionEdition=`CASE WHEN m.revision=1 OR m.payload->>'$.op'<>'correct'
+  OR EXISTS(SELECT 1 FROM project_corrections own WHERE own.company=m.company AND own.memory_seq=m.seq)
+  THEN m.seq ELSE (SELECT prior.seq FROM project_memory prior
+    WHERE prior.company=m.company AND prior.demand=m.demand AND prior.thread=m.thread AND prior.revision<m.revision
+      AND prior.kind='decision' AND prior.state='open' AND prior.detached=0 AND prior.private_to=''
+      AND prior.payload->>'$.segment'=m.payload->>'$.segment'
+      AND prior.payload->>'$.analysisReceipt'=m.payload->>'$.analysisReceipt'
+      AND (SELECT ack.outcome FROM project_corrections x
+        LEFT JOIN correction_decisions ack ON ack.company=x.company AND ack.memory_seq=x.memory_seq AND ack.revision=x.revision
+        WHERE x.company=prior.company AND x.memory_seq=prior.seq ORDER BY x.revision DESC LIMIT 1)='maintain'
+    ORDER BY prior.revision DESC LIMIT 1) END`;
 export const lineageCorrection=`EXISTS(SELECT 1 FROM project_corrections r WHERE r.company=m.company AND r.memory_seq=m.seq
   AND NOT EXISTS(SELECT 1 FROM correction_decisions approved WHERE approved.company=r.company
     AND approved.memory_seq=r.memory_seq AND approved.revision=r.revision)
@@ -174,7 +189,7 @@ export async function citationView(ctx){
     p.project parent,p.data->>'$.title' parentTitle,f.project child,f.data->>'$.title' childTitle,
     m.thread,m.revision version,h.revision currentVersion,h.state currentState,
     CASE WHEN h.state<>'withdrawn' THEN substr(m.payload->>'$.text',1,180) END original,
-    ${decisionEvidenceState(true)} pending,EXISTS(SELECT 1 FROM project_corrections x WHERE x.company=c.company AND x.memory_seq=m.seq) revised,
+    ${decisionEvidenceState(true)} pending,EXISTS(SELECT 1 FROM project_corrections x WHERE x.company=c.company AND x.memory_seq=${correctionEdition}) revised,
     count(*) OVER() total
     FROM project_citations c JOIN project_links l ON l.company=c.company AND l.edge=c.edge AND l.closed_at IS NULL
     JOIN ${uses?'focus':'visible'} p ON p.project=l.parent JOIN ${uses?'visible':'focus'} f ON f.project=l.child

@@ -1,4 +1,5 @@
 import {analysisGrants,analysisSource,analysisSourceSet} from './analysis-questions.mjs';
+import {correctionEdition} from './project-lineage.mjs';
 
 // A human may correct an explicitly cited, still authorized result after
 // closure. Never make the project active again or edit the source receipt.
@@ -9,7 +10,14 @@ const correctionTopic=`m.detached=0 AND m.private_to='' AND m.kind='decision' AN
   AND m.payload->>'$.analysisReceipt'=p.receipt AND m.payload->>'$.segment'=p.segment
   AND p.payload IS NOT NULL AND coalesce(d.data->>'$.archived',0)=0 AND d.data->>'$.state'='已结束'`;
 const correctionHead=`coalesce((SELECT max(z.revision) FROM project_corrections z
-  WHERE z.company=m.company AND z.memory_seq=m.seq),0)`;
+  WHERE z.company=c.company AND z.memory_seq=c.memory_seq),0)`;
+// The primary key still identifies the exact edition being corrected. Only
+// immutable, earlier versions of its own receipt can contribute to the log.
+// All callers recheck the live project and provider in the same statement.
+const correctionEditions=`SELECT w.seq FROM project_memory w
+  WHERE w.company=? AND w.demand=? AND w.thread=? AND w.revision<=?
+    AND w.private_to='' AND w.detached=0 AND w.kind='decision' AND w.state='open'
+    AND w.payload->>'$.analysisReceipt'=? AND w.payload->>'$.segment'=?`;
 // A company-wide inbox only needs decisions with an actual correction.
 // Start with one latest revision per note, then look up its exact receipt.
 // Other views also need uncorrected decisions, so retain their project scope.
@@ -88,14 +96,20 @@ export async function correctionView(ctx){
   // Analysis supersession due to project closure is *not* an access grant.
   const focus=inbox?inboxFocus:'FROM focus d JOIN project_memory m ON m.company=? AND m.demand=CAST(d.project AS INTEGER)';
   const join=inbox?'CROSS JOIN':'JOIN';
+  // List old editions only when they own a correction. Test membership
+  // before resolving inherited values to avoid walking a long edit chain
+  // for every historical typo. Exact document links can still open them.
+  const includeHistory=input||inbox?'':detail?' OR c.revision IS NOT NULL':
+    ' OR EXISTS(SELECT 1 FROM project_corrections old WHERE old.company=m.company AND old.memory_seq=m.seq)';
   const source=`${focus}
     ${join} project_memory root ON root.company=m.company AND root.demand=m.demand AND root.thread=m.thread AND root.revision=1
     ${join} project_analysis p ON p.company=m.company AND p.demand=d.project AND p.receipt=m.payload->>'$.analysisReceipt'
-    LEFT JOIN project_corrections c ON c.company=m.company AND c.memory_seq=m.seq AND c.revision=${inbox?'latest.revision':correctionHead}
-    LEFT JOIN correction_decisions r ON r.company=m.company AND r.memory_seq=m.seq AND r.revision=c.revision
+    LEFT JOIN project_corrections c ON c.company=m.company AND c.memory_seq=${inbox?'m.seq':correctionEdition}
+      AND c.revision=${inbox?'latest.revision':correctionHead} AND c.receipt_seq=p.seq
+    LEFT JOIN correction_decisions r ON r.company=m.company AND r.memory_seq=c.memory_seq AND r.revision=c.revision
     LEFT JOIN correction_dispositions u ON u.company=m.company AND u.memory_seq=m.seq AND u.revision=c.revision AND u.principal=?
     WHERE ${correctionTopic} AND ${inbox?analysisSourceSet:analysisSource}
-      AND (${correctionOpen} ${!input&&!inbox?'OR c.revision IS NOT NULL':''})
+      AND (${correctionOpen}${includeHistory})
       ${detail?'AND m.thread=? AND m.revision=?':''}
       ${inbox?`AND root.actor=? AND c.revision IS NOT NULL AND r.revision IS NULL
         AND (u.until_at IS NULL OR u.until_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now'))`:''}`;
@@ -123,9 +137,10 @@ export async function correctionView(ctx){
   const matching=source+' AND m.seq=? AND p.seq=? AND p.payload=?';
   const locked=matching+' AND coalesce(c.revision,0)=?';
   const bindings=[...args,seq,receiptSeq,raw,head.revision];
+  const historyArgs=[company,receiptSeq,company,Number(id),thread,version,head.receipt,head.segment];
   if(input){
     if(input.receipt!==head.receipt||!Number.isSafeInteger(input.base)||input.base<0)conflict();
-    if(input.op==='revise')return submitCorrection(ctx,{basis,current,seq,head,matching,locked,bindings,
+    if(input.op==='revise')return submitCorrection(ctx,{basis,current,seq,head,matching,locked,bindings,historyArgs,
       previous:currentValues?JSON.parse(currentValues).updates:[]});
     if(!head.mine)fail(403,'仅原记录人可以处理这条决定。');
     if(input.base!==head.revision||head.revision===0||head.outcome)conflict();
@@ -141,9 +156,10 @@ export async function correctionView(ctx){
       v.payload->'$.change' change,ack.outcome,ack.at reviewedAt,ack.author reviewer,ack.reason
       FROM project_corrections v LEFT JOIN correction_decisions ack ON ack.company=v.company
         AND ack.memory_seq=v.memory_seq AND ack.revision=v.revision
-      WHERE v.company=? AND v.memory_seq=? ORDER BY v.revision DESC LIMIT ? OFFSET ?
+      WHERE v.company=? AND v.receipt_seq=? AND v.memory_seq IN (${correctionEditions})
+      ORDER BY v.revision DESC LIMIT ? OFFSET ?
     ) history ON 1 ORDER BY history.revision DESC`,
-    [...bindings,head.outcome,head.mutedUntil,head.active,company,seq,limit,(Number(page)-1)*limit]);
+    [...bindings,head.outcome,head.mutedUntil,head.active,...historyArgs,limit,(Number(page)-1)*limit]);
   if(!pageRows.length)conflict();
   const history=pageRows.filter(n=>n.revision!==null);
   return {enabled:true,item:{...head,mine:!!head.mine,active:!!head.active},basis,current,
@@ -157,13 +173,13 @@ async function submitCorrection(ctx,state){
   only([],[...correctionFields,'key','sourceVersion','values','reason']);
   if(!correctionKey(input.sourceVersion))invalid();
   const replay=async()=>{
-    const [old]=await all(`SELECT x.revision,x.actor,x.payload->'$.change' delta
-      FROM project_corrections x WHERE x.company=? AND x.memory_seq=? AND x.source_version=?
+    const [old]=await all(`SELECT x.memory_seq,x.revision,x.actor,x.payload->'$.change' delta
+      FROM project_corrections x WHERE x.company=? AND x.receipt_seq=? AND x.memory_seq IN (${correctionEditions}) AND x.source_version=?
         AND EXISTS(SELECT 1 ${matching})`,
-      [company,seq,input.sourceVersion,...bindings.slice(0,-1)]);
+      [...state.historyArgs,input.sourceVersion,...bindings.slice(0,-1)]);
     if(!old)return null;
     const original=JSON.parse(old.delta);
-    if(old.actor!==principal||old.revision!==input.base+1||original.key!==input.key||
+    if(old.memory_seq!==seq||old.actor!==principal||old.revision!==input.base+1||original.key!==input.key||
       !correctionReason(input.reason)||original.reason!==(input.reason||'').trim()||
       !input.values||Object.keys(input.values).length!==basis.arms.length||
       basis.arms.some(a=>original.values[a.id]!==input.values[a.id]))conflict();
@@ -256,8 +272,8 @@ async function correctionLinks({company,qs,invalid,all,sources,positive}){
       AND h.private_to='' AND h.detached=0 AND h.revision=(SELECT max(revision) FROM project_memory
         WHERE company=m.company AND demand=m.demand AND thread=m.thread)
     JOIN project_analysis p ON p.company=m.company AND p.demand=d.project AND p.receipt=m.payload->>'$.analysisReceipt'
-    JOIN project_corrections c ON c.company=m.company AND c.memory_seq=m.seq AND c.revision=${correctionHead} AND c.receipt_seq=p.seq
-    LEFT JOIN correction_decisions r ON r.company=m.company AND r.memory_seq=m.seq AND r.revision=c.revision
+    JOIN project_corrections c ON c.company=m.company AND c.memory_seq=${correctionEdition} AND c.revision=${correctionHead} AND c.receipt_seq=p.seq
+    LEFT JOIN correction_decisions r ON r.company=m.company AND r.memory_seq=c.memory_seq AND r.revision=c.revision
     WHERE ${correctionTopic} AND ${analysisSource}`,[text,company,JSON.stringify(grants)]);
   return {enabled:true,items};
 }

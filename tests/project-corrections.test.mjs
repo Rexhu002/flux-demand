@@ -294,3 +294,84 @@ test('an upstream human note stays readable when the analysis provider disappear
   assert.equal((await claimed()).state,'unavailable');
   await create(409);
 });
+
+test('maintained values follow wording edits without copying revisions or moving older citations forward',async t=>{
+  const {h,read,submit,revise,cmd,claimed,note,values}=await linked(t);
+  const edition=v=>read(path+'&thread='+note.id+'&version='+v);
+  const edit=baseVersion=>h.command({op:'correct',id:note.id,kind:'decision',baseVersion,text:note.text+'。'.repeat(baseVersion)});
+  const pointers=()=>read('/api/project-memory?view=corrections&links='+encodeURIComponent(JSON.stringify(
+    [1,2,3].map(version=>({id:'1',thread:note.id,version})))));
+  const counts=()=>h.sql('SELECT (SELECT count(*) FROM project_corrections) edits,(SELECT count(*) FROM correction_decisions) reviews')[0];
+  const states=async()=>Object.fromEntries((await pointers()).items.map(x=>[x.version,x.state]));
+  await submit(revise);
+  await submit({...cmd,op:'maintain',base:1,reason:'只保留原入口'});
+  const original=await edition(1);
+  await edit(1);
+  h.restart();
+  const current=await edition(2);
+  assert.deepEqual(current.current,original.current);
+  assert.deepEqual(current.history,original.history);
+  assert.deepEqual([current.item.version,current.item.revision,current.item.outcome,current.item.active],[2,1,'maintain',true]);
+  assert.deepEqual({...counts()},{edits:1,reviews:1});
+  assert.equal((await claimed()).state,'changed');
+  assert.deepEqual(await states(),{1:'changed',2:'reviewed'});
+  assert.equal((await read(inbox)).total,0);
+  await submit(revise,409); // an obsolete form cannot claim the new version
+  await submit({...revise,version:2},409);
+  await submit({...revise,version:2,base:1,values:values(10,20)},409); // duplicate source batch on a new edition
+  const [{edge,version:parentVersion}]=(await read('/api/project-memory?id=2&view=lineage')).items;
+  const cite='/api/project-memory?id=2&view=citations';
+  const demandVersion=(await read('/api/project-memory?id=2')).version;
+  await json(h.call(cite,{op:'cite',edge,parentVersion,demandVersion,doc:doc.id,edition:1,thread:note.id,version:2}));
+  const stateOfNewRef=async()=>(await read(cite)).items.find(x=>x.version===2).state;
+  assert.equal(await stateOfNewRef(),'reviewed');
+  const another={...revise,version:2,base:1,sourceVersion:'correction-v3',key:'cpa',values:values(42,53)};
+  const writes=await Promise.all([submit(another),submit(another)]);
+  assert.deepEqual(writes.map(x=>x.replayed).sort(),[false,true]);
+  const pending=await edition(2);
+  assert.deepEqual(pending.current[0],current.current[0]);
+  assert.deepEqual(pending.current[1].values,another.values);
+  assert.deepEqual(pending.history.map(r=>r.revision),[2,1]);
+  assert.deepEqual((await read(inbox)).items.map(r=>[r.version,r.revision]),[[2,2]]);
+  assert.deepEqual(await states(),{1:'changed',2:'pending'});
+  assert.equal(await stateOfNewRef(),'pending');
+  await submit({...cmd,op:'maintain',base:2},409);
+  await submit({...cmd,op:'ignore',base:2,mutedUntil:null},409);
+  assert.deepEqual((await edition(1)).current,original.current);
+  assert.deepEqual((await edition(1)).history,original.history);
+  await submit({...cmd,op:'maintain',version:2,base:2});
+  await edit(2);
+  assert.deepEqual((await edition(3)).current,pending.current);
+  assert.deepEqual(await states(),{1:'changed',2:'changed',3:'reviewed'});
+  await submit({...revise,version:3,base:2,sourceVersion:'correction-v4',values:values(108,120)});
+  await submit({...cmd,op:'withdraw',version:3,base:3});
+  assert.deepEqual(await states(),{1:'withdrawn',2:'withdrawn',3:'withdrawn'});
+  assert.equal((await read(inbox)).total,0);
+  assert.deepEqual({...counts()},{edits:3,reviews:3});
+  for(const version of [1,2,3])assert.equal((await edition(version)).history.length,version);
+});
+
+test('successive typo fixes preserve paged corrections up to each edition and do not revive older review tasks',async t=>{
+  const {h,read,submit,revise,cmd,note,values}=await linked(t);
+  const edition=(v,page=1)=>read(path+'&thread='+note.id+'&version='+v+'&page='+page);
+  for(let i=0;i<16;i++)await submit({...revise,base:i,sourceVersion:'source-'+i,values:values(40,50+i)});
+  await submit({...cmd,op:'maintain',base:16});
+  for(const baseVersion of [1,2]){
+    await h.command({op:'correct',id:note.id,baseVersion,kind:'decision',text:note.text+'。'.repeat(baseVersion)});
+  }
+  const latest=await edition(3);
+  assert.equal(latest.next,null);
+  assert.deepEqual(latest.current[0].values,values(40,65));
+  assert.deepEqual(latest.history.map(h=>h.revision),Array.from({length:16},(_,i)=>16-i));
+  assert.equal((await read(inbox)).total,0);
+  await submit({...revise,base:16,version:3,sourceVersion:'source-16',values:values(40,76)});
+  const now=await edition(3),older=await edition(2);
+  assert.equal(now.next,2);
+  assert.deepEqual(now.history[0].change.previous,values(40,65));
+  assert.deepEqual((await edition(3,2)).history.map(h=>h.revision),[1]);
+  assert.deepEqual(older.history,latest.history);
+  assert.equal(older.item.active,false);
+  assert.equal((await edition(2,2)).history.length,0);
+  assert.equal((await read(inbox)).total,1);
+  assert.equal(h.sql('SELECT count(*) n FROM project_corrections')[0].n,17);
+});

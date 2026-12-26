@@ -11,7 +11,7 @@ const detail=entry+'&thread='+thread+'&version=1';
 const colleague={issuer:'company-sso',subject:'boundary-reviewer'};
 const values=(x,y)=>({'arm-1':x,'arm-2':y});
 
-async function setup(t,dual=false){
+async function setup(t,dual=false,sibling=false){
   const companies=dual?['default','west']:['default'];
   const apps=companies.map(company=>({id:'source',label:'模拟核对端',company,token:crypto.randomUUID(),
     actions:['project.context.read','analysis.submit'],demandIds:['1']}));
@@ -34,6 +34,8 @@ async function setup(t,dual=false){
       facts:[{key:'cost',label:'有效成本',unit:'元',values:values(42,company==='west'?58:39)}],
       qualityChecks:[],inferences:[],recommendations:[],limitations:[]});
     await h.command({op:'capture',eventId:thread,analysisReceipt:id,parts:[{kind:'decision',text:'模拟决定-'+company}]},h.actor,company);
+    if(sibling)await h.command({op:'capture',eventId:'same-receipt',analysisReceipt:id,
+      parts:[{kind:'decision',text:'同份证据下的另一条决定'}]},h.actor,company);
     await h.save({...row,state:'已结束'},company);
     const {version:demandVersion}=await call(entry,null,200,h.actor,company);
     commands[company]={receipt:id,demandVersion,thread,version:1,base:0};
@@ -139,4 +141,67 @@ test('a grant revoked at commit prevents both a replacement decision and orphan 
   assert.equal(h.sql('SELECT count(*) n FROM correction_decisions')[0].n,0);
   assert.equal(h.sql("SELECT count(*) n FROM audit_events WHERE detail LIKE '%替代原决定%'")[0].n,0);
   await call(detail,null,404);
+});
+
+test('edited decisions inherit only their own company history and fail closed if rights change mid-read',async t=>{
+  const {h,commands,revise,disable,call}=await setup(t,true);
+  const current=detail.replace('version=1','version=2');
+  for(const company of ['default','west']){
+    await call(entry,revise(company,0,company==='west'?63:44),200,h.actor,company);
+    await call(entry,{...commands[company],op:'maintain',base:1},200,h.actor,company);
+    await h.command({op:'correct',id:thread,kind:'decision',baseVersion:1,text:'保留原入口。'},h.actor,company);
+  }
+  const inspect=async company=>{
+    const {current:metrics,history}=await call(current,null,200,h.actor,company);
+    return [metrics[0].values['arm-2'],history[0].change.values['arm-2']];
+  };
+  assert.deepEqual(await inspect('west'),[63,63]);
+  assert.deepEqual(await inspect('default'),[44,44]);
+  const reached=afterDetail(h.db,disable);
+  const response=await h.call(current);
+  reached();
+  assert.ok([403,404,409].includes(response.status));
+  assert.doesNotMatch(await response.text(),/保留原入口|有效成本|arm-1/);
+  assert.deepEqual(await inspect('west'),[63,63]);
+});
+test('a concurrent edit cannot let an old form submit a fresh correction against its successor',async t=>{
+  const {h,call,commands,revise}=await setup(t);
+  await call(entry,revise());
+  await call(entry,{...commands.default,op:'maintain',base:1});
+  const batch=h.db.batch;
+  let reached=false;
+  h.db.batch=async statements=>{
+    if(statements.some(s=>s.sql.includes('INSERT INTO project_corrections'))){
+      reached=true;h.db.batch=batch;
+      await h.command({op:'correct',id:thread,kind:'decision',baseVersion:1,text:'维持原案。'});
+    }
+    return batch(statements);
+  };
+  const next=revise('default',1,61);
+  await call(entry,next,409);
+  assert.equal(reached,true);
+  assert.equal((await call(inbox)).total,0);
+  assert.equal(h.sql('SELECT count(*) n FROM project_corrections')[0].n,1);
+  const current=detail.replace('version=1','version=2');
+  assert.equal((await call(current)).item.revision,1);
+  await call(entry,{...next,version:2});
+  assert.deepEqual((await call(inbox)).items.map(r=>r.version),[2]);
+  assert.equal((await call(detail)).item.outcome,'maintain');
+});
+
+test('two decisions on one receipt keep independent batch sequences across wording changes',async t=>{
+  const {h,commands,call,revise}=await setup(t,false,true);
+  const sibling='same-receipt';
+  await call(entry,{...revise(),thread:sibling,values:values(42,72)});
+  await call(entry,{...commands.default,thread:sibling,base:1,op:'maintain'});
+  await h.command({op:'correct',id:thread,baseVersion:1,text:'另一条决定仍单独复核。',kind:'decision'});
+  const current=detail.replace('version=1','version=2');
+  const data=await call(current);
+  assert.equal(data.item.revision,0);
+  assert.deepEqual(data.history,[]);
+  assert.deepEqual(data.current[0].values,values(42,39));
+  await call(entry,{...revise(),version:2});
+  assert.equal((await call(current)).history.length,1);
+  assert.deepEqual((await call(inbox)).items.map(n=>n.thread),[thread]);
+  assert.deepEqual((await call(detail.replace(thread,sibling))).current[0].values,values(42,72));
 });
