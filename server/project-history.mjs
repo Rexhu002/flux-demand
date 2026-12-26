@@ -1,3 +1,4 @@
+import {correctionView} from './project-corrections.mjs';
 import {lineageView,citationView} from './project-lineage.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 import {materialView} from './project-materials.mjs';
@@ -17,7 +18,7 @@ export function projectHistoryPolicy(env,company){
   // documents require an explicit decision by the deployment owner.
   return {documents:true,links:true,materials:false,corrections:false,...settings};
 }
-const historyHandlers={lineage:lineageView,citations:citationView,editions:editionView,materials:materialView};
+const historyHandlers={corrections:correctionView,lineage:lineageView,citations:citationView,editions:editionView,materials:materialView};
 export const isProjectHistoryView=name=>Object.hasOwn(historyHandlers,name);
 export async function projectHistoryApi(request,db,company,actor,author,sources){
   const principal=visibilityPrincipal(actor),policy=actor.historyPolicy;
@@ -29,7 +30,8 @@ export async function projectHistoryApi(request,db,company,actor,author,sources)
   if(!actor.managementRole||!principal)fail(403,'当前账号无权查阅项目历史。');
   if(!['GET','POST'].includes(request.method))fail(405,'请求方法无效');
   const qs=new URL(request.url).searchParams,id=qs.get('id'),view=qs.get('view'),post=request.method==='POST';
-  if(!positive(id)||[...qs.keys()].some(k=>qs.getAll(k).length!==1))invalid();
+  const inbox=!post&&view==='corrections'&&qs.get('inbox')==='1'&&id===null;
+  if(!inbox&&!positive(id)||[...qs.keys()].some(k=>qs.getAll(k).length!==1))invalid();
   let input;
   if(post){
     if(request.headers.get('sec-fetch-site')==='cross-site')fail(403,'请在工作台内提交记录。');
@@ -57,7 +59,7 @@ export async function projectHistoryApi(request,db,company,actor,author,sources)
   let fence=post?input.demandVersion:null;
   const sql=(query,args=[])=>db.prepare(base+' '+query).bind(...keys,fence,fence,...args);
   const all=async(...args)=>(await sql(...args).all()).results;
-  const [target]=await all("SELECT version,coalesce(data->>'$.archived',0) archived FROM focus");
+  const [target]=inbox?[{version:null}]:await all("SELECT version,coalesce(data->>'$.archived',0) archived FROM focus");
   if(!target)post?conflict():missing();
   fence=target.version;
   const nonce=crypto.randomUUID(),at=new Date().toISOString();
