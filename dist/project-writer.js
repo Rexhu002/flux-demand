@@ -111,6 +111,7 @@ globalThis.ProjectWriter=(()=>{
       '<input name="title" maxlength="100" placeholder="文档标题" aria-label="文档标题" value="'+esc(value.title)+'">'+
       '<div class="vw-insert">'+act('template','插入模板')+(projectProgress.canCopy(row)?act('summary','插入项目摘要'):'')+
       (ref?act('quote','插入最近实验引用'):'')+'</div>'+
+      '<aside data-handover class="vh-plan" aria-label="上期经验" hidden></aside>'+
       '<small data-vw-minutes role="status" hidden></small>'+
       '<small data-vw-length role="alert" hidden></small>'+
       '<textarea name="body" aria-label="文档正文" placeholder="用 Markdown 记录方案、会议内容或实验结论…">\n'+esc(value.body)+'</textarea>'+
@@ -398,6 +399,7 @@ globalThis.ProjectWriter=(()=>{
         if(s.length+block.length>30000){toast('文档过长，请先精简内容');return;}
         input.setRangeText(block,target,target,'end');input.focus();positioned=false;tips();remember(form);
       }
+      globalThis.ProjectLineage?.handover?.(form,row,insert);
       input.addEventListener('click',()=>{positioned=true;});
       input.addEventListener('keydown',()=>{positioned=true;});
       form.onclick=e=>{

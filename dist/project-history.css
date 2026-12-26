@@ -23,11 +23,17 @@
 .vh-new>small{font-size:.82rem;color:var(--muted)}
 .vh-new label{min-width:0}
 @media(max-width:600px){.vh-new{padding:12px}}
-.vh-new [data-handover]:not([hidden]){display:grid;gap:5px;font-size:.88rem}
-.vh-new summary{color:var(--forest);cursor:pointer}
-.vh-new .vh-point{display:flex;align-items:baseline;gap:10px}
-.vh-new .vh-point b{font-size:.82rem;flex:none;color:var(--forest)}
-.vh-new .vh-point details{min-width:0}
+[data-handover]:not([hidden]),.vh-lessons{display:grid;gap:7px;font-size:.88rem;overflow-wrap:anywhere;line-height:1.55}
+[data-handover] summary{color:var(--forest);cursor:pointer}
+.vh-point{display:grid;grid-template-columns:4.25em minmax(0,1fr);gap:7px;align-items:baseline}
+.vh-point b{font-size:.82rem;color:var(--forest)}
+.vh-point small,.vh-point a,.vh-plan small{display:block;font-size:.79rem;color:var(--muted);line-height:1.5}
+.vh-point a:hover{color:var(--forest);text-decoration:underline}
+.vh-plan{margin:0 clamp(12px,2vw,24px) 6px;padding:9px 12px;border-radius:9px;background:var(--v-hover)}
+.vh-plan [data-plan-lessons]>summary{font-weight:570}
+.vh-plan strong{font-size:.81rem;padding-left:7px}
+.vh-lessons{padding-top:10px;max-height:min(40vh,345px);overflow:auto;scrollbar-width:thin}
+.vw-editor:has(.vw-insert[hidden]) .vh-plan{display:none}
 .vh-new label{display:flex;gap:8px;align-items:center;font-weight:600}
 .vh-new input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--forest)}
 .vh-chain [data-chain-edit] label{display:grid;gap:5px;min-width:0}
@@ -36,7 +42,7 @@
 .vh-chain [role=alert]{color:var(--down,#b53c2b)}
 .vh-ref{display:grid;gap:4px;margin:6px 0;font-size:.875rem;line-height:1.6}
 .vh-ref b{font-size:.82rem;color:var(--muted)}
-.vh-ref b.vh-changed,.vh-notes .vh-changed b,.vh-new .vh-changed b{color:color-mix(in srgb,var(--ink) 48%,#e78e34)}
+.vh-ref b.vh-changed,.vh-notes .vh-changed b,.vh-point.vh-changed b,.vh-plan strong{color:color-mix(in srgb,var(--ink) 48%,#e78e34)}
 @media(max-width:600px){.vh-chain .v-line{flex-wrap:wrap}.vh-new,.vh-chain [data-chain-edit],.vh-doc-refs{padding:12px}.vh-chain .v-tools{gap:12px}}
 #project-space .vw-index>a.vw-item[target="_blank"] small{display:block}
 

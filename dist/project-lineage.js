@@ -172,6 +172,8 @@ globalThis.ProjectLineage=(()=>{
     const modal=host.closest('dialog');
     if(modal)modal.addEventListener('close',stop,{...opts,once:true});
     observer.observe(modal||host.closest('#project-space'),{childList:true});
+    const paper=host.closest('[data-paper]');
+    if(paper)observer.observe(paper,{childList:true});
     function watch(load,clear){
       views.push({load,clear});
       if(active())load();
@@ -240,57 +242,11 @@ globalThis.ProjectLineage=(()=>{
     return page>1||next?'<div class="vh-line">'+(page>1?'<button type="button" class="v-link" data-history-page="'+(page-1)+'">上一页</button>':'')+
       '<small>第 '+page+' 页</small>'+(next?'<button type="button" class="v-link" data-history-page="'+next+'">下一页</button>':'')+'</div>':'';
   }
-  // Never carry note text in the form, its signature, a draft or the
-  // demand payload. A new phase may only acquire an explicit relationship.
-  function handover(editor,row){
+  function handover(editor,row,insert){
     const target=editor.querySelector('[data-handover]');
-    const choose=editor.elements.inheritProject,privacy=editor.elements.privateDemand;
-    const visible=()=>choose.checked&&!privacy?.checked&&dialog.open;
-    const scope=audience(target,row,visible);
-    let turn=0,last='';
-    function clear(){
-      turn++;
-      last='';
-      target.hidden=true;target.replaceChildren();
-    }
-    async function update(){
-      if(!visible()||!scope.active()){clear();return;}
-      const request=++turn;
-      const active=()=>request===turn&&visible()&&scope.active();
-      if(!last){target.hidden=false;target.textContent='正在核对上期依据…';}
-      try{
-        const data=await read(row,'origin');
-        if(!active())return;
-        const item=data.items?.[0];
-        if(!data.enabled||item?.id!==key(row))throw Error();
-        const notes=orderedNotes(item);
-        const preview=n=>{
-          const text=n.text+(n.result?' → '+n.result:'');
-          const body=text.length>86?'<details><summary>'+esc(text.slice(0,54))+'… 展开</summary>'+esc(text)+'</details>':
-            '<span>'+esc(text)+'</span>';
-          return '<div class="vh-point'+(n.pending||n.state==='refuted'?' vh-changed':'')+'"><b>'+esc(kind(n))+'</b>'+body+'</div>';
-        };
-        const blocks=notes.map(preview);
-        const markup=blocks.length?blocks.slice(0,2).join('')+(blocks.length>2?
-          '<details><summary>再看 '+(blocks.length-2)+' 条</summary>'+blocks.slice(2).join('')+'</details>':'')+
-          (item.noteCount>blocks.length?'<small>只列各类最近两条，全部记录可在上期项目核对。</small>':''):'';
-        if(markup===last&&last)return;
-        last=markup;
-        target.hidden=!markup;target.innerHTML=markup;
-      }catch{
-        if(!active())return;
-        last='';target.hidden=false;
-        target.textContent='目前无法核对上期依据。可继续新建，关联结果将在保存时确认。';
-      }
-    }
-    function change(){
-      choose.disabled=!!privacy?.checked;
-      clear();
-      if(visible())void update();
-    }
-    choose.addEventListener('change',change);
-    privacy?.addEventListener('change',change);
-    scope.watch(update,clear);
+    if(!target||!shared(row))return;
+    const path=()=>ancestors(demoLinks(),key(row));
+    ProjectHandover.mount(target,row,editor,{audience,path,locate,insert,pager});
   }
   function orderedNotes(item){
     const priority=n=>n.pending||n.state==='refuted'?0:n.kind==='blocker'&&n.state==='open'?1:
@@ -349,7 +305,7 @@ globalThis.ProjectLineage=(()=>{
       (group.length?'<div class="vh-notes">'+group.map((n,i)=>
         (i===2?'<details><summary>其他 '+(group.length-2)+' 条</summary>':'')+
         '<a class="'+(n.pending||n.state==='refuted'?'vh-changed':'')+'" href="'+href(item.id,'memory',n.id,n.version)+'">'+
-          '<b>'+esc(kind(n))+'</b> '+esc(n.text)+(n.result?' → '+esc(n.result):'')+'</a>').join('')+
+          '<b>'+esc(kind(n))+'</b> '+esc(n.pending?'请回到原项目核对后再使用':n.text)+(!n.pending&&n.result?' → '+esc(n.result):'')+'</a>').join('')+
           (group.length>2?'</details>':'')+'</div>':'')+
       (item.noteCount>group.length?go(item.id,'memory','仅列各类近两条，查看全部记录'):'')+'</div>';
   }
@@ -469,5 +425,5 @@ globalThis.ProjectLineage=(()=>{
     });
     scope.watch(()=>void load(),clear);
   }
-  return {slot,read,ancestors,created,mount,mountReferences,citationSlot,checkedCitations};
+  return {slot,read,ancestors,created,handover,mount,mountReferences,citationSlot,checkedCitations};
 })();

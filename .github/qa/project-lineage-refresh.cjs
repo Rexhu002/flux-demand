@@ -32,12 +32,12 @@ async function verify({url,owner,password}){
     page.setDefaultTimeout(8000);
     page.on('pageerror',e=>errors.push(e.message));
     await page.clock.install();
-    let hold=true;
+    let hold='lineage';
     await page.route('**/*',async route=>{
       const u=new URL(route.request().url()),view=u.searchParams.get('view');
       if(u.origin!==url)return route.abort();
       if(view==='signals'&&u.searchParams.get('ids')?.split(',').includes('1001'))batches.push(u.searchParams.get('ids'));
-      if(hold&&view==='lineage'){
+      if(hold&&view===hold){
         hold=false;
         const previous=await route.fetch();
         assert.ok((await previous.text()).includes(text));
@@ -48,7 +48,7 @@ async function verify({url,owner,password}){
     await page.addInitScript(secret=>{
       window.leaks=[];
       new MutationObserver(()=>{
-        if([...document.querySelectorAll('[data-lineage],[data-project-citations]')].some(e=>e.textContent.includes(secret)))
+        if([...document.querySelectorAll('[data-lineage],[data-project-citations],[data-handover]')].some(e=>e.textContent.includes(secret)))
           window.leaks.push('rendered');
       }).observe(document,{subtree:true,childList:true});
     },text);
@@ -62,6 +62,13 @@ async function verify({url,owner,password}){
     assert.equal(batches.length,1);
     assert.deepEqual(batches[0].split(',').sort(),['1001','1002']);
     console.log('PASS one shared visibility read for the graph and both citation lists, no obsolete response rendered');
+    await visibility('workspace');await cite();
+    hold='handover';
+    await page.goto(base+'docs/new');
+    await page.getByText('暂时无法核对上期经验。',{exact:false}).first().waitFor();
+    assert.equal(hold,false);
+    assert.deepEqual(await page.evaluate(()=>window.leaks),[]);
+    console.log('PASS a handover received after revocation never appears in the plan editor');
     await visibility('workspace');await cite();
     await page.goto(base+'docs/plan');await page.reload();
     await source.getByText(text,{exact:true}).waitFor();

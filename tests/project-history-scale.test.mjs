@@ -74,6 +74,11 @@ test('lineage starts at the current frontier in both directions and enumerates e
   }
   assert.equal(seen.size,size-1);
   const up=await call(size,'view=lineage');
+  const context=await call(size,'view=handover');
+  assert.equal(context.projects,up.total);
+  assert.equal(context.total,up.total);
+  assert.equal(context.items.every(n=>n.evidence==='pending'&&!('text' in n)),true);
+  assert.ok(plans.at(-1).some(s=>s.includes('linked_project_parents')));
   assert.equal(up.items.filter(n=>n.depth===1).length,2);
   t.diagnostic(size+' projects, '+edges.length+' edges, '+plans.length+' reads: '+Math.round(performance.now()-start)+' ms');
   assert.ok(plans[0].some(v=>v.includes('linked_project_children')));

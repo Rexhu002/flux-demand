@@ -387,8 +387,10 @@
 !tests/review-conditions.test.mjs
 !drizzle/0037_project_continuity.sql
 !server/project-lineage.mjs
+!server/project-handover.mjs
 !tests/project-lineage.test.mjs
 !dist/project-lineage.js
+!dist/project-handover.js
 !dist/project-corrections.js
 !dist/preferences.js
 !tests/portable-preferences.test.mjs

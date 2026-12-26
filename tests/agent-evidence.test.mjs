@@ -45,6 +45,12 @@ test('lineage reads the same shared history as Web, fences every hop, titles, co
   await link(2,1);await link(3,2);await link(3,2,'west');
   const web=await call(3,'view=lineage'),app=await reader.lineage('3');
   assert.deepEqual(app.items.map(x=>[x.id,x.depth,x.notes]),web.items.map(x=>[x.id,x.depth,x.notes]));
+  const handover=await reader.handover('3');
+  assert.deepEqual(handover.items,(await call(3,'view=handover')).items);
+  assert.equal(handover.items[0].category,'counterexample');
+  assert.equal((await gap.handover('3')).projects,0);
+  await assert.rejects(index.handover('3'),{status:403});
+  assert.equal((await callAgent('projects/3/handover?origin=1')).status,422);
   assert.equal(app.items[1].notes[0].state,'refuted');
   assert.equal(app.items[1].notes[0].result,'未达预期');
   assert.equal(app.items[0].notes[0].eligible,false);
@@ -56,7 +62,7 @@ test('lineage reads the same shared history as Web, fences every hop, titles, co
   assert.equal((await callAgent('projects/3/lineage?company=west')).status,401);
   for(const args of ['?page=1&page=1','?page=100001','?direction=children','?company=default&company=default'])
     assert.equal((await callAgent('projects/3/lineage'+args)).status,422);
-  for(const view of ['lineage','citations','references']){
+  for(const view of ['lineage','handover','citations','references']){
     await assert.rejects(old[view]('3'),{status:403});
     await assert.rejects(reader[view]('1'),{status:404});
     await assert.rejects(gap[view]('2'),{status:404});
@@ -71,9 +77,9 @@ test('lineage reads the same shared history as Web, fences every hop, titles, co
   assert.equal((await reader.lineage('3')).total,0);
   await save(project(2,{visibility:'private'}));
   assert.equal((await reader.lineage('3')).total,0);
-  for(const view of ['lineage','citations','references'])await assert.rejects(reader[view]('2'),{status:404});
+  for(const view of ['lineage','handover','citations','references'])await assert.rejects(reader[view]('2'),{status:404});
   await toggle(apps[0],false);
-  for(const view of ['lineage','citations','references'])await assert.rejects(reader[view]('3'),{status:401});
+  for(const view of ['lineage','handover','citations','references'])await assert.rejects(reader[view]('3'),{status:401});
 });
 test('citation pointers report withdrawal without exposing obsolete text, document bodies or new versions',async t=>{
   const {save,note,link,call,version,reader,env}=await host(t);
@@ -162,7 +168,7 @@ test('CLI reads bounded indices from the real handlers over loopback and refuses
   const cli=(...args)=>promisify(execFile)(process.execPath,['adapters/project/cli.mjs',...args],{
     cwd:new URL('../',import.meta.url),env:{LOCAL_FLOWDESK_URL:'http://127.0.0.1:'+server.address().port,
       LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_TOKEN:apps[0].token},timeout:15000});
-  for(const view of ['lineage','citations','references']){
+  for(const view of ['lineage','handover','citations','references']){
     const output=JSON.parse((await cli(view,'2')).stdout);
     assert.equal(output.page,1);
     if(view!=='references')assert.equal(output.total,0);

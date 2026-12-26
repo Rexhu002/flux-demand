@@ -3,7 +3,7 @@ import {referencedEditions} from './project-editions.mjs';
 
 // Every hop is resolved against the current audience. Never infer a relation
 // from a title, a shared placement or a Markdown link pasted by a user.
-const lineageCurrent=`m.private_to='' AND m.detached=0 AND NOT EXISTS(SELECT 1 FROM project_memory newer
+export const lineageCurrent=`m.private_to='' AND m.detached=0 AND NOT EXISTS(SELECT 1 FROM project_memory newer
   WHERE newer.company=m.company AND newer.demand=m.demand AND newer.thread=m.thread AND newer.revision>m.revision)`;
 const lineageShareable=`((m.kind='decision' AND m.state='open' AND coalesce(m.payload->>'$.origin.kind','')<>'agent')
     OR (m.kind='hypothesis' AND m.state IN ('refuted','supported'))
@@ -50,6 +50,24 @@ const lineageKey=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);
 const lineageVersion=v=>typeof v==='string'&&v.length&&v.length<=80;
 const lineageLimit=16;
 
+export function lineageReach(upward,includeOrigin=false){
+  const from=upward?'child':'parent',to=upward?'parent':'child';
+  const edgeIndex=upward?'linked_project_parents':'linked_project_children';
+  // Keep the current frontier first and probe just its open edges. Without
+  // this order SQLite can walk every company edge at each recursive step.
+  // DISTINCT(project, depth) keeps diamonds bounded. A project is shown
+  // once, with the shortest distance. Expose a boundary when depth is capped.
+  return `reach(project,depth) AS (
+    SELECT project,0 FROM focus
+    UNION SELECT p.project,r.depth+1 FROM reach r
+      CROSS JOIN project_links e INDEXED BY ${edgeIndex}
+        ON e.company=? AND e.${from}=r.project AND e.closed_at IS NULL
+      CROSS JOIN visible p ON p.project=e.${to} WHERE r.depth<33
+  ), closest AS (
+    SELECT project,min(depth) depth FROM reach ${includeOrigin?'':'WHERE depth>0'} GROUP BY project
+  )`;
+}
+
 export async function lineageView(ctx){
   const {company,id,principal,policy,qs,input,only,positive,invalid,fail,conflict,at,nonce,sql,all,change}=ctx;
   if(!policy.links){
@@ -94,23 +112,10 @@ export async function lineageView(ctx){
   const origin=direction==='origin';
   if(!['parents','children','origin'].includes(direction)||!positive(page)||Number(page)>100000||origin&&page!=='1')invalid();
   const upward=direction==='parents',from=upward?'child':'parent',to=upward?'parent':'child';
-  const edgeIndex=upward?'linked_project_parents':'linked_project_children';
-  // Keep the current frontier first and probe just its open edges. Without
-  // this order SQLite can walk every company edge at each recursive step.
-  // DISTINCT(project, depth) keeps diamonds bounded. A project is shown
-  // once, with the shortest distance. Expose a boundary when depth is capped.
   const proof=await decisionProofArgs(company,ctx.sources,origin?[id]:undefined);
   // Creating a next phase previews the originating project's own records.
   // Apply the same per-kind limits, status and visibility as a later visit.
-  const path=origin?'closest AS (SELECT project,0 depth FROM focus)':`reach(project,depth) AS (
-    SELECT project,0 FROM focus
-    UNION SELECT p.project,r.depth+1 FROM reach r
-      CROSS JOIN project_links e INDEXED BY ${edgeIndex}
-        ON e.company=? AND e.${from}=r.project AND e.closed_at IS NULL
-      CROSS JOIN visible p ON p.project=e.${to} WHERE r.depth<33
-  ), closest AS (
-    SELECT project,min(depth) depth FROM reach WHERE depth>0 GROUP BY project
-  )`;
+  const path=origin?'closest AS (SELECT project,0 depth FROM focus)':lineageReach(upward);
   const result=await all(`,${path}, page AS (
     SELECT project,depth FROM closest WHERE depth<=32 ORDER BY depth,CAST(project AS INTEGER) LIMIT ? OFFSET ?
   ), notes AS (

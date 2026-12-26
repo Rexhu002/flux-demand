@@ -199,10 +199,11 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       return agentReply(await correctionCandidates(ctx,id,body,page,visible,{
         invalid:()=>agentFail(422,'请核对订正来源、回执和完整的普通实验口径'),fail:agentFail,missing:agentMissing}));
     }
-    const index=/^projects\/(\d+)\/(lineage|citations|references)$/.exec(route);
+    const index=/^projects\/(\d+)\/(lineage|handover|citations|references)$/.exec(route);
     if(!body&&index){
       const [,id,view]=index,grants=ctx.service.actions;
       if(!grants.includes(view==='references'?'project.references.read':'project.lineage.read'))denied();
+      if(view==='handover'&&!grants.includes('project.memory.read'))denied();
       if(view==='citations'&&!['project.memory.read','project.materials.read'].every(a=>grants.includes(a)))denied();
       const page=options(params,['page']);
       if(page>100000)bad();

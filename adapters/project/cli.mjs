@@ -5,7 +5,7 @@ import {validateProjectAnalysis} from './contract.mjs';
 const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
-    'lineage id [page]','citations id [page]','references id [page]',
+    'lineage id [page]','handover id [page]','citations id [page]','references id [page]',
     'review id','note id thread version','changes id thread version','questions id [page]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
@@ -65,7 +65,7 @@ async function execute([cmd,id,...rest]){
     }
     return info;
   }
-  if(['lineage','citations','references'].includes(cmd)){
+  if(['lineage','handover','citations','references'].includes(cmd)){
     args(rest.length<=1&&page(rest[0])<=100000);
     return client[cmd](id,page(rest[0]));
   }

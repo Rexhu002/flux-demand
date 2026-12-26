@@ -1,8 +1,9 @@
 import {sharedProjects,projectHistoryPolicy} from './project-history.mjs';
+import {handoverView} from './project-handover.mjs';
 import {lineageView,citationView} from './project-lineage.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
 
-// Only the two read paths are reachable. The caller validates the project,
+// Only the read paths are reachable. The caller validates the project,
 // grants and page. Neither an edge nor a citation confers project access.
 export async function agentProjectHistory(ctx,id,view,target,page,conflict){
   const {company,service,db}=ctx,policy=projectHistoryPolicy(ctx.env,company);
@@ -13,6 +14,7 @@ export async function agentProjectHistory(ctx,id,view,target,page,conflict){
   const sources=()=>service.actions.includes('project.analysis.read')?ctx.apps:[];
   const query={company,id,policy,target,sources,all,conflict,qs:new URLSearchParams({page}),
     only(){},positive:v=>v===String(page),invalid:conflict};
+  if(view==='handover')return handoverView({...query,references:service.actions.includes('project.references.read')});
   const index=await (view==='citations'?citationView:lineageView)(query);
   if(!index.enabled)return {enabled:false,items:[],total:0,page,next:null};
   const items=index.items.map(item=>{
