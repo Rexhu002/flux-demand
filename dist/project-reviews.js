@@ -204,7 +204,9 @@ globalThis.ProjectReviews=(()=>{
     if(event.evidence.type==='analysis_change'){
       return '<div class="va-receipt"><p><strong>当时决定</strong>'+esc(event.note.text)+'</p>'+
         decisionCard(event.evidence.comparison,event.evidence.intermediate?'中间结果':'触发时')+'</div><small>触发于 '+esc(date)+' 北京时间'+
-        (event.reviewedReceipt?' · 已保留你核对的版本。':event.evidence.newer?' · 触发后又有更新，请在「对比分析」核对最新结果。':'')+'</small>';
+        (event.reviewedReceipt?' · 已保留你核对的版本。':
+          event.evidence.intermediate?' · 已有更新的回执，请在「对比分析」核对最新结果。':
+          event.evidence.newer?' · 触发后又有更新，请在「对比分析」核对最新结果。':'')+'</small>';
     }
     const p=c.period,v=event.evidence.verification;
     const reason=v?'触发后回执已过期或更新，请核对最新结果。':'旧提醒仅核对了配对日，不能确认原约定已经满足。';

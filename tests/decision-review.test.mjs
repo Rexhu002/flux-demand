@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {reviewHost,experiment,day,json,reviewRoster,concurrentReviewPasses} from './review-fixture.mjs';
 import {tickProjectReviews} from '../server/review-events.mjs';
@@ -465,6 +467,12 @@ test('an intermediate reversal survives a second receipt before the first pass; 
   assert.equal(event.evidence.intermediate,true);
   assert.equal(event.evidence.newer,true);
   assert.deepEqual(event.evidence.comparison,live.intermediate);
+  const ui={esc:String};
+  for(const name of ['project-brief','project-reviews'])
+    runInNewContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ui);
+  const proof=ui.ProjectReviews.proof(event);
+  assert.match(proof,/中间结果[\s\S]*对比分析/);
+  assert.doesNotMatch(proof,/触发后又有更新/);
   assert.doesNotMatch(JSON.stringify([live,event]),/opaque-job|fixture-sid|originalSeq|triggerSeq|headSeq|不进入提醒|推断内容/);
   assert.doesNotMatch(h.sql('SELECT evidence FROM project_review_events')[0].evidence,/线索|实际|暂缓|fixture|推断/);
   const ack=receipt=>h.call(path,{...command(event,'acknowledge'),receipt});
