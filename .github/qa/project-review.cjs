@@ -156,6 +156,7 @@ async function verify(quality=false){
     await open('');
     await visible('[data-va-pending]',/1 条复核/);
     await visible('.v-record-link',/待办线索/);
+    await visible('[data-vt-row="1"]',/个人复核/);
     await shot('03-directory');
     await q('[data-va-pending]').click();
     await visible(card,/干预后已满 3 个完整日/);

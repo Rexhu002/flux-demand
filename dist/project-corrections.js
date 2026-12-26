@@ -60,7 +60,7 @@ globalThis.ProjectCorrections=(()=>{
     }
     return {key,signal,visible,watch};
   }
-  function inbox(root,summary=false){
+  function inbox(root,summary=false,notify){
     const host=root.querySelector(summary?'[data-vc-count]':'[data-vc-panel]');
     if(!host||!available())return;
     const watcher=begin(host);
@@ -68,12 +68,13 @@ globalThis.ProjectCorrections=(()=>{
     async function read(){
       const ticket=++turn;
       const url=new URL('/api/project-memory',location.origin);
-      url.search=new URLSearchParams({company:companyId,view:'corrections',inbox:1,...(summary?{count:1}:{page})});
+      url.search=new URLSearchParams({company:companyId,view:'corrections',inbox:1,...(summary?{count:notify?'projects':1}:{page})});
       try{
         const res=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:watcher.signal});
         if(!res.ok)throw Error();
         const result=await res.json();
         if(!watcher.visible()||ticket!==turn)return;
+        notify?.(result);
         if(!result.enabled||!result.total&&page===1){host.hidden=true;host.replaceChildren();return;}
         if(summary)host.textContent=result.total+' 条结项复核';
         else{
@@ -83,6 +84,7 @@ globalThis.ProjectCorrections=(()=>{
         host.hidden=false;
       }catch{
         if(watcher.visible()&&ticket===turn){
+          notify?.({error:true});
           host.hidden=summary;
           host.innerHTML=summary?'':'<small>结项复核暂时无法核对。</small> '+action('retry','重试');
         }

@@ -126,6 +126,7 @@ async function verify({url,password,owner,client,snapshot,result}){
     await panel.scrollIntoViewIfNeeded();await save('02-changed');
     await page.goto(base);
     await q('[data-vc-count]').getByText('1 条结项复核').waitFor();
+    await q('[data-vt-row] .vt-tag').filter({hasText:'依据订正'}).waitFor();
     await page.goto(base+'/attention');
     await panel.getByText('核对变化').click();await expect(/已变/);
     await click('暂缓一天');await expect(/恢复个人提醒/);

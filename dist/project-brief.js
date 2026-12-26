@@ -478,6 +478,6 @@ globalThis.ProjectBrief=(()=>{
     // The workspace removes its loading mask at the end of the initial render.
     queueMicrotask(()=>void refresh());
   }
-  return {link,slot,board,mount,stop,eligible,linked,demoCurrent,details,resultLine,tag,header,summary,label,
+  return {readBrief,current,link,slot,board,mount,stop,eligible,linked,demoCurrent,details,resultLine,tag,header,summary,label,
     compareDecision,number,methods,coverage,dimensionLabels};
 })();

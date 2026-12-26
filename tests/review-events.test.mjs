@@ -273,9 +273,12 @@ test('same demand and author in two companies get separate proof, counts and act
   assert.notEqual(a.note.id,b.note.id);
   const summary=company=>json(h.call(path+'&summary=1',null,h.actor,company));
   assert.deepEqual(await summary('west'),{enabled:true,pending:1,next:null});
+  const grouped=company=>json(h.call(path+'&summary=projects',null,h.actor,company));
+  assert.deepEqual((await grouped('west')).projects,[{demandId:'1',decisions:0,experiments:1}]);
   await json(h.call(path,action(a,'ignore'),h.actor,'west'),409);
   await json(h.call(path,action(b,'ignore'),h.actor,'west'));
   assert.equal((await summary('west')).pending,0);
+  assert.deepEqual((await grouped('west')).projects,[]);
   assert.equal((await summary('default')).pending,1);
   await h.save({...row,analysisMetric:'deep'});
   assert.equal((await summary('default')).pending,0);

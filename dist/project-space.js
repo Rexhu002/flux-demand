@@ -100,9 +100,9 @@ globalThis.ProjectSpace=(()=>{
 
     const cards=shortcuts(3);
     const filters=['进行中','待处理','已结束','已归档','全部'];
-    const header='<div class="v-line v-lead"><div><h1>项目空间 <small>V2</small></h1><p>在办 '+current.length+' 项 · 今天及逾期待处理 '+current.filter(c=>c.due).length+' 项</p></div>'+
+    const header='<div class="v-line v-lead"><div><h1>项目空间 <small>V2.1</small></h1><p>在办 '+current.length+' 项 · 今天及逾期待处理 '+current.filter(c=>c.due).length+' 项</p></div>'+
       '<div class="v-tools">'+(globalThis.ProjectBrief?.link()||'')+ProjectAttention.link()+btn('pool',icon('calendar')+' 需求池与排期')+(canCreate()?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
-    return header+(cards?'<nav class="v-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
+    return header+(globalThis.ProjectToday?.slot()||'')+(cards?'<nav class="v-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
       icon('down')+'</button><div class="v-recent-grid">'+cards+'</div></nav>':'')+
       '<section class="v-card v-list"><div class="v-line"><div class="v-scopes">'+filters.map(s=>'<button type="button" data-v-scope="'+s+'" aria-pressed="'+(scope===s)+'">'+s+'</button>').join('')+
       '</div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';

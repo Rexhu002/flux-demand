@@ -9,29 +9,36 @@ globalThis.ProjectAttention=(()=>{
   const eligible=row=>allowed()&&projectProgress.active(row);
   const linked=work=>work.recorded.map(item=>item.feedback).filter(f=>f?.sourceMemory);
   const link=()=>allowed()?'<a class="outline" href="#projects/attention">'+icon('bell')+' 需要关注<span data-va-pending hidden></span><span data-vc-count hidden></span></a>':'';
-  // The directory asks for a count only, regardless of its viewport or
-  // project filters. A company or user switch invalidates the whole read.
+  // Reuse the existing counters and fences. No notes or evidence bodies.
   function directory(root){
-    globalThis.ProjectCorrections?.inbox(root,true);
     const badge=root.querySelector('[data-va-pending]');
-    if(!badge||!allowed()||!reviews.available()||!rows.some(reviews.available))return;
+    if(!badge||!allowed())return;
     const ctrl=new AbortController(),key=ProjectSpace.userKey();
     const active=()=>!ctrl.signal.aborted&&badge.isConnected&&key===ProjectSpace.userKey()&&allowed();
-    let busy=false;
+    const panel=globalThis.ProjectToday?.mount(root,ctrl.signal,active);
+    globalThis.ProjectCorrections?.inbox(root,true,panel?.corrections);
+    let pendingRead;
+    function clear(){
+      pendingRead?.abort();pendingRead=null;badge.hidden=true;badge.textContent='';
+    }
     async function update(){
-      if(!active()||busy||document.hidden)return;
-      busy=true;
+      if(!active()||pendingRead||document.hidden||!reviews.available()||!rows.some(reviews.available))return;
+      const read=pendingRead=new AbortController();
       try{
-        const {pending}=await reviews.list(null,ctrl.signal,true);
-        if(!active())return;
-        badge.hidden=!pending;
-        badge.textContent=pending?pending+' 条复核':'';
-      }catch{badge.hidden=true;}
-      finally{busy=false;}
+        const result=await reviews.list(null,read.signal,panel?'projects':true);
+        if(!active()||read.signal.aborted||document.hidden)return;
+        badge.hidden=!result.pending;
+        badge.textContent=result.pending?result.pending+' 条复核':'';
+        panel?.reviews(result);
+      }catch{
+        if(active()&&!read.signal.aborted){badge.hidden=true;panel?.reviews({error:true});}
+      }finally{if(pendingRead===read)pendingRead=null;}
     }
     const timer=setInterval(update,30000);
-    current={stop(){clearInterval(timer);ctrl.abort();}};
-    document.addEventListener('visibilitychange',update,{signal:ctrl.signal});
+    current={stop(){clearInterval(timer);clear();ctrl.abort();}};
+    document.addEventListener('visibilitychange',()=>document.hidden?clear():update(),{signal:ctrl.signal});
+    window.addEventListener('pagehide',clear,{signal:ctrl.signal});
+    window.addEventListener('pageshow',e=>{if(e.persisted)void update();},{signal:ctrl.signal});
     void update();
   }
   const slot=row=>eligible(row)?'<div data-va-inline hidden></div>':'';

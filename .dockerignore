@@ -319,6 +319,8 @@
 !dist/project-capture.js
 !dist/project-focus.js
 !dist/project-attention.js
+!dist/project-today.js
+!tests/project-today.test.mjs
 !dist/project-reviews.js
 !dist/project-intake.js
 !dist/project-story.js

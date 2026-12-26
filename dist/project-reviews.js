@@ -16,17 +16,18 @@ globalThis.ProjectReviews=(()=>{
   }
   async function list(row,signal,summary=false){
     if(!available(row))return {enabled:false,items:[],pending:0};
-    const key=ProjectSpace.userKey(),params=summary?{summary:1}:row?{id:row.id}:{};
+    const key=ProjectSpace.userKey(),params=summary?{summary:summary==='projects'?'projects':1}:row?{id:row.id}:{};
+    const projects=[];
     let before,items=[],pending=0;
     do{
       const page=await request({...params,...(before?{before}:{})},signal);
       if(key!==ProjectSpace.userKey()||!available(row)||!page.enabled)return {enabled:false,items:[],pending:0};
-      if(summary)pending+=page.pending;
+      if(summary){pending+=page.pending;projects.push(...(page.projects||[]));}
       else items.push(...page.items);
       if(page.next!==null&&(!Number.isSafeInteger(page.next)||page.next<=0||page.next>=before))throw Error('提醒分页已变化');
       before=page.next;
     }while(before);
-    return {enabled:true,items,pending,complete:!summary};
+    return {enabled:true,items,pending,complete:!summary,...(summary==='projects'?{projects}:{})};
   }
   async function inspect(row,signal){
     if(!available(row))return;

@@ -136,7 +136,7 @@ export async function reviewEventsApi(request,db,env,company,actor){
   const invalid=()=>fail(400,'请核对项目、分页位置与提醒操作');
   if([...params.keys()].some(k=>!['view','company','id','before','summary'].includes(k)||params.getAll(k).length!==1)||
     [id,before].some(v=>v!==null&&(!/^[1-9]\d{0,15}$/.test(v)||!Number.isSafeInteger(Number(v))))||post&&(id||before||summary)||
-    summary&&params.get('summary')!=='1')return invalid();
+    summary&&!['1','projects'].includes(params.get('summary')))return invalid();
   const enabled=await reviewDeliveryEnabled(db,env,company,actor);
   if(!enabled)return post?fail(403,'当前账号未启用后台复核'):send({enabled:false,items:[],next:null});
   const stale=()=>fail(409,'提醒或依据已变化，请重新核对');
@@ -176,7 +176,8 @@ export async function reviewEventsApi(request,db,env,company,actor){
   const args=[...scope.args,company,principal,...verified.args,...linked.args,...(ack?[body.receipt]:[]),...(post?[body.eventId]:before?[Number(before)]:[])];
   // The directory needs only a count. Do not fetch note text, decisions
   // or evidence for its badge. Apply the same access and definition checks.
-  const detail=post?'e.event_id,e.version, '+stamp+' stamp,':summary?'':`e.event_id,e.version,e.evidence,e.disposition,e.reviewed_receipt,e.until_day,e.created,e.handled_at,
+  const grouped=params.get('summary')==='projects';
+  const detail=post?'e.event_id,e.version, '+stamp+' stamp,':summary?(grouped?'m.demand,m.kind,':''):`e.event_id,e.version,e.evidence,e.disposition,e.reviewed_receipt,e.until_day,e.created,e.handled_at,
       m.demand,m.thread,m.revision,m.kind,m.payload->>'$.text' noteText,d.record_version demandVersion,
       (SELECT x.payload->>'$.text' FROM project_memory x
         WHERE x.company=m.company AND x.demand=m.demand AND x.actor=m.actor AND x.detached=0
@@ -192,12 +193,21 @@ export async function reviewEventsApi(request,db,env,company,actor){
   const at=Date.now(),today=reviewDate(at);
   const disposition=r=>r.reviewed_receipt?'reviewed':r.disposition==='snoozed'&&r.until_day<=today?'open':r.disposition;
   const items=[];
+  const counts=new Map();
   let pending=0;
   for(const r of results.slice(0,50)){
     const binding=memoryWatch(r);
     if(r.decisionMetric&&r.decisionMetric!==binding.watchMetric)continue;
     if(globalThis.ProjectFocus.definitionChanged(r,{...binding,analysisMetric:binding.watchMetric}))continue;
-    if(summary){pending++;continue;}
+    if(summary){
+      pending++;
+      if(grouped){
+        const demandId=String(r.demand),c=counts.get(demandId)||{demandId,decisions:0,experiments:0};
+        if(r.kind==='decision')c.decisions++;else c.experiments++;
+        counts.set(demandId,c);
+      }
+      continue;
+    }
     if(post){
       if(r.version!==body.version)return stale();
       const next={ignore:'ignored',snooze:'snoozed',restore:'open',acknowledge:'reviewed'}[body.op];
@@ -233,5 +243,5 @@ export async function reviewEventsApi(request,db,env,company,actor){
       evidence:{...evidence,decision}});
   }
   if(post)return stale();
-  return send({enabled:true,...(summary?{pending}:{items}),next:results.length>50?results[49].seq:null});
+  return send({enabled:true,...(summary?{pending}:{items}),...(grouped?{projects:[...counts.values()]}:{}),next:results.length>50?results[49].seq:null});
 }

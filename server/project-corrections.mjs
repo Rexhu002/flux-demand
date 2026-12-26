@@ -115,7 +115,14 @@ export async function correctionView(ctx){
         AND (u.until_at IS NULL OR u.until_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now'))`:''}`;
   const args=[company,principal,JSON.stringify(grants),...(detail?[thread,version]:[]),...(inbox?[company,principal]:[])];
   if(inbox&&qs.has('count')){
-    if(qs.get('count')!=='1'||qs.has('page'))invalid();
+    if(qs.has('page'))invalid();
+    if(qs.get('count')==='projects'){
+      // Same actor, citation visibility and snooze filters as the full inbox.
+      const grouped=await all(`SELECT d.project demandId,count(*) count,sum(count(*)) OVER() total
+        ${source} GROUP BY d.project ORDER BY max(c.at) DESC,d.project LIMIT 100`,args);
+      return {enabled:true,total:grouped[0]?.total||0,projects:grouped.map(({demandId,count})=>({demandId:String(demandId),count}))};
+    }
+    if(qs.get('count')!=='1')invalid();
     const [{total}]=await all('SELECT count(*) total '+source,args);
     return {enabled:true,total};
   }

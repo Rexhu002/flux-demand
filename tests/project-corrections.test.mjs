@@ -146,6 +146,7 @@ test('weekly lookup is exact, bounded and never shares the original correction o
   await read(links(list)+'&id=1',400);
   await submit(revise);
   assert.deepEqual(await read(inbox+'&count=1'),{version:null,archived:false,enabled:true,total:1});
+  assert.deepEqual((await read(inbox+'&count=projects')).projects,[{demandId:'1',count:1}]);
   assert.deepEqual((await read(links(list))).items,[{...pointer,state:'pending'}]);
   assert.deepEqual((await read(path+'&page=2')).items,[]);
   await submit({...cmd,base:1,op:'maintain'});
