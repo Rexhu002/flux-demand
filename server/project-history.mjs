@@ -8,7 +8,7 @@ import {editionView} from './project-editions.mjs';
 export function projectHistoryPolicy(env,company){
   const denied={documents:false,corrections:false,materials:false,links:false};
   let config;
-  try{config=JSON.parse(env.FLOWDESK_HISTORY_POLICY??'{}');}catch{return denied;}
+  try{config=JSON.parse(env.FLOWDESK_HISTORY_POLICY||'{}');}catch{return denied;}
   const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
   if(!object(config))return denied;
   const settings=Object.hasOwn(config,company)?config[company]:{};

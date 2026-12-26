@@ -376,3 +376,5 @@
 !dist/project-lineage.js
 !dist/preferences.js
 !tests/portable-preferences.test.mjs
+!server/review-checks.mjs
+!tests/review-verification.test.mjs
