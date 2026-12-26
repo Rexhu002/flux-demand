@@ -321,6 +321,8 @@
 !dist/project-attention.js
 !dist/project-today.js
 !server/agent-evidence.mjs
+!server/correction-candidates.mjs
+!tests/correction-candidates.test.mjs
 !tests/agent-evidence.test.mjs
 !server/lead-review.mjs
 !tests/lead-review.test.mjs
