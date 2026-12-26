@@ -140,8 +140,18 @@ export async function tickProjectReviews(db,env,now=Date.now()){
   // failed check rejoins the ordinary sweep instead of pinning the queue.
   const next=consumed<results.length?results[consumed-1].seq:0,progress=[];
   if(cursor!==next)progress.push(db.prepare('UPDATE project_review_cursor SET after_seq=? WHERE id=1 AND after_seq=?').bind(next,cursor));
-  if(signals.length)progress.push(db.prepare(`DELETE FROM project_review_signals WHERE (signal,generation)
-    IN (SELECT value->>0,value->>1 FROM json_each(?))`).bind(JSON.stringify(signals.map(s=>[s.signal,s.generation]))));
+  if(signals.length){
+    const checked=JSON.stringify(signals.map(s=>[s.signal,s.generation]));
+    progress.push(db.prepare(`DELETE FROM project_review_signals WHERE (signal,generation)
+      IN (SELECT value->>0,value->>1 FROM json_each(?))`).bind(checked));
+    // An update during this pass survives the acknowledgement. Give it
+    // another turn after already queued work, keeping its generation.
+    // Only rotate the exact old signal once, even under concurrent workers.
+    progress.push(db.prepare(`INSERT INTO project_review_signals(memory_seq,generation)
+      SELECT s.memory_seq,s.generation FROM json_each(?) j CROSS JOIN project_review_signals s
+      WHERE s.signal=j.value->>0 AND s.generation>j.value->>1 ORDER BY s.signal
+      ON CONFLICT(memory_seq) DO UPDATE SET signal=excluded.signal`).bind(checked));
+  }
   if(progress.length)await db.batch(progress);
   return stats;
 }

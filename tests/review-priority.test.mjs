@@ -94,3 +94,26 @@ test('same numbered projects in two companies wake separately and a withdrawn wa
   assert.deepEqual(queue(h),[]);
   assert.deepEqual((await feed(h)).items,[]);
 });
+
+test('an in-flight edit keeps its own next check without holding up other projects that are already queued',async t=>{
+  const actor={issuer:'sites',subject:'fixture-owner',owner:true};
+  const h=reviewHost(t,{actor,env:{FLOWDESK_OWNER_SUBJECT:actor.subject}});
+  h.env.DB=h.db;
+  await insert(h,Array.from({length:9},(_,i)=>id(i+1,5)));
+  for(const n of [7,8,9])await h.save(id(n,n===9?7:6));
+  const batch=h.db.batch;
+  h.db.batch=async statements=>{
+    if(statements.some(s=>s.sql.includes('DELETE FROM project_review_signals'))){
+      h.db.batch=batch;
+      for(const n of [7,8])await h.save(id(n,5));
+    }
+    return batch(statements);
+  };
+  assert.deepEqual(await pass(h),{examined:4,created:0,errors:0});
+  assert.deepEqual(queue(h).map(q=>q.generation),[1,2,2]);
+  assert.deepEqual(await pass(h),{examined:4,created:1,errors:0});
+  assert.deepEqual((await feed(h)).items.map(e=>e.demand),[9]);
+  assert.equal(queue(h).length,1);
+  assert.equal((await pass(h)).created,0);
+  assert.deepEqual(queue(h),[]);
+});
