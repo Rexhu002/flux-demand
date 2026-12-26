@@ -161,6 +161,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
   }
   const activity=new Map(demands.entries.map(item=>[item.id,item]));
   const tracking=new Set(included),weeklyItems=[],skipped=[],matrices=[];
+  const reportOrder=globalThis.FlowPreferences?.reportOrder();
   for(const row of records){
     const progress=(row.dailyProgress||[]).filter(n=>n.date<=period.through).sort((a,b)=>b.date.localeCompare(a.date));
     const current=progress.filter(n=>n.date>=period.start);
@@ -189,6 +190,7 @@ function createWorkReport(period,source,records,scopeFilter=defaultExperimentSco
     const latest=refs.length?refs.reduce((a,b)=>a.at>b.at?a:b):null;
     const citation=latest?[latest.source==='external'?'外部取数':'工作区',referenceHeadline(latest)].join(' · '):'';
     const item={id:row.id,title:row.title,state,archived:row.archived,week:period.start,refs,note,suggested,lines,supplemental,details:refs.length?[]:details,progressLines:[...logs,...(refs.length?[]:findings)],summary:conclusion||citation||details[0]?.summary||logs.at(-1)||''};
+    if(reportOrder)item.reportOrder=reportOrder;
     if(note?.hidden)skipped.push(item);
     else{weeklyItems.push(item);matrices.push(...item.details);}
   }
@@ -463,11 +465,22 @@ function weeklyPreview(item){
     }).join('');
   const trail=evidence.map(line=>'<li>'+esc(line.startsWith(item.title+' · ')?line.slice(item.title.length+3):line)+'</li>').join('');
   const sources=weekSourceLinks(item);
-  return '<dl class="weekly-facts">'+facts+'</dl>'+(sources.length?'<div class="va-source">项目依据 '+sources.join('')+'</div>':'')+refs.map(ref=>referenceBrief(ref,referenceCheckLink(item,ref))).join('')+
-    (trail?'<ul class="weekly-trail">'+trail+'</ul>':'');
+  // Title and status stay in the summary. Keep the item order captured at draft time.
+  const parts={plan:'<dl class="weekly-facts">'+facts+'</dl>',
+    evidence:(sources.length?'<div class="va-source">项目依据 '+sources.join('')+'</div>':'')+refs.map(ref=>referenceBrief(ref,referenceCheckLink(item,ref))).join(''),
+    experiment:trail?'<ul class="weekly-trail">'+trail+'</ul>':''};
+  return (item.reportOrder||['plan','evidence','experiment']).map(k=>parts[k]).join('');
 }
 function weeklyBriefText(item){
-  return ['### AD-'+item.id+' '+item.title,...item.lines,...weekSourceLinks(item,true),...(item.refs||[]).map(ref=>'[核对实验引用]('+referenceLink(item,ref)+')'),...item.details.flatMap(m=>['#### '+m.heading,m.markdown])].join('\n\n');
+  const title='### AD-'+item.id+' '+item.title,refs=item.refs||[];
+  const links=[...weekSourceLinks(item,true),...refs.map(ref=>'[核对实验引用]('+referenceLink(item,ref)+')')];
+  const detail=item.details.flatMap(m=>['#### '+m.heading,m.markdown]);
+  if(!item.reportOrder)return [title,...item.lines,...links,...detail].join('\n\n');
+  // Keep canonical line indexes intact for editing. Move whole blocks only at output.
+  const start=2+refs.length,end=item.lines.length-item.progressLines.length;
+  const parts={project:[title],status:[item.lines[0]],plan:[item.lines[1],...item.lines.slice(start,end)],
+    evidence:[...item.lines.slice(2,start),...links],experiment:[...item.progressLines,...detail]};
+  return item.reportOrder.flatMap(k=>parts[k]).join('\n\n');
 }
 function workMarkdown(report){
   const parts=['# '+report.title,report.note];

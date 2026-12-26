@@ -108,12 +108,15 @@ globalThis.ProjectBrief=(()=>{
   const demoCurrent=(row,receipt)=>demoMode&&eligible(row)&&sample(row).some(q=>q.latestAttempt.id===receipt);
   function table(a){
     if(!a.facts.length)return '<p class="vb-empty">'+(a.provenance.coverage==='pending'?'等待上游产出，暂时没有可展示的指标。':'数据已产出，所选范围内没有可用指标。')+'</p>';
+    const display=globalThis.FlowPreferences;
+    const missing=display?.current()?.metricOrder.includes('valid_cpa')&&!a.facts.some(f=>f.key==='valid_cpa');
     return '<div class="vb-scroll" tabindex="0" role="region" aria-label="各组指标，可左右滚动"><table>'+
       '<thead><tr><th scope="col">指标与口径</th>'+a.arms.map(x=>'<th scope="col">'+esc(x.name)+'<small>'+
         (x.role==='control'?'对照':'实验')+'</small></th>').join('')+'</tr></thead><tbody>'+
-      a.facts.map(f=>'<tr><th scope="row">'+esc(f.label)+'<small>'+esc(f.aggregation&&f.aggregation!==a.scope.aggregation?
+      (display?.factRows(a.facts)||a.facts).map(f=>'<tr><th scope="row">'+esc(f.label)+'<small>'+esc(f.aggregation&&f.aggregation!==a.scope.aggregation?
         '审计 · '+methods[f.aggregation]:methods[a.scope.aggregation])+'</small></th>'+
-        a.arms.map(x=>'<td>'+esc(number(f.values[x.id],f.unit))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+        a.arms.map(x=>'<td>'+esc(number(f.values[x.id],f.unit))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
+        (missing?'<p class="vb-check">本条分析未提供有效 CPA。不能用普通 CPA 判断有效线索成本。</p>':'');
   }
   function details(a,status,showStatus){
     const q=a.qualityChecks.map(c=>'<span class="'+(c.status==='ok'?'':'vb-check')+'">'+esc(c.label+' '+number(c.value,c.unit)+
@@ -335,6 +338,7 @@ globalThis.ProjectBrief=(()=>{
       measurement,limits&&note+'　'+limits].filter(Boolean);
     return {a,card,measurement,checks,limits,note,lines};
   }
+  const briefingOrder=parts=>globalThis.FlowPreferences?.homeParts(parts)||[parts.decisions,parts.blockers,parts.upcoming];
   function digest(work,memo,data,today){
     const {row,lead}=work,segment=activeSegment(row).number;
     const valid=memo&&!memo.error&&memo.version===(demoMode?'demo':workspaceState.access.demandVersions?.[row.id]);
@@ -349,8 +353,9 @@ globalThis.ProjectBrief=(()=>{
     const follow=lead?[lead.date,lead.text].filter(Boolean).join(' · '):'';
     const results=cards.map(resultLine),more=total-cards.length;
     const extra=more>0?'已列 '+cards.length+'/'+(cards.length+more)+' 题，另有 '+more+' 个分析问题未列入简报。':'';
-    const lines=[row.title+' · '+row.state,...results.flatMap(r=>r.lines),extra,blocker&&'阻塞记录　'+blocker.text,
-      follow&&'下一步　'+follow,doc&&'近期文档　'+doc.title+' v'+doc.version].filter(Boolean);
+    const sections=briefingOrder({decisions:[...results.flatMap(r=>r.lines),extra],
+      blockers:blocker&&'阻塞记录　'+blocker.text,upcoming:follow&&'下一步　'+follow});
+    const lines=[row.title+' · '+row.state,...sections.flat(),doc&&'近期文档　'+doc.title+' v'+doc.version].filter(Boolean);
     return {work,results,extra,issue:data?'':'分析读取失败，请重试。',blocker,doc,follow,lines};
   }
   function briefItem(item){
@@ -367,10 +372,11 @@ globalThis.ProjectBrief=(()=>{
       '<div class="v-title">'+anchor(row,'',row.title,'vb-name')+pill(row.state,states,stateColors)+'</div>'+
       '<small>AD-'+row.id+' · '+esc(demandOwnerText(row))+'</small></div><div class="vb-content">'+
       (issue?'<div class="vb-check">'+esc(issue)+'</div>':'')+
-      (panel||(row.state==='实验中'&&!issue?'<small>本段暂无回传分析</small>':''))+
-      (extra?anchor(row,'experiments/all',extra+'核对全部问题 →'):'')+
-      (blocker?'<div class="vb-line"><b>阻塞记录</b>'+anchor(row,'memory/'+blocker.id+'/v'+blocker.version,blocker.text)+'</div>':'')+
-      (follow?'<div class="vb-line"><b class="'+(due?'vb-check':'')+'">下一步</b>'+anchor(row,followPath,follow)+'</div>':'')+
+      briefingOrder({decisions:(panel||(row.state==='实验中'&&!issue?'<small>本段暂无回传分析</small>':''))+
+        (extra?anchor(row,'experiments/all',extra+'核对全部问题 →'):''),
+        blockers:blocker?'<div class="vb-line"><b>阻塞记录</b>'+anchor(row,'memory/'+blocker.id+'/v'+blocker.version,blocker.text)+'</div>':'',
+        upcoming:follow?'<div class="vb-line"><b class="'+(due?'vb-check':'')+'">下一步</b>'+anchor(row,followPath,follow)+'</div>':''
+      }).join('')+
       (doc?'<div class="vb-line"><b>近期文档</b>'+anchor(row,'docs/'+doc.id+'/v'+doc.version,doc.title+' v'+doc.version)+'</div>':'')+
       (!results.length&&!issue&&!blocker&&!follow&&!doc&&row.state!=='实验中'?'<small>暂无新的跟进安排</small>':'')+
       '</div><div class="v-tools vb-actions">'+actions+'</div></article>';

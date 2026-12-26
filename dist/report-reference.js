@@ -270,6 +270,7 @@ function referenceSummary(row,stage,container,period=null,byGroup=false,focusedP
   }
   // Persist the metric for a like-for-like recheck even after the demand or company default changes.
   const analysisMetric=template?.analysisMetric||demandProfile(stage).primary_metric;
+  const metricOrder=template?.order||globalThis.FlowPreferences?.metricOrder();
   let observation='',windowSpec,groupKeys,didFacts;
   const lines=[],checks=[];
   const combinedDid=method==='did'&&scope.selected.length>1;
@@ -296,7 +297,7 @@ function referenceSummary(row,stage,container,period=null,byGroup=false,focusedP
       const ref={analysisMetric,segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,
         basis:'overview',period:frozen,observation:focusedPair,windowSpec,checks};
       const lines=didOverviewLines(run,ref);
-      return {...ref,lines,...(template?.order?{metricOrder:template.order}:{}),
+      return {...ref,lines,...(metricOrder?{metricOrder}:{}),
         ...(external?{overviewVersion:run.configVersion||''}:{groupKeys:referenceGroupKeys(scoped)})};
     }
     if(focusedPair||run?.overview?.pairs.length){
@@ -305,7 +306,7 @@ function referenceSummary(row,stage,container,period=null,byGroup=false,focusedP
       const frozen=period||{range:'overview',start:pairs.map(p=>p.first).sort()[0],through:pairs.map(p=>p.last).sort().at(-1)};
       return {analysisMetric,segment:stage.number,places:scope.selected,source:external?'external':'workspace',method,
         basis:'overview',period:frozen,flowReview:1,lines:overviewQuoteLines(run,analysisMetric,focusedPair,true),checks,...(focusedPair?{observation:focusedPair}:{}),
-        ...(template?.order?{metricOrder:template.order}:{}),
+        ...(metricOrder?{metricOrder}:{}),
         ...(external?{overviewVersion:run.configVersion||''}:{groupKeys:referenceGroupKeys(scoped)})};
     }
   }

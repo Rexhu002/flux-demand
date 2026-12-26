@@ -415,6 +415,7 @@ function focusStrategyMatrix(table,key){
   }
 }
 function orderedMetrics(metrics,order){
+  order??=globalThis.FlowPreferences?.metricOrder();
   if(!order)return metrics;
   const rank=key=>order.includes(key)?order.indexOf(key):order.length;
   return [...metrics].sort((a,b)=>rank(a[1])-rank(b[1]));

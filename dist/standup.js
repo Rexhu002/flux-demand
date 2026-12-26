@@ -33,7 +33,8 @@ function standupGroup(stage, group, through) {
   const focus=typeof demandProfile==='function'&&typeof companyProfile!=='undefined'?demandProfile(stage):null;
   const main=focus&&result.metrics[focus.primary_metric];
   const costSummary = main&&focus.primary_metric!=='cost'?focus.metricLabel+' '+(main.change==null?'暂无可比数据':groupNumber(main.change,'%',true)):cost.change != null ? '等流量消耗 '+groupNumber(cost.change, '%', true) : '日均消耗 对照 '+groupNumber(cost.control,' 元')+' / 实验 '+groupNumber(cost.treatment,' 元');
-  const rows = days.length ? groupMetrics.map(([label,key,unit]) => {
+  const metrics=globalThis.FlowPreferences?.metricOrder()?orderedMetrics(groupMetrics):groupMetrics;
+  const rows = days.length ? metrics.map(([label,key,unit]) => {
     const metric = result.metrics[key];
     const suffix = unit || (['cost','cpa'].includes(key) ? ' 元' : '');
     return {label,control:groupNumber(metric.control,suffix,false,key), treatment:groupNumber(metric.treatment,suffix,false,key), change:metric.change};
@@ -92,7 +93,9 @@ function standupScope(context) {
 }
 
 function standupDraft(context) {
-  return {title:context.date+' 日会草稿',scope:standupScope(context),items:context.demands.map(r => standupDemand(r,context))};
+  const reportOrder=globalThis.FlowPreferences?.reportOrder();
+  return {title:context.date+' 日会草稿',scope:standupScope(context),items:context.demands.map(r => standupDemand(r,context)),
+    ...(reportOrder?{reportOrder}:{})};
 }
 
 // One selection for preview, HTML, text, Markdown and retained meeting snapshots.
@@ -104,21 +107,25 @@ function standupOutput(item){
   }
   return item;
 }
+function standupSummary(item,order=['status','plan','evidence','experiment']){
+  const sections={status:[['状态',item.status]],plan:[['方案',item.plan]],
+    evidence:(item.references||[]).map((line,i)=>['引用记录',line,item.referenceItems?.[i]]),
+    experiment:item.experiment===null?[]:[[item.references?.length?'工作区实验数据':'实验数据',item.experiment]]};
+  return [...order.flatMap(key=>sections[key]||[]),...(item.followups||[]).map(line=>['今天跟进',line])];
+}
 function standupText(draft, markdown = false) {
   const heading = (text,level) => markdown ? '#'.repeat(level)+' '+text : text;
   const cell = value => String(value).replaceAll('\\','\\\\').replaceAll('|','\\|').replace(/\r?\n/g,' ');
   const lines = [heading(draft.title,1),'',draft.scope];
   for (const item of draft.items.map(standupOutput)) {
-    lines.push('',heading(item.title,2),'状态　'+item.status,'方案　'+item.plan);
-    for(const [i,line] of (item.references||[]).entries()){
-      lines.push('引用记录　'+line);
-      if(item.referenceItems?.[i]){
-        const link=referenceLink(item,item.referenceItems[i]);
+    lines.push('',heading(item.title,2));
+    for(const [label,value,ref] of standupSummary(item,draft.reportOrder)){
+      lines.push(label+'　'+value);
+      if(ref){
+        const link=referenceLink(item,ref);
         lines.push(markdown?'[核对实验引用]('+link+')':'核对实验引用 '+reportShareLink(link));
       }
     }
-    if(item.experiment!==null)lines.push((item.references?.length?'工作区实验数据　':'实验数据　')+item.experiment);
-    for(const line of item.followups||[])lines.push('今天跟进　'+line);
     if (item.stage) lines.push('',item.stage);
     for (const group of item.groups) {
       lines.push('',heading(group.name,3),[group.pair,group.share,group.range].filter(Boolean).join(' · '));
@@ -161,10 +168,7 @@ function standupDetails(item, rich) {
 
 function standupBody(draft, rich = false) {
   return draft.items.map(standupOutput).map(item => {
-    const lines = [['状态',item.status],['方案',item.plan]];
-    for(const [i,line] of (item.references||[]).entries())lines.push(['引用记录',line,item.referenceItems?.[i]]);
-    if(item.experiment!==null)lines.push([item.references?.length?'工作区实验数据':'实验数据',item.experiment]);
-    for(const line of item.followups||[])lines.push(['今天跟进',line]);
+    const lines=standupSummary(item,draft.reportOrder);
     const links=ref=>!ref?'':rich?'<a href="'+esc(reportShareLink(referenceLink(item,ref)))+'">核对实验引用</a>':
       '<div>'+referenceCheckLink(item,ref)+(ref.week?weeklyReferenceLink(item,ref):'')+'</div>';
     const summary = rich ? lines.map(([k,v,ref]) => '<p style="margin:2px 0"><b>'+k+'　</b>'+esc(v)+'</p>'+links(ref)).join('') :

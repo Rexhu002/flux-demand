@@ -76,7 +76,8 @@ const reportReview=(()=>{
       return '<li data-review-pair="'+esc(p.pairKey)+'" data-verdict="'+esc(single)+'"><strong>'+esc(p.label+n)+'</strong><br>'+esc(detail(p.flow))+'</li>';
     }).join('');
     const known=flows.some(f=>f.review.total);
-    return '<details class="review-split'+(flags?' needs-check':'')+'"><summary data-all="'+esc(summary)+'">'+esc(summary)+'</summary>'+
+    const expanded=globalThis.FlowPreferences?.current()?.showCoverage?' open':'';
+    return '<details class="review-split'+(flags?' needs-check':'')+'"'+expanded+'><summary data-all="'+esc(summary)+'">'+esc(summary)+'</summary>'+
       '<ul>'+items+'</ul><p>顺序为对照 / 实验。规模指标保留原值，折算时只把实验值换算到对照规模。CTR、CVR、CPA 不折算。曝光、点击、消耗均为结果，不能代替入组量。</p>'+
       (known?'<p>在同一版位、同一分配规则下核对首次入组。两组合计至少 100，各组期望至少 10。整段及逐日分别筛查，逐日校正天数。反复筛选、比较多组时仅供复核。</p>':'')+
       '<p>计划估算假设两组按计划分流。折算和分流检查都不能证明因果效果。</p></details>';
