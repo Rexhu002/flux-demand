@@ -80,59 +80,131 @@ globalThis.ProjectEditions=(()=>{
           (n.revision===doc.version?' · 当前版':'')+'</a><small>'+(n.reason==='reference'?'已引用':'已固定')+' · '+esc(pretty(n.at))+'</small></div>').join('')+
         (page?'<button type="button" class="v-link" data-more-editions>更早版本</button>':'');
     }
-    async function load(before,pin){
+    // A retained edition is loaded separately from the workspace. Recheck
+    // that exact grant without reloading the workspace or replacing an editor.
+    const revision=Number(box.dataset.editions);
+    const visible=()=>active()&&!document.hidden&&!box.closest('[hidden]');
+    let edition,timer,deadline,watching=false;
+    function clear(){
+      sequence++;clearTimeout(timer);clearTimeout(deadline);
+      edition=null;page=null;items=[];box.replaceChildren();box.removeAttribute('aria-busy');
+    }
+    function unavailable(error){
+      clear();
+      if(!visible())return;
+      const message=error?.disabled?'当前公司已停用版本留存，暂不能查看或下载。':
+        error?.status===409?'项目或权限已变化，请刷新后核对。':
+        [401,403,404].includes(error?.status)?(revision?'没有保留 v'+revision+' 的正文或已不可见。':'版本留存未开启或已不可见。'):
+        '暂时无法核对留存版本。';
+      box.innerHTML='<div class="v-empty"><strong>'+esc(message)+'</strong>'+
+        (revision?'<p>已摘录的原句可到项目手记回查，当前版本不会替代原文。</p>':'')+
+        (error?.status===409?'':'<button type="button" class="v-link">重试</button>')+'</div>';
+      const retry=box.querySelector('button');
+      if(retry)retry.onclick=()=>void load();
+    }
+    async function check(n){
+      if(demoMode)return;
+      const match=doc.id+'.'+n;
+      const data=await api.request('editions',{match});
+      if(data.enabled!==true||!Array.isArray(data.items)||!data.items.includes(match))
+        throw Object.assign(Error(),{status:404,disabled:data.enabled===false});
+    }
+    async function load({before,pin,mode='open'}={}){
+      if(!visible()){clear();return;}
       const turn=++sequence;
-      box.hidden=false;
+      const live=()=>turn===sequence&&visible();
+      clearTimeout(timer);clearTimeout(deadline);
+      deadline=setTimeout(()=>{if(turn===sequence)unavailable();},12000);
       box.setAttribute('aria-busy','true');
       try{
+        if(mode!=='open'){
+          await check(edition?.version||items[0].revision);
+          if(mode==='download'&&live()&&edition)download(edition);
+          return;
+        }
+        if(revision){
+          const data=demoMode?simulation(localKey(row,doc.id),[]).find(n=>n.revision===revision):
+            await api.request('editions',{doc:doc.id,revision});
+          if(!live())return;
+          if(!data?.edition||data.edition.id!==doc.id||data.edition.version!==revision)throw Object.assign(Error(),{status:404});
+          ProjectDocs.validate([data.edition]);
+          // The body may already have been in transit when the grant changed.
+          await check(revision);
+          if(!live())return;
+          edition=data.edition;
+          box.innerHTML='<div class="vw-check"><span>留存于 '+esc(pretty(data.at))+' · 当时的正文</span>'+
+            '<button type="button" class="v-link" data-edition-download>下载 v'+revision+'</button></div>'+article(edition);
+          const downloadButton=box.querySelector('[data-edition-download]');
+          downloadButton.onclick=async()=>{
+            downloadButton.disabled=true;downloadButton.textContent='核对权限…';
+            await load({mode:'download'});
+            downloadButton.disabled=false;downloadButton.textContent='下载 v'+revision;
+          };
+          void citations();
+          return;
+        }
         if(pin){
           if(demoMode)simulate(row,doc,pin,'pinned');
           else await api.request('editions',{doc:doc.id},{revision:pin});
-          if(!active()||sequence!==turn)return;
+          if(!live())return;
           toast('已固定 v'+pin+'，后续修改不会覆盖这一版。');
         }
         const data=demoMode?{enabled:true,items:simulation(localKey(row,doc.id),[])}:
           await api.request('editions',{doc:doc.id,...(before?{before}:{})});
-        if(!active()||sequence!==turn)return;
-        if(!data.enabled){box.textContent='公司设置未开启长期留存，当前和上一版仍可查看。';return;}
+        if(!live())return;
+        if(!data.enabled){clear();box.textContent='公司设置未开启长期留存，当前和上一版仍可查看。';return;}
         items=before?[...items,...data.items]:data.items;page=data.next;
         render();
       }catch(e){
-        if(active()&&sequence===turn)box.textContent=e.message||'没有覆盖原内容，请重试。';
-      }finally{if(active()&&sequence===turn)box.removeAttribute('aria-busy');}
+        if(turn===sequence)unavailable(e);
+      }finally{
+        if(turn===sequence){
+          clearTimeout(deadline);box.removeAttribute('aria-busy');
+          if(!visible())clear();
+          else if(!demoMode&&(edition||items.length))timer=setTimeout(()=>void load({mode:'verify'}),60000);
+        }
+      }
+    }
+    function start(){
+      if(!watching){
+        watching=true;
+        const ctrl=new AbortController(),opts={signal:ctrl.signal};
+        const resume=()=>{
+          // A closed drawer or a list with no retained editions carries no
+          // version data. Do not retry it on every tab switch.
+          if(!revision&&!items.length&&!box.hasAttribute('aria-busy')&&box.hasChildNodes())return;
+          clear();if(visible())void load();
+        };
+        document.addEventListener('visibilitychange',resume,opts);
+        window.addEventListener('pagehide',clear,opts);
+        window.addEventListener('pageshow',e=>{if(e.persisted)resume();},opts);
+        ProjectSync.watch(box,row,()=>{
+          if(!visible())clear();
+          else if(!demoMode&&(edition||items.length)&&!box.hasAttribute('aria-busy'))void load({mode:'verify'});
+        },{resume:false});
+        const observer=new MutationObserver(()=>{
+          if(!box.isConnected||!host.contains(box)||host.closest('[hidden]')){
+            observer.disconnect();ctrl.abort();clear();
+          }
+        });
+        observer.observe(host,{childList:true});
+        observer.observe(host.closest('#project-space'),{childList:true,attributes:true,attributeFilter:['hidden']});
+      }
+      void load();
     }
     if(switcher){
       switcher.onclick=()=>{
-        if(box.hidden){switcher.setAttribute('aria-expanded','true');void load();}
-        else{box.hidden=true;sequence++;switcher.setAttribute('aria-expanded','false');}
+        box.hidden=!box.hidden;
+        switcher.setAttribute('aria-expanded',String(!box.hidden));
+        if(box.hidden)clear();else start();
       };
       box.onclick=e=>{
         if(box.hasAttribute('aria-busy'))return;
-        if(e.target.closest('[data-more-editions]'))void load(page);
+        if(e.target.closest('[data-more-editions]'))void load({before:page});
         const pin=e.target.closest('[data-pin-edition]')?.dataset.pinEdition;
-        if(pin)void load(null,Number(pin));
+        if(pin)void load({pin:Number(pin)});
       };
-      return;
-    }
-    const revision=Number(box.dataset.editions);
-    async function loadHistorical(){
-      try{
-        const data=demoMode?simulation(localKey(row,doc.id),[]).find(n=>n.revision===revision):
-          await api.request('editions',{doc:doc.id,revision});
-        if(!active())return;
-        if(!data?.edition||data.edition.id!==doc.id||data.edition.version!==revision)throw Object.assign(Error(),{status:404});
-        ProjectDocs.validate([data.edition]);
-        box.innerHTML='<div class="vw-check"><span>留存于 '+esc(pretty(data.at))+' · 当时的正文</span>'+
-          '<button type="button" class="v-link" data-edition-download>下载 v'+revision+'</button></div>'+article(data.edition);
-        box.querySelector('[data-edition-download]').onclick=()=>{if(active())download(data.edition);};
-        void citations();
-      }catch(e){
-        if(!active())return;
-        box.innerHTML='<div class="v-empty"><strong>'+esc(e.status===404?'没有保留 v'+revision+' 的正文或已不可见':e.message||'无法核对该版本')+
-          '</strong><p>已摘录的原句可到项目手记回查，当前版本不会替代原文。</p></div>';
-      }
-    }
-    if(revision)void loadHistorical();
+    }else if(Number.isSafeInteger(revision)&&revision>0)queueMicrotask(()=>{if(active())start();});
   }
   function download(d){
     const url=URL.createObjectURL(new Blob(['# '+d.title+'\n\n'+d.body],{type:'text/markdown;charset=utf-8'}));
