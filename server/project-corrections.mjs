@@ -1,4 +1,5 @@
 import {analysisGrants,analysisSource,analysisSourceSet} from './analysis-questions.mjs';
+import {candidateAction,checkCandidateInput,proposeCorrection,verifyCandidate} from './correction-candidates.mjs';
 import {correctionEdition} from './project-lineage.mjs';
 
 // A human may correct an explicitly cited, still authorized result after
@@ -61,6 +62,35 @@ function correctedFacts(basis,payload){
     if(fact)fact.values=edit.values;
   }
   return facts;
+}
+
+// A provider may identify affected decisions by an exact receipt, never by
+// searching the workspace. Nothing is written before a human accepts a draft.
+export async function correctionCandidates(ctx,id,body,page,visible,{invalid,fail,missing}){
+  checkCandidateInput(body,id,invalid,fail);
+  const {company,service,db,apps}=ctx;
+  const limit=8;
+  const {results}=await db.prepare(visible.cte+`
+    SELECT d.version demandVersion,m.thread,m.revision version,
+      p.payload basis,c.payload edits,c.at correctedAt,coalesce(c.revision,0) revision,r.outcome,
+      EXISTS(SELECT 1 FROM project_corrections v JOIN project_memory w ON w.company=v.company AND w.seq=v.memory_seq
+        WHERE v.company=m.company AND v.receipt_seq=p.seq AND v.source_version=? AND w.demand=m.demand AND w.thread=m.thread) used,
+      count(*) OVER() total
+    FROM visible d JOIN project_memory m ON m.company=? AND m.demand=CAST(d.project AS INTEGER)
+      JOIN project_analysis p ON p.company=m.company AND p.demand=d.project AND p.receipt=?
+      LEFT JOIN project_corrections c ON c.company=m.company AND c.memory_seq=${correctionEdition}
+        AND c.revision=${correctionHead} AND c.receipt_seq=p.seq
+      LEFT JOIN correction_decisions r ON r.company=m.company AND r.memory_seq=c.memory_seq AND r.revision=c.revision
+    WHERE d.project=? AND ${correctionTopic} AND ${correctionOpen} AND ${analysisSource}
+    ORDER BY m.seq LIMIT ? OFFSET ?`).bind(...visible.keys,body.sourceVersion,company,body.receipt,id,
+      JSON.stringify(analysisGrants(apps,[id])),limit,(page-1)*limit).all();
+  if(!results.length)missing();
+  const items=await Promise.all(results.map(row=>{
+    const basis=correctionRecord(row.basis);
+    return proposeCorrection(service,body,row,basis,correctedFacts(basis,row.edits),fail);
+  }));
+  const total=results[0].total;
+  return {schemaVersion:1,company,demandId:id,items,total,page,next:page*limit<total?page+1:null};
 }
 
 export async function correctionView(ctx){
@@ -147,7 +177,16 @@ export async function correctionView(ctx){
   const historyArgs=[company,receiptSeq,company,Number(id),thread,version,head.receipt,head.segment];
   if(input){
     if(input.receipt!==head.receipt||!Number.isSafeInteger(input.base)||input.base<0)conflict();
-    if(input.op==='revise')return submitCorrection(ctx,{basis,current,seq,head,matching,locked,bindings,historyArgs,
+    if(input.op==='preview'){
+      only([],[...correctionFields,'candidate']);
+      if(input.base!==head.revision)conflict();
+      const {origin,expires,guard}=await verifyCandidate(ctx,apps,head,basis);
+      const granted=await all(`SELECT 1 ${locked} AND r.outcome IS ?${guard.sql}`,[...bindings,head.outcome,...guard.args]);
+      if(!granted.length)conflict();
+      const {key,values}=correctionChange({...ctx,input:input.candidate},basis,current);
+      return {verified:true,origin,expires,key,values,sourceVersion:input.candidate.sourceVersion};
+    }
+    if(input.op==='revise')return submitCorrection(ctx,{basis,current,seq,head,matching,locked,bindings,historyArgs,apps,
       previous:currentValues?JSON.parse(currentValues).updates:[]});
     if(!head.mine)fail(403,'仅原记录人可以处理这条决定。');
     if(input.base!==head.revision||head.revision===0||head.outcome)conflict();
@@ -169,7 +208,8 @@ export async function correctionView(ctx){
     [...bindings,head.outcome,head.mutedUntil,head.active,...historyArgs,limit,(Number(page)-1)*limit]);
   if(!pageRows.length)conflict();
   const history=pageRows.filter(n=>n.revision!==null);
-  return {enabled:true,item:{...head,mine:!!head.mine,active:!!head.active},basis,current,
+  const candidateImport=!basis.scope.did&&apps.some(a=>a.company===company&&a.enabled&&a.actions.includes(candidateAction)&&a.demandIds.includes(id));
+  return {enabled:true,item:{...head,mine:!!head.mine,active:!!head.active},basis,current,...(candidateImport?{candidateImport:true}:{}),
     history:history.map(n=>({...n,change:JSON.parse(n.change)})),next:head.revision>Number(page)*limit?Number(page)+1:null};
 }
 
@@ -177,8 +217,11 @@ const correctionFields=['op','thread','version','receipt','base'];
 async function submitCorrection(ctx,state){
   const {company,id,principal,author,at,nonce,input,only,all,sql,change,conflict,invalid}=ctx;
   const {basis,current,head,seq,matching,locked,bindings}=state;
-  only([],[...correctionFields,'key','sourceVersion','values','reason']);
+  only([],[...correctionFields,'key','sourceVersion','values','reason','candidate']);
   if(!correctionKey(input.sourceVersion))invalid();
+  const verified=input.candidate===undefined?null:await verifyCandidate(ctx,state.apps,head,basis);
+  if(verified&&(input.key!==input.candidate.key||input.sourceVersion!==input.candidate.sourceVersion||
+    !input.values||basis.arms.some(a=>input.values[a.id]!==input.candidate.values[a.id])))conflict();
   const replay=async()=>{
     const [old]=await all(`SELECT x.memory_seq,x.revision,x.actor,x.payload->'$.change' delta
       FROM project_corrections x WHERE x.company=? AND x.receipt_seq=? AND x.memory_seq IN (${correctionEditions}) AND x.source_version=?
@@ -187,6 +230,7 @@ async function submitCorrection(ctx,state){
     if(!old)return null;
     const original=JSON.parse(old.delta);
     if(old.memory_seq!==seq||old.actor!==principal||old.revision!==input.base+1||original.key!==input.key||
+      original.candidate?.application!==verified?.origin.application||original.candidate?.generatedAt!==verified?.origin.generatedAt||
       !correctionReason(input.reason)||original.reason!==(input.reason||'').trim()||
       !input.values||Object.keys(input.values).length!==basis.arms.length||
       basis.arms.some(a=>original.values[a.id]!==input.values[a.id]))conflict();
@@ -201,11 +245,11 @@ async function submitCorrection(ctx,state){
   // later patch to another metric must not silently undo an earlier patch.
   const previous=state.previous||[];
   const updates=[...previous.filter(n=>n.key!==edit.key),{key:edit.key,values:edit.values}];
-  const payload=JSON.stringify({updates,change:{...edit,previous:prior.values}});
+  const payload=JSON.stringify({updates,change:{...edit,previous:prior.values,...(verified?{candidate:verified.origin}:{})}});
   const revision=head.revision+1;
   const stmt=sql(`INSERT INTO project_corrections(company,demand,memory_seq,receipt_seq,revision,source_version,payload,actor,author,at,nonce)
-    SELECT ?,?,m.seq,p.seq,?,?,?,?,?,?,? ${locked} AND r.outcome IS ? ON CONFLICT DO NOTHING`,
-    [company,id,revision,input.sourceVersion,payload,principal,author,at,nonce,...bindings,head.outcome]);
+    SELECT ?,?,m.seq,p.seq,?,?,?,?,?,?,? ${locked} AND r.outcome IS ?${verified?.guard.sql||''} ON CONFLICT DO NOTHING`,
+    [company,id,revision,input.sourceVersion,payload,principal,author,at,nonce,...bindings,head.outcome,...(verified?.guard.args||[])]);
   const saved=await change(stmt,'补充结项依据 · 第 '+revision+' 次订正',
     'SELECT 1 FROM project_corrections WHERE company=? AND memory_seq=? AND revision=? AND nonce=?',
     [company,seq,revision,nonce]);

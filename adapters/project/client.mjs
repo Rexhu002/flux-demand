@@ -56,6 +56,13 @@ export function projectClient({url,company,token},send=fetch){
     return result;
   };
   const lineage=projectIndex('lineage'),citations=projectIndex('citations'),references=projectIndex('references');
+  async function correctionPreview(id,request,page=1){
+    if(!Number.isInteger(page)||page<1||page>999999||request?.demandId!==requireId(id))throw Error('请核对项目编号和页码');
+    const result=await api('projects/'+id+'/correction-preview',{page},request);
+    if(result.schemaVersion!==1||result.company!==company||result.demandId!==id||result.page!==page||
+      !Array.isArray(result.items)||result.next!==null&&result.next!==page+1)throw Error('订正候选与项目不匹配');
+    return result;
+  }
   function analysisRead(id,view,page,params={}){
     if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对分析页码');
     return api('analysis-results',{view,demandId:requireId(id),page,...params});
@@ -95,5 +102,5 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,lineage,citations,references,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
+  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,citations,references,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
 }

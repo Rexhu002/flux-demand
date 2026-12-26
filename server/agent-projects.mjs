@@ -1,7 +1,9 @@
 import {projectAnalysisReader,analysisMemoryProjection} from './analysis-questions.mjs';
 import {agentMaterialContext,submitMaterial} from './project-materials.mjs';
 import {agentProjectHistory,agentReportReferences} from './agent-evidence.mjs';
-import {projectHistoryPolicy} from './project-history.mjs';
+import {candidateAction} from './correction-candidates.mjs';
+import {correctionCandidates} from './project-corrections.mjs';
+import {projectHistoryPolicy,sharedProjects} from './project-history.mjs';
 import {readDecisionChanges} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -13,7 +15,7 @@ import '../dist/memory-model.js';
 // These grants are opt-in. In particular an existing IM source never gains read access.
 export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read',
   'project.materials.read','project.materials.record','project.materials.summary','project.memory.read','project.memory.lookup',
-  'project.lineage.read','project.references.read','analysis.submit'];
+  'project.lineage.read','project.references.read',candidateAction,'analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){
   const query=async(ctx,sql,args)=>(await ctx.db.prepare(sql).bind(...args).all()).results;
   const bad=()=>agentFail(422,'请核对项目编号、状态与分页参数');
@@ -188,6 +190,15 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       return agentReply(read.result);
     }
     if(!ctx.service?.actions.includes('project.context.read'))denied();
+    const proposal=/^projects\/(\d+)\/correction-preview$/.exec(route);
+    if(body&&proposal){
+      const id=proposal[1];
+      if(!ctx.service.actions.includes(candidateAction)||!projectHistoryPolicy(ctx.env,ctx.company).corrections)denied();
+      if(!agentId(id)||!ctx.service.demandIds.includes(id))agentMissing();
+      const page=options(params,['page']),visible=sharedProjects(ctx.company,{},ctx.service);
+      return agentReply(await correctionCandidates(ctx,id,body,page,visible,{
+        invalid:()=>agentFail(422,'请核对订正来源、回执和完整的普通实验口径'),fail:agentFail,missing:agentMissing}));
+    }
     const index=/^projects\/(\d+)\/(lineage|citations|references)$/.exec(route);
     if(!body&&index){
       const [,id,view]=index,grants=ctx.service.actions;

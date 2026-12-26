@@ -13,7 +13,7 @@ globalThis.ProjectCorrections=(()=>{
   const pending=n=>n.active&&n.revision>0&&!n.outcome;
   const muted=n=>Date.parse(n.mutedUntil)>Date.now();
   const outcome={maintain:'已维持原决定',withdraw:'已撤回原决定',supersede:'已替代原决定'};
-  const names={revise:'补充订正',maintain:'维持原决定',withdraw:'撤回原决定',supersede:'替代原决定'};
+  const names={candidate:'导入订正候选',revise:'补充订正',maintain:'维持原决定',withdraw:'撤回原决定',supersede:'替代原决定'};
   const state=n=>outcome[n.outcome]||(!n.active?'历史版本':pending(n)?'依据已变，待复核':'当时依据');
   const badge=n=>'<span class="v-badge'+(pending(n)?' vc-warning':'')+'">'+state(n)+'</span>';
   const tools=s=>'<div class="v-tools">'+s+'</div>';
@@ -159,6 +159,8 @@ globalThis.ProjectCorrections=(()=>{
       items.map(h=>{
         const fact=a.facts.find(f=>f.key===h.change.key);
         return '<div><strong>订正 '+h.revision+' · '+esc(h.sourceVersion)+'</strong> <small>'+esc(h.author)+' · '+pretty(h.at)+'</small>'+
+          (h.change.candidate?'<small>候选由 '+esc(h.change.candidate.label)+' 提交 · 数据截至 '+esc(h.change.candidate.dataThrough)+
+            ' · '+pretty(h.change.candidate.generatedAt)+' 生成，经人工核对</small>':'')+
           (h.change.reason?'<p>'+esc(h.change.reason)+'</p>':'')+
           compare(a,[{...fact,...h.change}],'订正前','订正后')+
           (h.outcome?'<p>'+outcome[h.outcome]+' · '+esc(h.reviewer)+' · '+pretty(h.reviewedAt)+(h.reason?' · '+esc(h.reason):'')+'</p>':'')+
@@ -181,7 +183,8 @@ globalThis.ProjectCorrections=(()=>{
         !editable?'当时没有完整覆盖的可订正指标。':pending(n)&&!n.mine?'仅原决定记录人可以维持、撤回或替代决定。':
         '人工订正只附在这条决定上，不覆盖数据源、原报告或投放配置。')+'</p>'+
       '<div class="vh-line">'+tools((review?action('maintain',names.maintain,'outline')+action('supersede',names.supersede,'outline')+
-         action('withdraw',names.withdraw,'outline'):'')+(editable&&n.active?action('revise',names.revise,review?'v-link':'outline'):''))+
+         action('withdraw',names.withdraw,'outline'):'')+(editable&&n.active?
+          action('revise',names.revise,review?'v-link':'outline')+(data.candidateImport?action('candidate',names.candidate):''):''))+
       (review?tools(muted(n)?action('restore','恢复个人提醒'):
         action('snooze','暂缓一天')+action('ignore','忽略本次')):'')+'</div>'+
       '<div data-vc-editor></div><div data-vc-notice role="status"></div>';
@@ -211,7 +214,24 @@ globalThis.ProjectCorrections=(()=>{
       '<small>只核对有权查看且明确关联了这一版决定的内容。保留当时的原文。</small></div>';
   }
 
+  function candidateForm(data,verified){
+    const cancel=action('cancel','取消');
+    if(!verified)return '<form class="vc-form" data-vc-form="candidate"><h3>核对上游订正</h3>'+
+      '<label>候选 JSON<textarea name="packet" rows="3" required maxlength="65536" placeholder="粘贴 correction-preview 的返回内容"></textarea></label>'+
+      '<small>仅导入匹配本条决定的候选。验签不改变任何记录，离开页面后需重新导入。</small>'+
+      tools('<button type="submit" class="primary">验签并预览</button>'+cancel)+'</form>';
+    const fact=data.current.find(f=>f.key===verified.key),{origin,sourceVersion,expires}=verified;
+    const changes=[{...fact,previous:fact.values,values:verified.values}];
+    return '<form class="vc-form" data-vc-form="accept"><h3>候选已验签 · 数据待核对</h3>'+
+      '<p>'+esc(origin.label)+' · 来源批次 '+esc(sourceVersion)+' · 数据截至 '+esc(origin.dataThrough)+'</p>'+
+      '<small>'+pretty(origin.generatedAt)+' 生成 · '+pretty(expires)+' 失效。请核对上方的分段、口径和原始来源。</small>'+
+      highlights(data.basis,changes)+compare(data.basis,changes,'当前依据','待确认候选')+
+      '<label>说明（选填）<textarea name="reason" maxlength="500" rows="2"></textarea></label>'+
+      '<small>确认只追加订正。原决定仍须由记录人单独复核。</small>'+
+      tools('<button type="submit" class="primary">确认补充订正</button>'+cancel)+'</form>';
+  }
   function form(data,op,draft={}){
+    if(op==='candidate')return candidateForm(data);
     const n=data.item,revise=op==='revise',base=n.revision?'订正 '+n.revision:'当时回执';
     const facts=data.current.filter(f=>Object.values(f.values).every(Number.isFinite));
     const note={revise:'每次补充一项指标。请核实分组、单位和范围相同，来源批次不重复。',
@@ -256,6 +276,9 @@ globalThis.ProjectCorrections=(()=>{
     const editor=()=>host.querySelector('form[data-vc-form]');
     function capture(){
       const el=editor();
+      // Signed packages are deliberately transient. Do not keep a copy in
+      // drafts, browser storage or history after a visibility change.
+      if(['candidate','accept'].includes(el?.dataset.vcForm)){draft=undefined;return;}
       if(el&&data)draft={op:el.dataset.vcForm,receipt:data.item.receipt,revision:data.item.revision,
         ...Object.fromEntries(new FormData(el))};
     }
@@ -323,7 +346,7 @@ globalThis.ProjectCorrections=(()=>{
           return;
         }
         const older=data?.item,n=result.item;
-        const same=older&&n.receipt===older.receipt&&n.revision===older.revision&&n.active===older.active&&
+        const same=older&&data.candidateImport===result.candidateImport&&n.receipt===older.receipt&&n.revision===older.revision&&n.active===older.active&&
           n.outcome===older.outcome&&n.mutedUntil===older.mutedUntil&&n.mine===older.mine;
         if(!manual&&older&&editor()){
           if(!same)lock('这条依据已变更。已保留输入，请先核对新版本。');
@@ -361,6 +384,37 @@ globalThis.ProjectCorrections=(()=>{
       capture();turn++;links++;data=null;
       host.replaceChildren();host.hidden=true;
     }
+    async function verify(el){
+      let candidate;
+      const n=data.item;
+      try{
+        const packet=JSON.parse(el.elements.packet.value);
+        candidate=Array.isArray(packet?.items)?packet.items.find(v=>v?.thread===n.thread&&v.version===n.version)?.candidate:
+          packet?.candidate||packet;
+        if(!candidate?.proof||candidate.thread!==n.thread||candidate.version!==n.version||candidate.receipt!==n.receipt||
+           candidate.demandId!==String(row.id)||candidate.company!==companyId||JSON.stringify(candidate).length>8192)throw Error();
+      }catch{return note('未找到匹配这条决定的候选，请核对公司、项目、回执和手记版本。');}
+      const mark=++turn;
+      busy=true;host.setAttribute('aria-busy','true');
+      try{
+        const verified=await api.request('corrections',{},{op:'preview',...params,base:n.revision,receipt:n.receipt,candidate});
+        if(mark!==turn||!alive()||editor()!==el)return;
+        if(!verified.verified)throw Error();
+        host.querySelector('[data-vc-editor]').innerHTML=candidateForm(data,verified);
+        const form=editor();
+        form.accepted={candidate,key:verified.key,values:verified.values,sourceVersion:verified.sourceVersion};
+        note('');
+        form.scrollIntoView({block:'nearest'});
+        form.elements.reason.focus({preventScroll:true});
+      }catch(e){
+        if(!watcher.visible()||mark!==turn)return;
+        if([403,404].includes(e.status)){data=null;host.replaceChildren();}
+        else note(e.status===410?'候选已过期，请重新生成。':'候选无法核验，请核对授权、批次和原决定的最新版本。',true);
+      }finally{
+        busy=false;host.removeAttribute('aria-busy');
+        if(watcher.visible()&&!data)void read(true);
+      }
+    }
     async function save(op,fields){
       if(!alive()||busy||blocked||!data)return;
       const n=data.item;
@@ -389,7 +443,13 @@ globalThis.ProjectCorrections=(()=>{
       e.preventDefault();
       const el=editor();
       if(!el||blocked||busy||!data)return;
-      const op=el.dataset.vcForm,fields={reason:el.elements.reason.value.trim()};
+      const op=el.dataset.vcForm;
+      if(op==='candidate')return void verify(el);
+      const fields={reason:el.elements.reason.value.trim()};
+      if(op==='accept'){
+        if(el.accepted)void save('revise',{...el.accepted,...fields});
+        return;
+      }
       if(op==='revise'){
         Object.assign(fields,changed(el,data));
         if(!/^[\w.:-]{1,100}$/.test(fields.sourceVersion))return note('来源批次仅用英文字母、数字及 . _ : -，最多 100 位。');
@@ -423,7 +483,7 @@ globalThis.ProjectCorrections=(()=>{
           return editing.querySelector('select,textarea')?.focus({preventScroll:true});
         }
         const fields=editing.elements;
-        if(fields.reason.value||fields.batch?.value||fields.decision?.value||numericEdits(editing)){
+        if(editing.dataset.vcForm==='accept'||fields.packet?.value||fields.reason?.value||fields.batch?.value||fields.decision?.value||numericEdits(editing)){
           note('已有未提交的内容。请先确认当前操作，或取消编辑再切换。');
           editing.scrollIntoView({block:'nearest'});
           return;

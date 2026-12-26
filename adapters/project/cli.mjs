@@ -7,7 +7,7 @@ const help={
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','citations id [page]','references id [page]',
     'review id','note id thread version','changes id thread version','questions id [page]','history id [page] [focusReceipt]','evidence id receipt'],
-  jsonStdin:['validate id','submit id','observe id','propose id'],
+  jsonStdin:['correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
 };
 function fail(code,message){throw Object.assign(new Error(message),{cliCode:code});}
@@ -85,6 +85,11 @@ async function execute([cmd,id,...rest]){
     return {...result,items:result.items.map(index)};
   }
   if(cmd==='evidence'){args(rest.length===1&&receipt(rest[0]));return client.evidence(id,rest[0]);}
+  if(cmd==='correction-preview'){
+    args(rest.length<=1);
+    const number=page(rest[0]);
+    return client.correctionPreview(id,await input(id),number);
+  }
   args(!rest.length&&help.jsonStdin.includes(cmd+' id'));
   const body=await input(id);
   if(cmd==='observe'){
