@@ -308,6 +308,89 @@ function weekSourceLinks(item,markdown=false){
     return markdown?'['+name+']('+href+')':'<a class="v-link" href="'+esc(href)+'">'+esc(name)+'</a>';
   });
 }
+// Only recheck decisions actually cited by this edition. The notice never
+// enters the report model, its saved Markdown, clipboard or download.
+let weekChecks;
+function watchWeekCorrections(ids){
+  const enabled=()=>workspaceState.access?.historyCorrections===true&&!demoMode&&!!workspaceState.access.managementRole;
+  if(!enabled()||!ids?.length)return;
+  const root=$('#work-reports'),projects=new Set(ids.map(String)),refs=new Map();
+  const eligible=()=>new Set(rows.filter(row=>row.state==='已结束'&&!row.archived&&ProjectHistory.shared(row)).map(r=>String(r.id)));
+  const closed=eligible();
+  for(const a of root.querySelectorAll('.snapshot-article a[href^="#projects/"], .va-source a[href^="#projects/"]')){
+    const ref=reportMemoryCitation('['+a.textContent+']('+a.getAttribute('href')+')');
+    if(!ref?.label.startsWith('核对决定'))continue;
+    const [,id,,thread,v]=ref.href.split('/'),version=Number(v.slice(1));
+    if(!projects.has(id)||!closed.has(id)||!Number.isSafeInteger(version))continue;
+    refs.set(ref.href,{link:{id,thread,version},label:ref.label.slice(2)});
+  }
+  if(!refs.size)return;
+  const watched=new Set(Array.from(refs.values(),r=>r.link.id));
+  const host=document.createElement('div'),key=ProjectSpace.userKey();
+  host.dataset.weekCorrections='';host.setAttribute('role','status');
+  root.querySelector('#reader-section h3, .snapshot-article .saved-meta + .saved-meta').after(host);
+  weekChecks=new AbortController();
+  const {signal}=weekChecks;
+  const current=()=>!signal.aborted&&host.isConnected&&view.nav==='工作报告'&&!document.hidden&&enabled()&&key===ProjectSpace.userKey();
+  const labels={pending:'结项依据已订正，待复核',reviewed:'订正后已维持原决定',withdrawn:'原决定已撤回',changed:'原决定已更新'};
+  let request,timer,rendered='';
+  const reset=()=>{host.replaceChildren();host.className='';rendered='';};
+  const clear=()=>{clearTimeout(timer);request?.abort();reset();};
+  const resume=()=>{clear();if(current())timer=setTimeout(read,85);};
+  async function read(){
+    if(!current()){clear();return;}
+    // Check grants again while the edition stays open, even if the change
+    // came from another account. Inactive reports never keep polling.
+    request?.abort();clearTimeout(timer);timer=setTimeout(read,60000);
+    const attempt=request=new AbortController();
+    const allowed=eligible(),links=Array.from(refs.values(),r=>r.link).filter(r=>allowed.has(r.id)),states=new Map();
+    try{
+      for(let i=0;i<links.length;i+=24){
+        const params=new URLSearchParams({company:companyId,view:'corrections',links:JSON.stringify(links.slice(i,i+24))});
+        const res=await fetch('/api/project-memory?'+params,{cache:'no-store',credentials:'same-origin',signal:attempt.signal});
+        if(attempt.signal.aborted)return;
+        if(!current()||[401,403,404].includes(res.status)){clear();return;}
+        if(!res.ok)throw Error();
+        const body=await res.json();
+        if(attempt.signal.aborted)return;
+        if(!current()||body.enabled!==true){clear();return;}
+        for(const r of body.items){
+          const href='#projects/'+r.id+'/memory/'+r.thread+'/v'+r.version;
+          if(refs.has(href)&&Object.hasOwn(labels,r.state))states.set(href,r.state);
+        }
+      }
+    }catch{
+      if(attempt.signal.aborted)return;
+      reset();
+      if(!current())return;
+      host.className='va-source';
+      host.innerHTML='暂时无法核对结项依据 <button type="button" class="v-link">重试</button>';
+      host.querySelector('button').onclick=read;
+      return;
+    }
+    const visible=eligible(),items=[];
+    for(const [href,{link,label}] of refs){
+      const state=states.get(href);
+      if(!state||!visible.has(link.id))continue;
+      const url=ProjectCorrections.route({...link,demandId:link.id});
+      items.push('<a class="v-link" href="'+esc(url)+'">'+esc('AD-'+link.id+' · '+label+' · '+labels[state])+'</a>');
+    }
+    if(!items.length){reset();return;}
+    host.className='va-source'+([...states.values()].some(s=>s!=='reviewed')?' review-warning':'');
+    const heading='最新核对（不写入周报）';
+    const html=items.length>3?'<details><summary>'+heading+' · '+items.length+' 条</summary><div class="va-source">'+items.join('')+'</div></details>':
+      '<strong>'+heading+'</strong>'+items.join('');
+    if(rendered!==html)host.innerHTML=rendered=html;
+  }
+  signal.addEventListener('abort',clear,{once:true});
+  document.addEventListener('visibilitychange',resume,{signal});
+  document.addEventListener('project-memory-changed',e=>{
+    if(e.detail?.key===key&&watched.has(String(e.detail.id)))resume();
+  },{signal});
+  window.addEventListener('pagehide',clear,{signal});
+  window.addEventListener('pageshow',e=>{if(e.persisted)read();},{signal});
+  resume();
+}
 // A draft written before another person published a source has never
 // opted out of that source. Preserve it when rebasing, unlike a known removal.
 function weekSourceChoices(note,fields,base){
@@ -657,6 +740,7 @@ function reportReferenceCount(items){
   return ' · 实验引用 '+refs+' 条'+(notes?' · 关联手记 '+notes+' 条':'');
 }
 function renderWorkReports(){
+  weekChecks?.abort();
   if(workspaceState.projection==='work'){
     const host=$('#work-reports');
     host.innerHTML='<p role="status">正在读取报告目录…</p>';
@@ -702,6 +786,7 @@ function renderWorkReports(){
     '<section class="report-part" id="reader-section"><h3 tabindex="-1">'+esc(chapter.label)+'</h3>'+chapterBody(chapter)+'</section></section></div>';
   showWeekChanges();
   saveGeneratedReport(p,draft);
+  if(p.weekly&&chapter.weeklyItems)watchWeekCorrections(chapter.weeklyItems.map(item=>item.id));
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-report-settings]');
@@ -910,6 +995,7 @@ function reportHistoryGroups(list){
   return [...groups.values()];
 }
 function renderReportHistory(){
+  weekChecks?.abort();
   const groups=reportHistoryGroups(archivedReports(historyReader.mode));
   const activeGroup=groups.find(group=>group.some(r=>r.id===historyReader.id));
   const active=activeGroup?.find(r=>r.id===historyReader.id);
@@ -942,6 +1028,7 @@ function renderReportHistory(){
       return entry(list[0],group)+(list.length>1?'<details class="settings-notes"><summary>查看 '+esc(period(list[0]))+' 的其他 '+(list.length-1)+' 个版本</summary>'+list.slice(1).map(r=>entry(r,group)).join('')+'</details>':'');
     }).join(''):(historyReader.markedOnly?'<p>此类型尚无用于汇报的版本。</p>':'<p>尚无已归档的'+historyModeLabels[historyReader.mode]+'。保存后的报告可在这里按周期和版本查看。</p>'))+'</section>';
   $('#work-reports').innerHTML=reportLibraryNav()+content;
+  if(active?.mode==='week')watchWeekCorrections(active.demandIds);
 }
 function downloadReportText(markdown,filename){
   const url=URL.createObjectURL(new Blob([reportShareMarkdown(markdown)],{type:'text/markdown;charset=utf-8'}));
