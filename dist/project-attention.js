@@ -134,13 +134,13 @@ globalThis.ProjectAttention=(()=>{
   let current=null,previous;
   function stop(){current?.stop();current=null;}
   function receive(row,data){if(current?.row===row)current.receive(data);}
-  // Do not infer business checks from the browser's date counts. Only the
-  // same authorized watch revision may borrow its current server verdict.
+  // A direct question also needs the original capture. Older clients could
+  // leave a prerequisite in the decision and only the days in the action.
   function verifiedChecks(pending,review,includeReady=false){
     return pending.flatMap(c=>{
-      if(!c.note.watchCheck)return [c];
+      if(demoMode||!includeReady&&!c.note.watchCheck)return [c];
       const live=review?.checks?.find(r=>r.note.id===c.note.id&&r.note.version===c.note.version);
-      if(!live)return [c];
+      if(!live)return includeReady?[{...c,message:'未能核对当前约定，请按原文人工核对。'}]:[c];
       if(!includeReady&&live.status==='ready')return [];
       return [{...c,status:live.status,message:live.message}];
     });
@@ -436,13 +436,14 @@ globalThis.ProjectAttention=(()=>{
       progress?null:reviews.list(row).catch(()=>({enabled:true,items:[],error:true}))]);
     if(key!==ProjectSpace.userKey()||!allowed()||row&&!rows.includes(row))throw Error('当前空间已变更，请重新核对。');
     const {items,warning,waiting:local}=inspect();
-    const verification=row&&local.some(c=>c.note.watchCheck)?await reviews.inspect(row).catch(()=>null):null;
+    const verification=row&&!demoMode&&local.some(c=>progress||c.note.watchCheck)?await reviews.inspect(row).catch(()=>null):null;
     if(key!==ProjectSpace.userKey()||!allowed()||row&&!rows.includes(row))throw Error('当前空间已变更，请重新核对。');
     const waiting=verifiedChecks(local,verification,progress);
     if(progress)return {title:'本段复核进度',focus:true,privateOnly:true,
       lines:waiting.slice(0,4).map(({note,message})=>({title:message,text:note.text,
         source:{type:'memory',id:note.id,version:note.version}})),
       notice:[!waiting.length&&!warning&&'本段没有可核对的个人复核约定。',waiting.length>4&&'先列最近 4 项。',warning,
+        verification?.reviewEnabled===false&&'当前账号未启用后台复核，此处仅显示进度。',
         '按当前段主指标配对日核对。DID 只计干预后，满足条件仍需人工复核。'].filter(Boolean).join(' ')};
     const limited=work.length>limit?'仅核对前 '+limit+' 个在办项目，可到提醒列表翻页。':'';
     const combined=reviews.merge(items,feed,r=>!row||r===row);

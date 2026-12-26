@@ -173,10 +173,13 @@ globalThis.ProjectReviews=(()=>{
       note:receipt.note,action:receipt.note.kind==='hypothesis'?'复核假设':'核对实验',reason:brief+'。'+c.risk};
   }
   function merge(local,feed,accept){
-    if(!feed?.enabled)return local;
-    const projects=feed.items.length?new Map(rows.filter(r=>available(r)&&accept(r)).map(r=>[r.id,r])):null;
+    // The demo has no personal event store. In a deployed workspace a
+    // disabled feed cannot tell us which reminders were already handled.
+    if(!feed||typeof demoMode!=='undefined'&&demoMode)return local;
+    const receipts=feed.enabled?feed.items:[];
+    const projects=receipts.length?new Map(rows.filter(r=>available(r)&&accept(r)).map(r=>[r.id,r])):null;
     const seen=new Set(),ready=[];
-    for(const receipt of feed.items){
+    for(const receipt of receipts){
       const row=projects.get(receipt.demand);
       if(!row)continue;
       seen.add(row.id+'/'+receipt.note.id);
@@ -189,14 +192,15 @@ globalThis.ProjectReviews=(()=>{
           receipt,title:'项目版本已更新',brief:'重新读取后可查看复核依据',reason:'请先重新读取项目，再核对实验。'});
       }else ready.push(fromEvent(row,receipt));
     }
-    const other=local.filter(t=>{
-      if(!t.note||!t.snapshot||!['action','review'].includes(t.kind))return true;
-      if(seen.has(t.row.id+'/'+t.note.id))return false;
-      // A recognized, bound watch is issued once by the server. Legacy
-      // previews without source identity keep their original local behavior.
-      return !(t.note.wait&&t.note.watchKey&&t.snapshot.watchSource);
-    });
-    return ready.concat(other);
+    for(const t of local){
+      if(!t.note?.wait||!t.snapshot||!['action','review'].includes(t.kind)){ready.push(t);continue;}
+      // Only an authorized server receipt can deliver a bound watch. An
+      // old unbound note can still point its author to a manual review.
+      if(t.note.watchKey||seen.has(t.row.id+'/'+t.note.id))continue;
+      const reason='原约定未绑定实验口径，请对照原文人工核对。';
+      ready.push({...t,title:'人工核对 · '+t.note.text,brief:reason,reason});
+    }
+    return ready;
   }
   function proof(event){
     const {coverage:c,decision,demandVersion}=event.evidence;

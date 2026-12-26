@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {reviewHost,experiment,json,day} from './review-fixture.mjs';
 import {tickProjectReviews} from '../server/review-events.mjs';
 
@@ -164,4 +166,88 @@ test('a prerequisite separated into the accompanying decision cannot be skipped,
   assert.doesNotMatch(JSON.stringify(review),/先不放量|研发确认/);
   await tick(h,8);
   assert.equal((await json(h.call(feed))).items.length,0);
+});
+
+// Run the actual browser projection and local questions against the same
+// authorized request handler. No browser storage, network or extra timer.
+async function attention(h,row){
+  const stage=FlowExperimentCore.stage(row,'cost',day(8));
+  const snapshot={...focus.reviewSnapshot({row,stage,run:FlowExperimentCore.workspace(stage),method:'did',
+    metric:'cost',source:'workspace'}),overviewKey:'demo',lines:['实验概览']};
+  const batch=async()=>(await json(h.call('/api/project-memory?view=attention&ids=1'))).projects;
+  const {version}=await json(h.call('/api/project-memory?id=1'));
+  const ui={demoMode:false,rows:[row],companyId:'default',location:{origin:'https://flowdesk.example'},URL,URLSearchParams,
+    workspaceState:{access:{managementRole:'superadmin',demandVersions:{1:version}}},
+    ProjectSpace:{userKey:()=>'fixture',read:()=>[]},ProjectFocus:focus,FlowMemory,FlowMemoryStore:{attention:batch},
+    projectProgress:{active:()=>true,one:()=>({row,recorded:[]})},ProjectInbox:{canTalk:()=>false,topicsUnavailable:()=>false},
+    ProjectIntake:{topic:()=>null},ProjectWriter:{cardSnapshot:()=>snapshot,docs:()=>[]},
+    activeSegment:()=>stage,hasLinkedExperiment:()=>true,reportToday:()=>day(8),experimentMetricSpec:()=>({label:'消耗'}),
+    fetch:u=>h.call(u.pathname+u.search)};
+  for(const name of ['project-reviews','project-attention'])
+    runInNewContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ui);
+  ui.cues=async()=>focus.detect({row,stage,snapshot,notes:(await batch())[0].items,today:day(8)});
+  return ui;
+}
+
+test('turning off delivery never recreates ignored or qualified watches from browser day counts',async t=>{
+  const h=reviewHost(t),row=experiment();
+  await h.save(row);
+  const [decision,qualified]=await h.capture(sentence(simple));
+  const [,normal]=await h.capture(sentence(simple));
+  await tick(h,8,2);
+  // 799efa1 could leave the other prerequisite in the decision. No part of
+  // the current note, event or disposition may be rewritten on an upgrade.
+  h.db.batch([h.db.prepare("UPDATE project_memory SET payload=json_set(payload,'$.text',?) WHERE thread=?")
+    .bind('先不放量，等研发确认',decision.id)]);
+  const event=(await json(h.call(feed))).items.find(r=>r.note.id===normal.id);
+  await json(h.call(feed,{op:'ignore',eventId:event.eventId,version:event.version}));
+  const persisted=h.sql('SELECT * FROM project_review_events');
+  h.env.FLOWDESK_REVIEW_INTERVAL_MS='0';h.restart();
+  const ui=await attention(h,row);
+  const list=await ui.ProjectReviews.list(row),local=await ui.cues();
+  assert.equal(list.enabled,false);
+  const bound=i=>[normal.id,qualified.id].includes(i.note?.id);
+  assert.equal(ui.ProjectReviews.merge(local,list,()=>true).filter(bound).length,0);
+  assert.doesNotMatch(JSON.stringify(await ui.ProjectAttention.reply(row)),/可复核|达到 3 天/);
+  const progress=async()=>ui.ProjectAttention.reply(row,'还差几天能复核');
+  const reply=await progress();
+  assert.match(reply.lines.find(i=>i.source.id===qualified.id).title,/同次决定.*人工/);
+  assert.match(reply.lines.find(i=>i.source.id===normal.id).title,/达到 3 天/);
+  assert.match(reply.notice,/未启用|停用/);
+  const send=ui.fetch;
+  ui.fetch=()=>{throw Error('isolated read failed');};
+  const failed=await progress();
+  assert.doesNotMatch(JSON.stringify(failed),/达到 3 天|已配对齐全/);
+  assert.match(JSON.stringify(failed),/人工|未能核对/);
+  ui.demoMode=true;
+  assert.ok(ui.ProjectReviews.merge(local,list,()=>true).some(bound));
+  assert.match(JSON.stringify(await progress()),/达到 3 天/);
+  ui.demoMode=false;ui.fetch=send;
+  delete h.env.FLOWDESK_REVIEW_INTERVAL_MS;
+  const active=ui.ProjectReviews.merge(local,await ui.ProjectReviews.list(row),()=>true);
+  assert.equal(active.filter(bound).length,2);
+  assert.equal(active.find(i=>i.note?.id===qualified.id).receipt.recheckRequired,true);
+  assert.equal(active.find(i=>i.note?.id===normal.id).receipt.disposition,'ignored');
+  await tick(h,9);
+  assert.deepEqual(h.sql('SELECT * FROM project_review_events'),persisted);
+});
+
+test('disabled delivery keeps old unbound manual cues, unrelated tasks and demo-only reminders',async t=>{
+  const h=reviewHost(t,{env:{FLOWDESK_REVIEW_INTERVAL_MS:'0'}}),row=experiment();
+  await h.save(row);
+  const add=async(kind,text)=>(await h.command({op:'add',kind,text})).item;
+  const old=await add('action',simple),task=await add('action','周五检查数据');
+  const watch=await add('hypothesis','我怀疑素材影响，等干预后满三个完整日再复核');
+  h.db.batch([h.db.prepare("UPDATE project_memory SET payload=json_remove(payload,'$.watchKey','$.watchMetric','$.watchSource') WHERE thread=?")
+    .bind(old.id)]);
+  const ui=await attention(h,row),local=await ui.cues(),list=await ui.ProjectReviews.list(row);
+  const combined=ui.ProjectReviews.merge(local,list,()=>true);
+  assert.ok(combined.some(i=>i.note?.id===task.id));
+  assert.ok(!combined.some(i=>i.note?.id===watch.id));
+  const manual=combined.find(i=>i.note?.id===old.id);
+  assert.match(manual.title,/人工/);
+  assert.doesNotMatch(manual.title+manual.reason+manual.brief,/可复核|达到 3 天/);
+  assert.match((await ui.ProjectAttention.reply(row,'本段复核条件')).lines.find(i=>i.source.id===old.id).title,/人工/);
+  ui.demoMode=true;
+  assert.ok(ui.ProjectReviews.merge(local,list,()=>true).some(i=>i.note?.id===watch.id));
 });
