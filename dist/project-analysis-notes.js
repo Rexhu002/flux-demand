@@ -47,11 +47,13 @@ globalThis.ProjectAnalysisNotes=(()=>{
       '<label>下一步<textarea name="action" maxlength="500" rows="2" placeholder="例如，满三个完整日后复核"></textarea></label>'+
       '<label class="va-notify" hidden><input type="checkbox" name="notify" checked><span>本题依据变化时提醒我一次'+
       '<small>数据补齐、核查状态变化或同一时段的组间高低反转时，在「需要关注」提醒。</small></span></label>'+
-      '<small class="va-watch" hidden></small><small>任选一项或两项。'+
+      '<section class="va-watch" hidden></section><small data-va-warning hidden></small><small>任选一项或两项。'+
       (demoMode?'仅在本机演练。':'项目管理员可见。')+'记录不会改变需求状态、SID 或流量。</small>';
     footer.innerHTML=button('close','取消')+button('retry','核对最新分析')+'<button type="submit" class="primary">确认记下</button>';
     const retry=at('[data-va=retry]'),save=at('[type=submit]'),watch=at('.va-watch'),context=at('.va-context');
     const decision=form.elements.decision,action=form.elements.action,split=at('.va-split'),move=at('[data-va=split]');
+    const plan=ProjectReviews.plan(row,watch,()=>ui.alive()&&!recorded,signal);
+    const warning=at('[data-va-warning]');
     let undo;
     const parts=()=>['decision','action'].map(kind=>({kind,text:form.elements[kind].value.trim()})).filter(p=>p.text);
     const proposal=()=>ProjectSense.reviewParts(decision.value,action.value);
@@ -80,10 +82,10 @@ globalThis.ProjectAnalysisNotes=(()=>{
       at('.va-notify').hidden=!q.reviewEnabled||!ProjectFocus.analysisWatch(entries);
       const disabled=!demoMode&&!q.reviewEnabled&&entries.length;
       const misplaced=q.reviewEnabled&&split.hidden&&!rule&&ProjectFocus.waits(decision.value);
-      watch.hidden=!rule&&!disabled&&!misplaced;
-      if(disabled)watch.textContent='当前账号未启用后台复核，仍可保存手记与分析依据。';
-      else if(misplaced)watch.textContent='目前仅保存文字。需要按天提醒时，请将复核条件单独写在「下一步」。';
-      else if(rule)watch.textContent=ProjectFocus.waitHint(rule)+(rule.manual?'':'。按实验观测判断，本次分析不计入天数。');
+      plan.update(disabled?[]:entries);
+      warning.hidden=!disabled&&!misplaced&&!rule;
+      warning.textContent=disabled?'当前账号未启用后台复核，仍可保存手记与分析依据。':
+        misplaced?'目前仅保存文字。需要按天提醒时，请将复核条件单独写在「下一步」。':'按实验观测判断，本次分析不计入天数。';
     }
     function show(status,changed){
       const {measurement,checks}=brief.resultLine({question:{label:question},latestAttempt:attempt,status});
@@ -137,7 +139,7 @@ globalThis.ProjectAnalysisNotes=(()=>{
       try{
         const notify=!at('.va-notify').hidden,silent=notify&&!form.elements.notify.checked||
           !demoMode&&!q.reviewEnabled&&form.elements.decision.value.trim();
-        const items=await store.save({op:'capture',analysisReceipt:attempt.id,parts:parts(),
+        const items=await store.save({op:'capture',analysisReceipt:attempt.id,parts:parts(),...plan.update(q.reviewEnabled?parts():[]),
           ...(silent?{watchChanges:false}:{})});
         if(!ui.alive())return;
         if(!items.length||items.some(n=>n.analysisReceipt!==attempt.id))throw Error('未收到完整回执，请重试。');
@@ -145,7 +147,7 @@ globalThis.ProjectAnalysisNotes=(()=>{
         ui.title.textContent='已记入项目记忆';
         const action=items.find(n=>n.kind==='action');
         const rule=action&&ProjectFocus.waitRule(action.text);
-        const followHint=rule?.manual?esc(ProjectFocus.waitHint(rule)):action?.watchKey?'已关联复核条件。若另存为正式跟进，这条约定不再单独提醒。':
+        const followHint=action?.watchSilent?'仅保留原话，不设提醒':rule?.manual?esc(ProjectFocus.waitHint(rule,action.watchCheck)):action?.watchKey?'已关联复核条件。若另存为正式跟进，这条约定不再单独提醒。':
           '下一步已保存为线索。转为跟进后才会出现在任务列表。';
         body.innerHTML='<small>'+esc(row.title+' · '+question+' · '+brief.header(attempt))+'</small>'+
           items.map(n=>'<div class="va-entry">'+link(row,n)+'<p>'+esc(n.text)+'</p></div>').join('')+

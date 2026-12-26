@@ -133,13 +133,24 @@ globalThis.ProjectAttention=(()=>{
   let current=null,previous;
   function stop(){current?.stop();current=null;}
   function receive(row,data){if(current?.row===row)current.receive(data);}
-  function scope(root,host,row=null){
+  // Do not infer business checks from the browser's date counts. Only the
+  // same authorized watch revision may borrow its current server verdict.
+  function verifiedChecks(pending,review,includeReady=false){
+    return pending.flatMap(c=>{
+      if(!c.note.watchCheck)return [c];
+      const live=review?.checks?.find(r=>r.note.id===c.note.id&&r.note.version===c.note.version);
+      if(!live)return [c];
+      if(!includeReady&&live.status==='ready')return [];
+      return [{...c,status:live.status,message:live.message}];
+    });
+  }
+  function scope(root,host,row=null,onReview){
     const key=ProjectSpace.userKey(),ctrl=new AbortController(),options={signal:ctrl.signal};
     const active=()=>!ctrl.signal.aborted&&host.isConnected&&key===ProjectSpace.userKey()&&allowed();
     let items=[],view='active',details=new Set(),gathered=false,filter='',expanded=false,warning='';
     const full=!row;
     let cues=[],feed=reviews.available(row)?{enabled:true,items:[]}:null,feedError='';
-    let matches=r=>!row||row===r,reading=false,again=false,revision=0,watching=full;
+    let matches=r=>!row||row===r,reading=false,again=false,revision=0,watching=full,verify=false;
     const personal=()=>reviews.muted(items,settings());
     async function refresh(){
       if(!watching||!active()||!reviews.available(row)||document.hidden)return;
@@ -147,9 +158,11 @@ globalThis.ProjectAttention=(()=>{
       reading=true;
       const ticket=revision;
       try{
-        const batch=await reviews.list(row,ctrl.signal);
+        const [batch,review]=await Promise.all([reviews.list(row,ctrl.signal),
+          verify?reviews.inspect(row,ctrl.signal).catch(()=>null):null]);
         if(!active()||ticket!==revision)return;
-        feed=batch;feedError='';
+        feed=batch;feedError=verify&&!review?'核查回执暂不可用，请稍后核对。':'';
+        if(verify)onReview(review);
       }catch{
         if(!active()||ticket!==revision)return;
         feed={enabled:true,items:[]};feedError='后台复核暂时无法读取，请稍后重新核对。';
@@ -170,9 +183,9 @@ globalThis.ProjectAttention=(()=>{
     }
     // A project with no open watch keeps its single overview request.
     // Unseen older notes must still be considered when the overview is paged.
-    function watch(value){
+    function watch(value,withCheck=false){
       if(!reviews.available(row))return;
-      watching=value;
+      watching=value;verify=withCheck;
       revision++;
       if(value)void refresh();
       else{feed={enabled:true,items:[]};feedError='';}
@@ -312,12 +325,14 @@ globalThis.ProjectAttention=(()=>{
   }
   function mount(root,row){
     const host=root.querySelector('[data-va-inline]');if(!host)return;
-    const ctx=current=scope(root,host,row);
+    let report;
+    const ctx=current=scope(root,host,row,review=>{report=review;update();});
     function showChecks(checks){
       const waiting=root.querySelector('[data-va-waiting]');
       if(!waiting)return;
       waiting.hidden=!checks.length;
-      waiting.innerHTML=checks.slice(0,2).map(c=>'<div class="va-watch"><span>等待复核</span>'+
+      waiting.innerHTML=checks.slice(0,2).map(c=>'<div class="va-watch"><span>'+
+        (c.status==='paused'?'已暂停':c.note.rule?.manual&&!c.note.watchCheck?'人工核对':'等待复核')+'</span>'+
         '<span>'+esc(c.message)+'</span>'+go(row,'memory',c.note.id,'看原文')+'</div>').join('')+
         (checks.length>2?go(row,'memory','','另有 '+(checks.length-2)+' 条等待复核'):'');
     }
@@ -327,13 +342,13 @@ globalThis.ProjectAttention=(()=>{
       let snapshot;
       try{snapshot=ProjectWriter.cardSnapshot(row,activeSegment(row));}catch{/* Fall back to non-data reminders. */}
       const work=projectProgress.one(row),items=signals(row,work,data.items,snapshot,reportToday());
-      showChecks(engine.pendingChecks(row,activeSegment(row).number,data.items,snapshot,work));
+      showChecks(verifiedChecks(engine.pendingChecks(row,activeSegment(row).number,data.items,snapshot,work),report));
       // The due item is already the first line of this project's brief.
       ctx.update(items.filter(t=>!['due','proposal'].includes(t.kind)),data.warning||(data.limited?coverage:''));
     }
     ctx.receive=async page=>{
       const turn=++ticket;
-      data=null;showChecks([]);
+      data=null;report=null;showChecks([]);
       if(!page){ctx.watch(false);return ctx.update([]);}
       const visible=ProjectSense.currentNotes(page);
       const pending=linked(projectProgress.one(row));
@@ -342,10 +357,12 @@ globalThis.ProjectAttention=(()=>{
       // thread might be reviewed even when all open heads are visible.
       const more=page.next&&(page.heads.some(h=>h.count>visible.filter(n=>n.kind===h.kind&&n.state==='open').length)||
         pending.some(f=>!visible.some(n=>n.id===f.sourceMemory.id)));
-      ctx.watch(visible.some(n=>n.mine&&n.state==='open'&&(n.watchKey||
+      const watch=()=>ctx.watch(visible.some(n=>n.mine&&n.state==='open'&&(
+        n.watchKey&&(!n.watchKey.startsWith('check:')||n.watchCheck)||
         n.kind==='decision'&&n.analysisReceipt&&n.watchChanges!==false))||
-        !!page.next&&page.heads.some(h=>h.count&&['action','hypothesis','decision'].includes(h.kind)));
-      if(!more){data=local;return update();}
+        !!page.next&&page.heads.some(h=>h.count&&['action','hypothesis','decision'].includes(h.kind)),
+        data.items.some(n=>n.mine&&n.watchCheck));
+      if(!more){data=local;watch();return update();}
       ctx.update([]);
       const valid=()=>turn===ticket&&ctx.active()&&rows.includes(row);
       try{
@@ -358,7 +375,7 @@ globalThis.ProjectAttention=(()=>{
         if(!valid())return;
         data={...local,warning:'较早的记录未能核对，暂时只显示本页提醒。'};
       }
-      update();
+      watch();update();
     };
     root.addEventListener('project-summary-read',update,ctx.options);
     document.addEventListener('project-topics-changed',update,ctx.options);
@@ -417,7 +434,10 @@ globalThis.ProjectAttention=(()=>{
     const [inspect,feed]=await Promise.all([read(work.slice(0,limit),null,!!row,progress),
       progress?null:reviews.list(row).catch(()=>({enabled:true,items:[],error:true}))]);
     if(key!==ProjectSpace.userKey()||!allowed()||row&&!rows.includes(row))throw Error('当前空间已变更，请重新核对。');
-    const {items,warning,waiting}=inspect();
+    const {items,warning,waiting:local}=inspect();
+    const verification=row&&local.some(c=>c.note.watchCheck)?await reviews.inspect(row).catch(()=>null):null;
+    if(key!==ProjectSpace.userKey()||!allowed()||row&&!rows.includes(row))throw Error('当前空间已变更，请重新核对。');
+    const waiting=verifiedChecks(local,verification,progress);
     if(progress)return {title:'本段复核进度',focus:true,privateOnly:true,
       lines:waiting.slice(0,4).map(({note,message})=>({title:message,text:note.text,
         source:{type:'memory',id:note.id,version:note.version}})),

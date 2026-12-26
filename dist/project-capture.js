@@ -18,12 +18,13 @@ globalThis.ProjectCapture=(()=>{
       parts.map(({kind,text},i)=>'<div class="vc-part"><input type="checkbox" aria-label="保留第 '+(i+1)+' 条" checked>'+
         '<select aria-label="第 '+(i+1)+' 条类型">'+opts(kind)+'</select>'+
         '<textarea rows="1" maxlength="500" aria-label="第 '+(i+1)+' 条内容">'+esc(text)+'</textarea><small hidden></small></div>').join('')+
-      '<small>只记下勾选项。待办线索可再转为跟进，不自动指派人员或修改状态、SID、流量。</small></div>'+
+      '<section data-watch hidden></section><small>只记下勾选项。待办线索可再转为跟进，不自动指派人员或修改状态、SID、流量。</small></div>'+
       '<footer><small role="alert" hidden></small><button type="button" class="outline" data-vc-close>返回原文</button>'+
       '<button type="submit" class="primary"></button></footer></form>';
     const form=dialog.querySelector('form'),send=form.querySelector('[type=submit]'),error=form.querySelector('[role=alert]');
     const fields=[...form.querySelectorAll('.vc-part')].map(el=>({el,check:el.querySelector('input'),
       type:el.querySelector('select'),body:el.querySelector('textarea')}));
+    const plan=ProjectReviews.plan(row,form.querySelector('[data-watch]'),()=>dialog.open&&active(),signal);
     let sending=false;
     function selection(){
       return fields.filter(f=>f.check.checked).map(f=>({kind:f.type.value,text:f.body.value.trim()}));
@@ -33,14 +34,13 @@ globalThis.ProjectCapture=(()=>{
         type.disabled=body.disabled=!check.checked;
         el.classList.toggle('vc-off',!check.checked);
         const note=el.querySelector('small');
-        const rule=check.checked&&stage&&row.visibility!=='private'&&row.state==='实验中'&&
-          ['hypothesis','action'].includes(type.value)&&ProjectFocus.waitRule(body.value);
         const declined=check.checked&&ProjectFocus.declines(body.value);
-        note.hidden=!rule&&!declined;
-        note.textContent=declined?'只记录原文，不设提醒':rule?ProjectFocus.waitHint(rule):'';
+        note.hidden=!declined;
+        note.textContent=declined?'只记录原文，不设提醒':'';
         body.style.height='auto';body.style.height=Math.min(body.scrollHeight+3,132)+'px';
       }
       const items=selection();
+      plan.update(items);
       send.disabled=sending||!items.length||items.some(p=>!p.text);
       send.textContent='确认记下 '+items.length+' 条';
     }
@@ -69,7 +69,7 @@ globalThis.ProjectCapture=(()=>{
         sending=true;form.inert=true;send.textContent='保存中…';
         try{
           const items=selection();
-          const records=await store.save({op:'capture',parts:items,...(chat?{via:'chat'}:{})});
+          const records=await store.save({op:'capture',parts:items,...plan.update(items),...(chat?{via:'chat'}:{})});
           if(records?.length!==items.length)throw Error('未收到完整回执，请重试。');
           result=records;dialog.close();
         }catch(err){

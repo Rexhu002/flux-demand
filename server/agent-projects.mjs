@@ -162,9 +162,15 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       options(params,[]);
       const id=review[1],principal=visibilityPrincipal(ctx.actor);
       if(ctx.service?!ctx.service.actions.includes('project.review.read'):!ctx.actor?.managementRole||!principal)denied();
+      const enabled=!ctx.service&&ctx.reviewDelivery?await ctx.reviewDelivery():undefined;
       const read=await readReview(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),principal,
-        shared:!!ctx.service?.actions.includes('project.memory.read'),env:ctx.env});
+        shared:!!ctx.service?.actions.includes('project.memory.read'),env:ctx.env,
+        apps:!ctx.service||ctx.service.actions.includes('project.analysis.read')?ctx.apps:undefined});
       if(!read)agentMissing();
+      if(enabled!==undefined){
+        read.result.reviewEnabled=enabled;
+        if(!read.result.reviewEnabled)delete read.result.availableCheck;
+      }
       return agentReply(read.result);
     }
     const decision=/^projects\/(\d+)\/decision-review$/.exec(route);

@@ -129,7 +129,8 @@ globalThis.ProjectSense=(()=>{
     const parts=split(text);
     if(parts.length!==2||parts[0].kind!=='decision'||parts[1].kind!=='action')return;
     const focus=globalThis.ProjectFocus;
-    if(!focus?.analysisWatch([parts[0]])||!focus.waitRule(parts[1].text)?.days)return;
+    const rule=focus?.waitRule(parts[1].text);
+    if(!focus?.analysisWatch([parts[0]])||!rule?.days&&!rule?.conditions?.some(c=>c==='consecutive'||c==='alternative'))return;
     return {decision:parts[0].text,action:parts[1].text};
   }
   return {split,reviewParts,nextStep,followDefaults,rolloutLimit,supplement,currentNotes,position,opposite,conflicts,conflictLabel};

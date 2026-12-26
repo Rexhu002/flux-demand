@@ -7,7 +7,8 @@ import '../dist/memory-matches.js';
 import '../dist/project-sense.js';
 import '../dist/memory-model.js';
 import '../dist/project-focus.js';
-import {analysisCaptureGuard} from './analysis-questions.mjs';
+import {reviewCheckFor} from './review-checks.mjs';
+import {agentSourceGuard,analysisCaptureGuard} from './analysis-questions.mjs';
 import {reviewMetric} from './experiment-review.mjs';
 import {reviewSourceKey} from './experiment-sources.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -642,21 +643,28 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
     const at=new Date().toISOString(),nonce=crypto.randomUUID();
     const receipt=command.analysisReceipt;
     if(receipt&&(!sources||receipt.startsWith('demo-')||target.personal||!target.segment))conflict();
-    const link=receipt?analysisCaptureGuard(await sources(),company,id,target.segment,receipt):null;
+    const requested=command.reviewPlan&&command.reviewPlan!=='note';
+    const apps=(requested||receipt)&&sources?await sources():[];
+    const app=requested&&reviewCheckFor(apps,id);
+    if(requested&&(target.personal||!target.segment||app?.reviewCheck.binding!==command.reviewPlan))
+      fail(409,'复核来源或定义已变化，请重新核对条件或仅保存原文。');
+    const grantGuard=agentSourceGuard(company,app);
+    const link=receipt?analysisCaptureGuard(apps,company,id,target.segment,receipt):null;
     const items=model.capture(command,{at,author,...memoryWatch(target),segment:target.segment,personal:!!target.personal},()=>crypto.randomUUID());
     const insert=db.prepare(`INSERT INTO project_memory
       (company,demand,thread,revision,event_id,actor,private_to,kind,state,at,payload,command_hash,nonce)
       SELECT ?,?,json_extract(j.value,'$.id'),1,json_extract(j.value,'$.id'),?,?,
         json_extract(j.value,'$.kind'),'open',?,j.value,?,? FROM json_each(?) j
       WHERE EXISTS(SELECT 1 ${guard} AND d.record_version=? AND COALESCE(a.is_private,0)=?
-        AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)${link?.sql||''})
+        AND NOT COALESCE(json_extract(d.payload,'$.archived'),0)${grantGuard.sql}${link?.sql||''})
       AND NOT EXISTS(SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=?)
       ORDER BY j.key`).bind(company,id,principal,target.personal?principal:'',at,hash,nonce,JSON.stringify(items),
-        ...args,target.version,target.personal,...(link?.args||[]),company,id,command.eventId);
+        ...args,target.version,target.personal,...grantGuard.args,...(link?.args||[]),company,id,command.eventId);
     const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:(link?'关联分析 · ':'分项记录 · ')+items.length+' 条'}],segment:target.segment};
     const audit=memoryAudit(db,{company,id,at,principal,author,actor,eventId:command.eventId,legacy:target.legacy,nonce,detail});
     const [written]=await db.batch([insert,audit]);
     const saved=await replay();
+    if(!saved&&app)fail(409,'复核来源、项目版本或授权已变化，请重新核对后再记录。');
     if(!saved&&link)fail(409,'本题已有新结果，或来源、项目权限已变化。请重新核对分析后再记录。');
     return captureReceipt(saved,!written.meta.changes);
   }

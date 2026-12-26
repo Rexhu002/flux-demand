@@ -627,6 +627,36 @@ function overviewValue(v,key){
 function addOverviewValues(total,values){
   for(const [key,n] of Object.entries(values))if(Number.isFinite(n))total[key]=(total[key]||0)+n;
 }
+// Cite a missing day from the same placement/pair index used to count days.
+// Never expose SID values. A valid daily supplement would need a different
+// index; avoid naming a day in that case rather than inventing a gap.
+function workspaceGapExamples(stage,overview,arms,places,strategies,did){
+  if(stage.dailyMeasurements?.length||!strategies.size||!stage.experimentArms?.length)return;
+  const core=globalThis.FlowExperimentCore,b=core.limits(stage,did?'did':'ordinary');
+  if(!b)return;
+  const {pre,post,error}=core.inspect(b,b.start,b.through,[]);
+  if(error)return;
+  const controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
+  const pairs=did?overview.didPairs:overview.pairs;
+  const sample=(from,to,phase,days)=>{
+    if(!days||pairs.length===controls.length*treatments.length&&pairs.every(p=>p[phase]===days))return;
+    for(const [i,c] of controls.entries())for(const [j,t] of treatments.entries()){
+      const entries=[false,true].map(custom=>strategies.get(JSON.stringify([c.id,t.id,true,custom])));
+      for(let date=from;date<=to;date=observationShift(date,1)){
+        if(!core.usable(date,b))continue;
+        const absent=places.filter(p=>!entries.some(days=>days?.get(date)?.get(p)));
+        if(absent.length){
+          const where=absent.length===places.length&&places.length>1?'所有版位':absent[0];
+          const pair=arms.length>2?'对照组 '+(i+1)+' / 实验组 '+(j+1):'';
+          return [date,where,pair].filter(Boolean).join(' · ');
+        }
+      }
+    }
+  };
+  const baseline=did&&sample(b.start,b.preEnd,'pre',pre);
+  const experiment=sample(did?core.latest(b.start,observationShift(b.cut,1)):b.start,b.through,did?'post':'n',post);
+  if(baseline||experiment)overview.gapExamples={baseline,experiment,did};
+}
 function browserSegmentOverview(stage,arms,places,records,w,aggregation){
   const cal=experimentCalendar(stage),first=[cal.first,stage.expStart,cal.launch&&observationShift(cal.launch,1)].filter(Boolean).sort().at(-1)||'';
   const cutoff=(stage.archived||stage.state==='已结束')&&(stage.externalEnd||stage.demandEnd||stage.collected||stage.expEnd||String(stage.updated||'').slice(0,10));
@@ -691,6 +721,7 @@ function browserSegmentOverview(stage,arms,places,records,w,aggregation){
         ...(Object.keys(metricDays).length?{metricDays}:{})});
     }
   }
+  if(aggregation==='workspace')workspaceGapExamples(stage,overview,arms,places,strategies,!!w);
   if(omitted.size)overview.omittedDays=[...omitted].sort();
   if(!overview.didPairs.length){
     const pre=coverage.has('pre'),post=coverage.has('post');

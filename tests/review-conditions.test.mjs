@@ -94,11 +94,17 @@ test('phase and data gaps remain visible in compound progress and recognized sim
   await tick(h,8);
   let review=await h.review();
   assert.match(review.checks[1].message,/基线.*2\/3/);
+  assert.match(review.checks[1].message,/2025-01-02/);
   assert.match(review.checks[1].message,/去重/);
   await h.save({...row,sidDaily:row.sidDaily.filter(d=>d.date!==day(7)||d.placement!=='列表')});
   await tick(h,8);review=await h.review();
   assert.match(review.checks[1].message,/2\/3/);
   assert.match(review.checks[1].message,/配对|版位/);
+  assert.match(review.checks[1].message,/2025-01-07.*列表/);
+  await h.save({...row,sidDaily:row.sidDaily.filter(d=>d.date!==day(7)||d.sid!=='fixture-sid-2')});
+  await tick(h,8);review=await h.review();
+  assert.match(review.checks[0].message,/2025-01-07.*实验组 2/);
+  assert.doesNotMatch(JSON.stringify(review),/fixture-sid/);
   await h.save(row);
   await tick(h,7);await tick(h,8,1);h.restart();await tick(h,9);
   const {items}=await json(h.call(feed));
@@ -137,4 +143,25 @@ test('a historical bound but unevaluated compound rule is rechecked, never grand
     .bind(compound,action.id)]);
   await tick(h,8);h.restart();await tick(h);
   assert.deepEqual((await json(h.call(feed))).items,[]);
+});
+
+test('a prerequisite separated into the accompanying decision cannot be skipped, including an older capture',async t=>{
+  const h=reviewHost(t);
+  await h.save(experiment());
+  const detached='先不放量，等研发确认';
+  const parts=[{kind:'decision',text:detached},{kind:'action',text:simple}];
+  const {items:[,action]}=await h.command({op:'capture',parts});
+  assert.equal(action.watchSilent,true);
+  await tick(h,8);
+  // A legacy split attached “等研发确认” to the decision and kept only a
+  // day rule in the action. A same-capture guard is needed on every read.
+  const [decision]=await h.capture(sentence(simple));
+  h.db.batch([h.db.prepare("UPDATE project_memory SET payload=json_set(payload,'$.text',?) WHERE thread=?")
+    .bind(detached,decision.id)]);
+  const review=await h.review();
+  assert.equal(review.checks[0].status,'manual');
+  assert.match(review.checks[0].message,/同次决定/);
+  assert.doesNotMatch(JSON.stringify(review),/先不放量|研发确认/);
+  await tick(h,8);
+  assert.equal((await json(h.call(feed))).items.length,0);
 });

@@ -1,4 +1,6 @@
 import '../dist/agent-actions.js';
+import {agentSourceGuard} from './analysis-questions.mjs';
+import {registerReviewCheck} from './review-checks.mjs';
 import '../dist/segment-model.js';
 import '../dist/agent-intent.js';
 import {validateArms,workspaceApi} from './api.mjs';
@@ -52,6 +54,7 @@ export async function agentSources(db,env,company){
     app.enabled=!!row?.enabled&&app.fingerprint===row.fingerprint;
     app.generation=row?.generation||'';
   }
+  await registerReviewCheck(env,company,apps,agentDigest);
   return apps;
 }
 async function agentSettings(db,company,actor,apps,body){
@@ -82,10 +85,6 @@ function agentAuthGuard(company,entitlement){
   return entitlement?{sql:` AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
     AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`,
     args:[company,entitlement.revision,entitlement.expiresAt,entitlement.expiresAt]}:{sql:'',args:[]};
-}
-function agentSourceGuard(company,app){
-  return app?{sql:' AND EXISTS(SELECT 1 FROM agent_connectors WHERE company=? AND connector=? AND generation=? AND enabled=1 AND fingerprint=?)',
-    args:[company,app.id,app.generation,app.fingerprint]}:{sql:'',args:[]};
 }
 const agentKinds=['schedule.update','demand.status','experiment.groups'];
 export function agentReadable(ctx,id){

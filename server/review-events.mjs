@@ -3,6 +3,7 @@ import {visibilityPrincipal} from './visibility.mjs';
 import {agentReadable,agentSources} from './agent.mjs';
 import {decisionCandidate,decisionEventQuery,decisionEventFields,decisionComparison,readDecisionChanges,decisionHead} from './decision-review.mjs';
 import {memoryCurrent,memoryWatchFields,memoryWatch} from './project-memory.mjs';
+import {reviewCheckEvents} from './review-checks.mjs';
 import {readReview,reviewUnassigned,reviewFence} from './experiment-review.mjs';
 
 export function reviewInterval(env){
@@ -14,7 +15,7 @@ export function reviewInterval(env){
 const reviewDate=ms=>new Date(ms+28800000).toISOString().slice(0,10);
 const reviewOpen=`m.detached=0 AND m.private_to='' AND m.state='open' AND m.kind IN ('action','hypothesis')
   AND json_extract(m.payload,'$.watchKey') IS NOT NULL
-  AND m.payload->>'$.watchKey' NOT LIKE 'check:%'`;
+  AND (m.payload->>'$.watchKey' NOT LIKE 'check:%' OR m.payload->>'$.watchCheck' IS NOT NULL)`;
 
 // A stored author is a lookup key, not a credential. Never trust a previous
 // role, a display name or the owner flag from a request that made the note.
@@ -43,7 +44,7 @@ export async function tickProjectReviews(db,env,now=Date.now()){
   const limit=env.DB===db?4:16;
   const {results:[{after_seq:cursor}]}=await db.prepare('SELECT after_seq FROM project_review_cursor WHERE id=1').all();
   const active=new Map();
-  const candidates=where=>`SELECT m.seq,m.company,m.demand,m.actor,m.thread,m.revision,m.kind,m.payload->>'$.segment' segment
+  const candidates=where=>`SELECT m.seq,m.company,m.demand,m.actor,m.thread,m.revision,m.kind,m.payload->>'$.segment' segment,m.payload->>'$.watchCheck' verification
     FROM project_memory m WHERE m.seq>? AND ${where} AND ${memoryCurrent}
       AND NOT EXISTS(SELECT 1 FROM project_review_events e WHERE e.memory_seq=m.seq)
       AND COALESCE(m.payload->>'$.origin.kind','') NOT IN ('document','agent')`;
@@ -84,13 +85,18 @@ export async function tickProjectReviews(db,env,now=Date.now()){
         }catch{stats.errors++;}
       }
       if(!watches.length)continue;
-      const read=await readReview(db,{company,id,scope,principal,env,now,sequences:watches.map(c=>c.seq)});
+      if(watches.some(c=>c.verification)&&!active.has(company))active.set(company,agentSources(db,env,company));
+      const apps=active.has(company)?await active.get(company).catch(()=>[]):[];
+      const read=await readReview(db,{company,id,scope,principal,env,apps,now,sequences:watches.map(c=>c.seq)});
       if(!read?.result.active)continue;
       const {result:{coverage,checks,demandVersion,asOf},guard}=read,statements=[];
       for(const candidate of watches){
         const check=checks.find(c=>c.note.id===candidate.thread&&c.note.version===candidate.revision);
         if(check?.status!=='ready')continue;
-        const evidence={schemaVersion:1,asOf,demandVersion,coverage,decision:check.decision,rule:check.rule};
+        const fence=candidate.verification?read.checkFence:null;
+        if(candidate.verification&&(!fence||check.verification?.state!=='passed'))continue;
+        const evidence={schemaVersion:1,asOf,demandVersion,coverage,decision:check.decision,rule:check.rule,
+          ...(fence?{verification:check.verification}:{})};
         const unlinked=reviewUnassigned(company,id,candidate.thread);
         // The final fence is evaluated in the same DB statement as the
         // unique insert. No claim, side effects or read-modify-write lock.
@@ -98,9 +104,9 @@ export async function tickProjectReviews(db,env,now=Date.now()){
           SELECT m.seq,?,?,? FROM project_memory m
           WHERE m.seq=? AND m.actor=? AND ${reviewOpen} AND ${memoryCurrent}
             AND EXISTS(SELECT 1 ${guard.sql})
-            AND ${unlinked.sql}
+            AND ${unlinked.sql}${fence?.sql||''}
           ON CONFLICT(memory_seq) DO NOTHING`).bind(crypto.randomUUID(),new Date(now).toISOString(),
-            JSON.stringify(evidence),candidate.seq,principal,...guard.args,...unlinked.args));
+            JSON.stringify(evidence),candidate.seq,principal,...guard.args,...unlinked.args,...(fence?.args||[])));
       }
       if(statements.length)for(const saved of await db.batch(statements))stats.created+=saved.meta.changes;
     }catch{
@@ -145,7 +151,7 @@ export async function reviewEventsApi(request,db,env,company,actor){
   const scoped=company!=='default';
   // A broken or removed analysis connector must not disable day watches.
   const apps=env.FLOWDESK_AGENT_CONNECTORS?await agentSources(db,env,company).catch(()=>[]):[];
-  const linked=decisionEventQuery(company,apps);
+  const linked=decisionEventQuery(company,apps),verified=reviewCheckEvents(apps);
   const ack=body?.op==='acknowledge';
   if(ack&&!linked.join)return stale();
   const query=` FROM project_review_events e JOIN project_memory m ON m.seq=e.memory_seq
@@ -157,14 +163,14 @@ export async function reviewEventsApi(request,db,env,company,actor){
       AND NOT EXISTS(SELECT 1 FROM ${scoped?'company_records':'workspace_records'} f
         WHERE ${scoped?'f.company_id=m.company AND ':''}f.collection='feedback'
           AND f.payload->>'$.demandId'=m.demand AND f.payload->>'$.sourceMemory.id'=m.thread)
-      AND ((${reviewOpen} AND (e.evidence->>'$.coverage.source'='workspace' OR EXISTS(
+      AND ((${reviewOpen} AND (${verified.where}) AND (e.evidence->>'$.coverage.source'='workspace' OR EXISTS(
         SELECT 1 FROM experiment_runs r JOIN experiment_sources s ON s.company=r.company AND s.source=r.source
           WHERE r.company=m.company AND r.demand=d.record_id AND r.segment=m.payload->>'$.segment'
             AND r.version=e.evidence->>'$.coverage.versions[0]'))) OR (${linked.where}))
       ${summary?"AND (e.disposition='open' OR (e.disposition='snoozed' AND e.until_day<=date('now','+8 hours')))":''}
       ${ack?`AND m.kind='decision' AND ${decisionHead('receipt')}=?`:''}
       ${post?'AND e.event_id=?':before?'AND e.seq<?':''}`;
-  const args=[...scope.args,company,principal,...linked.args,...(ack?[body.receipt]:[]),...(post?[body.eventId]:before?[Number(before)]:[])];
+  const args=[...scope.args,company,principal,...verified.args,...linked.args,...(ack?[body.receipt]:[]),...(post?[body.eventId]:before?[Number(before)]:[])];
   // The directory needs only a count. Do not fetch note text, decisions
   // or evidence for its badge. Apply the same access and definition checks.
   const detail=post?'e.event_id,e.version, '+stamp+' stamp,':summary?'':`e.event_id,e.version,e.evidence,e.disposition,e.reviewed_receipt,e.until_day,e.created,e.handled_at,
@@ -177,7 +183,7 @@ export async function reviewEventsApi(request,db,env,company,actor){
             AND newer.thread=x.thread AND newer.revision>x.revision)) decision,`;
   const {results}=await db.prepare(`SELECT ${detail} e.seq,
       m.payload->>'$.watchKey' watchKey,m.payload->>'$.watchMetric' watchMetric,m.payload->>'$.watchSource' watchSource
-      ${linked.fields}${!summary&&!post&&linked.fields?', '+decisionEventFields:''}
+      ${!summary&&!post?verified.fields:''}${linked.fields}${!summary&&!post&&linked.fields?', '+decisionEventFields:''}
       ${memoryWatchFields(company)} ${query}
     ORDER BY e.seq DESC LIMIT 51`).bind(...args).all();
   const at=Date.now(),today=reviewDate(at);
@@ -212,7 +218,8 @@ export async function reviewEventsApi(request,db,env,company,actor){
     // Preserve old receipts and their dispositions, but never repeat a
     // historical claim that only the day count was sufficient.
     const rule=evidence.type==='analysis_change'?null:globalThis.ProjectFocus.waitRule(r.noteText);
-    const recheck=evidence.type!=='analysis_change'&&(!rule||rule.manual||rule.days!==evidence.rule?.days||
+    const trusted=evidence.verification?.state==='passed'&&r.currentVerification&&globalThis.ProjectFocus.canVerify(rule);
+    const recheck=evidence.type!=='analysis_change'&&(!rule||globalThis.ProjectFocus.needsContext(r.decision)||!!rule.manual!==!!trusted||rule.days!==evidence.rule?.days||
       !!rule.postOnly!==!!evidence.rule?.postOnly);
     const decision=r.decision?{...evidence.decision,text:r.decision.slice(0,180)}:null;
     items.push({eventId:r.event_id,demand:r.demand,demandVersion:r.demandVersion,created:r.created,version:r.version,

@@ -13,6 +13,10 @@ export function analysisGrants(apps,ids){
   return apps.filter(activeAnalysisApp).flatMap(a=>
     (ids?ids.filter(id=>a.demandIds.includes(id)):a.demandIds).map(id=>[a.id,a.generation,id,a.fingerprint]));
 }
+export function agentSourceGuard(company,app){
+  return app?{sql:' AND EXISTS(SELECT 1 FROM agent_connectors WHERE company=? AND connector=? AND generation=? AND enabled=1 AND fingerprint=?)',
+    args:[company,app.id,app.generation,app.fingerprint]}:{sql:'',args:[]};
+}
 // The caller supplies project scope and user authorization in the same SQL
 // statement. Neither a receipt nor a journal entry confers access to analysis.
 export const analysisSource=`EXISTS(SELECT 1 FROM json_each(?) g JOIN agent_connectors c

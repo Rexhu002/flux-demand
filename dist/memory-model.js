@@ -34,7 +34,7 @@ globalThis.FlowMemory=(()=>{
   function command(input){
     const op=input?.op;
     if(op==='capture'){
-      only(input,['op','eventId','demandVersion','via','parts','analysisReceipt','watchChanges']);
+      only(input,['op','eventId','demandVersion','via','parts','analysisReceipt','watchChanges','reviewPlan']);
       const {eventId,demandVersion,parts,via}=input;
       if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100||
         via!==undefined&&via!=='chat'||!Array.isArray(parts)||!parts.length||parts.length>6)
@@ -53,11 +53,17 @@ globalThis.FlowMemory=(()=>{
         !/^(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|demo-\d{4}-\d\d-\d\d-(?:quality|spend|clicks))$/.test(analysisReceipt)||
         entries.some(e=>!['decision','action'].includes(e.kind))||new Set(entries.map(e=>e.kind)).size!==entries.length))
         fail('分析只可关联一条决定和一条下一步，请核对来源。');
-      const {watchChanges}=input;
+      const {watchChanges,reviewPlan}=input;
+      if(reviewPlan!==undefined){
+        const review=entries.filter(p=>['action','hypothesis'].includes(p.kind)&&globalThis.ProjectFocus?.waits(p.text));
+        if(!review.length||reviewPlan!=='note'&&(typeof reviewPlan!=='string'||!/^[a-f0-9]{64}$/.test(reviewPlan)||
+          review.length!==1||!ProjectFocus.canVerify(ProjectFocus.waitRule(review[0].text))||
+          entries.some(p=>ProjectFocus.declines(p.text)||p.kind==='decision'&&ProjectFocus.needsContext(p.text))))fail('请核对约定的条件与提醒方式。');
+      }
       if(watchChanges!==undefined&&(typeof watchChanges!=='boolean'||!analysisReceipt||!entries.some(e=>e.kind==='decision')))
         fail('只有关联分析的决定可以选择依据变化提醒。');
       return {op,eventId,demandVersion,parts:entries,...(via?{via}:{}),...(analysisReceipt?{analysisReceipt}:{}),
-        ...(watchChanges===undefined?{}:{watchChanges})};
+        ...(watchChanges===undefined?{}:{watchChanges}),...(reviewPlan===undefined?{}:{reviewPlan})};
     }
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify',replace=op==='supersede';
@@ -92,8 +98,10 @@ globalThis.FlowMemory=(()=>{
   // an unchecked clause, an earlier draft, or a copy of its neighbours.
   function capture(c,context,makeId){
     const silent=c.analysisReceipt&&(c.watchChanges===false||globalThis.ProjectFocus?.analysisWatch(c.parts)===false);
+    const reviewPlan=c.parts.some(p=>globalThis.ProjectFocus?.declines(p.text)||
+      p.kind==='decision'&&globalThis.ProjectFocus?.needsContext(p.text))?'note':c.reviewPlan;
     return c.parts.map(({kind,text},i)=>({
-      ...evolve(null,{op:'add',kind,text,via:c.via,demandVersion:c.demandVersion,eventId:i?makeId():c.eventId},context),
+      ...evolve(null,{op:'add',kind,text,via:c.via,reviewPlan,demandVersion:c.demandVersion,eventId:i?makeId():c.eventId},context),
       ...(c.analysisReceipt?{analysisReceipt:c.analysisReceipt}:{}),
       ...(silent&&kind==='decision'?{watchChanges:false}:{}),
       capture:{id:c.eventId,part:i+1,count:c.parts.length}
@@ -149,12 +157,16 @@ globalThis.FlowMemory=(()=>{
       delete next.watchKey;
       delete next.watchMetric;
       delete next.watchSource;
+      delete next.watchCheck;
+      // Explicitly keeping a note silent survives wording corrections.
       const rule=globalThis.ProjectFocus?.waitRule(c.text);
       if(segment&&next.segment===segment&&watchKey&&['action','hypothesis'].includes(c.kind)&&
         rule){
         // Bind even a manual wait to its original scope. The prefix prevents
         // an older, days-only server from firing it after a rollback.
-        next.watchKey=rule.manual?'check:'+watchKey:watchKey;
+        if(c.reviewPlan==='note')next.watchSilent=true;
+        if(c.reviewPlan&&!next.watchSilent&&ProjectFocus.canVerify(rule))next.watchCheck=c.reviewPlan;
+        next.watchKey=rule.manual||next.watchSilent?'check:'+watchKey:watchKey;
         if(watchMetric)next.watchMetric=watchMetric;
         if(watchSource)next.watchSource=watchSource;
       }

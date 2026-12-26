@@ -28,6 +28,76 @@ globalThis.ProjectReviews=(()=>{
     }while(before);
     return {enabled:true,items,pending};
   }
+  async function inspect(row,signal){
+    if(!available(row))return;
+    const key=ProjectSpace.userKey(),u=new URL('/api/agent/v1/projects/'+row.id+'/review',location.origin);
+    u.searchParams.set('company',companyId);
+    const response=await fetch(u,{credentials:'same-origin',cache:'no-store',signal});
+    if(!response.ok)throw Error('复核依据暂不可用');
+    const review=await response.json();
+    if(signal?.aborted||!available(row)||key!==ProjectSpace.userKey()||review.company!==companyId||
+      review.demandVersion!==workspaceState.access?.demandVersions?.[row.id]||
+      Number(review.demandId)!==row.id||review.coverage?.segment!==activeSegment(row).number)
+      throw Error('项目或授权已变化');
+    return review;
+  }
+  // One lazy read per confirmation dialog. Only the project ID is sent; the
+  // person's draft and the choice stay local until they press Confirm.
+  function plan(row,host,live,signal){
+    host.classList.add('vr-plan');
+    host.innerHTML='<strong></strong><small data-vr-scope></small><span data-vr-time></span>'+
+      '<span class="vr-check" data-vr-check></span><small data-vr-hint></small>'+
+      '<label><input type="checkbox" checked><span>满足全部条件后提醒一次</span></label>';
+    const choice=host.querySelector('label'),toggle=host.querySelector('input');
+    const text=(selector,value)=>{
+      const el=host.querySelector(selector);
+      el.hidden=!value;
+      el.textContent=value||'';
+    };
+    let reading=false,data,failed=false,items=[];
+    const words=list=>list.filter(Boolean).join(' · ');
+    function show(){
+      if(!live())return;
+      const rules=items.filter(p=>['action','hypothesis'].includes(p.kind)).map(p=>ProjectFocus.waitRule(p.text)).filter(Boolean);
+      const declined=items.some(p=>ProjectFocus.declines(p.text));
+      host.hidden=!rules.length||row.visibility==='private'||row.state!=='实验中'||!hasLinkedExperiment(row);
+      if(host.hidden)return;
+      if(!reading&&!data&&!failed){
+        reading=true;
+        const load=demoMode?ProjectWriter.readSnapshot(row).then(coverage=>({coverage})):inspect(row,signal);
+        load.then(value=>{data=value;failed=!data;},()=>{failed=true;}).finally(()=>{reading=false;show();});
+      }
+      const c=data?.coverage,rule=rules[0],offer=rules.length===1&&ProjectFocus.canVerify(rule)&&data?.availableCheck;
+      const postOnly=rules.some(r=>r.postOnly);
+      const mismatch=c&&postOnly&&c.method!=='did';
+      const qualified=items.some(p=>p.kind==='decision'&&ProjectFocus.needsContext(p.text));
+      const blocked=declined||qualified||mismatch||!offer&&rules.some(r=>r.manual);
+      const enabled=!demoMode&&!blocked&&data?.reviewEnabled!==false;
+      choice.hidden=!enabled;
+      const recording=enabled&&!toggle.checked;
+      host.classList.toggle('vr-manual',blocked&&!declined);
+      const title=c?words(['第 '+c.segment+' 段',c.method==='did'?'DID':'普通实验',
+        experimentMetricSpec(c).label,c.source==='external'?'外部取数':'工作区数据']):reading?'正在核对复核范围…':'本段复核';
+      text('strong',title);
+      const groups=role=>(row.experimentArms||[]).filter(a=>a.role===role).map(a=>a.name).filter(Boolean).join('、');
+      const groupText=groups('control')&&groups('treatment')?groups('control')+' 对比 '+groups('treatment'):'';
+      text('[data-vr-scope]',c&&words([c.places.join('、'),groupText,c.required+' 项比较']));
+      const phase=c?.method==='did'?'干预后':'本段';
+      const waiting=c&&!c.failed&&!mismatch?words([phase+'已配对 '+c.pairedDays+'/'+(rule.days||c.expected.post)+' 天',
+        c.method==='did'&&'DID 基线 '+c.baselineDays+'/'+c.expected.pre+' 天',c.gaps?.[0]?.text]):'';
+      text('[data-vr-time]',mismatch?'当前是普通实验，无法核对干预后的天数':waiting||c?.gaps?.[0]?.text);
+      const check=offer?words(['核查来源 '+offer.source,'全部版位和实验臂',c?.method==='did'&&'仅核查干预后',
+        '重复线索残留为 0 条',offer.maxAgeMinutes+' 分钟内有效']):'';
+      text('[data-vr-check]',check);
+      const hint=rules.map(r=>ProjectFocus.waitHint(r,!!offer)).join('。');
+      text('[data-vr-hint]',declined||recording?'仅保留原话，不设提醒':qualified?'同次决定还有限定，请将复核前提写在同一条待办中。本次仅记录。':mismatch?'保留约定，需人工核对':
+        data?.reviewEnabled===false?'当前账号未启用后台复核，仍可保存原文。':
+        words([failed&&'未能核对最新范围',hint,demoMode&&'本机演练，无后台提醒']));
+      if(enabled&&!recording&&offer)return {reviewPlan:offer.binding};
+      return recording||declined||qualified?{reviewPlan:'note'}:undefined;
+    }
+    return {update(entries){items=entries;return show();}};
+  }
   function update(receipt,action,signal,seen){
     const op={restore:'restore',skip:'ignore',snooze:'snooze',acknowledge:'acknowledge'}[action];
     return request({},signal,{op,eventId:receipt.eventId,version:receipt.version,...(seen?{receipt:seen}:{})});
@@ -92,13 +162,13 @@ globalThis.ProjectReviews=(()=>{
     const {coverage:c,rule}=receipt.evidence;
     if(receipt.recheckRequired){
       const title='第 '+c.segment+' 段 · 需重核前提';
-      const brief='旧提醒仅核对了配对日，请按原约定人工核对';
+      const brief=receipt.evidence.verification?'核查回执已过期或更新，请按原约定重新核对':'旧提醒仅核对了配对日，请按原约定人工核对';
       return {id:'receipt-'+receipt.eventId,row,kind:'reviewReady',label:'历史提醒',title,brief,receipt,
         note:receipt.note,action:'查看约定',reason:brief+'。原始记录仅供追溯。'};
     }
     const metric=experimentMetricSpec(c).label;
     const title='第 '+c.segment+' 段 · '+(rule.days?(c.method==='did'?'干预后':'')+'已满 '+rule.days+' 个完整日':'主指标已配对齐全');
-    const brief=[metric,pairText(c),c.required+' 项比较',c.allocation==='suspect'&&'疑似分流异常'].filter(Boolean).join(' · ');
+    const brief=[metric,pairText(c),c.required+' 项比较',receipt.evidence.verification&&'有效线索去重已通过',c.allocation==='suspect'&&'疑似分流异常'].filter(Boolean).join(' · ');
     return {id:'receipt-'+receipt.eventId,row,kind:'reviewReady',label:'实验复核',title,brief,receipt,
       note:receipt.note,action:receipt.note.kind==='hypothesis'?'复核假设':'核对实验',reason:brief+'。'+c.risk};
   }
@@ -136,7 +206,8 @@ globalThis.ProjectReviews=(()=>{
         decisionCard(event.evidence.comparison,'触发时')+'</div><small>触发于 '+esc(date)+' 北京时间'+
         (event.reviewedReceipt?' · 已保留你核对的版本。':event.evidence.newer?' · 触发后又有更新，请在「对比分析」核对最新结果。':'')+'</small>';
     }
-    const p=c.period;
+    const p=c.period,v=event.evidence.verification;
+    const reason=v?'触发后回执已过期或更新，请核对最新结果。':'旧提醒仅核对了配对日，不能确认原约定已经满足。';
     const day=value=>'<time>'+esc(value)+'</time>';
     const range=c.method==='did'?'基线 '+day(p.start)+' 至 '+day(p.baselineEnd)+' · 干预 '+day(p.intervention)+' · 截至 '+day(p.through):
       day(p.start)+' 至 '+day(p.through);
@@ -146,11 +217,13 @@ globalThis.ProjectReviews=(()=>{
     return '<div class="va-receipt">'+
       (decision?'<p><strong>同次决定</strong>'+esc(decision.text)+'</p>':'')+
       '<p><strong>复核约定</strong>'+esc(event.note.text)+'</p>'+
-      (event.recheckRequired?'<p class="va-risk"><strong>需重核前提</strong>旧提醒仅核对了配对日，不能确认原约定已经满足。</p>':'')+
+      (event.recheckRequired?'<p class="va-risk"><strong>需重核前提</strong>'+reason+'</p>':'')+
+      (v?'<p><strong>线索去重</strong><span>触发时通过 · '+esc(v.source)+' · 残留 0 条<br>'+
+        day(v.startDate)+' 至 '+day(v.endDate)+' · 全部实验臂与版位<br>回执 '+esc(v.receipt)+'</span></p>':'')+
       '<p><strong>'+(event.recheckRequired?'原始记录':'到期依据')+'</strong><span>'+esc(basis)+'<br>'+range+'<br>'+esc(pairText(c)+' · '+c.required+' 项比较')+'</span></p>'+
       '<p class="va-risk"><strong>人工判断</strong>'+esc(c.risk)+'</p></div>'+
       '<small>'+esc('触发于 '+date+' 北京时间 · 项目版本 '+demandVersion+changes)+'</small>'+
       (event.demandVersion!==demandVersion?'<small>项目已有更新。上方保留触发时的依据，请核对最新实验。</small>':'');
   }
-  return {available,list,update,muted,merge,proof,decisionCard};
+  return {available,list,inspect,plan,update,muted,merge,proof,decisionCard};
 })();
