@@ -6,7 +6,7 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
-    'inspect id','review id [--leads]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
+    'digest [page]','inspect id','review id [--leads]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
 };
@@ -46,6 +46,7 @@ async function execute([cmd,id,...rest]){
       token:process.env.LOCAL_FLOWDESK_TOKEN});
   }catch{fail('CONFIG_REQUIRED','请配置自托管流策地址、公司和独立应用令牌。');}
   if(cmd==='capabilities'){args(!id);return client.capabilities();}
+  if(cmd==='digest'){args(!rest.length);return client.digest({page:page(id)});}
   if(cmd==='projects'){
     const all=id==='--all'||rest[0]==='--all';
     args(!rest.length||id!=='--all'&&rest.length===1&&rest[0]==='--all');

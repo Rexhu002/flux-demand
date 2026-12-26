@@ -215,28 +215,34 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
   async function attentionPage(ctx,params,out,ids,access,args,offset,size){
     const expected=params.get('revision'),now=Date.now(),{company,page}=out;
     if(expected!==null&&!/^[0-9a-f]{64}$/.test(expected)||page>1&&!expected)bad();
-    const rows=await query(ctx,`${access}, ${questions(true)}, totals AS (
-      SELECT demand,max(seq) high,count(*) attempts FROM ranked GROUP BY demand
+    const verify=params.has('verify');
+    if(verify&&(params.get('verify')!=='1'||!expected||page!==1))bad();
+    // Check the same immutable sequence and grants without ranking, reading or
+    // sending the individual receipts a second time. Ranking preserves row count.
+    const listing=verify?'SELECT * FROM snapshot ORDER BY demand':`SELECT s.*,l.seq,l.receipt,l.topic,l.status,l.attemptCount,p.payload
+      FROM snapshot s LEFT JOIN listing l ON l.demand=s.demand
+      LEFT JOIN project_analysis p ON p.seq=l.seq ORDER BY s.demand,l.place`;
+    const rows=await query(ctx,`${access}, ${verify?'':questions(true)+','} totals AS (
+      SELECT demand,max(seq) high,count(*) attempts FROM ${verify?'allowed':'ranked'} GROUP BY demand
     ), snapshot AS MATERIALIZED (
       SELECT p.*${leadPlanSQL(ctx)},
         (SELECT count(*) FROM grants WHERE record_id=p.demand) sources,
-        (SELECT count(*) FROM heads WHERE demand=p.demand) total,
+        ${verify?'':'(SELECT count(*) FROM heads WHERE demand=p.demand) total,'}
         (SELECT json_group_array(json_array(connector,generation)) FROM (
           SELECT connector,generation FROM grants WHERE record_id=p.demand ORDER BY connector,generation
         )) producers,
         t.high,coalesce(t.attempts,0) attempts
       FROM (SELECT record_id demand,record_version,segment,? company FROM visible) p
       LEFT JOIN totals t ON t.demand=p.demand
-    )
-    SELECT s.*,l.seq,l.receipt,l.topic,l.status,l.attemptCount,p.payload
-      FROM snapshot s LEFT JOIN listing l ON l.demand=s.demand
-      LEFT JOIN project_analysis p ON p.seq=l.seq ORDER BY s.demand,l.place`,
-      [...args,offset,offset+size,company]);
-    if(ctx.service&&!rows.length)agentMissing();
+    ) ${listing}`,[...args,...(verify?[]:[offset,offset+size]),company]);
     const byProject=new Map(rows.map(r=>[r.demand,r]));
+    // A service must still be able to read every requested project in this
+    // statement. A partial reply could otherwise look like cleared risks.
+    if(ctx.service&&ids.some(id=>!byProject.has(id)))agentMissing();
     const stamp=[...byProject.values()].map(r=>[r.demand,r.record_version,r.segment,r.producers,r.high,r.attempts,r.lead_guard]);
     const revision=await agentDigest(['attention-v1',company,ids,revisionAudience(ctx),stamp,Math.floor((now+28800000)/86400000)]);
     if(expected&&expected!==revision)agentConflict();
+    if(verify)return agentReply({schemaVersion:1,company,page,view:'attention',projection:'verification',revision});
     const projects=Object.fromEntries([...byProject.values()].map(r=>[r.demand,{
       demandVersion:r.record_version,segment:r.segment,hasSource:r.sources>0,total:r.total,
       checked:0,review:0,wait:0,more:r.total>offset+size
@@ -272,15 +278,24 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
       byQuestion=view==='questions'||attention,history=view==='history',
       selected=view==='questions'&&!batch&&params.has('receipt');
     const {service,company}=ctx;
-    if(service?(!service.actions.includes('project.analysis.read')||batch||(!byQuestion&&!history)):!ctx.actor?.managementRole)denied();
+    if(service){
+      // Old grants keep their single-project boundary. The separate, opt-in
+      // permission is limited to the signal projection, never cards or history.
+      const single=!batch&&(byQuestion||history)&&service.actions.includes('project.analysis.read');
+      const index=attention&&service.actions.includes('project.attention.read');
+      if(!single&&!index)denied();
+    }else if(!ctx.actor?.managementRole)denied();
     if(view!==null&&!byQuestion&&!history||batch&&history)bad();
     const order=params.get('metricOrder')?.split(',');
     if(order&&(attention||!batch||!byQuestion||!globalThis.FlowBriefMetrics.valid(order)))bad();
-    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),...(attention?['page','revision']:[]),...(order?['metricOrder']:[]),...(history?['focus','receipt']:selected?['receipt']:[])]);
+    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),
+      ...(attention?['page','revision']:[]),...(attention&&batch&&service?['verify']:[]),
+      ...(order?['metricOrder']:[]),...(history?['focus','receipt']:selected?['receipt']:[])]);
     const ids=batch?params.get('ids').split(','):[params.get('demandId')];
     if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
     const focus=params.get('focus'),receipt=params.get('receipt');
     if(focus&&receipt||receipt&&page!==1||[focus,receipt].some(id=>id!==null&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)))bad();
+    if(service&&batch&&ids.some(id=>!service.demandIds.includes(id)))agentMissing();
     const base=scoped(ctx,batch?undefined:ids[0]);
     const grants=analysisGrants(ctx.apps,ids);
     const out={schemaVersion:1,enabled:view?!!grants.length:ctx.apps.some(activeAnalysisApp),items:[],next:null};

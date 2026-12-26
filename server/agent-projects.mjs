@@ -13,7 +13,7 @@ import '../dist/team-policy.js';
 import '../dist/memory-model.js';
 
 // These grants are opt-in. In particular an existing IM source never gains read access.
-export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.sid.read',
+export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.attention.read','project.sid.read',
   'project.materials.read','project.materials.record','project.materials.summary','project.memory.read','project.memory.lookup',
   'project.lineage.read','project.handover.read','project.impact.read','project.references.read',candidateAction,'analysis.submit'];
 export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,readable,agentDigest,agentId}){

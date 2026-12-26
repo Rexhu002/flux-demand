@@ -12,11 +12,12 @@ import {verifiedInfoflowReceiver} from '../infoflow/bridge.mjs';
 
 export async function rehearseProject(visit,{fastReview=false,corrections=false}={}){
   const dir=await mkdtemp(join(tmpdir(),'flowdesk-bridge-')),password=randomUUID(),token=randomUUID(),im=randomUUID();
-  const reader=randomUUID(),proposer=randomUUID(),evidenceReader=randomUUID();
+  const reader=randomUUID(),proposer=randomUUID(),evidenceReader=randomUUID(),signals=randomUUID();
   const company='default',demandIds=['1001'],apps=[
     {id:'local',company,label:'本地分析助手',demandIds,token,actions:['project.context.read','project.sid.read','analysis.submit','memory.propose']},
     {id:'group',company,label:'项目群机器人',demandIds,token:im,actions:['memory.propose']},
     {id:'reader',company,label:'证据阅读',demandIds,token:reader,actions:['project.context.read','project.analysis.read','project.review.read']},
+    {id:'signals',company,label:'事项索引',demandIds,token:signals,actions:['project.context.read','project.attention.read']},
     {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,
       actions:['project.context.read','project.memory.read','project.analysis.read','project.review.read','project.memory.lookup']},
     {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
@@ -103,7 +104,13 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false}
     assert.equal(inspection.references.state,'missing_grant');
     assert.equal(inspection.requiresHumanDecision,true);
     console.log('PASS project inspection, scoped question, unconfigured lead source and missing history grant');
-    await visit?.({url,password,owner,client,snapshot,result,apps:{token,reader,proposer,evidenceReader,...(candidate?{candidate}:{})}});
+    const index=projectClient({url,company,token:signals});
+    const digest=await index.digest();
+    assert.equal(digest.counts.affected,1);
+    assert.equal(digest.projects[0].items[0].key,card.key);
+    await assert.rejects(index.evidence('1001',pointer.receipt),{status:403});
+    console.log('PASS read-only project signal digest with no permission for underlying results');
+    await visit?.({url,password,owner,client,snapshot,result,apps:{token,reader,proposer,evidenceReader,signals,...(candidate?{candidate}:{})}});
   }finally{
     if(app.exitCode===null&&app.signalCode===null){const exit=once(app,'close');app.kill();await exit;}
     await rm(dir,{recursive:true,force:true});

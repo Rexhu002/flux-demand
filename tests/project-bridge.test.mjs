@@ -1047,3 +1047,149 @@ test('a selected question refuses malformed input and responses that could subst
   h.db.batch([h.db.prepare('UPDATE project_analysis SET receipt=? WHERE receipt=?').bind(id,dup.id)]);
   await assert.rejects(reader(h).question('1001',id),{status:404});
 });
+
+const signalsApp={...readingApp,id:'signal-reader',token:'s'.repeat(48),actions:['project.context.read','project.attention.read']};
+test('an opt-in signal reader only sees active authorized projects and never inherits card, historical, SID or submission grants',async t=>{
+  const app={...signalsApp,demandIds:['1001','1002','1003','1004','1005','1007','1008']};
+  const h=await host(t,[app,readingApp,{...app,id:'empty-source',demandIds:['1008'],token:'f'.repeat(48),
+    actions:['project.context.read','analysis.submit']}]);
+  await h.write(1,change({...row,id:1007}),change({...row,id:1008}));
+  const info=await h.client.context('1001'),c=projectClient({...app,url},h.send);
+  const receipt=await h.client.analysis(info,analysis(info));
+  const digest=await c.digest();
+  assert.deepEqual(digest.counts,{review:1,wait:0,both:0,affected:1,noSource:1,noQuestions:1,partial:0});
+  assert.deepEqual(digest.projects.map(p=>[p.demandId,p.state]),[['1001','scanned'],['1007','no_source'],['1008','no_questions']]);
+  assert.equal(digest.projects[0].items[0].receipt,receipt.id);
+  assert.equal(digest.projects[0].items[0].check.value,3);
+  assert.doesNotMatch(JSON.stringify(digest),/策略|sample-a|sample-b|example-901|jobRef|facts|recommendations|inferences|fingerprint|configVersion/);
+  assert.equal((await c.attention('1001')).items.length,1);
+  assert.ok((await c.context('1001')).experiment.arms.every(a=>!a.sids));
+  for(const call of [()=>c.questions('1001'),()=>c.history('1001'),()=>c.question('1001',receipt.id),()=>c.readReview('1001'),
+    ()=>c.analysis(info,analysis(info,'unpermitted'))])await assert.rejects(call,{status:403});
+  const path='analysis-results?view=attention&ids=1001';
+  await read(h.west.call(path,null,app.token),401);
+  await read(h.call(path,null,readingApp.token),403);
+  await read(h.call(path,null,tokens[3]),403);
+  await read(h.call(path.replace('attention','questions'),null,app.token),403);
+  for(const id of ['1002','1003','1004','1005','1006','1009']){
+    await assert.rejects(c.attentionBatch(['1001',id]),{status:404});
+  }
+  const {revision,ids}=digest.batches[0];
+  const verify=()=>c.attentionBatch(ids,{verify:true,revision});
+  const status=await verify();
+  assert.deepEqual(status,{schemaVersion:1,view:'attention',projection:'verification',company:'default',page:1,revision});
+  for(const suffix of ['&verify=1','&revision='+revision+'&verify=2','&revision='+revision+'&verify=1&page=2',
+    '&revision='+revision+'&verify=1&verify=1','&metricOrder=spend',',1001','&receipt='+receipt.id]){
+    await read(h.call(path+suffix,null,app.token),422);
+  }
+  await read(h.call(path+'&verify=1&revision='+revision),422);
+  await assert.rejects(c.attentionBatch(ids.toReversed(),{verify:true,revision}),{status:409});
+  await h.toggle(app.id,false);await assert.rejects(verify(),{status:401});
+  await h.toggle(app.id);await assert.rejects(verify(),{status:409});
+});
+
+test('25 projects use two bounded index reads and two small verification receipts; category counts do not duplicate projects',async t=>{
+  const ids=Array.from({length:25},(_,i)=>String(2501+i));
+  const app={...signalsApp,demandIds:ids},producer={...app,id:'maker',token:crypto.randomUUID(),actions:['project.context.read','analysis.submit']};
+  const h=await host(t,[app,producer]);
+  await h.write(1,...ids.map(id=>change({...row,id:Number(id)})));
+  const writer=projectClient({...producer,url},h.send);
+  for(const [i,id] of ids.entries()){
+    const info=await writer.context(id);
+    for(let n=8;n>=1;n--){
+      const item={...ready(info,id+'-'+n,question('q'+n)),demandId:id};
+      if(n===5&&i%3===0)item.qualityChecks=analysis(info).qualityChecks;
+      await writer.analysis(info,n===8&&i%2?waiting(item):item);
+    }
+  }
+  const calls=[],c=projectClient({...app,url},async(target,init)=>{
+    assert.equal(init.method,'GET');
+    const p=target.searchParams;
+    calls.push([target.pathname.split('/').at(-1),p.get('ids')?.split(',').length||0,p.has('verify')]);
+    return h.send(target,init);
+  });
+  const result=await c.digest();
+  assert.deepEqual([result.state,result.next,result.projects.length,result.requiresHumanDecision],['scanned',null,25,true]);
+  assert.equal(calls.length,7);
+  assert.deepEqual(calls.filter(v=>v[1]).map(([,n,verify])=>[n,verify]),[[20,false],[5,false],[20,true],[5,true]]);
+  assert.deepEqual(result.counts,{review:9,wait:12,both:4,affected:17,noSource:0,noQuestions:0,partial:0});
+  assert.ok(result.projects.every(p=>p.checked===8&&p.total===8&&!p.omitted));
+  assert.equal(result.projects[0].demandId,ids[3]);
+  assert.deepEqual(result.projects[0].items.map(i=>[i.kind,i.question.id]),[['review','q5'],['wait','q8']]);
+  const single=(await c.attention(ids[3])).items;
+  assert.deepEqual(result.projects[0].items.map(i=>i.key),single.map(i=>i.key));
+  assert.equal((await c.digest({page:2})).state,'empty');
+});
+
+test('the project digest separates missing and partial coverage, preserves both categories and does not mark unseen questions clear',async t=>{
+  const ids=Array.from({length:51},(_,i)=>String(3101+i));
+  const app={...signalsApp,demandIds:ids};
+  const producer={...app,id:'maker',token:crypto.randomUUID(),actions:['project.context.read','analysis.submit'],demandIds:ids.slice(0,2)};
+  const h=await host(t,[app,producer]);
+  await h.write(1,...ids.map(id=>change({...row,id:Number(id)})));
+  const worker=projectClient({...producer,url},h.send),first=ids[0],info=await worker.context(first);
+  for(let i=65;i>0;i--){
+    const item={...ready(info,'check-'+i,question('q'+i)),demandId:first};
+    if(i===1||i===26)item.qualityChecks=analysis(info).qualityChecks;
+    await worker.analysis(info,i===63||i===65?waiting(item):item);
+  }
+  const c=projectClient({...app,url},h.send);
+  const d=await c.digest();
+  assert.deepEqual([d.state,d.next,d.projects.length],['partial',2,50]);
+  assert.deepEqual(d.coverage,{projects:50,scanned:0,questions:65,checked:64,omitted:1});
+  assert.deepEqual(d.counts,{affected:1,review:1,wait:1,both:1,noSource:48,noQuestions:1,partial:1});
+  const p=d.projects[0];
+  assert.deepEqual([p.demandId,p.checked,p.total,p.review,p.wait,p.omitted,p.state],[first,64,65,2,1,1,'partial']);
+  assert.deepEqual(p.items.map(x=>x.question.id),['q1','q63']);
+  const batch=d.batches[0];
+  assert.equal(batch.next,9);
+  const last=await c.attentionBatch(batch.ids,{page:batch.next,revision:batch.revision});
+  assert.equal(last.items[0].question.id,'q65');
+  const next=await c.digest({page:2});
+  assert.equal(next.next,null);assert.equal(next.state,'partial');
+  assert.deepEqual(next.projects.map(p=>[p.demandId,p.state]),[[ids[50],'no_source']]);
+});
+
+test('a replacement, changed list, withdrawal or revoked reader during collection discards the entire digest',async t=>{
+  const h=await host(t,[signalsApp]),info=await h.client.context('1001');
+  await h.client.analysis(info,analysis(info));
+  async function race(at,update,status){
+    let hit=false;
+    const c=projectClient({...signalsApp,url},async(u,init)=>{
+      const r=await h.send(u,init);
+      if(!hit&&u.searchParams.get('view')==='attention'){hit=true;await update();}
+      return r;
+    });
+    await assert.rejects(c.digest(),{status},at);
+    assert.ok(hit);
+  }
+  await race('late receipt',()=>h.client.analysis(info,ready(info,'later')),409);
+  await race('project renamed',()=>h.write(1,change({...row,title:'改过标题'})),409);
+  await race('source disabled',()=>h.toggle('app-0',false),409);
+  await race('project hidden',()=>h.write(2,change({...row,visibility:'private'})),409);
+  await h.write(3,change({...row,title:'再次共享',visibility:'workspace'}));
+  assert.equal((await projectClient({...signalsApp,url},h.send).projectPage()).items.length,1);
+  await race('reader removed',()=>h.toggle(signalsApp.id,false),401);
+});
+
+test('the SDK refuses malformed groups before reading and checks every returned project in a batch',async t=>{
+  const h=await host(t,[signalsApp]),source=projectClient({...signalsApp,url},h.send);
+  const ids=['1001'],sample=await source.attentionBatch(ids);
+  let called=0;
+  const invalid=projectClient({...signalsApp,url},async()=>{called++;return Response.json(sample);});
+  for(const list of [undefined,'1001',[1001],[],['1001','1001'],['1001','01'],new Array(1),Array.from({length:21},(_,i)=>String(1001+i))])
+    await assert.rejects(invalid.attentionBatch(list));
+  for(const options of [{verify:true},{page:2},{page:2,verify:true,revision:sample.revision},{revision:'bad'}])
+    await assert.rejects(invalid.attentionBatch(ids,options));
+  await assert.rejects(invalid.digest({page:0}));
+  assert.equal(called,0);
+  await assert.rejects(invalid.attentionBatch(ids,{verify:true,revision:sample.revision}));
+  for(const change of [
+    r=>r.projects['1002']=r.projects['1001'],r=>delete r.projects['1001'],r=>r.items.push({demandId:'1002'}),
+    r=>r.company='west',r=>r.page=2,r=>r.view='questions',r=>r.next=3,r=>r.revision=[r.revision]
+  ]){
+    const reply=structuredClone(sample);change(reply);
+    const c=projectClient({...signalsApp,url},async()=>Response.json(reply));
+    await assert.rejects(c.attentionBatch(ids));
+  }
+});

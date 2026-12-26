@@ -6,6 +6,7 @@
 
 | 入口 | 数据边界与改动位置 | 模拟验收 |
 | --- | --- | --- |
+| 多项目事项清单 | `digest` 复用项目目录、`view=attention` 和单项目检查代码。应用显式获 `project.attention.read` 后分批读取，复核目录、可见范围及版本 | `tests/project-cli.test.mjs`、`tests/project-bridge.test.mjs` |
 | 本地单项目核对 | `adapters/project/inspect.mjs` 组合既有授权 GET 接口。检查缺口、翻页和读取期间的变更，不接管业务判断 | `tests/project-cli.test.mjs`、`tests/project-bridge.test.mjs` |
 | 当前问题 `view=attention` | `server/analysis-questions.mjs` 同源识别问题与口径。按分段、授权和读取版本翻页，与最近四题简报分开 | `tests/project-bridge.test.mjs`、`tests/project-cli.test.mjs` |
 | 提前复查 | `drizzle/0038_project_review_signals.sql` 合并近期变动，`server/review-events.mjs` 在原扫描内复核、去重和确认消费 | `tests/review-priority.test.mjs`、`tests/review-events.test.mjs` |

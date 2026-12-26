@@ -84,6 +84,17 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     await get('question 1001 '+signals.items[0].receipt+' '+'a'.repeat(64),null,'HTTP_409');
     await get('question 1001',null,'INVALID_ARGUMENT');
     await get('question 1001 '+signals.items[0].receipt+' bad',null,'INVALID_ARGUMENT');
+    const signalsOnly=as(apps.signals);
+    const digest=await signalsOnly('digest');
+    assert.deepEqual(digest.projects.map(p=>p.demandId),['1001']);
+    assert.equal(digest.projects[0].items[0].key,signals.items[0].key);
+    assert.equal(digest.requiresHumanDecision,true);
+    assert.doesNotMatch(JSON.stringify(digest),/jobRef|facts|inferences|recommendations|A1|B2|\.example/);
+    assert.equal((await signalsOnly('digest 2')).state,'empty');
+    await signalsOnly('digest 0',null,'INVALID_ARGUMENT');
+    await signalsOnly('digest 1 --all',null,'INVALID_ARGUMENT');
+    await signalsOnly('question 1001 '+signals.items[0].receipt,null,'HTTP_403');
+    await get('digest',null,'MISSING_GRANT');
     const daily=await get('inspect 1001');
     assert.equal(daily.demandVersion,review.demandVersion);
     assert.equal(daily.coverage.pairedDays,0);
