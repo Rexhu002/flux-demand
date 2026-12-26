@@ -162,39 +162,58 @@ globalThis.ProjectMaterials=(()=>{
     const host=root.querySelector('[data-material-receipts]');
     if(!host||demoMode||!ProjectHistory.shared(row))return;
     const api=ProjectHistory.open(row);
-    let timer,turn=0,shown='';
+    let timer,expiry,turn=0,shown='',view=0,items=[],clock=0;
     function clear(){
-      clearTimeout(timer);turn++;shown='';host.replaceChildren();host.hidden=true;
+      clearTimeout(timer);clearTimeout(expiry);turn++;shown='';items=[];host.replaceChildren();host.hidden=true;
     }
     function active(){return host.isConnected&&api.current()&&!document.hidden;}
+    // An outstanding refresh or download can stall. The expiration timer
+    // must stay armed and remove the excerpt locally without waiting on it.
+    function paint(){
+      clearTimeout(expiry);
+      if(!active()){clear();return;}
+      const now=Math.max(Date.now(),clock+performance.now());
+      let next=Infinity;
+      items=items.map(n=>{
+        if(n.status!=='summary')return n;
+        const until=Date.parse(n.expiresAt);
+        if(until>now){next=Math.min(next,until);return n;}
+        const {summary,scope,generated,...receipt}=n;
+        return {...receipt,status:'expired'};
+      });
+      if(Number.isFinite(next))expiry=setTimeout(paint,Math.ceil(next-now));
+      const result=JSON.stringify(items);
+      if(shown===result)return;
+      shown=result;view++;host.hidden=false;
+      host.innerHTML=items.map(n=>'<details><summary>'+esc(label(n))+'</summary>'+
+        '<small>'+esc(n.source)+' · '+esc(ProjectHistory.pretty(n.observedAt))+' 北京时间</small>'+
+        (n.status==='summary'?'<p>'+esc(n.summary)+'</p><small>'+esc(n.scope)+' · '+(n.generated?'AI 摘要，待核对':'来源摘录')+
+          ' · 授权至 '+esc(ProjectHistory.pretty(n.expiresAt))+'</small>':'<small>未使用旧版内容，请核对来源。</small>')+
+        '</details>').join('')+'<button type="button" class="v-link">下载阅读回执（不含正文）</button>';
+      host.querySelector('button').onclick=()=>void read(true);
+    }
     async function read(download=false){
       if(!active()){clear();return;}
-      const id=++turn;
+      const id=++turn,seen=view,started=performance.now();
       clearTimeout(timer);
       try{
         const data=await api.request('materials');
-        if(!active()||turn!==id)return;
-        if(!data.items?.length){clear();return;}
-        const items=data.items,result=JSON.stringify(metadata(items));
-        if(download&&shown!==result)toast('阅读回执已变化，核对后再下载。');
-        if(download&&shown===result){
+        if(turn!==id)return;
+        if(!active()||!data.items?.length){clear();return;}
+        // Count transit time against the grant, including on slow client clocks.
+        clock=(Date.parse(data.checkedAt)||Date.now())-started;
+        items=data.items;
+        paint();
+        if(turn!==id)return;
+        if(download&&view!==seen)toast('阅读回执已变化，核对后再下载。');
+        if(download&&view===seen){
           const body=JSON.stringify({schemaVersion:1,project:row.id,exportedAt:new Date().toISOString(),
             contentRead:false,includesSummary:false,receipts:metadata(items)},null,2);
           const blob=URL.createObjectURL(new Blob([body],{type:'application/json'}));
           const link=document.createElement('a');link.href=blob;link.download='AD-'+row.id+'-prd-sources.json';link.click();
           setTimeout(()=>URL.revokeObjectURL(blob),1000);
         }
-        if(shown!==result){
-          shown=result;host.hidden=false;
-          host.innerHTML=items.map(n=>'<details><summary>'+esc(label(n))+'</summary>'+
-            '<small>'+esc(n.source)+' · '+esc(ProjectHistory.pretty(n.observedAt))+' 北京时间</small>'+
-            (n.status==='summary'?'<p>'+esc(n.summary)+'</p><small>'+esc(n.scope)+' · '+(n.generated?'AI 摘要，待核对':'来源摘录')+
-              ' · 授权至 '+esc(ProjectHistory.pretty(n.expiresAt))+'</small>':'<small>未使用旧版内容，请核对来源。</small>')+
-            '</details>').join('')+'<button type="button" class="v-link">下载阅读回执（不含正文）</button>';
-          host.querySelector('button').onclick=()=>void read(true);
-        }
-        const next=Math.min(60000,...items.filter(n=>n.status==='summary').map(n=>Math.max(1000,Date.parse(n.expiresAt)-Date.now())));
-        timer=setTimeout(()=>{if(active())void read();else clear();},next);
+        timer=setTimeout(()=>void read(),60000);
       }catch{
         if(id!==turn)return;
         clear();

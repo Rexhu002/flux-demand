@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {historyFixture,project,member} from './history-fixture.mjs';
 import {agentApi} from '../server/agent.mjs';
 import {pruneProjectInbox} from '../server/agent-memory.mjs';
@@ -50,6 +52,7 @@ test('explicit PRD reader grants allow the verified excerpt only, never fetch a 
   assert.equal(read.readings[0].generated,true);
   for(const client of [writer,legacy])assert.ok(!JSON.stringify(await link(client)).includes('唯一授权摘要'));
   const view=await call(1,'view=materials');
+  assert.ok(Number.isFinite(Date.parse(view.checkedAt)));
   assert.equal(view.items[0].summary,'唯一授权摘要');
   await call(1,'view=materials',null,403,'default',member);
   const notice=await make({state:'version',sourceVersion:'v3'});
@@ -89,4 +92,65 @@ test('expired, deleted, re-bound, private and opted-out PRD sources are fenced, 
   await save(project(1,{visibility:'private',prdUrl:prdUrl+'/new'}));
   assert.equal(select('SELECT count(*) n FROM project_materials')[0].n,0);
   await assert.rejects(reader.context(id),{status:404});
+});
+
+test('a receipt that expires in the write queue cannot displace a still-authorized summary',async t=>{
+  const {writer,reader,make,select}=await fixture(t);
+  const at=Date.now(),stamp=delta=>new Date(at+delta).toISOString();
+  await writer.recordMaterial(id,await make({observedAt:stamp(-60000)}));
+  const incoming=await make({observedAt:stamp(-30000),expiresAt:stamp(-10000),summary:'过期的替代内容'});
+  // The JS preflight still sees a valid receipt. SQLite observes the actual
+  // commit clock, as it would after waiting for another writer.
+  const clock=t.mock.method(Date,'now',()=>at-20000);
+  await assert.rejects(writer.recordMaterial(id,incoming),{status:409});
+  clock.mock.restore();
+  const [retained]=(await reader.context(id)).materials.readings;
+  assert.equal(retained.summary,'唯一授权摘要');
+  assert.equal(retained.revision,1);
+  assert.equal(select('SELECT count(*) n FROM project_materials')[0].n,1);
+});
+
+test('PRD excerpts expire independently of pending downloads and polls, even with a slow client clock',async()=>{
+  const origin=Date.parse('2026-04-08T16:00:00.000Z'),stamp=ms=>new Date(origin+ms).toISOString();
+  let now=0,sequence=0,finish,downloads=0;
+  const timers=new Map(),button={},events=new EventTarget();
+  const host={hidden:true,isConnected:true,querySelector:()=>button,replaceChildren(){this.innerHTML='';}};
+  const scope={
+    Date:class extends Date{static now(){return origin+now-3600000;}},performance:{now:()=>now},
+    document:Object.assign(events,{hidden:false,createElement:()=>({click:()=>downloads++})}),
+    setTimeout(fn,delay){timers.set(++sequence,{fn,at:now+delay});return sequence;},
+    clearTimeout(id){timers.delete(id);},demoMode:false,esc:s=>s,toast(){},URL,Blob
+  };
+  const advance=ms=>{
+    now+=ms;
+    for(const [id,{fn,at}] of [...timers])if(at<=now&&timers.delete(id))fn();
+  };
+  runInNewContext(readFileSync(new URL('../dist/project-history.js',import.meta.url),'utf8'),scope);
+  const api={current:()=>true,request:()=>new Promise(resolve=>{finish=resolve;})};
+  Object.assign(scope.ProjectHistory,{shared:()=>true,open:()=>api});
+  const item={source:'模拟资料',status:'summary',readVersion:'v1',observedAt:stamp(-5000)};
+  const answer=async checkedAt=>{
+    finish({enabled:true,checkedAt:stamp(checkedAt),items:[
+      {...item,expiresAt:stamp(500),summary:'到期摘录',scope:'到期范围'},
+      {...item,expiresAt:stamp(1500),summary:'另一个摘要',scope:'另一个范围'}]});
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  scope.ProjectMaterials.mount({querySelector:()=>host},{id:1});
+  await answer(0);
+  assert.match(host.innerHTML,/到期摘录/);
+  button.onclick();
+  advance(500);
+  assert.doesNotMatch(host.innerHTML,/到期摘录|到期范围/);
+  assert.match(host.innerHTML,/摘要授权已过期/);
+  assert.match(host.innerHTML,/另一个摘要/);
+  // A reply that was valid when sent cannot revive the expired excerpt.
+  await answer(0);
+  assert.doesNotMatch(host.innerHTML,/到期摘录|到期范围/);
+  assert.equal(downloads,0);
+  advance(1000);
+  assert.doesNotMatch(host.innerHTML,/另一个摘要|另一个范围/);
+  assert.equal((host.innerHTML.match(/摘要授权已过期/g)||[]).length,2);
+  scope.ProjectMaterials.unmount();
+  assert.equal(timers.size,0);
 });

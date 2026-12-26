@@ -36,7 +36,7 @@ export async function materialView(ctx){
   if(!policy.materials)return {enabled:false,items:[]};
   const apps=materialProviders(await sources(),id);
   const items=await materialReceipts(company,id,apps,all,{sql:'SELECT 1 FROM focus WHERE version=?',args:[target.version]});
-  return {enabled:true,items};
+  return {enabled:true,checkedAt:new Date().toISOString(),items};
 }
 
 export async function agentMaterialContext(ctx,id,record,scope,digest){
@@ -83,14 +83,17 @@ export async function submitMaterial(ctx,id,body,tools){
   const old=await replay();
   if(old)return reply(old.revision,true);
   if(expiresAt&&Date.parse(expiresAt)<=Date.now())agentFail(422,'摘要已过期。');
+  // An expired queued receipt must not fire the trigger that invalidates
+  // the previous excerpt. Check again in SQLite's write transaction.
   const [write]=await ctx.db.batch([ctx.db.prepare(`INSERT INTO project_materials(company,demand,connector,generation,fingerprint,
     revision,event_key,input_hash,state,source_version,observed_at,received_at,expires_at,outline)
     SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? ${read.sql} AND d.record_version=?
+      AND (? IS NULL OR ?>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
       AND (SELECT coalesce(max(revision),0)=? AND (max(observed_at) IS NULL OR max(observed_at)<=?) FROM project_materials
         WHERE company=? AND demand=? AND connector=? AND generation=?) ON CONFLICT DO NOTHING`)
     .bind(company,id,app.id,app.generation,app.fingerprint,baseRevision+1,eventId,hash,state,sourceVersion??null,observedAt,
       new Date().toISOString(),expiresAt??null,state==='summary'?JSON.stringify({scope,summary,generated}):null,
-      ...read.args,record.version,baseRevision,observedAt,company,id,app.id,app.generation)]);
+      ...read.args,record.version,expiresAt??null,expiresAt??null,baseRevision,observedAt,company,id,app.id,app.generation)]);
   if(write.meta.changes)return reply(baseRevision+1,false);
   const saved=await replay();
   if(!saved)agentConflict();
