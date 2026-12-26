@@ -258,6 +258,11 @@ test('external refresh does not run twice, and a failure in one placement withho
   assert.equal(item.evidence.coverage.comparisons.length,2);
   assert.equal(item.evidence.coverage.versions[0],h.sql('SELECT version FROM experiment_runs')[0].version);
   assert.equal(item.evidence.coverage.source,'external');
+  const doc=await json(h.call(path+'&id=1&draft='+item.eventId));
+  assert.equal(doc.state,'current');
+  assert.match(doc.trigger.body,/外部取数/);
+  assert.equal(doc.trigger.body.match(/对比 /g).length,2);
+  assert.equal(calls,2,'opening the paper cannot submit a new query');
 });
 
 test('same demand and author in two companies get separate proof, counts and actions',async t=>{
@@ -271,6 +276,9 @@ test('same demand and author in two companies get separate proof, counts and act
   const [a]=(await events(h)).items,[b]=(await events(h,h.actor,'west')).items;
   assert.notEqual(a.eventId,b.eventId);
   assert.notEqual(a.note.id,b.note.id);
+  const paper=id=>h.call(path+'&id=1&draft='+id,null,h.actor,'west');
+  assert.equal((await json(paper(b.eventId))).state,'current');
+  await json(paper(a.eventId),404);
   const summary=company=>json(h.call(path+'&summary=1',null,h.actor,company));
   assert.deepEqual(await summary('west'),{enabled:true,pending:1,next:null});
   const grouped=company=>json(h.call(path+'&summary=projects',null,h.actor,company));

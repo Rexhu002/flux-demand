@@ -80,7 +80,10 @@ test('opt-in check is tied to a reviewed current definition, never inferred from
   const restricted=await h.client.readReview('1');
   assert.equal(restricted.availableCheck,undefined);
   assert.doesNotMatch(JSON.stringify(restricted),/模拟核对来源|verification|passed|not-public/);
+  const draftPath=feed+'&id=1&draft='+event.eventId;
+  assert.equal((await json(h.call(draftPath))).state,'current');
   await h.toggle(false);
+  await json(h.call(draftPath),404);
   assert.deepEqual(await h.feed(),[]);
   assert.equal((await json(h.call(feed+'&summary=1'))).pending,0);
   await h.toggle(true);await h.submit();await h.tick();

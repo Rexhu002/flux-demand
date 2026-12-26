@@ -4,6 +4,7 @@ import {agentReadable,agentSources} from './agent.mjs';
 import {decisionCandidate,decisionEventQuery,decisionEventFields,decisionComparison,readDecisionChanges,decisionHead} from './decision-review.mjs';
 import {memoryCurrent,memoryWatchFields,memoryWatch} from './project-memory.mjs';
 import {reviewCheckEvents} from './review-checks.mjs';
+import {reviewDocument} from './review-draft.mjs';
 import {readReview,reviewUnassigned,reviewFence} from './experiment-review.mjs';
 
 export function reviewInterval(env){
@@ -99,6 +100,7 @@ export async function tickProjectReviews(db,env,now=Date.now()){
         const fence=candidate.verification?read.checkFence:null;
         if(candidate.verification&&(!fence||check.verification?.state!=='passed'))continue;
         const evidence={schemaVersion:1,asOf,demandVersion,coverage,decision:check.decision,rule:check.rule,
+          ...(read.draft?{draft:read.draft}:{}),
           ...(fence?{verification:check.verification}:{})};
         const unlinked=reviewUnassigned(company,id,candidate.thread);
         // The final fence is evaluated in the same DB statement as the
@@ -132,13 +134,14 @@ export async function reviewEventsApi(request,db,env,company,actor){
   const post=request.method==='POST';
   if(!post&&request.method!=='GET')return fail(405,'操作不支持');
   const params=new URL(request.url).searchParams,id=params.get('id'),before=params.get('before');
-  const summary=params.has('summary');
+  const summary=params.has('summary'),draftId=params.get('draft');
   const invalid=()=>fail(400,'请核对项目、分页位置与提醒操作');
-  if([...params.keys()].some(k=>!['view','company','id','before','summary'].includes(k)||params.getAll(k).length!==1)||
+  if([...params.keys()].some(k=>!['view','company','id','before','summary','draft'].includes(k)||params.getAll(k).length!==1)||
     [id,before].some(v=>v!==null&&(!/^[1-9]\d{0,15}$/.test(v)||!Number.isSafeInteger(Number(v))))||post&&(id||before||summary)||
+    draftId!==null&&(!id||post||summary||before||!/^[0-9a-f-]{36}$/.test(draftId))||
     summary&&!['1','projects'].includes(params.get('summary')))return invalid();
   const enabled=await reviewDeliveryEnabled(db,env,company,actor);
-  if(!enabled)return post?fail(403,'当前账号未启用后台复核'):send({enabled:false,items:[],next:null});
+  if(!enabled)return post||draftId?fail(403,'当前账号未启用后台复核'):send({enabled:false,items:[],next:null});
   const stale=()=>fail(409,'提醒或依据已变化，请重新核对');
   let body;
   if(post){
@@ -172,12 +175,12 @@ export async function reviewEventsApi(request,db,env,company,actor){
             AND r.version=e.evidence->>'$.coverage.versions[0]'))) OR (${linked.where}))
       ${summary?"AND (e.disposition='open' OR (e.disposition='snoozed' AND e.until_day<=date('now','+8 hours')))":''}
       ${ack?`AND m.kind='decision' AND ${decisionHead('receipt')}=?`:''}
-      ${post?'AND e.event_id=?':before?'AND e.seq<?':''}`;
-  const args=[...scope.args,company,principal,...verified.args,...linked.args,...(ack?[body.receipt]:[]),...(post?[body.eventId]:before?[Number(before)]:[])];
+      ${post||draftId?'AND e.event_id=?':before?'AND e.seq<?':''}`;
+  const args=[...scope.args,company,principal,...verified.args,...linked.args,...(ack?[body.receipt]:[]),...(post||draftId?[draftId??body.eventId]:before?[Number(before)]:[])];
   // The directory needs only a count. Do not fetch note text, decisions
   // or evidence for its badge. Apply the same access and definition checks.
   const grouped=params.get('summary')==='projects';
-  const detail=post?'e.event_id,e.version, '+stamp+' stamp,':summary?(grouped?'m.demand,m.kind,':''):`e.event_id,e.version,e.evidence,e.disposition,e.reviewed_receipt,e.until_day,e.created,e.handled_at,
+  const detail=post?'e.event_id,e.version, '+stamp+' stamp,':summary?(grouped?'m.demand,m.kind,':''):`e.event_id,e.version,e.evidence,e.disposition,e.reviewed_receipt,e.until_day,e.created,e.handled_at,${draftId?stamp+' draftStamp,':''}
       m.demand,m.thread,m.revision,m.kind,m.payload->>'$.text' noteText,d.record_version demandVersion,
       (SELECT x.payload->>'$.text' FROM project_memory x
         WHERE x.company=m.company AND x.demand=m.demand AND x.actor=m.actor AND x.detached=0
@@ -222,7 +225,8 @@ export async function reviewEventsApi(request,db,env,company,actor){
       return updated.meta.changes===1?send({eventId:body.eventId,version:r.version+1,disposition:next,until,
         ...(r.decisionMetric?{handledAt,reviewedReceipt}:{})}):stale();
     }
-    let evidence=JSON.parse(r.evidence);
+    const {draft,...frozen}=JSON.parse(r.evidence);
+    let evidence=frozen;
     const state=disposition(r);
     if(evidence.type==='analysis_change'){
       const {schemaVersion,type,segment,demandVersion}=evidence;
@@ -237,11 +241,36 @@ export async function reviewEventsApi(request,db,env,company,actor){
       !!rule.postOnly!==!!evidence.rule?.postOnly);
     const decision=r.decision?{...evidence.decision,text:r.decision.slice(0,180)}:null;
     items.push({eventId:r.event_id,demand:r.demand,demandVersion:r.demandVersion,created:r.created,version:r.version,
-      ...(recheck?{recheckRequired:true}:{}),disposition:state,until:state==='snoozed'?r.until_day:null,handledAt:r.handled_at,
+      ...(recheck?{recheckRequired:true}:{}),...(draft?{hasDraft:true,draftKey:draft.overviewKey}:{}),disposition:state,until:state==='snoozed'?r.until_day:null,handledAt:r.handled_at,
       ...(r.reviewed_receipt?{reviewedReceipt:r.reviewed_receipt}:{}),
       note:{id:r.thread,version:r.revision,kind:r.kind,text:recheck?r.noteText:r.noteText.slice(0,180),mine:true,personal:false},
       evidence:{...evidence,decision}});
+    if(draftId&&draft){
+      const event=items[0];
+      const read=await readReview(db,{company,id,scope,principal,env,apps,now:at,thread:r.thread,prepare:true});
+      if(!read||!read.result.active||read.result.demandVersion!==event.demandVersion||r.draftStamp!==read.stamp)return stale();
+      const check=read.result.checks.find(c=>c.note.id===r.thread&&c.note.version===r.revision);
+      const ready=!!(check?.status==='ready'&&read.draft&&!recheck&&
+        (!frozen.decision||decision)&&check.verification?.receipt===evidence.verification?.receipt);
+      const same=ready&&read.draft.overviewKey===draft.overviewKey&&
+        globalThis.ProjectDocs.stable(read.result.coverage)===globalThis.ProjectDocs.stable(evidence.coverage)&&
+        globalThis.ProjectDocs.stable(draft.comparisons)===globalThis.ProjectDocs.stable(read.draft.comparisons);
+      const trigger=reviewDocument(event,evidence.coverage,draft,same?read.labels:null);
+      const updated=ready&&!same?reviewDocument(event,read.result.coverage,read.draft,read.labels,true):null;
+      // The endpoint is personal. Re-evaluate event disposition, authority,
+      // source grant, date bounds, current watch and project after the reload.
+      const {guard,checkFence}=read;
+      const final=await db.prepare(`SELECT 1 ${query} AND e.version=? AND EXISTS(SELECT 1 ${guard.sql})${checkFence?.sql||''}`)
+        .bind(...args,r.version,...guard.args,...(checkFence?.args||[])).all();
+      if(!final.results.length)return stale();
+      const state=same?'current':ready?'updated':'historical';
+      return send({schemaVersion:1,eventId:draftId,version:r.version,demandId:id,demandVersion:event.demandVersion,
+        state,trigger,updated,...(!ready?{reason:recheck?'复核前提或回执已变化，请重新核对。':
+          frozen.decision&&!decision?'同次决定已变化，请核对当前记录。':
+          check?.message||'目前不能确认复核条件。'}:{})});
+    }
   }
+  if(draftId)return fail(404,'未找到可读的分析草稿。');
   if(post)return stale();
   return send({enabled:true,...(summary?{pending}:{items}),...(grouped?{projects:[...counts.values()]}:{}),next:results.length>50?results[49].seq:null});
 }

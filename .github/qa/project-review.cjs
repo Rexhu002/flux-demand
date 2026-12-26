@@ -165,6 +165,13 @@ async function verify(quality=false){
     for(const match of [/先不放量/,/基线 3\/3 天/,/干预后 3\/3 天/,/暂不能判断分流/,/详情页/,/推荐卡/])
       await visible('.va-receipt',match);
     await shot('03-evidence');
+    await q(card+' [data-va=draft]').click();
+    let paper=q('dialog.vr-draft[open]');
+    await paper.waitFor();
+    assert.match(await paper.innerText(),/净变化/);
+    await shot('03-draft');
+    await page.keyboard.press('Escape');
+    assert.equal(await q('dialog.vr-draft[open]').count(),0);
     // A different device changes this project while the inbox is visible.
     // A receipt must not silently disappear or expose stale details.
     await save(7,2,'推荐卡排序 · 更新后');
@@ -205,6 +212,30 @@ async function verify(quality=false){
     assert.equal(db.prepare("SELECT count(*) n FROM project_memory").get().n,2);
     assert.deepEqual(errors,[]);
     console.log('PASS 1440px and 375px, restart, one original receipt, decision, dated evidence, snooze, restore, ignore and return to a linked experiment');
+    const original=()=>JSON.parse(db.prepare("SELECT payload FROM workspace_records WHERE collection='demands' AND record_id='1'").get().payload);
+    paper=q('dialog.vr-draft[open]');
+    await q('[data-va-inline] [data-va=draft]').first().click();
+    await paper.waitFor();
+    await shot('04-draft');
+    await paper.getByText('带入项目文档').click();
+    const editor=q('.vw-editor textarea[name=body]');
+    await editor.waitFor();
+    const text=await editor.inputValue();
+    assert.match(text,/触发时快照/);
+    assert.match(text,/平行趋势/);
+    assert.doesNotMatch(text,/fixture-sid|先不放量/);
+    assert.ok(!original().projectDocs?.length);
+    await editor.fill(text+'人工核对时再看本段分流');
+    await q('.vw-editor [type=submit]').click();
+    await visible('.vw-article',/人工核对时/);
+    const doc=original().projectDocs[0];
+    assert.equal(doc.assistant,'local');
+    assert.equal(doc.basis.method,'did');
+    const key=await page.evaluate(async()=> (await ProjectWriter.readSnapshot(rows.find(r=>r.id===1))).overviewKey);
+    assert.equal(doc.basis.key,key);
+    assert.equal(count(),1);
+    assert.equal(db.prepare("SELECT count(*) n FROM project_memory").get().n,2);
+    console.log('PASS closed-page draft, desktop preview, narrow editable analysis, explicit save and identical browser snapshot');
     // Keep the personal disposition independent of the one shared follow-up.
     await page.goto(base+'/?edition=v2#projects/attention');
     await visible(card,/干预后已满 3 个完整日/);
@@ -278,6 +309,9 @@ async function verifyWorker(){
     await worker.scheduled({},env);
     await worker.scheduled({},env);
     const {items}=await json(call(list));
+    const draft=await json(call(list+'&id=1&draft='+items[0].eventId));
+    assert.equal(draft.state,'current');
+    assert.match(draft.trigger.body,/复核约定/);
     assert.equal(items.length,1);
     assert.equal(items[0].evidence.coverage.pairedDays,3);
     assert.equal((await call(reviewPath,null,{authorization:'Bearer test'})).status,401);

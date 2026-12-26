@@ -6,6 +6,7 @@ import '../dist/experiment-core.js';
 import '../dist/project-focus.js';
 import {agentSourceGuard} from './analysis-questions.mjs';
 import {offerCheck,readReviewCheck,reviewCheckFor} from './review-checks.mjs';
+import {prepareReviewDraft} from './review-draft.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {reviewSourceKey,storedReviewRun} from './experiment-sources.mjs';
 
@@ -108,7 +109,7 @@ function evaluateReview(record,snapshot,active,apps,app,verification){
     message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
 }
 
-export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,apps,env={},now=Date.now()}){
+export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,prepare=false,apps,env={},now=Date.now()}){
   const {stamp,segment}=reviewFence(company);
   const {results:[record]}=await db.prepare(`SELECT ${stamp} stamp,${segment} segment,d.record_version version,
       json_remove(d.payload,'$.segmentHistory','$.projectDocs','$.reportReferences','$.logs') payload,
@@ -145,5 +146,15 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
   const {watchKey,watchSource:binding,...coverage}=snapshot;
   const result={schemaVersion:1,company,demandId:String(id),demandVersion:record.version,timezone:'Asia/Shanghai',
     asOf:today,active,coverage,...(checks?{checks}:{}),...(app&&principal&&!sequences?{availableCheck:offerCheck(app)}:{})};
-  return {result,guard,checkFence:checked?.fence};
+  // This private projection must never broaden a service's review.read scope.
+  // Do not make a large or legacy observation a dependency of the reminder.
+  let draft,labels;
+  if((sequences||prepare)&&checks?.some(c=>c.status==='ready')){
+    draft=prepareReviewDraft(stage,run,coverage);
+    if(prepare&&draft){
+      const names=role=>(run.arms||[]).filter(v=>v.role===role).map(a=>a.name);
+      labels={control:names('control'),treatment:names('treatment')};
+    }
+  }
+  return {result,guard,stamp:record.stamp,checkFence:checked?.fence,draft,labels};
 }

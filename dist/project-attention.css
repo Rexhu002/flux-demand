@@ -107,3 +107,29 @@
   #project-space .va-receipt p{display:block}
   .va-receipt p strong{display:block}
 }
+/* The server holds the trigger snapshot. Only the paper area scrolls. */
+dialog.vr-draft{width:660px}
+.vr-draft :is(header,footer){flex-wrap:nowrap;gap:12px}
+.vr-draft header>div{flex:1;min-width:0}
+.vr-draft header small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.vr-draft footer small{flex:1;min-width:0}
+.vr-draft footer button{flex:none}
+.vr-draft .vw-article{padding:0;overflow-wrap:anywhere;font-size:.91rem;line-height:1.65}
+.vr-draft .vw-article h3{margin:17px 0 6px;font-size:1rem}
+.vr-draft .vw-article .vr-comparisons{padding:0;list-style:none;border-radius:10px;background:var(--leaf);margin:9px 0 14px}
+.vr-comparisons li{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 12px;font-variant-numeric:tabular-nums;padding:9px 12px}
+.vr-comparisons li+li{border-top:1px solid var(--vline)}
+.vr-comparisons li span{flex:1 1 260px;min-width:0}
+.vr-comparisons .exp-delta-down{color:#137450}
+.vr-comparisons .exp-delta-up{color:#ae3235}
+.vr-draft .vw-article blockquote{margin:0 0 8px;color:var(--muted);font-size:.83rem}
+.vr-draft .vw-article ul{margin:5px 0;padding-left:21px}
+.vr-draft .vw-article a{color:var(--forest)}
+.vr-versions{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:9px 20px;background:var(--leaf)}
+.vr-versions strong{flex:1;min-width:118px;font-size:.86rem;font-weight:600}
+.vr-versions button{font-size:.85rem;padding:5px 9px;border-radius:6px}
+.vr-versions button[aria-pressed=true]{background:var(--surface);color:var(--forest);font-weight:640}
+@media(max-width:480px){
+  .vr-draft :is(header,footer,.vm-scroll,.vr-versions){padding:12px 14px}
+  .vr-draft footer small{font-size:.78rem}
+}

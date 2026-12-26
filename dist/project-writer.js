@@ -66,6 +66,14 @@ globalThis.ProjectWriter=(()=>{
     catch{throw Error('浏览器无法暂存草稿，请检查存储空间。');}
     window.location.hash=route(row,slot);
   }
+  function reviewDraft(row,{kind,basis,assistant,body},proof){
+    const existing=unfinished(row).find(({id})=>getDraft(row,id)?.reviewProof?.stamp===proof.stamp);
+    if(existing){window.location.hash=route(row,existing.id);return;}
+    const saved=docs(row).find(d=>!d.archived&&d.kind===kind&&d.basis&&d.basis.key===basis?.key&&
+      d.basis.mark===basis.mark&&body.split('\n').filter(t=>t.startsWith('[复核约定')).some(t=>d.body.includes(t)));
+    if(saved){window.location.hash=route(row,saved.id);toast('已打开同一份复核分析');return;}
+    openDraft(row,{kind,basis,assistant,body,title:'第 '+activeSegment(row).number+' 段复核 · '+row.title,reviewProof:proof});
+  }
   function inputDraft(row,body,mode){
     if(!body.trim())throw Error('请先写下讨论内容。');
     const kind=mode==='minutes'?'会议纪要':'笔记';
@@ -193,15 +201,8 @@ globalThis.ProjectWriter=(()=>{
     ref.lines=method==='did'?didOverviewLines(run,ref):overviewQuoteLines(run,ref.analysisMetric,'',true);
     if(!ref.lines.length)return;
     const days=projectCoverage(run,scope,method,groups);
-    const available=method==='did'?run.overview.didPairs:run.overview.pairs;
     const check=ProjectFocus.reviewSnapshot({row,stage:scope,run,method,source,metric:ref.analysisMetric});
-    // Keep existing document fingerprints across the addition of ratio coverage.
-    const signature=method==='did'?available:available.map(({metricDays,...pair})=>pair);
-    // The signature follows received observations, not a clock tick or a
-    // fresh GET. A day with no results cannot reopen a handled reminder.
-    const overviewKey=ProjectDocs.mark(stableReferenceJson([stage.number,method,source,ref.analysisMetric,
-      [...ref.places].sort(),ref.versions,b.start,b.cut,b.preEnd,run.aggregation,
-      knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),signature.map(stableReferenceJson).sort()]));
+    const overviewKey=ProjectDocs.overviewKey(stage,run,method,source,ref.analysisMetric,b);
     const readings=groups.map(g=>({group:g.group,...projectMetricChange(g,ref.analysisMetric)}));
     const snapshot={...check,...ref,overviewKey,readings,metricLabel:experimentMetricSpec(run).label,
       coverage:groups.map((g,i)=>g.group+' · '+days[i])};
@@ -369,6 +370,10 @@ globalThis.ProjectWriter=(()=>{
         const button=form.querySelector('[type=submit]');
         button.disabled=true;form.setAttribute('inert','');
         try{
+          if(draft?.reviewProof){
+            await ProjectReviews.verifyDraft(row,draft.reviewProof);
+            if(!form.isConnected||where!==window.location.hash)return;
+          }
           await persist(row,docId,base,(list,at)=>ProjectDocs.put(list,{...values,id:docId},at),(d?'更新':'新建')+'项目文档「'+values.title.trim()+'」');
           try{sessionStorage.removeItem(key);}catch{}
           if(where===window.location.hash){
@@ -455,5 +460,5 @@ globalThis.ProjectWriter=(()=>{
     };
     const form=host.querySelector('form');if(form)bind(form);
   }
-  return {recent,render,mount,analyze,capture,recall,docs,assistantDraft,inputDraft,cardSnapshot,readSnapshot,fromRun};
+  return {recent,render,mount,analyze,reviewDraft,capture,recall,docs,assistantDraft,inputDraft,cardSnapshot,readSnapshot,fromRun};
 })();

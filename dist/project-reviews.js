@@ -99,6 +99,92 @@ globalThis.ProjectReviews=(()=>{
     }
     return {update(entries){items=entries;return show();}};
   }
+  // Event bodies are fetched only when the author opens that exact draft.
+  // The queue and directory never aggregate or cache private measurements.
+  async function readDraft(row,id,signal){
+    if(!available(row)||!rows.includes(row)||document.hidden)throw Error('请重新核对项目与复核权限。');
+    const data=await request({id:row.id,draft:id},signal);
+    if(!available(row)||!rows.includes(row)||document.hidden||data.demandId!==String(row.id)||data.eventId!==id||
+      data.demandVersion!==workspaceState.access?.demandVersions?.[row.id])throw Error('项目已有更新，请刷新项目后重新查看草稿。');
+    return data;
+  }
+  const candidate=d=>d.state==='current'?d.trigger:d.state==='updated'?d.updated:null;
+  const stamp=d=>ProjectDocs.mark([d.eventId,d.version,d.state,candidate(d)]);
+  async function verifyDraft(row,proof){
+    if(!proof)return;
+    const data=await readDraft(row,proof.id);
+    if(!candidate(data)||proof.stamp!==stamp(data))throw Error('复核依据已变，未保存。请保留补充文字，从提醒重新打开草稿。');
+  }
+  async function preview(row,event,signal){
+    const id=event.eventId,data=await readDraft(row,id,signal);
+    if(signal.aborted||event.version!==data.version)throw Error('提醒已变化，请刷新后再核对。');
+    const dialog=document.createElement('dialog'),ctrl=new AbortController();
+    const opts={signal:ctrl.signal},changed=data.state==='updated';
+    const close=()=>{ctrl.abort();dialog.close();dialog.remove();};
+    let recent=changed;
+    dialog.className='vm-dialog vr-draft';
+    dialog.setAttribute('aria-label','复核分析草稿');
+    dialog.innerHTML='<form><header><div><h2>复核分析草稿</h2><small>'+esc(row.title)+'</small></div>'+
+      '<button type="button" class="v-link" data-close aria-label="关闭">'+icon('close')+'</button></header>'+
+      (changed?'<div class="vr-versions"><strong>触发后数据有更新</strong><button type="button" data-when="before">触发时</button>'+
+        '<button type="button" data-when="now">最新配对</button></div>':'')+
+      '<div class="vm-scroll"><article class="vw-article"></article></div>'+
+      '<footer><small role="status"></small><button type="submit" class="primary">带入项目文档</button></footer></form>';
+    const hint=dialog.querySelector('footer small'),submit=dialog.querySelector('[type=submit]');
+    function show(){
+      const doc=recent?data.updated:data.trigger;
+      const paper=dialog.querySelector('article');
+      paper.innerHTML=ProjectDocs.markdown(doc.body);
+      // Highlight the first list (all comparisons), never color questions
+      // or free text. The editor receives the very same Markdown.
+      const comparisons=paper.querySelector('ul');
+      if(comparisons){
+        comparisons.classList.add('vr-comparisons');
+        for(const [i,li] of [...comparisons.children].entries()){
+          const v=doc.facts.comparisons[i],delta=v?.relative??v?.effect;
+          const split=li.textContent.lastIndexOf(' · ');
+          if(split<0)continue;
+          const detail=li.textContent.slice(0,split),value=li.textContent.slice(split+3);
+          li.replaceChildren();
+          const label=document.createElement('span'),amount=document.createElement('strong');
+          label.textContent=detail;
+          amount.textContent=value;
+          if(Math.abs(delta)>=.005&&v?.relative!=null)amount.className=delta>0?'exp-delta-up':'exp-delta-down';
+          li.append(label,amount);
+        }
+      }
+      paper.querySelector('h3:last-child')?.remove();
+      dialog.querySelector('.vm-scroll').scrollTop=0;
+      for(const b of dialog.querySelectorAll('[data-when]'))b.setAttribute('aria-pressed',String((b.dataset.when==='now')===recent));
+      submit.hidden=!candidate(data)||changed&&!recent;
+      hint.textContent=submit.hidden?(data.reason||'触发时快照仅供回看，请选择最新配对。'):'仅在编辑器暂存，保存后项目成员才可见。';
+    }
+    show();
+    dialog.onclick=e=>{
+      const b=e.target.closest('button[data-when]');
+      if(b){recent=b.dataset.when==='now';show();}
+      if(e.target.closest('[data-close],a'))close();
+    };
+    dialog.querySelector('form').onsubmit=async e=>{
+      e.preventDefault();
+      if(submit.disabled||submit.hidden)return;
+      submit.disabled=true;
+      try{
+        const proof={id,stamp:stamp(data)};
+        await verifyDraft(row,proof);
+        if(!dialog.open||ctrl.signal.aborted)return;
+        ProjectWriter.reviewDraft(row,candidate(data),proof);
+        close();
+      }catch(err){hint.textContent=err.message;submit.disabled=false;}
+    };
+    document.body.append(dialog);
+    dialog.addEventListener('close',close,opts);
+    document.addEventListener('visibilitychange',close,opts);
+    window.addEventListener('pagehide',close,opts);
+    signal.addEventListener('abort',close,opts);
+    ctrl.signal.addEventListener('abort',()=>signal.removeEventListener('abort',close),{once:true});
+    dialog.showModal();
+  }
   function update(receipt,action,signal,seen){
     const op={restore:'restore',skip:'ignore',snooze:'snooze',acknowledge:'acknowledge'}[action];
     return request({},signal,{op,eventId:receipt.eventId,version:receipt.version,...(seen?{receipt:seen}:{})});
@@ -179,7 +265,7 @@ globalThis.ProjectReviews=(()=>{
     if(!feed||typeof demoMode!=='undefined'&&demoMode)return local;
     const receipts=feed.enabled?feed.items:[];
     const projects=receipts.length?new Map(rows.filter(r=>available(r)&&accept(r)).map(r=>[r.id,r])):null;
-    const seen=new Set(),ready=[];
+    const seen=new Set(),prepared=new Set(),ready=[];
     for(const receipt of receipts){
       const row=projects.get(receipt.demand);
       if(!row)continue;
@@ -191,9 +277,16 @@ globalThis.ProjectReviews=(()=>{
         const kind=receipt.evidence.type==='analysis_change'?'decisionReview':'reviewReady';
         ready.push({id:'receipt-'+receipt.eventId,row,kind,label:ProjectFocus.label[kind],reload:true,
           receipt,title:'项目版本已更新',brief:'重新读取后可查看复核依据',reason:'请先重新读取项目，再核对实验。'});
-      }else ready.push(fromEvent(row,receipt));
+      }else{
+        if(receipt.draftKey&&receipt.disposition==='open'&&!receipt.recheckRequired)
+          prepared.add(row.id+'/'+receipt.draftKey);
+        ready.push(fromEvent(row,receipt));
+      }
     }
     for(const t of local){
+      // The same observation is already one click away. Never suppress a
+      // later observation, another watch or its action after a dismissal.
+      if(t.kind==='analysis'&&prepared.has(t.row.id+'/'+t.snapshot?.overviewKey))continue;
       if(!t.note?.wait||!t.snapshot||!['action','review'].includes(t.kind)){ready.push(t);continue;}
       // Legacy external previews lack a source identity. Offer a manual
       // check only once all receipts (including ignored ones) are known.
@@ -234,5 +327,5 @@ globalThis.ProjectReviews=(()=>{
       '<small>'+esc('触发于 '+date+' 北京时间 · 项目版本 '+demandVersion+changes)+'</small>'+
       (event.demandVersion!==demandVersion?'<small>项目已有更新。上方保留触发时的依据，请核对最新实验。</small>':'');
   }
-  return {available,list,inspect,plan,update,muted,merge,proof,decisionCard};
+  return {available,list,inspect,plan,update,muted,merge,proof,decisionCard,preview,verifyDraft};
 })();

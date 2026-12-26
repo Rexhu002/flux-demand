@@ -136,7 +136,7 @@ globalThis.ProjectAttention=(()=>{
       (full&&!details?'<small>'+esc(item.brief||item.reason)+'</small>'+numbers(item.snapshot):'')+(details?why(item):'')+'</div>'+
       '<div class="va-ops">'+(until?'<small>'+statusText(until)+'</small>'+btn('restore','恢复提醒','va-act')+
         (kind==='decisionReview'?btn('act',until==='reviewed'?'回看核对版本':'对比分析'):''):
-        action(item))+toggle+(!until&&details?btn('snooze','明天再看')+btn('skip','忽略本次'):'')+'</div></article>';
+        (item.receipt?.hasDraft?btn('draft',item.receipt.recheckRequired?'回看草稿':'分析草稿','va-act'):'')+action(item))+toggle+(!until&&details?btn('snooze','明天再看')+btn('skip','忽略本次'):'')+'</div></article>';
   }
   let current=null,previous;
   function stop(){current?.stop();current=null;}
@@ -318,7 +318,8 @@ globalThis.ProjectAttention=(()=>{
       }
       b.disabled=true;
       try{
-        if(['skip','snooze','restore'].includes(op))await pause(item,op);
+        if(op==='draft'&&item.receipt?.hasDraft)await reviews.preview(item.row,item.receipt,ctrl.signal);
+        else if(['skip','snooze','restore'].includes(op))await pause(item,op);
         else if(op==='follow'&&item.note?.kind==='action'){
           const latest=await ProjectMemoryFollow.verify(item.row,item.note);
           if(active()&&items.some(t=>t.id===id))ProjectMemoryFollow.draft(item.row,latest);

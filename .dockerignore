@@ -354,7 +354,9 @@
 !drizzle/0033_project_reviews.sql
 !drizzle/0034_decision_reviews.sql
 !server/review-events.mjs
+!server/review-draft.mjs
 !tests/review-events.test.mjs
+!tests/review-draft.test.mjs
 !server/agent-projects.mjs
 !server/analysis-questions.mjs
 !server/decision-review.mjs
