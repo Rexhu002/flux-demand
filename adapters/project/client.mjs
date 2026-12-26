@@ -27,15 +27,39 @@ export function projectClient({url,company,token},send=fetch){
     if(result.company!==undefined&&result.company!==company)throw Error('流策空间不匹配');
     return result;
   }
+  const projectPage=(page=1,state='实验中')=>api('projects',{page,...(state?{state}:{})});
   async function* projects(state='实验中'){
     for(let page=1;page;){
-      const {items,next}=await api('projects',{page,...(state?{state}:{})});
+      const {items,next}=await projectPage(page,state);
       for(const item of items)yield item;
       if(next!==null&&next!==page+1)throw Error('项目分页无效');
       page=next;
     }
   }
+  const readReview=id=>api('projects/'+requireId(id)+'/review');
   const context=async id=>api('projects/'+requireId(id)+'/context');
+  async function referenced(route,id,thread,version){
+    if(typeof thread!=='string'||!/^[\w-]{1,80}$/.test(thread)||!Number.isSafeInteger(version)||version<1)
+      throw Error('请指定手记编号和版本');
+    const result=await api('projects/'+requireId(id)+'/'+route,{thread,version});
+    if(result.schemaVersion!==1||result.company!==company||result.demandId!==id||
+      result.note?.id!==thread||result.note.version!==version)throw Error('手记版本与引用不一致');
+    return result;
+  }
+  const note=(...args)=>referenced('memory',...args);
+  const decisionReview=(...args)=>referenced('decision-review',...args);
+  function analysisRead(id,view,page,params={}){
+    if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对分析页码');
+    return api('analysis-results',{view,demandId:requireId(id),page,...params});
+  }
+  const questions=(id,page=1)=>analysisRead(id,'questions',page);
+  const history=(id,{page=1,focus}={})=>analysisRead(id,'history',page,focus===undefined?{}:{focus});
+  async function evidence(id,receipt){
+    if(typeof receipt!=='string'||!receipt)throw Error('请指定分析回执');
+    const {items}=await analysisRead(id,'history',1,{receipt});
+    if(items.length!==1||items[0].id!==receipt||items[0].demandId!==id)throw Error('分析回执不匹配');
+    return items[0];
+  }
   async function analysis(snapshot,body){
     if(snapshot?.company!==company)throw Error('项目所属公司不一致');
     validateProjectAnalysis(body,snapshot);
@@ -55,5 +79,13 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:generated?'agent':'system',authorRef:'material-'+type,occurredAt:new Date(occurredAt).toISOString()},
       values:{kind:generated?'hypothesis':'progress',text:'['+labels[type]+' · '+ref.slice(0,10)+'] '+summary.trim()}});
   }
-  return {capabilities:()=>api('capabilities'),projects,context,analysis,observation};
+  // The server validates the proposed values, snapshots current state and
+  // reserves approval/revision for an authenticated human in the workspace.
+  async function propose({demandId,action,values,eventId,occurredAt}){
+    if(!['demand.status','schedule.update','experiment.groups'].includes(action))throw Error('不支持此项建议');
+    return api('suggestions',{},{schemaVersion:1,eventId,target:{demandId:requireId(demandId)},action,values,
+      source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
+  }
+  const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
+  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
 }

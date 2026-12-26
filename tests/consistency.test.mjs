@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import {experiment,day} from './review-fixture.mjs';
 import {openDatabase} from '../server/sqlite.mjs';
 import {workspaceApi} from '../server/api.mjs';
 import {hiveBoardApi} from '../server/hive-board.mjs';
@@ -12,8 +13,42 @@ function browser(files,env={}){
   return c;
 }
 
+test('DID references preserve the affected arm, placement and dated inputs without spreading the warning to another comparison',()=>{
+  const c=browser(['experiment-core','revenue','did','segment-model','segments','group-report','experiments',
+    'report-dates','report-review','experiment-summary','segment-overview','report-reference'],{reportToday:()=>'2026-12-12'});
+  const dates=vm.runInContext('reportDates',c);
+  const stage=experiment({arms:3,places:['卡片','推荐']});
+  for(const d of stage.sidDaily){
+    d.assignmentUnit='user';
+    d.assigned=d.sid.endsWith('0')?4000:3000;
+  }
+  const flagged=structuredClone(stage);
+  flagged.sidDaily.find(d=>d.sid.endsWith('2')&&d.date===day(6)&&d.placement==='卡片').assigned=15000;
+  const period={range:'filter',start:day(1),through:day(7),excluded:[day(6)]};
+  const view=(row,places)=>dates.project(c.workspacePlacementStage(row,{options:row.placements,selected:places}),period,'did');
+  const combined=view(flagged,flagged.placements);
+  const snapshot=c.workspaceSegmentOverview(combined);
+  const lines=c.didOverviewLines(snapshot,{analysisMetric:'cost',windowSpec:c.currentDidWindow(combined)});
+  assert.doesNotMatch(lines[1],/疑似分流异常/);
+  assert.match(lines[2],/实验 2.*干预前 3 天 \/ 后 2 天.*DID 不折算.*疑似分流异常.*卡片/);
+  assert.doesNotMatch(lines[2],/推荐|按入组量|计划估算/);
+  const quote=(row,place)=>{
+    const single=view(row,[place]),w=c.currentDidWindow(single);
+    const observation=c.didSources(single,w).find(o=>o.group.sid.endsWith('2')).key;
+    const {lines,facts}=c.workspaceDidQuote(single,row.id,w,observation);
+    return {lines:[...lines],didFacts:facts,observation};
+  };
+  const ref=quote(stage,'卡片'), prior=structuredClone(ref);
+  assert.doesNotMatch(ref.lines.at(-1),/疑似分流异常/);
+  assert.match(quote(flagged,'卡片').lines.at(-1),/疑似分流异常.*卡片/);
+  assert.deepEqual(quote(stage,'推荐'),quote(flagged,'推荐'));
+  assert.equal(c.workspaceDidChanged(ref,view(flagged,['卡片']),stage.id),true);
+  assert.equal(c.workspaceDidChanged(quote(flagged,'卡片'),view(flagged,['卡片']),stage.id),false);
+  assert.deepEqual(ref,prior);
+});
+
 test('workspace overview, detail, citations and freshness agree when an arm misses a day, including a true zero',()=>{
-  const c=browser(['group-report','experiments','did','segment-overview','report-reference','experiment-summary'],{
+  const c=browser(['experiment-core','group-report','experiments','did','segment-overview','report-reference','experiment-summary'],{
     knownArms:r=>r.experimentArms,trackPlacements:()=>['feed'],reportToday:()=>'2026-12-12',
     revDay:(date,n)=>new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10)
   });

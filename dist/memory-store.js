@@ -138,12 +138,14 @@ globalThis.FlowMemoryStore=(()=>{
       if(dup){
         if(c.op!=='capture')return {item:dup,replayed:true};
         const items=events.filter(n=>n.version===1&&n.capture?.id===c.eventId);
-        if(items.length!==c.parts.length||items.some((n,i)=>n.text!==c.parts[i].text||n.kind!==c.parts[i].kind||n.via!==c.via))
+        if(items.length!==c.parts.length||items.some((n,i)=>n.text!==c.parts[i].text||n.kind!==c.parts[i].kind||n.via!==c.via||n.analysisReceipt!==c.analysisReceipt))
           throw Error('记录已变化，请重新查看。');
         return {items,replayed:true};
       }
       if(row.archived)throw Error('已归档项目不能更新记录。');
       if(c.op==='capture'){
+        if(c.analysisReceipt&&(row.state!=='实验中'||!ProjectBrief.demoCurrent(row,c.analysisReceipt)))
+          throw Object.assign(Error('本机模拟数据已变化，请重新核对。'),{status:409});
         // Use the same per-project lock as ordinary saves and a single write.
         const added=FlowMemory.capture(c,{watchKey:ProjectFocus.watchKey(row),author:workspaceState.access?.viewer?.name||'演示访客',at:new Date().toISOString(),
           segment:hasLinkedExperiment(row)?activeSegment(row).number:null,personal:row.visibility==='private'},activityUuid);
@@ -172,6 +174,10 @@ globalThis.FlowMemoryStore=(()=>{
       }
       try{localStorage.setItem(storageKey,JSON.stringify([...events,item]));}
       catch{throw Error('浏览器未能保存记录，输入已保留。请检查本机存储空间。');}
+      for(const link of [item.doc,item.verificationDoc].filter(Boolean))try{
+        globalThis.ProjectEditions?.simulate(row,ProjectWriter.docs(row).find(d=>d.id===link.id),link.version);
+      }
+      catch{toast('手记已保存，本机空间不足，未能固定原文。');}
       return {item};
     }
     const retry=new Map();

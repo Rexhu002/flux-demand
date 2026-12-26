@@ -1,6 +1,12 @@
 # 自动化走查
 
-`node .github/qa/project-bridge.cjs outputs/qa/bridge` 在回环地址演练本地分析与如流接入。检查授权项目、重放、独立分析、早间简报、待收录隔离、复制前更新、切换记录、390 像素布局及演示环境无连接器请求。仅跑接口可执行 `node adapters/project/check.mjs`。
+`node .github/qa/project-decision-review.cjs outputs/qa/bridge` 也随 `project-bridge.cjs` 运行。合成分析中有 3 条未关联线索。记下决定并退出 Chromium 后由本地客户端回传 0 条和核查通过，验证同一提醒的原始、触发、最新和个人核对版本。检查约定拆分与撤销、过期点击、忽略后的恢复、授权撤销，以及 1360、390、320px 布局。截图在 `outputs/qa/bridge/decision/`。
+
+运行 `node scripts/build-worker.mjs` 后执行 `node .github/qa/project-review.cjs outputs/qa/reviews`。临时服务从两天 SID 观测出发，在 Chromium 分项确认决定和待办，完全退出浏览器后通过 HTTP 补齐第三天。只读连接先确认事件已落库，再重启服务，新会话核对目录计数、DID 基线、风险、暂缓、忽略和恢复。另在本地 SQLite 上调用构建后的 Worker 两次 `scheduled`，核对唯一事件和撤权。未连接托管 D1。
+
+先执行 `node scripts/build-worker.mjs`。`node .github/qa/project-bridge.cjs outputs/qa/bridge` 用本地 SQLite 验证生成的 Worker 读取问题和历史并拒绝应用令牌，再在回环地址演练本地分析与如流接入。检查授权项目、重放、独立分析、早间简报、待收录隔离、复制前回执变化、同项目多问题切换、同口径与其他口径历史、1360、390 和 320 像素布局、长问题名和撤权及演示环境无连接器请求。仅跑接口可执行 `node adapters/project/check.mjs`。
+
+上面的 `project-bridge.cjs` 还会另起临时实例执行 `project-analysis-notes.cjs`。可单独运行 `node .github/qa/project-analysis-notes.cjs outputs/qa/bridge`。覆盖 1360px 登录用户从分析到手记、跟进、周报和回查，390px 与 320px 仅本机演练。检查零值、新回传冲突、待产出、手记更正、已有草稿、历史版本、复制、下载、撤权和取消。所有数据均为模拟。
 
 `project-sense.cjs` 随项目记忆演练运行。用同一句话核对桌面和 375px 手机的分项、取消、回执、同次记录、相反决定、无问号查询、线索转跟进与同步稿。在模拟 DID 里验证 2/2 天不满足三天约定。`project-materials.cjs` 同时检查按问题排序不会勾选材料或请求模型。
 
@@ -90,6 +96,7 @@ node .github/qa/year.mjs --output outputs/qa/year.json
 npm ci --prefix .github/qa --ignore-scripts --no-audit --no-fund
 node scripts/build-worker.mjs
 node .github/qa/screens.cjs outputs/qa/ui
+node .github/qa/project-review.cjs outputs/qa/reviews
 node .github/qa/project-inbox.cjs outputs/qa/inbox
 node .github/qa/project-space.cjs outputs/qa/project-space
 node .github/qa/project-memory.cjs outputs/qa/project-memory
@@ -97,6 +104,26 @@ node .github/qa/report.mjs outputs/qa
 ```
 
 打开 `outputs/qa/index.html`，按尺寸展开，点击截图查看原图。可在最后一条命令末尾传入上次的 `year.json` 路径。主分支会尝试下载上一次成功推送的同规模结果，历史缺失时照常执行。GitHub Actions 的 `flowdesk-verification` 保留结果和截图 14 天，`flowdesk-year` 保留测量数据 30 天。首次接入没有历史对照。性能数据受机器与负载影响，仅用于趋势判断。历史文件仅解析已知数值，不能改变测试成败。
+
+## 项目承接、复核与公司隔离
+
+先运行 `node scripts/build-worker.mjs`。沿用上文的 Chromium 环境，在独立目录运行。仅使用内置模拟身份、临时 SQLite 和回环服务。Worker 演练使用构建产物与本机 SQLite 模拟 D1。实际托管定时触发仍需部署方核对。
+
+```sh
+node .github/qa/project-review.cjs outputs/qa/reviews
+node .github/qa/project-bridge.cjs outputs/qa/bridge
+node .github/qa/project-editions.cjs outputs/qa/editions
+node .github/qa/project-lineage.cjs outputs/qa/lineage
+node .github/qa/project-lineage-refresh.cjs
+node .github/qa/project-corrections.cjs outputs/qa/corrections
+node .github/qa/project-materials-receipt.cjs outputs/qa/materials
+node .github/qa/project-portability.cjs outputs/qa/preferences
+FLOWDESK_HISTORY_SCALE=320 node --test tests/project-history-scale.test.mjs
+node .github/qa/project-upgrade.mjs
+node .github/qa/project-upgrade.mjs 799efa1
+```
+
+`project-review` 包含关页补数、跟进和工作报告。`project-bridge` 验证按题分析、分页、决定与回执。`project-upgrade` 使用已提交的 HEAD 和本地 Git 历史，默认从 `f6a57ac` 演练。第二条路径需要本地有含 `799efa1` 的 V2 草稿历史。新旧版本分别启动，停用新增能力后核对旧数据及回退。不要把未提交的工作树改动计入该测试。
 
 ## 怎么看结果
 

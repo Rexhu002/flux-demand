@@ -9,7 +9,7 @@ function page(){
   const handlers=[];
   const ctx=vm.createContext({document:{addEventListener:(name,fn)=>{if(name==='submit')handlers.push(fn);},querySelectorAll:()=>[]},
     window:{addEventListener(){}},reportToday:()=>'2026-11-30',esc:s=>String(s??''),URL,crypto,icon:()=>'×',toast(){}});
-  for(const name of ['segment-model','segments','did','experiments','revenue','group-report','monitor-diagnostics','manual-tracking']){
+  for(const name of ['experiment-core','segment-model','segments','did','experiments','revenue','group-report','monitor-diagnostics','manual-tracking']){
     vm.runInContext(readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8'),ctx);
   }
   return {ctx,submit:handlers.at(-1)};

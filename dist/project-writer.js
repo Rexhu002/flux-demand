@@ -41,7 +41,7 @@ globalThis.ProjectWriter=(()=>{
   const newLink=r=>'<a class="outline" data-vw-new href="'+route(r,blankId(r))+'">'+icon('plus')+' 新建文档</a>';
   function prd(row){
     const url=safeHttpUrl(row.prdUrl);
-    return url?'<a class="vw-item" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+icon('docs')+'<span>打开外部 PRD<small>外部链接 · 未读取正文</small></span></a>':'';
+    return url?'<a class="vw-item" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+icon('docs')+'<span>打开外部 PRD<small>外部链接 · 未读取全文</small></span></a><div class="vh-materials" data-material-receipts hidden></div>':'';
   }
   function item(row,d,current){
     return '<a class="vw-item" href="'+route(row,d.id)+'" '+(current?'aria-current="page"':'')+'>'+icon('docs')+'<span>'+esc(d.title)+
@@ -86,11 +86,13 @@ globalThis.ProjectWriter=(()=>{
   }
   function reader(row,d,locked){
     return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+'</span><div>'+
+      (globalThis.ProjectHistory?.shared(row)?'<button type="button" class="v-link" data-open-editions aria-expanded="false">版本留存</button>':'')+
       (d.previous?act('previous','上一版','v-link'):'')+act('download','下载 MD','v-link')+
       (!locked&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'?
         act('follow',icon('flag')+' 记录跟进','outline'):'')+
       (!locked?act('archive',d.archived?'恢复文档':'归档','v-link')+(!d.archived?act('edit','编辑','primary'):''):'')+
-      '</div></div>'+ProjectExtract.panel(row,d,locked)+article(d,row);
+      '</div></div><section data-editions hidden class="vh-editions" aria-live="polite"></section>'+
+      (globalThis.ProjectLineage?.citationSlot(row,d)||'')+ProjectExtract.panel(row,d,locked)+article(d,row);
   }
   function editor(row,d,draft){
     const value=draft||d||{kind:'方案',title:'',body:''};
@@ -156,11 +158,12 @@ globalThis.ProjectWriter=(()=>{
   }
   function snapshotText(row,ref){
     const live=!ref.id;
+    const versions=[...new Set([...(ref.versions||[]),ref.overviewVersion,...(ref.checks||[]).map(c=>c.version)].filter(Boolean))];
     const meta=[live?'分析快照':'已引用快照',ref.time?activityTime(ref.time):ref.date,
       '第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',ref.method==='did'?'DID':'普通实验',
       ref.places?.join('、')].filter(Boolean).join(' · ');
     const lines=[meta,ref.period&&referencePeriodText(ref.period),...ref.lines,...(ref.coverage||[]),
-      ref.versions?.length?'配置版本 '+ref.versions.join('、'):''];
+      versions.length?'配置版本 '+versions.join('、'):''];
     if(!live)lines.push('[核对报告]('+reportShareLink(referenceLink(row,ref))+')');
     return lines.filter(Boolean).join('\n');
   }
@@ -191,23 +194,16 @@ globalThis.ProjectWriter=(()=>{
     if(!ref.lines.length)return;
     const days=projectCoverage(run,scope,method,groups);
     const available=method==='did'?run.overview.didPairs:run.overview.pairs;
-    const eligible=reportDates.inspect(b,b.start,b.through,[]);
-    const pairedThrough=groups.map(g=>g.date).filter(Boolean).sort().at(-1)||'';
-    const expected=run.arms.filter(a=>a.role==='control').length*run.arms.filter(a=>a.role==='treatment').length;
-    const incomplete=!!eligible.error||groups.length<available.length||!!run.overview.omittedDays?.length||
-      available.every(pair=>pair.split)&&expected>available.length||available.some(pair=>{
-      const v=pair.metricDays?.[ref.analysisMetric]||pair;
-      return method==='did'?v.pre!==eligible.pre||v.post!==eligible.post:v.n!==(run.eligible??eligible.post);
-    });
+    const check=ProjectFocus.reviewSnapshot({row,stage:scope,run,method,source,metric:ref.analysisMetric});
+    // Keep existing document fingerprints across the addition of ratio coverage.
+    const signature=method==='did'?available:available.map(({metricDays,...pair})=>pair);
     // The signature follows received observations, not a clock tick or a
     // fresh GET. A day with no results cannot reopen a handled reminder.
     const overviewKey=ProjectDocs.mark(stableReferenceJson([stage.number,method,source,ref.analysisMetric,
       [...ref.places].sort(),ref.versions,b.start,b.cut,b.preEnd,run.aggregation,
-      knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),available.map(stableReferenceJson).sort()]));
+      knownArms(stage).map(a=>[a.role,a.sid,a.share]).sort(),signature.map(stableReferenceJson).sort()]));
     const readings=groups.map(g=>({group:g.group,...projectMetricChange(g,ref.analysisMetric)}));
-    const pairedDays=ProjectFocus.pairedDays(available,ref.analysisMetric,method);
-    const snapshot={...ref,overviewKey,pairedThrough,incomplete,pairedDays,watchKey:ProjectFocus.watchKey(row),readings,metricLabel:experimentMetricSpec(run).label,
-      failed:!!run.placements?.some(p=>p.failed),
+    const snapshot={...check,...ref,overviewKey,readings,metricLabel:experimentMetricSpec(run).label,
       coverage:groups.map((g,i)=>g.group+' · '+days[i])};
     return forUpdate?ProjectUpdate.measurement({snapshot,stage,run,groups,days,bounds:b}):snapshot;
   }
@@ -274,8 +270,10 @@ globalThis.ProjectWriter=(()=>{
     const prior=d.previous?.version===version?d.previous:null;
     return '<div class="vw-tools"><span>引用版本 · v'+version+' · 只读</span>'+
       '<a class="v-link" href="'+esc(route(row,d.id))+'">查看当前版本 v'+d.version+icon('right')+'</a></div>'+
-      (prior?article(prior):'<div class="v-empty"><strong>没有保留 v'+version+' 的完整正文</strong>'+
-        '<p>文档保留当前和上一版。已摘录的句子仍可回到项目手记查看。</p></div>');
+      (globalThis.ProjectLineage?.citationSlot(row,d,version)||'')+
+      (prior?article(prior):globalThis.ProjectHistory?.shared(row)?
+        '<div data-editions="'+version+'" aria-live="polite"><div class="v-empty">正在核对留存版本…</div></div>':
+        '<div class="v-empty"><strong>没有保留 v'+version+' 的完整正文</strong><p>已摘录的句子仍可回到项目手记查看。</p></div>');
   }
   function render(row,id,locked,version=null){
     const list=docs(row),live=list.filter(d=>!d.archived),archive=list.filter(d=>d.archived);
@@ -315,6 +313,8 @@ globalThis.ProjectWriter=(()=>{
         }
         throw Error('未保存，请核对需求和网络后重试。');
       }
+      if(demoMode)try{globalThis.ProjectEditions?.localReferences(row,next);}
+      catch{toast('文档已保存，本机空间不足，未能固定引用。');}
       if(row.visibility!=='private')ProjectSync.announce(account,row.id);
     }finally{saving=false;}
   }
@@ -325,6 +325,8 @@ globalThis.ProjectWriter=(()=>{
     ProjectLibrary.directory(root,row);
     ProjectLibrary.arrive(row,d);
     const citations=ProjectCitations.mount(host,row);
+    globalThis.ProjectEditions?.mount(host,row,d,article,citations);
+    globalThis.ProjectLineage?.mountReferences(host,row,null,citations.initial);
     const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0,basis;
     function fields(form){

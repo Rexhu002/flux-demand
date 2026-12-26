@@ -19,6 +19,8 @@ const scenarios=[
   'snapshot','visit','model-fresh','paper','paper-follow','paper-pages','library',
   'directory','passage','sense'
 ];
+const requested=process.argv.find(v=>v.startsWith('--only='))?.slice(7).split(',');
+if(requested?.some(name=>!scenarios.includes(name)))throw Error('Unknown scenario in --only');
 const demoOnly=new Set(['story','reply','replacement','queue']);
 const sqliteOnly=new Set(['boundary','versions','materials','model-fresh','passage']);
 const multiTab=new Set(['sync','boundary','versions']);
@@ -200,7 +202,7 @@ async function basics(page,url,query,out){
 async function run(mode){
   const demo=mode==='demo';
   const dir=mkdtempSync(join(tmpdir(),'project-v2')),password=randomUUID();
-  const dest=process.argv.slice(2).find(arg=>arg!=='--serial');
+  const dest=process.argv.slice(2).find(arg=>!arg.startsWith('--'));
   const out=resolve(dest||'outputs/qa/project-memory',mode);mkdirSync(out,{recursive:true});
   const app=spawn(process.execPath,['server/local.mjs'],{cwd:resolve(__dirname,'../..'),env:{DATA_DIR:dir,PORT:'0',
     FLOWDESK_OWNER_PASSWORD:password}});
@@ -230,6 +232,7 @@ async function run(mode){
       await basics(page,url,query,out);
     }
     for(const name of scenarios){
+      if(requested&&!requested.includes(name))continue;
       if((demo?sqliteOnly:demoOnly).has(name))continue;
       if(page)await page.context().close();
       page=await fresh(multiTab.has(name));

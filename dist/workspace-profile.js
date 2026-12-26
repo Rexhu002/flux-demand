@@ -30,7 +30,7 @@ async function loadCompanyProfile(){
 }
 
 // Each observation keeps its demand, segment, placement and SID pair together.
-function yesterdayEvidence(records,date,profile){
+function yesterdayEvidence(records,date,profile,cpaThreshold=null){
   const evidence=[];
   for(const row of records){
     const status=reportDemandStatus(row,date);
@@ -45,16 +45,12 @@ function yesterdayEvidence(records,date,profile){
       evidence.push({...base,state:'仅留档',reason:cal.excluded.get(date)||'不在完整观测期'});continue;
     }
     if(!tests.length)evidence.push({...base,state:'待匹配',reason:'补充实验组与 SID'});
-    for(const arm of tests){
-      const paired=(stage.metricGroups||[]).filter(g=>g.sid===arm.sid&&controls.some(c=>c.sid===g.controlSid));
-      const places=stage.trackingPlacements??stage.placements??[];
-      const groups=places.length?paired.filter(g=>places.includes(g.placement)):paired;
-      if(paired.length&&!groups.length)continue;
-      const pair={...base,sid:arm.sid,armName:arm.name,strategy:arm.strategy,controlSid:controls.map(c=>c.sid).join('、')};
-      if(!groups.length)evidence.push({...pair,state:'待匹配',reason:'缺少该 SID 的对照配对报告'});
+    else if(!controls.length)evidence.push({...base,state:'待匹配',reason:'补充对照组与 SID'});
+    for(const {control:controlArm,treatment:arm,placement,groups} of configuredComparisons(stage,arms)){
+      const pair={...base,sid:arm.sid,armName:arm.name,strategy:arm.strategy,controlSid:controlArm.sid,placement};
+      if(!groups.length)evidence.push({...pair,state:'待匹配',reason:[placement,'缺少对照 SID '+controlArm.sid+' / 实验 SID '+arm.sid+' 的配对报告'].filter(Boolean).join(' · ')});
       for(const group of groups){
-        const controlArm=controls.find(c=>c.sid===group.controlSid);
-        const item={...pair,placement:group.placement,controlSid:group.controlSid,
+        const item={...pair,
           strategy:arm.strategy||group.change,controlStrategy:controlArm.strategy||group.controlStrategy};
         const obs=groupDays(stage,group,{start:date,through:date})[0];
         const delayed=delayedPartitionDates(stage,[arm.sid,group.controlSid]).has(date);
@@ -64,12 +60,13 @@ function yesterdayEvidence(records,date,profile){
         if(!obs||delayed){
           evidence.push({...item,state:'待出数',reason:delayed?'数据源标记分区延迟':group.days.some(d=>d.date===date)?'等待完整自然日数据':'尚无当日配对数据'});continue;
         }
-        const {metrics}=periodMetrics(group,[obs]);
+        const period=periodMetrics(group,[obs]),{metrics}=period;
         const {control:a,treatment:b,change}=metrics[key];
         const observed={...item,...metrics[key],metrics};
+        if(cpaThreshold!=null)observed.cpaMet=dailyChangeAtLeast(group,obs,period,'cpa','up',cpaThreshold);
         if(b===0 && a>0 && key==='cost')evidence.push({...observed,state:'零消耗',reason:'核对该 SID 的投放与消耗回传'});
         else if(change===null)evidence.push({...observed,state:'待核对',reason:'缺少可用分母、对照基数或分流量'});
-        else if((key==='cpa'?change:-change)>=profile.threshold)evidence.push({...observed,state:'指标异动',reason:'复核分流量、观测天数和转化指标'});
+        else if(dailyChangeAtLeast(group,obs,period,key,key==='cpa'?'up':'down',profile.threshold))evidence.push({...observed,state:'指标异动',reason:'复核分流量、观测天数和转化指标'});
         else evidence.push({...observed,state:'已核对',reason:'未达到跟进阈值'});
       }
     }

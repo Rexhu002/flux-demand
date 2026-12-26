@@ -1,0 +1,189 @@
+// Exercise a closed project, its original publication and the next project's
+// exact citation through the real loopback service. No company URL or token.
+const {chromium}=require('playwright-core');
+const {existsSync,mkdirSync,readFileSync}=require('node:fs');
+const {join,resolve}=require('node:path');
+const {randomUUID}=require('node:crypto');
+const assert=require('node:assert/strict');
+
+async function verify({url,password,owner,client,snapshot,result}){
+  const out=resolve(process.argv[2]||'outputs/qa/project-corrections');mkdirSync(out,{recursive:true});
+  const workspace=()=>owner('/api/workspace'),memory='/api/project-memory?id=1001';
+  const api=memory+'&view=corrections',next='/api/project-memory?id=1002&view=';
+  const values=(a,b)=>({'arm-1':a,'arm-2':b});
+  const receipt=await client.analysis(snapshot,{...result,analysisId:'verified-cost',generatedAt:new Date().toISOString(),
+    scope:{...result.scope,aggregation:'pooled_weighted'},question:{id:'valid-acquisition',label:'有效获客成本'},
+    qualityChecks:[{key:'dedup',label:'重复线索',unit:'条',value:0,status:'ok'}],limitations:[],inferences:[],recommendations:[],
+    facts:[{key:'valid-cpa',label:'有效 CPA',unit:'元',values:values(100000/692,102000/775)},
+      {key:'cpa',label:'普通 CPA',unit:'元',values:values(100000/954,102000/926)}]});
+  const decision='仅在原入口保留意向确认，附近列表独立复验。';
+  const n=(await owner(memory,{op:'capture',eventId:randomUUID(),demandVersion:(await owner(memory)).version,
+    analysisReceipt:receipt.id,parts:[{kind:'decision',text:decision}]})).items[0];
+  const change=async extra=>{
+    const {records,revision,access}=await workspace(),row=records.demands.find(r=>r.id===1001);
+    await owner('/api/workspace',{revision,assignmentRevision:access.assignmentRevision,
+      changes:[{c:'demands',k:'1001',v:{...row,...extra}}]});
+  };
+  const week={judgment:decision,nextStep:'先核对获客质量',hidden:false,pinned:false,analysisLinks:[{kind:'decision',id:n.id,version:1}]};
+  const monday=new Date(Date.now()+8*3600000);
+  monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+  await change({weeklyNotes:{[monday.toISOString().slice(0,10)]:week}});
+  const parentVersion=(await owner(memory)).version,demandVersion=(await owner('/api/project-memory?id=1002')).version;
+  const {edge}=await owner(next+'lineage',{op:'link',parent:'1001',parentVersion,demandVersion});
+  await owner(next+'citations',{op:'cite',edge,parentVersion,demandVersion,doc:'plan',edition:1,thread:n.id,version:1});
+  await change({state:'已结束'});
+  assert.equal((await workspace()).access.historyCorrections,true);
+  await assert.rejects(client.context('1001'),{status:404});
+  const detail=api+'&thread='+n.id+'&version=1',projectVersion=(await owner(memory)).version;
+  const later=async(base,sourceVersion,value)=>owner(api,{op:'revise',demandVersion:projectVersion,thread:n.id,version:1,
+    base,receipt:receipt.id,sourceVersion,key:'valid-cpa',values:values(100000/692,value)});
+  const executablePath=[process.env.CHROME_BIN,'/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&existsSync(p));
+  const browser=await chromium.launch({headless:true,executablePath});
+  const ctx=await browser.newContext({httpCredentials:{username:'owner',password},viewport:{width:1360,height:930},
+    locale:'zh-CN',timezoneId:'Asia/Shanghai'});
+  const page=await ctx.newPage(),errors=[],writes=[];
+  page.setDefaultTimeout(10000);
+  page.on('pageerror',e=>errors.push(e.message));
+  const weekly=await ctx.newPage();
+  weekly.on('pageerror',e=>errors.push(e.message));weekly.setDefaultTimeout(10000);
+  const snapshots=[];
+  await ctx.route('**/*',r=>{
+    const req=r.request(),u=new URL(req.url());
+    if(u.origin!==url)return r.abort();
+    if(req.method()!=='GET'&&/\/(workspace|agent|experiment-data|assistant)(\/|$)/.test(u.pathname)){
+      const snapshot=req.frame().page()===weekly&&u.pathname==='/api/workspace'&&req.postDataJSON()?.appendReport;
+      if(snapshot)snapshots.push(snapshot.mode);else writes.push(u.pathname);
+    }
+    return r.continue();
+  });
+  const base=url+'/?edition=v2#projects',q=s=>page.locator(s),panel=q('[data-vc-panel]');
+  const expect=pattern=>panel.getByText(pattern).first().waitFor();
+  const click=name=>panel.getByRole('button',{name,exact:true}).click();
+  const save=async name=>{
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('.vc-panel,.vc-inputs,.vc-table,form.vc-form')]
+      .filter(e=>e.clientWidth&&e.scrollWidth>e.clientWidth+2).map(e=>e.className)),[]);
+    await page.screenshot({path:join(out,name+'.png'),animations:'disabled'});
+  };
+  const notice=weekly.locator('[data-week-corrections]'),archive=weekly.locator('.snapshot-article');
+  const originalPath='#projects/1001/memory/'+n.id+'/v1';
+  async function checkEdition(pattern,name){
+    await weekly.bringToFront();
+    await weekly.locator('[data-report-library=live]').click();
+    await notice.getByText(pattern).waitFor();
+    await weekly.locator('#report-current-version').click();
+    await archive.getByText(pattern).waitFor();
+    assert.equal(await archive.locator('a[href="'+originalPath+'"]').innerText(),'核对决定 · v1');
+    assert.equal(await notice.locator('a').getAttribute('href'),'#projects/1001/follow/c-'+n.id+'-1');
+    assert.ok((await archive.innerText()).includes(decision));
+    assert.doesNotMatch(await notice.innerText(),/7\.11|有效 CPA|推荐卡排序/);
+    assert.equal(await notice.evaluate(el=>el.scrollWidth>el.clientWidth+2),false);
+    await weekly.screenshot({path:join(out,name+'.png'),animations:'disabled'});
+    await page.bringToFront();
+  }
+  try{
+    await weekly.goto(url+'/?edition=v2#reports');
+    const saved=weekly.locator('#report-save-status').getByText(/已自动存入报告历史/);
+    await saved.waitFor();await weekly.locator('[data-report-mode=week]').click();await saved.waitFor();
+    await weekly.locator('#report-current-version').click();
+    await archive.locator('a[href="'+originalPath+'"]').waitFor();
+    assert.deepEqual(snapshots,['day','week']);
+    const original=await workspace();
+    const report=original.records.reportHistory.find(r=>r.mode==='week');
+    assert.match(report.markdown,/核对决定 · v1/);
+    await page.bringToFront();
+    await page.goto(base+'/1001/follow');
+    await panel.getByText('查看依据').click();
+    await expect(/频控策略评审/);await expect(/1 版周报记录/);
+    assert.match(await panel.innerText(),/-8\.92%/);
+    const at=page.url();
+    await click('补充订正');
+    await panel.locator('[name=batch]').fill('source-2');
+    await panel.locator('[name=v1]').fill(String(102000/659));
+    const preview=panel.locator('[data-vc-preview]');
+    await preview.getByText('+7.11%').waitFor();
+    const numberEdited=await panel.locator('[name=v1]').inputValue();
+    await click('补充订正');
+    assert.equal(await panel.locator('[name=v1]').inputValue(),numberEdited);
+    assert.equal(await panel.locator('[name=batch]').inputValue(),'source-2');
+    const metric=panel.locator('select[name=metric]');
+    await metric.selectOption('cpa');
+    assert.equal(await metric.inputValue(),'valid-cpa','a metric change must not silently erase the edited number');
+    await expect(/已有未提交/);
+    assert.equal(await panel.locator('[name=v1]').inputValue(),numberEdited);
+    const published=panel.locator('[data-vc-links] details');
+    await published.locator('summary').click();
+    await published.getByText(/先核对获客质量/).waitFor();
+    assert.ok((await published.innerText()).includes(decision));
+    await published.locator('summary').click();
+    await preview.getByText('+7.11%').waitFor();
+    await save('01-preview');
+    await click('确认补充订正');
+    await expect(/依据已变/);await expect(/频控策略评审/);
+    assert.match(await panel.innerText(),/\+5\.08%/);
+    assert.equal((await owner(next+'citations')).items[0].state,'pending');
+    await checkEdition(/结项依据已订正，待复核/,'week-pending');
+    await panel.scrollIntoViewIfNeeded();await save('02-changed');
+    await page.goto(base);
+    await q('[data-vc-count]').getByText('1 条结项复核').waitFor();
+    await page.goto(base+'/attention');
+    await panel.getByText('核对变化').click();await expect(/已变/);
+    await click('暂缓一天');await expect(/恢复个人提醒/);
+    assert.equal((await owner('/api/project-memory?view=corrections&inbox=1')).total,0);
+    await click('恢复个人提醒');await expect(/忽略本次/);
+    await click('忽略本次');await expect(/恢复个人提醒/);
+    await click('恢复个人提醒');await expect(/忽略本次/);
+    await page.setViewportSize({width:375,height:844});
+    await panel.scrollIntoViewIfNeeded();await save('03-mobile');
+    await click('维持原决定');
+    await panel.locator('[name=reason]').fill('先核对本期入口');
+    await click('撤回原决定');
+    await click('忽略本次');
+    await expect(/已有未提交/);
+    assert.equal(await panel.locator('[name=reason]').inputValue(),'先核对本期入口');
+    assert.equal(await panel.locator('form').getAttribute('data-vc-form'),'maintain');
+    assert.equal((await owner('/api/project-memory?view=corrections&inbox=1')).total,1);
+    await later(1,'source-3',102000/650);
+    await click('确认维持原决定');
+    await expect(/没有覆盖/);
+    assert.equal((await owner(detail)).item.outcome,null);
+    await click('读取新版本并核对');await expect(/已切换到订正 2/);
+    assert.equal(await panel.locator('[name=reason]').inputValue(),'先核对本期入口');
+    await save('04-stale');
+    await click('确认维持原决定');await expect(/已维持原决定/);
+    assert.equal((await owner(next+'citations')).items[0].state,'reviewed');
+    await checkEdition(/订正后已维持原决定/,'week-reviewed');
+    await later(2,'source-4',102000/602);
+    await page.goto(base+'/1002/docs/plan');
+    await page.getByText(/依据已变，待复核/).first().waitFor();
+    await page.goto(at);
+    await click('撤回原决定');await click('确认撤回原决定');await expect(/已撤回原决定/);
+    await page.setViewportSize({width:320,height:788});
+    await panel.locator('[data-vc-history] summary').click();
+    await save('05-history');
+    assert.equal((await owner(next+'citations')).items[0].state,'withdrawn');
+    await weekly.setViewportSize({width:320,height:790});
+    await checkEdition(/原决定已撤回/,'week-withdrawn');
+    await weekly.bringToFront();
+    const portable=report.markdown.replace(originalPath,url+'/?edition=v2'+originalPath);
+    const exported=weekly.waitForEvent('download');
+    await weekly.locator('[data-archive-download]').click();
+    assert.equal(readFileSync(await (await exported).path(),'utf8'),portable);
+    await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin:url});
+    await weekly.locator('[data-archive-copy]').click();
+    await weekly.getByText('历史报告已复制').waitFor();
+    assert.equal(await weekly.evaluate(()=>navigator.clipboard.readText()),portable);
+    assert.deepEqual(snapshots,['day','week']);
+    await notice.locator('a').click();
+    await weekly.locator('[data-vc-panel]').getByText(/已撤回原决定/).first().waitFor();
+    console.log('PASS weekly preview and saved edition check the exact decision without changing the original or its exported text');
+    assert.equal((await owner(detail)).history.length,3);
+    assert.deepEqual((await workspace()).records,original.records);
+    assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+    console.log('PASS closed project v1 → v2 → concurrent v3 → maintain → v4 → withdraw. Original weekly evidence and child document remain unchanged.');
+  }catch(e){
+    console.error(await panel.innerText({timeout:500}).catch(()=>''),errors);
+    await page.screenshot({path:join(out,'failure.png')});throw e;
+  }finally{await browser.close();}
+}
+import('../../adapters/project/check.mjs').then(m=>m.rehearseProject(verify,{corrections:true})).catch(e=>{console.error(e);process.exitCode=1;});
