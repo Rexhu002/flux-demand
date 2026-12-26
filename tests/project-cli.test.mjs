@@ -81,7 +81,10 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     assert.equal(daily.demandVersion,review.demandVersion);
     assert.equal(daily.coverage.pairedDays,0);
     assert.equal(daily.attention.total,2);
-    assert.equal(daily.attention.items[0].key,signals.items[0].key);
+    for(const field of ['key','period','sourceLabel','generatedAt','receivedAt','attemptCount']){
+      assert.ok(signals.items[0][field]);
+      assert.deepEqual(daily.attention.items[0][field],signals.items[0][field]);
+    }
     assert.equal(daily.leadEvidence.state,'unconfigured');
     assert.equal(daily.checks.state,'missing_grant');assert.equal(daily.references.state,'missing_grant');
     assert.equal(daily.requiresHumanDecision,true);

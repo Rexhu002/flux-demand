@@ -788,6 +788,8 @@ test('attention inspects the fifth and eighth questions without changing the fou
   assert.deepEqual(data.items.map(i=>i.key),[records[4].key,records[7].key]);
   assert.equal(data.items[1].receipt,review.id);
   assert.equal(data.items[1].check.value,3);
+  assert.deepEqual(data.items[1].period,{startDate:'2020-11-20',endDate:'2020-11-22',
+    excludedDays:0,aggregation:'sid_macro_mean',armCount:2,placementCount:2});
   assert.deepEqual((await c.attention('1001')).items,data.items);
   assert.doesNotMatch(JSON.stringify(data),/recommendations|inferences|limitations|facts|jobRef|configVersion|sample-a|fingerprint|原始|scope/);
   await h.client.analysis(ctx,{...make(8),analysisId:'resolved'});

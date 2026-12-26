@@ -22,13 +22,14 @@ async function issues(client,id,review){
     requireMatch(total===p.total&&hasSource===p.hasSource);
     revision=part.revision;
     const local={review:0,wait:0};
-    for(const {kind,key,receipt,question,status,method,eligibleDays,coveredDays,dataThrough,baseline,check,summary} of part.items){
+    for(const {kind,key,receipt,question,status,method,period,sourceLabel,generatedAt,receivedAt,attemptCount,
+      eligibleDays,coveredDays,dataThrough,baseline,check,summary} of part.items){
       requireMatch(Object.hasOwn(counts,kind)&&typeof key==='string'&&key&&!seen.has(key));
       seen.add(key);
       local[kind]++;
       // Leave room for both pending work and risks, even on a crowded page.
-      if(++counts[kind]<=previewSize)items.push({kind,key,receipt,question,status,method,eligibleDays,
-        coveredDays,dataThrough,baseline,check,summary,page});
+      if(++counts[kind]<=previewSize)items.push({kind,key,receipt,question,status,method,period,sourceLabel,
+        generatedAt,receivedAt,attemptCount,eligibleDays,coveredDays,dataThrough,baseline,check,summary,page});
     }
     requireMatch(local.wait===p.wait&&local.review===p.review);
     checked+=p.checked;

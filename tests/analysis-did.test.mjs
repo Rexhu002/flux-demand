@@ -64,6 +64,11 @@ test('DID and ordinary receipts coexist with identical Skill / question; histori
   await client.analysis(context,missing);
   const changed=(await client.questions('1')).items.find(c=>c.latestAttempt.scope.did);
   assert.equal(changed.latestValidResult,null);assert.ok(changed.otherScopeResult.differences.includes('baselineExcluded'));
+  const [signal]=(await client.attention('1')).items;
+  assert.deepEqual(signal.period.did,{startDate:day(1),baselineEnd:day(3),intervention:day(4),excludedDays:1});
+  assert.equal(signal.period.startDate,day(5));assert.equal(signal.period.endDate,day(7));
+  assert.equal(signal.period.excludedDays,0);
+  assert.deepEqual(signal.baseline,{eligibleDays:2,coveredDays:1});
 });
 test('DID enforces both segments of paired evidence and never infers pre values from zero or missing arms',async t=>{
   const {b,context,client}=await setup(t);

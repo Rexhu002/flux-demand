@@ -248,9 +248,14 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
       if(!risk&&r.status==='ready')return;
       const kind=risk?'review':'wait';
       project[kind]++;
-      // Minimal pointers. No metrics, guard configuration, job ID, raw SID,
-      // document, recommendation or older result in this read surface.
-      return {...await identity(company,r,a),kind,receipt:a.id,method:a.scope.did?'did':'ordinary',
+      // A question can cover less than the project review. Carry the exact
+      // bounds, but no daily data, guard, job ID, SID or recommendation.
+      const {startDate,endDate,excludedDates,placements,armIds,aggregation,did}=a.scope;
+      const period={startDate,endDate,excludedDays:excludedDates?.length,placementCount:placements?.length,
+        armCount:armIds?.length,aggregation};
+      if(did)period.did={startDate:did.startDate,baselineEnd:did.baselineEnd,intervention:did.intervention,
+        excludedDays:did.excludedDates?.length};
+      return {...await identity(company,r,a),kind,receipt:a.id,method:did?'did':'ordinary',period,
         generatedAt:a.generatedAt,receivedAt:a.receivedAt,sourceLabel:a.sourceLabel,
         eligibleDays:a.eligibleDays,coveredDays:a.coveredDays,dataThrough:a.provenance.dataThrough,
         ...(a.baseline?{baseline:a.baseline}:{}),...(check?{check}:{}),
