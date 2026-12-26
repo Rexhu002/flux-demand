@@ -37,32 +37,90 @@ async function main(){
     const projects='/?edition=v2&demo=hive#projects';
     await page.goto(url+projects);
     await q('.v-table-row').first().waitFor();
-    const today=q('[data-vt-row="1001"]');
+    const today=q('[data-vt-row="1001"]'),day=q('[data-vt-act=day]');
+    const group=name=>q('[data-vt-act="tab-'+name+'"]'),backToProjects=()=>q('.v-crumb a[href="#projects"]').click();
+    const issue=key=>today.locator('a[href$="/q-'+key+'"]');
+    const selected=key=>q('[data-vb-question="'+key+'"][aria-pressed=true]');
+    const search=q('.v-list [aria-label="搜索项目"]');
+    async function captureHome(name){
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+      await page.waitForFunction(()=>document.getAnimations().every(a=>a.playState!=='running'||a.effect.getTiming().iterations===Infinity));
+      await page.waitForFunction(()=>![...document.querySelectorAll('.v-record[aria-busy=true]')].some(el=>el.getBoundingClientRect().top<innerHeight));
+      const fit=await page.evaluate(()=>({
+        width:innerWidth,content:document.documentElement.scrollWidth,rail:document.querySelector('#sidebar').getBoundingClientRect().right
+      }));
+      assert.equal(fit.width,page.viewportSize().width);
+      assert.ok(fit.content<=fit.width,'page overflow in '+name);
+      if(fit.width<=390)assert.ok(fit.rail<=1,'navigation covers '+name);
+      await shot(name);
+    }
     await today.getByText(/无法关联/).waitFor();
     assert.equal(await today.count(),1);
-    await shot('projects');
-    await today.locator('summary').click();
-    await today.getByText(/点击变化/).waitFor();
-    await q('[data-vt-act=tab-wait]').click();
+    assert.match(await today.innerText(),/无法关联\s*3\s*条/);
+    assert.match(await today.innerText(),/点击变化.*待产出/);
+    assert.equal(await today.locator('details[open]').count(),0);
+    await captureHome('projects');
+    // The disclosure names the secondary question even before expansion.
+    await today.locator('summary').press('Enter');
+    await page.keyboard.press('Tab');
+    await issue('clicks').and(q(':focus')).waitFor();
+    assert.match(await today.innerText(),/上次.*未代入/);
+    await captureHome('today-expanded');
+    await page.keyboard.press('Enter');
+    await selected('clicks').waitFor();
+    await page.goBack();
+    await issue('clicks').and(q(':focus')).waitFor();
+    await group('wait').click();
     await today.getByText('看覆盖').click();
-    await q('[data-vb-question=clicks][aria-pressed=true]').waitFor();
-    await page.goto(url+projects);
-    await today.getByText(/无法关联/).waitFor();
-    await q('[data-vt-act=tab-review]').click();
-    await q('[data-vt-act=day]').click();
+    await selected('clicks').waitFor();
+    assert.match(await selected('clicks').innerText(),/待产出/);
+    assert.match(await q('.vb-reference').innerText(),/上次同口径结果.*未代入本次/);
+    await shot('today-clicks');
+    await backToProjects();
+    await issue('clicks').and(q(':focus')).waitFor();
+    assert.equal(await group('wait').getAttribute('aria-pressed'),'true');
+    await group('review').click();
+    await issue('quality').click();
+    await selected('quality').waitFor();
+    await backToProjects();
+    await issue('quality').and(q(':focus')).waitFor();
+    assert.equal(await group('review').getAttribute('aria-pressed'),'true');
+    // A different project is the only directory hit. It must not join the preview.
+    await search.fill('信息流广告频控优化');
+    assert.equal(await q('.v-table-row').count(),1);
+    assert.match(await q('.v-table-row').innerText(),/信息流广告频控优化/);
+    assert.match(await day.innerText(),/带入日会\s*·\s*1$/);
+    await day.click();
     await q('[data-vb-summary]').getByText(/已选 1 项/).waitFor();
+    assert.deepEqual(await q('[data-vb-id]:checked').evaluateAll(nodes=>nodes.map(el=>el.dataset.vbId)),['1001']);
     await q('[data-vb=copy]').click();
     await q('.vb-review').waitFor();
     assert.match(await q('.vb-review').innerText(),/推荐卡排序/);
     assert.doesNotMatch(await q('.vb-review').innerText(),/信息流广告频控优化/);
     await shot('today-to-day');
-    await page.goto(url+projects);
-    await today.getByText(/无法关联/).waitFor();
+    await backToProjects();
+    await day.and(q(':focus')).waitFor();
+    assert.equal(await search.inputValue(),'信息流广告频控优化');
+    await search.fill('搜索空态示例');
+    await q('.v-empty').getByRole('button',{name:'清空搜索'}).click();
+    assert.equal(await search.inputValue(),'');
+    assert.ok(await search.evaluate(el=>el===document.activeElement));
+    assert.equal(await group('review').getAttribute('aria-pressed'),'true');
+    await page.setViewportSize({width:390,height:844});
+    await captureHome('today-phone');
+    await group('all').click();
+    if(await today.locator('details[open]').count())await today.locator('summary').click();
     await page.setViewportSize({width:320,height:760});
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await shot('today-narrow');
+    await page.keyboard.press('Home');
+    await captureHome('today-narrow');
+    const actions=q('[data-vt-row] .vt-primary');
+    assert.equal(await actions.count(),4);
+    assert.ok(await actions.evaluateAll(els=>els.every(el=>{
+      const rect=el.getBoundingClientRect();
+      return rect.top>=0&&rect.bottom<=innerHeight&&rect.width>0&&rect.height>0;
+    })));
     await page.setViewportSize({width:1360,height:840});
-    console.log('PASS today groups a project once, opens the pending question, carries the filtered project into an unsent daily draft, and fits at 320px');
+    console.log('PASS today groups by project, follows both issues, restores focus and filters, limits the unsent draft and fits 1360/390/320px');
     await q('[data-v-scope="已结束"]').click();await today.waitFor();
     await q('[data-v-scope="进行中"]').click();
     await q('.v-list [aria-label="搜索项目"]').fill('推荐卡排序');
@@ -251,8 +309,54 @@ async function main(){
     const result=await query();
     assert.equal(result.records.demands[0].projectDocs.length,1);
     assert.equal(result.records.demands[0].projectDocs[0].body,'仅测试用数据库');
-    assert.deepEqual(errors,[]);
     console.log('PASS project navigation, stage continuity, draft recovery, Markdown, history, responsive views, project isolation and SQLite persistence');
+
+    // In-memory demo only. A focus hint must never replay a list of eligible
+    // projects or let a late response change another account's selection.
+    await page.goto(url+projects);
+    await today.getByText(/无法关联/).waitFor();
+    await page.evaluate(()=>{
+      const scheduled=rows.find(r=>r.id===1004);
+      for(let i=1;i<=7;i++)rows.push({...structuredClone(scheduled),id:2000+i,title:'附加排期 '+i,rank:125+i});
+      ProjectSpace.render();
+    });
+    await group('due').click();
+    await q('[data-vt-act=next]').click();
+    const ids=()=>q('[data-vt-row]').evaluateAll(nodes=>nodes.map(e=>e.dataset.vtRow));
+    const onPage=await ids();
+    assert.equal(onPage.length,4);
+    await page.evaluate(id=>{rows.find(r=>String(r.id)===id).visibility='private';},onPage[0]);
+    await day.click();
+    await q('[data-vt]').getByText(/项目范围已变化/).waitFor();
+    assert.equal(await q('[data-vb-summary]').count(),0);
+    assert.match(await day.innerText(),/3$/);
+    await day.click();
+    await q('[data-vb-summary]').getByText(/已选 3 项/).waitFor();
+    const picked=await q('[data-vb-id]:checked').evaluateAll(nodes=>nodes.map(e=>e.dataset.vbId));
+    assert.deepEqual(picked.sort(),onPage.slice(1).sort());
+    await backToProjects();
+    await day.and(q(':focus')).waitFor();
+    assert.deepEqual(await ids(),onPage);
+    assert.equal(await group('due').getAttribute('aria-pressed'),'true');
+    await page.evaluate(()=>{
+      const read=ProjectBrief.readBrief;
+      ProjectBrief.readBrief=async(...args)=>{
+        ProjectBrief.readBrief=read;
+        throw Object.assign(new Error('denied'),{status:403});
+      };
+      ProjectSpace.render();
+    });
+    await q('[data-vt]').getByText(/无权查看/).waitFor();
+    assert.equal(await today.count(),0);
+    assert.equal(await q('[data-vt-act=retry]').count(),0);
+    await page.evaluate(()=>{workspaceState.access.publicReadOnly=true;ProjectSpace.render();});
+    await search.fill('空结果与只读演练');
+    await q('.v-empty').getByRole('button',{name:'清空搜索'}).waitFor();
+    assert.equal(await q('[data-vt],[data-v2=create],.v-lead a[href="#projects/morning"]').count(),0);
+    await page.setViewportSize({width:320,height:760});
+    await captureHome('today-readonly');
+    assert.deepEqual(errors,[]);
+    console.log('PASS current page only, changed permissions, no stale results and a read-only directory');
 
   }catch(e){
     if(page){

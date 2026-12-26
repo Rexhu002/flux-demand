@@ -100,12 +100,17 @@ globalThis.ProjectSpace=(()=>{
 
     const cards=shortcuts(3);
     const filters=['进行中','待处理','已结束','已归档','全部'];
-    const header='<div class="v-line v-lead"><div><h1>项目空间 <small>V2.1</small></h1><p>在办 '+current.length+' 项 · 今天及逾期待处理 '+current.filter(c=>c.due).length+' 项</p></div>'+
-      '<div class="v-tools">'+(globalThis.ProjectBrief?.link()||'')+ProjectAttention.link()+btn('pool',icon('calendar')+' 需求池与排期')+(canCreate()?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
-    return header+(globalThis.ProjectToday?.slot()||'')+(cards?'<nav class="v-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
+    const writable=canCreate();
+    const briefLink=globalThis.ProjectBrief?.link()||'',attentionLink=ProjectAttention.link();
+    const secondaryTools=briefLink+attentionLink+btn('pool',icon('calendar')+' 需求池与排期');
+    const singleTool=!writable&&!briefLink&&!attentionLink;
+    const summary=workspaceState.access?.publicReadOnly?'':'<p>在办 '+current.length+' 项 · 今日及逾期 '+current.filter(c=>c.due).length+' 项</p>';
+    const header='<div class="v-line v-lead vd-lead'+(singleTool?' vd-lead-compact':'')+'"><div class="vd-head-main"><h1>项目空间</h1>'+summary+'</div>'+
+      '<div class="v-tools vd-tools"><div class="vd-nav-tools">'+secondaryTools+'</div>'+(writable?btn('create',icon('plus')+' 新建项目','primary'):'')+'</div></div>';
+    return header+(globalThis.ProjectToday?.slot()||'')+(cards?'<nav class="v-resume vd-resume" aria-label="最近打开"><button type="button" aria-haspopup="dialog" class="v-link" data-v2="recent">最近打开'+
       icon('down')+'</button><div class="v-recent-grid">'+cards+'</div></nav>':'')+
-      '<section class="v-card v-list"><div class="v-line"><div class="v-scopes">'+filters.map(s=>'<button type="button" data-v-scope="'+s+'" aria-pressed="'+(scope===s)+'">'+s+'</button>').join('')+
-      '</div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';
+      '<section class="v-card v-list vd-directory" aria-label="项目目录"><div class="v-line vd-dir-bar"><div class="vd-dir-left"><h2>项目目录</h2><div class="v-scopes" role="group" aria-label="项目状态范围">'+filters.map(s=>'<button type="button" data-v-scope="'+esc(s)+'" aria-pressed="'+(scope===s)+'">'+esc(s)+'</button>').join('')+
+      '</div></div><label class="v-search">'+icon('search')+'<input type="search" placeholder="项目、编号、负责人" aria-label="搜索项目" value="'+esc(q)+'"></label></div><div data-v-results></div></section>';
   }
   function recordCell(row,note,issue,feedback){
     if(issue)return '<button class="v-link" '+(issue==='changed'?'data-v-recheck':'data-v-retry')+'="'+row.id+'" type="button">'+
@@ -137,9 +142,11 @@ globalThis.ProjectSpace=(()=>{
       selected.map(r=>'<div class="v-table-row">'+link(path(r),'<strong>'+esc(r.title)+'</strong><small>AD-'+r.id+' · '+esc(r.priority)+' · '+esc(r.cat)+'</small>','v-name')+
         '<div>'+status(r)+'</div><span class="v-owner">'+esc(demandOwnerText(r))+'</span><div class="v-step">'+next(map.get(r.id)?.lead)+
         '<span data-memory-row="'+r.id+'"></span></div><div class="v-record" data-v-record="'+r.id+'" aria-busy="true"></div></div>').join(''):
-      elsewhere?'<div class="v-empty"><strong>「'+scope+'」中没有匹配的项目</strong><p role="status">其他范围有 '+elsewhere+' 项匹配</p>'+
-        btn('all-matches','查看全部匹配')+'</div>':
-      empty('当前没有匹配的项目',keyword?'换个关键词试试。':scope==='待处理'?'今天没有到期的跟进或排期。':'可以切换范围查看其他项目。');
+      elsewhere?'<div class="v-empty vd-empty"><span class="vd-empty-icon" aria-hidden="true">'+icon('search')+'</span><strong>「'+esc(scope)+'」中没有匹配的项目</strong><p role="status">其他范围有 '+elsewhere+' 项匹配</p><div class="vd-empty-actions">'+
+        btn('all-matches','查看全部匹配')+btn('clear-search','清空搜索')+'</div></div>':
+      keyword?'<div class="v-empty vd-empty"><span class="vd-empty-icon" aria-hidden="true">'+icon('search')+'</span><strong>当前没有匹配的项目</strong><p role="status">换个关键词试试</p><div class="vd-empty-actions">'+
+        btn('clear-search','清空搜索')+'</div></div>':
+      empty('当前没有匹配的项目',scope==='待处理'?'今天没有到期的跟进或排期。':'可以切换范围查看其他项目。');
     const rendered=new WeakMap();
     MemoryPanel.directory(target,selected,(node,row,note,issue)=>{
       const cell=node.closest('.v-table-row').querySelector('.v-record');
@@ -300,6 +307,14 @@ globalThis.ProjectSpace=(()=>{
       if(!row)return;
       b.disabled=true;
       void reload(row,()=>b.isConnected).catch(error=>toast(error.message)).finally(()=>{b.disabled=false;});
+      return;
+    }
+    if(b.dataset.v2==='clear-search'){
+      q='';
+      const input=$('#project-space .v-list .v-search input[type=search]');
+      if(input)input.value='';
+      results();
+      input?.focus({preventScroll:true});
       return;
     }
     if(b.dataset.vScope||b.dataset.v2==='all-matches'){
