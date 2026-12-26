@@ -152,7 +152,8 @@ const reportData=(()=>{
       const b=did?net?.actual??(net?net.reference+net.effect:null):overviewValue(p.b,key);
       const diff=did?net?.effect:Number.isFinite(a)&&Number.isFinite(b)?b-a:null;
       const lift=Number.isFinite(diff)&&a>0?diff/a:null;
-      const days=p.metricDays?.[key]||p;
+      // Ordinary ratios use cumulative totals, including paired days with a zero denominator.
+      const days=did?p.metricDays?.[key]||p:p;
       const control=overviewArm(run,p.control),treatment=overviewArm(run,p.treatment);
       const flow=!did&&typeof reportReview!=='undefined'?reportReview.assess(run,p):null;
       return {id:JSON.stringify([p.control,p.treatment,!!p.split]),control,treatment,days,a,b,diff,lift,flow};

@@ -171,7 +171,7 @@ function workspaceDidComparisons(row,w){
   return available.map(o=>didComparison(w,o.label,o.key,metric=>
     didObservations(row,{...w,observationSource:o.key,metric:metric.label,unit:metric.unit},cache)));
 }
-function didPanel(row,readOnly=false,pair="",observation=""){
+function didPanel(row,readOnly=false,pair="",observation="",allPairs=false){
   const w=didAnalysisWindow(row,currentDidWindow(row)),head=didPanelHeader(row,readOnly,w);
   if(!w||!validDidWindow(w))return head+didWindowHint(row,readOnly);
   const chosen=w.observationSource,comparisons=workspaceDidComparisons(row,w);
@@ -182,26 +182,33 @@ function didPanel(row,readOnly=false,pair="",observation=""){
   };
   const place=p=>sources.find(s=>s.key===p.key)?.group.placement||'';
   const matches=pair?sources.filter(o=>JSON.stringify([true,o.group.controlSid,o.group.sid])===pair&&comparisons.some(p=>p.key===o.key)):[];
-  const requested=pair==='[false,"control","treatment"]'?'daily':matches.length===1?matches[0].key:null;
   // A saved observation distinguishes the same SID pair on different placements.
-  const selected=observation?comparisons.findIndex(o=>o.key===observation&&(o.key==='daily'||sources.some(s=>s.key===o.key))):
-    pair?comparisons.findIndex(o=>o.key===requested):chosen?comparisons.findIndex(o=>o.key===chosen):0;
-  const picker=comparisons.length?'<label class="report-group-choice" '+(comparisons.length===1&&selected>=0?'hidden':'')+'>比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>请确认版位和分组</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
-  return '<section class="did-comparisons"><did-focus hidden></did-focus>'+picker+head+didMatrix(comparisons,w,row.reportOrder)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-placement="'+esc(place(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
+  const requested=pair==='[false,"control","treatment"]'?'daily':
+    matches.length===1?matches[0].key:matches.find(o=>o.key===observation)?.key;
+  const all=allPairs&&trackPlacements(row).length>1;
+  const selected=all?-1:pair?comparisons.findIndex(o=>o.key===requested):
+    observation?comparisons.findIndex(o=>o.key===observation&&(o.key==='daily'||sources.some(s=>s.key===o.key))):
+    chosen?comparisons.findIndex(o=>o.key===chosen):0;
+  // A combined quote can identify the arm pair without choosing any one placement's detail.
+  const combined=all||selected<0&&matches.length>1&&new Set(matches.map(o=>o.group.placement)).size===matches.length;
+  const initial=combined?' data-overview-pair="'+esc(pair)+'"':'';
+  const prompt=combined?'选择版位查看明细':'请确认版位和分组';
+  const picker=comparisons.length?'<label class="report-group-choice" '+(comparisons.length===1&&selected>=0?'hidden':'')+'>比较分组 <select data-did-detail>'+(selected<0?'<option selected disabled>'+prompt+'</option>':'')+comparisons.map((p,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>':'';
+  return '<section class="did-comparisons"><did-focus hidden'+initial+'></did-focus>'+picker+head+didMatrix(comparisons,w,row.reportOrder)+comparisons.map((p,i)=>'<div data-did-result="'+i+'" data-pair="'+esc(overviewKey(p))+'" data-placement="'+esc(place(p))+'" data-observation="'+esc(p.key)+'" '+(selected===i?'':'hidden')+'>'+didComparisonDetail(w,p)+'</div>').join('')+'</section>';
 }
-function syncDidFocus(section){
+function syncDidFocus(section,overviewPair='unmatched'){
   const current=section.querySelector('[data-did-result]:not([hidden])');
   focusStrategyMatrix(section.querySelector('.strategy-matrix table'),current?.dataset.observation);
   const workspace=section.closest('[data-workspace-report]');
   if(workspace){
     const picker=workspace.querySelector('.report-group-choice');
     if(picker&&picker.parentElement!==workspace)workspace.prepend(picker);
-    workspace.dataset.focusPair=current?.dataset.pair||'';
+    workspace.dataset.focusPair=current?.dataset.pair??overviewPair;
     markReportPair(workspace);
   }
 }
 if(typeof customElements!=='undefined')customElements.define('did-focus',class extends HTMLElement{
-  connectedCallback(){queueMicrotask(()=>{if(this.isConnected)syncDidFocus(this.closest('.did-comparisons'));});}
+  connectedCallback(){queueMicrotask(()=>{if(this.isConnected)syncDidFocus(this.closest('.did-comparisons'),this.dataset.overviewPair);});}
 });
 document.addEventListener('change',event=>{
   if(!event.target.matches?.('[data-did-detail]'))return;

@@ -7,7 +7,7 @@ module.exports=async function daily({page,base,shot}){
   const {experiment}=await import('../../tests/review-fixture.mjs');
   const q=s=>page.locator(s);
   const workspace=async()=> (await page.request.get(base+'/api/workspace')).json();
-  const getRow=async()=> (await workspace()).records.demands.find(r=>r.id===3);
+  const getRow=async(id=3)=> (await workspace()).records.demands.find(r=>r.id===id);
   const projects=base+'/?edition=v2#projects/';
   const ordinary={...experiment({did:false,places:['详情页','推荐卡']}),id:3,title:'共享项目测试'};
   // One anomalous day changes raw lift from 0% to +100% in 详情页.
@@ -15,8 +15,10 @@ module.exports=async function daily({page,base,shot}){
   const plain={id:2,title:'报表字段调整',owner:'',created:'2025-01-05',updated:'2025-01-05',
     state:'开发中',priority:'P1 高',cat:'广告体验',logs:[]};
   const missing={...ordinary,id:4,title:'尚待产出的项目',sidDaily:[]};
+  const did={...experiment({places:['入口一','入口二'],arms:3}),id:5,title:'多组与多版位'};
+  for(const d of did.sidDaily)d.spend=d.sid.endsWith('-2')&&['2025-01-05','2025-01-07'].includes(d.date)?30:10;
   const setup=await page.request.post(base+'/api/workspace',{data:{revision:(await workspace()).revision,
-    changes:[plain,ordinary,missing].map(v=>({c:'demands',k:String(v.id),v}))}});
+    changes:[plain,ordinary,missing,did].map(v=>({c:'demands',k:String(v.id),v}))}});
   assert.equal(setup.status(),200,await setup.text());
   await page.setViewportSize({width:1360,height:860});
   await page.reload();
@@ -103,4 +105,32 @@ module.exports=async function daily({page,base,shot}){
   assert.deepEqual((await getRow()).reportReferences,[ref]);
   assert.deepEqual((await getRow()).sidDaily,ordinary.sidDaily);
   console.log('PASS same 1/2 placements and 2/3 dates across before/after, XLSX, citation, daily, weekly, link-back and reset');
+
+  await page.goto(projects+'5/experiments');
+  await q('.v-data [data-experiment-link]').click();
+  const picker=report.locator('[data-did-detail]'),label='实验 2 相对 对照 · 入口二';
+  await picker.selectOption({label});
+  await report.locator('.rd-open').click();
+  await q('.rd-modal[open] [data-rd-date="2025-01-06"]').click();
+  await q('.rd-modal[open] [data-rd-apply]').click();
+  assert.equal(await picker.locator('option:checked').textContent(),label);
+  await report.locator('[data-intent=cite]').click();
+  await cite.locator('[name=meeting]').check();await cite.locator('[name=week]').check();
+  await cite.locator('[type=submit]').click();await cite.waitFor({state:'hidden'});
+  const [combined]=(await getRow(5)).reportReferences;
+  assert.deepEqual(combined.places,did.placements);
+  assert.deepEqual(combined.period.excluded,['2025-01-06']);
+  assert.match(combined.lines.join(' '),/实验 2 对比 对照.*干预前 3 天 \/ 后 2 天.*净变化 \+40 元/);
+  assert.doesNotMatch(combined.lines.join(' '),/实验 1/);
+  await report.locator('[data-reference-week]').click();
+  await q('#work-reports .brief-reference').filter({hasText:'入口二'}).first().locator('[data-open-reference]').click();
+  await report.locator('reference-comparison').getByText('与引用时一致').waitFor();
+  const [xlsx]=await Promise.all([page.waitForEvent('download'),report.locator('[data-report-xlsx]').click()]);
+  const file=readFileSync(await xlsx.path());
+  for(const term of ['入口一','入口二','实验 2','2025-01-06','探索性筛选'])assert.ok(file.includes(term),term);
+  assert.ok(!file.includes('实验 1'));await xlsx.delete();
+  await report.locator('.rd-reset').click();
+  assert.deepEqual((await getRow(5)).reportReferences,[combined]);
+  assert.deepEqual((await getRow(5)).sidDaily,did.sidDaily);
+  console.log('PASS workspace DID preserves the selected arm across date filtering, combined weekly citation, XLSX and reset');
 };

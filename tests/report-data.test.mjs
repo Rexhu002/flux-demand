@@ -362,3 +362,18 @@ test('multi-placement DID references freeze the paired overview, dates and metho
   await assert.rejects(x.externalOverviewRecheck('alpha',row,stage,{...ref,windowSpec:{...w,intervention:'2026-12-06'}}),/窗口已变更/);
   assert.equal(requests.length,2);
 });
+
+test('ordinary cumulative CPA retains the full paired window in the overview, citation and Excel even on a zero-conversion day',()=>{
+  const c=session(),days=['2026-12-02','2026-12-03','2026-12-04'];
+  const stage={number:1,start:'2026-12-01',expStart:days[0],expEnd:days[2],placements:['推荐'],analysisMetric:'cpa',
+    experimentArms:[{role:'control',sid:'A',name:'对照'},{role:'treatment',sid:'B',name:'实验'}],
+    sidDaily:days.flatMap(date=>['A','B'].map(sid=>({date,sid,placement:'推荐',impressions:100,clicks:10,spend:sid==='A'?10:30,
+      deep:sid==='B'&&date===days[0]?0:2,updatedAt:'2026-12-06T00:00:00Z'})))};
+  const period={range:'filter',start:days[0],through:days[2],excluded:[days[1]]};
+  const run=c.workspaceSegmentOverview(c.reportDates.project(stage,period,'ordinary'));
+  assert.equal(run.overview.pairs[0].metricDays.cpa.n,1); // Only one day supports a daily CPA review.
+  assert.match(c.overviewPanel(run,1,'ordinary'),/2026-12-02 至 2026-12-04 · 2 个完整日/);
+  assert.match(c.overviewQuoteLines(run,'cpa')[0],/2026-12-02 至 2026-12-04（2 个完整日）.*CPA 5 元 \/ 30 元/);
+  const row=c.reportData.summary(run,scope).rows.find(r=>r[2]==='CPA');
+  assert.deepEqual([...row.slice(3,6),row[6][0],row[7][0]],[days[0],days[2],2,5,30]);
+});

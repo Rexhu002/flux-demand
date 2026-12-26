@@ -105,7 +105,7 @@ function markReportPair(container){
   }
   const focus=container.querySelector('.experiment-focus');
   if(focus){
-    const pair=container.dataset.focusPair|| (container.querySelector('.report-group-choice option:disabled:checked')?'unmatched':'');
+    const pair=container.dataset.focusPair??(container.querySelector('.report-group-choice option:disabled:checked')?'unmatched':'');
     focus.innerHTML=overviewObservation(JSON.parse(focus.dataset.readings),pair,container.dataset.focusControl);
     const selection=container.querySelector('[data-report-focus]');
     if(selection)selection.value=pair||'';
@@ -128,7 +128,7 @@ function overviewPanel(run,segment,method,subset=null,order,focusPair=''){
       a[key]=overviewValue(p.a,key);b[key]=overviewValue(p.b,key);
     }
     const control=overviewArm(run,p.control),name=overviewArm(run,p.treatment);
-    const days=p.metricDays?.[primary]||(did&&!p.values?.[primary]?{pre:0,post:0}:p);
+    const days=did?p.metricDays?.[primary]||(!p.values?.[primary]?{pre:0,post:0}:p):p;
     const range=(days.first&&days.last?days.first+' 至 '+days.last+' · ':'')+
       (did?overviewMetrics[primary]+' 有效日 · 干预前 '+days.pre+' 天 / 后 '+days.post+' 天':p.n+' 个完整日');
     const label=name+' 对比 '+control;
