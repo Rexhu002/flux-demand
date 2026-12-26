@@ -79,9 +79,13 @@ export async function inspectProject(client,company,id){
   const history=historyGrants.every(k=>grants.has(k));
   const attention=!analysis?absent():!review.active?{state:'inactive'}:await issues(client,id,review);
   const evidence=history?references(await client.referenceChecks(id),review):absent();
-  // These authorized reads do not share a database transaction. Reopen
-  // the review after collecting pages to catch measurement or grant changes.
+  // These reads have no shared transaction. A replacement receipt, a producer
+  // revocation or an upstream privacy change need not edit the local demand.
+  // Recheck each independent snapshot after collection. The first page's
+  // revision covers the full index; never append the verification page.
   if(history||analysis&&review.active)requireMatch(JSON.stringify(review)===JSON.stringify(await lookup(id)));
+  if(evidence.revision)await client.referenceChecks(id,{revision:evidence.revision});
+  if(attention.revision)await client.attention(id,{revision:attention.revision});
   const {demandVersion,active,asOf,timezone,coverage,leadEvidence}=review;
   const {segment,method,analysisMetric,source,versions,aggregation,places,period,expected,baselineDays,
     pairedDays,pairedThrough,required,comparable,incomplete,failed,failedPlaces,gaps,allocation,risk}=coverage;

@@ -849,11 +849,12 @@ test('inspection reads granted sections only, bounds long scans and rejects edit
   const producers=['a','b'].map(k=>({...app,id:'test-'+k,token:k.repeat(40),actions:['project.context.read','analysis.submit']}));
   const h=await host(t,[app,...producers]),info=await h.client.context('1001');
   let onPage;
-  const calls=[];
+  const calls=[],pages=[];
   const client=projectClient({...app,url},async(u,init)=>{
     assert.equal(init.method,'GET');
     const path=u.pathname.slice(prefix.length);
     calls.push(path);
+    if(path==='analysis-results')pages.push([Number(u.searchParams.get('page')),u.searchParams.get('revision')]);
     const response=await h.send(u,init);
     if(onPage&&path==='analysis-results')await onPage();
     return response;
@@ -867,12 +868,12 @@ test('inspection reads granted sections only, bounds long scans and rejects edit
     const source=projectClient({...producer,url},h.send),ctx=await source.context('1001');
     for(let i=1;i<=96;i++)await source.analysis(ctx,{...analysis(ctx,'bulk-'+i),question:question('bulk-'+i)});
   }
-  calls.length=0;
+  pages.length=0;
   const {attention}=await client.inspect('1001');
   assert.equal(attention.state,'partial');
   assert.deepEqual([attention.total,attention.checked,attention.review,attention.items.length,attention.omitted,attention.next],
     [193,192,192,8,184,9]);
-  assert.equal(calls.filter(p=>p==='analysis-results').length,8);
+  assert.deepEqual(pages,[[1,null],...[2,3,4,5,6,7,8,1].map(n=>[n,attention.revision])]);
   const tail=await client.attention('1001',{page:attention.next,revision:attention.revision});
   assert.equal(tail.projects['1001'].checked,1);assert.equal(tail.next,null);
   onPage=async()=>{onPage=null;await h.write(1,change({...row,title:'改名后应重读'}));};
@@ -884,6 +885,34 @@ test('inspection reads granted sections only, bounds long scans and rejects edit
   await assert.rejects(client.inspect('1001'),{status:409});
   onPage=()=>h.toggle(app.id,false);
   await assert.rejects(client.inspect('1001'),{status:401});
+});
+
+test('inspection discards a last-page result when the producer retires or submits a new attempt before delivery',async t=>{
+  const app={...readingApp,actions:[...readingApp.actions,'project.review.read']};
+  const h=await host(t,[app]),info=await h.client.context('1001');
+  const q=question('source');
+  await h.client.analysis(info,{...analysis(info,'first'),question:q});
+  let after,readCount=0;
+  const client=projectClient({...app,url},async(u,init)=>{
+    assert.equal(init.method,'GET');
+    const response=await h.send(u,init);
+    if(u.pathname.endsWith('/analysis-results')){
+      readCount++;
+      if(after){
+        const change=after;
+        after=null;
+        await change();
+      }
+    }
+    return response;
+  });
+  after=()=>h.client.analysis(info,ready(info,'cleared',q));
+  await assert.rejects(client.inspect('1001'),{status:409});
+  assert.equal(readCount,2);
+  assert.equal((await client.inspect('1001')).attention.items.length,0);
+  after=()=>h.toggle('app-0',false);
+  await assert.rejects(client.inspect('1001'),{status:409});
+  assert.equal((await client.inspect('1001')).attention.state,'no_source');
 });
 
 test('twenty-project attention pages count each authorized source once, retaining same-named questions and short pages',async t=>{

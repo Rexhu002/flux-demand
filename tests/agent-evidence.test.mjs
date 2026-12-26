@@ -263,6 +263,29 @@ test('new history grants are independent, trace a closed source by exact pointer
   await assert.rejects(trace.impact('1',first.id,1),{status:401});
 });
 
+test('inspection rejects a reference made private after reading the checklist, without editing the inspected demand',async t=>{
+  const h=await host(t);
+  for(const n of [1,2])await h.save(project(n));
+  const source=await h.note(1,'decision','模拟结论');
+  const {edge}=await h.link(2,1);
+  await h.call(2,'view=citations',{op:'cite',edge,parentVersion:await h.version(1),demandVersion:await h.version(2),
+    thread:source.id,version:1,doc:'plan',edition:1});
+  const app=h.apps.find(a=>a.id==='both');
+  let once=true;
+  const client=projectClient({...app,url},async(u,init)=>{
+    assert.equal(init.method,'GET');
+    const response=await agentApi(new Request(u,init),h.db,h.env);
+    if(once&&u.pathname.endsWith('/reference-checks')){
+      once=false;
+      assert.equal((await response.clone().json()).citations,1);
+      await h.save(project(1,{visibility:'private'}));
+    }
+    return response;
+  });
+  await assert.rejects(client.inspect('2'),{status:409});
+  assert.equal((await client.inspect('2')).references.total,0);
+});
+
 test('reference checklist pages pin the visible chain, including changes to a different page without a demand edit',async t=>{
   const {save,note,link,version,call,both,env}=await host(t);
   await save(project(1));await save(project(2));
