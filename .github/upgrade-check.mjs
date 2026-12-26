@@ -38,11 +38,11 @@ function convert(input,output,...options){
   assert.equal(info.observations,4);
   return output;
 }
-async function open(rootDir,dbpath=database){
+async function open(rootDir,dbpath=database,env={}){
   const load=name=>import(pathToFileURL(join(rootDir,'server',name)));
   const {openDatabase}=await load('sqlite.mjs'),{workbenchApi}=await load('member-access.mjs');
   const db=openDatabase(dbpath);
-  const request=(path,options={},actor=admin)=>workbenchApi(new Request(new URL(path,'https://local.test'),options),db,{},'',actor);
+  const request=(path,options={},actor=admin)=>workbenchApi(new Request(new URL(path,'https://local.test'),options),db,env,'',actor);
   async function api(path,body,actor){
     const res=await request(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{},actor);
     const data=await res.json();assert.equal(res.status,200,JSON.stringify(data));return data;
@@ -54,7 +54,105 @@ async function open(rootDir,dbpath=database){
     await vm.runInContext('workspaceRequest().then(state=>{workspaceState=state;})',context);
     await context.importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[income]});
   }
-  return {api,importIncome,close:()=>db.close()};
+  return {db,api,importIncome,close:()=>db.close()};
+}
+// Use both real versions of the v1 client and server. An old receipt has no
+// explicit question; upgrading and rolling back must not rewrite its payload.
+async function checkAnalysisUpgrade(){
+  const filename=join(scratch,'analysis.sqlite'),company='default',token=crypto.randomUUID(),url='https://local.test';
+  const app={company,token,id:'synthetic',label:'演练',demandIds:['7'],actions:['project.context.read','analysis.submit']};
+  const env={FLOWDESK_AGENT_CONNECTORS:JSON.stringify([app]),FLOWDESK_OWNER_SUBJECT:admin.subject,FLOWDESK_PROXY_KEY:'fixture'};
+  const openVersion=async(rootDir,fn)=>{
+    const lib=name=>import(pathToFileURL(join(rootDir,name)));
+    const {agentApi}=await lib('server/agent.mjs'),{projectClient}=await lib('adapters/project/client.mjs');
+    const h=await open(rootDir,filename,env);
+    const client=projectClient({company,url,token},(u,o)=>agentApi(new Request(u,o),h.db,env));
+    try{await fn(h.api,client,h.db);}finally{h.close();}
+  };
+  const endpoint='/api/agent/v1/analysis-results?';
+  const journal='/api/project-memory?id=7',week='2020-01-06';
+  let original,record,note;
+  await openVersion(oldDir,async(api,client)=>{
+    const row={id:7,title:'历史分析',state:'实验中',owner:'',cat:'广告体验',priority:'P1 高',created:'2020-01-01',
+      updated:'2020-01-01',sidStart:'2020-01-01',expStart:'2020-01-02',expEnd:'2020-01-03',placements:['卡片'],logs:[],
+      experimentArms:[{name:'基线',role:'control',sid:'sample-1',strategy:'模拟对照',share:50},
+        {name:'实验',role:'treatment',sid:'sample-2',strategy:'模拟实验',share:50}]};
+    await api('/api/workspace',{revision:0,changes:[{c:'demands',k:'7',v:row}]});
+    await api('/api/agent/v1/connectors',{connector:app.id,generation:'',enabled:true});
+    const context=await client.context('7'),e=context.experiment;
+    original={schemaVersion:1,demandId:'7',analysisId:'original',segment:e.segment,configVersion:e.configVersion,
+      generatedAt:new Date().toISOString(),skill:{id:'quality',version:'1'},
+      scope:{...e.ordinary,armIds:e.arms.map(a=>a.id),placements:e.placements,aggregation:'group_sum'},
+      provenance:{provider:'fixture',jobRef:'old',coverage:'complete',dataThrough:e.ordinary.endDate},
+      facts:[{key:'value',label:'消耗',unit:'元',values:{'arm-1':0,'arm-2':3}}],
+      qualityChecks:[],limitations:[],inferences:[],recommendations:[]};
+    await client.analysis(context,original);
+    record=(await api(endpoint+'demandId=7')).items[0];
+  });
+  await openVersion(newDir,async(api,client)=>{
+    assert.deepEqual((await api(endpoint+'ids=7')).items,[record]);
+    const ctx=await client.context('7');
+    assert.equal((await client.analysis(ctx,original)).replayed,true);
+    // Attach the original v1 result before a later incomplete run arrives.
+    const capture=await api(journal,{op:'capture',eventId:'manual-upgrade',demandVersion:record.demandVersion,
+      analysisReceipt:record.id,parts:[{kind:'decision',text:'先不放量'}]});
+    const {id,version,kind,text,analysisReceipt}=capture.items[0];
+    assert.equal(analysisReceipt,record.id);
+    note={judgment:text,nextStep:'',hidden:false,pinned:false,analysisLinks:[{id,version,kind}]};
+    await client.analysis(ctx,{...original,analysisId:'second',facts:[],limitations:['等待产出'],
+      provenance:{...original.provenance,coverage:'pending',dataThrough:null}});
+    await client.analysis(ctx,{...original,analysisId:'another',question:{id:'other',label:'另一个问题'}});
+  });
+  await openVersion(newDir,async api=>{
+    const {items}=await api(endpoint+'view=questions&demandId=7');
+    assert.deepEqual(items.map(q=>q.status),['ready','pending']);
+    assert.equal(items[1].latestValidResult.id,record.id);
+    assert.deepEqual((await api(endpoint+'view=history&demandId=7&receipt='+record.id)).items,[{...record,status:'ready',currentAttempt:false}]);
+  });
+  await openVersion(oldDir,async api=>{
+    const {items}=await api(endpoint+'demandId=7');
+    assert.equal(items.length,3);assert.deepEqual(items.at(-1),record);
+    assert.equal(items[0].question.id,'other');
+    assert.equal((await api(journal)).items[0].text,note.judgment);
+  });
+  await openVersion(newDir,async api=>{
+    const {revision,records}=await api('/api/workspace');
+    const v={...records.demands[0],weeklyNotes:{[week]:note}};
+    await api('/api/workspace',{revision,changes:[{c:'demands',k:'7',v}]});
+  });
+  for(const dir of [oldDir,newDir])await openVersion(dir,async api=>{
+    assert.deepEqual((await api('/api/workspace')).records.demands[0].weeklyNotes[week],note);
+    assert.equal((await api(journal)).items[0].analysisReceipt,record.id);
+  });
+  console.log('PASS v1 analysis receipt, question upgrade, restart and previous-binary readback');
+  console.log('PASS linked decision and weekly note survive restart, downgrade read and re-upgrade');
+  const {tickProjectReviews}=await import(pathToFileURL(join(newDir,'server/review-events.mjs')));
+  const feed='/api/project-memory?view=reviews';
+  let receipt;
+  await openVersion(newDir,async(api,client,db)=>{
+    assert.equal((await tickProjectReviews(db,env)).created,0);
+    const context=await client.context('7');
+    receipt=await client.analysis(context,{...original,analysisId:'revised',configVersion:context.experiment.configVersion,
+      generatedAt:new Date().toISOString(),facts:[{...original.facts[0],values:{'arm-1':3,'arm-2':0}}]});
+    assert.equal((await tickProjectReviews(db,env)).created,1);
+    const {items:[event]}=await api(feed);
+    assert.deepEqual(event.evidence.comparison.changes[0].before,[0,3]);
+    await api(feed,{op:'acknowledge',receipt:receipt.id,version:event.version,eventId:event.eventId});
+  });
+  await openVersion(oldDir,async api=>{
+    assert.equal((await api(journal)).items[0].analysisReceipt,record.id);
+    assert.equal((await api(endpoint+'demandId=7')).items[0].id,receipt.id);
+  });
+  await openVersion(newDir,async(api,client,db)=>{
+    assert.deepEqual(await tickProjectReviews(db,env),{examined:0,created:0,errors:0});
+    const {items}=await api(feed);
+    assert.equal(items.length,1);assert.equal(items[0].disposition,'reviewed');
+    assert.equal(items[0].reviewedReceipt,receipt.id);
+    assert.equal(items[0].evidence.comparison.original.id,record.id);
+    assert.deepEqual(items[0].evidence.comparison.changes[0].after,[3,0]);
+    assert.equal((await api(journal)).items[0].text,note.judgment);
+  });
+  console.log('PASS unlabelled v1 question, notified change and personal acknowledgement survive downgrade and re-upgrade');
 }
 try{
   mkdirSync(oldDir);mkdirSync(newDir);
@@ -64,6 +162,7 @@ try{
   execFileSync('tar',['-xf',oldTar,'-C',oldDir]);
   execFileSync(process.execPath,['scripts/package.mjs'],{cwd:root});
   execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
+  if(baseline.startsWith('f6a57ac'))await checkAnalysisUpgrade();
   const old=await open(oldDir);
   let before;
   try{

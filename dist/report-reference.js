@@ -20,12 +20,22 @@ function reportShareLink(fragment){
   url.search='';url.username='';url.password='';
   if(typeof companyId!=='undefined'&&companyId!=='default')url.searchParams.set('company',companyId);
   if(typeof demoMode!=='undefined'&&demoMode)url.searchParams.set('demo','hive');
+  if(fragment.startsWith('#projects/'))url.searchParams.set('edition','v2');
   url.hash=fragment;
   return url.href;
 }
+// Only recognized project paths with the displayed version are active.
+function reportMemoryCitation(line){
+  const m=/^\[(核对(?:决定|下一步)(?: (?:[1-9]|1[0-2]))? · v([1-9]\d{0,15}))\]\((#projects\/[1-9]\d{0,15}\/memory\/[a-zA-Z0-9_-]{1,80}\/v\2)\)$/.exec(line);
+  if(m)return {label:m[1],href:m[3]};
+}
 function reportShareMarkdown(markdown){
   return markdown.replace(/^(\[核对实验引用\]\()(#experiments\/\d+\/\d+\?[^\s()]+)(\))$/gm,
-    (_line,left,fragment,right)=>left+reportShareLink(fragment)+right);
+    (_line,left,fragment,right)=>left+reportShareLink(fragment)+right)
+    .replace(/^\[核对(?:决定|下一步).*$/gm,line=>{
+      const ref=reportMemoryCitation(line);
+      return ref?'['+ref.label+']('+reportShareLink(ref.href)+')':line;
+    });
 }
 function referenceExploration(period){
   return typeof reportDates!=='undefined'?reportDates.exploration(period):'';

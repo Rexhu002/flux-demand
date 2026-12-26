@@ -113,5 +113,15 @@ globalThis.ProjectSense=(()=>{
     return {owner,dueDate};
   }
   const conflictLabel='本段有相反的放量决定，请核对适用范围和当前有效的决定。';
-  return {split,nextStep,followDefaults,rolloutLimit,supplement,currentNotes,position,opposite,conflicts,conflictLabel};
+  // Offer a reversible edit only for a complete decision and one timed
+  // review. Do not move a condition by itself or overwrite an entered plan.
+  function reviewParts(text,action){
+    if(String(action||'').trim())return;
+    const parts=split(text);
+    if(parts.length!==2||parts[0].kind!=='decision'||parts[1].kind!=='action')return;
+    const focus=globalThis.ProjectFocus;
+    if(!focus?.analysisWatch([parts[0]])||!focus.waitRule(parts[1].text)?.days)return;
+    return {decision:parts[0].text,action:parts[1].text};
+  }
+  return {split,reviewParts,nextStep,followDefaults,rolloutLimit,supplement,currentNotes,position,opposite,conflicts,conflictLabel};
 })();

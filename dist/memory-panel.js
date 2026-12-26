@@ -176,6 +176,7 @@ globalThis.MemoryPanel=(()=>{
       (flags.length?'<small class="vm-review">'+esc(flags.join(' · '))+'，引用前请复核</small>':'')+
       '<p>'+esc(n.text)+'</p>'+prior+(n.origin?'<small class="vm-ref">'+esc(originText(n))+'</small>':'')+
       (n.origin?.kind==='document'&&n.text!==n.origin.quote?'<details class="ve-original"><summary>收录时的原文</summary><p>'+esc(n.origin.quote)+'</p></details>':'')+
+      (n.analysisReceipt&&same&&!n.personal&&n.state!=='withdrawn'?ProjectAnalysisNotes.tools(row,n,history):'')+
       (rootDoc?'<div class="vm-ref">关联 '+rootDoc+'</div>':'')+
       (status?'<div class="vm-suggest">记录与项目状态不一致 '+propose(n,status)+'</div>':'')+
       (!history&&n.mine&&open&&['hypothesis','action'].includes(n.kind)&&n.segment&&row.visibility!=='private'&&ProjectFocus.waits(n.text)?

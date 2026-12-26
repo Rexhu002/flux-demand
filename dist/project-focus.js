@@ -2,7 +2,7 @@
 // Pure, read-only signals. Derive them again from the visible revision instead
 // of maintaining a shadow project status or sending any data to a model.
 globalThis.ProjectFocus=(()=>{
-  const label={state:'状态核对',conflict:'决定核对',blocker:'阻塞',action:'待办线索',proposal:'变更建议',intake:'待收录',reconcile:'跟进核对',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
+  const label={reviewReady:'实验复核',decisionReview:'决定复核',state:'状态核对',conflict:'决定核对',blocker:'阻塞',action:'待办线索',proposal:'变更建议',intake:'待收录',reconcile:'跟进核对',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
   const order=Object.keys(label);
   const stamp=value=>ProjectDocs.mark(value);
   const time=v=>Date.parse(v)||0;
@@ -48,9 +48,10 @@ globalThis.ProjectFocus=(()=>{
     const tens=/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(s);
     return tens?10*(tens[1]?digit(tens[1]):1)+(tens[2]?digit(tens[2]):0):0;
   }
+  const refusesReminder=/(?:别|无需|不用|不再|不必|不需要|不要|不)(?:再)?提醒/;
   function waitRule(text){
     const t=String(text||'').replace(/\s/g,'');
-    if(/(?:不用|无需|不必|不要|不再|不用再|别|无需再)等|别提醒|无需提醒|不用提醒/.test(t))return null;
+    if(/(?:不用|无需|不必|不要|不再|不用再|别|无需再)等/.test(t)||refusesReminder.test(t))return null;
     const exact=complete.test(t);
     const spans=[...t.matchAll(/([0-9零〇一二两三四五六七八九十百]+)个?(?:完整|有效|配对|自然|工作|日历)*(?:日|天)/g)];
     const explicit=/(?:等|待)(?:干预后|生效后|本段|当前段|实验期)?(?:够|满|累计|达到)/.test(t);
@@ -70,6 +71,10 @@ globalThis.ProjectFocus=(()=>{
     return {days,postOnly:/干预后|生效后/.test(before)};
   }
   const waits=text=>!!waitRule(text);
+  // A person who specified a time condition gets that watch only. Never
+  // reinterpret an ambiguous time constraint as permission to notify early.
+  const analysisWatch=parts=>parts.some(p=>p.kind==='decision')&&
+    !parts.some(p=>refusesReminder.test(p.text.replace(/\s/g,''))||waits(p.text));
   function waitHint(rule){
     if(rule?.manual)return '等待条件需要人工核对，不自动提醒';
     return rule?.days?'本段'+(rule.postOnly?'干预后':'')+'满 '+rule.days+' 个完整日且主指标配对齐全后再提醒':'等本段完整日配对齐全后再提醒复核';
@@ -84,22 +89,90 @@ globalThis.ProjectFocus=(()=>{
     });
     return values.every(n=>Number.isSafeInteger(n)&&n>=0)?Math.min(...values):null;
   }
+  // This projection is shared by the report, the read-only tool and the
+  // background check. It never includes arm identifiers (which may be SIDs).
+  function reviewSnapshot({row,stage,run,method,metric,source}){
+    const core=globalThis.FlowExperimentCore, did=method==='did';
+    const b=core.limits(stage,method), window=did?core.window(stage):null;
+    const eligible=b&&core.inspect(b,b.start,b.through,[]);
+    const overview=run?.overview, pairs=(did?overview?.didPairs:overview?.pairs)||[];
+    const gaps=[], missing=(code,text)=>gaps.push({code,text});
+    const expected={pre:eligible?.pre??0,post:eligible?.post??0};
+    const failedPlaces=(run?.placements||[]).filter(p=>p.failed).map(p=>p.placement);
+    const places=core.placements(stage);
+    const failed=!!failedPlaces.length||!!run?.error;
+    const key=w=>w&&[w.start,w.intervention,w.end,w.baselineEnd].filter(Boolean).join('/');
+    if(!b||eligible.error)missing('NO_WINDOW',eligible?.error||'当前分段还没有可统计的完整日');
+    if(!run||!overview){if(!failed)missing('NO_RESULT','还没有当前配置的取数结果');}
+    else if(run.segment!==stage.number||did&&key(window)!==key(run.did))
+      missing('STALE_SCOPE','分段或 DID 日期与当前配置不一致');
+    if(failed)missing('READ_FAILED',failedPlaces.length?failedPlaces.join('、')+' 刷新失败，旧值仅供核对':'本次取数失败');
+    if(overview?.omittedDays?.some(date=>b&&core.usable(date,b)))
+      missing('INCOMPLETE_PLACEMENTS','存在缺失版位或组别不一致的日期');
+    const arms=run?.arms||[],count=role=>arms.filter(a=>a.role===role).length;
+    const required=Math.max(1,count('control')*count('treatment'));
+    const identities=new Set(pairs.map(p=>JSON.stringify([p.control,p.treatment])));
+    const groupGap=required!==pairs.length||identities.size!==pairs.length||required>1&&pairs.some(p=>!p.split);
+    if(groupGap&&required>1)missing('MISSING_GROUPS','需要所有对照组和实验组分别具备可比较数据');
+    if(identities.size!==pairs.length)missing('MIXED_GROUPS','同一比较包含多种统计口径');
+    const comparisons=pairs.map((p,i)=>{
+      const days=p.metricDays?.[metric]||p;
+      const value=did?p.values[metric]:null;
+      const measured=(did?[value?.effect,value?.reference]:[core.metric(p.a,metric),core.metric(p.b,metric)]).every(Number.isFinite);
+      return {index:i+1,pre:did?days.pre:0,post:did?days.post:days.n,
+        first:days.first||null,last:days.last||null,measured};
+    });
+    const completeGroups=!groupGap&&comparisons.length>0;
+    const min=pairedDays(pairs,metric,method);
+    const post=completeGroups?min??0:0,pre=did&&completeGroups?Math.min(...comparisons.map(p=>p.pre)):0;
+    if(did&&(pre!==expected.pre||!pre||comparisons.some(p=>p.pre!==expected.pre)))
+      missing('BASELINE_GAP','DID 基线期主指标配对不完整');
+    if(!post||post!==expected.post||comparisons.some(p=>p.post!==expected.post))
+      missing('PAIR_GAP',(did?'干预后':'本段')+'主指标配对日不完整');
+    if(comparisons.some(p=>!p.measured)||pairs.some(p=>p.metricDays?.[metric]))
+      missing('METRIC_GAP','存在缺失主指标或分母无效的日期');
+    const states=pairs.map(p=>p.flow?.review?.state);
+    const allocation=states.includes('suspect')?'suspect':states.length&&states.every(s=>s==='clear')?'clear':'unknown';
+    const risk=allocation==='suspect'?'疑似分流异常，请核对入组依据，不能据此放量':
+      allocation==='unknown'?'缺少完整的实际入组证据，暂不能判断分流是否正常':'分流检查未发现异常，仍需人工判断';
+    // A legacy external preview may not carry a source marker. Only compare
+    // known markers. The service always pins its registered source explicitly.
+    const watchSource=source==='workspace'?source:run?.watchSource;
+    return {segment:stage.number,source,watchSource,method,analysisMetric:metric,places,watchKey:watchKey(row),
+      versions:run?.configVersion?[run.configVersion]:[],aggregation:run?.aggregation||null,
+      period:b?{start:b.start,through:b.through,excluded:b.blocked,...(did?{baselineEnd:b.preEnd,intervention:b.cut}:{})}:null,
+      expected,comparisons,required,baselineDays:pre,pairedDays:post,
+      pairedThrough:completeGroups?comparisons.map(p=>p.last).sort()[0]||null:null,
+      comparable:!!completeGroups&&comparisons.every(p=>p.measured),incomplete:!!gaps.length,
+      failed,failedPlaces,gaps,allocation,risk};
+  }
+  function definitionChanged(note,snapshot){
+    return !!(note.watchKey&&note.watchKey!==snapshot.watchKey||
+      note.watchMetric&&snapshot.analysisMetric&&note.watchMetric!==snapshot.analysisMetric||
+      note.watchSource&&snapshot.watchSource&&note.watchSource!==snapshot.watchSource);
+  }
   function condition(note,segment,snapshot){
     const rule=note.rule??(note.wait===false?null:waitRule(note.text)??(note.wait?{}:null));
     if(!rule||!segment||note.segment!==segment)return;
     if(rule.manual)return {message:waitHint(rule)};
-    if(note.watchKey&&snapshot&&note.watchKey!==snapshot.watchKey)
+    if(snapshot&&definitionChanged(note,snapshot))
       return {message:'实验口径已变，原复核条件已暂停，请核对后重新记录'};
     const current=snapshot?.segment===segment&&!snapshot.failed&&snapshot.pairedThrough&&
-      snapshot.overviewKey&&snapshot.lines?.length;
+      (snapshot.comparable??(snapshot.overviewKey&&snapshot.lines?.length));
     const paired=current?snapshot.pairedDays:null;
     const did=snapshot?.method==='did',unit=did||rule.postOnly?'干预后':'本段';
     if(rule.postOnly&&current&&!did)return {message:'当前为普通实验，无法核对干预后的完整日'};
     const full=!!current&&snapshot.incomplete===false;
-    if(!rule.days)return {met:full};
+    if(!rule.days)return {met:full,...(!full&&snapshot?.gaps?.length?{message:snapshot.gaps[0].text}:{})};
+    if(!current&&snapshot?.gaps?.length)return {message:snapshot.gaps[0].text};
     if(!Number.isSafeInteger(paired)||paired<0)return {message:unit+'需满 '+rule.days+' 天，暂无法核对主指标配对天数'};
     const progress=unit+'已配对 '+paired+(paired<=rule.days?'/'+rule.days+' 天':' 天（约定 '+rule.days+' 天）');
-    if(!full)return {message:progress+'，仍需等本段主指标配对齐全'};
+    if(!full){
+      const gap=snapshot?.gaps?.find(g=>g.code!=='PAIR_GAP');
+      if(!gap&&paired<rule.days&&snapshot?.gaps?.length)
+        return {message:progress+'，还差 '+(rule.days-paired)+' 天，已有完整日仍缺配对数据'};
+      return {message:progress+'，'+(gap?.text||snapshot?.gaps?.[0]?.text||'仍需等本段主指标配对齐全')};
+    }
     if(paired<rule.days)return {message:progress+'，还差 '+(rule.days-paired)+' 天'};
     return {met:true,days:rule.days,message:unit+'已配对 '+paired+' 天，达到 '+rule.days+' 天的复核条件'};
   }
@@ -128,7 +201,7 @@ globalThis.ProjectFocus=(()=>{
     return {id:n.id,kind:n.kind,version:n.version,seq:n.seq,state:n.state,segment:n.segment||null,at:n.at,
       mine:!!n.mine,personal:!!n.personal,doc:n.doc||null,source:FlowMemory.sourceName(n),
       ...(n.origin?.kind==='document'?{extract:FlowExtract.ref(n)}:{}),
-      text:clip(n.text,120),hint:FlowMemory.statusHint(n,''),wait:!!rule,...(rule?{rule,...(n.watchKey?{watchKey:n.watchKey}:{})}:{})};
+      text:clip(n.text,120),hint:FlowMemory.statusHint(n,''),wait:!!rule,...(rule?{rule,...(n.watchKey?{watchKey:n.watchKey,watchMetric:n.watchMetric,watchSource:n.watchSource}:{})}:{})};
   }
   // A resolved note and an open task are two separate facts. Never match
   // them by similar wording, or nag again once someone updated the task.
@@ -236,9 +309,9 @@ globalThis.ProjectFocus=(()=>{
       if(hasFollowup(note,work))continue;
       const check=condition(note,stage?.number,snapshot);
       if(check&&(!check.met||row.state!=='实验中'||!note.mine||note.personal))continue;
-      if(check?.days){
+      if(check?.met){
         push('action',[note.id,note.version],{note,snapshot,title:'可复核 · '+clip(note.text,52),
-          action:'核对实验',brief:check.message,reason:reviewReason(stage.number,check)+'。请核对实验表现，后续决定由你确认。'});
+          action:'核对实验',brief:check.message||'本段主指标配对齐全',reason:reviewReason(stage.number,check)+'。请核对实验表现，后续决定由你确认。'});
         continue;
       }
       push('action',[note.id,note.version],{note,title:clip(note.text,64),action:note.personal?'查看记录':'转为跟进',
@@ -368,5 +441,5 @@ globalThis.ProjectFocus=(()=>{
       hidden&&hidden+' 条已收起',limited,warning,'仅供核对，不会改动项目']);
     return {title:single?'本项目需要关注':'共享项目需要关注',lines,notice,privateOnly:true,focus:true};
   }
-  return {label,detect,compare,projectNotes,awaiting,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,waitRule,waitHint,watchKey,watchFields,pairedDays,condition,pendingChecks,reply};
+  return {label,detect,compare,projectNotes,awaiting,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,waitRule,waitHint,analysisWatch,watchKey,watchFields,pairedDays,reviewSnapshot,definitionChanged,condition,pendingChecks,reply};
 })();
