@@ -107,9 +107,19 @@ function groupNumber(n,suffix='',signed=false,metric=''){
   const rounded=Number(n.toFixed(2));
   return (signed&&rounded>0?'+':'')+(rounded||0).toLocaleString('zh-CN',{minimumFractionDigits:experimentMetricLabel(metric)==='CTR'?2:0,maximumFractionDigits:2})+suffix;
 }
-function periodMetrics(group,days){
+function reportGroupTraffic(stage,group,days){
+  const flow=groupTraffic(group,days);
+  if(!stage?.reportDateFilter||!flow.review?.unit||flow.review.block||group.mergedPlacements)return flow;
+  const original=reportDates.original(stage);
+  if(!original)return flow;
+  // Detail tables use each placement's own paired days, even in a combined view.
+  const full=didSidGroups(original).find(g=>g.controlSid===group.controlSid&&g.sid===group.sid&&
+    (g.placement||'')===(group.placement||'')&&!!g.custom===!!group.custom);
+  return full?reportDates.retainWarning(flow,groupTraffic(full,groupDays(original,full))):flow;
+}
+function periodMetrics(group,days,stage){
   const a=groupTotals(days,0,group.custom),b=groupTotals(days,1,group.custom);
-  const {actual,traffic,scale,basis,review}=groupTraffic(group,days);
+  const {actual,traffic,scale,basis,review}=reportGroupTraffic(stage,group,days);
   const metrics={};
   for(const [,key] of groupMetrics){
     const volume=['cost','imp','click','deep'].includes(key);
@@ -169,7 +179,7 @@ function observationEvidence(stage,group,through=reportToday(),dailyMetric,daily
 
   let basis='未提供入组分母',basisDetail='指标日报仅提供两组指标原值';
   if(group){
-    const {actual,traffic,scale,review,basis:trafficBasis}=groupTraffic(group,days);
+    const {actual,traffic,scale,review,basis:trafficBasis}=reportGroupTraffic(stage,group,days);
     const actualDays=days.filter(hasGroupTraffic).length;
     if(actual||scale!=null){
       const label=actual?'实际入组':'计划分流';
@@ -248,9 +258,9 @@ function standupEvidence(row,through=reportToday()){
   }).join('；');
 }
 
-function spendComparison(g,days){
+function spendComparison(g,days,stage){
   if(!days.length)return '等待完整日消耗数据。';
-  const {metrics,traffic,actual,scale,basis:explanation,review}=periodMetrics(g,days),m=metrics.cost;
+  const {metrics,traffic,actual,scale,basis:explanation,review}=periodMetrics(g,days,stage),m=metrics.cost;
   const raw='实际日均消耗：对照 '+groupNumber(m.control,' 元')+' / 实验 '+groupNumber(m.treatment,' 元')+'（原值变化 '+groupNumber(relativeLift(m.control,m.treatment),'%',true)+'）';
   const basis=(actual?'实际入组量 ':'计划分流估算 ')+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / ');
   if(scale==null&&review?.block)return raw+'；'+explanation+'。';
@@ -259,7 +269,7 @@ function spendComparison(g,days){
 }
 function periodReading(stage,g,key,days=groupDays(stage,g),period){
   if(!days.length)return null;
-  const {metrics,scale,basis,actual,traffic,review}=period||periodMetrics(g,days),m=metrics[key];
+  const {metrics,scale,basis,actual,traffic,review}=period||periodMetrics(g,days,stage),m=metrics[key];
   const [label]=groupMetrics.find(([,k])=>k===key);
   const volume=['imp','cost','click','deep'].includes(key);
   return {date:days.at(-1).date,start:days[0].date,days:days.length,assigned:actual?traffic:null,kind:days.length+' 个完整日',sid:g.sid,controlSid:g.controlSid,
@@ -296,13 +306,13 @@ function dailyPeriodReading(series){
   return {...first,metric:experimentMetricLabel(first.metric),start:last.date,days:series.length,kind:series.length+' 个完整日 · 逐日均值',
     control:mean('control'),treatment:mean('treatment'),comparison:'原值变化',basis:'原始日报均值'};
 }
-function groupFindings(days,custom,group){
+function groupFindings(days,custom,group,stage){
   if(!days.length)return '暂无可统计的完整自然日。';
   const a=groupTotals(days,0,custom),b=groupTotals(days,1,custom);
   const lines=['实际日均消耗 '+groupNumber(a.cost,' 元')+' → '+groupNumber(b.cost,' 元')+'（'+groupNumber(relativeLift(a.cost,b.cost),'%',true)+'），实际深转化 '+groupNumber(relativeLift(a.deep,b.deep),'%',true)+'，CVR '+groupNumber(relativeLift(a.cvr,b.cvr),'%',true)+'，CPA '+groupNumber(relativeLift(a.cpa,b.cpa),'%',true)+'（相对对照组）。'];
   if(group){
-    const result=periodMetrics(group,days);
-    lines.unshift('等流量消耗变化 '+groupNumber(result.metrics.cost.change,'%',true)+'（'+(result.scale==null?'缺少有效分流量':result.basis)+'）。');
+    const result=periodMetrics(group,days,stage);
+    lines.unshift('等流量消耗变化 '+groupNumber(result.metrics.cost.change,'%',true)+'（'+(result.scale==null&&!result.review?.block?'缺少有效分流量':result.basis)+'）。');
   }
   let streak=0;
   for(let i=days.length-1;i>=0;i--){
@@ -419,23 +429,23 @@ function groupTable(stage,g,period){
   const cells=['<strong>'+esc(g.name)+'</strong><br>'+esc(groupNumber(g.share,'%')),esc(g.sid||stage.sid||'—'),
     '对照组：'+esc(g.controlStrategy||'待补充')+'<br>实验组：'+esc(g.change||'待补充'),
     link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">查看截图</a>':'—'];
-  const notes=esc(groupFindings(days,g.custom,g))+(g.note?'<p>复盘备注：'+esc(g.note)+'</p>':'');
+  const notes=esc(groupFindings(days,g.custom,g,stage))+(g.note?'<p>复盘备注：'+esc(g.note)+'</p>':'');
   const scope=days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整观测日':'暂无完整观测日';
-  return '<p class="exp-note">'+esc(spendComparison(g,days))+'</p><p class="exp-note">'+scope+'，原始日报 '+(g.days||[]).length+' 条。规模指标取日均值，CTR、CVR、CPA 按期间分子和分母汇总计算。CVR 口径：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')+'。两组规模按录入口径对比。</p>'+
+  return '<p class="exp-note">'+esc(spendComparison(g,days,stage))+'</p><p class="exp-note">'+scope+'，原始日报 '+(g.days||[]).length+' 条。规模指标取日均值，CTR、CVR、CPA 按期间分子和分母汇总计算。CVR 口径：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')+'。两组规模按录入口径对比。</p>'+
     (days.length?'<details><summary>纳入统计的日期（'+days.length+' 天）</summary><p>'+esc(days.map(d=>d.date).join('、'))+'</p></details>':'')+
     reportComparisonMatrix(a,b,['分组 / 流量','实验 SID','分组策略','线上截图','指标','对照组'+(g.controlSid?'（'+g.controlSid+'）':''),'实验组','原值绝对差','原值相对差','结论'],cells,notes);
 }
 function coreMetricTable(stage,group,includeEvidence=true){
   const days=group?groupDays(stage,group):[];
   const samples=group?[]:[dailyPeriodReading(completeSpendDays(stage)),dailyPeriodReading(completeDaily(stage))].filter(Boolean);
-  const stats=group?periodMetrics(group,days):null;
+  const stats=group?periodMetrics(group,days,stage):null;
   const range=group?(days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整日':'等待完整日数据'):'逐日均值';
   const rows=orderedMetrics(groupMetrics,stage.reportOrder).map(([label,key,unit])=>{
     const sample=samples.find(s=>experimentMetricLabel(s.metric)===label);
     const m=stats?.metrics[key]||sample||{};
     return [label,groupNumber(m.control,unit,false,key),groupNumber(m.treatment,unit,false,key),stats?m.change:relativeLift(m.control,m.treatment)];
   });
-  const basis=stats?(stats.scale==null&&!group.mergedPlacements?'规模指标缺少有效分流量，暂无法折算':stats.basis)+' · 规模取日均，比例按合计计算':samples.map(s=>s.metric+' '+s.start+' 至 '+s.date+' · '+s.days+' 天').join(' / ');
+  const basis=stats?(stats.scale==null&&!group.mergedPlacements&&!stats.review?.block?'规模指标缺少有效分流量，暂无法折算':stats.basis)+' · 规模取日均，比例按合计计算':samples.map(s=>s.metric+' '+s.start+' 至 '+s.date+' · '+s.days+' 天').join(' / ');
   return reportCoreTable({title:group?[group.name,group.controlSid&&group.sid&&'（'+group.controlSid+' / '+group.sid+'）'].filter(Boolean).join(' '):'指标日报',range,basis,
     evidence:includeEvidence?evidenceMarkup(group?[observationEvidence(stage,group)]:experimentEvidence(stage).filter(e=>!e.group)):'',
     headers:['核心指标','对照组','实验组',stats?'变化（规模按等流量）':'原值变化'],rows});
@@ -521,13 +531,13 @@ function workspaceComparisonTables(stage,groups){
   const arms=knownArms(stage);
   function pair(group,days,index,full){
     const a=groupTotals(days,0,group.custom),b=groupTotals(days,1,group.custom);
-    const traffic=groupTraffic(group,days);
+    const traffic=reportGroupTraffic(stage,group,days);
     const control=arms.find(arm=>arm.role==='control'&&arm.sid===group.controlSid)?.name||'基线';
     return {scope:JSON.stringify([group.controlSid||['unknown',index]]),place:group.mergedPlacements?'版位合计':group.placement,
       dates:days.map(d=>d.date),control:full&&group.controlSid?control+' · '+group.controlSid:control,name:group.name,
       baseline:JSON.stringify(days.map(day=>[day.date,...day.values.filter((_,i)=>i%2===0)])),
       range:days.length?days[0].date+' 至 '+days.at(-1).date+' · '+days.length+' 个完整日':'暂无完整日',
-      a,b,scale:full?traffic.scale:null,basis:full?(traffic.scale==null&&!group.mergedPlacements&&!traffic.review?.block?'缺少有效分流量，无法折算等流量变化':traffic.basis):'规模指标取日均，比率按同期分子、分母的合计值计算。'};
+      a,b,blocked:traffic.review?.block,scale:full?traffic.scale:null,basis:full?(traffic.scale==null&&!group.mergedPlacements&&!traffic.review?.block?'缺少有效分流量，无法折算等流量变化':traffic.basis):'规模指标取日均，比率按同期分子、分母的合计值计算。'};
   }
   return workspaceComparisonScopes(stage,groups).map(({entries,shared})=>{
     const raw=entries.map(({group,days},i)=>pair(group,days.filter(d=>shared.has(d.date)),i,false));
@@ -535,7 +545,7 @@ function workspaceComparisonTables(stage,groups){
     const main=shared.size?strategyComparisonTables(raw,undefined,stage.reportOrder):'<p class="exp-empty">当前版位暂无各组共同出数的完整日。</p>';
     const counts=otherDates.size?'另有 '+otherDates.size+' 天仅部分组有数据。':'';
     const full=entries.map(({group,days},i)=>pair(group,days,i,true));
-    const detail=otherDates.size||full.some(p=>p.scale!=null)||entries.some(e=>e.group.mergedPlacements)?
+    const detail=otherDates.size||full.some(p=>p.scale!=null||p.blocked)||entries.some(e=>e.group.mergedPlacements)?
       '<details class="pair-observations"><summary>各策略完整日与分流口径</summary>'+strategyComparisonTables(full,'各策略分别纳入的完整日',stage.reportOrder)+'</details>':'';
     return main+(counts?'<p class="exp-note">'+counts+'</p>':'')+detail;
   }).join('');
@@ -761,13 +771,13 @@ function groupMarkdown(stage,g,days){
   const lines=['分组：'+g.name+'（'+groupNumber(g.share,'%')+'）；实验 SID：'+(g.sid||stage.sid||'—')+'；对照 SID：'+(g.controlSid||'—'),
     '对照组策略：'+(g.controlStrategy||'待补充'),'实验组策略：'+(g.change||'—'),'统计：'+days.length+' 个完整观测日；规模取日均，比例按合计计算。CVR：'+(g.custom?'自定义转化数 / 基数':'深转化 / 点击')];
   if(safeHttpUrl(g.screenshot))lines.push('线上截图：'+safeHttpUrl(g.screenshot));
-  lines.push(spendComparison(g,days));
+  lines.push(spendComparison(g,days,stage));
   lines.push('','| 指标 | 对照组 | 实验组 | 原值绝对差 | 原值相对差 |','| --- | ---: | ---: | ---: | ---: |');
   for(const [label,key,unit] of groupMetrics){
     const diff=a[key]==null||b[key]==null?null:b[key]-a[key];
     lines.push('| '+[label,groupNumber(a[key],unit,false,key),groupNumber(b[key],unit,false,key),groupNumber(diff,unit?' pp':'',true,key),groupNumber(relativeLift(a[key],b[key]),'%',true,key)].join(' | ')+' |');
   }
-  lines.push('','结论：'+groupFindings(days,g.custom,g));
+  lines.push('','结论：'+groupFindings(days,g.custom,g,stage));
   if(g.note)lines.push('复盘备注：'+g.note);
   return lines.join('\n');
 }

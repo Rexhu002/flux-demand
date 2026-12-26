@@ -13,10 +13,7 @@ function workspaceSegmentOverview(row,detail=null){
     for(const p of run.overview.pairs){
       if(!p.flow||p.flow.review?.state==='suspect')continue;
       const match=full.overview.pairs.find(q=>q.control===p.control&&q.treatment===p.treatment);
-      if(match?.flow?.review?.state!=='suspect')continue;
-      const why='本段全部日期触发复核，调整观察范围后仍需查明原因';
-      p.flow={...p.flow,scale:null,basis:'疑似分流异常，暂停折算',
-        review:{...p.flow.review,state:'suspect',why,block:true}};
+      p.flow=reportDates.retainWarning(p.flow,match?.flow);
     }
   }
   workspaceOverviewCache.set(row,{today,companyMetric,run});return run;

@@ -291,6 +291,21 @@ test('a filtered workspace keeps the full-segment warning and uses only paired d
   assert.equal(normal.review.state,'clear');assert.equal(normal.scale,2);
   assert.equal(run.eligible,2);
   assert.deepEqual(Array.from(pair.flow.traffic),[8000,4000]);
+  // The report copies an ended or archived stage to apply its historical cut-off.
+  for(const end of [{state:'已结束'},{archived:true}]){
+    const target=x.overviewStage(end,stage),filtered=x.reportDates.project(target,filter,'ordinary');
+    const copy=x.overviewStage(end,filtered);
+    const result=x.workspaceSegmentOverview(copy),selected=result.overview.pairs[0];
+    assert.equal(selected.flow.review.state,'suspect');
+    assert.equal(selected.flow.scale,null);
+    assert.match(x.overviewQuoteLines(result,'cost','',true)[0],/暂停折算/);
+    assert.equal(x.reportData.summary(result,scope).rows[0][12],null);
+    const [group]=x.scopedMetricGroups(copy);
+    const reading=x.periodReading(copy,group,'cost');
+    assert.equal(reading.change,null);assert.match(reading.basis,/暂停折算/);
+    assert.match(x.workspaceComparisonTables(copy,[group]),/暂停折算/);
+    assert.ok(!JSON.stringify(copy).includes('"assigned":2200'));
+  }
   assert.equal(x.reportReview.change(normal,'cost',200,120),20);
   assert.equal(x.reportReview.change(normal,'ctr',100,80),null);
   assert.equal(stage.sidDaily.length,9);

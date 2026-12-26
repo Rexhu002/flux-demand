@@ -3,10 +3,16 @@
 // Report-only preferences. Never write these to an experiment or a shared template.
 const reportDates=(()=>{
   const choices=new Map(),stamps=new Map(),previous=new Map(),maxExcluded=FlowExperimentCore.maxExcluded;
-  // Keep an ephemeral pointer to the scope before an exploratory date change.
-  // No extra SID rows are serialized into the report or browser history.
-  const origins=new WeakMap();
-  const original=stage=>origins.get(stage);
+  // The ended/archived views copy a stage by spread. Keep its original scope
+  // through these copies without serializing any extra SID rows into JSON.
+  const origin=Symbol('reportDateOrigin');
+  const original=stage=>stage?.[origin];
+  function retainWarning(flow,full){
+    if(full?.review?.state!=='suspect'||flow.review?.state==='suspect')return flow;
+    const why='本段全部日期触发复核，调整观察范围后仍需查明原因';
+    return {...flow,scale:null,basis:'疑似分流异常，暂停折算',
+      review:{...flow.review,state:'suspect',why,block:true}};
+  }
   const reasons=['数据延迟','数据错误','流量调整','策略变更','故障恢复','活动影响'];
   const reasonText=period=>period?.excluded?.length?
     (reasons.includes(period.reason)?'手动排除 · '+period.reason:'手动排除，未补充原因'):'';
@@ -120,7 +126,7 @@ const reportDates=(()=>{
       dailyMeasurements:rows(stage.dailyMeasurements),sidDaily:rows(stage.sidDaily),
       dailyRevisions:rows(stage.dailyRevisions),metricGroups:stage.metricGroups?.map(g=>groups.get(g)),
       ...(original?{reportOriginal:{...original,metricGroups:original.metricGroups?.map(g=>groups.get(g)||g)}}:{})};
-    origins.set(filtered,stage);
+    filtered[origin]=stage;
     return filtered;
   }
   function label(period){
@@ -249,5 +255,5 @@ const reportDates=(()=>{
     if(el.matches('.rd-undo'))update(el,info,null,true);
     else if(el.matches('.rd-reset'))update(el,info,null);else open(el,info);
   });
-  return {button,openDay,limits,inspect,get,set,clear,project,original,note,label,reasonText,exploration,remember,restore,reconcile};
+  return {button,openDay,limits,inspect,get,set,clear,project,original,retainWarning,note,label,reasonText,exploration,remember,restore,reconcile};
 })();

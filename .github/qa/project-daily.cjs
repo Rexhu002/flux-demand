@@ -15,8 +15,13 @@ module.exports=async function daily({page,base,shot}){
   const plain={id:2,title:'报表字段调整',owner:'',created:'2025-01-05',updated:'2025-01-05',
     state:'开发中',priority:'P1 高',cat:'广告体验',logs:[]};
   const missing={...ordinary,id:4,title:'尚待产出的项目',sidDaily:[]};
-  const did={...experiment({places:['入口一','入口二'],arms:3}),id:5,title:'多组与多版位'};
-  for(const d of did.sidDaily)d.spend=d.sid.endsWith('-2')&&['2025-01-05','2025-01-07'].includes(d.date)?30:10;
+  const did={...experiment({places:['入口一','入口二'],arms:3}),id:5,title:'多组与多版位',state:'已结束'};
+  for(const d of did.sidDaily){
+    d.spend=d.sid.endsWith('-2')&&['2025-01-05','2025-01-07'].includes(d.date)?30:10;
+    d.assignmentUnit='user';
+    const outlier=d.placement==='入口一'&&d.sid.endsWith('-2')&&d.date==='2025-01-06';
+    d.assigned=d.sid.endsWith('-0')?4000:outlier?15000:3000;
+  }
   const setup=await page.request.post(base+'/api/workspace',{data:{revision:(await workspace()).revision,
     changes:[plain,ordinary,missing,did].map(v=>({c:'demands',k:String(v.id),v}))}});
   assert.equal(setup.status(),200,await setup.text());
@@ -134,6 +139,7 @@ module.exports=async function daily({page,base,shot}){
     const html=readFileSync(await download.path(),'utf8');await download.delete();
     for(const term of ['入口一','入口二','实验 2','2025-01-06','探索性筛选',expected])assert.ok(html.includes(term),term);
     assert.doesNotMatch(html,/实验 1|fixture-sid-1/);
+    return html;
   };
   await checkHTML('+40 元');
   await report.locator('.rd-reset').click();
@@ -145,6 +151,20 @@ module.exports=async function daily({page,base,shot}){
   await report.locator('.rd-open').click();
   await q('.rd-modal[open] [data-rd-date="2025-01-06"]').click();
   await q('.rd-modal[open] [data-rd-apply]').click();
-  await checkHTML('+200%');
+  const detail=(await checkHTML('+200%')).split('<h3>');
+  assert.match(detail.find(s=>s.startsWith('入口一 · 实验 2')),/暂停折算/);
+  assert.match(detail.find(s=>s.startsWith('入口二 · 实验 2')),/按对照组流量折算/);
   console.log('PASS static HTML carries the same filtered, focused comparison for ordinary and DID reports');
+  await place.locator('summary').click();
+  await place.locator('[data-report-place][value="入口二"]').uncheck();
+  await place.locator('[data-report-places-apply]').click();
+  const split=report.locator('[data-workspace-report] .review-split');
+  assert.match(await split.locator('summary').innerText(),/疑似分流异常/);
+  const group=report.locator('[data-workspace-report] .group-review details').filter({hasText:'实验 2'}).first();
+  assert.match(await group.textContent(),/暂停折算/);
+  assert.doesNotMatch(await group.textContent(),/按对照组流量折算/);
+  await report.locator('[data-intent=cite]').click();
+  assert.match(await cite.locator('[data-ref-lines]').innerText(),/实验 2.*暂停折算.*全部日期触发复核/);
+  await page.keyboard.press('Escape');
+  console.log('PASS ended reports retain the full-segment allocation warning when its outlier day is excluded');
 };
