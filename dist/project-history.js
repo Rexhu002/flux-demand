@@ -220,7 +220,7 @@ globalThis.ProjectMaterials=(()=>{
   let dispose;
   function label(n){
     if(n.status==='summary')return '已读摘要 · '+n.readVersion;
-    if(n.status==='expired')return '摘要授权已过期';
+    if(n.status==='expired')return '摘要授权已过期'+(n.readVersion?' · '+n.readVersion:'');
     if(n.status==='stale')return '摘要已过期 · 曾读 '+n.readVersion+'，来源已到 '+n.sourceVersion;
     if(n.status==='unavailable')return '来源暂不可访问';
     return '仅核对版本 · '+n.sourceVersion;
@@ -233,12 +233,19 @@ globalThis.ProjectMaterials=(()=>{
     dispose?.();
     const host=root.querySelector('[data-material-receipts]');
     if(!host||demoMode||!ProjectHistory.shared(row))return;
+    // Only links that can receive a receipt from the project API need polling.
+    try{
+      const url=new URL(row.prdUrl);
+      if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)return;
+    }catch{return;}
     const api=ProjectHistory.open(row);
     let timer,expiry,turn=0,shown='',view=0,items=[],clock=0;
     function clear(){
       clearTimeout(timer);clearTimeout(expiry);turn++;shown='';items=[];host.replaceChildren();host.hidden=true;
     }
-    function active(){return host.isConnected&&api.current()&&!document.hidden;}
+    // The app shell stays hidden until its initial render finishes.
+    function active(){return host.isConnected&&api.current()&&!document.hidden&&!root.hidden;}
+    function schedule(){timer=setTimeout(()=>void read(),60000);}
     // An outstanding refresh or download can stall. The expiration timer
     // must stay armed and remove the excerpt locally without waiting on it.
     function paint(){
@@ -257,8 +264,10 @@ globalThis.ProjectMaterials=(()=>{
       const result=JSON.stringify(items);
       if(shown===result)return;
       shown=result;view++;host.hidden=false;
-      host.innerHTML=items.map(n=>'<details><summary>'+esc(label(n))+'</summary>'+
-        '<small>'+esc(n.source)+' · '+esc(ProjectHistory.pretty(n.observedAt))+' 北京时间</small>'+
+      const several=items.length>1,different=new Set(items.map(n=>n.sourceVersion).filter(Boolean)).size>1;
+      host.innerHTML=(different?'<small>各来源报告的版本不同，请按来源核对。</small>':'')+
+        items.map(n=>'<details><summary>'+(several?esc(n.source)+' · ':'')+esc(label(n))+'</summary>'+
+        '<small>'+(several?'':esc(n.source)+' · ')+esc(ProjectHistory.pretty(n.observedAt))+' 北京时间</small>'+
         (n.status==='summary'?'<p>'+esc(n.summary)+'</p><small>'+esc(n.scope)+' · '+(n.generated?'AI 摘要，待核对':'来源摘录')+
           ' · 授权至 '+esc(ProjectHistory.pretty(n.expiresAt))+'</small>':'<small>未使用旧版内容，请核对来源。</small>')+
         '</details>').join('')+'<button type="button" class="v-link">下载阅读回执（不含正文）</button>';
@@ -271,7 +280,12 @@ globalThis.ProjectMaterials=(()=>{
       try{
         const data=await api.request('materials');
         if(turn!==id)return;
-        if(!active()||!data.items?.length){clear();return;}
+        if(!active()||!data.enabled){clear();return;}
+        if(!data.items?.length){
+          clear();
+          if(data.watch&&!row.archived&&!['已结束','已完成','已回收'].includes(row.state))schedule();
+          return;
+        }
         // Count transit time against the grant, including on slow client clocks.
         clock=(Date.parse(data.checkedAt)||Date.now())-started;
         items=data.items;
@@ -285,7 +299,7 @@ globalThis.ProjectMaterials=(()=>{
           const link=document.createElement('a');link.href=blob;link.download='AD-'+row.id+'-prd-sources.json';link.click();
           setTimeout(()=>URL.revokeObjectURL(blob),1000);
         }
-        timer=setTimeout(()=>void read(),60000);
+        schedule();
       }catch{
         if(id!==turn)return;
         clear();

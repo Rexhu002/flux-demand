@@ -136,7 +136,7 @@ test('PRD excerpts expire independently of pending downloads and polls, even wit
     await Promise.resolve();
     await Promise.resolve();
   };
-  scope.ProjectMaterials.mount({querySelector:()=>host},{id:1});
+  scope.ProjectMaterials.mount({querySelector:()=>host},{id:1,prdUrl});
   await answer(0);
   assert.match(host.innerHTML,/到期摘录/);
   button.onclick();
@@ -153,4 +153,116 @@ test('PRD excerpts expire independently of pending downloads and polls, even wit
   assert.equal((host.innerHTML.match(/摘要授权已过期/g)||[]).length,2);
   scope.ProjectMaterials.unmount();
   assert.equal(timers.size,0);
+});
+
+test('an open PRD receives the first excerpt, distinguishes simultaneous sources and stops polling after revocation',async t=>{
+  const {db,env,writer,reader,call,toggle,make}=await fixture(t);
+  const apps=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS);
+  const other={...apps[0],id:'other-docs',label:'第二来源',token:crypto.randomUUID()};
+  env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify([...apps,other]);
+  await toggle(other.id);
+  const second=projectClient({url:'https://local.example',company:'default',token:other.token},
+    (url,init)=>agentApi(new Request(url,init),db,env));
+  const view=()=>call(1,'view=materials');
+  const empty=await view();
+  await writer.recordMaterial(id,await make());
+  const first=await view();
+  const {key,revision:baseRevision}=(await second.context(id)).materials.binding;
+  await second.recordMaterial(id,{schemaVersion:1,key,eventId:crypto.randomUUID(),baseRevision,state:'version',
+    observedAt:new Date().toISOString(),sourceVersion:'v3'});
+  const split=await view(),materials=(await reader.context(id)).materials;
+  // The version labels are local to their providers. Neither supersedes the other.
+  assert.equal(materials.summaryRead,true);
+  assert.deepEqual(materials.readings,split.items);
+  assert.deepEqual(split.items.map(n=>[n.source,n.sourceVersion,n.status,n.summary]),
+    [['模拟资料 0','v2','summary','唯一授权摘要'],['第二来源','v3','link',undefined]]);
+  await toggle('docs-0',false);
+  const one=await view();
+  await toggle(other.id,false);
+  const revoked=await view();
+  const answers=[empty,first,split,one,revoked],timers=new Map();
+  const host={hidden:true,isConnected:true,querySelector:()=>({}),replaceChildren(){this.innerHTML='';}};
+  const scope={document:Object.assign(new EventTarget(),{hidden:false}),performance,
+    setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},demoMode:false,esc:String,URL};
+  runInNewContext(readFileSync(new URL('../dist/project-history.js',import.meta.url),'utf8'),scope);
+  const api={current:()=>true,request:async()=>answers.shift()};
+  Object.assign(scope.ProjectHistory,{shared:r=>r.visibility!=='private',open:()=>api});
+  const poll=async()=>{
+    const jobs=[...timers].filter(([,ms])=>ms===60000);
+    assert.equal(jobs.length,1);
+    const [[fn]]=jobs;timers.delete(fn);fn();await new Promise(resolve=>setImmediate(resolve));
+  };
+  const root={querySelector:()=>host,hidden:false};
+  const mount=extra=>scope.ProjectMaterials.mount(root,{id:1,prdUrl,...extra});
+  for(const extra of [{prdUrl:''},{prdUrl:prdUrl+'?key=local'},{visibility:'private'}])mount(extra);
+  assert.equal(answers.length,5);
+  mount();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(host.hidden,true);
+  await poll();
+  assert.match(host.innerHTML,/已读摘要 · v2/);
+  await poll();
+  assert.match(host.innerHTML,/版本不同.*按来源核对/);
+  assert.match(host.innerHTML,/<summary>模拟资料 0 · 已读摘要 · v2<\/summary>/);
+  assert.match(host.innerHTML,/<summary>第二来源 · 仅核对版本 · v3<\/summary>/);
+  await poll();
+  assert.doesNotMatch(host.innerHTML,/版本不同|唯一授权摘要|模拟资料 0/);
+  assert.match(host.innerHTML,/仅核对版本 · v3/);
+  await poll();
+  assert.equal(host.hidden,true);
+  assert.equal(timers.size,0);
+  for(const [row,response] of [[{archived:true},empty],[{state:'已结束'},empty],[{},{enabled:false,items:[]}]]){
+    answers.push(response);
+    mount(row);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(timers.size,0);
+  }
+  answers.push(empty,first);
+  mount();
+  await new Promise(resolve=>setImmediate(resolve));
+  root.hidden=true;
+  await poll();
+  assert.equal(answers.length,1);
+  assert.equal(timers.size,0);
+  scope.ProjectMaterials.unmount();
+});
+
+test('connector activity includes only material receipt times from the current grant and keeps newer inbox activity',async t=>{
+  const {api,env,select,writer,make,toggle}=await fixture(t);
+  const settings=async()=>(await api('/api/agent/v1/connectors')).connectors;
+  const received=async()=>(await settings()).find(a=>a.id==='docs-0').lastReceived;
+  const materialTime=()=>select("SELECT max(received_at) AS at FROM project_materials WHERE connector='docs-0'")[0].at;
+  assert.equal(await received(),null);
+  const first=await make({observedAt:new Date(Date.now()-30000).toISOString()});
+  await writer.recordMaterial(id,first);
+  const saved=materialTime();
+  assert.ok(saved);
+  assert.equal(await received(),saved);
+  assert.equal((await settings()).find(a=>a.id==='docs-1').lastReceived,null);
+  assert.doesNotMatch(JSON.stringify(await settings()),/唯一授权摘要|方案第 2 节|docs\.example/);
+  await writer.recordMaterial(id,first);
+  assert.equal(await received(),saved);
+  const policy=env.FLOWDESK_HISTORY_POLICY;
+  env.FLOWDESK_HISTORY_POLICY='{}';
+  assert.equal(await received(),null);
+  env.FLOWDESK_HISTORY_POLICY=policy;
+  const apps=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS);
+  apps[0].actions.push('memory.propose');
+  env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(apps);
+  assert.equal(await received(),null);
+  await toggle('docs-0');
+  assert.equal(await received(),null);
+  await writer.recordMaterial(id,await make());
+  assert.equal(await received(),materialTime());
+  await toggle('docs-0',false);
+  assert.equal(await received(),null);
+  await toggle('docs-0');
+  assert.equal(await received(),null);
+  await writer.recordMaterial(id,await make());
+  await writer.observation({demandId:id,type:'meeting',sourceId:'simulation',version:'1',
+    occurredAt:new Date().toISOString(),summary:'待核对建议'});
+  const inbox=select("SELECT received_at FROM project_inbox WHERE connector='docs-0'")[0].received_at;
+  assert.equal(await received(),inbox);
+  await writer.recordMaterial(id,await make({sourceVersion:'v3'}));
+  assert.equal(await received(),materialTime());
 });

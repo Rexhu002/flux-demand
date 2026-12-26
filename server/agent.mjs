@@ -1,5 +1,6 @@
 import '../dist/agent-actions.js';
-import {agentSourceGuard} from './analysis-questions.mjs';
+import {agentSourceGuard,analysisSourceSet} from './analysis-questions.mjs';
+import {materialGrants} from './project-materials.mjs';
 import {registerReviewCheck} from './review-checks.mjs';
 import '../dist/segment-model.js';
 import '../dist/agent-intent.js';
@@ -74,10 +75,15 @@ async function agentSettings(db,company,actor,apps,body){
     if(!result.meta.changes)agentConflict();
     return agentReply({ok:true});
   }
+  // Material receipts use the same grant columns as analysis, with their
+  // own opt-in provider list. Only the time of receipt enters this view.
+  const grants=actor.historyPolicy?.materials?materialGrants(apps):[];
   const {results}=await db.prepare(`SELECT connector,max(created_at) last FROM (
     SELECT connector,created_at FROM agent_suggestions WHERE company=?
     UNION ALL SELECT connector,received_at FROM project_inbox WHERE company=?
-    UNION ALL SELECT connector,received_at FROM project_analysis WHERE company=?) GROUP BY connector`).bind(company,company,company).all();
+    UNION ALL SELECT connector,received_at FROM project_analysis WHERE company=?
+    UNION ALL SELECT p.connector,p.received_at FROM project_materials p WHERE p.company=? AND ${analysisSourceSet}
+    ) GROUP BY connector`).bind(company,company,company,company,JSON.stringify(grants),company).all();
   return agentReply({connectors:apps.map(({id,label,enabled,generation,demandIds,actions})=>({id,label,enabled,generation,demandIds,actions,
     lastReceived:results.find(r=>r.connector===id)?.last||null}))});
 }

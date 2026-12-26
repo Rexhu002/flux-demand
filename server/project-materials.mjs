@@ -2,8 +2,10 @@
 // No server here follows a URL or requests a document from another system.
 const materialReport='project.materials.record',materialRead='project.materials.summary';
 const materialAnchor=(c,id,record,digest)=>digest(['external-prd',c.company,id,c.service.id,c.service.generation,record.version]);
-const materialProviders=(apps,id)=>apps.filter(a=>a.enabled&&a.actions.includes(materialReport)&&
-  a.actions.includes('project.materials.read')&&a.demandIds.includes(id));
+const materialProvider=a=>a.enabled&&a.actions.includes(materialReport)&&a.actions.includes('project.materials.read');
+const materialProviders=(apps,id)=>apps.filter(a=>materialProvider(a)&&a.demandIds.includes(id));
+export const materialGrants=apps=>apps.filter(materialProvider).flatMap(a=>
+  a.demandIds.map(id=>[a.id,a.generation,id,a.fingerprint]));
 
 async function materialReceipts(company,id,providers,select,guard){
   if(!providers.length)return [];
@@ -36,7 +38,9 @@ export async function materialView(ctx){
   if(!policy.materials)return {enabled:false,items:[]};
   const apps=materialProviders(await sources(),id);
   const items=await materialReceipts(company,id,apps,all,{sql:'SELECT 1 FROM focus WHERE version=?',args:[target.version]});
-  return {enabled:true,checkedAt:new Date().toISOString(),items};
+  // An empty list can mean either a pending first receipt or no authorized
+  // provider. The browser needs only that distinction to schedule a refresh.
+  return {enabled:true,watch:apps.length>0,checkedAt:new Date().toISOString(),items};
 }
 
 export async function agentMaterialContext(ctx,id,record,scope,digest){

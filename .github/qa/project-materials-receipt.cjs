@@ -151,7 +151,7 @@ async function verify(){
     console.log('PASS v3 excerpt after a retry, revocation clears the page and cancels export, regrant cannot revive it, no provider request');
     await assert.rejects(writer.recordMaterial(id,old),{status:409});
     const revision='v4-'+'sample'.repeat(12);
-    await report('summary',revision,{scope:'试阅',summary:last,generated:false,expiresAt:new Date(Date.now()+7000).toISOString()});
+    const grant=await report('summary',revision,{scope:'试阅',summary:last,generated:false,expiresAt:new Date(Date.now()+7000).toISOString()});
     await read(()=>page.goto(start));
     await host.getByText('已读摘要 · v4').waitFor();
     assert.ok((await host.textContent()).includes(last));
@@ -160,6 +160,9 @@ async function verify(){
     // refresh. An unexpired version from a previous grant cannot replace it.
     await host.getByText('摘要授权已过期').waitFor({timeout:18000});
     assert.ok(!(await host.textContent()).includes(last));
+    // The browser counts network time against the grant. On a slow response
+    // it can clear the text before the source's actual deadline.
+    await page.waitForFunction(deadline=>Date.now()>=deadline,Date.parse(grant.expiresAt));
     assert.equal((await context()).summaryRead,false);
     await download('expired',1,revision);
     const stored=JSON.stringify(await owner('/api/workspace'));
