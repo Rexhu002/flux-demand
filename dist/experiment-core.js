@@ -173,19 +173,47 @@ function groupPlan(stage,group,bySid){
     ...(switched?{planSwitch:switched}:{}),...(conflict?{planConflict:true}:{})};
 }
 function validAssignmentPlan(plan){
-  return plan.every(v=>Number.isFinite(v)&&v>0)&&plan[0]+plan[1]<=100.000001;
+  return Array.isArray(plan)&&plan.length===2&&plan.every(v=>Number.isFinite(v)&&v>0)&&plan[0]+plan[1]<=100.000001;
+}
+// Recover the common decimal scale of finite JSON numbers for inclusive
+// comparisons. Never round a displayed percentage or persist a BigInt.
+function decimalIntegers(values){
+  if(values.every(Number.isSafeInteger))return values.map(BigInt);
+  const parts=values.map(value=>{
+    const [base,exponent='0']=String(value).split('e');
+    const [whole,fraction='']=base.split('.');
+    return [BigInt(whole+fraction),Number(exponent)-fraction.length];
+  });
+  const min=Math.min(...parts.map(([,power])=>power));
+  return parts.map(([digits,power])=>digits*10n**BigInt(power-min));
+}
+// A day is eligible only if the report could calculate the change. Compare
+// raw ratios by cross multiplication. Volume uses its own allocation basis.
+function dailyChangeAtLeast(group,day,period,key,direction,threshold){
+  if(!Number.isFinite(period?.metrics[key]?.change)||!Number.isFinite(threshold))return false;
+  const v=day.values;
+  const [num,den]={ctr:[2,0],cvr:group.custom?[8,10]:[6,2],cpa:[4,6],imp:[0],click:[2],cost:[4],deep:[6]}[key];
+  const factors=den!=null?[v[den],v[den+1]]:group.externalBasis?[1,1]:period.traffic;
+  const inputs=[v[num],v[num+1],...factors,100,threshold];
+  if(!inputs.every(Number.isFinite))return false;
+  const [a,b,x,y,hundred,limit]=decimalIntegers(inputs);
+  if(a<=0n||x<=0n||y<=0n)return false;
+  const diff=b*x-a*y;
+  return (direction==='up'?diff:-diff)*hundred>=a*y*limit;
 }
 // Conditional on the pair total, mutually exclusive, independent first
 // assignments are binomial with q = planControl / (planControl + planTreatment).
 // P(|deviation| at least this large) is assessed by two one-sided KL bounds.
 // Keep the test conservative at small n. A flag is a review prompt only.
 function assignmentSignal(counts,plan,tests=1){
-  if(!validAssignmentPlan(plan)||!counts?.every(n=>Number.isSafeInteger(n)&&n>=0))return null;
-  const n=counts[0]+counts[1],q=plan[0]/(plan[0]+plan[1]);
-  if(!Number.isSafeInteger(n)||n<100||n*Math.min(q,1-q)<10)return null;
-  const p=counts[0]/n;
+  if(!validAssignmentPlan(plan)||!Array.isArray(counts)||counts.length!==2||!counts.every(n=>Number.isSafeInteger(n)&&n>=0))return null;
+  const n=counts[0]+counts[1],sum=plan[0]+plan[1];
+  if(!Number.isSafeInteger(n)||n<100)return null;
+  const [a,b]=decimalIntegers(plan);
+  if(BigInt(n)*(a<b?a:b)<10n*(a+b))return null;
+  const p=counts[0]/n,q=plan[0]/sum;
   const term=(x,y)=>x>0?x*Math.log(x/y):0;
-  const divergence=term(p,q)+term(1-p,1-q);
+  const divergence=term(p,q)+term(counts[1]/n,plan[1]/sum);
   const bound=Math.min(1,2*tests*Math.exp(-n*divergence));
   return {flag:bound<0.01,bound,n,p,q};
 }
@@ -371,6 +399,29 @@ function scopedMetricGroups(stage,arms=knownArms(stage)){
     }
   }
   return resolved.map(planned);
+}
+
+// Keep the expected matrix separate from observed data. A report for A/B
+// neither satisfies C/B nor covers another selected placement.
+function configuredComparisons(stage,arms=knownArms(stage),groups=scopedMetricGroups(stage,arms)){
+  const controls=arms.filter(a=>a.role==='control'),treatments=arms.filter(a=>a.role==='treatment');
+  const places=trackPlacements(stage);
+  const selected=[...new Set(places.length?places:groups.map(g=>g.placement||''))];
+  const key=(control,sid,placement)=>JSON.stringify([control,sid,placement||'']);
+  const index=new Map();
+  for(const group of groups){
+    const id=key(group.controlSid,group.sid,group.placement);
+    if(!index.has(id))index.set(id,[]);
+    index.get(id).push(group);
+  }
+  const pairs=[];
+  for(const placement of selected.length?selected:['']){
+    for(const control of controls)for(const treatment of treatments){
+      const id=key(control.sid,treatment.sid,placement);
+      pairs.push({control,treatment,placement,groups:index.get(id)||[]});
+    }
+  }
+  return pairs;
 }
 
 function workspaceComparisonScopes(stage,groups,readDays=groupDays){

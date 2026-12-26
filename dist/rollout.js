@@ -31,22 +31,23 @@ function proposedGuard(row){
 function rolloutCheck(row,guard,today){
   if(typeof monitoredDemand==='function'&&!row.monitorVersion)row=monitoredDemand(row);
   const stage=activeSegment(row),through=revDay(today,-1),start=revDay(through,1-guard.days);
-  const groups=scopedMetricGroups(stage),arms=knownArms(stage);
-  const selected=trackPlacements(stage);
-  const expectedPlaces=selected.length?selected:[''];
-  const absent=[];
-  for(const placement of expectedPlaces){
-    for(const arm of arms.filter(a=>a.role==='treatment')){
-      if(!groups.some(g=>g.sid===arm.sid&&(!selected.length||(g.placement||'')===placement)))absent.push({placement,sid:arm.sid,name:arm.name});
-    }
-  }
-  const missing=absent.map(a=>[a.placement,a.name,'实验 SID '+a.sid].filter(Boolean).join(' · '));
+  const expected=configuredComparisons(stage);
+  const groups=expected.flatMap(p=>p.groups);
+  const overlapping=new Set(expected.filter(p=>p.groups.length>1).flatMap(p=>p.groups));
+  const absent=expected.filter(p=>!p.groups.length).map(({placement,control,treatment})=>({
+    placement,control:control.sid,sid:treatment.sid,name:treatment.name
+  }));
+  const missing=absent.map(rolloutPairLabel);
   const pairs=groups.map(group=>{
     const days=new Map(groupDays(stage,group,{start,through}).map(day=>[day.date,day]));
     const observations=[];
+    const duplicate=overlapping.has(group);
+    let crossed=true;
     for(let i=0;i<guard.days;i++){
       const date=revDay(start,i),day=days.get(date);
-      const metrics=day?periodMetrics(group,[day]).metrics:null;
+      const period=day?periodMetrics(group,[day]):null,metrics=period?.metrics;
+      const hit=dailyChangeAtLeast(group,day,period,guard.metric,guard.direction,guard.threshold);
+      crossed=crossed&&hit;
       const signal=metrics?.[guard.metric];
       const small=day&&guard.metric==='cpa'&&guard.minDeep>0&&Math.min(day.values[6],day.values[7])<guard.minDeep;
       let detail='';
@@ -56,15 +57,17 @@ function rolloutCheck(row,guard,today){
       }else if(group.mean&&guard.metric==='cpa'&&guard.minDeep>0)detail='组均值无法核验转化总量';
       else if(small)detail='两组深转化量未达到下限';
       else if(!Number.isFinite(signal?.change))detail='缺少可比基数';
-      observations.push({date,detail,control:signal?.control??null,treatment:signal?.treatment??null,change:signal?.change??null,
+      const atDisplayLimit=!detail&&Number((guard.direction==='up'?signal.change:-signal.change).toFixed(2))===guard.threshold;
+      observations.push({date,detail,...(atDisplayLimit?{limitNote:hit?'原值达到阈值':'原值未达到阈值'}:{}),
+        control:signal?.control??null,treatment:signal?.treatment??null,change:signal?.change??null,
         spend:metrics?.cost.change??null,rawSpend:metrics?[metrics.cost.control,metrics.cost.treatment]:null,deep:metrics?.deep.change??null,
         basis:signal?.basis||'',deepCounts:day?[day.values[6],day.values[7]]:null});
     }
     const latest=observations.at(-1),zero=latest.rawSpend?.[0]>0&&latest.rawSpend[1]===0;
     const incomplete=observations.some(o=>o.detail||!Number.isFinite(o.change));
-    const breach=!incomplete&&observations.every(o=>(guard.direction==='up'?o.change:-o.change)>=guard.threshold);
-    return {sid:group.sid,control:group.controlSid,placement:group.placement||'',name:group.name||group.sid,
-      status:zero?'零消耗':breach?'护栏越线':incomplete?'证据不足':'未触发护栏',observations};
+    const breach=!incomplete&&crossed;
+    return {sid:group.sid,control:group.controlSid,placement:group.placement||'',name:group.name||group.sid,...(duplicate?{duplicate}:{}),
+      status:zero?'零消耗':breach?'护栏越线':incomplete||duplicate?'证据不足':'未触发护栏',observations};
   });
   const order=['零消耗','护栏越线','证据不足','未触发护栏'];
   pairs.sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status));
@@ -74,17 +77,21 @@ function rolloutCheck(row,guard,today){
 function rolloutSignals(check){
   return check.pairs.filter(p=>p.status!=='未触发护栏').map(p=>JSON.stringify([p.placement,p.control,p.sid,p.status])).sort();
 }
+function rolloutPairLabel(pair){
+  return [pair.placement,pair.name,'对照 SID '+pair.control,'实验 SID '+pair.sid,pair.duplicate?'重复报告':''].filter(Boolean).join(' · ');
+}
+const rolloutPairKey=p=>JSON.stringify([p.placement,p.control,p.sid]);
+const rolloutPairGap=p=>p.duplicate||p.status==='证据不足'||p.observations.some(o=>o.detail);
 function rolloutCoverage(check){
-  const gaps=check.pairs.filter(p=>p.status==='证据不足'||p.observations.some(o=>o.detail));
-  const total=check.pairs.length+check.missing.length;
-  const labels=[...new Set([...gaps.map(p=>[p.placement,p.name].filter(Boolean).join(' · ')),...check.missing])];
-  return total?'证据完整 '+(total-gaps.length-check.missing.length)+'/'+total+' 组'+(labels.length?'；待核对 '+labels.join('、'):''):'尚无分组对照';
+  const gaps=new Map(check.pairs.filter(rolloutPairGap).map(p=>[rolloutPairKey(p),rolloutPairLabel(p)]));
+  const total=new Set(check.pairs.map(rolloutPairKey)).size+check.missing.length;
+  const labels=[...gaps.values(),...check.missing];
+  return total?(labels.length?'证据覆盖 ':'证据完整 ')+(total-labels.length)+'/'+total+' 组'+(labels.length?'；待核对 '+labels.join('、'):''):'尚无分组对照';
 }
 function rolloutRecovered(previous,current){
-  const key=p=>JSON.stringify([p.placement,p.control,p.sid]);
-  const wasIncomplete=new Set(previous.pairs.filter(p=>p.status==='证据不足'||p.observations.some(o=>o.detail)).map(key));
-  return current.pairs.filter(p=>!p.observations.some(o=>o.detail)&&p.status!=='证据不足'&&
-    (wasIncomplete.has(key(p))||(previous.absent||[]).some(a=>(!a.placement||a.placement===p.placement)&&a.sid===p.sid)||
+  const wasIncomplete=new Set(previous.pairs.filter(rolloutPairGap).map(rolloutPairKey));
+  return current.pairs.filter(p=>!rolloutPairGap(p)&&
+    (wasIncomplete.has(rolloutPairKey(p))||(previous.absent||[]).some(a=>(!a.placement||a.placement===p.placement)&&a.sid===p.sid&&(!a.control||a.control===p.control))||
       previous.missing.includes('实验 SID '+p.sid)));
 }
 function rolloutReminder(row,plan,today){
@@ -99,7 +106,7 @@ function rolloutReminder(row,plan,today){
     (plan.date&&plan.date<=revDay(today,1))||['护栏越线','零消耗'].includes(check.status);
   if(!active)return null;
   const pair=check.pairs[0],metric=rolloutMetrics[plan.guard.metric];
-  const reason=[reviewDue?'已到约定复查日':changedRisk?'出现新的风险':'',dataArrived?'数据已补齐：'+recovered.map(p=>[p.placement,p.name].filter(Boolean).join(' · ')).join('、'):'',plan.date?'计划 '+plan.date+' 放量':'',
+  const reason=[reviewDue?'已到约定复查日':changedRisk?'出现新的风险':'',dataArrived?'数据已补齐：'+recovered.map(rolloutPairLabel).join('、'):'',plan.date?'计划 '+plan.date+' 放量':'',
     '截至 '+check.through,check.status,rolloutCoverage(check),pair?[pair.placement,pair.name,metric,groupNumber(pair.observations.at(-1).change,'%',true)].filter(Boolean).join(' · '):'尚无可配对的实验数据'].filter(Boolean).join(' · ');
   return {...assistantRule(row,['rollout',plan.segment],row.title+' · 放量前检查',reason,-1,{segment:plan.segment}),rollout:true,externalEvidence:!!check.externalVersion,sourceLabel:check.externalVersion?'放量前检查 · 外部取数':'放量前检查',when:plan.target?'目标流量 '+plan.target+'%':'',nextStep:'查看逐日对照，记录本次决定。'};
 }
@@ -137,7 +144,11 @@ function rolloutDecisionError(check,outcome,review,note,today){
 }
 function rolloutTable(check){
   const metric=rolloutMetrics[check.guard.metric]+'（'+({cpa:'元',cvr:'%',ctr:'%',deep:'次',cost:'元'})[check.guard.metric]+'）';
-  const lines=check.pairs.map(p=>'<section><h4>'+esc([p.placement,p.name,p.control+' / '+p.sid].filter(Boolean).join(' · '))+'　'+esc(p.status)+'</h4><div class="tablewrap"><table><thead><tr><th>完整日</th><th>对照组 '+esc(metric)+'</th><th>实验组 '+esc(metric)+'</th><th>'+esc(rolloutMetrics[check.guard.metric])+' 变化</th><th>等流量消耗变化</th><th>数据说明</th></tr></thead><tbody>'+p.observations.map(d=>'<tr><td>'+esc(d.date)+'</td><td>'+groupNumber(d.control)+'</td><td>'+groupNumber(d.treatment)+'</td><td>'+groupNumber(d.change,'%',true)+'</td><td>'+groupNumber(d.spend,'%',true)+'</td><td>'+esc(d.detail||(d.rawSpend?.[1]===0?'实验组零消耗，需复核':'完整日'))+'</td></tr>').join('')+'</tbody></table></div></section>');
+  const spend=check.externalVersion?'原始消耗变化':'等流量消耗变化';
+  const note=d=>d.detail||(d.rawSpend?.[1]===0?'实验组零消耗，需复核':d.limitNote||'完整日');
+  const lines=check.pairs.map(p=>'<section><h4>'+esc(rolloutPairLabel(p))+'　'+esc(p.status)+'</h4>'+
+    '<div class="tablewrap"><table><thead><tr><th>完整日</th><th>对照组 '+esc(metric)+'</th><th>实验组 '+esc(metric)+'</th><th>'+esc(rolloutMetrics[check.guard.metric])+' 变化</th><th>'+spend+'</th><th>数据说明</th></tr></thead><tbody>'+
+    p.observations.map(d=>'<tr><td>'+esc(d.date)+'</td><td>'+groupNumber(d.control)+'</td><td>'+groupNumber(d.treatment)+'</td><td>'+groupNumber(d.change,'%',true)+'</td><td>'+groupNumber(d.spend,'%',true)+'</td><td>'+esc(note(d))+'</td></tr>').join('')+'</tbody></table></div></section>');
   return '<p class="muted">'+(check.externalVersion?'外部取数 · 按版位逐日对比':'工作区记录')+'</p>'+lines.join('')+(check.missing.length?'<p>等待配对数据 · '+esc(check.missing.join('、'))+'</p>':'')+(!lines.length?'<p>当前版位没有可用的分组对照。</p>':'');
 }
 let rolloutSession=null;

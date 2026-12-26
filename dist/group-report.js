@@ -64,7 +64,7 @@ function sidSpendReadings(stage,through=reportToday()){
     if(!day)continue;
     const a=groupTotals([day],0,g.custom),b=groupTotals([day],1,g.custom);
     readings.push({date:day.date,kind:'最近完整日',metric:'消耗',unit:'元',control:a.cost,treatment:b.cost,
-      sid:g.sid,group:g.name+'（'+g.controlSid+' / '+g.sid+'）',placement:g.placement,
+      sid:g.sid,controlSid:g.controlSid,group:g.name+'（'+g.controlSid+' / '+g.sid+'）',placement:g.placement,
       metrics:groupMetrics.filter(([,key])=>key!=='cost').map(([label,key])=>({label,lift:relativeLift(a[key],b[key])}))});
   }
   readings.sort((a,b)=>b.date.localeCompare(a.date));
@@ -73,23 +73,22 @@ function sidSpendReadings(stage,through=reportToday()){
     const item={...sample,kind:'最近完整日',sid:uniquePair?treatments[0].sid:'',group:uniquePair?'实验日报 · 对照 SID '+controls[0].sid+' / 实验 SID '+treatments[0].sid:'整段汇总'};
     if(uniquePair)readings.unshift(item);else readings.push(item);
   }
-  const places=trackPlacements(stage);
-  const waiting=treatments.flatMap(arm=>(places.length?places:['']).filter(place=>
-    !readings.some(r=>r.sid===arm.sid&&r.date===target&&(!place||r.placement===place))).map(place=>({arm,place})));
+  const matches=(r,p)=>r.sid===p.treatment.sid&&(uniquePair||r.controlSid===p.control.sid)&&(!p.placement||r.placement===p.placement);
+  const waiting=configuredComparisons(stage,arms,groups).filter(p=>!readings.some(r=>matches(r,p)&&r.date===target));
   const calendar=experimentCalendar(stage);
-  const pending=waiting.map(({arm,place})=>{
-    const paired=groups.filter(g=>g.sid===arm.sid&&(!place||g.placement===place));
-    const last=readings.find(r=>r.sid===arm.sid&&(!place||r.placement===place))?.date;
+  const pending=waiting.map(pair=>{
+    const {control,treatment:arm,placement:place,groups:paired}=pair;
+    const last=readings.find(r=>matches(r,pair))?.date;
     const unconfirmed=paired.some(g=>g.days.some(d=>d.date===target&&savedBeforeDayEnd(d)))||
       (uniquePair&&(stage.dailyMeasurements||[]).some(d=>d.date===target&&d.metric==='消耗'&&savedBeforeDayEnd(d)));
     let reason;
     if(calendar.first&&target<calendar.first)reason='新段首个可统计日 '+calendar.first;
     else if(calendar.excluded.has(target))reason=calendar.excluded.get(target)+'仅留档';
     else if(unconfirmed)reason='已有当日快照，待补录完整日数据';
-    else if(delayedPartitionDates(stage,[arm.sid,...paired.map(g=>g.controlSid)]).has(target))reason='数据源已标记该分区延迟';
+    else if(delayedPartitionDates(stage,[arm.sid,control.sid]).has(target))reason='数据源已标记该分区延迟';
     else if(!paired.length)reason='未匹配到该 SID 的分组报告';
     else reason='该日期尚无完整观测';
-    return target+' · '+(place?place+' · ':'')+arm.name+'（'+arm.sid+'） 待出数：'+reason+(last?'；最近完整日 '+last:'');
+    return target+' · '+(place?place+' · ':'')+(controls.length>1?'对照 '+control.sid+' / ':'')+arm.name+'（'+arm.sid+'） 待出数：'+reason+(last?'；最近完整日 '+last:'');
   }).join(' / ');
   return {groups,uniquePair,readings,pending};
 }

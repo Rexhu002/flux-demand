@@ -110,3 +110,22 @@ test('overdue threshold and individual agenda switches preserve acknowledged mul
   const [previous]=ctx.inbox([row],[],dt(6));
   assert.equal(item.ruleKey,previous.ruleKey);
 });
+
+test('a non-breach across a missing or incomparable day is not a confirmed recovery; backfill reconciles the same episode',()=>{
+  const ctx=workspace(),row=makeRow([sample(6,400),sample(8,500)]);
+  const read=()=>ctx.inbox([row],[],dt(9)).find(r=>r.episode);
+  const gap=read();
+  assert.equal(gap.statusLabel,'恢复待核对');
+  assert.equal(gap.bucket,'today');
+  assert.equal(gap.episode.recoveredAt,'');
+  assert.match(gap.reason,/2026-12-08.*未越线/);
+  assert.match(gap.reason,/2026-12-07.*缺/);
+  assert.equal(gap.evidenceDate,dt(8));
+  row.metricGroups[0].days.push(sample(7,500,0));
+  assert.equal(read().statusLabel,'恢复待核对','zero control makes the intervening change unknowable');
+  row.metricGroups[0].days[2]=sample(7,420);
+  const restored=read();
+  assert.equal(restored.key,gap.key);
+  assert.equal(restored.statusLabel,'已恢复');
+  assert.equal(restored.episode.recoveredAt,dt(8));
+});
