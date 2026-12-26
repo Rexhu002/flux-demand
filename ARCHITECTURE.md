@@ -2,6 +2,17 @@
 
 [协作流程](CONTRIBUTING.md) · [业务规则](BUSINESS_RULES.md) · [部署手册](README.md)
 
+### V2.3 无浏览器复核与项目感知
+
+| 入口 | 数据边界与改动位置 | 模拟验收 |
+| --- | --- | --- |
+| 当前问题 `view=attention` | `server/analysis-questions.mjs` 同源识别问题与口径。按分段、授权和读取版本翻页，与最近四题简报分开 | `tests/project-bridge.test.mjs`、`tests/project-cli.test.mjs` |
+| 提前复查 | `drizzle/0038_project_review_signals.sql` 合并近期变动，`server/review-events.mjs` 在原扫描内复核、去重和确认消费 | `tests/review-priority.test.mjs`、`tests/review-events.test.mjs` |
+| 逐日线索核对 | `server/review-checks.mjs` 核对公司绑定。`server/review-leads.mjs` 校验区间与逐日基础量。`server/lead-review.mjs` 统一计算。`server/review-draft.mjs` 呈现证据 | `tests/review-leads.test.mjs`、`tests/lead-review.test.mjs` |
+| 跨期核对 | `server/reference-checks.mjs` 复用 `server/project-lineage.mjs` 的显式路径、版本和订正状态。共用 Web 与 Agent 授权过滤后的项目集 | `tests/project-impact.test.mjs`、`tests/agent-evidence.test.mjs`、`tests/project-corrections.test.mjs` |
+
+接入细节见[项目感知与复核](scripts/项目感知与复核.md)。部署前核对 Worker 打包清单和 0038 迁移。上述只读接口均不发起外部取数。
+
 ### V2.1 从项目首屏到人工复核
 
 - [今日工作台](dist/project-today.js)复用项目进度、个人提醒和结项收件箱。`summary=projects` 与 `count=projects` 仅多给项目和计数。沿用原有已读、暂缓和撤权过滤，订正按最近 100 个项目显示，按需进收件箱。浏览器隐藏时清空，不另建任务库。
