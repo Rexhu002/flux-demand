@@ -25,7 +25,7 @@ globalThis.ProjectCitations=(()=>{
     return {keys,skipped,params:{view:'versions',...(threads.size?{threads:[...threads].join(',')}:{}),
       ...(feedback.size?{feedback:[...feedback].join(',')}:{})}};
   }
-  function describe(link,head){
+  function describe(link,head,retained=false){
     if(!head)return {text:'来源不可见或已移除'};
     if(link.type==='follow'){
       // A follow-up is a live link, not an immutable task snapshot.
@@ -35,9 +35,9 @@ globalThis.ProjectCitations=(()=>{
     if(!Number.isSafeInteger(head.version)||head.version<link.version)return {text:'未找到所引版本'};
     const doc=link.type==='docs',archived=doc&&head.archived;
     if(head.version===link.version)return archived?{text:'文档已归档'}:null;
-    const lost=doc&&head.previous?.version!==link.version;
+    const lost=doc&&head.previous?.version!==link.version&&!retained;
     const review=!doc&&['refuted','supported','resolved'].includes(head.state)?FlowMemory.states[head.state]:'';
-    return {text:[lost&&'旧版未保留',archived&&'已归档',review,'查看新版 v'+head.version].filter(Boolean).join(' · '),
+    return {text:[retained&&'所引版本已留存',lost&&'旧版未保留',archived&&'已归档',review,'查看新版 v'+head.version].filter(Boolean).join(' · '),
       latest:head.version,issue:!!(lost||archived)};
   }
   // Reverse links are derived once per rendered list, within the currently
@@ -139,13 +139,22 @@ globalThis.ProjectCitations=(()=>{
       }
       ProjectDocReview.paint(directory,ProjectDocReview.changes(list,data.items,keys));
       if(!links.length)return;
+      const older=links.filter(n=>n.type==='docs'&&docs.some(d=>d.id===n.id&&d.version>n.version&&d.previous?.version!==n.version));
+      let retained;
+      if(older.length&&globalThis.ProjectEditions){
+        try{retained=await ProjectEditions.retained(row,older);}catch{}
+        if(!valid())return;
+      }
+      const known=new Set(older.map(n=>n.id+'.'+n.version).slice(0,30));
       const marks=[],included=new Set(links.map(n=>n.type+'/'+n.id+'/'+n.version));
       let updated=0;
       for(const link of links){
         const {type,id,anchor}=link;
         if(type!=='docs'&&!keys.has(type+'/'+id))continue;
         const pool=type==='docs'?docs:type==='follow'?data.feedback:data.items;
-        const state=describe(link,pool.find(n=>n.id===id));
+        const key=id+'.'+link.version;
+        const state=describe(link,pool.find(n=>n.id===id),type==='docs'&&retained?.has(key));
+        if(older.includes(link)&&(!retained||!known.has(key)))state.text=state.text.replace('旧版未保留','留存情况待核对');
         if(!state)continue;
         const both=state.latest&&!state.issue&&included.has(type+'/'+id+'/'+state.latest);
         const label=document.createElement(state.latest&&!both?'a':'span');

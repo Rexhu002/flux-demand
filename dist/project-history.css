@@ -1,0 +1,6 @@
+.vh-editions{padding:12px 22px;border-bottom:1px solid var(--vline);background:var(--v-hover);font-size:.875rem}
+.vh-line{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
+.vh-line+.vh-line{padding-top:6px;margin-top:6px;border-top:1px solid var(--vline)}
+.vh-editions>small{display:block;margin:6px 0 10px}
+.vh-editions[aria-busy]{opacity:.72;pointer-events:none}
+@media(max-width:600px){.vh-editions{padding:12px}}

@@ -86,11 +86,12 @@ globalThis.ProjectWriter=(()=>{
   }
   function reader(row,d,locked){
     return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+'</span><div>'+
+      (globalThis.ProjectHistory?.shared(row)?'<button type="button" class="v-link" data-open-editions aria-expanded="false">版本留存</button>':'')+
       (d.previous?act('previous','上一版','v-link'):'')+act('download','下载 MD','v-link')+
       (!locked&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'?
         act('follow',icon('flag')+' 记录跟进','outline'):'')+
       (!locked?act('archive',d.archived?'恢复文档':'归档','v-link')+(!d.archived?act('edit','编辑','primary'):''):'')+
-      '</div></div>'+ProjectExtract.panel(row,d,locked)+article(d,row);
+      '</div></div><section data-editions hidden class="vh-editions" aria-live="polite"></section>'+ProjectExtract.panel(row,d,locked)+article(d,row);
   }
   function editor(row,d,draft){
     const value=draft||d||{kind:'方案',title:'',body:''};
@@ -267,8 +268,9 @@ globalThis.ProjectWriter=(()=>{
     const prior=d.previous?.version===version?d.previous:null;
     return '<div class="vw-tools"><span>引用版本 · v'+version+' · 只读</span>'+
       '<a class="v-link" href="'+esc(route(row,d.id))+'">查看当前版本 v'+d.version+icon('right')+'</a></div>'+
-      (prior?article(prior):'<div class="v-empty"><strong>没有保留 v'+version+' 的完整正文</strong>'+
-        '<p>文档保留当前和上一版。已摘录的句子仍可回到项目手记查看。</p></div>');
+      (prior?article(prior):globalThis.ProjectHistory?.shared(row)?
+        '<div data-editions="'+version+'" aria-live="polite"><div class="v-empty">正在核对留存版本…</div></div>':
+        '<div class="v-empty"><strong>没有保留 v'+version+' 的完整正文</strong><p>已摘录的句子仍可回到项目手记查看。</p></div>');
   }
   function render(row,id,locked,version=null){
     const list=docs(row),live=list.filter(d=>!d.archived),archive=list.filter(d=>d.archived);
@@ -308,6 +310,8 @@ globalThis.ProjectWriter=(()=>{
         }
         throw Error('未保存，请核对需求和网络后重试。');
       }
+      if(demoMode)try{globalThis.ProjectEditions?.localReferences(row,next);}
+      catch{toast('文档已保存，本机空间不足，未能固定引用。');}
       if(row.visibility!=='private')ProjectSync.announce(account,row.id);
     }finally{saving=false;}
   }
@@ -318,6 +322,7 @@ globalThis.ProjectWriter=(()=>{
     ProjectLibrary.directory(root,row);
     ProjectLibrary.arrive(row,d);
     const citations=ProjectCitations.mount(host,row);
+    globalThis.ProjectEditions?.mount(host,row,d,article,citations);
     const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0,basis;
     function fields(form){

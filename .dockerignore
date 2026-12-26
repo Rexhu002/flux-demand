@@ -359,3 +359,10 @@
 !adapters/project/check.mjs
 !adapters/project/analysis-v1.schema.json
 !scripts/项目分析接入.md
+!server/project-editions.mjs
+!server/project-history.mjs
+!drizzle/0035_project_editions.sql
+!tests/history-fixture.mjs
+!tests/project-editions.test.mjs
+!dist/project-history.js
+!dist/project-history.css

@@ -1,3 +1,4 @@
+import {isProjectHistoryView,projectHistoryApi,projectHistoryPolicy} from './project-history.mjs';
 import {reviewEventsApi,reviewDeliveryEnabled} from './review-events.mjs';
 import {projectMemoryApi,projectTurnCurrent} from './project-memory.mjs';
 import {agentApi,agentSources} from './agent.mjs';
@@ -185,7 +186,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
     if(!verified?.subject||!verified.issuer)throw accessError(401,'请先使用授权账号登录');
     const url=new URL(request.url);
     const companyId=url.searchParams.get('company')||'default';
-    verified={...verified,demandPolicy:env.companyPolicies?.get(companyId)};
+    verified={...verified,historyPolicy:projectHistoryPolicy(env,companyId),demandPolicy:env.companyPolicies?.get(companyId)};
     const team=globalThis.FlowTeam;
     const entries=verified.owner?[]:await accountGrants(db,env,verified);
     const {manager,roleFor}=companyManager(verified,entries,companyId);
@@ -201,6 +202,8 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       const person=directory.people.find(p=>p.id===verified.subject);
       if(person&&person.label!==person.id)viewer.name=person.label;
     }
+    if(url.pathname==='/api/project-memory'&&isProjectHistoryView(url.searchParams.get('view')))
+      return await projectHistoryApi(request,db,companyId,manager,viewer.name,()=>agentSources(db,env,companyId));
     if(url.pathname==='/api/project-memory'&&url.searchParams.get('view')==='reviews')
       return await reviewEventsApi(request,db,env,companyId,manager);
     if(url.pathname==='/api/project-memory')return await projectMemoryApi(request,db,companyId,manager,viewer.name,()=>agentSources(db,env,companyId));

@@ -174,6 +174,8 @@ globalThis.FlowMemoryStore=(()=>{
       }
       try{localStorage.setItem(storageKey,JSON.stringify([...events,item]));}
       catch{throw Error('浏览器未能保存记录，输入已保留。请检查本机存储空间。');}
+      if(item.doc)try{globalThis.ProjectEditions?.simulate(row,ProjectWriter.docs(row).find(d=>d.id===item.doc.id),item.doc.version);}
+      catch{toast('手记已保存，本机空间不足，未能固定原文。');}
       return {item};
     }
     const retry=new Map();

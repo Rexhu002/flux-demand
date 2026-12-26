@@ -1,3 +1,4 @@
+import {referencedEditions} from './project-editions.mjs';
 import '../dist/project-docs.js';
 import '../dist/agent-intent.js';
 import '../dist/memory-extract.js';
@@ -697,7 +698,11 @@ export function memoryStatements(db,{company,id,next,actor,principal,author,hash
       next.kind,next.state,at,JSON.stringify(next),hash,nonce,...bindings,company,id,next.id,next.version-1);
   // The shared audit trail intentionally excludes prose, document IDs, and channel content.
   const detail={changes:[{field:'projectMemory',label:'项目记录',before:'',after:(next.origin&&next.op==='add'?'收录':globalThis.FlowMemory.operations[next.op])+' · v'+next.version}],segment:next.recordedSegment};
-  return [insert,memoryAudit(db,{company,id,at,principal,author,actor,eventId,legacy,nonce,detail})];
+  const editions=next.doc&&!next.personal?referencedEditions(db,company,actor,[[String(id),next.doc.id,next.doc.version]],{
+    guardSql:'SELECT 1 FROM project_memory WHERE company=? AND demand=? AND event_id=? AND nonce=?',
+    guardArgs:[company,id,eventId,nonce]
+  }):[];
+  return [insert,memoryAudit(db,{company,id,at,principal,author,actor,eventId,legacy,nonce,detail}),...editions];
 }
 function memoryAudit(db,{company,id,at,principal,author,actor,eventId,legacy,nonce,detail}){
   return db.prepare(`INSERT INTO audit_events(company_id,demand_id,action,at,actor_kind,actor_id,actor_label,delegated_by,request_id,legacy_count,detail)

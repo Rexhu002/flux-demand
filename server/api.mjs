@@ -1,3 +1,4 @@
+import {editionReferences,referencedEditions} from './project-editions.mjs';
 import {splitSidChange,hydrateSidDaily,sidPageStatements} from './sid-storage.mjs';
 import '../dist/followup.js';
 import '../dist/home-series.js';
@@ -827,6 +828,8 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   }
   flush();
   batch.push(...sidPageStatements(db,company,stored,pages,guard));
+  if(patch.origin!=='backup'&&actor?.historyPolicy?.documents!==false)
+    batch.push(...referencedEditions(db,company||'default',actor,editionReferences(patch.changes),guard));
   batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,decision?.id||requestId||token,guard,patch.origin==='backup'));
   const demandEvents=patch.changes.filter(c=>c.c==='demands').map(c=>({id:Number(c.k),action:c.v?'save':'delete'}));
   if(demandEvents.length)batch.push(db.prepare(`INSERT INTO demand_change_feed(company_id,revision,operation,items)
@@ -839,6 +842,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   let result;
   try{result=await db.batch(batch);}
   catch(error){
+    if(String(error?.message).includes('pinned edition conflict'))invalid('不能覆盖已固定的版本，请基于最新正文另存新版本。',409);
     if(String(error?.message).includes('revenue scope overlap'))invalid('同日同场景的汇总和拆分明细有重叠。请核对后用完整日期、场景分区替换。',409);
     if(String(error?.message).includes('UNIQUE constraint failed')&&patch.changes.some(change=>change.c==='reportHistory'))
       invalid('历史版本已存在，原始版本已保留',409);
