@@ -24,7 +24,10 @@ const scratch=mkdtempSync(join(tmpdir(),'flowdesk-upgrade-'));
 const load=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const policy=join(scratch,'policy.json');
 const app={id:'revision-reader',company:'default',token:randomUUID(),label:'模拟接入',demandIds:['1'],actions:['project.context.read']};
-const config=enabled=>({FLOWDESK_REVIEW_INTERVAL_MS:enabled?'1000':'0',FLOWDESK_AGENT_CONNECTORS:JSON.stringify([app]),
+// Older versions ignore optionalActions. Keep the *same* registry during
+// upgrade and rollback, including a previously authorized basic reader.
+const alerts={...app,id:'signals',token:randomUUID(),optionalActions:['project.attention.read']};
+const config=enabled=>({FLOWDESK_REVIEW_INTERVAL_MS:enabled?'1000':'0',FLOWDESK_AGENT_CONNECTORS:JSON.stringify([app,alerts]),
   FLOWDESK_HISTORY_POLICY:JSON.stringify({default:{links:enabled,documents:enabled,materials:enabled,corrections:enabled}})});
 const datafile=folder=>join(folder,'flowdesk.sqlite');
 const workspace='/api/workspace',memory='/api/project-memory?id=1',reviews='/api/project-memory?view=reviews';
@@ -110,6 +113,8 @@ async function bundled(build,folder,enabled,visit){
 
 async function rehearse(old,current,run){
   const {projectClient}=await load(old.local,'adapters/project/client.mjs');
+  const {projectClient:reader}=await load(current.local,'adapters/project/client.mjs');
+  const signals=url=>reader({url,company:'default',token:alerts.token});
   const lane=name=>join(scratch,run.name+'-'+name),data=lane('active');
   const contract=async(api,url)=>{
     const state=await api(workspace);
@@ -143,7 +148,10 @@ async function rehearse(old,current,run){
   }
   await run(old,data,hadReviews,async(api,pass,url)=>{
     await save(api,0,row);
-    if(url)await api('/api/agent/v1/connectors',{connector:app.id,generation:'',enabled:true});
+    if(url){
+      for(const entry of [app,alerts])await api('/api/agent/v1/connectors',{connector:entry.id,generation:'',enabled:true});
+      assert.deepEqual((await signals(url).capabilities()).actions,app.actions);
+    }
     assert.deepEqual(await contract(api,url),doc);
     const parts=[{kind:'decision',text:'先不放量'},{kind:'action',text:'等干预后满三个完整日再提醒我复核'}];
     const {version}=await api(memory);
@@ -168,6 +176,15 @@ async function rehearse(old,current,run){
   const child='/api/project-memory?id=2',refs=child+'&view=citations';
   await run(current,data,true,async(api,pass,url)=>{
     assert.deepEqual(await contract(api,url),doc);
+    if(url){
+      const reader=signals(url);
+      await assert.rejects(reader.digest(),{status:401});
+      const entry=(await api('/api/agent/v1/connectors')).connectors.find(a=>a.id===alerts.id);
+      assert.equal(entry.enabled,false);
+      await api('/api/agent/v1/connectors',{connector:alerts.id,generation:entry.generation,enabled:true});
+      assert.equal((await reader.digest()).counts.noSource,1);
+      await assert.rejects(reader.questions('1'),{status:403});
+    }
     await checkReview(api,pass);
     const demandVersion=(await api(memory)).version;
     await api(editions,{revision:1,demandVersion});
@@ -191,6 +208,7 @@ async function rehearse(old,current,run){
   // data directory from the new release, including keys, for return to service.
   clone(data,lane('safety'));clone(lane('backup'),lane('old-copy'));
   await run(old,lane('old-copy'),false,async(api,pass,url)=>{
+    if(url)assert.deepEqual((await signals(url).capabilities()).actions,app.actions);
     assert.deepEqual(await contract(api,url),doc);
     const {items}=await api(memory);
     assert.ok(items.some(n=>n.id===action.id));assert.ok(!items.some(n=>n.id===follow.id));
@@ -200,6 +218,7 @@ async function rehearse(old,current,run){
   await run(current,restored,false,disabled);
   assert.deepEqual(inspect(restored,current),after);
   await run(current,restored,true,async(api,pass,url)=>{
+    if(url)assert.equal((await signals(url).digest()).counts.noSource,1);
     const live=await contract(api,url);
     assert.equal(live.version,3);assert.equal(live.body,'新方案 3');
     assert.deepEqual((await api(editions+'&revision=1')).edition,doc);

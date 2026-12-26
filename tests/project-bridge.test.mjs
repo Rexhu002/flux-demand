@@ -1193,3 +1193,40 @@ test('the SDK refuses malformed groups before reading and checks every returned 
     await assert.rejects(c.attentionBatch(ids));
   }
 });
+
+test('the V2.2-compatible declaration requires a new consent and shares the exact grant with its equivalent canonical form',async t=>{
+  const basic={...signalsApp,actions:['project.context.read']};
+  const h=await host(t,[basic]),c=projectClient({...basic,url},h.send);
+  const original=JSON.parse(h.env.FLOWDESK_AGENT_CONNECTORS);
+  const replace=entry=>{h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify([...original.slice(0,-1),entry]);};
+  const registration=async()=> (await read(h.call('connectors'))).connectors.find(a=>a.id===basic.id);
+  const initial=await registration();
+  assert.equal(initial.enabled,true);
+  assert.deepEqual((await c.capabilities()).actions,basic.actions);
+  const optional={...basic,optionalActions:['project.attention.read']};
+  replace(optional);
+  const changed=await registration();
+  assert.equal(changed.enabled,false);
+  assert.deepEqual(changed.actions,signalsApp.actions);
+  await assert.rejects(c.capabilities(),{status:401});
+  await h.toggle(basic.id);
+  const enabled=await registration();
+  assert.notEqual(enabled.generation,initial.generation);
+  const stamp=(await c.digest()).batches[0].revision;
+  replace(signalsApp);
+  assert.deepEqual(await registration(),enabled);
+  assert.equal((await c.digest()).batches[0].revision,stamp);
+  replace(basic);await assert.rejects(c.digest(),{status:401});
+  await h.toggle(basic.id);
+  await assert.rejects(c.attention('1001'),{status:403});
+  replace(optional);await assert.rejects(c.digest(),{status:401});
+  for(const invalid of [null,true,'project.attention.read',['analysis.submit'],['project.sid.read'],['schedule.update'],
+     ['project.analysis.read'],['project.attention.read','project.attention.read']]){
+    replace({...basic,optionalActions:invalid});await read(h.call('connectors'),503);
+  }
+  for(const actions of [undefined,[],['project.context.read','analysis.submit'],['schedule.update'],signalsApp.actions]){
+    replace({...optional,actions});await read(h.call('connectors'),503);
+  }
+  replace({...basic,optionalActions:[]});
+  assert.equal((await registration()).enabled,true);
+});

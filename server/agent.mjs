@@ -28,11 +28,18 @@ async function agentRegistry(env){
   const inputs=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS||'[]');
   const keys=new Set(),tokens=new Set(),registry=[];
   if(!Array.isArray(inputs)||inputs.length>100)throw Error();
-  for(const {id,company,label,token,demandIds,actions=['schedule.update']} of inputs){
+  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[]} of inputs){
+    // V2.2 rejects the entire registry on an unknown required action. This one
+    // opt-in extension is only for a separate context reader. Include it in
+    // the *effective* grant so upgrading cannot activate a preexisting token.
+    if(!Array.isArray(required)||!Array.isArray(optionalActions)||optionalActions.length&&
+      (required.length!==1||required[0]!=='project.context.read'||optionalActions.length!==1||
+       optionalActions[0]!=='project.attention.read'))throw Error();
+    const actions=required.concat(optionalActions);
     const key=JSON.stringify([company,id]);
     if(!agentRef(id)||id===agentManual||!agentRef(company)||typeof label!=='string'||!label.trim()||label.length>50||
       typeof token!=='string'||!/^[\w.-]{32,200}$/.test(token)||tokens.has(token)||keys.has(key)||
-      !Array.isArray(actions)||!actions.length||!actions.every(action=>agentKinds.includes(action)||action==='memory.propose'||agentProjectActions.includes(action))||new Set(actions).size!==actions.length||
+      !actions.length||!actions.every(action=>agentKinds.includes(action)||action==='memory.propose'||agentProjectActions.includes(action))||new Set(actions).size!==actions.length||
       actions.some(a=>agentProjectActions.includes(a))&&!actions.includes('project.context.read')||
       !Array.isArray(demandIds)||!demandIds.length||!demandIds.every(agentId)||new Set(demandIds).size!==demandIds.length)throw Error();
     keys.add(key);tokens.add(token);
