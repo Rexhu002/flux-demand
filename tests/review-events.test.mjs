@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {once} from 'node:events';
-import {spawn} from 'node:child_process';
-import {reviewHost,experiment,day,json,sentence} from './review-fixture.mjs';
+import {reviewHost,experiment,day,json,sentence,concurrentReviewPasses,reviewRoster as roster} from './review-fixture.mjs';
 import {tickProjectReviews} from '../server/review-events.mjs';
 import {agentApi} from '../server/agent.mjs';
 import {projectClient} from '../adapters/project/client.mjs';
@@ -148,45 +146,11 @@ test('a new segment or plan while waiting does not qualify the previous watch, b
 
 test('two independent Node processes reach the same insert before either commits, producing one durable event',{timeout:25000},async t=>{
   const h=reviewHost(t);await h.save(experiment());await h.capture();
-  const source=`import {openDatabase} from './server/sqlite.mjs';
-    import {tickProjectReviews} from './server/review-events.mjs';
-    import {once} from 'node:events';
-    const db=openDatabase(process.argv[1]),original=db.batch;
-    db.batch=async list=>{
-      if(list.some(s=>s.sql.includes('INSERT INTO project_review_events'))){
-        const go=once(process,'message');
-        process.send('fenced');
-        await go;
-      }
-      return original(list);
-    };
-    const result=await tickProjectReviews(db,{});
-    db.close();
-    process.send(result);process.disconnect();`;
-  const jobs=[0,1].map(()=>{
-    const child=spawn(process.execPath,['--input-type=module','-e',source,h.file],{
-      cwd:new URL('../',import.meta.url),stdio:['ignore','ignore','inherit','ipc']});
-    t.after(()=>{if(child.exitCode===null)child.kill();});
-    return {child,ready:once(child,'message'),done:once(child,'exit')};
-  });
-  const states=await Promise.all(jobs.map(j=>j.ready));
-  assert.deepEqual(states.map(([s])=>s),['fenced','fenced']);
-  const written=jobs.map(({child})=>{const reply=once(child,'message');child.send('go');return reply;});
-  const stats=(await Promise.all(written)).map(([result])=>result);
-  assert.deepEqual(stats.map(r=>r.errors),[0,0]);
-  assert.equal(stats.reduce((n,r)=>n+r.created,0),1);
-  for(const j of jobs)assert.equal((await j.done)[0],0);
+  await concurrentReviewPasses(t,h);
   assert.equal(count(h),1);h.restart();await check(h);
 });
 
 const ssoSubject={issuer:'company-sso',subject:'fixture-manager'};
-function roster(h,people){
-  const config=FlowTeam.defaults();
-  config.members=people.map((person,i)=>({id:'person-'+i,issuer:'company-sso',roleId:'system:admin',...person}));
-  h.db.batch([h.db.prepare(`INSERT INTO company_access_configs(company_id,revision,token,config)
-    VALUES('default',1,'fixture',?) ON CONFLICT(company_id) DO UPDATE SET revision=revision+1,config=excluded.config`)
-    .bind(JSON.stringify(config))]);
-}
 test('company membership, expiry, other recipients, private scope and the grant race are enforced on delivery and read',async t=>{
   const admin={issuer:'company-sso',subject:'fixture-owner',owner:true},second={...ssoSubject,subject:'second'};
   const h=reviewHost(t,{env:{FLOWDESK_PROXY_KEY:'fixture',FLOWDESK_OWNER_SUBJECT:admin.subject},actor:admin});

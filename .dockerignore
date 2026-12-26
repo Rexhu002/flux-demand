@@ -340,10 +340,13 @@
 !tests/project-citations.test.mjs
 !drizzle/0032_project_analysis.sql
 !drizzle/0033_project_reviews.sql
+!drizzle/0034_decision_reviews.sql
 !server/review-events.mjs
 !tests/review-events.test.mjs
 !server/agent-projects.mjs
 !server/analysis-questions.mjs
+!server/decision-review.mjs
+!tests/decision-review.test.mjs
 !adapters/project/contract.mjs
 !adapters/project/client.mjs
 !adapters/project/cli.mjs

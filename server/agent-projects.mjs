@@ -1,4 +1,5 @@
 import {projectAnalysisReader,analysisMemoryProjection} from './analysis-questions.mjs';
+import {readDecisionChanges} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 import {agentExperimentWindow} from './experiment-sources.mjs';
@@ -157,6 +158,18 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       if(ctx.service?!ctx.service.actions.includes('project.review.read'):!ctx.actor?.managementRole||!principal)denied();
       const read=await readReview(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),principal,
         shared:!!ctx.service?.actions.includes('project.memory.read'),env:ctx.env});
+      if(!read)agentMissing();
+      return agentReply(read.result);
+    }
+    const decision=/^projects\/(\d+)\/decision-review$/.exec(route);
+    if(!body&&decision){
+      const permissions=['project.context.read','project.review.read','project.memory.read','project.memory.lookup','project.analysis.read'];
+      if(ctx.service?!permissions.every(k=>ctx.service.actions.includes(k)):!ctx.actor?.managementRole)denied();
+      options(params,['thread','version']);
+      const id=decision[1],thread=params.get('thread'),version=params.get('version');
+      if(!globalThis.FlowMemory.validId(thread)||!agentId(version))bad();
+      const [read]=await readDecisionChanges(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),apps:ctx.apps,
+        ref:{id:thread,version:Number(version)}});
       if(!read)agentMissing();
       return agentReply(read.result);
     }

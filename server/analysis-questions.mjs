@@ -1,21 +1,21 @@
 // A question is scoped to one grant, segment, method and explicit question
 // (or Skill only for old v1 records). All aliases below are internal constants.
-const analysisTopic=p=>`json_array(${p}.connector,${p}.generation,${p}.segment,
+export const analysisTopic=p=>`json_array(${p}.connector,${p}.generation,${p}.segment,
   json_extract(${p}.payload,'$.skill.id'),json_extract(${p}.payload,'$.question.id'))`;
-const analysisIsLatest=`p.superseded=0 AND NOT EXISTS(
+export const analysisIsLatest=`p.superseded=0 AND NOT EXISTS(
   SELECT 1 FROM project_analysis newer WHERE newer.company=p.company AND newer.demand=p.demand
     AND newer.superseded=0 AND newer.payload IS NOT NULL
     AND (newer.generated_at,newer.seq)>(p.generated_at,p.seq)
     AND newer.connector=p.connector AND newer.fingerprint=p.fingerprint
     AND ${analysisTopic('newer')}=${analysisTopic('p')})`;
 const activeAnalysisApp=a=>a.enabled&&a.actions.includes('analysis.submit');
-function analysisGrants(apps,ids){
+export function analysisGrants(apps,ids){
   return apps.filter(activeAnalysisApp).flatMap(a=>
-    ids.filter(id=>a.demandIds.includes(id)).map(id=>[a.id,a.generation,id,a.fingerprint]));
+    (ids?ids.filter(id=>a.demandIds.includes(id)):a.demandIds).map(id=>[a.id,a.generation,id,a.fingerprint]));
 }
 // The caller supplies project scope and user authorization in the same SQL
 // statement. Neither a receipt nor a journal entry confers access to analysis.
-const analysisSource=`EXISTS(SELECT 1 FROM json_each(?) g JOIN agent_connectors c
+export const analysisSource=`EXISTS(SELECT 1 FROM json_each(?) g JOIN agent_connectors c
   ON c.company=p.company AND c.connector=p.connector AND c.generation=p.generation AND c.fingerprint=p.fingerprint AND c.enabled=1
   WHERE p.connector=json_extract(g.value,'$[0]') AND p.generation=json_extract(g.value,'$[1]')
     AND p.demand=json_extract(g.value,'$[2]') AND p.fingerprint=json_extract(g.value,'$[3]'))`;
@@ -36,40 +36,55 @@ export function analysisMemoryProjection(ctx,id){
     args:[JSON.stringify(analysisGrants(ctx.apps,[id]))]};
 }
 
-// The immutable analysis receipts are the source of truth. Rank within a question
-// before paginating. A later attempt with a gap must never inherit older numbers.
-export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied}){
-  const topic=analysisTopic('p');
+// Normalize once for both the question list and a decision made on a
+// particular receipt. Aliases are internal SQL constants.
+export function analysisShape(alias){
   // Order within these sets is immaterial. Covered days, job and delivery time are
   // properties of the attempt, not of the requested scope. An unrelated title
   // edit changes the write fence but does not retire an already received result.
   const sorted=key=>`(SELECT json_group_array(value) FROM
-    (SELECT value FROM json_each(p.payload,'$.scope.${key}') ORDER BY value))`;
+    (SELECT value FROM json_each(${alias}.payload,'$.scope.${key}') ORDER BY value))`;
   const dimensions={
-    primaryMetric:"json_extract(p.payload,'$.primaryMetric')",
-    skillVersion:"json_extract(p.payload,'$.skill.version')",
-    provider:"json_extract(p.payload,'$.provenance.provider')",
-    startDate:"json_extract(p.payload,'$.scope.startDate')",
-    endDate:"json_extract(p.payload,'$.scope.endDate')",
-    aggregation:"json_extract(p.payload,'$.scope.aggregation')",
+    primaryMetric:`json_extract(${alias}.payload,'$.primaryMetric')`,
+    skillVersion:`json_extract(${alias}.payload,'$.skill.version')`,
+    provider:`json_extract(${alias}.payload,'$.provenance.provider')`,
+    startDate:`json_extract(${alias}.payload,'$.scope.startDate')`,
+    endDate:`json_extract(${alias}.payload,'$.scope.endDate')`,
+    aggregation:`json_extract(${alias}.payload,'$.scope.aggregation')`,
     excludedDates:sorted('excludedDates'),placements:sorted('placements'),armIds:sorted('armIds')
   };
   const scope=`json_array(${Object.values(dimensions).join(',')})`;
   // Pending and no_data have no metric definitions. Do not match a previous
   // number to a different reported key or unit when both attempts have facts.
   const measures=`(SELECT nullif(json_group_array(metric),'[]') FROM (
-    SELECT json_extract(f.value,'$.key','$.unit') metric FROM json_each(p.payload,'$.facts') f
+    SELECT json_extract(f.value,'$.key','$.unit') metric FROM json_each(${alias}.payload,'$.facts') f
     WHERE json_extract(f.value,'$.aggregation') IS NULL
-      OR json_extract(f.value,'$.aggregation')=json_extract(p.payload,'$.scope.aggregation')
+      OR json_extract(f.value,'$.aggregation')=json_extract(${alias}.payload,'$.scope.aggregation')
     ORDER BY metric))`;
-  const comparable='signature=expected AND (requested IS NULL OR metrics=requested)';
 
   // "ready" means usable as a numeric reference, never approval or causality.
-  const status=`CASE WHEN json_extract(p.payload,'$.provenance.coverage')<>'complete'
-      THEN json_extract(p.payload,'$.provenance.coverage')
-    WHEN EXISTS(SELECT 1 FROM json_each(p.payload,'$.qualityChecks') q WHERE json_extract(q.value,'$.status')<>'ok')
-      OR EXISTS(SELECT 1 FROM json_each(p.payload,'$.facts') f,json_each(f.value,'$.values') v WHERE v.type='null')
+  const status=`CASE WHEN json_extract(${alias}.payload,'$.provenance.coverage')<>'complete'
+      THEN json_extract(${alias}.payload,'$.provenance.coverage')
+    WHEN EXISTS(SELECT 1 FROM json_each(${alias}.payload,'$.qualityChecks') q WHERE json_extract(q.value,'$.status')<>'ok')
+      OR EXISTS(SELECT 1 FROM json_each(${alias}.payload,'$.facts') f,json_each(f.value,'$.values') v WHERE v.type='null')
       THEN 'needs_review' ELSE 'ready' END`;
+  return {dimensions,scope,measures,status};
+}
+
+const scopeKeys=Object.keys(analysisShape('p').dimensions);
+export function analysisDifferences(found,wanted,metrics,requested){
+  const a=JSON.parse(found),b=JSON.parse(wanted);
+  const differences=scopeKeys.filter((_,i)=>JSON.stringify(a[i])!==JSON.stringify(b[i]));
+  if(requested!==null&&metrics!==requested)differences.push('metrics');
+  return differences;
+}
+
+// The immutable analysis receipts are the source of truth. Rank within a question
+// before paginating. A later attempt with a gap must never inherit older numbers.
+export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied}){
+  const topic=analysisTopic('p');
+  const {scope,measures,status}=analysisShape('p');
+  const comparable='signature=expected AND (requested IS NULL OR metrics=requested)';
   const record=r=>({...JSON.parse(r.payload),id:r.receipt,demandVersion:r.record_version,historical:!!r.superseded});
 
   function questions(brief){
@@ -128,9 +143,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
     const result={...item,latestAttempt,latestValidResult:null,otherScopeResult:null};
     if(r.status==='ready')result.latestValidResult={id:r.receipt,generatedAt:r.generated_at};
     else if(r.referenceId){
-      const found=JSON.parse(r.signature),wanted=JSON.parse(r.expected);
-      const differences=Object.keys(dimensions).filter((_,i)=>JSON.stringify(found[i])!==JSON.stringify(wanted[i]));
-      if(r.requested!==null&&r.requested!==r.metrics)differences.push('metrics');
+      const differences=analysisDifferences(r.signature,r.expected,r.metrics,r.requested);
       const ref={id:r.referenceId,generatedAt:r.referenceTime};
       if(differences.length)result.otherScopeResult={...ref,differences};
       else result.latestValidResult=ref;
@@ -177,6 +190,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentId,agentDige
     const items=rows.filter(r=>r.seq!=null);
     if(service&&!rows.length||(focus||receipt)&&!items.length)agentMissing();
     if(byQuestion){
+      if(!batch&&ctx.reviewDelivery)out.reviewEnabled=await ctx.reviewDelivery();
       out.projection=batch?'brief':'questions';
       out.totals=Object.fromEntries(items.map(r=>[r.demand,r.total]));
       out.items=await Promise.all(items.map(r=>card(company,r,batch)));

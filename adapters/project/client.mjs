@@ -38,14 +38,16 @@ export function projectClient({url,company,token},send=fetch){
   }
   const readReview=id=>api('projects/'+requireId(id)+'/review');
   const context=async id=>api('projects/'+requireId(id)+'/context');
-  async function note(id,thread,version){
+  async function referenced(route,id,thread,version){
     if(typeof thread!=='string'||!/^[\w-]{1,80}$/.test(thread)||!Number.isSafeInteger(version)||version<1)
       throw Error('请指定手记编号和版本');
-    const result=await api('projects/'+requireId(id)+'/memory',{thread,version});
+    const result=await api('projects/'+requireId(id)+'/'+route,{thread,version});
     if(result.schemaVersion!==1||result.company!==company||result.demandId!==id||
       result.note?.id!==thread||result.note.version!==version)throw Error('手记版本与引用不一致');
     return result;
   }
+  const note=(...args)=>referenced('memory',...args);
+  const decisionReview=(...args)=>referenced('decision-review',...args);
   function analysisRead(id,view,page,params={}){
     if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对分析页码');
     return api('analysis-results',{view,demandId:requireId(id),page,...params});
@@ -84,5 +86,5 @@ export function projectClient({url,company,token},send=fetch){
     return api('suggestions',{},{schemaVersion:1,eventId,target:{demandId:requireId(demandId)},action,values,
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
-  return {capabilities:()=>api('capabilities'),projectPage,projects,context,note,readReview,questions,history,evidence,analysis,observation,propose};
+  return {capabilities:()=>api('capabilities'),projectPage,projects,context,note,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
 }

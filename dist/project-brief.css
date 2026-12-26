@@ -96,7 +96,21 @@
 .va-note .va-context .vb-check{line-height:1.5;margin-bottom:6px}
 .va-note .vm-issue:not(:empty){color:var(--red,#a34622);font-size:.87rem}
 .va-note h3{margin:0 0 10px}
+.va-note .va-split:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;background:var(--leaf);padding:7px 10px;border-radius:8px}
+.va-split button{flex:none;margin-left:auto;font-weight:600}
+.vm-dialog.va-note .va-notify:not([hidden]){display:flex;align-items:flex-start;gap:9px;cursor:pointer}
+.vm-dialog.va-note .va-notify[hidden]{display:none}
+.vm-dialog.va-note .va-notify input[type=checkbox]{margin:2px 0 0;min-height:0;flex:none;width:16px;height:16px;accent-color:var(--forest)}
+.va-notify small{display:block;margin-top:3px;font-weight:400}
 .va-note footer{flex-wrap:wrap}
+.va-note footer small{margin-right:auto;font-size:.81rem;color:var(--muted)}
+.va-versions{display:flex;gap:4px;padding:3px;border:1px solid var(--vline);border-radius:9px;background:var(--surface)}
+.va-versions button{flex:1;padding:6px 3px;font-size:.86rem;color:var(--muted);border-radius:6px;white-space:normal;min-width:0}
+.va-versions button[aria-pressed=true]{background:var(--leaf);color:var(--forest);font-weight:610}
+.va-note .va-checked{font-weight:550;color:var(--forest);margin-bottom:12px}
+@media(max-width:420px){
+  .va-versions:has(button:nth-child(4)){display:grid;grid-template-columns:1fr 1fr}
+}
 .va-note :is(.vb-tag,.vb-caption){max-width:100%}
 @media (max-width:550px){
   .vb-commit{justify-content:space-between}

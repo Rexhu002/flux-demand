@@ -43,17 +43,46 @@ globalThis.ProjectAnalysisNotes=(()=>{
     let attempt=q.latestAttempt,question=brief.label(q),ticket=0,stale=false,recorded=false;
     body.innerHTML='<div class="va-context"></div>'+
       '<label>本次决定<textarea name="decision" maxlength="500" rows="2" placeholder="例如，先不放量，等线索口径核实"></textarea></label>'+
+      '<div class="va-split" hidden><small></small>'+button('split','拆到下一步','v-link')+'</div>'+
       '<label>下一步<textarea name="action" maxlength="500" rows="2" placeholder="例如，满三个完整日后复核"></textarea></label>'+
+      '<label class="va-notify" hidden><input type="checkbox" name="notify" checked><span>本题依据变化时提醒我一次'+
+      '<small>数据补齐、核查状态变化或同一时段的组间高低反转时，在「需要关注」提醒。</small></span></label>'+
       '<small class="va-watch" hidden></small><small>任选一项或两项。'+
       (demoMode?'仅在本机演练。':'项目管理员可见。')+'记录不会改变需求状态、SID 或流量。</small>';
     footer.innerHTML=button('close','取消')+button('retry','核对最新分析')+'<button type="submit" class="primary">确认记下</button>';
     const retry=at('[data-va=retry]'),save=at('[type=submit]'),watch=at('.va-watch'),context=at('.va-context');
+    const decision=form.elements.decision,action=form.elements.action,split=at('.va-split'),move=at('[data-va=split]');
+    let undo;
     const parts=()=>['decision','action'].map(kind=>({kind,text:form.elements[kind].value.trim()})).filter(p=>p.text);
+    const proposal=()=>ProjectSense.reviewParts(decision.value,action.value);
+    move.onclick=()=>{
+      if(undo){
+        decision.value=undo.originalDecision;action.value=undo.originalAction;undo=null;
+      }else{
+        const draft=proposal();
+        if(!draft)return;
+        undo={...draft,originalDecision:decision.value,originalAction:action.value};
+        decision.value=draft.decision;action.value=draft.action;
+      }
+      update();
+    };
     function update(){
-      retry.hidden=!stale;save.disabled=stale||!parts().length;
-      const rule=ProjectFocus.waitRule(form.elements.action.value.trim());
-      watch.hidden=!rule;
-      if(rule)watch.textContent=ProjectFocus.waitHint(rule)+(rule.manual?'':'。按实验观测判断，本次分析不计入天数。');
+      const entries=parts();
+      retry.hidden=!stale;save.disabled=stale||!entries.length;
+      const rule=ProjectFocus.waitRule(action.value.trim());
+      if(undo&&(decision.value!==undo.decision||action.value!==undo.action))undo=null;
+      split.hidden=!undo&&(!q.reviewEnabled||!proposal());
+      if(!split.hidden){
+        split.querySelector('small').textContent=undo?'已拆分，确认后生效。':'发现复核约定。移到「下一步」才会按天提醒。';
+        move.textContent=undo?'撤销拆分':'拆到下一步';
+      }
+      at('.va-notify').hidden=!q.reviewEnabled||!ProjectFocus.analysisWatch(entries);
+      const disabled=!demoMode&&!q.reviewEnabled&&entries.length;
+      const misplaced=q.reviewEnabled&&split.hidden&&!rule&&ProjectFocus.waits(decision.value);
+      watch.hidden=!rule&&!disabled&&!misplaced;
+      if(disabled)watch.textContent='当前账号未启用后台复核，仍可保存手记与分析依据。';
+      else if(misplaced)watch.textContent='目前仅保存文字。需要按天提醒时，请将复核条件单独写在「下一步」。';
+      else if(rule)watch.textContent=ProjectFocus.waitHint(rule)+(rule.manual?'':'。按实验观测判断，本次分析不计入天数。');
     }
     function show(status,changed){
       const {measurement,checks}=brief.resultLine({question:{label:question},latestAttempt:attempt,status});
@@ -94,6 +123,7 @@ globalThis.ProjectAnalysisNotes=(()=>{
       if(turn!==ticket||!ui.alive())return;
       retry.disabled=false;context.replaceChildren();
       if(current?.key===q.key&&current.latestAttempt.id===attempt.id){
+        q=current;
         stale=false;error.textContent='';show(current.status,false);
         if(expanded)context.querySelector('details').open=true;
       }else error.textContent='分析或授权可能有变动，已保留文字。请核对最新分析后再确认。';
@@ -104,7 +134,10 @@ globalThis.ProjectAnalysisNotes=(()=>{
       if(!ui.alive()||!writable(row)||form.inert||save.disabled||stale)return;
       ui.lock(true);error.textContent='';
       try{
-        const items=await store.save({op:'capture',analysisReceipt:attempt.id,parts:parts()});
+        const notify=!at('.va-notify').hidden,silent=notify&&!form.elements.notify.checked||
+          !demoMode&&!q.reviewEnabled&&form.elements.decision.value.trim();
+        const items=await store.save({op:'capture',analysisReceipt:attempt.id,parts:parts(),
+          ...(silent?{watchChanges:false}:{})});
         if(!ui.alive())return;
         if(!items.length||items.some(n=>n.analysisReceipt!==attempt.id))throw Error('未收到完整回执，请重试。');
         recorded=true;form.oninput=null;form.onsubmit=e=>e.preventDefault();
@@ -114,7 +147,9 @@ globalThis.ProjectAnalysisNotes=(()=>{
           '下一步已保存为线索。转为跟进后才会出现在任务列表。';
         body.innerHTML='<small>'+esc(row.title+' · '+question+' · '+brief.header(attempt))+'</small>'+
           items.map(n=>'<div class="va-entry">'+link(row,n)+'<p>'+esc(n.text)+'</p></div>').join('')+
-          (action?'<small>'+followHint+'</small>':'');
+          (action?'<small>'+followHint+'</small>':'')+
+          (notify&&items.some(n=>n.kind==='decision'&&n.watchChanges!==false)?
+            '<small>已关注这条决定的分析依据。'+(action?'转为正式跟进后不再单独提醒。':'')+'</small>':'');
         footer.innerHTML=button('close','完成')+button('week','加入周报',action?'outline':'primary')+
           (action?button('follow','转为跟进','primary'):'');
         at('[data-va=week]').onclick=()=>{ui.close();void week(row,items[0]);};
@@ -141,12 +176,16 @@ globalThis.ProjectAnalysisNotes=(()=>{
 
   // Load the precise journal edition and the precise receipt. Never fall back
   // to the current question if the app has been revoked or this source is gone.
-  async function inspect(row,ref){
-    const ui=surface(row,'记录时的分析'),{store,body,footer,error}=ui;
-    let turn=0,latest=false;
+  async function inspect(row,ref,pin,signal,acknowledge){
+    const ui=surface(row,'记录时的分析',signal),{store,body,footer,error}=ui;
+    // A later receipt must not acquire the “reviewed” label. Open the exact
+    // receipt that was read, and collapse duplicate tabs when it is the trigger.
+    const seen=pin?.reviewedReceipt,separate=seen&&seen!==pin.comparison.latest.id;
+    let turn=0,newer=!seen&&pin?.newer,mode=separate?'reviewed':pin?(newer?'latest':'trigger'):'original';
+    function switchTo(target){mode=target;void load();}
     async function load(){
-      const ticket=++turn;
-      ui.title.textContent=latest?'本题最新分析':'记录时的分析';
+      const ticket=++turn,latest=mode==='latest',trigger=mode==='trigger',reviewed=mode==='reviewed';
+      ui.title.textContent=reviewed?'核对时的分析':trigger?'提醒触发时的分析':latest?'本题最新分析':'记录时的分析';
       footer.innerHTML=button('close','关闭');
       body.textContent='正在核对手记和分析来源…';error.textContent='';
       try{
@@ -154,27 +193,69 @@ globalThis.ProjectAnalysisNotes=(()=>{
         if(!ui.alive()||ticket!==turn)return;
         if(!n?.analysisReceipt||n.id!==ref.id||n.version!==ref.version||n.personal||n.state==='withdrawn'||
           page.personal||page.version!==store.expected)throw Error();
-        const a=await ProjectBrief.linked(row,n.analysisReceipt,latest);
+        if(pin&&(pin.comparison.original.id!==n.analysisReceipt||n.kind!=='decision'||page.edition?.latest!==n.version))throw Error();
+        const a=await ProjectBrief.linked(row,reviewed?seen:trigger?pin.comparison.latest.id:n.analysisReceipt,latest);
         if(!ui.alive()||ticket!==turn)return;
-        if(n.segment!==a.segment)throw Error();
+        if(n.segment!==a.segment||pin&&a.historical)throw Error();
         const revised=page.edition?.latest!==n.version&&page.edition?.latest;
-        if(!a.historical&&(latest||!a.currentAttempt)){
+        let comparison=trigger?pin.comparison:null;
+        if(latest&&!demoMode&&!revised&&n.kind==='decision'){
+          comparison=await ProjectBrief.compareDecision(row,n).catch(()=>null);
+          if(!ui.alive()||ticket!==turn)return;
+          if(comparison&&comparison.latest.id!==a.id)throw Error();
+        }
+        const acknowledged=!!seen&&seen===a.id;
+        if(acknowledged||trigger&&!seen)newer=!a.currentAttempt;
+        if(!pin&&!a.historical&&(latest||!a.currentAttempt)){
           footer.insertAdjacentHTML('afterbegin',button('alternate',latest?'回看记录时的分析':'查看本题最新分析'));
-          ui.at('[data-va=alternate]').onclick=()=>{latest=!latest;void load();};
+          ui.at('[data-va=alternate]').onclick=()=>switchTo(latest?'original':'latest');
         }
         body.innerHTML=(revised?'<p class="vb-check">这条手记'+(page.edition.state==='withdrawn'?'已撤回':'已更新到 v'+revised)+'。以下仅供回看。</p>':'')+
           '<div class="va-entry"><b>'+esc((n.kind==='decision'?'决定':'下一步')+' · v'+n.version)+'</b>'+
           '<p>'+esc(n.text)+'</p></div><div class="vb-analysis"><h3>'+esc(a.question?.label||a.skill.id)+'</h3>'+
-          (latest?'<p class="vb-check">正在核对同一问题的最新回传。日期和口径可能不同，原引用不变。</p>':
+          (acknowledged?'<p class="va-checked">你于 '+esc(new Date(Date.parse(pin.handledAt)+28800000).toISOString().slice(0,16).replace('T',' '))+
+            '（北京时间）核对了这一版。'+(a.currentAttempt?'':'此后又有更新。')+'</p>':
+            trigger?(!a.currentAttempt?'<p class="vb-check">触发后又有更新，请核对最新分析。</p>':''):
+            latest?'<p class="vb-check">'+(pin?'触发后又有更新，以下为最新分析。':'当前显示最新分析，原引用不变。')+'</p>':
             !a.historical&&!a.currentAttempt?'<p class="vb-check">本题已有更新。此处保留记录时的结果。</p>':'')+
+          (comparison?ProjectReviews.decisionCard(comparison,trigger?'触发时':'最新',true):
+            latest&&!demoMode&&!revised&&n.kind==='decision'?'<p class="vb-check">暂时无法核对两次分析的口径，请查阅原记录。</p>':'')+
           ProjectBrief.details(a,a.status,true)+'</div>';
+        if(pin){
+          const nav=document.createElement('div');
+          nav.className='va-versions';nav.setAttribute('role','group');nav.setAttribute('aria-label','切换分析版本');
+          for(const [value,label] of Object.entries({original:'记录时',trigger:'触发时',reviewed:'核对时',latest:'最新分析'})){
+            if(value==='latest'&&!newer||value==='reviewed'&&!separate)continue;
+            nav.insertAdjacentHTML('beforeend',button(value,label));
+            const b=nav.lastElementChild;
+            b.setAttribute('aria-pressed',String(value===mode));
+            b.onclick=()=>{if(value!==mode)switchTo(value);};
+          }
+          body.prepend(nav);
+          if(a.currentAttempt&&comparison&&acknowledge){
+            footer.insertAdjacentHTML('afterbegin','<small>仅更新我的提醒，保留原决定。</small>');
+            footer.insertAdjacentHTML('beforeend',button('ack','标为已核对','primary'));
+            ui.at('[data-va=ack]').onclick=async()=>{
+              if(!ui.alive()||ticket!==turn)return;
+              ui.lock(true);
+              try{await acknowledge(a.id);ui.close();}
+              catch{
+                ui.lock(false);
+                if(ui.alive()){
+                  newer=true;mode='latest';await load();
+                  if(ui.alive())error.textContent='未标记为已核对。提醒或依据可能已更新，请确认最新状态。';
+                }
+              }
+            };
+          }
+        }
         body.scrollTop=0;
       }catch{
         if(ui.alive()&&turn===ticket){
           body.innerHTML='<p>'+(latest?'本题最新回传暂不可用。请核对当前分段与来源授权。':'原始回执暂不可用。请核对项目与来源授权，或刷新后重试。')+'</p>'+
             button('retry','重新读取')+(latest?button('original','回看记录时的分析'):'');
           ui.at('[data-va=retry]').onclick=load;
-          if(latest)ui.at('[data-va=original]').onclick=()=>{latest=false;void load();};
+          if(latest)ui.at('[data-va=original]').onclick=()=>switchTo('original');
         }
       }
     }
@@ -263,5 +344,5 @@ globalThis.ProjectAnalysisNotes=(()=>{
     if(btn.dataset.va==='proof')void inspect(row,ref);
     if(btn.dataset.va==='week')void week(row,ref);
   });
-  return {capture,tools};
+  return {capture,tools,inspect};
 })();

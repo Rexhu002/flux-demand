@@ -2,7 +2,7 @@
 // Pure, read-only signals. Derive them again from the visible revision instead
 // of maintaining a shadow project status or sending any data to a model.
 globalThis.ProjectFocus=(()=>{
-  const label={reviewReady:'实验复核',state:'状态核对',conflict:'决定核对',blocker:'阻塞',action:'待办线索',proposal:'变更建议',intake:'待收录',reconcile:'跟进核对',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
+  const label={reviewReady:'实验复核',decisionReview:'决定复核',state:'状态核对',conflict:'决定核对',blocker:'阻塞',action:'待办线索',proposal:'变更建议',intake:'待收录',reconcile:'跟进核对',due:'到期跟进',source:'出处变化',review:'假设复核',analysis:'实验分析'};
   const order=Object.keys(label);
   const stamp=value=>ProjectDocs.mark(value);
   const time=v=>Date.parse(v)||0;
@@ -48,9 +48,10 @@ globalThis.ProjectFocus=(()=>{
     const tens=/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(s);
     return tens?10*(tens[1]?digit(tens[1]):1)+(tens[2]?digit(tens[2]):0):0;
   }
+  const refusesReminder=/(?:别|无需|不用|不再|不必|不需要|不要|不)(?:再)?提醒/;
   function waitRule(text){
     const t=String(text||'').replace(/\s/g,'');
-    if(/(?:不用|无需|不必|不要|不再|不用再|别|无需再)等|(?:别|无需|不用|不再|不必|不要)(?:再)?提醒/.test(t))return null;
+    if(/(?:不用|无需|不必|不要|不再|不用再|别|无需再)等/.test(t)||refusesReminder.test(t))return null;
     const exact=complete.test(t);
     const spans=[...t.matchAll(/([0-9零〇一二两三四五六七八九十百]+)个?(?:完整|有效|配对|自然|工作|日历)*(?:日|天)/g)];
     const explicit=/(?:等|待)(?:干预后|生效后|本段|当前段|实验期)?(?:够|满|累计|达到)/.test(t);
@@ -70,6 +71,10 @@ globalThis.ProjectFocus=(()=>{
     return {days,postOnly:/干预后|生效后/.test(before)};
   }
   const waits=text=>!!waitRule(text);
+  // A person who specified a time condition gets that watch only. Never
+  // reinterpret an ambiguous time constraint as permission to notify early.
+  const analysisWatch=parts=>parts.some(p=>p.kind==='decision')&&
+    !parts.some(p=>refusesReminder.test(p.text.replace(/\s/g,''))||waits(p.text));
   function waitHint(rule){
     if(rule?.manual)return '等待条件需要人工核对，不自动提醒';
     return rule?.days?'本段'+(rule.postOnly?'干预后':'')+'满 '+rule.days+' 个完整日且主指标配对齐全后再提醒':'等本段完整日配对齐全后再提醒复核';
@@ -436,5 +441,5 @@ globalThis.ProjectFocus=(()=>{
       hidden&&hidden+' 条已收起',limited,warning,'仅供核对，不会改动项目']);
     return {title:single?'本项目需要关注':'共享项目需要关注',lines,notice,privateOnly:true,focus:true};
   }
-  return {label,detect,compare,projectNotes,awaiting,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,waitRule,waitHint,watchKey,watchFields,pairedDays,reviewSnapshot,definitionChanged,condition,pendingChecks,reply};
+  return {label,detect,compare,projectNotes,awaiting,statusChange,statusMatches,statusLog,statusTerms,statusLimit,dispositions,waits,waitRule,waitHint,analysisWatch,watchKey,watchFields,pairedDays,reviewSnapshot,definitionChanged,condition,pendingChecks,reply};
 })();

@@ -1,4 +1,4 @@
-import {reviewEventsApi} from './review-events.mjs';
+import {reviewEventsApi,reviewDeliveryEnabled} from './review-events.mjs';
 import {projectMemoryApi,projectTurnCurrent} from './project-memory.mjs';
 import {agentApi,agentSources} from './agent.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
@@ -258,7 +258,8 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
       return await assistantAiApi(request,env,fetch,project=>projectTurnCurrent(request,db,companyId,manager,project));
     }
     if(url.pathname.startsWith('/api/agent/v1/'))
-      return await agentApi(request,db,env,{actor:manager,author:viewer.name,entries:companyGrants});
+      return await agentApi(request,db,env,{actor:manager,author:viewer.name,entries:companyGrants,
+        reviewDelivery:()=>reviewDeliveryEnabled(db,env,companyId,manager)});
     if(managementRole){
       if(isActivityRoute(url.pathname)){
         if(companyId!=='default'&&!(await db.prepare('SELECT id FROM company_profiles WHERE id=?').bind(companyId).all()).results.length)refuse();

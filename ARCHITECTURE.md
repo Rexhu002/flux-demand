@@ -16,6 +16,7 @@
 
 ### V2 项目提醒
 
+- [决定复核](server/decision-review.mjs)与[分析问题列表](server/analysis-questions.mjs)共用授权、问题标识、最新回执与范围比较。只读 API 与后台共用同一判断。后台仅把原始和触发回执的内部编号写入事件，展示时重新查权并取回两个确切版本。个人核对另存核对时的回执，避免后续版本被标为已读。见[增量迁移](drizzle/0034_decision_reviews.sql)、[两进程与权限测试](tests/decision-review.test.mjs)和[闭页演练](.github/qa/project-decision-review.cjs)。
 - [后台核对](server/review-events.mjs) 从 [0033](drizzle/0033_project_reviews.sql) 的游标分批读取当前约定，按公司、项目、原作者合并，使用 [同一只读复核](server/experiment-review.mjs)。Node 启动时和周期运行，Worker 复用 `scheduled`。不创建取数任务。写入前同条 SQL 复核授权、手记头版本、项目、跟进、数据版本和来源，唯一键为手记版本的 `seq`。删除项目使手记脱离时删除相关提醒。
 - [提醒列表](dist/project-attention.js)和[个人提醒读取](dist/project-reviews.js)按账号与公司合并服务端事件和其他本地提示。项目目录仅读数量，单项目没有开放约定时复用已有概览。用 `GET /api/project-memory?view=reviews` 取回历史依据和仍可见的原文，个人处理通过事件版本比较后更新。见 [后台复核接口](scripts/项目分析接入.md#后台复核与站内提醒)、[并发测试](tests/review-events.test.mjs)和[关闭浏览器演练](.github/qa/project-review.cjs)。
 

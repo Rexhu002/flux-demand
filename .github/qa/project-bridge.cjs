@@ -220,7 +220,22 @@ async function verifyWorker(){
     assert.equal((await call(byId,null,{authorization:'Bearer '+token})).status,401);
     assert.equal((await call(byId)).status,403);
     assert.equal((await json(call(path+'questions&ids=1'))).items[0].attemptCount,2);
+    const current=await client.context('1');
+    const pending=await client.analysis(current,{...b,analysisId:'worker-gap',configVersion:current.experiment.configVersion,
+      facts:[],limitations:['仅有分区'],provenance:{...b.provenance,coverage:'pending',dataThrough:null}});
+    const {items:[n]}=await json(call(memory,{...cmd,eventId:'worker-review',demandVersion:(await json(call(memory))).version,
+      analysisReceipt:pending.id,parts:cmd.parts.slice(0,1)}));
+    const changes='agent/v1/projects/1/decision-review?thread='+n.id+'&version=1';
+    await client.analysis(current,{...b,analysisId:'worker-refill',configVersion:current.experiment.configVersion});
+    assert.equal((await json(call(changes))).comparison.state,'changed');
+    assert.equal((await call(changes,null,{authorization:'Bearer '+token})).status,401);
+    await worker.scheduled({},env);await worker.scheduled({},env);
+    const feed=await json(call('project-memory?view=reviews'));
+    assert.equal(feed.items.filter(i=>i.evidence.type==='analysis_change').length,1);
+    assert.deepEqual(feed.items.find(i=>i.note.id===n.id).evidence.comparison.changes,[{type:'coverage'}]);
+    console.log('PASS bundled Worker identifies one decision change across two scheduled checks with no browser');
     env.FLOWDESK_OWNER_SUBJECT='other';
+    assert.equal((await call(changes)).status,403);
     assert.equal((await call(path+'questions&ids=1')).status,403);
     assert.equal((await call(memory,cmd)).status,403);
     console.log('PASS Worker captures confirmed note links, rejects stale evidence and checks the signed-in account');
@@ -230,4 +245,5 @@ async function verifyWorker(){
 verifyWorker().then(()=>import('../../adapters/project/check.mjs')).then(async m=>{
   await m.rehearseProject(verify);
   await m.rehearseProject(require('./project-analysis-notes.cjs'));
+  await m.rehearseProject(require('./project-decision-review.cjs'),{fastReview:true});
 }).catch(e=>{console.error(e);process.exitCode=1;});

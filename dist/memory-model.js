@@ -34,7 +34,7 @@ globalThis.FlowMemory=(()=>{
   function command(input){
     const op=input?.op;
     if(op==='capture'){
-      only(input,['op','eventId','demandVersion','via','parts','analysisReceipt']);
+      only(input,['op','eventId','demandVersion','via','parts','analysisReceipt','watchChanges']);
       const {eventId,demandVersion,parts,via}=input;
       if(!validId(eventId)||typeof demandVersion!=='string'||!demandVersion||demandVersion.length>100||
         via!==undefined&&via!=='chat'||!Array.isArray(parts)||!parts.length||parts.length>6)
@@ -53,7 +53,11 @@ globalThis.FlowMemory=(()=>{
         !/^(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|demo-\d{4}-\d\d-\d\d-(?:quality|spend|clicks))$/.test(analysisReceipt)||
         entries.some(e=>!['decision','action'].includes(e.kind))||new Set(entries.map(e=>e.kind)).size!==entries.length))
         fail('分析只可关联一条决定和一条下一步，请核对来源。');
-      return {op,eventId,demandVersion,parts:entries,...(via?{via}:{}),...(analysisReceipt?{analysisReceipt}:{})};
+      const {watchChanges}=input;
+      if(watchChanges!==undefined&&(typeof watchChanges!=='boolean'||!analysisReceipt||!entries.some(e=>e.kind==='decision')))
+        fail('只有关联分析的决定可以选择依据变化提醒。');
+      return {op,eventId,demandVersion,parts:entries,...(via?{via}:{}),...(analysisReceipt?{analysisReceipt}:{}),
+        ...(watchChanges===undefined?{}:{watchChanges})};
     }
     if(!Object.hasOwn(operations,op)||typeof op!=='string')fail('请选择记录操作');
     const edit=op==='add'||op==='correct',verify=op==='verify',replace=op==='supersede';
@@ -87,9 +91,11 @@ globalThis.FlowMemory=(()=>{
   // Independent threads retain a common source and ordering. Never persist
   // an unchecked clause, an earlier draft, or a copy of its neighbours.
   function capture(c,context,makeId){
+    const silent=c.analysisReceipt&&(c.watchChanges===false||globalThis.ProjectFocus?.analysisWatch(c.parts)===false);
     return c.parts.map(({kind,text},i)=>({
       ...evolve(null,{op:'add',kind,text,via:c.via,demandVersion:c.demandVersion,eventId:i?makeId():c.eventId},context),
       ...(c.analysisReceipt?{analysisReceipt:c.analysisReceipt}:{}),
+      ...(silent&&kind==='decision'?{watchChanges:false}:{}),
       capture:{id:c.eventId,part:i+1,count:c.parts.length}
     }));
   }
@@ -137,7 +143,8 @@ globalThis.FlowMemory=(()=>{
         fail('AI 推断需单独复核。可以更正原文，已有决定请另记一条。',422);
       // Edits to wording retain the original evidence. Changing the nature
       // of the statement or making a new decision does not inherit it.
-      if(c.kind!==before?.kind)delete next.analysisReceipt;
+      if(c.kind!==before?.kind){delete next.analysisReceipt;delete next.watchChanges;}
+      if(next.analysisReceipt&&c.kind==='decision'&&globalThis.ProjectFocus?.analysisWatch([c])===false)next.watchChanges=false;
       next.kind=c.kind;next.text=c.text;next.doc=c.doc||null;
       delete next.watchKey;
       delete next.watchMetric;

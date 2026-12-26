@@ -89,12 +89,19 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     assert.equal((await both('context 1001')).memory,undefined);
     const withNotes=await both('context 1001 --memory'),note=withNotes.memory[0];
     assert.equal(note.analysisReceipt,focus);assert.equal(note.text,'暂不调整');
+    const changes='changes 1001 '+note.id+' '+note.version;
+    assert.equal((await both(changes)).comparison.state,'waiting');
     assert.doesNotMatch(JSON.stringify(withNotes),/jobRef|facts|inferences|recommendations|A1|B2/);
     assert.equal((await both('evidence 1001 '+note.analysisReceipt)).currentAttempt,true);
     await write('submit 1001',{...b,analysisId:'later-gap',generatedAt:new Date().toISOString(),facts:[],
       qualityChecks:[],inferences:[],recommendations:[],limitations:['待补齐'],
       provenance:{...b.provenance,coverage:'pending',dataThrough:null}});
     const revised=await both('history 1001 1 '+focus);
+    const comparison=await both(changes);
+    assert.equal(comparison.comparison.state,'incomplete');
+    assert.doesNotMatch(JSON.stringify(comparison),/jobRef|inferences|recommendations|A1|B2|disposition|暂不调整/);
+    assert.equal(comparison.comparison.original.id,focus);
+    assert.equal(comparison.comparison.latest.id,revised.items[0].id);
     assert.deepEqual(revised.items.map(a=>[a.status,a.currentAttempt]),[['pending',true],['ready',false]]);
     const pinned=await both('evidence 1001 '+note.analysisReceipt);
     assert.equal(pinned.currentAttempt,false);assert.deepEqual(pinned.facts,result.facts);

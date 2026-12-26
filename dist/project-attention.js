@@ -66,7 +66,7 @@ globalThis.ProjectAttention=(()=>{
     }
     return reference;
   }
-  const statusText=until=>until==='skip'?'已忽略本次':'明天再看';
+  const statusText=until=>until==='skip'?'已忽略本次':until==='reviewed'?'已核对':'明天再看';
   function numbers(ref,all=false){
     if(!ref?.readings?.length)return '';
     const list=all?ref.readings:ref.readings.slice(0,2),rest=ref.readings.length-list.length;
@@ -80,7 +80,7 @@ globalThis.ProjectAttention=(()=>{
     if(item.receipt){
       const decision=item.receipt.evidence.decision;
       return '<div class="va-proof">'+reviews.proof(item.receipt)+'<div class="v-tools">'+
-        go(row,'memory',note.id,'查看约定 · v'+note.version,note.version)+
+        go(row,'memory',note.id,(note.kind==='decision'?'查看决定':'查看约定')+' · v'+note.version,note.version)+
         (decision?go(row,'memory',decision.id,'查看决定 · v'+decision.version,decision.version):'')+
         (note.kind==='hypothesis'?go(row,'experiments','','核对实验'):'')+'</div></div>';
     }
@@ -111,8 +111,8 @@ globalThis.ProjectAttention=(()=>{
   function line(item,full,until,details){
     const {row,id,kind}=item;
     const side=full?'<div class="va-project">'+go(row,'','',row.title)+'<small>AD-'+row.id+' · '+esc(demandOwnerText(row))+'</small></div>':'';
-    if(item.reload)return '<article data-va-id="'+id+'" data-kind="reviewReady">'+side+
-      '<div class="va-body"><div class="va-main"><span class="va-label">实验复核</span><strong>'+esc(item.title)+'</strong></div></div>'+
+    if(item.reload)return '<article data-va-id="'+id+'" data-kind="'+kind+'">'+side+
+      '<div class="va-body"><div class="va-main"><span class="va-label">'+esc(item.label)+'</span><strong>'+esc(item.title)+'</strong></div></div>'+
       '<div class="va-ops"><button class="v-link" type="button" data-v-recheck="'+row.id+'">重新读取项目</button></div></article>';
     const toggle='<button type="button" class="v-link va-expand" data-va="evidence" aria-expanded="'+details+'">'+
       (details?'收起依据':'看依据')+icon('down')+'</button>';
@@ -120,7 +120,8 @@ globalThis.ProjectAttention=(()=>{
       '<div class="va-body"><div class="va-main"><span class="va-label">'+esc(item.label)+'</span><strong>'+esc(item.title)+'</strong>'+
       (item.brief?'<span class="va-brief">'+esc(item.brief)+'</span>':'')+'</div>'+
       (full&&!details?'<small>'+esc(item.brief||item.reason)+'</small>'+numbers(item.snapshot):'')+(details?why(item):'')+'</div>'+
-      '<div class="va-ops">'+(until?'<small>'+statusText(until)+'</small>'+btn('restore','恢复提醒','va-act'):
+      '<div class="va-ops">'+(until?'<small>'+statusText(until)+'</small>'+btn('restore','恢复提醒','va-act')+
+        (kind==='decisionReview'?btn('act',until==='reviewed'?'回看核对版本':'对比分析'):''):
         action(item))+toggle+(!until&&details?btn('snooze','明天再看')+btn('skip','忽略本次'):'')+'</div></article>';
   }
   let current=null,previous;
@@ -200,7 +201,7 @@ globalThis.ProjectAttention=(()=>{
         notice?'暂未找到其他提醒，请核对下方提示。':'当前范围没有待处理提醒。')+'</div>':'';
       const body=selected.map(t=>line(t,full,muted.get(t.id),details.has(t.id))).join('')||empty;
       const hint=notice?'<p class="va-warning" role="status">'+esc(notice)+'</p>':'';
-      const explanation=(full||expanded||details.size)?'<small class="va-foot">明天按北京时间计算。'+(feed?.enabled?'实验复核的处理状态随账号保存，其他提醒仅保存在当前浏览器。':'忽略只对本次依据生效，仅保存在当前浏览器。')+'</small>':'';
+      const explanation=(full||expanded||details.size)?'<small class="va-foot">明天按北京时间计算。'+(feed?.enabled?'实验复核和决定复核随账号保存，其他提醒仅保存在当前浏览器。':'忽略只对本次依据生效，仅保存在当前浏览器。')+'</small>':'';
       const html='<div class="va-bar">'+count+options+'</div><div class="va-lines">'+body+'</div>'+hint+explanation;
       if(host._view===html&&!host.hidden)return;
       const focused=host.contains(document.activeElement)?document.activeElement:null;
@@ -220,12 +221,12 @@ globalThis.ProjectAttention=(()=>{
       details=new Set([...details].filter(id=>items.some(i=>i.id===id)));
       paint();
     }
-    async function pause(item,act){
+    async function pause(item,act,seen){
       const {id}=item;
-      const until=act==='snooze'?revDay(reportToday(),1):act==='skip'?'skip':null;
+      const until=act==='snooze'?revDay(reportToday(),1):act==='skip'?'skip':act==='acknowledge'?'reviewed':null;
       if(item.receipt){
         revision++;
-        const updated=await reviews.update(item.receipt,act,ctrl.signal);
+        const updated=await reviews.update(item.receipt,act,ctrl.signal,seen);
         if(!active())return;
         revision++;
         const current=feed.items.find(r=>r.eventId===updated.eventId);
@@ -236,7 +237,7 @@ globalThis.ProjectAttention=(()=>{
       if(until){
         const muted=personal();
         if(!full&&!items.some(t=>!muted.has(t.id))){view='later';expanded=true;}
-        toast(act==='skip'?'已忽略本次提醒，可在「已收起」恢复':'明天再提醒，可在「已收起」恢复');
+        toast(seen?'已标为核对过，原决定保持不变':act==='skip'?'已忽略本次提醒，可在「已收起」恢复':'明天再提醒，可在「已收起」恢复');
       }else view='active';
       paint();
     }
@@ -252,6 +253,12 @@ globalThis.ProjectAttention=(()=>{
         ProjectWriter.analyze(r,snapshot);return;
       }
       if(!note)return;
+      if(kind==='decisionReview'){
+        const {evidence,reviewedReceipt,handledAt}=item.receipt;
+        const acknowledge=personal().has(item.id)?null:seen=>pause(item,'acknowledge',seen);
+        await ProjectAnalysisNotes.inspect(r,note,{...evidence,reviewedReceipt,handledAt},ctrl.signal,acknowledge);
+        return;
+      }
       if(kind==='state'){
         const evidence=await verifyStatus(r,note,item.desired,ctrl.signal);
         if(active()&&items.some(n=>n.id===item.id))ProjectInbox.compose(r,evidence);
@@ -326,8 +333,9 @@ globalThis.ProjectAttention=(()=>{
       // thread might be reviewed even when all open heads are visible.
       const more=page.next&&(page.heads.some(h=>h.count>visible.filter(n=>n.kind===h.kind&&n.state==='open').length)||
         pending.some(f=>!visible.some(n=>n.id===f.sourceMemory.id)));
-      ctx.watch(visible.some(n=>n.mine&&n.state==='open'&&n.watchKey)||
-        !!page.next&&page.heads.some(h=>h.count&&['action','hypothesis'].includes(h.kind)));
+      ctx.watch(visible.some(n=>n.mine&&n.state==='open'&&(n.watchKey||
+        n.kind==='decision'&&n.analysisReceipt&&n.watchChanges!==false))||
+        !!page.next&&page.heads.some(h=>h.count&&['action','hypothesis','decision'].includes(h.kind)));
       if(!more){data=local;return update();}
       ctx.update([]);
       const valid=()=>turn===ticket&&ctx.active()&&rows.includes(row);

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {spawn} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -9,6 +11,13 @@ export const owner={issuer:'local',subject:'owner',owner:true};
 export const sentence='这个实验先不放量，等干预后满三个完整日再提醒我复核。';
 export const reviewPath='/api/agent/v1/projects/1/review',memory='/api/project-memory?id=1';
 export const day=n=>'2025-01-'+String(n).padStart(2,'0');
+export function reviewRoster(h,people){
+  const config=FlowTeam.defaults();
+  config.members=people.map((person,i)=>({id:'person-'+i,issuer:'company-sso',roleId:'system:admin',...person}));
+  h.db.batch([h.db.prepare(`INSERT INTO company_access_configs(company_id,revision,token,config)
+    VALUES('default',1,'fixture',?) ON CONFLICT(company_id) DO UPDATE SET revision=revision+1,config=excluded.config`)
+    .bind(JSON.stringify(config))]);
+}
 export function experiment({did=true,last=7,end=7,places=['卡片'],arms=2,metric='cost'}={}){
   const experimentArms=Array.from({length:arms},(_,i)=>({role:i?'treatment':'control',name:i?'实验 '+i:'对照',
     sid:'fixture-sid-'+i,share:i?60/(arms-1):40,strategy:'样例策略'}));
@@ -59,4 +68,39 @@ export function reviewHost(t,{env={},actor=owner}={}){
   };
   h.review=(...args)=>json(h.call(reviewPath,null,...args));
   return h;
+}
+
+// Coordinate two independent SQLite sessions just before the guarded insert.
+export async function concurrentReviewPasses(t,h){
+  const source=`import {openDatabase} from './server/sqlite.mjs';
+    import {tickProjectReviews} from './server/review-events.mjs';
+    import {once} from 'node:events';
+    const db=openDatabase(process.argv[1]),original=db.batch;
+    db.batch=async list=>{
+      if(list.some(s=>s.sql.includes('INSERT INTO project_review_events'))){
+        const go=once(process,'message');
+        process.send('fenced');
+        await go;
+      }
+      return original(list);
+    };
+    const [env]=await once(process,'message');
+    const result=await tickProjectReviews(db,env);
+    db.close();
+    process.send(result);process.disconnect();`;
+  const jobs=[0,1].map(()=>{
+    const child=spawn(process.execPath,['--input-type=module','-e',source,h.file],{
+      cwd:new URL('../',import.meta.url),stdio:['ignore','ignore','inherit','ipc']});
+    t.after(()=>{if(child.exitCode===null)child.kill();});
+    const ready=once(child,'message'),done=once(child,'exit');
+    child.send(h.env);
+    return {child,ready,done};
+  });
+  const states=await Promise.all(jobs.map(j=>j.ready));
+  assert.deepEqual(states.map(([s])=>s),['fenced','fenced']);
+  const written=jobs.map(({child})=>{const reply=once(child,'message');child.send('go');return reply;});
+  const stats=(await Promise.all(written)).map(([result])=>result);
+  assert.deepEqual(stats.map(r=>r.errors),[0,0]);
+  assert.equal(stats.reduce((n,r)=>n+r.created,0),1);
+  for(const j of jobs)assert.equal((await j.done)[0],0);
 }

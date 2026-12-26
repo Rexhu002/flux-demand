@@ -61,13 +61,13 @@ async function open(rootDir,dbpath=database,env={}){
 async function checkAnalysisUpgrade(){
   const filename=join(scratch,'analysis.sqlite'),company='default',token=crypto.randomUUID(),url='https://local.test';
   const app={company,token,id:'synthetic',label:'演练',demandIds:['7'],actions:['project.context.read','analysis.submit']};
-  const env={FLOWDESK_AGENT_CONNECTORS:JSON.stringify([app])};
+  const env={FLOWDESK_AGENT_CONNECTORS:JSON.stringify([app]),FLOWDESK_OWNER_SUBJECT:admin.subject,FLOWDESK_PROXY_KEY:'fixture'};
   const openVersion=async(rootDir,fn)=>{
     const lib=name=>import(pathToFileURL(join(rootDir,name)));
     const {agentApi}=await lib('server/agent.mjs'),{projectClient}=await lib('adapters/project/client.mjs');
     const h=await open(rootDir,filename,env);
     const client=projectClient({company,url,token},(u,o)=>agentApi(new Request(u,o),h.db,env));
-    try{await fn(h.api,client);}finally{h.close();}
+    try{await fn(h.api,client,h.db);}finally{h.close();}
   };
   const endpoint='/api/agent/v1/analysis-results?';
   const journal='/api/project-memory?id=7',week='2020-01-06';
@@ -126,6 +126,33 @@ async function checkAnalysisUpgrade(){
   });
   console.log('PASS v1 analysis receipt, question upgrade, restart and previous-binary readback');
   console.log('PASS linked decision and weekly note survive restart, downgrade read and re-upgrade');
+  const {tickProjectReviews}=await import(pathToFileURL(join(newDir,'server/review-events.mjs')));
+  const feed='/api/project-memory?view=reviews';
+  let receipt;
+  await openVersion(newDir,async(api,client,db)=>{
+    assert.equal((await tickProjectReviews(db,env)).created,0);
+    const context=await client.context('7');
+    receipt=await client.analysis(context,{...original,analysisId:'revised',configVersion:context.experiment.configVersion,
+      generatedAt:new Date().toISOString(),facts:[{...original.facts[0],values:{'arm-1':3,'arm-2':0}}]});
+    assert.equal((await tickProjectReviews(db,env)).created,1);
+    const {items:[event]}=await api(feed);
+    assert.deepEqual(event.evidence.comparison.changes[0].before,[0,3]);
+    await api(feed,{op:'acknowledge',receipt:receipt.id,version:event.version,eventId:event.eventId});
+  });
+  await openVersion(oldDir,async api=>{
+    assert.equal((await api(journal)).items[0].analysisReceipt,record.id);
+    assert.equal((await api(endpoint+'demandId=7')).items[0].id,receipt.id);
+  });
+  await openVersion(newDir,async(api,client,db)=>{
+    assert.deepEqual(await tickProjectReviews(db,env),{examined:0,created:0,errors:0});
+    const {items}=await api(feed);
+    assert.equal(items.length,1);assert.equal(items[0].disposition,'reviewed');
+    assert.equal(items[0].reviewedReceipt,receipt.id);
+    assert.equal(items[0].evidence.comparison.original.id,record.id);
+    assert.deepEqual(items[0].evidence.comparison.changes[0].after,[3,0]);
+    assert.equal((await api(journal)).items[0].text,note.judgment);
+  });
+  console.log('PASS unlabelled v1 question, notified change and personal acknowledgement survive downgrade and re-upgrade');
 }
 try{
   mkdirSync(oldDir);mkdirSync(newDir);

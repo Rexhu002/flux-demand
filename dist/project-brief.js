@@ -91,6 +91,18 @@ globalThis.ProjectBrief=(()=>{
     if(!a||!current(a,row)||(topic?!a.currentAttempt:a.id!==receipt))throw Error('分析已变化，请刷新项目后核对。');
     return a;
   }
+  async function compareDecision(row,note){
+    if(demoMode||!eligible(row)||row.state!=='实验中')throw Error();
+    const key=ProjectSpace.userKey(),url=new URL('/api/agent/v1/projects/'+row.id+'/decision-review',location.origin);
+    url.search=new URLSearchParams({company:companyId,thread:note.id,version:note.version});
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store'});
+    if(!response.ok)throw Error();
+    const data=await response.json();
+    if(key!==ProjectSpace.userKey()||data.company!==companyId||data.demandId!==String(row.id)||
+        data.note?.id!==note.id||data.note.version!==note.version||data.demandVersion!==workspaceState.access.demandVersions?.[row.id]||
+        data.comparison?.original?.id!==note.analysisReceipt||data.comparison.segment!==activeSegment(row).number)throw Error();
+    return data.comparison;
+  }
   const demoCurrent=(row,receipt)=>demoMode&&eligible(row)&&sample(row).some(q=>q.latestAttempt.id===receipt);
   function table(a){
     if(!a.facts.length)return '<p class="vb-empty">'+(a.provenance.coverage==='pending'?'等待上游产出，暂时没有可展示的指标。':'数据已产出，所选范围内没有可用指标。')+'</p>';
@@ -186,7 +198,7 @@ globalThis.ProjectBrief=(()=>{
           selected='';records=data.items;more=data.next;mode=action;
         }else{
           if(data.items.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical))throw Error();
-          cards=data.items;next=data.next;mode='current';records=[];
+          cards=data.items.map(item=>({...item,reviewEnabled:data.reviewEnabled===true}));next=data.next;mode='current';records=[];
           if(active&&!chosen())notice='刚才的问题已不在本页，请核对问题列表或查看全部历史。';
           active=chosen()?.key||cards[0]?.key||'';
         }
@@ -347,5 +359,6 @@ globalThis.ProjectBrief=(()=>{
     // The workspace removes its loading mask at the end of the initial render.
     queueMicrotask(()=>void refresh());
   }
-  return {link,slot,board,mount,stop,eligible,linked,demoCurrent,details,resultLine,tag,header,summary,label};
+  return {link,slot,board,mount,stop,eligible,linked,demoCurrent,details,resultLine,tag,header,summary,label,
+    compareDecision,number,methods,coverage,dimensionLabels};
 })();

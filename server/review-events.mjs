@@ -1,6 +1,7 @@
 import {accountGrants,companyManager} from './team-access.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
-import {agentReadable} from './agent.mjs';
+import {agentReadable,agentSources} from './agent.mjs';
+import {decisionCandidate,decisionEventQuery,decisionEventFields,decisionComparison,readDecisionChanges,decisionHead} from './decision-review.mjs';
 import {memoryCurrent,memoryWatchFields,memoryWatch} from './project-memory.mjs';
 import {readReview,reviewUnassigned,reviewFence} from './experiment-review.mjs';
 
@@ -28,6 +29,11 @@ async function reviewManager(db,env,company,principal){
   if(manager.managementRole&&visibilityPrincipal(manager)===principal)return manager;
 }
 
+export async function reviewDeliveryEnabled(db,env,company,actor){
+  const principal=visibilityPrincipal(actor);
+  return !!(principal&&actor.managementRole&&reviewInterval(env)&&await reviewManager(db,env,company,principal));
+}
+
 // Bound each pass by number of watches, not by the first screenful of
 // projects. Process one measurement per project and principal in a batch.
 export async function tickProjectReviews(db,env,now=Date.now()){
@@ -35,11 +41,15 @@ export async function tickProjectReviews(db,env,now=Date.now()){
   if(!reviewInterval(env))return stats;
   const limit=env.DB===db?4:16;
   const {results:[{after_seq:cursor}]}=await db.prepare('SELECT after_seq FROM project_review_cursor WHERE id=1').all();
-  const {results}=await db.prepare(`SELECT m.seq,m.company,m.demand,m.actor,m.thread,m.revision,m.payload->>'$.segment' segment
-    FROM project_memory m WHERE m.seq>? AND ${reviewOpen} AND ${memoryCurrent}
+  const active=new Map();
+  const candidates=where=>`SELECT m.seq,m.company,m.demand,m.actor,m.thread,m.revision,m.kind,m.payload->>'$.segment' segment
+    FROM project_memory m WHERE m.seq>? AND ${where} AND ${memoryCurrent}
       AND NOT EXISTS(SELECT 1 FROM project_review_events e WHERE e.memory_seq=m.seq)
-      AND COALESCE(m.payload->>'$.origin.kind','') NOT IN ('document','agent')
-    ORDER BY m.seq LIMIT ?`).bind(cursor,limit+1).all();
+      AND COALESCE(m.payload->>'$.origin.kind','') NOT IN ('document','agent')`;
+  const linked=!!env.FLOWDESK_AGENT_CONNECTORS;
+  const {results}=await db.prepare(`${candidates(reviewOpen)}
+    ${linked?'UNION ALL '+candidates(decisionCandidate):''}
+    ORDER BY seq LIMIT ?`).bind(cursor,...(linked?[cursor]:[]),limit+1).all();
   const groups=new Map();
   for(const candidate of results.slice(0,limit)){
     const key=JSON.stringify([candidate.company,candidate.demand,candidate.actor]);
@@ -56,10 +66,27 @@ export async function tickProjectReviews(db,env,now=Date.now()){
       const {segment}=reviewFence(company);
       scope.sql+=` AND d.payload->>'$.state'='实验中' AND ${segment} IN (SELECT value FROM json_each(?))`;
       scope.args.push(JSON.stringify([...new Set(batch.map(c=>c.segment))]));
-      const read=await readReview(db,{company,id,scope,principal,env,now,sequences:batch.map(c=>c.seq)});
+      const decisions=batch.filter(c=>c.kind==='decision'),watches=batch.filter(c=>c.kind!=='decision');
+      if(decisions.length){
+        try{
+          if(!active.has(company))active.set(company,agentSources(db,env,company));
+          const changes=await readDecisionChanges(db,{company,id,scope,principal,apps:await active.get(company),
+            sequences:decisions.map(c=>c.seq)});
+          const writes=changes.map(({result,seq,guard,pointers})=>{
+            const evidence={schemaVersion:1,type:'analysis_change',segment:result.comparison.segment,demandVersion:result.demandVersion,...pointers};
+            return db.prepare(`INSERT INTO project_review_events(memory_seq,event_id,created,evidence)
+              SELECT ?,?,?,? WHERE EXISTS(SELECT 1 ${guard.sql})
+              ON CONFLICT(memory_seq) DO NOTHING`).bind(seq,crypto.randomUUID(),new Date(now).toISOString(),
+                JSON.stringify(evidence),...guard.args);
+          });
+          if(writes.length)for(const saved of await db.batch(writes))stats.created+=saved.meta.changes;
+        }catch{stats.errors++;}
+      }
+      if(!watches.length)continue;
+      const read=await readReview(db,{company,id,scope,principal,env,now,sequences:watches.map(c=>c.seq)});
       if(!read?.result.active)continue;
       const {result:{coverage,checks,demandVersion,asOf},guard}=read,statements=[];
-      for(const candidate of batch){
+      for(const candidate of watches){
         const check=checks.find(c=>c.note.id===candidate.thread&&c.note.version===candidate.revision);
         if(check?.status!=='ready')continue;
         const evidence={schemaVersion:1,asOf,demandVersion,coverage,decision:check.decision,rule:check.rule};
@@ -100,37 +127,46 @@ export async function reviewEventsApi(request,db,env,company,actor){
   if([...params.keys()].some(k=>!['view','company','id','before','summary'].includes(k)||params.getAll(k).length!==1)||
     [id,before].some(v=>v!==null&&(!/^[1-9]\d{0,15}$/.test(v)||!Number.isSafeInteger(Number(v))))||post&&(id||before||summary)||
     summary&&params.get('summary')!=='1')return invalid();
-  const enabled=!!reviewInterval(env)&&!!await reviewManager(db,env,company,principal);
+  const enabled=await reviewDeliveryEnabled(db,env,company,actor);
   if(!enabled)return post?fail(403,'当前账号未启用后台复核'):send({enabled:false,items:[],next:null});
   const stale=()=>fail(409,'提醒或依据已变化，请重新核对');
   let body;
   if(post){
     if(request.headers.get('content-type')?.split(';')[0]!=='application/json')return fail(415,'请从工作台操作');
     try{body=await request.json();}catch{return invalid();}
-    if(typeof body?.eventId!=='string'||!/^[a-f0-9-]{36}$/.test(body.eventId)||!Number.isSafeInteger(body.version)||body.version<1||
-      !['ignore','snooze','restore'].includes(body.op)||Object.keys(body).length!==3)return invalid();
+    if(typeof body?.eventId!=='string'||!/^[a-f0-9-]{36}$/.test(body.eventId)||!Number.isSafeInteger(body.version)||body.version<1)return invalid();
+    if(body.op==='acknowledge'){
+      if(typeof body.receipt!=='string'||!/^[a-f0-9-]{36}$/.test(body.receipt)||Object.keys(body).length!==4)return invalid();
+    }else if(!['ignore','snooze','restore'].includes(body.op)||Object.keys(body).length!==3)return invalid();
   }
 
   const {stamp,segment}=reviewFence(company),scope=agentReadable({company,actor},id);
   const scoped=company!=='default';
+  // A broken or removed analysis connector must not disable day watches.
+  const apps=env.FLOWDESK_AGENT_CONNECTORS?await agentSources(db,env,company).catch(()=>[]):[];
+  const linked=decisionEventQuery(company,apps);
+  const ack=body?.op==='acknowledge';
+  if(ack&&!linked.join)return stale();
   const query=` FROM project_review_events e JOIN project_memory m ON m.seq=e.memory_seq
     JOIN (SELECT d.record_id,d.record_version,d.payload${scoped?',d.company_id':''} ${scope.sql}
       AND d.payload->>'$.state'='实验中') d ON d.record_id=CAST(m.demand AS TEXT)
-    WHERE m.company=? AND m.actor=? AND ${reviewOpen} AND ${memoryCurrent}
+    ${linked.join}
+    WHERE m.company=? AND m.actor=? AND ${memoryCurrent}
       AND m.payload->>'$.segment'=${segment}
       AND NOT EXISTS(SELECT 1 FROM ${scoped?'company_records':'workspace_records'} f
         WHERE ${scoped?'f.company_id=m.company AND ':''}f.collection='feedback'
           AND f.payload->>'$.demandId'=m.demand AND f.payload->>'$.sourceMemory.id'=m.thread)
-      AND (e.evidence->>'$.coverage.source'='workspace' OR EXISTS(
+      AND ((${reviewOpen} AND (e.evidence->>'$.coverage.source'='workspace' OR EXISTS(
         SELECT 1 FROM experiment_runs r JOIN experiment_sources s ON s.company=r.company AND s.source=r.source
           WHERE r.company=m.company AND r.demand=d.record_id AND r.segment=m.payload->>'$.segment'
-            AND r.version=e.evidence->>'$.coverage.versions[0]'))
+            AND r.version=e.evidence->>'$.coverage.versions[0]'))) OR (${linked.where}))
       ${summary?"AND (e.disposition='open' OR (e.disposition='snoozed' AND e.until_day<=date('now','+8 hours')))":''}
+      ${ack?`AND m.kind='decision' AND ${decisionHead('receipt')}=?`:''}
       ${post?'AND e.event_id=?':before?'AND e.seq<?':''}`;
-  const args=[...scope.args,company,principal,...(post?[body.eventId]:before?[Number(before)]:[])];
+  const args=[...scope.args,company,principal,...linked.args,...(ack?[body.receipt]:[]),...(post?[body.eventId]:before?[Number(before)]:[])];
   // The directory needs only a count. Do not fetch note text, decisions
   // or evidence for its badge. Apply the same access and definition checks.
-  const detail=post?'e.event_id,e.version, '+stamp+' stamp,':summary?'':`e.event_id,e.version,e.evidence,e.disposition,e.until_day,e.created,e.handled_at,
+  const detail=post?'e.event_id,e.version, '+stamp+' stamp,':summary?'':`e.event_id,e.version,e.evidence,e.disposition,e.reviewed_receipt,e.until_day,e.created,e.handled_at,
       m.demand,m.thread,m.revision,m.kind,m.payload->>'$.text' noteText,d.record_version demandVersion,
       (SELECT x.payload->>'$.text' FROM project_memory x
         WHERE x.company=m.company AND x.demand=m.demand AND x.actor=m.actor AND x.detached=0
@@ -140,30 +176,42 @@ export async function reviewEventsApi(request,db,env,company,actor){
             AND newer.thread=x.thread AND newer.revision>x.revision)) decision,`;
   const {results}=await db.prepare(`SELECT ${detail} e.seq,
       m.payload->>'$.watchKey' watchKey,m.payload->>'$.watchMetric' watchMetric,m.payload->>'$.watchSource' watchSource
+      ${linked.fields}${!summary&&!post&&linked.fields?', '+decisionEventFields:''}
       ${memoryWatchFields(company)} ${query}
     ORDER BY e.seq DESC LIMIT 51`).bind(...args).all();
   const at=Date.now(),today=reviewDate(at);
-  const disposition=r=>r.disposition==='snoozed'&&r.until_day<=today?'open':r.disposition;
+  const disposition=r=>r.reviewed_receipt?'reviewed':r.disposition==='snoozed'&&r.until_day<=today?'open':r.disposition;
   const items=[];
   let pending=0;
   for(const r of results.slice(0,50)){
     const binding=memoryWatch(r);
+    if(r.decisionMetric&&r.decisionMetric!==binding.watchMetric)continue;
     if(globalThis.ProjectFocus.definitionChanged(r,{...binding,analysisMetric:binding.watchMetric}))continue;
     if(summary){pending++;continue;}
     if(post){
       if(r.version!==body.version)return stale();
-      const next={ignore:'ignored',snooze:'snoozed',restore:'open'}[body.op];
+      const next={ignore:'ignored',snooze:'snoozed',restore:'open',acknowledge:'reviewed'}[body.op];
       const until=next==='snoozed'?reviewDate(at+86400000):null;
+      const handledAt=new Date(at).toISOString(),reviewedReceipt=ack?body.receipt:null;
+      // Keep 0033's three-state delivery check. A reviewed receipt distinguishes
+      // explicit acknowledgement from dismissal while both stop delivery.
       const [updated]=await db.batch([db.prepare(`UPDATE project_review_events
-        SET disposition=?,until_day=?,handled_at=?,version=version+1
+        SET disposition=?,reviewed_receipt=?,until_day=?,handled_at=?,version=version+1
         WHERE event_id=? AND version=? AND EXISTS(SELECT 1 ${query} AND ${stamp}=?)`)
-        .bind(next,until,new Date(at).toISOString(),body.eventId,body.version,...args,r.stamp)]);
-      return updated.meta.changes===1?send({eventId:body.eventId,version:r.version+1,disposition:next,until}):stale();
+        .bind(ack?'ignored':next,reviewedReceipt,until,handledAt,body.eventId,body.version,...args,r.stamp)]);
+      return updated.meta.changes===1?send({eventId:body.eventId,version:r.version+1,disposition:next,until,
+        ...(r.decisionMetric?{handledAt,reviewedReceipt}:{})}):stale();
     }
-    const evidence=JSON.parse(r.evidence),state=disposition(r);
+    let evidence=JSON.parse(r.evidence);
+    const state=disposition(r);
+    if(evidence.type==='analysis_change'){
+      const {schemaVersion,type,segment,demandVersion}=evidence;
+      evidence={schemaVersion,type,segment,demandVersion,comparison:decisionComparison(r),newer:!!r.newer};
+    }
     const decision=r.decision?{...evidence.decision,text:r.decision.slice(0,180)}:null;
     items.push({eventId:r.event_id,demand:r.demand,demandVersion:r.demandVersion,created:r.created,version:r.version,
       disposition:state,until:state==='snoozed'?r.until_day:null,handledAt:r.handled_at,
+      ...(r.reviewed_receipt?{reviewedReceipt:r.reviewed_receipt}:{}),
       note:{id:r.thread,version:r.revision,kind:r.kind,text:r.noteText.slice(0,180),mine:true,personal:false},
       evidence:{...evidence,decision}});
   }
