@@ -147,7 +147,7 @@ globalThis.ProjectSpace=(()=>{
       const html=pending?'':recordCell(row,note,issue,byRow.get(row.id));
       if(rendered.get(cell)!==html){cell.innerHTML=html;rendered.set(cell,html);}
       cell.setAttribute('aria-busy',String(pending));
-    });
+    },Boolean(keyword)&&selected.length===1);
   }
   function projectHeader(row,page){
     const tools=globalThis.ProjectInbox?.launch(row)||'';

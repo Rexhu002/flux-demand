@@ -245,7 +245,7 @@ globalThis.MemoryPanel=(()=>{
       done:done&&{id:done.id,updatedAt:done.updatedAt}};
     window.location.hash=path(row,n.id);
   }
-  function directory(root,selected,onRecord){
+  function directory(root,selected,onRecord,pinMatch=false){
     // The directory search and status controls replace rows only. Full page
     // teardown belongs to renderPage, not to this local list refresh.
     cleanup?.();cleanup=null;summary=null;
@@ -296,7 +296,10 @@ globalThis.MemoryPanel=(()=>{
     },{rootMargin:'120px'});
     const nodes=[...root.querySelectorAll(selector)];
     const badges=new Map(nodes.map(n=>[Number(n.dataset.memoryRow),n]));
-    for(const n of nodes)if(observer)observer.observe(n);else{visible.add(n);enqueue(n);}
+    // An explicit single search result remains the user's target on return
+    // from an edit, even when today's queue pushes it below a phone viewport.
+    // Keep regular directories lazy and batch all other matches as before.
+    for(const n of nodes)if(observer&&!(pinMatch&&nodes.length===1))observer.observe(n);else{visible.add(n);enqueue(n);}
     const updated=e=>{
       if(!current()||e.detail?.key!==key)return;
       const n=badges.get(e.detail.id);
