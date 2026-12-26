@@ -116,10 +116,16 @@ async function run(){
       if(!available)assert.match(copied,/未提供有效 CPA.*线索质量/);
       assert.doesNotMatch(copied,/job|fixture-sid/);
       await row.locator('.vb-caption a').click();
-      const detail=q('[data-vb-slot]'),data=detail.locator('tbody tr');
+      const sourceRows='[aria-label="各组指标，可左右滚动"] tbody tr';
+      const pairs='[aria-label="各实验组对照变化"] tbody tr';
+      const detail=q('[data-vb-slot]'),data=detail.locator(sourceRows);
       const first=await data.first().locator('th').innerText();
       assert.equal(first.split('\n')[0],available?'有效 CPA':'普通 CPA');
       assert.equal(await data.count(),available?2:1);
+      // The derived contrast is a separate table, not an extra raw fact.
+      assert.equal(await detail.locator(pairs).count(),available?1:0);
+      assert.deepEqual(await detail.locator(pairs+' td').allTextContents(),
+        available?['+33.33%','+19.15%','—']:[]);
       if(available){
         assert.match(await detail.innerText(),/重复线索 0 条/);
         assert.doesNotMatch(await detail.innerText(),/未提供有效 CPA/);
@@ -139,8 +145,9 @@ async function run(){
       await modal.getByRole('button',{name:'关闭',exact:true}).first().click();
       await visit(ctx.company,'projects/1/memory');
       await q('.vm-note [data-va=proof]').first().click();
-      await modal.locator('tbody tr').first().waitFor();
-      assert.equal(await modal.locator('tbody tr').count(),available?2:1);
+      await modal.locator(sourceRows).first().waitFor();
+      assert.equal(await modal.locator(sourceRows).count(),available?2:1);
+      assert.equal(await modal.locator(pairs).count(),available?1:0);
       if(!available)assert.match(await modal.innerText(),/未提供有效 CPA/);
       await modal.getByRole('button',{name:'关闭',exact:true}).first().click();
       assert.deepEqual((await ctx.client.evidence('1',ctx.receipt.id)).facts,ctx.facts);
