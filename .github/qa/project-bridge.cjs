@@ -123,9 +123,30 @@ async function verify({url,password,client,snapshot,result,owner}){
     await client.analysis(snapshot,{...wait,analysisId:'scope-change',generatedAt:new Date().toISOString(),
       scope:{...wait.scope,excludedDates:[wait.scope.startDate]}});
     await q('[data-vb=read]').click();await brief.getByText('排除日',{exact:true}).waitFor();
+    await q('[aria-label=简报项目范围]').selectOption('running');
+    await brief.getByText('点击变化',{exact:true}).waitFor();
+    // A new delivery after reading the brief should never silently replace
+    // the clicked receipt, even when the question itself hasn't changed.
+    await client.analysis(snapshot,{...wait,analysisId:'scope-late',generatedAt:new Date().toISOString(),
+      limitations:['最新批次延迟'],scope:{...wait.scope,excludedDates:[wait.scope.startDate]}});
     await brief.getByText('点击变化',{exact:true}).click();
+    await analysis.getByText('最新批次延迟').waitFor();
+    await analysis.locator('[data-vb=brief]').click();
+    await analysis.getByText('点击分区尚未确认。',{exact:true}).waitFor();
+    assert.doesNotMatch(await analysis.innerText(),/最新批次延迟/);
+    assert.equal(await analysis.locator('[data-vb=record]').count(),0);
+    await analysis.locator('[data-vb=read]').click();
     await q('[data-vb=reference]').click();await analysis.getByText('889 次').waitFor();
     assert.match(await analysis.innerText(),/其他口径，仅供回看.*排除日不同/);
+    await page.goBack();
+    await brief.getByText('点击变化',{exact:true}).waitFor();
+    assert.equal(await q('[aria-label=简报项目范围]').inputValue(),'running');
+    assert.equal(await q('.vb-row').count(),1);
+    await brief.getByText('点击变化',{exact:true}).click();
+    await analysis.getByText('最新批次延迟').waitFor();
+    assert.equal(await analysis.locator('[data-vb=brief]').count(),0);
+    await q('[data-vb=reference]').click();await analysis.getByText('889 次').waitFor();
+    console.log('PASS brief filter survives return; clicked receipt, latest attempt and older numeric reference remain distinct');
     await shot('questions-different-scope');
     await check();
     console.log('PASS three independent questions, scoped references, history, deep links and copy freshness across receipts');
@@ -140,7 +161,22 @@ async function verify({url,password,client,snapshot,result,owner}){
     assert.equal(await q('.vb-measurement img').count(),0);
     await check();await copy.click();await page.getByText(/本页简报已复制/).waitFor();
     assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/另有 6 个分析问题/);
+    let failPage=true;
+    await page.route('**/api/agent/v1/analysis-results?*',r=>{
+      const params=new URL(r.request().url()).searchParams;
+      if(failPage&&params.get('view')==='questions'&&params.get('page')==='2'){
+        failPage=false;
+        return r.fulfill({status:503,json:{error:'synthetic outage'}});
+      }
+      return r.fallback();
+    });
     await brief.getByText(/另有 6 个分析问题/).click();
+    await analysis.getByText(/第 2 页读取中断/).first().waitFor();
+    assert.match(await analysis.innerText(),/已核对 8\/10 题的状态.*2 题未核对/);
+    assert.equal(await analysis.locator('[data-vb=record]').count(),0);
+    await check();await shot('questions-interrupted');
+    await analysis.locator('[data-vb=resume]').click();
+    await analysis.getByText(/已核对 10\/10 题的状态/).first().waitFor();
     await analysis.getByText(/<img src=x>/).first().waitFor();
     assert.equal(await q('[data-vb-question]').count(),8);
     await check();
@@ -149,6 +185,14 @@ async function verify({url,password,client,snapshot,result,owner}){
     assert.equal(await q('[data-vb-question]').count(),2);
     await check();await analysis.locator('[data-vb=prev]').click();
     await analysis.locator('[data-vb=next]').waitFor();
+    await client.analysis(snapshot,{...spend,analysisId:'new-head',generatedAt:new Date().toISOString()});
+    await analysis.locator('[data-vb=next]').click();
+    await analysis.getByText(/已回到新版本的第一页/).waitFor();
+    assert.match(await analysis.innerText(),/已核对 8\/10 题的状态/);
+    await analysis.locator('[data-vb=scan]').click();
+    await analysis.getByText(/已核对 10\/10 题的状态/).first().waitFor();
+    await check();await shot('questions-coverage');
+    console.log('PASS 4/10 brief, interrupted 8/10 scan, resume, changed ordering invalidates the previous count and rescan');
     const connectors=await owner('/api/agent/v1/connectors');
     await owner('/api/agent/v1/connectors',{connector:'local',enabled:false,
       generation:connectors.connectors.find(c=>c.id==='local').generation});

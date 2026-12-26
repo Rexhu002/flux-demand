@@ -49,9 +49,13 @@
 .vb-choices button:hover{background:var(--v-hover)}
 .vb-choices button[aria-pressed=true]{border-color:var(--forest);background:var(--v-hover);box-shadow:inset 3px 0 var(--forest)}
 .vb-choices b{font-size:.93rem;line-height:1.5;font-weight:620;overflow-wrap:anywhere}
+.vb-choices button[aria-pressed=false] b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .vb-choices small{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vb-reference,.vb-past{background:var(--v-hover);padding:10px 14px;border-radius:8px}
 .vb-reference{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;margin-top:14px}
+.vb-progress{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-block:10px;padding:9px 12px;background:var(--v-hover);border-radius:8px;font-size:.88rem}
+.vb-progress small{display:block;margin-top:3px}
+.vb-progress .outline{padding:6px 10px}
 .vb-past{margin-bottom:16px}
 .vb-past .v-tools{max-width:100%}
 .vb-board .vb-measurement{display:grid;gap:4px;min-width:0}

@@ -411,6 +411,23 @@ test('questions are paged after grouping, unknown parameters and ambiguous ident
   const first=await r.questions('1001'),last=await r.questions('1001',first.next);
   assert.equal(first.items.length,8);assert.equal(first.next,2);assert.equal(last.next,null);
   assert.deepEqual(first.items.concat(last.items).map(x=>x.question.id),['q9','q8','q7','q6','q5','q4','q3','q2','q1','q0']);
+  const {revision}=first.range;
+  assert.match(revision,/^[a-f0-9]{64}$/);
+  assert.deepEqual(first.range,{revision,first:1,last:8,total:10});
+  assert.deepEqual(last.range,{revision,first:9,last:10,total:10});
+  assert.deepEqual((await r.questions('1001',3)).range,{revision,first:0,last:0,total:10});
+  assert.deepEqual((await read(h.call(questions))).range,first.range);
+  // A new attempt can move an existing question across pages without
+  // changing either the total or which application may see it.
+  const renewed={...b,analysisId:'fresh',question:question('q0')};
+  await h.client.analysis(info,renewed);
+  const changed=await r.questions('1001',2);
+  assert.notEqual(changed.range.revision,revision);
+  assert.equal(changed.range.total,10);
+  await h.client.analysis(info,renewed);
+  assert.equal((await r.questions('1001')).range.revision,changed.range.revision);
+  await h.client.analysis(info,{...renewed,analysisId:'late',generatedAt:new Date(Date.parse(b.generatedAt)-1e3).toISOString()});
+  assert.notEqual((await r.questions('1001')).range.revision,changed.range.revision);
 });
 
 test('revoking a read connector between authorization and the SQL read closes the final query',async t=>{

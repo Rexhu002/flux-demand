@@ -77,8 +77,10 @@ globalThis.ProjectBrief=(()=>{
     }
     const url=new URL('/api/agent/v1/analysis-results',location.origin);
     url.search=new URLSearchParams({company:companyId,...params});
-    const res=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});
-    if(!res.ok)throw Error('读取失败');
+    const deadline=globalThis.AbortSignal?.any&&AbortSignal.timeout?AbortSignal.timeout(15000):null;
+    const res=await fetch(url,{credentials:'same-origin',cache:'no-store',
+      signal:deadline&&signal?AbortSignal.any([signal,deadline]):deadline||signal});
+    if(!res.ok)throw Object.assign(Error('读取失败'),{status:res.status});
     const result=await res.json();
     if(result.company!==companyId||result.view!==params.view)throw Error('分析空间或视图不匹配');
     return result;
@@ -130,7 +132,22 @@ globalThis.ProjectBrief=(()=>{
       line('分析回执',a.id)+line('作业引用',a.provenance.jobRef)+line('配置快照',a.configVersion)+
       '<small>结果由接入应用提供。推断与建议尚未确认，不参与原实验报告计算。</small></details>';
   }
-  let controller;
+  // Keep navigation hints in this tab only. Never persist a result, question
+  // title or source text. A fresh read is required on every return.
+  let controller,briefVisit;
+  const visitKey=()=>ProjectSpace.userKey()+'/'+reportToday();
+  const statusNames={ready:'已出数',pending:'待产出',needs_review:'待复核',gap:'覆盖不足'};
+  function questionProgress(progress,range,interrupted=0){
+    if(!progress?.total||!range||!interrupted&&progress.total===range.last&&range.first===1)return '';
+    const {total,through,counts}=progress;
+    const show=interrupted?'第 '+interrupted+' 页读取中断':'当前第 '+range.first+'–'+range.last+' 题';
+    const labels=Object.keys(counts).filter(k=>counts[k]).map(k=>statusNames[k]+' '+counts[k]);
+    return '<div class="vb-progress"><div role="status"><b>'+esc(show)+'</b> · 已核对 '+through+'/'+total+
+      ' 题的状态'+(through<total?' · '+(total-through)+' 题未核对':'')+
+      '<small>'+esc(labels.join(' · '))+'</small></div>'+
+      (interrupted?btn('resume','重试第 '+interrupted+' 页','outline'):
+       through<total?btn('scan','核对全部问题','outline'):'')+'</div>';
+  }
   function stop(){controller?.abort();controller=null;}
   function session(node){
     stop();
@@ -144,8 +161,39 @@ globalThis.ProjectBrief=(()=>{
     if(!node||!eligible(row))return;
     node.hidden=false;
     const {signal,live}=session(node),demandId=String(row.id);
-    let page=1,active=target?.startsWith('q-')?target.slice(2):'',ticket=0;
+    let page=1,active=target?.startsWith('q-')&&(demoMode||/^q-[a-f0-9]{64}$/.test(target))?target.slice(2):'',ticket=0;
     let cards=[],next=null,mode='current',records=[],historyPage=1,more=null,selected='',notice='';
+    let progress,range,retry;
+    const pin=briefVisit?.key===visitKey()&&briefVisit.focus;
+    const requested=pin&&pin.demand===demandId&&pin.key===active?pin:null;
+    const different=q=>requested&&q?.key===requested.key&&q.latestAttempt.id!==requested.id;
+    // Count a continuous prefix of an authorized, immutable result set. Keep
+    // only counters beyond the displayed page, never another copy of facts.
+    function include(data,n){
+      const r=data.range;
+      if(!r){
+        if(progress)throw Error();
+        return; // Single-page rehearsal or a pre-range server.
+      }
+      if(data.page!==n||!r.revision||!Number.isSafeInteger(r.total)||r.total<0||
+          !Number.isSafeInteger(r.first)||!Number.isSafeInteger(r.last)||r.last>r.total||
+          (data.items.length?r.last-r.first+1!==data.items.length||r.first<1:r.total!==0)||
+          (r.last<r.total?data.next!==n+1:data.next!==null))throw Error();
+      if(!r.total){progress=null;return n===1;}
+      if(progress?.revision!==r.revision){
+        if(n!==1)return false;
+        progress={revision:r.revision,total:r.total,through:0,next:1,counts:{ready:0,pending:0,needs_review:0,gap:0}};
+      }
+      if(r.total!==progress.total||n===progress.next&&r.last<=progress.through)throw Error();
+      if(r.last<=progress.through)return true;
+      if(n!==progress.next||r.first!==progress.through+1)throw Error();
+      for(const card of data.items){
+        const k=card.status;
+        progress.counts[Object.hasOwn(statusNames,k)?k:'gap']++;
+      }
+      progress.through=r.last;progress.next=data.next;
+      return true;
+    }
     const chosen=()=>cards.find(q=>q.key===active);
     const safe=()=>live()&&!document.hidden&&rows.includes(row)&&eligible(row);
     function paint(){
@@ -159,54 +207,80 @@ globalThis.ProjectBrief=(()=>{
       const choices=records.map(x=>'<option value="'+esc(x.id)+'"'+(x===a?' selected':'')+'>'+esc('第 '+x.segment+' 段 · '+
         time(x.generatedAt)+' · '+(x.question?.label||x.skill.id)+' · '+short(x,x.status))+'</option>').join('');
       const history=past?'<div class="vb-past"><div class="v-line"><strong>'+
-        esc(mode==='reference'?prior:mode==='topic'?label(q)+' · 历次记录':'全部分析记录')+'</strong><div class="v-tools">'+
+        esc(mode==='brief'?'简报当时的分析':mode==='reference'?prior:mode==='topic'?label(q)+' · 历次记录':'全部分析记录')+'</strong><div class="v-tools">'+
         (records.length>1?'<select aria-label="查看历次分析">'+choices+'</select>':'')+(historyPage>1?btn('prev','上一页'):'')+
         (more?btn('next','下一页'):'')+'</div></div>'+
         (a?'<small>'+esc((a.question?.label||a.skill.id)+' · '+date(a.generatedAt)+' '+time(a.generatedAt).slice(-5)+' 北京时间')+
           ' · 正在回看独立回执，不替换当前结果。</small>':'')+'</div>':'';
       const sources=new Set(cards.map(c=>source(c.latestAttempt)));
       const selector=!past&&cards.length>1?'<div class="vb-choices" role="group" aria-label="分析问题">'+cards.map(c=>
-        '<button type="button" data-vb-question="'+esc(c.key)+'" aria-pressed="'+(c===q)+'"><b>'+esc(label(c))+
+        '<button type="button" data-vb-question="'+esc(c.key)+'" aria-pressed="'+(c===q)+'"><b title="'+esc(label(c))+'">'+esc(label(c))+
         '</b>'+tag(c.latestAttempt,c.status)+(sources.size>1?'<small>'+esc(source(c.latestAttempt))+'</small>':'')+'</button>').join('')+'</div>':'';
       node.innerHTML='<div class="v-line"><h2>Agent 分析'+(demoMode?' · 模拟':'')+(!past&&cards.length===1?' · '+esc(label(q)):'')+'</h2><div class="v-tools">'+
         (!past&&page>1?btn('prev','上页问题'):'')+(!past&&next?btn('next','更多问题'):'')+controls+'</div></div>'+
+        (!past?questionProgress(progress,range):'')+
         (notice?'<p class="vb-check" role="status">'+esc(notice)+'</p>':'')+selector+history+
+        (!past&&different(q)?'<div class="vb-reference"><small>本题已有新回传，下面显示最新尝试。</small>'+
+          btn('brief','查看简报当时的分析')+'</div>':'')+
         (a?details(a,past?a.status:q.status,!selector):'<p class="v-dim">'+(past?'暂无分析记录。':'本段尚未收到分析。以前的回传可在“全部历史”中查看。')+'</p>')+
-        (!past&&ref?'<div class="vb-reference"><small>'+esc(prior+' · '+time(ref.generatedAt)+' 北京时间')+
+        (!past&&ref?'<div class="vb-reference"><small>'+esc(prior+' · '+time(ref.generatedAt)+' 北京时间。未代入本次结果。')+
           '</small>'+btn('reference',q.otherScopeResult?'查看其他口径':'查看上次结果')+'</div>':'')+
         (a&&!past&&row.state==='实验中'?'<div class="vb-commit"><small>可从项目手记回查本次分析</small>'+
           '<button type="button" class="outline" data-vb="record" aria-haspopup="dialog">记决定与下一步</button></div>':'');
     }
-    async function load(action='read'){
+    async function load(action='read',n=page){
       if(!safe())return;
       const id=++ticket,q=chosen(),prior=reference(q);
-      const history=['topic','reference','all'].includes(action);
-      const params={view:history?'history':'questions',demandId,page:history?historyPage:page};
+      const history=['topic','reference','all','brief'].includes(action);
+      const all=action==='scan'||action==='open'&&target==='all';
+      const seek=action==='open'&&active;
+      const params={view:history?'history':'questions',demandId,page:history?historyPage:n};
       if(action==='topic')params.focus=q.latestAttempt.id;
       if(action==='reference')params.receipt=prior.id;
+      if(action==='brief')params.receipt=requested.id;
       node.setAttribute('aria-busy','true');
       node.innerHTML='<small role="status">正在核对分析…</small>';
       try{
-        const data=await read([row],params,signal);
-        if(!safe()||id!==ticket)return;
-        if(!data.enabled||demoMode&&!data.items.length){node.replaceChildren();node.hidden=true;return;}
-        notice='';
-        if(history){
-          if(data.items.some(x=>!current(x,row))||action==='reference'&&
-            (data.items.length!==1||data.items[0].id!==prior.id||data.items[0].historical))throw Error();
-          if(action==='topic'&&historyPage===1&&data.items[0]?.id!==q.latestAttempt.id)return load();
-          selected='';records=data.items;more=data.next;mode=action;
-        }else{
+        notice=action==='changed'?'问题或回传有更新。已回到新版本的第一页，请重新核对。':'';
+        for(;;){
+          const data=await read([row],params,signal);
+          if(!safe()||id!==ticket)return;
+          if(!data.enabled||demoMode&&!data.items.length){node.replaceChildren();node.hidden=true;return;}
+          if(history){
+            if(data.items.some(x=>!current(x,row))||params.receipt&&
+              (data.items.length!==1||data.items[0].id!==params.receipt||data.items[0].historical))throw Error();
+            if(action==='topic'&&historyPage===1&&data.items[0]?.id!==q.latestAttempt.id)return load();
+            selected='';records=data.items;more=data.next;mode=action;
+            break;
+          }
           if(data.items.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical))throw Error();
-          cards=data.items.map(item=>({...item,reviewEnabled:data.reviewEnabled===true}));next=data.next;mode='current';records=[];
-          if(active&&!chosen())notice='刚才的问题已不在本页，请核对问题列表或查看全部历史。';
+          if(include(data,params.page)===false){
+            progress=null;active='';return load('changed',1);
+          }
+          if(params.page===n||seek&&data.items.some(c=>c.key===seek)){
+            page=params.page;range=data.range;next=data.next;mode='current';records=[];
+            cards=data.items.map(item=>({...item,reviewEnabled:data.reviewEnabled===true}));
+          }
+          if(!(all||seek&&!chosen())||!progress?.next)break;
+          params.page=progress.next;
+          node.querySelector('small').textContent='已核对 '+progress.through+'/'+progress.total+' 题，正在读取第 '+params.page+' 页…';
+        }
+        if(!history){
+          if(active&&!chosen())notice='原问题已不在当前范围，请核对列表或查看全部历史。';
           active=chosen()?.key||cards[0]?.key||'';
         }
         node.hidden=false;paint();
         if(action==='open'&&target&&chosen())node.scrollIntoView({block:'nearest'});
         if(!history)return chosen();
-      }catch{
-        if(live()&&id===ticket)node.innerHTML='<p role="status">未能核对本段分析，请重新读取或刷新工作台。</p>'+btn('read','重试');
+      }catch(error){
+        if(!live()||id!==ticket)return;
+        // A failed page must not make stale facts actionable. On an access
+        // error discard even the counters and start again from the first page.
+        if([401,403,404].includes(error.status)){progress=null;range=null;cards=[];active='';page=1;}
+        const interrupted=!history&&progress&&params.page>1;
+        retry=()=>load(action,n);
+        node.innerHTML='<h2>Agent 分析</h2>'+(interrupted?questionProgress(progress,range,params.page)+btn('read','从头读取'):
+          '<p role="status">未能核对本段分析，请重新读取或刷新工作台。</p>'+btn('read','重试'));
       }finally{if(id===ticket)node.removeAttribute('aria-busy');}
     }
     // The open decision form and the underlying list share one foreground read.
@@ -225,16 +299,24 @@ globalThis.ProjectBrief=(()=>{
         if(mode==='current'&&chosen())ProjectAnalysisNotes.capture(row,chosen(),signal,refresh);
         return;
       }
+      if(key==='resume'){void retry();return;}
       if(key==='prev'||key==='next'){
-        if(mode==='current'){page=key==='next'?next:page-1;active='';}
-        else historyPage=key==='next'?more:historyPage-1;
-        void load(mode);
-      }else{historyPage=1;void load(key);}
+        if(mode==='current'){active='';void load(mode,key==='next'?next:page-1);}
+        else{historyPage=key==='next'?more:historyPage-1;void load(mode);}
+      }else{
+        historyPage=1;
+        if(key==='read'&&node.querySelector('[data-vb=resume]')){progress=null;active='';page=1;}
+        void load(key);
+      }
     },{signal});
     node.addEventListener('change',e=>{
       if(safe()&&e.target.matches('select')){selected=e.target.value;paint();node.querySelector('select')?.focus();}
     },{signal});
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();},{signal});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden)return;
+      if(['reference','brief'].includes(mode))void load(mode);
+      else void refresh();
+    },{signal});
     queueMicrotask(()=>void load('open'));
   }
 
@@ -255,20 +337,23 @@ globalThis.ProjectBrief=(()=>{
     const {row,lead}=work,segment=activeSegment(row).number;
     const valid=memo&&!memo.error&&memo.version===(demoMode?'demo':workspaceState.access.demandVersions?.[row.id]);
     const cards=data?.items.filter(c=>c.demandId===String(row.id))||[];
-    if(!valid||cards.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical))
+    const total=data?.totals?.[row.id]??0;
+    if(!valid||!Number.isSafeInteger(total)||Math.min(4,total)!==cards.length||
+      cards.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical))
       return {work,results:[],issue:'项目版本或权限有变化，请刷新工作台后核对。'};
     const blocker=memo.items.find(n=>!n.personal&&n.kind==='blocker'&&n.state==='open'&&(!n.segment||n.segment===segment));
     const doc=ProjectWriter.docs(row).filter(d=>!d.archived&&!d.assistant&&date(d.updated)>=revDay(today,-1)&&date(d.updated)<=today)
       .sort((x,y)=>Date.parse(y.updated)-Date.parse(x.updated))[0];
     const follow=lead?[lead.date,lead.text].filter(Boolean).join(' · '):'';
-    const results=cards.map(resultLine),more=(data?.totals[row.id]||0)-cards.length;
-    const extra=more>0?'另有 '+more+' 个分析问题未列入本页，进入实验与分析查看。':'';
+    const results=cards.map(resultLine),more=total-cards.length;
+    const extra=more>0?'已列 '+cards.length+'/'+(cards.length+more)+' 题，另有 '+more+' 个分析问题未列入简报。':'';
     const lines=[row.title+' · '+row.state,...results.flatMap(r=>r.lines),extra,blocker&&'阻塞记录　'+blocker.text,
       follow&&'下一步　'+follow,doc&&'近期文档　'+doc.title+' v'+doc.version].filter(Boolean);
     return {work,results,extra,issue:data?'':'分析读取失败，请重试。',blocker,doc,follow,lines};
   }
   function briefItem(item){
-    const {work:{row,due},results,issue,extra,blocker,doc,follow}=item;
+    const {work:{row,due,lead},results,issue,extra,blocker,doc,follow}=item;
+    const followPath=lead?.feedback?'follow/f-'+lead.feedback.id:lead?.ref?'follow/r-'+lead.ref.id:'follow';
     const actions=ProjectIntake.button(row)+ProjectInbox.launch(row,true)+(row.state==='实验中'||results.length?
       anchor(row,'experiments','实验与分析'):anchor(row,'follow','查看跟进'));
     const panel=results.map(({a,card,measurement,limits,note})=>'<section class="vb-measurement"><div class="vb-caption">'+
@@ -281,10 +366,10 @@ globalThis.ProjectBrief=(()=>{
       '<small>AD-'+row.id+' · '+esc(demandOwnerText(row))+'</small></div><div class="vb-content">'+
       (issue?'<div class="vb-check">'+esc(issue)+'</div>':'')+
       (panel||(row.state==='实验中'&&!issue?'<small>本段暂无回传分析</small>':''))+
-      (extra?anchor(row,'experiments',extra):'')+
-      (blocker?'<div class="vb-line"><b>阻塞记录</b>'+anchor(row,'memory/'+blocker.id,blocker.text)+'</div>':'')+
-      (follow?'<div class="vb-line"><b class="'+(due?'vb-check':'')+'">下一步</b>'+anchor(row,'follow',follow)+'</div>':'')+
-      (doc?'<div class="vb-line"><b>近期文档</b>'+anchor(row,'docs/'+doc.id,doc.title+' v'+doc.version)+'</div>':'')+
+      (extra?anchor(row,'experiments/all',extra+'核对全部问题 →'):'')+
+      (blocker?'<div class="vb-line"><b>阻塞记录</b>'+anchor(row,'memory/'+blocker.id+'/v'+blocker.version,blocker.text)+'</div>':'')+
+      (follow?'<div class="vb-line"><b class="'+(due?'vb-check':'')+'">下一步</b>'+anchor(row,followPath,follow)+'</div>':'')+
+      (doc?'<div class="vb-line"><b>近期文档</b>'+anchor(row,'docs/'+doc.id+'/v'+doc.version,doc.title+' v'+doc.version)+'</div>':'')+
       (!results.length&&!issue&&!blocker&&!follow&&!doc&&row.state!=='实验中'?'<small>暂无新的跟进安排</small>':'')+
       '</div><div class="v-tools vb-actions">'+actions+'</div></article>';
   }
@@ -303,12 +388,18 @@ globalThis.ProjectBrief=(()=>{
       '<div role="status" data-vb-status></div><div data-vb-content></div></section>');
     const node=root.querySelector('.vb-board'),{signal,live}=session(node);
     const copy=root.querySelector('[data-vb=copy]'),content=node.querySelector('[data-vb-content]'),info=node.querySelector('[data-vb-status]');
-    let page=0,seq=0,draft='';
+    const key=visitKey();
+    if(briefVisit?.key!==key)briefVisit={key,mode:'all',page:0};
+    const visit=briefVisit,filter=node.querySelector('select');
+    let seq=0,draft='',page=visit.page,restore=visit.href;
+    filter.value=visit.mode;
     async function refresh(copying=false){
       if(!live()||document.hidden)return;
       if(today!==reportToday())return ProjectSpace.render();
       const ticket=++seq,mode=node.querySelector('select').value;
       const chosen=work.filter(w=>mode==='running'?w.row.state==='实验中':mode==='due'?w.due:true);
+      page=Math.max(0,Math.min(page,Math.ceil(chosen.length/size)-1));
+      Object.assign(visit,{page,mode});
       const subset=chosen.slice(page*size,(page+1)*size),list=subset.map(w=>w.row);
       const safe=()=>live()&&ticket===seq&&!document.hidden&&list.every(r=>rows.includes(r)&&eligible(r));
       copy.disabled=true;
@@ -327,6 +418,17 @@ globalThis.ProjectBrief=(()=>{
       const receipts=items.flatMap(i=>i.results.map(r=>r.a.id));
       const next=[(demoMode?'模拟 · ':'')+'项目简报 · '+today, ...items.map(i=>i.lines?.join('\n'))].join('\n\n');
       content.innerHTML=items.map(briefItem).join('');
+      content.onclick=e=>{
+        const href=e.target.closest('a')?.getAttribute('href');
+        if(!href||!safe())return;
+        visit.href=href;
+        const linked=items.flatMap(i=>i.results).find(r=>href===ProjectSpace.path({id:r.a.demandId},'experiments','q-'+r.card.key));
+        visit.focus=linked&&{demand:linked.a.demandId,key:linked.card.key,id:linked.a.id};
+      };
+      if(restore){
+        const back=[...content.querySelectorAll('a')].find(a=>a.getAttribute('href')===restore);
+        restore=null;back?.focus({preventScroll:true});back?.scrollIntoView({block:'nearest'});
+      }
       const invalid=items.some(i=>i.issue);
       info.textContent=invalid?'部分记录未核对，暂不可复制。':(data.enabled?'本页 '+count+' 个项目有本段分析。':'尚未启用分析应用。')+
         '每个项目最多列 4 个问题，各取最新回传的第一项主口径指标。复制不含推断和建议。';
