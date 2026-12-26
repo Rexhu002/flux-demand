@@ -123,12 +123,12 @@ globalThis.ProjectReviews=(()=>{
       (d.after[1]>d.after[0]?'高于':'低于')+d.control:
     d.label+' '+(d.before===null?'未知':ProjectBrief.number(d.before,d.unit))+' → '+ProjectBrief.number(d.after,d.unit)+' · '+quality[d.to];
   const pointText=p=>p.coveredDays+'/'+p.eligibleDays+' 天';
-  function decisionCard(c,target='最新',withAnalysis=false){
+  function decisionCard(c,target='最新',withAnalysis=false,afterInterruption=false){
     const {original:a,latest:b}=c;
     const {methods,dimensionLabels,number,coverage}=ProjectBrief;
     const differences=c.differences.map(k=>dimensionLabels[k]||k).join('、');
     const labels={waiting:'同一问题暂未收到新分析',incomplete:'证据仍有缺口，暂不能确认变化',
-      not_comparable:differences+'不同，两次分析不可直接比较',unchanged:'未发现需要提醒的变化'};
+      not_comparable:differences+'不同，两次分析不可直接比较',unchanged:afterInterruption?'最新结果与记录时相比，未再发现需提醒的变化':'未发现需要提醒的变化'};
     const cell=v=>Array.isArray(v)?esc(v[0])+'<span class="va-check-status"><span> · </span>'+esc(v[1])+'</span>':esc(v);
     const row=(title,x,y)=>'<div class="va-compare-row"><strong>'+esc(title)+'</strong><span>'+cell(x)+'</span><span>'+cell(y)+'</span></div>';
     const period=p=>p.startDate===p.endDate?p.startDate:p.startDate+' 至 '+p.endDate;
@@ -152,11 +152,11 @@ globalThis.ProjectReviews=(()=>{
   }
   function fromEvent(row,receipt){
     if(receipt.evidence.type==='analysis_change'){
-      const {comparison:c,newer}=receipt.evidence;
+      const {comparison:c,newer,intermediate}=receipt.evidence;
       const title=c.changes.length?changeTitle(c.changes[0]):'请复核这条决定的原始依据';
       const brief=[c.question.label,'第 '+c.segment+' 段',c.extended?'截止日延长':pointText(c.latest),
-        c.gaps.length&&'仍有核查项',newer&&'触发后又有更新'].filter(Boolean).join(' · ');
-      return {id:'receipt-'+receipt.eventId,row,kind:'decisionReview',label:'决定复核',title:(newer?'触发时 · ':'')+title,brief,receipt,
+        c.gaps.length&&'仍有核查项',intermediate?'另有最新回传':newer&&'触发后又有更新'].filter(Boolean).join(' · ');
+      return {id:'receipt-'+receipt.eventId,row,kind:'decisionReview',label:'决定复核',title:(intermediate?'中间结果 · ':newer?'触发时 · ':'')+title,brief,receipt,
         note:receipt.note,action:'对比分析',reason:brief+'。当时的决定是「'+receipt.note.text+'」。请核对依据后再判断。'};
     }
     const {coverage:c,rule}=receipt.evidence;
@@ -203,7 +203,7 @@ globalThis.ProjectReviews=(()=>{
     const date=new Date(Date.parse(event.created)+28800000).toISOString().slice(0,16).replace('T',' ');
     if(event.evidence.type==='analysis_change'){
       return '<div class="va-receipt"><p><strong>当时决定</strong>'+esc(event.note.text)+'</p>'+
-        decisionCard(event.evidence.comparison,'触发时')+'</div><small>触发于 '+esc(date)+' 北京时间'+
+        decisionCard(event.evidence.comparison,event.evidence.intermediate?'中间结果':'触发时')+'</div><small>触发于 '+esc(date)+' 北京时间'+
         (event.reviewedReceipt?' · 已保留你核对的版本。':event.evidence.newer?' · 触发后又有更新，请在「对比分析」核对最新结果。':'')+'</small>';
     }
     const p=c.period,v=event.evidence.verification;

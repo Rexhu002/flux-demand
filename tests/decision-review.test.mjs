@@ -445,3 +445,122 @@ test('multi-arm direction changes keep the actual pair, cap the projection and k
   assert.deepEqual(c.changes.slice(0,3).map(x=>x.armIds[1]),['arm-2','arm-3','arm-4']);
   assert.deepEqual((await events(h)).items[0].evidence.comparison,c);
 });
+
+test('an intermediate reversal survives a second receipt before the first pass; only the latest result can be acknowledged',async t=>{
+  const h=await setup(t),a=await h.submit(open),[n]=await h.capture(a);
+  const b=await h.submit({...open,facts:[metric(20,12)]});
+  const c=await h.submit({...open,facts:[metric(21,27)]});
+  const live=await h.read(n);
+  assert.equal(live.comparison.state,'unchanged');
+  assert.equal(live.comparison.latest.id,c.id);
+  assert.equal(live.intermediate?.original.id,a.id);
+  assert.equal(live.intermediate?.latest.id,b.id);
+  assert.deepEqual(live.intermediate.changes[0].after,[20,12]);
+  assert.deepEqual((await events(h)).items,[]);
+  h.restart();
+  await concurrentReviewPasses(t,h);
+  h.restart();await h.tick();
+  const {items}=await events(h),[event]=items;
+  assert.equal(items.length,1);
+  assert.equal(event.evidence.intermediate,true);
+  assert.equal(event.evidence.newer,true);
+  assert.deepEqual(event.evidence.comparison,live.intermediate);
+  assert.doesNotMatch(JSON.stringify([live,event]),/opaque-job|fixture-sid|originalSeq|triggerSeq|headSeq|不进入提醒|推断内容/);
+  assert.doesNotMatch(h.sql('SELECT evidence FROM project_review_events')[0].evidence,/线索|实际|暂缓|fixture|推断/);
+  const ack=receipt=>h.call(path,{...command(event,'acknowledge'),receipt});
+  await json(ack(b.id),409);
+  const d=await h.submit({...open,facts:[metric(20,35)]});
+  await json(ack(c.id),409);
+  await json(ack(d.id));
+  await h.submit({...open,facts:[metric(20,13)]});
+  h.restart();await h.tick();
+  const verified=await events(h);
+  assert.equal(verified.items.length,1);
+  assert.equal(verified.items[0].reviewedReceipt,d.id);
+  assert.equal(verified.items[0].disposition,'reviewed');
+  assert.equal(verified.items[0].evidence.comparison.latest.id,b.id);
+  assert.equal((await json(h.call(path+'&summary=1'))).pending,0);
+  const {generation}=(await json(h.call('/api/agent/v1/connectors'))).connectors.find(c=>c.id==='writer');
+  await json(h.call('/api/agent/v1/connectors',{connector:'writer',generation,enabled:false}));
+  await assert.rejects(h.read(n),{status:404});
+  assert.deepEqual((await events(h)).items,[]);
+});
+
+test('a transient quality failure is retained across scan pages and a later success never erases its receipt',async t=>{
+  const h=await setup(t),a=await h.submit(approval),[n]=await h.capture(a);
+  const bad=await h.submit({qualityChecks:[check('review',8)]});
+  // A provisional reversal with an unknown check survives the cheap SQL
+  // screen, but must fail the detailed comparison over more than one page.
+  for(let i=0;i<24;i++)await h.submit({qualityChecks:[check('unknown',null)],facts:[metric(22,1)]});
+  const final=await h.submit(approval);
+  await h.tick(1);
+  const [event]=(await events(h)).items;
+  assert.equal(event.evidence.comparison.latest.id,bad.id);
+  assert.equal(event.evidence.comparison.changes[0].to,'review');
+  assert.equal((await h.read(n)).comparison.latest.id,final.id);
+  await json(h.call(path,command(event,'ignore')));
+  await h.tick();h.restart();await h.tick();
+  assert.equal((await events(h)).items[0].disposition,'ignored');
+});
+
+test('incompatible, extended, incomplete, delayed and unrelated receipts are not intermediate reversals',async t=>{
+  const h=await setup(t),a=await h.submit(e=>({...approval,scope:scoped(e,{endDate:day(6)})})),[n]=await h.capture(a);
+  const short=e=>scoped(e,{endDate:day(6)});
+  const flipped={...approval,facts:[metric(20,5)]};
+  await h.submit(flipped);
+  await h.submit(e=>({...flipped,scope:short(e),generatedAt:new Date(Date.now()-86400000).toISOString()}));
+  await h.submit(e=>({...flipped,scope:short(e),question:{id:'separate',label:'另一问题'}}));
+  await h.submit(e=>({...flipped,scope:short(e),skill:{id:'leads',version:'1.3'}}));
+  await h.submit(e=>({...flipped,scope:short(e),facts:[metric(20,5,{unit:'条'})]}));
+  await h.submit(e=>({...flipped,scope:{...short(e),excludedDates:[day(5)]}}));
+  await h.submit(e=>({...flipped,scope:short(e),qualityChecks:[check('unknown',null)]}));
+  await h.submit(e=>({...flipped,scope:{...short(e),coveredDates:[day(5)]},limitations:['仅一天'],
+    provenance:{provider:'fixture',jobRef:'opaque-job',coverage:'partial',dataThrough:day(5)}}));
+  await h.submit(e=>({...approval,scope:short(e)}));
+  const current=await h.read(n);
+  assert.equal(current.comparison.state,'unchanged');
+  assert.equal(current.intermediate,undefined);
+  await h.tick();
+  assert.deepEqual((await events(h)).items,[]);
+});
+
+test('a newer head before an intermediate-risk insert invalidates the original scan',async t=>{
+  const h=await setup(t),a=await h.submit(open);
+  await h.capture(a);
+  const b=await h.submit({...open,facts:[metric(19,1)]});
+  await h.submit(open);
+  const batch=h.db.batch;
+  let race=false;
+  h.db.batch=async list=>{
+    if(list.some(x=>x.sql.includes('INSERT INTO project_review_events'))){
+      race=true;h.db.batch=batch;
+      await h.submit(pending);
+    }
+    return batch(list);
+  };
+  await h.tick();
+  assert.equal(race,true);
+  assert.deepEqual((await events(h)).items,[]);
+  await h.tick(1);
+  assert.equal((await events(h)).items[0].evidence.comparison.latest.id,b.id);
+});
+
+test('a late risk between already-read receipts invalidates a negative scan without replacing the head',async t=>{
+  const h=await setup(t);
+  const start=Date.now()-10000;
+  const send=(at,x,y)=>h.submit({...open,generatedAt:new Date(start+at).toISOString(),facts:[metric(x,y)]});
+  const first=await send(100,20,10),[note]=await h.capture(first);
+  const current=await send(300,24,12);
+  for(let i=0;i<2;i++){
+    await h.tick();
+    assert.equal((await h.read(note)).intermediate,undefined);
+  }
+  const late=await send(200,15,19);
+  await h.tick(1);
+  const result=await h.read(note);
+  assert.equal(result.comparison.latest.id,current.id);
+  assert.equal(result.intermediate.latest.id,late.id);
+  const [event]=(await events(h)).items;
+  assert.equal(event.evidence.comparison.latest.id,late.id);
+  assert.equal(event.evidence.intermediate,true);
+});

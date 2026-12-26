@@ -29,11 +29,11 @@ function decisionStandalone(company){
           AND f.payload->>'$.demandId'=m.demand AND f.payload->>'$.sourceMemory.id'=a.thread))))`;
 }
 
+const decisionTopic=`p.company=prior.company AND p.demand=prior.demand AND p.superseded=0 AND p.payload IS NOT NULL
+  AND p.connector=prior.connector AND p.fingerprint=prior.fingerprint AND ${analysisTopic('p')}=${analysisTopic('prior')}`;
 const decisionPair=`${linkedDecision} AND prior.receipt=m.payload->>'$.analysisReceipt'
   AND prior.company=m.company AND prior.demand=CAST(m.demand AS TEXT) AND prior.segment=m.payload->>'$.segment'
-  AND prior.superseded=0 AND prior.payload IS NOT NULL
-  AND p.company=prior.company AND p.demand=prior.demand AND p.superseded=0 AND p.payload IS NOT NULL
-  AND p.fingerprint=prior.fingerprint AND ${analysisTopic('p')}=${analysisTopic('prior')} AND ${analysisSource}`;
+  AND prior.superseded=0 AND prior.payload IS NOT NULL AND ${decisionTopic} AND ${analysisSource}`;
 
 // Resolve the head again during acknowledgement so a late revision
 // cannot be marked as read by a click on an older analysis.
@@ -58,11 +58,12 @@ export function decisionEventQuery(company,apps){
   };
 }
 
-const decisionShapes=['prior','p'].map(alias=>{
+function decisionShapeFields(alias){
   const shape=analysisShape(alias);
   return `${alias}.receipt ${alias}Id,${alias}.payload ${alias}Data,${shape.status} ${alias}Status,
     ${shape.scope} ${alias}Scope,${shape.measures} ${alias}Metrics`;
-}).join(',');
+}
+const decisionShapes=['prior','p'].map(decisionShapeFields).join(',');
 // Do not project full payloads into counts, the personal event table or clients.
 export const decisionEventFields=`${decisionShapes},CASE WHEN p.seq IS NOT NULL THEN NOT (${analysisIsLatest}) END newer`;
 
@@ -73,20 +74,29 @@ function decisionPoint(a,id,status){
 
 // A sign change is a descriptive ordering only. Compare exact reported
 // values, never pool arms, use an audit aggregate or estimate significance.
+function originalOrder(a){
+  const controls=a.arms.filter(g=>g.role==='control'),treatments=a.arms.filter(g=>g.role==='treatment');
+  const pairs=[];
+  for(const f of a.facts){
+    if(f.aggregation&&f.aggregation!==a.scope.aggregation)continue;
+    for(const control of controls)for(const treatment of treatments){
+      const x=f.values[control.id],y=f.values[treatment.id];
+      if(Number.isFinite(x)&&Number.isFinite(y)&&x!==y)
+        pairs.push([f.key,...(x<y?[control.id,treatment.id]:[treatment.id,control.id])]);
+    }
+  }
+  return pairs;
+}
 function decisionDirections(a,b,record){
   const main=o=>o.facts.filter(f=>!f.aggregation||f.aggregation===o.scope.aggregation);
-  const left=new Map(main(a).map(f=>[f.key,f]));
-  const controls=b.arms.filter(g=>g.role==='control'),treatments=b.arms.filter(g=>g.role==='treatment');
-  for(const f of main(b)){
-    const old=left.get(f.key);
-    if(!old||old.unit!==f.unit)continue;
-    for(const control of controls)for(const treatment of treatments){
-      const a0=old.values[control.id],a1=old.values[treatment.id],b0=f.values[control.id],b1=f.values[treatment.id];
-      if(![a0,a1,b0,b1].every(Number.isFinite))continue;
-      if(Math.sign(a1-a0)*Math.sign(b1-b0)!==-1)continue;
-      record({type:'ordering',key:f.key,label:f.label,unit:f.unit,control:control.name,treatment:treatment.name,
-        armIds:[control.id,treatment.id],before:[a0,a1],after:[b0,b1]});
-    }
+  const before=new Map(main(a).map(f=>[f.key,f])),after=new Map(main(b).map(f=>[f.key,f]));
+  const arms=new Map(b.arms.map(g=>[g.id,g]));
+  for(const [key,low,high] of originalOrder(a)){
+    const old=before.get(key),f=after.get(key);
+    if(!f||old.unit!==f.unit||!(f.values[low]>f.values[high]))continue;
+    const [c,t]=arms.get(low).role==='control'?[low,high]:[high,low];
+    record({type:'ordering',key,label:f.label,unit:f.unit,control:arms.get(c).name,treatment:arms.get(t).name,
+      armIds:[c,t],before:[old.values[c],old.values[t]],after:[f.values[c],f.values[t]]});
   }
 }
 
@@ -134,6 +144,52 @@ export function decisionComparison(r){
   return finish(changes.length?'changed':gaps.length?'incomplete':'unchanged');
 }
 
+// A second submission can precede the next maintenance pass. Do not rewrite
+// the latest attempt with a nicer result, or treat a mere end-date extension
+// as a correction. Look back for actual failures and strict ordering reversals
+// in the exact original scope. One matching receipt explains one notification.
+async function intermediateRisk(db,anchor,origin){
+  const first=JSON.parse(origin.priorData),last=JSON.parse(origin.pData);
+  if(origin.originalSeq===origin.triggerSeq||first.provenance.coverage!=='complete')return;
+  const order=origin.priorStatus==='ready'?originalOrder(first):[];
+  const checks=first.qualityChecks.filter(c=>c.status!=='review').map(c=>[c.key,c.unit]);
+  if(!order.length&&!checks.length)return;
+  // Filter on the server using the same ordered arm IDs as the final
+  // comparison. A long unchanged history should not consume one Worker
+  // subrequest per page of raw facts. Never cache an approval or any rows.
+  const memo=db.readMemo?.('decision:empty:1:'+origin.seq+':'+origin.originalSeq+':'+origin.triggerSeq+':'+origin.demandVersion);
+  if(memo?.value)return;
+  const shape=analysisShape('p'),page=16;
+  let time=last.generatedAt,seq=origin.triggerSeq;
+  const query=db.prepare(`WITH allowed AS MATERIALIZED (SELECT prior.seq original ${anchor.sql})
+    SELECT p.seq,p.generated_at generated,${decisionShapeFields('p')}
+    FROM allowed JOIN project_analysis prior ON prior.seq=allowed.original
+      JOIN project_analysis p ON ${decisionTopic}
+    WHERE p.seq>prior.seq AND p.generated_at>=prior.generated_at AND (p.generated_at,p.seq)<(?,?)
+      AND p.payload->>'$.provenance.coverage'='complete'
+      AND p.payload->>'$.scope.startDate'=prior.payload->>'$.scope.startDate'
+      AND p.payload->>'$.scope.endDate'=prior.payload->>'$.scope.endDate'
+      AND (
+        EXISTS(SELECT 1 FROM json_each(?) q JOIN json_each(p.payload,'$.qualityChecks') c
+          ON c.value->>'$.key'=q.value->>0 AND c.value->>'$.unit'=q.value->>1 WHERE c.value->>'$.status'='review')
+        OR EXISTS(SELECT 1 FROM json_each(p.payload,'$.facts') f JOIN json_each(?) pair ON f.value->>'$.key'=pair.value->>0
+          WHERE (f.value->>'$.aggregation' IS NULL OR f.value->>'$.aggregation'=p.payload->>'$.scope.aggregation')
+            AND json_extract(f.value,'$.values.'||(pair.value->>1))>json_extract(f.value,'$.values.'||(pair.value->>2))))
+      AND ${shape.scope}=? AND ${shape.measures}=?
+    ORDER BY p.generated_at DESC,p.seq DESC LIMIT ${page}`);
+  const definitions=[JSON.stringify(checks),JSON.stringify(order),origin.priorScope,origin.priorMetrics];
+  while(true){
+    const {results}=await query.bind(...anchor.args,time,seq,...definitions).all();
+    for(const attempt of results){
+      const comparison=decisionComparison({...origin,...attempt});
+      if(comparison.changes.some(c=>c.type==='ordering'||c.type==='quality'&&c.to==='review'))
+        return {seq:attempt.seq,comparison};
+    }
+    if(results.length<page){memo?.put?.('empty');return;}
+    ({generated:time,seq}=results.at(-1));
+  }
+}
+
 // One indexed head per note. Rank BEFORE checking coverage or comparability:
 // a newer incomplete attempt cannot be skipped to obtain a nicer result.
 export async function readDecisionChanges(db,{company,id,scope,apps,ref,principal,sequences}){
@@ -164,7 +220,7 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,principa
       CASE WHEN m.payload->>'$.capture.count'=2 THEN (
         SELECT a.payload->>'$.text' FROM project_memory a WHERE ${companion} AND a.private_to='' AND a.detached=0
         ORDER BY a.seq DESC LIMIT 1) END nextText`:''} ${query}`).bind(...args).all();
-  const items=[];
+  const items=[],history=new Map();
   for(const r of results){
     // Linked notes from before the preference existed have no flag. Respect
     // their original wording too, without rewriting the journal.
@@ -175,13 +231,26 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,principa
     const comparison=decisionComparison(r);
     const result={schemaVersion:1,company,demandId:id,demandVersion:r.demandVersion,
       note:{id:r.thread,version:r.revision,at:r.at},comparison};
+    // Existing positive and pending-head rules still take precedence.
+    // A prior pass can never cancel a more recent missing/failed check.
+    const anchor={sql:query+' AND m.seq=? AND prior.seq=? AND p.seq=? AND d.record_version=?',
+      args:[...args,r.seq,r.originalSeq,r.triggerSeq,r.demandVersion]};
+    let risk;
+    if(comparison.state!=='changed'&&comparison.state!=='waiting'){
+      if(!history.has(r.originalSeq))history.set(r.originalSeq,await intermediateRisk(db,anchor,r));
+      risk=history.get(r.originalSeq);
+      if(risk)result.intermediate=risk.comparison;
+      // Revalidate access and head after the paged read.
+      if(!background&&!(await db.prepare('SELECT 1 '+anchor.sql).bind(...anchor.args).all()).results.length)continue;
+    }
     if(!background){items.push({result});continue;}
-    if(comparison.state!=='changed')continue;
-    // The insert must independently revalidate the note, grants, receipts,
-    // latest attempt, profile, project, follow-up and personal eligibility.
-    items.push({result,seq:r.seq,pointers:{originalSeq:r.originalSeq,triggerSeq:r.triggerSeq},
-      guard:{sql:query+` AND m.seq=? AND prior.seq=? AND p.seq=? AND ${stamp}=?`,
-        args:[...args,r.seq,r.originalSeq,r.triggerSeq,r.stamp]}});
+    if(comparison.state!=='changed'&&!risk)continue;
+    // Fence on the head seen at scan time, even when another, earlier
+    // receipt triggered the notice. The event never owns a copy of the data.
+    const proof=risk?` AND EXISTS(SELECT 1 FROM project_analysis p WHERE p.seq=? AND ${decisionTopic})`:'';
+    items.push({result,seq:r.seq,pointers:{originalSeq:r.originalSeq,triggerSeq:risk?.seq??r.triggerSeq,
+        ...(risk?{headSeq:r.triggerSeq}:{})},
+      guard:{sql:anchor.sql+` AND ${stamp}=?`+proof,args:[...anchor.args,r.stamp,...(risk?[risk.seq]:[])]}});
   }
   return items;
 }

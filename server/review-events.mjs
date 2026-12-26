@@ -213,7 +213,8 @@ export async function reviewEventsApi(request,db,env,company,actor){
     const state=disposition(r);
     if(evidence.type==='analysis_change'){
       const {schemaVersion,type,segment,demandVersion}=evidence;
-      evidence={schemaVersion,type,segment,demandVersion,comparison:decisionComparison(r),newer:!!r.newer};
+      evidence={schemaVersion,type,segment,demandVersion,comparison:decisionComparison(r),newer:!!r.newer,
+        ...(evidence.headSeq?{intermediate:true}:{})};
     }
     // Preserve old receipts and their dispositions, but never repeat a
     // historical claim that only the day count was sufficient.

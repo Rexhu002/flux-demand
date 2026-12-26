@@ -185,11 +185,12 @@ globalThis.ProjectAnalysisNotes=(()=>{
     // A later receipt must not acquire the “reviewed” label. Open the exact
     // receipt that was read, and collapse duplicate tabs when it is the trigger.
     const seen=pin?.reviewedReceipt,separate=seen&&seen!==pin.comparison.latest.id;
-    let turn=0,newer=!seen&&pin?.newer,mode=separate?'reviewed':pin?(newer?'latest':'trigger'):'original';
+    const intermediate=!!pin?.intermediate,source=intermediate?'中间结果':'触发时';
+    let turn=0,newer=!seen&&pin?.newer,mode=separate?'reviewed':pin?(newer&&!intermediate?'latest':'trigger'):'original';
     function switchTo(target){mode=target;void load();}
     async function load(){
       const ticket=++turn,latest=mode==='latest',trigger=mode==='trigger',reviewed=mode==='reviewed';
-      ui.title.textContent=reviewed?'核对时的分析':trigger?'提醒触发时的分析':latest?'本题最新分析':'记录时的分析';
+      ui.title.textContent=reviewed?'核对时的分析':trigger?(intermediate?'同一范围的中间结果':'提醒触发时的分析'):latest?'本题最新分析':'记录时的分析';
       footer.innerHTML=button('close','关闭');
       body.textContent='正在核对手记和分析来源…';error.textContent='';
       try{
@@ -219,16 +220,18 @@ globalThis.ProjectAnalysisNotes=(()=>{
           '<p>'+esc(n.text)+'</p></div><div class="vb-analysis"><h3>'+esc(a.question?.label||a.skill.id)+'</h3>'+
           (acknowledged?'<p class="va-checked">你于 '+esc(new Date(Date.parse(pin.handledAt)+28800000).toISOString().slice(0,16).replace('T',' '))+
             '（北京时间）核对了这一版。'+(a.currentAttempt?'':'此后又有更新。')+'</p>':
+            trigger&&intermediate?'<p class="vb-check">同一范围曾出现变化。请切换到「最新分析」核对当前结果。</p>':
+            latest&&intermediate?'<p class="vb-check">以下为最新结果。期间的变化可在「中间结果」回看。</p>':
             trigger?(!a.currentAttempt?'<p class="vb-check">触发后又有更新，请核对最新分析。</p>':''):
             latest?'<p class="vb-check">'+(pin?'触发后又有更新，以下为最新分析。':'当前显示最新分析，原引用不变。')+'</p>':
             !a.historical&&!a.currentAttempt?'<p class="vb-check">本题已有更新。此处保留记录时的结果。</p>':'')+
-          (comparison?ProjectReviews.decisionCard(comparison,trigger?'触发时':'最新',true):
+          (comparison?ProjectReviews.decisionCard(comparison,trigger?source:'最新',true,latest&&intermediate):
             latest&&!demoMode&&!revised&&n.kind==='decision'?'<p class="vb-check">暂时无法核对两次分析的口径，请查阅原记录。</p>':'')+
           ProjectBrief.details(a,a.status,true)+'</div>';
         if(pin){
           const nav=document.createElement('div');
           nav.className='va-versions';nav.setAttribute('role','group');nav.setAttribute('aria-label','切换分析版本');
-          for(const [value,label] of Object.entries({original:'记录时',trigger:'触发时',reviewed:'核对时',latest:'最新分析'})){
+          for(const [value,label] of Object.entries({original:'记录时',trigger:source,reviewed:'核对时',latest:'最新分析'})){
             if(value==='latest'&&!newer||value==='reviewed'&&!separate)continue;
             nav.insertAdjacentHTML('beforeend',button(value,label));
             const b=nav.lastElementChild;
