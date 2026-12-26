@@ -1,11 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reviewHost,experiment,day,json,sentence,concurrentReviewPasses,reviewRoster as roster} from './review-fixture.mjs';
-import {tickProjectReviews} from '../server/review-events.mjs';
+import {tickProjectReviews,reviewInterval} from '../server/review-events.mjs';
 import {agentApi} from '../server/agent.mjs';
 import {projectClient} from '../adapters/project/client.mjs';
 import {tickExperimentSources} from '../server/experiment-sources.mjs';
 import {mockExperimentResult} from '../scripts/mock-experiment-source.mjs';
+
+test('Worker JSON values and self-hosted environment strings select the same review schedule and history policy',async()=>{
+  const {projectHistoryPolicy}=await import('../server/project-history.mjs');
+  for(const [value,expected] of [[0,0],['0',0],[3000,3000],['3000',3000],[undefined,30000],[null,30000],['',30000],[false,30000],[[],30000]]){
+    assert.equal(reviewInterval({FLOWDESK_REVIEW_INTERVAL_MS:value}),expected);
+  }
+  const setting={west:{links:false,corrections:true,materials:true}};
+  const policy=v=>projectHistoryPolicy({FLOWDESK_HISTORY_POLICY:v},'west');
+  assert.deepEqual(policy(setting),{links:false,corrections:true,materials:true,documents:true});
+  assert.deepEqual(policy(setting),policy(JSON.stringify(setting)));
+  for(const invalid of [[],false,'bad',{west:{links:'yes'}},{west:{wrong:true}}]){
+    assert.equal(Object.values(policy(invalid)).some(Boolean),false);
+  }
+});
 
 const path='/api/project-memory?view=reviews';
 const events=(h,account,company)=>json(h.call(path,null,account,company));

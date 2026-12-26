@@ -212,6 +212,14 @@ async function verifyWorker(){
       eventId:randomUUID(),demandVersion:version}));
     assert.equal((await json(call(reviewPath))).checks[0].status,'ready');
     assert.equal((await json(call(list))).items.length,0);
+    for(const value of [0,'0']){
+      env.FLOWDESK_REVIEW_INTERVAL_MS=value;
+      assert.equal((await json(call(list))).enabled,false);
+      assert.equal((await json(call(reviewPath))).checks[0].status,'ready');
+      await worker.scheduled({},env);
+    }
+    delete env.FLOWDESK_REVIEW_INTERVAL_MS;
+    assert.equal((await json(call(list))).items.length,0);
     await worker.scheduled({},env);
     await worker.scheduled({},env);
     const {items}=await json(call(list));
@@ -220,7 +228,7 @@ async function verifyWorker(){
     assert.equal((await call(reviewPath,null,{authorization:'Bearer test'})).status,401);
     env.FLOWDESK_OWNER_SUBJECT='different-test-account';
     assert.equal((await call(list)).status,403);
-    console.log('PASS generated Worker on local SQLite, read-only route, scheduled twice, one event, no app bearer or revoked access');
+    console.log('PASS generated Worker on local SQLite, numeric and text off switches, read-only route, scheduled twice, one event, no app bearer or revoked access');
   }finally{db.close();}
 }
 verifyWorker().then(verify).catch(e=>{console.error(e);process.exitCode=1;});

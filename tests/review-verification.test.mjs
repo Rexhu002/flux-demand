@@ -61,6 +61,8 @@ test('opt-in check is tied to a reviewed current definition, never inferred from
   assert.equal(first.checks[0].status,'manual');
   await h.tick();
   const binding=first.availableCheck.binding;
+  h.env.FLOWDESK_REVIEW_CHECKS=JSON.parse(policy());
+  assert.equal((await h.review()).availableCheck.binding,binding);
   const draft={op:'capture',parts:onHold(lead),reviewPlan:binding,demandVersion:first.demandVersion,eventId:'submit'};
   await json(h.call('/api/project-memory?id=1',{...draft,reviewPlan:'f'.repeat(64)}),409);
   await json(h.call('/api/project-memory?id=1',{...draft,parts:onHold('等研发确认且干预后满三个完整日再复核')}),400);

@@ -7,8 +7,11 @@ import {reviewCheckEvents} from './review-checks.mjs';
 import {readReview,reviewUnassigned,reviewFence} from './experiment-review.mjs';
 
 export function reviewInterval(env){
-  const interval=Number(env.FLOWDESK_REVIEW_INTERVAL_MS);
-  if(env.FLOWDESK_REVIEW_INTERVAL_MS==='0')return 0;
+  // Worker variables may carry a JSON number. Only an explicit zero
+  // disables the scheduler, never a missing, empty or malformed value.
+  const raw=env.FLOWDESK_REVIEW_INTERVAL_MS;
+  if(raw==='0'||raw===0)return 0;
+  const interval=typeof raw==='string'?Number(raw):raw;
   return Number.isSafeInteger(interval)&&interval>=1000&&interval<=86400000?interval:30000;
 }
 

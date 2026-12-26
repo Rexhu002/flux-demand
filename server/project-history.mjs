@@ -8,8 +8,9 @@ import {editionView} from './project-editions.mjs';
 // readable shared projects for every join (including each graph traversal).
 export function projectHistoryPolicy(env,company){
   const denied={documents:false,corrections:false,materials:false,links:false};
-  let config;
-  try{config=JSON.parse(env.FLOWDESK_HISTORY_POLICY||'{}');}catch{return denied;}
+  let config=env.FLOWDESK_HISTORY_POLICY;
+  if(config===undefined||config==='')config={};
+  if(typeof config==='string')try{config=JSON.parse(config);}catch{return denied;}
   const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
   if(!object(config))return denied;
   const settings=Object.hasOwn(config,company)?config[company]:{};

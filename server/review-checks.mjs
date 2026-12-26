@@ -8,9 +8,9 @@ import {agentExperimentWindow} from './experiment-sources.mjs';
 const reviewKey=s=>typeof s==='string'&&/^[\w.:-]{1,100}$/.test(s);
 const reviewCheckFields=['type','connector','skill','version','question','provider','aggregation','check','unit','maxAgeMinutes','notBefore'];
 export async function registerReviewCheck(env,company,apps,digest){
-  if(!env.FLOWDESK_REVIEW_CHECKS)return;
-  let config;
-  try{config=JSON.parse(env.FLOWDESK_REVIEW_CHECKS);}catch{return;}
+  let config=env.FLOWDESK_REVIEW_CHECKS;
+  if(typeof config==='string')try{config=JSON.parse(config);}catch{return;}
+  if(!config||typeof config!=='object'||Array.isArray(config))return;
   const d=config&&Object.hasOwn(config,company)&&config[company];
   if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!reviewCheckFields.includes(k))||
     d.type!=='lead_dedup'||![d.connector,d.skill,d.version,d.question,d.provider,d.check].every(reviewKey)||
