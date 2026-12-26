@@ -133,6 +133,39 @@ async function verify(){
     assert.equal(db.prepare("SELECT count(*) n FROM project_memory").get().n,2);
     assert.deepEqual(errors,[]);
     console.log('PASS 1440px and 375px, restart, one original receipt, decision, dated evidence, snooze, restore, ignore and return to a linked experiment');
+    // Keep the personal disposition independent of the one shared follow-up.
+    await page.goto(base+'/?edition=v2#projects/attention');
+    await visible(card,/干预后已满 3 个完整日/);
+    await q('[aria-label="提醒类型"]').selectOption('reviewReady');
+    await q(card+' [data-va=follow]').click();
+    const form=q('#feedback-form');
+    assert.match(await form.locator('[name=text]').inputValue(),/三个完整日/);
+    await form.locator('[data-close]').click();
+    assert.equal(await q('[aria-label="提醒类型"]').inputValue(),'reviewReady');
+    await q(card+' [data-va=follow]').click();
+    await form.locator('[type=submit]').first().click();await form.waitFor({state:'hidden'});
+    const records=async()=> (await (await fetch(base+'/api/workspace',{headers:{authorization:auth}})).json()).records;
+    const [task]= (await records()).feedback;
+    assert.equal(task.sourceMemory.version,1);assert.equal(task.status,'待跟进');
+    await page.goto(base+'/?edition=v2#projects/1/follow/f-'+task.id);
+    await visible('.v-task.v-matched',/三个完整日/);
+    assert.equal(await q('[data-feedback-id="'+task.id+'"]').count(),1);
+    await q('.v-matched [data-feedback-id]').click();
+    await form.locator('[name=status]').selectOption('已处理');
+    await form.locator('[type=submit]').first().click();await form.waitFor({state:'hidden'});
+    const link='#projects/1/memory/'+task.sourceMemory.id+'/v1';
+    await q('.feedback-linked a[href="'+link+'"]').waitFor();
+    assert.equal(await q('[data-feedback-id="'+task.id+'"]').count(),1);
+    await shot('05-finished');
+    await page.goto(base+'/?edition=v2#projects/attention');
+    await q('[data-va-board]:not([aria-busy]) .va-bar').waitFor();
+    assert.equal(await q(card+' [data-va=follow]').count(),0);
+    assert.deepEqual((await records()).feedback.map(f=>f.status),['已处理']);
+    assert.equal(db.prepare("SELECT count(*) n FROM project_memory").get().n,2);
+    assert.deepEqual(errors,[]);
+    console.log('PASS reminder to one confirmed follow-up, cancellation, completion and exact original note, no repeated task or change in decision');
+    await require('./project-daily.cjs')({page,base,shot});
+    assert.deepEqual(errors,[]);
   }catch(error){
     if(browser&&page&&!page.isClosed()){
       console.error((await page.locator('body').innerText().catch(()=>'' )).slice(-900));

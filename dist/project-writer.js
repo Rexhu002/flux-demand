@@ -157,11 +157,12 @@ globalThis.ProjectWriter=(()=>{
   }
   function snapshotText(row,ref){
     const live=!ref.id;
+    const versions=[...new Set([...(ref.versions||[]),ref.overviewVersion,...(ref.checks||[]).map(c=>c.version)].filter(Boolean))];
     const meta=[live?'分析快照':'已引用快照',ref.time?activityTime(ref.time):ref.date,
       '第 '+ref.segment+' 段',ref.source==='external'?'外部取数':'工作区数据',ref.method==='did'?'DID':'普通实验',
       ref.places?.join('、')].filter(Boolean).join(' · ');
     const lines=[meta,ref.period&&referencePeriodText(ref.period),...ref.lines,...(ref.coverage||[]),
-      ref.versions?.length?'配置版本 '+ref.versions.join('、'):''];
+      versions.length?'配置版本 '+versions.join('、'):''];
     if(!live)lines.push('[核对报告]('+reportShareLink(referenceLink(row,ref))+')');
     return lines.filter(Boolean).join('\n');
   }

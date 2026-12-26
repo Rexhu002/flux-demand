@@ -288,14 +288,25 @@ globalThis.ProjectAnalysisNotes=(()=>{
       const fresh=notes.filter(n=>n.state==='open'&&!n.personal&&n.analysisReceipt===anchor.analysisReceipt&&
         ['action','decision'].includes(n.kind)&&!links.some(l=>l.id===n.id&&l.version===n.version));
       if(!fresh.length)return visit('这次确认的记录已纳入本周周报。');
-      const format=n=>n.kind==='decision'?'本周判断':'下一步';
+      // Only the exact version that created the task can inherit its status.
+      // A newer version of the action may still require work. Never publish
+      // the task's (possibly private) update text or revive a completed task.
+      function completion(n){
+        if(n.kind!=='action')return '';
+        const task=ProjectMemoryFollow.linked(row,n);
+        return task?.status==='已处理'&&task.sourceMemory.version===n.version?task.id:'';
+      }
+      const completed=new Map(fresh.map(n=>[n,completion(n)]));
+      const section=n=>completed.get(n)?'decision':n.kind;
+      const format=n=>section(n)==='decision'?'本周判断':'下一步';
+      const wording=n=>completed.get(n)?'跟进已处理 · 原待办「'+n.text+'」':n.text;
       const revised=n=>links.some(l=>l.id===n.id&&l.version!==n.version);
       const judgment=old?.judgment||'',nextStep=old?.nextStep||'';
       body.innerHTML='<small>'+esc(row.title+' · '+reportDateRange(week,period.end)+' · 第 '+anchor.segment+' 段')+'</small>'+
         ((judgment||nextStep)?'<div class="va-entry"><b>保留原有内容</b><p>'+esc([judgment,nextStep].filter(Boolean).join('\n'))+'</p></div>':'')+
         '<b>选择追加到周报的记录</b>'+fresh.map((n,i)=>'<label class="va-pick"><input type="checkbox" '+(revised(n)?'':'checked')+' value="'+i+'">'+
           '<span>'+format(n)+' · v'+n.version+(revised(n)?'<small>　已有旧版，勾选会追加新版，原文保留。</small>':'')+
-          '<p>'+esc(n.text)+'</p></span></label>').join('')+
+          '<p>'+esc(wording(n))+'</p></span></label>').join('')+
         '<small>周报和历史版本会保留勾选的文字与手记链接。原始分析仍需授权查看，不会自动复制数值或推断。'+
         (old?.hidden?'确认后该需求会恢复在本周周报中。':'')+'</small>';
       footer.innerHTML=button('close','取消')+'<button class="primary" type="submit">确认加入周报</button>';
@@ -303,8 +314,8 @@ globalThis.ProjectAnalysisNotes=(()=>{
       const save=ui.at('[type=submit]');
       function preview(){
         const chosen=selected();
-        const append=(field,kind)=>[field,...chosen.filter(n=>n.kind===kind&&
-          !('\n'+field+'\n').includes('\n'+n.text+'\n')).map(n=>n.text)].filter(Boolean).join('\n');
+        const append=(field,kind)=>[field,...chosen.filter(n=>section(n)===kind&&
+          !('\n'+field+'\n').includes('\n'+wording(n)+'\n')).map(wording)].filter(Boolean).join('\n');
         const note={judgment:append(judgment,'decision'),nextStep:append(nextStep,'action'),hidden:false,pinned:!!old?.pinned,
           analysisLinks:[...links,...chosen.map(({id,version,kind})=>({id,version,kind}))]};
         error.textContent=note.analysisLinks.length>12?'每个需求每周最多关联 12 条分析手记。':
@@ -324,6 +335,7 @@ globalThis.ProjectAnalysisNotes=(()=>{
           if(!ui.alive())return;
           if(!picked.every(n=>current.some(c=>c.id===n.id&&c.version===n.version&&c.analysisReceipt===n.analysisReceipt&&c.text===n.text)))
             throw Error('手记已变化，请重新选择。');
+          if(picked.some(n=>completion(n)!==completed.get(n)))throw Error('跟进状态已变化，请重新选择。');
           if(workPeriod('week',reportToday()).start!==week||readWeekScratch(key))throw Error('周报或日期已变化，请重新核对。');
           await persistWeekNote(row.id,week,base,note);
           if(!ui.d.open||store.key!==ProjectSpace.userKey())return;

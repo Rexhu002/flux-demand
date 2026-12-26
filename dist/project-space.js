@@ -207,7 +207,7 @@ globalThis.ProjectSpace=(()=>{
         return '<div class="v-task" data-v-task="'+esc(key)+'">'+next(t,true)+'</div>';
       }).join('')||empty('暂无待跟进事项'))+
       '</section><section class="v-card">'+heading('实验结论与引用')+(projectProgress.evidence(row,info.refs,ProjectProof.slot).replace('<details ','<details open ')||latest(row,info.refs))+
-      '</section><section class="v-card">'+feedbackLinked(row)+'</section></div>';
+      '</section><section class="v-card">'+feedbackLinked(row,info.recorded)+'</section></div>';
     if(page==='experiments')return '<div class="v-stack">'+experiment(row,true)+(globalThis.ProjectBrief?.slot(row)||'')+'<div class="request-detail">'+demandExperimentSummary(row,true)+'</div>'+
       (hasLinkedExperiment(row)?'<section class="v-card">'+heading('分段记录')+allSegments(row).map(stage=>'<div class="v-stage"><div><strong>第 '+stage.number+' 段 · '+(stage.closed?'已封存':'当前')+'</strong>'+
         '<p>'+esc([stage.start&&'切换日 '+stage.start,stage.closed&&'封存日 '+stage.closed,stage.switchReason||stage.sidChangeReason].filter(Boolean).join(' · '))+'</p>'+

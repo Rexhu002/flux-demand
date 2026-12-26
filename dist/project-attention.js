@@ -98,12 +98,17 @@ globalThis.ProjectAttention=(()=>{
   function action(item){
     const {row,kind}=item;
     if(kind==='reconcile')return ProjectMemoryFollow.reviewButton(row,item.note,item.work.feedback,'va-act');
+    if(kind==='due'&&item.work.ref)return projectProgress.follow(item.work,row)||go(row,'follow','r-'+item.work.ref.id,'查看跟进');
     if(kind==='due'&&item.work.feedback)return '<button class="va-act" data-feedback-id="'+esc(item.work.feedback.id)+'">'+esc(item.action)+'</button>';
     if(kind==='due'||item.done&&(item.stale||!item.note.mine))return go(row,'follow','',item.work?.label==='排期'?'查看安排':'查看跟进');
     if(kind==='conflict')return '<a class="v-link" href="'+esc(ProjectSpace.listPath(row,{kind:'decision'}))+'">核对决定</a>';
     if(item.receipt?.recheckRequired)return go(row,'memory',item.note.id,item.action,item.note.version);
-    if(item.receipt&&item.note.kind==='action')return go(row,'experiments','',item.action);
-    if(kind==='action'&&item.snapshot)return go(row,'experiments','',item.action);
+    if(item.note?.kind==='action'&&(item.receipt||item.snapshot)){
+      const task=ProjectMemoryFollow.linked(row,item.note);
+      const linked=task?go(row,'follow','f-'+task.id,'查看原跟进'):
+        ProjectMemoryFollow.eligible(row)&&!item.note.personal?btn('follow','转为跟进'):'';
+      return go(row,'experiments','',item.action)+linked;
+    }
     if(kind==='action'&&item.note.personal)return go(row,'memory',item.note.id,'查看记录');
     if(kind==='source')return go(row,'memory',item.note.id,'核对原文');
     if(kind==='blocker'&&item.note.personal)return go(row,'memory',item.note.id,'查看手记');
@@ -293,7 +298,10 @@ globalThis.ProjectAttention=(()=>{
       b.disabled=true;
       try{
         if(['skip','snooze','restore'].includes(op))await pause(item,op);
-        else if(op==='act')await act(item);
+        else if(op==='follow'&&item.note?.kind==='action'){
+          const latest=await ProjectMemoryFollow.verify(item.row,item.note);
+          if(active()&&items.some(t=>t.id===id))ProjectMemoryFollow.draft(item.row,latest);
+        }else if(op==='act')await act(item);
       }catch(error){if(active()){toast(error.message);if(item.receipt)void refresh();}}
       finally{b.disabled=false;}
     },options);

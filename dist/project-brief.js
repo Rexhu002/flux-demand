@@ -276,7 +276,9 @@ globalThis.ProjectBrief=(()=>{
         if(!live()||id!==ticket)return;
         // A failed page must not make stale facts actionable. On an access
         // error discard even the counters and start again from the first page.
-        if([401,403,404].includes(error.status)){progress=null;range=null;cards=[];active='';page=1;}
+        if([401,403,404].includes(error.status)){
+          progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;
+        }
         const interrupted=!history&&progress&&params.page>1;
         retry=()=>load(action,n);
         node.innerHTML='<h2>Agent 分析</h2>'+(interrupted?questionProgress(progress,range,params.page)+btn('read','从头读取'):

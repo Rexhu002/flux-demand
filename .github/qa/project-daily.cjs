@@ -1,0 +1,106 @@
+// Run on project-review's disposable local instance. No application grant,
+// external source, production identities, model, or assumed company data.
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+
+module.exports=async function daily({page,base,shot}){
+  const {experiment}=await import('../../tests/review-fixture.mjs');
+  const q=s=>page.locator(s);
+  const workspace=async()=> (await page.request.get(base+'/api/workspace')).json();
+  const getRow=async()=> (await workspace()).records.demands.find(r=>r.id===3);
+  const projects=base+'/?edition=v2#projects/';
+  const ordinary={...experiment({did:false,places:['详情页','推荐卡']}),id:3,title:'共享项目测试'};
+  // One anomalous day changes raw lift from 0% to +100% in 详情页.
+  for(const d of ordinary.sidDaily)d.spend=d.placement==='详情页'&&d.date==='2025-01-06'&&d.sid.endsWith('-1')?40:10;
+  const plain={id:2,title:'报表字段调整',owner:'',created:'2025-01-05',updated:'2025-01-05',
+    state:'开发中',priority:'P1 高',cat:'广告体验',logs:[]};
+  const missing={...ordinary,id:4,title:'尚待产出的项目',sidDaily:[]};
+  const setup=await page.request.post(base+'/api/workspace',{data:{revision:(await workspace()).revision,
+    changes:[plain,ordinary,missing].map(v=>({c:'demands',k:String(v.id),v}))}});
+  assert.equal(setup.status(),200,await setup.text());
+  await page.setViewportSize({width:1360,height:860});
+  await page.reload();
+  await page.goto(projects+'2');
+  await q('.v-priority [data-feedback-new]').click();
+  const form=q('#feedback-form');
+  await form.locator('[name=text]').fill('核对字段定义');
+  await form.locator('[type=submit]').click();await form.waitFor({state:'hidden'});
+  await q('.v-priority').getByText('核对字段定义',{exact:false}).waitFor();
+  await q('.v-tabs [href$="/experiments"]').click();
+  await q('.v-data').getByText('尚未关联实验').waitFor();
+  assert.doesNotMatch(await q('.v-data').innerText(),/失败|缺失|未产出/);
+  await q('.v-tabs [href$="/docs"]').click();
+  await q('.vw-index [data-vw-new]').click();
+  await q('.vw-editor [name=title]').fill('确认范围');
+  await q('.vw-editor textarea').fill('本次核对字段命名');
+  await q('.vw-editor [type=submit]').click();
+  await q('.vw-article').getByText('本次核对字段命名').waitFor();
+  console.log('PASS no PRD, hypothesis, objective, SID or experiment needed for a project, next action and draft');
+
+  const report=q('#exp-content .exp-detail');
+  await page.goto(projects+'4/experiments');
+  await q('.v-data [data-experiment-link]').click();
+  await report.locator('[data-intent=analysis]').click();
+  const draft=await q('.vw-editor textarea').inputValue();
+  assert.match(draft,/0 个完整日.*缺 3 天.*缺配对日报/);assert.match(draft,/对照.*fixture-sid-0/);
+  assert.doesNotMatch(draft,/原值变化|0 元|\+100/);
+  await q('.vw-editor [type=submit]').click();
+  await q('.vw-article').getByText('缺配对日报',{exact:false}).waitFor();
+  console.log('PASS empty experiment draft carries existing groups and the data gap, no substitute results');
+  await page.goto(projects+'3/experiments');
+  await q('.v-data [data-experiment-link]').click();
+  const place=report.locator('.report-place-filter');
+  await place.locator('summary').click();
+  await place.locator('[data-report-place][value="推荐卡"]').uncheck();
+  await place.locator('[data-report-places-apply]').click();
+  await place.locator('summary b').getByText('详情页',{exact:true}).waitFor();
+  await report.locator('.rd-open').click();
+  await q('.rd-modal[open] [data-rd-date="2025-01-06"]').click();
+  await q('.rd-modal[open] [data-rd-apply]').click();
+  await report.locator('[data-report-impact]').click();
+  const impact=q('dialog.rd-impact[open]');
+  await impact.waitFor();
+  const difference=await impact.innerText();
+  for(const term of [/手动排除，未补充原因/,/3 个完整日/,/2 个完整日/,/\+100\.00%/,/-100\.00 pp/])assert.match(difference,term);
+  await shot('06-impact');
+  await impact.locator('footer [data-dismiss]').click();
+  const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-report-xlsx]').click()]);
+  const data=readFileSync(await download.path());
+  assert.match(download.suggestedFilename(),/\.xlsx$/);
+  assert.equal(data.readUInt32LE(0),0x04034b50);
+  for(const term of ['详情页','探索性筛选','手动排除，未补充原因','2025-01-06'])assert.ok(data.includes(term),term);
+  assert.ok(!data.includes('推荐卡'));
+  await download.delete();
+  await report.locator('[data-intent=cite]').click();
+  const cite=q('#report-reference-form');
+  await cite.locator('[name=meeting]').check();await cite.locator('[name=week]').check();
+  const preview=await cite.locator('[data-ref-lines]').innerText();
+  assert.match(preview,/探索性筛选/);assert.match(preview,/2 个完整日/);assert.match(preview,/原值变化 0%/);
+  await cite.locator('[type=submit]').click();await cite.waitFor({state:'hidden'});
+  const saved=await getRow(),ref=saved.reportReferences[0];
+  assert.deepEqual(saved.sidDaily,ordinary.sidDaily);
+  assert.deepEqual(ref.places,['详情页']);assert.deepEqual(ref.period.excluded,['2025-01-06']);
+  assert.equal(ref.period.range,'filter');assert.ok(ref.meeting&&ref.week);
+  assert.match(ref.lines[0],/2 个完整日/);
+  const inspect=async block=>{
+    await block.waitFor();
+    const text=await block.innerText();
+    for(const term of ['详情页','2025-01-06','探索性筛选','手动排除，未补充原因',ref.lines[0]])assert.ok(text.includes(term),term+' in '+text);
+    assert.doesNotMatch(text,/推荐卡/);
+  };
+  await report.locator('[data-reference-meeting]').click();
+  await inspect(q('.standup-body .brief-reference').filter({hasText:'详情页'}).first());
+  await page.keyboard.press('Escape');
+  await report.locator('[data-reference-week]').click();
+  const week=q('#work-reports .brief-reference').filter({hasText:'详情页'}).first();
+  await inspect(week);
+  await week.locator('[data-open-reference]').click();
+  await report.locator('reference-comparison').waitFor();
+  assert.match(await place.locator('summary').innerText(),/详情页/);
+  assert.match(await report.locator('.rd-open').innerText(),/已排除/);
+  await report.locator('.rd-reset').click();
+  assert.doesNotMatch(await report.locator('.rd-open').innerText(),/已排除/);
+  assert.deepEqual((await getRow()).reportReferences,[ref]);
+  assert.deepEqual((await getRow()).sidDaily,ordinary.sidDaily);
+  console.log('PASS same 1/2 placements and 2/3 dates across before/after, XLSX, citation, daily, weekly, link-back and reset');
+};
