@@ -142,6 +142,7 @@ module.exports=async function daily({page,base,shot}){
     return html;
   };
   await checkHTML('+40 元');
+  await shot('10-did-return');
   await report.locator('.rd-reset').click();
   assert.deepEqual((await getRow(5)).reportReferences,[combined]);
   assert.deepEqual((await getRow(5)).sidDaily,did.sidDaily);
@@ -165,6 +166,7 @@ module.exports=async function daily({page,base,shot}){
   assert.doesNotMatch(await group.textContent(),/按对照组流量折算/);
   await report.locator('[data-intent=cite]').click();
   assert.match(await cite.locator('[data-ref-lines]').innerText(),/实验 2.*暂停折算.*全部日期触发复核/);
+  await shot('11-guard-citation');
   await page.keyboard.press('Escape');
   console.log('PASS ended reports retain the full-segment allocation warning when its outlier day is excluded');
 };
