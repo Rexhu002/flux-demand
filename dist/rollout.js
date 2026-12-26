@@ -1,6 +1,7 @@
 'use strict';
 
-const rolloutMetrics={cpa:'CPA',cvr:'CVR',ctr:'CTR',deep:'深转化',cost:'消耗'};
+const rolloutMetrics={cpa:'普通 CPA',valid_cpa:'有效 CPA',cvr:'CVR',ctr:'CTR',deep:'深转化',cost:'消耗'};
+const effectiveCpaGap='有效 CPA 待人工核对。缺少同范围逐日去重有效线索、关联质量与回流截止日，普通 CPA 不能替代。';
 const rolloutOutcomes=['按计划放量','延后复查','调整方案'];
 function rolloutKey(row){return 'rollout-'+row.id+'-'+runNumber(row);}
 function openRolloutPlans(){
@@ -24,12 +25,17 @@ function rolloutPlan(row){
   return databaseRecords('assistantItems').find(item=>item.id===rolloutKey(row));
 }
 function proposedGuard(row){
-  const match=String(row.guardrail||'').match(/(CPA|CVR|CTR|点击率|深转化|消耗).{0,12}?(上涨|上升|涨幅|下降|下跌|降幅).{0,12}?(\d+(?:\.\d+)?)\s*%/i);
-  const metric=match&&Object.keys(rolloutMetrics).find(k=>rolloutMetrics[k]===experimentMetricLabel(match[1])||k===match[1].toLowerCase());
-  return {metric:metric||'cpa',direction:match&&/降|跌/.test(match[2])?'down':'up',threshold:match?Number(match[3]):Number(companyProfile.rollout_guard_pct||10),days:Number(companyProfile.rollout_guard_days||2),minDeep:5};
+  const text=String(row.guardrail||''),effective=text.match(effectiveCpaRule);
+  const rule=effective?'CPA'+text.slice(effective.index+effective[0].length).split(/[，,；;。\n]/,1)[0]:text;
+  const match=rule.match(/(CPA|CVR|CTR|点击率|深转化|消耗).{0,12}?(上涨|上升|涨幅|下降|下跌|降幅).{0,12}?(\d+(?:\.\d+)?)\s*%/i);
+  const metric=effective?'valid_cpa':match&&Object.keys(rolloutMetrics).find(k=>rolloutMetrics[k]===experimentMetricLabel(match[1])||k===match[1].toLowerCase());
+  return {metric:metric||'cpa',direction:match&&/降|跌/.test(match[2])?'down':'up',threshold:match?Number(match[3]):Number(companyProfile.rollout_guard_pct||10),days:Number(companyProfile.rollout_guard_days||2),minDeep:effective?0:5};
 }
 function rolloutCheck(row,guard,today){
   if(typeof monitoredDemand==='function'&&!row.monitorVersion)row=monitoredDemand(row);
+  // Group-day spend and deep conversions cannot establish valid lead cost.
+  // Earlier versions could save an ordinary CPA plan from this same wording.
+  const effectivePending=guard.metric==='valid_cpa'||effectiveCpaRule.test(row.guardrail);
   const stage=activeSegment(row),through=revDay(today,-1),start=revDay(through,1-guard.days);
   const expected=configuredComparisons(stage);
   const groups=expected.flatMap(p=>p.groups);
@@ -54,7 +60,8 @@ function rolloutCheck(row,guard,today){
       if(!day){
         const calendar=experimentCalendar(stage,undefined,undefined,[group.controlSid,group.sid]);
         detail=group.mergedDay===date?'外部仅有合并组':calendar.delayed.has(date)?'分区延迟':date===stage.start||date===stage.launchDate?'上线或切换日，仅留档':'缺完整日对照';
-      }else if(group.mean&&guard.metric==='cpa'&&guard.minDeep>0)detail='组均值无法核验转化总量';
+      }else if(guard.metric==='valid_cpa')detail='缺少去重有效线索依据';
+      else if(group.mean&&guard.metric==='cpa'&&guard.minDeep>0)detail='组均值无法核验转化总量';
       else if(small)detail='两组深转化量未达到下限';
       else if(!Number.isFinite(signal?.change))detail='缺少可比基数';
       const atDisplayLimit=!detail&&Number((guard.direction==='up'?signal.change:-signal.change).toFixed(2))===guard.threshold;
@@ -71,8 +78,9 @@ function rolloutCheck(row,guard,today){
   });
   const order=['零消耗','护栏越线','证据不足','未触发护栏'];
   pairs.sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status));
-  const status=(!pairs.length||missing.length)&&!pairs.some(p=>order.indexOf(p.status)<2)?'证据不足':pairs[0].status;
-  return {...(row.monitorVersion?{externalVersion:row.monitorVersion}:{}),through,run:stage.number,guard:{...guard},status,pairs,missing,absent};
+  const status=(effectivePending||!pairs.length||missing.length)&&!pairs.some(p=>order.indexOf(p.status)<2)?'证据不足':pairs[0].status;
+  return {...(row.monitorVersion?{externalVersion:row.monitorVersion}:{}),...(effectivePending?{effectivePending}:{}),
+    through,run:stage.number,guard:{...guard},status,pairs,missing,absent};
 }
 function rolloutSignals(check){
   return check.pairs.filter(p=>p.status!=='未触发护栏').map(p=>JSON.stringify([p.placement,p.control,p.sid,p.status])).sort();
@@ -86,7 +94,8 @@ function rolloutCoverage(check){
   const gaps=new Map(check.pairs.filter(rolloutPairGap).map(p=>[rolloutPairKey(p),rolloutPairLabel(p)]));
   const total=new Set(check.pairs.map(rolloutPairKey)).size+check.missing.length;
   const labels=[...gaps.values(),...check.missing];
-  return total?(labels.length?'证据覆盖 ':'证据完整 ')+(total-labels.length)+'/'+total+' 组'+(labels.length?'；待核对 '+labels.join('、'):''):'尚无分组对照';
+  const scope=total?(labels.length||check.effectivePending?'证据覆盖 ':'证据完整 ')+(total-labels.length)+'/'+total+' 组'+(labels.length?'；待核对 '+labels.join('、'):''):'尚无分组对照';
+  return check.effectivePending?effectiveCpaGap+' '+rolloutMetrics[check.guard.metric]+' · '+scope:scope;
 }
 function rolloutRecovered(previous,current){
   const wasIncomplete=new Set(previous.pairs.filter(rolloutPairGap).map(rolloutPairKey));
@@ -124,7 +133,8 @@ function rolloutConfig(row,plan){
   return '<form id="rollout-config" class="rollout-form"><label class="field">计划放量日期<input type="date" name="date" value="'+esc(plan?.date||'')+'"></label><label class="field">目标流量（%，选填）<input type="number" min="0.01" max="100" step="0.01" name="target" value="'+esc(plan?.target??'')+'"></label>'+
     '<label class="field">护栏指标<select name="metric">'+rolloutOptions(rolloutMetrics,g.metric)+'</select></label><label class="field">不利方向<select name="direction">'+rolloutOptions({up:'上涨',down:'下降'},g.direction)+'</select></label>'+
     '<label class="field">相对变化阈值（%）<input required type="number" min="0.01" max="10000" step="0.01" name="threshold" value="'+g.threshold+'"></label><label class="field">连续完整日<input type="number" required min="1" max="14" name="days" value="'+g.days+'"></label>'+
-    '<label class="field">CPA 最低深转化数（每组每天）<input name="minDeep" type="number" min="0" max="1000000" step="1" required value="'+(g.minDeep??0)+'"></label>'+
+    '<label class="field">普通 CPA 最低深转化数（每组每天）<input name="minDeep" type="number" min="0" max="1000000" step="1" required value="'+(g.minDeep??0)+'"></label>'+
+    '<p class="rollout-wide muted">普通 CPA 按消耗与深转化计算。有效 CPA 需在独立分析中核对，计划仅记录复查条件。</p>'+
     (row.guardrail?'<p class="rollout-wide">需求原文 · '+esc(row.guardrail)+'</p>':'')+'<button type="submit" class="primary">保存并检查</button></form>';
 }
 function recordRolloutCheck(plan,check,at){
@@ -142,14 +152,15 @@ function rolloutDecisionError(check,outcome,review,note,today){
     return '当前存在风险或证据不足，请填写放量依据或选择下次复查日期。';
   return '';
 }
-function rolloutTable(check){
-  const metric=rolloutMetrics[check.guard.metric]+'（'+({cpa:'元',cvr:'%',ctr:'%',deep:'次',cost:'元'})[check.guard.metric]+'）';
+function rolloutTable(check,current=false){
+  const metric=rolloutMetrics[check.guard.metric]+'（'+({cpa:'元',valid_cpa:'元',cvr:'%',ctr:'%',deep:'次',cost:'元'})[check.guard.metric]+'）';
   const spend=check.externalVersion?'原始消耗变化':'等流量消耗变化';
   const note=d=>d.detail||(d.rawSpend?.[1]===0?'实验组零消耗，需复核':d.limitNote||'完整日');
   const lines=check.pairs.map(p=>'<section><h4>'+esc(rolloutPairLabel(p))+'　'+esc(p.status)+'</h4>'+
     '<div class="tablewrap"><table><thead><tr><th>完整日</th><th>对照组 '+esc(metric)+'</th><th>实验组 '+esc(metric)+'</th><th>'+esc(rolloutMetrics[check.guard.metric])+' 变化</th><th>'+spend+'</th><th>数据说明</th></tr></thead><tbody>'+
     p.observations.map(d=>'<tr><td>'+esc(d.date)+'</td><td>'+groupNumber(d.control)+'</td><td>'+groupNumber(d.treatment)+'</td><td>'+groupNumber(d.change,'%',true)+'</td><td>'+groupNumber(d.spend,'%',true)+'</td><td>'+esc(note(d))+'</td></tr>').join('')+'</tbody></table></div></section>');
-  return '<p class="muted">'+(check.externalVersion?'外部取数 · 按版位逐日对比':'工作区记录')+'</p>'+lines.join('')+(check.missing.length?'<p>等待配对数据 · '+esc(check.missing.join('、'))+'</p>':'')+(!lines.length?'<p>当前版位没有可用的分组对照。</p>':'');
+  const pending=!current&&check.effectivePending?'<p>'+esc(effectiveCpaGap)+'</p>':'';
+  return pending+'<p class="muted">'+(check.externalVersion?'外部取数 · 按版位逐日对比':'工作区记录')+'</p>'+lines.join('')+(check.missing.length?'<p>等待配对数据 · '+esc(check.missing.join('、'))+'</p>':'')+(!lines.length?'<p>当前版位没有可用的分组对照。</p>':'');
 }
 let rolloutSession=null;
 function openRollout(row){
@@ -164,7 +175,7 @@ function openRollout(row){
   openDialog(dhead('放量计划',row.title)+'<div class="dbody rollout-body"><p>AD-'+row.id+' · 第 '+runNumber(row)+' 段 · '+esc(trackPlacements(activeSegment(row)).join('、')||'全部版位')+'</p>'+
     '<details '+(!plan?'open':'')+'><summary>放量计划与护栏'+(plan?' · '+esc(plan.date||'未定日期')+(plan.target?' · '+plan.target+'%':''):'')+'</summary>'+rolloutConfig(row,plan)+'</details>'+
     (latest?'<p class="rollout-last">上次决定 · '+esc([assistantTime(latest.at),latest.outcome,latest.review&&latest.review+' 复查',latest.note].filter(Boolean).join(' · '))+'</p>':'')+
-    (check?'<h3 class="rollout-result">'+esc(check.status)+'</h3><p>'+esc(rolloutCoverage(check))+'</p><p>截至 '+check.through+' · '+rolloutMetrics[plan.guard.metric]+' '+(plan.guard.direction==='up'?'上涨':'下降')+' ≥ '+plan.guard.threshold+'% · 连续 '+plan.guard.days+' 个完整日'+(plan.guard.metric==='cpa'&&plan.guard.minDeep?' · 每组每天至少 '+plan.guard.minDeep+' 个深转化':'')+'</p>'+rolloutTable(check)+ai+'<p data-rollout-analysis role="status"></p>'+
+    (check?'<h3 class="rollout-result">'+esc(check.status)+'</h3><p>'+esc(rolloutCoverage(check))+'</p><p>截至 '+check.through+' · '+rolloutMetrics[plan.guard.metric]+' '+(plan.guard.direction==='up'?'上涨':'下降')+' ≥ '+plan.guard.threshold+'% · 连续 '+plan.guard.days+' 个完整日'+(plan.guard.metric==='cpa'&&plan.guard.minDeep?' · 每组每天至少 '+plan.guard.minDeep+' 个深转化':'')+'</p>'+rolloutTable(check,true)+ai+'<p data-rollout-analysis role="status"></p>'+
     (rolloutNeedsReview(check)?'<p class="review-warning">当前存在风险或证据不足。若仍按计划放量，请填写依据或安排复查。这里只记录决定，不调整流量。</p>':'')+
     '<form id="rollout-decision" class="rollout-form"><label class="field">本次决定<select name="outcome" required><option value="">选择决定…</option>'+rolloutOptions(Object.fromEntries(rolloutOutcomes.map(o=>[o,o])),'')+'</select></label><label class="field">下次复查<input type="date" name="review" min="'+revDay(today,1)+'"></label><label class="field rollout-wide">判断依据或下一步<input name="note" maxlength="800"></label><button class="primary">记录决定</button></form>':'')+
     (snapshots.length?'<details><summary>检查记录（'+snapshots.length+'）</summary>'+snapshots.map(s=>'<details><summary>'+esc(assistantTime(s.at)+' · 第 '+s.run+' 段 · '+s.check.status)+'</summary><p>计划 '+esc(s.date||'日期待定')+(s.target?' · '+esc(s.target)+'%':'')+'</p>'+rolloutTable(s.check)+'</details>').join('')+'</details>':'')+

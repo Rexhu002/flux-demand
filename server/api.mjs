@@ -185,16 +185,22 @@ function assistantIdentity(row){
   if(row.kind==='rollout'){
     const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     const g=row.guard;
-    const metrics=['cpa','ctr','cvr','deep','cost'];
+    const metrics=['cpa','valid_cpa','ctr','cvr','deep','cost'];
     const guard=v=>v&&metrics.includes(v.metric)&&['up','down'].includes(v.direction)&&Number.isFinite(v.threshold)&&v.threshold>0&&v.threshold<=10000&&Number.isInteger(v.days)&&v.days>=1&&v.days<=14&&(v.minDeep==null||Number.isInteger(v.minDeep)&&v.minDeep>=0&&v.minDeep<=1000000);
+    // No group-day field establishes deduplicated valid leads. A valid-CPA
+    // review can record intent and risk, never computed amounts or clearance.
+    const pending=v=>v.status==='证据不足'||v.status==='零消耗';
     const check=v=>v&&guard(v.guard)&&day(v.through)&&v.run===row.segment&&Array.isArray(v.missing)&&v.missing.every(s=>typeof s==='string')&&
+      (v.guard.metric!=='valid_cpa'||v.effectivePending===true&&pending(v))&&
       Array.isArray(v.pairs)&&v.pairs.every(p=>p&&Array.isArray(p.observations)&&p.observations.length===v.guard.days&&p.observations.every(o=>o&&day(o.date)&&
+        (v.guard.metric!=='valid_cpa'||pending(p)&&o.control===null&&o.treatment===null&&o.change===null)&&
         ['control','treatment','change','spend','deep'].every(k=>o[k]===null||Number.isFinite(o[k]))));
     if(!Number.isSafeInteger(row.demandId)||row.demandId<1||!Number.isSafeInteger(row.segment)||row.segment<1||
       row.id!=='rollout-'+row.demandId+'-'+row.segment||!validTime(row.createdAt)||!validTime(row.updatedAt)||!validTime(row.configuredAt)||
       row.date!==''&&!day(row.date)||row.target!==null&&!(Number.isFinite(row.target)&&row.target>0&&row.target<=100)||!guard(g)||
       !Array.isArray(row.history)||row.history.some(h=>!h||!validTime(h.at)||!['按计划放量','延后复查','调整方案'].includes(h.outcome)||
-        typeof h.note!=='string'||h.note.length>800||h.review!==''&&!day(h.review)||!Array.isArray(h.signals)||!check(h.check))||
+        typeof h.note!=='string'||h.note.length>800||h.review!==''&&!day(h.review)||!Array.isArray(h.signals)||!check(h.check)||
+        h.check.effectivePending===true&&h.outcome==='按计划放量'&&!h.note.trim()&&!h.review)||
       row.snapshots!==undefined&&(!Array.isArray(row.snapshots)||row.snapshots.some(s=>!s||!validTime(s.at)||!check(s.check))))invalid('放量计划、护栏或复查记录无效');
     return row.id;
   }

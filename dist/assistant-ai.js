@@ -65,6 +65,7 @@ window.WorkAssistantAI=(()=>{
     while(groups.length>1&&new TextEncoder().encode(JSON.stringify(groups)).length>20000)groups.pop();
     const brief=[check.through,'第 '+check.run+' 段',planDate&&'放量日期 '+planDate,target&&'目标 '+target+'%',check.status,
       '护栏 '+check.guard.metric+' '+check.guard.direction+' '+check.guard.threshold+'% × '+check.guard.days+' 天',
+      check.effectivePending&&'有效 CPA 缺少逐日去重有效线索证据，需人工核对，不得用普通 CPA 或深转化替代',
       '提供 '+groups.length+' / '+check.pairs.length+' 组（风险优先）',previous,check.guard.minDeep?'每组每日最低深转化 '+check.guard.minDeep:'',check.missing.join('、').slice(0,300)].filter(Boolean).join(' · ');
     const response=await fetch(endpoint('summary'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({model:selected,task:'rollout',evidence:{title:evidence.title,brief,groups}})});

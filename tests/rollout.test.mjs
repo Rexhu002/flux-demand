@@ -233,3 +233,51 @@ test('external totals and custom rate denominators are compared without any traf
   group.mean=true;
   assert.equal(app.rolloutCheck(row,{...plan.guard,minDeep:5},dt(8)).status,'证据不足');
 });
+
+test('effective acquisition cost remains a separate manual check, including earlier ordinary CPA plans and saved snapshots',async t=>{
+  const app=workspace(),{row,group,plan}=fixture(),db=openDatabase(':memory:');t.after(()=>db.close());
+  app.esc=String;
+  for(const d of group.days)d.values=[1000,1000,100,100,100,110,10,11];
+  const before=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.equal(before.status,'未触发护栏');
+  for(const label of ['有效 CPA','有效CPA','有效线索成本','valid_cpa','valid-cpa']){
+    row.guardrail=label+' 上涨 12% 先暂停';
+    const guard=app.proposedGuard(row);
+    assert.equal(guard.metric,'valid_cpa');assert.equal(guard.threshold,12);
+  }
+  row.guardrail='有效 CPA 上涨 12% 先暂停';
+  const guard=app.proposedGuard(row),check=app.rolloutCheck(row,guard,dt(8));
+  assert.equal(check.status,'证据不足');
+  assert.match(app.rolloutCoverage(check),/有效 CPA.*有效线索/);
+  assert.doesNotMatch(app.rolloutCoverage(check),/证据完整/);
+  assert.ok(check.pairs[0].observations.every(o=>o.change===null&&o.control===null&&o.treatment===null));
+  assert.match(app.rolloutConfig(row,null),/value="valid_cpa" selected/);
+  assert.match(app.rolloutTable(check),/去重/);
+  assert.ok(app.rolloutDecisionError(check,'按计划放量','','',dt(8)));
+  assert.equal(app.rolloutDecisionError(check,'按计划放量','','线下核对过回执',dt(8)),'');
+  const old=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.equal(old.status,'证据不足');
+  assert.equal(old.pairs[0].observations[0].change,0);
+  assert.match(app.rolloutCoverage(old),/有效 CPA/);
+  assert.match(app.rolloutTable(old),/有效 CPA 待人工核对/);
+  for(const d of group.days)d.values[5]=220;
+  const warning=app.rolloutCheck(row,plan.guard,dt(8));
+  assert.equal(warning.status,'护栏越线');
+  assert.match(app.rolloutCoverage(warning),/有效 CPA/);
+  const p=app.recordRolloutCheck({...plan,guard},check,at);
+  const post=v=>workspaceApi(new Request('https://test/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({revision:0,changes:[{c:'assistantItems',k:p.id,v}]})}),db,'',{workAssistant:true});
+  const forged=structuredClone(p);forged.snapshots[0].check.pairs[0].observations[0].change=14;
+  assert.equal((await post(forged)).status,400);
+  forged.snapshots[0].check.pairs[0].observations[0].change=null;
+  forged.snapshots[0].check.status='未触发护栏';
+  assert.equal((await post(forged)).status,400);
+  const history={at,check,signals:[],outcome:'按计划放量',note:' ',review:''};
+  assert.equal((await post({...p,history:[history]})).status,400);
+  assert.equal(app.proposedGuard({guardrail:'有效 CPA 待确认，CTR 下降 3%'}).threshold,10);
+  assert.equal((await post(p)).status,200);
+  const persisted=await (await workspaceApi(new Request('https://test/api/workspace'),db)).json();
+  assert.equal(persisted.records.assistantItems[0].snapshots[0].check.status,'证据不足');
+  assert.equal(app.proposedGuard({guardrail:'普通 CPA 上涨 8%'}).metric,'cpa');
+  assert.equal(app.proposedGuard({}).metric,'cpa');
+});

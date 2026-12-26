@@ -23,16 +23,18 @@ function standupStage(row) {
   return {...stage,metricGroups:groups,experimentArms:arms,sid};
 }
 
+function standupDays(stage,group,through){
+  // groupDays already enforces the active segment calendar, including an
+  // inherited start and every switch day. Only bound the date of the draft.
+  return groupDays(stage,group).filter(day=>day.date<=through);
+}
 function standupGroup(stage, group, through) {
-  const days = groupDays(stage, group, {start:stage.start || '0001-01-01', through});
+  const days=standupDays(stage,group,through);
   const result = periodMetrics(group, days);
   const share = Number.isFinite(group.share) ? '计划流量 '+groupNumber(group.share, '%') : '计划流量待补充';
   const range = days.length ? days[0].date+' 至 '+days.at(-1).date+'，'+days.length+' 个完整日' : '等待首个完整日数据';
   const name = [group.placement, group.name || '实验组'].filter(Boolean).join(' · ');
-  const cost = result.metrics.cost;
-  const focus=typeof demandProfile==='function'&&typeof companyProfile!=='undefined'?demandProfile(stage):null;
-  const main=focus&&result.metrics[focus.primary_metric];
-  const costSummary = main&&focus.primary_metric!=='cost'?focus.metricLabel+' '+(main.change==null?'暂无可比数据':groupNumber(main.change,'%',true)):cost.change != null ? '等流量消耗 '+groupNumber(cost.change, '%', true) : '日均消耗 对照 '+groupNumber(cost.control,' 元')+' / 实验 '+groupNumber(cost.treatment,' 元');
+  const focus=workMetric(stage,group,days,result);
   const metrics=globalThis.FlowPreferences?.metricOrder()?orderedMetrics(groupMetrics):groupMetrics;
   const rows = days.length ? metrics.map(([label,key,unit]) => {
     const metric = result.metrics[key];
@@ -40,8 +42,9 @@ function standupGroup(stage, group, through) {
     return {label,control:groupNumber(metric.control,suffix,false,key), treatment:groupNumber(metric.treatment,suffix,false,key), change:metric.change};
   }) : [];
   return {name, pair:'对照 SID '+group.controlSid+' / 实验 SID '+group.sid, share, range, rows,
-    summary:name+'（'+share+'）'+(days.length ? '，'+days.length+' 个完整日，'+costSummary : '，'+range),
-    basis:days.length ? (result.scale == null ? '规模指标缺少有效分流量' : result.basis)+'。规模指标取日均值，变化按等流量计算。CTR、CVR 和 CPA 按期间合计计算，展示相对变化。' : '', note:groupNoteAt(group,through)};
+    summary:name+'（'+share+'）'+(focus ? '，'+days.length+' 个完整日，'+focus.headline : '，'+range),
+    basis:focus ? focus.scaleBasis+'。规模指标取日均值，'+(result.scale==null?'仅列原值，折算变化留空。':group.externalBasis?'展示原值变化。':'变化按等流量计算。')+
+      'CTR、CVR 和 CPA 按期间合计计算，展示相对变化。' : '', note:groupNoteAt(group,through)};
 }
 
 function standupDemand(row, context) {
@@ -49,7 +52,8 @@ function standupDemand(row, context) {
   const notes = (row.dailyProgress || []).filter(n => n.date <= context.date && !(stage.number>1 && n.date<=stage.start)).sort((a,b) => b.date.localeCompare(a.date));
   const recent = key => notes.find(n => n[key]?.trim())?.[key] || '';
   const arms = knownArms(stage);
-  const groups = standupCurrentGroups(stage).map(g => standupGroup(stage,g,context.date));
+  const sources=standupCurrentGroups(stage);
+  const groups = sources.map(g => standupGroup(stage,g,context.date));
   const status = [row.state === '待排期' && !row.planStart && !row.planEnd ? '待技术排期' : row.state, stage.launchDate && '实际上线 '+stage.launchDate,
     !stage.launchDate && row.planEnd && '计划研发结束 '+row.planEnd,
     !stage.launchDate && row.planStart && !row.planEnd && '计划研发开始 '+row.planStart];
@@ -58,6 +62,10 @@ function standupDemand(row, context) {
   const strategies = arms.filter(a=>a.role==='treatment'&&a.strategy).map(a=>a.name+'（SID '+a.sid+'） '+a.strategy).join('，');
   const plan = strategies || recent('plan') || recent('design') || (row.desc ? '需求说明 · '+row.desc : '待补充');
   const lines = groups.map(g => g.summary);
+  if(stage.expStartMode==='inherit')lines.push(carryExplanation(stage));
+  if(sources.length)for(const pair of configuredComparisons(stage,arms,sources)){
+    if(!pair.groups.length)lines.push([pair.placement,'对照 SID '+pair.control.sid+' / 实验 SID '+pair.treatment.sid+' 缺少配对数据'].filter(Boolean).join(' · '));
+  }
   let detail = groups.slice();
   // A stage-wide series can be reported on its own, but it cannot be attributed to a specific SID in a multi-arm test.
   if (!groups.some(g => g.rows.length)) {

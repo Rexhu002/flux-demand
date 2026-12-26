@@ -184,22 +184,35 @@ function decimalIntegers(values){
     const [whole,fraction='']=base.split('.');
     return [BigInt(whole+fraction),Number(exponent)-fraction.length];
   });
-  const min=Math.min(...parts.map(([,power])=>power));
+  const min=parts.reduce((lowest,[,power])=>Math.min(lowest,power),Infinity);
   return parts.map(([digits,power])=>digits*10n**BigInt(power-min));
 }
-// A day is eligible only if the report could calculate the change. Compare
-// raw ratios by cross multiplication. Volume uses its own allocation basis.
-function dailyChangeAtLeast(group,day,period,key,direction,threshold){
-  if(!Number.isFinite(period?.metrics[key]?.change)||!Number.isFinite(threshold))return false;
-  const v=day.values;
+// The summary and a single-day guard compare the same raw quantities.
+// Sum decimal inputs exactly before the cross product. A shared day count
+// cancels for volumes, which still use the report's own allocation basis.
+function periodChangeAtLeast(group,days,period,key,direction,threshold){
+  if(!days.length||!Number.isFinite(period?.metrics[key]?.change)||!Number.isFinite(threshold))return false;
   const [num,den]={ctr:[2,0],cvr:group.custom?[8,10]:[6,2],cpa:[4,6],imp:[0],click:[2],cost:[4],deep:[6]}[key];
-  const factors=den!=null?[v[den],v[den+1]]:group.externalBasis?[1,1]:period.traffic;
-  const inputs=[v[num],v[num+1],...factors,100,threshold];
+  const factors=den!=null?[0,0]:group.externalBasis?[1,1]:period.traffic;
+  const inputs=[100,threshold,...factors];
+  for(const {values:v} of days){
+    inputs.push(v[num],v[num+1]);
+    if(den!=null)inputs.push(v[den],v[den+1]);
+  }
   if(!inputs.every(Number.isFinite))return false;
-  const [a,b,x,y,hundred,limit]=decimalIntegers(inputs);
+  const exact=decimalIntegers(inputs),[hundred,limit]=exact;
+  let a=0n,b=0n,x=exact[2],y=exact[3];
+  for(let i=4;i<exact.length;){
+    a+=exact[i++];b+=exact[i++];
+    if(den!=null){x+=exact[i++];y+=exact[i++];}
+  }
   if(a<=0n||x<=0n||y<=0n)return false;
   const diff=b*x-a*y;
-  return (direction==='up'?diff:-diff)*hundred>=a*y*limit;
+  const upward=direction==='either'?diff>=0n:direction==='up';
+  return (upward?diff:-diff)*hundred>=a*y*limit;
+}
+function dailyChangeAtLeast(group,day,period,key,direction,threshold){
+  return periodChangeAtLeast(group,[day],period,key,direction,threshold);
 }
 // Conditional on the pair total, mutually exclusive, independent first
 // assignments are binomial with q = planControl / (planControl + planTreatment).

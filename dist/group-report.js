@@ -1,6 +1,9 @@
 'use strict';
 
 const baseColumns=['曝光','点击','消耗','深转化'];
+// A label in the guard text describes intent only. The observed CPA in
+// group reports uses raw deep conversions, never deduplicated valid leads.
+const effectiveCpaRule=/有效(?:线索)?\s*CPA|有效线索(?:成本|单价)|有效获客成本|valid[-_ ]cpa/i;
 // A demand can override the display/decision metric. It never changes the identity of a stored time series.
 function demandProfile(row,profile=companyProfile){
   const selected=row?.analysisMetric&&groupMetrics.find(([,key])=>key===row.analysisMetric);
@@ -195,12 +198,12 @@ function experimentEvidence(stage,through=reportToday()){
   const solePair=controls.length===1&&treatments.length===1?{controlSid:controls[0].sid,sid:treatments[0].sid}:null;
   const daily=observationEvidence(stage,null,through,scalarMetric,solePair);
   if((!entries.length&&!treatments.length)||(daily.complete&&(!entries.some(e=>e.complete)||!solePair)))entries.push(daily);
-  for(const arm of treatments){
-    if(groups.some(g=>g.sid===arm.sid)||solePair&&entries.includes(daily))continue;
-    for(const control of controls.length?controls:[{}]){
-      const group={name:arm.name,sid:arm.sid,controlSid:control.sid||'',days:[]};
-      entries.push(observationEvidence(stage,group,through));
-    }
+  const expected=controls.length?configuredComparisons(stage,arms,groups):
+    treatments.map(treatment=>({treatment,control:{},groups:[]}));
+  for(const {treatment:arm,control,placement,groups:paired} of expected){
+    if(paired.length||solePair&&entries.includes(daily)&&!placement)continue;
+    const group={name:arm.name,sid:arm.sid,controlSid:control.sid||'',placement,days:[]};
+    entries.push(observationEvidence(stage,group,through));
   }
   return entries;
 }
@@ -254,9 +257,9 @@ function spendComparison(g,days){
   if(scale==null)return raw+(actual?'；等流量变化：入组量为零（'+basis+'）。':'；等流量变化：待补两组入组量或计划分流比例。');
   return raw+'；按对照组流量折算：实验 '+groupNumber(m.treatment*scale,' 元')+'，变化 '+groupNumber(m.change,'%',true)+'（'+basis+'）。';
 }
-function periodReading(stage,g,key,days=groupDays(stage,g)){
+function periodReading(stage,g,key,days=groupDays(stage,g),period){
   if(!days.length)return null;
-  const {metrics,scale,basis,actual,traffic,review}=periodMetrics(g,days),m=metrics[key];
+  const {metrics,scale,basis,actual,traffic,review}=period||periodMetrics(g,days),m=metrics[key];
   const [label]=groupMetrics.find(([,k])=>k===key);
   const volume=['imp','cost','click','deep'].includes(key);
   return {date:days.at(-1).date,start:days[0].date,days:days.length,assigned:actual?traffic:null,kind:days.length+' 个完整日',sid:g.sid,controlSid:g.controlSid,
@@ -264,6 +267,28 @@ function periodReading(stage,g,key,days=groupDays(stage,g)){
     unit:({ctr:'%',cvr:'%',cost:'元',cpa:'元'})[key]||'次',control:m.control,treatment:m.treatment,change:m.change,
     comparison:volume&&!g.externalBasis?'等流量变化':'相对变化',basis:volume?(scale==null&&!review?.block?'缺少有效分流量':basis):'期间合计比率',
     metrics:groupMetrics.filter(([,k])=>k!==key).map(([label,k])=>({label,lift:metrics[k].change}))};
+}
+// The daily, stand-up and weekly drafts must use the same comparison. If
+// scaling is unsafe the raw outcome remains visible, never a synthetic lift.
+function workMetric(stage,g,days,period){
+  if(!days.length)return null;
+  const key=demandProfile(stage,typeof companyProfile==='undefined'?{}:companyProfile)?.primary_metric||'cost';
+  const reading=periodReading(stage,g,key,days,period);
+  const ordinaryOnly=key==='cpa'&&effectiveCpaRule.test(stage.guardrail);
+  if(ordinaryOnly)reading.metric='普通 CPA';
+  const {control,treatment,metric,change}=reading;
+  const volume=['cost','imp','click','deep'].includes(key);
+  const scaled=volume&&!g.externalBasis;
+  const unavailable=scaled&&period.scale==null;
+  const reason=period.review?.block?period.basis:period.scale==null?'规模指标缺少有效分流量':'';
+  const lift=unavailable?relativeLift(control,treatment):change;
+  const delta=(lift==null?'缺少有效分母或对照基数':groupNumber(lift,'%',true,key))+(ordinaryOnly?'，有效 CPA 需另行核对':'');
+  const comparison=(unavailable?'原值变化':reading.comparison)+' '+delta;
+  const unit=key==='cost'?' 元':'';
+  const headline=unavailable?'日均'+metric+' 对照 '+groupNumber(control,unit)+' / 实验 '+groupNumber(treatment,unit)+'，'+comparison:
+    (scaled?'等流量':'')+metric+' '+delta+(scaled&&!period.actual?'（计划估算）':'');
+  const warning=period.review?.block||unavailable?'，'+reason:'';
+  return {key,reading,headline:headline+warning,comparison,scaleBasis:reason||period.basis};
 }
 function dailyPeriodReading(series){
   if(!series.length)return null;

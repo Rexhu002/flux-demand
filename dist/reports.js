@@ -85,12 +85,13 @@ function reportExperiments(records,period){
         const days=groupDays(r,g,period);
         if(!days.length)continue;
         const heading=active.title+' · '+segmentLabel(stage)+' · '+g.name;
-        const reading=periodReading(r,g,profile.primary_metric,days);
-        const {actual,traffic}=periodMetrics(g,days);
-        const weights=(actual?'实际入组量':'计划分流')+' '+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / ');
-        observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+reading.comparison+' '+groupNumber(reading.change,'%',true)+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(profile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
+        const periodData=periodMetrics(g,days),focus=workMetric(r,g,days,periodData);
+        const {reading}=focus,{actual,traffic}=periodData;
+        const split=actual||validAssignmentPlan(traffic)?(actual?'实际入组量':'计划分流')+' '+traffic.map(v=>groupNumber(v,actual?'':'%')).join(' / '):'计划流量待确认';
+        const weights=periodData.review?.block&&reading.basis!==periodData.basis?split+'，'+periodData.basis:split;
+        observations.push(heading+'（'+(g.controlSid||'—')+' / '+(g.sid||'—')+'）｜主指标 '+reading.metric+' · '+focus.comparison+'（'+reading.basis+'）。'+reading.start+' 至 '+reading.date+'，'+reading.kind+'。对照 / 实验：'+groupNumber(reading.control,reading.unit)+' / '+groupNumber(reading.treatment,reading.unit)+'（'+(['cost','imp','click','deep'].includes(profile.primary_metric)?'实际日均':'期间比率')+'），'+weights+'。');
         const visible=reportGroupAt(g,period.through);
-        matrices.push({heading,demandId:active.id,summary:g.name+' · '+reading.comparison+' '+reading.metric+' '+groupNumber(reading.change,'%',true),readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,visible,period),markdown:groupMarkdown(r,visible,days)});
+        matrices.push({heading,demandId:active.id,summary:g.name+' · '+focus.headline,readerKey:JSON.stringify([active.id,stage.start,stage.sid,g.controlSid,g.sid,g.name]),shortHeading:active.title+' · '+g.name+'（'+(g.sid||'—')+'）',html:groupTable(r,visible,period),markdown:groupMarkdown(r,visible,days)});
       }
       for(const stored of r.didWindows||[]){
         const config=resolveDidWindow(r,stored,cutoff);
@@ -676,10 +677,10 @@ function chapterBody(chapter){
       const copy='<button type="button" class="outline" data-copy-brief="'+item.id+'">'+(chapter.weeklyItems?'复制本条草稿':'复制本条图文')+'</button>';
       if(chapter.weeklyItems)return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(item.summary)+'</small></summary><div class="reader-item-body">'+weeklyPreview(item)+(item.supplemental?'<details class="report-alternative"><summary>查看其他口径 · 工作区分组观测</summary><p>仅供核对，按各组可用日统计。复制、下载和归档保留手动引用。</p>'+
         item.supplemental.findings.map(line=>'<p>'+esc(line)+'</p>').join('')+item.supplemental.details.map(m=>m.html).join('')+'</details>':'')+item.details.map(m=>'<details><summary>'+esc(m.heading)+' · 明细</summary>'+m.html+'</details>').join('')+weekEditor(item)+copy+'</div></details>';
-      const costs=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
-        .filter(group=>group.days.length&&group.costChange!=null)
-        .map(group=>group.group.name+' '+groupNumber(group.costChange,'%',true));
-      const headline=item.notes.decision||item.notes.progress||item.logs.at(-1)||item.signal||(costs.length?'等流量消耗 · '+costs.join(' / '):'等待实验更新');
+      const metrics=item.stages.flatMap(stage=>[...stage.placements.values()].flat())
+        .filter(group=>group.mainText).map(group=>group.group.name+' '+group.mainText);
+      const headline=item.notes.decision||item.notes.progress||item.logs.at(-1)||[item.signal,...metrics].filter(Boolean).join(' · ')||
+        (item.stages.length?'等待实验更新':'暂无进展记录');
       return '<details class="reader-item" '+(!index?'open':'')+'><summary><strong>'+esc(item.title)+'</strong><span>'+esc(item.state)+'</span><small>'+esc(headline)+'</small></summary><div class="reader-item-body" id="daily-demand-'+item.id+'" tabindex="-1">'+dailyProgressContent(item)+'<button class="daily-link" data-id="'+item.id+'">查看需求 AD-'+item.id+'</button>'+copy+'</div></details>';
     };
     if(chapter.weeklyItems||reportReader.demand)return selector+visible.map(card).join('')+skipped;

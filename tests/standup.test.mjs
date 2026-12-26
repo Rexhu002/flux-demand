@@ -172,3 +172,58 @@ test('confirming a meeting retries the exact same snapshot after a mark failure 
   assert.match(status.textContent,/已记录/);assert.equal(browser.markButton.disabled,true);
   assert.equal(calls[0],calls[1]);
 });
+
+test('stand-up uses the inherited segment observations, identifies the overlap and never applies the later plan to older days',()=>{
+  const {browser,run}=page();
+  const arms=[{role:'control',name:'对照',sid:'A',share:50},{role:'treatment',name:'实验',sid:'B',share:50}];
+  const original={id:81,title:'分流调整',state:'实验中',sidStart:'2025-04-08',expStart:'2025-04-09',placements:['推荐'],sid:'B',
+    experimentArms:arms,logs:[]};
+  const switchAt='2025-04-14';
+  const activate=mode=>browser.FlowSegmentModel.switchSegment(original,{sid:'B',original:'B',start:switchAt,
+    reason:'更换对照组',arms:[{...arms[0],sid:'C'},arms[1]],expStartMode:mode},switchAt+'T10:00:00Z','2025-04-16');
+  const readings=[9,10,11,12,13,14,15].map(n=>({
+    date:'2025-04-'+String(n).padStart(2,'0'),updatedAt:'2025-04-16T03:00:00Z',
+    values:[1000,1000,100,100,100,n===14?5000:n<14?50:200,10,10]}));
+  const next=mode=>({...activate(mode),metricGroups:[{placement:'推荐',name:'实验',controlSid:'C',sid:'B',days:readings}]});
+  const show=row=>{browser.context=data([row]);return run('standupDraft(context)');};
+  const active=next('inherit'),draft=show(active),item=draft.items[0];
+  assert.equal(item.groups[0].rows[0].treatment,'75 元');
+  assert.match(item.groups[0].range,/2025-04-09 至 2025-04-15，6 个完整日/);
+  assert.match(item.experiment,/原值变化 -25%/);
+  assert.match(item.experiment,/暂停折算/);
+  assert.match(item.experiment,/重叠.*2025-04-09.*2025-04-13/);
+  assert.doesNotMatch(item.groups[0].basis,/变化按等流量计算/);
+  assert.match(browser.standupText(draft,true),/新 SID 组合/);
+  assert.match(browser.standupBody(draft,true),/原值变化 -25%/);
+  const weekly=browser.reportExperiments([active],{start:'2025-04-09',through:'2025-04-15',weekly:true});
+  assert.match(weekly.observations.join(' '),/原值变化 -25%/);
+  assert.match(weekly.matrices[0].summary,/原值变化 -25%/);
+  assert.match(weekly.matrices[0].summary,/暂停折算/);
+  assert.match(show(next('follow')).items[0].experiment,/1 个完整日.*等流量消耗 \+100%/);
+  vm.runInContext(readFileSync(new URL('../dist/standup-store.js',import.meta.url),'utf8'),browser);
+  const updates=row=>browser.standupChanges(row,[],Date.parse('2025-04-16T01:00:00Z'),Date.parse('2025-04-16T04:00:00Z'),'2025-04-16').join(' ');
+  assert.match(updates(active),/修订 6 个完整日/);
+  assert.match(updates(next('follow')),/修订 1 个完整日/);
+  const raw=activate('inherit');
+  raw.sidDaily=readings.flatMap(d=>['C','B'].map(sid=>({sid,date:d.date,placement:'推荐',impressions:100,clicks:10,
+    deep:1,spend:10,updatedAt:d.date==='2025-04-11'?d.updatedAt:'2025-04-16T00:00:00Z'})));
+  for(const extra of [{sid:'旧'},{date:'2025-04-10',placement:'非本版位'},{date:switchAt}]){
+    raw.sidDaily.push({...raw.sidDaily[0],...extra,updatedAt:'2025-04-16T03:00:00Z'});
+  }
+  assert.match(updates(raw),/修订 1 个完整日（2025-04-11）/);
+});
+
+test('stand-up retains the observed comparison, names missing controls and flags a suspect assignment separately',()=>{
+  const {browser,run}=page();
+  const arms=[{role:'control',name:'对照',sid:'A',share:25},{role:'control',name:'新增',sid:'C',share:25},
+    {role:'treatment',name:'实验',sid:'B',share:50}];
+  const days=['2025-04-14','2025-04-15'].map(date=>({...day(date),traffic:[5000,10],assignmentUnit:'user'}));
+  browser.context=data([{id:81,title:'两对照',state:'实验中',sidStart:'2025-04-13',placements:['推荐'],sid:'B',experimentArms:arms,
+    metricGroups:[{placement:'推荐',name:'实验',controlSid:'A',sid:'B',days}]}]);
+  const item=run('standupDraft(context)').items[0];
+  assert.match(item.experiment,/疑似分流异常.*暂停折算/);
+  assert.match(item.experiment,/对照 SID C.*实验 SID B/);
+  assert.equal(item.groups.length,1);
+  assert.doesNotMatch(item.groups[0].basis,/缺少有效分流量|变化按等流量计算/);
+  assert.match(item.evidence,/SID C \/ B.*缺配对日报/);
+});
