@@ -42,7 +42,7 @@ globalThis.ProjectToday=(()=>{
       const detail=a.leadReview?.attention?a.leadReview.summary:issue?[issue.label,issue.value==null?'':issue.value+(issue.unit||'')].join(' '):
         a.provenance.coverage==='no_data'?'已产出无数据':a.coveredDays+'/'+a.eligibleDays+' 天可用';
       add(c.demandId,{type:risk?'review':'wait',priority:risk?2:5,tag:risk?'数据复核':'等数据',
-        text:c.question.label+' · '+detail,action:risk?'核对数据':'看覆盖',path:'experiments/q-'+c.key});
+        text:(a.scope?.did?'DID · ':'')+c.question.label+' · '+detail,action:risk?'核对数据':'看覆盖',path:'experiments/q-'+c.key});
     }
     return [...items.values()].map(item=>{
       item.signals.sort(compare);return item;

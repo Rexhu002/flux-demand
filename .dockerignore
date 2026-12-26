@@ -325,6 +325,8 @@
 !server/lead-review.mjs
 !tests/lead-review.test.mjs
 !tests/analysis-did.test.mjs
+!tests/project-replay.test.mjs
+!scripts/连续复核演练.md
 !adapters/project/lead-review.md
 !tests/project-today.test.mjs
 !dist/project-reviews.js

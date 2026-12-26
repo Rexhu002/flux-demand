@@ -15,15 +15,34 @@ globalThis.ProjectBrief=(()=>{
   const anchor=(r,path,title,cls='v-link')=>'<a class="'+cls+'" href="'+esc(ProjectSpace.path(r,path))+'">'+esc(title)+'</a>';
   const line=(label,value)=>value?'<div class="vb-line"><b>'+esc(label)+'</b><span>'+esc(value)+'</span></div>':'';
   const period=a=>a.scope.startDate===a.scope.endDate?a.scope.startDate:a.scope.startDate+' 至 '+a.scope.endDate;
-  const summary=a=>a.coveredDays+'/'+a.eligibleDays+' 天 · '+(a.provenance.dataThrough?'数据截至 '+a.provenance.dataThrough:'产出日期未确认');
+  const summary=a=>(a.baseline?'空转 '+a.baseline.coveredDays+'/'+a.baseline.eligibleDays+' 天 · 干预后 ':'')+a.coveredDays+'/'+a.eligibleDays+' 天 · '+(a.provenance.dataThrough?'数据截至 '+a.provenance.dataThrough:'产出日期未确认');
   const number=(v,unit)=>v===null?'缺失':v.toLocaleString('zh-CN',{maximumFractionDigits:6})+(unit==='%'?'':' ')+unit;
-  const literal=(a,f,title)=>(title===f.label?'':f.label+'　')+a.arms.map(x=>x.name+' '+number(f.values[x.id],f.unit)).join(' / ');
-  const header=a=>'第 '+a.segment+' 段 · '+period(a)+' · '+methods[a.scope.aggregation];
+  const basis=f=>f.basis==='daily_mean'?'日均':'周期比率';
+  function netLines(a,f){
+    const net=a.didComparison;
+    if(!net?.complete)return ['两期覆盖不完整，暂不计算净变化'];
+    const name=id=>a.arms.find(arm=>arm.id===id)?.name||id;
+    const data=net.pairs.filter(p=>p.key===f.key&&p.aggregation===(f.aggregation||a.scope.aggregation));
+    const unit=f.unit==='%'?'个百分点':f.unit;
+    const signed=(x,u)=>(x>0?'+':'')+number(x,u);
+    return data.map(p=>name(p.treatment)+' 对比 '+name(p.control)+'　'+(p.effect===null?'两期缺值':
+      signed(p.effect,unit)+'（相对净变化 '+(p.relativePct===null?'推算值非正，无法计算':signed(p.relativePct,'%'))+'）'));
+  }
+  function literal(a,f,title){
+    const values=key=>a.arms.map(x=>x.name+' '+number(f[key][x.id],f.unit)).join(' / ');
+    if(!a.scope.did)return (title===f.label?'':f.label+'　')+values('values');
+    const nets=netLines(a,f);
+    return f.label+'（'+basis(f)+'）空转期 '+values('before')+'；干预后 '+values('values')+
+      '；DID 净变化　'+nets.join('；')+(a.didComparison?.complete&&a.didComparison.total>nets.length?'（仅列前 '+nets.length+' 组）':'')+
+      '。平行趋势和同期干预需另行核对。';
+  }
+  const header=a=>'第 '+a.segment+' 段 · '+(a.scope.did?'DID 空转 '+a.scope.did.startDate+' 至 '+a.scope.did.baselineEnd+
+    (a.scope.did.excludedDates.length?'（排除 '+a.scope.did.excludedDates.join('、')+'）':'')+' · '+a.scope.did.intervention+' 干预 · 干预后 ':'')+period(a)+' · '+methods[a.scope.aggregation];
   const analysisView=(a,projected)=>globalThis.FlowPreferences?.analysisView(a,projected)||
     {rows:a.facts,lead:a.facts.find(f=>!f.aggregation||f.aggregation===a.scope.aggregation),notice:''};
   const current=(a,row)=>a&&a.demandId===String(row.id)&&a.demandVersion&&a.demandVersion===(demoMode?'demo':workspaceState.access.demandVersions?.[row.id])&&
     (a.historical||a.segment===activeSegment(row).number);
-  const label=q=>q.question.origin==='skill'?analysisView(q.latestAttempt).lead?.label||q.question.label:q.question.label;
+  const label=q=>(q.latestAttempt.scope.did?'DID · ':'')+(q.question.origin==='skill'?analysisView(q.latestAttempt).lead?.label||q.question.label:q.question.label);
   const short=(a,status)=>[a.historical?'历史配置':date(a.generatedAt)!==reportToday()?'此前回传':'',
     status==='needs_review'?'待复核':a.provenance.coverage==='complete'?'已出数':coverage[a.provenance.coverage]].filter(Boolean).join(' · ');
   function tag(a,status){
@@ -32,7 +51,7 @@ globalThis.ProjectBrief=(()=>{
     return '<span class="vb-tag'+tone+'">'+esc(short(a,status))+'</span>';
   }
   const dimensionLabels={primaryMetric:'主指标',skillVersion:'方法版本',provider:'数据来源',startDate:'开始日',
-    endDate:'截止日',aggregation:'汇总方式',excludedDates:'排除日',placements:'版位',armIds:'分组',metrics:'指标或单位'};
+    endDate:'截止日',aggregation:'汇总方式',excludedDates:'排除日',placements:'版位',armIds:'分组',baseline:'空转期或干预日',baselineExcluded:'空转排除日',metrics:'指标、单位或计算方式'};
   const reference=q=>q&&q.latestValidResult?.id!==q.latestAttempt.id&&(q.latestValidResult||q.otherScopeResult);
   const source=a=>a.sourceLabel+' · '+a.provenance.provider+' · '+a.skill.id+' v'+a.skill.version;
 
@@ -110,6 +129,20 @@ globalThis.ProjectBrief=(()=>{
   function table(a){
     if(!a.facts.length)return '<p class="vb-empty">'+(a.provenance.coverage==='pending'?'等待上游产出，暂时没有可展示的指标。':'数据已产出，所选范围内没有可用指标。')+'</p>';
     const {rows,notice}=analysisView(a);
+    if(a.scope.did){
+      const net=a.didComparison;
+      return '<section class="vb-did"><div class="vb-scroll" tabindex="0" role="region" aria-label="两期指标，可左右滚动"><table>'+
+        '<thead><tr><th scope="col">指标与口径</th><th scope="col">阶段</th>'+a.arms.map(x=>'<th scope="col">'+esc(x.name)+
+        '<small>'+(x.role==='control'?'对照':'实验')+'</small></th>').join('')+'</tr></thead><tbody>'+
+        rows.map(f=>'<tr><th scope="rowgroup" rowspan="2">'+esc(f.label)+'<small>'+esc(basis(f)+' · '+methods[f.aggregation||a.scope.aggregation])+'</small></th>'+
+          ['before','values'].map(k=>'<th scope="row">'+(k==='before'?'空转期':'干预后')+'</th>'+a.arms.map(x=>'<td>'+esc(number(f[k][x.id],f.unit))+'</td>').join('')).join('</tr><tr>')+
+          '</tr>').join('')+'</tbody></table></div><h3>DID 净变化</h3>'+
+        (net?.complete?rows.map(f=>line(f.label+(f.aggregation&&f.aggregation!==a.scope.aggregation?' · 审计':''),netLines(a,f).join('；'))).join('')+
+          (net.pairs.length<net.total?'<small>列出前 '+net.pairs.length+' / '+net.total+' 个比较。</small>':''):
+          '<p class="vb-check">两期覆盖不完整，暂不计算净变化。</p>')+
+        '<small>净变化为实验组前后差减对照组前后差。相对净变化以未干预推算值为分母。平行趋势和同期干预需另行核对。</small>'+
+        (notice?'<p class="vb-check">'+esc(notice)+'</p>':'')+'</section>';
+    }
     return '<div class="vb-scroll" tabindex="0" role="region" aria-label="各组指标，可左右滚动"><table>'+
       '<thead><tr><th scope="col">指标与口径</th>'+a.arms.map(x=>'<th scope="col">'+esc(x.name)+'<small>'+
         (x.role==='control'?'对照':'实验')+'</small></th>').join('')+'</tr></thead><tbody>'+
@@ -129,7 +162,8 @@ globalThis.ProjectBrief=(()=>{
       (q?'<div class="vb-quality"><b>质量核查</b>'+q+'</div>':'')+
       line('局限',a.limitations.join('  '))+line('推断',a.inferences.join('  '))+line('建议',a.recommendations.join('  '))+
       '<details class="vb-provenance"><summary>查看分析依据</summary>'+
-      line('覆盖日期',a.scope.coveredDates?.join('、')||(a.coveredDays?'所选范围内的全部有效日期':'暂无有效指标'))+
+      (a.scope.did?line('空转配对日',a.scope.did.coveredDates?.join('、')||'暂无有效指标'):'')+
+      line(a.scope.did?'干预后覆盖日期':'覆盖日期',a.scope.coveredDates?.join('、')||(a.coveredDays?'所选范围内的全部有效日期':'暂无有效指标'))+
       line('回传时间',date(a.receivedAt)+' '+time(a.receivedAt).slice(-5)+' 北京时间')+
       (!q?line('质量核查','本次未提供核查项，无法据此判断实验有效性。'):'')+
       line('分析回执',a.id)+line('作业引用',a.provenance.jobRef)+line('配置快照',a.configVersion)+
@@ -228,7 +262,8 @@ globalThis.ProjectBrief=(()=>{
         (a?details(a,past?a.status:q.status,!selector):'<p class="v-dim">'+(past?'暂无分析记录。':'本段尚未收到分析。以前的回传可在“全部历史”中查看。')+'</p>')+
         (!past&&ref?'<div class="vb-reference"><small>'+esc(prior+' · '+time(ref.generatedAt)+' 北京时间。未代入本次结果。')+
           '</small>'+btn('reference',q.otherScopeResult?'查看其他口径':'查看上次结果')+'</div>':'')+
-        (a&&!past&&row.state==='实验中'?'<div class="vb-commit"><small>可从项目手记回查本次分析</small>'+
+        (a?.scope.did&&!past?'<small>DID 回执可回看并带入简报。可在项目手记记录判断，暂不联动普通实验的决定复核。</small>':
+        a&&!past&&row.state==='实验中'?'<div class="vb-commit"><small>可从项目手记回查本次分析</small>'+
           '<button type="button" class="outline" data-vb="record" aria-haspopup="dialog">记决定与下一步</button></div>':'');
     }
     async function load(action='read',n=page){
@@ -301,7 +336,7 @@ globalThis.ProjectBrief=(()=>{
       const key=e.target.closest('[data-vb]')?.dataset.vb;
       if(!key||!safe())return;
       if(key==='record'){
-        if(mode==='current'&&chosen())ProjectAnalysisNotes.capture(row,chosen(),signal,refresh);
+        if(mode==='current'&&chosen()&&!chosen().latestAttempt.scope.did)ProjectAnalysisNotes.capture(row,chosen(),signal,refresh);
         return;
       }
       if(key==='resume'){void retry();return;}
