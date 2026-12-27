@@ -160,7 +160,117 @@ globalThis.ProjectBrief=(()=>{
         a.arms.map(x=>'<td>'+esc(number(f.values[x.id],f.unit))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
         (notice?'<p class="vb-check">'+esc(notice)+'</p>':'');
   }
+  const scrollHintTexts={right:'可左右滑动或按方向键查看',both:'左右滑动或按方向键查看各列',left:'已到最右，可向左滑动返回'};
+  const scrollControllers=new WeakMap();
+  let pendingDialogScan=false;
+  function getHintElement(region,create){
+    const next=region.nextElementSibling;
+    if(next?.matches?.('[data-vb-scroll-hint]'))return next;
+    if(!create)return null;
+    const bar=document.createElement('div');
+    bar.className='vb-scroll-hint';
+    bar.setAttribute('data-vb-scroll-hint','');
+    bar.innerHTML='<span class="vb-scroll-hint-text"></span><span class="vb-scroll-hint-nav">'+
+      '<button type="button" class="vb-scroll-hint-btn" data-vb-scroll-step="-1" aria-label="向左滚动表格" title="向左滚动">←</button>'+
+      '<button type="button" class="vb-scroll-hint-btn" data-vb-scroll-step="1" aria-label="向右滚动表格" title="向右滚动">→</button></span>';
+    region.after(bar);
+    return bar;
+  }
+  function syncScrollRegion(region){
+    if(!region?.isConnected)return;
+    const maxScroll=Math.max(0,region.scrollWidth-region.clientWidth);
+    const overflows=region.clientWidth>0&&maxScroll>1;
+    if(!overflows){
+      if(region.hasAttribute('data-vb-scroll'))region.removeAttribute('data-vb-scroll');
+      const bar=getHintElement(region,false);
+      if(bar&&!bar.hidden)bar.hidden=true;
+      return;
+    }
+    const left=region.scrollLeft,canLeft=left>1,canRight=left<maxScroll-1;
+    const state=canLeft&&canRight?'both':canRight?'right':'left';
+    if(region.dataset.vbScroll!==state)region.dataset.vbScroll=state;
+    const bar=getHintElement(region,true);
+    if(bar.hidden)bar.hidden=false;
+    const label=bar.firstElementChild,text=scrollHintTexts[state];
+    if(label&&label.textContent!==text)label.textContent=text;
+    const prev=bar.querySelector('[data-vb-scroll-step="-1"]'),next=bar.querySelector('[data-vb-scroll-step="1"]');
+    if(prev&&prev.disabled===canLeft)prev.disabled=!canLeft;
+    if(next&&next.disabled===canRight)next.disabled=!canRight;
+    const active=document.activeElement;
+    if(active===next&&next?.disabled&&prev&&!prev.disabled)prev.focus({preventScroll:true});
+    else if(active===prev&&prev?.disabled&&next&&!next.disabled)next.focus({preventScroll:true});
+  }
+  function bindScrollHints(host,signal){
+    if(!host||signal?.aborted)return {refresh(){}};
+    let regions=[],raf=0;
+    const updateAll=()=>{
+      raf=0;
+      if(signal?.aborted||!host.isConnected)return;
+      for(const region of regions)syncScrollRegion(region);
+    };
+    const schedule=()=>{if(!raf&&!signal?.aborted)raf=requestAnimationFrame(updateAll);};
+    const ro=typeof ResizeObserver==='function'?new ResizeObserver(schedule):null;
+    const refresh=()=>{
+      if(signal?.aborted||!host.isConnected)return;
+      ro?.disconnect();
+      regions=[...host.querySelectorAll('.vb-scroll')];
+      for(const region of regions){
+        ro?.observe(region);
+        const tbl=region.querySelector('table');
+        if(tbl)ro?.observe(tbl);
+        syncScrollRegion(region);
+      }
+    };
+    host.addEventListener('scroll',e=>{
+      if(e.target instanceof Element&&e.target.matches('.vb-scroll'))syncScrollRegion(e.target);
+    },{capture:true,passive:true,signal});
+    host.addEventListener('toggle',e=>{
+      if(e.target instanceof HTMLDetailsElement){
+        for(const region of e.target.querySelectorAll('.vb-scroll'))syncScrollRegion(region);
+        schedule();
+      }
+    },{capture:true,signal});
+    host.addEventListener('click',e=>{
+      const stepBtn=e.target.closest?.('[data-vb-scroll-step]');
+      if(!stepBtn||!host.contains(stepBtn))return;
+      const bar=stepBtn.closest('[data-vb-scroll-hint]'),region=bar?.previousElementSibling;
+      if(!region?.matches?.('.vb-scroll'))return;
+      const dir=Number(stepBtn.dataset.vbScrollStep)||0;
+      if(!dir)return;
+      const delta=Math.max(100,Math.round(region.clientWidth*0.55));
+      const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if(typeof region.scrollBy==='function')region.scrollBy({left:dir*delta,behavior:reduced?'instant':'smooth'});
+      else region.scrollLeft+=dir*delta;
+      if(reduced)syncScrollRegion(region);
+    },{signal});
+    if(!ro)window.addEventListener('resize',schedule,{passive:true,signal});
+    document.fonts?.ready?.then(()=>{if(!signal?.aborted)updateAll();},()=>{});
+    signal?.addEventListener('abort',()=>{
+      if(raf){cancelAnimationFrame(raf);raf=0;}
+      ro?.disconnect();
+      regions=[];
+    },{once:true});
+    return {refresh};
+  }
+  function syncDialogScrollHints(){
+    if(pendingDialogScan)return;
+    pendingDialogScan=true;
+    queueMicrotask(()=>{
+      pendingDialogScan=false;
+      for(const dialog of document.querySelectorAll('dialog.va-note[open]')){
+        let entry=scrollControllers.get(dialog);
+        if(!entry){
+          const ctrl=new AbortController();
+          dialog.addEventListener('close',()=>{ctrl.abort();scrollControllers.delete(dialog);},{once:true});
+          entry=bindScrollHints(dialog,ctrl.signal);
+          scrollControllers.set(dialog,entry);
+        }
+        entry.refresh();
+      }
+    });
+  }
   function details(a,status,showStatus){
+    syncDialogScrollHints();
     const q=a.qualityChecks.map(c=>'<span class="'+(c.status==='ok'?'':'vb-check')+'">'+esc(c.label+' '+number(c.value,c.unit)+
       (c.status==='review'?' · 需核对':c.status==='unknown'?' · 暂不能判断':''))+'</span>').join('');
     return '<div class="v-line"><div class="v-title">'+(showStatus?tag(a,status):'')+'<strong>'+esc(header(a))+'</strong></div>'+
@@ -298,6 +408,7 @@ globalThis.ProjectBrief=(()=>{
     let deniedDirect=false;
     node.hidden=false;
     const {signal,live}=session(node);
+    const scroller=bindScrollHints(node,signal);
     let page=1,ticket=0;
     let cards=[],next=null,mode='current',records=[],historyPage=1,more=null,selected='',notice='';
     let progress,range,retry,selection=null,staleDirect=null,staleDirectKind='';
@@ -373,6 +484,7 @@ globalThis.ProjectBrief=(()=>{
       node.hidden=false;
       node.innerHTML='<div class="v-line"><h2>Agent 分析</h2></div><p role="status">当前账号无权查看本段分析，请刷新工作台或核对权限。</p>'+
         (backHtml?'<div class="vb-selection-actions">'+backHtml+'</div>':'');
+      scroller.refresh();
     }
     function paint(){
       if(staleDirect){
@@ -382,6 +494,7 @@ globalThis.ProjectBrief=(()=>{
           (staleDirectKind==='direct'?btn('read','重新读取','outline'):'')+
           (staleDirectKind==='route'?btn('all','全部历史','outline'):'')+
           backTodayHtml()+'</div></div>';
+        scroller.refresh();
         return;
       }
       const q=chosen(),past=mode!=='current';
@@ -421,6 +534,7 @@ globalThis.ProjectBrief=(()=>{
         (a?.scope.did&&!past?'<small>DID 回执可回看并带入简报。可在项目手记记录判断，暂不联动普通实验的决定复核。</small>':
         a&&!past&&row.state==='实验中'?'<div class="vb-commit"><small>可从项目手记回查本次分析</small>'+
           '<button type="button" class="outline" data-vb="record" aria-haspopup="dialog">记决定与下一步</button></div>':'');
+      scroller.refresh();
     }
     async function load(action='read',n=page,verifyPin=null,pinRetried=false){
       if(!safe())return;
