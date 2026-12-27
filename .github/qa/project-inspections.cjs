@@ -75,33 +75,40 @@ async function verify(url,password,keys){
   };
   const slot=page.locator('[data-vb-slot]'),choose=key=>slot.locator('[data-vb-question="'+key+'"]');
   const today=page.locator('[data-vt-row="1"]');
-  async function inspectDailyStops(days){
+  async function inspectStops(region,scale){
     const size=page.viewportSize(),seen=new Set(),positions=[];
-    const next=slot.locator('[aria-label="有效线索逐日依据"] + [data-vb-scroll-hint] [data-vb-scroll-step="1"]');
+    const old=await page.evaluate(()=>document.documentElement.style.fontSize);
+    const next=region.locator('xpath=following-sibling::*[1][@data-vb-scroll-hint]').locator('[data-vb-scroll-step="1"]');
     await page.setViewportSize({width:320,height:700});
     await page.emulateMedia({reducedMotion:'reduce'});
     try{
-      await days.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
-      for(let i=0;i<8;i++){
-        const stop=await days.evaluate(async el=>{
+      await page.evaluate(v=>{document.documentElement.style.fontSize=v+'%';},scale);
+      await region.evaluate(el=>{el.scrollLeft=0;el.scrollIntoView({block:'center',behavior:'instant'});});
+      for(let i=0;i<16;i++){
+        const stop=await region.evaluate(async el=>{
           await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
           const box=el.getBoundingClientRect();
-          // At a single arrow stop both ends of the text must clear the sticky date.
-          const visible=[...el.querySelectorAll('tbody td')].filter(td=>{
-            const range=document.createRange();range.selectNodeContents(td);
-            return [...range.getClientRects()].every(r=>r.left>=box.left&&r.right<=box.right&&
-              [r.left+1,r.right-1].every(x=>td.contains(document.elementFromPoint(x,(r.top+r.bottom)/2))));
-          }).map(td=>td.innerText.trim());
-          return {visible,x:el.scrollLeft,end:el.scrollLeft+el.clientWidth>=el.scrollWidth-1};
+          // A user must see the entire value at one stop, without stitching digits together.
+          const cells=[...el.querySelectorAll('th,td')].map(cell=>{
+            const range=document.createRange();range.selectNodeContents(cell);
+            const visible=[...range.getClientRects()].filter(r=>r.width).every(r=>r.left>=box.left-0.5&&r.right<=box.right+0.5&&
+              [r.left+1,r.right-1].every(x=>cell.contains(document.elementFromPoint(x,(r.top+r.bottom)/2))));
+            return {text:cell.innerText,visible};
+          });
+          return {cells,x:el.scrollLeft,end:el.scrollLeft+el.clientWidth>=el.scrollWidth-1};
         });
         positions.push(stop.x);
-        for(const text of stop.visible)seen.add(text);
-        if(stop.end)break;
+        stop.cells.forEach(({visible},index)=>{if(visible)seen.add(index);});
+        if(stop.end){
+          const missed=stop.cells.filter((_,index)=>!seen.has(index)).map(cell=>cell.text);
+          assert.deepEqual(missed,[],'320px '+scale+'% clipped at every arrow stop ('+positions+'): '+missed);
+          return;
+        }
         await next.click();
       }
-      for(const value of ['520 / 10 / 8','572 / 20 / 8','0 / 0 / 0'])
-        assert.ok(seen.has(value),'320px daily value clipped at every arrow stop ('+positions+'): '+value);
+      assert.fail('right arrow did not reach the final column');
     }finally{
+      await page.evaluate(v=>{document.documentElement.style.fontSize=v;},old);
       await page.emulateMedia({reducedMotion:null});
       await page.setViewportSize(size);
     }
@@ -149,7 +156,11 @@ async function verify(url,password,keys){
       assert.match(await days.innerText(),/520 \/ 10 \/ 8/);
       assert.match(await days.innerText(),/572 \/ 20 \/ 8/);
       await save(slot,'daily-'+width);
-      if(width===390)await inspectDailyStops(days);
+      if(width===390)for(const scale of [100,125]){
+        await inspectStops(days,scale);
+        await inspectStops(comparison,scale);
+        console.log('PASS 320px '+scale+'% · 完整读到逐日与对比表各列');
+      }
       if(width===390)await inspectEdge('daily');
       await choose(keys.did).click();
       await slot.locator('.vb-did').first().waitFor();
