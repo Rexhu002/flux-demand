@@ -76,14 +76,12 @@ async function verify(url,password,keys){
   const slot=page.locator('[data-vb-slot]'),choose=key=>slot.locator('[data-vb-question="'+key+'"]');
   const today=page.locator('[data-vt-row="1"]');
   async function inspectStops(region,scale){
-    const size=page.viewportSize(),seen=new Set(),positions=[];
+    const size=page.viewportSize();
     const old=await page.evaluate(()=>document.documentElement.style.fontSize);
-    const next=region.locator('xpath=following-sibling::*[1][@data-vb-scroll-hint]').locator('[data-vb-scroll-step="1"]');
-    await page.setViewportSize({width:320,height:700});
-    await page.emulateMedia({reducedMotion:'reduce'});
-    try{
-      await page.evaluate(v=>{document.documentElement.style.fontSize=v+'%';},scale);
-      await region.evaluate(el=>{el.scrollLeft=0;el.scrollIntoView({block:'center',behavior:'instant'});});
+    async function traverse(dir){
+      const seen=new Set(),positions=[];
+      const bar=region.locator('xpath=following-sibling::*[1][@data-vb-scroll-hint]');
+      const next=bar.locator('[data-vb-scroll-step="'+dir+'"]');
       for(let i=0;i<16;i++){
         const stop=await region.evaluate(async el=>{
           await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
@@ -91,22 +89,31 @@ async function verify(url,password,keys){
           // A user must see the entire value at one stop, without stitching digits together.
           const cells=[...el.querySelectorAll('th,td')].map(cell=>{
             const range=document.createRange();range.selectNodeContents(cell);
-            const visible=[...range.getClientRects()].filter(r=>r.width).every(r=>r.left>=box.left-0.5&&r.right<=box.right+0.5&&
+            const rects=[...range.getClientRects()].filter(r=>r.width);
+            const visible=rects.length>0&&rects.every(r=>r.left>=box.left-0.5&&r.right<=box.right+0.5&&
               [r.left+1,r.right-1].every(x=>cell.contains(document.elementFromPoint(x,(r.top+r.bottom)/2))));
             return {text:cell.innerText,visible};
           });
-          return {cells,x:el.scrollLeft,end:el.scrollLeft+el.clientWidth>=el.scrollWidth-1};
+          return {cells,x:el.scrollLeft,last:el.scrollLeft+el.clientWidth>=el.scrollWidth-1};
         });
         positions.push(stop.x);
         stop.cells.forEach(({visible},index)=>{if(visible)seen.add(index);});
-        if(stop.end){
+        if(dir>0?stop.last:stop.x<=1){
           const missed=stop.cells.filter((_,index)=>!seen.has(index)).map(cell=>cell.text);
           assert.deepEqual(missed,[],'320px '+scale+'% clipped at every arrow stop ('+positions+'): '+missed);
           return;
         }
         await next.click();
       }
-      assert.fail('right arrow did not reach the final column');
+      assert.fail('arrow did not reach the edge');
+    }
+    await page.setViewportSize({width:320,height:700});
+    await page.emulateMedia({reducedMotion:'reduce'});
+    try{
+      await page.evaluate(v=>{document.documentElement.style.fontSize=v+'%';},scale);
+      await region.evaluate(el=>{el.scrollLeft=0;el.scrollIntoView({block:'center',behavior:'instant'});});
+      await traverse(1);
+      await traverse(-1);
     }finally{
       await page.evaluate(v=>{document.documentElement.style.fontSize=v;},old);
       await page.emulateMedia({reducedMotion:null});
