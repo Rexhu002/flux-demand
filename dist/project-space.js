@@ -293,6 +293,25 @@ globalThis.ProjectSpace=(()=>{
     const target=maybeTarget instanceof Element?maybeTarget:targetOrRoot;
     const root=maybeTarget instanceof Element?targetOrRoot:$('#project-space');
     if(!root||!(target instanceof Element)||!target.isConnected)return;
+    if(target.matches?.('.vb-selection-bar,.vb-stale-notice')){
+      const rect=target.getBoundingClientRect();
+      if(rect.width<=0&&rect.height<=0)return;
+      const {safeTop,safeBottom}=visibleBounds(root);
+      const card=target.closest?.('.vb-analysis');
+      const cardRect=card?.getBoundingClientRect();
+      const useCard=Boolean(cardRect&&(cardRect.width>0||cardRect.height>0)&&rect.top-cardRect.top<=safeBottom-safeTop-40);
+      const anchor=useCard?card:target;
+      const top=(useCard?cardRect:rect).top;
+      if(Math.abs(top-safeTop)>=1){
+        window.scrollBy({top:top-safeTop,behavior:'instant'});
+        const nextSafeTop=visibleBounds(root).safeTop;
+        if(nextSafeTop!==safeTop){
+          const settled=anchor.getBoundingClientRect();
+          if(Math.abs(settled.top-nextSafeTop)>=1)window.scrollBy({top:settled.top-nextSafeTop,behavior:'instant'});
+        }
+      }
+      return;
+    }
     revealFocused(root,target);
   }
   function returnToToday(){

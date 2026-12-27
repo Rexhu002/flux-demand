@@ -644,14 +644,14 @@ globalThis.ProjectAttention=(()=>{
       let html='';
       if(!todayMode.settled){
         html='<section class="va-today-banner" role="region" aria-label="来自今日工作台的个人复核">'+
-          '<div class="va-today-meta"><strong>'+esc(heading)+' · 个人复核依据</strong>'+
-          '<small role="status">正在重新鉴权并核对最新个人复核提醒…</small></div>'+
+          '<div class="va-today-meta"><strong>'+esc(heading)+' · 个人复核</strong>'+
+          '<small role="status">正在核对最新提醒…</small></div>'+
           '<div class="va-today-actions">'+backBtn+'</div></section>';
       }else if(todayMode.actionable.length===1){
-        const singleNote=todayMode.singleExpanded?'当前有 1 条可操作个人复核提醒，已直接展开原约定与触发时依据。仅只读核查，不会自动确认或写入。':
+        const singleNote=todayMode.singleExpanded?'已展开依据，查看不会自动确认。':
           '当前有 1 条可操作个人复核提醒，可点击下方「看依据」重新展开原约定与触发时依据。仅只读核查，不会自动确认或写入。';
         html='<section class="va-today-banner" role="region" aria-label="来自今日工作台的个人复核">'+
-          '<div class="va-today-meta"><strong>'+esc(heading)+' · 个人复核依据</strong>'+
+          '<div class="va-today-meta"><strong>'+esc(heading)+' · 1 条个人复核</strong>'+
           '<small role="status">'+singleNote+'</small></div>'+
           '<div class="va-today-actions">'+allBtn+backBtn+'</div></section>';
       }else if(todayMode.actionable.length>1){
@@ -664,30 +664,31 @@ globalThis.ProjectAttention=(()=>{
             (chosen?'已展开依据':'查看依据')+'</button></div>';
         }).join('');
         html='<section class="va-today-banner" role="region" aria-label="来自今日工作台的个人复核">'+
-          '<div class="va-today-meta"><strong>'+esc(heading)+' · 有 '+todayMode.actionable.length+' 条可操作个人复核</strong>'+
-          '<small role="status">已排除已处理、暂缓与过期项。请先选择要核对的提醒再查看依据；仅只读核查，不自动确认。</small></div>'+
+          '<div class="va-today-meta"><strong>'+esc(heading)+' · '+todayMode.actionable.length+' 条个人复核</strong>'+
+          '<small role="status">仅显示可操作项，查看不会自动确认。</small></div>'+
           '<div class="va-today-actions">'+allBtn+backBtn+'</div></section>'+
           '<section class="va-picker" role="region" aria-label="选择要查看依据的个人复核提醒">'+
-          '<strong>选择个人复核提醒（'+todayMode.actionable.length+' 条）</strong>'+
-          '<small>点选下方任意一条，立即展开其原约定与触发时依据。</small>'+
+          '<strong>选择一条展开依据</strong>'+
           '<div class="va-picker-list">'+itemsHtml+'</div></section>';
       }else{
-        let titleText=heading+' · 暂无可操作个人复核';
-        let reason='该项目当前没有可操作的个人复核提醒（可能已处理、暂缓或过期），未自动展示旧依据。';
+        let titleText=heading+' · 暂无可操作复核';
+        let reason='可能已处理、暂缓或过期，未展示旧依据。';
         let extraOp=targetRow?btn('today-retry','重新核对','outline'):'';
         if(todayMode.reloadItems.length){
           titleText=heading+' · 项目版本已更新';
-          reason='项目版本或实验分段已更新，请先重新读取项目后再核对最新复核依据。';
+          reason='请先重新读取项目，再核对最新依据。';
           extraOp=targetRow?'<button type="button" class="outline" data-v-recheck="'+targetRow.id+'">重新读取项目</button>':'';
         }else if(todayMode.error==='failed'){
-          titleText=heading+' · 暂时无法核对个人复核';
-          reason='后台复核提醒读取失败，未展示旧依据。请稍后重新核对或返回今日工作台。';
+          titleText=heading+' · 复核读取失败';
+          reason='未展示旧依据，请稍后重新核对。';
           extraOp=btn('today-retry','重新核对','outline');
         }else if(todayMode.disabled){
-          reason='当前账号未启用后台复核，未自动展示旧依据。';
+          titleText=heading+' · 未启用后台复核';
+          reason='当前账号未开启此功能，未展示旧依据。';
           extraOp='';
         }else if(!targetRow){
-          reason='该项目状态或权限已变更（可能已退出实验中、归档或转为私密），当前没有可操作的个人复核提醒。';
+          titleText=heading+' · 状态或权限已变更';
+          reason='可能已退出实验中、归档或转为私密，未展示旧依据。';
           extraOp='';
         }
         html='<section class="va-today-banner va-today-empty" role="status">'+
