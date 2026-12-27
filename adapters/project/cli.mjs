@@ -11,7 +11,11 @@ const help={
   jsonStdin:['review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
-  localInbox:{command:'review-inbox --local [--start | --apply]',environment:['LOCAL_FLOWDESK_INBOX_DIR']}
+  localInbox:{command:'review-inbox --local [--start | --apply]',environment:['LOCAL_FLOWDESK_INBOX_DIR']},
+  digestChanges:{read:'digest-changes --start [page]',jsonStdin:'digest-changes [--include-unchanged] < checkpoint.json',
+    local:'digest-changes --local [--start] [page] [--summary]',reopen:'digest-changes --local [page] --include-unchanged [--summary]',
+    advance:'digest-changes --local --advance < advance.json',
+    environment:['LOCAL_FLOWDESK_READER','LOCAL_FLOWDESK_DIGEST_DIR']}
 };
 function fail(code,message){throw Object.assign(new Error(message),{cliCode:code});}
 function args(ok){if(!ok)fail('INVALID_ARGUMENT','请按 --help 使用固定命令和项目编号。');}
@@ -24,7 +28,9 @@ const formats={
   project:[24,'须为 JSON 对象，demandId 字符串必须与命令中的项目一致。'],
   checkpoint:[64,'请从标准输入提供上次的 checkpoint 对象。'],
   inbox:[96,'请提供上次的 state 和可选的 action。'],
-  action:[4,'请提供本次处理的 demandId、ticket、op 和可选的 until。']
+  action:[4,'请提供本次处理的 demandId、ticket、op 和可选的 until。'],
+  signals:[2048,'请提供上次 digest-changes 的 checkpoint 对象。'],
+  advance:[1,'请提供本次本机清单的 advance 对象。']
 };
 async function input(id,kind='project'){
   const [limit,hint]=formats[kind];
@@ -73,6 +79,29 @@ async function execute([cmd,id,...rest]){
     args(!rest.length&&(id===undefined||id==='--start'));
     const read=cmd==='review-daily'?client.reviewDaily:client.reviewChanges;
     return id==='--start'?read():read(await input(null,'checkpoint'));
+  }
+  if(cmd==='digest-changes'){
+    if(id==='--local'){
+      const dir=process.env.LOCAL_FLOWDESK_DIGEST_DIR;
+      if(rest[0]==='--advance'){
+        args(rest.length===1);
+        return client.localDigest(dir,{advance:await input(null,'advance')});
+      }
+      const start=rest[0]==='--start';
+      if(start)rest.shift();
+      const summary=rest.at(-1)==='--summary';
+      if(summary)rest.pop();
+      const includeUnchanged=rest.at(-1)==='--include-unchanged';
+      if(includeUnchanged)rest.pop();
+      args(rest.length<=1&&!(start&&includeUnchanged));
+      const result=await client.localDigest(dir,{start,page:page(rest[0]),includeUnchanged});
+      if(!summary)return result;
+      const {schemaVersion,view,mode,page:current,next,state,since,collectedAt,coverage,counts,totals,text,textOmitted,saved,requiresHumanDecision}=result;
+      return {schemaVersion,view,mode,page:current,next,state,since,collectedAt,coverage,counts,totals,text,textOmitted,saved,requiresHumanDecision};
+    }
+    const includeUnchanged=id==='--include-unchanged';
+    args(id==='--start'?rest.length<=1:!rest.length&&(id===undefined||includeUnchanged));
+    return client.digestChanges(id==='--start'?{page:page(rest[0])}:{checkpoint:await input(null,'signals'),includeUnchanged});
   }
   if(cmd==='review-brief'){
     if(id==='--all'){args(!rest.length);return client.reviewBriefAll();}

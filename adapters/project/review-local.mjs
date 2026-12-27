@@ -1,4 +1,4 @@
-// Opt-in, single-reader Node host. Only the signed inbox state is stored.
+// Opt-in, single-reader Node host. Only signed local progress is stored.
 // The workspace database, app token and project content are never written here.
 import {closeSync,linkSync,lstatSync,mkdtempSync,openSync,rmSync} from 'node:fs';
 import {join,isAbsolute} from 'node:path';
@@ -8,13 +8,13 @@ function fail(cliCode,message){throw Object.assign(Error(message),{cliCode});}
 function unavailable(){fail('INBOX_STORAGE','请在当前用户独占的本机目录保存进度，检查文件权限和完整性。');}
 function conflict(){fail('INBOX_CONFLICT','另一进程已更新清单，请重新读取后再处理。');}
 
-function location(directory,start){
+function location(directory,start,filename){
   if(typeof process.getuid!=='function'||typeof directory!=='string'||!isAbsolute(directory))unavailable();
   const owner=process.getuid();
   const privateToMe=s=>s?.uid===owner&&(s.mode&0o077)===0;
   const root=lstatSync(directory);
   if(!privateToMe(root)||!root.isDirectory())unavailable();
-  const file=join(directory,'review-inbox-v1.sqlite');
+  const file=join(directory,filename);
   const fileInfo=lstatSync(file,{throwIfNoEntry:false});
   if(fileInfo){
     if(!fileInfo.isFile()||!privateToMe(fileInfo)||fileInfo.nlink!==1)unavailable();
@@ -42,16 +42,16 @@ function withStore(file,write,run){
 
 // No transaction spans the HTTP scan. A losing process must discard its
 // proposed result, including a read racing a concurrent acknowledgement.
-export async function localInbox(client,directory,{start=false,action}={}){
-  const file=storage(()=>location(directory,start));
+async function localProgress(directory,filename,maximum,start,read){
+  const file=storage(()=>location(directory,start,filename));
   const old=start?null:storage(()=>withStore(file,false,db=>{
     const row=db.prepare('SELECT version,payload FROM progress WHERE id=1').get();
-    if(!Number.isSafeInteger(row?.version)||row.version<1||typeof row.payload!=='string'||row.payload.length>98304)unavailable();
+    if(!Number.isSafeInteger(row?.version)||row.version<1||typeof row.payload!=='string'||row.payload.length>maximum)unavailable();
     return {...row,state:JSON.parse(row.payload)};
   }));
-  const input=start?{start:true}:{state:old.state,...(action!==undefined?{action}:{})};
-  const {state,...result}=await client.reviewInbox(input);
+  const {state,result}=await read(old?.state,old?.version);
   const data=JSON.stringify(state);
+  if(typeof data!=='string'||data.length>maximum)unavailable();
   storage(()=>{
     if(start){
       // Install a complete file without ever replacing another reader's state.
@@ -77,4 +77,22 @@ export async function localInbox(client,directory,{start=false,action}={}){
     });
   });
   return result;
+}
+
+export async function localInbox(client,directory,{start=false,action}={}){
+  return localProgress(directory,'review-inbox-v1.sqlite',98304,start,async previous=>{
+    const {state,...result}=await client.reviewInbox(start?{start:true}:{state:previous,...(action!==undefined?{action}:{})});
+    return {state,result};
+  });
+}
+
+// The two stores share the atomic file lifecycle only. A digest neither
+// consumes a personal reminder nor grants the ability to open a receipt.
+export async function localDigestPage(directory,page,start,read){
+  if(!Number.isSafeInteger(page)||page<1||page>999999)fail('INVALID_ARGUMENT','请核对事项清单页码。');
+  try{return await localProgress(directory,'digest-v1-'+page+'.sqlite',2*1024*1024,start,read);}
+  catch(error){
+    if(error.cliCode?.startsWith('INBOX_'))fail(error.cliCode.replace('INBOX_','DIGEST_'),error.message);
+    throw error;
+  }
 }

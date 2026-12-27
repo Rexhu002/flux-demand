@@ -68,7 +68,7 @@ async function grantsFor(client){
 
 // Read one authorized directory page. A digest covers only current analysis
 // signals. Personal reminders, experiment rows and project notes stay private.
-export async function projectDigest(client,company,page){
+export async function projectDigest(client,company,page,track=false){
   const grants=await grantsFor(client);
   if(!grants.has('project.context.read')||!grants.has('project.attention.read'))
     throw Object.assign(Error('需要项目上下文和事项索引授权。'),{cliCode:'MISSING_GRANT'});
@@ -84,10 +84,30 @@ export async function projectDigest(client,company,page){
     return {items,next:r.next};
   };
   const first=await directory(),projects=[],batches=[];
+  const scopes=new Map();
+  let tracker=null;
+  async function read(ids,options){
+    if(!track||options.page!==1)return client.attentionBatch(ids,options);
+    let result;
+    try{result=await client.attentionBatch(ids,{...options,track:true});}
+    catch(err){
+      if(err.status!==422)throw err;
+      throw Object.assign(Error('服务不支持事项对照或参数无效。请核对版本，暂用 digest 查看现状。'),{cliCode:'TRACKING_UNAVAILABLE',status:422});
+    }
+    requireMatch(!tracker||tracker===result.tracker);
+    tracker=result.tracker;
+    for(const id of ids){
+      const {scopeKey,seriesKey}=result.projects[id];
+      scopes.set(id,{scopeKey,seriesKey});
+    }
+    return result;
+  }
   const counts={review:0,wait:0,both:0,affected:0,noSource:0,noQuestions:0,partial:0};
   for(let start=0;start<first.items.length;start+=20){
     const group=first.items.slice(start,start+20),ids=group.map(p=>p.demandId);
-    const part=await collect(ids,options=>client.attentionBatch(ids,options),1);
+    // Compare all inspected signals before reducing to a display preview.
+    // Paging, grants and final version probes stay identical in both modes.
+    const part=await collect(ids,options=>read(ids,options),track?Infinity:1);
     batches.push({ids,revision:part.revision,next:part.next});
     for(const [i,p] of part.projects.entries()){
       projects.push({...p,title:group[i].title});
@@ -113,7 +133,7 @@ export async function projectDigest(client,company,page){
     questions:sum('total'),checked:sum('checked'),omitted:sum('omitted')};
   return {schemaVersion:1,view:'digest',company,page,next:first.next,scope:'active_analysis_page',
     state:!projects.length?'empty':coverage.scanned<projects.length?'partial':'scanned',counts,coverage,projects,batches,
-    collectedAt:new Date().toISOString(),consistency:'version_checked_reads',requiresHumanDecision:true};
+    ...(track?{tracker,scopes}:{}),collectedAt:new Date().toISOString(),consistency:'version_checked_reads',requiresHumanDecision:true};
 }
 
 function references(data,review){

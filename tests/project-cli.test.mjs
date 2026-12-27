@@ -17,7 +17,7 @@ async function run(command,env={},body,error){
     child.stdin.on('error',err=>{if(err.code!=='EPIPE')reject(err);});
     child.stdin.end(input);
   });
-  for(const key of ['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_TOKEN','LOCAL_FLOWDESK_READER','LOCAL_FLOWDESK_INBOX_DIR'])if(env[key])assert.ok(!(stdout+stderr).includes(env[key]));
+  for(const key of ['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_TOKEN','LOCAL_FLOWDESK_READER','LOCAL_FLOWDESK_INBOX_DIR','LOCAL_FLOWDESK_DIGEST_DIR'])if(env[key])assert.ok(!(stdout+stderr).includes(env[key]));
   assert.equal(status,error?1:0,stderr);
   if(error){
     assert.equal(stdout,'');
@@ -96,6 +96,50 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     assert.equal((await signalsOnly('digest 2')).state,'empty');
     await signalsOnly('digest 0',null,'INVALID_ARGUMENT');
     await signalsOnly('digest 1 --all',null,'INVALID_ARGUMENT');
+    const one=await signalsOnly('digest-changes --start');
+    assert.equal(one.items[0].receipt,signals.items[0].receipt);
+    const two=await signalsOnly('digest-changes',one.checkpoint);
+    assert.equal(two.totals.unchanged,1);
+    assert.deepEqual(two.items,[]);
+    const reopened=await signalsOnly('digest-changes --include-unchanged',one.checkpoint);
+    assert.equal(reopened.items[0].reason,'unchanged');
+    assert.equal(reopened.items[0].receipt,one.items[0].receipt);
+    assert.deepEqual(reopened.checkpoint.entries,two.checkpoint.entries);
+    await signalsOnly('digest-changes --start --include-unchanged',null,'INVALID_ARGUMENT');
+    const empty=await signalsOnly('digest-changes --start 2');
+    assert.equal((await signalsOnly('digest-changes',empty.checkpoint)).page,2);
+    await signalsOnly('digest-changes 2',null,'INVALID_ARGUMENT');
+    await signalsOnly('digest-changes --start 0',null,'INVALID_ARGUMENT');
+    await signalsOnly('digest-changes',one,'CHECKPOINT_INVALID');
+    await signalsOnly('digest-changes','sensitive','INVALID_INPUT');
+    await get('digest-changes --start',null,'MISSING_GRANT');
+    await signalsOnly('digest-changes --local --start',null,'READER_REQUIRED');
+    const dir=mkdtempSync(join(tmpdir(),'digest-cli-'));
+    try{
+      const env={LOCAL_FLOWDESK_URL:url,LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_TOKEN:apps.signals,
+        LOCAL_FLOWDESK_READER:'reader-for-cli',LOCAL_FLOWDESK_DIGEST_DIR:dir};
+      const cmd='digest-changes --local';
+      await run(cmd,env,null,'DIGEST_MISSING');
+      assert.equal((await run(cmd+' --start',env)).state,'scanned');
+      const preview=await run(cmd,env);
+      assert.equal(preview.saved,false);
+      assert.equal(preview.checkpoint,undefined);
+      const summary=await run(cmd+' 1 --summary',env);
+      assert.equal(summary.totals.unchanged,1);
+      assert.doesNotMatch(JSON.stringify(summary),/checkpoint|receipt|advance|pin|demandId|[a-f0-9]{64}/);
+      const open=await run(cmd+' 1 --include-unchanged',env);
+      assert.equal(open.items[0].reason,'unchanged');
+      assert.deepEqual(open.advance,preview.advance);
+      assert.equal(open.saved,false);
+      const expanded=await run(cmd+' --include-unchanged --summary',env);
+      assert.match(expanded.text,/提示未变.*AD-1001/);
+      assert.doesNotMatch(JSON.stringify(expanded),/checkpoint|receipt|advance|pin|demandId|[a-f0-9]{64}/);
+      await run(cmd+' --start --include-unchanged',env,null,'INVALID_ARGUMENT');
+      await run(cmd+' --advance --include-unchanged',env,preview.advance,'INVALID_ARGUMENT');
+      assert.equal((await run(cmd+' --advance',env,preview.advance)).saved,true);
+      await run(cmd+' --advance',env,preview.advance,'DIGEST_STALE');
+      await run(cmd+' --advance --summary',env,null,'INVALID_ARGUMENT');
+    }finally{rmSync(dir,{recursive:true,force:true});}
     await signalsOnly('question 1001 '+signals.items[0].receipt,null,'HTTP_403');
     await get('digest',null,'MISSING_GRANT');
     const daily=await get('inspect 1001');
