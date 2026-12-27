@@ -386,3 +386,35 @@ test('check revalidates a menu or a draft once and reports next steps and change
   await h.save({...h.rows[0],visibility:'private'});
   await assert.rejects(read({check:latest}),{status:404});
 });
+
+test('an in-flight refresh keeps the explicit choice even if the host edits the previous file in memory',async t=>{
+  const h=await setup(t);
+  await h.capture(1);await h.capture(1,later);
+  const options=await h.client().reviewReport(selection('1'));
+  const first=await h.client().reviewReport({choose:options,picks:{1:1}});
+  const other=await h.client().reviewReport({choose:options,picks:{1:2}});
+  const pinned=first.items[0].selected.note.id;
+  let changed=false;
+  const app=h.client(0,async(u,o)=>{
+    if(!changed&&u.pathname.endsWith('review-report')){
+      changed=true;
+      first.items[0]=other.items[0];
+    }
+    return agentApi(new Request(u,o),h.db,h.env);
+  });
+  const refreshed=await app.reviewReport({refresh:first});
+  assert.equal(refreshed.items[0].selected.note.id,pinned);
+  assert.deepEqual(refreshed.updates.items,[]);
+});
+
+test('the caller can reuse a selection immediately, including before the optional module is loaded',async t=>{
+  const h=await setup(t,2);
+  await h.capture(1);await h.capture(2);
+  const selectionAtClick=selection('1');
+  const app=h.client();
+  const first=app.reviewReport(selectionAtClick);
+  selectionAtClick.items[0].demandId='2';
+  const second=app.reviewReport(selectionAtClick);
+  const answers=await Promise.all([first,second]);
+  assert.deepEqual(answers.map(r=>r.items[0].demandId),['1','2']);
+});

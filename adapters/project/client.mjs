@@ -330,8 +330,11 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     const {reviewInbox}=await import('./review-inbox.mjs');
     return reviewInbox(client,base.origin,company,token,reviewReader,input);
   },async reviewReport(input){
+    // The host may reuse its selection or replace a watch while the
+    // optional module loads or a refresh is reading multiple revisions.
+    const snapshot=structuredClone(input);
     const {reviewReport}=await import('./review-report.mjs');
-    return reviewReport(api,base.origin,company,token,input);
+    return reviewReport(api,base.origin,company,token,snapshot);
   },async inspect(id){
     requireId(id);
     const {inspectProject}=await import('./inspect.mjs');
