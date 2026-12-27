@@ -425,6 +425,7 @@ globalThis.ProjectBrief=(()=>{
     async function load(action='read',n=page,verifyPin=null,pinRetried=false){
       if(!safe())return;
       const id=++ticket,q=chosen(),prior=reference(q);
+      retry=null;
       const history=['topic','reference','all','brief'].includes(action);
       const fromAllQuestions=action==='all-questions';
       if(fromAllQuestions){
@@ -677,6 +678,7 @@ globalThis.ProjectBrief=(()=>{
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden)return;
       if(deniedDirect||(staleDirect&&!selectionPin))return;
+      if(node.querySelector('[data-vb=resume]')&&retry){void retry();return;}
       if(['reference','brief'].includes(mode))void load(mode);
       else void refresh();
     },{signal});

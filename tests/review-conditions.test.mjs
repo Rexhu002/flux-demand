@@ -177,6 +177,8 @@ async function attention(h,row){
   const batch=async()=>(await json(h.call('/api/project-memory?view=attention&ids=1'))).projects;
   const {version}=await json(h.call('/api/project-memory?id=1'));
   const ui={demoMode:false,rows:[row],companyId:'default',location:{origin:'https://flowdesk.example'},URL,URLSearchParams,
+    // The personal review board listens for visibility changes to expire navigation hints.
+    document:Object.assign(new EventTarget(),{hidden:false}),
     workspaceState:{access:{managementRole:'superadmin',demandVersions:{1:version}}},
     ProjectSpace:{userKey:()=>'fixture',read:()=>[]},ProjectFocus:focus,FlowMemory,FlowMemoryStore:{attention:batch},
     projectProgress:{active:()=>true,one:()=>({row,recorded:[]})},ProjectInbox:{canTalk:()=>false,topicsUnavailable:()=>false},

@@ -145,8 +145,21 @@ module.exports=async function drafts({url,password,client,snapshot,result,owner}
     await directory.screenshot({path:join(out,'today-late-grant.png'),animations:'disabled'});
     await inspect.click();
     await q('[data-vb-slot]').getByText(/依据已有修订/).waitFor();
+    const returning=requests.length;
     await page.goBack();
-    await load(false);
+    // Returning from a question restores the requested coverage. Both batches
+    // must be authorized again before focus returns to the original link.
+    await inspect.and(q(':focus')).waitFor();
+    assert.equal(await more.isVisible(),false);
+    const batchesRead=requests.slice(returning).filter(([,path,p])=>
+      path==='/api/agent/v1/analysis-results'&&p.get('view')==='attention'&&p.has('ids'))
+      .map(([, ,p])=>p.get('ids').split(','));
+    assert.deepEqual(batchesRead.map(ids=>ids.length),[12,1]);
+    assert.deepEqual(batchesRead[1],['1001']);
+    assert.equal(new Set(batchesRead.flat()).size,13);
+    assert.doesNotMatch(await directory.innerText(),/分析回传未启用|读取失败/);
+    assert.match(await entry.innerText(),/线索有效率/);
+    assert.deepEqual(errors,[]);
     await batches(true,db.revision+3);
     await load(true);
     await directory.screenshot({path:join(out,'today-early-grant.png'),animations:'disabled'});
