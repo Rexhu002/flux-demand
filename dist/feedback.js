@@ -4,7 +4,15 @@ const feedbackStates=['待跟进','跟进中','已处理'];
 const feedbackFilter={status:['待跟进','跟进中'],owner:[]};
 let savedFeedbackId='',feedbackDialogAbort=null;
 function feedbackNetworkError(ex){
-  return Boolean(ex instanceof TypeError||(!ex?.status&&!ex?.code));
+  if(!ex||typeof ex!=='object'||Number(ex.status)>0)return false;
+  const name=String(ex.name||'');
+  const msg=String(ex.message||'').trim();
+  const code=String(ex.code||'').trim().toUpperCase().replace(/-/g,'_');
+  const kind=String(ex.kind||ex.type||ex.category||ex.errorType||'').trim().toLowerCase().replace(/-/g,'_');
+  if(ex.isNetworkError===true||ex.networkError===true||ex.network===true||ex.offline===true||name==='NetworkError')return true;
+  if(kind==='network'||kind==='network_error'||kind==='network_offline'||kind==='offline')return true;
+  if(/^(NETWORK(_ERROR|_OFFLINE)?|ERR_NETWORK(_CHANGED)?|OFFLINE|FETCH_ERROR|FETCH_FAILED|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_(REFUSED|RESET|CLOSED|ABORTED)|ERR_NAME_NOT_RESOLVED|ECONNREFUSED|ECONNRESET|ENOTFOUND|ENETUNREACH|EHOSTUNREACH)$/.test(code))return true;
+  return Boolean((ex instanceof TypeError||name==='TypeError')&&/failed to fetch|fetch failed|networkerror|network\s*(request\s*)?(error|failed)|^load failed\.?$|internet connection appears to be offline|network connection was lost|net::err_/i.test(msg));
 }
 function focusFeedbackControl(el,fallback){
   const pick=node=>{
@@ -400,7 +408,7 @@ document.addEventListener('submit',async e=>{
     const rawMsg=String(ex?.message||'保存失败').trim();
     const hardFail=Boolean(ex?.status===401||ex?.status===403||workspaceState?.access?.publicReadOnly||workspaceState?.access?.restricted);
     const alreadyExplained=/已保留|未自动重发/.test(rawMsg);
-    error.textContent=alreadyExplained?rawMsg:rawMsg+(/[。！？.!?]$/.test(rawMsg)?'':'。')+'本次尚未保存，已保留你的文字，未自动重发。';
+    error.textContent=!(Number(ex?.status)>=400)||alreadyExplained?rawMsg:rawMsg+(/[。！？.!?]$/.test(rawMsg)?'':'。')+(Number(ex?.status)>=500?'无法确认是否已保存，已保留你的文字，未自动重发，请刷新确认后再试。':'本次尚未保存，已保留你的文字，未自动重发。');
     if(hardFail){
       for(const btn of form.querySelectorAll('[type="submit"]'))btn.disabled=true;
       focusFeedbackControl(error,form.querySelector('.actions [data-close]'));

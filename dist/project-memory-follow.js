@@ -67,7 +67,17 @@ globalThis.ProjectMemoryFollow=(()=>{
       sourceMemory:{id:n.id,version:n.version},memoryKind:n.kind,afterSave});
   }
   const isSaving=form=>Boolean(form&&(form.inert||form.hasAttribute('data-editor-saving')));
-  const isNetworkError=err=>Boolean(err instanceof TypeError||(!err?.status&&err?.code!=='MEMORY_SOURCE_CHANGED'));
+  const isNetworkError=err=>{
+    if(!err||typeof err!=='object'||Number(err.status)>0||err.code==='MEMORY_SOURCE_CHANGED')return false;
+    const name=String(err.name||'');
+    const msg=String(err.message||'').trim();
+    const code=String(err.code||'').trim().toUpperCase().replace(/-/g,'_');
+    const kind=String(err.kind||err.type||err.category||err.errorType||'').trim().toLowerCase().replace(/-/g,'_');
+    if(err.isNetworkError===true||err.networkError===true||err.network===true||err.offline===true||name==='NetworkError')return true;
+    if(kind==='network'||kind==='network_error'||kind==='network_offline'||kind==='offline')return true;
+    if(/^(NETWORK(_ERROR|_OFFLINE)?|ERR_NETWORK(_CHANGED)?|OFFLINE|FETCH_ERROR|FETCH_FAILED|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_(REFUSED|RESET|CLOSED|ABORTED)|ERR_NAME_NOT_RESOLVED|ECONNREFUSED|ECONNRESET|ENOTFOUND|ENETUNREACH|EHOSTUNREACH)$/.test(code))return true;
+    return Boolean((err instanceof TypeError||name==='TypeError')&&/failed to fetch|fetch failed|networkerror|network\s*(request\s*)?(error|failed)|^load failed\.?$|internet connection appears to be offline|network connection was lost|net::err_/i.test(msg));
+  };
   const isFocusable=el=>Boolean(el&&el.isConnected&&!el.disabled&&!el.hidden&&
     !el.closest('[hidden],[inert]')&&el.getClientRects().length);
   function ensureVisible(el,container){
