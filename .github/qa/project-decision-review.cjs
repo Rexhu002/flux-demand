@@ -86,8 +86,22 @@ async function verify({url,password,client,snapshot,result,owner}){
     assert.equal(receipt?.evidence.comparison.latest.id,a.id);
     console.log('PASS closed browser, two confirmed decisions, explicit opt-out, one reminder from the maintenance pass');
     await open('');
+    // The shortcut from Today is scoped to this project and this visit.
+    // Reading a receipt must not acknowledge it or change the normal inbox.
+    const shortcut=q('[data-vt-act=attention-1001]:visible').first(),reviewTab=q('[data-vt-act=tab-review]');
+    await shortcut.waitFor();
+    await reviewTab.click();
+    await shortcut.press('Enter');
+    await row().locator('.va-proof').getByText(note,{exact:false}).waitFor();
+    assert.equal((await feed()).items[0].disposition,'open');
+    await capture('01b-today-evidence');
+    await q('.v-crumb a[href="#projects"]').click();
+    await q('[data-vt-act=attention-1001]:focus').waitFor();
+    assert.equal(await reviewTab.getAttribute('aria-pressed'),'true');
     await q('[data-va-pending]').filter({hasText:'1 条复核'}).click();
     await row().getByText(/未关联 3 条 → 0 条/).waitFor();
+    assert.equal(await row().locator('[data-va=evidence]').getAttribute('aria-expanded'),'false');
+    console.log('PASS Today opens the single receipt without acknowledging it, restores focus and leaves normal inbox collapsed');
     await q('[aria-label=提醒类型]').selectOption('decisionReview');
     await row().locator('[data-va=evidence]').click();
     await row().getByText(note,{exact:false}).waitFor();
