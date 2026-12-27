@@ -68,22 +68,28 @@ function compare(prev,now,incomplete){
 
 const name=value=>Array.from(String(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,' ').replace(/\s+/g,' ').trim()).slice(0,48).join('');
 const priority=item=>item.reason==='replaced'?3:item.kind==='review'?0:item.reason==='to_wait'?1:2;
-const beijing=iso=>new Date(Date.parse(iso)+28800000).toISOString().slice(0,16).replace('T',' ');
+const beijing=iso=>new Date(Date.parse(iso)+28800000).toISOString().slice(0,19).replace('T',' ');
 const statuses={pending:'待产出',no_data:'已产出无数据',rendered_scope_only:'仅可见范围',partial:'部分覆盖',needs_review:'待复核',ready:'待复核'};
 const gaps={partial:'还有未查问题',no_source:'请核对来源授权',no_questions:'请核对本段分析回传'};
 function summary({page,next,mode,counts,coverage,totals,items,projects,since,collectedAt}){
-  const lines=[`实验事项 · 第 ${page} 页 · ${since?'与 '+beijing(since)+' 对照':'首次核对'} · 本次 ${beijing(collectedAt)}（北京时间）`,
-    `${coverage.projects} 个项目，已查 ${coverage.checked}/${coverage.questions} 题。当前 ${totals.review} 题待复核，${totals.wait} 题等数据。`];
+  const lines=[`实验事项 · 第 ${page} 页 · ${since?'与 '+beijing(since)+' 对照':'首次核对'} · 本次 ${beijing(collectedAt)}（北京时间）`];
+  if(!coverage.projects)return lines[0]+'\n本页暂无可见的实验中项目。请核对页码与授权范围，无法判断原有事项是否仍需复核。';
+  if(coverage.checked){
+    const range=counts.partial||counts.noSource||counts.noQuestions?'已查范围内':'当前';
+    lines.push(`${coverage.projects} 个项目，已查 ${coverage.checked}/${coverage.questions} 题。${range} ${totals.review} 题待复核，${totals.wait} 题等数据。`);
+  }else lines.push(`本页有 ${coverage.projects} 个项目，暂无可核对的本段分析回执，无法判断当前风险。`);
   if(mode!=='baseline'){
-    lines.push(`${totals.changed} 题新增或更新，${totals.unchanged} 题清单提示未变。`+
-      (totals.uncompared?`${totals.uncompared} 题缺少可比记录。`:''));
+    if(totals.changed||totals.unchanged)lines.push([totals.changed&&totals.changed+' 题新增或更新',
+      totals.unchanged&&totals.unchanged+' 题清单提示未变'].filter(Boolean).join('，')+'。');
+    if(totals.uncompared)lines.push(`${totals.uncompared} 题缺少可比记录。`);
     if(totals.unlisted)lines.push(`另有 ${totals.unlisted} 题本次未再列出，原因待核实。`);
     const resets=projects.filter(p=>p.comparison==='scope_changed').length;
     if(resets)lines.push(`${resets} 个项目的分段、来源或有效回执范围已变化，需按当前范围重新核对。`);
     if(projects.some(p=>p.comparison==='partial'))lines.push('两次巡检至少有一次未查全，仅对照已读取的事项。');
   }
-  if(counts.partial||counts.noSource||counts.noQuestions)
-    lines.push(`范围缺口 · ${counts.partial} 个项目未查完，${counts.noSource} 个无可见来源，${counts.noQuestions} 个本段暂无回执。`);
+  const missing=[counts.partial&&counts.partial+' 个项目未查完',counts.noSource&&counts.noSource+' 个项目无可见来源',
+    counts.noQuestions&&counts.noQuestions+' 个项目本段暂无回执'].filter(Boolean);
+  if(missing.length)lines.push('范围缺口 · '+missing.join('，')+'。');
   const details=projects.filter(p=>p.unlisted||p.comparison==='scope_changed'||p.state!=='scanned');
   for(const p of details.slice(0,3)){
     const tips=[gaps[p.state],p.comparison==='scope_changed'&&'需重新核对范围',p.unlisted&&p.unlisted+' 题未再列出'];
@@ -99,7 +105,7 @@ function summary({page,next,mode,counts,coverage,totals,items,projects,since,col
     const why=a.reason==='updated'?a.differences.map(d=>aspects[d]).join('、')+'有变':captions[a.reason];
     const pre=p.did?`空转 ${p.did.startDate} 至 ${p.did.baselineEnd}（${a.baseline.coveredDays}/${a.baseline.eligibleDays} 天） · 干预后 `:'';
     lines.push(`${which}${status&&status!==which?'（'+status+'）':''} · ${why} · ${where} · ${name(a.question.label)}`,
-      `  ${name(a.sourceLabel)} · ${pre}${p.startDate} 至 ${p.endDate}（${a.coveredDays}/${a.eligibleDays} 天） · 水位 ${a.dataThrough||'未知'}`);
+      `  ${name(a.sourceLabel)} · ${pre}${p.startDate} 至 ${p.endDate}（${a.coveredDays}/${a.eligibleDays} 天） · ${a.dataThrough?'数据截至 '+a.dataThrough:'数据截止日未知'}`);
     if(a.check)lines.push(`  ${name(a.check.label)} ${a.check.value===null?'未知':a.check.value+name(a.check.unit)}`+
       (a.check.status==='unknown'&&a.check.value!==null?'（结论未知）':''));
     if(a.summary)lines.push('  '+name(a.summary));

@@ -109,6 +109,8 @@ test('same label, same Skill and explicit question retain independent DID and or
   const h=await fixture(t),read=h.client.digestChanges;
   const empty=await read();
   assert.equal(empty.projects[0].state,'no_questions');
+  assert.match(empty.text,/暂无可核对的本段分析回执/);
+  assert.doesNotMatch(empty.text,/0\/0 题|0 题待复核/);
   await h.submit('same','wait');
   await h.submit('same','review',{did:true,check:null});
   const a=await read({checkpoint:empty.checkpoint});
@@ -152,7 +154,8 @@ test('changes to the same segment discard old comparisons, including an A-B-A ed
   assert.equal(segment.projects[0].unlisted,null);
   assert.equal(segment.projects[0].comparison,'scope_changed');
   assert.equal(segment.projects[0].state,'no_questions');
-  assert.doesNotMatch(segment.text,/已恢复|质量通过/);
+  assert.match(segment.text,/第 2 段 · 请核对本段分析回传/);
+  assert.doesNotMatch(segment.text,/已恢复|质量通过|0\/0 题|0 题待复核|没有新增/);
 });
 
 test('only the current grant can supply a checkpoint and old project text never survives revocation',async t=>{
@@ -164,6 +167,8 @@ test('only the current grant can supply a checkpoint and old project text never 
   assert.equal(lost.projects[0].unlisted,null);
   assert.equal(lost.counts.noSource,1);
   assert.equal(lost.projects[0].comparison,'scope_changed');
+  assert.match(lost.text,/无可见来源/);
+  assert.doesNotMatch(lost.text,/0\/0 题|0 题待复核/);
   assert.doesNotMatch(JSON.stringify(lost),/unique-secret|模拟来源/);
   await h.toggle('author',true);
   await h.submit('after');
@@ -178,6 +183,8 @@ test('only the current grant can supply a checkpoint and old project text never 
   await h.save({...h.row,visibility:'private'});
   const hidden=await read({checkpoint:reset.checkpoint});
   assert.equal(hidden.state,'empty');
+  assert.match(hidden.text,/暂无可见的实验中项目/);
+  assert.doesNotMatch(hidden.text,/0\/0 题|0 题待复核/);
   assert.equal(hidden.checkpoint.entries.length,0);
   assert.doesNotMatch(JSON.stringify(hidden),/after|推荐卡|unique-secret|模拟来源|demandId/);
   await h.save({...h.row,visibility:'workspace'});
