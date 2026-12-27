@@ -98,6 +98,11 @@
 #project-space .vb-back-today{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid color-mix(in srgb,var(--forest) 34%,var(--vline));background:var(--surface);color:var(--forest);font-weight:600;cursor:pointer}
 #project-space .vb-back-today:hover{background:var(--leaf);border-color:var(--forest)}
 #project-space .vb-back-today:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+.vb-selection-actions:has([data-review-navigator]){flex:0 1 auto;min-width:0;max-width:100%}
+.vb-selection-actions [data-review-navigator]{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;flex:0 1 auto;min-width:0;max-width:100%;font-size:.84rem;line-height:1.5;color:color-mix(in srgb,var(--ink) 78%,var(--muted));font-variant-numeric:tabular-nums}
+.vb-selection-actions [data-review-navigator]>span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.vb-selection-actions [data-review-navigator]>span:first-child:nth-last-child(3){font-weight:600;color:var(--ink)}
+.vb-selection-actions:has([data-review-navigator]) :is(button,.outline,.vb-back-today),.vb-selection-actions [data-review-navigator]>span:nth-last-child(2){flex-shrink:0;white-space:nowrap}
 .vb-stale-notice{border:1px solid color-mix(in srgb,var(--accent) 36%,var(--vline));border-left:3px solid var(--accent-ink);background:color-mix(in srgb,var(--accent) 10%,var(--surface));color:var(--ink);font-size:.88rem;line-height:1.6}
 .vb-stale-notice>div:first-child,.vb-stale-notice>p{margin:0;min-width:0;flex:1 1 220px}
 .vb-stale-notice strong{color:var(--accent-ink);font-weight:640}
