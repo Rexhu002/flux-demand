@@ -69,7 +69,7 @@ async function grantsFor(client){
 // Only on a person's explicit request for a verified selection. The
 // materials reader has no batch grant. Keep its existing single-project
 // boundary and never read other projects to fill a directory page.
-export async function selectedQuestionIndex(client,items,verifyReport){
+export async function selectedQuestionIndex(client,items,verifyReport,lookup){
   if(!(await grantsFor(client)).has('project.analysis.read')){
     await verifyReport();
     return {state:'missing_grant',projects:[]};
@@ -84,11 +84,14 @@ export async function selectedQuestionIndex(client,items,verifyReport){
     }catch(error){active=false;throw error;}
     return results;
   }
+  // A single-project lookup retains every hint on the same bounded
+  // scan (at most eight single-project pages of 24 questions).
+  const limit=lookup?maxPages*24:previewSize;
   const projects=await readPairs(items,async({demandId:id,coverage})=>{
     const {projects:[project],revision,next}=await collect([id],options=>{
       requireMatch(active);
-      return client.attention(id,options);
-    },previewSize);
+      return client.attention(id,{page:options.page,revision:options.revision??lookup?.revision});
+    },limit);
     requireMatch(project.segment===coverage.segment);
     return {...project,revision,next};
   });

@@ -394,7 +394,8 @@ test('a linked decision uses paired observations for its reminder, never the ind
     skill:{id:'quality',version:'1'},question:{id:'quality',label:'线索有效率'},
     scope:{...e.ordinary,placements:e.placements,armIds:e.arms.map(a=>a.id),aggregation:'sid_macro_mean'},
     provenance:{provider:'test',jobRef:'opaque',coverage:'complete',dataThrough:day(7)},
-    facts:[{key:'valid',label:'有效率',unit:'%',values:{'arm-1':0,'arm-2':31.5}}],
+    // Keep this sentinel outside the seconds range of the event timestamp.
+    facts:[{key:'valid',label:'有效率',unit:'%',values:{'arm-1':0,'arm-2':81.5}}],
     qualityChecks:[],limitations:[],inferences:[],recommendations:[]});
   const parts=globalThis.ProjectSense.split('先不放量，等够三个完整日再看');
   assert.deepEqual(parts.map(p=>p.kind),['decision','action']);
@@ -416,6 +417,6 @@ test('a linked decision uses paired observations for its reminder, never the ind
   assert.equal(event.evidence.decision.id,decision.id);
   assert.equal(event.note.id,action.id);
   assert.equal(event.evidence.coverage.pairedDays,3);
-  assert.doesNotMatch(JSON.stringify(event),/31\.5|质量核对|opaque|有效率|analysisReceipt/);
+  assert.doesNotMatch(JSON.stringify(event),/81\.5|质量核对|opaque|有效率|analysisReceipt/);
   assert.equal((await json(h.call('/api/workspace'))).records.demands[0].state,'实验中');
 });

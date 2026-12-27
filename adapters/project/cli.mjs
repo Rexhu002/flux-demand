@@ -11,7 +11,7 @@ const help={
     'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['review-changes','review-daily','review-inbox','review-report --from id [id ...]',
     'review-report --pick id=number [id=number ...]','review-report --check [--questions]',
-    'review-report --verify [--text] [--questions]','review-report --refresh',
+    'review-report --verify [--text] [--questions]','review-report --topics id [revision]','review-report --refresh',
     'correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
@@ -64,6 +64,10 @@ async function execute([cmd,id,...rest]){
   if(cmd==='digest'){args(!rest.length);return client.digest({page:page(id)});}
   if(cmd==='review-report'){
     const read=()=>input(null,'report');
+    if(id==='--topics'){
+      args(project(rest[0])&&(rest.length===1||rest.length===2&&/^[a-f0-9]{64}$/.test(rest[1])));
+      return client.reviewReport({topics:await read(),demandId:rest[0],revision:rest[1]});
+    }
     if(id==='--check'||id==='--verify'){
       args(new Set(rest).size===rest.length&&rest.every(v=>v==='--questions'||id==='--verify'&&v==='--text'));
       return client.reviewReport({[id.slice(2)]:await read(),...(rest.includes('--questions')?{questions:true}:{})});
@@ -209,7 +213,7 @@ try{
     hint[409]=process.argv[3]==='--verify'?'讨论稿依据已变化，请用 review-report --refresh 重新核对后再引用。':
       '所选项目、约定或依据已变化，请重新读取后再选。';
     hint[404]='请核对自托管服务版本、在跑项目和应用的可见范围。';
-    if(process.argv.includes('--questions')){
+    if(process.argv.includes('--questions')||process.argv[3]==='--topics'){
       hint[409]='讨论稿或同段分析在核对中有变化。请重新读取，若原稿已过期再更新原稿。';
       hint[403]='请核对本应用读取复核材料和单项目分析的授权。';
     }

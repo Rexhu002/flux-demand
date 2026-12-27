@@ -30,7 +30,7 @@ async function run(t,{count=2,company='team',grants=['project.analysis.read','pr
       excludedDates:d.excludedDates.filter(date=>date>=d.startDate&&date<=d.baselineEnd)};
     return writer.analysis(context,{schemaVersion:1,analysisId:'local-'+(++seq),demandId,segment:e.segment,
       generatedAt:new Date(at+seq).toISOString(),configVersion:e.configVersion,scope,
-      skill:{id:'quality',version:'1.2'},question:{id:question,label:'不应复制'+question},
+      skill:{id:'quality',version:'1.2'},...(question?{question:{id:question,label:'不应复制'+question}}:{}),
       provenance:{provider:'fixture',jobRef:'opaque-ref',coverage:type==='empty'?'no_data':wait?'pending':'complete',
         dataThrough:type==='wait'?null:day(7)},
       facts:wait?[]:[{key:'leads',label:'作业明细',unit:'%',values:{'arm-1':23,'arm-2':25}}],
@@ -85,6 +85,7 @@ test('missing access, no authorized source and no questions are distinct, with n
   const result=await verify(app,draft);
   assert.equal(result.state,'missing_grant');assert.deepEqual(result.projects,[]);
   assert.ok(result.text.includes(draft.text));assert.match(result.text,/未获.*分析读取/);
+  await assert.rejects(app.reviewReport({topics:draft,demandId:'1'}),{cliCode:'MISSING_GRANT'});
   assert.ok(calls.every(v=>!v.includes('analysis-results')));
   const g=await run(t,{scope:['1'],grants:['project.analysis.read']});
   await g.capture(1);await g.capture(2);
@@ -95,6 +96,101 @@ test('missing access, no authorized source and no questions are distinct, with n
   assert.match(empty.text,/无可读来源/);assert.match(empty.text,/暂无可读分析问题/);
   assert.doesNotMatch(empty.text,/未发现待办/);
   assert.doesNotMatch(empty.text,/风险 0|全部通过/);
+  assert.equal((await g.app.reviewReport({topics:preview,demandId:'1'})).state,'no_questions');
+  assert.equal((await g.app.reviewReport({topics:preview,demandId:'2'})).state,'no_source');
+});
+
+test('identical hints keep separate receipts and open names only for one selected project in the domain',async t=>{
+  const h=await run(t),reads=[];
+  await h.capture(1);await h.capture(2);
+  const draft=await h.app.reviewReport(selection('2','1'));
+  const cost=await h.submit(1,'cost'),link=await h.submit(1,'link');
+  await h.submit(1,'ready','ok');
+  await h.submit(1,'supply','wait',true);
+  await h.submit(2,'another');
+  const before=h.sql('SELECT total_changes() n');
+  const report=await verify(h.app,draft);
+  assert.equal(report.text.split('\n').filter(s=>s.includes('质量项待核对')).length,2);
+  assert.match(report.text,/2 题.*质量项待核对/);
+  assert.doesNotMatch(JSON.stringify(report),privateData);
+  const guide=await check(h.app,draft);
+  assert.match(guide.text,/--topics 1\b/);
+  assert.doesNotMatch(JSON.stringify(guide),privateData);
+  const client=h.client(0,(url,opts)=>{
+    if(url.pathname.endsWith('analysis-results'))reads.push([url.searchParams.get('view'),url.searchParams.get('demandId')]);
+    return h.send(url,opts);
+  });
+  const params={topics:draft,demandId:'1'};
+  const pending=client.reviewReport(params);
+  params.demandId='2';
+  const topics=await pending;
+  assert.deepEqual(reads,[['attention','1'],['attention','1']]);
+  assert.equal(topics.view,'review-report-topics');assert.equal(topics.scope,'in_domain_only');
+  assert.equal(topics.reportRevision,draft.revision);
+  assert.equal(topics.revision,report.projects[1].revision);
+  assert.equal(topics.demandId,'1');assert.equal(topics.segment,1);
+  assert.equal(topics.text,undefined);
+  assert.deepEqual(topics.items.map(i=>i.label),['不应复制link','不应复制cost','不应复制supply']);
+  assert.deepEqual(topics.items.map(i=>i.checkLabel),['业务原话','业务原话',null]);
+  assert.deepEqual(topics.items.slice(0,2).map(i=>i.receipt),[link.id,cost.id]);
+  assert.equal(topics.items[2].method,'did');
+  assert.equal(topics.items[2].kind,'wait');
+  assert.doesNotMatch(JSON.stringify(topics),/fixture-sid|another|只供内网|作业明细|opaque-ref|推断原文|推荐的动作|signature|qualityChecks|sourceLabel|figures/);
+  const p=topics.items[1],exact=await h.app.question('1',p.receipt,p.key);
+  assert.equal(exact.items[0].question.label,p.label);
+  assert.deepEqual(await client.reviewReport({topics:draft,demandId:'1',revision:topics.revision}),topics);
+  assert.deepEqual(h.sql('SELECT total_changes() n'),before);
+  await h.submit(1,'cost','ok');
+  await assert.rejects(client.reviewReport({topics:draft,demandId:'1',revision:topics.revision}),stale);
+  await assert.rejects(client.reviewReport({topics:draft,demandId:'2',revision:topics.revision}),stale);
+  const now=await client.reviewReport({topics:draft,demandId:'1'});
+  assert.notEqual(now.revision,topics.revision);
+  assert.deepEqual(now.items.map(i=>i.label),['不应复制link','不应复制supply']);
+});
+
+test('topic lookup rechecks the draft and the selected question index, even for a single label',async t=>{
+  const h=await run(t);
+  await h.capture(1);
+  const draft=await h.app.reviewReport(selection('1'));
+  await h.submit(1,'cost');
+  let touched=0;
+  const client=h.client(0,async(u,o)=>{
+    const reply=await h.send(u,o);
+    if(u.pathname.endsWith('analysis-results')&&!touched++)await h.submit(1,'cost','ok');
+    return reply;
+  });
+  const locate=topics=>client.reviewReport({topics,demandId:'1'});
+  await assert.rejects(client.reviewReport({topics:draft,demandId:'2'}),{cliCode:'INVALID_ARGUMENT'});
+  await assert.rejects(client.reviewReport({topics:draft,demandId:'1',questions:true}),{cliCode:'INVALID_ARGUMENT'});
+  await assert.rejects(locate({...draft,text:'changed'}),{cliCode:'REPORT_INVALID'});
+  assert.equal(touched,0);
+  await assert.rejects(locate(draft),stale);
+  assert.ok(touched>=2);
+  await h.capture(1,later);
+  await assert.rejects(locate(draft),stale);
+  const choose=await h.app.reviewReport(selection('1'));
+  await assert.rejects(locate(choose),{cliCode:'REPORT_INVALID'});
+});
+
+test('a legacy skill label stays local, with no nested source fields or misleading control characters',async t=>{
+  const h=await run(t);
+  await h.capture(1);
+  const draft=await h.app.reviewReport(selection('1'));
+  await h.submit(1,null);
+  const app=h.client(0,async(u,o)=>{
+    const reply=await h.send(u,o);
+    if(!u.pathname.endsWith('analysis-results'))return reply;
+    const data=await reply.json(),[risk]=data.items;
+    Object.assign(risk.question,{detail:'内部原文'});
+    Object.assign(risk.check,{label:'首项\u202e\n  需核对',notes:'内部说明'});
+    return Response.json(data);
+  });
+  const result=await app.reviewReport({topics:draft,demandId:'1'});
+  assert.equal(result.items[0].origin,'skill');
+  assert.equal(result.items[0].label,'quality');
+  assert.equal(result.items[0].checkLabel,'首项 需核对');
+  assert.doesNotMatch(JSON.stringify(result),/内部原文|内部说明|qualityChecks|sourceLabel|opaque-ref|\u202e/);
+  assert.doesNotMatch((await verify(app,draft)).text,/首项|内部原文|内部说明|\u202e/);
 });
 
 test('scan only signed choices, refuse stale sources and verify again across independent projects',async t=>{
@@ -171,6 +267,9 @@ test('distinguish confirmed empty from pending and preserve true totals even wit
   const brief=await check(h.app,draft);
   assert.match(brief.text,/另有 9 项未展开/);
   assert.doesNotMatch(brief.text,/不应复制|有效线索回执|[a-f0-9]{64}/);
+  const topics=await h.app.reviewReport({topics:draft,demandId:'1'});
+  assert.equal(topics.items.length,11);assert.equal(topics.omitted,0);
+  assert.equal(topics.next,null);
 });
 
 test('do not publish a clean assessment from malformed coverage, revoked sources or an expired report',async t=>{
@@ -217,6 +316,9 @@ test('a ninth page from multiple providers stays explicitly incomplete and can b
   assert.equal(project.checked,192);assert.equal(project.next,9);assert.equal(project.review,0);
   assert.match(snapshot.text,/192\/193 题.*尚未查完/);
   assert.doesNotMatch(snapshot.text,/未发现待办/);
+  const topics=await h.app.reviewReport({topics:draft,demandId:'1'});
+  assert.equal(topics.state,'partial');assert.equal(topics.next,9);
+  assert.equal(topics.revision,project.revision);assert.equal(topics.items.length,0);
   const tail=await h.app.attention(project.demandId,{page:project.next,revision:project.revision});
   assert.equal(tail.items[0].kind,'review');assert.equal(tail.next,null);
 });

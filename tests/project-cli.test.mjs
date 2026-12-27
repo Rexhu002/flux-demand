@@ -319,6 +319,16 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     const detailed=await run('review-report --verify --questions --text',analyst,prepared);
     assert.match(detailed,/相对变化 \+20\.00%/);assert.match(detailed,/质量项待核对/);
     assert.doesNotMatch(detailed,/mock-1|不可公开|sample-job|未关联记录|A1|B2/);
+    await run('review-report --topics 1001 --text',analyst,prepared,'INVALID_ARGUMENT');
+    await run('review-report --topics 1002',analyst,prepared,'INVALID_ARGUMENT');
+    await run('review-report --topics 1001',env,discussion,'MISSING_GRANT');
+    const topics=await run('review-report --topics 1001',analyst,prepared);
+    assert.equal(topics.items[0].label,'线索有效率');
+    assert.equal(topics.items[0].checkLabel,'未关联');
+    assert.deepEqual(await run('review-report --topics 1001 '+topics.revision,analyst,prepared),topics);
+    await run('review-report --topics 1001 '+'0'.repeat(64),analyst,prepared,'HTTP_409');
+    assert.doesNotMatch(JSON.stringify(topics),/mock-1|不可公开|sample-job|未关联记录|A1|B2|signature|相对变化/);
+    await run('review-report --verify',analyst,topics,'REPORT_INVALID');
     assert.match(discussion.text,/转化数/);assert.match(discussion.text,/相对变化 \+20\.00%/);
     assert.doesNotMatch(JSON.stringify(discussion),/先不放量|A1|B2|ticket|checkpoint|mock-1/);
     await run('review-report --verify',env,{...discussion,text:'sensitive'},'REPORT_INVALID');
