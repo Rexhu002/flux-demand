@@ -110,14 +110,14 @@ async function verify({url,password,client,snapshot,result,owner}){
     assert.doesNotMatch(await modal.innerText(),/28\.4%|等待新一天/);
     await check();await shot('proof');
     const alternate=modal.locator('[data-va=alternate]');
-    await alternate.click();
+    await alternate.press('Enter');
     await modal.getByText('等待新一天的校验').waitFor();
     assert.match(await modal.innerText(),/原引用不变/);
     assert.doesNotMatch(await modal.innerText(),/31\.5%|28\.4%/);
-    await check();await shot('latest');
-    await alternate.click();
+    await visibleFocus('latest evidence');await check();await shot('latest');
+    await alternate.press('Enter');
     await modal.getByRole('cell',{name:'31.5%',exact:true}).waitFor();
-    await close();
+    await visibleFocus('original evidence');await close();
     console.log('PASS follow-up persisted only after the second confirmation, subsequent pending results cannot replace the pinned receipt');
     await card(d).locator('[data-va=week]').click();
     const picks=modal.locator('.va-pick input');
