@@ -612,15 +612,15 @@ globalThis.ProjectBrief=(()=>{
     const different=q=>requested&&q?.key===requested.key&&q.latestAttempt.id!==requested.id;
     const canBackToday=()=>Boolean(openedFromToday&&globalThis.ProjectToday?.hasReturn?.());
     const backTodayHtml=()=>canBackToday()?btn('back-today','<span aria-hidden="true">←</span> 返回今日','outline vb-back-today'):'';
-    function focusIntoView(el){
-      if(!el)return;
+    function focusIdle(){
       const cur=document.activeElement;
-      const idle=!cur||cur===document.body||cur===document.documentElement||node.contains(cur);
-      if(idle){
-        el.focus({preventScroll:true});
-        if(globalThis.ProjectSpace?.revealFocused)ProjectSpace.revealFocused(el);
-        else el.scrollIntoView({block:'nearest'});
-      }
+      return !cur||cur===document.body||cur===document.documentElement||node.contains(cur);
+    }
+    function focusIntoView(el){
+      if(!el||!focusIdle())return;
+      el.focus({preventScroll:true});
+      if(globalThis.ProjectSpace?.revealFocused)ProjectSpace.revealFocused(el);
+      else el.scrollIntoView({block:'nearest'});
     }
     function validateSelection(data,expectedPin){
       if(!data||data.schemaVersion!==1||data.company!==companyId||data.view!=='questions'||
@@ -832,7 +832,7 @@ globalThis.ProjectBrief=(()=>{
           cards=matchedData.items.map(item=>({...item,reviewEnabled:matchedData.reviewEnabled===true}));
           active=matched.key;
           node.hidden=false;paint();
-          if(action==='legacy-pin')node.scrollIntoView({block:'nearest'});
+          if(action==='legacy-pin'&&focusIdle())node.scrollIntoView({block:'nearest'});
           return chosen();
         }
         if(!history){staleDirect=null;staleDirectKind='';selection=null;deniedDirect=false;}
@@ -889,7 +889,7 @@ globalThis.ProjectBrief=(()=>{
         }
         node.hidden=false;paint();
         if(fromAllQuestions)focusIntoView(node.querySelector('[data-vb-question][aria-pressed=true]')||node.querySelector('h2'));
-        else if(action==='open'&&target&&chosen())node.scrollIntoView({block:'nearest'});
+        else if(action==='open'&&target&&chosen()&&focusIdle())node.scrollIntoView({block:'nearest'});
         if(!history)return chosen();
       }catch(error){
         if(!live()||id!==ticket)return;
