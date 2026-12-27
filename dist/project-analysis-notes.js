@@ -47,9 +47,12 @@ globalThis.ProjectAnalysisNotes=(()=>{
     el.focus({preventScroll:true});
     if(globalThis.ProjectSpace?.revealFocused)ProjectSpace.revealFocused(el);
     else reveal(el);
-    if(!isUnoccluded(el)){
-      reveal(el);
-      if(globalThis.ProjectSpace?.revealFocused&&!isUnoccluded(el))ProjectSpace.revealFocused(el);
+    const toast=document.querySelector('#toast.show');
+    const tr=toast?.getBoundingClientRect(),r=el.getBoundingClientRect();
+    const nearToast=Boolean(tr&&tr.width>0&&tr.height>0&&r.bottom>tr.top-8&&r.top<tr.bottom+8);
+    if(nearToast||!isUnoccluded(el)){
+      el.scrollIntoView({block:r.height>innerHeight-120?'start':'center',inline:'nearest'});
+      if(globalThis.ProjectSpace?.revealFocused)ProjectSpace.revealFocused(el);
     }
     return document.activeElement===el;
   }
