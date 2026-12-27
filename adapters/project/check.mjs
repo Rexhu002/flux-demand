@@ -22,9 +22,10 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false,
       actions:['project.context.read','project.memory.read','project.analysis.read','project.review.read','project.memory.lookup']},
     {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
   const candidate=corrections?randomUUID():null;
-  const preparer=materials?randomUUID():null;
-  if(preparer)apps.push({id:'review-kit',company,label:'复核材料演练',demandIds,token:preparer,
-    actions:['project.context.read','project.memory.read','project.review.read'],reviewMaterials:true});
+  const preparer=materials?randomUUID():null,analyst=materials?randomUUID():null;
+  if(preparer)for(const token of [preparer,analyst])apps.push({id:token===analyst?'review-analysis':'review-kit',
+    company,label:'复核材料演练',demandIds,token,reviewMaterials:true,
+    actions:['project.context.read','project.memory.read','project.review.read',...(token===analyst?['project.analysis.read']:[])]});
   if(candidate)apps.push({id:'corrections',company,label:'模拟订正工具',demandIds,token:candidate,
     actions:['project.context.read','project.corrections.preview']});
   const app=spawn(process.execPath,['server/local.mjs'],{cwd:new URL('../../',import.meta.url),env:{
@@ -113,7 +114,7 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false,
     assert.equal(digest.projects[0].items[0].key,card.key);
     await assert.rejects(index.evidence('1001',pointer.receipt),{status:403});
     console.log('PASS read-only project signal digest with no permission for underlying results');
-    await visit?.({url,password,owner,client,snapshot,result,apps:{token,reader,proposer,evidenceReader,signals,...(preparer?{preparer}:{}),...(candidate?{candidate}:{})}});
+    await visit?.({url,password,owner,client,snapshot,result,apps:{token,reader,proposer,evidenceReader,signals,...(preparer?{preparer,analyst}:{}),...(candidate?{candidate}:{})}});
   }finally{
     if(app.exitCode===null&&app.signalCode===null){const exit=once(app,'close');app.kill();await exit;}
     await rm(dir,{recursive:true,force:true});

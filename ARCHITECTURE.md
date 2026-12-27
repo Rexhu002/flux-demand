@@ -6,6 +6,8 @@
 
 自托管授权应用经 [域内客户端](adapters/project/review-report.mjs) 查询 [所选实验](server/review-report.mjs)。[项目通道](server/agent-projects.mjs) 逐项调用与 [单条追溯](server/review-trace.mjs) 相同的内部读取，复用 [草稿](server/review-draft.mjs) 的全部比较、日期和成本口径。返回前用一个 SQLite 查询复查所选项目、约定、变更记录与证据来源。发布、审批、个人状态和外部查询均独立。见[使用流程](scripts/实验复核汇报.md)与[跨项目回归](tests/review-report.test.mjs)。
 
+可选的同段问题核对在域内执行。[检查器](adapters/project/inspect.mjs) 复用原有单项目事项接口及版本分页，最多同时读取两项。它在两次问题索引读取之间复验整稿，保留当次可读范围和未查完的位置。两类读取分别授权，没有跨接口事务。见[独立问题回归](tests/review-questions.test.mjs)。
+
 ### V2.3 无浏览器复核与项目感知
 
 | 入口 | 数据边界与改动位置 | 模拟验收 |

@@ -27,7 +27,7 @@ async function run(command,env={},body,error){
     return;
   }
   assert.equal(stderr,'');
-  if(command==='review-report --verify --text'||command==='review-report --check')return stdout;
+  if(command.startsWith('review-report --check')||command.startsWith('review-report --verify')&&command.includes('--text'))return stdout;
   return JSON.parse(stdout);
 }
 
@@ -302,6 +302,23 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     assert.deepEqual(await run('review-report 1001',env),discussion);
     assert.deepEqual(discussion.items[0].figures.comparisons,packet.draft.facts.comparisons);
     assert.equal(await run('review-report --verify --text',env,discussion),discussion.text+'\n');
+    const scoped=await run('review-report --verify --questions',env,discussion);
+    assert.equal(scoped.view,'review-report-questions');assert.equal(scoped.state,'missing_grant');
+    assert.match(scoped.text,/未获项目分析读取权限/);
+    assert.equal(await run('review-report --verify --text --questions',env,discussion),scoped.text+'\n');
+    assert.doesNotMatch(await run('review-report --check --questions',env,discussion),/相对变化/);
+    await run('review-report --verify --questions --questions',env,discussion,'INVALID_ARGUMENT');
+    await run('review-report --check --text --questions',env,discussion,'INVALID_ARGUMENT');
+    await run('review-report --verify --questions',env,scoped,'REPORT_INVALID');
+    const analyst={...env,LOCAL_FLOWDESK_TOKEN:apps.analyst};
+    await run('review-report --verify --questions',analyst,discussion,'REPORT_INVALID');
+    const prepared=await run('review-report 1001',analyst);
+    const guideWithQuestions=await run('review-report --check --questions',analyst,prepared);
+    assert.match(guideWithQuestions,/AD-1001.*需核对 1/);
+    assert.doesNotMatch(guideWithQuestions,/相对变化|推算日均/);
+    const detailed=await run('review-report --verify --questions --text',analyst,prepared);
+    assert.match(detailed,/相对变化 \+20\.00%/);assert.match(detailed,/质量项待核对/);
+    assert.doesNotMatch(detailed,/mock-1|不可公开|sample-job|未关联记录|A1|B2/);
     assert.match(discussion.text,/转化数/);assert.match(discussion.text,/相对变化 \+20\.00%/);
     assert.doesNotMatch(JSON.stringify(discussion),/先不放量|A1|B2|ticket|checkpoint|mock-1/);
     await run('review-report --verify',env,{...discussion,text:'sensitive'},'REPORT_INVALID');

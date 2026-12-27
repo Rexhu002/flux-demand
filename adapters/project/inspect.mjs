@@ -66,6 +66,40 @@ async function grantsFor(client){
   return new Set(capabilities.actions);
 }
 
+// Only on a person's explicit request for a verified selection. The
+// materials reader has no batch grant. Keep its existing single-project
+// boundary and never read other projects to fill a directory page.
+export async function selectedQuestionIndex(client,items,verifyReport){
+  if(!(await grantsFor(client)).has('project.analysis.read')){
+    await verifyReport();
+    return {state:'missing_grant',projects:[]};
+  }
+  // A full selection can have eight projects. Limit round trips to two
+  // concurrent reads, retaining order. Do not start more pages on failure.
+  let active=true;
+  async function readPairs(rows,read){
+    const results=[];
+    try{
+      for(let i=0;i<rows.length;i+=2)results.push(...await Promise.all(rows.slice(i,i+2).map(read)));
+    }catch(error){active=false;throw error;}
+    return results;
+  }
+  const projects=await readPairs(items,async({demandId:id,coverage})=>{
+    const {projects:[project],revision,next}=await collect([id],options=>{
+      requireMatch(active);
+      return client.attention(id,options);
+    },previewSize);
+    requireMatch(project.segment===coverage.segment);
+    return {...project,revision,next};
+  });
+  // The report and attention index have distinct revisions. Bracket the
+  // second report read with an initial scan and a pinned reread per index.
+  // Page one's revision covers even a late question on the last page.
+  await verifyReport();
+  await readPairs(projects,({demandId,revision})=>client.attention(demandId,{revision}));
+  return {state:projects.every(p=>p.state==='scanned')?'scanned':'partial',projects};
+}
+
 // Read one authorized directory page. A digest covers only current analysis
 // signals. Personal reminders, experiment rows and project notes stay private.
 export async function projectDigest(client,company,page){
