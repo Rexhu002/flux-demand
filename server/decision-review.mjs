@@ -1,7 +1,7 @@
 // Compare one human decision to its own question, never to the newest
 // analysis of the project as a whole. No free text is interpreted as an
 // approval or a causal claim. The same projection serves the API and worker.
-import {analysisTopic,analysisSource,analysisIsLatest,analysisGrants,analysisShape,analysisDifferences} from './analysis-questions.mjs';
+import {analysisTopic,analysisSource,analysisSourceSet,analysisIsLatest,analysisGrants,analysisShape,analysisDifferences} from './analysis-questions.mjs';
 import {memoryCurrent,memoryWatchFields,memoryWatch} from './project-memory.mjs';
 import {reviewFence} from './experiment-review.mjs';
 
@@ -31,9 +31,35 @@ function decisionStandalone(company){
 
 const decisionTopic=`p.company=prior.company AND p.demand=prior.demand AND p.superseded=0 AND p.payload IS NOT NULL
   AND p.connector=prior.connector AND p.fingerprint=prior.fingerprint AND ${analysisTopic('p')}=${analysisTopic('prior')}`;
-const decisionPair=`${linkedDecision} AND prior.receipt=m.payload->>'$.analysisReceipt'
+const decisionScope=`${linkedDecision} AND prior.receipt=m.payload->>'$.analysisReceipt'
   AND prior.company=m.company AND prior.demand=CAST(m.demand AS TEXT) AND prior.segment=m.payload->>'$.segment'
-  AND prior.superseded=0 AND prior.payload IS NOT NULL AND ${decisionTopic} AND ${analysisSource}`;
+  AND prior.superseded=0 AND prior.payload IS NOT NULL AND ${decisionTopic}`;
+const decisionPair=`${decisionScope} AND ${analysisSource}`;
+
+// Fence a directory page against late results, including intervening risks
+// received out of order. Only related immutable attempts affect the fence.
+// Never return this index to the reader or use it as authority to read a note.
+export function decisionReviewIndex({company,service,apps},segment){
+  const allowed=['project.memory.lookup','project.analysis.read'].every(k=>service.actions.includes(k));
+  const grants=allowed?analysisGrants(apps,service.demandIds):[];
+  if(!grants.length)return {sql:'NULL',args:[]};
+  return {sql:`(SELECT json_group_array(json_array(thread,revision,last,n) ORDER BY seq) FROM (
+    SELECT m.seq,m.thread,m.revision,max(p.seq) last,count(*) n FROM project_memory m
+      JOIN project_analysis prior ON prior.company=m.company AND prior.demand=d.record_id
+        AND prior.receipt=m.payload->>'$.analysisReceipt'
+      JOIN project_analysis p ON p.company=prior.company AND p.demand=prior.demand
+        AND p.seq>prior.seq AND p.generated_at>=prior.generated_at
+    WHERE m.company=? AND m.demand=CAST(d.record_id AS INTEGER) AND ${memoryCurrent}
+      AND m.payload->>'$.segment'=${segment} AND ${decisionScope} AND ${analysisSourceSet}
+      AND EXISTS(SELECT 1 FROM project_memory a WHERE a.company=m.company AND a.demand=m.demand
+        AND a.kind IN ('action','hypothesis') AND a.private_to='' AND a.detached=0 AND a.state='open'
+        AND coalesce(a.payload->>'$.watchSilent',0)=0 AND a.payload->>'$.segment'=${segment}
+        AND a.payload->>'$.capture.id'=m.payload->>'$.capture.id'
+        AND NOT EXISTS(SELECT 1 FROM project_memory nx WHERE nx.company=a.company AND nx.demand=a.demand
+          AND nx.thread=a.thread AND nx.revision>a.revision)
+        AND NOT EXISTS(SELECT 1 FROM assigned f WHERE f.demand=a.demand AND f.thread=a.thread))
+    GROUP BY m.seq))`,args:[company,JSON.stringify(grants),company]};
+}
 
 // Resolve the head again during acknowledgement so a late revision
 // cannot be marked as read by a click on an older analysis.
@@ -197,7 +223,7 @@ async function intermediateRisk(db,anchor,origin){
 
 // One indexed head per note. Rank BEFORE checking coverage or comparability:
 // a newer incomplete attempt cannot be skipped to obtain a nicer result.
-export async function readDecisionChanges(db,{company,id,scope,apps,ref,principal,sequences}){
+export async function readDecisionChanges(db,{company,id,scope,apps,ref,refs,principal,sequences}){
   const background=!!sequences;
   const grants=analysisGrants(apps,[id]);
   if(!grants.length)return [];
@@ -208,7 +234,8 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,principa
       WHERE ${company==='default'?'':'f.company_id=m.company AND '}f.collection='feedback'
         AND f.payload->>'$.demandId'=m.demand AND f.payload->>'$.sourceMemory.id'=m.thread)
     AND NOT EXISTS(SELECT 1 FROM project_review_events old JOIN project_memory first ON first.seq=old.memory_seq
-      WHERE first.company=m.company AND first.demand=m.demand AND first.thread=m.thread)`:'m.thread=? AND m.revision=?';
+      WHERE first.company=m.company AND first.demand=m.demand AND first.thread=m.thread)`:
+    refs?'(m.thread,m.revision) IN (SELECT value->>0,value->>1 FROM json_each(?))':'m.thread=? AND m.revision=?';
   const query=`FROM project_memory m
     JOIN (SELECT d.record_id,d.record_version,d.payload${company==='default'?'':',d.company_id'}
       ${scope.sql} AND d.payload->>'$.state'='实验中') d ON d.record_id=CAST(m.demand AS TEXT)
@@ -218,7 +245,8 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,principa
     WHERE m.company=? AND m.demand=? AND ${selection} AND ${memoryCurrent}
       AND m.payload->>'$.segment'=${segment} AND ${decisionPair}
       ${background?'AND p.seq<>prior.seq':''}`;
-  const args=[...scope.args,company,Number(id),...(background?[principal,JSON.stringify(sequences)]:[ref.id,ref.version]),JSON.stringify(grants)];
+  const keys=background?[principal,JSON.stringify(sequences)]:refs?[JSON.stringify(refs.map(n=>[n.id,n.version]))]:[ref.id,ref.version];
+  const args=[...scope.args,company,Number(id),...keys,JSON.stringify(grants)];
   const {results}=await db.prepare(`SELECT m.seq,m.thread,m.revision,m.at,d.record_version demandVersion,
     prior.seq originalSeq,p.seq triggerSeq,${decisionShapes} ${memoryWatchFields(company)}
     ${background?`, ${stamp} stamp,m.payload->>'$.text' decisionText,
@@ -245,8 +273,9 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,principa
       if(!history.has(r.originalSeq))history.set(r.originalSeq,await intermediateRisk(db,anchor,r));
       risk=history.get(r.originalSeq);
       if(risk)result.intermediate=risk.comparison;
-      // Revalidate access and head after the paged read.
-      if(!background&&!(await db.prepare('SELECT 1 '+anchor.sql).bind(...anchor.args).all()).results.length)continue;
+      // Directory batches revalidate every source and the whole set of
+      // immutable receipts together in their final paged SELECT.
+      if(!background&&!refs&&!(await db.prepare('SELECT 1 '+anchor.sql).bind(...anchor.args).all()).results.length)continue;
     }
     if(background&&comparison.state!=='changed'&&!risk)continue;
     // Fence on the head seen at scan time, even when another, earlier

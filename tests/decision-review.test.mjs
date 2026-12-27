@@ -22,7 +22,7 @@ async function setup(t,{row=experiment({did:false,last:6}),extra=[],env={},actor
   const app=(id,actions)=>({id,company:'default',token:crypto.randomUUID(),label:'演练'+id,demandIds:['1'],actions});
   const writer=app('writer',['project.context.read','analysis.submit']);
   const reader=app('reader',granted),apps=[writer,reader,...extra.map((actions,i)=>app('partial'+i,actions))];
-  if(trace)reader.reviewMaterials=true;
+  if(trace)for(const a of apps.slice(1))a.reviewMaterials=true;
   const h=reviewHost(t,{actor,env:{FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps),...env}});
   await h.save(row);
   for(const a of apps)await json(h.call('/api/agent/v1/connectors',{connector:a.id,enabled:true,generation:''}));
@@ -698,4 +698,264 @@ test('ordinary decision evidence never replaces the live DID comparison or remov
   assert.match(ready.draft.body,/与当前 DID 的口径不同/);
   assert.match(ready.draft.body,/含研发确认/);
   assert.equal(held.state,'manual');assert.equal(held.draft,null);
+});
+
+const eligible=async(t,opts={})=>setup(t,{trace:true,row:experiment({did:false}),...opts});
+const inbox=h=>projectClient({...h.apps[1],url:origin,reviewReader:'reviewer'},
+  (u,o)=>agentApi(new Request(u,o),h.db,h.env));
+const watch=async(h,receipt,text='等够三天再看')=>(await h.capture(receipt,text,undefined,'先不放量'))[1];
+
+test('a risk in linked evidence reopens handled watches, invalidates old controls and never copies analysis data',async t=>{
+  const h=await eligible(t),a=await h.submit(approval),n=await watch(h,a);
+  const kit=inbox(h),first=await kit.reviewInbox({start:true});
+  const basis={state:first.state,action:{...first.controls[0],op:'acknowledge'}};
+  const closed=await Promise.all(['acknowledge','snooze','ignore'].map(op=>
+    kit.reviewInbox({...basis,action:{...basis.action,op}})));
+  const before=await kit.reviewDaily(),item=before.items[0];
+  assert.equal(item.state,'ready');assert.equal(item.decisionReview,undefined);
+  await h.submit({question:{id:'other',label:'另一题'}});
+  await kit.reviewBrief({revision:before.revision});
+  assert.equal((await kit.reviewDaily(before.checkpoint)).quiet,true);
+  const b=await h.submit();
+  const daily=await kit.reviewDaily(before.checkpoint);
+  assert.equal(daily.changedCount,1);
+  assert.equal(daily.currentRisks,1);
+  const [risk]=daily.items;
+  assert.equal(risk.priority,'risk');assert.equal(risk.state,'ready');
+  assert.deepEqual(risk.evidence,item.evidence);
+  assert.deepEqual(risk.reasons.map(r=>r.code),['condition_changed']);
+  assert.equal(risk.revision,item.revision);
+  assert.deepEqual(risk.decisionReview,{method:'ordinary',affected:1,signals:['quality'],
+    examples:[{note:{id:n.id,version:n.version},signals:['quality']}]});
+  assert.match(daily.text,/质量核查项转为需核对/);
+  assert.doesNotMatch(JSON.stringify(daily),/先不放量|等够三天|fixture-sid|opaque-job|未关联|推断内容|有效线索"|不进入提醒/);
+  for(const id of [a.id,b.id])assert.ok(!JSON.stringify(daily).includes(id));
+  const pin={note:risk.decisionReview.examples[0].note,revision:risk.revision};
+  assert.equal((await kit.reviewTrace('1',pin)).analysis.comparison.latest.id,b.id);
+  await assert.rejects(kit.reviewInbox(basis),{cliCode:'INBOX_STALE'});
+  await assert.rejects(kit.reviewBrief({revision:before.revision}),{status:409});
+  for(const {state} of closed){
+    const updated=await kit.reviewInbox({state});
+    assert.equal(updated.freshCount,1);assert.equal(updated.totals.pending,1);
+    assert.equal(updated.items[0].priority,'risk');
+    assert.doesNotMatch(JSON.stringify(updated.state),/quality|fixture|先不放量|未关联/);
+  }
+  await h.submit();
+  const repeat=await kit.reviewDaily(daily.checkpoint);
+  assert.equal(repeat.currentRisks,1);assert.equal(repeat.changedCount,0);
+  h.restart();
+  assert.equal((await kit.reviewDaily(repeat.checkpoint)).quiet,true);
+  assert.equal((await events(h)).items.length,0);
+});
+
+test('separate the latest pending or missing evidence from an intervening reversal, including for DID',async t=>{
+  const h=await eligible(t,{row:experiment()}),kit=h.inspector;
+  await watch(h,await h.submit(approval),'等干预后满三个完整日再复核');
+  const before=await kit.reviewDaily();
+  await h.submit({...approval,facts:[metric(18,12)]});
+  const changed=await kit.reviewDaily(before.checkpoint);
+  assert.equal(changed.currentRisks,1);
+  assert.deepEqual(changed.items[0].decisionReview.signals,['ordering']);
+  assert.equal(changed.items[0].method,'did');
+  assert.deepEqual(changed.items[0].evidence,before.items[0].evidence);
+  assert.match(changed.text,/与当前 DID 的口径不同/);
+  await h.submit(approval);
+  const back=await kit.reviewDaily(changed.checkpoint);
+  assert.equal(back.currentRisks,0);
+  assert.equal(back.items[0].priority,'recheck');
+  assert.deepEqual(back.items[0].decisionReview.signals,['history']);
+  assert.match(back.text,/期间曾出现/);
+  let prior=back;
+  for(const coverage of ['pending','no_data']){
+    await h.submit({...pending,provenance:{...pending.provenance,coverage,dataThrough:coverage==='pending'?null:day(7)}});
+    const now=await kit.reviewDaily(prior.checkpoint);
+    assert.equal(now.currentRisks,0);
+    assert.deepEqual(now.items[0].decisionReview.signals,[coverage,'history']);
+    assert.match(now.text,coverage==='pending'?/待产出/:/已产出无数据/);
+    assert.doesNotMatch(now.text,/组间高低次序反转/);
+    prior=now;
+  }
+});
+
+test('only ready same-capture watches contribute, even outside the latest example; manual and waiting watches do not',async t=>{
+  const h=await eligible(t),kit=h.inspector,original=await h.submit(approval);
+  await watch(h,original,'等满五个完整日再复核');
+  await watch(h,original,'等研发确认且满三个完整日再复核');
+  const before=await kit.reviewDaily();
+  await h.submit();
+  const held=await kit.reviewDaily(before.checkpoint);
+  assert.equal(held.changedCount,0);assert.equal(held.currentRisks,0);
+  const n=await watch(h,await h.submit(approval));
+  for(let i=1;i<=4;i++)await h.capture(await h.submit({...approval,question:{id:'other',label:'另一题'}}),'等够三天再看',undefined,'先不放量');
+  await h.submit();
+  const [row]=(await kit.reviewBrief()).items;
+  assert.equal(row.counts.ready,5);assert.equal(row.counts.waiting,1);assert.equal(row.counts.manual,1);
+  assert.notEqual(row.examples.find(x=>x.status==='ready').note.id,n.id);
+  assert.equal(row.decisionReview.affected,1);
+  assert.equal(row.decisionReview.examples[0].note.id,n.id);
+});
+
+test('both grants and the current producer are required at delivery, including during a page read',async t=>{
+  const h=await eligible(t,{extra:['project.analysis.read','project.memory.lookup'].map(a=>granted.filter(x=>x!==a))});
+  await watch(h,await h.submit(approval));
+  const before=await Promise.all(h.others.map(kit=>kit.reviewBrief({track:true})));
+  await h.submit();
+  for(const [i,kit] of h.others.entries())assert.deepEqual(await kit.reviewBrief({track:true}),before[i]);
+  assert.equal((await h.inspector.reviewDaily()).currentRisks,1);
+  const prepare=h.db.prepare;
+  let pages=0;
+  h.db.prepare=sql=>{
+    if(sql.includes('WITH assigned AS MATERIALIZED')&&++pages===2){
+      h.db.prepare=prepare;
+      h.db.batch([prepare("UPDATE agent_connectors SET enabled=0 WHERE connector='writer'")]);
+    }
+    return prepare(sql);
+  };
+  await assert.rejects(h.inspector.reviewBrief(),{status:409});
+  assert.equal(pages,2);
+  const [row]=(await h.inspector.reviewBrief()).items;
+  assert.equal(row.state,'ready');assert.equal(row.decisionReview,undefined);
+  await h.save({...h.row,visibility:'private'});
+  assert.equal((await h.inspector.reviewDaily()).items.length,0);
+});
+
+test('a second risk and recovery between reads is distinct from replaying the last healthy status',async t=>{
+  const h=await eligible(t),kit=inbox(h);
+  await watch(h,await h.submit(approval));
+  const first=await kit.reviewInbox({start:true});
+  await h.submit();await h.submit(approval);
+  const recovered=await kit.reviewInbox({state:first.state});
+  assert.equal(recovered.freshCount,1);assert.equal(recovered.currentRisks,0);
+  assert.deepEqual(recovered.items[0].decisionReview.signals,['history']);
+  const seen=await kit.reviewInbox({state:recovered.state,action:{...recovered.controls[0],op:'acknowledge'}});
+  await h.submit(approval);
+  const still=await kit.reviewInbox({state:seen.state});
+  assert.equal(still.totals.acknowledged,1);assert.equal(still.freshCount,0);
+  await h.submit({...approval,facts:[metric(20,4)]});await h.submit(approval);
+  const again=await kit.reviewInbox({state:still.state});
+  assert.equal(again.freshCount,1);assert.equal(again.currentRisks,0);
+  assert.deepEqual(again.items[0].decisionReview.signals,['history']);
+  assert.equal((await kit.reviewInbox({state:again.state})).freshCount,0);
+});
+
+test('only approved same-topic evidence invalidates a continuation and it cannot survive a follow-up',async t=>{
+  const h=await eligible(t),kit=h.inspector;
+  // A separate reader can page through all six active projects.
+  const reader={...h.apps[1],id:'directory',token:crypto.randomUUID(),demandIds:['1','2','3','4','5','6']};
+  h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify([...h.apps,reader]);
+  await json(h.call('/api/agent/v1/connectors',{connector:reader.id,enabled:true,generation:''}));
+  const batch=projectClient({...reader,url:origin},(u,o)=>agentApi(new Request(u,o),h.db,h.env));
+  for(let id=2;id<=6;id++){
+    await h.save({...h.row,id});
+    await h.command({op:'capture',parts:ProjectSense.split('先不放量，等够三天再看')},h.actor,'default',id);
+  }
+  const n=await watch(h,await h.submit(approval));
+  const page=await batch.reviewBrief(),next={page:page.next,revision:page.revision};
+  assert.equal(page.next,2);
+  await h.submit({skill:{id:'other',version:'1.2'}});
+  assert.equal((await batch.reviewBrief(next)).items[0].demandId,'6');
+  await h.submit();
+  await assert.rejects(batch.reviewBrief(next),{status:409});
+  assert.equal((await batch.reviewDaily()).currentRisks,1);
+  const at='2025-01-10T01:00:00.000Z';
+  const task={id:'done',demandId:1,text:'跟进',owner:'',dueDate:'',meetingDate:day(8),meeting:'',status:'已处理',
+    createdAt:at,updatedAt:at,updates:[],sourceMemory:{id:n.id,version:n.version}};
+  await h.write([{c:'feedback',k:task.id,v:task}]);
+  assert.equal((await kit.reviewDaily()).currentCount,0);
+  const remaining=await batch.reviewDaily();
+  assert.equal(remaining.currentCount,5);assert.equal(remaining.currentRisks,0);
+  await h.submit(approval);
+  assert.equal((await batch.reviewDaily(remaining.checkpoint)).quiet,true);
+});
+
+test('only active current agreements can expose linked signals across identical company and project IDs',async t=>{
+  const h=await eligible(t);
+  const apps=h.apps.map(a=>({...a,company:'west',token:crypto.randomUUID()}));
+  h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify([...h.apps,...apps]);
+  h.db.batch([h.db.prepare("INSERT INTO company_profiles(id,name,markdown,version) VALUES('west','模拟公司','-',1)")]);
+  await h.save(h.row,'west');
+  for(const app of apps)await json(h.call('/api/agent/v1/connectors',{connector:app.id,generation:'',enabled:true},h.actor,'west'));
+  const [provider,kit]=apps.map(a=>projectClient({...a,url:origin},(u,o)=>agentApi(new Request(u,o),h.db,h.env)));
+  for(const [company,source] of [['default',h.provider],['west',provider]]){
+    const receipt=await h.submit(approval,source);
+    await h.command({op:'capture',eventId:'shared-decision',analysisReceipt:receipt.id,
+      parts:[{kind:'decision',text:'继续观察'},{kind:'action',text:'等够三天再看'}]},h.actor,company);
+  }
+  const other=await h.inspector.reviewBrief({track:true});
+  await h.submit({},provider);
+  const daily=await kit.reviewDaily();
+  assert.equal(daily.currentRisks,1);assert.equal(daily.company,'west');
+  assert.deepEqual(await h.inspector.reviewBrief({track:true}),other);
+  await h.command({op:'withdraw',id:'shared-decision',baseVersion:1},h.actor,'west');
+  const after=await kit.reviewDaily(daily.checkpoint);
+  assert.equal(after.currentRisks,0);assert.equal(after.items[0].decisionReview,undefined);
+  assert.equal(after.items[0].state,'ready');
+});
+
+test('condition changes outside the three decision examples matter and malformed projections fail closed',async t=>{
+  const h=await eligible(t),kit=h.inspector;
+  const fields=i=>({question:{id:'issue-'+i,label:'问题 '+i}});
+  for(let i=0;i<5;i++){
+    await watch(h,await h.submit({...approval,...fields(i)}));
+    await h.submit(fields(i));
+  }
+  const page=await kit.reviewBrief({track:true}),meta=page.items[0].decisionReview;
+  assert.equal(meta.affected,5);assert.equal(meta.examples.length,3);
+  const before=await kit.reviewDaily();
+  const hidden=(await kit.reviewTrace('1')).choices.find(c=>!meta.examples.some(e=>e.note.id===c.note.id));
+  const read=await kit.reviewTrace('1',{revision:page.items[0].revision,note:hidden.note});
+  await h.submit({...approval,question:read.analysis.comparison.question,facts:[metric(17,5)]});
+  const after=await kit.reviewDaily(before.checkpoint);
+  assert.equal(after.changedCount,1);assert.equal(after.currentRisks,1);
+  assert.deepEqual(new Set(after.items[0].decisionReview.signals),new Set(['quality','ordering']));
+  const mock=projectClient({...h.apps[1],url:origin},()=>Response.json(page));
+  for(const patch of [null,{...meta,method:'did'},{...meta,affected:6},{...meta,signals:['fake']},
+    {...meta,examples:[...meta.examples.slice(1),meta.examples[2]]}]){
+    page.items[0].decisionReview=patch;
+    await assert.rejects(mock.reviewBrief({track:true}),/复核目录/);
+  }
+  delete page.items[0].decisionReview;
+  assert.equal((await mock.reviewBrief({track:true})).items[0].state,'ready');
+});
+
+test('new scope, missing checks and a resolved issue stay separate from an active quality regression',async t=>{
+  const h=await eligible(t),kit=h.inspector;
+  await watch(h,await h.submit());
+  const start=await kit.reviewDaily();
+  await h.submit({...approval,skill:{id:'leads',version:'2.0'}});
+  const changed=await kit.reviewDaily(start.checkpoint);
+  assert.equal(changed.currentRisks,0);
+  assert.deepEqual(changed.items[0].decisionReview.signals,['not_comparable']);
+  await h.submit(open);
+  const missing=await kit.reviewDaily(changed.checkpoint);
+  assert.equal(missing.currentRisks,0);
+  assert.deepEqual(missing.items[0].decisionReview.signals,['incomplete']);
+  await h.submit(approval);
+  const ok=await kit.reviewDaily(missing.checkpoint);
+  assert.equal(ok.currentRisks,0);
+  assert.deepEqual(ok.items[0].decisionReview.signals,['updated']);
+  await h.save({...h.row,title:'仅改标题'});
+  const title=await kit.reviewDaily(ok.checkpoint);
+  assert.equal(title.quiet,true);
+  await h.save({...h.row,analysisMetric:'deep'});
+  const paused=await kit.reviewDaily(title.checkpoint);
+  assert.equal(paused.items[0].counts.paused,1);
+  assert.equal(paused.items[0].decisionReview,undefined);
+  assert.equal(paused.items[0].evidence,null);
+});
+
+test('a late risk invalidates a pinned directory even when a newer healthy head stays in place',async t=>{
+  const h=await eligible(t),kit=h.inspector;
+  const past=seconds=>new Date(Date.now()-seconds*1000).toISOString();
+  await watch(h,await h.submit({...approval,generatedAt:past(120)}));
+  const latest=await h.submit({...approval,generatedAt:past(30)});
+  const pin=await kit.reviewBrief(),first=await kit.reviewDaily();
+  const middle=await h.submit({generatedAt:past(60)});
+  await assert.rejects(kit.reviewBrief({revision:pin.revision}),{status:409});
+  const day=await kit.reviewDaily(first.checkpoint);
+  assert.equal(day.changedCount,1);assert.equal(day.currentRisks,0);
+  assert.deepEqual(day.items[0].decisionReview.signals,['history']);
+  const {analysis}=await kit.reviewTrace('1');
+  assert.equal(analysis.intermediate.latest.id,middle.id);
+  assert.equal(analysis.comparison.latest.id,latest.id);
 });

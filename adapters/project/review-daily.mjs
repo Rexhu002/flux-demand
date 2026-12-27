@@ -14,10 +14,17 @@ const leadGap=item=>['failed','mismatch','expired','incomplete','unavailable','d
   'different_groups','different_aggregation'].includes(item.leadState);
 
 const sourceGap=item=>item.progress?.gaps.some(code=>['READ_FAILED','STALE_SCOPE','MIXED_GROUPS'].includes(code));
+const decisionRisk=item=>item.decisionReview?.signals.some(v=>v==='quality'||v==='ordering');
+const decisionLabels={
+  quality:'质量核查项转为需核对',ordering:'同一口径下组间高低次序反转',
+  pending:'最新分析待产出',no_data:'最新分析已产出无数据',incomplete:'最新分析仍有证据缺口',
+  not_comparable:'口径有变，无法直接比较',updated:'核查或覆盖情况已有更新',
+  history:'期间曾出现风险，请与最新结果分开看'
+};
 
 function priority(item){
-  if(item.allocation==='suspect'||item.leadAttention)return 'risk';
-  if(sourceGap(item)||item.state==='unavailable'||item.counts.paused||leadGap(item)||changed(item,'definition_changed','no_longer_ready',
+  if(item.allocation==='suspect'||item.leadAttention||decisionRisk(item))return 'risk';
+  if(item.decisionReview||sourceGap(item)||item.state==='unavailable'||item.counts.paused||leadGap(item)||changed(item,'definition_changed','no_longer_ready',
     'figures_changed','leads_changed','allocation_changed'))return 'recheck';
   if(item.counts.manual)return 'manual';
   return item.state==='ready'?'ready':'wait';
@@ -27,6 +34,8 @@ function actions(item){
   const todo=[];
   if(item.allocation==='suspect')todo.push('核对实际入组和计划分流');
   if(item.leadAttention||leadGap(item))todo.push('核对有效线索和获客成本');
+  if(item.decisionReview)todo.push('查看对应约定，核对原决定的分析依据');
+  else if(changed(item,'condition_changed'))todo.push('核对当前约定和仍可读取的依据');
   if(sourceGap(item))todo.push('核对取数状态、分段和组别口径');
   if(item.counts.paused||changed(item,'definition_changed'))todo.push('重新确认分段和复核口径');
   if(changed(item,'figures_changed','leads_changed','no_longer_ready'))todo.push('核对最新数字和可能受影响的引用');
@@ -75,6 +84,11 @@ function lines(item,notes){
   else note(item.risk);
   if(item.leadAttention||leadGap(item))parts.push(clean(item.leadMessage));
   else note(item.leadMessage);
+  if(item.decisionReview){
+    const {affected,signals}=item.decisionReview;
+    parts.push('原决定关联的普通实验分析 · 涉及 '+affected+' 条约定 · '+signals.map(s=>decisionLabels[s]).join('，')+'。'+
+      (did?'关联分析与当前 DID 的口径不同，不能代入本次比较。':''));
+  }
   const days=did?'DID 基线 '+item.baselineDays+' 天，干预后配对 '+item.pairedDays+' 天':'普通实验配对 '+item.pairedDays+' 天';
   const period=p?p.start+' 至 '+p.through+(did?'（'+p.intervention+' 干预）':''):'';
   const aggregate={source_group_mean:'组均值',source_group_sum:'组总量'}[e?.aggregation];
