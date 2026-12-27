@@ -25,7 +25,7 @@ async function exercise(page,{url,owner},mode){
   let release,started,readHold=false,accepted=0;
   const gate=new Promise(r=>release=r),pending=new Promise(r=>started=r),submissions=[];
   const back=mode==='back',late=mode==='latekeep'||mode==='latereplace';
-  const conflict=late||['keep','replace','move','lateheader'].includes(mode),lost=mode==='lost'||mode==='undo';
+  const conflict=late||['keep','replace','move','lateheader'].includes(mode),lost=['lost','undo','truncated','gateway'].includes(mode);
   const waitForGate=async()=>assert.ok(await Promise.race([pending.then(()=>true),page.waitForTimeout(3000).then(()=>false)]));
   await page.route('**/*',async route=>{
     const req=route.request(),u=new URL(req.url());
@@ -37,6 +37,8 @@ async function exercise(page,{url,owner},mode){
         if(mode==='offline')return route.abort('internetdisconnected');
         if(lost){
           const reply=await route.fetch({maxRedirects:0});accepted=reply.status();await reply.dispose();
+          if(mode==='truncated')return route.fulfill({status:200,contentType:'application/json',body:'{"revision":'});
+          if(mode==='gateway')return route.fulfill({status:502,contentType:'text/plain',body:'Gateway timeout'});
           return route.abort('connectionclosed');
         }
       }
@@ -127,7 +129,10 @@ async function exercise(page,{url,owner},mode){
         await error.filter({hasText:/\S/}).waitFor();await page.waitForTimeout(100);
         const s=await inspect();check(s.modal&&s.visible&&s.alert,s);
         assert.doesNotMatch(await error.innerText(),/failed to fetch/i);
-        if(lost)assert.equal(accepted,200);
+        if(lost){
+          assert.equal(accepted,200);
+          assert.doesNotMatch(await error.innerText(),/尚未保存|未写入|未保存/);
+        }
         if(mode==='undo'){await text.fill(edited+'改');await text.fill(edited);}
       }
       assert.equal(submissions.length,1);assert.equal((await snapshot()).records.feedback.length,lost?1:0);
@@ -153,7 +158,7 @@ async function run(){
   const browser=await chromium.launch(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{channel:'chrome'});
   const modes=process.argv.slice(2);
   try{
-    const all=['back','offline','lost','undo','keep','replace','move','latekeep','latereplace','lateheader'];
+    const all=['back','offline','lost','undo','truncated','gateway','keep','replace','move','latekeep','latereplace','lateheader'];
     for(const mode of modes.length?modes:all){
       assert.ok(all.includes(mode));
       for(const width of [320,1360]){
