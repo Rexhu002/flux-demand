@@ -61,6 +61,10 @@
   .vb-analysis .vb-scroll:has(thead th:nth-child(4)) tr>:first-child{min-width:96px;max-width:122px}
   .vb-analysis .vb-provenance .vb-scroll:has(thead th:nth-child(4)) :is(td,th){padding:8px 4px;min-width:52px}
   .vb-analysis .vb-provenance .vb-scroll:has(thead th:nth-child(4)) tr>:first-child{padding-inline:6px 5px;min-width:60px;max-width:108px}
+  .vb-analysis .vb-provenance .vb-scroll:has(thead th:nth-child(4)) tr>:nth-child(n+2){box-shadow:inset 1px 0 0 color-mix(in srgb,var(--vline,var(--edge,#dce2da)) 78%,var(--forest,#233b30) 22%)}
+  .vb-analysis .vb-provenance .vb-scroll:has(thead th:nth-child(4)) thead tr>:nth-child(n+2){box-shadow:inset 1px 0 0 color-mix(in srgb,var(--vline,var(--edge,#dce2da)) 68%,var(--forest,#233b30) 32%)}
+  .vb-analysis .vb-provenance .vb-scroll:has(thead th:nth-child(4)) tbody tr>:nth-child(odd):not(:first-child){background:color-mix(in srgb,var(--v-hover,var(--leaf,#eef2eb)) 42%,var(--surface,#fff))}
+  .vb-analysis .vb-provenance .vb-scroll:has(thead th:nth-child(4)) thead tr>:nth-child(odd):not(:first-child){background:color-mix(in srgb,var(--forest,#233b30) 6%,var(--v-hover,var(--leaf,#eef2eb)))}
   .vb-analysis .vb-scroll[data-vb-scroll] tr>:first-child{box-shadow:1px 0 var(--vline,var(--edge,#dce2da))}
   .vb-analysis .vb-scroll[data-vb-scroll="both"],.vb-analysis .vb-scroll[data-vb-scroll="left"]{box-shadow:none}
   .vb-analysis .vb-scroll[data-vb-scroll="both"]{box-shadow:inset -16px 0 12px -12px color-mix(in srgb,var(--ink,#242d25) 22%,transparent)}
