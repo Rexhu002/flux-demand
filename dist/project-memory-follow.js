@@ -98,10 +98,44 @@ globalThis.ProjectMemoryFollow=(()=>{
     const setSubmitDisabled=disabled=>{
       for(const btn of form.querySelectorAll('[type="submit"]'))btn.disabled=Boolean(disabled);
     };
+    const isStatusFocus=el=>{
+      const st=el?.closest?.('[data-feedback-status]');
+      return Boolean(st&&st!==dialogEl&&st!==form&&st!==dbody&&!st.contains(form));
+    };
+    const isFocusLost=ae=>!ae||ae===document.body||ae===document.documentElement||ae===dialogEl||
+      !(dialogEl||form).contains(ae)||!isFocusable(ae);
     const isUserInput=el=>Boolean(el&&form.contains(el)&&el!==host&&!host?.contains(el)&&
       el!==read&&!read?.contains(el)&&el!==alert&&!alert?.contains(el)&&
-      !el.matches?.('[data-feedback-status]')&&el.matches?.('textarea,input,select'));
+      !isStatusFocus(el)&&el.matches?.('textarea,input,select'));
+    const canMoveFocus=(_allowSteal=false)=>{
+      const ae=document.activeElement;
+      if(isFocusLost(ae))return true;
+      if(host&&(ae===host||host.contains(ae)))return true;
+      if(read&&(ae===read||read.contains(ae)))return true;
+      if(alert&&(ae===alert||alert.contains(ae)))return true;
+      if(isStatusFocus(ae))return true;
+      return false;
+    };
+    const keepActiveVisible=()=>{
+      const ae=document.activeElement;
+      if(!ae||!dbody||!dbody.contains(ae)||!isFocusable(ae))return;
+      if(ae===host||host?.contains(ae)||ae===read||read?.contains(ae)||ae===alert||alert?.contains(ae)||isStatusFocus(ae))return;
+      const r=ae.getBoundingClientRect?.(),cr=dbody.getBoundingClientRect?.();
+      if(!r||!r.width||!r.height||!cr||dbody.clientHeight<=0)return;
+      const ct=dbody.clientTop||0;
+      const top=Math.max(cr.top+ct,0),bottom=Math.min(cr.top+ct+dbody.clientHeight,innerHeight);
+      if(bottom<=top)return;
+      const out=r.height>bottom-top
+        ?(r.bottom<=top+1||r.top>=bottom-1||(r.top>top&&r.bottom>bottom))
+        :(r.top<top||r.bottom>bottom);
+      if(out)ensureVisible(ae,dbody);
+    };
     const revealInDialog=el=>{
+      const ae=document.activeElement;
+      if(!canMoveFocus()&&!(el&&ae&&(ae===el||el.contains(ae)))){
+        keepActiveVisible();
+        return;
+      }
       if(host&&!host.hidden&&host.isConnected&&(!el||el===host||host.contains(el))){
         ensureVisible(host,dbody);
       }
@@ -109,20 +143,12 @@ globalThis.ProjectMemoryFollow=(()=>{
         ensureVisible(el,dbody);
       }
     };
-    const canMoveFocus=allowSteal=>{
-      const ae=document.activeElement;
-      const lost=!ae||ae===document.body||ae===document.documentElement||ae===dialogEl||
-        !form.contains(ae)||!isFocusable(ae);
-      if(lost)return true;
-      if(host&&(ae===host||host.contains(ae)))return true;
-      if(read&&(ae===read||read.contains(ae)))return true;
-      if(alert&&(ae===alert||alert.contains(ae)))return true;
-      if(ae.matches?.('[data-feedback-status]'))return true;
-      if(allowSteal&&!isUserInput(ae))return true;
-      return false;
-    };
     const focusAction=(target,allowSteal=false)=>{
-      if(!isFocusable(target)||!canMoveFocus(allowSteal))return false;
+      if(!canMoveFocus(allowSteal)){
+        keepActiveVisible();
+        return false;
+      }
+      if(!isFocusable(target))return false;
       target.focus({preventScroll:true});
       revealInDialog(target);
       return document.activeElement===target;
@@ -131,16 +157,17 @@ globalThis.ProjectMemoryFollow=(()=>{
       const ae=document.activeElement;
       return {
         wasInHost:Boolean(host&&ae&&(ae===host||host.contains(ae))),
-        lostBefore:!ae||ae===document.body||ae===document.documentElement||ae===dialogEl||
-          !form.contains(ae)||!isFocusable(ae),
-        fromStatus:Boolean(ae&&((alert&&(ae===alert||alert.contains(ae)))||ae.matches?.('[data-feedback-status]')))
+        lostBefore:isFocusLost(ae),
+        fromStatus:Boolean(ae&&((alert&&(ae===alert||alert.contains(ae)))||isStatusFocus(ae)))
       };
     };
     const parkHost=(shouldPark,snap)=>{
       if(!host||host.hidden)return;
-      if(shouldPark&&(snap.lostBefore||snap.wasInHost||snap.fromStatus)){
+      if(shouldPark&&canMoveFocus()&&(snap.lostBefore||snap.wasInHost||snap.fromStatus)){
         host.setAttribute('tabindex','-1');
         host.focus({preventScroll:true});
+      }else if(!canMoveFocus()){
+        keepActiveVisible();
       }
     };
     return {dialogEl,saving,primarySubmit,setSubmitDisabled,isUserInput,revealInDialog,focusAction,snapshotFocus,parkHost};
@@ -224,7 +251,7 @@ globalThis.ProjectMemoryFollow=(()=>{
             parkHost(true,snapshotFocus());
             for(const action of controls)action.disabled=true;
             host.setAttribute('aria-busy','true');
-            let refocusBtn=false,replaceEdited=false;
+            let refocusBtn=false;
             try{
               // A second correction can arrive during comparison.
               const checked=await verify(row,n);
@@ -241,7 +268,7 @@ globalThis.ProjectMemoryFollow=(()=>{
               if(b.dataset.sourceUse==='replace'){
                 if(before!==text.value){
                   if(alert)alert.textContent='跟进文字刚有编辑，已保留你的文字。若仍需替换请再点击一次。';
-                  replaceEdited=true;refocusBtn=true;return;
+                  refocusBtn=true;return;
                 }
                 text.value=wording(checked);
                 if(kind==='action'||checked.kind==='action'){
@@ -262,10 +289,7 @@ globalThis.ProjectMemoryFollow=(()=>{
               host.removeAttribute('tabindex');
               host.replaceChildren();
               const nextTarget=b.dataset.sourceUse==='replace'?text:(isFocusable(primarySubmit())?primarySubmit():text);
-              if(isFocusable(nextTarget)){
-                nextTarget.focus({preventScroll:true});
-                revealInDialog(nextTarget);
-              }
+              focusAction(nextTarget,false);
               turn++;
             }catch(e){
               if(ticket!==turn)return;
@@ -293,17 +317,13 @@ globalThis.ProjectMemoryFollow=(()=>{
                 host.removeAttribute('aria-busy');
                 for(const action of controls)action.disabled=false;
                 if(refocusBtn&&current()&&b.isConnected&&!host.hidden){
-                  if(replaceEdited){
-                    if(isFocusable(b)){b.focus({preventScroll:true});revealInDialog(b);}
-                  }else{
-                    focusAction(b,false);
-                  }
+                  focusAction(b,false);
                 }
               }
             }
           };
           const keepBtn=host.querySelector('[data-source-use="keep"]');
-          if(!focusAction(keepBtn,conflict||fromRetry)&&!isUserInput(document.activeElement))revealInDialog(host);
+          if(!focusAction(keepBtn,false))revealInDialog(host);
           return;
         }
         conflictPending=false;
