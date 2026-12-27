@@ -4,6 +4,9 @@
 
 使用临时 SQLite、模拟项目、独立的浏览器登录态和内存剪贴板。在仓库根目录运行下列命令，按实际环境配置 Chrome 和 Playwright。窄窗和放大字号是桌面浏览器模拟。
 
+- `node .github/qa/project-day-locate.cjs` 验证从原题进入单项目日会，核对默认题和第 22 题，手动补入、预览和两次浏览器往返。检查迟到响应不抢焦点、过期回执不定位、周报不显示日会专用操作、预览不复制。
+- `node .github/qa/project-single-pick.cjs` 在桌面和 320 像素放大窗口检查「只选此项」、重复触发、改选、返回焦点、项目转私密和退出。
+- `node .github/qa/project-today-width.cjs` 检查窄窗、平板和放大字号下的项目说明宽度、操作边界及遮挡。
 - `node .github/qa/project-continuous-review.cjs` 在首批和全部已核对范围内依次打开待复核分析题，检查同项目多题、跨页返回、双击、撤销授权、旧回执、跨日和迟到响应。可用 `--out 目录` 留截图。
 - `node .github/qa/project-review-width.cjs` 用长标题和连续标识核对项目名、进度、操作和返回焦点。
 - `node .github/qa/project-brief-questions.cjs` 验证日会与周报从默认四题补入第 24、25 题，撤销、重选、预览及确认复制。覆盖中途切换身份、来源停用、回执变化、读取失败、旧版服务和拒绝访问。
