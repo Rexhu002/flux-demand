@@ -75,6 +75,37 @@ async function verify(url,password,keys){
   };
   const slot=page.locator('[data-vb-slot]'),choose=key=>slot.locator('[data-vb-question="'+key+'"]');
   const today=page.locator('[data-vt-row="1"]');
+  async function inspectDailyStops(days){
+    const size=page.viewportSize(),seen=new Set(),positions=[];
+    const next=slot.locator('[aria-label="有效线索逐日依据"] + [data-vb-scroll-hint] [data-vb-scroll-step="1"]');
+    await page.setViewportSize({width:320,height:700});
+    await page.emulateMedia({reducedMotion:'reduce'});
+    try{
+      await days.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+      for(let i=0;i<8;i++){
+        const stop=await days.evaluate(async el=>{
+          await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+          const box=el.getBoundingClientRect();
+          // At a single arrow stop both ends of the text must clear the sticky date.
+          const visible=[...el.querySelectorAll('tbody td')].filter(td=>{
+            const range=document.createRange();range.selectNodeContents(td);
+            return [...range.getClientRects()].every(r=>r.left>=box.left&&r.right<=box.right&&
+              [r.left+1,r.right-1].every(x=>td.contains(document.elementFromPoint(x,(r.top+r.bottom)/2))));
+          }).map(td=>td.innerText.trim());
+          return {visible,x:el.scrollLeft,end:el.scrollLeft+el.clientWidth>=el.scrollWidth-1};
+        });
+        positions.push(stop.x);
+        for(const text of stop.visible)seen.add(text);
+        if(stop.end)break;
+        await next.click();
+      }
+      for(const value of ['520 / 10 / 8','572 / 20 / 8','0 / 0 / 0'])
+        assert.ok(seen.has(value),'320px daily value clipped at every arrow stop ('+positions+'): '+value);
+    }finally{
+      await page.emulateMedia({reducedMotion:null});
+      await page.setViewportSize(size);
+    }
+  }
   async function inspectEdge(name){
     for(const region of await slot.locator('.vb-scroll:visible').all()){
       const visible=await region.evaluate(el=>{
@@ -118,6 +149,7 @@ async function verify(url,password,keys){
       assert.match(await days.innerText(),/520 \/ 10 \/ 8/);
       assert.match(await days.innerText(),/572 \/ 20 \/ 8/);
       await save(slot,'daily-'+width);
+      if(width===390)await inspectDailyStops(days);
       if(width===390)await inspectEdge('daily');
       await choose(keys.did).click();
       await slot.locator('.vb-did').first().waitFor();
