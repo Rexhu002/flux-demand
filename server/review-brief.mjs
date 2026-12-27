@@ -1,0 +1,91 @@
+// Page shared agreements, not personal deliveries or upstream analysis attempts.
+// The source of truth for each item remains the single-project materials read.
+import {agentDigest,revisionAudience} from './project-revisions.mjs';
+import {reviewFence} from './experiment-review.mjs';
+
+const pageSize=5;
+const beijing=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
+
+function summarize(title,packet){
+  const {demandId,revision,state,coverage,checks,draft}=packet;
+  const {segment,method,analysisMetric,source,period,pairedDays,baselineDays,allocation,risk}=coverage;
+  const counts={ready:0,waiting:0,manual:0,paused:0},examples=[];
+  const evidence=draft?.facts.leadEvidence;
+  for(const {status,note,decision,message,rule} of checks){
+    // Keep mixed states visible, even if the most recent notes all qualify.
+    counts[status]++;
+    if(counts[status]===1)examples.push({status,note:{id:note.id,version:note.version},decision,
+      message,days:rule.days??null,postOnly:!!rule.postOnly});
+  }
+  // No raw note, SID, personal reminder, Markdown or unpaired numbers.
+  return {demandId,title,revision,state,segment,method,analysisMetric,source,period,
+    pairedDays,baselineDays,counts,examples,omitted:checks.length-examples.length,
+    allocation,risk,leadState:evidence?.state??null,leadMessage:evidence?.message??null,
+    leadAttention:evidence?.attention??null,
+    validUntil:evidence?.expiresAt??checks.find(c=>c.verification?.expiresAt)?.verification.expiresAt??null};
+}
+
+// Preselect open shared heads only. Unbound historical or manual rules still
+// need the normal parser. Do not scan SID observations for unrelated projects.
+async function directory(ctx,scope,guards=[]){
+  const {company,service,db}=ctx;
+  const {stamp,segment}=reviewFence(company);
+  const other=company!=='default';
+  const source=service.actions.includes('project.analysis.read')?ctx.apps?.find(a=>a.reviewCheck):null;
+  // Scope the version to this reader's approved producer, never unrelated analyses.
+  const analysis=source?`(SELECT max(p.seq) FROM project_analysis p WHERE p.company=? AND p.demand=d.record_id
+    AND p.segment=${segment} AND p.connector=? AND p.generation=? AND p.payload IS NOT NULL AND p.superseded=0
+    AND p.demand IN (SELECT value FROM json_each(?)))`:'NULL';
+  const keys=source?[company,source.id,source.generation,JSON.stringify(source.demandIds)]:[];
+  const gate=guards.map(g=>'EXISTS(SELECT 1 '+g.sql+')').join(' AND ')||'1';
+  const sql=`WITH assigned AS MATERIALIZED (
+    SELECT f.payload->>'$.demandId' demand,f.payload->>'$.sourceMemory.id' thread
+      FROM ${other?'company_records':'workspace_records'} f
+      WHERE ${other?'f.company_id=? AND ':''}f.collection='feedback' AND f.payload->>'$.sourceMemory.id' IS NOT NULL
+  ), live AS MATERIALIZED (
+    SELECT d.record_id id,d.payload->>'$.title' title,${stamp} stamp,
+      ${analysis} analysisSeq,
+      (SELECT json_group_array(m.seq ORDER BY m.seq) FROM project_memory m
+        WHERE m.company=? AND m.demand=CAST(d.record_id AS INTEGER)
+          AND m.kind IN ('action','hypothesis') AND m.state='open' AND m.private_to='' AND m.detached=0
+          AND NOT EXISTS(SELECT 1 FROM project_memory newer WHERE newer.company=m.company
+            AND newer.demand=m.demand AND newer.thread=m.thread AND newer.revision>m.revision)
+          AND NOT EXISTS(SELECT 1 FROM assigned f WHERE f.demand=m.demand AND f.thread=m.thread)
+      ) heads
+    ${scope.sql} AND d.record_id IN (SELECT value FROM json_each(?)) AND d.payload->>'$.state'='实验中'
+  )
+  SELECT id,title,stamp,heads,analysisSeq FROM live WHERE ${gate} ORDER BY CAST(id AS INTEGER)`;
+  const {results}=await db.prepare(sql).bind(...(other?[company]:[]),...keys,company,...scope.args,
+    JSON.stringify(service.demandIds),...guards.flatMap(g=>g.args)).all();
+  return {rows:results,binding:source?.reviewCheck.binding??null};
+}
+
+export async function sharedReviewBrief(ctx,{scope,page,expected,material,conflict}){
+  const asOf=beijing(),first=await directory(ctx,scope);
+  const revision=await agentDigest(['review-directory-v1',ctx.company,revisionAudience(ctx),asOf,first]);
+  if(expected&&expected!==revision)conflict();
+  const candidates=first.rows.filter(r=>r.heads!=='[]'),start=(page-1)*pageSize;
+  if(page>1&&start>=candidates.length)conflict();
+  const slice=candidates.slice(start,start+pageSize);
+  const items=[],guards=[],counts={ready:0,waiting:0,needsHuman:0,unavailable:0,noRule:0};
+  for(const {id,title} of slice){
+    const {packet,guard}=await material(ctx,id);
+    if(!packet.active||packet.asOf!==asOf)conflict();
+    guards.push(guard);
+    if(packet.state==='no_rule'){counts.noRule++;continue;}
+    const item=summarize(title,packet);
+    items.push(item);
+    if(item.state==='ready')counts.ready++;
+    if(item.state==='unavailable')counts.unavailable++;
+    if(item.counts.waiting)counts.waiting++;
+    if(item.counts.manual||item.counts.paused)counts.needsHuman++;
+  }
+  // Validate every project's read, any supporting receipt, and follow-ups
+  // in the same final SQLite statement. Never deliver a partial stale page.
+  const final=await directory(ctx,scope,guards);
+  if(asOf!==beijing()||JSON.stringify(first)!==JSON.stringify(final))conflict();
+  return {schemaVersion:1,company:ctx.company,view:'review-brief',scope:'current_shared',
+    requiresHumanDecision:true,asOf,timezone:'Asia/Shanghai',page,pageSize,revision,
+    next:start+slice.length<candidates.length?page+1:null,activeProjects:first.rows.length,
+    candidates:candidates.length,checked:slice.length,counts,items};
+}

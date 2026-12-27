@@ -6,6 +6,7 @@ import {correctionCandidates} from './project-corrections.mjs';
 import {projectHistoryPolicy,sharedProjects} from './project-history.mjs';
 import {readDecisionChanges} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
+import {sharedReviewBrief} from './review-brief.mjs';
 import {currentReviewMaterials} from './review-draft.mjs';
 import {revisionAudience} from './project-revisions.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -160,19 +161,15 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     agentConflict();
   }
 
-  async function readSharedReviewMaterials(ctx,id,params){
-    const app=ctx.service;
+  async function material(ctx,id){
+    const {service:app,company}=ctx;
     if(!app?.actions.includes('project.review.materials'))denied();
-    options(params,['view','revision']);
-    const expected=params.get('revision'),company=ctx.company;
-    if(expected!==null&&!/^[a-f0-9]{64}$/.test(expected))bad();
     const includeLead=app.actions.includes('project.analysis.read');
     const read=await readReview(ctx.db,{company,id,scope:scoped(ctx,id),shared:true,materials:true,includeLead,
       env:ctx.env,apps:includeLead?ctx.apps:undefined});
     if(!read)agentMissing();
     const packet=currentReviewMaterials(read);
     const revision=await agentDigest(['review-materials-v1',revisionAudience(ctx),read.draft?.overviewKey,packet]);
-    if(expected&&expected!==revision)agentConflict();
     // Follow-up assignment is not part of the demand revision. Neither
     // source nor service authorizations are implied by a previous read.
     const scopedCompany=company!=='default',guard=read.materialsGuard;
@@ -180,9 +177,20 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     const sql=guard.sql+` AND NOT EXISTS(SELECT 1 FROM ${scopedCompany?'company_records':'workspace_records'} f
       WHERE ${scopedCompany?'f.company_id=? AND ':''}f.collection='feedback' AND f.payload->>'$.demandId'=?
         AND f.payload->>'$.sourceMemory.id' IN (SELECT value FROM json_each(?)))`;
-    if(!(await query(ctx,'SELECT 1 '+sql,[...guard.args,...(scopedCompany?[company]:[]),Number(id),JSON.stringify(threads)])).length)
-      agentConflict();
-    return agentReply({...packet,revision});
+    return {packet:{...packet,revision},guard:{sql,
+      args:[...guard.args,...(scopedCompany?[company]:[]),Number(id),JSON.stringify(threads)]}};
+  }
+
+  async function readSharedReviewMaterials(ctx,id,params){
+    if(!ctx.service?.actions.includes('project.review.materials'))denied();
+    const page=options(params,id?['view','revision']:['view','page','revision']);
+    const expected=params.get('revision');
+    if(expected!==null&&!/^[a-f0-9]{64}$/.test(expected)||page>1&&!expected)bad();
+    if(!id)return agentReply(await sharedReviewBrief(ctx,{scope:scoped(ctx),page,expected,material,conflict:agentConflict}));
+    const {packet,guard}=await material(ctx,id);
+    if(expected&&expected!==packet.revision)agentConflict();
+    if(!(await query(ctx,'SELECT 1 '+guard.sql,guard.args)).length)agentConflict();
+    return agentReply(packet);
   }
 
   const results=projectAnalysisReader({agentReply,agentMissing,agentConflict,agentId,agentDigest,scoped,query,options,bad,denied});
@@ -264,6 +272,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       options(params,[]);
       return submit(ctx,body);
     }
+    if(!body&&route==='projects'&&params.get('view')==='review-brief')return readSharedReviewMaterials(ctx,null,params);
     if(!body&&route==='projects')return list(ctx,params);
     const ref=/^projects\/(\d+)\/memory$/.exec(route);
     if(!body&&ref)return lookup(ctx,ref[1],params);

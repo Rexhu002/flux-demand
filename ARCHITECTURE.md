@@ -80,6 +80,7 @@
 
 | 可操作的入口 | 事实与计算 | 边界 |
 | --- | --- | --- |
+| 跨项目复核清单 | [清单查询](server/review-brief.mjs) → [项目复核读取](server/agent-projects.mjs) | 仅扫描获准在跑项目，先筛掉无共享待办或假设的项目，逐项复用材料版本。交付前在一次 SQLite 查询里核验本页权限和证据。 |
 | 共享复核材料 | [项目读取](server/agent-projects.mjs) → [实验复核](server/experiment-review.mjs) → [确定性草稿](server/review-draft.mjs) | 自托管专用应用按当前共享约定读取。重用个人草稿的计算和文字，返回前复查项目、授权、核查来源及跟进。无个人事件读写。 |
 | 复核草稿 | [实验复核](server/experiment-review.mjs) → [确定性草稿](server/review-draft.mjs) → [个人事件](server/review-events.mjs) | 只在已有复核通过时保留主指标数字、比较序号和风险。事件和快照一起写入，不新增后台轮询或模型。读取时重验原作者、来源和当前约定 |
 | 带入编辑 | [预览](dist/project-reviews.js) → [文档编辑](dist/project-writer.js) → [同一快照标识](dist/project-docs.js) | 触发时和重算版分开。仅当前可比版能带入。暂存按标签页、公司、用户和项目隔离，显式保存后走已有项目文档流程 |
