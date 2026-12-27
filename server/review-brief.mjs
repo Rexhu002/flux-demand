@@ -2,7 +2,7 @@
 // Use the same materials and linked-decision comparison as a single trace.
 import {agentDigest,revisionAudience} from './project-revisions.mjs';
 import {reviewFence} from './experiment-review.mjs';
-import {decisionReviewIndex,readDecisionChanges} from './decision-review.mjs';
+import {decisionReviewIndex,readDecisionChanges,decisionReviewSignals} from './decision-review.mjs';
 
 const pageSize=5;
 const beijing=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
@@ -93,13 +93,7 @@ async function decisionSignals(ctx,scope,packet,index,item){
   for(const {decision,note:{id,version}} of watches){
     const r=byDecision.get(decision.id);
     if(!r)continue;
-    const {comparison:c,intermediate}=r,signals=[];
-    if(c.changes.some(x=>x.type==='quality'&&x.to==='review'))signals.push('quality');
-    if(c.changes.some(x=>x.type==='ordering'))signals.push('ordering');
-    if(c.state==='not_comparable')signals.push('not_comparable');
-    if(c.state==='incomplete')signals.push(['pending','no_data'].includes(c.latest.status)?c.latest.status:'incomplete');
-    if(!signals.length&&c.state==='changed')signals.push(c.gaps.length?'incomplete':'updated');
-    if(intermediate)signals.push('history');
+    const {comparison:c,intermediate}=r,signals=decisionReviewSignals(r);
     if(!signals.length)continue;
     // Detect a different check or arm changing between scans. Identical
     // findings with a new receipt ID or timestamp should not wake a reader.

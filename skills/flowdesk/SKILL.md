@@ -18,6 +18,7 @@ description: 在已授权的自托管流策上读取项目、分段、复核进�
 5. `context 1001 --memory` 只含最近 5 条。若已有复核结果的 `checks[].decision`、`checks[].note` 或用户提供的手记链接，优先按编号和版本核对。在 `project.memory.read` 和 `project.memory.lookup` 均获准时调用 `note 1001 <手记编号> <版本>`。只读本段或项目级当前开放的共享手记。找不到原版时说明缺口，不猜编号或版本，不用最近一条代替。
 6. 若手记带 `analysisReceipt`，用 `evidence 1001 <原回执>` 查当时分析，再用 `questions 1001` 查当前进度。原回执不可用时说明缺口。若 `currentAttempt` 为 false 或未返回，不能据此宣称它是最新回传。分析只说明当时参考过什么，不代替当事人表述的原因。记录决定、正式跟进与发布周报仍由人确认。
 7. 要核对一条关联决定后续有什么变化，在上述单条手记、复核、分析与项目授权齐备时调用 `changes 1001 <决定手记编号> <版本>`。列明 `original` 和 `latest` 的日期、覆盖与变化。`extended` 只支持核查和覆盖对比。`not_comparable` 说明差异，`waiting` 或 `incomplete` 保留缺口。`changed` 仍要看 `gaps`，组间高低反转不能推导显著性、原因已消失或同意放量。个人提醒只能由用户本人处理。
+   - 已有当前问题指针时，只有 `capabilities` 明示 `project.decision.links` 才可用 [question-decisions](../../scripts/问题关联决定.md) 反查当前分段的关联决定。传入同一条的 `demandId receipt key`，翻页和点选固定 `revision`。仅按需读取一条获准的原文。区分当前风险、期间风险和数据缺口。未引用、已撤回、DID 不在可比范围内，空目录不能解释为没有影响。
 8. 追溯前期时，获 `project.lineage.read` 后用 `lineage 1001`。仅能看到明确授权的项目链，空列表不证明没有反例。若另有手记和文档目录授权，用 `citations 1001` 复核当前项目引用的上期版本。区分已确认、待核对、不可用、已变化和已撤回，保留限制，不复述旧决定作为本期结论。
    - 获准读取上期经验时用 `handover 1001 [page]`。先列反例、适用范围和未解问题。把当前配置与原回执分开，缺证据时保持未知。核对 `next`、`truncated` 和 `upstreamTruncated`。没有读完不可宣称已穷尽历史。
    - 获准追踪影响时用 `impact 1001 thread-id 1 [page]`。只能使用已知的原编号及准确版本。返回的是需要复核的引用关系，不代表后续决定已经失效。禁止代替用户确认、改写报告、改变项目状态或调整流量。个人复核草稿只在网页由本人核对。

@@ -4,7 +4,7 @@ import {agentProjectHistory,agentReportReferences} from './agent-evidence.mjs';
 import {candidateAction} from './correction-candidates.mjs';
 import {correctionCandidates} from './project-corrections.mjs';
 import {projectHistoryPolicy,sharedProjects} from './project-history.mjs';
-import {readDecisionChanges} from './decision-review.mjs';
+import {readDecisionChanges,readQuestionDecisions} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {sharedReviewBrief} from './review-brief.mjs';
 import {sharedReviewTrace} from './review-trace.mjs';
@@ -17,6 +17,7 @@ import '../dist/team-policy.js';
 import '../dist/memory-model.js';
 
 // These grants are opt-in. In particular an existing IM source never gains read access.
+export const decisionReadActions=['project.context.read','project.review.read','project.memory.read','project.memory.lookup','project.analysis.read'];
 export const agentProjectActions=['project.context.read','project.review.read','project.analysis.read','project.attention.read','project.sid.read',
   'project.materials.read','project.materials.record','project.materials.summary','project.memory.read','project.memory.lookup',
   'project.lineage.read','project.handover.read','project.impact.read','project.references.read',candidateAction,'analysis.submit'];
@@ -227,10 +228,24 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       }
       return agentReply(read.result);
     }
+    const links=/^projects\/(\d+)\/question-decisions$/.exec(route);
+    if(!body&&links){
+      if(!ctx.service?.actions.includes('project.decision.links')||!decisionReadActions.every(k=>ctx.service.actions.includes(k)))denied();
+      const page=options(params,['receipt','key','page','revision','thread','version','notes']);
+      const id=links[1],receipt=params.get('receipt'),key=params.get('key'),revision=params.get('revision');
+      const thread=params.get('thread'),version=params.get('version'),notes=params.has('notes');
+      const selected=thread!==null||version!==null;
+      if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(receipt)||!/^[a-f0-9]{64}$/.test(key)||
+        (revision!==null||page>1||selected)&&!/^[a-f0-9]{64}$/.test(revision)||
+        selected&&(!globalThis.FlowMemory.validId(thread)||!agentId(version))||
+        notes&&(!selected||params.get('notes')!=='1'))bad();
+      const ref=selected?{id:thread,version:Number(version)}:null;
+      return agentReply(await readQuestionDecisions(ctx,id,{scope:scoped(ctx,id),receipt,key,page,revision,ref,notes},
+        {conflict:agentConflict,missing:agentMissing,sharedMemory}));
+    }
     const decision=/^projects\/(\d+)\/decision-review$/.exec(route);
     if(!body&&decision){
-      const permissions=['project.context.read','project.review.read','project.memory.read','project.memory.lookup','project.analysis.read'];
-      if(ctx.service?!permissions.every(k=>ctx.service.actions.includes(k)):!ctx.actor?.managementRole)denied();
+      if(ctx.service?!decisionReadActions.every(k=>ctx.service.actions.includes(k)):!ctx.actor?.managementRole)denied();
       options(params,['thread','version']);
       const id=decision[1],thread=params.get('thread'),version=params.get('version');
       if(!globalThis.FlowMemory.validId(thread)||!agentId(version))bad();

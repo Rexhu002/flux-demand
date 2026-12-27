@@ -332,6 +332,11 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
   return {...client,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');
     return reviewChanges(client,base.origin,company,token,checkpoint);
+  },questionDecisions(id,options){
+    const route='projects/'+requireId(id)+'/question-decisions';
+    const input={...options,...(options?.note?{note:{id:options.note.id,version:options.note.version}}:{})};
+    return import('./question-decisions.mjs').then(({questionDecisions})=>
+      questionDecisions(params=>api(route,params),company,id,input));
   },async reviewDaily(checkpoint){
     const {reviewSnapshot}=await import('./review-changes.mjs');
     const {dailyBrief}=await import('./review-daily.mjs');
