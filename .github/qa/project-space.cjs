@@ -75,6 +75,10 @@ async function main(){
     assert.equal(await today.locator('summary a,summary button').count(),0);
     await issue('clicks').press('Enter');
     await selected('clicks').waitFor();
+    // Escape on an analysis page must not run a draft board's cancellation handler.
+    await page.keyboard.press('Escape');
+    assert.equal(await selected('clicks').isVisible(),true);
+    assert.deepEqual(errors,[]);
     await page.goBack();
     await issue('clicks').and(q(':focus')).waitFor();
     assert.equal(await today.locator('details[open]').count(),0);
@@ -232,6 +236,37 @@ async function main(){
       el.scrollWidth<=el.clientWidth+1,longName),'full project name must be readable on a narrow screen');
     await page.evaluate(name=>{rows.find(r=>r.id===1004).title=name;},originalName);
     await search.fill('');
+    // Separate browser storage keeps this fixture out of the main visit history.
+    const phone=await browser.newPage({httpCredentials:{username:'owner',password},viewport:{width:320,height:760}});
+    try{
+      phone.on('pageerror',e=>errors.push(e.message));
+      await phone.route('**/*',r=>new URL(r.request().url()).origin===url&&r.request().method()==='GET'?r.continue():r.abort());
+      await phone.goto(url+projects);
+      await phone.locator('[data-vt][aria-busy=false]').waitFor();
+      await phone.evaluate(name=>{
+        rows.find(r=>r.id===1003).title=name;
+        for(const id of [1005,1004,1003])ProjectSpace.recent(rows.find(r=>r.id===id),'overview');
+        ProjectSpace.render();
+      },longName);
+      const rail=phone.locator('.v-recent-grid'),first=rail.locator('[data-v-recent-id="1003"]');
+      const normal=await rail.evaluate(el=>el.clientHeight);
+      const move=end=>rail.evaluate(async(el,end)=>{
+        el.scrollTo({left:end?el.scrollWidth:0,behavior:'instant'});
+        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+        await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));
+        return el.clientHeight;
+      },end);
+      await first.locator('.v-title-toggle').click();
+      const short=await move(true);
+      assert.ok(await first.evaluate(el=>el.getBoundingClientRect().right<=el.parentElement.getBoundingClientRect().left));
+      await move(false);
+      assert.ok(await first.evaluate((el,name)=>{
+        const title=el.querySelector('strong'),text=title.getBoundingClientRect(),box=el.parentElement.getBoundingClientRect();
+        return el.querySelector('[aria-expanded=true]')&&title.textContent===name&&title.scrollHeight<=title.clientHeight+1&&
+          title.scrollWidth<=title.clientWidth+1&&text.left>=box.left&&text.right<=box.right&&text.bottom<=box.bottom;
+      },longName),'returning to the first card keeps its full title expanded');
+      assert.ok(short<=normal+2,'offscreen title enlarged the recent rail from '+normal+' to '+short+'px');
+    }finally{await phone.close();}
     await group('all').click();
     for(const width of [768,1024,1100]){
       await page.setViewportSize({width,height:840});

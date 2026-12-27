@@ -42,7 +42,7 @@ globalThis.ProjectSpace=(()=>{
     const updated=[{id:row.id,page,doc,version},...list.filter(r=>r.id!==row.id)].slice(0,12);
     try{localStorage.setItem(userKey()+'/recent',JSON.stringify(updated));}catch{}
   }
-  let scope='进行中',q='',active=null,directoryKey,directoryReturn,directoryNavAbort=null,syncDirectorySticky=null;
+  let scope='进行中',q='',active=null,directoryKey,directoryReturn,directoryNavAbort=null,syncDirectorySticky=null,syncRecentRail=null;
   let expandedKey,expandedDir=new Set(),expandedRecent=new Set();
   const visitKey=()=>[userKey(),reportToday(),workspaceState.access?.managementRole||'',
     Boolean(workspaceState.access?.publicReadOnly)].join('/');
@@ -122,6 +122,7 @@ globalThis.ProjectSpace=(()=>{
       return;
     }
     const root=$('#project-space');
+    if(zone==='recent-bar')syncRecentRail?.({allowShrink:true,revealItem:item});
     syncDirectorySticky?.();
     if(expanded)revealFocused(root,btn);
     syncDirectorySticky?.();
@@ -248,20 +249,140 @@ globalThis.ProjectSpace=(()=>{
     const searchBtn=stickyBar?.querySelector('[data-vd-jump="search"]');
     const dirTodayBtn=root.querySelector('.vd-dir-today');
     const dir=root.querySelector('#project-directory');
-    let raf=0,titleRaf=0,keyboardNav=false,lastDirW=0,lastRecW=0,lastFont='';
+    const recGrid=root.querySelector('.v-recent-grid');
+    let raf=0,titleRaf=0,railRaf=0,railTimer=0,keyboardNav=false,lastDirW=0,lastRecW=0,lastFont='';
+    let railTouching=false,railDirty=false,railPendingShrink=false,railPendingFromScroll=false,railLastH='';
+    const railSettleMs='onscrollend' in window?350:140;
     const alive=()=>!signal.aborted&&root.isConnected&&!root.hidden&&(!dir||dir.isConnected)&&(!stickyBar||stickyBar.isConnected);
     const stopIfGone=()=>{if(!alive()&&!signal.aborted)ctrl.abort();};
     const observer=typeof MutationObserver==='function'?new MutationObserver(stopIfGone):null;
     observer?.observe(root,{childList:true,attributes:true,attributeFilter:['hidden']});
+    const clearRailTimers=()=>{
+      if(railRaf){cancelAnimationFrame(railRaf);railRaf=0;}
+      if(railTimer){clearTimeout(railTimer);railTimer=0;}
+      railPendingShrink=false;
+      railPendingFromScroll=false;
+    };
+    const resetRail=()=>{
+      railDirty=false;
+      if(!recGrid)return false;
+      let changed=false;
+      for(const item of recGrid.querySelectorAll('.v-recent-item.v-recent-offscreen')){
+        item.classList.remove('v-recent-offscreen');
+        changed=true;
+      }
+      if(railLastH){
+        recGrid.style.removeProperty('--v-recent-visible-h');
+        railLastH='';
+        changed=true;
+      }
+      return changed;
+    };
+    function updateRecentRail({allowShrink=false,revealItem=null,fromScroll=false}={}){
+      if(!alive()||!recGrid||!recGrid.isConnected||document.hidden)return;
+      const items=[...recGrid.querySelectorAll(':scope>.v-recent-item')];
+      const overflowX=getComputedStyle(recGrid).overflowX;
+      if(items.length<2||recGrid.clientWidth<=0||(overflowX!=='auto'&&overflowX!=='scroll')||
+          recGrid.scrollWidth<=recGrid.clientWidth+1){
+        if(resetRail())syncSticky();
+        return;
+      }
+      const gr=recGrid.getBoundingClientRect();
+      if(gr.width<=0)return;
+      const viewLeft=gr.left+recGrid.clientLeft,viewRight=viewLeft+recGrid.clientWidth;
+      const beforeTop=fromScroll?gr.top:0,beforeBottom=fromScroll?gr.bottom:0,beforeH=gr.height;
+      const visible=[],offscreen=[];
+      for(const item of items){
+        const ir=item.getBoundingClientRect();
+        const inView=(ir.width>0&&ir.right>viewLeft+1&&ir.left<viewRight-1)||item===revealItem;
+        if(inView)visible.push(item);
+        else offscreen.push(item);
+      }
+      if(!visible.length){
+        if(resetRail())syncSticky();
+        return;
+      }
+      let changed=false;
+      for(const item of visible){
+        if(item.classList.contains('v-recent-offscreen')){
+          item.classList.remove('v-recent-offscreen');
+          changed=true;
+        }
+      }
+      if(allowShrink){
+        railDirty=false;
+        if(!offscreen.length){
+          if(railLastH){
+            recGrid.style.removeProperty('--v-recent-visible-h');
+            railLastH='';
+            changed=true;
+          }
+        }else{
+          let maxVisibleH=0;
+          for(const item of visible){
+            const h=item.getBoundingClientRect().height;
+            if(h>maxVisibleH)maxVisibleH=h;
+          }
+          if(maxVisibleH>=1){
+            const nextH=Math.floor(maxVisibleH)+'px';
+            if(nextH!==railLastH){
+              recGrid.style.setProperty('--v-recent-visible-h',nextH);
+              railLastH=nextH;
+              changed=true;
+            }
+            for(const item of offscreen){
+              if(!item.classList.contains('v-recent-offscreen')){
+                item.classList.add('v-recent-offscreen');
+                changed=true;
+              }
+            }
+          }
+        }
+      }
+      if(!changed)return;
+      syncSticky();
+      if(fromScroll&&allowShrink){
+        const afterRect=recGrid.getBoundingClientRect();
+        if(afterRect.height<beforeH-1){
+          const {topOffset,safeTop}=visibleBounds(root);
+          const wasOnScreen=beforeBottom>topOffset+4&&beforeTop<innerHeight;
+          if(wasOnScreen&&afterRect.top<safeTop&&
+              (afterRect.top<topOffset-2||afterRect.bottom<safeTop+Math.min(afterRect.height,44))){
+            window.scrollBy({top:afterRect.top-safeTop,behavior:'instant'});
+            syncSticky();
+          }
+        }
+      }
+    }
+    syncRecentRail=updateRecentRail;
+    const scheduleRail=(allowShrink=false,fromScroll=false)=>{
+      if(!alive()){if(!signal.aborted)ctrl.abort();return;}
+      if(!recGrid||!recGrid.isConnected)return;
+      if(allowShrink)railPendingShrink=true;
+      if(fromScroll)railPendingFromScroll=true;
+      if(!railRaf)railRaf=requestAnimationFrame(()=>{
+        const shrink=railPendingShrink,scrolled=railPendingFromScroll;
+        railRaf=0;railPendingShrink=false;railPendingFromScroll=false;
+        updateRecentRail({allowShrink:shrink,fromScroll:scrolled});
+      });
+    };
+    const armRailSettle=()=>{
+      if(railTimer)clearTimeout(railTimer);
+      railTimer=setTimeout(()=>{
+        railTimer=0;
+        if(!railTouching)updateRecentRail({allowShrink:true,fromScroll:true});
+      },railSettleMs);
+    };
     const syncTitles=(force=false)=>{
       titleRaf=0;
       if(!alive()){if(!signal.aborted)ctrl.abort();return;}
       if(document.hidden)return;
-      const dirW=dir?.clientWidth||0,recW=root.querySelector('.v-recent-grid')?.clientWidth||0;
+      const dirW=dir?.clientWidth||0,recW=recGrid?.isConnected?recGrid.clientWidth:0;
       const font=getComputedStyle(document.documentElement).fontSize;
       if(!force&&dirW===lastDirW&&recW===lastRecW&&font===lastFont)return;
       lastDirW=dirW;lastRecW=recW;lastFont=font;
       syncTitleToggles(root);
+      updateRecentRail({allowShrink:true});
       syncSticky();
     };
     const scheduleTitles=(force=false)=>{
@@ -269,14 +390,20 @@ globalThis.ProjectSpace=(()=>{
       if(force)lastDirW=-1;
       if(!titleRaf)titleRaf=requestAnimationFrame(()=>syncTitles(false));
     };
-    const titleRo=typeof ResizeObserver==='function'?new ResizeObserver(()=>scheduleTitles()):null;
+    const titleRo=typeof ResizeObserver==='function'?new ResizeObserver(entries=>{
+      scheduleTitles();
+      if(recGrid?.isConnected&&!railTimer&&!railTouching&&entries.some(e=>
+          e.target.classList?.contains('v-recent-item')&&!e.target.classList.contains('v-recent-offscreen'))){
+        scheduleRail(true);
+      }
+    }):null;
     if(titleRo){
       titleRo.observe(root);
       if(dir)titleRo.observe(dir);
-      const recGrid=root.querySelector('.v-recent-grid');
-      if(recGrid)titleRo.observe(recGrid);
-      const firstRec=recGrid?.querySelector('.v-recent-item');
-      if(firstRec)titleRo.observe(firstRec);
+      if(recGrid){
+        titleRo.observe(recGrid);
+        for(const item of recGrid.querySelectorAll(':scope>.v-recent-item'))titleRo.observe(item);
+      }
     }
     document.fonts?.ready?.then(()=>{if(alive())scheduleTitles(true);});
     function syncSelection(detail){
@@ -341,19 +468,54 @@ globalThis.ProjectSpace=(()=>{
       syncSelection(e.detail);
     },{signal});
     root.addEventListener('vt-unmount',()=>{ctrl.abort();},{signal,once:true});
+    if(recGrid){
+      recGrid.addEventListener('touchstart',()=>{
+        railTouching=true;
+        if(railTimer){clearTimeout(railTimer);railTimer=0;}
+      },{signal,passive:true});
+      recGrid.addEventListener('touchend',e=>{
+        if(e.touches.length)return;
+        railTouching=false;
+        if(railDirty)armRailSettle();
+      },{signal,passive:true});
+      recGrid.addEventListener('touchcancel',()=>{
+        railTouching=false;
+        if(railDirty)armRailSettle();
+      },{signal,passive:true});
+      recGrid.addEventListener('scroll',()=>{
+        if(!alive())return;
+        railDirty=true;
+        scheduleRail(false,true);
+        if(!railTouching)armRailSettle();
+      },{signal,passive:true});
+      recGrid.addEventListener('scrollend',()=>{
+        railTouching=false;
+        clearRailTimers();
+        updateRecentRail({allowShrink:true,fromScroll:true});
+      },{signal,passive:true});
+      recGrid.addEventListener('focusin',e=>{
+        if(!alive())return;
+        const item=e.target instanceof Element?e.target.closest('.v-recent-item'):null;
+        if(!item||!recGrid.contains(item))return;
+        clearRailTimers();
+        updateRecentRail({allowShrink:true,revealItem:item});
+      },{signal});
+    }
     window.addEventListener('scroll',schedule,{signal,passive:true});
-    window.addEventListener('resize',()=>{schedule();scheduleTitles();},{signal,passive:true});
-    globalThis.visualViewport?.addEventListener('resize',()=>{schedule();scheduleTitles();},{signal,passive:true});
+    window.addEventListener('resize',()=>{schedule();scheduleTitles();if(!railTimer&&!railTouching)scheduleRail(true);},{signal,passive:true});
+    globalThis.visualViewport?.addEventListener('resize',()=>{schedule();scheduleTitles();if(!railTimer&&!railTouching)scheduleRail(true);},{signal,passive:true});
     document.addEventListener('visibilitychange',()=>{
       if(!alive()){if(!signal.aborted)ctrl.abort();return;}
-      if(!document.hidden){schedule();scheduleTitles();}
+      if(!document.hidden){schedule();scheduleTitles();if(!railTimer&&!railTouching)scheduleRail(true);}
     },{signal});
     signal.addEventListener('abort',()=>{
       observer?.disconnect();
       titleRo?.disconnect();
       if(raf)cancelAnimationFrame(raf);
       if(titleRaf)cancelAnimationFrame(titleRaf);
+      clearRailTimers();
       if(syncDirectorySticky===syncSticky)syncDirectorySticky=null;
+      if(syncRecentRail===updateRecentRail)syncRecentRail=null;
       if(directoryNavAbort===ctrl)directoryNavAbort=null;
     },{once:true});
     schedule();
@@ -413,6 +575,9 @@ globalThis.ProjectSpace=(()=>{
       // original version, and fall back to the title if the record changed.
       const record=cell?.querySelector('.v-record-link');
       const source=record&&record.hash===hint.record&&record.dataset.vStamp===hint.stamp?record:title;
+      const recentItem=source.closest('.v-recent-item');
+      if(recentItem?.classList.contains('v-recent-offscreen'))
+        syncRecentRail?.({allowShrink:false,revealItem:recentItem});
       const box=(busy(cell)&&hint.record?cell:source).getBoundingClientRect();
       const vh=Math.min(innerHeight,globalThis.visualViewport?.height||innerHeight);
       const y=Math.max(60,Math.min(hint.top,vh-box.height-8));
@@ -432,6 +597,7 @@ globalThis.ProjectSpace=(()=>{
         const gr=grid.getBoundingClientRect(),cr=source.getBoundingClientRect();
         if(cr.left<gr.left)grid.scrollLeft+=cr.left-gr.left;
         else if(cr.right>gr.right)grid.scrollLeft+=cr.right-gr.right;
+        syncRecentRail?.({allowShrink:true,revealItem:recentItem});
       }
       if(source!==restored)source.focus({preventScroll:true});
       restored=source;
@@ -523,6 +689,7 @@ globalThis.ProjectSpace=(()=>{
         btn('clear-search','清空搜索')+'</div></div>':
       empty('当前没有匹配的项目',scope==='待处理'?'今天没有到期的跟进或排期。':'可以切换范围查看其他项目。');
     syncTitleToggles(target.closest('#project-space')||target);
+    syncRecentRail?.({allowShrink:true});
     restoreDirectory(target);
     const rendered=new WeakMap();
     MemoryPanel.directory(target,selected,(node,row,note,issue)=>{
