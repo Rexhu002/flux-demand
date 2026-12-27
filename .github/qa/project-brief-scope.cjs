@@ -146,6 +146,40 @@ async function cases(browser,origin,password){
     assert.ok(await button('confirm').isDisabled());
   });
 
+  await test('a slow draft return respects keyboard focus on the weekly format',async({page,q,button,ready})=>{
+    await q('[data-vt-act=day]').click();await ready();
+    await q('.vb-name[href="#projects/1009"]').press('Enter');
+    await q('.vb-board').waitFor({state:'detached'});
+    assert.equal(new URL(page.url()).hash,'#projects/1009');
+    await page.evaluate(()=>{
+      const read=FlowMemoryStore.brief;
+      const held=new Promise(resolve=>{window.releaseBrief=resolve;});
+      FlowMemoryStore.brief=async(...args)=>{
+        await held;
+        return read(...args);
+      };
+    });
+    await page.goBack();await button('day').waitFor();
+    await button('day').press('Tab');
+    assert.ok(await button('copy').isDisabled());
+    assert.ok(await button('week').evaluate(el=>el===document.activeElement));
+    await page.evaluate(()=>window.releaseBrief());await ready();
+    assert.ok(await button('week').evaluate(el=>el===document.activeElement),'late return moved focus off the weekly format');
+    await page.keyboard.press('Enter');await ready();
+    assert.equal(await button('week').getAttribute('aria-pressed'),'true');
+  });
+
+  await test('return to the measurement link when the recap has the same href',async({page,open,q,ready})=>{
+    await open([1001]);
+    const href='#projects/1001/experiments/q-quality',link='a[href="'+href+'"]';
+    const measurement=q('.vb-measurement '+link);
+    assert.equal(await q('.vb-recap '+link).count(),1);
+    await measurement.press('Enter');
+    await page.waitForFunction(hash=>location.hash===hash,href);
+    await page.goBack();await ready();
+    assert.ok(await measurement.evaluate(el=>el===document.activeElement),'focus did not return to the measurement link');
+  });
+
   for(const kind of ['restricted','publicReadOnly','preferenceOwner']){
     await test('discard previous selection on '+kind,async({open,preview,page,q,ready,selected})=>{
       await open([1001]);await preview([1001]);

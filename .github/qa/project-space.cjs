@@ -186,6 +186,41 @@ async function main(){
     }
     await captureHome('directory-return');
     console.log('PASS collapsed shortcut, single-project scope, readable next steps and phone directory returns');
+    // Neither recent project is in the filtered directory. Both returns
+    // should target the matching card in the rail, even after reordering.
+    await search.fill('AD-1004');
+    const missedRecent=[];
+    for(const [dialog,id] of [[false,1005],[true,1001]]){
+      if(dialog)await q('[data-v2=recent]').click();
+      const card='.v-recent[href^="#projects/'+id+'/"]';
+      const source=q((dialog?'.v-recent-dialog ':'.v-recent-grid ')+card);
+      const href=await source.getAttribute('href');
+      await source.press('Enter');await q('.v-crumb').waitFor();
+      assert.equal(await page.evaluate(()=>location.hash),href);
+      if(dialog)await backToProjects();else await page.goBack();
+      await q('[data-vt][aria-busy=false]').waitFor();
+      await captureHome(dialog?'recent-dialog-return':'recent-rail-return');
+      assert.equal(await search.inputValue(),'AD-1004');
+      if(!await q('.v-recent-grid '+card).evaluate(el=>{
+        const b=el.getBoundingClientRect();
+        return document.activeElement===el&&el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+      }))missedRecent.push(id);
+    }
+    assert.deepEqual(missedRecent,[],'recent cards must regain visible focus');
+    // A text match alone also succeeds for clipped, inaccessible suffixes.
+    const longName='跨周投放实验阶段复盘'.repeat(6)+'甲线';
+    const originalName=await page.evaluate(name=>{
+      const row=rows.find(r=>r.id===1004),old=row.title;row.title=name;return old;
+    },longName);
+    await search.fill('甲线');
+    const toggle=q('[data-v-results] .v-title-toggle:visible');
+    if(await toggle.isVisible())await toggle.press('Space');
+    const label=q('.v-name[href="#projects/1004"] strong');
+    await label.scrollIntoViewIfNeeded();
+    assert.ok(await label.evaluate((el,name)=>el.textContent===name&&el.scrollHeight<=el.clientHeight+1&&
+      el.scrollWidth<=el.clientWidth+1,longName),'full project name must be readable on a narrow screen');
+    await page.evaluate(name=>{rows.find(r=>r.id===1004).title=name;},originalName);
+    await search.fill('');
     await group('all').click();
     for(const width of [768,1024,1100]){
       await page.setViewportSize({width,height:840});

@@ -1,6 +1,10 @@
 # 自动化走查
 
-`node .github/qa/project-brief-scope.cjs` 使用本机模拟数据与内存剪贴板，检查草稿在切换角色或账号、项目撤权、读取中断和返回 403 时的已选数、跨页选择及复制范围，验证旧角色的迟到结果无法生成预览或完成复制。
+`node .github/qa/project-brief-scope.cjs` 使用本机模拟数据与内存剪贴板，检查草稿在切换角色或账号、项目撤权、读取中断和返回 403 时的已选数、跨页选择及复制范围，验证旧角色的迟到结果无法生成预览或完成复制。另检查读取时已移动的键盘焦点，以及两个位置链接到同一证据时的原位返回。
+
+`node .github/qa/project-brief-batches.cjs` 使用临时 SQLite 和内存剪贴板，在第二批草稿确认期间归档第一批的一个项目。核对旧稿停止复制，重新读取后只保留 13 个有效项目，确认新稿才写入一次。
+
+`project-space.cjs` 还会在窄屏展开长项目名，从最近打开横条和弹窗进入详情，核对返回时的焦点和目录搜索词。
 
 `node .github/qa/project-decision-review.cjs outputs/qa/bridge` 也随 `project-bridge.cjs` 运行。合成分析中有 3 条未关联线索。记下决定并退出 Chromium 后由本地客户端回传 0 条和核查通过，验证同一提醒的原始、触发、最新和个人核对版本。检查约定拆分与撤销、过期点击、忽略后的恢复、授权撤销，以及 1360、390、320px 布局。截图在 `outputs/qa/bridge/decision/`。
 
