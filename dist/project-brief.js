@@ -183,7 +183,11 @@ globalThis.ProjectBrief=(()=>{
     if(!overflows){
       if(region.hasAttribute('data-vb-scroll'))region.removeAttribute('data-vb-scroll');
       const bar=getHintElement(region,false);
-      if(bar&&!bar.hidden)bar.hidden=true;
+      if(bar&&!bar.hidden){
+        const active=document.activeElement;
+        if(active&&bar.contains(active)&&region.clientWidth>0)region.focus({preventScroll:true});
+        bar.hidden=true;
+      }
       return;
     }
     const left=region.scrollLeft,canLeft=left>1,canRight=left<maxScroll-1;
@@ -201,8 +205,13 @@ globalThis.ProjectBrief=(()=>{
     else if(active===prev&&prev?.disabled&&next&&!next.disabled)next.focus({preventScroll:true});
   }
   function bindScrollHints(host,signal){
-    if(!host||signal?.aborted)return {refresh(){}};
+    if(!host||signal?.aborted)return {refresh(){},clear(){}};
     let regions=[],raf=0;
+    const clear=()=>{
+      if(raf){cancelAnimationFrame(raf);raf=0;}
+      ro?.disconnect();
+      regions=[];
+    };
     const updateAll=()=>{
       raf=0;
       if(signal?.aborted||!host.isConnected)return;
@@ -211,8 +220,8 @@ globalThis.ProjectBrief=(()=>{
     const schedule=()=>{if(!raf&&!signal?.aborted)raf=requestAnimationFrame(updateAll);};
     const ro=typeof ResizeObserver==='function'?new ResizeObserver(schedule):null;
     const refresh=()=>{
+      clear();
       if(signal?.aborted||!host.isConnected)return;
-      ro?.disconnect();
       regions=[...host.querySelectorAll('.vb-scroll')];
       for(const region of regions){
         ro?.observe(region);
@@ -245,17 +254,14 @@ globalThis.ProjectBrief=(()=>{
     },{signal});
     if(!ro)window.addEventListener('resize',schedule,{passive:true,signal});
     document.fonts?.ready?.then(()=>{if(!signal?.aborted)updateAll();},()=>{});
-    signal?.addEventListener('abort',()=>{
-      if(raf){cancelAnimationFrame(raf);raf=0;}
-      ro?.disconnect();
-      regions=[];
-    },{once:true});
-    return {refresh};
+    signal?.addEventListener('abort',clear,{once:true});
+    return {refresh,clear};
   }
   function syncDialogScrollHints(){
-    if(pendingDialogScan)return;
+    if(pendingDialogScan||typeof document!=='object'||typeof document?.querySelectorAll!=='function'||
+      typeof globalThis.queueMicrotask!=='function'||typeof globalThis.AbortController!=='function')return;
     pendingDialogScan=true;
-    queueMicrotask(()=>{
+    globalThis.queueMicrotask(()=>{
       pendingDialogScan=false;
       for(const dialog of document.querySelectorAll('dialog.va-note[open]')){
         let entry=scrollControllers.get(dialog);
@@ -562,6 +568,7 @@ globalThis.ProjectBrief=(()=>{
         if(action==='brief')params.receipt=requested.id;
       }
       const fromNode=node.contains(document.activeElement);
+      scroller.clear();
       node.setAttribute('aria-busy','true');
       node.innerHTML='<small role="status">正在核对分析…</small>';
       try{
