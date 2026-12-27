@@ -9,6 +9,8 @@
 | 在仓库根目录运行 | 输出与用途 |
 | --- | --- |
 | `node tools/handoff.mjs` | 本地检出状态和当前交接单。核查提交与功能基线，离线不判断远端版本 |
+| `node tools/handoff.mjs maintenance` | 输出 JSON。包含当前检出提交、是否有本地变化、前端交接单位置和各模块已提交的维护信息 |
+| `node tools/handoff.mjs check <完整基线 SHA> <记录路径>` | 提交后、推送前核对指定记录，核对成功时输出本次变更的基线、提交与维护记录 |
 | `node tools/handoff.mjs design` | 仅打印已经提交的[模拟设计任务](docs/design/today.md)。在仓库外启动 AGY 时显式带上这份上下文，先核对公开范围 |
 | `node tools/handoff.mjs review` | 从干净的检出生成绑定完整 SHA 的复查说明。只有目标环境也能读取同一提交时才可交接 |
 
@@ -18,11 +20,36 @@ AGY 设计阶段优先核对 CLI 登录、Stitch 工具权限和真实页面回�
 
 维护交接工具时运行 `node --test tools/handoff.test.mjs`。换任务时更新本单顶部、设计说明与可核实的功能基线，保留 `**功能基线**` 后的完整提交编号供工具识别。设计命令使用已提交的 `docs/design/today.md`，切换任务时不要把上一轮的设计当作本轮授权。
 
+### 每次推送前核对维护记录
+
+前端主控沿用 `HANDOFF.md`，保留可核对的功能基线。其他并行开发按模块维护 `docs/maintenance/<模块>.md`，文件名只用小写英文字母、数字和连字符。接手已有工作时更新原记录，保留历史在 Git 中。用一级标题说明模块，以下五个二级标题各写一段。可参考[协作工具的记录](docs/maintenance/agent-tools.md)。
+
+| 二级标题 | 至少说明 |
+| --- | --- |
+| 范围与依赖 | 任务范围、起点 SHA、相关 PR 和合入顺序 |
+| 本次变化 | 用户现在能做什么，入口和涉及的模块 |
+| 影响与回退 | 前端是否要跟改，接口、权限、数据或部署差异，如何回退。无影响时明确写出 |
+| 验证 | 实际运行的命令和结果，失败、未覆盖项与模拟数据边界 |
+| 下一步 | 下一位能直接做的第一件事，剩余依赖或阻塞 |
+
+提交前核实目标分支的上一次远端提交。新分支记录它真正分出的提交。不要用更早的起点掩盖最近一次更新缺失。以下命令中的 `before` 由调用方填入已核对的 40 位提交号。
+
+```sh
+node tools/handoff.mjs maintenance
+node tools/handoff.mjs check "$before" docs/maintenance/agent-tools.md
+# 前端主控改用自己的交接文件
+node tools/handoff.mjs check "$before" HANDOFF.md
+```
+
+只运行自己负责的记录对应的检查。工具要求干净检出、基线为当前提交的祖先以及本次对应的记录有实际文本变化。工具不会检查远端、改写内容或判断测试结论是否属实。前端主控或开发 Agent 在推送后把对应 SHA、记录链接、未覆盖项和最新 CI 状态补到 PR。若复测发现问题需要再次改动代码，下次推送同步修订记录。合并和发版以发布维护者核实的实际结果更新 PR、更新记录和发布说明。
+
+`maintenance` 只从当前检出提交读取模块正文。`head` 是本地版本，`notes[].commit` 是在可见 Git 历史中最后修改该文件的提交。`shallow=true` 时先补全相关历史再判断。`handoff` 仅给出交接单位置、提交和标题。人员、真实项目、内部链接、未公开设计、令牌及日志原文不进入记录，维护记录不随 `design` 命令发送。
+
 ## 给第二个 Codex 的任务
 
 把下面这段连同具体需求交给新会话即可。
 
-> 请先读 Rexhu002/flux-demand 本次检出中的 AGENTS.md 和 HANDOFF.md，核对任务依赖后开独立开发分支。核对相关 PR 和业务规则，说明涉及哪些模块，再完成开发与模拟数据验证。交付 PR 链接或提交、基线 SHA、测试结果、未覆盖项和部署影响。不要直接合并到 main、发布 Sites、修改公司环境或上传真实业务数据。
+> 请先读 Rexhu002/flux-demand 本次检出中的 AGENTS.md 和 HANDOFF.md，运行 `node tools/handoff.mjs maintenance`，核对任务依赖后开独立开发分支。每次推送开发分支时同步维护记录。核对相关 PR 和业务规则，说明涉及哪些模块，再完成开发与模拟数据验证。交付 PR 链接或提交、基线 SHA、测试结果、未覆盖项和部署影响。不要直接合并到 main、发布 Sites、修改公司环境或上传真实业务数据。
 
 ## 1. 建立独立工作区
 
@@ -84,8 +111,8 @@ node tests/gantt-today.cjs
 
 ## 4. 交付 PR
 
-1. 对照基线检查 `git diff --stat origin/main...HEAD` 和 `git status -sb`。逐个暂存任务文件，并用 `git diff --cached --check`、`git diff --cached` 核对实际提交内容。
-2. 提交后将授权的开发分支推到自己的远端，例如 `git push -u origin codex/experiment-window`。没有可写远端时，可在干净的 GitHub 开发分支中用 `git format-patch --stdout origin/main..HEAD > ../flowdesk-change.patch` 导出已提交的改动，交付前检查内容。
+1. 同步[维护记录](#每次推送前核对维护记录)。对照基线检查 `git diff --stat origin/main...HEAD` 和 `git status -sb`。逐个暂存任务文件，并用 `git diff --cached --check`、`git diff --cached` 核对实际提交内容。
+2. 提交后执行上述 `check`，将授权的开发分支推到自己的远端，例如 `git push -u origin codex/experiment-window`。没有可写远端时，可在干净的 GitHub 开发分支中用 `git format-patch --stdout origin/main..HEAD > ../flowdesk-change.patch` 导出已提交的改动，交付前检查内容。
 3. 在 GitHub 以 `main` 为目标创建 PR，按 [模板](.github/pull_request_template.md) 填结果。把 PR 链接和最新提交 SHA 交给维护者。PR 会运行 [兼容性检查](.github/workflows/compatibility.yml)，不会自动发布站点。
 4. 若其他任务先发布，刷新 main，将最新变更合入自己的开发分支，复查冲突和共用字段语义，再跑受影响测试。合并后没有文本冲突也要检查概览、详情、历史快照是否仍一致。
 
