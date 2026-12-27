@@ -135,7 +135,7 @@ function payload(snapshot,n,kind,id){
     inferences:[],recommendations:[]};
 }
 
-export async function provision({url,root,token,password,signal,scenario}){
+export async function provision({url,root,token,password,signal,scenario,sampleMember=false}){
   const {ids,topics,expected}=scenario;
   const {projectClient}=await import(pathToFileURL(join(root,'adapters/project/client.mjs')));
   const client=projectClient({url,company,token});
@@ -157,7 +157,19 @@ export async function provision({url,root,token,password,signal,scenario}){
   };
   const workspace=await request(dbRoute);
   assert.equal(workspace.revision,0);
-  await request(dbRoute,{revision:0,changes:initialData(ids)});
+  const initial={revision:0,changes:initialData(ids)};
+  if(sampleMember){
+    // The disposable trial needs a roster entry for manual report follow-up.
+    // No login, management rights or external notifications are configured.
+    const subject='sample-'+target;
+    const team=await request('/api/team-access?company=default',{revision:0,operation:{
+      type:'saveMember',id:'sample-grant',subject,displayName:'模拟负责人',roleId:'system:member',
+      demandIds:[],revenueScopes:[],expiresAt:null}});
+    assert.ok(team.assignmentPeople.some(p=>p.id===subject));
+    initial.assignmentRevision=team.revision;
+    Object.assign(initial.changes.find(c=>c.k===target).v,{owner:subject,owners:[subject]});
+  }
+  await request(dbRoute,initial);
   let serial=0,available=false,extended=false;
   const submit=async(s,n,kind)=>{
     signal.throwIfAborted();

@@ -41,6 +41,7 @@ test('trial creates only a clean application, refuses captured credentials and p
     assert.equal((await fetch(first.url)).status,401);
     const {records}=await readTrial(first,'/api/workspace');
     assert.equal(records.demands.length,25);
+    assert.deepEqual(records.demands.filter(row=>row.owner).map(row=>[row.id,row.owner]),[[2304,'sample-2304']]);
     original=await readTrial(first,questions);
     assert.ok(original.items.some(q=>q.status==='needs_review'&&q.question.label==='线索有效率'));
     await assert.rejects(open(folder),/已经运行/);

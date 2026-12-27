@@ -73,7 +73,7 @@ async function initialize(root,folder,signal){
     const session=await boot(root,staging,0,signal);
     try{
       const {url,password,token}=session;
-      const trial=await provision({url,password,token,root,signal,scenario});
+      const trial=await provision({url,password,token,root,signal,scenario,sampleMember:true});
       if(trial.summary.mode!=='selected')throw Error('样例校验失败。');
       await trial.action('more');
       const pages=await trial.list('2304');
