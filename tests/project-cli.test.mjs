@@ -190,11 +190,20 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
       await owner('/api/workspace',{revision:state.revision,changes:[{c:'demands',k:'1001',v:{...row,sidDaily}}]});
     }
     await supply(2);
+    await run('review-brief 2',env,undefined,'INVALID_ARGUMENT');
+    const initial=await run('review-brief',env);
+    assert.equal(initial.counts.waiting,1);
     const waiting=await run('materials 1001',env);
+    assert.equal(initial.items[0].revision,waiting.revision);
     assert.equal(waiting.state,'waiting');assert.equal(waiting.coverage.pairedDays,2);assert.equal(waiting.draft,null);
     await supply(3);
     await run('materials 1001 '+waiting.revision,env,undefined,'HTTP_409');
-    const packet=await run('materials 1001',env);
+    await run('review-brief 1 '+initial.revision,env,undefined,'HTTP_409');
+    const brief=await run('review-brief',env);
+    assert.equal(brief.counts.ready,1);
+    const all=await run('review-brief --all',env);
+    assert.deepEqual(all.items,brief.items);assert.equal(all.pages,1);
+    const packet=await run('materials 1001 '+brief.items[0].revision,env);
     assert.equal(packet.state,'ready');assert.equal(packet.coverage.pairedDays,3);
     assert.deepEqual(packet.draft.facts.comparisons,[{control:1,treatment:1,controlValue:60,treatmentValue:72,relative:20}]);
     assert.match(packet.draft.body,/计划分流不等/);

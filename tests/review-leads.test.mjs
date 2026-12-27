@@ -235,6 +235,11 @@ test('current shared materials use the same authorized CPA evidence, even after 
     const current=await h.preparer.reviewMaterials('1');
     assert.equal(current.state,'ready');
     assert.deepEqual(current.draft.facts,draft.trigger.facts);
+    const brief=await h.preparer.reviewBrief();
+    assert.equal(brief.items[0].revision,current.revision);
+    assert.equal(brief.items[0].leadAttention,true);
+    assert.match(brief.items[0].leadMessage,/普通 CPA 与有效 CPA 方向相反/);
+    assert.doesNotMatch(JSON.stringify(brief),/leadDays|fixture-sid|not-exported|binding|threshold|receipt|pairs/);
     assert.match(current.draft.body,/普通 CPA -45\.00% · 有效 CPA \+10\.00%/);
     for(const p of current.draft.facts.leadEvidence.pairs){
       for(const role of ['control','treatment']){
@@ -244,6 +249,7 @@ test('current shared materials use the same authorized CPA evidence, even after 
     }
     assert.doesNotMatch(JSON.stringify(current),/fixture-sid|不可公开|leadDays|not-exported|binding|threshold/);
     await h.submit(b=>{for(const d of b.leadDays)d.groups['arm-2'].valid=30;});
+    await assert.rejects(h.preparer.reviewBrief({revision:brief.revision}),{status:409});
     await assert.rejects(h.preparer.reviewMaterials('1',current.revision),{status:409});
     const fresh=await h.preparer.reviewMaterials('1');
     assert.doesNotMatch(fresh.draft.body,/有效 CPA \+10\.00%/);

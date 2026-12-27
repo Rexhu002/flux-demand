@@ -70,6 +70,62 @@ export function projectClient({url,company,token},send=fetch){
     }else if(draft!==null)throw Error('复核条件尚未满足，不能使用草稿');
     return packet;
   };
+  const reviewBrief=async({page=1,revision}={})=>{
+    if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对复核页码');
+    checkRevision(page,revision);
+    const r=await api('projects',{view:'review-brief',page,...(revision?{revision}:{})});
+    const natural=n=>Number.isSafeInteger(n)&&n>=0;
+    const version=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+    const bad=()=>{throw Error('请核对复核目录、分页和项目授权');};
+    const start=(page-1)*r.pageSize;
+    if(r.timezone!=='Asia/Shanghai'||!/^\d{4}-\d{2}-\d{2}$/.test(r.asOf))bad();
+    if(r.schemaVersion!==1||r.company!==company||r.view!=='review-brief'||r.scope!=='current_shared'||
+       r.requiresHumanDecision!==true||r.page!==page||!version(r.revision)||revision&&revision!==r.revision||
+       !natural(r.pageSize)||!r.pageSize||r.pageSize>50||!natural(r.activeProjects)||!natural(r.candidates)||
+       r.candidates>r.activeProjects||!natural(r.checked)||r.checked!==Math.min(r.pageSize,r.candidates-start)||
+       page>1&&!r.checked||r.next!==(start+r.checked<r.candidates?page+1:null)||
+       !Array.isArray(r.items)||r.items.length>r.checked||!r.counts)bad();
+    const ids=new Set(),totals={ready:0,waiting:0,needsHuman:0,unavailable:0,noRule:r.checked-r.items.length};
+    for(const item of r.items){
+      const {demandId,counts,examples,state}=item;
+      requireId(demandId);
+      const statuses=['ready','waiting','manual','paused'];
+      if(typeof item.title!=='string'||!natural(item.segment)||!item.segment||
+        !['ordinary','did'].includes(item.method)||!natural(item.pairedDays)||!natural(item.baselineDays)||
+        item.validUntil!==null&&!Number.isFinite(Date.parse(item.validUntil))||
+        ids.has(demandId)||!version(item.revision)||!counts||!statuses.every(s=>natural(counts[s]))||
+        !Array.isArray(examples)||!examples.length||examples.length!==statuses.filter(s=>counts[s]).length||
+        statuses.some(s=>counts[s]&&!examples.some(x=>x.status===s))||!natural(item.omitted)||
+        item.omitted+examples.length!==statuses.reduce((n,s)=>n+counts[s],0)||
+        (counts.ready?!['ready','unavailable'].includes(state):state!==(counts.waiting?'waiting':'needs_human')))bad();
+      ids.add(demandId);
+      if(state==='ready')totals.ready++;
+      if(state==='unavailable')totals.unavailable++;
+      if(counts.waiting)totals.waiting++;
+      if(counts.manual||counts.paused)totals.needsHuman++;
+    }
+    if(Object.keys(totals).some(k=>r.counts[k]!==totals[k]))bad();
+    return r;
+  };
+  // Explicit bulk mode only. A failed continuation must never yield a
+  // plausible-looking partial morning brief. Larger directories use pages.
+  const reviewBriefAll=async()=>{
+    const first=await reviewBrief(),{revision,candidates,activeProjects,asOf,pageSize}=first;
+    if(candidates>50||candidates>10*pageSize)throw Object.assign(Error('候选项目较多，请按页读取复核清单。'),{cliCode:'USE_PAGES'});
+    const items=[...first.items],counts={...first.counts};
+    const stale=()=>{throw Object.assign(Error('复核清单已变化，请重新读取'),{status:409});};
+    let part=first;
+    while(part.next){
+      part=await reviewBrief({page:part.next,revision});
+      if(part.candidates!==candidates||part.activeProjects!==activeProjects||part.asOf!==asOf||part.pageSize!==pageSize)stale();
+      items.push(...part.items);
+      for(const key of Object.keys(counts))counts[key]+=part.counts[key];
+    }
+    if(new Set(items.map(i=>i.demandId)).size!==items.length||items.length+counts.noRule!==candidates||
+      items.some(i=>i.validUntil&&Date.parse(i.validUntil)<=Date.now()))stale();
+    return {schemaVersion:1,company,view:'review-brief',scope:first.scope,requiresHumanDecision:true,
+      timezone:first.timezone,asOf,revision,pages:part.page,next:null,activeProjects,candidates,checked:candidates,counts,items};
+  };
   const reviewLeads=async id=>{
     const result=await api('projects/'+requireId(id)+'/review',{view:'lead'});
     if(result.schemaVersion!==1||result.company!==company||result.demandId!==id||!result.leadEvidence?.state)
@@ -195,7 +251,7 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
+  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Existing two-file installations only need the optional module for inspect or digest.
   return {...client,async inspect(id){
     requireId(id);

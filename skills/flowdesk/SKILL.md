@@ -36,6 +36,8 @@ description: 在已授权的自托管流策上读取项目、分段、复核进�
 - 要核对整个单项目时，先用 `inspect 1001` 读取授权范围、当前段覆盖、约定、分析问题和跨期风险索引。区分 `partial`、`omitted`、`missing_grant` 与真正的空集。多次读数不构成同一事务。只要单项时用下列单项命令，避免重复读取。
 - `attention 1001` 找当前分段的待复核与等数据事项。用 `attention 1001 2 <revision>` 继续，直到 `next=null`。即使 `items` 为空也检查下一页，遇 409 重新读第一页。按 `key` 或 `receipt` 回到具体问题，不能只看最近四题。
 - 持有事项时用 `question 1001 <receipt> <key>` 直接核对该题，过期后重新读取事项。序号只标位置，不能当成已检查的题数。用 `evidence` 单独读证据。
+- 用户问「今天哪些实验按约定该复核」时，在已获得 `project.review.materials` 的独立应用下运行 `review-brief --all`。若提示 `USE_PAGES`，改用 `review-brief`，跟随 `next` 用 `review-brief <页码> <目录 revision>` 直到读完。未读完只概括当前页。单个项目可能同时可复核、等数据和待人工核对。优先说明 `leadAttention`、分流风险和未满足的条件。按项目去重。不要把当前共享约定当成个人未读或推送指令。
+- 对一项继续追问时，用 `materials <demandId> <该项 revision>` 回查，不要用目录版本代替项目版本。遇到 409 丢弃过期结果，从首页重新读取。只获 `project.attention.read` 时继续用 `digest` 查看分析回执问题，不声称已核对共享约定。
 - 需要按当前共享约定整理复核事实时，先确认独立应用已获 `project.review.materials`，再用 `materials 1001`。仅 `ready` 可读 `draft`，限 `basis` 中的约定。保留所有比较、分流风险、证据缺口及未决条件。引用前用 `materials 1001 <revision>` 复查，409 时丢弃旧稿重新核对，撤权后停止。禁止当作个人提醒、发布指令或投放决定。见[接入说明](../../scripts/项目感知与复核.md#读取当前共享复核材料)。
 - `review 1001 --leads` 需要复核和分析读取权限。只有 `leadEvidence` 的逐日同口径证据通过时才引用成本对照，缺口或分母为零不补值。普通实验和 DID 分开。
 - `reference-checks 1003` 核对跨期引用时优先处理已撤回、待核对和已改写的源记录。核对具体版本。区分显式引用和仅作背景的反例，说明深度、授权和截断限制。
