@@ -97,6 +97,14 @@ async function verify(url,password,keys){
       await save(page.locator('[data-vt]'),'today-'+width);
       await today.getByRole('link',{name:/核对数据/}).click();
       await slot.getByText(/普通 CPA 与有效 CPA 方向相反/).first().waitFor();
+      assert.match(await slot.innerText(),/第 2 题 \/ 共 2 题/);
+      assert.equal(await slot.locator('[data-vb-question]').count(),0);
+      assert.equal(await slot.locator('.vb-did').count(),0);
+      assert.match(await slot.locator('[aria-label="各实验组对照变化"]').innerText(),/-45\.00%/);
+      await slot.locator('[data-vb=all-questions]').click();
+      // All questions starts with the most recent receipt, here the newer DID.
+      assert.equal(await choose(keys.did).getAttribute('aria-pressed'),'true');
+      await choose(keys.ordinary).click();
       assert.equal(await choose(keys.ordinary).getAttribute('aria-pressed'),'true');
       assert.equal(await slot.locator('[data-vb-question]').count(),2);
       const comparison=slot.locator('[aria-label="各实验组对照变化"]');
