@@ -293,6 +293,7 @@ globalThis.ProjectBrief=(()=>{
     let active=target?.startsWith('q-')&&(demoMode||/^q-[a-f0-9]{64}$/.test(target))?target.slice(2):'';
     // Consume the one-time same-tab locator hint before session() invokes stop().
     let selectionPin=takePin(demandId,active);
+    let legacyVerifyPin=null;
     let openedFromToday=Boolean(selectionPin?.fromToday);
     let deniedDirect=false;
     node.hidden=false;
@@ -366,7 +367,7 @@ globalThis.ProjectBrief=(()=>{
     }
     function failUnauthorized(){
       deniedDirect=true;
-      selectionPin=null;selection=null;staleDirect=null;staleDirectKind='';
+      selectionPin=null;legacyVerifyPin=null;selection=null;staleDirect=null;staleDirectKind='';
       progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;
       const backHtml=backTodayHtml();
       node.hidden=false;
@@ -428,16 +429,18 @@ globalThis.ProjectBrief=(()=>{
       const fromAllQuestions=action==='all-questions';
       if(fromAllQuestions){
         openedFromToday=false;deniedDirect=false;
-        selectionPin=null;selection=null;staleDirect=null;staleDirectKind='';
+        selectionPin=null;legacyVerifyPin=null;selection=null;staleDirect=null;staleDirectKind='';
         progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;notice='';
         action='read';n=1;
       }
-      const legacyPin=action==='legacy-pin'&&Boolean(verifyPin);
+      if(action==='scan')legacyVerifyPin=null;
+      const activeLegacyPin=action==='legacy-pin'?verifyPin:action==='read'&&!selectionPin?legacyVerifyPin:null;
+      const legacyPin=Boolean(activeLegacyPin);
       const direct=!history&&!legacyPin&&Boolean(selectionPin)&&(action==='open'||action==='read');
       const all=!direct&&!legacyPin&&(action==='scan'||action==='open'&&target==='all');
       const seek=!direct&&!legacyPin&&action==='open'&&active;
       const params=direct?{view:'questions',demandId,receipt:selectionPin.receipt}:
-        {view:history?'history':'questions',demandId,page:history?historyPage:n};
+        {view:history?'history':'questions',demandId,page:history?historyPage:legacyPin?1:n};
       if(!direct&&!legacyPin){
         if(action==='topic')params.focus=q.latestAttempt.id;
         if(action==='reference')params.receipt=prior.id;
@@ -468,13 +471,13 @@ globalThis.ProjectBrief=(()=>{
           progress=null;range=null;cards=[];next=null;mode='current';records=[];selection=null;staleDirect=null;staleDirectKind='';notice='';
           let pages=0,matched=null,matchedPage=1,matchedData=null;
           while(pages<maxAttentionPages){
-            if(pinScopeKey()!==verifyPin.scope||verifyPin.demandId!==demandId){
+            if(demoMode||pinScopeKey()!==activeLegacyPin.scope||activeLegacyPin.demandId!==demandId){
               failStale('原分析回执已失效或权限已变化，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
               return;
             }
             const data=await read([row],params,signal);
             if(!safe()||id!==ticket)return;
-            if(pinScopeKey()!==verifyPin.scope||verifyPin.demandId!==demandId){
+            if(demoMode||pinScopeKey()!==activeLegacyPin.scope||activeLegacyPin.demandId!==demandId){
               failStale('原分析回执已失效或权限已变化，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
               return;
             }
@@ -488,14 +491,14 @@ globalThis.ProjectBrief=(()=>{
             }
             if(include(data,params.page)===false){
               progress=null;
-              if(!pinRetried)return load('legacy-pin',1,verifyPin,true);
+              if(!pinRetried)return load('legacy-pin',1,activeLegacyPin,true);
               failStale('原分析回执已失效或分析范围已更新，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
               return;
             }
-            const candidate=data.items.find(c=>c.key===verifyPin.key);
+            const candidate=data.items.find(c=>c.key===activeLegacyPin.key);
             if(candidate){
               const a=candidate.latestAttempt;
-              if(candidate.demandId===demandId&&a&&a.id===verifyPin.receipt&&!a.historical&&current(a,row)){
+              if(candidate.demandId===demandId&&a&&a.id===activeLegacyPin.receipt&&!a.historical&&current(a,row)){
                 matched=candidate;matchedPage=params.page;matchedData=data;
               }else{
                 failStale('原分析回执已失效或已更新，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
@@ -513,11 +516,12 @@ globalThis.ProjectBrief=(()=>{
             failStale('原分析回执已失效或已不在当前范围，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
             return;
           }
+          legacyVerifyPin=activeLegacyPin;
           page=matchedPage;range=matchedData.range;next=matchedData.next;mode='current';records=[];
           cards=matchedData.items.map(item=>({...item,reviewEnabled:matchedData.reviewEnabled===true}));
           active=matched.key;
           node.hidden=false;paint();
-          node.scrollIntoView({block:'nearest'});
+          if(action==='legacy-pin')node.scrollIntoView({block:'nearest'});
           return chosen();
         }
         if(!history){staleDirect=null;staleDirectKind='';selection=null;deniedDirect=false;}
@@ -582,7 +586,7 @@ globalThis.ProjectBrief=(()=>{
           // Only a first valid direct-open 422 degrades to strict legacy receipt verification.
           if(action==='open'&&error.status===422){
             const expectedPin=selectionPin;
-            selectionPin=null;selection=null;staleDirect=null;staleDirectKind='';
+            selectionPin=null;legacyVerifyPin=expectedPin;selection=null;staleDirect=null;staleDirectKind='';
             return load('legacy-pin',1,expectedPin);
           }
           if([401,403].includes(error.status)){
@@ -626,7 +630,7 @@ globalThis.ProjectBrief=(()=>{
         // A failed page must not make stale facts actionable. On an access
         // error discard even the counters and start again from the first page.
         if([401,403,404].includes(error.status)){
-          if([401,403].includes(error.status)){selectionPin=null;selection=null;staleDirect=null;staleDirectKind='';}
+          if([401,403].includes(error.status)){selectionPin=null;legacyVerifyPin=null;selection=null;staleDirect=null;staleDirectKind='';}
           progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;
         }
         const interrupted=!history&&progress&&params.page>1;
@@ -641,6 +645,7 @@ globalThis.ProjectBrief=(()=>{
     node.addEventListener('click',e=>{
       const choice=e.target.closest('[data-vb-question]');
       if(choice&&safe()){
+        if(choice.dataset.vbQuestion!==active)legacyVerifyPin=null;
         active=choice.dataset.vbQuestion;notice='';paint();
         node.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
         return;
@@ -658,7 +663,7 @@ globalThis.ProjectBrief=(()=>{
       }
       if(key==='resume'){void retry();return;}
       if(key==='prev'||key==='next'){
-        if(mode==='current'){active='';void load(mode,key==='next'?next:page-1);}
+        if(mode==='current'){legacyVerifyPin=null;active='';void load(mode,key==='next'?next:page-1);}
         else{historyPage=key==='next'?more:historyPage-1;void load(mode);}
       }else{
         historyPage=1;
