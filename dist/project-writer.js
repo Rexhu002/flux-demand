@@ -115,14 +115,20 @@ globalThis.ProjectWriter=(()=>{
       b.source==='external'?'外部取数':'工作区数据',b.method==='did'?'DID':'普通实验',b.last&&'最近配对日 '+b.last].filter(Boolean).join(' · '))+'</small>':'';
     return '<article class="vw-article"'+edition+'>'+origin+(d.assistant&&!d.body.startsWith(d.assistant==='company'?'> 公司 AI 生成 ·':'> 助理整理 ·')?'<small class="vm-provenance">'+(d.assistant==='company'?'含公司 AI 生成内容':'含助理整理内容')+' · 请核对原始依据</small>':'')+'<h1>'+esc(d.title)+'</h1>'+ProjectDocs.markdown(d.body,!!edition)+'</article>';
   }
+  const canWorkspaceV3=row=>!demoMode&&typeof canUseWorkAssistant==='function'&&canUseWorkAssistant()&&
+    !workspaceState?.access?.restricted&&!workspaceState?.access?.publicReadOnly&&row&&!row.archived&&row.visibility!=='private';
   function reader(row,d,locked){
+    const v3=!locked&&!d.archived&&canWorkspaceV3(row);
     return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+'</span><div>'+
+      (v3?'<button type="button" class="v-link" data-ws-panel="rewrite" aria-expanded="false">单行改写</button>'+
+        '<button type="button" class="v-link" data-ws-panel="versions" aria-expanded="false">版本与恢复</button>'+
+        '<button type="button" class="v-link" data-ws-panel="quotes" aria-expanded="false">核对引用</button>':'')+
       (globalThis.ProjectHistory?.shared(row)?'<button type="button" class="v-link" data-open-editions aria-expanded="false">版本留存</button>':'')+
       (d.previous?act('previous','上一版','v-link'):'')+act('download','下载 MD','v-link')+
       (!locked&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'?
         act('follow',icon('flag')+' 记录跟进','outline'):'')+
       (!locked?act('archive',d.archived?'恢复文档':'归档','v-link')+(!d.archived?act('edit','编辑','primary'):''):'')+
-      '</div></div><section data-editions hidden class="vh-editions" aria-live="polite"></section>'+
+      '</div></div><section data-ws-host hidden class="ws-panel" aria-live="polite"></section><section data-editions hidden class="vh-editions" aria-live="polite"></section>'+
       (globalThis.ProjectLineage?.citationSlot(row,d)||'')+ProjectExtract.panel(row,d,locked)+article(d,row);
   }
   function editor(row,d,draft){
@@ -323,6 +329,7 @@ globalThis.ProjectWriter=(()=>{
       prd(row)+(!locked?unfinished(row).map(item=>'<a class="vw-item" href="'+route(row,item.id)+'" '+(item.id===id?'aria-current="page"':'')+'><span>'+esc(item.title)+'<small>继续草稿</small></span></a>').join(''):'')+
       live.map(d=>item(row,d,d.id===current?.id)).join('')+
       (archive.length?'<details '+(current?.archived?'open':'')+'><summary>已归档 · '+archive.length+'</summary>'+archive.map(d=>item(row,d,d.id===current?.id)).join('')+'</details>':'')+
+      (!locked&&live.length&&canWorkspaceV3(row)?'<button type="button" class="outline ws-side-check" data-ws-project-check>核对项目实验引用</button>':'')+
       '<div data-vw-review></div><small>'+(demoMode?'模拟文档保存在当前浏览器。':'文档与需求共享可见范围。')+'</small></aside>';
     const page=version&&current&&version!==current.version?referenced(row,current,version):
       !version&&isNew(id)&&!current&&!locked?editor(row,null,draft):current?
@@ -523,6 +530,525 @@ globalThis.ProjectWriter=(()=>{
       }
     };
     const form=host.querySelector('form');if(form)bind(form);
+    if(!locked&&d&&!d.archived&&canWorkspaceV3(row))mountWorkspacePanels(root,host,row,d);
   }
-  return {recent,render,mount,analyze,reviewDraft,capture,recall,latestReport,docs,assistantDraft,inputDraft,cardSnapshot,readSnapshot,readOverviewRun,matchesRun,fromRun};
+
+  // --- Workspace V3.2/V3.3 client, inline PRD panels & inline Experiment Explorer ---
+  let wsCache=null,wsGen=0;
+  function resetWorkspace(){wsGen++;wsCache=null;}
+  async function loadWorkspaceClient(){
+    const key=ProjectSpace.userKey(),company=companyId||'default',gen=wsGen;
+    if(wsCache&&wsCache.key===key&&wsCache.company===company)return wsCache.client;
+    let mod;
+    try{mod=await import('/api/workspace-client.mjs');}
+    catch{throw Error('当前服务未提供工作区客户端（/api/workspace-client.mjs），已保留原有流程。');}
+    if(gen!==wsGen||key!==ProjectSpace.userKey()||company!==(companyId||'default'))throw Error('账号或公司已切换，请重新操作。');
+    if(typeof mod?.workspaceClient!=='function')throw Error('工作区客户端版本不兼容，请刷新后重试。');
+    const client=mod.workspaceClient({company});
+    wsCache={key,company,client};
+    return client;
+  }
+  async function wsReloadAfterApply(row,targetDocId){
+    const key=ProjectSpace.userKey(),company=companyId||'default';
+    if(demoMode)return;
+    const fresh=await workspaceRequest('GET',undefined,'work');
+    if(key!==ProjectSpace.userKey()||company!==(companyId||'default'))return;
+    workspaceState=fresh;
+    if(browserReportStorage())restoreBrowserReportSnapshots();
+    updateRowsFromDatabase();
+    const updated=rows.find(r=>r.id===row.id);
+    if(updated&&targetDocId)window.location.hash=route(updated,targetDocId);
+    ProjectSpace.render();
+  }
+  function wsDiffHtml(diff,note=''){
+    if(!diff)return '';
+    const lineInfo=diff.line?'第 '+diff.line+' 行起':'内容变化';
+    return '<div class="ws-diff"><small>'+esc(lineInfo)+(diff.truncated?' · 差异较长已截断，请展开全文核对':'')+(note?' · '+esc(note):'')+'</small>'+
+      (diff.removed?'<pre class="ws-diff-del">- '+esc(diff.removed)+'</pre>':'')+
+      (diff.added?'<pre class="ws-diff-add">+ '+esc(diff.added)+'</pre>':'')+
+      (!diff.removed&&!diff.added?'<small>正文无文本变化。</small>':'')+'</div>';
+  }
+  function wsFormatDelta(val,unit='%'){
+    if(val===null||val===undefined||Number.isNaN(Number(val)))return '<span class="ws-flat">不可比</span>';
+    const n=Number(val);
+    const num=Math.abs(n)<1e-9?'0':(n>0?'+':'')+n.toFixed(2);
+    const cls=n>0?'ws-up':n<0?'ws-down':'ws-flat';
+    const arrow=n>0?'↑ ':n<0?'↓ ':'';
+    return '<span class="'+cls+'">'+arrow+num+unit+'</span>';
+  }
+  function wsStateLabel(state){
+    return {changed:['可预览更新','ws-badge-changed'],current:['已是最新','ws-badge-current'],
+      waiting:['数据不足','ws-badge-waiting'],manual:['需人工核对','ws-badge-manual']}[state]||[String(state||'未知'),'ws-badge-waiting'];
+  }
+  function wsNonEmptyLines(body){
+    return String(body||'').split(/\r?\n/).map((text,i)=>({line:i+1,text})).filter(x=>x.text.trim().length>0);
+  }
+  async function wsFetchModels(){
+    try{
+      const r=await fetch('/api/assistant/models?company='+encodeURIComponent(companyId||'default'),{credentials:'same-origin',cache:'no-store'});
+      if(!r.ok)return [];
+      const data=await r.json();
+      return Array.isArray(data?.models)?data.models:Array.isArray(data?.items)?data.items:[];
+    }catch{return [];}
+  }
+  function mountWorkspacePanels(root,host,row,d){
+    const panel=host.querySelector('[data-ws-host]');
+    if(!panel)return;
+    const ownerKey=ProjectSpace.userKey(),projectId=row.id,docId=d.id;
+    let activeTab='',reqId=0;
+    const alive=id=>id===reqId&&panel.isConnected&&ownerKey===ProjectSpace.userKey();
+    function setTab(name){
+      activeTab=activeTab===name?'':name;
+      for(const b of host.querySelectorAll('[data-ws-panel]'))b.setAttribute('aria-expanded',String(b.dataset.wsPanel===activeTab));
+      panel.hidden=!activeTab;
+      if(!activeTab){panel.replaceChildren();return;}
+      const id=++reqId;
+      panel.innerHTML='<div class="ws-head"><h3>正在加载…</h3><button type="button" class="v-link" data-ws-close>收起</button></div>';
+      if(activeTab==='rewrite')void openRewrite(id);
+      else if(activeTab==='versions')void openVersions(id);
+      else if(activeTab==='quotes')void openQuotes(id,false);
+    }
+    host.addEventListener('click',e=>{
+      const btn=e.target.closest?.('[data-ws-panel]');
+      if(btn){e.stopPropagation();setTab(btn.dataset.wsPanel);}
+    });
+    const sideBtn=root.querySelector('[data-ws-project-check]');
+    if(sideBtn)sideBtn.addEventListener('click',()=>{
+      activeTab='quotes';
+      for(const b of host.querySelectorAll('[data-ws-panel]'))b.setAttribute('aria-expanded',String(b.dataset.wsPanel==='quotes'));
+      panel.hidden=false;
+      void openQuotes(++reqId,true);
+      panel.scrollIntoView({block:'nearest'});
+    });
+    panel.addEventListener('click',e=>{if(e.target.closest?.('[data-ws-close]'))setTab('');});
+
+    async function openRewrite(id){
+      let ws,models=[];
+      try{[ws,models]=await Promise.all([loadWorkspaceClient(),wsFetchModels()]);}
+      catch(err){if(alive(id))panel.innerHTML='<div class="ws-head"><h3>单行改写</h3><button type="button" class="v-link" data-ws-close>收起</button></div><p class="ws-status" data-tone="error">'+esc(err.message)+'</p>';return;}
+      if(!alive(id))return;
+      if(typeof ws.previewPrd!=='function'||typeof ws.applyPrd!=='function'){
+        panel.innerHTML='<div class="ws-head"><h3>单行改写</h3><button type="button" class="v-link" data-ws-close>收起</button></div><p class="ws-status">当前服务端暂不支持单行预览写入，请使用常规「编辑」。</p>';
+        return;
+      }
+      const lines=wsNonEmptyLines(d.body);
+      if(!lines.length){
+        panel.innerHTML='<div class="ws-head"><h3>单行改写</h3><button type="button" class="v-link" data-ws-close>收起</button></div><p class="ws-status">当前文档暂无正文行可改写，请先编辑正文。</p>';
+        return;
+      }
+      const hasModel=models.length>0&&typeof ws.preview==='function'&&typeof ws.ask==='function'&&typeof ws.createThread==='function';
+      panel.innerHTML='<div class="ws-head"><h3>单行改写 · '+esc(d.title)+'（当前 v'+d.version+'）</h3><button type="button" class="v-link" data-ws-close>收起</button></div>'+
+        '<div class="ws-col"><label><small>选择要改写的原文行（必须为文档内唯一行）</small>'+
+        '<select data-ws-line>'+lines.map(x=>'<option value="'+x.line+'">第 '+x.line+' 行 · '+esc(x.text.slice(0,68))+'</option>').join('')+'</select></label>'+
+        (hasModel?'<div class="ws-row"><select data-ws-model aria-label="选择公司模型">'+models.map(m=>{const mid=typeof m==='string'?m:(m.id||m.name||'');const mlabel=typeof m==='string'?m:(m.label||m.name||m.id||'');return '<option value="'+esc(mid)+'">'+esc(mlabel)+'</option>';}).join('')+'</select>'+
+          '<input type="text" data-ws-ask-q placeholder="告诉助理如何改写这一行（先预览发送内容，确认后才调用模型）">'+
+          '<button type="button" class="outline" data-ws-model-preview>助理建议</button></div>':'<small class="ws-status">未检测到可用公司模型，可直接改写并预览差异确认保存。</small>')+
+        '<div data-ws-model-box hidden class="ws-col"></div>'+
+        '<label><small>修改后的新句子（确认保存前可随时取消或改写）</small><textarea data-ws-after>'+esc(lines[0].text)+'</textarea></label>'+
+        '<div class="ws-row"><button type="button" class="outline" data-ws-prd-preview>预览改动</button><span class="ws-status" data-ws-msg role="status"></span></div>'+
+        '<div data-ws-prd-box hidden class="ws-col"></div></div>';
+      const lineSel=panel.querySelector('[data-ws-line]'),afterEl=panel.querySelector('[data-ws-after]');
+      const msgEl=panel.querySelector('[data-ws-msg]'),prdBox=panel.querySelector('[data-ws-prd-box]'),modelBox=panel.querySelector('[data-ws-model-box]');
+      let pendingPrd=null,pendingAsk=null,threadRef=null;
+      const currentLine=()=>lines.find(x=>x.line===Number(lineSel.value))||lines[0];
+      lineSel.onchange=()=>{afterEl.value=currentLine().text;pendingPrd=null;pendingAsk=null;prdBox.hidden=true;modelBox.hidden=true;msgEl.textContent='';};
+      afterEl.oninput=()=>{pendingPrd=null;prdBox.hidden=true;};
+      panel.querySelector('[data-ws-model-preview]')?.addEventListener('click',async()=>{
+        const q=panel.querySelector('[data-ws-ask-q]')?.value?.trim()||'';
+        const model=panel.querySelector('[data-ws-model]')?.value||'';
+        if(!q){msgEl.dataset.tone='error';msgEl.textContent='请先输入改写要求。';return;}
+        const picked=currentLine();
+        msgEl.dataset.tone='';msgEl.textContent='正在生成发送预览（尚未请求模型）…';
+        try{
+          if(!threadRef){
+            const created=await ws.createThread({work:{projectIds:[projectId]}});
+            if(!alive(id))return;
+            threadRef={id:created.thread.id,revision:created.thread.revision};
+          }
+          const askInput={id:threadRef.id,revision:threadRef.revision,model,question:q,rewrite:{projectId,id:docId,version:d.version,line:picked.line}};
+          const prev=await ws.preview(askInput);
+          if(!alive(id))return;
+          pendingAsk={input:askInput,token:prev.token,eventId:activityUuid()};
+          msgEl.textContent='';
+          modelBox.hidden=false;
+          modelBox.innerHTML='<div class="ws-diff"><strong>即将发送给模型（'+esc(model)+'）的实际内容</strong><small>仅包含选中第 '+picked.line+' 行与本轮要求，不带历史草稿。</small>'+
+            '<pre class="ws-prompt">'+esc(typeof prev.prompt==='string'?prev.prompt:JSON.stringify(prev.prompt,null,2))+'</pre>'+
+            '<div class="ws-row"><button type="button" class="primary" data-ws-ask-confirm>确认发送给模型</button><button type="button" class="outline" data-ws-ask-cancel>取消发送</button></div></div>';
+        }catch(err){if(alive(id)){msgEl.dataset.tone='error';msgEl.textContent=err.message;}}
+      });
+      modelBox.addEventListener('click',async e=>{
+        if(e.target.closest?.('[data-ws-ask-cancel]')){pendingAsk=null;modelBox.hidden=true;modelBox.replaceChildren();return;}
+        const confirmBtn=e.target.closest?.('[data-ws-ask-confirm]');
+        if(!confirmBtn||!pendingAsk)return;
+        confirmBtn.disabled=true;msgEl.dataset.tone='';msgEl.textContent='正在等待模型建议…';
+        try{
+          const res=await ws.ask({...pendingAsk.input,token:pendingAsk.token,eventId:pendingAsk.eventId});
+          if(!alive(id))return;
+          threadRef={id:threadRef.id,revision:res.revision};
+          const answer=(res.turn?.answer||'').trim();
+          pendingAsk=null;modelBox.hidden=true;modelBox.replaceChildren();
+          if(answer){afterEl.value=answer;msgEl.dataset.tone='ok';msgEl.textContent='已填入模型建议（尚未保存），请核对并点击「预览改动」。';}
+        }catch(err){if(alive(id)){confirmBtn.disabled=false;msgEl.dataset.tone='error';msgEl.textContent=err.message;}}
+      });
+      panel.querySelector('[data-ws-prd-preview]').addEventListener('click',async()=>{
+        const picked=currentLine(),nextText=afterEl.value;
+        if(nextText===picked.text){msgEl.dataset.tone='error';msgEl.textContent='内容未变化，请修改后再预览。';return;}
+        msgEl.dataset.tone='';msgEl.textContent='正在生成方案改动预览…';
+        try{
+          const input={projectId,change:{operation:'replace',id:docId,version:d.version,before:picked.text,after:nextText}};
+          const plan=await ws.previewPrd(input);
+          if(!alive(id))return;
+          pendingPrd={input,approval:plan.approval,eventId:activityUuid()};
+          msgEl.textContent='';
+          prdBox.hidden=false;
+          prdBox.innerHTML='<strong>改动预览（v'+d.version+' → v'+(d.version+1)+'）</strong>'+
+            wsDiffHtml(plan.preview?.diff||{line:picked.line,removed:picked.text,added:nextText},'确认前不会写入文档')+
+            (plan.preview?.diff?.truncated?'<details><summary>展开目标全文</summary><pre class="ws-prompt">'+esc(plan.preview.body||'')+'</pre></details>':'')+
+            '<div class="ws-row"><button type="button" class="primary" data-ws-prd-confirm>确认保存改动</button><button type="button" class="outline" data-ws-prd-cancel>取消</button></div>';
+        }catch(err){
+          if(!alive(id))return;
+          msgEl.dataset.tone='error';
+          msgEl.textContent=err.status===409?'文档已被其他标签页或成员更新（409），已保留你的输入。请刷新最新版本后重新核对。':err.message;
+        }
+      });
+      prdBox.addEventListener('click',async e=>{
+        if(e.target.closest?.('[data-ws-prd-cancel]')){pendingPrd=null;prdBox.hidden=true;prdBox.replaceChildren();msgEl.textContent='已取消，未写入文档。';return;}
+        const btn=e.target.closest?.('[data-ws-prd-confirm]');
+        if(!btn||!pendingPrd)return;
+        btn.disabled=true;msgEl.dataset.tone='';msgEl.textContent='正在保存…';
+        try{
+          const receipt=await ws.applyPrd({...pendingPrd.input,approval:pendingPrd.approval,confirmed:true,eventId:pendingPrd.eventId});
+          if(!alive(id))return;
+          toast('已保存为 v'+receipt.version);
+          await wsReloadAfterApply(row,docId);
+        }catch(err){
+          if(!alive(id))return;
+          btn.disabled=false;msgEl.dataset.tone='error';
+          if(err.status===409){
+            msgEl.innerHTML='文档版本已变化（409），已保留当前输入。 <button type="button" class="v-link" data-ws-reload>刷新最新版本</button>';
+          }else msgEl.textContent=err.message+'（可重试，沿用同一幂等键不重复保存）';
+        }
+      });
+      panel.addEventListener('click',async e=>{
+        if(e.target.closest?.('[data-ws-reload]'))await wsReloadAfterApply(row,docId);
+      });
+    }
+
+    async function openVersions(id){
+      let ws,res;
+      try{
+        ws=await loadWorkspaceClient();
+        if(typeof ws.listPrdVersions!=='function')throw Error('当前服务端暂不支持版本列表接口。');
+        res=await ws.listPrdVersions({projectId,id:docId,limit:30});
+      }catch(err){if(alive(id))panel.innerHTML='<div class="ws-head"><h3>版本与恢复</h3><button type="button" class="v-link" data-ws-close>收起</button></div><p class="ws-status" data-tone="error">'+esc(err.message)+'</p>';return;}
+      if(!alive(id))return;
+      const items=res.items||[];
+      const opts=items.map(v=>'<option value="'+v.version+'">v'+v.version+(v.version===d.version?'（当前）':'')+' · '+esc(savedDay(v.updated||d.updated))+'</option>').join('');
+      const fromDef=items[1]?.version||items[0]?.version||d.version;
+      panel.innerHTML='<div class="ws-head"><h3>历史版本、对比与恢复（共 '+items.length+' 版）</h3><button type="button" class="v-link" data-ws-close>收起</button></div>'+
+        (items.length>=2&&typeof ws.comparePrdVersions==='function'?
+          '<div class="ws-row"><select data-ws-from aria-label="对比起始版本">'+opts+'</select><span>→</span><select data-ws-to aria-label="对比目标版本">'+opts+'</select><button type="button" class="outline" data-ws-compare>对比两版</button></div>':'')+
+        '<div data-ws-compare-box hidden class="ws-col"></div>'+
+        '<div class="ws-list">'+items.map(v=>'<div class="ws-item"><div class="ws-item-main"><strong>v'+v.version+' · '+esc(v.title||d.title)+(v.version===d.version?' <span class="ws-badge ws-badge-current">当前版</span>':'')+'</strong>'+
+          '<small>'+esc(v.kind||d.kind)+' · '+esc(savedDay(v.updated||d.updated))+'</small></div>'+
+          '<div class="ws-row"><button type="button" class="v-link" data-ws-read="'+v.version+'">查看原文</button>'+
+          (v.version!==d.version&&typeof ws.previewPrd==='function'?'<button type="button" class="outline" data-ws-restore-prev="'+v.version+'">预览恢复</button>':'')+'</div></div>').join('')+'</div>'+
+        '<div data-ws-restore-box hidden class="ws-col"></div><span class="ws-status" data-ws-vmsg role="status"></span>';
+      const fromSel=panel.querySelector('[data-ws-from]'),toSel=panel.querySelector('[data-ws-to]');
+      if(fromSel)fromSel.value=String(fromDef);
+      if(toSel)toSel.value=String(items[0]?.version||d.version);
+      const cmpBox=panel.querySelector('[data-ws-compare-box]'),restBox=panel.querySelector('[data-ws-restore-box]'),vmsg=panel.querySelector('[data-ws-vmsg]');
+      let pendingRestore=null;
+      panel.querySelector('[data-ws-compare]')?.addEventListener('click',async()=>{
+        const from=Number(fromSel.value),to=Number(toSel.value);
+        vmsg.dataset.tone='';vmsg.textContent='正在对比 v'+from+' 与 v'+to+'…';
+        try{
+          const cmp=await ws.comparePrdVersions({projectId,id:docId,from,to});
+          if(!alive(id))return;
+          vmsg.textContent='';cmpBox.hidden=false;
+          cmpBox.innerHTML='<strong>版本对比：v'+from+' → v'+to+'</strong>'+wsDiffHtml(cmp.diff)+
+            (cmp.diff?.truncated?'<button type="button" class="v-link" data-ws-read-pair="'+from+','+to+'">截断差异 · 读取两版全文</button>':'');
+        }catch(err){if(alive(id)){vmsg.dataset.tone='error';vmsg.textContent=err.message;}}
+      });
+      panel.addEventListener('click',async e=>{
+        const readPair=e.target.closest?.('[data-ws-read-pair]');
+        if(readPair){
+          const [a,b]=readPair.dataset.wsReadPair.split(',').map(Number);
+          const [da,db]=await Promise.all([ws.readDocument({projectId,id:docId,version:a}),ws.readDocument({projectId,id:docId,version:b})]);
+          if(!alive(id))return;
+          cmpBox.insertAdjacentHTML('beforeend','<div class="ws-compare-grid"><div class="ws-result-box"><strong>v'+a+' 全文</strong><pre class="ws-prompt">'+esc(da.document?.text||'')+'</pre></div><div class="ws-result-box"><strong>v'+b+' 全文</strong><pre class="ws-prompt">'+esc(db.document?.text||'')+'</pre></div></div>');
+          readPair.remove();return;
+        }
+        const readBtn=e.target.closest?.('[data-ws-read]');
+        if(readBtn){
+          const v=Number(readBtn.dataset.wsRead);
+          vmsg.dataset.tone='';vmsg.textContent='正在读取 v'+v+' 原文…';
+          try{
+            const resDoc=await ws.readDocument({projectId,id:docId,version:v});
+            if(!alive(id))return;
+            vmsg.textContent='';restBox.hidden=false;
+            restBox.innerHTML='<div class="ws-diff"><strong>历史版本 v'+v+' 只读原文</strong><pre class="ws-prompt">'+esc(resDoc.document?.text||'')+'</pre></div>';
+          }catch(err){if(alive(id)){vmsg.dataset.tone='error';vmsg.textContent=err.message;}}
+          return;
+        }
+        const prevBtn=e.target.closest?.('[data-ws-restore-prev]');
+        if(prevBtn){
+          const priorVersion=Number(prevBtn.dataset.wsRestorePrev);
+          vmsg.dataset.tone='';vmsg.textContent='正在预览恢复 v'+priorVersion+'…';
+          try{
+            const input={projectId,change:{operation:'restore',id:docId,version:d.version,priorVersion}};
+            const plan=await ws.previewPrd(input);
+            if(!alive(id))return;
+            pendingRestore={input,approval:plan.approval,eventId:activityUuid(),priorVersion};
+            vmsg.textContent='';restBox.hidden=false;
+            restBox.innerHTML='<strong>预览恢复：将 v'+priorVersion+' 恢复为新版本 v'+(d.version+1)+'</strong><small class="ws-status">恢复后原 v'+d.version+' 及更早历史仍保留可追溯，不改变实验配置与原始数据。</small>'+
+              wsDiffHtml(plan.preview?.diff)+'<details><summary>查看恢复后全文</summary><pre class="ws-prompt">'+esc(plan.preview?.body||'')+'</pre></details>'+
+              '<div class="ws-row"><button type="button" class="primary" data-ws-restore-confirm>确认恢复为 v'+(d.version+1)+'</button><button type="button" class="outline" data-ws-restore-cancel>取消</button></div>';
+          }catch(err){if(alive(id)){vmsg.dataset.tone='error';vmsg.textContent=err.message;}}
+          return;
+        }
+        if(e.target.closest?.('[data-ws-restore-cancel]')){pendingRestore=null;restBox.hidden=true;restBox.replaceChildren();vmsg.textContent='已取消恢复。';return;}
+        const cBtn=e.target.closest?.('[data-ws-restore-confirm]');
+        if(cBtn&&pendingRestore){
+          cBtn.disabled=true;vmsg.dataset.tone='';vmsg.textContent='正在恢复…';
+          try{
+            const receipt=await ws.applyPrd({...pendingRestore.input,approval:pendingRestore.approval,confirmed:true,eventId:pendingRestore.eventId});
+            if(!alive(id))return;
+            toast('已从 v'+pendingRestore.priorVersion+' 恢复为 v'+receipt.version);
+            await wsReloadAfterApply(row,docId);
+          }catch(err){if(alive(id)){cBtn.disabled=false;vmsg.dataset.tone='error';vmsg.textContent=err.message;}}
+        }
+      });
+    }
+
+    async function openQuotes(id,projectScope){
+      let ws;
+      try{ws=await loadWorkspaceClient();}
+      catch(err){if(alive(id))panel.innerHTML='<div class="ws-head"><h3>核对实验引用</h3><button type="button" class="v-link" data-ws-close>收起</button></div><p class="ws-status" data-tone="error">'+esc(err.message)+'</p>';return;}
+      if(!alive(id))return;
+      const canProjectCheck=typeof ws.checkPrdAnalyses==='function';
+      const canDocQuotes=typeof ws.listPrdAnalyses==='function';
+      if(!canProjectCheck&&!canDocQuotes){
+        panel.innerHTML='<div class="ws-head"><h3>核对实验引用</h3><button type="button" class="v-link" data-ws-close>收起</button></div><p class="ws-status">当前服务端暂不支持实验引用核对接口。</p>';
+        return;
+      }
+      let items=[],pageMeta='';
+      try{
+        if(canProjectCheck){
+          let pageNum=1,revision,all=[],docsCount=0,total=0;
+          for(let guard=0;guard<20;guard++){
+            try{
+              const res=await ws.checkPrdAnalyses(pageNum===1?{projectId}:{projectId,page:pageNum,revision});
+              if(!alive(id))return;
+              docsCount=res.documents||0;total=res.total||0;revision=res.revision;
+              all.push(...(res.items||[]));
+              if(!res.next)break;
+              pageNum=res.next;
+            }catch(err){
+              if(err.status===409&&pageNum>1){pageNum=1;revision=undefined;all=[];continue;}
+              throw err;
+            }
+          }
+          items=projectScope?all:all.filter(x=>x.id===docId);
+          pageMeta=(projectScope?'全项目 '+docsCount+' 篇未归档方案共 ':'本篇 ')+items.length+' 处可识别引用'+(projectScope?'':'（全项目共 '+total+' 处）');
+        }else{
+          const res=await ws.listPrdAnalyses({projectId,id:docId});
+          if(!alive(id))return;
+          items=(res.items||[]).map(q=>({id:docId,title:d.title,version:res.version||d.version,priorVersion:q.version,state:'changed',
+            message:'旧版服务端未提供状态预检，可点击预览核对是否有更新。',dataVersion:q.dataVersion}));
+          pageMeta='本篇 '+items.length+' 处引用（V3.2 单篇模式）';
+        }
+      }catch(err){if(alive(id))panel.innerHTML='<div class="ws-head"><h3>核对实验引用</h3><button type="button" class="v-link" data-ws-close>收起</button></div><p class="ws-status" data-tone="error">'+esc(err.message)+'</p>';return;}
+      if(!alive(id))return;
+      panel.innerHTML='<div class="ws-head"><h3>'+(projectScope?'项目级实验引用核对':'本篇实验引用核对')+'</h3><div class="ws-row">'+
+        (canProjectCheck?'<button type="button" class="v-link" data-ws-toggle-scope>'+(projectScope?'仅看本篇':'查看全项目')+'</button>':'')+
+        '<button type="button" class="v-link" data-ws-close>收起</button></div></div>'+
+        '<small class="ws-status">'+esc(pageMeta)+' · 仅核对已入库观测，不触发外部取数或自动改写。</small>'+
+        (items.length?'<div class="ws-list">'+items.map((it,idx)=>{
+          const [label,cls]=wsStateLabel(it.state);
+          const meta=[it.title||it.id,'v'+it.version,it.line?'第 '+it.line+' 行':'',it.pairedDays!=null?'配对 '+it.pairedDays+' 天':'',it.through?'截至 '+it.through:''].filter(Boolean).join(' · ');
+          const gaps=Array.isArray(it.gaps)&&it.gaps.length?' 缺口：'+it.gaps.join('；'):'';
+          return '<div class="ws-item"><div class="ws-item-main"><div class="ws-row"><span class="ws-badge '+cls+'">'+esc(label)+'</span><strong>'+esc(meta)+'</strong></div>'+
+            '<small>'+esc((it.message||'')+gaps)+(it.state==='current'?'（仅表示数据版本一致，历史结论仍须人工核对）':'')+'</small></div>'+
+            (it.state==='changed'&&typeof ws.previewPrd==='function'?'<button type="button" class="outline" data-ws-refresh-idx="'+idx+'">预览更新</button>':'')+'</div>';
+        }).join('')+'</div>':'<p class="ws-status">当前没有识别到带「数据版本」标记的实验引用。</p>')+
+        '<div data-ws-refresh-box hidden class="ws-col"></div><span class="ws-status" data-ws-qmsg role="status"></span>';
+      const rBox=panel.querySelector('[data-ws-refresh-box]'),qmsg=panel.querySelector('[data-ws-qmsg]');
+      let pendingRefresh=null;
+      panel.querySelector('[data-ws-toggle-scope]')?.addEventListener('click',()=>void openQuotes(++reqId,!projectScope));
+      panel.addEventListener('click',async e=>{
+        const rBtn=e.target.closest?.('[data-ws-refresh-idx]');
+        if(rBtn){
+          const it=items[Number(rBtn.dataset.wsRefreshIdx)];
+          if(!it)return;
+          qmsg.dataset.tone='';qmsg.textContent='正在生成引用更新预览…';
+          try{
+            const input={projectId,change:{operation:'refresh',id:it.id,version:it.version,priorVersion:it.priorVersion}};
+            const plan=await ws.previewPrd(input);
+            if(!alive(id))return;
+            pendingRefresh={input,approval:plan.approval,eventId:activityUuid(),targetDoc:it.id};
+            qmsg.textContent='';rBox.hidden=false;
+            const ev=plan.evidence||{};
+            const dvNote=[ev.priorDataVersion&&'原数据版 '+String(ev.priorDataVersion).slice(0,8),ev.dataVersion&&'新数据版 '+String(ev.dataVersion).slice(0,8)].filter(Boolean).join(' → ');
+            rBox.innerHTML='<strong>更新引用预览 · '+esc(it.title||it.id)+'（v'+it.version+' → v'+(it.version+1)+'）</strong>'+
+              wsDiffHtml(plan.preview?.diff,dvNote||'保留原分段、版位与排除日口径')+
+              (plan.preview?.diff?.truncated?'<details><summary>展开更新后全文</summary><pre class="ws-prompt">'+esc(plan.preview.body||'')+'</pre></details>':'')+
+              '<div class="ws-row"><button type="button" class="primary" data-ws-refresh-confirm>确认更新引用</button><button type="button" class="outline" data-ws-refresh-cancel>取消</button></div>';
+          }catch(err){if(alive(id)){qmsg.dataset.tone='error';qmsg.textContent=err.message;}}
+          return;
+        }
+        if(e.target.closest?.('[data-ws-refresh-cancel]')){pendingRefresh=null;rBox.hidden=true;rBox.replaceChildren();qmsg.textContent='已取消更新。';return;}
+        const cBtn=e.target.closest?.('[data-ws-refresh-confirm]');
+        if(cBtn&&pendingRefresh){
+          cBtn.disabled=true;qmsg.dataset.tone='';qmsg.textContent='正在写入更新后的引用…';
+          try{
+            const receipt=await ws.applyPrd({...pendingRefresh.input,approval:pendingRefresh.approval,confirmed:true,eventId:pendingRefresh.eventId});
+            if(!alive(id))return;
+            toast('实验引用已更新为 v'+receipt.version);
+            await wsReloadAfterApply(row,pendingRefresh.targetDoc);
+          }catch(err){if(alive(id)){cBtn.disabled=false;qmsg.dataset.tone='error';qmsg.textContent=err.message;}}
+        }
+      });
+    }
+  }
+
+  function explorerSlot(row){
+    if(!canWorkspaceV3(row)||row.state!=='实验中'||!hasLinkedExperiment(row))return '';
+    return '<details class="v-card ws-explorer" data-ws-explorer="'+row.id+'"><summary><span>探索实验范围并写入方案</span><small class="v-dim">普通 / DID · 版位 · 组别 · 排除日 · 只读不改配置</small></summary>'+
+      '<div class="ws-explorer-body" data-ws-explorer-body><p class="ws-status">展开后可按条件试算默认结果与探索结果，并预览写入项目方案。</p></div></details>';
+  }
+  function wsRenderAnalysisCard(title,block){
+    if(!block)return '<div class="ws-result-box"><strong>'+esc(title)+'</strong><small class="ws-status">暂无可展示结果。</small></div>';
+    const cov=block.coverage||block.selectedCoverage||{};
+    const comps=block.summary?.comparisons||[];
+    const caveats=block.caveats||block.summary?.caveats||[];
+    const meta=[cov.method==='did'?'DID':'普通实验',cov.segment?'第 '+cov.segment+' 段':'',cov.pairedDays!=null?'配对 '+cov.pairedDays+' 天':'',
+      cov.baselineDays!=null?'干预前 '+cov.baselineDays+' 天':'',cov.pairedThrough?'截至 '+cov.pairedThrough:''].filter(Boolean).join(' · ');
+    const rowsHtml=comps.length?
+      '<table class="ws-metric-table"><thead><tr><th>比较组</th><th>对照值</th><th>实验值</th><th>变化（涨红跌绿）</th></tr></thead><tbody>'+
+      comps.map(c=>'<tr><td>'+esc(c.group||c.name||'实验组')+'</td><td>'+esc(c.control!=null?String(c.control):'缺失')+'</td><td>'+
+        esc(c.treatment!=null?String(c.treatment):'缺失')+'</td><td>'+wsFormatDelta(c.relative,'%')+'</td></tr>').join('')+'</tbody></table>':
+      '<small class="ws-status">'+(block.state==='waiting'?'待产出或配对不足，暂不可比。':'当前条件下无完整可比结果。')+'</small>';
+    return '<div class="ws-result-box"><strong>'+esc(title)+'</strong><small class="ws-status">'+esc(meta||'未折算原值')+'</small>'+rowsHtml+
+      (caveats.length?'<small class="ws-status">注意：'+esc(caveats.join('；'))+'</small>':'')+'</div>';
+  }
+  function mountExplorer(root,row){
+    const box=root.querySelector('[data-ws-explorer="'+row.id+'"]');
+    const body=box?.querySelector('[data-ws-explorer-body]');
+    if(!box||!body)return;
+    const ownerKey=ProjectSpace.userKey(),stage=activeSegment(row);
+    const placements=trackPlacements(stage);
+    const dates=[...new Set((row.sidDaily||[]).map(x=>x.date).filter(Boolean))].sort();
+    let initialized=false,reqId=0,lastResult=null,pendingAppend=null,groupOptions=[],prds=[];
+    const alive=id=>id===reqId&&box.isConnected&&ownerKey===ProjectSpace.userKey();
+
+    function renderForm(){
+      body.innerHTML='<div class="ws-row">'+
+        '<label><small>方法</small><select data-we-method><option value="ordinary">普通实验</option><option value="did">DID 分析</option></select></label>'+
+        '<label><small>起始日</small><input type="date" data-we-start></label>'+
+        '<label><small>截至日</small><input type="date" data-we-through></label></div>'+
+        (placements.length?'<div class="ws-col"><small>流量版位（全不选则按默认全部版位）</small><div class="ws-checks">'+
+          placements.map(p=>'<label><input type="checkbox" data-we-place value="'+esc(p)+'"> '+esc(p)+'</label>').join('')+'</div></div>':'')+
+        '<div class="ws-col" data-we-groups-wrap hidden><small>比较组（来自服务端 groupOptions）</small><div class="ws-checks" data-we-groups></div></div>'+
+        (dates.length?'<div class="ws-col"><small>排除异常日期（探索口径，不改实验配置）</small><div class="ws-checks">'+
+          dates.slice(-14).map(dt=>'<label><input type="checkbox" data-we-ex value="'+esc(dt)+'"> '+esc(dt)+'</label>').join('')+'</div></div>':'')+
+        '<div class="ws-row"><button type="button" class="primary" data-we-run>分析当前条件</button><button type="button" class="outline" data-we-reset>恢复默认</button><span class="ws-status" data-we-msg role="status"></span></div>'+
+        '<div data-we-results class="ws-col"></div>'+
+        '<div data-we-append hidden class="ws-col"></div>';
+    }
+    function buildSelection(){
+      const sel={};
+      const method=body.querySelector('[data-we-method]')?.value;
+      if(method)sel.method=method;
+      const start=body.querySelector('[data-we-start]')?.value;
+      const through=body.querySelector('[data-we-through]')?.value;
+      if(start&&through){sel.start=start;sel.through=through;}
+      const pl=[...body.querySelectorAll('[data-we-place]:checked')].map(el=>el.value);
+      if(pl.length)sel.placements=pl;
+      const grp=[...body.querySelectorAll('[data-we-group]:checked')].map(el=>el.value);
+      if(grp.length){sel.groups=grp;const armV=groupOptions.find(g=>g.armVersion)?.armVersion;if(armV)sel.armVersion=armV;}
+      const ex=[...body.querySelectorAll('[data-we-ex]:checked')].map(el=>el.value);
+      if(ex.length)sel.excluded=ex;
+      return sel;
+    }
+    async function runAnalyze(selection){
+      const id=++reqId,msg=body.querySelector('[data-we-msg]'),resEl=body.querySelector('[data-we-results]'),appEl=body.querySelector('[data-we-append]');
+      msg.dataset.tone='';msg.textContent='正在按已存观测计算…';pendingAppend=null;
+      try{
+        const ws=await loadWorkspaceClient();
+        if(typeof ws.analyzeExperiment!=='function')throw Error('当前服务端暂不支持探索分析接口。');
+        const [data,prdList]=await Promise.all([
+          ws.analyzeExperiment({projectId:row.id,...(selection&&Object.keys(selection).length?{selection}:{})}),
+          typeof ws.listPrds==='function'?ws.listPrds({projectId:row.id}):Promise.resolve({items:[]})
+        ]);
+        if(!alive(id))return;
+        lastResult=data;prds=(prdList.items||[]).filter(p=>!p.archived);
+        const a=data.analysis||{};
+        if(Array.isArray(a.groupOptions)&&a.groupOptions.length&&!groupOptions.length){
+          groupOptions=a.groupOptions;
+          const wrap=body.querySelector('[data-we-groups-wrap]'),gHost=body.querySelector('[data-we-groups]');
+          wrap.hidden=false;
+          gHost.innerHTML=groupOptions.map(g=>'<label><input type="checkbox" data-we-group value="'+esc(g.id)+'"> '+esc(g.label||g.name||g.id)+'</label>').join('');
+        }
+        msg.textContent='已更新（只读试算，未改动实验配置）';
+        const isExp=a.state==='exploratory';
+        resEl.innerHTML='<div class="ws-compare-grid">'+
+          wsRenderAnalysisCard(isExp?'默认结果（全量口径）':'当前默认结果',isExp?a.defaultAnalysis:a)+
+          (isExp?wsRenderAnalysisCard('探索结果（已应用筛选/排除）',{...a,coverage:a.selectedCoverage}):'')+'</div>';
+        appEl.hidden=false;
+        appEl.innerHTML=prds.length?
+          '<div class="ws-row"><select data-we-target aria-label="选择要写入的方案">'+prds.map(p=>'<option value="'+esc(p.id)+'" data-ver="'+p.version+'">'+esc(p.title)+'（v'+p.version+'）</option>').join('')+'</select>'+
+          '<button type="button" class="outline" data-we-preview-append>预览写入方案</button></div><div data-we-append-preview hidden class="ws-col"></div>':
+          '<small class="ws-status">当前项目还没有未归档的原生方案，请先在「项目文档」新建方案后再写入实验引用。</small>';
+      }catch(err){if(alive(id)){msg.dataset.tone='error';msg.textContent=err.message;}}
+    }
+    box.addEventListener('toggle',()=>{
+      if(!box.open||initialized)return;
+      initialized=true;renderForm();void runAnalyze({});
+    });
+    body.addEventListener('click',async e=>{
+      if(e.target.closest?.('[data-we-run]')){void runAnalyze(buildSelection());return;}
+      if(e.target.closest?.('[data-we-reset]')){
+        body.querySelector('[data-we-method]').value='ordinary';
+        body.querySelector('[data-we-start]').value='';body.querySelector('[data-we-through]').value='';
+        for(const cb of body.querySelectorAll('input[type=checkbox]'))cb.checked=false;
+        void runAnalyze({});return;
+      }
+      if(e.target.closest?.('[data-we-preview-append]')){
+        if(!lastResult)return;
+        const selEl=body.querySelector('[data-we-target]'),opt=selEl?.selectedOptions?.[0];
+        if(!opt)return;
+        const targetId=opt.value,targetVer=Number(opt.dataset.ver),msg=body.querySelector('[data-we-msg]'),pBox=body.querySelector('[data-we-append-preview]');
+        msg.dataset.tone='';msg.textContent='正在生成写入方案预览…';
+        try{
+          const ws=await loadWorkspaceClient();
+          const input={projectId:row.id,change:{operation:'append',id:targetId,version:targetVer},source:{type:'analysis',selection:lastResult.selection}};
+          const quote=await ws.previewPrd(input);
+          if(!box.isConnected||ownerKey!==ProjectSpace.userKey())return;
+          const dvMismatch=quote.evidence?.dataVersion&&lastResult.analysis?.dataVersion&&quote.evidence.dataVersion!==lastResult.analysis.dataVersion;
+          pendingAppend={input,approval:quote.approval,eventId:activityUuid(),targetId};
+          msg.textContent='';pBox.hidden=false;
+          pBox.innerHTML=(dvMismatch?'<p class="ws-status" data-tone="error">注意：服务端最新数据版本与刚才试算结果不同，请先重新核对。</p>':'')+
+            '<strong>预览写入方案：'+esc(opt.textContent)+'</strong>'+wsDiffHtml(quote.preview?.diff,'保留原方案备注与本次筛选条件')+
+            '<div class="ws-row"><button type="button" class="primary" data-we-confirm-append>确认写入方案</button><button type="button" class="outline" data-we-cancel-append>取消</button></div>';
+        }catch(err){msg.dataset.tone='error';msg.textContent=err.message;}
+        return;
+      }
+      if(e.target.closest?.('[data-we-cancel-append]')){
+        pendingAppend=null;const pBox=body.querySelector('[data-we-append-preview]');if(pBox){pBox.hidden=true;pBox.replaceChildren();}return;
+      }
+      const cBtn=e.target.closest?.('[data-we-confirm-append]');
+      if(cBtn&&pendingAppend){
+        cBtn.disabled=true;const msg=body.querySelector('[data-we-msg]');msg.dataset.tone='';msg.textContent='正在写入方案…';
+        try{
+          const ws=await loadWorkspaceClient();
+          const receipt=await ws.applyPrd({...pendingAppend.input,approval:pendingAppend.approval,confirmed:true,eventId:pendingAppend.eventId});
+          if(!box.isConnected||ownerKey!==ProjectSpace.userKey())return;
+          toast('已将实验分析写入方案（v'+receipt.version+'）');
+          await wsReloadAfterApply(row,pendingAppend.targetId);
+        }catch(err){cBtn.disabled=false;msg.dataset.tone='error';msg.textContent=err.message;}
+      }
+    });
+  }
+  return {recent,render,mount,analyze,reviewDraft,capture,recall,latestReport,docs,assistantDraft,inputDraft,cardSnapshot,readSnapshot,readOverviewRun,matchesRun,fromRun,resetWorkspace,explorerSlot,mountExplorer};
 })();
