@@ -59,6 +59,8 @@
   .vb-analysis .vb-scroll:has(thead th:nth-child(4)) :is(td,th){min-width:76px}
   .vb-analysis .vb-scroll tr>:first-child{position:sticky;left:0;z-index:1;min-width:84px;max-width:116px;text-align:left}
   .vb-analysis .vb-scroll:has(thead th:nth-child(4)) tr>:first-child{min-width:96px;max-width:122px}
+  .vb-analysis .vb-provenance .vb-scroll:has(thead th:nth-child(4)) :is(td,th){padding:8px 4px;min-width:52px}
+  .vb-analysis .vb-provenance .vb-scroll:has(thead th:nth-child(4)) tr>:first-child{padding-inline:6px 5px;min-width:60px;max-width:108px}
   .vb-analysis .vb-scroll[data-vb-scroll] tr>:first-child{box-shadow:1px 0 var(--vline,var(--edge,#dce2da))}
   .vb-analysis .vb-scroll[data-vb-scroll="both"],.vb-analysis .vb-scroll[data-vb-scroll="left"]{box-shadow:none}
   .vb-analysis .vb-scroll[data-vb-scroll="both"]{box-shadow:inset -16px 0 12px -12px color-mix(in srgb,var(--ink,#242d25) 22%,transparent)}
