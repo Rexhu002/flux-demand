@@ -9,14 +9,14 @@ async function check({url,password}){
     const page=await browser.newPage({httpCredentials:{username:'owner',password,origin:url},serviceWorkers:'block',
       viewport:{width:320,height:700},timezoneId:'Asia/Shanghai',reducedMotion:'reduce'});
     page.setDefaultTimeout(9000);
-    let hold=false,release,notify;
-    const gate=new Promise(r=>release=r),started=new Promise(r=>notify=r);
+    let hold=false,release;
+    const gate=new Promise(r=>release=r);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('**/*',async r=>{
       const u=new URL(r.request().url());
       if(u.origin!==url||r.request().method()!=='GET'){errors.push('unexpected request '+u.pathname);return r.abort();}
-      if(hold&&u.pathname.endsWith('/analysis-results')){notify();await gate;}
+      if(hold&&u.pathname.endsWith('/analysis-results'))await gate;
       return r.continue();
     });
     const slot=page.locator('[data-vb-slot]');
@@ -37,10 +37,12 @@ async function check({url,password}){
       return document.activeElement===el&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     });
     try{
-      await page.goBack();
+      await Promise.all([
+        page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/analysis-results')),
+        page.goBack()
+      ]);
       await page.waitForURL(original);
       await page.locator('[data-vb-slot][aria-busy=true]').waitFor();
-      await started;
       await memory.scrollIntoViewIfNeeded();
       await memory.focus();
       assert.ok(await visible(),'project memory starts in view');
