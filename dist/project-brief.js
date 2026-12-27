@@ -556,6 +556,8 @@ globalThis.ProjectBrief=(()=>{
         for(const id of [...briefVisit.scopes.keys()])if(!valid.has(id))briefVisit.scopes.delete(id);
       }
     }
+    const origin=briefVisit.returnQuestion;
+    if(origin&&(origin.scope!==pinScopeKey()||!valid.has(origin.id)))delete briefVisit.returnQuestion;
     const before=briefVisit.selected.size;
     if(!before)return 0;
     for(const id of [...briefVisit.selected])if(!valid.has(id))briefVisit.selected.delete(id);
@@ -672,6 +674,26 @@ globalThis.ProjectBrief=(()=>{
     }
     const chosen=()=>cards.find(q=>q.key===active);
     const safe=()=>live()&&!document.hidden&&rows.includes(row)&&eligible(row);
+    function currentLocator(){
+      const q=chosen(),a=q?.latestAttempt;
+      if(!safe()||mode!=='current'||!selection||!selectionPin?.fromToday||selectionPin.scope!==pinScopeKey()||
+          !q||q.key!==selectionPin.key||!current(a,row)||a.historical||a.id!==selectionPin.receipt||
+          selection.demandVersion!==a.demandVersion)return null;
+      return {id:row.id,key:q.key,receipt:a.id,position:selection.position,total:selection.total,
+        version:a.demandVersion,scope:selectionPin.scope};
+    }
+    function openLocated(){
+      const target=currentLocator();
+      if(!target)return;
+      const prior=syncVisit();
+      if(prior&&(prior.selected.size||[...prior.scopes.values()].some(s=>s.picks.size||s.recheck.size))){
+        if(!confirm('已有简报选项。仅带入当前项目会替换原来选择的项目和补入题，继续吗？'))return;
+        const fresh=currentLocator();
+        if(!fresh||fresh.receipt!==target.receipt||fresh.key!==target.key)return;
+      }
+      // Keep just a same-tab locator. The board reads its own authorized snapshot.
+      if(openSelection([row.id],'day'))briefVisit.locator=target;
+    }
     function failStale(message,kind,shouldFocus){
       cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];
       if(kind!=='direct')active='';
@@ -736,9 +758,11 @@ globalThis.ProjectBrief=(()=>{
         (past?bodyHtml:'<div class="vb-current-section">'+bodyHtml+'</div>')+
         (!past&&ref?'<div class="vb-reference"><small>'+esc(prior+' · '+time(ref.generatedAt)+' 北京时间。未代入本次结果。')+
           '</small>'+btn('reference',q.otherScopeResult?'查看其他口径':'查看上次结果')+'</div>':'')+
-        (a?.scope.did&&!past?'<small>DID 回执可回看并带入简报。可在项目手记记录判断，暂不联动普通实验的决定复核。</small>':
-        a&&!past&&row.state==='实验中'?'<div class="vb-commit"><small>可从项目手记回查本次分析</small>'+
-          '<button type="button" class="outline" data-vb="record" aria-haspopup="dialog">记决定与下一步</button></div>':'');
+        (a&&!past&&(a.scope.did||row.state==='实验中')?'<div class="vb-commit">'+
+          (a.scope.did?'<small>DID 回执可回看并带入简报。可在项目手记记录判断，暂不联动普通实验的决定复核。</small>':
+            '<small>可从项目手记回查本次分析</small>')+
+          (currentLocator()?btn('locate-day','去日会核对','outline'):'')+
+          (a.scope.did?'':'<button type="button" class="outline" data-vb="record" aria-haspopup="dialog">记决定与下一步</button>')+'</div>':'');
       scroller.refresh();
     }
     async function load(action='read',n=page,verifyPin=null,pinRetried=false){
@@ -973,6 +997,7 @@ globalThis.ProjectBrief=(()=>{
       }
       const key=e.target.closest('[data-vb]')?.dataset.vb;
       if(!key||!safe())return;
+      if(key==='locate-day')return openLocated();
       if(key==='next-review'&&selection&&mode==='current'){
         if(!globalThis.ProjectToday?.openNextReview?.(selectionPin))e.target.closest('[data-vb]').disabled=true;
         return;
@@ -1556,6 +1581,8 @@ globalThis.ProjectBrief=(()=>{
         const isDefault=baseKeySet.has(card.key);
         const isPicked=!isDefault&&scope.picks.has(card.key);
         const isRecheck=!isDefault&&!isPicked&&scope.recheck.has(card.key);
+        const located=scope.origin?.key===card.key&&scope.origin.receipt===a.id&&
+          scope.origin.total===total&&scope.origin.position===pos;
         const cls=isDefault?'is-default':isPicked?'is-picked':isRecheck?'is-recheck':'';
         const stateBadge=isDefault?'<span class="vb-scope-badge">默认已纳入</span>':
           isPicked?'<span class="vb-scope-badge vb-scope-badge-picked">已补入</span>':
@@ -1567,7 +1594,9 @@ globalThis.ProjectBrief=(()=>{
         return '<div class="vb-scope-item '+cls+'" data-vb-scope-item="'+esc(card.key)+'" data-vb-scope-pos="'+pos+'">'+
           control+'<div class="vb-scope-item-body"><div class="vb-scope-item-top">'+
           '<span class="vb-scope-pos">第 '+pos+' 题</span><strong>'+esc(title)+'</strong>'+
-          tag(a,card.status)+stateBadge+'</div>'+
+          tag(a,card.status)+stateBadge+
+          (located?'<span class="vb-scope-badge vb-scope-badge-picked">刚核对</span>':'')+
+          (located&&isPicked?'<button type="button" class="outline" data-vb-scope-op="preview" data-vb-scope-row="'+row.id+'" hidden>预览日会</button>':'')+'</div>'+
           (rl.measurement?'<div class="vb-scope-measure">'+esc(rl.measurement)+'</div>':'')+
           '<small>'+esc(header(a)+' · '+summary(a)+' · '+a.sourceLabel+' · '+time(a.generatedAt))+'</small>'+
           (rl.limits?'<small class="vb-check">'+esc(rl.note+'：'+rl.limits)+'</small>':'')+
@@ -1752,6 +1781,11 @@ globalThis.ProjectBrief=(()=>{
     if(!briefVisit)briefVisit=initialVisit();
     const visit=briefVisit,{selected}=visit;
     if(!visit.scopes)visit.scopes=new Map();
+    const locator=visit.locator?.scope===pinScopeKey()&&visit.format==='day'&&selected.has(visit.locator.id)?visit.locator:null;
+    delete visit.locator;
+    // Locate and move focus once. History traversal may revisit the same draft.
+    if(locator)visit.returnQuestion={id:locator.id,key:locator.key,receipt:locator.receipt,scope:locator.scope};
+    const backQuestion=visit.returnQuestion;
     const pendingReturn=visit.returnTo;
     clearReturnHint(visit);
     root.insertAdjacentHTML('beforeend','<div class="v-line v-lead"><div><h1>早间简报'+(demoMode?' <small>模拟</small>':'')+'</h1>'+
@@ -1779,6 +1813,22 @@ globalThis.ProjectBrief=(()=>{
     let seq=0,pending,reading=false,locked=false,needsReload=false,items=[],draft,preview,checking=null;
     let restore=null,restoreCtrl=null,baseX=window.scrollX,baseY=window.scrollY;
     const panelCtrls=new Map(),panelSeq=new Map();
+    let userMoved=false;
+    if(locator){
+      for(const type of ['pointerdown','keydown','wheel','touchstart','focusin']){
+        document.addEventListener(type,()=>{userMoved=true;},{once:true,signal,capture:true,passive:true});
+      }
+    }
+    if(backQuestion){
+      // Every Back must reverify the receipt, including after a browser Forward.
+      const {id,key,receipt,scope}=backQuestion;
+      const origin=ProjectSpace.path({id},'experiments','q-'+key);
+      window.addEventListener('popstate',()=>{
+        if(!locked&&!document.hidden&&briefVisit===visit&&visit.returnQuestion===backQuestion&&
+            location.hash===origin&&scope===pinScopeKey()&&rows.some(row=>row.id===id&&eligible(row)))
+          pinQuestion({demandId:id,key,receipt});
+      },{signal,capture:true});
+    }
     function abortPanel(rowId,{markCancelled=false,patchDom=false}={}){
       const ctrl=panelCtrls.get(rowId);
       if(ctrl){ctrl.abort();panelCtrls.delete(rowId);}
@@ -1846,6 +1896,8 @@ globalThis.ProjectBrief=(()=>{
     function syncScopeDisabled(){
       const busy=locked||reading||Boolean(checking);
       for(const el of content.querySelectorAll('[data-vb-scope-toggle],[data-vb-scope-op],[data-vb-scope-pick],[data-vb-scope-jump]')){
+        if(el.dataset.vbScopeOp==='preview')
+          el.hidden=visit.format!=='day'||selected.size!==1||!selected.has(Number(el.dataset.vbScopeRow));
         el.disabled=busy||el.dataset.vbScopeDisabled==='1';
       }
     }
@@ -1854,7 +1906,9 @@ globalThis.ProjectBrief=(()=>{
       const topBar=bar?Math.max(0,Math.round(bar.getBoundingClientRect().bottom)):0;
       const vh=Math.min(window.innerHeight,globalThis.visualViewport?.height||window.innerHeight);
       const safeTop=topBar+8;
-      return {safeTop,safeBottom:Math.max(safeTop+40,Math.floor(vh)-8)};
+      const toast=document.querySelector('#toast.show')?.getBoundingClientRect();
+      const bottom=toast?.height?Math.min(vh,toast.top):vh;
+      return {safeTop,safeBottom:Math.max(safeTop+40,Math.floor(bottom)-8)};
     }
     function revealRange(first,last=first){
       if(!(first instanceof Element)||!first.isConnected)return;
@@ -2130,6 +2184,8 @@ globalThis.ProjectBrief=(()=>{
       if(!target||target.disabled)return;
       if(document.activeElement!==target)target.focus({preventScroll:true});
       revealFocusTarget(target);
+      const card=target.closest('.vb-scope-item');
+      if(card?.querySelector('[data-vb-scope-op="preview"]:not([hidden])'))revealRange(card);
     }
     // Patch only the affected row's dynamic slots so independent controls (such as
     // this row's or another row's project checkbox) are never detached or robbed of focus.
@@ -2378,6 +2434,47 @@ globalThis.ProjectBrief=(()=>{
         field.setAttribute('aria-label','简报文本');info.append(field);field.select();
       }}
     }
+    async function showLocated(target,safe){
+      const {id,key,receipt,position,total,version}=target;
+      const entry=items.find(i=>i.work.row.id===id);
+      const valid=()=>safe()&&visit.format==='day'&&selected.has(id)&&target.scope===pinScopeKey();
+      const canMove=()=>!userMoved&&hadCheckFocus()&&!document.querySelector('dialog[open]');
+      const mismatch=()=>{info.textContent='原题或项目已变化，请在当前范围重新核对。';};
+      const matches=card=>card?.key===key&&card.latestAttempt?.id===receipt&&
+        card.latestAttempt.demandVersion===version&&current(card.latestAttempt,entry.work.row);
+      if(!valid())return;
+      if(!entry||entry.issue||entry.questionTotal!==total||
+          workspaceState.access.demandVersions?.[id]!==version||position<1||position>total)return mismatch();
+      if(position<=4){
+        if(!matches(entry.baseCards[position-1]))return mismatch();
+        info.textContent='第 '+position+' 题已在默认范围，可直接预览日会。';
+        const href=ProjectSpace.path(entry.work.row,'experiments','q-'+key);
+        if(canMove())focusAndReveal(content.querySelector('[data-vb-row="'+id+'"] .vb-measurement a[href="'+CSS.escape(href)+'"]'));
+        return;
+      }
+      const page=Math.ceil(position/briefPageSize);
+      const scope=getScope(visit,id,true);
+      scope.open=true;
+      scope.origin={key,receipt,position,total};
+      const loading=loadScopePage(id,page);
+      const generation=panelSeq.get(id);
+      info.textContent='正在核对第 '+position+' 题…';
+      await loading;
+      if(!valid()||!scope.open||scope.page!==page||panelSeq.get(id)!==generation)return;
+      const result=scope.pageData;
+      if(!result){
+        info.textContent=scope.error||'原题暂时无法定位，请展开范围重新核对。';
+        return;
+      }
+      if(result.range.total!==total||!matches(result.items[position-result.range.first]))return mismatch();
+      const pick=resolveScopeFocus(id,{kind:'pick',key});
+      if(!pick?.matches('[data-vb-scope-pick]'))return mismatch();
+      info.textContent='已定位第 '+position+' 题，勾选后带入日会。';
+      if(canMove()){
+        focusAndReveal(pick);
+        revealRange(pick.closest('.vb-scope-item'));
+      }
+    }
     async function refresh(copying=false,returning=false){
       if(!returning)cancelRestore();
       if(!mounted()||document.hidden){cancelRestore();return;}
@@ -2428,6 +2525,7 @@ globalThis.ProjectBrief=(()=>{
       }
       reading=false;
       items=pageItems;paint();
+      if(returning&&locator)void showLocated(locator,safe);
       for(const rid of reloadOpenIds){
         const s=getScope(visit,rid,false);
         if(s?.open)void loadScopePage(rid,s.page||1,null);
@@ -2727,6 +2825,10 @@ globalThis.ProjectBrief=(()=>{
         return;
       }
       const op=opBtn.dataset.vbScopeOp,rowId=Number(opBtn.dataset.vbScopeRow);
+      if(op==='preview'){
+        if(!opBtn.hidden&&!copy.disabled&&visit.format==='day'&&selected.size===1&&selected.has(rowId))void check(false);
+        return;
+      }
       const itemIdx=items.findIndex(i=>i.work.row.id===rowId);
       if(itemIdx<0||items[itemIdx].issue)return;
       const scope=getScope(visit,rowId,true);
