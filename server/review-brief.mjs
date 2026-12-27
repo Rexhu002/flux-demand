@@ -60,20 +60,43 @@ async function directory(ctx,scope,guards=[]){
   return {rows:results,binding:source?.reviewCheck.binding??null};
 }
 
-export async function sharedReviewBrief(ctx,{scope,page,expected,material,conflict}){
+// Separate business changes from the strict citation revision. Reading a new
+// record version (e.g. a title edit) must still invalidate old citations.
+// Hash the whole check set, including agreements omitted from the preview.
+async function changeMarks(tracker,packet,definition){
+  const {demandId,coverage:c,checks,draft,state}=packet;
+  const facts=draft?.facts,lead=facts?.leadEvidence;
+  const ordered=[...checks].sort((a,b)=>a.note.id.localeCompare(b.note.id));
+  const groups={
+    definition:[definition,c.segment,c.method,c.source,c.analysisMetric,c.versions,c.aggregation],
+    agreements:ordered.map(({note,decision})=>[note.id,note.version,decision?.id,decision?.version]),
+    conditions:[state,ordered.map(({status,verification})=>[status,verification?.state])],
+    coverage:[c.period,c.expected,c.required,c.comparisons,c.pairedThrough,c.comparable,c.incomplete,
+      c.failed,c.failedPlaces,c.gaps],
+    figures:facts?.comparisons??null,
+    risk:[c.allocation,c.risk],
+    leads:[lead?.state,lead?.attention,lead?.pairs]
+  };
+  return Object.fromEntries(await Promise.all(Object.entries(groups).map(async([name,value])=>
+    [name,await agentDigest([tracker,demandId,name,value])])));
+}
+
+export async function sharedReviewBrief(ctx,{scope,page,expected,track,material,conflict}){
   const asOf=beijing(),first=await directory(ctx,scope);
   const revision=await agentDigest(['review-directory-v1',ctx.company,revisionAudience(ctx),asOf,first]);
   if(expected&&expected!==revision)conflict();
+  const tracker=track?await agentDigest(['review-changes-v1',ctx.company,revisionAudience(ctx)]):null;
   const candidates=first.rows.filter(r=>r.heads!=='[]'),start=(page-1)*pageSize;
   if(page>1&&start>=candidates.length)conflict();
   const slice=candidates.slice(start,start+pageSize);
   const items=[],guards=[],counts={ready:0,waiting:0,needsHuman:0,unavailable:0,noRule:0};
   for(const {id,title} of slice){
-    const {packet,guard}=await material(ctx,id);
+    const {packet,guard,definition}=await material(ctx,id);
     if(!packet.active||packet.asOf!==asOf)conflict();
     guards.push(guard);
     if(packet.state==='no_rule'){counts.noRule++;continue;}
     const item=summarize(title,packet);
+    if(track)item.marks=await changeMarks(tracker,packet,definition);
     items.push(item);
     if(item.state==='ready')counts.ready++;
     if(item.state==='unavailable')counts.unavailable++;
@@ -85,7 +108,7 @@ export async function sharedReviewBrief(ctx,{scope,page,expected,material,confli
   const final=await directory(ctx,scope,guards);
   if(asOf!==beijing()||JSON.stringify(first)!==JSON.stringify(final))conflict();
   return {schemaVersion:1,company:ctx.company,view:'review-brief',scope:'current_shared',
-    requiresHumanDecision:true,asOf,timezone:'Asia/Shanghai',page,pageSize,revision,
+    requiresHumanDecision:true,asOf,timezone:'Asia/Shanghai',page,pageSize,revision,...(track?{tracker}:{}),
     next:start+slice.length<candidates.length?page+1:null,activeProjects:first.rows.length,
     candidates:candidates.length,checked:slice.length,counts,items};
 }

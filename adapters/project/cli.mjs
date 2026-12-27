@@ -6,8 +6,8 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
-    'digest [page]','review-brief [page revision | --all]','inspect id','review id [--leads]','materials id [revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
-  jsonStdin:['correction-preview id [page]','validate id','submit id','observe id','propose id'],
+    'digest [page]','review-brief [page revision | --all]','review-changes --start','inspect id','review id [--leads]','materials id [revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
+  jsonStdin:['review-changes','correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
 };
 function fail(code,message){throw Object.assign(new Error(message),{cliCode:code});}
@@ -17,16 +17,20 @@ const receipt=id=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
 function page(value='1'){
   args(/^[1-9]\d{0,5}$/.test(value));return Number(value);
 }
-async function input(id){
+async function input(id,checkpoint=false){
   if(process.stdin.isTTY)fail('INPUT_REQUIRED','请从标准输入提供一条 JSON。');
   const chunks=[];
   let bytes=0,data;
   for await(const chunk of process.stdin){
     bytes+=chunk.length;
-    if(bytes>24*1024)fail('TOO_LARGE','仅接受 24 KiB 以内的 JSON 摘要。');
+    if(bytes>(checkpoint?64:24)*1024)fail('TOO_LARGE',checkpoint?'检查点不能超过 64 KiB。':'仅接受 24 KiB 以内的 JSON 摘要。');
     chunks.push(chunk);
   }
   try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
+  if(checkpoint){
+    if(!data||typeof data!=='object'||Array.isArray(data))fail('INVALID_INPUT','请从标准输入提供上次的 checkpoint 对象。');
+    return data;
+  }
   if(!data||typeof data!=='object'||Array.isArray(data)||data.demandId!==id)
     fail('INVALID_INPUT','须为 JSON 对象，demandId 字符串必须与命令中的项目一致。');
   return data;
@@ -47,6 +51,10 @@ async function execute([cmd,id,...rest]){
   }catch{fail('CONFIG_REQUIRED','请配置自托管流策地址、公司和独立应用令牌。');}
   if(cmd==='capabilities'){args(!id);return client.capabilities();}
   if(cmd==='digest'){args(!rest.length);return client.digest({page:page(id)});}
+  if(cmd==='review-changes'){
+    args(!rest.length&&(id===undefined||id==='--start'));
+    return id==='--start'?client.reviewChanges():client.reviewChanges(await input(null,true));
+  }
   if(cmd==='review-brief'){
     if(id==='--all'){args(!rest.length);return client.reviewBriefAll();}
     args(!id&&!rest.length||!!id&&rest.length===1&&/^[a-f0-9]{64}$/.test(rest[0]));

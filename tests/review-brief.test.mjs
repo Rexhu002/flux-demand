@@ -181,3 +181,135 @@ test('a shared follow-up retires only that agreement, even across a directory pa
   await h.capture(1,later);
   const changed=await h.read();assert.equal(changed.items[0].counts.waiting,1);assert.equal(changed.items[0].counts.ready,0);
 });
+
+const codes=item=>item.reasons.map(r=>r.code);
+test('track paired days and same-period revisions from raw DID observations without repeating edits or stale citations',async t=>{
+  const h=await setup(t),client=h.client();
+  const row=experiment({metric:'ctr',places:['卡片','列表'],arms:3});
+  const waiting={...row,sidDaily:row.sidDaily.slice(0,-1)};
+  await h.save(waiting);await h.capture(1);await h.capture(1,manual);await h.capture(1,later);
+  const init=await client.reviewChanges();
+  assert.equal(init.mode,'baseline');assert.equal(init.currentCount,1);
+  assert.deepEqual(init.items,[]);assert.equal(init.counts.waiting,1);
+  assert.doesNotMatch(JSON.stringify(init.checkpoint),/fixture|卡片|测试排序|先不放量|demandId|token|note|decision|2025-|ctr|https:|default/);
+  await h.save(row);
+  const first=await client.reviewChanges(init.checkpoint);
+  assert.equal(first.mode,'changes');assert.equal(first.changedCount,1);
+  assert.deepEqual(first.items[0].counts,{ready:1,waiting:1,manual:1,paused:0});
+  assert.deepEqual(codes(first.items[0]),['became_ready','coverage_changed']);
+  const {revision}=first.items[0];
+  const original=await client.reviewMaterials('1',revision);
+  assert.equal(original.coverage.pairedDays,3);
+  assert.equal(original.draft.facts.comparisons.length,2);
+  h.restart();
+  const after=await client.reviewChanges(first.checkpoint);
+  assert.equal(after.changedCount,0);assert.deepEqual(after.checkpoint,first.checkpoint);
+  row.title='标题更新';
+  await h.save(row);
+  const renamed=await client.reviewChanges(first.checkpoint);
+  assert.notEqual(renamed.revision,first.revision);
+  assert.deepEqual(renamed.checkpoint,first.checkpoint);
+  assert.deepEqual(renamed.items,[]);
+  await assert.rejects(client.reviewMaterials('1',revision),{status:409});
+  row.sidDaily.at(-1).clicks++;
+  await h.save(row);
+  const next=await client.reviewChanges(renamed.checkpoint);
+  assert.deepEqual(codes(next.items[0]),['figures_changed']);
+  const revised=await client.reviewMaterials('1',next.items[0].revision);
+  assert.notDeepEqual(original.draft.facts.comparisons,revised.draft.facts.comparisons);
+  assert.doesNotMatch(JSON.stringify(next),/comparisons|fixture|先不放量|watchKey|marks|overviewKey/);
+  await h.save(waiting);
+  const lost=await client.reviewChanges(next.checkpoint);
+  assert.ok(codes(lost.items[0]).includes('no_longer_ready'));
+  assert.equal(lost.items[0].state,'waiting');
+  assert.equal(lost.items[0].pairedDays,2);
+  row.experimentArms[0].share=30;row.experimentArms[1].share=40;
+  await h.save(row);
+  const changed=await client.reviewChanges(lost.checkpoint);
+  assert.ok(codes(changed.items[0]).includes('definition_changed'));
+  assert.ok(changed.items[0].counts.paused>0);
+});
+
+test('re-check all pages but emit only new and changed shared projects, silently dropping withdrawn or hidden ones',async t=>{
+  const h=await setup(t,8,'west'),requests=[];
+  const kit=h.client(0,(url,opts)=>{
+    assert.equal(opts.method,'GET');assert.equal(opts.body,undefined);
+    assert.equal(url.searchParams.get('track'),'1');requests.push(url.searchParams.get('page'));
+    return agentApi(new Request(url,opts),h.db,h.env);
+  });
+  for(let id=1;id<=6;id++)await h.capture(id);
+  const [,old]=await h.capture(7);
+  const initial=await kit.reviewChanges();
+  const [,extra]=await h.capture(2,later);
+  await h.save({...h.rows[0],visibility:'private'},'west');
+  await h.command({op:'withdraw',id:old.id,baseVersion:old.version},h.actor,'west',7);
+  await h.capture(8);
+  const before=h.sql('SELECT total_changes() n');
+  const result=await kit.reviewChanges(initial.checkpoint);
+  assert.deepEqual(requests,['1','2','1','2']);
+  assert.deepEqual(result.items.map(i=>[i.demandId,codes(i)]),[['2',['agreement_changed']],['8',['first_seen']]]);
+  assert.equal(result.currentCount,6);
+  assert.equal(result.counts.ready,6);
+  assert.equal(result.checkpoint.entries.length,6);
+  assert.doesNotMatch(JSON.stringify(result),/模拟项目 [17]|marks|tracker.*title/);
+  assert.ok(!JSON.stringify(result).includes(old.id));
+  assert.deepEqual(h.sql('SELECT total_changes() n'),before);
+  await h.command({op:'withdraw',id:extra.id,baseVersion:extra.version},h.actor,'west',2);
+  const withdrawn=await kit.reviewChanges(result.checkpoint);
+  assert.deepEqual(withdrawn.items.map(i=>[i.demandId,codes(i)]),[['2',['agreement_changed']]]);
+  assert.ok(!JSON.stringify(withdrawn).includes(extra.id));
+  const stale=h.client(0,async(url,opts)=>{
+    if(url.searchParams.get('page')==='2')await h.save({...h.rows[1],state:'暂停'},'west');
+    return agentApi(new Request(url,opts),h.db,h.env);
+  });
+  await assert.rejects(stale.reviewChanges(withdrawn.checkpoint),{status:409});
+});
+
+test('checkpoint requires the same live application, complete marks and an explicit baseline',async t=>{
+  const h=await setup(t);
+  await h.capture(1);
+  const client=h.client(),old=await h.read();
+  assert.ok(!('tracker' in old)&&!('marks' in old.items[0]));
+  for(const arg of ['&track=0','&track=1&track=1','&track=yes'])await h.raw(arg,422);
+  const {checkpoint}=await client.reviewChanges();
+  const invalid={cliCode:'CHECKPOINT_INVALID'};
+  for(const data of [null,{},old,{...checkpoint,entries:[]},{...checkpoint,tracker:'a'.repeat(64)},
+    {...checkpoint,entries:[{...checkpoint.entries[0],risk:'0'.repeat(64)}]}])
+    await assert.rejects(client.reviewChanges(data),invalid);
+  await assert.rejects(h.client(1).reviewChanges(checkpoint),invalid);
+  await assert.rejects(h.client(2).reviewChanges(),{status:403});
+  const fresh=await client.reviewBrief({track:true});
+  for(const mutate of [p=>delete p.tracker,p=>delete p.items[0].marks,p=>p.items[0].marks.coverage='bad']){
+    const raw=structuredClone(fresh);mutate(raw);
+    await assert.rejects(h.client(0,()=>Response.json(raw)).reviewChanges(checkpoint));
+  }
+  for(const enabled of [false,true]){
+    const {generation}=(await json(h.call(registry))).connectors.find(p=>p.id==='kit');
+    await json(h.call(registry,{connector:'kit',generation,enabled}));
+    await assert.rejects(client.reviewChanges(checkpoint),enabled?invalid:{status:401});
+  }
+  assert.equal((await client.reviewChanges()).currentCount,1);
+});
+
+test('unchanged metrics still surface assignment evidence and edits outside the preview',async t=>{
+  const h=await setup(t),kit=h.client(),row=experiment({did:false});
+  await h.save(row);
+  const [,earliest]=await h.capture(1,later);
+  await h.capture(1,'先不放量，等满七个完整日再复核');
+  await h.capture(1);
+  const base=await kit.reviewChanges();
+  assert.equal((await h.read()).items[0].omitted,1);
+  await h.command({op:'withdraw',id:earliest.id,baseVersion:earliest.version});
+  const updated=await kit.reviewChanges(base.checkpoint);
+  assert.deepEqual(codes(updated.items[0]),['agreement_changed']);
+  assert.equal(updated.items[0].allocation,'unknown');
+  for(const d of row.sidDaily){d.assigned=d.sid.endsWith('0')?2000:100;d.assignmentUnit='user';}
+  await h.save(row);
+  const flagged=await kit.reviewChanges(updated.checkpoint);
+  assert.deepEqual(codes(flagged.items[0]),['allocation_changed']);
+  assert.equal(flagged.items[0].allocation,'suspect');
+  assert.match(flagged.items[0].risk,/不能据此放量/);
+  assert.equal(flagged.requiresHumanDecision,true);
+  assert.ok(flagged.items[0].counts.waiting);
+  assert.ok(flagged.items[0].counts.ready);
+});

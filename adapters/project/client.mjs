@@ -70,14 +70,15 @@ export function projectClient({url,company,token},send=fetch){
     }else if(draft!==null)throw Error('复核条件尚未满足，不能使用草稿');
     return packet;
   };
-  const reviewBrief=async({page=1,revision}={})=>{
+  const reviewBrief=async({page=1,revision,track=false}={})=>{
     if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对复核页码');
     checkRevision(page,revision);
-    const r=await api('projects',{view:'review-brief',page,...(revision?{revision}:{})});
+    const r=await api('projects',{view:'review-brief',page,...(track?{track:1}:{}),...(revision?{revision}:{})});
     const natural=n=>Number.isSafeInteger(n)&&n>=0;
     const version=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
     const bad=()=>{throw Error('请核对复核目录、分页和项目授权');};
     const start=(page-1)*r.pageSize;
+    if(track&&!version(r.tracker))bad();
     if(r.timezone!=='Asia/Shanghai'||!/^\d{4}-\d{2}-\d{2}$/.test(r.asOf))bad();
     if(r.schemaVersion!==1||r.company!==company||r.view!=='review-brief'||r.scope!=='current_shared'||
        r.requiresHumanDecision!==true||r.page!==page||!version(r.revision)||revision&&revision!==r.revision||
@@ -109,14 +110,15 @@ export function projectClient({url,company,token},send=fetch){
   };
   // Explicit bulk mode only. A failed continuation must never yield a
   // plausible-looking partial morning brief. Larger directories use pages.
-  const reviewBriefAll=async()=>{
-    const first=await reviewBrief(),{revision,candidates,activeProjects,asOf,pageSize}=first;
+  const reviewBriefAll=async({track=false}={})=>{
+    const first=await reviewBrief({track}),{revision,candidates,activeProjects,asOf,pageSize}=first;
     if(candidates>50||candidates>10*pageSize)throw Object.assign(Error('候选项目较多，请按页读取复核清单。'),{cliCode:'USE_PAGES'});
     const items=[...first.items],counts={...first.counts};
     const stale=()=>{throw Object.assign(Error('复核清单已变化，请重新读取'),{status:409});};
     let part=first;
     while(part.next){
-      part=await reviewBrief({page:part.next,revision});
+      part=await reviewBrief({page:part.next,revision,track});
+      if(track&&part.tracker!==first.tracker)stale();
       if(part.candidates!==candidates||part.activeProjects!==activeProjects||part.asOf!==asOf||part.pageSize!==pageSize)stale();
       items.push(...part.items);
       for(const key of Object.keys(counts))counts[key]+=part.counts[key];
@@ -124,7 +126,7 @@ export function projectClient({url,company,token},send=fetch){
     if(new Set(items.map(i=>i.demandId)).size!==items.length||items.length+counts.noRule!==candidates||
       items.some(i=>i.validUntil&&Date.parse(i.validUntil)<=Date.now()))stale();
     return {schemaVersion:1,company,view:'review-brief',scope:first.scope,requiresHumanDecision:true,
-      timezone:first.timezone,asOf,revision,pages:part.page,next:null,activeProjects,candidates,checked:candidates,counts,items};
+      timezone:first.timezone,asOf,revision,...(track?{tracker:first.tracker}:{}),pages:part.page,next:null,activeProjects,candidates,checked:candidates,counts,items};
   };
   const reviewLeads=async id=>{
     const result=await api('projects/'+requireId(id)+'/review',{view:'lead'});
@@ -252,8 +254,11 @@ export function projectClient({url,company,token},send=fetch){
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
   const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
-  // Existing two-file installations only need the optional module for inspect or digest.
-  return {...client,async inspect(id){
+  // Keep the basic two-file client usable without the optional tools.
+  return {...client,async reviewChanges(checkpoint){
+    const {reviewChanges}=await import('./review-changes.mjs');
+    return reviewChanges(client,base.origin,company,token,checkpoint);
+  },async inspect(id){
     requireId(id);
     const {inspectProject}=await import('./inspect.mjs');
     return inspectProject(client,company,id);

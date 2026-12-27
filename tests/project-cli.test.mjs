@@ -191,6 +191,12 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     }
     await supply(2);
     await run('review-brief 2',env,undefined,'INVALID_ARGUMENT');
+    const base=await run('review-changes --start',env);
+    assert.equal(base.mode,'baseline');assert.deepEqual(base.items,[]);
+    await run('review-changes',env,'','INVALID_INPUT');
+    await run('review-changes',env,' '.repeat(65537),'TOO_LARGE');
+    await run('review-changes',env,base,'CHECKPOINT_INVALID');
+    await run('review-changes wrong',env,undefined,'INVALID_ARGUMENT');
     const initial=await run('review-brief',env);
     assert.equal(initial.counts.waiting,1);
     const waiting=await run('materials 1001',env);
@@ -201,6 +207,11 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     await run('review-brief 1 '+initial.revision,env,undefined,'HTTP_409');
     const brief=await run('review-brief',env);
     assert.equal(brief.counts.ready,1);
+    const changed=await run('review-changes',env,base.checkpoint);
+    assert.equal(changed.changedCount,1);
+    assert.equal(changed.items[0].revision,brief.items[0].revision);
+    assert.ok(changed.items[0].reasons.some(r=>r.code==='became_ready'));
+    assert.deepEqual((await run('review-changes',env,changed.checkpoint)).items,[]);
     const all=await run('review-brief --all',env);
     assert.deepEqual(all.items,brief.items);assert.equal(all.pages,1);
     const packet=await run('materials 1001 '+brief.items[0].revision,env);
