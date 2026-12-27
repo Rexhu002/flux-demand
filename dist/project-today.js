@@ -4,7 +4,42 @@
 globalThis.ProjectToday=(()=>{
   const size=4,batch=12;
   const labels={all:'全部',review:'待复核',due:'已到期',wait:'等数据'};
-  const slot=()=>'<section class="v-card vt-today" aria-label="今日工作台" data-vt hidden></section>';
+  // Only carry navigation hints across a same-tab visit. Each new directory
+  // must read its own authorized items, including which ones can join a draft.
+  let returnTo,liveState;
+  const stateKey=()=>[ProjectSpace.visitKey(),workspaceState.projection||'',
+    Boolean(workspaceState.access?.restricted),Boolean(globalThis.ProjectBrief?.openSelection)].join('/');
+  function reset(){returnTo=null;liveState=null;}
+  function slot(){
+    const access=workspaceState.access;
+    const key=stateKey();
+    if(returnTo&&returnTo.key!==key)returnTo=null;
+    if(liveState&&liveState.key!==key)liveState=null;
+    if(access?.publicReadOnly||access?.restricted){returnTo=null;liveState=null;return '';}
+    return '<section id="today-workbench" class="v-card vt-today" aria-label="今日工作台" data-vt hidden></section>';
+  }
+  function formatIssue(issue){
+    const label=String(issue.label||'');
+    if(issue.status==='unknown')return label+' · 暂不能判断';
+    if(issue.value==null)return label;
+    const unit=issue.unit||'';
+    const gap=unit&&unit!=='%'?' ':'';
+    return label+' '+issue.value+gap+unit;
+  }
+  function cardSubject(c,a){
+    const lead=c.question?.origin==='skill'?(globalThis.FlowPreferences?.analysisView?.(a,true)?.lead?.label||
+      a.facts?.find(f=>!f.aggregation||f.aggregation===a.scope?.aggregation)?.label||c.question?.label):c.question?.label;
+    return (a.scope?.did?'DID · ':'')+(lead||'');
+  }
+  function coverageWindow(a){
+    const post=a.coveredDays!=null&&a.eligibleDays!=null?a.coveredDays+'/'+a.eligibleDays+' 天可用':'';
+    const base=a.baseline&&a.baseline.coveredDays!=null&&a.baseline.eligibleDays!=null?
+      '空转 '+a.baseline.coveredDays+'/'+a.baseline.eligibleDays+' 天 · 干预后 ':'';
+    return base+post;
+  }
+  // Batch receipts can omit history. Don't infer it from the attempt count,
+  // another scope, or a reference with no distinct receipt ID.
+  const hasSameScopePrior=(c,a)=>a.id&&c.latestValidResult?.id&&c.latestValidResult.id!==a.id&&!c.otherScopeResult;
   function rank(work,records,today,{reviews=[],corrections=[],cards=[]}={}){
     const byId=new Map(records.filter(r=>!r.archived).map(r=>[String(r.id),r]));
     const items=new Map();
@@ -14,8 +49,11 @@ globalThis.ProjectToday=(()=>{
       if(!items.has(key))items.set(key,{row,signals:[]});
       items.get(key).signals.push(signal);
     }
-    for(const c of corrections)add(c.demandId,{type:'review',priority:0,tag:'依据订正',
-      text:c.count+' 条结项依据已更新，核对原决定是否仍适用',action:'核对订正',path:'follow'});
+    for(const c of corrections){
+      const detail=c.count+' 条结项依据已更新，核对原决定是否仍适用';
+      add(c.demandId,{type:'review',priority:0,tag:'依据订正',subject:'依据订正',detail,
+        shortState:c.count+' 条待核对',priorNote:'',text:detail,action:'核对订正',path:'follow'});
+    }
     const counts=new Map();
     for(const r of reviews){
       const total=counts.get(r.demandId)||{decisions:0,experiments:0};
@@ -24,13 +62,17 @@ globalThis.ProjectToday=(()=>{
     }
     for(const [id,c] of counts){
       const text=[c.decisions&&c.decisions+' 条决定需重看',c.experiments&&c.experiments+' 条实验复核提醒'].filter(Boolean).join(' · ');
-      if(text&&byId.get(String(id))?.state==='实验中')add(id,{type:'review',priority:1,tag:'个人复核',text,action:'查看依据'});
+      if(text&&byId.get(String(id))?.state==='实验中')add(id,{type:'review',priority:1,tag:'个人复核',
+        subject:'个人复核',detail:text,shortState:'待复核',priorNote:'',text,action:'查看依据'});
     }
     for(const {row,due,lead} of work){
       if(!due||!lead?.date)continue;
       const late=lead.date<today;
+      const detail=(late?lead.date+' · ':'')+lead.text;
       add(row.id,{type:'due',priority:late?3:4,date:lead.date,tag:late?'已逾期':'今日到期',
-        text:(late?lead.date+' · ':'')+lead.text,action:lead.label==='排期'?'查看排期':'处理跟进',
+        subject:lead.label==='排期'?(late?'排期已逾期':'今日排期'):(lead.label||'待处理跟进'),
+        detail,shortState:late?'已逾期':'今日到期',priorNote:'',text:detail,
+        action:lead.label==='排期'?'查看排期':'处理跟进',
         path:lead.feedback?'follow/f-'+lead.feedback.id:lead.ref?'follow/r-'+lead.ref.id:lead.label==='排期'?'':'follow'});
     }
     for(const c of cards){
@@ -39,66 +81,568 @@ globalThis.ProjectToday=(()=>{
       const issue=a.qualityChecks?.find(q=>q.status!=='ok');
       const risk=c.status==='needs_review'||issue||a.leadReview?.attention;
       if(!risk&&c.status==='ready')continue;
-      const detail=a.leadReview?.attention?a.leadReview.summary:issue?[issue.label,issue.value==null?'':issue.value+(issue.unit||'')].join(' '):
-        a.provenance.coverage==='no_data'?'已产出无数据':
-        (a.baseline?'空转 '+a.baseline.coveredDays+'/'+a.baseline.eligibleDays+' 天 · 干预后 ':'')+a.coveredDays+'/'+a.eligibleDays+' 天可用';
+      const subject=cardSubject(c,a);
+      const cov=a.provenance?.coverage;
+      const win=coverageWindow(a);
+      let detail='',shortState='';
+      if(a.leadReview?.attention){
+        detail=a.leadReview.summary||'主指标需复核';
+        shortState='需复核';
+      }else if(issue){
+        detail=formatIssue(issue);
+        shortState=detail;
+      }else if(cov==='pending'){
+        shortState='本次待产出';
+        detail=win?'本次待产出 · '+win:'本次待产出';
+      }else if(cov==='no_data'){
+        shortState='已产出无数据';
+        detail='已产出无数据';
+      }else if(cov==='rendered_scope_only'){
+        shortState='仅页面可见范围';
+        detail=win?'仅页面可见范围 · '+win:'仅页面可见范围';
+      }else if(cov==='partial'){
+        shortState=a.baseline?'双窗口覆盖不足':'覆盖不足';
+        detail=win?'覆盖不足 · '+win:'覆盖不足';
+      }else{
+        shortState=risk?'需复核':'待核对';
+        detail=win?shortState+' · '+win:shortState;
+      }
+      const priorNote=hasSameScopePrior(c,a)?'上次有结果，未代入本次':'';
       add(c.demandId,{type:risk?'review':'wait',priority:risk?2:5,tag:risk?'数据复核':'等数据',
-        text:(a.scope?.did?'DID · ':'')+c.question.label+' · '+detail,action:risk?'核对数据':'看覆盖',path:'experiments/q-'+c.key});
+        subject,detail,shortState,priorNote,text:subject?subject+' · '+detail:detail,
+        action:risk?'核对数据':'看覆盖',path:'experiments/q-'+c.key});
     }
     return [...items.values()].map(item=>{
       item.signals.sort(compare);return item;
     }).sort((a,b)=>compare(a.signals[0],b.signals[0]));
   }
   const compare=(a,b)=>a.priority-b.priority||(a.date||'').localeCompare(b.date||'');
+  const toneClass=s=>'vt-'+s.type+(s.priority===3?' vt-late':'');
+  const actionTone=s=>s.type==='review'?'vt-btn-primary':s.type==='wait'?'vt-btn-wait':'vt-btn-due';
+  function summaryPreview({subject,shortState,text}){
+    if(!subject||!shortState||subject===shortState)return {label:text,html:esc(text)};
+    return {label:subject+' · '+shortState,
+      html:'<span class="vt-quick-subject">'+esc(subject)+'</span><span class="vt-quick-state"> · '+esc(shortState)+'</span>'};
+  }
+  const sameIdList=(a,b)=>a.length===b.length&&a.every((id,i)=>id===b[i]);
+  function similarTitleIds(slice){
+    const byPrefix=new Map();
+    for(const {row} of slice){
+      const key=String(row.title||'').trim().slice(0,4).toLowerCase();
+      if(!key)continue;
+      if(!byPrefix.has(key))byPrefix.set(key,[]);
+      byPrefix.get(key).push(String(row.id));
+    }
+    const dup=new Set();
+    for(const ids of byPrefix.values())if(ids.length>1)for(const id of ids)dup.add(id);
+    return dup;
+  }
   function mount(root,signal,active){
     const host=root.querySelector('[data-vt]');
     if(!host)return;
     const brief=globalThis.ProjectBrief;
-    let group='all',page=0,limit=batch,ctrl,snapshot,selected=[],markup='',busy=false;
-    let review={},correction={},coverage='',cards=[];
-    const alive=()=>!signal.aborted&&active()&&host.isConnected&&!document.hidden;
-    const button=(cmd,title,extra='')=>'<button type="button" data-vt-act="'+cmd+'" '+extra+'>'+title+'</button>';
-    function render(){
-      if(!alive())return;
+    const mountKey=stateKey();
+    const savedReturn=returnTo;
+    returnTo=null;
+    if(liveState&&liveState.key!==mountKey)liveState=null;
+    const resume=savedReturn?.key===mountKey?savedReturn:liveState?.key===mountKey?liveState:null;
+    let group=resume?.group||'all',page=resume?.page||0,limit=batch,ctrl,snapshot,markup='',busy=false;
+    let restore=savedReturn?.key===mountKey?savedReturn.focus:null,shownPage=0,notice='';
+    let selecting=Boolean(resume?.selecting),selectionNotice='';
+    let returnScope=savedReturn?.key===mountKey&&savedReturn.dayIds?.length?
+      {group:savedReturn.group||'all',page:savedReturn.page||0,ids:[...savedReturn.dayIds],selecting:Boolean(savedReturn.selecting)}:
+      resume?.returnScope?{...resume.returnScope,ids:[...resume.returnScope.ids]}:null;
+    const explicitIds=new Set(resume?.explicitIds||[]);
+    let renderedDayIds=[],preSettleIds=[],lastViewKey='',lastPageEligibleIds=[],lastEffectiveIds=[];
+    let dayHovered=false,dayScopeChangedGuard=false,lastAsyncChangeAt=0,remounting=false;
+    let review={},reviewSettled=false,correction={},correctionSettled=false,coverage='',cards=[];
+    const openedRows=new Set(resume?.opened);
+    const alive=()=>!signal.aborted&&active()&&host.isConnected&&!document.hidden&&stateKey()===mountKey;
+    const canHavePersonalReview=row=>Boolean(row&&globalThis.ProjectReviews?.available?.()&&globalThis.ProjectReviews.available(row));
+    const reviewsFeedActive=()=>Boolean(globalThis.ProjectReviews?.available?.()&&rows.some(r=>globalThis.ProjectReviews.available(r)));
+    const correctionsFeedActive=()=>Boolean(globalThis.ProjectCorrections&&root.querySelector('[data-vc-count]')&&
+      !demoMode&&workspaceState.access?.historyCorrections===true&&workspaceState.access?.managementRole);
+    const button=(cmd,title,extra='')=>'<button type="button" data-vt-act="'+esc(cmd)+'" '+extra+'>'+title+'</button>';
+    const emitSelection=(isSelecting,count)=>{
+      root.dispatchEvent(new CustomEvent('vt-selection-state',{detail:{selecting:Boolean(isSelecting),count:Number(count)||0}}));
+    };
+    function syncLiveState(){
+      if(stateKey()!==mountKey){liveState=null;return;}
+      liveState={key:mountKey,group,page,opened:[...openedRows],selecting,explicitIds:selecting?[...explicitIds]:[],
+        returnScope:returnScope?{group:returnScope.group,page:returnScope.page,ids:[...returnScope.ids],selecting:returnScope.selecting}:null};
+    }
+    function computeView(){
       const today=reportToday(),work=projectProgress.list(rows,feedbackRecords(),today);
       const items=rank(work,rows,today,{reviews:review.projects,corrections:correction.projects,cards});
       const match=(i,k)=>k==='all'||i.signals.some(s=>s.type===k);
       const visible=items.filter(i=>match(i,group));
       const pages=Math.max(1,Math.ceil(visible.length/size));
-      page=Math.min(page,pages-1);
-      const slice=visible.slice(page*size,(page+1)*size);
-      selected=slice.filter(i=>brief?.eligible(i.row)).map(i=>i.row.id);
+      const hasTracked=work.some(i=>i.row.state==='实验中'&&brief?.eligible(i.row));
+      const awaitingExperiments=Boolean(brief?.readBrief&&!snapshot&&hasTracked&&group!=='due');
+      const returnInGroup=Boolean(returnScope&&group===returnScope.group);
+      const returnNeedsExp=Boolean(returnInGroup&&group!=='due'&&brief?.readBrief&&hasTracked);
+      const returnNeedsReviews=Boolean(returnInGroup&&(group==='all'||group==='review')&&reviewsFeedActive());
+      const returnNeedsCorrections=Boolean(returnInGroup&&(group==='all'||group==='review')&&correctionsFeedActive());
+      const waitingReturnFeed=Boolean((returnNeedsExp&&Boolean(snapshot?.error||snapshot?.more))||
+        (returnNeedsReviews&&(!reviewSettled||review.error))||
+        (returnNeedsCorrections&&(!correctionSettled||correction.error)));
+      const waitingPage=Boolean((awaitingExperiments||waitingReturnFeed)&&page>pages-1);
+      // Do not substitute page 0 when a higher requested page is still awaiting experiment, review or correction receipts.
+      const currentPage=waitingPage?page:Math.min(page,pages-1);
+      const slice=waitingPage?[]:visible.slice(currentPage*size,(currentPage+1)*size);
+      const eligible=slice.filter(i=>brief?.eligible(i.row));
+      const eligibleIds=eligible.map(i=>String(i.row.id));
+      return {today,items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage,
+        returnNeedsExp,returnNeedsReviews,returnNeedsCorrections};
+    }
+    function pruneExplicit(items,awaitingExperiments){
+      if(!explicitIds.size)return 0;
+      const byRowId=new Map(rows.map(r=>[String(r.id),r]));
+      const allEligible=new Set(items.filter(i=>brief?.eligible(i.row)).map(i=>String(i.row.id)));
+      let dropped=0;
+      for(const id of [...explicitIds]){
+        const row=byRowId.get(id);
+        if(!row||!brief?.eligible(row)){explicitIds.delete(id);dropped++;continue;}
+        if(allEligible.has(id))continue;
+        if(busy||awaitingExperiments)continue;
+        const reviewPossible=canHavePersonalReview(row);
+        if(reviewPossible&&!reviewSettled)continue;
+        const reviewFailed=Boolean(reviewPossible&&review.error);
+        if(snapshot?.invalidIds?.has(id)&&!reviewFailed){explicitIds.delete(id);dropped++;continue;}
+        const pending=Boolean(snapshot?.unreadIds?.has(id)||snapshot?.failedIds?.has(id)||reviewFailed||
+          (correction.error&&lastEffectiveIds.includes(id)));
+        if(!pending&&snapshot){explicitIds.delete(id);dropped++;}
+      }
+      return dropped;
+    }
+    function unverifiedExplicit(items,visible,eligibleSet){
+      const empty={failed:[],unread:[],loading:[],reviewFailed:false,all:[]};
+      if(!selecting||group==='due'||!explicitIds.size)return empty;
+      const byRowId=new Map(rows.map(r=>[String(r.id),r]));
+      const allEligible=new Set(items.filter(i=>brief?.eligible(i.row)).map(i=>String(i.row.id)));
+      const groupEligible=new Set(visible.filter(i=>brief?.eligible(i.row)).map(i=>String(i.row.id)));
+      const failed=[],unread=[],loading=[];
+      let reviewFailed=false;
+      for(const id of explicitIds){
+        if(eligibleSet.has(id))continue;
+        const row=byRowId.get(id);
+        const reviewPossible=(group==='all'||group==='review')&&canHavePersonalReview(row);
+        if(group==='review'&&allEligible.has(id)&&!groupEligible.has(id)){
+          const expectedHere=!returnScope||returnScope.group!=='review'||returnScope.ids.includes(id);
+          if(reviewPossible&&expectedHere){
+            if(!reviewSettled){loading.push(id);continue;}
+            if(review.error){failed.push(id);reviewFailed=true;continue;}
+          }
+          continue;
+        }
+        if(allEligible.has(id))continue;
+        if(reviewPossible&&!reviewSettled){loading.push(id);continue;}
+        if(reviewPossible&&review.error){failed.push(id);reviewFailed=true;continue;}
+        if(snapshot?.invalidIds?.has(id))continue;
+        if(snapshot?.unreadIds?.has(id))unread.push(id);
+        else if(snapshot?.failedIds?.has(id)||(correction.error&&lastEffectiveIds.includes(id)))failed.push(id);
+      }
+      return {failed,unread,loading,reviewFailed,all:[...loading,...failed,...unread]};
+    }
+    function pendingReturnState(currentPage,waitingPage,returnNeedsExp,returnNeedsReviews,returnNeedsCorrections,submitIds){
+      if(!returnScope||(!returnNeedsExp&&!returnNeedsReviews&&!returnNeedsCorrections))
+        return {loading:false,failed:false,unread:false,source:''};
+      const matches=!waitingPage&&currentPage===returnScope.page&&sameIdList(submitIds,returnScope.ids);
+      if(matches)return {loading:false,failed:false,unread:false,source:''};
+      const expLoading=returnNeedsExp&&(busy||!snapshot);
+      const revLoading=returnNeedsReviews&&!reviewSettled;
+      const corrLoading=returnNeedsCorrections&&!correctionSettled;
+      if(expLoading||revLoading||corrLoading){
+        const source=expLoading&&!revLoading&&!corrLoading?'exp':
+          revLoading&&!expLoading&&!corrLoading?'review':
+          corrLoading&&!expLoading&&!revLoading?'correction':'both';
+        return {loading:true,failed:false,unread:false,source};
+      }
+      const expFailed=returnNeedsExp&&Boolean(snapshot?.error);
+      const revFailed=returnNeedsReviews&&Boolean(review.error);
+      const corrFailed=returnNeedsCorrections&&Boolean(correction.error);
+      if(expFailed||revFailed||corrFailed){
+        const source=expFailed&&!revFailed&&!corrFailed?'exp':
+          revFailed&&!expFailed&&!corrFailed?'review':
+          corrFailed&&!expFailed&&!revFailed?'correction':'both';
+        return {loading:false,failed:true,unread:false,source};
+      }
+      if(returnNeedsExp&&snapshot?.more)return {loading:false,failed:false,unread:true,source:'exp'};
+      return {loading:false,failed:false,unread:false,source:''};
+    }
+    const returnFeedLabel=source=>source==='exp'?'实验':source==='correction'?'依据订正':source==='review'?'个人复核':'实验与复核';
+    function captureFocus(el=document.activeElement){
+      if(!el||!host.contains(el))return null;
+      if(el.dataset.vtAct)return {kind:'act',key:el.dataset.vtAct};
+      if(el.dataset.vtPick)return {kind:'pick',rowId:el.dataset.vtPick};
+      if(el.id==='today-workbench-title')return {kind:'heading'};
+      const rowId=el.closest('article[data-vt-row]')?.dataset.vtRow;
+      if(!rowId)return null;
+      if(el.matches('summary'))return {kind:'summary',rowId};
+      if(el.matches('a[href]'))return {kind:'link',rowId,href:el.getAttribute('href'),title:el.matches('.vt-title')};
+      return null;
+    }
+    // Native toggle notifications can arrive after a quick Tab + Enter.
+    // Read current disclosures before leaving or replacing the rows. Retain
+    // the choices on other pages and in other filters.
+    function captureDisclosures(){
+      for(const d of host.querySelectorAll('details.vt-more')){
+        const id=d.closest('article[data-vt-row]').dataset.vtRow;
+        if(d.open)openedRows.add(id);else openedRows.delete(id);
+      }
+    }
+    function remember(el,dayIds=null){
+      captureDisclosures();
+      syncLiveState();
+      returnTo={key:mountKey,group,page:shownPage,opened:[...openedRows],focus:captureFocus(el),
+        selecting,explicitIds:selecting?[...explicitIds]:null,dayIds};
+    }
+    function resolveFallback(kind){
+      const heading=host.querySelector('#today-workbench-title');
+      const activeTab=host.querySelector('[data-vt-act^="tab-"][aria-pressed="true"]');
+      const firstPick=host.querySelector('[data-vt-pick]:not(:disabled)');
+      const enabled=k=>host.querySelector('[data-vt-act="'+k+'"]:not(:disabled)');
+      if(kind==='heading')return heading;
+      if(kind==='first-pick')return firstPick||enabled('select-cancel')||heading;
+      if(kind==='select-open')return enabled('select-open')||heading;
+      if(kind==='day')return enabled('day')||heading;
+      if(kind==='next')return enabled('prev')||activeTab||heading;
+      if(kind==='prev')return enabled('next')||activeTab||heading;
+      if(kind==='select-all')return enabled('select-clear')||enabled('day')||heading;
+      if(kind==='select-clear')return enabled('select-all')||firstPick||enabled('select-cancel')||heading;
+      if(kind==='select-cancel')return enabled('select-open')||heading;
+      return activeTab||heading;
+    }
+    function restoreFocus(state,returning,overrideTarget=null){
+      let target=null;
+      if(overrideTarget){
+        target=resolveFallback(overrideTarget);
+      }else if(state){
+        if(state.kind==='heading'){
+          target=host.querySelector('#today-workbench-title');
+        }else if(state.kind==='pick'){
+          target=[...host.querySelectorAll('[data-vt-pick]')].find(el=>el.dataset.vtPick===state.rowId&&!el.disabled)||null;
+          if(!target&&!returning){
+            const rowEl=[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId);
+            target=rowEl?.querySelector('.vt-title')||resolveFallback('first-pick');
+          }
+        }else{
+          const scope=state.rowId?[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId):host;
+          if(scope){
+            // A shortcut precedes its full action and is hidden when expanded.
+            // If a refresh changed the order, follow the question, not the column.
+            target=state.kind==='summary'?scope.querySelector('details.vt-more > summary'):
+              [...scope.querySelectorAll('a[href],[data-vt-act]')].find(el=>
+                (!el.matches('.vt-quick')||!el.closest('.vt-more-wrap').querySelector('details').open)&&
+                (state.kind==='act'?el.dataset.vtAct===state.key:
+                  el.getAttribute('href')===state.href&&el.matches('.vt-title')===state.title));
+          }
+          if((!target||target.disabled)&&!returning){
+            target=state.kind==='act'?resolveFallback(state.key):
+              scope?.querySelector('.vt-title')||host.querySelector('#today-workbench-title');
+          }
+        }
+      }
+      if(!target||target.disabled)return;
+      const more=target.closest('details');
+      if(more&&state?.kind!=='summary')more.open=true;
+      target.focus({preventScroll:true});
+      if(returning){
+        restore=null;
+        // The hash router resets scroll after mounting the view.
+        requestAnimationFrame(()=>{
+          if(alive()&&document.activeElement===target)target.scrollIntoView({block:'nearest',behavior:'instant'});
+        });
+      }
+    }
+    function render(source='user',opts={}){
+      if(!alive())return;
+      captureDisclosures();
+      host.setAttribute('aria-busy',String(busy));
+      const {items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage,
+        returnNeedsExp,returnNeedsReviews,returnNeedsCorrections}=computeView();
+      shownPage=currentPage;
+      const viewKey=group+':'+shownPage;
+      const eligibleSet=new Set(eligibleIds);
+      const canBrief=Boolean(brief?.openSelection);
+      let pruned=0;
+      if(!canBrief){selecting=false;explicitIds.clear();}
+      else if(selecting)pruned=pruneExplicit(items,awaitingExperiments);
+      const hasEligible=eligibleIds.length>0;
+      const effectiveIds=selecting?eligibleIds.filter(id=>explicitIds.has(id)):eligibleIds;
+      const unverified=unverifiedExplicit(items,visible,eligibleSet);
+      const activeUnverified=unverified.all;
+      const submitIds=selecting?effectiveIds:eligibleIds;
+      const pendingReturn=pendingReturnState(shownPage,waitingPage,returnNeedsExp,returnNeedsReviews,returnNeedsCorrections,submitIds);
+      const returnBlocked=pendingReturn.loading||pendingReturn.failed||pendingReturn.unread;
+      const awaitingDefaultScope=Boolean(!selecting&&(awaitingExperiments||pendingReturn.loading));
+      const focusState=captureFocus();
+      const dayIsHovered=Boolean(dayHovered||host.querySelector('[data-vt-act="day"]:hover,.vt-day-actions:hover'));
+      const dayIsFocused=Boolean(focusState?.kind==='act'&&focusState.key==='day');
+      let focusOverride=opts.fallbackFocus||null;
+      if(pruned){
+        selectionNotice=pruned+' 项已不可带入，已移出已选';
+        if(dayIsFocused)focusOverride='heading';
+        if(dayIsHovered||dayIsFocused)dayScopeChangedGuard=true;
+      }
+      if(source==='async'){
+        const settled=!busy&&!awaitingExperiments&&!pendingReturn.loading;
+        if(selecting){
+          if((activeUnverified.length||returnBlocked)&&dayIsFocused)focusOverride='heading';
+          if(!pruned&&!activeUnverified.length&&!pendingReturn.failed&&!pendingReturn.unread&&settled&&!snapshot?.error&&lastViewKey===viewKey){
+            const prevEligibleSet=new Set(lastPageEligibleIds);
+            const added=lastPageEligibleIds.length?eligibleIds.filter(id=>!prevEligibleSet.has(id)):[];
+            const moved=lastEffectiveIds.filter(id=>!eligibleSet.has(id)&&explicitIds.has(id));
+            if(moved.length){
+              selectionNotice=moved.length+' 项已不在本页';
+              if(dayIsFocused)focusOverride='heading';
+              if(dayIsHovered||dayIsFocused)dayScopeChangedGuard=true;
+            }else if(added.length){
+              selectionNotice='事项有更新，新增项未自动勾选';
+            }
+          }
+        }else if(settled){
+          const prevIds=renderedDayIds.length?renderedDayIds:preSettleIds;
+          const idChanged=prevIds.length>0&&!sameIdList(eligibleIds,prevIds);
+          if(idChanged){
+            if(dayIsFocused||dayIsHovered){
+              notice='项目范围已变化，请重新核对';
+              dayScopeChangedGuard=true;
+              if(dayIsFocused)focusOverride='heading';
+            }
+            if(renderedDayIds.length)lastAsyncChangeAt=Date.now();
+          }
+        }
+      }
+      let deferRestore=false;
+      if(!focusState&&restore?.kind==='act'&&restore.key==='day'&&document.activeElement===document.body){
+        const matched=!awaitingExperiments&&!returnBlocked&&!activeUnverified.length&&
+          !waitingPage&&shownPage===page&&(!returnScope||sameIdList(submitIds,returnScope.ids));
+        if(!matched){
+          if(busy||awaitingExperiments||unverified.loading.length||pendingReturn.loading)deferRestore=true;
+          else{
+            if(!pendingReturn.failed&&!pendingReturn.unread&&!unverified.failed.length&&!unverified.unread.length){
+              notice='项目范围已变化，请重新核对';
+            }
+            restore=null;
+            focusOverride='heading';
+          }
+        }
+      }
+      const returnMatched=Boolean(returnScope&&group===returnScope.group&&!waitingPage&&shownPage===returnScope.page&&sameIdList(submitIds,returnScope.ids));
+      const expReady=!returnNeedsExp||(!busy&&Boolean(snapshot)&&!snapshot.error&&!snapshot.more);
+      const reviewsReady=!returnNeedsReviews||(reviewSettled&&!review.error);
+      const correctionsReady=!returnNeedsCorrections||(correctionSettled&&!correction.error);
+      if(returnScope&&!busy&&!awaitingExperiments&&!activeUnverified.length&&
+          (returnMatched||(expReady&&reviewsReady&&correctionsReady))){
+        const scopeMismatch=group===returnScope.group&&!returnMatched;
+        returnScope=null;
+        if(scopeMismatch){
+          if(!notice)notice='项目范围已变化，请重新核对';
+          if(dayIsHovered||dayIsFocused)dayScopeChangedGuard=true;
+          if(dayIsFocused)focusOverride='heading';
+        }
+      }
+      const canDay=Boolean(hasEligible&&canBrief);
+      const activeSelect=Boolean(selecting&&canBrief&&(hasEligible||activeUnverified.length||returnBlocked));
+      const partialEligible=canDay&&eligible.length<slice.length;
+      const onlyRow=eligible.length===1?eligible[0].row:null;
+      const dupTitles=similarTitleIds(slice);
       const issues=[review.error&&'复核读取失败',correction.error&&'订正读取失败',
         correction.total>correction.projects?.reduce((n,c)=>n+c.count,0)&&'订正仅列最近 100 项'].filter(Boolean);
-      const tabs=Object.entries(labels).map(([k,label])=>button('tab-'+k,label+' <b>'+items.filter(i=>match(i,k)).length+'</b>',
+      const hasError=Boolean(review.error||correction.error||snapshot?.error||snapshot?.denied);
+      const tabs=Object.entries(labels).map(([k,label])=>button('tab-'+k,esc(label)+' <b>'+items.filter(i=>match(i,k)).length+'</b>',
         'aria-pressed="'+(group===k)+'"')).join('');
+      const dayScopeText=awaitingExperiments?'正在核对实验…':
+        pendingReturn.loading?'正在核对'+returnFeedLabel(pendingReturn.source)+'…':
+        pendingReturn.failed?'暂不带入不完整范围':
+        pendingReturn.unread?'尚有实验待查，暂不带入':
+        onlyRow?'本页仅带入「'+onlyRow.title+'」':
+        partialEligible?'仅本页在办共享项目 · '+eligible.length+'/'+slice.length:'仅本页在办共享项目';
+      const dayScopeHtml=!awaitingDefaultScope&&!pendingReturn.failed&&!pendingReturn.unread&&onlyRow?'<span id="vt-day-scope" class="vt-scope-note vt-scope-single" title="'+esc(dayScopeText)+'">'+
+        '<span>本页仅带入「</span><span class="vt-scope-name">'+esc(onlyRow.title)+'</span><span>」</span></span>':
+        '<span id="vt-day-scope" class="vt-scope-note">'+esc(dayScopeText)+'</span>';
+      let dayControl='';
+      if(canDay&&!selecting){
+        const defaultBlocked=awaitingDefaultScope||pendingReturn.failed||pendingReturn.unread;
+        dayControl='<div class="vt-day-group"><div class="vt-scope-row">'+dayScopeHtml+
+          button('select-open','选范围','class="vt-select-toggle" aria-expanded="false"'+(defaultBlocked?' disabled':''))+
+          '</div><div class="vt-day-actions">'+
+          button('day','带入日会 · '+eligible.length,'class="vt-day" aria-describedby="vt-day-scope"'+
+            (defaultBlocked?' disabled':'')+' title="仅选入本页在办共享项目，进入草稿核对后再复制"')+
+          '</div></div>';
+      }else if(activeSelect){
+        const dayDisabled=!effectiveIds.length||awaitingExperiments||activeUnverified.length>0||returnBlocked;
+        dayControl='<div class="vt-day-group"><div class="vt-day-actions">'+
+          button('select-cancel','取消<span class="vt-cancel-ext">自选</span>','class="vt-select-cancel" aria-label="取消自选"')+
+          button('day','带入已选 · '+effectiveIds.length,'class="vt-day" aria-describedby="vt-select-status"'+
+            (dayDisabled?' disabled':'')+' title="仅带入已勾选的合资格项目进入草稿预览"')+
+          '</div></div>';
+      }else if(canBrief&&(slice.length||selecting)){
+        dayControl='<div class="vt-day-group">'+
+          (slice.length?'<div class="vt-scope-row"><span class="vt-scope-note">本页没有可带入日会的共享项目</span></div>':'')+
+          (selecting?'<div class="vt-day-actions">'+button('select-cancel','取消<span class="vt-cancel-ext">自选</span>','class="vt-select-cancel" aria-label="取消自选"')+'</div>':'')+
+          '</div>';
+      }
+      let selectBar='';
+      if(activeSelect){
+        const selectedRows=eligible.filter(i=>explicitIds.has(String(i.row.id)));
+        const codes=selectedRows.map(i=>'AD-'+i.row.id);
+        const fullSummary='已选 '+selectedRows.length+'/'+eligible.length+(codes.length?'：'+codes.join('、'):'')+
+          (activeUnverified.length?'（另 '+activeUnverified.length+' 项'+(unverified.loading.length?'核对中':unverified.failed.length?'待重试':'待查')+'）':'');
+        let summaryHtml='<strong>已选 '+selectedRows.length+'/'+eligible.length+'</strong>';
+        if(codes.length){
+          const head=codes.slice(0,2).join('、'),tail=codes.slice(2);
+          summaryHtml+='：'+esc(head)+(tail.length?
+            '<span class="vt-sel-tail-full">、'+esc(tail.join('、'))+'</span>'+
+            '<span class="vt-sel-tail-short"> 等 '+codes.length+' 项</span>':'');
+        }
+        const refreshErr=Boolean(snapshot?.error&&!snapshot?.denied);
+        const liveMsg=awaitingExperiments?'正在核对实验…':
+          unverified.loading.length?'正在核对个人复核，'+unverified.loading.length+' 项已选待确认；已暂停带入':
+          pendingReturn.loading?'正在核对'+returnFeedLabel(pendingReturn.source)+'，原范围待确认；已暂停带入':
+          unverified.failed.length&&unverified.unread.length?activeUnverified.length+' 项已选暂未核对，已暂停带入；可重试/再查或清空':
+          unverified.failed.length?(unverified.reviewFailed&&!refreshErr?
+            unverified.failed.length+' 项已选暂无法核对，已暂停带入；将自动重试，也可点「清空」':
+            unverified.failed.length+' 项已选暂无法核对，已暂停带入；可点「重试读取」或「清空」'):
+          pendingReturn.failed?(pendingReturn.source==='review'||pendingReturn.source==='correction'?
+            '原范围暂无法核对，已暂停带入；将自动重试，也可点「清空」':
+            '原范围暂无法核对，已暂停带入；可点「重试读取」或「清空」'):
+          unverified.unread.length?'尚有 '+unverified.unread.length+' 项已选实验待查，已暂停带入；可点「再查」或「清空」':
+          pendingReturn.unread?'尚有实验待查，原范围暂未确认，已暂停带入；可点「再查」或「清空」':
+          refreshErr?'部分实验刷新失败，当前已选不受影响':
+          !selectedRows.length?(selectionNotice?selectionNotice+' · ':'')+'请至少勾选 1 项，或点「取消」带入本页合资格项':
+          selectionNotice||'更新不自动增选';
+        const isWarn=Boolean(unverified.failed.length||pendingReturn.failed||unverified.unread.length||pendingReturn.unread||refreshErr||!selectedRows.length||selectionNotice);
+        selectBar='<div class="vt-select-bar" data-vt-select-bar><div class="vt-sel-info">'+
+          '<span class="vt-sel-scope">仅本页在办共享项目</span>'+
+          '<span class="vt-sel-summary" title="'+esc(fullSummary)+'">'+summaryHtml+'</span>'+
+          '<span id="vt-select-status" class="vt-sel-msg'+(isWarn?' vt-sel-warn':'')+'" role="status" aria-live="polite">'+esc(liveMsg)+'</span>'+
+          '</div><div class="vt-sel-ops">'+
+          button('select-all','全选<span class="vt-sel-all-ext">合资格</span>','class="vt-sel-action" aria-label="全选合资格"'+
+            (!hasEligible||(selectedRows.length===eligible.length&&!activeUnverified.length)||awaitingExperiments||unverified.loading.length||pendingReturn.loading?' disabled':''))+
+          button('select-clear','清空','class="vt-sel-action"'+((!selectedRows.length&&!activeUnverified.length&&!explicitIds.size)||awaitingExperiments?' disabled':''))+
+          '</div></div>';
+      }
       const links=slice.map(({row,signals})=>{
+        const rowId=String(row.id);
         const s=signals.find(x=>group==='all'||x.type===group);
-        const link=(x,body,cls)=>x.path===undefined?button('attention-'+row.id,body,'class="'+cls+'"'):
-          '<a class="'+cls+'" href="'+esc(ProjectSpace.path(row,x.path))+'">'+body+'</a>';
         const rest=signals.filter(x=>x!==s);
-        const extra=rest.length?'<details><summary>另 '+rest.length+' 项</summary>'+rest.map(x=>link(x,esc(x.tag+' · '+x.text)+' →','vt-sub')).join('')+'</details>':'';
-        return '<article data-vt-row="'+esc(row.id)+'"><span class="vt-tag vt-'+s.type+(s.priority===3?' vt-late':'')+'">'+s.tag+'</span>'+
-          '<a class="vt-title" href="'+esc(ProjectSpace.path(row,''))+'">'+esc(row.title)+'</a>'+
-          '<div class="vt-desc"><span>'+esc(s.text)+'</span>'+extra+'</div>'+link(s,s.action+' →','v-link')+'</article>';
+        const isOpen=rest.length>0&&openedRows.has(rowId);
+        const rowEligible=eligibleSet.has(rowId);
+        const isChecked=activeSelect&&rowEligible&&explicitIds.has(rowId);
+        const skipDay=(partialEligible||activeSelect)&&!rowEligible;
+        const skipId='vt-skip-'+rowId;
+        const showCode=activeSelect||dupTitles.has(rowId);
+        const action=(x,attrs,body)=>x.path===undefined?button('attention-'+rowId,body,attrs):
+          '<a '+attrs+' href="'+esc(ProjectSpace.path(row,x.path))+'">'+body+'</a>';
+        const actionLink=(x,cls)=>{
+          const label=esc([x.action,row.title,x.subject].filter(Boolean).join(' · '));
+          const attrs='class="'+cls+' vt-btn '+actionTone(x)+'" aria-label="'+label+'"';
+          const body=esc(x.action)+' <span aria-hidden="true">→</span>';
+          return action(x,attrs,body);
+        };
+        const checkHtml=!activeSelect?'':rowEligible?
+          '<label class="vt-check"><input type="checkbox" class="vt-checkbox" data-vt-pick="'+esc(rowId)+'" aria-label="'+
+            esc('选择 AD-'+rowId+' '+row.title)+'"'+(isChecked?' checked':'')+'></label>':
+          '<span class="vt-check vt-check-disabled" aria-disabled="true" aria-describedby="'+esc(skipId)+'" title="不带入日会"></span>';
+        const codeHtml=!showCode?'':activeSelect&&rowEligible?
+          '<button type="button" class="vt-code vt-code-btn" data-vt-toggle-code="'+esc(rowId)+'" tabindex="-1" title="点击切换勾选">AD-'+esc(rowId)+'</button>':
+          '<span class="vt-code">AD-'+esc(rowId)+'</span>';
+        const mainDesc=esc(s.text).replace(' · ','<span class="vt-separator"> · </span>')+
+          (s.priorNote?' <span class="vt-prior-note">'+esc(s.priorNote)+'</span>':'')+
+          (skipDay?' <span id="'+esc(skipId)+'" class="vt-day-skip">不带入日会</span>':'');
+        let extra='';
+        if(rest.length){
+          const first=rest[0];
+          const preview=summaryPreview(first);
+          const closedLabel=rest.length>1?'展开 '+rest.length+' 项':'展开';
+          const firstTone=toneClass(first);
+          const quickLabel=esc([first.action,row.title,preview.label].filter(Boolean).join(' · '));
+          const quickBody='<span class="vt-quick-text">'+preview.html+'</span><span class="vt-quick-arrow" aria-hidden="true">→</span>';
+          const quickAttrs='class="vt-quick '+firstTone+'" title="'+esc(preview.label)+'" aria-label="'+quickLabel+'"';
+          const quickEntry=action(first,quickAttrs,quickBody);
+          const subrows=rest.map(x=>{
+            const subName=x.subject||x.tag;
+            const subDetail=x.detail||x.text;
+            const tone=toneClass(x);
+            return '<div class="vt-subrow"><span class="vt-dot '+tone+'" aria-hidden="true"></span>'+
+              '<span class="vt-sub-name">'+esc(subName)+'</span>'+
+              '<div class="vt-sub-desc"><span class="vt-sub-pill '+tone+'">'+esc(subDetail)+'</span>'+
+              (x.priorNote?'<span class="vt-prior-note">'+esc(x.priorNote)+'</span>':'')+'</div>'+
+              '<div class="vt-act">'+actionLink(x,'vt-sub')+'</div></div>';
+          }).join('');
+          extra='<div class="vt-more-wrap"><div class="vt-peek">'+
+            '<span class="vt-dot '+firstTone+'" aria-hidden="true"></span>'+quickEntry+'</div>'+
+            '<details class="vt-more"'+(isOpen?' open':'')+'>'+
+            '<summary class="vt-summary" aria-label="'+esc('展开或收起'+row.title+'的其他 '+rest.length+' 项')+'">'+
+            '<span class="vt-sum-pill"><span class="vt-expand">'+esc(closedLabel)+'</span><span class="vt-collapse">收起</span><span class="vt-caret" aria-hidden="true">▾</span></span>'+
+            '</summary><div class="vt-subs">'+subrows+'</div></details></div>';
+        }
+        return '<article class="vt-item'+(rest.length?' vt-has-more':'')+(isChecked?' vt-selected':'')+(activeSelect&&!rowEligible?' vt-ineligible':'')+
+          '" data-vt-row="'+esc(rowId)+'"><div class="vt-main">'+checkHtml+
+          '<span class="vt-tag '+toneClass(s)+'">'+esc(s.tag)+'</span>'+
+          '<div class="vt-title-box"><a class="vt-title" href="'+esc(ProjectSpace.path(row,''))+'">'+esc(row.title)+'</a>'+codeHtml+'</div>'+
+          '<div class="vt-desc">'+mainDesc+'</div>'+
+          '<div class="vt-act">'+actionLink(s,'vt-primary')+'</div></div>'+
+          extra+'</article>';
       }).join('');
-      const pager=pages>1?button('prev','上一页',page?'':'disabled')+'<span>'+(page+1)+' / '+pages+'</span>'+button('next','下一页',page+1<pages?'':'disabled'):'';
-      const range=coverage+(issues.length?(coverage?' · ':'')+issues.join(' · '):'');
-      const html='<div class="v-line"><h2>今日工作台</h2><div class="vt-tabs" role="group" aria-label="按事项查看" title="按项目计数，同一项目可以有多类事项">'+tabs+'</div>'+
-        (selected.length&&brief?.openSelection?button('day','带入日会 · '+selected.length,'class="outline" title="选入本页在办共享项目，核对后再复制"'):'')+'</div>'+
-        (links||'<p class="vt-empty">'+(busy?'正在核对实验…':'当前范围暂无匹配事项')+'</p>')+
-        '<footer><span>'+esc(range)+'</span>'+(snapshot?.more?button('more','再查 '+Math.min(batch,snapshot.more)+' 项实验',busy?'disabled':''):'')+
-        (snapshot?.error?button('retry','重试读取'):'')+'<div>'+pager+'</div></footer>';
-      if(markup===html)return;
-      const focus=host.contains(document.activeElement)?document.activeElement.dataset.vtAct:'';
-      const opened=[...host.querySelectorAll('details[open]')].map(d=>d.closest('article').dataset.vtRow);
-      host.innerHTML=markup=html;host.hidden=false;
-      for(const d of host.querySelectorAll('details'))d.open=opened.includes(d.closest('article').dataset.vtRow);
-      if(focus)[...host.querySelectorAll('[data-vt-act]')].find(b=>b.dataset.vtAct===focus)?.focus({preventScroll:true});
+      const pager=pages>1&&!waitingPage?button('prev','上一页',shownPage?'':'disabled')+'<span class="vt-page-num">'+(shownPage+1)+' / '+pages+'</span>'+button('next','下一页',shownPage+1<pages?'':'disabled'):
+        waitingPage&&(pendingReturn.failed||pendingReturn.unread)&&shownPage>0?button('first-page','查看第 1 页'):'';
+      const range=[notice,(busy||awaitingExperiments)&&!snapshot&&links?'正在核对实验…':coverage,...issues].filter(Boolean).join(' · ');
+      const emptyText=busy||awaitingExperiments?'正在核对实验…':
+        pendingReturn.loading?'正在核对'+returnFeedLabel(pendingReturn.source)+'…':
+        pendingReturn.failed?(pendingReturn.source==='review'||pendingReturn.source==='correction'?
+          '暂时无法核对第 '+(shownPage+1)+' 页范围，将自动重试，也可查看第 1 页或切换分组':
+          '暂时无法核对第 '+(shownPage+1)+' 页范围，可点「重试读取」、查看第 1 页或切换分组'):
+        pendingReturn.unread?'尚有实验待查，暂时无法核对第 '+(shownPage+1)+' 页范围，可点「再查」、查看第 1 页或切换分组':
+        snapshot?.denied?'当前账号无权查看部分实验，无法确认全部事项':
+        hasError?'部分来源读取失败，暂时无法确认当前范围事项':
+        snapshot?.miss?'部分项目版本待核对，暂时无法确认全部事项':
+        snapshot?.more?'仅核对前 '+snapshot.checked+' 项实验，尚未查完全部事项':
+        snapshot?.unavailable?'部分实验暂无可读取的分析应用，无法确认全部事项':
+        snapshot?.partial?'部分项目仅核对最近 4 题，当前范围暂无匹配事项':
+        '当前范围暂无匹配事项';
+      const foot=(range||pager||snapshot?.more||snapshot?.error||activeSelect)?'<footer class="vt-foot"><span role="status" class="vt-range'+(hasError||notice?' vt-foot-warn':'')+'">'+esc(range)+'</span>'+
+        '<div class="vt-foot-ops">'+(activeSelect&&!pager&&!snapshot?.more&&!snapshot?.error?'<span class="vt-foot-hint">进入草稿后由人工确认预览</span>':'')+
+        (snapshot?.more?button('more','再查 '+Math.min(batch,snapshot.more)+' 项实验',busy?'disabled':''):'')+
+        (snapshot?.error?button('retry','重试读取'):'')+pager+'</div></footer>':'';
+      const html='<div class="v-line vt-head"><div class="vt-head-left"><h2 id="today-workbench-title" tabindex="-1">今日工作台</h2>'+
+        '<div class="vt-tabs" role="group" aria-label="按事项查看" title="按项目计数，同一项目可以有多类事项">'+tabs+'</div></div>'+
+        dayControl+'</div>'+selectBar+
+        (links?'<div class="vt-rows">'+links+'</div>':'<p class="vt-empty'+(hasError?' vt-empty-error':'')+'">'+esc(emptyText)+'</p>')+foot;
+      if(awaitingExperiments||returnBlocked){
+        preSettleIds=[...eligibleIds];
+        renderedDayIds=[];
+      }else{
+        preSettleIds=[];
+        renderedDayIds=selecting?[...effectiveIds]:[...eligibleIds];
+      }
+      if(!busy&&!awaitingExperiments&&!returnBlocked&&!snapshot?.error&&!activeUnverified.length){
+        lastViewKey=viewKey;lastPageEligibleIds=[...eligibleIds];lastEffectiveIds=[...effectiveIds];
+      }
+      syncLiveState();
+      const changed=markup!==html;
+      if(changed){
+        host.innerHTML=markup=html;host.hidden=false;
+        host.dataset.vtSelecting=String(activeSelect);
+      }
+      emitSelection(selecting&&canBrief,effectiveIds.length);
+      if(focusOverride)restoreFocus(null,false,focusOverride);
+      else if(changed&&focusState)restoreFocus(focusState,false);
+      else if(restore&&!deferRestore&&document.activeElement===document.body)restoreFocus(restore,true);
     }
-    function clear(){
-      ctrl?.abort();busy=false;review={};correction={};cards=[];selected=[];coverage='';snapshot=null;
+    function clear(keepReturnScope=false){
+      captureDisclosures();
+      ctrl?.abort();busy=false;review={};reviewSettled=false;correction={};correctionSettled=false;cards=[];renderedDayIds=[];preSettleIds=[];
+      if(!keepReturnScope)returnScope=null;
+      else restore=null;
+      lastViewKey='';lastPageEligibleIds=[];lastEffectiveIds=[];dayHovered=false;dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+      coverage='';snapshot=null;
+      host.removeAttribute('aria-busy');
+      host.removeAttribute('data-vt-selecting');
       host.replaceChildren();host.hidden=true;markup='';
+      emitSelection(false,0);
     }
     async function refresh(){
       if(!alive()||busy||!brief?.readBrief)return;
@@ -108,51 +652,237 @@ globalThis.ProjectToday=(()=>{
       const req=ctrl.signal;
       const readSignal=globalThis.AbortSignal?.any&&AbortSignal.timeout?
         AbortSignal.any([req,AbortSignal.timeout(15000)]):req;
-      busy=true;render();
-      const result=[];
-      let partial=0,miss=0,unavailable=0,failed=0,returned=0;
+      busy=true;render('async');
+      const result=[],failedIds=new Set(),invalidIds=new Set();
+      let partial=0,miss=0,unavailable=0,denied=0,failed=0,returned=0;
       for(let i=0;i<wanted.length;i+=batch){
         const chunk=wanted.slice(i,i+batch);
         try{
           const data=await brief.readBrief(chunk,readSignal);
           if(!alive()||req.aborted)return;
-          if(data.enabled===false){unavailable+=chunk.length;continue;}
+          if(data.enabled===false){
+            unavailable+=chunk.length;
+            for(const row of chunk)invalidIds.add(String(row.id));
+            continue;
+          }
           for(const row of chunk){
             const qs=data.items.filter(c=>c.demandId===String(row.id));
             const total=data.totals?.[row.id]??qs.length;
             if(!rows.includes(row)||!brief.eligible(row)||Math.min(4,total)!==qs.length||
-              qs.some(c=>c.latestAttempt?.historical||!brief.current(c.latestAttempt,row))){miss++;continue;}
+              qs.some(c=>c.latestAttempt?.historical||!brief.current(c.latestAttempt,row))){
+              miss++;invalidIds.add(String(row.id));continue;
+            }
             if(qs.length)returned++;
             if(total>qs.length)partial++;
             result.push(...qs);
           }
-        }catch{if(req.aborted)return;failed+=chunk.length;}
+        }catch(error){
+          if(req.aborted)return;
+          if(error?.status===401||error?.status===403){
+            denied+=chunk.length;
+            for(const row of chunk)invalidIds.add(String(row.id));
+          }else{
+            failed+=chunk.length;
+            for(const row of chunk)failedIds.add(String(row.id));
+          }
+        }
       }
       if(!alive()||req.aborted)return;
       busy=false;cards=result;
-      snapshot={more:list.length-wanted.length,error:failed};
+      const unreadIds=new Set(list.slice(wanted.length).map(r=>String(r.id)));
+      snapshot={more:list.length-wanted.length,checked:wanted.length,error:failed,denied,miss,unavailable,partial,failedIds,invalidIds,unreadIds};
+      const checkedCount=wanted.length-failed-denied-miss-unavailable;
       coverage=list.length?[demoMode?'模拟分析':'实验回传',
-        '已查 '+(wanted.length-failed-miss-unavailable)+'/'+list.length+' 项',returned+' 项有回传',unavailable&&unavailable+' 项暂无可读取的分析应用',partial&&partial+' 项仅列最近 4 题',
+        '已查 '+checkedCount+'/'+list.length+' 项',checkedCount?returned+' 项有回传':'',
+        denied&&denied+' 项无权查看',unavailable&&unavailable+' 项暂无可读取的分析应用',partial&&partial+' 项仅列最近 4 题',
         miss&&miss+' 项版本待核对',failed&&failed+' 项读取失败'].filter(Boolean).join(' · '):'暂无在跑的共享实验';
-      render();
+      render('async');
     }
-    host.addEventListener('click',e=>{
-      const k=e.target.closest('[data-vt-act]')?.dataset.vtAct;
-      if(!k||!alive())return;
-      if(k.startsWith('attention-')){const row=rows.find(r=>String(r.id)===k.slice(10));if(row)ProjectAttention.goTo(row);return;}
-      if(k==='day'){brief.openSelection(selected,'day');return;}
+    function handleResume(){
+      if(signal.aborted||!host.isConnected||document.hidden)return;
+      if(stateKey()!==mountKey){
+        if(remounting)return;
+        remounting=true;
+        returnTo=null;liveState=null;returnScope=null;
+        const currentRoute=ProjectSpace.route(location.hash||'#projects');
+        if(currentRoute&&!currentRoute[1]&&!currentRoute[2]){
+          queueMicrotask(()=>{if(!signal.aborted&&host.isConnected&&!document.hidden)ProjectSpace.render();});
+        }
+        return;
+      }
+      if(brief?.readBrief)void refresh();else render('async');
+    }
+    // A slow response must not take focus away from the user's next action.
+    // Keep returnScope intact so pointer/keyboard input cannot submit a partial list.
+    if(restore)for(const type of ['pointerdown','keydown','wheel','touchstart'])
+      document.addEventListener(type,()=>{restore=null;},{once:true,signal,capture:true,passive:true});
+    host.addEventListener('pointerover',e=>{
+      if(e.target.closest?.('[data-vt-act="day"],.vt-day-actions'))dayHovered=true;
+    },{signal,passive:true});
+    host.addEventListener('pointerout',e=>{
+      const from=e.target.closest?.('[data-vt-act="day"],.vt-day-actions');
+      if(from&&!from.contains(e.relatedTarget))dayHovered=false;
+    },{signal,passive:true});
+    host.addEventListener('change',e=>{
+      const box=e.target.closest('input[data-vt-pick]');
+      if(!box||!alive()||!selecting)return;
+      const id=box.dataset.vtPick;
+      returnScope=null;notice='';selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+      if(box.checked)explicitIds.add(id);else explicitIds.delete(id);
+      render('user');
+    },{signal});
+    host.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&selecting&&alive()&&!document.querySelector('dialog[open]')){
+        e.preventDefault();e.stopPropagation();
+        returnScope=null;selecting=false;explicitIds.clear();selectionNotice='';notice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        render('user',{fallbackFocus:'select-open'});
+      }
+    },{signal});
+    root.addEventListener('click',e=>{
+      const codeBtn=e.target.closest('[data-vt-toggle-code]');
+      if(codeBtn&&host.contains(codeBtn)&&alive()&&selecting){
+        e.preventDefault();e.stopPropagation();
+        const id=codeBtn.dataset.vtToggleCode;
+        returnScope=null;notice='';selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        if(explicitIds.has(id))explicitIds.delete(id);else explicitIds.add(id);
+        render('user');
+        return;
+      }
+      const el=e.target.closest('a[href],[data-vt-act]');
+      if(!el||!alive()||e.defaultPrevented)return;
+      if(el.matches('a')){
+        // Directory links retain the work list view but restore their own
+        // position. Only a link inside this panel supplies a focus target.
+        if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&
+            (host.contains(el)||el.closest('[data-v-results]')))remember(el);
+        return;
+      }
+      if(!host.contains(el))return;
+      const k=el.dataset.vtAct;
+      notice='';
+      if(k.startsWith('attention-')){
+        const row=rows.find(r=>String(r.id)===k.slice(10));
+        if(row){remember(el);ProjectAttention.goTo(row);}
+        return;
+      }
+      if(k==='select-open'){
+        const live=computeView();
+        const liveReturn=pendingReturnState(live.currentPage,live.waitingPage,live.returnNeedsExp,live.returnNeedsReviews,live.returnNeedsCorrections,live.eligibleIds);
+        if(live.awaitingExperiments||liveReturn.loading||liveReturn.failed||liveReturn.unread||!live.eligibleIds.length||!brief?.openSelection)return;
+        returnScope=null;
+        selecting=true;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        explicitIds.clear();
+        for(const id of live.eligibleIds)explicitIds.add(id);
+        render('user',{fallbackFocus:'first-pick'});
+        return;
+      }
+      if(k==='select-cancel'){
+        returnScope=null;selecting=false;explicitIds.clear();selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        render('user',{fallbackFocus:'select-open'});
+        return;
+      }
+      if(k==='select-all'){
+        const live=computeView();
+        const liveEffective=live.eligibleIds.filter(id=>explicitIds.has(id));
+        const liveReturn=pendingReturnState(live.currentPage,live.waitingPage,live.returnNeedsExp,live.returnNeedsReviews,live.returnNeedsCorrections,liveEffective);
+        if(live.awaitingExperiments||liveReturn.loading)return;
+        returnScope=null;
+        explicitIds.clear();
+        for(const id of live.eligibleIds)explicitIds.add(id);
+        selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        render('user');
+        return;
+      }
+      if(k==='select-clear'){
+        returnScope=null;explicitIds.clear();selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        render('user');
+        return;
+      }
+      if(k==='day'){
+        const live=computeView();
+        const liveEligibleSet=new Set(live.eligibleIds);
+        const liveEffective=selecting?live.eligibleIds.filter(id=>explicitIds.has(id)):live.eligibleIds;
+        const liveReturn=pendingReturnState(live.currentPage,live.waitingPage,live.returnNeedsExp,live.returnNeedsReviews,live.returnNeedsCorrections,liveEffective);
+        if(live.awaitingExperiments||liveReturn.loading){
+          render('user');
+          return;
+        }
+        if(liveReturn.failed||liveReturn.unread){
+          render('user',{fallbackFocus:'heading'});
+          return;
+        }
+        if(dayScopeChangedGuard||(lastAsyncChangeAt&&Date.now()-lastAsyncChangeAt<800)){
+          dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+          notice='项目范围已变化，请重新核对';
+          render('user',{fallbackFocus:'day'});
+          return;
+        }
+        if(selecting){
+          const liveUnverified=unverifiedExplicit(live.items,live.visible,liveEligibleSet).all;
+          if(liveUnverified.length){
+            render('user',{fallbackFocus:'heading'});
+            return;
+          }
+          if(!sameIdList(liveEffective,renderedDayIds)){
+            pruneExplicit(live.items,live.awaitingExperiments);
+            if(!live.eligibleIds.length){
+              selectionNotice='';
+              notice='项目范围已变化，请重新核对';
+              render('user',{fallbackFocus:'heading'});void refresh();
+              return;
+            }
+            const dropped=renderedDayIds.filter(id=>!liveEligibleSet.has(id)).length;
+            selectionNotice=dropped?dropped+' 项已不可带入，已移出已选':'项目范围已变化，请重新核对';
+            notice='项目范围已变化，请重新核对';
+            render('user',{fallbackFocus:liveEffective.length?'day':'heading'});
+            void refresh();
+            return;
+          }
+          if(!liveEffective.length){
+            selectionNotice='请至少勾选 1 项，或点「取消」带入本页合资格项';
+            render('user');
+            return;
+          }
+          const submitNums=live.eligible.filter(i=>explicitIds.has(String(i.row.id))).map(i=>i.row.id);
+          if(submitNums.length&&brief.openSelection(submitNums,'day'))remember(el,liveEffective);
+          else{notice='项目范围已变化，请重新核对';render('user',{fallbackFocus:'heading'});void refresh();}
+          return;
+        }
+        if(!live.eligibleIds.length||!sameIdList(live.eligibleIds,renderedDayIds)){
+          notice='项目范围已变化，请重新核对';
+          render('user',{fallbackFocus:live.eligibleIds.length?'day':'heading'});
+          void refresh();
+          return;
+        }
+        const submitNums=live.eligible.map(i=>i.row.id);
+        if(submitNums.length&&brief.openSelection(submitNums,'day'))remember(el,live.eligibleIds);
+        else{notice='项目范围已变化，请重新核对';render('user',{fallbackFocus:'heading'});void refresh();}
+        return;
+      }
       if(k==='more'||k==='retry'){if(k==='more')limit+=batch;void refresh();return;}
-      if(k.startsWith('tab-')){group=k.slice(4);page=0;}
-      if(k==='next')page++;if(k==='prev')page--;
-      render();
+      if(k.startsWith('tab-')){
+        const nextGroup=k.slice(4);
+        dayScopeChangedGuard=false;lastAsyncChangeAt=0;
+        if(nextGroup!==group){group=nextGroup;page=0;selectionNotice='';returnScope=null;}
+      }
+      if(k==='first-page'){page=0;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;returnScope=null;}
+      if(k==='next'){page=shownPage+1;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;returnScope=null;}
+      if(k==='prev'){page=shownPage-1;selectionNotice='';dayScopeChangedGuard=false;lastAsyncChangeAt=0;returnScope=null;}
+      render('user');
     },{signal});
     const timer=setInterval(refresh,60000);
-    signal.addEventListener('abort',()=>{clearInterval(timer);clear();},{once:true});
-    document.addEventListener('visibilitychange',()=>document.hidden?clear():refresh(),{signal});
-    window.addEventListener('pagehide',clear,{signal});
-    window.addEventListener('pageshow',e=>{if(e.persisted)void refresh();},{signal});
-    render();void refresh();
-    return {reviews:r=>{review=r;render();},corrections:c=>{correction=c;render();}};
+    signal.addEventListener('abort',()=>{
+      clearInterval(timer);
+      captureDisclosures();
+      if(stateKey()===mountKey)syncLiveState();else{liveState=null;returnTo=null;}
+      clear();
+      root.dispatchEvent(new CustomEvent('vt-unmount'));
+    },{once:true});
+    document.addEventListener('visibilitychange',()=>document.hidden?clear(true):handleResume(),{signal});
+    window.addEventListener('pagehide',()=>{liveState=null;returnTo=null;clear();},{signal});
+    window.addEventListener('pageshow',e=>{if(e.persisted)handleResume();},{signal});
+    render('init');void refresh();
+    return {reviews:r=>{review=r;reviewSettled=true;render('async');},corrections:c=>{correction=c;correctionSettled=true;render('async');}};
   }
-  return {slot,rank,mount};
+  return {slot,rank,mount,reset};
 })();
