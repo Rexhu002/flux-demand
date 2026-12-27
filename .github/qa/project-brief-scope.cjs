@@ -176,7 +176,9 @@ async function cases(browser,origin,password){
     assert.equal(await q('.vb-recap '+link).count(),1);
     await measurement.press('Enter');
     await page.waitForFunction(hash=>location.hash===hash,href);
-    await page.goBack();await ready();
+    // A new hash alone does not establish that the detail view opened.
+    await q('[data-vb-question="quality"][aria-pressed=true]').waitFor();
+    await page.goBack();await measurement.waitFor();await ready();
     assert.ok(await measurement.evaluate(el=>el===document.activeElement),'focus did not return to the measurement link');
   });
 
