@@ -27,6 +27,7 @@ async function run(command,env={},body,error){
     return;
   }
   assert.equal(stderr,'');
+  if(command==='review-report --verify --text')return stdout;
   return JSON.parse(stdout);
 }
 
@@ -236,6 +237,8 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     const waiting=await run('materials 1001',env);
     const read='review-trace 1001';
     const held=await run(read,env);
+    const early=await run('review-report --from 1001',env,morning);
+    assert.equal(early.items[0].state,'waiting');assert.equal(early.items[0].figures,null);
     assert.equal(held.state,'waiting');assert.equal(held.draft,null);assert.equal(held.revision,waiting.revision);
     for(const suffix of [' --notes',' '+held.revision+' --notes --notes',' '+held.revision+' --pin bad',' '+held.revision+' thread'])
       await run(read+suffix,env,undefined,'INVALID_ARGUMENT');
@@ -243,6 +246,12 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     assert.equal(initial.items[0].revision,waiting.revision);
     assert.equal(waiting.state,'waiting');assert.equal(waiting.coverage.pairedDays,2);assert.equal(waiting.draft,null);
     await supply(3);
+    await run('review-report --verify --text',env,early,'HTTP_409');
+    await run('review-report --from 1001',env,morning,'HTTP_409');
+    const refreshed=await run('review-report --refresh',env,early);
+    assert.match(refreshed.text,/相对变化 \+20\.00%/);
+    assert.ok(refreshed.updates.items[0].reasons.includes('复核进度'));
+    assert.equal(await run('review-report --verify --text',env,refreshed),refreshed.text+'\n');
     await run('materials 1001 '+waiting.revision,env,undefined,'HTTP_409');
     await run(read+' '+held.revision,env,undefined,'HTTP_409');
     await run('review-inbox',local,{state:handled.state,action:{...handled.controls[0],op:'restore'}},'INBOX_STALE');
@@ -286,6 +295,23 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     assert.doesNotMatch(JSON.stringify(trace),/先不放量|mock-1|eventId/);
     assert.deepEqual(await run(traceCmd+' --pin '+trace.traceRevision,env),trace);
     await run(traceCmd+' --pin '+held.traceRevision,env,undefined,'HTTP_409');
+    const discussion=await run('review-report --from 1001',env,woken);
+    assert.deepEqual(await run('review-report 1001',env),discussion);
+    assert.deepEqual(discussion.items[0].figures.comparisons,packet.draft.facts.comparisons);
+    assert.equal(await run('review-report --verify --text',env,discussion),discussion.text+'\n');
+    assert.match(discussion.text,/转化数/);assert.match(discussion.text,/相对变化 \+20\.00%/);
+    assert.doesNotMatch(JSON.stringify(discussion),/先不放量|A1|B2|ticket|checkpoint|mock-1/);
+    await run('review-report --verify',env,{...discussion,text:'sensitive'},'REPORT_INVALID');
+    await run('review-report --verify --text',env,' '.repeat(1048577),'TOO_LARGE');
+    await owner(path,{op:'capture',parts:[{kind:'decision',text:'先不放量'},{kind:'action',text:'等满五个完整日再复核'}],
+      via:'chat',eventId:crypto.randomUUID(),demandVersion:(await owner(path)).version});
+    const choose=await run('review-report 1001',env);
+    assert.equal(choose.state,'choose');
+    await run('review-report --verify --text',env,choose,'REPORT_INVALID');
+    await run('review-report --pick 1001=1 1001=2',env,choose,'INVALID_ARGUMENT');
+    const chosen=await run('review-report --pick 1001=2',env,choose);
+    assert.match(chosen.text,/最近目标 5 天/);
+    assert.deepEqual(await run('review-report --verify',env,chosen),chosen);
     assert.equal((await owner('/api/workspace')).revision,3);
   },{materials:true});
 });

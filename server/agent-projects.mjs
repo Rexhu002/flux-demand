@@ -8,6 +8,7 @@ import {readDecisionChanges} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {sharedReviewBrief} from './review-brief.mjs';
 import {sharedReviewTrace} from './review-trace.mjs';
+import {sharedReviewReport} from './review-report.mjs';
 import {currentReviewMaterials} from './review-draft.mjs';
 import {revisionAudience} from './project-revisions.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -179,7 +180,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     const sql=guard.sql+` AND NOT EXISTS(SELECT 1 FROM ${scopedCompany?'company_records':'workspace_records'} f
       WHERE ${scopedCompany?'f.company_id=? AND ':''}f.collection='feedback' AND f.payload->>'$.demandId'=?
         AND f.payload->>'$.sourceMemory.id' IN (SELECT value FROM json_each(?)))`;
-    return {packet:{...packet,revision},definition:read.definition,
+    return {packet:{...packet,revision},definition:read.definition,title:read.title,
       memory:{base,version:packet.demandVersion,segment:read.memorySegment},guard:{sql,
       args:[...guard.args,...(scopedCompany?[company]:[]),Number(id),JSON.stringify(threads)]}};
   }
@@ -240,6 +241,12 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       return agentReply(read.result);
     }
     if(!ctx.service?.actions.includes('project.context.read'))denied();
+    if(body&&route==='projects/review-report'){
+      if(!ctx.service.actions.includes('project.review.materials'))denied();
+      options(params,[]);
+      return agentReply(await sharedReviewReport(ctx,body,{agentId,material,scoped,missing:agentMissing,
+        bad:()=>agentFail(422,'请核对所选实验项目、复核约定和材料版本'),conflict:agentConflict}));
+    }
     const proposal=/^projects\/(\d+)\/correction-preview$/.exec(route);
     if(body&&proposal){
       const id=proposal[1];

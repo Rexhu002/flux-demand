@@ -329,6 +329,9 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
   },async reviewInbox(input){
     const {reviewInbox}=await import('./review-inbox.mjs');
     return reviewInbox(client,base.origin,company,token,reviewReader,input);
+  },async reviewReport(input){
+    const {reviewReport}=await import('./review-report.mjs');
+    return reviewReport(api,base.origin,company,token,input);
   },async inspect(id){
     requireId(id);
     const {inspectProject}=await import('./inspect.mjs');

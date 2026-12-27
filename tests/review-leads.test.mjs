@@ -186,8 +186,47 @@ test('external multi-placement groups are read locally, pooled totals are never 
     assert.equal(evidence.state,external==='source_group_sum'?'matched':'different_aggregation',JSON.stringify(evidence));
     if(evidence.pairs)assert.equal(evidence.pairs.find(p=>p.treatment==='arm-2').costConflict,true);
     else assert.match(draft.trigger.body,/组均值/);
+    const doc=await h.preparer.reviewReport({items:[{demandId:'1'}]});
+    assert.equal(doc.items[0].figures.leads.state,evidence.state);
+    assert.equal(doc.items[0].coverage.aggregation,external);
+    assert.match(doc.text,/外部取数/);assert.match(doc.text,/卡片、列表/);
+    if(evidence.pairs){
+      assert.match(doc.text,/普通 CPA -45\.00% · 有效 CPA \+10\.00%/);
+      assert.match(doc.text,/成本反向，请核对/);
+      assert.deepEqual(await h.preparer.reviewReport({verify:doc}),doc);
+      assert.ok(!JSON.stringify(doc).includes(evidence.receipt));
+      await h.submit(b=>{for(const d of b.leadDays)d.groups['arm-2'].valid=16;});
+      await assert.rejects(h.preparer.reviewReport({verify:doc}),{status:409});
+    }else{
+      assert.match(doc.text,/组均值/);assert.doesNotMatch(doc.text,/有效 CPA [+-]/);
+    }
+    assert.doesNotMatch(JSON.stringify(doc),/leadDays|不可公开|not-exported|mock|fixture-sid/);
     assert.equal(h.externalQueries.length,1);
   }
+});
+
+test('the first complete lead result arriving during report verification invalidates an earlier missing state',async t=>{
+  const h=await fixture(t);
+  await h.fire();
+  const input={items:[{demandId:'1'}]},read=h.preparer.reviewReport;
+  const initial=await read(input);
+  assert.equal(initial.items[0].figures.leads.state,'missing');
+  const prepare=h.db.prepare;
+  let arrived=false;
+  h.db.prepare=sql=>{
+    if(!sql.startsWith('SELECT 1 WHERE EXISTS'))return prepare(sql);
+    h.db.prepare=prepare;
+    return {bind:(...args)=>({all:async()=>{
+      await h.submit();
+      arrived=true;
+      return prepare(sql).bind(...args).all();
+    }})};
+  };
+  await assert.rejects(read({verify:initial}),{status:409});assert.ok(arrived);
+  const corrected=await read({refresh:initial});
+  assert.equal(corrected.items[0].figures.leads.state,'matched');
+  assert.match(corrected.text,/成本反向/);
+  assert.ok(corrected.updates.items[0].reasons.includes('有效线索证据'));
 });
 
 test('unconfigured connectors, DID and incomplete observations never receive an ordinary CPA supplement',async t=>{

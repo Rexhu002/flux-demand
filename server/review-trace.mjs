@@ -34,7 +34,6 @@ function explain(trace,checks){
   if(state==='inactive')return ['项目不在实验中，原约定不再自动复核。'];
   if(state==='no_rule')return ['当前没有可追溯的共享复核约定。'];
   const lines=[
-    'AD-'+trace.demandId+' · 第 '+coverage.segment+' 段 · '+(coverage.method==='did'?'DID':'普通实验'),
     selected.note.segment&&selected.note.segment!==coverage.segment?'原约定来自第 '+selected.note.segment+' 段。':'',
     selected.message,
     others?otherRules(coverage,checks.filter(c=>c!==selected)):'',
@@ -57,11 +56,12 @@ function explain(trace,checks){
     if(analysis.intermediate)lines.push('期间曾出现需要核对的变化，请与最新结果分开看。');
     if(analysis.comparison.gaps.length)lines.push('仍有 '+analysis.comparison.gaps.length+' 项证据缺口。');
   }
-  lines.push('复核不等于同意放量，决定由人确认。');
   return lines.filter(Boolean);
 }
 
-export async function sharedReviewTrace(ctx,id,params,{bad,agentId,conflict,material,scoped,sharedMemory}){
+// Internal read: do not return it directly. A composed report must check
+// every guard together after the last project has been read.
+export async function readSharedTrace(ctx,id,params,{bad,agentId,conflict,material,scoped,sharedMemory}){
   const revision=params.get('revision'),pinned=params.get('traceRevision'),notes=params.has('notes');
   const thread=params.get('thread'),version=params.get('version');
   if(revision!==null&&!digest(revision)||pinned!==null&&(!revision||!digest(pinned))||
@@ -69,7 +69,7 @@ export async function sharedReviewTrace(ctx,id,params,{bad,agentId,conflict,mate
     (thread!==null||version!==null)&&(!revision||!globalThis.FlowMemory.validId(thread)||!agentId(version)))bad();
 
   const lookup=ctx.service.actions.includes('project.memory.lookup');
-  const {packet,guard,memory}=await material(ctx,id,notes&&lookup);
+  const {packet,guard,memory,title}=await material(ctx,id,notes&&lookup);
   if(revision&&packet.revision!==revision)conflict();
   const {checks,active,coverage,demandVersion,asOf}=packet;
   const selected=thread?checks.find(c=>c.note.id===thread&&c.note.version===Number(version)):
@@ -122,7 +122,11 @@ export async function sharedReviewTrace(ctx,id,params,{bad,agentId,conflict,mate
       }
     }
   }
-  const lines=explain(trace,checks);
+  const details=explain(trace,checks);
+  const lines=trace.selected?[
+    'AD-'+id+' · 第 '+coverage.segment+' 段 · '+(coverage.method==='did'?'DID':'普通实验'),
+    ...details,'复核不等于同意放量，决定由人确认。'
+  ]:details;
   trace.text=lines.join('\n');
   // Reusing the draft alone must carry the review limits with the figures.
   // Only generated status lines, never the original text or analysis labels.
@@ -132,8 +136,20 @@ export async function sharedReviewTrace(ctx,id,params,{bad,agentId,conflict,mate
   // receipt. Pin the whole answer, including the explicit choice of notes.
   trace.traceRevision=await agentDigest(['review-trace-v1',notes,trace]);
   if(pinned&&pinned!==trace.traceRevision)conflict();
+  const validUntil=packet.draft?.facts.leadEvidence?.expiresAt??checks.find(c=>c.verification?.expiresAt)?.verification.expiresAt;
+  return {trace,guards,title,validUntil,details};
+}
+
+export async function checkSharedTraces(ctx,reads,conflict){
+  const guards=reads.flatMap(r=>r.guards);
   const valid=await ctx.db.prepare('SELECT 1 WHERE '+guards.map(g=>'EXISTS(SELECT 1 '+g.sql+')').join(' AND '))
     .bind(...guards.flatMap(g=>g.args)).all();
-  if(!valid.results.length||new Date(Date.now()+28800000).toISOString().slice(0,10)!==asOf)conflict();
-  return trace;
+  const now=Date.now(),day=new Date(now+28800000).toISOString().slice(0,10);
+  if(!valid.results.length||reads.some(r=>r.trace.asOf!==day||r.validUntil&&Date.parse(r.validUntil)<=now))conflict();
+}
+
+export async function sharedReviewTrace(ctx,id,params,tools){
+  const read=await readSharedTrace(ctx,id,params,tools);
+  await checkSharedTraces(ctx,[read],tools.conflict);
+  return read.trace;
 }
