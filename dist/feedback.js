@@ -191,7 +191,7 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
     }
   };
   form.resetSubmitLabel=()=>{
-    if(primarySubmit&&!form.hasAttribute('data-editor-saving'))primarySubmit.textContent=defaultSubmitLabel;
+    if(primarySubmit&&!form.hasAttribute('data-editor-saving')&&!form._retryState)primarySubmit.textContent=defaultSubmitLabel;
   };
   form.notifySavingBlocked=()=>{
     if(!form.hasAttribute('data-editor-saving')||!statusEl)return;
@@ -203,9 +203,6 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
     startCompany,startUser,startVisit,startedInProject,formDemandId,startHash,
     defaultSubmitLabel,isSameIdentity,setSaving,cleanup
   };
-  const clearRetry=()=>{form._retryState=null;};
-  form.addEventListener('input',clearRetry,{signal:formCtrl.signal});
-  form.addEventListener('change',clearRetry,{signal:formCtrl.signal});
   window.addEventListener('hashchange',()=>{
     if(!form.isConnected||dialog.querySelector('#feedback-form')!==form||!dialog.open){
       cleanup();
@@ -244,7 +241,6 @@ document.addEventListener('click',e=>{
     if(!workspaceState.access?.publicReadOnly&&form?.id==='feedback-form'&&!form.inert&&!form.hasAttribute('data-editor-saving')){
       const days=b.dataset.feedbackDays;
       form.elements.dueDate.value=days==='workday'?chinaNextWorkday(reportToday()):revDay(reportToday(),Number(days));
-      form._retryState=null;
     }
     return;
   }
@@ -290,6 +286,7 @@ document.addEventListener('submit',async e=>{
   }
   const items=feedbackRecords(),id=form.dataset.feedbackKey,old=items.find(f=>f.id===id);
   if((old?.updatedAt||'')!==form.dataset.version){
+    form._retryState=null;
     error.textContent='这条反馈已更新，请重新打开后继续填写。';
     focusFeedbackControl(error);
     return;
@@ -298,6 +295,7 @@ document.addEventListener('submit',async e=>{
   const demandIdVal=Number(field('demandId'))||null;
   const memory=old?.sourceMemory||form.sourceMemory;
   if(!old&&memory&&!form.memoryActive?.()){
+    form._retryState=null;
     error.textContent='当前项目或账号已变化，请重新进入项目。';
     focusFeedbackControl(error);
     return;
@@ -305,6 +303,7 @@ document.addEventListener('submit',async e=>{
   const sourceMemory=memory&&demandIdVal===(old?.demandId??Number(form.dataset.back))?memory:undefined;
   const feedbackReview=status==='已处理'?form.feedbackReview:undefined;
   if(feedbackReview&&(!sourceMemory||!form.memoryActive?.())){
+    form._retryState=null;
     error.textContent='当前项目或账号已变化，请重新核对。';
     focusFeedbackControl(error);
     return;
@@ -336,7 +335,14 @@ document.addEventListener('submit',async e=>{
     id,old?.updatedAt||'',textVal,meetingDate,meetingVal,ownerVal,dueDate,demandIdVal,status,note,
     sourceMemory||null,feedbackReview||null,sourceDoc||null,sourceDocMark||null
   ]);
-  const now=form._retryState&&form._retryState.sig===retrySig?form._retryState.now:new Date().toISOString();
+  const prevRetry=isSameIdentity()?form._retryState:null;
+  const freshNow=()=>{
+    const iso=new Date().toISOString();
+    if(!prevRetry?.now||iso!==prevRetry.now)return iso;
+    const ms=Date.parse(prevRetry.now);
+    return Number.isFinite(ms)?new Date(ms+1).toISOString():iso;
+  };
+  const now=prevRetry&&prevRetry.sig===retrySig?prevRetry.now:freshNow();
   const entry={id,text:textVal,meetingDate,meeting:meetingVal,owner:ownerVal,dueDate,
     demandId:demandIdVal,status,createdAt:old?.createdAt||now,updatedAt:now,updates:old?.updates||[]};
   if(sourceMemory)entry.sourceMemory=sourceMemory;
@@ -377,8 +383,15 @@ document.addEventListener('submit',async e=>{
     form._retryState=null;
   }catch(ex){
     setSaving(false);
-    if(!isSameIdentity()||!isActiveForm()){
+    if(!isActiveForm()){
       form._retryState=null;
+      return;
+    }
+    if(!isSameIdentity()){
+      form._retryState=null;
+      for(const btn of form.querySelectorAll('[type="submit"]'))btn.disabled=true;
+      error.textContent='当前项目或账号已变化，本次尚未保存，已保留你的文字。';
+      focusFeedbackControl(error,form.querySelector('.actions [data-close]'));
       return;
     }
     if((!old||feedbackReview)&&ex?.code==='MEMORY_SOURCE_CHANGED'){
@@ -387,7 +400,8 @@ document.addEventListener('submit',async e=>{
       error.textContent='保存前来源手记已更新，本次尚未保存，已保留你的文字。请先核对最新手记。';
       if(typeof form.inspectMemory==='function'){
         void form.inspectMemory(true);
-        if(!form.contains(document.activeElement)||document.activeElement===form){
+        const ae=document.activeElement;
+        if(!ae||!dialog.contains(ae)||ae===dialog||ae===form||ae.disabled||ae.hidden||ae.closest?.('[hidden],[inert]')){
           focusFeedbackControl(error,form.querySelector('.actions [data-close]'));
         }
       }else{
@@ -430,7 +444,7 @@ document.addEventListener('submit',async e=>{
   }
   const sameIdentity=isSameIdentity();
   const activeForm=isActiveForm();
-  const toastMsg=lostSource?'跟进已保存，本机未能保留创建时的文档版本。':old||projectFeedback()?'已保存跟进':'已记录反馈';
+  const toastMsg=lostSource?'跟进已保存，本机未能保留创建时的文档版本。':old||projectFeedback()||startedInProject?'已保存跟进':'已记录反馈';
   const back=Number(form.dataset.back);
   ctx.cleanup?.();
   if(activeForm){
