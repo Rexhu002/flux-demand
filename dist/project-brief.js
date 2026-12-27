@@ -293,15 +293,17 @@ globalThis.ProjectBrief=(()=>{
     let active=target?.startsWith('q-')&&(demoMode||/^q-[a-f0-9]{64}$/.test(target))?target.slice(2):'';
     // Consume the one-time same-tab locator hint before session() invokes stop().
     let selectionPin=takePin(demandId,active);
+    let openedFromToday=Boolean(selectionPin?.fromToday);
+    let deniedDirect=false;
     node.hidden=false;
     const {signal,live}=session(node);
     let page=1,ticket=0;
     let cards=[],next=null,mode='current',records=[],historyPage=1,more=null,selected='',notice='';
-    let progress,range,retry,selection=null,staleDirect=null;
+    let progress,range,retry,selection=null,staleDirect=null,staleDirectKind='';
     const pin=briefVisit?.key===visitKey()&&briefVisit.focus;
     const requested=!selectionPin&&pin&&pin.demand===demandId&&pin.key===active?pin:null;
     const different=q=>requested&&q?.key===requested.key&&q.latestAttempt.id!==requested.id;
-    const canBackToday=()=>Boolean(selectionPin?.fromToday&&globalThis.ProjectToday?.hasReturn?.());
+    const canBackToday=()=>Boolean(openedFromToday&&globalThis.ProjectToday?.hasReturn?.());
     const backTodayHtml=()=>canBackToday()?btn('back-today','<span aria-hidden="true">←</span> 返回今日','outline vb-back-today'):'';
     function focusIntoView(el){
       if(!el)return;
@@ -355,12 +357,30 @@ globalThis.ProjectBrief=(()=>{
     }
     const chosen=()=>cards.find(q=>q.key===active);
     const safe=()=>live()&&!document.hidden&&rows.includes(row)&&eligible(row);
+    function failStale(message,kind,shouldFocus){
+      cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];
+      if(kind!=='direct')active='';
+      staleDirect=message;staleDirectKind=kind;
+      node.hidden=false;paint();
+      if(shouldFocus)focusIntoView(node.querySelector('.vb-stale-notice'));
+    }
+    function failUnauthorized(){
+      deniedDirect=true;
+      selectionPin=null;selection=null;staleDirect=null;staleDirectKind='';
+      progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;
+      const backHtml=backTodayHtml();
+      node.hidden=false;
+      node.innerHTML='<div class="v-line"><h2>Agent 分析</h2></div><p role="status">当前账号无权查看本段分析，请刷新工作台或核对权限。</p>'+
+        (backHtml?'<div class="vb-selection-actions">'+backHtml+'</div>':'');
+    }
     function paint(){
       if(staleDirect){
         node.innerHTML='<div class="v-line"><h2>Agent 分析</h2></div>'+
           '<div class="vb-stale-notice" role="status" tabindex="-1"><p>'+esc(staleDirect)+'</p>'+
           '<div class="vb-selection-actions">'+btn('all-questions','查看全部题','outline')+
-          btn('read','重新读取','outline')+backTodayHtml()+'</div></div>';
+          (staleDirectKind==='direct'?btn('read','重新读取','outline'):'')+
+          (staleDirectKind==='route'?btn('all','全部历史','outline'):'')+
+          backTodayHtml()+'</div></div>';
         return;
       }
       const q=chosen(),past=mode!=='current';
@@ -401,22 +421,24 @@ globalThis.ProjectBrief=(()=>{
         a&&!past&&row.state==='实验中'?'<div class="vb-commit"><small>可从项目手记回查本次分析</small>'+
           '<button type="button" class="outline" data-vb="record" aria-haspopup="dialog">记决定与下一步</button></div>':'');
     }
-    async function load(action='read',n=page){
+    async function load(action='read',n=page,verifyPin=null,pinRetried=false){
       if(!safe())return;
       const id=++ticket,q=chosen(),prior=reference(q);
       const history=['topic','reference','all','brief'].includes(action);
       const fromAllQuestions=action==='all-questions';
       if(fromAllQuestions){
-        selectionPin=null;selection=null;staleDirect=null;
+        openedFromToday=false;deniedDirect=false;
+        selectionPin=null;selection=null;staleDirect=null;staleDirectKind='';
         progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;notice='';
         action='read';n=1;
       }
-      const direct=!history&&Boolean(selectionPin)&&(action==='open'||action==='read');
-      const all=!direct&&(action==='scan'||action==='open'&&target==='all');
-      const seek=!direct&&action==='open'&&active;
+      const legacyPin=action==='legacy-pin'&&Boolean(verifyPin);
+      const direct=!history&&!legacyPin&&Boolean(selectionPin)&&(action==='open'||action==='read');
+      const all=!direct&&!legacyPin&&(action==='scan'||action==='open'&&target==='all');
+      const seek=!direct&&!legacyPin&&action==='open'&&active;
       const params=direct?{view:'questions',demandId,receipt:selectionPin.receipt}:
         {view:history?'history':'questions',demandId,page:history?historyPage:n};
-      if(!direct){
+      if(!direct&&!legacyPin){
         if(action==='topic')params.focus=q.latestAttempt.id;
         if(action==='reference')params.receipt=prior.id;
         if(action==='brief')params.receipt=requested.id;
@@ -430,14 +452,11 @@ globalThis.ProjectBrief=(()=>{
           if(!safe()||id!==ticket)return;
           const valid=data.enabled?validateSelection(data,selectionPin):null;
           if(!valid){
-            cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];
-            staleDirect=!data.enabled?'原分析来源已停用或无可用分析，未自动切换其他问题。可查看全部题核对最新状态。':
-              '原分析回执已过期或已更新，未自动切换其他问题。可查看全部题核对最新状态。';
-            node.hidden=false;paint();
-            if(action==='open'||fromNode)focusIntoView(node.querySelector('.vb-stale-notice'));
+            failStale(!data.enabled?'原分析来源已停用或无可用分析，未自动切换其他问题。可查看全部题核对最新状态。':
+              '原分析回执已过期或已更新，未自动切换其他问题。可查看全部题核对最新状态。','direct',action==='open'||fromNode);
             return;
           }
-          staleDirect=null;notice='';progress=null;range=null;next=null;mode='current';records=[];
+          staleDirect=null;staleDirectKind='';deniedDirect=false;notice='';progress=null;range=null;next=null;mode='current';records=[];
           selection=valid.selection;
           cards=[{...valid.card,reviewEnabled:data.reviewEnabled===true}];
           active=valid.card.key;
@@ -445,22 +464,97 @@ globalThis.ProjectBrief=(()=>{
           if(action==='open')focusIntoView(node.querySelector('.vb-selection-bar'));
           return chosen();
         }
-        if(!history){staleDirect=null;selection=null;}
+        if(legacyPin){
+          progress=null;range=null;cards=[];next=null;mode='current';records=[];selection=null;staleDirect=null;staleDirectKind='';notice='';
+          let pages=0,matched=null,matchedPage=1,matchedData=null;
+          while(pages<maxAttentionPages){
+            if(pinScopeKey()!==verifyPin.scope||verifyPin.demandId!==demandId){
+              failStale('原分析回执已失效或权限已变化，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
+              return;
+            }
+            const data=await read([row],params,signal);
+            if(!safe()||id!==ticket)return;
+            if(pinScopeKey()!==verifyPin.scope||verifyPin.demandId!==demandId){
+              failStale('原分析回执已失效或权限已变化，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
+              return;
+            }
+            if(!data.enabled){
+              failStale('原分析来源已停用或无可用分析，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
+              return;
+            }
+            if(!Array.isArray(data.items)||data.items.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical)){
+              failStale('原分析回执已失效或项目版本已变化，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
+              return;
+            }
+            if(include(data,params.page)===false){
+              progress=null;
+              if(!pinRetried)return load('legacy-pin',1,verifyPin,true);
+              failStale('原分析回执已失效或分析范围已更新，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
+              return;
+            }
+            const candidate=data.items.find(c=>c.key===verifyPin.key);
+            if(candidate){
+              const a=candidate.latestAttempt;
+              if(candidate.demandId===demandId&&a&&a.id===verifyPin.receipt&&!a.historical&&current(a,row)){
+                matched=candidate;matchedPage=params.page;matchedData=data;
+              }else{
+                failStale('原分析回执已失效或已更新，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
+                return;
+              }
+              break;
+            }
+            pages++;
+            const nextPage=data.range?progress?.next:(Number.isSafeInteger(data.next)&&data.next===params.page+1?data.next:null);
+            if(!nextPage)break;
+            params.page=nextPage;
+            if(progress)node.querySelector('small').textContent='已核对 '+progress.through+'/'+progress.total+' 题，正在读取第 '+params.page+' 页…';
+          }
+          if(!matched){
+            failStale('原分析回执已失效或已不在当前范围，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
+            return;
+          }
+          page=matchedPage;range=matchedData.range;next=matchedData.next;mode='current';records=[];
+          cards=matchedData.items.map(item=>({...item,reviewEnabled:matchedData.reviewEnabled===true}));
+          active=matched.key;
+          node.hidden=false;paint();
+          node.scrollIntoView({block:'nearest'});
+          return chosen();
+        }
+        if(!history){staleDirect=null;staleDirectKind='';selection=null;deniedDirect=false;}
         notice=action==='changed'?'问题或回传有更新。已回到新版本的第一页，请重新核对。':'';
         for(;;){
           const data=await read([row],params,signal);
           if(!safe()||id!==ticket)return;
-          if(!data.enabled||demoMode&&!data.items.length){node.replaceChildren();node.hidden=true;return;}
+          if(!data.enabled||demoMode&&!data.items.length){
+            if(seek){
+              failStale('原分析来源已停用或无可用分析，未自动切换其他问题。可查看全部题核对最新状态。','route',true);
+              return;
+            }
+            node.replaceChildren();node.hidden=true;return;
+          }
           if(history){
             if(data.items.some(x=>!current(x,row))||params.receipt&&
               (data.items.length!==1||data.items[0].id!==params.receipt||data.items[0].historical))throw Error();
             if(action==='topic'&&historyPage===1&&data.items[0]?.id!==q.latestAttempt.id)return load();
+            staleDirect=null;staleDirectKind='';selection=null;
             selected='';records=data.items;more=data.next;mode=action;
             break;
           }
-          if(data.items.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical))throw Error();
+          if(data.items.some(c=>!current(c.latestAttempt,row)||c.latestAttempt.historical)){
+            if(seek){
+              failStale('原分析问题已失效或项目版本已变化，未自动切换其他问题。可查看全部题或全部历史核对最新状态。','route',true);
+              return;
+            }
+            throw Error();
+          }
           if(include(data,params.page)===false){
-            progress=null;active='';return load('changed',1);
+            progress=null;
+            if(seek){
+              if(!pinRetried)return load('open',1,null,true);
+              failStale('原分析问题范围已更新，未自动切换其他问题。可查看全部题或全部历史核对最新状态。','route',true);
+              return;
+            }
+            active='';return load('changed',1);
           }
           if(params.page===n||seek&&data.items.some(c=>c.key===seek)){
             page=params.page;range=data.range;next=data.next;mode='current';records=[];
@@ -471,6 +565,10 @@ globalThis.ProjectBrief=(()=>{
           node.querySelector('small').textContent='已核对 '+progress.through+'/'+progress.total+' 题，正在读取第 '+params.page+' 页…';
         }
         if(!history){
+          if(seek&&!chosen()){
+            failStale('原分析问题已失效或已不在当前范围，未自动切换其他问题。可查看全部题或全部历史核对最新状态。','route',true);
+            return;
+          }
           if(active&&!chosen())notice='原问题已不在当前范围，请核对列表或查看全部历史。';
           active=chosen()?.key||cards[0]?.key||'';
         }
@@ -481,35 +579,54 @@ globalThis.ProjectBrief=(()=>{
       }catch(error){
         if(!live()||id!==ticket)return;
         if(direct){
-          // Only a first valid direct-open 422 degrades to legacy paged lookup.
+          // Only a first valid direct-open 422 degrades to strict legacy receipt verification.
           if(action==='open'&&error.status===422){
-            selectionPin=null;selection=null;staleDirect=null;
-            return load('open',1);
+            const expectedPin=selectionPin;
+            selectionPin=null;selection=null;staleDirect=null;staleDirectKind='';
+            return load('legacy-pin',1,expectedPin);
           }
           if([401,403].includes(error.status)){
-            selectionPin=null;selection=null;staleDirect=null;
-            progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;
-            node.innerHTML='<h2>Agent 分析</h2><p role="status">当前账号无权查看本段分析，请刷新工作台或核对权限。</p>'+btn('read','重试');
+            failUnauthorized();
             return;
           }
           if(error.status===409||error.status===404){
-            cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];
-            staleDirect=error.status===409?'原分析回执已过期或已更新，未自动切换其他问题。可查看全部题核对最新状态。':
-              '原分析回执已失效、来源已停用或项目范围已变化，未自动切换其他问题。可查看全部题核对最新状态。';
-            node.hidden=false;paint();
-            if(action==='open'||fromNode)focusIntoView(node.querySelector('.vb-stale-notice'));
+            failStale(error.status===409?'原分析回执已过期或已更新，未自动切换其他问题。可查看全部题核对最新状态。':
+              '原分析回执已失效、来源已停用或项目范围已变化，未自动切换其他问题。可查看全部题核对最新状态。','direct',action==='open'||fromNode);
             return;
           }
           cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];
           retry=()=>load(action,n);
           node.innerHTML='<h2>Agent 分析</h2><p role="status">未能核对本题分析，请重试或查看全部题。</p><div class="vb-selection-actions">'+
-            btn('read','重试','outline')+btn('all-questions','查看全部题','outline')+backTodayHtml()+'</div>';
+            btn('resume','重试','outline')+btn('all-questions','查看全部题','outline')+backTodayHtml()+'</div>';
+          return;
+        }
+        if(legacyPin){
+          if([401,403].includes(error.status)){
+            failUnauthorized();
+            return;
+          }
+          failStale('原分析回执未能核实或已失效，未自动切换其他问题。可查看全部题核对最新状态。','pin',true);
+          return;
+        }
+        if(seek){
+          if([401,403].includes(error.status)){
+            failUnauthorized();
+            return;
+          }
+          if(error.status===404){
+            failStale('原分析问题已失效或已不在当前范围，未自动切换其他问题。可查看全部题或全部历史核对最新状态。','route',true);
+            return;
+          }
+          progress=null;range=null;cards=[];page=1;mode='current';records=[];historyPage=1;
+          retry=()=>load('open',1);
+          node.innerHTML='<h2>Agent 分析</h2><p role="status">未能核对原分析问题，请重试或查看全部题。</p><div class="vb-selection-actions">'+
+            btn('resume','重试','outline')+btn('all-questions','查看全部题','outline')+backTodayHtml()+'</div>';
           return;
         }
         // A failed page must not make stale facts actionable. On an access
         // error discard even the counters and start again from the first page.
         if([401,403,404].includes(error.status)){
-          if([401,403].includes(error.status)){selectionPin=null;selection=null;staleDirect=null;}
+          if([401,403].includes(error.status)){selectionPin=null;selection=null;staleDirect=null;staleDirectKind='';}
           progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;
         }
         const interrupted=!history&&progress&&params.page>1;
@@ -554,6 +671,7 @@ globalThis.ProjectBrief=(()=>{
     },{signal});
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden)return;
+      if(deniedDirect||(staleDirect&&!selectionPin))return;
       if(['reference','brief'].includes(mode))void load(mode);
       else void refresh();
     },{signal});

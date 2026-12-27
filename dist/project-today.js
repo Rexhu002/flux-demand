@@ -6,17 +6,25 @@ globalThis.ProjectToday=(()=>{
   const labels={all:'全部',review:'待复核',due:'已到期',wait:'等数据'};
   // Only carry navigation hints across a same-tab visit. Each new directory
   // must read its own authorized items, including which ones can join a draft.
-  let returnTo,liveState;
+  let returnTo,liveState,returnLimitGuard;
   const stateKey=()=>[ProjectSpace.visitKey(),workspaceState.projection||'',
     Boolean(workspaceState.access?.restricted),Boolean(globalThis.ProjectBrief?.openSelection)].join('/');
-  function reset(){returnTo=null;liveState=null;}
+  const questionScopeKey=()=>[stateKey(),ProjectSpace.userKey?.()||'',reportToday(),
+    workspaceState.access?.managementRole||'',Boolean(workspaceState.access?.publicReadOnly),
+    Boolean(demoMode)].join('/');
+  function clearReturnLimit(dropHint=false){
+    returnLimitGuard?.abort();
+    returnLimitGuard=null;
+    if(dropHint&&returnTo){returnTo.limit=0;returnTo.questionScope='';}
+  }
+  function reset(){clearReturnLimit();returnTo=null;liveState=null;}
   function hasReturn(){return Boolean(returnTo&&returnTo.key===stateKey());}
   function slot(){
     const access=workspaceState.access;
     const key=stateKey();
-    if(returnTo&&returnTo.key!==key)returnTo=null;
+    if(returnTo&&returnTo.key!==key){clearReturnLimit();returnTo=null;}
     if(liveState&&liveState.key!==key)liveState=null;
-    if(access?.publicReadOnly||access?.restricted){returnTo=null;liveState=null;return '';}
+    if(access?.publicReadOnly||access?.restricted){clearReturnLimit();returnTo=null;liveState=null;return '';}
     return '<section id="today-workbench" class="v-card vt-today" aria-label="今日工作台" data-vt hidden></section>';
   }
   function formatIssue(issue){
@@ -193,11 +201,15 @@ globalThis.ProjectToday=(()=>{
     if(!host)return;
     const brief=globalThis.ProjectBrief;
     const mountKey=stateKey();
+    const mountQuestionScope=questionScopeKey();
+    clearReturnLimit();
     const savedReturn=returnTo;
     returnTo=null;
     if(liveState&&liveState.key!==mountKey)liveState=null;
     const resume=savedReturn?.key===mountKey?savedReturn:liveState?.key===mountKey?liveState:null;
-    let group=resume?.group||'all',page=resume?.page||0,limit=batch,ctrl,snapshot,markup='',busy=false;
+    const restoredLimit=!demoMode&&savedReturn?.key===mountKey&&savedReturn.questionScope===mountQuestionScope&&
+      Number.isSafeInteger(savedReturn.limit)&&savedReturn.limit>batch?savedReturn.limit:batch;
+    let group=resume?.group||'all',page=resume?.page||0,limit=restoredLimit,ctrl,snapshot,markup='',busy=false;
     let restore=savedReturn?.key===mountKey?savedReturn.focus:null,shownPage=0,notice='';
     let restorePos=savedReturn?.key===mountKey&&savedReturn.focus?{scrollY:savedReturn.scrollY,top:savedReturn.top}:null;
     let selecting=Boolean(resume?.selecting),selectionNotice='';
@@ -250,7 +262,7 @@ globalThis.ProjectToday=(()=>{
       const eligible=slice.filter(i=>brief?.eligible(i.row));
       const eligibleIds=eligible.map(i=>String(i.row.id));
       return {today,items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,awaitingReviews,awaitingCorrections,waitingPage,
-        returnNeedsExp,returnNeedsReviews,returnNeedsCorrections};
+        returnNeedsExp,returnNeedsReviews,returnNeedsCorrections,awaitingExpLoad:Boolean(readerReady&&!snapshot&&hasTracked)};
     }
     function pruneExplicit(items,awaitingExperiments){
       if(!explicitIds.size)return 0;
@@ -348,14 +360,53 @@ globalThis.ProjectToday=(()=>{
         if(d.open)openedRows.add(id);else openedRows.delete(id);
       }
     }
-    function remember(el,dayIds=null){
+    function trackQuestionReturn(entry,expectedHash,fromHash){
+      clearReturnLimit();
+      if(!entry||!expectedHash)return;
+      const guard=new AbortController();
+      returnLimitGuard=guard;
+      const {signal:guardSignal}=guard;
+      const scope=entry.questionScope;
+      const drop=()=>{
+        if(returnTo===entry)clearReturnLimit(true);
+        else clearReturnLimit();
+      };
+      const isTodayHash=h=>{
+        if(!h)return fromHash==='';
+        const route=ProjectSpace.route?.(h);
+        return Boolean(route&&!route[1]&&!route[2]);
+      };
+      window.addEventListener('hashchange',()=>{
+        if(returnTo!==entry){clearReturnLimit();return;}
+        if(root?.hidden||demoMode||questionScopeKey()!==scope){drop();return;}
+        const h=location.hash;
+        if(h===expectedHash||isTodayHash(h))return;
+        drop();
+      },{signal:guardSignal});
+      window.addEventListener('pagehide',()=>{
+        if(returnTo===entry)returnTo=null;
+        liveState=null;
+        clearReturnLimit();
+      },{signal:guardSignal});
+      const observer=root&&typeof MutationObserver==='function'?new MutationObserver(()=>{if(root.hidden)drop();}):null;
+      observer?.observe(root,{attributes:true,attributeFilter:['hidden']});
+      guardSignal.addEventListener('abort',()=>observer?.disconnect(),{once:true});
+    }
+    function remember(el,dayIds=null,questionReturn=null){
       captureDisclosures();
       syncLiveState();
+      clearReturnLimit();
       const inHost=Boolean(el&&host.contains(el));
       const rect=inHost?el.getBoundingClientRect():null;
-      returnTo={key:mountKey,group,page:shownPage,opened:[...openedRows],focus:inHost?captureFocus(el):null,
+      const keepLimit=Boolean(questionReturn&&!demoMode&&!dayIds&&questionScopeKey()===mountQuestionScope&&
+        Number.isSafeInteger(questionReturn.limit)&&questionReturn.limit>batch&&questionReturn.hash);
+      const entry={key:mountKey,group,page:shownPage,opened:[...openedRows],focus:inHost?captureFocus(el):null,
         scrollY:inHost?window.scrollY:null,top:rect&&rect.height>0?rect.top:null,
-        selecting,explicitIds:selecting?[...explicitIds]:null,dayIds};
+        selecting,explicitIds:selecting?[...explicitIds]:null,dayIds,
+        limit:keepLimit?questionReturn.limit:0,
+        questionScope:keepLimit?mountQuestionScope:''};
+      returnTo=entry;
+      if(keepLimit)trackQuestionReturn(entry,questionReturn.hash,location.hash);
     }
     function applyReturnScroll(target,pos){
       if(!alive()||!target?.isConnected)return;
@@ -445,7 +496,7 @@ globalThis.ProjectToday=(()=>{
       captureDisclosures();
       host.setAttribute('aria-busy',String(busy));
       const {items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,awaitingReviews,awaitingCorrections,waitingPage,
-        returnNeedsExp,returnNeedsReviews,returnNeedsCorrections}=computeView();
+        returnNeedsExp,returnNeedsReviews,returnNeedsCorrections,awaitingExpLoad}=computeView();
       shownPage=currentPage;
       const viewKey=group+':'+shownPage;
       const eligibleSet=new Set(eligibleIds);
@@ -723,7 +774,8 @@ globalThis.ProjectToday=(()=>{
         host.dataset.vtSelecting=String(activeSelect);
       }
       emitSelection(selecting&&canBrief,effectiveIds.length);
-      const feedsSettled=!busy&&!awaitingExperiments&&!waitingPage&&
+      const awaitingRestoreQuestion=Boolean(awaitingExpLoad&&restore?.kind==='link'&&/\/experiments\/q-/.test(restore.href||''));
+      const feedsSettled=!busy&&!awaitingExperiments&&!awaitingRestoreQuestion&&!waitingPage&&
         (!reviewsFeedActive()||reviewSettled)&&(!correctionsFeedActive()||correctionSettled);
       if(focusOverride)restoreFocus(null,false,focusOverride);
       else if(changed&&focusState)restoreFocus(focusState,false);
@@ -850,6 +902,7 @@ globalThis.ProjectToday=(()=>{
               else noQuestions++;
               if(total>qs.length)partial++;
               nextCards.push(...qs);
+              if(!demoMode)for(const c of qs)if(c.key&&c.latestAttempt?.id)nextReceipts.set(String(row.id)+'/'+c.key,c.latestAttempt.id);
             }
           }catch(error){
             if(req.aborted)return;
@@ -913,7 +966,7 @@ globalThis.ProjectToday=(()=>{
       if(stateKey()!==mountKey){
         if(remounting)return;
         remounting=true;
-        returnTo=null;liveState=null;returnScope=null;receiptMap.clear();
+        clearReturnLimit();returnTo=null;liveState=null;returnScope=null;receiptMap.clear();
         brief?.clearPin?.();
         globalThis.ProjectAttention?.clearTodayEntry?.();
         const currentRoute=ProjectSpace.route(location.hash||'#projects');
@@ -967,15 +1020,23 @@ globalThis.ProjectToday=(()=>{
         // position. Only a link inside this panel supplies a focus target.
         const sameTab=!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&e.button===0;
         if(sameTab&&(host.contains(el)||el.closest('[data-v-results]'))){
-          remember(el);
+          let questionReturn=null;
           if(host.contains(el)){
             const rowId=el.closest('article[data-vt-row]')?.dataset.vtRow;
             const href=el.getAttribute('href')||'';
             const qMatch=/\/experiments\/q-([a-f0-9]{64})$/.exec(href);
             const receipt=rowId&&qMatch?receiptMap.get(rowId+'/'+qMatch[1]):null;
-            if(receipt&&!demoMode)brief?.pinQuestion?.({demandId:rowId,key:qMatch[1],receipt});
-            else brief?.clearPin?.();
+            if(receipt&&!demoMode){
+              const pinned=brief?.pinQuestion?brief.pinQuestion({demandId:rowId,key:qMatch[1],receipt}):true;
+              const expectedHash=ProjectSpace.path({id:Number(rowId)},'experiments/q-'+qMatch[1]);
+              const checkedCap=snapshot?.mode==='attention'&&snapshot.checked>batch?
+                Math.min(limit,Math.ceil(snapshot.checked/batch)*batch):0;
+              if(pinned&&href===expectedHash&&checkedCap>batch){
+                questionReturn={limit:checkedCap,hash:expectedHash};
+              }
+            }else brief?.clearPin?.();
           }
+          remember(el,null,questionReturn);
         }
         return;
       }
@@ -1100,13 +1161,13 @@ globalThis.ProjectToday=(()=>{
     signal.addEventListener('abort',()=>{
       clearInterval(timer);
       captureDisclosures();
-      if(stateKey()===mountKey)syncLiveState();else{liveState=null;returnTo=null;}
+      if(stateKey()===mountKey)syncLiveState();else{clearReturnLimit();liveState=null;returnTo=null;}
       clear();
       root.dispatchEvent(new CustomEvent('vt-unmount'));
     },{once:true});
     document.addEventListener('visibilitychange',()=>document.hidden?clear(true):handleResume(),{signal});
     window.addEventListener('pagehide',()=>{
-      liveState=null;returnTo=null;
+      clearReturnLimit();liveState=null;returnTo=null;
       brief?.clearPin?.();
       globalThis.ProjectAttention?.clearTodayEntry?.();
       clear();
