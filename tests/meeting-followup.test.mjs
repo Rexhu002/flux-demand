@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+import {feedbackFixture} from './feedback-fixture.mjs';
 
 function page(module){
   const events={},access={},dialog={open:true,dataset:{},close(){this.open=false;},querySelector:()=>({focus(){}})};
@@ -9,7 +10,7 @@ function page(module){
   const app=vm.createContext({
     workspaceState:{access},rows:[{id:17,title:'试验'}],dialog,events,window:{addEventListener(){}},
     document:{addEventListener:(name,fn)=>events[name]=fn,querySelector:()=>app.form,getElementById:()=>null},
-    openDialog:html=>{app.html=html;dialog.open=true;delete dialog.dataset.returnDemand;},
+    openDialog:html=>{app.html=html;app.dialog.open=true;delete app.dialog.dataset.returnDemand;},
     esc:value=>String(value??'').replaceAll('"','&quot;'),assignmentSelect:()=>'<select name="owner"></select>',
     dhead:()=>'',activityUuid:()=>String(++key),reportToday:()=>'2096-02-28',
     revDay:(date,days)=>new Date(Date.parse(date)+days*86400000).toISOString().slice(0,10),
@@ -21,10 +22,10 @@ function page(module){
 }
 
 function meeting(){
-  const app=page('feedback'),button={},error={};
-  const form={id:'feedback-form',dataset:{feedbackKey:'1',version:'',back:'17'},elements:{dueDate:{}},
-    querySelector:key=>key==='[type="submit"]'?button:error};
-  Object.assign(app,{form,error,button,records:[],fields:{text:'建议一',demandId:'17',meetingDate:'2096-02-27',meeting:'试验会',owner:'A',dueDate:'2096-03-01'},
+  const app=page('feedback');
+  const ui=feedbackFixture({feedbackKey:'1',version:'',back:'17'},app.events);
+  const {form,error,button}=ui;
+  Object.assign(app,ui.globals,{ui,form,error,button,records:[],fields:{text:'建议一',demandId:'17',meetingDate:'2096-02-27',meeting:'试验会',owner:'A',dueDate:'2096-03-01'},
     writeCollections:async data=>{app.records=data.feedback;},databaseRecords:()=>app.records,
     submit:()=>app.events.submit({target:form,preventDefault(){},submitter:{hasAttribute:k=>k==='data-feedback-continue'}})});
   app.feedbackForm(null,17,17);
@@ -38,7 +39,10 @@ test('only a confirmed new feedback save continues, with a fresh key and the ori
   let release;
   app.writeCollections=async data=>{await new Promise(resolve=>{release=resolve;});await write(data);};
   const saving=app.submit();
-  assert.equal(app.form.inert,true);
+  assert.equal(app.ui.body.inert,true);assert.equal(app.ui.fields.disabled,true);
+  assert.equal(app.button.disabled,true);assert.equal(app.ui.another.disabled,true);
+  assert.equal(app.form.getAttribute('aria-busy'),'true');
+  assert.equal(app.document.activeElement,app.ui.status);assert.equal(app.ui.status.hidden,false);
   await app.submit();
   assert.equal(app.html,initial);
   release();await saving;
@@ -68,7 +72,10 @@ test('feedback shortcuts only fill dates, and invalid, failed or read-only saves
   app.fields.dueDate='2096-02-30';await app.submit();assert.match(app.error.textContent,/日期/);
   app.fields.dueDate='';app.rows.length=0;await app.submit();assert.match(app.error.textContent,/关联需求/);
   app.rows.push({id:17});app.writeCollections=async()=>{throw Error('冲突');};
-  await app.submit();assert.equal(app.error.textContent,'冲突');assert.equal(app.form.inert,false);assert.equal(app.button.disabled,false);
+  await app.submit();assert.equal(app.error.textContent,'冲突');
+  assert.equal(app.ui.body.inert,false);assert.equal(app.ui.fields.disabled,false);
+  assert.equal(app.form.hasAttribute('aria-busy'),false);assert.equal(app.ui.status.hidden,true);
+  assert.equal(app.button.disabled,false);assert.equal(app.ui.another.disabled,false);
   assert.equal(app.html,initial);assert.equal(app.records.length,0);
   app.workspaceState.access.publicReadOnly=true;
   app.writeCollections=async()=>assert.fail('read-only write');

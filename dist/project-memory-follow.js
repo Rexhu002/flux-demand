@@ -66,79 +66,288 @@ globalThis.ProjectMemoryFollow=(()=>{
     feedbackForm(null,row.id,row.id,{text:wording(n),...defaults,
       sourceMemory:{id:n.id,version:n.version},memoryKind:n.kind,afterSave});
   }
+  const isSaving=form=>Boolean(form&&(form.inert||form.hasAttribute('data-editor-saving')));
+  const isNetworkError=err=>Boolean(err instanceof TypeError||(!err?.status&&err?.code!=='MEMORY_SOURCE_CHANGED'));
+  const isFocusable=el=>Boolean(el&&el.isConnected&&!el.disabled&&!el.hidden&&
+    !el.closest('[hidden],[inert]')&&el.getClientRects().length);
+  function ensureVisible(el,container){
+    if(!el||!el.isConnected)return;
+    el.scrollIntoView?.({block:'nearest',inline:'nearest'});
+    const r=el.getBoundingClientRect?.();
+    if(!r||!r.width||!r.height)return;
+    const cr=container&&container.contains(el)&&container.clientHeight>0?container.getBoundingClientRect():null;
+    const top=cr?Math.max(cr.top,0):0,bottom=cr?Math.min(cr.bottom,innerHeight):innerHeight;
+    if(r.top<top+1||r.bottom>bottom-1){
+      el.scrollIntoView?.({block:bottom-top<=0||r.height>bottom-top?'start':'center',inline:'nearest'});
+    }
+  }
+  function recheckUi(form,host,read,alert){
+    const dbody=form.querySelector('.dbody'),dialogEl=form.closest('dialog');
+    const saving=()=>isSaving(form);
+    const primarySubmit=()=>form.querySelector('button.primary[type="submit"], [type="submit"]');
+    const setSubmitDisabled=disabled=>{
+      for(const btn of form.querySelectorAll('[type="submit"]'))btn.disabled=Boolean(disabled);
+    };
+    const isUserInput=el=>Boolean(el&&form.contains(el)&&el!==host&&!host?.contains(el)&&
+      el!==read&&!read?.contains(el)&&el!==alert&&!alert?.contains(el)&&
+      !el.matches?.('[data-feedback-status]')&&el.matches?.('textarea,input,select'));
+    const revealInDialog=el=>{
+      if(host&&!host.hidden&&host.isConnected&&(!el||el===host||host.contains(el))){
+        ensureVisible(host,dbody);
+      }
+      if(el&&el!==host&&el.isConnected){
+        ensureVisible(el,dbody);
+      }
+    };
+    const canMoveFocus=allowSteal=>{
+      const ae=document.activeElement;
+      const lost=!ae||ae===document.body||ae===document.documentElement||ae===dialogEl||
+        !form.contains(ae)||!isFocusable(ae);
+      if(lost)return true;
+      if(host&&(ae===host||host.contains(ae)))return true;
+      if(read&&(ae===read||read.contains(ae)))return true;
+      if(alert&&(ae===alert||alert.contains(ae)))return true;
+      if(ae.matches?.('[data-feedback-status]'))return true;
+      if(allowSteal&&!isUserInput(ae))return true;
+      return false;
+    };
+    const focusAction=(target,allowSteal=false)=>{
+      if(!isFocusable(target)||!canMoveFocus(allowSteal))return false;
+      target.focus({preventScroll:true});
+      revealInDialog(target);
+      return document.activeElement===target;
+    };
+    const snapshotFocus=()=>{
+      const ae=document.activeElement;
+      return {
+        wasInHost:Boolean(host&&ae&&(ae===host||host.contains(ae))),
+        lostBefore:!ae||ae===document.body||ae===document.documentElement||ae===dialogEl||
+          !form.contains(ae)||!isFocusable(ae),
+        fromStatus:Boolean(ae&&((alert&&(ae===alert||alert.contains(ae)))||ae.matches?.('[data-feedback-status]')))
+      };
+    };
+    const parkHost=(shouldPark,snap)=>{
+      if(!host||host.hidden)return;
+      if(shouldPark&&(snap.lostBefore||snap.wasInHost||snap.fromStatus)){
+        host.setAttribute('tabindex','-1');
+        host.focus({preventScroll:true});
+      }
+    };
+    return {dialogEl,saving,primarySubmit,setSubmitDisabled,isUserInput,revealInDialog,focusAction,snapshotFocus,parkHost};
+  }
   // A correction is not consent to change a draft. Preview the latest shared
   // version and let the reviewer explicitly change the reference. Never
   // re-link a task that has already been saved.
   function attach(form,row,ref,kind,afterSave){
     const host=form.querySelector('[data-recheck-source]'),alert=form.querySelector('[role=alert]');
     const title=form.querySelector('[data-source-title]'),text=form.elements.namedItem('text');
-    const submit=form.querySelector('[type=submit]');
+    const read=form.querySelector('[data-source-read]');
+    const ui=recheckUi(form,host,read,alert);
+    const {dialogEl,saving,primarySubmit,setSubmitDisabled,isUserInput,revealInDialog,focusAction,snapshotFocus,parkHost}=ui;
     const account=ProjectSpace.userKey();
-    let turn=0;
+    let turn=0,conflictPending=false;
     if(afterSave)form.afterMemoryFollowSave=afterSave;
     form.memoryActive=()=>form.isConnected&&form.closest('dialog')?.open&&projectFeedback()&&
       eligible(row)&&ProjectSpace.userKey()===account&&form.elements.demandId.value===String(row.id);
     function show(source,hint){
       form.sourceMemory={id:source.id,version:source.version};
       if(Object.hasOwn(source,'analysisReceipt'))afterSave?.syncReceipt?.(source.analysisReceipt);
-      title.textContent='项目记忆 · v'+source.version+' · '+(source.kind==='hypothesis'?'待验证，保存跟进不会确认假设':hint);
+      if(title)title.textContent='项目记忆 · v'+source.version+' · '+(source.kind==='hypothesis'?'待验证，保存跟进不会确认假设':hint);
     }
     show({...ref,kind},kind==='action'?'请核对人名和日期，未确认项已留空':'已带入原文，可改为行动项');
     const initial={owner:form.elements.owner?.value,dueDate:form.elements.dueDate?.value};
-    const inspect=form.inspectMemory=async(conflict=false)=>{
+    const inspect=form.inspectMemory=async(conflict=false,fromRetry=false)=>{
       const ticket=++turn,current=()=>ticket===turn&&form.memoryActive();
       if(!current())return;
+      if(conflict){conflictPending=true;setSubmitDisabled(true);}
+      else if(conflictPending)setSubmitDisabled(true);
+      const snap=snapshotFocus();
       host.hidden=false;
-      host.textContent='正在核对手记…';
-      if(conflict)host.scrollIntoView({block:'nearest'});
+      host.dataset.recheckState='loading';
+      host.setAttribute('aria-busy','true');
+      parkHost(conflict||fromRetry||snap.wasInHost,snap);
+      host.textContent=conflict?'保存前来源手记已变化，本次尚未保存，已保留你的文字。正在核对最新手记…':'正在核对最新手记…';
+      revealInDialog(host);
       try{
         const n=await head(row,form.sourceMemory);
-        if(!current())return;
+        if(ticket!==turn)return;
+        host.removeAttribute('aria-busy');
+        if(!form.memoryActive()){
+          if(form.isConnected&&dialogEl?.open){
+            setSubmitDisabled(true);
+            host.dataset.recheckState='error';
+            host.textContent='当前项目或账号已变化，已保留你的文字，请关闭后重新进入项目。';
+          }
+          return;
+        }
         if(n.state!=='open'){
-          submit.disabled=true;host.hidden=true;host.replaceChildren();
-          alert.textContent=(n.state==='withdrawn'?'手记已撤回':n.state==='resolved'?'阻塞已解决':'假设已复核')+'，无法再从这条手记创建跟进。已保留填写的内容。';
-          alert.scrollIntoView({block:'nearest'});
+          conflictPending=true;
+          setSubmitDisabled(true);
+          host.dataset.recheckState='error';
+          const reason=n.state==='withdrawn'?'手记已撤回':n.state==='resolved'?'阻塞已解决':'假设已复核';
+          host.innerHTML='<b>'+esc(reason+' · 最新 v'+n.version+(n.at?' · '+activityTime(n.at):''))+'</b>'+
+            '<p>'+esc('无法再从这条手记创建跟进，已保留你填写的文字（可复制或关闭）。')+'</p>'+
+            '<div class="v-recheck-actions"><button type="button" class="outline" data-source-retry>重新核对手记</button></div>';
+          if(alert)alert.textContent=reason+'，无法再从这条手记创建跟进。已保留你的文字。';
+          const retryBtn=host.querySelector('[data-source-retry]');
+          if(retryBtn)retryBtn.onclick=()=>{
+            if(!current()||saving()||retryBtn.disabled)return;
+            void inspect(true,true);
+          };
+          if(!focusAction(retryBtn,conflict||fromRetry)&&!isUserInput(document.activeElement))revealInDialog(host);
           return;
         }
         const newer=n.version!==form.sourceMemory.version;
-        submit.disabled=newer;
-        if(newer)alert.textContent='';
-        host.innerHTML='<b>'+esc((newer?'手记有更新，请先核对。':'')+'最新 v'+n.version+' · '+FlowMemory.kinds[n.kind]+' · '+activityTime(n.at))+'</b>'+
-          '<p>'+esc(n.text)+'</p>'+(newer?'<div><button type="button" class="outline" data-source-use="keep">保留我的文字，关联 v'+n.version+'</button>'+
-            '<button type="button" class="v-link" data-source-use="replace">用 v'+n.version+' 原文重填</button></div>':'');
-        for(const b of host.querySelectorAll('button'))b.onclick=async()=>{
-          if(!current()||form.inert||b.disabled)return;
-          const before=text.value;
-          const controls=host.querySelectorAll('button');
-          for(const action of controls)action.disabled=true;
-          try{
-            // A second correction can arrive during comparison.
-            const checked=await verify(row,n);
-            if(!current()||form.inert)return;
-            if(b.dataset.sourceUse==='replace'){
-              if(before!==text.value){alert.textContent='跟进文字刚有编辑，已保留。请再确认一次。';return;}
-              text.value=wording(checked);
-              if(kind==='action'||checked.kind==='action'){
-                const defaults=ProjectSense.followDefaults(checked,assignmentPeople(),reportToday());
-                for(const k of ['owner','dueDate'])if(form.elements[k]?.value===initial[k]){
-                  form.elements[k].value=defaults[k];initial[k]=defaults[k];
+        if(newer){
+          conflictPending=true;
+          setSubmitDisabled(true);
+          host.dataset.recheckState='conflict';
+          if(alert)alert.textContent='';
+          host.innerHTML='<b>'+esc('来源手记已更新，'+(conflict?'本次尚未保存，':'')+'已保留你的文字。最新 v'+n.version+' · '+(FlowMemory.kinds[n.kind]||'')+' · '+activityTime(n.at))+'</b>'+
+            '<p>'+esc(n.text)+'</p>'+
+            '<div class="v-recheck-actions"><button type="button" class="outline" data-source-use="keep">保留我的文字，关联 v'+n.version+'</button>'+
+            '<button type="button" class="outline" data-source-use="replace">用 v'+n.version+' 原文重填</button></div>';
+          for(const b of host.querySelectorAll('button[data-source-use]'))b.onclick=async()=>{
+            if(!current()||saving()||b.disabled)return;
+            const before=text.value;
+            const controls=[...host.querySelectorAll('button')];
+            parkHost(true,snapshotFocus());
+            for(const action of controls)action.disabled=true;
+            host.setAttribute('aria-busy','true');
+            let refocusBtn=false,replaceEdited=false;
+            try{
+              // A second correction can arrive during comparison.
+              const checked=await verify(row,n);
+              if(ticket!==turn)return;
+              if(!form.memoryActive()){
+                if(form.isConnected&&dialogEl?.open){
+                  setSubmitDisabled(true);
+                  host.dataset.recheckState='error';
+                  host.textContent='当前项目或账号已变化，已保留你的文字，请关闭后重新进入项目。';
+                }
+                return;
+              }
+              if(saving())return;
+              if(b.dataset.sourceUse==='replace'){
+                if(before!==text.value){
+                  if(alert)alert.textContent='跟进文字刚有编辑，已保留你的文字。若仍需替换请再点击一次。';
+                  replaceEdited=true;refocusBtn=true;return;
+                }
+                text.value=wording(checked);
+                if(kind==='action'||checked.kind==='action'){
+                  const defaults=ProjectSense.followDefaults(checked,assignmentPeople(),reportToday());
+                  for(const k of ['owner','dueDate'])if(form.elements[k]?.value===initial[k]){
+                    form.elements[k].value=defaults[k];initial[k]=defaults[k];
+                  }
+                }
+              }
+              show(checked,b.dataset.sourceUse==='replace'?'已带入最新原文':'已保留跟进文字，请核对后保存');
+              conflictPending=false;
+              setSubmitDisabled(false);
+              form.resetSubmitLabel?.();
+              if(alert)alert.textContent='';
+              host.hidden=true;
+              delete host.dataset.recheckState;
+              host.removeAttribute('aria-busy');
+              host.removeAttribute('tabindex');
+              host.replaceChildren();
+              const nextTarget=b.dataset.sourceUse==='replace'?text:(isFocusable(primarySubmit())?primarySubmit():text);
+              if(isFocusable(nextTarget)){
+                nextTarget.focus({preventScroll:true});
+                revealInDialog(nextTarget);
+              }
+              turn++;
+            }catch(e){
+              if(ticket!==turn)return;
+              if(!form.memoryActive()){
+                if(form.isConnected&&dialogEl?.open){
+                  setSubmitDisabled(true);
+                  host.dataset.recheckState='error';
+                  host.textContent='当前项目或账号已变化，已保留你的文字，请关闭后重新进入项目。';
+                }
+                return;
+              }
+              if(e?.code==='MEMORY_SOURCE_CHANGED'){
+                if(alert)alert.textContent='核对期间手记又有新版本，已保留你的文字，正在重新核对…';
+                void inspect(true,true);
+                return;
+              }
+              if(isNetworkError(e)){
+                if(alert)alert.textContent='网络连接异常，未能完成核对。已保留你的文字，未自动重发，请恢复连接后重试。';
+              }else{
+                if(alert)alert.textContent=(e?.message||'核对失败')+'（已保留你的文字）';
+              }
+              refocusBtn=true;
+            }finally{
+              if(ticket===turn){
+                host.removeAttribute('aria-busy');
+                for(const action of controls)action.disabled=false;
+                if(refocusBtn&&current()&&b.isConnected&&!host.hidden){
+                  if(replaceEdited){
+                    if(isFocusable(b)){b.focus({preventScroll:true});revealInDialog(b);}
+                  }else{
+                    focusAction(b,false);
+                  }
                 }
               }
             }
-            show(checked,b.dataset.sourceUse==='replace'?'已带入最新原文':'已保留跟进文字，请核对后保存');
-            submit.disabled=false;alert.textContent='';host.hidden=true;host.replaceChildren();
-            text.focus({preventScroll:true});turn++;
-          }catch(e){
-            if(!current())return;
-            alert.textContent=e.message;
-            if(e.code==='MEMORY_SOURCE_CHANGED')void inspect(true);
-          }finally{for(const action of controls)action.disabled=false;}
+          };
+          const keepBtn=host.querySelector('[data-source-use="keep"]');
+          if(!focusAction(keepBtn,conflict||fromRetry)&&!isUserInput(document.activeElement))revealInDialog(host);
+          return;
+        }
+        conflictPending=false;
+        setSubmitDisabled(false);
+        form.resetSubmitLabel?.();
+        host.dataset.recheckState='ok';
+        host.innerHTML='<b>'+esc('已是当前最新 v'+n.version+' · '+(FlowMemory.kinds[n.kind]||'')+' · '+activityTime(n.at))+'</b>'+
+          '<p>'+esc(n.text)+'</p>';
+        if(conflict){
+          if(alert)alert.textContent='';
+          const target=isFocusable(primarySubmit())?primarySubmit():text;
+          if(!focusAction(target,true)&&!isUserInput(document.activeElement))revealInDialog(host);
+        }else{
+          revealInDialog(host);
+          if((snap.wasInHost||!form.contains(document.activeElement)||!isFocusable(document.activeElement))&&isFocusable(read)){
+            read.focus({preventScroll:true});
+            revealInDialog(host);
+          }
+        }
+      }catch(e){
+        if(ticket!==turn)return;
+        host.removeAttribute('aria-busy');
+        if(!form.memoryActive()){
+          setSubmitDisabled(true);
+          if(form.isConnected&&dialogEl?.open){
+            host.dataset.recheckState='error';
+            host.textContent='当前项目或账号已变化，已保留你的文字，请关闭后重新进入项目。';
+          }
+          return;
+        }
+        const network=isNetworkError(e);
+        const sourceInvalid=!network&&(e?.code==='MEMORY_SOURCE_CHANGED'||e?.status===401||e?.status===403||e?.status===404||e?.status===409);
+        if(sourceInvalid)conflictPending=true;
+        if(conflictPending||e?.code==='MEMORY_SOURCE_CHANGED')setSubmitDisabled(true);
+        host.dataset.recheckState='error';
+        const heading=network?'网络连接异常':sourceInvalid?'来源手记暂不可核对':'暂时无法核对手记';
+        const detail=network?'网络连接异常，暂时无法核对最新手记。已保留你的文字，未自动重发，请检查网络后手动重验。':
+          sourceInvalid?'暂时无法核对来源手记（可能已撤回、项目或权限已变化）。已保留你的文字，尚未保存。':
+          '暂时无法核对手记。已保留你的文字，请稍后手动重验。';
+        host.innerHTML='<b>'+esc(heading)+'</b><p>'+esc(detail)+'</p>'+
+          '<div class="v-recheck-actions"><button type="button" class="outline" data-source-retry>重新核对手记</button></div>';
+        if(alert)alert.textContent='';
+        const retryBtn=host.querySelector('[data-source-retry]');
+        if(retryBtn)retryBtn.onclick=()=>{
+          if(!current()||saving()||retryBtn.disabled)return;
+          void inspect(conflictPending,true);
         };
-      }catch{
-        if(current())host.textContent='暂时无法核对。已保留本次编辑，可重新读取手记。';
+        if(!focusAction(retryBtn,conflict||fromRetry)&&!isUserInput(document.activeElement))revealInDialog(host);
       }
     };
-    form.querySelector('[data-source-read]').onclick=()=>void inspect();
+    if(read)read.onclick=()=>{
+      if(saving()||read.disabled)return;
+      void inspect(conflictPending,true);
+    };
   }
   // Reconcile the action separately from the original note. A result can
   // inform the reviewer, but its text never silently enters task history.
@@ -146,6 +355,8 @@ globalThis.ProjectMemoryFollow=(()=>{
     const read=form.querySelector('[data-check-review]'),host=form.querySelector('[data-recheck-source]');
     const account=ProjectSpace.userKey(),status=form.elements.namedItem('status');
     const alert=form.querySelector('[role=alert]');
+    const ui=recheckUi(form,host,read,alert);
+    const {dialogEl,saving,setSubmitDisabled,isUserInput,revealInDialog,focusAction,snapshotFocus,parkHost}=ui;
     let ticket=0,before=task.status;
     const live=form.memoryActive=()=>form.isConnected&&form.closest('dialog')?.open&&projectFeedback()&&
       eligible(row)&&account===ProjectSpace.userKey()&&form.elements.demandId.value===String(row.id)&&
@@ -153,7 +364,7 @@ globalThis.ProjectMemoryFollow=(()=>{
     const reset=()=>{
       if(!form.feedbackReview)return;
       delete form.feedbackReview;
-      read.disabled=false;
+      if(read)read.disabled=false;
       if(status.value==='已处理')status.value=before;
     };
     form.checkReview=async()=>{
@@ -161,18 +372,49 @@ globalThis.ProjectMemoryFollow=(()=>{
       if(!live()||!expected||n.version!==expected.version||n.state!==expected.state||
           !ProjectFocus.awaiting(n,task))throw changed();
     };
-    const inspect=form.inspectMemory=async conflict=>{
+    const inspect=form.inspectMemory=async(conflict=false,fromRetry=false)=>{
       const turn=++ticket;
-      reset();host.hidden=false;read.textContent='重新读取';
+      if(!form.isConnected||!dialogEl?.open)return;
+      reset();
+      const snap=snapshotFocus();
+      host.hidden=false;
+      host.dataset.recheckState='loading';
+      host.setAttribute('aria-busy','true');
+      if(read)read.textContent='重新读取';
       const hint=conflict?'<div class="v-recheck-warning">保存前手记有变化，跟进尚未保存。已保留你的文字。</div>':'';
-      host.innerHTML=hint+'正在核对手记…';
-      if(conflict)host.scrollIntoView({block:'nearest'});
+      parkHost(conflict||fromRetry||snap.wasInHost,snap);
+      host.innerHTML=hint+'正在核对最新手记…';
+      revealInDialog(host);
       try{
         const n=await head(row,task.sourceMemory);
         if(turn!==ticket)return;
-        if(!live()){host.textContent='项目已变化，请重新进入项目。';return;}
+        host.removeAttribute('aria-busy');
+        if(!live()){
+          setSubmitDisabled(true);
+          if(form.isConnected&&dialogEl?.open){
+            host.dataset.recheckState='error';
+            host.textContent='项目已变化，请重新进入项目。';
+            if(conflict||fromRetry)focusAction(form.querySelector('[data-close]')||host,true);
+          }
+          return;
+        }
+        setSubmitDisabled(false);
+        form.resetSubmitLabel?.();
         if(n.state==='withdrawn'){
-          host.innerHTML=hint+'原手记已撤回。跟进记录保留，可独立更新。';return;
+          host.dataset.recheckState='error';
+          host.innerHTML=hint+'<p>原手记已撤回。跟进记录保留，可独立更新。</p>';
+          if(conflict){
+            if(alert)alert.textContent='';
+            revealInDialog(host);
+            if(!focusAction(read||host,true)&&!isUserInput(document.activeElement))revealInDialog(host);
+          }else{
+            revealInDialog(host);
+            if((snap.wasInHost||!form.contains(document.activeElement)||!isFocusable(document.activeElement))&&isFocusable(read)){
+              read.focus({preventScroll:true});
+              revealInDialog(host);
+            }
+          }
+          return;
         }
         const ready=ProjectFocus.awaiting(n,task);
         const mismatch=n.version>task.sourceMemory.version+1;
@@ -185,13 +427,14 @@ globalThis.ProjectMemoryFollow=(()=>{
           const message=chosen?'已选为「已处理」，保存后记录核对版本。':
             !ready?(n.state==='open'?'手记仍在跟进。':'跟进已有后续更新。'):(mismatch?'中间有其他版本。':'')+
             '手记有了结果，请核对跟进是否完成。';
-          read.disabled=chosen;
-          host.innerHTML=(chosen?'':hint)+evidence+'<div><span>'+message+'</span>'+
+          if(read)read.disabled=chosen;
+          host.dataset.recheckState=chosen?'ok':conflict?'conflict':'ok';
+          host.innerHTML=(chosen?'':hint)+evidence+'<div class="v-recheck-actions"><span>'+message+'</span>'+
             (ready&&(chosen||status.value!=='已处理')?'<button class="outline" type="button" data-use-review>'+
               (chosen?'撤销选择':'选为已处理')+'</button>':'')+'</div>';
           const use=host.querySelector('[data-use-review]');
           if(use)use.onclick=()=>{
-            if(!live()||turn!==ticket||form.inert||!use.isConnected)return;
+            if(!live()||turn!==ticket||saving()||!use.isConnected)return;
             if(chosen)reset();
             else{
               before=status.value;
@@ -199,22 +442,72 @@ globalThis.ProjectMemoryFollow=(()=>{
               status.value='已处理';
             }
             status.dispatchEvent(new Event('input',{bubbles:true}));
-            alert.textContent='';
+            if(alert)alert.textContent='';
             paint();
-            host.querySelector('button')?.focus({preventScroll:true});
+            const nextBtn=host.querySelector('[data-use-review]');
+            if(nextBtn){nextBtn.focus({preventScroll:true});revealInDialog(nextBtn);}
+            else if(isFocusable(read)){read.focus({preventScroll:true});revealInDialog(host);}
           };
         }
         status.onchange=()=>{
-          if(turn!==ticket||!live())return;
+          if(turn!==ticket||!live()||saving())return;
           reset();paint();
         };
         paint();
-      }catch{
-        if(turn===ticket)host.innerHTML=hint+'手记暂不可用，可重试或单独填写进展。';
+        const useBtn=host.querySelector('[data-use-review]');
+        if(conflict){
+          if(alert)alert.textContent='';
+          revealInDialog(host);
+          const target=useBtn||read;
+          if(!focusAction(target,true)&&!isUserInput(document.activeElement))revealInDialog(host);
+        }else{
+          revealInDialog(host);
+          if(useBtn&&(fromRetry||snap.wasInHost)){
+            focusAction(useBtn,fromRetry);
+          }else if(snap.wasInHost||!form.contains(document.activeElement)||!isFocusable(document.activeElement)){
+            focusAction(useBtn||read,false);
+          }
+        }
+      }catch(e){
+        if(turn!==ticket)return;
+        host.removeAttribute('aria-busy');
+        host.dataset.recheckState='error';
+        if(!live()){
+          setSubmitDisabled(true);
+          if(form.isConnected&&dialogEl?.open){
+            host.textContent='项目已变化，已保留你的文字，请关闭后重新进入项目。';
+            if(conflict||fromRetry)focusAction(form.querySelector('[data-close]')||host,true);
+          }
+          return;
+        }
+        setSubmitDisabled(false);
+        form.resetSubmitLabel?.();
+        const network=isNetworkError(e);
+        const sourceInvalid=!network&&(e?.code==='MEMORY_SOURCE_CHANGED'||e?.status===401||e?.status===403||e?.status===404||e?.status===409);
+        const detail=network?'网络连接异常，暂时无法核对最新手记。已保留你的文字，未自动重发，请检查网络后手动重验，或单独填写进展。':
+          sourceInvalid?'暂时无法核对来源手记（可能已撤回、项目或权限已变化）。已保留你的文字，可重试核对或单独填写进展。':
+          '手记暂不可用，已保留你的文字，未自动重发，可重试核对或单独填写进展。';
+        host.innerHTML=hint+'<p>'+esc(detail)+'</p>'+
+          '<div class="v-recheck-actions"><button type="button" class="outline" data-source-retry>重新核对手记</button></div>';
+        if(conflict&&alert)alert.textContent='';
+        const retryBtn=host.querySelector('[data-source-retry]');
+        if(retryBtn)retryBtn.onclick=()=>{
+          if(!live()||turn!==ticket||saving()||retryBtn.disabled)return;
+          void inspect(conflict,true);
+        };
+        if(conflict||fromRetry||snap.wasInHost){
+          if(!focusAction(retryBtn,conflict||fromRetry)&&!isUserInput(document.activeElement))revealInDialog(host);
+        }else{
+          revealInDialog(retryBtn||host);
+          if(!form.contains(document.activeElement)||!isFocusable(document.activeElement))focusAction(retryBtn,false);
+        }
       }
     };
-    read.onclick=()=>void inspect(false);
-    if(immediate){read.focus({preventScroll:true});void inspect(false);}
+    if(read)read.onclick=()=>{
+      if(saving()||read.disabled)return;
+      void inspect(false,true);
+    };
+    if(immediate){read?.focus({preventScroll:true});void inspect(false,false);}
   }
   return {eligible,linked,path,label,verify,draft,attach,review,reviewButton,openReview,key};
 })();

@@ -47,99 +47,136 @@ globalThis.ProjectAnalysisNotes=(()=>{
     el.focus({preventScroll:true});
     if(globalThis.ProjectSpace?.revealFocused)ProjectSpace.revealFocused(el);
     else reveal(el);
-    const toast=document.querySelector('#toast.show');
-    const tr=toast?.getBoundingClientRect(),r=el.getBoundingClientRect();
-    const nearToast=Boolean(tr&&tr.width>0&&tr.height>0&&r.bottom>tr.top-8&&r.top<tr.bottom+8);
+    const toastRect=()=>{
+      const toast=document.querySelector('#toast.show');
+      const tr=toast?.getBoundingClientRect();
+      return tr&&tr.width>0&&tr.height>0?tr:null;
+    };
+    let tr=toastRect(),r=el.getBoundingClientRect();
+    const nearToast=Boolean(tr&&r.bottom>tr.top-8&&r.top<tr.bottom+8);
     if(nearToast||!isUnoccluded(el)){
       el.scrollIntoView({block:r.height>innerHeight-120?'start':'center',inline:'nearest'});
+      tr=toastRect();r=el.getBoundingClientRect();
+      if(tr&&r.bottom>tr.top-8){
+        window.scrollBy({top:r.bottom-(tr.top-12),behavior:'instant'});
+      }
       if(globalThis.ProjectSpace?.revealFocused)ProjectSpace.revealFocused(el);
+      else reveal(el);
     }
     return document.activeElement===el;
   }
   function followReturn({rowId,originKey,receipt:initialReceipt,startHash,startUser,startVisit,hadBackToday}){
     let receipt=typeof initialReceipt==='string'?initialReceipt:'';
+    const sameIdentity=()=>!document.hidden&&typeof projectFeedback==='function'&&projectFeedback()&&
+      ProjectSpace.userKey()===startUser&&ProjectSpace.visitKey()===startVisit&&
+      !document.querySelector('dialog[open]');
     const sameContext=entry=>{
       const liveRow=rows.find(r=>r.id===rowId);
-      return !document.hidden&&typeof projectFeedback==='function'&&projectFeedback()&&
-        location.hash===startHash&&ProjectSpace.userKey()===startUser&&ProjectSpace.visitKey()===startVisit&&
+      return sameIdentity()&&location.hash===startHash&&
         (!entry||entry.demandId===rowId&&Boolean(entry.sourceMemory))&&
-        eligible(liveRow)&&!document.querySelector('dialog[open]');
+        eligible(liveRow);
+    };
+    const restoreQuestionSlot=(root,slot,entry)=>{
+      const allowedAutoFocus=el=>el===slot||(slot.contains(el)&&Boolean(el.matches?.('.vb-selection-bar,.vb-stale-notice')));
+      const focusFree=switched=>{
+        const ae=document.activeElement;
+        return !ae||ae===document.body||ae===document.documentElement||allowedAutoFocus(ae)||
+          (switched&&slot.contains(ae)&&Boolean(ae.matches?.('[data-vb-question][aria-pressed="true"]')));
+      };
+      if(!focusFree(false))return;
+      const ctrl=new AbortController(),ws=ctrl.signal;
+      let done=false,sawBusy=slot.getAttribute('aria-busy')==='true',switched=false,switching=false;
+      let observer=null;
+      const cleanup=()=>{
+        if(done)return;
+        done=true;
+        observer?.disconnect();
+        ctrl.abort();
+      };
+      const check=()=>{
+        if(done)return;
+        if(!slot.isConnected||root.hidden||!sameContext(entry)){cleanup();return;}
+        if(slot.getAttribute('aria-busy')==='true'){sawBusy=true;return;}
+        if(!sawBusy&&!slot.hidden&&!slot.childElementCount)return;
+        if(slot.hidden){cleanup();return;}
+        const notice=[...slot.querySelectorAll('.vb-stale-notice[tabindex="-1"]')].find(isFocusable)||null;
+        if(notice){
+          const canFocus=focusFree(switched);
+          cleanup();
+          if(canFocus)focusVisibleInProject(notice);
+          return;
+        }
+        if(receipt&&!slotHasReceipt(slot,receipt)&&!switched&&originKey){
+          const choice=[...slot.querySelectorAll('[data-vb-question]')].find(b=>
+            b.dataset.vbQuestion===originKey&&b.getAttribute('aria-pressed')!=='true'&&isFocusable(b));
+          if(choice&&focusFree(false)){
+            switched=true;switching=true;
+            try{choice.click();}finally{switching=false;}
+          }
+        }
+        if(!receipt||!slotHasReceipt(slot,receipt)){cleanup();return;}
+        const canFocus=focusFree(switched);
+        cleanup();
+        if(!canFocus)return;
+        const records=[...slot.querySelectorAll('[data-vb=record]')].filter(isFocusable);
+        const target=(records.length===1?records[0]:null)||
+          [slot.querySelector('.vb-selection-bar[tabindex="-1"]'),
+            slot.querySelector('[data-vb-question][aria-pressed="true"]'),
+            slot.querySelector('[data-vb=back-today]'),
+            slot.querySelector('h2[tabindex="-1"]')].find(isFocusable)||null;
+        if(target)focusVisibleInProject(target);
+      };
+      check();
+      if(done)return;
+      observer=new MutationObserver(check);
+      observer.observe(slot,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-busy','hidden']});
+      observer.observe(root,{childList:true,attributes:true,attributeFilter:['hidden']});
+      document.addEventListener('pointerdown',cleanup,{capture:true,signal:ws});
+      document.addEventListener('keydown',cleanup,{capture:true,signal:ws});
+      document.addEventListener('focusin',e=>{if(!switching&&!allowedAutoFocus(e.target))cleanup();},{capture:true,signal:ws});
+      window.addEventListener('hashchange',cleanup,{signal:ws});
+      window.addEventListener('pagehide',cleanup,{signal:ws});
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)cleanup();},{signal:ws});
     };
     return {
       syncReceipt(next){receipt=typeof next==='string'?next:'';},
       beforeRender(entry){
-        if(!receipt||!sameContext(entry))return null;
-        const expectedHash=originKey?ProjectSpace.path({id:rowId},'experiments','q-'+originKey):'';
-        let pinned=false;
-        if(hadBackToday&&expectedHash&&location.hash===expectedHash&&globalThis.ProjectToday?.hasReturn?.()){
-          pinned=Boolean(globalThis.ProjectBrief?.pinQuestion?.({demandId:rowId,key:originKey,receipt,fromToday:true}));
-        }
-        return ()=>{
-          const root=document.querySelector('#project-space');
-          const slot=root&&!root.hidden?root.querySelector('[data-vb-slot]'):null;
-          if(!slot||!sameContext(entry)){
-            if(pinned)globalThis.ProjectBrief?.clearPin?.();
-            return;
+        if(receipt&&sameContext(entry)){
+          const expectedHash=originKey?ProjectSpace.path({id:rowId},'experiments','q-'+originKey):'';
+          let pinned=false;
+          if(hadBackToday&&expectedHash&&location.hash===expectedHash&&globalThis.ProjectToday?.hasReturn?.()){
+            pinned=Boolean(globalThis.ProjectBrief?.pinQuestion?.({demandId:rowId,key:originKey,receipt,fromToday:true}));
           }
-          const allowedAutoFocus=el=>el===slot||(slot.contains(el)&&Boolean(el.matches?.('.vb-selection-bar,.vb-stale-notice')));
-          const focusFree=switched=>{
-            const ae=document.activeElement;
-            return !ae||ae===document.body||ae===document.documentElement||allowedAutoFocus(ae)||
-              (switched&&slot.contains(ae)&&Boolean(ae.matches?.('[data-vb-question][aria-pressed="true"]')));
-          };
-          if(!focusFree(false))return;
-          const ctrl=new AbortController(),ws=ctrl.signal;
-          let done=false,sawBusy=slot.getAttribute('aria-busy')==='true',switched=false,switching=false;
-          const cleanup=()=>{
-            if(done)return;
-            done=true;
-            observer.disconnect();
-            ctrl.abort();
-          };
-          const check=()=>{
-            if(done)return;
-            if(!slot.isConnected||root.hidden||!sameContext(entry)){cleanup();return;}
-            if(slot.getAttribute('aria-busy')==='true'){sawBusy=true;return;}
-            if(!sawBusy&&!slot.hidden&&!slot.childElementCount)return;
-            if(slot.hidden){cleanup();return;}
-            const notice=[...slot.querySelectorAll('.vb-stale-notice[tabindex="-1"]')].find(isFocusable)||null;
-            if(notice){
-              const canFocus=focusFree(switched);
-              cleanup();
-              if(canFocus)focusVisibleInProject(notice);
+          return ()=>{
+            const root=document.querySelector('#project-space');
+            const slot=root&&!root.hidden?root.querySelector('[data-vb-slot]'):null;
+            if(!slot||!sameContext(entry)){
+              if(pinned)globalThis.ProjectBrief?.clearPin?.();
               return;
             }
-            if(!slotHasReceipt(slot,receipt)&&!switched&&originKey){
-              const choice=[...slot.querySelectorAll('[data-vb-question]')].find(b=>
-                b.dataset.vbQuestion===originKey&&b.getAttribute('aria-pressed')!=='true'&&isFocusable(b));
-              if(choice&&focusFree(false)){
-                switched=true;switching=true;
-                try{choice.click();}finally{switching=false;}
-              }
-            }
-            if(!slotHasReceipt(slot,receipt)){cleanup();return;}
-            const canFocus=focusFree(switched);
-            cleanup();
-            if(!canFocus)return;
-            const records=[...slot.querySelectorAll('[data-vb=record]')].filter(isFocusable);
-            const target=(records.length===1?records[0]:null)||
-              [slot.querySelector('.vb-selection-bar[tabindex="-1"]'),
-                slot.querySelector('[data-vb-question][aria-pressed="true"]'),
-                slot.querySelector('[data-vb=back-today]'),
-                slot.querySelector('h2[tabindex="-1"]')].find(isFocusable)||null;
-            if(target)focusVisibleInProject(target);
+            restoreQuestionSlot(root,slot,entry);
           };
-          const observer=new MutationObserver(check);
-          observer.observe(slot,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-busy','hidden']});
-          observer.observe(root,{childList:true,attributes:true,attributeFilter:['hidden']});
-          document.addEventListener('pointerdown',cleanup,{capture:true,signal:ws});
-          document.addEventListener('keydown',cleanup,{capture:true,signal:ws});
-          document.addEventListener('focusin',e=>{if(!switching&&!allowedAutoFocus(e.target))cleanup();},{capture:true,signal:ws});
-          window.addEventListener('hashchange',cleanup,{signal:ws});
-          window.addEventListener('pagehide',cleanup,{signal:ws});
-          document.addEventListener('visibilitychange',()=>{if(document.hidden)cleanup();},{signal:ws});
-          check();
-        };
+        }
+        if(location.hash!==startHash&&ProjectSpace.isListRoute?.(location.hash)&&sameIdentity()){
+          return ()=>ProjectSpace.focusListReturn?.({rowId,startUser,startVisit,preferToday:hadBackToday});
+        }
+        return null;
+      },
+      onCancel(){
+        if(!sameIdentity())return;
+        const ae=document.activeElement;
+        if(ae&&ae!==document.body&&ae!==document.documentElement&&ae.isConnected)return;
+        if(location.hash===startHash){
+          if(!sameContext(null))return;
+          const root=document.querySelector('#project-space');
+          const slot=root&&!root.hidden?root.querySelector('[data-vb-slot]'):null;
+          if(!slot)return;
+          restoreQuestionSlot(root,slot,null);
+          return;
+        }
+        if(ProjectSpace.isListRoute?.(location.hash)){
+          ProjectSpace.focusListReturn?.({rowId,startUser,startVisit,preferToday:hadBackToday});
+        }
       }
     };
   }

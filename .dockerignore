@@ -154,6 +154,7 @@
 !tests/evidence-readout.test.mjs
 !tests/experiment-integrity.test.mjs
 !tests/analysis-templates.test.mjs
+!tests/feedback-fixture.mjs
 !tests/feedback.test.mjs
 !tests/frontend-db.mjs
 !tests/gantt-today.cjs
