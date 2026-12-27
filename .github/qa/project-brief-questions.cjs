@@ -76,7 +76,8 @@ async function check({url,password,action,request,list,select},browser,width,for
     const range=row.getByRole('button',{name:/核对范围/});
     await enter(range);
     if(mode==='legacy'){
-      await row.getByText(/旧版|暂不支持/).first().waitFor();
+      await row.getByText(/旧版|暂不支持|当前服务只支持最近 4 题/).first().waitFor();
+      assert.doesNotMatch(await row.innerText(),/422|私有题页/);
       assert.equal(await draft(),initial);
       assert.ok(projected.length>0);
     }else{
@@ -133,6 +134,15 @@ async function check({url,password,action,request,list,select},browser,width,for
         }else if(mode==='changed'||mode==='source'){
           await status.filter({hasText:/变更|更新|变化|重选|重新|无效|停用|失效/}).waitFor();
           assert.equal(await preview.count(),0);
+          if(mode==='source'){
+            const remaining=await row.innerText();
+            if(out)writeFileSync(join(out,name+'-off.txt'),remaining+'\n');
+            for(const {items:[item]} of topics){
+              for(const value of [item.question.label,item.latestAttempt.id,item.key.slice(0,8)])
+                assert.ok(!remaining.includes(value),'unavailable question name or identifier still displayed');
+            }
+            assert.doesNotMatch(remaining,/共\s*0\s*题，已全部纳入/);
+          }
         }else{
           await status.filter({hasText:/已复制/}).waitFor();
           timings.confirmWithExtras=Math.round(performance.now()-t4);

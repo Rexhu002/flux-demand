@@ -1198,7 +1198,7 @@ globalThis.ProjectBrief=(()=>{
     try{
       return await read([row],params,signal);
     }catch(e){
-      if(e.status===422&&!signal?.aborted)throw Object.assign(Error('当前服务暂不支持按页补入更多分析题'),{status:422,legacyBriefPage:true});
+      if(e.status===422&&!signal?.aborted)throw Object.assign(Error('当前服务只支持最近 4 题'),{status:422,legacyBriefPage:true});
       throw e;
     }
   }
@@ -1337,7 +1337,7 @@ globalThis.ProjectBrief=(()=>{
         return {status:'changed'};
       }
       if(!matchesBaseTop4(p1,baseCards,baseTotal)){
-        movePicksToRecheck(scope,'前 4 题或总数与最新分页范围不一致，请重新核对并选择');
+        movePicksToRecheck(scope,'分析列表已更新，请重新核对并选择');
         scope.revision='';scope.pageData=null;scope.verifyError='';
         return {status:'changed'};
       }
@@ -1345,7 +1345,7 @@ globalThis.ProjectBrief=(()=>{
       const baseKeySet=new Set(baseCards.map(c=>c.key));
       const revMismatch=[...scope.picks.values()].filter(p=>p.revision!==rev).map(p=>p.key);
       if(revMismatch.length){
-        movePicksToRecheck(scope,'分析范围或版本已变化，请重新核对并选择',revMismatch);
+        movePicksToRecheck(scope,'分析范围或最新结果已更新，请重新核对并选择',revMismatch);
         scope.revision=rev;scope.total=total;scope.demandVersion=expectedVersion;scope.segment=expectedSegment;
         scope.verifyError='';scope.legacy422=false;
         scope.pageData=scope.page===1?p1:null;
@@ -1363,7 +1363,7 @@ globalThis.ProjectBrief=(()=>{
         }
         const vp=res.vp;
         if(!vp.ok||vp.range.revision!==rev||vp.range.total!==total){
-          movePicksToRecheck(scope,'读取期间分析范围已变化，请重新核对并选择');
+          movePicksToRecheck(scope,'读取期间分析范围已更新，请重新核对并选择');
           scope.revision='';scope.pageData=null;scope.verifyError='';
           return {status:'changed'};
         }
@@ -1377,10 +1377,10 @@ globalThis.ProjectBrief=(()=>{
         const card=idx>=0?vp.items[idx]:null;
         const actualPos=idx>=0?vp.range.first+idx:0;
         let reason='';
-        if(!card)reason='原题已不在当前分页范围，请重新核对';
-        else if(baseKeySet.has(pick.key))reason='本题已进入默认前 4 题，请确认移除重复补入';
-        else if(actualPos!==pick.position)reason='题目排序位置已变化，请重新核对并选择';
-        else if(card.latestAttempt.id!==pick.receipt)reason='本题已有新回执，请重新核对后再选择';
+        if(!card)reason='原题已不在当前范围，请重新核对';
+        else if(baseKeySet.has(pick.key))reason='本题已进入默认前 4 题，无需重复补入';
+        else if(actualPos!==pick.position)reason='题目顺序已变化，请重新核对并选择';
+        else if(card.latestAttempt.id!==pick.receipt)reason='本题已有新结果，请重新核对后再选择';
         else if(card.latestAttempt.demandVersion!==pick.demandVersion||card.latestAttempt.demandVersion!==expectedVersion)
           reason='项目版本已变化，请重新核对';
         else if(card.latestAttempt.segment!==pick.segment||card.latestAttempt.segment!==expectedSegment)
@@ -1408,15 +1408,15 @@ globalThis.ProjectBrief=(()=>{
       if([401,403].includes(error?.status))return {status:'denied'};
       if(error?.status===404){
         scope.revision='';scope.pageData=null;scope.verifyError='';
-        movePicksToRecheck(scope,'原项目或分析来源不可用，请重新读取工作台后核对');
+        movePicksToRecheck(scope,'原项目或分析来源不可用，请重新读取后核对');
         return {status:'changed'};
       }
       if(error?.status===422&&error?.legacyBriefPage){
         scope.legacy422=true;scope.revision='';scope.pageData=null;scope.verifyError='';
-        movePicksToRecheck(scope,'当前服务暂不支持分页核对补入题（接口返回 422），仅可列最近 4 题');
+        movePicksToRecheck(scope,'当前服务只支持最近 4 题，请移除原补入项');
         return {status:'legacy422'};
       }
-      scope.verifyError='未能重新核对补入的分析题，请重试。';
+      scope.verifyError='未能重新核对已补入的题目，请重试。';
       return {status:'error',message:scope.verifyError};
     }
   }
@@ -1512,35 +1512,93 @@ globalThis.ProjectBrief=(()=>{
       baseCards:cards,questionTotal:total,baseCount:cards.length,extraCount,
       _source:{memo,cards,total,projection:data.projection,enabled:data.enabled,feedback}};
   }
-  function scopeSection(item,visit){
-    const {work:{row},results,baseCards,questionTotal:total,baseCount,extraCount}=item;
-    const scope=getScope(visit,row.id,false);
+  function scopeBarCountsHtml(item,scope){
+    const {work:{row},results,questionTotal:total,extraCount}=item;
     const included=results.length,unlisted=Math.max(0,total-included);
-    const recheckList=scope?.recheck?[...scope.recheck.values()]:[];
-    const recheckCount=recheckList.length,hasVerifyErr=Boolean(scope?.verifyError),hasPicks=Boolean(scope?.picks?.size);
-    if(!total&&!recheckCount&&!hasPicks&&!hasVerifyErr)return '';
-    const isOpen=Boolean(scope?.open);
-    const warn=recheckCount>0||hasVerifyErr;
-    const bar='<div class="vb-scope-bar'+(warn?' has-warn':'')+'" data-vb-scope-bar="'+row.id+'">'+
-      '<div class="vb-scope-counts" data-vb-scope-counts="'+row.id+'">'+
-      '<span>已列 <strong>'+included+'/'+total+'</strong> 题</span>'+
-      (extraCount?'<span class="vb-scope-badge vb-scope-badge-picked">含补入 '+extraCount+' 题</span>':'')+
+    const recheckCount=scope?.recheck?.size||0,hasVerifyErr=Boolean(scope?.verifyError);
+    return '<span>已列 <strong>'+included+'/'+total+'</strong> 题</span>'+
+      (extraCount?'<span class="vb-scope-badge vb-scope-badge-picked">补入 '+extraCount+' 题</span>':'')+
       '<span>未列 <strong>'+unlisted+'</strong> 题</span>'+
       (recheckCount?'<span class="vb-scope-badge vb-scope-badge-warn" data-vb-scope-recheck-badge="'+row.id+'">需重新核对 '+recheckCount+' 题</span>':'')+
       (hasVerifyErr?'<span class="vb-scope-badge vb-scope-badge-warn">补入核对失败</span>':'')+
-      (scope?.legacy422?'<span class="vb-scope-badge">旧服务仅前 4 题</span>':'')+
-      '</div><div class="vb-scope-bar-actions">'+
-      (hasVerifyErr?'<button type="button" class="v-link" data-vb-scope-op="retry-verify" data-vb-scope-row="'+row.id+'">重试核对</button>':'')+
-      '<button type="button" class="outline vb-scope-toggle" data-vb-scope-toggle="'+row.id+'" aria-expanded="'+isOpen+
-      '" aria-controls="vb-scope-'+row.id+'">'+(isOpen?'收起范围':'核对范围')+'</button></div></div>';
-    if(!isOpen)return bar;
+      (scope?.legacy422?'<span class="vb-scope-badge">仅支持最近 4 题</span>':'');
+  }
+  function scopeBrowserInnerHtml(item,scope){
+    const {work:{row},baseCards,questionTotal:total}=item;
+    if(total<=4)return '<p class="vb-scope-all-note">当前分段共 '+total+' 题，已全部纳入草稿。</p>';
     const baseKeySet=new Set(baseCards.map(c=>c.key));
+    if(scope?.legacy422){
+      return '<div class="vb-scope-limit" role="status" data-vb-scope-legacy="'+row.id+'">'+
+        '<p>当前服务只支持最近 4 题，暂无法在草稿中按页补入更多分析题。可打开项目查看全部题，或稍后重试。</p>'+
+        '<div class="v-tools">'+anchor(row,'experiments/all','打开项目全部题 →')+
+        '<button type="button" class="outline" data-vb-scope-op="reload" data-vb-scope-row="'+row.id+'">重试</button></div></div>';
+    }
+    if(scope?.loading){
+      return '<div class="vb-scope-loading" role="status">正在读取第 '+scope.page+' 页分析题…</div>';
+    }
+    if(scope?.error){
+      const curPage=scope.page||1;
+      return '<div class="vb-scope-error" role="status" data-vb-scope-error="'+row.id+'">'+
+        '<p>'+esc(scope.error)+'</p><div class="v-tools">'+
+        '<button type="button" class="outline" data-vb-scope-op="reload" data-vb-scope-row="'+row.id+'">重试第 '+curPage+' 页</button>'+
+        (curPage>1?'<button type="button" class="v-link" data-vb-scope-op="page" data-vb-scope-row="'+row.id+'" data-vb-scope-page="1">回到第 1 页</button>':'')+
+        '</div></div>';
+    }
+    if(scope?.pageData){
+      const pd=scope.pageData,r=pd.range,totalPages=Math.max(1,Math.ceil(r.total/briefPageSize));
+      const pageOptions=Array.from({length:totalPages},(_,idx)=>{
+        const p=idx+1,from=idx*briefPageSize+1,to=Math.min(r.total,p*briefPageSize);
+        return '<option value="'+p+'"'+(p===pd.page?' selected':'')+'>第 '+p+' 页（第 '+from+'–'+to+' 题）</option>';
+      }).join('');
+      const pageItems=pd.items.map((card,idx)=>{
+        const pos=r.first+idx,a=card.latestAttempt,rl=resultLine(card,true),title=label(card);
+        const isDefault=baseKeySet.has(card.key);
+        const isPicked=!isDefault&&scope.picks.has(card.key);
+        const isRecheck=!isDefault&&!isPicked&&scope.recheck.has(card.key);
+        const cls=isDefault?'is-default':isPicked?'is-picked':isRecheck?'is-recheck':'';
+        const stateBadge=isDefault?'<span class="vb-scope-badge">默认已纳入</span>':
+          isPicked?'<span class="vb-scope-badge vb-scope-badge-picked">已补入</span>':
+          isRecheck?'<span class="vb-scope-badge vb-scope-badge-warn">需重新核对</span>':
+          '<span class="vb-scope-badge">未纳入</span>';
+        const control=isDefault?'<span class="vb-scope-lock" aria-hidden="true">✓</span>':
+          '<label class="vb-choice vb-scope-check"><input type="checkbox" data-vb-scope-pick="'+row.id+'" data-vb-scope-key="'+esc(card.key)+
+          '" aria-label="'+(isPicked?'撤销补入':'补入')+'第 '+pos+' 题 '+esc(title)+'"'+(isPicked?' checked':'')+'></label>';
+        return '<div class="vb-scope-item '+cls+'" data-vb-scope-item="'+esc(card.key)+'" data-vb-scope-pos="'+pos+'">'+
+          control+'<div class="vb-scope-item-body"><div class="vb-scope-item-top">'+
+          '<span class="vb-scope-pos">第 '+pos+' 题</span><strong>'+esc(title)+'</strong>'+
+          tag(a,card.status)+stateBadge+'</div>'+
+          (rl.measurement?'<div class="vb-scope-measure">'+esc(rl.measurement)+'</div>':'')+
+          '<small>'+esc(header(a)+' · '+summary(a)+' · '+a.sourceLabel+' · '+time(a.generatedAt))+'</small>'+
+          (rl.limits?'<small class="vb-check">'+esc(rl.note+'：'+rl.limits)+'</small>':'')+
+          '</div></div>';
+      }).join('');
+      return '<div class="vb-scope-pager" data-vb-scope-pager="'+row.id+'">'+
+        '<span class="vb-scope-pager-info">更多分析题 · 第 '+r.first+'–'+r.last+' / '+r.total+' 题</span>'+
+        '<div class="v-tools">'+
+        '<button type="button" class="outline" data-vb-scope-op="page" data-vb-scope-row="'+row.id+'" data-vb-scope-page="'+(pd.page-1)+'"'+(pd.page<=1?' disabled data-vb-scope-disabled="1"':'')+'>上一页</button>'+
+        (totalPages>1?'<select class="vb-scope-jump" data-vb-scope-jump="'+row.id+'" aria-label="选择 AD-'+row.id+' 分析题页码">'+pageOptions+'</select>':'')+
+        '<button type="button" class="outline" data-vb-scope-op="page" data-vb-scope-row="'+row.id+'" data-vb-scope-page="'+(pd.page+1)+'"'+(!pd.next?' disabled data-vb-scope-disabled="1"':'')+'>下一页</button>'+
+        '</div></div>'+
+        '<div class="vb-scope-list" data-vb-scope-list="'+row.id+'">'+
+        (pageItems||'<small>当前页没有可展示的分析题。</small>')+'</div>';
+    }
+    const p=scope?.page||1;
+    return '<div class="v-tools"><small>可按页浏览更多分析题（每页最多 8 题）。</small>'+
+      '<button type="button" class="outline" data-vb-scope-op="reload" data-vb-scope-row="'+row.id+'">读取第 '+p+' 页</button></div>';
+  }
+  function scopePanelHtml(item,visit){
+    const {work:{row},results,questionTotal:total,baseCount,extraCount}=item;
+    const scope=getScope(visit,row.id,false);
+    if(!scope?.open)return '';
+    const included=results.length;
+    const recheckList=scope.recheck?[...scope.recheck.values()]:[];
+    const recheckCount=recheckList.length,hasVerifyErr=Boolean(scope.verifyError),hasPicks=Boolean(scope.picks?.size);
     const recheckHtml=recheckCount||hasVerifyErr?'<div class="vb-scope-recheck" role="status" data-vb-scope-recheck="'+row.id+'">'+
       (hasVerifyErr?'<div class="vb-scope-recheck-row"><span>'+esc(scope.verifyError)+'</span>'+
         '<button type="button" class="outline" data-vb-scope-op="retry-verify" data-vb-scope-row="'+row.id+'">重试核对</button></div>':'')+
-      (recheckCount?'<div class="vb-scope-recheck-head"><strong>需重新核对（'+recheckCount+' 题）</strong>'+
-        (recheckCount>1?'<button type="button" class="v-link" data-vb-scope-op="clear-recheck" data-vb-scope-row="'+row.id+'">清空全部待核对项</button>':'')+
-        '</div><p class="vb-scope-sub">以下原补入项已移出当前草稿，不会计入预览和复制文字，请重新选择或移除。</p>'+
+      (recheckCount?'<div class="vb-scope-recheck-head"><strong>需重新核对（'+recheckCount+'）</strong>'+
+        (recheckCount>1?'<button type="button" class="v-link" data-vb-scope-op="clear-recheck" data-vb-scope-row="'+row.id+'">清空待核对</button>':'')+
+        '</div><p class="vb-scope-sub">已移出当前草稿，请重新选择或移除。</p>'+
         recheckList.map(entry=>{
           const maxPage=Math.max(1,Math.ceil(total/briefPageSize));
           const jumpPage=entry.page>=1?Math.min(entry.page,maxPage):1;
@@ -1553,8 +1611,8 @@ globalThis.ProjectBrief=(()=>{
         }).join(''):'')+
       '</div>':'';
     const includedHtml='<div class="vb-scope-included" data-vb-scope-included="'+row.id+'">'+
-      '<div class="vb-scope-subhead"><b>已纳入汇报（'+included+'/'+total+' 题）</b>'+
-      '<small>默认前 '+baseCount+' 题'+(extraCount?'，另已补入 '+extraCount+' 题':'')+' · 未纳入 '+unlisted+' 题</small></div>'+
+      '<div class="vb-scope-subhead"><b>已纳入（'+included+'）</b>'+
+      '<small>默认前 '+baseCount+' 题'+(extraCount?' + 补入 '+extraCount+' 题':'')+'</small></div>'+
       (results.length?'<div class="vb-scope-chips">'+results.map(r=>{
         const title=label(r.card);
         return '<div class="vb-scope-chip '+(r.isExtra?'is-picked':'is-default')+'">'+
@@ -1567,84 +1625,34 @@ globalThis.ProjectBrief=(()=>{
             '<span class="vb-scope-badge">默认已纳入</span>')+
           '</div>';
       }).join('')+'</div>':'<small>当前没有纳入汇报的分析题。</small>')+'</div>';
-    let browserHtml='';
-    if(total>4){
-      if(scope.legacy422){
-        browserHtml='<div class="vb-scope-browser"><div class="vb-scope-limit" role="status" data-vb-scope-legacy="'+row.id+'">'+
-          '<p>当前服务暂不支持按页补入更多分析题（接口返回 422），日会/周报草稿仅可列最近 4 题；未退回完整私有题页。</p>'+
-          '<div class="v-tools">'+anchor(row,'experiments/all','打开项目全部题 →')+
-          '<button type="button" class="outline" data-vb-scope-op="reload" data-vb-scope-row="'+row.id+'">重试</button></div></div></div>';
-      }else if(scope.loading){
-        browserHtml='<div class="vb-scope-browser"><div class="vb-scope-loading" role="status">正在读取第 '+scope.page+' 页分析题…</div></div>';
-      }else if(scope.error){
-        browserHtml='<div class="vb-scope-browser"><div class="vb-scope-error" role="status" data-vb-scope-error="'+row.id+'">'+
-          '<p>'+esc(scope.error)+'</p><div class="v-tools">'+
-          '<button type="button" class="outline" data-vb-scope-op="reload" data-vb-scope-row="'+row.id+'">重试第 '+scope.page+' 页</button>'+
-          (scope.page>1?'<button type="button" class="v-link" data-vb-scope-op="page" data-vb-scope-row="'+row.id+'" data-vb-scope-page="1">回到第 1 页</button>':'')+
-          '</div></div></div>';
-      }else if(scope.pageData){
-        const pd=scope.pageData,r=pd.range,totalPages=Math.max(1,Math.ceil(r.total/briefPageSize));
-        const pageOptions=Array.from({length:totalPages},(_,idx)=>{
-          const p=idx+1,from=idx*briefPageSize+1,to=Math.min(r.total,p*briefPageSize);
-          return '<option value="'+p+'"'+(p===pd.page?' selected':'')+'>第 '+p+' 页（第 '+from+'–'+to+' 题）</option>';
-        }).join('');
-        const pageItems=pd.items.map((card,idx)=>{
-          const pos=r.first+idx,a=card.latestAttempt,rl=resultLine(card,true),title=label(card);
-          const isDefault=baseKeySet.has(card.key);
-          const isPicked=!isDefault&&scope.picks.has(card.key);
-          const isRecheck=!isDefault&&!isPicked&&scope.recheck.has(card.key);
-          const cls=isDefault?'is-default':isPicked?'is-picked':isRecheck?'is-recheck':'';
-          const stateBadge=isDefault?'<span class="vb-scope-badge">默认已纳入</span>':
-            isPicked?'<span class="vb-scope-badge vb-scope-badge-picked">已补入</span>':
-            isRecheck?'<span class="vb-scope-badge vb-scope-badge-warn">需重新核对</span>':
-            '<span class="vb-scope-badge">未纳入</span>';
-          const control=isDefault?'<span class="vb-scope-lock" aria-hidden="true">✓</span>':
-            '<label class="vb-choice vb-scope-check"><input type="checkbox" data-vb-scope-pick="'+row.id+'" data-vb-scope-key="'+esc(card.key)+
-            '" aria-label="'+(isPicked?'撤销补入':'补入')+'第 '+pos+' 题 '+esc(title)+'"'+(isPicked?' checked':'')+'></label>';
-          return '<div class="vb-scope-item '+cls+'" data-vb-scope-item="'+esc(card.key)+'" data-vb-scope-pos="'+pos+'">'+
-            control+'<div class="vb-scope-item-body"><div class="vb-scope-item-top">'+
-            '<span class="vb-scope-pos">第 '+pos+' 题</span><strong>'+esc(title)+'</strong>'+
-            tag(a,card.status)+stateBadge+'</div>'+
-            (rl.measurement?'<div class="vb-scope-measure">'+esc(rl.measurement)+'</div>':'')+
-            '<small>'+esc(header(a)+' · '+summary(a)+' · '+a.sourceLabel+' · '+time(a.generatedAt))+'</small>'+
-            (rl.limits?'<small class="vb-check">'+esc(rl.note+'：'+rl.limits)+'</small>':'')+
-            '</div></div>';
-        }).join('');
-        browserHtml='<div class="vb-scope-browser">'+
-          '<div class="vb-scope-pager" data-vb-scope-pager="'+row.id+'">'+
-          '<span class="vb-scope-pager-info">分页浏览更多分析题 · 第 '+r.first+'–'+r.last+' 题 / 共 '+r.total+' 题</span>'+
-          '<div class="v-tools">'+
-          '<button type="button" class="outline" data-vb-scope-op="page" data-vb-scope-row="'+row.id+'" data-vb-scope-page="'+(pd.page-1)+'"'+(pd.page<=1?' disabled data-vb-scope-disabled="1"':'')+'>上一页</button>'+
-          (totalPages>1?'<select class="vb-scope-jump" data-vb-scope-jump="'+row.id+'" aria-label="选择 AD-'+row.id+' 分析题页码">'+pageOptions+'</select>':'')+
-          '<button type="button" class="outline" data-vb-scope-op="page" data-vb-scope-row="'+row.id+'" data-vb-scope-page="'+(pd.page+1)+'"'+(!pd.next?' disabled data-vb-scope-disabled="1"':'')+'>下一页</button>'+
-          '</div></div>'+
-          '<div class="vb-scope-list" data-vb-scope-list="'+row.id+'">'+
-          (pageItems||'<small>当前页没有可展示的分析题。</small>')+'</div></div>';
-      }else{
-        browserHtml='<div class="vb-scope-browser"><div class="v-tools"><small>按需分页读取该项目的更多分析题（每页最多 8 题）。</small>'+
-          '<button type="button" class="outline" data-vb-scope-op="reload" data-vb-scope-row="'+row.id+'">读取第 '+scope.page+' 页</button></div></div>';
-      }
-    }else{
-      browserHtml='<p class="vb-scope-all-note">当前分段共 '+total+' 题，已全部默认纳入草稿，无需额外补入。</p>';
-    }
-    return bar+'<section id="vb-scope-'+row.id+'" class="vb-scope-panel" data-vb-scope-panel="'+row.id+
+    const browserWrap=total>4?'<div class="vb-scope-browser" data-vb-scope-browser="'+row.id+'">'+scopeBrowserInnerHtml(item,scope)+'</div>':
+      scopeBrowserInnerHtml(item,scope);
+    return '<section id="vb-scope-'+row.id+'" class="vb-scope-panel" data-vb-scope-panel="'+row.id+
       '" role="region" aria-label="AD-'+row.id+' 分析汇报范围"><div class="vb-scope-head">'+
-      '<div class="vb-scope-head-meta"><strong>核对分析汇报范围</strong>'+
-      '<small>已纳入 '+included+' 题 · 未纳入 '+unlisted+' 题 · 需重新核对 '+recheckCount+' 题</small></div>'+
+      '<div class="vb-scope-head-meta"><strong>核对汇报范围</strong></div>'+
       '<div class="v-tools">'+
       (hasPicks?'<button type="button" class="v-link" data-vb-scope-op="reset" data-vb-scope-row="'+row.id+'">恢复默认前 4 题</button>':'')+
       (total>4?'<button type="button" class="v-link" data-vb-scope-op="reload" data-vb-scope-row="'+row.id+'">刷新本页</button>':'')+
       anchor(row,'experiments/all','打开全部题 →')+
-      '</div></div>'+recheckHtml+includedHtml+browserHtml+'</section>';
+      '</div></div>'+recheckHtml+includedHtml+browserWrap+'</section>';
   }
-  function briefItem(item,visit){
-    const {work:{row,due},results,issue,extra,blocker,doc,follow,steps,recent,rest}=item;
-    const draft=visit.format!=='brief',checked=visit.selected.has(row.id);
-    if(issue)return '<article class="vb-row"><div class="vb-project">'+
-      (checked?'<label class="vb-choice"><input type="checkbox" data-vb-id="'+row.id+'" checked>未核对项目</label>':'未核对项目')+
-      '</div><div class="vb-check">'+esc(issue)+'</div></article>';
-    const actions=ProjectIntake.button(row)+ProjectInbox.launch(row,true)+(row.state==='实验中'||results.length?
-      anchor(row,'experiments','实验与分析'):anchor(row,'follow','查看跟进'));
+  function scopeSection(item,visit){
+    const {work:{row},questionTotal:total}=item;
+    const scope=getScope(visit,row.id,false);
+    const recheckCount=scope?.recheck?.size||0,hasVerifyErr=Boolean(scope?.verifyError),hasPicks=Boolean(scope?.picks?.size);
+    if(!total&&!recheckCount&&!hasPicks&&!hasVerifyErr)return '';
+    const isOpen=Boolean(scope?.open),warn=recheckCount>0||hasVerifyErr;
+    return '<div class="vb-scope-host" data-vb-scope-host="'+row.id+'">'+
+      '<div class="vb-scope-bar'+(warn?' has-warn':'')+'" data-vb-scope-bar="'+row.id+'">'+
+      '<div class="vb-scope-counts" data-vb-scope-counts="'+row.id+'">'+scopeBarCountsHtml(item,scope)+'</div>'+
+      '<div class="vb-scope-bar-actions" data-vb-scope-bar-actions="'+row.id+'">'+
+      (hasVerifyErr?'<button type="button" class="v-link" data-vb-scope-op="retry-verify" data-vb-scope-row="'+row.id+'">重试核对</button>':'')+
+      '<button type="button" class="outline vb-scope-toggle" data-vb-scope-toggle="'+row.id+'" aria-expanded="'+isOpen+
+      '" aria-controls="vb-scope-'+row.id+'">'+(isOpen?'收起范围':'核对范围')+'</button></div></div>'+
+      '<div class="vb-scope-panel-slot" data-vb-scope-panel-slot="'+row.id+'">'+scopePanelHtml(item,visit)+'</div></div>';
+  }
+  function measurementsHtml(item){
+    const {work:{row},results}=item;
     const panel=results.map(({a,card,measurement,limits,note,isExtra,position})=>'<section class="vb-measurement"'+
       (isExtra?' data-vb-extra="1"':'')+'><div class="vb-caption">'+
       anchor(row,'experiments/q-'+card.key,label(card))+tag(a,card.status)+
@@ -1653,18 +1661,33 @@ globalThis.ProjectBrief=(()=>{
       (measurement?'<strong class="vb-result">'+esc(measurement)+'</strong>':'')+
       '<small>'+esc(summary(a)+' · '+a.scope.placements.join('、')+' · '+a.sourceLabel+' · '+time(a.generatedAt))+'</small>'+
       (a.scope.excludedDates.length?line('排除日',a.scope.excludedDates.join('、')):'')+line(note,limits)+'</section>').join('');
-    const current=draft?'<div class="vb-recap"><b>本期动态</b><div>'+
+    return panel||(row.state==='实验中'?'<small>本段暂无回传分析</small>':'');
+  }
+  function recapHtml(item){
+    const {work:{row},recent,rest}=item;
+    return '<div class="vb-recap"><b>本期动态</b><div>'+
       (recent.length?recent.map(c=>'<a href="'+esc(c.href)+'">'+esc(dated(c))+'</a>').join('')+
       (rest?anchor(row,'history','另有 '+rest+' 条，查看脉络'):''):'<small>本期摘要未见变动</small>')+
-      '</div></div><small class="vb-now">当前快照 · '+esc(row.state)+'</small>':'';
-    const decisionFooter=draft?scopeSection(item,visit):(extra?anchor(row,'experiments/all',extra+'核对全部问题 →'):'');
+      '</div></div><small class="vb-now">当前快照 · '+esc(row.state)+'</small>';
+  }
+  function briefItem(item,visit){
+    const {work:{row,due},results,issue,extra,blocker,doc,follow,steps}=item;
+    const draft=visit.format!=='brief',checked=visit.selected.has(row.id);
+    if(issue)return '<article class="vb-row"><div class="vb-project">'+
+      (checked?'<label class="vb-choice"><input type="checkbox" data-vb-id="'+row.id+'" checked>未核对项目</label>':'未核对项目')+
+      '</div><div class="vb-check">'+esc(issue)+'</div></article>';
+    const actions=ProjectIntake.button(row)+ProjectInbox.launch(row,true)+(row.state==='实验中'||results.length?
+      anchor(row,'experiments','实验与分析'):anchor(row,'follow','查看跟进'));
+    const current=draft?'<div class="vb-recap-slot" data-vb-recap-slot="'+row.id+'">'+recapHtml(item)+'</div>':'';
+    const decisionBody=draft?'<div class="vb-measurements-slot" data-vb-measurements-slot="'+row.id+'">'+measurementsHtml(item)+'</div>'+scopeSection(item,visit):
+      measurementsHtml(item)+(extra?anchor(row,'experiments/all',extra+'核对全部问题 →'):'');
     return '<article class="vb-row" data-vb-row="'+row.id+'"><div class="vb-project">'+
       '<label class="vb-choice"><input type="checkbox" data-vb-id="'+row.id+'" aria-label="选择项目 '+esc(row.title)+'"'+
       (checked?' checked':'')+'></label><div>'+
       '<div class="v-title">'+anchor(row,'',row.title,'vb-name')+pill(row.state,states,stateColors)+'</div>'+
       '<small>AD-'+row.id+' · '+esc(demandOwnerText(row))+'</small></div></div><div class="vb-content">'+
       current+
-      briefingOrder({decisions:(panel||(row.state==='实验中'?'<small>本段暂无回传分析</small>':''))+decisionFooter,
+      briefingOrder({decisions:decisionBody,
         blockers:blocker?'<div class="vb-line"><b>阻塞记录</b>'+anchor(row,'memory/'+blocker.id+'/v'+blocker.version,blocker.text)+'</div>':'',
         upcoming:follow?'<div class="vb-line"><b class="'+(due?'vb-check':'')+'">下一步</b><div>'+
           steps.map(s=>anchor(row,s.path,s.text)).join('')+'</div></div>':''
@@ -1755,15 +1778,32 @@ globalThis.ProjectBrief=(()=>{
     let seq=0,pending,reading=false,locked=false,needsReload=false,items=[],draft,preview,checking=null;
     let restore=null,restoreCtrl=null,baseX=window.scrollX,baseY=window.scrollY;
     const panelCtrls=new Map(),panelSeq=new Map();
-    function abortPanel(rowId){
+    function abortPanel(rowId,{markCancelled=false,patchDom=false}={}){
       const ctrl=panelCtrls.get(rowId);
       if(ctrl){ctrl.abort();panelCtrls.delete(rowId);}
       panelSeq.set(rowId,(panelSeq.get(rowId)||0)+1);
+      const scope=getScope(visit,rowId,false);
+      const wasBusy=Boolean(ctrl||scope?.loading);
+      if(scope&&wasBusy){
+        scope.loading=false;
+        scope.page=1;
+        scope.pageData=null;
+        scope.error=markCancelled&&scope.open?'上次读取已取消，请重新读取。':'';
+        if(patchDom&&scope.open&&!locked&&mounted()&&!document.hidden&&visit.format!=='brief'){
+          const item=items.find(i=>i.work.row.id===rowId);
+          const browserEl=content.querySelector('[data-vb-scope-browser="'+rowId+'"]');
+          if(item&&!item.issue&&browserEl){
+            browserEl.innerHTML=scopeBrowserInnerHtml(item,scope);
+            syncScopeDisabled();
+          }
+        }
+      }
     }
-    function abortAllPanels(){
-      for(const id of [...panelCtrls.keys()])abortPanel(id);
+    function abortAllPanels(opts={}){
+      const ids=new Set([...panelCtrls.keys(),...(visit.scopes?visit.scopes.keys():[])]);
+      for(const id of ids)abortPanel(id,opts);
     }
-    signal.addEventListener('abort',abortAllPanels,{once:true});
+    signal.addEventListener('abort',()=>abortAllPanels(),{once:true});
     function cancelRestore(){
       restore=null;
       restoreCtrl?.abort();
@@ -1833,6 +1873,11 @@ globalThis.ProjectBrief=(()=>{
         window.scrollBy({top:a.top-safeTop,behavior:'instant'});
       }
     }
+    function revealFocusTarget(el){
+      if(!(el instanceof Element)||!el.isConnected)return;
+      if(globalThis.ProjectSpace?.revealFocused)ProjectSpace.revealFocused(el);
+      else revealRange(el);
+    }
     function hadCheckFocus(){
       const active=document.activeElement;
       return !active||active===document.body||active===document.documentElement||
@@ -1845,8 +1890,8 @@ globalThis.ProjectBrief=(()=>{
       if(!keepRestore)cancelRestore();
       pending?.abort();seq++;endCheck();
     }
-    function begin(keepRestore=false){
-      reset(keepRestore);abortAllPanels();pending=new AbortController();
+    function begin(keepRestore=false,panelOpts={}){
+      reset(keepRestore);abortAllPanels(panelOpts);pending=new AbortController();
       const ticket=seq;
       const safe=()=>!locked&&ticket===seq&&live()&&briefVisit===visit&&!document.hidden&&today===reportToday();
       const request=globalThis.AbortSignal?.any?AbortSignal.any([signal,pending.signal]):pending.signal;
@@ -1904,6 +1949,7 @@ globalThis.ProjectBrief=(()=>{
         if(target){
           target.focus({preventScroll:true});
           revealRange(info,target);
+          revealFocusTarget(target);
           return;
         }
       }
@@ -1994,11 +2040,11 @@ globalThis.ProjectBrief=(()=>{
       const recheckTotal=page.reduce((n,i)=>n+(getScope(visit,i.work.row.id)?.recheck.size||0),0);
       const verifyErrTotal=page.filter(i=>getScope(visit,i.work.row.id)?.verifyError).length;
       const scopeHint=[
-        extraTotal?'本页已额外补入 '+extraTotal+' 题':'',
+        extraTotal?'已额外补入 '+extraTotal+' 题':'',
         recheckTotal?recheckTotal+' 题需重新核对':'',
-        verifyErrTotal?verifyErrTotal+' 项补入待重试':''
+        verifyErrTotal?verifyErrTotal+' 项待重试':''
       ].filter(Boolean).join('，');
-      return prunedNote+'动态按保存或回传日摘录，快照保留原统计期。默认每项列最近 4 题，可展开「核对范围」按需补入更多分析题；'+
+      return prunedNote+'动态按保存或回传日摘录，快照保留原统计期。默认每项列最近 4 题，可展开「核对范围」按需补入；'+
         (scopeHint?scopeHint+'。':'')+'各取一项主口径指标，复制不含推断和建议。';
     }
     function paint(){
@@ -2023,6 +2069,14 @@ globalThis.ProjectBrief=(()=>{
         }
       }
     }
+    function syncBoardSummary(){
+      const page=visible(),count=page.filter(i=>i.results.length).length,emptied=!!visit.emptied&&!selected.size;
+      const scope=visit.changed?'本页变化':'本页';
+      const prunedNote=visit.pruned&&selected.size?'已移除 '+visit.pruned+' 个失效项目。':'';
+      draft=assemble(page,page.length,visit.format,today,scope);
+      info.textContent=statusSummaryText(page,count,emptied,scope,prunedNote);
+      controls();
+    }
     function resolveScopeFocus(rowId,hint){
       const rowEl=content.querySelector('[data-vb-row="'+rowId+'"]');
       if(!rowEl)return get('[data-vb-changes]')||info;
@@ -2034,6 +2088,8 @@ globalThis.ProjectBrief=(()=>{
       if(hint?.kind==='jump'){
         const sel=panel?.querySelector('[data-vb-scope-jump="'+rowId+'"]');
         if(sel&&!sel.disabled)return sel;
+        const errRetry=panel?.querySelector('[data-vb-scope-error="'+rowId+'"] [data-vb-scope-op="reload"],[data-vb-scope-legacy="'+rowId+'"] [data-vb-scope-op="reload"]');
+        if(errRetry&&!errRetry.disabled)return errRetry;
       }
       if(hint?.kind==='page'){
         const dir=hint.dir;
@@ -2044,6 +2100,8 @@ globalThis.ProjectBrief=(()=>{
         if(alt&&!alt.disabled)return alt;
         const sel=panel?.querySelector('[data-vb-scope-jump="'+rowId+'"]');
         if(sel&&!sel.disabled)return sel;
+        const errRetry=panel?.querySelector('[data-vb-scope-error="'+rowId+'"] [data-vb-scope-op="reload"],[data-vb-scope-legacy="'+rowId+'"] [data-vb-scope-op="reload"]');
+        if(errRetry&&!errRetry.disabled)return errRetry;
       }
       if(hint?.kind==='revoke'){
         const nextBtn=panel?.querySelector('[data-vb-scope-op="revoke"]');
@@ -2058,22 +2116,88 @@ globalThis.ProjectBrief=(()=>{
         if(nextBtn&&!nextBtn.disabled)return nextBtn;
       }
       if(hint?.kind==='reload'){
+        const errRetry=panel?.querySelector('[data-vb-scope-error="'+rowId+'"] [data-vb-scope-op="reload"],[data-vb-scope-legacy="'+rowId+'"] [data-vb-scope-op="reload"]');
+        if(errRetry&&!errRetry.disabled)return errRetry;
+        const sel=panel?.querySelector('[data-vb-scope-jump="'+rowId+'"]');
+        if(sel&&!sel.disabled)return sel;
         const reloadBtn=panel?.querySelector('[data-vb-scope-op="reload"]');
         if(reloadBtn&&!reloadBtn.disabled)return reloadBtn;
       }
       return rowEl.querySelector('[data-vb-scope-toggle="'+rowId+'"]');
     }
-    function repaintKeepScopeFocus(rowId,hint,shouldRestore=true){
-      const active=document.activeElement;
-      const rowBefore=content.querySelector('[data-vb-row="'+rowId+'"]');
-      const keep=shouldRestore&&(!active||active===document.body||active===document.documentElement||Boolean(rowBefore?.contains(active)));
-      paint();
-      if(keep){
-        const target=resolveScopeFocus(rowId,hint);
-        if(target&&!target.disabled)target.focus({preventScroll:true});
-      }
+    function focusAndReveal(target){
+      if(!target||target.disabled)return;
+      if(document.activeElement!==target)target.focus({preventScroll:true});
+      revealFocusTarget(target);
     }
-    async function loadScopePage(rowId,targetPage,focusHint=null){
+    // Patch only the affected row's dynamic slots so independent controls (such as
+    // this row's or another row's project checkbox) are never detached or robbed of focus.
+    function patchRow(rowId,{mode='panel',focusHint=null,triggerEl=null,asyncOp=false}={}){
+      const item=items.find(i=>i.work.row.id===rowId);
+      const scope=getScope(visit,rowId,false);
+      const domIds=[...content.querySelectorAll('[data-vb-row]')].map(el=>Number(el.dataset.vbRow));
+      const nextIds=visible().map(i=>i.work.row.id);
+      const listChanged=domIds.length!==nextIds.length||domIds.some((id,idx)=>id!==nextIds[idx]);
+      const active=document.activeElement;
+      const isIdle=!active||active===document.body||active===document.documentElement;
+      const rowEl=content.querySelector('[data-vb-row="'+rowId+'"]');
+      const scopeHost=rowEl?.querySelector('[data-vb-scope-host="'+rowId+'"]');
+      const panelSlot=rowEl?.querySelector('[data-vb-scope-panel-slot="'+rowId+'"]');
+      const browserEl=rowEl?.querySelector('[data-vb-scope-browser="'+rowId+'"]');
+      if(listChanged||!rowEl||!item||item.issue){
+        const keep=Boolean(focusHint)&&(isIdle||active===triggerEl||Boolean(scopeHost?.contains(active)));
+        let preserveSelector='';
+        if(!keep&&active instanceof Element&&content.contains(active)){
+          if(active.hasAttribute('data-vb-id'))preserveSelector='[data-vb-id="'+CSS.escape(active.dataset.vbId)+'"]';
+          else if(active.hasAttribute('data-vb-scope-toggle'))preserveSelector='[data-vb-scope-toggle="'+CSS.escape(active.dataset.vbScopeToggle)+'"]';
+        }
+        paint();
+        if(keep)focusAndReveal(resolveScopeFocus(rowId,focusHint));
+        else if(preserveSelector)content.querySelector(preserveSelector)?.focus({preventScroll:true});
+        return;
+      }
+      if(mode==='browser'&&browserEl&&scope?.open){
+        const keep=Boolean(focusHint)&&(isIdle||active===triggerEl||browserEl.contains(active));
+        browserEl.innerHTML=scopeBrowserInnerHtml(item,scope);
+        const countsEl=rowEl.querySelector('[data-vb-scope-counts="'+rowId+'"]');
+        if(countsEl)countsEl.innerHTML=scopeBarCountsHtml(item,scope);
+        const barEl=rowEl.querySelector('[data-vb-scope-bar="'+rowId+'"]');
+        if(barEl)barEl.classList.toggle('has-warn',Boolean((scope?.recheck?.size||0)>0||scope?.verifyError));
+        syncScopeDisabled();
+        if(keep)focusAndReveal(resolveScopeFocus(rowId,focusHint));
+        return;
+      }
+      const replacedScope=asyncOp?(panelSlot||scopeHost):scopeHost;
+      const keep=Boolean(focusHint)&&(isIdle||active===triggerEl||Boolean(replacedScope?.contains(active)));
+      const recapSlot=rowEl.querySelector('[data-vb-recap-slot="'+rowId+'"]');
+      if(recapSlot)recapSlot.innerHTML=recapHtml(item);
+      const measSlot=rowEl.querySelector('[data-vb-measurements-slot="'+rowId+'"]');
+      if(measSlot)measSlot.innerHTML=measurementsHtml(item);
+      const barEl=rowEl.querySelector('[data-vb-scope-bar="'+rowId+'"]');
+      const countsEl=rowEl.querySelector('[data-vb-scope-counts="'+rowId+'"]');
+      const toggleBtn=rowEl.querySelector('[data-vb-scope-toggle="'+rowId+'"]');
+      const barActions=rowEl.querySelector('[data-vb-scope-bar-actions="'+rowId+'"]');
+      const hasScope=Boolean(item.questionTotal||(scope?.recheck?.size||0)||(scope?.picks?.size||0)||scope?.verifyError);
+      if(hasScope&&barEl&&countsEl&&toggleBtn&&panelSlot){
+        const isOpen=Boolean(scope?.open),hasVerifyErr=Boolean(scope?.verifyError),warn=(scope?.recheck?.size||0)>0||hasVerifyErr;
+        barEl.classList.toggle('has-warn',warn);
+        countsEl.innerHTML=scopeBarCountsHtml(item,scope);
+        toggleBtn.setAttribute('aria-expanded',String(isOpen));
+        toggleBtn.textContent=isOpen?'收起范围':'核对范围';
+        const existingRetry=barActions?.querySelector('[data-vb-scope-op="retry-verify"]');
+        if(hasVerifyErr&&!existingRetry&&barActions){
+          toggleBtn.insertAdjacentHTML('beforebegin','<button type="button" class="v-link" data-vb-scope-op="retry-verify" data-vb-scope-row="'+rowId+'">重试核对</button>');
+        }else if(!hasVerifyErr&&existingRetry){
+          existingRetry.remove();
+        }
+        panelSlot.innerHTML=scopePanelHtml(item,visit);
+      }else if(scopeHost){
+        scopeHost.outerHTML=scopeSection(item,visit);
+      }
+      syncBoardSummary();
+      if(keep)focusAndReveal(resolveScopeFocus(rowId,focusHint));
+    }
+    async function loadScopePage(rowId,targetPage,focusHint=null,triggerEl=null){
       if(locked||!live()||briefVisit!==visit||document.hidden||today!==reportToday()||visit.format==='brief')return;
       const itemIdx=items.findIndex(i=>i.work.row.id===rowId);
       if(itemIdx<0||items[itemIdx].issue)return;
@@ -2090,8 +2214,10 @@ globalThis.ProjectBrief=(()=>{
       const reqSignal=globalThis.AbortSignal?.any?AbortSignal.any([signal,ctrl.signal]):ctrl.signal;
       const startAuth=authKey(),expectedVersion=demoMode?'demo':workspaceState.access.demandVersions?.[row.id];
       const expectedSegment=activeSegment(row).number;
-      scope.page=targetPage;scope.loading=true;scope.error='';scope.legacy422=false;
-      repaintKeepScopeFocus(rowId,focusHint,false);
+      scope.page=targetPage;scope.loading=true;scope.error='';scope.legacy422=false;scope.pageData=null;
+      const hadPanel=Boolean(content.querySelector('[data-vb-scope-browser="'+rowId+'"]'));
+      patchRow(rowId,{mode:hadPanel?'browser':'panel',focusHint:null,triggerEl,asyncOp:true});
+      let itemMutated=false;
       const stillValid=()=>!reqSignal.aborted&&panelSeq.get(rowId)===mySeq&&!locked&&live()&&
         authKey()===startAuth&&briefVisit===visit&&!document.hidden&&today===reportToday()&&
         visit.format!=='brief'&&rows.includes(row)&&eligible(row);
@@ -2105,10 +2231,10 @@ globalThis.ProjectBrief=(()=>{
           const card=idx>=0?vp.items[idx]:null;
           const actualPos=idx>=0?vp.range.first+idx:0;
           let reason='';
-          if(!card)reason='原题已不在当前页范围，请重新核对';
-          else if(baseKeys.has(pick.key))reason='本题已进入默认前 4 题，请确认移除重复补入';
-          else if(actualPos!==pick.position)reason='题目排序位置已变化，请重新核对并选择';
-          else if(card.latestAttempt.id!==pick.receipt)reason='本题已有新回执，请重新核对后再选择';
+          if(!card)reason='原题已不在当前范围，请重新核对';
+          else if(baseKeys.has(pick.key))reason='本题已进入默认前 4 题，无需重复补入';
+          else if(actualPos!==pick.position)reason='题目顺序已变化，请重新核对并选择';
+          else if(card.latestAttempt.id!==pick.receipt)reason='本题已有新结果，请重新核对后再选择';
           else if(card.latestAttempt.demandVersion!==pick.demandVersion||card.latestAttempt.demandVersion!==expectedVersion)
             reason='项目版本已变化，请重新核对';
           else if(card.latestAttempt.segment!==pick.segment||card.latestAttempt.segment!==expectedSegment)
@@ -2117,7 +2243,7 @@ globalThis.ProjectBrief=(()=>{
           if(reason){movePicksToRecheck(scope,reason,[pick.key]);mutated=true;}
           else{pick.card=card;pick.label=label(card);}
         }
-        if(mutated)items[itemIdx]=rebuildItem(items[itemIdx],scope);
+        if(mutated){items[itemIdx]=rebuildItem(items[itemIdx],scope);itemMutated=true;}
       };
       try{
         let baselineP1=null;
@@ -2126,21 +2252,21 @@ globalThis.ProjectBrief=(()=>{
           if(!stillValid())return;
           baselineP1=validateBriefPage(row,1,raw1);
           if(!baselineP1.ok){
-            if(scope.picks.size)movePicksToRecheck(scope,baselineP1.reason+'，请重新核对');
+            if(scope.picks.size){movePicksToRecheck(scope,baselineP1.reason+'，请重新核对');itemMutated=true;}
             scope.revision='';scope.pageData=null;scope.error=baselineP1.reason+'。';
-            items[itemIdx]=rebuildItem(items[itemIdx],scope);
+            if(itemMutated)items[itemIdx]=rebuildItem(items[itemIdx],scope);
             return;
           }
           if(!matchesBaseTop4(baselineP1,baseCards,baseTotal)){
-            if(scope.picks.size)movePicksToRecheck(scope,'前 4 题或总数已更新，请重新读取后再核对范围');
+            if(scope.picks.size){movePicksToRecheck(scope,'分析列表已更新，请重新核对并选择');itemMutated=true;}
             scope.revision='';scope.pageData=null;
-            scope.error='最新分页前 4 题与当前列表首批不一致（可能刚有新回传），请点击顶部「重新读取」同步后再选择。';
-            items[itemIdx]=rebuildItem(items[itemIdx],scope);
+            scope.error='分析列表刚有更新，请点击顶部「重新读取」后再核对范围。';
+            if(itemMutated)items[itemIdx]=rebuildItem(items[itemIdx],scope);
             return;
           }
           if(scope.revision&&scope.revision!==baselineP1.range.revision&&scope.picks.size){
-            movePicksToRecheck(scope,'分析范围或版本已变化，请重新核对并选择');
-            items[itemIdx]=rebuildItem(items[itemIdx],scope);
+            movePicksToRecheck(scope,'分析范围或最新结果已更新，请重新核对并选择');
+            items[itemIdx]=rebuildItem(items[itemIdx],scope);itemMutated=true;
           }
           scope.revision=baselineP1.range.revision;scope.total=baselineP1.range.total;
           scope.demandVersion=expectedVersion;scope.segment=expectedSegment;
@@ -2149,22 +2275,22 @@ globalThis.ProjectBrief=(()=>{
         if(!stillValid())return;
         const vp=validateBriefPage(row,targetPage,raw);
         if(!vp.ok){
-          if(scope.picks.size)movePicksToRecheck(scope,vp.reason+'，请重新核对');
+          if(scope.picks.size){movePicksToRecheck(scope,vp.reason+'，请重新核对');itemMutated=true;}
           scope.revision='';scope.pageData=null;scope.error=vp.reason+'。';
-          items[itemIdx]=rebuildItem(items[itemIdx],scope);
+          if(itemMutated)items[itemIdx]=rebuildItem(items[itemIdx],scope);
           return;
         }
         if(targetPage===1){
           if(!matchesBaseTop4(vp,baseCards,baseTotal)){
-            if(scope.picks.size)movePicksToRecheck(scope,'前 4 题或总数已更新，请重新读取后再核对范围');
+            if(scope.picks.size){movePicksToRecheck(scope,'分析列表已更新，请重新核对并选择');itemMutated=true;}
             scope.revision='';scope.pageData=null;
-            scope.error='最新分页前 4 题与当前列表首批不一致（可能刚有新回传），请点击顶部「重新读取」同步后再选择。';
-            items[itemIdx]=rebuildItem(items[itemIdx],scope);
+            scope.error='分析列表刚有更新，请点击顶部「重新读取」后再核对范围。';
+            if(itemMutated)items[itemIdx]=rebuildItem(items[itemIdx],scope);
             return;
           }
           if(scope.revision&&scope.revision!==vp.range.revision&&scope.picks.size){
-            movePicksToRecheck(scope,'分析范围或版本已变化，请重新核对并选择');
-            items[itemIdx]=rebuildItem(items[itemIdx],scope);
+            movePicksToRecheck(scope,'分析范围或最新结果已更新，请重新核对并选择');
+            items[itemIdx]=rebuildItem(items[itemIdx],scope);itemMutated=true;
           }
           scope.revision=vp.range.revision;scope.total=vp.range.total;
           scope.demandVersion=expectedVersion;scope.segment=expectedSegment;
@@ -2173,10 +2299,10 @@ globalThis.ProjectBrief=(()=>{
         }else{
           const baseKeys=new Set(baseCards.map(c=>c.key));
           if(vp.range.revision!==scope.revision||vp.range.total!==baseTotal||vp.items.some(c=>baseKeys.has(c.key))){
-            if(scope.picks.size)movePicksToRecheck(scope,'翻页期间分析范围已变化，请重新核对并选择');
+            if(scope.picks.size){movePicksToRecheck(scope,'翻页期间分析范围已更新，请重新核对并选择');itemMutated=true;}
             scope.revision='';scope.pageData=null;
             scope.error='翻页期间分析范围已更新，请回到第 1 页或点击顶部「重新读取」后重新核对。';
-            items[itemIdx]=rebuildItem(items[itemIdx],scope);
+            if(itemMutated)items[itemIdx]=rebuildItem(items[itemIdx],scope);
             return;
           }
           scope.pageData=vp;scope.error='';
@@ -2190,13 +2316,13 @@ globalThis.ProjectBrief=(()=>{
           scope.error='原项目或分析来源已不可用，请点击顶部「重新读取」核对最新范围。';
           if(scope.picks.size){
             movePicksToRecheck(scope,'原项目或分析来源不可用，请重新读取后核对');
-            items[itemIdx]=rebuildItem(items[itemIdx],scope);
+            items[itemIdx]=rebuildItem(items[itemIdx],scope);itemMutated=true;
           }
         }else if(error?.status===422&&error?.legacyBriefPage){
           scope.legacy422=true;scope.revision='';scope.pageData=null;scope.error='';
           if(scope.picks.size){
-            movePicksToRecheck(scope,'当前服务暂不支持按页补入更多分析题（接口返回 422）');
-            items[itemIdx]=rebuildItem(items[itemIdx],scope);
+            movePicksToRecheck(scope,'当前服务只支持最近 4 题，请移除原补入项');
+            items[itemIdx]=rebuildItem(items[itemIdx],scope);itemMutated=true;
           }
         }else{
           scope.pageData=null;
@@ -2206,11 +2332,12 @@ globalThis.ProjectBrief=(()=>{
         if(panelCtrls.get(rowId)===ctrl)panelCtrls.delete(rowId);
         if(panelSeq.get(rowId)===mySeq&&!locked&&live()&&briefVisit===visit&&!document.hidden&&today===reportToday()){
           scope.loading=false;
-          repaintKeepScopeFocus(rowId,focusHint,true);
+          const canPatchBrowser=!itemMutated&&Boolean(content.querySelector('[data-vb-scope-browser="'+rowId+'"]'));
+          patchRow(rowId,{mode:canPatchBrowser?'browser':'panel',focusHint,triggerEl,asyncOp:true});
         }
       }
     }
-    async function retryVerifyRow(rowId){
+    async function retryVerifyRow(rowId,triggerEl=null){
       if(locked||!live()||briefVisit!==visit||document.hidden||today!==reportToday()||visit.format==='brief'||reading||checking)return;
       const itemIdx=items.findIndex(i=>i.work.row.id===rowId);
       if(itemIdx<0||items[itemIdx].issue)return;
@@ -2223,7 +2350,7 @@ globalThis.ProjectBrief=(()=>{
       panelCtrls.set(rowId,ctrl);
       const reqSignal=globalThis.AbortSignal?.any?AbortSignal.any([signal,ctrl.signal]):ctrl.signal;
       scope.verifyError='';scope.loading=true;
-      paint();
+      patchRow(rowId,{mode:'panel',focusHint:null,triggerEl,asyncOp:true});
       try{
         const res=await verifyProjectExtras(item.work.row,item.baseCards,item.questionTotal,scope,reqSignal);
         if(reqSignal.aborted||panelSeq.get(rowId)!==mySeq||locked||!live()||briefVisit!==visit)return;
@@ -2234,7 +2361,7 @@ globalThis.ProjectBrief=(()=>{
         if(panelCtrls.get(rowId)===ctrl)panelCtrls.delete(rowId);
         if(panelSeq.get(rowId)===mySeq&&!locked&&live()&&briefVisit===visit){
           scope.loading=false;
-          repaintKeepScopeFocus(rowId,{kind:'recheck'},true);
+          patchRow(rowId,{mode:'panel',focusHint:{kind:'recheck'},triggerEl,asyncOp:true});
         }
       }
     }
@@ -2324,13 +2451,13 @@ globalThis.ProjectBrief=(()=>{
       }
       const unlistedTotal=Math.max(0,(result.totalQuestions||0)-(result.includedQuestions||0));
       const scopeSummary=visit.format!=='brief'&&result.totalQuestions>0?
-        '<small class="vb-review-scope" data-vb-review-scope>分析汇报范围：已纳入 '+result.includedQuestions+'/'+result.totalQuestions+
-        ' 题'+(result.extraCount?'（含补入 '+result.extraCount+' 题）':'')+'，未列入 '+unlistedTotal+
-        ' 题；仅含主口径与核查摘要，不含原始分析、私密手记与未核实推断。</small>':'';
+        '<small class="vb-review-scope" data-vb-review-scope>分析范围：已纳入 '+result.includedQuestions+'/'+result.totalQuestions+
+        ' 题'+(result.extraCount?'（补入 '+result.extraCount+' 题）':'')+'，未列 '+unlistedTotal+
+        ' 题；仅含摘要指标与核查提示。</small>':'';
       review.innerHTML='<div class="v-line"><h2>'+formats[visit.format]+' · '+result.count+' 项</h2>'+btn('close','返回列表')+'</div>'+
         scopeSummary+'<pre tabindex="0"></pre><div class="v-line">'+(result.skipped?
           '<label class="vb-choice vb-check"><input type="checkbox" data-vb-skip>确认跳过 '+result.skipped+' 个未核对项目</label>':
-          '<small>'+(visit.format==='brief'?'复制前会再次核对项目和分析版本。':'复制前会再次核对项目、补入范围和分析版本。')+'</small>')+
+          '<small>'+(visit.format==='brief'?'复制前会再次核对项目和分析版本。':'复制前会再次核对项目、范围和最新结果。')+'</small>')+
         btn('confirm','确认复制','primary',!!result.skipped)+'</div>';
       review.querySelector('pre').textContent=result.text;
       review.hidden=false;
@@ -2409,7 +2536,7 @@ globalThis.ProjectBrief=(()=>{
           return;
         }
       }
-      const {request,safe,ticket}=begin(),start=workspaceState;
+      const {request,safe,ticket}=begin(false,{markCancelled:true,patchDom:true}),start=workspaceState;
       const scope=selected.size?'已选项目':visit.changed?'本页变化':'本页';
       const batches=Math.ceil(subset.length/size);
       const statusText=i=>'正在核对项目、跟进与分析版本… '+i+'/'+subset.length+
@@ -2442,8 +2569,8 @@ globalThis.ProjectBrief=(()=>{
         for(let idx=0;idx<extraTargets.length;idx++){
           if(!safe()){stale(ticket);return;}
           const [freshIdx,item,rowScope]=extraTargets[idx],row=item.work.row;
-          setCheckProgress('正在复核补入的分析题… '+(idx+1)+'/'+extraTargets.length,
-            '正在重新读取并校验 AD-'+row.id+' 补入的分析题范围、题 key、版本与回执（'+(idx+1)+'/'+extraTargets.length+'），校验通过后才会复制。');
+          setCheckProgress('正在重新核对已补入的题目和最新结果… '+(idx+1)+'/'+extraTargets.length,
+            '正在重新核对 AD-'+row.id+' 已补入的题目和最新结果（'+(idx+1)+'/'+extraTargets.length+'），核对通过后才会复制。');
           const res=await verifyProjectExtras(row,item.baseCards,item.questionTotal,rowScope,request);
           if(!safe()){stale(ticket);return;}
           if(res.status==='aborted')return;
@@ -2470,14 +2597,14 @@ globalThis.ProjectBrief=(()=>{
           const offPage=allBad.some(id=>!content.querySelector('[data-vb-row="'+id+'"]'));
           const offNote=offPage?'（可切换「只看已选」或翻页定位）':'';
           if(changedIds.length){
-            info.textContent='补入的分析范围、题 key、版本或回执已变化（'+changedIds.map(id=>'AD-'+id).join('、')+'），已停止'+
+            info.textContent='已补入的题目或最新结果有变化（'+changedIds.map(id=>'AD-'+id).join('、')+'），已停止'+
               (confirm?'复制':'预览')+'。请展开「核对范围」重新选择或移除待核对项'+offNote+'。';
           }else if(legacyIds.length){
-            info.textContent='当前服务暂不支持分页核对补入分析题（'+legacyIds.map(id=>'AD-'+id).join('、')+'，接口返回 422），已停止'+
-              (confirm?'复制':'预览')+'。请移除待核对项后仅使用最近 4 题'+offNote+'。';
+            info.textContent='当前服务只支持最近 4 题（'+legacyIds.map(id=>'AD-'+id).join('、')+'），已停止'+
+              (confirm?'复制':'预览')+'。请移除待核对项后再试'+offNote+'。';
           }else{
-            info.textContent='未能重新核对补入的分析题（'+failedIds.map(id=>'AD-'+id).join('、')+'），已停止'+
-              (confirm?'复制':'预览')+'。请重试核对后再试'+offNote+'。';
+            info.textContent='未能核对已补入的题目（'+failedIds.map(id=>'AD-'+id).join('、')+'），已停止'+
+              (confirm?'复制':'预览')+'。请重试后再试'+offNote+'。';
           }
           const firstId=allBad[0];
           const target=content.querySelector('[data-vb-scope-toggle="'+firstId+'"]')||
@@ -2583,8 +2710,8 @@ globalThis.ProjectBrief=(()=>{
         const scope=getScope(visit,rowId,true);
         scope.open=!scope.open;
         if(!scope.open){
-          abortPanel(rowId);scope.loading=false;
-          repaintKeepScopeFocus(rowId,{kind:'toggle'},true);
+          abortPanel(rowId);
+          patchRow(rowId,{mode:'panel',focusHint:{kind:'toggle'},triggerEl:toggleBtn,asyncOp:false});
           return;
         }
         const expectedVersion=demoMode?'demo':workspaceState.access.demandVersions?.[rowId];
@@ -2592,9 +2719,9 @@ globalThis.ProjectBrief=(()=>{
         const freshCache=Boolean(scope.pageData&&scope.revision&&scope.total===item.questionTotal&&
           scope.demandVersion===expectedVersion&&scope.segment===expectedSegment&&!scope.error&&!scope.legacy422);
         if(item.questionTotal<=4||freshCache){
-          repaintKeepScopeFocus(rowId,{kind:'toggle'},true);
+          patchRow(rowId,{mode:'panel',focusHint:{kind:'toggle'},triggerEl:toggleBtn,asyncOp:false});
         }else{
-          void loadScopePage(rowId,scope.page||1,{kind:'toggle'});
+          void loadScopePage(rowId,scope.page||1,{kind:'toggle'},toggleBtn);
         }
         return;
       }
@@ -2606,11 +2733,11 @@ globalThis.ProjectBrief=(()=>{
         const targetPage=Number(opBtn.dataset.vbScopePage);
         if(!Number.isSafeInteger(targetPage)||targetPage<1)return;
         const dir=targetPage>(scope.page||1)?1:-1;
-        void loadScopePage(rowId,targetPage,{kind:'page',dir});
+        void loadScopePage(rowId,targetPage,{kind:'page',dir},opBtn);
       }else if(op==='reload'){
-        void loadScopePage(rowId,scope.page||1,{kind:'reload'});
+        void loadScopePage(rowId,scope.page||1,{kind:'reload'},opBtn);
       }else if(op==='retry-verify'){
-        void retryVerifyRow(rowId);
+        void retryVerifyRow(rowId,opBtn);
       }else if(op==='revoke'){
         const key=opBtn.dataset.vbScopeKey;
         if(!key||!scope.picks.has(key))return;
@@ -2618,22 +2745,22 @@ globalThis.ProjectBrief=(()=>{
         scope.picks.delete(key);
         if(!scope.picks.size)scope.verifyError='';
         items[itemIdx]=rebuildItem(items[itemIdx],scope);
-        repaintKeepScopeFocus(rowId,{kind:'revoke',key},true);
+        patchRow(rowId,{mode:'panel',focusHint:{kind:'revoke',key},triggerEl:opBtn,asyncOp:false});
       }else if(op==='reset'){
         reset();
         scope.picks.clear();scope.recheck.clear();scope.verifyError='';
         items[itemIdx]=rebuildItem(items[itemIdx],scope);
-        repaintKeepScopeFocus(rowId,{kind:'toggle'},true);
+        patchRow(rowId,{mode:'panel',focusHint:{kind:'toggle'},triggerEl:opBtn,asyncOp:false});
       }else if(op==='dismiss-recheck'){
         const key=opBtn.dataset.vbScopeKey;
         if(!key)return;
         reset();
         scope.recheck.delete(key);
-        repaintKeepScopeFocus(rowId,{kind:'recheck'},true);
+        patchRow(rowId,{mode:'panel',focusHint:{kind:'recheck'},triggerEl:opBtn,asyncOp:false});
       }else if(op==='clear-recheck'){
         reset();
         scope.recheck.clear();
-        repaintKeepScopeFocus(rowId,{kind:'toggle'},true);
+        patchRow(rowId,{mode:'panel',focusHint:{kind:'toggle'},triggerEl:opBtn,asyncOp:false});
       }
     },{signal});
     root.addEventListener('click',e=>{
@@ -2651,7 +2778,7 @@ globalThis.ProjectBrief=(()=>{
         return void (selected.size||draft.skipped||visit.format!=='brief'?check(false):refresh(true));
       }
       if(op==='confirm')return void check(true);
-      if(op==='close'){reset();paint();copy.focus();return;}
+      if(op==='close'){reset();paint();focusAndReveal(copy);return;}
       if(op==='clear'){selected.clear();visit.emptied=false;visit.pruned=0;selection();return;}
       if(op==='use-page'){
         visit.emptied=false;visit.pruned=0;
@@ -2676,7 +2803,7 @@ globalThis.ProjectBrief=(()=>{
         if(reading||checking||visit.format==='brief')return;
         const rowId=Number(el.dataset.vbScopeJump),targetPage=Number(el.value);
         if(Number.isSafeInteger(rowId)&&Number.isSafeInteger(targetPage)&&targetPage>=1)
-          void loadScopePage(rowId,targetPage,{kind:'jump'});
+          void loadScopePage(rowId,targetPage,{kind:'jump'},el);
         return;
       }
       if(el.hasAttribute('data-vb-scope-pick')){
@@ -2695,8 +2822,8 @@ globalThis.ProjectBrief=(()=>{
           if(!card||baseKeys.has(key)||!pd.range?.revision||pd.range.revision!==scope.revision||
               pd.range.total!==item.questionTotal||!current(card.latestAttempt,item.work.row)||card.latestAttempt.historical){
             el.checked=false;
-            scope.error='当前分页状态已过期，请刷新本页后再勾选。';
-            repaintKeepScopeFocus(rowId,{kind:'reload'},true);
+            scope.error='当前分页已过期，请刷新本页后再勾选。';
+            patchRow(rowId,{mode:'panel',focusHint:{kind:'reload'},triggerEl:el,asyncOp:false});
             return;
           }
           const pos=pd.range.first+idx;
@@ -2710,7 +2837,7 @@ globalThis.ProjectBrief=(()=>{
           if(!scope.picks.size)scope.verifyError='';
         }
         items[itemIdx]=rebuildItem(item,scope);
-        repaintKeepScopeFocus(rowId,{kind:'pick',key},true);
+        patchRow(rowId,{mode:'panel',focusHint:{kind:'pick',key},triggerEl:el,asyncOp:false});
         return;
       }
       if(el===filter){visit.page=0;visit.pruned=0;return void refresh();}
@@ -2739,8 +2866,10 @@ globalThis.ProjectBrief=(()=>{
         const scope=getScope(visit,rowId,false);
         if(scope?.open){
           e.preventDefault();
-          abortPanel(rowId);scope.open=false;scope.loading=false;
-          repaintKeepScopeFocus(rowId,{kind:'toggle'},true);
+          const activeEl=document.activeElement;
+          scope.open=false;
+          abortPanel(rowId);
+          patchRow(rowId,{mode:'panel',focusHint:{kind:'toggle'},triggerEl:activeEl,asyncOp:false});
         }
       }
     },{signal});
