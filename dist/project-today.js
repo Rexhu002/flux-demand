@@ -12,10 +12,310 @@ globalThis.ProjectToday=(()=>{
   const questionScopeKey=()=>[stateKey(),ProjectSpace.userKey?.()||'',reportToday(),
     workspaceState.access?.managementRole||'',Boolean(workspaceState.access?.publicReadOnly),
     Boolean(demoMode)].join('/');
+  function createReviewNavigator() {
+    'use strict';
+
+    var NEXT_BUTTON_ID = 'next-review';
+    var NEXT_BUTTON_LABEL = '下一条待复核';
+    var END_NOTICE_TEXT = '已是最后一条，本批结束';
+    var CONTAINER_STYLE = 'display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:100%';
+    var TITLE_STYLE = 'min-width:0;overflow-wrap:anywhere';
+
+    var state = null;
+
+    function isObject(value) {
+      return value !== null && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    function isNonEmptyString(value) {
+      return typeof value === 'string' && value.trim().length > 0;
+    }
+
+    function isValidPage(value) {
+      return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+    }
+
+    function readIdentity(item) {
+      if (!isObject(item)) {
+        return null;
+      }
+      var project = item.project;
+      var question = item.question;
+      var token = item.token;
+      if (!isNonEmptyString(project) || !isNonEmptyString(question) || !isNonEmptyString(token)) {
+        return null;
+      }
+      return {
+        project: project,
+        question: question,
+        token: token
+      };
+    }
+
+    function sameIdentity(a, b) {
+      return (
+        a.project === b.project &&
+        a.question === b.question &&
+        a.token === b.token
+      );
+    }
+
+    function cloneQueueItem(item) {
+      return {
+        project: item.project,
+        question: item.question,
+        token: item.token,
+        page: item.page === 0 ? 0 : item.page
+      };
+    }
+
+    function reset() {
+      state = null;
+    }
+
+    function start(list, current, scope) {
+      reset();
+
+      if (!Array.isArray(list) || list.length === 0) {
+        return false;
+      }
+      if (!isNonEmptyString(scope)) {
+        return false;
+      }
+
+      var currentId = readIdentity(current);
+      if (!currentId) {
+        return false;
+      }
+
+      var seen = new Map();
+      var currentIndex = -1;
+      var remaining = [];
+
+      for (var i = 0; i < list.length; i++) {
+        if (!(i in list)) {
+          return false;
+        }
+
+        var rawItem = list[i];
+        var itemId = readIdentity(rawItem);
+        if (!itemId) {
+          return false;
+        }
+
+        var page = rawItem.page;
+        if (!isValidPage(page)) {
+          return false;
+        }
+
+        var projectMap = seen.get(itemId.project);
+        if (!projectMap) {
+          projectMap = new Map();
+          seen.set(itemId.project, projectMap);
+        }
+
+        var tokenSet = projectMap.get(itemId.question);
+        if (!tokenSet) {
+          tokenSet = new Set();
+          projectMap.set(itemId.question, tokenSet);
+        }
+
+        if (tokenSet.has(itemId.token)) {
+          return false;
+        }
+        tokenSet.add(itemId.token);
+
+        if (currentIndex === -1 && sameIdentity(itemId, currentId)) {
+          currentIndex = i;
+        }
+
+        if (currentIndex !== -1) {
+          remaining.push({
+            project: itemId.project,
+            question: itemId.question,
+            token: itemId.token,
+            page: page === 0 ? 0 : page
+          });
+        }
+      }
+
+      if (currentIndex === -1) {
+        return false;
+      }
+
+      state = {
+        scope: scope,
+        items: remaining,
+        index: 0,
+        basePosition: currentIndex + 1,
+        total: list.length,
+        inFlight: false,
+        lastAdvanced: null
+      };
+
+      return true;
+    }
+
+    function render(current, scope, title, escape, makeButton) {
+      if (!state || !isNonEmptyString(scope) || scope !== state.scope) {
+        return '';
+      }
+      if (typeof escape !== 'function') {
+        return '';
+      }
+
+      var currentId = readIdentity(current);
+      if (!currentId) {
+        return '';
+      }
+
+      var active = state.items[state.index];
+      if (!active || !sameIdentity(currentId, active)) {
+        return '';
+      }
+
+      var parts = [];
+      if (isNonEmptyString(title)) {
+        var escapedTitle = escape(title);
+        if (typeof escapedTitle !== 'string') {
+          return '';
+        }
+        parts.push('<span style="' + TITLE_STYLE + '">' + escapedTitle + '</span>');
+      }
+
+      var isLast = state.index >= state.items.length - 1;
+      var buttonHtml = '';
+      if (!isLast) {
+        if (typeof makeButton !== 'function') {
+          return '';
+        }
+        buttonHtml = makeButton(NEXT_BUTTON_ID, NEXT_BUTTON_LABEL);
+        if (typeof buttonHtml !== 'string' || buttonHtml.length === 0) {
+          return '';
+        }
+      }
+
+      var position = state.basePosition + state.index;
+      parts.push('<span>待复核 ' + position + '/' + state.total + '</span>');
+
+      if (isLast) {
+        parts.push('<span>' + END_NOTICE_TEXT + '</span>');
+      } else {
+        parts.push(buttonHtml);
+      }
+
+      return '<span data-review-navigator style="' + CONTAINER_STYLE + '">' + parts.join(' ') + '</span>';
+    }
+
+    function advance(current, scope, open) {
+      if (!state) {
+        return false;
+      }
+
+      var session = state;
+      if (session.inFlight) {
+        return false;
+      }
+
+      var currentId = readIdentity(current);
+      if (!isNonEmptyString(scope) || scope !== session.scope || !currentId) {
+        reset();
+        return false;
+      }
+
+      var active = session.items[session.index];
+      if (!active) {
+        reset();
+        return false;
+      }
+
+      if (!sameIdentity(currentId, active)) {
+        if (session.lastAdvanced && sameIdentity(currentId, session.lastAdvanced)) {
+          return false;
+        }
+        reset();
+        return false;
+      }
+
+      if (session.index >= session.items.length - 1) {
+        return false;
+      }
+
+      if (typeof open !== 'function') {
+        reset();
+        return false;
+      }
+
+      var nextIndex = session.index + 1;
+      var nextItem = session.items[nextIndex];
+      if (!nextItem) {
+        reset();
+        return false;
+      }
+
+      var prevIdentity = {
+        project: active.project,
+        question: active.question,
+        token: active.token
+      };
+      var nextPayload = cloneQueueItem(nextItem);
+
+      session.inFlight = true;
+      session.items[session.index] = null;
+      session.index = nextIndex;
+      session.lastAdvanced = prevIdentity;
+
+      var opened = false;
+      try {
+        opened = open(nextPayload) === true;
+      } catch (err) {
+        opened = false;
+      } finally {
+        session.inFlight = false;
+      }
+
+      if (!opened) {
+        if (state === session) {
+          reset();
+        }
+        return false;
+      }
+
+      return true;
+    }
+
+    return {
+      start: start,
+      render: render,
+      advance: advance,
+      reset: reset
+    };
+  }
+
+  const reviewKey=pin=>({project:pin.demandId,question:pin.key,token:pin.receipt});
+  function reviewNavigation(pin,title,makeButton){
+    if(!pin?.fromToday||!hasReturn())return '';
+    return returnTo.review?.render(reviewKey(pin),questionScopeKey(),title,esc,makeButton)||'';
+  }
+  function openNextReview(pin){
+    if(!pin?.fromToday||!hasReturn())return false;
+    const entry=returnTo;
+    return entry.review?.advance(reviewKey(pin),questionScopeKey(),next=>{
+      const row=rows.find(r=>String(r.id)===next.project);
+      if(row?.state!=='实验中'||!ProjectBrief.eligible(row))return false;
+      const href=ProjectSpace.path(row,'experiments','q-'+next.question);
+      if(!ProjectBrief.pinQuestion({demandId:next.project,key:next.question,receipt:next.token}))return false;
+      entry.page=next.page;
+      entry.focus={kind:'link',rowId:next.project,href,title:false};
+      entry.top=null;
+      location.hash=href;
+      return true;
+    })||false;
+  }
   function clearReturnLimit(dropHint=false){
     returnLimitGuard?.abort();
     returnLimitGuard=null;
-    if(dropHint&&returnTo){returnTo.limit=0;returnTo.questionScope='';}
+    if(dropHint&&returnTo){returnTo.review?.reset();returnTo.limit=0;returnTo.questionScope='';}
   }
   function reset(){clearReturnLimit();returnTo=null;liveState=null;}
   function hasReturn(){return Boolean(returnTo&&returnTo.key===stateKey());}
@@ -380,7 +680,7 @@ globalThis.ProjectToday=(()=>{
         if(returnTo!==entry){clearReturnLimit();return;}
         if(root?.hidden||demoMode||questionScopeKey()!==scope){drop();return;}
         const h=location.hash;
-        if(h===expectedHash||isTodayHash(h))return;
+        if(h===(entry.review?entry.focus.href:expectedHash)||isTodayHash(h))return;
         drop();
       },{signal:guardSignal});
       window.addEventListener('pagehide',()=>{
@@ -406,7 +706,20 @@ globalThis.ProjectToday=(()=>{
         limit:keepLimit?questionReturn.limit:0,
         questionScope:keepLimit?mountQuestionScope:''};
       returnTo=entry;
-      if(keepLimit)trackQuestionReturn(entry,questionReturn.hash,location.hash);
+      if(group==='review'&&questionReturn?.pin&&inHost&&!busy&&snapshot?.mode==='attention'&&
+          questionScopeKey()===mountQuestionScope){
+        // Freeze only confirmed question locators in the original filtered order.
+        const list=computeView().visible.flatMap(({row,signals},i)=>{
+          const project=String(row.id);
+          return signals.filter(s=>s.type==='review'&&s.questionKey).map(s=>({
+            project,question:s.questionKey,token:receiptMap.get(project+'/'+s.questionKey),page:Math.floor(i/size)
+          }));
+        });
+        entry.questionScope=mountQuestionScope;
+        entry.review=createReviewNavigator();
+        entry.review.start(list,reviewKey(questionReturn.pin),mountQuestionScope);
+      }
+      if(keepLimit||entry.review)trackQuestionReturn(entry,questionReturn.hash,location.hash);
     }
     function applyReturnScroll(target,pos){
       if(!alive()||!target?.isConnected)return;
@@ -1031,8 +1344,8 @@ globalThis.ProjectToday=(()=>{
               const expectedHash=ProjectSpace.path({id:Number(rowId)},'experiments/q-'+qMatch[1]);
               const checkedCap=snapshot?.mode==='attention'&&snapshot.checked>batch?
                 Math.min(limit,Math.ceil(snapshot.checked/batch)*batch):0;
-              if(pinned&&href===expectedHash&&checkedCap>batch){
-                questionReturn={limit:checkedCap,hash:expectedHash};
+              if(pinned&&href===expectedHash){
+                questionReturn={limit:checkedCap,hash:expectedHash,pin:{demandId:rowId,key:qMatch[1],receipt}};
               }
             }else brief?.clearPin?.();
           }
@@ -1176,5 +1489,5 @@ globalThis.ProjectToday=(()=>{
     render('init');void refresh();
     return {reviews:r=>{review=r;reviewSettled=true;render('async');},corrections:c=>{correction=c;correctionSettled=true;render('async');}};
   }
-  return {slot,rank,mount,reset,hasReturn};
+  return {slot,rank,mount,reset,hasReturn,reviewNavigation,openNextReview};
 })();

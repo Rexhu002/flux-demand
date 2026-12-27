@@ -714,7 +714,9 @@ globalThis.ProjectBrief=(()=>{
       const selectionBar=!past&&selection?'<div class="vb-selection-bar" tabindex="-1"><div class="vb-selection-meta">'+
         '<span class="vb-position-badge">第 '+selection.position+' 题 / 共 '+selection.total+' 题</span>'+
         '<span class="vb-selection-note">仅核对本题，未读取其余题页</span></div>'+
-        '<div class="vb-selection-actions">'+btn('all-questions','查看全部题','outline')+backTodayHtml()+'</div></div>':'';
+        '<div class="vb-selection-actions">'+
+        (globalThis.ProjectToday?.reviewNavigation?.(selectionPin,row.title,(k,t)=>btn(k,t,'outline'))||'')+
+        btn('all-questions','查看全部题','outline')+backTodayHtml()+'</div></div>':'';
       const bodyHtml=a?details(a,past?a.status:q.status,!selector):'<p class="v-dim">'+(past?'暂无分析记录。':'本段尚未收到分析。以前的回传可在“全部历史”中查看。')+'</p>';
       node.innerHTML='<div class="v-line"><h2 tabindex="-1">Agent 分析'+(demoMode?' · 模拟':'')+(!past&&cards.length===1&&q?' · '+esc(label(q)):'')+'</h2><div class="v-tools">'+
         (!past&&!selection&&page>1?btn('prev','上页问题'):'')+(!past&&!selection&&next?btn('next','更多问题'):'')+controls+'</div></div>'+
@@ -963,6 +965,10 @@ globalThis.ProjectBrief=(()=>{
       }
       const key=e.target.closest('[data-vb]')?.dataset.vb;
       if(!key||!safe())return;
+      if(key==='next-review'&&selection&&mode==='current'){
+        if(!globalThis.ProjectToday?.openNextReview?.(selectionPin))e.target.closest('[data-vb]').disabled=true;
+        return;
+      }
       if(key==='back-today'){
         if(globalThis.ProjectSpace?.returnToToday)ProjectSpace.returnToToday();
         else location.hash='#projects';
