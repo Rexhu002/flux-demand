@@ -547,6 +547,7 @@ globalThis.ProjectBrief=(()=>{
     const list=subset.map(w=>w.row);
     const timeout=globalThis.AbortSignal?.any&&AbortSignal.timeout?AbortSignal.any([signal,AbortSignal.timeout(15000)]):signal;
     const [analyses,memory]=await Promise.allSettled([readBrief(list,timeout),FlowMemoryStore.brief(list,timeout)]);
+    if(signal?.aborted)return [];
     const denied=[analyses,memory].some(r=>[401,403].includes(r.reason?.status));
     if(denied)return null;
     const feedback=feedbackRecords();
@@ -600,7 +601,7 @@ globalThis.ProjectBrief=(()=>{
       a.closest('.vb-recap')?'recap':
       a.closest('.vb-measurement')?'measurement':
       a.closest('.vb-actions')?'actions':'content';
-    let seq=0,pending,reading=false,locked=false,needsReload=false,items=[],draft,preview;
+    let seq=0,pending,reading=false,locked=false,needsReload=false,items=[],draft,preview,checking=null;
     let restore=null,restoreCtrl=null,baseX=window.scrollX,baseY=window.scrollY;
     function cancelRestore(){
       restore=null;
@@ -633,17 +634,104 @@ globalThis.ProjectBrief=(()=>{
     filter.value=visit.mode;changed.checked=visit.changed;
     const visible=()=>items.filter(i=>!visit.changed||i.changes.length||i.issue);
     const ready=()=>visible().filter(i=>!i.issue);
+    function viewportBounds(){
+      const bar=document.querySelector('.work>.top');
+      const topBar=bar?Math.max(0,Math.round(bar.getBoundingClientRect().bottom)):0;
+      const vh=Math.min(window.innerHeight,globalThis.visualViewport?.height||window.innerHeight);
+      const safeTop=topBar+8;
+      return {safeTop,safeBottom:Math.max(safeTop+40,Math.floor(vh)-8)};
+    }
+    function revealRange(first,last=first){
+      if(!(first instanceof Element)||!first.isConnected)return;
+      const end=last instanceof Element&&last.isConnected?last:first;
+      const a=first.getBoundingClientRect(),b=end.getBoundingClientRect();
+      if((a.width<=0&&a.height<=0)||(b.width<=0&&b.height<=0))return;
+      const top=Math.min(a.top,b.top),bottom=Math.max(a.bottom,b.bottom);
+      const {safeTop,safeBottom}=viewportBounds();
+      if(top>=safeTop&&bottom<=safeBottom)return;
+      if(bottom-top<=safeBottom-safeTop){
+        if(top<safeTop)window.scrollBy({top:top-safeTop,behavior:'instant'});
+        else if(bottom>safeBottom)window.scrollBy({top:bottom-safeBottom,behavior:'instant'});
+      }else if(b.height<=safeBottom-safeTop){
+        if(b.top<safeTop)window.scrollBy({top:b.top-safeTop,behavior:'instant'});
+        else if(b.bottom>safeBottom)window.scrollBy({top:b.bottom-safeBottom,behavior:'instant'});
+      }else if(a.top<safeTop||a.bottom>safeBottom){
+        window.scrollBy({top:a.top-safeTop,behavior:'instant'});
+      }
+    }
+    function hadCheckFocus(){
+      const active=document.activeElement;
+      return !active||active===document.body||active===document.documentElement||
+        review.contains(active)||info.contains(active);
+    }
+    function endCheck(){
+      checking=null;preview=null;review.hidden=true;review.replaceChildren();
+    }
     function reset(keepRestore=false){
       if(!keepRestore)cancelRestore();
-      pending?.abort();seq++;preview=null;review.hidden=true;review.replaceChildren();
+      pending?.abort();seq++;endCheck();
     }
     function begin(keepRestore=false){
       reset(keepRestore);pending=new AbortController();
       const ticket=seq;
       const safe=()=>!locked&&ticket===seq&&live()&&briefVisit===visit&&!document.hidden&&today===reportToday();
-      const request=globalThis.AbortSignal?.any?AbortSignal.any([signal,pending.signal]):signal;
+      const request=globalThis.AbortSignal?.any?AbortSignal.any([signal,pending.signal]):pending.signal;
+      if(!globalThis.AbortSignal?.any)signal.addEventListener('abort',()=>pending.abort(),{once:true,signal:pending.signal});
       copy.disabled=all.disabled=true;
       return {safe,request,ticket};
+    }
+    function startCheck(ticket,confirm,total,statusText,detailText){
+      const hint=selected.size?'可按 Esc 或点击“取消核对”停止，保留已选 '+selected.size+' 项。':
+        '可按 Esc 或点击“取消核对”停止，保留当前范围与页面。';
+      if(confirm){
+        info.textContent=statusText;
+        review.innerHTML='<div class="vb-content"><div class="v-line"><h2>正在核对'+formats[visit.format]+' · '+total+' 项</h2>'+
+          btn('cancel-check','取消核对','outline')+'</div><p data-vb-check-note></p><small>'+hint+'</small></div>';
+        const note=review.querySelector('[data-vb-check-note]');
+        note.textContent=detailText;
+        review.hidden=false;
+        const cancelBtn=review.querySelector('[data-vb=cancel-check]');
+        checking={ticket,confirm,note,cancelBtn};
+        revealRange(info,review);
+        if(!document.querySelector('dialog[open]'))cancelBtn?.focus({preventScroll:true});
+      }else{
+        info.innerHTML='<div class="v-line"><div><div data-vb-check-note></div><small>'+hint+'</small></div>'+
+          btn('cancel-check','取消核对','outline')+'</div>';
+        const note=info.querySelector('[data-vb-check-note]');
+        note.textContent=statusText;
+        const cancelBtn=info.querySelector('[data-vb=cancel-check]');
+        checking={ticket,confirm,note,cancelBtn};
+        revealRange(info);
+        if(!document.querySelector('dialog[open]'))cancelBtn?.focus({preventScroll:true});
+      }
+    }
+    function setCheckProgress(statusText,detailText){
+      if(!checking)return;
+      if(checking.confirm){
+        info.textContent=statusText;
+        checking.note.textContent=detailText;
+      }else{
+        checking.note.textContent=statusText;
+      }
+    }
+    function cancelCheck(){
+      if(!checking||!mounted()||document.hidden)return;
+      if(locked||!live()||briefVisit!==visit||today!==reportToday())return staleAuth();
+      const keepFocus=hadCheckFocus();
+      reset();
+      controls();
+      const count=selected.size;
+      info.textContent=count?'已取消核对，保留已选 '+count+' 项。可再次预览并确认。':
+        '已取消核对，保留当前范围与页面。可再次预览并确认。';
+      if(keepFocus){
+        const target=!copy.disabled?copy:get('[data-vb=read]');
+        if(target){
+          target.focus({preventScroll:true});
+          revealRange(info,target);
+          return;
+        }
+      }
+      revealRange(info);
     }
     function lockControls(){
       copy.disabled=all.disabled=changed.disabled=filter.disabled=get('[data-vb=clear]').disabled=true;
@@ -658,6 +746,7 @@ globalThis.ProjectBrief=(()=>{
       if(briefVisit!==visit){selected.clear();visit.emptied=false;visit.pruned=0;}
       info.textContent=message;
       controls();lockControls();
+      if(mounted())revealRange(info);
     }
     function staleAuth(){
       halt(allowed()?'权限或视图已变化，已停止当前操作。请点击“重新读取”核对。':'登录或权限已变化，请刷新工作台。',false);
@@ -783,24 +872,47 @@ globalThis.ProjectBrief=(()=>{
       if(!draft.count||draft.skipped||before.signature!==draft.signature)info.textContent='内容有更新，请核对后再复制。';
       else await write(draft,safe);
     }
-    function display(result,message){
+    function display(result,message,moveFocus=false){
       preview=result;
       info.textContent=message||'请核对下方草稿，确认后复制。';
-      if(!result.count){info.textContent='本次没有可核对的项目，请重新读取。';return;}
+      if(!result.count){
+        preview=null;review.hidden=true;review.replaceChildren();
+        info.textContent='本次没有可核对的项目，请重新读取。';
+        const target=!copy.disabled?copy:get('[data-vb=read]');
+        if(moveFocus&&target){
+          target.focus({preventScroll:true});
+          revealRange(info,target);
+        }else revealRange(info);
+        return;
+      }
       review.innerHTML='<div class="v-line"><h2>'+formats[visit.format]+' · '+result.count+' 项</h2>'+btn('close','返回列表')+'</div>'+
         '<pre tabindex="0"></pre><div class="v-line">'+(result.skipped?
           '<label class="vb-choice vb-check"><input type="checkbox" data-vb-skip>确认跳过 '+result.skipped+' 个未核对项目</label>':
           '<small>复制前会再次核对项目和分析版本。</small>')+btn('confirm','确认复制','primary',!!result.skipped)+'</div>';
       review.querySelector('pre').textContent=result.text;
-      review.hidden=false;review.scrollIntoView({block:'nearest'});
+      review.hidden=false;
+      revealRange(info,review);
+      if(moveFocus)review.querySelector('pre')?.focus({preventScroll:true});
     }
-    async function verifyBatch(list,start){
+    async function verifyBatch(list,start,abortSignal){
+      if(abortSignal?.aborted)return 'aborted';
       let latest;
       try{
-        latest=await workspaceRequest('GET',undefined,start.projection==='reporting'?'reporting':'work');
+        const req=workspaceRequest('GET',undefined,start.projection==='reporting'?'reporting':'work');
+        latest=await new Promise((resolve,reject)=>{
+          if(abortSignal?.aborted)return reject(Object.assign(Error('aborted'),{name:'AbortError'}));
+          const onAbort=()=>reject(Object.assign(Error('aborted'),{name:'AbortError'}));
+          abortSignal?.addEventListener('abort',onAbort,{once:true});
+          req.then(
+            data=>{abortSignal?.removeEventListener('abort',onAbort);resolve(data);},
+            error=>{abortSignal?.removeEventListener('abort',onAbort);reject(error);}
+          );
+        });
       }catch(error){
+        if(abortSignal?.aborted)return 'aborted';
         return [401,403].includes(error.status)?'denied':'error';
       }
+      if(abortSignal?.aborted)return 'aborted';
       const access=latest?.access;
       if(!access||access.restricted||access.publicReadOnly||
           access.preferenceOwner!==start.access?.preferenceOwner||
@@ -835,12 +947,18 @@ globalThis.ProjectBrief=(()=>{
       if(!subset.length)return;
       const {request,safe,ticket}=begin(),start=workspaceState;
       const scope=selected.size?'已选项目':visit.changed?'本页变化':'本页';
+      const batches=Math.ceil(subset.length/size);
+      const statusText=i=>'正在核对项目、跟进与分析版本… '+i+'/'+subset.length+
+        (batches>1?'（第 '+(Math.floor(i/size)+1)+'/'+batches+' 批）':'');
+      const detailText=i=>batches>1?'正在核对第 '+(Math.floor(i/size)+1)+'/'+batches+' 批（已完成 '+i+'/'+subset.length+' 项），核对通过后才会复制。':
+        '正在核对 '+i+'/'+subset.length+' 项，核对通过后才会复制。';
+      startCheck(ticket,confirm,subset.length,statusText(0),detailText(0));
       const fresh=[];
       for(let i=0;i<subset.length;i+=size){
         if(!safe()){stale(ticket);return;}
         const slice=subset.slice(i,i+size);
         if(!slice.every(w=>rows.includes(w.row)&&eligible(w.row))){syncVisit();return ProjectSpace.render();}
-        info.textContent='正在核对项目、跟进与分析版本… '+i+'/'+subset.length;
+        if(i>0)setCheckProgress(statusText(i),detailText(i));
         const chunk=await batch(slice,visit.format,today,request);
         if(!safe()){stale(ticket);return;}
         if(!chunk)return ended();
@@ -854,26 +972,50 @@ globalThis.ProjectBrief=(()=>{
       const result=assemble(report,selected.size||report.length,visit.format,today,scope);
       if(confirm&&result.signature===before.signature&&result.count){
         if(!demoMode&&subset.length>size){
-          info.textContent='正在复核已选项目状态…';
-          const verdict=await verifyBatch(report.filter(i=>!i.issue).map(i=>i.work),start);
+          setCheckProgress('正在复核已选项目状态…（'+result.count+'/'+subset.length+'）',
+            '正在复核工作区项目状态（已核对 '+result.count+'/'+subset.length+' 项），完成前不会复制。');
+          const verdict=await verifyBatch(report.filter(i=>!i.issue).map(i=>i.work),start,request);
           if(!safe()){stale(ticket);return;}
+          if(verdict==='aborted')return;
           if(verdict==='denied')return ended();
           if(workspaceState!==start||!subset.every(w=>rows.includes(w.row)&&eligible(w.row))){
             syncVisit();return ProjectSpace.render();
           }
           if(verdict!=='ok'){
-            needsReload=true;paint();
+            const keepFocus=hadCheckFocus();
+            needsReload=true;
+            endCheck();
+            paint();
             info.textContent=verdict==='changed'?
               '已选项目或跟进刚有变化，已停止复制。请点击“重新读取”核对最新选择后再复制。':
               '未能复核已选项目状态，已停止复制。请重新核对或点击“重新读取”。';
+            const target=verdict==='changed'?get('[data-vb=read]'):copy;
+            if(keepFocus&&target&&!target.disabled){
+              target.focus({preventScroll:true});
+              revealRange(info,target);
+            }else revealRange(info);
             return;
           }
         }
+        // Once clipboard writing starts, cancellation is no longer available.
+        const keepFocus=hadCheckFocus();
+        endCheck();
         paint();
+        copy.disabled=true;
+        info.textContent='正在写入剪贴板…';
         await write(result,safe);
+        if(safe()){
+          controls();
+          if(keepFocus&&!info.querySelector('textarea')&&hadCheckFocus()){
+            copy.focus({preventScroll:true});
+            revealRange(info,copy);
+          }else revealRange(info);
+        }else stale(ticket);
       }else{
+        const keepFocus=hadCheckFocus();
+        endCheck();
         paint();
-        display(result,confirm?'内容有更新，请重新核对后再复制。':'');
+        display(result,confirm?'内容有更新，请重新核对后再复制。':'',keepFocus);
       }
     }
     function selection(){
@@ -912,6 +1054,7 @@ globalThis.ProjectBrief=(()=>{
         if(op==='read'&&allowed())return void ProjectSpace.render();
         return staleAuth();
       }
+      if(op==='cancel-check')return void cancelCheck();
       if(op==='copy'){
         if(visit.emptied&&!selected.size)return;
         return void (selected.size||draft.skipped||visit.format!=='brief'?check(false):refresh(true));
@@ -947,6 +1090,13 @@ globalThis.ProjectBrief=(()=>{
       visit.pruned=0;
       selection();
       if(el!==all)get('[data-vb-id="'+ids[0]+'"]')?.focus({preventScroll:true});
+    },{signal});
+    document.addEventListener('keydown',e=>{
+      if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+      if(!checking||!mounted()||document.hidden)return;
+      if(document.querySelector('dialog[open]')||document.body.classList.contains('navopen'))return;
+      e.preventDefault();
+      cancelCheck();
     },{signal});
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden){if(!locked){reset();items=[];info.replaceChildren();content.replaceChildren();copy.disabled=true;}}

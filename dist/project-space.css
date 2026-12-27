@@ -216,6 +216,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   .v-recent-grid{overflow-x:auto;padding:4px 3px;scroll-snap-type:x proximity;scroll-padding-inline:3px}
   .v-recent-item{flex:0 0 min(87%,245px);scroll-snap-align:start}
   .v-recent-item:only-child{flex-basis:100%}
+  #project-space .v-recent-grid .v-recent-item.v-recent-offscreen{min-height:0;max-height:var(--v-recent-visible-h);overflow:hidden;overflow:clip}
   .v-recent{gap:8px}
   .v-table-head{display:none}
   .v-table-row{grid-template-columns:minmax(0,1fr) auto;margin:0 12px 10px;padding:12px;gap:6px 8px;border:1px solid var(--vline);border-radius:10px;background:var(--surface)}
