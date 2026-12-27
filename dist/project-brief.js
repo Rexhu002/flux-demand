@@ -162,7 +162,140 @@ globalThis.ProjectBrief=(()=>{
   }
   const scrollHintTexts={right:'可左右滑动或按方向键查看',both:'左右滑动或按方向键查看各列',left:'已到最右，可向左滑动返回'};
   const scrollControllers=new WeakMap();
+  const scrollSteps=new WeakMap();
   let pendingDialogScan=false;
+  function measureCellInk(cell,rect,originX){
+    let inkL=Infinity,inkR=-Infinity;
+    if(typeof document.createRange==='function'){
+      const range=document.createRange();
+      range.selectNodeContents(cell);
+      for(const r of range.getClientRects()){
+        if(r.width>0){
+          const l=r.left-originX,ri=r.right-originX;
+          if(l<inkL)inkL=l;
+          if(ri>inkR)inkR=ri;
+        }
+      }
+    }
+    if(!Number.isFinite(inkL)){inkL=rect.left-originX;inkR=rect.right-originX;}
+    return [inkL,inkR];
+  }
+  function getScrollStops(region){
+    const maxScroll=Math.max(0,region.scrollWidth-region.clientWidth);
+    if(maxScroll<=1||region.clientWidth<=0)return [0];
+    const box=region.getBoundingClientRect();
+    const csRegion=getComputedStyle(region);
+    const borderL=parseFloat(csRegion.borderLeftWidth)||region.clientLeft||0;
+    const borderR=parseFloat(csRegion.borderRightWidth)||0;
+    const vpLeft=box.left+(region.clientLeft||borderL);
+    const innerWidth=Math.min(region.clientWidth,Math.max(0,box.width-borderL-borderR));
+    const originX=vpLeft-region.scrollLeft;
+    const tbl=region.querySelector('table');
+    const cols=new Map();
+    let stickyOcc=0;
+    if(tbl){
+      for(const row of tbl.rows){
+        let colIdx=0;
+        for(const cell of row.cells){
+          const span=cell.colSpan||1;
+          const rect=cell.getBoundingClientRect();
+          if(rect.width>0||rect.height>0){
+            const cs=getComputedStyle(cell);
+            const stickyLeft=cs.position==='sticky'&&cs.left!=='auto'?parseFloat(cs.left):NaN;
+            if(Number.isFinite(stickyLeft)){
+              const occ=Math.max(0,stickyLeft+rect.width);
+              if(occ>stickyOcc)stickyOcc=occ;
+            }else if(span===1){
+              const [inkL,inkR]=measureCellInk(cell,rect,originX);
+              let entry=cols.get(colIdx);
+              if(!entry){
+                entry={inkL,inkR,cells:[[inkL,inkR]]};
+                cols.set(colIdx,entry);
+              }else{
+                if(inkL<entry.inkL)entry.inkL=inkL;
+                if(inkR>entry.inkR)entry.inkR=inkR;
+                entry.cells.push([inkL,inkR]);
+              }
+            }
+          }
+          colIdx+=span;
+        }
+      }
+    }
+    const usable=innerWidth-stickyOcc;
+    if(!cols.size||usable<=8){
+      const step=Math.max(48,Math.round(Math.max(innerWidth*0.55,usable*0.75)));
+      const fallback=[0];
+      for(let x=step;x<maxScroll-1.5;x+=step)fallback.push(x);
+      fallback.push(maxScroll);
+      return fallback;
+    }
+    const ordered=[...cols.entries()].sort((a,b)=>a[0]-b[0]).map(([,c])=>c);
+    const clamp=x=>Math.max(0,Math.min(maxScroll,x));
+    const bestRange=(l,r)=>{
+      for(const pad of [1.5,0.5,0]){
+        const lo=r+pad-innerWidth,hi=l-pad-stickyOcc;
+        if(lo<=hi)return [lo,hi];
+      }
+      return null;
+    };
+    const intervals=[];
+    const addSpan=(l,r)=>{
+      const found=bestRange(l,r);
+      if(!found)return false;
+      const [lo,hi]=found;
+      if((lo<=0&&hi>=0)||(lo<=maxScroll&&hi>=maxScroll))return true;
+      const cLo=clamp(lo),cHi=clamp(hi);
+      if(cLo<=cHi)intervals.push([cLo,cHi]);
+      return true;
+    };
+    for(const c of ordered){
+      if(addSpan(c.inkL,c.inkR))continue;
+      for(const [cl,cr] of c.cells)addSpan(cl,cr);
+      const start=clamp(c.inkL-stickyOcc),end=clamp(c.inkR-innerWidth);
+      const step=Math.max(24,Math.floor(usable*0.75));
+      for(let x=start;x<end-1;x+=step)intervals.push([x,x]);
+      intervals.push([end,end]);
+    }
+    intervals.sort((a,b)=>a[1]-b[1]||a[0]-b[0]);
+    const pick=(lo,hi)=>{
+      const cLo=Math.ceil(lo),fHi=Math.floor(hi);
+      let s;
+      if(cLo<=fHi){
+        const minS=Math.max(cLo,Math.min(fHi,2));
+        const maxS=Math.min(fHi,Math.max(minS,Math.floor(maxScroll)-2));
+        s=Math.round((minS+maxS)/2);
+      }else{
+        s=Math.round((lo+hi)/2);
+      }
+      return clamp(s);
+    };
+    const stops=[0];
+    let curLo=null,curHi=null;
+    const flush=()=>{
+      if(curLo===null)return;
+      const s=pick(curLo,curHi);
+      const prev=stops[stops.length-1];
+      if(s>(prev===0?1:prev+0.6)&&s<maxScroll-1)stops.push(s);
+      curLo=curHi=null;
+    };
+    for(const [lo,hi] of intervals){
+      if(curLo===null){
+        curLo=lo;curHi=hi;
+      }else{
+        const nLo=Math.max(curLo,lo),nHi=Math.min(curHi,hi);
+        if(Math.ceil(nLo)<=Math.floor(nHi)){
+          curLo=nLo;curHi=nHi;
+        }else{
+          flush();
+          curLo=lo;curHi=hi;
+        }
+      }
+    }
+    flush();
+    stops.push(maxScroll);
+    return stops;
+  }
   function getHintElement(region,create){
     const next=region.nextElementSibling;
     if(next?.matches?.('[data-vb-scroll-hint]'))return next;
@@ -181,6 +314,7 @@ globalThis.ProjectBrief=(()=>{
     const maxScroll=Math.max(0,region.scrollWidth-region.clientWidth);
     const overflows=region.clientWidth>0&&maxScroll>1;
     if(!overflows){
+      scrollSteps.delete(region);
       if(region.hasAttribute('data-vb-scroll'))region.removeAttribute('data-vb-scroll');
       const bar=getHintElement(region,false);
       if(bar&&!bar.hidden){
@@ -210,12 +344,16 @@ globalThis.ProjectBrief=(()=>{
     const clear=()=>{
       if(raf){cancelAnimationFrame(raf);raf=0;}
       ro?.disconnect();
+      for(const region of regions)scrollSteps.delete(region);
       regions=[];
     };
     const updateAll=()=>{
       raf=0;
       if(signal?.aborted||!host.isConnected)return;
-      for(const region of regions)syncScrollRegion(region);
+      for(const region of regions){
+        scrollSteps.delete(region);
+        syncScrollRegion(region);
+      }
     };
     const schedule=()=>{if(!raf&&!signal?.aborted)raf=requestAnimationFrame(updateAll);};
     const ro=typeof ResizeObserver==='function'?new ResizeObserver(schedule):null;
@@ -230,12 +368,33 @@ globalThis.ProjectBrief=(()=>{
         syncScrollRegion(region);
       }
     };
+    const cancelStep=e=>{
+      const reg=e.target instanceof Element?e.target.closest('.vb-scroll'):null;
+      if(reg)scrollSteps.delete(reg);
+    };
+    for(const type of ['pointerdown','touchstart','wheel','keydown'])
+      host.addEventListener(type,cancelStep,{capture:true,passive:true,signal});
+    host.addEventListener('scrollend',e=>{
+      if(e.target instanceof Element&&e.target.matches('.vb-scroll'))scrollSteps.delete(e.target);
+    },{capture:true,passive:true,signal});
     host.addEventListener('scroll',e=>{
-      if(e.target instanceof Element&&e.target.matches('.vb-scroll'))syncScrollRegion(e.target);
+      if(!(e.target instanceof Element&&e.target.matches('.vb-scroll')))return;
+      const pending=scrollSteps.get(e.target);
+      if(pending){
+        const cur=e.target.scrollLeft;
+        const arrived=Math.abs(cur-pending.target)<=1;
+        const reversed=pending.dir>0?cur<pending.last-1||cur>pending.target+1:cur>pending.last+1||cur<pending.target-1;
+        if(arrived||reversed)scrollSteps.delete(e.target);
+        else pending.last=cur;
+      }
+      syncScrollRegion(e.target);
     },{capture:true,passive:true,signal});
     host.addEventListener('toggle',e=>{
       if(e.target instanceof HTMLDetailsElement){
-        for(const region of e.target.querySelectorAll('.vb-scroll'))syncScrollRegion(region);
+        for(const region of e.target.querySelectorAll('.vb-scroll')){
+          scrollSteps.delete(region);
+          syncScrollRegion(region);
+        }
         schedule();
       }
     },{capture:true,signal});
@@ -246,10 +405,32 @@ globalThis.ProjectBrief=(()=>{
       if(!region?.matches?.('.vb-scroll'))return;
       const dir=Number(stepBtn.dataset.vbScrollStep)||0;
       if(!dir)return;
-      const delta=Math.max(100,Math.round(region.clientWidth*0.55));
+      const stops=getScrollStops(region),maxScroll=stops[stops.length-1];
+      if(maxScroll<=1)return;
+      const cur=region.scrollLeft,now=globalThis.performance?.now?.()??Date.now();
+      const pending=scrollSteps.get(region);
+      let base=cur;
+      if(pending&&now-pending.at<650&&pending.maxScroll===maxScroll&&Math.abs(cur-pending.target)>1&&
+        (pending.dir>0?cur>=pending.start-1&&cur<=pending.target+1:cur<=pending.start+1&&cur>=pending.target-1)){
+        if(dir===pending.dir)base=pending.target;
+      }else if(pending){
+        scrollSteps.delete(region);
+      }
+      let target;
+      if(dir>0){
+        target=stops.find(s=>s>base+0.6);
+        if(target===undefined)target=maxScroll;
+      }else{
+        for(let i=stops.length-1;i>=0;i--){
+          if(stops[i]<base-0.6){target=stops[i];break;}
+        }
+        if(target===undefined)target=0;
+      }
       const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      if(typeof region.scrollBy==='function')region.scrollBy({left:dir*delta,behavior:reduced?'instant':'smooth'});
-      else region.scrollLeft+=dir*delta;
+      if(!reduced&&Math.abs(target-cur)>0.5)scrollSteps.set(region,{start:cur,last:cur,target,dir,maxScroll,at:now});
+      else scrollSteps.delete(region);
+      if(typeof region.scrollTo==='function')region.scrollTo({left:target,behavior:reduced?'instant':'smooth'});
+      else region.scrollLeft=target;
       if(reduced)syncScrollRegion(region);
     },{signal});
     if(!ro)window.addEventListener('resize',schedule,{passive:true,signal});
