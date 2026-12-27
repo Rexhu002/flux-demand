@@ -22,6 +22,8 @@
 
 Node 24.23.0，隔离临时库和模拟数据。`node --test --test-concurrency=3 tests/question-decisions.test.mjs tests/decision-review.test.mjs tests/review-*.test.mjs tests/project-cli.test.mjs tests/agent-evidence.test.mjs tests/project-impact.test.mjs` 通过 185 项。包含同名问题、多个来源、历史补传、分页、重启、并发撤权、决定更正和撤回、主指标与分段变更、跨公司、旧读应用及 CLI 回环请求。复现三期方案引用和中途转私密，验证替代决定隔离及 18 个版本翻页时等量更换引用导致旧页失效。
 
+首次全量检查在 `06:27:31.592Z` 命中[提醒隔离用例](../../tests/review-events.test.mjs)的误报。时间戳恰好含有被排除的指标值 `31.5`。用同一毫秒稳定复现后，改为严格断言创建时间，再检查其余字段，未改提醒逻辑。在临时副本的证据中注入数值 `31.5` 仍能检出。上述 185 项已重新通过。
+
 另在隔离库模拟 801 条手记和 4,002 份分析回执，确认首尾页都按原回执索引批量核对。用 `7e346098672a7a25b72e562d05eb9e0c09d81bbe` 的模拟数据库试过升级、停用、回退、再授权。除显式调整的应用授权表，42 张表内容一致。最终提交的完整回归、解压包、组合演练及 GitHub 检查以对应 PR 为准。真实公司数据与生产环境未验证。
 
 ## 下一步

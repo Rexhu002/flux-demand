@@ -26,8 +26,8 @@ const events=(h,account,company)=>json(h.call(path,null,account,company));
 const action=(item,op)=>({eventId:item.eventId,version:item.version,op});
 const remove=n=>({op:'withdraw',id:n.id,baseVersion:n.version});
 const count=h=>h.sql('SELECT count(*) n FROM project_review_events')[0].n;
-async function check(h,expected=0){
-  const result=await tickProjectReviews(h.db,h.env);
+async function check(h,expected=0,now){
+  const result=await tickProjectReviews(h.db,h.env,now);
   assert.equal(result.errors,0);
   assert.equal(result.created,expected);
 }
@@ -410,9 +410,12 @@ test('a linked decision uses paired observations for its reminder, never the ind
   await h.save({...initial,weeklyNotes});
   await check(h);h.restart();
   await h.save({...experiment({did:false,last:7}),weeklyNotes});
-  await check(h,1);h.restart();await check(h);
-  const {items:[event]}=await events(h);
+  // A real tick at :31.592 used to match the independent metric 31.5.
+  const scheduled=day(8)+'T06:27:31.592Z';
+  await check(h,1,Date.parse(scheduled));h.restart();await check(h);
+  const {items:[{created,...event}]}=await events(h);
   assert.equal(count(h),1);
+  assert.equal(created,scheduled);
   assert.equal(event.evidence.decision.id,decision.id);
   assert.equal(event.note.id,action.id);
   assert.equal(event.evidence.coverage.pairedDays,3);
