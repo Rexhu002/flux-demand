@@ -1,3 +1,4 @@
+import {workspaceRoute,workspaceContinuity} from './workspace-continuity.mjs';
 import {isProjectHistoryView,projectHistoryApi,projectHistoryPolicy} from './project-history.mjs';
 import {reviewEventsApi,reviewDeliveryEnabled} from './review-events.mjs';
 import {projectMemoryApi,projectTurnCurrent} from './project-memory.mjs';
@@ -197,6 +198,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
         (verified.owner&&env.FLOWDESK_OWNER_DISPLAY_NAME?.trim())||verified.displayName?.trim()||verified.subject,
       roles:verified.owner?['超级管理员']:[...new Set(companyGrants.map(e=>e.roleName).filter(Boolean))].sort()
     };
+    if(workspaceRoute(url.pathname))return await workspaceContinuity(request,db,env,companyId,manager);
     function useOwnerDirectoryName(directory){
       if(!verified.owner||verified.issuer==='local')return;
       const person=directory.people.find(p=>p.id===verified.subject);

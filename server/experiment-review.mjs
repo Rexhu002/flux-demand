@@ -3,6 +3,8 @@
 import '../dist/team-policy.js';
 import '../dist/project-docs.js';
 import '../dist/experiment-core.js';
+// ProjectFocus snapshots the state vocabulary at module initialization.
+import '../dist/agent-intent.js';
 import '../dist/project-focus.js';
 import {agentSourceGuard} from './analysis-questions.mjs';
 import {offerCheck,readReviewCheck,reviewCheckFor} from './review-checks.mjs';
@@ -110,7 +112,7 @@ function evaluateReview(record,snapshot,active,apps,app,verification){
     message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
 }
 
-export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,prepare=false,materials=false,lookupNotes=false,includeLead=false,apps,env={},now=Date.now()}){
+export async function readReview(db,{company,id,scope,principal,workspaceComparison=false,shared=false,thread,sequences,prepare=false,materials=false,lookupNotes=false,includeLead=false,apps,env={},now=Date.now()}){
   const {stamp,segment}=reviewFence(company);
   const {results:[record]}=await db.prepare(`SELECT ${stamp} stamp,${segment} segment,d.record_version version,
       json_remove(d.payload,'$.segmentHistory','$.projectDocs','$.reportReferences','$.logs') payload,
@@ -185,6 +187,9 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
       labels={control:names('control'),treatment:names('treatment')};
     }
   }
-  return {result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,
+  // The signed-in Workspace may ask for a factual comparison without a
+  // reminder. Keep the service result and the ready-note gate untouched.
+  const comparison=workspaceComparison?prepareReviewDraft(stage,run,coverage):null;
+  return {...(comparison?{comparison}:{}),result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,
     ...(materials?{materialsGuard:finalGuard,definition:[watchKey,binding],memorySegment:experiment?.segment??null}:{})};
 }
