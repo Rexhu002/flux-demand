@@ -33,10 +33,10 @@ function scopeLines(analysis,placements,excluded){
 // Derive both the preview and its saved Markdown from a single checked read.
 // A measurement fingerprint is deliberately separate from the internal DB fence.
 export async function workspaceReport(db,scope,project,conditions={},saved=false){
-  let stamp;
-  const verify=(proof,version)=>{
+  let stamp,armVersion;
+  const verify=(proof,version,arms)=>{
     if(version!==project.version)conflict('项目已更新，请重新分析。');
-    stamp=proof;
+    stamp=proof;armVersion=arms;
   };
   const {selection,analysis}=saved?
     {selection:conditions,analysis:await workspaceAnalysis(db,scope,conditions,verify)}:
@@ -49,5 +49,5 @@ export async function workspaceReport(db,scope,project,conditions={},saved=false
     lines.push('### 探索性筛选',...scopeLines(analysis,selection.placements.length?selection.placements:places,selection.excluded));
   }
   lines.push('数据版本 `'+analysis.dataVersion+'`');
-  return {stamp,report:{projectId:project.id,projectVersion:project.version,selection,analysis,markdown:lines.join('\n')}};
+  return {stamp,armVersion,report:{projectId:project.id,projectVersion:project.version,selection,analysis,markdown:lines.join('\n')}};
 }

@@ -53,12 +53,20 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
 
   const page=['q','limit','offset'];
   const projects=[...page,'mine','projectId'];
-  const turn=['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt'];
+  const turn=['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite'];
   const post=async(endpoint,op,input,allowed)=>request(endpoint,{}, {op,...fields(input,allowed)});
+  const positive=n=>Number.isSafeInteger(n)&&n>0;
+  const docId=id=>typeof id==='string'&&/^[-a-zA-Z0-9_]{1,64}$/.test(id)&&id!=='new';
   const project=(input,allowed)=>{
     const data=fields(input,['projectId',...allowed]);
-    if(!Number.isSafeInteger(data.projectId)||data.projectId<1)invalid();
+    if(!positive(data.projectId))invalid();
     return data;
+  };
+  const prdView=async(view,input,params=[])=>{
+    const data=project(input,['id',...params]);
+    if(!docId(data.id)||view==='compare'&&(!positive(data.from)||!positive(data.to))||
+      data.limit!==undefined&&!positive(data.limit)||data.before!==undefined&&!positive(data.before))invalid();
+    return request('prds',{view,...data});
   };
   const prd=async(op,input)=>{
     const data=project(input,['change','source',...(op==='apply'?['approval','confirmed','eventId']:[])]);
@@ -71,6 +79,12 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     const body=fields(input,['id','revision',...allowed]);
     if(!body.id||!Number.isSafeInteger(body.revision)||body.revision<1||
       (op==='ask'&&(!body.token||!body.eventId))||(op==='note'&&!body.eventId))invalid();
+    if(body.rewrite!==undefined){
+      const ref=project(body.rewrite,['id','version','line']);
+      if(!docId(ref.id)||!positive(ref.version)||!positive(ref.line)||body.excerpt!==undefined||
+        body.includeHistory||body.includeDraft||body.includeNextStep||body.includeAnalysis)invalid();
+      body.rewrite=ref;
+    }
     return request('threads',{}, {op,...body});
   };
   const file=async({id,version}={},download=false)=>{
@@ -82,6 +96,9 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     listDocuments:async(filters={})=>request('projects',{view:'documents',...fields(filters,projects)}),
     readDocument:async({projectId,id,version}={})=>request('projects',{view:'document',projectId,id,version}),
     listPrds:async input=>request('prds',project(input,['q'])),
+    listPrdVersions:input=>prdView('versions',input,['limit','before']),
+    comparePrdVersions:input=>prdView('compare',input,['from','to']),
+    listPrdAnalyses:input=>prdView('analyses',input),
     analyzeExperiment:async input=>request('analysis',{},project(input,['selection'])),
     // Show the proposed document and diff before asking for confirmation.
     // Pass the original input, matching approval and one stable eventId on apply.

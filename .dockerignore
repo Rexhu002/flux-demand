@@ -450,3 +450,10 @@
 !tests/workspace-prd.test.mjs
 !tests/workspace-desk.test.mjs
 !tests/workspace-authoring.test.mjs
+!drizzle/0041_workspace_quotes.sql
+!server/workspace-versions.mjs
+!server/workspace-quote.mjs
+!tests/workspace-versions.test.mjs
+!tests/workspace-quote.test.mjs
+!tests/workspace-revisions.test.mjs
+!server/workspace-citations.mjs

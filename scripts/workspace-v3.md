@@ -1,4 +1,4 @@
-# Workspace V3.1 接入与验收
+# Workspace V3.2 接入与验收
 
 本版为用户会话增加服务端存储、个人文件、项目目录和公司模型问答。前端可以渐进接入。[无状态客户端](../adapters/workspace/client.mjs)只访问同源服务，在公司空间内按当前登录者授权。旧版项目助理及单轮临时模式保持原样。不会迁移已消失的临时对话。
 
@@ -38,9 +38,25 @@ node adapters/workspace/desk.mjs interpret 7 demo '排除异常日后结论如�
 ```
 
 - 两者都先创建个人会话，展示准备发送的内容。键入 `SEND` 才请求公司模型。取消时保留个人会话。模型回答先存本人会话。
-- suggest 使用唯一的原文行（示例为第 2 行）。沿用摘录限制，含 AI 标记、内部引用、快照的方案不能再次自动摘录，仍可自行 edit。回答只在确认后替换原句。
+- suggest 使用唯一的原文行（示例为第 2 行）。普通原稿走摘录。含助理标记的当前方案可以继续单行改写，该行是待核实的草稿，不能当成已确认事实。含项目内部引用或原生快照的方案仍需自行 edit。仅可把合规的单行回答用于原文档、原版本的原句。
 - interpret 对比探索与默认范围，不会改动项目。若要分享到方案，由本人核对回答和数据后运行 `node adapters/workspace/desk.mjs append-turn 7 plan 2 会话编号 回合版本 --confirm`。引用含分析的回答会附上当时的对比和待核对标记。只引入可见的回答与核对依据，不复制私人提示词。回答自身可能包含私人信息，提交前请逐项确认。
 - 命令仅用于个人终端。公司自动化继续用授权的 Agent 协议，不能借用本机密码或通过脚本代输确认。
+
+## 续改方案、核对版本与更新数据
+
+假设上例在 v3 插入了实验结果。数据订正后，先核对可更新引用，再看预览。以下编号只用于演示，每次确认后都要重新查当前版本。
+
+```bash
+node adapters/workspace/desk.mjs versions 7 plan
+node adapters/workspace/desk.mjs quotes 7 plan
+node adapters/workspace/desk.mjs refresh 7 plan 3 3 --confirm
+node adapters/workspace/desk.mjs compare 7 plan 3 4
+node adapters/workspace/desk.mjs restore 7 plan 4 1 --confirm
+```
+
+- refresh 的两个版本依次为当前方案和插入该引用的方案版号。只读已存结果，保留原分段、来源、分组、版位与排除日。未指定截止日时可随完整日推进。不会向外部平台催数。示例里有一天实验消耗从 120 元订正为 150 元，默认涨幅从 40% 变成 50%，排除原异常日后从 20% 变成 35%。仅确认后更新这段分析，其他备注保留。
+- 只认 V3.2 起由服务端明确插入、仍有留存依据且原样存在的单个分析块。旧版正文不补造条件。改过数字、绑定模型解读、缺数、切段或分流更改时，请核对后另存新分析。已引用同一版数据时，再追加解读只附解读依据，避免重复贴表。原数字保留供核实。
+- restore 用已有版本创建新版本，省略最后一个参数时沿用恢复上一版的行为。恢复仅改变方案，当前实验数据和配置保持不变。版本列表只列实际留存内容，早期未留存的缺口不会被填补。
 
 ## 给本地 Codex 和 AGY
 
@@ -118,6 +134,9 @@ await ws.updateThread({id: saved.id, revision, work: {files: [...prior, {id:file
 | 路径 | 客户端 | 返回或操作 |
 |---|---|---|
 | GET /api/workspace-prds | listPrds({projectId,q}) | 当前项目方案含归档，q 对标题或正文做字面匹配，目录不含正文。精确读版仍用 readDocument，归档后先恢复 |
+| GET /api/workspace-prds?view=versions | listPrdVersions({projectId,id,before,limit}) | 降序版本元信息。limit 默认 20，最多 50。下页传返回的 before，空值表示结束 |
+| GET /api/workspace-prds?view=compare | comparePrdVersions({projectId,id,from,to}) | 版本元信息和正文差异。截断时按版号读取全文 |
+| GET /api/workspace-prds?view=analyses | listPrdAnalyses({projectId,id}) | 当前文档 version 和可核对引用 items，含原引用版号、selection 和 dataVersion，不保证当前结果可更新 |
 | POST /api/workspace-prds | previewPrd({projectId,change,source}) | op 为 preview，返回 preview、approval、evidence。展示旧标题、目标正文和 diff。差异为连续变更区间，truncated 为真时必须展开全文 |
 | POST /api/workspace-prds | applyPrd({...原输入,approval,confirmed:true,eventId}) | op 为 apply。先显示项目与影响范围，用户明确确认后才发送。返回 id、version、revision。eventId 沿用同一次请求，网络中断时先查版本 |
 | POST /api/workspace-analysis | analyzeExperiment({projectId,selection}) | 只读。返回规范化 selection、analysis、markdown 和项目版本。仅当前可访问的实验中分段，仅读已存结果。不会触发适配器 |
@@ -142,6 +161,7 @@ const quote = await ws.previewPrd(input)
 // 展示 quote.preview。若 quote.evidence.dataVersion 与 result.analysis.dataVersion 不同，先重读核对。
 ```
 
+- 先检查相应客户端方法存在。指定历史版本用 `change={operation:'restore',id,version,priorVersion}`。原口径更新用 `change={operation:'refresh',id,version,priorVersion:item.version}`，不传 source 或替换正文。两者均经 previewPrd 和本人确认后的 applyPrd。更新预览的 evidence 给出前后数据版本。并发或依据冲突时保留原稿。
 - change 支持 create（version 为 0，标题 title、正文 body，可省略 id），edit（body 必填，可改 title），append（text），replace（before 必须唯一，after 可为空），rename（title），archive、unarchive 和 restore。除 create 外必填 id 和当前文档 version。归档切换标记，restore 用上一版生成新版本。写入时留存本次变更前后的原生版本，不补造更早的缺失版本。新增内部项目链接走原项目编辑器。
 - source 可省略。create、append、replace 可用服务端重新解析的 source 替代正文参数。分析使用上例，回答使用 `{type:'turn',threadId,revision:turn.revision}`。只接受本人的同一项目、当前版本、未归档的完整模型回答，拒绝跨项目和个人文件摘录。若该轮使用了实验分析，引用前会复核数据版本。保存模型回答不代替用户做决定。
 - 预览 15 分钟内有效。approval 绑定公司、本人、项目版本、变更、内容与依据，只用于防止误交旧稿。写请求重新校验权限、当前版本及公司策略。409 时保留本地草稿，重新比较。成功后重读项目和文档，并由人选择是否更新会话引用。公司关闭 documents、私密项目、成员或服务身份不能通过此入口修改。
@@ -149,7 +169,8 @@ const quote = await ws.previewPrd(input)
 
 ## 模型和权限
 
-- preview 和 ask 参数为 id、revision、model、question（最多 1000 字），以及可选的 includeHistory、includeDraft、includeNextStep、includeAnalysis、excerpt。preview 只在本地服务器生成 prompt、evidence、token，不联系模型。ask 需相同参数加 token 和 eventId。token 是预览内容校验值，不能替代登录或业务审批。preview.prompt 只包含本轮实际选中的业务输入，发送前再次校验，返回后也会核对。
+- preview 和 ask 参数为 id、revision、model、question（最多 1000 字），以及可选的 includeHistory、includeDraft、includeNextStep、includeAnalysis、excerpt、rewrite。preview 只在本地服务器生成 prompt、evidence、token，不联系模型。ask 需相同参数加 token 和 eventId。token 是预览内容校验值，不能替代登录或业务审批。preview.prompt 只包含本轮实际选中的业务输入，发送前再次校验，返回后也会核对。
+- 对已关联当前方案的单项目会话，可传 `rewrite:{projectId,id,version,line}`，行号从 1 起，选中一行唯一的普通正文。不得同时使用 excerpt 或任何 include 选项，不重放到后续模型历史。预览待发内容后由本人确认，返回内容另走 replace 的预览与确认。旧版没有该能力时保留手工编辑。
 - excerpt 只选一份当前材料，如 {type:'document',projectId:1,id:'plan',version:1,lines:[2]} 或 {type:'file',id,version,lines:[1,2]}。从 1 开始，最多三行、600 字。沿用原文检查，跳过不适合发送的内容。无附件正文自动发送。历史消息中的 evidence.files 和 documents 是当时工作引用，并不表示模型已读取，仅 excerpt 标记送出的行。个人文字及模型回答可能包含引文，删除原件不会反向编辑这些对话。
 - 开启 includeHistory 只带相同项目版本、相同模型、相邻最多三轮普通问答，每条最多 600 字。单轮材料、草稿、下一步、实验数据及相关问答不自动重放。切模型后从当前项目与本人选择的草稿、下一步继续。解释 historyStatus、historyStop、historyTruncated 和 answerTruncated，避免误解。模型输出本地保存上限 12000 字。临时提问继续沿用 V2 原入口，不写入新历史。
 - note 和 ask 用 eventId 做幂等，重复请求必须保留同一输入。最多一轮在途，生成占用上限 90 秒。409、网络中断或 503 时先找已保存轮次，不能自动重发。进程中断时可能已访问模型但尚未保存答案，不能承诺上游恰好一次。401/403 停止访问并清理界面，404 提示来源不可用，413 提示大小或配额。未接入可用模型时保留草稿。

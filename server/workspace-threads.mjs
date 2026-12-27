@@ -144,8 +144,8 @@ async function readThreads(db,scope,params){
 async function writeThread(db,scope,input){
   const {op,id,revision}=input||{};
   const allowedOps={create:['title','work'],update:['title','pinned','archived','work'],delete:[],
-    note:['eventId','question'],preview:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt'],
-    ask:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','eventId','token']};
+    note:['eventId','question'],preview:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite'],
+    ask:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite','eventId','token']};
   if(!Object.hasOwn(allowedOps,op)||!fields(input,['op',...(op==='create'?[]:['id','revision']),...allowedOps[op]]))invalid();
   if(op!=='create'&&(!key(id)||!positive(revision)))invalid();
   if(input.title!==undefined&&(typeof input.title!=='string'||!input.title.trim()||input.title.length>120||input.title.includes('\0')))invalid();

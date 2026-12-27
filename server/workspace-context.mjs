@@ -1,4 +1,5 @@
 import '../dist/project-passage.js';
+import {prdRewriteLine} from './workspace-prd.mjs';
 import {agentDigest} from './project-revisions.mjs';
 import {readWorkspaceDocument,workspaceHeaders} from './workspace-projects.mjs';
 import {readWorkspaceFile,workspaceFileInfo} from './workspace-files.mjs';
@@ -112,6 +113,22 @@ async function excerpt(db,scope,work,input){
   return {source:input.type,version:ref.version,lines:selected};
 }
 
+// A labelled, one-turn copy-edit. The stored reference contains only a
+// version and a line number. Never add a generated draft to factual excerpts.
+async function rewriteLine(db,scope,work,pick){
+  if(!object(pick,['projectId','id','version','line'])||!positive(pick.line)||
+    work.projects.length!==1||work.projects[0].id!==pick.projectId)invalid();
+  const ref=work.documents.find(d=>match(d,pick));
+  if(!ref)invalid();
+  const doc=await readWorkspaceDocument(db,scope,ref);
+  if(!doc||doc.kind!=='方案'||doc.latestVersion!==pick.version||doc.basis||doc.hasReferences||
+    ref.checksum!==await agentDigest([doc.title,doc.text,doc.updated]))conflictLine();
+  const text=prdRewriteLine(doc.text,pick.line);
+  if(!text)fail(400,'请只选择一行唯一的方案正文。实验数据块、链接、代码和引用不能参与改写。');
+  return {version:pick.version,line:pick.line,text,origin:doc.assistant||'user',purpose:'只改写所选文字，内容未经核实，不能作为业务事实。'};
+}
+function conflictLine(){fail(409,'当前方案或可用范围已改变，请重新核对版本及所选行。');}
+
 // The human can reopen every authorized turn. The model gets a much narrower
 // preview, with no ambient access to files, other threads or project memory.
 export async function workspacePreview(db,scope,thread,input,turns){
@@ -130,6 +147,12 @@ export async function workspacePreview(db,scope,thread,input,turns){
   const context={projects};
   const evidence={projects:work.projects,files:work.files,documents:work.documents,selection:work.selection,
     includeDraft,includeNextStep,includeAnalysis,oneTurn:!!(input.excerpt||includeDraft||includeNextStep||includeAnalysis)};
+  if(input.rewrite!==undefined){
+    if(includeHistory||includeDraft||includeNextStep||includeAnalysis||input.excerpt!==undefined)invalid();
+    context.rewrite=await rewriteLine(db,scope,work,input.rewrite);
+    evidence.rewrite=input.rewrite;
+    evidence.oneTurn=true;
+  }
   if(input.excerpt!==undefined){
     context.excerpt=await excerpt(db,scope,work,input.excerpt);
     evidence.excerpt=input.excerpt;

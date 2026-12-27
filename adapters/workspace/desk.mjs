@@ -6,13 +6,17 @@ import {workspaceClient,WorkspaceClientError} from './client.mjs';
 const help=`流策 · 个人工作台  node adapters/workspace/desk.mjs 命令 [参数] [--confirm]
   projects [搜索词] [偏移量]           prds 项目 [搜索词]
   read 项目 文档 [版本]                analyze 项目 [筛选.json]
+  versions 项目 文档 [早于版本]        compare 项目 文档 原版本 目标版本
   create 项目 标题 正文.md             edit|append 项目 文档 版本 正文.md
-  rename 项目 文档 版本 标题           restore|archive|unarchive 项目 文档 版本
+  rename 项目 文档 版本 标题           archive|unarchive 项目 文档 版本
+  restore 项目 文档 当前版本 [要恢复的旧版本]
   append-analysis 项目 文档 版本 [筛选.json]
+  quotes 项目 文档                    refresh 项目 文档 当前版本 引用版本
   append-turn 项目 文档 版本 会话ID 回合版本
   suggest 项目 文档 版本 行号 模型 "修改要求"
   interpret 项目 模型 "分析问题" [筛选.json]
 suggest 和 interpret 各自新建个人会话。核对输入后键入 SEND 才调用模型，回答留在会话。
+含 AI 标记的方案仅可继续改写选中行，该行不作为已确认的事实。restore 省略旧版本时恢复上一版。
 用 prds 查文档编号及版本。写操作默认仅预览，加 --confirm 后仍需本人在终端确认。
 仅限自托管个人 owner。环境变量 FLOWDESK_DESK_ORIGIN（HTTPS 或本机回环）、
 FLOWDESK_DESK_PASSWORD，FLOWDESK_DESK_COMPANY 默认 default。勿使用共享账号或代理密钥。`;
@@ -59,6 +63,12 @@ function personal(env,fetcher){
 export async function desk(args,{env=process.env,input=process.stdin,output=process.stdout,fetcher=fetch}={}){
   const print=(s,line=true)=>output.write(String(s).replace(/\r\n/g,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'�')+(line?'\n':''));
   const tty=()=>check(input.isTTY&&output.isTTY,'未写入。请在交互终端中确认。');
+  function showDiff(diff,body){
+    if(diff.addedLines||diff.removedLines)print('第 '+diff.line+' 行起，移除 '+diff.removedLines+' 行，新增 '+diff.addedLines+' 行'+(diff.truncated?'（节选）':''));
+    else if(body===undefined)print('正文相同');
+    if(diff.removedLines)print('移除或替换的原文\n'+diff.removed);
+    if(diff.addedLines&&diff.added!==body)print('新增或替换的正文\n'+diff.added);
+  }
   async function accept(message,word){
     tty();
     const rl=createInterface({input,output});
@@ -117,6 +127,40 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     check(document.kind==='方案','该文档不是项目方案。');
     return print(document.text,!!output.isTTY);
   }
+  if(cmd==='versions'){
+    count(2,3);
+    const page=await client.listPrdVersions({projectId,id,before:v?integer(v):undefined});
+    for(const d of page.items){
+      const origin=d.assistant==='company'?'含公司 AI 内容':d.assistant==='local'?'含助理整理内容':'';
+      print(['v'+d.version,d.current?'当前':'历史',d.updated,d.title,origin].filter(Boolean).join('\t'));
+    }
+    if(!page.items.length)print('没有可查看的版本。');
+    if(page.before!=null)print('继续查看更早版本  versions '+p+' '+id+' '+page.before);
+    return;
+  }
+  if(cmd==='compare'){
+    count(4);
+    const {from,to,diff}=await client.comparePrdVersions({projectId,id,from:integer(v),to:integer(x)});
+    print('v'+from.version+' '+from.title+' → v'+to.version+' '+to.title);
+    return showDiff(diff);
+  }
+  if(cmd==='quotes'){
+    count(2);
+    const {version,items}=await client.listPrdAnalyses({projectId,id});
+    print('方案 '+id+' v'+version+' · 可刷新的实验分析');
+    if(!items.length)print('没有保留完整原文与筛选条件的分析引用。');
+    for(const item of items){
+      const s=item.selection;
+      print(['引用 v'+item.version,item.updated,s.source==='external'?'外部取数':'工作区观测',
+        '第 '+s.segment+' 段',s.method==='did'?'DID':'普通实验',s.metric,
+        s.start?s.start+' 至 '+s.through:'分段默认日期',
+        s.placements?.length?'版位 '+s.placements.join('、'):'全部版位',
+        s.groups?.length?'分组 '+s.groups.join('、'):'全部分组',
+        s.excluded?.length?'排除 '+s.excluded.join('、'):''].filter(Boolean).join(' · '));
+      print('数据版本 '+item.dataVersion+'\n预览更新  refresh '+p+' '+id+' '+version+' '+item.version);
+    }
+    return;
+  }
   if(cmd==='analyze'){
     count(1,2);
     const result=await client.analyzeExperiment({projectId,selection:id?await file(id,true):undefined});
@@ -130,16 +174,27 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
       await import('../../dist/project-docs.js');
       await import('../../dist/project-passage.js');
       const line=integer(x),ref={projectId,id,version:change.version};
-      const question='按要求修改摘录，只返回替换后的单行正文，保留 Markdown 格式，不加解释或代码围栏。修改要求：'+a[5];
       const prose=body=>globalThis.ProjectPassage.candidates({body});
       check(a[5].trim());
       const {document:d}=await client.readDocument(ref);
-      const before=d.text.split(/\r?\n/)[line-1];
-      check(d.kind==='方案'&&d.latestVersion===ref.version&&!d.assistant&&!d.basis&&!d.hasReferences&&
-        prose(d.text).some(row=>row.line===line)&&d.text.indexOf(before)===d.text.lastIndexOf(before),
-        '请选择当前方案中唯一、可摘录的正文行。含项目引用或 AI 标记的文档请用 edit。');
-      const source=await askModel('方案改写 · '+id,y,question,{documents:[ref]},
-        {excerpt:{type:'document',...ref,lines:[line]}});
+      const question=(d.assistant?'按要求继续改写所选行':'按要求修改摘录')+
+        '，只返回替换后的单行正文，保留 Markdown 格式，不加解释或代码围栏。修改要求：'+a[5];
+      check(d.kind==='方案'&&d.latestVersion===ref.version&&!d.basis&&!d.hasReferences,
+        '请选择当前方案版本。含项目引用或实验快照的文档请用 edit。');
+      let before,extra;
+      if(d.assistant){
+        const {prdRewriteLine}=await import('../../server/workspace-prd.mjs');
+        before=prdRewriteLine(d.text,line);
+        check(before,'请仅选择唯一的普通正文行，跳过分析快照、引用、代码和敏感内容。');
+        print('该方案含助理或 AI 生成内容。仅改写第 '+line+' 行，原句不作为已确认事实。');
+        extra={rewrite:{...ref,line}};
+      }else{
+        before=d.text.split(/\r?\n/)[line-1];
+        check(prose(d.text).some(row=>row.line===line)&&d.text.indexOf(before)===d.text.lastIndexOf(before),
+          '请选择当前方案中唯一、可摘录的正文行。');
+        extra={excerpt:{type:'document',...ref,lines:[line]}};
+      }
+      const source=await askModel('方案改写 · '+id,y,question,{documents:[ref]},extra);
       if(!source)return;
       change.operation='replace';change.before=before;
       request.source=source;
@@ -148,18 +203,38 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     case 'create':count(3);delete change.id;change.title=id;change.body=await file(v);break;
     case 'edit':case 'append':count(4);change[cmd==='edit'?'body':'text']=await file(x);break;
     case 'rename':count(4);change.title=x;break;
-    case 'restore':case 'archive':case 'unarchive':count(3);break;
+    case 'restore':
+      count(3,4);
+      if(x!==undefined){
+        change.priorVersion=integer(x);
+        check(change.priorVersion<change.version,'请选择早于当前版本的方案。');
+      }
+      break;
+    case 'refresh':
+      count(4);
+      change.priorVersion=integer(x);
+      check(change.priorVersion<=change.version,'请先用 quotes 核对引用版本。');
+      break;
+    case 'archive':case 'unarchive':count(3);break;
     case 'append-analysis':count(3,4);change.operation='append';request.source={type:'analysis',...(x?{selection:await file(x,true)}:{})};break;
     case 'append-turn':count(5);change.operation='append';request.source={type:'turn',threadId:x,revision:integer(y)};break;
     default:check(false);
   }
-  const {preview:d,approval}=await client.previewPrd(request);
+  let proposal;
+  try{proposal=await client.previewPrd(request);}
+  catch(error){
+    // An unchanged quote needs no second confirmation. Keep all other
+    // server errors on the normal sanitized failure path.
+    if(cmd==='refresh'&&error instanceof WorkspaceClientError&&error.status===409&&
+      error.message==='当前分析已是最新结果，无需更新。')return print('当前分析已是最新结果，无需更新。');
+    throw error;
+  }
+  const {preview:d,approval}=proposal;
   print('预览 '+scope+' · 项目 '+p+' · '+cmd+' · '+d.id+' v'+d.version+' '+d.title);
+  if(cmd==='refresh')print('仅更新来自 v'+change.priorVersion+' 的分析引用，保留原筛选条件。');
+  if(cmd==='restore'&&change.priorVersion)print('按 v'+change.priorVersion+' 的内容生成新版本，保留历史。');
   if(d.previousTitle&&d.previousTitle!==d.title)print('原标题 '+d.previousTitle);
-  const diff=d.diff;
-  if(diff.addedLines||diff.removedLines)print('第 '+diff.line+' 行起，移除 '+diff.removedLines+' 行，新增 '+diff.addedLines+' 行'+(diff.truncated?'（节选）':''));
-  if(diff.removedLines)print('移除或替换的原文\n'+diff.removed);
-  if(diff.addedLines&&diff.added!==d.body)print('新增或替换的正文\n'+diff.added);
+  showDiff(d.diff,d.body);
   print('修改后全文\n'+d.body);
   if(!confirm)return print('仅预览，未写入方案。');
   if(!await accept('确认写入项目 '+p+' 的 '+d.id+'？','SAVE'))return print('已取消。');

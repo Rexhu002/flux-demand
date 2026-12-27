@@ -1,10 +1,11 @@
 import '../dist/project-docs.js';
+import '../dist/project-passage.js';
 
 // Native PRDs use the 方案 kind. This module only calculates a proposed change.
 // Identity, authorization, timestamp, AI provenance and commit belong to the caller.
 const operations={
   create:['title','body'],edit:['title','body'],rename:['title'],
-  append:['text'],replace:['before','after'],archive:[],unarchive:[],restore:[]
+  append:['text'],replace:['before','after'],archive:[],unarchive:[],restore:['priorVersion']
 };
 function fail(status,message){throw Object.assign(Error(message),{status});}
 const invalid=()=>fail(400,'请核对方案编号、版本、操作和正文。');
@@ -30,7 +31,7 @@ function append(body,block){
 
 // One changed span, bounded independently on each side. Unlike a longest
 // common subsequence this stays linear for large repetitive documents.
-function difference(before,after){
+export function prdDifference(before,after){
   const a=before?before.split('\n'):[],b=after?after.split('\n'):[];
   let start=0,endA=a.length,endB=b.length;
   while(start<endA&&start<endB&&a[start]===b[start])start++;
@@ -41,7 +42,7 @@ function difference(before,after){
     addedLines:endB-start,truncated:removed.length>1500||added.length>1500};
 }
 
-export function planPrd(docs=[],change,{at,assistant}={}){
+export function planPrd(docs=[],change,{at,assistant,edition}={}){
   const api=globalThis.ProjectDocs;
   if(!Array.isArray(docs)||!change||typeof change!=='object'||Array.isArray(change)||
     typeof at!=='string'||!Number.isFinite(Date.parse(at))||
@@ -80,7 +81,9 @@ export function planPrd(docs=[],change,{at,assistant}={}){
       body=body.slice(0,i)+after+body.slice(i+before.length);
     }
     if(operation==='restore'){
-      const prior=current.previous;
+      if(change.priorVersion!==undefined&&(!Number.isSafeInteger(change.priorVersion)||
+        change.priorVersion<1||change.priorVersion>=version||edition?.version!==change.priorVersion))invalid();
+      const prior=change.priorVersion===undefined?current.previous:edition;
       if(prior?.kind!=='方案')fail(409,'没有可恢复的上一版方案。');
       title=prior.title;body=prior.body;
       assistant=api.generated(prior)||undefined;
@@ -104,7 +107,30 @@ export function planPrd(docs=[],change,{at,assistant}={}){
   const result=next.find(d=>d.id===id);
   const preview={id,version:result.version,kind:result.kind,title:result.title,body:result.body,
     operation,archived:!!result.archived,previousVersion:version,previousTitle:current?.title??null,
-    diff:difference(current?.body||'',result.body)};
+    diff:prdDifference(current?.body||'',result.body)};
+  if(change.priorVersion!==undefined)preview.priorVersion=change.priorVersion;
   if(result.assistant)preview.assistant=result.assistant;
   return {docs:next,preview};
+}
+
+// A rewrite is a user-selected editing task. It does not upgrade a generated
+// sentence to a factual source or make the rest of the document eligible.
+export function prdRewriteLine(body,line){
+  if(typeof body!=='string'||!Number.isSafeInteger(line)||line<1||
+    !globalThis.ProjectDocs.localLinks(body).next().done)return null;
+  const rows=body.split(/\r?\n/),original=rows[line-1];
+  if(!original||body.indexOf(original)!==body.lastIndexOf(original))return null;
+  let analysis=false;
+  for(let i=0;i<line;i++){
+    const row=rows[i].trim();
+    if(/^## 实验分析 · 第 \d+ 段$/.test(row))analysis=true;
+    if(analysis&&i===line-1)return null;
+    if(/^数据版本 `[0-9a-f]{64}`$/.test(row))analysis=false;
+  }
+  // Require an otherwise eligible prose line, including the usual code,
+  // quote, URL, secret-like text and length checks. Preserve exact whitespace.
+  for(const item of globalThis.ProjectDocs.prose({body})){
+    if(item.line===line)return globalThis.ProjectPassage.candidates({body:item.raw}).length===1?original:null;
+  }
+  return null;
 }

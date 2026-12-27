@@ -140,8 +140,32 @@ async function exercise(label,start,workspaceClient){
       await call(path,null,404,'peer');
     }
     assert.deepEqual((await call(threads+'?company=west')).items,[]);
+    // Reload a persisted V3.2 quote, then correct a synthetic observation.
+    // The historical edition must remain identical after the two new writes.
+    const pointer={projectId,id:plan.id};
+    const quotes=await sdk.listPrdAnalyses(pointer);
+    assert.equal(quotes.items.length,1);
+    assert.deepEqual(quotes.items[0].selection.excluded,[dates[1]]);
+    const {records,revision}=await call('/api/workspace');
+    const row=records.demands[0];
+    row.sidDaily.find(d=>d.date===dates[0]&&d.sid==='mock-1').spend=150;
+    await call('/api/workspace',{revision,changes:[{c:'demands',k:'1',v:row}]});
+    const refresh={projectId,change:{operation:'refresh',id:plan.id,version:3,priorVersion:3}};
+    const changed=await sdk.previewPrd(refresh);
+    assert.match(changed.preview.body,/\+50.00%[\s\S]*\+35.00%/);
+    await sdk.applyPrd({...refresh,approval:changed.approval,confirmed:true,eventId:crypto.randomUUID()});
+    const compared=await sdk.comparePrdVersions({...pointer,from:3,to:4});
+    assert.match(compared.diff.removed,/\+20.00%/);
+    assert.match(compared.diff.added,/\+35.00%/);
+    const restore={projectId,change:{operation:'restore',id:plan.id,version:4,priorVersion:1}};
+    const before=await sdk.previewPrd(restore);
+    assert.equal(before.preview.body,plan.bodies[0]);
+    await sdk.applyPrd({...restore,approval:before.approval,confirmed:true,eventId:crypto.randomUUID()});
+    assert.deepEqual((await sdk.listPrdVersions(pointer)).items.map(d=>d.version),[5,4,3,2,1]);
+    assert.equal((await sdk.readDocument({...pointer,version:3})).document.text,plan.bodies[2]);
+    assert.deepEqual((await sdk.listPrdAnalyses(pointer)).items,[]);
   });
-  console.log('PASS '+label+' — projects, PRD revisions, experiment analysis, binary upload/download, thread, note, restart, company and user isolation');
+  console.log('PASS '+label+' — projects, five PRD revisions, scoped refresh and restore, experiment analysis, binary upload/download, thread, note, restart, company and user isolation');
 }
 
 try{

@@ -845,6 +845,15 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   batch.push(...sidPageStatements(db,company,stored,pages,guard));
   if(patch.origin!=='backup'&&actor?.historyPolicy?.documents!==false)
     batch.push(...referencedEditions(db,company||'default',actor,[...editionReferences(patch.changes),...(authoring?.refs||[])],guard));
+  // A quote is actionable only if the exact revision is retained by this
+  // transaction. A replay, policy rejection or failed CAS leaves no side row.
+  if(authoring?.quote){
+    const {projectId,id,version,dataVersion,proof,selection}=authoring.quote;
+    batch.push(db.prepare(`INSERT INTO workspace_prd_quotes(company,demand,document,revision,data_version,proof,selection)
+      SELECT company,demand,document,revision,?,?,? FROM project_editions
+      WHERE company=? AND demand=? AND document=? AND revision=? AND EXISTS (${guard.guardSql})`)
+      .bind(dataVersion,proof,JSON.stringify(selection),company||'default',String(projectId),id,version,...guard.guardArgs));
+  }
   batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,decision?.id||requestId||token,guard,patch.origin==='backup'));
   const demandEvents=patch.changes.filter(c=>c.c==='demands').map(c=>({id:Number(c.k),action:c.v?'save':'delete'}));
   if(demandEvents.length)batch.push(db.prepare(`INSERT INTO demand_change_feed(company_id,revision,operation,items)
