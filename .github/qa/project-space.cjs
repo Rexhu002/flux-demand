@@ -166,24 +166,34 @@ async function main(){
     const directoryRecord=q('[data-v-record="1001"] .v-record-link');
     for(const source of [directoryTitle,directoryRecord]){
       const target=source===directoryTitle?source:q('[data-v-record="1001"]');
+      // The workbench can change height after the first row is visible.
+      // Compare settled positions with the position at activation.
+      await q('[data-vt][aria-busy=false]').waitFor();
       await target.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
       await source.waitFor();
       const previous=await source.getAttribute('href');
-      const top=await source.evaluate(el=>el.getBoundingClientRect().top);
+      await source.evaluate(el=>el.addEventListener('click',()=>{
+        window.qaDirectoryTop=el.getBoundingClientRect().top;
+      },{once:true}));
       await source.press('Enter');
       await q('.v-crumb a[href="#projects"]').waitFor();
+      const top=await page.evaluate(()=>{const y=window.qaDirectoryTop;delete window.qaDirectoryTop;return y;});
+      assert.ok(Number.isFinite(top));
       if(source===directoryTitle)await backToProjects();else await page.goBack();
       await source.and(q(':focus')).waitFor();
       await today.waitFor();
+      await q('[data-vt][aria-busy=false]').waitFor();
       const recordId=source===directoryTitle?'1005':'1001';
       await q('.v-record[data-v-record="'+recordId+'"][aria-busy="false"]').waitFor();
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
       assert.equal(await source.getAttribute('href'),previous);
       assert.equal(await group('review').getAttribute('aria-pressed'),'true');
-      assert.ok(await source.evaluate((el,top)=>{
+      const returned=await source.evaluate(el=>{
         const box=el.getBoundingClientRect();
-        return box.top>40&&box.bottom<=innerHeight&&Math.abs(box.top-top)<4;
-      },top),'return to the same directory entry in the viewport');
+        return {top:box.top,visible:box.top>40&&box.bottom<=innerHeight,focus:document.activeElement===el};
+      });
+      assert.ok(returned.focus&&returned.visible&&Math.abs(returned.top-top)<4,
+        'directory '+recordId+' at '+top+' returned to '+JSON.stringify(returned));
     }
     await captureHome('directory-return');
     console.log('PASS collapsed shortcut, single-project scope, readable next steps and phone directory returns');
