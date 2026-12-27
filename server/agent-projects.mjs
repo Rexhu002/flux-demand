@@ -160,7 +160,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     agentConflict();
   }
 
-  async function materials(ctx,id,params){
+  async function readSharedReviewMaterials(ctx,id,params){
     const app=ctx.service;
     if(!app?.actions.includes('project.review.materials'))denied();
     options(params,['view','revision']);
@@ -190,7 +190,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     if(route==='analysis-results'&&!body)return results(ctx,params);
     const review=/^projects\/(\d+)\/review$/.exec(route);
     if(!body&&review){
-      if(params.get('view')==='materials')return materials(ctx,review[1],params);
+      if(params.get('view')==='materials')return readSharedReviewMaterials(ctx,review[1],params);
       options(params,['view']);
       const includeLead=params.get('view')==='lead';
       if(params.has('view')&&!includeLead)bad();
