@@ -387,11 +387,12 @@ document.addEventListener('submit',async e=>{
       }
       return;
     }
-    if(feedbackNetworkError(ex)){
+    const isNetworkError=feedbackNetworkError(ex),errStatus=isNetworkError?0:Number(ex&&ex.status);
+    if(isNetworkError||(errStatus>=200&&errStatus<300)||(errStatus>=500&&errStatus<600)){
       form._retryState={sig:retrySig,now};
       for(const btn of form.querySelectorAll('[type="submit"]'))btn.disabled=false;
       submit.textContent='重试保存';
-      error.textContent='网络连接异常，本次尚未确认保存。已保留你的文字，未自动重发，请恢复连接后手动重试。';
+      error.textContent=isNetworkError?'网络连接异常，本次尚未确认保存。已保留你的文字，未自动重发，请恢复连接后手动重试。':'服务响应异常，本次尚未确认是否保存成功。已保留你的文字，未自动重发，请稍后手动重试。';
       focusFeedbackControl(submit,error);
       return;
     }
