@@ -124,7 +124,10 @@ async function verify({url,password,client,snapshot,result,owner}){
     const note=Object.values((await state()).records.demands.find(r=>r.id===1001).weeklyNotes)[0];
     assert.equal(note.judgment,decision);assert.equal(note.nextStep,action);
     assert.deepEqual(note.analysisLinks.map(n=>n.id).sort(),[d.id,next.id].sort());
-    assert.doesNotMatch(JSON.stringify(note),/analysisReceipt|31\.5|sample-job/);
+    // A valid timestamp ending in :31.5xxZ contains the sample metric.
+    const {updatedAt,...content}=note;
+    assert.equal(new Date(updatedAt).toISOString(),updatedAt);
+    assert.doesNotMatch(JSON.stringify(content),/analysisReceipt|31\.5|sample-job/);
     const path='#projects/1001/memory/'+d.id+'/v1';
     const report=(await state()).records.reportHistory.find(r=>r.mode==='week');
     assert.ok(report.markdown.includes(path)&&report.markdown.includes(action));
