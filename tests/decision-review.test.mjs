@@ -620,6 +620,10 @@ test('trace links only the same capture and same question, distinguishes latest 
   assert.equal(changed.analysis.comparison.latest.id,risk.id);
   assert.equal(changed.analysis.comparison.state,'changed');
   assert.equal(changed.analysis.comparison.gaps.length,1);
+  assert.deepEqual(changed.draft.facts,first.draft.facts);
+  assert.match(changed.draft.body,/有质量核查项转为需核对/);
+  assert.match(changed.draft.body,/数据截至 2025-01-07/);
+  assert.doesNotMatch(changed.draft.body,/先不放量|等够三天|未关联|推断内容|opaque-job/);
   const latest=await h.submit(approval);
   const back=await read({revision:first.revision});
   assert.equal(back.analysis.comparison.latest.id,latest.id);
@@ -639,6 +643,9 @@ test('trace links only the same capture and same question, distinguishes latest 
   assert.equal(incomplete.analysis.comparison.state,'incomplete');
   assert.equal(incomplete.analysis.intermediate.latest.id,risk.id);
   assert.match(incomplete.text,/不能沿用上次完整结果/);
+  assert.match(incomplete.draft.body,/待产出 · 数据截止日未确认/);
+  assert.match(incomplete.draft.body,/期间曾出现需要核对的变化/);
+  assert.doesNotMatch(incomplete.draft.body,/有质量核查项转为需核对/);
   assert.equal((await events(h)).items.length,0);
 });
 
@@ -688,5 +695,7 @@ test('ordinary decision evidence never replaces the live DID comparison or remov
   assert.equal(ready.draft.facts.method,'did');
   assert.equal(ready.draft.facts.comparisons[0].effect,0);
   assert.doesNotMatch(JSON.stringify(ready.draft),/未关联|sid_macro_mean/);
+  assert.match(ready.draft.body,/与当前 DID 的口径不同/);
+  assert.match(ready.draft.body,/含研发确认/);
   assert.equal(held.state,'manual');assert.equal(held.draft,null);
 });

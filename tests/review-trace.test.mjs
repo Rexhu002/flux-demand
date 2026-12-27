@@ -34,7 +34,10 @@ test('one GET from the pending list retrieves just the elected watch, all DID ar
   assert.equal(trace.draft.facts.method,'did');assert.equal(trace.draft.facts.baselineDays,3);
   assert.equal(trace.draft.facts.pairedDays,3);
   assert.deepEqual(trace.draft.facts.comparisons.map(p=>p.effect),[2,4]);
-  assert.deepEqual(trace.draft,(await client.reviewMaterials(demandId,revision)).draft);
+  const original=(await client.reviewMaterials(demandId,revision)).draft;
+  assert.deepEqual({...trace.draft,body:original.body},original);
+  assert.ok(trace.draft.body.endsWith(original.body));
+  assert.match(trace.draft.body,/复核不等于同意放量/);
   const withNotes=await client.reviewTrace(demandId,{revision,note,notes:true});
   assert.equal(withNotes.records.decision.text,decision.text);assert.equal(withNotes.records.note.text,watch.text);
   assert.notEqual(withNotes.traceRevision,trace.traceRevision);noRaw({...withNotes,records:null});
@@ -63,6 +66,8 @@ test('never choose the newest or most favorable rule, even outside the last five
   const one=await read({revision,note:watch,notes:true});
   assert.equal(one.others,3);assert.equal(one.records.decision.id,first.id);assert.equal(one.draft.basis.length,1);
   assert.equal(one.draft.basis[0].note.id,watch.id);
+  assert.match(one.draft.body,/另有 3 条约定，1 条需人工核对（含研发确认），1 条仍在等待（最近目标 5 天），1 条另可复核/);
+  assert.doesNotMatch(one.draft.body,/先不放量|等研发确认|等满五个/);
   assert.equal((await c.reviewMaterials('1',revision)).draft.basis.length,2);
   for(const [note,state] of [[wait,'waiting'],[human,'manual']]){
     const held=await read({revision,note});

@@ -279,7 +279,9 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     const {id,version}=woken.items[0].examples[0].note;
     const traceCmd=[read,woken.items[0].revision,id,version,'--notes'].join(' ');
     const trace=await run(traceCmd,env);
-    assert.equal(trace.state,'ready');assert.deepEqual(trace.draft,packet.draft);
+    assert.equal(trace.state,'ready');assert.deepEqual(trace.draft.facts,packet.draft.facts);
+    assert.ok(trace.draft.body.endsWith(packet.draft.body));
+    assert.match(trace.draft.body,/未授权回查手记原文/);
     assert.deepEqual(trace.records,{state:'missing_grant'});
     assert.doesNotMatch(JSON.stringify(trace),/先不放量|mock-1|eventId/);
     assert.deepEqual(await run(traceCmd+' --pin '+trace.traceRevision,env),trace);
