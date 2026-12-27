@@ -729,6 +729,12 @@ async function main(){
             if(window.holdReview)await new Promise(resolve=>{window.finishReview=resolve;});
             return reply({enabled:true,pending:1,next:null,projects:[{demandId:paged?'1001':'1004',experiments:1,decisions:0}]});
           }
+          // This fixture supplies only legacy brief cards. Simulate the
+          // old server declining the new index, not an empty modern index.
+          if(u.pathname==='/api/agent/v1/analysis-results'&&p.get('view')==='attention'){
+            if(p.has('page')&&p.get('page')!=='1')throw Error('unexpected legacy page');
+            return new Response('{}',{status:422,headers:{'Content-Type':'application/json'}});
+          }
           if(u.pathname==='/api/agent/v1/analysis-results'&&p.get('view')==='questions'){
             const match=!paged&&p.get('ids').split(',').includes('1001');
             return reply({company:companyId,view:'questions',enabled:true,items:match?[card]:[],totals:match?{1001:1}:{},next:null});

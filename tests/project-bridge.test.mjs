@@ -314,6 +314,45 @@ test('independent analysis questions coexist, preserve old v1 input, and never c
   assert.equal((await read(h.call('/api/workspace'))).revision,1);
 });
 
+test('draft pages share the batch projection, ordering, visibility and single-project revision',async t=>{
+  const h=await host(t,[readingApp]),info=await h.client.context('1001');
+  const path=questions+'&projection=brief',order='&metricOrder=valid_cpa,cpa';
+  const submit=analysisId=>h.client.analysis(info,{...base,analysisId,question:question(analysisId)});
+  const base={...analysis(info,'draft'),facts:[
+    {key:'cpa',label:'普通 CPA',unit:'元',values:{'arm-1':12,'arm-2':24}},
+    {key:'valid-cpa',label:'有效 CPA',unit:'元',values:{'arm-1':0,'arm-2':39}}
+  ]};
+  for(let i=0;i<25;i++)await submit('topic-'+i);
+  const batch=await read(h.call('analysis-results?view=questions&ids=1001'+order));
+  const page=n=>read(h.call(path+order+'&page='+n));
+  const first=await page(1),last=await page(4);
+  assert.equal(first.projection,'brief');
+  assert.deepEqual(first.items.slice(0,4),batch.items);
+  assert.equal(first.next,2);assert.equal(last.next,null);
+  const {revision}=first.range;
+  assert.deepEqual(first.range,{revision,first:1,last:8,total:25});
+  assert.deepEqual(last.range,{revision,first:25,last:25,total:25});
+  assert.deepEqual(last.range,(await read(h.call(questions+'&page=4'))).range);
+  const all=[first,await page(2),await page(3),last].flatMap(p=>p.items);
+  assert.equal(new Set(all.map(q=>q.key)).size,25);
+  assert.deepEqual(all.slice(-2).map(q=>q.question.id),['topic-1','topic-0']);
+  assert.ok(all.every(q=>q.latestAttempt.facts.length===1&&q.latestAttempt.facts[0].key==='valid-cpa'));
+  assert.doesNotMatch(JSON.stringify(all),/jobRef|inferences|recommendations|configVersion|sample-a|sample-b|latestValidResult/);
+  assert.deepEqual((await page(5)).items,[]);
+  for(const invalid of [path+'&projection=brief',questions+'&projection=full',path+'&metricOrder=unknown',
+    path+'&receipt='+all[0].latestAttempt.id,'analysis-results?view=questions&ids=1001&projection=brief',
+    'analysis-results?view=attention&demandId=1001&projection=brief'])await read(h.call(invalid),422);
+  await read(h.call(path,null,member),403);
+  await read(h.call(path,null,readingApp.token),403);
+  assert.deepEqual((await read(h.west.call(path))).items,[]);
+  await submit('newest');
+  assert.notEqual((await page(4)).range.revision,revision);
+  await h.toggle('app-0',false);
+  const revoked=await page(1);
+  assert.deepEqual(revoked.items,[]);assert.equal(revoked.range.total,0);
+  assert.equal((await read(h.call('/api/workspace'))).revision,1);
+});
+
 test('optional brief order selects a single authorized primary fact and reports unavailable effective cost precisely',async t=>{
   const h=await host(t,[readingApp]),info=await h.client.context('1001');
   const path='analysis-results?view=questions&ids=1001',order='&metricOrder=valid_cpa,cpa';

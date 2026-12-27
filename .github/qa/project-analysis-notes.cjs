@@ -35,6 +35,14 @@ async function verify({url,password,client,snapshot,result,owner}){
   const decision='本轮先不放量，保留当前策略。',action='等够三个完整日再看';
   const decisionText=modal.locator('[name=decision]'),actionText=modal.locator('[name=action]');
   const close=()=>modal.getByRole('button',{name:'关闭',exact:true}).first().click();
+  async function visibleFocus(state){
+    const ok=await modal.evaluate(async d=>{
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      const el=document.activeElement,box=el.getBoundingClientRect();
+      return d.contains(el)&&el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
+    });
+    assert.ok(ok,state+' must keep keyboard focus visible in the dialog');
+  }
   const card=n=>q('.vm-note[data-record="'+n.id+'"]');
   const now=()=>new Date().toISOString();
   const journal=()=>owner('/api/project-memory?id=1001');
@@ -69,12 +77,13 @@ async function verify({url,password,client,snapshot,result,owner}){
     await modal.locator('[role=alert]').getByText(/本题已有新结果/).waitFor();
     assert.equal((await journal()).items.length,0);assert.ok(await submit.isDisabled());
     assert.doesNotMatch(await modal.innerText(),/28\.4%|31\.5%/);
+    await visibleFocus('updated receipt');
     await modal.locator('[data-va=retry]').click();
     await modal.getByRole('cell',{name:'31.5%',exact:true}).waitFor();await modal.getByText('0%',{exact:true}).waitFor();
     assert.equal(await decisionText.inputValue(),decision);assert.equal(await actionText.inputValue(),action);
-    await check();await shot('recheck');
+    await visibleFocus('recheck');await check();await shot('recheck');
     await submit.click();await modal.getByText('已记入项目记忆').waitFor();
-    await shot('saved');
+    await visibleFocus('saved');await shot('saved');
     const {items}=await journal(),d=items.find(n=>n.kind==='decision'),next=items.find(n=>n.kind==='action');
     assert.equal(items.length,2);assert.ok(items.every(i=>i.analysisReceipt===corrected.id&&i.version===1));
     assert.equal(d.text,decision);assert.equal(next.text,action);assert.ok(next.watchKey);
@@ -101,14 +110,14 @@ async function verify({url,password,client,snapshot,result,owner}){
     assert.doesNotMatch(await modal.innerText(),/28\.4%|等待新一天/);
     await check();await shot('proof');
     const alternate=modal.locator('[data-va=alternate]');
-    await alternate.click();
+    await alternate.press('Enter');
     await modal.getByText('等待新一天的校验').waitFor();
     assert.match(await modal.innerText(),/原引用不变/);
     assert.doesNotMatch(await modal.innerText(),/31\.5%|28\.4%/);
-    await check();await shot('latest');
-    await alternate.click();
+    await visibleFocus('latest evidence');await check();await shot('latest');
+    await alternate.press('Enter');
     await modal.getByRole('cell',{name:'31.5%',exact:true}).waitFor();
-    await close();
+    await visibleFocus('original evidence');await close();
     console.log('PASS follow-up persisted only after the second confirmation, subsequent pending results cannot replace the pinned receipt');
     await card(d).locator('[data-va=week]').click();
     const picks=modal.locator('.va-pick input');
@@ -124,7 +133,10 @@ async function verify({url,password,client,snapshot,result,owner}){
     const note=Object.values((await state()).records.demands.find(r=>r.id===1001).weeklyNotes)[0];
     assert.equal(note.judgment,decision);assert.equal(note.nextStep,action);
     assert.deepEqual(note.analysisLinks.map(n=>n.id).sort(),[d.id,next.id].sort());
-    assert.doesNotMatch(JSON.stringify(note),/analysisReceipt|31\.5|sample-job/);
+    // A valid timestamp ending in :31.5xxZ contains the sample metric.
+    const {updatedAt,...content}=note;
+    assert.equal(new Date(updatedAt).toISOString(),updatedAt);
+    assert.doesNotMatch(JSON.stringify(content),/analysisReceipt|31\.5|sample-job/);
     const path='#projects/1001/memory/'+d.id+'/v1';
     const report=(await state()).records.reportHistory.find(r=>r.mode==='week');
     assert.ok(report.markdown.includes(path)&&report.markdown.includes(action));

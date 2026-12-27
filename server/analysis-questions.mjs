@@ -286,9 +286,19 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
       if(!single&&!index)denied();
     }else if(!ctx.actor?.managementRole)denied();
     if(view!==null&&!byQuestion&&!history||batch&&history)bad();
+    // A draft can request additional pages for one project. Use exactly the
+    // same disclosure limits as the four-item batch, with the normal page
+    // revision so selections from different snapshots cannot be combined.
+    const draftPage=params.has('projection');
+    if(draftPage){
+      if(service)denied();
+      if(view!=='questions'||batch||selected||params.get('projection')!=='brief')bad();
+    }
+    const brief=view==='questions'&&(batch||draftPage);
     const order=params.get('metricOrder')?.split(',');
-    if(order&&(attention||!batch||!byQuestion||!globalThis.FlowBriefMetrics.valid(order)))bad();
+    if(order&&(!brief||!globalThis.FlowBriefMetrics.valid(order)))bad();
     const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),
+      ...(draftPage?['projection']:[]),
       ...(attention?['page','revision']:[]),...(attention&&batch&&service?['verify']:[]),
       ...(order?['metricOrder']:[]),...(history?['focus','receipt']:selected?['receipt']:[])]);
     const ids=batch?params.get('ids').split(','):[params.get('demandId')];
@@ -337,7 +347,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     )`;
     const accessArgs=[...base.args,JSON.stringify(ids),JSON.stringify(grants),company];
     if(attention)return attentionPage(ctx,params,out,ids,access,accessArgs,offset,size);
-    const rows=await query(ctx,`${access}, ${byQuestion?questions(batch,selected):records(batch,focus,receipt)}
+    const rows=await query(ctx,`${access}, ${byQuestion?questions(brief,selected):records(batch,focus,receipt)}
     SELECT l.*,v.record_version,p.payload${stamp}${byQuestion||history?leadPlanSQL(ctx):''}${history?','+status+' status,('+analysisIsLatest+') current_attempt':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
       LEFT JOIN project_analysis p ON p.seq=l.seq
       ORDER BY ${batch?'l.generated_at DESC,l.seq DESC':'l.place'}`,
@@ -352,14 +362,14 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
         if(items.length!==1||head.receipt!==receipt)agentConflict();
         out.selection={position:head.place,total:head.total,demandVersion:head.record_version};
       }else out.totals=Object.fromEntries(items.map(r=>[r.demand,r.total]));
-      if(!batch&&ctx.reviewDelivery)out.reviewEnabled=await ctx.reviewDelivery();
-      out.projection=selected?'selection':batch?'brief':'questions';
+      if(!brief&&ctx.reviewDelivery)out.reviewEnabled=await ctx.reviewDelivery();
+      out.projection=selected?'selection':brief?'brief':'questions';
       if(paged&&rows.length){
         const {record_version,question_set,question_total}=rows[0];
         out.range={revision:await agentDigest(['analysis-pages-v1',company,ids[0],record_version,question_set]),
           first:items.length?offset+1:0,last:items.length?offset+items.length:0,total:question_total};
       }
-      out.items=await Promise.all(items.map(r=>card(company,r,batch,order)));
+      out.items=await Promise.all(items.map(r=>card(company,r,brief,order)));
       if(paged&&items[0]?.total>offset+size)out.next=page+1;
     }else{
       if(!batch&&items.length>size){items.pop();out.next=page+1;}

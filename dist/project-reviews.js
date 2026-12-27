@@ -2,26 +2,29 @@
 // A receipt belongs to the author of a confirmed watch. Never send it to
 // another app or persist a second copy of its evidence in browser storage.
 globalThis.ProjectReviews=(()=>{
-  const available=r=>!demoMode&&!!workspaceState.access?.managementRole&&
-    (!r||r.state==='实验中'&&!r.archived&&r.visibility!=='private');
+  const visit=()=>typeof ProjectSpace.visitKey==='function'?ProjectSpace.visitKey():ProjectSpace.userKey();
+  const available=r=>!demoMode&&!workspaceState.access?.restricted&&!workspaceState.access?.publicReadOnly&&
+    !!workspaceState.access?.managementRole&&(!r||r.state==='实验中'&&!r.archived&&r.visibility!=='private');
   async function request(params,signal,body){
-    const key=ProjectSpace.userKey(),url=new URL('/api/project-memory',location.origin);
+    const key=visit(),url=new URL('/api/project-memory',location.origin);
     url.search=new URLSearchParams({company:companyId,view:'reviews',...params});
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal,...(body?{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
     const data=await response.json().catch(()=>null);
-    if(!response.ok||!data||signal?.aborted||key!==ProjectSpace.userKey())
-      throw Error(response.status===409?'提醒已经变化，请重新核对。':'无法读取或保存复核提醒，请稍后重试。');
+    if(!response.ok||!data||signal?.aborted||key!==visit())
+      throw Object.assign(Error(response.status===409?'提醒已经变化，请重新核对。':
+        response.status===401||response.status===403?'当前账号没有查看复核提醒的权限。':
+        '无法读取或保存复核提醒，请稍后重试。'),{status:response.ok?0:response.status,scopeChanged:key!==visit()});
     return data;
   }
   async function list(row,signal,summary=false){
     if(!available(row))return {enabled:false,items:[],pending:0};
-    const key=ProjectSpace.userKey(),params=summary?{summary:summary==='projects'?'projects':1}:row?{id:row.id}:{};
+    const key=visit(),params=summary?{summary:summary==='projects'?'projects':1}:row?{id:row.id}:{};
     const projects=[];
     let before,items=[],pending=0;
     do{
       const page=await request({...params,...(before?{before}:{})},signal);
-      if(key!==ProjectSpace.userKey()||!available(row)||!page.enabled)return {enabled:false,items:[],pending:0};
+      if(key!==visit()||!available(row)||!page.enabled)return {enabled:false,items:[],pending:0};
       if(summary){pending+=page.pending;projects.push(...(page.projects||[]));}
       else items.push(...page.items);
       if(page.next!==null&&(!Number.isSafeInteger(page.next)||page.next<=0||page.next>=before))throw Error('提醒分页已变化');
@@ -31,12 +34,12 @@ globalThis.ProjectReviews=(()=>{
   }
   async function inspect(row,signal){
     if(!available(row))return;
-    const key=ProjectSpace.userKey(),u=new URL('/api/agent/v1/projects/'+row.id+'/review',location.origin);
+    const key=visit(),u=new URL('/api/agent/v1/projects/'+row.id+'/review',location.origin);
     u.searchParams.set('company',companyId);
     const response=await fetch(u,{credentials:'same-origin',cache:'no-store',signal});
     if(!response.ok)throw Error('复核依据暂不可用');
     const review=await response.json();
-    if(signal?.aborted||!available(row)||key!==ProjectSpace.userKey()||review.company!==companyId||
+    if(signal?.aborted||!available(row)||key!==visit()||review.company!==companyId||
       review.demandVersion!==workspaceState.access?.demandVersions?.[row.id]||
       Number(review.demandId)!==row.id||review.coverage?.segment!==activeSegment(row).number)
       throw Error('项目或授权已变化');
@@ -195,8 +198,8 @@ globalThis.ProjectReviews=(()=>{
       if(!event)continue;
       local.delete(entry.id);
       if(event.disposition==='ignored')local.set(entry.id,'skip');
-      if(event.disposition==='reviewed')local.set(entry.id,'reviewed');
-      if(event.disposition==='snoozed'&&event.until>reportToday())local.set(entry.id,event.until);
+      if(event.disposition==='reviewed'||event.reviewedReceipt)local.set(entry.id,'reviewed');
+      if(event.disposition==='snoozed'&&(!event.until||event.until>reportToday()))local.set(entry.id,event.until||'snoozed');
     }
     return local;
   }

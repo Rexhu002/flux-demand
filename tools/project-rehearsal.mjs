@@ -15,7 +15,7 @@ const titles=['卡片信息密度','列表样式','信息流广告频控优化',
   '意向表单','卡片价格','本地优惠券','品牌混排','同店频控','商户名称截断','到店路线与多入口展示一致性优化（长标题与窄屏演练）','商户封面','跨城承接'];
 const catalog=titles.map((_,i)=>String(2301+i));
 const target='2304';
-const setup=scale=>scale?{
+export const setup=scale=>scale?{
   ids:catalog,topics:[8,7,6,5,4,3,2,1],expected:{review:9,wait:12,both:4,affected:17}
 }:{
   ids:['2303',target],topics:[8,5],expected:{review:1,wait:1,both:1,affected:1}
@@ -54,7 +54,7 @@ function fact(id,n,arms){
   return {key,label,unit,values};
 }
 
-async function copyRuntime(base,ui,dest){
+export async function copyRuntime(base,ui,dest,{persistent=false}={}){
   const declared=new Set((await readFile(join(base,'.dockerignore'),'utf8')).split(/\r?\n/));
   const directory=async (folder,re,src=base)=>{
     const dir=join(src,folder);
@@ -75,7 +75,7 @@ async function copyRuntime(base,ui,dest){
   await directory('adapters/project',/^(client|contract)\.mjs$/);
   await directory('dist',/^[a-z0-9-]+\.(?:js|css|html)$/,ui);
   await writeFile(join(dest,'dist','workspace.md'),`---
-company: 模拟联调空间
+company: ${persistent?'流策本机试用 · 模拟数据':'模拟联调空间'}
 timezone: Asia/Shanghai
 primary_metric: cost
 followup_change_pct: 10
@@ -85,8 +85,7 @@ partition_field: dt
 sid_field: sid
 ---
 
-# 临时演练空间
-仅供本地模拟联调。没有连接真实平台，关闭后不保留这里的操作。
+${persistent?'# 流策本机试用\n仅使用模拟项目。确认保存的记录保存在本机试用文件夹，未连接真实平台。':'# 临时演练空间\n仅供本地模拟联调。没有连接真实平台，关闭后不保留这里的操作。'}
 `);
   if(ui!==base){
     const shared=new Set();
@@ -136,7 +135,7 @@ function payload(snapshot,n,kind,id){
     inferences:[],recommendations:[]};
 }
 
-async function provision({url,root,token,password,signal,scenario}){
+export async function provision({url,root,token,password,signal,scenario,sampleMember=false}){
   const {ids,topics,expected}=scenario;
   const {projectClient}=await import(pathToFileURL(join(root,'adapters/project/client.mjs')));
   const client=projectClient({url,company,token});
@@ -158,7 +157,19 @@ async function provision({url,root,token,password,signal,scenario}){
   };
   const workspace=await request(dbRoute);
   assert.equal(workspace.revision,0);
-  await request(dbRoute,{revision:0,changes:initialData(ids)});
+  const initial={revision:0,changes:initialData(ids)};
+  if(sampleMember){
+    // The disposable trial needs a roster entry for manual report follow-up.
+    // No login, management rights or external notifications are configured.
+    const subject='sample-'+target;
+    const team=await request('/api/team-access?company=default',{revision:0,operation:{
+      type:'saveMember',id:'sample-grant',subject,displayName:'模拟负责人',roleId:'system:member',
+      demandIds:[],revenueScopes:[],expiresAt:null}});
+    assert.ok(team.assignmentPeople.some(p=>p.id===subject));
+    initial.assignmentRevision=team.revision;
+    Object.assign(initial.changes.find(c=>c.k===target).v,{owner:subject,owners:[subject]});
+  }
+  await request(dbRoute,initial);
   let serial=0,available=false,extended=false;
   const submit=async(s,n,kind)=>{
     signal.throwIfAborted();

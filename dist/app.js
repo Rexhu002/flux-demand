@@ -454,7 +454,8 @@ function hasDemandEdits(){
   return !!armsChanged||form.dataset.initial!==demandEditSignature(form);
 }
 function discardDemandChanges(){
-  if(dialog.querySelector('form[data-editor-saving]'))return false;
+  const saving=dialog.querySelector('form[data-editor-saving]');
+  if(saving){saving.notifySavingBlocked?.();return false;}
   return canLeaveFormDraft(dialog)&&(!hasDemandEdits()||window.confirm('需求有未保存的修改。放弃修改并离开？'));
 }
 window.addEventListener('beforeunload',event=>{
@@ -494,7 +495,7 @@ function leaveWorkbenchDialog(){
 }
 dialog.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;
-  if(!dialog.dataset.returnDemand&&!dialog.querySelector('#reqform,#sid-form,[data-draft-baseline]'))return;
+  if(!dialog.dataset.returnDemand&&!dialog.querySelector('#reqform,#sid-form,[data-draft-baseline],[data-editor-saving]'))return;
   event.preventDefault();
   leaveWorkbenchDialog();
 });

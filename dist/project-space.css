@@ -390,7 +390,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .vd-directory .v-table-row,#project-space .vd-directory .v-search,#project-space .vd-directory :is(a,button,input,[tabindex]){scroll-margin-top:calc(var(--vd-top-offset,56px) + 52px);scroll-margin-bottom:16px}
 #project-space :is(.vt-today,.vd-resume) :is(a,button,input,summary,[tabindex]){scroll-margin-top:calc(var(--vd-top-offset,56px) + 12px);scroll-margin-bottom:16px}
 
-#project-space .vt-today{padding:0;margin-bottom:14px;overflow:hidden;--vt-sub-bg:color-mix(in srgb,var(--canvas) 76%,var(--surface))}
+#project-space .vt-today{container:vt-today / inline-size;padding:0;margin-bottom:14px;overflow:hidden;--vt-sub-bg:color-mix(in srgb,var(--canvas) 76%,var(--surface))}
 #project-space .vt-today>.vt-head:first-child{padding:11px 18px;margin-bottom:0;gap:10px 14px;align-items:center;border-bottom:1px solid var(--vline)}
 #project-space .vt-head-left{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
 #project-space :is(.vt-tabs,:where(.vd-directory) .v-scopes){display:inline-flex;align-items:center;gap:2px;flex-wrap:wrap;padding:3px;border-radius:9px;background:var(--canvas);border:1px solid color-mix(in srgb,var(--vline) 85%,transparent)}
@@ -456,6 +456,12 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .vt-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.77rem;line-height:1.35;font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0;color:color-mix(in srgb,var(--ink) 68%,var(--muted))}
 #project-space .vt-code-btn{display:inline-flex;align-items:center;justify-content:center;min-height:24px;min-width:24px;border:0;padding:2px 5px;border-radius:5px;background:transparent;cursor:pointer}
 #project-space .vt-code-btn:hover{background:var(--leaf);color:var(--forest)}
+#project-space .vt-only{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:26px;max-width:100%;padding:2px 8px;border:1px solid var(--vline);border-radius:4px;background:transparent;color:var(--forest);font-size:.75rem;font-weight:500;line-height:1.2;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+#project-space .vt-only:hover:not(:disabled,[aria-disabled="true"]){border-color:var(--leaf);background:color-mix(in srgb,var(--leaf) 14%,transparent)}
+#project-space .vt-only:active:not(:disabled,[aria-disabled="true"]){border-color:var(--forest);background:color-mix(in srgb,var(--leaf) 22%,transparent)}
+#project-space .vt-only[aria-disabled="true"]{border:1px dashed var(--leaf);background:color-mix(in srgb,var(--leaf) 10%,transparent);cursor:default}
+#project-space .vt-only:disabled{opacity:.45;cursor:not-allowed}
+#project-space .vt-only:focus-visible{outline-offset:2px;border-color:var(--forest)}
 #project-space .vt-desc{container-type:inline-size;font-size:.875rem;line-height:1.5;color:var(--ink);overflow-wrap:anywhere}
 @container(max-width:12rem){
   #project-space .vt-separator{display:block;height:0;overflow:hidden}
@@ -515,10 +521,12 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .vt-sub-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;font-size:.8rem;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
 #project-space .vt-sub-desc .vt-prior-note{margin-left:0}
 
+#project-space .vt-item,#project-space .vt-subrow{scroll-margin-top:calc(var(--vd-top-offset,56px) + 16px);scroll-margin-bottom:16px}
 #project-space .vt-empty{padding:16px 18px;color:var(--muted);font-size:.875rem}
 #project-space .vt-empty-error{color:var(--accent-ink)}
-#project-space .vt-foot{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid var(--vline);background:color-mix(in srgb,var(--canvas) 55%,var(--surface));color:var(--muted);font-size:.78rem}
+#project-space .vt-foot{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid var(--vline);background:color-mix(in srgb,var(--canvas) 55%,var(--surface));color:var(--muted);font-size:.78rem;line-height:1.5}
 #project-space .vt-range{min-width:0;overflow-wrap:anywhere}
+#project-space .vt-foot-legacy{color:color-mix(in srgb,#8a4f06 76%,var(--ink));font-weight:560}
 #project-space .vt-foot-warn{color:var(--accent-ink);font-weight:550}
 #project-space .vt-foot-ops{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
 #project-space .vt-foot-hint{color:var(--muted)}
@@ -552,37 +560,39 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .vd-empty-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:8px}
 #project-space .vd-empty-actions .outline{background:var(--surface);color:var(--forest);border-color:var(--vline);font-weight:600}
 
-/* Keep a native disclosure in the same row on wide screens. Browsers
-   without ::details-content use the stacked version above. */
+/* Keep the secondary action beside the description only when both fit.
+   The directory below still depends on the viewport. */
 @media(min-width:1100px){
   @supports selector(details::details-content){
-    #project-space .vt-item{display:grid;grid-template-columns:4.5rem minmax(152px,18%) minmax(0,1fr) minmax(0,auto) auto 6.1rem;column-gap:12px;align-items:center;padding-inline:18px}
-    #project-space .vt-main,#project-space .vt-more-wrap,#project-space .vt-more{display:contents}
-    #project-space .vt-main>.vt-tag{grid-area:1/1}
-    #project-space .vt-main>.vt-title-box{grid-area:1/2;padding-block:7px}
-    #project-space .vt-main>.vt-desc{grid-area:1/3/2/6;padding-block:7px}
-    #project-space .vt-has-more .vt-desc{grid-column-end:4}
-    #project-space .vt-has-more:has(.vt-more[open]) .vt-desc{grid-column-end:5}
-    #project-space .vt-main>.vt-act{grid-area:1/6;min-height:45px;align-items:center}
-    #project-space .vt-peek{grid-area:1/4;justify-self:end;display:flex;align-items:center;max-width:clamp(136px,19vw,240px);padding:4px 0;min-width:0}
-    #project-space .vt-peek>.vt-dot{display:none}
-    #project-space .vt-more>.vt-summary,#project-space .vt-more[open]>.vt-summary{grid-area:1/5;display:flex;justify-self:end;align-items:center;gap:6px;padding:4px 2px;border:0;border-radius:7px}
-    #project-space .vt-more::details-content{grid-column:1/-1;grid-row:2;min-width:0}
-    #project-space .vt-subs{margin-inline:-18px;background:var(--vt-sub-bg);border-top:1px solid var(--vline)}
-    #project-space .vt-subrow{grid-template-columns:4.5rem minmax(152px,18%) minmax(0,1fr) 6.1rem;padding-block:7px}
+    @container vt-today (min-width:42rem){
+      #project-space .vt-item{display:grid;grid-template-columns:4.5rem minmax(152px,18%) minmax(0,1fr) minmax(0,auto) auto 6.1rem;column-gap:12px;align-items:center;padding-inline:18px}
+      #project-space .vt-main,#project-space .vt-more-wrap,#project-space .vt-more{display:contents}
+      #project-space .vt-main>.vt-tag{grid-area:1/1}
+      #project-space .vt-main>.vt-title-box{grid-area:1/2;padding-block:7px}
+      #project-space .vt-main>.vt-desc{grid-area:1/3/2/6;padding-block:7px}
+      #project-space .vt-has-more .vt-desc{grid-column-end:4}
+      #project-space .vt-has-more:has(.vt-more[open]) .vt-desc{grid-column-end:5}
+      #project-space .vt-main>.vt-act{grid-area:1/6;min-height:45px;align-items:center}
+      #project-space .vt-peek{grid-area:1/4;justify-self:end;display:flex;align-items:center;max-width:clamp(136px,19vw,240px);padding:4px 0;min-width:0}
+      #project-space .vt-peek>.vt-dot{display:none}
+      #project-space .vt-more>.vt-summary,#project-space .vt-more[open]>.vt-summary{grid-area:1/5;display:flex;justify-self:end;align-items:center;gap:6px;padding:4px 2px;border:0;border-radius:7px}
+      #project-space .vt-more::details-content{grid-column:1/-1;grid-row:2;min-width:0}
+      #project-space .vt-subs{margin-inline:-18px;background:var(--vt-sub-bg);border-top:1px solid var(--vline)}
+      #project-space .vt-subrow{grid-template-columns:4.5rem minmax(152px,18%) minmax(0,1fr) 6.1rem;padding-block:7px}
 
-    #project-space .vt-today[data-vt-selecting="true"] .vt-item{grid-template-columns:1.5rem 4.5rem minmax(170px,22%) minmax(0,1fr) minmax(0,auto) auto 6.1rem}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-check{grid-area:1/1;justify-self:center}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-tag{grid-area:1/2}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-title-box{grid-area:1/3;padding-block:7px}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-desc{grid-area:1/4/2/7;padding-block:7px}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-has-more .vt-desc{grid-column-end:5}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-has-more:has(.vt-more[open]) .vt-desc{grid-column-end:6}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-peek{grid-area:1/5}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-more>.vt-summary,
-    #project-space .vt-today[data-vt-selecting="true"] .vt-more[open]>.vt-summary{grid-area:1/6}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-act{grid-area:1/7}
-    #project-space .vt-today[data-vt-selecting="true"] .vt-subrow{grid-template-columns:calc(1.5rem + 12px + 4.5rem) minmax(170px,22%) minmax(0,1fr) 6.1rem;padding-block:7px}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-item{grid-template-columns:1.5rem 4.5rem minmax(170px,22%) minmax(0,1fr) minmax(0,auto) auto 6.1rem}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-check{grid-area:1/1;justify-self:center}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-tag{grid-area:1/2}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-title-box{grid-area:1/3;padding-block:7px}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-desc{grid-area:1/4/2/7;padding-block:7px}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-has-more .vt-desc{grid-column-end:5}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-has-more:has(.vt-more[open]) .vt-desc{grid-column-end:6}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-peek{grid-area:1/5}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-more>.vt-summary,
+      #project-space .vt-today[data-vt-selecting="true"] .vt-more[open]>.vt-summary{grid-area:1/6}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-act{grid-area:1/7}
+      #project-space .vt-today[data-vt-selecting="true"] .vt-subrow{grid-template-columns:calc(1.5rem + 12px + 4.5rem) minmax(170px,22%) minmax(0,1fr) 6.1rem;padding-block:7px}
+    }
   }
   .v-table-head,.v-table-row{grid-template-columns:minmax(0,1.65fr) minmax(80px,.41fr) minmax(68px,.36fr) minmax(0,1.25fr) 165px}
   .v-table-row{padding-block:6px}
@@ -599,6 +609,18 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   #project-space .vt-summary{padding-right:14px}
   #project-space .vt-more[open]>.vt-summary{padding-inline:14px}
   #project-space .vt-today>.vt-head:first-child,#project-space .vt-select-bar,#project-space .vt-foot,#project-space .vd-directory>.vd-dir-bar:first-child{padding-inline:14px}
+}
+/* The rail can leave a tablet less room than a phone. Keep the title and
+   status together, then give the description and action their own row. */
+@media(760px < width <= 1050px){
+  @container vt-today (width < 24rem){
+    #project-space .vt-main,#project-space .vt-subrow,#project-space .vt-today[data-vt-selecting="true"] .vt-subrow{grid-template-columns:minmax(0,1fr) auto}
+    #project-space .vt-today[data-vt-selecting="true"] .vt-main{grid-template-columns:auto minmax(0,1fr) auto}
+    #project-space .vt-tag{grid-area:1/-2;justify-self:end}
+    #project-space .vt-desc,#project-space .vt-sub-desc{grid-area:2/1/3/-2}
+    #project-space .vt-subrow>.vt-dot{display:none}
+    #project-space .vt-sub-name{grid-column:1/-1}
+  }
 }
 @media(max-width:760px){
   #project-space .vd-lead{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:6px 8px;margin-bottom:10px}
@@ -695,6 +717,7 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 }
 @media(max-width:520px){
   #project-space .vd-nav-tools svg{display:none}
+  #project-space .vt-only{min-height:28px;padding:3px 4px}
 }
 @media(max-width:380px){
   #project-space .vd-lead{gap:4px 6px;margin-bottom:8px}
@@ -747,4 +770,63 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
   #project-space .vt-today[data-vt-selecting="true"] .vt-peek{padding:1px 0 1px 9px}
   #project-space .vt-today[data-vt-selecting="true"] .vt-quick{min-height:26px;padding:1px 2px;font-size:.76rem}
   #project-space .vt-today[data-vt-selecting="true"] .vt-summary{padding:3px 9px 3px 6px}
+}
+/* At very large text sizes, give the heading, project and reason full lines.
+   Keep the keyboard order from the heading through the two actions. */
+@container vt-today (width < 11rem){
+  #project-space .vt-today[data-vt-selecting="true"] .vt-head-left>h2{grid-column:1/-1}
+  #project-space .vt-today[data-vt-selecting="true"] .vt-day-actions{grid-area:auto/1/auto/-1;justify-self:stretch;justify-content:space-between;flex-wrap:wrap}
+  #project-space .vt-today[data-vt-selecting="true"] .vt-title-box{display:contents}
+  #project-space .vt-today[data-vt-selecting="true"] .vt-title{grid-area:1/2/2/-1}
+  #project-space .vt-today[data-vt-selecting="true"] .vt-tag{grid-area:2/3}
+  #project-space .vt-today[data-vt-selecting="true"] .vt-code{grid-area:2/1/3/3;justify-self:start}
+  #project-space .vt-today[data-vt-selecting="true"] .vt-desc{grid-area:3/1/4/-1}
+  #project-space .vt-today[data-vt-selecting="true"] .vt-only{grid-area:4/1/5/3;justify-self:start}
+  #project-space .vt-today[data-vt-selecting="true"] .vt-main>.vt-act{grid-area:4/3}
+}
+
+@media (max-width: 760px) {
+  #project-space .vd-tools .vd-nav-tools {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.75rem), 1fr));
+    align-items: stretch;
+    row-gap: 8px;
+    min-width: 0;
+  }
+
+  #project-space .vd-tools .vd-nav-tools > :is(a.outline, button.outline, .outline, .primary) {
+    height: auto;
+    min-height: 33px;
+    min-width: 0;
+    align-self: stretch;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    overflow-wrap: anywhere;
+    box-sizing: border-box;
+  }
+
+  #project-space .vt-scope-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  #project-space .vt-scope-row .vt-scope-note {
+    flex: 1 1 min(100%, 6.5rem);
+    min-width: 0;
+  }
+
+  #project-space .vt-scope-row .vt-scope-note:not(.vt-scope-single) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #project-space .vt-scope-row button.vt-select-toggle {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
 }

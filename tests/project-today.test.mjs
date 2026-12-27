@@ -9,12 +9,23 @@ const card=(id,status='needs_review')=>({key:'q',demandId:String(id),question:{l
   status,latestAttempt:{qualityChecks:[],coveredDays:2,eligibleDays:3,provenance:{coverage:'partial'}}});
 test('today groups a project once, combines receipt pages and preserves each destination',()=>{
   const result=rank([due],records,'2026-10-06',{reviews:[{demandId:'1',decisions:1,experiments:0},{demandId:'1',decisions:0,experiments:2}],
-    corrections:[{demandId:'2',count:1}],cards:[card(1),card(1,'pending'),card(5,'ready')]});
+    corrections:[{demandId:'2',count:1}],cards:[card(1),{...card(1,'pending'),key:'clicks'},card(5,'ready')]});
   assert.deepEqual(result.map(i=>i.row.id),[2,1]);
   assert.equal(result[1].signals.length,4);
   assert.match(result[1].signals[0].text,/1 条决定.*2 条实验/);
   assert.equal(result[1].signals[2].path,'follow/f-case-1');
   assert.equal(result[1].signals[3].type,'wait');
+  assert.equal(result[1].signals[3].path,'experiments/q-clicks');
+});
+test('an indexed question and its brief card share a destination only within one project',()=>{
+  const hit={demandId:'1',key:'q',kind:'wait',question:{label:'点击变化'},status:'pending'};
+  const result=rank([],records,'2026-10-06',{signals:[hit,hit],cards:[card(1,'pending'),card(5)]});
+  assert.equal(result.length,2);
+  for(const {row,signals} of result){
+    assert.equal(signals.length,1);
+    assert.equal(signals[0].type,row.id===1?'wait':'review');
+    assert.equal(signals[0].path,'experiments/q-q');
+  }
 });
 test('today rejects unrelated, private, archived and past analyses; keeps risk even with complete coverage',()=>{
   const a=card(5,'ready');a.latestAttempt.leadReview={attention:true,summary:'有效成本反向'};

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createContext,runInContext} from 'node:vm';
+import {feedbackFixture} from './feedback-fixture.mjs';
 
 function load(files,globals={}){
   const events={};
@@ -64,12 +65,12 @@ test('a CPA trend preset identifies the separate primary metric for overview and
   assert.equal(stage.analysisMetric,'cost');
 });
 test('finishing one feedback item leaves the remaining filtered queue visible and offers a one-time link',async()=>{
-  const panels={},button={},form={id:'feedback-form',dataset:{feedbackKey:'b',version:'old'},querySelector:()=>button};
+  const panels={},events={};
+  const {globals,form}=feedbackFixture({feedbackKey:'b',version:'old'},events);
   let items=['a','b'].map(id=>({id,text:'反馈'+id,meetingDate:'2026-12-11',owner:'Rex',status:'待跟进',updatedAt:'old',updates:[]}));
   const fields={...items[1],status:'已处理',owner:'Lee'};
   const ctx=load(['workflow','pool-filters','feedback'],{rows:[],databaseRecords:()=>items,writeCollections:async data=>{items=data.feedback;},
-    FormData:class{get(k){return fields[k];}},$:s=>panels[s]??={},dialog:{close(){}},render(){},toast(){},icon:()=>''});
-  ctx.document.querySelector=()=>form;
+    ...globals,events,FormData:class{get(k){return fields[k];}},$:s=>panels[s]??={},render(){},toast(){},icon:()=>''});
   runInContext("feedbackFilter.owner=['Rex']",ctx);
   await ctx.events.submit({target:form,preventDefault(){}});
   ctx.renderFeedback();

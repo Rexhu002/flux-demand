@@ -625,7 +625,112 @@ function generateWorkDraft(p){
   return draft;
 }
 const reportReader={period:'',section:'',demand:''};
-function openWeekForDemand(row,date){
+let pendingWeekLanding=null;
+function weekLandingAccount(){
+  const access=workspaceState?.access;
+  return [typeof companyId==='undefined'?'':companyId,typeof demoMode==='undefined'?'':demoMode,
+    access?.preferenceOwner||'',access?.viewer?.id||access?.viewer?.name||''].join('\0');
+}
+function clearWeekLanding(){
+  if(!pendingWeekLanding)return;
+  pendingWeekLanding.watch?.abort();
+  pendingWeekLanding=null;
+}
+function watchWeekLanding(landing){
+  if(pendingWeekLanding!==landing||landing.watch)return;
+  landing.async=true;
+  landing.initialFocus=document.activeElement||null;
+  if(typeof AbortController!=='function')return;
+  const watch=new AbortController(),{signal}=watch;
+  landing.watch=watch;
+  const cancel=()=>{if(pendingWeekLanding===landing)clearWeekLanding();};
+  document.addEventListener?.('focusin',cancel,{capture:true,signal});
+  document.addEventListener?.('pointerdown',cancel,{capture:true,signal});
+  document.addEventListener?.('click',cancel,{capture:true,signal});
+  document.addEventListener?.('visibilitychange',()=>{if(document.hidden)cancel();},{signal});
+  window.addEventListener?.('hashchange',cancel,{signal});
+  window.addEventListener?.('popstate',cancel,{signal});
+}
+function queueWeekLanding(row,p,ref=null){
+  clearWeekLanding();
+  const landing={row,demandId:String(row.id),week:p.start,period:p.key,ref,
+    hash:window.location?.hash||'',account:weekLandingAccount(),async:false,initialFocus:null,watch:null};
+  pendingWeekLanding=landing;
+  return landing;
+}
+function takeWeekLanding(p,chapter){
+  const landing=pendingWeekLanding;
+  if(!landing)return null;
+  clearWeekLanding();
+  if(view.nav!=='工作报告'||viewingReportHistory||document.hidden||workspaceState?.access?.restricted)return null;
+  if((window.location?.hash||'')!==landing.hash||weekLandingAccount()!==landing.account)return null;
+  if(!p.weekly||p.key!==landing.period||p.start!==landing.week)return null;
+  if(chapter.key!=='weekly'||reportReader.period!==landing.period||reportReader.section!=='weekly'||reportReader.demand!==landing.demandId)return null;
+  if(document.querySelector?.('dialog[open]')||document.body?.classList?.contains?.('navopen'))return null;
+  if(landing.async){
+    const ae=document.activeElement;
+    if(ae&&ae!==document.body&&ae!==document.documentElement&&ae!==landing.initialFocus)return null;
+  }
+  return landing;
+}
+function reportTargetVisible(el){
+  if(typeof el?.getBoundingClientRect!=='function')return true;
+  const r=el.getBoundingClientRect();
+  if(!r.width||!r.height)return false;
+  const vh=typeof window!=='undefined'&&Number.isFinite(window.innerHeight)?window.innerHeight:0;
+  const vw=typeof window!=='undefined'&&Number.isFinite(window.innerWidth)?window.innerWidth:0;
+  if(!vh||!vw)return false;
+  const bottomLimit=Math.min(vh-1,Math.max(r.height+16,vh-96));
+  if(r.top<16||r.bottom>bottomLimit||r.left<-1||r.right>vw+1)return false;
+  if(typeof document.elementFromPoint!=='function')return true;
+  const cx=Math.min(Math.max(r.left+r.width/2,1),vw-1);
+  const cy=Math.min(Math.max(r.top+r.height/2,1),vh-1);
+  const hit=document.elementFromPoint(cx,cy);
+  return Boolean(hit&&(hit===el||el.contains?.(hit)));
+}
+function focusReportTarget(el){
+  if(!el||el.isConnected===false||el.disabled||el.hidden||el.closest?.('[hidden],[inert]'))return false;
+  if(typeof el.getClientRects==='function'&&!el.getClientRects().length)return false;
+  el.focus({preventScroll:true});
+  if(typeof el.scrollIntoView==='function'&&!reportTargetVisible(el)){
+    const r=typeof el.getBoundingClientRect==='function'?el.getBoundingClientRect():null;
+    const vh=typeof window!=='undefined'&&Number.isFinite(window.innerHeight)?window.innerHeight:0;
+    const block=r&&vh&&r.height>vh-32?'start':'center';
+    el.scrollIntoView({block,inline:'nearest'});
+  }
+  return document.activeElement===el;
+}
+function focusWeekLanding(landing,p){
+  const host=document.getElementById('reader-section');
+  if(!host||host.closest?.('[hidden],[inert]')||document.hidden||
+    document.querySelector?.('dialog[open]')||document.body?.classList?.contains?.('navopen'))return false;
+  if(landing.ref){
+    if(typeof focusDraftReference==='function'&&focusDraftReference(host,landing.row,landing.ref))return true;
+    const skipped=host.querySelector('.reader-other');
+    if(skipped&&workReportView.drafts.get(p.key)?.skipped?.some(item=>String(item.id)===landing.demandId)){
+      skipped.open=true;
+      focusReportTarget(skipped.querySelector(':scope > summary')||skipped.querySelector('summary'));
+      toast('该需求已设为本周略过。恢复后，引用才会出现在周报正文。');
+      return true;
+    }
+    toast('该引用未纳入本期周报，请核对日期。');
+    return false;
+  }
+  let form=null;
+  for(const candidate of host.querySelectorAll?.('form[data-week-note][data-week]')||[]){
+    if(candidate.dataset?.weekNote===landing.demandId&&candidate.dataset?.week===landing.week){form=candidate;break;}
+  }
+  const container=form?.closest?.('.reader-item,.reader-other');
+  if(!container||!host.contains?.(container))return false;
+  container.open=true;
+  const editor=container.classList?.contains?.('reader-other')?form.closest('.week-editor'):null;
+  const target=editor
+    ?(editor.querySelector(':scope > summary')||editor.querySelector('summary'))
+    :(container.querySelector(':scope > summary')||container.querySelector('summary'));
+  return focusReportTarget(target);
+}
+function openWeekForDemand(row,date,options){
+  clearWeekLanding();
   viewingReportHistory=false;
   Object.assign(workReportView,{mode:'week',date,weekCutoff:'',weekThroughYesterday:false});
   const p=currentWorkPeriod();
@@ -634,13 +739,22 @@ function openWeekForDemand(row,date){
   dialog.close();
   view.nav='工作报告';
   if(window.location.hash!=='#reports')history.pushState(null,'',window.location.pathname+window.location.search+'#reports');
+  const landing=options?.manageFocus===false?null:queueWeekLanding(row,p);
   render();
+  if(landing&&pendingWeekLanding===landing){
+    if(workspaceState?.projection==='work'||workspaceState?.projection==='home')watchWeekLanding(landing);
+    else clearWeekLanding();
+  }
   return p;
 }
 function showWeeklyReference(row,ref){
-  const p=openWeekForDemand(row,ref.date);
+  const p=openWeekForDemand(row,ref.date,{manageFocus:false});
   const host=document.getElementById('reader-section');
-  if(!host||focusDraftReference(host,row,ref))return;
+  if(!host){
+    if(workspaceState?.projection==='work'||workspaceState?.projection==='home')watchWeekLanding(queueWeekLanding(row,p,ref));
+    return;
+  }
+  if(focusDraftReference(host,row,ref))return;
   const skipped=host.querySelector('.reader-other');
   if(skipped&&workReportView.drafts.get(p.key)?.skipped?.some(item=>item.id===row.id)){
     skipped.open=true;
@@ -745,12 +859,16 @@ function renderWorkReports(){
   if(workspaceState.projection==='work'){
     const host=$('#work-reports');
     host.innerHTML='<p role="status">正在读取报告目录…</p>';
-    loadReportIndex().then(()=>{if(view.nav==='工作报告')renderWorkReports();}).catch(error=>{
+    loadReportIndex().then(()=>{
+      if(view.nav==='工作报告')renderWorkReports();
+      else clearWeekLanding();
+    }).catch(error=>{
+      clearWeekLanding();
       if(view.nav==='工作报告')host.innerHTML='<p role="alert">'+esc(error.message)+'</p><button class="outline" data-retry-report-index>重试</button>';
     });
     return;
   }
-  if(viewingReportHistory){renderReportHistory();return;}
+  if(viewingReportHistory){clearWeekLanding();renderReportHistory();return;}
   const p=currentWorkPeriod();
   let draft=workReportView.drafts.get(p.key);
   if(!draft||draft.revision!==workspaceState.revision||draft.profile!==companyProfile)draft=generateWorkDraft(p);
@@ -769,6 +887,7 @@ function renderWorkReports(){
   const chapters=reportChapters(draft);
   const chapter=chapters.find(c=>c.key===reportReader.section)||chapters[0];
   reportReader.section=chapter.key;
+  const landing=takeWeekLanding(p,chapter);
   const option=(c,i)=>'<option value="'+i+'" '+(c===chapter?'selected':'')+'>'+esc(c.label)+'</option>';
   const entry=(c,i)=>'<button type="button" data-reader-index="'+i+'" '+(c===chapter?'aria-current="true"':'')+' title="'+esc(c.matrix?.heading||c.label)+'">'+esc(c.label)+(c.count!=null?'<small>'+c.count+'</small>':'')+'</button>';
   const nav=chapters.map((c,i)=>(c.matrix&&!chapters[i-1]?.matrix?'<h4>实验分组明细</h4>':'')+entry(c,i)).join('');
@@ -788,6 +907,7 @@ function renderWorkReports(){
   showWeekChanges();
   saveGeneratedReport(p,draft);
   if(p.weekly&&chapter.weeklyItems)watchWeekCorrections(chapter.weeklyItems.map(item=>item.id));
+  if(landing)focusWeekLanding(landing,p);
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-report-settings]');
@@ -996,6 +1116,7 @@ function reportHistoryGroups(list){
   return [...groups.values()];
 }
 function renderReportHistory(){
+  clearWeekLanding();
   weekChecks?.abort();
   const groups=reportHistoryGroups(archivedReports(historyReader.mode));
   const activeGroup=groups.find(group=>group.some(r=>r.id===historyReader.id));
