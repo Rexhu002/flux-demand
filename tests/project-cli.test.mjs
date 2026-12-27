@@ -171,3 +171,34 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     assert.deepEqual((await write('context 1001 --sids')).experiment,snapshot.experiment);
   });
 });
+
+test('self-hosted CLI prepares all shared comparisons only after three paired days, then rechecks the cited version',async()=>{
+  assert.ok((await run('--help')).read.includes('materials id [revision]'));
+  await rehearseProject(async({apps,url,owner,snapshot})=>{
+    const env={LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_URL:url,LOCAL_FLOWDESK_TOKEN:apps.preparer};
+    await run('materials 1001 bad',env,undefined,'INVALID_ARGUMENT');
+    await run('materials 1001',{...env,LOCAL_FLOWDESK_TOKEN:apps.evidenceReader},undefined,'HTTP_403');
+    const path='/api/project-memory?id=1001';
+    await owner(path,{op:'capture',parts:[{kind:'decision',text:'先不放量'},{kind:'action',text:'等够三天再看'}],
+      via:'chat',eventId:crypto.randomUUID(),demandVersion:(await owner(path)).version});
+    const start=Date.parse(snapshot.experiment.ordinary.startDate);
+    async function supply(n){
+      const state=await owner('/api/workspace'),row=state.records.demands.find(d=>d.id===1001);
+      const sidDaily=Array.from({length:n},(_,i)=>new Date(start+i*86400000).toISOString().slice(0,10))
+        .flatMap(date=>['A1','A2','B1','B2'].map(sid=>({date,sid,placement:'推荐卡',impressions:1000,clicks:100,
+          deep:sid.startsWith('A')?10:12,spend:50,updatedAt:new Date().toISOString()})));
+      await owner('/api/workspace',{revision:state.revision,changes:[{c:'demands',k:'1001',v:{...row,sidDaily}}]});
+    }
+    await supply(2);
+    const waiting=await run('materials 1001',env);
+    assert.equal(waiting.state,'waiting');assert.equal(waiting.coverage.pairedDays,2);assert.equal(waiting.draft,null);
+    await supply(3);
+    await run('materials 1001 '+waiting.revision,env,undefined,'HTTP_409');
+    const packet=await run('materials 1001',env);
+    assert.equal(packet.state,'ready');assert.equal(packet.coverage.pairedDays,3);
+    assert.deepEqual(packet.draft.facts.comparisons,[{control:1,treatment:1,controlValue:60,treatmentValue:72,relative:20}]);
+    assert.match(packet.draft.body,/计划分流不等/);
+    assert.deepEqual(await run('materials 1001 '+packet.revision,env),packet);
+    assert.equal((await owner('/api/workspace')).revision,3);
+  },{materials:true});
+});

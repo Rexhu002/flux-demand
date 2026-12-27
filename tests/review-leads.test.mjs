@@ -18,7 +18,8 @@ const daily=(date,n,places)=>({date,unlinked:0,duplicates:0,conflicts:0,
 async function fixture(t,{did=false,arms=2,places=['卡片'],external,configure=true}={}){
   const app=(id,actions)=>({company:'default',id,label:'样例'+id,token:crypto.randomUUID(),demandIds:['1'],actions:['project.context.read',...actions]});
   const sources=[app('source',['analysis.submit']),app('reader',['project.review.read','project.analysis.read']),
-    app('basic',['project.review.read'])];
+    app('basic',['project.review.read']),
+    {...app('preparer',['project.review.read','project.memory.read','project.analysis.read']),reviewMaterials:true}];
   const h=reviewHost(t,{env:{FLOWDESK_AGENT_CONNECTORS:JSON.stringify(sources),
     ...(configure?{FLOWDESK_REVIEW_CHECKS:JSON.stringify(approved)}:{}),
     ...(external?{FLOWDESK_EXPERIMENT_SOURCES:JSON.stringify({default:[{id:'mock',label:'示例',url:'http://localhost:8081/v1/experiment-data/query'}]})}:{})}});
@@ -36,7 +37,7 @@ async function fixture(t,{did=false,arms=2,places=['卡片'],external,configure=
     await json(h.call(settings,{connector:id,enabled,generation}));
   };
   for(const s of sources)await toggle(s.id,true);
-  const [writer,reader,basic]=sources.map(s=>projectClient({...s,url:'https://example.test'},(u,o)=>agentApi(new Request(u,o),h.db,h.env)));
+  const [writer,reader,basic,preparer]=sources.map(s=>projectClient({...s,url:'https://example.test'},(u,o)=>agentApi(new Request(u,o),h.db,h.env)));
   let clock=Date.now()-10000;
   const submit=async(edit=()=>{})=>{
     const context=await writer.context('1'),e=context.experiment;
@@ -70,7 +71,7 @@ async function fixture(t,{did=false,arms=2,places=['卡片'],external,configure=
     const [event]=(await json(h.call(path))).items;
     return path+'&id=1&draft='+event.eventId;
   };
-  return Object.assign(h,{row,writer,reader,basic,submit,toggle,fire,externalQueries,
+  return Object.assign(h,{row,writer,reader,basic,preparer,submit,toggle,fire,externalQueries,
     lead:async()=>(await reader.reviewLeads('1')).leadEvidence});
 }
 
@@ -224,4 +225,33 @@ test('new analysis after a time-only event supplements the new draft and revocat
   };
   await json(h.call(id),409);assert.ok(raced);
   assert.doesNotMatch(JSON.stringify(await json(h.call(id))),/ratePoints|leadDays/);
+});
+
+test('current shared materials use the same authorized CPA evidence, even after reordering arms, superseding or revoking a receipt',async t=>{
+  for(const external of [false,'source_group_sum']){
+    const h=await fixture(t,{external,arms:3,places:['卡片','列表']});
+    await h.submit();
+    const draft=await json(h.call(await h.fire()));
+    const current=await h.preparer.reviewMaterials('1');
+    assert.equal(current.state,'ready');
+    assert.deepEqual(current.draft.facts,draft.trigger.facts);
+    assert.match(current.draft.body,/普通 CPA -45\.00% · 有效 CPA \+10\.00%/);
+    for(const p of current.draft.facts.leadEvidence.pairs){
+      for(const role of ['control','treatment']){
+        const arm=current.draft.armRefs.find(a=>a.id===p[role]);
+        assert.deepEqual([arm.role,arm.index],[role,p[role+'Index']]);
+      }
+    }
+    assert.doesNotMatch(JSON.stringify(current),/fixture-sid|不可公开|leadDays|not-exported|binding|threshold/);
+    await h.submit(b=>{for(const d of b.leadDays)d.groups['arm-2'].valid=30;});
+    await assert.rejects(h.preparer.reviewMaterials('1',current.revision),{status:409});
+    const fresh=await h.preparer.reviewMaterials('1');
+    assert.doesNotMatch(fresh.draft.body,/有效 CPA \+10\.00%/);
+    await h.toggle('source',false);
+    await assert.rejects(h.preparer.reviewMaterials('1',fresh.revision),{status:409});
+    const lost=await h.preparer.reviewMaterials('1');
+    assert.equal(lost.draft.facts.leadEvidence.state,'unconfigured');
+    assert.doesNotMatch(lost.draft.body,/有效 CPA [+-]/);
+    assert.equal(lost.draft.facts.comparisons.length,2);
+  }
 });

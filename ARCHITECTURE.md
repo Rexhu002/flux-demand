@@ -80,6 +80,7 @@
 
 | 可操作的入口 | 事实与计算 | 边界 |
 | --- | --- | --- |
+| 共享复核材料 | [项目读取](server/agent-projects.mjs) → [实验复核](server/experiment-review.mjs) → [确定性草稿](server/review-draft.mjs) | 自托管专用应用按当前共享约定读取。重用个人草稿的计算和文字，返回前复查项目、授权、核查来源及跟进。无个人事件读写。 |
 | 复核草稿 | [实验复核](server/experiment-review.mjs) → [确定性草稿](server/review-draft.mjs) → [个人事件](server/review-events.mjs) | 只在已有复核通过时保留主指标数字、比较序号和风险。事件和快照一起写入，不新增后台轮询或模型。读取时重验原作者、来源和当前约定 |
 | 带入编辑 | [预览](dist/project-reviews.js) → [文档编辑](dist/project-writer.js) → [同一快照标识](dist/project-docs.js) | 触发时和重算版分开。仅当前可比版能带入。暂存按标签页、公司、用户和项目隔离，显式保存后走已有项目文档流程 |
 | 上期经验 | [显式承接](server/project-lineage.mjs) → [分组排序](server/project-handover.mjs) → [建项和写方案](dist/project-handover.js) | 一次查询按类别交错分页，终态跟进不作为待办。历史分析适用范围优先真实引用，配置仅作补充。私密、脱离和撤权记录不能作为跨期桥梁 |

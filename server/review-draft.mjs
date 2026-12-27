@@ -77,10 +77,10 @@ function leadLines(lead,labels){
     ...pairs,'按区间累计消耗分别除以深转化数和去重有效线索数。仅作对照，不能代替放量判断。'].join('\n');
 }
 
-// Assemble Markdown only for a subsequent authorized read. Links point to
-// exact shared revisions. A person has to explicitly take it into the editor.
-export function reviewDocument(event,coverage,draft,labels,updated=false,lead=null){
-  const {segment,method,source,places,period:p,analysisMetric:metric,pairedThrough,versions}=coverage;
+// The current service read and the personal editor share all numeric
+// calculations and wording. Only a personal event has a frozen trigger.
+function sections(id,coverage,draft,labels,lead,verified){
+  const {segment,method,source,places,period:p,analysisMetric:metric,versions}=coverage;
   const did=method==='did',label=metricLabels[metric];
   const sourceLabel=source==='external'?'外部取数':'工作区数据';
   const aggregate={source_group_mean:'源端组均值',source_group_sum:'源端组总量',workspace:'工作区观测'}[coverage.aggregation];
@@ -88,26 +88,52 @@ export function reviewDocument(event,coverage,draft,labels,updated=false,lead=nu
     p.start+' 至 '+p.through;
   const rule=did?'按日计算后取均值，排除干预日 '+p.intervention:
     ['ctr','cvr','cpa'].includes(metric)?'本段按配对数据汇总计算，未做分流折算':'配对日累计原值，未做分流折算';
-  const meta=['AD-'+event.demand,'第 '+segment+' 段',sourceLabel,aggregate&&source==='external'&&aggregate,
+  const meta=['AD-'+id,'第 '+segment+' 段',sourceLabel,aggregate&&source==='external'&&aggregate,
     did?'DID':'普通实验',label].filter(Boolean).join(' · ');
   const lines=dataLines(coverage,draft,labels);
-  const qualified=event.evidence.verification?.state==='passed';
-  const verified=qualified?'触发时另核对了有效线索去重，是否仍适用请回查原约定。':'';
   const block=[meta,span+'（'+coverage.pairedDays+' 个完整配对日）',
     '版位 '+(places.map(plain).join('、')||'全部')+' · '+rule,verified,
     p.excluded.some(v=>v!==p.intervention)&&'不计入 '+p.excluded.filter(v=>v!==p.intervention).join('、'),
     versions.length&&'数据版本 '+plain(versions[0]),...lines.map(v=>'- '+v),
     lead&&'\n## 有效线索核对\n'+leadLines(lead,labels)].filter(Boolean).join('\n');
+  const caveats=lead?.pairs?draft.caveats.filter(s=>s!==leadCaveat):draft.caveats;
+  const body=['## 实验数据\n'+block,'## 判断边界\n'+caveats.map(x=>'- '+plain(x)).join('\n'),
+    '## 待核对\n'+draft.questions.map(x=>'- '+x).join('\n'),'## 我的结论与下一步\n'].join('\n\n');
+  const facts={method,metric,pairedDays:coverage.pairedDays,baselineDays:coverage.baselineDays,period:p,
+    comparisons:draft.comparisons,allocation:coverage.allocation,plan:draft.allocation,...(lead?{leadEvidence:lead}:{})};
+  return {body,facts,caveats,block,lines};
+}
+
+// Assemble Markdown only for a subsequent authorized read. Links point to
+// exact shared revisions. A person has to explicitly take it into the editor.
+export function reviewDocument(event,coverage,draft,labels,updated=false,lead=null){
+  const {segment,method,source,period:p,analysisMetric:metric,pairedThrough}=coverage;
+  const verified=event.evidence.verification?.state==='passed'?'触发时另核对了有效线索去重，是否仍适用请回查原约定。':'';
+  const {block,lines,body:content,facts}=sections(event.demand,coverage,draft,labels,lead,verified);
   const reference={segment,source,method,analysisMetric:metric,period:p,pairedThrough,overviewKey:draft.overviewKey,lines};
   const basis=globalThis.ProjectDocs.basis(reference,block);
   const link=(name,n)=>'['+name+' v'+n.version+'](#projects/'+event.demand+'/memory/'+n.id+'/v'+n.version+')';
   const references=[link('复核约定',event.note)];
   if(event.evidence.decision)references.push(link('同次决定',event.evidence.decision));
-  const caveats=lead?.pairs?draft.caveats.filter(s=>s!==leadCaveat):draft.caveats;
   const body=['> 助理整理 · '+(updated?'按最新数据重算':'触发时快照')+' · 提醒于 '+time(event.created)+' 北京时间 · 待人工确认',
-    references.join(' · '),'## 实验数据\n'+block,'## 判断边界\n'+caveats.map(x=>'- '+plain(x)).join('\n'),
-    '## 待核对\n'+draft.questions.map(x=>'- '+x).join('\n'),'## 我的结论与下一步\n'].join('\n\n');
-  return {kind:'实验分析',assistant:'local',basis,body,
-    facts:{method,metric,pairedDays:coverage.pairedDays,baselineDays:coverage.baselineDays,period:p,
-      comparisons:draft.comparisons,allocation:coverage.allocation,plan:draft.allocation,...(lead?{leadEvidence:lead}:{})}};
+    references.join(' · '),content].join('\n\n');
+  return {kind:'实验分析',assistant:'local',basis,body,facts};
+}
+
+// No event, personal disposition, SID, private text, or opaque UI basis.
+export function currentReviewMaterials(read){
+  const {result,draft,armRefs}=read;
+  const {demandId,active,coverage,checks,leadEvidence,...scope}=result;
+  const ready=checks.filter(c=>c.status==='ready');
+  const state=!active?'inactive':!checks.length?'no_rule':ready.length?draft?'ready':'unavailable':
+    checks.some(c=>c.status==='waiting')?'waiting':'needs_human';
+  const out={...scope,demandId,view:'materials',state,active,coverage,checks,
+    requiresHumanDecision:true,scope:'current_shared',draft:null};
+  if(state!=='ready')return out;
+  const lead=leadEvidence??{state:'missing_grant',message:'未授权读取线索证据，不能判断有效 CPA。'};
+  const {body,facts,caveats}=sections(demandId,coverage,draft,null,lead,'');
+  const basis=ready.map(c=>({note:c.note,decision:c.decision,verification:c.verification}));
+  out.draft={basis,facts,armRefs,limitations:caveats,questions:draft.questions,
+    body:'> 当前分段复核草稿 · 按最新可用数据核对 · 仅限已满足的约定 · 待人工判断\n\n'+body};
+  return out;
 }
