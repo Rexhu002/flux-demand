@@ -57,8 +57,11 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(401,{'Content-Type':'text/plain; charset=utf-8'});res.end('请使用授权账号登录工作台');return;
     }
     if(path==='/api/workspace-client.mjs'&&req.method==='GET'){
+      // Resolve the optional module before committing a success response.
+      // An incomplete local copy must still serve the rest of the workbench.
+      const client=await readFile(new URL('../adapters/workspace/client.mjs',import.meta.url));
       res.writeHead(200,{'Content-Type':'text/javascript;charset=utf-8'});
-      res.end(await readFile(new URL('../adapters/workspace/client.mjs',import.meta.url)));return;
+      res.end(client);return;
     }
     if(path.startsWith('/api/demo/')){
       const response=demoApi(new URL(req.url,'http://localhost'),req.method);
