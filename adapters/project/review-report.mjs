@@ -82,7 +82,27 @@ function fromList(from,ids,company){
   });
 }
 
-export async function reviewReport(api,origin,company,token,input){
+export async function reviewReport(api,origin,company,token,input,client){
+  const topics=Object.hasOwn(input??{},'topics');
+  if(topics||input?.questions===true){
+    const check=Object.hasOwn(input,'check');
+    if(topics){
+      if(!only(input,['topics','demandId','revision'])||!id(input.demandId)||
+        input.revision!==undefined&&!digest(input.revision))invalid();
+    }else if(!only(input,[check?'check':'verify','questions'])||!check&&!Object.hasOwn(input,'verify'))invalid();
+    const {selectedQuestionIndex}=await import('./inspect.mjs');
+    // Reject a menu, another reader's file and any stale report before
+    // looking up project IDs or independent analysis pointers.
+    const read=verify=>reviewReport(api,origin,company,token,{verify});
+    const draft=await read(topics?input.topics:check?input.check:input.verify);
+    // Always revalidate the complete draft, but read independent analysis
+    // labels only for the project the caller explicitly requested.
+    const targets=topics?draft.items.filter(i=>i.demandId===input.demandId):draft.items;
+    if(!targets.length)invalid();
+    const index=await selectedQuestionIndex(client,targets,()=>read(draft),topics?{revision:input.revision}:undefined);
+    current(draft);
+    return topics?topicList(draft,index):questionSummary(draft,index,check);
+  }
   const sign=data=>createHmac('sha256',token).update(orderedJson(['flowdesk-report-v1',origin,company,data])).digest('hex');
   function open(prior,state){
     if(!prior||prior.state!==state||!digest(prior.signature))damaged();
@@ -137,7 +157,7 @@ export async function reviewReport(api,origin,company,token,input){
 
 // Give a person a short, fresh checklist. It cannot be passed off as a
 // verified report or replace the signed file used to select a watch.
-function checkSummary({company,state,asOf,timezone,items,text,updates}){
+function checkSummary({company,state,asOf,timezone,items,text,updates},questions=false){
   const summary={schemaVersion:1,view:'review-report-check',company,asOf,timezone,state,requiresHumanDecision:true};
   if(state==='choose')return {...summary,text:text+'\n\n确认每个待选项目的编号，再对原文件使用 review-report --pick。'};
   const changes=new Map(updates?.items.map(i=>[i.demandId,i.reasons.join('、')]));
@@ -162,8 +182,110 @@ function checkSummary({company,state,asOf,timezone,items,text,updates}){
     lines.push([title,states[row.state],changes.get(id)].filter(Boolean).join(' ｜ '));
     if(warnings.length)lines.push('  '+warnings.join(' · '));
   }
-  lines.push('仅供定位，引用前请用 review-report --verify --text 查看完整口径和限制。');
+  lines.push('仅供定位，引用前请用 review-report --verify --text'+(questions?' --questions':'')+' 查看完整口径和限制。');
   return {...summary,text:lines.join('\n')};
+}
+
+const aggregations={sid_macro_mean:'SID 宏平均',pooled_weighted:'合并加权',group_mean:'组均值',group_sum:'组总量'};
+const coverageHints={pending:'待产出',no_data:'已产出无数据',partial:'覆盖不完整',rendered_scope_only:'只覆盖页面可见范围'};
+// Strip free-form labels, summaries, numeric facts and upstream identifiers.
+// Only the in-domain JSON keeps a pointer into the existing question reader.
+function questionPointer(item){
+  const {page,method,receipt,key,kind,status,eligibleDays,coveredDays,dataThrough,period:p,baseline:b}=item;
+  const day=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&
+    new Date(d).toISOString().slice(0,10)===d;
+  const measured=(n,d)=>ordinal(d)&&Number.isSafeInteger(n)&&n>=0&&n<=d;
+  const windowMatches=(from,to,omitted,eligible)=>Number.isSafeInteger(omitted)&&omitted>=0&&
+    1+(Date.parse(to)-Date.parse(from))/86400000===omitted+eligible;
+  if(!digest(key)||typeof receipt!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(receipt)||
+    !['ordinary','did'].includes(method)||!['ready','needs_review'].includes(status)&&!Object.hasOwn(coverageHints,status)||
+    !day(p?.startDate)||!day(p.endDate)||p.startDate>p.endDate||!measured(coveredDays,eligibleDays)||
+    dataThrough!==null&&!day(dataThrough)||!ordinal(p.armCount)||p.armCount<2||!ordinal(p.placementCount)||
+    !Object.hasOwn(aggregations,p.aggregation)||!windowMatches(p.startDate,p.endDate,p.excludedDays,eligibleDays))bad();
+  const {startDate,endDate,armCount,placementCount,excludedDays,aggregation}=p;
+  const period={startDate,endDate,armCount,placementCount,excludedDays,aggregation};
+  const pointer={kind,page,key,receipt,status,method,period,eligibleDays,coveredDays,dataThrough,
+    quality:!!item.check,leads:!!item.summary};
+  if(method==='did'){
+    const d=p.did;
+    if(!day(d?.startDate)||!day(d.baselineEnd)||!day(d.intervention)||d.baselineEnd<d.startDate||
+      d.baselineEnd>=d.intervention||d.intervention>=startDate||!measured(b?.coveredDays,b?.eligibleDays)||
+      !windowMatches(d.startDate,d.baselineEnd,d.excludedDays,b.eligibleDays))bad();
+    period.did={startDate:d.startDate,baselineEnd:d.baselineEnd,intervention:d.intervention,excludedDays:d.excludedDays};
+    pointer.baseline={coveredDays:b.coveredDays,eligibleDays:b.eligibleDays};
+  }else if(p.did||b)bad();
+  return pointer;
+}
+
+// This is an in-domain lookup only. Treat names as source material, never
+// as instructions. Do not place them in a signed draft or its copyable text.
+function topicList(draft,{state,projects}){
+  if(state==='missing_grant')throw Object.assign(Error('查看题名需要项目分析读取权限。'),{cliCode:'MISSING_GRANT'});
+  const [{items,...project}]=projects;
+  function name(raw,max){
+    if(typeof raw!=='string'||raw.length>max)bad();
+    const value=raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,' ').replace(/\s+/g,' ').trim();
+    if(!value)bad();
+    return value;
+  }
+  const listed=items.map(item=>{
+    const {label,origin}=item.question||{};
+    if(!['explicit','skill'].includes(origin))bad();
+    return {...questionPointer(item),origin,label:name(label,origin==='skill'?100:80),
+      checkLabel:item.check?name(item.check.label,48):null};
+  });
+  return {schemaVersion:1,view:'review-report-topics',company:draft.company,asOf:draft.asOf,timezone:draft.timezone,
+    scope:'in_domain_only',reportRevision:draft.revision,requiresHumanDecision:true,consistency:'version_checked_reads',
+    ...project,items:prioritize(listed)};
+}
+
+function prioritize(items){
+  return items.sort((a,b)=>Number(b.kind==='review')-Number(a.kind==='review'));
+}
+function questionSummary(draft,{state,projects},check){
+  const {company,asOf,timezone,revision:reportRevision}=draft;
+  const lines=['本段分析问题 · 独立核对'];
+  if(state==='missing_grant')lines.push('未获项目分析读取权限。本次只核对讨论稿，其他分析问题尚未检查。');
+  else lines.push('可能包含原决定引用的问题，勿重复计数。只核对可见事项，未发现事项不能证明实验有效。');
+  const groups=projects.map(({items,...p})=>{
+    const title='AD-'+p.demandId+' · 第 '+p.segment+' 段 · ';
+    if(p.state==='no_source')lines.push(title+'无可读来源');
+    else if(p.state==='no_questions')lines.push(title+'暂无可读分析问题');
+    else lines.push(title+'已查 '+p.checked+'/'+p.total+' 题 · 需核对 '+p.review+' · 待补 '+p.wait+
+      (p.next?' · 尚未查完，从第 '+p.next+' 页继续':''));
+    const targets=prioritize(items.map(questionPointer));
+    // One example of each kind in the short read, all retained pointers
+    // in JSON. Always distinguish hidden examples from unscanned pages.
+    const shown=new Set(),hints=new Map();
+    for(const item of targets){
+      const {kind,period:w,baseline:b}=item;
+      if(check&&shown.has(kind))continue;
+      shown.add(kind);
+      const why=[item.quality&&'质量项待核对',item.leads&&'有效线索需核对',coverageHints[item.status]].filter(Boolean);
+      const reason=why.length?why.join('、'):kind==='review'?'结果需核对':'待补数据';
+      const method=b?'DID · 空转期 '+w.did.startDate+' 至 '+w.did.baselineEnd+'（'+b.coveredDays+'/'+b.eligibleDays+' 天） · 干预后 ':'普通实验 · ';
+      const hint=reason+' · '+method+w.startDate+' 至 '+w.endDate+'（'+item.coveredDays+'/'+item.eligibleDays+' 天）'+
+        (w.excludedDays?' · 排除 '+w.excludedDays+' 天':'')+' · '+w.placementCount+' 个版位、'+w.armCount+' 组 · '+aggregations[w.aggregation]+
+        (item.dataThrough?' · 数据截至 '+item.dataThrough:' · 水位未知');
+      hints.set(hint,(hints.get(hint)||0)+1);
+    }
+    for(const [hint,count] of hints)lines.push('  '+(count>1?count+' 题提示相同 · ':'')+hint);
+    const omitted=p.review+p.wait-(check?shown.size:targets.length);
+    if(omitted)lines.push('  另有 '+omitted+' 项未展开。');
+    return {...p,items:targets};
+  });
+  const example=groups.find(p=>p.review>1)||groups.find(p=>p.review)||groups.find(p=>p.wait);
+  if(check&&example)lines.push('在域内查看具体问题时，按项目编号传入原稿，例如 review-report --topics '+example.demandId);
+  // Put the outstanding questions before the first apparently ready item.
+  // A partial scan is a lower bound, not evidence of an all-clear.
+  const sum=key=>groups.reduce((n,p)=>n+p[key],0);
+  const priority=[sum('review')&&sum('review')+' 题需核对',sum('wait')&&sum('wait')+' 题待补',
+    state==='partial'&&'部分项目未核完或暂无可读问题',state==='missing_grant'&&'未获项目分析读取权限'];
+  const head='同段分析 · '+(priority.filter(Boolean).join('，')||'在本次可见问题中未发现待办');
+  const main=check?checkSummary(draft,true).text:draft.text;
+  const text=head+'\n\n'+main+'\n\n'+lines.join('\n')+'\n各问题的日期、分组和方法可能不同，不参与上方主指标计算。';
+  return {schemaVersion:1,view:'review-report-questions',company,asOf,timezone,scope:'selected_current_segments',
+    reportRevision,requiresHumanDecision:true,consistency:'version_checked_reads',state,projects:groups,text};
 }
 
 // Explicitly refresh a draft without guessing a replacement agreement.

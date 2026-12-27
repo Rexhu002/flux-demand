@@ -334,7 +334,7 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     // optional module loads or a refresh is reading multiple revisions.
     const snapshot=structuredClone(input);
     const {reviewReport}=await import('./review-report.mjs');
-    return reviewReport(api,base.origin,company,token,snapshot);
+    return reviewReport(api,base.origin,company,token,snapshot,client);
   },async inspect(id){
     requireId(id);
     const {inspectProject}=await import('./inspect.mjs');

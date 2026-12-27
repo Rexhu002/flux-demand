@@ -366,6 +366,7 @@
 !tests/review-inbox.test.mjs
 !tests/review-trace.test.mjs
 !tests/review-report.test.mjs
+!tests/review-questions.test.mjs
 !server/review-brief.mjs
 !server/review-trace.mjs
 !server/review-report.mjs

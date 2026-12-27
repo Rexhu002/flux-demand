@@ -61,7 +61,8 @@ function analysis({experiment:e},id='demo-analysis'){
     skill:{id:'lead-quality',version:'1.0.0'},scope:{startDate:'2020-11-20',endDate:'2020-11-22',excludedDates:[],
       placements:e.placements,armIds:e.arms.map(a=>a.id),aggregation:'sid_macro_mean'},
     provenance:{provider:'warehouse',jobRef:'example-901',coverage:'complete',dataThrough:'2020-11-22'},
-    facts:[{key:'valid',label:'有效率',unit:'%',values:{'arm-1':0,'arm-2':23.1}},
+    // A value above 59 cannot accidentally match the seconds in a saved ISO timestamp.
+    facts:[{key:'valid',label:'有效率',unit:'%',values:{'arm-1':0,'arm-2':83.1}},
       {key:'valid',label:'有效率',unit:'%',aggregation:'pooled_weighted',values:{'arm-1':0,'arm-2':22}}],
     qualityChecks:[{key:'unlinked',label:'未关联',value:3,unit:'条',status:'review'}],
     inferences:['结果可能受覆盖差异影响'],limitations:['三条未关联'],recommendations:['核验关联关系']};
@@ -521,7 +522,7 @@ test('a single confirmation pins its own attempt, keeps human authorship, and ne
   assert.deepEqual(items.map(n=>[n.kind,n.text]),body.parts.map(p=>[p.kind,p.text]));
   assert.ok(items.every(n=>n.analysisReceipt===first.id&&n.mine&&n.segment===1&&n.capture.id===body.eventId&&!n.origin));
   assert.ok(items[1].watchKey);
-  assert.doesNotMatch(JSON.stringify(items),/example-901|sample-b|lead-quality|23\.1|结果可能|三条未关联|增长/);
+  assert.doesNotMatch(JSON.stringify(items),/example-901|sample-b|lead-quality|83\.1|结果可能|三条未关联|增长/);
   assert.ok((await read(h.call(journal,body))).replayed);
   assert.equal(h.sql("SELECT count(*) n FROM audit_events WHERE action='project.memory'")[0].n,1);
   assert.equal((await read(h.call('/api/workspace'))).revision,1);
@@ -731,7 +732,7 @@ test('only confirmed project records can be newly linked in a week, without copy
   assert.equal(revision,2);
   const report=records.demands.find(r=>r.id===1001).weeklyNotes;
   assert.deepEqual(report,shared.weeklyNotes);
-  assert.doesNotMatch(JSON.stringify(report),/analysisReceipt|sample-job|example-901|23\.1|可能受|sample-b/);
+  assert.doesNotMatch(JSON.stringify(report),/analysisReceipt|sample-job|example-901|83\.1|可能受|sample-b/);
   await read(h.call(journal,{eventId:'drop',op:'withdraw',demandVersion:'r2',baseVersion:1,id:first.id}));
   // Published editions survive correction or withdrawal, including ordinary edits.
   await h.write(2,change({...shared,title:'名称更新'}));
