@@ -23,7 +23,9 @@ async function check({url,password,action,list,select,request},browser,width,gro
       await document.fonts.ready;
       await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
       const a=document.activeElement,r=a.getBoundingClientRect();
-      return el.contains(a)&&r.width>0&&r.height>0&&a.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      const toast=document.querySelector('#toast.show')?.getBoundingClientRect();
+      const covered=toast&&r.left<toast.right&&toast.left<r.right&&r.top<toast.bottom&&toast.top<r.bottom;
+      return !covered&&el.contains(a)&&r.width>0&&r.height>0&&a.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
     });
     if(!ok)failures.push(label+' '+where+' focus lost or hidden');
   };
