@@ -600,6 +600,19 @@ globalThis.ProjectToday=(()=>{
       const more=target.closest('details');
       if(more&&state?.kind!=='summary')more.open=true;
       target.focus({preventScroll:true});
+      if (
+        !returning && (
+          overrideTarget === 'first-pick' || overrideTarget === 'select-open' ||
+          (state?.kind === 'act' && (
+            state.key === 'next' || state.key === 'prev' || state.key === 'first-page' ||
+            (fallbackUsed && (state.key === 'more' || state.key === 'retry'))
+          ))
+        )
+      ) {
+        requestAnimationFrame(() => {
+          if (alive() && target && document.activeElement === target && target.isConnected) applyReturnScroll(target, null);
+        });
+      }
       if(returning){
         const pos=fallbackUsed?{scrollY:restorePos?.scrollY,top:null}:restorePos;
         restore=null;restorePos=null;
