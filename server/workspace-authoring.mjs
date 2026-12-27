@@ -10,6 +10,7 @@ import {planPrd,prdRewriteLine} from './workspace-prd.mjs';
 import {workspaceVersions,retainedPrd} from './workspace-versions.mjs';
 import {matchesAnalysisBlock} from './workspace-quote.mjs';
 import {listPrdAnalyses,analysisInsertion,analysisInterpretation} from './workspace-citations.mjs';
+import {checkPrdAnalyses} from './workspace-checks.mjs';
 import {workspaceReport} from './workspace-report.mjs';
 
 const reply=data=>Response.json(data,{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -169,6 +170,7 @@ export async function workspaceAuthoring(request,db,scope){
   if(plans&&request.method==='GET'){
     const view=url.searchParams.get('view');
     if(view==='versions'||view==='compare')return reply(await workspaceVersions(db,scope,url.searchParams));
+    if(view==='analysis-checks')return reply(await checkPrdAnalyses(db,scope,url.searchParams));
     if(view==='analyses')return reply(await listPrdAnalyses(db,scope,url.searchParams));
     return listPlans(db,scope,url.searchParams);
   }

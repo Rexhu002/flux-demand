@@ -51,10 +51,21 @@ export function analysisBlock(body,priorDataVersion){
   return locate(body,priorDataVersion)?.before??null;
 }
 
+// The project check and the write preview must agree on whether the
+// original is still a unique, unedited, independently refreshable block.
+export async function inspectAnalysisBlock(body,dataVersion,priorProof){
+  const target=locate(body,dataVersion),match=proofParts(priorProof);
+  if(!target)return {reason:'ambiguous',message:'未找到唯一完整的原分析，请核对正文和数据版本。'};
+  if(target.interpreted)return {reason:'interpreted',message:'原分析附有模型解读，请重新核对解读并另存新分析。'};
+  if(!match||match[1]!==dataVersion)return {reason:'unverified',message:'旧引用缺少对应的留存依据，请另存新分析。'};
+  if(await agentDigest(target.before)!==match[3])
+    return {reason:'edited',message:'原分析文字或数值已修改，请保留原文并另存新分析。'};
+  return {before:target.before,scopeKey:match[2]};
+}
+
 export async function matchesAnalysisBlock(body,priorProof){
   const match=proofParts(priorProof);
-  const target=match&&locate(body,match[1]);
-  return !!target&&!target.interpreted&&await agentDigest(target.before)===match[3];
+  return !!match&&!(await inspectAnalysisBlock(body,match[1],priorProof)).reason;
 }
 
 function scopeParts(c){
@@ -84,19 +95,27 @@ export async function analysisQuoteProof(report,armVersion){
   return ['analysis-v1',a.dataVersion,scopeKey,await agentDigest(markdown)].join(':');
 }
 
-// Only a caller which has just verified the document, personal grant and
-// retained proof may pass this literal replacement to planPrd.
+// Both paths use a server-computed report and an already verified target.
+// No public endpoint accepts a caller's scope digest or next Markdown.
+export async function assessAnalysisRefresh(body,priorDataVersion,target,report,armVersion){
+  const c=report?.analysis?.selectedCoverage||report?.analysis?.coverage;
+  if(!report?.analysis?.summary||!c||c.failed||c.incomplete||!c.comparable||!c.period)
+    return {state:'waiting',reason:'incomplete',message:'没有可核对的完整分析，请重新读取当前分段的实验结果。'};
+  const proof=await analysisQuoteProof(report,armVersion);
+  if(proof.split(':')[2]!==target.scopeKey)
+    return {state:'manual',reason:'scope_changed',message:'分段、配置或分析范围已变化，请另存新分析。'};
+  if(priorDataVersion===report.analysis.dataVersion)
+    return {state:'current',reason:'same_data',message:'当前分析已是最新结果，无需更新。'};
+  if(body.includes(footer(report.analysis.dataVersion)))
+    return {state:'manual',reason:'already_quoted',message:'方案已包含最新数据版本，无需重复引用。'};
+  return {state:'changed',reason:'new_data',message:'原口径的结果已变化，可预览前后差异。',proof};
+}
+
 export async function planAnalysisRefresh(body,priorDataVersion,report,{priorProof,armVersion}={}){
   if(!version(priorDataVersion))throw Object.assign(Error('请指定原分析的数据版本。'),{status:400});
-  const target=locate(body,priorDataVersion);
-  if(!target)conflict('未找到唯一完整的原分析，请核对正文和数据版本。');
-  if(target.interpreted)conflict('原分析附有模型解读，请重新核对解读并另存新分析。');
-  const match=proofParts(priorProof);
-  if(!match||match[1]!==priorDataVersion)conflict('旧引用缺少对应的留存依据，请另存新分析。');
-  if(await agentDigest(target.before)!==match[3])conflict('原分析文字或数值已修改，请保留原文并另存新分析。');
-  const proof=await analysisQuoteProof(report,armVersion);
-  if(proof.split(':')[2]!==match[2])conflict('分段、配置或分析范围已变化，请另存新分析。');
-  if(priorDataVersion===report.analysis.dataVersion)conflict('当前分析已是最新结果，无需更新。');
-  if(body.includes(footer(report.analysis.dataVersion)))conflict('方案已包含最新数据版本，无需重复引用。');
-  return {before:target.before,after:report.markdown,proof};
+  const target=await inspectAnalysisBlock(body,priorDataVersion,priorProof);
+  if(target.reason)conflict(target.message);
+  const next=await assessAnalysisRefresh(body,priorDataVersion,target,report,armVersion);
+  if(next.state!=='changed')conflict(next.message);
+  return {before:target.before,after:report.markdown,proof:next.proof};
 }

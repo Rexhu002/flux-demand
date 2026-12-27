@@ -99,6 +99,12 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     listPrdVersions:input=>prdView('versions',input,['limit','before']),
     comparePrdVersions:input=>prdView('compare',input,['from','to']),
     listPrdAnalyses:input=>prdView('analyses',input),
+    checkPrdAnalyses:async input=>{
+      const data=project(input,['page','revision']);
+      if(data.page!==undefined&&(!positive(data.page)||data.page>10000)||
+        (data.page>1||data.revision!==undefined)&&(typeof data.revision!=='string'||!/^[a-f0-9]{64}$/.test(data.revision)))invalid();
+      return request('prds',{view:'analysis-checks',...data});
+    },
     analyzeExperiment:async input=>request('analysis',{},project(input,['selection'])),
     // Show the proposed document and diff before asking for confirmation.
     // Pass the original input, matching approval and one stable eventId on apply.
