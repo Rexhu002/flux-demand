@@ -6,9 +6,11 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
-    'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','inspect id','review id [--leads]','materials id [revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
-  jsonStdin:['review-changes','review-daily','correction-preview id [page]','validate id','submit id','observe id','propose id'],
-  environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
+    'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
+  jsonStdin:['review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
+  environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
+  reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
+  localInbox:{command:'review-inbox --local [--start | --apply]',environment:['LOCAL_FLOWDESK_INBOX_DIR']}
 };
 function fail(code,message){throw Object.assign(new Error(message),{cliCode:code});}
 function args(ok){if(!ok)fail('INVALID_ARGUMENT','请按 --help 使用固定命令和项目编号。');}
@@ -17,22 +19,25 @@ const receipt=id=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
 function page(value='1'){
   args(/^[1-9]\d{0,5}$/.test(value));return Number(value);
 }
-async function input(id,checkpoint=false){
+const formats={
+  project:[24,'须为 JSON 对象，demandId 字符串必须与命令中的项目一致。'],
+  checkpoint:[64,'请从标准输入提供上次的 checkpoint 对象。'],
+  inbox:[96,'请提供上次的 state 和可选的 action。'],
+  action:[4,'请提供本次处理的 demandId、ticket、op 和可选的 until。']
+};
+async function input(id,kind='project'){
+  const [limit,hint]=formats[kind];
   if(process.stdin.isTTY)fail('INPUT_REQUIRED','请从标准输入提供一条 JSON。');
   const chunks=[];
   let bytes=0,data;
   for await(const chunk of process.stdin){
     bytes+=chunk.length;
-    if(bytes>(checkpoint?64:24)*1024)fail('TOO_LARGE',checkpoint?'检查点不能超过 64 KiB。':'仅接受 24 KiB 以内的 JSON 摘要。');
+    if(bytes>limit*1024)fail('TOO_LARGE','仅接受 '+limit+' KiB 以内的 JSON。');
     chunks.push(chunk);
   }
   try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
-  if(checkpoint){
-    if(!data||typeof data!=='object'||Array.isArray(data))fail('INVALID_INPUT','请从标准输入提供上次的 checkpoint 对象。');
-    return data;
-  }
-  if(!data||typeof data!=='object'||Array.isArray(data)||data.demandId!==id)
-    fail('INVALID_INPUT','须为 JSON 对象，demandId 字符串必须与命令中的项目一致。');
+  if(!data||typeof data!=='object'||Array.isArray(data)||kind==='project'&&data.demandId!==id)
+    fail('INVALID_INPUT',hint);
   return data;
 }
 // Keep lists small. Fetch the full immutable receipt with evidence when needed.
@@ -47,14 +52,26 @@ async function execute([cmd,id,...rest]){
   let client;
   try{
     client=projectClient({url:process.env.LOCAL_FLOWDESK_URL,company:process.env.LOCAL_FLOWDESK_COMPANY,
-      token:process.env.LOCAL_FLOWDESK_TOKEN});
+      token:process.env.LOCAL_FLOWDESK_TOKEN,reviewReader:process.env.LOCAL_FLOWDESK_READER});
   }catch{fail('CONFIG_REQUIRED','请配置自托管流策地址、公司和独立应用令牌。');}
   if(cmd==='capabilities'){args(!id);return client.capabilities();}
   if(cmd==='digest'){args(!rest.length);return client.digest({page:page(id)});}
+  if(cmd==='review-inbox'&&id==='--local'){
+    args(!rest.length||rest.length===1&&['--start','--apply'].includes(rest[0]));
+    const {localInbox}=await import('./review-local.mjs');
+    const options=rest[0]==='--apply'?{action:await input(null,'action')}:{start:rest[0]==='--start'};
+    return localInbox(client,process.env.LOCAL_FLOWDESK_INBOX_DIR,options);
+  }
+  if(cmd==='review-inbox'){
+    args(!rest.length&&(id===undefined||id==='--start'));
+    const request=id==='--start'?{start:true}:await input(null,'inbox');
+    if(id===undefined)args(Object.hasOwn(request,'state'));
+    return client.reviewInbox(request);
+  }
   if(cmd==='review-changes'||cmd==='review-daily'){
     args(!rest.length&&(id===undefined||id==='--start'));
     const read=cmd==='review-daily'?client.reviewDaily:client.reviewChanges;
-    return id==='--start'?read():read(await input(null,true));
+    return id==='--start'?read():read(await input(null,'checkpoint'));
   }
   if(cmd==='review-brief'){
     if(id==='--all'){args(!rest.length);return client.reviewBriefAll();}

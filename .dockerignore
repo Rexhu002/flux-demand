@@ -362,6 +362,8 @@
 !tests/review-leads.test.mjs
 !tests/review-materials.test.mjs
 !tests/review-brief.test.mjs
+!tests/review-directory.mjs
+!tests/review-inbox.test.mjs
 !server/review-brief.mjs
 !server/agent-projects.mjs
 !server/analysis-questions.mjs
@@ -372,6 +374,8 @@
 !adapters/project/inspect.mjs
 !adapters/project/review-changes.mjs
 !adapters/project/review-daily.mjs
+!adapters/project/review-inbox.mjs
+!adapters/project/review-local.mjs
 !adapters/project/cli.mjs
 !skills/flowdesk/SKILL.md
 !tests/project-cli.test.mjs
