@@ -74,19 +74,19 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
         typeof draft.body!=='string'||!draft.body)throw Error('复核依据与当前分段不一致');
     }else if(draft!==null)throw Error('复核条件尚未满足，不能使用草稿');
   }
+  const validNote=r=>typeof r?.id==='string'&&/^[\w-]{1,80}$/.test(r.id)&&Number.isSafeInteger(r.version)&&r.version>0;
   const reviewTrace=async(id,{revision,note,notes=false,traceRevision}={})=>{
     checkRevision(1,revision);
     checkRevision(1,traceRevision);
-    const ref=r=>typeof r?.id==='string'&&/^[\w-]{1,80}$/.test(r.id)&&Number.isSafeInteger(r.version)&&r.version>0;
     const matches=(a,b)=>!!a&&a.id===b?.id&&a.version===b?.version;
-    if(typeof notes!=='boolean'||note!==undefined&&!ref(note)||!revision&&(notes||note||traceRevision))
+    if(typeof notes!=='boolean'||note!==undefined&&!validNote(note)||!revision&&(notes||note||traceRevision))
       throw Error('回查原文或指定复核约定时，请带上材料版本和有效的手记引用。');
     const params={view:'trace',...(revision?{revision}:{}),...(note?{thread:note.id,version:note.version}:{}),
       ...(notes?{notes:1}:{}),...(traceRevision?{traceRevision}:{})};
     const r=await api('projects/'+requireId(id)+'/review',params);
     const {state,selected:s,analysis,records,coverage:c,choices}=r;
     const bad=()=>{throw Error('请核对当前复核约定、记录版本和分析依据。');};
-    const validCheck=x=>ref(x?.note)&&(x.decision===null||ref(x.decision))&&
+    const validCheck=x=>validNote(x?.note)&&(x.decision===null||validNote(x.decision))&&
       ['action','hypothesis'].includes(x.note.kind)&&typeof x.message==='string'&&!!x.message&&
       (x.status==='paused'||x.note.segment===c.segment)&&['waiting','ready','paused','manual'].includes(x.status);
     const validComparison=m=>m?.segment===c.segment&&!!m.original?.id&&!!m.latest?.id&&
@@ -163,6 +163,16 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
         p.complete&&(p.gaps.length||!item.pairedDays||item.pairedDays!==p.expectedDays||
           item.method==='did'&&(!item.baselineDays||item.baselineDays!==p.expectedBaselineDays))||
         state==='ready'&&!p.complete))bad();
+      const review=item.decisionReview;
+      if(review!==undefined){
+        const known=['quality','ordering','pending','no_data','incomplete','not_comparable','updated','history'];
+        const subset=(v,keys)=>Array.isArray(v)&&v.length>0&&new Set(v).size===v.length&&v.every(k=>keys.includes(k));
+        if(state!=='ready'||review?.method!=='ordinary'||!natural(review.affected)||!review.affected||
+           review.affected>counts.ready||!subset(review.signals,known)||!Array.isArray(review.examples)||
+           review.examples.length!==Math.min(3,review.affected)||review.examples.some(x=>
+             !validNote(x?.note)||!subset(x.signals,review.signals))||
+           new Set(review.examples.map(x=>x.note.id)).size!==review.examples.length)bad();
+      }
       ids.add(demandId);
       if(state==='ready')totals.ready++;
       if(state==='unavailable')totals.unavailable++;

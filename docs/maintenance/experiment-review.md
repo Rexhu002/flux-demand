@@ -1,26 +1,25 @@
-# V2.4 · 实验复核与依据追溯
+# 实验复核 · 关联分析变动
 
 ## 范围与依赖
 
-本记录对应开发分支 `codex/v24-review-trace`。集成顺序为 [#22 每日简报](https://github.com/Rexhu002/flux-demand/pull/22) → [#24 待看清单](https://github.com/Rexhu002/flux-demand/pull/24) → [#25 单条追溯](https://github.com/Rexhu002/flux-demand/pull/25)。后者已包含前者的提交，集成时保留祖先关系，不要把三份差异分别重复应用。
-
-- 主干对照为 `7058a4548f7fafe742662effe2d15992da0806ca`，含前端 A7。#25 的开发基线为 `0e5b3861346e3fdafd15894afae65b3849ab8b97`。
-- 本次仅更新候选分支。用 `git rev-parse HEAD` 锁定检出。是否合入、是否发布及能否在下游使用，分别核对 PR、[稳定包](https://github.com/Rexhu002/flux-demand/releases)与目标实例。
+开发分支 `codex/v24-review-evidence` 起点为 [V2.4 稳定版](https://github.com/Rexhu002/flux-demand/releases/tag/stable-7e346098672a) 的 `7e346098672a7a25b72e562d05eb9e0c09d81bbe`。该基线已按 #22 → #24 → #25 → #26 集成。本文记录后续改动，发布状态以对应提交的 PR 和稳定版为准。
 
 ## 本次变化
 
-[域内客户端](../../adapters/project/client.mjs) 从待看条目的 `demandId`、该项 `revision` 和用户选定的 `note` 读取 [单条复核依据](../../server/review-trace.mjs)。三天、五天、研发确认各自判断。同题最新、期间风险和当前实验窗口分开。仅满足条件的选中约定有草稿，复制草稿时保留其他前提、关联分析的水位及缺口。原文只在明确要求且获准时读取，不进入复制稿。
+从[清单](../../server/review-brief.mjs)进入[决定对照](../../server/decision-review.mjs)，沿用 [#25 单项追溯](https://github.com/Rexhu002/flux-demand/pull/25) 的同题比较与历史风险规则。在同一项目批量核对当前段满足条件的约定，含预览以外的条目。目录在分页前后复核来源及相关回执。业务变化使用原检查点中的条件摘要，同一判断的重复回传不会重新提醒。
+
+[域内简报和待看清单](../../scripts/项目感知与复核.md#原决定的分析依据后来有变化吗)只展示信号及至多三个约定引用。举例，三天约定已满足且转化上涨，原决定关联的线索核查转为需核对。这时优先提示，五天约定和研发确认仍独立。历史风险、未产出与当前风险分开，复核草稿、DID 数字和个人提醒都不改写。
 
 ## 影响与回退
 
-- 前端无需同步改动。未改 `dist/`、界面走查或前端交接单。复核逻辑仍与 `dist/project-focus.js`、`dist/experiment-core.js` 共用。改变配对天数、DID 窗口或复核条件时，需要双方联测。
-- `GET /api/agent/v1/projects/{id}/review?view=trace` 仅供有复核材料授权的自托管独立应用。浏览器不能持有服务凭据。无新表、模型、必填环境变量或取数任务。详见[接入与复查](../../scripts/项目感知与复核.md#追溯一条复核约定)。
-- 只有数字材料的 `revision` 不足以证明后续分析未变。引用前带 `traceRevision` 及原参数重验，409 时重新选择，撤权立即停止。旧服务端继续使用 `materials`，只能说明当前材料，不能声称已追溯。停用新命令即可回退。
+- 原独立只读应用在已有材料授权之外，同时具有 `project.memory.lookup` 和 `project.analysis.read` 才能看到 `decisionReview`。不需要给其他应用增权。无新表、取数、模型或写入。未改前端源码、走查脚本、设计或交接单，不向浏览器暴露应用凭据。
+- 自托管服务和域内客户端建议同版。沿用 v1 进度。升级时已有的风险可能被提示一次。正式引用仍需按选定的 `note` 和 `traceRevision` 复验。409 重新读取并让用户重新选择。
+- 回退到上述稳定版并使用配套客户端。旧版没有关联分析提醒，材料仍能读取。回退前分开备份本地进度，不能用同一份可写进度轮流跑新旧版。
 
 ## 验证
 
-`node --test tests/review-trace.test.mjs tests/decision-review.test.mjs tests/project-cli.test.mjs` 可重跑核心流程。当前调整后包含上述文件的 148 项专项用例已通过。模拟覆盖双版位、多臂、连续修订、跨公司、撤权、重启及过期引用。变更前 `f6e53a87adf7d905ce381c5a3c10dfe98fe4ee1f` 的回归仅作历史对照。最终全量结果与 GitHub 检查见 [#25](https://github.com/Rexhu002/flux-demand/pull/25) 对应提交。
+Node.js 24 在独立临时库运行 `node --test tests/review-*.test.mjs tests/decision-review.test.mjs tests/project-cli.test.mjs`，154 项通过。覆盖跨公司、撤权、转跟进、分页冲突、迟到风险、旧操作及重启。Worker 构建、语法和模块加载通过。完整回归和 GitHub 检查见对应提交的 PR。仅使用模拟观测和回执。
 
 ## 下一步
 
-维护者核对合入顺序和目标服务版本。若前端要提供「查看原约定」，先设计使用本人授权的读取方式，禁止借用域内 Agent 凭据。真实公司数据、生产权限和第三方消息投递未验证。
+接入方可在公司域内用一条已满足约定的实验核对「出现质量风险 → 重读清单 → 选中约定 → 回查关联分析」。反馈脱敏计数即可。页面若需要展示，同步与前端主控确认本人可用的授权通道，不能使用服务凭据代替个人身份。

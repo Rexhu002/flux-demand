@@ -17,7 +17,7 @@ const labels={
   no_longer_ready:'当前无法生成复核草稿，请重新核对依据',
   definition_changed:'分段、实验口径或数据来源有变',
   agreement_changed:'复核约定或关联决定有变',
-  condition_changed:'复核条件的核对结果有变',
+  condition_changed:'复核条件或关联分析的核对结果有变',
   coverage_changed:'统计范围或配对覆盖有变',
   figures_changed:'同一范围的主指标比较值已更新',
   allocation_changed:'分流核对结果有变',

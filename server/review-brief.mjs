@@ -1,7 +1,8 @@
 // Page shared agreements, not personal deliveries or upstream analysis attempts.
-// The source of truth for each item remains the single-project materials read.
+// Use the same materials and linked-decision comparison as a single trace.
 import {agentDigest,revisionAudience} from './project-revisions.mjs';
 import {reviewFence} from './experiment-review.mjs';
+import {decisionReviewIndex,readDecisionChanges} from './decision-review.mjs';
 
 const pageSize=5;
 const beijing=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
@@ -45,6 +46,7 @@ function summarize(title,packet){
 async function directory(ctx,scope,guards=[]){
   const {company,service,db}=ctx;
   const {stamp,segment}=reviewFence(company);
+  const decisions=decisionReviewIndex(ctx,segment);
   const other=company!=='default';
   const source=service.actions.includes('project.analysis.read')?ctx.apps?.find(a=>a.reviewCheck):null;
   // Scope the version to this reader's approved producer, never unrelated analyses.
@@ -59,7 +61,7 @@ async function directory(ctx,scope,guards=[]){
       WHERE ${other?'f.company_id=? AND ':''}f.collection='feedback' AND f.payload->>'$.sourceMemory.id' IS NOT NULL
   ), live AS MATERIALIZED (
     SELECT d.record_id id,d.payload->>'$.title' title,${stamp} stamp,
-      ${analysis} analysisSeq,
+      ${analysis} analysisSeq,${decisions.sql} decisionIndex,
       (SELECT json_group_array(m.seq ORDER BY m.seq) FROM project_memory m
         WHERE m.company=? AND m.demand=CAST(d.record_id AS INTEGER)
           AND m.kind IN ('action','hypothesis') AND m.state='open' AND m.private_to='' AND m.detached=0
@@ -69,16 +71,55 @@ async function directory(ctx,scope,guards=[]){
       ) heads
     ${scope.sql} AND d.record_id IN (SELECT value FROM json_each(?)) AND d.payload->>'$.state'='实验中'
   )
-  SELECT id,title,stamp,heads,analysisSeq FROM live WHERE ${gate} ORDER BY CAST(id AS INTEGER)`;
-  const {results}=await db.prepare(sql).bind(...(other?[company]:[]),...keys,company,...scope.args,
+  SELECT id,title,stamp,heads,analysisSeq,decisionIndex FROM live WHERE ${gate} ORDER BY CAST(id AS INTEGER)`;
+  const {results}=await db.prepare(sql).bind(...(other?[company]:[]),...keys,...decisions.args,company,...scope.args,
     JSON.stringify(service.demandIds),...guards.flatMap(g=>g.args)).all();
   return {rows:results,binding:source?.reviewCheck.binding??null};
+}
+
+// Independent ordinary analyses can affect what needs review, never the
+// readiness, numbers or method of the underlying experiment. Read all ready
+// watches (including those outside examples) in one decision query per project.
+async function decisionSignals(ctx,scope,packet,index,item){
+  if(!index||index==='[]'||packet.state!=='ready')return [];
+  const linked=new Map(JSON.parse(index));
+  const watches=packet.checks.filter(c=>c.status==='ready'&&c.note.segment===packet.coverage.segment&&
+    c.decision&&linked.get(c.decision.id)===c.decision.version);
+  if(!watches.length)return [];
+  const refs=watches.map(c=>c.decision);
+  const rows=await readDecisionChanges(ctx.db,{company:ctx.company,id:packet.demandId,scope,apps:ctx.apps,refs});
+  const byDecision=new Map(rows.map(({result:r})=>[r.note.id,r]));
+  const findings=[];
+  for(const {decision,note:{id,version}} of watches){
+    const r=byDecision.get(decision.id);
+    if(!r)continue;
+    const {comparison:c,intermediate}=r,signals=[];
+    if(c.changes.some(x=>x.type==='quality'&&x.to==='review'))signals.push('quality');
+    if(c.changes.some(x=>x.type==='ordering'))signals.push('ordering');
+    if(c.state==='not_comparable')signals.push('not_comparable');
+    if(c.state==='incomplete')signals.push(['pending','no_data'].includes(c.latest.status)?c.latest.status:'incomplete');
+    if(!signals.length&&c.state==='changed')signals.push(c.gaps.length?'incomplete':'updated');
+    if(intermediate)signals.push('history');
+    if(!signals.length)continue;
+    // Detect a different check or arm changing between scans. Identical
+    // findings with a new receipt ID or timestamp should not wake a reader.
+    const changes=c.changes.map(x=>[x.type,x.key,x.armIds,x.to]).sort();
+    // A later independent risk can have appeared and cleared between reads.
+    // Bind the intervening occurrence only inside the digest, never the public examples.
+    findings.push({note:{id,version},signals,changes,history:intermediate?.latest.id});
+  }
+  const risk=f=>Number(f.signals.includes('quality')||f.signals.includes('ordering'));
+  findings.sort((a,b)=>risk(b)-risk(a)||a.note.id.localeCompare(b.note.id));
+  if(findings.length)item.decisionReview={method:'ordinary',affected:findings.length,
+    signals:[...new Set(findings.flatMap(f=>f.signals))],
+    examples:findings.slice(0,3).map(({note,signals})=>({note,signals}))};
+  return findings;
 }
 
 // Separate business changes from the strict citation revision. Reading a new
 // record version (e.g. a title edit) must still invalidate old citations.
 // Hash the whole check set, including agreements omitted from the preview.
-async function changeMarks(tracker,packet,definition){
+async function changeMarks(tracker,packet,definition,findings){
   const {demandId,coverage:c,checks,draft,state}=packet;
   const facts=draft?.facts,lead=facts?.leadEvidence;
   const ordered=[...checks].sort((a,b)=>a.note.id.localeCompare(b.note.id));
@@ -92,6 +133,8 @@ async function changeMarks(tracker,packet,definition){
     risk:[c.allocation,c.risk],
     leads:[lead?.state,lead?.attention,lead?.pairs]
   };
+  // Retain the v1 checkpoint shape and previous hashes on unaffected projects.
+  if(findings.length)groups.conditions.push(findings);
   return Object.fromEntries(await Promise.all(Object.entries(groups).map(async([name,value])=>
     [name,await agentDigest([tracker,demandId,name,value])])));
 }
@@ -105,13 +148,14 @@ export async function sharedReviewBrief(ctx,{scope,page,expected,track,material,
   if(page>1&&start>=candidates.length)conflict();
   const slice=candidates.slice(start,start+pageSize);
   const items=[],guards=[],counts={ready:0,waiting:0,needsHuman:0,unavailable:0,noRule:0};
-  for(const {id,title} of slice){
+  for(const {id,title,decisionIndex} of slice){
     const {packet,guard,definition}=await material(ctx,id);
     if(!packet.active||packet.asOf!==asOf)conflict();
     guards.push(guard);
     if(packet.state==='no_rule'){counts.noRule++;continue;}
     const item=summarize(title,packet);
-    if(track)item.marks=await changeMarks(tracker,packet,definition);
+    const findings=await decisionSignals(ctx,scope,packet,decisionIndex,item);
+    if(track)item.marks=await changeMarks(tracker,packet,definition,findings);
     items.push(item);
     if(item.state==='ready')counts.ready++;
     if(item.state==='unavailable')counts.unavailable++;
