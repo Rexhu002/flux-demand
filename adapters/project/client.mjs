@@ -258,6 +258,10 @@ export function projectClient({url,company,token},send=fetch){
   return {...client,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');
     return reviewChanges(client,base.origin,company,token,checkpoint);
+  },async reviewDaily(checkpoint){
+    const {reviewSnapshot}=await import('./review-changes.mjs');
+    const {dailyBrief}=await import('./review-daily.mjs');
+    return dailyBrief(client,await reviewSnapshot(client,base.origin,company,token,checkpoint));
   },async inspect(id){
     requireId(id);
     const {inspectProject}=await import('./inspect.mjs');

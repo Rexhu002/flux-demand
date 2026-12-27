@@ -6,8 +6,8 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
-    'digest [page]','review-brief [page revision | --all]','review-changes --start','inspect id','review id [--leads]','materials id [revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
-  jsonStdin:['review-changes','correction-preview id [page]','validate id','submit id','observe id','propose id'],
+    'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','inspect id','review id [--leads]','materials id [revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
+  jsonStdin:['review-changes','review-daily','correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN']
 };
 function fail(code,message){throw Object.assign(new Error(message),{cliCode:code});}
@@ -51,9 +51,10 @@ async function execute([cmd,id,...rest]){
   }catch{fail('CONFIG_REQUIRED','请配置自托管流策地址、公司和独立应用令牌。');}
   if(cmd==='capabilities'){args(!id);return client.capabilities();}
   if(cmd==='digest'){args(!rest.length);return client.digest({page:page(id)});}
-  if(cmd==='review-changes'){
+  if(cmd==='review-changes'||cmd==='review-daily'){
     args(!rest.length&&(id===undefined||id==='--start'));
-    return id==='--start'?client.reviewChanges():client.reviewChanges(await input(null,true));
+    const read=cmd==='review-daily'?client.reviewDaily:client.reviewChanges;
+    return id==='--start'?read():read(await input(null,true));
   }
   if(cmd==='review-brief'){
     if(id==='--all'){args(!rest.length);return client.reviewBriefAll();}

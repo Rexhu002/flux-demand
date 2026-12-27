@@ -237,6 +237,16 @@ test('current shared materials use the same authorized CPA evidence, even after 
     assert.deepEqual(current.draft.facts,draft.trigger.facts);
     const brief=await h.preparer.reviewBrief();
     const base=await h.preparer.reviewChanges();
+    const requests=h.externalQueries.length,day=await h.preparer.reviewDaily();
+    assert.equal(day.currentRisks,1);
+    assert.equal(day.items[0].priority,'risk');
+    if(external)assert.match(day.text,/外部取数 · 组总量/);
+    const cost=day.items[0].evidence.comparisons.find(p=>p.ordinaryCPAChange===-45);
+    assert.equal(cost.effectiveCPAChange,10);
+    assert.match(day.text,/普通 CPA -45\.00% · 有效 CPA \+10\.00%/);
+    assert.doesNotMatch(JSON.stringify(day),/leadDays|fixture-sid|not-exported|binding|threshold|receipt|不可公开/);
+    assert.deepEqual(day.checkpoint,base.checkpoint);
+    assert.equal(h.externalQueries.length,requests);
     assert.equal(brief.items[0].revision,current.revision);
     assert.equal(brief.items[0].leadAttention,true);
     assert.match(brief.items[0].leadMessage,/普通 CPA 与有效 CPA 方向相反/);

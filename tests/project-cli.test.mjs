@@ -193,6 +193,12 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     await run('review-brief 2',env,undefined,'INVALID_ARGUMENT');
     const base=await run('review-changes --start',env);
     assert.equal(base.mode,'baseline');assert.deepEqual(base.items,[]);
+    const morning=await run('review-daily --start',env);
+    assert.equal(morning.items[0].priority,'wait');assert.ok(morning.text.includes('2/3'));
+    assert.deepEqual(morning.checkpoint,base.checkpoint);
+    await run('review-daily',env,'','INVALID_INPUT');
+    await run('review-daily --all',env,undefined,'INVALID_ARGUMENT');
+    await run('review-daily',env,morning,'CHECKPOINT_INVALID');
     await run('review-changes',env,'','INVALID_INPUT');
     await run('review-changes',env,' '.repeat(65537),'TOO_LARGE');
     await run('review-changes',env,base,'CHECKPOINT_INVALID');
@@ -209,6 +215,13 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     assert.equal(brief.counts.ready,1);
     const changed=await run('review-changes',env,base.checkpoint);
     assert.equal(changed.changedCount,1);
+    const daily=await run('review-daily',env,base.checkpoint);
+    assert.equal(daily.items[0].revision,changed.items[0].revision);
+    assert.equal(daily.items[0].priority,'ready');
+    assert.match(daily.text,/转化数/);assert.match(daily.text,/相对变化 \+20\.00%/);
+    assert.match(daily.text,/计划分流不等/);
+    assert.deepEqual(daily.checkpoint,changed.checkpoint);
+    assert.equal((await run('review-daily',env,daily.checkpoint)).quiet,true);
     assert.equal(changed.items[0].revision,brief.items[0].revision);
     assert.ok(changed.items[0].reasons.some(r=>r.code==='became_ready'));
     assert.deepEqual((await run('review-changes',env,changed.checkpoint)).items,[]);

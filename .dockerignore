@@ -371,6 +371,7 @@
 !adapters/project/client.mjs
 !adapters/project/inspect.mjs
 !adapters/project/review-changes.mjs
+!adapters/project/review-daily.mjs
 !adapters/project/cli.mjs
 !skills/flowdesk/SKILL.md
 !tests/project-cli.test.mjs
