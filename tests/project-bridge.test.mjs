@@ -947,10 +947,103 @@ test('twenty-project attention pages count each authorized source once, retainin
   assert.equal(tail.projects[ids[1]].checked,0);
   assert.equal(tail.items[0].question.id,result.items[0].question.id);
   assert.notEqual(tail.items[0].key,result.items[0].key);
+  for(const p of [tail.items[0],result.items[0]]){
+    const pick=await read(h.call('analysis-results?view=questions&demandId='+ids[0]+'&receipt='+p.receipt));
+    assert.equal(pick.items[0].key,p.key);
+    assert.equal(pick.items[0].latestAttempt.id,p.receipt);
+  }
   await h.toggle('demo-b',false);
   await read(h.call(next),409);
   const current=await read(h.call(batch));
   assert.equal(current.next,null);
   assert.equal(current.projects[ids[0]].total,8);
   assert.deepEqual(current.items.map(i=>i.key),result.items.map(i=>i.key));
+});
+
+test('one selected receipt returns the same full question as page four without granting coverage of unseen questions',async t=>{
+  const h=await host(t,[readingApp]),r=reader(h),info=await h.client.context('1001');
+  const item=ready(info,'earlier',question('quality','线索质量'));
+  const previous=await h.client.analysis(info,item);
+  const latest=await h.client.analysis(info,{...waiting(item),analysisId:'pending'});
+  for(let n=1;n<=24;n++)await h.client.analysis(info,ready(info,'new-'+n,question('other-'+n)));
+  const first=await r.attention('1001');
+  assert.equal(first.items.length,0);
+  const [pointer]=(await r.attention('1001',{page:2,revision:first.revision})).items;
+  assert.equal(pointer.receipt,latest.id);
+  const page=await r.questions('1001',4);
+  const requests=[];
+  const client=projectClient({...readingApp,url},(uri,o)=>{
+    requests.push([o.method,uri.searchParams.get('receipt')]);
+    return h.send(uri,o);
+  });
+  const selected=await client.question('1001',pointer.receipt,pointer.key);
+  assert.deepEqual(requests,[['GET',latest.id]]);
+  assert.equal(selected.projection,'selection');
+  assert.deepEqual(selected.selection,{position:25,total:25,demandVersion:first.projects['1001'].demandVersion});
+  assert.equal(selected.next,null);assert.equal(selected.range,undefined);
+  assert.equal(selected.totals,undefined);
+  assert.deepEqual(selected.items,page.items);
+  assert.equal(selected.items[0].latestValidResult.id,previous.id);
+  assert.deepEqual(selected.items[0].latestAttempt.facts,[]);
+  assert.doesNotMatch(JSON.stringify(selected),/other-|sample-a|sample-b/);
+  const path=questions+'&receipt='+latest.id;
+  assert.deepEqual((await read(h.call(path))).items,selected.items);
+  await assert.rejects(client.question('1001',latest.id,'0'.repeat(64)),{status:409});
+  for(const q of [questions+'&receipt=',questions+'&receipt=bad',path+'&page=2',path+'&receipt='+latest.id,
+      path+'&focus='+previous.id,path.replace('demandId','ids'),path.replace('questions','attention')])await read(h.call(q),422);
+  // An unrelated issue can change position, never which question gets opened.
+  await h.client.analysis(info,ready(info,'next',question('unrelated')));
+  const moved=await r.question('1001',latest.id,pointer.key);
+  assert.equal(moved.selection.position,26);
+  assert.deepEqual(moved.items,selected.items);
+  await h.client.analysis(info,{...item,analysisId:'fresh'});
+  await assert.rejects(r.question('1001',latest.id),{status:409});
+  await read(h.call(path),409);
+  assert.equal((await r.evidence('1001',latest.id)).currentAttempt,false);
+  assert.equal((await read(h.call('/api/workspace'))).revision,1);
+});
+
+test('a question pointer cannot bypass visibility, single-project scope, provenance or grant changes',async t=>{
+  const h=await host(t,[readingApp]),r=reader(h),info=await h.client.context('1001');
+  const {id}=await h.client.analysis(info,ready(info,'isolated',question('sample')));
+  const path=questions+'&receipt='+id;
+  await read(h.call(path,null,member),403);
+  await read(h.call(path,null,tokens[3]),403);
+  await read(h.west.call(path),404);
+  for(const demand of ['1002','1003','1004','1006'])await assert.rejects(r.question(demand,id),{status:404});
+  await assert.rejects(r.question('1001',crypto.randomUUID()),{status:404});
+  await h.toggle('app-0',false);
+  await assert.rejects(r.question('1001',id),{status:404});
+  await h.toggle('app-0');
+  await assert.rejects(r.question('1001',id),{status:404});
+  const next=await h.client.context('1001');
+  const fresh=await h.client.analysis(next,ready(next,'current',question('sample')));
+  await r.question('1001',fresh.id);
+  await h.write(1,change({...row,visibility:'private'}));
+  await assert.rejects(r.question('1001',fresh.id),{status:404});
+  await read(h.call(questions+'&receipt='+fresh.id),404);
+});
+
+test('a selected question refuses malformed input and responses that could substitute another issue',async t=>{
+  const h=await host(t,[readingApp]),info=await h.client.context('1001');
+  const {id}=await h.client.analysis(info,ready(info,'original',question('real')));
+  const good=await reader(h).question('1001',id);
+  let edits=0;
+  const invalid=projectClient({...readingApp,url},async()=>{edits++;return Response.json(good);});
+  for(const args of [[null],['bad'],[id,'not-a-key'],[id,null]])await assert.rejects(invalid.question('1001',...args));
+  assert.equal(edits,0);
+  for(const alter of [
+    d=>d.items.push(d.items[0]),d=>d.projection='questions',d=>d.items[0].latestAttempt.id=crypto.randomUUID(),
+    d=>d.items[0].demandId='1002',d=>d.items[0].latestAttempt.historical=true,
+    d=>d.selection.position=2,d=>d.selection.demandVersion='changed',d=>d.items[0].key=[d.items[0].key],
+    d=>d.range={first:1,last:1},d=>d.next=2,d=>d.page=2
+  ]){
+    const data=structuredClone(good);alter(data);
+    const client=projectClient({...readingApp,url},async()=>Response.json(data));
+    await assert.rejects(client.question('1001',id));
+  }
+  // Even a damaged local import must not resolve an ambiguous receipt.
+  const dup=await h.client.analysis(info,ready(info,'duplicate',question('another')));
+  h.db.batch([h.db.prepare('UPDATE project_analysis SET receipt=? WHERE receipt=?').bind(id,dup.id)]);
+  await assert.rejects(reader(h).question('1001',id),{status:404});
 });

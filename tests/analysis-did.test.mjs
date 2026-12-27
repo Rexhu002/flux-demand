@@ -65,6 +65,9 @@ test('DID and ordinary receipts coexist with identical Skill / question; histori
   const changed=(await client.questions('1')).items.find(c=>c.latestAttempt.scope.did);
   assert.equal(changed.latestValidResult,null);assert.ok(changed.otherScopeResult.differences.includes('baselineExcluded'));
   const [signal]=(await client.attention('1')).items;
+  const direct=await client.question('1',signal.receipt,signal.key);
+  assert.deepEqual(direct.items,[changed]);
+  assert.equal(direct.items[0].otherScopeResult.id,id);
   assert.deepEqual(signal.period.did,{startDate:day(1),baselineEnd:day(3),intervention:day(4),excludedDays:1});
   assert.equal(signal.period.startDate,day(5));assert.equal(signal.period.endDate,day(7));
   assert.equal(signal.period.excludedDays,0);

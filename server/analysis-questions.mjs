@@ -135,9 +135,10 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     return a;
   }
 
-  function questions(brief){
-    // First page by question. Parse quality checks and normalized scopes only
-    // for visible heads that need an older reference, never for the whole brief.
+  function questions(brief,selected=false){
+    // Rank the same directory in both modes. Selection requires exactly one
+    // authorized receipt. Resolve older references for visible heads only.
+    const filter=selected?'h.topic=(SELECT min(topic) FROM ranked WHERE receipt=? HAVING count(*)=1)':'h.place>? AND h.place<=?';
     const heads=`ranked AS MATERIALIZED (
       SELECT *,row_number() OVER timeline pos,count(*) OVER timeline attemptCount
       FROM allowed WINDOW timeline AS (PARTITION BY demand,topic ORDER BY generated_at DESC,seq DESC
@@ -147,7 +148,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
         count(*) OVER (PARTITION BY demand) total FROM ranked WHERE pos=1
     ), page AS MATERIALIZED (
       SELECT h.*,${status} status FROM heads h JOIN project_analysis p ON p.seq=h.seq
-      WHERE h.place>? AND h.place<=?
+      WHERE ${filter}
     )`;
     if(brief)return heads+', listing AS (SELECT * FROM page)';
     return heads+`, missing AS MATERIALIZED (
@@ -268,13 +269,14 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
 
   return async function results(ctx,params){
     const view=params.get('view'),batch=params.has('ids'),attention=view==='attention',
-      byQuestion=view==='questions'||attention,history=view==='history';
+      byQuestion=view==='questions'||attention,history=view==='history',
+      selected=view==='questions'&&!batch&&params.has('receipt');
     const {service,company}=ctx;
     if(service?(!service.actions.includes('project.analysis.read')||batch||(!byQuestion&&!history)):!ctx.actor?.managementRole)denied();
     if(view!==null&&!byQuestion&&!history||batch&&history)bad();
     const order=params.get('metricOrder')?.split(',');
     if(order&&(attention||!batch||!byQuestion||!globalThis.FlowBriefMetrics.valid(order)))bad();
-    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),...(attention?['page','revision']:[]),...(order?['metricOrder']:[]),...(history?['focus','receipt']:[])]);
+    const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),...(attention?['page','revision']:[]),...(order?['metricOrder']:[]),...(history?['focus','receipt']:selected?['receipt']:[])]);
     const ids=batch?params.get('ids').split(','):[params.get('demandId')];
     if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
     const focus=params.get('focus'),receipt=params.get('receipt');
@@ -286,11 +288,11 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     // Bound the number of full payloads examined in one attention response.
     // The legacy brief still returns the most recent four questions only.
     const size=attention?Math.min(24,Math.floor(160/ids.length)):byQuestion?(batch?4:8):10,offset=(page-1)*size;
-    const limits=batch&&!byQuestion?[]:[offset,offset+size+(byQuestion?0:1)];
+    const limits=selected||(batch&&!byQuestion)?[]:[offset,offset+size+(byQuestion?0:1)];
     // Receipts are immutable and seq only grows. Fingerprint each visible
     // producer's active set in this same statement, including late arrivals.
     // Never expose a global sequence, grant list or receipt as a page token.
-    const paged=byQuestion&&!batch&&!attention;
+    const paged=byQuestion&&!batch&&!attention&&!selected;
     const stamp=paged?`,(SELECT count(*) FROM heads) question_total,
       (SELECT json_group_array(json_array(connector,generation,high,n)) FROM (
         SELECT connector,generation,max(seq) high,count(*) n FROM ranked
@@ -320,7 +322,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     )`;
     const accessArgs=[...base.args,JSON.stringify(ids),JSON.stringify(grants),company];
     if(attention)return attentionPage(ctx,params,out,ids,access,accessArgs,offset,size);
-    const rows=await query(ctx,`${access}, ${byQuestion?questions(batch):records(batch,focus,receipt)}
+    const rows=await query(ctx,`${access}, ${byQuestion?questions(batch,selected):records(batch,focus,receipt)}
     SELECT l.*,v.record_version,p.payload${stamp}${byQuestion||history?leadPlanSQL(ctx):''}${history?','+status+' status,('+analysisIsLatest+') current_attempt':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
       LEFT JOIN project_analysis p ON p.seq=l.seq
       ORDER BY ${batch?'l.generated_at DESC,l.seq DESC':'l.place'}`,
@@ -328,16 +330,22 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     const items=rows.filter(r=>r.seq!=null);
     if(service&&!rows.length||(focus||receipt)&&!items.length)agentMissing();
     if(byQuestion){
+      if(selected){
+        // Never redirect an old reminder to a newer attempt, or turn its
+        // position into an assertion that earlier questions were inspected.
+        const [head]=items;
+        if(items.length!==1||head.receipt!==receipt)agentConflict();
+        out.selection={position:head.place,total:head.total,demandVersion:head.record_version};
+      }else out.totals=Object.fromEntries(items.map(r=>[r.demand,r.total]));
       if(!batch&&ctx.reviewDelivery)out.reviewEnabled=await ctx.reviewDelivery();
-      out.projection=batch?'brief':'questions';
-      out.totals=Object.fromEntries(items.map(r=>[r.demand,r.total]));
+      out.projection=selected?'selection':batch?'brief':'questions';
       if(paged&&rows.length){
         const {record_version,question_set,question_total}=rows[0];
         out.range={revision:await agentDigest(['analysis-pages-v1',company,ids[0],record_version,question_set]),
           first:items.length?offset+1:0,last:items.length?offset+items.length:0,total:question_total};
       }
       out.items=await Promise.all(items.map(r=>card(company,r,batch,order)));
-      if(!batch&&items[0]?.total>offset+size)out.next=page+1;
+      if(paged&&items[0]?.total>offset+size)out.next=page+1;
     }else{
       if(!batch&&items.length>size){items.pop();out.next=page+1;}
       out.items=items.map(r=>history?{...record(r),status:r.status,currentAttempt:!!r.current_attempt}:record(r));
