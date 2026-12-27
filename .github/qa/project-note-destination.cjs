@@ -39,6 +39,8 @@ async function exercise(page,{url,client,snapshot,result,owner},mode){
     assert.deepEqual(feedback[0].sourceMemory,{id:next.id,version:1});
     assert.equal(feedback[0].demandId,1001);
     assert.equal(feedback[0].status,'待跟进');
+    await page.locator('[data-vb-slot][aria-busy=true]').waitFor({state:'hidden'});
+    assert.ok((await page.locator('.vb-provenance').first().textContent()).includes(corrected.id));
   }else{
     await modal.locator('.va-pick input').first().waitFor();
     assert.equal((await state()).revision,before.revision);
@@ -55,16 +57,21 @@ async function exercise(page,{url,client,snapshot,result,owner},mode){
   await page.waitForTimeout(600);
   const inspect=()=>page.evaluate(()=>{
     const a=document.activeElement,r=a.getBoundingClientRect();
-    return {control:a.tagName+(a.id?'#'+a.id:''),scope:!!a.closest('#project-space,#reader-section'),
+    const item=a.closest('#reader-section .reader-item[open]');
+    return {control:a.tagName+(a.id?'#'+a.id:''),inProject:!!a.closest('#project-space'),
+      inQuestion:!!a.closest('[data-vb-slot]'),inWeek:!!item?.querySelector('[data-copy-brief="1001"]'),
       visible:a!==document.body&&a!==document.documentElement&&!!r.width&&!!r.height&&a.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
       dialogs:document.querySelectorAll('dialog[open]').length};
   });
-  const landing=await inspect();
+  const landing=await inspect(),previous=await page.evaluateHandle(()=>document.activeElement);
   await page.keyboard.press('Tab');
   await page.waitForTimeout(200);
   const tab=await inspect();
   assert.equal((await journal()).length,2);
-  assert.ok(landing.visible&&landing.scope&&!landing.dialogs&&tab.visible&&!tab.dialogs,
+  const scoped=mode==='follow'?landing.inQuestion&&tab.inProject:landing.inWeek&&tab.inWeek;
+  const advanced=await previous.evaluate(a=>a!==document.activeElement);
+  await previous.dispose();
+  assert.ok(landing.visible&&scoped&&!landing.dialogs&&advanced&&tab.visible&&!tab.dialogs,
     mode+' needs visible focus in the destination and on first Tab '+JSON.stringify({landing,tab}));
 }
 async function run(){
