@@ -10,7 +10,7 @@ const help={
     'review-report id [id ...]',
     'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['review-changes','review-daily','review-inbox','review-report --from id [id ...]',
-    'review-report --pick id=number [id=number ...]','review-report --verify [--text]','review-report --refresh',
+    'review-report --pick id=number [id=number ...]','review-report --check','review-report --verify [--text]','review-report --refresh',
     'correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
@@ -63,6 +63,7 @@ async function execute([cmd,id,...rest]){
   if(cmd==='digest'){args(!rest.length);return client.digest({page:page(id)});}
   if(cmd==='review-report'){
     const read=()=>input(null,'report');
+    if(id==='--check'){args(!rest.length);return client.reviewReport({check:await read()});}
     if(id==='--refresh'){args(!rest.length);return client.reviewReport({refresh:await read()});}
     if(id==='--verify'){
       args(!rest.length||rest.length===1&&rest[0]==='--text');
@@ -198,7 +199,7 @@ async function execute([cmd,id,...rest]){
 
 try{
   const argv=process.argv.slice(2),result=await execute(argv);
-  const discussion=argv[0]==='review-report'&&argv[1]==='--verify'&&argv[2]==='--text';
+  const discussion=argv[0]==='review-report'&&(argv[1]==='--check'||argv[1]==='--verify'&&argv[2]==='--text');
   process.stdout.write((discussion?result.text:JSON.stringify(result))+'\n');
 }catch(error){
   const status=error.status||error.agentStatus;

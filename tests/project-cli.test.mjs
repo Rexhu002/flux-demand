@@ -27,7 +27,7 @@ async function run(command,env={},body,error){
     return;
   }
   assert.equal(stderr,'');
-  if(command==='review-report --verify --text')return stdout;
+  if(command==='review-report --verify --text'||command==='review-report --check')return stdout;
   return JSON.parse(stdout);
 }
 
@@ -246,11 +246,14 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     assert.equal(initial.items[0].revision,waiting.revision);
     assert.equal(waiting.state,'waiting');assert.equal(waiting.coverage.pairedDays,2);assert.equal(waiting.draft,null);
     await supply(3);
+    await run('review-report --check',env,early,'HTTP_409');
     await run('review-report --verify --text',env,early,'HTTP_409');
     await run('review-report --from 1001',env,morning,'HTTP_409');
     const refreshed=await run('review-report --refresh',env,early);
     assert.match(refreshed.text,/相对变化 \+20\.00%/);
     assert.ok(refreshed.updates.items[0].reasons.includes('复核进度'));
+    const guide=await run('review-report --check',env,refreshed);
+    assert.match(guide,/AD-1001.*复核进度/);assert.doesNotMatch(guide,/signature|相对变化|checkpoint|ticket/);
     assert.equal(await run('review-report --verify --text',env,refreshed),refreshed.text+'\n');
     await run('materials 1001 '+waiting.revision,env,undefined,'HTTP_409');
     await run(read+' '+held.revision,env,undefined,'HTTP_409');
@@ -307,6 +310,10 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
       via:'chat',eventId:crypto.randomUUID(),demandVersion:(await owner(path)).version});
     const choose=await run('review-report 1001',env);
     assert.equal(choose.state,'choose');
+    const options=await run('review-report --check',env,choose);
+    assert.ok(options.includes(choose.text));assert.match(options,/--pick/);
+    await run('review-report --check --text',env,choose,'INVALID_ARGUMENT');
+    await run('review-report --check',env,{...choose,text:'sensitive'},'REPORT_INVALID');
     await run('review-report --verify --text',env,choose,'REPORT_INVALID');
     await run('review-report --pick 1001=1 1001=2',env,choose,'INVALID_ARGUMENT');
     const chosen=await run('review-report --pick 1001=2',env,choose);

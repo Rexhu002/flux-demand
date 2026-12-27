@@ -324,3 +324,65 @@ test('a response delayed across midnight or past the source expiry cannot be use
     await assert.rejects(h.client(0,()=>Response.json(reply)).reviewReport(selection('1')),stale);
   }
 });
+
+test('sorting saved JSON keys never invents changes, including nested pairs, decisions and lead checks',async t=>{
+  const h=await setup(t,2);
+  await h.capture(1);await h.capture(2);
+  const read=h.client().reviewReport;
+  const sorted=value=>JSON.parse(JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+    Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v));
+  const original=await read(selection('2','1'));
+  const copy=sorted(original);
+  assert.deepEqual(await read({verify:copy}),original);
+  assert.deepEqual((await read({refresh:copy})).updates.items,[]);
+  const next=structuredClone(h.rows[1]);
+  next.sidDaily.find(d=>d.sid.endsWith('1')&&d.date===day(6)).spend+=8;
+  await h.save(next);
+  const updated=await read({refresh:copy});
+  assert.deepEqual(updated.updates.items,[{demandId:'2',reasons:['主指标读数']}]);
+  assert.deepEqual((await read({refresh:sorted(updated)})).updates.items,[]);
+  copy.items.reverse();
+  await assert.rejects(read({refresh:copy}),damaged);
+});
+
+test('check revalidates a menu or a draft once and reports next steps and changes without quoting results',async t=>{
+  const h=await setup(t,3);
+  await h.capture(1);await h.capture(1,later);
+  await h.capture(2,manual);await h.capture(3,later);
+  const calls=[],read=h.client(0,(url,opts)=>{
+    calls.push(JSON.parse(opts.body));
+    return agentApi(new Request(url,opts),h.db,h.env);
+  }).reviewReport;
+  const menu=await read(selection('2','1','3'));
+  calls.length=0;
+  const check=await read({check:menu});
+  assert.equal(check.state,'choose');assert.equal(calls.length,1);
+  assert.equal(calls[0].revision,menu.revision);
+  assert.ok(calls[0].items.every(i=>i.traceRevision));assert.equal(calls[0].items[1].note,undefined);
+  assert.match(check.text,/3\/5 天/);assert.match(check.text,/--pick/);
+  assert.ok(check.text.includes(menu.text));
+  const draft=await read({choose:menu,picks:{1:2}});
+  const review=await read({check:draft});
+  assert.equal(review.state,'draft');assert.equal(review.view,'review-report-check');
+  assert.match(review.text,/待人工确认/);assert.match(review.text,/研发确认/);
+  assert.match(review.text,/另有 1 条约定/);assert.match(review.text,/3\/5 天/);
+  assert.match(review.text,/--verify --text/);
+  assert.ok(review.text.indexOf('AD-2')<review.text.indexOf('AD-1'));
+  for(const view of [check,review]){
+    noPrivate(view);
+    assert.doesNotMatch(JSON.stringify(view),/figures|signature|traceRevision|净变化|相对变化|推算日均/);
+    await assert.rejects(read({verify:view}),damaged);
+  }
+  await assert.rejects(read({check:{...menu,text:'旧清单'}}),damaged);
+  await h.save({...h.rows[2],title:'修订后的名称'});
+  for(const item of [menu,draft])await assert.rejects(read({check:item}),stale);
+  const latest=await read({refresh:draft});
+  const updated=await read({check:latest});
+  assert.match(updated.text,/1 项需重看/);
+  assert.match(updated.text,/AD-3.*修订后的名称.*项目名称/);
+  assert.doesNotMatch(updated.text,/模拟项目 3/);
+  assert.doesNotMatch(JSON.stringify(calls),/旧清单|更新|figures|signature|title|ticket|reasons|模拟项目/);
+  assert.match((await read({check:await read({refresh:latest})})).text,/未发现项目内容变化/);
+  await h.save({...h.rows[0],visibility:'private'});
+  await assert.rejects(read({check:latest}),{status:404});
+});

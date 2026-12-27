@@ -187,6 +187,9 @@ test('external multi-placement groups are read locally, pooled totals are never 
     if(evidence.pairs)assert.equal(evidence.pairs.find(p=>p.treatment==='arm-2').costConflict,true);
     else assert.match(draft.trigger.body,/组均值/);
     const doc=await h.preparer.reviewReport({items:[{demandId:'1'}]});
+    const guide=await h.preparer.reviewReport({check:doc});
+    assert.match(guide.text,evidence.pairs?/有效线索需核对/:/组均值/);
+    assert.doesNotMatch(guide.text,/有效 CPA [+-]|相对变化/);
     assert.equal(doc.items[0].figures.leads.state,evidence.state);
     assert.equal(doc.items[0].coverage.aggregation,external);
     assert.match(doc.text,/外部取数/);assert.match(doc.text,/卡片、列表/);

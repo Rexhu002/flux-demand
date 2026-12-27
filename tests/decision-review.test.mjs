@@ -664,11 +664,13 @@ test('a selected discussion preserves related risks, not another question or an 
   assert.equal(changed.items[0].revision,first.items[0].revision);
   assert.notEqual(changed.items[0].traceRevision,first.items[0].traceRevision);
   assert.match(changed.text,/有质量核查项转为需核对/);
+  assert.match((await read({check:changed})).text,/原决定依据需重看/);
   assert.ok(!JSON.stringify(changed).includes(bad.id));
   await h.submit(approval);
   const back=await read(input);
   assert.equal(back.items[0].analysis.intermediate,true);
   assert.match(back.text,/期间曾出现/);
+  assert.match((await read({check:back})).text,/期间曾有风险/);
   assert.doesNotMatch(back.text,/有质量核查项转为需核对/);
   assert.doesNotMatch(JSON.stringify(back),/推断内容|先不放量|opaque-job|fixture-sid|analysisId|未关联/);
   h.db.batch([h.db.prepare("UPDATE agent_connectors SET enabled=0 WHERE connector='writer'")]);
