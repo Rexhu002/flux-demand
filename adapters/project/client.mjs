@@ -37,6 +37,39 @@ export function projectClient({url,company,token},send=fetch){
     }
   }
   const readReview=id=>api('projects/'+requireId(id)+'/review');
+  const reviewMaterials=async(id,revision)=>{
+    checkRevision(1,revision);
+    const packet=await api('projects/'+requireId(id)+'/review',{view:'materials',...(revision?{revision}:{})});
+    const {checks,coverage,draft,state}=packet;
+    if(packet.schemaVersion!==1||packet.company!==company||packet.demandId!==id||packet.view!=='materials'||
+      packet.scope!=='current_shared'||!packet.demandVersion||packet.requiresHumanDecision!==true||
+      typeof packet.revision!=='string'||!/^[a-f0-9]{64}$/.test(packet.revision)||revision&&revision!==packet.revision||
+      !Number.isSafeInteger(coverage?.segment)||coverage.segment<1||!Array.isArray(checks)||
+      !['inactive','no_rule','ready','unavailable','waiting','needs_human'].includes(state))
+      throw Error('请核对流策版本、复核项目和授权范围');
+    if(state==='ready'){
+      const basis=checks.filter(c=>c.status==='ready'),facts=draft?.facts;
+      const pairs=new Set(),validPair=p=>{
+        if(!p||![p.control,p.treatment].every(n=>Number.isSafeInteger(n)&&n>0))return false;
+        const key=p.control+'-'+p.treatment;
+        if(pairs.has(key))return false;
+        pairs.add(key);
+        return (p.relative===null||Number.isFinite(p.relative))&&
+          (coverage.method==='did'?[p.reference,p.effect]:[p.controlValue,p.treatmentValue]).every(Number.isFinite);
+      };
+      if(packet.active!==true||coverage.comparable!==true||coverage.incomplete!==false||coverage.failed||!basis.length||
+        !Array.isArray(draft?.basis)||basis.length!==draft.basis.length||basis.some(({note,decision},i)=>
+          note.segment!==coverage.segment||note.id!==draft.basis[i].note.id||note.version!==draft.basis[i].note.version||
+          decision?.id!==draft.basis[i].decision?.id||decision?.version!==draft.basis[i].decision?.version)||
+        !Array.isArray(facts?.comparisons)||facts.comparisons.length!==coverage.required||!coverage.required||
+        !facts.comparisons.every(validPair)||!['ordinary','did'].includes(coverage.method)||
+        !Array.isArray(draft.limitations)||!draft.limitations.length||!Array.isArray(draft.questions)||
+        facts.allocation!==coverage.allocation||facts.metric!==coverage.analysisMetric||facts.method!==coverage.method||facts.pairedDays!==coverage.pairedDays||
+        facts.baselineDays!==coverage.baselineDays||JSON.stringify(facts.period)!==JSON.stringify(coverage.period)||
+        typeof draft.body!=='string'||!draft.body)throw Error('复核依据与当前分段不一致');
+    }else if(draft!==null)throw Error('复核条件尚未满足，不能使用草稿');
+    return packet;
+  };
   const reviewLeads=async id=>{
     const result=await api('projects/'+requireId(id)+'/review',{view:'lead'});
     if(result.schemaVersion!==1||result.company!==company||result.demandId!==id||!result.leadEvidence?.state)
@@ -162,7 +195,7 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
+  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Existing two-file installations only need the optional module for inspect or digest.
   return {...client,async inspect(id){
     requireId(id);

@@ -360,6 +360,7 @@
 !tests/review-priority.test.mjs
 !tests/review-draft.test.mjs
 !tests/review-leads.test.mjs
+!tests/review-materials.test.mjs
 !server/agent-projects.mjs
 !server/analysis-questions.mjs
 !server/decision-review.mjs

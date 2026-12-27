@@ -26,7 +26,7 @@ const same=(a,b)=>a&&b&&a.deep===b.deep&&sameAmount(a.spend,b.spend);
 
 // Workspace pair IDs refer to SID sets in display order. The independent
 // client and external source both use the stable, SID-sorted arm IDs.
-function armMap(run,experiment,source){
+export function armMap(run,experiment,source){
   const ids=new Map(),ordinals=new Map(),counts={control:0,treatment:0};
   for(const arm of run.arms){
     const match=source==='external'?a=>a.id===arm.id:

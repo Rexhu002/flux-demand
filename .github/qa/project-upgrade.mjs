@@ -3,6 +3,7 @@
 // Default: the last pre-review baseline. Pass 799efa1 to start with the V2
 // draft with background reminders or 8a3e866 for the V2.1 project inbox.
 // 3170c66 is the last V2.2 build before priority review hints.
+// a22a91c predates read-only service review materials.
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -18,7 +19,7 @@ import {experiment} from '../../tests/review-fixture.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const sha=ref=>execFileSync('git',['rev-parse','--verify',ref+'^{commit}'],{cwd:root,encoding:'utf8'}).trim();
 const prior=process.argv[2]||'f6a57ac';
-assert.ok(['f6a57ac','799efa1','8a3e866','3170c66'].includes(prior),'usage: node .github/qa/project-upgrade.mjs [f6a57ac|799efa1|8a3e866|3170c66]');
+assert.ok(['f6a57ac','799efa1','8a3e866','3170c66','a22a91c'].includes(prior),'usage: node .github/qa/project-upgrade.mjs [f6a57ac|799efa1|8a3e866|3170c66|a22a91c]');
 const hadReviews=prior!=='f6a57ac',baseline=sha(prior),candidate=sha('HEAD');
 const scratch=mkdtempSync(join(tmpdir(),'flowdesk-upgrade-'));
 const load=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
@@ -27,7 +28,12 @@ const app={id:'revision-reader',company:'default',token:randomUUID(),label:'模�
 // Older versions ignore optionalActions. Keep the *same* registry during
 // upgrade and rollback, including a previously authorized basic reader.
 const alerts={...app,id:'signals',token:randomUUID(),optionalActions:['project.attention.read']};
-const config=enabled=>({FLOWDESK_REVIEW_INTERVAL_MS:enabled?'1000':'0',FLOWDESK_AGENT_CONNECTORS:JSON.stringify([app,alerts]),
+const v23=prior==='a22a91c';
+const materials={...app,id:'materials',token:randomUUID(),reviewMaterials:true,
+  actions:['project.context.read','project.memory.read','project.review.read']};
+const registry=v23?[app,alerts,materials]:[app,alerts];
+const oldSignals=v23?[...app.actions,...alerts.optionalActions]:app.actions;
+const config=enabled=>({FLOWDESK_REVIEW_INTERVAL_MS:enabled?'1000':'0',FLOWDESK_AGENT_CONNECTORS:JSON.stringify(registry),
   FLOWDESK_HISTORY_POLICY:JSON.stringify({default:{links:enabled,documents:enabled,materials:enabled,corrections:enabled}})});
 const datafile=folder=>join(folder,'flowdesk.sqlite');
 const workspace='/api/workspace',memory='/api/project-memory?id=1',reviews='/api/project-memory?view=reviews';
@@ -115,6 +121,7 @@ async function rehearse(old,current,run){
   const {projectClient}=await load(old.local,'adapters/project/client.mjs');
   const {projectClient:reader}=await load(current.local,'adapters/project/client.mjs');
   const signals=url=>reader({url,company:'default',token:alerts.token});
+  const kit=url=>reader({url,company:'default',token:materials.token});
   const lane=name=>join(scratch,run.name+'-'+name),data=lane('active');
   const contract=async(api,url)=>{
     const state=await api(workspace);
@@ -136,7 +143,7 @@ async function rehearse(old,current,run){
     assert.equal(event.note.id,action.id);assert.equal(event.evidence.coverage.pairedDays,3);
     // Old reminders have no frozen figures and cannot be backfilled
     // from a later observation. Only an event created by this build does.
-    assert.equal(!!event.hasDraft,!hadReviews||prior==='3170c66');
+    assert.equal(!!event.hasDraft,!hadReviews||prior==='3170c66'||v23);
     if(!handled){
       assert.equal(event.disposition,'open');
       handled=await api(reviews,{op:'ignore',eventId:event.eventId,version:event.version});
@@ -149,8 +156,9 @@ async function rehearse(old,current,run){
   await run(old,data,hadReviews,async(api,pass,url)=>{
     await save(api,0,row);
     if(url){
-      for(const entry of [app,alerts])await api('/api/agent/v1/connectors',{connector:entry.id,generation:'',enabled:true});
-      assert.deepEqual((await signals(url).capabilities()).actions,app.actions);
+      for(const entry of registry)await api('/api/agent/v1/connectors',{connector:entry.id,generation:'',enabled:true});
+      assert.deepEqual((await signals(url).capabilities()).actions,oldSignals);
+      if(v23)assert.deepEqual((await kit(url).capabilities()).actions,materials.actions);
     }
     assert.deepEqual(await contract(api,url),doc);
     const parts=[{kind:'decision',text:'先不放量'},{kind:'action',text:'等干预后满三个完整日再提醒我复核'}];
@@ -178,10 +186,17 @@ async function rehearse(old,current,run){
     assert.deepEqual(await contract(api,url),doc);
     if(url){
       const reader=signals(url);
-      await assert.rejects(reader.digest(),{status:401});
-      const entry=(await api('/api/agent/v1/connectors')).connectors.find(a=>a.id===alerts.id);
+      const pending=v23?materials:alerts;
+      await assert.rejects(v23?kit(url).reviewMaterials('1'):reader.digest(),{status:401});
+      const entry=(await api('/api/agent/v1/connectors')).connectors.find(a=>a.id===pending.id);
       assert.equal(entry.enabled,false);
-      await api('/api/agent/v1/connectors',{connector:alerts.id,generation:entry.generation,enabled:true});
+      await api('/api/agent/v1/connectors',{connector:pending.id,generation:entry.generation,enabled:true});
+      if(v23){
+        const packet=await kit(url).reviewMaterials('1');
+        assert.equal(packet.state,'ready');
+        assert.equal(packet.draft.basis[0].note.id,action.id);
+        assert.equal(packet.draft.facts.pairedDays,3);
+      }
       assert.equal((await reader.digest()).counts.noSource,1);
       await assert.rejects(reader.questions('1'),{status:403});
     }
@@ -208,7 +223,10 @@ async function rehearse(old,current,run){
   // data directory from the new release, including keys, for return to service.
   clone(data,lane('safety'));clone(lane('backup'),lane('old-copy'));
   await run(old,lane('old-copy'),false,async(api,pass,url)=>{
-    if(url)assert.deepEqual((await signals(url).capabilities()).actions,app.actions);
+    if(url){
+      assert.deepEqual((await signals(url).capabilities()).actions,oldSignals);
+      if(v23)assert.deepEqual((await kit(url).capabilities()).actions,materials.actions);
+    }
     assert.deepEqual(await contract(api,url),doc);
     const {items}=await api(memory);
     assert.ok(items.some(n=>n.id===action.id));assert.ok(!items.some(n=>n.id===follow.id));
@@ -219,6 +237,7 @@ async function rehearse(old,current,run){
   assert.deepEqual(inspect(restored,current),after);
   await run(current,restored,true,async(api,pass,url)=>{
     if(url)assert.equal((await signals(url).digest()).counts.noSource,1);
+    if(url&&v23)assert.equal((await kit(url).reviewMaterials('1')).state,'ready');
     const live=await contract(api,url);
     assert.equal(live.version,3);assert.equal(live.body,'新方案 3');
     assert.deepEqual((await api(editions+'&revision=1')).edition,doc);

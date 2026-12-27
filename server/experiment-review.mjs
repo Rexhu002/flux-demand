@@ -6,10 +6,10 @@ import '../dist/experiment-core.js';
 import '../dist/project-focus.js';
 import {agentSourceGuard} from './analysis-questions.mjs';
 import {offerCheck,readReviewCheck,reviewCheckFor} from './review-checks.mjs';
-import {reviewLeads} from './review-leads.mjs';
+import {reviewLeads,armMap} from './review-leads.mjs';
 import {prepareReviewDraft} from './review-draft.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
-import {reviewSourceKey,storedReviewRun} from './experiment-sources.mjs';
+import {reviewSourceKey,storedReviewRun,agentExperimentWindow} from './experiment-sources.mjs';
 
 export function reviewMetric(row,profile){
   const header=/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(profile||'')?.[1]||'';
@@ -110,7 +110,7 @@ function evaluateReview(record,snapshot,active,apps,app,verification){
     message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
 }
 
-export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,prepare=false,includeLead=false,apps,env={},now=Date.now()}){
+export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,prepare=false,materials=false,includeLead=false,apps,env={},now=Date.now()}){
   const {stamp,segment}=reviewFence(company);
   const {results:[record]}=await db.prepare(`SELECT ${stamp} stamp,${segment} segment,d.record_version version,
       json_remove(d.payload,'$.segmentHistory','$.projectDocs','$.reportReferences','$.logs') payload,
@@ -143,7 +143,7 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
   let leadEvidence,leadCheck;
   // Optional corroboration can never satisfy, relax or suppress a person's
   // original time/quality rule. The basic read does not fetch new evidence.
-  if(leadRequested&&(includeLead||ready)){
+  if(leadRequested&&(ready||includeLead&&!materials)){
     if(app&&method==='ordinary'&&snapshot.comparable&&!snapshot.incomplete)
       leadCheck=checked||await verify().catch(()=>null);
     leadEvidence=await reviewLeads(db,{app,checked:leadCheck,snapshot,guard,run,detail})
@@ -153,25 +153,35 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
   // Never return yesterday's 'passed' if a newer attempt raced this read.
   const sourceGuard=agentSourceGuard(company,!sequences&&app);
   const proofGuard=!sequences&&(leadCheck||checked)?.fence;
-  if(!(await db.prepare('SELECT 1 '+guard.sql+sourceGuard.sql+(proofGuard?.sql||''))
-    .bind(...guard.args,...sourceGuard.args,...(proofGuard?.args||[])).all()).results.length)return;
+  const finalGuard={sql:guard.sql+sourceGuard.sql+(proofGuard?.sql||''),
+    args:[...guard.args,...sourceGuard.args,...(proofGuard?.args||[])]};
+  if(!(await db.prepare('SELECT 1 '+finalGuard.sql).bind(...finalGuard.args).all()).results.length)return;
   // Never serialize SQL, identities, raw text or configuration fingerprints.
   const {watchKey,watchSource:binding,...coverage}=snapshot;
   const result={schemaVersion:1,company,demandId:String(id),demandVersion:record.version,timezone:'Asia/Shanghai',
     asOf:today,active,coverage,...(includeLead?{leadEvidence}:{}),...(checks?{checks}:{}),...(app&&principal&&!sequences?{availableCheck:offerCheck(app)}:{})};
   // This private projection must never broaden a service's review.read scope.
   // Do not make a large or legacy observation a dependency of the reminder.
-  let draft,labels;
-  if((sequences||prepare)&&ready){
+  let draft,labels,armRefs=null;
+  if((sequences||prepare||materials)&&ready){
     draft=prepareReviewDraft(stage,run,coverage);
     // Keep only an opaque binding. Never persist lead measurements in a
     // reminder or show them without re-reading the current granted receipt.
     if(draft&&app&&method==='ordinary'&&leadEvidence)
       draft.leadBasis={binding:app.reviewCheck.binding,state:leadEvidence.state,receipt:leadEvidence.receipt||null,date:leadEvidence.date||null};
+    if(materials&&draft){
+      // Role ordinals in a draft follow presentation order. Context arm IDs
+      // use canonical SID order. Never assume they coincide.
+      const experiment=agentExperimentWindow(row,now);
+      const mapping=experiment&&run.arms?.length&&armMap(run,experiment,source);
+      if(mapping)armRefs=experiment.arms.map(({id,role,plannedPercent})=>({
+        id,role,index:mapping.ordinals.get(id),plannedPercent
+      }));
+    }
     if(prepare&&draft){
       const names=role=>(run.arms||[]).filter(v=>v.role===role).map(a=>a.name);
       labels={control:names('control'),treatment:names('treatment')};
     }
   }
-  return {result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence};
+  return {result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,materialsGuard:materials?finalGuard:undefined};
 }
