@@ -60,6 +60,25 @@ async function check({url,password,action}){
       }else await page.keyboard.press('Escape');
       await modal.waitFor({state:'hidden'});await record.waitFor();await focused('close',record);
       assert.equal(page.url(),original);assert.equal(writes,save?1:0);
+      // Escape before the shared read completes. A late response must respect
+      // a deliberate move to another control while still restoring a lost opener.
+      if(!save)for(const move of [false,true]){
+        await record.press('Enter');await decision.waitFor();
+        let release;
+        const held=new Promise(resolveHold=>{release=resolveHold;});
+        const analysis=u=>u.pathname.endsWith('/analysis-results');
+        await page.route(analysis,async r=>{await held;await r.fallback();},{times:1});
+        const started=page.waitForRequest(r=>analysis(new URL(r.url())));
+        const target=page.locator('#project-space [data-experiment-link="2304"]:visible').first();
+        try{
+          await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await started;
+          await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});
+          if(move){await target.scrollIntoViewIfNeeded();await target.focus();}
+        }finally{release();}
+        await record.waitFor();
+        await focused(move?'other-control':'early-escape',move?target:record);
+        assert.equal(writes,0);assert.equal(page.url(),original);
+      }
       await slot.locator('[data-vb=back-today]').press('Enter');await ready.waitFor();await link.and(page.locator(':focus')).waitFor();
       await focused('today',link);await page.close();
     }
