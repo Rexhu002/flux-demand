@@ -132,4 +132,5 @@ git diff HEAD...FETCH_HEAD
 - 在干净的集成分支合入已审查的提交，保留 PR 历史。重新验证最终合并结果，核对 [接入方影响](.github/stable-impact.json) 和 [更新记录](CHANGELOG.md)。避免多个会话同时发布。
 - 通过既有 Sites 流程将集成提交发布到原站点，保持访问范围。成功后按 [AGENTS.md](AGENTS.md) 同步 GitHub 并核对完整 SHA。同步被拒时检查远端分叉，不强推。
 - [稳定版工作流](.github/workflows/stable.yml) 在主仓库 main 的推送或手动兼容检查成功后运行，发布脚本复核 main 仍指向该提交。核对 [Release](https://github.com/Rexhu002/flux-demand/releases) 中的 `stable.json`、`SHA256SUMS` 和 `flowdesk.tar.gz`。向接入方报告站点、GitHub main 和稳定版各自的实际状态。
+- 修改 [稳定清单生成器](.github/stable-manifest.mjs) 时运行 `node --test tools/stable-manifest.test.mjs tests/upstream-check.test.mjs`。在完整历史与标签上，用跳过中间发布的基准对比 `--manifest` 与 `--mirror` 的文件、提交数和示例交集。额外比较条目不能增加 `testedFrom`。验证使用临时目录，不运行发布脚本。
 - 公司服务器升级与公开体验版发布各自独立，只在相应任务下操作。接入方按 [公司更新检查](scripts/公司更新检查.md) 验证基准、备份、试升及回退。
