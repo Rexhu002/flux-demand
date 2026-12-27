@@ -1,0 +1,243 @@
+import {sharedProjects} from './project-history.mjs';
+import {agentDigest} from './project-revisions.mjs';
+import {completeWorkspaceTurn} from './assistant-ai.mjs';
+import {saveWorkspaceWork,resumeWorkspace,workspacePreview} from './workspace-context.mjs';
+
+export async function workspaceThreads(request,db,scope){
+  const url=new URL(request.url);
+  if([...url.searchParams.keys()].some(key=>url.searchParams.getAll(key).length!==1))invalid();
+  if(request.method==='GET')return readThreads(db,scope,url.searchParams);
+  if([...url.searchParams.keys()].some(k=>k!=='company'))invalid();
+  return writeThread(db,scope,await parseBody(request));
+}
+
+const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
+const invalid=()=>fail(400,'请检查会话、操作、版本及分页参数。');
+const missing=()=>fail(404,'找不到可用的会话。');
+const conflict=()=>fail(409,'会话、权限或材料已经更新，请保留本地草稿并重新读取。');
+const positive=n=>Number.isSafeInteger(n)&&n>0;
+const key=v=>typeof v==='string'&&/^[-a-zA-Z0-9_]{1,80}$/.test(v);
+const fields=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
+const columns='t.id,t.title,t.revision,t.created_at createdAt,t.updated_at updatedAt,t.pinned,t.archived';
+const own='t.company=? AND t.principal=?';
+const stamp="(julianday('now')-2440587.5)*86400000";
+
+async function parseBody(request){
+  const reader=request.body?.getReader(),decoder=new TextDecoder();
+  if(!reader)invalid();
+  let raw='',n=0;
+  while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    if((n+=value.byteLength)>80*1024){await reader.cancel();fail(413,'会话更新过长。');}
+    raw+=decoder.decode(value,{stream:true});
+  }
+  try{return JSON.parse(raw+decoder.decode());}catch{invalid();}
+}
+
+function linkedSources(work,links=[]){
+  // Historical turns can quote a project that is no longer in the current
+  // selection. Removing a chip must not weaken the thread's access boundary.
+  const map=new Map(links.map(l=>[l.id,new Set(l.docs)]));
+  for(const {id} of work.projects)if(!map.has(id))map.set(id,new Set());
+  for(const doc of work.documents)map.get(doc.projectId).add(doc.id);
+  if(map.size>32)fail(400,'本会话已关联 32 个不同项目，请另开一条会话。');
+  return [...map].map(([id,docs])=>({id,docs:[...docs]}));
+}
+
+function threads(db,scope){
+  const {company,actor,principal,access}=scope;
+  const {cte,keys}=sharedProjects(company,actor);
+  const owner=[company,principal];
+  const allowed=source=>`NOT EXISTS(SELECT 1 FROM json_each(${source}) l
+    WHERE NOT EXISTS(SELECT 1 FROM visible v WHERE v.project=CAST(l.value->>'$.id' AS TEXT)
+      AND NOT coalesce(v.data->>'$.archived',0)
+      AND NOT EXISTS(SELECT 1 FROM json_each(l.value,'$.docs') ref WHERE
+        ${actor.historyPolicy?.documents===true?'':'1 OR '}NOT EXISTS(SELECT 1 FROM json_each(v.data,'$.projectDocs') d
+          WHERE d.value->>'$.id'=ref.value AND NOT coalesce(d.value->>'$.archived',0)))))`;
+  const visible='t.detached=0 AND '+allowed('t.links');
+  const guard=`${own} AND ${access.sql}`;
+  const statement=(sql,...args)=>db.prepare(cte+' '+sql).bind(...keys,...owner,...access.args,...args);
+  const run=async(sql,...args)=>(await statement(sql,...args).all()).results;
+  const get=async id=>{
+    const [row]=await run(`SELECT ${columns},t.work,t.links,t.lease FROM workspace_threads t WHERE ${guard} AND t.id=? AND ${visible}`,id);
+    if(!row)missing();
+    return {...row,work:JSON.parse(row.work),links:JSON.parse(row.links)};
+  };
+  return {get,guard,statement,allowed,visible,run,owner};
+}
+function present({lease,links,...row}){
+  return {...row,pinned:!!row.pinned,archived:!!row.archived};
+}
+async function history(db,scope,id,before,limit){
+  const {results}=await db.prepare(`SELECT revision,created_at createdAt,question,answer,model,evidence FROM workspace_turns
+    WHERE company=? AND principal=? AND thread=? AND revision<? ORDER BY revision DESC LIMIT ?`)
+    .bind(scope.company,scope.principal,id,before,limit).all();
+  return results.map(r=>({...r,evidence:JSON.parse(r.evidence)}));
+}
+function page(q,name,fallback,max){
+  if(!q.has(name))return fallback;
+  const value=Number(q.get(name));
+  if(!positive(value)||String(value)!==q.get(name)||value>max)invalid();
+  return value;
+}
+async function readThreads(db,scope,params){
+  const {get,run,guard,visible}=threads(db,scope);
+  const id=params.get('id'),limit=page(params,'limit',20,50);
+  const keys=id?['id','before']:['offset','q','archived','projectId','unavailable'];
+  if([...params.keys()].some(k=>!['company','limit',...keys].includes(k)))invalid();
+  if(id){
+    if(!key(id))invalid();
+    const thread=await get(id);
+    const before=page(params,'before',Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER);
+    const messages=await history(db,scope,id,before,limit+1);
+    const live=await resumeWorkspace(db,scope,thread.work);
+    if((await get(id)).revision!==thread.revision)conflict();
+    const turns=messages.slice(0,limit).reverse();
+    return reply({thread:present(thread),live,turns,before:messages.length>limit?turns[0].revision:null});
+  }
+  const offset=params.get('offset')==='0'?0:page(params,'offset',0,1000000);
+  const q=(params.get('q')||'').trim(),archived=params.get('archived')??'0';
+  const project=page(params,'projectId',null,Number.MAX_SAFE_INTEGER);
+  const locked=params.get('unavailable')??'0';
+  if(q.length>100||q.includes('\0')||!['0','1'].includes(archived)||!['0','1'].includes(locked))invalid();
+  if(locked==='1'){
+    if(q||project||params.has('archived'))invalid();
+    const items=await run(`SELECT id,revision FROM workspace_threads t WHERE ${guard}
+      AND NOT (${visible}) ORDER BY id LIMIT ? OFFSET ?`,limit+1,offset);
+    return reply({items:items.slice(0,limit),nextOffset:items.length>limit?offset+limit:null});
+  }
+  const filters=['t.archived=?',visible],args=[Number(archived)];
+  if(project){
+    filters.push("EXISTS(SELECT 1 FROM json_each(t.links) l WHERE l.value->>'$.id'=?)");
+    args.push(project);
+  }
+  if(q){
+    filters.push(`(instr(lower(t.title),lower(?)) OR instr(lower(t.work->>'$.draft'),lower(?))
+      OR instr(lower(t.work->>'$.nextStep'),lower(?)) OR EXISTS(
+        SELECT 1 FROM workspace_turns m WHERE m.company=t.company AND m.principal=t.principal AND m.thread=t.id
+        AND (instr(lower(m.question),lower(?)) OR instr(lower(m.answer),lower(?)))))`);
+    args.push(q,q,q,q,q);
+  }
+  const rows=await run(`SELECT ${columns} FROM workspace_threads t WHERE ${guard} AND ${filters.join(' AND ')}
+    ORDER BY t.pinned DESC,t.updated_at DESC,t.id LIMIT ? OFFSET ?`,...args,limit+1,offset);
+  return reply({items:rows.slice(0,limit).map(present),nextOffset:rows.length>limit?offset+limit:null});
+}
+
+async function writeThread(db,scope,input){
+  const {op,id,revision}=input||{};
+  const allowedOps={create:['title','work'],update:['title','pinned','archived','work'],delete:[],
+    note:['eventId','question'],preview:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt'],
+    ask:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','eventId','token']};
+  if(!Object.hasOwn(allowedOps,op)||!fields(input,['op',...(op==='create'?[]:['id','revision']),...allowedOps[op]]))invalid();
+  if(op!=='create'&&(!key(id)||!positive(revision)))invalid();
+  if(input.title!==undefined&&(typeof input.title!=='string'||!input.title.trim()||input.title.length>120||input.title.includes('\0')))invalid();
+  for(const k of ['pinned','archived'])if(k in input&&typeof input[k]!=='boolean')invalid();
+  const {get,guard,statement,visible,allowed,owner}=threads(db,scope);
+  const now=new Date().toISOString();
+  const changed=async query=>{
+    const [result]=await db.batch([query]);
+    if(!result.meta.changes)conflict();
+  };
+  if(op==='create'){
+    const work=await saveWorkspaceWork(db,scope,input.work===undefined?{}:input.work);
+    const refs=JSON.stringify(linkedSources(work)),uuid=crypto.randomUUID();
+    const title=input.title?.trim()||work.projects[0]?.title.slice(0,120)||'新会话';
+    const {cte,keys}=sharedProjects(scope.company,scope.actor);
+    await changed(db.prepare(`${cte} INSERT INTO workspace_threads(company,principal,id,title,created_at,updated_at,work,links)
+      SELECT ?,?,?,?,?,?,?,? WHERE ${scope.access.sql} AND ${allowed('?')}`)
+      .bind(...keys,...owner,uuid,title,now,now,JSON.stringify(work),refs,...scope.access.args,refs));
+    return reply({thread:present(await get(uuid))},201);
+  }
+  if(op==='delete'){
+    await changed(statement(`DELETE FROM workspace_threads AS t WHERE ${guard} AND id=? AND revision=?`,id,revision));
+    return reply({deleted:true});
+  }
+  const thread=await get(id);
+  if(op==='update'){
+    if(thread.revision!==revision)conflict();
+    if(!allowedOps.update.some(k=>k in input))invalid();
+    const work=input.work===undefined?thread.work:await saveWorkspaceWork(db,scope,input.work,thread.work);
+    const refs=JSON.stringify(linkedSources(work,thread.links));
+    const {cte,keys}=sharedProjects(scope.company,scope.actor);
+    await changed(db.prepare(`${cte} UPDATE workspace_threads AS t SET title=?,pinned=?,archived=?,work=?,links=?,updated_at=?,
+      revision=revision+1,lease=NULL,lease_until=NULL WHERE ${guard} AND id=? AND revision=? AND ${visible} AND ${allowed('?')}`)
+      .bind(...keys,input.title?.trim()??thread.title,Number(input.pinned??thread.pinned),Number(input.archived??thread.archived),
+        JSON.stringify(work),refs,now,...owner,...scope.access.args,id,revision,refs));
+    return reply({thread:present(await get(id))});
+  }
+  if(op==='preview'){
+    if(thread.revision!==revision||thread.archived)conflict();
+    const preview=await workspacePreview(db,scope,thread,input,await history(db,scope,id,revision+1,3));
+    if((await get(id)).revision!==revision)conflict();
+    return reply(preview);
+  }
+  const {eventId,question}=input;
+  if(!key(eventId)||typeof question!=='string'||!question.trim()||question.length>6000||
+    question.includes('\0')||op==='ask'&&typeof input.token!=='string')invalid();
+  const fingerprint=await agentDigest(globalThis.ProjectDocs.stable(input));
+  const prior=(await db.prepare(`SELECT revision,fingerprint FROM workspace_turns
+    WHERE company=? AND principal=? AND thread=? AND event_id=?`).bind(...owner,id,eventId).all()).results[0];
+  if(prior){
+    if(prior.fingerprint!==fingerprint)conflict();
+    const [turn]=await history(db,scope,id,prior.revision+1,1);
+    const fresh=await get(id);
+    return reply({turn,revision:fresh.revision,replayed:true});
+  }
+  if(thread.revision!==revision||thread.archived)conflict();
+  return appendTurn(db,scope,thread,input,fingerprint);
+}
+
+// A short reservation prevents two tabs from paying for the same turn. Edits
+// invalidate it. A crashed process never blocks the conversation indefinitely.
+async function appendTurn(db,scope,thread,input,fingerprint){
+  const {id,revision,work}=thread;
+  const {guard,visible,owner,get}=threads(db,scope);
+  const lease=crypto.randomUUID(),ask=input.op==='ask';
+  const {cte,keys}=sharedProjects(scope.company,scope.actor);
+  const [reserved]=await db.batch([db.prepare(`${cte} UPDATE workspace_threads AS t
+    SET lease=?,lease_until=${stamp}+90000 WHERE ${guard} AND t.id=? AND t.revision=? AND ${visible}
+    AND NOT t.archived AND (lease IS NULL OR lease_until<=${stamp})`)
+    .bind(...keys,lease,...owner,...scope.access.args,id,revision)]);
+  if(!reserved.meta.changes)conflict();
+  try{
+    let answer=null,evidence={projects:work.projects,selection:work.selection,files:work.files,documents:work.documents,oneTurn:true};
+    if(ask){
+      const check=async()=>{
+        const current=await get(id);
+        if(current.revision!==revision||current.lease!==lease)return false;
+        const preview=await workspacePreview(db,scope,current,input,await history(db,scope,id,revision+1,3));
+        return preview.token===input.token&&await scope.valid()?preview:null;
+      };
+      const preview=await check();
+      if(!preview)conflict();
+      evidence=preview.evidence;
+      const completion=await completeWorkspaceTurn(scope.env,scope.company,preview.prompt,check);
+      answer=completion.text;
+      evidence.answerTruncated=completion.truncated;
+    }
+    const at=new Date().toISOString();
+    const title=thread.title==='新会话'?input.question.trim().slice(0,60):thread.title;
+    const current=`${guard} AND t.id=? AND t.revision=? AND t.lease=? AND t.lease_until>${stamp} AND ${visible}`;
+    const batch=[
+      db.prepare(`${cte} INSERT INTO workspace_turns(company,principal,thread,revision,event_id,fingerprint,created_at,question,answer,model,evidence)
+        SELECT t.company,t.principal,t.id,t.revision+1,?,?,?,?,?,?,? FROM workspace_threads t WHERE ${current}`)
+        .bind(...keys,input.eventId,fingerprint,at,input.question,answer,input.model??null,JSON.stringify(evidence),
+          ...owner,...scope.access.args,id,revision,lease),
+      db.prepare(`UPDATE workspace_threads SET lease=NULL,lease_until=NULL,revision=revision+1,title=?,updated_at=?
+        WHERE company=? AND principal=? AND id=? AND revision=? AND lease=? AND EXISTS(
+          SELECT 1 FROM workspace_turns WHERE company=? AND principal=? AND thread=? AND revision=? AND event_id=?)`)
+        .bind(title,at,...owner,id,revision,lease,...owner,id,revision+1,input.eventId)
+    ];
+    const [insert,updated]=await db.batch(batch);
+    if(!insert.meta.changes||!updated.meta.changes)conflict();
+    await get(id);
+    return reply({revision:revision+1,turn:{revision:revision+1,createdAt:at,question:input.question,answer,
+      model:input.model??null,evidence},replayed:false});
+  }catch(error){
+    await db.batch([db.prepare('UPDATE workspace_threads SET lease=NULL,lease_until=NULL WHERE company=? AND principal=? AND id=? AND lease=?')
+      .bind(...owner,id,lease)]);
+    throw error;
+  }
+}

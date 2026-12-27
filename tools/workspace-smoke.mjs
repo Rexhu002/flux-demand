@@ -1,0 +1,116 @@
+// Run after node scripts/build-worker.mjs. Never starts a real company connector.
+// Load the archive's own server + SQLite migrations, and the generated Worker.
+import assert from 'node:assert/strict';
+import {execFileSync,spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const root=join(import.meta.dirname,'..'),archive=join(root,'outputs/flowdesk.tar.gz');
+const temporary=mkdtempSync(join(tmpdir(),'flowdesk-workspace-'));
+const runtime=join(temporary,'app'),user='sample-owner',proxy=crypto.randomUUID();
+const files='/api/workspace-files',threads='/api/workspace-threads';
+const draft='明日确认本段数据是否完整',question='继续核对这一版草稿';
+const binary=Buffer.alloc(400*1024+1); // more than one encoded chunk, including zeros and invalid UTF-8
+for(let i=0;i<binary.length;i++)binary[i]=i%256;
+
+function client(send){
+  return async(path,body,status=200,identity=user)=>{
+    const response=await send(path,identity,body?{method:'POST',body:JSON.stringify(body)}:{});
+    assert.equal(response.status,status,path+' HTTP '+response.status);
+    if(response.status!==200&&response.status!==201){await response.arrayBuffer();return;}
+    assert.match(response.headers.get('cache-control'),/\bno-store\b/);
+    if(path==='/api/workspace-client.mjs'){
+      assert.match(response.headers.get('content-type'),/^text\/javascript/);
+      assert.equal(await response.text(),readFileSync(join(runtime,'adapters/workspace/client.mjs'),'utf8'));
+    }else if(response.headers.get('content-type')==='application/octet-stream'){
+      assert.match(response.headers.get('content-disposition'),/^attachment;/);
+      assert.ok(Buffer.from(await response.arrayBuffer()).equals(binary),'original binary bytes');
+    }else return response.json();
+  };
+}
+
+async function local(dir,run){
+  const processEnv={HOST:'127.0.0.1',PORT:'0',DATA_DIR:dir,FLOWDESK_REVIEW_INTERVAL_MS:'0',
+    FLOWDESK_PROXY_KEY:proxy,FLOWDESK_OWNER_SUBJECT:user};
+  const child=spawn(process.execPath,['server/local.mjs'],{cwd:runtime,env:processEnv,stdio:['ignore','pipe','inherit']});
+  const closed=once(child,'close');
+  try{
+    const [line]=await Promise.race([once(child.stdout,'data',{signal:AbortSignal.timeout(10000)}),closed]);
+    const url=/^Flowdesk listening on (127\.0\.0\.1:\d+)$/m.exec(String(line))?.[1];
+    assert.ok(url,'local release did not start on loopback');
+    await run(client((path,identity,options)=>fetch('http://'+url+path,{...options,
+      signal:AbortSignal.timeout(10000),redirect:'error',headers:{'content-type':'application/json',
+        ...(identity?{'x-flowdesk-proxy-key':proxy,'x-flowdesk-subject':identity}:{})}})));
+  }finally{
+    child.kill('SIGTERM');
+    const timer=setTimeout(()=>child.kill('SIGKILL'),5000);
+    try{await closed;}finally{clearTimeout(timer);}
+  }
+}
+
+async function exercise(label,start){
+  let download,resume;
+  await start(async call=>{
+    await call(threads,null,401,null);
+    await call('/api/workspace-client.mjs',null,401,null);
+    await call('/api/workspace-client.mjs');
+    await call(files,null,403,'sample-member');
+    await call(threads+'?company=absent',null,403);
+    await call('/api/team-access',{revision:0,operation:{type:'saveMember',id:'peer',subject:'peer',displayName:'模拟同事',
+      roleId:'system:super',demandIds:[],revenueScopes:[],expiresAt:null}});
+    const row={id:1,title:'模拟排序',owner:'',priority:'P1 高',cat:'广告体验',state:'待排期',logs:[],
+      created:'2026-01-01',updated:'2026-01-01'};
+    await call('/api/workspace',{revision:0,changes:[{c:'demands',k:'1',v:row}]});
+    const {items}=await call('/api/workspace-projects');
+    assert.equal(items[0].title,row.title);
+    const {file}=await call(files,{op:'save',name:'演练.bin',base64:binary.toString('base64')},201);
+    download=files+'?view=download&id='+file.id+'&version='+file.version;
+    await call(download);
+    const {thread}=await call(threads,{op:'create',work:{projectIds:[1],files:[{id:file.id,version:file.version}],draft}},201);
+    resume=threads+'?id='+thread.id;
+    await call(threads,{op:'note',id:thread.id,revision:thread.revision,eventId:crypto.randomUUID(),question});
+  });
+  await start(async call=>{
+    const {thread,live,turns}=await call(resume);
+    assert.equal(thread.work.draft,draft);
+    assert.equal(live.files[0].state,'current');
+    assert.equal(live.projects[0].changed,false);
+    assert.deepEqual(turns.map(t=>t.question),[question]);
+    await call(download);
+    assert.deepEqual((await call(threads,null,200,'peer')).items,[]);
+    for(const path of [download,resume]){
+      await call(path+'&company=west',null,404);
+      await call(path,null,403,'sample-member');
+      await call(path,null,404,'peer');
+    }
+    assert.deepEqual((await call(threads+'?company=west')).items,[]);
+  });
+  console.log('PASS '+label+' — projects, binary upload/download, thread, note, restart, company and user isolation');
+}
+
+try{
+  mkdirSync(runtime);
+  execFileSync('tar',['-xzf',archive,'-C',runtime]);
+  const {openDatabase}=await import(pathToFileURL(join(runtime,'server/sqlite.mjs')));
+  const worker=(await import('../dist/server/index.js')).default;
+  const bundle=await worker.fetch(new Request('https://example.invalid/download/flowdesk.tar.gz'),{});
+  assert.ok(readFileSync(archive).equals(Buffer.from(await bundle.arrayBuffer())),'rebuild Worker and package together');
+  for(const label of ['HTTP','Worker']){
+    const dir=join(temporary,label),path=join(dir,'flowdesk.sqlite');
+    const seed=openDatabase(path);
+    try{seed.batch([seed.prepare("INSERT INTO company_profiles(id,name,markdown,version) VALUES('west','模拟空间','-',1)")]);}
+    finally{seed.close();}
+    await exercise(label,async run=>{
+      if(label==='HTTP')return local(dir,run);
+      const db=openDatabase(path);
+      try{
+        await run(client((route,identity,options)=>worker.fetch(new Request('https://example.invalid'+route,{
+          ...options,headers:{'content-type':'application/json',...(identity?{'oai-authenticated-user-id':identity}:{})}
+        }),{DB:db,FLOWDESK_OWNER_SUBJECT:user})));
+      }finally{db.close();}
+    });
+  }
+}finally{rmSync(temporary,{recursive:true,force:true});}

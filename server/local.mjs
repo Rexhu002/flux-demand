@@ -1,3 +1,4 @@
+import {workspaceRoute} from './workspace-continuity.mjs';
 import {pruneProjectInbox} from './agent-memory.mjs';
 import {agentApi} from './agent.mjs';
 import {tickProjectReviews,reviewInterval} from './review-events.mjs';
@@ -55,12 +56,16 @@ const server=http.createServer(async(req,res)=>{
       if(auth.basic)res.setHeader('WWW-Authenticate','Basic realm="Flowdesk"');
       res.writeHead(401,{'Content-Type':'text/plain; charset=utf-8'});res.end('请使用授权账号登录工作台');return;
     }
+    if(path==='/api/workspace-client.mjs'&&req.method==='GET'){
+      res.writeHead(200,{'Content-Type':'text/javascript;charset=utf-8'});
+      res.end(await readFile(new URL('../adapters/workspace/client.mjs',import.meta.url)));return;
+    }
     if(path.startsWith('/api/demo/')){
       const response=demoApi(new URL(req.url,'http://localhost'),req.method);
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
     }
     const assistantRoute=path.startsWith('/api/assistant/');
-    if(agentRoute||path==='/api/project-memory'||path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
+    if(workspaceRoute(path)||agentRoute||path==='/api/project-memory'||path==='/api/experiment-data'||path==='/api/hive-board'||path==='/api/deployment'||path==='/api/deployment/changes'||assistantRoute||isActivityRoute(path)||path==='/api/account'||path==='/api/team-access'||path==='/api/workspace'||path==='/api/companies'){
       const chunks=[];let bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;

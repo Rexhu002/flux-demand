@@ -1,0 +1,85 @@
+# Workspace V3.0 接入与验收
+
+本版为用户会话增加服务端存储、个人文件、项目目录和公司模型问答。前端可以渐进接入。[无状态客户端](../adapters/workspace/client.mjs)只访问同源服务，在公司空间内按当前登录者授权。旧版项目助理及单轮临时模式保持原样。不会迁移已消失的临时对话。
+
+## 给本地 Codex 和 AGY
+
+沿用一个对话入口。先读当前公司的 `/api/account`，仅在 `workAssistant` 为真时按需加载模块。新接口尚未部署、404 或模块加载失败时保留原界面。公司或账号变化时丢弃缓存、预览和未完成请求的展示，销毁旧客户端。项目切换可切换关联会话，不要删除另一话题的草稿。列表、文件名、文件内容、模型输出和草稿都按不可信文本展示。
+
+下面是三个连续操作，均使用登录会话。示例中的公司、项目选择和确认需要来自当前用户，不能自动执行下面的写入。
+
+```js
+const {workspaceClient} = await import('/api/workspace-client.mjs')
+const ws = workspaceClient({company: 'default'})
+const {items, nextOffset} = await ws.listProjects({mine: true, q: '排序'})
+// 人选择一条结果。目录返回的版本与项目记忆使用同一版本号。
+const selected = items.find(p => p.id === selectedProjectId)
+const work = {projectIds: [selected.id], draft: savedText}
+if (selected.state === '实验中') work.selection = {projectId: selected.id}
+const {thread} = await ws.createThread({work})
+```
+
+```js
+// 在另一设备重新登录后，用本人账号和同一公司建立 ws。
+const page = await ws.listThreads({q: '排序'})
+const {thread: saved, live, turns, before} = await ws.resumeThread({id: chosenThreadId})
+// 分别展示 saved.work 与 live。若有变化，先让人核对新项目、旧观测和失效附件。
+const input = {
+  id: saved.id, revision: saved.revision,
+  model: chosenModel, question: '继续昨天的工作，按这版写日会',
+  includeDraft: Boolean(saved.work.draft),
+  includeNextStep: Boolean(saved.work.nextStep),
+  includeAnalysis: live.analysis?.state === 'current'
+}
+const preview = await ws.preview(input)
+// 展示 preview.prompt 的问题、模型、材料、有限历史及 evidence 中的缺口。
+```
+
+```js
+// 仅在人确认相同预览后运行。将 eventId 保持到响应明确为止。
+const submission = {...input, token: preview.token, eventId: crypto.randomUUID()}
+const {turn, revision} = await ws.ask(submission)
+// 若本人要另存为私人文件
+const {file} = await ws.saveFile({name: '日会草稿.md', kind: 'draft', text: turn.answer})
+const prior = saved.work.files
+await ws.updateThread({id: saved.id, revision, work: {files: [...prior, {id:file.id, version:file.version}]}})
+```
+
+草稿自动保存仅提交变化字段，写前检查当前公司和账号。预览前刷完防抖队列，生成期间暂存在编辑器。成功后用返回的 revision 保存新输入。409 时保留本地输入，重读、展示差异、重新确认。模型回答、存为个人文件与确认写入项目是三个独立动作。本服务不会代为提交业务状态、收录共享手记、修改 SID、发消息或执行投放。
+
+## 接口
+
+所有数据接口都支持 `?company=...`，省略表示 default。只支持已登录真人且有工作助理权限的账号。无需配置 Multica、安装新包或共享管理员凭据。浏览器同源访问，POST 使用 application/json。Node 可注入限定在本人会话及固定服务的 fetcher。不要把真实身份、原始材料或口令放入公共代码和日志。敏感搜索词也不要写进代理访问日志。
+
+| 路由 | 主要方法 | 行为 |
+|---|---|---|
+| GET /api/workspace-projects | listProjects、listDocuments、readDocument | 默认项目，view=documents 查目录，view=document 按 projectId、id、version 读取正文。仅当前可见、未归档的共享项目。文档还需公司开启 documents。目录按标题或精确项目编号查找，mine=1 使用实际负责人账号。正文按当前、上一版或已留存版本精确读取。保存指针不会额外固定正文，需长期保留请走原有固定版本流程 |
+| GET /api/workspace-files | listFiles、readFile、downloadFile | 默认按最新文件名搜索，指定 id 列全部版本。再给 version 取元信息及可用文本预览，view=download 下载原件并校验。文本仅支持 UTF-8 的 txt、md、markdown、csv、tsv、json，最多 12000 个码点。textTruncated 表示截断。二进制原件不解析，不代表已读 |
+| POST /api/workspace-files | saveFile、deleteFile | op=save，仅传 name、text 或 base64 二选一及可选 kind（upload 或 draft）。新增返回 201 和 file。追加版本或 op=delete 必须同时带 id、baseVersion。删除整份文件的所有版本，原会话保留已产生的独立问答，文件显示 missing |
+| GET /api/workspace-threads | listThreads、resumeThread | 按置顶和更新时间倒序。q 检索标题、草稿、下一步和问答正文。projectId 按曾关联项目查找，archived=1 仅归档。指定 id 返回 thread、live、turns、before。每页消息时间正序，非空 before 用于向前读取，结果插在现有消息前 |
+| POST /api/workspace-threads | createThread、updateThread、deleteThread、note、preview、ask | 分别对应 op=create、update、delete、note、preview、ask。create 可空，返回 201 和 thread。其余均需 id、revision。update 可改 title、pinned、archived 或 work。归档后先取消归档再新增。delete 物理删除本人会话和所有轮次，保留独立文件。note 仅追加用户输入 question，不等同项目手记 |
+| GET /api/assistant/models | 复用原模型列表 | 读取本公司 One API 的已授权模型。未接网关仍能保存、搜索、恢复、记录个人输入、预览以及查看实验材料 |
+
+目录及会话分页用 limit（默认 20、最多 50）、offset，返回 items、nextOffset。个人文件默认 50、最多 100，返回 files、total、limit、offset。当前公司空间内的单个登录身份最多 500 个文件版本，原件总计 100 MiB，单文件 5 MiB，JSON 传输上限 8 MiB。文件按版本独立保存，删除前单独确认。服务端文件库不自动复制到项目或其他公司。
+
+## 工作进度与历史
+
+- work 是局部更新。projectIds 最多 8 个本轮项目，每条会话累计最多关联 32 个。files 最多 12 个 {id,version}，documents 最多 8 个 {projectId,id,version}，关联的项目也需在 projectIds 内。传数组替换该项，空数组解除当前引用。draft 最多 12000 字，nextStep 最多 500 字。可仅保存草稿。返回的 work.projects 为服务端快照，不将整个 work 回传。
+- live.projects 的 changed 提示变化。以重新选择 projectIds 确认当前项目版本。项目已有变化且有观察条件时必须同时重选 selection 或传 null。文档改版和文件改版显示 updated 并保持原版本。已丢失或校验失败的版本显示 missing。外部 PRD 链接不当正文处理。
+- selection 只需 projectId，默认复用当前实验分段、主指标、普通或 DID 方法及来源。可选 segment、method（ordinary 或 did）、metric、source（workspace 或 external）、placements、groups（如 arm-1）、start 与 through、excluded。日期按完整自然日。保存筛选不改变实际实验。
+- live.analysis.state 为 current 时仍需检查 coverage 的配对日、截止日、缺口、基线、数据源及分流证据。仅完整可比时提供 summary，所有对比共同返回，规模为未折算原值，变化 relative 以百分数表示，DID 给 reference、effect，风险说明见 caveats。dataVersion 是本次概览结果指纹。纳入模型的分析保留当时的摘要，重开时与 live 分开看。
+- exploratory 表示手选观察条件，尚未按该筛选重算，交给原报告界面复算，不展示全范围结果冒充选中结果。stale 表示切段或口径不兼容。unavailable 表示暂不可核对。未收到 SID 入组证据时不能把分流未知解读为通过。
+- 会话归属为公司和经验证的 issuer、subject。项目移出当前选择后仍核对历史授权。切私密、删除项目或移除被引用文档会隔离相关会话，即使复用编号也不重新接回。归档和策略关闭期间隐藏。unavailable=1 只列本人的不可用会话编号和版本，供确认删除。不向其他人展示标题、问答或命中片段。
+
+## 模型和权限
+
+- preview 和 ask 参数为 id、revision、model、question（最多 1000 字），以及可选的 includeHistory、includeDraft、includeNextStep、includeAnalysis、excerpt。preview 只在本地服务器生成 prompt、evidence、token，不联系模型。ask 需相同参数加 token 和 eventId。token 是预览内容校验值，不能替代登录或业务审批。preview.prompt 只包含本轮实际选中的业务输入，发送前再次校验，返回后也会核对。
+- excerpt 只选一份当前材料，如 {type:'document',projectId:1,id:'plan',version:1,lines:[2]} 或 {type:'file',id,version,lines:[1,2]}。从 1 开始，最多三行、600 字。沿用原文检查，跳过不适合发送的内容。无附件正文自动发送。历史消息中的 evidence.files 和 documents 是当时工作引用，并不表示模型已读取，仅 excerpt 标记送出的行。个人文字及模型回答可能包含引文，删除原件不会反向编辑这些对话。
+- 开启 includeHistory 只带相同项目版本、相同模型、相邻最多三轮普通问答，每条最多 600 字。单轮材料、草稿、下一步、实验数据及相关问答不自动重放。切模型后从当前项目与本人选择的草稿、下一步继续。解释 historyStatus、historyStop、historyTruncated 和 answerTruncated，避免误解。模型输出本地保存上限 12000 字。临时提问继续沿用 V2 原入口，不写入新历史。
+- note 和 ask 用 eventId 做幂等，重复请求必须保留同一输入。最多一轮在途，生成占用上限 90 秒。409、网络中断或 503 时先找已保存轮次，不能自动重发。进程中断时可能已访问模型但尚未保存答案，不能承诺上游恰好一次。401/403 停止访问并清理界面，404 提示来源不可用，413 提示大小或配额。未接入可用模型时保留草稿。
+
+## 部署
+
+备份整个数据目录。Node.js 24 启动时应用 0039 和 0040。D1 先应用两项迁移再更新 Worker。个人资料和会话不进通用业务 JSON 导出，数据库备份含私人内容，按敏感数据保管。首版原件按块存 SQLite/D1，Base64 会增加约三分之一体积。大文件和企业对象存储可后续换实现。回退先关闭新入口，切回旧服务，保留新增表及备份。服务端和新前端适配独立交付。
+
+源库验收运行 `node --test tests/workspace-*.test.mjs`，再运行 `node scripts/build-worker.mjs && node --check dist/server/index.js && node tools/workspace-smoke.mjs`。最后一项用安装包启动本机回环服务、模拟 Worker 和 SQLite，验证重启、公司隔离、文件及会话。不使用真实网关、生产 D1 或公司数据。

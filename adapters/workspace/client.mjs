@@ -1,0 +1,92 @@
+// Stateless client for the signed-in user's workspace. In Node inject a
+// fetcher bound to one trusted origin and one user session. No app tokens,
+// cross-origin URLs, history cache, model dispatch on preview, or retries.
+export class WorkspaceClientError extends Error {
+  constructor(message,code,status=0){
+    super(message);
+    this.name='WorkspaceClientError';
+    this.status=status;
+    this.code=code;
+  }
+}
+
+function invalid(){
+  throw new WorkspaceClientError('请检查公司、操作、版本和请求参数。','invalid_input');
+}
+function fields(input,allowed){
+  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!allowed.includes(k)))invalid();
+  // Pick fields in a stable order, including when an event is retried manually.
+  return Object.fromEntries(allowed.filter(k=>Object.hasOwn(input,k)&&input[k]!==undefined).map(k=>[k,input[k]]));
+}
+
+export function workspaceClient({company='default',fetcher=fetch}={}){
+  if(typeof company!=='string'||!/^[\w.:@-]{1,128}$/.test(company)||typeof fetcher!=='function')invalid();
+  async function request(endpoint,params={},body,download=false){
+    const query=new URLSearchParams({company});
+    for(const [key,value] of Object.entries(params)){
+      if(!['string','number','boolean'].includes(typeof value))invalid();
+      query.set(key,typeof value==='boolean'?Number(value):value);
+    }
+    const options={method:body?'POST':'GET',mode:'same-origin',credentials:'same-origin',redirect:'error',
+      cache:'no-store',referrerPolicy:'no-referrer',headers:{accept:download?'application/octet-stream':'application/json'}};
+    if(body){
+      options.headers['content-type']='application/json';
+      try{options.body=JSON.stringify(body);}catch{invalid();}
+    }
+    let response;
+    try{response=await fetcher('/api/workspace-'+endpoint+'?'+query,options);}
+    catch{throw new WorkspaceClientError('连接中断，请先核对服务端进度。','network_error');}
+    const type=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    if(response.ok&&download&&type==='application/octet-stream')return response;
+    let result;
+    if(type==='application/json'){
+      try{result=await response.json();}catch{/* Never include an upstream response body in errors. */}
+    }
+    if(!response.ok){
+      const message=typeof result?.error==='string'?result.error:'流策请求未完成。';
+      throw new WorkspaceClientError(message,'http_error',response.status);
+    }
+    if(download||!result||typeof result!=='object'||Array.isArray(result))
+      throw new WorkspaceClientError('流策响应格式有误。','invalid_response',response.status);
+    return result;
+  }
+
+  const page=['q','limit','offset'];
+  const projects=[...page,'mine','projectId'];
+  const turn=['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt'];
+  const post=async(endpoint,op,input,allowed)=>request(endpoint,{}, {op,...fields(input,allowed)});
+  const thread=async(op,input,allowed=[])=>{
+    const body=fields(input,['id','revision',...allowed]);
+    if(!body.id||!Number.isSafeInteger(body.revision)||body.revision<1||
+      (op==='ask'&&(!body.token||!body.eventId))||(op==='note'&&!body.eventId))invalid();
+    return request('threads',{}, {op,...body});
+  };
+  const file=async({id,version}={},download=false)=>{
+    if(!id||!Number.isSafeInteger(version)||version<1)invalid();
+    return request('files',{id,version,...(download?{view:'download'}:{})},undefined,download);
+  };
+  return {
+    listProjects:async(filters={})=>request('projects',fields(filters,projects)),
+    listDocuments:async(filters={})=>request('projects',{view:'documents',...fields(filters,projects)}),
+    readDocument:async({projectId,id,version}={})=>request('projects',{view:'document',projectId,id,version}),
+    listFiles:async(filters={})=>request('files',fields(filters,[...page,'id'])),
+    readFile:ref=>file(ref),
+    downloadFile:ref=>file(ref,true), // Response, including attachment and media-type headers
+    saveFile:input=>post('files','save',input,['id','baseVersion','name','kind','text','base64']),
+    deleteFile:input=>post('files','delete',input,['id','baseVersion']),
+    listThreads:async(filters={})=>request('threads',fields(filters,[...page,'projectId','archived','unavailable'])),
+    resumeThread:async(input)=>{
+      const params=fields(input,['id','before','limit']);
+      if(!params.id)invalid();
+      return request('threads',params);
+    },
+    createThread:(input={})=>post('threads','create',input,['title','work']),
+    updateThread:input=>thread('update',input,['title','pinned','archived','work']),
+    deleteThread:input=>thread('delete',input),
+    note:input=>thread('note',input,['eventId','question']),
+    // Display preview.prompt first. Only after the person confirms, call
+    // ask with the same input, preview.token and a fresh stable eventId.
+    preview:input=>thread('preview',input,turn),
+    ask:input=>thread('ask',input,[...turn,'token','eventId'])
+  };
+}
