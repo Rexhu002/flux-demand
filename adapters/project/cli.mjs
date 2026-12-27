@@ -7,8 +7,11 @@ const help={
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
     'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]',
+    'review-report id [id ...]',
     'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
-  jsonStdin:['review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
+  jsonStdin:['review-changes','review-daily','review-inbox','review-report --from id [id ...]',
+    'review-report --pick id=number [id=number ...]','review-report --check','review-report --verify [--text]','review-report --refresh',
+    'correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
   localInbox:{command:'review-inbox --local [--start | --apply]',environment:['LOCAL_FLOWDESK_INBOX_DIR']}
@@ -23,6 +26,7 @@ function page(value='1'){
 const formats={
   project:[24,'须为 JSON 对象，demandId 字符串必须与命令中的项目一致。'],
   checkpoint:[64,'请从标准输入提供上次的 checkpoint 对象。'],
+  report:[1024,'请提供完整的复核清单、待选约定或讨论稿 JSON。'],
   inbox:[96,'请提供上次的 state 和可选的 action。'],
   action:[4,'请提供本次处理的 demandId、ticket、op 和可选的 until。']
 };
@@ -57,6 +61,24 @@ async function execute([cmd,id,...rest]){
   }catch{fail('CONFIG_REQUIRED','请配置自托管流策地址、公司和独立应用令牌。');}
   if(cmd==='capabilities'){args(!id);return client.capabilities();}
   if(cmd==='digest'){args(!rest.length);return client.digest({page:page(id)});}
+  if(cmd==='review-report'){
+    const read=()=>input(null,'report');
+    if(id==='--check'){args(!rest.length);return client.reviewReport({check:await read()});}
+    if(id==='--refresh'){args(!rest.length);return client.reviewReport({refresh:await read()});}
+    if(id==='--verify'){
+      args(!rest.length||rest.length===1&&rest[0]==='--text');
+      return client.reviewReport({verify:await read()});
+    }
+    if(id==='--pick'){
+      args(rest.length&&rest.length<=8&&rest.every(x=>/^[1-9]\d{0,15}=[1-9]\d{0,5}$/.test(x)));
+      const picks=Object.fromEntries(rest.map(x=>{const [key,n]=x.split('=');return [key,Number(n)];}));
+      args(Object.keys(picks).length===rest.length);
+      return client.reviewReport({choose:await read(),picks});
+    }
+    const ids=id==='--from'?rest:[id,...rest];
+    args(ids.length&&ids.length<=8&&ids.every(project)&&new Set(ids).size===ids.length);
+    return client.reviewReport(id==='--from'?{from:await read(),ids}:{items:ids.map(demandId=>({demandId}))});
+  }
   if(cmd==='review-inbox'&&id==='--local'){
     args(!rest.length||rest.length===1&&['--start','--apply'].includes(rest[0]));
     const {localInbox}=await import('./review-local.mjs');
@@ -176,11 +198,18 @@ async function execute([cmd,id,...rest]){
 }
 
 try{
-  process.stdout.write(JSON.stringify(await execute(process.argv.slice(2)))+'\n');
+  const argv=process.argv.slice(2),result=await execute(argv);
+  const discussion=argv[0]==='review-report'&&(argv[1]==='--check'||argv[1]==='--verify'&&argv[2]==='--text');
+  process.stdout.write((discussion?result.text:JSON.stringify(result))+'\n');
 }catch(error){
   const status=error.status||error.agentStatus;
   const hint={401:'核对应用令牌和启用状态。',403:'缺少此操作的授权。',404:'项目、手记版本或回执不存在，或当前授权不可见。',
     409:'先核对版本及幂等键，不要直接替换版本。',410:'来源已过期。',422:'请核对协议和业务范围。',429:'请稍后按原请求重试。'};
+  if(process.argv[2]==='review-report'){
+    hint[409]=process.argv[3]==='--verify'?'讨论稿依据已变化，请用 review-report --refresh 重新核对后再引用。':
+      '所选项目、约定或依据已变化，请重新读取后再选。';
+    hint[404]='请核对自托管服务版本、在跑项目和应用的可见范围。';
+  }
   // Never print the request, adapter URL, raw server error or stack trace.
   const code=error.cliCode||(status?'HTTP_'+status:'REQUEST_FAILED');
   const message=error.cliCode||error.agentStatus?error.message:hint[status]||'请求未完成，请核对本地输入、连接和授权。';

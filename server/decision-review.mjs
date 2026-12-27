@@ -195,6 +195,13 @@ async function intermediateRisk(db,anchor,origin){
   }
 }
 
+// An immutable receipt can arrive late with a generated time between the
+// original and the current result. The latest ID then stays the same. Fence
+// this interval on single-decision reads as well as the original and head.
+// A higher sequence captures additions, the count also captures removals.
+const intervalStamp=`(SELECT json_array(max(p.seq),count(*)) FROM project_analysis p
+  WHERE ${decisionTopic} AND p.seq>prior.seq AND p.generated_at>=prior.generated_at)`;
+
 // One indexed head per note. Rank BEFORE checking coverage or comparability:
 // a newer incomplete attempt cannot be skipped to obtain a nicer result.
 export async function readDecisionChanges(db,{company,id,scope,apps,ref,principal,sequences}){
@@ -221,6 +228,7 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,principa
   const args=[...scope.args,company,Number(id),...(background?[principal,JSON.stringify(sequences)]:[ref.id,ref.version]),JSON.stringify(grants)];
   const {results}=await db.prepare(`SELECT m.seq,m.thread,m.revision,m.at,d.record_version demandVersion,
     prior.seq originalSeq,p.seq triggerSeq,${decisionShapes} ${memoryWatchFields(company)}
+    ${ref?', '+intervalStamp+' historyStamp':''}
     ${background?`, ${stamp} stamp,m.payload->>'$.text' decisionText,
       CASE WHEN m.payload->>'$.capture.count'=2 THEN (
         SELECT a.payload->>'$.text' FROM project_memory a WHERE ${companion} AND a.private_to='' AND a.detached=0
@@ -240,6 +248,10 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,principa
     // A prior pass can never cancel a more recent missing/failed check.
     const anchor={sql:query+' AND m.seq=? AND prior.seq=? AND p.seq=? AND d.record_version=?',
       args:[...args,r.seq,r.originalSeq,r.triggerSeq,r.demandVersion]};
+    if(ref){
+      anchor.sql+=' AND '+intervalStamp+'=?';
+      anchor.args.push(r.historyStamp);
+    }
     let risk;
     if(comparison.state!=='changed'&&comparison.state!=='waiting'){
       if(!history.has(r.originalSeq))history.set(r.originalSeq,await intermediateRisk(db,anchor,r));

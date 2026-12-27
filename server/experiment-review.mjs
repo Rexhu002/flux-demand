@@ -152,7 +152,8 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
   // A service grant, a check source, and a project can be revoked independently.
   // Never return yesterday's 'passed' if a newer attempt raced this read.
   const sourceGuard=agentSourceGuard(company,!sequences&&app);
-  const proofGuard=!sequences&&(leadCheck||checked)?.fence;
+  const receipt=leadCheck||checked;
+  const proofGuard=!sequences&&(receipt?.fence||(materials&&receipt?.observed));
   const finalGuard={sql:guard.sql+sourceGuard.sql+(proofGuard?.sql||''),
     args:[...guard.args,...sourceGuard.args,...(proofGuard?.args||[])]};
   if(!(await db.prepare('SELECT 1 '+finalGuard.sql).bind(...finalGuard.args).all()).results.length)return;
@@ -186,5 +187,6 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
     }
   }
   return {result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,
-    ...(materials?{materialsGuard:finalGuard,definition:[watchKey,binding],memorySegment:experiment?.segment??null}:{})};
+    ...(materials?{materialsGuard:finalGuard,definition:[watchKey,binding],memorySegment:experiment?.segment??null,
+      title:row.title}:{})};
 }

@@ -64,30 +64,55 @@ function dataLines(c,d,labels){
   });
 }
 
-function leadLines(lead,labels){
+function leadLines(lead,labels,compact=false){
   if(!lead?.pairs)return lead?[lead.date&&plain(lead.date),lead.message].filter(Boolean).join(' · '):'';
   const change=(n,unit)=>n==null?'暂不可比':signed(n)+unit;
   const name=(role,index)=>plain(labels?.[role]?.[index-1])||((role==='control'?'对照组':'实验组')+' '+index);
   const pairs=lead.pairs.map(p=>'- '+name('treatment',p.treatmentIndex)+' 对比 '+name('control',p.controlIndex)+
     ' · 普通 CPA '+change(p.ordinary,'%')+' · 有效 CPA '+change(p.effective,'%')+
     ' · 线索有效率变化 '+change(p.ratePoints,' 个百分点')+(p.costConflict?' · 成本反向，请核对':''));
-  return [lead.message,'同范围逐日核对 '+lead.days+' 天 · '+(lead.aggregation==='group_sum'?'组总量':'合并加权')+
-    ' · '+plain(lead.source)+' · '+plain(lead.skill.id)+' v'+plain(lead.skill.version),
+  const range='同范围逐日核对 '+lead.days+' 天 · '+(lead.aggregation==='group_sum'?'组总量':'合并加权');
+  if(compact)return [lead.message,range+' · 数据截至 '+lead.dataThrough,...pairs].join('\n');
+  return [lead.message,range+' · '+plain(lead.source)+' · '+plain(lead.skill.id)+' v'+plain(lead.skill.version),
     '生成于 '+time(lead.generatedAt)+' 北京时间 · 数据截至 '+lead.dataThrough+' · 回执 '+lead.receipt,
     ...pairs,'按区间累计消耗分别除以深转化数和去重有效线索数。仅作对照，不能代替放量判断。'].join('\n');
+}
+
+// One presentation of the same figures for a multi-project discussion.
+// No receipt, upstream labels or raw group names in the copyable text.
+export function discussionFigures(coverage,draft){
+  const {facts,armRefs,limitations}=draft,lead=facts.leadEvidence;
+  const plan=armRefs?.length&&armRefs.every(a=>Number.isFinite(a.plannedPercent)&&a.plannedPercent>0)?
+    armRefs.map(({role,index,plannedPercent})=>({role,index,plannedPercent}))
+      .sort((a,b)=>a.role===b.role?a.index-b.index:a.role==='control'?-1:1):null;
+  const groups=plan?.map(a=>(a.role==='control'?'对照组 ':'实验组 ')+a.index+' '+a.plannedPercent+'%');
+  const {state,message,attention,days,aggregation,dataThrough,date,pairs}=lead;
+  return {
+    figures:{comparisons:facts.comparisons,plan:facts.plan,groups:plan,limitations,
+    leads:{state,message,attention,days,aggregation,dataThrough,date,
+      pairs:pairs?.map(({controlIndex,treatmentIndex,ordinary,effective,ratePoints,costConflict,rateConflict})=>
+        ({controlIndex,treatmentIndex,ordinary,effective,ratePoints,costConflict,rateConflict}))}},
+    lines:[groups?'计划流量 · '+groups.join('、'):'未取得可逐组对应的计划流量',
+      ...dataLines(coverage,facts),...(pairs?[leadLines(lead,null,true)]:[])]
+  };
+}
+
+export function reviewMeasurementPeriod(coverage){
+  const {method,analysisMetric:metric,period:p}=coverage,did=method==='did';
+  const span=did?'空转期 '+p.start+' 至 '+p.baselineEnd+'（'+coverage.baselineDays+' 天）\n干预后 '+dateAfter(p.intervention)+' 至 '+p.through:
+    p.start+' 至 '+p.through;
+  const rule=did?'按日计算后取均值，排除干预日 '+p.intervention:
+    ['ctr','cvr','cpa'].includes(metric)?'本段按配对数据汇总计算，未做分流折算':'配对日累计原值，未做分流折算';
+  return {span,rule,label:metricLabels[metric]};
 }
 
 // The current service read and the personal editor share all numeric
 // calculations and wording. Only a personal event has a frozen trigger.
 function sections(id,coverage,draft,labels,lead,verified){
   const {segment,method,source,places,period:p,analysisMetric:metric,versions}=coverage;
-  const did=method==='did',label=metricLabels[metric];
+  const did=method==='did',{span,rule,label}=reviewMeasurementPeriod(coverage);
   const sourceLabel=source==='external'?'外部取数':'工作区数据';
   const aggregate={source_group_mean:'源端组均值',source_group_sum:'源端组总量',workspace:'工作区观测'}[coverage.aggregation];
-  const span=did?'空转期 '+p.start+' 至 '+p.baselineEnd+'（'+coverage.baselineDays+' 天）\n干预后 '+dateAfter(p.intervention)+' 至 '+p.through:
-    p.start+' 至 '+p.through;
-  const rule=did?'按日计算后取均值，排除干预日 '+p.intervention:
-    ['ctr','cvr','cpa'].includes(metric)?'本段按配对数据汇总计算，未做分流折算':'配对日累计原值，未做分流折算';
   const meta=['AD-'+id,'第 '+segment+' 段',sourceLabel,aggregate&&source==='external'&&aggregate,
     did?'DID':'普通实验',label].filter(Boolean).join(' · ');
   const lines=dataLines(coverage,draft,labels);

@@ -20,6 +20,8 @@ test('release package and hosted assets exclude company additions and refuse lis
   mkdirSync(join(dir,'.openai'));
   writeFileSync(join(dir,'.openai/hosting.json'),'{}');
   execFileSync(process.execPath,['scripts/build-worker.mjs'],{cwd:dir});
+  // A valid Node module can still collide with another bundled export.
+  execFileSync(process.execPath,['--check','dist/server/index.js'],{cwd:dir});
   const archive=join(dir,'outputs/flowdesk.tar.gz');
   const list=execFileSync('tar',['--quoting-style=literal','-tzf',archive],{encoding:'utf8'}).trim().split('\n').sort();
   assert.deepEqual(list,[...files].sort());

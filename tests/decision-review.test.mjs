@@ -649,6 +649,64 @@ test('trace links only the same capture and same question, distinguishes latest 
   assert.equal((await events(h)).items.length,0);
 });
 
+test('a selected discussion preserves related risks, not another question or an earlier healthy report',async t=>{
+  const h=await setup(t,{trace:true,row:experiment({did:false})});
+  const receipt=await h.submit(approval);
+  await h.capture(receipt,'等够三天再看',undefined,'先不放量');
+  const read=h.inspector.reviewReport,input={items:[{demandId:'1'}]};
+  const first=await read(input);
+  assert.equal(first.items[0].analysis.comparison,'waiting');
+  await h.submit({question:{id:'other',label:'另一题'}});
+  assert.deepEqual(await read({verify:first}),first);
+  const bad=await h.submit();
+  await assert.rejects(read({verify:first}),{status:409});
+  const changed=await read(input);
+  assert.equal(changed.items[0].revision,first.items[0].revision);
+  assert.notEqual(changed.items[0].traceRevision,first.items[0].traceRevision);
+  assert.match(changed.text,/有质量核查项转为需核对/);
+  assert.match((await read({check:changed})).text,/原决定依据需重看/);
+  assert.ok(!JSON.stringify(changed).includes(bad.id));
+  await h.submit(approval);
+  const back=await read(input);
+  assert.equal(back.items[0].analysis.intermediate,true);
+  assert.match(back.text,/期间曾出现/);
+  assert.match((await read({check:back})).text,/期间曾有风险/);
+  assert.doesNotMatch(back.text,/有质量核查项转为需核对/);
+  assert.doesNotMatch(JSON.stringify(back),/推断内容|先不放量|opaque-job|fixture-sid|analysisId|未关联/);
+  h.db.batch([h.db.prepare("UPDATE agent_connectors SET enabled=0 WHERE connector='writer'")]);
+  await assert.rejects(read({verify:back}),{status:409});
+  const partial=await read(input);
+  assert.equal(partial.items[0].analysis.state,'unavailable');
+  assert.deepEqual(partial.items[0].figures,first.items[0].figures);
+});
+
+test('an intervening receipt backfilled during final report verification cannot reuse a previously healthy head',async t=>{
+  const h=await setup(t,{trace:true,row:experiment({did:false})});
+  const start=Date.now()-10000;
+  const send=(at,x,y)=>h.submit({...open,generatedAt:new Date(start+at).toISOString(),facts:[metric(x,y)]});
+  const first=await send(100,20,10);
+  await h.capture(first,'等够三天再看',undefined,'先不放量');
+  await send(300,24,12);
+  const read=h.inspector.reviewReport,input={items:[{demandId:'1'}]};
+  const healthy=await read(input),prepare=h.db.prepare;
+  assert.equal(healthy.items[0].analysis.intermediate,false);
+  let interleaved=false;
+  h.db.prepare=sql=>{
+    if(!sql.startsWith('SELECT 1 WHERE EXISTS')||!sql.includes('prior.receipt='))return prepare(sql);
+    h.db.prepare=prepare;
+    return {bind:(...args)=>({all:async()=>{
+      await send(200,15,19);
+      interleaved=true;
+      return prepare(sql).bind(...args).all();
+    }})};
+  };
+  await assert.rejects(read({verify:healthy}),{status:409});
+  assert.ok(interleaved);
+  const current=await read(input);
+  assert.equal(current.items[0].analysis.intermediate,true);
+  assert.match(current.text,/期间曾出现/);
+});
+
 test('trace rechecks the producer and watch as part of the final read, without leaking a revoked comparison',async t=>{
   const h=await setup(t,{trace:true,row:experiment({did:false})});
   const a=await h.submit();

@@ -38,13 +38,18 @@ const nextReviewDate=date=>new Date(Date.parse(date)+86400000).toISOString().sli
 export async function readReviewCheck(db,{app,company,id,row,snapshot,guard,now}){
   const {segment,analysisMetric,period,expected,places}=snapshot,d=app.reviewCheck;
   const grants=JSON.stringify(analysisGrants([app],[id]));
-  const {results:[r]}=await db.prepare("SELECT p.seq,p.payload,p.receipt,p.generated_at,("+readyReceipt+") ready FROM project_analysis p "+
-    "WHERE p.company=? AND p.demand=? AND p.segment=? AND p.connector=? AND p.payload IS NOT NULL AND p.superseded=0 "+
-    "AND json_type(p.payload,'$.scope.did') IS NULL AND p.payload->>'$.skill.id'=? AND p.payload->>'$.question.id'=? AND "+analysisSource+
-    ' AND EXISTS(SELECT 1 '+guard.sql+') ORDER BY p.generated_at DESC,p.seq DESC LIMIT 1')
-    .bind(company,id,segment,app.id,d.skill,d.question,grants,...guard.args).all();
+  const source=" FROM project_analysis p WHERE p.company=? AND p.demand=? AND p.segment=? AND p.connector=? "+
+    "AND p.payload IS NOT NULL AND p.superseded=0 AND json_type(p.payload,'$.scope.did') IS NULL "+
+    "AND p.payload->>'$.skill.id'=? AND p.payload->>'$.question.id'=? AND "+analysisSource;
+  const args=[company,id,segment,app.id,d.skill,d.question,grants];
+  const order=' ORDER BY p.generated_at DESC,p.seq DESC LIMIT 1';
+  const {results:[r]}=await db.prepare('SELECT p.seq,p.payload,p.receipt,p.generated_at,('+readyReceipt+') ready'+source+
+    ' AND EXISTS(SELECT 1 '+guard.sql+')'+order).bind(...args,...guard.args).all();
   const base={type:d.type,source:app.label};
-  const result=(state,data)=>({verification:{...base,state,...data}});
+  // A negative read is also time-sensitive: a first or corrected result can
+  // arrive while the next project is read. Never use it as a passing proof.
+  const result=(state,data)=>({verification:{...base,state,...data},
+    ...(state==='passed'?{}:{observed:{sql:' AND (SELECT p.seq'+source+order+') IS ?',args:[...args,r?.seq??null]}})});
   if(!r)return result('missing');
   const a=JSON.parse(r.payload),s=a.scope,generated=Date.parse(r.generated_at);
   const expires=generated+d.maxAgeMinutes*60000;
