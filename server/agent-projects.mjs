@@ -177,16 +177,18 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     const sql=guard.sql+` AND NOT EXISTS(SELECT 1 FROM ${scopedCompany?'company_records':'workspace_records'} f
       WHERE ${scopedCompany?'f.company_id=? AND ':''}f.collection='feedback' AND f.payload->>'$.demandId'=?
         AND f.payload->>'$.sourceMemory.id' IN (SELECT value FROM json_each(?)))`;
-    return {packet:{...packet,revision},guard:{sql,
+    return {packet:{...packet,revision},definition:read.definition,guard:{sql,
       args:[...guard.args,...(scopedCompany?[company]:[]),Number(id),JSON.stringify(threads)]}};
   }
 
   async function readSharedReviewMaterials(ctx,id,params){
     if(!ctx.service?.actions.includes('project.review.materials'))denied();
-    const page=options(params,id?['view','revision']:['view','page','revision']);
+    const page=options(params,id?['view','revision']:['view','page','revision','track']);
+    const track=params.has('track');
+    if(track&&params.get('track')!=='1')bad();
     const expected=params.get('revision');
     if(expected!==null&&!/^[a-f0-9]{64}$/.test(expected)||page>1&&!expected)bad();
-    if(!id)return agentReply(await sharedReviewBrief(ctx,{scope:scoped(ctx),page,expected,material,conflict:agentConflict}));
+    if(!id)return agentReply(await sharedReviewBrief(ctx,{scope:scoped(ctx),page,expected,track,material,conflict:agentConflict}));
     const {packet,guard}=await material(ctx,id);
     if(expected&&expected!==packet.revision)agentConflict();
     if(!(await query(ctx,'SELECT 1 '+guard.sql,guard.args)).length)agentConflict();

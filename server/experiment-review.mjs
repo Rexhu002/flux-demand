@@ -183,5 +183,6 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
       labels={control:names('control'),treatment:names('treatment')};
     }
   }
-  return {result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,materialsGuard:materials?finalGuard:undefined};
+  return {result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,
+    ...(materials?{materialsGuard:finalGuard,definition:[watchKey,binding]}:{})};
 }

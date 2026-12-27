@@ -236,6 +236,7 @@ test('current shared materials use the same authorized CPA evidence, even after 
     assert.equal(current.state,'ready');
     assert.deepEqual(current.draft.facts,draft.trigger.facts);
     const brief=await h.preparer.reviewBrief();
+    const base=await h.preparer.reviewChanges();
     assert.equal(brief.items[0].revision,current.revision);
     assert.equal(brief.items[0].leadAttention,true);
     assert.match(brief.items[0].leadMessage,/普通 CPA 与有效 CPA 方向相反/);
@@ -251,10 +252,17 @@ test('current shared materials use the same authorized CPA evidence, even after 
     await h.submit(b=>{for(const d of b.leadDays)d.groups['arm-2'].valid=30;});
     await assert.rejects(h.preparer.reviewBrief({revision:brief.revision}),{status:409});
     await assert.rejects(h.preparer.reviewMaterials('1',current.revision),{status:409});
-    const fresh=await h.preparer.reviewMaterials('1');
+    const revised=await h.preparer.reviewChanges(base.checkpoint);
+    assert.deepEqual(revised.items[0].reasons.map(r=>r.code),['leads_changed']);
+    assert.doesNotMatch(JSON.stringify(revised),/leadDays|fixture-sid|binding|threshold|receipt|pairs/);
+    const fresh=await h.preparer.reviewMaterials('1',revised.items[0].revision);
     assert.doesNotMatch(fresh.draft.body,/有效 CPA \+10\.00%/);
     await h.toggle('source',false);
     await assert.rejects(h.preparer.reviewMaterials('1',fresh.revision),{status:409});
+    const loss=await h.preparer.reviewChanges(revised.checkpoint);
+    assert.deepEqual(loss.items[0].reasons.map(r=>r.code),['leads_changed']);
+    assert.equal(loss.items[0].leadState,'unconfigured');
+    assert.doesNotMatch(JSON.stringify(loss),/有效 CPA [+-]|方向相反/);
     const lost=await h.preparer.reviewMaterials('1');
     assert.equal(lost.draft.facts.leadEvidence.state,'unconfigured');
     assert.doesNotMatch(lost.draft.body,/有效 CPA [+-]/);
