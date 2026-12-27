@@ -355,7 +355,9 @@ function identity(collection,row){
       const windowDates=w=>w&&['start','intervention','end'].every(k=>date(w[k]))&&w.start<=w.intervention&&w.intervention<=w.end;
       const validContext=c=>!c||typeof c==='object'&&windowDates(c.window)&&strings(c.window.placements,120)&&
         strings(c.excluded,10)&&short(c.primaryMetric,120)&&short(c.unit,120)&&optionalText(c.preferred,200)&&optionalText(c.preferredControl,200);
-      const invalidRef=r=>r?.basis!==undefined&&(r.basis!=='overview'||!r.period||r.method==='did'&&(!r.windowSpec||r.places?.length<2))||
+      // A project overview can include all pairs on a single placement.
+      // A focused DID citation still uses its original per-group format.
+      const invalidRef=r=>r?.basis!==undefined&&(r.basis!=='overview'||!r.period||r.method==='did'&&(!r.windowSpec||r.places?.length<1))||
         r?.flowReview!==undefined&&(r.flowReview!==1||r.basis!=='overview'||r.method!=='ordinary')||
         r?.overviewVersion!==undefined&&!short(r.overviewVersion,200)||
         r?.metricOrder!==undefined&&(!Array.isArray(r.metricOrder)||r.metricOrder.length!==7||new Set(r.metricOrder).size!==7||

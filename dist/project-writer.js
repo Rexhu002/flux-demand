@@ -157,6 +157,13 @@ globalThis.ProjectWriter=(()=>{
     if(!entry||!stage||entry.stamp!==stamp(stage)){visits.delete(key);return null;}
     return entry;
   }
+  function latestReport(row){
+    // A visit to a sealed segment takes precedence over an older selection
+    // on the active segment. Never silently answer for the wrong visit.
+    for(const [key,entry] of [...visits].reverse()){
+      if(key===visitKey(row,entry.number))return entry.number;
+    }
+  }
   function capture(row,stage,detail,sample){
     if(!projectProgress.canCopy(row)||row.archived)return;
     const stack=detail.querySelector('.placement-report-stack:not([hidden])');
@@ -165,7 +172,7 @@ globalThis.ProjectWriter=(()=>{
     const pair=validatedReportPair(host?.dataset.focusPair)||'';
     const observation=host?.querySelector('[data-did-result]:not([hidden])')?.dataset.observation||'';
     const scope=reportPlacementScope(companyId,row.id,stage);
-    const entry={stamp:stamp(stage),source,method,places:[...scope.selected],pair,observation};
+    const entry={number:stage.number,stamp:stamp(stage),source,method,places:[...scope.selected],pair,observation};
     const selector=host?.querySelector('.report-group-choice select,[data-report-focus]');
     const comparison=selector?.value&&selector.selectedOptions?.[0]?.textContent?.trim();
     const key=visitKey(row,stage.number);
@@ -174,6 +181,9 @@ globalThis.ProjectWriter=(()=>{
     try{
       const result=sample||referenceSummary(row,stage,detail);
       if(!result?.lines?.length||result.source!==source)return;
+      // Keep the native report reference separate from the writer's extra
+      // display lines. A later chat must be able to recheck the exact quote.
+      entry.reference=result;
       const versions=[result.overviewVersion,...(result.checks||[]).map(c=>c.version)].filter(Boolean);
       const lines=[...result.lines];
       if(method==='did'&&stack&&entry.places.length<=1){
@@ -232,16 +242,24 @@ globalThis.ProjectWriter=(()=>{
       coverage:groups.map((g,i)=>g.group+' · '+days[i])};
     return forUpdate?ProjectUpdate.measurement({snapshot,stage,run,groups,days,bounds:b}):snapshot;
   }
+  function matchesRun(stage,w,run){
+    const key=x=>x&&[x.start,x.intervention,x.end,x.baselineEnd].filter(Boolean).join('/');
+    return Number(run.segment)===stage.number&&(!w||key(w)===key(run.did));
+  }
   function fromRun(row,run,forUpdate=false){
     if(!projectProgress.canCopy(row)||!hasLinkedExperiment(row)||row.archived)return;
     const stage=activeSegment(row),w=summaryDidWindow(row),method=w?'did':'ordinary';
     if(run){
-      if(Number(run.segment)!==stage.number)return;
-      const key=x=>x&&[x.start,x.intervention,x.end,x.baselineEnd].filter(Boolean).join('/');
-      if(w&&key(w)!==key(run.did))return;
+      if(!matchesRun(stage,w,run))return;
       return overviewRef(row,stage,{...run,analysisMetric:row.analysisMetric},method,'external',forUpdate);
     }
     return overviewRef(row,stage,workspaceSegmentOverview(row),method,'workspace',forUpdate);
+  }
+  async function readOverviewRun(row){
+    if(!projectProgress.canCopy(row)||!hasLinkedExperiment(row)||row.archived)return;
+    const method=summaryDidWindow(row)?'did':'ordinary';
+    return demoMode?demoExperimentSummary(row,method):
+      (await externalRequest(companyId,{view:'summaries',overview:'1',ids:String(row.id)})).runs?.find(r=>String(r.demand)===String(row.id));
   }
   // For recall outside the overview tab, read the same paired summaries. This
   // only reads the last persisted data, and never refreshes an upstream source.
@@ -251,10 +269,7 @@ globalThis.ProjectWriter=(()=>{
     // previews and clipboard checks always read the persisted summary.
     const stage=activeSegment(row),visible=!forUpdate&&cardSnapshot(row,stage);
     if(visible)return visible;
-    const w=summaryDidWindow(row),method=w?'did':'ordinary';
-    const run=demoMode?demoExperimentSummary(row,method):
-      (await externalRequest(companyId,{view:'summaries',overview:'1',ids:String(row.id)})).runs?.find(r=>String(r.demand)===String(row.id));
-    return fromRun(row,run,forUpdate);
+    return fromRun(row,await readOverviewRun(row),forUpdate);
   }
   function analyze(row,sample=null){
     const stage=sample?allSegments(row).find(s=>s.number===sample.segment):activeSegment(row);
@@ -509,5 +524,5 @@ globalThis.ProjectWriter=(()=>{
     };
     const form=host.querySelector('form');if(form)bind(form);
   }
-  return {recent,render,mount,analyze,reviewDraft,capture,recall,docs,assistantDraft,inputDraft,cardSnapshot,readSnapshot,fromRun};
+  return {recent,render,mount,analyze,reviewDraft,capture,recall,latestReport,docs,assistantDraft,inputDraft,cardSnapshot,readSnapshot,readOverviewRun,matchesRun,fromRun};
 })();
