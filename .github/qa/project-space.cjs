@@ -175,7 +175,8 @@ async function main(){
       if(source===directoryTitle)await backToProjects();else await page.goBack();
       await source.and(q(':focus')).waitFor();
       await today.waitFor();
-      await target.locator('..').locator('.v-record[aria-busy="false"]').waitFor();
+      const recordId=source===directoryTitle?'1005':'1001';
+      await q('.v-record[data-v-record="'+recordId+'"][aria-busy="false"]').waitFor();
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
       assert.equal(await source.getAttribute('href'),previous);
       assert.equal(await group('review').getAttribute('aria-pressed'),'true');
