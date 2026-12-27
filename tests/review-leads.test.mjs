@@ -37,7 +37,7 @@ async function fixture(t,{did=false,arms=2,places=['卡片'],external,configure=
     await json(h.call(settings,{connector:id,enabled,generation}));
   };
   for(const s of sources)await toggle(s.id,true);
-  const [writer,reader,basic,preparer]=sources.map(s=>projectClient({...s,url:'https://example.test'},(u,o)=>agentApi(new Request(u,o),h.db,h.env)));
+  const [writer,reader,basic,preparer]=sources.map(s=>projectClient({...s,url:'https://example.test',reviewReader:'test-reader'},(u,o)=>agentApi(new Request(u,o),h.db,h.env)));
   let clock=Date.now()-10000;
   const submit=async(edit=()=>{})=>{
     const context=await writer.context('1'),e=context.experiment;
@@ -238,6 +238,9 @@ test('current shared materials use the same authorized CPA evidence, even after 
     const brief=await h.preparer.reviewBrief();
     const base=await h.preparer.reviewChanges();
     const requests=h.externalQueries.length,day=await h.preparer.reviewDaily();
+    const first=await h.preparer.reviewInbox({start:true});
+    const muted=await h.preparer.reviewInbox({state:first.state,action:{...first.controls[0],op:'ignore'}});
+    assert.equal(muted.currentRisks,1);assert.equal(muted.totals.ignored,1);
     assert.equal(day.currentRisks,1);
     assert.equal(day.items[0].priority,'risk');
     if(external)assert.match(day.text,/外部取数 · 组总量/);
@@ -265,6 +268,11 @@ test('current shared materials use the same authorized CPA evidence, even after 
     const revised=await h.preparer.reviewChanges(base.checkpoint);
     assert.deepEqual(revised.items[0].reasons.map(r=>r.code),['leads_changed']);
     assert.doesNotMatch(JSON.stringify(revised),/leadDays|fixture-sid|binding|threshold|receipt|pairs/);
+    const reopened=await h.preparer.reviewInbox({state:muted.state});
+    assert.equal(reopened.freshCount,1);
+    assert.deepEqual(reopened.items[0].reasons,revised.items[0].reasons);
+    assert.doesNotMatch(reopened.text,/有效 CPA \+10\.00%/);
+    assert.equal(h.externalQueries.length,requests);
     const fresh=await h.preparer.reviewMaterials('1',revised.items[0].revision);
     assert.doesNotMatch(fresh.draft.body,/有效 CPA \+10\.00%/);
     await h.toggle('source',false);

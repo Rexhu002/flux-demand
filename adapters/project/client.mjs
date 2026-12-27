@@ -2,7 +2,7 @@
 import {createHmac} from 'node:crypto';
 import {validateProjectAnalysis} from './contract.mjs';
 
-export function projectClient({url,company,token},send=fetch){
+export function projectClient({url,company,token,reviewReader},send=fetch){
   const base=new URL(url);
   if(base.username||base.password||base.pathname!=='/'||base.search||base.hash||
     !(base.protocol==='https:'||base.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(base.hostname))||
@@ -88,7 +88,7 @@ export function projectClient({url,company,token},send=fetch){
        !Array.isArray(r.items)||r.items.length>r.checked||!r.counts)bad();
     const ids=new Set(),totals={ready:0,waiting:0,needsHuman:0,unavailable:0,noRule:r.checked-r.items.length};
     for(const item of r.items){
-      const {demandId,counts,examples,state}=item;
+      const {demandId,counts,examples,state,progress:p}=item;
       requireId(demandId);
       const statuses=['ready','waiting','manual','paused'];
       if(typeof item.title!=='string'||!natural(item.segment)||!item.segment||
@@ -99,6 +99,13 @@ export function projectClient({url,company,token},send=fetch){
         statuses.some(s=>counts[s]&&!examples.some(x=>x.status===s))||!natural(item.omitted)||
         item.omitted+examples.length!==statuses.reduce((n,s)=>n+counts[s],0)||
         (counts.ready?!['ready','unavailable'].includes(state):state!==(counts.waiting?'waiting':'needs_human')))bad();
+      // Older compatible services omit the compact coverage projection.
+      if(p!==undefined&&(!p||typeof p.complete!=='boolean'||!natural(p.expectedDays)||!natural(p.expectedBaselineDays)||
+        !Array.isArray(p.gaps)||p.gaps.some(g=>typeof g!=='string'||!g)||
+        p.nextDays!==null&&(!counts.waiting||!natural(p.nextDays)||p.nextDays<=item.pairedDays)||
+        p.complete&&(p.gaps.length||!item.pairedDays||item.pairedDays!==p.expectedDays||
+          item.method==='did'&&(!item.baselineDays||item.baselineDays!==p.expectedBaselineDays))||
+        state==='ready'&&!p.complete))bad();
       ids.add(demandId);
       if(state==='ready')totals.ready++;
       if(state==='unavailable')totals.unavailable++;
@@ -262,6 +269,9 @@ export function projectClient({url,company,token},send=fetch){
     const {reviewSnapshot}=await import('./review-changes.mjs');
     const {dailyBrief}=await import('./review-daily.mjs');
     return dailyBrief(client,await reviewSnapshot(client,base.origin,company,token,checkpoint));
+  },async reviewInbox(input){
+    const {reviewInbox}=await import('./review-inbox.mjs');
+    return reviewInbox(client,base.origin,company,token,reviewReader,input);
   },async inspect(id){
     requireId(id);
     const {inspectProject}=await import('./inspect.mjs');

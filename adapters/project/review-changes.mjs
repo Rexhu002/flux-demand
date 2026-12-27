@@ -11,25 +11,39 @@ function invalid(){
   throw Object.assign(Error('检查点损坏或与实例、空间、应用授权不匹配。请核对后重新建立基线。'),{cliCode:'CHECKPOINT_INVALID'});
 }
 
+const labels={
+  first_seen:'首次进入本次复核范围',
+  became_ready:'已有约定满足条件，可核对草稿',
+  no_longer_ready:'当前无法生成复核草稿，请重新核对依据',
+  definition_changed:'分段、实验口径或数据来源有变',
+  agreement_changed:'复核约定或关联决定有变',
+  condition_changed:'复核条件的核对结果有变',
+  coverage_changed:'统计范围或配对覆盖有变',
+  figures_changed:'同一范围的主指标比较值已更新',
+  allocation_changed:'分流核对结果有变',
+  leads_changed:'有效线索核对依据有变'
+};
+export const reviewReason=code=>({code,message:labels[code]});
+
 function changes(prev,next){
-  if(!prev)return [{code:'first_seen',message:'首次进入本次复核范围'}];
+  if(!prev)return [reviewReason('first_seen')];
   const reasons=[];
-  const add=(code,message)=>reasons.push({code,message});
+  const add=code=>reasons.push(reviewReason(code));
   if(prev.ready!==next.ready){
-    if(next.ready)add('became_ready','已有约定满足条件，可核对草稿');
-    else add('no_longer_ready','当前无法生成复核草稿，请重新核对依据');
+    if(next.ready)add('became_ready');
+    else add('no_longer_ready');
   }
-  if(prev.definition!==next.definition)add('definition_changed','分段、实验口径或数据来源有变');
-  if(prev.agreements!==next.agreements)add('agreement_changed','复核约定或关联决定有变');
-  else if(prev.ready===next.ready&&prev.conditions!==next.conditions)add('condition_changed','复核条件的核对结果有变');
-  if(prev.coverage!==next.coverage)add('coverage_changed','统计范围或配对覆盖有变');
+  if(prev.definition!==next.definition)add('definition_changed');
+  if(prev.agreements!==next.agreements)add('agreement_changed');
+  else if(prev.ready===next.ready&&prev.conditions!==next.conditions)add('condition_changed');
+  if(prev.coverage!==next.coverage)add('coverage_changed');
   // Only call a change a correction to comparable numbers within one scope.
   if(prev.ready&&next.ready&&prev.definition===next.definition&&prev.coverage===next.coverage&&prev.figures!==next.figures)
-    add('figures_changed','同一范围的主指标比较值已更新');
-  if(prev.risk!==next.risk)add('allocation_changed','分流核对结果有变');
+    add('figures_changed');
+  if(prev.risk!==next.risk)add('allocation_changed');
   // A newly available draft can surface a missing grant for the first time.
   // Do not call that a deterioration in the quality of leads.
-  if(prev.ready&&next.ready&&prev.leads!==next.leads)add('leads_changed','有效线索核对依据有变');
+  if(prev.ready&&next.ready&&prev.leads!==next.leads)add('leads_changed');
   return reasons;
 }
 

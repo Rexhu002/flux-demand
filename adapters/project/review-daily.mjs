@@ -13,9 +13,11 @@ const stale=()=>{throw Object.assign(Error('复核材料已变化，请从上次
 const leadGap=item=>['failed','mismatch','expired','incomplete','unavailable','different_scope',
   'different_groups','different_aggregation'].includes(item.leadState);
 
+const sourceGap=item=>item.progress?.gaps.some(code=>['READ_FAILED','STALE_SCOPE','MIXED_GROUPS'].includes(code));
+
 function priority(item){
   if(item.allocation==='suspect'||item.leadAttention)return 'risk';
-  if(item.state==='unavailable'||item.counts.paused||leadGap(item)||changed(item,'definition_changed','no_longer_ready',
+  if(sourceGap(item)||item.state==='unavailable'||item.counts.paused||leadGap(item)||changed(item,'definition_changed','no_longer_ready',
     'figures_changed','leads_changed','allocation_changed'))return 'recheck';
   if(item.counts.manual)return 'manual';
   return item.state==='ready'?'ready':'wait';
@@ -25,8 +27,9 @@ function actions(item){
   const todo=[];
   if(item.allocation==='suspect')todo.push('核对实际入组和计划分流');
   if(item.leadAttention||leadGap(item))todo.push('核对有效线索和获客成本');
+  if(sourceGap(item))todo.push('核对取数状态、分段和组别口径');
   if(item.counts.paused||changed(item,'definition_changed'))todo.push('重新确认分段和复核口径');
-  if(changed(item,'figures_changed','leads_changed','no_longer_ready'))todo.push('重看已引用的材料');
+  if(changed(item,'figures_changed','leads_changed','no_longer_ready'))todo.push('核对最新数字和可能受影响的引用');
   if(item.state==='unavailable')todo.push('核对比较组和数据完整性');
   if(item.counts.manual)todo.push('确认人工前提');
   if(item.state==='ready')todo.push('查看已满足约定的草稿');
@@ -79,7 +82,10 @@ function lines(item,notes){
   parts.push(['第 '+item.segment+' 段',source,aggregate,period,days,
     excluded.length?'另排除 '+excluded.length+' 天':''].filter(Boolean).join(' · '));
   const progress=examples.map(x=>x.status==='ready'?(x.days?x.days+' 天约定已满足':'已满足复核约定'):clean(x.message));
-  if(item.omitted)progress.push('另有 '+item.omitted+' 条约定');
+  const next=item.progress?.nextDays;
+  if(next&&!examples.some(x=>x.status==='waiting'&&x.days===next))
+    progress.unshift('最近的天数约定 '+item.pairedDays+'/'+next+' 天，仍需核对全部前提');
+  if(item.omitted)progress.push('另有 '+item.omitted+' 条约定未展开');
   parts.push(progress.join(' / '));
   if(e){
     if(e.comparisons.length<=2){
@@ -97,11 +103,12 @@ function lines(item,notes){
   return parts.join('\n');
 }
 
-export async function dailyBrief(client,{current,changes}){
-  const initial=changes.mode==='baseline';
-  const rows=initial?current:changes.items;
+// An inbox may keep older unread projects. Selection and delivery are
+// separate from reading, checking and formatting the current materials.
+export async function prepareBrief(client,{current,changes},rows,caption,summary){
   const items=rows.map(item=>({...item,reasons:item.reasons??[],priority:priority(item),actions:actions(item),evidence:null}));
-  items.sort((a,b)=>order.indexOf(a.priority)-order.indexOf(b.priority)||Number(a.demandId)-Number(b.demandId));
+  items.sort((a,b)=>Number(!!b.fresh)-Number(!!a.fresh)||
+    order.indexOf(a.priority)-order.indexOf(b.priority)||Number(a.demandId)-Number(b.demandId));
   const preview=items.slice(0,previewLimit);
   const details=preview.filter(i=>i.state==='ready');
   for(const item of details){
@@ -119,14 +126,22 @@ export async function dailyBrief(client,{current,changes}){
     current.some(item=>item.validUntil&&Date.parse(item.validUntil)<=now))stale();
   const risks=current.filter(item=>priority(item)==='risk').length;
   const omitted=items.length-preview.length;
-  const title='实验复核 · '+changes.asOf+' 北京时间 · '+(initial?'首次核对':'与上次相比');
-  const scope='在跑 '+changes.activeProjects+' 个项目，'+changes.currentCount+' 个有共享约定，'+risks+' 个有风险提示，'+changes.counts.waiting+' 个仍在等待，'+
-    changes.counts.needsHuman+' 个需人工确认或核对口径。各项可能重叠。';
-  const summary=initial?'':items.length?'本次有 '+items.length+' 个项目变化。':'本次未发现变化，仍需留意已有风险与约定。';
+  const title='实验复核 · '+changes.asOf+' 北京时间 · '+caption;
+  const flags=[risks&&risks+' 个有风险提示',changes.counts.waiting&&changes.counts.waiting+' 个仍在等待',
+    changes.counts.needsHuman&&changes.counts.needsHuman+' 个需人工确认或核对口径'].filter(Boolean);
+  const scope=['可见 '+changes.activeProjects+' 个在跑项目',changes.currentCount+' 个有共享约定',...flags].join('，')+
+    (flags.length>1?'。各项可能重叠。':'。');
   const notes=new Map(),blocks=preview.map(item=>lines(item,notes));
   const limits=Array.from(notes,([note,ids])=>(ids.size===preview.length?'':Array.from(ids).join('、')+' · ')+note);
-  const text=[title,[scope,summary].join(''),...blocks,omitted?'其余 '+omitted+' 个项目见结构化清单。':'',
+  const text=[title,[summary,scope].filter(Boolean).join('\n'),...blocks,omitted?'其余 '+omitted+' 个项目见结构化清单。':'',
     limits.length?'以上项目的判断边界\n'+limits.join('\n'):'','仅供复核，放量须人工决定。'].filter(Boolean).join('\n\n');
-  return {...changes,view:'review-daily',currentRisks:risks,items,previewCount:preview.length,
-    quiet:!items.length,text};
+  return {currentRisks:risks,items,previewCount:preview.length,text};
+}
+
+export async function dailyBrief(client,snapshot){
+  const {changes,current}=snapshot,initial=changes.mode==='baseline';
+  const rows=initial?current:changes.items;
+  const summary=initial?'':rows.length?'本次有 '+rows.length+' 个项目变化。':'本次未发现变化，仍需留意已有风险与约定。';
+  const result=await prepareBrief(client,snapshot,rows,initial?'首次核对':'与上次相比',summary);
+  return {...changes,view:'review-daily',...result,quiet:!rows.length};
 }
