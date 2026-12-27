@@ -194,8 +194,18 @@ async function checkPrdUpgrade(hasReceipts){
     assert.deepEqual((await reopened.api(checks)).items.map(i=>i.reason),[hasReceipts?'same_data':'unverified','same_data']);
     assert.deepEqual(items[0].selection.excluded,[day(6)]);
     assert.equal((await reopened.api(read+2)).document.text,first);
+    const {records,revision}=await reopened.api('/api/workspace');
+    const row=records.demands[0];
+    row.sidDaily.find(d=>d.date===day(6)&&d.sid.endsWith('1')).spend+=9;
+    await reopened.api('/api/workspace',{revision,changes:[{c:'demands',k:'1',v:row}]});
+    const [original,later]=(await reopened.api(checks)).items;
+    assert.equal(!!original.review,hasReceipts);
+    const review=ref=>reopened.api(endpoint+'?view=analysis-review&'+new URLSearchParams(ref));
+    if(hasReceipts)assert.match((await review(original.review)).comparison.ranges[0].after,/\+50\.00%/);
+    assert.deepEqual((await review(later.review)).comparison.ranges.map(r=>r.changed),[true,false]);
+    assert.equal((await reopened.api(read+3)).document.text,second);
   }finally{reopened.close();}
-  console.log('PASS '+(hasReceipts?'V3.2 PRD proof':'V3.1 PRD text')+', quote checks, rollback and re-upgrade');
+  console.log('PASS '+(hasReceipts?'retained PRD proof':'V3.1 PRD text')+', quote review, rollback and re-upgrade');
 }
 try{
   mkdirSync(oldDir);mkdirSync(newDir);
@@ -207,7 +217,7 @@ try{
   execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
   if(baseline.startsWith('f6a57ac'))await checkAnalysisUpgrade();
   if(baseline.startsWith('4f719b214908'))await checkPrdUpgrade(false);
-  if(baseline.startsWith('fe75c3d60847'))await checkPrdUpgrade(true);
+  if(baseline.startsWith('fe75c3d60847')||baseline.startsWith('b6617f1cb8e1'))await checkPrdUpgrade(true);
   const old=await open(oldDir);
   let before;
   try{

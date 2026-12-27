@@ -84,6 +84,7 @@ export async function workspaceAnswer(db,scope,id,revision,project){
   const [turn]=await history(db,scope,id,revision+1,1);
   if(thread.archived||turn?.revision!==revision||!turn.answer||!turn.model||turn.evidence.answerTruncated)
     fail(409,'请选用有效会话中完整的模型回答。');
+  if(turn.evidence.quoteReview)fail(409,'引用复核解读仅供本人核对。请从原引用预览更新，保留原文和人工决定。');
   const {projects,excerpt}=turn.evidence;
   if(projects?.length!==1||projects[0].id!==project.id||!sameWorkspaceProject(projects[0],project)||
      thread.links.some(link=>link.id!==project.id)||excerpt?.type==='file')
@@ -144,8 +145,8 @@ async function readThreads(db,scope,params){
 async function writeThread(db,scope,input){
   const {op,id,revision}=input||{};
   const allowedOps={create:['title','work'],update:['title','pinned','archived','work'],delete:[],
-    note:['eventId','question'],preview:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite'],
-    ask:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite','eventId','token']};
+    note:['eventId','question'],preview:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite','quoteReview'],
+    ask:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite','quoteReview','eventId','token']};
   if(!Object.hasOwn(allowedOps,op)||!fields(input,['op',...(op==='create'?[]:['id','revision']),...allowedOps[op]]))invalid();
   if(op!=='create'&&(!key(id)||!positive(revision)))invalid();
   if(input.title!==undefined&&(typeof input.title!=='string'||!input.title.trim()||input.title.length>120||input.title.includes('\0')))invalid();

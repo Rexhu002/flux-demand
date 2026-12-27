@@ -53,13 +53,19 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
 
   const page=['q','limit','offset'];
   const projects=[...page,'mine','projectId'];
-  const turn=['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite'];
+  const turn=['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite','quoteReview'];
   const post=async(endpoint,op,input,allowed)=>request(endpoint,{}, {op,...fields(input,allowed)});
   const positive=n=>Number.isSafeInteger(n)&&n>0;
   const docId=id=>typeof id==='string'&&/^[-a-zA-Z0-9_]{1,64}$/.test(id)&&id!=='new';
   const project=(input,allowed)=>{
     const data=fields(input,['projectId',...allowed]);
     if(!positive(data.projectId))invalid();
+    return data;
+  };
+  const reviewTarget=(input,requireKey)=>{
+    const data=project(input,['id','version','priorVersion','reviewKey']);
+    if(!docId(data.id)||!positive(data.version)||!positive(data.priorVersion)||data.priorVersion>data.version||
+      (requireKey||data.reviewKey!==undefined)&&(typeof data.reviewKey!=='string'||!/^[a-f0-9]{64}$/.test(data.reviewKey)))invalid();
     return data;
   };
   const prdView=async(view,input,params=[])=>{
@@ -79,6 +85,11 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     const body=fields(input,['id','revision',...allowed]);
     if(!body.id||!Number.isSafeInteger(body.revision)||body.revision<1||
       (op==='ask'&&(!body.token||!body.eventId))||(op==='note'&&!body.eventId))invalid();
+    if(body.quoteReview!==undefined){
+      if(body.rewrite!==undefined||body.excerpt!==undefined||body.includeHistory||body.includeDraft||
+        body.includeNextStep||body.includeAnalysis)invalid();
+      body.quoteReview=reviewTarget(body.quoteReview,true);
+    }
     if(body.rewrite!==undefined){
       const ref=project(body.rewrite,['id','version','line']);
       if(!docId(ref.id)||!positive(ref.version)||!positive(ref.line)||body.excerpt!==undefined||
@@ -98,6 +109,16 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     listPrds:async input=>request('prds',project(input,['q'])),
     listPrdVersions:input=>prdView('versions',input,['limit','before']),
     comparePrdVersions:input=>prdView('compare',input,['from','to']),
+    reviewPrdAnalysis:async input=>{
+      const pick=reviewTarget(input,false);
+      const result=await request('prds',{view:'analysis-review',...pick});
+      // Do not continue unpinned if an older service ignored the view.
+      const target=result.target;
+      if(!target||typeof target.reviewKey!=='string'||!/^[a-f0-9]{64}$/.test(target.reviewKey)||
+        Object.keys(pick).some(k=>target[k]!==pick[k])||!Array.isArray(result.comparison?.ranges)||!result.comparison.ranges.length)
+        throw new WorkspaceClientError('未能核对原引用及数据版本，请重新检查。','invalid_response');
+      return result;
+    },
     listPrdAnalyses:input=>prdView('analyses',input),
     checkPrdAnalyses:async input=>{
       const data=project(input,['page','revision']);

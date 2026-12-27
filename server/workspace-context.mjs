@@ -1,4 +1,5 @@
 import '../dist/project-passage.js';
+import {readQuoteReview} from './workspace-citations.mjs';
 import {prdRewriteLine} from './workspace-prd.mjs';
 import {agentDigest} from './project-revisions.mjs';
 import {readWorkspaceDocument,workspaceHeaders} from './workspace-projects.mjs';
@@ -144,9 +145,22 @@ export async function workspacePreview(db,scope,thread,input,turns){
   if(headers.some((p,i)=>!sameWorkspaceProject(work.projects[i],p)))fail(409,'项目有更新，请核对当前版本后再继续。');
   const projects=headers.map(({title,state,segment,primaryMetric,placements,placementCount})=>
     ({title,state,segment,primaryMetric,placements,placementCount}));
-  const context={projects};
+  const context=input.quoteReview===undefined?{projects}:{};
   const evidence={projects:work.projects,files:work.files,documents:work.documents,selection:work.selection,
     includeDraft,includeNextStep,includeAnalysis,oneTurn:!!(input.excerpt||includeDraft||includeNextStep||includeAnalysis)};
+  if(input.quoteReview!==undefined){
+    if(includeHistory||includeDraft||includeNextStep||includeAnalysis||input.excerpt!==undefined||input.rewrite!==undefined)invalid();
+    const review=await readQuoteReview(db,scope,input.quoteReview,work);
+    context.quoteReview=review.comparison;
+    // No ordinary project summary was shared. Keep the project binding
+    // inside the review, so older servers cannot append this as a normal turn.
+    evidence.projects=[];
+    evidence.quoteReview=review;
+    evidence.documents=work.documents.filter(d=>d.projectId===review.target.projectId&&d.id===review.target.id);
+    evidence.files=[];
+    evidence.selection=null;
+    evidence.oneTurn=true;
+  }
   if(input.rewrite!==undefined){
     if(includeHistory||includeDraft||includeNextStep||includeAnalysis||input.excerpt!==undefined)invalid();
     context.rewrite=await rewriteLine(db,scope,work,input.rewrite);
