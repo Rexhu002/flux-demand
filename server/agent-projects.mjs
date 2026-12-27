@@ -4,7 +4,7 @@ import {agentProjectHistory,agentReportReferences} from './agent-evidence.mjs';
 import {candidateAction} from './correction-candidates.mjs';
 import {correctionCandidates} from './project-corrections.mjs';
 import {projectHistoryPolicy,sharedProjects} from './project-history.mjs';
-import {readDecisionChanges,readQuestionDecisions} from './decision-review.mjs';
+import {readDecisionChanges,readQuestionDecisions,readDecisionFollowup} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {sharedReviewBrief} from './review-brief.mjs';
 import {sharedReviewTrace} from './review-trace.mjs';
@@ -229,8 +229,20 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       return agentReply(read.result);
     }
     const links=/^projects\/(\d+)\/question-decisions$/.exec(route);
-    if(!body&&links){
+    const followup=route==='projects'&&params.get('view')==='decision-followup';
+    if(!body&&(links||followup)){
       if(!ctx.service?.actions.includes('project.decision.links')||!decisionReadActions.every(k=>ctx.service.actions.includes(k)))denied();
+      if(followup){
+        if(!ctx.service.actions.includes('project.decision.followup'))denied();
+        const page=options(params,['view','id','page','revision','ifRevision']),revision=params.get('revision');
+        const id=params.get('id'),ifRevision=params.get('ifRevision');
+        if(id!==null&&!agentId(id)||(revision!==null||page>1)&&!/^[a-f0-9]{64}$/.test(revision)||
+          ifRevision!==null&&(page!==1||revision!==null||!/^[a-f0-9]{64}$/.test(ifRevision)))bad();
+        return agentReply(await readDecisionFollowup(ctx,{id,scope:scoped(ctx,id||undefined),scopeFor:k=>scoped(ctx,k),
+          page,revision,ifRevision,conflict:agentConflict}));
+      }
+    }
+    if(!body&&links){
       const page=options(params,['receipt','key','page','revision','thread','version','notes']);
       const id=links[1],receipt=params.get('receipt'),key=params.get('key'),revision=params.get('revision');
       const thread=params.get('thread'),version=params.get('version'),notes=params.has('notes');

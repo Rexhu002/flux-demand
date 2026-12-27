@@ -6,6 +6,7 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'question-decisions id receipt key [page revision [thread version [--notes]]]',
+    'decision-followup [id] [--start] [--notes] [--impact] (omit --start to read checkpoint from stdin)',
     'cited-versions id thread version [page revision]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
     'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]',
@@ -80,6 +81,15 @@ async function execute([cmd,id,...rest]){
     if(id==='--all'){args(!rest.length);return client.reviewBriefAll();}
     args(!id&&!rest.length||!!id&&rest.length===1&&/^[a-f0-9]{64}$/.test(rest[0]));
     return client.reviewBrief({page:page(id),revision:rest[0]});
+  }
+  if(cmd==='decision-followup'){
+    const values=id===undefined?[]:[id,...rest],project=values[0]?.startsWith('--')?undefined:values.shift();
+    args(new Set(values).size===values.length&&values.every(k=>['--start','--notes','--impact'].includes(k)));
+    const impactToken=values.includes('--impact')?process.env.LOCAL_FLOWDESK_IMPACT_TOKEN:undefined;
+    if(values.includes('--impact')&&(!impactToken||impactToken===process.env.LOCAL_FLOWDESK_TOKEN))
+      fail('CONFIG_REQUIRED','请单独配置引用读取应用的 LOCAL_FLOWDESK_IMPACT_TOKEN。');
+    return client.decisionFollowup({id:project,notes:values.includes('--notes'),impactToken,
+      checkpoint:values.includes('--start')?undefined:await input(null,'checkpoint')});
   }
   if(cmd==='projects'){
     const all=id==='--all'||rest[0]==='--all';

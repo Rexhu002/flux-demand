@@ -356,6 +356,24 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     const input={...options,...(options?.note?{note:{id:options.note.id,version:options.note.version}}:{})};
     return import('./question-decisions.mjs').then(({questionDecisions})=>
       questionDecisions(params=>api(route,params),company,id,input));
+  },async decisionFollowupPage(options={}){
+    if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['id','page','revision'].includes(k)))
+      throw Error('请核对决定复核范围和页码');
+    const {id,page=1,revision}=options;
+    if(id!==undefined)requireId(id);
+    checkRevision(page,revision);
+    if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对决定复核页码');
+    const {followupPage}=await import('./decision-followup.mjs');
+    return followupPage(api,company,id,page,revision);
+  },async decisionFollowup(options={}){
+    if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['id','checkpoint','notes','impactToken'].includes(k)))
+      throw Error('请核对决定复核范围，单个项目请传 id');
+    const {id,checkpoint,notes=false,impactToken}=options;
+    if(id!==undefined)requireId(id);
+    if(typeof notes!=='boolean'||impactToken===token)throw Error('请核对原文开关和独立的引用读取授权');
+    const reader=impactToken===undefined?null:projectClient({url:base.origin,company,token:impactToken},send);
+    const {followup}=await import('./decision-followup.mjs');
+    return followup({api,company,origin:base.origin,token,id,checkpoint,notes,note,reader});
   },async reviewDaily(checkpoint){
     const {reviewSnapshot}=await import('./review-changes.mjs');
     const {dailyBrief}=await import('./review-daily.mjs');
