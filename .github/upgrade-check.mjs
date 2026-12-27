@@ -156,7 +156,8 @@ async function checkAnalysisUpgrade(){
 }
 // V3.1 Markdown lacked scoped quote receipts. Upgrading must not fabricate a
 // receipt for it. A downgrade can still read a new quotation as ordinary text.
-async function checkPrdUpgrade(){
+async function checkPrdUpgrade(hasReceipts){
+  const checks='/api/workspace-prds?view=analysis-checks&projectId=1';
   const path=join(scratch,'prd.sqlite'),endpoint='/api/workspace-prds';
   const list=endpoint+'?view=analyses&projectId=1&id=plan';
   const read='/api/workspace-projects?view=document&projectId=1&id=plan&version=';
@@ -177,7 +178,8 @@ async function checkPrdUpgrade(){
   }finally{old.close();}
   const upgraded=await open(newDir,path);
   try{
-    assert.deepEqual((await upgraded.api(list)).items,[]);
+    assert.deepEqual((await upgraded.api(list)).items.map(i=>i.version),hasReceipts?[2]:[]);
+    assert.deepEqual((await upgraded.api(checks)).items.map(i=>i.reason),[hasReceipts?'same_data':'unverified']);
     assert.equal((await upgraded.api(read+2)).document.text,first);
     second=await insert(upgraded,2,{excluded:[day(6)]});
     assert.ok(second.startsWith(first));
@@ -188,11 +190,12 @@ async function checkPrdUpgrade(){
   const reopened=await open(newDir,path);
   try{
     const {items}=await reopened.api(list);
-    assert.deepEqual(items.map(item=>item.version),[3]);
+    assert.deepEqual(items.map(item=>item.version),hasReceipts?[3,2]:[3]);
+    assert.deepEqual((await reopened.api(checks)).items.map(i=>i.reason),[hasReceipts?'same_data':'unverified','same_data']);
     assert.deepEqual(items[0].selection.excluded,[day(6)]);
     assert.equal((await reopened.api(read+2)).document.text,first);
   }finally{reopened.close();}
-  console.log('PASS V3.1 PRD text, scoped V3.2 quote, rollback and re-upgrade');
+  console.log('PASS '+(hasReceipts?'V3.2 PRD proof':'V3.1 PRD text')+', quote checks, rollback and re-upgrade');
 }
 try{
   mkdirSync(oldDir);mkdirSync(newDir);
@@ -203,7 +206,8 @@ try{
   execFileSync(process.execPath,['scripts/package.mjs'],{cwd:root});
   execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
   if(baseline.startsWith('f6a57ac'))await checkAnalysisUpgrade();
-  if(baseline.startsWith('4f719b214908'))await checkPrdUpgrade();
+  if(baseline.startsWith('4f719b214908'))await checkPrdUpgrade(false);
+  if(baseline.startsWith('fe75c3d60847'))await checkPrdUpgrade(true);
   const old=await open(oldDir);
   let before;
   try{

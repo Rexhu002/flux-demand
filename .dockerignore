@@ -457,3 +457,5 @@
 !tests/workspace-quote.test.mjs
 !tests/workspace-revisions.test.mjs
 !server/workspace-citations.mjs
+!server/workspace-checks.mjs
+!tests/workspace-checks.test.mjs

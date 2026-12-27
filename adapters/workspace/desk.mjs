@@ -11,6 +11,7 @@ const help=`流策 · 个人工作台  node adapters/workspace/desk.mjs 命令 [
   rename 项目 文档 版本 标题           archive|unarchive 项目 文档 版本
   restore 项目 文档 当前版本 [要恢复的旧版本]
   append-analysis 项目 文档 版本 [筛选.json]
+  check 项目 [页码 核对版本]           检查本项目方案中的实验引用（只读）
   quotes 项目 文档                    refresh 项目 文档 当前版本 引用版本
   append-turn 项目 文档 版本 会话ID 回合版本
   suggest 项目 文档 版本 行号 模型 "修改要求"
@@ -93,6 +94,22 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     return;
   }
   const projectId=integer(p);
+  if(cmd==='check'){
+    count(1,3);
+    check(!confirm&&a.length!==2,'只读检查不接受确认参数，翻页请沿用上次返回的页码和核对版本。');
+    const page=await client.checkPrdAnalyses({projectId,page:id?integer(id):undefined,revision:v});
+    const states={changed:'可预览更新',current:'已是最新',manual:'需核对',waiting:'数据不足'};
+    print('项目 '+p+' · '+page.documents+' 篇方案 · 共 '+page.total+' 处引用 · 第 '+page.page+' 页');
+    if(!page.total)print('没有找到带数据版本的实验引用。');
+    for(const item of page.items){
+      print([states[item.state]||'需核对',item.title+' ('+item.id+') v'+item.version,'第 '+item.line+' 行',
+        item.segment&&('第 '+item.segment+' 段 · '+(item.method==='did'?'DID':'普通实验')),
+        item.pairedDays!=null&&('配对 '+item.pairedDays+(item.expectedDays!=null?'/'+item.expectedDays:'')+' 天'),item.message].filter(Boolean).join(' · '));
+      if(item.state==='changed')print('预览  refresh '+p+' '+item.id+' '+item.version+' '+item.priorVersion);
+    }
+    if(page.next)print('下一页  check '+p+' '+page.next+' '+page.revision);
+    return;
+  }
   async function askModel(title,model,question,work,extra){
     tty();
     await import('../../dist/project-docs.js');

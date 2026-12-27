@@ -8,6 +8,10 @@ const gaps={NO_WINDOW:'暂无完整日',NO_RESULT:'暂无当前结果',STALE_SCO
 const plain=value=>String(value).replace(/[\r\n\t\[\]<>*`]/g,' ').trim();
 const conflict=message=>{throw Object.assign(Error(message),{status:409});};
 
+export function workspaceGapText(codes){
+  return codes.map(code=>gaps[code]||code).join('、');
+}
+
 function scopeLines(analysis,placements,excluded){
   const c=analysis.selectedCoverage||analysis.coverage,p=c.period,did=c.method==='did';
   const agg={source_group_mean:'组均值',source_group_sum:'组总量'}[c.aggregation];
@@ -23,7 +27,7 @@ function scopeLines(analysis,placements,excluded){
   if(!analysis.summary){
     if(analysis.groupOptions.length)lines.push('分组 '+names.control.concat(names.treatment).join('、'));
     if(c.allocation==='suspect')lines.push('疑似分流异常，请核对入组依据。');
-    lines.push('暂不可比 · '+(c.gaps.map(code=>gaps[code]||code).join('、')||analysis.message));
+    lines.push('暂不可比 · '+(workspaceGapText(c.gaps)||analysis.message));
   }else{
     lines.push(...reviewComparisonLines(c,analysis.summary,names),...analysis.summary.caveats.filter(Boolean));
   }
