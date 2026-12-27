@@ -48,16 +48,33 @@ export async function tickProjectReviews(db,env,now=Date.now()){
   const limit=env.DB===db?4:16;
   const {results:[{after_seq:cursor}]}=await db.prepare('SELECT after_seq FROM project_review_cursor WHERE id=1').all();
   const active=new Map();
-  const candidates=where=>`SELECT m.seq,m.company,m.demand,m.actor,m.thread,m.revision,m.kind,m.payload->>'$.segment' segment,m.payload->>'$.watchCheck' verification
-    FROM project_memory m WHERE m.seq>? AND ${where} AND ${memoryCurrent}
-      AND NOT EXISTS(SELECT 1 FROM project_review_events e WHERE e.memory_seq=m.seq)
-      AND COALESCE(m.payload->>'$.origin.kind','') NOT IN ('document','agent')`;
+  const fields=`m.seq,m.company,m.demand,m.actor,m.thread,m.revision,m.kind,m.payload->>'$.segment' segment,m.payload->>'$.watchCheck' verification`;
+  const current=`${memoryCurrent} AND NOT EXISTS(SELECT 1 FROM project_review_events e WHERE e.memory_seq=m.seq)
+    AND COALESCE(m.payload->>'$.origin.kind','') NOT IN ('document','agent')`;
   const linked=!!env.FLOWDESK_AGENT_CONNECTORS;
+  // Spend at most half the pass on fresh observations. Read a bounded head
+  // including retired hints; an old or ineligible hint gets no review slot.
+  const {results:signals}=await db.prepare(`WITH head AS (
+      SELECT signal,memory_seq,generation FROM project_review_signals ORDER BY signal LIMIT ?
+    ) SELECT h.signal,h.generation,${fields} FROM head h
+    LEFT JOIN project_memory m ON m.seq=h.memory_seq AND ${current}
+      AND ((${reviewOpen})${linked?' OR ('+decisionCandidate+')':''}) ORDER BY h.signal`).bind(limit/2).all();
+  const selected=new Map();
+  for(const row of signals)if(row.seq!=null)selected.set(row.seq,row);
+  const candidates=where=>`SELECT ${fields} FROM project_memory m WHERE m.seq>? AND ${where} AND ${current}`;
   const {results}=await db.prepare(`${candidates(reviewOpen)}
     ${linked?'UNION ALL '+candidates(decisionCandidate):''}
     ORDER BY seq LIMIT ?`).bind(cursor,...(linked?[cursor]:[]),limit+1).all();
+  // Only advance the sweep past actually examined rows. A watch present
+  // in both lanes must not be evaluated twice or cost two slots.
+  let consumed=0;
+  for(const row of results){
+    if(selected.size===limit&&!selected.has(row.seq))break;
+    selected.set(row.seq,row);
+    consumed++;
+  }
   const groups=new Map();
-  for(const candidate of results.slice(0,limit)){
+  for(const candidate of selected.values()){
     const key=JSON.stringify([candidate.company,candidate.demand,candidate.actor]);
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(candidate);
@@ -89,7 +106,7 @@ export async function tickProjectReviews(db,env,now=Date.now()){
         }catch{stats.errors++;}
       }
       if(!watches.length)continue;
-      if(watches.some(c=>c.verification)&&!active.has(company))active.set(company,agentSources(db,env,company));
+      if((env.FLOWDESK_REVIEW_CHECKS||watches.some(c=>c.verification))&&!active.has(company))active.set(company,agentSources(db,env,company));
       const apps=active.has(company)?await active.get(company).catch(()=>[]):[];
       const read=await readReview(db,{company,id,scope,principal,env,apps,now,sequences:watches.map(c=>c.seq)});
       if(!read?.result.active)continue;
@@ -119,8 +136,23 @@ export async function tickProjectReviews(db,env,now=Date.now()){
       stats.errors++;
     }
   }
-  const next=results.length>limit?results[limit-1].seq:0;
-  if(cursor!==next)await db.batch([db.prepare('UPDATE project_review_cursor SET after_seq=? WHERE id=1 AND after_seq=?').bind(next,cursor)]);
+  // A crash before this batch leaves the hints for the next worker. Even a
+  // failed check rejoins the ordinary sweep instead of pinning the queue.
+  const next=consumed<results.length?results[consumed-1].seq:0,progress=[];
+  if(cursor!==next)progress.push(db.prepare('UPDATE project_review_cursor SET after_seq=? WHERE id=1 AND after_seq=?').bind(next,cursor));
+  if(signals.length){
+    const checked=JSON.stringify(signals.map(s=>[s.signal,s.generation]));
+    progress.push(db.prepare(`DELETE FROM project_review_signals WHERE (signal,generation)
+      IN (SELECT value->>0,value->>1 FROM json_each(?))`).bind(checked));
+    // An update during this pass survives the acknowledgement. Give it
+    // another turn after already queued work, keeping its generation.
+    // Only rotate the exact old signal once, even under concurrent workers.
+    progress.push(db.prepare(`INSERT INTO project_review_signals(memory_seq,generation)
+      SELECT s.memory_seq,s.generation FROM json_each(?) j CROSS JOIN project_review_signals s
+      WHERE s.signal=j.value->>0 AND s.generation>j.value->>1 ORDER BY s.signal
+      ON CONFLICT(memory_seq) DO UPDATE SET signal=excluded.signal`).bind(checked));
+  }
+  if(progress.length)await db.batch(progress);
   return stats;
 }
 
@@ -253,10 +285,15 @@ export async function reviewEventsApi(request,db,env,company,actor){
       const ready=!!(check?.status==='ready'&&read.draft&&!recheck&&
         (!frozen.decision||decision)&&check.verification?.receipt===evidence.verification?.receipt);
       const same=ready&&read.draft.overviewKey===draft.overviewKey&&
+        globalThis.ProjectDocs.stable(read.draft.leadBasis)===globalThis.ProjectDocs.stable(draft.leadBasis)&&
         globalThis.ProjectDocs.stable(read.result.coverage)===globalThis.ProjectDocs.stable(evidence.coverage)&&
         globalThis.ProjectDocs.stable(draft.comparisons)===globalThis.ProjectDocs.stable(read.draft.comparisons);
-      const trigger=reviewDocument(event,evidence.coverage,draft,same?read.labels:null);
-      const updated=ready&&!same?reviewDocument(event,read.result.coverage,read.draft,read.labels,true):null;
+      // A current supplement can appear on the original only when both
+      // the frozen observation AND the receipt binding match. Never borrow
+      // today's lead quality for yesterday's experiment.
+      const lead=ready&&read.draft.leadBasis?read.leadEvidence:null;
+      const trigger=reviewDocument(event,evidence.coverage,draft,same?read.labels:null,false,same?lead:null);
+      const updated=ready&&!same?reviewDocument(event,read.result.coverage,read.draft,read.labels,true,lead):null;
       // The endpoint is personal. Re-evaluate event disposition, authority,
       // source grant, date bounds, current watch and project after the reload.
       const {guard,checkFence}=read;
@@ -265,7 +302,7 @@ export async function reviewEventsApi(request,db,env,company,actor){
       if(!final.results.length)return stale();
       const state=same?'current':ready?'updated':'historical';
       return send({schemaVersion:1,eventId:draftId,version:r.version,demandId:id,demandVersion:event.demandVersion,
-        state,trigger,updated,...(!ready?{reason:recheck?'复核前提或回执已变化，请重新核对。':
+        state,trigger,updated,...(ready?{leadEvidence:read.leadEvidence}:{}),...(!ready?{reason:recheck?'复核前提或回执已变化，请重新核对。':
           frozen.decision&&!decision?'同次决定已变化，请核对当前记录。':
           check?.message||'目前不能确认复核条件。'}:{})});
     }

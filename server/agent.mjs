@@ -1,3 +1,4 @@
+import {agentDigest} from './project-revisions.mjs';
 import '../dist/agent-actions.js';
 import {agentSourceGuard,analysisSourceSet} from './analysis-questions.mjs';
 import {materialGrants} from './project-materials.mjs';
@@ -23,10 +24,6 @@ function agentReply(data,status=200){
 const {agentOnly,agentCurrent,agentValues,agentApply}=globalThis.FlowAgentActions(validateArms);
 const agentRef=v=>typeof v==='string'&&/^[a-zA-Z0-9_.:@-]{1,128}$/.test(v);
 const agentId=v=>typeof v==='string'&&/^[1-9]\d{0,15}$/.test(v)&&Number.isSafeInteger(Number(v));
-async function agentDigest(value){
-  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)));
-  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
-}
 async function agentRegistry(env){
   const inputs=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS||'[]');
   const keys=new Set(),tokens=new Set(),registry=[];

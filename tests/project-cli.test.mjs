@@ -59,6 +59,9 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     await get('context 1002',null,'HTTP_404');await write('questions 1001',null,'HTTP_403');
     const review=await get('review 1001');
     assert.equal(review.active,true);assert.equal(review.coverage.pairedDays,0);
+    assert.equal(review.leadEvidence,undefined);
+    assert.equal((await get('review 1001 --leads')).leadEvidence.state,'unconfigured');
+    await get('review 1001 --leads --leads',null,'INVALID_ARGUMENT');
     const b={...result,analysisId:'cli-evidence',generatedAt:new Date().toISOString(),qualityChecks:[],limitations:[],
       question:{id:'evidence',label:'有效率有多少'}};
     const rejected={...b,configVersion:'changed'};
@@ -71,6 +74,26 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     assert.equal((await write('submit 1001',b)).replayed,true);
     const all=await get('questions 1001');
     assert.deepEqual(all.items.map(c=>c.status),['ready','needs_review']);
+    const signals=await get('attention 1001');
+    assert.equal(signals.projects['1001'].review,1);
+    assert.equal(signals.items[0].key,all.items[1].key);
+    const daily=await get('inspect 1001');
+    assert.equal(daily.demandVersion,review.demandVersion);
+    assert.equal(daily.coverage.pairedDays,0);
+    assert.equal(daily.attention.total,2);
+    for(const field of ['key','period','sourceLabel','generatedAt','receivedAt','attemptCount']){
+      assert.ok(signals.items[0][field]);
+      assert.deepEqual(daily.attention.items[0][field],signals.items[0][field]);
+    }
+    assert.equal(daily.leadEvidence.state,'unconfigured');
+    assert.equal(daily.checks.state,'missing_grant');assert.equal(daily.references.state,'missing_grant');
+    assert.equal(daily.requiresHumanDecision,true);
+    assert.doesNotMatch(JSON.stringify(daily),/jobRef|facts|inferences|recommendations|A1|B2|\.example/);
+    await write('inspect 1001',null,'MISSING_GRANT');
+    await get('inspect 1002',null,'HTTP_404');
+    await get('inspect 1001 --all',null,'INVALID_ARGUMENT');
+    await get('attention 1001 2',null,'INVALID_ARGUMENT');
+    await write('attention 1001',null,'HTTP_403');
     assert.doesNotMatch(JSON.stringify(all),/jobRef|facts|inferences|recommendations|A1|B2/);
     const focus=all.items[0].latestAttempt.id;
     assert.equal(focus,receipt.id);

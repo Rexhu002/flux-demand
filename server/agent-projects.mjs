@@ -158,16 +158,19 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     agentConflict();
   }
 
-  const results=projectAnalysisReader({agentReply,agentMissing,agentId,agentDigest,scoped,query,options,bad,denied});
+  const results=projectAnalysisReader({agentReply,agentMissing,agentConflict,agentId,agentDigest,scoped,query,options,bad,denied});
   async function handle(ctx,route,body,params){
     if(route==='analysis-results'&&!body)return results(ctx,params);
     const review=/^projects\/(\d+)\/review$/.exec(route);
     if(!body&&review){
-      options(params,[]);
+      options(params,['view']);
+      const includeLead=params.get('view')==='lead';
+      if(params.has('view')&&!includeLead)bad();
+      if(includeLead&&ctx.service&&!ctx.service.actions.includes('project.analysis.read'))denied();
       const id=review[1],principal=visibilityPrincipal(ctx.actor);
       if(ctx.service?!ctx.service.actions.includes('project.review.read'):!ctx.actor?.managementRole||!principal)denied();
       const enabled=!ctx.service&&ctx.reviewDelivery?await ctx.reviewDelivery():undefined;
-      const read=await readReview(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),principal,
+      const read=await readReview(ctx.db,{company:ctx.company,id,scope:scoped(ctx,id),principal,includeLead,
         shared:!!ctx.service?.actions.includes('project.memory.read'),env:ctx.env,
         apps:!ctx.service||ctx.service.actions.includes('project.analysis.read')?ctx.apps:undefined});
       if(!read)agentMissing();
@@ -199,15 +202,16 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       return agentReply(await correctionCandidates(ctx,id,body,page,visible,{
         invalid:()=>agentFail(422,'请核对订正来源、回执和完整的普通实验口径'),fail:agentFail,missing:agentMissing}));
     }
-    const index=/^projects\/(\d+)\/(lineage|handover|citations|impact|references)$/.exec(route);
+    const index=/^projects\/(\d+)\/(lineage|handover|citations|impact|references|reference-checks)$/.exec(route);
     if(!body&&index){
       const [,id,view]=index,grants=ctx.service.actions;
       if(!grants.includes(view==='references'?'project.references.read':'project.lineage.read'))denied();
       if(view==='handover'&&!['project.memory.read','project.handover.read'].every(a=>grants.includes(a)))denied();
       if(view==='citations'&&!['project.memory.read','project.materials.read'].every(a=>grants.includes(a)))denied();
-      const impact=view==='impact';
-      if(impact&&!['project.impact.read','project.memory.read','project.memory.lookup','project.materials.read'].every(a=>grants.includes(a)))denied();
-      const page=options(params,impact?['page','thread','version']:['page']);
+      const impact=view==='impact',checks=view==='reference-checks';
+      if(checks&&!grants.includes('project.handover.read'))denied();
+      if((impact||checks)&&!['project.impact.read','project.memory.read','project.memory.lookup','project.materials.read'].every(a=>grants.includes(a)))denied();
+      const page=options(params,impact?['page','thread','version']:checks?['page','revision']:['page']);
       if(page>100000||impact&&(!globalThis.FlowMemory.validId(params.get('thread'))||!agentId(params.get('version'))))bad();
       // A known version may need tracing after project close. Only this
       // pointer-only route can start from a finished, non-archived project.
@@ -219,7 +223,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
         await query(ctx,`SELECT d.record_version version${fields} ${base.sql}`,base.args);
       if(!record)agentMissing();
       const result=view==='references'?agentReportReferences(JSON.parse(record.payload),page):
-        await agentProjectHistory(ctx,id,view,record,page,agentConflict,{params,missing:agentMissing});
+        await agentProjectHistory(ctx,id,view,record,page,agentConflict,{params,missing:agentMissing,invalid:bad});
       return agentReply({schemaVersion:1,company:ctx.company,demandId:id,demandVersion:record.version,...result});
     }
     const doc=/^projects\/(\d+)\/material-receipts$/.exec(route);

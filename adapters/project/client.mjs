@@ -37,6 +37,12 @@ export function projectClient({url,company,token},send=fetch){
     }
   }
   const readReview=id=>api('projects/'+requireId(id)+'/review');
+  const reviewLeads=async id=>{
+    const result=await api('projects/'+requireId(id)+'/review',{view:'lead'});
+    if(result.schemaVersion!==1||result.company!==company||result.demandId!==id||!result.leadEvidence?.state)
+      throw Error('请核对流策版本与项目线索证据');
+    return result;
+  };
   const context=async id=>api('projects/'+requireId(id)+'/context');
   async function referenced(route,id,thread,version){
     if(typeof thread!=='string'||!/^[\w-]{1,80}$/.test(thread)||!Number.isSafeInteger(version)||version<1)
@@ -75,6 +81,27 @@ export function projectClient({url,company,token},send=fetch){
     return api('analysis-results',{view,demandId:requireId(id),page,...params});
   }
   const questions=(id,page=1)=>analysisRead(id,'questions',page);
+  function checkRevision(page,revision){
+    if((page>1||revision!==undefined)&&!(typeof revision==='string'&&/^[a-f0-9]{64}$/.test(revision)))throw Error('续查需带首次返回的范围版本');
+  }
+  async function referenceChecks(id,{page=1,revision}={}){
+    if(!Number.isInteger(page)||page<1||page>100000)throw Error('请核对引用清单页码');
+    checkRevision(page,revision);
+    const r=await api('projects/'+requireId(id)+'/reference-checks',{page,...(revision?{revision}:{})});
+    if(r.schemaVersion!==1||r.company!==company||r.page!==page||r.demandId!==id||r.scope!=='visible_explicit'||
+      typeof r.enabled!=='boolean'||r.enabled&&!/^[a-f0-9]{64}$/.test(r.revision)||revision&&r.revision!==revision||
+      !Array.isArray(r.items)||r.next!==null&&r.next!==page+1)throw Error('引用范围或版本不匹配');
+    return r;
+  }
+  async function attention(id,{page=1,revision}={}){
+    checkRevision(page,revision);
+    const result=await analysisRead(id,'attention',page,revision?{revision}:{});
+    if(result.schemaVersion!==1||result.company!==company||result.page!==page||result.projection!=='attention'||
+      !/^[a-f0-9]{64}$/.test(result.revision)||revision&&result.revision!==revision||
+      !result.projects?.[id]||Object.keys(result.projects).length!==1||!Array.isArray(result.items)||
+      result.items.some(x=>x.demandId!==id)||result.next!==null&&result.next!==page+1)throw Error('问题范围或版本不匹配');
+    return result;
+  }
   const history=(id,{page=1,focus}={})=>analysisRead(id,'history',page,focus===undefined?{}:{focus});
   async function evidence(id,receipt){
     if(typeof receipt!=='string'||!receipt)throw Error('请指定分析回执');
@@ -109,5 +136,11 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  return {recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,readReview,decisionReview,questions,history,evidence,analysis,observation,propose};
+  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,decisionReview,questions,attention,history,evidence,analysis,observation,propose};
+  // Existing two-file installations only need the optional module for inspect.
+  return {...client,async inspect(id){
+    requireId(id);
+    const {inspectProject}=await import('./inspect.mjs');
+    return inspectProject(client,company,id);
+  }};
 }

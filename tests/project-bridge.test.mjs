@@ -764,3 +764,193 @@ test('an intervening withdrawal aborts weekly publication and all other changes 
   assert.equal(records.demands.find(r=>r.id===1001).weeklyNotes,undefined);
   assert.equal(records.demands.find(r=>r.id===1006).title,row.title);
 });
+
+test('attention inspects the fifth and eighth questions without changing the four-item brief or copying measurements',async t=>{
+  const h=await host(t,[readingApp]),c=reader(h),ctx=await h.client.context('1001');
+  const path='analysis-results?view=attention&ids=1001,1002,1003,1004,1005,1006';
+  const before=await read(h.call(path));
+  assert.equal(before.projects['1001'].hasSource,true);
+  assert.equal(before.projects['1006'].hasSource,false);
+  assert.deepEqual(Object.keys(before.projects),['1001','1006']);
+  assert.equal(before.items.length,0);
+  const make=i=>ready(ctx,'signal-'+i,question('issue-'+i,'问题 '+i));
+  const review=await h.client.analysis(ctx,{...make(8),qualityChecks:analysis(ctx).qualityChecks});
+  for(let i=7;i>=1;i--)await h.client.analysis(ctx,i===5?waiting(make(i)):make(i));
+  const brief=await read(h.call('analysis-results?view=questions&ids=1001'));
+  assert.equal(brief.items.length,4);
+  assert.ok(brief.items.every(i=>i.status==='ready'));
+  const data=await read(h.call(path));
+  assert.equal(data.next,null);
+  const summary=data.projects['1001'];
+  assert.deepEqual([summary.total,summary.checked,summary.review,summary.wait,summary.more],[8,8,1,1,false]);
+  assert.deepEqual(data.items.map(x=>[x.question.id,x.kind]),[['issue-5','wait'],['issue-8','review']]);
+  const records=(await c.questions('1001')).items;
+  assert.deepEqual(data.items.map(i=>i.key),[records[4].key,records[7].key]);
+  assert.equal(data.items[1].receipt,review.id);
+  assert.equal(data.items[1].check.value,3);
+  assert.deepEqual(data.items[1].period,{startDate:'2020-11-20',endDate:'2020-11-22',
+    excludedDays:0,aggregation:'sid_macro_mean',armCount:2,placementCount:2});
+  assert.deepEqual((await c.attention('1001')).items,data.items);
+  assert.doesNotMatch(JSON.stringify(data),/recommendations|inferences|limitations|facts|jobRef|configVersion|sample-a|fingerprint|原始|scope/);
+  await h.client.analysis(ctx,{...make(8),analysisId:'resolved'});
+  assert.deepEqual((await c.attention('1001')).items.map(i=>i.kind),['wait']);
+  assert.equal((await read(h.west.call(path))).items.length,0);
+  await read(h.call(path,null,member),403);
+  await read(h.call(path,null,readingApp.token),403);
+  await read(h.call('analysis-results?view=attention&demandId=1001',null,tokens[3]),403);
+  await assert.rejects(c.attention('1002'),{status:404});
+  for(const suffix of ['&metricOrder=spend','&page=2','&revision=x','&page=0','&ids=1001','&demandId=1001'])
+    await read(h.call(path+suffix),422);
+  await h.write(1,change({...row,segmentHistory:[{...row,closed:'2020-11-24'}],sidStart:'2020-11-24',expStart:'2020-11-25'}));
+  assert.equal((await c.attention('1001')).projects['1001'].total,0);
+});
+
+test('attention page stamps fence late arrivals, grant changes and project revisions even when a page has no alerts',async t=>{
+  const h=await host(t,[{...readingApp,actions:[...readingApp.actions,'project.review.read']}]),c=reader(h),ctx=await h.client.context('1001');
+  for(let n=1;n<=25;n++){
+    const one=ready(ctx,'q-'+n,question('q-'+n));
+    await h.client.analysis(ctx,n===1?waiting(one):one);
+  }
+  const first=await c.attention('1001');
+  assert.equal(first.items.length,0);
+  assert.equal(first.next,2);
+  assert.equal(first.projects['1001'].checked,24);
+  const more=revision=>c.attention('1001',{revision,page:2});
+  const tail=await more(first.revision);
+  assert.equal(tail.next,null);
+  assert.equal(tail.items[0].question.id,'q-1');
+  const scan=await c.inspect('1001');
+  assert.equal(scan.attention.state,'scanned');
+  assert.equal(scan.attention.total,25);assert.equal(scan.attention.checked,25);
+  assert.equal(scan.attention.wait,1);assert.equal(scan.attention.items[0].key,tail.items[0].key);
+  assert.equal(scan.attention.items[0].page,2);
+  const interactive=await read(h.call('analysis-results?view=attention&demandId=1001'));
+  assert.notEqual(interactive.revision,first.revision);
+  await assert.rejects(more(interactive.revision),{status:409});
+  await h.toggle(readingApp.id,false);
+  await h.toggle(readingApp.id,true);
+  await assert.rejects(more(first.revision),{status:409});
+  const restored=await c.attention('1001');
+  assert.equal((await more(restored.revision)).items[0].key,tail.items[0].key);
+  await h.client.analysis(ctx,{...ready(ctx,'late',question('q-5')),generatedAt:new Date(Date.now()-600000).toISOString()});
+  await assert.rejects(more(restored.revision),{status:409});
+  const second=await c.attention('1001');
+  await h.write(1,change({...row,title:'改名不撤销问题'}));
+  await assert.rejects(more(second.revision),{status:409});
+  const current=await c.attention('1001');
+  assert.equal(current.projects['1001'].total,25);
+  await h.toggle('app-0',false);
+  await assert.rejects(more(current.revision),{status:409});
+  const last=await c.attention('1001');
+  assert.equal(last.enabled,false);assert.equal(last.projects['1001'].checked,0);
+  assert.equal((await read(h.call('/api/workspace'))).revision,2);
+});
+
+test('inspection reads granted sections only, bounds long scans and rejects edits or revoked access during collection',async t=>{
+  const app={...readingApp,actions:[...readingApp.actions,'project.review.read']};
+  const producers=['a','b'].map(k=>({...app,id:'test-'+k,token:k.repeat(40),actions:['project.context.read','analysis.submit']}));
+  const h=await host(t,[app,...producers]),info=await h.client.context('1001');
+  let onPage;
+  const calls=[],pages=[];
+  const client=projectClient({...app,url},async(u,init)=>{
+    assert.equal(init.method,'GET');
+    const path=u.pathname.slice(prefix.length);
+    calls.push(path);
+    if(path==='analysis-results')pages.push([Number(u.searchParams.get('page')),u.searchParams.get('revision')]);
+    const response=await h.send(u,init);
+    if(onPage&&path==='analysis-results')await onPage();
+    return response;
+  });
+  await assert.rejects(client.inspect('1002'),{status:404});
+  assert.equal((await client.inspect('1001')).attention.state,'no_questions');
+  assert.ok(calls.every(p=>['capabilities','projects/1001/review','projects/1002/review','analysis-results'].includes(p)));
+  await h.client.analysis(info,ready(info,'first',question('first')));
+  // Two independent simulated providers, each within its 96 receipts/day limit.
+  for(const producer of producers){
+    const source=projectClient({...producer,url},h.send),ctx=await source.context('1001');
+    for(let i=1;i<=96;i++)await source.analysis(ctx,{...analysis(ctx,'bulk-'+i),question:question('bulk-'+i)});
+  }
+  pages.length=0;
+  const {attention}=await client.inspect('1001');
+  assert.equal(attention.state,'partial');
+  assert.deepEqual([attention.total,attention.checked,attention.review,attention.items.length,attention.omitted,attention.next],
+    [193,192,192,8,184,9]);
+  assert.deepEqual(pages,[[1,null],...[2,3,4,5,6,7,8,1].map(n=>[n,attention.revision])]);
+  const tail=await client.attention('1001',{page:attention.next,revision:attention.revision});
+  assert.equal(tail.projects['1001'].checked,1);assert.equal(tail.next,null);
+  onPage=async()=>{onPage=null;await h.write(1,change({...row,title:'改名后应重读'}));};
+  await assert.rejects(client.inspect('1001'),{status:409});
+  await h.toggle('app-0',false);
+  for(const {id} of producers)await h.toggle(id,false);
+  assert.equal((await client.inspect('1001')).attention.state,'no_source');
+  onPage=async()=>{onPage=null;await h.write(2,change({...row,title:'单页读取也要重读'}));};
+  await assert.rejects(client.inspect('1001'),{status:409});
+  onPage=()=>h.toggle(app.id,false);
+  await assert.rejects(client.inspect('1001'),{status:401});
+});
+
+test('inspection discards a last-page result when the producer retires or submits a new attempt before delivery',async t=>{
+  const app={...readingApp,actions:[...readingApp.actions,'project.review.read']};
+  const h=await host(t,[app]),info=await h.client.context('1001');
+  const q=question('source');
+  await h.client.analysis(info,{...analysis(info,'first'),question:q});
+  let after,readCount=0;
+  const client=projectClient({...app,url},async(u,init)=>{
+    assert.equal(init.method,'GET');
+    const response=await h.send(u,init);
+    if(u.pathname.endsWith('/analysis-results')){
+      readCount++;
+      if(after){
+        const change=after;
+        after=null;
+        await change();
+      }
+    }
+    return response;
+  });
+  after=()=>h.client.analysis(info,ready(info,'cleared',q));
+  await assert.rejects(client.inspect('1001'),{status:409});
+  assert.equal(readCount,2);
+  assert.equal((await client.inspect('1001')).attention.items.length,0);
+  after=()=>h.toggle('app-0',false);
+  await assert.rejects(client.inspect('1001'),{status:409});
+  assert.equal((await client.inspect('1001')).attention.state,'no_source');
+});
+
+test('twenty-project attention pages count each authorized source once, retaining same-named questions and short pages',async t=>{
+  const ids=Array.from({length:20},(_,i)=>String(2401+i));
+  const extra=['a','b'].map(k=>({id:'demo-'+k,label:'模拟'+k,company:'default',token:crypto.randomUUID(),
+    demandIds:k==='a'?ids:ids.slice(0,1),actions:['project.context.read','analysis.submit']}));
+  const h=await host(t,extra);
+  await h.write(1,...ids.map(id=>change({...row,id:Number(id)})));
+  const [a,b]=extra.map(app=>projectClient({...app,url},h.send));
+  const submit=async(c,id,key,fail=false)=>{
+    const info=await c.context(id),data=ready(info,id+'-'+key,question(key));
+    return c.analysis(info,{...data,demandId:id,...(fail?{qualityChecks:analysis(info).qualityChecks}:{})});
+  };
+  await submit(b,ids[0],'same',true);
+  await submit(a,ids[0],'same',true);
+  for(let n=1;n<=7;n++)await submit(a,ids[0],'ok-'+n);
+  await submit(a,ids[1],'same',true);
+  const batch='analysis-results?view=attention&ids='+ids.join(',');
+  const result=await read(h.call(batch));
+  assert.equal(result.next,2);
+  assert.equal(Object.keys(result.projects).length,20);
+  const [first,other]=ids.map(id=>result.projects[id]);
+  assert.deepEqual([first.checked,first.total,first.more],[8,9,true]);
+  assert.deepEqual([other.checked,other.total,other.more],[1,1,false]);
+  assert.deepEqual(result.items.map(i=>i.demandId),ids.slice(0,2));
+  const next=batch+'&page=2&revision='+result.revision;
+  const tail=await read(h.call(next));
+  assert.equal(tail.next,null);
+  assert.deepEqual(tail.items.map(i=>i.demandId),[ids[0]]);
+  assert.equal(tail.projects[ids[1]].checked,0);
+  assert.equal(tail.items[0].question.id,result.items[0].question.id);
+  assert.notEqual(tail.items[0].key,result.items[0].key);
+  await h.toggle('demo-b',false);
+  await read(h.call(next),409);
+  const current=await read(h.call(batch));
+  assert.equal(current.next,null);
+  assert.equal(current.projects[ids[0]].total,8);
+  assert.deepEqual(current.items.map(i=>i.key),result.items.map(i=>i.key));
+});

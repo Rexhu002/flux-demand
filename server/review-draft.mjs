@@ -1,6 +1,7 @@
 // Deterministic first draft. No message content, user names, group names,
 // raw SIDs or connector details are retained in the personal event. Group
 // ordinals refer to the arms present when the comparison was measured.
+const leadCaveat='转化量不代表去重有效线索，请另核对线索质量和有效 CPA。';
 const metricLabels={cost:'消耗',click:'点击数',deep:'转化数',imp:'曝光',ctr:'CTR',cvr:'CVR',cpa:'CPA'};
 const units={cost:' 元',cpa:' 元',ctr:'%',cvr:'%'};
 const decimal=n=>Number.isFinite(n)?Number(n.toFixed(2)).toFixed(2):'—';
@@ -43,7 +44,7 @@ export function prepareReviewDraft(stage,run,coverage){
   if(did)caveats.push('DID 未核实平行趋势和同期干预，净变化不能单独证明因果。');
   if(!rate&&allocation!=='equal')caveats.push((allocation==='unequal'?'计划分流不等':'计划分流信息不足')+'，规模差异可能受流量影响，本稿未按流量折算。');
   if(stage.expStartMode==='inherit')caveats.push('沿用上段起点，重叠期按本段分组计算，不能与上段相加。');
-  if(metric==='cpa'||metric==='deep')caveats.push('转化量不代表去重有效线索，请另核对线索质量和有效 CPA。');
+  if(metric==='cpa'||metric==='deep')caveats.push(leadCaveat);
   return {schemaVersion:1,overviewKey:globalThis.ProjectDocs.overviewKey(stage,run,method,source,metric,bounds),
     comparisons,allocation,caveats,questions:[did?'空转期走势是否可比，干预后还有其他变化吗？':'各组流量结构和观察期是否可比？',
       '主指标和护栏是否同向，还需要哪些证据？']};
@@ -63,9 +64,22 @@ function dataLines(c,d,labels){
   });
 }
 
+function leadLines(lead,labels){
+  if(!lead?.pairs)return lead?[lead.date&&plain(lead.date),lead.message].filter(Boolean).join(' · '):'';
+  const change=(n,unit)=>n==null?'暂不可比':signed(n)+unit;
+  const name=(role,index)=>plain(labels?.[role]?.[index-1])||((role==='control'?'对照组':'实验组')+' '+index);
+  const pairs=lead.pairs.map(p=>'- '+name('treatment',p.treatmentIndex)+' 对比 '+name('control',p.controlIndex)+
+    ' · 普通 CPA '+change(p.ordinary,'%')+' · 有效 CPA '+change(p.effective,'%')+
+    ' · 线索有效率变化 '+change(p.ratePoints,' 个百分点')+(p.costConflict?' · 成本反向，请核对':''));
+  return [lead.message,'同范围逐日核对 '+lead.days+' 天 · '+(lead.aggregation==='group_sum'?'组总量':'合并加权')+
+    ' · '+plain(lead.source)+' · '+plain(lead.skill.id)+' v'+plain(lead.skill.version),
+    '生成于 '+time(lead.generatedAt)+' 北京时间 · 数据截至 '+lead.dataThrough+' · 回执 '+lead.receipt,
+    ...pairs,'按区间累计消耗分别除以深转化数和去重有效线索数。仅作对照，不能代替放量判断。'].join('\n');
+}
+
 // Assemble Markdown only for a subsequent authorized read. Links point to
 // exact shared revisions. A person has to explicitly take it into the editor.
-export function reviewDocument(event,coverage,draft,labels,updated=false){
+export function reviewDocument(event,coverage,draft,labels,updated=false,lead=null){
   const {segment,method,source,places,period:p,analysisMetric:metric,pairedThrough,versions}=coverage;
   const did=method==='did',label=metricLabels[metric];
   const sourceLabel=source==='external'?'外部取数':'工作区数据';
@@ -82,16 +96,18 @@ export function reviewDocument(event,coverage,draft,labels,updated=false){
   const block=[meta,span+'（'+coverage.pairedDays+' 个完整配对日）',
     '版位 '+(places.map(plain).join('、')||'全部')+' · '+rule,verified,
     p.excluded.some(v=>v!==p.intervention)&&'不计入 '+p.excluded.filter(v=>v!==p.intervention).join('、'),
-    versions.length&&'数据版本 '+plain(versions[0]),...lines.map(v=>'- '+v)].filter(Boolean).join('\n');
+    versions.length&&'数据版本 '+plain(versions[0]),...lines.map(v=>'- '+v),
+    lead&&'\n## 有效线索核对\n'+leadLines(lead,labels)].filter(Boolean).join('\n');
   const reference={segment,source,method,analysisMetric:metric,period:p,pairedThrough,overviewKey:draft.overviewKey,lines};
   const basis=globalThis.ProjectDocs.basis(reference,block);
   const link=(name,n)=>'['+name+' v'+n.version+'](#projects/'+event.demand+'/memory/'+n.id+'/v'+n.version+')';
   const references=[link('复核约定',event.note)];
   if(event.evidence.decision)references.push(link('同次决定',event.evidence.decision));
+  const caveats=lead?.pairs?draft.caveats.filter(s=>s!==leadCaveat):draft.caveats;
   const body=['> 助理整理 · '+(updated?'按最新数据重算':'触发时快照')+' · 提醒于 '+time(event.created)+' 北京时间 · 待人工确认',
-    references.join(' · '),'## 实验数据\n'+block,'## 判断边界\n'+draft.caveats.map(x=>'- '+plain(x)).join('\n'),
+    references.join(' · '),'## 实验数据\n'+block,'## 判断边界\n'+caveats.map(x=>'- '+plain(x)).join('\n'),
     '## 待核对\n'+draft.questions.map(x=>'- '+x).join('\n'),'## 我的结论与下一步\n'].join('\n\n');
   return {kind:'实验分析',assistant:'local',basis,body,
     facts:{method,metric,pairedDays:coverage.pairedDays,baselineDays:coverage.baselineDays,period:p,
-      comparisons:draft.comparisons,allocation:coverage.allocation,plan:draft.allocation}};
+      comparisons:draft.comparisons,allocation:coverage.allocation,plan:draft.allocation,...(lead?{leadEvidence:lead}:{})}};
 }

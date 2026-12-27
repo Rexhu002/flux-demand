@@ -55,11 +55,20 @@ test('DID and ordinary receipts coexist with identical Skill / question; histori
   const gap=(await client.questions('1')).items.find(c=>c.latestAttempt.scope.did);
   assert.equal(gap.latestValidResult.id,id);assert.equal(gap.latestAttempt.baseline.coveredDays,2);
   assert.equal(gap.status,'partial');assert.deepEqual(gap.latestAttempt.didComparison.pairs,[]);
+  const signals=await client.attention('1');
+  assert.equal(signals.projects['1'].total,2);
+  assert.deepEqual(signals.items.map(x=>[x.key,x.kind,x.method,x.baseline.coveredDays,x.coveredDays]),
+    [[gap.key,'wait','did',2,3]]);
   missing.analysisId='subset';missing.scope.did.excludedDates=[day(2)];
   missing.scope.did.coveredDates=[day(1)];
   await client.analysis(context,missing);
   const changed=(await client.questions('1')).items.find(c=>c.latestAttempt.scope.did);
   assert.equal(changed.latestValidResult,null);assert.ok(changed.otherScopeResult.differences.includes('baselineExcluded'));
+  const [signal]=(await client.attention('1')).items;
+  assert.deepEqual(signal.period.did,{startDate:day(1),baselineEnd:day(3),intervention:day(4),excludedDays:1});
+  assert.equal(signal.period.startDate,day(5));assert.equal(signal.period.endDate,day(7));
+  assert.equal(signal.period.excludedDays,0);
+  assert.deepEqual(signal.baseline,{eligibleDays:2,coveredDays:1});
 });
 test('DID enforces both segments of paired evidence and never infers pre values from zero or missing arms',async t=>{
   const {b,context,client}=await setup(t);

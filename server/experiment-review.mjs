@@ -6,6 +6,7 @@ import '../dist/experiment-core.js';
 import '../dist/project-focus.js';
 import {agentSourceGuard} from './analysis-questions.mjs';
 import {offerCheck,readReviewCheck,reviewCheckFor} from './review-checks.mjs';
+import {reviewLeads} from './review-leads.mjs';
 import {prepareReviewDraft} from './review-draft.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
 import {reviewSourceKey,storedReviewRun} from './experiment-sources.mjs';
@@ -109,7 +110,7 @@ function evaluateReview(record,snapshot,active,apps,app,verification){
     message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
 }
 
-export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,prepare=false,apps,env={},now=Date.now()}){
+export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,prepare=false,includeLead=false,apps,env={},now=Date.now()}){
   const {stamp,segment}=reviewFence(company);
   const {results:[record]}=await db.prepare(`SELECT ${stamp} stamp,${segment} segment,d.record_version version,
       json_remove(d.payload,'$.segmentHistory','$.projectDocs','$.reportReferences','$.logs') payload,
@@ -126,35 +127,51 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
   const source=watchSource==='workspace'?'workspace':'external';
   if(source==='workspace')await hydrateSidDaily(db,company,[row]);
   const stage=core.stage(row,metric,today),method=core.window(stage)?'did':'ordinary';
-  const run=source==='external'?await storedReviewRun(db,env,company,String(id),record.source):core.workspace(stage);
+  const active=row.state==='实验中',app=active&&reviewCheckFor(apps,id);
+  const leadRequested=includeLead||prepare||!!(sequences&&app);
+  const detail=leadRequested&&app&&method==='ordinary'?[]:null;
+  const run=source==='external'?await storedReviewRun(db,env,company,String(id),record.source):core.workspace(stage,detail);
   const snapshot=focus.reviewSnapshot({row,stage,run,method,metric,source});
   snapshot.watchSource=watchSource;
-  const active=row.state==='实验中';
   const notes=shared||principal?await reviewNotes(db,{company,id,principal,thread,sequences},guard):null;
-  const app=active&&reviewCheckFor(apps,id);
   const entries=notes?.map(({payload,decision})=>({note:JSON.parse(payload),decision}));
   const needed=app&&entries?.some(({note})=>note.watchCheck===app.reviewCheck.binding&&note.segment===snapshot.segment);
-  const checked=needed?await readReviewCheck(db,{app,company,id,row,snapshot,guard,now}):null;
+  const verify=()=>readReviewCheck(db,{app,company,id,row,snapshot,guard,now});
+  const checked=needed?await verify():null;
   const checks=entries?.map(r=>evaluateReview(r,snapshot,active,apps,app,checked?.verification)).filter(Boolean);
+  const ready=checks?.some(c=>c.status==='ready');
+  let leadEvidence,leadCheck;
+  // Optional corroboration can never satisfy, relax or suppress a person's
+  // original time/quality rule. The basic read does not fetch new evidence.
+  if(leadRequested&&(includeLead||ready)){
+    if(app&&method==='ordinary'&&snapshot.comparable&&!snapshot.incomplete)
+      leadCheck=checked||await verify().catch(()=>null);
+    leadEvidence=await reviewLeads(db,{app,checked:leadCheck,snapshot,guard,run,detail})
+      .catch(()=>({state:'unavailable',message:'线索核对暂不可用，保留主指标。'}));
+  }
   // A service grant, a check source, and a project can be revoked independently.
   // Never return yesterday's 'passed' if a newer attempt raced this read.
   const sourceGuard=agentSourceGuard(company,!sequences&&app);
-  const proofGuard=!sequences&&checked?.fence;
+  const proofGuard=!sequences&&(leadCheck||checked)?.fence;
   if(!(await db.prepare('SELECT 1 '+guard.sql+sourceGuard.sql+(proofGuard?.sql||''))
     .bind(...guard.args,...sourceGuard.args,...(proofGuard?.args||[])).all()).results.length)return;
   // Never serialize SQL, identities, raw text or configuration fingerprints.
   const {watchKey,watchSource:binding,...coverage}=snapshot;
   const result={schemaVersion:1,company,demandId:String(id),demandVersion:record.version,timezone:'Asia/Shanghai',
-    asOf:today,active,coverage,...(checks?{checks}:{}),...(app&&principal&&!sequences?{availableCheck:offerCheck(app)}:{})};
+    asOf:today,active,coverage,...(includeLead?{leadEvidence}:{}),...(checks?{checks}:{}),...(app&&principal&&!sequences?{availableCheck:offerCheck(app)}:{})};
   // This private projection must never broaden a service's review.read scope.
   // Do not make a large or legacy observation a dependency of the reminder.
   let draft,labels;
-  if((sequences||prepare)&&checks?.some(c=>c.status==='ready')){
+  if((sequences||prepare)&&ready){
     draft=prepareReviewDraft(stage,run,coverage);
+    // Keep only an opaque binding. Never persist lead measurements in a
+    // reminder or show them without re-reading the current granted receipt.
+    if(draft&&app&&method==='ordinary'&&leadEvidence)
+      draft.leadBasis={binding:app.reviewCheck.binding,state:leadEvidence.state,receipt:leadEvidence.receipt||null,date:leadEvidence.date||null};
     if(prepare&&draft){
       const names=role=>(run.arms||[]).filter(v=>v.role===role).map(a=>a.name);
       labels={control:names('control'),treatment:names('treatment')};
     }
   }
-  return {result,guard,stamp:record.stamp,checkFence:checked?.fence,draft,labels};
+  return {result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence};
 }

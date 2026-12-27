@@ -145,6 +145,7 @@ test('verified quality never supplies missing paired days; withdrawal and an arr
     return batch(list);
   };
   await h.tick();assert.ok(intercepted);
+  assert.equal(h.sql('SELECT * FROM project_review_signals').length,1,'the raced correction keeps its own priority');
   assert.deepEqual(await h.feed(),[]);
   await h.submit();
   h.db.batch=async list=>{

@@ -63,6 +63,11 @@ test('one authorized receipt drives daily evidence, compact brief and history wi
   assert.equal(brief.receivedAt,a.receivedAt);
   assert.deepEqual(brief.leadReview,{attention:true,summary:r.summary});
   assert.doesNotMatch(JSON.stringify(brief),/leadDays|job-ref|模拟解释|groups|ratePoints|lead_guard/);
+  const signal=await h.client.attention('1');
+  assert.equal(signal.items[0].kind,'review');
+  assert.match(signal.items[0].summary,/普通 CPA 与有效 CPA 方向相反/);
+  assert.doesNotMatch(JSON.stringify(signal),/leadDays|threshold|连续 2 日|lead_guard|rollout/);
+  assert.match((await json(h.call(base+'analysis-results?view=attention&ids=1'))).items[0].summary,/连续 2 日/);
   const app=await h.client.evidence('1',id);
   assert.equal(app.leadReview.rule,undefined);
   assert.match(app.leadReview.gap,/未应用/);
@@ -184,4 +189,31 @@ test('project visibility and assistant access apply at read time',async t=>{
   await h.save({...h.row,visibility:'private'});
   assert.equal(await h.get(true),undefined);
   await assert.rejects(h.client.questions('1'),{status:404});
+});
+
+test('daily decimal costs that are exactly tied cannot create an opposite-direction risk',()=>{
+  const compare=(control,treatment,validA=1,validB=2)=>{
+    const b=analysis();
+    b.facts[0].values=values(control.reduce((x,y)=>x+y),treatment.reduce((x,y)=>x+y));
+    b.leadDays.forEach((d,i)=>{d.groups=values({spend:control[i],deep:1,valid:validA},{spend:treatment[i],deep:3,valid:validB});});
+    return evaluate(b,{guard:null}).leadReview;
+  };
+  const r=compare([100.01,100.01,100.01],[300.03,300.03,300.03]);
+  assert.equal(r.pairs[0].ordinary,0);
+  assert.equal(r.pairs[0].effective,50);
+  assert.equal(r.pairs[0].costConflict,false);
+  assert.equal(r.pairs[0].rateConflict,false);
+  assert.equal(r.attention,false);
+  const equal=compare([0.1,0.2,0.3],[0.6,0.9,0.3],1,3).pairs[0];
+  assert.deepEqual([equal.ordinary,equal.effective,equal.ratePoints],[0,0,0]);
+  const exactEffective=compare([0.2,0.1,0.6],[0.7,0.2,0.9]).pairs[0];
+  assert.equal(exactEffective.effective,0);
+  assert.equal(exactEffective.costConflict,false);
+  const tiny=compare([0.1,0.1,0.1],[0.3,0.3,0.29999999999999993]).pairs[0];
+  assert.ok(tiny.ordinary<0);assert.equal(tiny.costConflict,true);
+  assert.equal(compare([1e-8,2e-8,3e-8],[6e-8,9e-8,3e-8]).pairs[0].ordinary,0);
+  const scaled=compare([1,1e-318,1],[4,3e-318,2]).pairs[0];
+  assert.equal(scaled.ordinary,0);assert.equal(scaled.effective,50);
+  assert.equal(compare([0,0,0],[1,2,3]).pairs[0].ordinary,null);
+  assert.equal(compare([10,10,10],[0,0,0]).pairs[0].ordinary,-100);
 });

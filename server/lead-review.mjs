@@ -6,8 +6,41 @@ import '../dist/experiment-core.js';
 const day=86400000;
 const change=(a,b)=>a>0&&b!=null&&Number.isFinite(b/a*100)?(b-a)/a*100:null;
 const diff=(a,b)=>a!=null&&b!=null?b-a:null;
-const opposite=(a,b)=>a!=null&&b!=null&&a*b<0;
-const same=(a,b)=>a!=null&&b!=null&&a*b>0;
+const opposite=(a,b)=>a!=null&&b!=null&&(a<0&&b>0||a>0&&b<0);
+const same=(a,b)=>a!=null&&b!=null&&(a<0&&b<0||a>0&&b>0);
+
+// Compare totals before division. The scale cancels between arms. Work with
+// the decimal form of each observation, including scientific notation, so
+// exact ties do not turn into a cost reversal through repeated rounding.
+function spendUnits(days,ids){
+  const units=new Map(ids.map(id=>[id,0n]));
+  let scale=0;
+  for(const {groups} of days)for(const id of ids){
+    const [digits,power='0']=String(groups[id].spend).split('e');
+    const [whole,fraction='']=digits.split('.');
+    const exponent=Number(power)-fraction.length;
+    if(exponent<scale){
+      const factor=10n**BigInt(scale-exponent);
+      for(const [key,value] of units)units.set(key,value*factor);
+      scale=exponent;
+    }
+    units.set(id,units.get(id)+BigInt(whole+fraction)*10n**BigInt(exponent-scale));
+  }
+  return units;
+}
+
+function percentage(n,d){
+  if(!d)return null;
+  if(!n)return 0;
+  // The inputs are finite, but the common scale can exceed Number's
+  // range. Preserve the leading significant digits for the final division.
+  const ratio=Number(n*100n)/Number(d);
+  if(Number.isFinite(ratio)&&Number.isFinite(Number(d)))return ratio;
+  const a=(n<0n?-n:n).toString(),b=d.toString();
+  const mantissa=s=>Number(s[0]+'.'+s.slice(1,18));
+  const result=Number((mantissa(a)/mantissa(b))+'e'+(a.length-b.length+2));
+  return Number.isFinite(result)?(n<0n?-result:result):null;
+}
 const issue=row=>row.unlinked!==0||row.duplicates!==0||row.conflicts!==0;
 
 // Rollout plans belong to the protected assistant. Only the authorized web
@@ -50,7 +83,7 @@ function crossing(window,guard,control,treatment){
   })?'crossed':'not_crossed';
 }
 
-export function leadReview(a,{guard,now=Date.now(),current=true,brief=false}={}){
+export function leadReview(a,{guard,now=Date.now(),current=true,brief=false,limit=32}={}){
   if(a.scope.did)return;
   const measures=leadMeasures(a);
   if(!measures)return;
@@ -58,11 +91,20 @@ export function leadReview(a,{guard,now=Date.now(),current=true,brief=false}={})
   const {values,ambiguous}=measures;
   const through=new Date(now+28800000-day).toISOString().slice(0,10);
   const window=!current?'历史回执，仅供回看':eligibility(a,guard,through);
+  const spend=a.leadDays?spendUnits(a.leadDays,a.scope.armIds):null;
   const pairs=[];
   for(const {id:control} of a.arms.filter(x=>x.role==='control')){
     for(const {id:treatment} of a.arms.filter(x=>x.role==='treatment')){
       const c=values[control],t=values[treatment];
-      const ordinary=change(c.cpa,t.cpa),effective=change(c.validCpa,t.validCpa),ratePoints=diff(c.rate,t.rate);
+      const costChange=(key,count)=>{
+        if(!spend)return change(c[key],t[key]);
+        if(!c[count]||!t[count])return null;
+        const initial=spend.get(control)*BigInt(t[count]);
+        return percentage(spend.get(treatment)*BigInt(c[count])-initial,initial);
+      };
+      const ordinary=costChange('cpa','deep'),effective=costChange('validCpa','valid_leads');
+      const ratePoints=spend?percentage(BigInt(t.valid_leads)*BigInt(c.deep)-BigInt(c.valid_leads)*BigInt(t.deep),
+        BigInt(c.deep)*BigInt(t.deep)):diff(c.rate,t.rate);
       const costConflict=opposite(ordinary,effective),rateConflict=same(ordinary,ratePoints);
       const status=Array.isArray(window)?crossing(window,guard,control,treatment):'insufficient';
       pairs.push({control,treatment,ordinary,effective,ratePoints,costConflict,rateConflict,status});
@@ -84,6 +126,6 @@ export function leadReview(a,{guard,now=Date.now(),current=true,brief=false}={})
   if(brief)return {attention,summary};
   const eligible=Array.isArray(window);
   const gap=eligible?(pairs.some(p=>p.status==='insufficient')?'部分组缺有效基数、消耗或深转化不足':''):window;
-  return {attention,summary,pairCount:pairs.length,pairs:pairs.sort((a,b)=>rank(a)-rank(b)).slice(0,32),gap,
+  return {attention,summary,pairCount:pairs.length,pairs:pairs.sort((a,b)=>rank(a)-rank(b)).slice(0,Math.min(64,limit)),gap,
     ...(eligible?{rule:{through,direction:guard.direction,threshold:guard.threshold,days:guard.days,minDeep:guard.minDeep||0}}:{})};
 }

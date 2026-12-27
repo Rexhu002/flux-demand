@@ -159,10 +159,9 @@ export function citationStatus(currentState,version,currentVersion,pending,revis
 // snapshot. A warning is contextual, never a new state for a later decision.
 export const pointsAtEdition=(m,d)=>`((${m}.payload->>'$.doc.id'=${d}.document AND ${m}.payload->>'$.doc.version'=${d}.edition)
   OR (${m}.payload->>'$.verificationDoc.id'=${d}.document AND ${m}.payload->>'$.verificationDoc.version'=${d}.edition))`;
-export function earlierEvidence(page,enabled=true){
-  if(!enabled)return 'warnings AS (SELECT NULL origin,NULL payload,0 partial WHERE 0)';
+export function priorEvidencePaths(page,start=0){
   return `prior_refs(origin,seq,depth) AS (
-    SELECT DISTINCT seq,seq,0 FROM ${page}
+    SELECT DISTINCT seq,seq,${start} FROM ${page}
     UNION SELECT q.origin,m.seq,q.depth+1
       FROM prior_refs q CROSS JOIN project_memory d ON d.seq=q.seq
       CROSS JOIN project_links l INDEXED BY linked_project_parents
@@ -173,7 +172,11 @@ export function earlierEvidence(page,enabled=true){
       CROSS JOIN project_memory m ON m.seq=c.source_seq AND m.company=l.company AND m.demand=CAST(l.parent AS INTEGER)
         AND m.detached=0 AND m.private_to=''
       WHERE q.depth<33
-    ), prior_heads AS MATERIALIZED (
+    )`;
+}
+export function earlierEvidence(page,enabled=true){
+  if(!enabled)return 'warnings AS (SELECT NULL origin,NULL payload,0 partial WHERE 0)';
+  return `${priorEvidencePaths(page)}, prior_heads AS MATERIALIZED (
       SELECT q.origin,q.depth,p.project,p.version,p.data->>'$.title' title,m.thread,m.revision,h.state,h.revision head,
         ${decisionEvidenceState(true)} pending,EXISTS(SELECT 1 FROM project_corrections x
           WHERE x.company=m.company AND x.memory_seq=${correctionEdition}) revised
