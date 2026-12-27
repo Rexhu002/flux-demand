@@ -1263,7 +1263,7 @@ globalThis.ProjectBrief=(()=>{
     for(const key of list){
       const p=scope.picks.get(key);
       if(!p)continue;
-      scope.recheck.set(key,{key:p.key,receipt:p.receipt,page:p.page,position:p.position,label:p.label,reason});
+      scope.recheck.set(key,{key:p.key??key,page:p.page,position:p.position,reason});
       scope.picks.delete(key);
     }
   }
@@ -1525,6 +1525,7 @@ globalThis.ProjectBrief=(()=>{
   }
   function scopeBrowserInnerHtml(item,scope){
     const {work:{row},baseCards,questionTotal:total}=item;
+    if(!(total>0))return '<p class="vb-scope-all-note">当前分段暂无可用题。</p>';
     if(total<=4)return '<p class="vb-scope-all-note">当前分段共 '+total+' 题，已全部纳入草稿。</p>';
     const baseKeySet=new Set(baseCards.map(c=>c.key));
     if(scope?.legacy422){
@@ -1602,9 +1603,9 @@ globalThis.ProjectBrief=(()=>{
         recheckList.map(entry=>{
           const maxPage=Math.max(1,Math.ceil(total/briefPageSize));
           const jumpPage=entry.page>=1?Math.min(entry.page,maxPage):1;
+          const loc=[entry.page>=1?'原第 '+entry.page+' 页':'',entry.position>=1?'原第 '+entry.position+' 题':''].filter(Boolean).join(' · ');
           return '<div class="vb-scope-recheck-row"><div>'+
-            (entry.position?'<span class="vb-scope-pos">原第 '+entry.position+' 题</span> ':'')+
-            '<b>'+esc(entry.label||entry.key.slice(0,8))+'</b>'+
+            (loc?'<span class="vb-scope-pos">'+esc(loc)+'</span> ':'')+
             '<small>'+esc(entry.reason)+'</small></div><div class="v-tools">'+
             (total>4&&!scope.legacy422?'<button type="button" class="v-link" data-vb-scope-op="page" data-vb-scope-row="'+row.id+'" data-vb-scope-page="'+jumpPage+'">查看第 '+jumpPage+' 页</button>':'')+
             '<button type="button" class="outline" data-vb-scope-op="dismiss-recheck" data-vb-scope-row="'+row.id+'" data-vb-scope-key="'+esc(entry.key)+'">移除</button></div></div>';
