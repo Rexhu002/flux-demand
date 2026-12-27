@@ -97,7 +97,7 @@ export async function workspaceAnalysis(db,scope,selection,onVerified){
 async function publicAnalysis(review,selection,onVerified){
   const {projected,result:{coverage:c,asOf,demandVersion}}=review;
   if(projected.state)return projected;
-  onVerified?.(review.stamp,demandVersion);
+  onVerified?.(review.stamp,demandVersion,await agentDigest([projected.armVersion,c.versions]));
   const {groupOptions,selected,armVersion}=projected;
   const defaults=facts(c,review.comparison);
   // Fingerprint the comparison and scope. Updating only a project document

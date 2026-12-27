@@ -6,7 +6,10 @@ import {reviewFence} from './experiment-review.mjs';
 import {sharedProjects} from './project-history.mjs';
 import {readWorkspaceProject} from './workspace-projects.mjs';
 import {workspaceInput,workspaceAnswer} from './workspace-threads.mjs';
-import {planPrd} from './workspace-prd.mjs';
+import {planPrd,prdRewriteLine} from './workspace-prd.mjs';
+import {workspaceVersions,retainedPrd} from './workspace-versions.mjs';
+import {matchesAnalysisBlock} from './workspace-quote.mjs';
+import {listPrdAnalyses,analysisInsertion,analysisInterpretation} from './workspace-citations.mjs';
 import {workspaceReport} from './workspace-report.mjs';
 
 const reply=data=>Response.json(data,{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -19,7 +22,7 @@ const isObject=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const only=(x,keys)=>isObject(x)&&Object.keys(x).every(k=>keys.includes(k));
 const stable=value=>globalThis.ProjectDocs.stable(value);
 const profileVersion='COALESCE((SELECT version FROM company_profiles WHERE id=?),0)';
-const action={create:'新建',edit:'编辑',replace:'替换原文',append:'追加',rename:'重命名',restore:'恢复上版',archive:'归档',unarchive:'取消归档'};
+const action={create:'新建',edit:'编辑',replace:'替换原文',append:'追加',rename:'重命名',restore:'恢复版本',refresh:'更新实验引用',archive:'归档',unarchive:'取消归档'};
 
 async function readRow(db,scope,id,full){
   if(!positive(id))invalid();
@@ -41,31 +44,41 @@ async function listPlans(db,scope,query){
   return reply({projectId,projectVersion:version,items});
 }
 
-async function resolvedSource(db,scope,project,source,change){
-  if(source===undefined)return {change};
+async function resolvedSource(db,scope,project,source,change,doc){
+  if(change.operation==='refresh'||source?.type==='analysis'&&only(source,['type','selection']))
+    return analysisInsertion(db,scope,project,change,source,doc);
+  if(source===undefined){
+    if(change.operation==='restore'&&change.priorVersion!==undefined){
+      const edition=await retainedPrd(db,scope,project,change.id,change.priorVersion);
+      return {change,edition,evidence:{type:'edition',version:edition.version,updated:edition.updated}};
+    }
+    return {change};
+  }
   const field={create:'body',append:'text',replace:'after'}[change.operation];
   if(!field||Object.hasOwn(change,field)||!isObject(source))invalid();
-  if(source.type==='analysis'&&only(source,['type','selection'])){
-    const {stamp,report}=await workspaceReport(db,scope,project,source.selection);
-    if(!report.analysis.summary)fail(409,'暂时没有完整的对比结果，请先核对数据缺口。');
-    return {change:{...change,[field]:report.markdown},assistant:'local',stamp,
-      evidence:{type:'analysis',selection:report.selection,dataVersion:report.analysis.dataVersion}};
-  }
   if(source.type!=='turn'||!only(source,['type','threadId','revision']))invalid();
   const {turn,guard}=await workspaceAnswer(db,scope,source.threadId,source.revision,project);
   const {evidence}=turn;
   let stamp,text=turn.answer;
+  if(evidence.rewrite){
+    const target=evidence.rewrite;
+    if(target.projectId!==project.id||target.id!==change.id||target.version!==change.version||
+      change.operation!=='replace'||doc?.kind!=='方案'||doc.archived||doc.version!==target.version||
+      prdRewriteLine(doc.body,target.line)!==change.before)conflict();
+    if(/[\r\n]/.test(text)||!prdRewriteLine(text,1))
+      fail(409,'模型返回的内容不适合直接改写一行，请核对后手工修改。');
+  }
   if(evidence.includeAnalysis){
     if(evidence.selection?.projectId!==project.id||!evidence.analysis?.dataVersion)conflict();
     const result=await workspaceReport(db,scope,project,evidence.selection,true);
     if(result.report.analysis.dataVersion!==evidence.analysis.dataVersion)conflict();
     stamp=result.stamp;
     if(change.operation!=='replace')
-      text=result.report.markdown+'\n\n### 模型解读（待人工核对）\n'+turn.answer;
+      text=await analysisInterpretation(db,scope,project,doc,result.report,turn.answer);
   }
   // Never copy the prompt, private file contents or the rest of the thread.
   return {change:{...change,[field]:text},assistant:'company',guard,stamp,
-    evidence:{type:'turn',revision:turn.revision,createdAt:turn.createdAt,dataVersion:evidence.analysis?.dataVersion||null}};
+    evidence:{type:'turn',revision:turn.revision,createdAt:turn.createdAt,...(evidence.rewrite?{rewrite:evidence.rewrite}:{}),dataVersion:evidence.analysis?.dataVersion||null}};
 }
 
 // Check current visibility, the exact project version and, where applicable,
@@ -84,7 +97,7 @@ function writeGuard(scope,project,resolved,preview,until){
   }
   if(resolved.guard){sql+=resolved.guard.sql;args.push(...resolved.guard.args);}
   const refs=[...new Set([previousVersion,version])].filter(positive).map(v=>[key,id,v]);
-  return {sql,args,refs};
+  return {sql,args,refs,quote:resolved.quote};
 }
 
 async function documentChange(db,scope,input){
@@ -112,14 +125,17 @@ async function documentChange(db,scope,input){
   const at=approval?.at||new Date().toISOString();
   const identified=change.operation==='create'&&!Object.hasOwn(change,'id')?
     {...change,id:approval?.id||crypto.randomUUID()}:change;
-  const current=source===undefined?project:await readWorkspaceProject(db,scope,projectId);
+  const current=source===undefined&&change.operation!=='refresh'?project:await readWorkspaceProject(db,scope,projectId);
   if(current?.version!==projectVersion)conflict();
-  const resolved=await resolvedSource(db,scope,current,source,identified);
-  const {docs,preview}=planPrd(row.projectDocs,resolved.change,{at,assistant:resolved.assistant});
+  const original=row.projectDocs?.find(d=>d.id===identified.id);
+  const resolved=await resolvedSource(db,scope,current,source,identified,original);
+  const {docs,preview}=planPrd(row.projectDocs,resolved.change,{at,assistant:resolved.assistant,edition:resolved.edition});
+  if(resolved.quote&&!await matchesAnalysisBlock(preview.body,resolved.quote.proof))
+    fail(409,'分析须单独成段，不能插入行内、代码块或既有解读之前。请改用文末追加。');
+  if(change.operation==='refresh')preview.operation='refresh';
   const {id,version}=preview;
-  const original=row.projectDocs?.find(d=>d.id===id);
   const links=new Set([...globalThis.ProjectDocs.localLinks(original?.body||''),
-    ...(change.operation==='restore'?globalThis.ProjectDocs.localLinks(original?.previous?.body||''):[])]);
+    ...(change.operation==='restore'?globalThis.ProjectDocs.localLinks((resolved.edition||original?.previous)?.body||''):[])]);
   for(const link of globalThis.ProjectDocs.localLinks(preview.body)){
     if(!links.has(link))fail(400,'如需新增项目内部引用，请在项目编辑器核对来源版本。');
   }
@@ -134,7 +150,7 @@ async function documentChange(db,scope,input){
   writer={...actor,requestFingerprint:writer.requestFingerprint,
     workspaceAuthoring:writeGuard(scope,project,resolved,preview,Date.parse(at)+900000)};
   await hydrateSidDaily(db,company==='default'?null:company,[row]);
-  const note=action[change.operation]+' · 方案「'+preview.title+'」v'+version+
+  const note=action[change.operation]+(preview.priorVersion?' v'+preview.priorVersion:'')+' · 方案「'+preview.title+'」v'+version+
     (source?.type==='analysis'?' · 引用实验分析':source?' · 引用已确认的模型回答':'');
   const next={...row,updated:at,projectDocs:docs,logs:[...row.logs,{at,text:note}]};
   const patch={revision:0,demandVersion:projectVersion,changes:[{c:'demands',k:String(projectId),v:next}]};
@@ -150,7 +166,12 @@ export async function workspaceAuthoring(request,db,scope){
   const url=new URL(request.url),plans=url.pathname==='/api/workspace-prds';
   if(scope.actor.managementRole!==globalThis.FlowTeam.superRole)fail(403,'请使用本人有助理权限的账号。');
   if(plans&&scope.actor.historyPolicy?.documents!==true)fail(403,'当前空间未启用项目文档。');
-  if(plans&&request.method==='GET')return listPlans(db,scope,url.searchParams);
+  if(plans&&request.method==='GET'){
+    const view=url.searchParams.get('view');
+    if(view==='versions'||view==='compare')return reply(await workspaceVersions(db,scope,url.searchParams));
+    if(view==='analyses')return reply(await listPrdAnalyses(db,scope,url.searchParams));
+    return listPlans(db,scope,url.searchParams);
+  }
   if(request.method!=='POST')fail(405,'请使用 POST。');
   if([...url.searchParams.keys()].some(k=>k!=='company'))invalid();
   const input=await workspaceInput(request,plans?256*1024:32*1024);

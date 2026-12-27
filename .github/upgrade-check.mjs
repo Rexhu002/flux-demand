@@ -154,6 +154,46 @@ async function checkAnalysisUpgrade(){
   });
   console.log('PASS unlabelled v1 question, notified change and personal acknowledgement survive downgrade and re-upgrade');
 }
+// V3.1 Markdown lacked scoped quote receipts. Upgrading must not fabricate a
+// receipt for it. A downgrade can still read a new quotation as ordinary text.
+async function checkPrdUpgrade(){
+  const path=join(scratch,'prd.sqlite'),endpoint='/api/workspace-prds';
+  const list=endpoint+'?view=analyses&projectId=1&id=plan';
+  const read='/api/workspace-projects?view=document&projectId=1&id=plan&version=';
+  const {experiment,day}=await import(pathToFileURL(join(oldDir,'tests/review-fixture.mjs')));
+  const {doc}=await import(pathToFileURL(join(oldDir,'tests/history-fixture.mjs')));
+  const insert=async(app,version,selection)=>{
+    const input={projectId:1,change:{operation:'append',version,id:'plan'},source:{type:'analysis',selection}};
+    const {approval,preview}=await app.api(endpoint,{op:'preview',...input});
+    await app.api(endpoint,{op:'apply',...input,approval,eventId:crypto.randomUUID(),confirmed:true});
+    return preview.body;
+  };
+  const old=await open(oldDir,path);
+  let first,second;
+  try{
+    const row={...experiment({did:false}),projectDocs:[doc]};
+    await old.api('/api/workspace',{revision:0,changes:[{c:'demands',k:'1',v:row}]});
+    first=await insert(old,1,{});
+  }finally{old.close();}
+  const upgraded=await open(newDir,path);
+  try{
+    assert.deepEqual((await upgraded.api(list)).items,[]);
+    assert.equal((await upgraded.api(read+2)).document.text,first);
+    second=await insert(upgraded,2,{excluded:[day(6)]});
+    assert.ok(second.startsWith(first));
+  }finally{upgraded.close();}
+  const rollback=await open(oldDir,path);
+  try{assert.equal((await rollback.api(read+3)).document.text,second);}
+  finally{rollback.close();}
+  const reopened=await open(newDir,path);
+  try{
+    const {items}=await reopened.api(list);
+    assert.deepEqual(items.map(item=>item.version),[3]);
+    assert.deepEqual(items[0].selection.excluded,[day(6)]);
+    assert.equal((await reopened.api(read+2)).document.text,first);
+  }finally{reopened.close();}
+  console.log('PASS V3.1 PRD text, scoped V3.2 quote, rollback and re-upgrade');
+}
 try{
   mkdirSync(oldDir);mkdirSync(newDir);
   execFileSync('git',['merge-base','--is-ancestor',baseline,'HEAD'],{cwd:root});
@@ -163,6 +203,7 @@ try{
   execFileSync(process.execPath,['scripts/package.mjs'],{cwd:root});
   execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
   if(baseline.startsWith('f6a57ac'))await checkAnalysisUpgrade();
+  if(baseline.startsWith('4f719b214908'))await checkPrdUpgrade();
   const old=await open(oldDir);
   let before;
   try{

@@ -33,6 +33,13 @@ function terminal(answer,service){
   }
   return {env,calls,text:()=>out.join(''),run:(...args)=>desk(args,{env,input,output,fetcher})};
 }
+function personalDesk(h){
+  return answer=>{
+    const c=terminal(answer,(url,init)=>workbenchApi(new Request(url,init),h.db,h.env,'',owner));
+    c.env.FLOWDESK_DESK_COMPANY='default';
+    return c;
+  };
+}
 async function files(t){
   const dir=await mkdtemp(join(tmpdir(),'desk-'));
   t.after(()=>rm(dir,{force:true,recursive:true}));
@@ -81,6 +88,93 @@ test('all desk writes default to preview, never print the approval, and pass ref
   assert.doesNotMatch(h.text(),/example|\x1b|\u202e/);
 });
 
+test('desk shows retained versions, a bounded diff and an explicit next-page cursor without making a change',async()=>{
+  const h=terminal(undefined,url=>{
+    const from={version:2,title:'原方案'},to={version:5,title:'新方案'};
+    return Response.json(url.searchParams.get('view')==='versions'?
+      {items:[{...to,current:true,assistant:'company'},{...from,current:false}],before:2}:
+      {from,to,diff:{line:4,removed:'原句',added:'新句',removedLines:8,addedLines:9,truncated:true}});
+  });
+  await h.run('versions','7','plan','6');
+  await h.run('compare','7','plan','2','5');
+  assert.equal(h.calls.length,2);
+  assert.ok(h.calls.every(c=>c.init.method==='GET'));
+  assert.equal(h.calls[0].url.searchParams.get('before'),'6');
+  assert.equal(h.calls[1].url.searchParams.get('from'),'2');
+  assert.equal(h.calls[1].url.searchParams.get('to'),'5');
+  assert.match(h.text(),/v5\t当前[\s\S]*含公司 AI 内容[\s\S]*v2\t历史[\s\S]*versions 7 plan 2/);
+  assert.match(h.text(),/v2 原方案 → v5 新方案[\s\S]*第 4 行[\s\S]*节选[\s\S]*原句[\s\S]*新句/);
+});
+
+test('desk requires an explicit version for refresh, and only restores an older revision after confirmation',async()=>{
+  const h=terminal('SAVE');
+  await assert.rejects(h.run('refresh','7','plan','3'));
+  await assert.rejects(h.run('refresh','7','plan','3','4'));
+  await assert.rejects(h.run('restore','7','plan','3','3'));
+  assert.equal(h.calls.length,0);
+  await h.run('restore','7','plan','3','1','--confirm');
+  await h.run('restore','7','plan','3');
+  await h.run('refresh','7','plan','3','3');
+  assert.deepEqual(h.calls.map(c=>c.body.op),['preview','apply','preview','preview']);
+  const change={id:'plan',version:3,operation:'restore'};
+  assert.deepEqual(h.calls[1].body.change,{...change,priorVersion:1});
+  assert.deepEqual(h.calls[2].body.change,change);
+  assert.deepEqual(h.calls[3].body.change,{...change,operation:'refresh',priorVersion:3});
+  assert.match(h.text(),/按 v1 的内容[\s\S]*输入 SAVE/);
+});
+
+test('desk quotes prints a separate refresh preview for each reference without triggering a write',async()=>{
+  const selection={segment:1,source:'workspace',method:'ordinary',metric:'cost',placements:['卡片'],excluded:[day(6)]};
+  const h=terminal(undefined,()=>Response.json({id:'plan',projectId:7,version:5,
+    items:[{version:2,dataVersion:'first',selection},{version:4,dataVersion:'next',selection:{...selection,method:'did'}}]}));
+  await h.run('quotes','7','plan');
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].url.searchParams.get('view'),'analyses');
+  assert.equal(h.calls[0].init.method,'GET');
+  assert.match(h.text(),/普通实验[\s\S]*卡片[\s\S]*排除 2025-01-06[\s\S]*refresh 7 plan 5 2[\s\S]*DID[\s\S]*refresh 7 plan 5 4/);
+});
+
+test('desk refreshes one selected analysis, compares saved versions and restores an exact older edition',async t=>{
+  const h=await historyFixture(t);
+  await h.save({...experiment({did:false}),projectDocs:[doc]});
+  const openDesk=personalDesk(h);
+  const {json}=await files(t);
+  await writeFile(json,JSON.stringify({excluded:[day(6)]}));
+  await openDesk('SAVE').run('append-analysis','1','plan','1',json,'--confirm');
+  const listing=openDesk();
+  await listing.run('quotes','1','plan');
+  assert.match(listing.text(),/排除 2025-01-06[\s\S]*refresh 1 plan 2 2/);
+  const unchanged=openDesk('SAVE');
+  await unchanged.run('refresh','1','plan','2','2','--confirm');
+  assert.match(unchanged.text(),/已是最新结果/);
+  assert.equal(unchanged.calls.length,1);
+  assert.equal(unchanged.calls[0].body.op,'preview');
+  const [row]=(await h.api('/api/workspace')).records.demands;
+  const original=row.projectDocs[0].body;
+  row.sidDaily.find(s=>s.date===day(5)&&s.sid===row.experimentArms[1].sid).spend+=6;
+  await h.save(row);
+  const preview=openDesk(),args=['refresh','1','plan','2','2'];
+  await preview.run(...args);
+  assert.match(preview.text(),/仅更新来自 v2[\s\S]*仅预览/);
+  assert.equal(preview.calls.length,1);
+  await openDesk('SAVE').run(...args,'--confirm');
+  const history=openDesk();
+  await history.run('versions','1','plan');
+  await history.run('compare','1','plan','2','3');
+  assert.match(history.text(),/v3\t当前[\s\S]*v2\t历史[\s\S]*v1\t历史[\s\S]*新增或替换的正文/);
+  const current=async()=>(await h.api('/api/workspace')).records.demands[0].projectDocs[0];
+  const updated=await current();
+  assert.ok(updated.body.includes(day(6)));
+  assert.notEqual(updated.body,original);
+  await openDesk('SAVE').run('restore','1','plan','3','1','--confirm');
+  const restored=await current();
+  assert.equal(restored.version,4);
+  assert.equal(restored.body,doc.body);
+  const retained=openDesk();
+  await retained.run('read','1','plan','2');
+  assert.equal(retained.text(),original);
+});
+
 test('desk apply requires a terminal and exact human confirmation after preview',async()=>{
   const args=['archive','7','plan','1','--confirm'];
   const pipe=terminal();
@@ -126,15 +220,12 @@ test('suggest checks a unique excerpt, requires SEND before any model request an
   const body='未选段落\r\n  观察线索\r\n重复\r\n重复';
   await h.save(project(7,{projectDocs:[{...doc,body}]}));
   const sent=[];
+  let proposed='观察有效线索变化';
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     sent.push({url,body:init.body});
-    return Response.json(url.endsWith('/models')?{data:[{id:'demo'}]}:{choices:[{message:{content:'观察有效线索变化'}}]});
+    return Response.json(url.endsWith('/models')?{data:[{id:'demo'}]}:{choices:[{message:{content:proposed}}]});
   });
-  const openDesk=answer=>{
-    const cli=terminal(answer,(url,init)=>workbenchApi(new Request(url,init),h.db,h.env,'',owner));
-    cli.env.FLOWDESK_DESK_COMPANY='default';
-    return cli;
-  };
+  const openDesk=personalDesk(h);
   const args=['suggest','7','plan','1','2','demo','说清楚观察什么'];
   await assert.rejects(openDesk().run(...args),/交互终端/);
   await assert.rejects(openDesk('SEND').run(...args.with(4,'3')),/唯一/);
@@ -159,6 +250,61 @@ test('suggest checks a unique excerpt, requires SEND before any model request an
   const {document}=await h.api('/api/workspace-projects?view=document&projectId=7&id=plan&version=2');
   assert.equal(document.text,body.replace('  观察线索','观察有效线索变化'));
   assert.equal(document.assistant,'company');
+  const firstAsk=saved.calls.find(c=>c.body?.op==='ask').body;
+  assert.deepEqual(firstAsk.excerpt,{type:'document',projectId:7,id:'plan',version:1,lines:[2]});
+  assert.equal(firstAsk.rewrite,undefined);
+  proposed='观察每周去重有效线索数';
+  const revised=openDesk(['SEND','SAVE']);
+  await revised.run(...args.with(3,'2').with(6,'补充周期和去重规则'),'--confirm');
+  const secondAsk=revised.calls.find(c=>c.body?.op==='ask').body;
+  assert.deepEqual(secondAsk.rewrite,{projectId:7,id:'plan',version:2,line:2});
+  assert.equal(secondAsk.excerpt,undefined);
+  assert.equal(revised.calls.at(-1).body.change.before,'观察有效线索变化');
+  assert.doesNotMatch(sent.at(-1).body,/未选段落|重复/);
+  const latest=await h.api('/api/workspace-projects?view=document&projectId=7&id=plan&version=3');
+  assert.equal(latest.document.text,body.replace('  观察线索',proposed));
+  assert.equal(latest.document.assistant,'company');
+});
+
+test('desk can continue editing generated prose without submitting a whole PRD, an analysis snapshot or a fact excerpt',async t=>{
+  const h=await historyFixture(t,{env:{ONE_API_BASE_URL:'https://model.example',ONE_API_KEY:'mock'}});
+  const lines=['仅本文可见','## 实验分析 · 第 1 段','分析中保留的原句','数据版本 `'+'a'.repeat(64)+'`',
+    '  先核对线索','~~~','代码片段','~~~','密码：示例','> 引用段'];
+  const body=lines.join('\r\n');
+  await h.save(project(7,{projectDocs:[{...doc,body,assistant:'company'}]}));
+  const sent=[];
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    if(init.body)sent.push(init.body);
+    return Response.json(url.endsWith('/models')?{data:[{id:'demo'}]}:{choices:[{message:{content:'核对有效线索数量'}}]});
+  });
+  const cli=personalDesk(h);
+  const args=['suggest','7','plan','1','5','demo','更具体','--confirm'];
+  for(const n of ['3','7','9','10']){
+    const blocked=cli('SEND');
+    await assert.rejects(blocked.run(...args.with(4,n)),/唯一/);
+    assert.ok(blocked.calls.every(c=>c.init.method==='GET'));
+  }
+  const cancelled=cli('no');
+  await cancelled.run(...args);
+  assert.match(cancelled.text(),/仅改写第 5 行[\s\S]*先核对线索[\s\S]*输入 SEND/);
+  assert.equal(sent.length,0);
+  const saved=cli(['SEND','SAVE']);
+  await saved.run(...args);
+  assert.equal(sent.length,1);
+  assert.match(sent[0],/先核对线索/);
+  assert.doesNotMatch(sent[0],/仅本文可见|分析中保留的原句|代码片段|密码/);
+  const turns=saved.calls.filter(c=>c.body?.model);
+  assert.equal(turns.length,2);
+  for(const {body:b} of turns){
+    assert.equal(b.excerpt,undefined);
+    assert.deepEqual(b.rewrite,{projectId:7,id:'plan',version:1,line:5});
+  }
+  const applied=saved.calls.at(-1).body;
+  assert.deepEqual(applied.change,{operation:'replace',id:'plan',version:1,before:'  先核对线索'});
+  assert.equal(applied.source.type,'turn');
+  const {document}=await h.api('/api/workspace-projects?view=document&projectId=7&id=plan&version=2');
+  assert.equal(document.text,body.replace(lines[4],'核对有效线索数量'));
+  assert.equal(document.assistant,'company');
 });
 
 test('a person can discuss filtered and default observations, then separately confirm the answer into a PRD',async t=>{
@@ -169,11 +315,7 @@ test('a person can discuss filtered and default observations, then separately co
     if(init.body)sent.push(JSON.parse(init.body));
     return Response.json(url.endsWith('/models')?{data:[{id:'demo'}]}:{choices:[{message:{content:'核对异常日和样本结构。'}}]});
   });
-  const openDesk=answer=>{
-    const cli=terminal(answer,(url,init)=>workbenchApi(new Request(url,init),h.db,h.env,'',owner));
-    cli.env.FLOWDESK_DESK_COMPANY='default';
-    return cli;
-  };
+  const openDesk=personalDesk(h);
   const {json}=await files(t);
   await writeFile(json,JSON.stringify({excluded:[day(6)]}));
   const args=['interpret','1','demo','排除当天影响多大？',json];

@@ -140,3 +140,43 @@ test('workspace client keeps experiment analysis read-only and never infers PRD 
     ['/api/workspace-prds?company=west','POST',{op:'apply',...apply}]
   ]);
 });
+
+test('workspace PRD history, comparisons and refreshable references are separate read-only requests',async()=>{
+  const calls=[];
+  const c=workspaceClient({company:'west',fetcher:async(path,{method,body})=>{
+    calls.push([path,method,body]);
+    return Response.json({});
+  }});
+  const plan={projectId:7,id:'plan'};
+  await assert.rejects(c.listPrdVersions({...plan,view:'analyses'}),{code:'invalid_input'});
+  await assert.rejects(c.listPrdVersions({...plan,before:0}),{code:'invalid_input'});
+  await assert.rejects(c.comparePrdVersions({...plan,from:2}),{code:'invalid_input'});
+  await assert.rejects(c.listPrdAnalyses({...plan,op:'apply'}),{code:'invalid_input'});
+  assert.equal(calls.length,0);
+  await c.listPrdVersions({...plan,limit:2,before:5});
+  await c.comparePrdVersions({...plan,from:1,to:3});
+  await c.listPrdAnalyses(plan);
+  assert.deepEqual(calls,[
+    ['/api/workspace-prds?company=west&view=versions&projectId=7&id=plan&limit=2&before=5','GET',undefined],
+    ['/api/workspace-prds?company=west&view=compare&projectId=7&id=plan&from=1&to=3','GET',undefined],
+    ['/api/workspace-prds?company=west&view=analyses&projectId=7&id=plan','GET',undefined]
+  ]);
+});
+
+test('a rewrite turn sends a single line pointer only, without mixing excerpts, drafts or history',async()=>{
+  const calls=[];
+  const c=workspaceClient({fetcher:async(path,{body})=>{
+    calls.push(JSON.parse(body));
+    return Response.json({});
+  }});
+  const rewrite={projectId:7,id:'plan',version:2,line:4};
+  const turn={id:'thread',revision:1,model:'sample',question:'改写',rewrite};
+  for(const bad of [{includeDraft:true},{includeNextStep:true},{includeAnalysis:true},{includeHistory:true},
+    {excerpt:{type:'document'}},{rewrite:{...rewrite,text:'原文'}},{rewrite:{...rewrite,line:[4,5]}}])
+    await assert.rejects(c.preview({...turn,...bad}),{code:'invalid_input'});
+  assert.equal(calls.length,0);
+  await c.preview(turn);
+  const confirmed={...turn,token:'preview',eventId:'one-rewrite'};
+  await c.ask(confirmed);
+  assert.deepEqual(calls,[{op:'preview',...turn},{op:'ask',...confirmed}]);
+});
