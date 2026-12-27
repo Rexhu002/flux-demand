@@ -73,6 +73,8 @@ export async function copyRuntime(base,ui,dest,{persistent=false}={}){
   await directory('drizzle',/^\d+_[a-z0-9_]+\.sql$/);
   await directory('scripts',/^(web-assets|baseline)\.mjs$/);
   await directory('adapters/project',/^(client|contract)\.mjs$/);
+  if(declared.has('!adapters/workspace/client.mjs'))
+    await directory('adapters/workspace',/^client\.mjs$/);
   await directory('dist',/^[a-z0-9-]+\.(?:js|css|html)$/,ui);
   await writeFile(join(dest,'dist','workspace.md'),`---
 company: ${persistent?'流策本机试用 · 模拟数据':'模拟联调空间'}
@@ -259,7 +261,7 @@ export async function provision({url,root,token,password,signal,scenario,sampleM
   return {request,action,summary,links,list,select,scenario};
 }
 
-export async function run({base=process.cwd(),ui=base,scale=false,signal=new AbortController().signal},callback){
+export async function run({base=process.cwd(),ui=base,scale=false,workspace=false,signal=new AbortController().signal},callback){
   if(+process.versions.node.split('.')[0]!==24)throw Error('请使用 Node.js 24。');
   const dir=await mkdtemp(join(tmpdir(),'flowdesk-sample-')),root=join(dir,'work');
   const password=randomUUID(),token=randomUUID();
@@ -278,7 +280,11 @@ export async function run({base=process.cwd(),ui=base,scale=false,signal=new Abo
     const port=/^Flowdesk listening on 127\.0\.0\.1:(\d+)$/m.exec(String(line))?.[1];
     if(!port)throw Error('本地服务未能启动。请检查 Node 24、后端版本和本地网页资源。');
     const url='http://127.0.0.1:'+port;
-    const tools=await provision({url,root,password,token,signal,scenario});
+    const tools=await provision({url,root,password,token,signal,scenario,sampleMember:workspace});
+    if(workspace){
+      const {prepareTrial}=await import('./workspace-trial.mjs');
+      tools.trial=await prepareTrial({root,url,password,signal,request:tools.request,projectId:Number(target)});
+    }
     await callback({...tools,url,password});
   }finally{
     if(child?.pid&&child.exitCode===null&&child.signalCode===null){
@@ -331,12 +337,12 @@ export async function exercise({action,summary,list,select,request,scenario}){
   assert.equal((await request(dbRoute)).revision,version);
 }
 
-async function interactive({url,password,action,summary,links,list},signal){
+async function interactive({url,password,action,summary,links,list,trial},signal){
   console.log('\n仅限本机的模拟项目，退出后删除临时库。请勿输入业务信息。');
   console.log(url+'/?edition=v2#projects');
   console.log('登录账号 owner，临时密码 '+password+'（请勿转发）');
   console.log('试验项目 AD-2304 推荐卡排序，打开详情后可核对线索有效率与点击变化。');
-  const cmds=['more     补充至 25 题，初始的点击变化移到第 25 位',
+  const cmds=[...(trial?.help||[]),'more     补充至 25 题，初始的点击变化移到第 25 位',
     'review   订正线索有效率，其他题保持原状态','data     补齐点击变化的模拟数据',
     'off      撤销模拟分析来源授权','reset    重新启用来源并恢复初始问题分布',
     'status   查看 AD-2304 当前的服务端状态','q        退出并清理临时库'];
@@ -351,6 +357,7 @@ async function interactive({url,password,action,summary,links,list},signal){
   };
   showLinks(initial);console.log('\n'+cmds.join('\n')+'\n');
   await status();
+  if(trial)console.log(await trial.command('proof'));
   if(signal.aborted)return;
   const input=createInterface({input:process.stdin,output:process.stdout,terminal:true,signal});
   input.on('SIGINT',()=>input.close());
@@ -359,7 +366,10 @@ async function interactive({url,password,action,summary,links,list},signal){
     for await(const answer of input){
       const cmd=answer.trim().toLowerCase();
       if(cmd==='q'||signal.aborted)break;
-      if(!['status','review','data','more','off','reset'].includes(cmd))console.log(cmds.join('\n'));
+      if(trial?.commands.includes(cmd)){
+        try{console.log(await trial.command(cmd));}
+        catch{console.log('本次模拟操作未完成，请核对当前方案和观测。必要时用 q 退出并重新演练。');}
+      }else if(!['status','review','data','more','off','reset'].includes(cmd))console.log(cmds.join('\n'));
       else{
         try{
           if(cmd!=='status')await action(cmd);
@@ -377,10 +387,11 @@ async function interactive({url,password,action,summary,links,list},signal){
 }
 
 async function main(){
-  const {values}=parseArgs({options:{backend:{type:'string'},ui:{type:'string'},require:{type:'string'},scale:{type:'boolean'},check:{type:'boolean'},serve:{type:'boolean'},help:{type:'boolean'}}});
+  const {values}=parseArgs({options:{backend:{type:'string'},ui:{type:'string'},require:{type:'string'},scale:{type:'boolean'},workspace:{type:'boolean'},check:{type:'boolean'},serve:{type:'boolean'},help:{type:'boolean'}}});
   if(values.help){
-    console.log('用法  node tools/project-rehearsal.mjs [--scale] [--backend 后端源码根目录] [--ui 前端源码根目录] [--require attention | selected] [--check | --serve]');
+    console.log('用法  node tools/project-rehearsal.mjs [--workspace] [--scale] [--backend 后端源码根目录] [--ui 前端源码根目录] [--require attention | selected] [--check | --serve]');
     console.log('默认在当前源码目录用 Node.js 24 进行模拟校验。--serve 仅用于本机交互终端。');
+    console.log('--workspace 另建临时方案、引用、个人会话和文件，支持订正实验观测。需 V3.4 或更新的后端。');
     console.log('用 --require 指定最低能力，联调时避免误用旧后端。attention 检查事项索引，selected 还需单题读取。');
     return;
   }
@@ -391,7 +402,7 @@ async function main(){
   for(const name of ['SIGTERM','SIGHUP','SIGINT'])process.once(name,()=>stop.abort());
   try{
     console.log('正在用本机临时库生成'+(values.scale?' 25 个项目、200 道分析题':'「推荐卡排序」和「信息流广告频控优化」')+'…');
-    await run({base:values.backend,ui:values.ui,scale:values.scale,signal:stop.signal},async data=>{
+    await run({base:values.backend,ui:values.ui,scale:values.scale,workspace:values.workspace,signal:stop.signal},async data=>{
       const mode={old:'原目录',attention:'事项索引',selected:'事项索引 + 单题读取'};
       console.log('模拟后端支持 '+mode[data.summary.mode]);
       if(values.require&&(data.summary.mode==='old'||values.require==='selected'&&data.summary.mode!=='selected'))
@@ -399,7 +410,11 @@ async function main(){
       const c=data.summary.counts;
       if(c)console.log(`服务端核对通过，${c.review} 项待复核、${c.wait} 项等数据，${c.both} 项同时命中，共 ${c.affected} 个项目。`);
       if(values.serve)await interactive(data,stop.signal);
-      else{await exercise(data);console.log('通过目录定位、补数、来源停用和恢复检查。');}
+      else{
+        await exercise(data);
+        console.log('通过目录定位、补数、来源停用和恢复检查。');
+        if(data.trial)console.log(await data.trial.verify());
+      }
     });
     console.log('演练结束，已删除临时应用和数据。');
   }catch(error){if(!stop.signal.aborted)throw error;}
