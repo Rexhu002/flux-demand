@@ -7,6 +7,7 @@ import {projectHistoryPolicy,sharedProjects} from './project-history.mjs';
 import {readDecisionChanges} from './decision-review.mjs';
 import {reviewMetric,readReview} from './experiment-review.mjs';
 import {sharedReviewBrief} from './review-brief.mjs';
+import {sharedReviewTrace} from './review-trace.mjs';
 import {currentReviewMaterials} from './review-draft.mjs';
 import {revisionAudience} from './project-revisions.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
@@ -65,11 +66,11 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       (SELECT markdown FROM company_profiles WHERE id=?) profile ${base.sql}`,[ctx.company,...base.args]);
     if(!record)agentMissing();
     const row=JSON.parse(record.payload),exp=agentExperimentWindow(row);
-    return {base,record,row,exp};
+    return {base,record,row,exp,memory:{base,version:record.version,segment:exp?.segment??null}};
   }
   // Same projection and access check for the preview and a known pointer.
   // An exact read must never substitute a new edition or reopen an old one.
-  async function sharedMemory(ctx,id,{base,record,exp},ref){
+  async function sharedMemory(ctx,id,{base,version,segment},ref){
     const receipt=analysisMemoryProjection(ctx,id);
     const notes=await query(ctx,`SELECT m.thread id,m.revision version,m.kind,m.at,json_extract(m.payload,'$.text') text,
       json_extract(m.payload,'$.segment') segment,json_extract(m.payload,'$.origin.kind') origin${receipt.sql} FROM project_memory m
@@ -79,7 +80,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       AND NOT EXISTS(SELECT 1 FROM project_memory n WHERE n.company=m.company AND n.demand=m.demand
         AND n.thread=m.thread AND n.revision>m.revision)
       AND EXISTS(SELECT 1 ${base.sql} AND d.record_version=?) ORDER BY m.seq DESC LIMIT ${ref?1:5}`,
-      [...receipt.args,ctx.company,Number(id),...(ref?[ref.id,ref.version]:[]),exp?.segment??null,...base.args,record.version]);
+      [...receipt.args,ctx.company,Number(id),...(ref?[ref.id,ref.version]:[]),segment,...base.args,version]);
     for(const n of notes)if(n.analysisReceipt==null)delete n.analysisReceipt;
     return notes;
   }
@@ -89,7 +90,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     options(params,['thread','version']);
     const thread=params.get('thread'),version=params.get('version');
     if(!globalThis.FlowMemory.validId(thread)||!agentId(version))agentFail(422,'请指定手记编号和版本');
-    const [note]=await sharedMemory(ctx,id,await projectRecord(ctx,id),{id:thread,version:Number(version)});
+    const [note]=await sharedMemory(ctx,id,(await projectRecord(ctx,id)).memory,{id:thread,version:Number(version)});
     if(!note)agentFail(404,'指定的手记版本不可用');
     return agentReply({schemaVersion:1,company:ctx.company,demandId:id,note});
   }
@@ -113,7 +114,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       if(result.materials.prdUrl&&projectHistoryPolicy(ctx.env,company).materials)
         Object.assign(result.materials,await agentMaterialContext(ctx,id,record,target.base,agentDigest));
     }
-    if(app.actions.includes('project.memory.read'))result.memory=await sharedMemory(ctx,id,target);
+    if(app.actions.includes('project.memory.read'))result.memory=await sharedMemory(ctx,id,target.memory);
     return result;
   }
 
@@ -161,11 +162,12 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     agentConflict();
   }
 
-  async function material(ctx,id){
+  async function material(ctx,id,lookupNotes=false){
     const {service:app,company}=ctx;
     if(!app?.actions.includes('project.review.materials'))denied();
     const includeLead=app.actions.includes('project.analysis.read');
-    const read=await readReview(ctx.db,{company,id,scope:scoped(ctx,id),shared:true,materials:true,includeLead,
+    const base=scoped(ctx,id);
+    const read=await readReview(ctx.db,{company,id,scope:base,shared:true,materials:true,lookupNotes,includeLead,
       env:ctx.env,apps:includeLead?ctx.apps:undefined});
     if(!read)agentMissing();
     const packet=currentReviewMaterials(read);
@@ -177,7 +179,8 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     const sql=guard.sql+` AND NOT EXISTS(SELECT 1 FROM ${scopedCompany?'company_records':'workspace_records'} f
       WHERE ${scopedCompany?'f.company_id=? AND ':''}f.collection='feedback' AND f.payload->>'$.demandId'=?
         AND f.payload->>'$.sourceMemory.id' IN (SELECT value FROM json_each(?)))`;
-    return {packet:{...packet,revision},definition:read.definition,guard:{sql,
+    return {packet:{...packet,revision},definition:read.definition,
+      memory:{base,version:packet.demandVersion,segment:read.memorySegment},guard:{sql,
       args:[...guard.args,...(scopedCompany?[company]:[]),Number(id),JSON.stringify(threads)]}};
   }
 
@@ -201,6 +204,12 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     const review=/^projects\/(\d+)\/review$/.exec(route);
     if(!body&&review){
       if(params.get('view')==='materials')return readSharedReviewMaterials(ctx,review[1],params);
+      if(params.get('view')==='trace'){
+        if(!ctx.service?.actions.includes('project.review.materials'))denied();
+        options(params,['view','revision','thread','version','notes','traceRevision']);
+        return agentReply(await sharedReviewTrace(ctx,review[1],params,
+          {bad,agentId,conflict:agentConflict,material,scoped,sharedMemory}));
+      }
       options(params,['view']);
       const includeLead=params.get('view')==='lead';
       if(params.has('view')&&!includeLead)bad();
