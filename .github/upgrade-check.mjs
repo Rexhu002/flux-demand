@@ -54,7 +54,7 @@ async function open(rootDir,dbpath=database,env={}){
     await vm.runInContext('workspaceRequest().then(state=>{workspaceState=state;})',context);
     await context.importRevenue({schemaVersion:1,currency:'CNY',timezone:'Asia/Shanghai',records:[income]});
   }
-  return {db,api,importIncome,close:()=>db.close()};
+  return {db,api,request,importIncome,close:()=>db.close()};
 }
 // Use both real versions of the v1 client and server. An old receipt has no
 // explicit question; upgrading and rolling back must not rewrite its payload.
@@ -207,6 +207,32 @@ async function checkPrdUpgrade(hasReceipts){
   }finally{reopened.close();}
   console.log('PASS '+(hasReceipts?'retained PRD proof':'V3.1 PRD text')+', quote review, rollback and re-upgrade');
 }
+// Read a real prior client's notes and draft through both versions. Neither
+// starting nor cancelling an unsaved preview may alter this database.
+async function checkThreadUpgrade(){
+  const path=join(scratch,'threads.sqlite');
+  let saved;
+  for(const dir of [oldDir,newDir,oldDir]){
+    const {workspaceClient}=await import(pathToFileURL(join(dir,'adapters/workspace/client.mjs')));
+    const host=await open(dir,path);
+    try{
+      const sdk=workspaceClient({fetcher:host.request});
+      if(!saved){
+        const {thread}=await sdk.createThread({work:{draft:'历史草稿',nextStep:'再核对一天'}});
+        await sdk.note({id:thread.id,revision:1,eventId:'prior',question:'确认后再讨论'});
+        saved=await sdk.resumeThread({id:thread.id});
+        assert.equal(saved.turns.length,1);
+      }
+      if(dir===newDir){
+        const preview=await sdk.previewFirst({work:{draft:'待定'},model:'demo',question:'需要补充什么'});
+        assert.ok(preview.approval.id);
+      }
+      assert.deepEqual(await sdk.resumeThread({id:saved.thread.id}),saved);
+      assert.deepEqual((await sdk.listThreads()).items.map(item=>item.id),[saved.thread.id]);
+    }finally{host.close();}
+  }
+  console.log('PASS previous private notes and draft, unsaved first preview and rollback');
+}
 try{
   mkdirSync(oldDir);mkdirSync(newDir);
   execFileSync('git',['merge-base','--is-ancestor',baseline,'HEAD'],{cwd:root});
@@ -215,6 +241,7 @@ try{
   execFileSync('tar',['-xf',oldTar,'-C',oldDir]);
   execFileSync(process.execPath,['scripts/package.mjs'],{cwd:root});
   execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
+  if(baseline.startsWith('fad5ed80c58c'))await checkThreadUpgrade();
   if(baseline.startsWith('f6a57ac'))await checkAnalysisUpgrade();
   if(baseline.startsWith('4f719b214908'))await checkPrdUpgrade(false);
   if(baseline.startsWith('fe75c3d60847')||baseline.startsWith('b6617f1cb8e1'))await checkPrdUpgrade(true);

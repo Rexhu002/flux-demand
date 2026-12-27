@@ -166,6 +166,11 @@ async function exercise(label,start,workspaceClient){
     const preview=await sdk.preview({id:reviewThread.id,revision:reviewThread.revision,model:'demo',
       question:'复核两种范围',quoteReview:review.target});
     assert.deepEqual(preview.prompt.context,{quoteReview:review.comparison});
+    const previous=await sdk.listThreads({projectId});
+    const first=await sdk.previewFirst({work:{projectIds:[projectId],documents:[{...pointer,version:3}]},
+      model:'demo',question:'复核两种范围',quoteReview:review.target});
+    assert.deepEqual(first.prompt,preview.prompt);
+    assert.deepEqual(await sdk.listThreads({projectId}),previous);
     refresh.change.reviewKey=review.target.reviewKey;
     const changed=await sdk.previewPrd(refresh);
     assert.match(changed.preview.body,/\+50.00%[\s\S]*\+35.00%/);
@@ -183,7 +188,7 @@ async function exercise(label,start,workspaceClient){
     assert.deepEqual((await sdk.listPrdAnalyses(pointer)).items,[]);
     assert.equal((await check()).total,0);
   });
-  console.log('PASS '+label+' — projects, five PRD revisions, project quote checks and private review preview, scoped refresh and restore, experiment analysis, binary upload/download, thread, note, restart, company and user isolation');
+  console.log('PASS '+label+' — projects, five PRD revisions, project quote checks and private review and unsaved first preview, scoped refresh and restore, experiment analysis, binary upload/download, thread, note, restart, company and user isolation');
 }
 
 try{

@@ -81,10 +81,24 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
       !data.approval||typeof data.approval!=='object'||Array.isArray(data.approval)||!Object.keys(data.approval).length))invalid();
     return request('prds',{}, {op,...data});
   };
-  const thread=async(op,input,allowed=[])=>{
-    const body=fields(input,['id','revision',...allowed]);
-    if(!body.id||!Number.isSafeInteger(body.revision)||body.revision<1||
-      (op==='ask'&&(!body.token||!body.eventId))||(op==='note'&&!body.eventId))invalid();
+  const validApproval=a=>typeof a?.id==='string'&&/^[a-f0-9-]{36}$/.test(a.id)&&positive(a.issuedAt)&&
+    typeof a.token==='string'&&/^[a-f0-9]{64}$/.test(a.token);
+  const thread=async(op,input,allowed=[],first=false)=>{
+    const body=fields(input,[...(first?['title','work']:['id','revision']),...allowed]);
+    if(first){
+      if(body.includeHistory)invalid();
+      body.opening={title:body.title,work:body.work};
+      delete body.title;
+      delete body.work;
+      if(op==='ask'){
+        const approval=fields(body.approval,['id','issuedAt','token']);
+        if(!validApproval(approval))invalid();
+        Object.assign(body,approval,{revision:1});
+        delete body.approval;
+      }
+    }
+    if((!first||op!=='preview')&&(!body.id||!positive(body.revision)))invalid();
+    if(op==='ask'&&(!body.token||!body.eventId)||op==='note'&&!body.eventId)invalid();
     if(body.quoteReview!==undefined){
       if(body.rewrite!==undefined||body.excerpt!==undefined||body.includeHistory||body.includeDraft||
         body.includeNextStep||body.includeAnalysis)invalid();
@@ -96,7 +110,10 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
         body.includeHistory||body.includeDraft||body.includeNextStep||body.includeAnalysis)invalid();
       body.rewrite=ref;
     }
-    return request('threads',{}, {op,...body});
+    const result=await request('threads',{}, {op,...body});
+    if(first&&op==='preview'&&(!validApproval(result.approval)||!result.prompt))
+      throw new WorkspaceClientError('此服务未返回首轮预览，请核对版本。','invalid_response');
+    return first&&op==='ask'?{...result,id:body.id}:result;
   };
   const file=async({id,version}={},download=false)=>{
     if(!id||!Number.isSafeInteger(version)||version<1)invalid();
@@ -148,6 +165,10 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     note:input=>thread('note',input,['eventId','question']),
     // Display preview.prompt first. Only after the person confirms, call
     // ask with the same input, preview.token and a fresh stable eventId.
+    // New conversation: no creation on preview. Confirm the prompt and
+    // pass approval with the unchanged opening, never retry automatically.
+    previewFirst:input=>thread('preview',input,turn,true),
+    askFirst:input=>thread('ask',input,[...turn,'approval','eventId'],true),
     preview:input=>thread('preview',input,turn),
     ask:input=>thread('ask',input,[...turn,'token','eventId'])
   };

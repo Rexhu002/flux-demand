@@ -142,15 +142,45 @@ async function readThreads(db,scope,params){
   return reply({items:rows.slice(0,limit).map(present),nextOffset:rows.length>limit?offset+limit:null});
 }
 
+const contextKeys=['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite','quoteReview'];
+const allowedOps={create:['title','work'],update:['title','pinned','archived','work'],delete:[],
+  note:['eventId','question'],preview:contextKeys,ask:[...contextKeys,'eventId','token']};
+
+async function newThread(db,scope,{work={},title},id=crypto.randomUUID()){
+  const saved=await saveWorkspaceWork(db,scope,work);
+  return {id,revision:1,title:title?.trim()||saved.projects[0]?.title.slice(0,120)||'新会话',work:saved,links:linkedSources(saved)};
+}
+
+// The optional lease reserves the first answer in the very same insert.
+// A duplicate submission must never write to an existing conversation.
+function insertThread(db,scope,thread,lease=null){
+  const {owner,allowed}=threads(db,scope);
+  const {cte,keys}=sharedProjects(scope.company,scope.actor);
+  const {id,title,work,links}=thread,now=new Date().toISOString(),refs=JSON.stringify(links);
+  return db.prepare(`${cte} INSERT INTO workspace_threads(company,principal,id,title,created_at,updated_at,work,links,lease,lease_until)
+    SELECT ?,?,?,?,?,?,?,?,?,${lease?stamp+'+90000':'NULL'} WHERE ${scope.access.sql} AND ${allowed('?')}
+    ON CONFLICT(company,principal,id) DO NOTHING`)
+    .bind(...keys,...owner,id,title,now,now,JSON.stringify(work),refs,lease,...scope.access.args,refs);
+}
+
 async function writeThread(db,scope,input){
-  const {op,id,revision}=input||{};
-  const allowedOps={create:['title','work'],update:['title','pinned','archived','work'],delete:[],
-    note:['eventId','question'],preview:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite','quoteReview'],
-    ask:['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt','rewrite','quoteReview','eventId','token']};
-  if(!Object.hasOwn(allowedOps,op)||!fields(input,['op',...(op==='create'?[]:['id','revision']),...allowedOps[op]]))invalid();
-  if(op!=='create'&&(!key(id)||!positive(revision)))invalid();
-  if(input.title!==undefined&&(typeof input.title!=='string'||!input.title.trim()||input.title.length>120||input.title.includes('\0')))invalid();
+  const {op,id,revision,opening}=input||{};
+  const first=opening!==undefined;
+  if(!Object.hasOwn(allowedOps,op))invalid();
+  if(first&&(!['preview','ask'].includes(op)||!fields(opening,allowedOps.create)||input.includeHistory))invalid();
+  const identity=op==='create'||first&&op==='preview'?[]:['id','revision'];
+  if(!fields(input,['op',...identity,...allowedOps[op],...(first?['opening']:[]),...(first&&op==='ask'?['issuedAt']:[])]))invalid();
+  if(identity.length&&(!key(id)||!positive(revision)))invalid();
+  const title=first?opening.title:input.title;
+  if(title!==undefined&&(typeof title!=='string'||!title.trim()||title.length>120||title.includes('\0')))invalid();
   for(const k of ['pinned','archived'])if(k in input&&typeof input[k]!=='boolean')invalid();
+  if(first&&op==='preview'){
+    const thread=await newThread(db,scope,opening);
+    const issuedAt=Date.now();
+    const {prompt,token,evidence}=await workspacePreview(db,scope,thread,{...input,issuedAt},[]);
+    return reply({prompt,evidence,approval:{id:thread.id,issuedAt,token}});
+  }
+  if(first&&(revision!==1||!positive(input.issuedAt)||!/^[-a-f0-9]{36}$/.test(id)))invalid();
   const {get,guard,statement,visible,allowed,owner}=threads(db,scope);
   const now=new Date().toISOString();
   const changed=async query=>{
@@ -158,20 +188,15 @@ async function writeThread(db,scope,input){
     if(!result.meta.changes)conflict();
   };
   if(op==='create'){
-    const work=await saveWorkspaceWork(db,scope,input.work===undefined?{}:input.work);
-    const refs=JSON.stringify(linkedSources(work)),uuid=crypto.randomUUID();
-    const title=input.title?.trim()||work.projects[0]?.title.slice(0,120)||'新会话';
-    const {cte,keys}=sharedProjects(scope.company,scope.actor);
-    await changed(db.prepare(`${cte} INSERT INTO workspace_threads(company,principal,id,title,created_at,updated_at,work,links)
-      SELECT ?,?,?,?,?,?,?,? WHERE ${scope.access.sql} AND ${allowed('?')}`)
-      .bind(...keys,...owner,uuid,title,now,now,JSON.stringify(work),refs,...scope.access.args,refs));
-    return reply({thread:present(await get(uuid))},201);
+    const thread=await newThread(db,scope,input);
+    await changed(insertThread(db,scope,thread));
+    return reply({thread:present(await get(thread.id))},201);
   }
   if(op==='delete'){
     await changed(statement(`DELETE FROM workspace_threads AS t WHERE ${guard} AND id=? AND revision=?`,id,revision));
     return reply({deleted:true});
   }
-  const thread=await get(id);
+  const thread=first?null:await get(id);
   if(op==='update'){
     if(thread.revision!==revision)conflict();
     if(!allowedOps.update.some(k=>k in input))invalid();
@@ -202,6 +227,14 @@ async function writeThread(db,scope,input){
     const fresh=await get(id);
     return reply({turn,revision:fresh.revision,replayed:true});
   }
+  if(first){
+    const age=Date.now()-input.issuedAt;
+    if(age<0||age>900000)conflict();
+    const initial=await newThread(db,scope,opening,id);
+    const preview=await workspacePreview(db,scope,initial,input,[]);
+    if(preview.token!==input.token)conflict();
+    return appendTurn(db,scope,initial,input,fingerprint);
+  }
   if(thread.revision!==revision||thread.archived)conflict();
   return appendTurn(db,scope,thread,input,fingerprint);
 }
@@ -213,7 +246,8 @@ async function appendTurn(db,scope,thread,input,fingerprint){
   const {guard,visible,owner,get}=threads(db,scope);
   const lease=crypto.randomUUID(),ask=input.op==='ask';
   const {cte,keys}=sharedProjects(scope.company,scope.actor);
-  const [reserved]=await db.batch([db.prepare(`${cte} UPDATE workspace_threads AS t
+  const first=!!input.opening;
+  const [reserved]=await db.batch([first?insertThread(db,scope,thread,lease):db.prepare(`${cte} UPDATE workspace_threads AS t
     SET lease=?,lease_until=${stamp}+90000 WHERE ${guard} AND t.id=? AND t.revision=? AND ${visible}
     AND NOT t.archived AND (lease IS NULL OR lease_until<=${stamp})`)
     .bind(...keys,lease,...owner,...scope.access.args,id,revision)]);
@@ -253,8 +287,11 @@ async function appendTurn(db,scope,thread,input,fingerprint){
     return reply({revision:revision+1,turn:{revision:revision+1,createdAt:at,question:input.question,answer,
       model:input.model??null,evidence},replayed:false});
   }catch(error){
-    await db.batch([db.prepare('UPDATE workspace_threads SET lease=NULL,lease_until=NULL WHERE company=? AND principal=? AND id=? AND lease=?')
-      .bind(...owner,id,lease)]);
+    // Only discard this first-turn reservation if nobody edited or saved it.
+    // A user-created draft and any successfully committed turn are retained.
+    const cleanup=first?'DELETE FROM workspace_threads WHERE revision=1 AND ':
+      'UPDATE workspace_threads SET lease=NULL,lease_until=NULL WHERE ';
+    await db.batch([db.prepare(cleanup+'company=? AND principal=? AND id=? AND lease=?').bind(...owner,id,lease)]);
     throw error;
   }
 }

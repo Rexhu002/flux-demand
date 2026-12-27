@@ -1,4 +1,4 @@
-# Workspace V3.4 接入与验收
+# Workspace V3 接入与验收
 
 本版为用户会话增加服务端存储、个人文件、项目目录和公司模型问答。前端可以渐进接入。[无状态客户端](../adapters/workspace/client.mjs)只访问同源服务，在公司空间内按当前登录者授权。旧版项目助理及单轮临时模式保持原样。不会迁移已消失的临时对话。
 
@@ -37,10 +37,21 @@ node adapters/workspace/desk.mjs suggest 7 plan 1 2 demo '把目标改成可验�
 node adapters/workspace/desk.mjs interpret 7 demo '排除异常日后结论如何变化？' selection.json
 ```
 
-- 两者都先创建个人会话，展示准备发送的内容。键入 `SEND` 才请求公司模型。取消时保留个人会话。模型回答先存本人会话。
+- 两者都先展示准备发送的内容，取消预览不会新建会话。键入 `SEND` 后才会创建个人会话并请求公司模型，回答留在本人会话。
 - suggest 使用唯一的原文行（示例为第 2 行）。普通原稿走摘录。含助理标记的当前方案可以继续单行改写，该行是待核实的草稿，不能当成已确认事实。含项目内部引用或原生快照的方案仍需自行 edit。仅可把合规的单行回答用于原文档、原版本的原句。
 - interpret 对比探索与默认范围，不会改动项目。若要分享到方案，由本人核对回答和数据后运行 `node adapters/workspace/desk.mjs append-turn 7 plan 2 会话编号 回合版本 --confirm`。引用含分析的回答会附上当时的对比和待核对标记。只引入可见的回答与核对依据，不复制私人提示词。回答自身可能包含私人信息，提交前请逐项确认。
 - 命令仅用于个人终端。公司自动化继续用授权的 Agent 协议，不能借用本机密码或通过脚本代输确认。
+
+## 按项目找回个人会话
+
+```bash
+node adapters/workspace/desk.mjs sessions 7
+node adapters/workspace/desk.mjs resume 会话编号
+```
+
+- 用项目编号查找本人关联过该项目且现在仍可见的未归档会话。先列置顶，再按最近更新排列。列表不含草稿和回答。按输出里的 `resume` 提示回看。两条命令都支持按输出提示翻页，时间为北京时间。
+- 回看时分别列出当前项目、文件和文档的版本状态，个人草稿、下一步及历史问答。曾附实验分析的回合展示当时的分段、排除日和配对天数。若当前结果或筛选依据有变，会提示再核对。曾核对过方案引用时，用 `check` 重新查，不直接沿用旧解读。
+- 两条命令只读取已有记录与当前获准查看的观测，不自动继续对话、通知或改项目。回看结果可能包含私人内容。只在本人终端查看。
 
 ## 先查这个项目有哪些分析需要重看
 
@@ -80,7 +91,7 @@ node adapters/workspace/desk.mjs review 7 plan 5 3 --confirm
 ```
 
 - 仅核对时执行一次读取，不建会话、不调用模型、不启动取数。默认范围与探索范围分开显示，相同的说明只打印一次。核对日是生成报告的北京时间日期，数据实际覆盖看每组的配对天数和截止日。
-- 带模型和问题时创建个人会话并展示本轮输入。取消 SEND 会留下空会话。只有本人键入 SEND 才调用模型。无模型时仍可对照和保存数据。
+- 带模型和问题时先展示本轮输入。只有本人键入 SEND 才创建个人会话并调用模型。无模型时仍可对照和保存数据。
 - 可以在第二条命令末尾加 `--confirm`，一次完成解读和更新预览。模型回答只留在私人会话。看过全文和差异并键入 SAVE 后，仅替换核对过的实验段落。本人保留文字结论与之前的版本。直接 review 也能用 `--confirm`，不需要调用 AI。
 
 ### 同源 SDK 接入
@@ -126,6 +137,30 @@ node adapters/workspace/desk.mjs restore 7 plan 4 1 --confirm
 ## 给本地 Codex 和 AGY
 
 沿用一个对话入口。先读当前公司的 `/api/account`，仅在 `workAssistant` 为真时按需加载模块。新接口尚未部署、404 或模块加载失败时保留原界面。公司或账号变化时丢弃缓存、预览和未完成请求的展示，销毁旧客户端。项目切换可切换关联会话，不要删除另一话题的草稿。列表、文件名、文件内容、模型输出和草稿都按不可信文本展示。
+
+### 只在发送首条消息时建会话
+
+用于临时提问、实验解读、方案改写和引用复核。已主动保存的草稿继续用下方已有会话流程。对同一问题只走其中一种。
+
+```js
+const {workspaceClient} = await import('/api/workspace-client.mjs')
+const ws = workspaceClient({company: selectedCompany})
+const first = {title: '复核', work: {projectIds: [selectedProjectId]},
+  model: chosenModel, question: userText}
+const {prompt, evidence, approval} = await ws.previewFirst(first)
+// 展示完整 prompt、资料范围和保存目标。取消即丢弃 approval。
+// 只有用户确认了这份输入，才调用下面的函数。提交中禁用重复发送。
+const sendOnce = async () => {
+  const eventId = crypto.randomUUID()
+  return ws.askFirst({...first, approval, eventId})
+}
+```
+
+- 同一个 `POST /api/workspace-threads`。首轮 `op=preview` 传 `opening:{title?,work?}` 和原有模型提问字段，不传 id、revision，不带历史。返回 prompt、evidence、approval（id、issuedAt 毫秒、token），不建会话、不调用模型。首轮 `op=ask` 原样带回 opening 和提问，在顶层传这三个确认字段、revision=1 和 eventId。SDK 代为拆装，成功时返回 id、revision、turn、replayed。
+- 15 分钟内使用。发前重查本人权限、公司、项目、版本、引用及选中材料。草稿和下一步默认仅保存给本人。输入改变或 409 时先核对进度，保留本地输入，重做预览再确认。旧服务不支持时保留草稿并提示升级，不静默换用先建会话的流程。
+- 发送中服务端占用新会话，重复提交不会并发调用模型。中断时用 approval.id 查询本人会话，勿自动重试。已提交并留存的相同请求凭原 eventId 返回原回执。失败时仅移除该次占用且无人编辑的初始记录。进程异常终止可能留下未完成记录，先核对再决定是否保留。不会批量清理旧会话。
+
+### 先保存个人草稿或继续已有对话
 
 下面是三个连续操作，均使用登录会话。示例中的公司、项目选择和确认需要来自当前用户，不能自动执行下面的写入。
 
@@ -178,7 +213,7 @@ await ws.updateThread({id: saved.id, revision, work: {files: [...prior, {id:file
 | GET /api/workspace-files | listFiles、readFile、downloadFile | 默认按最新文件名搜索，指定 id 列全部版本。再给 version 取元信息及可用文本预览，view=download 下载原件并校验。文本仅支持 UTF-8 的 txt、md、markdown、csv、tsv、json，最多 12000 个码点。textTruncated 表示截断。二进制原件不解析，不代表已读 |
 | POST /api/workspace-files | saveFile、deleteFile | op=save，仅传 name、text 或 base64 二选一及可选 kind（upload 或 draft）。新增返回 201 和 file。追加版本或 op=delete 必须同时带 id、baseVersion。删除整份文件的所有版本，原会话保留已产生的独立问答，文件显示 missing |
 | GET /api/workspace-threads | listThreads、resumeThread | 按置顶和更新时间倒序。q 检索标题、草稿、下一步和问答正文。projectId 按曾关联项目查找，archived=1 仅归档。指定 id 返回 thread、live、turns、before。每页消息时间正序，非空 before 用于向前读取，结果插在现有消息前 |
-| POST /api/workspace-threads | createThread、updateThread、deleteThread、note、preview、ask | 分别对应 op=create、update、delete、note、preview、ask。create 可空，返回 201 和 thread。其余均需 id、revision。update 可改 title、pinned、archived 或 work。归档后先取消归档再新增。delete 物理删除本人会话和所有轮次，保留独立文件。note 仅追加用户输入 question，不等同项目手记 |
+| POST /api/workspace-threads | createThread、updateThread、deleteThread、note、preview、ask、previewFirst、askFirst | 分别对应 op=create、update、delete、note、preview、ask。create 可空，返回 201 和 thread。首轮提问使用上方 opening 规则，已有会话需 id、revision。update 可改 title、pinned、archived 或 work。归档后先取消归档再新增。delete 物理删除本人会话和所有轮次，保留独立文件。note 仅追加用户输入 question，不等同项目手记 |
 | GET /api/assistant/models | 复用原模型列表 | 读取本公司 One API 的已授权模型。未接网关仍能保存、搜索、恢复、记录个人输入、预览以及查看实验材料 |
 
 目录及会话分页用 limit（默认 20、最多 50）、offset，返回 items、nextOffset。个人文件默认 50、最多 100，返回 files、total、limit、offset。当前公司空间内的单个登录身份最多 500 个文件版本，原件总计 100 MiB，单文件 5 MiB，JSON 传输上限 8 MiB。文件按版本独立保存，删除前单独确认。服务端文件库不自动复制到项目或其他公司。

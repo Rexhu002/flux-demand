@@ -5,6 +5,7 @@ import {workspaceClient,WorkspaceClientError} from './client.mjs';
 
 const help=`流策 · 个人工作台  node adapters/workspace/desk.mjs 命令 [参数] [--confirm]
   projects [搜索词] [偏移量]           prds 项目 [搜索词]
+  sessions 项目 [偏移量]               resume 会话ID [早于回合版本]
   read 项目 文档 [版本]                analyze 项目 [筛选.json]
   versions 项目 文档 [早于版本]        compare 项目 文档 原版本 目标版本
   create 项目 标题 正文.md             edit|append 项目 文档 版本 正文.md
@@ -18,7 +19,8 @@ const help=`流策 · 个人工作台  node adapters/workspace/desk.mjs 命令 [
   suggest 项目 文档 版本 行号 模型 "修改要求"
   interpret 项目 模型 "分析问题" [筛选.json]
 review 默认只读新旧结果。指定模型时可单独确认解读，加 --confirm 并确认 SAVE 后只更新实验数据。
-suggest、interpret 和带模型的 review 各自新建个人会话。核对输入后键入 SEND 才调用模型，回答留在会话。
+suggest、interpret 和带模型的 review 在键入 SEND 后才新建个人会话并调用模型。
+sessions 查看项目的个人会话。resume 只读回看，保留草稿和下一步，不发送到模型。
 含 AI 标记的方案仅可继续改写选中行，该行不作为已确认的事实。restore 省略旧版本时恢复上一版。
 用 prds 查文档编号及版本。写操作默认仅预览，加 --confirm 后仍需本人在终端确认。
 仅限自托管个人 owner。环境变量 FLOWDESK_DESK_ORIGIN（HTTPS 或本机回环）、
@@ -66,6 +68,23 @@ function personal(env,fetcher){
 export async function desk(args,{env=process.env,input=process.stdin,output=process.stdout,fetcher=fetch}={}){
   const print=(s,line=true)=>output.write(String(s).replace(/\r\n/g,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'�')+(line?'\n':''));
   const tty=()=>check(input.isTTY&&output.isTTY,'未写入。请在交互终端中确认。');
+  const line=value=>String(value).replace(/\s+/g,' ').trim();
+  function selectionLabel(s){
+    const metric={cost:'消耗',imp:'曝光',click:'点击数',deep:'转化数',ctr:'CTR',cvr:'CVR',cpa:'CPA'}[s.metric]||s.metric;
+    return [s.source==='external'?'外部取数':'工作区观测','第 '+s.segment+' 段',s.method==='did'?'DID':'普通实验',metric,
+      s.start?s.start+' 至 '+s.through:'分段默认日期',
+      s.placements?.length?'版位 '+s.placements.join('、'):'全部版位',
+      s.groups?.length?'分组 '+s.groups.join('、'):'全部分组',
+      s.excluded?.length?'排除 '+s.excluded.join('、'):''].filter(Boolean).map(line).join(' · ');
+  }
+  function showCoverage(a,historical=false){
+    if(!historical&&a.message)print(a.message);
+    for(const [label,c] of [['默认范围',a.defaultAnalysis?.coverage||a.coverage],['探索范围',a.selectedCoverage]]){
+      if(c)print([label,c.period&&c.period.start+' 至 '+c.period.through,c.method==='did'?'基线 '+c.baselineDays+'/'+c.expected.pre+' 天':'',
+        '配对 '+c.pairedDays+'/'+c.expected.post+' 天',c.pairedThrough?'数据截至 '+c.pairedThrough:'',
+        c.incomplete?'有缺口':''].filter(Boolean).join(' · '));
+    }
+  }
   function showDiff(diff,body){
     if(diff.addedLines||diff.removedLines)print('第 '+diff.line+' 行起，移除 '+diff.removedLines+' 行，新增 '+diff.addedLines+' 行'+(diff.truncated?'（节选）':''));
     else if(body===undefined)print('正文相同');
@@ -110,6 +129,51 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     if(page.nextOffset!=null)print('下一页偏移量 '+page.nextOffset);
     return;
   }
+  if(cmd==='sessions'||cmd==='resume'){
+    count(1,2);
+    check(!confirm,'回看个人会话是只读操作。');
+    const format=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium'});
+    const at=value=>Number.isFinite(Date.parse(value))?format.format(new Date(value))+' 北京时间':'时间未知';
+    if(cmd==='sessions'){
+      const page=await client.listThreads({projectId:integer(p),offset:id?integer(id):0});
+      print(scope+' · 项目 '+p+' · 个人会话（未归档）');
+      for(const item of page.items)print([item.pinned?'置顶':'',line(item.title),at(item.updatedAt),'resume '+item.id].filter(Boolean).join(' · '));
+      if(!page.items.length)print('没有可见的会话。');
+      if(page.nextOffset!=null)print('下一页  sessions '+p+' '+page.nextOffset);
+      return;
+    }
+    check(/^[-\w]{1,80}$/.test(p));
+    const {thread,live,turns,before}=await client.resumeThread({id:p,before:id?integer(id):undefined});
+    print(scope+' · '+line(thread.title)+' · v'+thread.revision+(thread.archived?' · 已归档':''));
+    for(const item of live.projects)print('项目 '+item.id+' · '+line(item.title)+(item.changed?' · 项目已有更新，请核对历史回答':''));
+    for(const ref of [...live.documents,...live.files]){
+      const state=ref.state==='missing'?'原版本不可用':ref.state==='updated'?'已更新至 v'+ref.latestVersion:'当前版本';
+      print([ref.projectId?'文档':'个人文件',line(ref.title||ref.name||ref.id),'v'+ref.version,state].join(' · '));
+    }
+    const selection=thread.work.selection;
+    if(selection){
+      const a=live.analysis;
+      print('当前核对 · 项目 '+selection.projectId+' · '+selectionLabel(selection));
+      showCoverage(a);
+    }
+    if(thread.work.draft)print('个人草稿\n'+thread.work.draft);
+    if(thread.work.nextStep)print('下一步\n'+thread.work.nextStep);
+    if(!turns.length)print('本页暂无回合。');
+    for(const turn of turns){
+      print('回合 '+turn.revision+' · '+at(turn.createdAt)+(turn.answer?' · 我的提问':' · 个人笔记')+'\n'+turn.question);
+      const {analysis,selection:recorded,quoteReview}=turn.evidence||{};
+      if(analysis&&recorded){
+        print('当时依据 · 项目 '+recorded.projectId+' · '+selectionLabel(recorded));
+        if(!live.analysis?.dataVersion)print('当前无法复核历史依据。');
+        else if(analysis.dataVersion!==live.analysis.dataVersion)print('数据或口径已有变化，请重新核对。');
+        showCoverage(analysis,true);
+      }
+      if(quoteReview)print('历史引用复核 · 重新检查请用 check '+quoteReview.target.projectId);
+      if(turn.answer)print('历史回答 · '+line(turn.model)+' · 待核对'+(turn.evidence?.answerTruncated?' · 已截断':'')+'\n'+turn.answer);
+    }
+    if(before)print('更早的回合  resume '+p+' '+before);
+    return;
+  }
   const projectId=integer(p);
   if(cmd==='check'){
     count(1,3);
@@ -138,15 +202,15 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     check(model.trim()&&model.length<=256&&question.length<=1000&&!/[\r\n]/.test(question)&&
       globalThis.ProjectPassage.candidates({body:question})[0]?.text===question.trim(),
       '请使用简短的单行问题，不含链接或凭据。');
-    const {thread}=await client.createThread({title,work:{projectIds:[projectId],...work}});
-    const ask={id:thread.id,revision:thread.revision,model,question,...extra};
-    const {prompt,token}=await client.preview(ask);
-    print('个人会话 '+thread.id+' · '+scope+' · 核对全部模型输入，勿发送敏感内容\n'+JSON.stringify(prompt,null,2));
-    if(!await accept('确认发送给模型？','SEND')){print('已取消，未调用模型。');return;}
-    const {turn}=await client.ask({...ask,token,eventId:crypto.randomUUID()});
-    print('个人回答 · 会话 '+thread.id+' · 回合 '+turn.revision+' · 待人工核对\n'+turn.answer);
+    const ask={title,work:{projectIds:[projectId],...work},model,question,...extra};
+    const {prompt,approval}=await client.previewFirst(ask);
+    print('个人会话 · '+scope+' · 核对全部模型输入，勿发送敏感内容\n'+JSON.stringify(prompt,null,2));
+    if(!await accept('确认发送给模型？','SEND')){print('已取消，未调用模型，未新建会话。');return;}
+    print('如连接中断，请先用 sessions '+projectId+' 核对会话 '+approval.id+'，避免重复发送。');
+    const {turn,id:threadId}=await client.askFirst({...ask,approval,eventId:crypto.randomUUID()});
+    print('个人回答 · 会话 '+threadId+' · 回合 '+turn.revision+' · 待人工核对\n'+turn.answer);
     check(!turn.evidence?.answerTruncated,'回答不完整，不能直接引用。');
-    return {type:'turn',threadId:thread.id,revision:turn.revision};
+    return {type:'turn',threadId,revision:turn.revision};
   }
   if(cmd==='interpret'){
     count(3,4);
@@ -189,12 +253,7 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     if(!items.length)print('没有保留完整原文与筛选条件的分析引用。');
     for(const item of items){
       const s=item.selection;
-      print(['引用 v'+item.version,item.updated,s.source==='external'?'外部取数':'工作区观测',
-        '第 '+s.segment+' 段',s.method==='did'?'DID':'普通实验',s.metric,
-        s.start?s.start+' 至 '+s.through:'分段默认日期',
-        s.placements?.length?'版位 '+s.placements.join('、'):'全部版位',
-        s.groups?.length?'分组 '+s.groups.join('、'):'全部分组',
-        s.excluded?.length?'排除 '+s.excluded.join('、'):''].filter(Boolean).join(' · '));
+      print(['引用 v'+item.version,item.updated,selectionLabel(s)].join(' · '));
       print('数据版本 '+item.dataVersion+'\n预览更新  refresh '+p+' '+id+' '+version+' '+item.version);
     }
     return;

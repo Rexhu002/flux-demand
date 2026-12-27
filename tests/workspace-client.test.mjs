@@ -180,3 +180,23 @@ test('a rewrite turn sends a single line pointer only, without mixing excerpts, 
   await c.ask(confirmed);
   assert.deepEqual(calls,[{op:'preview',...turn},{op:'ask',...confirmed}]);
 });
+
+test('opening needs a fresh matching approval and never falls back to creating a blank thread',async t=>{
+  const h=await historyFixture(t),ws=signedIn(h);
+  const input={title:'复核',work:{draft:'个人记录'},model:'example',question:'列出缺口'};
+  const {approval}=await ws.previewFirst(input);
+  assert.deepEqual((await ws.listThreads()).items,[]);
+  for(const invalid of [{...input,includeHistory:true},{...input,id:approval.id,revision:1}])
+    await assert.rejects(ws.previewFirst(invalid),{code:'invalid_input'});
+  for(const bad of [{}, {approval},{approval:{...approval,extra:true},eventId:'x'}])
+    await assert.rejects(ws.askFirst({...input,...bad}),{code:'invalid_input'});
+  await assert.rejects(ws.askFirst({...input,approval,eventId:'e1'}),{status:503});
+  assert.deepEqual((await ws.listThreads()).items,[]);
+  const ops=[];
+  const older=workspaceClient({fetcher:async(path,options)=>{
+    ops.push(JSON.parse(options.body).op);
+    return Response.json({prompt:{},token:'legacy'});
+  }});
+  await assert.rejects(older.previewFirst(input),{code:'invalid_response'});
+  assert.deepEqual(ops,['preview']);
+});
