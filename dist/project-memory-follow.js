@@ -54,7 +54,7 @@ globalThis.ProjectMemoryFollow=(()=>{
     const prefix=n.kind==='hypothesis'?'核对假设：':'';
     return prefix.length+n.text.length<=2000?prefix+n.text:n.text;
   }
-  function draft(row,n){
+  function draft(row,n,afterSave){
     if(!eligible(row)||!n||n.state!=='open'||n.personal||!projectFeedback())throw changed();
     const existing=linked(row,n);
     if(existing){
@@ -64,21 +64,23 @@ globalThis.ProjectMemoryFollow=(()=>{
     }
     const defaults=n.kind==='action'?ProjectSense.followDefaults(n,assignmentPeople(),reportToday()):{};
     feedbackForm(null,row.id,row.id,{text:wording(n),...defaults,
-      sourceMemory:{id:n.id,version:n.version},memoryKind:n.kind});
+      sourceMemory:{id:n.id,version:n.version},memoryKind:n.kind,afterSave});
   }
   // A correction is not consent to change a draft. Preview the latest shared
   // version and let the reviewer explicitly change the reference. Never
   // re-link a task that has already been saved.
-  function attach(form,row,ref,kind){
+  function attach(form,row,ref,kind,afterSave){
     const host=form.querySelector('[data-recheck-source]'),alert=form.querySelector('[role=alert]');
     const title=form.querySelector('[data-source-title]'),text=form.elements.namedItem('text');
     const submit=form.querySelector('[type=submit]');
     const account=ProjectSpace.userKey();
     let turn=0;
+    if(afterSave)form.afterMemoryFollowSave=afterSave;
     form.memoryActive=()=>form.isConnected&&form.closest('dialog')?.open&&projectFeedback()&&
       eligible(row)&&ProjectSpace.userKey()===account&&form.elements.demandId.value===String(row.id);
     function show(source,hint){
       form.sourceMemory={id:source.id,version:source.version};
+      if(Object.hasOwn(source,'analysisReceipt'))afterSave?.syncReceipt?.(source.analysisReceipt);
       title.textContent='项目记忆 · v'+source.version+' · '+(source.kind==='hypothesis'?'待验证，保存跟进不会确认假设':hint);
     }
     show({...ref,kind},kind==='action'?'请核对人名和日期，未确认项已留空':'已带入原文，可改为行动项');

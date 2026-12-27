@@ -100,7 +100,7 @@ function feedbackForm(item,demandId=null,back=null,draft=null){
     '<p class="exp-error" role="alert"></p></div><div class="actions"><button type="button" class="outline" data-close>关闭</button>'+
     (readonly?'':'<button class="primary" type="submit">'+(item||inProject?'保存跟进':'保存反馈')+'</button>')+
     (readonly||item||inProject?'':'<button type="submit" class="outline" data-feedback-continue title="保存后沿用会议日期和关联需求">保存并继续</button>')+'</div></form>');
-  if(memory&&project&&!item)ProjectMemoryFollow.attach(dialog.querySelector('#feedback-form'),project,memory,draft?.memoryKind);
+  if(memory&&project&&!item)ProjectMemoryFollow.attach(dialog.querySelector('#feedback-form'),project,memory,draft?.memoryKind,draft?.afterSave);
   if(doc)dialog.querySelector('#feedback-form').sourceDoc={id:doc.id,version:origin.version};
   if(doc&&draft?.sourceDocMark)dialog.querySelector('#feedback-form').sourceDocMark=draft.sourceDocMark;
   if(check)ProjectMemoryFollow.review(dialog.querySelector('#feedback-form'),project,item,draft?.review);
@@ -203,7 +203,12 @@ document.addEventListener('submit',async e=>{
       toast('已保存，下一条沿用会议日期和关联需求');
       return;
     }
-    dialog.close();render();if(back&&!projectFeedback())details(back);
+    const finish=form.afterMemoryFollowSave,hadDialog=dialog.open;
+    dialog.close();
+    const resume=hadDialog?finish?.beforeRender?.(entry):null;
+    render();
+    resume?.();
+    if(back&&!projectFeedback())details(back);
   }
   toast(lostSource?'跟进已保存，本机未能保留创建时的文档版本。':old||projectFeedback()?'已保存跟进':'已记录反馈');
 });
