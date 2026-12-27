@@ -2,7 +2,7 @@
 import {createHmac} from 'node:crypto';
 import {validateProjectAnalysis} from './contract.mjs';
 
-export function projectClient({url,company,token},send=fetch){
+export function projectClient({url,company,token,reviewReader},send=fetch){
   const base=new URL(url);
   if(base.username||base.password||base.pathname!=='/'||base.search||base.hash||
     !(base.protocol==='https:'||base.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(base.hostname))||
@@ -40,13 +40,18 @@ export function projectClient({url,company,token},send=fetch){
   const reviewMaterials=async(id,revision)=>{
     checkRevision(1,revision);
     const packet=await api('projects/'+requireId(id)+'/review',{view:'materials',...(revision?{revision}:{})});
-    const {checks,coverage,draft,state}=packet;
+    const {checks,coverage,state}=packet;
     if(packet.schemaVersion!==1||packet.company!==company||packet.demandId!==id||packet.view!=='materials'||
       packet.scope!=='current_shared'||!packet.demandVersion||packet.requiresHumanDecision!==true||
       typeof packet.revision!=='string'||!/^[a-f0-9]{64}$/.test(packet.revision)||revision&&revision!==packet.revision||
       !Number.isSafeInteger(coverage?.segment)||coverage.segment<1||!Array.isArray(checks)||
       !['inactive','no_rule','ready','unavailable','waiting','needs_human'].includes(state))
       throw Error('请核对流策版本、复核项目和授权范围');
+    validateReviewDraft(packet,checks);
+    return packet;
+  };
+  function validateReviewDraft(packet,checks){
+    const {coverage,draft,state}=packet;
     if(state==='ready'){
       const basis=checks.filter(c=>c.status==='ready'),facts=draft?.facts;
       const pairs=new Set(),validPair=p=>{
@@ -68,7 +73,59 @@ export function projectClient({url,company,token},send=fetch){
         facts.baselineDays!==coverage.baselineDays||JSON.stringify(facts.period)!==JSON.stringify(coverage.period)||
         typeof draft.body!=='string'||!draft.body)throw Error('复核依据与当前分段不一致');
     }else if(draft!==null)throw Error('复核条件尚未满足，不能使用草稿');
-    return packet;
+  }
+  const reviewTrace=async(id,{revision,note,notes=false,traceRevision}={})=>{
+    checkRevision(1,revision);
+    checkRevision(1,traceRevision);
+    const ref=r=>typeof r?.id==='string'&&/^[\w-]{1,80}$/.test(r.id)&&Number.isSafeInteger(r.version)&&r.version>0;
+    const matches=(a,b)=>!!a&&a.id===b?.id&&a.version===b?.version;
+    if(typeof notes!=='boolean'||note!==undefined&&!ref(note)||!revision&&(notes||note||traceRevision))
+      throw Error('回查原文或指定复核约定时，请带上材料版本和有效的手记引用。');
+    const params={view:'trace',...(revision?{revision}:{}),...(note?{thread:note.id,version:note.version}:{}),
+      ...(notes?{notes:1}:{}),...(traceRevision?{traceRevision}:{})};
+    const r=await api('projects/'+requireId(id)+'/review',params);
+    const {state,selected:s,analysis,records,coverage:c,choices}=r;
+    const bad=()=>{throw Error('请核对当前复核约定、记录版本和分析依据。');};
+    const validCheck=x=>ref(x?.note)&&(x.decision===null||ref(x.decision))&&
+      ['action','hypothesis'].includes(x.note.kind)&&typeof x.message==='string'&&!!x.message&&
+      (x.status==='paused'||x.note.segment===c.segment)&&['waiting','ready','paused','manual'].includes(x.status);
+    const validComparison=m=>m?.segment===c.segment&&!!m.original?.id&&!!m.latest?.id&&
+      (m.state==='waiting')===(m.original.id===m.latest.id)&&!!m.question?.id&&
+      ['waiting','changed','unchanged','not_comparable','incomplete'].includes(m.state)&&
+      Array.isArray(m.gaps)&&Array.isArray(m.changes);
+    if(r.schemaVersion!==1||r.view!=='review-trace'||r.company!==company||r.demandId!==id||
+      !r.demandVersion||r.scope!=='current_shared'||r.requiresHumanDecision!==true||
+      r.active!==(state!=='inactive')||!Number.isSafeInteger(c?.segment)||c.segment<1||
+      ![r.revision,r.traceRevision].every(k=>typeof k==='string'&&/^[a-f0-9]{64}$/.test(k))||
+      revision&&revision!==r.revision||traceRevision&&traceRevision!==r.traceRevision||
+      !Array.isArray(choices)||typeof r.text!=='string'||!r.text||!analysis||!records||
+      !Number.isSafeInteger(r.others)||r.others<0||
+      records.state!=='visible'&&Object.keys(records).length!==1||
+      analysis.state!=='linked'&&Object.keys(analysis).length!==1)bad();
+    if(!s){
+      if(note||s!==null||r.others||!['choose','inactive','no_rule'].includes(state)||analysis.state!=='not_selected'||
+        records.state!=='not_requested'||(state==='choose'?choices.length<2||!choices.every(validCheck)||
+          new Set(choices.map(x=>x.note.id)).size!==choices.length:choices.length))bad();
+    }else{
+      if(choices.length||!validCheck(s)||note&&!matches(note,s.note)||s.status!==(state==='unavailable'?'ready':state))bad();
+      if(!notes&&records.state!=='not_requested'||notes&&!['missing_grant','different_segment','unavailable','visible'].includes(records.state))bad();
+      if(records.state==='visible'&&(!matches(s.note,records.note)||records.note.kind!==s.note.kind||
+        typeof records.note.text!=='string'||s.note.segment!==c.segment||
+        (s.decision?!matches(s.decision,records.decision)||records.decision.kind!=='decision'||
+          typeof records.decision.text!=='string':records.decision!==null)))bad();
+      if(s.note.segment!==c.segment){
+        if(analysis.state!=='different_segment')bad();
+      }else if(!s.decision){
+        if(analysis.state!=='no_decision')bad();
+      }else if(analysis.state==='linked'){
+        const cmp=analysis.comparison,prior=analysis.intermediate;
+        if(analysis.method!=='ordinary'||!validComparison(cmp)||prior&&(!validComparison(prior)||
+          prior.state!=='changed'||prior.question.id!==cmp.question.id||
+          prior.original.id!==cmp.original.id||prior.latest.id===cmp.latest.id))bad();
+      }else if(!['missing_grant','unavailable'].includes(analysis.state))bad();
+    }
+    validateReviewDraft(r,s?[s]:[]);
+    return r;
   };
   const reviewBrief=async({page=1,revision,track=false}={})=>{
     if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对复核页码');
@@ -88,7 +145,7 @@ export function projectClient({url,company,token},send=fetch){
        !Array.isArray(r.items)||r.items.length>r.checked||!r.counts)bad();
     const ids=new Set(),totals={ready:0,waiting:0,needsHuman:0,unavailable:0,noRule:r.checked-r.items.length};
     for(const item of r.items){
-      const {demandId,counts,examples,state}=item;
+      const {demandId,counts,examples,state,progress:p}=item;
       requireId(demandId);
       const statuses=['ready','waiting','manual','paused'];
       if(typeof item.title!=='string'||!natural(item.segment)||!item.segment||
@@ -99,6 +156,13 @@ export function projectClient({url,company,token},send=fetch){
         statuses.some(s=>counts[s]&&!examples.some(x=>x.status===s))||!natural(item.omitted)||
         item.omitted+examples.length!==statuses.reduce((n,s)=>n+counts[s],0)||
         (counts.ready?!['ready','unavailable'].includes(state):state!==(counts.waiting?'waiting':'needs_human')))bad();
+      // Older compatible services omit the compact coverage projection.
+      if(p!==undefined&&(!p||typeof p.complete!=='boolean'||!natural(p.expectedDays)||!natural(p.expectedBaselineDays)||
+        !Array.isArray(p.gaps)||p.gaps.some(g=>typeof g!=='string'||!g)||
+        p.nextDays!==null&&(!counts.waiting||!natural(p.nextDays)||p.nextDays<=item.pairedDays)||
+        p.complete&&(p.gaps.length||!item.pairedDays||item.pairedDays!==p.expectedDays||
+          item.method==='did'&&(!item.baselineDays||item.baselineDays!==p.expectedBaselineDays))||
+        state==='ready'&&!p.complete))bad();
       ids.add(demandId);
       if(state==='ready')totals.ready++;
       if(state==='unavailable')totals.unavailable++;
@@ -253,7 +317,7 @@ export function projectClient({url,company,token},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
+  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Keep the basic two-file client usable without the optional tools.
   return {...client,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');
@@ -262,6 +326,9 @@ export function projectClient({url,company,token},send=fetch){
     const {reviewSnapshot}=await import('./review-changes.mjs');
     const {dailyBrief}=await import('./review-daily.mjs');
     return dailyBrief(client,await reviewSnapshot(client,base.origin,company,token,checkpoint));
+  },async reviewInbox(input){
+    const {reviewInbox}=await import('./review-inbox.mjs');
+    return reviewInbox(client,base.origin,company,token,reviewReader,input);
   },async inspect(id){
     requireId(id);
     const {inspectProject}=await import('./inspect.mjs');

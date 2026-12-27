@@ -1,5 +1,8 @@
 import {execFile} from 'node:child_process';
 import {test} from 'node:test';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {rehearseProject} from '../adapters/project/check.mjs';
 
@@ -14,7 +17,7 @@ async function run(command,env={},body,error){
     child.stdin.on('error',err=>{if(err.code!=='EPIPE')reject(err);});
     child.stdin.end(input);
   });
-  for(const key of ['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_TOKEN'])if(env[key])assert.ok(!(stdout+stderr).includes(env[key]));
+  for(const key of ['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_TOKEN','LOCAL_FLOWDESK_READER','LOCAL_FLOWDESK_INBOX_DIR'])if(env[key])assert.ok(!(stdout+stderr).includes(env[key]));
   assert.equal(status,error?1:0,stderr);
   if(error){
     assert.equal(stdout,'');
@@ -172,7 +175,7 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
   });
 });
 
-test('self-hosted CLI prepares all shared comparisons only after three paired days, then rechecks the cited version',async()=>{
+test('self-hosted CLI prepares all shared comparisons only after three paired days, then rechecks the cited version',async t=>{
   assert.ok((await run('--help')).read.includes('materials id [revision]'));
   await rehearseProject(async({apps,url,owner,snapshot})=>{
     const env={LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_URL:url,LOCAL_FLOWDESK_TOKEN:apps.preparer};
@@ -199,6 +202,31 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     await run('review-daily',env,'','INVALID_INPUT');
     await run('review-daily --all',env,undefined,'INVALID_ARGUMENT');
     await run('review-daily',env,morning,'CHECKPOINT_INVALID');
+    const local={...env,LOCAL_FLOWDESK_READER:'opaque-local-reader'};
+    await run('review-inbox --start',env,undefined,'READER_REQUIRED');
+    await run('review-inbox --all',local,undefined,'INVALID_ARGUMENT');
+    await run('review-inbox',local,{start:true},'INVALID_ARGUMENT');
+    await run('review-inbox',local,{state:morning.checkpoint},'INBOX_INVALID');
+    await run('review-inbox',local,' '.repeat(98305),'TOO_LARGE');
+    const dir=mkdtempSync(join(tmpdir(),'local-inbox-cli-'));
+    t.after(()=>rmSync(dir,{recursive:true,force:true}));
+    const store={...local,LOCAL_FLOWDESK_INBOX_DIR:dir};
+    const box='review-inbox --local';
+    await run(box+' --start',local,undefined,'INBOX_STORAGE');
+    await run(box+' --apply',store,' '.repeat(4097),'TOO_LARGE');
+    await run(box+' --apply',store,'[]','INVALID_INPUT');
+    const ready=await run(box+' --start',store);
+    assert.equal(ready.items[0].priority,'wait');
+    assert.ok(!('state' in ready));
+    const action={...ready.controls[0],op:'ignore'};
+    assert.equal((await run(box+' --apply',store,action)).totals.ignored,1);
+    await run(box+' --apply',store,action,'INBOX_STALE');
+    assert.equal((await run(box,store)).totals.ignored,1);
+    const first=await run('review-inbox --start',local);
+    assert.equal(first.items[0].priority,'wait');
+    const handled=await run('review-inbox',local,{state:first.state,action:{...first.controls[0],op:'snooze'}});
+    assert.equal(handled.totals.snoozed,1);assert.ok(handled.quiet);
+    assert.equal(handled.items.length,0);
     await run('review-changes',env,'','INVALID_INPUT');
     await run('review-changes',env,' '.repeat(65537),'TOO_LARGE');
     await run('review-changes',env,base,'CHECKPOINT_INVALID');
@@ -206,10 +234,26 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     const initial=await run('review-brief',env);
     assert.equal(initial.counts.waiting,1);
     const waiting=await run('materials 1001',env);
+    const read='review-trace 1001';
+    const held=await run(read,env);
+    assert.equal(held.state,'waiting');assert.equal(held.draft,null);assert.equal(held.revision,waiting.revision);
+    for(const suffix of [' --notes',' '+held.revision+' --notes --notes',' '+held.revision+' --pin bad',' '+held.revision+' thread'])
+      await run(read+suffix,env,undefined,'INVALID_ARGUMENT');
+    await run(read,{...env,LOCAL_FLOWDESK_TOKEN:apps.evidenceReader},undefined,'HTTP_403');
     assert.equal(initial.items[0].revision,waiting.revision);
     assert.equal(waiting.state,'waiting');assert.equal(waiting.coverage.pairedDays,2);assert.equal(waiting.draft,null);
     await supply(3);
     await run('materials 1001 '+waiting.revision,env,undefined,'HTTP_409');
+    await run(read+' '+held.revision,env,undefined,'HTTP_409');
+    await run('review-inbox',local,{state:handled.state,action:{...handled.controls[0],op:'restore'}},'INBOX_STALE');
+    const woken=await run('review-inbox',local,{state:handled.state});
+    const recovered=await run(box,store);
+    assert.equal(recovered.freshCount,1);
+    assert.equal(recovered.items[0].revision,woken.items[0].revision);
+    assert.equal(woken.freshCount,1);assert.equal(woken.totals.pending,1);
+    assert.equal(woken.items[0].evidence.comparisons[0].relative,20);
+    assert.match(woken.text,/已有约定满足条件/);
+    assert.doesNotMatch(JSON.stringify(woken),/先不放量|mock-1|"assigned"|"eventId"/);
     await run('review-brief 1 '+initial.revision,env,undefined,'HTTP_409');
     const brief=await run('review-brief',env);
     assert.equal(brief.counts.ready,1);
@@ -232,6 +276,16 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     assert.deepEqual(packet.draft.facts.comparisons,[{control:1,treatment:1,controlValue:60,treatmentValue:72,relative:20}]);
     assert.match(packet.draft.body,/计划分流不等/);
     assert.deepEqual(await run('materials 1001 '+packet.revision,env),packet);
+    const {id,version}=woken.items[0].examples[0].note;
+    const traceCmd=[read,woken.items[0].revision,id,version,'--notes'].join(' ');
+    const trace=await run(traceCmd,env);
+    assert.equal(trace.state,'ready');assert.deepEqual(trace.draft.facts,packet.draft.facts);
+    assert.ok(trace.draft.body.endsWith(packet.draft.body));
+    assert.match(trace.draft.body,/未授权回查手记原文/);
+    assert.deepEqual(trace.records,{state:'missing_grant'});
+    assert.doesNotMatch(JSON.stringify(trace),/先不放量|mock-1|eventId/);
+    assert.deepEqual(await run(traceCmd+' --pin '+trace.traceRevision,env),trace);
+    await run(traceCmd+' --pin '+held.traceRevision,env,undefined,'HTTP_409');
     assert.equal((await owner('/api/workspace')).revision,3);
   },{materials:true});
 });

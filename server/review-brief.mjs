@@ -6,20 +6,35 @@ import {reviewFence} from './experiment-review.mjs';
 const pageSize=5;
 const beijing=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
 
-function summarize(title,packet){
-  const {demandId,revision,state,coverage,checks,draft}=packet;
-  const {segment,method,analysisMetric,source,period,pairedDays,baselineDays,allocation,risk}=coverage;
+export function reviewConditionSummary(coverage,checks){
+  const {method,pairedDays}=coverage;
   const counts={ready:0,waiting:0,manual:0,paused:0},examples=[];
-  const evidence=draft?.facts.leadEvidence;
+  // A later five-day note must not obscure an earlier three-day threshold.
+  // Preserve the existing most-recent example per state for older readers.
+  const progress={
+    complete:coverage.comparable&&!coverage.incomplete&&!coverage.failed,
+    expectedDays:coverage.expected.post,expectedBaselineDays:coverage.expected.pre,
+    gaps:[...new Set(coverage.gaps.map(g=>g.code))],nextDays:null
+  };
   for(const {status,note,decision,message,rule} of checks){
+    if(status==='waiting'&&(!rule.postOnly||method==='did')&&rule.days>pairedDays&&
+       (progress.nextDays===null||rule.days<progress.nextDays))progress.nextDays=rule.days;
     // Keep mixed states visible, even if the most recent notes all qualify.
     counts[status]++;
     if(counts[status]===1)examples.push({status,note:{id:note.id,version:note.version},decision,
       message,days:rule.days??null,postOnly:!!rule.postOnly});
   }
+  return {counts,examples,progress};
+}
+
+function summarize(title,packet){
+  const {demandId,revision,state,coverage,checks,draft}=packet;
+  const {segment,method,analysisMetric,source,period,pairedDays,baselineDays,allocation,risk}=coverage;
+  const {counts,examples,progress}=reviewConditionSummary(coverage,checks);
+  const evidence=draft?.facts.leadEvidence;
   // No raw note, SID, personal reminder, Markdown or unpaired numbers.
   return {demandId,title,revision,state,segment,method,analysisMetric,source,period,
-    pairedDays,baselineDays,counts,examples,omitted:checks.length-examples.length,
+    pairedDays,baselineDays,progress,counts,examples,omitted:checks.length-examples.length,
     allocation,risk,leadState:evidence?.state??null,leadMessage:evidence?.message??null,
     leadAttention:evidence?.attention??null,
     validUntil:evidence?.expiresAt??checks.find(c=>c.verification?.expiresAt)?.verification.expiresAt??null};
