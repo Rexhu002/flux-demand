@@ -14,282 +14,87 @@ globalThis.ProjectToday=(()=>{
     Boolean(demoMode)].join('/');
   function createReviewNavigator() {
     'use strict';
+    let state = null;
 
-    var NEXT_BUTTON_ID = 'next-review';
-    var NEXT_BUTTON_LABEL = '下一条待复核';
-    var END_NOTICE_TEXT = '已是最后一条，本批结束';
-    var CONTAINER_STYLE = 'display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:100%';
-    var TITLE_STYLE = 'min-width:0;overflow-wrap:anywhere';
-
-    var state = null;
-
-    function isObject(value) {
-      return value !== null && typeof value === 'object' && !Array.isArray(value);
-    }
-
-    function isNonEmptyString(value) {
-      return typeof value === 'string' && value.trim().length > 0;
-    }
-
-    function isValidPage(value) {
-      return typeof value === 'number' && Number.isInteger(value) && value >= 0;
-    }
-
-    function readIdentity(item) {
-      if (!isObject(item)) {
-        return null;
-      }
-      var project = item.project;
-      var question = item.question;
-      var token = item.token;
-      if (!isNonEmptyString(project) || !isNonEmptyString(question) || !isNonEmptyString(token)) {
-        return null;
-      }
-      return {
-        project: project,
-        question: question,
-        token: token
-      };
-    }
-
-    function sameIdentity(a, b) {
-      return (
-        a.project === b.project &&
-        a.question === b.question &&
-        a.token === b.token
-      );
-    }
-
-    function cloneQueueItem(item) {
-      return {
-        project: item.project,
-        question: item.question,
-        token: item.token,
-        page: item.page === 0 ? 0 : item.page
-      };
-    }
-
-    function reset() {
+    const isText = (v) => typeof v === 'string' && v.trim().length > 0;
+    const hasId = (x) => isText(x?.project) && isText(x?.question) && isText(x?.token);
+    const sameId = (a, b) => a.project === b?.project && a.question === b?.question && a.token === b?.token;
+    const pick = ({ project, question, token, page }) => ({ project, question, token, page: page + 0 });
+    const reset = () => {
       state = null;
-    }
-
-    function start(list, current, scope) {
-      reset();
-
-      if (!Array.isArray(list) || list.length === 0) {
-        return false;
-      }
-      if (!isNonEmptyString(scope)) {
-        return false;
-      }
-
-      var currentId = readIdentity(current);
-      if (!currentId) {
-        return false;
-      }
-
-      var seen = new Map();
-      var currentIndex = -1;
-      var remaining = [];
-
-      for (var i = 0; i < list.length; i++) {
-        if (!(i in list)) {
-          return false;
-        }
-
-        var rawItem = list[i];
-        var itemId = readIdentity(rawItem);
-        if (!itemId) {
-          return false;
-        }
-
-        var page = rawItem.page;
-        if (!isValidPage(page)) {
-          return false;
-        }
-
-        var projectMap = seen.get(itemId.project);
-        if (!projectMap) {
-          projectMap = new Map();
-          seen.set(itemId.project, projectMap);
-        }
-
-        var tokenSet = projectMap.get(itemId.question);
-        if (!tokenSet) {
-          tokenSet = new Set();
-          projectMap.set(itemId.question, tokenSet);
-        }
-
-        if (tokenSet.has(itemId.token)) {
-          return false;
-        }
-        tokenSet.add(itemId.token);
-
-        if (currentIndex === -1 && sameIdentity(itemId, currentId)) {
-          currentIndex = i;
-        }
-
-        if (currentIndex !== -1) {
-          remaining.push({
-            project: itemId.project,
-            question: itemId.question,
-            token: itemId.token,
-            page: page === 0 ? 0 : page
-          });
-        }
-      }
-
-      if (currentIndex === -1) {
-        return false;
-      }
-
-      state = {
-        scope: scope,
-        items: remaining,
-        index: 0,
-        basePosition: currentIndex + 1,
-        total: list.length,
-        inFlight: false,
-        lastAdvanced: null
-      };
-
-      return true;
-    }
-
-    function render(current, scope, title, escape, makeButton) {
-      if (!state || !isNonEmptyString(scope) || scope !== state.scope) {
-        return '';
-      }
-      if (typeof escape !== 'function') {
-        return '';
-      }
-
-      var currentId = readIdentity(current);
-      if (!currentId) {
-        return '';
-      }
-
-      var active = state.items[state.index];
-      if (!active || !sameIdentity(currentId, active)) {
-        return '';
-      }
-
-      var parts = [];
-      if (isNonEmptyString(title)) {
-        var escapedTitle = escape(title);
-        if (typeof escapedTitle !== 'string') {
-          return '';
-        }
-        parts.push('<span style="' + TITLE_STYLE + '">' + escapedTitle + '</span>');
-      }
-
-      var isLast = state.index >= state.items.length - 1;
-      var buttonHtml = '';
-      if (!isLast) {
-        if (typeof makeButton !== 'function') {
-          return '';
-        }
-        buttonHtml = makeButton(NEXT_BUTTON_ID, NEXT_BUTTON_LABEL);
-        if (typeof buttonHtml !== 'string' || buttonHtml.length === 0) {
-          return '';
-        }
-      }
-
-      var position = state.basePosition + state.index;
-      parts.push('<span>待复核 ' + position + '/' + state.total + '</span>');
-
-      if (isLast) {
-        parts.push('<span>' + END_NOTICE_TEXT + '</span>');
-      } else {
-        parts.push(buttonHtml);
-      }
-
-      return '<span data-review-navigator style="' + CONTAINER_STYLE + '">' + parts.join(' ') + '</span>';
-    }
-
-    function advance(current, scope, open) {
-      if (!state) {
-        return false;
-      }
-
-      var session = state;
-      if (session.inFlight) {
-        return false;
-      }
-
-      var currentId = readIdentity(current);
-      if (!isNonEmptyString(scope) || scope !== session.scope || !currentId) {
-        reset();
-        return false;
-      }
-
-      var active = session.items[session.index];
-      if (!active) {
-        reset();
-        return false;
-      }
-
-      if (!sameIdentity(currentId, active)) {
-        if (session.lastAdvanced && sameIdentity(currentId, session.lastAdvanced)) {
-          return false;
-        }
-        reset();
-        return false;
-      }
-
-      if (session.index >= session.items.length - 1) {
-        return false;
-      }
-
-      if (typeof open !== 'function') {
-        reset();
-        return false;
-      }
-
-      var nextIndex = session.index + 1;
-      var nextItem = session.items[nextIndex];
-      if (!nextItem) {
-        reset();
-        return false;
-      }
-
-      var prevIdentity = {
-        project: active.project,
-        question: active.question,
-        token: active.token
-      };
-      var nextPayload = cloneQueueItem(nextItem);
-
-      session.inFlight = true;
-      session.items[session.index] = null;
-      session.index = nextIndex;
-      session.lastAdvanced = prevIdentity;
-
-      var opened = false;
-      try {
-        opened = open(nextPayload) === true;
-      } catch (err) {
-        opened = false;
-      } finally {
-        session.inFlight = false;
-      }
-
-      if (!opened) {
-        if (state === session) {
-          reset();
-        }
-        return false;
-      }
-
-      return true;
-    }
-
-    return {
-      start: start,
-      render: render,
-      advance: advance,
-      reset: reset
     };
+    const fail = () => {
+      reset();
+      return false;
+    };
+
+    const start = (list, current, scope) => {
+      reset();
+      if (!Array.isArray(list) || !list.length || !isText(scope) || !hasId(current)) return false;
+
+      const seen = new Set();
+      const items = [];
+      let startIndex = -1;
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i];
+        if (!hasId(item) || !Number.isInteger(item.page) || item.page < 0) return false;
+        const key = JSON.stringify([item.project, item.question]);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        if (startIndex === -1 && sameId(item, current)) startIndex = i;
+        if (startIndex !== -1) items.push(pick(item));
+      }
+
+      if (startIndex === -1) return false;
+      state = { scope, items, index: 0, base: startIndex + 1, total: list.length, locked: false, last: null };
+      return true;
+    };
+
+    const render = (current, scope, title, escape, makeButton) => {
+      if (!state || scope !== state.scope || !hasId(current)) return '';
+      if (!sameId(current, state.items[state.index]) || typeof escape !== 'function') return '';
+
+      const safeTitle = isText(title) ? escape(title) : '';
+      if (typeof safeTitle !== 'string') return '';
+
+      const tail = state.index === state.items.length - 1
+        ? '<span>已是最后一条，本批结束</span>'
+        : typeof makeButton === 'function' && makeButton('next-review', '下一条待复核');
+      if (typeof tail !== 'string' || !tail) return '';
+
+      const titleHtml = safeTitle ? `<span>${safeTitle}</span> ` : '';
+      return `<span data-review-navigator>${titleHtml}<span>待复核 ${state.base + state.index}/${state.total}</span> ${tail}</span>`;
+    };
+
+    const advance = (current, scope, open) => {
+      const session = state;
+      if (!session || session.locked) return false;
+      if (scope !== session.scope || !hasId(current)) return fail();
+
+      const active = session.items[session.index];
+      if (!sameId(current, active)) return sameId(current, session.last) ? false : fail();
+      if (session.index === session.items.length - 1) return false;
+      if (typeof open !== 'function') return fail();
+
+      const next = pick(session.items[session.index + 1]);
+      session.locked = true;
+      session.items[session.index] = null;
+      session.index += 1;
+      session.last = active;
+
+      let ok = false;
+      try {
+        ok = open(next) === true;
+      } catch {
+        ok = false;
+      } finally {
+        session.locked = false;
+      }
+      if (!ok && state === session) reset();
+      return ok;
+    };
+
+    return { start, render, advance, reset };
   }
 
   const reviewKey=pin=>({project:pin.demandId,question:pin.key,token:pin.receipt});
