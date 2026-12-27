@@ -5,7 +5,7 @@ import {reviewFence} from './experiment-review.mjs';
 import {sharedProjects} from './project-history.mjs';
 import {readWorkspaceProject} from './workspace-projects.mjs';
 import {workspaceReport,workspaceGapText} from './workspace-report.mjs';
-import {inspectAnalysisBlock,assessAnalysisRefresh} from './workspace-quote.mjs';
+import {quoteReviewKey,inspectAnalysisBlock,assessAnalysisRefresh} from './workspace-quote.mjs';
 
 const size=4;
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
@@ -59,7 +59,7 @@ async function proofs(db,scope,project,slice){
   return results;
 }
 
-async function check(entry,rows,project,reportFor){
+async function check(scope,entry,rows,project,reportFor){
   const {doc,dataVersion,line}=entry;
   const item={id:doc.id,title:doc.title,version:doc.version,line};
   let original,quote;
@@ -80,7 +80,11 @@ async function check(entry,rows,project,reportFor){
   const current=await reportFor(selection);
   if(!current)return {...info,state:'manual',reason:'scope_changed',message:'原分组或统计口径无法继续核对，请查看当前分段。'};
   const {report,armVersion}=current;
-  const {state,reason,message}=await assessAnalysisRefresh(doc.body,dataVersion,original,report,armVersion);
+  const {state,reason,message,proof}=await assessAnalysisRefresh(doc.body,dataVersion,original,report,armVersion);
+  if(state==='changed'){
+    const target={projectId:project.id,id:item.id,version:item.version,priorVersion:quote.priorVersion};
+    info.review={...target,reviewKey:await quoteReviewKey(scope,target,quote.proof,proof)};
+  }
   const coverage=report.analysis.selectedCoverage||report.analysis.coverage;
   const gaps=coverage?.gaps||[];
   const explanation=state==='waiting'&&gaps.length?workspaceGapText(gaps)+'，请先核对数据覆盖。':message;
@@ -115,7 +119,7 @@ export async function checkPrdAnalyses(db,scope,params){
     return cache.get(key);
   };
   const items=[];
-  for(const entry of slice)items.push(await check(entry,rows,project,reportFor));
+  for(const entry of slice)items.push(await check(scope,entry,rows,project,reportFor));
   if((await snapshot(db,scope,projectId,false)).stamp!==first.stamp||date!==today())changed();
   return {projectId,projectVersion:first.version,asOf:date,revision,page,documents:docs.length,
     total:all.length,next:page*size<all.length?page+1:null,items};

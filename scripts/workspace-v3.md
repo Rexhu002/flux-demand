@@ -1,4 +1,4 @@
-# Workspace V3.3 接入与验收
+# Workspace V3.4 接入与验收
 
 本版为用户会话增加服务端存储、个人文件、项目目录和公司模型问答。前端可以渐进接入。[无状态客户端](../adapters/workspace/client.mjs)只访问同源服务，在公司空间内按当前登录者授权。旧版项目助理及单轮临时模式保持原样。不会迁移已消失的临时对话。
 
@@ -48,7 +48,7 @@ node adapters/workspace/desk.mjs interpret 7 demo '排除异常日后结论如�
 
 | 返回状态 | 如何使用 |
 | --- | --- |
-| changed | 原口径结果已变化。用返回的 id、version 和 priorVersion 预览 refresh。结果变化可能来自窗口、覆盖或指标，不等于涨幅一定变化 |
+| changed | 原口径结果已变化。有 review 时先看对照，旧版可用 id、version 和 priorVersion 预览 refresh。结果变化可能来自窗口、覆盖或指标，不等于涨幅一定变化 |
 | current | 当前计算与原引用的数据版本相同。不能据此认定实验有效或历史文字结论仍成立 |
 | waiting | 数据不全或读取失败。显示 message、配对天数和 gaps，保留原分析 |
 | manual | 已切段、改口径、非实验中、正文改过、重复、已有解读或无可靠原始记录。显示具体原因，回到原文核对 |
@@ -68,6 +68,44 @@ if (item) {
 - documents 是未归档方案数，total 为识别出的引用数。每篇按独立一行的「数据版本」标记定位，相同版本重复出现计一处并提示核对。无法识别已删除标记的段落，不扫描链接或未收录的文本。line 是标记所在行，从 1 起，仅用于原文定位。
 - 按文档标识和文内顺序每页至多 4 处。本页相同筛选条件只计算一次。next 非空时传 `{projectId,page:result.next,revision:result.revision}`。终端可使用输出中的下一页命令。分页期间遇到 409 则丢弃旧页重新检查，勿把首屏当作全部结果。
 - revision 用于核对读取时的项目、日期和数据环境，不能替代写入批准。检查不提供修改授权。预览与保存时仍会重读项目并复核版本。取消、并发冲突和确认保存后，都以最新检查结果为准。
+
+## 只看一处实验引用的变化
+
+V3.4 在 check 的 changed 条目下给出 review 命令。核对原方案与同一口径的最新入库结果，无需填写筛选文件。以下命令各自独立，项目 7、文档 plan、当前版本 5、引用来自版本 3 均为示例。
+
+```bash
+node adapters/workspace/desk.mjs review 7 plan 5 3
+node adapters/workspace/desk.mjs review 7 plan 5 3 demo "排除异常日后，哪些变化仍然存在？"
+node adapters/workspace/desk.mjs review 7 plan 5 3 --confirm
+```
+
+- 仅核对时执行一次读取，不建会话、不调用模型、不启动取数。默认范围与探索范围分开显示，相同的说明只打印一次。核对日是生成报告的北京时间日期，数据实际覆盖看每组的配对天数和截止日。
+- 带模型和问题时创建个人会话并展示本轮输入。取消 SEND 会留下空会话。只有本人键入 SEND 才调用模型。无模型时仍可对照和保存数据。
+- 可以在第二条命令末尾加 `--confirm`，一次完成解读和更新预览。模型回答只留在私人会话。看过全文和差异并键入 SAVE 后，仅替换核对过的实验段落。本人保留文字结论与之前的版本。直接 review 也能用 `--confirm`，不需要调用 AI。
+
+### 同源 SDK 接入
+
+在原方案的可更新条目上按需打开对照。旧服务没有 review 指针或 SDK 方法时保留原有预览入口。拿到过期提示后应回到项目重新检查，不要去掉 reviewKey 自动重试。
+
+```js
+const {items} = await ws.checkPrdAnalyses({projectId})
+const item = items.find(entry => entry.review)
+if (item && typeof ws.reviewPrdAnalysis === 'function') {
+  const result = await ws.reviewPrdAnalysis(item.review)
+  // 按 range 分区，以纯文本展示 before 与 after，保留风险和完整覆盖说明
+  const {comparison, target} = result
+  const {id, version, priorVersion, reviewKey} = target
+  const edit = {projectId, change:{operation:'refresh', id, version, priorVersion, reviewKey}}
+  // 仅本人点击更新预览时调用
+  const proposal = await ws.previewPrd(edit)
+  // 展示 proposal.preview 与全文。用户再次确认后按下方 applyPrd 流程保存同一份 edit
+}
+```
+
+- `comparison` 包含 segment、source、priorAsOf、asOf 和 ranges。每个范围的 range 为 default 或 exploratory。changed 表示保留原显示精度的正文是否有变化。数据版本变化也可能没有可见差异。不可用四舍五入后的数倒算真实涨幅。
+- 外层 projectVersion、priorDataVersion、dataVersion 供核对版本。target 的 reviewKey 绑定本人、公司、文档版本、原引用和服务端重算结果，用来防止确认期间发生变化。它不授予权限。直接 GET 时可仅给 projectId、id、version、priorVersion 获取最新对照。进入解读或确认流程应始终带回服务端返回的 target。
+- 选择解读时使用只关联此项目且已关联当前文档版的个人会话。创建时 work 可传 `{projectIds:[projectId],documents:[{projectId,id,version}]}`。向现有 preview 和 ask 传同一份 `{id:thread.id,revision:thread.revision,model,question,quoteReview:result.target}`。展示完整 preview.prompt，本人确认后才向 ask 追加 token 和 eventId。不要传 excerpt、rewrite、草稿、历史或其他分析。
+- 服务端只将本次问题和核对过的两版实验摘要作为业务材料发给模型。范围里可能包含版位和指标值，发送前仍需本人核对。回答保留依据，不能用 append-turn 直接写入方案，后续普通对话不自动附带该轮。模型上下文超过上限时保留只读核对。切段、改组、手工改动原文、数据不全、已是最新等情况沿用 check 和 refresh 的处理。
 
 ## 续改方案、核对版本与更新数据
 
@@ -163,6 +201,7 @@ await ws.updateThread({id: saved.id, revision, work: {files: [...prior, {id:file
 | GET /api/workspace-prds | listPrds({projectId,q}) | 当前项目方案含归档，q 对标题或正文做字面匹配，目录不含正文。精确读版仍用 readDocument，归档后先恢复 |
 | GET /api/workspace-prds?view=versions | listPrdVersions({projectId,id,before,limit}) | 降序版本元信息。limit 默认 20，最多 50。下页传返回的 before，空值表示结束 |
 | GET /api/workspace-prds?view=compare | comparePrdVersions({projectId,id,from,to}) | 版本元信息和正文差异。截断时按版号读取全文 |
+| GET /api/workspace-prds?view=analysis-review | reviewPrdAnalysis(item.review) | 单处引用的新旧结果及核对标识。不可修改筛选或提交自算数值 |
 | GET /api/workspace-prds?view=analysis-checks | checkPrdAnalyses({projectId,page,revision}) | 当前项目未归档方案的实验引用核对，page 与 revision 在翻页时提供 |
 | GET /api/workspace-prds?view=analyses | listPrdAnalyses({projectId,id}) | 当前文档 version 和可核对引用 items，含原引用版号、selection 和 dataVersion，不保证当前结果可更新 |
 | POST /api/workspace-prds | previewPrd({projectId,change,source}) | op 为 preview，返回 preview、approval、evidence。展示旧标题、目标正文和 diff。差异为连续变更区间，truncated 为真时必须展开全文 |

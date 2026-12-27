@@ -341,3 +341,44 @@ test('a person can discuss filtered and default observations, then separately co
   assert.ok(document.text.endsWith('核对异常日和样本结构。'));
   assert.equal(sent.length,1);
 });
+
+test('review runs offline against a stored quote and separates model consent from saving only the measurements',async t=>{
+  const h=await historyFixture(t,{env:{ONE_API_BASE_URL:'https://model.example',ONE_API_KEY:'mock'}});
+  await h.save({...experiment({did:false}),projectDocs:[doc]});
+  const cli=personalDesk(h),sent=[];
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    sent.push({url,body:init.body});
+    return Response.json(url.endsWith('/models')?{data:[{id:'demo'}]}:{choices:[{message:{content:'这是私人判断'}}]});
+  });
+  await cli('SAVE').run('append-analysis','1','plan','1','--confirm');
+  const load=async()=>(await h.api('/api/workspace')).records.demands[0];
+  const row=await load();
+  row.sidDaily.find(r=>r.date===day(5)&&r.sid.endsWith('1')).spend+=9;
+  await h.save(row);
+  const args=['review','1','plan','2','2'],withAI=[...args,'demo','变化是哪些','--confirm'];
+  const readonly=cli();
+  await readonly.run(...args);
+  assert.match(readonly.text(),/原引用[\s\S]*当前结果[\s\S]*\+50\.00%[\s\S]*方案未修改/);
+  assert.doesNotMatch(readonly.text(),/按素材核对线索|reviewKey/);
+  assert.equal(readonly.text().match(/配对 3\/3 天/g).length,1);
+  assert.match(readonly.text(),/以下内容保持不变\n缺少完整的实际入组证据/);
+  assert.equal(readonly.text().match(/暂不能判断分流/g).length,1);
+  assert.deepEqual(readonly.calls.map(c=>c.init.method),['GET']);
+  await assert.rejects(cli().run(...withAI),/交互终端/);
+  await cli('no').run(...withAI);
+  assert.equal(sent.length,0);
+  const paused=cli(['SEND','no']);
+  await paused.run(...withAI);
+  assert.equal(sent.length,2);
+  assert.match(paused.text(),/这是私人判断[\s\S]*输入 SAVE/);
+  assert.equal((await load()).projectDocs[0].version,2);
+  const commit=cli(['SEND','SAVE']);
+  await commit.run(...withAI);
+  const key=commit.calls.find(c=>c.body?.op==='ask').body.quoteReview.reviewKey;
+  assert.match(key,/^[a-f0-9]{64}$/);
+  assert.deepEqual(commit.calls.at(-1).body.change,{operation:'refresh',id:'plan',version:2,priorVersion:2,reviewKey:key});
+  const saved=(await load()).projectDocs[0];
+  assert.equal(saved.version,3);
+  assert.match(saved.body,/按素材核对线索[\s\S]*\+50\.00%/);
+  assert.doesNotMatch(saved.body,/这是私人判断|reviewKey/);
+});

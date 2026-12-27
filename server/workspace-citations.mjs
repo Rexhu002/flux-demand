@@ -1,13 +1,15 @@
 // Store only the scope of a calculation explicitly inserted into this PRD.
 // Old free text, model answers and arbitrary Markdown carry no such authority.
 import {sharedProjects} from './project-history.mjs';
-import {readWorkspaceDocument} from './workspace-projects.mjs';
+import {agentDigest} from './project-revisions.mjs';
+import {readWorkspaceDocument,readWorkspaceProject} from './workspace-projects.mjs';
 import {workspaceReport} from './workspace-report.mjs';
-import {analysisQuoteProof,matchesAnalysisBlock,planAnalysisRefresh} from './workspace-quote.mjs';
+import {analysisQuoteProof,matchesAnalysisBlock,planAnalysisRefresh,quoteReviewKey,compareQuoteText} from './workspace-quote.mjs';
 
 function fail(status,message){throw Object.assign(Error(message),{status});}
 const invalid=()=>fail(400,'请核对项目、文档和引用版本。');
 const positive=v=>Number.isSafeInteger(v)&&v>0;
+const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const missing=()=>fail(404,'未找到可用的方案或实验引用。');
 const changed=()=>fail(409,'当前方案或分析来源已变更，请重新核对。');
 
@@ -79,7 +81,8 @@ export async function analysisInsertion(db,scope,project,change,source,doc){
   let prior;
   if(refresh){
     if(source!==undefined||!positive(version)||!positive(priorVersion)||priorVersion>version||
-      Object.keys(change).some(k=>!['operation','id','version','priorVersion'].includes(k)))invalid();
+      change.reviewKey!==undefined&&!digest(change.reviewKey)||
+      Object.keys(change).some(k=>!['operation','id','version','priorVersion','reviewKey'].includes(k)))invalid();
     if(!doc||doc.archived||doc.kind!=='方案')missing();
     if(doc.version!==version)changed();
     [prior]=await quoteRows(db,scope,project,id,priorVersion);
@@ -90,9 +93,11 @@ export async function analysisInsertion(db,scope,project,change,source,doc){
   if(!report.analysis.summary)fail(409,'暂时没有完整的对比结果，请先核对数据缺口。');
   const dataVersion=report.analysis.dataVersion;
   const evidence={type:'analysis',selection:report.selection,dataVersion};
-  let proof;
+  let proof,reviewKey;
   if(prior){
     const next=await planAnalysisRefresh(doc.body,prior.dataVersion,report,{priorProof:prior.proof,armVersion});
+    reviewKey=await quoteReviewKey(scope,{projectId:project.id,id,version,priorVersion},prior.proof,next.proof);
+    if(change.reviewKey!==undefined&&change.reviewKey!==reviewKey)changed();
     change={operation:'replace',id,version,before:next.before,after:next.after};
     proof=next.proof;
     evidence.priorVersion=prior.version;
@@ -104,6 +109,43 @@ export async function analysisInsertion(db,scope,project,change,source,doc){
     change={...change,[field]:report.markdown};
     proof=await analysisQuoteProof(report,armVersion);
   }
-  return {change,assistant:'local',stamp,evidence,quote:{projectId:project.id,id,version:version+1,
+  return {change,assistant:'local',stamp,evidence,reviewKey,quote:{projectId:project.id,id,version:version+1,
     dataVersion,proof,selection:report.selection}};
+}
+
+// Both the standalone reader and the one-turn assistant resolve originals
+// on the server. A thread must additionally pin the current document.
+export async function readQuoteReview(db,scope,pick,work){
+  const keys=['projectId','id','version','priorVersion','reviewKey'];
+  if(!pick||typeof pick!=='object'||Array.isArray(pick)||Object.keys(pick).some(k=>!keys.includes(k)))invalid();
+  const {projectId,id,version,priorVersion,reviewKey}=pick;
+  if(!positive(projectId)||typeof id!=='string'||!/^[-\w]{1,64}$/.test(id)||id==='new'||
+    !positive(version)||!positive(priorVersion)||priorVersion>version||
+    ((work||reviewKey!==undefined)&&!digest(reviewKey)))invalid();
+  const ref=work?.documents.find(d=>d.projectId===projectId&&d.id===id&&d.version===version);
+  if(work&&(!ref||work.projects.length!==1||work.projects[0].id!==projectId))invalid();
+  const doc=await readWorkspaceDocument(db,scope,{projectId,id,version});
+  if(!doc||doc.kind!=='方案')missing();
+  if(doc.latestVersion!==version||ref&&ref.checksum!==await agentDigest([doc.title,doc.text,doc.updated]))changed();
+  const project=await readWorkspaceProject(db,scope,projectId);
+  if(!project||doc.projectVersion!==project.version||work&&work.projects[0].version!==project.version)changed();
+  const input={operation:'refresh',id,version,priorVersion,reviewKey};
+  const {change,evidence,reviewKey:key}=await analysisInsertion(db,scope,project,input,undefined,{...doc,body:doc.text});
+  const comparison=compareQuoteText(change.before,change.after,evidence.selection);
+  return {target:{projectId,id,version,priorVersion,reviewKey:key},projectVersion:project.version,
+    priorDataVersion:evidence.priorDataVersion,dataVersion:evidence.dataVersion,comparison};
+}
+
+export async function prdReviewQuery(db,scope,params){
+  const pick={};
+  for(const [k,v] of params){
+    if(params.getAll(k).length!==1)invalid();
+    if(k==='company'||k==='view')continue;
+    if(['projectId','version','priorVersion'].includes(k)){
+      if(!positive(+v)||String(+v)!==v)invalid();
+      pick[k]=+v;
+    }else if(k==='id'||k==='reviewKey')pick[k]=v;
+    else invalid();
+  }
+  return readQuoteReview(db,scope,pick);
 }

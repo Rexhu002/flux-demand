@@ -119,3 +119,31 @@ export async function planAnalysisRefresh(body,priorDataVersion,report,{priorPro
   if(next.state!=='changed')conflict(next.message);
   return {before:target.before,after:report.markdown,proof:next.proof};
 }
+
+// This ID binds the reader's comparison to the original proof, the exact
+// rendering of the new result and the live edition. It grants no permission.
+export async function quoteReviewKey(scope,target,priorProof,nextProof){
+  const {projectId,id,version,priorVersion}=target;
+  return agentDigest(['quote-review-v1',scope.company,scope.principal,projectId,id,version,priorVersion,priorProof,nextProof]);
+}
+
+// Only used after planAnalysisRefresh has authenticated both complete blocks.
+// Preserve the published precision. Never infer an earlier value from today's
+// observations or compute a percentage from rounded Markdown.
+export function compareQuoteText(before,after,selection){
+  function sections(text){
+    const lines=text.split(/\r?\n/);
+    const date=/^核对日 (\d{4}-\d\d-\d\d) · 项目版本 /.exec(lines[1])?.[1];
+    if(!date||lines[2]!=='### 默认范围')conflict('原引用格式暂不支持对照，请查阅原版方案。');
+    const ranges=lines.slice(3,-1).join('\n').split('\n### 探索性筛选\n');
+    if(!ranges[0]||ranges.length>2)conflict('无法区分默认范围和探索性筛选，请核对原引用。');
+    return {date,ranges};
+  }
+  const old=sections(before),latest=sections(after);
+  if(old.ranges.length!==latest.ranges.length)conflict('对比范围有变化，请重新核对。');
+  const ranges=old.ranges.map((prior,i)=>{
+    const current=latest.ranges[i];
+    return {range:i?'exploratory':'default',before:prior,after:current,changed:prior!==current};
+  });
+  return {segment:selection.segment,source:selection.source,priorAsOf:old.date,asOf:latest.date,ranges};
+}

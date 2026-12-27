@@ -12,11 +12,13 @@ const help=`流策 · 个人工作台  node adapters/workspace/desk.mjs 命令 [
   restore 项目 文档 当前版本 [要恢复的旧版本]
   append-analysis 项目 文档 版本 [筛选.json]
   check 项目 [页码 核对版本]           检查本项目方案中的实验引用（只读）
+  review 项目 文档 当前版本 引用版本 [模型 "复核问题"]
   quotes 项目 文档                    refresh 项目 文档 当前版本 引用版本
   append-turn 项目 文档 版本 会话ID 回合版本
   suggest 项目 文档 版本 行号 模型 "修改要求"
   interpret 项目 模型 "分析问题" [筛选.json]
-suggest 和 interpret 各自新建个人会话。核对输入后键入 SEND 才调用模型，回答留在会话。
+review 默认只读新旧结果。指定模型时可单独确认解读，加 --confirm 并确认 SAVE 后只更新实验数据。
+suggest、interpret 和带模型的 review 各自新建个人会话。核对输入后键入 SEND 才调用模型，回答留在会话。
 含 AI 标记的方案仅可继续改写选中行，该行不作为已确认的事实。restore 省略旧版本时恢复上一版。
 用 prds 查文档编号及版本。写操作默认仅预览，加 --confirm 后仍需本人在终端确认。
 仅限自托管个人 owner。环境变量 FLOWDESK_DESK_ORIGIN（HTTPS 或本机回环）、
@@ -70,6 +72,21 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     if(diff.removedLines)print('移除或替换的原文\n'+diff.removed);
     if(diff.addedLines&&diff.added!==body)print('新增或替换的正文\n'+diff.added);
   }
+  function showRange({range,before,after,changed}){
+    print('【'+(range==='default'?'默认范围':'探索性筛选')+'】');
+    if(!changed)return print('当前与原引用的显示内容一致\n'+before);
+    // Show a common window and caveats once. Keep at least one whole line on
+    // either side of a change, even when a group or caveat was added.
+    const old=before.split('\n'),now=after.split('\n');
+    let start=0,end=0;
+    const limit=Math.min(old.length,now.length)-1;
+    while(start<limit&&old[start]===now[start])start++;
+    while(start+end<limit&&old.at(-1-end)===now.at(-1-end))end++;
+    if(start)print(old.slice(0,start).join('\n'));
+    print('原引用\n'+old.slice(start,old.length-end).join('\n'));
+    print('当前结果\n'+now.slice(start,now.length-end).join('\n'));
+    if(end)print('以下内容保持不变\n'+old.slice(-end).join('\n'));
+  }
   async function accept(message,word){
     tty();
     const rl=createInterface({input,output});
@@ -105,7 +122,11 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
       print([states[item.state]||'需核对',item.title+' ('+item.id+') v'+item.version,'第 '+item.line+' 行',
         item.segment&&('第 '+item.segment+' 段 · '+(item.method==='did'?'DID':'普通实验')),
         item.pairedDays!=null&&('配对 '+item.pairedDays+(item.expectedDays!=null?'/'+item.expectedDays:'')+' 天'),item.message].filter(Boolean).join(' · '));
-      if(item.state==='changed')print('预览  refresh '+p+' '+item.id+' '+item.version+' '+item.priorVersion);
+      if(item.state==='changed'){
+        const target=p+' '+item.id+' '+item.version+' '+item.priorVersion;
+        if(item.review)print('对照  review '+target);
+        print('预览  refresh '+target);
+      }
     }
     if(page.next)print('下一页  check '+p+' '+page.next+' '+page.revision);
     return;
@@ -186,6 +207,28 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
   const change={operation:cmd,id,version:cmd==='create'?0:integer(v)};
   const request={projectId,change};
   switch(cmd){
+    case 'review':{
+      check(a.length===4||a.length===6&&a[5].trim());
+      if(y!==undefined||confirm)tty();
+      const ref={projectId,id,version:change.version};
+      const priorVersion=integer(x);
+      check(priorVersion<=change.version,'请先用 check 核对引用版本。');
+      const review=await client.reviewPrdAnalysis({...ref,priorVersion}).catch(onUnchanged);
+      if(!review)return;
+      const {target,comparison}=review;
+      print(scope+' · 项目 '+p+' · '+id+' v'+v+' · 引自 v'+x+' · 第 '+comparison.segment+' 段');
+      print('核对日 '+comparison.priorAsOf+' → '+comparison.asOf+'，数据日期以各范围为准。');
+      for(const range of comparison.ranges)showRange(range);
+      if(y!==undefined){
+        const sent=await askModel('实验引用复核 · '+id,y,a[5],{documents:[ref]},{quoteReview:target});
+        if(!sent)return;
+      }
+      if(!confirm)return print('已核对，方案未修改。');
+      change.operation='refresh';
+      change.priorVersion=priorVersion;
+      change.reviewKey=target.reviewKey;
+      break;
+    }
     case 'suggest':{
       count(6);tty();
       await import('../../dist/project-docs.js');
@@ -237,17 +280,19 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     case 'append-turn':count(5);change.operation='append';request.source={type:'turn',threadId:x,revision:integer(y)};break;
     default:check(false);
   }
-  let proposal;
-  try{proposal=await client.previewPrd(request);}
-  catch(error){
-    // An unchanged quote needs no second confirmation. Keep all other
-    // server errors on the normal sanitized failure path.
-    if(cmd==='refresh'&&error instanceof WorkspaceClientError&&error.status===409&&
-      error.message==='当前分析已是最新结果，无需更新。')return print('当前分析已是最新结果，无需更新。');
+  function onUnchanged(error){
+    if((cmd==='review'||cmd==='refresh')&&error instanceof WorkspaceClientError&&error.status===409&&
+      error.message==='当前分析已是最新结果，无需更新。'){
+      print('当前分析已是最新结果，无需更新。');
+      return;
+    }
     throw error;
   }
+  const proposal=await client.previewPrd(request).catch(onUnchanged);
+  if(!proposal)return;
   const {preview:d,approval}=proposal;
   print('预览 '+scope+' · 项目 '+p+' · '+cmd+' · '+d.id+' v'+d.version+' '+d.title);
+  if(cmd==='review')print('仅保存本次核对的实验结果，保留原备注，不写入模型回答。');
   if(cmd==='refresh')print('仅更新来自 v'+change.priorVersion+' 的分析引用，保留原筛选条件。');
   if(cmd==='restore'&&change.priorVersion)print('按 v'+change.priorVersion+' 的内容生成新版本，保留历史。');
   if(d.previousTitle&&d.previousTitle!==d.title)print('原标题 '+d.previousTitle);
