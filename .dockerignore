@@ -442,3 +442,11 @@
 !tests/workspace-client.test.mjs
 !tests/workspace-threads.test.mjs
 !scripts/workspace-v3.md
+!server/workspace-observations.mjs
+!server/workspace-prd.mjs
+!server/workspace-report.mjs
+!server/workspace-authoring.mjs
+!adapters/workspace/desk.mjs
+!tests/workspace-prd.test.mjs
+!tests/workspace-desk.test.mjs
+!tests/workspace-authoring.test.mjs

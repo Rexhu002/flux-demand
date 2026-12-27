@@ -1,0 +1,175 @@
+// Node-only personal terminal. Never served with the browser SDK.
+import {constants,open} from 'node:fs/promises';
+import {createInterface} from 'node:readline/promises';
+import {workspaceClient,WorkspaceClientError} from './client.mjs';
+
+const help=`流策 · 个人工作台  node adapters/workspace/desk.mjs 命令 [参数] [--confirm]
+  projects [搜索词] [偏移量]           prds 项目 [搜索词]
+  read 项目 文档 [版本]                analyze 项目 [筛选.json]
+  create 项目 标题 正文.md             edit|append 项目 文档 版本 正文.md
+  rename 项目 文档 版本 标题           restore|archive|unarchive 项目 文档 版本
+  append-analysis 项目 文档 版本 [筛选.json]
+  append-turn 项目 文档 版本 会话ID 回合版本
+  suggest 项目 文档 版本 行号 模型 "修改要求"
+  interpret 项目 模型 "分析问题" [筛选.json]
+suggest 和 interpret 各自新建个人会话。核对输入后键入 SEND 才调用模型，回答留在会话。
+用 prds 查文档编号及版本。写操作默认仅预览，加 --confirm 后仍需本人在终端确认。
+仅限自托管个人 owner。环境变量 FLOWDESK_DESK_ORIGIN（HTTPS 或本机回环）、
+FLOWDESK_DESK_PASSWORD，FLOWDESK_DESK_COMPANY 默认 default。勿使用共享账号或代理密钥。`;
+class InputError extends Error {}
+function check(ok,message='参数有误，请用 --help 查看命令。'){if(!ok)throw new InputError(message);}
+function integer(s){check(/^[1-9]\d*$/.test(s)&&Number.isSafeInteger(+s));return +s;}
+
+// Never follow the final symlink, block on a FIFO or read past the size cap.
+async function file(path,json=false){
+  let handle;
+  try{
+    check(json?/\.json$/i.test(path):/\.(md|markdown)$/i.test(path));
+    handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+    const stat=await handle.stat();
+    check(stat.isFile()&&stat.size<=96*1024);
+    const buf=Buffer.alloc(stat.size+1);
+    let n=0,read;
+    do{({bytesRead:read}=await handle.read(buf,n,buf.length-n));n+=read;}while(read&&n<buf.length);
+    check(n===stat.size);
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,n));
+    if(!json)return text;
+    const data=JSON.parse(text);
+    check(data&&typeof data==='object'&&!Array.isArray(data));
+    return data;
+  }catch{throw new InputError('请检查 UTF-8 '+(json?'JSON 筛选文件':'Markdown 正文文件')+'，限 96 KiB 普通文件。');}
+  finally{await handle?.close();}
+}
+
+function personal(env,fetcher){
+  const {FLOWDESK_DESK_ORIGIN:base,FLOWDESK_DESK_PASSWORD:password,FLOWDESK_DESK_COMPANY:company='default'}=env;
+  const url=URL.parse(base);
+  check(password&&url&&[url.origin,url.origin+'/'].includes(base)&&
+    (url.protocol==='https:'||url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)),
+    '请设置个人登录环境变量，并指定 HTTPS 或本机回环服务根地址。');
+  const client=workspaceClient({company,fetcher(path,options){
+    const endpoint=new URL(path,url);
+    check(endpoint.origin===url.origin);
+    return fetcher(endpoint,{...options,redirect:'error',signal:AbortSignal.timeout(30000),
+      headers:{...options.headers,authorization:'Basic '+Buffer.from('owner:'+password).toString('base64')}});
+  }});
+  return {client,scope:url.origin+' · '+company};
+}
+
+export async function desk(args,{env=process.env,input=process.stdin,output=process.stdout,fetcher=fetch}={}){
+  const print=(s,line=true)=>output.write(String(s).replace(/\r\n/g,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'�')+(line?'\n':''));
+  const tty=()=>check(input.isTTY&&output.isTTY,'未写入。请在交互终端中确认。');
+  async function accept(message,word){
+    tty();
+    const rl=createInterface({input,output});
+    try{return await rl.question(message+' 输入 '+word+' 继续 > ')===word;}
+    finally{rl.close();}
+  }
+  const [cmd,...a]=args;
+  if(!cmd||cmd==='--help')return print(help);
+  const confirm=a.at(-1)==='--confirm';
+  if(confirm)a.pop();
+  check(!a.some(x=>x.startsWith('--')));
+  const {client,scope}=personal(env,fetcher);
+  const [p,id,v,x,y]=a;
+  const count=(lo,hi=lo)=>check(a.length>=lo&&a.length<=hi);
+  if(cmd==='projects'||cmd==='prds'){
+    count(cmd==='projects'?0:1,2);
+    const page=cmd==='projects'?await client.listProjects({q:p,offset:id?integer(id):0}):
+      await client.listPrds({projectId:integer(p),q:id});
+    for(const d of page.items)print([d.id,cmd==='prds'?'v'+d.version:d.version,d.archived?'已归档':d.state||'方案',d.title].join('\t'));
+    if(!page.items.length)print('无匹配结果。');
+    if(page.nextOffset!=null)print('下一页偏移量 '+page.nextOffset);
+    return;
+  }
+  const projectId=integer(p);
+  async function askModel(title,model,question,work,extra){
+    tty();
+    await import('../../dist/project-docs.js');
+    await import('../../dist/project-passage.js');
+    check(model.trim()&&model.length<=256&&question.length<=1000&&!/[\r\n]/.test(question)&&
+      globalThis.ProjectPassage.candidates({body:question})[0]?.text===question.trim(),
+      '请使用简短的单行问题，不含链接或凭据。');
+    const {thread}=await client.createThread({title,work:{projectIds:[projectId],...work}});
+    const ask={id:thread.id,revision:thread.revision,model,question,...extra};
+    const {prompt,token}=await client.preview(ask);
+    print('个人会话 '+thread.id+' · '+scope+' · 核对全部模型输入，勿发送敏感内容\n'+JSON.stringify(prompt,null,2));
+    if(!await accept('确认发送给模型？','SEND')){print('已取消，未调用模型。');return;}
+    const {turn}=await client.ask({...ask,token,eventId:crypto.randomUUID()});
+    print('个人回答 · 会话 '+thread.id+' · 回合 '+turn.revision+' · 待人工核对\n'+turn.answer);
+    check(!turn.evidence?.answerTruncated,'回答不完整，不能直接引用。');
+    return {type:'turn',threadId:thread.id,revision:turn.revision};
+  }
+  if(cmd==='interpret'){
+    count(3,4);
+    check(v.trim()&&!confirm);
+    const selection=x?await file(x,true):{};
+    check(selection.projectId===undefined||selection.projectId===projectId);
+    await askModel('实验解读',id,'区分观测事实、推断与证据缺口。探索口径须与默认范围一起解释，勿代替放量决策。'+v,
+      {selection:{...selection,projectId}},{includeAnalysis:true});
+    return;
+  }
+  if(cmd==='read'){
+    count(2,3);
+    const version=v?integer(v):(await client.listPrds({projectId})).items.find(d=>d.id===id)?.version;
+    check(version,'未找到可读方案。');
+    const {document}=await client.readDocument({projectId,id,version});
+    check(document.kind==='方案','该文档不是项目方案。');
+    return print(document.text,!!output.isTTY);
+  }
+  if(cmd==='analyze'){
+    count(1,2);
+    const result=await client.analyzeExperiment({projectId,selection:id?await file(id,true):undefined});
+    return print(result.markdown||'暂无分析结果。');
+  }
+  const change={operation:cmd,id,version:cmd==='create'?0:integer(v)};
+  const request={projectId,change};
+  switch(cmd){
+    case 'suggest':{
+      count(6);tty();
+      await import('../../dist/project-docs.js');
+      await import('../../dist/project-passage.js');
+      const line=integer(x),ref={projectId,id,version:change.version};
+      const question='按要求修改摘录，只返回替换后的单行正文，保留 Markdown 格式，不加解释或代码围栏。修改要求：'+a[5];
+      const prose=body=>globalThis.ProjectPassage.candidates({body});
+      check(a[5].trim());
+      const {document:d}=await client.readDocument(ref);
+      const before=d.text.split(/\r?\n/)[line-1];
+      check(d.kind==='方案'&&d.latestVersion===ref.version&&!d.assistant&&!d.basis&&!d.hasReferences&&
+        prose(d.text).some(row=>row.line===line)&&d.text.indexOf(before)===d.text.lastIndexOf(before),
+        '请选择当前方案中唯一、可摘录的正文行。含项目引用或 AI 标记的文档请用 edit。');
+      const source=await askModel('方案改写 · '+id,y,question,{documents:[ref]},
+        {excerpt:{type:'document',...ref,lines:[line]}});
+      if(!source)return;
+      change.operation='replace';change.before=before;
+      request.source=source;
+      break;
+    }
+    case 'create':count(3);delete change.id;change.title=id;change.body=await file(v);break;
+    case 'edit':case 'append':count(4);change[cmd==='edit'?'body':'text']=await file(x);break;
+    case 'rename':count(4);change.title=x;break;
+    case 'restore':case 'archive':case 'unarchive':count(3);break;
+    case 'append-analysis':count(3,4);change.operation='append';request.source={type:'analysis',...(x?{selection:await file(x,true)}:{})};break;
+    case 'append-turn':count(5);change.operation='append';request.source={type:'turn',threadId:x,revision:integer(y)};break;
+    default:check(false);
+  }
+  const {preview:d,approval}=await client.previewPrd(request);
+  print('预览 '+scope+' · 项目 '+p+' · '+cmd+' · '+d.id+' v'+d.version+' '+d.title);
+  if(d.previousTitle&&d.previousTitle!==d.title)print('原标题 '+d.previousTitle);
+  const diff=d.diff;
+  if(diff.addedLines||diff.removedLines)print('第 '+diff.line+' 行起，移除 '+diff.removedLines+' 行，新增 '+diff.addedLines+' 行'+(diff.truncated?'（节选）':''));
+  if(diff.removedLines)print('移除或替换的原文\n'+diff.removed);
+  if(diff.addedLines&&diff.added!==d.body)print('新增或替换的正文\n'+diff.added);
+  print('修改后全文\n'+d.body);
+  if(!confirm)return print('仅预览，未写入方案。');
+  if(!await accept('确认写入项目 '+p+' 的 '+d.id+'？','SAVE'))return print('已取消。');
+  const saved=await client.applyPrd({...request,approval,confirmed:true,eventId:crypto.randomUUID()});
+  print('已保存 '+saved.id+' v'+saved.version);
+}
+
+if(import.meta.main)desk(process.argv.slice(2)).catch(error=>{
+  const status=error instanceof WorkspaceClientError?error.status:0;
+  console.error(error instanceof InputError?error.message:status===409?'版本或状态已变化，请重新读取后预览。':
+    '操作未完成'+(status?' (HTTP '+status+')':'')+'，请核对权限、输入和服务端状态。');
+  process.exitCode=1;
+});

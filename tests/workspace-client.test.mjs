@@ -6,7 +6,7 @@ import {historyFixture,owner,project,doc} from './history-fixture.mjs';
 
 function signedIn({db,env},company='default',user=owner){
   return workspaceClient({company,fetcher:async(path,init)=>{
-    assert.match(path,/^\/api\/workspace-(threads|files|projects)\?/);
+    assert.match(path,/^\/api\/workspace-(threads|files|projects|prds|analysis)\?/);
     assert.equal(init.mode,'same-origin');
     assert.equal(init.credentials,'same-origin');
     assert.equal(init.redirect,'error');
@@ -111,4 +111,32 @@ test('workspace client blocks action and space overrides, does not retain or rep
   assert.equal(attempts,1);
   await assert.rejects(c.listProjects(),{code:'invalid_response',status:200});
   assert.equal(attempts,2);
+});
+
+test('workspace client keeps experiment analysis read-only and never infers PRD confirmation',async()=>{
+  const calls=[];
+  const c=workspaceClient({company:'west',fetcher:async(path,{method,body})=>{
+    calls.push([path,method,body&&JSON.parse(body)]);
+    return Response.json({});
+  }});
+  const projectId=7,selection={excluded:['2025-09-01']};
+  const proposal={projectId,change:{operation:'append',id:'plan',version:1},source:{type:'analysis',selection}};
+  const apply={...proposal,approval:{token:'preview'},confirmed:true,eventId:'one-edit'};
+  await assert.rejects(c.listPrds({projectId,company:'other'}),{code:'invalid_input'});
+  await assert.rejects(c.analyzeExperiment({projectId,op:'apply'}),{code:'invalid_input'});
+  await assert.rejects(c.previewPrd(apply),{code:'invalid_input'});
+  for(const change of [{confirmed:undefined},{confirmed:'true'},{confirmed:false},{approval:undefined},{eventId:''},{op:'preview'}])
+    await assert.rejects(c.applyPrd({...apply,...change}),{code:'invalid_input'});
+  assert.equal(calls.length,0);
+  await c.listPrds({projectId,q:'A&B'});
+  await c.analyzeExperiment({projectId,selection});
+  await c.previewPrd(proposal);
+  assert.equal(calls.length,3);
+  await c.applyPrd(apply);
+  assert.deepEqual(calls,[
+    ['/api/workspace-prds?company=west&projectId=7&q=A%26B','GET',undefined],
+    ['/api/workspace-analysis?company=west','POST',{projectId,selection}],
+    ['/api/workspace-prds?company=west','POST',{op:'preview',...proposal}],
+    ['/api/workspace-prds?company=west','POST',{op:'apply',...apply}]
+  ]);
 });

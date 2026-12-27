@@ -198,7 +198,16 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
         (verified.owner&&env.FLOWDESK_OWNER_DISPLAY_NAME?.trim())||verified.displayName?.trim()||verified.subject,
       roles:verified.owner?['超级管理员']:[...new Set(companyGrants.map(e=>e.roleName).filter(Boolean))].sort()
     };
-    if(workspaceRoute(url.pathname))return await workspaceContinuity(request,db,env,companyId,manager);
+    async function prepareRoster(){
+      const roster=await assignmentDirectory(db,companyId,env,verified);
+      useOwnerDirectoryName(roster);
+      if(entitlement&&entitlement.revision!==roster.revision)throw accessError(409,'成员名册已变化，请刷新');
+      const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
+      manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};
+      manager.assignmentRoster=new Set(roster.people.map(p=>p.id));
+      return roster;
+    }
+    if(workspaceRoute(url.pathname))return await workspaceContinuity(request,db,env,companyId,manager,prepareRoster);
     function useOwnerDirectoryName(directory){
       if(!verified.owner||verified.issuer==='local')return;
       const person=directory.people.find(p=>p.id===verified.subject);
@@ -271,12 +280,7 @@ export async function workbenchApi(request,db,env,template,verified,deployedBase
         if(url.pathname==='/api/audit')return await auditResponse(request,db,companyId,{actor:manager});
         return await usageApi(request,db,companyId,manager);
       }
-      const roster=await assignmentDirectory(db,companyId,env,verified);
-      useOwnerDirectoryName(roster);
-      if(entitlement&&entitlement.revision!==roster.revision)throw accessError(409,'成员名册已变化，请刷新');
-      const deadlines=[roster.expiresAt,entitlement?.expiresAt].filter(Number.isFinite);
-      manager.assignmentEntitlement={revision:roster.revision,expiresAt:deadlines.length?Math.min(...deadlines):null};
-      manager.assignmentRoster=new Set(roster.people.map(p=>p.id));
+      const roster=await prepareRoster();
       return await workspaceApi(request,db,template,manager,{viewer,...(manager.historyPolicy?.corrections?{historyCorrections:true}:{}),preferenceOwner:visibilityPrincipal(verified),assignmentPeople:roster.people,assignmentRevision:roster.revision,...(manager.demandPolicy?{selfAssignSubject:manager.demandPolicy.selfAssignOnCreate&&manager.assignmentRoster.has(manager.subject)&&roster.people.find(p=>p.id===manager.subject)?.assignableAs?.includes('owners')?manager.subject:null,placementPresets:manager.demandPolicy.placementPresets,canEditDemandPersonnel:manager.demandPolicy.canEditPersonnel(manager)}:{}),manageMembers:true,canCreateCompany:!!verified.owner,managementRole,workAssistant,activity:{audit:true,usage:true,summary:true}});
     }
     if(!entries.length)refuse();

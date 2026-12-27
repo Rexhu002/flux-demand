@@ -569,6 +569,37 @@ function overviewSpec(company,version,config,arms,did,last,places=config.placeme
     didStart,sidStart:config.sidStart||'',windowConfigured:!!did,didEnd:allowed?expMin(last,did.end):null,launch:config.launch||''};
 }
 
+// Shared by the report and the signed-in Workspace. Keep the entire arm
+// matrix here: an adapter's combined totals can never be re-labelled as
+// data from a subset of arms.
+function reportOverviewSpec(company,version,config,arms,did,last,places,{method,start:since,through,excluded}){
+  const viewSpec=overviewSpec(company,version,config,arms,did,last,places);
+  if(through)viewSpec.through=expMin(last,through);
+  if(since&&since>viewSpec.first){
+    viewSpec.first=since;
+    viewSpec.from=expMin(since,viewSpec.didStart);
+  }
+  if(excluded.length)viewSpec.excluded=excluded;
+  if(method==='did'&&viewSpec.didStart){
+    if(since&&since>viewSpec.didStart)viewSpec.didStart=since;
+    if(through)viewSpec.didEnd=expMin(through,viewSpec.didEnd);
+    viewSpec.from=expMin(viewSpec.first,viewSpec.didStart);
+  }
+  return viewSpec;
+}
+
+// Caller supplies an already authorized live run and rechecks reviewFence
+// after this projection. Reads only persisted days, never the adapter.
+export async function selectedReviewRun(db,company,stage,run,places,method,period){
+  if(!run?.configVersion||!run.overview)return run;
+  const spec=experimentSpec(stage);
+  if(!spec)return;
+  const view=reportOverviewSpec(company,run.configVersion,spec.config,spec.arms,spec.did,
+    run.overview.last,places,{method,...period});
+  const totals=await segmentOverviews(db,[view]);
+  return {...run,placements:run.placements.filter(p=>places.includes(p.placement)),overview:totals.get(run.configVersion)};
+}
+
 // A configured but pending source must not silently fall back to a different
 // set of observations. Keep credentials, adapter addresses and SID lists local.
 export function reviewSourceKey(source,row){
@@ -883,23 +914,12 @@ export async function experimentSourceApi(request,db,env,company,{manager,workAs
     if(since!==null&&!expDay(since))return expReply({error:'无效的概览开始日期'},400);
     const through=url.searchParams.get('through');
     if(through!==null&&(!expDay(through)||since&&since>through))return expReply({error:'无效的概览截止日期'},400);
-    const viewSpec=overviewSpec(company,run.version,spec,arms,did,last,selected);
-    if(through)viewSpec.through=expMin(last,through);
-    if(since&&since>viewSpec.first){
-      viewSpec.first=since;
-      viewSpec.from=expMin(since,viewSpec.didStart);
-    }
     const method=url.searchParams.get('reportMethod')||'ordinary';
     const omit=url.searchParams.get('exclude'),excluded=omit?omit.split(','):[];
     if(!['ordinary','did'].includes(method)||excluded.length>366||new Set(excluded).size!==excluded.length||
       excluded.some(d=>!since||!through||!expDay(d)||d<since||d>through))
       return expReply({error:'无效的报告日期筛选'},400);
-    if(excluded.length)viewSpec.excluded=excluded;
-    if(method==='did'&&viewSpec.didStart){
-      if(since&&since>viewSpec.didStart)viewSpec.didStart=since;
-      if(through)viewSpec.didEnd=expMin(through,viewSpec.didEnd);
-      viewSpec.from=expMin(viewSpec.first,viewSpec.didStart);
-    }
+    const viewSpec=reportOverviewSpec(company,run.version,spec,arms,did,last,selected,{method,start:since,through,excluded});
     const totals=await segmentOverviews(db,[viewSpec]);
     // Match the stored arm slots by membership. Plan edits never enter the
     // external request or change its cache key. No SID list is exposed here.
