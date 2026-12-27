@@ -101,6 +101,11 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     const two=await signalsOnly('digest-changes',one.checkpoint);
     assert.equal(two.totals.unchanged,1);
     assert.deepEqual(two.items,[]);
+    const reopened=await signalsOnly('digest-changes --include-unchanged',one.checkpoint);
+    assert.equal(reopened.items[0].reason,'unchanged');
+    assert.equal(reopened.items[0].receipt,one.items[0].receipt);
+    assert.deepEqual(reopened.checkpoint.entries,two.checkpoint.entries);
+    await signalsOnly('digest-changes --start --include-unchanged',null,'INVALID_ARGUMENT');
     const empty=await signalsOnly('digest-changes --start 2');
     assert.equal((await signalsOnly('digest-changes',empty.checkpoint)).page,2);
     await signalsOnly('digest-changes 2',null,'INVALID_ARGUMENT');
@@ -122,6 +127,15 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
       const summary=await run(cmd+' 1 --summary',env);
       assert.equal(summary.totals.unchanged,1);
       assert.doesNotMatch(JSON.stringify(summary),/checkpoint|receipt|advance|pin|demandId|[a-f0-9]{64}/);
+      const open=await run(cmd+' 1 --include-unchanged',env);
+      assert.equal(open.items[0].reason,'unchanged');
+      assert.deepEqual(open.advance,preview.advance);
+      assert.equal(open.saved,false);
+      const expanded=await run(cmd+' --include-unchanged --summary',env);
+      assert.match(expanded.text,/提示未变.*AD-1001/);
+      assert.doesNotMatch(JSON.stringify(expanded),/checkpoint|receipt|advance|pin|demandId|[a-f0-9]{64}/);
+      await run(cmd+' --start --include-unchanged',env,null,'INVALID_ARGUMENT');
+      await run(cmd+' --advance --include-unchanged',env,preview.advance,'INVALID_ARGUMENT');
       assert.equal((await run(cmd+' --advance',env,preview.advance)).saved,true);
       await run(cmd+' --advance',env,preview.advance,'DIGEST_STALE');
       await run(cmd+' --advance --summary',env,null,'INVALID_ARGUMENT');

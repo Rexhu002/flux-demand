@@ -55,7 +55,7 @@ function mark(sign,a){
 const captions={
   baseline:'首次核对',entered:'新进入本页',scope_changed:'分段、来源或回执范围变化',unconfirmed:'上次未查全',
   listed:'本次新增',to_review:'等数据转待复核',to_wait:'待复核转等数据',
-  updated:'更新',replaced:'回执更新，需核对明细'
+  updated:'更新',replaced:'回执更新，需核对明细',unchanged:'清单提示未变'
 };
 const aspects={range:'清单范围',coverage:'覆盖或水位',signal:'状态或核查提示'};
 function compare(prev,now,incomplete){
@@ -67,7 +67,12 @@ function compare(prev,now,incomplete){
 }
 
 const name=value=>Array.from(String(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,' ').replace(/\s+/g,' ').trim()).slice(0,48).join('');
-const priority=item=>item.reason==='replaced'?3:item.kind==='review'?0:item.reason==='to_wait'?1:2;
+function priority(item){
+  if(item.reason==='unchanged')return item.kind==='review'?4:5;
+  if(item.reason==='replaced')return 3;
+  if(item.kind==='review')return 0;
+  return item.reason==='to_wait'?1:2;
+}
 const beijing=iso=>new Date(Date.parse(iso)+28800000).toISOString().slice(0,19).replace('T',' ');
 const statuses={pending:'待产出',no_data:'已产出无数据',rendered_scope_only:'仅可见范围',partial:'部分覆盖',needs_review:'待复核',ready:'待复核'};
 const gaps={partial:'还有未查问题',no_source:'请核对来源授权',no_questions:'请核对本段分析回传'};
@@ -116,7 +121,8 @@ function summary({page,next,mode,counts,coverage,totals,items,projects,since,col
 }
 
 export async function digestChanges(client,origin,company,token,options={}){
-  if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['checkpoint','page'].includes(k)))invalid();
+  if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['checkpoint','page','includeUnchanged'].includes(k))||
+    options.includeUnchanged!==undefined&&typeof options.includeUnchanged!=='boolean')invalid();
   const sign=parts=>createHmac('sha256',token).update(JSON.stringify(['flowdesk-attention-v1',origin,company,...parts])).digest('hex');
   const seal=c=>sign(['checkpoint',c.schemaVersion,c.page,c.tracker,c.collectedAt,
     c.entries.map(e=>[e.key,e.scope,e.series,e.state,e.marks])]);
@@ -125,6 +131,8 @@ export async function digestChanges(client,origin,company,token,options={}){
     verify(options.checkpoint,seal);
     prior=structuredClone(options.checkpoint);
   }
+  const includeUnchanged=options.includeUnchanged===true;
+  if(includeUnchanged&&!prior)invalid();
   const page=Object.hasOwn(options,'page')?options.page:prior?.page??1;
   if(!pageNumber(page)||prior&&prior.page!==page)invalid();
   const previous=new Map(prior?.entries.map(e=>[e.key,e]));
@@ -150,10 +158,14 @@ export async function digestChanges(client,origin,company,token,options={}){
       const change=reset?{reason:reset}:compare(remaining.get(now[0]),now,old?.state==='partial');
       remaining.delete(now[0]);
       totals[signal.kind]++;
-      if(!change){totals.unchanged++;continue;}
-      if(reset||change.reason==='unconfirmed')totals.uncompared++;
+      // Expand only freshly authorized items. Neither the checkpoint nor the
+      // preview pin depends on how many of the same items the reader opens.
+      if(!change){
+        totals.unchanged++;
+        if(!includeUnchanged)continue;
+      }else if(reset||change.reason==='unconfirmed')totals.uncompared++;
       else totals.changed++;
-      items.push({demandId,title,segment,...change,...signal});
+      items.push({demandId,title,segment,...(change??{reason:'unchanged'}),...signal});
     }
     // Never disclose a previous question or infer recovery from its absence.
     // Forget absent projects. A partial scan cannot even establish absence.
@@ -167,7 +179,7 @@ export async function digestChanges(client,origin,company,token,options={}){
   checkpoint.signature=seal(checkpoint);
   const result={...scan,view:'digest-changes',mode:prior?'changes':'baseline',since:prior?.collectedAt??null,
     textOmitted:Math.max(0,items.length-6),
-    coverage:{...coverage,omitted:totals.unchanged},totals,projects,items,checkpoint};
+    coverage:{...coverage,omitted:totals.review+totals.wait-items.length},totals,projects,items,checkpoint};
   return {...result,text:summary(result)};
 }
 
@@ -176,18 +188,22 @@ export async function digestChanges(client,origin,company,token,options={}){
 export async function localDigest(client,origin,company,token,reader,directory,options={}){
   if(typeof reader!=='string'||!/^[\w.:-]{1,128}$/.test(reader))
     throw Object.assign(Error('请由宿主为已验证的读者配置独立代号。'),{cliCode:'READER_REQUIRED'});
-  const advance=options?.advance;
+  const {advance,includeUnchanged=false}=options??{};
   const bad=()=>{throw Object.assign(Error('请指定页码或本次预览的 advance 对象。'),{cliCode:'INVALID_ARGUMENT'});};
   if(advance!==undefined){
     if(!record(options,['advance'])||!record(advance,['page','pin'])||!hash(advance.pin))bad();
-  }else if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['page','start'].includes(k))||
-    options.start!==undefined&&typeof options.start!=='boolean')bad();
+  }else{
+    if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['page','start','includeUnchanged'].includes(k)))bad();
+    if(options.start!==undefined&&typeof options.start!=='boolean')bad();
+    if(typeof includeUnchanged!=='boolean'||options.start&&includeUnchanged)bad();
+  }
   const start=options.start===true,page=advance?advance.page:options.page===undefined?1:options.page;
   if(!pageNumber(page))bad();
   const key=createHmac('sha256',token).update(JSON.stringify(['local-digest-v1',origin,company,reader])).digest();
   const {localDigestPage}=await import('./review-local.mjs');
   return localDigestPage(directory,page,start,async(prior,version)=>{
-    const {checkpoint,...result}=await digestChanges(client,origin,company,key,start?{page}:{checkpoint:prior,page});
+    const {checkpoint,...result}=await digestChanges(client,origin,company,key,
+      start?{page}:{checkpoint:prior,page,includeUnchanged});
     if(start)return {state:checkpoint,result:{...result,saved:true}};
     const pin=createHmac('sha256',key).update(JSON.stringify(['preview',version,prior.signature,page,result.next,
       result.batches.map(b=>b.revision),checkpoint.tracker,checkpoint.entries])).digest('hex');

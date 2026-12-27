@@ -105,6 +105,45 @@ test('same counts, swapped issues and an update hidden by both ordinary digest p
   assert.equal(h.sql('SELECT count(*) n FROM project_analysis')[0].n,8);
 });
 
+test('a reader can reopen every still-listed issue without losing the current changes or moving the baseline',async t=>{
+  const h=await fixture(t,2),dir=privateDir(t),file=join(dir,'digest-v1-1.sqlite');
+  const reader=h.reader(h.send,{reviewReader:'returning-reader'});
+  const local=options=>reader.localDigest(dir,options);
+  await h.submit('first','wait',{label:'供给结构'});
+  await h.submit('second','review',{did:true,check:0,label:'未关联线索'});
+  for(let i=1;i<=6;i++)await h.submit('more-'+i,'review',{label:'核查'+i,demandId:'2'});
+  const start=await local({start:true}),previous=readFileSync(file);
+  assert.equal(start.textOmitted,2);
+  assert.equal((await local()).items.length,0);
+  const {id}=await h.submit('first','review',{label:'供给结构'});
+  const delta=await local();
+  assert.equal(delta.items.length,1);
+  assert.equal(delta.coverage.omitted,7);
+  h.requests.length=0;
+  const all=await local({includeUnchanged:true});
+  assert.equal(h.requests.length,5);
+  assert.deepEqual(all.totals,delta.totals);
+  assert.deepEqual(all.advance,delta.advance);
+  assert.deepEqual(all.items[0],delta.items[0]);
+  assert.equal(all.items[0].receipt,id);
+  assert.equal(all.items[0].reason,'to_review');
+  assert.equal(all.items.length,8);
+  assert.equal(all.coverage.omitted,0);
+  assert.equal(all.textOmitted,2);
+  assert.deepEqual(all.items.slice(1).map(i=>i.reason),Array(7).fill('unchanged'));
+  assert.equal(all.items.find(i=>i.method==='did').check.value,0);
+  assert.match(all.text,/提示未变/);
+  assert.deepEqual(readFileSync(file),previous);
+  await assert.rejects(local({includeUnchanged:1}),{cliCode:'INVALID_ARGUMENT'});
+  await assert.rejects(local({advance:all.advance,includeUnchanged:true}),{cliCode:'INVALID_ARGUMENT'});
+  await h.save({...h.row,id:2,visibility:'private'});
+  const restricted=await local({includeUnchanged:true});
+  assert.deepEqual(restricted.items.map(i=>i.question.id),['first','second']);
+  assert.doesNotMatch(restricted.text,/核查[1-6]/);
+  await assert.rejects(local({advance:all.advance}),{cliCode:'DIGEST_STALE'});
+  assert.deepEqual(readFileSync(file),previous);
+});
+
 test('same label, same Skill and explicit question retain independent DID and ordinary histories',async t=>{
   const h=await fixture(t),read=h.client.digestChanges;
   const empty=await read();

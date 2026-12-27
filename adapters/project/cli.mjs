@@ -12,8 +12,9 @@ const help={
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
   localInbox:{command:'review-inbox --local [--start | --apply]',environment:['LOCAL_FLOWDESK_INBOX_DIR']},
-  digestChanges:{read:'digest-changes --start [page]',jsonStdin:'digest-changes < checkpoint.json',
-    local:'digest-changes --local [--start] [page] [--summary]',advance:'digest-changes --local --advance < advance.json',
+  digestChanges:{read:'digest-changes --start [page]',jsonStdin:'digest-changes [--include-unchanged] < checkpoint.json',
+    local:'digest-changes --local [--start] [page] [--summary]',reopen:'digest-changes --local [page] --include-unchanged [--summary]',
+    advance:'digest-changes --local --advance < advance.json',
     environment:['LOCAL_FLOWDESK_READER','LOCAL_FLOWDESK_DIGEST_DIR']}
 };
 function fail(code,message){throw Object.assign(new Error(message),{cliCode:code});}
@@ -90,14 +91,17 @@ async function execute([cmd,id,...rest]){
       if(start)rest.shift();
       const summary=rest.at(-1)==='--summary';
       if(summary)rest.pop();
-      args(rest.length<=1);
-      const result=await client.localDigest(dir,{start,page:page(rest[0])});
+      const includeUnchanged=rest.at(-1)==='--include-unchanged';
+      if(includeUnchanged)rest.pop();
+      args(rest.length<=1&&!(start&&includeUnchanged));
+      const result=await client.localDigest(dir,{start,page:page(rest[0]),includeUnchanged});
       if(!summary)return result;
       const {schemaVersion,view,mode,page:current,next,state,since,collectedAt,coverage,counts,totals,text,textOmitted,saved,requiresHumanDecision}=result;
       return {schemaVersion,view,mode,page:current,next,state,since,collectedAt,coverage,counts,totals,text,textOmitted,saved,requiresHumanDecision};
     }
-    args(id==='--start'?rest.length<=1:id===undefined);
-    return client.digestChanges(id==='--start'?{page:page(rest[0])}:{checkpoint:await input(null,'signals')});
+    const includeUnchanged=id==='--include-unchanged';
+    args(id==='--start'?rest.length<=1:!rest.length&&(id===undefined||includeUnchanged));
+    return client.digestChanges(id==='--start'?{page:page(rest[0])}:{checkpoint:await input(null,'signals'),includeUnchanged});
   }
   if(cmd==='review-brief'){
     if(id==='--all'){args(!rest.length);return client.reviewBriefAll();}
