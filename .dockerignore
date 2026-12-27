@@ -374,6 +374,7 @@
 !adapters/project/contract.mjs
 !adapters/project/client.mjs
 !adapters/project/inspect.mjs
+!adapters/project/digest-changes.mjs
 !adapters/project/review-changes.mjs
 !adapters/project/review-daily.mjs
 !adapters/project/review-inbox.mjs
@@ -382,6 +383,7 @@
 !skills/flowdesk/SKILL.md
 !tests/project-cli.test.mjs
 !tests/project-bridge.test.mjs
+!tests/digest-changes.test.mjs
 !dist/project-brief.js
 !dist/project-analysis-notes.js
 !dist/project-brief.css

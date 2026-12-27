@@ -215,15 +215,16 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
   async function attentionPage(ctx,params,out,ids,access,args,offset,size){
     const expected=params.get('revision'),now=Date.now(),{company,page}=out;
     if(expected!==null&&!/^[0-9a-f]{64}$/.test(expected)||page>1&&!expected)bad();
-    const verify=params.has('verify');
+    const verify=params.has('verify'),track=params.has('track');
     if(verify&&(params.get('verify')!=='1'||!expected||page!==1))bad();
+    if(track&&(params.get('track')!=='1'||verify||page!==1))bad();
     // Check the same immutable sequence and grants without ranking, reading or
     // sending the individual receipts a second time. Ranking preserves row count.
     const listing=verify?'SELECT * FROM snapshot ORDER BY demand':`SELECT s.*,l.seq,l.receipt,l.topic,l.status,l.attemptCount,p.payload
       FROM snapshot s LEFT JOIN listing l ON l.demand=s.demand
       LEFT JOIN project_analysis p ON p.seq=l.seq ORDER BY s.demand,l.place`;
     const rows=await query(ctx,`${access}, ${verify?'':questions(true)+','} totals AS (
-      SELECT demand,max(seq) high,count(*) attempts FROM ${verify?'allowed':'ranked'} GROUP BY demand
+      SELECT demand,max(seq) high,count(*) attempts${track?',min(seq) first_active':''} FROM ${verify?'allowed':'ranked'} GROUP BY demand
     ), snapshot AS MATERIALIZED (
       SELECT p.*${leadPlanSQL(ctx)},
         (SELECT count(*) FROM grants WHERE record_id=p.demand) sources,
@@ -231,7 +232,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
         (SELECT json_group_array(json_array(connector,generation)) FROM (
           SELECT connector,generation FROM grants WHERE record_id=p.demand ORDER BY connector,generation
         )) producers,
-        t.high,coalesce(t.attempts,0) attempts
+        t.high,coalesce(t.attempts,0) attempts${track?',t.first_active':''}
       FROM (SELECT record_id demand,record_version,segment,? company FROM visible) p
       LEFT JOIN totals t ON t.demand=p.demand
     ) ${listing}`,[...args,...(verify?[]:[offset,offset+size]),company]);
@@ -247,6 +248,20 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
       demandVersion:r.record_version,segment:r.segment,hasSource:r.sources>0,total:r.total,
       checked:0,review:0,wait:0,more:r.total>offset+size
     }]));
+    // A page revision fences one scan, not comparisons between scans. On
+    // explicit request bind the latter to the reader and each project's
+    // current producers and segment. Never disclose a producer or grant ID.
+    if(track){
+      out.tracker=await agentDigest(['attention-reader-v1',company,revisionAudience(ctx)]);
+      await Promise.all([...byProject.values()].map(async r=>{
+        const scope=['attention-scope-v1',revisionAudience(ctx),company,r.demand,r.segment,r.producers];
+        projects[r.demand].scopeKey=await agentDigest(scope);
+        // 0032 invalidates all active receipts together on an experiment edit.
+        // The earliest active append survives backfills and title changes, but
+        // not an A -> B -> A reconfiguration. No historical read is needed.
+        projects[r.demand].seriesKey=r.first_active?await agentDigest([...scope,r.first_active]):null;
+      }));
+    }
     const signals=await Promise.all(rows.filter(r=>r.seq!=null).map(async r=>{
       const project=projects[r.demand],a=record(r,true,now);
       project.checked++;
@@ -289,7 +304,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     const order=params.get('metricOrder')?.split(',');
     if(order&&(attention||!batch||!byQuestion||!globalThis.FlowBriefMetrics.valid(order)))bad();
     const page=options(params,[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),
-      ...(attention?['page','revision']:[]),...(attention&&batch&&service?['verify']:[]),
+      ...(attention?['page','revision']:[]),...(attention&&batch&&service?['verify','track']:[]),
       ...(order?['metricOrder']:[]),...(history?['focus','receipt']:selected?['receipt']:[])]);
     const ids=batch?params.get('ids').split(','):[params.get('demandId')];
     if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();

@@ -253,8 +253,9 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     if(key!==undefined&&card.key!==key)throw Object.assign(Error('问题已变化，请重新读取'),{status:409});
     return result;
   }
+  const revisionKey=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
   function checkRevision(page,revision){
-    if((page>1||revision!==undefined)&&!(typeof revision==='string'&&/^[a-f0-9]{64}$/.test(revision)))throw Error('续查需带首次返回的范围版本');
+    if((page>1||revision!==undefined)&&!revisionKey(revision))throw Error('续查需带首次返回的范围版本');
   }
   async function referenceChecks(id,{page=1,revision}={}){
     if(!Number.isInteger(page)||page<1||page>100000)throw Error('请核对引用清单页码');
@@ -265,20 +266,27 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       !Array.isArray(r.items)||r.next!==null&&r.next!==page+1)throw Error('引用范围或版本不匹配');
     return r;
   }
-  async function signals(ids,batch,{page=1,revision,verify=false}={}){
+  async function signals(ids,batch,{page=1,revision,verify=false,track=false}={}){
     if(!Array.isArray(ids)||!ids.length||ids.length>20||new Set(ids).size!==ids.length||
       !Number.isInteger(page)||page<1||page>999999)throw Error('请核对项目范围和页码');
     ids=Array.from(ids,requireId);
     checkRevision(page,revision);
     const fields=batch?{ids:ids.join(',')}:{demandId:ids[0]};
     if(typeof verify!=='boolean'||verify&&(!batch||page!==1||!revision))throw Error('仅可按首批的范围版本复验');
-    const result=await api('analysis-results',{view:'attention',...fields,page,...(revision?{revision}:{}),...(verify?{verify:1}:{})});
+    if(typeof track!=='boolean'||track&&(!batch||page!==1||verify))throw Error('仅在批量读取首页时获取对照范围');
+    const result=await api('analysis-results',{view:'attention',...fields,page,...(revision?{revision}:{}),
+      ...(verify?{verify:1}:{}),...(track?{track:1}:{})});
     if(result.schemaVersion!==1||result.company!==company||result.page!==page||result.view!=='attention'||
       typeof result.revision!=='string'||!/^[a-f0-9]{64}$/.test(result.revision)||revision&&result.revision!==revision||
       result.projection!==(verify?'verification':'attention'))throw Error('问题范围或版本不匹配');
     if(verify)return result;
     if(ids.some(id=>!result.projects?.[id])||Object.keys(result.projects).length!==ids.length||!Array.isArray(result.items)||
       result.items.some(x=>!ids.includes(x.demandId))||result.next!==null&&result.next!==page+1)throw Error('问题范围或版本不匹配');
+    if(track&&(!revisionKey(result.tracker)||ids.some(id=>{
+      const {scopeKey,seriesKey,total}=result.projects[id];
+      return !revisionKey(scopeKey)||(total?!revisionKey(seriesKey):seriesKey!==null);
+    })))
+      throw Object.assign(Error('缺少清单对照范围。请核对服务版本，暂用 digest 查看现状。'),{cliCode:'TRACKING_UNAVAILABLE'});
     return result;
   }
   const attention=(id,options)=>signals([id],false,options);
@@ -337,5 +345,11 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对项目页码');
     const {projectDigest}=await import('./inspect.mjs');
     return projectDigest(client,company,page);
+  },async digestChanges(options){
+    const {digestChanges}=await import('./digest-changes.mjs');
+    return digestChanges(client,base.origin,company,token,options);
+  },async localDigest(directory,options){
+    const {localDigest}=await import('./digest-changes.mjs');
+    return localDigest(client,base.origin,company,token,reviewReader,directory,options);
   }};
 }
