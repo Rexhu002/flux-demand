@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {reviewHost,experiment,day,json} from './review-fixture.mjs';
+import {project} from './history-fixture.mjs';
 import {agentApi} from '../server/agent.mjs';
 import {projectClient} from '../adapters/project/client.mjs';
 import {tickProjectReviews} from '../server/review-events.mjs';
@@ -89,6 +90,38 @@ test('a changed issue finds an explicit decision beyond the preview in one GET, 
   await h.submit();
   await assert.rejects(h.read(input),{status:409});
   await assert.rejects(h.read(pin(r)),{status:409});
+});
+
+test('a quality change finds the current decision, then an independently scoped reader traces the exact prior version across phases',async t=>{
+  const tracer=grant('documents',['project.context.read','project.lineage.read','project.impact.read',
+    'project.memory.read','project.memory.lookup','project.materials.read'],{demandIds:['1','2','3']});
+  const h=await setup(t,{extra:[tracer]}),trace=h.others[0];
+  const original=await h.capture(await h.submit());
+  const view=(id,name,body)=>json(h.call('/api/project-memory?id='+id+'&view='+name,body));
+  const cite=async(child,parent,n)=>{
+    await h.save(project(child));
+    const pair={parentVersion:(await view(parent,'versions')).version,demandVersion:(await view(child,'versions')).version};
+    const {edge}=await view(child,'lineage',{op:'link',parent:String(parent),...pair});
+    await view(child,'citations',{op:'cite',edge,thread:n.id,version:n.version,doc:'plan',edition:1,...pair});
+  };
+  await cite(2,1,original);
+  const later=await h.command({op:'add',kind:'decision',text:'仅在原位置使用',doc:{id:'plan',version:1}},h.actor,'default',2);
+  await cite(3,2,later.item);
+  await h.command({op:'correct',id:original.id,baseVersion:original.version,kind:'decision',text:'补充核实去重'});
+  const target=await h.target(await h.submit({qualityChecks:[duplicate(5)]}));
+  const {note,signals}=(await h.read(target)).items[0];
+  assert.deepEqual(signals,['quality']);assert.equal(note.version,2);
+  await assert.rejects(h.read(target,trace),{status:403});
+  await assert.rejects(h.inspector.citedVersions('1',note.id,note.version),{status:403});
+  assert.equal((await trace.impact('1',note.id,note.version)).total,0);
+  const index=await trace.citedVersions('1',note.id,note.version);
+  assert.deepEqual(index.items,[{version:1,directEditions:1,directProjects:1}]);
+  const graph=await trace.impact('1',note.id,index.items[0].version);
+  assert.deepEqual(graph.items.filter(i=>i.type==='document').map(i=>[i.id,i.depth,i.edition]),[['2',1,1],['3',2,1]]);
+  await h.save(project(2,{visibility:'private'}));
+  await assert.rejects(trace.citedVersions('1',note.id,note.version,{revision:index.revision}),{status:409});
+  assert.equal((await trace.citedVersions('1',note.id,note.version)).total,0);
+  assert.equal((await trace.impact('1',note.id,1)).total,0);
 });
 
 test('same receipt, changed order, partial evidence, a different scope and a late intervening risk stay distinct',async t=>{

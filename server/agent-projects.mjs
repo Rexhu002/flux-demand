@@ -273,7 +273,9 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
       const impact=view==='impact',checks=view==='reference-checks';
       if(checks&&!grants.includes('project.handover.read'))denied();
       if((impact||checks)&&!['project.impact.read','project.memory.read','project.memory.lookup','project.materials.read'].every(a=>grants.includes(a)))denied();
-      const page=options(params,impact?['page','thread','version']:checks?['page','revision']:['page']);
+      const editions=impact&&params.get('view')==='cited-versions';
+      const page=options(params,impact?['page','thread','version',...(editions?['view','revision']:[])]:checks?['page','revision']:['page']);
+      if(editions&&(page>1||params.has('revision'))&&!/^[a-f0-9]{64}$/.test(params.get('revision')))bad();
       if(page>100000||impact&&(!globalThis.FlowMemory.validId(params.get('thread'))||!agentId(params.get('version'))))bad();
       // A known version may need tracing after project close. Only this
       // pointer-only route can start from a finished, non-archived project.

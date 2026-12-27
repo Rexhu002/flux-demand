@@ -1,4 +1,5 @@
 import '../dist/project-docs.js';
+import {agentDigest} from './project-revisions.mjs';
 import {projectVisibleRecords} from './visibility.mjs';
 import {pointsAtEdition,citationStatus,correctionEdition,decisionEvidenceState,decisionProofArgs} from './project-lineage.mjs';
 
@@ -8,7 +9,7 @@ import {pointsAtEdition,citationStatus,correctionEdition,decisionEvidenceState,d
 const size=16;
 const eligible=m=>`${m}.detached=0 AND ${m}.private_to='' AND ${m}.state<>'withdrawn'`;
 const links=`links AS NOT MATERIALIZED (
-    SELECT c.source_seq,l.parent,l.child project,c.document,c.edition,c.company,e.payload->>'$.title' title,
+    SELECT c.source_seq,c.citation,l.parent,l.child project,c.document,c.edition,c.company,e.payload->>'$.title' title,
       e.payload->>'$.kind' kind,c.at
     FROM project_citations c INDEXED BY citing_memory
       JOIN project_links l ON l.edge=c.edge AND l.company=c.company AND l.closed_at IS NULL
@@ -85,6 +86,44 @@ function record(payload){
   if(n.type==='week')n.previous=!!n.previous;
   return n;
 }
+// A correction keeps the decision, but never transfers a document citation
+// to the new wording. Only disclose version numbers already present in the
+// authorized citation graph. Never step across a replacement or fill a gap.
+async function citedVersions({company,id,policy,all,qs,target,audience,missing,conflict},thread,version,page){
+  const expected=qs.get('revision');
+  const result={view:'cited-versions',scope:'visible_direct',source:{thread,revision:version},page,pageSize:size};
+  if(!policy.links||!policy.documents){
+    if(expected)conflict();
+    return {...result,enabled:false,revision:null,total:0,next:null,items:[]};
+  }
+  const current=`m.company=? AND m.demand=CAST(f.project AS INTEGER) AND m.thread=? AND m.revision=?
+    AND m.kind='decision' AND m.state='open' AND ${eligible('m')}`;
+  const [row]=await all(`,${links}, root AS MATERIALIZED (
+      SELECT m.seq,m.revision,m.payload->>'$.op' op FROM focus f JOIN project_memory m ON ${current}
+      WHERE NOT EXISTS(SELECT 1 FROM project_memory newer WHERE newer.company=m.company AND newer.demand=m.demand
+        AND newer.thread=m.thread AND newer.revision>m.revision)
+    ), chain(seq,revision,op) AS (
+      SELECT seq,revision,op FROM root
+      UNION ALL SELECT m.seq,m.revision,m.payload->>'$.op' FROM chain r
+      CROSS JOIN project_memory m ON m.company=? AND m.demand=? AND m.thread=? AND m.revision=r.revision-1
+      WHERE r.op='correct' AND m.kind='decision' AND m.state='open' AND ${eligible('m')}
+    ), uses AS MATERIALIZED (
+      SELECT r.revision,d.citation,d.project FROM chain r CROSS JOIN links d
+      ON d.source_seq=r.seq AND d.parent=?
+    ), versions AS MATERIALIZED (
+      SELECT revision,count(*) editions,count(DISTINCT project) projects FROM uses GROUP BY revision
+    ) SELECT seq,(SELECT count(*) FROM versions) total,
+      (SELECT json_group_array(citation ORDER BY citation) FROM uses) stamp,
+      (SELECT json_group_array(json_array(revision,editions,projects)) FROM
+        (SELECT * FROM versions ORDER BY revision DESC LIMIT ${size} OFFSET ?)) items
+      FROM root`,[company,company,thread,version,company,Number(id),thread,id,size*(page-1)]);
+  if(!row)missing();
+  const revision=await agentDigest(['cited-versions-v1',company,id,audience,target.version,row.seq,row.stamp]);
+  if(expected&&expected!==revision||page>1&&size*(page-1)>=row.total)conflict();
+  return {...result,enabled:true,revision,total:row.total,next:row.total>page*size?page+1:null,
+    items:JSON.parse(row.items).map(([version,directEditions,directProjects])=>({version,directEditions,directProjects}))};
+}
+
 export async function impactView(ctx){
   const {company,input,only,fail,qs,positive,invalid,conflict,policy,all,missing,service}=ctx;
   if(input)fail(405,'仅支持读取引用影响。');
@@ -92,6 +131,7 @@ export async function impactView(ctx){
   if(qs.has('reports')&&(service||qs.get('reports')!=='1'))invalid();
   const thread=qs.get('thread'),version=qs.get('version'),page=qs.get('page')??'1';
   if(!globalThis.FlowMemory.validId(thread)||!positive(version)||!positive(page)||Number(page)>100000)invalid();
+  if(service&&qs.get('view')==='cited-versions')return citedVersions(ctx,thread,Number(version),Number(page));
   if(!policy.links||!policy.documents)return {enabled:false,items:[],total:0,page:Number(page),next:null};
   if(qs.has('reports'))return archives(ctx,[company,company,thread,Number(version)],Number(page));
   const proof=await decisionProofArgs(company,ctx.sources);

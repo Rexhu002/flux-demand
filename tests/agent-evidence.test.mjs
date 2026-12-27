@@ -200,6 +200,10 @@ test('CLI reads bounded indices from the real handlers over loopback and refuses
   assert.deepEqual(result.counts,{projects:1,documents:1,records:0});
   assert.equal(result.items[0].id,'2');
   assert.doesNotMatch(JSON.stringify(result),/仅供内部阅读|按素材核对线索/);
+  const cited=JSON.parse((await cli('cited-versions','1',n.id,'1')).stdout);
+  assert.deepEqual(cited.items,[{version:1,directEditions:1,directProjects:1}]);
+  assert.deepEqual(JSON.parse((await cli('cited-versions','1',n.id,'1','1',cited.revision)).stdout),cited);
+  await assert.rejects(cli('cited-versions','1',n.id,'1','2'),e=>e.code===1&&JSON.parse(e.stderr).code==='INVALID_ARGUMENT');
   await assert.rejects(cli('lineage','2','--all'),e=>e.code===1&&JSON.parse(e.stderr).code==='INVALID_ARGUMENT');
 });
 
@@ -316,4 +320,102 @@ test('reference checklist pages pin the visible chain, including changes to a di
   env.FLOWDESK_HISTORY_POLICY={default:{documents:false}};
   await assert.rejects(both.referenceChecks('2',{page:2,revision:fresh.revision}),{status:409});
   assert.equal((await both.referenceChecks('2')).enabled,false);
+});
+
+async function citedDecision(t){
+  const h=await host(t);
+  for(const id of [1,2,3])await h.save(project(id));
+  const first=await h.note(1,'decision','仅在原位置观察');
+  const {edge}=await h.link(2,1);
+  const cite=async(n,child=2,via=edge)=>h.call(child,'view=citations',{op:'cite',edge:via,
+    parentVersion:await h.version(1),demandVersion:await h.version(child),thread:n.id,version:n.version,doc:'plan',edition:1});
+  const update=async(n,op='correct')=>(await h.call(1,'',{id:n.id,baseVersion:n.version,op,
+    eventId:crypto.randomUUID(),demandVersion:await h.version(1),
+    ...(op==='correct'?{kind:'decision',text:'修正描述 '+n.version}:op==='supersede'?{text:'暂停原决定'}:{})})).item;
+  return {...h,first,cite,update};
+}
+
+test('cited versions retain exact editions through corrections but never inherit a replaced decision',async t=>{
+  const {first,cite,update,link,note,trace,select}=await citedDecision(t);
+  await cite(first);
+  await cite(first,3,(await link(3,1)).edge);
+  const current=await update(first);
+  const read=n=>trace.citedVersions('1',n.id,n.version);
+  const writes=()=>select('SELECT total_changes() n')[0].n,start=writes();
+  const index=await read(current);
+  assert.equal(index.scope,'visible_direct');
+  assert.deepEqual(index.source,{thread:first.id,revision:2});
+  assert.deepEqual(index.items,[{version:1,directEditions:2,directProjects:2}]);
+  assert.doesNotMatch(JSON.stringify(index),/仅在原位置|修正描述|模拟项目|按素材核对线索|策略方案/);
+  await assert.rejects(read(first),{status:404});
+  assert.equal((await trace.impact('1',current.id,2)).total,0);
+  assert.equal((await trace.impact('1',current.id,index.items[0].version)).counts.documents,2);
+  assert.equal(writes(),start);
+  const replacement=await update(current,'supersede');
+  assert.equal((await read(replacement)).total,0);
+  await cite(replacement);
+  const revised=await update(replacement);
+  assert.deepEqual((await read(revised)).items,[{version:3,directEditions:1,directProjects:1}]);
+  const withdrawn=await update(revised,'withdraw');
+  await assert.rejects(read(revised),{status:404});
+  await assert.rejects(read(withdrawn),{status:404});
+  await assert.rejects(read(await note(1,'blocker','待确认')),{status:404});
+});
+
+test('version pages are pinned across corrections, grant scopes and equal-count citation replacement',async t=>{
+  const {first,cite,update,trace,both,call,save,link,version}=await citedDecision(t);
+  let n=first;
+  let last=await cite(n);
+  for(let i=2;i<=18;i++){n=await update(n);last=await cite(n);}
+  const read=(args,client=trace)=>client.citedVersions('1',first.id,18,args);
+  const a=await read();
+  assert.deepEqual([a.total,a.pageSize,a.page,a.next],[18,16,1,2]);
+  assert.deepEqual(a.items.map(x=>x.version),Array.from({length:16},(_,i)=>18-i));
+  const next={page:2,revision:a.revision},b=await read(next);
+  assert.deepEqual(b.items.map(x=>x.version),[2,1]);assert.equal(b.next,null);
+  await assert.rejects(read({page:2}),/范围版本/);
+  await assert.rejects(read({...next,page:3}),{status:409});
+  await assert.rejects(read(next,both),{status:409});
+  await call(2,'view=citations',{op:'remove',citation:last.citation,demandVersion:await version(2)});
+  await cite(n,3,(await link(3,1)).edge);
+  await assert.rejects(read(next),{status:409});
+  assert.deepEqual((await read()).items,a.items);
+  assert.equal((await read()).total,18);
+  await save(project(2,{visibility:'private'}));
+  assert.deepEqual((await read()).items,[{version:18,directProjects:1,directEditions:1}]);
+});
+
+test('only impact readers with an active visible decision can enumerate cited versions',async t=>{
+  const {first,cite,trace,reader,legacy,apps,callAgent,save,env,toggle}=await citedDecision(t);
+  await cite(first);
+  const read=(client=trace,options)=>client.citedVersions('1',first.id,1,options);
+  for(const c of [reader,legacy])await assert.rejects(read(c),{status:403});
+  const app=apps.find(a=>a.id==='trace'),path='projects/1/impact?thread='+first.id+'&version=1&view=cited-versions';
+  for(const p of ['page=2','revision=x','reports=1','view=other','notes=1','version=1','company=west']){
+    assert.equal((await callAgent(path+'&'+p,app)).status,p==='company=west'?401:422);
+  }
+  await save(project(1,{state:'已结束'}));
+  const {revision}=await read();
+  for(const policy of [{documents:false},{links:false}]){
+    env.FLOWDESK_HISTORY_POLICY={default:policy};
+    const disabled=await read();
+    assert.deepEqual([disabled.enabled,disabled.total,disabled.revision],[false,0,null]);
+    await assert.rejects(read(trace,{revision}),{status:409});
+  }
+  delete env.FLOWDESK_HISTORY_POLICY;
+  await save(project(1,{archived:true,state:'已结束'}));
+  await assert.rejects(read(),{status:404});
+  await toggle(app,false);
+  await assert.rejects(read(),{status:401});
+});
+
+test('cited versions client rejects cross-scope, impossible or text-bearing output',async t=>{
+  const {first,cite,trace}=await citedDecision(t);
+  await cite(first);
+  const good=await trace.citedVersions('1',first.id,1);
+  for(const edit of [{text:'原文'},{source:{...good.source,body:'正文'}},{scope:'all'},{enabled:false},{revision:null},
+    {items:[{...good.items[0],version:2}]},{items:[{...good.items[0],directProjects:2}]},{items:[{...good.items[0],title:'项目'}]}]){
+    const client=projectClient({url,company:'default',token:crypto.randomUUID()},async()=>Response.json({...good,...edit}));
+    await assert.rejects(client.citedVersions('1',first.id,1),/引用的版本/);
+  }
 });

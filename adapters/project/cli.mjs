@@ -6,6 +6,7 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'question-decisions id receipt key [page revision [thread version [--notes]]]',
+    'cited-versions id thread version [page revision]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
     'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]',
     'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
@@ -132,6 +133,12 @@ async function execute([cmd,id,...rest]){
   if(cmd==='impact'){
     args([2,3].includes(rest.length)&&/^[\w-]{1,80}$/.test(rest[0])&&project(rest[1])&&page(rest[2])<=100000);
     return client.impact(id,rest[0],Number(rest[1]),page(rest[2]));
+  }
+  if(cmd==='cited-versions'){
+    const [thread,version,number,revision]=rest;
+    args([2,4].includes(rest.length)&&/^[\w-]{1,80}$/.test(thread)&&project(version)&&
+      (rest.length===2||page(number)<=100000&&/^[a-f0-9]{64}$/.test(revision)));
+    return client.citedVersions(id,thread,Number(version),{page:page(number),revision});
   }
   if(cmd==='note'||cmd==='changes'){
     args(rest.length===2&&/^[\w-]{1,80}$/.test(rest[0])&&project(rest[1]));
