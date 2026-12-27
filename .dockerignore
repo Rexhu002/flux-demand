@@ -364,7 +364,9 @@
 !tests/review-brief.test.mjs
 !tests/review-directory.mjs
 !tests/review-inbox.test.mjs
+!tests/review-trace.test.mjs
 !server/review-brief.mjs
+!server/review-trace.mjs
 !server/agent-projects.mjs
 !server/analysis-questions.mjs
 !server/decision-review.mjs

@@ -110,7 +110,7 @@ function evaluateReview(record,snapshot,active,apps,app,verification){
     message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
 }
 
-export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,prepare=false,materials=false,includeLead=false,apps,env={},now=Date.now()}){
+export async function readReview(db,{company,id,scope,principal,shared=false,thread,sequences,prepare=false,materials=false,lookupNotes=false,includeLead=false,apps,env={},now=Date.now()}){
   const {stamp,segment}=reviewFence(company);
   const {results:[record]}=await db.prepare(`SELECT ${stamp} stamp,${segment} segment,d.record_version version,
       json_remove(d.payload,'$.segmentHistory','$.projectDocs','$.reportReferences','$.logs') payload,
@@ -163,6 +163,9 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
   // This private projection must never broaden a service's review.read scope.
   // Do not make a large or legacy observation a dependency of the reminder.
   let draft,labels,armRefs=null;
+  // Reuse the current configuration for an exact note lookup. A review
+  // segment alone does not imply that a context lookup may read its text.
+  const experiment=materials&&(lookupNotes||ready)?agentExperimentWindow(row,now):null;
   if((sequences||prepare||materials)&&ready){
     draft=prepareReviewDraft(stage,run,coverage);
     // Keep only an opaque binding. Never persist lead measurements in a
@@ -172,7 +175,6 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
     if(materials&&draft){
       // Role ordinals in a draft follow presentation order. Context arm IDs
       // use canonical SID order. Never assume they coincide.
-      const experiment=agentExperimentWindow(row,now);
       const mapping=experiment&&run.arms?.length&&armMap(run,experiment,source);
       if(mapping)armRefs=experiment.arms.map(({id,role,plannedPercent})=>({
         id,role,index:mapping.ordinals.get(id),plannedPercent
@@ -184,5 +186,5 @@ export async function readReview(db,{company,id,scope,principal,shared=false,thr
     }
   }
   return {result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,
-    ...(materials?{materialsGuard:finalGuard,definition:[watchKey,binding]}:{})};
+    ...(materials?{materialsGuard:finalGuard,definition:[watchKey,binding],memorySegment:experiment?.segment??null}:{})};
 }

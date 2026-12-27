@@ -7,9 +7,9 @@ const required=['project.context.read','project.memory.read','project.review.rea
 const agreement='先不放量，等够三天再看';
 export const manual='先不放量，等研发确认且干预后满三个完整日再复核';
 export const later='先不放量，等满五个完整日再复核';
-export async function setup(t,n=1,company='default'){
+export async function setup(t,n=1,company='default',extra=[]){
   const demandIds=Array.from({length:n},(_,i)=>String(i+1));
-  const apps=['kit','other','ordinary'].map(id=>({id,company,token:crypto.randomUUID(),demandIds,actions:required,
+  const apps=['kit','other','ordinary'].map(id=>({id,company,token:crypto.randomUUID(),demandIds,actions:id==='kit'?[...required,...extra]:required,
     label:'演练',reviewMaterials:id!=='ordinary'}));
   const h=reviewHost(t,{env:{FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps)}});
   if(company!=='default')

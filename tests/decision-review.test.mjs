@@ -18,10 +18,11 @@ const granted=['project.context.read','project.review.read','project.memory.read
 const origin='https://workspace.example';
 const command=(event,op)=>({op,eventId:event.eventId,version:event.version});
 
-async function setup(t,{row=experiment({did:false,last:6}),extra=[],env={},actor}={}){
+async function setup(t,{row=experiment({did:false,last:6}),extra=[],env={},actor,trace=false}={}){
   const app=(id,actions)=>({id,company:'default',token:crypto.randomUUID(),label:'演练'+id,demandIds:['1'],actions});
   const writer=app('writer',['project.context.read','analysis.submit']);
   const reader=app('reader',granted),apps=[writer,reader,...extra.map((actions,i)=>app('partial'+i,actions))];
+  if(trace)reader.reviewMaterials=true;
   const h=reviewHost(t,{actor,env:{FLOWDESK_AGENT_CONNECTORS:JSON.stringify(apps),...env}});
   await h.save(row);
   for(const a of apps)await json(h.call('/api/agent/v1/connectors',{connector:a.id,enabled:true,generation:''}));
@@ -594,4 +595,98 @@ test('four improvements cannot hide a later failed check in either the inbox tit
   const {items:[event]}=await events(h);
   assert.equal(event.evidence.intermediate,true);
   assert.deepEqual(event.evidence.comparison,comparison);
+});
+
+test('trace links only the same capture and same question, distinguishes latest recovery from an intervening risk',async t=>{
+  const h=await setup(t,{trace:true,row:experiment({did:false})});
+  const a=await h.submit(approval);
+  const [d,n]=await h.capture(a,'等够三天再看',undefined,'先不放量');
+  const read=opt=>h.inspector.reviewTrace('1',opt);
+  const first=await read();
+  assert.equal(first.state,'ready');assert.equal(first.selected.decision.id,d.id);
+  assert.equal(first.analysis.state,'linked');assert.equal(first.analysis.comparison.state,'waiting');
+  assert.equal(first.analysis.comparison.original.id,a.id);assert.equal(first.analysis.comparison.latest.id,a.id);
+  assert.equal(first.records.state,'not_requested');
+  assert.doesNotMatch(JSON.stringify(first),/先不放量|等够三天再看|推断内容|不进入提醒|opaque-job|fixture-sid|originalSeq|triggerSeq|analysisId/);
+  const pin={revision:first.revision,traceRevision:first.traceRevision,note:n};
+  await h.submit({question:{id:'other',label:'另一题'}});
+  assert.deepEqual(await read(pin),first);
+  const risk=await h.submit();
+  await assert.rejects(read(pin),{status:409});
+  const changed=await read({revision:first.revision,note:n,notes:true});
+  assert.equal(changed.records.state,'visible');
+  assert.equal(changed.records.note.text,'等够三天再看');assert.equal(changed.records.decision.text,'先不放量');
+  assert.doesNotMatch(changed.text,/先不放量|等够三天再看/);
+  assert.equal(changed.analysis.comparison.latest.id,risk.id);
+  assert.equal(changed.analysis.comparison.state,'changed');
+  assert.equal(changed.analysis.comparison.gaps.length,1);
+  const latest=await h.submit(approval);
+  const back=await read({revision:first.revision});
+  assert.equal(back.analysis.comparison.latest.id,latest.id);
+  assert.equal(back.analysis.comparison.state,'unchanged');
+  assert.equal(back.analysis.intermediate.latest.id,risk.id);
+  assert.equal(back.analysis.intermediate.state,'changed');
+  assert.match(back.text,/期间曾出现/);assert.match(back.text,/与最新结果分开/);
+  assert.equal(back.revision,first.revision);assert.notEqual(back.traceRevision,first.traceRevision);
+  const proof={revision:back.revision,traceRevision:back.traceRevision};
+  h.restart();
+  assert.deepEqual(await read(proof),back);
+  await assert.rejects(read({...proof,notes:true}),{status:409});
+  const pending=await h.submit({qualityChecks:[],facts:[],inferences:[],recommendations:[],limitations:['待产出'],
+    provenance:{provider:'fixture',jobRef:'opaque-job',coverage:'pending',dataThrough:null}});
+  const incomplete=await read();
+  assert.equal(incomplete.analysis.comparison.latest.id,pending.id);
+  assert.equal(incomplete.analysis.comparison.state,'incomplete');
+  assert.equal(incomplete.analysis.intermediate.latest.id,risk.id);
+  assert.match(incomplete.text,/不能沿用上次完整结果/);
+  assert.equal((await events(h)).items.length,0);
+});
+
+test('trace rechecks the producer and watch as part of the final read, without leaking a revoked comparison',async t=>{
+  const h=await setup(t,{trace:true,row:experiment({did:false})});
+  const a=await h.submit();
+  await h.capture(a,'等够三天再看',undefined,'先不放量');
+  await h.submit(approval);
+  const {revision}=await h.inspector.reviewTrace('1');
+  const prepare=h.db.prepare;
+  let revoked=false;
+  h.db.prepare=sql=>{
+    if(sql.startsWith('SELECT 1 WHERE EXISTS')&&sql.includes('p.seq=')&&sql.includes('prior.receipt=')){
+      h.db.prepare=prepare;
+      h.db.batch([prepare("UPDATE agent_connectors SET enabled=0 WHERE connector='writer'")]);
+      revoked=true;
+    }
+    return prepare(sql);
+  };
+  await assert.rejects(h.inspector.reviewTrace('1',{revision,notes:true}),{status:409});
+  assert.ok(revoked);
+  const reread=await h.inspector.reviewTrace('1',{revision,notes:true});
+  assert.equal(reread.records.state,'visible');
+  assert.equal(reread.analysis.state,'unavailable');
+  assert.ok(!JSON.stringify(reread).includes(a.id));
+  assert.equal(reread.draft.facts.pairedDays,3);
+});
+
+test('ordinary decision evidence never replaces the live DID comparison or removes a manual precondition',async t=>{
+  const h=await setup(t,{trace:true,row:experiment()});
+  const receipt=await h.submit(approval);
+  const [,action]=await h.capture(receipt,'等干预后满三个完整日再复核',undefined,'先不放量');
+  await h.capture(receipt,'等研发确认且干预后满三个完整日再复核',undefined,'先不放量');
+  const inspect=opts=>h.inspector.reviewTrace('1',opts);
+  const {revision,choices}=await inspect();
+  const manual=choices.find(c=>c.status==='manual');
+  await h.submit();
+  const ready=await inspect({revision,note:action});
+  const held=await inspect({revision,note:manual.note});
+  for(const trace of [ready,held]){
+    assert.equal(trace.analysis.method,'ordinary');
+    assert.equal(trace.analysis.comparison.original.id,receipt.id);
+    assert.equal(trace.analysis.comparison.state,'changed');
+    assert.equal(trace.coverage.method,'did');
+    assert.match(trace.text,/与当前 DID 的口径不同/);
+  }
+  assert.equal(ready.draft.facts.method,'did');
+  assert.equal(ready.draft.facts.comparisons[0].effect,0);
+  assert.doesNotMatch(JSON.stringify(ready.draft),/未关联|sid_macro_mean/);
+  assert.equal(held.state,'manual');assert.equal(held.draft,null);
 });

@@ -248,11 +248,16 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,principa
       // Revalidate access and head after the paged read.
       if(!background&&!(await db.prepare('SELECT 1 '+anchor.sql).bind(...anchor.args).all()).results.length)continue;
     }
-    if(!background){items.push({result});continue;}
-    if(comparison.state!=='changed'&&!risk)continue;
+    if(background&&comparison.state!=='changed'&&!risk)continue;
     // Fence on the head seen at scan time, even when another, earlier
     // receipt triggered the notice. The event never owns a copy of the data.
     const proof=risk?` AND EXISTS(SELECT 1 FROM project_analysis p WHERE p.seq=? AND ${decisionTopic})`:'';
+    // A composed read can fence this answer with the selected watch. Never
+    // expose the SQL, grant set or internal sequence to a caller.
+    if(!background){
+      items.push({result,guard:{sql:anchor.sql+proof,args:[...anchor.args,...(risk?[risk.seq]:[])]}});
+      continue;
+    }
     items.push({result,seq:r.seq,pointers:{originalSeq:r.originalSeq,triggerSeq:risk?.seq??r.triggerSeq,
         ...(risk?{headSeq:r.triggerSeq}:{})},
       guard:{sql:anchor.sql+` AND ${stamp}=?`+proof,args:[...anchor.args,r.stamp,...(risk?[risk.seq]:[])]}});

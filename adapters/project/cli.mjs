@@ -6,7 +6,8 @@ const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
-    'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
+    'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]',
+    'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
@@ -102,6 +103,23 @@ async function execute([cmd,id,...rest]){
     return client[cmd](id,page(rest[0]));
   }
   if(cmd==='inspect'){args(!rest.length);return client.inspect(id);}
+  if(cmd==='review-trace'){
+    const revision=rest.shift();
+    const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+    args(revision===undefined||digest(revision));
+    let note,traceRevision;
+    if(rest.length&&rest[0]!=='--notes'&&rest[0]!=='--pin'){
+      args(/^[\w-]{1,80}$/.test(rest[0])&&project(rest[1]));
+      note={id:rest.shift(),version:Number(rest.shift())};
+    }
+    const notes=rest[0]==='--notes';
+    if(notes)rest.shift();
+    if(rest.length){
+      args(rest.length===2&&rest[0]==='--pin'&&digest(rest[1]));
+      traceRevision=rest[1];
+    }
+    return client.reviewTrace(id,{revision,note,notes,traceRevision});
+  }
   if(cmd==='materials'){
     args(!rest.length||rest.length===1&&/^[a-f0-9]{64}$/.test(rest[0]));
     return client.reviewMaterials(id,rest[0]);

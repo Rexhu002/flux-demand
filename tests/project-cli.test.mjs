@@ -234,10 +234,17 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     const initial=await run('review-brief',env);
     assert.equal(initial.counts.waiting,1);
     const waiting=await run('materials 1001',env);
+    const read='review-trace 1001';
+    const held=await run(read,env);
+    assert.equal(held.state,'waiting');assert.equal(held.draft,null);assert.equal(held.revision,waiting.revision);
+    for(const suffix of [' --notes',' '+held.revision+' --notes --notes',' '+held.revision+' --pin bad',' '+held.revision+' thread'])
+      await run(read+suffix,env,undefined,'INVALID_ARGUMENT');
+    await run(read,{...env,LOCAL_FLOWDESK_TOKEN:apps.evidenceReader},undefined,'HTTP_403');
     assert.equal(initial.items[0].revision,waiting.revision);
     assert.equal(waiting.state,'waiting');assert.equal(waiting.coverage.pairedDays,2);assert.equal(waiting.draft,null);
     await supply(3);
     await run('materials 1001 '+waiting.revision,env,undefined,'HTTP_409');
+    await run(read+' '+held.revision,env,undefined,'HTTP_409');
     await run('review-inbox',local,{state:handled.state,action:{...handled.controls[0],op:'restore'}},'INBOX_STALE');
     const woken=await run('review-inbox',local,{state:handled.state});
     const recovered=await run(box,store);
@@ -269,6 +276,14 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     assert.deepEqual(packet.draft.facts.comparisons,[{control:1,treatment:1,controlValue:60,treatmentValue:72,relative:20}]);
     assert.match(packet.draft.body,/计划分流不等/);
     assert.deepEqual(await run('materials 1001 '+packet.revision,env),packet);
+    const {id,version}=woken.items[0].examples[0].note;
+    const traceCmd=[read,woken.items[0].revision,id,version,'--notes'].join(' ');
+    const trace=await run(traceCmd,env);
+    assert.equal(trace.state,'ready');assert.deepEqual(trace.draft,packet.draft);
+    assert.deepEqual(trace.records,{state:'missing_grant'});
+    assert.doesNotMatch(JSON.stringify(trace),/先不放量|mock-1|eventId/);
+    assert.deepEqual(await run(traceCmd+' --pin '+trace.traceRevision,env),trace);
+    await run(traceCmd+' --pin '+held.traceRevision,env,undefined,'HTTP_409');
     assert.equal((await owner('/api/workspace')).revision,3);
   },{materials:true});
 });
