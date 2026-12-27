@@ -153,7 +153,7 @@ test('binding still works on a pre-journal database without installing new table
 });
 test('checkout and tar builds enforce a verified baseline and preserve company stamps',t=>{
   const dir=mkdtempSync(join(tmpdir(),'flow-build-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const stamp=env=>spawnSync(process.execPath,[new URL('../scripts/stamp-build.mjs',import.meta.url).pathname],{cwd:dir,env,encoding:'utf8'}).status;
+  const stamp=env=>spawnSync(process.execPath,[join(import.meta.dirname,'../scripts/stamp-build.mjs')],{cwd:dir,env,encoding:'utf8'}).status;
   writeFileSync(join(dir,'BASELINE'),'$Format:%H$');writeFileSync(join(dir,'COMPANY_BUILD'),'');
   assert.notEqual(stamp({}),0);
   const sha='a'.repeat(40);
