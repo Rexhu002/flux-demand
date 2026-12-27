@@ -313,3 +313,104 @@ test('unchanged metrics still surface assignment evidence and edits outside the 
   assert.ok(flagged.items[0].counts.waiting);
   assert.ok(flagged.items[0].counts.ready);
 });
+
+test('daily review ranks shared projects once, limits details, keeps mixed conditions and uses the existing checkpoint',async t=>{
+  const h=await setup(t,8,'east');
+  for(const {id} of h.rows)await h.capture(id);
+  const last=h.rows.at(-1);
+  for(const d of last.sidDaily){d.assigned=d.sid.endsWith('0')?3000:10;d.assignmentUnit='user';}
+  await h.save(last,'east');
+  await h.capture(8,manual);await h.capture(8,later);
+  await h.save({...h.rows[1],sidDaily:h.rows[1].sidDaily.slice(0,-1)},'east');
+  await h.save({...h.rows[2],analysisMetric:'ctr'},'east');
+  const seen=[];
+  const client=h.client(0,(url,opts)=>{
+    assert.equal(opts.method,'GET');seen.push(url);
+    return agentApi(new Request(url,opts),h.db,h.env);
+  });
+  const before=h.sql('SELECT total_changes() n');
+  const baseline=await client.reviewDaily();
+  assert.equal(baseline.mode,'baseline');
+  assert.equal(baseline.view,'review-daily');
+  assert.equal(baseline.currentCount,8);assert.equal(baseline.changedCount,0);
+  assert.equal(baseline.previewCount,3);
+  assert.equal(baseline.currentRisks,1);
+  assert.equal(baseline.quiet,false);
+  assert.equal(baseline.requiresHumanDecision,true);
+  assert.deepEqual(baseline.items.map(i=>i.demandId),['8','3','1','4','5','6','7','2']);
+  assert.deepEqual(baseline.items.slice(0,3).map(i=>i.priority),['risk','recheck','ready']);
+  const [risk,paused]=baseline.items;
+  assert.deepEqual(risk.counts,{ready:1,waiting:1,manual:1,paused:0});
+  assert.match(baseline.text,/疑似分流异常/);assert.match(baseline.text,/研发确认/);
+  assert.match(baseline.text,/3\/5/);assert.match(baseline.text,/其余 5 个项目/);
+  assert.match(baseline.text,/相对净变化 0\.00%/);
+  assert.equal(paused.evidence,null);
+  assert.equal(seen.length,5); // two pages, two ready projects, one final revision check
+  for(const i of [risk,baseline.items[2]]){
+    const url=seen.find(u=>u.pathname.endsWith('/'+i.demandId+'/review'));
+    assert.equal(url.searchParams.get('revision'),i.revision);
+    assert.equal(i.evidence.comparisons.length,1);
+  }
+  assert.equal(seen.at(-1).searchParams.get('revision'),baseline.revision);
+  assert.doesNotMatch(JSON.stringify(baseline),/fixture-sid|先不放量|"assigned"|"eventId"|"watchKey"|"receipt"|"marks"/);
+  assert.doesNotMatch(baseline.text,/3000|放量通过/);
+  assert.deepEqual(h.sql('SELECT total_changes() n'),before);
+  const ordinary=await client.reviewChanges();
+  assert.deepEqual(baseline.checkpoint,ordinary.checkpoint);
+  seen.length=0;
+  const same=await client.reviewDaily(ordinary.checkpoint);
+  assert.equal(same.quiet,true);assert.deepEqual(same.items,[]);
+  assert.equal(same.currentRisks,1);assert.match(same.text,/未发现变化/);
+  assert.doesNotMatch(same.text,/模拟项目|AD-/);
+  assert.ok(seen.every(u=>u.searchParams.get('view')==='review-brief'));
+  assert.deepEqual((await client.reviewChanges(same.checkpoint)).items,[]);
+  await h.save(h.rows[1],'east');
+  const arriving=await client.reviewDaily(same.checkpoint);
+  assert.equal(arriving.quiet,false);assert.equal(arriving.changedCount,1);
+  assert.deepEqual(arriving.items.map(i=>i.demandId),['2']);
+  assert.equal(arriving.items[0].evidence.comparisons.length,1);
+  assert.match(arriving.text,/已有约定满足条件/);
+  await assert.rejects(h.client(1).reviewDaily(arriving.checkpoint),{cliCode:'CHECKPOINT_INVALID'});
+  await assert.rejects(h.client(2).reviewDaily(),{status:403});
+});
+
+test('daily review discards a draft if a previously read project goes private while another is read',async t=>{
+  const h=await setup(t,2);
+  await h.capture(1);await h.capture(2);
+  let changed=false;
+  const racing=h.client(0,async(url,opts)=>{
+    if(url.pathname.endsWith('/2/review')){
+      changed=true;await h.save({...h.rows[0],visibility:'private'});
+    }
+    return agentApi(new Request(url,opts),h.db,h.env);
+  });
+  await assert.rejects(racing.reviewDaily(),{status:409});assert.ok(changed);
+  const fresh=await h.client().reviewDaily();
+  assert.deepEqual(fresh.items.map(i=>i.demandId),['2']);
+  assert.doesNotMatch(fresh.text,/模拟项目 1/);
+});
+
+test('daily review distinguishes missing evidence, zero denominators and large multi-arm comparisons',async t=>{
+  const h=await setup(t,2),client=h.client();
+  const empty=await client.reviewDaily();
+  assert.equal(empty.currentCount,0);assert.equal(empty.quiet,true);
+  const row=experiment({did:false,metric:'deep'});
+  for(const d of row.sidDaily)if(d.sid.endsWith('0'))d.deep=0;
+  await h.save(row);await h.capture(1);
+  await h.save({...experiment({arms:4}),id:2});await h.capture(2);
+  const next=await client.reviewDaily(empty.checkpoint);
+  const [a,b]=next.items;
+  assert.equal(a.evidence.comparisons[0].controlValue,0);
+  assert.equal(a.evidence.comparisons[0].relative,null);
+  assert.match(next.text,/无有效比较基数/);
+  assert.equal(b.evidence.comparisons.length,3);
+  assert.match(next.text,/共 3 对比较/);assert.doesNotMatch(next.text,/相对净变化|NaN|Infinity/);
+  assert.match(next.text,/不能判断有效 CPA/);
+  const broken=h.client(0,async(url,opts)=>{
+    const response=await agentApi(new Request(url,opts),h.db,h.env);
+    if(!url.pathname.endsWith('/1/review'))return response;
+    const packet=await response.json();packet.coverage.segment++;
+    return Response.json(packet);
+  });
+  await assert.rejects(broken.reviewDaily(empty.checkpoint));
+});

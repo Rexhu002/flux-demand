@@ -80,6 +80,7 @@
 
 | 可操作的入口 | 事实与计算 | 边界 |
 | --- | --- | --- |
+| 每日实验简报 | [域内简报](adapters/project/review-daily.mjs) → [一次完整读取](adapters/project/review-changes.mjs) → [按版本读取材料](adapters/project/client.mjs) | 预览按风险、订正、人工前提、可复核和等待排序。结束前核对目录版本与时效。只有宿主持有检查点，不在流策部署调度或发送任务。 |
 | 复核变化 | [可选的本地比较](adapters/project/review-changes.mjs) → [复核清单](server/review-brief.mjs) | 显式 track=1 返回按业务含义分开的摘要。宿主保管检查点，每轮核验当前授权和所有页。引用仍用严格的单项目版本。 |
 | 跨项目复核清单 | [清单查询](server/review-brief.mjs) → [项目复核读取](server/agent-projects.mjs) | 仅扫描获准在跑项目，先筛掉无共享待办或假设的项目，逐项复用材料版本。交付前在一次 SQLite 查询里核验本页权限和证据。 |
 | 共享复核材料 | [项目读取](server/agent-projects.mjs) → [实验复核](server/experiment-review.mjs) → [确定性草稿](server/review-draft.mjs) | 自托管专用应用按当前共享约定读取。重用个人草稿的计算和文字，返回前复查项目、授权、核查来源及跟进。无个人事件读写。 |

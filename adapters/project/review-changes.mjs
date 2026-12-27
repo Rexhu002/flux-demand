@@ -34,6 +34,11 @@ function changes(prev,next){
 }
 
 export async function reviewChanges(client,origin,company,token,prior){
+  return (await reviewSnapshot(client,origin,company,token,prior)).changes;
+}
+
+// One authorized scan for both the change list and the optional daily brief.
+export async function reviewSnapshot(client,origin,company,token,prior){
   // Canonical field order allows JSON stores to reorder keys.
   const sign=parts=>createHmac('sha256',token).update(JSON.stringify(['flowdesk-review-changes-v1',origin,company,...parts])).digest('hex');
   const seal=({tracker,entries})=>sign(['checkpoint',tracker,entries.map(e=>[e.key,e.ready,...fields.map(k=>e[k])])]);
@@ -46,12 +51,13 @@ export async function reviewChanges(client,origin,company,token,prior){
   const {tracker,items:all,...brief}=await client.reviewBriefAll({track:true});
   if(!baseline&&prior.tracker!==tracker)invalid();
   const previous=new Map(prior?.entries.map(e=>[e.key,e]));
-  const entries=[],items=[];
+  const entries=[],items=[],current=[];
   for(const {marks,...item} of all){
     const key=sign(['project',tracker,item.demandId]);
     const entry={key,ready:item.state==='ready',...marks};
     if(!shape(marks,fields)||!validEntry(entry))throw Error('复核标记不完整，请核对服务版本。');
     entries.push(entry);
+    current.push(item);
     if(baseline)continue;
     const reasons=changes(previous.get(key),entry);
     if(reasons.length)items.push({...item,reasons});
@@ -59,6 +65,7 @@ export async function reviewChanges(client,origin,company,token,prior){
   // Silently forget absent agreements, including projects now private.
   const checkpoint={schemaVersion:1,tracker,entries};
   checkpoint.signature=seal(checkpoint);
-  return {...brief,view:'review-changes',mode:baseline?'baseline':'changes',
+  const changesOnly={...brief,view:'review-changes',mode:baseline?'baseline':'changes',
     currentCount:all.length,changedCount:items.length,items,checkpoint};
+  return {current,changes:changesOnly};
 }
