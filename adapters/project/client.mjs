@@ -234,6 +234,25 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     if(result.enabled&&(result.source?.thread!==thread||result.source.revision!==version))throw Error('引用影响指向其他版本');
     return result;
   }
+  async function citedVersions(id,thread,version,{page=1,revision}={}){
+    if(!validNote({id:thread,version}))throw Error('请指定当前决定编号和版本');
+    checkRevision(page,revision);
+    const r=await projectIndex('impact')(id,page,{view:'cited-versions',thread,version,...(revision?{revision}:{})});
+    const positive=v=>Number.isSafeInteger(v)&&v>0;
+    const fields=['schemaVersion','company','demandId','demandVersion','view','scope','source','page','pageSize',
+      'enabled','revision','total','next','items'];
+    if(r.view!=='cited-versions'||r.scope!=='visible_direct'||r.source?.thread!==thread||r.source.revision!==version||
+      Object.keys(r).some(k=>!fields.includes(k))||Object.keys(r.source).some(k=>!['thread','revision'].includes(k))||
+      typeof r.demandVersion!=='string'||!r.demandVersion||typeof r.enabled!=='boolean'||!positive(r.pageSize)||r.pageSize>16||
+      !Number.isSafeInteger(r.total)||r.total<0||r.total>version||revision&&r.revision!==revision||
+      (r.enabled?typeof r.revision!=='string'||!/^[a-f0-9]{64}$/.test(r.revision):r.revision!==null||r.total!==0)||
+      r.next!==(r.total>page*r.pageSize?page+1:null)||r.items.length!==Math.min(r.pageSize,r.total-(page-1)*r.pageSize)||
+      page>1&&!r.items.length||r.items.some((x,i)=>!positive(x?.version)||x.version>version||
+        i&&x.version>=r.items[i-1].version||!positive(x.directEditions)||!positive(x.directProjects)||
+        x.directProjects>x.directEditions||Object.keys(x).some(k=>!['version','directEditions','directProjects'].includes(k))))
+      throw Error('请核对当前决定和下游引用的版本。');
+    return r;
+  }
   async function correctionPreview(id,request,page=1){
     if(!Number.isInteger(page)||page<1||page>999999||request?.demandId!==requireId(id))throw Error('请核对项目编号和页码');
     const result=await api('projects/'+id+'/correction-preview',{page},request);
@@ -332,6 +351,11 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
   return {...client,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');
     return reviewChanges(client,base.origin,company,token,checkpoint);
+  },citedVersions,questionDecisions(id,options){
+    const route='projects/'+requireId(id)+'/question-decisions';
+    const input={...options,...(options?.note?{note:{id:options.note.id,version:options.note.version}}:{})};
+    return import('./question-decisions.mjs').then(({questionDecisions})=>
+      questionDecisions(params=>api(route,params),company,id,input));
   },async reviewDaily(checkpoint){
     const {reviewSnapshot}=await import('./review-changes.mjs');
     const {dailyBrief}=await import('./review-daily.mjs');

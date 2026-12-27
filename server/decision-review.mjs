@@ -1,12 +1,24 @@
 // Compare one human decision to its own question, never to the newest
 // analysis of the project as a whole. No free text is interpreted as an
 // approval or a causal claim. The same projection serves the API and worker.
-import {analysisTopic,analysisSource,analysisSourceSet,analysisIsLatest,analysisGrants,analysisShape,analysisDifferences} from './analysis-questions.mjs';
+import {analysisTopic,analysisQuestionKey,analysisSource,analysisSourceSet,analysisIsLatest,analysisGrants,analysisShape,analysisDifferences} from './analysis-questions.mjs';
 import {memoryCurrent,memoryWatchFields,memoryWatch} from './project-memory.mjs';
-import {reviewFence} from './experiment-review.mjs';
+import {reviewFence,reviewMetric} from './experiment-review.mjs';
+import {agentDigest,revisionAudience} from './project-revisions.mjs';
 
 const linkedDecision=`m.detached=0 AND m.private_to='' AND m.state='open' AND m.kind='decision'
   AND json_extract(m.payload,'$.analysisReceipt') IS NOT NULL`;
+
+export function decisionReviewSignals({comparison:c,intermediate}){
+  const signals=[];
+  if(c.changes.some(x=>x.type==='quality'&&x.to==='review'))signals.push('quality');
+  if(c.changes.some(x=>x.type==='ordering'))signals.push('ordering');
+  if(c.state==='not_comparable')signals.push('not_comparable');
+  if(c.state==='incomplete')signals.push(['pending','no_data'].includes(c.latest.status)?c.latest.status:'incomplete');
+  if(!signals.length&&c.state==='changed')signals.push(c.gaps.length?'incomplete':'updated');
+  if(intermediate)signals.push('history');
+  return signals;
+}
 
 // Untouched and retired decisions must not take slots from a time-bound
 // watch. This preliminary index lookup returns no material or authority.
@@ -236,12 +248,15 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,refs,pri
     AND NOT EXISTS(SELECT 1 FROM project_review_events old JOIN project_memory first ON first.seq=old.memory_seq
       WHERE first.company=m.company AND first.demand=m.demand AND first.thread=m.thread)`:
     refs?'(m.thread,m.revision) IN (SELECT value->>0,value->>1 FROM json_each(?))':'m.thread=? AND m.revision=?';
+  // Resolve the requested notes first. Scanning every receipt and finding
+  // its latest attempt before checking the note costs the same on a one-row
+  // page as on the full journal. Keep the lookup on the exact receipt.
   const query=`FROM project_memory m
     JOIN (SELECT d.record_id,d.record_version,d.payload${company==='default'?'':',d.company_id'}
       ${scope.sql} AND d.payload->>'$.state'='实验中') d ON d.record_id=CAST(m.demand AS TEXT)
-    JOIN project_analysis prior ON prior.company=m.company AND prior.demand=d.record_id
+    CROSS JOIN project_analysis prior INDEXED BY project_analysis_receipt ON prior.company=m.company AND prior.demand=d.record_id
       AND prior.receipt=m.payload->>'$.analysisReceipt' AND prior.superseded=0
-    JOIN project_analysis p ON p.seq=${decisionHead()}
+    CROSS JOIN project_analysis p ON p.seq=${decisionHead()}
     WHERE m.company=? AND m.demand=? AND ${selection} AND ${memoryCurrent}
       AND m.payload->>'$.segment'=${segment} AND ${decisionPair}
       ${background?'AND p.seq<>prior.seq':''}`;
@@ -292,4 +307,88 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,refs,pri
       guard:{sql:anchor.sql+` AND ${stamp}=?`+proof,args:[...anchor.args,r.stamp,...(risk?[risk.seq]:[])]}});
   }
   return items;
+}
+
+// Reverse lookup requires an exact, current question pointer. A project
+// preview, similar wording or a matching Skill name never creates a link.
+// Both lists below contain immutable row ids. A new head, late attempt,
+// replacement note or withdrawal invalidates the entire paged read.
+export async function readQuestionDecisions(ctx,id,{scope,receipt,key,page,revision,ref,notes},
+  {conflict,missing,sharedMemory}){
+  const {company,apps,db}=ctx,pageSize=8;
+  const query=db.prepare(`WITH visible AS MATERIALIZED (
+      SELECT d.record_id demand,d.record_version demandVersion,${reviewFence(company).segment} segment,
+        d.payload->>'$.analysisMetric' metric,(SELECT markdown FROM company_profiles WHERE id=?) profile
+      ${scope.sql} AND d.payload->>'$.state'='实验中'
+    ), picked AS MATERIALIZED (
+      SELECT p.company,p.demand,p.connector,p.fingerprint,p.segment,${analysisTopic('p')} topic,
+        (${analysisIsLatest}) isHead,p.payload->>'$.primaryMetric' primaryMetric,p.generated_at generatedAt,
+        p.payload->>'$.provenance.dataThrough' dataThrough,json_type(p.payload,'$.scope.did') IS NOT NULL did,
+        ${analysisShape('p').status} receiptStatus
+      FROM visible v CROSS JOIN project_analysis p INDEXED BY project_analysis_receipt
+        ON p.demand=v.demand AND p.segment=v.segment
+      WHERE p.company=? AND p.receipt=? AND p.superseded=0 AND p.payload IS NOT NULL AND ${analysisSource}
+    ), attempts AS MATERIALIZED (
+      SELECT p.receipt,p.seq,p.payload->>'$.primaryMetric' metric FROM picked r
+      CROSS JOIN project_analysis p INDEXED BY project_analysis_recent
+        ON p.company=r.company AND p.demand=r.demand AND p.segment=r.segment
+        AND p.connector=r.connector AND p.fingerprint=r.fingerprint AND p.superseded=0 AND p.payload IS NOT NULL
+        AND ${analysisTopic('p')}=r.topic WHERE r.isHead AND NOT r.did
+    ), linked AS MATERIALIZED (
+      SELECT m.seq,m.thread,m.revision,m.at,a.metric FROM project_memory m
+      JOIN attempts a ON a.receipt=m.payload->>'$.analysisReceipt'
+      WHERE m.company=? AND m.demand=? AND ${linkedDecision} AND ${memoryCurrent}
+        AND m.payload->>'$.segment'=(SELECT segment FROM visible)
+    ) SELECT v.*,r.topic,r.isHead,r.did,r.primaryMetric,r.generatedAt,r.dataThrough,r.receiptStatus,
+      (SELECT max(seq) FROM attempts) high,(SELECT count(*) FROM attempts) n,
+      (SELECT max(seq) FROM linked) lastLink,(SELECT count(*) FROM linked) total,
+      (SELECT json_group_array(json_array(thread,revision,at,metric)) FROM
+        (SELECT * FROM linked ORDER BY seq DESC LIMIT ${pageSize} OFFSET ?)) links
+      FROM visible v JOIN picked r ON v.demand=r.demand`);
+  const args=[company,...scope.args,company,receipt,JSON.stringify(analysisGrants(apps,[id])),company,Number(id),pageSize*(page-1)];
+  async function index(){
+    const [r]=(await query.bind(...args).all()).results;
+    if(!r)missing();
+    if(!r.isHead||await analysisQuestionKey(company,id,r.topic)!==key)conflict();
+    const metric=reviewMetric({analysisMetric:r.metric},r.profile);
+    const stamp=await agentDigest(['question-decisions-v1',company,id,revisionAudience(ctx),key,receipt,
+      r.demandVersion,r.segment,metric,r.high,r.n,r.lastLink,r.total]);
+    return {r,metric,stamp};
+  }
+  const {r,metric,stamp}=await index();
+  if(revision&&revision!==stamp||page>1&&pageSize*(page-1)>=r.total)conflict();
+  const links=JSON.parse(r.links).map(([id,version,at,prior])=>({
+    note:{id,version,at},comparableMetric:prior===metric&&r.primaryMetric===metric
+  }));
+  if(ref&&!links.some(x=>x.comparableMetric&&x.note.id===ref.id&&x.note.version===ref.version))conflict();
+  const refs=links.filter(x=>x.comparableMetric).map(x=>x.note);
+  const rows=refs.length?await readDecisionChanges(db,{company,id,scope,apps,refs}):[];
+  const byNote=new Map(rows.map(({result})=>[result.note.id,result]));
+  const items=links.map(({note,comparableMetric})=>{
+    if(!comparableMetric)return {note,state:'metric_changed',signals:[]};
+    const result=byNote.get(note.id),c=result?.comparison;
+    if(!result||result.note.version!==note.version||result.demandVersion!==r.demandVersion||
+      c.segment!==r.segment||c.latest.id!==receipt)conflict();
+    return {note,state:c.state,signals:decisionReviewSignals(result),originalAt:c.original.generatedAt,
+      extended:c.extended,gapCount:c.gaps.length};
+  });
+  let selection=null;
+  if(ref){
+    const {note,comparison,intermediate}=byNote.get(ref.id);
+    selection={note,comparison,...(intermediate?{intermediate}:{})};
+    if(notes){
+      const [text]=await sharedMemory(ctx,id,{base:scope,version:r.demandVersion,segment:r.segment},ref);
+      if(text?.kind!=='decision'||text.segment!==r.segment||text.analysisReceipt!==comparison.original.id)conflict();
+      selection.text=text.text;
+    }
+  }
+  if(refs.length){
+    const end=await index();
+    if(end.stamp!==stamp||end.r.links!==r.links)conflict();
+  }
+  return {schemaVersion:1,view:'question-decisions',scope:'current_shared',requiresHumanDecision:true,
+    company,demandId:id,demandVersion:r.demandVersion,segment:r.segment,method:r.did?'did':'ordinary',
+    receipt,key,receiptStatus:r.receiptStatus,generatedAt:r.generatedAt,dataThrough:r.dataThrough,revision:stamp,
+    state:r.did?'unsupported_method':r.total?'linked':'no_links',
+    page,pageSize,total:r.total,next:page*pageSize<r.total?page+1:null,items,selection};
 }

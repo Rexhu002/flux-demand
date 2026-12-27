@@ -21,7 +21,7 @@ export async function agentProjectHistory(ctx,id,view,target,page,conflict,impac
     only(){},positive:v=>v===String(page),invalid:conflict};
   if(view==='reference-checks')return referenceChecks({...query,qs:impact.params,invalid:impact.invalid,
     audience:revisionAudience(ctx)});
-  if(view==='impact')return impactView({...query,service:true,missing:impact.missing,
+  if(view==='impact')return impactView({...query,service:true,missing:impact.missing,audience:revisionAudience(ctx),
     qs:impact.params,positive:v=>Number.isSafeInteger(+v)&&+v>0&&String(+v)===v});
   if(view==='handover')return handoverView({...query,materials:trace,references:service.actions.includes('project.references.read')});
   const index=await (view==='citations'?citationView:lineageView)(query);

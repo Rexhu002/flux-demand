@@ -1,11 +1,12 @@
 import '../dist/brief-metrics.js';
-import {revisionAudience} from './project-revisions.mjs';
+import {agentDigest,revisionAudience} from './project-revisions.mjs';
 import {leadPlanSQL,leadReview} from './lead-review.mjs';
 // A question is scoped to one grant, segment, method and explicit question
 // (or Skill only for old v1 records). All aliases below are internal constants.
 export const analysisTopic=p=>`json_array(${p}.connector,${p}.generation,${p}.segment,
   json_extract(${p}.payload,'$.skill.id'),CASE WHEN json_type(${p}.payload,'$.scope.did')='object'
     THEN 'did/'||coalesce(json_extract(${p}.payload,'$.question.id'),'') ELSE json_extract(${p}.payload,'$.question.id') END)`;
+export const analysisQuestionKey=(company,demand,topic)=>agentDigest(['analysis-question-v1',company,demand,topic]);
 export const analysisIsLatest=`p.superseded=0 AND NOT EXISTS(
   SELECT 1 FROM project_analysis newer WHERE newer.company=p.company AND newer.demand=p.demand
     AND newer.superseded=0 AND newer.payload IS NOT NULL
@@ -179,7 +180,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
   async function identity(company,r,latestAttempt){
     const q=latestAttempt.question;
     const question=q?{...q,origin:'explicit'}:{id:latestAttempt.skill.id,label:latestAttempt.skill.id,origin:'skill'};
-    return {key:await agentDigest(['analysis-question-v1',company,r.demand,r.topic]),
+    return {key:await analysisQuestionKey(company,r.demand,r.topic),
       demandId:r.demand,question,status:r.status,attemptCount:r.attemptCount};
   }
 
