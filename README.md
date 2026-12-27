@@ -2,6 +2,10 @@
 
 工作台使用单个共享数据库。需求、绝对优先级、排期、实验数据、SID 历史、变更日志、经营日报和工具链接写入服务器。列宽仍按浏览器保存。经营监控在空库时展示标注为模拟的经营数据，覆盖截至昨日的近 60 天。导入首批经营日报后自动使用真实数据。正式工作报告仅使用已导入的经营数据。模拟 Hive 数据可在演示模式中查看。
 
+## 项目方案与实验分析
+
+[个人终端与 Workspace 接口示例](scripts/workspace-v3.md)支持查找和修改项目内的 PRD、对比筛选前后的实验数据、在本人确认后把结果写入方案。无模型时仍可编辑和看数。终端用法见 `node adapters/workspace/desk.mjs --help`。
+
 ## 开发协作
 
 [Codex 接手](https://github.com/Rexhu002/flux-demand/blob/main/AGENTS.md) · [提交 PR](https://github.com/Rexhu002/flux-demand/blob/main/CONTRIBUTING.md) · [架构与测试](https://github.com/Rexhu002/flux-demand/blob/main/ARCHITECTURE.md) · [业务规则](https://github.com/Rexhu002/flux-demand/blob/main/BUSINESS_RULES.md) · [任务分工](https://github.com/Rexhu002/flux-demand/blob/main/ROADMAP.md) · [更新记录](https://github.com/Rexhu002/flux-demand/blob/main/CHANGELOG.md)

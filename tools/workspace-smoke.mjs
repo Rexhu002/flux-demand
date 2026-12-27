@@ -41,9 +41,9 @@ async function local(dir,run){
     const [line]=await Promise.race([once(child.stdout,'data',{signal:AbortSignal.timeout(10000)}),closed]);
     const url=/^Flowdesk listening on (127\.0\.0\.1:\d+)$/m.exec(String(line))?.[1];
     assert.ok(url,'local release did not start on loopback');
-    await run(client((path,identity,options)=>fetch('http://'+url+path,{...options,
+    await run((path,identity,options)=>fetch('http://'+url+path,{...options,
       signal:AbortSignal.timeout(10000),redirect:'error',headers:{'content-type':'application/json',
-        ...(identity?{'x-flowdesk-proxy-key':proxy,'x-flowdesk-subject':identity}:{})}})));
+        ...(identity?{'x-flowdesk-proxy-key':proxy,'x-flowdesk-subject':identity}:{})}}));
   }finally{
     child.kill('SIGTERM');
     const timer=setTimeout(()=>child.kill('SIGKILL'),5000);
@@ -51,9 +51,52 @@ async function local(dir,run){
   }
 }
 
-async function exercise(label,start){
-  let download,resume;
-  await start(async call=>{
+const projectId=1,dates=['2025-01-05','2025-01-06','2025-01-07'];
+function sampleProject(){
+  const experimentArms=['control','treatment'].map((role,i)=>({role,name:i?'实验组':'对照组',
+    sid:'mock-'+i,share:50,strategy:'模拟排序'}));
+  // The middle day inflates the raw uplift from 20% to 40%.
+  const sidDaily=dates.flatMap((date,i)=>experimentArms.map(({sid,role})=>({date,sid,placement:'卡片',
+    impressions:1000,clicks:100,deep:2,spend:role==='control'?100:i===1?180:120,updatedAt:date+'T16:01:00Z'})));
+  return {id:projectId,title:'模拟排序',owner:'',priority:'P1 高',cat:'广告体验',state:'实验中',logs:[],
+    created:'2025-01-01',updated:'2025-01-01',experimentArms,sidDaily,placements:['卡片'],analysisMetric:'cost',
+    sidStart:'2025-01-04',expStart:dates[0],expEnd:dates[2]};
+}
+
+async function planAndAnalyze(sdk){
+  const create={projectId,change:{operation:'create',version:0,title:'排序方案',body:'## 目标\n改善点击'}};
+  const first=await sdk.previewPrd(create);
+  assert.equal(first.preview.body,create.change.body);
+  assert.deepEqual((await sdk.listPrds({projectId})).items,[]);
+  const save={...create,approval:first.approval,confirmed:true,eventId:crypto.randomUUID()};
+  const {id,version}=await sdk.applyPrd(save);
+  assert.equal(version,1);
+  assert.equal((await sdk.applyPrd(save)).replayed,true);
+  const change={operation:'replace',id,version,before:'改善点击',after:'核对消耗变化'};
+  const edit=await sdk.previewPrd({projectId,change});
+  assert.equal(edit.preview.body,'## 目标\n核对消耗变化');
+  const second=await sdk.applyPrd({projectId,change,approval:edit.approval,confirmed:true,eventId:crypto.randomUUID()});
+  assert.equal(second.version,2);
+  const selection={excluded:[dates[1]]};
+  const {analysis,markdown}=await sdk.analyzeExperiment({projectId,selection});
+  assert.equal(analysis.state,'exploratory');
+  assert.equal(analysis.defaultAnalysis.coverage.pairedDays,3);
+  assert.equal(analysis.defaultAnalysis.summary.comparisons[0].relative,40);
+  assert.equal(analysis.selectedCoverage.pairedDays,2);
+  assert.equal(analysis.summary.comparisons[0].relative,20);
+  assert.ok(markdown.includes(dates[1]),'exclusion is disclosed');
+  const append={projectId,change:{operation:'append',id,version:second.version},source:{type:'analysis',selection}};
+  const third=await sdk.previewPrd(append);
+  assert.ok(third.preview.body.includes(markdown));
+  const saved=await sdk.applyPrd({...append,approval:third.approval,confirmed:true,eventId:crypto.randomUUID()});
+  assert.equal(saved.version,3);
+  return {id,bodies:[create.change.body,edit.preview.body,third.preview.body]};
+}
+
+async function exercise(label,start,workspaceClient){
+  const open=run=>start(send=>run(client(send),workspaceClient({fetcher:(path,options)=>send(path,user,options)})));
+  let download,resume,plan;
+  await open(async(call,sdk)=>{
     await call(threads,null,401,null);
     await call('/api/workspace-client.mjs',null,401,null);
     await call('/api/workspace-client.mjs');
@@ -61,11 +104,11 @@ async function exercise(label,start){
     await call(threads+'?company=absent',null,403);
     await call('/api/team-access',{revision:0,operation:{type:'saveMember',id:'peer',subject:'peer',displayName:'模拟同事',
       roleId:'system:super',demandIds:[],revenueScopes:[],expiresAt:null}});
-    const row={id:1,title:'模拟排序',owner:'',priority:'P1 高',cat:'广告体验',state:'待排期',logs:[],
-      created:'2026-01-01',updated:'2026-01-01'};
+    const row=sampleProject();
     await call('/api/workspace',{revision:0,changes:[{c:'demands',k:'1',v:row}]});
     const {items}=await call('/api/workspace-projects');
     assert.equal(items[0].title,row.title);
+    plan=await planAndAnalyze(sdk);
     const {file}=await call(files,{op:'save',name:'演练.bin',base64:binary.toString('base64')},201);
     download=files+'?view=download&id='+file.id+'&version='+file.version;
     await call(download);
@@ -73,7 +116,17 @@ async function exercise(label,start){
     resume=threads+'?id='+thread.id;
     await call(threads,{op:'note',id:thread.id,revision:thread.revision,eventId:crypto.randomUUID(),question});
   });
-  await start(async call=>{
+  await open(async(call,sdk)=>{
+    const {items}=await sdk.listPrds({projectId,q:'排序'});
+    assert.equal(items.length,1);
+    assert.equal(items[0].version,3);
+    for(const [index,text] of plan.bodies.entries()){
+      const {document}=await sdk.readDocument({projectId,id:plan.id,version:index+1});
+      assert.equal(document.text,text);
+    }
+    const {analysis}=await sdk.analyzeExperiment({projectId});
+    assert.equal(analysis.coverage.pairedDays,3);
+    assert.equal(analysis.summary.comparisons[0].relative,40);
     const {thread,live,turns}=await call(resume);
     assert.equal(thread.work.draft,draft);
     assert.equal(live.files[0].state,'current');
@@ -88,12 +141,13 @@ async function exercise(label,start){
     }
     assert.deepEqual((await call(threads+'?company=west')).items,[]);
   });
-  console.log('PASS '+label+' — projects, binary upload/download, thread, note, restart, company and user isolation');
+  console.log('PASS '+label+' — projects, PRD revisions, experiment analysis, binary upload/download, thread, note, restart, company and user isolation');
 }
 
 try{
   mkdirSync(runtime);
   execFileSync('tar',['-xzf',archive,'-C',runtime]);
+  const {workspaceClient}=await import(pathToFileURL(join(runtime,'adapters/workspace/client.mjs')));
   const {openDatabase}=await import(pathToFileURL(join(runtime,'server/sqlite.mjs')));
   const worker=(await import('../dist/server/index.js')).default;
   const bundle=await worker.fetch(new Request('https://example.invalid/download/flowdesk.tar.gz'),{});
@@ -107,10 +161,10 @@ try{
       if(label==='HTTP')return local(dir,run);
       const db=openDatabase(path);
       try{
-        await run(client((route,identity,options)=>worker.fetch(new Request('https://example.invalid'+route,{
+        await run((route,identity,options)=>worker.fetch(new Request('https://example.invalid'+route,{
           ...options,headers:{'content-type':'application/json',...(identity?{'oai-authenticated-user-id':identity}:{})}
-        }),{DB:db,FLOWDESK_OWNER_SUBJECT:user})));
+        }),{DB:db,FLOWDESK_OWNER_SUBJECT:user}));
       }finally{db.close();}
-    });
+    },workspaceClient);
   }
 }finally{rmSync(temporary,{recursive:true,force:true});}

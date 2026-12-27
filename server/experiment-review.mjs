@@ -112,7 +112,7 @@ function evaluateReview(record,snapshot,active,apps,app,verification){
     message:check?.message||(check?.met?'当前完整日已配对齐全，请复核':'还需核对本段主指标配对覆盖')};
 }
 
-export async function readReview(db,{company,id,scope,principal,workspaceComparison=false,shared=false,thread,sequences,prepare=false,materials=false,lookupNotes=false,includeLead=false,apps,env={},now=Date.now()}){
+export async function readReview(db,{company,id,scope,principal,workspaceComparison=false,workspaceProjector,shared=false,thread,sequences,prepare=false,materials=false,lookupNotes=false,includeLead=false,apps,env={},now=Date.now()}){
   const {stamp,segment}=reviewFence(company);
   const {results:[record]}=await db.prepare(`SELECT ${stamp} stamp,${segment} segment,d.record_version version,
       json_remove(d.payload,'$.segmentHistory','$.projectDocs','$.reportReferences','$.logs') payload,
@@ -151,6 +151,10 @@ export async function readReview(db,{company,id,scope,principal,workspaceCompari
     leadEvidence=await reviewLeads(db,{app,checked:leadCheck,snapshot,guard,run,detail})
       .catch(()=>({state:'unavailable',message:'线索核对暂不可用，保留主指标。'}));
   }
+  // A private Workspace projection may reuse this exact observation read.
+  // Run before the last fence, including any scoped aggregate reads. Neither
+  // the projector nor its input is part of the public review result.
+  const projected=workspaceProjector?await workspaceProjector({stage,run,source,method,metric,now,snapshot}):null;
   // A service grant, a check source, and a project can be revoked independently.
   // Never return yesterday's 'passed' if a newer attempt raced this read.
   const sourceGuard=agentSourceGuard(company,!sequences&&app);
@@ -190,6 +194,6 @@ export async function readReview(db,{company,id,scope,principal,workspaceCompari
   // The signed-in Workspace may ask for a factual comparison without a
   // reminder. Keep the service result and the ready-note gate untouched.
   const comparison=workspaceComparison?prepareReviewDraft(stage,run,coverage):null;
-  return {...(comparison?{comparison}:{}),result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,
+  return {...(projected?{projected}:{}),...(comparison?{comparison}:{}),result,guard,stamp:record.stamp,checkFence:(leadCheck||checked)?.fence,draft,labels,leadEvidence,armRefs,
     ...(materials?{materialsGuard:finalGuard,definition:[watchKey,binding],memorySegment:experiment?.segment??null}:{})};
 }

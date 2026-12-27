@@ -55,6 +55,18 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
   const projects=[...page,'mine','projectId'];
   const turn=['model','question','includeHistory','includeDraft','includeNextStep','includeAnalysis','excerpt'];
   const post=async(endpoint,op,input,allowed)=>request(endpoint,{}, {op,...fields(input,allowed)});
+  const project=(input,allowed)=>{
+    const data=fields(input,['projectId',...allowed]);
+    if(!Number.isSafeInteger(data.projectId)||data.projectId<1)invalid();
+    return data;
+  };
+  const prd=async(op,input)=>{
+    const data=project(input,['change','source',...(op==='apply'?['approval','confirmed','eventId']:[])]);
+    if(!data.change||typeof data.change!=='object'||Array.isArray(data.change))invalid();
+    if(op==='apply'&&(data.confirmed!==true||typeof data.eventId!=='string'||!data.eventId.trim()||
+      !data.approval||typeof data.approval!=='object'||Array.isArray(data.approval)||!Object.keys(data.approval).length))invalid();
+    return request('prds',{}, {op,...data});
+  };
   const thread=async(op,input,allowed=[])=>{
     const body=fields(input,['id','revision',...allowed]);
     if(!body.id||!Number.isSafeInteger(body.revision)||body.revision<1||
@@ -69,6 +81,12 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     listProjects:async(filters={})=>request('projects',fields(filters,projects)),
     listDocuments:async(filters={})=>request('projects',{view:'documents',...fields(filters,projects)}),
     readDocument:async({projectId,id,version}={})=>request('projects',{view:'document',projectId,id,version}),
+    listPrds:async input=>request('prds',project(input,['q'])),
+    analyzeExperiment:async input=>request('analysis',{},project(input,['selection'])),
+    // Show the proposed document and diff before asking for confirmation.
+    // Pass the original input, matching approval and one stable eventId on apply.
+    previewPrd:input=>prd('preview',input),
+    applyPrd:input=>prd('apply',input),
     listFiles:async(filters={})=>request('files',fields(filters,[...page,'id'])),
     readFile:ref=>file(ref),
     downloadFile:ref=>file(ref,true), // Response, including attachment and media-type headers

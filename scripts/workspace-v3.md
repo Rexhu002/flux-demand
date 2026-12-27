@@ -1,6 +1,46 @@
-# Workspace V3.0 接入与验收
+# Workspace V3.1 接入与验收
 
 本版为用户会话增加服务端存储、个人文件、项目目录和公司模型问答。前端可以渐进接入。[无状态客户端](../adapters/workspace/client.mjs)只访问同源服务，在公司空间内按当前登录者授权。旧版项目助理及单轮临时模式保持原样。不会迁移已消失的临时对话。
+
+## 先试一次 PRD 编辑和实验解读
+
+在自托管服务的**同版本**仓库或安装包根目录使用 Node 24。以下入口只供本人使用，适用于个人独占的本机 Basic 登录。SSO 用下方同源客户端。不要向工具、模型、其他人提供管理员密码，不要在命令行、配置库或会话记录中保存密码。
+
+```bash
+export FLOWDESK_DESK_ORIGIN=http://127.0.0.1:8080
+# 如果当前人在其他公司空间，另设 FLOWDESK_DESK_COMPANY
+read -rs -p '本人本机密码 ' FLOWDESK_DESK_PASSWORD
+export FLOWDESK_DESK_PASSWORD
+node adapters/workspace/desk.mjs projects 排序
+node adapters/workspace/desk.mjs prds 7
+node adapters/workspace/desk.mjs read 7 plan 1
+node adapters/workspace/desk.mjs analyze 7
+unset FLOWDESK_DESK_PASSWORD
+```
+
+示例的 7、plan 和 1 分别换成项目编号、文档编号和当前版本。后续命令也在本人会话中设置上述环境变量，用后清除。正文使用 UTF-8 Markdown。只读命令可用重定向导出正文。所有改动默认预览，带 `--confirm` 仍须在终端看完差异与全文，键入 `SAVE` 才保存。每次写入后重查版本号。
+
+```bash
+node adapters/workspace/desk.mjs create 7 "排序二期" plan.md --confirm
+node adapters/workspace/desk.mjs edit 7 plan 1 revised.md --confirm
+node adapters/workspace/desk.mjs analyze 7 selection.json
+node adapters/workspace/desk.mjs append-analysis 7 plan 2 selection.json --confirm
+node adapters/workspace/desk.mjs --help
+```
+
+筛选文件示例为 `{"placements":["卡片"],"excluded":["2025-01-06"],"metric":"cost"}`。实际日期必须在本段有效窗口内。省略文件使用当前默认口径。单纯看数、写方案和保存确定性结果无需模型。对应模拟项目的三日消耗为对照 300 元、实验 420 元，涨幅 40%。排除一天后为 200 元和 240 元，涨幅 20%。两组范围、配对天数和未折算的说明一起保存。
+
+有公司模型时，使用实际登记的模型编号替换示例中的 demo。以下两条操作相互独立。
+
+```bash
+node adapters/workspace/desk.mjs suggest 7 plan 1 2 demo '把目标改成可验证的描述' --confirm
+node adapters/workspace/desk.mjs interpret 7 demo '排除异常日后结论如何变化？' selection.json
+```
+
+- 两者都先创建个人会话，展示准备发送的内容。键入 `SEND` 才请求公司模型。取消时保留个人会话。模型回答先存本人会话。
+- suggest 使用唯一的原文行（示例为第 2 行）。沿用摘录限制，含 AI 标记、内部引用、快照的方案不能再次自动摘录，仍可自行 edit。回答只在确认后替换原句。
+- interpret 对比探索与默认范围，不会改动项目。若要分享到方案，由本人核对回答和数据后运行 `node adapters/workspace/desk.mjs append-turn 7 plan 2 会话编号 回合版本 --confirm`。引用含分析的回答会附上当时的对比和待核对标记。只引入可见的回答与核对依据，不复制私人提示词。回答自身可能包含私人信息，提交前请逐项确认。
+- 命令仅用于个人终端。公司自动化继续用授权的 Agent 协议，不能借用本机密码或通过脚本代输确认。
 
 ## 给本地 Codex 和 AGY
 
@@ -29,7 +69,7 @@ const input = {
   model: chosenModel, question: '继续昨天的工作，按这版写日会',
   includeDraft: Boolean(saved.work.draft),
   includeNextStep: Boolean(saved.work.nextStep),
-  includeAnalysis: live.analysis?.state === 'current'
+  includeAnalysis: Boolean(live.analysis?.dataVersion && selectedByUser)
 }
 const preview = await ws.preview(input)
 // 展示 preview.prompt 的问题、模型、材料、有限历史及 evidence 中的缺口。
@@ -68,8 +108,44 @@ await ws.updateThread({id: saved.id, revision, work: {files: [...prior, {id:file
 - live.projects 的 changed 提示变化。以重新选择 projectIds 确认当前项目版本。项目已有变化且有观察条件时必须同时重选 selection 或传 null。文档改版和文件改版显示 updated 并保持原版本。已丢失或校验失败的版本显示 missing。外部 PRD 链接不当正文处理。
 - selection 只需 projectId，默认复用当前实验分段、主指标、普通或 DID 方法及来源。可选 segment、method（ordinary 或 did）、metric、source（workspace 或 external）、placements、groups（如 arm-1）、start 与 through、excluded。日期按完整自然日。保存筛选不改变实际实验。
 - live.analysis.state 为 current 时仍需检查 coverage 的配对日、截止日、缺口、基线、数据源及分流证据。仅完整可比时提供 summary，所有对比共同返回，规模为未折算原值，变化 relative 以百分数表示，DID 给 reference、effect，风险说明见 caveats。dataVersion 是本次概览结果指纹。纳入模型的分析保留当时的摘要，重开时与 live 分开看。
-- exploratory 表示手选观察条件，尚未按该筛选重算，交给原报告界面复算，不展示全范围结果冒充选中结果。stale 表示切段或口径不兼容。unavailable 表示暂不可核对。未收到 SID 入组证据时不能把分流未知解读为通过。
+- exploratory 表示手选条件。V3.1 返回 selectedCoverage 和 defaultAnalysis，选中值在顶层 summary。旧服务端或缺少固定分组版本的书签可能只有提示，请重新选组或回原报告核对，不能拿默认结果代替。stale 表示切段或口径不兼容。unavailable 表示暂不可核对。未收到 SID 入组证据时不能把分流未知解读为通过。
 - 会话归属为公司和经验证的 issuer、subject。项目移出当前选择后仍核对历史授权。切私密、删除项目或移除被引用文档会隔离相关会话，即使复用编号也不重新接回。归档和策略关闭期间隐藏。unavailable=1 只列本人的不可用会话编号和版本，供确认删除。不向其他人展示标题、问答或命中片段。
+
+## 同一个会话入口管理 PRD 与分析
+
+先检查 `typeof ws.previewPrd === 'function'` 及 `typeof ws.analyzeExperiment === 'function'`。旧版保持原编辑与报告路径。原生 PRD 指项目里的「方案」。仅登记外部链接时不读取链接正文，不回写公司知识库。
+
+| 路径 | 客户端 | 返回或操作 |
+|---|---|---|
+| GET /api/workspace-prds | listPrds({projectId,q}) | 当前项目方案含归档，q 对标题或正文做字面匹配，目录不含正文。精确读版仍用 readDocument，归档后先恢复 |
+| POST /api/workspace-prds | previewPrd({projectId,change,source}) | op 为 preview，返回 preview、approval、evidence。展示旧标题、目标正文和 diff。差异为连续变更区间，truncated 为真时必须展开全文 |
+| POST /api/workspace-prds | applyPrd({...原输入,approval,confirmed:true,eventId}) | op 为 apply。先显示项目与影响范围，用户明确确认后才发送。返回 id、version、revision。eventId 沿用同一次请求，网络中断时先查版本 |
+| POST /api/workspace-analysis | analyzeExperiment({projectId,selection}) | 只读。返回规范化 selection、analysis、markdown 和项目版本。仅当前可访问的实验中分段，仅读已存结果。不会触发适配器 |
+
+```js
+const {items: plans} = await ws.listPrds({projectId})
+const {id,version} = plans.find(d => d.id === chosenId && !d.archived)
+const {document} = await ws.readDocument({projectId,id,version})
+const change = {operation:'replace',id,version,before:uniqueOriginal,after:approvedText}
+const edit = {projectId,change}
+const plan = await ws.previewPrd(edit)
+// 显示 plan.preview 和来源。只绑定在本人确认操作上，禁止由模型自行调用。
+const save = {...edit,approval:plan.approval,confirmed:true,eventId:crypto.randomUUID()}
+const receipt = await ws.applyPrd(save)
+```
+
+```js
+const result = await ws.analyzeExperiment({projectId,selection:{excluded:chosenDates}})
+const input = {projectId,change:{operation:'append',id,version},
+  source:{type:'analysis',selection:result.selection}}
+const quote = await ws.previewPrd(input)
+// 展示 quote.preview。若 quote.evidence.dataVersion 与 result.analysis.dataVersion 不同，先重读核对。
+```
+
+- change 支持 create（version 为 0，标题 title、正文 body，可省略 id），edit（body 必填，可改 title），append（text），replace（before 必须唯一，after 可为空），rename（title），archive、unarchive 和 restore。除 create 外必填 id 和当前文档 version。归档切换标记，restore 用上一版生成新版本。写入时留存本次变更前后的原生版本，不补造更早的缺失版本。新增内部项目链接走原项目编辑器。
+- source 可省略。create、append、replace 可用服务端重新解析的 source 替代正文参数。分析使用上例，回答使用 `{type:'turn',threadId,revision:turn.revision}`。只接受本人的同一项目、当前版本、未归档的完整模型回答，拒绝跨项目和个人文件摘录。若该轮使用了实验分析，引用前会复核数据版本。保存模型回答不代替用户做决定。
+- 预览 15 分钟内有效。approval 绑定公司、本人、项目版本、变更、内容与依据，只用于防止误交旧稿。写请求重新校验权限、当前版本及公司策略。409 时保留本地草稿，重新比较。成功后重读项目和文档，并由人选择是否更新会话引用。公司关闭 documents、私密项目、成员或服务身份不能通过此入口修改。
+- 日期同时给 start 与 through，按北京时间含首尾，排除日用 excluded。分组选本次 groupOptions 的 id（含对照、实验），条件回传时保留 armVersion。不得用 SID 或自行猜测组序。默认分析可用结果在 summary，多版位不全或跨组不可比时展示缺口。手选范围的指标、分组与日期可能不同，分别标明每套口径。dataVersion 指对比结果与条件的指纹，项目并发版本另用 projectVersion。正文修改不会使相同分析数字改版。无入组量不能断言分流正常，不将探索结果当正式结论。
 
 ## 模型和权限
 

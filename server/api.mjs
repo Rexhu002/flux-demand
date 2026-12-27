@@ -695,6 +695,13 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   let accessClause=entitlement?` AND COALESCE((SELECT revision FROM company_access_configs WHERE company_id=?),0)=?
     AND (? IS NULL OR (julianday('now')-2440587.5)*86400000<=?)`:'';
   const accessArgs=entitlement?[company||'default',entitlement.revision,entitlement.expiresAt,entitlement.expiresAt]:[];
+  // Server-derived predicates only. Validate the selected source and the
+  // active shared project in the same transaction as its new PRD edition.
+  const authoring=actor?.workspaceAuthoring;
+  if(authoring){
+    accessClause+=authoring.sql;
+    accessArgs.push(...authoring.args);
+  }
   const decision=actor?.agentDecision;
   if(decision){
     accessClause+=decision.sql;
@@ -837,7 +844,7 @@ async function commitWorkspace(request,db,company,actor,attempt=0){
   flush();
   batch.push(...sidPageStatements(db,company,stored,pages,guard));
   if(patch.origin!=='backup'&&actor?.historyPolicy?.documents!==false)
-    batch.push(...referencedEditions(db,company||'default',actor,editionReferences(patch.changes),guard));
+    batch.push(...referencedEditions(db,company||'default',actor,[...editionReferences(patch.changes),...(authoring?.refs||[])],guard));
   batch.push(...await workspaceAuditStatements(db,company,patch.changes,actor,decision?.id||requestId||token,guard,patch.origin==='backup'));
   const demandEvents=patch.changes.filter(c=>c.c==='demands').map(c=>({id:Number(c.k),action:c.v?'save':'delete'}));
   if(demandEvents.length)batch.push(db.prepare(`INSERT INTO demand_change_feed(company_id,revision,operation,items)

@@ -25,7 +25,7 @@ function pointer(item,document){
   return {...(document?{projectId:item.projectId}:{}),id:item.id,version:item.version};
 }
 const match=(a,b)=>a.id===b.id&&a.version===b.version&&a.projectId===b.projectId;
-const unchanged=(a,b)=>a.version===b.version&&a.segment===b.segment&&a.primaryMetric===b.primaryMetric;
+export const sameWorkspaceProject=(a,b)=>a.version===b.version&&a.segment===b.segment&&a.primaryMetric===b.primaryMetric;
 
 // A draft edit must never silently rebase an experiment or upgrade an attachment.
 export async function saveWorkspaceWork(db,scope,patch,previous={}){
@@ -63,13 +63,13 @@ export async function saveWorkspaceWork(db,scope,patch,previous={}){
   else if(patch.selection!==undefined){
     const p=projects.find(p=>p.id===patch.selection?.projectId);
     if(!p)invalid();
-    if(projectIds===undefined&&!unchanged(p,(await summaries(db,scope,[p.id]))[0]))fail(409,'项目已变更，请重新核对分段与观察条件。');
+    if(projectIds===undefined&&!sameWorkspaceProject(p,(await summaries(db,scope,[p.id]))[0]))fail(409,'项目已变更，请重新核对分段与观察条件。');
     next.selection=await captureSelection(db,scope,patch.selection,p);
   }
   if(next.selection&&!projects.some(p=>p.id===next.selection.projectId))invalid();
   if(next.selection&&patch.selection===undefined&&projectIds!==undefined){
     const picked=p=>p.id===next.selection.projectId;
-    if(!unchanged(previous.projects.find(picked),projects.find(picked)))
+    if(!sameWorkspaceProject(previous.projects.find(picked),projects.find(picked)))
       fail(409,'观察项目有变化，请重新选择分析条件或显式清除原口径。');
   }
   return next;
@@ -78,7 +78,7 @@ export async function saveWorkspaceWork(db,scope,patch,previous={}){
 export async function resumeWorkspace(db,scope,work){
   const files=[],documents=[];
   const rows=await summaries(db,scope,work.projects.map(p=>p.id));
-  const projects=rows.map((p,i)=>({...p,changed:!unchanged(work.projects[i],p)}));
+  const projects=rows.map((p,i)=>({...p,changed:!sameWorkspaceProject(work.projects[i],p)}));
   for(const ref of work.files){
     const file=await workspaceFileInfo(db,scope,ref);
     files.push(file?{...file,state:file.version===file.latestVersion?'current':'updated'}:{...ref,state:'missing'});
@@ -124,7 +124,7 @@ export async function workspacePreview(db,scope,thread,input,turns){
   // A simple question only needs fresh project headers. Resolve file bytes,
   // evidence and review data strictly on demand, also during revalidation.
   const headers=await summaries(db,scope,work.projects.map(p=>p.id));
-  if(headers.some((p,i)=>!unchanged(work.projects[i],p)))fail(409,'项目有更新，请核对当前版本后再继续。');
+  if(headers.some((p,i)=>!sameWorkspaceProject(work.projects[i],p)))fail(409,'项目有更新，请核对当前版本后再继续。');
   const projects=headers.map(({title,state,segment,primaryMetric,placements,placementCount})=>
     ({title,state,segment,primaryMetric,placements,placementCount}));
   const context={projects};
@@ -146,7 +146,7 @@ export async function workspacePreview(db,scope,thread,input,turns){
   }
   if(includeAnalysis){
     const analysis=work.selection&&await workspaceAnalysis(db,scope,work.selection);
-    if(!analysis||['stale','unavailable'].includes(analysis.state))
+    if(!analysis?.dataVersion||['stale','unavailable'].includes(analysis.state))
       fail(409,'分析口径或覆盖已变化，请先核对。');
     context.observation={project:projects[work.projects.findIndex(p=>p.id===work.selection.projectId)].title,
       selection:work.selection,review:analysis};

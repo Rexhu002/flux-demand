@@ -1,14 +1,14 @@
 import {sharedProjects} from './project-history.mjs';
 import {agentDigest} from './project-revisions.mjs';
 import {completeWorkspaceTurn} from './assistant-ai.mjs';
-import {saveWorkspaceWork,resumeWorkspace,workspacePreview} from './workspace-context.mjs';
+import {saveWorkspaceWork,resumeWorkspace,workspacePreview,sameWorkspaceProject} from './workspace-context.mjs';
 
 export async function workspaceThreads(request,db,scope){
   const url=new URL(request.url);
   if([...url.searchParams.keys()].some(key=>url.searchParams.getAll(key).length!==1))invalid();
   if(request.method==='GET')return readThreads(db,scope,url.searchParams);
   if([...url.searchParams.keys()].some(k=>k!=='company'))invalid();
-  return writeThread(db,scope,await parseBody(request));
+  return writeThread(db,scope,await workspaceInput(request));
 }
 
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -23,14 +23,14 @@ const columns='t.id,t.title,t.revision,t.created_at createdAt,t.updated_at updat
 const own='t.company=? AND t.principal=?';
 const stamp="(julianday('now')-2440587.5)*86400000";
 
-async function parseBody(request){
+export async function workspaceInput(request,max=80*1024){
   const reader=request.body?.getReader(),decoder=new TextDecoder();
   if(!reader)invalid();
   let raw='',n=0;
   while(true){
     const {done,value}=await reader.read();
     if(done)break;
-    if((n+=value.byteLength)>80*1024){await reader.cancel();fail(413,'会话更新过长。');}
+    if((n+=value.byteLength)>max){await reader.cancel();fail(413,'提交内容过长。');}
     raw+=decoder.decode(value,{stream:true});
   }
   try{return JSON.parse(raw+decoder.decode());}catch{invalid();}
@@ -75,6 +75,22 @@ async function history(db,scope,id,before,limit){
     WHERE company=? AND principal=? AND thread=? AND revision<? ORDER BY revision DESC LIMIT ?`)
     .bind(scope.company,scope.principal,id,before,limit).all();
   return results.map(r=>({...r,evidence:JSON.parse(r.evidence)}));
+}
+// Only return an exact, single-project model turn to the internal PRD planner.
+// Thread visibility also covers projects and documents removed from work later.
+export async function workspaceAnswer(db,scope,id,revision,project){
+  if(!key(id)||!positive(revision))invalid();
+  const thread=await threads(db,scope).get(id);
+  const [turn]=await history(db,scope,id,revision+1,1);
+  if(thread.archived||turn?.revision!==revision||!turn.answer||!turn.model||turn.evidence.answerTruncated)
+    fail(409,'请选用有效会话中完整的模型回答。');
+  const {projects,excerpt}=turn.evidence;
+  if(projects?.length!==1||projects[0].id!==project.id||!sameWorkspaceProject(projects[0],project)||
+     thread.links.some(link=>link.id!==project.id)||excerpt?.type==='file')
+    fail(409,'仅可引用当前单项目版本的回答。含个人文件摘录的回答请另行整理。');
+  const sql=` AND EXISTS(SELECT 1 FROM workspace_threads WHERE company=? AND principal=? AND id=?
+      AND revision=? AND detached=0 AND archived=0)`;
+  return {turn,guard:{sql,args:[scope.company,scope.principal,id,thread.revision]}};
 }
 function page(q,name,fallback,max){
   if(!q.has(name))return fallback;

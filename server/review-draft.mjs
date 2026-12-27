@@ -50,7 +50,7 @@ export function prepareReviewDraft(stage,run,coverage){
       '主指标和护栏是否同向，还需要哪些证据？']};
 }
 
-function dataLines(c,d,labels){
+export function reviewComparisonLines(c,d,labels){
   const did=c.method==='did',k=c.analysisMetric,unit=units[k]||'',rate=k==='ctr'||k==='cvr';
   const label=(role,i)=>plain(labels?.[role]?.[i-1])||((role==='control'?'对照组':'实验组')+' '+i);
   return d.comparisons.map(r=>{
@@ -90,7 +90,7 @@ function sections(id,coverage,draft,labels,lead,verified){
     ['ctr','cvr','cpa'].includes(metric)?'本段按配对数据汇总计算，未做分流折算':'配对日累计原值，未做分流折算';
   const meta=['AD-'+id,'第 '+segment+' 段',sourceLabel,aggregate&&source==='external'&&aggregate,
     did?'DID':'普通实验',label].filter(Boolean).join(' · ');
-  const lines=dataLines(coverage,draft,labels);
+  const lines=reviewComparisonLines(coverage,draft,labels);
   const block=[meta,span+'（'+coverage.pairedDays+' 个完整配对日）',
     '版位 '+(places.map(plain).join('、')||'全部')+' · '+rule,verified,
     p.excluded.some(v=>v!==p.intervention)&&'不计入 '+p.excluded.filter(v=>v!==p.intervention).join('、'),

@@ -1,13 +1,14 @@
+import {workspaceAuthoring} from './workspace-authoring.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 import {workspaceFiles} from './workspace-files.mjs';
 import {workspaceProjects} from './workspace-projects.mjs';
 import {workspaceThreads} from './workspace-threads.mjs';
 
 export function workspaceRoute(path){
-  return ['/api/workspace-threads','/api/workspace-files','/api/workspace-projects'].includes(path);
+  return ['/api/workspace-threads','/api/workspace-files','/api/workspace-projects','/api/workspace-prds','/api/workspace-analysis'].includes(path);
 }
 
-export async function workspaceContinuity(request,db,env,company,actor){
+export async function workspaceContinuity(request,db,env,company,actor,prepareRoster){
   const error=(status,message)=>Response.json({error:message},{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   const principal=visibilityPrincipal(actor),url=new URL(request.url);
   if(!principal||!actor.managementRole||!actor.workAssistant||actor.kind==='service')return error(403,'请使用本人有助理权限的账号。');
@@ -25,9 +26,10 @@ export async function workspaceContinuity(request,db,env,company,actor){
     const {results:[row]}=await db.prepare('SELECT 1 ok WHERE '+access.sql).bind(...access.args).all();
     return !!row;
   };
-  const scope={company,principal,actor,env,valid,access};
+  const scope={company,principal,actor,env,valid,access,prepareRoster};
   if(!await valid())return error(403,'公司空间或权限已变化。');
-  const handler=url.pathname==='/api/workspace-files'?workspaceFiles:
+  const handler=['/api/workspace-prds','/api/workspace-analysis'].includes(url.pathname)?workspaceAuthoring:
+    url.pathname==='/api/workspace-files'?workspaceFiles:
     url.pathname==='/api/workspace-projects'?workspaceProjects:workspaceThreads;
   const response=await handler(request,db,scope);
   return await valid()?response:error(403,'公司空间或权限已变化。');
