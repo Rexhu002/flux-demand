@@ -168,14 +168,22 @@ globalThis.ProjectBrief=(()=>{
     let inkL=Infinity,inkR=-Infinity;
     if(typeof document.createRange==='function'){
       const range=document.createRange();
-      range.selectNodeContents(cell);
-      for(const r of range.getClientRects()){
-        if(r.width>0){
-          const l=r.left-originX,ri=r.right-originX;
-          if(l<inkL)inkL=l;
-          if(ri>inkR)inkR=ri;
+      const visit=node=>{
+        if(node.nodeType===3){
+          if(!/\S/.test(node.nodeValue||''))return;
+          range.selectNodeContents(node);
+          for(const r of range.getClientRects()){
+            if(r.width>0){
+              const l=r.left-originX,ri=r.right-originX;
+              if(l<inkL)inkL=l;
+              if(ri>inkR)inkR=ri;
+            }
+          }
+          return;
         }
-      }
+        for(let child=node.firstChild;child;child=child.nextSibling)visit(child);
+      };
+      visit(cell);
     }
     if(!Number.isFinite(inkL)){inkL=rect.left-originX;inkR=rect.right-originX;}
     return [inkL,inkR];
