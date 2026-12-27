@@ -3,6 +3,8 @@
 const assert=require('node:assert/strict');
 const {resolve,join}=require('node:path');
 const root=process.env.FLOWDESK_QA_ROOT?resolve(process.env.FLOWDESK_QA_ROOT):resolve(__dirname,'../..');
+// On macOS, End scrolls the dialog. Move the caret to the end of the text.
+const textEnd=process.platform==='darwin'?'Meta+ArrowDown':'Control+End';
 const {chromium}=require(require.resolve('playwright-core',{paths:[join(root,'.github/qa')]}));
 
 async function exercise(page,{url,owner},mode){
@@ -100,7 +102,7 @@ async function exercise(page,{url,owner},mode){
           return;
         }
         if(readHold){
-          await waitForGate();await text.press('End');await text.press('!');
+          await waitForGate();await text.press(textEnd);await text.press('!');
           readHold=false;release();
         }
         await form.locator('[data-source-use=keep]').waitFor();
@@ -115,7 +117,7 @@ async function exercise(page,{url,owner},mode){
         check(s.choice===pick&&s.visible,s);
         readHold=late;await page.keyboard.press('Enter');
         if(late){
-          await waitForGate();await text.press('End');await text.press('!');
+          await waitForGate();await text.press(textEnd);await text.press('!');
           readHold=false;release();
           await form.locator('[data-recheck-source][aria-busy=true]').waitFor({state:'hidden'});
           await page.waitForTimeout(120);
