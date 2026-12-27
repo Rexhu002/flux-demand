@@ -622,6 +622,44 @@ globalThis.ProjectToday=(()=>{
         });
       }
     }
+    function singleButton(row,checked,count,blocked){
+      const only=checked&&count===1;
+      const target=row.title+'（AD-'+row.id+'）';
+      const attrs=[
+        'class="vt-only"',
+        'aria-label="'+esc((only?'已单选 ':'只选此项 ')+target)+'"',
+        only?'aria-disabled="true"':'',
+        blocked?'disabled':''
+      ].filter(Boolean).join(' ');
+      return button('only',only?'已单选':'只选此项',attrs);
+    }
+    function chooseSingle(el){
+      if(!selecting||el.disabled||el.getAttribute('aria-disabled')==='true')return;
+      const id=el.closest('article[data-vt-row]')?.dataset.vtRow;
+      const live=computeView();
+      const currentIds=live.eligibleIds.filter(key=>explicitIds.has(key));
+      const pending=pendingReturnState(live.currentPage,live.waitingPage,live.returnNeedsExp,
+        live.returnNeedsReviews,live.returnNeedsCorrections,currentIds);
+      if(live.awaitingExperiments||pending.loading||pending.failed||pending.unread||
+          unverifiedExplicit(live.items,live.visible,new Set(live.eligibleIds)).all.length){
+        render('user');
+        return;
+      }
+      if(!live.eligibleIds.includes(id)||!sameIdList(currentIds,renderedDayIds)||
+          dayScopeChangedGuard||(lastAsyncChangeAt&&Date.now()-lastAsyncChangeAt<800)){
+        dayScopeChangedGuard=false;
+        selectionNotice='项目范围已变化，请核对后再选择';
+        render('user');
+        return;
+      }
+      if(explicitIds.size===1&&explicitIds.has(id))return;
+      returnScope=null;
+      lastAsyncChangeAt=0;
+      explicitIds.clear();
+      explicitIds.add(id);
+      selectionNotice='';
+      render('user');
+    }
     function render(source='user',opts={}){
       if(!alive())return;
       captureDisclosures();
@@ -779,7 +817,7 @@ globalThis.ProjectToday=(()=>{
           pendingReturn.unread?'尚有实验待查，原范围暂未确认，已暂停带入；可点「再查」或「清空」':
           refreshErr?(snapshot?.conflict?'分析回传刚有更新，请点「重试读取」重新核对':'部分实验刷新失败，当前已选不受影响'):
           !selectedRows.length?(selectionNotice?selectionNotice+' · ':'')+'请至少勾选 1 项，或点「取消」带入本页合资格项':
-          selectionNotice||'更新不自动增选';
+          selectionNotice||(selectedRows.length===1&&eligible.length>1?'可继续勾选其他项目':'更新不自动增选');
         const isWarn=Boolean(unverified.failed.length||pendingReturn.failed||unverified.unread.length||pendingReturn.unread||refreshErr||!selectedRows.length||selectionNotice);
         selectBar='<div class="vt-select-bar" data-vt-select-bar><div class="vt-sel-info">'+
           '<span class="vt-sel-scope">仅本页在办共享项目</span>'+
@@ -850,7 +888,9 @@ globalThis.ProjectToday=(()=>{
         return '<article class="vt-item'+(rest.length?' vt-has-more':'')+(isChecked?' vt-selected':'')+(activeSelect&&!rowEligible?' vt-ineligible':'')+
           '" data-vt-row="'+esc(rowId)+'"><div class="vt-main">'+checkHtml+
           '<span class="vt-tag '+toneClass(s)+'">'+esc(s.tag)+'</span>'+
-          '<div class="vt-title-box"><a class="vt-title" href="'+esc(ProjectSpace.path(row,''))+'">'+esc(row.title)+'</a>'+codeHtml+'</div>'+
+          '<div class="vt-title-box"><a class="vt-title" href="'+esc(ProjectSpace.path(row,''))+'">'+esc(row.title)+'</a>'+codeHtml+
+          (activeSelect&&rowEligible&&eligible.length>1?
+            singleButton(row,isChecked,effectiveIds.length,awaitingExperiments||returnBlocked||activeUnverified.length>0):'')+'</div>'+
           '<div class="vt-desc">'+mainDesc+'</div>'+
           '<div class="vt-act">'+actionLink(s,'vt-primary')+'</div></div>'+
           extra+'</article>';
@@ -1183,6 +1223,7 @@ globalThis.ProjectToday=(()=>{
         }
         return;
       }
+      if(k==='only')return chooseSingle(el);
       if(k==='select-open'){
         const live=computeView();
         const liveReturn=pendingReturnState(live.currentPage,live.waitingPage,live.returnNeedsExp,live.returnNeedsReviews,live.returnNeedsCorrections,live.eligibleIds);
