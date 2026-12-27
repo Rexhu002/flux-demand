@@ -515,10 +515,12 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .vt-sub-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;font-size:.8rem;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
 #project-space .vt-sub-desc .vt-prior-note{margin-left:0}
 
+#project-space .vt-item,#project-space .vt-subrow{scroll-margin-top:calc(var(--vd-top-offset,56px) + 16px);scroll-margin-bottom:16px}
 #project-space .vt-empty{padding:16px 18px;color:var(--muted);font-size:.875rem}
 #project-space .vt-empty-error{color:var(--accent-ink)}
-#project-space .vt-foot{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid var(--vline);background:color-mix(in srgb,var(--canvas) 55%,var(--surface));color:var(--muted);font-size:.78rem}
+#project-space .vt-foot{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid var(--vline);background:color-mix(in srgb,var(--canvas) 55%,var(--surface));color:var(--muted);font-size:.78rem;line-height:1.5}
 #project-space .vt-range{min-width:0;overflow-wrap:anywhere}
+#project-space .vt-foot-legacy{color:color-mix(in srgb,#8a4f06 76%,var(--ink));font-weight:560}
 #project-space .vt-foot-warn{color:var(--accent-ink);font-weight:550}
 #project-space .vt-foot-ops{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
 #project-space .vt-foot-hint{color:var(--muted)}

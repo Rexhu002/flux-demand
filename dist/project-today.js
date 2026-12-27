@@ -10,6 +10,7 @@ globalThis.ProjectToday=(()=>{
   const stateKey=()=>[ProjectSpace.visitKey(),workspaceState.projection||'',
     Boolean(workspaceState.access?.restricted),Boolean(globalThis.ProjectBrief?.openSelection)].join('/');
   function reset(){returnTo=null;liveState=null;}
+  function hasReturn(){return Boolean(returnTo&&returnTo.key===stateKey());}
   function slot(){
     const access=workspaceState.access;
     const key=stateKey();
@@ -31,6 +32,9 @@ globalThis.ProjectToday=(()=>{
       a.facts?.find(f=>!f.aggregation||f.aggregation===a.scope?.aggregation)?.label||c.question?.label):c.question?.label;
     return (a.scope?.did?'DID · ':'')+(lead||'');
   }
+  function signalSubject(s){
+    return (s.method==='did'?'DID · ':'')+(s.question?.label||s.question?.id||'');
+  }
   function coverageWindow(a){
     const post=a.coveredDays!=null&&a.eligibleDays!=null?a.coveredDays+'/'+a.eligibleDays+' 天可用':'';
     const base=a.baseline&&a.baseline.coveredDays!=null&&a.baseline.eligibleDays!=null?
@@ -40,7 +44,7 @@ globalThis.ProjectToday=(()=>{
   // Batch receipts can omit history. Don't infer it from the attempt count,
   // another scope, or a reference with no distinct receipt ID.
   const hasSameScopePrior=(c,a)=>a.id&&c.latestValidResult?.id&&c.latestValidResult.id!==a.id&&!c.otherScopeResult;
-  function rank(work,records,today,{reviews=[],corrections=[],cards=[]}={}){
+  function rank(work,records,today,{reviews=[],corrections=[],cards=[],signals=[]}={}){
     const byId=new Map(records.filter(r=>!r.archived).map(r=>[String(r.id),r]));
     const items=new Map();
     function add(id,signal){
@@ -75,9 +79,56 @@ globalThis.ProjectToday=(()=>{
         action:lead.label==='排期'?'查看排期':'处理跟进',
         path:lead.feedback?'follow/f-'+lead.feedback.id:lead.ref?'follow/r-'+lead.ref.id:lead.label==='排期'?'':'follow'});
     }
+    const seenQuestions=new Set();
+    for(const sig of signals){
+      if(!sig||(sig.kind!=='review'&&sig.kind!=='wait')||!sig.key||byId.get(String(sig.demandId))?.state!=='实验中')continue;
+      const qid=String(sig.demandId)+'/'+sig.key;
+      if(seenQuestions.has(qid))continue;
+      seenQuestions.add(qid);
+      const isReview=sig.kind==='review';
+      const subject=signalSubject(sig);
+      const win=coverageWindow(sig);
+      let detail='',shortState='';
+      if(isReview){
+        if(sig.summary){
+          detail=sig.summary;
+          shortState='需复核';
+        }else if(sig.check){
+          detail=formatIssue(sig.check);
+          shortState=detail;
+        }else{
+          shortState='需复核';
+          detail=win?'需复核 · '+win:'需复核';
+        }
+      }else{
+        const cov=sig.status;
+        if(cov==='pending'){
+          shortState='本次待产出';
+          detail=win?'本次待产出 · '+win:'本次待产出';
+        }else if(cov==='no_data'){
+          shortState='已产出无数据';
+          detail='已产出无数据';
+        }else if(cov==='rendered_scope_only'){
+          shortState='仅页面可见范围';
+          detail=win?'仅页面可见范围 · '+win:'仅页面可见范围';
+        }else if(cov==='partial'){
+          shortState=sig.baseline?'双窗口覆盖不足':'覆盖不足';
+          detail=win?'覆盖不足 · '+win:'覆盖不足';
+        }else{
+          shortState='待核对';
+          detail=win?'待核对 · '+win:'待核对';
+        }
+      }
+      add(sig.demandId,{type:isReview?'review':'wait',priority:isReview?2:5,tag:isReview?'数据复核':'等数据',
+        subject,detail,shortState,priorNote:'',text:subject?subject+' · '+detail:detail,
+        action:isReview?'核对数据':'看覆盖',path:'experiments/q-'+sig.key,questionKey:sig.key});
+    }
     for(const c of cards){
       const a=c.latestAttempt;
       if(!a||a.historical||byId.get(String(c.demandId))?.state!=='实验中')continue;
+      const qid=String(c.demandId)+'/'+(c.key||'');
+      if(c.key&&seenQuestions.has(qid))continue;
+      if(c.key)seenQuestions.add(qid);
       const issue=a.qualityChecks?.find(q=>q.status!=='ok');
       const risk=c.status==='needs_review'||issue||a.leadReview?.attention;
       if(!risk&&c.status==='ready')continue;
@@ -148,6 +199,7 @@ globalThis.ProjectToday=(()=>{
     const resume=savedReturn?.key===mountKey?savedReturn:liveState?.key===mountKey?liveState:null;
     let group=resume?.group||'all',page=resume?.page||0,limit=batch,ctrl,snapshot,markup='',busy=false;
     let restore=savedReturn?.key===mountKey?savedReturn.focus:null,shownPage=0,notice='';
+    let restorePos=savedReturn?.key===mountKey&&savedReturn.focus?{scrollY:savedReturn.scrollY,top:savedReturn.top}:null;
     let selecting=Boolean(resume?.selecting),selectionNotice='';
     let returnScope=savedReturn?.key===mountKey&&savedReturn.dayIds?.length?
       {group:savedReturn.group||'all',page:savedReturn.page||0,ids:[...savedReturn.dayIds],selecting:Boolean(savedReturn.selecting)}:
@@ -155,9 +207,11 @@ globalThis.ProjectToday=(()=>{
     const explicitIds=new Set(resume?.explicitIds||[]);
     let renderedDayIds=[],preSettleIds=[],lastViewKey='',lastPageEligibleIds=[],lastEffectiveIds=[];
     let dayHovered=false,dayScopeChangedGuard=false,lastAsyncChangeAt=0,remounting=false;
-    let review={},reviewSettled=false,correction={},correctionSettled=false,coverage='',cards=[];
+    let review={},reviewSettled=false,correction={},correctionSettled=false,coverage='',cards=[],analysisSignals=[],loadingPage=0;
+    const receiptMap=new Map();
     const openedRows=new Set(resume?.opened);
     const alive=()=>!signal.aborted&&active()&&host.isConnected&&!document.hidden&&stateKey()===mountKey;
+    const hasAnalysisReader=()=>Boolean(demoMode?brief?.readBrief:(brief?.readAttention||brief?.readBrief));
     const canHavePersonalReview=row=>Boolean(row&&globalThis.ProjectReviews?.available?.()&&globalThis.ProjectReviews.available(row));
     const reviewsFeedActive=()=>Boolean(globalThis.ProjectReviews?.available?.()&&rows.some(r=>globalThis.ProjectReviews.available(r)));
     const correctionsFeedActive=()=>Boolean(globalThis.ProjectCorrections&&root.querySelector('[data-vc-count]')&&
@@ -173,26 +227,29 @@ globalThis.ProjectToday=(()=>{
     }
     function computeView(){
       const today=reportToday(),work=projectProgress.list(rows,feedbackRecords(),today);
-      const items=rank(work,rows,today,{reviews:review.projects,corrections:correction.projects,cards});
+      const items=rank(work,rows,today,{reviews:review.projects,corrections:correction.projects,cards,signals:analysisSignals});
       const match=(i,k)=>k==='all'||i.signals.some(s=>s.type===k);
       const visible=items.filter(i=>match(i,group));
       const pages=Math.max(1,Math.ceil(visible.length/size));
       const hasTracked=work.some(i=>i.row.state==='实验中'&&brief?.eligible(i.row));
-      const awaitingExperiments=Boolean(brief?.readBrief&&!snapshot&&hasTracked&&group!=='due');
+      const readerReady=hasAnalysisReader();
+      const awaitingExperiments=Boolean(readerReady&&!snapshot&&hasTracked&&group!=='due');
+      const awaitingReviews=Boolean((group==='all'||group==='review')&&reviewsFeedActive()&&!reviewSettled);
+      const awaitingCorrections=Boolean((group==='all'||group==='review')&&correctionsFeedActive()&&!correctionSettled);
       const returnInGroup=Boolean(returnScope&&group===returnScope.group);
-      const returnNeedsExp=Boolean(returnInGroup&&group!=='due'&&brief?.readBrief&&hasTracked);
+      const returnNeedsExp=Boolean(returnInGroup&&group!=='due'&&readerReady&&hasTracked);
       const returnNeedsReviews=Boolean(returnInGroup&&(group==='all'||group==='review')&&reviewsFeedActive());
       const returnNeedsCorrections=Boolean(returnInGroup&&(group==='all'||group==='review')&&correctionsFeedActive());
       const waitingReturnFeed=Boolean((returnNeedsExp&&Boolean(snapshot?.error||snapshot?.more))||
         (returnNeedsReviews&&(!reviewSettled||review.error))||
         (returnNeedsCorrections&&(!correctionSettled||correction.error)));
-      const waitingPage=Boolean((awaitingExperiments||waitingReturnFeed)&&page>pages-1);
+      const waitingPage=Boolean((awaitingExperiments||awaitingReviews||awaitingCorrections||waitingReturnFeed)&&page>pages-1);
       // Do not substitute page 0 when a higher requested page is still awaiting experiment, review or correction receipts.
       const currentPage=waitingPage?page:Math.min(page,pages-1);
       const slice=waitingPage?[]:visible.slice(currentPage*size,(currentPage+1)*size);
       const eligible=slice.filter(i=>brief?.eligible(i.row));
       const eligibleIds=eligible.map(i=>String(i.row.id));
-      return {today,items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage,
+      return {today,items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,awaitingReviews,awaitingCorrections,waitingPage,
         returnNeedsExp,returnNeedsReviews,returnNeedsCorrections};
     }
     function pruneExplicit(items,awaitingExperiments){
@@ -273,10 +330,10 @@ globalThis.ProjectToday=(()=>{
     const returnFeedLabel=source=>source==='exp'?'实验':source==='correction'?'依据订正':source==='review'?'个人复核':'实验与复核';
     function captureFocus(el=document.activeElement){
       if(!el||!host.contains(el))return null;
-      if(el.dataset.vtAct)return {kind:'act',key:el.dataset.vtAct};
+      const rowId=el.closest('article[data-vt-row]')?.dataset.vtRow||null;
+      if(el.dataset.vtAct)return {kind:'act',key:el.dataset.vtAct,rowId};
       if(el.dataset.vtPick)return {kind:'pick',rowId:el.dataset.vtPick};
       if(el.id==='today-workbench-title')return {kind:'heading'};
-      const rowId=el.closest('article[data-vt-row]')?.dataset.vtRow;
       if(!rowId)return null;
       if(el.matches('summary'))return {kind:'summary',rowId};
       if(el.matches('a[href]'))return {kind:'link',rowId,href:el.getAttribute('href'),title:el.matches('.vt-title')};
@@ -294,8 +351,28 @@ globalThis.ProjectToday=(()=>{
     function remember(el,dayIds=null){
       captureDisclosures();
       syncLiveState();
-      returnTo={key:mountKey,group,page:shownPage,opened:[...openedRows],focus:captureFocus(el),
+      const inHost=Boolean(el&&host.contains(el));
+      const rect=inHost?el.getBoundingClientRect():null;
+      returnTo={key:mountKey,group,page:shownPage,opened:[...openedRows],focus:inHost?captureFocus(el):null,
+        scrollY:inHost?window.scrollY:null,top:rect&&rect.height>0?rect.top:null,
         selecting,explicitIds:selecting?[...explicitIds]:null,dayIds};
+    }
+    function applyReturnScroll(target,pos){
+      if(!alive()||!target?.isConnected)return;
+      if(pos&&Number.isFinite(pos.top)){
+        const box=target.getBoundingClientRect();
+        if(box.width>0||box.height>0){
+          const bar=document.querySelector('.work>.top');
+          const topOffset=bar?Math.max(0,Math.round(bar.getBoundingClientRect().bottom)):0;
+          const vh=Math.min(window.innerHeight,globalThis.visualViewport?.height||window.innerHeight);
+          const clampedY=Math.max(topOffset+12,Math.min(pos.top,vh-box.height-12));
+          if(Math.abs(box.top-clampedY)>1)window.scrollBy({top:box.top-clampedY,behavior:'instant'});
+        }
+      }else if(pos&&Number.isFinite(pos.scrollY)&&pos.scrollY>0){
+        window.scrollTo({top:pos.scrollY,behavior:'instant'});
+      }
+      if(typeof ProjectSpace?.revealFocused==='function')ProjectSpace.revealFocused(target);
+      else target.scrollIntoView({block:'nearest',behavior:'instant'});
     }
     function resolveFallback(kind){
       const heading=host.querySelector('#today-workbench-title');
@@ -313,8 +390,9 @@ globalThis.ProjectToday=(()=>{
       if(kind==='select-cancel')return enabled('select-open')||heading;
       return activeTab||heading;
     }
-    function restoreFocus(state,returning,overrideTarget=null){
+    function restoreFocus(state,returning,overrideTarget=null,settled=false){
       let target=null;
+      let fallbackUsed=false;
       if(overrideTarget){
         target=resolveFallback(overrideTarget);
       }else if(state){
@@ -322,9 +400,10 @@ globalThis.ProjectToday=(()=>{
           target=host.querySelector('#today-workbench-title');
         }else if(state.kind==='pick'){
           target=[...host.querySelectorAll('[data-vt-pick]')].find(el=>el.dataset.vtPick===state.rowId&&!el.disabled)||null;
-          if(!target&&!returning){
+          if(!target&&(!returning||settled)){
             const rowEl=[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId);
             target=rowEl?.querySelector('.vt-title')||resolveFallback('first-pick');
+            fallbackUsed=true;
           }
         }else{
           const scope=state.rowId?[...host.querySelectorAll('article[data-vt-row]')].find(a=>a.dataset.vtRow===state.rowId):host;
@@ -337,21 +416,27 @@ globalThis.ProjectToday=(()=>{
                 (state.kind==='act'?el.dataset.vtAct===state.key:
                   el.getAttribute('href')===state.href&&el.matches('.vt-title')===state.title));
           }
-          if((!target||target.disabled)&&!returning){
-            target=state.kind==='act'?resolveFallback(state.key):
-              scope?.querySelector('.vt-title')||host.querySelector('#today-workbench-title');
+          if((!target||target.disabled)&&(!returning||settled)){
+            target=state.rowId?(scope?.querySelector('.vt-title')||resolveFallback('tab')||host.querySelector('#today-workbench-title')):
+              state.kind==='act'?resolveFallback(state.key):
+              host.querySelector('#today-workbench-title');
+            fallbackUsed=true;
           }
         }
       }
-      if(!target||target.disabled)return;
+      if(!target||target.disabled){
+        if(returning&&settled){restore=null;restorePos=null;}
+        return;
+      }
       const more=target.closest('details');
       if(more&&state?.kind!=='summary')more.open=true;
       target.focus({preventScroll:true});
       if(returning){
-        restore=null;
+        const pos=fallbackUsed?{scrollY:restorePos?.scrollY,top:null}:restorePos;
+        restore=null;restorePos=null;
         // The hash router resets scroll after mounting the view.
         requestAnimationFrame(()=>{
-          if(alive()&&document.activeElement===target)target.scrollIntoView({block:'nearest',behavior:'instant'});
+          if(alive()&&document.activeElement===target)applyReturnScroll(target,pos);
         });
       }
     }
@@ -359,7 +444,7 @@ globalThis.ProjectToday=(()=>{
       if(!alive())return;
       captureDisclosures();
       host.setAttribute('aria-busy',String(busy));
-      const {items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,waitingPage,
+      const {items,match,visible,pages,currentPage,slice,eligible,eligibleIds,awaitingExperiments,awaitingReviews,awaitingCorrections,waitingPage,
         returnNeedsExp,returnNeedsReviews,returnNeedsCorrections}=computeView();
       shownPage=currentPage;
       const viewKey=group+':'+shownPage;
@@ -424,7 +509,7 @@ globalThis.ProjectToday=(()=>{
             if(!pendingReturn.failed&&!pendingReturn.unread&&!unverified.failed.length&&!unverified.unread.length){
               notice='项目范围已变化，请重新核对';
             }
-            restore=null;
+            restore=null;restorePos=null;
             focusOverride='heading';
           }
         }
@@ -510,7 +595,7 @@ globalThis.ProjectToday=(()=>{
             '原范围暂无法核对，已暂停带入；可点「重试读取」或「清空」'):
           unverified.unread.length?'尚有 '+unverified.unread.length+' 项已选实验待查，已暂停带入；可点「再查」或「清空」':
           pendingReturn.unread?'尚有实验待查，原范围暂未确认，已暂停带入；可点「再查」或「清空」':
-          refreshErr?'部分实验刷新失败，当前已选不受影响':
+          refreshErr?(snapshot?.conflict?'分析回传刚有更新，请点「重试读取」重新核对':'部分实验刷新失败，当前已选不受影响'):
           !selectedRows.length?(selectionNotice?selectionNotice+' · ':'')+'请至少勾选 1 项，或点「取消」带入本页合资格项':
           selectionNotice||'更新不自动增选';
         const isWarn=Boolean(unverified.failed.length||pendingReturn.failed||unverified.unread.length||pendingReturn.unread||refreshErr||!selectedRows.length||selectionNotice);
@@ -527,7 +612,8 @@ globalThis.ProjectToday=(()=>{
       const links=slice.map(({row,signals})=>{
         const rowId=String(row.id);
         const s=signals.find(x=>group==='all'||x.type===group);
-        const rest=signals.filter(x=>x!==s);
+        const rest=group==='all'?signals.filter(x=>x!==s):
+          [...signals.filter(x=>x!==s&&x.type===group),...signals.filter(x=>x!==s&&x.type!==group)];
         const isOpen=rest.length>0&&openedRows.has(rowId);
         const rowEligible=eligibleSet.has(rowId);
         const isChecked=activeSelect&&rowEligible&&explicitIds.has(rowId);
@@ -589,21 +675,30 @@ globalThis.ProjectToday=(()=>{
       }).join('');
       const pager=pages>1&&!waitingPage?button('prev','上一页',shownPage?'':'disabled')+'<span class="vt-page-num">'+(shownPage+1)+' / '+pages+'</span>'+button('next','下一页',shownPage+1<pages?'':'disabled'):
         waitingPage&&(pendingReturn.failed||pendingReturn.unread)&&shownPage>0?button('first-page','查看第 1 页'):'';
-      const range=[notice,(busy||awaitingExperiments)&&!snapshot&&links?'正在核对实验…':coverage,...issues].filter(Boolean).join(' · ');
-      const emptyText=busy||awaitingExperiments?'正在核对实验…':
+      const loadingLabel=loadingPage>1?'正在核对实验（第 '+loadingPage+' 页）…':'正在核对实验…';
+      const busyText=busy||awaitingExperiments?(loadingPage>1?loadingLabel:(!snapshot&&links?'正在核对实验…':snapshot&&links?'正在继续核对实验…':'')):'';
+      const range=[notice,busyText||coverage,...issues].filter(Boolean).join(' · ');
+      const rangeTone=hasError||notice?' vt-foot-warn':(snapshot?.legacy||snapshot?.partial)?' vt-foot-legacy':'';
+      const emptyText=busy||awaitingExperiments?loadingLabel:
         pendingReturn.loading?'正在核对'+returnFeedLabel(pendingReturn.source)+'…':
+        waitingPage&&awaitingReviews?'正在核对个人复核…':
+        waitingPage&&awaitingCorrections?'正在核对依据订正…':
         pendingReturn.failed?(pendingReturn.source==='review'||pendingReturn.source==='correction'?
           '暂时无法核对第 '+(shownPage+1)+' 页范围，将自动重试，也可查看第 1 页或切换分组':
           '暂时无法核对第 '+(shownPage+1)+' 页范围，可点「重试读取」、查看第 1 页或切换分组'):
         pendingReturn.unread?'尚有实验待查，暂时无法核对第 '+(shownPage+1)+' 页范围，可点「再查」、查看第 1 页或切换分组':
         snapshot?.denied?'当前账号无权查看部分实验，无法确认全部事项':
+        snapshot?.conflict?'分析回传刚有更新，分页版本已变化，请重新核对':
+        snapshot?.incomplete?'部分实验分析分页未读完，暂时无法确认当前范围事项':
         hasError?'部分来源读取失败，暂时无法确认当前范围事项':
         snapshot?.miss?'部分项目版本待核对，暂时无法确认全部事项':
         snapshot?.more?'仅核对前 '+snapshot.checked+' 项实验，尚未查完全部事项':
         snapshot?.unavailable?'部分实验暂无可读取的分析应用，无法确认全部事项':
-        snapshot?.partial?'部分项目仅核对最近 4 题，当前范围暂无匹配事项':
+        (snapshot?.partial||snapshot?.legacy)?'部分项目仅核对最近 4 题，当前范围暂无匹配事项':
+        (snapshot?.noQuestions&&!snapshot?.verified)?'当前在跑实验本段暂无分析题':
+        snapshot?.noQuestions?'部分实验本段暂无分析题，当前范围暂无匹配事项':
         '当前范围暂无匹配事项';
-      const foot=(range||pager||snapshot?.more||snapshot?.error||activeSelect)?'<footer class="vt-foot"><span role="status" class="vt-range'+(hasError||notice?' vt-foot-warn':'')+'">'+esc(range)+'</span>'+
+      const foot=(range||pager||snapshot?.more||snapshot?.error||activeSelect)?'<footer class="vt-foot"><span role="status" class="vt-range'+rangeTone+'">'+esc(range)+'</span>'+
         '<div class="vt-foot-ops">'+(activeSelect&&!pager&&!snapshot?.more&&!snapshot?.error?'<span class="vt-foot-hint">进入草稿后由人工确认预览</span>':'')+
         (snapshot?.more?button('more','再查 '+Math.min(batch,snapshot.more)+' 项实验',busy?'disabled':''):'')+
         (snapshot?.error?button('retry','重试读取'):'')+pager+'</div></footer>':'';
@@ -628,15 +723,18 @@ globalThis.ProjectToday=(()=>{
         host.dataset.vtSelecting=String(activeSelect);
       }
       emitSelection(selecting&&canBrief,effectiveIds.length);
+      const feedsSettled=!busy&&!awaitingExperiments&&!waitingPage&&
+        (!reviewsFeedActive()||reviewSettled)&&(!correctionsFeedActive()||correctionSettled);
       if(focusOverride)restoreFocus(null,false,focusOverride);
       else if(changed&&focusState)restoreFocus(focusState,false);
-      else if(restore&&!deferRestore&&document.activeElement===document.body)restoreFocus(restore,true);
+      else if(restore&&!deferRestore&&document.activeElement===document.body)restoreFocus(restore,true,null,feedsSettled);
     }
     function clear(keepReturnScope=false){
       captureDisclosures();
-      ctrl?.abort();busy=false;review={};reviewSettled=false;correction={};correctionSettled=false;cards=[];renderedDayIds=[];preSettleIds=[];
+      ctrl?.abort();busy=false;loadingPage=0;review={};reviewSettled=false;correction={};correctionSettled=false;
+      cards=[];analysisSignals=[];receiptMap.clear();renderedDayIds=[];preSettleIds=[];
       if(!keepReturnScope)returnScope=null;
-      else restore=null;
+      else{restore=null;restorePos=null;}
       lastViewKey='';lastPageEligibleIds=[];lastEffectiveIds=[];dayHovered=false;dayScopeChangedGuard=false;lastAsyncChangeAt=0;
       coverage='';snapshot=null;
       host.removeAttribute('aria-busy');
@@ -645,57 +743,169 @@ globalThis.ProjectToday=(()=>{
       emitSelection(false,0);
     }
     async function refresh(){
-      if(!alive()||busy||!brief?.readBrief)return;
+      if(!alive()||busy||!hasAnalysisReader())return;
       const list=projectProgress.list(rows,feedbackRecords(),reportToday()).map(i=>i.row).filter(r=>r.state==='实验中'&&brief.eligible(r));
       const wanted=list.slice(0,limit);
       ctrl=new AbortController();
       const req=ctrl.signal;
-      const readSignal=globalThis.AbortSignal?.any&&AbortSignal.timeout?
-        AbortSignal.any([req,AbortSignal.timeout(15000)]):req;
-      busy=true;render('async');
-      const result=[],failedIds=new Set(),invalidIds=new Set();
-      let partial=0,miss=0,unavailable=0,denied=0,failed=0,returned=0;
+      const makeSignal=ms=>globalThis.AbortSignal?.any&&AbortSignal.timeout?
+        AbortSignal.any([req,AbortSignal.timeout(ms)]):req;
+      const useAttention=!demoMode&&typeof brief?.readAttention==='function';
+      busy=true;loadingPage=0;render('async');
+      const nextCards=[],nextSignals=[],nextReceipts=new Map(),failedIds=new Set(),invalidIds=new Set();
+      let legacyMode=false,partial=0,miss=0,unavailable=0,noQuestions=0,denied=0,failed=0,conflicted=0,incompleteCount=0,returned=0,verified=0,verifiedQuestions=0;
       for(let i=0;i<wanted.length;i+=batch){
         const chunk=wanted.slice(i,i+batch);
-        try{
-          const data=await brief.readBrief(chunk,readSignal);
-          if(!alive()||req.aborted)return;
-          if(data.enabled===false){
-            unavailable+=chunk.length;
-            for(const row of chunk)invalidIds.add(String(row.id));
-            continue;
-          }
-          for(const row of chunk){
-            const qs=data.items.filter(c=>c.demandId===String(row.id));
-            const total=data.totals?.[row.id]??qs.length;
-            if(!rows.includes(row)||!brief.eligible(row)||Math.min(4,total)!==qs.length||
-              qs.some(c=>c.latestAttempt?.historical||!brief.current(c.latestAttempt,row))){
-              miss++;invalidIds.add(String(row.id));continue;
+        let fallbackToBrief=!useAttention||legacyMode;
+        if(!fallbackToBrief){
+          loadingPage=0;
+          try{
+            const data=await brief.readAttention(chunk,makeSignal(30000),{
+              onPage:p=>{
+                const n=typeof p==='number'?p:p?.page;
+                if(!alive()||req.aborted||!Number.isSafeInteger(n)||n<=1||n===loadingPage)return;
+                loadingPage=n;render('async');
+              }
+            });
+            if(!alive()||req.aborted)return;
+            loadingPage=0;
+            if(!data||data.view!=='attention'||data.projection!=='attention'||!data.projects||typeof data.projects!=='object'||!Array.isArray(data.items)){
+              failed+=chunk.length;
+              for(const row of chunk)failedIds.add(String(row.id));
+              continue;
             }
-            if(qs.length)returned++;
-            if(total>qs.length)partial++;
-            result.push(...qs);
+            for(const row of chunk){
+              const rowId=String(row.id);
+              const meta=Object.hasOwn(data.projects,rowId)?data.projects[rowId]:null;
+              const expectedVersion=workspaceState.access?.demandVersions?.[row.id];
+              const rowSegment=activeSegment(row).number;
+              if(!rows.includes(row)||!brief.eligible(row)||row.state!=='实验中'||
+                  !meta||meta.mismatch||!expectedVersion||
+                  meta.demandVersion!==expectedVersion||meta.segment!==rowSegment){
+                miss++;invalidIds.add(rowId);continue;
+              }
+              if(!meta.hasSource){
+                unavailable++;invalidIds.add(rowId);continue;
+              }
+              if(!meta.complete||!Number.isSafeInteger(meta.total)||meta.total<0||meta.checked!==meta.total){
+                incompleteCount++;failed++;failedIds.add(rowId);continue;
+              }
+              if(meta.total===0){
+                noQuestions++;invalidIds.add(rowId);continue;
+              }
+              const sigs=data.items.filter(s=>s.demandId===rowId);
+              const reviewCount=sigs.filter(s=>s.kind==='review').length;
+              const waitCount=sigs.filter(s=>s.kind==='wait').length;
+              if(reviewCount!==meta.review||waitCount!==meta.wait||sigs.length!==meta.review+meta.wait){
+                incompleteCount++;failed++;failedIds.add(rowId);continue;
+              }
+              verified++;verifiedQuestions+=meta.total;returned++;
+              for(const s of sigs){
+                nextSignals.push(s);
+                if(s.key&&s.receipt)nextReceipts.set(rowId+'/'+s.key,s.receipt);
+              }
+            }
+          }catch(error){
+            if(req.aborted||!alive())return;
+            loadingPage=0;
+            if(error?.status===401||error?.status===403){
+              nextCards.length=0;nextSignals.length=0;nextReceipts.clear();
+              brief?.clearPin?.();
+              failedIds.clear();invalidIds.clear();
+              for(const row of wanted)invalidIds.add(String(row.id));
+              denied=wanted.length;failed=0;conflicted=0;incompleteCount=0;miss=0;unavailable=0;noQuestions=0;verified=0;verifiedQuestions=0;returned=0;
+              break;
+            }
+            if(i===0&&error?.status===422&&error?.firstPage===true&&typeof brief?.readBrief==='function'){
+              legacyMode=true;fallbackToBrief=true;
+            }else if(error?.status===409||error?.conflict){
+              nextCards.length=0;nextSignals.length=0;nextReceipts.clear();
+              failedIds.clear();invalidIds.clear();
+              for(const row of wanted)failedIds.add(String(row.id));
+              conflicted=wanted.length;failed=wanted.length;incompleteCount=0;miss=0;unavailable=0;noQuestions=0;verified=0;verifiedQuestions=0;returned=0;
+              break;
+            }else{
+              failed+=chunk.length;
+              for(const row of chunk)failedIds.add(String(row.id));
+            }
           }
-        }catch(error){
-          if(req.aborted)return;
-          if(error?.status===401||error?.status===403){
-            denied+=chunk.length;
-            for(const row of chunk)invalidIds.add(String(row.id));
-          }else{
-            failed+=chunk.length;
-            for(const row of chunk)failedIds.add(String(row.id));
+        }
+        if(fallbackToBrief){
+          try{
+            const data=await brief.readBrief(chunk,makeSignal(15000));
+            if(!alive()||req.aborted)return;
+            if(data.enabled===false){
+              unavailable+=chunk.length;
+              for(const row of chunk)invalidIds.add(String(row.id));
+              continue;
+            }
+            for(const row of chunk){
+              const qs=data.items.filter(c=>c.demandId===String(row.id));
+              const total=data.totals?.[row.id]??qs.length;
+              if(!rows.includes(row)||!brief.eligible(row)||Math.min(4,total)!==qs.length||
+                qs.some(c=>c.latestAttempt?.historical||!brief.current(c.latestAttempt,row))){
+                miss++;invalidIds.add(String(row.id));continue;
+              }
+              if(qs.length){returned++;verified++;}
+              else noQuestions++;
+              if(total>qs.length)partial++;
+              nextCards.push(...qs);
+            }
+          }catch(error){
+            if(req.aborted)return;
+            if(error?.status===401||error?.status===403){
+              nextCards.length=0;nextSignals.length=0;nextReceipts.clear();
+              brief?.clearPin?.();
+              failedIds.clear();invalidIds.clear();
+              for(const row of wanted)invalidIds.add(String(row.id));
+              denied=wanted.length;failed=0;conflicted=0;incompleteCount=0;miss=0;unavailable=0;noQuestions=0;partial=0;verified=0;verifiedQuestions=0;returned=0;
+              break;
+            }else{
+              failed+=chunk.length;
+              for(const row of chunk)failedIds.add(String(row.id));
+            }
           }
         }
       }
       if(!alive()||req.aborted)return;
-      busy=false;cards=result;
+      busy=false;loadingPage=0;
+      cards=nextCards;analysisSignals=nextSignals;
+      receiptMap.clear();
+      for(const [k,v] of nextReceipts)receiptMap.set(k,v);
+      const more=list.length-wanted.length;
       const unreadIds=new Set(list.slice(wanted.length).map(r=>String(r.id)));
-      snapshot={more:list.length-wanted.length,checked:wanted.length,error:failed,denied,miss,unavailable,partial,failedIds,invalidIds,unreadIds};
-      const checkedCount=wanted.length-failed-denied-miss-unavailable;
-      coverage=list.length?[demoMode?'模拟分析':'实验回传',
-        '已查 '+checkedCount+'/'+list.length+' 项',checkedCount?returned+' 项有回传':'',
-        denied&&denied+' 项无权查看',unavailable&&unavailable+' 项暂无可读取的分析应用',partial&&partial+' 项仅列最近 4 题',
-        miss&&miss+' 项版本待核对',failed&&failed+' 项读取失败'].filter(Boolean).join(' · '):'暂无在跑的共享实验';
+      const attentionActive=useAttention&&!legacyMode;
+      snapshot={mode:!list.length?'empty':demoMode?'demo':attentionActive?'attention':'legacy',
+        more,checked:wanted.length,verified,totalQuestions:verifiedQuestions,returned,
+        error:failed,conflict:conflicted,incomplete:incompleteCount,denied,miss,unavailable,noQuestions,
+        partial,legacy:legacyMode,failedIds,invalidIds,unreadIds};
+      if(!list.length){
+        coverage='暂无在跑的共享实验';
+      }else if(attentionActive){
+        const fullyRead=verified+noQuestions;
+        const allComplete=!more&&!denied&&!failed&&!conflicted&&!incompleteCount&&!miss&&!unavailable;
+        const otherFailed=Math.max(0,failed-conflicted-incompleteCount);
+        coverage=allComplete&&!noQuestions?'实验回传 · 已核对 '+verified+'/'+list.length+' 项（共 '+verifiedQuestions+' 题）':
+          ['实验回传',
+            '已查 '+fullyRead+'/'+list.length+' 项'+(verifiedQuestions?'（共 '+verifiedQuestions+' 题）':''),
+            more&&'尚有 '+more+' 项待查',
+            denied&&denied+' 项无权查看',
+            unavailable&&unavailable+' 项暂无可读取的分析应用',
+            noQuestions&&noQuestions+' 项本段暂无分析题',
+            miss&&miss+' 项版本待核对',
+            conflicted&&'分析回传刚有更新，分页版本已变化，请重新核对',
+            incompleteCount&&incompleteCount+' 项分页未读完',
+            otherFailed&&otherFailed+' 项读取失败'].filter(Boolean).join(' · ');
+      }else{
+        const checkedCount=wanted.length-failed-denied-miss-unavailable;
+        coverage=[demoMode?'模拟分析':'实验回传',
+          '已查 '+checkedCount+'/'+list.length+' 项',checkedCount?returned+' 项有回传':'',
+          more&&'尚有 '+more+' 项待查',
+          denied&&denied+' 项无权查看',unavailable&&unavailable+' 项暂无可读取的分析应用',
+          legacyMode&&noQuestions&&noQuestions+' 项本段暂无分析题',
+          partial?partial+' 项仅列最近 4 题':(legacyMode&&checkedCount?'旧版服务仅核对最近 4 题':''),
+          miss&&miss+' 项版本待核对',failed&&failed+' 项读取失败'].filter(Boolean).join(' · ');
+      }
       render('async');
     }
     function handleResume(){
@@ -703,19 +913,21 @@ globalThis.ProjectToday=(()=>{
       if(stateKey()!==mountKey){
         if(remounting)return;
         remounting=true;
-        returnTo=null;liveState=null;returnScope=null;
+        returnTo=null;liveState=null;returnScope=null;receiptMap.clear();
+        brief?.clearPin?.();
+        globalThis.ProjectAttention?.clearTodayEntry?.();
         const currentRoute=ProjectSpace.route(location.hash||'#projects');
         if(currentRoute&&!currentRoute[1]&&!currentRoute[2]){
           queueMicrotask(()=>{if(!signal.aborted&&host.isConnected&&!document.hidden)ProjectSpace.render();});
         }
         return;
       }
-      if(brief?.readBrief)void refresh();else render('async');
+      if(hasAnalysisReader())void refresh();else render('async');
     }
     // A slow response must not take focus away from the user's next action.
     // Keep returnScope intact so pointer/keyboard input cannot submit a partial list.
-    if(restore)for(const type of ['pointerdown','keydown','wheel','touchstart'])
-      document.addEventListener(type,()=>{restore=null;},{once:true,signal,capture:true,passive:true});
+    if(restore||restorePos)for(const type of ['pointerdown','keydown','wheel','touchstart'])
+      document.addEventListener(type,()=>{restore=null;restorePos=null;},{once:true,signal,capture:true,passive:true});
     host.addEventListener('pointerover',e=>{
       if(e.target.closest?.('[data-vt-act="day"],.vt-day-actions'))dayHovered=true;
     },{signal,passive:true});
@@ -753,8 +965,18 @@ globalThis.ProjectToday=(()=>{
       if(el.matches('a')){
         // Directory links retain the work list view but restore their own
         // position. Only a link inside this panel supplies a focus target.
-        if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&
-            (host.contains(el)||el.closest('[data-v-results]')))remember(el);
+        const sameTab=!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&e.button===0;
+        if(sameTab&&(host.contains(el)||el.closest('[data-v-results]'))){
+          remember(el);
+          if(host.contains(el)){
+            const rowId=el.closest('article[data-vt-row]')?.dataset.vtRow;
+            const href=el.getAttribute('href')||'';
+            const qMatch=/\/experiments\/q-([a-f0-9]{64})$/.exec(href);
+            const receipt=rowId&&qMatch?receiptMap.get(rowId+'/'+qMatch[1]):null;
+            if(receipt&&!demoMode)brief?.pinQuestion?.({demandId:rowId,key:qMatch[1],receipt});
+            else brief?.clearPin?.();
+          }
+        }
         return;
       }
       if(!host.contains(el))return;
@@ -762,7 +984,11 @@ globalThis.ProjectToday=(()=>{
       notice='';
       if(k.startsWith('attention-')){
         const row=rows.find(r=>String(r.id)===k.slice(10));
-        if(row){remember(el);ProjectAttention.goTo(row);}
+        if(row){
+          brief?.clearPin?.();
+          remember(el);
+          ProjectAttention.goTo(row,{fromToday:true});
+        }
         return;
       }
       if(k==='select-open'){
@@ -879,10 +1105,15 @@ globalThis.ProjectToday=(()=>{
       root.dispatchEvent(new CustomEvent('vt-unmount'));
     },{once:true});
     document.addEventListener('visibilitychange',()=>document.hidden?clear(true):handleResume(),{signal});
-    window.addEventListener('pagehide',()=>{liveState=null;returnTo=null;clear();},{signal});
+    window.addEventListener('pagehide',()=>{
+      liveState=null;returnTo=null;
+      brief?.clearPin?.();
+      globalThis.ProjectAttention?.clearTodayEntry?.();
+      clear();
+    },{signal});
     window.addEventListener('pageshow',e=>{if(e.persisted)handleResume();},{signal});
     render('init');void refresh();
     return {reviews:r=>{review=r;reviewSettled=true;render('async');},corrections:c=>{correction=c;correctionSettled=true;render('async');}};
   }
-  return {slot,rank,mount,reset};
+  return {slot,rank,mount,reset,hasReturn};
 })();

@@ -3,6 +3,11 @@
 globalThis.ProjectBrief=(()=>{
   const methods={sid_macro_mean:'SID 宏平均',pooled_weighted:'合并加权',group_sum:'组总量',group_mean:'组均值'};
   const coverage={complete:'完整',partial:'部分覆盖',pending:'待产出',no_data:'已产出无数据',rendered_scope_only:'仅页面可见范围'};
+  const hex64Re=/^[a-f0-9]{64}$/;
+  const uuidRe=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+  const demandIdRe=/^[1-9]\d{0,15}$/;
+  const nonNegInt=n=>Number.isSafeInteger(n)&&n>=0;
+  const maxAttentionPages=100;
   const allowed=()=>!workspaceState.access?.restricted&&!workspaceState.access?.publicReadOnly&&
     (demoMode||!!workspaceState.access?.managementRole);
   const authKey=()=>[ProjectSpace.userKey(),workspaceState.access?.managementRole||'',
@@ -175,8 +180,43 @@ globalThis.ProjectBrief=(()=>{
   }
   // Keep navigation hints in this tab only. Never persist a result, question
   // title or source text. A fresh read is required on every return.
-  let controller,briefVisit,returnBoundary;
+  let controller,briefVisit,returnBoundary,questionPin=null,questionPinGuard=null;
   const visitKey=()=>ProjectSpace.userKey()+'/'+reportToday();
+  const pinScopeKey=()=>[ProjectSpace.visitKey(),authKey(),reportToday()].join('/');
+  function clearPin(){
+    questionPin=null;
+    questionPinGuard?.abort();
+    questionPinGuard=null;
+  }
+  function pinQuestion(input){
+    clearPin();
+    if(demoMode||!allowed()||!input||typeof input!=='object'||
+        Object.hasOwn(input,'eventId')||input.kind==='review_event')return false;
+    const demandId=typeof input.demandId==='number'&&Number.isSafeInteger(input.demandId)&&input.demandId>0?
+      String(input.demandId):typeof input.demandId==='string'?input.demandId:'';
+    const key=typeof input.key==='string'?input.key:'';
+    const receipt=typeof input.receipt==='string'?input.receipt:'';
+    if(!demandIdRe.test(demandId)||!hex64Re.test(key)||!uuidRe.test(receipt))return false;
+    const expectedHash=ProjectSpace.path({id:Number(demandId)},'experiments','q-'+key);
+    const scope=pinScopeKey();
+    questionPin={scope,demandId,key,receipt,fromToday:input.fromToday!==false};
+    const ctrl=new AbortController();
+    questionPinGuard=ctrl;
+    const {signal}=ctrl;
+    window.addEventListener('hashchange',()=>{
+      if(location.hash!==expectedHash||pinScopeKey()!==scope||!allowed())clearPin();
+    },{signal});
+    window.addEventListener('pagehide',clearPin,{signal});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)clearPin();},{signal});
+    return true;
+  }
+  function takePin(demandId,key){
+    const pin=questionPin;
+    clearPin();
+    if(demoMode||!allowed()||!pin)return null;
+    if(pin.scope!==pinScopeKey()||pin.demandId!==demandId||pin.key!==key||!uuidRe.test(pin.receipt))return null;
+    return pin;
+  }
   function clearReturnBoundary(){returnBoundary?.abort();returnBoundary=null;}
   function clearReturnHint(visit=briefVisit){
     clearReturnBoundary();
@@ -248,15 +288,44 @@ globalThis.ProjectBrief=(()=>{
   }
   function mount(root,row,target){
     const node=root.querySelector('[data-vb-slot]');
-    if(!node||!eligible(row))return;
+    if(!node||!eligible(row)){clearPin();return;}
+    const demandId=String(row.id);
+    let active=target?.startsWith('q-')&&(demoMode||/^q-[a-f0-9]{64}$/.test(target))?target.slice(2):'';
+    // Consume the one-time same-tab locator hint before session() invokes stop().
+    let selectionPin=takePin(demandId,active);
     node.hidden=false;
-    const {signal,live}=session(node),demandId=String(row.id);
-    let page=1,active=target?.startsWith('q-')&&(demoMode||/^q-[a-f0-9]{64}$/.test(target))?target.slice(2):'',ticket=0;
+    const {signal,live}=session(node);
+    let page=1,ticket=0;
     let cards=[],next=null,mode='current',records=[],historyPage=1,more=null,selected='',notice='';
-    let progress,range,retry;
+    let progress,range,retry,selection=null,staleDirect=null;
     const pin=briefVisit?.key===visitKey()&&briefVisit.focus;
-    const requested=pin&&pin.demand===demandId&&pin.key===active?pin:null;
+    const requested=!selectionPin&&pin&&pin.demand===demandId&&pin.key===active?pin:null;
     const different=q=>requested&&q?.key===requested.key&&q.latestAttempt.id!==requested.id;
+    const canBackToday=()=>Boolean(selectionPin?.fromToday&&globalThis.ProjectToday?.hasReturn?.());
+    const backTodayHtml=()=>canBackToday()?btn('back-today','<span aria-hidden="true">←</span> 返回今日','outline vb-back-today'):'';
+    function focusIntoView(el){
+      if(!el)return;
+      const cur=document.activeElement;
+      const idle=!cur||cur===document.body||cur===document.documentElement||node.contains(cur);
+      if(idle){
+        el.focus({preventScroll:true});
+        if(globalThis.ProjectSpace?.revealFocused)ProjectSpace.revealFocused(el);
+        else el.scrollIntoView({block:'nearest'});
+      }
+    }
+    function validateSelection(data,expectedPin){
+      if(!data||data.schemaVersion!==1||data.company!==companyId||data.view!=='questions'||
+          data.projection!=='selection'||data.page!==1||data.next!==null||
+          data.range!==undefined||data.totals!==undefined||
+          !Array.isArray(data.items)||data.items.length!==1)return null;
+      const s=data.selection,card=data.items[0],a=card?.latestAttempt;
+      if(!s||typeof s!=='object'||!Number.isSafeInteger(s.position)||!Number.isSafeInteger(s.total)||
+          s.position<1||s.position>s.total||!s.demandVersion)return null;
+      if(!card||card.demandId!==demandId||card.key!==expectedPin.key||
+          !a||a.id!==expectedPin.receipt||a.historical||!current(a,row)||
+          s.demandVersion!==a.demandVersion)return null;
+      return {card,selection:{position:s.position,total:s.total,demandVersion:s.demandVersion}};
+    }
     // Count a continuous prefix of an authorized, immutable result set. Keep
     // only counters beyond the displayed page, never another copy of facts.
     function include(data,n){
@@ -287,6 +356,13 @@ globalThis.ProjectBrief=(()=>{
     const chosen=()=>cards.find(q=>q.key===active);
     const safe=()=>live()&&!document.hidden&&rows.includes(row)&&eligible(row);
     function paint(){
+      if(staleDirect){
+        node.innerHTML='<div class="v-line"><h2>Agent 分析</h2></div>'+
+          '<div class="vb-stale-notice" role="status" tabindex="-1"><p>'+esc(staleDirect)+'</p>'+
+          '<div class="vb-selection-actions">'+btn('all-questions','查看全部题','outline')+
+          btn('read','重新读取','outline')+backTodayHtml()+'</div></div>';
+        return;
+      }
       const q=chosen(),past=mode!=='current';
       const a=past?(records.find(x=>x.id===selected)||records[0]):q?.latestAttempt;
       const ref=reference(q),changed=ref?.differences?.map(k=>dimensionLabels[k]||k).join('、');
@@ -306,13 +382,19 @@ globalThis.ProjectBrief=(()=>{
       const selector=!past&&cards.length>1?'<div class="vb-choices" role="group" aria-label="分析问题">'+cards.map(c=>
         '<button type="button" data-vb-question="'+esc(c.key)+'" aria-pressed="'+(c===q)+'"><b title="'+esc(label(c))+'">'+esc(label(c))+
         '</b>'+tag(c.latestAttempt,c.status)+(sources.size>1?'<small>'+esc(source(c.latestAttempt))+'</small>':'')+'</button>').join('')+'</div>':'';
-      node.innerHTML='<div class="v-line"><h2>Agent 分析'+(demoMode?' · 模拟':'')+(!past&&cards.length===1?' · '+esc(label(q)):'')+'</h2><div class="v-tools">'+
-        (!past&&page>1?btn('prev','上页问题'):'')+(!past&&next?btn('next','更多问题'):'')+controls+'</div></div>'+
-        (!past?questionProgress(progress,range):'')+
+      const selectionBar=!past&&selection?'<div class="vb-selection-bar" tabindex="-1"><div class="vb-selection-meta">'+
+        '<span class="vb-position-badge">第 '+selection.position+' 题 / 共 '+selection.total+' 题</span>'+
+        '<span class="vb-selection-note">仅核对本题，未读取其余题页</span></div>'+
+        '<div class="vb-selection-actions">'+btn('all-questions','查看全部题','outline')+backTodayHtml()+'</div></div>':'';
+      const bodyHtml=a?details(a,past?a.status:q.status,!selector):'<p class="v-dim">'+(past?'暂无分析记录。':'本段尚未收到分析。以前的回传可在“全部历史”中查看。')+'</p>';
+      node.innerHTML='<div class="v-line"><h2 tabindex="-1">Agent 分析'+(demoMode?' · 模拟':'')+(!past&&cards.length===1&&q?' · '+esc(label(q)):'')+'</h2><div class="v-tools">'+
+        (!past&&!selection&&page>1?btn('prev','上页问题'):'')+(!past&&!selection&&next?btn('next','更多问题'):'')+controls+'</div></div>'+
+        selectionBar+
+        (!past&&!selection?questionProgress(progress,range):'')+
         (notice?'<p class="vb-check" role="status">'+esc(notice)+'</p>':'')+selector+history+
         (!past&&different(q)?'<div class="vb-reference"><small>本题已有新回传，下面显示最新尝试。</small>'+
           btn('brief','查看简报当时的分析')+'</div>':'')+
-        (a?details(a,past?a.status:q.status,!selector):'<p class="v-dim">'+(past?'暂无分析记录。':'本段尚未收到分析。以前的回传可在“全部历史”中查看。')+'</p>')+
+        (past?bodyHtml:'<div class="vb-current-section">'+bodyHtml+'</div>')+
         (!past&&ref?'<div class="vb-reference"><small>'+esc(prior+' · '+time(ref.generatedAt)+' 北京时间。未代入本次结果。')+
           '</small>'+btn('reference',q.otherScopeResult?'查看其他口径':'查看上次结果')+'</div>':'')+
         (a?.scope.did&&!past?'<small>DID 回执可回看并带入简报。可在项目手记记录判断，暂不联动普通实验的决定复核。</small>':
@@ -323,15 +405,47 @@ globalThis.ProjectBrief=(()=>{
       if(!safe())return;
       const id=++ticket,q=chosen(),prior=reference(q);
       const history=['topic','reference','all','brief'].includes(action);
-      const all=action==='scan'||action==='open'&&target==='all';
-      const seek=action==='open'&&active;
-      const params={view:history?'history':'questions',demandId,page:history?historyPage:n};
-      if(action==='topic')params.focus=q.latestAttempt.id;
-      if(action==='reference')params.receipt=prior.id;
-      if(action==='brief')params.receipt=requested.id;
+      const fromAllQuestions=action==='all-questions';
+      if(fromAllQuestions){
+        selectionPin=null;selection=null;staleDirect=null;
+        progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;notice='';
+        action='read';n=1;
+      }
+      const direct=!history&&Boolean(selectionPin)&&(action==='open'||action==='read');
+      const all=!direct&&(action==='scan'||action==='open'&&target==='all');
+      const seek=!direct&&action==='open'&&active;
+      const params=direct?{view:'questions',demandId,receipt:selectionPin.receipt}:
+        {view:history?'history':'questions',demandId,page:history?historyPage:n};
+      if(!direct){
+        if(action==='topic')params.focus=q.latestAttempt.id;
+        if(action==='reference')params.receipt=prior.id;
+        if(action==='brief')params.receipt=requested.id;
+      }
+      const fromNode=node.contains(document.activeElement);
       node.setAttribute('aria-busy','true');
       node.innerHTML='<small role="status">正在核对分析…</small>';
       try{
+        if(direct){
+          const data=await read([row],params,signal);
+          if(!safe()||id!==ticket)return;
+          const valid=data.enabled?validateSelection(data,selectionPin):null;
+          if(!valid){
+            cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];
+            staleDirect=!data.enabled?'原分析来源已停用或无可用分析，未自动切换其他问题。可查看全部题核对最新状态。':
+              '原分析回执已过期或已更新，未自动切换其他问题。可查看全部题核对最新状态。';
+            node.hidden=false;paint();
+            if(action==='open'||fromNode)focusIntoView(node.querySelector('.vb-stale-notice'));
+            return;
+          }
+          staleDirect=null;notice='';progress=null;range=null;next=null;mode='current';records=[];
+          selection=valid.selection;
+          cards=[{...valid.card,reviewEnabled:data.reviewEnabled===true}];
+          active=valid.card.key;
+          node.hidden=false;paint();
+          if(action==='open')focusIntoView(node.querySelector('.vb-selection-bar'));
+          return chosen();
+        }
+        if(!history){staleDirect=null;selection=null;}
         notice=action==='changed'?'问题或回传有更新。已回到新版本的第一页，请重新核对。':'';
         for(;;){
           const data=await read([row],params,signal);
@@ -361,13 +475,41 @@ globalThis.ProjectBrief=(()=>{
           active=chosen()?.key||cards[0]?.key||'';
         }
         node.hidden=false;paint();
-        if(action==='open'&&target&&chosen())node.scrollIntoView({block:'nearest'});
+        if(fromAllQuestions)focusIntoView(node.querySelector('[data-vb-question][aria-pressed=true]')||node.querySelector('h2'));
+        else if(action==='open'&&target&&chosen())node.scrollIntoView({block:'nearest'});
         if(!history)return chosen();
       }catch(error){
         if(!live()||id!==ticket)return;
+        if(direct){
+          // Only a first valid direct-open 422 degrades to legacy paged lookup.
+          if(action==='open'&&error.status===422){
+            selectionPin=null;selection=null;staleDirect=null;
+            return load('open',1);
+          }
+          if([401,403].includes(error.status)){
+            selectionPin=null;selection=null;staleDirect=null;
+            progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;
+            node.innerHTML='<h2>Agent 分析</h2><p role="status">当前账号无权查看本段分析，请刷新工作台或核对权限。</p>'+btn('read','重试');
+            return;
+          }
+          if(error.status===409||error.status===404){
+            cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];
+            staleDirect=error.status===409?'原分析回执已过期或已更新，未自动切换其他问题。可查看全部题核对最新状态。':
+              '原分析回执已失效、来源已停用或项目范围已变化，未自动切换其他问题。可查看全部题核对最新状态。';
+            node.hidden=false;paint();
+            if(action==='open'||fromNode)focusIntoView(node.querySelector('.vb-stale-notice'));
+            return;
+          }
+          cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];
+          retry=()=>load(action,n);
+          node.innerHTML='<h2>Agent 分析</h2><p role="status">未能核对本题分析，请重试或查看全部题。</p><div class="vb-selection-actions">'+
+            btn('read','重试','outline')+btn('all-questions','查看全部题','outline')+backTodayHtml()+'</div>';
+          return;
+        }
         // A failed page must not make stale facts actionable. On an access
         // error discard even the counters and start again from the first page.
         if([401,403,404].includes(error.status)){
+          if([401,403].includes(error.status)){selectionPin=null;selection=null;staleDirect=null;}
           progress=null;range=null;cards=[];active='';page=1;mode='current';records=[];historyPage=1;
         }
         const interrupted=!history&&progress&&params.page>1;
@@ -388,6 +530,11 @@ globalThis.ProjectBrief=(()=>{
       }
       const key=e.target.closest('[data-vb]')?.dataset.vb;
       if(!key||!safe())return;
+      if(key==='back-today'){
+        if(globalThis.ProjectSpace?.returnToToday)ProjectSpace.returnToToday();
+        else location.hash='#projects';
+        return;
+      }
       if(key==='record'){
         if(mode==='current'&&chosen()&&!chosen().latestAttempt.scope.did)ProjectAnalysisNotes.capture(row,chosen(),signal,refresh);
         return;
@@ -411,6 +558,161 @@ globalThis.ProjectBrief=(()=>{
       else void refresh();
     },{signal});
     queueMicrotask(()=>void load('open'));
+  }
+
+  // Full-question attention index for Today Workbench. Never attaches metricOrder or verify.
+  // Paginates with ids+revision (including empty pages) until next===null, retries 409 once.
+  async function readAttention(list,signal,{onPage}={}){
+    if(demoMode||!allowed())throw Object.assign(Error('当前无法读取全量分析索引'),{status:403});
+    if(!Array.isArray(list)||!list.length||list.length>20)throw Error('分析索引项目数无效');
+    const byId=new Map();
+    const ids=[];
+    for(const row of list){
+      const id=row&&demandIdRe.test(String(row.id))?String(row.id):'';
+      if(!id||byId.has(id)||!rows.includes(row)||!eligible(row)||row.state!=='实验中')
+        throw Error('分析索引项目范围已变化');
+      byId.set(id,row);
+      ids.push(id);
+    }
+    const idParam=ids.join(',');
+    const startAuth=authKey(),startToday=reportToday();
+    const checkAuth=()=>{
+      if(signal?.aborted)throw Object.assign(Error('已取消'),{name:'AbortError'});
+      if(!allowed()||authKey()!==startAuth||reportToday()!==startToday)
+        throw Object.assign(Error('权限或日期已变化'),{status:403,authChanged:true});
+    };
+    const conflictError=()=>Object.assign(Error('分析回传刚有更新，分页版本已变化，请重新核对'),{status:409,conflict:true});
+
+    for(let attempt=0;attempt<2;attempt++){
+      checkAuth();
+      const acc=new Map();
+      const absentFirst=new Set();
+      let page=1,revision=null,pages=0,hitConflict=false;
+      while(page!==null&&pages<maxAttentionPages){
+        checkAuth();
+        if(page>1)onPage?.(page);
+        const params=page===1?{view:'attention',ids:idParam}:{view:'attention',ids:idParam,page:String(page),revision};
+        let data;
+        try{
+          data=await read(list,params,signal);
+        }catch(error){
+          if(signal?.aborted||error?.name==='AbortError')throw error;
+          if(error?.status===401||error?.status===403)throw error;
+          if(error?.status===422){
+            throw Object.assign(Error(error.message||'读取失败'),{status:422,firstPage:page===1&&!revision&&attempt===0});
+          }
+          if(error?.status===409){hitConflict=true;break;}
+          throw error;
+        }
+        checkAuth();
+        if(!data||data.schemaVersion!==1||data.company!==companyId||data.view!=='attention'||
+            data.projection!=='attention'||data.page!==page||typeof data.enabled!=='boolean'||
+            typeof data.revision!=='string'||!hex64Re.test(data.revision)||
+            (revision!==null&&data.revision!==revision)||
+            !data.projects||typeof data.projects!=='object'||Array.isArray(data.projects)||
+            !Array.isArray(data.items)||(data.next!==null&&data.next!==page+1)){
+          throw Error('分析索引响应结构异常');
+        }
+        for(const key of Object.keys(data.projects)){
+          if(!byId.has(key))throw Error('分析索引包含未请求的项目');
+        }
+        if(revision===null)revision=data.revision;
+        const pageItems=new Map();
+        for(const item of data.items){
+          if(!item||typeof item!=='object'||typeof item.demandId!=='string'||
+              !Object.hasOwn(data.projects,item.demandId)||
+              (item.kind!=='review'&&item.kind!=='wait')||
+              typeof item.key!=='string'||!hex64Re.test(item.key)||
+              typeof item.receipt!=='string'||!uuidRe.test(item.receipt)||
+              !item.question||typeof item.question!=='object'||typeof item.status!=='string'){
+            throw Error('分析索引信号结构异常');
+          }
+          let bucket=pageItems.get(item.demandId);
+          if(!bucket){bucket=[];pageItems.set(item.demandId,bucket);}
+          bucket.push(item);
+        }
+        let anyMore=false;
+        for(const id of ids){
+          const hasProject=Object.hasOwn(data.projects,id);
+          if(!hasProject){
+            if(page===1){absentFirst.add(id);continue;}
+            if(absentFirst.has(id))continue;
+            hitConflict=true;break;
+          }
+          if(absentFirst.has(id)){hitConflict=true;break;}
+          const p=data.projects[id],row=byId.get(id);
+          if(!p||typeof p!=='object'||!p.demandVersion||!Number.isSafeInteger(p.segment)||p.segment<1||
+              typeof p.hasSource!=='boolean'||!nonNegInt(p.total)||!nonNegInt(p.checked)||
+              !nonNegInt(p.review)||!nonNegInt(p.wait)||typeof p.more!=='boolean'||
+              p.review+p.wait>p.checked||(p.more&&p.checked<=0)||(p.total>0&&!p.hasSource)){
+            throw Error('分析索引项目计数异常');
+          }
+          let state=acc.get(id);
+          if(!state){
+            state={demandVersion:p.demandVersion,segment:p.segment,hasSource:p.hasSource,total:p.total,
+              checked:0,review:0,wait:0,more:p.more,mismatch:false,seen:new Set(),items:[]};
+            acc.set(id,state);
+          }else if(state.demandVersion!==p.demandVersion||state.segment!==p.segment||
+              state.hasSource!==p.hasSource||state.total!==p.total){
+            hitConflict=true;break;
+          }
+          if(state.checked+p.checked>state.total||p.more!==(state.checked+p.checked<state.total)){
+            throw Error('分析索引翻页累计越界');
+          }
+          const expectedVer=workspaceState.access?.demandVersions?.[row.id];
+          if(!rows.includes(row)||!eligible(row)||row.state!=='实验中'||
+              !expectedVer||p.demandVersion!==expectedVer||p.segment!==activeSegment(row).number){
+            state.mismatch=true;
+          }
+          const signals=pageItems.get(id)||[];
+          let localReview=0,localWait=0;
+          for(const s of signals){
+            if(state.seen.has(s.key))throw Error('分析索引包含重复问题');
+            state.seen.add(s.key);
+            if(s.kind==='review')localReview++;else localWait++;
+            state.items.push(s);
+          }
+          if(localReview!==p.review||localWait!==p.wait)throw Error('分析索引计数与信号不符');
+          state.checked+=p.checked;
+          state.review+=p.review;
+          state.wait+=p.wait;
+          state.more=p.more;
+          if(p.more)anyMore=true;
+        }
+        if(hitConflict)break;
+        if(anyMore!==(data.next!==null))throw Error('分析索引续页标记不符');
+        pages++;
+        page=data.next;
+      }
+      if(hitConflict){
+        if(attempt===0)continue;
+        throw conflictError();
+      }
+      const allDone=page===null;
+      const projects={};
+      const items=[];
+      let anySource=false;
+      for(const id of ids){
+        const state=acc.get(id);
+        if(!state)continue;
+        const complete=allDone&&!state.mismatch&&!state.more&&state.checked===state.total;
+        projects[id]={
+          demandVersion:state.demandVersion,
+          segment:state.segment,
+          hasSource:state.hasSource,
+          total:state.total,
+          checked:state.checked,
+          review:state.review,
+          wait:state.wait,
+          complete,
+          mismatch:state.mismatch
+        };
+        if(state.hasSource)anySource=true;
+        if(!state.mismatch)items.push(...state.items);
+      }
+      return {view:'attention',projection:'attention',enabled:anySource,revision,pages,complete:allDone,projects,items};
+    }
+    throw conflictError();
   }
 
   // Keep the brief deliberately narrower than the private reading surface.
@@ -1116,5 +1418,5 @@ globalThis.ProjectBrief=(()=>{
     });
   }
   return {link,slot,board,mount,stop,eligible,linked,demoCurrent,details,resultLine,tag,header,summary,label,
-    compareDecision,number,methods,coverage,dimensionLabels,readBrief,current,openSelection};
+    compareDecision,number,methods,coverage,dimensionLabels,readBrief,readAttention,pinQuestion,clearPin,current,openSelection};
 })();

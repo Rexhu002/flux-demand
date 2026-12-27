@@ -138,3 +138,57 @@ dialog.vr-draft{width:660px}
 .vw-editor [data-vw-recovery] p{margin:8px 0;max-height:9em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .vw-editor [data-vw-recovery] small{color:var(--muted)}
 .vw-editor:has(.vw-insert[hidden]) [data-vw-recovery]{display:none}
+
+/* UI-02: Personal review evidence focus when entered from Today workbench. */
+#project-space .va-board :is(a,button,input,select,[tabindex]){scroll-margin-top:calc(var(--vd-top-offset,56px) + 16px);scroll-margin-bottom:16px}
+#project-space .va-ops .va-act:focus-visible{outline:2px solid var(--forest);outline-offset:2px;box-shadow:0 0 0 2px var(--surface)}
+#project-space .va-today-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;margin:0 0 14px;padding:12px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--forest) 28%,var(--vline));border-left:3px solid var(--forest);background:color-mix(in srgb,var(--leaf) 55%,var(--surface));color:var(--ink);min-width:0;overflow-wrap:anywhere;scroll-margin-top:calc(var(--vd-top-offset,56px) + 16px);scroll-margin-bottom:16px}
+#project-space .va-today-banner:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+#project-space .va-today-banner.va-today-empty{border-color:color-mix(in srgb,var(--accent) 34%,var(--vline));border-left-color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 9%,var(--surface))}
+#project-space .va-today-meta{display:grid;gap:3px;min-width:0;flex:1 1 240px;overflow-wrap:anywhere}
+#project-space .va-today-meta strong{font-size:.94rem;font-weight:650;color:var(--ink);line-height:1.45}
+#project-space .va-today-empty .va-today-meta strong{color:var(--accent-ink)}
+#project-space .va-today-meta :is(p,small){margin:0;font-size:.84rem;line-height:1.55;color:color-mix(in srgb,var(--ink) 74%,var(--muted))}
+#project-space .va-today-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex-shrink:0;margin-left:auto}
+#project-space .va-today-actions .v-link{min-height:32px}
+#project-space .va-back-today{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:5px 12px;border-radius:8px;border:1px solid color-mix(in srgb,var(--forest) 36%,var(--vline));background:var(--surface);color:var(--forest);font-size:.85rem;font-weight:620;white-space:nowrap;cursor:pointer}
+#project-space .va-back-today:hover{background:var(--leaf);border-color:var(--forest)}
+#project-space .va-back-today:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+#project-space .va-lines article.va-entry-target{padding:14px 14px 14px 16px;margin:4px 0;border-radius:10px;border:1px solid color-mix(in srgb,var(--forest) 32%,var(--vline));border-left:3px solid var(--forest);background:color-mix(in srgb,var(--leaf) 30%,var(--surface));scroll-margin-top:calc(var(--vd-top-offset,56px) + 16px);scroll-margin-bottom:16px}
+#project-space .va-lines article.va-entry-target:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+#project-space .va-picker{margin:0 0 14px;padding:14px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--forest) 24%,var(--vline));background:var(--surface);min-width:0;scroll-margin-top:calc(var(--vd-top-offset,56px) + 16px);scroll-margin-bottom:16px}
+#project-space .va-picker>:is(h2,h3,strong){display:block;font-size:.95rem;font-weight:640;color:var(--ink);line-height:1.45;margin:0 0 4px}
+#project-space .va-picker>:is(p,small){display:block;margin:0 0 10px;font-size:.84rem;color:var(--muted);line-height:1.5}
+#project-space .va-picker-list{display:grid;gap:8px;list-style:none;margin:0;padding:0;min-width:0}
+#project-space .va-picker-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 14px;width:100%;text-align:left;padding:10px 12px;border-radius:9px;border:1px solid var(--vline);background:color-mix(in srgb,var(--canvas) 55%,var(--surface));color:var(--ink);min-width:0;transition:border-color .12s,background .12s}
+#project-space button.va-picker-item{cursor:pointer;font:inherit}
+#project-space .va-picker-item:hover{border-color:color-mix(in srgb,var(--forest) 38%,var(--vline));background:color-mix(in srgb,var(--leaf) 35%,var(--surface))}
+#project-space .va-picker-item:is([data-selected="true"],[aria-pressed="true"],[aria-expanded="true"]),#project-space .va-picker-item:has(:is([aria-pressed="true"],[aria-expanded="true"])){border-color:var(--forest);border-left:3px solid var(--forest);background:color-mix(in srgb,var(--leaf) 48%,var(--surface))}
+#project-space .va-picker-item:focus-visible,#project-space .va-picker-item button:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+#project-space .va-picker-item>*{min-width:0;overflow-wrap:anywhere}
+#project-space .va-picker-item .va-main{gap:5px 8px}
+#project-space .va-picker-item strong{font-size:.9rem;font-weight:620;color:var(--ink);overflow-wrap:anywhere}
+#project-space .va-picker-item small{display:block;font-size:.82rem;color:var(--muted);line-height:1.5;margin-top:2px;overflow-wrap:anywhere}
+#project-space .va-picker-item :is(button.outline,button.va-act,button.v-link){min-height:32px;white-space:nowrap;flex-shrink:0}
+#project-space .va-picker-item button.outline[aria-pressed="true"]{background:var(--leaf);color:var(--forest);border-color:color-mix(in srgb,var(--forest) 44%,var(--vline));font-weight:620}
+@media(prefers-reduced-motion:reduce){
+  #project-space .va-picker-item{transition:none}
+}
+@media(max-width:640px){
+  #project-space .va-today-banner{padding:10px 12px;gap:8px}
+  #project-space .va-today-actions{width:100%;margin-left:0;justify-content:flex-start}
+  #project-space .va-today-actions :is(.outline,.va-back-today){min-height:32px;padding:4px 10px;font-size:.82rem}
+  #project-space .va-lines article.va-entry-target{padding:12px}
+  #project-space .va-picker{padding:12px}
+  #project-space .va-picker-item{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px}
+  #project-space .va-picker-item>:is(button,.va-ops){justify-self:start}
+}
+@media(max-width:380px){
+  #project-space .va-today-banner{padding:9px 10px}
+  #project-space .va-today-meta strong{font-size:.88rem}
+  #project-space .va-today-meta :is(p,small){font-size:.79rem}
+  #project-space .va-today-actions :is(.outline,.va-back-today){min-height:30px;padding:4px 9px;font-size:.79rem}
+  #project-space .va-picker{padding:10px}
+  #project-space .va-picker-item{padding:9px}
+  #project-space .va-picker-item strong{font-size:.86rem}
+}

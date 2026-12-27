@@ -31,21 +31,69 @@ globalThis.ProjectSpace=(()=>{
     (!personnelReadOnly()||!!workspaceState.access?.selfAssignSubject);
   const empty=(title,note='')=>'<div class="v-empty"><strong>'+esc(title)+'</strong>'+(note?'<p>'+esc(note)+'</p>':'')+'</div>';
   const heading=(title,more='')=>'<div class="v-line"><h2>'+title+'</h2>'+more+'</div>';
-  const userKey=()=>['flowdesk/v2',demoMode?'demo':'db',companyId,workspaceState.access?.preferenceOwner||''].map(encodeURIComponent).join('/');
+  const userKey=()=>['flowdesk/v2',demoMode?'demo':'db',companyId,workspaceState?.access?.preferenceOwner||''].map(encodeURIComponent).join('/');
   function read(key,fallback){try{return JSON.parse(localStorage.getItem(userKey()+key))??fallback;}catch{return fallback;}}
+  const uuidPattern=/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
+  // Never store an analysis receipt UUID or personal reminder eventId in recent links.
+  function safeRecentDoc(page,doc){
+    if(typeof doc!=='string'||!doc||!/^[a-zA-Z0-9_-]+$/.test(doc))return null;
+    if(page==='experiments'){
+      if(doc==='all')return 'all';
+      return /^q-[a-zA-Z0-9_-]+$/.test(doc)&&!uuidPattern.test(doc)?doc:null;
+    }
+    if(/^(?:receipt|event)-/i.test(doc))return null;
+    return doc;
+  }
   function recent(row,page,doc,version){
     if(!ProjectReading.available())return [];
     const saved=read('/recent',[]);
     const list=Array.isArray(saved)?saved.filter(r=>r&&Number.isSafeInteger(r.id)&&
-      Object.hasOwn(sections,r.page)&&(!r.doc||/^[a-zA-Z0-9_-]+$/.test(r.doc))):[];
+      Object.hasOwn(sections,r.page)&&(!r.doc||safeRecentDoc(r.page,r.doc)===r.doc))
+      .map(r=>({id:r.id,page:r.page,doc:r.doc||null,
+        version:r.doc&&['docs','memory'].includes(r.page)&&Number.isSafeInteger(r.version)&&r.version>0?r.version:null})):[];
     if(!row)return list;
-    const updated=[{id:row.id,page,doc,version},...list.filter(r=>r.id!==row.id)].slice(0,12);
+    if(!Number.isSafeInteger(row.id)||!Object.hasOwn(sections,page))return;
+    const cleanDoc=safeRecentDoc(page,doc);
+    const cleanVersion=cleanDoc&&['docs','memory'].includes(page)&&Number.isSafeInteger(version)&&version>0?version:null;
+    const updated=[{id:row.id,page,doc:cleanDoc,version:cleanVersion},...list.filter(r=>r.id!==row.id)].slice(0,12);
     try{localStorage.setItem(userKey()+'/recent',JSON.stringify(updated));}catch{}
   }
   let scope='进行中',q='',active=null,directoryKey,directoryReturn,directoryNavAbort=null,syncDirectorySticky=null,syncRecentRail=null;
+  let lastVisitKey=null,workspaceObserver=null,observedRoot=null;
   let expandedKey,expandedDir=new Set(),expandedRecent=new Set();
-  const visitKey=()=>[userKey(),reportToday(),workspaceState.access?.managementRole||'',
-    Boolean(workspaceState.access?.publicReadOnly)].join('/');
+  const demoPartition=()=>demoMode?((typeof hiveFixture!=='undefined'?hiveFixture:globalThis.hiveFixture)?.asOf||''):'';
+  const visitKey=()=>[userKey(),reportToday(),workspaceState?.access?.managementRole||'',
+    Boolean(workspaceState?.access?.publicReadOnly),Boolean(workspaceState?.access?.restricted),
+    workspaceState?.projection||'',demoPartition()].map(encodeURIComponent).join('/');
+  function clearTransient({keepToday=false,keepPin=false,keepAttention=false,stopModules=false}={}){
+    if(!keepToday){
+      directoryReturn=null;
+      globalThis.ProjectToday?.reset?.();
+    }
+    if(!keepPin)globalThis.ProjectBrief?.clearPin?.();
+    if(!keepAttention)globalThis.ProjectAttention?.clearTodayEntry?.();
+    if(stopModules){
+      directoryNavAbort?.abort();directoryNavAbort=null;
+      globalThis.ProjectMaterials?.unmount?.();
+      globalThis.ProjectCorrections?.stop?.();
+      globalThis.MemoryPanel?.unmount?.();
+      globalThis.ProjectAttention?.stop?.();
+      globalThis.ProjectBrief?.stop?.();
+    }
+  }
+  function watchWorkspace(root){
+    if(!root||observedRoot===root||typeof MutationObserver!=='function')return;
+    workspaceObserver?.disconnect();
+    observedRoot=root;
+    workspaceObserver=new MutationObserver(()=>{
+      if(!root.isConnected||root.hidden){
+        active=null;
+        expandedKey=null;expandedDir.clear();expandedRecent.clear();
+        clearTransient({stopModules:true});
+      }
+    });
+    workspaceObserver.observe(root,{attributes:true,attributeFilter:['hidden']});
+  }
   function ensureExpandedScope(){
     const key=visitKey();
     if(expandedKey!==key){expandedKey=key;expandedDir.clear();expandedRecent.clear();}
@@ -237,7 +285,21 @@ globalThis.ProjectSpace=(()=>{
       window.scrollBy({top:rect.top-safeTop,behavior:'instant'});
     }else if(rect.bottom>safeBottom&&rect.height<=safeBottom-safeTop){
       window.scrollBy({top:rect.bottom-safeBottom,behavior:'instant'});
+    }else if(rect.top>safeBottom){
+      window.scrollBy({top:rect.top-safeTop,behavior:'instant'});
     }
+  }
+  function revealElement(targetOrRoot,maybeTarget){
+    const target=maybeTarget instanceof Element?maybeTarget:targetOrRoot;
+    const root=maybeTarget instanceof Element?targetOrRoot:$('#project-space');
+    if(!root||!(target instanceof Element)||!target.isConnected)return;
+    revealFocused(root,target);
+  }
+  function returnToToday(){
+    directoryReturn=null;
+    clearTransient({keepToday:true});
+    if(window.location.hash==='#projects')renderPage();
+    else window.location.hash='#projects';
   }
   function setupDirectoryJump(root){
     directoryNavAbort?.abort();
@@ -806,9 +868,12 @@ globalThis.ProjectSpace=(()=>{
     if(start!==workspaceState||revision!==start.revision||databaseBusy||editing())
       throw Error('工作台刚有修改，请稍后重试。');
     if(fresh){
-      if(fresh.access?.restricted||fresh.access?.preferenceOwner!==start.access?.preferenceOwner||
-          fresh.access?.managementRole!==start.access?.managementRole)
+      if(fresh.access?.restricted||fresh.access?.publicReadOnly!==start.access?.publicReadOnly||
+          fresh.access?.preferenceOwner!==start.access?.preferenceOwner||
+          fresh.access?.managementRole!==start.access?.managementRole){
+        clearTransient();
         throw Error('登录身份或权限有变化，请刷新工作台。');
+      }
       workspaceState=fresh;
       if(browserReportStorage())restoreBrowserReportSnapshots();
       updateRowsFromDatabase();
@@ -819,20 +884,34 @@ globalThis.ProjectSpace=(()=>{
   function renderPage(retry){
     const match=route(window.location.hash||'#projects'),root=$('#project-space');
     directoryNavAbort?.abort();directoryNavAbort=null;
+    const key=visitKey(),scopeChanged=lastVisitKey!==null&&lastVisitKey!==key;
+    lastVisitKey=key;
     if(workspaceState?.access?.restricted){
-      directoryReturn=null;active=null;
+      active=null;
       expandedKey=null;expandedDir.clear();expandedRecent.clear();
-      globalThis.ProjectMaterials?.unmount();globalThis.ProjectCorrections?.stop();
-      MemoryPanel.unmount();
-      globalThis.ProjectToday?.reset?.();
+      clearTransient({stopModules:true});
       root?.replaceChildren();
       return;
     }
-    if(!match||!root){directoryReturn=null;return;}
+    if(scopeChanged||workspaceState?.access?.publicReadOnly){
+      expandedKey=null;expandedDir.clear();expandedRecent.clear();
+      clearTransient();
+    }
+    if(!match||!root){
+      active=null;
+      clearTransient();
+      return;
+    }
+    watchWorkspace(root);
+    updateTopOffset(root);
     const [,id,page='overview',docId,version,selection]=match;
-    if(directoryReturn&&(directoryReturn.key!==visitKey()||
+    if(page==='morning'||page==='attention')directoryReturn=null;
+    else if(directoryReturn&&(directoryReturn.key!==key||
         (id?id!==directoryReturn.id:!root.querySelector('.v-crumb'))))directoryReturn=null;
     active=id?rows.find(r=>r.id===+id):null;
+    const isQuestionTarget=Boolean(active&&page==='experiments'&&safeRecentDoc('experiments',docId)?.startsWith('q-'));
+    if(!isQuestionTarget)globalThis.ProjectBrief?.clearPin?.();
+    if(page!=='attention')globalThis.ProjectAttention?.clearTodayEntry?.();
     globalThis.ProjectMaterials?.unmount();globalThis.ProjectCorrections?.stop();
     MemoryPanel.unmount();ProjectSync.connect();
     ProjectVisit.enter(active);
@@ -923,5 +1002,16 @@ globalThis.ProjectSpace=(()=>{
       window.location.hash=path({id:e.target.value},page||'overview');
     }
   });
-  return {route,render:renderPage,reload,path,listPath,userKey,visitKey,read,recent,canCreate};
+  globalThis.addEventListener?.('pagehide',()=>{
+    expandedKey=null;expandedDir.clear();expandedRecent.clear();
+    clearTransient();
+  });
+  globalThis.addEventListener?.('hashchange',()=>{
+    const hash=window.location.hash;
+    if(hash&&!route(hash))clearTransient();
+  });
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)clearTransient({keepToday:true});
+  });
+  return {route,render:renderPage,reload,path,listPath,userKey,visitKey,read,recent,canCreate,returnToToday,revealFocused:revealElement};
 })();
