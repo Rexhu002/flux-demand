@@ -325,6 +325,8 @@
 !tests/correction-candidates.test.mjs
 !tests/agent-evidence.test.mjs
 !tests/question-decisions.test.mjs
+!tests/decision-followup.test.mjs
+!tests/decision-linked-fixture.mjs
 !server/lead-review.mjs
 !tests/lead-review.test.mjs
 !tests/analysis-did.test.mjs
@@ -374,6 +376,7 @@
 !tests/decision-review.test.mjs
 !adapters/project/contract.mjs
 !adapters/project/question-decisions.mjs
+!adapters/project/decision-followup.mjs
 !adapters/project/client.mjs
 !adapters/project/inspect.mjs
 !adapters/project/review-changes.mjs
@@ -391,6 +394,7 @@
 !adapters/project/analysis-v1.schema.json
 !scripts/项目分析接入.md
 !scripts/问题关联决定.md
+!scripts/历史决定复核.md
 !scripts/项目感知与复核.md
 !scripts/项目承接与复核.md
 !server/project-editions.mjs

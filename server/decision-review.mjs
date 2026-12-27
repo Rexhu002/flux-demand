@@ -41,6 +41,23 @@ function decisionStandalone(company){
           AND f.payload->>'$.demandId'=m.demand AND f.payload->>'$.sourceMemory.id'=a.thread))))`;
 }
 
+// A service digest follows the same explicit subscriptions and transfer
+// rules. Personal reminder events and dispositions never enter that digest.
+function decisionWatchable(company){
+  return `${decisionStandalone(company)}
+    AND NOT EXISTS(SELECT 1 FROM ${company==='default'?'workspace_records':'company_records'} f
+      WHERE ${company==='default'?'':'f.company_id=m.company AND '}f.collection='feedback'
+        AND f.payload->>'$.demandId'=m.demand AND f.payload->>'$.sourceMemory.id'=m.thread)`;
+}
+const decisionNextText=`CASE WHEN m.payload->>'$.capture.count'=2 THEN (
+        SELECT a.payload->>'$.text' FROM project_memory a WHERE ${companion} AND a.private_to='' AND a.detached=0
+        ORDER BY a.seq DESC LIMIT 1) END nextText`;
+function acceptsChanges(r){
+  return globalThis.ProjectFocus.analysisWatch([
+    {kind:'decision',text:r.decisionText},{kind:'action',text:r.nextText||''}
+  ]);
+}
+
 const decisionTopic=`p.company=prior.company AND p.demand=prior.demand AND p.superseded=0 AND p.payload IS NOT NULL
   AND p.connector=prior.connector AND p.fingerprint=prior.fingerprint AND ${analysisTopic('p')}=${analysisTopic('prior')}`;
 const decisionScope=`${linkedDecision} AND prior.receipt=m.payload->>'$.analysisReceipt'
@@ -235,16 +252,13 @@ async function intermediateRisk(db,anchor,origin){
 
 // One indexed head per note. Rank BEFORE checking coverage or comparability:
 // a newer incomplete attempt cannot be skipped to obtain a nicer result.
-export async function readDecisionChanges(db,{company,id,scope,apps,ref,refs,principal,sequences}){
+export async function readDecisionChanges(db,{company,id,scope,apps,ref,refs,principal,sequences,showScope=false}){
   const background=!!sequences;
   const grants=analysisGrants(apps,[id]);
   if(!grants.length)return [];
   const {segment,stamp}=reviewFence(company);
   const selection=background?`m.actor=? AND m.seq IN (SELECT value FROM json_each(?))
-    AND ${decisionStandalone(company)}
-    AND NOT EXISTS(SELECT 1 FROM ${company==='default'?'workspace_records':'company_records'} f
-      WHERE ${company==='default'?'':'f.company_id=m.company AND '}f.collection='feedback'
-        AND f.payload->>'$.demandId'=m.demand AND f.payload->>'$.sourceMemory.id'=m.thread)
+    AND ${decisionWatchable(company)}
     AND NOT EXISTS(SELECT 1 FROM project_review_events old JOIN project_memory first ON first.seq=old.memory_seq
       WHERE first.company=m.company AND first.demand=m.demand AND first.thread=m.thread)`:
     refs?'(m.thread,m.revision) IN (SELECT value->>0,value->>1 FROM json_each(?))':'m.thread=? AND m.revision=?';
@@ -265,16 +279,12 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,refs,pri
   const {results}=await db.prepare(`SELECT m.seq,m.thread,m.revision,m.at,d.record_version demandVersion,
     prior.seq originalSeq,p.seq triggerSeq,${decisionShapes} ${memoryWatchFields(company)}
     ${background?`, ${stamp} stamp,m.payload->>'$.text' decisionText,
-      CASE WHEN m.payload->>'$.capture.count'=2 THEN (
-        SELECT a.payload->>'$.text' FROM project_memory a WHERE ${companion} AND a.private_to='' AND a.detached=0
-        ORDER BY a.seq DESC LIMIT 1) END nextText`:''} ${query}`).bind(...args).all();
+      ${decisionNextText}`:''} ${query}`).bind(...args).all();
   const items=[],history=new Map();
   for(const r of results){
     // Linked notes from before the preference existed have no flag. Respect
     // their original wording too, without rewriting the journal.
-    if(background&&!globalThis.ProjectFocus.analysisWatch([
-      {kind:'decision',text:r.decisionText},{kind:'action',text:r.nextText||''}
-    ]))continue;
+    if(background&&!acceptsChanges(r))continue;
     if(memoryWatch(r).watchMetric!==JSON.parse(r.priorData).primaryMetric)continue;
     const comparison=decisionComparison(r);
     const result={schemaVersion:1,company,demandId:id,demandVersion:r.demandVersion,
@@ -299,7 +309,8 @@ export async function readDecisionChanges(db,{company,id,scope,apps,ref,refs,pri
     // A composed read can fence this answer with the selected watch. Never
     // expose the SQL, grant set or internal sequence to a caller.
     if(!background){
-      items.push({result,guard:{sql:anchor.sql+proof,args:[...anchor.args,...(risk?[risk.seq]:[])]}});
+      items.push({result,...(showScope?{scopeChanges:changedDimensions(r,comparison)}:{}),
+        guard:{sql:anchor.sql+proof,args:[...anchor.args,...(risk?[risk.seq]:[])]}});
       continue;
     }
     items.push({result,seq:r.seq,pointers:{originalSeq:r.originalSeq,triggerSeq:risk?.seq??r.triggerSeq,
@@ -391,4 +402,98 @@ export async function readQuestionDecisions(ctx,id,{scope,receipt,key,page,revis
     receipt,key,receiptStatus:r.receiptStatus,generatedAt:r.generatedAt,dataThrough:r.dataThrough,revision:stamp,
     state:r.did?'unsupported_method':r.total?'linked':'no_links',
     page,pageSize,total:r.total,next:page*pageSize<r.total?page+1:null,items,selection};
+}
+
+// Display the exact canonical dimensions already compared, not raw receipts,
+// SID lists, job references or arbitrary new fields from a future adapter.
+function changedDimensions(r,c){
+  if(!c.differences.length)return [];
+  const keys=Object.keys(analysisShape('p').dimensions);
+  const before=JSON.parse(r.priorScope),after=JSON.parse(r.pScope);
+  const unpack=x=>typeof x==='string'?JSON.parse(x):x;
+  const value=(key,data,metrics)=>{
+    if(key==='metrics')return JSON.parse(metrics).map(unpack);
+    const v=data[keys.indexOf(key)];
+    return ['excludedDates','placements','armIds'].includes(key)?unpack(v):v;
+  };
+  return c.differences.filter(k=>['skillVersion','provider','startDate','endDate','aggregation','excludedDates',
+    'placements','armIds','metrics'].includes(k)).map(key=>({key,
+      before:value(key,before,r.priorMetrics),after:value(key,after,r.pMetrics)}));
+}
+
+// The company runner has its own opt-in and checkpoint. No personal events,
+// inbox state or user identity. A note with its own watch remains on that path.
+// Resolve the exact current note and original source *before* looking for
+// subsequent attempts. Group per question, not per project or per decision.
+export async function readDecisionFollowup(ctx,{id,scope,scopeFor,page,revision,ifRevision,conflict}){
+  const {company,service,apps,db}=ctx,pageSize=8,ids=id?[id]:service.demandIds;
+  const audience=await agentDigest(['decision-followup-v1',company,revisionAudience(ctx),id]);
+  const query=db.prepare(`WITH visible AS MATERIALIZED (
+      SELECT d.record_id demand,d.record_version demandVersion,d.payload->>'$.title' title,
+        d.payload->>'$.analysisMetric' metric,${reviewFence(company).segment} segment
+      ${scope.sql} AND d.record_id IN (SELECT value FROM json_each(?)) AND d.payload->>'$.state'='实验中'
+    ), linked AS MATERIALIZED (
+      SELECT v.demand,m.seq,m.thread,m.revision,m.payload->>'$.text' decisionText,
+        ${decisionNextText},p.company,p.fingerprint,p.segment,
+        p.seq origin,p.payload->>'$.primaryMetric' originalMetric,${analysisTopic('p')} topic
+      FROM visible v CROSS JOIN project_memory m ON m.company=? AND m.demand=CAST(v.demand AS INTEGER)
+        AND m.payload->>'$.segment'=v.segment AND ${memoryCurrent} AND ${linkedDecision} AND ${decisionWatchable(company)}
+      CROSS JOIN project_analysis p INDEXED BY project_analysis_receipt ON p.company=m.company AND p.demand=v.demand
+        AND p.receipt=m.payload->>'$.analysisReceipt' AND p.superseded=0 AND p.payload IS NOT NULL AND p.segment=v.segment
+        AND json_type(p.payload,'$.scope.did') IS NULL AND ${analysisSourceSet}
+    ), attempts AS MATERIALIZED (
+      SELECT p.demand,p.fingerprint,${analysisTopic('p')} topic,count(*) n,max(p.seq) high
+      FROM (SELECT DISTINCT company,demand,segment FROM linked) l
+      CROSS JOIN project_analysis p INDEXED BY project_analysis_recent ON p.company=l.company AND p.demand=l.demand
+        AND p.segment=l.segment AND p.superseded=0 AND p.payload IS NOT NULL
+      GROUP BY p.demand,p.fingerprint,topic
+    ), candidates AS (
+      SELECT l.*,a.n,a.high FROM linked l JOIN attempts a USING(demand,fingerprint,topic) WHERE a.high>l.origin
+    )
+    SELECT v.*,c.seq,c.thread,c.revision,c.decisionText,c.nextText,c.topic,c.originalMetric,c.n,c.high,
+      (SELECT markdown FROM company_profiles WHERE id=?) profile
+    FROM visible v LEFT JOIN candidates c USING(demand) ORDER BY v.demand,c.seq DESC`);
+  const args=[...scope.args,JSON.stringify(ids),company,JSON.stringify(analysisGrants(apps,ids)),company,company];
+  async function index(){
+    const {results}=await query.bind(...args).all();
+    const projects=new Map(),rows=[];
+    for(const r of results){
+      if(!projects.has(r.demand))projects.set(r.demand,[r.demandVersion,r.segment,reviewMetric({analysisMetric:r.metric},r.profile)]);
+      if(r.seq&&acceptsChanges(r))rows.push(r);
+    }
+    const stamp=await agentDigest([audience,[...projects],rows.map(r=>[r.seq,r.high,r.n])]);
+    return {rows,projects,stamp};
+  }
+  const {rows,projects,stamp}=await index();
+  const header={schemaVersion:1,view:'decision-followup',scope:'current_shared_standalone',method:'ordinary',
+    requiresHumanDecision:true,company,audience,revision:stamp,projects:projects.size,total:rows.length};
+  // Rebuild the authorized index even on a quiet poll. No client-held
+  // snapshot may confer read access or hide a late intervening receipt.
+  if(ifRevision===stamp)return {...header,notModified:true};
+  const start=(page-1)*pageSize,slice=rows.slice(start,start+pageSize);
+  if(revision&&revision!==stamp||page>1&&!slice.length)conflict();
+  const items=[];
+  let metricChanged=0;
+  for(const demand of new Set(slice.map(r=>r.demand))){
+    const metric=projects.get(demand)[2],selected=slice.filter(r=>r.demand===demand);
+    const group=selected.filter(r=>r.originalMetric===metric);
+    metricChanged+=selected.length-group.length;
+    if(!group.length)continue;
+    const refs=group.map(r=>({id:r.thread,version:r.revision}));
+    const found=await readDecisionChanges(db,{company,id:demand,scope:scopeFor(demand),apps,refs,showScope:true});
+    const notes=new Map(found.map(row=>[row.result.note.id,row]));
+    for(const r of group){
+      const {result,scopeChanges}=notes.get(r.thread)||{};
+      if(result?.note.version!==r.revision||result.demandVersion!==r.demandVersion||result.comparison.segment!==r.segment)conflict();
+      if(result.comparison.differences.includes('primaryMetric')){metricChanged++;continue;}
+      const signals=decisionReviewSignals(result);
+      if(!signals.length)continue;
+      const {note,comparison,intermediate}=result;
+      items.push({demandId:demand,title:r.title,demandVersion:r.demandVersion,segment:r.segment,
+        key:await analysisQuestionKey(company,demand,r.topic),note,signals,comparison,scopeChanges,
+        ...(intermediate?{intermediate}:{})});
+    }
+  }
+  if(slice.length&&(await index()).stamp!==stamp)conflict();
+  return {...header,page,pageSize,checked:slice.length,metricChanged,next:start+pageSize<rows.length?page+1:null,items};
 }

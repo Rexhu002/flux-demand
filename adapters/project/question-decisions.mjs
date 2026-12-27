@@ -72,3 +72,6 @@ export async function questionDecisions(read,company,id,input){
   }else if(s!==null)bad();
   return {...r,text:describe(r)};
 }
+
+// Shared wording and time zone for both in-domain decision readers.
+export {labels,coverage,beijing};

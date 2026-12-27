@@ -28,7 +28,8 @@ async function agentRegistry(env){
   const inputs=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS||'[]');
   const keys=new Set(),tokens=new Set(),registry=[];
   if(!Array.isArray(inputs)||inputs.length>100)throw Error();
-  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],reviewMaterials=false,decisionLinks=false} of inputs){
+  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],
+    reviewMaterials=false,decisionLinks=false,decisionFollowup=false} of inputs){
     // V2.2 rejects the entire registry on an unknown required action. This one
     // opt-in extension is only for a separate context reader. Include it in
     // the *effective* grant so upgrading cannot activate a preexisting token.
@@ -46,6 +47,7 @@ async function agentRegistry(env){
     // Older registries ignore this opt-in field. Bind it to the effective
     // permissions before fingerprinting so previous consent never grants it.
     if(typeof reviewMaterials!=='boolean'||typeof decisionLinks!=='boolean')throw Error();
+    if(typeof decisionFollowup!=='boolean'||decisionFollowup&&!decisionLinks)throw Error();
     // Enumerating older linked decisions needs its own consent, even for
     // readers that can already resolve an individual known note.
     if(decisionLinks&&(actions.length!==decisionReadActions.length||!decisionReadActions.every(k=>actions.includes(k))))throw Error();
@@ -56,6 +58,7 @@ async function agentRegistry(env){
       actions.push('project.review.materials');
     }
     if(decisionLinks)actions.push('project.decision.links');
+    if(decisionFollowup)actions.push('project.decision.followup');
     const digest=await agentDigest(token);
     const scope=[key,digest,[...demandIds].sort()];
     if(actions.length!==1||actions[0]!=='schedule.update')scope.push([...actions].sort());
