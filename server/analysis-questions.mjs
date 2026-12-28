@@ -12,6 +12,11 @@ export const analysisIsLatest=`p.superseded=0 AND NOT EXISTS(
     AND (newer.generated_at,newer.seq)>(p.generated_at,p.seq)
     AND newer.connector=p.connector AND newer.fingerprint=p.fingerprint
     AND ${analysisTopic('newer')}=${analysisTopic('p')})`;
+export async function questionIdentity(digest,company,demand,topic,{question:q,skill}){
+  const question=q?{...q,origin:'explicit'}:{id:skill.id,label:skill.id,origin:'skill'};
+  return {key:await digest(['analysis-question-v1',company,demand,topic]),question};
+}
+
 const activeAnalysisApp=a=>a.enabled&&a.actions.includes('analysis.submit');
 export function analysisGrants(apps,ids){
   return apps.filter(activeAnalysisApp).flatMap(a=>
@@ -177,10 +182,8 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
   }
 
   async function identity(company,r,latestAttempt){
-    const q=latestAttempt.question;
-    const question=q?{...q,origin:'explicit'}:{id:latestAttempt.skill.id,label:latestAttempt.skill.id,origin:'skill'};
-    return {key:await agentDigest(['analysis-question-v1',company,r.demand,r.topic]),
-      demandId:r.demand,question,status:r.status,attemptCount:r.attemptCount};
+    return {...await questionIdentity(agentDigest,company,r.demand,r.topic,latestAttempt),
+      demandId:r.demand,status:r.status,attemptCount:r.attemptCount};
   }
 
   async function card(company,r,brief,order){
@@ -347,11 +350,26 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     )`;
     const accessArgs=[...base.args,JSON.stringify(ids),JSON.stringify(grants),company];
     if(attention)return attentionPage(ctx,params,out,ids,access,accessArgs,offset,size);
+    // Only the person allowed to manage these connectors may learn about a
+    // stopped source. An empty list, missing registration or stale grant is
+    // inconclusive. Check the entire configured set and prior project evidence
+    // in the same authorized read, never projecting a retired payload.
+    const sources=paged&&!service&&!draftPage&&ctx.actor.workAssistant===true&&
+      ctx.actor.managementRole===globalThis.FlowTeam.superRole&&!grants.length?
+      ctx.apps.filter(a=>a.actions.includes('analysis.submit')&&a.demandIds.includes(ids[0])):[];
+    const checkDisabled=sources.length&&sources.every(a=>a.generation);
+    const disabled=checkDisabled?`,(SELECT count(*)=? AND max(EXISTS(
+      SELECT 1 FROM project_analysis old WHERE old.company=c.company AND old.connector=c.connector
+        AND old.demand=v.record_id AND old.fingerprint=c.fingerprint AND old.payload IS NOT NULL))
+      FROM json_each(?) entry JOIN agent_connectors c ON c.company=? AND c.enabled=0
+        AND c.connector=entry.value->>0 AND c.generation=entry.value->>1 AND c.fingerprint=entry.value->>2) disabled`:'';
     const rows=await query(ctx,`${access}, ${byQuestion?questions(brief,selected):records(batch,focus,receipt)}
-    SELECT l.*,v.record_version,p.payload${stamp}${byQuestion||history?leadPlanSQL(ctx):''}${history?','+status+' status,('+analysisIsLatest+') current_attempt':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
+    SELECT l.*,v.record_version,p.payload${stamp}${disabled}${byQuestion||history?leadPlanSQL(ctx):''}${history?','+status+' status,('+analysisIsLatest+') current_attempt':''} FROM visible v LEFT JOIN listing l ON l.demand=v.record_id
       LEFT JOIN project_analysis p ON p.seq=l.seq
       ORDER BY ${batch?'l.generated_at DESC,l.seq DESC':'l.place'}`,
-    [...accessArgs,...((focus||receipt)?[focus||receipt]:[]),...limits]);
+    [...accessArgs,...((focus||receipt)?[focus||receipt]:[]),...limits,
+      ...(checkDisabled?[sources.length,JSON.stringify(sources.map(a=>[a.id,a.generation,a.fingerprint])),company]:[])]);
+    if(rows[0]?.disabled)out.sourceState='disabled';
     const items=rows.filter(r=>r.seq!=null);
     if(service&&!rows.length||(focus||receipt)&&!items.length)agentMissing();
     if(byQuestion){

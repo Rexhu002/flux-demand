@@ -15,7 +15,7 @@ description: 在已授权的自托管流策上读取项目、分段、复核进�
 2. `context 1001` 读取项目和当前分段。编号始终为字符串。仅在本次任务需要、执行环境和模型都获准时追加 `--memory`、`--materials` 或 `--sids`。资料目录与链接不代表已读正文。手记按来源、时间和版本引用。
 3. `review 1001` 读取已存数据的覆盖和风险。保留普通实验与 DID 各自的窗口、分段和排除日。缺实际入组证据不能用展现、点击或消耗推断随机分流。可复核不代表允许放量。
 4. `questions 1001` 按问题获取进度和回执索引。`history 1001 1 <当前回执>` 只查该问题，省略回执可查授权历史。`evidence 1001 <回执>` 按需读取一条证据。结果须与目标问题、分段和分析范围匹配。`latestValidResult` 仅指本次或同口径的可用数值，`otherScopeResult` 仅供回看。当前待产出时不得用旧值填充，`historical` 不能用于当前结论。
-5. `context 1001 --memory` 只含最近 5 条。若已有复核结果的 `checks[].decision`、`checks[].note` 或用户提供的手记链接，优先按编号和版本核对。在 `project.memory.read` 和 `project.memory.lookup` 均获准时调用 `note 1001 <手记编号> <版本>`。只读本段或项目级当前开放的共享手记。找不到原版时说明缺口，不猜编号或版本，不用最近一条代替。
+5. `context 1001 --memory` 只含最近 5 条。只知道项目编号、需要找回决定且有 `project.decisions.read` 时调用 [`decisions 1001`](../../scripts/项目分析接入.md#从项目编号找决定)。按 `next` 和首屏 `revision` 续查，遇 409 从头重查。按 `questionKey` 分开各问题，列明段号、手记编号与版本。只把 `recorded` 作为人的记录，`needs_review` 只说明缺口。没有权限、页未读完或旧服务不支持时明确未核对范围。若已有复核结果的 `checks[].decision`、`checks[].note` 或用户提供的手记链接，优先按编号和版本核对。在 `project.memory.read` 和 `project.memory.lookup` 均获准时调用 `note 1001 <手记编号> <版本>`。只读本段或项目级当前开放的共享手记。找不到原版时说明缺口，不猜编号或版本，不用最近一条代替。
 6. 若手记带 `analysisReceipt`，用 `evidence 1001 <原回执>` 查当时分析，再用 `questions 1001` 查当前进度。原回执不可用时说明缺口。若 `currentAttempt` 为 false 或未返回，不能据此宣称它是最新回传。分析只说明当时参考过什么，不代替当事人表述的原因。记录决定、正式跟进与发布周报仍由人确认。
 7. 要核对一条关联决定后续有什么变化，在上述单条手记、复核、分析与项目授权齐备时调用 `changes 1001 <决定手记编号> <版本>`。列明 `original` 和 `latest` 的日期、覆盖与变化。`extended` 只支持核查和覆盖对比。`not_comparable` 说明差异，`waiting` 或 `incomplete` 保留缺口。`changed` 仍要看 `gaps`，组间高低反转不能推导显著性、原因已消失或同意放量。个人提醒只能由用户本人处理。
 8. 追溯前期时，获 `project.lineage.read` 后用 `lineage 1001`。仅能看到明确授权的项目链，空列表不证明没有反例。若另有手记和文档目录授权，用 `citations 1001` 复核当前项目引用的上期版本。区分已确认、待核对、不可用、已变化和已撤回，保留限制，不复述旧决定作为本期结论。

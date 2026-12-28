@@ -152,6 +152,14 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     for(let i=0;i<6;i++)await owner('/api/project-memory?id=1001',{op:'add',eventId:'later-'+i,demandVersion:evidence.demandVersion,
       kind:'progress',text:'项目同步 '+i});
     assert.ok((await both('context 1001 --memory')).memory.every(n=>n.kind==='progress'));
+    const directory=await both('decisions 1001');
+    assert.equal(directory.items[0].id,note.id);
+    assert.equal(directory.items[0].reason,'new_analysis');
+    assert.equal(directory.items[0].question.id,'evidence');
+    assert.equal(directory.items[0].text,undefined);
+    assert.equal((await both('decisions 1001 1 '+directory.revision)).total,1);
+    await both('decisions 1001 2',null,'INVALID_ARGUMENT');
+    await get('decisions 1001',null,'HTTP_403');
     const lookup='note 1001 '+note.id+' ';
     assert.deepEqual((await both(lookup+note.version)).note,note);
     await both(lookup+2,null,'HTTP_404');

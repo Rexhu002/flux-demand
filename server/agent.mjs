@@ -28,7 +28,7 @@ async function agentRegistry(env){
   const inputs=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS||'[]');
   const keys=new Set(),tokens=new Set(),registry=[];
   if(!Array.isArray(inputs)||inputs.length>100)throw Error();
-  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],reviewMaterials=false} of inputs){
+  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],reviewMaterials=false,decisionIndex=false} of inputs){
     // V2.2 rejects the entire registry on an unknown required action. This one
     // opt-in extension is only for a separate context reader. Include it in
     // the *effective* grant so upgrading cannot activate a preexisting token.
@@ -51,6 +51,13 @@ async function agentRegistry(env){
       const allowed=[...needed,'project.analysis.read','project.memory.lookup'];
       if(!needed.every(k=>actions.includes(k))||actions.some(k=>!allowed.includes(k)))throw Error();
       actions.push('project.review.materials');
+    }
+    // An exact lookup never grants discovery. The opt-in participates in
+    // the fingerprint and is ignored by deployments predating this reader.
+    if(typeof decisionIndex!=='boolean')throw Error();
+    if(decisionIndex){
+      if(!['project.memory.read','project.memory.lookup'].every(k=>actions.includes(k)))throw Error();
+      actions.push('project.decisions.read');
     }
     const digest=await agentDigest(token);
     const scope=[key,digest,[...demandIds].sort()];

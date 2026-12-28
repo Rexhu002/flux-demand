@@ -4,7 +4,7 @@
 
 ## 接手顺序
 
-1. 共同应用起点采用 [#43 合入后的 main](https://github.com/Rexhu002/flux-demand/commit/6c34e2e8fe7f764a0e6e746d46fceea09858147c)，已含 #42 的联调修复。#45 提供协作材料。实际开工前核对最新 main，在 #44 登记实际起点、分支和文件范围。
+1. [开工通知](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8141637690)采用 [#45 合入后的 main](https://github.com/Rexhu002/flux-demand/commit/1604d14214d7cd9a1105b493bd9cc3f7c7006862)，已含 #42 的联调修复与 #43 的应用代码。实际开工前核对最新 main，在 #44 登记实际起点、分支和文件范围。
 2. [AGY 已确认分工、应用起点与展示边界](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8141350055)。[bbec9ff](https://github.com/Rexhu002/flux-demand/commit/bbec9ff84403384ab737b202a82c023f24755022) 与 [8b019f5](https://github.com/Rexhu002/flux-demand/commit/8b019f5ebe301874d8a52891ac8d8d8c4b680769) 均已推送，作为只读对照。两者改动重叠在 `dist/project-writer.js` 和 `dist/project-space.css`。由 AGY 在唯一前端集成分支选择性移植，不直接合入旧分支。候选项包括 PRD 面板、探索分析、路由切换时关闭弹窗、清理缓存与主题适配。各分支的验证结论只适用于对应提交。
 3. AGY 负责项目空间的对话、表格、周报串联，PRD 修订、版本对比恢复、实验引用核对与 Playwright。重点协调 `dist/project-writer.js`、`dist/project-space.js`。Codex 负责 `server/`、`drizzle/`、`adapters/`、`dist/experiment-core.js` 等共用能力。发布清单由发布维护者协调。
 
@@ -64,4 +64,10 @@ const restored = await client.analyzeExperiment({
 
 ## 缺口与安全降级
 
-「分析来源已停用」的可披露状态由服务端负责补充，当前样例没有该字段。仅当有权知道且能明确判定停用时，才原位显示停用提示。明确从未启用时可隐藏。撤权、切换公司或旧服务无法判定时清除旧展示和缓存，必要时给中性提示，不能用空列表或本地历史推断接入情况。项目不可见时一并移除项目内容。
+[单项目问题目录](../../scripts/项目分析接入.md#页面怎样识别分析来源停用)的服务端可选返回片段如下。适用 `GET /api/agent/v1/analysis-results?view=questions&demandId=1001`，与上方个人 Workspace 的 `analyzeExperiment` 分开。
+
+```json
+{"enabled":false,"items":[],"next":null,"sourceState":"disabled"}
+```
+
+AGY 接线时，先校验公司、项目与请求仍有效，在普通空态隐藏逻辑前判断 `sourceState === "disabled"`。只有收到这个明确标记才原位显示「分析来源已停用」。明确从未启用时可隐藏。撤权、切换公司或旧服务无法判定时清除旧展示和缓存，必要时给中性提示，不能用空列表或本地历史推断接入情况。项目不可见时一并移除项目内容。

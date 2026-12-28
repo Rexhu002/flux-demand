@@ -208,6 +208,19 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     return result;
   }
   const note=(...args)=>referenced('memory',...args);
+  async function decisions(id,{page=1,revision}={}){
+    if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对决定页码');
+    checkRevision(page,revision);
+    const r=await api('projects/'+requireId(id)+'/decisions',{page,...(revision?{revision}:{})});
+    if(r.schemaVersion!==1||r.company!==company||r.demandId!==id||r.scope!=='current_shared'||r.page!==page||
+      !/^[a-f0-9]{64}$/.test(r.revision)||revision&&revision!==r.revision||
+      !Number.isSafeInteger(r.total)||r.total<0||!Array.isArray(r.items)||r.items.length>r.total||
+      r.next!==null&&r.next!==page+1||r.items.some(n=>!n||!n.id||!Number.isSafeInteger(n.version)||
+        n.version<1||n.segment!==null&&n.segment!==r.segment||
+        !(n.state==='recorded'&&typeof n.text==='string'||n.state==='needs_review'&&!Object.hasOwn(n,'text'))))
+      throw Error('项目决定的范围或版本不匹配');
+    return r;
+  }
   const decisionReview=(...args)=>referenced('decision-review',...args);
   const projectIndex=route=>async(id,page=1,ref)=>{
     if(!Number.isInteger(page)||page<1||page>100000)throw Error('请核对项目依据页码');
@@ -317,7 +330,7 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
+  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,decisions,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Keep the basic two-file client usable without the optional tools.
   return {...client,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');
