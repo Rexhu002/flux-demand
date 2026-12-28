@@ -6,7 +6,7 @@
 
 截至 [#43](https://github.com/Rexhu002/flux-demand/pull/43)，[个人 Workspace](scripts/workspace-v3.md) 已能回看会话、编辑 PRD、核对实验引用。下一轮先验证「复核提醒 → 对话排除一天 → 表格恢复 → 周报引用 → 上游订正」。见[决策 P7](docs/product-decisions.md)、[交互提案与样例](docs/design/one-project.md)和[任务 #44](https://github.com/Rexhu002/flux-demand/issues/44)。以下工作尚待验证。
 
-[#44 的分工与验收](CONTRIBUTING.md#前后端协作约定)已对齐。共同应用起点选用 #43 合入后的 main（`6c34e2e8fe7f764a0e6e746d46fceea09858147c`），开工时复核后续主干变化。#45 提供规划与联调资料。前端两份旧实现的取舍待核对，详见[接手顺序](docs/design/workspace-contract.md#接手顺序)。
+[#44 的分工与验收](CONTRIBUTING.md#前后端协作约定)已对齐。共同应用起点选用 #43 合入后的 main（`6c34e2e8fe7f764a0e6e746d46fceea09858147c`），开工时复核后续主干变化。#45 提供规划与联调资料。AGY 已交付两份只读归档的比对线索，前端集成时须核对组别与指标值，详见[接手顺序](docs/design/workspace-contract.md#接手顺序)。
 
 | 顺序 | 要证明什么 | 分工和依赖 |
 | --- | --- | --- |
