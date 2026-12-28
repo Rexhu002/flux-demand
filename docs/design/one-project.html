@@ -1,0 +1,332 @@
+<!doctype html>
+<!-- Design reference only. Synthetic, in-memory scenario. Not a client, SDK, or calculation reference. -->
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>流策 · 推荐卡排序 / 同一个项目，两种操作方式</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#1e322e;--green:#006c57;--bg:#f4f6f4;--sub:#61726f;--line:#dee6e2;--mint:#e3f4ec;--hot:#af461e;--warm:#fff3e4;--red:#c53e46}
+body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums;background:var(--bg);color:var(--ink);margin:0}
+button,input,textarea,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button{background:white;border-radius:8px;border:1px solid #d2ded8;font-weight:550;padding:7px 13px;line-height:1.5;font-size:13px;transition:background .13s,border-color .13s}
+button:hover,select:hover{background:#f0f7f3;border-color:#94b7aa}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #5bbda7;outline-offset:2px}
+button.primary{background:var(--green);color:#fff;border-color:var(--green)}
+button.primary:hover{background:#005646}
+button.text{border:0;background:none;padding:3px;color:var(--green)}
+button.text:hover{text-decoration:underline}
+button:disabled{opacity:.5;cursor:default}
+h1,h2,h3,p{margin:0}
+h1{font-size:24px;letter-spacing:-.8px;font-weight:660}
+h2{font-size:17px;letter-spacing:-.4px}
+h3{font-size:14px}
+small,.small{font-size:12px;color:var(--sub)}
+.muted{font-size:13px;color:var(--sub)}
+.row,.between,.logo,.pill,.dates{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between{justify-content:space-between}
+.top{background:#113e35;color:#fff}
+.bound{width:min(1420px,94%);margin:0 auto}
+.top .bound{height:60px}
+.logo{font-size:19px;font-weight:650;letter-spacing:1px;gap:8px}
+.logo svg{width:27px}
+.top .fade{color:#d0dfd8;font-size:13px}
+.top .divider{height:18px;width:1px;background:#477067;margin:0 7px}
+.top button{background:transparent;border-color:#52776b;color:#f3f8f5;padding:4px 10px;font-size:12px}
+.top button:hover{background:#2b584d}
+.title{margin:22px 0 18px}
+.title .muted{margin-top:4px}
+.pill{font-size:12px;font-weight:550;gap:6px;padding:3px 9px;border-radius:6px;color:var(--green);background:var(--mint);display:inline-flex;white-space:nowrap}
+.pill.warm{color:#995216;background:var(--warm)}
+.pill.grey{background:#edf1ef;color:#63726d}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,29vw,410px);gap:18px;align-items:start}
+.panel{background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 2px 4px #16392b04;overflow:hidden}
+nav{display:flex;align-items:center;gap:25px;padding:0 24px;border-bottom:1px solid var(--line)}
+nav button{padding:15px 0 12px;background:transparent;border:none;color:var(--sub);border-radius:0;border-bottom:3px solid transparent;font-size:14px}
+nav button:hover{background:none}
+nav .sel{color:var(--green);border-bottom-color:var(--green);font-weight:650}
+nav .led{display:inline-block;width:6px;height:6px;background:#ce7321;border-radius:50%;vertical-align:3px;margin-left:5px}
+.sheet{padding:21px 24px}
+.scope{padding:14px 0 16px;border-bottom:1px solid var(--line);margin-bottom:17px}
+.dates{gap:5px}
+.dates button{border-radius:6px;background:#eef8f3;color:#00624b;border:1px solid #c6e6d7;padding:5px 10px;font-size:12px}
+.dates button:hover{border-color:var(--green)}
+.dates button.off{text-decoration:line-through;background:#f7f8f7;color:#84908c;border-color:#dce5df}
+.dates button[disabled]{background:#fafbfa;color:#647770;border-style:dashed}
+.notice{display:flex;gap:11px;align-items:flex-start;background:#f1f7f4;border:1px solid #d9ece2;color:#205b4b;border-radius:10px;padding:13px 15px;font-size:13px;line-height:1.7}
+.notice.warn{background:#fff8ed;border-color:#f2e1c4;color:#874916}
+.notice strong{display:block;font-size:14px;margin-bottom:2px}
+.notice .circle{flex:none;font:bold 13px/18px system-ui;text-align:center;width:19px;height:19px;border:1.4px solid currentColor;border-radius:50%;margin-top:3px}
+.tablebox{margin-top:17px;border:1px solid var(--line);border-radius:10px;overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:13px}
+td,th{padding:11px 12px;text-align:right}
+th{font-weight:500;color:var(--sub);font-size:12px;background:#f6f8f7}
+td{border-top:1px solid #e8edeb;font-variant-numeric:tabular-nums}
+td:first-child,th:first-child{text-align:left}
+td:last-child,th:last-child{padding-right:19px}
+td:first-child,th:first-child{padding-left:17px}
+td small{display:inline;margin-left:7px}
+tr.strong td{font-weight:650;background:#f7fbf9}
+tr.cpa td{background:#fffaf2;font-weight:600}
+.up{color:var(--red)}
+.down{color:#098456}
+.foot{margin-top:10px}
+.reviewbar{padding:15px 23px;border-top:1px solid var(--line);background:#fbfcfb}
+details{margin-top:14px;font-size:13px}
+summary{color:var(--green);cursor:pointer;font-weight:550}
+details p{margin-top:8px;color:var(--sub)}
+.chat{display:flex;position:sticky;top:10px;flex-direction:column;height:clamp(548px,calc(100dvh - 158px),724px)}
+.chatHead{padding:14px 18px;border-bottom:1px solid var(--line)}
+.chatHead .icon{background:#dbf2e9;color:var(--green);width:25px;height:25px;text-align:center;border-radius:7px;font:20px/25px Georgia}
+.chatHead h2{font-size:15px}
+.talk{padding:17px 17px 8px;flex:auto;overflow:auto;min-height:180px;scrollbar-width:thin}
+.msg{font-size:13px;line-height:1.8;margin-bottom:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg .who{font-size:12px;font-weight:600;color:var(--sub);margin-bottom:4px}
+.msg.mine{display:flex;align-items:flex-end;flex-direction:column}
+.msg.mine .bubble{background:#e5f3eb;padding:9px 12px;border-radius:12px 12px 2px 12px;max-width:94%}
+.system{font-size:12px;margin:13px 0;color:var(--sub);display:flex;align-items:center;gap:6px}
+.system:before,.system:after{content:"";height:1px;background:var(--line);flex:1}
+.chatscope{display:flex;align-items:center;gap:7px;color:var(--green);font-size:12px;line-height:1.6;font-weight:550;padding:8px 10px;background:#f0f8f3;border-radius:7px}
+.chatbottom{padding:0 15px 15px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.chips button{font-size:12px;padding:6px 9px;border-radius:7px;color:#235d50}
+form{border:1px solid #cad8d0;border-radius:10px;background:#fff;padding:10px;box-shadow:0 2px 6px #0f43290a}
+form:focus-within{border-color:#56a18b}
+textarea{border:none;resize:vertical;background:#fff;width:100%;line-height:1.65;font-family:inherit;font-size:13px;display:block}
+form textarea{outline:none!important;padding:0;resize:none;height:55px}
+.send{width:31px;height:31px;line-height:20px;font-size:18px;border-radius:8px;padding:0}
+.guide{font-size:13px;margin:18px auto 24px;color:#52615c;display:flex;gap:12px;align-items:baseline}
+.guide b{color:#335b50;white-space:nowrap}
+.timeline{margin:18px 0 0 6px}
+.event{position:relative;border-left:1px solid #dce5df;padding:0 5px 20px 23px;overflow-wrap:anywhere}
+.event:last-child{border-color:transparent;padding-bottom:2px}
+.event:before{position:absolute;content:"";left:-5px;top:7px;width:9px;height:9px;background:#fff;box-shadow:0 0 0 1px #8eb6a7;border-radius:50%}
+.event:last-child:before{background:var(--green)}
+.event p{margin-top:4px;font-size:13px;white-space:pre-line}
+.draft{border:1px solid var(--line);padding:18px;border-radius:10px;margin-top:15px}
+.draft p{white-space:pre-line;margin:10px 0;font-size:14px;line-height:1.9}
+.draft textarea{border:1px solid var(--line);border-radius:7px;padding:10px;min-height:76px}
+.stack{display:grid;gap:14px}
+dialog{color:var(--ink);border:1px solid var(--line);box-shadow:0 20px 60px #153c2d33;width:min(450px,94%);padding:23px;border-radius:15px}
+dialog::backdrop{background:#122f2760}
+dialog textarea{border:1px solid var(--line);border-radius:8px;min-height:82px;padding:10px}
+@media(max-width:1100px){.bound{width:96%}
+.grid{gap:12px;grid-template-columns:minmax(0,1fr) 330px}
+.sheet{padding:17px}
+.reviewbar{padding:14px 17px}
+td,th{padding:10px 8px}
+td small{display:block;margin:0}
+.chat{height:670px}
+}
+@media(max-width:900px){.bound{width:94%}
+.grid{grid-template-columns:1fr}
+.chat{height:auto;min-height:0;position:static}
+.talk{max-height:315px}
+.title{margin:14px 0}
+.top .fade.hide,.top .divider{display:none}
+.top .bound{height:55px}
+.guide{margin:14px auto 18px}
+.top .row{gap:6px}
+.title h1{font-size:21px}
+.reviewbar{gap:10px}
+.chatbottom{padding-top:10px}
+.guide{display:block}
+.guide b{margin-right:7px}
+}
+@media(max-width:570px){nav{gap:21px;padding:0 14px}
+.sheet{padding:14px}
+.top .fade{font-size:11px}
+.logo{font-size:16px}
+.logo svg{width:23px}
+.dates button{padding:5px 9px}
+.reviewbar{padding:12px 14px}
+td:first-child,th:first-child{padding-left:9px}
+td:last-child,th:last-child{padding-right:9px}
+td,th{padding:8px 4px;font-size:12px}
+td small{font-size:11px}
+.notice{padding:11px;gap:7px}
+.row{gap:7px}
+.tablebox{margin-top:12px}
+.title .muted{font-size:12px}
+.title .row{gap:8px}
+.small{font-size:11px}
+nav button{font-size:13px}
+}
+@media(min-width:901px){.title{margin:14px 0}
+.top .bound{height:53px}
+.sheet{padding:15px 21px}
+.scope{padding:11px 0 13px;margin-bottom:12px}
+.notice{padding:10px 12px}
+.tablebox{margin-top:12px}
+td,th{padding-top:9px;padding-bottom:9px}
+.reviewbar{padding:12px 20px}
+details{margin-top:10px}
+.guide{margin-top:10px}
+}
+@media(min-width:901px) and (max-height:830px){td,th{padding-top:6px;padding-bottom:6px}
+.top .bound{height:46px}
+.title{margin:10px 0}
+.title h1{font-size:21px}
+.sheet{padding:12px 17px}
+nav button{padding:11px 0 9px}
+.reviewbar{padding:10px 17px}
+.scope{margin-bottom:10px;padding:9px 0}
+.notice{padding:8px 11px}
+.tablebox{margin-top:10px}
+.chat{height:clamp(520px,calc(100dvh - 130px),685px)}
+.talk{padding-top:10px}
+.msg{line-height:1.7;margin-bottom:9px}
+.system{margin:9px 0}
+.chips button{padding:5px 7px}
+}
+@media(max-width:900px){.tablebox table{white-space:normal}
+.top .fade{white-space:nowrap}
+.chat{scroll-margin-top:12px}
+#main{scroll-margin-top:8px}
+}
+</style></head><body>
+<header class="top"><div class="bound between"><div class="row"><div class="logo"><svg viewBox="0 0 30 30" fill="none"><path d="M2 11 15 4l13 7-13 7Z" fill="#7DE9BE"/><path d="m3 16 12 6 12-6M3 21l12 6 12-6" stroke="#f8fffa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>流策</div><i class="divider"></i><span class="fade hide">项目空间 &nbsp; / &nbsp; 广告策略</span></div><div class="row"><span class="fade">交互原型 · 全部为模拟数据</span><button data-a="reset">重演</button></div></div></header>
+<main class="bound"><div id="title"></div><div class="grid"><article class="panel" id="main"></article>
+<aside class="panel chat" id="chat"><div class="between chatHead"><div class="row"><span class="icon">✦</span><h2>项目对话</h2></div><span class="small">Codex · 模拟</span></div>
+<div class="talk" role="log" aria-live="polite" id="talk"></div><div class="chatbottom"><div id="ref"></div><div class="chips" id="chips"></div><form id="composer"><textarea aria-label="模拟指令" id="input" placeholder="试试「排除 12/10」「恢复全部」「写周报」"></textarea><div class="between"><small>仅演示预设指令 · 不调用模型</small><button class="primary send" aria-label="发送指令">↑</button></div></form></div></aside>
+</div><div id="guide" class="guide"></div></main><dialog id="modal"></dialog><script>(function demo(){
+ const $=x=>document.getElementById(x), esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const btn=(a,t,cls='',more='')=>`<button data-a="${a}" class="${cls}" ${more}>${t}</button>`, pill=(t,cls='')=>`<span class="pill ${cls}">${t}</span>`, notice=(h,t,w=false)=>`<div class="notice ${w?'warn':''}"><span class="circle">${w?'!':'✓'}</span><div><strong>${h}</strong>${t}</div></div>`
+ const days=['12/09','12/10','12/11']
+ const original=[[1400,1512,34,40,28,32,24],[1500,1620,36,44,30,33,25],[1300,1404,30,36,26,31,23]]
+ let state
+ function reset(){
+ state={view:'review',exclude:[],version:1,decisions:[],draft:null,extra:'',messages:[['mine','这段先不放量。满 3 个完整日，核对有效 CPA 再提醒我。'],['system','12/09 · AGY 提交，产品经理 已确认约定'],['system','12/12 · 满 3 个配对日，已提醒复核'],['bot','主指标消耗上涨 8%。但平台报表和数仓复算的有效 CPA 方向相反，实验组相差 24 条有效线索。建议核对关联明细，暂不据此判断策略效果。']],events:[['12/09 · 产品经理 确认 · AGY 提交','暂不放量，满 3 个完整配对日核对有效 CPA。第 2 段，12/08 切换 SID，当天不计入。'],['12/11 · 后台检查','已配对 2/3 日，继续等待。'],['12/12 · 后台检查 · 报表 v1','3/3 日已配对。两路有效 CPA 方向相反，生成一次复核提醒。未调整实验流量。']]}
+ $('input').value=''
+ draw()
+ }
+ function stats(skip=state.exclude,version=state.version){
+ const sel=[0,1,2].filter(i=>!skip.includes(i)),n=sel.length
+ const [costA,costB,deepA,deepB,a,source,b]=original[0].map((_,k)=>sel.reduce((v,i)=>v+original[i][k],0)),p=version===1?source:b
+ const pct=(x,y)=>{const f=100*(y/x-1);return (f>0?'+':'')+f.toFixed(2)+'%'}
+ return {sel,n,costA,costB,deepA,deepB,a,p,b,d:p-b,version,excluded:skip.map(i=>days[i]).join('、'),dates:sel.map(i=>days[i]).join('、'),pct,spend:pct(costA,costB),platform:pct(costA/a,costB/p),warehouse:pct(costA/a,costB/b)}
+ }
+ const scope=x=>`${x.n}/3 日${x.excluded?' · 排除 '+x.excluded+' · 探索':' · 全部配对日'} · v${x.version}`
+ const status=()=>state.decisions.length?(state.decisions.at(-1).version===state.version?'已记录决定':'依据变化，待复核'):'待我复核'
+ function showReview(x){
+ const row=(name,a,b,unit='',source='',cls='')=>`<tr class="${cls}"><td>${name}${source?`<small>${source}</small>`:''}</td><td>${unit?unit+a.toFixed(2):a}</td><td>${unit?unit+b.toFixed(2):b}</td><td class="${b>a?'up':b<a?'down':''}">${x.pct(a,b)}</td></tr>`
+ const all=stats([])
+ return `<div class="sheet">
+ <div class="between"><h2>普通实验 · 第 2 段</h2>${pill(status(),status()==='已记录决定'?'':'warm')}</div>
+ <div class="small" style="margin-top:5px">12/08 切换 SID，次日开始统计 · 北京时间 · 详情页 · 两组计划各 10%</div>
+ <div class="scope between"><div class="dates">${days.map((day,i)=>btn('day'+i,day,state.exclude.includes(i)?'off':'',`aria-pressed="${x.sel.includes(i)}" title="点击排除或恢复 ${day}"`)).join('')}${state.exclude.length?btn('all','恢复全部','text'):''}</div><span class="muted">${x.excluded?`探索 · 已选 ${x.n}/3 日`:'选择日期可排除当天'}</span></div>
+ ${x.d?notice(`两路有效 CPA 方向相反，实验组相差 ${x.d} 条有效线索`,`平台报表 ${x.platform}，数仓复算 ${x.warehouse}。对照组一致，实验组的线索关联明细待核对。`,true):notice('报表已订正，两路汇总结果一致',`当前范围有效 CPA ${x.warehouse}。旧决定和周报保留当时的依据，是否改变决定由你确认。`)}
+ <div class="tablebox"><table aria-label="第 2 段对比"><thead><tr><th>指标</th><th>A · 对照</th><th>B · 排序</th><th>变动</th></tr></thead><tbody>
+ ${row('消耗',x.costA,x.costB,'¥','主指标','strong')}${row('深转化',x.deepA,x.deepB)}${row('普通 CPA',x.costA/x.deepA,x.costB/x.deepB,'¥')}
+ ${row('有效线索',x.a,x.p,'','报表')}${row('有效线索',x.a,x.b,'','数仓')}
+ ${row('有效 CPA',x.costA/x.a,x.costB/x.p,'¥','报表',x.d?'cpa':'strong')}${row('有效 CPA',x.costA/x.a,x.costB/x.b,'¥','数仓',x.d?'cpa':'strong')}</tbody></table></div>
+ <div class="small foot">${x.excluded?`全范围 3 日对照 · 报表 ${all.platform} / 数仓 ${all.warehouse}，相差 ${all.d} 条。筛选只影响本次分析。`:`有效 CPA = 消耗 ÷ 有效线索。按所选日合计后相除。红色表示上涨，绿色表示下降。`}</div>
+ <details><summary>查看每日差异与来源</summary><p>比较同一版位、同一分段、相同北京时间自然日。平台报表 v${x.version} 与 AGY 复算的数仓快照 W1 均截至 12/11。上游独立性、实际入组量均未验证。</p>
+ <div class="tablebox"><table><thead><tr><th>日期</th><th>B 报表</th><th>B 数仓</th><th>差异</th></tr></thead><tbody>${x.sel.map(i=>{let a=state.version===1?original[i][5]:original[i][6],b=original[i][6];return `<tr><td>${days[i]}</td><td>${a}</td><td>${b}</td><td>${a-b}</td></tr>`}).join('')}</tbody></table></div></details>
+ </div><div class="between reviewbar"><div><b>暂不放量 · 3/3 日已配对</b><div class="small">复核约定按全部完整日执行</div></div><div class="row">${btn('write','起草周报')}${btn('decide','记录决定','primary')}</div></div>`
+ }
+ function draftText(x){
+ return `实验中 · 第 2 段 · ${x.excluded?'探索性对比':'全范围复核'}\n详情页 · ${x.dates} · 共 ${x.n} 个完整配对日${x.excluded?'，排除 '+x.excluded:''}\n\n相对对照组，消耗 ${x.spend}，普通 CPA ${x.pct(x.costA/x.deepA,x.costB/x.deepB)}。有效 CPA 按平台报表计算为 ${x.platform}，按数仓复算为 ${x.warehouse}。${x.d?`实验组相差 ${x.d} 条有效线索，关联明细仍待核对。`:'两路汇总一致，仍需人工复核。'}\n\n当前决定为暂不放量。${x.excluded?'本次筛选仅供探索，不替代全范围复核。':''}`
+ }
+ function outdated(x){return state.draft&&(scope(x)!==scope(state.draft.x)||state.draft.count!==state.decisions.length)}
+ function showDraft(x){
+ const dr=state.draft
+ if(!dr)return `<div class="sheet stack"><h2>项目周报</h2><p>将引用当前表格选中的 ${x.dates}。已有决定会一并带入。</p><div>${btn('write','按当前结果起草','primary')}</div></div>`
+ return `<div class="sheet stack"><div class="between"><h2>周报草稿</h2>${pill('仅本次演示 · 未发送','grey')}</div>
+ ${outdated(x)?notice('当前项目与草稿快照不同',`草稿保留了 ${scope(dr.x)} 的数据及当时决定。可按当前项目重新生成，保留手写补充。`,true):notice('草稿与当前分析范围一致','可以继续在对话中调整日期。下次更新数据前，草稿会保留当前数字。')}
+ <div class="draft"><h3>推荐卡排序</h3><p>${esc(dr.text)}</p><small>依据 · 平台报表 v${dr.x.version} / 数仓 W1 · 截至 12/11 · ${dr.count?'决定 D'+dr.count:'复核约定 R1'}</small><p></p><label for="extra" class="muted">手写补充（选填）</label><textarea id="extra" placeholder="补充你的判断或跟进事项">${esc(state.extra)}</textarea></div>
+ <div class="row">${btn('review','回到实验')}${outdated(x)?btn('write','按当前结果更新','primary'):''}${btn('download','下载此版 Markdown',outdated(x)?'':'primary')}</div></div>`
+ }
+ function showHistory(){
+ return `<div class="sheet"><div class="between"><h2>项目记录</h2>${pill('仅演示期间保留','grey')}</div><div class="timeline">${state.events.map(([h,t])=>`<div class="event"><div class="small">${esc(h)}</div><p>${esc(t)}</p></div>`).join('')}</div><div class="row" style="margin-top:14px">${btn('review','查看当前数据','primary')}${btn('decide','记录决定')}</div></div>`
+ }
+ function draw(){
+ const x=stats()
+ $('title').innerHTML=`<div class="between title"><div><div class="row"><h1>推荐卡排序</h1>${pill('<i class="dot"></i>实验中')}</div><p class="muted">复核约定 · 先不放量，满 3 个完整日后核对有效 CPA</p></div><div class="row">${state.version===1?btn('correct','模拟上游订正 →'):pill('报表已订正 · v2')}${btn('chat','去对话 ↓','text','id="gotochat"')}</div></div>`
+ $('gotochat').hidden=innerWidth>900
+ $('main').innerHTML=`<nav>${[['review','实验复核'],['draft','周报草稿'],['history','项目记录']].map(([k,t])=>btn(k,t+(k==='draft'&&state.draft?'<i class="led"></i>':''),state.view===k?'sel':'',state.view===k?'aria-current="page"':'')).join('')}</nav>`+(state.view==='draft'?showDraft(x):state.view==='history'?showHistory():showReview(x))
+ $('ref').innerHTML=`<div class="chatscope"><span>◎</span> 引用当前表格 · 第 2 段 · ${scope(x)}</div>`
+ $('chips').innerHTML=btn('askFilter',x.excluded?'恢复全部日期':'排除 12/10')+btn('askWhy',x.d?'差异在哪天？':'看订正影响')+btn('askWrite',state.draft?'按当前结果更新周报':'按当前结果写周报')
+ $('talk').innerHTML=state.messages.map(([k,t])=>k==='system'?`<div class="system">${esc(t)}</div>`:`<div class="msg ${k}"><div class="who">${k==='mine'?'产品经理':'Codex'}</div><div class="bubble">${esc(t)}</div></div>`).join('')
+ $('talk').scrollTop=$('talk').scrollHeight
+ $('guide').innerHTML='<b>试着来回操作</b> 在对话里排除 12/10 → 在表格点回 12/10 → 让对话写周报 → 模拟上游订正，看看原草稿。所有操作仅在本页有效。'
+ }
+ function say(t,k='bot'){state.messages.push([k,t])}
+ function filter(i,origin){
+ let skip=state.exclude
+ if(i===null)skip=[]
+ else if(skip.includes(i))skip=skip.filter(v=>v!==i)
+ else if(skip.length>=2){say('至少保留一个配对日。表格和复核约定均未改变。');return}
+ else skip=[...skip,i].sort()
+ state.exclude=skip;state.view='review'
+ const x=stats()
+ const message=x.excluded?`已排除 ${x.excluded}，剩 ${x.n} 天，两路有效线索相差 ${x.d} 条。`:`已恢复 3 天，当前有效线索相差 ${x.d} 条。`
+ say(origin==='table'?'表格已更新 · '+scope(x):message+' 后台约定仍按 3 个完整日复核。',origin==='table'?'system':'bot')
+ }
+ function write(){
+ const x=stats()
+ state.draft={x,text:draftText(x)+(state.decisions.at(-1)?.note?'\n已确认的跟进意见 · '+state.decisions.at(-1).note:''),count:state.decisions.length}
+ state.view='draft';say(`已引用 ${x.dates} 的结果生成周报草稿。${x.excluded?'已标记探索范围。':''}未发送。`)
+ }
+ function ask(t){
+ t=t.trim();if(!t)return
+ say(t,'mine')
+ const date=/12[月./-]\s*(0?9|10|11)(?!\d)/.exec(t)
+ if(/排除|去掉|剔除|过滤掉/.test(t)){
+ if(!date||/至|到|、/.test(t)||t.match(/12[月./-]/g)?.length>1)say('此演示一次排除一个日期。请指定 12/09、12/10 或 12/11。')
+ else if(state.exclude.includes(Number(date[1])-9))say('该日期已排除，当前范围保持不变。')
+ else filter(Number(date[1])-9,'chat')
+ }else if(/恢复|重置|全部日期/.test(t)){
+ if(date&&!state.exclude.includes(Number(date[1])-9))say('这一天已包含在当前范围内。')
+ else filter(date?Number(date[1])-9:null,'chat')
+ }else if(/周报/.test(t))write()
+ else if(/差异|订正|哪天|复算/.test(t)){
+ const x=stats();state.view='review'
+ say(x.d?`当前实验组比数仓多 ${x.d} 条。\n`+x.sel.map(i=>days[i]+' 多 '+(original[i][5]-original[i][6])+' 条').join('，')+'。\n汇总数只能定位差异日期，原因还需核对线索明细。':`报表 v2 已订正。所选范围差异由 ${stats(state.exclude,1).d} 条变为 0。历史证据保留，决定仍需你确认。`)
+ }else if(/记录|决定|确认|放量/.test(t)){say('演示仅支持人工记录“暂不放量”的决定。可在实验复核中点击“记录决定”，不会操作流量。');state.view='review'}
+ else say('这是离线交互示意。可以试试“排除 12/10”“恢复全部”“差异在哪天”“按当前结果写周报”。')
+ }
+ function confirmDialog(){
+ const x=stats([])
+ $('modal').innerHTML=`<div class="stack"><h2>记录决定 · 维持暂不放量</h2><p>依据为第 2 段全部 3 日，平台报表 v${x.version} 与数仓 W1。${x.d?'有效线索相差 24 条。':'两路汇总一致。'}${state.exclude.length?'临时排除的日期仍计入正式复核。':''}</p><label>跟进意见（选填）<textarea id="note" placeholder="补充下一步"></textarea></label><p class="small">只在本页模拟记录。不会改动 SID、流量或实验状态。</p><div class="row">${btn('close','取消')}${btn('commit','确认记录','primary')}</div></div>`
+ $('modal').showModal()
+ }
+ function action(a){
+ if(a==='reset'){reset();return}
+ if(a==='chat'){$('chat').scrollIntoView({block:'start'});$('input').focus({preventScroll:true});return}
+ if(a==='decide'){confirmDialog();return}
+ if(a==='close'){$('modal').close();return}
+ if(a==='commit'){
+ const x=stats([]),note=$('note').value.trim()
+ state.decisions.push({version:x.version,note})
+ state.events.push([`产品经理 确认 · D${state.decisions.length} · 全部 3 日 · 报表 v${x.version} / 数仓 W1`,`维持暂不放量。有效 CPA 分别为 ${x.platform} 和 ${x.warehouse}。${note?'跟进意见 · '+note:''}`])
+ $('modal').close();say('产品经理 已确认维持暂不放量 · 仅记录','system');state.view='history'
+ }
+ if(a==='correct'&&state.version===1){
+ state.version=2;state.events.push(['平台报表订正 · v1 → v2','全范围实验组有效线索由 96 条改为 72 条，有效 CPA 变动由 −5.50% 改为 +26.00%。原始快照保留，未变更决定。'])
+ say('平台报表已订正 · v2','system');say('全范围内，两路有效 CPA 现在均为 +26.00%。原来的暂不放量决定仍保留。'+(state.draft?'草稿保留旧数字，等待你确认更新。':''))
+ }
+ if(['review','history','draft'].includes(a))state.view=a
+ if(a.startsWith('day'))filter(+a.slice(3),'table')
+ if(a==='all')filter(null,'table')
+ if(a==='askFilter')ask(state.exclude.length?'恢复全部日期':'排除 12/10')
+ if(a==='askWhy')ask(state.version===1?'差异在哪天？':'看看订正影响')
+ if(a==='askWrite')ask('按当前结果写周报')
+ if(a==='write')write()
+ if(a==='download'){
+ const d=state.draft,link=document.createElement('a')
+ const body=`# 推荐卡排序 · 模拟周报\n\n${d.text}\n\n依据 · 报表 v${d.x.version} / 数仓 W1 · 截至 12/11 · ${d.count?'决定 D'+d.count:'复核约定 R1'}\n\n${state.extra}${outdated(stats())?'\n\n注意，本稿引用的范围、证据版本或决定与当前项目不同，使用前请复核。':''}\n\n仅含模拟数据。`
+ link.href=URL.createObjectURL(new Blob([body],{type:'text/markdown;charset=utf-8'}));link.download='推荐卡排序-模拟周报.md';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);return
+ }
+ draw()
+ if(innerWidth<=900&&!a.startsWith('day')&&a!=='all')$('main').scrollIntoView({block:'start'})
+ }
+ document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(el)action(el.dataset.a)})
+ document.addEventListener('input',e=>{if(e.target.id==='extra')state.extra=e.target.value})
+ $('composer').onsubmit=e=>{e.preventDefault();const t=$('input').value;$('input').value='';ask(t);draw();if(innerWidth<=900)$('main').scrollIntoView()}
+ $('input').onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('composer').requestSubmit()}}
+ window.onresize=()=>{$('gotochat').hidden=innerWidth>900}
+ reset()
+})()</script></body></html>

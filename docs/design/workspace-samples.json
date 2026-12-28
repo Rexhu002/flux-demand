@@ -1,0 +1,326 @@
+{
+  "checkPrdAnalyses": {
+    "current": {
+      "id": "plan",
+      "version": 2,
+      "line": 22,
+      "method": "ordinary",
+      "state": "current",
+      "reason": "same_data",
+      "message": "当前分析已是最新结果，无需更新。",
+      "pairedDays": 2,
+      "expectedDays": 2,
+      "gaps": []
+    },
+    "changed": {
+      "id": "plan",
+      "version": 2,
+      "line": 22,
+      "method": "ordinary",
+      "state": "changed",
+      "reason": "new_data",
+      "message": "原口径的结果已变化，可预览前后差异。",
+      "pairedDays": 2,
+      "expectedDays": 2,
+      "gaps": []
+    },
+    "waiting": {
+      "id": "plan",
+      "version": 2,
+      "line": 14,
+      "method": "did",
+      "state": "waiting",
+      "reason": "incomplete",
+      "message": "DID 基线不全，请先核对数据覆盖。",
+      "pairedDays": 3,
+      "expectedDays": 3,
+      "gaps": [
+        "BASELINE_GAP"
+      ]
+    },
+    "manual": {
+      "id": "plan",
+      "version": 2,
+      "line": 14,
+      "method": "did",
+      "state": "manual",
+      "reason": "inactive",
+      "message": "项目当前不在实验中，请核对原报告。"
+    }
+  },
+  "reviewPrdAnalysis": {
+    "comparison": {
+      "segment": 1,
+      "ranges": [
+        {
+          "range": "default",
+          "before": "普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片\n2025-01-05 至 2025-01-07\n配对 3/3 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 18.00 元 → 实验 18.00 元 · 相对变化 0.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。",
+          "after": "普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片\n2025-01-05 至 2025-01-07\n配对 3/3 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 18.00 元 → 实验 27.00 元 · 相对变化 +50.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。",
+          "changed": true
+        },
+        {
+          "range": "exploratory",
+          "before": "普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片 · 手动排除 2025-01-06\n2025-01-05 至 2025-01-07\n配对 2/2 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 12.00 元 → 实验 12.00 元 · 相对变化 0.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n探索性筛选，不能替代默认范围或作为放量依据。",
+          "after": "普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片 · 手动排除 2025-01-06\n2025-01-05 至 2025-01-07\n配对 2/2 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 12.00 元 → 实验 21.00 元 · 相对变化 +75.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n探索性筛选，不能替代默认范围或作为放量依据。",
+          "changed": true
+        }
+      ]
+    }
+  },
+  "previewPrd": {
+    "replace": {
+      "preview": {
+        "operation": "replace",
+        "version": 3,
+        "body": "再次核对线索\n\n## 实验分析 · 第 1 段\n核对日 <日期> · 项目版本 r1\n### 默认范围\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片\n2025-01-05 至 2025-01-07\n配对 3/3 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 18.00 元 → 实验 18.00 元 · 相对变化 0.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n### 探索性筛选\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片 · 手动排除 2025-01-06\n2025-01-05 至 2025-01-07\n配对 2/2 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 12.00 元 → 实验 12.00 元 · 相对变化 0.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n探索性筛选，不能替代默认范围或作为放量依据。\n数据版本 `<数据版本>`",
+        "diff": {
+          "line": 1,
+          "removed": "按素材核对线索",
+          "added": "再次核对线索",
+          "removedLines": 1,
+          "addedLines": 1,
+          "truncated": false
+        }
+      }
+    },
+    "restore": {
+      "preview": {
+        "operation": "restore",
+        "version": 3,
+        "body": "按素材核对线索",
+        "diff": {
+          "line": 2,
+          "removed": "\n## 实验分析 · 第 1 段\n核对日 <日期> · 项目版本 r1\n### 默认范围\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片\n2025-01-05 至 2025-01-07\n配对 3/3 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 18.00 元 → 实验 18.00 元 · 相对变化 0.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n### 探索性筛选\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片 · 手动排除 2025-01-06\n2025-01-05 至 2025-01-07\n配对 2/2 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 12.00 元 → 实验 12.00 元 · 相对变化 0.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n探索性筛选，不能替代默认范围或作为放量依据。\n数据版本 `<数据版本>`",
+          "added": "",
+          "removedLines": 21,
+          "addedLines": 0,
+          "truncated": false
+        }
+      }
+    },
+    "refresh": {
+      "preview": {
+        "operation": "refresh",
+        "version": 3,
+        "body": "按素材核对线索\n\n## 实验分析 · 第 1 段\n核对日 <日期> · 项目版本 r3\n### 默认范围\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片\n2025-01-05 至 2025-01-07\n配对 3/3 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 18.00 元 → 实验 27.00 元 · 相对变化 +50.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n### 探索性筛选\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片 · 手动排除 2025-01-06\n2025-01-05 至 2025-01-07\n配对 2/2 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 12.00 元 → 实验 21.00 元 · 相对变化 +75.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n探索性筛选，不能替代默认范围或作为放量依据。\n数据版本 `<数据版本>`",
+        "diff": {
+          "line": 4,
+          "removed": "核对日 <日期> · 项目版本 r1\n### 默认范围\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片\n2025-01-05 至 2025-01-07\n配对 3/3 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 18.00 元 → 实验 18.00 元 · 相对变化 0.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n### 探索性筛选\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片 · 手动排除 2025-01-06\n2025-01-05 至 2025-01-07\n配对 2/2 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 12.00 元 → 实验 12.00 元 · 相对变化 0.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n探索性筛选，不能替代默认范围或作为放量依据。\n数据版本 `<数据版本>`",
+          "added": "核对日 <日期> · 项目版本 r3\n### 默认范围\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片\n2025-01-05 至 2025-01-07\n配对 3/3 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 18.00 元 → 实验 27.00 元 · 相对变化 +50.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n### 探索性筛选\n普通实验 · 消耗 · 工作区观测 · 原始口径\n版位 卡片 · 手动排除 2025-01-06\n2025-01-05 至 2025-01-07\n配对 2/2 天 · 数据截至 2025-01-07\n实验组 arm-2 对比 对照组 arm-1 · 对照 12.00 元 → 实验 21.00 元 · 相对变化 +75.00%\n缺少完整的实际入组证据，暂不能判断分流是否正常\n计划分流不等，规模差异可能受流量影响，本稿未按流量折算。\n探索性筛选，不能替代默认范围或作为放量依据。\n数据版本 `<数据版本>`",
+          "removedLines": 19,
+          "addedLines": 19,
+          "truncated": false
+        }
+      }
+    }
+  },
+  "analyzeExperiment": {
+    "ordinary": {
+      "selection": {
+        "projectId": 1,
+        "segment": 1,
+        "method": "ordinary",
+        "metric": "cost",
+        "primaryMetric": "cost",
+        "placements": [],
+        "groups": [],
+        "excluded": [],
+        "source": "workspace"
+      },
+      "analysis": {
+        "state": "current",
+        "coverage": {
+          "segment": 1,
+          "source": "workspace",
+          "method": "ordinary",
+          "analysisMetric": "cost",
+          "aggregation": "workspace",
+          "period": {
+            "start": "2025-01-05",
+            "through": "2025-01-07",
+            "excludedCount": 0
+          },
+          "expected": {
+            "pre": 0,
+            "post": 3
+          },
+          "baselineDays": 0,
+          "pairedDays": 3,
+          "pairedThrough": "2025-01-07",
+          "required": 1,
+          "comparable": true,
+          "incomplete": false,
+          "failed": false,
+          "allocation": "unknown",
+          "gaps": []
+        },
+        "summary": {
+          "scale": "raw",
+          "relativeUnit": "percent",
+          "comparisons": [
+            {
+              "control": 1,
+              "treatment": 1,
+              "controlValue": 18,
+              "treatmentValue": 27,
+              "relative": 50
+            }
+          ]
+        }
+      }
+    },
+    "exploratory": {
+      "selection": {
+        "projectId": 1,
+        "segment": 1,
+        "method": "ordinary",
+        "metric": "cost",
+        "primaryMetric": "cost",
+        "placements": [],
+        "groups": [],
+        "excluded": [
+          "2025-01-06"
+        ],
+        "source": "workspace"
+      },
+      "analysis": {
+        "state": "exploratory",
+        "selectedCoverage": {
+          "segment": 1,
+          "source": "workspace",
+          "method": "ordinary",
+          "analysisMetric": "cost",
+          "aggregation": "workspace",
+          "period": {
+            "start": "2025-01-05",
+            "through": "2025-01-07",
+            "excludedCount": 1
+          },
+          "expected": {
+            "pre": 0,
+            "post": 2
+          },
+          "baselineDays": 0,
+          "pairedDays": 2,
+          "pairedThrough": "2025-01-07",
+          "required": 1,
+          "comparable": true,
+          "incomplete": false,
+          "failed": false,
+          "allocation": "unknown",
+          "gaps": []
+        },
+        "summary": {
+          "scale": "raw",
+          "relativeUnit": "percent",
+          "comparisons": [
+            {
+              "control": 1,
+              "treatment": 1,
+              "controlValue": 12,
+              "treatmentValue": 21,
+              "relative": 75
+            }
+          ]
+        },
+        "defaultAnalysis": {
+          "state": "current",
+          "coverage": {
+            "segment": 1,
+            "source": "workspace",
+            "method": "ordinary",
+            "analysisMetric": "cost",
+            "aggregation": "workspace",
+            "period": {
+              "start": "2025-01-05",
+              "through": "2025-01-07",
+              "excludedCount": 0
+            },
+            "expected": {
+              "pre": 0,
+              "post": 3
+            },
+            "baselineDays": 0,
+            "pairedDays": 3,
+            "pairedThrough": "2025-01-07",
+            "required": 1,
+            "comparable": true,
+            "incomplete": false,
+            "failed": false,
+            "allocation": "unknown",
+            "gaps": []
+          },
+          "summary": {
+            "scale": "raw",
+            "relativeUnit": "percent",
+            "comparisons": [
+              {
+                "control": 1,
+                "treatment": 1,
+                "controlValue": 18,
+                "treatmentValue": 27,
+                "relative": 50
+              }
+            ]
+          }
+        }
+      }
+    },
+    "did": {
+      "selection": {
+        "projectId": 1,
+        "segment": 1,
+        "method": "did",
+        "metric": "cost",
+        "primaryMetric": "cost",
+        "placements": [],
+        "groups": [],
+        "excluded": [],
+        "source": "workspace"
+      },
+      "analysis": {
+        "state": "current",
+        "coverage": {
+          "segment": 1,
+          "source": "workspace",
+          "method": "did",
+          "analysisMetric": "cost",
+          "aggregation": "workspace",
+          "period": {
+            "start": "2025-01-01",
+            "through": "2025-01-07",
+            "excludedCount": 1,
+            "baselineEnd": "2025-01-03",
+            "intervention": "2025-01-04"
+          },
+          "expected": {
+            "pre": 3,
+            "post": 3
+          },
+          "baselineDays": 3,
+          "pairedDays": 3,
+          "pairedThrough": "2025-01-07",
+          "required": 1,
+          "comparable": true,
+          "incomplete": false,
+          "failed": false,
+          "allocation": "unknown",
+          "gaps": []
+        },
+        "summary": {
+          "scale": "raw",
+          "relativeUnit": "percent",
+          "comparisons": [
+            {
+              "control": 1,
+              "treatment": 1,
+              "reference": 6,
+              "effect": 0,
+              "relative": 0
+            }
+          ]
+        }
+      }
+    }
+  }
+}
