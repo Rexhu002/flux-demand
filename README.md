@@ -1,4 +1,10 @@
-# 流策需求空间 · 公司服务器部署
+# 流策 · 广告策略工作台
+
+围绕一个需求写方案、排期、核对实验、记录决定，再把有依据的结论带进下次汇报。已有能力见 [Workspace 接入与验收](scripts/workspace-v3.md)。
+
+**下一步**　让网页、对话和后台复核接着做同一件事。看[交互提案与模拟原型](docs/design/one-project.md) · [方向变化与理由](docs/product-decisions.md) · [参与讨论和认领任务](https://github.com/Rexhu002/flux-demand/issues/44)。这是规划，原型不代表已发布功能。
+
+## 公司服务器部署
 
 工作台使用单个共享数据库。需求、绝对优先级、排期、实验数据、SID 历史、变更日志、经营日报和工具链接写入服务器。列宽仍按浏览器保存。经营监控在空库时展示标注为模拟的经营数据，覆盖截至昨日的近 60 天。导入首批经营日报后自动使用真实数据。正式工作报告仅使用已导入的经营数据。模拟 Hive 数据可在演示模式中查看。
 
@@ -10,7 +16,7 @@
 
 [Codex 接手](https://github.com/Rexhu002/flux-demand/blob/main/AGENTS.md) · [提交 PR](https://github.com/Rexhu002/flux-demand/blob/main/CONTRIBUTING.md) · [架构与测试](https://github.com/Rexhu002/flux-demand/blob/main/ARCHITECTURE.md) · [业务规则](https://github.com/Rexhu002/flux-demand/blob/main/BUSINESS_RULES.md) · [任务分工](https://github.com/Rexhu002/flux-demand/blob/main/ROADMAP.md) · [更新记录](https://github.com/Rexhu002/flux-demand/blob/main/CHANGELOG.md)
 
-**本地 Codex 和 Antigravity 接手**　请在 Git 源码根目录先看本次检出中的 [AGENTS.md](AGENTS.md) 和 [HANDOFF.md](HANDOFF.md)，或执行 `node tools/handoff.mjs`。开发分支与上方指向主干的文档可能不同。产品方向和历史取舍见[长期决策](docs/product-decisions.md)。
+**开发者接手**　从当前检出的 [AGENTS.md](AGENTS.md) 和 [路线图](ROADMAP.md) 确认任务。前端接续已有工作时核对 [HANDOFF.md](HANDOFF.md) 的分支与时间。用 `node tools/handoff.mjs maintenance` 查各模块最近交付。开发分支与上方主干文档可能不同。
 
 开发任务从已核实的基线开独立分支，交付 PR。维护者统一集成和发布。公司部署使用经过校验的稳定版。开发交接文件与工具只在源码中提供，安装包不依赖它们或 GitHub。
 
