@@ -432,6 +432,7 @@ globalThis.ProjectInbox=(()=>{
       modal=document.createElement('dialog');modal.id='project-inbox';modal.setAttribute('aria-labelledby','pi-title');
       document.body.append(modal);
       modal.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+      globalThis.addEventListener?.('hashchange',()=>{if(modal?.open&&!busy){chat?.cancel();modal.close();}});
       modal.onclick=e=>{
         const button=e.target.closest('button[type=button]');
         if(!button||busy||button.closest('.pc-shell'))return;
