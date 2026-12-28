@@ -205,6 +205,10 @@ export async function workspacePreview(db,scope,thread,input,turns){
   evidence.historyTurns=history.length/2;
   const prompt={model,question,context,history};
   if(JSON.stringify(prompt).length>16000)fail(400,'本轮上下文过长，请减少引用或项目。');
-  const token=await agentDigest(globalThis.ProjectDocs.stable([scope.company,scope.principal,thread.id,thread.revision,prompt,evidence]));
+  const proof=[scope.company,scope.principal,thread.id,thread.revision,prompt,evidence];
+  // A first turn also confirms the private material that will be saved.
+  // None of these extra fields go to the model.
+  if(input.opening)proof.push('opening-v1',input.issuedAt,input.opening,work);
+  const token=await agentDigest(globalThis.ProjectDocs.stable(proof));
   return {prompt,token,evidence};
 }

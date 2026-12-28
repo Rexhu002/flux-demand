@@ -333,6 +333,10 @@ test('a person can discuss filtered and default observations, then separately co
   assert.match(cli.text(),/核对异常日和样本结构/);
   assert.equal((await h.api('/api/workspace-prds?projectId=1')).items[0].version,1);
   const {id,revision}=cli.calls.at(-1).body;
+  const resumed=openDesk();
+  await resumed.run('resume',id);
+  assert.match(resumed.text(),/普通实验 · 消耗[\s\S]*默认范围[\s\S]*配对 3\/3 天[\s\S]*探索范围[\s\S]*配对 2\/2 天/);
+  assert.doesNotMatch(resumed.text(),/数据或口径已有变化|\[object Object\]/);
   const save=openDesk('SAVE');
   await save.run('append-turn','1','plan','1',id,String(revision+1),'--confirm');
   const {document}=await h.api('/api/workspace-projects?view=document&projectId=1&id=plan&version=2');
@@ -381,4 +385,66 @@ test('review runs offline against a stored quote and separates model consent fro
   assert.equal(saved.version,3);
   assert.match(saved.body,/按素材核对线索[\s\S]*\+50\.00%/);
   assert.doesNotMatch(saved.body,/这是私人判断|reviewKey/);
+});
+
+test('cancel three interpretations then return by project, read current coverage and spot changes to an old answer',async t=>{
+  const h=await historyFixture(t,{env:{ONE_API_BASE_URL:'https://model.example',ONE_API_KEY:'mock'}});
+  await h.save({...experiment({did:false,last:7}),projectDocs:[doc]});
+  const openDesk=personalDesk(h),args=['interpret','1','demo','配对天数够了吗'];
+  const gateway=t.mock.method(globalThis,'fetch',async(url,init)=>Response.json(init.body?
+    {choices:[{message:{content:'先核对数据'}}]}:{data:[{id:'demo'}]}));
+  for(let i=0;i<3;i++){
+    const cli=openDesk('no');
+    await cli.run(...args);
+    assert.match(cli.text(),/未新建会话/);
+    assert.deepEqual(cli.calls.map(c=>c.body.op),['preview']);
+  }
+  assert.equal(gateway.mock.callCount(),0);
+  assert.equal(h.select('SELECT * FROM workspace_threads').length,0);
+  const cli=openDesk('SEND');
+  await cli.run(...args);
+  assert.deepEqual(cli.calls.map(c=>c.body.op),['preview','ask']);
+  const {id}=cli.calls.at(-1).body;
+  const list=openDesk();
+  await list.run('sessions','1');
+  assert.match(list.text(),new RegExp('实验解读.*resume '+id));
+  assert.doesNotMatch(list.text(),/先核对数据|配对天数够了吗/);
+  await h.save({...experiment({did:false,last:8,end:8}),projectDocs:[doc]});
+  const back=openDesk();
+  await back.run('resume',id);
+  assert.match(back.text(),/当前核对[\s\S]*配对 4\/4 天[\s\S]*当时依据[\s\S]*数据或口径已有变化[\s\S]*配对 3\/3 天[\s\S]*历史回答[\s\S]*先核对数据/);
+  assert.doesNotMatch(back.text(),/fixture-sid|按素材核对|mock-key|dataVersion|armVersion|undefined/);
+  assert.equal(gateway.mock.callCount(),2);
+  assert.ok([...list.calls,...back.calls].every(c=>c.init.method==='GET'));
+});
+
+test('sessions and resume preserve project scope, pinned files, draft and note pagination without writes',async t=>{
+  const h=await historyFixture(t),cli=personalDesk(h);
+  await h.save(project(1));
+  await h.save(project(2));
+  const path='/api/workspace-threads',files='/api/workspace-files';
+  const {file}=await h.api(files,{op:'save',name:'测试.md',text:'切勿展示正文'},201);
+  const {thread:{id}}=await h.api(path,{op:'create',title:'我的\n复核',work:{projectIds:[1],draft:'内部草稿',nextStep:'下周复查',
+    documents:[{projectId:1,id:'plan',version:1}],files:[{id:file.id,version:1}]}},201);
+  await h.api(path,{op:'create',title:'其他项目',work:{projectIds:[2]}},201);
+  await h.api(files,{op:'save',id:file.id,baseVersion:1,name:'测试.md',text:'新正文'},201);
+  for(let i=1;i<=21;i++)await h.api(path,{op:'note',id,revision:i,eventId:'t'+i,question:'笔记第'+i+'条'});
+  const list=cli();
+  await list.run('sessions','1');
+  assert.match(list.text(),/我的 复核/);
+  assert.doesNotMatch(list.text(),/其他项目|内部草稿|下周复查/);
+  const back=cli();
+  await back.run('resume',id);
+  assert.match(back.text(),/策略方案[\s\S]*已更新至 v2[\s\S]*内部草稿[\s\S]*下周复查[\s\S]*笔记第21条/);
+  assert.match(back.text(),new RegExp('resume '+id+' 3'));
+  assert.doesNotMatch(back.text(),/笔记第1条|切勿展示正文|新正文|按素材核对/);
+  const earlier=cli();
+  await earlier.run('resume',id,'3');
+  assert.match(earlier.text(),/笔记第1条/);
+  assert.doesNotMatch(earlier.text(),/笔记第2条|更早的回合/);
+  await assert.rejects(cli('SAVE').run('resume',id,'--confirm'),/只读/);
+  await h.api(files,{op:'delete',id:file.id,baseVersion:2});
+  const gone=cli();
+  await gone.run('resume',id);
+  assert.match(gone.text(),/原版本不可用/);
 });

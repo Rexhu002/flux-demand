@@ -295,3 +295,76 @@ test('wrong body shape, forged author/model results, credentials and non-JSON mu
   assert.equal((await send({'Content-Type':'application/json','sec-fetch-site':'cross-site'})).status,403);
   assert.equal(h.select('SELECT count(*) n FROM workspace_turns')[0].n,0);
 });
+
+async function prepareFirst(h,opening={title:'首轮复核',work:{draft:'私人草稿'}}){
+  const request={opening,model:'one',question:'复核本轮的依据'};
+  const {approval,prompt}=await h.call({op:'preview',...request});
+  return {prompt,send:{op:'ask',...request,...approval,revision:1,eventId:crypto.randomUUID()}};
+}
+
+test('first preview is stateless and pins private work, project, company, principal and expiry before any model call',async t=>{
+  const calls=gateway(t),h=await setup(t);
+  await h.save(project());
+  await h.save(project(),'west');
+  const opening={title:'复核',work:{projectIds:[1],draft:'未分享的草稿',nextStep:'回访'}};
+  const {prompt,send}=await prepareFirst(h,opening);
+  assert.doesNotMatch(JSON.stringify(prompt),/未分享的草稿|回访/);
+  assert.equal(h.select('SELECT id FROM workspace_threads').length,0);
+  const noHistory={op:'preview',opening,question:send.question,model:send.model};
+  for(const extra of [{includeHistory:true},{id:send.id,revision:1},{opening:{archived:true}}])
+    await h.call({...noHistory,...extra},400);
+  await h.call(send,403,'default',member);
+  await h.call(send,409,'default',{...owner,subject:'other'});
+  await h.call(send,409,'west');
+  await h.call({...send,revision:2},400);
+  for(const edit of [{token:'changed'},{opening:{...opening,title:'另一轮'}},{model:'two'},
+    {opening:{...opening,work:{...opening.work,draft:'另一个私有版本'}}},{question:'换个问题'}])
+    await h.call({...send,...edit},409);
+  const clock=t.mock.method(Date,'now',()=>send.issuedAt+900001);
+  await h.call(send,409);
+  clock.mock.restore();
+  await h.save(project(1,{title:'新的项目版本'}));
+  await h.call(send,409);
+  assert.equal(calls.length,0);
+  assert.equal(h.select('SELECT id FROM workspace_threads').length,0);
+});
+
+test('two first-turn submissions reserve once, only one reaches the model, retry recovers the saved answer',async t=>{
+  const h=await setup(t);
+  let send;
+  const calls=gateway(t,async request=>{
+    if(request)await h.call(send,409);
+  });
+  ({send}=await prepareFirst(h));
+  const saved=await h.call(send);
+  assert.equal(saved.revision,2);
+  assert.equal(saved.replayed,false);
+  const retry=await h.call(send);
+  assert.equal(retry.replayed,true);
+  assert.equal(retry.turn.answer,saved.turn.answer);
+  await h.call({...send,question:'改写已收录问题'},409);
+  await h.call({...send,eventId:crypto.randomUUID()},409);
+  const resumed=await h.read(send.id);
+  assert.equal(resumed.thread.work.draft,'私人草稿');
+  assert.equal(resumed.turns.length,1);
+  assert.equal(calls.length,2);
+  assert.doesNotMatch(JSON.stringify(calls),/私人草稿/);
+});
+
+test('failed first send discards only its reservation, retaining explicit drafts and concurrent edits',async t=>{
+  const h=await setup(t,{});
+  const original=await h.create({draft:'已有草稿'});
+  const {send}=await prepareFirst(h);
+  await h.call(send,503);
+  await h.read(send.id,'',404);
+  assert.equal((await h.read(original.id)).thread.work.draft,'已有草稿');
+  Object.assign(h.env,configured);
+  gateway(t,async request=>{
+    if(request)await h.call({op:'update',id:send.id,revision:1,work:{draft:'另一个窗口的手动修改'}});
+  });
+  await h.call(send,409);
+  const resumed=await h.read(send.id);
+  assert.equal(resumed.thread.work.draft,'另一个窗口的手动修改');
+  assert.equal(resumed.turns.length,0);
+  assert.equal(h.select('SELECT lease FROM workspace_threads WHERE id=?',send.id)[0].lease,null);
+});
