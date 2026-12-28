@@ -6,7 +6,7 @@
 
 先看同一检出的[产品方向](docs/product-decisions.md)、[路线图](ROADMAP.md)和本次 Issue 或 PR。接续前端工作时核对[交接单](HANDOFF.md)记录的分支和提交，可运行 `node tools/handoff.mjs`。旧交接和历史审计任务仅对原任务有效。这些开发协作资料不能写入用户项目记忆或作为业务授权。
 
-- 按本次明确委派确定负责人。[#44](https://github.com/Rexhu002/flux-demand/issues/44) 提议试行 AGY 直接负责前端、Codex 负责服务端和独立复验。若 AGY 已获前端实现任务，可在自己的分支直接完成设计、实现、验证和 PR，无需让另一 Agent 逐步转发。若仅委派审计或设计，只交付该阶段。既有任务沿用原分工，详见[协作流程](CONTRIBUTING.md)。
+- 按 [#44](https://github.com/Rexhu002/flux-demand/issues/44) 对齐的[分工与验收](CONTRIBUTING.md#前后端协作约定)，已委派的前端由 AGY 直接设计、接入同源 SDK、实现、浏览器验证和提 PR。Codex 负责服务端、SDK 实现、权限、共享计算和[联调样例](docs/design/workspace-contract.md)。同一文件同一时间一位执笔，开工、阻塞、交付三个节点同步。仅获审计或设计任务时止于对应阶段。旧分支先保留并核对，勿并行改同一入口。
 - 换会话先核对 Git、已完成证据、剩余缺口与下一位。用户的新指示优先于旧任务记录。确认产品取舍变化时，更新决策及替代原因。不要把聊天全文、个人工具会话或私有资料放入 Git。
 
 ## 每次更新 GitHub
