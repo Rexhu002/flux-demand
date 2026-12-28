@@ -117,12 +117,13 @@ globalThis.ProjectWriter=(()=>{
   }
   function reader(row,d,locked){
     return '<div class="vw-tools"><span>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+'</span><div>'+
+      (!demoMode&&!d.archived?'<button type="button" class="v-link" data-vw="quote-review">核对实验引用</button>':'')+
       (globalThis.ProjectHistory?.shared(row)?'<button type="button" class="v-link" data-open-editions aria-expanded="false">版本留存</button>':'')+
       (d.previous?act('previous','上一版','v-link'):'')+act('download','下载 MD','v-link')+
       (!locked&&!d.archived&&row.visibility!=='private'&&row.state!=='已结束'?
         act('follow',icon('flag')+' 记录跟进','outline'):'')+
       (!locked?act('archive',d.archived?'恢复文档':'归档','v-link')+(!d.archived?act('edit','编辑','primary'):''):'')+
-      '</div></div><section data-editions hidden class="vh-editions" aria-live="polite"></section>'+
+      '</div></div><section data-quote-review hidden class="vw-quote-review" aria-live="polite"></section><section data-editions hidden class="vh-editions" aria-live="polite"></section>'+
       (globalThis.ProjectLineage?.citationSlot(row,d)||'')+ProjectExtract.panel(row,d,locked)+article(d,row);
   }
   function editor(row,d,draft){
@@ -367,6 +368,110 @@ globalThis.ProjectWriter=(()=>{
     const citations=ProjectCitations.mount(host,row);
     globalThis.ProjectEditions?.mount(host,row,d,article,citations);
     globalThis.ProjectLineage?.mountReferences(host,row,null,citations.initial);
+    const quoteBox=host.querySelector('[data-quote-review]');
+    let wsClientPromise=null;
+    const loadWsClient=async()=>{
+      if(demoMode)return null;
+      if(!wsClientPromise){
+        wsClientPromise=import('/api/workspace-client.mjs').then(m=>typeof m?.workspaceClient==='function'?m.workspaceClient({company:companyId}):null).catch(()=>null);
+      }
+      return wsClientPromise;
+    };
+    const renderQuoteStatus=(html,isWarn=false)=>{
+      if(!quoteBox)return;
+      quoteBox.hidden=false;
+      quoteBox.className='vw-quote-review'+(isWarn?' is-warn':'');
+      quoteBox.innerHTML=html;
+    };
+    const runQuoteCheck=async(autoMode=false)=>{
+      if(!quoteBox||!d||d.archived||demoMode)return;
+      const ws=await loadWsClient();
+      if(!ws||typeof ws.checkPrdAnalyses!=='function'){
+        if(!autoMode)renderQuoteStatus('<div class="vw-qr-head"><strong>实验引用核对</strong><button type="button" class="v-link" data-qr-close>收起</button></div><p>当前服务暂未提供同源实验引用核对接口。</p>');
+        return;
+      }
+      if(!autoMode)renderQuoteStatus('<div class="vw-qr-head"><strong>正在核对本文实验引用…</strong></div>');
+      let check;
+      try{check=await ws.checkPrdAnalyses({projectId:row.id});}
+      catch(error){
+        if(!autoMode)renderQuoteStatus('<div class="vw-qr-head"><strong>实验引用核对</strong><button type="button" class="v-link" data-qr-close>收起</button></div><p>'+esc(error.message||'暂时无法核对实验引用。')+'</p>');
+        return;
+      }
+      if(!quoteBox.isConnected)return;
+      const items=(check.items||[]).filter(entry=>entry.id===d.id);
+      const changed=items.filter(entry=>entry.state==='changed');
+      if(!items.length){
+        if(!autoMode)renderQuoteStatus('<div class="vw-qr-head"><strong>实验引用核对</strong><button type="button" class="v-link" data-qr-close>收起</button></div><p>本文未识别到带「数据版本」标记的实验引用。</p>');
+        return;
+      }
+      if(!changed.length){
+        if(autoMode)return;
+        const summary=items.map(i=>i.state==='current'?'第 '+i.line+' 行：当前结果与原引用一致':('第 '+i.line+' 行：'+(i.message||i.state))).join('；');
+        renderQuoteStatus('<div class="vw-qr-head"><strong>实验引用已是最新</strong><button type="button" class="v-link" data-qr-close>收起</button></div><p>'+esc(summary)+'</p>');
+        return;
+      }
+      const first=changed[0];
+      if(autoMode){
+        renderQuoteStatus('<div class="vw-qr-head"><strong>检测到 '+changed.length+' 处实验引用已随数据订正变化</strong><div><button type="button" class="outline" data-qr-inspect>查看前后对照</button><button type="button" class="v-link" data-qr-close>收起</button></div></div><p>原方案记录的实验口径已有新数据，不会自动覆盖正文；请核对前后差异后由本人决定是否更新。</p>',true);
+        quoteBox.querySelector('[data-qr-inspect]')?.addEventListener('click',()=>void runQuoteCheck(false));
+        quoteBox.querySelector('[data-qr-close]')?.addEventListener('click',()=>{quoteBox.hidden=true;});
+        return;
+      }
+      if(!first.review||typeof ws.reviewPrdAnalysis!=='function'){
+        renderQuoteStatus('<div class="vw-qr-head"><strong>检测到实验引用已变化</strong><button type="button" class="v-link" data-qr-close>收起</button></div><p>原口径结果已变化，请结合「实验数据」页核对最新数值后手动更新。</p>',true);
+        return;
+      }
+      let review;
+      try{review=await ws.reviewPrdAnalysis(first.review);}
+      catch(error){
+        renderQuoteStatus('<div class="vw-qr-head"><strong>实验引用对照</strong><button type="button" class="v-link" data-qr-close>收起</button></div><p>'+esc(error.message||'未能读取前后对照，请刷新后重试。')+'</p>',true);
+        return;
+      }
+      if(!quoteBox.isConnected)return;
+      const ranges=(review.comparison?.ranges||[]).map(r=>{
+        const title=r.range==='exploratory'?'探索性筛选（不替代默认放量依据）':'默认范围';
+        const badge=r.changed?'<span class="vw-qr-badge is-changed">结果有变化</span>':'<span class="vw-qr-badge">显示数值未变</span>';
+        const before=(r.before||[]).map(l=>'<div>'+esc(l)+'</div>').join('');
+        const after=(r.after||[]).map(l=>'<div>'+esc(l)+'</div>').join('');
+        return '<div class="vw-qr-range"><div class="vw-qr-rhead"><strong>'+esc(title)+'</strong>'+badge+'</div>'+
+          '<div class="vw-qr-cols"><div><small>原方案引用（v'+esc(String(review.target.priorVersion))+'）</small>'+before+'</div>'+
+          '<div><small>最新入库结果（'+esc(review.comparison.asOf||'')+'）</small>'+after+'</div></div></div>';
+      }).join('');
+      renderQuoteStatus('<div class="vw-qr-head"><strong>实验引用前后对照 · 第 '+esc(String(review.comparison?.segment||1))+' 段</strong><button type="button" class="v-link" data-qr-close>收起</button></div>'+
+        ranges+'<div class="vw-qr-actions">'+(!locked?'<button type="button" class="outline" data-qr-preview>预览更新正文</button>':'')+
+        '<small>仅替换核对过的确定性实验段落，保留您的文字结论与历史版本。</small></div><div data-qr-proposal></div>',true);
+      quoteBox.querySelector('[data-qr-close]')?.addEventListener('click',()=>{quoteBox.hidden=true;});
+      const previewBtn=quoteBox.querySelector('[data-qr-preview]');
+      const propBox=quoteBox.querySelector('[data-qr-proposal]');
+      previewBtn?.addEventListener('click',async()=>{
+        previewBtn.disabled=true;
+        const edit={projectId:row.id,change:{operation:'refresh',id:review.target.id,version:review.target.version,priorVersion:review.target.priorVersion,reviewKey:review.target.reviewKey}};
+        try{
+          const proposal=await ws.previewPrd(edit);
+          if(!propBox.isConnected)return;
+          const summaryLines=(proposal.preview?.changes||proposal.preview?.summary||[]).map(s=>'<li>'+esc(typeof s==='string'?s:JSON.stringify(s))+'</li>').join('');
+          propBox.innerHTML='<div class="vw-qr-preview"><p><strong>更新预览就绪</strong>（确认后将保存为新版本，不覆盖历史版本；若期间有人改稿将自动拦截）</p>'+
+            (summaryLines?'<ul>'+summaryLines+'</ul>':'')+'<div class="vw-qr-actions"><button type="button" class="primary" data-qr-apply>确认保存为新版本</button><button type="button" class="v-link" data-qr-cancel>取消</button></div></div>';
+          propBox.querySelector('[data-qr-cancel]')?.addEventListener('click',()=>{propBox.innerHTML='';previewBtn.disabled=false;});
+          const applyBtn=propBox.querySelector('[data-qr-apply]');
+          applyBtn?.addEventListener('click',async()=>{
+            applyBtn.disabled=true;
+            try{
+              await ws.applyPrd({...edit,approval:proposal.approval,confirmed:true,eventId:'ui-qr-'+activityUuid()});
+              toast('已按最新实验结果更新方案并保留历史版本');
+              await ProjectSpace.reload(row,()=>true);
+            }catch(err){
+              propBox.innerHTML='<p class="exp-error" role="alert">'+esc(err.status===409?'文档或数据在确认期间已变化，旧预览已失效，请重新核对最新版本。':(err.message||'保存未完成，请重试。'))+'</p>';
+              previewBtn.disabled=false;
+            }
+          });
+        }catch(err){
+          propBox.innerHTML='<p class="exp-error" role="alert">'+esc(err.status===409?'文档或数据已变化，请重新核对最新版本。':(err.message||'未能生成更新预览。'))+'</p>';
+          previewBtn.disabled=false;
+        }
+      });
+    };
+    if(!demoMode&&d&&!d.archived&&d.body?.includes('数据版本'))void runQuoteCheck(true);
     const slot=d?.id||id,key=draftKey(row,slot);
     let base=d?.version||0,basis;
     function fields(form){
@@ -493,6 +598,7 @@ globalThis.ProjectWriter=(()=>{
     host.onclick=async e=>{
       const a=e.target.closest('[data-vw]')?.dataset.vw;
       if(!d||!a||saving||host.querySelector('form'))return;
+      if(a==='quote-review'){void runQuoteCheck(false);return;}
       if(a==='download'){
         const url=URL.createObjectURL(new Blob(['# '+d.title+'\n\n'+d.body],{type:'text/markdown;charset=utf-8'}));
         const link=document.createElement('a');link.href=url;link.download=d.title.replace(/[\\/:*?"<>|]/g,'-')+'.md';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

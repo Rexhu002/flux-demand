@@ -220,15 +220,18 @@ function projectMetricChange(item,key){
   const value=Number.isFinite(change)?change:net?.effect;
   const formatted=Number.isFinite(change)?summaryPercent(change):Number.isFinite(value)?
     groupNumber(value,({cost:' 元',cpa:' 元',ctr:' 个百分点',cvr:' 个百分点'})[key]||' 次',true):'—';
-  return {formatted,direction:value>0?'up':value<0?'down':'flat',absolute:!!net&&!Number.isFinite(change)};
+  const cost=/^(cpa|acp)$/i.test(String(key||''));
+  const direction=value>0?(cost?'down':'up'):value<0?(cost?'up':'down'):'flat';
+  return {formatted,direction,cost,rawValue:value,absolute:!!net&&!Number.isFinite(change)};
 }
 function projectComparisons(run,stage,method,candidates){
   const did=method==='did',coverage=projectCoverage(run,stage,method,candidates);
   const metric=experimentMetricSpec(run);
   const source=run.aggregation==='workspace'?'工作区数据':'外部取数';
   const metricCell=(item,key)=>{
-    const {formatted,direction}=projectMetricChange(item,key);
-    return '<span>'+esc(poolCountLabels[key]||poolMetricNames[key])+' <b class="exp-delta-'+direction+'">'+esc(formatted)+'</b></span>';
+    const {formatted,direction,cost,rawValue}=projectMetricChange(item,key);
+    const hint=cost&&Number.isFinite(rawValue)&&rawValue!==0?(rawValue<0?' ↓':' ↑'):'';
+    return '<span>'+esc(poolCountLabels[key]||poolMetricNames[key])+' <b class="exp-delta-'+direction+(cost?' exp-cost-metric':'')+'"'+(cost&&rawValue?' title="'+(rawValue<0?'成本下降（正向）':'成本上升（风险）')+'"':'')+'>'+esc(formatted+hint)+'</b></span>';
   };
   const entries=candidates.map((item,i)=>{
     const keys=[...new Set([metric.key,'cost','click','deep','ctr','cvr','cpa'])];

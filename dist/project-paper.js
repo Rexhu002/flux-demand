@@ -234,6 +234,26 @@ globalThis.ProjectPaper=(()=>{
     if(!store.current()||data.version!==store.expected||data.personal!==false||data.archived!==false||
        !Array.isArray(data.items)||!Array.isArray(data.feedback)||!now||paper.mark!==mark(now))throw changed();
     const result=read(row,d,mode,ProjectWriter.docs(row),linked,data,batch,candidates);
+    if(mode==='sources'&&!demoMode&&d.body?.includes('数据版本')){
+      try{
+        const mod=await import('/api/workspace-client.mjs');
+        if(typeof mod?.workspaceClient==='function'){
+          const ws=mod.workspaceClient({company:typeof companyId==='string'?companyId:'default'});
+          const check=await ws.checkPrdAnalyses({projectId:row.id});
+          const items=(check?.items||[]).filter(entry=>entry.id===d.id);
+          if(items.length){
+            const changedItems=items.filter(entry=>entry.state==='changed');
+            result.notice=result.notice.replace('没有带版本的项目内引用。','').trim();
+            if(changedItems.length){
+              result.notice=(result.notice?result.notice+' ':'')+'检测到 '+changedItems.length+' 处实验引用已随数据订正变化，请在文档顶部点击「核对实验引用」查看前后对照并确认更新。';
+              result.lines=changedItems.map(i=>({title:'实验引用已变化 · 第 '+i.line+' 行',text:i.message||'原口径实验数据已订正，请核对前后差异后确认更新。',source:citation(d,i.line)}));
+            }else{
+              result.notice=(result.notice?result.notice+' ':'')+'已核对 '+items.length+' 处实验引用，当前结果与方案一致。';
+            }
+          }
+        }
+      }catch{}
+    }
     if(work)attachWork(result,row,d,workOf(row),data.workMark,writable(row),candidates);
     // Recreate the projection on each page. Keep only the current six
     // items and a fingerprint, never cache an unbounded answer in chat.

@@ -385,12 +385,17 @@ function reportTakeawayCard(title,delta,period,quality,basis,evidence=''){
 function reportCoreSection(scope,content){
   return '<section class="experiment-core"><h3>核心指标 · '+esc(scope)+'</h3>'+content+'</section>';
 }
+function isCostPolarityMetric(metric){
+  return /^(cpa|acp|转化成本)$/i.test(String(metric||'').trim());
+}
 function experimentChangeCell(value,unit='%',unavailable='—',metric='',annotation=''){
   if(!Number.isFinite(value))return '<td class="exp-delta-flat">'+esc(unavailable)+'</td>';
-  const direction=value>0?'up':value<0?'down':'flat';
+  const cost=isCostPolarityMetric(metric);
+  const direction=value>0?(cost?'down':'up'):value<0?(cost?'up':'down'):'flat';
   const text=value!==0&&Number(Math.abs(value).toFixed(2))===0?
     (value>0?'↑':'↓')+' <0.01'+unit:groupNumber(value,unit,true,metric);
-  return '<td class="exp-delta-'+direction+'">'+esc(text)+annotation+'</td>';
+  const costHint=cost&&value!==0?' <small class="exp-cost-hint">'+(value<0?'↓ 成本下降':'↑ 成本上升')+'</small>':'';
+  return '<td class="exp-delta-'+direction+(cost?' exp-cost-metric':'')+'">'+esc(text)+costHint+annotation+'</td>';
 }
 function experimentChangeTable(headers,rows,metric){
   return '<div class="monitor-scroll"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+

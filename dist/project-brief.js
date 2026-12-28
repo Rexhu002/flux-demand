@@ -879,6 +879,15 @@ globalThis.ProjectBrief=(()=>{
               failStale('原分析来源已停用或无可用分析，未自动切换其他问题。可查看全部题核对最新状态。','route',true);
               return;
             }
+            if(!demoMode&&(cards.length||action==='read'||selection)){
+              cards=[];selection=null;progress=null;range=null;next=null;mode='current';records=[];active='';
+              node.hidden=false;
+              node.innerHTML='<div class="v-line"><h2>Agent 分析</h2><div class="v-tools">'+btn('read','重新读取')+'</div></div>'+
+                '<div class="vb-stale-notice" role="status"><p>当前暂无可读取的分析应用（来源已停用或未授权），旧回执已清空。</p>'+
+                '<div class="vb-selection-actions"><a class="outline" href="#company/agent">前往接入管理</a>'+backTodayHtml()+'</div></div>';
+              scroller.refresh();
+              return;
+            }
             node.replaceChildren();node.hidden=true;return;
           }
           if(history){
