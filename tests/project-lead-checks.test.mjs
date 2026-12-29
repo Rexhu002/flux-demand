@@ -266,3 +266,164 @@ test('DID observations on the same question never displace ordinary evidence or 
   await submit(h,h.warehouse,'quality');
   assert.equal((await h.reader.leadChecks(id)).items[0].state,'different');
 });
+
+test('resume after a correction shows which source changed and why a previously different pair now matches',async t=>{
+  const h=await fixture(t),peer=link(h,await reader(h));
+  await h.command({op:'add',kind:'action',text:'复查中间日的有效线索'});
+  const [a,b]=await pair(h,'quality',x=>{align(x);x.leadDays[1].groups['arm-2'].valid=32;});
+  const old=(await h.reader.leadChecks(id)).items[0];
+  assert.equal(old.state,'different');assert.equal(old.recentChange,undefined);
+  const {id:updated}=await submit(h,h.report,'quality',align);
+  await pair(h,'other',align);
+  const before=h.sql('SELECT total_changes() n'),plain=await peer.resume(id);
+  const {leadChecks:checks,...memory}=await peer.resume(id,{includeChecks:true});
+  assert.deepEqual(plain,memory);assert.deepEqual(checks.counts,{matched:2});
+  assert.deepEqual(checks.changeCounts,{aligned:1});assert.deepEqual(checks.pathCounts,{unknown:2});
+  const [top,clean]=checks.items,c=top.recentChange;
+  assert.equal(top.question.id,'quality');assert.equal(clean.recentChange,undefined);
+  assert.equal(top.original.firstChange,null);assert.equal(top.original.pairedDays,3);
+  assert.equal(top.lineage.independence,'unknown');
+  assert.deepEqual([c.sourceIndex,c.previousState,c.currentState,c.kind,c.skippedRepeat,c.changedValues],
+    [0,'different','matched','aligned',false,1]);
+  assert.deepEqual([c.previousReceipt,c.receipt,c.peerReceiptAtChange],[a,updated,b]);
+  assert.deepEqual(c.firstChange,{date:day(6),armId:'arm-2',field:'valid',from:32,to:24,delta:-8});
+  assert.deepEqual(c.examplePair,{control:'arm-1',treatment:'arm-2',beforePct:13.4,afterPct:26});
+  assert.ok(Date.parse(c.previousAt)<=Date.parse(c.at));
+  assert.doesNotMatch(JSON.stringify(c),/secret|leadDays|不可转发|leadPathStamp|sid/i);
+  assert.deepEqual(top.sources.map(r=>r.receipt),[updated,b]);
+  assert.equal((await h.reader.evidence(id,a)).currentAttempt,false);
+  await assert.rejects(h.reader.compareLeads(id,{receipts:[a,b]}),{status:409});
+  assert.deepEqual(h.sql('SELECT total_changes() n'),before);
+  h.restart();
+  assert.deepEqual((await h.ws.leadChecks({projectId:1})).items.find(x=>x.question.id==='quality'),top);
+});
+
+test('a new discrepancy on a third arm keeps zero distinct from a missing CPA and never calls it resolved',async t=>{
+  const h=await fixture(t,{arms:3,places:['推荐卡','搜索']});
+  const aligned=x=>{align(x);for(const d of x.leadDays)d.groups['arm-3'].valid=24;};
+  const zero=x=>{align(x);for(const d of x.leadDays)d.groups['arm-3'].valid=0;};
+  const [a,b]=await pair(h,'quality',aligned);
+  const {id:b1}=await submit(h,h.warehouse,'quality',zero);
+  const first=(await h.reader.leadChecks(id)).items[0];
+  const c=first.recentChange;
+  assert.deepEqual([c.sourceIndex,c.kind,c.previousState,c.currentState,c.changedValues],[1,'diverged','matched','different',3]);
+  assert.deepEqual([c.previousReceipt,c.receipt,c.peerReceiptAtChange],[b,b1,a]);
+  assert.deepEqual(c.firstChange,{date:day(5),armId:'arm-3',field:'valid',from:24,to:0,delta:-24});
+  assert.deepEqual(c.examplePair,{control:'arm-1',treatment:'arm-3',beforePct:26,afterPct:null});
+  await submit(h,h.report,'quality',zero);
+  const fixed=(await h.reader.leadChecks(id)).items[0];
+  assert.equal(fixed.state,'missing_base');assert.equal(fixed.original.missingPairs,1);
+  assert.equal(fixed.recentChange.previousState,'different');assert.equal(fixed.recentChange.kind,'revised');
+  assert.equal(fixed.recentChange.examplePair.afterPct,null);
+});
+
+test('sequential updates use the pair that actually coexisted, allowing a single identical peer republication',async t=>{
+  const h=await fixture(t),get=async()=> (await h.reader.leadChecks(id)).items[0].recentChange;
+  await submit(h,h.report,'quality');
+  const [a,b]=await pair(h,'quality',align);
+  assert.equal(await get(),undefined,'there was no earlier two-source pair');
+  const {id:a1}=await submit(h,h.report,'quality');
+  const {id:b1}=await submit(h,h.warehouse,'quality',x=>{for(const d of x.leadDays)d.groups['arm-2'].valid=32;});
+  const aligned=await get();
+  assert.equal(aligned.kind,'aligned');assert.equal(aligned.previousState,'different');
+  assert.deepEqual([aligned.previousReceipt,aligned.receipt,aligned.peerReceiptAtChange],[b,b1,a1]);
+  assert.notEqual(aligned.peerReceiptAtChange,a);
+  const {id:a2}=await submit(h,h.report,'quality');
+  assert.deepEqual(await get(),{...aligned,skippedRepeat:true});
+  assert.equal((await h.reader.leadChecks(id)).items[0].sources[0].receipt,a2);
+  await submit(h,h.report,'quality');
+  assert.equal(await get(),undefined,'do not bridge multiple repeats on one side');
+});
+
+test('late arrivals never become a historical comparison and same-generation ties follow receipt order',async t=>{
+  const h=await fixture(t),base=Date.now()-120000;
+  const at=(offset,n)=>x=>{
+    x.generatedAt=new Date(base+offset).toISOString();
+    for(const d of x.leadDays)d.groups['arm-2'].valid=n;
+  };
+  const [a]=await pair(h,'quality',at(10,32),at(11,24));
+  const {id:a1}=await submit(h,h.report,'quality',at(50,24));
+  const first=await h.reader.leadChecks(id);
+  const {id:late}=await submit(h,h.report,'quality',at(40,19));
+  await submit(h,h.report,'quality',at(30,20));
+  const now=await h.reader.leadChecks(id,{revision:first.revision});
+  assert.deepEqual(now,first);assert.equal(now.items[0].recentChange.previousReceipt,a);
+  assert.equal((await h.reader.evidence(id,late)).currentAttempt,false);
+  const {id:a2}=await submit(h,h.report,'quality',at(50,21));
+  const c=(await h.reader.leadChecks(id)).items[0].recentChange;
+  assert.deepEqual([c.kind,c.previousReceipt,c.receipt,c.firstChange.delta],['diverged',a1,a2,-3]);
+});
+
+test('a prior gap, incompatible scope or changed method cannot explain a new match with historical numbers',async t=>{
+  const h=await fixture(t);
+  const cases=[
+    ['dates',b=>{b.scope.startDate=day(6);b.leadDays.shift();},'scope'],
+    ['different-weight',b=>{b.scope.aggregation='pooled_weighted';},'scope'],
+    ['watermark',pending,'coverage'],
+    ['no-days',b=>{delete b.leadDays;},'missing_daily'],
+    ['unclear',b=>{b.leadDays[1].duplicates=1;},'quality'],
+    ['new-skill',b=>{b.skill.version='0';},'method'],
+    ['new-source',b=>{b.provenance.provider='old-route';},'method']
+  ];
+  for(const [q,edit,reason] of cases){
+    const [a]=await pair(h,q,edit);
+    await submit(h,h.report,q,align);
+    const current=(await h.reader.leadChecks(id)).items[0];
+    assert.equal(current.state,'matched',q);
+    assert.deepEqual([current.recentChange.kind,current.recentChange.reason],['unavailable',reason],q);
+    assert.equal(JSON.stringify(current).includes(a),false,q);
+    assert.doesNotMatch(JSON.stringify(current.recentChange),/changedValues|firstChange|examplePair|previousReceipt|old-route/);
+  }
+  const summary=(await link(h,await reader(h)).resume(id,{includeChecks:true})).leadChecks;
+  assert.deepEqual(summary.changeCounts,{unavailable:cases.length});
+  assert.deepEqual(summary.counts,{matched:cases.length});
+  await submit(h,h.report,'dates',pending);
+  assert.equal((await h.reader.leadChecks(id)).items[0].recentChange,undefined);
+  await submit(h,h.warehouse,'new-source',x=>{x.skill.id='third';});
+  assert.equal((await h.reader.leadChecks(id)).items[0].recentChange,undefined);
+});
+
+test('registered path changes, withdrawn evidence and revoked grants invalidate historical hints with the page',async t=>{
+  const h=await fixture(t);
+  h.apps[0].leadSource={route:'agent',provider:'dashboard',skillId:'leads',skillVersion:'1',
+    definition:'qualified',attribution:'weekly',upstreams:['source-a-secret']};
+  const apply=()=>{h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(h.apps);};
+  apply();
+  await pair(h,'registered');
+  h.apps[0].leadSource.upstreams=['source-b-secret'];apply();
+  await submit(h,h.report,'registered',align);
+  const old=(await h.reader.leadChecks(id)).items[0];
+  assert.equal(old.state,'matched');assert.equal(old.recentChange.reason,'method');
+  assert.doesNotMatch(JSON.stringify(old),/secret|leadPathStamp/);
+  const [prior]=await pair(h,'withdrawn');
+  await submit(h,h.report,'withdrawn',align);
+  const first=await h.reader.leadChecks(id);
+  assert.equal(first.items[0].recentChange.previousReceipt,prior);
+  await h.db.batch([h.db.prepare('UPDATE project_analysis SET payload=NULL WHERE receipt=?').bind(prior)]);
+  await assert.rejects(h.reader.leadChecks(id,{revision:first.revision}),{status:409});
+  const second=await h.reader.leadChecks(id);
+  assert.deepEqual(second.items[0].sources,first.items[0].sources);
+  assert.equal(second.items[0].recentChange,undefined);
+  await submit(h,h.report,'withdrawn');
+  const diff=await h.reader.leadChecks(id);
+  assert.equal(diff.items[0].recentChange.kind,'diverged');
+  await h.toggle(h.apps[0],false);
+  await assert.rejects(h.reader.leadChecks(id,{revision:diff.revision}),{status:409});
+  const one=await h.reader.leadChecks(id);
+  assert.ok(one.items.every(i=>i.sourceCount===1&&!i.recentChange));
+  assert.doesNotMatch(JSON.stringify(one),/dashboard|模拟report|secret/);
+});
+
+test('the client accepts a legacy page but rejects conflicting status, historical pins and fabricated details',async t=>{
+  const h=await fixture(t);
+  await pair(h,'quality');await submit(h,h.report,'quality',align);
+  const r=await h.reader.leadChecks(id),item=r.items[0],c=item.recentChange;
+  const read=value=>link(h,h.apps[2],async()=>Response.json({...r,items:[{...item,recentChange:value}]})).leadChecks(id);
+  assert.equal((await read(undefined)).items[0].state,'matched');
+  for(const other of [{kind:'diverged'},{kind:'unavailable',reason:'unverified'},{sourceIndex:1},{currentState:'different'},
+    {receipt:c.previousReceipt},{peerReceiptAtChange:c.previousReceipt},{skippedRepeat:true},{at:'missing'},
+    {firstChange:{...c.firstChange,date:day(4)}},{firstChange:{...c.firstChange,delta:0}},
+    {examplePair:{...c.examplePair,afterPct:'unknown'}}]){
+    await assert.rejects(read({...c,...other}),/问题清单/);
+  }
+});

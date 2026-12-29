@@ -39,8 +39,9 @@ try{
   let web;
   if(process.argv.includes('--worker')){
     const worker=(await import('../dist/server/index.js')).default;
-    const env={...h.env,DB:h.db,FLOWDESK_OWNER_SUBJECT:'sample-owner'};
-    const send=(path,options,headers)=>worker.fetch(new Request('https://example.invalid'+path,{...options,headers:{...options.headers,...headers}}),env);
+    // A restarted host reopens the SQLite handle. Bind the active one on each request.
+    const env={...h.env,FLOWDESK_OWNER_SUBJECT:'sample-owner'};
+    const send=(path,options,headers)=>worker.fetch(new Request('https://example.invalid'+path,{...options,headers:{...options.headers,...headers}}),{...env,DB:h.db});
     web=workspaceClient({fetcher:(path,opts)=>send(path,opts,{'oai-authenticated-user-id':'sample-owner'})});
     assert.deepEqual((await web.leadChecks({projectId:1})).items,directory.items);
     assert.deepEqual(await web.compareLeads({report}),result);
@@ -73,6 +74,13 @@ try{
   await assert.rejects(h.reader.compareLeads('1',{receipts}),{status:409});
   const corrected=await h.reader.compareLeads('1');
   assert.equal(corrected.state,'matched');assert.equal(corrected.lineage.independence,'unknown');
+  const {items}=await h.reader.leadChecks('1');
+  assert.equal(items[0].recentChange.kind,'aligned');
+  assert.equal(items[0].recentChange.changedValues,3);
+  assert.equal(items[0].recentChange.examplePair.beforePct,-5.5);
+  assert.equal(items[0].recentChange.examplePair.afterPct,26);
+  assert.deepEqual((await h.ws.leadChecks({projectId:1})).items,items);
+  if(web)assert.deepEqual((await web.leadChecks({projectId:1})).items,items);
   if(opened){
     const {id,saved,reopened}=opened;
     await assert.rejects(h.ws.compareLeads({report:reopened,receipts}),{status:409});

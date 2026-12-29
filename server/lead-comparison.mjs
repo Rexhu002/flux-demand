@@ -45,14 +45,7 @@ function aggregate(a,dates){
   return {groups,pairs};
 }
 
-function compareWindow(left,right,start,through,excluded){
-  const dates=ordered([...left.byDate.keys()]).filter(d=>d>=start&&d<=through&&!excluded.includes(d));
-  const a=aggregate(left,dates),b=aggregate(right,dates);
-  const pairs=a.pairs.map(({control,treatment,effective})=>{
-    const other=b.pairs.find(p=>p.control===control&&p.treatment===treatment).effective;
-    const opposite=effective===null||other===null?null:effective<0&&other>0||effective>0&&other<0;
-    return {control,treatment,leftPct:effective,rightPct:other,opposite};
-  });
+function dailyChanges(left,right,dates){
   const changes=[];
   for(const d of dates)for(const armId of ordered(left.scope.armIds)){
     const l=left.byDate.get(d).groups[armId],r=right.byDate.get(d).groups[armId];
@@ -61,6 +54,18 @@ function compareWindow(left,right,start,through,excluded){
       changes.push({date:d,armId,field,left:l[field],right:r[field],delta:r[field]-l[field]});
     }
   }
+  return changes;
+}
+
+function compareWindow(left,right,start,through,excluded){
+  const dates=ordered([...left.byDate.keys()]).filter(d=>d>=start&&d<=through&&!excluded.includes(d));
+  const a=aggregate(left,dates),b=aggregate(right,dates);
+  const pairs=a.pairs.map(({control,treatment,effective})=>{
+    const other=b.pairs.find(p=>p.control===control&&p.treatment===treatment).effective;
+    const opposite=effective===null||other===null?null:effective<0&&other>0||effective>0&&other<0;
+    return {control,treatment,leftPct:effective,rightPct:other,opposite};
+  });
+  const changes=dailyChanges(left,right,dates);
   const missingBase=pairs.some(p=>p.opposite===null);
   const state=changes.length?'different':missingBase?'missing_base':'matched';
   const message=(changes.length?changes.length+' 处逐日差异，请先核对 '+changes[0].date+'。':'逐日基础量一致。')+
@@ -129,16 +134,24 @@ function evaluate(out,rows,places,selection,bad,apps){
       ...(adjusted?['探索范围只用于敏感性分析，原范围差异和正式复核保持不变。']:[])]};
 }
 
-// An earlier visible daily receipt can identify a topic even while both
-// replacements are pending. Only the newest attempt can supply numbers.
+// Only a receipt that was once newest on arrival can be a predecessor.
+// In descending generation order, a later-generated receipt with a lower
+// sequence already existed when this one arrived. Such late arrivals can
+// identify a lead topic but must never invent a change in its visible values.
 function leadHeads(checks=false){
+  const history=checks?`, effective AS (
+    SELECT seq,receipt,pos,eligible,lead(seq) OVER (PARTITION BY topic ORDER BY pos) prior_seq
+    FROM ranked WHERE earlier_arrival IS NULL OR seq<earlier_arrival
+  )`:'';
   return `, ranked AS (
-    SELECT seq,receipt,row_number() OVER (PARTITION BY topic ORDER BY generated_at DESC,seq DESC) pos
-      ${checks?',max(eligible) OVER (PARTITION BY topic) eligible':''} FROM allowed
-  ), heads AS MATERIALIZED (
-    SELECT r.seq,r.receipt,${checks?'r.eligible,':''}p.payload->>'$.question.id' qid,json_type(p.payload,'$.leadDays')='array' daily,
-      p.connector,p.payload->>'$.skill.id' skill
-    FROM ranked r JOIN project_analysis p ON p.seq=r.seq
+    SELECT seq,receipt,row_number() OVER timeline pos
+      ${checks?`,topic,max(eligible) OVER (PARTITION BY topic) eligible,
+        min(seq) OVER (timeline ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) earlier_arrival`:''}
+    FROM allowed WINDOW timeline AS (PARTITION BY topic ORDER BY generated_at DESC,seq DESC)
+  )${history}, heads AS MATERIALIZED (
+    SELECT r.seq,r.receipt,${checks?'r.eligible,r.prior_seq,':''}p.payload->>'$.question.id' qid,
+      json_type(p.payload,'$.leadDays')='array' daily,p.connector,p.payload->>'$.skill.id' skill
+    FROM ${checks?'effective':'ranked'} r JOIN project_analysis p ON p.seq=r.seq
     WHERE r.pos=1 AND json_type(p.payload,'$.scope.did') IS NULL AND json_type(p.payload,'$.question.id')='text'
   )`;
 }
@@ -174,6 +187,51 @@ export async function compareLeadSources(db,{company,apps=[],id,params,access,ar
   return evaluate(out,rows,JSON.parse(places),selection,bad,apps);
 }
 
+// Replay one preceding effective receipt per source in reverse arrival
+// order. Never compare both predecessors together unless that exact pair
+// was visible. A repeated publication of the same numbers may follow the
+// other side's change. Stop at the first gap or scope boundary.
+function recentChange(rows,places,bad,apps,original){
+  const active=[...rows];
+  let latest=original;
+  for(let step=0;step<2;step++){
+    const sourceIndex=active[0].seq>active[1].seq?0:1;
+    const head=active[sourceIndex],now=head.attempt;
+    if(!head.prior_payload)return;
+    const prior={receipt:head.prior_receipt,seq:head.prior_seq,status:head.prior_status,attempt:JSON.parse(head.prior_payload)};
+    const old=prior.attempt;
+    const blocked=(reason,message,mismatch)=>({kind:'unavailable',sourceIndex,reason,message,mismatch});
+    if(old.leadPathStamp!==now.leadPathStamp||old.skill.version!==now.skill.version||
+      old.provenance.provider!==now.provenance.provider)
+      return blocked('method','此路的取数来源、登记或方法版本已变，无法按同口径解释前后变化。');
+    active[sourceIndex]=prior;
+    const before=evaluate({},active,places,{excluded:[]},bad,apps);
+    if(!before.original)return blocked(before.reason,before.state==='not_comparable'?
+      '上次两路范围或口径不一致，不能判定数据被订正。':'上次两路缺少完整可信的逐日结果，无法比较前后变化。',before.mismatch);
+    const edits=dailyChanges(old,now,ordered(now.byDate.keys()));
+    if(!edits.length){
+      if(latest.state!==before.original.state)return;
+      latest=before.original;
+      continue;
+    }
+    const {date,armId,field,left:from,right:to,delta}=edits[0];
+    const pair=latest.pairs.find(p=>p.control===armId||p.treatment===armId);
+    const previous=before.original.pairs.find(p=>p.control===pair.control&&p.treatment===pair.treatment);
+    const key=sourceIndex===0?'leftPct':'rightPct';
+    const previousState=before.original.state;
+    const kind=previousState==='different'&&latest.state==='matched'?'aligned':
+      previousState==='matched'&&latest.state==='different'?'diverged':'revised';
+    return {kind,sourceIndex,previousState,currentState:latest.state,skippedRepeat:step===1,
+      previousReceipt:prior.receipt,receipt:head.receipt,peerReceiptAtChange:active[1-sourceIndex].receipt,
+      previousAt:old.receivedAt,at:now.receivedAt,changedValues:edits.length,
+      firstChange:{date,armId,field,from,to,delta},
+      examplePair:{control:pair.control,treatment:pair.treatment,beforePct:previous[key],afterPct:pair[key]},
+      message:({aligned:'上次有差异，本次逐日基础量一致。请复核引用旧数值的判断。',
+        diverged:'上次逐日基础量一致，本次出现差异。请先核对变化日期。',
+        revised:'同一来源的逐日基础量有变化。请复核引用旧数值的判断。'})[kind]};
+  }
+}
+
 const checksSize=8;
 
 // Project the exact same comparison as the two-receipt view. Keep evidence
@@ -191,6 +249,8 @@ function summarize(rows,places,bad,apps){
   const {state,reason,message,mismatch,lineage,allPlacements,original}=evaluate({},attempts,places,{excluded:[]},bad,apps);
   const item={...base,state,reason,message,mismatch,lineage};
   if(original){
+    const change=recentChange(attempts,places,bad,apps,original);
+    if(change)item.recentChange=change;
     const {startDate,endDate,excludedDates,pairedDays,changes,pairs}=original;
     const {aggregation,placements}=attempts[0].attempt.scope;
     const opposite=pairs.filter(p=>p.opposite);
@@ -201,12 +261,11 @@ function summarize(rows,places,bad,apps){
   return item;
 }
 
-export async function readLeadChecks(db,{company,apps,id,params,access,args,status,page,audience,bad,conflict,missing}){
+export async function readLeadChecks(db,{company,apps,id,params,access,args,status,priorStatus,page,audience,bad,conflict,missing}){
   const expected=params.get('revision');
   if(expected!==null&&!/^[0-9a-f]{64}$/.test(expected)||page>1&&!expected)bad();
-  // Group *before* paging. Limit full evidence reads to two per question,
-  // even for topics with many sources. Stamp every current head, including
-  // unselected topics on later pages, in the same authorized statement.
+  // Group before paging. At most two current sources and one predecessor
+  // each. Bind every page to both sets of visible evidence, in one read.
   const {results}=await db.prepare(access+leadHeads(true)+`, topics AS MATERIALIZED (
     SELECT qid,count(*) n,max(seq) latest FROM heads GROUP BY qid HAVING max(eligible)=1
   ), batch AS MATERIALIZED (
@@ -216,10 +275,16 @@ export async function readLeadChecks(db,{company,apps,id,params,access,args,stat
   )
   SELECT v.record_version,v.segment,v.places,(SELECT count(*) FROM topics) total,
     CASE WHEN s.seq IS NULL OR s.seq=(SELECT max(latest) FROM batch) THEN
-      (SELECT json_group_array(seq) FROM (SELECT h.seq FROM heads h JOIN topics t ON t.qid=h.qid ORDER BY h.seq)) END stamp,
-    s.qid,s.n,s.receipt,p.payload->'$.question' question,
-    CASE WHEN s.n<=2 THEN p.payload END payload,CASE WHEN s.n<=2 THEN ${status} END status
+      (SELECT json_group_array(json_array(seq,prior_seq)) FROM (
+        SELECT h.seq,CASE WHEN t.n=2 THEN h.prior_seq END prior_seq
+        FROM heads h JOIN topics t ON t.qid=h.qid ORDER BY h.seq
+      )) END stamp,
+    s.qid,s.n,s.seq,s.receipt,p.payload->'$.question' question,
+    CASE WHEN s.n<=2 THEN p.payload END payload,CASE WHEN s.n<=2 THEN ${status} END status,
+    prior.seq prior_seq,prior.receipt prior_receipt,prior.payload prior_payload,
+    CASE WHEN prior.seq IS NOT NULL THEN ${priorStatus} END prior_status
     FROM visible v LEFT JOIN selected s ON 1 LEFT JOIN project_analysis p ON p.seq=s.seq
+    LEFT JOIN project_analysis prior ON s.n=2 AND prior.seq=s.prior_seq
     ORDER BY s.latest DESC,s.connector,s.skill`)
     .bind(...args,checksSize,(page-1)*checksSize).all();
   if(!results.length)missing();

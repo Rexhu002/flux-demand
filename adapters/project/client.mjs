@@ -234,6 +234,31 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
   }
   const pathStates=new Set(['unknown','unregistered','changed','invalid','incompatible','shared','same_route','same_provider','declared_separate']);
   const checkOrder=['different','not_comparable','needs_review','missing_base','choose','waiting','matched'];
+  // A change is historical context only. Never advertise it as today's
+  // usable pair or accept a pointer to a different active source.
+  function validChange({recentChange:c,original,sources,state}){
+    if(c===undefined)return true;
+    if(!c||!original||![0,1].includes(c.sourceIndex)||typeof c.message!=='string')return false;
+    if(c.kind==='unavailable')return typeof c.reason==='string'&&!!c.reason&&
+      Object.keys(c).every(k=>['kind','message','sourceIndex','reason','mismatch'].includes(k));
+    const expected=c.previousState==='different'&&state==='matched'?'aligned':
+      c.previousState==='matched'&&state==='different'?'diverged':'revised';
+    const {firstChange:d,examplePair:p}=c;
+    const percent=n=>n===null||Number.isFinite(n);
+    return c.kind===expected&&Number.isFinite(Date.parse(c.previousAt))&&Number.isFinite(Date.parse(c.at))&&
+      ['matched','different','missing_base'].includes(c.previousState)&&c.currentState===state&&
+      c.receipt===sources[c.sourceIndex].receipt&&receiptId(c.previousReceipt)&&receiptId(c.peerReceiptAtChange)&&
+      new Set([c.previousReceipt,c.receipt,c.peerReceiptAtChange]).size===3&&
+      typeof c.skippedRepeat==='boolean'&&c.skippedRepeat===(c.peerReceiptAtChange!==sources[1-c.sourceIndex].receipt)&&
+      !sources.some(s=>s.receipt===c.previousReceipt)&&Number.isInteger(c.changedValues)&&c.changedValues>0&&
+      typeof d?.date==='string'&&/^\d{4}-\d\d-\d\d$/.test(d.date)&&Number.isFinite(Date.parse(d.date))&&
+      new Date(d.date).toISOString().startsWith(d.date)&&d.date>=original.startDate&&d.date<=original.endDate&&
+      Array.isArray(original.excludedDates)&&!original.excludedDates.includes(d.date)&&
+      ['valid','deep','spend'].includes(d.field)&&Number.isFinite(d.from)&&Number.isFinite(d.to)&&
+      d.from>=0&&d.to>=0&&d.from!==d.to&&d.delta===d.to-d.from&&
+      !!p?.control&&!!p.treatment&&p.control!==p.treatment&&[p.control,p.treatment].includes(d.armId)&&
+      percent(p.beforePct)&&percent(p.afterPct);
+  }
   async function leadChecks(id,options={}){
     if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['page','revision'].includes(k)))
       throw Error('仅支持按本段原始回执分页核对');
@@ -258,7 +283,8 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
         (n>2)!==(state==='choose')||n===1&&state!=='waiting'||n===2&&(lineage?.independence!=='unknown'||
           !pathStates.has(lineage.check?.state??'unknown'))||
         (['matched','different','missing_base'].includes(state)?
-          n!==2||!original?.pairedDays||!original.examplePair||(state==='different')!==(original.changeCount>0):original!==undefined))invalid();
+          n!==2||!original?.pairedDays||!original.examplePair||(state==='different')!==(original.changeCount>0):original!==undefined)||
+        !validChange(item))invalid();
     }
     return r;
   }
@@ -280,7 +306,7 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       const fresh=checkResume(await memoryPage('resume',id,{revision:current.revision}));
       return {...fresh,leadChecks:{state}};
     }
-    const {revision,total,state}=first,items=[],counts={},pathCounts={};
+    const {revision,total,state}=first,items=[],counts={},pathCounts={},changeCounts={};
     let part=first;
     for(;;){
       if(part.demandVersion!==current.demandVersion||part.segment!==current.segment||part.total!==total)stale();
@@ -296,16 +322,18 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       end.revision!==current.revision||end.segment!==current.segment||end.demandVersion!==current.demandVersion)stale();
     // A matching number can come from the same underlying job. Report
     // registration separately, and only for actual pairs.
-    for(const {state,sourceCount,lineage} of items){
+    for(const {state,sourceCount,lineage,recentChange} of items){
+      if(recentChange)changeCounts[recentChange.kind]=(changeCounts[recentChange.kind]||0)+1;
       counts[state]=(counts[state]||0)+1;
       if(sourceCount===2){
         const path=lineage.check?.state??'unknown';
         pathCounts[path]=(pathCounts[path]||0)+1;
       }
     }
+    const updated=i=>Number(!!i.recentChange?.firstChange);
     items.sort((a,b)=>checkOrder.indexOf(a.state)-checkOrder.indexOf(b.state)||
-      (b.original?.oppositePairs||0)-(a.original?.oppositePairs||0));
-    return {...current,leadChecks:{state,method:first.method,revision,total,checked:items.length,counts,pathCounts,independence:'unknown',
+      (b.original?.oppositePairs||0)-(a.original?.oppositePairs||0)||updated(b)-updated(a));
+    return {...current,leadChecks:{state,method:first.method,revision,total,checked:items.length,counts,pathCounts,changeCounts,independence:'unknown',
       partial:!!part.next,next:part.next,items,requiresHumanDecision:true}};
   }
   const context=async id=>api('projects/'+requireId(id)+'/context');

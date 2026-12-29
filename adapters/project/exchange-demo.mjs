@@ -145,9 +145,21 @@ export async function exchangeDemo(rehearse){
     assert.equal((await other.handoff(id,{expected:update.current})).state,'same_reader');
     console.log('PASS 两个独立读端看见同一份已收录假设，未带入忽略项。取数结果仍有差异。');
 
-    await produce(url,agent,true);
+    const revised=await produce(url,agent,true);
     await assert.rejects(other.leadChecks(id,{revision:discovered.revision}),{status:409});
-    assert.deepEqual((await resume()).leadChecks.counts,{matched:1});
+    const again=await resume();
+    assert.deepEqual(again.items,view.items);
+    assert.deepEqual(again.leadChecks.counts,{matched:1});
+    assert.deepEqual(again.leadChecks.changeCounts,{aligned:1});
+    const {recentChange:change,lineage}=again.leadChecks.items[0];
+    assert.equal(lineage.check.routes[change.sourceIndex],'agent');
+    assert.equal(change.receipt,revised);
+    assert.deepEqual([change.previousReceipt,change.peerReceiptAtChange],receipts);
+    assert.deepEqual(change.firstChange,{date:changes[0].date,armId:changes[0].armId,field:'valid',from:24,to:32,delta:8});
+    assert.equal(change.examplePair.beforePct,pairs[0].leftPct);
+    assert.equal(change.examplePair.afterPct,pairs[0].rightPct);
+    assert.deepEqual((await read(url,apps.evidenceReader,[],undefined,'lead-checks')).items,again.leadChecks.items);
+    console.log('PASS 仅用项目编号复查订正。模拟查询侧中间日有效线索 24 → 32，三日有效 CPA 涨幅 +3.09% → −5.50%。原手记未改。');
     const correction=await verify(current);
     assert.equal(correction.state,'changed');assert.deepEqual(correction.differences,['analysis']);
     assert.equal(correction.current.analysis.state,'matched');

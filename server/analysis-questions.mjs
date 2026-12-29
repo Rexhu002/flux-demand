@@ -358,7 +358,8 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     if(compare){
       const read=checks?readLeadChecks:compareLeadSources;
       return agentReply(await read(ctx.db,{company,apps:ctx.apps,id:ids[0],params,access,args:accessArgs,status,
-        page,audience:revisionAudience(ctx),bad,conflict:agentConflict,missing:agentMissing}));
+        page,audience:revisionAudience(ctx),priorStatus:checks?analysisShape('prior').status:null,
+        bad,conflict:agentConflict,missing:agentMissing}));
     }
     if(attention)return attentionPage(ctx,params,out,ids,access,accessArgs,offset,size);
     // Only the person allowed to manage these connectors may learn about a
