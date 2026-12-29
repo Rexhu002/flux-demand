@@ -1,6 +1,5 @@
-import {memorySegmentSQL} from './project-memory.mjs';
-import {lineageCurrent,decisionEvidenceState,decisionProofArgs} from './project-lineage.mjs';
-import {projectAnalysisReader,analysisMemoryProjection,analysisTopic,analysisIsLatest,questionIdentity} from './analysis-questions.mjs';
+import {readProjectIndex} from './agent-project-index.mjs';
+import {projectAnalysisReader,analysisMemoryProjection} from './analysis-questions.mjs';
 import {agentMaterialContext,submitMaterial} from './project-materials.mjs';
 import {agentProjectHistory,agentReportReferences} from './agent-evidence.mjs';
 import {candidateAction} from './correction-candidates.mjs';
@@ -86,59 +85,12 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     for(const n of notes)if(n.analysisReceipt==null)delete n.analysisReceipt;
     return notes;
   }
-  // The ordinary context stays limited to five recent entries. This explicit
-  // grant lists only human decisions, not the journal or previous editions.
-  async function decisions(ctx,id,params){
-    const {company,service}=ctx;
-    if(!service.actions.includes('project.decisions.read'))denied();
-    const page=options(params,['page','revision']),size=16,expected=params.get('revision');
+  async function directory(ctx,id,params,view){
+    if(!ctx.service.actions.includes('project.'+view+'.read'))denied();
+    const page=options(params,['page','revision']),expected=params.get('revision');
     if((page>1||expected!==null)&&!/^[a-f0-9]{64}$/.test(expected||''))bad();
-    const base=scoped(ctx,id);
-    const proof=await decisionProofArgs(company,()=>service.actions.includes('project.analysis.read')?ctx.apps:[],[id]);
-    // Recheck the user-visible head and the source in the same statement.
-    // Page over decisions only; unrelated progress never advances the cursor.
-    const rows=await query(ctx,`WITH target AS MATERIALIZED (
-      SELECT d.record_version demandVersion,${memorySegmentSQL} segment ${base.sql}
-    ), candidates AS MATERIALIZED (
-      SELECT m.seq,m.payload->>'$.analysisReceipt' receipt,${decisionEvidenceState(true)} pending
-      FROM target t CROSS JOIN project_memory m
-      WHERE m.company=? AND m.demand=? AND ${lineageCurrent} AND m.kind='decision' AND m.state='open'
-        AND coalesce(m.payload->>'$.origin.kind','')<>'agent'
-        AND (m.payload->>'$.segment' IS NULL OR m.payload->>'$.segment'=t.segment)
-    ), heads AS MATERIALIZED (
-      SELECT c.seq,c.pending,p.seq proofSeq,
-        CASE WHEN p.seq IS NOT NULL THEN NOT (${analysisIsLatest}) END newer
-      FROM candidates c LEFT JOIN project_analysis p ON c.pending=0 AND p.company=? AND p.demand=?
-        AND p.receipt=c.receipt AND p.payload IS NOT NULL
-    ), summary AS (
-      SELECT count(*) total,json_group_array(json_array(seq,pending,proofSeq,newer)) stamp
-      FROM (SELECT * FROM heads ORDER BY seq DESC)
-    ), selected AS (SELECT * FROM heads ORDER BY seq DESC LIMIT ? OFFSET ?)
-    SELECT t.*,s.*,m.thread id,m.revision version,m.at,m.payload->>'$.segment' noteSegment,
-      m.payload->>'$.origin.kind' origin,h.pending,h.newer,
-      CASE WHEN h.pending=0 AND NOT coalesce(h.newer,0) THEN m.payload->>'$.text' END body,
-      p.receipt,${analysisTopic('p')} topic,p.payload->>'$.skill.id' skill,p.payload->'$.question' question
-    FROM target t CROSS JOIN summary s LEFT JOIN selected h ON 1
-      LEFT JOIN project_memory m ON m.seq=h.seq
-      LEFT JOIN project_analysis p ON p.seq=h.proofSeq AND h.pending=0 AND p.superseded=0
-    ORDER BY h.seq DESC`,[...base.args,...proof,company,Number(id),company,id,size,(page-1)*size]);
-    if(!rows.length)agentMissing();
-    const {demandVersion,segment,total,stamp}=rows[0];
-    const revision=await agentDigest(['decisions-v1',company,revisionAudience(ctx),id,demandVersion,segment,stamp]);
-    if(expected&&expected!==revision)agentConflict();
-    const items=await Promise.all(rows.filter(r=>r.id).map(async r=>{
-      const item={id:r.id,version:r.version,at:r.at,segment:r.noteSegment,origin:r.origin};
-      if(r.pending)return {...item,state:'needs_review',reason:r.pending===1?'correction_pending':'evidence_unavailable'};
-      if(r.receipt){
-        const {key,question}=await questionIdentity(agentDigest,company,id,r.topic,
-          {question:JSON.parse(r.question),skill:{id:r.skill}});
-        Object.assign(item,{analysisReceipt:r.receipt,questionKey:key,question});
-      }
-      if(r.newer)return {...item,state:'needs_review',reason:r.receipt?'new_analysis':'evidence_unavailable'};
-      return {...item,state:'recorded',text:r.body};
-    }));
-    return agentReply({schemaVersion:1,company,demandId:id,demandVersion,segment,scope:'current_shared',
-      page,revision,total,next:total>page*size?page+1:null,items});
+    const result=await readProjectIndex(ctx,id,{base:scoped(ctx,id),view,page,expected,query,agentMissing,agentConflict});
+    return agentReply(result);
   }
   async function lookup(ctx,id,params){
     const {actions}=ctx.service;
@@ -341,8 +293,8 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     }
     if(!body&&route==='projects'&&params.get('view')==='review-brief')return readSharedReviewMaterials(ctx,null,params);
     if(!body&&route==='projects')return list(ctx,params);
-    const directory=/^projects\/(\d+)\/decisions$/.exec(route);
-    if(!body&&directory)return decisions(ctx,directory[1],params);
+    const indexView=/^projects\/(\d+)\/(decisions|resume)$/.exec(route);
+    if(!body&&indexView)return directory(ctx,indexView[1],params,indexView[2]);
     const ref=/^projects\/(\d+)\/memory$/.exec(route);
     if(!body&&ref)return lookup(ctx,ref[1],params);
     const match=/^projects\/(\d+)\/context$/.exec(route);

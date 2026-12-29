@@ -373,6 +373,7 @@
 !tests/review-trace.test.mjs
 !server/review-brief.mjs
 !server/review-trace.mjs
+!server/agent-project-index.mjs
 !server/agent-projects.mjs
 !server/analysis-questions.mjs
 !server/decision-review.mjs
@@ -388,6 +389,7 @@
 !skills/flowdesk/SKILL.md
 !tests/project-cli.test.mjs
 !tests/project-bridge.test.mjs
+!tests/disclosure-text.mjs
 !dist/project-brief.js
 !dist/project-analysis-notes.js
 !dist/project-brief.css

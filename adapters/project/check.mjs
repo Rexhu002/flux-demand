@@ -18,7 +18,7 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false,
     {id:'group',company,label:'项目群机器人',demandIds,token:im,actions:['memory.propose']},
     {id:'reader',company,label:'证据阅读',demandIds,token:reader,actions:['project.context.read','project.analysis.read','project.review.read']},
     {id:'signals',company,label:'事项索引',demandIds,token:signals,actions:['project.context.read'],optionalActions:['project.attention.read']},
-    {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,decisionIndex:true,
+    {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,decisionIndex:true,resumeIndex:true,
       actions:['project.context.read','project.memory.read','project.analysis.read','project.review.read','project.memory.lookup']},
     {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
   const candidate=corrections?randomUUID():null;
@@ -120,4 +120,33 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false,
   }
 }
 
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))await rehearseProject();
+// An optional, reproducible cold start. No context or note IDs are handed to
+// the second client. The owner exists only in this temporary HTTP fixture.
+async function rehearseResume({url,owner,apps,result:analysis}){
+  const missing=analysis.qualityChecks.find(c=>c.key==='missing');
+  assert.ok(missing.value>0);
+  const id='1001',journal='/api/project-memory?id='+id;
+  const {version:demandVersion}=await owner(journal+'&view=versions');
+  const add=(kind,eventId,text)=>owner(journal,{op:'add',demandVersion,eventId,kind,text});
+  await add('decision','hold','暂时保持原流量');
+  await add('blocker','count','实际入组量待补齐');
+  await add('action','recheck','核对 '+missing.value+' 条未关联线索');
+  const {item}=await add('hypothesis','leads','两组线索均已完整匹配');
+  await owner(journal,{op:'verify',demandVersion,eventId:'review',id:item.id,baseVersion:item.version,
+    state:'refuted',result:'模拟分析仍有 '+missing.value+' 条未关联'});
+  for(let i=1;i<=5;i++)await add('progress','progress-'+i,'同步进展 '+i);
+  await add('progress','latest','已收到本段分析回执，等待核对归因');
+  const fresh=projectClient({url,company:'default',token:apps.evidenceReader});
+  assert.ok((await fresh.context(id)).memory.every(n=>n.kind==='progress'));
+  const result=await fresh.resume(id);
+  assert.equal(result.total,5);
+  const labels={decision:'决定',blocker:'阻塞',action:'待办',refuted:'未获支持的假设',progress:'最近进展'};
+  console.log('模拟项目 '+result.title+' · '+result.projectState+' · 第 '+result.segment+' 段');
+  for(const n of result.items){
+    assert.ok(labels[n.category]&&n.state==='recorded');
+    console.log(labels[n.category]+'　'+n.text+(n.result?'。'+n.result:''));
+  }
+  console.log('PASS 仅用项目编号找回记录。未改变实验配置或实际投放。');
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))
+  await rehearseProject(process.argv.includes('--resume')?rehearseResume:undefined);

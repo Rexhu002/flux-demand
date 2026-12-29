@@ -31,8 +31,9 @@ export const lineageCorrection=`EXISTS(SELECT 1 FROM project_corrections r WHERE
 // 0 clear, 1 waiting for the author, 2 cannot verify the original source.
 // Do not require superseded=0 here. Closing a project retires its *live*
 // data stream, while a cited historical receipt can remain authorized.
-export function decisionEvidenceState(registered=false){
-  return `CASE WHEN m.kind='decision' AND m.payload->>'$.analysisReceipt' IS NOT NULL THEN
+export function decisionEvidenceState(registered=false,includeActions=false){
+  const kinds=includeActions?"m.kind IN ('decision','action')":"m.kind='decision'";
+  return `CASE WHEN ${kinds} AND m.payload->>'$.analysisReceipt' IS NOT NULL THEN
     CASE WHEN NOT EXISTS(SELECT 1 FROM project_analysis p
       WHERE p.company=m.company AND p.demand=CAST(m.demand AS TEXT)
         AND p.receipt=m.payload->>'$.analysisReceipt' AND p.payload IS NOT NULL AND
