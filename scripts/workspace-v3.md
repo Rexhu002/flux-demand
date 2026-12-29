@@ -53,6 +53,45 @@ node adapters/workspace/desk.mjs resume 会话编号
 - 回看时分别列出当前项目、文件和文档的版本状态，个人草稿、下一步及历史问答。曾附实验分析的回合展示当时的分段、排除日和配对天数。若当前结果或筛选依据有变，会提示再核对。曾核对过方案引用时，用 `check` 重新查，不直接沿用旧解读。
 - 两条命令只读取已有记录与当前获准查看的观测，不自动继续对话、通知或改项目。回看结果可能包含私人内容。只在本人终端查看。
 
+## 保存和核对个人实验周报
+
+刚看完实验想留一份，暂时不写入团队方案，可以直接运行下列命令。只需要项目编号。筛选文件和手写补充均可省略。无需 PRD、模型或外部取数权限，仍需本人的工作助理权限和当前项目读取权限。
+
+```sh
+node adapters/workspace/desk.mjs save-draft 7
+node adapters/workspace/desk.mjs save-draft 7 selection.json remark.md --confirm
+node adapters/workspace/desk.mjs sessions 7
+node adapters/workspace/desk.mjs resume 会话编号
+```
+
+第一条只预览。第二条会重新读数，先展示当前默认结果、探索结果及补充，键入 `SAVE` 才保存这一版。也可以直接用 `save-draft 7 --confirm` 或 `save-draft 7 remark.md --confirm`。手写补充最多 12000 字。每次主动另存会新增一份本人会话。连接中断时先按项目查看记录。
+
+### 从同源客户端保存
+
+沿用已登录的 `ws` 和当前页面最近一次成功返回的完整 `report`。分析请求尚未结束或失败时不可保存。不要自动保存每一次临时筛选。
+
+```js
+// 已有结果时直接复用，无需在保存按钮上重新试算。
+const report = await ws.analyzeExperiment({projectId: 7, selection: {excluded: ['2025-01-06']}})
+// 本人看到并确认保存这版结果后，固定本次输入，重试不得重新生成 eventId。
+const input = {report, draft: '再核对一次线索质量', eventId: crypto.randomUUID()}
+const receipt = await ws.saveAnalysisDraft(input)
+
+// 可在另一台设备用同一公司、本人账号按项目找回。
+const page = await ws.listThreads({projectId: 7, q: '实验周报'})
+const {thread, turns, live} = await ws.resumeThread({id: receipt.id, before: 2, limit: 1})
+const original = turns[0].evidence
+// 原稿在 original.markdown，手写补充在 thread.work.draft。
+// 只有 changed 才提供同口径的最新正文，原稿不会被覆盖。
+if (live.draftCheck?.state === 'changed') showComparison(original.markdown, live.draftCheck.markdown)
+```
+
+- HTTP 使用 `POST /api/workspace-threads?company=default`。客户端从报告提取 `projectId`、`projectVersion`、规范化的完整 `selection`、`analysis.dataVersion` 和 `analysis.asOf`。发给服务端的字段为 `op: "saveAnalysisDraft"`、`projectId`、`projectVersion`、`selection`、`dataVersion`、`asOf`、`eventId` 及可选的 `draft`。不接收自行填报的数值或报告正文作为证据。服务端用同一套已存观测重算，并在写入时再次核对版本和北京时间日期。
+- 成功返回 201 和 `{id,revision,replayed:false}`。同一公司、本人及同一事件重交相同内容，记录仍存在时返回 200 和 `replayed:true`，不会覆盖新编辑。不同内容使用新事件编号。不要重试已删除的记录。收到 409 时保留未保存的文字，重新读取、展示差异并请求本人确认。收到 401、403、404 或切换账号、公司时立即关闭旧内容和操作。
+- 默认标题含项目、分段、普通实验或 DID、默认或探索、保存日。列表只含会话元数据。首条私人笔记 `revision=1` 留存 `evidence.kind=analysisDraft`、原项目版本、筛选、分析和正文。长会话用 `before: 2, limit: 1` 直接取首条，终端可用 `resume 会话编号 2`。更改补充沿用 `ws.updateThread({id:thread.id, revision:thread.revision, work:{draft:text}})`，不改变旧数据。删除整条会话会一起删除原稿。
+- 首条在本页时，`live.draftCheck` 区分 `current` 一致、`changed` 同口径更新、`waiting` 仍有缺口、`scope_changed` 条件或配置已变、`unavailable` 当前无法核对。默认日期会随完整日推进，显式起止日保持固定。新数据可能来自补齐或窗口推进，不能直接称为数仓订正。缺少核对字段时只展示历史版本，不能推断一致。
+- 无模型调用、外部查询、团队发布或业务状态修改。草稿不会自动加入后续模型历史。发送手写补充或当前分析仍走原有逐轮预览与确认。旧服务没有该方法时保留临时试算和复制入口，禁止伪造保存成功。
+
 ## 先查这个项目有哪些分析需要重看
 
 在个人终端运行 `node adapters/workspace/desk.mjs check 7`。项目 7 换成自己的项目编号。检查只读当前项目的未归档原生方案和已入库数据，不会触发模型、外部取数或项目写入。预览命令只出现在结果有变化且原引用可核对的条目下。先看具体差异，再由本人选择是否保存。
@@ -213,6 +252,7 @@ await ws.updateThread({id: saved.id, revision, work: {files: [...prior, {id:file
 | GET /api/workspace-files | listFiles、readFile、downloadFile | 默认按最新文件名搜索，指定 id 列全部版本。再给 version 取元信息及可用文本预览，view=download 下载原件并校验。文本仅支持 UTF-8 的 txt、md、markdown、csv、tsv、json，最多 12000 个码点。textTruncated 表示截断。二进制原件不解析，不代表已读 |
 | POST /api/workspace-files | saveFile、deleteFile | op=save，仅传 name、text 或 base64 二选一及可选 kind（upload 或 draft）。新增返回 201 和 file。追加版本或 op=delete 必须同时带 id、baseVersion。删除整份文件的所有版本，原会话保留已产生的独立问答，文件显示 missing |
 | GET /api/workspace-threads | listThreads、resumeThread | 按置顶和更新时间倒序。q 检索标题、草稿、下一步和问答正文。projectId 按曾关联项目查找，archived=1 仅归档。指定 id 返回 thread、live、turns、before。每页消息时间正序，非空 before 用于向前读取，结果插在现有消息前 |
+| POST /api/workspace-threads | saveAnalysisDraft | 本人明确保存实验周报，需完整试算返回，见[输入、重试及回看](#保存和核对个人实验周报) |
 | POST /api/workspace-threads | createThread、updateThread、deleteThread、note、preview、ask、previewFirst、askFirst | 分别对应 op=create、update、delete、note、preview、ask。create 可空，返回 201 和 thread。首轮提问使用上方 opening 规则，已有会话需 id、revision。update 可改 title、pinned、archived 或 work。归档后先取消归档再新增。delete 物理删除本人会话和所有轮次，保留独立文件。note 仅追加用户输入 question，不等同项目手记 |
 | GET /api/assistant/models | 复用原模型列表 | 读取本公司 One API 的已授权模型。未接网关仍能保存、搜索、恢复、记录个人输入、预览以及查看实验材料 |
 

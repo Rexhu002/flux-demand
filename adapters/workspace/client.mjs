@@ -144,6 +144,18 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
       return request('prds',{view:'analysis-checks',...data});
     },
     analyzeExperiment:async input=>request('analysis',{},project(input,['selection'])),
+    // Never post client-rendered numbers or Markdown as historical evidence.
+    saveAnalysisDraft:async input=>{
+      const {report,eventId,draft}=fields(input,['report','eventId','draft']);
+      if(!positive(report?.projectId)||!report.projectVersion||report.selection?.projectId!==report.projectId||
+        !report.analysis?.asOf||!report.analysis.dataVersion||typeof eventId!=='string'||!/^[-\w]{1,80}$/.test(eventId)||
+        draft!==undefined&&(typeof draft!=='string'||draft.length>12000||draft.includes('\0')))invalid();
+      const {projectId,projectVersion,selection,analysis:{dataVersion,asOf}}=report;
+      const saved=await request('threads',{}, {op:'saveAnalysisDraft',projectId,projectVersion,selection,dataVersion,asOf,eventId,draft});
+      if(typeof saved.id!=='string'||!/^[-a-zA-Z0-9_]{1,80}$/.test(saved.id)||!positive(saved.revision)||typeof saved.replayed!=='boolean')
+        throw new WorkspaceClientError('请按项目回看个人草稿，核对保存状态。','invalid_response');
+      return saved;
+    },
     // Show the proposed document and diff before asking for confirmation.
     // Pass the original input, matching approval and one stable eventId on apply.
     previewPrd:input=>prd('preview',input),

@@ -449,6 +449,7 @@
 !adapters/workspace/desk.mjs
 !tests/workspace-prd.test.mjs
 !tests/workspace-desk.test.mjs
+!tests/workspace-drafts.test.mjs
 !tests/workspace-authoring.test.mjs
 !drizzle/0041_workspace_quotes.sql
 !server/workspace-versions.mjs

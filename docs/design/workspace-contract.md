@@ -27,6 +27,17 @@ node tools/project-rehearsal.mjs --workspace --serve
 | `previewPrd(input)` | `replace`、`restore`、`refresh` 的 `preview.body` 是字符串，`preview.diff` 是**对象**。其中 `removed`、`added` 是字符串，`removedLines`、`addedLines` 是行数。检查 `truncated`。只读预览不自动写入。本人确认后沿用原输入、匹配的 approval 与稳定 eventId。409 留草稿，重新核对 |
 | `analyzeExperiment({projectId, selection})` | 普通默认读 `analysis.coverage`。探索读 `analysis.selectedCoverage`，同时保留 `analysis.defaultAnalysis`。DID 分开核对 `baselineDays` 和干预后 `pairedDays`。样例中干预后虽满 3 天，缺基线仍为 `waiting`。零值正常显示，`allocation: unknown` 时不从曝光反推入组 |
 
+## 跨会话找回个人周报
+
+[联合复验](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8174979057)发现临时周报和手写补充随页面关闭而消失。以下是新增的可选接口，#47 的临时草稿不依赖它。前端接入仍由 AGY 负责。[输入和回看示例](../../scripts/workspace-v3.md#保存和核对个人实验周报) · [脱敏结果](workspace-samples.json) 的 `saveAnalysisDraft` 项。
+
+1. 用户点击「保存到我的草稿」时，取生成这一份草稿时的完整 `analyzeExperiment` 返回。草稿创建及用户确认接受更新时都保留 `projectId`、`projectVersion`、`selection`、`analysis`、`markdown`。不能从当前筛选栏、另一次试算或手工拼出的数据替代。只改日期、方法、版位或组也可能产生探索范围，以 `analysis.state === 'exploratory'` 为准。
+2. 仅在 `typeof client.saveAnalysisDraft === 'function'` 时提供保存。调用 `client.saveAnalysisDraft({report, draft: note, eventId})`。每次本人确认创建一个编号，同一次请求重试保持内容和编号。成功只返回会话编号、版本和重试标识。不要自动发布到项目，不要在后台调用模型。
+3. 按项目使用 `listThreads({projectId})` 找到本人会话。用 `resumeThread({id,before:2,limit:1})` 取首条。若 `turns[0]?.evidence?.kind === 'analysisDraft'`，从 `evidence.markdown` 和 `evidence.analysis` 读当时依据，从 `thread.work.draft` 读可编辑的个人判断。只用转义文本或安全的 Markdown 展示。改字复用 `updateThread` 和当前会话版本。
+4. `live.draftCheck.state` 为 `changed` 时，保留原稿，另列 `live.draftCheck.markdown`。原日期若随完整日向前推进，文案写「同口径有新数据」。`scope_changed`、`waiting`、`unavailable` 或无法核对时不显示「更新为最新」按钮。切换公司、账号或被撤权后清空旧界面，丢弃迟到响应。遇到 409 保留手写补充，重新核对后由本人决定。
+
+联调时让默认 3 天、排除后 2 天共享同一个项目。保存后关闭，改变一天的模拟观测再从同公司本人账号打开。旧值、两套覆盖和补充都应保留。切段后不能将新段解释为旧段的订正。运行 `node tools/workspace-examples.mjs --check` 核对可渲染的五种状态。
+
 ## 实验卡片的数值验收
 
 按[服务端比较结构](../../server/review-draft.mjs)读取 `analysis.summary.comparisons[]`。`control` 和 `treatment` 是各角色内从 1 开始的组序号。名称用当前结果的 `groupOptions` 按 `role`、`index` 匹配，缺名称时显示角色和序号。两列指标按分析方法读取。`relative` 已是百分数，保留真实的 0，空值显示不可比。

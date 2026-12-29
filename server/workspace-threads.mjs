@@ -2,6 +2,9 @@ import {sharedProjects} from './project-history.mjs';
 import {agentDigest} from './project-revisions.mjs';
 import {completeWorkspaceTurn} from './assistant-ai.mjs';
 import {saveWorkspaceWork,resumeWorkspace,workspacePreview,sameWorkspaceProject} from './workspace-context.mjs';
+import {workspaceSelection} from './workspace-analysis.mjs';
+import {workspaceReport,reportGuard} from './workspace-report.mjs';
+import {analysisScopeKey} from './workspace-quote.mjs';
 
 export async function workspaceThreads(request,db,scope){
   const url=new URL(request.url);
@@ -109,9 +112,11 @@ async function readThreads(db,scope,params){
     const thread=await get(id);
     const before=page(params,'before',Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER);
     const messages=await history(db,scope,id,before,limit+1);
-    const live=await resumeWorkspace(db,scope,thread.work);
-    if((await get(id)).revision!==thread.revision)conflict();
     const turns=messages.slice(0,limit).reverse();
+    const first=turns[0];
+    const draft=first?.revision===1&&first.evidence?.kind==='analysisDraft'?first.evidence:null;
+    const live=await resumeWorkspace(db,scope,thread.work,draft);
+    if((await get(id)).revision!==thread.revision)conflict();
     return reply({thread:present(thread),live,turns,before:messages.length>limit?turns[0].revision:null});
   }
   const offset=params.get('offset')==='0'?0:page(params,'offset',0,1000000);
@@ -153,18 +158,69 @@ async function newThread(db,scope,{work={},title},id=crypto.randomUUID()){
 
 // The optional lease reserves the first answer in the very same insert.
 // A duplicate submission must never write to an existing conversation.
-function insertThread(db,scope,thread,lease=null){
+function insertThread(db,scope,thread,lease=null,guard={sql:'',args:[]}){
   const {owner,allowed}=threads(db,scope);
   const {cte,keys}=sharedProjects(scope.company,scope.actor);
   const {id,title,work,links}=thread,now=new Date().toISOString(),refs=JSON.stringify(links);
   return db.prepare(`${cte} INSERT INTO workspace_threads(company,principal,id,title,created_at,updated_at,work,links,lease,lease_until)
-    SELECT ?,?,?,?,?,?,?,?,?,${lease?stamp+'+90000':'NULL'} WHERE ${scope.access.sql} AND ${allowed('?')}
+    SELECT ?,?,?,?,?,?,?,?,?,${lease?stamp+'+90000':'NULL'} WHERE ${scope.access.sql} AND ${allowed('?')}${guard.sql}
     ON CONFLICT(company,principal,id) DO NOTHING`)
-    .bind(...keys,...owner,id,title,now,now,JSON.stringify(work),refs,lease,...scope.access.args,refs);
+    .bind(...keys,...owner,id,title,now,now,JSON.stringify(work),refs,lease,...scope.access.args,refs,...guard.args);
+}
+
+// An explicit private save. The client supplies only the reviewed identifiers,
+// selection and optional personal prose. Rebuild all facts on the server.
+async function saveAnalysisDraft(db,scope,input){
+  const {projectId,projectVersion,selection,dataVersion,asOf,eventId,draft}=input;
+  if(!fields(input,['op','projectId','projectVersion','selection','dataVersion','asOf','eventId','draft'])||
+    !positive(projectId)||!key(eventId)||!selection||selection.projectId!==projectId||
+    !(positive(projectVersion)||typeof projectVersion==='string'&&/^[^\r\n]{1,80}$/.test(projectVersion))||
+    typeof dataVersion!=='string'||!/^[a-f0-9]{64}$/.test(dataVersion)||
+    typeof asOf!=='string'||!/^\d{4}-\d\d-\d\d$/.test(asOf))invalid();
+  const {get,owner}=threads(db,scope),stable=globalThis.ProjectDocs.stable;
+  const id='draft-'+await agentDigest([...owner,eventId]);
+  const fingerprint=await agentDigest(stable(input));
+  const receipt=async replayed=>{
+    const [prior]=(await db.prepare(`SELECT fingerprint FROM workspace_turns
+      WHERE company=? AND principal=? AND thread=? AND revision=1`).bind(...owner,id).all()).results;
+    if(!prior)return null;
+    const thread=await get(id);
+    if(prior.fingerprint!==fingerprint)conflict();
+    return reply({id,revision:thread.revision,replayed},replayed?200:201);
+  };
+  const prior=await receipt(true);
+  if(prior)return prior;
+  const thread=await newThread(db,scope,{work:{projectIds:[projectId],draft}},id);
+  const project=thread.work.projects[0];
+  if(project.version!==projectVersion)conflict();
+  const normalized=workspaceSelection(selection,project);
+  if(stable(normalized)!==stable(selection)||!selection.source||selection.groups.length&&!selection.armVersion)invalid();
+  const {report,armVersion,stamp}=await workspaceReport(db,scope,project,normalized,true);
+  if(report.analysis.dataVersion!==dataVersion||report.analysis.asOf!==asOf)conflict();
+  const method=normalized.method==='did'?'DID':'普通实验';
+  const range=report.analysis.state==='exploratory'?'探索':'默认';
+  thread.title=['实验周报',project.title.slice(0,64),'第 '+normalized.segment+' 段',method,range,asOf].join(' · ');
+  thread.work.selection=normalized;
+  const evidence={kind:'analysisDraft',oneTurn:true,scopeVersion:await analysisScopeKey(report,armVersion),...report};
+  const guard=reportGuard(scope.company,projectId,stamp);
+  guard.sql+=" AND date('now','+8 hours')=?";
+  guard.args.push(asOf);
+  // Revision 1 is reserved in this id namespace. The batch cannot append to a
+  // retry, leave an empty thread or overwrite an edited personal note.
+  const [created]=await db.batch([
+    insertThread(db,scope,thread,null,guard),
+    db.prepare(`INSERT INTO workspace_turns(company,principal,thread,revision,event_id,fingerprint,created_at,question,evidence)
+      SELECT company,principal,id,1,?,?,created_at,'实验周报 · 保存时的依据',? FROM workspace_threads
+      WHERE company=? AND principal=? AND id=? AND revision=1 AND detached=0
+      ON CONFLICT(company,principal,thread,revision) DO NOTHING`)
+      .bind(eventId,fingerprint,JSON.stringify(evidence),...owner,id)
+  ]);
+  return await receipt(!created.meta.changes)||conflict();
 }
 
 async function writeThread(db,scope,input){
   const {op,id,revision,opening}=input||{};
+  if(op==='saveAnalysisDraft')return saveAnalysisDraft(db,scope,input);
   const first=opening!==undefined;
   if(!Object.hasOwn(allowedOps,op))invalid();
   if(first&&(!['preview','ask'].includes(op)||!fields(opening,allowedOps.create)||input.includeHistory))invalid();

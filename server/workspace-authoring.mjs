@@ -2,7 +2,6 @@ import {agentDigest} from './project-revisions.mjs';
 import {workspaceApi} from './api.mjs';
 import {auditRequestKey} from './audit.mjs';
 import {hydrateSidDaily} from './sid-storage.mjs';
-import {reviewFence} from './experiment-review.mjs';
 import {sharedProjects} from './project-history.mjs';
 import {readWorkspaceProject} from './workspace-projects.mjs';
 import {workspaceInput,workspaceAnswer} from './workspace-threads.mjs';
@@ -11,7 +10,7 @@ import {workspaceVersions,retainedPrd} from './workspace-versions.mjs';
 import {matchesAnalysisBlock} from './workspace-quote.mjs';
 import {prdReviewQuery,listPrdAnalyses,analysisInsertion,analysisInterpretation} from './workspace-citations.mjs';
 import {checkPrdAnalyses} from './workspace-checks.mjs';
-import {workspaceReport} from './workspace-report.mjs';
+import {workspaceReport,reportGuard} from './workspace-report.mjs';
 
 const reply=data=>Response.json(data,{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 function fail(status,message){throw Object.assign(Error(message),{status});}
@@ -91,10 +90,9 @@ function writeGuard(scope,project,resolved,preview,until){
       AND ${profileVersion}=? AND (julianday('now')-2440587.5)*86400000<=?`;
   const args=[...keys,key,project.version,company,project.profile,until];
   if(resolved.stamp){
-    const scoped=company!=='default';
-    sql+=` AND EXISTS(SELECT 1 FROM ${scoped?'company_records':'workspace_records'} d
-      WHERE ${scoped?'d.company_id=? AND ':''}d.collection='demands' AND d.record_id=? AND ${reviewFence(company).stamp}=?)`;
-    args.push(...(scoped?[company]:[]),key,resolved.stamp);
+    const observation=reportGuard(company,key,resolved.stamp);
+    sql+=observation.sql;
+    args.push(...observation.args);
   }
   if(resolved.guard){sql+=resolved.guard.sql;args.push(...resolved.guard.args);}
   const refs=[...new Set([previousVersion,version])].filter(positive).map(v=>[key,id,v]);
