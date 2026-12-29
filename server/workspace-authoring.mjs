@@ -7,7 +7,7 @@ import {readWorkspaceProject} from './workspace-projects.mjs';
 import {workspaceInput,workspaceAnswer} from './workspace-threads.mjs';
 import {planPrd,prdRewriteLine} from './workspace-prd.mjs';
 import {workspaceVersions,retainedPrd} from './workspace-versions.mjs';
-import {matchesAnalysisBlock} from './workspace-quote.mjs';
+import {matchesAnalysisBlock,analysisScopeKey} from './workspace-quote.mjs';
 import {prdReviewQuery,listPrdAnalyses,analysisInsertion,analysisInterpretation} from './workspace-citations.mjs';
 import {checkPrdAnalyses} from './workspace-checks.mjs';
 import {workspaceReport,reportGuard} from './workspace-report.mjs';
@@ -181,5 +181,6 @@ export async function workspaceAuthoring(request,db,scope){
   if(!only(input,['projectId','selection']))invalid();
   const project=await readWorkspaceProject(db,scope,input.projectId);
   if(!project)missing();
-  return reply((await workspaceReport(db,scope,project,input.selection)).report);
+  const {report,armVersion}=await workspaceReport(db,scope,project,input.selection);
+  return reply({...report,scopeVersion:await analysisScopeKey(report,armVersion)});
 }

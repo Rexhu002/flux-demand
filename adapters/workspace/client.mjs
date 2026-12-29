@@ -19,6 +19,37 @@ function fields(input,allowed){
   return Object.fromEntries(allowed.filter(k=>Object.hasOwn(input,k)&&input[k]!==undefined).map(k=>[k,input[k]]));
 }
 
+// One transport-free contract for previewing and pinning lead evidence.
+// The server passes its own verified report, never client-supplied facts.
+export function leadReportScope(report,company,id){
+  const params={};
+  const a=report?.analysis,c=a?.selectedCoverage||a?.coverage,s=report?.selection;
+  const mismatch=()=>{throw new WorkspaceClientError('当前报告和两份线索回执无法按相同范围核对。请核对分段、日期、版位和分组。','scope_mismatch');};
+  if(report?.company!==company||report.projectId!==id||s?.projectId!==id||!report.projectVersion||
+    !a?.dataVersion||!['current','exploratory'].includes(a.state)||s.method!=='ordinary'||c?.method!=='ordinary'||
+    c.segment!==s.segment||!c.period||!c.comparable||c.incomplete||c.failed||!c.pairedDays||
+    !Array.isArray(a.groupOptions)||!Array.isArray(s.placements)||!Array.isArray(s.excluded)||
+    ![c.period.start,c.period.through,...s.excluded].every(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)))mismatch();
+  params.start=c.period.start;params.through=c.period.through;
+  if(s.excluded.length)params.exclude=s.excluded.join(',');
+  return {params,check(r){
+    if(r.segment!==s.segment||r.demandVersion!==report.projectVersion)mismatch();
+    const actual=r.exploration||r.original;
+    if(actual){
+      const places=r.sources[0]?.scope?.placements;
+      if(!Array.isArray(places)||!Array.isArray(r.arms)||!(s.placements.length?s.placements.length===places.length&&s.placements.every(p=>places.includes(p)):r.allPlacements)||
+        a.groupOptions.length!==r.arms?.length||!a.groupOptions.every(g=>r.arms.some(h=>g.id===h.id&&g.role===h.role))||
+        actual.startDate!==params.start||actual.endDate!==params.through||actual.pairedDays!==c.pairedDays||
+        actual.excludedDates?.length!==c.period.excludedCount||
+        !Array.isArray(actual.excludedDates)||!s.excluded.every(d=>actual.excludedDates.includes(d)))mismatch();
+    }
+  }};
+}
+export function validLeadPair(receipts){
+  return Array.isArray(receipts)&&receipts.length===2&&receipts[0]!==receipts[1]&&
+    receipts.every(s=>typeof s==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(s));
+}
+
 export function workspaceClient({company='default',fetcher=fetch}={}){
   if(typeof company!=='string'||!/^[\w.:@-]{1,128}$/.test(company)||typeof fetcher!=='function')invalid();
   async function request(endpoint,params={},body,download=false){
@@ -134,20 +165,10 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
       const {projectId,report,question,receipts}=fields(input,['projectId','report','question','receipts']);
       const id=projectId??report?.projectId;
       if(!positive(id)||question!==undefined&&(typeof question!=='string'||!/^[\w.:-]{1,100}$/.test(question))||
-        receipts!==undefined&&(!Array.isArray(receipts)||receipts.length!==2||receipts[0]===receipts[1]||
-          !receipts.every(s=>typeof s==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(s))))invalid();
+        receipts!==undefined&&!validLeadPair(receipts))invalid();
       const params={view:'lead-comparison',demandId:id,...(question?{question}:{}),...(receipts?{receipts:receipts.join(',')}:{})};
-      const a=report?.analysis,c=a?.selectedCoverage||a?.coverage,s=report?.selection;
-      const mismatch=()=>{throw new WorkspaceClientError('当前报告和两份线索回执无法按相同范围核对。请核对分段、日期、版位和分组。','scope_mismatch');};
-      if(report!==undefined){
-        if(report?.company!==company||report.projectId!==id||s?.projectId!==id||!report.projectVersion||
-          !a?.dataVersion||!['current','exploratory'].includes(a.state)||s.method!=='ordinary'||c?.method!=='ordinary'||
-          c.segment!==s.segment||!c.period||!c.comparable||c.incomplete||c.failed||!c.pairedDays||
-          !Array.isArray(a.groupOptions)||!Array.isArray(s.placements)||!Array.isArray(s.excluded)||
-          ![c.period.start,c.period.through,...s.excluded].every(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)))mismatch();
-        params.start=c.period.start;params.through=c.period.through;
-        if(s.excluded.length)params.exclude=s.excluded.join(',');
-      }
+      const scope=report===undefined?null:leadReportScope(report,company,id);
+      if(scope)Object.assign(params,scope.params);
       const r=await request('lead-comparison',params);
       if(r.schemaVersion!==1||r.view!==params.view||r.company!==company||r.demandId!==String(id)||r.method!=='ordinary'||
         r.requiresHumanDecision!==true||!Number.isSafeInteger(r.segment)||r.segment<1||!r.demandVersion||
@@ -159,18 +180,7 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
           !Array.isArray(r.original.changes)||r.lineage?.independence!=='unknown'||!report&&r.exploration:
           !!(r.original||r.exploration)))
         throw new WorkspaceClientError('未取得对应项目的两路线索核对，请确认服务版本。','invalid_response');
-      if(report){
-        if(r.segment!==s.segment||r.demandVersion!==report.projectVersion)mismatch();
-        const actual=r.exploration||r.original;
-        if(actual){
-          const places=r.sources[0]?.scope?.placements;
-          if(!Array.isArray(places)||!Array.isArray(r.arms)||!(s.placements.length?s.placements.length===places.length&&s.placements.every(p=>places.includes(p)):r.allPlacements)||
-            a.groupOptions.length!==r.arms?.length||!a.groupOptions.every(g=>r.arms.some(h=>g.id===h.id&&g.role===h.role))||
-            actual.startDate!==params.start||actual.endDate!==params.through||actual.pairedDays!==c.pairedDays||
-            actual.excludedDates?.length!==c.period.excludedCount||
-            !Array.isArray(actual.excludedDates)||!s.excluded.every(d=>actual.excludedDates.includes(d)))mismatch();
-        }
-      }
+      scope?.check(r);
       return r;
     },
     listProjects:async(filters={})=>request('projects',fields(filters,projects)),
@@ -199,12 +209,14 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     analyzeExperiment:async input=>request('analysis',{},project(input,['selection'])),
     // Never post client-rendered numbers or Markdown as historical evidence.
     saveAnalysisDraft:async input=>{
-      const {report,eventId,draft}=fields(input,['report','eventId','draft']);
+      const {report,eventId,draft,leadReceipts}=fields(input,['report','eventId','draft','leadReceipts']);
+      if(leadReceipts!==undefined&&!validLeadPair(leadReceipts))invalid();
+      if((leadReceipts||report?.company!==undefined)&&report?.company!==company)invalid();
       if(!positive(report?.projectId)||!report.projectVersion||report.selection?.projectId!==report.projectId||
         !report.analysis?.asOf||!report.analysis.dataVersion||typeof eventId!=='string'||!/^[-\w]{1,80}$/.test(eventId)||
         draft!==undefined&&(typeof draft!=='string'||draft.length>12000||draft.includes('\0')))invalid();
       const {projectId,projectVersion,selection,analysis:{dataVersion,asOf}}=report;
-      const saved=await request('threads',{}, {op:'saveAnalysisDraft',projectId,projectVersion,selection,dataVersion,asOf,eventId,draft});
+      const saved=await request('threads',{}, {op:'saveAnalysisDraft',projectId,projectVersion,selection,dataVersion,asOf,eventId,draft,leadReceipts});
       if(typeof saved.id!=='string'||!/^[-a-zA-Z0-9_]{1,80}$/.test(saved.id)||!positive(saved.revision)||typeof saved.replayed!=='boolean')
         throw new WorkspaceClientError('请按项目回看个人草稿，核对保存状态。','invalid_response');
       return saved;
@@ -218,6 +230,7 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     downloadFile:ref=>file(ref,true), // Response, including attachment and media-type headers
     saveFile:input=>post('files','save',input,['id','baseVersion','name','kind','text','base64']),
     deleteFile:input=>post('files','delete',input,['id','baseVersion']),
+    listAnalysisDrafts:input=>request('threads',{view:'analysisDrafts',...project(input,['offset','limit'])}),
     listThreads:async(filters={})=>request('threads',fields(filters,[...page,'projectId','archived','unavailable'])),
     resumeThread:async(input)=>{
       const params=fields(input,['id','before','limit']);

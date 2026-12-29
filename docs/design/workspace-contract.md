@@ -8,6 +8,8 @@
 2. [AGY 已确认分工、应用起点与展示边界](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8141350055)。[bbec9ff](https://github.com/Rexhu002/flux-demand/commit/bbec9ff84403384ab737b202a82c023f24755022) 与 [8b019f5](https://github.com/Rexhu002/flux-demand/commit/8b019f5ebe301874d8a52891ac8d8d8c4b680769) 均已推送，作为只读对照。两者改动重叠在 `dist/project-writer.js` 和 `dist/project-space.css`。由 AGY 在唯一前端集成分支选择性移植，不直接合入旧分支。候选项包括 PRD 面板、探索分析、路由切换时关闭弹窗、清理缓存与主题适配。各分支的验证结论只适用于对应提交。
 3. AGY 负责项目空间的对话、表格、周报串联，PRD 修订、版本对比恢复、实验引用核对与 Playwright。重点协调 `dist/project-writer.js`、`dist/project-space.js`。Codex 负责 `server/`、`drizzle/`、`adapters/`、`dist/experiment-core.js` 等共用能力。发布清单由发布维护者协调。
 
+4. [#44 本轮修复认领](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8176377937)由 Codex 在独立联合分支接续 #46 至 #49。AGY 原分支保留。[联合维护记录](../maintenance/workspace-integration.md)说明本轮文件与验收边界。
+
 ## 现有接口与可复验样例
 
 在含本资料的完整源码检出中使用 Node.js 24。第一条用 [SDK](../../adapters/workspace/client.mjs) 调用内存库上的真实服务端逻辑并断言恢复前后结果一致。第二条跑工作区专项。第三条可在应用基线上本机交互终端单独运行，使用临时模拟项目。保持临时登录信息在本机。
@@ -29,11 +31,11 @@ node tools/project-rehearsal.mjs --workspace --serve
 
 ## 跨会话找回个人周报
 
-[联合复验](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8174979057)发现临时周报和手写补充随页面关闭而消失。以下是新增的可选接口，#47 的临时草稿不依赖它。前端接入仍由 AGY 负责。[输入和回看示例](../../scripts/workspace-v3.md#保存和核对个人实验周报) · [脱敏结果](workspace-samples.json) 的 `saveAnalysisDraft` 项。
+[联合复验](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8174979057)发现临时周报和手写补充随页面关闭而消失。联合分支已在项目「实验与分析」接入显式保存和重开。[输入和回看示例](../../scripts/workspace-v3.md#保存和核对个人实验周报) · [脱敏结果](workspace-samples.json) 的 `saveAnalysisDraft` 项。
 
 1. 用户点击「保存到我的草稿」时，取生成这一份草稿时的完整 `analyzeExperiment` 返回。草稿创建及用户确认接受更新时都保留 `projectId`、`projectVersion`、`selection`、`analysis`、`markdown`。不能从当前筛选栏、另一次试算或手工拼出的数据替代。只改日期、方法、版位或组也可能产生探索范围，以 `analysis.state === 'exploratory'` 为准。
 2. 仅在 `typeof client.saveAnalysisDraft === 'function'` 时提供保存。调用 `client.saveAnalysisDraft({report, draft: note, eventId})`。每次本人确认创建一个编号，同一次请求重试保持内容和编号。成功只返回会话编号、版本和重试标识。不要自动发布到项目，不要在后台调用模型。
-3. 按项目使用 `listThreads({projectId})` 找到本人会话。用 `resumeThread({id,before:2,limit:1})` 取首条。若 `turns[0]?.evidence?.kind === 'analysisDraft'`，从 `evidence.markdown` 和 `evidence.analysis` 读当时依据，从 `thread.work.draft` 读可编辑的个人判断。只用转义文本或安全的 Markdown 展示。改字复用 `updateThread` 和当前会话版本。
+3. 按项目使用 `listAnalysisDrafts({projectId, limit: 5, offset: 0})` 找回本人未归档周报。按首条保存依据定位，手动改名仍能找回。用 `resumeThread({id,before:2,limit:1})` 取首条。若 `turns[0]?.evidence?.kind === 'analysisDraft'`，从 `evidence.markdown` 和 `evidence.analysis` 读当时依据，从 `thread.work.draft` 读可编辑的个人判断。只用转义文本或安全的 Markdown 展示。改字复用 `updateThread` 和当前会话版本。
 4. `live.draftCheck.state` 为 `changed` 时，保留原稿，另列 `live.draftCheck.markdown`。原日期若随完整日向前推进，文案写「同口径有新数据」。`scope_changed`、`waiting`、`unavailable` 或无法核对时不显示「更新为最新」按钮。切换公司、账号或被撤权后清空旧界面，丢弃迟到响应。遇到 409 保留手写补充，重新核对后由本人决定。
 
 联调时让默认 3 天、排除后 2 天共享同一个项目。保存后关闭，改变一天的模拟观测再从同公司本人账号打开。旧值、两套覆盖和补充都应保留。切段后不能将新段解释为旧段的订正。运行 `node tools/workspace-examples.mjs --check` 核对可渲染的五种状态。
@@ -57,13 +59,13 @@ node tools/project-rehearsal.mjs --workspace --serve
 - 先显示来源和水位。`choose` 时可从同题 `sources` 选两条，以 `receipts:[left.receipt,right.receipt]` 固定左右顺序。不要根据涨幅选回执。
 - `original` 留在原范围。仅当有 `exploration` 时，另列临时选择。用 `pairs[].leftPct/rightPct` 显示有效 CPA 的相对变化，`changes` 定位日期和实验臂。`null` 不显示成 0。两路一致仅代表指定字段逐日相符。
 - `waiting`、`needs_review`、`not_comparable` 时显示 `message` 与可用来源，不补数字。`scope_mismatch`、409 或 422 时重新检查报告与回执。数据源撤权或切段后丢弃旧结果。旧部署不支持该查询时仍可照常看原报告。
-- 此接口核对同范围的两份分析回执。没有核实两路上游独立、没有核验报告自身的每项数据。网页接入、周报保存两路依据仍需另行联调。当前不自动将结果写入文档、决定、复核或模型上下文。
+- 此接口核对同范围的两份分析回执。没有核实两路上游独立、没有核验报告自身的每项数据。本人可以点「连同两路依据写周报」，核对后主动保存。原选择和两条引用随个人草稿留存，回看和复制时重新核对。当前不自动将结果写入文档、决定、复核或模型上下文。
 
-[模拟返回值节选](lead-comparison-sample.json)使用推荐卡排序，日期固定在模拟库。运行 `node tools/lead-comparison-sample.mjs --check`。构建 Worker 后可加 `--worker` 复测同源权限。与 #48 在同一候选版本时可加 `--draft`，验证保存个人周报、重启、恢复原选择、订正后拒绝旧回执及保留手写内容。该演练由脚本另存两个回执编号。完整条件见[线索接口](../../adapters/project/lead-review.md#同一问题的两路回执)。
+[模拟返回值节选](lead-comparison-sample.json)使用推荐卡排序，日期固定在模拟库。运行 `node tools/lead-comparison-sample.mjs --check`。构建 Worker 后可加 `--worker` 复测同源权限。联合版本可加 `--draft`，验证保存个人周报、重启、恢复原选择、订正后拒绝旧回执及保留手写内容。接口只保存两条索引。重开时查 `live.leadCheck`，只有 `current` 可使用其 `comparison`。`needs_review` 保留实验原稿和补充，隐藏旧的线索数值，不自动改用新回执。完整条件见[线索接口](../../adapters/project/lead-review.md#同一问题的两路回执)。
 
 ## 共享选择与验收目标
 
-以下是两个入口应遵循的操作规则，实际串联待联合验收。沿用[分析选择校验](../../server/workspace-analysis.mjs)、[对话入口](../../dist/project-experiment-turn.js)与[报告日期组件](../../dist/report-dates.js)。用已有授权的同源客户端，无需新增一套筛选 API 或共享管理员身份。
+下列规则已纳入[联合演练](../../.github/qa/project-explorer.cjs)。沿用[分析选择校验](../../server/workspace-analysis.mjs)、[对话入口](../../dist/project-experiment-turn.js)与[报告日期组件](../../dist/report-dates.js)。用已有授权的同源客户端，无需新增一套筛选 API 或共享管理员身份。
 
 ```js
 // 已授权客户端，合成项目 1。原型的 12/09–12/11 对应测试的 01/05–01/07。
@@ -92,4 +94,4 @@ const restored = await client.analyzeExperiment({
 {"enabled":false,"items":[],"next":null,"sourceState":"disabled"}
 ```
 
-AGY 接线时，先校验公司、项目与请求仍有效，在普通空态隐藏逻辑前判断 `sourceState === "disabled"`。只有收到这个明确标记才原位显示「分析来源已停用」。明确从未启用时可隐藏。撤权、切换公司或旧服务无法判定时清除旧展示和缓存，必要时给中性提示，不能用空列表或本地历史推断接入情况。项目不可见时一并移除项目内容。
+展示时先校验公司、项目与请求仍有效，在普通空态隐藏逻辑前判断 `sourceState === "disabled"`。只有收到这个明确标记才原位显示「分析来源已停用」。明确从未启用时可隐藏。撤权、切换公司或旧服务无法判定时清除旧展示和缓存，必要时给中性提示，不能用空列表或本地历史推断接入情况。项目不可见时一并移除项目内容。

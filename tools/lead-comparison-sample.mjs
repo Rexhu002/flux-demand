@@ -27,24 +27,31 @@ try{
       assert.equal(side['arm-2'].spend,treatmentValue);
     }
   }
+  let web;
   if(process.argv.includes('--worker')){
     const worker=(await import('../dist/server/index.js')).default;
     const env={...h.env,DB:h.db,FLOWDESK_OWNER_SUBJECT:'sample-owner'};
-    const send=(path,options,headers)=>worker.fetch(new Request('https://example.invalid'+path,{...options,headers}),env);
-    const web=workspaceClient({fetcher:(path,opts)=>send(path,opts,{'oai-authenticated-user-id':'sample-owner'})});
+    const send=(path,options,headers)=>worker.fetch(new Request('https://example.invalid'+path,{...options,headers:{...options.headers,...headers}}),env);
+    web=workspaceClient({fetcher:(path,opts)=>send(path,opts,{'oai-authenticated-user-id':'sample-owner'})});
     assert.deepEqual(await web.compareLeads({report}),result);
     const path='/api/agent/v1/analysis-results?view=lead-comparison&company=default&demandId=1';
     assert.equal((await send(path,{}, {authorization:'Bearer '+h.apps[2].token})).status,401);
   }
   assert.deepEqual(h.sql('SELECT total_changes() n'),[before]);
-  // Optional integration with the personal weekly draft. Only the report
-  // selection is persisted there. Keep the receipt pins in this exercise.
+  // Only pins are stored. A subsequent read verifies their current grants.
   let opened;
   if(process.argv.includes('--draft')){
-    assert.equal(typeof h.ws.saveAnalysisDraft,'function','--draft 需要同时包含 #48 的本地候选版本。');
-    const {id}=await h.ws.saveAnalysisDraft({report,draft:'手写意见保留。',eventId:crypto.randomUUID()});
+    const input={report,draft:'手写意见保留。',eventId:crypto.randomUUID(),leadReceipts:receipts};
+    if(web){
+      const saved=await web.saveAnalysisDraft(input);
+      const drafts=await web.listAnalysisDrafts({projectId:1});
+      assert.equal(drafts.items[0].id,saved.id);
+      assert.deepEqual((await web.resumeThread({id:saved.id})).live.leadCheck.comparison,result);
+    }
+    const {id}=await h.ws.saveAnalysisDraft(input);
     h.restart();
     const saved=await h.ws.resumeThread({id});
+    assert.deepEqual(saved.live.leadCheck.comparison,result);
     const {selection}=saved.thread.work;
     const reopened=await h.ws.analyzeExperiment({projectId:selection.projectId,selection});
     assert.deepEqual(await h.ws.compareLeads({report:reopened}),result);
@@ -61,6 +68,8 @@ try{
     const back=await h.ws.resumeThread({id});
     assert.equal(back.thread.work.draft,'手写意见保留。');
     assert.deepEqual(back.turns,saved.turns);
+    assert.equal(back.live.leadCheck.state,'needs_review');
+    assert.ok(!back.live.leadCheck.comparison);
   }
   // Stable view excerpts only. Omit temporary receipt IDs, versions and timestamps.
   const {state,message,lineage,original,exploration,limitations}=result;

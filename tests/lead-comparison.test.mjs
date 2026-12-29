@@ -264,3 +264,67 @@ test('Workspace rejects a report from another space before sending any dates. On
   assert.deepEqual(calls,[['/api/agent/v1/analysis-results?company=default&view=lead-comparison&demandId=1&start='+
     day(5)+'&through='+day(7)+'&exclude='+day(6),'GET',undefined]]);
 });
+
+test('a personal weekly retains the exact two receipts across restart, never their contents or later replacements',async t=>{
+  const h=await fixture(t),left=await h.submit(h.report),right=await h.submit(h.warehouse);
+  const report=await h.ws.analyzeExperiment({projectId:1,selection:{method:'ordinary',excluded:[day(6)]}});
+  const expected=await h.ws.compareLeads({report});
+  const input={report,draft:'本人意见',eventId:crypto.randomUUID(),leadReceipts:[left.id,right.id]};
+  const saved=await h.ws.saveAnalysisDraft(input),{id}=saved;
+  assert.deepEqual(await h.ws.saveAnalysisDraft(input),{...saved,replayed:true});
+  await h.ws.createThread({title:'实验周报 · 同名的普通会话',work:{projectIds:[1]}});
+  h.restart();
+  const list=()=>h.ws.listAnalysisDrafts({projectId:1,limit:1,offset:0});
+  const page=await list();
+  assert.deepEqual(page.items.map(t=>t.id),[id]);
+  assert.equal(page.nextOffset,null);
+  assert.deepEqual((await h.ws.listAnalysisDrafts({projectId:2})).items,[]);
+  const open=()=>h.ws.resumeThread({id,before:2,limit:1});
+  const original=await open();
+  assert.equal(original.live.draftCheck.state,'current');
+  assert.deepEqual(original.live.leadCheck,{state:'current',comparison:expected});
+  assert.equal(original.turns[0].evidence.markdown,report.markdown);
+  assert.doesNotMatch(JSON.stringify(original.turns),/leadReceipts|secret-job|leadDays|不可转发/);
+  const {thread}=await h.ws.updateThread({id,revision:saved.revision,work:{draft:'保留本人补充'},title:'手动改名'});
+  assert.equal((await list()).items[0].title,'手动改名');
+  const registry=h.env.FLOWDESK_AGENT_CONNECTORS;
+  h.env.FLOWDESK_AGENT_CONNECTORS='{';
+  const offline=await open();
+  assert.equal(offline.thread.work.draft,'保留本人补充');
+  assert.equal(offline.live.leadCheck.state,'needs_review');
+  h.env.FLOWDESK_AGENT_CONNECTORS=registry;
+  await h.toggle(h.apps[0],false);
+  const blocked=await open();
+  assert.equal(blocked.thread.work.draft,'保留本人补充');
+  assert.equal(blocked.live.leadCheck.state,'needs_review');
+  assert.notEqual(blocked.live.draftCheck.state,'current');
+  assert.deepEqual(blocked.turns,original.turns);
+  for(const marker of [left.id,right.id,'leadReceipts','validCpa','secret-job','模拟report'])
+    assert.ok(!JSON.stringify(blocked).includes(marker),marker);
+  await assert.rejects(h.ws.saveAnalysisDraft({...input,eventId:crypto.randomUUID()}),{status:409});
+  await h.ws.updateThread({id,revision:thread.revision,archived:true});
+  assert.deepEqual((await list()).items,[]);
+});
+
+test('reject mismatched scope or revoked sources in a draft, including a change at insert time',async t=>{
+  const h=await fixture(t,{places:['推荐卡','列表']}),left=await h.submit(h.report),right=await h.submit(h.warehouse);
+  const report=await h.ws.analyzeExperiment({projectId:1,selection:{method:'ordinary'}});
+  const narrow=await h.ws.analyzeExperiment({projectId:1,selection:{method:'ordinary',placements:['推荐卡']}});
+  const input={report,leadReceipts:[left.id,right.id],eventId:crypto.randomUUID()};
+  await assert.rejects(h.ws.saveAnalysisDraft({...input,report:narrow}),{status:409});
+  await assert.rejects(h.ws.saveAnalysisDraft({...input,leadReceipts:[left.id,left.id]}),{code:'invalid_input'});
+  await assert.rejects(h.ws.saveAnalysisDraft({...input,report:{...report,company:'east'}}),{code:'invalid_input'});
+  const batch=h.db.batch.bind(h.db);
+  let revoked=false;
+  t.mock.method(h.db,'batch',async statements=>{
+    if(!revoked){
+      revoked=true;
+      await batch([h.db.prepare("UPDATE agent_connectors SET enabled=0 WHERE connector='warehouse'")]);
+    }
+    return batch(statements);
+  });
+  await assert.rejects(h.ws.saveAnalysisDraft(input),{status:409});
+  assert.equal(revoked,true);
+  assert.deepEqual((await h.ws.listAnalysisDrafts({projectId:1})).items,[]);
+  assert.ok((await h.ws.saveAnalysisDraft({report,eventId:input.eventId})).id);
+});

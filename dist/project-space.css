@@ -883,6 +883,20 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space .ws-status[data-tone="error"]{color:#b91c1c;font-weight:550}
 #project-space .ws-status[data-tone="ok"]{color:#15803d;font-weight:550}
 #project-space .ws-side-check{margin-top:8px;width:100%}
+#project-space [data-we-results] .ws-result-box{container:ws-metrics / inline-size;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+#project-space [data-we-results] .ws-metric-table :is(th,td){white-space:normal}
+@container ws-metrics (max-width:440px){
+  #project-space [data-we-results] .ws-metric-table,
+  #project-space [data-we-results] .ws-metric-table tbody{display:block;min-width:0}
+  #project-space [data-we-results] .ws-metric-table thead{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%)}
+  #project-space [data-we-results] .ws-metric-table tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  #project-space [data-we-results] .ws-metric-table td{min-width:0;padding:6px 2px;text-align:center;overflow-wrap:anywhere}
+  #project-space [data-we-results] .ws-metric-table td:first-child{grid-column:1/-1;background:var(--leaf);font-weight:600}
+  #project-space [data-we-results] td[data-ws-value]::before{content:attr(data-ws-value);display:block;color:var(--muted);margin-bottom:3px;font-size:.78rem}
+}
+#project-space .ws-evidence-text{white-space:pre-wrap;overflow-wrap:anywhere}
+#project-space [data-we-history-list] .v-link{white-space:normal;text-align:left;overflow-wrap:anywhere}
+#project-space [data-we-lead-panel] select{max-width:100%;min-width:0}
 #project-space .ws-weekly-box{padding:12px 14px;border-radius:10px;border:1px solid var(--vline);background:color-mix(in srgb,var(--leaf) 14%,var(--surface));display:grid;gap:8px;min-width:0}
 @media (max-width:640px){
   #project-space .ws-panel{padding:12px}
