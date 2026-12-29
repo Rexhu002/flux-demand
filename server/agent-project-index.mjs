@@ -77,6 +77,7 @@ export async function readProjectIndex(ctx,id,{base,view,page,expected,query,age
       CASE WHEN h.seq IS NULL OR h.seq=(SELECT max(seq) FROM selected) THEN s.stamp END stamp,
       m.thread id,m.revision version,m.at,m.payload->>'$.segment' noteSegment,
       m.payload->>'$.origin.kind' origin,m.payload->>'$.origin.via' generatedVia,
+      m.payload->'$.origin.capture' capture,m.payload->>'$.origin.at' sourceTime,m.payload->>'$.origin.edited' edited,
       h.pending,h.newer,h.category,h.followup,h.changed,
       CASE WHEN h.pending=0 AND NOT coalesce(h.newer,0) AND NOT h.changed THEN m.payload->>'$.text' END body,
       CASE WHEN h.category IN ('supported','refuted') THEN m.payload->>'$.result' END result,
@@ -100,6 +101,9 @@ export async function readProjectIndex(ctx,id,{base,view,page,expected,query,age
     if(resume){
       item.category=r.category;
       item.generated=globalThis.FlowMemory.generated({origin:{kind:r.origin,via:r.generatedVia}});
+      if(item.generated&&r.capture&&r.origin==='agent'){
+        item.capture={...JSON.parse(r.capture),preparedAt:r.sourceTime,editedAtIntake:!!r.edited};
+      }
       if(r.followup)item.followupStatus=r.followup;
     }
     if(r.pending)return {...item,state:'needs_review',reason:r.pending===1?'correction_pending':'evidence_unavailable'};

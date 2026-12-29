@@ -100,6 +100,30 @@ const withHistory = await client.resume('1001', {includePrevious:true})
 - 这是部署侧应用接口。无需给浏览器传应用凭据，也不增加页面写入。权限列表可将 `project.decisions.read` 标为「查找共享决定」，`project.resume.read` 标为「读取项目待办与复核记录」。名称留给前端统一维护。
 - 可在无凭据环境运行 `node adapters/project/check.mjs --resume`，核对模拟项目「推荐卡排序」的阻塞、决定、待办、反例和最新进展。个人草稿、反馈正文、未确认的群消息不进入结果。
 
+## 从本轮工作带回候选
+
+用户在 Codex 或 AGY 写方案、跑分析、讨论风险后，可以由宿主就地选取一至四条短句。使用[接入说明](../../scripts/项目分析接入.md#把本轮工作交回项目)里的独立应用和部署侧 Node 客户端。浏览器继续用登录用户的「项目记忆 → 待收录」。无需新增收件页或在前端保管令牌。
+
+```js
+const basis = await reader.resume('1001')
+const draft = await writer.prepareCapture('1001', {
+  demandId:'1001', type:'discussion', basis,
+  risk:'归因延迟可能影响线索完整性', next:'按版位核对未匹配的线索'
+})
+// 先让用户核对 draft.title、segment 和 parts。获准发送后执行下一行。
+const receipt = await writer.submitCapture('1001', draft)
+```
+
+1. 预览只读取项目表头。已读版本可用 `basis` 核对，项目变化或切段后须重新确认。发送只带所选短句和版本、来源校验信息。一起提交，逐条人工核对。
+2. `writer.captureStatus('1001', receipt.ref)` 只读本应用的处理回执。`scope: "intake_only"` 下的 `accepted` 只表示当时收录，不能由回执恢复已撤回或改写的正文。
+3. 管理员改写风险并收录，忽略建议。另一个有权限的宿主重新 `resume`，只能看到收录版本。下为该条目的字段节选，`tag` 是供人核对的短标识，不能用来取数或授权。
+
+```json
+{"state":"recorded","category":"hypothesis","generated":true,"text":"复核最近一天是否有归因延迟","capture":{"type":"discussion","slot":"risk","tag":"a43db95602e6","editedAtIntake":true}}
+```
+
+收录后仍标为 AI 推断、待验证。指定 `next` 不会创建跟进，提到放量不会执行操作。用 `node adapters/project/check.mjs --capture` 在隔离环境验证。浏览器实测见[项目交回用例](../../.github/qa/project-capture.cjs)。
+
 ## 缺口与安全降级
 
 [单项目问题目录](../../scripts/项目分析接入.md#页面怎样识别分析来源停用)的服务端可选返回片段如下。适用 `GET /api/agent/v1/analysis-results?view=questions&demandId=1001`，与上方个人 Workspace 的 `analyzeExperiment` 分开。

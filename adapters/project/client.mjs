@@ -409,7 +409,15 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,decisions,resume,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
+  // Load only on demand so standalone readers need no new dependencies.
+  const capture=async()=>{
+    const {captureClient}=await import('./capture.mjs');
+    return captureClient({api,company,origin:base.origin,token});
+  };
+  const prepareCapture=async(id,input,options)=>(await capture()).prepare(requireId(id),input,options);
+  const submitCapture=async(id,preview)=>(await capture()).submit(requireId(id),preview);
+  const captureStatus=async(id,ref)=>(await capture()).status(requireId(id),ref);
+  const client={prepareCapture,submitCapture,captureStatus,recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,decisions,resume,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Keep the basic two-file client usable without the optional tools.
   return {...client,compareLeads,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');

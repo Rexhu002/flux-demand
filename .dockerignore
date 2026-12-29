@@ -353,6 +353,9 @@
 !drizzle/0030_project_memory.sql
 !drizzle/0031_project_inbox.sql
 !server/agent-memory.mjs
+!server/agent-capture.mjs
+!adapters/project/capture-contract.mjs
+!adapters/project/capture.mjs
 !server/project-memory.mjs
 !tests/project-memory.test.mjs
 !tests/project-citations.test.mjs
@@ -389,6 +392,7 @@
 !skills/flowdesk/SKILL.md
 !tests/project-cli.test.mjs
 !tests/project-bridge.test.mjs
+!tests/project-capture.test.mjs
 !tests/disclosure-text.mjs
 !dist/project-brief.js
 !dist/project-analysis-notes.js

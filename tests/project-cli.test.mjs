@@ -24,7 +24,7 @@ async function run(command,env={},body,error){
     const data=JSON.parse(stderr);
     assert.equal(data.code,error);
     assert.doesNotMatch(stderr,/trace|sensitive|mock-1|secret|at .*mjs/i);
-    return;
+    return data;
   }
   assert.equal(stderr,'');
   return JSON.parse(stdout);
@@ -46,6 +46,11 @@ test('Flowdesk CLI rejects credentials in URLs, unknown routes and oversized or 
   await run('submit 1001',env,{demandId:'1001',secret:'sensitive'.repeat(3500)},'TOO_LARGE');
   await run('propose 1001',env,{demandId:'1001',action:'demand.status',approve:true},'INVALID_ARGUMENT');
   await run('observe 1001',env,{demandId:'1001',generated:false},'INVALID_ARGUMENT');
+  await run('capture 1001 --send --approve',env,{},'INVALID_ARGUMENT');
+  await run('capture 1001 --only risk,risk',env,{type:'prd',demandId:'1001',risk:'sensitive'},'INVALID_CAPTURE');
+  await run('capture 1001',env,{demandId:'1001',type:'prd',notes:'sensitive'},'INVALID_CAPTURE');
+  await run('capture 1001',env,{demandId:'1001',type:'prd',summary:'sensitive',generated:false},'INVALID_CAPTURE');
+  await run('capture-status 1001 https://private.invalid',env,null,'CAPTURE_MISMATCH');
 });
 
 test('real CLI reads a minimal project, receives independent evidence, and queues only human-reviewed proposals',async()=>{
@@ -174,6 +179,25 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     await both(lookup+2,null,'HTTP_404');
     await get(lookup+note.version,null,'HTTP_403');
     const demandId='1001',occurredAt=new Date().toISOString();
+    const count=async()=>(await owner('/api/agent/v1/observations?demandId=1001')).count;
+    const beforeCapture=await count();
+    const toCapture={demandId,type:'analysis',sourceId:'analysis-local',version:'one',basis:{company:'default',demandId,segment:session.segment,demandVersion:session.demandVersion},
+      notes:'只留本机\n风险：授权覆盖不足\n下一步：先核对版位'};
+    const preview=await write('capture 1001 --only risk',toCapture);
+    assert.equal(preview.mode,'preview');
+    assert.deepEqual(preview.parts,{risk:'授权覆盖不足'});
+    assert.doesNotMatch(JSON.stringify(preview),/只留本机|先核对版位/);
+    await write('capture 1001 --send',{...preview,segment:999},'CAPTURE_MISMATCH');
+    assert.match((await get('capture 1001',toCapture,'HTTP_403')).message,/memory\.propose/);
+    assert.equal(await count(),beforeCapture);
+    const captureReceipt=await write('capture 1001 --send',preview);
+    assert.equal(captureReceipt.items[0].status,'pending');
+    assert.deepEqual(await write('capture 1001 --send',preview),captureReceipt);
+    assert.deepEqual(await write('capture-status 1001 '+captureReceipt.ref),captureReceipt);
+    const reselected=await write('capture 1001 --only next',toCapture);
+    assert.match((await write('capture 1001 --send',reselected,'HTTP_409')).message,/原回执/);
+    assert.equal(await count(),beforeCapture+1);
+    assert.deepEqual(await both('resume 1001'),session);
     const candidate=await write('observe 1001',{demandId,type:'meeting',sourceId:'local-source',version:'3',occurredAt,summary:'继续核对完整日'});
     assert.equal(candidate.status,'pending');
     const inbox=await owner('/api/agent/v1/observations?demandId=1001');
