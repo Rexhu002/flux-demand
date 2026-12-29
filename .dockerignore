@@ -331,6 +331,7 @@
 !server/lead-paths.mjs
 !server/lead-comparison.mjs
 !tests/lead-comparison.test.mjs
+!tests/project-lead-checks.test.mjs
 !tests/lead-paths.test.mjs
 !tests/lead-comparison-fixture.mjs
 !tests/lead-review.test.mjs

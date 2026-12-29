@@ -20,6 +20,8 @@ try{
   const receipts=[left.id,right.id];
   const report=await h.ws.analyzeExperiment({projectId:1,selection:{method:'ordinary',excluded:[day(6)]}});
   const [before]=h.sql('SELECT total_changes() n');
+  const directory=await h.reader.leadChecks('1');
+  assert.deepEqual((await h.ws.leadChecks({projectId:1})).items,directory.items);
   const result=await h.ws.compareLeads({report});
   const direct=await h.reader.compareLeads('1',{receipts,excluded:[day(6)]});
   assert.deepEqual(result,direct);
@@ -40,9 +42,12 @@ try{
     const env={...h.env,DB:h.db,FLOWDESK_OWNER_SUBJECT:'sample-owner'};
     const send=(path,options,headers)=>worker.fetch(new Request('https://example.invalid'+path,{...options,headers:{...options.headers,...headers}}),env);
     web=workspaceClient({fetcher:(path,opts)=>send(path,opts,{'oai-authenticated-user-id':'sample-owner'})});
+    assert.deepEqual((await web.leadChecks({projectId:1})).items,directory.items);
     assert.deepEqual(await web.compareLeads({report}),result);
     const path='/api/agent/v1/analysis-results?view=lead-comparison&company=default&demandId=1';
-    assert.equal((await send(path,{}, {authorization:'Bearer '+h.apps[2].token})).status,401);
+    for(const view of ['lead-comparison','lead-checks']){
+      assert.equal((await send(path.replace('lead-comparison',view),{}, {authorization:'Bearer '+h.apps[2].token})).status,401);
+    }
   }
   assert.deepEqual(h.sql('SELECT total_changes() n'),[before]);
   // Only pins are stored. A subsequent read verifies their current grants.

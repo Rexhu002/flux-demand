@@ -61,6 +61,8 @@
 
 公司可用本地 Agent 读取授权项目、[只读实验复核进度](scripts/项目分析接入.md#读取实验复核)、回传独立分析、提交待收录短句。用 `node adapters/project/check.mjs` 进行隔离自检。登记、授权、JSON Schema 与如流分工见[项目分析接入](scripts/项目分析接入.md)。既有应用无需改动，未授权的来源无法读项目。
 
+只知道项目编号也能[找回本段需要核对的问题](scripts/双端联调.md#从项目编号查本段差异)。例如 `node adapters/project/cli.mjs resume 1001 --checks` 同时列出共享进度、两路逐日线索的差异和待补数项。只查数据用 `lead-checks 1001`。两个入口都只读已有回执。
+
 两个独立宿主可[核对同一个项目和同一个分析问题](scripts/双端联调.md)。用 `node adapters/project/check.mjs --exchange` 在本机演练收录、跨端接续、两路有效线索的差异和订正。演练使用独立 CLI 与模拟数据。
 
 在 Codex 或 AGY 完成一次讨论后，可[把选中的短句交回项目](scripts/项目分析接入.md#把本轮工作交回项目)。管理员在「项目记忆 → 待收录」核对，下一次会话按项目编号接续。用 `node adapters/project/check.mjs --capture` 在本地演练，无需公司账号。

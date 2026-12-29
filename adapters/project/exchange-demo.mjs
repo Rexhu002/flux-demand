@@ -9,10 +9,10 @@ import {projectClient} from './client.mjs';
 
 const cli=fileURLToPath(new URL('./cli.mjs',import.meta.url));
 const company='default',id='1001',question='daily-quality';
-function read(url,token,args,packet){
+function read(url,token,args,packet,command='handoff'){
   return new Promise((resolve,reject)=>{
     const env={LOCAL_FLOWDESK_URL:url,LOCAL_FLOWDESK_COMPANY:company,LOCAL_FLOWDESK_TOKEN:token};
-    const child=execFile(process.execPath,[cli,'handoff',id,...args],{env,timeout:20000},(err,out,stderr)=>{
+    const child=execFile(process.execPath,[cli,command,id,...args],{env,timeout:20000},(err,out,stderr)=>{
       try{
         if(err)return reject(Object.assign(Error('双端核对未完成'),{code:JSON.parse(stderr).code}));
         resolve(JSON.parse(out));
@@ -91,7 +91,20 @@ export async function exchangeDemo(rehearse){
     const verify=expected=>read(url,peer.token,['--verify'],expected);
     const other=projectClient({url,company,token:peer.token});
     const receipts=await Promise.all([produce(url,agent),produce(url,code)]);
-    const base=await other.compareLeads(id,{question,receipts});
+    // The second host knows only the project id. It discovers the question
+    // and both receipts without a model, a transferred file or peer token.
+    const resume=()=>read(url,peer.token,['--checks'],undefined,'resume');
+    const directory=await read(url,apps.evidenceReader,[],undefined,'lead-checks');
+    const discovered=(await resume()).leadChecks;
+    assert.deepEqual(discovered.items,directory.items);
+    assert.notEqual(discovered.revision,directory.revision);
+    assert.equal(discovered.checked,1);assert.equal(discovered.partial,false);
+    const [issue]=discovered.items;
+    assert.equal(issue.question.id,question);assert.equal(issue.state,'different');
+    const pins=issue.sources.map(s=>s.receipt);
+    assert.deepEqual(new Set(pins),new Set(receipts));
+    const base=await other.compareLeads(id,{question:issue.question.id,receipts:pins});
+    assert.deepEqual(issue.original.firstChange,base.original.changes[0]);
     const {changes,pairs}=base.original;
     assert.equal(changes.length,1);assert.equal(changes[0].field,'valid');
     assert.deepEqual([changes[0].left,changes[0].right],[24,32]);
@@ -124,13 +137,17 @@ export async function exchangeDemo(rehearse){
     const shared=await verify(current);
     assert.equal(shared.state,'same_view');
     assert.match(shared.message,/两路取数有差异/);
-    const view=await other.resume(id);
+    const view=await resume();
+    assert.deepEqual(view.leadChecks.items,discovered.items);
+    console.log('PASS 仅用项目编号找回当前问题与两条回执，跨端共享短句与原始差异可同时核实。');
     assert.equal(view.items.length,1);assert.equal(view.items[0].text,'复查中间日八条线索的入库时间');
     assert.equal(view.items[0].generated,true);
     assert.equal((await other.handoff(id,{expected:update.current})).state,'same_reader');
     console.log('PASS 两个独立读端看见同一份已收录假设，未带入忽略项。取数结果仍有差异。');
 
     await produce(url,agent,true);
+    await assert.rejects(other.leadChecks(id,{revision:discovered.revision}),{status:409});
+    assert.deepEqual((await resume()).leadChecks.counts,{matched:1});
     const correction=await verify(current);
     assert.equal(correction.state,'changed');assert.deepEqual(correction.differences,['analysis']);
     assert.equal(correction.current.analysis.state,'matched');
@@ -143,6 +160,7 @@ export async function exchangeDemo(rehearse){
     const {generation}=(await owner(path)).connectors.find(a=>a.id===peer.id);
     await owner(path,{connector:peer.id,enabled:false,generation});
     await assert.rejects(verify(current),{code:'HTTP_401'});
+    await assert.rejects(resume(),{code:'HTTP_401'});
     assert.deepEqual(await packet(),refreshed);
     assert.equal((await owner('/api/workspace')).revision,1);
     console.log('PASS 订正后旧核对单提示数据已变，重新核对一致。撤权后第二端不可读，实验与流量未变。');
